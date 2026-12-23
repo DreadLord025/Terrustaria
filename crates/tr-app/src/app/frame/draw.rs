@@ -3834,6 +3834,37 @@ impl App {
                     // `:64678`, `:64696`).
                     world.sun_mod_y = tr_core::sky::celestial_mod_y_decay(world.sun_mod_y);
                     world.moon_mod_y = tr_core::sky::celestial_mod_y_decay(world.moon_mod_y);
+                    // `Main.cs:63822-63825`: the `gameMenu` branch draws the
+                    // sunrise/sunset lens flare right after `DrawBG`
+                    // (`DrawLensFlare()`) and before `PreDrawMenu`/`DrawMenu`.
+                    // `NextHorizonRenderer.cs:370` gates it on
+                    // `ShouldDrawSurfaceBackground() && SunVisibilityEnabled`:
+                    // in the menu `WorldGen.remixWorldGen` is false, so
+                    // `ShouldDrawSurfaceBackground` (`Main.cs:61306-61320`) is
+                    // just `!mapFullscreen` (the remix seed draws its menu
+                    // background too); `SunVisibilityEnabled` is the live
+                    // `ForegroundSunlightEffects && NotRetro` latch (same as
+                    // the in-world call). The `:235-238` `gameMenu &&
+                    // drunkWorldGen` kill is applied inside via `game_menu`.
+                    if is_front {
+                        let map_fullscreen =
+                            settings.map_enabled && map.as_ref().is_some_and(|m| m.open);
+                        crate::render::screen_fx::draw_lens_flare(
+                            renderer,
+                            lookups,
+                            world,
+                            player.as_ref(),
+                            draw_cam,
+                            bg_zoom,
+                            screen,
+                            self.atmo,
+                            rain.visual_alpha(),
+                            self.mushroom_light_influence,
+                            !map_fullscreen,
+                            settings.foreground_sunlight && not_retro,
+                            true,
+                        );
+                    }
                     // The LanternSky is f40's `render/lantern_sky.rs`
                     // depth-band module (the surviving form at the merge,
                     // research/114 §1b); the c39 lantern batch that drew in
@@ -4934,7 +4965,7 @@ impl App {
                         );
                     }
                     // S1-W4-g81 residuals — the Wire Kite's placement ghost
-                    // (`Main.cs:31620-31907`, drawLayer 5): the over-wire
+                    // (`Main.cs:32417-32706`, drawLayer 5): the over-wire
                     // cached projectile draws right after `DrawWires`
                     // (`Main.cs:64008` → the `DrawCachedProjsOverWiresUI`
                     // seam `:64020`), i.e. AFTER the generic projectile pass
@@ -4943,12 +4974,13 @@ impl App {
                     // walk).
                     // `mapFullscreen` returns at `Main.cs:63886`, before the
                     // over-wire cached draws (`:64020`); the ghost queues into
-                    // the ui range (drawn after the fullscreen map), so gate it
-                    // on the map being shut.
+                    // the fx range (the world-effect range, drawn before the
+                    // map/interface and the scene filters), so gate it on the
+                    // map being shut.
                     if let Some(pl) = player.as_ref().filter(|_| !fullscreen_map_open) {
                         let local_owner = self.local_id as u8;
                         for p in projectiles.slots().iter().filter(|p| p.active) {
-                            // `Main.cs:31622-31625`: the placement ghost is
+                            // `Main.cs:32419-32422`: the placement ghost is
                             // drawn only by the owning player.
                             if p.kind == crate::projectile::WIRE_KITE && p.owner == local_owner {
                                 crate::render::wire_kite::draw_wire_kite(
@@ -5156,6 +5188,9 @@ impl App {
                             // render target; the port's single pass is always
                             // up to date) and `Lighting.NotRetro` (J6-12).
                             settings.foreground_sunlight && not_retro,
+                            // In-world `Main.DrawLensFlare` (`Main.cs:64220`):
+                            // `Main.gameMenu` is false here.
+                            false,
                         );
                     }
                     // `Main.cs:62322-62324`: `ScreenDarkness.DrawFront`,

@@ -2595,9 +2595,9 @@ impl NpcKind {
     /// `NPC.realLife` (`NPC.cs:6161`) — the worm families whose segments
     /// share the HEAD's life pool. The vanilla's `AI_006_Worms` gives the
     /// head `ai[3] = whoAmI` + `realLife = whoAmI` and hands the link to
-    /// every child (`NPC.cs:51305-51363`); `AI_037_Destroyer` does the same
+    /// every child (`NPC.cs:51910-51974`); `AI_037_Destroyer` does the same
     /// for the Destroyer (`NPC.cs:49836-49853`) and the crawltipede's own
-    /// arm for its chain (`NPC.cs:51369-51392`). The Eater of Worlds is the
+    /// arm for its chain (`NPC.cs:51976-51999`). The Eater of Worlds is the
     /// exception: C# forces `realLife = -1` for types 13-15
     /// (`NPC.cs:51736-51739`), so every EoW segment owns its own life.
     pub fn shares_carrier_life(self) -> bool {
@@ -2718,7 +2718,7 @@ impl NpcKind {
                 | NpcKind::SeekerHead
                 // a04-s158-4 — the Blood Eel (621) and Phantasm Dragon (454)
                 // heads. Their spawn blocks are independent FIXED budgets
-                // outside the shared `:51303` list (`NPC.cs:51884-51907` /
+                // outside the shared `:51908` list (`NPC.cs:51884-51907` /
                 // `:51798-51835`), so the init arms that must not roll belong
                 // to `world_sim/npcs.rs` (the fixed-budget remainder).
                 | NpcKind::BloodEelHead
@@ -2756,13 +2756,13 @@ impl NpcKind {
                 // W4-d41 — the Dune Splicer body (511): the head's chain
                 // spawns it directly (the budget loop), so the mid-body
                 // self-chain flag is NOT used for the spawn — but the
-                // followerless-link death gate (`:51419-51433`) reads it.
+                // followerless-link death gate (`:52032-52041`) reads it.
                 | NpcKind::DuneSplicerBody
                 // W4-d41 — the Tomb Crawler body (514): the head's chain
                 // spawns it directly; the followerless-link death gate
-                // (`:51421-51433`) reads it.
+                // (`:52032-52041`) reads it.
                 | NpcKind::TombCrawlerBody
-                // a05-S05-027-3 — the Digger/Seeker mid bodies (`:51350`'s
+                // a05-S05-027-3 — the Digger/Seeker mid bodies (`:51957`'s
                 // body list carries 8/11/14/40/96/99/118; the 96/99 arms are
                 // the Digger/Seeker ones, `NPC.cs:51957-51961`) and their
                 // followerless-link death gate (`:52000-52042` lists 96/97/
@@ -2784,7 +2784,7 @@ impl NpcKind {
     }
 
     /// The next segment's kind down the chain (`type + 1` in the vanilla
-    /// spawns, `:51347`/`:51357`).
+    /// spawns, `:51954`/`:51964`).
     pub fn worm_next(self) -> NpcKind {
         match self {
             NpcKind::DevourerHead => NpcKind::DevourerBody,
@@ -2800,10 +2800,10 @@ impl NpcKind {
             NpcKind::BoneSerpentBody | NpcKind::BoneSerpentTail => NpcKind::BoneSerpentTail,
 
             // W-A2-3 (T3e): the budget-exhausted body spawns `type + 1`
-            // = the 119 tail (`NPC.cs:51357`); the tail closes the chain
-            // (it sits outside both spawn lists, `:51301`/`:51350`).
+            // = the 119 tail (`NPC.cs:51964`); the tail closes the chain
+            // (it sits outside both spawn lists, `:51908`/`:51957`).
             NpcKind::LeechBody | NpcKind::LeechTail => NpcKind::LeechTail,
-            // The crawltipede chain (`:51375-51381`'s per-index kind):
+            // The crawltipede chain (`:51983-51988`'s per-index kind):
             // the bodies self-chain and the tail closes it.
             NpcKind::SolarCrawltipedeHead => NpcKind::SolarCrawltipedeBody,
             NpcKind::SolarCrawltipedeBody | NpcKind::SolarCrawltipedeTail => {

@@ -174,7 +174,9 @@ pub(crate) struct App {
     pub(crate) lookups: assets::Lookups,
     /// l8-assets L8-3 — tile/wall types already tried by the lazy repack.
     /// Without this a sheet whose file is absent would rebuild the world
-    /// half every frame (the draw re-records the miss). One try per id.
+    /// half every frame (the draw re-records the miss). One try per id until
+    /// the next successful repack, which keeps here only kinds still used in
+    /// the world with no sheet (so a re-placed type can repack again).
     pub(crate) requested_tile_sheets: std::collections::BTreeSet<u16>,
     pub(crate) requested_wall_sheets: std::collections::BTreeSet<u16>,
     /// The live cloud field (W4-g69): `Main.cloud[200]` + the `numClouds`
@@ -3168,6 +3170,7 @@ impl App {
                     &mut gen_rng,
                     disco,
                     &mut self.dust,
+                    &mut self.gore,
                     &ctx,
                     &self.world,
                     &players[..],
@@ -3695,6 +3698,14 @@ impl App {
             menu_flags,
             menu_micro_flags,
             menu_credits,
+            // `Main.cs:12758-12789` title tail: the TitleMusic option
+            // (`"TitleMusic"` in config.json, `Main.cs:4767`). The port loads
+            // its assets before the menu loop starts (`_isAsyncLoadComplete`
+            // true, `:53980`) and has no sun/moon-grab `playOldTile` state.
+            title_music_style: self.settings.title_music_style,
+            title_music_style_random: self.settings.title_music_random,
+            play_old_tile: false,
+            async_load_complete: true,
             // `Main.activeMusicBox = -1` — the derived default 0 is the first
             // box's id, which would override the title track.
             music_box: -1,
@@ -5071,6 +5082,8 @@ impl App {
             let right_click_drop =
                 self.place_down && !self.place_prev_down && !self.over_ui_hud_slot();
             self.place_prev_down = self.place_down;
+            #[cfg(test)]
+            order_witness::push("drop_item_check");
             crate::world_sim::items::drop_item_check(self, right_click_drop);
         }
         // `:17682-17684`: `Player.tileTargetX/Y = (int)(((float)mouseX +
@@ -5086,6 +5099,8 @@ impl App {
         // `:17685`: `ChestChangeEvents()` — edge-detected on
         // `player.chest`/`lastChest`, so a paused open/close still fires the
         // glow-clear and the big-mimic summon check.
+        #[cfg(test)]
+        order_witness::push("chest_change_events");
         crate::chest::chest_change_events(self);
     }
 
@@ -6319,20 +6334,25 @@ impl App {
     /// A failed load leaves the current world untouched and returns the error,
     /// so the menu stays alive with its own world rather than a black screen.
     pub(crate) fn swap_world(&mut self, path: &Path) -> anyhow::Result<()> {
+        #[cfg(test)]
+        order_witness::push("swap_load_world");
         let (mut world, sections) = load_world(path)?;
         // W4-f40 DOC-SWEEP / c2281: the C# `LoadWorld` runs
         // `WorldGen.clearWorld()` (`WorldFile.cs:1977`) BEFORE `LoadWorldFlags`
         // reads the event temps back (`SetOngoingToTemps`, `:173-176`) — the
         // clear-then-restore order. The fresh `App::new` below starts from
-        // cleared `world_events`/`lantern_sky` and its from_wld block restores
-        // the loaded temps, so no clear/reset on the old `App` is needed (the
-        // old clear/reset calls mutated state the rebuild immediately dropped).
+        // cleared `world_events` and its from_wld block restores the loaded
+        // temps, so no clear on the old `App` is needed (the old clear calls
+        // mutated state the rebuild immediately dropped); the `LanternSky` is
+        // carried across the rebuild (see the `carried_lantern_sky` take).
         // Every fallible step runs before the rebuild, so a failed swap leaves
         // the current world untouched (`WorldGen.cs:6711-6759`'s `loadFailed`
         // arm).
         let content = assets::content_dir().context("no retail Content directory")?;
         let mut static_cache = self.static_sheets.take();
         let mut fonts_cache = self.fonts_cache.take();
+        #[cfg(test)]
+        order_witness::push("swap_build_atlas");
         let built = build_atlas_reusing_static(
             &mut world,
             &content.join("Images"),
@@ -6425,6 +6445,18 @@ impl App {
         );
         let carried_tile_step =
             std::mem::replace(&mut self.tile_anim_step, FixedStepper::new(1.0 / 60.0, 8));
+        // c20072/c20073/c20074/c20075/c20077 — the C# `LanternSky` is ONE
+        // process-lifetime instance (`ScreenEffectInitializer.cs:74`) and no
+        // world-load hook resets it (`SkyManager.Reset` has no caller there):
+        // `_opacity`, `_lanterns`, the `_activeSkies` membership and the
+        // private `_random` stream survive world changes. Carry the live sky
+        // + its fixed-step phase across the rebuild like `tile_anim`.
+        let carried_lantern_sky = std::mem::replace(
+            &mut self.lantern_sky,
+            crate::render::lantern_sky::LanternSky::new(0),
+        );
+        let carried_lantern_sky_step =
+            std::mem::replace(&mut self.lantern_sky_step, FixedStepper::new(1.0 / 60.0, 8));
         // `Animation.Initialize` (`Main.cs:6836` in `Initialize_AlmostEverything`)
         // is process state — never re-initialised on a world load, so the
         // temporary-animation registry rides the swap like `tile_anim` (its
@@ -6484,13 +6516,15 @@ impl App {
         let carried_draw_diag = self.draw_diag;
         let carried_show_frame_rate = self.show_frame_rate;
         // c2281 — every fallible step has succeeded; the fresh `App::new`
-        // below starts with cleared `world_events`/`lantern_sky` and then
-        // restores the loaded temps (the C# clear-then-restore order), so the
-        // old `App`'s halves need no clear/reset (they were immediately
-        // dropped by the rebuild).
+        // below starts with cleared `world_events` and then restores the
+        // loaded temps (the C# clear-then-restore order), so the old `App`'s
+        // world_events need no clear (it was immediately dropped by the
+        // rebuild).
         // The fresh App carries the new world's state (clouds, sky, stars,
         // player, npcs, town rooms, chests, liquids, rain, wind, atmo,
         // bestiary, the loader pins) exactly as App::new built it at boot.
+        #[cfg(test)]
+        order_witness::push("swap_app_new");
         *self = App::new(
             settings,
             world,
@@ -6511,6 +6545,8 @@ impl App {
         self.research = carried_research;
         self.tile_anim = carried_tile_anim;
         self.tile_anim_step = carried_tile_step;
+        self.lantern_sky = carried_lantern_sky;
+        self.lantern_sky_step = carried_lantern_sky_step;
         self.temporary_animations = carried_temporary_animations;
         self.cages = carried_cages;
         self.critter_cage = carried_critter_cage;
@@ -9924,13 +9960,14 @@ impl App {
         // type triggers another repack (C# checks `TextureAssets.Tile[type].
         // IsLoaded` on every draw, `TileDrawing.cs:535-538`).
         let (tile_ids, wall_ids) = assets::usage(&self.world);
+        let lookups = &self.lookups;
         self.requested_tile_sheets.retain(|kind| {
             tile_ids.contains(kind)
-                && !matches!(self.lookups.tiles.get(*kind as usize), Some(Some(_)))
+                && !matches!(lookups.tiles.get(*kind as usize), Some(Some(_)))
         });
         self.requested_wall_sheets.retain(|wall| {
             wall_ids.contains(wall)
-                && !matches!(self.lookups.walls.get(*wall as usize), Some(Some(_)))
+                && !matches!(lookups.walls.get(*wall as usize), Some(Some(_)))
         });
         log::info!("l8-assets: repacked the world half for a lazily drawn tile/wall");
     }
@@ -12779,8 +12816,8 @@ mod f092_audit3_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let opts = tr_core::worldgen::GenOptions {
             name: "music".into(),
-            width: 128,
-            height: 128,
+            width: 512,
+            height: 512,
             seed: 7,
             flags: SeedFlags::from(SeedFlags::REMIX | SeedFlags::ZENITH | SeedFlags::DRUNK),
             ..Default::default()
@@ -13189,6 +13226,26 @@ mod f092_audit3_tests {
     }
 }
 
+/// Test-only runtime call-order log (c2417): witnesses c0211/c0220 observe
+/// the order `do_update_while_paused`/`swap_world` actually ran their steps
+/// instead of substring-searching this source file.
+#[cfg(test)]
+mod order_witness {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static LOG: RefCell<Vec<&'static str>> = RefCell::new(Vec::new());
+    }
+
+    pub(super) fn push(tag: &'static str) {
+        LOG.with(|log| log.borrow_mut().push(tag));
+    }
+
+    pub(super) fn take() -> Vec<&'static str> {
+        LOG.with(|log| std::mem::take(&mut *log.borrow_mut()))
+    }
+}
+
 /// Audit 3 F212 tests (c0205-c0220).
 #[cfg(test)]
 mod f212_audit3_tests {
@@ -13374,22 +13431,11 @@ mod f212_audit3_tests {
     }
 
     /// c0211: `Main.cs:17643-17648` (`playerInventory` -> `dropItemCheck`)
-    /// precedes `Main.cs:17685` (`ChestChangeEvents`).
+    /// precedes `Main.cs:17685` (`ChestChangeEvents`). The paused frame's
+    /// test-only order log witnesses the runtime call order.
     #[test]
     fn c0211_paused_update_runs_the_drop_before_chest_change_events() {
-        let src = include_str!("mod.rs");
-        let hook = format!("pub(crate) fn {}", "do_update_while_paused");
-        let start = src.find(&hook).expect("the paused hook");
-        let tail = &src[start..];
-        let drop_at = tail.find("drop_item_check(self").expect("dropItemCheck");
-        let chest_at = tail
-            .find("chest_change_events(self)")
-            .expect("ChestChangeEvents");
-        assert!(
-            drop_at < chest_at,
-            "the playerInventory block precedes ChestChangeEvents (Main.cs:17647 vs :17685)"
-        );
-        // Both halves still fire on a paused frame.
+        // Both halves fire on a paused frame, dropItemCheck before ChestChangeEvents.
         let mut app = flow_app(None, vec![], vec![]);
         let mut p = Player::spawn(&app.world);
         p.chest = 0;
@@ -13400,7 +13446,13 @@ mod f212_audit3_tests {
         // (`Player.cs:29004-29010`): slot 0 needs a live chest entry.
         app.world_chests
             .push(crate::chest::WorldChest::default());
+        let _ = super::order_witness::take();
         app.do_update_while_paused();
+        assert_eq!(
+            super::order_witness::take(),
+            vec!["drop_item_check", "chest_change_events"],
+            "the playerInventory block precedes ChestChangeEvents (Main.cs:17647 vs :17685)"
+        );
         assert!(app.slot_glow.force_clear_chest, "the chest open edge fired");
         assert_eq!(app.player.as_ref().unwrap().last_chest, 0);
     }
@@ -13631,27 +13683,24 @@ mod f212_audit3_tests {
     /// c0220 (+ c2281): `swap_world` has no dead clear/reset on the old `App`
     /// — the fresh `App::new` starts from cleared `world_events`/`lantern_sky`
     /// and its `from_wld` block restores the loaded temps; a failed swap
-    /// (`WorldGen.cs:6711-6759`) leaves the current world untouched.
+    /// (`WorldGen.cs:6711-6759`) leaves the current world untouched and stops
+    /// before the atlas/rebuild milestones (runtime order log, c2417).
     #[test]
     fn c0220_failed_swap_leaves_world_events_and_lantern_sky_untouched() {
-        let src = include_str!("mod.rs");
-        let hook = format!("pub(crate) fn {}", "swap_world");
-        let start = src.find(&hook).expect("swap_world");
-        let body = &src[start..];
-        let assign_at = body.find("*self = App::new(").expect("the rebuild");
-        assert!(
-            !body[..assign_at].contains("world_events::world_clear")
-                && !body[..assign_at].contains("lantern_sky.reset()"),
-            "no dead clear/reset on the old App ahead of the fresh App::new rebuild"
-        );
         // The load-failure path preserves both halves.
         let mut app = flow_app(None, vec![], vec![]);
         app.world_events.manual_lanterns = true;
         app.world_events.manual_party = true;
+        let _ = super::order_witness::take();
         let err = app
             .swap_world(std::path::Path::new("nowhere-f212.trwld"))
             .expect_err("the missing world fails");
         assert!(!err.to_string().is_empty());
+        assert_eq!(
+            super::order_witness::take(),
+            vec!["swap_load_world"],
+            "the failed load stops before the atlas build and the App::new rebuild"
+        );
         assert!(app.world_events.manual_lanterns, "manual lanterns survive");
         assert!(app.world_events.manual_party, "manual party survives");
     }

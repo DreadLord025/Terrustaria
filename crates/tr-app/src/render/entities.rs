@@ -887,6 +887,9 @@ pub(crate) struct NpcAssets {
     /// its cannons (9 frames of 30x30).
     pub(crate) dutchman: Option<BgTex>,
     pub(crate) dutchman_cannon: Option<BgTex>,
+    /// `Extra[40..45]` — the Flying Dutchman's flags/sails/rigging overlays
+    /// (`Main.cs:25215-25248`, audit 4 c19881/c19882).
+    pub(crate) dutchman_extra: [Option<BgTex>; 6],
     /// `NPC_552/553/554` — the DD2 goblin attackers' FIRST tier sheet.
     /// The v1 read `NPC_553` for all three tiers AND for the bombers and
     /// the javelin throwers (whose sheets are `NPC_555-557` and
@@ -1650,6 +1653,9 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
         saucer_core: npc_tex(atlas, "NPC_395"),
         dutchman: npc_tex(atlas, "NPC_491"),
         dutchman_cannon: npc_tex(atlas, "NPC_492"),
+        dutchman_extra: std::array::from_fn(|i| {
+            npc_tex_if_packed(atlas, &format!("Extra_{}", 40 + i))
+        }),
         dd2_goblins: npc_tex(atlas, "NPC_553"),
         dd2_bombers: npc_tex(atlas, "NPC_555"),
         dd2_bombers_t2: npc_tex(atlas, "NPC_556"),
@@ -2209,18 +2215,18 @@ fn boss_half_size(kind: NpcKind, frame_h: f32) -> Option<f32> {
     match kind {
         // `:23491-23499` - the Eye of the Cthulhu / the Twins halfSize = (55, 107).
         NpcKind::EyeOfCthulhu | NpcKind::Retinazer | NpcKind::Spazmatism => Some(107.0),
-        // `:23083-23086` - the Plantera head's absolute 77.
+        // `:23523-23526` - the Plantera head's absolute 77.
         NpcKind::Plantera => Some(77.0),
-        // `:23087-23090` - type 264 (PlanterasTentacle) `halfSize.Y = 21`.
+        // `:23527-23530` - type 264 (PlanterasTentacle) `halfSize.Y = 21`.
         // NB: 246/249 (GolemHead/GolemHeadFree) are NOT in the C# switch
-        // (`Main.cs:23048-23100`), so they keep the frame centre.
+        // (`Main.cs:23489-23560`), so they keep the frame centre.
         NpcKind::PlanterasTentacle => Some(21.0),
-        // `:23075-23078` - the 63/64/103 jellyfish's halfSize.Y += 4
+        // `:23515-23519` - the 63/64/103 jellyfish's halfSize.Y += 4
         // (`BlueJellyfish`/`PinkJellyfish`/`GreenJellyfish`).
         NpcKind::BlueJellyfish | NpcKind::PinkJellyfish | NpcKind::GreenJellyfish => {
             Some(frame_h * 0.5 + 4.0)
         }
-        // `:23079-23081` - type 69 (the Antlion)'s halfSize.Y += 8.
+        // `:23520-23522` - type 69 (the Antlion)'s halfSize.Y += 8.
         NpcKind::Antlion => Some(frame_h * 0.5 + 8.0),
         // Every other kind keeps the sheet's frame centre.
         _ => None,
@@ -2244,7 +2250,7 @@ fn goblin_shark_x_offset(n: &Npc) -> f32 {
 /// from [`boss_half_size`] or the frame centre.
 fn npc_rotation_origin(n: &Npc, frame_h: f32, size: [f32; 2]) -> [f32; 2] {
     // The dedicated `DrawNPCDirect` arms pass their own XNA origin (the
-    // `halfSize` override only feeds the generic `:23048` path):
+    // `halfSize` override only feeds the generic `:23489` path):
     // MoonLordHead `:25416` origin (191,130), MoonLordHand `:25344-25348` origin
     // (120,180) mirrored to `(width-120,180)`, MoonLordFreeEye `:25523`
     // origin (40,40).
@@ -2296,47 +2302,47 @@ pub(crate) fn npc_anchor_nudge(n: &Npc) -> f32 {
     use NpcKind::*;
     let mut num46 = 0.0;
     // `float num47 = Main.NPCAddHeight(rCurrentNPC);` — the function
-    // multiplies by `scale` ITSELF (`:22184`), and the `:23048` switch then
+    // multiplies by `scale` ITSELF (`:22184`), and the `:23489` switch then
     // adds its own `50 * scale` terms.
     let mut num47 = npc_add_height(n);
     let mut num45 = 0.0;
     match n.kind {
-        // `:22995-22998` — the vanilla 108/124/625 (the Wizard, the
+        // `:23435-23438` — the vanilla 108/124/625 (the Wizard, the
         // Mechanic and the Sea Turtle): `num46 = 2`. The BOUND forms
         // (123/125-safe) are `townNPC = false` and never pass the
-        // `:22995` chain, so `BoundMechanic` must not ride this arm.
+        // `:23435` chain, so `BoundMechanic` must not ride this arm.
         Mechanic | Wizard | SeaTurtle => num46 = 2.0,
-        // W4-c10 roster tail — `:22999-23002`: the Worm 357's draw nudge
+        // W4-c10 roster tail — `:23439-23442`: the Worm 357's draw nudge
         // is its FindFrame `localAI[0]` marker (−2 flat, 0 on a slope —
         // `NPC.cs:72779`/`:72820`/`:72824`). ONLY 357 carries the arm;
         // 448 keeps the 0 default. The EnchantedNightcrawler shares the
         // vanilla id 484 with the DD2 Wither Beast T3 stand-in, so its
-        // `num46 = 2` (`:23019-23021`) rides the shared row below (the
+        // `num46 = 2` (`:23459-23461`) rides the shared row below (the
         // Mechanic/MoonLordCore reused-id precedent).
         Worm => num46 = n.local_ai[0],
-        // `:23007-23010` — 537 (the Sand Slime): `num46 = 2`.
+        // `:23447-23450` — 537 (the Sand Slime): `num46 = 2`.
         SandSlime => num46 = 2.0,
-        // `:23015-23018` — 490 (the Drippler): `num46 = 4`.
+        // `:23455-23458` — 490 (the Drippler): `num46 = 4`.
         Drippler => num46 = 4.0,
-        // `:23020` — 484's `num46 = 2` (W4-c10: the EnchantedNightcrawler
+        // `:23460` — 484's `num46 = 2` (W4-c10: the EnchantedNightcrawler
         // shares the vanilla id — the C# switch keys on `type`).
         EnchantedNightcrawler => num46 = 2.0,
-        // W4-c4 — the `:23011-23013` row for the vanilla type 581
+        // W4-c4 — the `:23451-23454` row for the vanilla type 581
         // (`NPCID.FlyingAntlion`, the Antlion Swarmer): the C# keys the
         // nudge on the type id, and the port now carries a kind at 581
         // (the javelin T2's row above is the historical mis-mapping —
         // its real net id is 562; left untouched, the two kinds ride the
         // same literal exactly like the C#'s single 581 arm). 581 is not
-        // in the `:23166` afterglow group's overwrite list either (the
+        // in the `:23609` afterglow group's overwrite list either (the
         // group draws its own arm — the cited draw-side skip), so the
         // -6 stands alone here too.
         FlyingAntlion => num46 = -6.0,
-        // `:23035-23038` — 606 (the Maggot): `num46 -= 2` (net -2).
+        // `:23475-23478` — 606 (the Maggot): `num46 -= 2` (net -2).
         Maggot => num46 -= 2.0,
-        // `:23039-23042` — 612/613 (the water striders): `num46 -= 2`,
+        // `:23479-23482` — 612/613 (the water striders): `num46 -= 2`,
         // which cancels the `NPCAddHeight` +2 and yields the C#'s 0.
         WaterStrider | GoldWaterStrider => num46 -= 2.0,
-        // W4-c3 — `:23100-23114`'s `case 694`: the Water Bolt Mimic's
+        // W4-c3 — `:23540-23556`'s `case 694`: the Water Bolt Mimic's
         // `num46 -= 2`, plus the book-state adds (closed +16, wake-up the
         // `(int)(16 * num48)` fade). `num48 = 1 - clamp(frame.Y / 40 / 17)`
         // — the sheet's row height is 40 (`Main.npcFrameCount[694]` = 30),
@@ -2355,37 +2361,37 @@ pub(crate) fn npc_anchor_nudge(n: &Npc) -> f32 {
             }
         }
         // W4-c4 merge (E8, research/148 carry-list): the Pufferfish 688
-        // `num46 += 10` (`Main.cs:23115-23117`) + the Orca 692 wet anchor
-        // `num46 = wet ? 6 : 10` (`:23072-23074`) arms RETIRE with the
+        // `num46 += 10` (`Main.cs:23557-23559`) + the Orca 692 wet anchor
+        // `num46 = wet ? 6 : 10` (`:23512-23514`) arms RETIRE with the
         // kinds - d43's merge re-lands them verbatim (the keeper receipt
         // rides the chain-banner + research/148).
-        // `:23114-23116` — the Pufferfish 688's `num46 += 10`. The base
+        // `:23557-23559` — the Pufferfish 688's `num46 += 10`. The base
         // arm was mis-keyed `DD2GoblinT1` (a copy-paste of the -2 row
         // above); the W4-d43 Pufferfish kind exposes it — re-keyed to the
         // real kind (the c4e research/148 keeper fold).
         Pufferfish => num46 += 10.0,
-        // `:23071-23073` — the Orca 692's wet-dependent anchor: `num46`
+        // `:23512-23514` — the Orca 692's wet-dependent anchor: `num46`
         // 10 dry / 6 wet (the c4e research/148 keeper fold; the W4-d43
         // Orca kind exposes it).
         Orca => num46 = if n.wet { 6.0 } else { 10.0 },
-        // `:23060-23071` — 626/627 (the Seahorse pair): dry `num46 = 2`,
+        // `:23500-23511` — 626/627 (the Seahorse pair): dry `num46 = 2`,
         // wet `num46 = -2` (the wet `halfSize` pivot override is
         // pivot-only — see `boss_half_size`'s contract — and these kinds
         // do not rotate, so it has no draw-side effect).
         Seahorse | GoldSeahorse => num46 = if n.wet { -2.0 } else { 2.0 },
-        // `:23077-23091` — the `num47` adds of the same switch.
+        // `:23523-23539` — the `num47` adds of the same switch.
         Plantera => num47 += 26.0,
         BrainOfCthulhu => num47 += 50.0 * n.scale,
-        // `:23087-23090` - type 264 (PlanterasTentacle) `num47 += 2`.
+        // `:23527-23530` - type 264 (PlanterasTentacle) `num47 += 2`.
         PlanterasTentacle => num47 += 2.0,
-        // `:23094-23096` - type 268 (IchorSticker) `num47 += 16`. NB: the
+        // `:23534-23536` - type 268 (IchorSticker) `num47 += 16`. NB: the
         // old `GolemHead | GolemHeadFree` arm was a mis-key; 246/249 have
         // no `num47` row.
         IchorSticker => num47 += 16.0,
-        // `:23097-23099` - type 288 (DungeonSpirit) `num47 += 6`.
+        // `:23537-23539` - type 288 (DungeonSpirit) `num47 += 6`.
         DungeonSpirit => num47 += 6.0,
-        // `:23214-23243` — the DD2 support group's `num47` OVERWRITES: the
-        // javelineers' -8 (`:23224`, types 561/562/563 — the T3 included;
+        // `:23645-23688` — the DD2 support group's `num47` OVERWRITES: the
+        // javelineers' -8 (`:23667-23670`, types 561/562/563 — the T3 included;
         // R-22: DD2JavelinT3's old `NPCAddHeight` 4 was the jellyfish row
         // mis-keyed onto the javelineer and is now 0, so the overwrite
         // carries the real -8), the bombers' -5, the kobold walkers' -4 and
@@ -2394,7 +2400,7 @@ pub(crate) fn npc_anchor_nudge(n: &Npc) -> f32 {
         DD2GoblinBomberT1 | DD2GoblinBomberT2 | DD2GoblinBomberT3 => num47 = -5.0,
         DD2KoboldWalkerT2 | DD2KoboldWalkerT3 => num47 = -4.0,
         DD2WitherBeast | DD2WitherBeastT3 => num47 = -3.0,
-        // `:23210` — the skeletons' materialise strip (566/567) overwrites
+        // `:23645-23650` — the skeletons' materialise strip (566/567) overwrites
         // the base row with -2 (the `case 566/567` arm; 578 is its own row
         // below).
         DD2SkeletonT1 | DD2SkeletonT3 => num47 = -2.0,
@@ -2407,17 +2413,17 @@ pub(crate) fn npc_anchor_nudge(n: &Npc) -> f32 {
         // `num47 = -9f`; its origin also carries the `-4 * spriteDirection`
         // X term (`:23772`, see [`goblin_shark_x_offset`]).
         GoblinShark => num47 = -9.0,
-        // `:23232` — the drakins' -2 (570/571).
+        // `:23679-23683` — the drakins' -2 (570/571).
         DD2DrakinT2 | DD2DrakinT3 => num47 = -2.0,
-        // W4-d40: the `Main.cs:23003-23046` num46/num47 else-if overrides
-        // for the 421-490 band (the generic draw anchor, `:25511`). None of
-        // these kinds appear in the `:23048` halfSize switch or NPCAddHeight,
+        // W4-d40: the `Main.cs:23443-23486` num46/num47 else-if overrides
+        // for the 421-490 band (the generic draw anchor, `:26088`). None of
+        // these kinds appear in the `:23489` halfSize switch or NPCAddHeight,
         // so the rows stand alone (the else-if chain is mutually exclusive).
-        DeadlySphere => num46 = 7.0, // `:23003` type == 467
-        GraniteFlyer => num46 = 14.0, // `:23023` type == 483
-        Mothron => num47 = 22.0, // `:23027` type == 477
-        MothronEgg => num46 -= 2.0, // `:23031` type == 478
-        ThePossessed if n.ai[2] == 1.0 => num46 = 14.0, // `:23043` type == 469 && ai[2] == 1
+        DeadlySphere => num46 = 7.0, // `:23443` type == 467
+        GraniteFlyer => num46 = 14.0, // `:23463` type == 483
+        Mothron => num47 = 22.0, // `:23467` type == 477
+        MothronEgg => num46 -= 2.0, // `:23471` type == 478
+        ThePossessed if n.ai[2] == 1.0 => num46 = 14.0, // `:23483` type == 469 && ai[2] == 1
         // F533 c2109 (a16-098) - `Main.cs:25882-25901` (`else if (type ==
         // 655)` in the body draw): inside `ai[2] == 0`, the +-3.14 wall
         // rotation adds `num47 = 2f` (655 has no `NPCAddHeight` row, so the
@@ -2436,10 +2442,10 @@ pub(crate) fn npc_anchor_nudge(n: &Npc) -> f32 {
     num45 + num46 + num47
 }
 
-/// The generic path's anchor shift: the C#'s drawn top (`Main.cs:25511-25512`)
+/// The generic path's anchor shift: the C#'s drawn top (`Main.cs:26088-26089`)
 /// minus the frame-centred top the match arms produce. The Draw's
 /// `origin = halfSize` cancels the formula's `+ halfSize.Y * scale` term, so
-/// the `:23048`-switch `halfSize` overrides are PIVOT-ONLY — they steer the
+/// the `:23489`-switch `halfSize` overrides are PIVOT-ONLY — they steer the
 /// rotation, never the position — and the net top is
 /// `pos.Y + height - frame_h * scale + 4 + num47 + num46 + gfxOffY` (the
 /// audit's collapse). The v2 model carried the override as a translation
@@ -2452,9 +2458,9 @@ fn generic_anchor_shift_y(n: &Npc, h: f32, frame_h: f32) -> f32 {
     (h - frame_h * n.scale) * 0.5 + 4.0 + npc_anchor_nudge(n) + n.gfx_off_y
 }
 
-/// W4-c3 — the C#'s `num45` X anchor term (`Main.cs:22991`, applied at
-/// `:25511`'s `position.X + ... + num45`). Only the Water Bolt Mimic
-/// (`case 694`, `:23100-23114`) writes it among the ported kinds:
+/// W4-c3 — the C#'s `num45` X anchor term (`Main.cs:23431`, applied at
+/// `:26088`'s `position.X + ... + num45`). Only the Water Bolt Mimic
+/// (`case 694`, `:23540-23556`) writes it among the ported kinds:
 /// `direction`, plus the book-state adds (closed +4, wake-up the
 /// `(int)(4 * num48)` fade). Every other kind keeps 0.
 fn npc_anchor_nudge_x(n: &Npc) -> f32 {
@@ -2531,9 +2537,9 @@ fn tint_bytes(c: [u8; 4]) -> [f32; 4] {
 }
 
 /// W4-d125 draw phase: `Main.DrawNPCDirect_HallowBoss`
-/// (`Main.cs:26471-26652`) — the Empress's dedicated draw. The Centre
-/// anchor (`vector = Center - screenPos`, `:26474`), the GetAlpha 636
-/// tint (`NPC.cs:93501-93505`), the state white-lerp/fade factors, the
+/// (`Main.cs:27083-27269`) — the Empress's dedicated draw. The Centre
+/// anchor (`vector = Center - screenPos`, `:27086`), the GetAlpha 636
+/// tint (`NPC.cs:94787-94791`), the state white-lerp/fade factors, the
 /// phase-2 halo ring (Extra_188, four copies at the pulsing radius) and
 /// the body draw. fix15 H35 wires the wings (`Extra_159`'s 11-row strip at
 /// `scale * 2` and the phase-2 `Extra_187` 8-row strip + its four glow
@@ -2598,8 +2604,8 @@ fn draw_empress(
     let (num4, num7, _num8, _num9, _num5, _num6) =
         ed::hallow_boss_state_factors(n.ai[0], n.ai[1]);
     let body = ed::hallow_boss_body_color(alpha_color, num7);
-    // `:26595` — `color *= num4` lands BEFORE the wing/blob draws and the
-    // body draw (`:26596`/`:26632`). `num4` is 1 outside the ghost states.
+    // `:27210` — `color *= num4` lands BEFORE the wing/blob draws and the
+    // body draw (`:27211`/`:27248`). `num4` is 1 outside the ghost states.
     let mut body_tint = [
         body[0] as f32 / 255.0,
         body[1] as f32 / 255.0,
@@ -2611,7 +2617,7 @@ fn draw_empress(
     }
     let rot = n.rotation;
     let phase2 = n.ai[3] == 1.0 || n.ai[3] == 3.0;
-    // `:26611-26621` — the glow colour (the halo ring and the phase-2 wing
+    // `:27226-27236` — the glow colour (the halo ring and the phase-2 wing
     // ghosts both read it).
     let glow = ed::empress_glow_color(global_time, enraged, num4, opacity);
     let glow_tint = [
@@ -2622,14 +2628,14 @@ fn draw_empress(
     ];
     let pulse = ed::empress_glow_pulse(global_time);
     let scale = n.scale;
-    // `halfSize` (`Main.cs:22994`): the NPC frame half (`166/2`,
+    // `halfSize` (`Main.cs:23434`): the NPC frame half (`166/2`,
     // `352/2/2` = `(83, 88)`), NOT any overlay sheet's own half, times
     // `npc.scale`. Every body/wing/arm/halo layer below uses it as origin.
     let half = ed::empress_half_size(tex.w, frame_h, scale);
     let mut quads = 0u32;
 
-    // `:26477-26478`/`:26596` — the `Extra_159` 11-frame wing/aura strip,
-    // and `:26602-26604` — the `Extra_157` shader-pass body copy (the port
+    // `:27090`/`:27211` — the `Extra_159` 11-frame wing/aura strip,
+    // and `:27217-27219` — the `Extra_157` shader-pass body copy (the port
     // draws it with the same 11-row rect and the plain tint; the compiled
     // HallowBoss effect is not in the decompile).
     let wing_row = ed::hallow_boss_wing_frame(n.local_ai[0], 11).max(0) as u32;
@@ -2640,7 +2646,7 @@ fn draw_empress(
             flip_uv(npc_frame_uv(w, fh, wing_row), n.sprite_dir > 0),
         )
     });
-    // `:26482`/`:26575`/`:26602-26604` — the `Extra_157` shader body copy
+    // `:27094`/`:27189`/`:27217-27219` — the `Extra_157` shader body copy
     // is drawn with `rectangle` from `Extra_159` (both 195x1221, 11 rows),
     // so it reuses the `wings` size/origin. Latent coupling: both sheets pack
     // together; if `Extra_159` ever drops, this gating would drop the copy
@@ -2649,7 +2655,7 @@ fn draw_empress(
         let fh = b.h / 11.0;
         flip_uv(npc_frame_uv(b, fh, wing_row), n.sprite_dir > 0)
     });
-    // `:26622-26631` — the `Extra_187` 8-frame phase-2 wings.
+    // `:27237-27247` — the `Extra_187` 8-frame phase-2 wings.
     let p2 = if phase2 {
         assets.empress_phase2_wings.as_ref().map(|p| {
             let fh = p.h / 8.0;
@@ -2662,12 +2668,12 @@ fn draw_empress(
     } else {
         None
     };
-    // `:26483-26497` — the two 7-row arm chains and their picked frames.
+    // `:27095-27109` — the two 7-row arm chains and their picked frames.
     let expert = ctx.map(|c| c.expert).unwrap_or(false);
     let arm_draws = ed::hallow_boss_arm_draws(n.ai[0], n.ai[1], n.ai[3], expert);
     let arm_left = assets.empress_arm_left.as_ref().map(|a| (a, a.h / 7.0));
     let arm_right = assets.empress_arm_right.as_ref().map(|a| (a, a.h / 7.0));
-    // `:26632` — the body frame at Centre.
+    // `:27248` — the body frame at Centre.
     let body_uv = flip_uv(npc_frame_uv(tex, frame_h, n.frame()), n.sprite_dir > 0);
     let body_size = [tex.w * scale, frame_h * scale];
     // The arm layer push (both loops use the same size/origin).
@@ -2684,7 +2690,7 @@ fn draw_empress(
         }
     };
 
-    // `:26523-26594` — the state-8/9 dash trail and state-10 sun ring: per
+    // `:27135-27209` — the state-8/9 dash trail and state-10 sun ring: per
     // ghost, the wings + Extra_157 + phase-2 wings + body + both arms, all
     // at `vector + offset` with `color2`. The ring helpers read
     // `Main.timeForVisualEffects` (game ticks), so `anim_time` (seconds)
@@ -2734,7 +2740,7 @@ fn draw_empress(
             push_arm(r, pos, is_left, frame, tint, &mut quads);
         }
     }
-    // `:26596` — the aura/wings with `color` (after `*= num4`).
+    // `:27211` — the aura/wings with `color` (after `*= num4`).
     if let Some((wsize, wuv)) = wings {
         push_centered(
             r,
@@ -2750,7 +2756,7 @@ fn draw_empress(
         );
         quads += 1;
     }
-    // `:26602-26604` — the `Extra_157` shader body copy (plain tint).
+    // `:27217-27219` — the `Extra_157` shader body copy (plain tint).
     if let (Some(suv), Some((wsize, _))) = (shader_body, wings) {
         push_centered(
             r,
@@ -2766,7 +2772,7 @@ fn draw_empress(
         );
         quads += 1;
     }
-    // `:26622-26631` — the phase-2 wings: the primary copy + four glow
+    // `:27237-27247` — the phase-2 wings: the primary copy + four glow
     // ghosts at the pulsing halo radius (origin = halfSize).
     if let Some((psize, puv)) = p2 {
         push_centered(r, vector, psize, half, puv, body_tint, rot, camera, zoom, screen);
@@ -2780,10 +2786,10 @@ fn draw_empress(
             num16 += 0.25;
         }
     }
-    // `:26632` — the body at Centre, origin = halfSize, scale = npc.scale.
+    // `:27248` — the body at Centre, origin = halfSize, scale = npc.scale.
     push_centered(r, vector, body_size, half, body_uv, body_tint, rot, camera, zoom, screen);
     quads += 1;
-    // `:26633-26640` — the `Extra_188` halo ring (four copies), origin =
+    // `:27249-27257` — the `Extra_188` halo ring (four copies), origin =
     // halfSize and `npc.scale` (NOT the halo sheet's own half, J4-4).
     if phase2 {
         if let Some(halo) = assets.empress_halo.as_ref() {
@@ -2799,7 +2805,7 @@ fn draw_empress(
             }
         }
     }
-    // `:26641-26651` — the final arm pair with `color` (after `*= num4`).
+    // `:27258-27268` — the final arm pair with `color` (after `*= num4`).
     for &(is_left, frame) in &arm_draws {
         push_arm(r, vector, is_left, frame, body_tint, &mut quads);
     }
@@ -3196,12 +3202,13 @@ fn pumpking_blade_chain(n: &Npc, carrier: Option<(f32, f32)>) -> [(f32, f32, f32
         };
         let dx = ccx - vx - side * n.ai[0];
         let dy = ccy - 30.0 - vy + down;
-        // `92f / (float)Math.Sqrt(...)` — NO max-1 floor (a zero-length
-        // vector reads NaN in the C# too — kept verbatim).
-        let scale = len / (dx * dx + dy * dy).sqrt();
+        // `92f / (float)Math.Sqrt(...)` — sum of squares in f32, sqrt in
+        // f64 narrowed once to f32, then the f32 divide. NO max-1 floor
+        // (a zero-length vector reads NaN in the C# too — kept verbatim).
+        let scale = len / ((dx * dx + dy * dy) as f64).sqrt() as f32;
         vx += dx * scale;
         vy += dy * scale;
-        *slot = (vx, vy, dy.atan2(dx) - 1.57);
+        *slot = (vx, vy, (dy as f64).atan2(dx as f64) as f32 - 1.57);
         if i == 0 {
             // `:23124-23125` — the half-step advance before link 1 (the
             // origin ends 1.5× the 92-step from the start).
@@ -3237,10 +3244,10 @@ fn prime_limb_bones(n: &Npc, head: Option<(f32, f32)>) -> [(f32, f32, f32); 2] {
         // seat side before the length scale.
         let dx = hx - vx - side * n.ai[0];
         let dy = hy - vy + down;
-        let scale = len / (dx * dx + dy * dy).sqrt();
+        let scale = len / ((dx * dx + dy * dy) as f64).sqrt() as f32;
         vx += dx * scale;
         vy += dy * scale;
-        *slot = (vx, vy, dy.atan2(dx) - 1.57);
+        *slot = (vx, vy, (dy as f64).atan2(dx as f64) as f32 - 1.57);
         if i == 0 {
             // `:23248-23252` — the half-step advance before link 1.
             vx += dx * scale / 2.0;
@@ -3252,21 +3259,19 @@ fn prime_limb_bones(n: &Npc, head: Option<(f32, f32)>) -> [(f32, f32, f32); 2] {
 
 /// F459 c2082 (a16-013) — `Main.npc[(int)ai[1]]` for the `type == 36`
 /// Skeletron hand (`Main.cs:23134-23135`): the slot's top-left plus its
-/// INTEGER box halves (`(float)(width / 2)`). The port's hand spawn does not
-/// write `ai[1]` yet, so an invalid or non-head slot falls back to the live
-/// Skeletron head (the Prime-bone convention); with none the C#'s default
-/// empty slot (`(0, 0)`, zero box) is kept.
+/// INTEGER box halves (`(float)(width / 2)`). The C# reads the slot
+/// UNCONDITIONALLY — no kind/hp filter and no live-head fallback
+/// (`NPC.cs:22040`/`:22045` writes the head's slot into `ai[1]`). The
+/// port's hand spawn stores the head's stable `uid + 1` in `ai[1]`
+/// (`world_sim/npcs.rs` uid convention), so the slot resolves by uid;
+/// an unresolved id keeps the C#'s empty-slot (`(0, 0)`, zero box) read.
 fn skeletron_hand_head(npcs: &[Npc], n: &Npc) -> (f32, f32, i32, i32) {
     let head = if n.ai[1] >= 0.0 {
-        npcs.get(n.ai[1] as usize)
-            .filter(|c| c.kind == NpcKind::SkeletronHead && c.hp > 0)
+        let id = n.ai[1] as u32;
+        npcs.iter().find(|c| c.uid != 0 && c.uid + 1 == id)
     } else {
         None
-    }
-    .or_else(|| {
-        npcs.iter()
-            .find(|c| c.kind == NpcKind::SkeletronHead && c.hp > 0)
-    });
+    };
     head.map_or((0.0, 0.0, 0, 0), |c| {
         let (cw, ch) = c.size();
         (c.x, c.y, cw as i32, ch as i32)
@@ -3321,14 +3326,14 @@ fn plantera_chain_links(
     // centre deltas (no `netOffset`).
     let mut dx = to.0 - x;
     let mut dy = to.1 - y;
-    let rot = dy.atan2(dx) - 1.57;
+    let rot = (dy as f64).atan2(dx as f64) as f32 - 1.57;
     let mut out = Vec::new();
     let mut more = true;
     while more {
         // `:22814-22821` — num9 = 16, num10 = 32; the short tail shrinks
         // to `(int)num11 − 32 + 16`.
         let mut h = 16.0f32;
-        let mut dist = (dx * dx + dy * dy).sqrt();
+        let mut dist = ((dx * dx + dy * dy) as f64).sqrt() as f32;
         if dist < 32.0 {
             h = (dist as i32) as f32 - 32.0 + 16.0;
             more = false;
@@ -3349,7 +3354,7 @@ fn plantera_chain_links(
         // `netOffset` (the pre-loop `:22808-22809` deltas do not).
         dx = to.0 + net_offset.0 - x;
         dy = to.1 + net_offset.1 - y;
-        dist = (dx * dx + dy * dy).sqrt();
+        dist = ((dx * dx + dy * dy) as f64).sqrt() as f32;
         if dist <= 0.0 {
             break;
         }
@@ -5052,7 +5057,7 @@ pub(crate) fn player_draw_layers(
     let shadow = super::player_layers::draw_shadow_for(player.invis, swing);
     player_draw_layers_with_shadow(
         assets, lookups, player, held, armor, light, style, anim_time, shadow,
-        local_misc_counter, world,
+        local_misc_counter, world, None,
     )
 }
 
@@ -5076,6 +5081,13 @@ fn player_draw_layers_with_shadow(
     shadow: f32,
     local_misc_counter: u32,
     world: &tr_core::world::World,
+    // `Player.GetHairColor`/`DrawPlayer_38_EyebrellaCloud` sample the RAW
+    // `drawPlayer.position` (`Player.cs:56617`, `PlayerDrawLayers.cs:4172`):
+    // a ghost copy passes the live player's `(tx, ty_hair, ty_eyebrella)`
+    // here while its shifted position drives the body/armour light and the
+    // layer placement (`LegacyPlayerRenderer.DrawPlayer` moves only
+    // `drawPosition`, never `drawPlayer.position`).
+    raw_hair_tiles: Option<(i32, i32, i32)>,
 ) -> Vec<LayerSprite> {
     // `PlayerDrawLayers.cs:3159-3171`: `num = heldItem.type`, then under
     // `UsingBiomeTorches` item 8/966 remaps to the biome torch / campfire
@@ -5174,7 +5186,8 @@ fn player_draw_layers_with_shadow(
     // `DrawPlayer_38_EyebrellaCloud` (`PlayerDrawLayers.cs:4172`) sample their
     // light from the RAW `player.position`, NOT the mount/sit/sleep/gfx
     // adjusted draw `Position` above (`PlayerDrawSet.Position`).
-    let (raw_tx, ty_hair, ty_eyebrella) = hair_cloud_light_tiles(player);
+    let (raw_tx, ty_hair, ty_eyebrella) =
+        raw_hair_tiles.unwrap_or_else(|| hair_cloud_light_tiles(player));
     // `PlayerDrawSet.cs:441`: `colorHair = GetImmuneAlpha(GetHairColor(), ...)`
     // lights the hair at `((position.X + width*0.5)/16, (position.Y +
     // height*0.25)/16)` (`Player.cs:56617`).
@@ -5547,7 +5560,7 @@ fn armor_effect_ghosts(
     player: &Player,
     armor: ArmorKinds,
     anim_time: f32,
-    ghost_seed: u64,
+    rng: &mut tr_core::unified_random::UnifiedRandom,
 ) -> Vec<crate::player_dodge_draw::DodgeGhost> {
     fn push_ring(ghosts: &mut Vec<crate::player_dodge_draw::DodgeGhost>, fade: f32) {
         let spread = fade * 5.0;
@@ -5788,10 +5801,12 @@ fn armor_effect_ghosts(
         }
     }
     if subtle {
-        // `:426-431`: 4 copies of `Main.rand.Next(-20, 21) * 0.1` per axis
-        // (a per-frame shake). The port reproduces it with the frame-pinned
-        // RNG (the `shadowDodgeCount` convention), not the global stream.
-        let mut rng = tr_core::unified_random::UnifiedRandom::new(ghost_seed as i32);
+        // `LegacyPlayerRenderer.cs:429-436`: 4 copies of
+        // `Main.rand.Next(-20, 21) * 0.1` per axis (a per-frame shake). The
+        // port reproduces it with the frame-pinned RNG (the `shadowDodgeCount`
+        // convention), not the global stream; the stream is shared with the
+        // shadow-dodge pair below (`:457`, `:459`) in C# order — subtle's 8
+        // draws first, then the 2 `Next(-10, 11)` rolls.
         for _ in 0..4 {
             let jx = rng.next_range(-20, 21) as f32 * 0.1;
             let jy = rng.next_range(-20, 21) as f32 * 0.1;
@@ -5865,9 +5880,13 @@ pub(crate) fn draw_dodge_afterimages(
     // `-velocity * (2 + n*2)` (the `DrawGhost` convention) — a documented
     // approximation. The ghost fade is the deterministic `global_time` saw
     // (the C# steps `ghostFade` ±0.075 outlines / ±0.025 forbidden per draw).
-    ghosts.extend(armor_effect_ghosts(player, armor, anim_time, ghost_seed));
+    // One frame-pinned stream for the whole afterimage block, as C# shares one
+    // `Main.rand` across the subtle shake (`:429-436`, 8 draws) and the
+    // shadow-dodge pair (`:453-460`, 2 draws); the stream order is C#
+    // (outlines -> ... -> subtle -> shadow dodge -> brain).
+    let mut rng = tr_core::unified_random::UnifiedRandom::new(ghost_seed as i32);
+    ghosts.extend(armor_effect_ghosts(player, armor, anim_time, &mut rng));
     if player.shadow_dodge_count > 0.0 {
-        let mut rng = tr_core::unified_random::UnifiedRandom::new(ghost_seed as i32);
         if let Some(pair) = crate::player_dodge_draw::shadow_dodge_ghosts(
             player.shadow_dodge_count,
             &mut rng,
@@ -5882,10 +5901,17 @@ pub(crate) fn draw_dodge_afterimages(
         return 0;
     }
     let mut quads = 0;
+    // `LegacyPlayerRenderer.DrawPlayer` (`:296/457/459/471`) reuses the SAME
+    // `drawPlayer` for every copy and only moves the `position` argument, so
+    // the port clones once and shifts `x/y` per ghost instead of deep-cloning
+    // `Player` for each one (~20+ copies per frame).
+    let mut copy = player.clone();
+    // The hair/eyebrella light samples stay on the live player's raw position
+    // (`Player.cs:56617`: `drawPlayer.position` is never moved by the ghost).
+    let raw_hair_tiles = Some(hair_cloud_light_tiles(player));
     for g in ghosts {
-        let mut copy = player.clone();
-        copy.x += g.offset.x;
-        copy.y += g.offset.y;
+        copy.x = player.x + g.offset.x;
+        copy.y = player.y + g.offset.y;
         // The ghost is a full `DrawPlayer` at the offset position with the
         // ghost's shadow as the `DrawPlayer` shadow argument
         // (`LegacyPlayerRenderer.cs:296/457/459/471`: `0.5+0.2j`, the
@@ -5899,7 +5925,7 @@ pub(crate) fn draw_dodge_afterimages(
         // held item, so the ghost copies pass an empty hand.
         let mut layers = player_draw_layers_with_shadow(
             assets, lookups, &copy, None, armor, light, style, anim_time, g.shadow,
-            player.misc_counter, world,
+            player.misc_counter, world, raw_hair_tiles,
         );
         // `DrawPlayer_36_CTG` (`:4053`), `DrawPlayer_26_SolarShield` (`:3132`)
         // and `DrawPlayer_37_BeetleBuff` (`:4132`) all early-return on
@@ -6152,10 +6178,20 @@ pub(crate) fn draw_player_preview(
         .flatten()
         .or(assets.hair);
     let hair_set = hair_settings(-1, -1, -1, hair_style);
+    // `PlayerDrawHeadSet.cs:186` (`GetHairDrawOffset`) + `Player.cs:4538-4550`
+    // + `PlayerDrawHeadLayers.cs:100/251/393`: both hair layers add
+    // `hairOffset` (style 163 `(0,-2)` without hat-hair, 164 `(-2,0) * dir`);
+    // the preview faces right (`direction = 1`), and the offset scales with
+    // the preview (`DrawPlayer_ScaleDrawData`).
+    let hair_off = hair_draw_offset(hair_style, hair_set.hat_hair, 1.0, 1.0);
+    let hair_pos = [
+        body_pos[0] + hair_off[0] * scale,
+        body_pos[1] + hair_off[1] * scale,
+    ];
     if let Some(tex) = preview_hair.as_ref() {
         if hair_set.back_hair_draw && !hair_set.hide_hair {
             let uv = flip_uv(hair_uv(tex, body), false);
-            r.push_ui_sprite(body_pos, [40.0 * scale, 54.0 * scale], uv, hair);
+            r.push_ui_sprite(hair_pos, [40.0 * scale, 54.0 * scale], uv, hair);
             quads += 1;
         }
     }
@@ -6229,7 +6265,7 @@ pub(crate) fn draw_player_preview(
     if let Some(tex) = preview_hair.as_ref() {
         let hair_h = if hair_set.back_hair_draw { 26.0 } else { 54.0 };
         let uv = flip_uv(hair_uv_height(tex, body, hair_h), false);
-        r.push_ui_sprite(body_pos, [40.0 * scale, hair_h * scale], uv, hair);
+        r.push_ui_sprite(hair_pos, [40.0 * scale, hair_h * scale], uv, hair);
         quads += 1;
     }
     // `DrawPlayer_28_ArmOverItemComposite` (`:3713-3715`, `:3784-3826`): with
@@ -6535,7 +6571,7 @@ pub(crate) fn draw_player_map_icon(
     // classification. `HairFrame` (`:82-90`) is `bodyFrameMemory` with
     // `Height--` = 55; `hairFrame.Y -= 336` clamps to row 0 (`:94-99`).
     let hs = hair_settings(head, face, face_head, player.hair);
-    let hair_offset = hair_draw_offset(player.hair, hs.hat_hair, player.facing as f32);
+    let hair_offset = hair_draw_offset(player.hair, hs.hat_hair, player.facing as f32, player.grav_dir);
     let mut helmet_offset = helmet_draw_offset(head, player.hair, player.facing as f32);
     let addon = map_helmet_face_head_addon(head, face_head, dir);
     helmet_offset[0] += addon[0];
@@ -9210,11 +9246,16 @@ pub(crate) fn draw_npcs(
     };
     // R-23: `Main.cs:22748` walks `maxNPCs-1 -> 0`, so the lowest slot is
     // drawn last (on top). The ascending walk reversed the overlap order.
-    // The MoonMoon pass is the exception: `DrawCachedNPCs` walks its cached
-    // list forward (`Main.cs:38191`). The Golem family's reverse spawn slot
-    // is restored by `npc_draw_order` (c2104).
+    // The cached passes are the exceptions: `DrawCachedNPCs` walks its cached
+    // list forward (`Main.cs:38191`), and `CacheNPCDraws` fills the
+    // BehindNonSolid list slot-ascending (`Main.cs:39115/39174-39176`), so
+    // both MoonMoon and the Eternia Crystal pass keep ascending order
+    // (c19875). The Golem family's reverse spawn slot is restored by
+    // `npc_draw_order` (c2104).
     let order: Vec<usize> = if pass == NpcDrawPass::MoonMoon {
         moon_order
+    } else if pass == NpcDrawPass::BehindNonSolid {
+        (0..npcs.len()).collect()
     } else {
         npc_draw_order(npcs)
     };
@@ -9280,18 +9321,19 @@ pub(crate) fn draw_npcs(
         // `Lighting.cs:216-242`: `(int)(v * GlobalBrightness * 255)` clamp
         // 255); the port's `shade` already applied the brightness + clamp,
         // so the byte round-trip is the `pylons.rs::color_bytes` convention.
-        // MINIMAL-DELTA GATE (ANALYSIS): the round-trip runs ONLY when the
-        // chain is non-identity (a debuff flag armed AND canDisplayBuffs, or
-        // the Hunter-potion floor: `PerspectivePlayer.detectCreature` +
-        // `lifeMax > 1`) — a clean, unlit NPC keeps the pre-wiring float
-        // shade bit-for-bit (the C#'s unconditional GetColor byte
-        // quantisation is a residual fidelity item, recorded). The chain is
-        // PURE (zero RNG); the G6 `npc_key` hashes the tint-relevant buff bar
-        // (`npc.rs::render_key` → `npc_hunter_tint::tint_key`) and, while the
-        // potion is armed, `npc_hunter_tint::hunter_key` (`hunter_active`
-        // rides `EmpressDrawCtx::hunter_active`). The behind-tiles black-out
-        // scan (`Main.cs:23362-23377`) that PRECEDES the chain in C# is
-        // WIRED above (the same window).
+        // UNCONDITIONAL round-trip (c19876): C# `Main.cs:23379` calls
+        // `GetNPCColorTintedByBuffs(npcColor)` for EVERY NPC on the byte
+        // colour `Lighting.GetColor` produced. `GetNPCColorTintedByBuffs`
+        // itself returns early when `!canDisplayBuffs` (`NPC.cs:92284-92287`),
+        // otherwise the chain (identity when no flag is set) runs on the byte
+        // colour. `hunter_active` is the perspective player's
+        // `detectCreature` (`EmpressDrawCtx::hunter_active`, fed from
+        // `player.detect_creature` by the world-draw constructors). The chain
+        // is PURE (zero RNG); the G6 `npc_key` hashes the tint-relevant buff
+        // bar (`npc.rs::render_key` → `npc_hunter_tint::tint_key`) and, while
+        // the potion is armed, `npc_hunter_tint::hunter_key`. The behind-tiles
+        // black-out scan (`Main.cs:23362-23377`) that PRECEDES the chain in
+        // C# is WIRED above (the same window).
         let c = {
             let hunter_active = empress_ctx.map_or(false, |e| e.hunter_active);
             let f = if hunter_active {
@@ -9300,10 +9342,7 @@ pub(crate) fn draw_npcs(
             } else {
                 crate::npc_hunter_tint::tint_flags_from_buffs(n)
             };
-            if f.can_display_buffs
-                && (crate::npc_hunter_tint::tint_key(n) != 0
-                    || (f.hunter_active && f.life_max_gt_1))
-            {
+            if f.can_display_buffs {
                 let bytes = [
                     (c[0] * 255.0) as u8,
                     (c[1] * 255.0) as u8,
@@ -9335,7 +9374,10 @@ pub(crate) fn draw_npcs(
                 let num92 = n.ai[1] as i32;
                 let num95 = num92 % 55;
                 let mut num96 = num92 / 55;
-                if n.sprite_dir == 1 {
+                // c19877-c19880: `Main.cs:24085` tests `direction == 1` (the
+                // port's `facing`; AI_126 writes only `facing`, never
+                // `sprite_dir`, which stays at its -1 default).
+                if n.facing == 1 {
                     num96 += 3;
                 }
                 let center = snap_to_screen(
@@ -13519,6 +13561,74 @@ pub(crate) fn draw_npcs(
         } else {
             r.push_sprite(snap_to_screen(pos, camera, zoom, screen), size, uv, tint);
         }
+        // c19881/c19882 — `Main.cs:25215-25248`: the Flying Dutchman (491)
+        // draws its six `Extra[40..45]` overlays (flags/sails/rigging) AFTER
+        // the hull quad, at `Center + offset * vector26` rotated by
+        // `n.rotation`, frame row from `num132 = (int)localAI[3] / 8`,
+        // `vector26.X = -1` when the generic sprite is flipped (the port's
+        // `flip_dir > 0`), origin/scale/GetAlpha tint as C#. The attached
+        // NPC_492 cannon draws (`:25248-25264`) stay out of scope: the port
+        // draws each 492 through its own kind arm (docs/ANALYSIS.md).
+        if n.kind == NpcKind::FlyingDutchman {
+            let num132 = n.local_ai[3] as i32 / 8;
+            let rot = n.rotation;
+            let (s, co) = rot.sin_cos();
+            let mirror = if flip_dir > 0 { -1.0 } else { 1.0 };
+            let mut push_extra = |slot: usize, rows: u32, row: i32, off: [f32; 2], origin_y: u8| {
+                let Some(t) = assets.dutchman_extra[slot].as_ref() else {
+                    return;
+                };
+                let row = row.rem_euclid(rows as i32) as u32;
+                let fw = t.w;
+                let fh = t.h / rows as f32;
+                let uv = flip_uv(strip_row_uv(t, rows, row), flip_dir > 0);
+                let ox = off[0] * mirror;
+                let oy = off[1];
+                let pivot = [
+                    cx + (ox * co - oy * s),
+                    cy + (ox * s + oy * co),
+                ];
+                let origin = [
+                    fw * 0.5 * scale,
+                    match origin_y {
+                        0 => fh * scale,
+                        1 => 10.0 * scale,
+                        _ => 0.0,
+                    },
+                ];
+                push_centered(
+                    r,
+                    pivot,
+                    [fw * scale, fh * scale],
+                    origin,
+                    uv,
+                    tint,
+                    rot,
+                    camera,
+                    zoom,
+                    screen,
+                );
+                quads += 1;
+            };
+            // Extra[40]: 1 copy at (102, -384), origin = frame.Size() * (0.5, 1).
+            push_extra(0, 4, num132 % 4, [102.0, -384.0], 0);
+            // Extra[41]: 5 copies at (-96 + 34*i, 40), origin = (0.5, 0) + (0, 10).
+            for i in 0..5 {
+                push_extra(1, 8, num132 % 8, [-96.0 + 34.0 * i as f32, 40.0], 1);
+            }
+            // Extra[42]: 2 copies at (158 - 106*i, -302), origin = (0.5, 0).
+            for i in 0..2 {
+                push_extra(2, 4, num132 % 4, [158.0 - 106.0 * i as f32, -302.0], 2);
+            }
+            // Extra[43]: 2 copies at (42 - 178*i, -444), origin = (0.5, 0).
+            for i in 0..2 {
+                push_extra(3, 4, num132 % 4, [42.0 - 178.0 * i as f32, -444.0], 2);
+            }
+            // Extra[44]: 1 copy at (-134, -302), origin = (0.5, 0).
+            push_extra(4, 4, num132 % 4, [-134.0, -302.0], 2);
+            // Extra[45]: 1 copy at (-60, -330), row (2 + num132) % 4.
+            push_extra(5, 4, (2 + num132) % 4, [-60.0, -330.0], 2);
+        }
         // c19926/c19931 — `Main.cs:23870-24001`: the afterglow block's
         // post-body overlays (661 hsl ring + White*0.1, 546 Extra[76],
         // 618 Extra[129]; 541's GlowMask[216] and 426/427's glow masks are
@@ -14262,39 +14372,53 @@ pub(crate) fn draw_npcs(
         // body's own anchor/frame, then nine `110 - i*10` grey copies at
         // `rand.Next(-10, 11) * 0.2` per axis. The face pass uses the RAW
         // `Color.White` (not `GetAlpha`), so the body's alpha fade does not
-        // dim it. `Main.rand` is a global
+        // dim it. C# passes `rCurrentNPC.rotation` and `origin = halfSize`
+        // for the face AND every copy (`:26256`/`:26261`), so the overlay
+        // rides the same rotated-pivot path as the body/Wraith overlay
+        // (copy jitter is added to the top-left before the pivot, matching
+        // C#'s `+ vector66`). `Main.rand` is a global
         // stream the port cannot share across passes; the jitter rolls from
-        // a per-NPC frame-pinned `UnifiedRandom` (the sparkle convention).
+        // a per-NPC frame-pinned `UnifiedRandom` (the sparkle convention) —
+        // recorded deviation in docs/ANALYSIS.md "The Pumpking face overlay".
         if n.kind == NpcKind::Pumpking {
             if let Some(face) = assets.pumpking_face.as_ref() {
                 let fuv = flip_uv(npc_frame_uv(face, frame_h, n.frame()), flip_dir > 0);
-                r.push_sprite(
-                    snap_to_screen(pos, camera, zoom, screen),
-                    size,
-                    fuv,
-                    [1.0, 1.0, 1.0, 1.0],
-                );
-                quads += 1;
+                let origin = npc_rotation_origin(n, frame_h, size);
                 let mut rng = tr_core::unified_random::UnifiedRandom::new(
                     (n.uid as i32)
                         .wrapping_mul(0x9E37)
                         .wrapping_add(n.frame() as i32),
                 );
-                for i in 1..10u32 {
-                    let k = (110 - i * 10) as f32 / 255.0;
-                    let jx = rng.next_range(-10, 11) as f32 * 0.2;
-                    let jy = rng.next_range(-10, 11) as f32 * 0.2;
-                    r.push_sprite(
-                        snap_to_screen(
-                            [pos[0] + jx, pos[1] + jy],
+                for i in 0..10u32 {
+                    let (copy_pos, color) = if i == 0 {
+                        (pos, [1.0, 1.0, 1.0, 1.0])
+                    } else {
+                        let k = (110 - i * 10) as f32 / 255.0;
+                        let jx = rng.next_range(-10, 11) as f32 * 0.2;
+                        let jy = rng.next_range(-10, 11) as f32 * 0.2;
+                        ([pos[0] + jx, pos[1] + jy], [k, k, k, k])
+                    };
+                    if n.rotation != 0.0 {
+                        let pivot = snap_to_screen(
+                            [copy_pos[0] + origin[0], copy_pos[1] + origin[1]],
                             camera,
                             zoom,
                             screen,
-                        ),
-                        size,
-                        fuv,
-                        [k, k, k, k],
-                    );
+                        );
+                        let (s, co) = n.rotation.sin_cos();
+                        let top_left = [
+                            pivot[0] - (origin[0] * co - origin[1] * s),
+                            pivot[1] - (origin[0] * s + origin[1] * co),
+                        ];
+                        r.push_sprite_rot(top_left, size, fuv, color, n.rotation);
+                    } else {
+                        r.push_sprite(
+                            snap_to_screen(copy_pos, camera, zoom, screen),
+                            size,
+                            fuv,
+                            color,
+                        );
+                    }
                     quads += 1;
                 }
             }
@@ -14390,13 +14514,15 @@ mod anchor_tests {
         }
     }
 
-    /// W4-d42 rotation census (research/238 §7) — the draw gate CONSUMES
-    /// the writers: the seven IN kinds' ported machines write `rotation`
-    /// (the FindFrame arms / the BloodSquid's hover Aim preset), and
-    /// `npc_rotation_allowed` admits exactly those seven. The 25 OUT
-    /// kinds' ported machines write no tilt (the unwired 111-119 idle
-    /// stand-ins included — 594/618/626/627 join with their axis-wiring
-    /// commits) and stay OUT even with a rotation forced on.
+    /// W4-d42 rotation census (research/238 §7) — `npc_rotation_allowed` is a
+    /// test-only CENSUS of the kinds whose ported machines write `rotation`
+    /// (the FindFrame arms / the BloodSquid's hover Aim preset), NOT the
+    /// draw gate: the body draw takes the rotated path on `n.rotation != 0.0`
+    /// alone (C# `Main.cs:26089` passes `rCurrentNPC.rotation` for every
+    /// NPC). The seven IN kinds write rotation and the census admits exactly
+    /// those seven. The 25 OUT kinds' ported machines write no tilt (the
+    /// unwired 111-119 idle stand-ins included — 594/618/626/627 join with
+    /// their axis-wiring commits) and stay OUT of the census.
     /// WRITTEN NOT RUN (code-only mode).
     #[test]
     fn w4_d42_the_rotation_gate_consumes_the_writers() {
@@ -14415,9 +14541,10 @@ mod anchor_tests {
                 (n.rotation - vx * 0.1).abs() < 1e-6,
                 "{kind:?}: the machine writes vx*0.1"
             );
-            assert!(npc_rotation_allowed(kind), "{kind:?}: the gate admits it");
-            // The gate + non-zero rotation is exactly the draw's rotated-path
-            // condition (`n.rotation != 0.0 && npc_rotation_allowed(kind)`).
+            assert!(npc_rotation_allowed(kind), "{kind:?}: the census admits it");
+            // The census admits a kind whose machine writes rotation, and
+            // non-zero rotation is the draw's rotated-path condition
+            // (`n.rotation != 0.0` alone — C# `Main.cs:26089`).
             assert!(n.rotation != 0.0 && npc_rotation_allowed(n.kind));
         }
         // The 593 walker's air tilt (`NPC.cs:75957-75959`: vy > 4 only).
@@ -14460,9 +14587,10 @@ mod anchor_tests {
         // npc_ai::tests::w4_d42_the_blood_squid_hover_writes_the_aim_tilt
         // (the `HoverParams::BLOOD_SQUID` preset, `NPC.cs:50643-50646`).
         assert!(npc_rotation_allowed(NpcKind::BloodSquid));
-        // The 25 OUT kinds: the gate refuses them even with a non-zero
-        // rotation forced on (their ported machines never write one — a
-        // forced value must not leak into a rotated draw). 594/618/626/627
+        // The 25 OUT kinds: the census refuses them (their ported machines
+        // never write a rotation). The census is not a draw gate — a forced
+        // rotation on an OUT kind would still take the rotated path, as in
+        // C# (Main.cs:26089). 594/618/626/627
         // have C# writers (AI_113/117/118) but their port arms are the
         // unwired `{}` stand-ins — they join with the axis wiring.
         for kind in [
@@ -14562,18 +14690,18 @@ mod anchor_tests {
         let (sx, sy) = (121.0f32, 120.0f32);
         let dx0 = 545.0 - sx - 200.0;
         let dy0 = 250.0 - sy + 130.0;
-        let s0 = 92.0 / (dx0 * dx0 + dy0 * dy0).sqrt();
+        let s0 = 92.0 / ((dx0 * dx0 + dy0 * dy0) as f64).sqrt() as f32;
         let (x0, y0) = (sx + dx0 * s0, sy + dy0 * s0);
         assert!((links[0].0 - x0).abs() < 1e-3, "x0 {}", links[0].0);
         assert!((links[0].1 - y0).abs() < 1e-3, "y0 {}", links[0].1);
-        assert!((links[0].2 - (dy0.atan2(dx0) - 1.57)).abs() < 1e-6);
+        assert!((links[0].2 - ((dy0 as f64).atan2(dx0 as f64) as f32 - 1.57)).abs() < 1e-6);
         let (ax, ay) = (x0 + dx0 * s0 / 2.0, y0 + dy0 * s0 / 2.0);
         let dx1 = 545.0 - ax - 50.0;
         let dy1 = 250.0 - ay + 80.0;
-        let s1 = 60.0 / (dx1 * dx1 + dy1 * dy1).sqrt();
+        let s1 = 60.0 / ((dx1 * dx1 + dy1 * dy1) as f64).sqrt() as f32;
         assert!((links[1].0 - (ax + dx1 * s1)).abs() < 1e-3);
         assert!((links[1].1 - (ay + dy1 * s1)).abs() < 1e-3);
-        assert!((links[1].2 - (dy1.atan2(dx1) - 1.57)).abs() < 1e-6);
+        assert!((links[1].2 - ((dy1 as f64).atan2(dx1 as f64) as f32 - 1.57)).abs() < 1e-6);
         // A missing head keeps the C#'s empty-slot (0, 0) read (no NaN).
         let empty = prime_limb_bones(&n, None);
         assert!(empty.iter().all(|l| l.0.is_finite() && l.1.is_finite()));
@@ -14614,7 +14742,7 @@ mod anchor_tests {
         let (sx, sy) = (121.0f32, 120.0f32);
         let dx0 = 340.0 - sx - 200.0;
         let dy0 = 255.0 - sy + 130.0;
-        let s0 = 92.0 / (dx0 * dx0 + dy0 * dy0).sqrt();
+        let s0 = 92.0 / ((dx0 * dx0 + dy0 * dy0) as f64).sqrt() as f32;
         let (x0, y0) = (sx + dx0 * s0, sy + dy0 * s0);
         assert!((legs[0].0.x - x0).abs() < 1e-3, "x0 {}", legs[0].0.x);
         assert!((legs[0].0.y - y0).abs() < 1e-3, "y0 {}", legs[0].0.y);
@@ -14623,7 +14751,7 @@ mod anchor_tests {
         let (ax, ay) = (x0 + dx0 * s0 / 2.0, y0 + dy0 * s0 / 2.0);
         let dx1 = 340.0 - ax - 50.0;
         let dy1 = 255.0 - ay + 80.0;
-        let s1 = 60.0 / (dx1 * dx1 + dy1 * dy1).sqrt();
+        let s1 = 60.0 / ((dx1 * dx1 + dy1 * dy1) as f64).sqrt() as f32;
         assert!((legs[1].0.x - (ax + dx1 * s1)).abs() < 1e-3);
         assert!((legs[1].0.y - (ay + dy1 * s1)).abs() < 1e-3);
         let want1 = (dy1 as f64).atan2(dx1 as f64) as f32 - 1.57;
@@ -14645,6 +14773,35 @@ mod anchor_tests {
         assert!(empty
             .iter()
             .all(|(p, r)| p.x.is_finite() && p.y.is_finite() && r.is_finite()));
+    }
+
+    /// Audit 4 c19758-c19761 — `Main.cs:23134-23135`: the type-36 chain reads
+    /// `Main.npc[(int)ai[1]]` unconditionally (no kind/hp filter, no
+    /// live-head fallback). The port's spawn writes the head's `uid + 1`
+    /// into `ai[1]` (`world_sim/npcs.rs`), so the slot resolves by uid only.
+    #[test]
+    fn c19761_the_skeletron_hand_reads_the_ai1_uid_slot_only() {
+        let mut head = bare(NpcKind::SkeletronHead);
+        head.uid = 41;
+        head.x = 300.0;
+        head.y = 200.0;
+        head.hp = 0;
+        let (hw, hh) = head.size();
+        let mut decoy = bare(NpcKind::SkeletronHead);
+        decoy.uid = 42;
+        decoy.x = 900.0;
+        decoy.y = 900.0;
+        decoy.hp = decoy.max_hp;
+        let mut hand = bare(NpcKind::SkeletronHand);
+        hand.ai[1] = 42.0; // uid 41 + 1
+        let npcs = [decoy, head];
+        // The dead linked head still resolves (C# has no hp gate) and the
+        // live decoy in slot 0 is NOT the fallback target.
+        let got = skeletron_hand_head(&npcs, &hand);
+        assert_eq!(got, (300.0, 200.0, hw as i32, hh as i32));
+        // An unresolved id keeps the empty-slot (0, 0) read, no fallback scan.
+        hand.ai[1] = 999.0;
+        assert_eq!(skeletron_hand_head(&npcs, &hand), (0.0, 0.0, 0, 0));
     }
 
     /// F459 c2083 (a16-015) and c2085 (a16-218) — the per-kind sheet
@@ -14733,7 +14890,7 @@ mod anchor_tests {
         let tail = links[5];
         assert!((tail.1 - 184.0).abs() < 1e-4, "the 20-px tail is (int)20−32+16 = 4");
         assert!((tail.3 - 4.0).abs() < 1e-4);
-        let want = 100.0f32.atan2(0.0) - 1.57;
+        let want = (100.0f64).atan2(0.0) as f32 - 1.57;
         assert!(links.iter().all(|l| (l.2 - want).abs() < 1e-6));
         // The offset bends only the links AFTER the first step
         // (`Main.cs:22808` vs `:22827`).
@@ -15708,12 +15865,12 @@ mod anchor_tests {
         n.ai[0] = -1.0;
         let links = pumpking_blade_chain(&n, Some((545.0, 250.0)));
         // Link 0: dx = 400 − 200·(−1) = 600, dy = 100 + 130 = 230.
-        let len0 = (600.0f32 * 600.0 + 230.0 * 230.0).sqrt();
+        let len0 = ((600.0f32 * 600.0 + 230.0 * 230.0) as f64).sqrt() as f32;
         let s0 = 92.0 / len0;
         let (x0, y0) = (145.0 + 600.0 * s0, 120.0 + 230.0 * s0);
         assert!((links[0].0 - x0).abs() < 1e-3, "x0 {}", links[0].0);
         assert!((links[0].1 - y0).abs() < 1e-3, "y0 {}", links[0].1);
-        let want_rot0 = 230.0f32.atan2(600.0) - 1.57;
+        let want_rot0 = (230.0f64).atan2(600.0) as f32 - 1.57;
         assert!((links[0].2 - want_rot0).abs() < 1e-6);
         assert!(
             (links[0].2 - (230.0f32.atan2(600.0) - std::f32::consts::FRAC_PI_2)).abs()
@@ -15725,22 +15882,22 @@ mod anchor_tests {
         // Link 1: dx = 545 − ox − 50·(−1), dy = 250 − 30 − oy + 80.
         let dx1 = 545.0 - ox + 50.0;
         let dy1 = 300.0 - oy;
-        let s1 = 60.0 / (dx1 * dx1 + dy1 * dy1).sqrt();
+        let s1 = 60.0 / ((dx1 * dx1 + dy1 * dy1) as f64).sqrt() as f32;
         assert!((links[1].0 - (ox + dx1 * s1)).abs() < 1e-3);
         assert!((links[1].1 - (oy + dy1 * s1)).abs() < 1e-3);
-        assert!((links[1].2 - (dy1.atan2(dx1) - 1.57)).abs() < 1e-6);
+        assert!((links[1].2 - ((dy1 as f64).atan2(dx1 as f64) as f32 - 1.57)).abs() < 1e-6);
         // The right blade mirrors the side terms (start x 135, the −200
         // and −50 pushes flip sign).
         n.ai[0] = 1.0;
         let links_r = pumpking_blade_chain(&n, Some((545.0, 250.0)));
         let dx0r = 545.0f32 - 135.0 - 200.0;
-        let s0r = 92.0 / (dx0r * dx0r + 230.0 * 230.0).sqrt();
+        let s0r = 92.0 / ((dx0r * dx0r + 230.0 * 230.0) as f64).sqrt() as f32;
         assert!((links_r[0].0 - (135.0 + dx0r * s0r)).abs() < 1e-3);
         // No carrier: the empty-slot (0,0) centre — dx = −145 + 200 = 55
         // for the left blade, dy = −30 − 120 + 130 = −20.
         n.ai[0] = -1.0;
         let links_n = pumpking_blade_chain(&n, None);
-        let sn = 92.0 / (55.0f32 * 55.0 + 20.0 * 20.0).sqrt();
+        let sn = 92.0 / ((55.0f32 * 55.0 + 20.0 * 20.0) as f64).sqrt() as f32;
         assert!((links_n[0].0 - (145.0 + 55.0 * sn)).abs() < 1e-3);
         assert!((links_n[0].1 - (120.0 - 20.0 * sn)).abs() < 1e-3);
     }
@@ -16582,6 +16739,16 @@ mod offset_fix {
         let b = bare(NpcKind::BrainOfCthulhu);
         assert!(npc_shows_health_bar(&b));
         assert!(!npc_shows_health_bar_expert(&b, true));
+        // c19858: the skip list / worm dispatch key on the vanilla NPC.type
+        // (`wire_net_id`), NOT the folded bestiary `cs_id` (DevourerBody's
+        // cs_id is the head's 7, its type is 8): the folded body is skipped,
+        // the Destroyer body (135) and the Probe (139) are not.
+        assert!(!npc_shows_health_bar(&bare(NpcKind::DevourerBody)));
+        assert!(!npc_shows_health_bar(&bare(NpcKind::GiantWormBody)));
+        assert!(npc_shows_health_bar(&bare(NpcKind::TheDestroyerBody)));
+        assert!(npc_shows_health_bar(&bare(NpcKind::Probe)));
+        assert_eq!(worm_health_bar_tail(7), Some(9));
+        assert_eq!(worm_health_bar_tail(8), None);
     }
 
     /// `Main.cs:47064-47149`: the boss-scale 1.5 list covers every shipped
@@ -16743,13 +16910,15 @@ mod d38_sheet_tests {
         }
     }
 
-    /// W4-d38 crossnote — the draw side CONSUMES the rotation whitelist:
+    /// W4-d38 crossnote — the rotation census matches the writers:
     /// the eight IN kinds' ported machines write `rotation` (the writers
     /// the sheets phase cited), `find_frame`/the AI step leaves it non-zero,
-    /// and `npc_rotation_allowed` (the draw gate's extracted membership)
-    /// admits exactly those eight — so the draw takes the `push_sprite_rot`
-    /// centre-rotation path, not the flat push. The 27 OUT kinds' machines
-    /// write no tilt and stay OUT (the census in docs/ANALYSIS.md).
+    /// and `npc_rotation_allowed` (the test-only rotation census, NOT the
+    /// draw gate) admits exactly those eight — so their bodies take the
+    /// `push_sprite_rot` centre-rotation path on `n.rotation != 0.0`
+    /// (the draw rotates every kind on that condition alone, C#
+    /// `Main.cs:26089`). The 27 OUT kinds' machines write no tilt and stay
+    /// OUT of the census (the census in docs/ANALYSIS.md).
     #[test]
     fn w4_d38_crossnote_the_rotation_gate_consumes_the_writers() {
         // The FindFrame writers: run the real machine arms.
@@ -16766,7 +16935,7 @@ mod d38_sheet_tests {
             n.vy = vy;
             n.find_frame();
             assert_ne!(n.rotation, 0.0, "{kind:?}: the machine writes a tilt");
-            assert!(npc_rotation_allowed(kind), "{kind:?}: the gate admits it");
+            assert!(npc_rotation_allowed(kind), "{kind:?}: the census admits it");
             // The eyes' atan2 (+3.14 left, NPC.cs:74019-74031); the
             // ghost/birds/raven's vx*0.1 (:74858/:73634/:73589).
             let want = match kind {
@@ -16776,8 +16945,9 @@ mod d38_sheet_tests {
                 _ => vx * 0.1,
             };
             assert!((n.rotation - want).abs() < 1e-6, "{kind:?} tilt value");
-            // The gate + non-zero rotation is exactly the draw's rotated-path
-            // condition (`n.rotation != 0.0 && npc_rotation_allowed(kind)`).
+            // The census admits a kind whose machine writes rotation, and
+            // non-zero rotation is the draw's rotated-path condition
+            // (`n.rotation != 0.0` alone; the census is not a draw gate).
             assert!(n.rotation != 0.0 && npc_rotation_allowed(n.kind));
         }
         // The AI-machine writers (the style-10 skull's aim and the style-59
@@ -16788,9 +16958,10 @@ mod d38_sheet_tests {
         for kind in [NpcKind::GiantCursedSkull, NpcKind::PumpkingBlade] {
             assert!(npc_rotation_allowed(kind), "{kind:?}: IN");
         }
-        // The 27 OUT kinds: the gate refuses them even with a non-zero
-        // rotation forced on (their machines never write one — a forced
-        // value must not leak into a rotated draw).
+        // The 27 OUT kinds: the census refuses them (their machines never
+        // write a rotation). The census is not a draw gate — a forced value
+        // on an OUT kind would still reach a rotated draw, exactly as in C#
+        // (Main.cs:26089 passes rCurrentNPC.rotation for every NPC).
         for &(kind, _, _, _) in STRIPS {
             if matches!(
                 kind,
@@ -17058,6 +17229,22 @@ mod f460_tests {
         tr_core::World::new("f460".into(), 200, 800)
     }
 
+    /// `armor_effect_ghosts` over a fresh frame-pinned RNG (`LegacyPlayerRenderer.cs:429-460`
+    /// shares one `Main.rand` across the subtle shake and the shadow-dodge pair).
+    fn ghosts(
+        p: &Player,
+        armor: ArmorKinds,
+        t: f32,
+        seed: i32,
+    ) -> Vec<crate::player_dodge_draw::DodgeGhost> {
+        armor_effect_ghosts(
+            p,
+            armor,
+            t,
+            &mut tr_core::unified_random::UnifiedRandom::new(seed),
+        )
+    }
+
     fn tex() -> Option<BgTex> {
         Some(BgTex {
             uv: [0.0, 0.0, 1.0, 1.0],
@@ -17250,19 +17437,48 @@ mod f460_tests {
         let mut p = Player::spawn(&w);
         p.stealth = 1.0;
         // Functional Shadow set -> 3 trail ghosts (head/body/legs slots 5).
-        assert_eq!(armor_effect_ghosts(&p, [102, 101, 100], 0.0, 9).len(), 3);
+        assert_eq!(ghosts(&p, [102, 101, 100], 0.0, 9).len(), 3);
         // Empty functional slots -> no ghosts...
-        assert!(armor_effect_ghosts(&p, [0, 0, 0], 0.0, 9).is_empty());
+        assert!(ghosts(&p, [0, 0, 0], 0.0, 9).is_empty());
         // ...but the SAME set in the vanity slots still arms the effect.
         p.equipped[10] = 102; // Shadow Helmet (head slot 5)
         p.equipped[11] = 101; // Shadow Scalemail (body slot 5)
         p.equipped[12] = 100; // Shadow Greaves (legs slot 5)
-        let vanity = armor_effect_ghosts(&p, [0, 0, 0], 0.0, 9);
+        let vanity = ghosts(&p, [0, 0, 0], 0.0, 9);
         assert_eq!(
             vanity.len(),
             3,
             "visible/vanity set arms the shadow trails (Player.cs:36103)"
         );
+    }
+
+    /// c19822 — `LegacyPlayerRenderer.cs:429-460`: the subtle shake's 8
+    /// `Next(-20, 21)` draws and the shadow-dodge pair's 2 `Next(-10, 11)`
+    /// draws share ONE continuing `Main.rand` stream (subtle first, then
+    /// shadow dodge); the port must not reseed for the shadow-dodge pair.
+    #[test]
+    fn c19822_shadow_dodge_alpha_continues_the_subtle_stream() {
+        let w = world();
+        let mut p = Player::spawn(&w);
+        p.stealth = 1.0;
+        // D-Town set: head 111 / body 73 / legs 62 -> armorEffectDrawShadowSubtle.
+        let subtle_set = [1580, 1581, 1582];
+        let mut rng = tr_core::unified_random::UnifiedRandom::new(9);
+        let subtle = armor_effect_ghosts(&p, subtle_set, 0.0, &mut rng);
+        assert_eq!(
+            subtle.len(),
+            8,
+            "the outline ring (4) plus subtle's 4 jitter copies"
+        );
+        let pair = crate::player_dodge_draw::shadow_dodge_ghosts(2.0, &mut rng).unwrap();
+        let mut want = tr_core::unified_random::UnifiedRandom::new(9);
+        for _ in 0..8 {
+            let _ = want.next_range(-20, 21);
+        }
+        let a = 0.5 + want.next_range(-10, 11) as f32 * 0.005;
+        let b = 0.5 + want.next_range(-10, 11) as f32 * 0.005;
+        assert_eq!(pair[0].shadow, a, "+count copy rides the continuing stream");
+        assert_eq!(pair[1].shadow, b, "-count copy follows");
     }
 
     /// p00764 — `SetArmorEffectVisuals` gates: invis clears outline/shadow/
@@ -17278,14 +17494,14 @@ mod f460_tests {
         let mut p = Player::spawn(&w);
         p.stealth = 1.0;
         // Invis clears the outline/shadow/subtle flags.
-        assert_eq!(armor_effect_ghosts(&p, shadow_set, 0.0, 9).len(), 3);
+        assert_eq!(ghosts(&p, shadow_set, 0.0, 9).len(), 3);
         p.invis = true;
-        assert!(armor_effect_ghosts(&p, shadow_set, 0.0, 9).is_empty());
+        assert!(ghosts(&p, shadow_set, 0.0, 9).is_empty());
         p.invis = false;
 
         // Down-dash arms the shadow.
         p.is_performing_jump_down_dash = true;
-        assert_eq!(armor_effect_ghosts(&p, [0, 0, 0], 0.0, 9).len(), 3);
+        assert_eq!(ghosts(&p, [0, 0, 0], 0.0, 9).len(), 3);
         p.is_performing_jump_down_dash = false;
 
         // Slime mount type 3, wet and jump released -> SlimeDontHyperJump
@@ -17294,20 +17510,20 @@ mod f460_tests {
         p.vy = 1.0;
         p.wet_slime = 5;
         p.control_jump = false;
-        assert!(armor_effect_ghosts(&p, [0, 0, 0], 0.0, 9).is_empty());
+        assert!(ghosts(&p, [0, 0, 0], 0.0, 9).is_empty());
         p.control_jump = true;
-        assert_eq!(armor_effect_ghosts(&p, [0, 0, 0], 0.0, 9).len(), 3);
+        assert_eq!(ghosts(&p, [0, 0, 0], 0.0, 9).len(), 3);
 
         // Basilisk: a stale charge without the type-14 mount draws nothing.
         let _ = p.mount.dismount();
         p.basilisk_charge = 1.0;
-        assert!(armor_effect_ghosts(&p, [0, 0, 0], 0.0, 9).is_empty());
+        assert!(ghosts(&p, [0, 0, 0], 0.0, 9).is_empty());
         // Active mount 14 above RunSpeed/2 -> 3 copies from basiliskCharge*3.
         assert!(p.mount.set_mount(14, false).is_some());
         p.vx = p.mount.run_speed() / 2.0;
-        assert!(armor_effect_ghosts(&p, [0, 0, 0], 0.0, 9).is_empty());
+        assert!(ghosts(&p, [0, 0, 0], 0.0, 9).is_empty());
         p.vx = p.mount.run_speed() / 2.0 + 1.0;
-        assert_eq!(armor_effect_ghosts(&p, [0, 0, 0], 0.0, 9).len(), 3);
+        assert_eq!(ghosts(&p, [0, 0, 0], 0.0, 9).len(), 3);
     }
 
     /// c2097 (a16-025) — the ghost copies pass the `DrawPlayer` shadow into
@@ -17347,7 +17563,7 @@ mod f460_tests {
         let light = LightMap::new();
         let style = LightStyle::for_mode(LightMode::Color);
         let live = player_draw_layers_with_shadow(
-            &a, &lookups, &p, None, [0, 0, 0], &light, &style, 0.0, 0.0, 0, &w,
+            &a, &lookups, &p, None, [0, 0, 0], &light, &style, 0.0, 0.0, 0, &w, None,
         );
         let live_parts: Vec<PlayerPart> = live.iter().map(|l| l.part).collect();
         for part in [
@@ -17363,7 +17579,7 @@ mod f460_tests {
             assert!(live_parts.contains(&part), "shadow 0 keeps {part:?}");
         }
         let ghost = player_draw_layers_with_shadow(
-            &a, &lookups, &p, None, [0, 0, 0], &light, &style, 0.0, 0.5, 0, &w,
+            &a, &lookups, &p, None, [0, 0, 0], &light, &style, 0.0, 0.5, 0, &w, None,
         );
         let ghost_parts: Vec<PlayerPart> = ghost.iter().map(|l| l.part).collect();
         for part in [
@@ -17690,6 +17906,21 @@ mod f491_tests {
         tr_core::World::new("f491".into(), 200, 800)
     }
 
+    /// `armor_effect_ghosts` over a fresh frame-pinned RNG.
+    fn ghosts(
+        p: &Player,
+        armor: ArmorKinds,
+        t: f32,
+        seed: i32,
+    ) -> Vec<crate::player_dodge_draw::DodgeGhost> {
+        armor_effect_ghosts(
+            p,
+            armor,
+            t,
+            &mut tr_core::unified_random::UnifiedRandom::new(seed),
+        )
+    }
+
     /// c2093 (a16-201) — `Player.cs:56615-56618` (`GetHairColor`) and
     /// `PlayerDrawLayers.cs:4172` (`DrawPlayer_38_EyebrellaCloud`): both
     /// sample from the RAW `player.position` `(x, y)`, not the mount/sit/sleep/
@@ -17736,10 +17967,10 @@ mod f491_tests {
         p.dye_slots[0] = 1026;
         p.dye_slots[1] = 1026;
         p.dye_slots[2] = 1026;
-        assert!(!armor_effect_ghosts(&p, armor, 0.0, 7).is_empty());
+        assert!(!ghosts(&p, armor, 0.0, 7).is_empty());
         // Shadow Dye is shader id 56, not 30: no shadow/outline.
         p.dye_slots = [2871; 10];
-        assert!(armor_effect_ghosts(&p, armor, 0.0, 7).is_empty());
+        assert!(ghosts(&p, armor, 0.0, 7).is_empty());
     }
 
     /// c2103 (a16-220) — `Main.cs:47062`/`:47195` + `:22328-22339`: the

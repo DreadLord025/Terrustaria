@@ -1233,13 +1233,13 @@ fn flare_movement(
         // (`owner == Main.myPlayer` folds to 0, the light-movement/hoik
         // convention; the shared walk gates on owner == 0, friendly and
         // damage > 0 — flares are friendly, `CanCutTiles()` passes).
-        crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, 0, false);
+        crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, 0, rng, false);
         // `:17964-18001` — `Main.rand.Next(3) == 0` is the FIRST operand of
         // the `&&` (drawn on every blocked move); the `== 0` roll runs the
         // `TileID.Sets.CrackedBricks` (481-483) box.
         let cut_roll = rng.next_range(0, 3);
         if cut_roll == 0 {
-            crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, 0, true);
+            crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, 0, rng, true);
         }
         // `:18636-18651` — the aiStyle-33 stick: only while still in flight
         // (`localAI[0] == 0`). S1-P-i57 — the wet half ports VERBATIM:

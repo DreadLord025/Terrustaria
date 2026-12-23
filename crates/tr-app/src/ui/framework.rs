@@ -1,24 +1,24 @@
-//! The `UIElement` hit order (`Terraria/UI/UIElement.cs:324-352`) — the
+//! The `UIElement` hit order (`Terraria/UI/UIElement.cs:330-358`) — the
 //! back-to-front child walk every screen's click table performs, ported once as
 //! pure code over a flat element list.
 //!
 //! Screen-model ruling (plan §"Chosen Approach"): this is the **flat** case. The
-//! C#'s recursion (`:341`, the hit child is walked again) is a no-op on the
+//! C#'s recursion (`:347`, the hit child is walked again) is a no-op on the
 //! port's screens — each screen's hit table is one flat list of rects — so the
 //! recursion is not modelled and the flatten must preserve the C#'s *append*
-//! order (`DrawChildren`'s `:160-166` draws in order; `GetElementAt` walks it
+//! order (`DrawChildren`'s `:164-170` draws in order; `GetElementAt` walks it
 //! backwards, so the last-appended child wins a click). The declared-but-never-set
-//! `PassThroughMouseInteraction` (`:45`, read at `:333`) has no port: no screen
+//! `PassThroughMouseInteraction` (`:45`, read at `:339`) has no port: no screen
 //! relies on it in 1.4.5.8, so the first hit always wins.
 //!
-//! The **event bubble** (`UIElement.cs:414-547`) *is* modelled: every `On*`
+//! The **event bubble** (`UIElement.cs:420-552`) *is* modelled: every `On*`
 //! handler in the C# raises its own delegate and then recurses into `Parent`
-//! (`:420-423`, `:432-435`, …), and [`bubble_chain`] reproduces that walk over
+//! (`:426-429`, `:438-441`, …), and [`bubble_chain`] reproduces that walk over
 //! the flat table's `parent` links. The leaf control therefore reaches its
 //! container's handlers — the `UICharacterListItem`/`UIWorldListItem` button
 //! rows bubbling to the card panel (`UICharacterListItem.cs:71-121`). Ancestor
 //! `IsMouseHovering` is that same walk: `MouseOver` sets the flag and then
-//! recurses (`:510-521`), so a hovered leaf makes every member of the chain
+//! recurses (`:516-527`), so a hovered leaf makes every member of the chain
 //! hovered.
 //!
 //! `IgnoresMouseInteraction` (`:43`) is modelled per element: the C#'s two
@@ -38,27 +38,27 @@ use super::in_rect_i32;
 /// C# marks this way (`UIBestiaryEntryIcon.cs:24`, `GroupOptionButton.cs:179`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Element {
-    /// The element's outer rect (`GetDimensions`, `UIElement.cs:385-388`).
+    /// The element's outer rect (`GetDimensions`, `UIElement.cs:391-394`).
     pub rect: [f32; 4],
     /// The identity the pointer machine's `LastDown`/`LastClicked` compare.
     pub id: u32,
     /// `IgnoresMouseInteraction` (`UIElement.cs:43`).
     pub ignores_mouse: bool,
-    /// `UIElement.Parent` (`UIElement.cs:52`) — the ancestor a raised event
-    /// bubbles to (`:420-423`). `None` is the C#'s `Parent == null` (a root or
+    /// `UIElement.Parent` (`UIElement.cs:89`) — the ancestor a raised event
+    /// bubbles to (`:426-429`). `None` is the C#'s `Parent == null` (a root or
     /// a flat element), where the recursion stops.
     pub parent: Option<u32>,
     /// The view rect of the ancestor `UIList` this element sits in — the list's
-    /// inner dimensions (`UIElement.GetViewCullingArea`, `:359-362`, which
+    /// inner dimensions (`UIElement.GetViewCullingArea`, `:365-368`, which
     /// `UIInnerList` overrides to `Parent.GetDimensions().ToRectangle()`,
     /// `UIList.cs:34-37`).
     ///
     /// It bounds the element twice, exactly as the C# does:
     /// * **hit** — `GetElementAt` only descends into a child whose ancestors
-    ///   contain the point (`:327-341`), so a row scrolled past the list's bottom
+    ///   contain the point (`:333-347`), so a row scrolled past the list's bottom
     ///   edge is unreachable;
     /// * **pixels** — the same rect is the `OverflowHidden` scissor
-    ///   (`:222-237`, `ClipStack`), so a row straddling the edge is half-painted.
+    ///   (`:226-241`, `ClipStack`), so a row straddling the edge is half-painted.
     ///
     /// `None` is an element outside a list (a screen's root-level buttons).
     pub viewport: Option<[f32; 4]>,
@@ -112,7 +112,7 @@ impl Element {
         }
     }
 
-    /// `UIElement.ContainsPoint` (`:354-357`) — the int-truncated
+    /// `UIElement.ContainsPoint` (`:360-363`) — the int-truncated
     /// `Rectangle.Contains` (`_dimensions.ToRectangle()` + `(int)mouse`),
     /// inclusive left/top and exclusive right/bottom edges.
     pub fn contains_point(&self, point: glam::Vec2) -> bool {
@@ -121,7 +121,7 @@ impl Element {
 
     /// Whether `GetElementAt` can reach this element at `point`: the element's
     /// own rect and its list's viewport must both contain it (the ancestor
-    /// containment `:327-341` performs on the way down).
+    /// containment `:333-347` performs on the way down).
     pub fn hit_at(&self, point: glam::Vec2) -> bool {
         self.contains_point(point)
             && self
@@ -130,14 +130,14 @@ impl Element {
     }
 }
 
-/// `UIElement.GetElementAt` (`UIElement.cs:324-352`), the flat case: the children
+/// `UIElement.GetElementAt` (`UIElement.cs:330-358`), the flat case: the children
 /// are walked **back to front** (`for (num = Elements.Count - 1; num >= 0; num--)`,
-/// `:327`), an `IgnoresMouseInteraction` element is skipped (`:330`), and the first
-/// hit wins — the C#'s `break` on `!PassThroughMouseInteraction` (`:333`), which
+/// `:333`), an `IgnoresMouseInteraction` element is skipped (`:336`), and the first
+/// hit wins — the C#'s `break` on `!PassThroughMouseInteraction` (`:339-341`), which
 /// every element satisfies because the flag is never set.
 ///
-/// The C# recursion (`:339-341`) descends only through a child that contains the
-/// point, and each level re-tests its own `ContainsPoint` (`:347`), so a row out
+/// The C# recursion (`:347`) descends only through a child that contains the
+/// point, and each level re-tests its own `ContainsPoint` (`:353-357`), so a row out
 /// of its list's view is unreachable however large its rect — [`Element::hit_at`]
 /// carries that ancestor test for a flat table.
 ///
@@ -155,12 +155,12 @@ pub fn get_element_at(elements: &[Element], point: glam::Vec2) -> Option<u32> {
     None
 }
 
-/// `UIElement`'s child→parent event bubble (`UIElement.cs:414-547`): each `On*`
+/// `UIElement`'s child→parent event bubble (`UIElement.cs:420-552`): each `On*`
 /// handler raises its own delegate and then, while `Parent != null`, recurses
-/// into the parent (`:420-423`'s `this.Parent.LeftMouseDown(evt)`, `:432-435`
-/// `LeftMouseUp`, `:444-447` `LeftClick`, `:456-459` `LeftDoubleClick`,
-/// `:468-471`/`:480-483`/`:492-495` the right button, `:517-520` `MouseOver`,
-/// `:530-533` `MouseOut`, `:542-545` `ScrollWheel`). This returns the ordered id
+/// into the parent (`:426-429`'s `this.Parent.LeftMouseDown(evt)`, `:438-441`
+/// `LeftMouseUp`, `:450-453` `LeftClick`, `:462-465` `LeftDoubleClick`,
+/// `:474-477`/`:486-489`/`:498-501` the right button, `:523-526` `MouseOver`,
+/// `:536-539` `MouseOut`, `:548-551` `ScrollWheel`). This returns the ordered id
 /// chain the event is raised on — `hit` first, then each ancestor up to the
 /// root — so a caller can run the leaf handler and then the container handlers
 /// the C# would have reached.
@@ -203,7 +203,7 @@ mod tests {
 
     #[test]
     fn dw_2_1_back_to_front_the_last_appended_element_wins() {
-        // `UIElement.cs:327-333`: the reverse walk means the *last* child in the
+        // `UIElement.cs:333-341`: the reverse walk means the *last* child in the
         // list takes the click wherever two rects overlap — the C#'s `break` on
         // the first hit.
         let overlapping = [Element::hit([0.0, 0.0, 100.0, 100.0], CARD_0), Element::hit(
@@ -218,7 +218,7 @@ mod tests {
 
     #[test]
     fn dw_2_1_ignores_mouse_is_invisible_to_the_hit_but_still_addressable() {
-        // `:330` — the element is skipped, so the element behind it takes the click.
+        // `:336` — the element is skipped, so the element behind it takes the click.
         let elements = [
             Element::hit([0.0, 0.0, 100.0, 100.0], CARD_0),
             Element {
@@ -230,7 +230,7 @@ mod tests {
             },
         ];
         assert_eq!(get_element_at(&elements, Vec2::new(50.0, 50.0)), Some(CARD_0));
-        // An `Ignores`-only list has no hit at all (`:343-351`'s tail, reached
+        // An `Ignores`-only list has no hit at all (`:349-351`'s tail, reached
         // through the flat flavour: nothing left to return).
         assert_eq!(
             get_element_at(
@@ -270,7 +270,7 @@ mod tests {
     }
 
     /// `UIElement.ContainsPoint` is `_dimensions.ToRectangle().Contains(
-    /// Point((int)mouse))` (`UIElement.cs:354-357`, `CalculatedStyle.cs:17`):
+    /// Point((int)mouse))` (`UIElement.cs:360-363`, `CalculatedStyle.cs:17`):
     /// every component truncates to int before the compare.
     #[test]
     fn w5_contains_point_truncates_the_rect_and_the_pointer() {
@@ -285,7 +285,7 @@ mod tests {
     #[test]
     fn dw_2_1_a_row_outside_its_list_viewport_is_unreachable() {
         // `GetElementAt` descends only through a child whose ancestors contain
-        // the point (`UIElement.cs:327-341`) — the `UIList`'s inner rect is that
+        // the point (`UIElement.cs:333-347`) — the `UIList`'s inner rect is that
         // bound (`UIInnerList.ContainsPoint` is `true`, but the list itself is
         // the contain-test at the level above, and `GetViewCullingArea`
         // (`UIList.cs:34-37`) is the same rect).
@@ -312,20 +312,20 @@ mod tests {
 
     #[test]
     fn the_event_bubble_is_the_hit_element_then_its_ancestors() {
-        // `UIElement.cs:420-423` etc.: each `On*` raises its own delegate and
+        // `UIElement.cs:420-430` etc.: each `On*` raises its own delegate and
         // then recurses into `Parent` while `Parent != null`.
         let table = [
             Element::hit([0.0, 0.0, 400.0, 400.0], 1), // the card panel (a root)
             Element::child([10.0, 10.0, 20.0, 20.0], 2, 1), // a button under the card
             Element::child([40.0, 10.0, 20.0, 20.0], 3, 2), // a label under the button
         ];
-        // A leaf button's event reaches its panel and beyond (`:420-423`).
+        // A leaf button's event reaches its panel and beyond (`:426-429`).
         assert_eq!(bubble_chain(&table, 3), vec![3, 2, 1]);
         assert_eq!(bubble_chain(&table, 2), vec![2, 1]);
-        // A flat element (no parent) raises only on itself (`:420`'s false arm).
+        // A flat element (no parent) raises only on itself (`:426`'s false arm).
         assert_eq!(bubble_chain(&table, 1), vec![1]);
         // The same chain *is* the ancestor-`IsMouseHovering` set: `MouseOver`
-        // sets the flag then recurses (`:510-521`), so hovering 3 hovers 2 and 1.
+        // sets the flag then recurses (`:516-527`), so hovering 3 hovers 2 and 1.
         assert!(bubble_chain(&table, 3).contains(&1));
     }
 

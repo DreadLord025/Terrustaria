@@ -644,6 +644,13 @@ impl App {
     // centre, the C# depth/biome ladder input (NOT the view-centre camera).
     let scene_center_x = self.scene_metrics.center[0];
     let scene_center_y = self.scene_metrics.center[1];
+    // `Main.cs:11793-11811`: the live `NPC.MoonLordCountdown` /
+    // `NPC.MaxMoonLordCountdown` statics feed UpdateAudio's attenuation block
+    // every frame (AUDIT-4 c3979; the setter had no production caller).
+    self.music.set_moon_lord_countdown(
+        self.world.moon_lord_countdown,
+        self.world.max_moon_lord_countdown,
+    );
     self.music.update(audio::MusicEnv {
         music_volume: self.settings.music_volume,
         day: self.world.day_time,
@@ -774,6 +781,12 @@ impl App {
         menu_flags: Default::default(),
         menu_micro_flags: Default::default(),
         menu_credits: false,
+        // The menu-only tail inputs (`Main.cs:12758-12789`); the world ladder
+        // does not read them.
+        title_music_style: audio::TitleMusicStyle::Current,
+        title_music_style_random: audio::TitleMusicStyle::Current,
+        play_old_tile: false,
+        async_load_complete: true,
         music_box: self.scene_metrics.active_music_box,
         music_box_silence: self.scene_metrics.music_box_silence,
     }, music_rand);
@@ -2160,6 +2173,15 @@ impl App {
         self.game_mode_difficulty_override = self
             .creative_powers
             .game_mode_difficulty_override(self.world.game_mode == 3);
+        // c27578 — the Journey `SpawnRateSliderPerPlayerPower` state the
+        // tombstone 85 ghost roll reads (`WorldGen.cs:44156-44171`).
+        self.world.journey_spawn_rate = (self.world.game_mode == 3).then(|| {
+            let idx = self.local_id as usize;
+            (
+                self.creative_powers.spawn_rate_disabled_for(idx),
+                self.creative_powers.spawn_rate_multiplier_for(idx),
+            )
+        });
         // `Main.cs:17124-17127`: the `Player.BlockInteractionWithProjectiles`
         // decrement (`if (Player.BlockInteractionWithProjectiles > 0 &&
         // !mouseRight && mouseRightRelease)`) sits in `Main.DoUpdate`'s head,

@@ -824,7 +824,7 @@ pub(crate) fn update_time_mystic_log(
     }
     // `Utils.SelectRandom(Main.rand, new short[3] { 585, 584, 583 })`: the
     // first draw precedes the loop (`:110`), one per fairy inside (`:113`).
-    let select = |rng: &mut tr_core::UnifiedRandom| match rng.next_max(3) {
+    let select = |r: &mut tr_core::UnifiedRandom| match r.next_max(3) {
         0 => 585u16,
         1 => 584,
         _ => 583,
@@ -832,9 +832,9 @@ pub(crate) fn update_time_mystic_log(
     let tenth = world
         .seeds
         .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
-    let _ = select(rng);
+    let _ = select(&mut *rng);
     for _ in 0..count {
-        let mut net_id = select(rng);
+        let mut net_id = select(&mut *rng);
         if tenth && rng.next_max(4) != 0 {
             net_id = 583;
         }

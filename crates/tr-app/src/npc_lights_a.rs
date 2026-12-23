@@ -138,13 +138,23 @@ pub(crate) fn burning_sphere_light(pos: Vec2, w: f32, h: f32) -> (i32, i32, [f32
 }
 
 /// The `:21615` loop count for the FED sites: the BurningSphere's else
-/// arm fires once per iteration of the 2-iteration dust loop; every
-/// other site fires once. The duplicate append is exact — the C# list
-/// carries both entries (the max-merge folds them, but the list pair's
-/// cache key hashes every entry).
+/// arm fires once per iteration of the 2-iteration dust loop; the
+/// aiStyle-9 dust-arm kinds (30/665 ChaosBall, 33 WaterSphere, 112/666
+/// VileSpit, 516 SolarFlare) emit NO light (`NPC.cs:21612`/`:21617`/
+/// `:21630`/`:21656`) — only the `:21663` else arm has the AddLight; the
+/// other FED sites fire once. The duplicate append is exact — the C#
+/// list carries both entries (the max-merge folds them, but the list
+/// pair's cache key hashes every entry).
 pub(crate) fn npc_light_a_emits(kind: NpcKind) -> u32 {
     match kind {
         NpcKind::BurningSphere => 2,
+        NpcKind::ChaosBall
+        | NpcKind::ChaosBallTim
+        | NpcKind::WaterSphere
+        | NpcKind::VileSpit
+        | NpcKind::VileSpitEoW
+        | NpcKind::VileSpitEaterOfWorlds
+        | NpcKind::SolarFlare => 0,
         _ => 1,
     }
 }
@@ -452,12 +462,16 @@ pub(crate) fn nightcrawler_light(
 
 // ---------------------------------------------------------------------
 // Site 29 — `:35834`, the aiStyle-74 state-3 implosion light (388
-// MartianDrone / 418 SolarCorite). FED: both kinds' stand-in machines
-// (`update_martian_drone` / `update_solar_corite`) hold `ai[0] == 3`
-// for the 3-tick fuse. The C# re-centres the position and swells the
+// MartianDrone / 418 SolarCorite). SIM-FED: the wired aiStyle-74
+// machine (`npc_ai_style74::style74_step` via `ai_074_hover_charge`)
+// holds `ai[0] == 3` for the 3-tick fuse and returns `out.light`,
+// which `npc.rs` queues on `wants_ai_light` (drained into
+// `EntityLights` at the slot turn). `npc_light_a` deliberately does
+// NOT re-emit it — the old draw-side arm double-fed the single C#
+// `AddLight` (c12618). The C# re-centres the position and swells the
 // box to 192×192 (`:35827-35830`) BEFORE the light - but the re-centre
 // keeps `Center` invariant (position = oldCenter - 96, +96 back), so
-// the light's tile is the same with the port's kind-fixed size. The
+// the light's tile is the same with the kind-fixed size. The
 // C# light fires on the death tick too (`:35869-35875` kills AFTER the
 // AddLight); the port's feed skips `hp <= 0` — the documented
 // dead-skip convention shared by every NPC feed (ANALYSIS).
@@ -602,18 +616,22 @@ pub(crate) fn pal_foxsparks_light(pos: Vec2, w: f32, h: f32) -> (i32, i32, [f32;
 
 // ---------------------------------------------------------------------
 // Site 35 — `:45424`, AI_065_Butterflies' type-661 light
-// (EmpressButterfly, `NPCID.cs:11999`). TWIN: no NpcKind yet. The
-// colour rides `Main.GlobalTimeWrappedHourly` — a draw-time value the
-// feed already carries (`LightParams::global_time`), so the twin takes
+// (EmpressButterfly, `NPCID.cs:11999`). WIRED: `NpcKind::EmpressButterfly`
+// (661, `npc/data.rs`) + the aiStyle-65 machine (`ai_065_butterfly` /
+// `npc_ai_style65::ai_065_butterflies`) exist; the live feed is the
+// sim's lacewing branch (`world_sim/npcs.rs`) at the C# call position
+// and the arm's `Ai65Effects::light` queues on `wants_ai_light`. The
+// twin stays as the verbatim record. The colour rides
+// `Main.GlobalTimeWrappedHourly` — a draw-time value — so the twin takes
 // it as a parameter.
 // ---------------------------------------------------------------------
 
 /// `NPC.cs:45420-45424`: `rgb = Main.hslToRgb(Main.GlobalTimeWrappedHourly
 /// * 0.33f % 1f, 1f, 0.5f).ToVector3() * 0.3f; rgb += Vector3.One *
 /// 0.1f; AddLight(base.Center, rgb)`. The hsl port is the byte-quantised
-/// `tr_core::tile_light::hsl_to_rgb` (`Main.cs:47890`, banker's
-/// rounding); `ToVector3` is the identity on its already-normalised
-/// output. Quotient truncation.
+/// `tr_core::tile_light::hsl_to_rgb` (`Main.cs:49226`, `hue2rgb`
+/// `Main.cs:49255`, banker's rounding); `ToVector3` is the identity on
+/// its already-normalised output. Quotient truncation.
 pub(crate) fn empress_butterfly_light(
     global_time_wrapped_hourly: f32,
     pos: Vec2,
@@ -631,7 +649,10 @@ pub(crate) fn empress_butterfly_light(
 
 // ---------------------------------------------------------------------
 // Site 36 — `:45665`, AI_065_Butterflies' type-653 light (HellButterfly,
-// `NPCID.cs:11983`). TWIN: no NpcKind yet.
+// `NPCID.cs:11983`). WIRED: `NpcKind::HellButterfly` (653,
+// `npc/data.rs`) + the aiStyle-65 machine (`ai_065_butterfly`); its
+// `Ai65Effects::light` ember request queues on `wants_ai_light`. The
+// twin stays as the verbatim record.
 // ---------------------------------------------------------------------
 
 /// `NPC.cs:45662-45671`: `base.position += this.netOffset;
@@ -649,7 +670,10 @@ pub(crate) fn hell_butterfly_light(pos: Vec2, w: f32, h: f32) -> (i32, i32, [f32
 
 // ---------------------------------------------------------------------
 // Site 37 — `:45773`, AI_121_QueenSlime's unconditional head light
-// (657 QueenSlimeBoss, `NPCID.cs:11991`). TWIN: no NpcKind yet.
+// (657 QueenSlimeBoss, `NPCID.cs:11991`). WIRED: `NpcKind::QueenSlimeBoss`
+// (657, `npc/data.rs`) + the aiStyle-121 machine (`axis_style121` /
+// `npc_ai_style121::style121_step`); its `out.light` queues on
+// `wants_ai_light`. The twin stays as the verbatim record.
 // ---------------------------------------------------------------------
 
 /// `NPC.cs:45773`: `AddLight(base.Center, 1f, 0.7f, 0.9f)` — quotient
@@ -666,9 +690,10 @@ pub(crate) fn queen_slime_light(pos: Vec2, w: f32, h: f32) -> (i32, i32, [f32; 3
 // Site 38 — `:47516`, AI_120_HallowBoss' opacity tail light (636
 // HallowBoss). DEDUP-TWIN — `npc_ai_empress.rs` ports the whole machine
 // (`empress_ai_step`, the `:47494-47516` tail included); the light is
-// its documented skip. The module is UNWIRED (no HallowBoss NpcKind);
-// its wiring feeds `One * Opacity` ONCE (the state carries `alpha`,
-// `Opacity = 1 - alpha/255f`, `NPC.cs:6851-6856`).
+// its documented skip (`npc_ai_empress.rs`, `:1590`). `NpcKind::HallowBoss`
+// (773, cs_id 636) exists and the aiStyle-120 arm is wired
+// (`ai_120_empress`); its state carries `alpha`,
+// `Opacity = 1 - alpha/255f` (`NPC.cs:6851-6856`).
 // ---------------------------------------------------------------------
 
 /// `NPC.cs:47516`: `AddLight(base.Center, Vector3.One * this.Opacity)`
@@ -685,7 +710,10 @@ pub(crate) fn hallow_boss_light(alpha: u8, pos: Vec2, w: f32, h: f32) -> (i32, i
 
 // ---------------------------------------------------------------------
 // Site 39 — `:48013`, AI_117_BloodNautilus' state-3 charge light (618
-// BloodNautilus, `NPCID.cs:11913`). TWIN: no NpcKind yet. The factor
+// BloodNautilus, `NPCID.cs:11913`). WIRED: `NpcKind::BloodNautilus`
+// (618, `npc/data.rs`) + the aiStyle-117 machine (`axis_style117` /
+// `npc_ai_style117::style117_step`); its `out.light` queues on
+// `wants_ai_light`. The twin stays as the verbatim record. The factor
 // rides the machine's `ai[1]/num8` cadence (num8 = 180f, `:47713`) and
 // `Utils.GetLerpValue`'s UNCLAMPED form — the twin takes the rolled
 // `t` so the wiring never re-derives the machine's state.
@@ -759,6 +787,14 @@ pub(crate) fn fairy_critter_light(vanilla_type: i32, pos: Vec2, w: f32, h: f32) 
 /// order, beside `npc_lights.rs::npc_light` (the aiStyle-8 tail — the
 /// two modules' kind sets are disjoint, so no site double-feeds).
 ///
+/// The C# `AddLight` calls sit inside `AI()`, before `UpdateCollision` /
+/// the raw `position += velocity`; each arm here reads the PRE-AI
+/// snapshots (`pre_ai_x`/`pre_ai_y`, `pre_ai_alpha` — stamped at `AI()`
+/// entry alongside `pre_ai_ai2`, c12612/c12616), not the post-step
+/// `x`/`y`/`alpha`. The aiStyle-74 implosion (site 29) is fed sim-side
+/// by `npc_ai_style74::style74_step`'s `out.light` on `wants_ai_light`
+/// (c12618 — one feed per C# `AddLight`).
+///
 /// `player_dead` stands in for the probe light's `FindClosestPlayer`
 /// gate (`:36966-36970` — a dead/absent player skips the MartianProbe's
 /// state-0 light); `world` carries the SantaNK1 centre-tile probe
@@ -768,12 +804,16 @@ pub(crate) fn npc_light_a(n: &Npc, world: &World, player_dead: bool) -> Option<(
     // The raw top-left: every FED site below reads `base.position`
     // WITHOUT `netOffset` except the BurningSphere's dust-loop else arm
     // (the `:21614` bracket), which adds it explicitly.
-    let pos = Vec2::new(n.x, n.y);
     // The pre-integration stamp (`oldPosition = position` before
     // `position += velocity`, `NPC.cs:91735-91737`): the aiStyle-57/58
     // head lights below (325/327) are evaluated inside `AI()`, so their
-    // `Bottom`/`Center` is this position, not the post-move `pos`.
+    // `Bottom`/`Center` is this position, not the post-move `x`/`y`.
     let pre = Vec2::new(n.old_x, n.old_y);
+    // The PRE-AI snapshot (`pre_ai_x`/`pre_ai_y`, stamped in
+    // `update_style_ai_gore_inner` right before the AI dispatch): the
+    // FED AddLight sites below fire inside `AI()` at the AI-entry
+    // position (the arms do not write `position` before the light).
+    let pre_ai = Vec2::new(n.pre_ai_x, n.pre_ai_y);
     match n.kind {
         // Site 4 — `:21665`, the aiStyle-9 else arm (offset position).
         // C# evaluates this AddLight inside `AI()` BEFORE UpdateNPC's
@@ -788,31 +828,32 @@ pub(crate) fn npc_light_a(n: &Npc, world: &World, player_dead: bool) -> Option<(
         // Site 15 — `:26582`, the aiStyle-29 tail. A live Hungry always
         // lights: the wall-gone deactivation (`:26394`) is the port's
         // `hp = 0` (the feed's dead skip).
-        NpcKind::Hungry => Some(hungry_light(pos, w, h)),
+        NpcKind::Hungry => Some(hungry_light(pre_ai, w, h)),
         // Sites 16/17 — `:33073`/`:33077`, the aiStyle-57 head lights.
         // c10250: the 325 light reads the pre-integration `pre` (the
         // `integrate_no_tile_collide` tail stamps `old_x`/`old_y`).
-        NpcKind::Everscream => Some(moon_boss_bottom_light(344, pos, w, h)),
+        NpcKind::Everscream => Some(moon_boss_bottom_light(344, pre_ai, w, h)),
         NpcKind::MourningWood => Some(moon_boss_bottom_light(325, pre, w, h)),
         // Site 18 — `:33377`, the aiStyle-58 head light (pre-integration
         // `Center`, c10250).
         NpcKind::Pumpking => Some(pumpking_light(pre, w, h)),
         // Site 19 — `:34046`, the aiStyle-61 centre light (tile probe).
-        NpcKind::SantaNK1 => santa_nk1_light(pos, w, h, world),
-        // Site 29 — `:35834`, the aiStyle-74 state-3 implosion light.
-        // The C#'s 192-box re-centre keeps Center invariant (module
-        // docs), so the kind-fixed size reads the same tile.
-        NpcKind::MartianDrone | NpcKind::SolarCorite if n.ai[0] == 3.0 => {
-            Some(implosion_light(pos, w, h))
-        }
+        NpcKind::SantaNK1 => santa_nk1_light(pre_ai, w, h, world),
+        // Site 29 — `:35834`, the aiStyle-74 state-3 implosion light is
+        // fed sim-side by `style74_step`'s `out.light` on `wants_ai_light`
+        // (c12618); no draw-side arm (a second feed would duplicate the
+        // one C# `AddLight`).
         // Site 30 — `:37017`, the aiStyle-80 tail light (the state-0
         // dead-player gate folds the `:36969` return).
-        NpcKind::MartianProbe => martian_probe_light(n.ai[0], player_dead, pos, w, h),
-        // Site 32 — `:41179`, the aiStyle-105 head light (alpha gate).
-        NpcKind::DD2EterniaCrystal => eternia_crystal_light(n.alpha, pos, w, h),
+        NpcKind::MartianProbe => martian_probe_light(n.ai[0], player_dead, pre_ai, w, h),
+        // Site 32 — `:41179`, the aiStyle-105 head light (alpha gate):
+        // C# checks `alpha == 0` at AI entry, BEFORE the loss fade's
+        // `alpha += 50` (`:41350-41354`), so the feed reads the PRE-AI
+        // alpha snapshot (`pre_ai_alpha`, c12612).
+        NpcKind::DD2EterniaCrystal => eternia_crystal_light(n.pre_ai_alpha, pre_ai, w, h),
         // Site 33 — `:41428`, the aiStyle-106 head light (alpha gate;
         // neither the C# arm nor the port's machine writes alpha).
-        NpcKind::DD2LanePortal => lane_portal_light(n.alpha, pos, w, h),
+        NpcKind::DD2LanePortal => lane_portal_light(n.pre_ai_alpha, pre_ai, w, h),
         _ => None,
     }
 }
@@ -853,12 +894,15 @@ mod tests {
     }
 
     /// Site 4 — the two-iteration dust loop (`:21615`) appends the
-    /// else-arm light TWICE; every other kind once.
+    /// else-arm light TWICE; the dust-arm kinds (30/665, 33, 112/666,
+    /// 516) emit none (`NPC.cs:21617`/`:21630`/`:21656`/`:21612`); every
+    /// other FED kind once.
     #[test]
     fn w4_c20_s04_burning_sphere_emits_twice() {
         assert_eq!(npc_light_a_emits(NpcKind::BurningSphere), 2);
-        assert_eq!(npc_light_a_emits(NpcKind::ChaosBall), 1);
-        assert_eq!(npc_light_a_emits(NpcKind::WaterSphere), 1);
+        assert_eq!(npc_light_a_emits(NpcKind::ChaosBall), 0);
+        assert_eq!(npc_light_a_emits(NpcKind::WaterSphere), 0);
+        assert_eq!(npc_light_a_emits(NpcKind::Hungry), 1);
     }
 
     /// Site 4 — the integer half: an ODD width loses the 0.5
@@ -1092,6 +1136,28 @@ mod tests {
         let p = lane_portal_light(0, Vec2::new(160.0, 176.0), 78.0, 130.0).unwrap();
         assert_eq!(p, (12, 15, [0.5, 0.1, 0.3]));
         assert!(lane_portal_light(1, Vec2::ZERO, 78.0, 130.0).is_none());
+    }
+
+    /// c12612/c12616 — the aiStyle-105 loss-fade transition tick: the
+    /// `NPC.cs:41177` gate reads the PRE-AI alpha (0) before the same
+    /// tick's `alpha += 50` (`:41350-41354`), and the light reads the
+    /// PRE-AI position (before the step's integration); the feed reads
+    /// `pre_ai_alpha` / `pre_ai_x` / `pre_ai_y`, not post-step fields.
+    #[test]
+    fn c12612_c12616_eternia_crystal_reads_pre_ai_snapshots() {
+        let w = tr_core::World::new("t".into(), 200, 120);
+        let mut n = Npc::new(NpcKind::DD2EterniaCrystal, 500.0, 500.0, 1, 0.0);
+        n.pre_ai_x = 160.0;
+        n.pre_ai_y = 176.0;
+        n.pre_ai_alpha = 0;
+        n.alpha = 50;
+        assert_eq!(
+            npc_light_a(&n, &w, false),
+            Some((11, 12, [1.3, 0.5, 1.5])),
+            "the 95→96 loss-fade tick still lights (pre-AI alpha 0, pre-AI centre)"
+        );
+        n.pre_ai_alpha = 50;
+        assert!(npc_light_a(&n, &w, false).is_none());
     }
 
     /// Site 34 — `:43505`: the foxsparks centre light (0.5, 0.3, 0.1).

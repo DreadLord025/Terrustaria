@@ -509,7 +509,7 @@ pub(crate) fn liquid_surface_sparkle(
 ///   `velocity *= 0.8`, `velocity.X *= 2`, `velocity.Y -= Next(1,7)*0.1`,
 ///   `if Next(10) == 0 { velocity.Y *= Next(2,5) }`, `noGravity = true`.
 ///
-/// The type-35 pool tweak (`Dust.cs:243-247`: `velocity *= 0.1`,
+/// The type-35 pool tweak (`Dust.cs:251-254`: `velocity *= 0.1`,
 /// `velocity.Y = -0.5`) rides the internals BEFORE the post chain. Draw
 /// census: site 22 = 1 gate + 6 default; site 23 = 1 gate + 6 default +
 /// `Next(1,7)` + `Next(10)` + the conditional `Next(2,5)` (9 or 10).
@@ -653,10 +653,14 @@ pub(crate) fn item_sparkle_feed(
     }
 }
 
-/// `:24722-24729` — the hand→core link lookup: a live type-397 hand whose
+/// `:25288-25295` — the hand→core link lookup: a live type-397 hand whose
 /// `ai[2]` equals `side` and whose `carrier_uid` is the core's (`ai[3] ==
 /// whoAmI`, `NPC.cs:41227`). Split out so the predicate is observable — the
-/// feed's `flag8` arm is dead and otherwise draws nothing.
+/// feed's `flag8` arm is dead and otherwise draws nothing. The C# predicate
+/// is `npc[].active && type == 397 && ai[2] == side && ai[3] == whoAmI` (no
+/// life term); the port's NPC list carries no `active` field and uses
+/// `hp > 0` as its liveness flag (`npc.rs` `can_be_chased_by` doc), so the
+/// `n.hp > 0` test is the port's `active`, not an extra condition.
 fn moon_lord_hand(npcs: &[Npc], core_uid: u32, side: i32) -> Option<&Npc> {
     npcs.iter().find(|n| {
         n.kind == NpcKind::MoonLordHand
@@ -667,11 +671,11 @@ fn moon_lord_hand(npcs: &[Npc], core_uid: u32, side: i32) -> Option<&Npc> {
 }
 
 /// Site 17's draw-call feed — the type-398 Moon Lord core arm of
-/// `DrawNPCDirect` (`Main.cs:24701-24764`). The arm loops the two sides
-/// (`num136` 0/1), finds the matching 397 hand (`ai[2] == num136 &&
-/// ai[3] == core.whoAmI`, `:24724`), and — behind the DEAD `flag8` latch
-/// (`bool flag8 = false`, `:24703`, never set) — spawns the tentacle-tip
-/// puff (`:24756`). The port's hand→core link is `carrier_uid` (the C#'s
+/// `DrawNPCDirect` (`Main.cs:25267-25330`). The arm loops the two sides
+/// (`num140` 0/1), finds the matching 397 hand (`ai[2] == num140 &&
+/// ai[3] == core.whoAmI`, `:25290`), and — behind the DEAD `flag8` latch
+/// (`bool flag8 = false`, `:25269`, never set) — spawns the tentacle-tip
+/// puff (`:25322`). The port's hand→core link is `carrier_uid` (the C#'s
 /// `ai[3] = whoAmI`, `NPC.cs:41227`); the side is `ai[2]` (0/1). The whole
 /// cluster is dead in the C#, so this feed spawns nothing and draws nothing
 /// — it exists so the fourth site is wired whole (the g12/g13 boundary
@@ -689,16 +693,16 @@ pub(crate) fn moon_lord_tentacle_feed(
         }
         let (ccx, ccy) = core.center();
         let core_center = Vec2::new(ccx, ccy);
-        // `:24717` — the two-side loop. `flag9 = num136 == 0`; the side
-        // vector's X is -1 for side 0, +1 for side 1 (`:24720`).
+        // `:25283-25286` — the two-side loop. `flag9 = num140 == 0`; the side
+        // vector's X is -1 for side 0, +1 for side 1 (`:25283-25286`).
         for side in 0..2 {
             let side_x = if side == 0 { -1.0 } else { 1.0 };
-            // `:24722-24729` — the matching hand: type 397, `ai[2] == side`,
+            // `:25288-25294` — the matching hand: type 397, `ai[2] == side`,
             // linked to this core (`ai[3] == whoAmI` → `carrier_uid`).
             let Some(hand) = moon_lord_hand(npcs, core.uid, side) else { continue };
             let (hcx, hcy) = hand.center();
             let tip = tentacle_tip_position(core_center, Vec2::new(hcx, hcy), side_x);
-            // `:24754-24757` — the dead `flag8` gate, verbatim.
+            // `:25320-25323` — the dead `flag8` gate, verbatim.
             moon_lord_tentacle_tip_puff(false, tip, rng, pool, ctx, world);
         }
     }
@@ -961,11 +965,11 @@ fn retro_liquid_dust_pass(
     num8 = num8.min(world.width - 5);
     num9 = num9.max(5);
     num10 = num10.min(world.height - 5);
-    // `:57593-57595` — row-major, the C#'s `i` outer / `j` inner.
+    // `:59203-59205` — row-major, the C#'s `i` outer / `j` inner.
     for i in num9..(num10 + 4) {
         for j in (num7 - 2)..(num8 + 2) {
             let Some(t) = world.tile(j, i).copied() else { continue };
-            // `:57601` — the liquid / solid / brightness pre-gate.
+            // `:59211` — the liquid / solid / brightness pre-gate.
             let nactive_solid = t.active()
                 && !t.inactive()
                 && tr_core::tiledata::TILE_SOLID.has(t.kind)
@@ -980,10 +984,10 @@ fn retro_liquid_dust_pass(
             let color = light_color_bytes(light, brightness, j, i);
             let num11 = (256.0 - t.liquid as f32) / 32.0;
             let kind = t.liquid_kind();
-            // `:57609-57653` — the per-cell style `num12`: lava/honey/shimmer
+            // `:59220-59261` — the per-cell style `num12`: lava/honey/shimmer
             // are fixed 1/11/14, a water cell takes the pass's `Style`
-            // (`:57658-57660`). The `(num12 == 1 || num12 == 11) && drewLava`
-            // gate (`:57650`) skips lava/honey (and a water pass whose Style
+            // (`:59258-59261`). The `(num12 == 1 || num12 == 11) && drewLava`
+            // gate (`:59262`) skips lava/honey (and a water pass whose Style
             // is 1 or 11) once a pass latched.
             let is_lava = kind == tr_core::tile::LiquidKind::Lava;
             let is_honey = kind == tr_core::tile::LiquidKind::Honey;
@@ -1018,15 +1022,15 @@ fn retro_liquid_dust_pass(
             ) else {
                 continue;
             };
-            // `:57747-57769` — site 21, the surface sparkle (every liquid kind).
+            // `:59360-59382` — site 21, the surface sparkle (every liquid kind).
             liquid_surface_sparkle(j, surface_y, rect_y, color, is_honey, rng, pool, ctx, world);
-            // `:57778-57803` — sites 22/23, the lava-bubble pair (lava only).
+            // `:59398-59416` — sites 22/23, the lava-bubble pair (lava only).
             if is_lava {
                 lava_bubble_pair(j, i, num11, rect_y, t.liquid, allow_misc, rng, pool, ctx, world);
             }
         }
     }
-    // `:57938` — the pass-end latch: lava drew (or the pass ran), so a later
+    // `:59564` — the pass-end latch: lava drew (or the pass ran), so a later
     // pass this frame skips the lava cells.
     *drew_lava = true;
 }
@@ -1219,7 +1223,7 @@ mod tests {
         pool.slots()[..DUST_SENTINEL].iter().filter(|d| d.active).collect()
     }
 
-    /// The pool's six default draws (`Dust.cs:153-193`) mirrored on an
+    /// The pool's six default draws (`Dust.cs:160-198`) mirrored on an
     /// independent stream: returns the expected `(position, velocity,
     /// scale, frame_y, frame_x)` for a spawn at `pos` with box `w x h`,
     /// speeds `(sx, sy)` and the caller's `scale` (the 0-box clamp to 5,
@@ -1251,27 +1255,27 @@ mod tests {
         let mut band = ty;
         while band >= 100 {
             band -= 100;
-            fx -= 1000; // `Dust.cs:181-193`
+            fx -= 1000; // `Dust.cs:188-193`
             fy += 30;
         }
         let s = (1.0 + m.next_range(-20, 21) as f32 * 0.01) * scale;
         (p, v, s, fy, fx)
     }
 
-    /// The type-6 tweak mirror (`Dust.cs:216-221`).
+    /// The type-6 tweak mirror (`Dust.cs:221-226`).
     fn mirror_type6(m: &mut UnifiedRandom, v: Vec2, s: f32) -> (Vec2, f32) {
         let vy = m.next_range(-10, 6) as f32 * 0.1;
         (Vec2::new(v.x * 0.3, vy), s * 0.7)
     }
 
-    /// The type-35 tweak mirror (`Dust.cs:243-247`) — no draws.
+    /// The type-35 tweak mirror (`Dust.cs:251-259`) — no draws.
     fn mirror_type35(v: Vec2) -> Vec2 {
         Vec2::new(v.x * 0.1, -0.5)
     }
 
     // ------------------------------------------------ site 17 witnesses --
 
-    /// `:24732-24756` — the tip maths: a hand directly below the shoulder
+    /// `:25298-25322` — the tip maths: a hand directly below the shoulder
     /// anchor makes `vector33` vertical, `ToRotation = PI/2`, so the tip
     /// rotation collapses to `-num139` and the 340-px arm swings by the
     /// acos bend. Both sides mirror about the core.
@@ -1306,7 +1310,7 @@ mod tests {
         assert!((tip_a.x - want.x).abs() < 1e-3, "diagonal tip x: {}", tip_a.x);
         assert!((tip_a.y - want.y).abs() < 1e-3, "diagonal tip y: {}", tip_a.y);
         // The unclamped `Acos` domain: an over-length link (|vector33| > 340)
-        // goes NaN, exactly the C#'s `Math.Acos` (`:24738`, no clamp).
+        // goes NaN, exactly the C#'s `Math.Acos` (`:25304`, no clamp).
         let far = Vec2::new(1220.0 + 800.0, 440.0 + 800.0 - 76.0);
         let tip_nan = tentacle_tip_position(core, far, 1.0);
         assert!(
@@ -1320,7 +1324,7 @@ mod tests {
         assert!((tip_l.y - tip.y).abs() < 1e-3);
     }
 
-    /// The dead latch: `flag8 = false` (`:24703`) — zero spawns, zero
+    /// The dead latch: `flag8 = false` (`:25269`) — zero spawns, zero
     /// draws, the stream untouched.
     #[test]
     fn w4_g13_the_dead_flag8_arm_spends_nothing() {
@@ -1791,7 +1795,9 @@ mod tests {
 
     /// The budget + focus gates draw nothing; the shallow-liquid
     /// short-circuit skips `Next(700)` but still spends `Next(350)` when
-    /// the rect is at the surface; a non-zero rect Y skips both.
+    /// the rect is at the surface; a non-zero rect Y skips only the surface
+    /// arm's `Next(350)` — the deep-liquid `Next(700)` still draws when
+    /// `liquid > 200` (`Main.cs:59400,59404`).
     #[test]
     fn w4_g13_the_lava_gates_census_the_skipped_draws() {
         // Budget full.
@@ -1832,7 +1838,7 @@ mod tests {
         assert_eq!(rng, m);
         // Non-surface rect: the Next(350) surface arm is skipped, but the
         // deep-liquid Next(700) still draws — its gate is `liquid > 200`,
-        // independent of the rect (`Main.cs:57786-57790`).
+        // independent of the rect (`Main.cs:59398-59402`).
         let (mut pool, world, ctx) = rig();
         let mut rng = UnifiedRandom::new(0x5EED);
         let mut m = UnifiedRandom::new(0x5EED);
@@ -1944,8 +1950,10 @@ mod tests {
         core.hp = core.max_hp;
         core.uid = 7;
         let mut hand0 = Npc::new(NpcKind::MoonLordHand, 800.0, 400.0, 1, 0.0);
-        // The parts' `lifeMax` is 0 (they die with the core, `NPC.cs`); give
-        // the fixture a survivable pool so the feed's `hp > 0` hand-find runs.
+        // `lifeMax` is 25000 for the 397 hand (`NPC.cs:14143`; core 398 =
+        // 50000 at `:14162`, head 396 = 45000 at `:14124`); the fixture takes
+        // a partial-HP hand so the feed's liveness test (`hp > 0`, the port's
+        // `npc.active`) runs.
         hand0.hp = 1000;
         hand0.ai[2] = 0.0;
         hand0.carrier_uid = 7;
@@ -1960,10 +1968,13 @@ mod tests {
         assert_eq!(rng, UnifiedRandom::new(0x5EED), "zero draws");
     }
 
-    /// `:24722-24729` — the hand link predicate itself: a live 397 with the
-    /// matching `ai[2]` and `carrier_uid` is found; a wrong side, a wrong
-    /// carrier or an `hp <= 0` hand is not. The feed's `flag8` arm is dead,
-    /// so this direct call is the only observable of the lookup.
+    /// `:25288-25295` — the hand link predicate itself: a live 397 with the
+    /// matching `ai[2]` and `carrier_uid` (`ai[3]`) is found; a wrong side, a
+    /// wrong carrier or an inactive hand is not. The C# has no life term —
+    /// `npc[].active` is the port's `hp > 0` liveness flag (the NPC list
+    /// carries no `active` field), so the `hp = 0` row below is the
+    /// `active == false` arm. The feed's `flag8` arm is dead, so this direct
+    /// call is the only observable of the lookup.
     #[test]
     fn w4_g13_the_moon_lord_hand_link_matches_the_side_and_carrier() {
         fn core() -> Npc {
@@ -1986,9 +1997,9 @@ mod tests {
         let wrong = vec![core(), hand(0.0, 9)];
         assert!(moon_lord_hand(&wrong, 7, 0).is_none(), "carrier mismatch");
         let mut dead = hand(0.0, 7);
-        dead.hp = 0;
+        dead.hp = 0; // the port's `active == false` (liveness is `hp > 0`)
         let dead = vec![core(), dead];
-        assert!(moon_lord_hand(&dead, 7, 0).is_none(), "hp 0 hand skipped");
+        assert!(moon_lord_hand(&dead, 7, 0).is_none(), "inactive (hp 0) hand skipped");
     }
 
     /// The ale feed writes the latch onto the NPC and bursts only on the
@@ -2081,7 +2092,7 @@ mod tests {
         assert!((sy - (20.0 * 16.0 + 0.0)).abs() < 1e-3, "num11 truncates to 0");
         // A cell with a shallow pocket below (liquid 100 < 200): the
         // shallow-below arm takes it before the scan; above == 0, below > 0
-        // → the `:57701` waterline, rect_y 4.
+        // → the `:59314-59318` waterline, rect_y 4.
         world.tile_mut(20, 21).unwrap().liquid = 100;
         let (sy2, ry2) =
             retro_surface_rect(20, 20, 255, 0, 100, false, false, &world, false).unwrap();
@@ -2105,7 +2116,7 @@ mod tests {
         assert!(retro_surface_rect(20, 20, 255, 0, 100, false, false, &world, true).is_none());
     }
 
-    /// Sites 21-23's live feed (`:59182-59213`, `:59359-59372`, `:57938`): the
+    /// Sites 21-23's live feed (`:59203-59225`, `:59360-59382`, `:59564`): the
     /// padded tile window, its RNG spend and the `drewLava` skip. Two sunlit
     /// liquid columns exist — tile 20 (rows 6..=11), which the window walks,
     /// and tile 2 (`j` below the `num7 - 2 == 3` bound), which it must NOT:
@@ -2140,7 +2151,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(7749);
         let mut drew_lava = false;
         // View: 1280x720 at the (320, 240) centre → the four edges walk
-        // `i` 5..=57, `j` 3..=60 (`:59182-59205`).
+        // `i` 5..=57, `j` 3..=60 (`:59203-59215`).
         retro_liquid_dust_feed_styled(
             &world,
             &light,
@@ -2157,7 +2168,7 @@ mod tests {
             &ctx,
             false,
         );
-        assert!(drew_lava, ":57938 - the pass-end latch always sets");
+        assert!(drew_lava, ":59564 - the pass-end latch always sets");
         // The mirror: one gate draw + the six default draws of the single
         // walked cell (`surface_y - 2 = 94`).
         let mut m = UnifiedRandom::new(7749);
@@ -2462,7 +2473,7 @@ mod tests {
         pool
     }
 
-    /// `Main.cs:56735` — an area STRICTLY inside the view (16-px margin on
+    /// `Main.cs:58340` — an area STRICTLY inside the view (16-px margin on
     /// every side) keeps its snow: the gate is false, nothing dies.
     #[test]
     fn w4_g13_a_strictly_inside_capture_area_keeps_its_snow() {
@@ -2503,7 +2514,7 @@ mod tests {
         let mut pool = cull_rig();
         let n = capture_snow_cull((2, 59, 10, 10), Vec2::ZERO, Vec2::new(1920.0, 1080.0), &mut pool);
         assert_eq!(n, 3, "the bottom-boundary touch culls");
-        // The full-slice span INCLUDING the sentinel (`:56737` walks
+        // The full-slice span INCLUDING the sentinel (`:58342-58348` walks
         // `Main.dust[0..6001]`): a live type-76 parked in slot 6000 dies too.
         let mut pool = cull_rig();
         {
@@ -2518,11 +2529,11 @@ mod tests {
 }
 use crate::app::{App, RngKey};
 
-/// `Main.maxScreenW` under the HiDef profile (`Main.cs:3709` — the port
+/// `Main.maxScreenW` under the HiDef profile (`Main.cs:3921-3922` — the port
 /// renders HiDef; `sand.rs`'s 1920 stand-in is its own recorded deviation).
 const MAX_SCREEN_W: f32 = 4096.0;
 
-/// `SceneMetrics.SnowTileMax` (`SceneMetrics.cs:932`).
+/// `SceneMetrics.SnowTileMax` (`SceneMetrics.cs:46`).
 const SNOW_TILE_MAX: f32 = 6000.0;
 
 /// The `Main` statics `Main.snowing` reads (`Main.cs:13297-13385`), gathered
@@ -2531,30 +2542,30 @@ const SNOW_TILE_MAX: f32 = 6000.0;
 /// (the `scene_scan.rs` convention: `camera - screen*0.5/zoom`,
 /// `screen/zoom`).
 pub(crate) struct SnowingEnv {
-    /// `Main.remixWorld` (`:13034`) — the REMIX seed flag.
+    /// `Main.remixWorld` (`:13299`) — the REMIX seed flag.
     pub remix_world: bool,
-    /// `Main.gamePaused` (`:13040`).
+    /// `Main.gamePaused` (`:13305`).
     pub game_paused: bool,
-    /// `Main.SceneMetrics.SnowTileCount` (`:13040`/`:13044`).
+    /// `Main.SceneMetrics.SnowTileCount` (`:13305`/`:13309`).
     pub snow_tile_count: i32,
-    /// `Main.SceneMetrics.SurfaceAtmospherics` (`:13040`).
+    /// `Main.SceneMetrics.SurfaceAtmospherics` (`:13305`).
     pub surface_atmospherics: bool,
-    /// `Main.cloudAlpha` (`:13044-13046` passim).
+    /// `Main.cloudAlpha` (`:13310-13315` passim).
     pub cloud_alpha: f32,
-    /// `Main.Camera.ScaledSize` (`:13038`).
+    /// `Main.Camera.ScaledSize` (`:13303`).
     pub scaled_size: Vec2,
-    /// `Main.Camera.ScaledPosition` (`:13039`).
+    /// `Main.Camera.ScaledPosition` (`:13304`).
     pub scaled_position: Vec2,
-    /// `Main.gfxQuality` (`:13057`).
+    /// `Main.gfxQuality` (`:13326`).
     pub gfx_quality: f32,
-    /// `NPC.IsADeerclopsNearScreen()` (`:13047`, `NPC.cs:44534-44537` —
+    /// `NPC.IsADeerclopsNearScreen()` (`:13316`, `NPC.cs:44534-44537` —
     /// `npcsFoundForCheckActive[668]`, any live Deerclops).
     pub deerclops_near: bool,
-    /// `Main.player[Main.myPlayer].velocity.Y` (`:13067-13070`).
+    /// `Main.player[Main.myPlayer].velocity.Y` (`:13336-13339`).
     pub player_vy: f32,
-    /// `Main.raining` (`:13092`).
+    /// `Main.raining` (`:13361`).
     pub raining: bool,
-    /// `Main.windSpeedCurrent` (`:13094`/`:13099`).
+    /// `Main.windSpeedCurrent` (`:13363`/`:13368`).
     pub wind_speed_current: f32,
 }
 
@@ -2567,14 +2578,14 @@ pub(crate) struct SnowingEnv {
 /// `Main.cs:17513` slot, c21304). `snow.rs::snowing` was the dead duplicate
 /// (a20-s24-1) and has been deleted — see the module-doc KEEP-ONE note.
 ///
-/// `Main.snowDust` (`Main.cs:621`) is the type-76 processed counter: the
-/// `Dust.UpdateDust` head zeroes it (`Dust.cs:428`) and the 76 arm increments
-/// it (`:1747`), so within one `snowing` call it is CONSTANT across every
+/// `Main.snowDust` (`Main.cs:702`) is the type-76 processed counter: the
+/// `Dust.UpdateDust` head zeroes it (`Dust.cs:436`) and the 76 arm increments
+/// it (`Dust.cs:1822`), so within one `snowing` call it is CONSTANT across every
 /// attempt. `DustPool::snow_dust` carries that same counter
 /// (`dust_physics.rs:684`), so the budget reads it ONCE before the loop — the
 /// frozen C# shape. (The old live type-76 population re-read per attempt let
 /// this call's own spawns shorten the loop, i.e. fewer `Main.rand` draws and
-/// flakes than C#.) The per-iteration `try/catch` (`:13055`/`:13112-13114`)
+/// flakes than C#.) The per-iteration `try/catch` (`:13324`/`:13381-13383`)
 /// has no port equivalent (no exceptions); dropped with this note.
 pub(crate) fn snowing(
     env: &SnowingEnv,
@@ -2583,68 +2594,68 @@ pub(crate) fn snowing(
     world: &World,
     pool: &mut DustPool,
 ) {
-    // `:13034-13037` — the remix world has no snowfall.
+    // `:13299-13302` — the remix world has no snowfall.
     if env.remix_world {
         return;
     }
     let scaled_size = env.scaled_size;
     let scaled_position = env.scaled_position;
-    // `:13040-13043`.
+    // `:13305-13308`.
     if env.game_paused || env.snow_tile_count <= 0 || !env.surface_atmospherics {
         return;
     }
-    // `:13044` — `Math.Pow` is the f64 pow (the float args promote).
+    // `:13309-13311` — `Math.Pow` is the f64 pow (the float args promote).
     let mut num = ((env.snow_tile_count as f32 / SNOW_TILE_MAX) as f64)
         .powf((4.0 - env.cloud_alpha * 3.0) as f64) as f32;
-    // `:13045` — the inner `(int)` truncates BEFORE the storm multiplier.
+    // `:13312-13314` — the inner `(int)` truncates BEFORE the storm multiplier.
     let mut num2 = ((500.0 * (scaled_size.x / MAX_SCREEN_W)) as i32 as f32
         * (1.0 + 2.0 * env.cloud_alpha)) as i32;
-    // `:13046`.
+    // `:13315`.
     let num3 = 1.0 + 50.0 * env.cloud_alpha;
-    // `:13047-13052` — the Deerclops throttle.
+    // `:13316-13321` — the Deerclops throttle.
     let flag = env.deerclops_near;
     if flag {
         num /= 20.0;
         num2 /= 3;
     }
-    // `:13057` — the budget reads `Main.snowDust`, which is CONSTANT across
+    // `:13326` — the budget reads `Main.snowDust`, which is CONSTANT across
     // the attempt loop (the `UpdateDust` pass that zeroes/increments it runs
     // outside `snowing`); snapshot `DustPool::snow_dust` once so this call's
     // own spawns cannot shorten the loop.
     let snow_dust = pool.snow_dust as f32;
     let mut i = 0;
-    // `:13053` — `(float)i < num3`.
+    // `:13322` — `(float)i < num3`.
     while (i as f32) < num3 {
         i += 1;
-        // `:13057-13060` — the budget gate BREAKS the loop (not continue).
+        // `:13326-13329` — the budget gate BREAKS the loop (not continue).
         if !(snow_dust < num2 as f32 * (env.gfx_quality / 2.0 + 0.5) + num2 as f32 * 0.1) {
             break;
         }
-        // `:13061-13064`.
+        // `:13330-13333`.
         if !(rng.next_float() < num) {
             continue;
         }
-        // `:13065-13066`.
+        // `:13334-13335`.
         let mut num4 = rng.next_max(scaled_size.x as i32 + 1500) - 750;
         let mut num5 = scaled_position.y as i32 - rng.next_max(50);
-        // `:13067-13070` — the falling player drags the spawn band up.
+        // `:13336-13339` — the falling player drags the spawn band up.
         if env.player_vy > 0.0 {
             num5 -= env.player_vy as i32;
         }
-        // `:13071-13078` — the edge pushes; the second `Next(5)` rolls only
+        // `:13340-13347` — the edge pushes; the second `Next(5)` rolls only
         // when the first refused (the C# `else if`).
         if rng.next_max(5) == 0 {
             num4 = rng.next_max(500) - 500;
         } else if rng.next_max(5) == 0 {
             num4 = rng.next_max(500) + scaled_size.x as i32;
         }
-        // `:13079-13082` — off-screen x spreads y over the view; the
+        // `:13348-13351` — off-screen x spreads y over the view; the
         // `(double)` products truncate (the f32→f64 promotion is exact).
         if num4 < 0 || num4 as f32 > scaled_size.x {
             num5 += rng.next_max(((scaled_size.y as f64) * 0.8) as i32)
                 + ((scaled_size.y as f64) * 0.1) as i32;
         }
-        // `:13083-13086` — the world-px offset + the open-air tile gate.
+        // `:13352-13355` — the world-px offset + the open-air tile gate.
         num4 += scaled_position.x as i32;
         let num6 = num4 / 16;
         let num7 = num5 / 16;
@@ -2654,7 +2665,7 @@ pub(crate) fn snowing(
         if !open {
             continue;
         }
-        // `:13088` — site 1: the type-76 flake, 10×10 box, defaults.
+        // `:13357` — site 1: the type-76 flake, 10×10 box, defaults.
         let num8 = pool.new_dust(
             rng,
             ctx,
@@ -2670,16 +2681,16 @@ pub(crate) fn snowing(
             1.0,
         );
         let d = pool.slot_mut(num8);
-        // `:13089-13091`.
+        // `:13358-13360`.
         d.scale += env.cloud_alpha * 0.2;
         d.velocity.y = 3.0 + rng.next_max(30) as f32 * 0.1;
         d.velocity.y *= d.scale;
         if !env.raining {
-            // `:13094-13095` — the dry wind arm.
+            // `:13362-13364` — the dry wind arm.
             d.velocity.x = env.wind_speed_current + rng.next_range(-10, 10) as f32 * 0.1;
             d.velocity.x += env.wind_speed_current * 15.0;
         } else {
-            // `:13099-13100` — the storm arm: `Math.Sqrt(Math.Abs(w))`
+            // `:13367-13369` — the storm arm: `Math.Sqrt(Math.Abs(w))`
             // promotes to f64; `Math.Sign` is the three-way sign (Rust's
             // `signum` maps +0 to +1 — the sqrt(0) product is 0 either way,
             // but the explicit match keeps the C# shape).
@@ -2698,7 +2709,7 @@ pub(crate) fn snowing(
                 - 0.1;
             d.velocity.y *= 0.5;
         }
-        // `:13102-13108` — the shared tail (the SECOND `scale +=` is the
+        // `:13371-13377` — the shared tail (the SECOND `scale +=` is the
         // C#'s own double bump).
         d.velocity.y *= 1.0 + 0.3 * env.cloud_alpha;
         d.scale += env.cloud_alpha * 0.2;
@@ -2720,7 +2731,7 @@ pub(crate) struct EffectRect {
 }
 
 impl EffectRect {
-    /// `Rectangle.TopLeft()` (`:13324`/`:13336`/`:13354`).
+    /// `Rectangle.TopLeft()` (`:13513`/`:13596`/`:13608`).
     fn top_left(self) -> Vec2 {
         Vec2::new(self.x as f32, self.y as f32)
     }
@@ -2731,7 +2742,7 @@ impl EffectRect {
     }
 }
 
-/// `Main.TeleportEffect` (`Main.cs:13502-13660`) — the App-level
+/// `Main.TeleportEffect` (`Main.cs:13502-13737`) — the App-level
 /// dispatcher (research/116 union-exec): builds the `TeleportDustEnv`
 /// from the disjoint App fields + the caller's pass stream, resolves the
 /// Audio façade at the C# call position, and calls the surviving g61
@@ -2824,11 +2835,11 @@ impl tr_core::particles::DustRng for CellRng<'_> {
     }
 }
 
-/// W4-g11 wiring — the `Player.Teleport` request (`Player.cs:37414-37496`):
+/// W4-g11 wiring — the `Player.Teleport` request (`Player.cs:37761-37843`):
 /// the movement core queues it (`Player::teleport_style_with_extra`), the
 /// drain replays the C# order — the Entry `TeleportEffect` at the OLD box
-/// (`:37444`), the move (`:37446`), the Exit at the NEW box (`:37489`), the
-/// `teleportTime`/`teleportStyle` grants (`:37490-37491`). `key` is the
+/// (`:37791`), the move (`:37793`), the Exit at the NEW box (`:37836`), the
+/// `teleportTime`/`teleportStyle` grants (`:37837-37838`). `key` is the
 /// CALLER's pass stream: `UpdatePlayers` for the player-tick callers
 /// (`Main.cs:17754`), `UpdateWorldGen` for the wiring pads (`Wiring.cs:3154`
 /// under `WorldGen.UpdateWorld`), `UpdateProjectiles` for the Queen-Slime
@@ -2839,24 +2850,24 @@ pub(crate) struct PlayerTeleportReq {
     pub new_x: f32,
     pub new_y: f32,
     pub style: i32,
-    /// The Entry effect's `extraInfo2` (the OLD portal colour, `:37433-37436`).
+    /// The Entry effect's `extraInfo2` (the OLD portal colour, `:37779-37783`).
     pub extra_info2: i32,
-    /// The Exit effect's `extraInfo2` (the NEW portal colour, `:37475-37478`).
+    /// The Exit effect's `extraInfo2` (the NEW portal colour, `:37822-37825`).
     pub extra_info: i32,
-    /// `:37442` — `Clamp(1 - teleportTime*0.99, 0.01, 1)`.
+    /// `:37789` — `Clamp(1 - teleportTime*0.99, 0.01, 1)`.
     pub mult: f32,
     pub key: RngKey,
 }
 
 /// The `Player.Teleport` replay (W4-g11 wiring, union-exec per
 /// research/116): the Entry effect at the OLD box (`otherPosition` =
-/// newPos, `:37444`), the movement core, the style-8 double Item6 cue
-/// (`:37450-37453` — TWO pitch draws on the pass stream, old then new),
-/// the myPlayer camera transition (`:37456-37463` — style 1 →
+/// newPos, `:37791`), the movement core, the style-8 double Item6 cue
+/// (`:37797-37800` — TWO pitch draws on the pass stream, old then new),
+/// the myPlayer camera transition (`:37803-37810` — style 1 →
 /// `lerpSpeedupDelay = 10`, else 0; the wiring pads no longer start it
 /// inline, this replay owns it for BOTH callers), the Exit effect at the
-/// NEW box (`otherPosition` = the OLD position, `:37489`), then the
-/// grants (`:37490-37491` — the C#-position write; the inline path's
+/// NEW box (`otherPosition` = the OLD position, `:37836`), then the
+/// grants (`:37837-37838` — the C#-position write; the inline path's
 /// duplicate grant is retired, gap 6). The `:37792`/`:37829`
 /// `PressurePlateHelper.UpdatePlayerPosition` pair, the `:37811`
 /// `UpdateBiomesIfMovedEnoughForBlackFade` rescan and the `:37812-37820`
@@ -2876,8 +2887,8 @@ pub(crate) fn player_teleport_after_inline_effects(app: &mut App, req: PlayerTel
 }
 
 /// The RNG-consuming half of the `Player.Teleport` replay: the Entry effect
-/// (`Player.cs:37791`/`:37444`), the style-8 double Item6 cue
-/// (`:37450-37453`) and the Exit effect (`:37836`/`:37489`), in C# order and
+/// (`Player.cs:37791`/`:37836`), the style-8 double Item6 cue
+/// (`:37797-37800`) and the Exit effect (`:37836`), in C# order and
 /// on the caller's pass stream. Runs at the tick's queue point (before
 /// `ItemCheck` / `PlayerFrame` draws on `UpdatePlayers`) — the caller needs
 /// the player's `(width, height)` because `app.player` is checked out of the
@@ -2922,7 +2933,7 @@ fn player_teleport_with(app: &mut App, req: PlayerTeleportReq, effects_done: boo
     };
     let (w, h) = (p.width as i32, p.height as i32);
     let old_rect = EffectRect { x: req.old_x as i32, y: req.old_y as i32, width: w, height: h };
-    // `:37444` — the Entry effect BEFORE the position write; style 10's
+    // `:37791` — the Entry effect BEFORE the position write; style 10's
     // `otherPosition` is newPos on this leg (gap 2).
     if !effects_done {
         teleport_effect(
@@ -2965,11 +2976,11 @@ fn player_teleport_with(app: &mut App, req: PlayerTeleportReq, effects_done: boo
         plate_h,
         app.local_id.min(254) as u8,
     );
-    // `:37446`/`:37455`/`:37488` — the move (no re-queue).
+    // `:37793`/`:37802`/`:37835` — the move (no re-queue).
     if let Some(p) = app.player.as_mut() {
         p.teleport_move_core(req.new_x, req.new_y, req.style);
     }
-    // `:37450-37453` — the style-8 double cue: Item6 at the OLD position
+    // `:37797-37800` — the style-8 double cue: Item6 at the OLD position
     // then at newPos, two case-2 pitch draws on the pass stream (gap 5).
     if req.style == 8 && !effects_done {
         let rng = app.rngs.stream(req.key);
@@ -2977,7 +2988,7 @@ fn player_teleport_with(app: &mut App, req: PlayerTeleportReq, effects_done: boo
         let rng = app.rngs.stream(req.key);
         app.audio.play_npc_item_cue(6, req.new_x, req.new_y, rng);
     }
-    // `:37456-37463` — the myPlayer camera transition (SP: always
+    // `:37803-37810` — the myPlayer camera transition (SP: always
     // myPlayer): style 1 arms the 10-tick lerp speedup delay, else 0.
     // E6-8: `oldPosition` is the OLD top-left `Player.position`; the live
     // `CurrentPan` is folded in and cleared, and a jump at/over
@@ -3059,7 +3070,7 @@ fn player_teleport_with(app: &mut App, req: PlayerTeleportReq, effects_done: boo
         app.local_id.min(254) as u8,
     );
     let new_rect = EffectRect { x: req.new_x as i32, y: req.new_y as i32, width: w, height: h };
-    // `:37489` — the Exit effect AFTER the move; style 10's
+    // `:37836` — the Exit effect AFTER the move; style 10's
     // `otherPosition` is the OLD position on this leg (gap 2).
     if !effects_done {
         teleport_effect(
@@ -3072,17 +3083,17 @@ fn player_teleport_with(app: &mut App, req: PlayerTeleportReq, effects_done: boo
             req.key,
         );
     }
-    // `:37490-37491` — the grants (the single C#-position write, gap 6).
+    // `:37837-37838` — the grants (the single C#-position write, gap 6).
     if let Some(p) = app.player.as_mut() {
         p.teleport_time = 1.0;
         p.teleport_style_id = req.style;
     }
 }
 
-/// W4-g11 wiring — the `NPC.Teleport` request (`NPC.cs:81035-81058`): the
+/// W4-g11 wiring — the `NPC.Teleport` request (`NPC.cs:82015-82038`): the
 /// wiring-pad drain queues it, the replay runs the Entry effect at the OLD
-/// box (`:81044`), the position write (`:81045`), the Exit at the NEW box
-/// (`:81051`), the grants (`:81052-81053`). `index` is the NPC's slot in
+/// box (`:82024`), the position write (`:82025`), the Exit at the NEW box
+/// (`:82031`), the grants (`:82032-82033`). `index` is the NPC's slot in
 /// `App::npcs`; `key` the caller's pass stream (`UpdateWorldGen` for the
 /// pads, `Wiring.cs:3170`).
 pub(crate) struct NpcTeleportReq {
@@ -3095,21 +3106,21 @@ pub(crate) struct NpcTeleportReq {
 }
 
 /// The `NPC.Teleport` replay (W4-g11 wiring). The MP `SendData(65)`
-/// (`:81054-81057`) is single-player dead.
+/// (`:82034-82037`) is single-player dead.
 pub(crate) fn npc_teleport(app: &mut App, req: NpcTeleportReq) {
     let Some(n) = app.npcs.get(req.index) else {
         return;
     };
     let (w, h) = n.size();
     let (w, h) = (w as i32, h as i32);
-    // `:81037-81041` — the Entry reads the OLD portal colour.
+    // `:82017-82021` — the Entry reads the OLD portal colour.
     let extra_info2 = if req.style == 4 { n.last_portal_color_index } else { 0 };
-    // `:81042` — `teleportTime > 0 ? 0.3 : 1`.
+    // `:82022` — `teleportTime > 0 ? 0.3 : 1`.
     let mult = if n.teleport_time > 0.0 { 0.3 } else { 1.0 };
     let old_rect = EffectRect { x: n.x as i32, y: n.y as i32, width: w, height: h };
     let old_pos = Vec2::new(n.x, n.y);
-    // `:81044` — the Entry effect BEFORE the position write; style 10's
-    // `otherPosition` is newPos on this leg (gap 2, `NPC.cs:81044`).
+    // `:82024` — the Entry effect BEFORE the position write; style 10's
+    // `otherPosition` is newPos on this leg (gap 2, `NPC.cs:82024`).
     teleport_effect(
         app,
         old_rect,
@@ -3119,7 +3130,7 @@ pub(crate) fn npc_teleport(app: &mut App, req: NpcTeleportReq) {
         Vec2::new(req.new_x, req.new_y),
         req.key,
     );
-    // `:81045-81050` — the move + the portal hand-off.
+    // `:82025-82030` — the move + the portal hand-off.
     let Some(n) = app.npcs.get_mut(req.index) else {
         return;
     };
@@ -3132,10 +3143,10 @@ pub(crate) fn npc_teleport(app: &mut App, req: NpcTeleportReq) {
         extra_info2
     };
     let new_rect = EffectRect { x: req.new_x as i32, y: req.new_y as i32, width: w, height: h };
-    // `:81051` — the Exit effect AFTER the move; style 10's
+    // `:82031` — the Exit effect AFTER the move; style 10's
     // `otherPosition` is the OLD position on this leg (gap 2).
     teleport_effect(app, new_rect, req.style, exit_extra, mult, old_pos, req.key);
-    // `:81052-81053` — the grants.
+    // `:82032-82033` — the grants.
     if let Some(n) = app.npcs.get_mut(req.index) {
         n.teleport_time = 1.0;
         n.teleport_style_id = req.style;
@@ -3187,7 +3198,7 @@ mod tests_union_b {
         app.rngs.stream(KEY).clone()
     }
 
-    /// The six `NewDust` default-block draws (`Dust.cs:153-193`) for a box
+    /// The six `NewDust` default-block draws (`Dust.cs:160-198`) for a box
     /// clamped to ≥5 — none of this batch's types (159/164/58/180/263/33/
     /// 35/76) rolls a per-type tweak draw beyond the shared block (33/35
     /// tweak without draws).
@@ -3787,7 +3798,7 @@ mod tests_union_b {
         app
     }
 
-    /// The `Player.Teleport` replay (`Player.cs:37414-37496`): the Entry
+    /// The `Player.Teleport` replay (`Player.cs:37761-37843`): the Entry
     /// effect at the OLD box BEFORE the move, the Exit at the NEW box AFTER,
     /// both on the caller's stream in C# order — style 1's two Item8 cues +
     /// two 8-puff bursts (mult 0.05), the full stream mirror walks them.
@@ -3808,7 +3819,7 @@ mod tests_union_b {
                 key: KEY,
             },
         );
-        // The move + the grants (`:37446`/`:37490-37491`).
+        // The move + the grants (`:37793`/`:37837-37838`).
         let p = app.player.as_ref().unwrap();
         assert_eq!((p.x, p.y), (500.0, 700.0));
         assert_eq!(p.teleport_time, 1.0);
@@ -3867,8 +3878,8 @@ mod tests_union_b {
     }
 
     /// Union-exec gap 3: style 9 latches `lastTeleportPylonStyleUsed` and
-    /// the Entry effect's `extraInfo2` reads it back (`Player.cs:37437-
-    /// 37441`); the pylon tile style reaches the dust colour table.
+    /// the Entry effect's `extraInfo2` reads it back (`Player.cs:37784-
+    /// 37788`); the pylon tile style reaches the dust colour table.
     #[test]
     fn w4_g11_style_9_carries_the_pylon_style() {
         let mut app = player_rig(3);
@@ -3882,8 +3893,8 @@ mod tests_union_b {
 
     /// Union-exec gap 3 + `Player.cs:37780-37826`: the style-4 portal pair —
     /// the queue captures the OLD `last_portal_color_index` for the Entry
-    /// leg (`:37433-37436`), the post-move latch stores the NEW index
-    /// (`:37475-37478`), and the two bursts paint portal 0 (orange, alpha
+    /// leg (`:37779-37783`), the post-move latch stores the NEW index
+    /// (`:37822-37825`), and the two bursts paint portal 0 (orange, alpha
     /// forced 255) then portal 1 (cyan).
     #[test]
     fn w4_g11_player_style4_paints_old_then_new_portal() {
@@ -3928,7 +3939,7 @@ mod tests_union_b {
     }
 
     /// Union-exec gap 5: the style-8 head arm plays Item6 TWICE (old then
-    /// new, `Player.cs:37450-37453`) — two case-2 pitch draws on the pass
+    /// new, `Player.cs:37797-37800`) — two case-2 pitch draws on the pass
     /// stream, no dust (style 8 has no TeleportEffect arm).
     #[test]
     fn w4_g11_style_8_plays_the_double_cue() {
@@ -3956,7 +3967,7 @@ mod tests_union_b {
 
     /// Union-exec gap 5: the replay owns the myPlayer camera transition
     /// for BOTH callers — style 1 arms `lerpSpeedupDelay = 10`
-    /// (`Player.cs:37459-37462`), every other style 0.
+    /// (`Player.cs:37806-37809`), every other style 0.
     #[test]
     fn w4_g11_the_replay_arms_the_camera_delay() {
         for (style, delay) in [(0, 0), (1, 10)] {
@@ -3981,8 +3992,8 @@ mod tests_union_b {
     }
 
     /// g61 `w4_g61_npc_teleport_two_sided_burst_and_latch` (union-adapted
-    /// to the App-level replay + the g11 `Npc` fields): `NPC.cs:81035-
-    /// 81058` — Entry at the old rect (OLD portal colour), Exit at the
+    /// to the App-level replay + the g11 `Npc` fields): `NPC.cs:82015-
+    /// 82038` — Entry at the old rect (OLD portal colour), Exit at the
     /// new (NEW colour), the pre-move mult, the style-4 index latch
     /// between the calls, teleportTime/Style written last.
     #[test]
@@ -4043,7 +4054,7 @@ mod tests_union_b {
         assert_eq!(stream_of(&mut app), rng, "the two Item8 pitch draws");
     }
 
-    /// The `NPC.Teleport` replay (`NPC.cs:81035-81058`): the Entry at the OLD
+    /// The `NPC.Teleport` replay (`NPC.cs:82015-82038`): the Entry at the OLD
     /// box, the move, the Exit at the NEW box, the grants — style 0's two
     /// Item6 cues + two bursts. The NPC box is its `size()` (the Nurse 20×42
     /// stand-in is the rig's; the mirror reads the live size).
@@ -4095,7 +4106,7 @@ mod tests_union_b {
             }
         }
         assert_eq!(stream_of(&mut app), rng);
-        // A re-teleport inside the window reads mult 0.3 (`:81042`).
+        // A re-teleport inside the window reads mult 0.3 (`:82022`).
         let before = app.rngs.stream(KEY).clone();
         npc_teleport(
             &mut app,

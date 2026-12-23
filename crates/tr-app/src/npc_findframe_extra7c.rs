@@ -630,16 +630,16 @@ mod tests {
     #[test]
     fn f26s7c_the_shelly_rise_and_shell_states() {
         let k = FindFrameExtra7cKind::GiantShelly;
-        // Rising: counter 20 → 0 → 2.2, row 0, sprite HELD (air).
+        // Rising: counter 20 → 0 → 2.2f, row 0, sprite HELD (air).
         let mut s = FrameState { row: 3, counter: 20.0, sprite_dir: 1, rotation: 0.3 };
         let i = FrameInput { direction: -1, ..input(2.0, -2.0) };
         find_frame_extra7c(k, &mut s, &i);
-        assert_eq!((s.row, s.counter, s.sprite_dir), (0, 2.2, 1));
-        // Falling: counter 20 + 2.2 = 22.2 < 24 → row 3, sprite HELD.
+        assert_eq!((s.row, s.counter, s.sprite_dir), (0, f64::from(2.0_f32 * 1.1_f32), 1));
+        // Falling: counter 20 + 2.2f = 22.2 < 24 → row 3, sprite HELD.
         let mut s = FrameState { row: 3, counter: 20.0, sprite_dir: 1, rotation: 0.3 };
         let i = FrameInput { direction: -1, ..input(2.0, 2.0) };
         find_frame_extra7c(k, &mut s, &i);
-        assert_eq!((s.row, s.counter, s.sprite_dir), (3, 22.2, 1));
+        assert_eq!((s.row, s.counter, s.sprite_dir), (3, 20.0 + f64::from(2.0_f32 * 1.1_f32), 1));
         // State 1: ai[1] 5/15/25 → rows 4/5/6, counter zeroed.
         for (a1, row) in [(5.0f32, 4u32), (15.0, 5), (25.0, 6)] {
             let mut s = FrameState { row: 0, counter: 5.0, sprite_dir: 1, rotation: 0.3 };
@@ -785,6 +785,26 @@ mod tests {
         let mut s = FrameState { row: 0, counter: 0.0, sprite_dir: -1, rotation: 0.0 };
         find_frame_extra7c(k, &mut s, &input(-3.0, 0.0));
         assert_eq!((s.row, s.counter, s.sprite_dir), (0, 1.0, -1));
+    }
+
+    /// C# `NPC.frameCounter` is a `double` (`NPC.cs:6499`): the f32
+    /// increments widen before adding, so every threshold crosses on
+    /// the C# tick (audit 4 c12133-c12135).
+    #[test]
+    fn f26s7c_the_double_counter_thresholds_match_csharp() {
+        // Salamander vx=0.8f: 5 * 0.8f = 4.00000006 > 4.0 → row 1 on tick 5.
+        assert_eq!(
+            rows_over(FindFrameExtra7cKind::Salamander, input(0.8, 0.0), 5),
+            vec![0, 0, 0, 0, 1]
+        );
+        // Crawdad vx=0.2f: tick 40 = 8.00000012 ≥ 8.0 → row 1 on tick 40.
+        let rows = rows_over(FindFrameExtra7cKind::Crawdad, input(0.2, 0.0), 40);
+        assert_eq!((rows[38], rows[39]), (0, 1));
+        // Giant Walking Antlion vx=0.4f: tick 5 = 6.0000002 > 6.0 → row 3.
+        assert_eq!(
+            rows_over(FindFrameExtra7cKind::GiantWalkingAntlion, input(0.4, 0.0), 5),
+            vec![2, 2, 2, 2, 3]
+        );
     }
 
     /// The 15-kind strip sweep: every kind ticks 72 input combos

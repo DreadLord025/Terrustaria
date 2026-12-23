@@ -3877,7 +3877,8 @@ mod tests {
 
     #[test]
     fn the_input_blinker_toggles_every_twentieth_frame() {
-        // `Main.cs:50869-50881` (and the 131/30/31 twins): `textBlinkerCount`
+        // `Main.cs:52192-52204` (and the 31/30/131 twins at `:49900-49912`/
+        // `:50023-50035`/`:52303-52315`): `textBlinkerCount`
         // counts drawn frames and flips `textBlinkerState` on the 20th.
         let mut m = menu(Page::JoinIp);
         for _ in 0..19 {
@@ -3900,7 +3901,7 @@ mod tests {
 
     #[test]
     fn join_ip_wipes_a_leading_space_each_frame() {
-        // `Main.cs:50818-50823`: a leading space resets `getIP`.
+        // `Main.cs:52139-52144`: a leading space resets `getIP`.
         let mut m = menu(Page::JoinIp);
         m.get_ip = " 127.0.0.1".into();
         m.input_frame();
@@ -3914,7 +3915,8 @@ mod tests {
 
     #[test]
     fn the_join_chain_collects_ip_port_and_password() {
-        // JoinIp Accept → 131 (`OnSubmitServerIP`, `Main.cs:52056-52062`);
+        // JoinIp Accept → 131 (`OnSubmitServerIP`, `Main.cs:52188-52191` ->
+        // `:53457-53463`);
         // the port screen's Accept connects at once (`OnSubmitServerPort`,
         // `Main.cs:52339-52342` -> `:53446-53455`) with the parsed port and no
         // password (autoPass = false); the server's 37 demand
@@ -3978,7 +3980,8 @@ mod tests {
         assert_eq!(m.take_cue(), Some("Menu_Open"), "the legacy row's 10 cue (port deviation)");
         assert_eq!(m.page, Page::Multiplayer, "the App opens the char select");
         // Once the chain reaches menuMode 30, its Accept still fixes 7777
-        // (`Main.HostAndPlay`, `Main.cs:52011`) and carries the password.
+        // (`Main.HostAndPlay`, `Main.cs:53359-53417`, `ListenPort = 7777` at
+        // `:53411`) and carries the password.
         m.nav_to(Page::HostPassword);
         m.character('p');
         match m.activate(2) {
@@ -3993,8 +3996,8 @@ mod tests {
     #[test]
     fn enter_submits_the_input_screens_from_any_row() {
         // `Main.inputTextEnter` submits regardless of `selectedMenu`
-        // (`Main.cs:50865-50868`, `:50960-50963`, `:48721-48724`,
-        // `:48597-48600`); 131 keeps its validity gate, and 13's guard is a
+        // (`Main.cs:52188-52191`, `:52339-52342`, `:50066`, `:49943`);
+        // 131 keeps its validity gate, and 13's guard is a
         // vanilla quirk that never disables it (`array2[2]` is only ever set
         // on 131), so a blank IP still submits.
         let mut m = menu(Page::JoinIp);
@@ -4601,15 +4604,15 @@ mod tests {
         m.get_ip = "127.0.0.1".into();
         m.key(winit::keyboard::KeyCode::Enter);
         assert_eq!(m.page, Page::JoinPort);
-        assert_eq!(m.take_cue(), Some("Menu_Tick"), "`:52059` via Enter");
+        assert_eq!(m.take_cue(), Some("Menu_Tick"), "`:53460` via Enter");
     }
 
     /// W4-g23 union — the password-cancel cue arm (`Main.cs:49938-49942`):
     /// the join-password Back row (`selectedMenu == 3 | flag5`) runs
     /// `CanceledGivingServerPassword` (`:53337-53343`), which plays 11
-    /// (`:53339`). The port's Back row targets `Page::JoinIp` (the documented
-    /// plan deviation, `pages.rs`); the cue id is the C#'s either way. Escape
-    /// walks the parent (`JoinIp` — the same page the row names).
+    /// (`:53339`). The Back row emits `Action::CancelGivingPassword` (the App
+    /// runs the menuMode 0 + disconnect + clear); Escape rides the same
+    /// `flag5` arm.
     #[test]
     fn w4_g23_the_password_cancel_back_row_ticks_11() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -4631,7 +4634,7 @@ mod tests {
         assert_eq!(m.take_cue(), Some("Menu_Close"), "`:49938`'s flag5 OR");
     }
 
-    // ---- W4-g22: the per-site cue queue (Main.cs:48489-49727) -------------
+    // ---- W4-g22: the per-site cue queue (1.4.6.2 DrawMenu arms) -----------
     // Written, not run (code-only mode). Every assertion pins the C# site's
     // own `PlaySound` id through the `pending_cue`/`take_cue` seam.
 
@@ -4648,15 +4651,15 @@ mod tests {
         let mut m = menu(Page::Multiplayer);
         assert!(matches!(m.activate(3), Action::Multiplayer));
         assert_eq!(m.take_cue(), Some("Menu_Close"));
-        // Settings -> General: `:49720` plays 10.
+        // Settings -> General: `:51085` plays 10 (mode 11 row 0 -> 112).
         let mut m = menu(Page::Settings);
         m.activate(0);
         assert_eq!(m.take_cue(), Some("Menu_Open"));
-        // General Back -> Settings: `:49868` plays 11.
+        // General Back -> Settings: `:51233` plays 11 (mode 112 Back -> 11).
         let mut m = menu(Page::General);
         m.activate(5);
         assert_eq!(m.take_cue(), Some("Menu_Close"));
-        // Credits Back -> Main: `:49702` plays 11.
+        // Credits Back -> Main: `:51067` plays 11 (menuMode 3000 Back -> 0).
         let mut m = Menu::open_credits(Settings::default());
         m.activate(0);
         assert_eq!(m.take_cue(), Some("Menu_Close"));
@@ -4665,14 +4668,14 @@ mod tests {
     #[test]
     fn g22_the_volume_open_is_the_eleven_quirk_and_the_accept_rows_are_silent() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // Settings row 3 (Volume): `:49741` plays 11 — a FORWARD open with
-        // the close cue (the C# quirk).
+        // Settings row 3 (Volume): `:51106` plays 11 — a FORWARD open with
+        // the close cue (the C# quirk, `menuMode = 26` at `:51107`).
         let mut m = menu(Page::Settings);
         m.activate(3);
         assert_eq!(m.page, Page::Volume);
         assert_eq!(m.take_cue(), Some("Menu_Close"));
-        // JoinIp Accept -> JoinPort: `OnSubmitServerIP` (`:52056-52062`)
-        // plays 12 (`:52059`) — g23's tail site, landed on this queue by
+        // JoinIp Accept -> JoinPort: `OnSubmitServerIP` (`:53457-53463`)
+        // plays 12 (`:53460`) — g23's tail site, landed on this queue by
         // the union (g22's probe left the arm cue-less for g23's seam).
         let mut m = menu(Page::JoinIp);
         m.get_ip = "127.0.0.1".into();
@@ -4707,7 +4710,7 @@ mod tests {
     #[test]
     fn g22_toggles_queue_twelve_except_the_silent_cycles_and_quit() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // AutoSave row 0: `:49796` plays 12.
+        // AutoSave row 0: `:51161` plays 12 (mode 112 row 0).
         let mut m = menu(Page::General);
         m.activate(0);
         assert_eq!(m.take_cue(), Some("Menu_Tick"));
@@ -4715,20 +4718,20 @@ mod tests {
         let mut m = menu(Page::ServerSettings);
         m.activate(1);
         assert_eq!(m.take_cue(), Some("Menu_Tick"));
-        // MinimapFrame (`:49945`), ResourceSets (`:49951`), BossBarText
-        // (`:49970`): the cycle helpers play NOTHING.
+        // MinimapFrame (`:51311`), ResourceSets (`:51319`), BossBarText
+        // (`:51338`): the cycle helpers play NOTHING (mode 1112, `:51236-51355`).
         let mut m = menu(Page::Interface);
         for row in [6, 7, 9] {
             m.activate(row);
             assert_eq!(m.take_cue(), None, "row {row} is a silent cycle");
         }
-        // PortraitPreference (`:49963`) and FlashyEffectsInterface
-        // (`:49976`) DO play 12.
+        // PortraitPreference (`:51331`) and FlashyEffectsInterface
+        // (`:51344`) DO play 12.
         for row in [8, 10] {
             m.activate(row);
             assert_eq!(m.take_cue(), Some("Menu_Tick"), "row {row} ticks");
         }
-        // The Quit row (`:48975-48978`) sets GameAskedToQuit — NO cue.
+        // The Quit row (`:50321-50324`) sets GameAskedToQuit — NO cue.
         let mut m = menu(Page::Main);
         let action = m.activate(6);
         assert!(matches!(action, Action::Quit));
@@ -4738,14 +4741,14 @@ mod tests {
     #[test]
     fn g22_the_out_rows_and_confirms_cue_per_site() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // Singleplayer (`:48917`) and Achievements (`:48932`) play 10.
+        // Singleplayer (`:50263`) and Achievements (`:50278`) play 10.
         let mut m = menu(Page::Main);
         assert!(matches!(m.activate(0), Action::Singleplayer));
         assert_eq!(m.take_cue(), Some("Menu_Open"));
         assert!(matches!(m.activate(2), Action::Achievements));
         assert_eq!(m.take_cue(), Some("Menu_Open"));
-        // Confirm Yes plays 10 (`:49430`/`:49457`/`:49684`), No plays 11
-        // (`:49436`/`:49463`/`:49689`); Escape ORs into No (`flag5`).
+        // Confirm Yes plays 10 (`:50776`/`:51049`/`:50823`), No plays 11
+        // (`:50782`/`:51054`/`:50829`); Escape ORs into No (`flag5`).
         for page in [Page::ConfirmDeletePlayer, Page::ConfirmDeleteWorld, Page::ConfirmDiscard] {
             let mut m = menu(page);
             assert!(matches!(m.activate(1), Action::ConfirmYes));
@@ -4761,12 +4764,12 @@ mod tests {
     fn g22_the_language_rows_split_ten_and_twelve_by_page() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         crate::lang::init(tr_core::localization::GameCulture::English);
-        // The settings language page (1213): `:48522` plays 12, stays up.
+        // The settings language page (1213): `:49868` plays 12, stays up.
         let mut m = menu(Page::Language);
         m.activate(1);
         assert_eq!(m.page, Page::Language);
         assert_eq!(m.take_cue(), Some("Menu_Tick"));
-        // The first-launch picker (1212): `:48489` plays 10, jumps to title.
+        // The first-launch picker (1212): `:49835` plays 10, jumps to title.
         let mut m = menu(Page::LanguageInitial);
         m.activate(1);
         assert_eq!(m.page, Page::Main);
@@ -4776,7 +4779,7 @@ mod tests {
 
     #[test]
     fn g22_text_edits_tick_on_change_and_backspace_is_diff_gated() {
-        // `character` appends -> the string changed -> 12 (`:50794-50797`).
+        // `character` appends -> the string changed -> 12 (`:52115-52118`).
         let mut m = menu(Page::JoinIp);
         m.character('1');
         assert_eq!(m.take_cue(), Some("Menu_Tick"));
@@ -4828,11 +4831,12 @@ mod tests {
         ));
     }
 
-    /// W4-g22 DOC-SWEEP witness — the 200/201 pages' rows and cues:
-    /// 200's Load Backup queues NOTHING (the App's `.bak` probe owns the
-    /// 10/11, `Main.cs:48843`/`:48849`), its Cancel queues 11 (`:48857`);
+    /// W4-g22 DOC-SWEEP witness — the 200/201 pages' rows and cues
+    /// (`Main.cs:50172-50206` / `:50207-50225`): 200's Load Backup queues
+    /// NOTHING in the menu (the App's `.bak` probe owns the 10/11,
+    /// `Main.cs:50188`/`:50194`), its Cancel queues 11 (`:50202`);
     /// 201's "No backup found" row is a non-clickable heading and its Back
-    /// queues 11 (`:48876`); Escape rides the same rows (`| flag5`).
+    /// queues 11 (`:50221`); Escape rides the same rows (`| flag5`).
     #[test]
     fn doc_sweep_load_failed_pages_queue_their_own_cues() {
         let mut m = menu(Page::LoadFailedBackup);
@@ -4844,7 +4848,7 @@ mod tests {
         assert!(matches!(m.activate(1), Action::LoadBackup));
         assert_eq!(m.take_cue(), None, "the App probe owns the cue");
         assert!(matches!(m.activate(2), Action::CancelLoadFailed));
-        assert_eq!(m.take_cue(), Some("Menu_Close")); // `:48857`
+        assert_eq!(m.take_cue(), Some("Menu_Close")); // `:50202`
         assert!(matches!(m.key(winit::keyboard::KeyCode::Escape), Action::CancelLoadFailed));
         assert_eq!(m.take_cue(), Some("Menu_Close"));
         // 201: the middle row is dead, Back plays 11.
@@ -4855,7 +4859,7 @@ mod tests {
         assert!(matches!(m.activate(1), Action::None));
         assert_eq!(m.take_cue(), None);
         assert!(matches!(m.activate(2), Action::CancelLoadFailed));
-        assert_eq!(m.take_cue(), Some("Menu_Close")); // `:48876`
+        assert_eq!(m.take_cue(), Some("Menu_Close")); // `:50221`
         // The layouts: num2 -= 30 -> 220 over the 250 default.
         assert_eq!(Page::LoadFailedBackup.layout().y0, 220.0);
         assert_eq!(Page::LoadFailedNoBackup.layout().y0, 220.0);
@@ -4866,7 +4870,7 @@ mod tests {
         let mut m = menu(Page::General);
         m.key(winit::keyboard::KeyCode::Escape);
         assert_eq!(m.page, Page::Settings);
-        assert_eq!(m.take_cue(), Some("Menu_Close")); // `:49868`'s flag5 arm
+        assert_eq!(m.take_cue(), Some("Menu_Close")); // `:51233`'s flag5 arm
         // The drain is take-once: a second read is None.
         assert_eq!(m.take_cue(), None);
         // The in-game keybinds Back rides IngameFancyUI.Close's loud 11.
@@ -4881,58 +4885,58 @@ mod tests {
     // Each assertion pins the census id through the ONE activation drain.
 
     /// The Video page's two forward opens that play the CLOSE cue
-    /// (`Main.cs:50002` Parallax, `:50075` Effects — the `:49741` Volume
+    /// (`Main.cs:51370` Parallax, `:51443` Effects — the `:51106` Volume
     /// quirk's twins g22's window ended before).
     #[test]
     fn w4_g23_union_the_video_parallax_and_effects_opens_play_eleven() {
         let mut m = menu(Page::Video);
-        m.activate(1); // Parallax row (`:50002`)
+        m.activate(1); // Parallax row (`:51370`)
         assert_eq!(m.page, Page::Parallax);
         assert_eq!(m.take_cue(), Some("Menu_Close"));
         let mut m = menu(Page::Video);
-        m.activate(9); // Effects row (`:50075`)
+        m.activate(9); // Effects row (`:51443`)
         assert_eq!(m.page, Page::Effects);
         assert_eq!(m.take_cue(), Some("Menu_Close"));
-        // Resolution stays a plain forward 10 (`:49995`).
+        // Resolution stays a plain forward 10 (`:51363`).
         let mut m = menu(Page::Video);
         m.activate(0);
         assert_eq!(m.page, Page::Resolution);
         assert_eq!(m.take_cue(), Some("Menu_Open"));
     }
 
-    /// Both Reset-to-Default rows play 11 (`Main.cs:50458` map /
-    /// `:50563` gameplay) — g22's `Act::ResetKeys` arm was cue-less.
+    /// Both Reset-to-Default rows play 11 (`Main.cs:51818` map /
+    /// `:51911` gameplay) — g22's `Act::ResetKeys` arm was cue-less.
     #[test]
     fn w4_g23_union_the_reset_keys_rows_play_eleven() {
         let mut m = menu(Page::MapKeys);
         m.activate(6); // the map Reset row
-        assert_eq!(m.take_cue(), Some("Menu_Close")); // `:50458`
+        assert_eq!(m.take_cue(), Some("Menu_Close")); // `:51818`
         let mut m = menu(Page::Keybindings);
         m.activate(14); // the gameplay Reset row
-        assert_eq!(m.take_cue(), Some("Menu_Close")); // `:50563`
-        // A bind row opens the capture cue-lessly (`:50460-50463`/`:50565`).
+        assert_eq!(m.take_cue(), Some("Menu_Close")); // `:51911`
+        // A bind row opens the capture cue-lessly (`:51820-51823`/`:51913-51916`).
         let mut m = menu(Page::Keybindings);
         m.activate(0);
         assert_eq!(m.take_cue(), None);
     }
 
     /// The wired Resolution rows keep their vanilla activation cues
-    /// (`Main.cs:50181` cycle 12, `:50201` borderless 12, `:50225` Apply 11);
+    /// (`Main.cs:51550` cycle 12, `:51570` borderless 12, `:51594` Apply 11);
     /// the Fullscreen row delegates to `SetDisplayMode`, which is SILENT
-    /// (`:66253-66432` — no `PlaySound`).
+    /// (`:66253-66432` — no `PlaySound`; mode 111 is `Main.cs:51538-51611`).
     #[test]
     fn w4_g23_union_the_resolution_rows_keep_their_cues() {
         let mut m = menu(Page::Resolution);
-        assert!(matches!(m.activate(0), Action::CycleResolution)); // `:50181`
+        assert!(matches!(m.activate(0), Action::CycleResolution)); // `:51550`
         assert_eq!(m.take_cue(), Some("Menu_Tick"));
-        assert!(matches!(m.activate(1), Action::ToggleBorderless)); // `:50201`
+        assert!(matches!(m.activate(1), Action::ToggleBorderless)); // `:51570`
         assert_eq!(m.take_cue(), Some("Menu_Tick"));
         assert!(matches!(m.activate(2), Action::ToggleFullscreen)); // silent
         assert_eq!(m.take_cue(), None);
-        assert!(matches!(m.activate(3), Action::ApplyDisplay)); // `:50225`
+        assert!(matches!(m.activate(3), Action::ApplyDisplay)); // `:51594`
         assert_eq!(m.take_cue(), Some("Menu_Close"));
         assert_eq!(m.page, Page::Resolution, "the App applies and opens 1111");
-        m.activate(4); // Back (`:50238`)
+        m.activate(4); // Back (`:51607`)
         assert_eq!(m.page, Page::Video);
         assert_eq!(m.take_cue(), Some("Menu_Close"));
     }
@@ -4941,8 +4945,9 @@ mod tests {
     /// retained legacy Steam-join stand-in row (`Page::Multiplayer` row 1 —
     /// 1.4.6.2 has no such row; DEVIATION c0753, AUDIT 4 c6700) Hint rows play
     /// 10 before their unported bodies; the Main page's ResourcePacks row is
-    /// NOT a Hint row — it plays 10 (`:48954`) and opens the real pack screen
-    /// (`OpenResourcePacksMenu(null)`, `:48955`).
+    /// NOT a Hint row — it plays 10 (`:50300`) and opens the real pack screen
+    /// (`OpenResourcePacksMenu(null)`, `:50301`, mode 0 no-Steam row
+    /// `:50297-50302`).
     #[test]
     fn w4_g23_union_the_manage_controls_and_steam_hint_rows_play_ten() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -4955,9 +4960,9 @@ mod tests {
         assert!(m.hint.is_some());
         assert_eq!(m.take_cue(), Some("Menu_Open"));
         let mut m = menu(Page::Main);
-        m.activate(3); // ResourcePacks (`:48951-48956`)
+        m.activate(3); // ResourcePacks (`:50297-50302`)
         assert!(m.hint.is_none(), "the real pack screen, not a hint");
-        assert_eq!(m.take_cue(), Some("Menu_Open")); // `:48954`
+        assert_eq!(m.take_cue(), Some("Menu_Open")); // `:50300`
     }
 
     /// The union queue contract: an ACTIVATION cue lands on `pending_cue`

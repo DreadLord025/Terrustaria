@@ -250,8 +250,12 @@ fn next_vector2_circular(rng: &mut UnifiedRandom, half_w: f32, half_h: f32) -> V
 /// out-of-range index leaves `ai[3]` untouched — verbatim).
 fn balloon_slave_check(npc: &mut Npc, env: &Style113Env<'_>) -> Option<BalloonSlave> {
     let slot = npc.ai[3] as i32;
-    // The C# `num >= 0 && num < Main.maxNPCs` (200); the env's `None`
-    // stands for the out-of-range index.
+    // The C# `num >= 0 && num < Main.maxNPCs` (200): `env.slave = None`
+    // is the view-less slot (the pool link is gone / absent), but the
+    // reset keys on the `ai[3]` index itself — an IN-RANGE slot whose
+    // NPC is not a valid slave still resets `ai[3] = -1` + netUpdate
+    // (`:48654-48658`); only an out-of-range index leaves it untouched
+    // (`:48661-48664`).
     match env.slave {
         Some(s) => {
             if !s.active || s.npc_type != 1 || s.ai0 != -999.0 {
@@ -263,7 +267,10 @@ fn balloon_slave_check(npc: &mut Npc, env: &Style113Env<'_>) -> Option<BalloonSl
             }
         }
         None => {
-            let _ = slot;
+            if (0..200).contains(&slot) {
+                npc.ai[3] = -1.0;
+                npc.net_update = true;
+            }
             None
         }
     }
@@ -433,12 +440,15 @@ pub fn style113_step(npc: &mut Npc, env: &mut Style113Env<'_>) -> Style113Outcom
         // `Collision.WetCollision(position, 24, 18)` (`NPC.cs:81754`) at
         // `Bottom = (X, Y)` with the type-1 row's box (`NPC.cs:8614-8615`)
         // — the variant `SetDefaults(-4/-7/-3)` runs AFTER that, so the
-        // probe box is the un-scaled blue-slime one. The pop gate reads
+        // probe box is the un-scaled blue-slime one. `Bottom = (X, Y)`
+        // (`Entity.cs:122-131`) puts the top-left at `(X - width/2, Y -
+        // height)` = `(spawn_x - 12, spawn_y - 18)` for the 24x18 row.
+        // The pop gate reads
         // `nPC.wet` in the SAME tick (`:48519`), so a slave spawned in
         // liquid pops the balloon at once.
         let (slave_wet, _, _) = crate::npc_ai_slime::wet_collision(
             env.world,
-            (spawn_x - 24) as f32,
+            (spawn_x - 12) as f32,
             (spawn_y - 18) as f32,
             24,
             18,
@@ -777,6 +787,34 @@ mod tests {
         assert!(out2.died, "the same-tick wet pop (:48519)");
         assert_eq!(n2.hp, -1, "life = -1 (:48527)");
         assert!(out2.slave_ride.is_none(), "the pop RETURNs (:48532)");
+
+        // The probe box is Bottom (100, 100) → top-left (100 - 24/2,
+        // 100 - 18) = (88, 82) (`Entity.cs:122-131`), so its shrunk
+        // centre probe is [95, 105]. Liquid only in tile (6, 5) (x
+        // 96..112) overlaps the real box but NOT the old (spawn_x - 24)
+        // box [76, 100] probe [83, 93] — the wet flag must be true.
+        let mut right_world = air();
+        right_world.tile_mut(6, 5).unwrap().liquid = 255;
+        let mut rng3 = UnifiedRandom::new(113);
+        let mut gore3 = GorePool::new();
+        let mut n3 = balloon(100.5, 100.5);
+        n3.local_ai[0] = 0.0;
+        let mut env3 = Style113Env {
+            world: &right_world,
+            gore: &mut gore3,
+            rng: &mut rng3,
+            players: &players,
+            wind_speed_target: 0.0,
+            net_mode: 0,
+            slave: None,
+            ticker: 7,
+        };
+        let out3 = style113_step(&mut n3, &mut env3);
+        assert!(
+            env3.slave.unwrap().wet,
+            "the right half of the C# slave box (x 96..112) is liquid"
+        );
+        assert!(out3.died, "the same-tick wet pop (:48519)");
     }
 
     /// `:48494-48497` / `Entity.cs:164-168,56-59` — the size round trip:

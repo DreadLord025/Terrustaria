@@ -60,7 +60,7 @@ pub(crate) fn step(p: &mut Projectile, world: &World) {
     crate::projectile_frost_shots::frost_shot_step(p, world);
 }
 
-/// The 346 shrapnel burst record (`Projectile.cs:24883-24896`): the dead
+/// The 346 shrapnel burst record (`Projectile.cs:25117-25134`): the dead
 /// dispatch arm at `projectile.rs:41873-41895` reads these fields. Kept
 /// only so that unreachable arm still type-checks; the live copy pushes
 /// `wants_dart_spawns` directly (`projectile_frost_shots.rs`).
@@ -73,7 +73,7 @@ pub(crate) struct ShrapnelSpawn {
     pub ai1: f32,
 }
 
-/// Dead-arm shim for 346 (aiStyle 14, `Projectile.cs:24867-24897`): the
+/// Dead-arm shim for 346 (aiStyle 14, `Projectile.cs:25101-25134`): the
 /// live implementation is `projectile_frost_shots`'s private `ornament`
 /// (called from `frost_shot_step_dust`), which needs the pool's `world`
 /// and `local_owner` that this dead signature does not carry
@@ -92,7 +92,7 @@ pub(crate) fn ornament(
     );
 }
 
-/// Dead-arm shim for 352 (aiStyle 14, `Projectile.cs:24848-24866`): the
+/// Dead-arm shim for 352 (aiStyle 14, `Projectile.cs:25082-25100`): the
 /// live implementation is `projectile_frost_shots`'s private `spike`
 /// (called from `frost_shot_step_dust`). Reaching this function means the
 /// live `handles` gate (`projectile.rs:41038`) no longer claims 352.
@@ -104,7 +104,7 @@ pub(crate) fn spike_pulse(_p: &mut Projectile) {
     );
 }
 
-/// Dead-arm shim for 351 (aiStyle 58, `Projectile.cs:28906-28937`):
+/// Dead-arm shim for 351 (aiStyle 58, `Projectile.cs:29272-29303`):
 /// forwards to the live `projectile_frost_shots` step, whose `present` arm
 /// is draw-free and matches this signature's `world`/`p` exactly. The
 /// caller gates `kind == SANTA_PRESENT` (`projectile.rs:42849`); any other

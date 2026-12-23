@@ -1435,7 +1435,7 @@ impl App {
             // the strike and relays it, plus a full `23` update on death
             // (`MessageBuffer.cs:1805-1815`).
             C2s::NpcStrike(mut st) => {
-                // `MessageBuffer.cs:1768-1771` — the host acks EVERY `28`
+                // `MessageBuffer.cs:1843-1846` — the host acks EVERY `28`
                 // with a bodyless `162` to the sender, BEFORE the body reads
                 // and the generation gate (the client pops its pending entry
                 // even when the strike is refused). W4-g51 id-162.
@@ -1629,7 +1629,7 @@ impl App {
                 if dead {
                     self.send_npc_state_broadcast(server, slot);
                     // The carrier's `23` when the shared pool died
-                    // (`MessageBuffer.cs:1812-1815`, `NPC.realLife`).
+                    // (`MessageBuffer.cs:1887-1890`, `NPC.realLife`).
                     if let Some(carrier) = crate::npc::Npc::carrier_index(&self.npcs, slot) {
                         if self.npcs[carrier].hp <= 0 {
                             self.send_npc_state_broadcast(server, carrier);
@@ -1922,12 +1922,12 @@ impl App {
                     );
                 }
             }
-            // `case 32` — one chest slot changed; relay to the others
-            // (`MessageBuffer.cs:1897-1918`).
+            // `case 32` - one chest slot changed; relay to the others
+            // (`MessageBuffer.cs:1972-1994`).
             C2s::ChestItem(ci) => {
                 let idx = ci.chest;
                 if idx < 0 || (idx as usize) >= self.world_chests.len() {
-                    return; // `num146 >= 0 && num146 < 8000` (`:1904`)
+                    return; // `num146 >= 0 && num146 < 8000` (`:1979`)
                 }
                 let slot = ci.slot as usize;
                 let value = if ci.kind <= 0 || ci.stack <= 0 {
@@ -2119,11 +2119,11 @@ impl App {
                 let slot = ab.npc as usize;
                 if let Some(npc) = self.npcs.get_mut(slot) {
                     // `case 53` applies with `quiet: true` and sends the ONE
-                    // `54` below itself (`MessageBuffer.cs:2570`/`:2573`):
+                    // `54` below itself (`MessageBuffer.cs:2652`/`:2655`):
                     // drop the AddBuff role intents so the pass drain cannot
                     // fan out a second list for the same tick (W4 B7).
                     npc.buffs
-                        .add_buff(ab.buff_type as i32, ab.time as i32); // `:2570`
+                        .add_buff(ab.buff_type as i32, ab.time as i32); // `:2652`
                     let _ = npc.buffs.take_net_sends();
                     let _ = npc.buffs.take_client_sends();
                     let buffs = npc_buffs_of(npc);
@@ -7100,7 +7100,7 @@ impl App {
             // the slot when it actually changes.
             self.net_item_last.insert(slot, st);
         }
-        // W4-g52 audit — the join bundle's `MessageBuffer.cs:851-866` tail:
+        // W4-g52 audit — the join bundle's `MessageBuffer.cs:898-912` tail:
         // one `23` + `54` per live NPC slot, one `27` per pet/netImportant
         // projectile. The banner `FullState`, `57`, `103`/`101`, `136` and the
         // bestiary burst follow in the C# order below (a14-g10-4/a14-g11-7).
@@ -10560,11 +10560,11 @@ impl App {
                     .inventory
                     .insert(slot, item);
             }
-            // `case 32` — one chest slot (`MessageBuffer.cs:1897-1918`): the
+            // `case 32` - one chest slot (`MessageBuffer.cs:1972-1994`): the
             // client writes it into its own chest store.
             S2c::ChestItem(ci) => {
                 if ci.chest < 0 || ci.chest as usize >= crate::chest::MAX_CHESTS {
-                    return; // `num146 >= 0 && num146 < 8000` (`:1904`)
+                    return; // `num146 >= 0 && num146 < 8000` (`:1979`)
                 }
                 let idx = ci.chest as usize;
                 // `Main.chest[num146] != null` (`:1904`): the record must
@@ -28338,36 +28338,35 @@ mod message_family_tests {
         second.join_target = Some((addr, String::new()));
         drive_to(&mut host_app, &mut client_app, net::client_state::IN_WORLD);
         drive_to(&mut host_app, &mut second, net::client_state::IN_WORLD);
-        let sender = client_app.local_id;
         if let NetRole::Client(c) = &client_app.net {
             c.send(&C2s::InstrumentSound(net::InstrumentSound {
                 player_id: 99, // forced to the sender (:2726)
                 pitch: 0.75,
             }));
         }
-        // The relay is observable on the second client's inbox even though
-        // its client apply parks: drain the raw frames.
-        let mut got = None;
+        // Poll the second client so the 58 apply runs (`MessageBuffer.cs:2734-2761`):
+        // no held instrument (air), so the default arm stores `Main.musicPitch`
+        // (`:2748`) and plays Item26 at the peer's position.
         for _ in 0..60 {
             host_app.net_tick(1.0 / 60.0);
             client_app.net_tick(1.0 / 60.0);
+            second.net_tick(1.0 / 60.0);
             host_app.poll_net();
             client_app.poll_net();
-            if let NetRole::Client(c) = &second.net {
-                while let Ok(ev) = c.events.try_recv() {
-                    if let net::ClientEvent::Frame(S2c::InstrumentSound(s)) = ev {
-                        got = Some(s);
-                    }
-                }
-            }
-            if got.is_some() {
+            second.poll_net();
+            if second.music_pitch == 0.75 {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        let s = got.expect("the second client received the 58 relay (:2731)");
-        assert_eq!(s.player_id, sender as u8, "the id was forced (:2726)");
-        assert_eq!(s.pitch, 0.75, "the raw float pitch rides verbatim");
+        assert_eq!(
+            second.music_pitch, 0.75,
+            "the relayed pitch reached the second client's Main.musicPitch (:2748)"
+        );
+        assert_ne!(
+            client_app.music_pitch, 0.75,
+            "the sender never receives its own 58 relay (:2731 ignores whoAmI)"
+        );
     }
 
     /// W4-c27 `41 ItemRotationAndAnimation` — the host forces the subject to
@@ -28523,6 +28522,7 @@ mod message_family_tests {
             zone5: net::BitsByte(0x01),
             town_npcs: 4,
         };
+        let rng_before = host_app.rngs.global().peek();
         if let NetRole::Client(client) = &client_app.net {
             client.send(&C2s::PlayerZone(z));
         }
@@ -28532,6 +28532,28 @@ mod message_family_tests {
         assert_eq!(stored.zone.zone1.0, 0xA5);
         assert_eq!(stored.zone.zone5.0, 0x01);
         assert_eq!(stored.zone.town_npcs, 4);
+        // The fresh peer's zone5[0] 0->1 edge on the host runs
+        // `NPC.Spawner.SpawnFaelings` (`MessageBuffer.cs:2270-2272`), whose
+        // scan draws (Next(2,6) + candidates) move the bare global stream.
+        let rng_after_edge = host_app.rngs.global().peek();
+        assert_ne!(
+            rng_after_edge, rng_before,
+            "the zone5[0] rising edge ran the SpawnFaelings scan on the global stream"
+        );
+        // A second 36 with zone5[0] still set has no rising edge: the store
+        // still applies and the spawn hook must not re-fire (no RNG draw).
+        let again = net::PlayerZone { town_npcs: 5, ..z };
+        if let NetRole::Client(client) = &client_app.net {
+            client.send(&C2s::PlayerZone(again));
+        }
+        pump(&mut host_app, &mut client_app, 12);
+        let stored = host_app.remote_players.get(&1).expect("peer stored");
+        assert_eq!(stored.zone.town_npcs, 5, "the repeat 36 still stored");
+        assert_eq!(
+            host_app.rngs.global().peek(),
+            rng_after_edge,
+            "a repeated zone5[0]=1 never re-fires the SpawnFaelings edge"
+        );
         // The relay excludes the sender (`:2274`'s `this.whoAmI`), so the
         // client never sees its own zone echo (the own slot may exist from
         // the `139` join push; it keeps the default zero zones), exactly the
@@ -28840,7 +28862,7 @@ mod message_family_tests {
         client_app.drain_npc_buff_sends();
         assert!(client_app.npcs[0].buffs.net_sends.is_empty(), "the drain took the queue");
         pump(&mut host_app, &mut client_app, 15);
-        // The host applied the 53s (`MessageBuffer.cs:2570`) and the 54
+        // The host applied the 53s (`MessageBuffer.cs:2652`) and the 54
         // list came back to the client.
         let host_bar = &host_app.npcs[0].buffs;
         assert!(host_bar.find_buff_index(70).is_some(), "Venom landed on the host");
@@ -31620,6 +31642,14 @@ mod w4_g52_relay_tests {
             5,
             "the un-latched section's edit was culled (NetMessage.cs:1813-1822)"
         );
+        // A `20` record with the active bit clear only clears the active flag
+        // and never the type (`MessageBuffer.cs:1424`, `:1445-1458`), so the
+        // planted kind 5 alone cannot tell culled from applied: the cell must
+        // still be active.
+        assert!(
+            client_app.world.tile_active(700, 500),
+            "the un-latched section's edit was culled — the cell stayed active"
+        );
         // An edit in a latched section DOES replicate.
         for app in [&mut host_app, &mut client_app] {
             let i = app.world.index(50, 60);
@@ -32076,8 +32106,10 @@ mod w4_g52_relay_tests {
         npc.x = 100.0;
         npc.y = 100.0;
         host_app.npcs.push(npc);
-        // A pet projectile (kind 111, `Main.projPet`) + a plain arrow (not
-        // pet/netImportant — the join burst skips it).
+        // A pet projectile (kind 111, `Main.projPet`) rides the join bundle
+        // (`MessageBuffer.cs:906-912`, the pet/netImportant filter); a plain
+        // arrow (kind 1, owner 0) rides the SyncOnePlayer sweep for the active
+        // host (`NetMessage.cs:2969-2975`, `:3055-3062`).
         host_app
             .projectiles
             .spawn(111, 0, Vec2::new(120.0, 100.0), Vec2::ZERO, 0, 0.0, false);
@@ -32110,7 +32142,12 @@ mod w4_g52_relay_tests {
         // when the client's state flips. Drain the sockets WITHOUT ticking
         // the host (no cadence may produce the body).
         let bundle_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !second.net_npcs.values().any(|n| n.hp > 0)
+        while !(second.net_npcs.values().any(|n| n.hp > 0)
+            && second
+                .projectiles
+                .slots()
+                .iter()
+                .any(|p| p.active && p.kind == 1))
             && std::time::Instant::now() < bundle_deadline
         {
             second.poll_net();
@@ -32133,7 +32170,10 @@ mod w4_g52_relay_tests {
             .slots()
             .iter()
             .any(|p| p.active && p.kind == 1);
-        assert!(!arrow_synced, "the plain arrow waits for the owner cadence");
+        assert!(
+            arrow_synced,
+            "SyncOnePlayer sends every active owner-0 projectile to the joiner (NetMessage.cs:3055-3062)"
+        );
     }
 
     /// W4-g52 audit - `SyncConnectedPlayer`'s tail (`NetMessage.cs:2960-2981`):
@@ -32158,6 +32198,11 @@ mod w4_g52_relay_tests {
         host_app.npcs.push(traveller);
         host_app.world.travel_shop[0] = 28;
         host_app.world.angler_quest = 7;
+        // Synthetic fold-only serialization fixture: 135 (TheDestroyerBody) is
+        // a RespawnEnemyID 0 row (`NPCID.cs:4483-4485`), so `CacheEnemy`
+        // (`CoinLossRevengeSystem.cs:377-385`) never creates or sends such a
+        // marker; this test only checks the `126` fold/serialization round
+        // trip (`wire_net_id` 135 == the body's own `NPC.type`).
         host_app.revenge_markers.push(crate::revenge::RevengeMarker {
             location: Vec2::new(300.0, 200.0),
             npc_type: 135,      // TheDestroyerBody's C# type
@@ -34470,7 +34515,7 @@ mod f214_fix_tests {
         let idx = host_app.npcs[0]
             .buffs
             .find_buff_index(24)
-            .expect("the host applied the 53 (`MessageBuffer.cs:2570`)");
+            .expect("the host applied the 53 (`MessageBuffer.cs:2652`)");
         assert_eq!(
             host_app.npcs[0].buffs.buff_time[idx], 19_392,
             "(short)216000 == 19392 (NetMessage.cs:1031), not i16::MAX"

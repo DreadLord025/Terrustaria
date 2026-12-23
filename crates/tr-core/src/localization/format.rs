@@ -232,20 +232,23 @@ fn parse_substitution(chars: &[char], start: usize) -> Option<(&'static str, Str
 /// An out-of-range index keeps the original token instead of throwing
 /// `FormatException`, so a malformed language file cannot crash the renderer.
 pub fn format_net(format: &str, args: &[String]) -> String {
-    format_net_scan(format, args).0
+    format_net_scan(format, args, false).0
 }
 
 /// Strict twin for `NetworkText.ToString()`'s `Mode.Formattable` arm
 /// (`Localization/NetworkText.cs:140-145`): `string.Format` throws
 /// `FormatException` on an out-of-range index or malformed placeholder, the
 /// catch calls `SetToEmptyLiteral()` (`:171-176`), so the resolved text is
-/// `""`. Returns `None` when `format_net` would have kept a malformed token.
+/// `""`. The substitutions are `NetworkText[]` (`:17`, `:29-42`) and class
+/// `NetworkText` implements no `IFormattable`, so `string.Format` ignores the
+/// `:spec` part and calls `ToString()` (alignment still pads). Returns `None`
+/// when `format_net` would have kept a malformed token.
 pub fn format_net_strict(format: &str, args: &[String]) -> Option<String> {
-    let (out, malformed) = format_net_scan(format, args);
+    let (out, malformed) = format_net_scan(format, args, true);
     if malformed { None } else { Some(out) }
 }
 
-fn format_net_scan(format: &str, args: &[String]) -> (String, bool) {
+fn format_net_scan(format: &str, args: &[String], opaque_args: bool) -> (String, bool) {
     let chars: Vec<char> = format.chars().collect();
     let mut out = String::with_capacity(format.len());
     let mut malformed = false;
@@ -321,7 +324,13 @@ fn format_net_scan(format: &str, args: &[String]) -> (String, bool) {
                 let spec: String = chars[spec_start..j].iter().collect();
                 match digits.parse::<usize>().ok().and_then(|n| args.get(n)) {
                     Some(a) => {
-                        let rendered = apply_format_spec(a, &spec);
+                        // A non-IFormattable argument (the NetworkText
+                        // substitution list) ignores the format specifier.
+                        let rendered = if opaque_args {
+                            a.clone()
+                        } else {
+                            apply_format_spec(a, &spec)
+                        };
                         let width = alignment.map(isize::unsigned_abs).unwrap_or(0);
                         // `string.Format` pads by `string.Length`, i.e. UTF-16
                         // code units (`LocalizedText.cs:166-169`): a non-BMP

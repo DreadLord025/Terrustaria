@@ -256,7 +256,7 @@ pub fn dungeon_shooter_ai(npc: &mut Npc, world: &World, player: &Player, rng: &m
     if npc.ai[2] <= 0.0 && npc.vy == 0.0 && npc.ai[1] <= 0.0 && !player.dead {
         let mut can_hit = crate::projectile::can_hit(
             world, npc.x, npc.y, w, h, player.x, player.y,
-            crate::player::WIDTH, crate::player::HEIGHT,
+            player.width, player.height,
         );
         // `:60333-60336` — the target must be stealthed (`stealth != 0`) or
         // mid-item-use (`itemAnimation != 0`); otherwise CanHit is overridden.

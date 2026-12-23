@@ -1166,9 +1166,25 @@ mod tests {
         // Break the sign at (5,5) (frame 0 -> origin (5,5)).
         kill_broken_sign_record(&mut app, 55, 5, 5, 0, 0);
         assert_eq!(app.world.signs.len(), 1, "only (5,5) died");
-        assert_eq!(app.world.signs[0].text, "keep");
-        // The open index remapped 1 -> 0 (the survivor is now first).
-        assert_eq!(app.player.as_ref().unwrap().sign, 0, "the splice remap");
+        assert!(
+            app.world.signs.iter().all(|s| !(s.x == 5 && s.y == 5)),
+            "the killed (5,5) record is gone"
+        );
+        // `Player.sign` still addresses the opened (19,30) record (C#
+        // `Sign.KillSign` never touches it; the dense splice may shift the
+        // numeric index, so assert the identity, not the index value).
+        let open_idx = app.player.as_ref().unwrap().sign;
+        let survivor = app
+            .world
+            .signs
+            .iter()
+            .position(|s| s.x == 19 && s.y == 30)
+            .expect("the opened (19,30) record survived");
+        assert_eq!(
+            open_idx as usize, survivor,
+            "Player.sign still addresses the opened record"
+        );
+        assert_eq!(app.world.signs[open_idx as usize].text, "keep");
         assert_eq!(app.npc_chat_text, "keep", "the dialog keeps reading");
     }
 

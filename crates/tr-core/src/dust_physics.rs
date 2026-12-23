@@ -1,5 +1,5 @@
 //! The per-type **physics** half of `Dust.UpdateDust` — the if-chain between
-//! the `:477` move and the `:2343` screen-bottom kill (`Dust.cs:467-2334`).
+//! the `:485` move and the `:2420` screen-bottom kill (`Dust.cs:475-2419`).
 //!
 //! This is the sibling of [`crate::dust_table`] (the colour/fade half, S1-E-2)
 //! and the body the [`crate::particles::DustPool::update_dust`] `type_arm` hook
@@ -11,40 +11,41 @@
 //! # Scope (W4-d50, the dust foundation)
 //!
 //! The ROADMAP S1-E-2/E-3 remainder is "E-2's if-chain arms / light arms at
-//! `:467-2334`". This module ports the **physics** column. The other columns
+//! `:475-2419`". This module ports the **physics** column. The other columns
 //! are not duplicated here:
 //!
 //! - **light** — every `Lighting.AddLight` in the chain is the S1-E-5 column
 //!   (`tr-app::dust_lights`, which already feeds the 42 RNG-free FIRST-ladder
 //!   arms). Each skipped `AddLight` is cited at its arm below so the light feed
 //!   can reconcile timing. Where the C# computes a light from a POST-mutation
-//!   scale (206 `:766`, 174 `:807`, 230 `:639`, 309 `:486`, 261 `:695-704`), the
+//!   scale (206 `:815`, 174 `:880`, 230 `:658`, 309 `:497`, 261 `:719-724`), the
 //!   mutation lands HERE and the feed reads the post-update record — the
 //!   feed's local-decrement compensations for 206/174/230/309/261 were RETIRED
 //!   at the W4-d50 wiring (research/69 §5 — see ANALYSIS "The dust physics
 //!   chain (W4-d50)" + its wiring-resume section).
-//! - **`customData`** — dropped with the field (`particles.rs`'s `Dust` record):
-//!   the Player/Projectile/NPC/Vector2/Color/int/float follower halves never
-//!   fire. Each is cited; the 31 `else if (noGravity)` arm (`:1297`) becomes
+//! - **`customData`** — `particles.rs`'s `Dust` record carries the `Color` /
+//!   `NPC` / `Vector2` / `int` tag kinds; the Player/Projectile/float follower
+//!   halves never fire (dropped field kinds). Each dropped arm is cited; the
+//!   31 `else if (noGravity)` arm (`:1372`) becomes
 //!   reachable BECAUSE the NPC `customData` branch is dropped (noted there).
-//! - **`Main.snowDust`** (`:1747`) — a `Main` static (`Main.cs:621`), not a
+//! - **`Main.snowDust`** (`:1822`) — a `Main` static (`Main.cs:621`), not a
 //!   `Dust` one; the 76 arm feeds it through [`DustPhysicsEnv::snow_dust`]
 //!   (the `sand_storm_count` env-delta pattern — the d54 ONE-EDIT hunk
 //!   `84eb739b`, research/131 §7.2a), and the caller lands the delta on
-//!   `DustPool::snow_dust` after the pass (the head reset `:428` rides
+//!   `DustPool::snow_dust` after the pass (the head reset `:436` rides
 //!   `update_dust`, so the post-pass write lands the exact count).
 //!
 //! # Wiring (W4-d50 resume — WIRED, research/69 §4-6+8)
 //!
 //! The generic loop (`particles.rs::update_dust`) calls [`pre_move`] BEFORE
-//! `position += velocity` (`Dust.cs:468-472` precedes `:477`) — the `:473-476`
+//! `position += velocity` (`Dust.cs:475-480` precedes `:485`) — the `:481-484`
 //! lava-bubble increment stays INLINE in the skeleton (g13's canonical,
 //! landed + witnessed; the `pre_move` 35 arm is stripped, research/69 §4) —
 //! and the live tick (`tr-app::minecart::tick`, the `dust_phase` slot) passes
-//! [`type_chain`] as the `type_arm` hook AFTER the move (`:478-2334`); the
+//! [`type_chain`] as the `type_arm` hook AFTER the move (`:486-2419`); the
 //! hook's `bool` is [`type_chain`]'s return — `true` exactly when a SECOND-chain
-//! arm matched (`:2130-2334`), so the skeleton's final `else if (type != 304 &&
-//! noGravity)` gravity tail (`:2335`) is suppressed, exactly as the C#'s else-if
+//! arm matched (`:2207-2411`), so the skeleton's final `else if (type != 304 &&
+//! noGravity)` gravity tail (`:2412-2419`) is suppressed, exactly as the C#'s else-if
 //! structure does. The FIRST ladder's standalone arms (213/268 included) return
 //! `false` and take the tail alongside, the corrected S1-E-3 chain reading.
 //! The minecart 213 / sand 268 hand-dispatches retired into the chain (their
@@ -53,10 +54,10 @@
 //! [`DustPhysicsEnv::spawns`] and allocated **inline** by the pool's
 //! [`crate::particles::DustPool::update_dust_spawning`] right after this
 //! chain returns for the triggering slot — the C# position
-//! (`Dust.cs:1084-1089`). The live tick uses that entry point, so the child's
-//! own `NewDust` draws stay at the triggering stream position, its `:97` cull
-//! reads the running `Dust.dCount` (`:440`), and a child that lands after the
-//! current slot is revisited by the same pass (the `for i` scan, `:103-107`).
+//! (`Dust.cs:1158-1163` and siblings). The live tick uses that entry point, so the child's
+//! own `NewDust` draws stay at the triggering stream position, its `:102` cull
+//! reads the running `Dust.dCount` (`:448`), and a child that lands after the
+//! current slot is revisited by the same pass (the `for i` scan, `:439`).
 //!
 //! # RNG census — every `Main.rand` draw in the chain, in per-slot C# order
 //!
@@ -65,32 +66,32 @@
 //!
 //! | arm | C# | draws (in order) | gate |
 //! | --- | --- | --- | --- |
-//! | 235 | `:817` | `Next(-100,101)` ×2 | always (the `vector3` is DEAD — computed, never used; the draws are kept) |
-//! | 159 noGravity | `:1068` | `Next(2)` | `scale >= 0.7` (the `< 0.7` branch draws nothing) |
-//! | 159 gravity | `:1082-1084` | `Next(-10,11)` ×2, `Next(5)` | always; `Next(5)==0` → child `NewDust` (`:1086`) |
-//! | 164 noGravity | `:1106` | `Next(2)` | `scale >= 0.7` |
-//! | 164 gravity | `:1120-1122` | `Next(-10,11)` ×2, `Next(5)` | always; `==0` → child (`:1124`) |
-//! | 173 noGravity | `:1141-1142` | `Next(-20,21)` ×2 | always |
-//! | 173 gravity | `:1149-1151` | `Next(-10,11)` ×2, `Next(10)` | always; `==10` → child (`:1153`) |
-//! | 160/162 noGravity | `:1217-1218` | `Next(-20,21)` ×2 | always |
-//! | 160/162 gravity | `:1224-1226` | `Next(-10,11)` ×2, `Next(50)` | always; `scale>0.3 && ==0` → child (`:1228`) |
-//! | 168 | `:1243-1244` | `Next(-10,11)` ×2 | always |
-//! | 34/35/152 wet | `:1961`,`:1977` | `Next(2)`, `Next(-10,10)` | only the WET else-branch (dry sets `scale=0`, draws nothing) |
-//! | 41 | `:2017-2018` | `Next(-10,11)` ×2 | always |
-//! | 44 | `:2045-2046` | `Next(-10,11)` ×2 | always |
+//! | 235 | `:890` | `Next(-100,101)` ×2 | always (the `vector3` is DEAD — computed, never used; the draws are kept) |
+//! | 159 noGravity | `:1142` | `Next(2)` | `scale >= 0.7` (the `< 0.7` branch draws nothing) |
+//! | 159 gravity | `:1156-1158` | `Next(-10,11)` ×2, `Next(5)` | always; `Next(5)==0` → child `NewDust` (`:1160`) |
+//! | 164 noGravity | `:1180` | `Next(2)` | `scale >= 0.7` |
+//! | 164 gravity | `:1194-1196` | `Next(-10,11)` ×2, `Next(5)` | always; `==0` → child (`:1198`) |
+//! | 173 noGravity | `:1215-1216` | `Next(-20,21)` ×2 | always |
+//! | 173 gravity | `:1223-1225` | `Next(-10,11)` ×2, `Next(10)` | always; `==10` → child (`:1227`) |
+//! | 160/162 noGravity | `:1292-1293` | `Next(-20,21)` ×2 | always |
+//! | 160/162 gravity | `:1299-1301` | `Next(-10,11)` ×2, `Next(50)` | always; `scale>0.3 && ==0` → child (`:1303`) |
+//! | 168 | `:1318-1319` | `Next(-10,11)` ×2 | always |
+//! | 34/35/152 wet | `:2036`,`:2052` | `Next(2)`, `Next(-10,10)` | only the WET else-branch (dry sets `scale=0`, draws nothing) |
+//! | 41 | `:2092-2093` | `Next(-10,11)` ×2 | always |
+//! | 44 | `:2120-2121` | `Next(-10,11)` ×2 | always |
 //!
 //! Each child `NewDust` then rolls the spawn family's OWN draws (the pressure
-//! bands + the default block, `particles.rs::new_dust`, `Dust.cs:103-193`) on
+//! bands + the default block, `particles.rs::new_dust`, `Dust.cs:121-200`) on
 //! the SAME stream, in the C#'s mid-pass position. The skeleton's ChildSafety
-//! head re-type (`:447-454`, `Next(2)`/`NextFloat`/`Next(3)`) precedes all of
+//! head re-type (`:453-473`, `Next(2)`/`NextFloat`/`Next(3)`) precedes all of
 //! these and is already ported in `update_dust`. No OTHER arm draws: the torch
 //! family, the gem dusts, 304, 139-142, the bubble family's dry path, 27/45,
 //! 76/268/270/271, the second chain and the generic tails are RNG-free.
 //!
 //! # Numeric conventions
 //!
-//! `MathHelper.Lerp(a,b,t) = a + (b-a)*t` (`:1752`,`:1802`). XNA
-//! `Vector2.Normalize` divides by the length with NO zero guard (`:2097`); the
+//! `MathHelper.Lerp(a,b,t) = a + (b-a)*t` (`:1827`,`:1877`). XNA
+//! `Vector2.Normalize` divides by the length with NO zero guard (`:891`,`:918`,`:2173`); the
 //! port mirrors that (`v / v.length()`), not glam's `normalize_or_zero`.
 //! `rotation++`/`--` are `+= 1.0`/`-= 1.0` (the C# `float` field). The
 //! `1.0050251f` / `0.0043982295f` literals are transcribed verbatim.
@@ -102,8 +103,8 @@ use glam::Vec2;
 
 /// A child `NewDust` the chain requests mid-pass (159/164/173/160/162). The C#
 /// calls `Dust.NewDust(pos, w, h, type)` (default Speed/Alpha/Color, Scale=1)
-/// then writes `noGravity = true` and a new `scale` (`Dust.cs:1086-1088`,
-/// `:1124-1126`, `:1153-1155`, `:1228-1230`). The pool's
+/// then writes `noGravity = true` and a new `scale` (`Dust.cs:1161-1162`,
+/// `:1199-1200`, `:1228-1229`, `:1304-1305`). The pool's
 /// [`crate::particles::DustPool::update_dust_spawning`] allocates each request
 /// inline, at the triggering slot: `new_dust(..., scale = 1.0)` then
 /// `slot.no_gravity = true; slot.scale = spawn.scale` (the sentinel slot is
@@ -124,17 +125,17 @@ pub struct DustChildSpawn {
 /// collision port — the same seam shape as the pool's `WetProbe`).
 pub struct DustPhysicsEnv<'a> {
     /// `WorldGen.SolidTile(Framing.GetTileSafely(pos))` for the 278 arm
-    /// (`:2197`); the indexed `solid_tile` port (`edit/kill.rs`).
+    /// (`:2274`); the indexed `solid_tile` port (`edit/kill.rs`).
     pub world: &'a World,
-    /// `Sandstorm.ShowSandstormVisuals()` (`Dust.cs:430`, read by 268 `:1794`).
+    /// `Sandstorm.ShowSandstormVisuals()` (`Dust.cs:438`, read by 268 `:1869`).
     pub show_sandstorm_visuals: bool,
-    /// `Main.player[Main.myPlayer].velocity.X` (27/45 `:1681`,`:1685`).
+    /// `Main.player[Main.myPlayer].velocity.X` (27/45 `:1756`,`:1760`).
     pub player_vx: f32,
-    /// `Main.player[Main.myPlayer].velocity.Y` (76 `:1749`, 268 `:1799`).
+    /// `Main.player[Main.myPlayer].velocity.Y` (76 `:1824`, 268 `:1874`).
     pub player_vy: f32,
-    /// `Main.player[Main.myPlayer].wet` (27/45 `:1679`).
+    /// `Main.player[Main.myPlayer].wet` (27/45 `:1754`).
     pub player_wet: bool,
-    /// `Main.player[num78].Center` for the 235 fadeIn homing (`:2091`). The
+    /// `Main.player[num78].Center` for the 235 fadeIn homing (`:2166`). The
     /// port has ONE player: index 0 reads this; any other index reads the
     /// default-constructed `Player.Center` `(10, 21)` (width 20 / height 42 at
     /// the origin, `Player.cs` ctor) — single-player never spawns a 235 with
@@ -144,8 +145,8 @@ pub struct DustPhysicsEnv<'a> {
     pub solid_collision: &'a dyn Fn(Vec2, f32, f32) -> bool,
     /// `Collision.WetCollision(position, width, height)` (`Collision.cs:1572`).
     pub wet_collision: &'a dyn Fn(Vec2, f32, f32) -> bool,
-    /// `Lighting.GetColor(tileX, tileY)` as sRGB bytes (43 `:1405`, 244-247
-    /// `:1337` — the latter only feeds the skipped light, so the probe is read
+    /// `Lighting.GetColor(tileX, tileY)` as sRGB bytes (43 `:1480`, 244-247
+    /// `:1412` — the latter only feeds the skipped light, so the probe is read
     /// solely by 43's death check). The real sample rides the light pass
     /// (S1-E-5); until that seam is wired the caller passes the bright default.
     pub light_color: &'a dyn Fn(i32, i32) -> Color,
@@ -153,24 +154,24 @@ pub struct DustPhysicsEnv<'a> {
     /// [`crate::particles::DustPool::update_dust_spawning`] drains it inline,
     /// at the triggering slot.
     pub spawns: &'a mut Vec<DustChildSpawn>,
-    /// `Dust.SandStormCount++` (268 `:1791`) accumulated as a delta; the caller
+    /// `Dust.SandStormCount++` (268 `:1866`) accumulated as a delta; the caller
     /// adds it to the pool after the pass (the skeleton resets the counter to 0
-    /// at the head, `:429`, so the post-pass add lands the exact count).
+    /// at the head, `:437`, so the post-pass add lands the exact count).
     pub sand_storm_count: &'a mut i32,
-    /// `Main.snowDust++` (76 `:1747`) accumulated as a delta; the caller
-    /// lands it on `pool.snow_dust` after the pass (the head reset `:428`
+    /// `Main.snowDust++` (76 `:1822`) accumulated as a delta; the caller
+    /// lands it on `pool.snow_dust` after the pass (the head reset `:436`
     /// rides `update_dust`, so the post-pass write lands the exact count).
     pub snow_dust: &'a mut i32,
 }
 
 /// `MathHelper.Lerp(value1, value2, amount)` = `value1 + (value2 - value1) *
-/// amount` (the 76/268 fall-lerp, `:1752`/`:1802`).
+/// amount` (the 76/268 fall-lerp, `:1827`/`:1877`).
 #[inline]
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
-/// XNA `Vector2.Normalize` — divide by the length, NO zero guard (`:2097`).
+/// XNA `Vector2.Normalize` — divide by the length, NO zero guard (`:2173`).
 #[inline]
 fn xna_normalize(v: Vec2) -> Vec2 {
     v / v.length()
@@ -183,58 +184,92 @@ fn xna_length(v: Vec2) -> f32 {
     ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32
 }
 
-/// The pre-move per-type statements (`Dust.cs:468-472`), which the C# runs
-/// BEFORE `position += velocity` (`:477`). The generic loop runs this inside
-/// `update_dust` ahead of the move (the W4-d50 wiring). The `:473-476`
+/// The pre-move per-type statements (`Dust.cs:475-480`), which the C# runs
+/// BEFORE `position += velocity` (`:485`). The generic loop runs this inside
+/// `update_dust` ahead of the move (the W4-d50 wiring). The `:481-484`
 /// lava-bubble counter is STRIPPED from here (research/69 §4 strip-contract):
 /// the skeleton's inline increment is CANONICAL — exactly one `+= 1` per live
 /// 35 per pass, at the C#'s exact pre-move position — and the now-unused
 /// `lava_bubbles` parameter is dropped with it (§4: "d50's to drop").
 pub fn pre_move(d: &mut Dust) {
-    // `:468-472` — the 299/300/301 (`(uint)(type-299) <= 2`) + 305 family.
+    // `:475-480` — the 299/300/301 (`(uint)(type-299) <= 2`) + 305 family.
+    // C#'s `int` subtraction is unchecked: `type < 299` wraps and fails the
+    // `uint` range test; `wrapping_sub` matches that (no debug overflow panic).
     let num3 = d.dust_type;
-    if ((num3 - 299) as u32) <= 2 || num3 == 305 {
+    if (num3.wrapping_sub(299) as u32) <= 2 || num3 == 305 {
         d.scale *= 0.96;
         d.velocity.y -= 0.01;
     }
 }
 
-/// The per-type physics chain (`Dust.cs:478-2334`), post-move. Returns `true`
-/// exactly when a SECOND-chain arm matched (`:2130-2334`), so the caller's
-/// generic gravity tail (`:2335`, the skeleton's final `else if`) is suppressed.
-/// Every `Lighting.AddLight` is the S1-E-5 column (cited, skipped); every
-/// `customData` follower is dropped with the field (cited). RNG draws ride
+#[cfg(test)]
+mod pre_move_tests {
+    use super::*;
+
+    /// `Dust.cs:475-480`: types below 299 must not overflow (`num3 - 299` is
+    /// unchecked in C#); only 299..=301 and 305 take the shrink/lift.
+    #[test]
+    fn pre_move_handles_types_outside_the_299_family_without_overflow() {
+        for ty in [0, 1, 2, 298, 302, 303, 304, 306, 331] {
+            let mut d = Dust {
+                dust_type: ty,
+                scale: 1.0,
+                ..Default::default()
+            };
+            pre_move(&mut d);
+            assert_eq!(d.scale, 1.0, "type {ty}");
+            assert_eq!(d.velocity.y, 0.0, "type {ty}");
+        }
+        for ty in [299, 300, 301, 305] {
+            let mut d = Dust {
+                dust_type: ty,
+                scale: 1.0,
+                ..Default::default()
+            };
+            pre_move(&mut d);
+            assert_eq!(d.scale, 0.96, "type {ty}");
+            assert_eq!(d.velocity.y, -0.01, "type {ty}");
+        }
+    }
+}
+
+/// The per-type physics chain (`Dust.cs:486-2419`), post-move. Returns `true`
+/// exactly when a SECOND-chain arm matched (`:2207-2411`), so the caller's
+/// generic gravity tail (`:2412-2419`, the skeleton's final `else if`) is suppressed.
+/// Every `Lighting.AddLight` is the S1-E-5 column (cited, skipped); the
+/// `customData` follower halves are cited (the int/Vector2 kinds run, the
+/// Player/Projectile/float kinds are not carried). RNG draws ride
 /// `rng` in the census order.
 pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEnv<'_>) -> bool {
     let ty = d.dust_type;
-    // AddLight-time scale snapshot (`Dust.cs:1130-2389`): arms with no
+    // AddLight-time scale snapshot (`Dust.cs:1130-2382`): arms with no
     // pre-light scale write read the entry scale verbatim; the grow arms
     // re-stamp right after their pre-light grow, before any post-AddLight
     // write and before the generic fadeIn/burn-out tail (`:2158-2206`).
     d.light_scale_sample = d.scale;
 
-    // ---- FIRST ladder: the standalone ifs `:478-814` (post-move) ----
+    // ---- FIRST ladder: the standalone ifs `:486-887` (post-move) ----
 
-    // `:478-482` — type 258.
+    // `:486-490` — type 258.
     if ty == 258 {
         d.no_gravity = true;
         d.scale += 0.015;
     }
-    // `:483-487` — ShimmerSpark 309: AddLight (`:485`, S1-E-5) then the shrink.
+    // `:491-498` — ShimmerSpark 309: AddLight (`:496`, S1-E-5) then the shrink.
     if ty == 309 {
         d.scale *= 0.97;
     }
-    // `:488-512` — PinkPhaseblade 325: AddLight (`:497`) + the Player/Projectile
-    // customData follower (`:499-511`) — both dropped (light = S1-E-5, field gone).
-    // `:513-558` — the gem dusts 86-92/286: AddLight (`:557`) only — S1-E-5.
-    // `:559-574` — the gem dusts' Player/Projectile customData follower — dropped.
-    // `:575-578` — AmberBolt 262: AddLight (`:577`) only — S1-E-5.
-    // `:579-586` — type 240's Projectile customData follower — dropped.
-    // `:587-590` — type 329: the solid-contact shrink.
+    // `:499-529` — PinkPhaseblade 325: AddLight (`:514`) + the Player/Projectile
+    // customData follower (`:516-528`) — both dropped (light = S1-E-5, follower kind not carried).
+    // `:530-575` — the gem dusts 86-92/286: AddLight (`:574`) only — S1-E-5.
+    // `:576-591` — the gem dusts' Player/Projectile customData follower — dropped.
+    // `:592-596` — AmberBolt 262: AddLight (`:595`) only — S1-E-5.
+    // `:597-604` — type 240's Projectile customData follower — dropped.
+    // `:605-608` — type 329: the solid-contact shrink.
     if ty == 329 && (env.solid_collision)(d.position, 4.0, 4.0) {
         d.scale *= 0.8;
     }
-    // `:591-611` — 259/6/158/135's `customData is int` arm (0/1 solid-contact
+    // `:609-629` — 259/6/158/135's `customData is int` arm (0/1 solid-contact
     // damp: 0 → solid && fadeIn == 0 → scale*=0.9, velocity*=0.25; 1 → the
     // unconditional scale*=0.98 + velocity.Y*=0.98 first, then the same
     // solid damp).
@@ -259,27 +294,27 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             }
         }
     }
-    // `:612-629` — PortalBolt/Trail 263/264: AddLight (`:616`) + the
-    // Player/Projectile customData follower (`:618-628`) — dropped.
-    // `:630-650` — type 230: AddLight (`:640`) reads the PRE-increment scale,
-    // then `scale += 0.02f` (`:639`); the Player customData homing (`:641-649`)
+    // `:630-648` — PortalBolt/Trail 263/264: AddLight (`:635`) + the
+    // Player/Projectile customData follower (`:637-647`) — dropped.
+    // `:649-669` — type 230: AddLight (`:659`) reads the PRE-increment scale,
+    // then `scale += 0.02f` (`:658`); the Player customData homing (`:660-668`)
     // is dropped. The light feed must recover the pre-increment scale.
     if ty == 230 {
         d.scale += 0.02;
     }
-    // `:651-655` — 154/218: the spin + shrink.
+    // `:670-674` — 154/218: the spin + shrink.
     if ty == 154 || ty == 218 {
         d.rotation += d.velocity.x * 0.3;
         d.scale -= 0.03;
     }
-    // `:656-664` — type 172: AddLight (`:663`) only — S1-E-5.
-    // `:665-683` — type 182: `rotation++` (`:667`), AddLight (`:675`), the
-    // Player customData follower (`:677-682`) dropped.
+    // `:675-689` — type 172: AddLight (`:688`) only — S1-E-5.
+    // `:690-714` — type 182: `rotation++` (`:692`), AddLight (`:706`), the
+    // Player customData follower (`:708-713`) dropped.
     if ty == 182 {
         d.rotation += 1.0;
     }
-    // `:684-710` — AncientLight 261: AddLight (`:693`), the noGravity drift,
-    // the per-axis damp + shrink, the Player customData follower (`:705-709`)
+    // `:715-741` — AncientLight 261: AddLight (`:724`), the noGravity drift,
+    // the per-axis damp + shrink, the Player customData follower (`:736-740`)
     // dropped.
     if ty == 261 {
         if d.no_gravity {
@@ -291,49 +326,49 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
         d.velocity *= Vec2::new(0.97, 0.99);
         d.scale -= 0.0025;
     }
-    // `:711-719` — CrystalPulse 254: AddLight (`:718`) only — S1-E-5.
-    // `:720-728` — CrystalPulse2 255: AddLight (`:727`) only — S1-E-5.
-    // `:729-732` — type 211: the noLight solid-contact kill.
+    // `:742-756` — CrystalPulse 254: AddLight (`:755`) only — S1-E-5.
+    // `:757-771` — CrystalPulse2 255: AddLight (`:770`) only — S1-E-5.
+    // `:772-775` — type 211: the noLight solid-contact kill.
     if ty == 211 && d.no_light && (env.solid_collision)(d.position, 4.0, 4.0) {
         d.active = false;
     }
-    // `:733-736` — type 284: the solid-contact damp (fadeIn-gated).
+    // `:776-779` — type 284: the solid-contact damp (fadeIn-gated).
     if ty == 284
         && (env.solid_collision)(d.position - Vec2::ONE * 4.0, 8.0, 8.0)
         && d.fade_in == 0.0
     {
         d.velocity *= 0.25;
     }
-    // `:737-758` — the Sparks 213/260: `rotation = 0f` (`:739`) + AddLight
-    // (`:757`, S1-E-5). The rotation rebuild at `:2081` follows.
+    // `:780-801` — the Sparks 213/260: `rotation = 0f` (`:782`) + AddLight
+    // (`:800`, S1-E-5). The rotation rebuild at `:2154-2157` follows.
     if ty == 213 || ty == 260 {
         d.rotation = 0.0;
     }
-    // `:759-763` — Chlorophyte 157: AddLight (`:762`) only — S1-E-5.
-    // `:764-769` — type 206: `scale -= 0.1f` (`:766`) THEN AddLight (`:768`)
+    // `:802-812` — Chlorophyte 157: AddLight (`:811`) only — S1-E-5.
+    // `:813-824` — type 206: `scale -= 0.1f` (`:815`) THEN AddLight (`:823`)
     // from the new scale — the feed reads the post-decrement record.
     if ty == 206 {
         d.scale -= 0.1;
     }
-    // `:770-774` — type 163: AddLight (`:773`) only — S1-E-5.
-    // `:775-779` — type 205: AddLight (`:778`) only — S1-E-5.
-    // `:780-784` — IchorSplash 170: AddLight (`:783`) only — S1-E-5.
-    // `:785-794` — UltraBrightTorch 156: AddLight (`:793`) only — S1-E-5.
-    // `:795-800` — BoneTorch 234: AddLight (`:799`) only — S1-E-5.
-    // `:801-804` — type 175: the shrink.
+    // `:825-835` — type 163: AddLight (`:834`) only — S1-E-5.
+    // `:836-846` — type 205: AddLight (`:845`) only — S1-E-5.
+    // `:847-857` — IchorSplash 170: AddLight (`:856`) only — S1-E-5.
+    // `:858-867` — UltraBrightTorch 156: AddLight (`:866`) only — S1-E-5.
+    // `:868-873` — BoneTorch 234: AddLight (`:872`) only — S1-E-5.
+    // `:874-877` — type 175: the shrink.
     if ty == 175 {
         d.scale -= 0.05;
     }
-    // `:805-814` — InfernoFlame 174: `scale -= 0.01f` (`:807`) THEN AddLight
-    // (`:813`) from the new scale — the feed reads the post-decrement record.
+    // `:878-887` — InfernoFlame 174: `scale -= 0.01f` (`:880`) THEN AddLight
+    // (`:886`) from the new scale — the feed reads the post-decrement record.
     if ty == 174 {
         d.scale -= 0.01;
     }
 
-    // ---- FIRST ladder: the big else-if chain `:815-1829` ----
+    // ---- FIRST ladder: the big else-if chain `:888-1904` ----
 
     if ty == 235 {
-        // `:817-819` — `vector3` is computed (two Next(-100,101), Normalize,
+        // `:888-894` — `vector3` is computed (two Next(-100,101), Normalize,
         // *15) and NEVER used — dead. The two draws are kept (stream fidelity).
         let _ = rng.next_range(-100, 101);
         let _ = rng.next_range(-100, 101);

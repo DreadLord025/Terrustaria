@@ -1537,6 +1537,33 @@ mod tests {
         assert_ne!(cenx.2, plain.2, "the Cenx dev-name tint reaches the Pixie light");
     }
 
+    /// c13997/c13998 — `Player.cs:50814-50828`: the held Fairy Glowstick 4776
+    /// runs `Utils.FloodFillTile(point, 4.5f, SpreadLightOpen_StopForSolids)`
+    /// before the centre `AddLight(pos16, rgb)`; the port emits the spread
+    /// tiles plus the centre point into the same list.
+    #[test]
+    fn c13997_fairy_glowstick_4776_floods_open_tiles_and_keeps_the_centre() {
+        let mut p = player();
+        p.x = 160.0;
+        p.y = 176.0;
+        p.facing = 1;
+        p.vx = 0.0;
+        p.vy = 0.0;
+        let w = World::new("t".into(), 64, 800);
+        let lights = held_item_lights(&p, 4776, 20.0, zones(), &w, &params());
+        assert!(lights.len() > 1, "the radius-4.5 flood fills multiple tiles");
+        assert!(lights.iter().all(|(_, _, c)| *c == [0.9, 0.35, 1.0]));
+        // The first spread tile IS the origin tile (`FloodFillTile` plots the
+        // start point first); the 4776 arm's `AddLight(pos16, rgb)` adds the
+        // same tile a second time.
+        let centre = (lights[0].0, lights[0].1);
+        let centre_count = lights
+            .iter()
+            .filter(|(x, y, _)| (*x, *y) == centre)
+            .count();
+        assert_eq!(centre_count, 2, "the origin tile is flooded and AddLight-ed again");
+    }
+
     #[test]
     fn the_golf_cart_headlight_casts_five_rays() {
         // `Mount.cs:4672`/`:4693-4711` — the every-tick `EmitGolfCartlight`.

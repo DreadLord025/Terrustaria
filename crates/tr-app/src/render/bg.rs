@@ -2790,12 +2790,23 @@ pub(crate) fn draw_front_trees(
             crate::ambience::draw_range_min(r, p.entities, p.lookups, p.ctx, l.depth, p.last);
             // W4-f40: the lantern sky's own band at the same boundary.
             if *p.lantern_last > l.depth {
+                // The bg pass' logical view top-left + logical screen size
+                // (`PlayerInput.SetZoom_Background`, `Main.cs:63703`,
+                // `:63736-63737`) — the `draw_party_band_min` form.
+                let origin = p.ctx.camera - p.ctx.screen * 0.5 / p.ctx.zoom;
+                let inv = 1.0 / p.ctx.zoom;
+                let logical = Vec2::new(
+                    (p.ctx.screen.x * inv) as i32 as f32,
+                    (p.ctx.screen.y * inv) as i32 as f32,
+                );
                 p.lantern_sky.draw(
                     r,
                     p.lookups,
                     p.ctx.camera,
                     p.ctx.zoom,
                     p.ctx.screen,
+                    origin,
+                    logical,
                     p.ctx.world_surface,
                     p.global_time,
                     l.depth,
@@ -2839,12 +2850,20 @@ pub(crate) fn draw_front_trees(
         draw_party_band_min(r, p, 1.0);
         crate::ambience::draw_range_min(r, p.entities, p.lookups, p.ctx, 1.0, p.last);
         if *p.lantern_last > 1.0 {
+            let origin = p.ctx.camera - p.ctx.screen * 0.5 / p.ctx.zoom;
+            let inv = 1.0 / p.ctx.zoom;
+            let logical = Vec2::new(
+                (p.ctx.screen.x * inv) as i32 as f32,
+                (p.ctx.screen.y * inv) as i32 as f32,
+            );
             p.lantern_sky.draw(
                 r,
                 p.lookups,
                 p.ctx.camera,
                 p.ctx.zoom,
                 p.ctx.screen,
+                origin,
+                logical,
                 p.ctx.world_surface,
                 p.global_time,
                 1.0,

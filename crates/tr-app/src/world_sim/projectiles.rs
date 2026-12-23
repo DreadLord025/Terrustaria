@@ -3052,6 +3052,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                 &mut gen_rng,
                 disco,
                 &mut app.dust,
+                &mut app.gore,
                 &ctx,
                 &app.world,
                 &players[..],

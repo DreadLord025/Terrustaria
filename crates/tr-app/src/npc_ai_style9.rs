@@ -37,7 +37,7 @@
 //! RNG, so the stream stays exact.
 
 use crate::npc::{Npc, NpcKind};
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::target_closest;
 use crate::player::Player;
 use tr_core::{UnifiedRandom, World, TILE_PX};
 
@@ -165,6 +165,15 @@ fn rotated_by(v: (f32, f32), radians: f64) -> (f32, f32) {
     (v.0 * num - v.1 * num2, v.0 * num2 + v.1 * num)
 }
 
+/// XNA `Vector2.Normalize()` — reciprocal-multiply:
+/// `num = 1f / (float)Math.Sqrt(x*x + y*y); (x * num, y * num)` (the
+/// style88 / `npc_ai_slime` convention; zero/NaN input yields NaN so the
+/// callers' `HasNaNs` fallback fires).
+fn normalize_xna(x: f32, y: f32) -> (f32, f32) {
+    let num = 1.0f32 / ((x * x + y * y) as f64).sqrt() as f32;
+    (x * num, y * num)
+}
+
 /// The Solar Flare's first-launch velocity (`NPC.cs:21481-21495`): the
 /// normalized player delta (NaN → `-UnitY`), `RotatedByRandom(π/2)`
 /// (`Utils.cs:1777-1780` — `NextDouble() * max - NextDouble() * max`, TWO
@@ -247,12 +256,15 @@ pub fn solar_flare_steer(
 /// `UpdateNPC` calls `UpdateCollision()` (`:91729-91731`), whose
 /// `Collision_MoveNormal` is `Collision.TileCollision(cPosition, velocity,
 /// cWidth, cHeight, fall, fall)` (`:94008`) followed by
-/// `Collision_MoveWhileDry` (`:93874-93891`: the `Collision.up` 0.01 Y
-/// snap, the oldVelocity collide latches, `position += velocity`). The
-/// port calls the shared `collision::tile_collision` port (c1134) with
-/// `fall = false` (no `Collision_DecideFallThroughPlatforms` rule matches
-/// 516) and mirrors MoveWhileDry here; the slope-stair / wet passes stay
-/// the port's axis-band fold (no wet state is tracked for 516).
+/// `Collision_MoveWhileWet` (`:94068-94088`) when the fresh water probe
+/// hits or `Collision_MoveWhileDry` (`:93874-93891`) otherwise, after
+/// `Collision_WalkDownSlopes` (`:93807`); the tail runs
+/// `Collision_MoveSlopesAndStairFall` (`:93855-93857`). The port mirrors
+/// the whole `UpdateCollision` tail for 516 (`fall = false`: no
+/// `Collision_DecideFallThroughPlatforms` rule matches 516;
+/// `ConveyorBeltCollision` is false for 516) using the shared
+/// `collision::tile_collision` / `walk_down_slope` / `slope_collision`
+/// ports (c1134, c11455/c11459/c11460/c11461/c11462/c11463).
 fn solar_flare_step(
     npc: &mut Npc,
     world: &World,
@@ -271,8 +283,14 @@ fn solar_flare_step(
     if npc.ai[0] == 0.0 {
         npc.ai[0] = 1.0;
         let (dx, dy) = (pcx - cx, pcy - cy);
-        let d = (dx * dx + dy * dy).sqrt();
-        let dir = if d > 0.0 { (dx / d, dy / d) } else { (0.0, -1.0) };
+        // `:21484-21489` — `Vector2.Normalize()` (reciprocal-multiply) then
+        // the `HasNaNs` → `-Vector2.UnitY` fallback (zero delta → NaN).
+        let n = normalize_xna(dx, dy);
+        let dir = if n.0.is_nan() || n.1.is_nan() {
+            (0.0, -1.0)
+        } else {
+            n
+        };
         let (vx, vy) = solar_flare_launch_velocity(dir, rng);
         npc.vx = vx;
         npc.vy = vy;
@@ -289,7 +307,7 @@ fn solar_flare_step(
     // (the flare's target is the spawner's, but the 255 sentinel re-picks and
     // C# then overwrites `velocity = normalized_delta * num120`, `:21533-21543`).
     if npc.target == 255 {
-        let cand = crate::npc_target::session_candidate(player);
+        let cand = crate::npc_target::session_candidate_for(player, npc.kind);
         target_closest(npc, world, &[cand], true, 9, ticker);
         // `:21533-21543` — `num120 / dist` FIRST, then the per-axis multiply,
         // with the `dist <= 0 → 1` guard (`num120` is 6 for 516).
@@ -310,23 +328,61 @@ fn solar_flare_step(
     npc.encourage_despawn(100);
     // `:21594-21612` — the homing steer.
     let (dx, dy) = (pcx - cx, pcy - cy);
-    let d = (dx * dx + dy * dy).sqrt();
-    let aim = if d > 0.0 { (dx / d, dy / d) } else { (npc.facing as f32, 0.0) };
+    // `:21601-21606` — `Vector2.Normalize()` (reciprocal-multiply) then the
+    // `HasNaNs` → `(direction, 0)` fallback.
+    let n = normalize_xna(dx, dy);
+    let aim = if n.0.is_nan() || n.1.is_nan() {
+        (npc.facing as f32, 0.0)
+    } else {
+        n
+    };
     let ((vx, vy), rotation) = solar_flare_steer((npc.vx, npc.vy), aim, npc.facing, npc.rotation);
     npc.vx = vx;
     npc.vy = vy;
     npc.rotation = rotation;
-    // `NPC.UpdateNPC` `:91729-91731` (`noTileCollide = false`, `:15445`)
-    // -> `UpdateCollision` `:93820-93891`: `Collision_MoveNormal` (`:94008`)
-    // is `velocity = Collision.TileCollision(cPosition, velocity, cWidth,
-    // cHeight, fall, fall)` (`fall = DecideFallThroughPlatforms()`; no rule
-    // matches type 516 / aiStyle 9, so false), then `Collision_MoveWhileDry`:
-    // `if (Collision.up) velocity.Y = 0.01f`, `collideX = oldVelocity.X !=
-    // velocity.X`, `collideY = oldVelocity.Y != velocity.Y`, the
-    // oldPosition/oldDirection stamps and `position += velocity`. The
-    // produced collideX/collideY latch for the NEXT tick's self-strike
-    // (`:21497`), as in the C# (AI runs before UpdateCollision). c1134.
+    // `NPC.UpdateNPC` `:91712-91715` — the X dead-band (double compare)
+    // runs after AI() and before the collision branch.
+    if (npc.vx as f64) < 0.005 && (npc.vx as f64) > -0.005 {
+        npc.vx = 0.0;
+    }
+    // `NPC.UpdateNPC` `:91729-91731` (`noTileCollide = false`, `:15445`;
+    // `noGravity = true` `:15444` skips only the `:91704-91711` gravity
+    // add — the `gravity` field stays the stock 0.3f) -> `UpdateCollision`
+    // `:93805-93863`:
     let (w, h) = npc.size();
+    // `:93807` — `Collision_WalkDownSlopes` (`:94625-94633`): velocity-only
+    // slope snap (`walk_down_slope` gates on `velocity.Y == gravity`).
+    let slope_v =
+        crate::collision::walk_down_slope(world, [npc.x, npc.y], [npc.vx, npc.vy], w, h, 0.3);
+    npc.vx = slope_v[0];
+    npc.vy = slope_v[1];
+    // `:93808-93809` + `:94335-94463` — `Collision_LavaCollision` /
+    // `Collision_WaterCollision`: type 516 is not in the never-wet list
+    // (`:94338`), so the wet probe runs fresh at the current position;
+    // honey/shimmer latch while wet and clear when dry (`:93810-93815`).
+    // Water/lava movement speed is 0.5, shimmer 0.375, honey 0.25
+    // (`:6029-6035`), so the wet move below only needs the shimmer/honey
+    // distinction.
+    let (wet, honey, shimmer) = crate::npc_ai_slime::wet_collision(
+        world,
+        npc.x,
+        npc.y,
+        w as i32,
+        h as i32,
+    );
+    npc.wet = wet;
+    if wet {
+        npc.honey_wet |= honey;
+        npc.shimmer_wet |= shimmer;
+    } else {
+        npc.honey_wet = false;
+        npc.shimmer_wet = false;
+    }
+    // `:93820-93827` — `fall = Collision_DecideFallThroughPlatforms()` is
+    // false for type 516 / aiStyle 9 (no arm in `:94200-94333`),
+    // `oldVelocity` is captured, the collide flags reset and
+    // `Collision_MoveNormal` (`:94006-94009`) runs `Collision.TileCollision`
+    // with `fall` as BOTH flags (`:94008`).
     npc.old_vx = npc.vx;
     npc.old_vy = npc.vy;
     npc.collide_x = false;
@@ -342,16 +398,73 @@ fn solar_flare_step(
     );
     npc.vx = tc.vel[0];
     npc.vy = tc.vel[1];
-    if tc.up {
-        npc.vy = 0.01;
+    // `:93828-93850` — `Collision_MoveWhileWet` (`:94068-94088`: the
+    // `Collision.up` 0.01 Y snap, free axes scaled by the per-liquid
+    // movement speed, a clipped axis kept at its full clipped speed and
+    // its collide flag latched against `oldDryVelocity`) vs
+    // `Collision_MoveWhileDry` (`:93874-93891`: the 0.01 Y snap, the
+    // oldVelocity collide latches, `position += velocity`). The produced
+    // collideX/collideY latch for the NEXT tick's self-strike (`:21497`),
+    // as in the C# (AI runs before UpdateCollision). c1134.
+    let (mut mx, mut my) = (npc.vx, npc.vy);
+    if npc.wet {
+        if tc.up {
+            npc.vy = 0.01;
+        }
+        let slow = if npc.shimmer_wet {
+            0.375
+        } else if npc.honey_wet {
+            0.25
+        } else {
+            0.5
+        };
+        mx = npc.vx * slow;
+        my = npc.vy * slow;
+        if npc.vx != npc.old_vx {
+            mx = npc.vx;
+            npc.collide_x = true;
+        }
+        if npc.vy != npc.old_vy {
+            my = npc.vy;
+            npc.collide_y = true;
+        }
+    } else {
+        if tc.up {
+            npc.vy = 0.01;
+        }
+        npc.collide_x = npc.old_vx != npc.vx;
+        npc.collide_y = npc.old_vy != npc.vy;
     }
-    npc.collide_x = npc.old_vx != npc.vx;
-    npc.collide_y = npc.old_vy != npc.vy;
+    // `:94085-94087` / `:93888-93890` — the oldPosition/oldDirection
+    // stamps and the integration.
     npc.old_x = npc.x;
     npc.old_y = npc.y;
     npc.old_direction = npc.facing;
-    npc.x += npc.vx;
-    npc.y += npc.vy;
+    npc.x += mx;
+    npc.y += my;
+    // `:93855-93857` + `:93964-93984` — `Collision_MoveSlopesAndStairFall`
+    // (`fall = false`; 516 is not in the `:93855` exclusion list):
+    // `Collision.SlopeCollision` rewrites the position/velocity on ramps
+    // and the > 8 px stair step feeds `gfxOffY` / `stepSpeed`.
+    // `ConveyorBeltCollision` (`:93865-93872`) is false for 516 (not a
+    // town NPC, lifeMax 1 / damage 100, not in
+    // `NPCID.Sets.ConveyorBeltCollision`).
+    let sc = crate::collision::slope_collision(
+        world,
+        [npc.x, npc.y],
+        [npc.vx, npc.vy],
+        w,
+        h,
+        false,
+    );
+    if sc.stair && (sc.pos[1] - npc.y).abs() > 8.0 {
+        npc.gfx_off_y -= sc.pos[1] - npc.y;
+        npc.step_speed = 2.0;
+    }
+    npc.x = sc.pos[0];
+    npc.y = sc.pos[1];
+    npc.vx = sc.vel[0];
+    npc.vy = sc.vel[1];
     // The port's world-edge stop.
     if npc.y > world.height as f32 * TILE_PX + 200.0 {
         npc.hp = 0;
@@ -433,22 +546,11 @@ pub fn sphere_family_step_ctx(
     // (the SetDefaults sentinel). `TargetClosest()` (`:21504`,
     // `NPC.cs:78605-78619`) picks and faces the player first.
     if npc.target == 255 {
-        let cand = TargetCandidate {
-            active: true,
-            dead: player.dead,
-            // The port has no hardcore ghosts (`Player.ghost`).
-            ghost: false,
-            x: player.x,
-            y: player.y,
-            width: crate::player::WIDTH as i32,
-            height: crate::player::HEIGHT as i32,
-            // `Player.aggro`/`npcTypeNoAggro`/`tankPet` are unported —
-            // the stock 0/false/None (the S1-D-3p zombie precedent).
-            aggro: 0,
-            item_animation: player.frame_inputs.swing_anim as i32,
-            npc_type_no_aggro: false,
-            tank_pet: None,
-        };
+        // c11464 — the live session candidate (live `player.width/height`
+        // for mounts, live `aggro`, `swing_active` → `itemAnimation > 0`,
+        // and the per-kind `npcTypeNoAggro`), matching `NPC.cs:78605-78645`
+        // and the 516 branch (`session_candidate`).
+        let cand = crate::npc_target::session_candidate_for(player, npc.kind);
         target_closest(npc, world, &[cand], true, 9, ticker);
         let speed = launch_speed(npc_type, flags) as f32;
         // `:21533-21543` — the normalized delta × speed, with the C#'s

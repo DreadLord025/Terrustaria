@@ -16,14 +16,13 @@
 //! call with the rolled damage, the burning/bleeding/suffocation buffs and the
 //! destroy-on-touch arm.
 //!
-//! Deviations: `Player.GetHurtTile`'s `TouchedTiles` fallback
-//! (`Player.cs:29200-29212`) is not ported — the port's hurt-tile scan covers
-//! the same box with the source's own ±1 margin. The C# fills
+//! `Player.GetHurtTile`'s `TouchedTiles` fallback (`Player.cs:29200-29212`)
+//! is ported: when the `HurtTiles` box scan misses, the first active,
+//! non-actuated, non-suffocating hurt tile of the player's contact list is
+//! returned with no slope or half-brick exemption. The C# fills
 //! `TouchedTiles` in `Player.UpdateTouchingTiles` (`Player.cs:57815-57846`);
-//! the port's `player.rs::update_touching_tiles_at` (`:25936`) maintains the
-//! same list but the field is private to `player.rs` (no accessor), so the
-//! fallback loop needs a cross-file change (`player.rs` accessor) — tracked
-//! for F467 c2370. The C#'s `!Player.shimmering` gate
+//! the port's `player.rs::update_touching_tiles_at` maintains the same
+//! `Player.touched_tiles` list. The C#'s `!Player.shimmering` gate
 //! around the whole pass (`Player.cs:27802-27808`) lives at the caller
 //! (`world_sim/player.rs`), which skips `apply_touch_damage` for a shimmering
 //! player. M4-HAZARD-1 closed the
@@ -247,7 +246,20 @@ pub fn begin_touch_damage(
         good_world,
         dont_starve,
         fire_walk,
-    )?;
+    )
+    .or_else(|| {
+        // `Player.cs:29200-29212`: after a `HurtTiles` miss, the first
+        // `TouchedTiles` cell holding an active, non-actuated, non-suffocating
+        // hurt tile is returned — no slope or half-brick exemption here.
+        player.touched_tiles.iter().find_map(|&(x, y)| {
+            let t = world.tile(x, y)?;
+            (t.active()
+                && !t.inactive()
+                && !SET_SUFFOCATE.has(t.kind)
+                && can_tile_hurt(t.kind, good_world, dont_starve, fire_walk))
+            .then_some(HurtTile { kind: t.kind, x, y })
+        })
+    })?;
     // The hurt's rolls (the damage variance and the dodge) ride the caller's
     // stage stream — `Player.cs:29222`'s `Main.rand`, here the `UpdatePlayers`
     // swap (`Player.cs:27802-27808`, `Main.cs:18034`).
@@ -718,5 +730,50 @@ mod tests {
         );
         let out = apply_touch_damage(&mut w, &mut p, &mut rng, 20, 42);
         assert!(out.damaged, "the spike lands once the tile window expires");
+    }
+
+    /// `Player.GetHurtTile`'s `TouchedTiles` fallback (`Player.cs:29200-29212`):
+    /// when the `HurtTiles` box scan misses, the first active, non-actuated,
+    /// non-suffocating hurt tile in the player's contact list still hits.
+    #[test]
+    fn the_touched_tiles_fallback_lands_a_hurt_tile_the_box_scan_misses() {
+        // A sloped spike (`num7 == 2` exemption, `Collision.cs:3177-3204`):
+        // the box overlaps the cell, but the box scan skips it.
+        let mut w = world_with(SPIKE, 11, 30);
+        let i = w.index(11, 30);
+        w.tiles[i].set_slope(1);
+        let mut p = crate::player::Player::spawn(&w);
+        p.x = 180.0;
+        p.y = 450.0;
+        assert_eq!(
+            hurt_tiles(&w, p.x, p.y, 20, 42, false, false, false),
+            None,
+            "the slope exemption hides the spike from the box scan"
+        );
+        p.touched_tiles = vec![(11, 30)];
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        let outcome = apply_touch_damage(&mut w, &mut p, &mut rng, 20, 42);
+        assert_eq!(
+            outcome.tile,
+            Some(HurtTile {
+                kind: SPIKE,
+                x: 11,
+                y: 30
+            }),
+            "the TouchedTiles fallback returns the sloped spike"
+        );
+        assert!(outcome.damaged, "the fallback spike lands its damage");
+        // A suffocating sand (53) is excluded by the fallback gate
+        // (`!TileID.Sets.Suffocate[tile.type]`): the sloped sand is skipped by
+        // the box scan (`:3179-3182`) and must not come back via the fallback.
+        let mut w = world_with(53, 11, 30);
+        let i = w.index(11, 30);
+        w.tiles[i].set_slope(1);
+        let mut p = crate::player::Player::spawn(&w);
+        p.x = 180.0;
+        p.y = 450.0;
+        p.touched_tiles = vec![(11, 30)];
+        let out = apply_touch_damage(&mut w, &mut p, &mut rng, 20, 42);
+        assert_eq!(out.tile, None, "the sand stays on the box scan only");
     }
 }

@@ -7030,10 +7030,11 @@ pub(crate) mod front_flow_tests {
         let pressed_id = app.pointer.last_down(ui::pointer::PointerButton::Left);
         assert_eq!(pressed_id, hit);
         let live_rect = app.front_press_rect(pressed_id);
+        let mouse = app.front_pointer();
         app.pointer_event = app.pointer.release_at_live(
             now + 50.0,
             ui::pointer::PointerButton::Left,
-            app.front_pointer(),
+            mouse,
             release_hit,
             live_rect,
         );

@@ -28,21 +28,21 @@ use super::uistate::INVENTORY_DEFAULT_COLOR;
 /// off the button re-arms the latch (`UIDifficultyButton.cs:49-60`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HoverSoundLatch {
-    /// `_hovered` — set by `MouseOver` (`:88-92`), cleared by `MouseOut`
-    /// (`:94-98`), *after* the base bubble call in both.
+    /// `_hovered` — set by `MouseOver` (`:89-93`), cleared by `MouseOut`
+    /// (`:95-99`), *after* the base bubble call in both.
     pub hovered: bool,
     /// `_soundedHover` — the draw-side one-shot.
     sounded: bool,
 }
 
 impl HoverSoundLatch {
-    /// `MouseOver` (`UIDifficultyButton.cs:88-92`): base first (the ancestor
+    /// `MouseOver` (`UIDifficultyButton.cs:89-93`): base first (the ancestor
     /// `IsMouseHovering` walk, `framework::bubble_chain`), then the flag.
     pub fn mouse_over(&mut self) {
         self.hovered = true;
     }
 
-    /// `MouseOut` (`UIDifficultyButton.cs:94-98`).
+    /// `MouseOut` (`UIDifficultyButton.cs:95-99`).
     pub fn mouse_out(&mut self) {
         self.hovered = false;
     }
@@ -127,11 +127,11 @@ mod tests {
     }
 
     /// `UIIconTextButton`'s colour chain (`UIIconTextButton.cs:47`, `:95`,
-    /// `:98`, `:111`, `:118`): the rest colour is
-    /// `Color.Lerp(Black, InventoryDefaultColor, FadeFromBlack)` at opacity 1;
+    /// `:98`, `:112`, `:119`): the rest colour is `InventoryDefaultColor` at
+    /// opacity 1 (the ctor's Lerp runs with the default `FadeFromBlack = 1`);
     /// the hover swaps to `Lerp(InventoryDefaultColor, White, 0.7)` at 0.7; the
-    /// panel tints through a second `Lerp(Black, color, FadeFromBlack)` and
-    /// the icon through `Lerp(color, White, 0.7)`, both `* opacity`.
+    /// panel tints through `Lerp(Black, color, FadeFromBlack)` and the icon
+    /// through `Lerp(color, White, 0.7)`, both `* opacity`.
     ///
     /// XNA `Color.Lerp` is the byte-space `MathHelper.Lerp` per channel
     /// (`(byte)(a + (b - a) * amount)`, `color.rs::lerp`), not the vector
@@ -139,7 +139,7 @@ mod tests {
     /// low on G 65 at 0.7 (`197` instead of the C# `198`).
     #[test]
     fn the_icon_text_button_colour_chain_matches_the_lerps() {
-        let mut b = IconTextButton::new(1.0);
+        let mut b = IconTextButton::new();
         assert_eq!(b.size, [44.0, 34.0], "the ctor's base 44x34 (`:38-39`)");
         assert_eq!(b.color, INVENTORY_DEFAULT_COLOR, "fade 1 rest colour");
         assert_eq!(b.opacity, 1.0);
@@ -157,19 +157,25 @@ mod tests {
         assert_eq!(b.icon_tint(), [165, 165, 171, 178]);
         assert!(b.latch.draw_tick(), "the first hovered draw plays 12 (`:82-84`)");
         b.mouse_out();
-        assert_eq!(b.color, INVENTORY_DEFAULT_COLOR, "MouseOut restores (`:118`)");
+        assert_eq!(b.color, INVENTORY_DEFAULT_COLOR, "MouseOut restores (`:119`)");
         assert_eq!(b.opacity, 1.0);
     }
 
-    /// The fade gate (`UIIconTextButton.cs:47/:95`): at `FadeFromBlack = 0.5`
-    /// the rest colour is `Lerp(Black, (63,65,151), 0.5) = (31,32,75,255)`
-    /// (alpha lerps 255 -> 255, it stays opaque) and the panel lerp halves
-    /// the RGB again -> `(15,16,37,255)`.
+    /// The fade gate (`UIIconTextButton.cs:24/:47/:95/:98`): the ctor sets
+    /// `_color` while `FadeFromBlack` is still its default `1`, so `_color` is
+    /// the full `InventoryDefaultColor`; setting `FadeFromBlack = 0.5` later
+    /// applies the fade **once** at draw time: rest panel
+    /// `Lerp(Black, (63,65,151), 0.5) = (31,32,75,255)` (alpha stays opaque)
+    /// and the icon still lerps the un-faded `_color` to White at 0.7 ->
+    /// `(197,198,223,255)`.
     #[test]
-    fn the_fade_from_black_lerps_twice() {
-        let b = IconTextButton::new(0.5);
-        assert_eq!(b.color, [31, 32, 75, 255]);
-        assert_eq!(b.panel_tint(), [15, 16, 37, 255]);
+    fn the_fade_from_black_darkens_the_panel_once() {
+        let mut b = IconTextButton::new();
+        b.fade_from_black = 0.5;
+        assert_eq!(b.color, INVENTORY_DEFAULT_COLOR);
+        assert_eq!(b.opacity, 1.0);
+        assert_eq!(b.panel_tint(), [31, 32, 75, 255]);
+        assert_eq!(b.icon_tint(), [197, 198, 223, 255]);
     }
 
     /// `SetText`'s resize (`UIIconTextButton.cs:71-75`): with an icon the
@@ -179,13 +185,13 @@ mod tests {
     /// (`:98` `(float)(Height() / 2)`).
     #[test]
     fn set_text_resizes_and_the_icon_rides_the_right_edge() {
-        let mut b = IconTextButton::new(1.0);
+        let mut b = IconTextButton::new();
         b.set_text([50.0, 16.0], Some([24.0, 25.0]));
         assert_eq!(b.size, [100.0, 41.0]);
         // CenterY = 20 + 41*0.5 = 40.5; iconH/2 int = 12; y = 28.5 (the odd
         // icon height keeps the half pixel — the C# halves as int).
         assert_eq!(b.icon_pos([10.0, 20.0, 100.0, 41.0], [24.0, 25.0]), [81.0, 28.5]);
-        let mut no_icon = IconTextButton::new(1.0);
+        let mut no_icon = IconTextButton::new();
         no_icon.set_text([50.0, 16.0], None);
         assert_eq!(no_icon.size, [44.0, 34.0], "no icon: no resize (`:71`)");
     }
@@ -213,7 +219,7 @@ pub struct IconTextButton {
     /// `_opacity = 0.7f` (`:28`) — set to 1 by the ctor's `SetColor` (`:47`).
     pub opacity: f32,
     /// `_hoverColor` (`:22`), White from the ctor (`:40`). **Dead** in
-    /// 1.4.5.8: `SetHoverColor` (`:128-131`) writes it but `DrawSelf` lerps
+    /// 1.4.5.8: `SetHoverColor` (`:129-132`) writes it but `DrawSelf` lerps
     /// to `Color.White` literally (`:98`); kept for the API's sake.
     pub hover_color: [u8; 4],
     /// The `_hovered`/`_soundedHover` latch (`:30-32`, `:80-91`) — the same
@@ -223,13 +229,15 @@ pub struct IconTextButton {
 
 impl IconTextButton {
     /// The ctor's colour half (`UIIconTextButton.cs:38-47`): 44x34, White
-    /// hover colour, `SetColor(Lerp(Black, InventoryDefaultColor, fade), 1)`.
-    pub fn new(fade_from_black: f32) -> Self {
-        let color = color::lerp([0, 0, 0, 255], INVENTORY_DEFAULT_COLOR, fade_from_black);
+    /// hover colour, `SetColor(Lerp(Black, InventoryDefaultColor, 1), 1)` —
+    /// `FadeFromBlack` is still its default `1f` (`:24`) at the ctor call, so
+    /// `_color` is the full `InventoryDefaultColor`; the fade is only applied
+    /// in `DrawSelf` (`:95`) and on `MouseOut` (`:119`).
+    pub fn new() -> Self {
         Self {
             size: [44.0, 34.0],
-            fade_from_black,
-            color,
+            fade_from_black: 1.0,
+            color: INVENTORY_DEFAULT_COLOR,
             opacity: 1.0,
             hover_color: [255, 255, 255, 255],
             latch: HoverSoundLatch::default(),
@@ -249,7 +257,7 @@ impl IconTextButton {
         }
     }
 
-    /// `MouseOver` (`:108-113`): `SetColor(Lerp(InventoryDefaultColor, White,
+    /// `MouseOver` (`:109-114`): `SetColor(Lerp(InventoryDefaultColor, White,
     /// _whiteLerp = 0.7), 0.7)` then the hover flag.
     pub fn mouse_over(&mut self) {
         self.color = color::lerp(INVENTORY_DEFAULT_COLOR, [255, 255, 255, 255], 0.7);
@@ -257,7 +265,7 @@ impl IconTextButton {
         self.latch.mouse_over();
     }
 
-    /// `MouseOut` (`:115-120`): back to the ctor's rest colour at opacity 1.
+    /// `MouseOut` (`:116-121`): back to the ctor's rest colour at opacity 1.
     pub fn mouse_out(&mut self) {
         self.color = color::lerp([0, 0, 0, 255], INVENTORY_DEFAULT_COLOR, self.fade_from_black);
         self.opacity = 1.0;
@@ -265,7 +273,7 @@ impl IconTextButton {
     }
 
     /// The panel tint (`:95`): `Lerp(Black, _color, FadeFromBlack) * _opacity`
-    /// — the fade applies **twice** (once in the state colour, once here).
+    /// — the single draw-time application of the fade.
     pub fn panel_tint(&self) -> [u8; 4] {
         color::mul(
             color::lerp([0, 0, 0, 255], self.color, self.fade_from_black),

@@ -893,9 +893,9 @@ fn party_girl(ctx: &mut ChatContext, f: &Flags) -> String {
     }
 }
 
-/// 207 — the Dye Trader (`NPC.cs:94383-94409`).
+/// 207 — the Dye Trader (`NPC.cs:95886-95912`).
 fn dye_trader(ctx: &mut ChatContext, f: &Flags) -> String {
-    let num10 = ctx.next(3); // `:94385` — the draw precedes the gates
+    let num10 = ctx.next(3); // `:95888` — the draw precedes the gates
     if let Some(text) = special_event_text(ctx, "DyeTrader", 207) {
         return text;
     }
@@ -1866,6 +1866,39 @@ mod tests {
         assert!(crate::world_sim::npcs::talk_to_npc(&mut app, false).is_none());
     }
 
+    /// `NPC.GetChat`'s head (`NPC.cs:95054-95057`): the cake gift belongs to
+    /// the latched `nextDialogue` row only — with `NPC.freeCake` up but no
+    /// latched row (the poll not fired yet) the Party Girl answers her
+    /// ordinary ladder and gifts nothing.
+    #[test]
+    fn the_cake_gift_needs_the_latched_row() {
+        init_lang();
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        let p = app.player.as_ref().unwrap();
+        let mut pg = npc(NpcKind::PartyGirl);
+        pg.x = p.x + 16.0;
+        pg.y = p.y;
+        assert!(!pg.next_dialogue);
+        app.npcs.push(pg);
+        app.world_events.free_cake = true;
+        app.place_down = true;
+        let text = crate::world_sim::npcs::talk_to_npc(&mut app, false)
+            .expect("the ordinary ladder answers");
+        assert!(
+            !text.contains("take the cake"),
+            "no cake line without the latch: {text}"
+        );
+        assert!(
+            app.world_events.free_cake,
+            "the condition stays until the latched row fires"
+        );
+        assert!(
+            !app.inventory.iter().any(|s| s.kind == 3750),
+            "no gift without the latched row"
+        );
+    }
+
     /// W4-g86 — `Main.cs:43017`/`:43048`: the smart-interact NPC pick
     /// (`SmartInteractShowingGenuine && SmartInteractNPC == i`) lets the
     /// talk arm reach an NPC OUTSIDE the mouse's world region — the NPC
@@ -2064,7 +2097,7 @@ mod tests {
             // on `cs_id`, so the type-keyed and kind-keyed maps agree).
             assert_eq!(kind.cs_id(), ty, "{kind:?} vanilla type");
             assert_eq!(kind.net_id(), ty as i32, "{kind:?} net id");
-            // The dispatch guard (`NPCID.Sets.IsTownSlime`, NPCID.cs:10119).
+            // The dispatch guard (`NPCID.Sets.IsTownSlime`, NPCID.cs:4448).
             assert!(crate::npc_ai_town::is_town_slime(ty as i32), "{kind:?} in the set");
             // The composed category ships its three chatter rows (the
             // shipped en-US Town.json carries Chatter_1..3 for every

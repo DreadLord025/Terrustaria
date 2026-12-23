@@ -1453,12 +1453,16 @@ impl App {
             // `:43063-43067`) sets `player.mouseInterface = true`; the
             // geometry is the click arm's `ui::loadout::button_hit`.
             let base_y = ui::inventory::equip_page_base_y(sh, self.main_m_h(), show);
-            if ui::loadout::button_hit(
-                sw,
-                base_y,
-                [self.hud_pointer().x, self.hud_pointer().y],
-            )
-            .is_some()
+            let ignore = self.ignoring_mouse_interface();
+            if !ignore
+                && ui::loadout::button_hit(
+                    sw,
+                    base_y,
+                    ui::loadout::row_count(show.demon_heart, show.master),
+                    [self.hud_pointer().x, self.hud_pointer().y],
+                    ignore,
+                )
+                .is_some()
             {
                 return true;
             }
@@ -7346,20 +7350,27 @@ impl App {
                 return;
             }
         }
-        // `Main.DrawLoadoutButtons`' click arm (`Main.cs:41965-41978`): a left
-        // press-edge on a loadout button switches the set. The buttons draw
-        // only on the equipment page (`EquipPage == 0`, `Main.cs:41394`), and
-        // sit right of the armour column, so they are probed before the slots.
-        if left && self.inventory_open && self.equip_page == 0 {
+        // `Main.DrawLoadoutButtons`' click arm (`Main.cs:43063`, `:43073-43076`):
+        // a left press-edge on a loadout button switches the set while
+        // `!PlayerInput.IgnoreMouseInterface`. The buttons draw only on the
+        // equipment page (`EquipPage == 0`, `Main.cs:42483`), and sit right of
+        // the armour column, so they are probed before the slots.
+        if left
+            && self.inventory_open
+            && self.equip_page == 0
+            && !self.ignoring_mouse_interface()
+        {
             let (sw, sh) = self.hud_screen_size();
-            let base_y = ui::inventory::equip_page_base_y(
-                sh,
-                self.main_m_h(),
-                ui::inventory::ExtraAccessoryShow::of(self.player.as_ref()),
-            );
-            if let Some(i) =
-                ui::loadout::button_hit(sw, base_y, [self.hud_pointer().x, self.hud_pointer().y])
-            {
+            let show = ui::inventory::ExtraAccessoryShow::of(self.player.as_ref());
+            let base_y = ui::inventory::equip_page_base_y(sh, self.main_m_h(), show);
+            let ignore = self.ignoring_mouse_interface();
+            if let Some(i) = ui::loadout::button_hit(
+                sw,
+                base_y,
+                ui::loadout::row_count(show.demon_heart, show.master),
+                [self.hud_pointer().x, self.hud_pointer().y],
+                ignore,
+            ) {
                 // `TrySwitchingLoadout` plays the 12 cue + consumes the press
                 // itself (`Player.cs:5671-5673`); the press is already consumed
                 // at the head of this handler.
@@ -11156,6 +11167,60 @@ mod tests {
         assert_eq!(app.bestiary_selected, None, "search right-click deselects");
         assert_eq!(app.bestiary_ui.info_scroll, 0.0);
         assert_eq!(app.bestiary_ui.info_scroll_drag, None);
+    }
+
+    /// c0597/c0598: the bestiary's `OnLeftClick` controls activate on the
+    /// RELEASE while the pointer is still over the latched element; a press
+    /// dragged off does not fire. c0600/c0601: a press on any option button
+    /// (the unavailable filter cells included) ticks sound 12, mirroring
+    /// `GroupOptionButton.LeftMouseDown` (`:253-257`).
+    #[test]
+    fn bestiary_clicks_fire_on_the_release_over_the_latched_element() {
+        use ui::bestiary_screen::{BestiaryClick, OptionsGrid};
+        let mut app = flow_app(None, vec![], vec![]);
+        let screen = Vec2::new(1280.0, 720.0);
+        app.bestiary_open = true;
+        app.bestiary_ui.on_open(&app.bestiary, screen);
+        let (sort, _filter) = ui::bestiary_screen::sort_filter_buttons_rects(screen);
+        let sort_mid = Vec2::new(sort[0] + 8.0, sort[1] + 8.0);
+        // The press latches `LastDown`; the grid is still closed.
+        app.mouse_pos = sort_mid;
+        app.ui_left_press = true;
+        app.handle_bestiary_clicks();
+        assert_eq!(app.bestiary_ui.click_left, Some(BestiaryClick::SortButton));
+        assert_eq!(app.bestiary_ui.options, OptionsGrid::None);
+        // Dragging off before the release cancels the click.
+        app.ui_left_press = false;
+        app.ui_left_release = true;
+        app.mouse_pos = Vec2::new(4.0, 4.0);
+        app.handle_bestiary_clicks();
+        app.ui_left_release = false;
+        assert_eq!(app.bestiary_ui.options, OptionsGrid::None);
+        // Press + release over the same button opens the sorting grid.
+        app.mouse_pos = sort_mid;
+        app.ui_left_press = true;
+        app.handle_bestiary_clicks();
+        app.ui_left_press = false;
+        app.ui_left_release = true;
+        app.handle_bestiary_clicks();
+        app.ui_left_release = false;
+        assert_eq!(app.bestiary_ui.options, OptionsGrid::Sorting);
+        // A press on an unavailable filter cell still plays sound 12 on the
+        // press (no `OnLeftClick` handler follows).
+        app.bestiary_ui.options = OptionsGrid::Filtering;
+        app.bestiary_ui.filter_available = [false; crate::bestiary_filter::FILTER_COUNT];
+        app.mouse_pos = Vec2::new(
+            ui::bestiary_screen::filter_button_rect(screen, 0)[0] + 8.0,
+            ui::bestiary_screen::filter_button_rect(screen, 0)[1] + 8.0,
+        );
+        let before = app.audio.played_count();
+        app.ui_left_press = true;
+        app.handle_bestiary_clicks();
+        assert_eq!(
+            app.bestiary_ui.click_left,
+            Some(BestiaryClick::UnavailableFilter)
+        );
+        assert_eq!(app.audio.played_count(), before + 1, "sound 12 on the press");
     }
 
     /// `Main.AutoHost` (`Main.cs:5429-5435`) → `Main.SelectPlayer`
@@ -17801,7 +17866,7 @@ mod s1_p_i44_shop_click_tests {
 
     #[test]
     fn the_value_zero_item_still_enters_the_shop() {
-        // `ItemSlot.cs:1232-1238`: a value-0 item pays nothing but still
+        // `ItemSlot.cs:1204-1210`: a value-0 item pays nothing but still
         // re-stocks (sound 7). Wood 9 is value 0.
         let mut app = shop_app();
         app.mouse_pos = Vec2::new(460.0, 390.0);
@@ -17822,12 +17887,12 @@ mod s1_p_i44_shop_click_tests {
 
     #[test]
     fn the_ctrl_click_sells_from_the_inventory_grid() {
-        // `GetAlternateClickAction`'s Control arm (`ItemSlot.cs:637-643`) +
+        // `GetAlternateClickAction`'s Control arm (`ItemSlot.cs:609-615`) +
         // `GetSellOrTrash` (`:186-197`): with a shop open the Ctrl-hover
-        // lights cursor 10; the click runs the cursor-10 arm (`:851-869`) —
+        // lights cursor 10; the click runs the cursor-10 arm (`:823-841`) —
         // the slot turns to air, the purse grows, the shop re-stocks the
         // sold units. (The default `DisableLeftShiftTrashCan` makes Control
-        // the trash/sell key, `:36`.)
+        // the trash/sell key, `:28`.)
         let mut app = shop_app();
         app.inventory[0] = ItemSlot {
             kind: 8,
@@ -17854,7 +17919,7 @@ mod s1_p_i44_shop_click_tests {
 
     #[test]
     fn the_coin_kinds_never_light_the_sell_cursor() {
-        // `GetSellOrTrash` (`:204-207`): types 71-74 answer null — the
+        // `GetSellOrTrash` (`:192-195`): types 71-74 answer null — the
         // coin stacks cannot be sold.
         let mut app = shop_app();
         app.inventory[0] = ItemSlot {
@@ -17884,7 +17949,7 @@ mod s1_p_i44_shop_click_tests {
 
     #[test]
     fn the_shift_buy_bulks_a_buy_once_row_ten_at_once() {
-        // `HandleShopSlot` (`:2047-2051`): Shift + a buyOnce row buys
+        // `HandleShopSlot` (`:2026-2029`): Shift + a buyOnce row buys
         // `GetBulkBuyAmount` = min(10, stack) units in one press.
         let mut app = shop_app();
         // A one-row stock: the buyOnce row sits at cell 0.
@@ -17937,19 +18002,19 @@ mod s1_p_i44_shop_click_tests {
         assert_eq!(app.cursor_override, CURSOR_SELL);
         app.ui_left_press = true;
         app.handle_inventory_clicks();
-        // `:35191-35195` — num = 8000×1 + (−8000 + 40000)×min(1,1) = 40000:
+        // `Player.cs:35528-35532` — num = 8000×1 + (−8000 + 40000)×min(1,1) = 40000:
         // the memo'd unit refunds the WHOLE buy price, the purse nets zero.
         assert_eq!(app.coins, 1_000_000, "the buy→quicksell round trip nets zero");
         assert_eq!(app.inventory[0].count, 0, "the slot aired out");
         // `Chest.AddItemToShop`'s `Remove` eats the memo'd unit first — a
-        // full re-sell of bought goods adds NO stock row (`Chest.cs:672-676`).
+        // full re-sell of bought goods adds NO stock row (`Chest.cs:668-672`).
         assert_eq!(app.shop_sellback.get_amount(88, 0), 0, "the memo consumed");
     }
 
     /// The un-memo'd quicksell pays the 20 % rate (`calcForSelling / 5`,
     /// min 1, × stack): a torch stack found in the world (no buy memo)
     /// sells 6 × 10 = 60 copper. The coin refusal (`GetSellOrTrash`
-    /// `:204-207`) keeps 71-74 out of the sell cursor — pinned above.
+    /// `:192-195`) keeps 71-74 out of the sell cursor — pinned above.
     #[test]
     fn w4_e19_the_unmemoed_quicksell_pays_the_fifth() {
         let mut app = shop_app();
@@ -17968,7 +18033,7 @@ mod s1_p_i44_shop_click_tests {
         app.handle_inventory_clicks();
         assert_eq!(app.coins, 1_000_000 + 60);
         assert_eq!(app.inventory[0].count, 0);
-        // The sold units re-stock as a buyOnce row (`Chest.cs:691-705`).
+        // The sold units re-stock as a buyOnce row (`Chest.cs:687-701`).
         let last = app.shop_stock.last().unwrap();
         assert!(last.buy_once);
         assert_eq!((last.item, last.stack), (8, 6));
@@ -17981,8 +18046,8 @@ mod s1_p_i44_shop_click_tests {
     /// `gamepadHintText` (`Lang.misc[75]` "Sell") rides the gamepad-only
     /// `BuildCommand` chain (`ItemSlot.cs:4446`), unported. This witness
     /// pins the hint's full gate ladder: the coin refusal (71-74 → no
-    /// cursor), the favourite refusal (`:632`), the no-shop trash fallback
-    /// (`GetSellOrTrash` `:200-203`), and the Control release clearing it.
+    /// cursor), the favourite refusal (`:604`), the no-shop trash fallback
+    /// (`GetSellOrTrash` `:186-191`), and the Control release clearing it.
     #[test]
     fn w4_e19_the_quicksell_hint_is_the_cursor_gate_ladder() {
         let mut app = shop_app();
@@ -17996,22 +18061,22 @@ mod s1_p_i44_shop_click_tests {
         app.mouse_pos = Vec2::new(42.0, 42.0);
         app.handle_chest_clicks();
         assert_eq!(app.cursor_override, CURSOR_SELL, "the sell hint lights");
-        // The coin refusal (`:204-207`): a copper stack never sells.
+        // The coin refusal (`:192-195`): a copper stack never sells.
         app.inventory[0].kind = 71;
         app.handle_chest_clicks();
         assert_eq!(app.cursor_override, -1, "coins refuse the sell cursor");
-        // The favourite refusal (`:632`): favorited slots answer null.
+        // The favourite refusal (`:604`): favorited slots answer null.
         app.inventory[0].kind = 8;
         app.favorite_slots.push(0);
         app.handle_chest_clicks();
         assert_eq!(app.cursor_override, -1, "favorites refuse");
         app.favorite_slots.clear();
-        // No shop → the trash cursor (`GetSellOrTrash` `:200-203`).
+        // No shop → the trash cursor (`GetSellOrTrash` `:186-191`).
         app.shop_npc = None;
         app.handle_chest_clicks();
         assert_eq!(app.cursor_override, CURSOR_TRASH, "the trash fallback");
         // Control released → nothing (`ControlInUse`/`ShiftInUse` gates,
-        // `:637`/`:644`).
+        // `:609`/`:616`).
         app.keys.remove(&KeyCode::ControlLeft);
         app.handle_chest_clicks();
         assert_eq!(app.cursor_override, -1, "no ctrl, no hint");
@@ -18135,7 +18200,7 @@ mod s1_p_i44_shop_click_tests {
 #[cfg(test)]
 mod w4_f35_boss_bag_open_tests {
     //! W4-f35 — the inventory right-click boss-bag open arm
-    //! (`ItemSlot.cs:1660-1667` → `TryOpenContainer` `:1786-1804` →
+    //! (`ItemSlot.cs:1638-1645` → `TryOpenContainer` `:1764-1782` →
     //! `Player.OpenBossBag`). The grant trees themselves are pinned in
     //! `boss_bags.rs`; these witnesses pin the WIRING: the arm fires on the
     //! press edge with an air cursor, the grants fill the inventory, the
@@ -18184,8 +18249,8 @@ mod w4_f35_boss_bag_open_tests {
         app.handle_inventory_clicks();
         assert_eq!(app.inventory[5].kind, 3318);
         assert_eq!(app.inventory[5].count, 2, "the bag stack decremented");
-        assert_eq!(app.stack_split, 30, "`:1801`");
-        assert!(!app.ui_right_press, "`:1802` mouseRightRelease = false");
+        assert_eq!(app.stack_split, 30, "`:1779`");
+        assert!(!app.ui_right_press, "`:1780` mouseRightRelease = false");
         // The Solidifier 998 and the Royal Gel 3090 always grant — they
         // landed somewhere in the inventory.
         let kinds: Vec<u16> = app.inventory.iter().map(|s| s.kind).collect();
@@ -18228,7 +18293,7 @@ mod w4_f35_boss_bag_open_tests {
 
     #[test]
     fn w4_f35_a_non_air_cursor_that_cannot_stack_still_opens() {
-        // `:1658` — the arm needs an air cursor OR one that cannot stack
+        // `:1638` — the arm needs an air cursor OR one that cannot stack
         // with the bag. A held wood stack cannot stack with the bag, so
         // the open still fires (and the cursor keeps the wood).
         let mut app = bag_app(3318, 2);
@@ -18248,7 +18313,7 @@ mod w4_f35_boss_bag_open_tests {
 
     #[test]
     fn w4_f35_a_stackable_cursor_blocks_the_open() {
-        // A cursor holding the SAME bag kind can stack — the `:1658` gate
+        // A cursor holding the SAME bag kind can stack — the `:1638` gate
         // refuses, so the open arm never runs (the split pickup would).
         let mut app = bag_app(3318, 2);
         app.mouse_item = ItemSlot {
@@ -18294,7 +18359,7 @@ mod w4_f35_boss_bag_open_tests {
     #[test]
     fn w4_f35_the_overflow_spawns_a_world_drop_at_the_player_centre() {
         // A full inventory: the grants that cannot fit spawn world drops
-        // (`Item.RequestNewItem`, `Player.cs:7198`) at the player's centre
+        // (`Item.RequestNewItem`, `Item.cs:41831`) at the player's centre
         // with the prefix preserved. Fill every grid + coin + ammo slot
         // with an alien full stack so nothing merges.
         let mut app = bag_app(3324, 1); // the WoF bag — several grants
@@ -18347,11 +18412,12 @@ mod w4_f35_boss_bag_open_tests {
 
     // --- W4-f35 the non-boss container opens (the four family modules) ---
 
-    /// The same-seed twin: the App open's grants + the global stream
-    /// state must match a direct family-module call on a fresh
-    /// `UnifiedRandom` (the fill draws are compared through the second
-    /// App's identical inventory state).
-    fn open_twin(kind: u16) -> (App, App) {
+    /// The same-seed replay: two identical Apps open the bag through the
+    /// same App click path; the callers compare their inventory and global
+    /// stream state (same-path determinism). The direct family-module twin
+    /// on a fresh `UnifiedRandom` lives in
+    /// `w4_f35_the_fishing_crate_chimes_interleave_its_rolls` below.
+    fn open_replay(kind: u16) -> (App, App) {
         let mut a = bag_app(kind, 2);
         let mut b = bag_app(kind, 2);
         a.ui_right_press = true;
@@ -18384,7 +18450,7 @@ mod w4_f35_boss_bag_open_tests {
             .collect();
         assert!(!grants.is_empty(), "the crate granted: {grants:?}");
         // The same-seed replay: two identical Apps open identically.
-        let (mut a, mut b) = open_twin(2334);
+        let (mut a, mut b) = open_replay(2334);
         assert_eq!(a.inventory, b.inventory);
         assert_eq!(a.items.len(), b.items.len());
         assert_eq!(*a.rngs.global(), *b.rngs.global());
@@ -18441,7 +18507,7 @@ mod w4_f35_boss_bag_open_tests {
                 .map(|s| s.kind)
                 .collect();
             assert!(!grants.is_empty(), "kind {kind} granted: {grants:?}");
-            let (mut a, mut b) = open_twin(kind);
+            let (mut a, mut b) = open_replay(kind);
             assert_eq!(a.inventory, b.inventory, "kind {kind} twin");
             assert_eq!(*a.rngs.global(), *b.rngs.global(), "kind {kind} stream");
         }
@@ -18462,7 +18528,7 @@ mod w4_f35_boss_bag_open_tests {
                 .map(|s| s.kind)
                 .collect();
             assert!(!grants.is_empty(), "kind {kind} granted: {grants:?}");
-            let (mut a, mut b) = open_twin(kind);
+            let (mut a, mut b) = open_replay(kind);
             assert_eq!(a.inventory, b.inventory, "kind {kind} twin");
             assert_eq!(*a.rngs.global(), *b.rngs.global(), "kind {kind} stream");
         }
@@ -18483,7 +18549,7 @@ mod w4_f35_boss_bag_open_tests {
     #[test]
     fn w4_f35_the_lock_box_refuses_without_a_golden_key() {
         // No key anywhere: the open refuses — NO decrement, NO sound
-        // cooldown, NO grants (`ItemSlot.cs:1838-1841` returns false).
+        // cooldown, NO grants (`ItemSlot.cs:1814-1820` returns false).
         let mut app = bag_app(3085, 2);
         app.ui_right_press = true;
         app.place_down = true;
@@ -18526,7 +18592,7 @@ mod w4_f35_boss_bag_open_tests {
         twin.handle_inventory_clicks();
         assert_eq!(app.inventory, twin.inventory, "the keyed twin");
         assert_eq!(*app.rngs.global(), *twin.rngs.global(), "the keyed twin stream");
-        let (mut a, mut b) = open_twin(3085);
+        let (mut a, mut b) = open_replay(3085);
         assert_eq!(a.inventory[5].count, 2, "the keyless twin refused");
         assert_eq!(*a.rngs.global(), *b.rngs.global(), "the refusal drew nothing");
     }
@@ -18548,7 +18614,7 @@ mod w4_f35_boss_bag_open_tests {
         assert_eq!(app2.inventory[5].count, 1, "the box opened");
         assert_eq!(app2.inventory[9].kind, 329, "the key stays");
         assert_eq!(app2.inventory[9].count, 1, "NOT consumed");
-        let (mut a, mut b) = open_twin(4879);
+        let (mut a, mut b) = open_replay(4879);
         assert_eq!(a.inventory, b.inventory);
         assert_eq!(*a.rngs.global(), *b.rngs.global());
     }
@@ -18566,7 +18632,7 @@ mod w4_f35_boss_bag_open_tests {
         // The Void Bag 4131 must be CARRIED (`useVoidBag`).
         app.inventory[8] = ItemSlot { kind: 4131, name: registry::name(4131), count: 1, prefix: 0 };
         // `Player.FindItem(type, bank4.item)` matches only while the INVENTORY
-        // slot at the same index is non-empty (`Player.cs:56008-56017`:
+        // slot at the same index is non-empty (`Player.cs:56735-56745`:
         // `inventory[i].stack > 0 && type == collection[i].type`), so park a
         // filler opposite the vault key at index 4.
         app.inventory[4] = ItemSlot { kind: 1, name: registry::name(1), count: 1, prefix: 0 };
@@ -18588,20 +18654,38 @@ mod w4_f35_boss_bag_open_tests {
         app2.handle_inventory_clicks();
         assert_eq!(app2.inventory[5].count, 0, "the shadow box opened via the vault key");
         assert_eq!(app2.player.as_ref().unwrap().banks[3][6].count, 1, "the shadow key stays");
-        // The vault is shut when no Void Bag 4131 is carried: `useVoidBag()`
-        // (`Player.cs:23171-23181`) is the live scan the open reads, not the
-        // per-tick `void_vault_enabled` copy (`Player.cs:24552`), so a
-        // `void_vault_enabled = false` with a carried 4131 would still open.
+        // The live `useVoidBag()` scan (`Player.cs:23341-23351`) is what the
+        // open reads, not the per-tick `IsVoidVaultEnabled` copy
+        // (`Player.cs:24730`): a `void_vault_enabled = false` with a carried
+        // 4131 still opens. The 4131 at inventory[8] and the filler at
+        // inventory[4] (FindItem's `inventory[i].stack > 0` gate) separate
+        // the live scan from the stale flag.
         let mut app3 = bag_app(3085, 1);
         {
             let p = app3.player.as_mut().unwrap();
             p.void_vault_enabled = false;
             p.banks[3][4] = ItemSlot { kind: 327, name: registry::name(327), count: 2, prefix: 0 };
         }
+        app3.inventory[8] = ItemSlot { kind: 4131, name: registry::name(4131), count: 1, prefix: 0 };
+        app3.inventory[4] = ItemSlot { kind: 1, name: registry::name(1), count: 1, prefix: 0 };
         app3.ui_right_press = true;
         app3.place_down = true;
         app3.handle_inventory_clicks();
-        assert_eq!(app3.inventory[5].count, 1, "the shut vault refused");
+        assert_eq!(app3.inventory[5].count, 0, "the live 4131 scan opened the vault");
+        assert_eq!(app3.player.as_ref().unwrap().banks[3][4].count, 1, "one vault key consumed");
+        // Conversely, the flag alone is not enough: `void_vault_enabled =
+        // true` with NO carried 4131 and a Shadow Key in the vault refuses.
+        let mut app4 = bag_app(4879, 1);
+        {
+            let p = app4.player.as_mut().unwrap();
+            p.void_vault_enabled = true;
+            p.banks[3][6] = ItemSlot { kind: 329, name: registry::name(329), count: 1, prefix: 0 };
+        }
+        app4.ui_right_press = true;
+        app4.place_down = true;
+        app4.handle_inventory_clicks();
+        assert_eq!(app4.inventory[5].count, 1, "no carried 4131: the vault stayed shut");
+        assert_eq!(app4.player.as_ref().unwrap().banks[3][6].count, 1, "the shadow key stays");
     }
 
     #[test]

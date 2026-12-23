@@ -907,7 +907,7 @@ mod tests {
 
     #[test]
     fn s1_d_3_golem_the_free_head_cadence_ladders() {
-        // `NPC.cs:31418-31435`: solo step (1+4)/5 = 1; the full body adds
+        // `NPC.cs:31684-31701`: solo step (1+4)/5 = 1; the full body adds
         // nothing; a body under 10 % adds all four -> 5. R23 G2: the fns
         // take the cadence accumulator (0 here = the per-tick delta).
         assert_eq!(free_head_fireball_step(0.0, 1.0, 15000, 15000), 1.0);
@@ -915,7 +915,7 @@ mod tests {
         // Under 60 % only: 1 + 0.8 tier + 0.6 tier? 8000 < 12000 yes,
         // 8000 < 9000 yes, < 3000 no -> 3.
         assert_eq!(free_head_fireball_step(0.0, 1.0, 8000, 15000), 3.0);
-        // `NPC.cs:31467-31505`: the barrage's seven tiers; a body at
+        // `NPC.cs:31734-31772`: the barrage's seven tiers; a body at
         // 1/7 of max passes /1.25, /1.5, /2, /3, /4, /5, /6 -> 8; the
         // blocked line adds 10 -> 18.
         assert_eq!(free_head_barrage_step(0.0, 1.0, 15000, 15000, false), 1.0);
@@ -925,7 +925,7 @@ mod tests {
 
     #[test]
     fn s1_d_3_golem_the_beam_tiers_and_the_blocked_escalation() {
-        // `NPC.cs:31521-31554`: the full body 24/11; under 10 % 29/12.25;
+        // `NPC.cs:31788-31824`: the full body 24/11; under 10 % 29/12.25;
         // blocked truncates (int)(24 * 1.5) = 36 and 11 * 2.5 = 27.5.
         assert_eq!(free_head_beam_tier(15000, 15000, false), (24, 11.0));
         assert_eq!(free_head_beam_tier(1000, 15000, false), (29, 12.25));
@@ -934,7 +934,7 @@ mod tests {
 
     #[test]
     fn s1_d_3_golem_the_head_cadences_take_the_balance_factor() {
-        // `NPC.cs:31174-31187` / `:31225-31234`: solo num 1 keeps the
+        // `NPC.cs:31437-31448` / `:31487-31496`: solo num 1 keeps the
         // v1's flat +1 (phase 0) and the (1+3)/4 = 1 base (phase 1);
         // enraged num 2 adds 2/3 mouth-open, 1/2 closed (phase 0) and
         // 5/4 per tier (phase 1). R23 G2: cadence accumulator (0 = delta).
@@ -944,14 +944,14 @@ mod tests {
         assert_eq!(head_fireball_step(0.0, 2.0, true, false, 25000, 25000), 1.25);
         // The under-20% head adds both tiers: 3 * 1.25 = 3.75.
         assert_eq!(head_fireball_step(0.0, 2.0, true, false, 4000, 25000), 3.75);
-        // `NPC.cs:31261-31277`: solo under a fifth + blocked -> 1*4 + 4.
+        // `NPC.cs:31524-31540`: solo under a fifth + blocked -> 1*4 + 4.
         assert_eq!(head_beam_step(0.0, 1.0, 4000, 25000, true), 8.0);
         assert_eq!(head_beam_step(0.0, 2.0, 25000, 25000, false), 1.25);
     }
 
     #[test]
     fn s1_d_3_golem_the_fist_hover_triples_the_sign_cross() {
-        // `NPC.cs:19451-19501`: the 12-speed aim, the 0.4 step, the
+        // `NPC.cs:19508-19553`: the 12-speed aim, the 0.4 step, the
         // TRIPLE add on a sign cross (0.4 + 0.8).
         let (vx, _) = fist_hover_velocity(0.0, 0.0, 1600.0, 1600.0, 1600.0, 1600.0);
         assert_eq!(vx, 0.0); // dx == 0, vx == 0: neither branch runs.
@@ -1026,7 +1026,7 @@ mod tests {
 
     #[test]
     fn w1_6_the_free_head_tiers_compare_in_double() {
-        // W1-6 (`NPC.cs:31420-31434` / `:31524-31547`): the tier compares
+        // W1-6 (`NPC.cs:31686-31701` / `:31791-31815`): the tier compares
         // are `(double)life < (double)lifeMax * k` — at the family's
         // lifeMax values (15000/16000/25000) every threshold product is
         // exactly representable, so the strict `<` boundaries hold in
@@ -1048,13 +1048,13 @@ mod tests {
         assert_eq!(free_head_beam_tier(1600, 16000, false), (28, 12.0));
         assert_eq!(free_head_beam_tier(1599, 16000, false), (29, 12.25));
         // The blocked escalation truncates `(int)((double)dmg * 1.5)`
-        // (`:31553`): 25 * 1.5 = 37.5 -> 37 (never rounds up).
+        // (`:31820`): 25 * 1.5 = 37.5 -> 37 (never rounds up).
         assert_eq!(free_head_beam_tier(7999, 16000, true), (37, 28.125));
-        // The barrage's DOUBLE /1.25 and /1.5 tiers (`:31469-31475`):
+        // The barrage's DOUBLE /1.25 and /1.5 tiers (`:31736-31743`):
         // exactly at lifeMax/1.25 (12000 of 15000) neither adds; one
         // below adds /1.25 only (12000/1.5 = 10000 boundary is lower);
         // exactly at /1.5 (10000) adds /1.25 only; 9999 adds both. The
-        // INTEGER tiers /2../6 (`:31477-31491`) stay integer: at 5000
+        // INTEGER tiers /2../6 (`:31744-31763`) stay integer: at 5000
         // of 15000, /2 = 7500, /3 = 5000 — `5000 < 5000` is false.
         assert_eq!(free_head_barrage_step(0.0, 1.0, 12000, 15000, false), 1.0);
         assert_eq!(free_head_barrage_step(0.0, 1.0, 11999, 15000, false), 2.0);
@@ -1066,7 +1066,7 @@ mod tests {
         // R23 G2: lifeMax 21000 at the 30 % beam tier — `21000.0f32 *
         // 0.3f32` rounds ABOVE 6300.0, so an f32 compare would take the
         // tier at life == 6300; the C#'s DOUBLE product is exactly 6300
-        // and the strict `<` does NOT (`:31533-31537`). One below adds
+        // and the strict `<` does NOT (`:31801-31805`). One below adds
         // it (50/40/30 -> 27 dmg / 11.75).
         assert_eq!(free_head_beam_tier(6300, 21000, false), (26, 11.5));
         assert_eq!(free_head_beam_tier(6299, 21000, false), (27, 11.75));
@@ -1074,7 +1074,7 @@ mod tests {
 
     #[test]
     fn r23_g2_the_free_head_ladders_add_per_tier_sequentially() {
-        // R23 G2 (`NPC.cs:31419-31434` / `:31468-31504`): the C# adds
+        // R23 G2 (`NPC.cs:31684-31701` / `:31734-31772`): the C# adds
         // each tier to ai[1]/ai[2] SEQUENTIALLY — five/eight rounded f32
         // adds, NOT one pre-summed `+=`. At a 2^24 accumulator the f32
         // integer grid turns 2-wide and the two paths diverge:
@@ -1234,11 +1234,11 @@ mod tests {
         assert!(d.no_gravity);
     }
 
-    /// `NPC.cs:19417-19421` — the dash trail: the `Next(2)` gate draws
+    /// `NPC.cs:19467-19471` - the dash trail: the `Next(2)` gate draws
     /// EVERY tick (the mirror replays 200 ticks, both gate outcomes); on
     /// a pass, Circular(20,20)'s two floats + the 306 block (no tweak),
     /// velocity = the parent's * 0.5, scale 2, OurFavoriteColor
-    /// (255, 231, 69) (`Main.cs:66748`).
+    /// (255, 231, 69) (`Main.cs:892`).
     #[test]
     fn w4_d52_fist_dash_dust_gate_draws_every_tick() {
         let w = World::new("t".into(), 200, 200);

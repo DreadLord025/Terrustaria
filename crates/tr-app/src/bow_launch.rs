@@ -888,6 +888,14 @@ mod tests {
         app
     }
 
+    /// Mark tile `(x, y)` as active dirt — the collision blocker for the
+    /// Tsunami probe / line cases.
+    fn set_solid(app: &mut App, x: i32, y: i32) {
+        let i = app.world.index(x, y);
+        app.world.tiles[i].kind = 1;
+        app.world.tiles[i].flags |= FLAG_ACTIVE;
+    }
+
     /// The cursor 80 px right of the player centre — the aim direction +x.
     fn cursor_right(app: &App) -> Vec2 {
         let p = app.player.as_ref().unwrap();
@@ -975,8 +983,8 @@ mod tests {
             };
             fire(&mut app, kind, proj, 12.0, 20, 2.0, cursor, 19, 18);
             let dir = app.player.as_ref().unwrap().facing as f32;
-            let expected = ((cursor.y - spawn.y - 1000.0) * dir)
-                .atan2((cursor.x - spawn.x) * dir);
+            let expected = (((cursor.y - spawn.y - 1000.0) * dir) as f64)
+                .atan2(((cursor.x - spawn.x) * dir) as f64) as f32;
             let p = app.player.as_ref().unwrap();
             assert!(
                 (p.item_rotation - expected).abs() < 1e-5,
@@ -1012,7 +1020,8 @@ mod tests {
         };
         fire(&mut app, 39, 1, 9.1, 9, 2.0, cursor, 30, 29);
         let dir = app.player.as_ref().unwrap().facing as f32;
-        let expected = ((cursor.y - spawn.y) * dir).atan2((cursor.x - spawn.x) * dir);
+        let expected = (((cursor.y - spawn.y) * dir) as f64)
+            .atan2(((cursor.x - spawn.x) * dir) as f64) as f32;
         let p = app.player.as_ref().unwrap();
         assert!(
             (p.item_rotation - expected).abs() < 1e-5,
@@ -1022,6 +1031,27 @@ mod tests {
         assert!(
             p.item_rotation.abs() > 0.1,
             "non-vacuous diagonal aim: the atan2 of the aim, not 0"
+        );
+        // A non-zero fullRotation: the `- fullRotation` term (`:47869`) must
+        // actually be subtracted; the rig above leaves full_rotation at 0.0.
+        let mut app = rig(0x5EED);
+        app.player.as_mut().unwrap().full_rotation = 0.7;
+        let cursor = cursor_right(&app);
+        let spawn = {
+            let p = app.player.as_ref().unwrap();
+            let (mx, my) = p.mounted_center();
+            p.rotated_relative_point(Vec2::new(mx, my), 0)
+        };
+        fire(&mut app, 39, 1, 9.1, 9, 2.0, cursor, 30, 29);
+        let p = app.player.as_ref().unwrap();
+        let dir = p.facing as f32;
+        let aim = (((cursor.y - spawn.y) * dir) as f64)
+            .atan2(((cursor.x - spawn.x) * dir) as f64) as f32;
+        let expected = aim - 0.7;
+        assert!(
+            (p.item_rotation - expected).abs() < 1e-5,
+            "item_rotation {} vs {expected} (aim {aim} - fullRotation 0.7)",
+            p.item_rotation
         );
     }
 
@@ -1121,6 +1151,64 @@ mod tests {
         assert!(shots[0].vel.x < 0.0, "the arrow flies left");
     }
 
+    // ---- the live Player.width in the launch frame (`:47941`/`:47976`) -----
+
+    #[test]
+    fn s1_p_i13_the_launch_frame_carries_the_live_player_width() {
+        // `Player.cs:47941`/`:47976` read the LIVE `width` field (mutated by
+        // `ResizeHitbox` for mounts: Pixie 8, Rat 14), not the 20 px constant.
+        let mut app = rig(0x5EED);
+        let cursor = cursor_right(&app);
+        for w in [20.0f32, 14.0, 8.0] {
+            app.player.as_mut().unwrap().width = w;
+            let (frame, _) = launch_frame(&mut app, cursor, 12.0, None).expect("player");
+            assert_eq!(frame.width, w, "Frame.width is the live Player.width");
+        }
+    }
+
+    #[test]
+    fn s1_p_i13_the_stormbow_and_blood_rain_spawn_x_use_the_frame_width() {
+        let frame = |width: f32| Frame {
+            spawn: Vec2::new(538.0, 4181.0),
+            vel: Vec2::new(13.0, 0.0),
+            cursor: Vec2::new(618.0, 4181.0),
+            center: Vec2::new(538.0, 4181.0),
+            mounted_center: Vec2::new(538.0, 4181.0),
+            direction: 1,
+            pos: Vec2::new(528.0, 4160.0),
+            width,
+        };
+        // Same RNG stream for both runs; `width*0.5` enters `sx` once and the
+        // `(sx*10 + Center.X)/11` blend scales it by 10/11.
+        let delta = (8.0 - 20.0) * 0.5 * 10.0 / 11.0;
+        let mut rng8 = UnifiedRandom::new(0x5EED);
+        let s8 = stormbow(&frame(8.0), 1, 12.0, &mut rng8);
+        let mut rng20 = UnifiedRandom::new(0x5EED);
+        let s20 = stormbow(&frame(20.0), 1, 12.0, &mut rng20);
+        assert_eq!(s8.len(), s20.len());
+        for (a, b) in s8.iter().zip(s20.iter()) {
+            assert!(
+                (a.x - b.x - delta).abs() < 1e-3,
+                "stormbow spawn X {:?} vs {:?}",
+                a.x,
+                b.x
+            );
+        }
+        let mut rng8 = UnifiedRandom::new(0x5EED);
+        let b8 = blood_rain(&frame(8.0), 819, 12.0, &mut rng8);
+        let mut rng20 = UnifiedRandom::new(0x5EED);
+        let b20 = blood_rain(&frame(20.0), 819, 12.0, &mut rng20);
+        assert_eq!(b8.len(), b20.len());
+        for (a, b) in b8.iter().zip(b20.iter()) {
+            assert!(
+                (a.x - b.x - delta).abs() < 1e-3,
+                "blood rain spawn X {:?} vs {:?}",
+                a.x,
+                b.x
+            );
+        }
+    }
+
     // ---- the Tsunami (`Player.cs:48307-48333`) ----------------------------
 
     #[test]
@@ -1147,6 +1235,107 @@ mod tests {
         assert!(ys.iter().any(|&y| (y - ys[0]).abs() > 1.0), "the fan offsets differ");
         // NO RNG: the stream is untouched.
         assert_eq!(stream_of(&mut app), seed_stream, "the Tsunami draws nothing");
+    }
+
+    #[test]
+    fn s1_p_i13_the_tsunami_fan_matches_the_csharp_offsets() {
+        // `Player.cs:48309-48328` in clear air: `vector20 = normalize(num4,num5)
+        // * 40`, shot k at `spawn + vector20.RotatedBy(PI/10 * (k - 2))`, no
+        // `!flag4` collapse and no CanHitLine pull-back.
+        let mut app = rig(0x5EED);
+        let cursor = cursor_right(&app);
+        let spawn = {
+            let p = app.player.as_ref().unwrap();
+            let (mx, my) = p.mounted_center();
+            p.rotated_relative_point(Vec2::new(mx, my), 0)
+        };
+        fire(&mut app, 2624, 1, 13.0, 58, 2.0, cursor, 24, 23);
+        let shots = live(&app);
+        assert_eq!(shots.len(), 5);
+        let data = crate::projectile::proj_data(1).expect("the wooden arrow row");
+        let offset = Vec2::new(40.0, 0.0);
+        let angle = std::f32::consts::PI / 10.0;
+        for (k, s) in shots.iter().enumerate() {
+            let v22 = spawn + rotated_by(offset, (angle * (k as f32 - 2.0)) as f64);
+            let (cx, cy) = (s.pos.x + data.w * 0.5, s.pos.y + data.h * 0.5);
+            assert!(
+                (cx - v22.x).abs() < 1e-4 && (cy - v22.y).abs() < 1e-4,
+                "shot {k}: centre ({cx}, {cy}) vs C# fan ({}, {})",
+                v22.x,
+                v22.y
+            );
+        }
+    }
+
+    #[test]
+    fn s1_p_i13_the_tsunami_blocked_probe_collapses_the_fan() {
+        // `!flag4` (`:48319-48322`): the blocked 40-px probe subtracts the
+        // unrotated offset from every shot (`vector21 -= vector20`). The two
+        // solid tiles at (36, 260)/(36, 262) fail `CanHit`'s flank test at the
+        // probe tile while every `CanHitLine` walk stays clear of them.
+        let mut app = rig(0x5EED);
+        set_solid(&mut app, 36, 260);
+        set_solid(&mut app, 36, 262);
+        let cursor = cursor_right(&app);
+        let spawn = {
+            let p = app.player.as_ref().unwrap();
+            let (mx, my) = p.mounted_center();
+            p.rotated_relative_point(Vec2::new(mx, my), 0)
+        };
+        fire(&mut app, 2624, 1, 13.0, 58, 2.0, cursor, 24, 23);
+        let shots = live(&app);
+        assert_eq!(shots.len(), 5);
+        let data = crate::projectile::proj_data(1).expect("the wooden arrow row");
+        let offset = Vec2::new(40.0, 0.0);
+        let angle = std::f32::consts::PI / 10.0;
+        for (k, s) in shots.iter().enumerate() {
+            let v22 =
+                spawn + rotated_by(offset, (angle * (k as f32 - 2.0)) as f64) - offset;
+            let (cx, cy) = (s.pos.x + data.w * 0.5, s.pos.y + data.h * 0.5);
+            assert!(
+                (cx - v22.x).abs() < 1e-4 && (cy - v22.y).abs() < 1e-4,
+                "shot {k}: centre ({cx}, {cy}) vs collapsed fan ({}, {})",
+                v22.x,
+                v22.y
+            );
+        }
+    }
+
+    #[test]
+    fn s1_p_i13_the_tsunami_blocked_line_pulls_the_shot_back_15px() {
+        // `!CanHitLine` (`:48325-48328`): the spawn steps 15 px along
+        // `(vector22 - Center).SafeNormalize(Zero)`. The single solid tile at
+        // (35, 260) blocks only the k=1 shot's walk; the probe still hits.
+        let mut app = rig(0x5EED);
+        set_solid(&mut app, 35, 260);
+        let cursor = cursor_right(&app);
+        let (spawn, center) = {
+            let p = app.player.as_ref().unwrap();
+            let (mx, my) = p.mounted_center();
+            let spawn = p.rotated_relative_point(Vec2::new(mx, my), 0);
+            let (pcx, pcy) = p.center();
+            (spawn, Vec2::new(pcx, pcy))
+        };
+        fire(&mut app, 2624, 1, 13.0, 58, 2.0, cursor, 24, 23);
+        let shots = live(&app);
+        assert_eq!(shots.len(), 5);
+        let data = crate::projectile::proj_data(1).expect("the wooden arrow row");
+        let offset = Vec2::new(40.0, 0.0);
+        let angle = std::f32::consts::PI / 10.0;
+        for (k, s) in shots.iter().enumerate() {
+            let mut v22 = spawn + rotated_by(offset, (angle * (k as f32 - 2.0)) as f64);
+            if k == 1 {
+                let v23 = safe_normalize(v22 - center, Vec2::ZERO);
+                v22 -= v23 * 15.0;
+            }
+            let (cx, cy) = (s.pos.x + data.w * 0.5, s.pos.y + data.h * 0.5);
+            assert!(
+                (cx - v22.x).abs() < 1e-4 && (cy - v22.y).abs() < 1e-4,
+                "shot {k}: centre ({cx}, {cy}) vs C# line pull-back ({}, {})",
+                v22.x,
+                v22.y
+            );
+        }
     }
 
     // ---- the Chlorophyte Shotbow (`Player.cs:48840-48870`) ----------------

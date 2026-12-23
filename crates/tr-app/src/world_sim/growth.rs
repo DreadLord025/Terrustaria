@@ -15,8 +15,9 @@ use glam::Vec2;
 use tr_core::UnifiedRandom;
 use tr_core::World;
 
-/// `WorldGen.SpawnStormLightning()` (`WorldGen.cs:71864-72018`), called
-/// from `WorldGen.UpdateWorld` at `:71535` BEFORE `GetWorldUpdateRate`'s
+/// `WorldGen.SpawnStormLightning()` (`WorldGen.cs:72666-72726`), called
+/// from `WorldGen.UpdateWorld` (`WorldGen.cs:72263`) at `:72303` BEFORE
+/// `GetWorldUpdateRate`'s
 /// early return. The damaging bolt (1091, 500 damage) was fully ported in
 /// `storm_lightning.rs` but had no production caller; this binds it to the
 /// growth tick on the `UpdateWorldGen` stream (the C# `Main.rand` swap,
@@ -77,13 +78,15 @@ fn spawn_storm_lightning_tick(app: &mut App) {
         &bolts,
         app.rngs.stream(RngKey::UpdateWorldGen),
     );
+    let owner = app.local_id as u8;
     for s in spawned {
-        // `NewProjectile` centres the 16×16 box (`Projectile.cs:10876`), so
+        // `NewProjectile` centres the 16×16 box (`Projectile.cs:10943-10944`), so
         // the pool seam takes the top-left; `ai0 = -1` (no lock), `ai1 = 0`,
-        // and `ai2` is the `Next(MaxFloatInt+1)` shape seed.
+        // and `ai2` is the `Next(MaxFloatInt+1)` shape seed. The C# bolts
+        // spawn with owner `Main.myPlayer` (`WorldGen.cs:72820`).
         if let Some(slot) = app.projectiles.spawn_with_data_ai_owned(
             crate::storm_lightning::STORM_LIGHTNING,
-            0,
+            owner,
             s.center.x - 8.0,
             s.center.y - 8.0,
             0.0,
@@ -391,6 +394,15 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
         }
         let mut world = std::mem::replace(&mut app.world, World::new(String::new(), 1, 1));
         world.difficulty_override = app.game_mode_difficulty_override;
+        // c27578 — the Journey spawn-rate slider state for the tombstone 85
+        // ghost roll (`WorldGen.cs:44156-44171`).
+        world.journey_spawn_rate = (world.game_mode == 3).then(|| {
+            let idx = app.local_id as usize;
+            (
+                app.creative_powers.spawn_rate_disabled_for(idx),
+                app.creative_powers.spawn_rate_multiplier_for(idx),
+            )
+        });
         let mut stream = std::mem::replace(
             app.rngs.stream(RngKey::UpdateWorldGen),
             UnifiedRandom::new(0),

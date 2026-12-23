@@ -751,8 +751,9 @@ pub struct IngameOptions {
     /// while the window was closed (`menu::mod`'s legacy colour screen,
     /// `Main.cs:51628`/`:51695`) cannot leave the bars stale.
     pub color_state_synced: bool,
-    /// `IngameOptions.leftScale` (`:22`).
-    pub left_scale: [f32; LEFT_SLOTS],
+    /// `IngameOptions.leftScale` (`:22`, `new float[10]`).
+    /// c2487: ten slots like the C#; `Open` zeroes every one (`:76-79`).
+    pub left_scale: [f32; 10],
     /// `IngameOptions.rightScale` (`:24-28`, the static initialiser's
     /// `new float[20]`) — 20 slots, so the General page's 18th row (the trailing
     /// spacer) has its own.
@@ -787,6 +788,12 @@ pub struct IngameOptions {
     pub controls: crate::ui::manage_controls::ManageControlsState,
     old_left_hover: i32,
     old_right_hover: i32,
+    /// `IngameOptions.noSound` (`:54`): armed for the frame that follows a
+    /// Music/Parallax label hover (`:424`/`:943`) or a Sound/Ambient drag
+    /// (`:468`/`:501`), cleared after the press-tick check (`:187`). c22580:
+    /// the press tick (`flag4 && rightHover != -1 && !noSound`, `:181-184`)
+    /// reads the previous frame's `rightHover` and this flag.
+    no_sound: bool,
 }
 
 impl Default for IngameOptions {
@@ -808,7 +815,7 @@ impl Default for IngameOptions {
             // `leftScale`/`rightScale` static initialisers start at `0.7f`
             // (`IngameOptions.cs:22`, `:24-28`); `Open` zeroes both arrays for
             // the slide-in (`:76-83`).
-            left_scale: [LEFT_SCALE_MIN; LEFT_SLOTS],
+            left_scale: [LEFT_SCALE_MIN; 10],
             right_scale: [0.7; 20],
             button_scale: BUTTON_SCALE_MIN,
             button_mouse_over: false,
@@ -826,6 +833,7 @@ impl Default for IngameOptions {
             controls: crate::ui::manage_controls::ManageControlsState::new(),
             old_left_hover: -1,
             old_right_hover: -1,
+            no_sound: false,
         }
     }
 }
@@ -842,7 +850,7 @@ impl IngameOptions {
         self.open = true;
         // `:75-91`: General, every scale back to 0, no hover/lock, no drag.
         self.category = 0;
-        self.left_scale = [0.0; LEFT_SLOTS];
+        self.left_scale = [0.0; 10];
         self.right_scale = [0.0; 20];
         self.left_hover = -1;
         self.right_hover = -1;
@@ -851,6 +859,7 @@ impl IngameOptions {
         self.right_lock = -1;
         self.right_lock_prev = -1;
         self.not_bar = false;
+        self.no_sound = false;
         // The colour bars re-seed from the persisted colours on the first
         // [`update`] frame of this opening (`Main.cs:4892-4894`).
         self.color_state_synced = false;
@@ -1110,9 +1119,9 @@ pub fn sync_display(app: &mut crate::app::App) {
             app.ingame_options.borderless_pending_resizes.saturating_sub(1);
     }
     // c2490 — `Main.SaveSettings` persists `screenMaximized` (`Main.cs:4384`),
-    // which `SetDisplayMode` only ever sets from the form state and clears for
-    // a borderless windowed form (`:68124-68135`): never overwrite it from
-    // winit's maximized flag while fullscreen or for a borderless window.
+    // which `SetDisplayMode` always assigns from the form state on Windows and
+    // clears for a borderless windowed form (`:68124-68135`); c22577/c22578:
+    // the readback is unconditional (fullscreen included).
     if let Some(screen_maximized) = screen_maximized_readback(
         cfg!(windows),
         winit_fullscreen.is_some(),
@@ -1125,25 +1134,23 @@ pub fn sync_display(app: &mut crate::app::App) {
 
 /// c2490 — the `Main.screenMaximized` readback `SaveSettings` persists
 /// (`Main.cs:4384`), refreshed only by `SetDisplayMode` (`:68124-68135`): on
-/// Windows it reads `form.WindowState == Maximized`, then a borderless
-/// windowed form (`screenBorderless && screenMaximized && !IsFullScreen`) is
-/// forced back to `Normal` (`:68125-68129`), and non-Windows clears it
-/// (`:68132-68135`). The port's windowed form is `!winit_fullscreen`: a
-/// decorated window reads `is_maximized()`, a decoration-free (borderless)
-/// window persists `false`; fullscreen leaves the windowed flag untouched
-/// (`None`). c22504/c22505: `on_windows` is `Platform.IsWindows` — off Windows
-/// the windowed result is always `false`.
+/// Windows it reads `form.WindowState == Maximized` unconditionally (fullscreen
+/// included), then a borderless windowed form
+/// (`screenBorderless && screenMaximized && !IsFullScreen`) is forced back to
+/// `Normal` (`:68125-68129`), and non-Windows clears it (`:68132-68135`). The
+/// port's windowed form is `!winit_fullscreen`: a decorated window reads
+/// `is_maximized()`, a decoration-free (borderless) windowed form persists
+/// `false`, and while fullscreen the !IsFullScreen reset is skipped so the live
+/// maximized readback stands (c22577/c22578). c22504/c22505: `on_windows` is
+/// `Platform.IsWindows` — off Windows the result is always `false`.
 fn screen_maximized_readback(
     on_windows: bool,
     winit_fullscreen: bool,
     decorated: bool,
     maximized: bool,
 ) -> Option<bool> {
-    if winit_fullscreen {
-        None
-    } else {
-        Some(on_windows && decorated && maximized)
-    }
+    let borderless_reset = !decorated && maximized && !winit_fullscreen;
+    Some(on_windows && maximized && !borderless_reset)
 }
 
 /// The live `Main.screenBorderless` readback: fullscreen (XNA exclusive in
@@ -2796,6 +2803,10 @@ pub fn tick_hover(
         return None;
     }
     let display = state.display;
+    // `:187`: `noSound = false;` — this frame's Music/Parallax label hover
+    // (`:424`/`:943`) and Sound/Ambient drag (`:468`/`:501`) arms re-arm it
+    // below for the next frame's press tick (`:181-184`).
+    state.no_sound = false;
     // `:163-170`: the tick cues fire off the previous frame's hover change,
     // and the left/right tests are independent — both can fire in one frame.
     // The single return value carries one `Tick`; `update` re-reads the same
@@ -2870,6 +2881,11 @@ pub fn tick_hover(
             )
         {
             consumed = true;
+            // `:424` (Music) / `:943` (Parallax): the bar LABEL arm arms
+            // `noSound`, suppressing next frame's press tick.
+            if matches!(row.act, RowAct::Bar(Bar::Music | Bar::Parallax)) {
+                state.no_sound = true;
+            }
             // `Header` rows consume the hover without becoming hoverable
             // (`:403-405`, `:510`, `:605` discard the return); c22495 adds the
             // inert (not-yet-consumed) rows to the same consumed-but-dead set.
@@ -2894,6 +2910,11 @@ pub fn tick_hover(
         // `(inBar || rightLock == num12) && !notBar` (`:419-426`).
         if (in_bar || locked) && !state.not_bar {
             hover = i as i32;
+            // `:468`/`:501`: dragging Sound/Ambient (`mouseLeft && rightLock
+            // == num14`) arms `noSound` for the next frame's press tick.
+            if mouse_down && locked && matches!(row.act, RowAct::Bar(Bar::Sound | Bar::Ambient)) {
+                state.no_sound = true;
+            }
         }
         // The wide band (`:427`): from the 2/3 mark to the bar's left edge
         // (`valuePosition.X` after `-= vector.X`), ±10 px around the centre.
@@ -3113,6 +3134,14 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
         }
         return true;
     }
+    // c22580 — `:181-184`: `flag4 && rightHover != -1 && !noSound` plays the
+    // press tick (sound 12) from the PREVIOUS frame's `rightHover`/`noSound`
+    // (the press frame is `flag4`), before the current frame's hover pass
+    // resets `rightHover` (`:402`). A cold press with no prior hover frame
+    // stays silent.
+    if app.ingame_options.right_hover != -1 && !app.ingame_options.no_sound {
+        app.audio.play_menu("Menu_Tick");
+    }
     // The display rows measure/read the live window (`Main.cs:50234-50236`).
     sync_display(app);
     // The left column.
@@ -3249,25 +3278,9 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                     && mouse.y > cy - 10.0
                     && mouse.y <= cy + 10.0;
                 if label_hit || band_hit {
-                    // Only the Music and Parallax label arms set `noSound = true`
-                    // (`:413`, `:917`), and the press cue is gated on `!noSound`
-                    // (`:171-174`), so those two labels are silent. The Sound and
-                    // Ambient label arms (`:440-447`, `:473-480`) set none — the
-                    // `:457`/`:490` writes are in the value-drag blocks
-                    // (`:454-458`, `:487-491`), not the label arms (the c0548
-                    // report's cite was wrong here) — so vanilla ticks on a
-                    // Sound/Ambient label click. The zoom / UI-scale / map-scale
-                    // labels have no such arm and still tick (`:519-527`,
-                    // `:561-568`, `:766-773`) (`B4`).
-                    let label_silent = match row.act {
-                        RowAct::Bar(bar) => matches!(bar, Bar::Music | Bar::Parallax),
-                        // A colour bar's label is the empty string (`:1079`),
-                        // so its `noSound` arm is unreachable from a click.
-                        _ => false,
-                    };
-                    if !(label_hit && label_silent) {
-                        app.audio.play_menu("Menu_Tick");
-                    }
+                    // c22580: the press tick is played once at the top of
+                    // `click` from the previous frame's `rightHover`/`noSound`
+                    // (`:181-184`), not from the current-frame hit.
                     app.ingame_options.right_lock = i as i32;
                     app.ingame_options.not_bar = true;
                     return true;
@@ -3278,11 +3291,8 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                     BAR_SCALE,
                 );
                 if contains(mouse, hit) {
-                    // `:171-174`: `flag4 && rightHover != -1 && !noSound` — a
-                    // press on the TRACK ticks (`noSound` is only armed by the
-                    // Music/Parallax bar LABEL arms, `:413`/`:917`, not by this
-                    // arm).
-                    app.audio.play_menu("Menu_Tick");
+                    // `:181-184`'s press tick ran at the top of `click`; the
+                    // press on the TRACK only latches the grab here.
                     app.ingame_options.right_lock = i as i32;
                     app.ingame_options.not_bar = false;
                     // `:419-425` runs inside Draw against the PREVIOUS frame's
@@ -3307,8 +3317,7 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                 ) {
                     flip_toggle(&mut app.settings, t);
                     app.apply_settings();
-                    // `flag4 && rightHover != -1` → `PlaySound(12)` (`:171-174`).
-                    app.audio.play_menu("Menu_Tick");
+                    // The press tick (`:181-184`) ran at the top of `click`.
                     return true;
                 }
             }
@@ -4107,8 +4116,8 @@ mod tests {
         assert!(st.button_mouse_over, "the unclaimed pointer re-latches");
     }
 
-    /// `vector3 = vector / 2f - vector2 / 2f` (`:125-126`) and the 20 px `num3`
-    /// padding (`:127-129`).
+    /// `vector3 = vector / 2f - vector2 / 2f` (`:141`) and the 20 px `num4`
+    /// padding (`:142-143`).
     #[test]
     fn the_panel_sits_centred_with_the_padding() {
         let screen = Vec2::new(1920.0, 1080.0);
@@ -4116,8 +4125,8 @@ mod tests {
         assert_eq!(panel_rect(screen), [605.0, 280.0, 710.0, 520.0]);
     }
 
-    /// The two columns' anchors are the C#'s quarters of the panel (`:207-208`
-    /// and `:359-360`), both 50 px below the panel's top (`num3 * 5 / 2`).
+    /// The two columns' anchors are the C#'s quarters of the panel (`:191`
+    /// and `:371`), both 50 px below the panel's top (`num4 * 5 / 2`).
     #[test]
     fn the_columns_are_quarter_split_and_start_fifty_below_the_top() {
         // The active culture is global state the sibling tests flip mid-run;
@@ -4129,7 +4138,7 @@ mod tests {
         crate::lang::init(GameCulture::English);
         let screen = Vec2::new(1920.0, 1080.0);
         let l = left_anchor(screen);
-        assert_eq!(l[1] - 300.0, 50.0, "the left column's y is num3 * 5 / 2");
+        assert_eq!(l[1] - 300.0, 50.0, "the left column's y is num4 * 5 / 2");
         let r = right_anchor(screen, 0);
         assert_eq!(r[1], l[1], "both columns share the anchor y");
         // The right anchor is the 3/4 mark; a bar row hangs 70 px left of it
@@ -4139,7 +4148,7 @@ mod tests {
 
     /// K3-2: a left press outside the padded panel does not close the window
     /// and is not consumed as a close. `IngameOptions._GUIHover`
-    /// (`:128-138`) only sets `Main.playerInventory.mouseInterface`; no
+    /// (`:143-148`) only sets `Main.playerInventory.mouseInterface`; no
     /// `Close()` caller fires on an off-panel click (`:259-301`,
     /// `Main.cs:45535`, `Player.cs:4994/17284`).
     #[test]
@@ -4213,10 +4222,11 @@ mod tests {
         assert!(app.ingame_options.open, "the panel press does not close");
     }
 
-    /// The left pitch is `(480 - 100) / (num7 + 1) = 380 / 8 = 47.5` —
-    /// `vector5` at `:181` with `num7 = 7` (no social invite row). The eight
-    /// rows ride `offset * (1 + i)`, the last landing at `50 + 8 * 47.5 = 430`
-    /// inside the 480 panel (`:187`'s `for j = 0; j <= num7`).
+    /// The left pitch is `(480 - 100) / (num9 + 1) = 380 / 8 = 47.5` —
+    /// `vector5` at `:192` with `num9 = 7` (`:190`, no social invite row; the
+    /// step `num7 = 0.01f` is `:162`). The eight rows ride `offset * (1 + i)`,
+    /// the last landing at `50 + 8 * 47.5 = 430` inside the 480 panel (`:198`'s
+    /// `for j = 0; j <= num9`).
     #[test]
     fn the_left_pitch_is_the_c_sharp_slot_rule() {
         assert_eq!(LEFT_SLOTS, 8);
@@ -4239,7 +4249,7 @@ mod tests {
     }
 
     /// Every page's row count is the C#'s — the tables are the port of the
-    /// `:411-1466` sequential `DrawRightSide` calls.
+    /// `:411-1435` sequential `DrawRightSide` calls.
     #[test]
     fn every_page_draws_the_vanillas_row_count() {
         // `General` ends with the `""` separator at index 17 (`:698-700`), so it
@@ -4248,7 +4258,7 @@ mod tests {
         assert_eq!(page(0).len(), 18, "General (`:411-701`)");
         assert_eq!(page(1).len(), 14, "Interface (`:702-898`)");
         assert_eq!(page(2).len(), 15, "Video draws 15 rows (`:899-1091`)");
-        assert_eq!(page(3).len(), 15, "Controls (`:1092-1456`)");
+        assert_eq!(page(3).len(), 15, "Controls (`:1092-1435`)");
         // The drawn count is what the pitch divides by, except the pages whose
         // `num13` is the *last index* (the video page's documented quirk and
         // General's trailing separator).
@@ -4263,7 +4273,7 @@ mod tests {
         );
     }
 
-    /// The left column's labels and actions are the C#'s (`:214-330`): the four
+    /// The left column's labels and actions are the C#'s (`:223-318`): the four
     /// categories then Keybinds/Achievements/Close/Save & Exit, and the social
     /// invite row stays out (AGENTS.md non-goals).
     #[test]
@@ -4280,15 +4290,15 @@ mod tests {
         assert_eq!(LEFT_ROWS[5].action, LeftAction::Achievements);
         assert_eq!(LEFT_ROWS[6].action, LeftAction::Close);
         assert_eq!(LEFT_ROWS[7].action, LeftAction::SaveAndExit);
-        // Save & Exit is the one `Lang.inter` row (`:311`).
+        // Save & Exit is the one `Lang.inter` row (`:307`).
         assert_eq!(LEFT_ROWS[7].inter, Some(35));
         assert!(LEFT_ROWS[..7].iter().all(|r| r.menu.is_some()));
     }
 
     /// The Save & Exit row's click runs `WorldGen.SaveAndQuit`
-    /// (`IngameOptions.cs:296-305` → `WorldGen.cs:6664-6719`): the window
+    /// (`IngameOptions.cs:307-317` → `WorldGen.cs:6647-6665`): the window
     /// closes, the world file is written and the main menu comes back
-    /// (`SaveAndQuitCallBack`'s `Main.menuMode = 0`, `WorldGen.cs:6682`).
+    /// (`SaveAndQuitCallBack`'s `Main.menuMode = 0`, `WorldGen.cs:6628`).
     /// The old arm only closed the window — the button did nothing.
     #[test]
     fn save_and_exit_click_saves_the_world_and_returns_to_the_menu() {
@@ -4313,38 +4323,38 @@ mod tests {
         let r = left_row_rect(screen, &app.lookups, 7, LEFT_SCALE_MIN);
         let mouse = Vec2::new(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
         assert!(click(&mut app, screen, mouse), "the row consumes the click");
-        assert!(!app.ingame_options.open, "`IngameOptions.Close()` (`:301`)");
-        assert!(path.exists(), "`WorldFile.SaveWorld` (`WorldGen.cs:6675`)");
+        assert!(!app.ingame_options.open, "`IngameOptions.Close()` (`:312`)");
+        assert!(path.exists(), "`WorldFile.SaveWorld` (`WorldGen.cs:6621`)");
         assert!(
             app.menu.is_some(),
-            "`Main.menuMode = 0` (`WorldGen.cs:6682`)"
+            "`Main.menuMode = 0` (`WorldGen.cs:6628`)"
         );
-        assert_eq!(app.invasion_progress, -1, "`WorldGen.cs:6705`");
+        assert_eq!(app.invasion_progress, -1, "`WorldGen.cs:6651`");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The left column's slot count is the C#'s `num9` (`:188-193`):
+    /// The left column's slot count is the C#'s `num9` (`:188-190`):
     /// `flag5 = Main.netMode != 0` and `num9 = 5 + (flag5 ? 1 : 0) + 2`.
     /// Without a multiplayer session (the port's no-social/no-net count)
-    /// `flag5` is false, so the `Invite Friends` row (`:264`) and its `num9++`
-    /// (`:273-276`) never run and `num9 = 7` → eight slots
-    /// (`for j = 0; j <= num9` `:195`).
+    /// `flag5` is false, so the `Invite Friends` row (`:275`) and its `num9++`
+    /// (`:284-287`) never run and `num9 = 7` → eight slots
+    /// (`for j = 0; j <= num9` `:198`).
     #[test]
     fn the_left_column_matches_the_c_sharp_slot_count_without_the_invite_row() {
         // `Main.netMode == 0` in the port → `flag5 == false`.
         let flag5 = false;
         let num9 = 5 + if flag5 { 1 } else { 0 } + 2;
         assert_eq!(num9, 7, "`num9 = 5 + 0 + 2`");
-        // The loop `for (int j = 0; j <= num9; j++)` (`:195`) → `num9 + 1`.
+        // The loop `for (int j = 0; j <= num9; j++)` (`:198`) → `num9 + 1`.
         assert_eq!(LEFT_SLOTS, num9 + 1);
         assert_eq!(LEFT_ROWS.len(), LEFT_SLOTS);
-        // The invite row's label is `Lang.menu[147]` (`:264`) — no port row
+        // The invite row's label is `Lang.menu[147]` (`:275`) — no port row
         // may carry it while the social-API arm is absent.
         assert!(LEFT_ROWS.iter().all(|r| r.menu != Some(147)));
     }
 
     /// The scale bands: the left `0.7..0.8` at `0.01` and the right
-    /// `1.0..1.001` at `0.001` (`:157-166`, `:296-343`).
+    /// `1.0..1.001` at `0.001` (`:160-162`, `:332-352`).
     #[test]
     fn the_scale_bands_are_the_c_sharp_defaults() {
         // The active culture is global state the sibling tests flip mid-run;
@@ -4370,11 +4380,12 @@ mod tests {
     #[test]
     fn c2487_right_scale_starts_at_the_static_initialiser() {
         let st = IngameOptions::default();
-        assert_eq!(st.left_scale, [LEFT_SCALE_MIN; LEFT_SLOTS]);
+        // c2487: `leftScale` is `new float[10]` (`IngameOptions.cs:22`).
+        assert_eq!(st.left_scale, [LEFT_SCALE_MIN; 10]);
         assert_eq!(st.right_scale, [0.7; 20]);
         let mut opened = st;
         opened.open();
-        assert_eq!(opened.left_scale, [0.0; LEFT_SLOTS]);
+        assert_eq!(opened.left_scale, [0.0; 10]);
         assert_eq!(
             opened.right_scale, [0.0; 20],
             "`Open` zeroes every `rightScale` slot (`:80-83`)"
@@ -4382,12 +4393,14 @@ mod tests {
     }
 
     /// c2490 (a04-130) — `Main.screenMaximized` is persisted by `SaveSettings`
-    /// (`Main.cs:4384`) and refreshed only by `SetDisplayMode` (`:68124-68135`):
-    /// a maximised decorated window reads `true`, a borderless windowed form is
-    /// forced back to `Normal` (`:68125-68129`), and fullscreen leaves the
-    /// windowed flag alone.
+    /// (`Main.cs:4384`) and refreshed by `SetDisplayMode` (`:68124-68135`):
+    /// `screenMaximized = form.WindowState == Maximized` runs on every Windows
+    /// call (fullscreen included); only a borderless windowed form is forced
+    /// back to `Normal` (`:68125-68129`), and non-Windows clears it
+    /// (`:68134`). c22577/c22578: fullscreen returns the live readback, not
+    /// `None`.
     #[test]
-    fn c2490_screen_maximized_readback_skips_fullscreen_and_borderless() {
+    fn c2490_screen_maximized_readback_matches_set_display_mode() {
         assert_eq!(screen_maximized_readback(true, false, true, true), Some(true));
         assert_eq!(
             screen_maximized_readback(true, false, true, false),
@@ -4400,10 +4413,14 @@ mod tests {
         );
         assert_eq!(
             screen_maximized_readback(true, true, true, true),
-            None,
-            "fullscreen does not rewrite the windowed flag"
+            Some(true),
+            "fullscreen still reads the form state (`:68124`)"
         );
-        assert_eq!(screen_maximized_readback(true, true, false, true), None);
+        assert_eq!(
+            screen_maximized_readback(true, true, false, true),
+            Some(true),
+            "the borderless reset is gated on `!IsFullScreen` (`:68125`)"
+        );
         // c22504/c22505 — off Windows `SetDisplayMode` forces
         // `screenMaximized = false` (`Main.cs:68132-68135`).
         assert_eq!(
@@ -4411,7 +4428,10 @@ mod tests {
             Some(false),
             "non-Windows clears screenMaximized"
         );
-        assert_eq!(screen_maximized_readback(false, true, true, true), None);
+        assert_eq!(
+            screen_maximized_readback(false, true, true, true),
+            Some(false)
+        );
     }
 
     /// c2491 (a04-216) — `display_modes` collects every monitor's modes like
@@ -4474,7 +4494,7 @@ mod tests {
     }
 
     /// The hover pass advances the scales towards their plateaus and emits the
-    /// vanilla's `PlaySound(12)` on a hover change (`:187-195`).
+    /// vanilla's `PlaySound(12)` on a hover change (`:173-184`, `:198-221`).
     #[test]
     fn hovering_a_left_row_tickles_its_scale_and_cues_the_sound() {
         // The active culture is global state the sibling tests flip mid-run;
@@ -4510,7 +4530,7 @@ mod tests {
         assert_eq!(st.left_hover, 1);
         assert!(st.left_scale[1] > LEFT_SCALE_MIN, "the hovered row grows");
         // Row 0 is the selected category — it grows too (`(leftHover == j) |
-        // flag6`, `:194`); the unselected, unhovered rows stay at the floor.
+        // flag6`, `:205`); the unselected, unhovered rows stay at the floor.
         assert!(st.left_scale[0] > LEFT_SCALE_MIN, "the selected row grows");
         assert!(
             (st.left_scale[2] - LEFT_SCALE_MIN).abs() < 1e-6,
@@ -4519,7 +4539,7 @@ mod tests {
     }
 
     /// The right scale band clamps at its plateau and never overshoots
-    /// (`:333-380`).
+    /// (`:382-400`).
     #[test]
     fn the_right_scale_clamps_at_its_band() {
         // The active culture is global state the sibling tests flip mid-run;
@@ -4566,7 +4586,7 @@ mod tests {
     }
 
     /// The bars map onto the settings in both directions, the zoom track over
-    /// its 1.0..2.0 range (`Main.GameZoomTarget - 1f`, `:530`).
+    /// its 1.0..2.0 range (`Main.GameZoomTarget - 1f`, `:540`).
     #[test]
     fn the_bars_round_trip_through_the_settings() {
         let mut s = Settings::default();
@@ -4591,8 +4611,8 @@ mod tests {
         assert_eq!(bar_value(&s, Bar::Zoom), 8.0, "raw like `DrawValueBar`");
         s.zoom = 1.5;
         // S1-H-3: the UI-scale row rides the C# slider's 0.5..2.0 range
-        // (`Main.temporaryGUIScaleSlider = num14 * 1.5f + 0.5f`, `:577`; the
-        // track is `(slider - 0.5f) / 1.5f`, `:571`). The verify row probes
+        // (`Main.temporaryGUIScaleSlider = num16 * 1.5f + 0.5f`, `:588`; the
+        // track is `(slider - 0.5f) / 1.5f`, `:582`). The verify row probes
         // 0.8 / 1.0 / 1.2.
         for want in [0.8f32, 1.0, 1.2] {
             let frac = (want - 0.5) / 1.5;
@@ -4605,14 +4625,15 @@ mod tests {
         }
     }
 
-    /// `IngameOptions.cs:171-174`: a press on a bar's TRACK plays sound 12
-    /// (`noSound` is only armed by the bar row's LABEL branch, `:409-413`).
+    /// `IngameOptions.cs:181-184`: a press on a bar's TRACK plays sound 12
+    /// (`noSound` comes from the Music/Parallax label arms `:424`/`:943` and
+    /// the Sound/Ambient value drags `:468`/`:501`).
     #[test]
     fn a_bar_track_click_plays_the_menu_tick() {
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
         app.ingame_options.open();
         let screen = Vec2::new(1600.0, 900.0);
-        // General row 1 is the Music bar (`:407`).
+        // General row 1 is the Music bar (`:418`).
         let (_rect, hit) = sliders::value_bar_rects_at(
             bar_right_x(screen),
             bar_center_y(screen, 0, 1),
@@ -4629,7 +4650,7 @@ mod tests {
     }
 
     /// Every toggle flips and flips back — the C#'s `Main.x = !Main.x` arms
-    /// (`:613-685`, `:693-1063`, `:1381-1389`).
+    /// (`:619-696`, `:705-1090`, `:1408-1434`).
     #[test]
     fn every_toggle_flips_and_names_itself() {
         let all = [
@@ -4704,7 +4725,7 @@ mod tests {
         s.light_mode = 3;
         advance_cycle(&mut s, Cycle::LightMode);
         assert_eq!(s.light_mode, 0);
-        // `Main.WaveQuality = (WaveQuality + 1) % 4` (`:1033`).
+        // `Main.WaveQuality = (WaveQuality + 1) % 4` (`:1059`).
         s.wave_quality = 3;
         advance_cycle(&mut s, Cycle::WaveQuality);
         assert_eq!(s.wave_quality, 0);
@@ -4745,7 +4766,7 @@ mod tests {
     }
 
     /// The cycle labels follow their state — `Lang.menu[247 + FrameSkipMode]`
-    /// (`:946`), `[59 + qaStyle]` (`:964`) and the two-state pairs.
+    /// (`:972`), `[59 + qaStyle]` (`:990`) and the two-state pairs.
     #[test]
     fn the_cycle_labels_follow_their_state() {
         // The active culture is global state the sibling tests flip mid-run;
@@ -4790,7 +4811,7 @@ mod tests {
         for mode in 0..4u8 {
             s.light_mode = mode;
             // `"UI.LightMode_" + Lighting.Mode` — the enum name, not the
-            // ordinal (`:955`, `LightMode.cs:3-9`).
+            // ordinal (`:981`, `LightMode.cs:3-9`).
             assert_eq!(
                 cycle_label(&s, Cycle::LightMode),
                 crate::lang::text(&format!(
@@ -4839,7 +4860,7 @@ mod tests {
         }
     }
 
-    /// A bar row's label carries the percentage the C# concatenates (`:407`).
+    /// A bar row's label carries the percentage the C# concatenates (`:418`).
     #[test]
     fn the_bar_labels_carry_the_percentage() {
         let _guard = crate::lang::test_lock()
@@ -4854,7 +4875,7 @@ mod tests {
         assert!(label.ends_with(" 42%"), "{label}");
         assert!(label.starts_with(&crate::lang::menu(99)));
         // The zoom row is the `GameUI.GameZoom` template with its two args —
-        // the **target percent** (`:512`), not the bar's `- 1f` fraction.
+        // the **target percent** (`:525`), not the bar's `- 1f` fraction.
         s.zoom = 1.5;
         let zoom = &page(0)[6];
         assert_eq!(zoom.act, RowAct::Bar(Bar::Zoom));
@@ -4863,7 +4884,7 @@ mod tests {
             label.contains("150") && !label.contains(" 50%"),
             "the zoom label is `round(zoom * 100)`, not `round((zoom - 1) * 100)`: {label}"
         );
-        // ... while the bar's own fraction is still `zoom - 1` (`:529`).
+        // ... while the bar's own fraction is still `zoom - 1` (`:540`).
         assert_eq!(bar_value(&s, Bar::Zoom), 0.5);
     }
 
@@ -4915,7 +4936,7 @@ mod tests {
         );
     }
 
-    /// A category click resets the right scales, the C#'s `:307-311`.
+    /// A category click resets the right scales, the C#'s `:319-325`.
     #[test]
     fn a_category_change_resets_the_right_scales() {
         let _guard = crate::lang::test_lock()
@@ -4939,7 +4960,7 @@ mod tests {
     }
 
     /// Every row of every page sits inside the panel's padded rect — the
-    /// columns must not spill out of the 670x480 box (`:125-129`).
+    /// columns must not spill out of the 670x480 box (`:140-143`).
     #[test]
     fn every_row_sits_inside_the_panel() {
         // The active culture is global state the sibling tests flip mid-run;
@@ -4971,7 +4992,7 @@ mod tests {
     /// Every row of every page resolves a non-empty label except the explicit
     /// `""` spacers (a `Header` row with a `Blank` label) and the colour bars
     /// (the C# draws them with blank labels — the bars carry the meaning,
-    /// `:1079` etc.), so no page draws a blank *setting* line.
+    /// `:1106-1383` etc.), so no page draws a blank *setting* line.
     #[test]
     fn every_row_resolves_a_label() {
         let _guard = crate::lang::test_lock()
@@ -5385,6 +5406,49 @@ mod tests {
         s.reseed_color_sliders();
         assert!(color_bar_value(&s, ColorBar::BorderAlpha) < 0.26);
         assert!(color_bar_value(&s, ColorBar::BorderAlpha) > 0.24);
+    }
+
+    /// The bar gradients draw from the float `ColorSlidersSet` HSL vector
+    /// (`IngameOptions.cs:1100`, `:1225` → `DelegateMethods.v3_1`), not from
+    /// `rgb_to_hsl` on the persisted bytes.
+    #[test]
+    fn the_colour_bar_gradients_use_the_float_slider_hsl() {
+        let mut s = Settings::default();
+        set_color_bar_value(&mut s, ColorBar::MouseHue, 0.3);
+        // Saturation zero quantises the bytes to grey, so `rgb_to_hsl` would
+        // lose the hue; the float set keeps it for the S/L gradients.
+        set_color_bar_value(&mut s, ColorBar::MouseSat, 0.0);
+        let h = f64::from(s.color_slider_value(false, ColorSliderChannel::Hue));
+        let sat = f64::from(s.color_slider_value(false, ColorSliderChannel::Saturation));
+        let l = f64::from(s.color_slider_value(false, ColorSliderChannel::Luminance));
+        assert_eq!(
+            color_bar_lerp(&s, ColorBar::MouseSat)(0.5),
+            crate::ui::color::hsl_to_rgb(h, 0.5, l, 255)
+        );
+        assert_eq!(
+            color_bar_lerp(&s, ColorBar::MouseLum)(0.25),
+            crate::ui::color::hsl_to_rgb(
+                h,
+                sat,
+                f64::from(0.15f32 + 0.85f32 * 0.25),
+                255
+            )
+        );
+        // Border bars read the border set (`:1225`), not the cursor one.
+        set_color_bar_value(&mut s, ColorBar::BorderHue, 0.7);
+        set_color_bar_value(&mut s, ColorBar::BorderSat, 0.4);
+        set_color_bar_value(&mut s, ColorBar::BorderLum, 0.35);
+        let bh = f64::from(s.color_slider_value(true, ColorSliderChannel::Hue));
+        let bs = f64::from(s.color_slider_value(true, ColorSliderChannel::Saturation));
+        let bl = f64::from(s.color_slider_value(true, ColorSliderChannel::Luminance));
+        assert_eq!(
+            color_bar_lerp(&s, ColorBar::BorderSat)(0.75),
+            crate::ui::color::hsl_to_rgb(bh, 0.75, bl, 255)
+        );
+        assert_eq!(
+            color_bar_lerp(&s, ColorBar::BorderAlpha)(1.0),
+            crate::ui::color::hsl_to_rgb(bh, bs, bl, 255)
+        );
     }
 
     /// The newly-wired cycles walk their C# ladders: the minimap frame and

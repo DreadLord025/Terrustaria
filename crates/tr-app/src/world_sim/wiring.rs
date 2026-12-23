@@ -3465,7 +3465,7 @@ mod tests {
     }
 
     /// W4-f11 port (research-71 §3b.3), re-pointed at `hopper_pull`: the 2×2
-    /// anchor (`Wiring.cs:2643-2650`) — hitting the bottom-right chest cell
+    /// anchor (`Wiring.cs:2723-2730`) — hitting the bottom-right chest cell
     /// (11, 21) with frameX/Y 18 (both mod-36 non-zero) resolves the anchor
     /// (10, 20) and pulls into THAT chest.
     #[test]

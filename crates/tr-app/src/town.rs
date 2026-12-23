@@ -866,15 +866,20 @@ pub fn perform_housing_check(
 }
 
 /// `Main.TryMovingNPC` (`Main.cs:45172-45180`) + `WorldGen.moveRoom`
-/// (`WorldGen.cs:4843-4855`): validate the target room for the NPC, then
-/// mark it homeless (`:4851`), clear the timer (`:4852`) and re-run the
+/// (`WorldGen.cs:4749-4761`): validate the target room for the NPC, then
+/// mark it homeless (`:4757`), clear the timer (`:4758`) and re-run the
 /// room check at `(x, y)` — `SpawnTownNPC`'s relocation arm writes the
-/// **scored** spot (`bestX/bestY`, `:5456-5457`), not the click point, and
-/// registers the room (`:4854`). Returns whether the move happened (the
+/// **scored** spot (`bestX/bestY`, `:5364-5365`), not the click point, and
+/// registers the room (`:4760`). Returns whether the move happened (the
 /// caller clears `Main.mouseNPC` and plays sound 12 on `true`).
 ///
-/// The transient `prioritizedTownNPCType = npc.type` write (`:4850`) is
-/// consumed and zeroed by the same `SpawnTownNPC` call (`:5461`); the port
+/// `SpawnTownNPC(x, y)` (`:4759`) relocates the FIRST active homeless NPC of
+/// the moved type with `lookForHomeTimeout == 0`
+/// (`FindNPCLookingForHomeThatCanMoveIn`, `:5336`/`:5526-5536`), which need
+/// not be `n`; `moveRoom:4760` then registers `Main.npc[n]`'s home tiles —
+/// the scored spot when the target is `n`, the unchanged old home otherwise.
+/// The transient `prioritizedTownNPCType = npc.type` write (`:4756`) is
+/// consumed and zeroed by the same `SpawnTownNPC` call (`:5369`); the port
 /// resolves the relocation directly, so the caller zeroes the arrival
 /// ladder's prioritized kind instead (net effect identical).
 pub fn try_moving_npc(
@@ -903,23 +908,52 @@ pub fn try_moving_npc(
     }
     let net_id = npcs[n].kind.net_id();
     let old_home = npcs[n].home.unwrap_or((-1, -1));
-    // `moveRoom:4851-4852`: homeless first — the re-check's occupancy scan
-    // skips homeless NPCs (`ScoreRoom_IsThisRoomOccupiedBySomeone:5819`),
+    // `moveRoom:4757-4758`: homeless first — the re-check's occupancy scan
+    // skips homeless NPCs (`ScoreRoom_IsThisRoomOccupiedBySomeone:5728`),
     // so the NPC's own old home no longer occupies the target room.
     npcs[n].home = None;
     npcs[n].homeless = true;
     npcs[n].look_for_home_timeout = 0;
-    // `SpawnTownNPC(x, y)` (`:4853`): the scored spot at the click point,
+    // `SpawnTownNPC(x, y)` (`:4759`): the scored spot at the click point,
     // including the `IsTownPet[num] && HasRoom(num)` stinkbug gate
-    // (`:5430-5434`). `rooms` still holds this NPC's old registration here,
+    // (`:5338-5342`). `rooms` still holds this NPC's old registration here,
     // which is exactly what `HasRoom` reads on the vanilla path.
     match scored_home_at(world, npcs, rooms, x, y, None, net_id) {
-        Some(spot) => move_room(rooms, &mut npcs[n], spot),
+        Some(spot) => {
+            // `:5336`/`:5361-5370`: the relocation arm targets the first
+            // active homeless NPC of the moved type with an expired timer
+            // (`FindNPCLookingForHomeThatCanMoveIn`), not necessarily `n`.
+            let target = check_room(world, x, y).ok().and_then(|scan| {
+                find_npc_looking_for_home_that_can_move_in(
+                    world,
+                    &scan,
+                    npcs,
+                    net_id,
+                    unlocked_truffle_spawn,
+                )
+            });
+            match target {
+                Some(k) => {
+                    npcs[k].home = Some(spot);
+                    npcs[k].homeless = false;
+                    npcs[k].homeless_despawn = false;
+                    // `moveRoom:4760`: `SetRoom(Main.npc[n].type,
+                    // Main.npc[n].homeTileX, Main.npc[n].homeTileY)` — the
+                    // new spot when `n` itself was relocated, the unchanged
+                    // old home otherwise.
+                    let (rx, ry) = if k == n { spot } else { old_home };
+                    rooms.set_room(net_id, rx, ry);
+                }
+                None => {
+                    rooms.set_room(net_id, old_home.0, old_home.1);
+                }
+            }
+        }
         None => {
             // The blocked arm still runs `SetRoom(type, homeTileX,
-            // homeTileY)` (`:4854`) with the unchanged home tiles, and the
+            // homeTileY)` (`:4760`) with the unchanged home tiles, and the
             // NPC stays homeless. Reached when `SpawnTownNPC` refuses a
-            // roomless pet's infested room (`:5430-5434`, the stinkbug gate)
+            // roomless pet's infested room (`:5338-5342`, the stinkbug gate)
             // or on the residual re-check race; kept for the 1:1 shape.
             rooms.set_room(net_id, old_home.0, old_home.1);
         }
@@ -942,7 +976,7 @@ mod tests {
         // A furnished room in the world: the pass-1 scan at the Guide's own
         // home tile finds it. (The C# `canSpawn` is the LAST StartRoomCheck
         // in a pass — a start OUTSIDE the room walks the ±10 ring and the
-        // later failures clear the flag, `WorldGen.cs:5739-5757`.)
+        // later failures clear the flag, `WorldGen.cs:5648-5667`.)
         let mut w = ground();
         build_furnished_room(&mut w, 60, 100, 12, 9);
         let home = quick_find_home(&w, &[], 65, 108, None, GUIDE_ID, false);
@@ -954,7 +988,7 @@ mod tests {
 
     #[test]
     fn a_housed_town_npc_occupies_the_room() {
-        // `ScoreRoom_IsThisRoomOccupiedBySomeone` (`WorldGen.cs:5814-5829`):
+        // `ScoreRoom_IsThisRoomOccupiedBySomeone` (`WorldGen.cs:5723-5738`):
         // a housed town NPC whose home is in the room refuses the home.
         let mut w = ground();
         build_furnished_room(&mut w, 60, 100, 12, 9);
@@ -989,14 +1023,14 @@ mod tests {
             106.0 * 16.0,
             Some((65, 106)),
         );
-        // `ScoreRoom_IsThisRoomOccupiedBySomeone` (`:5814-5829`): a housed
+        // `ScoreRoom_IsThisRoomOccupiedBySomeone` (`:5723-5738`): a housed
         // common-category seller conflicts with a common-category asking type.
         let scan = check_room(&w, 65, 105).unwrap();
         assert_eq!(
             room_occupancy(&scan, std::slice::from_ref(&seller), None, GUIDE_ID),
             (true, None)
         );
-        // `IsRoomConsideredOccupiedForNPCIndex` (`:5796-5812`).
+        // `IsRoomConsideredOccupiedForNPCIndex` (`:5705-5721`).
         assert!(!is_room_considered_occupied_for_npc_index(
             std::slice::from_ref(&seller),
             None,
@@ -1031,7 +1065,7 @@ mod tests {
     fn a_category_one_tenant_shares_the_room() {
         // `CanNPCsLiveWithEachOther` (`TownRoomManager.cs:144-156`): the
         // categories differ → no conflict, and the occupant's home becomes
-        // `sharedRoomX` instead of refusing the room (`WorldGen.cs:5821-5825`).
+        // `sharedRoomX` instead of refusing the room (`WorldGen.cs:5728-5735`).
         assert!(can_npcs_live_with_each_other(TOWN_CAT_ID, GUIDE_ID));
         assert!(!can_npcs_live_with_each_other(GUIDE_ID, GUIDE_ID));
         let mut w = ground();
@@ -1066,14 +1100,14 @@ mod tests {
         assert_eq!(rooms.household_status(false, GUIDE_ID), 2, "has a room");
         assert_eq!(rooms.household_status(true, GUIDE_ID), 1, "homeless overrides");
 
-        // `kickOut` (`WorldGen.cs:4869-4879`): homeless, timer armed, room gone.
+        // `kickOut` (`WorldGen.cs:4776-4786`): homeless, timer armed, room gone.
         let mut npc = town_npc(crate::npc::NpcKind::Guide, 0.0, 0.0, Some((65, 105)));
         kick_out(&mut rooms, &mut npc);
         assert_eq!(npc.home, None);
         assert_eq!(npc.look_for_home_timeout, KICK_OUT_LOOK_FOR_HOME_TIMEOUT);
         assert!(!rooms.has_room_quick(GUIDE_ID));
 
-        // `moveRoom` (`:4843-4855`): timer cleared and the new room registered.
+        // `moveRoom` (`:4749-4761`): timer cleared and the new room registered.
         move_room(&mut rooms, &mut npc, (80, 120));
         assert_eq!(npc.home, Some((80, 120)));
         assert_eq!(npc.look_for_home_timeout, 0);
@@ -1372,6 +1406,40 @@ mod tests {
         assert!(src.contains("`TownRoomManager.cs:11-13`"));
         assert!(src.contains("`NPC.cs:6085`"));
         assert!(src.contains("// `SetRoom(npcID, X, Y)` (`TownRoomManager.cs:57-64`)"));
+        // c21792: the moveRoom/SpawnTownNPC/SetRoom/kickOut anchors must
+        // resolve to the anchored line text in the checked-in 1.4.6.2
+        // decompile, not merely appear as strings in this file.
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../decompiled/Terraria/WorldGen.cs");
+        let wg = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+            panic!(
+                "{} unreadable ({e}) — create the decompiled/ junction before running the suite",
+                path.display()
+            )
+        });
+        let lines: Vec<&str> = wg.lines().collect();
+        for (line, needle) in [
+            (4749usize, "public static void moveRoom(int x, int y, int n)"),
+            (4757, "Main.npc[n].homeless = true;"),
+            (4758, "Main.npc[n].lookForHomeTimeout = 0;"),
+            (4759, "SpawnTownNPC(x, y);"),
+            (4760, "TownManager.SetRoom(Main.npc[n].type, Main.npc[n].homeTileX, Main.npc[n].homeTileY);"),
+            (4776, "public static void kickOut(int n)"),
+            (4785, "TownManager.KickOut(Main.npc[n]);"),
+            (5317, "public static TownNPCSpawnResult SpawnTownNPC("),
+            (5364, "Main.npc[num2].homeTileX = bestX;"),
+            (5365, "Main.npc[num2].homeTileY = bestY;"),
+            (5526, "private static int FindNPCLookingForHomeThatCanMoveIn(int npcType)"),
+        ] {
+            assert!(
+                lines[line - 1].contains(needle),
+                "WorldGen.cs:{line} must be `{needle}`, got `{}`",
+                lines[line - 1].trim()
+            );
+        }
+        assert!(src.contains("WorldGen.cs:4749-4761"));
+        assert!(src.contains("WorldGen.cs:4776-4786"));
+        assert!(src.contains("SpawnTownNPC:5364-5365"));
     }
 
     // --- `MoveTownNPC` + the housing query (`S1-E-11d`) --------------------
@@ -1487,7 +1555,7 @@ mod tests {
         with_english(|| {
             // Two furnished rooms; the Guide lives in the first and is
             // moved by a click into the second. The home lands on the
-            // room's scored spot (`SpawnTownNPC:5456-5457`'s bestX/bestY),
+            // room's scored spot (`SpawnTownNPC:5364-5365`'s bestX/bestY),
             // not on the click point.
             let mut w = ground();
             build_furnished_room(&mut w, 60, 100, 12, 9);
@@ -1523,6 +1591,39 @@ mod tests {
             assert_eq!(npcs[0].look_for_home_timeout, 77, "the timer is untouched");
             assert_eq!(rooms, before_rooms);
             assert_eq!(chat.messages[0].text, "This is a solid block!");
+        });
+    }
+
+    #[test]
+    fn try_moving_npc_relocates_the_first_qualifying_homeless_npc() {
+        with_english(|| {
+            // `moveRoom` (`WorldGen.cs:4749-4761`) delegates to `SpawnTownNPC`,
+            // whose relocation arm (`:5336`/`:5361-5370`) fills the FIRST active
+            // homeless NPC of the moved type with an expired timer
+            // (`FindNPCLookingForHomeThatCanMoveIn`, `:5526-5536`) — here the
+            // earlier-indexed Guide 0, not the clicked Guide 1 — and
+            // `moveRoom:4760` then registers Guide 1's unchanged old home.
+            let mut w = ground();
+            build_furnished_room(&mut w, 60, 100, 12, 9);
+            build_furnished_room(&mut w, 90, 100, 12, 9);
+            let mut first = town_npc(crate::npc::NpcKind::Guide, 30.0 * 16.0, 130.0 * 16.0, None);
+            first.homeless = true;
+            let mut second = town_npc(crate::npc::NpcKind::Guide, 65.0 * 16.0, 106.0 * 16.0, Some((65, 106)));
+            second.look_for_home_timeout = 1200;
+            let mut npcs = vec![first, second];
+            let mut rooms = TownRooms::new();
+            rooms.set_room(GUIDE_ID, 65, 106);
+            let mut chat = crate::chat::ChatMonitor::default();
+            let moved = try_moving_npc(&w, &mut npcs, &mut rooms, 95, 105, 1, false, &mut chat);
+            assert!(moved, "the second room is valid");
+            let (hx, hy) = npcs[0].home.expect("the earlier homeless Guide is relocated");
+            assert!((91..=100).contains(&hx), "hx {hx}");
+            assert!((101..=108).contains(&hy), "hy {hy}");
+            assert!(!npcs[0].homeless && !npcs[0].homeless_despawn);
+            assert_eq!(npcs[1].home, None, "the clicked Guide stays homeless");
+            assert!(npcs[1].homeless);
+            assert_eq!(npcs[1].look_for_home_timeout, 0, "moveRoom clears the timer");
+            assert_eq!(rooms.has_room(GUIDE_ID), Some((65, 106)), "old home registered");
         });
     }
 
@@ -1581,7 +1682,7 @@ mod tests {
         app.player = Some(player);
         // The Guide stands INSIDE the furnished room: `QuickFindHome`'s
         // pass-1 scan runs at the NPC's own tile, and the C# `canSpawn` is
-        // the LAST StartRoomCheck (`WorldGen.cs:5739-5757`) — a start one
+        // the LAST StartRoomCheck (`WorldGen.cs:5648-5667`) — a start one
         // tile outside walks the ±10 ring and the later failures clear it.
         let mut guide = town_npc(crate::npc::NpcKind::Guide, 65.0 * 16.0, 106.0 * 16.0, None);
         guide.hp = guide.max_hp;
@@ -1606,14 +1707,13 @@ mod tests {
     #[test]
     fn move_town_npc_scores_for_the_moved_npcs_type() {
         with_english(|| {
-            // `:4772-4776`: `n >= 0` overrides the prioritized type. A pet
-            // resident shares with a common asker but not with a pet —
-            // moving the Guide (category 0) into a pet's room is refused,
-            // while the query for the prioritized pet type passes.
+            // `:4772-4776`: `n >= 0` overrides the prioritized type. The
+            // occupancy category comes from BOTH the resident and the asking
+            // type (`TownRoomManager.cs:153-156`): same category is refused,
+            // different category shares.
             let mut w = ground();
             build_furnished_room(&mut w, 60, 100, 12, 9);
-            // The resident is a category-1 pet by net id; the port has no
-            // pet kind, so the occupancy is driven through the asking id.
+            // Resident: the Guide, category 0 (`housing_category(GUIDE_ID)`).
             let guide = town_npc(crate::npc::NpcKind::Guide, 65.0 * 16.0, 106.0 * 16.0, Some((65, 106)));
             let npcs = vec![guide];
             let mut chat = crate::chat::ChatMonitor::default();
@@ -1623,6 +1723,18 @@ mod tests {
             // Query as a pet: different category → shares.
             let out = move_town_npc(&w, &npcs, 65, 105, None, TOWN_CAT_ID, false, true, &mut chat);
             assert!(out.ok);
+            // Resident: the TownCat, category 1 (`housing_category(637)`).
+            let cat = town_npc(crate::npc::NpcKind::TownCat, 65.0 * 16.0, 106.0 * 16.0, Some((65, 106)));
+            let pets = vec![cat];
+            // Query as the Guide: different category → shares.
+            let mut chat = crate::chat::ChatMonitor::default();
+            let out = move_town_npc(&w, &pets, 65, 105, None, GUIDE_ID, false, true, &mut chat);
+            assert!(out.ok, "a common asker shares a pet's room");
+            // Query as a pet: same category → occupied.
+            let mut chat = crate::chat::ChatMonitor::default();
+            let out = move_town_npc(&w, &pets, 65, 105, None, TOWN_CAT_ID, false, true, &mut chat);
+            assert!(!out.ok);
+            assert_eq!(chat.messages[0].text, "This housing is already occupied.");
             // Moving the Guide himself: `n >= 0` scores for HIS type even
             // though the prioritized id says pet (`:4773-4776`) — and his
             // own housed home occupies (`ScoreRoom(-1, …)` passes no

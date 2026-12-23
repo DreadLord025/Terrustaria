@@ -2,10 +2,10 @@
 //! Plantera-bulb (238) slice (W4-g84). C# never draws a bulb cell through
 //! `DrawSingleTile`: the draw-area switch registers the object's top-left
 //! cell as a `TileCounterType.MultiTileGrass` special point
-//! (`TileDrawing.cs:606-613` — `236/238/702`, `frameX % 36 == 0 &&
+//! (`TileDrawing.cs:611-618` — `236/238/702`, `frameX % 36 == 0 &&
 //! frameY == 0`), and `PostDrawTiles` draws the 2×2 object
-//! (`DrawMultiTileGrass` `:8738-8805`, size arm `:8760-8764`;
-//! `DrawMultiTileGrassInWind` `:8916-9032`) about its bottom-centre anchor.
+//! (`DrawMultiTileGrass` `:8925-8992`, size arm `:8947-8951`;
+//! `DrawMultiTileGrassInWind` `:9107-9223`) about its bottom-centre anchor.
 //!
 //! The port keeps the fused row-major tile pass and draws each bulb cell
 //! inline with the special pass's per-cell transform — the sunflower
@@ -13,18 +13,18 @@
 //! approximation, ANALYSIS "The Plantera bulb wind draw"). The animator row
 //! (`Main.tileFrame[238]`, `Main.cs:18709-18718`, period 21 ticks / 4 rows)
 //! and the case-238 metrics (`drawdata.rs` — top 2, `addFrY = row * 36`,
-//! `TileDrawing.cs:5441-5444`) are already landed and feed the source rect
+//! `TileDrawing.cs:5548-5551`) are already landed and feed the source rect
 //! through the normal `resolve_tile_frame` path; this module adds the wind
 //! transform that was missing.
 //!
 //! Scope: the full MultiTileGrass roster — the bulb family 236/238/702 (the
-//! shared `TileDrawing.cs:606-613` / `:8760-8764` arms), the 2×2 default-arm
-//! tiles 485/490/652, the frozen dragonfly jars 521-527 (`:8940-8949`), the
-//! 3×2 oasis/echo plants 530/651/705 (`:8769-8774`), the 2×3 pinwheel 489
-//! (`:8788-8791`), the 1×2 golf flag 493 with its wind-sign flip + ∓6 px
-//! shift (`:8792-8795`, `:8983-8997`), the split-width 233 detritus
-//! (`:8765-8768`) and the climbing 519 cattail (`:8796-8800`, `ClimbCatTail`
-//! `:8807-8827`). The 27 sunflower is landed per-cell in `tiles.rs`. Only
+//! shared `TileDrawing.cs:611-618` / `:8947-8951` arms), the 2×2 default-arm
+//! tiles 485/490/652, the frozen dragonfly jars 521-527 (`:9131-9140`), the
+//! 3×2 oasis/echo plants 530/651/705 (`:8956-8961`), the 2×3 pinwheel 489
+//! (`:8975-8978`), the 1×2 golf flag 493 with its wind-sign flip + ∓6 px
+//! shift (`:8979-8982`, `:9174-9188`), the split-width 233 detritus
+//! (`:8952-8955`) and the climbing 519 cattail (`:8983-8987`, `ClimbCatTail`
+//! `:8994-9014`). The 27 sunflower is landed per-cell in `tiles.rs`. Only
 //! 238 animates a row among the bulb family; 236/702 have no
 //! `GetTileDrawData` case (`tileTop = 0`).
 //!
@@ -32,54 +32,158 @@
 //! - the deferred special-point ordering is approximated inline (the
 //!   sunflower precedent);
 //! - the `DrawAnimatedTile_AdjustForVisionChangers` /
-//!   `DrawTiles_GetLightOverride` chain (`:8976-8977`) is the d56 unwired
+//!   `DrawTiles_GetLightOverride` chain (`:9167-9168`) is the d56 unwired
 //!   lane — for 238 both are identity outside the unported vision potions
 //!   and the Glow coating (the vine strip's recorded deviation);
-//! - the `_rand.Next(4)` flag3 roll + the 238 dust-168 sparkle
-//!   (`DrawTiles_EmitParticles` `:6956-6961`) are the d60 unwired lane —
+//! - the `_rand.Next(4)` flag3 roll (`:9165`) runs in the inline special
+//!   chain (`render/tiles.rs`), while the 238 dust-168 sparkle
+//!   (`DrawTiles_EmitParticles` `:7090-7092`) stays the d60 unwired lane —
 //!   adding the roll here would change the `_rand` stream order;
-//! - the `SideFlags` seams (`:9007-9023`) feed only the unported LitNature
+//! - the `SideFlags` seams (`:9198-9214`) feed only the unported LitNature
 //!   shader (the vine strip's deviation).
 
 use tr_core::wind::Wind;
 use tr_core::World;
 
-/// The Plantera bulb's 2×2 MultiTileGrass size (`TileDrawing.cs:8760-8764`:
+/// The Plantera bulb's 2×2 MultiTileGrass size (`TileDrawing.cs:8947-8951`:
 /// `case 236: case 238: case 702: sizeX = (num4 = 2)`).
 const SIZE: i32 = 2;
 
 /// The frame-X window in which the draw-area switch registers a 530/705 cell
 /// as a `MultiTileGrass` special. `case 530` requires `frameX < 270`
-/// (`TileDrawing.cs:636-645`); `case 705` requires `frameX % 486 < 270`
-/// (`:646-655`). A cell past that window `break`s out of the switch and falls
-/// through to `DrawSingleTile` (`:724`) — the static single-cell draw — so the
+/// (`TileDrawing.cs:641-650`); `case 705` requires `frameX % 486 < 270`
+/// (`:651-660`). A cell past that window `break`s out of the switch and falls
+/// through to `DrawSingleTile` (`:729`) — the static single-cell draw — so the
 /// 3×2 sway transform must not run on it. Every other kind in the roster
-/// registers (or skips) through a test on the cell's own frame with no window,
-/// so it is always `true` here.
+/// registers (or skips) through a test on the cell's own frame with no window
+/// (that per-cell tuple is `registers_multi_tile_grass` /
+/// `multi_tile_grass_registered`), so the window test is always `true` here.
 pub(crate) fn in_multi_tile_grass_window(kind: u16, frame_x: i16) -> bool {
     match kind {
-        // `frameX < 270` (`:637`).
+        // `frameX < 270` (`:642`).
         530 => frame_x < 270,
-        // `frameX % 486 < 270` (`:647`) — keep the C# sign-of-dividend `%`
+        // `frameX % 486 < 270` (`:652`) — keep the C# sign-of-dividend `%`
         // (`(int)frameX % 486`), not a Euclidean remainder.
         705 => (frame_x as i32) % 486 < 270,
         _ => true,
     }
 }
 
+/// The MultiTileGrass roster (`TileDrawing.cs:611-692` — every switch arm
+/// that adds a `TileCounterType.MultiTileGrass` special point; 27 is the
+/// sunflower, handled per-cell in `tiles.rs`).
+pub(crate) fn is_multi_tile_grass_kind(kind: u16) -> bool {
+    matches!(
+        kind,
+        236 | 238 | 702 | 233 | 652 | 651 | 530 | 705 | 485 | 489 | 490 | 521..=527 | 493 | 519
+    )
+}
+
+/// The pre-`DrawSingleTile` switch's per-cell `MultiTileGrass` registration
+/// test (`TileDrawing.cs:611-692`): a cell adds a `MultiTileGrass` special
+/// point only when its OWN frame satisfies its kind's tuple. Every one of
+/// these switch arms ends with `continue`, so a cell that fails the tuple is
+/// not drawn by `DrawSingleTile` either; it draws only when it is covered by
+/// a registered origin (see [`multi_tile_grass_registered`]).
+fn registers_multi_tile_grass(kind: u16, frame_x: i16, frame_y: i16) -> bool {
+    match kind {
+        // `case 236: case 238: case 702:` `frameX % 36 == 0 && frameY == 0`
+        // (`:611-618`).
+        236 | 238 | 702 => frame_x % 36 == 0 && frame_y == 0,
+        // `case 233:` `(frameY == 0 && frameX % 54 == 0) || (frameY == 36 &&
+        // frameX % 36 == 0)` (`:619-628`).
+        233 => (frame_y == 0 && frame_x % 54 == 0) || (frame_y == 36 && frame_x % 36 == 0),
+        // `case 652:` `frameX % 36 == 0` — no `frameY` test (`:629-634`).
+        652 => frame_x % 36 == 0,
+        // `case 651:` `frameX % 54 == 0` — no `frameY` test (`:635-640`).
+        651 => frame_x % 54 == 0,
+        // `case 530:` `frameX < 270` then `frameX % 54 == 0 && frameY == 0`
+        // (`:641-650`).
+        530 => frame_x < 270 && frame_x % 54 == 0 && frame_y == 0,
+        // `case 705:` `frameX % 486 < 270` then `frameX % 54 == 0 &&
+        // frameY % 36 == 0` (`:651-660`).
+        705 => (frame_x as i32) % 486 < 270 && frame_x % 54 == 0 && frame_y % 36 == 0,
+        // `case 485: case 489: case 490:` and `case 521..527:`
+        // `frameY == 0 && frameX % 36 == 0` (`:661-680`).
+        485 | 489 | 490 | 521..=527 => frame_y == 0 && frame_x % 36 == 0,
+        // `case 493:` `frameY == 0 && frameX % 18 == 0` (`:681-686`).
+        493 => frame_y == 0 && frame_x % 18 == 0,
+        // `case 519:` `frameX / 18 <= 4` (`:687-692`) — the registered base;
+        // the stem/height test is `cattail_should_draw`.
+        519 => frame_x / 18 <= 4,
+        _ => false,
+    }
+}
+
+/// Whether C# draws the cell `(tx, ty)` of a MultiTileGrass kind: either the
+/// cell itself registers (`registers_multi_tile_grass` on its own frame), or
+/// the object's top-left reconstructed from the cell's frame is an active
+/// same-kind cell that registers. Because every switch arm
+/// (`TileDrawing.cs:611-692`) ends with `continue`, an unregistered/orphan
+/// cell (e.g. the bottom row of a 236/238/702 or 530/705 object whose
+/// top-left was mined) never reaches `DrawSingleTile` and has no special
+/// point, so C# draws nothing for it.
+pub(crate) fn multi_tile_grass_registered(
+    world: &World,
+    kind: u16,
+    tx: i32,
+    ty: i32,
+    frame_x: i16,
+    frame_y: i16,
+) -> bool {
+    if registers_multi_tile_grass(kind, frame_x, frame_y) {
+        return true;
+    }
+    // Reconstruct the object's top-left on the same grid the sway transforms
+    // use (`grass_sway_2x2` / `_3x2` / `_2x3` / `detritus_sway` /
+    // `golf_flag_sway`).
+    let (col, row) = match kind {
+        // `Style2x2`: `frameX = 36*style + 18*col`, `frameY = 36*band + 18*row`.
+        236 | 238 | 702 | 485 | 490 | 521..=527 | 652 => (
+            (frame_x.rem_euclid(36) / 18) as i32,
+            ((frame_y % 36) / 18) as i32,
+        ),
+        // `Style3x2`: `frameX = 54*style + 18*col`, `frameY = 36*band + 18*row`.
+        530 | 651 | 705 => (
+            (frame_x.rem_euclid(54) / 18) as i32,
+            ((frame_y % 36) / 18) as i32,
+        ),
+        // `Style2xX` (489): `frameY = 18*row`.
+        489 => ((frame_x.rem_euclid(36) / 18) as i32, (frame_y / 18) as i32),
+        // 493 golf flag: 1 wide, `frameY = 18*row`.
+        493 => (0, (frame_y / 18) as i32),
+        // 233: split 3×2 (frameY 0/18, 54 px stride) / 2×2 (frameY 36/54, 36 px).
+        233 => {
+            let wide = frame_y == 0 || frame_y == 18;
+            let stride = if wide { 54 } else { 36 };
+            (
+                (frame_x.rem_euclid(stride) / 18) as i32,
+                ((frame_y / 18) % 2) as i32,
+            )
+        }
+        _ => return false,
+    };
+    let Some(origin) = world.tile(tx - col, ty - row) else {
+        return false;
+    };
+    origin.active()
+        && origin.kind == kind
+        && registers_multi_tile_grass(kind, origin.frame_x, origin.frame_y)
+}
+
 /// One bulb cell's wind transform — the `DrawNature` call's rotation and
-/// vertical offset (`TileDrawing.cs:8998-9024`). Pure world/wind state, so
+/// vertical offset (`TileDrawing.cs:9189-9215`). Pure world/wind state, so
 /// the maths is unit-testable without a GPU (the `VineSegment` shape).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BulbSway {
-    /// `vector3.Y = |windCycle| * 2 * num3` (`:8998`) — the draw position's
+    /// `vector3.Y = |windCycle| * 2 * num3` (`:9189`) — the draw position's
     /// vertical offset; the horizontal lean comes from the rotation about
     /// the object's bottom-centre anchor.
     pub dy: f32,
     /// `rotation = windCycle * num * num3` with the default-arm factor
-    /// `num = 0.15` (`:8937-8939`, `:9024`).
+    /// `num = 0.15` (`:9128-9130`, `:9215`).
     pub rot: f32,
-    /// `origin = vector - vector2` (`:8999`, `:8982`) — the rotation pivot
+    /// `origin = vector - vector2` (`:9190`, `:9173`) — the rotation pivot
     /// relative to the cell sprite's top-left: the object's bottom-centre
     /// `(topLeftX*16 + sizeX*8, topLeftY*16 + 16*sizeY)` minus the cell's
     /// `(i*16, j*16 + tileTop)` (case 238's `tileTop = 2`).
@@ -108,14 +212,14 @@ pub(crate) fn bulb_sway(
 }
 
 /// The general `DrawMultiTileGrassInWind` per-cell transform for the 2×2
-/// default-arm family (`TileDrawing.cs:8916-9032`): the bulb family
+/// default-arm family (`TileDrawing.cs:9107-9223`): the bulb family
 /// 236/238/702, the antlion larva 485, the weather vane 490, the echo
 /// detritus 652 and the dragonfly jars 521-527. The object's top-left is
 /// reconstructed from the `Style2x2` frame grid (`frameX = 36*style +
 /// 18*col`, `frameY = 18*row`); `num` is the type's sway factor (the
-/// default arm's 0.15, `:8937-8939`) and `freeze` the 521-527 arm
-/// (`num = 0`, `flag = false`, `:8940-8949`) that pins the jars static.
-/// The 493 golf flag's wind-sign flip + ±6 px shift (`:8983-8997`) is NOT
+/// default arm's 0.15, `:9128-9130`) and `freeze` the 521-527 arm
+/// (`num = 0`, `flag = false`, `:9131-9140`) that pins the jars static.
+/// The 493 golf flag's wind-sign flip + ±6 px shift (`:9174-9188`) is NOT
 /// here — it lives in the dedicated 1×2 arm.
 pub(crate) fn grass_sway_2x2(
     wind: &Wind,
@@ -132,23 +236,23 @@ pub(crate) fn grass_sway_2x2(
     let col = (frame_x.rem_euclid(36) / 18) as i32;
     // Object-relative row: the 2-row family's sheet band is 36 px
     // (`frameY = 18*row + 36*band`; 652 registers at any `frameX % 36 == 0`
-    // with no frameY test, `TileDrawing.cs:627-631`, and its framing wraps
+    // with no frameY test, `TileDrawing.cs:629-634`, and its framing wraps
     // frameY by 36 — `WorldGen.cs:48888-48905`). For the kinds whose
     // registration pins `frameY == 0` (236/238/702, 485/490, 521-527) only
     // frameY 0/18 exist, so the modulo is a no-op there.
     let row = ((frame_y % 36) / 18) as i32;
     let top_left_x = tx - col;
     let top_left_y = ty - row;
-    // `GetWindCycle(topLeftX, topLeftY, _sunflowerWindCounter)` (`:8918`) —
+    // `GetWindCycle(topLeftX, topLeftY, _sunflowerWindCounter)` (`:9109`) —
     // the MultiTileGrass pass rides the sunflower counter; the surface-band
     // and |wind| 0.08..0.18 gates live inside `Wind::cycle`.
     let cycle = wind.cycle(top_left_x, top_left_y, sunflower_wind_counter);
-    // `flag = InAPlaceWithWind(topLeftX, topLeftY, sizeX, sizeY)` (`:8924`)
-    // with the 2×2 window; the 521-527 arm forces it false (`:8948`).
+    // `flag = InAPlaceWithWind(topLeftX, topLeftY, sizeX, sizeY)` (`:9115`)
+    // with the 2×2 window; the 521-527 arm forces it false (`:9139`).
     let in_wind =
         !freeze && wind.in_a_place_with_wind(world, top_left_x, top_left_y, SIZE, SIZE);
-    // `num3 = 1 - (j - topLeftY + 1) / sizeY` (`:8964`), the 0-row guard
-    // `num3 == 0 -> 0.1` (`:8965-8968`), and `!flag -> 0` (`:8969-8972`).
+    // `num3 = 1 - (j - topLeftY + 1) / sizeY` (`:9155`), the 0-row guard
+    // `num3 == 0 -> 0.1` (`:9156-9159`), and `!flag -> 0` (`:9160-9163`).
     let mut num3 = 1.0 - (row + 1) as f32 / SIZE as f32;
     if num3 == 0.0 {
         num3 = 0.1;
@@ -166,7 +270,7 @@ pub(crate) fn grass_sway_2x2(
     }
 }
 
-/// The 3×2 MultiTileGrass transform (`TileDrawing.cs:8769-8774`: 530 oasis
+/// The 3×2 MultiTileGrass transform (`TileDrawing.cs:8956-8961`: 530 oasis
 /// plants, 651 echo detritus, 705 echo oasis — `sizeX = 3, sizeY = 2`). The
 /// frame grid is `Style3x2` (`frameX = 54*style + 18*col`, `frameY = 18*row`
 /// within the object — 705 additionally carries 36-px bands, so the object's
@@ -175,8 +279,8 @@ pub(crate) fn grass_sway_2x2(
 /// factor. The 530 biome-row shift rides `GetTileDrawData` (already landed).
 /// The dispatcher must gate the call with [`in_multi_tile_grass_window`]:
 /// C# only registers the 530/705 frames in the first 270 px of the sheet
-/// (`:636-655`) and draws the rest as static single cells (`DrawSingleTile`,
-/// `:724`).
+/// (`:641-660`) and draws the rest as static single cells (`DrawSingleTile`,
+/// `:729`).
 pub(crate) fn grass_sway_3x2(
     wind: &Wind,
     world: &World,
@@ -189,11 +293,11 @@ pub(crate) fn grass_sway_3x2(
 ) -> BulbSway {
     let col = (frame_x.rem_euclid(54) / 18) as i32;
     // The object's row is object-relative, not `frameY/18`: 705 registers at
-    // `frameY % 36 == 0` (`TileDrawing.cs:651-656`) so frameY 0/36/72 are all
+    // `frameY % 36 == 0` (`TileDrawing.cs:651-660`) so frameY 0/36/72 are all
     // legal object tops, and the sheet really carries 36-px bands
     // (`frameX / 54 + frameY / 36 * 10`, `WorldGen.cs:69275`; the drawdata
-    // idiom is `y - tileFrameY % 36 / 18 + 2`, `TileDrawing.cs:4763`). The
-    // row inside the object is the band offset; 530 (`frameY == 0`, `:641-646`)
+    // idiom is `y - tileFrameY % 36 / 18 + 2`, `TileDrawing.cs:4764`). The
+    // row inside the object is the band offset; 530 (`frameY == 0`, `:641-650`)
     // is unaffected (its frameY is only 0/18).
     let row = ((frame_y % 36) / 18) as i32;
     let top_left_x = tx - col;
@@ -218,11 +322,11 @@ pub(crate) fn grass_sway_3x2(
 }
 
 /// The 489 pinwheel's 2×3 MultiTileGrass transform
-/// (`TileDrawing.cs:8788-8791`: `sizeX = 2, sizeY = 3`). The frame grid is
+/// (`TileDrawing.cs:8975-8978`: `sizeX = 2, sizeY = 3`). The frame grid is
 /// `Style2xX` (`frameX = 36*style + 18*col`, `frameY = 18*row`); the
 /// bottom-centre anchor is `(topLeftX*16 + 16, topLeftY*16 + 48)`. The
 /// default 0.15 factor applies; the spin animation rides the landed
-/// `drawdata_cases_b` case 489 (`InAPlaceWithWind` + counter, `:4731-4741`).
+/// `drawdata_cases_b` case 489 (`InAPlaceWithWind` + counter, `:4797-4811`).
 pub(crate) fn grass_sway_2x3(
     wind: &Wind,
     world: &World,
@@ -319,7 +423,7 @@ pub(crate) fn golf_flag_sway(
 }
 
 /// The 233 plant detritus's split-width MultiTileGrass transform
-/// (`TileDrawing.cs:8765-8768`: `sizeX = frameY != 0 ? 2 : 3`, `sizeY = 2`).
+/// (`TileDrawing.cs:8952-8955`: `sizeX = frameY != 0 ? 2 : 3`, `sizeY = 2`).
 /// Two shapes share the kind (`WorldGen.PlaceJunglePlant`,
 /// `WorldGen.cs:47865-47943` / `:47781-47864`, the port's
 /// `place_jungle_plant_detritus`): the 3×2 at frameY 0/18 (`frameX =
@@ -419,9 +523,9 @@ fn cattail_base_y(world: &World, tx: i32, ty: i32) -> i32 {
 /// The port draws each 519 cell from its own loop iteration, so it must
 /// gate the draw on: a registered base at/under the cell
 /// (`frameX / 18 <= 4`, C# truncating integer division) AND a positive
-/// `ClimbCatTail` height. `render/tiles.rs`'s 519 arm does not call this
-/// yet (F557 cross-file follow-up); until it does, [`cattail_sway`] keeps a
-/// finite fallback for the skipped case.
+/// `ClimbCatTail` height. `render/tiles.rs`'s 519 arm wires this gate (it
+/// calls `cattail_should_draw` and skips the cell), and [`cattail_sway`]
+/// keeps a finite fallback for the skipped case.
 #[allow(dead_code)] // the render/tiles.rs 519 arm gates on this at the cross-file wiring
 pub(crate) fn cattail_should_draw(world: &World, tx: i32, ty: i32) -> bool {
     let base_y = cattail_base_y(world, tx, ty);

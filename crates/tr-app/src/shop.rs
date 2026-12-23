@@ -150,7 +150,7 @@ pub struct ShopFlags {
     /// W4-g69 doc-sweep: [`ShopFlags::from_world`] reads the live
     /// `World.crimson` (the `.wld` flags byte + the `.trwld` v18 tail).
     pub crimson_world: bool,
-    /// `Main.travelShop` (`Main.cs:1779`) — the Travelling Merchant's
+    /// `Main.travelShop` (`Main.cs:1880`) — the Travelling Merchant's
     /// per-visit stock (`Chest.SetupTravelShop`), captured at the open
     /// like the vanilla's `SetupShop(19)` reads it live.
     pub travel_stock: [u16; 40],
@@ -280,7 +280,7 @@ impl Default for ShopFlags {
             time: 0.0,
             not_the_bees: false,
             happy_windy_day: false,
-            // `SavedOreTiers::new`'s static default (`WorldGen.cs:3303`).
+            // `SavedOreTiers::new`'s static default (`WorldGen.cs:3227`).
             silver_ore_tier: 9,
             downed_clown: false,
             downed_cultist: false,
@@ -414,7 +414,7 @@ pub struct ShopEntry {
     /// currency (`Chest.cs:2987`+, registered as currency 0 over the item
     /// 3817, `CustomCurrencyManager.cs:17`). A non-(-1) row prices RAW —
     /// `GetItemExpectedPrice`'s early return
-    /// (`Player.cs:35361-35365` → `CustomCurrencySystem.cs:265-270`):
+    /// (`Player.cs:35698-35702` → `CustomCurrencySystem.cs:265-270`):
     /// no discount, no mood, no buyOnce divide.
     pub shop_special_currency: i32,
     /// `Item.buyOnce` — the vanilla stamps it on rows the player sold into
@@ -590,7 +590,7 @@ pub enum StockWhen {
     NotGraveyardMoon67,
     /// W4-d123: `Player.ShoppingZone_Forest` (`Chest.cs:2534`'s Decor
     /// 5245 row — `!ShoppingZone_AnyBiome && !ShoppingZone_BelowSurface`,
-    /// `Player.cs:3823-3847`).
+    /// `Player.cs:3824-3834`).
     ShoppingForest,
     /// W4-d123: `ZoneCrimson` (`Chest.cs:2539`'s Decor 1492 row).
     ZoneCrimson,
@@ -825,10 +825,10 @@ pub fn setup_shop(
 }
 
 /// The [`setup_shop`] body with BOTH player inventory views. `inventory_ids`
-/// is the 58-slot carry scan `Player.HasItem` uses (`Player.cs:55894-55904`);
+/// is the 58-slot carry scan `Player.HasItem` uses (`Player.cs:56621-56631`);
 /// `any_inventory_ids` is the wider `HasItemInAnyInventory` scan (inventory +
 /// armour + dye + miscEquips + miscDyes + the four banks,
-/// `Player.cs:55931-55969`) the Travelling Merchant's Pal-Metal gate reads
+/// `Player.cs:56658-56697`) the Travelling Merchant's Pal-Metal gate reads
 /// (`Chest.cs:2794`). The id-only callers ([`setup_shop`]) pass the narrow
 /// view twice — only `case 19` reads the wider one. `net` carries the
 /// multiplayer-client state (`Main.netMode == 1`, `team != 0`).
@@ -843,7 +843,7 @@ fn setup_shop_with_any(
     // `case 21` writes at FIXED `num` slots (`:2989`/`:3007`/`:3026`/`:3045`/
     // `:3058`/`:3071`/`:3084`/`:3100`/`:3113`/`:3126`/`:3139`), so it cannot
     // ride the dense filter pass below: the 10x4 grid draws C# slot
-    // `i + j*10` (`Main.cs:41803-41817`), and the gaps are part of the layout.
+    // `i + j*10` (`Main.cs:42108-42114`), and the gaps are part of the layout.
     if shop_index == 21 {
         return setup_tavernkeep_shop(flags);
     }
@@ -923,10 +923,9 @@ fn setup_shop_with_any(
             row(3108, StockWhen::PlayerHasItem(3107)),
             row(1783, StockWhen::PlayerHasItem(1782)),
             row(1785, StockWhen::PlayerHasItem(1784)),
-            // W4-f39: `:1558-1566`'s halloween masks (the Guy Fawkes /
-            // Dye Trader / Steampunk goggles set — 1736/1737/1738).
-            // `:1558-1566`: `Main.halloween` — the undertaker outfit
-            // (constants-off, no season system).
+            // W4-f39: `Chest.cs:1554-1562`: `Main.halloween` — the
+            // undertaker outfit masks (the Guy Fawkes / Dye Trader /
+            // Steampunk goggles set — 1736/1737/1738).
             row(1736, StockWhen::Halloween),
             row(1737, StockWhen::Halloween),
             row(1738, StockWhen::Halloween),
@@ -1004,8 +1003,7 @@ fn setup_shop_with_any(
         // jungle 6147, the night 1158, the hardmode+Plantera imbuing block
         // (1159/1160/1161 + the jungle 1167 + 1339), the hardmode+jungle
         // 1171 (+ the night+Plantera 1162), the ten always summon/flask
-        // rows, the two carried-item restocks and the halloween 1791
-        // (constants-off — no season).
+        // rows, the two carried-item restocks and the halloween 1791.
         16 => vec![
             row(1430, StockWhen::Always),
             row(986, StockWhen::Always),
@@ -1786,7 +1784,7 @@ fn setup_shop_with_any(
             // player may carry (5663-5667, 6148-6151, 6174). C#
             // `Player.HasItemInAnyInventory` (`:2794`) scans inventory,
             // armour, dye, miscEquips, miscDyes and the four banks
-            // (`Player.cs:55931-55969`) — the wider view, not the 58-slot
+            // (`Player.cs:56658-56697`) — the wider view, not the 58-slot
             // `HasItem` set the `PlayerHasItem` rows read.
             if TRAVEL_ARMOR_GATES
                 .iter()
@@ -1878,7 +1876,7 @@ fn setup_shop_with_any(
 /// writes at FIXED `num` slots instead of `num++` from the start: the C#
 /// jumps to 10/20/30 (the three sentry tiers), then 4/14/24/34 (the tier-2
 /// armour blocks) and 7/17/27/37 (the tier-3 armour blocks). The 10x4 grid
-/// draws slot `num74 + num75 * 10` (`Main.cs:41803-41817`), so the port must
+/// draws slot `num74 + num75 * 10` (`Main.cs:42108-42114`), so the port must
 /// return a SLOT-INDEXED stock (air in the gaps the C# leaves) rather than
 /// the dense write order. The tail's stamp is the C# final
 /// `num = num7 ? 40 : (flag ? 30 : 4)` (`:3153`), i.e. only slots `< num`
@@ -2230,7 +2228,7 @@ const DEMO_LAND_MINE: StockWhen = StockWhen::All(&[
     StockWhen::DownedPirates,
 ]);
 
-// — W4-d122: the Clothier's compound gates (`Chest.cs:1814-1988`). —
+// - W4-d122: the Clothier's compound gates (`Chest.cs:1810-1984`). -
 
 /// `Chest.cs:1824-1834`: `moonPhase == 0 && !dayTime` — the Wig pair.
 const CLOTHIER_PHASE0_NIGHT: StockWhen =
@@ -2394,7 +2392,7 @@ pub fn setup_travel_shop_with_difficulty(
     luck: f32,
     rng: &mut UnifiedRandom,
 ) -> [u16; 40] {
-    // `Main.travelShop` (`Main.cs:1779`) — the 40 slots start zeroed, which
+    // `Main.travelShop` (`Main.cs:1880`) — the 40 slots start zeroed, which
     // shop index 19's walk reads as the empty ones.
     let mut shop = [0u16; 40];
     // `:1282`: the slot count `Main.rand.Next(4, 7)`.
@@ -2975,7 +2973,7 @@ fn row(item: u16, when: StockWhen) -> ShopEntry {
 /// One Tavernkeep row (`Chest.cs:2959-3158`): the `shopCustomPrice` is a
 /// MEDAL count and `shopSpecialCurrency` is the Defender Medals id (0 —
 /// `CustomCurrencyManager.cs:17` registers it first). The price math
-/// early-returns on it (`Player.cs:35361-35365`) and the buy spends the
+/// early-returns on it (`Player.cs:35698-35702`) and the buy spends the
 /// wallet (`custom_currency.rs`).
 fn medal_row(item: u16, when: StockWhen, medals: i32) -> ShopEntry {
     ShopEntry {
@@ -2997,7 +2995,7 @@ pub fn resolve_stock(shop_index: u32, flags: &ShopFlags, inventory_ids: &[u16]) 
 
 /// The stock with its per-row price fields (`Item.shopCustomPrice` /
 /// `buyOnce` / `isAShopItem`) — the buy path prices the ROW
-/// (`Item.GetStoreValue`, `Item.cs:49901-49908`), not the kind default.
+/// (`Item.GetStoreValue`, `Item.cs:42093-42100`), not the kind default.
 /// The moon-phase-0 view; the shop open resolves the live phase through
 /// [`resolve_stock_entries_moon`].
 #[cfg(test)]
@@ -3059,7 +3057,7 @@ pub fn resolve_stock_entries_moon(
 
 /// The live shop-open view: `inventory_ids` is the 58-slot `HasItem` scan,
 /// `any_inventory_ids` the wider `HasItemInAnyInventory` scan the Travelling
-/// Merchant's Pal-Metal gate reads (`Chest.cs:2794`, `Player.cs:55931-55969`).
+/// Merchant's Pal-Metal gate reads (`Chest.cs:2794`, `Player.cs:56658-56697`).
 /// The single-player default view (`ShopNetState::default()` — see
 /// [`resolve_stock_entries_moon_any_net`] for the multiplayer-client feed).
 pub fn resolve_stock_entries_moon_any(
@@ -3212,7 +3210,7 @@ fn stock_gate(
                 !flags.zone_graveyard && moon_phase > 3 && moon_phase <= 5
             }
             StockWhen::NotGraveyardMoon67 => !flags.zone_graveyard && moon_phase > 5,
-            // `Player.cs:3823-3847` — the forest = no biome zone (the
+            // `Player.cs:3824-3834` — the forest = no biome zone (the
             // nine-zone AnyBiome list) AND above the surface.
             StockWhen::ShoppingForest => {
                 !flags.zone_dungeon
@@ -3363,7 +3361,7 @@ fn stock_gate(
     }
 }
 
-/// `Item.GetStoreValue` (`Item.cs:49901-49908`): the per-row
+/// `Item.GetStoreValue` (`Item.cs:42093-42100`): the per-row
 /// `shopCustomPrice` override wins over the instance's current `value`
 /// (the kind default after the prefix's ×value², `Item.cs:614-615` — the
 /// port carries it as `prefix::prefixed_stats(kind, prefix).value`).
@@ -3375,7 +3373,7 @@ pub fn get_store_value(instance_value: i32, shop_custom_price: Option<i32>) -> i
 /// default scaled by the prefix's value multiplier (`Item.Prefix`,
 /// `Item.cs:614-615`; the port's `ItemSlot` keeps no value field). This is
 /// what `Clone()` preserves when a sold stack re-enters the shop
-/// (`Chest.cs:699-703`, `Item.cs:49837-49840`).
+/// (`Chest.cs:695-698`, `Item.cs:40072-40155`).
 pub fn prefixed_instance_value(kind: u16, prefix: u16) -> i32 {
     crate::prefix::prefixed_stats(kind, prefix)
         .map(|s| s.value)
@@ -3395,7 +3393,7 @@ pub fn stock_row_value(entry: &ShopEntry) -> i32 {
     entry.value.unwrap_or(ITEMS[entry.item as usize].value)
 }
 
-/// `Player.GetItemExpectedPrice` (`Player.cs:35359-35396`) — the
+/// `Player.GetItemExpectedPrice` (`Player.cs:35696-35735`) — the
 /// `(calc_for_selling, calc_for_buying)` pair. The `shopSpecialCurrency
 /// != -1` early return (`:35361-35365`) lives in [`row_prices`] (the
 /// entry carries the currency id; this helper prices the plain-currency
@@ -3442,7 +3440,7 @@ pub fn get_item_expected_price(
 /// instance `value` (the `104` wire value or the kind default; `SetupShop`
 /// rows are fresh `SetDefaults` instances, prefix 0). A special-currency
 /// row (the Tavernkeep's medals) takes the
-/// `:35361-35365` early return: `CustomCurrencySystem.GetItemExpectedPrice`
+/// `:35698-35702` early return: `CustomCurrencySystem.GetItemExpectedPrice`
 /// (`CustomCurrencySystem.cs:265-270`) stamps BOTH halves with the raw
 /// store value — no discount, no mood, no buyOnce divide.
 fn row_prices(entry: &ShopEntry, discount_available: bool, price_adjustment: f32) -> (i64, i64) {
@@ -3714,7 +3712,7 @@ pub fn add_shop_lines(
     let store = get_store_value(value, ctx.shop_custom_price);
     // `:20456-20460` - the special-currency arm runs BEFORE the `num > 0`
     // gate. `Player.GetItemExpectedPrice` early-returns the RAW store value
-    // for both halves (`Player.cs:35361-35365` -> `CustomCurrencySystem.cs:
+    // for both halves (`Player.cs:35698-35702` -> `CustomCurrencySystem.cs:
     // 265-270`): no discount, no mood, no buyOnce divide.
     // `GetPriceText(price: num * EstimateDisplayStack)` writes the
     // "Buy price: <raw> <currency>" line. `Main.cs:20459` stamps lineColors
@@ -4222,7 +4220,7 @@ mod tests {
         let base = resolve_stock(1, &ShopFlags::default(), &[]);
         assert!(!base.contains(&5643), "no party, no glowstick");
         let flags = ShopFlags {
-            party_up: true,
+            party_is_up: true,
             ..Default::default()
         };
         let stock = resolve_stock(1, &flags, &[]);
@@ -4230,7 +4228,7 @@ mod tests {
         // The C#'s row order: 5643 sits after the night row's slot and
         // before the downedBoss3 row (346).
         let flags2 = ShopFlags {
-            party_up: true,
+            party_is_up: true,
             night: true,
             downed_boss3: true,
             ..Default::default()
@@ -4266,7 +4264,7 @@ mod tests {
         assert!(night.contains(&4552) && !night.contains(&1449));
         // The party + lantern night: the full C# order.
         let flags = ShopFlags {
-            party_up: true,
+            party_is_up: true,
             lanterns_up: true,
             ..Default::default()
         };
@@ -5300,7 +5298,7 @@ mod tests {
 
     #[test]
     fn the_store_value_prefers_the_shop_custom_price() {
-        // `Item.cs:49901-49908`: `shopCustomPrice ?? value`.
+        // `Item.cs:42093-42100`: `shopCustomPrice ?? value`.
         assert_eq!(get_store_value(40000, None), 40000);
         assert_eq!(get_store_value(40000, Some(50)), 50);
     }
@@ -5308,7 +5306,7 @@ mod tests {
     #[test]
     fn the_stock_row_prices_the_row_not_the_kind() {
         // The buy charge (`ItemSlot.cs:2060`) rides the row's
-        // `shopCustomPrice` override (`Item.cs:49901-49908`).
+        // `shopCustomPrice` override (`Item.cs:42093-42100`).
         let custom = ShopEntry {
             item: 88,
             when: StockWhen::Always,
@@ -5340,7 +5338,7 @@ mod tests {
 
     /// G4-1 - `Item.value` from the `104` `ShopOverride`
     /// (`MessageBuffer.cs:3727-3732`) is the instance value the buy charge
-    /// must price; `shopCustomPrice` still wins (`Item.cs:49901-49908`).
+    /// must price; `shopCustomPrice` still wins (`Item.cs:42093-42100`).
     #[test]
     fn g4_1_the_wire_instance_value_reaches_the_buy_charge() {
         let wire = ShopEntry {
@@ -5360,7 +5358,7 @@ mod tests {
 
     /// The Tavernkeep's shop (`case 21`, W4-d123, `Chest.cs:2959-3158`):
     /// the two-tier gates, the mug's price ladder and the medal rows'
-    /// raw pricing (`Player.cs:35361-35365`'s early return).
+    /// raw pricing (`Player.cs:35698-35702`'s early return).
     #[test]
     fn the_tavernkeep_shop_gates_the_sentry_tiers() {
         // Pre-hardmode: the four head rows at slots 0..3 and the tier-1 sentry
@@ -6919,7 +6917,7 @@ mod w4_d122_tavernkeep_tests {
         assert_eq!(mug(&both), 40000, "num7 wins over flag");
     }
 
-    /// The raw-price early return (`Player.cs:35361-35365` →
+    /// The raw-price early return (`Player.cs:35698-35702` →
     /// `CustomCurrencySystem.cs:265-270`): a medal row's buy AND sell
     /// halves are the raw store value — the mood and the Discount Card
     /// never touch it. Written, not run (code-only).

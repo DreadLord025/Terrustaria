@@ -93,6 +93,13 @@ pub struct World {
     /// `Main.expertMode` (`Main.cs:2899-2926`) match C# in Journey worlds.
     /// `None` = no override (derive from `game_mode`). Runtime-only.
     pub difficulty_override: Option<f32>,
+    /// c27578 — `CreativePowers.SpawnRateSliderPerPlayerPower` state for the
+    /// nearest player while in a Journey world (`Main.IsJourneyMode`,
+    /// `game_mode == 3`): `Some((spawns_disabled, remapped_multiplier))`.
+    /// Read by the tombstone 85 ghost roll (`WorldGen.cs:44156-44171`:
+    /// disabled → `num13 = 0`, else `max(1, (int)(num13 / value))`).
+    /// `None` = not Journey / power locked. Runtime-only (not persisted).
+    pub journey_spawn_rate: Option<(bool, f32)>,
     /// `WorldGen.growGrassUnderground` (`WorldGen.cs:4421`): set by the
     /// `UpdateWorld` loops for the not-the-bees / remix world shapes so
     /// `SpreadGrass` may convert dirt below `worldSurface`; cleared after the
@@ -1325,6 +1332,7 @@ impl World {
             tile_object_random_cache: None,
             allowed_to_spread_infections: true,
             difficulty_override: None,
+            journey_spawn_rate: None,
             grow_grass_underground: false,
             ignore_solids: false,
             // `Main.cs:7750` — the boot table holds the RollingCactus 484

@@ -11,7 +11,9 @@ use super::{
     WALL_UNBREAKABLE,
 };
 use crate::tile::{LiquidKind, Tile, FLAG_ACTIVE, FLAG_ACTUATOR, FLAG_HALF_BRICK};
-use crate::tile_entities::{TeData, TeKind};
+use crate::tile_entities::{
+    TeData, TeKind, SENSOR_HONEY, SENSOR_LAVA, SENSOR_LIQUID, SENSOR_PLAYER_ABOVE, SENSOR_WATER,
+};
 use crate::tiledata as td;
 use crate::unified_random::UnifiedRandom;
 use crate::world::World;
@@ -408,6 +410,14 @@ pub struct TileKill {
     /// core records the lamp's cell; the app drains it through its wiring
     /// pool (`Wiring::poke_logic_gate`).
     pub poke_gates: Vec<(i32, i32)>,
+    /// c27563-c27566 — the lit logic sensors (423) torn down by
+    /// `TELogicSensor.Kill` (`TELogicSensor.cs:338-379`, called from
+    /// `WorldGen.cs:64498-64501`): when the check is PlayerAbove/Water/Lava/
+    /// Honey/Liquid and the stored `On` is set, the C# runs `Wiring.HitSwitch`
+    /// + `NetMessage.SendData(59)` with `blockPlayerTeleportationForOneIteration`
+    /// set for the PlayerAbove kind (`:342`/`:369`). `(x, y, player_above)` in
+    /// play order; the app drains it through its wiring pool + `59` send.
+    pub sensor_pulses: Vec<(i32, i32, bool)>,
     /// ED-09 — every nested `KillTile` cell's per-cell drop source (the
     /// cascade's `KillTile_DropItems`, `WorldGen.cs:64489-64493`). Also carries
     /// the torches `CheckTorch` removed while re-framing (`:86178`) — ED-06.
@@ -447,6 +457,13 @@ pub struct TileKill {
     /// dust loop from it (liquid/growth/placement `KillTile` calls run the
     /// same `WorldGen.KillTile` body as the player break).
     pub hit_cells: Vec<(i32, i32, Tile)>,
+    /// c27571 — the per-cell `TileFrame` liquid wakes the C# runs inline
+    /// (`WorldGen.cs:82853-82856`: `if (tile.liquid > 0 && Main.netMode != 1
+    /// && !generatingWorld) Liquid.AddWater(i, j);`) in `SquareTileFrame`
+    /// visit order. The core records each framed cell that held liquid when no
+    /// hook is installed; the app drains them through `LiquidSystem::add_water`
+    /// in the kill resolvers.
+    pub liquid_wakes: Vec<(i32, i32)>,
 }
 
 // The ring walk's re-entrancy cap (`square_tile_frame` → the check → the
@@ -454,6 +471,15 @@ pub struct TileKill {
 // the objects dying; the cap guards the port's pathologies).
 thread_local! {
     static RING_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+// c27567/c27569 — the `Framing_CheckTile`/`CheckSign`/`CheckWeaponsRack`
+// teardown kill loop's re-entrancy guard: each nested per-cell `KillTile` of
+// the same furniture reaches `anchor_teardown` again while the outer loop is
+// still clearing the region. C#'s `if (WorldGen.destroyObject) return;`
+// (`TEDisplayDoll.cs:287-290`, `TEHatRack.cs:120-123`) suppresses those.
+thread_local! {
+    static ANCHOR_TEARDOWN_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// RAII reset for the re-entrancy caps. A `Drop` restores the previous depth
@@ -674,6 +700,23 @@ pub fn kill_tile_with_chests_net(
     let result = kill_tile_with_chests(world, x, y, no_item, rng, chest_holds_items);
     NET_CLIENT_KILL.with(|f| f.set(prev));
     result
+}
+
+/// Runs `f` with the `Main.netMode == 1` kill gate set (c27644): the
+/// replicated client edit replay (`S2c::Edit` / `apply_edit_styled`) runs the
+/// `Check*` side effects under `Main.netMode == 1`, so the arms inside the C#
+/// `netMode != 1 && !generatingWorld` block (CheckOrb's case-31 flags/notify)
+/// stay silent. RAII-restores the previous value on exit.
+pub fn with_net_client_kill<T>(net_client: bool, f: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            NET_CLIENT_KILL.with(|c| c.set(self.0));
+        }
+    }
+    let prev = NET_CLIENT_KILL.with(|c| c.replace(net_client));
+    let _restore = Restore(prev);
+    f()
 }
 
 /// `WorldGen.KillTile(i, j, fail: true, effectOnly: true)`'s record half
@@ -1320,7 +1363,17 @@ fn kill_tile_cascading(
     };
     if let Some(k) = cleared {
         kill.kind = k;
-        if let Some(drop) = anchor_teardown(world, x, y, k, &head) {
+        if let Some(drop) = anchor_teardown(
+            world,
+            x,
+            y,
+            k,
+            &head,
+            &mut kill,
+            destroy_object,
+            rng,
+            chest_holds_items,
+        ) {
             kill.object_drops.push(drop);
         }
     }
@@ -1406,12 +1459,14 @@ pub(crate) fn merge_cascade_record(kill: &mut TileKill, inner: TileKill) {
     kill.check_sounds.extend(inner.check_sounds);
     kill.check_cues.extend(inner.check_cues);
     kill.poke_gates.extend(inner.poke_gates);
+    kill.sensor_pulses.extend(inner.sensor_pulses);
     kill.cell_kills.extend(inner.cell_kills);
     kill.ghost_summons.extend(inner.ghost_summons);
     kill.super_npc_spawns.extend(inner.super_npc_spawns);
     kill.super_projectile_spawns.extend(inner.super_projectile_spawns);
     kill.boulder_projectiles.extend(inner.boulder_projectiles);
     kill.hit_cells.extend(inner.hit_cells);
+    kill.liquid_wakes.extend(inner.liquid_wakes);
 }
 
 /// The `KillTile` TE item arms' anchor decode (`WorldGen.cs:64284-64319`):
@@ -1722,7 +1777,18 @@ fn mannequin_drop_event(
 /// region here (the C# `CheckSign`/`Framing_CheckTile` `destroyObject` kill
 /// loop), so a later hit on a leftover cell cannot happen and the furniture
 /// drop fires exactly once per object.
-fn anchor_teardown(world: &mut World, x: i32, y: i32, kind: u16, head: &Tile) -> Option<ObjectDrop> {
+fn anchor_teardown(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    kind: u16,
+    head: &Tile,
+    kill: &mut TileKill,
+    destroy_object: &mut bool,
+    rng: &mut UnifiedRandom,
+    chest_holds_items: &dyn Fn(i32, i32) -> bool,
+) -> Option<ObjectDrop> {
+    let in_teardown_loop = ANCHOR_TEARDOWN_DEPTH.with(|d| d.get() > 0);
     match kind {
         // The C# arms gate on the PRE-clear `tile.type` (`:64324`/`:64502`/
         // `:64506`) — the removed kind carries it.
@@ -1763,6 +1829,9 @@ fn anchor_teardown(world: &mut World, x: i32, y: i32, kind: u16, head: &Tile) ->
         // port's `remove_tile` clears the cells only and leaves those
         // per-cell effects to the outer kill.
         395 | 471 => {
+            if in_teardown_loop {
+                return None;
+            }
             let (ox, oy, te) = te_break_origin(kind, x, y, head.frame_x, head.frame_y)?;
             if world
                 .tile_entities
@@ -1771,19 +1840,39 @@ fn anchor_teardown(world: &mut World, x: i32, y: i32, kind: u16, head: &Tile) ->
             {
                 world.tile_entities.remove_at(ox as i16, oy as i16);
             }
-            // `WorldGen.cs:43680-43686` (`num..num+2` × `num3..num4`) /
-            // `TEWeaponsRack.cs:110-123` (`num3..num3+3` × `num4..num4+3`).
+            // c27567/c27569 — `WorldGen.cs:43680-43686` (`num..num+2` ×
+            // `num3..num4`) / `TEWeaponsRack.cs:110-123` (`num3..num3+3` ×
+            // `num4..num4+3`): C# runs a full `WorldGen.KillTile` per cell
+            // inside `destroyObject = true ... false` (`WorldGen.cs:44113-
+            // 44123` / `TEWeaponsRack.cs:111-124`), so replay each cell
+            // through the cascading kill under the flag instead of bare
+            // `remove_tile` (per-cell sound/dust/reframe records).
             let (wdt, hgt) = if kind == 395 { (2, 2) } else { (3, 3) };
+            *destroy_object = true;
+            let _depth = enter_depth(&ANCHOR_TEARDOWN_DEPTH, 1);
             for cx in ox..ox + wdt {
                 for cy in oy..oy + hgt {
                     if world
                         .tile(cx, cy)
                         .is_some_and(|t| t.active() && t.kind == kind)
                     {
-                        let _ = remove_tile(world, cx, cy);
+                        if let Some(inner) = kill_tile_cascading(
+                            world,
+                            cx,
+                            cy,
+                            false,
+                            destroy_object,
+                            rng,
+                            chest_holds_items,
+                            None,
+                        ) {
+                            merge_cascade_record(kill, inner);
+                        }
                     }
                 }
             }
+            drop(_depth);
+            *destroy_object = false;
             let item = if kind == 395 { 3270 } else { 2699 };
             Some(ObjectDrop { prefix: None,
                 style: 0, tile_kind: kind,
@@ -1808,16 +1897,32 @@ fn anchor_teardown(world: &mut World, x: i32, y: i32, kind: u16, head: &Tile) ->
             None
         }
         // `WorldGen.cs:64498-64501` — `if (tile.type == 423) TELogicSensor.Kill(i, j)`.
-        // The sensor is a 1x1 entity at the broken cell; the C# `Kill` also pulses
-        // `Wiring.HitSwitch` when a liquid/player-above check is lit, but the core
-        // cascade has no wiring handle, so only the entity teardown is ported.
+        // `TELogicSensor.cs:338-379`: a lit PlayerAbove/Water/Lava/Honey/Liquid
+        // sensor pulses `Wiring.HitSwitch(result.Position.X, result.Position.Y)`
+        // + `NetMessage.SendData(59)` with
+        // `blockPlayerTeleportationForOneIteration` set for the PlayerAbove check
+        // (`:342`/`:366-369`), then the entity is removed. The core has no wiring
+        // handle: record the pulse in `sensor_pulses` for the app to replay.
         423 => {
-            if world
-                .tile_entities
-                .get_at(x as i16, y as i16)
-                .is_some_and(|e| e.kind == TeKind::LogicSensor)
-            {
-                world.tile_entities.remove_at(x as i16, y as i16);
+            if let Some(e) = world.tile_entities.get_at(x as i16, y as i16) {
+                if e.kind == TeKind::LogicSensor {
+                    if let TeData::Logic { check, on, .. } = &e.data {
+                        if *on
+                            && matches!(
+                                *check,
+                                SENSOR_PLAYER_ABOVE
+                                    | SENSOR_WATER
+                                    | SENSOR_LAVA
+                                    | SENSOR_HONEY
+                                    | SENSOR_LIQUID
+                            )
+                        {
+                            kill.sensor_pulses
+                                .push((x, y, *check == SENSOR_PLAYER_ABOVE));
+                        }
+                    }
+                    world.tile_entities.remove_at(x as i16, y as i16);
+                }
             }
             None
         }
@@ -1836,6 +1941,9 @@ fn anchor_teardown(world: &mut World, x: i32, y: i32, kind: u16, head: &Tile) ->
         // under the `destroyObject` flag); the port's `remove_tile` clears
         // the cells only.
         470 | 475 => {
+            if in_teardown_loop {
+                return None;
+            }
             let (ox, oy, te) = te_break_origin(kind, x, y, head.frame_x, head.frame_y)?;
             if world
                 .tile_entities
@@ -1843,19 +1951,6 @@ fn anchor_teardown(world: &mut World, x: i32, y: i32, kind: u16, head: &Tile) ->
                 .is_some_and(|e| e.kind == te)
             {
                 world.tile_entities.remove_at(ox as i16, oy as i16);
-            }
-            // `TEDisplayDoll.cs:326-335` (`num..num+2` × `num2..num2+3`) /
-            // `TEHatRack.cs:152-161` (`num..num+3` × `num2..num2+4`).
-            let (wdt, hgt) = if kind == 470 { (2, 3) } else { (3, 4) };
-            for cx in ox..ox + wdt {
-                for cy in oy..oy + hgt {
-                    if world
-                        .tile(cx, cy)
-                        .is_some_and(|t| t.active() && t.kind == kind)
-                    {
-                        let _ = remove_tile(world, cx, cy);
-                    }
-                }
             }
             let item = if kind == 470 {
                 if i32::from(head.frame_x) / 72 != 1 {
@@ -1866,18 +1961,56 @@ fn anchor_teardown(world: &mut World, x: i32, y: i32, kind: u16, head: &Tile) ->
             } else {
                 3977
             };
-            Some(ObjectDrop { prefix: None,
+            // C# `Framing_CheckTile` drops the furniture item BEFORE the kill
+            // loop (`TEDisplayDoll.cs:317-324`, `TEHatRack.cs:150`).
+            kill.object_drops.push(ObjectDrop { prefix: None,
                 style: 0, tile_kind: kind,
                 x: ox,
                 y: oy,
                 item: Some(item),
-            })
+            });
+            // c27567 — `TEDisplayDoll.cs:325-336` (`num..num+2` ×
+            // `num2..num2+3`) / `TEHatRack.cs:151-162` (`num..num+3` ×
+            // `num2..num2+4`): C# runs a full `WorldGen.KillTile` per cell
+            // under `destroyObject = true ... false`; replay each cell
+            // through the cascading kill under the flag (no bare
+            // `remove_tile`; the re-entered teardown is suppressed above).
+            let (wdt, hgt) = if kind == 470 { (2, 3) } else { (3, 4) };
+            *destroy_object = true;
+            let _depth = enter_depth(&ANCHOR_TEARDOWN_DEPTH, 1);
+            for cx in ox..ox + wdt {
+                for cy in oy..oy + hgt {
+                    if world
+                        .tile(cx, cy)
+                        .is_some_and(|t| t.active() && t.kind == kind)
+                    {
+                        if let Some(inner) = kill_tile_cascading(
+                            world,
+                            cx,
+                            cy,
+                            false,
+                            destroy_object,
+                            rng,
+                            chest_holds_items,
+                            None,
+                        ) {
+                            merge_cascade_record(kill, inner);
+                        }
+                    }
+                }
+            }
+            drop(_depth);
+            *destroy_object = false;
+            None
         }
         // `TETeleportationPylon.Framing_CheckTile` (`TETeleportationPylon.cs:
         // 58-109`): the 3x4 pylon's origin is `frameX/18 % 3` / `frameY/18 % 4`
         // back from the hit cell; the entity dies and the style's pylon item
         // (`GetPylonItemTypeFromTileStyle`) drops at the origin.
         597 => {
+            if in_teardown_loop {
+                return None;
+            }
             let ox = x - i32::from(head.frame_x) / 18 % 3;
             let oy = y - i32::from(head.frame_y) / 18 % 4;
             if world
@@ -1886,16 +2019,6 @@ fn anchor_teardown(world: &mut World, x: i32, y: i32, kind: u16, head: &Tile) ->
                 .is_some_and(|e| e.kind == TeKind::TeleportationPylon)
             {
                 world.tile_entities.remove_at(ox as i16, oy as i16);
-            }
-            for cx in ox..ox + 3 {
-                for cy in oy..oy + 4 {
-                    if world
-                        .tile(cx, cy)
-                        .is_some_and(|t| t.active() && t.kind == 597)
-                    {
-                        let _ = remove_tile(world, cx, cy);
-                    }
-                }
             }
             let style = i32::from(head.frame_x) / 54;
             let item = match style {
@@ -1911,12 +2034,43 @@ fn anchor_teardown(world: &mut World, x: i32, y: i32, kind: u16, head: &Tile) ->
                 10 => 5653,
                 _ => 4876,
             };
-            Some(ObjectDrop { prefix: None,
+            // `TETeleportationPylon.cs:96` — the pylon item drops BEFORE the
+            // 3x4 kill loop.
+            kill.object_drops.push(ObjectDrop { prefix: None,
                 style, tile_kind: 597,
                 x: ox,
                 y: oy,
                 item: Some(item),
-            })
+            });
+            // c27569 — `TETeleportationPylon.cs:97-108`: full `WorldGen.KillTile`
+            // per cell inside `destroyObject = true ... false`; replay each cell
+            // through the cascading kill under the flag (no bare `remove_tile`).
+            *destroy_object = true;
+            let _depth = enter_depth(&ANCHOR_TEARDOWN_DEPTH, 1);
+            for cx in ox..ox + 3 {
+                for cy in oy..oy + 4 {
+                    if world
+                        .tile(cx, cy)
+                        .is_some_and(|t| t.active() && t.kind == 597)
+                    {
+                        if let Some(inner) = kill_tile_cascading(
+                            world,
+                            cx,
+                            cy,
+                            false,
+                            destroy_object,
+                            rng,
+                            chest_holds_items,
+                            None,
+                        ) {
+                            merge_cascade_record(kill, inner);
+                        }
+                    }
+                }
+            }
+            drop(_depth);
+            *destroy_object = false;
+            None
         }
         _ => None,
     }
@@ -2196,6 +2350,13 @@ fn square_tile_frame_ordered(
         if let Some(h) = hook.as_mut() {
             let f: &mut dyn FnMut(&mut World, &mut UnifiedRandom, i32, i32) = &mut **h;
             f(world, rng, cx, cy);
+        } else if !net_client_kill() && !generating_or_loading_frame() && cell.liquid > 0 {
+            // c27571 — `WorldGen.cs:82853-82856` (the per-cell
+            // `Liquid.AddWater(cx, cy)` at the `TileFrame` entry): the core
+            // has no `LiquidSystem` handle here, so record the cell in
+            // `SQUARE_FRAME_ORDER` visit order for the app's kill drains
+            // (`TileKill::liquid_wakes`).
+            kill.liquid_wakes.push((cx, cy));
         }
         let Some(cell) = world.tile(cx, cy).copied() else {
             continue;
@@ -2575,7 +2736,10 @@ fn square_tile_frame_ordered(
             // `CheckOrb`'s case-31 drop roll (`WorldGen.cs:54762-54771` kill
             // loop → `:54788`/`:54818` `Main.rand.Next(5)`): drawn here, AFTER
             // the 2x2 cells are killed, not inside `check_object` (c27642).
-            if cell_kind == 31 {
+            // c27644 — the whole case-31 drop switch sits inside
+            // `if (Main.netMode != 1 && !generatingWorld)` (`:54772`): no
+            // roll on a client / during worldgen.
+            if cell_kind == 31 && !net_client_kill() && !generating_or_loading_frame() {
                 let crimson = i32::from(cell.frame_x) >= 36;
                 if let Some(drop) = check_drop.as_mut() {
                     drop.item = Some(orb_case31_item(crimson, !world.shadow_orb_smashed, rng));
@@ -2611,20 +2775,28 @@ fn square_tile_frame_ordered(
             // `CheckOrb`'s case-31 flags (`WorldGen.cs:54846-54847`): set
             // AFTER the drop switch; the summon-half selector (`:54296-54318`)
             // and the SMASHING_POPPET notify (`:54885`) ride the same arm.
-            if cell_kind == 31 {
+            // c27644 — the flags sit inside `if (Main.netMode != 1 &&
+            // !generatingWorld)` (`:54772`): a replicated client break
+            // (`net_client_kill`) or a worldgen pass must not touch them.
+            if cell_kind == 31 && !net_client_kill() && !generating_or_loading_frame() {
                 world.shadow_orb_smashed = true;
                 world.shadow_orb_count += 1;
                 world.orb_smash_crimson = i32::from(cell.frame_x) >= 36;
                 world.orb_smash_notify_pending = true;
             }
-            // c2997 — `CheckSign`'s case 85 tail (`WorldGen.cs:44146-44181`):
-            // after the 2x2 kill loop + `Item.NewItem`, the tombstone draws
-            // `genRand.Next(num13)` (8 Classic / 4 Expert / 2 Master; Journey's
-            // spawn-rate slider is unmodelled, num13 stays 8) and on a 0
-            // requests `NPC.SpawnOnPlayer(plr, 316)` while fewer than two 316s
-            // live. The draw runs inline on the active stream (same position
-            // as C#); the spawn request rides `kill.ghost_summons`.
-            if cell_kind == 85 && plan.drop.is_some_and(|d| d.tile_kind == 85) {
+            // c2997 / c27578 — `CheckSign`'s case 85 tail (`WorldGen.cs:44146-
+            // 44181`): after the 2x2 kill loop + `Item.NewItem`, the tombstone
+            // draws `genRand.Next(num13)` (8 Classic / 4 Expert / 2 Master,
+            // FTW raises Difficulty one step; Journey's spawn-rate slider can
+            // zero or scale num13) and on a 0 requests `NPC.SpawnOnPlayer(plr,
+            // 316)` while fewer than two 316s live. The draw runs inline on
+            // the active stream (same position as C#); the spawn request rides
+            // `kill.ghost_summons`. The client (`Main.netMode == 1`) breaks
+            // before the roll (`:44142-44145`).
+            if cell_kind == 85
+                && plan.drop.is_some_and(|d| d.tile_kind == 85)
+                && !net_client_kill()
+            {
                 // c27581 — `Main.Difficulty` (`Main.cs:2702-2726`): GameMode
                 // 1 = Expert, 2 = Master (`GameDifficultyLevel` 2/3), then
                 // `if (getGoodWorld) num++` (`:2721-2724`, `FOR_THE_WORTHY`).
@@ -2637,38 +2809,27 @@ fn square_tile_frame_ordered(
                 if world.seeds.contains(crate::seeds::SeedFlags::FOR_THE_WORTHY) {
                     difficulty_level += 1;
                 }
-                let num13 = if difficulty_level >= 2 {
+                let mut num13 = if difficulty_level >= 2 {
                     2
                 } else if difficulty_level >= 1 {
                     4
                 } else {
                     8
                 };
+                // c27578 — `WorldGen.cs:44156-44171`: Journey
+                // `SpawnRateSliderPerPlayerPower` for the nearest player:
+                // disable → `num13 = 0` (skips the draw), else
+                // `Math.Max(1, (int)((float)num13 / value))`.
+                if let Some((disabled, multiplier)) = world.journey_spawn_rate {
+                    num13 = if disabled {
+                        0
+                    } else {
+                        std::cmp::max(1, (num13 as f32 / multiplier) as i32)
+                    };
+                }
                 if num13 > 0 && rng.next_range(0, num13) == 0 {
                     kill.ghost_summons.push((cx, cy));
                 }
-            }
-            if let Some(pile) = check_pile {
-                kill.pile_events.push(pile);
-            }
-        } else if matches!(cell_kind, 693 | 694) {
-            // c27576 — `CheckStalactiteEcho` (`WorldGen.cs:39309-39354`) has
-            // no `destroyObject` entry guard (it is in the unguarded list),
-            // but its own kill loop runs inside `destroyObject = true` /
-            // `false` (`:39340-39348`) and the style drop follows that loop
-            // (`:39349-39353`).
-            *destroy_object = true;
-            kill_plan_cells(
-                world,
-                &plan.cells,
-                destroy_object,
-                kill,
-                rng,
-                chest_holds_items,
-            );
-            *destroy_object = false;
-            if let Some(drop) = check_drop {
-                kill.object_drops.push(drop);
             }
             if let Some(pile) = check_pile {
                 kill.pile_events.push(pile);
@@ -8888,16 +9049,14 @@ fn check_3x2(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> 
     } else if kind == 488 {
         // :49553 — `Item.NewItem(…, 9, genRand.Next(10, 21))`: the wood stack
         // count rides the app's genRand seam (the trigger cell's position).
-        // c3000 — `Check3x2`'s tail also calls the side effect
+        // c3000 / c27673 — `Check3x2`'s tail also calls the side effect
         // `mysticLogsEvent.FallenLogDestroyed()` after the 5x5 `TileFrame`
         // ring (`WorldGen.cs:50370-50373`: `if (type == 488)
         // mysticLogsEvent.FallenLogDestroyed();`), which rescans the overworld
         // for logs and sets `NPC.Spawner.fairyLog`
-        // (`MysticLogFairiesEvent.cs:127-166`). The port has no
-        // `MysticLogFairiesEvent` (nor `NPC.Spawner.fairyLog`), so the call
-        // has nowhere to land: cross-file remainder (event module + the
-        // `Main.cs:66806`/`:67068` clock hooks + `WorldGen.cs:3259`/`:6945`
-        // load/clear hooks + the app spawner).
+        // (`MysticLogFairiesEvent.cs:127-166`). Ported in tr-app
+        // (`world_events::update_time_mystic_log`/`fallen_log_destroyed`,
+        // wired from `world_sim/editing.rs` when a 488 pile event lands).
         Some(PileLootEvent {
             kind: 488,
             frame_x,

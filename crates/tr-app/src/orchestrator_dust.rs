@@ -1159,8 +1159,8 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), bare.next_range(0, 1000));
     }
 
-    /// W4-e4 — site 2893: the Next(0,2) gate, the gore ARGUMENT pair + the
-    /// two `NewGore` velocity kicks (the body rolls stay d55/g17's), then 7
+    /// W4-e4 — site 2906: the Next(0,2) gate, the gore 1218 spawn (argument
+    /// pair + the two `NewGore` velocity kicks, `Gore.cs:1401-1402`), then 7
     /// dusts each with a Next(3) noGravity gate. The mirror replays the exact
     /// draw sequence.
     #[test]
@@ -1169,17 +1169,18 @@ mod tests {
         let c = ctx();
         let s = settings();
         let mut pool = DustPool::new();
+        let mut gore = tr_core::gore::GorePool::new();
         let mut rng = UnifiedRandom::new(23);
         let mut mirror = UnifiedRandom::new(23);
         let mut mpool = DustPool::new();
-        classy_cane(&s, &mut rng, &mut pool, &c, &w);
+        classy_cane(&s, &mut rng, &mut pool, &mut gore, &c, &w);
         let pos = Vec2::new(s.position.x - 10.0, s.position.y - 10.0);
         let num4 = mirror.next_range(0, 2) as usize;
         for _ in 0..num4 {
             let _gx = mirror.next_max(20);
             let _gy = mirror.next_max(20);
-            // `Gore.NewGore`'s two velocity kicks (`Gore.cs:1327-1328`) ride
-            // BEFORE the `:2889` velocity overwrite (production replays them).
+            // `Gore.NewGore`'s two velocity kicks (`Gore.cs:1401-1402`) ride
+            // BEFORE the `:2902` velocity overwrite (production replays them).
             let _gy_kick = mirror.next_range(10, 31);
             let _gx_kick = mirror.next_range(-20, 21);
             let _vx = mirror.next_range(-10, 11);
@@ -1198,7 +1199,64 @@ mod tests {
             expect += 1;
         }
         assert_eq!(active(&pool).len(), expect);
+        // The gore 1218 body (`:2901-2902`) is spawned, one per gate pass.
+        let live: Vec<_> = gore.slots().iter().filter(|g| g.active).collect();
+        assert_eq!(live.len(), num4);
+        for g in live {
+            assert_eq!(g.gore_type, 1218);
+            assert!(g.velocity.y <= -3.0);
+        }
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
+    }
+
+    /// W4-e4 — `Gore.cs:1366-1373`/`:1401-1402` + `:2901-2902`: while paused /
+    /// generating `Gore.NewGore` returns 600 BEFORE its two velocity kicks;
+    /// the argument pair (`Next(20)`×2) and the velocity-overwrite draws
+    /// (`Next(-10, 11)` + `Next(6)`) still roll, and no gore becomes active.
+    #[test]
+    fn w4_e4_classy_cane_gore_kicks_follow_the_new_gore_guards() {
+        let w = world();
+        let s = settings();
+        let pos = Vec2::new(s.position.x - 10.0, s.position.y - 10.0);
+        for (paused, generating) in [(true, false), (false, true), (false, false)] {
+            let mut c = ctx();
+            c.game_paused = paused;
+            c.generating = generating;
+            let mut saw_gore = false;
+            for seed in 0..64 {
+                let mut pool = DustPool::new();
+                let mut gore = tr_core::gore::GorePool::new();
+                let mut rng = UnifiedRandom::new(seed);
+                classy_cane(&s, &mut rng, &mut pool, &mut gore, &c, &w);
+                let live = gore.slots().iter().filter(|g| g.active).count();
+                let mut probe = UnifiedRandom::new(seed);
+                let mut mpool = DustPool::new();
+                let num4 = probe.next_range(0, 2) as usize;
+                if paused || generating {
+                    assert_eq!(live, 0, "paused/generating refuses the gore body");
+                } else {
+                    saw_gore |= live > 0;
+                }
+                for _ in 0..num4 {
+                    probe.next_max(20);
+                    probe.next_max(20);
+                    if !(paused || generating) {
+                        probe.next_range(10, 31);
+                        probe.next_range(-20, 21);
+                    }
+                    probe.next_range(-10, 11);
+                    probe.next_max(6);
+                }
+                for _ in 0..7 {
+                    mpool.new_dust(&mut probe, &c, &w, pos, 20, 20, 10, 0.0, -1.0, 80, Color::default(), 1.1);
+                    probe.next_max(3);
+                }
+                assert_eq!(rng.peek(), probe.peek(), "paused {paused} generating {generating} seed {seed}");
+            }
+            if !(paused || generating) {
+                assert!(saw_gore, "the Next(0,2) gate fires within 64 seeds");
+            }
+        }
     }
 
     /// W4-e4 — sites 2997/3000/3058/3061: six Next(2) gates (2 + 4),

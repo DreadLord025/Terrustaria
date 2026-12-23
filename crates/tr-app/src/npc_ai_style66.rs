@@ -1,7 +1,9 @@
 //! The aiStyle-66 family — the crawling critters (`NPC.AI()`'s
-//! `else if (this.aiStyle == 66)` arm, `NPC.cs:34253-34347`). S1-D-3,
+//! `else if (this.aiStyle == 66)` arm, `NPC.cs:34611-34706`). S1-D-3,
 //! aiStyle-66 round, CODE-ONLY MODE (no compiler invoked; the witness
-//! tests below are written, not run).
+//! tests below are written, not run). Some inline `:NNNNN` comments below
+//! predate the 1.4.6.2 decompile — the full `NPC.cs:...` anchors and the
+//! 1.4.6.2 arm `34611-34706` are authoritative.
 //!
 //! NOT the projectile aiStyle 66 — that is the Twins-minion arm
 //! (`Projectile.cs:29604-30161`, landed S1-D-4b-6,
@@ -19,7 +21,7 @@
 //! * **GoldWorm 448** (`ID/NPCID.cs:11569`; row `:14332-14346`) — 10×4,
 //!   slots 0.1, catchItem 2895, friendly, rarity 3. The only
 //!   `NPCID.Sets.IsGoldCritter` member of the family
-//!   (`ID/NPCID.cs:10126`).
+//!   (`ID/NPCID.cs:4458`).
 //! * **EnchantedNightcrawler 484 / Grubby 485 / Sluggy 486 / Buggy 487**
 //!   (`ID/NPCID.cs:11641-11647`; the RANGE row
 //!   `this.type >= 484 && this.type <= 487`, `:14576-14589`) — 10×4,
@@ -116,13 +118,13 @@
 //! a cloned stream and compare the full state.
 //!
 //! The per-tick draw OUTSIDE the arm: `UpdateNPC_CastLights`
-//! (`NPC.cs:92343-92414`, called BEFORE `AI()` in `UpdateNPC`) arms the
-//! `IsGoldCritter` set (`:92345-92368`) — of this family only **448** is
-//! a member (`ID/NPCID.cs:10126`). [`gold_worm_sparkle`] ports that
-//! gate: the `Next(300)` (`:92361`) is drawn whenever the tile light's
-//! max channel > 20 (`:92349`), and succeeds when `< max/30` (integer
-//! divide, `:92360`). On success the C# spawns ONE dust 43
-//! (`:92363-92364`, alpha 254, yellow, scale 0.5, velocity zeroed) —
+//! (`NPC.cs:93610-93635`, called BEFORE `AI()` in `UpdateNPC`) arms the
+//! `IsGoldCritter` set (`:93612-93635`) — of this family only **448** is
+//! a member (`ID/NPCID.cs:4458`). [`gold_worm_sparkle`] ports that
+//! gate: the `Next(300)` (`:93628`) is drawn whenever the tile light's
+//! max channel > 20 (`:93616`), and succeeds when `< max/30` (integer
+//! divide, `:93627`). On success the C# spawns ONE dust 43
+//! (`:93630-93631`, alpha 254, yellow, scale 0.5, velocity zeroed) —
 //! the dust spawn is the wiring caller's (the `Dust.NewDust` internals
 //! draw; the caller must run them in C# order when the dust feed lands,
 //! the `npc_ai_style50.rs` light-seam precedent). None of the other
@@ -362,7 +364,7 @@ pub struct Style66Outcome {
     pub transform_to_digger: bool,
 }
 
-/// One fixed step of the aiStyle-66 arm (`NPC.cs:34253-34347`), in C#
+/// One fixed step of the aiStyle-66 arm (`NPC.cs:34611-34706`), in C#
 /// order. `npc_type` is the vanilla id until the roster kinds land;
 /// `ess_scale` is `Main.essScale` (`App::ess_scale`); `players`/`ticker`
 /// feed the `:34266` `TargetClosest()` through the shared
@@ -515,28 +517,28 @@ pub fn transform_life(old_life: i32, old_life_max: i32, new_life_max: i32) -> i3
 }
 
 /// The GoldWorm's per-tick sparkle gate — `UpdateNPC_CastLights`'s
-/// `IsGoldCritter` arm (`NPC.cs:92345-92368`), called BEFORE `AI()` in
+/// `IsGoldCritter` arm (`NPC.cs:93612-93635`), called BEFORE `AI()` in
 /// `UpdateNPC`. Of the family only 448 is in the set
-/// (`ID/NPCID.cs:10126`); the caller gates on the kind.
+/// (`ID/NPCID.cs:4458`); the caller gates on the kind.
 ///
 /// `tile_light` is `Lighting.GetColor((int)Center.X / 16,
-/// (int)Center.Y / 16)` (`:92348`, the truncate-before-divide form) as
+/// (int)Center.Y / 16)` (`:93615`, the truncate-before-divide form) as
 /// RGB bytes. Returns `true` when the C# would spawn the ONE dust 43
-/// (`:92363-92364`: alpha 254, `new Color(255, 255, 0)`, scale 0.5,
+/// (`:93630-93631`: alpha 254, `new Color(255, 255, 0)`, scale 0.5,
 /// velocity zeroed) — the spawn itself (and its `Dust.NewDust` internal
 /// draws) is the wiring caller's, in C# order (module docs).
 ///
-/// RNG: the `Next(300)` (`:92361`) is drawn ONLY when some channel
-/// exceeds 20 (`:92349` — `R > 20 || B > 20 || G > 20`); a dark tile
+/// RNG: the `Next(300)` (`:93628`) is drawn ONLY when some channel
+/// exceeds 20 (`:93616` — `R > 20 || B > 20 || G > 20`); a dark tile
 /// draws NOTHING. The threshold is `max_channel / 30` (integer divide,
-/// `:92351-92360`).
+/// `:93618-93627`).
 pub fn gold_worm_sparkle(tile_light: [u8; 3], rng: &mut UnifiedRandom) -> bool {
     let [r, g, b] = tile_light;
-    // `:92349` — the any-channel gate.
+    // `:93616` — the any-channel gate.
     if r > 20 || b > 20 || g > 20 {
-        // `:92351-92360` — num = max(R, G, B) / 30.
+        // `:93618-93627` — num = max(R, G, B) / 30.
         let num = r.max(g).max(b) as i32 / 30;
-        // `:92361` — the gate draw, consumed even on failure.
+        // `:93628` — the gate draw, consumed even on failure.
         return rng.next_max(300) < num;
     }
     false
@@ -553,8 +555,8 @@ pub fn gold_worm_sparkle(tile_light: [u8; 3], rng: &mut UnifiedRandom) -> bool {
 /// position/velocity/frame/scale rolls (the `DustPool::new_dust`
 /// verbatim). The sentinel slot takes the velocity write too
 /// (`Main.dust[6000]` exists in the C#).
-/// `NPCID.Sets.IsGoldCritter` (`ID/NPCID.cs:10126`) — the C# bool set the
-/// `UpdateNPC_CastLights` sparkle arm gates on (`NPC.cs:92345`:
+/// `NPCID.Sets.IsGoldCritter` (`ID/NPCID.cs:4458`) — the C# bool set the
+/// `UpdateNPC_CastLights` sparkle arm gates on (`NPC.cs:93612`:
 /// `this.type >= 0 && NPCID.Sets.IsGoldCritter[this.type]`). The factory
 /// `CreateBoolSet(false, 442, 443, 444, 445, 446, 447, 448, 539, 592,
 /// 593, 601, 605, 613, 627)` — default false, the 14 listed ids true.
@@ -565,7 +567,7 @@ pub fn gold_worm_sparkle(tile_light: [u8; 3], rng: &mut UnifiedRandom) -> bool {
 /// roster has none of these kinds yet (442=d40, 448=c8, the rest their
 /// own lanes) — the predicate is the merge-ready membership census.
 pub fn is_gold_critter(npc_type: i32) -> bool {
-    // `NPCID.cs:10126` — the 14 true ids, verbatim.
+    // `NPCID.cs:4458` — the 14 true ids, verbatim.
     matches!(
         npc_type,
         442 | 443 | 444 | 445 | 446 | 447 | 448 | 539 | 592 | 593 | 601 | 605 | 613 | 627
@@ -979,7 +981,7 @@ mod tests {
         assert_eq!(transform_life(7, 10, 3), 2, "7*3/10 = 2 (int)");
     }
 
-    /// `NPC.cs:92345-92368` — the gold sparkle: dark tiles draw
+    /// `NPC.cs:93612-93635` — the gold sparkle: dark tiles draw
     /// NOTHING; a lit tile draws exactly one Next(300) (even on
     /// failure) and succeeds below max/30.
     #[test]
@@ -1004,7 +1006,7 @@ mod tests {
     }
 
     /// W4-d127 FINAL — the `IsGoldCritter` membership census
-    /// (`ID/NPCID.cs:10126`): the 14 true ids verbatim, the GoldBird 442
+    /// (`ID/NPCID.cs:4458`): the 14 true ids verbatim, the GoldBird 442
     /// AND the GoldWorm 448 both members (the bird lane's gold critter
     /// shares the c8 sparkle), every other id false (the factory default).
     /// WRITTEN NOT RUN.

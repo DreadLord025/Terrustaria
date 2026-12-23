@@ -1870,6 +1870,33 @@ pub(crate) fn spawn_item_drop(
     );
 }
 
+/// The carried-prefix tile-cell variant: `Item.NewItem(..., X, Y, 16, 16,
+/// type, stack, ..., prefix)` with the prefix ALREADY decided — unlike
+/// [`spawn_item_drop`] it runs NO natural `Prefix(-1)` roll. `prefix == 0` is
+/// the rect overload's default (`Item.cs:41841`) and draws nothing
+/// (`Item.cs:505-508` returns before `CanHavePrefixes`); the caller passes
+/// the `Prefix(-4)` result for the `noPrefix ? -4 : 0` arm (`WorldGen.cs:
+/// 63851`). All other `Item.NewItem` draws (the velocity pair) stay identical.
+pub(crate) fn spawn_item_drop_with_prefix(
+    items: &mut Vec<ItemDrop>,
+    rng: &mut UnifiedRandom,
+    kind: u16,
+    count: u32,
+    tx: i32,
+    ty: i32,
+    prefix: u16,
+) {
+    let _ = spawn_item_drop_at_with_prefix(
+        items,
+        rng,
+        kind,
+        count,
+        Vec2::new(tx as f32 * TILE_PX, ty as f32 * TILE_PX),
+        1.0,
+        prefix,
+    );
+}
+
 /// The pixel-position variant of [`spawn_item_drop`] — the spawn points that
 /// name a world position instead of a tile cell (`Item.RequestNewItem`'s
 /// `center`, e.g. the extractinator's cursor drop,

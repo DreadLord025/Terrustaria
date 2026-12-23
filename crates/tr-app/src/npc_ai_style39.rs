@@ -1006,7 +1006,7 @@ mod tests {
         w.tiles[i].flags |= FLAG_ACTIVE | extra;
     }
 
-    /// `NPC.cs:29396-29419` — the wind-up: 417 counts WHOLE ticks (the
+    /// `NPC.cs:29611-29638` — the wind-up: 417 counts WHOLE ticks (the
     /// live arm's 0.5 is the shelly rate), halves vx, and at 30 collapses
     /// 52 → 32 with the feet planted, rolling `Next(2, 5)` revolutions —
     /// exactly one RNG draw, in C# order.
@@ -1021,26 +1021,26 @@ mod tests {
         let mut rng = UnifiedRandom::new(12345);
         let mut probe = rng.clone();
         style39_step(&mut n, &w, &mut c, &[cand(5000.0, 2000.0)], &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
-        assert_eq!(n.vx, 1.0, "the wind-up halves vx (:29396)");
-        assert_eq!(n.ai[0], 6.0, "the ball state (:29417)");
+        assert_eq!(n.vx, 1.0, "the wind-up halves vx (:29613)");
+        assert_eq!(n.ai[0], 6.0, "the ball state (:29634)");
         assert_eq!(n.size_override, Some((46.0, 32.0)), "the collapse");
         assert_eq!(n.y, 984.0 + 52.0 - 32.0, "the feet stay planted");
         assert!(n.ai[2] >= 2.0 && n.ai[2] <= 4.0, "Next(2, 5)");
         let want = probe.next_range(2, 5) as f32;
-        assert_eq!(n.ai[2], want, "the revolution draw (:29418)");
+        assert_eq!(n.ai[2], want, "the revolution draw (:29635)");
         assert_eq!(rng, probe, "exactly one draw consumed");
-        assert!(n.net_update, "the transition syncs (:29407)");
+        assert!(n.net_update, "the transition syncs (:29624)");
         // The shelly pair counts half-ticks: 29 → 29.5 does NOT arm.
         let mut c2 = ctx(Style39Type::GiantShelly);
         let mut n2 = npc39(1087.0, 984.0, (28.0, 22.0));
         n2.ai[0] = 1.0;
         n2.ai[1] = 29.0;
         style39_step(&mut n2, &w, &mut c2, &[cand(5000.0, 2000.0)], &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
-        assert_eq!(n2.ai[1], 29.5, "the shelly 0.5 rate (:29399)");
+        assert_eq!(n2.ai[1], 29.5, "the shelly 0.5 rate (:29616)");
         assert_eq!(n2.ai[0], 1.0, "still winding up");
     }
 
-    /// `NPC.cs:29582-29611` + `:29632` — the ball launch: speed 16 with
+    /// `NPC.cs:29804-29833` + `:29854` — the ball launch: speed 16 with
     /// sight, the aim at the player's raw Y (the arc offset is gated off
     /// by `directionY > 0`), the 1.8× damage / doubled defense / kb 0,
     /// and the ±π/10-clamped vx spin.
@@ -1050,26 +1050,27 @@ mod tests {
         let mut c = ctx(Style39Type::SolarSroller);
         // Ball centre (1110, 1000); player (1400, 1400) → dx 300, dy 400
         // (the player's centre Y 1421 is BELOW → directionY stays 1, so
-        // the |dx|·0.2 offset is zeroed, :29595-29598). dist 500.
+        // the |dx|·0.2 offset is zeroed, :29817-29820). dist 500.
         let mut n = npc39(1087.0, 984.0, (46.0, 32.0));
         n.ai[0] = 6.0;
         n.ai[2] = 3.0;
         n.direction_y = 1;
+        c.knockback_resist = 0.3; // non-zero pre-state: the arm writes 0 (:29754)
         let mut rng = UnifiedRandom::new(7);
         style39_step(&mut n, &w, &mut c, &[cand(1400.0, 1400.0)], &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
         assert!((n.vx - 9.6).abs() < 1e-4, "300·16/500 ({})", n.vx);
         assert!((n.vy - 12.8).abs() < 1e-4, "400·16/500 ({})", n.vy);
-        assert_eq!(n.damage_override, Some(144), "80·1.8 classic (:29534)");
-        assert_eq!(n.defense_override, Some(68), "34·2 (:29535)");
-        assert_eq!(c.knockback_resist, 0.0, "the ball kb (:29536)");
-        // vx/10 = 0.96 > π/10 → the clamp binds (:29632).
+        assert_eq!(n.damage_override, Some(144), "80·1.8 classic (:29752)");
+        assert_eq!(n.defense_override, Some(68), "34·2 (:29753)");
+        assert_eq!(c.knockback_resist, 0.0, "the ball kb (:29754)");
+        // vx/10 = 0.96 > π/10 → the clamp binds (:29854).
         let want = std::f32::consts::PI / 10.0;
         assert!((n.rotation - want).abs() < 1e-5, "{}", n.rotation);
         assert_eq!(n.ai[1], 1.0, "the launch tick");
     }
 
-    /// `NPC.cs:29622-29626` — the ball exit is `ai[2] == 0` (the bounce
-    /// pass spends the revolutions, `:92743`) OR the 1200-tick timeout —
+    /// `NPC.cs:29844-29848` — the ball exit is `ai[2] == 0` (the bounce
+    /// pass spends the revolutions, `:94026`) OR the 1200-tick timeout —
     /// NOT the live arm's `60 * ai[2]` ticks.
     #[test]
     fn the_ball_exit_is_revolutions_or_the_1200_timeout() {
@@ -1083,7 +1084,7 @@ mod tests {
         n.ai[1] = 5.0;
         n.ai[2] = 0.0;
         style39_step(&mut n, &w, &mut c, &p, &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
-        assert_eq!(n.ai[0], 5.0, "the unroll (:29625)");
+        assert_eq!(n.ai[0], 5.0, "the unroll (:29847)");
         assert_eq!(n.ai[1], 0.0);
         // The timeout: 1199 → 1200 exits even with revolutions left.
         let mut n2 = npc39(1087.0, 984.0, (46.0, 32.0));
@@ -1091,7 +1092,7 @@ mod tests {
         n2.ai[1] = 1199.0;
         n2.ai[2] = 3.0;
         style39_step(&mut n2, &w, &mut c, &p, &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
-        assert_eq!(n2.ai[0], 5.0, "the 1200 timeout (:29622)");
+        assert_eq!(n2.ai[0], 5.0, "the 1200 timeout (:29844)");
         // Neither → the roll continues.
         let mut n3 = npc39(1087.0, 984.0, (46.0, 32.0));
         n3.ai[0] = 6.0;
@@ -1102,7 +1103,7 @@ mod tests {
         assert_eq!(n3.ai[1], 11.0);
     }
 
-    /// `NPC.cs:29636-29663` — the unroll restores 52 with the feet
+    /// `NPC.cs:29856-29886` — the unroll restores 52 with the feet
     /// planted; the 30-tick rest exits to the walk, and the wet override
     /// wins the SAME tick (it runs after the exit arm).
     #[test]
@@ -1119,11 +1120,11 @@ mod tests {
         style39_step(&mut n, &w, &mut c, &p, &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
         assert_eq!(n.size_override, Some((46.0, 52.0)), "the restore");
         assert_eq!(n.y, 1000.0 + 32.0 - 52.0, "the feet stay planted");
-        assert_eq!(n.rotation, 0.0, "(:29642)");
-        assert_eq!(n.vx, 0.0, "(:29643)");
-        assert_eq!(n.ai[0], 0.0, "the 30-tick exit (:29657)");
+        assert_eq!(n.rotation, 0.0, "(:29864)");
+        assert_eq!(n.vx, 0.0, "(:29865)");
+        assert_eq!(n.ai[0], 0.0, "the 30-tick exit (:29878)");
         assert_eq!(n.ai[1], 0.0);
-        // Wet: the exit to 0 is overridden to the lunge (:29659-29663).
+        // Wet: the exit to 0 is overridden to the lunge (:29881-29885).
         let mut n2 = npc39(1087.0, 1000.0, (46.0, 32.0));
         n2.ai[0] = 5.0;
         n2.ai[1] = 29.0;
@@ -1133,7 +1134,7 @@ mod tests {
         assert_eq!(n2.ai[1], 0.0);
     }
 
-    /// `NPC.cs:29439-29477` + `:29505` — the lunge launch: speed 10, the
+    /// `NPC.cs:29657-29695` + `:29723` — the lunge launch: speed 10, the
     /// 2× damage / doubled defense, the ai[3] vx latch, the ++ TWICE (the
     /// first flight tick sees 2), and the 0.3 spin seed applied on BOTH
     /// the launch line and the shared tail.
@@ -1149,20 +1150,20 @@ mod tests {
         style39_step(&mut n, &w, &mut c, &[cand(1400.0, 1400.0)], &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
         assert!((n.vx - 6.0).abs() < 1e-4, "300·10/500 ({})", n.vx);
         assert!((n.vy - 8.0).abs() < 1e-4, "400·10/500 ({})", n.vy);
-        assert_eq!(n.ai[3], n.vx, "the vx latch (:29476)");
-        assert_eq!(n.ai[1], 2.0, "the double ++ (:29439/:29446)");
-        assert_eq!(n.ai[2], 0.3, "the spin seed (:29444)");
-        assert!((n.rotation - 0.6).abs() < 1e-5, "0.3 twice (:29445/:29505)");
-        assert_eq!(n.damage_override, Some(160), "80·2 classic (:29437)");
-        assert_eq!(n.defense_override, Some(60), "30·2 (:29438)");
+        assert_eq!(n.ai[3], n.vx, "the vx latch (:29694)");
+        assert_eq!(n.ai[1], 2.0, "the double ++ (:29657/:29664)");
+        assert_eq!(n.ai[2], 0.3, "the spin seed (:29662)");
+        assert!((n.rotation - 0.6).abs() < 1e-5, "0.3 twice (:29663/:29723)");
+        assert_eq!(n.damage_override, Some(160), "80·2 classic (:29655)");
+        assert_eq!(n.defense_override, Some(60), "30·2 (:29656)");
         // The flight tick: the latch holds vx and fights gravity −0.22.
         let vy_before = n.vy;
         style39_step(&mut n, &w, &mut c, &[cand(1400.0, 1400.0)], &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
-        assert_eq!(n.vx, n.ai[3], "the lock (:29491)");
-        assert!((n.vy - (vy_before - 0.22)).abs() < 1e-5, "(:29492)");
+        assert_eq!(n.vx, n.ai[3], "the lock (:29709)");
+        assert!((n.vy - (vy_before - 0.22)).abs() < 1e-5, "(:29710)");
     }
 
-    /// `NPC.cs:29480-29493` — over the player the lunge damps vx ×0.8,
+    /// `NPC.cs:29698-29711` — over the player the lunge damps vx ×0.8,
     /// releases the ai[3] lock and eases the rise; with the lock released
     /// the −0.22 pull does NOT run.
     #[test]
@@ -1179,12 +1180,12 @@ mod tests {
         // The player overlaps x (1100..1120 vs 1087..1133) and the npc
         // is above the player's bottom (984 < 1042).
         style39_step(&mut n, &w, &mut c, &[cand(1100.0, 1000.0)], &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
-        assert!((n.vx - 4.8).abs() < 1e-5, "×0.8 (:29482)");
-        assert_eq!(n.ai[3], 0.0, "the release (:29483)");
-        assert!((n.vy - (-1.8)).abs() < 1e-5, "+0.2 (:29486)");
+        assert!((n.vx - 4.8).abs() < 1e-5, "×0.8 (:29700)");
+        assert_eq!(n.ai[3], 0.0, "the release (:29701)");
+        assert!((n.vy - (-1.8)).abs() < 1e-5, "+0.2 (:29704)");
     }
 
-    /// `NPC.cs:29315-29342` — the shelly walk: the 0.5 cap with the 0.07
+    /// `NPC.cs:29532-29558` — the shelly walk: the 0.5 cap with the 0.07
     /// accel and the clamp, the grounded ×0.8 drag on BOTH components,
     /// and the +2/+4 aggro with the 0.75 kb.
     #[test]
@@ -1197,9 +1198,9 @@ mod tests {
         n.vx = 0.49;
         n.old_vx = 0.49; // no blocked-move flip
         style39_step(&mut n, &w, &mut c, &p, &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
-        assert_eq!(n.vx, 0.5, "0.49 + 0.07 clamps (:29327-29331)");
-        assert_eq!(n.ai[1], 7.0, "+2 +4 +1 (:29240/:29244/:29272)");
-        assert_eq!(c.knockback_resist, 0.75, "the shelly kb (:29266)");
+        assert_eq!(n.vx, 0.5, "0.49 + 0.07 clamps (:29542-29547)");
+        assert_eq!(n.ai[1], 7.0, "+2 +4 +1 (:29457/:29461/:29489)");
+        assert_eq!(c.knockback_resist, 0.75, "the shelly kb (:29483)");
         assert_eq!(n.damage_override, Some(16), "the defDamage reset");
         assert_eq!(n.defense_override, Some(12));
         // Over the cap + grounded: the ×0.8 drag hits both components.
@@ -1208,10 +1209,10 @@ mod tests {
         n2.vy = 0.0;
         n2.old_vx = 0.6;
         style39_step(&mut n2, &w, &mut c, &p, &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
-        assert!((n2.vx - 0.48).abs() < 1e-5, "×0.8 (:29322)");
+        assert!((n2.vx - 0.48).abs() < 1e-5, "×0.8 (:29539)");
     }
 
-    /// `NPC.cs:29249-29277` — the tortoise/sroller aggro: +4/+10 far with
+    /// `NPC.cs:29465-29494` — the tortoise/sroller aggro: +4/+10 far with
     /// sight, only the +1 near, and the wet shortcut to 1000 arms the
     /// wind-up on the same tick.
     #[test]
@@ -1225,13 +1226,13 @@ mod tests {
         style39_step(&mut n, &w, &mut c, &[cand(1120.0, 990.0)], &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
         assert_eq!(n.ai[1], 1.0, "near → no aggro adds");
         assert_eq!(n.ai[0], 0.0);
-        assert_eq!(n.sprite_dir, 1, "the walk mirrors the facing (:29222-29230)");
+        assert_eq!(n.sprite_dir, 1, "the walk mirrors the facing (:29439-29447)");
         // Far + wet: 1000 → ++ → ≥400 → the wind-up.
         let mut n2 = npc39(1087.0, 984.0, (46.0, 32.0));
         n2.vy = 0.5;
         n2.wet = true;
         style39_step(&mut n2, &w, &mut c, &[cand(5000.0, 2000.0)], &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
-        assert_eq!(n2.ai[0], 1.0, "the wet shortcut (:29259/:29273)");
+        assert_eq!(n2.ai[0], 1.0, "the wet shortcut (:29474/:29489)");
         assert_eq!(n2.ai[1], 0.0);
         // Far + dry: +4 +10 +1 = 15, still walking.
         let mut n3 = npc39(1087.0, 984.0, (46.0, 32.0));
@@ -1241,7 +1242,7 @@ mod tests {
         assert_eq!(n3.ai[0], 0.0);
     }
 
-    /// `NPC.cs:29203-29208` + `:29278-29281` — the justHit reset is
+    /// `NPC.cs:29419-29424` + `:29495-29498` — the justHit reset is
     /// EXEMPT for 417; the blocked-move facing flip needs `!justHit`.
     #[test]
     fn the_justhit_reset_is_exempt_for_the_sroller() {
@@ -1257,7 +1258,7 @@ mod tests {
         n.ai[1] = 50.0;
         n.vy = 0.5;
         style39_step(&mut n, &w, &mut c, &p, &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
-        assert_eq!(n.ai[0], 0.0, "the reset (:29205)");
+        assert_eq!(n.ai[0], 0.0, "the reset (:29421)");
         assert_eq!(n.ai[1], 1.0, "the walk ran after the reset");
         // Sroller: the same hit does NOT reset the ball.
         let mut c2 = ctx(Style39Type::SolarSroller);
@@ -1267,7 +1268,7 @@ mod tests {
         n2.ai[1] = 5.0;
         n2.ai[2] = 3.0;
         style39_step(&mut n2, &w, &mut c2, &[cand(5000.0, 2000.0)], &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
-        assert_eq!(n2.ai[0], 6.0, "417 is exempt (:29203)");
+        assert_eq!(n2.ai[0], 6.0, "417 is exempt (:29419)");
         assert_eq!(n2.ai[1], 6.0);
         // The blocked-move flip: vx != oldVelocity.X, no hit → flip.
         let mut c3 = ctx(Style39Type::GiantTortoise);
@@ -1276,7 +1277,7 @@ mod tests {
         n3.old_vx = 0.5;
         n3.vy = 0.5;
         style39_step(&mut n3, &w, &mut c3, &p, &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
-        assert_eq!(n3.facing, -1, "the flip (:29280)");
+        assert_eq!(n3.facing, -1, "the flip (:29496)");
     }
 
     /// `NPC.cs:29377-29418` — the step-up probe: a one-tile ledge ahead
@@ -1293,9 +1294,9 @@ mod tests {
         n.vx = 1.0;
         let mut rng = UnifiedRandom::new(9);
         style39_step(&mut n, &w, &mut c, &[cand(1120.0, 990.0)], &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
-        assert_eq!(n.y, 912.0, "the lift onto 944 (:29190)");
-        assert_eq!(c.gfx_off_y, 16.0, "gfxOffY absorbs it (:29189)");
-        assert_eq!(c.step_speed, 1.5, "16 ≥ 9 (:29197)");
+        assert_eq!(n.y, 912.0, "the lift onto 944 (:29406)");
+        assert_eq!(c.gfx_off_y, 16.0, "gfxOffY absorbs it (:29405)");
+        assert_eq!(c.step_speed, 1.5, "16 ≥ 9 (:29413)");
         // Halfbrick ledge: the surface is 952 → an 8-px lift, 0.75.
         let mut w2 = air();
         put(&mut w2, 66, 59, FLAG_HALF_BRICK);
@@ -1304,12 +1305,12 @@ mod tests {
         n2.ai[0] = 2.0;
         n2.vx = 1.0;
         style39_step(&mut n2, &w2, &mut c2, &[cand(1120.0, 990.0)], &mut rng, &mut DustPool::new(), &permissive_ctx(&w2));
-        assert_eq!(n2.y, 920.0, "the halfbrick +8 (:29178)");
+        assert_eq!(n2.y, 920.0, "the halfbrick +8 (:29394)");
         assert_eq!(c2.gfx_off_y, 8.0);
-        assert_eq!(c2.step_speed, 0.75, "8 < 9 (:29193)");
+        assert_eq!(c2.step_speed, 0.75, "8 < 9 (:29409)");
     }
 
-    /// `NPC.cs:29282-29314` — the cliff probe: grounded with the player
+    /// `NPC.cs:29499-29531` — the cliff probe: grounded with the player
     /// above the feet, no solid in the 4×5 window ahead → flip + the
     /// 0.1·direction nudge (the walk's accel then applies to it).
     #[test]
@@ -1326,9 +1327,9 @@ mod tests {
         let mut rng = UnifiedRandom::new(10);
         // The player above the feet (900 < 960) arms the probe.
         style39_step(&mut n, &w, &mut c, &[cand(1010.0, 900.0)], &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
-        assert_eq!(n.facing, -1, "the cliff flip (:29311)");
+        assert_eq!(n.facing, -1, "the cliff flip (:29528)");
         // −0.1 nudge, then the walk accel −0.07 (facing −1, |vx| < 1).
-        assert!((n.vx - (-0.17)).abs() < 1e-5, "(:29312 + :29363)");
+        assert!((n.vx - (-0.17)).abs() < 1e-5, "(:29529 + :29580)");
     }
 
     /// `NPC.cs:29537` + `:29547-29581` — the ball FX layer's draws, in C#
@@ -1359,7 +1360,7 @@ mod tests {
         // The mirror: the gate, then (on a pass) the type-6 body at the
         // same anchor the arm read (Center − 30 after the netOffset add,
         // zero here).
-        let gate = probe.next_max(3); // the dust gate (:29537)
+        let gate = probe.next_max(3); // the dust gate (:29755)
         let (cx, cy) = (1087.0 + 23.0, 984.0 + 16.0);
         if gate < 2 {
             mpool.new_dust(
@@ -1379,23 +1380,23 @@ mod tests {
             );
         }
         for _ in 0..4 {
-            probe.next_max(100); // the gore offset X (:29564)
+            probe.next_max(100); // the gore offset X (:29785)
             probe.next_max(100); // the gore offset Y
             probe.next_range(61, 64); // the gore type
-            probe.next_range(10, 31); // NewGore body Y kick (Gore.cs:1327)
-            probe.next_range(-20, 21); // NewGore body X kick (Gore.cs:1328)
-            probe.next_range(-10, 11); // the velocity nudge X (:29566)
-            probe.next_range(-10, 11); // the velocity nudge Y (:29567)
+            probe.next_range(10, 31); // NewGore body Y kick (Gore.cs:1401)
+            probe.next_range(-20, 21); // NewGore body X kick (Gore.cs:1402)
+            probe.next_range(-10, 11); // the velocity nudge X (:29788)
+            probe.next_range(-10, 11); // the velocity nudge Y (:29789)
         }
         for _ in 0..5 {
             mpool.new_dust(
                 &mut probe, &dc, &w, Vec2::new(1087.0, 984.0), 46, 32,
                 31, 0.0, 0.0, 100, Color::default(), 1.5,
             );
-            probe.next_float(); // the dust velocity scale (:29573)
+            probe.next_float(); // the dust velocity scale (:29795)
         }
         assert_eq!(rng, probe, "the full draw order incl. pool internals");
-        assert_eq!(n.ai[3], 2.0, "the FX counter (:29575)");
+        assert_eq!(n.ai[3], 2.0, "the FX counter (:29797)");
         // ai[3] == 9: no gore burst, just the gate (+ body) and the 5
         // type-31 spawns + floats, wrap to 0.
         let mut n2 = npc39(1087.0, 984.0, (46.0, 32.0));
@@ -1423,10 +1424,10 @@ mod tests {
             probe2.next_float();
         }
         assert_eq!(rng2, probe2, "the gate + 5 spawns");
-        assert_eq!(n2.ai[3], 0.0, "the wrap at 10 (:29576-29579)");
+        assert_eq!(n2.ai[3], 0.0, "the wrap at 10 (:29798-29801)");
     }
 
-    /// `NPC.cs:29212` + `:29424` — the IceTortoise dust gates: Next(10) in
+    /// `NPC.cs:29428` + `:29641` — the IceTortoise dust gates: Next(10) in
     /// the head, Next(3) in the lunge; W4-e2 (sites 29214/29427) a passed
     /// gate rolls the type-67 body through the pool (7 default draws, no
     /// per-type tweak). The mirror replays gate + body and compares state.
@@ -1436,7 +1437,7 @@ mod tests {
         let dc = permissive_ctx(&w);
         let mut c = ctx(Style39Type::IceTortoise);
         // State 0: the head gate (+ body on a pass). The head dust reads
-        // the PRE-walk velocity/position (:29214 precedes the state arms),
+        // the PRE-walk velocity/position (:29430 precedes the state arms),
         // so the mirror snapshots them before the step.
         let mut n = npc39(1087.0, 984.0, (46.0, 32.0));
         n.vy = 0.5;
@@ -1453,9 +1454,9 @@ mod tests {
                 67, hvx * 0.5, hvy * 0.5, 90, Color::default(), 1.5,
             );
         }
-        assert_eq!(rng, probe, "the head Next(10) + body (:29212/:29214)");
+        assert_eq!(rng, probe, "the head Next(10) + body (:29428/:29430)");
         // State 3 flight: the HEAD gate Next(10) runs first (it is not
-        // state-gated, :29209-29219), then the lunge gate Next(3).
+        // state-gated, :29425-29436), then the lunge gate Next(3).
         let mut n2 = npc39(1087.0, 984.0, (46.0, 32.0));
         n2.ai[0] = 3.0;
         n2.ai[1] = 5.0;
@@ -1480,10 +1481,10 @@ mod tests {
                 67, 0.5, 0.5, 90, Color::default(), 1.5,
             );
         }
-        assert_eq!(rng2, probe2, "the head + lunge gates (:29212/:29424)");
+        assert_eq!(rng2, probe2, "the head + lunge gates (:29428/:29641)");
     }
 
-    /// `NPC.cs:29448` (and the four sibling reads) — every
+    /// `NPC.cs:29449` (and the four sibling reads) — every
     /// `Main.player[target]` read in the arm goes through the seam's
     /// `players.get(..).unwrap_or(&NO_TARGET)` fallback (`npc_target.rs:282`),
     /// so an empty slice or a stale target cannot panic on index. C#
@@ -1501,7 +1502,7 @@ mod tests {
         n.vx = 0.0;
         n.vy = 0.5; // skip the cliff probe so the facing stays the read's
         style39_step(&mut n, &w, &mut c, &[], &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
-        assert_eq!(n.ai[0], 0.0, "the empty slice ticked without panicking");
+        assert!(n.ai[1] >= 1.0, "the walk arm ran on the empty slice (ai[1] = {})", n.ai[1]);
         assert_eq!(n.facing, -1, "NO_TARGET at the origin → face left");
         assert!((n.vx - (-0.07)).abs() < 1e-6, "the walk accel on NO_TARGET ({})", n.vx);
         // Two-element slice with target 1: the read uses the NEAR slot 1
@@ -1512,7 +1513,7 @@ mod tests {
         n2.vy = 0.5;
         let players = [cand(5000.0, 2000.0), cand(1120.0, 990.0)];
         style39_step(&mut n2, &w, &mut c, &players, &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
-        assert_eq!(n2.ai[1], 1.0, "near slot 1 → only the ++ (:29272)");
+        assert_eq!(n2.ai[1], 1.0, "near slot 1 → only the ++ (:29489)");
         assert!((n2.vx - 0.07).abs() < 1e-6, "toward the near slot ({})", n2.vx);
     }
 
@@ -1574,7 +1575,7 @@ mod tests {
         c
     }
 
-    /// `NPC.cs:7031-7034` / `:7047-7050` — both difficulty helpers are
+    /// `NPC.cs:7065-7068` / `:7081-7084` — both difficulty helpers are
     /// exercised past the Classic endpoint: the REMAP interpolation, both
     /// clamps, the Master arm (same damage endpoint as Expert, its own 0.8
     /// knockback key) and one live stat write per level.
@@ -1596,15 +1597,15 @@ mod tests {
         let w = air();
         let p = [cand(5000.0, 2000.0)];
         let mut rng = UnifiedRandom::new(31);
-        // The ball's `:29534-29535` at Expert: 144 → 112 damage, defense 68.
+        // The ball's `:29752-29753` at Expert: 144 → 112 damage, defense 68.
         let mut c = ctx_d(Style39Type::SolarSroller, 2.0);
         let mut n = npc39(1087.0, 984.0, (46.0, 32.0));
         n.ai[0] = 6.0;
         n.ai[1] = 5.0;
         n.ai[2] = 3.0;
         style39_step(&mut n, &w, &mut c, &p, &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
-        assert_eq!(n.damage_override, Some(112), "80·1.8 → 80·1.4 (:29534)");
-        assert_eq!(n.defense_override, Some(68), "34·2 (:29535)");
+        assert_eq!(n.damage_override, Some(112), "80·1.8 → 80·1.4 (:29752)");
+        assert_eq!(n.defense_override, Some(68), "34·2 (:29753)");
         // The same arm at Master: the damage endpoint does not move.
         let mut c2 = ctx_d(Style39Type::SolarSroller, 3.0);
         let mut n2 = npc39(1087.0, 984.0, (46.0, 32.0));
@@ -1613,7 +1614,7 @@ mod tests {
         n2.ai[2] = 3.0;
         style39_step(&mut n2, &w, &mut c2, &p, &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
         assert_eq!(n2.damage_override, Some(112), "Master = the Expert endpoint");
-        // The walk's kb (`:29266-29271`): 0.3 · Sample(difficulty).
+        // The walk's kb (`:29481-29488`): 0.3 · Sample(difficulty).
         let mut c3 = ctx_d(Style39Type::GiantTortoise, 2.0);
         let mut n3 = npc39(1087.0, 984.0, (46.0, 32.0));
         n3.vy = 0.5;
@@ -1634,7 +1635,7 @@ mod tests {
         );
     }
 
-    /// `NPC.cs:29642-29658` — the unroll's rate split: a shelly adds 0.5
+    /// `NPC.cs:29864-29880` — the unroll's rate split: a shelly adds 0.5
     /// per tick, so it takes 60 half-ticks to reach the same 30-tick exit.
     #[test]
     fn the_shelly_unroll_counts_half_ticks_to_the_same_exit() {
@@ -1646,17 +1647,15 @@ mod tests {
         n.ai[0] = 5.0;
         n.ai[1] = 29.0;
         style39_step(&mut n, &w, &mut c, &p, &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
-        assert_eq!(n.ai[1], 29.5, "the shelly +0.5 (:29644-29651)");
+        assert_eq!(n.ai[1], 29.5, "the shelly +0.5 (:29866-29873)");
         assert_eq!(n.ai[0], 5.0, "a 417 at 29.0 would have exited");
         n.ai[1] = 29.5;
         style39_step(&mut n, &w, &mut c, &p, &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
-        assert_eq!(n.ai[0], 0.0, "30.0 exits after 60 half-ticks (:29652)");
+        assert_eq!(n.ai[0], 0.0, "30.0 exits after 60 half-ticks (:29874)");
         assert_eq!(n.ai[1], 0.0);
     }
 
-    /// `NPC.cs:29432-29465` (the AI arm's `:29650-29694` in the current
-    /// `decompiled/Terraria/NPC.cs` dump — the module's numberings sit
-    /// 218 lines earlier) — the shelly lunge's pair-only branches: the
+    /// `NPC.cs:29650-29694` — the shelly lunge's pair-only branches: the
     /// 1.5× damage multiplier and the ×0.75 launch speed.
     ///
     /// The aim reads THIS NPC's own hitbox (`:29675`: `position +
@@ -1673,8 +1672,8 @@ mod tests {
         n.ai[0] = 3.0;
         let mut rng = UnifiedRandom::new(22);
         style39_step(&mut n, &w, &mut c, &[cand(1400.0, 1400.0)], &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
-        assert_eq!(n.damage_override, Some(24), "16·1.5 classic (:29436)");
-        assert_eq!(n.defense_override, Some(24), "12·2 (:29438)");
+        assert_eq!(n.damage_override, Some(24), "16·1.5 classic (:29655)");
+        assert_eq!(n.defense_override, Some(24), "12·2 (:29656)");
         // The normalised launch: (10 without sight) · 0.75 = 7.5 along
         // (309, 405) (:29671-29687).
         let dist = (309.0f32 * 309.0 + 405.0f32 * 405.0).sqrt();
@@ -1691,7 +1690,7 @@ mod tests {
             dist,
             n.vy
         );
-        assert_eq!(n.ai[3], n.vx, "the vx latch (:29476)");
+        assert_eq!(n.ai[3], n.vx, "the vx latch (:29694)");
     }
 
     /// `Gore.cs:1362-1394` — `Gore.NewGore` returns BEFORE its two body

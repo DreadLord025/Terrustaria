@@ -104,15 +104,15 @@ pub fn draw_panel(
     }
 }
 
-/// `UIHorizontalSeparator` + `Utils.DrawPanel(tex, edgeWidth=2, edgeShove=0, ...)`
-/// (`UIHorizontalSeparator.cs:31-35`, `Utils.cs:2612-2617`): three pieces —
+/// `Utils.DrawPanel(tex, edgeWidth=2, edgeShove=0, ...)`
+/// (`Utils.cs:2774-2779`, draws `:2776-2778`) as used by `Utils.DrawSettingsPanel`
+/// / `DrawSettings2Panel` (`Utils.cs:2764-2767` / `:2769-2772`): three pieces —
 /// `edgeWidth` left, stretched middle, `edgeWidth` right — all the sheet's height.
 ///
-/// The height element of each rect is a placeholder: `UIHorizontalSeparator`'s
-/// height *is* the sheet height (`UIHorizontalSeparator.cs:28`), which
-/// `draw_horizontal_separator` substitutes.
+/// The height element of each rect is a placeholder: the caller's height *is*
+/// the sheet height, which `draw_settings_panel` substitutes.
 pub fn separator_rects(x: f32, y: f32, width: f32) -> [[f32; 4]; 3] {
-    // `Utils.cs:2614-2616` with `edgeWidth = 2`, `edgeShove = 0`.
+    // `Utils.cs:2776-2778` with `edgeWidth = 2`, `edgeShove = 0`.
     [
         [x, y, 2.0, 0.0],
         [x + 2.0, y, width - 4.0, 0.0],
@@ -121,7 +121,7 @@ pub fn separator_rects(x: f32, y: f32, width: f32) -> [[f32; 4]; 3] {
 }
 
 /// The matching source rects on a `sheet_w x sheet_h` separator texture
-/// (`Utils.cs:2614-2616`).
+/// (`Utils.cs:2776-2778`).
 pub fn separator_srcs(sheet_w: f32, sheet_h: f32) -> [[f32; 4]; 3] {
     [
         [0.0, 0.0, 2.0, sheet_h],
@@ -130,17 +130,21 @@ pub fn separator_srcs(sheet_w: f32, sheet_h: f32) -> [[f32; 4]; 3] {
     ]
 }
 
-/// `UIHorizontalSeparator.DrawSelf`'s position (`UIHorizontalSeparator.cs:33-34`):
-/// `dimensions.Position().Floor()` — the x/y truncate toward −∞ before
+/// `UIHorizontalSeparator.DrawSelf`'s destination rect (`UIHorizontalSeparator.cs:31-35`):
+/// `dimensions.Position().Floor()` — the x/y floor toward −∞ before
 /// `Utils.DrawPanel` (`Utils.cs:2774-2779`); `dimensions.Width` is passed
-/// unfloored.
-fn horizontal_separator_rects(x: f32, y: f32, width: f32) -> [[f32; 4]; 3] {
-    separator_rects(x.floor(), y.floor(), width)
+/// unfloored. The ctor parameter `EdgeWidth` shadows the public field, which is
+/// never assigned (`UIHorizontalSeparator.cs:14-16`), so the field stays 0:
+/// `DrawPanel(edgeWidth = 0)` emits two zero-width side draws and one stretched
+/// full-sheet sprite at `(floor(x), floor(y))` scaled to `width` (`:2776-2778`).
+/// The height is the sheet height, substituted by `draw_horizontal_separator`.
+fn horizontal_separator_rect(x: f32, y: f32, width: f32) -> [f32; 4] {
+    [x.floor(), y.floor(), width, 0.0]
 }
 
-/// `UIHorizontalSeparator.DrawSelf` (`UIHorizontalSeparator.cs:31-35`): three pieces
-/// of `ui_separator` (`Images/UI/CharCreation/Separator1`). Missing sheet draws
-/// nothing.
+/// `UIHorizontalSeparator.DrawSelf` (`UIHorizontalSeparator.cs:31-35`) with the
+/// field `EdgeWidth == 0`: one stretched full sheet of `ui_separator`
+/// (`Images/UI/CharCreation/Separator1`). Missing sheet draws nothing.
 pub fn draw_horizontal_separator(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -152,18 +156,16 @@ pub fn draw_horizontal_separator(
     let Some(sheet) = lookups.ui_separator else {
         return;
     };
-    let rects = horizontal_separator_rects(x, y, width);
-    let srcs = separator_srcs(sheet.width as f32, sheet.height as f32);
+    let rect = horizontal_separator_rect(x, y, width);
     let sh = sheet.height as f32;
-    for i in 0..3 {
-        let dst = [rects[i][0], rects[i][1], rects[i][2], sh];
-        push_sheet(r, lookups, &sheet, dst, srcs[i], color);
-    }
+    let sw = sheet.width as f32;
+    let dst = [rect[0], rect[1], rect[2], sh];
+    push_sheet(r, lookups, &sheet, dst, [0.0, 0.0, sw, sh], color);
 }
 
-/// `Utils.DrawSettingsPanel` (`Utils.cs:2602-2605`) — the keybind-row strip:
+/// `Utils.DrawSettingsPanel` (`Utils.cs:2764-2767`) — the keybind-row strip:
 /// `DrawPanel(TextureAssets.SettingsPanel, edgeWidth = 2, edgeShove = 0, ...)`
-/// (`Utils.cs:2612-2617`). Three pieces (2 px left, stretched middle, 2 px
+/// (`Utils.cs:2774-2779`). Three pieces (2 px left, stretched middle, 2 px
 /// right), all the sheet's height. Missing sheet draws nothing.
 pub fn draw_settings_panel(
     r: &mut SpriteRenderer,
@@ -191,9 +193,10 @@ pub fn draw_settings_panel(
 /// yields 0 (never NaN/negative). The port reproduces it for every consumer:
 /// without it a list whose content is shorter than the viewport (the default
 /// resource-pack lists) passes `view = 597, max = 102` and the handle grows to
-/// ~5.8x the bar; `0/0` would be NaN. K9-1.
+/// ~5.8x the bar; `0/0` would be NaN. C# stores `_maxViewSize = maxViewSize`
+/// raw (`:77`), so the max is returned unclamped (negative max keeps
+/// `CanScroll` true and gives the 7 px handle of `:93`). K9-1.
 pub fn clamp_view(view: f32, max_view: f32) -> (f32, f32) {
-    let max_view = max_view.max(0.0);
     (view.min(max_view).max(0.0), max_view)
 }
 
@@ -205,14 +208,14 @@ pub fn clamp_view(view: f32, max_view: f32) -> (f32, f32) {
 ///
 /// The handle travels while the list scrolls — the same rect is what
 /// `LeftMouseDown` hit-tests for the drag latch (`:131-135`) and what the draw
-/// paints (`:113`), so the port's one function feeds both.
+/// paints (`:123`), so the port's one function feeds both.
 pub fn scrollbar_rects_at(
     rect: [f32; 4],
     view: f32,
     max_view: f32,
     pos: f32,
 ) -> ([f32; 4], [f32; 4]) {
-    // `dimensions.ToRectangle()` (`:121`, `CalculatedStyle.cs:17`) truncates to ints.
+    // `dimensions.ToRectangle()` (`:122`, `CalculatedStyle.cs:17`) truncates to ints.
     let bar = [
         rect[0].trunc(),
         rect[1].trunc(),
@@ -248,7 +251,7 @@ pub fn scrollbar_rects(rect: [f32; 4], view: f32, max_view: f32) -> ([f32; 4], [
 
 /// The handle alone ([`scrollbar_rects_at`]'s second half) — the rect the
 /// select screens hit-test for the drag latch (`UIScrollbar.cs:131-135`) and
-/// paint (`:113`).
+/// paint (`:123`).
 pub fn scrollbar_handle_at(rect: [f32; 4], view: f32, max_view: f32, pos: f32) -> [f32; 4] {
     scrollbar_rects_at(rect, view, max_view, pos).1
 }
@@ -328,11 +331,11 @@ fn draw_scrollbar_bar(
     }
 }
 
-/// `UIScrollbar.DrawSelf`'s handle-hover update (`UIScrollbar.cs:113-120`):
+/// `UIScrollbar.DrawSelf`'s handle-hover update (`UIScrollbar.cs:115-121`):
 /// `_isHoveringOverHandle = handle.Contains((int)mouse.X, (int)mouse.Y)` —
 /// XNA `Rectangle.Contains` is inclusive left/top, exclusive right/bottom,
 /// on the TRUNCATED pointer. Returns `(hovering, sound_12_edge)` — the edge
-/// fires only on the false→true transition (`:117-119`).
+/// fires only on the false→true transition (`:118-121`).
 pub fn scrollbar_hover_tick(
     rect: [f32; 4],
     view: f32,
@@ -350,7 +353,7 @@ pub fn scrollbar_hover_tick(
     (hovering, !was_hovering && hovering)
 }
 
-/// `UIScrollbar.DrawSelf`'s handle tint (`UIScrollbar.cs:122`):
+/// `UIScrollbar.DrawSelf`'s handle tint (`UIScrollbar.cs:123`):
 /// `Color.White * ((isDragging || isHoveringOverHandle) ? 1f : 0.85f)` —
 /// the 0.85 multiply truncates every channel (216 = (byte)(255*0.85)).
 pub fn scrollbar_handle_tint(dragging: bool, hovering: bool) -> [f32; 4] {
@@ -422,7 +425,7 @@ pub fn draw_scrollbar_themed(
     }
     if let Some(sheet) = lookups.ui_scrollbar_inner {
         // `Color.White * ((_isDragging || _isHoveringOverHandle) ? 1 : 0.85)`
-        // (`UIScrollbar.cs:122`).
+        // (`UIScrollbar.cs:123`).
         let c = color::tint(color::mul([255, 255, 255, 255], handle_alpha));
         draw_scrollbar_bar(r, lookups, &sheet, handle, c);
     }
@@ -430,7 +433,7 @@ pub fn draw_scrollbar_themed(
 
 /// [`draw_scrollbar_themed`] with the handle's live alpha — `Color.White *
 /// ((_isDragging || _isHoveringOverHandle) ? 1f : 0.85f)`
-/// (`UIScrollbar.cs:122`) — on the explicit **Cyan** track (`ui_scrollbar`,
+/// (`UIScrollbar.cs:123`) — on the explicit **Cyan** track (`ui_scrollbar`,
 /// `Scrollbar2`): the crafting grid's bar is the one `new
 /// UIScrollbar(ColorTheme.Cyan)` in the 1.4.6.2 source
 /// (NewCraftingUI.cs:378) and tracks the hover latch
@@ -510,7 +513,7 @@ mod tests {
 
     #[test]
     fn separator_rects_are_the_three_draw_panel_pieces() {
-        // `NewCraftingUI` separator (36, 439, 462) through `Utils.DrawPanel(tex, 2, 0)`.
+        // `Utils.DrawSettingsPanel` (36, 439, 462) through `Utils.DrawPanel(tex, 2, 0)`.
         let r = separator_rects(36.0, 439.0, 462.0);
         assert_eq!([r[0][0], r[0][1], r[0][2]], [36.0, 439.0, 2.0]);
         assert_eq!([r[1][0], r[1][1], r[1][2]], [38.0, 439.0, 458.0]);
@@ -522,18 +525,18 @@ mod tests {
         assert_eq!(s[2], [4.0, 0.0, 2.0, 4.0]);
     }
 
-    /// c2551 (`UIHorizontalSeparator.cs:33-34`): `DrawSelf` floors the
+    /// c2551 (`UIHorizontalSeparator.cs:31-35`): `DrawSelf` floors the
     /// position (`dimensions.Position().Floor()`) before `Utils.DrawPanel`;
     /// the width rides unfloored (`dimensions.Width`), and a negative
-    /// fraction floors toward −∞ (`Math.Floor`), not toward zero.
+    /// fraction floors toward −∞ (`Math.Floor`), not toward zero. The ctor
+    /// parameter shadows the field (`:14-16`), so `EdgeWidth` stays 0 and the
+    /// whole sheet stretches from `floor(x)` over `width` (`Utils.cs:2776-2778`).
     #[test]
     fn horizontal_separator_floors_the_position() {
-        let r = horizontal_separator_rects(36.7, 439.9, 462.4);
-        assert_eq!([r[0][0], r[0][1], r[0][2]], [36.0, 439.0, 2.0]);
-        assert_eq!([r[1][0], r[1][1], r[1][2]], [38.0, 439.0, 462.4 - 4.0]);
-        assert_eq!(r[2][0], 36.0 + 462.4 - 2.0, "width is not floored");
-        let n = horizontal_separator_rects(1.9, -0.1, 10.0);
-        assert_eq!([n[0][0], n[0][1]], [1.0, -1.0], "floor, not trunc");
+        let r = horizontal_separator_rect(36.7, 439.9, 462.4);
+        assert_eq!([r[0], r[1], r[2]], [36.0, 439.0, 462.4]);
+        let n = horizontal_separator_rect(1.9, -0.1, 10.0);
+        assert_eq!([n[0], n[1]], [1.0, -1.0], "floor, not trunc");
     }
 
     #[test]
@@ -559,8 +562,13 @@ mod tests {
         let (_, empty) = scrollbar_rects(rect, 0.0, 0.0);
         assert_eq!(empty[3], 594.0);
         assert!(empty.iter().all(|v| v.is_finite()), "no NaN rect");
-        // The clamp is XNA's: a negative max reads as 0, never negative.
-        assert_eq!(clamp_view(597.0, -5.0), (0.0, 0.0));
+        // C# stores `_maxViewSize` raw (`UIScrollbar.cs:77`): a negative max
+        // clamps only the view to 0, keeps CanScroll true (`:49`) and gives
+        // the 7 px handle (`(int)(587 * (0 / -5)) + 7`, `:93`).
+        assert_eq!(clamp_view(597.0, -5.0), (0.0, -5.0));
+        assert!(scrollbar_can_scroll(597.0, -5.0));
+        let (_, neg) = scrollbar_rects(rect, 597.0, -5.0);
+        assert_eq!(neg[3], 7.0);
         // The genuine overflow case is unchanged.
         let (_, tall) = scrollbar_rects(rect, 300.0, 600.0);
         assert_eq!(tall[3], (587.0f32 * 0.5).trunc() + 7.0);
@@ -591,7 +599,7 @@ mod tests {
     }
 
     /// W4-g53 witness: `UIScrollbar.DrawSelf`'s handle hover
-    /// (`UIScrollbar.cs:113-120`) — `Rectangle.Contains((int)mouse)` is
+    /// (`UIScrollbar.cs:115-121`) — `Rectangle.Contains((int)mouse)` is
     /// inclusive left/top, exclusive right/bottom on the truncated pointer,
     /// and sound 12 fires only on the false→true edge.
     #[test]
@@ -614,7 +622,7 @@ mod tests {
         assert_eq!(scrollbar_hover_tick(rect, 195.0, 390.0, 0.0, off, false), (false, false));
     }
 
-    /// W4-g53 witness: the handle tint (`UIScrollbar.cs:122`) —
+    /// W4-g53 witness: the handle tint (`UIScrollbar.cs:123`) —
     /// `White * (dragging || hovering ? 1 : 0.85)`; the 0.85 multiply
     /// truncates 255*0.85 = 216.75 to 216.
     #[test]

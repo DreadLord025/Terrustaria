@@ -631,9 +631,9 @@ pub(crate) fn step_dust(
     // `:56113-56145` — the Flaming Wood (325): the alpha fade 100, the
     // light (`:56120`, skipped), the two dust rolls at alpha == 0
     // (`Main.rand.Next(3)` / `Next(4)` + their inner `Next(10)`/`Next(5)`
-    // draws, `:56121-56139`: the dust-6/31 BODIES stay unspawned, but the
-    // gate rolls and each taken body's six `NewDust` internals + the extra
-    // scale/fadeIn roll are consumed — the `:45-60` draw-mirror policy),
+    // draws, `:56121-56139`: the dust-6/31 BODIES stay unspawned in the
+    // reference arm, but the gate rolls and each taken body's six `NewDust`
+    // internals + the extra scale/fadeIn roll are consumed),
     // the ai[1] sound latch (Item42 is played by slice A — F519 c1881;
     // this slice-B step is kind-disjoint for 325).
     if p.kind == FLAMING_WOOD {
@@ -661,9 +661,8 @@ pub(crate) fn step_dust(
     // slice-B members: 259 (`:56188-56192`, Item33), 438 (`:56203-56207`,
     // Item12), 462 (`:56218-56239`: its `Main.rand.Next(2)` cue pick
     // Item124/125 is PORTED, S1-E-21h d76; the `Next(5, 10)` dust-count
-    // draw + each of the `num83` `Dust.NewDust`s are consumed every latch —
-    // B483-3), 389
-    // (`:56245-56249`, Item12), 980 (`:56275-56279`, Item17). Each kind
+    // draw + the `num83` × `Dust.NewDust` bodies ride the pool, B483-3),
+    // 389 (`:56245-56249`, Item12), 980 (`:56275-56279`, Item17). Each kind
     // appears once in the chain, so a per-kind match is exact. The cues
     // queue at `base.position` (the pre-movement position).
     if p.ai[1] == 0.0 {
@@ -1402,6 +1401,32 @@ mod tests {
         assert_eq!(p.pos, stuck_pos, "the stuck beam never moves");
         assert_eq!(p.local_ai[0], ramp_at_stick - 5.0, "the countdown runs");
         assert_eq!(t, 5, "the tile is 3 tiles out");
+    }
+
+    /// c17565 — the shared aiStyle-1 kill-on-tile fallback (`:19871-19872`:
+    /// `position += velocity; Kill();`) plus the trailing `UpdatePosition`
+    /// (`:19878` → `:20466`): a non-601 slice-B kind (the 686 fireball,
+    /// 30×30) blocked by a wall dies after advancing by the
+    /// collision-clipped delta twice: 1500 → 1506 (flush at the wall face
+    /// 1536) → 1512. (The 449/606 latch arm is the branch above, `:18299`.)
+    #[test]
+    fn the_generic_kill_on_tile_advances_by_the_clipped_step() {
+        let mut w = air();
+        // Tile (96, 50) spans x 1536..1552; the 30-wide fireball at x 1500
+        // has its right edge at 1530 and probes x = 1509.9 → 1539.9.
+        let i = w.index(96, 50);
+        w.tiles[i].kind = 1;
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut p = shot(BETSY_FIREBALL);
+        p.pos = Vec2::new(1500.0, 800.0);
+        p.vel = Vec2::new(10.0, 0.0);
+        step(&mut p, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
+        assert!(!p.active, "the blocked move kills (`:19872`)");
+        assert_eq!(p.time_left, 0);
+        assert_eq!(
+            p.pos.x, 1512.0,
+            "clipped step (`:19871`) + UpdatePosition (`:20466`)"
+        );
     }
 
     /// 622 (`:57128-57146`): the kill at ai[1] > 23 × MaxUpdates — the

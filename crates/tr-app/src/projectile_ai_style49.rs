@@ -13,8 +13,8 @@
 //! `penetrate = -1`). The port carries the `CANNON_BUNNY` const
 //! (`projectile/data.rs:1164`, anchors the `BunnyCannonCanFire` scan) and
 //! is wired: the 281 `proj_data` row lives at `projectile/data.rs:7743`
-//! and aiStyle 49 dispatches `bunny_step_with_dust` at
-//! `projectile.rs:39211`. The `ai_style2` `162 | 281` ladder
+//! and aiStyle 49 dispatches `bunny_step_with_dust` (`projectile.rs`, the
+//! `UpdateProjectiles` aiStyle-49 arm). The `ai_style2` `162 | 281` ladder
 //! (projectile.rs:2658) mirrors the C#'s DEAD `AI_002` type-281 branch
 //! (`:23488-23541`): 281 rides aiStyle 49, so `AI_002` never runs for it
 //! in C# either — faithful mirror, kept. The live paths now exist as the
@@ -59,9 +59,12 @@
 //!
 //! ## Skips (documented)
 //!
-//! The gore BODIES (no draw layer) — every call-site draw and the
-//! NewGore internal kicks STAY (the `projectile_ai_misc` G3 convention).
-//! The ChildSafety replacement draws (`Gore.cs:1408-1414`) are the standing
+//! The gore BODIES here: `bunny_kill`/`bunny_step` are the witness-pinned
+//! reference bodies and only keep the draws; the LIVE paths spawn the gores —
+//! the tick-3 fuse gore through `projectile_gore_b::ai49_tombstone_landing`
+//! (`:28652-28661`) and the Kill gores (76/77 + the 4 corners, `:77346-77388`)
+//! through `gore_death_arms`'s 281 arm (`projectile_gore_j`). The ChildSafety
+//! replacement draws (`Gore.cs:1408-1414`) are the standing
 //! port scope-out (ChildSafety off). The `Damage()` walk is the wiring
 //! caller's (the resized box rides the slot; [`BunnyKill`] reports the
 //! intent). The two Kill sounds ride the two-slot cue pair — the thud
@@ -87,13 +90,14 @@
 //! * The tick-3 fuse spark's 10× dust-31 + 5×2 dust-6 (`:28630-28651`)
 //!   ride g63's `projectile_trail_dust.rs::bunny_burst` (STAGED, its
 //!   activation contract cites this module). The ONE gore
-//!   `Next(61,64)` + kicks stay HERE until the g16 `tombstone_landing_gore`
-//!   seam activates (g63's emitter keeps only the argument draw).
+//!   `Next(61,64)` + kicks (`:28652-28661`) is emitted on the live path by
+//!   `projectile_gore_b::ai49_tombstone_landing` (scale 1.5).
 #![allow(dead_code)] // `bunny_kill`/`bunny_bounce` are the witness-pinned reference bodies; the live copies are `Projectile::bunny_move` / `ProjectilePool::bunny_kill_tail`
 
 use crate::projectile::Projectile;
 use glam::Vec2;
 use tr_core::World;
+use tr_core::gore::GorePool;
 use tr_core::loot::DropRng;
 use tr_core::particles::{DustPool, SpawnCtx};
 
@@ -115,21 +119,23 @@ fn gore_kicks(rng: &mut dyn DropRng) {
 /// `AI()`'s aiStyle-49 arm (`Projectile.cs:28583-28671`), verbatim. Test /
 /// dust-free entry (the tick-3 burst bodies are skipped; the gore draws stay).
 pub fn bunny_step(p: &mut Projectile, rng: &mut dyn DropRng) {
-    bunny_step_inner(p, rng, None, None, None);
+    bunny_step_inner(p, rng, None, None, None, None);
 }
 
 /// The LIVE entry: same machine, but the tick-3 fuse spark emits its 10 smoke
 /// puffs + 5 ember pairs through the dust pool at the C# point (after the
 /// gravity/rotation writes, before the gore draws) — the g63 `bunny_burst`
-/// contract.
+/// contract — and the ONE `Gore.NewGore` (`:28652-28661`) through the gore
+/// pool (`projectile_gore_b::ai49_tombstone_landing`, scale 1.5).
 pub fn bunny_step_with_dust(
     p: &mut Projectile,
     rng: &mut dyn DropRng,
     dust: &mut DustPool,
     ctx: &SpawnCtx,
     world: &World,
+    gore: Option<&mut GorePool>,
 ) {
-    bunny_step_inner(p, rng, Some(dust), Some(ctx), Some(world));
+    bunny_step_inner(p, rng, Some(dust), Some(ctx), Some(world), gore);
 }
 
 fn bunny_step_inner(
@@ -138,6 +144,7 @@ fn bunny_step_inner(
     mut dust: Option<&mut DustPool>,
     ctx: Option<&SpawnCtx>,
     world: Option<&World>,
+    mut gore: Option<&mut GorePool>,
 ) {
     // `:28585-28595` — the corpse states.
     if p.ai[0] == -2.0 {
@@ -202,10 +209,19 @@ fn bunny_step_inner(
                     world,
                 );
             }
-            // `:28652-28661` — the ONE gore draw + its kicks (kept here, the gore
-            // body is the gore lane's).
-            let _ = rng.next_range(61, 64);
-            gore_kicks(rng);
+            // `:28652-28661` — the ONE gore: `NewGore(position − 10, −10,
+            // default, Next(61,64))` (type draw + the two kicks), then
+            // `position += velocity * 1.25`, `scale = 1.5`,
+            // `velocity += velocity * 0.5`, `velocity *= 0.02`. The live
+            // path spawns it through the gore lane's
+            // `ai49_tombstone_landing`; the test path (`None` pool) keeps
+            // the same three draws without a body.
+            if let (Some(g), Some(w)) = (gore.as_deref_mut(), world) {
+                crate::projectile_gore_b::ai49_tombstone_landing(p, g, rng, w);
+            } else {
+                let _ = rng.next_range(61, 64);
+                gore_kicks(rng);
+            }
         }
     } else if p.ai[0] == -1.0 {
         // `:28665-28670` — the rest branch.
@@ -289,8 +305,10 @@ pub struct BunnyKill {
 }
 
 /// `Kill()`'s type-281 hook (`Projectile.cs:77341-77404`), verbatim. The
-/// 20-draw gore census: 76 (2 call-site + 2 kicks), 77 (same), then 4×
-/// (Next(61,64) + 2 kicks) — in that order.
+/// gore-census slice (the dust internals are `projectile_death_dust.rs`'s
+/// 281 arm; the LIVE gores are `gore_death_arms`'s 281 arm): 76 (2
+/// call-site + 2 kicks), 77 (same), then 4× (Next(61,64) + 2 kicks) — in
+/// that order.
 pub fn bunny_kill(p: &mut Projectile, rng: &mut dyn DropRng) -> BunnyKill {
     let mut out = BunnyKill::default();
     if p.ai[0] != -3.0 {
@@ -476,15 +494,17 @@ mod tests {
         assert_eq!(p.vel.y, -4.0, "the unchanged Y keeps");
         let mut p = bunny();
         p.ai[0] = -3.0;
-        p.vel = Vec2::new(0.5, 0.5); // slow, but −3 forces the bounce
-        p.vel = Vec2::new(0.0, 0.5);
+        p.vel = Vec2::new(0.0, 0.5); // slow, but −3 forces the bounce
         assert!(bunny_bounce(&mut p, Vec2::new(0.5, 0.5), 0).is_none());
         assert_eq!(p.vel.x, -0.25);
     }
 
-    /// `:77341-77402` — the Kill hook draws EXACTLY 20 Next calls in
-    /// order (76: 2+2, 77: 2+2, 4× gib: 1+2), resizes to 128×128 about
-    /// the centre and reports the Damage intent; −3 draws NOTHING.
+    /// `:77341-77402` — the gore-census slice of the Kill hook: 20 explicit
+    /// gore `Next` calls in order (76: 2+2, 77: 2+2, 4× gib: 1+2), resizes to
+    /// 128×128 about the centre and reports the Damage intent; −3 draws
+    /// NOTHING. The `Dust.NewDust` internals between the head gores and the
+    /// gibs (20× dust-31 + 10×2 dust-6, `:77353-77368`) are replayed by
+    /// `projectile_death_dust.rs`'s 281 arm, not here.
     #[test]
     fn w4_d5_s49_the_kill_hook_draws_twenty_and_resizes() {
         let mut rng = UnifiedRandom::new(7);
@@ -505,7 +525,11 @@ mod tests {
         for (lo, hi) in want {
             oracle.next_range(lo, hi);
         }
-        assert_eq!(rng.next_range(0, 999), oracle.next_range(0, 999), "20 only");
+        assert_eq!(
+            rng.next_range(0, 999),
+            oracle.next_range(0, 999),
+            "20 gore-census draws only"
+        );
         // The released corpse (−3) is silent.
         let mut p = bunny();
         p.ai[0] = -3.0;

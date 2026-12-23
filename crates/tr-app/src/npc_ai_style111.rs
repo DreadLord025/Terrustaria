@@ -277,13 +277,33 @@ fn solid_tile_strict(world: &World, x: i32, y: i32) -> bool {
 /// (DistanceSquared). Writes `target`/`targetRect` and faces via
 /// `ShouldFaceTarget` + `FaceTarget`. RNG-free.
 fn target_closest_old_ones(npc: &mut Npc, env: &Style111Env<'_>) {
+    target_closest_crystal(npc, env.world, env.players, env.neighbors, Some(200.0), true);
+}
+
+/// `NPCUtils.SearchForTarget` (`NPCUtils.cs:192-260`) with the
+/// `OnlyCrystal` NPC filter + the caller's player filter, committed the
+/// way `TargetClosestOldOnesInvasion` (`NPCUtils.cs:262-278`) and
+/// `TargetClosestBetsy` (`NPCUtils.cs:321-338`) commit it. Shared by the
+/// aiStyle-109 Dark Mage, the aiStyle-110 Betsy and the aiStyle-111
+/// zapper: `max_player_distance` is the `OnlyPlayersInCertainDistance`
+/// cap (`Some(200.0)` for 109/111, `None` for Betsy's null filter);
+/// `face_target` is the C# `faceTarget` flag (Betsy passes false).
+/// RNG-free.
+pub fn target_closest_crystal(
+    npc: &mut Npc,
+    world: &World,
+    players: &[TargetCandidate],
+    neighbors: &[BugNeighbor],
+    max_player_distance: Option<f32>,
+    face_target: bool,
+) {
     let (w, h) = npc.size();
     let center = Vec2::new(npc.x + w / 2.0, npc.y + h / 2.0);
     // `NPCUtils.cs:205-220` — the NPC scan (OnlyCrystal: the active
     // 548 with !dontTakeDamageFromHostiles).
     let mut npc_dist_sq = f32::MAX;
     let mut nearest_npc: i32 = -1;
-    for (i, n) in env.neighbors.iter().enumerate() {
+    for (i, n) in neighbors.iter().enumerate() {
         if n.active && !n.is_self && n.ty == 548 && !n.dont_take_damage_from_hostiles {
             let c = Vec2::new(n.x + n.width as f32 / 2.0, n.y + n.height as f32 / 2.0);
             let d = distance_sq(center, c);

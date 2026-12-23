@@ -1,19 +1,19 @@
 //! W4-g30 — TileDrawing pass 3: the `Draw` loop's per-cell classification
-//! switch (`TileDrawing.cs:534-723`) and the deferred special-point registry
+//! switch (`TileDrawing.cs:539-728`) and the deferred special-point registry
 //! it feeds (`TileCounterType` `:21-35`, `_specialsCount`/`_specialPositions`
 //! `:78-80`, `AddSpecialPoint` `:183-185`, `ClearSpecialBlockCounts`
-//! `:388-402`). Research/09 pass row 4: the port inlines grass/vines/trees and
+//! `:393-407`). Research/09 pass row 4: the port inlines grass/vines/trees and
 //! loses C#'s "collect first, draw after" order — this module ports the
 //! MISSING collect half.
 //!
-//! C# `Draw(solidLayer)` walks the screen area row-major (`:504-506`), gates
-//! each cell on `active()` + `IsTileDrawLayerSolid` (`:517`, `:4469-4476`),
-//! then classifies (`:534-723`): most special families register a point and
+//! C# `Draw(solidLayer)` walks the screen area row-major (`:509-511`), gates
+//! each cell on `active()` + `IsTileDrawLayerSolid` (`:522`, `:4509-4516`),
+//! then classifies (`:539-728`): most special families register a point and
 //! `continue` (the cell never draws through `DrawSingleTile`); the vine
 //! threads crawl to the strip root first (`:744-782`); 491/597/617 register
 //! AND fall through to `DrawSingleTile` (`break` arms); 530/705 fall through
 //! only outside their multi-tile frame range; the default arm defers
-//! `ShouldSwayInWind` tiles (`:7702-7717`) as WindyGrass. `PostDrawTiles`
+//! `ShouldSwayInWind` tiles (`:7855-7870`) as WindyGrass. `PostDrawTiles`
 //! (`:414-442`) later drains the buckets in its own pass order.
 //!
 //! UNWIRED (the S1-G-1e pattern): the `draw_tiles` seam is contested by the
@@ -51,7 +51,7 @@ pub(crate) const MAX_SPECIALS: usize = 9000;
 /// `TileCounterType` (`TileDrawing.cs:21-35`) — the discriminants ARE the
 /// `_specialsCount`/`_specialPositions` indices (`:185`), so the order is
 /// load-bearing. `BiomeGrass` (5) is never registered by any C# call site
-/// and is the one bucket `ClearSpecialBlockCounts` skips (`:388-402`).
+/// and is the one bucket `ClearSpecialBlockCounts` skips (`:393-407`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
 pub(crate) enum TileCounterType {
@@ -68,7 +68,7 @@ pub(crate) enum TileCounterType {
     AnyDirectionalGrass = 10,
 }
 
-/// The classification switch's outcome for one cell (`TileDrawing.cs:534-724`).
+/// The classification switch's outcome for one cell (`TileDrawing.cs:539-728`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CellClass {
     /// `DrawSingleTile` (`:724`) — the switch fell through (`break`/default).
@@ -137,7 +137,7 @@ impl SpecialPoints {
         bucket.push((x, y));
     }
 
-    /// `ClearSpecialBlockCounts` (`TileDrawing.cs:388-402`): the two root
+    /// `ClearSpecialBlockCounts` (`TileDrawing.cs:393-407`): the two root
     /// lists first (`:390-391`), then the counts in the C#'s exact order
     /// 3,2,6,4,1,10,0,7,8,9 — index 5 (`BiomeGrass`) is NOT cleared (it is
     /// never written either, so the bucket stays empty in practice). The
@@ -153,7 +153,7 @@ impl SpecialPoints {
     }
 }
 
-/// `IsTileDrawLayerSolid` (`TileDrawing.cs:4469-4476`): the nullable
+/// `IsTileDrawLayerSolid` (`TileDrawing.cs:4509-4516`): the nullable
 /// `TileID.Sets.DrawTileInSolidLayer` override wins, else `Main.tileSolid`
 /// (`_tileSolid`, `:175`). The generated table encodes the five explicit
 /// `true` ids (11/78/470/475/579, `TileID.cs:516-527`) as 1 and the `null`
@@ -168,7 +168,7 @@ pub(crate) fn is_tile_draw_layer_solid(kind: u16) -> bool {
     td::TILE_SOLID.has(kind)
 }
 
-/// `ShouldSwayInWind` (`TileDrawing.cs:7702-7717`): the settings gate, the
+/// `ShouldSwayInWind` (`TileDrawing.cs:7855-7870`): the settings gate, the
 /// `SwaysInWindBasic` set, and the type-227 dye-plant frame exceptions —
 /// the exceptions are gated on `type == 227` in C# (the inline port at
 /// `tiles.rs:882-883` applies them to every kind; this is the faithful gate).
@@ -187,7 +187,7 @@ pub(crate) fn should_sway_in_wind(kind: u16, frame_x: i16, sway_enabled: bool) -
     true
 }
 
-/// The `Draw` classification switch (`TileDrawing.cs:534-723`) for one
+/// The `Draw` classification switch (`TileDrawing.cs:539-728`) for one
 /// active, layer-matched cell. `frame_x`/`frame_y` are the raw `tile.frameX/
 /// frameY` (`:528-529`); C# `%`/`/` truncate toward zero, which Rust's i16
 /// operators reproduce. `sway_enabled` feeds the default arm's
@@ -567,7 +567,7 @@ mod tests {
         assert_eq!(reg.buckets[2][0], (0, 0));
     }
 
-    /// Witness: `ClearSpecialBlockCounts` (`:388-402`) clears the two root
+    /// Witness: `ClearSpecialBlockCounts` (`:393-407`) clears the two root
     /// lists and the ten buckets in the C# order — index 5 (BiomeGrass) is
     /// the one bucket the method never touches.
     #[test]
@@ -591,7 +591,7 @@ mod tests {
         assert_eq!(reg.single_tiles, 0);
     }
 
-    /// Witness: `IsTileDrawLayerSolid` (`:4469-4476`) — the five explicit
+    /// Witness: `IsTileDrawLayerSolid` (`:4509-4516`) — the five explicit
     /// `DrawTileInSolidLayer` overrides (`TileID.cs:516-527`: 11/78/470/475/
     /// 579 all `true`) win over `Main.tileSolid`; everything else falls to
     /// the solid set. 11 (open door) and 470/475 (display doll/hat rack) are
@@ -611,7 +611,7 @@ mod tests {
         assert!(!is_tile_draw_layer_solid(u16::MAX));
     }
 
-    /// Witness: `ShouldSwayInWind` (`:7702-7717`) — the settings gate, the
+    /// Witness: `ShouldSwayInWind` (`:7855-7870`) — the settings gate, the
     /// `SwaysInWindBasic` membership, and the frame exceptions gated on
     /// `type == 227` ONLY (the inline port's every-kind exception is the
     /// deviation this gate fixes).

@@ -8,34 +8,33 @@
 //! flight (the 15-tick / 0.1 gravity) or the `_ => {}` no-op (aiStyle 58),
 //! which is wrong for every one of them. The C# per-type branches:
 //!
-//! * **345 PineNeedle** (`Projectile.cs:57116-57128`) — aiStyle 1, `flag3`
-//!   TRUE (not on the `:55947` skip list): the counter runs, the gravity
-//!   arm pins `ai[0]` at 50 and adds 0.5/tick (NOT the generic 15/0.1).
-//!   The `localAI[0]` first-tick latch (`:57118-57122`, `SoundID.Item1`
-//!   skipped) rides.
-//! * **348 FrostWave** (`:56246-56273`) — aiStyle 1, `flag3` FALSE
-//!   (`:55985`): the counter rests, no gravity; the alpha/scale pulse
-//!   cycles `ai[0]` 0→1→2. The `localAI[1]` latch (`:56248-56252`,
+//! * **345 PineNeedle** (`Projectile.cs:58080-58092`) — aiStyle 1, `flag3`
+//!   TRUE (not on the `:56948-56950` skip list; `flag3 = false` at `:56995`):
+//!   the counter runs, the gravity arm pins `ai[0]` at 50 and adds 0.5/tick
+//!   (NOT the generic 15/0.1). The `localAI[0]` first-tick latch
+//!   (`:58082-58086`, `SoundID.Item1` skipped) rides.
+//! * **348 FrostWave** (`:57209-57236`) — aiStyle 1, `flag3` FALSE
+//!   (`:56948`, `:56995`): the counter rests, no gravity; the alpha/scale
+//!   pulse cycles `ai[0]` 0→1→2. The `localAI[1]` latch (`:57211-57215`,
 //!   `SoundID.Item8` skipped) rides.
-//! * **349 FrostShard** (`:56221-56245`) — aiStyle 1, `flag3` FALSE
-//!   (`:55986`): `frame = (int)ai[0]` (the drop's `ai0 = Next(5)`),
+//! * **349 FrostShard** (`:57184-57208`) — aiStyle 1, `flag3` FALSE
+//!   (`:56949`, `:56995`): `frame = (int)ai[0]` (the drop's `ai0 = Next(5)`),
 //!   `velocity.Y += 0.2f` EVERY tick, the alpha/scale pulse on `localAI[0]`.
-//! * **350 Missile** (`:55130-55163`) — aiStyle 1, `flag3` FALSE
-//!   (`:55987`): `alpha -= 100` clamp 0, the `ai[1]` latch (`:55158-55162`,
-//!   queues `SoundID.Item42` (2, 42); `SoundID.cs:498`). The two dust rolls (`:55141-55156`, the
-//!   `Next(3)`/`Next(10)`/`Next(4)`/`Next(5)` draws) are SKIPPED — the
-//!   FLAMING_WOOD 325 precedent (`projectile_ai001_a.rs`, the identical
-//!   `:55175-55189` arm); they ride the `UpdateProjectiles` stream, not
-//!   the `UpdateNPCs` census this wiring pins (ANALYSIS).
-//! * **346 Ornament** (`:24867-24897`) — aiStyle 14: the generic spear arm
-//!   (`:25142-25160`) + `frame = (int)ai[1]`; the light (`:24877-24882`)
-//!   and the `timeLeft == 1` death burst (`:24883-24896`, five 347
-//!   Shrapnel spawns + rand) are deferred — the burst needs a pool-side
-//!   spawn seam and the 347 row (ANALYSIS).
-//! * **352 Spike** (`:24848-24866`) — aiStyle 14: the generic spear arm +
+//! * **350 Missile** (`:56079-56112`) — aiStyle 1, `flag3` FALSE
+//!   (`:56950`, `:56995`): `alpha -= 100` clamp 0, the `ai[1]` latch
+//!   (`:56107-56111`, queues `SoundID.Item42` (2, 42); `SoundID.cs:498`).
+//!   The two dust rolls (`:56087-56106`, the `Next(3)`/`Next(10)`/`Next(4)`/
+//!   `Next(5)` draws) are RE-ARMED on the live pool through
+//!   `santa_missile_dust` (W4-g63; see `missile` below).
+//! * **346 Ornament** (`:25101-25134`) — aiStyle 14: the generic spear arm
+//!   (`:25387-25404`) + `frame = (int)ai[1]`; the light (`:25110-25116`)
+//!   is skipped (no light layer), and the `timeLeft == 1` death burst
+//!   (`:25117-25133`, five 347 Shrapnel spawns + rand) is implemented in
+//!   `ornament` below.
+//! * **352 Spike** (`:25082-25100`) — aiStyle 14: the generic spear arm +
 //!   the alpha/scale pulse (`localAI[1]` ±1, `alpha += 25*dir`,
 //!   `scale += dir*0.01`), rand-free.
-//! * **351 Present** (`:28906-28937`) — aiStyle 58: the whole arm,
+//! * **351 Present** (`:29272-29303`) — aiStyle 58: the whole arm,
 //!   rand-free (the alpha fade, the `ai[0]` 0→1 flip at `velocity.Y >= 0`,
 //!   the 0.1 gravity / 3f cap / 0.99 X friction, the atan2+1.57 rotation).
 //!
@@ -49,7 +48,8 @@
 //! cleanly.
 //!
 //! DISPATCH: every one of the seven kinds is gated to this module at
-//! `projectile.rs:38105` (ahead of the `match data.ai_style`), so these are
+//! `projectile.rs:50519` (`if crate::projectile_frost_shots::handles(...)`,
+//! ahead of the `match data.ai_style`), so these are
 //! the live arms — `projectile_ai_frostmoon::step`/`ornament`/`spike_pulse`/
 //! `present` never run (dead code; the two copies have already diverged).
 //!
@@ -103,7 +103,7 @@ pub(crate) fn frost_shot_step(p: &mut Projectile, world: &World) {
 }
 
 /// W4-g63 — the full step with the caller's stream + the live dust pool:
-/// the 350 Missile's `alpha == 0` dust window (`:55138-55157`) is
+/// the 350 Missile's `alpha == 0` dust window (`:56087-56106`) is
 /// RE-ARMED; every other kind's stream stays untouched.
 pub(crate) fn frost_shot_step_dust(
     p: &mut Projectile,

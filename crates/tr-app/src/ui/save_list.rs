@@ -146,10 +146,23 @@ impl Appearance {
     }
 
     /// `Player.armor[0..3]`'s head/body/legs item ids as the preview's
-    /// [`crate::render::entities::ArmorKinds`] (`0` = empty).
+    /// [`crate::render::entities::ArmorKinds`] (`0` = empty), after
+    /// `PlayerFrame`'s social override (`Player.cs:35765-35767`):
+    /// `head = GetEffectiveArmor(10).headSlot >= 0 ? slot 10 : slot 0`, and
+    /// likewise body 11/1 and legs 12/2 — the vanity column wins the visual
+    /// layer per part, exactly like `render::player_layers::visible_armor_kinds`.
     pub fn armor_kinds(&self) -> [u16; 3] {
         let k = |i: usize| u16::try_from(self.armor[i]).unwrap_or(0);
-        [k(0), k(1), k(2)]
+        let social = [
+            crate::registry::get(k(10)).map_or(-1, |d| d.head_slot),
+            crate::registry::get(k(11)).map_or(-1, |d| d.body_slot),
+            crate::registry::get(k(12)).map_or(-1, |d| d.leg_slot),
+        ];
+        [
+            if social[0] >= 0 { k(10) } else { k(0) },
+            if social[1] >= 0 { k(11) } else { k(1) },
+            if social[2] >= 0 { k(12) } else { k(2) },
+        ]
     }
     /// The preview's RGBA view of the seven triplets — the 255 alpha the
     /// draw's opaque sprites carry.

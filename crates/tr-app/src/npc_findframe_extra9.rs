@@ -16,23 +16,24 @@
 //!   460/462 stand-ins — no grounded flip, no air tail, and its
 //!   `humanoid_frame_count` falls to `_ => 1` (d40 data.rs:3578, no
 //!   Nailhead row) so the walk wraps at 1 and never leaves row 2.
-//!   The C# is the humanoid-group FIGHTER walk (`NPC.cs:68613` in
-//!   the case list, aiStyle 3 `:15538`, no townNPC → num57 = 0).
+//!   The C# is the humanoid-group FIGHTER walk (`NPC.cs:69492` in
+//!   the case list, block `:69484-70571`, aiStyle 3 `:15578`, no
+//!   townNPC → num57 = 0).
 //! * **467 DeadlySphere** — the d40 arm is a ROW-0 STUB (its
-//!   npc.rs:9760-9763). The C# (`NPC.cs:75069-75102`) is a two-phase
+//!   npc.rs:9760-9763). The C# (`NPC.cs:76019-76052`) is a two-phase
 //!   strip: ai[0] == 1 winds UP rows 0..6 every > 4 ticks and HOLDS
 //!   at 6, else winds DOWN (the > 3 clamp first) to 0.
 //! * **471 GoblinSummoner** — OUR OWN kind; the v1 `npc.rs:7768`
 //!   free `(vx != 0) + 0.6 >= 8` strip over 20 rows is WRONG vs the
-//!   C#'s ai[3] machine (`NPC.cs:75532-75617`). The npc.rs arm is
+//!   C#'s ai[3] machine (`NPC.cs:76484-76569`). The npc.rs arm is
 //!   FIXED this slice (the 439-fix precedent).
 //! * **472 ShadowFlameApparition** — the d40 arm is a ROW-0 STUB
-//!   (its npc.rs:9760-9763). The C# (`NPC.cs:71369-71397`) writes
+//!   (its npc.rs:9760-9763). The C# (`NPC.cs:72287-72315`) writes
 //!   direction from the vx sign, tilts at the direction-folded
 //!   atan2, and steps the 6-row strip every > 4 ticks.
 //! * **492 PirateShipCannon** — OUR OWN kind; the v1 `npc.rs:7744`
 //!   free strip over 9 rows is WRONG vs the C#'s ONE-LINE
-//!   `frame.Y = num * (int)ai[2]` (`NPC.cs:71156-71158` — the aim
+//!   `frame.Y = num * (int)ai[2]` (`NPC.cs:72074-72076` — the aim
 //!   octant the style75 machine owns, `NPC.cs:35789-35820`, already
 //!   ported verbatim in `npc_ai_style75.rs:594-668`). The npc.rs arm
 //!   is FIXED this slice.

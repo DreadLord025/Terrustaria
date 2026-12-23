@@ -11121,7 +11121,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:88654-88657` вЂ” the Water Bolt Mimic: 5x 1008 + 3x 1007
+    /// `NPC.cs:89789-89811` вЂ” the Water Bolt Mimic: 5x 1008 + 3x 1007
     /// interleaved (1008/1007/1008/1007/1008/1007/1008/1008), each with
     /// TWO NextFloat anchor draws (int-truncated, Г—0.5) before the
     /// NewGore; no dust.
@@ -11144,7 +11144,7 @@ mod tests {
             let oy = (-30.0 + (30.0 * twin.next_float()) as i32 as f32) * 0.5;
             let _ky = twin.next_range(10, 31);
             let _kx = twin.next_range(-20, 21);
-            // `Gore.cs:1391-1401`: SpecialAI 3 (1007/1008) draws
+            // `Gore.cs:1464-1476`: SpecialAI 3 (1007/1008) draws
             // velocity (2 NextFloat) + Frame.CurrentRow + frameCounter.
             let _gvx = twin.next_float();
             let _gtheta = twin.next_float();
@@ -11155,7 +11155,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the water bolt mimic mirrors the C# draws");
     }
 
-    /// `NPC.cs:88677-88682` вЂ” the Skeleton Merchant: normal
+    /// `NPC.cs:89812-89834` вЂ” the Skeleton Merchant: normal
     /// 638/639/640/641/642 vs shimmer 1342/1346/1345/1344/1347 (ALL
     /// four tail slots differ).
     #[test]
@@ -11185,7 +11185,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:88698-88721` вЂ” the armored bones: the base five
+    /// `NPC.cs:89835-89874` вЂ” the armored bones: the base five
     /// 42/43x2/44x2 + the per-kind weapon extra at +20 Y (269в†’406,
     /// 270в†’407, 271/272в†’408, 274в†’409, 276в†’410; the 281-286 kinds have
     /// no extra).
@@ -11228,7 +11228,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:88759-88764`/`:88789-88794`/`:88811-88816` вЂ” the mimic
+    /// `NPC.cs:89896-89920`/`:89921-89953`/`:89954-89978` вЂ” the mimic
     /// smoke triples: the Present Mimic dust-196, the Mimic's ai[3]
     /// dust type (7/10/37), the big mimics' dust-31 at Center; all with
     /// velocity (hd, 0) + the Г—0.3 post.

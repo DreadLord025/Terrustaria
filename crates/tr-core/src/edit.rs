@@ -57,6 +57,7 @@ pub use kill::{
     kill_tile_legacy,
     kill_tile_sound_with_rng, kill_tile_with_cascade_hook,
     kill_tile_with_chests, kill_tile_with_chests_net, pot_break_sound,
+    with_net_client_kill,
     take_mannequin_drop, tile_470_475_survives,
     solid_tile,
     drop_precedes_cells,

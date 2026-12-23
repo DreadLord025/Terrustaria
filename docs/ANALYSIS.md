@@ -3660,6 +3660,10 @@ The player composition is pure data: `render/player_layers.rs` builds a
   (`Player_0_*`, the `!Male` Y+2 shift of `:2036-2040` not modelled).
 - The UI character preview (`UICharacter`) keeps its own inline composition вЂ”
   it draws in screen space at fixed frames and does not need the builder yet.
+  The select-screen card preview reuses `ui::char_creation::draw_character_preview`
+  (the entry's variant/hair/colours, head/body/legs armor after the social
+  override, and the pet dummy); accessories, the dye shader pass and hair dye
+  are not drawn there (AUDIT-4 c22182 deviation, see the menu deviation list).
 - Harness note: TR_SHOT twin-run equality is timing-sensitive
   (`anim_time += dt` on real time, `frame.rs:47`, plus the 60 Hz stepper's
   accumulated ticks); a same-run A/B against the pre-builder binary shows the
@@ -5689,6 +5693,18 @@ geometry; the screens, coordinates and flow are in `docs/UI.md` в†’
   `UIWorldListItem.cs:205`, have no port) and **no UI click sounds**: the
   `SoundEngine.PlaySound(10/11/12)` sites вЂ” the confirms' Yes/No included вЂ”
   stay silent, consistent with the P5 menus (`audio.rs:22-31`).
+* **Character-card preview equipment (AUDIT-4 c22182/c22177).** `UICharacter`'s
+  cloned player is drawn through `ui::char_creation::draw_character_preview`:
+  the entry's own skin variant/hair/colours, the visible head/body/legs armor
+  (`Appearance::armor_kinds`, social slots 10..12 overriding 0..2 like
+  `Player.cs:35765-35767`) and the pet dummy (`PreparePetProjectiles`,
+  `UICharacter.cs:55-66`) are drawn. Not drawn in the card preview:
+  accessories (`armor[3..10]` and social `armor[13..20]`), the dye shader pass
+  (`dye[0..10]`, `hair_dye`), and the per-type `CharacterPreviewAnimations`
+  pet animation (the pet draws at frame 0). The in-game `PlayerRenderer` layer
+  set (`render/player_layers.rs`) covers those; the UI preview has no
+  `SpriteRenderer` dye-shader push, so full parity needs that layer path run
+  in UI space with a hydrated `Player` and white UI lighting.
 * **Rename caps** 20 (character) / 27 (world); the creation plates'
   `TrimDisplayIfOverElementDimensions` display trims **landed 2026-11-21**
   (W4-d85 doc-sweep: `world_creation::trim_plate_display`, padding 27/40
@@ -5696,15 +5712,25 @@ geometry; the screens, coordinates and flow are in `docs/UI.md` в†’
   unported (research/19 deviation 14).
 * **The keyboard draws the desktop layer only** (`ShowGamepadHints` false
   without a gamepad); the 50-key grid layer is kept behind `TR_VK_GRID=1`.
+  `HideContents` (`UITextPanel.cs:24`) is modelled (`TextBox.hide_contents`,
+  `KeyboardState.hide_contents`) and masks the drawn text and the caret's
+  measured prefix with `'*'` per UTF-16 code unit (`UITextPanel.cs:149-155`,
+  `UITextBox.cs:103-107`); the only C# setters are the password keyboards
+  (`Main.cs:49887`/`:50010`, `UIVirtualKeyboard.cs:158`), which the port
+  serves through the legacy menu pages that mask with `settings.hide_password`
+  (`menu/pages.rs:152`), so the live keyboard keeps it `false`.
 * **Text-entry bindings (W4-c25)** — `ui/keyboard.rs` now carries the field-less
   text-entry layer (`TextField`, `get_input_text`, `BackspaceRepeat`). The
   1.4.5.8 decompilation has **no `UITextField.cs`**: the semantics port from
   `UITextBox.cs:11-78` (caret/insert/backspace/cursor), `Main.GetInputText`
   (`Main.cs:20010-20121` — shortcuts, typed queue, flags, repeat) and ReLogic's
   `Clipboard.SanitizeClipboardText`. Documented mappings/deviations:
-  (1) the caret is a `char` index, not the C# UTF-16 code-unit index — the
-  port's strings are `char`-indexed and `TrimUserString`'s dangling-surrogate
-  guard (`Utils.cs:2845-2848`) has no reachable arm; (2) there is no ranged
+  (1) the caret counts UTF-16 code units like C# (`UITextBox.cs:11`); the
+  port's strings are UTF-8, so `Write`/`TextField::write` at a caret parked
+  between a high and a low surrogate (`CursorLeft`/`CursorRight` walk code
+  units) inserts at the raw UTF-16 index exactly like `string.Insert`, but
+  the two lone surrogate halves rejoin as U+FFFD (`from_utf16_lossy`) instead
+  of staying lone surrogate units; insert index and cursor match the C#; (2) there is no ranged
   selection in any of the sources — copy/cut take the whole string;
   (3) `GetInputText`'s `ChatManager.ParseMessage` snippet-delete arm
   (`Main.cs:20110-20111`) is not ported — no text-field consumer produces chat
@@ -5749,8 +5775,8 @@ geometry; the screens, coordinates and flow are in `docs/UI.md` в†’
 * **Credits** (`menuMode` 3000) is the world backdrop + the single Back row;
   the `SkyManager.Activate("CreditsRoll")` cinematic is not ported. The port
   draws the `CreditsRollComposer` text roll as the page body over the world
-  backdrop (`Menu::draw_credits`, with two port-specific credit lines —
-  `Terrustaria` / `DreadLord025` — before `CreditsRollCategory_EndingNotes`) —
+  backdrop (`Menu::draw_credits`; the text rows are the vanilla
+  `CreditsRollCategory_*` categories only — AUDIT 4 c6689/c6690/c6691) —
   an accepted approximation (AUDIT 4 c6566).
 * **The title-screen social-media strip** (`DrawSocialMediaButtons`,
   `Main.cs:53465-53474`: the 8 `TitleLinkButton` icons at
@@ -31807,9 +31833,11 @@ hand-written table (`ui/bestiary.rs`) вЂ” the stack range + the rate, in
 with `Utils.PrettifyPercentDisplay`'s trimmed percentage
 (`Utils.cs:1105-1109`).
 
-Scope notes: the C#'s condition lists (`DropRateInfo.conditions`) and the
-chains' `hideLootReport` flag are not modelled by the port, so the rows
-carry no condition text and the chained rows always print; the town-NPC and
+Scope notes: the C#'s condition lists (`DropRateInfo.conditions`) are not
+modelled by the port, so the rows carry no condition text; the chains'
+`hideLootReport` flag IS modelled (`ChainRule.hide_loot_report`,
+`chain_on_*_hidden`, emitted for `ItemDropDatabase.cs:218,219,356,363,365,434,435,663`)
+and hidden chains are skipped in `ReportDroprates` (`Chains.cs:26,52,78`); the town-NPC and
 critter providers, the search filters, the sorting, the flavour and the MP
 kill-sync ride the town/MP subsystems. `MasterModeDropOnAllPlayers` sites
 pass `this._masterModeDropRng` (`ItemDropDatabase.cs:15` = 4) but the
@@ -36748,6 +36776,17 @@ four guards read it. `Main.myPlayer` is a real parameter threaded through
 `get_last_hit_ball` - the owner check is a genuine comparison (a test varies both
 sides), not a constant.
 
+**Ball events carry `Tile`/`Entity` snapshots, not C# references.** In C#
+`BallCollisionEvent`/`BallPassThroughEvent` hold the live `Tile` object
+(`Main.tile[x, y]`) and the live `Entity` (`BallCollision.cs:58`, `:71`), so a
+listener may mutate the contacted cell or the projectile (`PutBallInCup`/
+`projectile.Kill`). In Rust `Tile` is a `Copy` value, the entity is an opaque
+`E: Copy` payload and `ball::step` takes `&World`; the events therefore carry
+read-only snapshots, and the golf effects are reproduced at the caller from the
+ordered `GolfContact` log. This is a permanent deviation while `step` keeps its
+`&World` signature; the sole listener (`GolfHelper.ContactListener`) never
+mutates `collision.Tile`, only reads `type`/`nactive()`.
+
 **`BALL_RETURN_PENALTY = 1` is dead.** `GolfState.cs:8` declares it and never
 reads it; it is omitted rather than carried as a dead constant.
 
@@ -37744,11 +37783,14 @@ AND all five draws, exactly like the C#.
 4. **The type-327 light** (`:33059`) is skipped in the sibling вЂ” it
    belongs to the S1-E-5 entity-light family (`npc_lights.rs`), not the
    AI module; no rand impact.
-5. **The two draw overlays are unported** (render follow-ups, not AI):
+5. **The PumpkingCloak overlay is unported** (render follow-up, not AI):
    the `PumpkingCloak` sheet at centre+80 keyed on `(int)localAI[1]`
-   (`Main.cs:22662-22668`, 5 rows) and the `PumpkingFace` overlay + 9
-   jitter ghosts (`Main.cs:25669-25678`). **RNG warning for that round:**
-   the ghosts draw `Main.rand.Next(-10,11)` TWICE per ghost (18 draws per
+   (`Main.cs:22662-22668`, 5 rows). The `PumpkingFace` overlay + 9
+   jitter ghosts (`Main.cs:26254-26262`, cited at `:25669-25678`) are
+   PORTED in `render/entities.rs`: the face and every ghost draw through
+   the rotated-pivot path (`origin = npc_rotation_origin`, `n.rotation`,
+   `Main.cs:26256`/`:26261`). **Recorded RNG deviation (audit 4):** the
+   ghosts draw `Main.rand.Next(-10,11)` TWICE per ghost (18 draws per
    drawn frame) from the GLOBAL stream inside the draw pass вЂ” wiring
    them changes the observable stream unless the draw-pass RNG contract
    is honoured; the audit records the count, the wiring round owns the
@@ -95934,8 +95976,9 @@ passes 0). Three C# arms are deliberately NOT modelled:
   server's `Main.player[remote]` copy (defense, dodge, i-frames, drops,
   `GetRespawnTime`, death counters, PvP coin skip). The port keeps the hp
   part only for `remote_players` snapshots: 117 subtracts the wire damage
-  clamped at 0 (`app/netglue.rs::apply_player_hurt`), 118 sets `hp = 0` and
-  `dead = true` (`apply_player_death`). The peer snapshot carries no synced
+  clamped at 0 (`app/netglue.rs::apply_player_hurt`), 118 sets `dead = true`
+  (`apply_player_death`) without touching `hp` (`KillMe` never writes
+  `statLife`, `Player.cs:39289`; the zero belongs to `Hurt`'s lethal branch). The peer snapshot carries no synced
   defense/dodge/i-frame state (`net.rs::PlayerNet`), so the authoritative
   values ride the owning client's `13`/`16` sync; the death text line on
   this path is now generated and broadcast (`death::death_text_for_peer`,

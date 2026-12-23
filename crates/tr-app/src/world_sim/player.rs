@@ -437,13 +437,9 @@ pub(crate) fn grant_summon_caps(p: &mut Player, armor: &[ItemSlot; ARMOR], world
                 p.max_minions += 1;
                 p.max_turrets += 1;
             }
-            // F4-11 — the DD2 per-piece `maxTurrets` rows (`GrantArmorBenefits`
-            // per-piece switch): Squire/Huntress/Monk T2 heads +1
-            // (`:13218`/`:13232`/`:13245`/`:13258`); T3 heads +2
-            // (`:13271`/`:13285`/`:13300`/`:13315`). The completed-set +1
-            // rides the armor-set match in `player.rs`.
-            3797 | 3800 | 3803 | 3806 => p.max_turrets += 1,
-            3871 | 3874 | 3877 | 3880 => p.max_turrets += 2,
+            // F4-11 · c13553-c13557 — the DD2 per-piece `maxTurrets` rows now
+            // live in `player.rs::grant_armor_benefits` beside the completed
+            // set +1 (one pass, as in C# `GrantArmorBenefits`).
             3382 | 3383 => p.max_minions += 2, // :13963-13968
             1833 => p.max_minions += 2,        // :14027-14031
             _ => {}
@@ -2917,6 +2913,7 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                         &mut gen_rng,
                         disco,
                         &mut app.dust,
+                        &mut app.gore,
                         &spawn_ctx,
                         &app.world,
                         &players[..],

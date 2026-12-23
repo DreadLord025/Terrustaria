@@ -697,7 +697,7 @@ mod tests {
 
     /// A stand-in butterfly body: no aiStyle-65 kind exists yet, so the
     /// witnesses drive `ai_065_butterflies(ty, ...)` on a spare kind
-    /// with the C#'s 10×10 box (`NPC.cs:13533-13534`) pinned via
+    /// with the C#'s 10×10 box (`NPC.cs:13573-13574`) pinned via
     /// `size_override`. ai[2]/ai[3] pre-set so the one-time rolls stay
     /// out of the way unless a test wants them; live timers by default.
     fn fly(x: f32, y: f32) -> Npc {
@@ -760,13 +760,13 @@ mod tests {
     /// The census: the four `this.aiStyle = 65;` rows and their NPCIDs.
     #[test]
     fn w4_d30_s65_the_family_is_the_four_butterflies() {
-        assert_eq!(BUTTERFLY, 356, "NPCID.cs:11389, NPC.cs:13535");
-        assert_eq!(GOLD_BUTTERFLY, 444, "NPCID.cs:11561, NPC.cs:14279");
-        assert_eq!(HELL_BUTTERFLY, 653, "NPCID.cs:11983, NPC.cs:17254");
-        assert_eq!(EMPRESS_BUTTERFLY, 661, "NPCID.cs:11999, NPC.cs:17355");
+        assert_eq!(BUTTERFLY, 356, "NPCID.cs:11783, NPC.cs:13575");
+        assert_eq!(GOLD_BUTTERFLY, 444, "NPCID.cs:11955, NPC.cs:14319");
+        assert_eq!(HELL_BUTTERFLY, 653, "NPCID.cs:12377, NPC.cs:17298");
+        assert_eq!(EMPRESS_BUTTERFLY, 661, "NPCID.cs:12393, NPC.cs:17399");
     }
 
-    /// `NPC.cs:44958-44970` — the colour roll: ONE Next(100), the
+    /// `NPC.cs:45479-45521` — the colour roll: ONE Next(100), the
     /// nested-ternary ladder. The witness replays the draw and checks
     /// the mapping for every band boundary via the mirrored roll.
     #[test]
@@ -800,8 +800,8 @@ mod tests {
             &mut DustPool::new(), &spawn_ctx(),
         );
         assert_eq!(rng, mirror, "exactly one Next(100), nothing else");
-        assert_eq!(n.ai[2], want as f32, ":44969");
-        // The ladder's band edges, pinned as pure maths (`:44969`).
+        assert_eq!(n.ai[2], want as f32, ":45521");
+        // The ladder's band edges, pinned as pure maths (`:45521`).
         let map = |r: i32| {
             1 + if r == 0 { 5 } else if r < 3 { 1 } else if r < 9 { 2 }
             else if r < 19 { 7 } else if r < 34 { 3 } else if r < 53 { 6 }
@@ -820,7 +820,7 @@ mod tests {
         assert_eq!(rng, untouched, "the colour never re-rolls");
     }
 
-    /// `NPC.cs:44971-44974` + `:45015` — the scale latch draws
+    /// `NPC.cs:45523-45526` + `:45567` — the scale latch draws
     /// Next(75,111) ONCE (ai[3] == 0), then scale rides it every tick.
     #[test]
     fn w4_d30_s65_the_scale_latch_draws_once_and_sticks() {
@@ -836,8 +836,8 @@ mod tests {
             &mut DustPool::new(), &spawn_ctx(),
         );
         assert_eq!(rng, mirror, "exactly one Next(75,111)");
-        assert_eq!(n.ai[3], want, ":44973");
-        assert_eq!(n.scale, want, ":45015");
+        assert_eq!(n.ai[3], want, ":45525");
+        assert_eq!(n.scale, want, ":45567");
         let untouched = rng.clone();
         ai_065_butterflies(
             BUTTERFLY, &mut n, &w, &ctx(&players, &[]), &mut rng,
@@ -846,10 +846,10 @@ mod tests {
         assert_eq!(rng, untouched, "the latch never re-draws");
     }
 
-    /// `NPC.cs:44976-45012` — the NEAR rearm: Next(90,240), then
+    /// `NPC.cs:45527-45564` — the NEAR rearm: Next(90,240), then
     /// Next(26,301), Next(-100,101) ×2, in order; localAI[3] latches
     /// to 1; netUpdate fires. (The 65 near speed is 26..300 — NOT the
-    /// firefly's 5..150, `:45005` vs `:34059`.)
+    /// firefly's 5..150, `:45557` vs `:34059`.)
     #[test]
     fn w4_d30_s65_the_near_rearm_draws_the_cited_quad_in_order() {
         let w = air();
@@ -867,16 +867,16 @@ mod tests {
             &mut DustPool::new(), &spawn_ctx(),
         );
         assert_eq!(rng, mirror, "the quad, in C# order, nothing else");
-        assert_eq!(n.local_ai[0], timer as f32, ":44978");
-        assert_eq!(n.local_ai[3], 1.0, ":45004 — the near latch");
+        assert_eq!(n.local_ai[0], timer as f32, ":45530");
+        assert_eq!(n.local_ai[3], 1.0, ":45556 — the near latch");
         let norm = speed / ((ax * ax + ay * ay) as f64).sqrt() as f32;
-        assert_eq!(n.ai[0], ax as f32 * norm, ":45009");
+        assert_eq!(n.ai[0], ax as f32 * norm, ":45561");
         // The air world's up-scan flips a negative aim once.
-        assert_eq!(n.ai[1], (ay as f32 * norm).abs(), ":45010 + the up-scan flip");
-        assert!(n.net_update, ":45012");
+        assert_eq!(n.ai[1], (ay as f32 * norm).abs(), ":45562 + the up-scan flip");
+        assert!(n.net_update, ":45564");
     }
 
-    /// `NPC.cs:44981-45000` — the FAR rearm (>700, latch unset): the
+    /// `NPC.cs:45533-45552` — the FAR rearm (>700, latch unset): the
     /// base speed Next(50,151), the direction-scaled Next(100,251),
     /// Next(-50,51), and the CONDITIONAL Next(100,251) Y-bias when the
     /// fly sits below player.Y - 100. Stream-clone replay pins order.
@@ -926,8 +926,8 @@ mod tests {
         assert_eq!(n2.ai[0], ax2 as f32 * norm2);
     }
 
-    /// `NPC.cs:45016-45018` — the 1/60 blend toward the aim, and
-    /// `:45094-45101` the facing writes (two separate ifs).
+    /// `NPC.cs:45568-45570` — the 1/60 blend toward the aim, and
+    /// `:45648-45655` the facing writes (two separate ifs).
     #[test]
     fn w4_d30_s65_the_blend_is_one_sixtieth_and_the_facing_follows_vx() {
         let w = air();
@@ -944,8 +944,8 @@ mod tests {
             &mut DustPool::new(), &spawn_ctx(),
         );
         assert_eq!(rng, untouched, "a fully-latched idle tick draws nothing");
-        assert_eq!(n.vx, (0.0 * 59.0 + 6.0) / 60.0, ":45017");
-        assert_eq!(n.facing, 1, ":45098-45101");
+        assert_eq!(n.vx, (0.0 * 59.0 + 6.0) / 60.0, ":45569");
+        assert_eq!(n.facing, 1, ":45652-45655");
         // vx == 0 keeps the old facing (neither if fires).
         let mut n2 = fly(1600.0, 1500.0);
         n2.ai[0] = 0.0;
@@ -958,10 +958,10 @@ mod tests {
         assert_eq!(n2.facing, -1, "vx == 0 keeps the facing");
     }
 
-    /// `NPC.cs:45019-45035` — the down-scan damp fires INSIDE the loop,
+    /// `NPC.cs:45571-45587` — the down-scan damp fires INSIDE the loop,
     /// once per blocking tile (three stacked solids → 0.9³), and the
-    /// aim flips once per tile (three flips → back to the original
-    /// sign). Liquid alone bounces too (`:45026`).
+    /// aim flips once per tile (three flips invert the aim — an odd
+    /// count → -2.0). Liquid alone bounces too (`:45578`).
     #[test]
     fn w4_d30_s65_the_down_scan_damps_once_per_blocking_tile() {
         let mut w = air();
@@ -985,7 +985,7 @@ mod tests {
         assert_eq!(n.ai[1], -2.0, "three flips invert the aim (odd count)");
     }
 
-    /// `NPC.cs:45036-45057` — the up-scan: ANY solid in the 30-tile
+    /// `NPC.cs:45588-45609` — the up-scan: ANY solid in the 30-tile
     /// column suppresses the bounce; an empty column flips the aim
     /// once and damps once.
     #[test]
@@ -1018,28 +1018,34 @@ mod tests {
         assert_eq!(n2.ai[1], -2.0, "the aim keeps its sign");
     }
 
-    /// `NPC.cs:45089-45093` — the collideX bounce: the aim turns away
-    /// from the velocity's sign, the velocity kicks ×-0.2.
+    /// `NPC.cs:45643-45647` — the collideX bounce: the aim turns away
+    /// from the velocity's sign, the velocity kicks ×-0.2. `UpdateCollision`
+    /// (`Collision_MoveWhileDry`, `NPC.cs:93880-93883`) latches collideX
+    /// only after `Collision.TileCollision` clipped the X velocity, so the
+    /// reachable AI-entry state is vx == 0.0 with collide_x == true (the
+    /// blend at `:45569` then feeds num/60 into the kick).
     #[test]
     fn w4_d30_s65_the_collide_x_bounce_turns_the_aim_away() {
         let w = air();
         let players = [cand(1620.0, 1500.0)];
         let mut n = fly(1600.0, 1500.0);
         n.ai[0] = 3.0;
-        n.vx = 2.0; // moving right into the wall
+        n.vx = 0.0; // post-TileCollision: the wall clipped the X velocity
         n.collide_x = true;
         let mut rng = UnifiedRandom::new(3);
         ai_065_butterflies(
             BUTTERFLY, &mut n, &w, &ctx(&players, &[]), &mut rng,
             &mut DustPool::new(), &spawn_ctx(),
         );
-        // The blend runs first: (2*59+3)/60, then the ×-0.2 kick.
-        let blended = (2.0f32 * 59.0 + 3.0) / 60.0;
-        assert_eq!(n.vx, blended * -0.2, ":45092");
-        assert_eq!(n.ai[0], -3.0, ":45091 — vx >= 0 → -|aim|");
+        // The blend runs first: (0*59+3)/60 = 0.05, then the ×-0.2 kick.
+        let blended = (0.0f32 * 59.0 + 3.0) / 60.0;
+        assert_eq!(n.vx, blended * -0.2, ":45646");
+        assert_eq!(n.ai[0], -3.0, ":45645 — vx >= 0 → -|aim|");
+        // vx = -0.01 < 0 → the facing if fires (:45648-45651).
+        assert_eq!(n.facing, -1, ":45650");
     }
 
-    /// `NPC.cs:45058-45088` — the threat flee: the 15-tick cooldown,
+    /// `NPC.cs:45610-45642` — the threat flee: the 15-tick cooldown,
     /// the averaged DirectionFrom push ×2, the 16-speed cap.
     #[test]
     fn w4_d30_s65_the_threat_flee_pushes_away_and_caps_at_sixteen() {
@@ -1066,11 +1072,11 @@ mod tests {
             &mut DustPool::new(), &spawn_ctx(),
         );
         assert_eq!(rng, untouched, "the flee draws nothing");
-        assert_eq!(n.local_ai[1], 15.0, ":45064 — the cooldown resets");
+        assert_eq!(n.local_ai[1], 15.0, ":45616 — the cooldown resets");
         assert!(n.vx > 0.0, "pushed away from the threat");
         // One threat: the unit DirectionFrom ×2 — speed exactly 2.
         let push_len = (n.vx * n.vx + n.vy * n.vy).sqrt();
-        assert!((push_len - 2.0).abs() < 1e-4, "the unit push ×2, :45082");
+        assert!((push_len - 2.0).abs() < 1e-4, "the unit push ×2, :45635");
         // A pre-existing 20-speed velocity caps to 16 along its own
         // direction (the push adds first, then the cap).
         let mut n2 = fly(1600.0, 1500.0);
@@ -1083,10 +1089,10 @@ mod tests {
             &mut DustPool::new(), &spawn_ctx(),
         );
         let len = (n2.vx * n2.vx + n2.vy * n2.vy).sqrt();
-        assert!((len - 16.0).abs() < 1e-4, "the 16-cap, :45083-45086");
+        assert!((len - 16.0).abs() < 1e-4, "the 16-cap, :45637-45640");
     }
 
-    /// `NPC.cs:44905-44928` + `:44954` — the 661 fade: a live player
+    /// `NPC.cs:45425-45448` + `:45475` — the 661 fade: a live player
     /// target outside the Hallow raises the ceiling to 60 and forces
     /// the rise; the despawn at ai2 >= 60 returns early; Opacity is
     /// the clamped reversed lerp; dontTakeDamage at ai2 >= num4/2.
@@ -1105,7 +1111,7 @@ mod tests {
             EMPRESS_BUTTERFLY, &mut n, &w, &c, &mut rng,
             &mut DustPool::new(), &spawn_ctx(),
         );
-        assert!(fx.despawn, ":44919-44927 — ai2 hits 60");
+        assert!(fx.despawn, ":45439-45447 — ai2 hits 60");
         assert_eq!(rng, untouched, "the despawn tick draws nothing further");
         assert!(fx.light.is_some(), "the head light ran before the return");
         // In the Hallow the ceiling stays 50 and a near target makes
@@ -1120,10 +1126,10 @@ mod tests {
             &mut DustPool::new(), &spawn_ctx(),
         );
         assert!(!fx2.despawn);
-        assert_eq!(n2.ai[2], 25.0, "the near-Hallow fall, :44918");
-        assert!(n2.dont_take_damage, ":44954 — 25 >= 50/2");
+        assert_eq!(n2.ai[2], 25.0, "the near-Hallow fall, :45438");
+        assert!(n2.dont_take_damage, ":45475 — 25 >= 50/2");
         // Opacity at ai2 = 25, num4 = 50: GetLerpValue(60, 25, 25) = 1.
-        assert_eq!(fx2.opacity, 1.0, ":44928 — the reversed lerp at the shield edge");
+        assert_eq!(fx2.opacity, 1.0, ":45448 — the reversed lerp at the shield edge");
         // One more fall: ai2 = 24 → the shield drops.
         let fx3 = ai_065_butterflies(
             EMPRESS_BUTTERFLY, &mut n2, &w, &c2, &mut rng,
@@ -1132,10 +1138,10 @@ mod tests {
         assert_eq!(n2.ai[2], 24.0);
         assert!(!n2.dont_take_damage, "24 < 25 — hittable again");
         // GetLerpValue(60, 25, 24) = 36/35 > 1 → clamped to 1.
-        assert_eq!(fx3.opacity, 1.0, ":44928 — the clamped lerp");
+        assert_eq!(fx3.opacity, 1.0, ":45448 — the clamped lerp");
     }
 
-    /// `NPC.cs:44929-44953` — the 661 dust chain's RNG census: the
+    /// `NPC.cs:45449-45474` — the 661 dust chain's RNG census: the
     /// Next(5) gate, the NewDust internals, the circular offset (angle
     /// then radial), the velocity NextFloat, the fadeIn NextFloat, and
     /// the CloneDust internals — mirrored on a twin pool + stream.
@@ -1183,11 +1189,11 @@ mod tests {
         assert_eq!(rng, mrng, "the dust chain's draw order, pinned");
         // The spawned dust carries the post-writes.
         let d = pool.slot(idx);
-        assert!(d.no_gravity, ":44941");
-        assert_eq!(d.scale, 0.35, ":44943");
+        assert!(d.no_gravity, ":45462");
+        assert_eq!(d.scale, 0.35, ":45464");
     }
 
-    /// `NPC.cs:45108-45118` — the 653 tail: the netOffset round-trip,
+    /// `NPC.cs:45662-45672` — the 653 tail: the netOffset round-trip,
     /// the constant ember light at the truncated centre tile, and the
     /// 1/60-gated type-6 dust (alpha 254, velocity zeroed) — the gate
     /// draw happens EVERY 653 tick, the dust internals only on 0.
@@ -1205,10 +1211,10 @@ mod tests {
         let fx = ai_065_butterflies(
             HELL_BUTTERFLY, &mut n, &w, &ctx(&players, &[]), &mut rng, &mut pool, &sc,
         );
-        // The light reads the netOffset-SHIFTED centre (`:45110` before
-        // `:45111`): cx = 1605+3 = 1608 → 100, cy = 1505-2 = 1503 → 93.
-        assert_eq!(fx.light, Some((100, 93, [0.6, 0.3, 0.1])), ":45111");
-        assert_eq!((n.x, n.y), (1600.0, 1500.0), "the netOffset round-trip, :45110/:45117");
+        // The light reads the netOffset-SHIFTED centre (`:45664` before
+        // `:45665`): cx = 1605+3 = 1608 → 100, cy = 1505-2 = 1503 → 93.
+        assert_eq!(fx.light, Some((100, 93, [0.6, 0.3, 0.1])), ":45665");
+        assert_eq!((n.x, n.y), (1600.0, 1500.0), "the netOffset round-trip, :45664/:45671");
         if gate == 0 {
             // The dust internals on the mirror (position carries the
             // offset at spawn time).
@@ -1221,15 +1227,15 @@ mod tests {
         assert_eq!(rng, mirror, "the gate draw (+ internals on 0), in order");
     }
 
-    /// `NPC.cs:45104-45107` — the 356 catchItem re-derive rides the
+    /// `NPC.cs:45658-45661` — the 356 catchItem re-derive rides the
     /// `bug_net.rs::catch_item` seam: 1994 + ai[2] - 1.
     #[test]
     fn w4_d30_s65_the_butterfly_catch_item_rides_the_bug_net_seam() {
         assert_eq!(crate::bug_net::catch_item(356, 1.0), 1994);
         assert_eq!(crate::bug_net::catch_item(356, 6.0), 1999);
         assert_eq!(crate::bug_net::catch_item(356, 8.0), 2001);
-        assert_eq!(crate::bug_net::catch_item(653, 0.0), 4845, "NPC.cs:17263");
-        assert_eq!(crate::bug_net::catch_item(661, 0.0), 4961, "NPC.cs:17364");
+        assert_eq!(crate::bug_net::catch_item(653, 0.0), 4845, "NPC.cs:17307");
+        assert_eq!(crate::bug_net::catch_item(661, 0.0), 4961, "NPC.cs:17408");
     }
 
     /// Audit 3 c1121 — `Main.tileSolid[192]` (living-tree leaves) is true
@@ -1259,8 +1265,8 @@ mod tests {
             &mut DustPool::new(), &spawn_ctx(),
         );
         let blended = (1.0f32 * 59.0 + 2.0) / 60.0;
-        assert_eq!(n.vy, blended * 0.9, "the 192 tile damps the fall (:45021)");
-        assert_eq!(n.ai[1], -2.0, "the 192 tile flips the aim (:45024)");
+        assert_eq!(n.vy, blended * 0.9, "the 192 tile damps the fall (:45583)");
+        assert_eq!(n.ai[1], -2.0, "the 192 tile flips the aim (:45580)");
     }
 
     /// The RNG-free idle: a fully-latched butterfly with live timers,
@@ -1279,5 +1285,26 @@ mod tests {
             );
         }
         assert_eq!(rng, untouched, "five idle ticks, zero draws");
+    }
+
+    /// Audit 4 c11225 — production-path witness: the `Npc::ai_065_butterfly`
+    /// adapter drains the module's `Ai65Effects::light` onto
+    /// `Npc::wants_ai_light` (`NPC.cs:45665` AddLight), which the sim feeds
+    /// into `EntityLights` at the slot turn. A live HellButterfly 653 at
+    /// (1600,1500) centres at (1605,1505) → tile (100, 94).
+    #[test]
+    fn c11225_hell_butterfly_queues_its_ember_light_on_the_production_adapter() {
+        let w = air();
+        let mut player = crate::player::Player::spawn(&w);
+        let mut n = Npc::new(NpcKind::HellButterfly, 1600.0, 1500.0, 1, 0.0);
+        let mut rng = UnifiedRandom::new(3);
+        n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        let light = n
+            .wants_ai_light
+            .iter()
+            .copied()
+            .find(|l| l.2 == [0.6, 0.3, 0.1])
+            .expect("653 queues its ember light on wants_ai_light");
+        assert_eq!(light, (100, 94, [0.6, 0.3, 0.1]), "NPC.cs:45665");
     }
 }

@@ -24,7 +24,7 @@
 //!   owner-gated `Next(3,6)`-count CrystalPulse2 (522) split — the velocity
 //!   draws are STATE-BEARING and feed the spawns inline. The 522's own
 //!   Kill arm (`:73271-73290`, the 10-dust census) lands with the shard.
-//! - **80 IceBlock** (`:75533-75553`): the `ai[0] >= 0` sound/dust census +
+//! - **80 IceBlock** (`:77120-77140`): the `ai[0] >= 0` sound/dust census +
 //!   the tile-127 `WorldGen.KillTile` break (the pool hook owns the tile
 //!   write, the ICE_BLOCK arm of `ProjectilePool::kill_hooks_a`).
 //!
@@ -56,7 +56,7 @@
 //!
 //! Sound cues (`Item27`/`Item110`/`Item118`) are the sound-lane skip
 //! (g21-25/d77 — the 521 Item110 cue `:73294` and the 80 Item27 gate
-//! `:75537` are already armed on d77's `kill_tail_cue`, cue-first, per
+//! `:77122` are already armed on d77's `kill_tail_cue`, cue-first, per
 //! 26f §5); the `PlaySound` draws nothing on this stream in the port's
 //! queue convention until the cue lands.
 //!
@@ -264,16 +264,16 @@ pub(crate) fn crystal_pulse2_step(p: &mut Projectile) -> bool {
     !p.active
 }
 
-/// **80 IceBlock** — `Kill()`'s arm (`Projectile.cs:75533-75553`), the
+/// **80 IceBlock** — `Kill()`'s arm (`Projectile.cs:77120-77140`), the
 /// draw-census half: at `ai[0] >= 0` the `Item27` cue (sound skip) + the
-/// 10-dust-67 burst (no explicit draws). The tile-127 break (`:75543-75552`)
+/// 10-dust-67 burst (no explicit draws). The tile-127 break (`:77130-77139`)
 /// needs `&mut World`, so the pool hook owns it (the ICE_BLOCK arm of
 /// `ProjectilePool::kill_hooks_a`); this fn is the RNG census only and rolls
 /// NOTHING (the dust bodies are the skip). Kept for the witness + the g63-65
 /// dust wiring.
 pub(crate) fn ice_block_kill_draws(p: &Projectile, _rng: &mut dyn DropRng) {
     if p.ai[0] >= 0.0 {
-        // `:75537-75541` — the 10 dust-67s roll nothing explicit.
+        // `:77122-77128` — the 10 dust-67s roll nothing explicit.
     }
 }
 

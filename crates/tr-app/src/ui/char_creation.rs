@@ -784,7 +784,7 @@ pub fn preview_hair_pos(
     flip: bool,
     scale: f32,
 ) -> [f32; 2] {
-    let off = hair_draw_offset(hair_style, hat_hair, if flip { -1.0 } else { 1.0 });
+    let off = hair_draw_offset(hair_style, hat_hair, if flip { -1.0 } else { 1.0 }, 1.0);
     [body_pos[0] + off[0] * scale, body_pos[1] + off[1] * scale]
 }
 

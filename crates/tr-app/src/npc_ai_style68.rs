@@ -1,5 +1,5 @@
 //! S1-D-3 — the aiStyle-68 waterfowl family: the `else if (this.aiStyle ==
-//! 68)` arm of `NPC.AI` (`NPC.cs:34623-34879`), shared by exactly FOUR
+//! 68)` arm of `NPC.AI` (`NPC.cs:34982-35242`), shared by exactly FOUR
 //! vanilla types whose `SetDefaults` rows assign `this.aiStyle = 68` (the
 //! census: `Select-String "aiStyle = 68;"` over `NPC.cs` — 4 hits, no
 //! dynamic reassignment): Duck2 363 (`NPC.cs:13625-13636`), DuckWhite2 365
@@ -7,7 +7,9 @@
 //! (`:16821-16832`). All four are the swimming "2" forms of the aiStyle-7
 //! walkers Duck 362 / DuckWhite 364 / Seagull 602 / Grebe 608 — the landing
 //! arm transforms back via `Transform(this.type - 1, 0f, 200 +
-//! Main.rand.Next(200))` (`:34760`).
+//! Main.rand.Next(200))` (`:34760`). Some inline `:NNNNN` comments here
+//! predate the 1.4.6.2 decompile — the full `NPC.cs:...` anchors and the
+//! arm `34982-35242` are authoritative.
 //!
 //! **WIRED by W4-c10 (code-only mode, 2026-11-21).** The four kinds
 //! landed (`npc.rs`'s `NpcKind::Duck2`/`DuckWhite2`/`Seagull2`/`Grebe2` +
@@ -198,7 +200,7 @@ fn transform_core(npc: &mut Npc, world: &World, cands: &[TargetCandidate], ticke
     // kinds carry no waterfowl/walker rows yet).
 }
 
-/// The aiStyle-68 arm (`NPC.cs:34623-34879`), in the C#'s exact order:
+/// The aiStyle-68 arm (`NPC.cs:34982-35242`), in the C#'s exact order:
 /// the poop gate → `noGravity = true` → the `ai[0]` state machine
 /// (0 swimming-perch / else flight with the 300-tick landing). `ty` is
 /// `this.type` — W4-c10's adapter passes `kind.cs_id()` (the four

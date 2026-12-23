@@ -596,7 +596,7 @@ pub const CULTIST_BOSS_FIRE_BALL: u16 = 467;
 /// (`Projectile.cs:5372-5381`; the same `AI_001` hook at `:54319-...`).
 pub const CULTIST_BOSS_FIRE_BALL_CLONE: u16 = 468;
 /// `ProjectileID.ClingerStaff` (482) — the Clinger Staff's cursed-flame
-/// wall (`Projectile.cs:5572-5586`: 16x200, aiStyle 87, friendly,
+/// wall (`Projectile.cs:5610-5624`: 16x200, aiStyle 87, friendly,
 /// tileCollide false, penetrate −1, alpha 255, ignoreWater, timeLeft
 /// 18000, magic, idStatic-10). W4-d9.
 pub const CLINGER_STAFF: u16 = 482;
@@ -637,6 +637,10 @@ pub const MOONLORD_ARROW_TRAIL: u16 = 640;
 /// (`Projectile.cs:3922-3933`: 4x4, aiStyle 1, hostile, penetrate -1,
 /// light 0.5, alpha 255, scale 1.2).
 pub const PIRATE_ARROW: u16 = 180;
+/// `ProjectileID.BulletDeadeye` (180) — the correctly named alias of
+/// [`PIRATE_ARROW`] (that name is a historical misnomer; kept for the
+/// existing callers until renamed repo-wide).
+pub const BULLET_DEADEYE: u16 = PIRATE_ARROW;
 /// `ProjectileID.DD2JavelinHostile` (662) — the javelin throwers' spear
 /// (`Projectile.cs:7122-7130`: 16x16, aiStyle 1, hostile, penetrate -1;
 /// 685 the tier-3 twin).
@@ -879,7 +883,7 @@ pub const CRYSTAL_BULLET: u16 = 89;
 pub const CRYSTAL_SHARD: u16 = 90;
 /// `ProjectileID.CursedBullet` (104, `ProjectileID.cs:762`) — the Cursed
 /// Bullet: inflicts CursedInferno 39 (`Projectile.cs:1915-1928`, `StatusNPC`
-/// `:11665-11668`). S1-P-i18.
+/// `:11605-11608`). S1-P-i18.
 pub const CURSED_BULLET: u16 = 104;
 /// `ProjectileID.ChlorophyteBullet` (207, `ProjectileID.cs:968`) — the
 /// Chlorophyte Bullet: the homing aiStyle-1 shot (`Projectile.cs:2948-2961`,
@@ -5055,7 +5059,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 12.0, 12.0, 1, 2, TIME_LEFT_DEFAULT, 0, true, false, false,
                 (false, -2, false, -1, 255, 1.0),
             ),
-            // W4-d9 — `Projectile.cs:5572-5586`: the ClingerStaff (482): 16x200,
+            // W4-d9 — `Projectile.cs:5610-5624`: the ClingerStaff (482): 16x200,
             // aiStyle 87, friendly, tileCollide false, penetrate −1, alpha 255,
             // ignoreWater, timeLeft 18000, magic, idStatic-10.
             CLINGER_STAFF => (16.0, 200.0, 87, -1, 18000, 0, false, false, false, (false, -2, true, 10, 255, 1.0)),
@@ -6311,7 +6315,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             ),
             // `Projectile.cs:1904-1914` — the Cursed Arrow (103): stock
             // penetrate 1, `light = 1f`, `timeLeft = 1200`. The
-            // CursedInferno infliction is `StatusNPC` `:11665-11668`.
+            // CursedInferno infliction is `StatusNPC` `:11605-11608`.
             CURSED_ARROW => (10.0, 10.0, 1, 1, 1200, 0, true, true, false, RESET_STATE),
             // `Projectile.cs:2093-2104` — the Frost Arrow (120, the Ice
             // Bow's shot): `coldDamage` (no port field), `extraUpdates = 1`,
@@ -6402,8 +6406,8 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // 193, alpha 255, pen 4, extraUpdates 2, `armorPenetration = 15`
             // dropped; its immunity pair rides the overlay), the Clentaminator's solution spray
             // (`:2373-2384`: 6x6, aiStyle 31, alpha 255, pen -1, extraUpdates
-            // 2, tileCollide false; `ignoreWater` stays the documented
-            // M3-ITEM-6 drop) and the Acorn
+            // 2, tileCollide false; `ignoreWater` (`:2383`) rides the overlay)
+            // and the Acorn
             // Slingshot's acorn (`:10145-10149`: 20x20, aiStyle 16 — the port's
             // `ai_bomb`, pen -1). Without these rows the wire would drain the
             // ammo and then decline the spawn. (W4-d1 retire: the seven
@@ -6443,11 +6447,6 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 (false, -2, false, -1, 255, 1.0),
             ),
             1088 => (20.0, 20.0, 16, -1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE),
-            // The Fairy Queen's shot 932 (`:8842-8856`): 10x10, aiStyle 181,
-            // arrow, `penetrate = 5`, `timeLeft = 120`, `alpha = 0` and
-            // `ignoreWater` (the overlay below — a06-d098-1); its
-            // local-immunity pair
-            // (`localNPCHitCooldown = 60`) rides the overlay below.
             HORNET => (24.0, 26.0, 62, -1, 18000, 0, false, false, false, RESET_STATE),
             FLYING_IMP => (34.0, 26.0, 62, -1, 18000, 0, false, false, false, RESET_STATE),
             TEMPEST => (28.0, 40.0, 62, -1, 18000, 0, false, false, false, RESET_STATE),
@@ -6502,7 +6501,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // (`:49562`), no minion slice (the slice-B pets' convention).
             COMPANION_CUBE => (24.0, 24.0, 67, -1, 18000, 0, true, false, false, (false, -2, false, -1, 0, 0.8)),
             RAINBOW_BOULDER_PET => (16.0, 16.0, 67, -1, 18000, 0, true, false, false, (false, -2, false, -1, 0, 0.5)),
-            // W4-d7 F3 — the Cob Whip's spider (`Projectile.cs:9767-9779`):
+            // W4-d7 F3 — the Cob Whip's spider (`Projectile.cs:9821-9833`):
             // 18x10, aiStyle 67, friendly, penetrate -1, netImportant, the
             // LOCAL immunity pair (20), armorPenetration 30 (dropped — no
             // ProjData field, the spawn-source convention, the 864 precedent),
@@ -6511,23 +6510,23 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             COB_WHIP_PROJ => (18.0, 10.0, 67, -1, TIME_LEFT_DEFAULT, 0, true, false, false, (true, 20, false, -1, 0, 1.0)),
 
             // ===== W4-d3: the aiStyle-25 boulder family (census 26b) =====
-            // `Projectile.cs:1833-1850` — the shared 31x31 trap block: 99
+            // `Projectile.cs:1864-1881` — the shared 31x31 trap block: 99
             // Boulder / 727 RollingCactus / 1013 BouncyBoulder / 1014
             // LifeCrystalBoulder / 1053 LavaBoulder / 1054 SpiderBoulder /
             // 1055 Ghoulder / 1057 BoulderThatSpawnsPet. friendly + hostile
             // (the hostile lane rides `projectile_ai_boulder::hurts_player`),
-            // penetrate −1, trap; the 1054 timeLeft 300 (`:1844`), the 1055
-            // 900 (`:1848`), the rest the stock 3600.
+            // penetrate −1, trap; the 1054 timeLeft 300 (`:1875`), the 1055
+            // 900 (`:1879`), the rest the stock 3600.
             BOULDER | ROLLING_CACTUS | BOUNCY_BOULDER | LAVA_BOULDER
             | LIFE_CRYSTAL_BOULDER | BOULDER_THAT_SPAWNS_PET => {
                 (31.0, 31.0, 25, -1, TIME_LEFT_DEFAULT, 0, true, false, true, RESET_STATE)
             }
             SPIDER_BOULDER => (31.0, 31.0, 25, -1, 300, 0, true, false, true, RESET_STATE),
             GHOULDER => (31.0, 31.0, 25, -1, 900, 0, true, false, true, RESET_STATE),
-            // `Projectile.cs:1851-1860` — the 1005 MiniBoulder: 15x15, the
+            // `Projectile.cs:1882-1891` — the 1005 MiniBoulder: 15x15, the
             // same trap flags (the getGoodWorld explosion's shard).
             MINI_BOULDER => (15.0, 15.0, 25, -1, TIME_LEFT_DEFAULT, 0, true, false, true, RESET_STATE),
-            // `Projectile.cs:1861-1870` — the 1021 MoonBoulder: 31x31,
+            // `Projectile.cs:1892-1901` — the 1021 MoonBoulder: 31x31,
             // hostile-ONLY (no friendly flag — the arm holds the slot's
             // friendly false, the debris precedent), penetrate −1,
             // extraUpdates 1, `timeLeft *= 3` (3600 → 10800), NOT a trap.
@@ -6584,7 +6583,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // aiStyle 54, penetrate 1, `timeLeft *= 5`, a full slot, the
             // LOCAL pair (10).
             317 => (28.0, 28.0, 54, 1, 18000, 0, true, false, false, (true, 10, false, -1, 0, 1.0)),
-            // `Projectile.cs:4742-4754` (390-392, the Spider Staff's trio):
+            // `Projectile.cs:4776-4788` (390-392, the Spider Staff's trio):
             // 30x30, aiStyle 26, penetrate -1, `timeLeft *= 5`, a full slot,
             // the idStatic pair (15).
             390 | 391 | 392 => (30.0, 30.0, 26, -1, 18000, 0, true, false, false, (false, -2, true, 15, 0, 1.0)),
@@ -6596,7 +6595,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // 10x10, aiStyle 164, penetrate -1, `timeLeft = 60` (NOT *5), a
             // full slot, tileCollide false, ignoreWater, hide.
             831 => (10.0, 10.0, 164, -1, 60, 0, false, false, false, RESET_STATE),
-            // `Projectile.cs:8284-8300` (864, the Smolstar): 10x10, aiStyle
+            // `Projectile.cs:8335-8351` (864, the Smolstar): 10x10, aiStyle
             // 169, penetrate -1, `timeLeft = 60`, a full slot, tileCollide
             // false, ignoreWater, the LOCAL pair (10), armorPenetration 25
             // (no port field — dropped).
@@ -6608,15 +6607,15 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // 0.75, manualDirectionChange/drawLayer (render-side, dropped).
             // F455 c1862.
             946 => (7.0, 7.0, 156, -1, 18000, 0, false, false, false, (true, -1, false, -1, 0, 0.75)),
-            // `Projectile.cs:8969-8983` (951, the Flinx Staff): 26x26,
+            // `Projectile.cs:9023-9037` (951, the Flinx Staff): 26x26,
             // aiStyle 67, penetrate -1, `timeLeft *= 5`, a full slot, the
             // idStatic pair (10), decidesManualFallThrough.
             951 => (26.0, 26.0, 67, -1, 18000, 0, true, false, false, (false, -2, true, 10, 0, 1.0)),
-            // `Projectile.cs:9182-9196` (970, Abigail's counter): 10x10,
+            // `Projectile.cs:9236-9250` (970, Abigail's counter): 10x10,
             // aiStyle 164, penetrate -1, `timeLeft = 60`, a full slot,
             // tileCollide false, ignoreWater, hide.
             970 => (10.0, 10.0, 164, -1, 60, 0, false, false, false, RESET_STATE),
-            // `Projectile.cs:9667-9680` (1022, the Dead Cells Mushroom Boi):
+            // `Projectile.cs:9721-9734` (1022, the Dead Cells Mushroom Boi):
             // 20x30, aiStyle 67, penetrate -1, `timeLeft *= 5`, a full slot,
             // the LOCAL pair (18), decidesManualFallThrough.
             1022 => (20.0, 30.0, 67, -1, 18000, 0, true, false, false, (true, 18, false, -1, 0, 1.0)),
@@ -6633,15 +6632,15 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // fireball): 10x10, aiStyle 1, friendly, `tileCollide = false`,
             // `extraUpdates = 1`; the stock penetrate 1 / 3600 / alpha 0.
             1097 => (10.0, 10.0, 1, 1, TIME_LEFT_DEFAULT, 1, false, false, false, RESET_STATE),
-            // `Projectile.cs:10450-10463` (1118, the Clay Pot Minion): 14x22,
+            // `Projectile.cs:10506-10519` (1118, the Clay Pot Minion): 14x22,
             // aiStyle 67, penetrate -1, `timeLeft *= 5`, a full slot, the
             // LOCAL pair (30), decidesManualFallThrough.
             1118 => (14.0, 22.0, 67, -1, 18000, 0, true, false, false, (true, 30, false, -1, 0, 1.0)),
-            // `Projectile.cs:10464-10478` (1119, the Forbidden Minion):
+            // `Projectile.cs:10520-10534` (1119, the Forbidden Minion):
             // 14x22, aiStyle 206, penetrate -1, `timeLeft *= 5`, a full slot,
             // the LOCAL pair (30), tileCollide false, ignoreWater.
             1119 => (14.0, 22.0, 206, -1, 18000, 0, false, false, false, (true, 30, false, -1, 0, 1.0)),
-            // W4-a9 — `Projectile.cs:10479-10490` (1120, the Forbidden sign's
+            // W4-a9 — `Projectile.cs:10535-10546` (1120, the Forbidden sign's
             // shot): 10x10, aiStyle 29 (the gem-bolt family's ActuallyGemStaffs
             // tail, `:37836-37846` — dust id 170, ONE unconditional dust, the
             // Item72 cue), alpha 255, friendly, the LOCAL pair (60),
@@ -6741,11 +6740,13 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // `tileCollide = false`, `penetrate = -1`; `drawLayer = 5` is a
             // draw-side field with no pool consumer. The stock 3600 life.
             WIRE_KITE => (10.0, 10.0, 125, -1, TIME_LEFT_DEFAULT, 0, false, false, false, RESET_STATE),
-            // W4-d13 — `Projectile.cs:7024-7037` (654, the Geyser Trap): 30x30,
+            // W4-d13 — `Projectile.cs:7066-7079` (654, the Geyser Trap): 30x30,
             // aiStyle 126, `alpha = 255`, `tileCollide = false`, `ignoreWater`,
             // `timeLeft = 120`, friendly AND hostile, `penetrate = -1`, `trap`.
-            // The row shape carries neither friendly nor hostile (the
-            // data-row deviation census); the spawn path sets friendly=false.
+            // The row shape carries neither friendly nor hostile: the pool
+            // default is friendly=true (`projectile.rs:33159`) and the hostile
+            // list enables hostile=true (`projectile.rs:33186`), matching
+            // `Projectile.cs:7075-7076`.
             GEYSER_TRAP => (30.0, 30.0, 126, -1, 120, 0, false, false, true, (false, -2, false, -1, 255, 1.0)),
             // W4-d13 — `Projectile.cs:7174-7185` (670, the Ogre Stomp): the
             // same 30x30 aiStyle-126 row MINUS friendly/trap — hostile only.
@@ -6955,7 +6956,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 (true, 30, false, -1, 255, 1.0),
             ),
             DEAD_CELLS_BARNACLE => (42.0, 38.0, 197, 1, 36000, 0, true, false, false, RESET_STATE),
-            DEAD_CELLS_BARNACLE_SHOT => (14.0, 14.0, 28, 1, 3600, 2, true, false, false, RESET_STATE), // Projectile.cs:9717
+            DEAD_CELLS_BARNACLE_SHOT => (14.0, 14.0, 28, 1, 3600, 2, true, false, false, RESET_STATE), // Projectile.cs:9771-9778
             // W4-d20 — `Projectile.cs:10078-10086` (1080, the bird dropping):
             // 10x10, aiStyle 200, alpha 255, penetrate -1, ignoreWater, stock
             // tileCollide true. Stock friendly/hostile false — the arm's own
@@ -6968,18 +6969,18 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // the generic PVE pass; the hostile player-contact is the port's
             // !friendly proxy deviation (the ore is friendly, so it hits NPCs).
             METEOR_ORE => (14.0, 14.0, 199, -1, TIME_LEFT_DEFAULT, 0, true, false, true, RESET_STATE),
-            // W4-d20 — `Projectile.cs:9793-9806` (1038, the Flower Whip's
+            // W4-d20 — `Projectile.cs:9847-9860` (1038, the Flower Whip's
             // petal): 18x18, aiStyle 196, timeLeft 120, penetrate 1, the
             // LOCAL pair (-1), tileCollide false, ignoreWater
             // (armorPenetration = 50 dropped — no ProjData field, the
             // set_armor_penetration spawn seam carries it).
             FLOWER_WHIP_PETAL => (18.0, 18.0, 196, 1, 120, 0, false, false, false, (true, -1, false, -1, 0, 1.0)),
-            // W4-d20 — `Projectile.cs:10413-10426` (1116, the Petalstorm
+            // W4-d20 — `Projectile.cs:10469-10482` (1116, the Petalstorm
             // shot): 18x18, aiStyle 196, timeLeft 120, penetrate 1, the
             // LOCAL pair (-1), ignoreWater, magic, stock tileCollide true
             // (the blocked-move bounce :18068-18078).
             PETALSTORM_SHOT => (18.0, 18.0, 196, 1, 120, 0, true, false, false, (true, -1, false, -1, 0, 1.0)),
-            // W4-d20 — `Projectile.cs:9446-9457` (995, the jumino stardrop
+            // W4-d20 — `Projectile.cs:9500-9511` (995, the jumino stardrop
             // animation): 240x104, aiStyle 192, penetrate -1, tileCollide
             // false, ignoreWater, timeLeft = 3600 * 5 = 18000.
             STARDEW_JUMINO => {
@@ -7015,6 +7016,11 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // :18104-18110), ignoreWater, alpha 255, timeLeft 90,
             // ownerHitCheck (the arm sets it dynamically).
             TERRA_BLADE_2_SHOT => (8.0, 8.0, 191, -1, 90, 0, true, false, false, (true, -1, false, -1, 255, 1.0)),
+            // The Fairy Queen's shot 932 (`Projectile.cs:8896-8910`): 10x10,
+            // aiStyle 181, arrow, `penetrate = 5`, `timeLeft = 120`, `alpha = 0`
+            // and `ignoreWater` (the overlay below — a06-d098-1); its
+            // local-immunity pair (`localNPCHitCooldown = 60`) rides the
+            // overlay below.
             932 => (10.0, 10.0, 181, 5, 120, 0, true, true, false, RESET_STATE),
             // W4-d19 — the aiStyles 182-186/190 census slice's rows (the
             // `projectile_ai_sword_styles` arms). The damage-side fields
@@ -8486,7 +8492,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // (`Projectile.cs:995`/`:1524`/`:1676`/`:1690`).
             || matches!(kind, SHADOW_ORB | BLUE_FAIRY | PINK_FAIRY | GREEN_FAIRY)
             // W4-d7 F3 — the deferred pets + the Cob Whip spider set
-            // `netImportant` themselves (`Projectile.cs:7018`/`:10169`/`:9774`).
+            // `netImportant` themselves (`Projectile.cs:7018`/`:10169`/`:9828`).
             || matches!(kind, COMPANION_CUBE | RAINBOW_BOULDER_PET | COB_WHIP_SPIDER)
             // S1-P-i42 — the glowstick/flare family sets `netImportant = true`
             // (`Projectile.cs:1328`/`:1356`/`:2517`/`:4024`/`:5487`/`:5853`/
@@ -8652,7 +8658,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             || kind == RAINBOW_BOULDER
             // W4-d7 F3 — the Companion Cube + Rainbow Boulder Pet set
             // `ignoreWater` themselves (`Projectile.cs:7021`/`:10173`); the
-            // Cob Whip spider keeps the stock false (`:9767-9779` sets none).
+            // Cob Whip spider keeps the stock false (`:9821-9833` sets none).
             || matches!(kind, COMPANION_CUBE | RAINBOW_BOULDER_PET)
             // W4-d13 — the aiStyle-124 pets set `ignoreWater` themselves
             // (`Projectile.cs:6986`/`:8470`/`:8516`/`:8562`/`:8584`/`:9043`).
@@ -8846,11 +8852,10 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // `ignoreWater = true`.
             || kind == FIRST_FRACTAL
             // W4-d18 — the seven solution sprays' `ignoreWater = true`
-            // (`Projectile.cs:2358`/`:2370`/`:2382`/`:2394` — the four
-            // 146-149 blocks — and `DefaultToSpray` `:10701` for
-            // 1015-1017). The 145 row's dropped alpha/ignoreWater is the
-            // pre-existing M3-ITEM-6 deviation (its row comment), unchanged.
-            || matches!(kind, 146..=149 | 1015..=1017)
+            // (`Projectile.cs:2395`/`:2407`/`:2419`/`:2431` — the four
+            // 146-149 blocks — and `DefaultToSpray` `:10701` for 1015-1017),
+            // plus the 145 PureSpray's own `ignoreWater = true` (`:2383`).
+            || matches!(kind, 145..=149 | 1015..=1017)
             // W4-d1 — the aiStyle-6 powder/fertilizer family's five arms
             // all set `ignoreWater = true` (`Projectile.cs:906`/`:922`/
             // `:5349`/`:9657`/`:9976`).
@@ -8922,7 +8927,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             || kind == SAUCER_LASER
             // F456 c1873 — the ignoreWater census completion: the 32
             // `SetDefaults` arms whose `ignoreWater = true` had no overlay
-            // (the 145 PureSpray stays the documented M3-ITEM-6 drop). The
+            // (the 145 PureSpray rides the spray arm above, `:2383`). The
             // harp notes 76-78 (`Projectile.cs:1611`), Rainbow Rod 79
             // (`:1636`), Crystal Storm 94 (`:1810`), Nettle Burst 150-152
             // (`:2442`), FlowerPetal 221 (`:3107`), the Nimbus drop 239
@@ -11611,12 +11616,12 @@ mod tests {
             // c17354 — the fairy light pets 72/86/87 (`:1552-1565`/`:1705-1732`,
             // 18x18, scale 0.8) and c17355 — the Boxing Glove 271
             // (`:3601-3611`, 20x20, scale 1.2).
-            // c17350-c17353 — the Shadow Orb 18 (`:1008-1022`, 32x32, 0.8).
-            (SHADOW_ORB, 32.0, 32.0, 0.8, 25.0),
             (BLUE_FAIRY, 18.0, 18.0, 0.8, 14.0),
             (PINK_FAIRY, 18.0, 18.0, 0.8, 14.0),
             (GREEN_FAIRY, 18.0, 18.0, 0.8, 14.0),
             (BOXING_GLOVE, 20.0, 20.0, 1.2, 24.0),
+            // c17350-c17353 — the Shadow Orb 18 (`:1008-1022`, 32x32, 0.8).
+            (SHADOW_ORB, 32.0, 32.0, 0.8, 25.0),
             // c17365 — DestroyerLaser 100 (`:1902-1915`, 4x4, 1.8) and
             // SnowBallHostile 109 (`:1997-2008`, 10x10, 0.9).
             (DESTROYER_LASER, 4.0, 4.0, 1.8, 7.0),
@@ -11854,7 +11859,7 @@ mod tests {
 
     /// F456 c1873 — the `ignoreWater` census completion: the 32 `SetDefaults`
     /// arms whose `ignoreWater = true` had no overlay each read true (the
-    /// 145 PureSpray stays the documented M3-ITEM-6 drop). The moving rain
+    /// 145 PureSpray rides the spray arm, `Projectile.cs:2383`). The moving rain
     /// cloud 237 keeps the stock false (`Projectile.cs:3219-3226`).
     #[test]
     fn f456_c1873_the_ignore_water_census_completion_matches_the_csharp() {
@@ -11872,7 +11877,7 @@ mod tests {
             assert!(d.ignore_water, "kind {kind} ignoreWater (c1873)");
         }
         assert!(!proj_data(RAIN_CLOUD_MOVING).unwrap().ignore_water, "237 stock false");
-        assert!(!proj_data(145).unwrap().ignore_water, "145 documented M3-ITEM-6 drop");
+        assert!(proj_data(145).unwrap().ignore_water, "145 PureSpray ignoreWater (`Projectile.cs:2383`)");
     }
 
     /// c1860 — `Projectile.cs:6380-6388` (584 NurseSyringeHeal): 10x10
@@ -11910,12 +11915,13 @@ mod tests {
     }
 
     /// c1865 — `Projectile.cs:4803-4814`: the Slime Hook (396) sets
-    /// `alpha = 100` (`:4813`), `aiStyle = 7`, `penetrate = -1`,
-    /// `tileCollide = false`, `timeLeft *= 10`; the arm sets no
-    /// local-immunity pair, so the state keeps `uses_local_immunity = false`.
+    /// `netImportant = true` (`:4805`), `alpha = 100` (`:4813`), `aiStyle = 7`,
+    /// `penetrate = -1`, `tileCollide = false`, `timeLeft *= 10`; the arm sets
+    /// no local-immunity pair, so the state keeps `uses_local_immunity = false`.
     #[test]
     fn c1865_the_slime_hook_keeps_alpha_100() {
         let d = proj_data(SLIME_HOOK).expect("the 396 row");
+        assert!(d.net_important, ":4805");
         assert_eq!((d.w, d.h), (18.0, 18.0), ":4806-4807");
         assert_eq!(d.ai_style, 7, ":4808");
         assert_eq!(d.penetrate, -1, ":4810");

@@ -30,7 +30,7 @@
 //! Deferrals (recorded in docs/ANALYSIS.md "The TE furniture draw (W4-d57)"):
 //! * `Main.itemAnimations[type]` is WIRED for the 395/471 arms through the
 //!   UI's `DrawItemIcon` source-rect port (`ui/slot.rs::item_icon_rect`,
-//!   clocked from `anim_time`, `ItemSlot.cs:2861-2871`); only the 5644
+//!   clocked from `anim_time`, `UI/ItemSlot.cs:2861-2871`); only the 5644
 //!   spectate `frameCounterOverride` arm (`:2866-2869`) stays deferred on
 //!   row 0. The food platter keeps its own explicit `Frame(1, 3, 0, 2)`
 //!   (`TileDrawing.cs:8123`).
@@ -39,7 +39,7 @@
 //!   comes from `te_item_color` — the ten static + six dynamic
 //!   `Item.SetDefaults` colour arms raw, so `[0,0,0,0]` (never set =
 //!   `Color.Transparent`) skips the second pass and every other row runs it
-//!   (`ItemSlot.cs:2889-2896`, `Item.GetColor` `Item.cs:41535-41541`). The
+//!   (`UI/ItemSlot.cs:2889-2896`, `Item.GetColor` `Item.cs:41535-41574`). The
 //!   dynamic player-colour rows (269/270/271/5104-5106/5136/5305) read
 //!   `Main.player[Main.myPlayer]`'s shirt/pants/hair/skin at `SetDefaults`
 //!   time (`Item.cs:4008/4014/4020`, `:34619/34843/35638`) through
@@ -47,7 +47,7 @@
 //!   scale resolves the prefix multiplier through `prefix::prefixed_stats`
 //!   (`Item.cs:577`).
 //! * The `DrawItemIcon` glowmask / TrapSigned / DrawUnsafeIndicator tails
-//!   (`ItemSlot.cs:2898-2954`) are wired for the 395/471 arms through
+//!   (`UI/ItemSlot.cs:2898-2954`) are wired for the 395/471 arms through
 //!   [`push_icon_tails`] (GlowMask sheets, `Wire`, `Extra[258]`).
 //! * `Main.gFade` (the `GetAlpha` 1446/1506/1507/1543-1545 arm) is derived
 //!   from the app clock by `item::main_g_fade` (the C# start-up ramp is not
@@ -193,7 +193,7 @@ fn is_disco_item(kind: u16) -> bool {
 }
 
 /// `ItemSlot.GetItemLight(ref Color, ref float, int, bool, float)`
-/// (`ItemSlot.cs:3785-3826`), `outInTheWorld = false`, `lightScalar = 1`
+/// (`UI/ItemSlot.cs:3785-3826`), `outInTheWorld = false`, `lightScalar = 1`
 /// (every furniture call site). Returns the tinted colour and the pulse
 /// scale; the per-channel `(byte)(channel * scale)` truncation is the XNA
 /// float multiply ([`xna_scale_color`]). The `type > ItemID.Count` guard
@@ -261,7 +261,7 @@ pub(crate) fn draw_item_color_and_scale(
 // Item.GetAlpha / Item.GetColor (Item.cs:41361-41574)
 // ---------------------------------------------------------------------------
 
-/// `ItemID.Sets.BossBag` (`ID/ItemID.cs:1383`).
+/// `ItemID.Sets.BossBag` (`ID/ItemID.cs:1213`).
 const BOSS_BAG: [u16; 21] = [
     3318, 3319, 3320, 3321, 3322, 3323, 3324, 3325, 3326, 3327, 3328, 3329, 3330, 3331, 3332,
     3860, 3861, 3862, 4782, 4957, 5111,
@@ -310,29 +310,29 @@ pub(crate) fn item_get_alpha(
         502 | 4988 => [255, 255, 255, 150],
         51 => [255, 255, 255, 0],
         1260 => [255, 255, 255, 175],
-        // `:49246-49252`: the ghost items ride Main.gFade.
+        // `:41437-41443`: the ghost items ride Main.gFade.
         1446 | 1506 | 1507 | 1543 | 1544 | 1545 => {
             [new_color[0], new_color[1], new_color[2], g_fade]
         }
-        // `:49253-49272`: the souls/wings/boss relics stay full white.
+        // `:41444-41463`: the souls/wings/boss relics stay full white.
         198 | 199 | 200 | 201 | 202 | 203 | 3764 | 3765 | 3766 | 3767 | 3768 | 3769 | 4258
         | 4259 | 5535 | 5536 | 5670 | 5671 => [255; 4],
-        // `:49273-49282`: the lunar fragments, 250 RGB.
+        // `:41464-41473`: the lunar fragments, 250 RGB.
         2763 | 2764 | 2765 | 2782 | 2783 | 2784 | 2785 | 2786 | 3522 => {
             [250, 250, 250, (255 - alpha) as u8]
         }
         3191 => [250, 250, 250, 200],
-        // `:49285-49288`: the half-lerp / white-lerp ghost scales.
+        // `:41476-41479`: the half-lerp / white-lerp ghost scales.
         3822 => xna_scale_color(lerp_rgba([255; 4], new_color, 0.5), (255 - alpha) as f32 / 255.0),
         4143 => xna_scale_color([255; 4], (255 - alpha) as f32 / 255.0),
-        // `:49289-49323`: the shimmer-bait floor colours, per-channel max.
+        // `:41480-41514`: the shimmer-bait floor colours, per-channel max.
         4354 | 4377 | 4378 | 4389 | 5127 | 5128 => {
             let base = match kind {
                 4377 => [50, 255, 50, 200],
                 4378 => [50, 200, 255, 255],
                 4389 => [255, 50, 125, 200],
                 5127 => [150, 50, 250, 200],
-                // 5128 reads Main.DiscoR/G/B (:49303), alpha floor 200.
+                // 5128 reads Main.DiscoR/G/B (:41494), alpha floor 200.
                 5128 => [disco[0], disco[1], disco[2], 200],
                 _ => [255, 150, 150, 200],
             };
@@ -343,7 +343,7 @@ pub(crate) fn item_get_alpha(
                 base[3].max(new_color[3]),
             ]
         }
-        // `:49324-49340`: the default — RGB scaled by (255-alpha)/255 with
+        // `:41515-41531`: the default — RGB scaled by (255-alpha)/255 with
         // the per-channel int truncation, alpha subtracted and clamped.
         _ => {
             let num = (255 - alpha) as f32 / 255.0;
@@ -396,7 +396,7 @@ pub(crate) fn te_item_color(kind: u16, pc: crate::ui::PlayerColors) -> [u8; 4] {
     }
 }
 
-/// `Item.GetColor(Color)` (`Item.cs:41535-41564`): the `item.color` second
+/// `Item.GetColor(Color)` (`Item.cs:41535-41574`): the `item.color` second
 /// pass — each channel is `color.C - (255 - newColor.C)` clamped to 0..255.
 pub(crate) fn item_get_color(item_color: [u8; 4], new_color: [u8; 4]) -> [u8; 4] {
     let c = |ic: u8, nc: u8| (ic as i32 - (255 - nc as i32)).clamp(0, 255) as u8;
@@ -409,12 +409,12 @@ pub(crate) fn item_get_color(item_color: [u8; 4], new_color: [u8; 4]) -> [u8; 4]
 }
 
 // ---------------------------------------------------------------------------
-// The DrawSpecialTilesLegacy TE arms (TileDrawing.cs:7951-8000)
+// The DrawSpecialTilesLegacy TE arms (GameContent/Drawing/TileDrawing.cs:8047-8183)
 // ---------------------------------------------------------------------------
 
 /// One resolved icon draw: the world-pixel centre, the final scale, the
 /// `GetAlpha(itemLight)` tint, the horizontal flip and the optional
-/// `item.color` second-pass tint (`ItemSlot.cs:2882-2890`).
+/// `item.color` second-pass tint (`UI/ItemSlot.cs:2881-2897`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct IconDraw {
     pub center: [f32; 2],
@@ -424,11 +424,11 @@ pub(crate) struct IconDraw {
     pub second: Option<[u8; 4]>,
 }
 
-/// The shared `DrawItemIcon` resolve (`ItemSlot.cs:2848-2890`, context 40 —
+/// The shared `DrawItemIcon` resolve (`UI/ItemSlot.cs:2854-2897`, context 40 -
 /// none of the 37/13 context arms applies): the colour-and-scale chain, the
 /// `GetAlpha` tint, the flip and the `item.color != Transparent` second
 /// pass over the UNMODIFIED environment colour (`DrawItem_GetColorAndScale`
-/// copies `currentWhite` into `itemLight`, `:2963`). `itemFade = 1` at every
+/// copies `currentWhite` into `itemLight`, `:2974`). `itemFade = 1` at every
 /// furniture site, so the `* itemFade` truncation is a no-op.
 fn icon_resolve(
     item: &TeItem,
@@ -470,10 +470,10 @@ fn icon_resolve(
     }
 }
 
-/// The 395 item-frame arm (`TileDrawing.cs:7951-7958`):
+/// The 395 item-frame arm (`TileDrawing.cs:8106-8115`):
 /// `ItemSlot.DrawItemIcon` centred on `(x*16 + 16, y*16 + 16) + off`,
 /// context 40, `scale = item.scale`, `sizeLimit = 20`, no flip. `None` on
-/// an air item (`item2.IsAir`, `:7954`).
+/// an air item (`item2.IsAir`, `:8109`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn item_frame_icon(
     item: &TeItem,
@@ -503,10 +503,10 @@ pub(crate) fn item_frame_icon(
     ))
 }
 
-/// The 471 weapons-rack TE arm (`TileDrawing.cs:7986-8000`):
+/// The 471 weapons-rack TE arm (`TileDrawing.cs:8143-8157`):
 /// `ItemSlot.DrawItemIcon` centred on `(x*16 + 24, y*16 + 24) + off`,
 /// context 40, `scale = item.scale`, `sizeLimit = 40`, flipped when the
-/// anchor's `frameX >= 54` (`:7993-7997`). `None` on an air item.
+/// anchor's `frameX >= 54` (`:8151-8154`). `None` on an air item.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn weapons_rack_te_icon(
     item: &TeItem,
@@ -538,12 +538,12 @@ pub(crate) fn weapons_rack_te_icon(
     ))
 }
 
-/// The 520 food-platter arm's draw (`TileDrawing.cs:7959-7985`): the source
+/// The 520 food-platter arm's draw (`TileDrawing.cs:8116-8141`): the source
 /// frame is `Frame(1, 3, 0, 2)` for food (`ItemID.Sets.IsFood`) else the
 /// whole texture; NO size clamp — the scale is `GetItemLight`'s pulse
-/// scale only (`:7973-7975`); the origin is the INTEGER `(width/2, height)`
-/// (`:7978`); the position is `(x*16 + 8, y*16 + 16) + off` then `Y += 2`
-/// (`:7976-7977`); flipped when the anchor's `frameX == 0` (`:7970`).
+/// scale only (`:8131-8132`); the origin is the INTEGER `(width/2, height)`
+/// (`:8135`); the position is `(x*16 + 8, y*16 + 16) + off` then `Y += 2`
+/// (`:8133-8134`); flipped when the anchor's `frameX == 0` (`:8127`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct FoodPlatterDraw {
     /// The draw position (the origin anchor), world pixels.
@@ -583,14 +583,14 @@ pub(crate) fn food_platter_draw(
     if item.is_air() {
         return None;
     }
-    // TileDrawing.cs:7966 — `value2.Frame(1, 3, 0, 2)`: Utils.Frame's
+    // TileDrawing.cs:8123 — `value2.Frame(1, 3, 0, 2)`: Utils.Frame's
     // integer divide (Utils.cs:1344-1349), row 2 of 3.
     let (fw, fh) = if is_food {
         (sheet_w, sheet_h / 3)
     } else {
         (sheet_w, sheet_h)
     };
-    // TileDrawing.cs:7971-7975 — GetItemLight over the light colour, the
+    // TileDrawing.cs:8131-8132 — GetItemLight over the light colour, the
     // scale starts at 1 and only the pulse arm writes it.
     let (current, scale) = get_item_light(env, item.kind, ess_scale, disco);
     let pos = [
@@ -598,7 +598,7 @@ pub(crate) fn food_platter_draw(
         (y * 16) as f32 + 16.0 + off[1] + 2.0,
     ];
     let second = if item_color != [0, 0, 0, 0] {
-        // TileDrawing.cs:7980-7983 — item3.GetColor(color2), color2 the
+        // TileDrawing.cs:8137-8139 — item3.GetColor(color2), color2 the
         // UNMODIFIED light colour.
         Some(item_get_color(item_color, env))
     } else {
@@ -608,7 +608,7 @@ pub(crate) fn food_platter_draw(
         pos,
         origin: [(fw / 2) as f32, fh as f32],
         scale,
-        // `TileDrawing.cs:7979`: the base pass draws `currentColor` (the
+        // `TileDrawing.cs:8136`: the base pass draws `currentColor` (the
         // `GetItemLight` output) directly — `Item.GetAlpha` is NOT applied in
         // this arm (unlike `ItemSlot.DrawItemIcon`).
         color: current,
@@ -619,7 +619,7 @@ pub(crate) fn food_platter_draw(
 }
 
 /// The `item.color` second-pass tint shared by the 334 display arm
-/// (`TileDrawing.cs:7946-7949`) — exposed for the wiring step's
+/// (`TileDrawing.cs:8101-8104`) — exposed for the wiring step's
 /// `push_weapon_rack_item` companion (`special_tiles.rs`).
 pub(crate) fn rack_second_pass(item_color: [u8; 4], env: [u8; 4]) -> Option<[u8; 4]> {
     (item_color != [0, 0, 0, 0]).then(|| item_get_color(item_color, env))
@@ -953,7 +953,7 @@ pub(crate) fn hat_rack_draw(
 // The held-projectile preview (TEDisplayDoll.cs:458-490 → Projectile.AI_DisplayDoll)
 // ---------------------------------------------------------------------------
 
-/// `ProjectileID.Sets.DisplayDollDrawUseStyle` (`ID/ProjectileID.cs:188`):
+/// `ProjectileID.Sets.DisplayDollDrawUseStyle` (`ID/ProjectileID.cs:25`):
 /// every listed projectile previews under useStyle 5 (the gun aim ladder)
 /// regardless of its item's own useStyle; the default is -1.
 const DISPLAY_DOLL_DRAW_USE_STYLE: [u16; 66] = [
@@ -969,7 +969,7 @@ pub(crate) fn display_doll_draw_use_style(kind: u16) -> i32 {
     if DISPLAY_DOLL_DRAW_USE_STYLE.contains(&kind) { 5 } else { -1 }
 }
 
-/// `ItemID.Sets.IsAPhaseblade` (`ID/ProjectileID.cs:192`): the aiStyle-3
+/// `ProjectileID.Sets.IsAPhaseblade` (`ID/ProjectileID.cs:33`): the aiStyle-3
 /// arm refuses to preview these (`Projectile.cs:22730-22734`).
 const IS_A_PHASEBLADE: [u16; 19] = [
     1059, 1060, 1061, 1062, 1063, 1064, 1065, 1066, 1067, 1068, 1069, 1070, 1071, 1072,
@@ -1014,6 +1014,26 @@ pub(crate) struct DollProjEnv {
     /// `GetSittingOffsetInfo`'s `seatAdjustment` (`PlayerSittingHelper.cs:
     /// 23-24`): `-4 + (int)offsetForSeat.Y`; 0 when not seated.
     pub seat_y_offset: i32,
+    /// `doll.width` — the live hitbox width after `mount.SetMount`
+    /// (`Mount.cs:6328-6329`); the `HandPosition` x term
+    /// (`Player.cs:4197`) and the `GetArmPosition` width term (`:51309-51310`).
+    pub width: f32,
+    /// `doll.BaseHeight` (`Player.cs:3322`): `height - HeightOffsetBoost`,
+    /// the `GetArmPosition` height term (`:51309-51310`).
+    pub base_height: f32,
+    /// `doll.mount.Type` (`Player.cs:379`; -1 = no mount): the wolf (52) and
+    /// velociraptor (54) arms of `GetArmPosition` /
+    /// `ApplyItemPositionOffsetFromMount` (`:51311-51316`, `:52138-52264`).
+    pub mount_type: i32,
+    /// `doll.mount.PlayerOffsetHitbox` (`Player.cs:3246`): the wolf `GetArmPosition`
+    /// Y drop (`:51313`); 0 when unmounted.
+    pub mount_player_offset_hitbox: i32,
+    /// The held item's `useStyle`/`holdStyle`/`type` and `itemAnimation` —
+    /// the `ApplyItemPositionOffsetFromMount` (`:52109-52266`) inputs.
+    pub use_style: u8,
+    pub hold_style: u8,
+    pub item_type: i32,
+    pub item_animation: i32,
 }
 
 /// The previewed projectile's `SetDefaults` slice the machine reads:
@@ -1153,8 +1173,12 @@ fn rotated(v: [f32; 2], radians: f32) -> [f32; 2] {
     [v[0] * c - v[1] * s, v[0] * s + v[1] * c]
 }
 
-/// `Vector2.SafeNormalize(Vector2.Zero)` — the zero vector stays zero.
+/// `Vector2.SafeNormalize(Vector2.Zero)` (`Utils.cs:1928-1935`): a zero
+/// vector OR any NaN component returns the zero default (`HasNaNs()`).
 fn safe_normalize(v: [f32; 2]) -> [f32; 2] {
+    if v[0].is_nan() || v[1].is_nan() {
+        return [0.0, 0.0];
+    }
     let len = (v[0] * v[0] + v[1] * v[1]).sqrt();
     if len == 0.0 { [0.0, 0.0] } else { [v[0] / len, v[1] / len] }
 }
@@ -1203,12 +1227,11 @@ const OFFSETS_PLAYER_ONHAND: [[f32; 2]; 20] = [
 
 /// `Player.HandPosition` (`Player.cs:4176-4203`) for the doll: the on-hand
 /// offset for the body row, mirrored for direction, centred on
-/// `MountedCenter` and rotated about the mount pivot
-/// (`RotatedRelativePoint`, `:4225-4251`). `fullRotation` is 0 for the doll
-/// (it never spins) and `gfxOffY` 0, so the rotation is the identity; the
-/// sitting offset rides when the pose is Sitting. The
-/// `ApplyItemPositionOffsetFromMount` half (`:4213`) is a no-op for the
-/// doll's stock mounts (no item-position delegate).
+/// `MountedCenter` with the LIVE `width` (`:4197` keeps the literal 42
+/// height), the mount-54 item nudge (`:4200`), then rotated about the mount
+/// pivot (`RotatedRelativePoint`, `:4212-4239`). The `HandPosition` delegate
+/// (`:4180-4186`) returns null for the NoPosition mounts (52/54/55/56/61),
+/// which the wiring handles by leaving `hand_position: None`.
 pub(crate) fn doll_hand_position(env: &DollProjEnv) -> [f32; 2] {
     let row = (env.body_frame_row as usize).min(19);
     let mut vector = mul(OFFSETS_PLAYER_ONHAND[row], 2.0);
@@ -1218,11 +1241,136 @@ pub(crate) fn doll_hand_position(env: &DollProjEnv) -> [f32; 2] {
     if env.grav_dir != 1.0 {
         vector[1] = 56.0 - vector[1];
     }
-    // :4210 — subtract (bodyFrame.Width - width, bodyFrame.Height - 42)/2.
-    vector = sub(vector, [(40.0 - 20.0) / 2.0, (56.0 - 42.0) / 2.0]);
-    // :4211-4212 — -new Vector2(20,42)/2 + vector, on MountedCenter.
+    // :4197 — subtract (bodyFrame.Width - width, bodyFrame.Height - 42)/2.
+    vector = sub(vector, [(40.0 - env.width) / 2.0, (56.0 - 42.0) / 2.0]);
+    // :4198-4200 — -new Vector2(20,42)/2 + vector, on MountedCenter, then
+    // ApplyItemPositionOffsetFromMount.
     let pos = add(env.mounted_center, add([-10.0, -21.0], vector));
+    let pos = item_position_offset_from_mount(env, pos);
     rotated_relative_point(env, pos)
+}
+
+/// `Player.GetArmPosition` (`Player.cs:51298-51318`) — the aiStyle-165 flail
+/// anchor: `BaseHeight` in the height term, the wolf (52) `PlayerOffsetHitbox`
+/// + `(12*direction, -12)` branch and the mount item nudge.
+pub(crate) fn doll_arm_position(env: &DollProjEnv) -> [f32; 2] {
+    let row = (env.body_frame_row as usize).min(19);
+    let mut vector = mul(OFFSETS_PLAYER_ONHAND[row], 2.0);
+    if env.direction != 1 {
+        vector[0] = 40.0 - vector[0];
+    }
+    if env.grav_dir != 1.0 {
+        vector[1] = 56.0 - vector[1];
+    }
+    // :51309 — subtract (bodyFrame.Width - width, bodyFrame.Height - BaseHeight)/2.
+    vector = sub(
+        vector,
+        [(40.0 - env.width) / 2.0, (56.0 - env.base_height) / 2.0],
+    );
+    // :51310 — MountedCenter - (width, BaseHeight)/2 + vector.
+    let mut pos = add(
+        env.mounted_center,
+        add([-env.width / 2.0, -env.base_height / 2.0], vector),
+    );
+    // :51311-51315 — the wolf (52) mount offset.
+    if env.mount_type == 52 {
+        pos[1] -= env.mount_player_offset_hitbox as f32;
+        pos = add(pos, [12.0 * env.direction as f32, -12.0]);
+    }
+    let pos = item_position_offset_from_mount(env, pos);
+    rotated_relative_point(env, pos)
+}
+
+/// `Player.ApplyItemPositionOffsetFromMount` (`Player.cs:52109-52266`): the
+/// velociraptor (54) held-item nudge (`Directions` = `(direction, gravDir)`).
+fn item_position_offset_from_mount(env: &DollProjEnv, pos: [f32; 2]) -> [f32; 2] {
+    if env.mount_type == -1 {
+        return pos;
+    }
+    let anim = env.item_animation > 0;
+    let hold = !anim && env.hold_style > 0;
+    if !anim && !hold {
+        return pos;
+    }
+    let row = env.body_frame_row;
+    let (dir, gdir) = (env.direction as f32, env.grav_dir);
+    let mut zero = [0.0f32, 0.0];
+    // `new Vector2(x, y) * Directions` — X by direction, Y by gravDir.
+    let off = |zero: &mut [f32; 2], x: f32, y: f32| {
+        zero[0] += x * dir;
+        zero[1] += y * gdir;
+    };
+    if env.mount_type != 54 {
+        return pos;
+    }
+    let use_style = env.use_style as i32;
+    let fishing = crate::registry::get(env.item_type.max(0) as u16)
+        .is_some_and(|d| d.fishing_pole != 0);
+    if use_style == 2 {
+        // :52140-52150.
+        if anim { off(&mut zero, 7.0, -4.0) } else { off(&mut zero, 3.0, 2.0) }
+    } else if fishing {
+        // :52151-52154.
+        off(&mut zero, -2.0, 0.0);
+    } else if use_style == 9 {
+        // :52155-52165.
+        if anim { off(&mut zero, 14.0, -10.0) } else { off(&mut zero, 3.0, 2.0) }
+    } else if use_style == 11 {
+        // :52166-52176.
+        if anim { off(&mut zero, 4.0, 0.0) } else { off(&mut zero, 1.0, 0.0) }
+    } else if use_style == 8 {
+        // :52177-52180.
+        off(&mut zero, 6.0, 0.0);
+    } else if use_style == 14 {
+        // :52181-52191.
+        if anim { off(&mut zero, -6.0, 6.0) } else { off(&mut zero, -10.0, 10.0) }
+    } else if crate::render::player_layers::is_kite_item(env.item_type) {
+        // :52192-52195.
+        off(&mut zero, 4.0, -4.0);
+    } else if env.hold_style == 5 {
+        // :52196-52199.
+        off(&mut zero, 6.0, 0.0);
+    } else if env.hold_style == 1 && !anim {
+        // :52200-52203.
+        off(&mut zero, 1.0, 4.0);
+    } else if env.hold_style == 2 {
+        // :52204-52214 — the item 186 swing rotates (-4, 0) about Center.
+        if anim && env.item_type == 186 {
+            let angle = (pos[1] - env.center[1]).atan2(pos[0] - env.center[0]);
+            let v = rotated([-4.0, 0.0], angle);
+            zero[0] += v[0];
+            zero[1] += v[1];
+        } else {
+            off(&mut zero, 6.0, 0.0);
+        }
+    } else if crate::render::player_layers::is_yoyo_item(env.item_type) {
+        // :52215-52229.
+        match row {
+            2 => off(&mut zero, 10.0, -10.0),
+            3 => off(&mut zero, 8.0, 0.0),
+            4 => off(&mut zero, 2.0, 2.0),
+            _ => {}
+        }
+    } else if env.item_type == 3542 {
+        // :52230-52244.
+        match row {
+            2 => off(&mut zero, -10.0, 0.0),
+            3 | 4 => off(&mut zero, 10.0, 0.0),
+            _ => {}
+        }
+    } else if use_style == 5 {
+        // :52245-52248.
+        off(&mut zero, 4.0, 0.0);
+    } else {
+        // :52249-52263 — the body-row arm.
+        match row {
+            1 => off(&mut zero, 1.0, -1.0),
+            2 => off(&mut zero, 4.0, 2.0),
+            3 => off(&mut zero, 2.0, 0.0),
+            _ => {}
+        }
+    }
+    add(pos, zero)
 }
 
 /// `Player.RotatedRelativePoint` (`Player.cs:4212-4239`) with the doll's
@@ -1674,7 +1822,8 @@ pub(crate) fn ai_display_doll(
             if env.grav_dir != 1.0 {
                 vector[1] = 56.0 - vector[1];
             }
-            vector = sub(vector, [(40.0 - 20.0) / 2.0, (56.0 - 42.0) / 2.0]);
+            // `:23221` — subtract (bodyFrame.Width - doll.width, bodyFrame.Height - 42)/2.
+            vector = sub(vector, [(40.0 - env.width) / 2.0, (56.0 - 42.0) / 2.0]);
             // `:23222` — RotatedRelativePoint(MountedCenter - (20,42)/2 +
             // vector + zero) - velocity, floored. RotatedRelativePoint
             // rotates by fullRotation (`Player.cs:4214`), which is 0 for the doll
@@ -2024,7 +2173,7 @@ fn plan_icons_at(cx: &TeDrawCtx<'_>, points: &[(TeKind, i32, i32)]) -> Vec<TeQua
         let item_color = te_item_color(item.kind, cx.player_colors);
         let (sw, sh) = (sheet_w as i32, sheet_h as i32);
         match kind {
-            // `TileDrawing.cs:7951-7958`: context 40, sizeLimit 20.
+            // `TileDrawing.cs:8106-8115`: context 40, sizeLimit 20.
             TeKind::ItemFrame => {
                 let Some(d) = item_frame_icon(
                     item, item_scale, item_alpha, item_color, g_fade, env, sw, sh, cx.ess_scale,
@@ -2062,7 +2211,7 @@ fn plan_icons_at(cx: &TeDrawCtx<'_>, points: &[(TeKind, i32, i32)]) -> Vec<TeQua
                 // DrawUnsafeIndicator tails run after the second pass.
                 push_icon_tails(&mut out, &to_screen, cx, item, &d, [sheet_w, sheet_h], env);
             }
-            // `TileDrawing.cs:7986-8000`: context 40, sizeLimit 40, flip when
+            // `TileDrawing.cs:8143-8157`: context 40, sizeLimit 40, flip when
             // the anchor's frameX >= 54.
             TeKind::WeaponsRack => {
                 let Some(d) = weapons_rack_te_icon(
@@ -2100,7 +2249,7 @@ fn plan_icons_at(cx: &TeDrawCtx<'_>, points: &[(TeKind, i32, i32)]) -> Vec<TeQua
                 // `ItemSlot.cs:2898-2954`: the 395/471 `DrawItemIcon` tails.
                 push_icon_tails(&mut out, &to_screen, cx, item, &d, [sheet_w, sheet_h], env);
             }
-            // `TileDrawing.cs:7959-7985`: the `Frame(1, 3, 0, 2)` bottom
+            // `TileDrawing.cs:8116-8141`: the `Frame(1, 3, 0, 2)` bottom
             // third for food, the integer `(w/2, h)` origin, scale = the
             // `GetItemLight` pulse only (no size clamp).
             TeKind::FoodPlatter => {
@@ -2898,8 +3047,7 @@ fn doll_layers_at(
                         bottom: [bcx, bcy],
                         // `Projectile.cs:23327` — `Center =
                         // doll.GetArmPosition() + ...`; resolved below by
-                        // [`doll_hand_position`] (`Player.cs:51298-51318`),
-                        // which does not read this field.
+                        // [`doll_arm_position`] (`Player.cs:51298-51318`).
                         arm_position: [mcx, mcy],
                         hand_position: None,
                         body_frame_row: base.body_frame,
@@ -2908,11 +3056,23 @@ fn doll_layers_at(
                         mount_player_offset: 0,
                         sitting: doll.sitting,
                         seat_y_offset: base.seat_y_offset,
+                        width: base.width,
+                        base_height: base.base_height(),
+                        mount_type: if base.mount.is_active() { mount } else { -1 },
+                        mount_player_offset_hitbox: if base.mount.is_active() {
+                            base.mount.player_offset_hitbox()
+                        } else {
+                            0
+                        },
+                        use_style: use_style.unwrap_or(0),
+                        hold_style: misc_def.map_or(0, |d| d.hold_style),
+                        item_type: slot_kind(misc) as i32,
+                        item_animation: doll.item_animation,
                     };
                     // `Player.GetArmPosition` (`Player.cs:51298-51318`): the
                     // flail's anchor is the on-hand point, not MountedCenter.
                     let hand = doll_hand_position(&env);
-                    env.arm_position = hand;
+                    env.arm_position = doll_arm_position(&env);
                     // `Player.HandPosition` (`Player.cs:4176-4190`): a mount's
                     // `HandPosition` delegate wins; the five NoPosition mounts
                     // (Wolf 52, Velociraptor 54, Rat 55, Bat 56, Pixie 61 —
@@ -3124,7 +3284,7 @@ mod tests {
 
     #[test]
     fn item_frame_anchor_steps_off_the_36_grid() {
-        // TileDrawing.cs:4156-4164: the bottom-right cell (18, 18) steps
+        // TileDrawing.cs:4186-4196: the bottom-right cell (18, 18) steps
         // left AND up; the top-left stays.
         assert_eq!(te_anchor(395, 10, 20, 0, 0), Some((TeKind::ItemFrame, 10, 20)));
         assert_eq!(te_anchor(395, 11, 20, 18, 0), Some((TeKind::ItemFrame, 10, 20)));
@@ -3136,13 +3296,13 @@ mod tests {
 
     #[test]
     fn platter_anchor_is_the_cell_itself() {
-        // TileDrawing.cs:4196: no frame step at all.
+        // TileDrawing.cs:4226-4237: no frame step at all.
         assert_eq!(te_anchor(520, 7, 9, 18, 0), Some((TeKind::FoodPlatter, 7, 9)));
     }
 
     #[test]
     fn rack_anchor_uses_the_54_grid() {
-        // TileDrawing.cs:4209-4210: frameX % 54 / 18, frameY % 54 / 18.
+        // TileDrawing.cs:4241-4242: frameX % 54 / 18, frameY % 54 / 18.
         assert_eq!(te_anchor(471, 12, 22, 36, 36), Some((TeKind::WeaponsRack, 10, 20)));
         assert_eq!(te_anchor(471, 10, 20, 0, 0), Some((TeKind::WeaponsRack, 10, 20)));
         // frameX 54 wraps the modulo — the next style's top-left.
@@ -3151,7 +3311,7 @@ mod tests {
 
     #[test]
     fn doll_anchor_is_36_by_54() {
-        // TileDrawing.cs:4223-4224: X % 36 / 18, Y % 54 / 18.
+        // TileDrawing.cs:4255-4256: X % 36 / 18, Y % 54 / 18.
         assert_eq!(te_anchor(470, 11, 22, 18, 36), Some((TeKind::DisplayDoll, 10, 20)));
         // The womannequin column (frameX 72) wraps % 36 to 0.
         assert_eq!(te_anchor(470, 12, 20, 72, 0), Some((TeKind::DisplayDoll, 12, 20)));
@@ -3159,7 +3319,7 @@ mod tests {
 
     #[test]
     fn hat_rack_anchor_is_54_by_72() {
-        // TileDrawing.cs:4237-4238: X % 54 / 18, Y % 72 / 18.
+        // TileDrawing.cs:4269-4270: X % 54 / 18, Y % 72 / 18.
         assert_eq!(te_anchor(475, 12, 23, 36, 54), Some((TeKind::HatRack, 10, 20)));
         assert_eq!(te_anchor(475, 10, 20, 0, 0), Some((TeKind::HatRack, 10, 20)));
     }
@@ -3288,14 +3448,14 @@ mod tests {
 
     #[test]
     fn boss_bags_lerp_toward_white() {
-        // Item.cs:49172-49175: Lerp(newColor, White, 0.4), byte truncation.
+        // Item.cs:41363-41366: Lerp(newColor, White, 0.4), byte truncation.
         let c = item_get_alpha(3318, 0, 0, [0; 3], [100, 50, 0, 255]);
         assert_eq!(c, [162, 132, 102, 255]); // 100+155*0.4=162, 50+205*0.4=132
     }
 
     #[test]
     fn default_alpha_scales_rgb_and_clamps_the_subtraction() {
-        // Item.cs:49324-49340: alpha 100 → num = 155/255.
+        // Item.cs:41515-41531: alpha 100 → num = 155/255.
         let c = item_get_alpha(1, 100, 0, [0; 3], [255, 128, 0, 200]);
         assert_eq!(c[0], (255.0 * 155.0 / 255.0) as u8); // 155
         assert_eq!(c[3], 100);
@@ -3315,17 +3475,17 @@ mod tests {
 
     #[test]
     fn shimmer_bait_floors_take_the_per_channel_max() {
-        // Item.cs:49296-49322: 4377's floor (50, 255, 50, 200).
+        // Item.cs:41480-41514: 4377's floor (50, 255, 50, 200).
         let c = item_get_alpha(4377, 0, 0, [0; 3], [100, 10, 200, 255]);
         assert_eq!(c, [100, 255, 200, 255]);
-        // 5128's floor reads the disco RGB (:49303).
+        // 5128's floor reads the disco RGB (:41494).
         let d = item_get_alpha(5128, 0, 0, [255, 128, 0], [10, 10, 10, 10]);
         assert_eq!(d, [255, 128, 10, 200]);
     }
 
     #[test]
     fn get_color_subtracts_the_complement_and_clamps() {
-        // Item.cs:49346-49382.
+        // Item.cs:41535-41574.
         let c = item_get_color([255, 100, 0, 255], [200, 200, 200, 200]);
         assert_eq!(c, [200, 45, 0, 200]); // 100-(255-200)=45, 0-55 clamps 0
         let c2 = item_get_color([255, 255, 255, 255], [255; 4]);
@@ -3373,7 +3533,7 @@ mod tests {
         )
         .unwrap();
         // `GetColor((255,255,255,0), White)` — RGB keeps the light, A stays 0
-        // (`Item.cs:41535-41573`); the premultiplied blend adds it.
+        // (`Item.cs:41535-41574`); the premultiplied blend adds it.
         assert_eq!(clear.second, Some([255, 255, 255, 0]));
     }
 
@@ -3415,7 +3575,7 @@ mod tests {
 
     #[test]
     fn item_frame_centres_on_the_2x2_middle_at_limit_20() {
-        // TileDrawing.cs:7956: (x*16+16, y*16+16), sizeLimit 20.
+        // TileDrawing.cs:8111-8113: (x*16+16, y*16+16), sizeLimit 20.
         let d = item_frame_icon(&item(1), 1.0, 0, [0; 4], 0, [255; 4], 40, 40, 1.0, [0; 3], 10, 20, [1.0, 2.0]).unwrap();
         assert_eq!(d.center, [177.0, 338.0]);
         assert_eq!(d.scale, 0.5);
@@ -3425,7 +3585,7 @@ mod tests {
 
     #[test]
     fn weapons_rack_centres_at_24_and_flips_on_frame_54() {
-        // TileDrawing.cs:7991-7998.
+        // TileDrawing.cs:8148-8155.
         let d = weapons_rack_te_icon(&item(1), 1.0, 0, [0; 4], 0, [255; 4], 40, 40, 1.0, [0; 3], 10, 20, 0, [0.0; 2]).unwrap();
         assert_eq!(d.center, [184.0, 344.0]);
         assert_eq!(d.scale, 1.0); // 40 px at limit 40 — no clamp
@@ -3636,6 +3796,14 @@ mod tests {
             mount_player_offset: 0,
             sitting: false,
             seat_y_offset: 0,
+            width: 20.0,
+            base_height: 42.0,
+            mount_type: -1,
+            mount_player_offset_hitbox: 0,
+            use_style: 0,
+            hold_style: 0,
+            item_type: 0,
+            item_animation: 0,
         };
         env.hand_position = Some(doll_hand_position(&env));
         env
@@ -3647,7 +3815,7 @@ mod tests {
 
     #[test]
     fn the_draw_use_style_set_overrides_to_5() {
-        // ProjectileID.cs:188 — the listed kinds preview under useStyle 5.
+        // ProjectileID.cs:25 — the listed kinds preview under useStyle 5.
         assert_eq!(display_doll_draw_use_style(301), 5);
         assert_eq!(display_doll_draw_use_style(507), 5);
         assert_eq!(display_doll_draw_use_style(1), -1);
@@ -3786,6 +3954,37 @@ mod tests {
         // aiStyle 99 IS ported; use an unported one (e.g. 42).
         let d42 = DollProjDefaults { ai_style: 42, ..d };
         assert!(ai_display_doll(1, &d42, &env, &use1(), 10.0, 1.0).is_none());
+    }
+
+    #[test]
+    fn safe_normalize_returns_zero_for_nan_like_utils() {
+        // `Utils.cs:1928-1935` — `v == Zero || v.HasNaNs()` → the zero default.
+        assert_eq!(safe_normalize([f32::NAN, 0.0]), [0.0, 0.0]);
+        assert_eq!(safe_normalize([0.0, f32::NAN]), [0.0, 0.0]);
+        assert_eq!(safe_normalize([0.0, 0.0]), [0.0, 0.0]);
+        assert_eq!(safe_normalize([3.0, 4.0]), [0.6, 0.8]);
+    }
+
+    #[test]
+    fn doll_arm_position_port_get_arm_position_mount_branches() {
+        // Pixie width 8: HandPosition x term (40-8)/2 = 16 (not 10);
+        // row 0 mirrored 28 - 16 = 12; (176,341) + (-10,-21) + (12,31).
+        let mut env = doll_env(-1);
+        env.width = 8.0;
+        assert_eq!(doll_hand_position(&env), [178.0, 351.0]);
+        // `Player.cs:51311-51315` — wolf (52) drops Y by PlayerOffsetHitbox
+        // and adds (12*direction, -12): (168,351) + (12,-12) - (0,6).
+        let mut wolf = doll_env(1);
+        wolf.mount_type = 52;
+        wolf.mount_player_offset_hitbox = 6;
+        assert_eq!(doll_arm_position(&wolf), [180.0, 333.0]);
+        // `Player.cs:52140-52150` — velociraptor (54) useStyle-2 swing adds
+        // (7,-4)*direction: (168,351) + (7,-4).
+        let mut rap = doll_env(1);
+        rap.mount_type = 54;
+        rap.use_style = 2;
+        rap.item_animation = 500;
+        assert_eq!(doll_arm_position(&rap), [175.0, 347.0]);
     }
 
     #[test]
@@ -4349,6 +4548,14 @@ mod tests {
             mount_player_offset: 0,
             sitting: false,
             seat_y_offset: 0,
+            width: 20.0,
+            base_height: 42.0,
+            mount_type: -1,
+            mount_player_offset_hitbox: 0,
+            use_style: 0,
+            hold_style: 0,
+            item_type: 0,
+            item_animation: 0,
         };
         let d = DollProjDraw {
             center: [178.0, 337.0],

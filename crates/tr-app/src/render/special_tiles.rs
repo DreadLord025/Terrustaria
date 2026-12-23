@@ -577,6 +577,9 @@ pub(crate) fn draw_legacy_specials(
         let Some(tile) = world.tile(tx, ty) else {
             continue;
         };
+        // `Main.tileBatch.SetLayer(0u, 0)` (`TileDrawing.cs:8062`) — each
+        // legacy point arms layer 0 / stack 0 (the restarted batch, `:8053`).
+        r.set_tile_layer(0, 0);
         // `if (type == 237)` (`:8063-8066`) — the Lihzahrd sun orb.
         if tile.kind == 237 {
             if let Some(rect) = atlas.sheet("SunOrb") {
@@ -634,7 +637,7 @@ pub(crate) fn draw_legacy_specials(
                 }
             }
         }
-        // `if (type == 620)` (`:8158-8180`) — the butterfly critter cage.
+        // `if (type == 620)` (`:8158-8181`) — the butterfly critter cage.
         if tile.kind == 620 && atlas.sheet("Extra_202").is_some() {
             let water_frame = water_animal_cage_frame(tx, ty, tile.frame_x, tile.frame_y);
             // `Main.butterflyCageFrame[8, waterAnimalCageFrame]` (`:8165`).
@@ -658,6 +661,10 @@ pub(crate) fn draw_legacy_specials(
             }
         }
     }
+    // Close the restarted legacy batch (`RestartLayeredBatch` at `:8053`;
+    // the C# closes it with the later `TileBatch.End`) so the world pushes
+    // that follow stay unlayered in their own pass epoch.
+    r.end_tile_batch();
 }
 
 // ---------------------------------------------------------------------------
@@ -705,14 +712,14 @@ mod tests {
 
     #[test]
     fn slope1_fills_from_198_when_the_right_below_is_solid() {
-        // TileDrawing.cs:1524-1532 — stone (kind 1) below-right.
+        // TileDrawing.cs:1544, :1547-1552 — stone (kind 1) below-right.
         let f = platform_side_fill(1, 0, &FillNeighbor::default(), &FillNeighbor::default(), &solid(1), false);
         assert_eq!(f, Some(PlatformSideFill { src: [198, 0, 16, 16], behind_tiles: true }));
     }
 
     #[test]
     fn slope1_fills_from_324_for_an_unsloped_platform() {
-        // TileDrawing.cs:1528-1531 — platform kind 19, slope 0.
+        // TileDrawing.cs:1548-1551 — platform kind 19, slope 0.
         let f = platform_side_fill(1, 18, &FillNeighbor::default(), &FillNeighbor::default(), &solid(19), false);
         assert_eq!(f.unwrap().src, [324, 18, 16, 16]);
         // A SLOPED platform neighbour keeps the generic 198 column.
@@ -724,7 +731,7 @@ mod tests {
 
     #[test]
     fn slope2_fills_from_162_and_306() {
-        // TileDrawing.cs:1534-1542 — the mirror arm.
+        // TileDrawing.cs:1554, :1557-1562 — the mirror arm.
         let f = platform_side_fill(2, 0, &FillNeighbor::default(), &solid(1), &FillNeighbor::default(), false);
         assert_eq!(f.unwrap().src, [162, 0, 16, 16]);
         let f2 = platform_side_fill(2, 0, &FillNeighbor::default(), &solid(19), &FillNeighbor::default(), false);
@@ -733,7 +740,7 @@ mod tests {
 
     #[test]
     fn the_opposite_slope_and_half_brick_neighbours_veto() {
-        // slope 1 refuses a slope-2 right neighbour (:1524 `slope() != 2`).
+        // slope 1 refuses a slope-2 right neighbour (:1544 `slope() != 2`).
         let mut n = solid(1);
         n.slope = 2;
         assert!(platform_side_fill(1, 0, &FillNeighbor::default(), &FillNeighbor::default(), &n, false).is_none());
@@ -741,7 +748,7 @@ mod tests {
         let mut h = solid(1);
         h.half_brick = true;
         assert!(platform_side_fill(1, 0, &FillNeighbor::default(), &FillNeighbor::default(), &h, false).is_none());
-        // slope 2 refuses slope 1 (:1534).
+        // slope 2 refuses slope 1 (:1554).
         let mut m = solid(1);
         m.slope = 1;
         assert!(platform_side_fill(2, 0, &FillNeighbor::default(), &m, &FillNeighbor::default(), false).is_none());
@@ -750,7 +757,7 @@ mod tests {
     #[test]
     fn a_stair_blocking_full_block_below_vetoes_the_fill() {
         // Closed tall gate (386, BlocksStairs) directly below, full block
-        // (blockType 0) → the tail's last clause fails (:1524).
+        // (blockType 0) → the tail's last clause fails (:1544).
         let below = solid(386);
         assert!(platform_side_fill(1, 0, &below, &FillNeighbor::default(), &solid(1), false).is_none());
         // The same gate sloped (blockType != 0/5) allows the fill.
@@ -805,12 +812,14 @@ mod tests {
         let o = FillNeighbor::from_world(&w, -1, 4);
         assert!(!o.active && !o.invisible);
         // The Echo veto: a coated right-below neighbour blocks the slope-1
-        // fill unless Echo sight is on (`TileDrawing.cs:1524`).
+        // fill unless Echo sight is on (`TileDrawing.cs:1544`).
         let mut rb = solid(1);
         rb.invisible = true;
         assert!(platform_side_fill(1, 0, &FillNeighbor::default(), &FillNeighbor::default(), &rb, false).is_none());
         assert!(platform_side_fill(1, 0, &FillNeighbor::default(), &FillNeighbor::default(), &rb, true).is_some());
-        // …and a coated stair-blocker BELOW vetoes via the shared tail.
+        // An Echo-coated stair-blocker BELOW does NOT veto while Echo sight
+        // is off: (`!show_invisible_blocks && below.invisible`) satisfies the
+        // shared tail (`TileDrawing.cs:1544`), so the fill IS drawn.
         let mut below = solid(386);
         below.invisible = true;
         assert!(platform_side_fill(1, 0, &below, &FillNeighbor::default(), &solid(1), false).is_some());
@@ -820,7 +829,7 @@ mod tests {
 
     #[test]
     fn water_cage_frame_is_the_truncating_product_mod_25() {
-        // TileDrawing.cs:6528-6533: (x - fx/18)/2 * ((y - fy/18)/3) % 25.
+        // TileDrawing.cs:6651-6656: (x - fx/18)/2 * ((y - fy/18)/3) % 25.
         assert_eq!(water_animal_cage_frame(4, 6, 0, 0), 4); // 2 * 2
         assert_eq!(water_animal_cage_frame(10, 20, 18, 36), 24); // 4 * 6
         assert_eq!(water_animal_cage_frame(20, 30, 0, 0), 0); // 10 * 10 = 100 % 25

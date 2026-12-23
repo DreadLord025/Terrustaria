@@ -27,15 +27,15 @@
 //! REPLACE).
 //!
 //! Deviations (ANALYSIS "The Wire Kite ghost (S1-W4-g81)"):
-//! * the ghost pushes to the port's UI range (pre-transformed screen
-//!   pixels) rather than a world batch — the C# draws it in the world
+//! * the ghost pushes to the port's fx range (pre-transformed screen
+//!   pixels, the world-effect range drawn under the scene filters) rather
+//!   than a world-batch draw — the C# draws it in the world
 //!   pass (`DrawCachedProjs(DrawCacheProjsOverWiresUI)`, `Main.cs:58647`/
 //!   `:64020`, right after `DrawWires` `:59845` — calls at `:58643`/
 //!   `:64008` — and before `DrawLensFlare`/`ScreenDarkness.DrawFront`/
 //!   `Overlays.Scene.Draw(..., RenderLayers.All)` at `:64025-64031`). The
-//!   port's push order matches (after `draw_wires`), but the UI range
-//!   draws OVER the scene filter where the C# ghost draws UNDER it — the
-//!   recorded filter-order deviation;
+//!   caller pushes right after `draw_wires`, after the generic projectile
+//!   pass (C# `:63956`, the over-wire slot);
 //! * the L-path's corner/middle mask picks are ported verbatim including
 //!   the `num248 = 1` sign multipliers (`:32428`; the `* num248` terms
 //!   are identity — kept for the citation).
@@ -265,9 +265,9 @@ fn corner_mask(sx: i32, sy: i32, y_first: bool) -> Mask {
     Mask::Corner(a + b)
 }
 
-/// The draw entry: the ghost quads for one live kite, pushed into the ui
-/// range's screen pixels (the over-wire slot — the caller draws it right
-/// after `draw_wires`, before the generic projectile pass).
+/// The draw entry: the ghost quads for one live kite, pushed into the fx
+/// range's screen pixels (the over-wire slot — the caller pushes it right
+/// after `draw_wires`, in the over-wire cached-projectile slot).
 pub fn draw_wire_kite(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -286,7 +286,7 @@ pub fn draw_wire_kite(
     let ps = (p.ai[0] as i32, p.ai[1] as i32);
     let cx = p.pos.x + p.w * 0.5;
     let cy = p.pos.y + p.h * 0.5;
-    // `Main.cs:31627` — `proj.Center.ToTileCoordinates()` = `(int)X >> 4`
+    // `Main.cs:32425` — `proj.Center.ToTileCoordinates()` = `(int)X >> 4`
     // (`Utils.cs:1807-1810`): cast FIRST, then arithmetic-shift (floors
     // negatives; the truncating-divide form differed there).
     let pe = ((cx as i32) >> 4, (cy as i32) >> 4);
@@ -301,7 +301,7 @@ pub fn draw_wire_kite(
         let y0 = sheet.y as f32 + y;
         [x0 / aw, y0 / ah, (x0 + 16.0) / aw, (y0 + 16.0) / ah]
     };
-    // `WireUi[11]`'s whole-sheet quad (`:31665` — null source rect).
+    // `WireUi[11]`'s whole-sheet quad (`:32463` — null source rect).
     let stamp = lookups.wire_ui[11].and_then(|s| lookups.hud_uv(Some(&s)));
     let in_world = |x: i32, y: i32| x >= 1 && y >= 1 && x < world_w - 1 && y < world_h - 1;
     for q in ghost_path(ps, pe, facing_right, in_world) {
@@ -310,14 +310,14 @@ pub fn draw_wire_kite(
             (q.ty as f32 * 16.0 - camera.y) * zoom + screen.y * 0.5,
         ];
         let size = [16.0 * zoom, 16.0 * zoom];
-        // The actuator stamp UNDER the pair (`:31663-31666` and every
+        // The actuator stamp UNDER the pair (`:32461-32464` and every
         // twin site).
         if actuator {
             if let Some(uv) = stamp {
                 r.push_fx_sprite_rot(pos, size, uv, t46, 0.0);
             }
         }
-        // The colour row then the grey row (`:31667-31669`).
+        // The colour row then the grey row (`:32465-32467`).
         r.push_fx_sprite_rot(pos, size, uv_col(q.mask.x(), 0.0), t47, 0.0);
         r.push_fx_sprite_rot(pos, size, uv_col(q.mask.x(), 18.0), t46, 0.0);
     }

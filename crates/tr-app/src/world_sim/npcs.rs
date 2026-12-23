@@ -584,16 +584,17 @@ pub fn talk_to_npc(app: &mut App, prev_place_down: bool) -> Option<String> {
     // slot overwrites WITHOUT a Stop. The play rides the GetChat tail
     // below (the `:44221` -> `:44222` order); the old eager copy here was
     // a duplicated splice and played the cue twice per talk.
-    // `NPC.GetChat`'s nextDialogue arm (`NPC.cs:93768-93771`): the Party
-    // Girl's FreeCakeDialogue (`ConditionalDialogue.cs:50-64`) - the only
-    // registered conditional. The 10-tick CheckDialogue refresh
-    // (`NPC.cs:90519-90532`) collapses to the talk: the condition is the
-    // `NPC.freeCake` latch a natural party sets (`BirthdayParty.cs:106`).
+    // `NPC.GetChat`'s nextDialogue arm (`NPC.cs:95054-95057`): the Party
+    // Girl's FreeCakeDialogue (`ConditionalDialogue.cs:49-57`) - the only
+    // registered conditional. The row is latched by the 10-tick CheckDialogue
+    // refresh (`NPC.cs:91758-91771`), whose condition is the `NPC.freeCake`
+    // latch a natural party sets (`BirthdayParty.cs:106`); the talk fires
+    // the gift/text arm only when that row is latched (`next_dialogue`).
     // The gift rides `QuickSpawnItem` → `GetOrDropItem` (`Player.cs:7186-
     // 7197`): the inventory slot walk first, the overflow drop at the
     // player centre (the bobber-catch shape); the text's `Next(1, 4)`
-    // draw fires AFTER the gift (`:60-63`).
-    if app.npcs[i].kind == NpcKind::PartyGirl && app.world_events.free_cake {
+    // draw fires AFTER the gift (`:56`).
+    if app.npcs[i].next_dialogue && app.npcs[i].kind == NpcKind::PartyGirl {
         app.world_events.free_cake = false;
         // The cake (3750) stacks to `Item.CommonMaxStack` = 9999 (case 3750
         // writes no maxStack, `Item.cs:33214-33226` → `:49017`) and carries
@@ -2750,7 +2751,6 @@ pub(crate) fn open_shop_for_npc(app: &mut App, idx: usize, shop: u32) -> bool {
             .world
             .seeds
             .contains(tr_core::seeds::SeedFlags::REMIX),
-        world_time: app.world.time,
         ate_artisan_bread: app
             .player
             .as_ref()
@@ -2800,11 +2800,6 @@ pub(crate) fn open_shop_for_npc(app: &mut App, idx: usize, shop: u32) -> bool {
             .npcs
             .iter()
             .any(|n| n.hp > 0 && n.kind == NpcKind::PartyGirl),
-        // W4-f41 final sweep — the live scheduler gates: the Merchant's
-        // Rainbow Glowstick + the Party Girl's gift block
-        // (`BirthdayParty.PartyIsUp`, `Chest.cs:1435`/:2345) and her
-        // Release Lantern row (`LanternNight.LanternsUp`, `:2309`).
-        party_up: crate::world_events::party_is_up(&app.world_events),
         // `Chest.cs:2109`/`:2688`/`:2768`/`:2938`/`:2961` read
         // `NPC.downedMechBossAny` — the separate saved static
         // (`WorldFile.cs:1306`/`:2114`), NOT the per-boss OR (c2801 /
@@ -4455,6 +4450,11 @@ fn apply_npc_tracked_cue(
             // `NPC.cs:64573`/`:66321`/`:66791`/`:67126` - the materialize one-shot.
             let _ = play(audio, "DD2_EtherianPortalSpawnEnemy");
         }
+        NpcSoundCue::GoblinScream => {
+            // `NPC.cs:64797-64798` - the AI_107 goblin (552-554) chase scream
+            // (the folded-true flag21 `Next(1000) == 0` roll).
+            let _ = play(audio, "DD2_GoblinScream");
+        }
         NpcSoundCue::WyvernDiveDown { scream } => {
             // `NPC.cs:66452-66458` - the dive-down into `localAI[1]`, then
             // the 1-in-5 scream into `localAI[2]` (the machine rolled the
@@ -5007,7 +5007,7 @@ fn update_worms_ctx(
         npcs.push(child);
         i += 1;
     }
-    // `NPC.cs:51347`/`:51969`: every AI_006 segment's `ai[3]` is its chain
+    // `NPC.cs:51954`/`:51969`: every AI_006 segment's `ai[3]` is its chain
     // head's slot (`realLife`). Re-stamp after the init pass whenever the
     // Vec compacted, so the wire `23` body keeps the exact link the client
     // resolves the debuff carrier from; the Eater of Worlds family keeps
@@ -5497,6 +5497,12 @@ pub(crate) fn update_plantera_minions(app: &mut App) {
     let world = &mut app.world;
     let npcs = &mut app.npcs;
     let type_of = |n: &Npc| n.kind.cs_id() as i32;
+    // Audit 4 c11168 — C# `active = false` (`NPC.cs:32580`) is immediate; the
+    // port's silent deactivation only zeroes the timer, and the CheckActive
+    // retain already ran before this pass, so the marked anchor-lost
+    // tentacles are dropped right after this loop (silent: no death pass,
+    // no spawn_no_cycle). Indices stay stable inside the loop.
+    let mut deactivated: Vec<usize> = Vec::new();
     for i in 0..npcs.len() {
         if npcs[i].hp <= 0 {
             continue;
@@ -5578,15 +5584,25 @@ pub(crate) fn update_plantera_minions(app: &mut App) {
                     ticker: 0,
                 };
                 let _fx = crate::npc_ai_style53::ai_053_step(&mut npcs[i], world, &ctx, rng);
-                // The orphan strike + the anchor-lost death already set
-                // hp = 0 inside the arm; the reflects_projectiles write rides
-                // the getGoodWorld gate (`:32574-32577`, live now).
-                if npcs[i].hp > 0 {
+                // The orphan strike already set hp = 0 inside the arm (the
+                // death retain owns the removal); the reflects_projectiles
+                // write rides the getGoodWorld gate (`:32574-32577`, live now).
+                if npcs[i].hp > 0 && npcs[i].despawn_expired() {
+                    // Anchor lost (`NPC.cs:32578-32581`): the arm's
+                    // `encourage_despawn(0)` — C# `active = false` is
+                    // immediate, so cull at the end of this pass instead of
+                    // waiting for the next tick's CheckActive retain (audit 4
+                    // c11168). Silent: no death pass, no spawn_no_cycle.
+                    deactivated.push(i);
+                } else if npcs[i].hp > 0 {
                     npcs[i].integrate_no_tile_collide(world);
                 }
             }
             _ => {}
         }
+    }
+    for k in deactivated.into_iter().rev() {
+        npcs.remove(k);
     }
 }
 
@@ -5599,8 +5615,8 @@ pub(crate) fn update_plantera_minions(app: &mut App) {
 /// final COMPOSE of W4-d22 b24977d9 (audit T1b): the air stumble
 /// (`:52536-52584`) and the dig steer (`:52723-52810`) are the FAITHFUL
 /// three-arm accel approaches — the air arms key on the velocity sign +
-/// the snapped aim, the dig arm approaches the num45-scaled aim by
-/// num46 with the two cross-axis ×2 kicks and the dominant-axis ×1.1
+/// the snapped aim, the dig arm approaches the num46-scaled aim by
+/// num47 with the two cross-axis ×2 kicks and the dominant-axis ×1.1
 /// else arms (the pre-fix stand-in snapped vx/vy to the aim). The 375
 /// FLEE inversion (`:52472-52476`) sits at the C# position — AFTER the
 /// tile snap, BEFORE the length and BOTH branches (the air stumble's
@@ -5612,7 +5628,7 @@ pub(crate) fn update_plantera_minions(app: &mut App) {
 /// the air stumble (`:52536-52584`) and the dig steer (`:52723-52810`)
 /// are now the FAITHFUL three-arm accel approaches (audit T1b's deferred
 /// rewrite landed) — the air arms key on the velocity sign + the snapped
-/// aim, the dig arm approaches the num45-scaled aim by num46 with the two
+/// aim, the dig arm approaches the num46-scaled aim by num47 with the two
 /// cross-axis ×2 kicks and the dominant-axis ×1.1 else arms (the pre-fix
 /// stand-in snapped vx/vy to the aim and used facing/signum/raw-aim).
 /// Returns `true` when the corruption escape deactivates the whole chain
@@ -5900,7 +5916,7 @@ fn worm_head_step(
     // `type == 117 && Main.wofNPCIndex >= 0`: the FLOAT ratio
     // `(float)life / (float)lifeMax` (`:52358`) gates three cumulative
     // bumps — <0.5 → +1 speed/+0.1 accel, <0.25 → +1/+0.1, <0.1 → +2/+0.1.
-    // The base 8/0.07 (`:51670-51671`) rides `worm_tunables`' default row;
+    // The base 8/0.07 (`:52281-52282`) rides `worm_tunables`' default row;
     // the presence gate is `world.wof_npc_index >= 0` (the sim's
     // `Main.wofNPCIndex` mirror, `world_sim/npcs.rs`'s wall write-back).
     // No wall → no ladder (the head keeps the base tunables).
@@ -6251,7 +6267,7 @@ fn worm_head_step(
                     }
                 }
             } else if num65 > num66 {
-                // `:52155-52176` — X-dominant: steer vx by ×1.1, nudge vy when
+                // `:52766-52787` — X-dominant: steer vx by ×1.1, nudge vy when
                 // the total speed is below num45*0.5.
                 if npc.vx < num48 {
                     npc.vx += num46 * 1.1;
@@ -6644,21 +6660,11 @@ pub(crate) fn update_destroyers(app: &mut App) {
         }
         return;
     }
-    // The target candidate (the `npc_target` convention, single-player).
+    // The target candidate (the `npc_target` convention, single-player) —
+    // the shared `session_candidate` seam (live `player.width/height`,
+    // `aggro`, `swing_active`), matching `update_wyverns` (audit 4 c25533-35).
     let players: Vec<crate::npc_target::TargetCandidate> = match app.player.as_ref() {
-        Some(p) => vec![crate::npc_target::TargetCandidate {
-            active: true,
-            dead: p.dead,
-            ghost: false,
-            x: p.x,
-            y: p.y,
-            width: crate::player::WIDTH as i32,
-            height: crate::player::HEIGHT as i32,
-            aggro: 0,
-            item_animation: p.frame_inputs.swing_anim as i32,
-            npc_type_no_aggro: false,
-            tank_pet: None,
-        }],
+        Some(p) => vec![crate::npc_target::session_candidate(p)],
         None => Vec::new(),
     };
     // The strike-queued probe spawns (`HitEffect`, `NPC.cs:89278`): the
@@ -7039,71 +7045,10 @@ pub(crate) fn spawn_on_player_tile_on_stream(
         day_time: app.world.day_time,
         player_life_max: life_max,
         luck,
-        underworld_for_bats: false,
         flags: spawner::SpawnFlags::default(),
         bound_goblin_ok: false,
         bound_wizard_ok: false,
         bound_mech_ok: false,
-        below_deep_dungeon: false,
-        invaders: false,
-        downed_golem: false,
-        downed_martians: false,
-        invasion_type: 0,
-        invasion_summoner_alive: false,
-        invasion_captain_alive: false,
-        invasion_walker_alive: false,
-        invasion_saucer_alive: false,
-        invasion_progress_30: false,
-        invasion_size: 0,
-        invasion_size_start: 0,
-        any_danger: false,
-        probe_exists: false,
-        wyvern_exists: false,
-        sky_behind_player: false,
-        moon_boss_cap_count: 0.0,
-        moon_npc_counts: &[],
-        downed_boss1: app.world.downed_eoc,
-        sandstorm_happening: app.sandstorm.happening,
-        chum_rects: &[],
-        spike_ball_rects: &[],
-    };
-    let rng = app.rngs.stream(key);
-    spawner::spawn_on_player_tile(&ctx, rng, npc_type)
-}
-
-/// `NPC.SpawnOnPlayer`'s generic arm (`NPC.cs:81542-81611`) scan for the
-/// item-use paths (`editing::use_boss_summon_item`): the minimal
-/// `SpawnContext` over the local player and the caller's `Main.rand` stream
-/// (the ItemCheck use runs under `UpdatePlayers`). Returns the ground tile
-/// `(num10, num11)` the scan settled on, or `None` when every candidate
-/// refused.
-pub(crate) fn spawn_on_player_tile_on_stream(
-    app: &mut App,
-    npc_type: i32,
-    key: crate::app::RngKey,
-) -> Option<(i32, i32)> {
-    let (pcx, pcy, px, py, life_max, luck) = {
-        let p = app.player.as_ref()?;
-        let (pcx, pcy) = p.center();
-        (pcx, pcy, p.x, p.y, p.max_hp, p.luck())
-    };
-    let ctx = spawner::SpawnContext {
-        world: &app.world,
-        player_center: (pcx, pcy),
-        player_pos: (px, py),
-        nearby_active_npcs: 0.0,
-        town_npcs: 0,
-        active_players: 1,
-        screen_players: &[],
-        day_time: app.world.day_time,
-        player_life_max: life_max,
-        luck,
-        underwater_for_bats: false,
-        flags: spawner::SpawnFlags::default(),
-        bound_goblin_ok: false,
-        bound_wizard_ok: false,
-        bound_mech_ok: false,
-        below_deep_dungeon: false,
         invaders: false,
         downed_golem: false,
         downed_martians: false,
@@ -7355,12 +7300,20 @@ pub(crate) fn spawn_wof_at(app: &mut App, pos: Vec2) -> bool {
             .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind))
             || world.tile(x, y).is_some_and(|t| t.liquid >= 100)
     };
-    if !world.in_bounds(num4, num5) || solid_like(num4, num5) {
+    // `WorldGen.InWorld(x, y, 2)` (`WorldGen.cs:9640-9647`): the 2-tile margin
+    // the C# passes at every `SpawnWOF` probe (`NPC.cs:81327`/`:81338`/`:81343`).
+    let in_world_fluff = |x: i32, y: i32| -> bool {
+        x >= 2 && y >= 2 && x < world.width - 2 && y < world.height - 2
+    };
+    if !in_world_fluff(num4, num5) || solid_like(num4, num5) {
         let mut num6 = 0;
         let mut num7 = 1000;
-        while num7 > 0 {
+        loop {
             num7 -= 1;
-            let up_ok = world.in_bounds(num4, num5 - num6)
+            if num7 <= 0 {
+                break;
+            }
+            let up_ok = in_world_fluff(num4, num5 - num6)
                 && !solid_like(num4, num5 - num6)
                 && world
                     .tile(num4, num5 - num6)
@@ -7369,7 +7322,7 @@ pub(crate) fn spawn_wof_at(app: &mut App, pos: Vec2) -> bool {
                 num5 -= num6;
                 break;
             }
-            let down_ok = world.in_bounds(num4, num5 + num6)
+            let down_ok = in_world_fluff(num4, num5 + num6)
                 && !solid_like(num4, num5 + num6)
                 && world
                     .tile(num4, num5 + num6)
@@ -11109,17 +11062,18 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // the tick closure's pooled arm runs (the Moon Lord carrier
     // write-through precedent). Dormant until the 437/438 kinds land.
     ritual_link_prepass(app);
-    // `NPC.CheckDialogue` (`NPC.cs:91758`/`:91767-91780`): the conditional
+    // `NPC.CheckDialogue` (`NPC.cs:91758`/`:91762-91769`): the conditional
     // dialogue probe — every 10th tick per NPC, else the failed-condition
-    // clear. The C# runs it inside each NPC's own `UpdateNPC` after the AI;
-    // the port batches it at the phase head (the pre-pass convention — the
-    // only consumer is the right-click `GetChat`, a separate input path, so
-    // the intra-tick position is unobservable). `who` = the stable uid.
+    // clear. The C# runs it inside each NPC's own `UpdateNPC` after the AI
+    // (skipped for inactive NPCs, `NPC.cs:91749`); the port batches it at
+    // the phase head (the pre-pass convention — the only consumer is the
+    // right-click `GetChat`, a separate input path, so the intra-tick
+    // position is unobservable). `who` = the NPC slot index (`whoAmI`).
     {
         let free_cake = app.world_events.free_cake;
         let count = app.game_update_count;
-        for n in app.npcs.iter_mut() {
-            crate::npc_chat::check_dialogue(n, count, n.uid, free_cake);
+        for (slot, n) in app.npcs.iter_mut().enumerate() {
+            crate::npc_chat::check_dialogue(n, count, slot as u32, free_cake);
         }
     }
     // S1-D-3: `NPC.checkDead`'s Moon Lord arms (`NPC.cs:78996-79035`) +
@@ -11254,12 +11208,13 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // later scans in the family see the deaths exactly as the live
     // `hp > 0` reads did — the scan predicates/order are unchanged.
     let mut snap = crate::world_sim::npc_snapshot::NpcSnapshot::build(&app.npcs);
-    // The Moon Lord parts' carrier write-through (`AI_078`'s `:41642` /
-    // `AI_079`'s `:42098` read `Main.npc[ai[3]].Center` live) — the
+    // The Moon Lord parts' carrier write-through (`AI_078`'s `:42106` hand /
+    // `AI_079`'s `:42567` head read `Main.npc[ai[3]].Center` live) — the
     // PRE-pass: each 397/396/400/401 finds ITS core (the `ai[3]` link,
     // the stable id the spawn handed out), mirrors the core's centre into
     // `carrier_x/y`, and drops the link (so the machine self-kills) when
-    // the core died. The leech blob's anchor is the head (`AI_082`'s
+    // the core died. The per-slot refresh in the AI loop re-stamps the
+    // centre from the live core after the core's slot has moved (c25315). The leech blob's anchor is the head (`AI_082`'s
     // `:36630-36640`) — its `ai[0]` holds the head's index + 1 in the
     // vanilla; the port keeps the head's id.
     for i in 0..app.npcs.len() {
@@ -14418,6 +14373,40 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                     &*session_player,
                                 );
                                 npcs[i].critter_danger = dir;
+                            }
+                            // Audit 4 c25315 — the Moon Lord parts read
+                            // `Main.npc[ai[3]].Center` LIVE in their own AI
+                            // (`NPC.cs:42106` hand, `:42567` head); the core
+                            // sits in a lower slot and has already moved this
+                            // tick. Re-stamp `carrier_x/y` from the live core
+                            // at the part's own slot turn (the Golem anchor
+                            // refresh shape above) instead of riding the
+                            // tick-start pre-pass snapshot.
+                            if matches!(
+                                npcs[i].kind,
+                                NpcKind::MoonLordHand
+                                    | NpcKind::MoonLordHead
+                                    | NpcKind::MoonLordFreeEye
+                                    | NpcKind::MoonLordLeechBlob
+                            ) && npcs[i].hp > 0
+                            {
+                                let uid = npcs[i].carrier_uid;
+                                let carrier = if uid != 0 {
+                                    npcs.iter()
+                                        .position(|m| m.uid == uid && m.hp > 0)
+                                } else {
+                                    None
+                                };
+                                if let Some(ci) = carrier {
+                                    let (ccx, ccy) = npcs[ci].center();
+                                    let phase = npcs[ci].ai[0];
+                                    let n = &mut npcs[i];
+                                    n.carrier_x = ccx;
+                                    n.carrier_y = ccy;
+                                    n.carrier_timer = 1.0;
+                                    n.moon_core_alive = true;
+                                    n.moon_core_phase = phase;
+                                }
                             }
                             let alive = npcs[i].update_style_ai_gore_after_preamble(
                                 world,
@@ -24588,10 +24577,14 @@ mod tests {
         // `AchievementsHelper.HandleAnglerService` (`Main.cs:41330`,
         // `AchievementsHelper.cs:411-418`): the flag and the four `Finish`
         // counters advance on the turn-in.
-        // The table: the picks are always goblins.
+        // The production table (`spawner.rs::invasion_spawn_pick`): the picks
+        // are always goblins.
         let mut rng = UnifiedRandom::new(7);
         for _ in 0..40 {
-            let kind = invasion_spawn_pick(&mut rng, false, false, 1, false, false, false, 0.0);
+            let kind = crate::spawner::test_invasion_pick(
+                &app.world, &mut rng, false, false, 1, false, false, false, 0, 0,
+            )
+            .expect("type 1 picks");
             assert!(matches!(
                 kind,
                 NpcKind::GoblinSorcerer
@@ -24606,8 +24599,10 @@ mod tests {
         let mut saw_summoner = false;
         for _ in 0..200 {
             if matches!(
-                invasion_spawn_pick(&mut rng, true, false, 1, false, false, false, 0.0),
-                NpcKind::GoblinSummoner
+                crate::spawner::test_invasion_pick(
+                    &app.world, &mut rng, true, false, 1, false, false, false, 0, 0,
+                ),
+                Some(NpcKind::GoblinSummoner)
             ) {
                 saw_summoner = true;
                 break;
@@ -24618,8 +24613,10 @@ mod tests {
         for _ in 0..200 {
             assert!(
                 !matches!(
-                    invasion_spawn_pick(&mut rng, true, true, 1, false, false, false, 0.0),
-                    NpcKind::GoblinSummoner
+                    crate::spawner::test_invasion_pick(
+                        &app.world, &mut rng, true, true, 1, false, false, false, 0, 0,
+                    ),
+                    Some(NpcKind::GoblinSummoner)
                 ),
                 "the alive summoner blocks the roll"
             );
@@ -24748,6 +24745,7 @@ mod tests {
         }
         let mut girl = Npc::new(NpcKind::PartyGirl, 32.0, 100.0, 1, 0.0);
         girl.hp = girl.max_hp;
+        girl.next_dialogue = true; // the latched row (`NPC.cs:95054-95057`)
         app.npcs.push(girl);
         app.world_events.free_cake = true;
         app.place_down = true;
@@ -24773,6 +24771,7 @@ mod tests {
         app.world = world;
         let mut girl = Npc::new(NpcKind::PartyGirl, 32.0, 100.0, 1, 0.0);
         girl.hp = girl.max_hp;
+        girl.next_dialogue = true; // the latched row (`NPC.cs:95054-95057`)
         app.npcs.push(girl);
         app.world_events.free_cake = true;
         app.place_down = true;
@@ -26608,10 +26607,14 @@ mod invasion_tests {
             !should_spawn_invasion_enemies(&w, 3200.0, 20.0 * TILE_PX, &[], &mut UnifiedRandom::new(1)),
             "below the band refuses"
         );
-        // The table: the picks are always goblins.
+        // The production table (`spawner.rs::invasion_spawn_pick`): the picks
+        // are always goblins.
         let mut rng = UnifiedRandom::new(7);
         for _ in 0..40 {
-            let kind = invasion_spawn_pick(&mut rng, false, false, 1, false, false, false, 0.0);
+            let kind = crate::spawner::test_invasion_pick(
+                &w, &mut rng, false, false, 1, false, false, false, 0, 0,
+            )
+            .expect("type 1 picks");
             assert!(matches!(
                 kind,
                 NpcKind::GoblinSorcerer
@@ -26626,8 +26629,10 @@ mod invasion_tests {
         let mut saw_summoner = false;
         for _ in 0..200 {
             if matches!(
-                invasion_spawn_pick(&mut rng, true, false, 1, false, false, false, 0.0),
-                NpcKind::GoblinSummoner
+                crate::spawner::test_invasion_pick(
+                    &w, &mut rng, true, false, 1, false, false, false, 0, 0,
+                ),
+                Some(NpcKind::GoblinSummoner)
             ) {
                 saw_summoner = true;
                 break;
@@ -26638,8 +26643,10 @@ mod invasion_tests {
         for _ in 0..200 {
             assert!(
                 !matches!(
-                    invasion_spawn_pick(&mut rng, true, true, 1, false, false, false, 0.0),
-                    NpcKind::GoblinSummoner
+                    crate::spawner::test_invasion_pick(
+                        &w, &mut rng, true, true, 1, false, false, false, 0, 0,
+                    ),
+                    Some(NpcKind::GoblinSummoner)
                 ),
                 "the alive summoner blocks the roll"
             );
@@ -26931,15 +26938,21 @@ mod invasion_tests {
 
         #[test]
         fn the_frost_spawn_table_picks_the_trio() {
-            // `invasionType == 2`'s table (`NPC.cs:1453-1466`): the 1/7
-            // arm is net 145 (the port's MysterySnowman), the 1/3 arm net
-            // 143 (the Gangsta), else net 144 (the port's SnowBalla) —
+            // `invasionType == 2`'s production table
+            // (`spawner.rs::invasion_spawn_pick`, `NPC.cs:1453-1466`): the
+            // 1/7 arm is net 145 (the port's MysterySnowman), the 1/3 arm
+            // net 143 (the Gangsta), else net 144 (the port's SnowBalla) —
             // always the frost trio.
+            let w = World::new("t".into(), 64, 200);
             let mut rng = UnifiedRandom::new(9);
             for _ in 0..60 {
                 assert!(matches!(
-                    invasion_spawn_pick(&mut rng, false, false, 2, false, false, false, 0.0),
-                    NpcKind::SnowmanGangsta | NpcKind::SnowBalla | NpcKind::MysterySnowman
+                    crate::spawner::test_invasion_pick(
+                        &w, &mut rng, false, false, 2, false, false, false, 0, 0,
+                    ),
+                    Some(
+                        NpcKind::SnowmanGangsta | NpcKind::SnowBalla | NpcKind::MysterySnowman
+                    )
                 ));
             }
             // The per-arm net-id mapping: the 1/7 arm's kind carries net
@@ -26952,12 +26965,16 @@ mod invasion_tests {
             let mut rng = UnifiedRandom::new(9);
             for _ in 0..40 {
                 assert!(matches!(
-                    invasion_spawn_pick(&mut rng, false, false, 1, false, false, false, 0.0),
-                    NpcKind::GoblinSorcerer
-                        | NpcKind::GoblinThief
-                        | NpcKind::GoblinPeon
-                        | NpcKind::GoblinWarrior
-                        | NpcKind::GoblinArcher
+                    crate::spawner::test_invasion_pick(
+                        &w, &mut rng, false, false, 1, false, false, false, 0, 0,
+                    ),
+                    Some(
+                        NpcKind::GoblinSorcerer
+                            | NpcKind::GoblinThief
+                            | NpcKind::GoblinPeon
+                            | NpcKind::GoblinWarrior
+                            | NpcKind::GoblinArcher
+                    )
                 ));
             }
         }
@@ -27140,20 +27157,28 @@ mod pirate_invasion_tests {
 
     #[test]
     fn the_pirate_spawn_table_picks_the_crew() {
-        // `invasionType == 3`'s table: the Captain 1/30, the Crossbower
-        // (Corsair) 1/11, the Parrot 1/9, the Deadeye (Archer) 1/7, the
-        // Corsair (CaptainsMate) 1/3, else the Deckhand — always the pirate
-        // crew. c1316 F11 wired the 1/9 Parrot (252).
+        // `invasionType == 3`'s production table
+        // (`spawner.rs::invasion_spawn_pick`, `NPC.cs:1460-1484`): the
+        // Captain 1/30 (while none alive), the Crossbower (Corsair) 1/11,
+        // the Parrot 1/9, the Deadeye (Archer) 1/7, the Corsair
+        // (CaptainsMate) 1/3, else the Deckhand; in the second half
+        // (`invasionSize < invasionSizeStart / 2`) the Flying Dutchman 491
+        // may spawn on the 1/20 roll — NOT "always the pirate crew".
+        let w = World::new("t".into(), 300, 200);
         let mut rng = UnifiedRandom::new(11);
         for _ in 0..80 {
             assert!(matches!(
-                invasion_spawn_pick(&mut rng, false, false, 3, false, false, false, 0.0),
-                NpcKind::PirateDeckhand
-                    | NpcKind::PirateCaptainsMate
-                    | NpcKind::PirateArcher
-                    | NpcKind::PirateCorsair
-                    | NpcKind::PirateCaptain
-                    | NpcKind::Parrot
+                crate::spawner::test_invasion_pick(
+                    &w, &mut rng, false, false, 3, false, false, false, 180, 180,
+                ),
+                Some(
+                    NpcKind::PirateDeckhand
+                        | NpcKind::PirateCaptainsMate
+                        | NpcKind::PirateArcher
+                        | NpcKind::PirateCorsair
+                        | NpcKind::PirateCaptain
+                        | NpcKind::Parrot
+                )
             ));
         }
         // The Captain roll fires within the 1/30 odds.
@@ -27161,14 +27186,63 @@ mod pirate_invasion_tests {
         let mut saw_captain = false;
         for _ in 0..600 {
             if matches!(
-                invasion_spawn_pick(&mut rng, false, false, 3, false, false, false, 0.0),
-                NpcKind::PirateCaptain
+                crate::spawner::test_invasion_pick(
+                    &w, &mut rng, false, false, 3, false, false, false, 180, 180,
+                ),
+                Some(NpcKind::PirateCaptain)
             ) {
                 saw_captain = true;
                 break;
             }
         }
         assert!(saw_captain, "the Captain roll fires");
+        // The 1/9 Parrot 252 arm (`NPC.cs:1484-1487`): a seed whose Next(30)
+        // and Next(11) miss and Next(9) hits lands the Parrot in production.
+        let seed = (0..5000i32)
+            .find(|&s| {
+                let mut probe = UnifiedRandom::new(s);
+                probe.next_max(30) != 0 && probe.next_max(11) != 0 && probe.next_max(9) == 0
+            })
+            .expect("a 1/9 seed");
+        let mut rng = UnifiedRandom::new(seed);
+        assert_eq!(
+            crate::spawner::test_invasion_pick(
+                &w, &mut rng, false, false, 3, false, false, false, 180, 180,
+            ),
+            Some(NpcKind::Parrot),
+            "the 1/9 arm spawns the Parrot 252"
+        );
+        // The Dutchman half-window (`NPC.cs:1472`): `size < sizeStart / 2`
+        // draws Next(20) and may spawn the ship.
+        let mut rng = UnifiedRandom::new(21);
+        let mut saw_dutchman = false;
+        for _ in 0..600 {
+            if matches!(
+                crate::spawner::test_invasion_pick(
+                    &w, &mut rng, false, false, 3, false, false, false, 49, 100,
+                ),
+                Some(NpcKind::FlyingDutchman)
+            ) {
+                saw_dutchman = true;
+                break;
+            }
+        }
+        assert!(saw_dutchman, "the 1/20 Dutchman roll fires in the half-window");
+        // Outside the window (`size >= sizeStart / 2`) Next(20) is NOT drawn:
+        // the advanced stream equals the crew chain alone.
+        let mut rng = UnifiedRandom::new(21);
+        let _ = crate::spawner::test_invasion_pick(
+            &w, &mut rng, false, false, 3, false, false, false, 60, 100,
+        );
+        let mut want = UnifiedRandom::new(21);
+        if want.next_max(30) != 0
+            && want.next_max(11) != 0
+            && want.next_max(9) != 0
+            && want.next_max(7) != 0
+        {
+            let _ = want.next_max(3);
+        }
+        assert_eq!(rng, want, "Next(20) is not drawn outside the half-window");
     }
     #[test]
     fn the_golem_death_chain() {
@@ -27719,18 +27793,23 @@ mod invasion_bar_tests {
 
         #[test]
         fn the_martian_spawn_table_picks_the_ground_four() {
-            // `invasionType == 4`'s ported table (`NPC.cs:1487-1540`): every
-            // rolled kind is one of the ported five — the ground four (the
+            // `invasionType == 4`'s production table
+            // (`spawner.rs::invasion_spawn_pick`, `NPC.cs:1487-1540`): every
+            // rolled kind is one of the ported ten — the ground four (the
             // GrayGrunt 385, the GigaZapper 389, the Officer 383, the Walker
             // 520's walk-in), the Engineer 386's rider arm and the Drone 388's
             // num8 >= 4 arm; the Saucer 395/Rider 390/RayGunner 382/Scrambler
-            // 381 arms consume their rolls and map to the ground fallback.
+            // 381 arms consume their rolls exactly here.
+            let w = World::new("t".into(), 64, 200);
             let mut rng = UnifiedRandom::new(13);
             let mut seen_engineer = false;
             let mut seen_drone = false;
             let mut seen_walker = false;
             for _ in 0..600 {
-                let kind = invasion_spawn_pick(&mut rng, false, false, 4, false, false, false, 0.0);
+                let kind = crate::spawner::test_invasion_pick(
+                    &w, &mut rng, false, false, 4, false, false, false, 0, 0,
+                )
+                .expect("type 4 picks");
                 assert!(
                     matches!(
                         kind,
@@ -27759,10 +27838,12 @@ mod invasion_bar_tests {
             let mut seen_scrambler = false;
             let mut seen_rider = false;
             for _ in 0..1200 {
-                match invasion_spawn_pick(&mut rng, false, false, 4, true, false, false, 0.0) {
-                    NpcKind::RayGunner => seen_ray = true,
-                    NpcKind::BrainScrambler => seen_scrambler = true,
-                    NpcKind::ScutlixRider => seen_rider = true,
+                match crate::spawner::test_invasion_pick(
+                    &w, &mut rng, false, false, 4, true, false, false, 0, 0,
+                ) {
+                    Some(NpcKind::RayGunner) => seen_ray = true,
+                    Some(NpcKind::BrainScrambler) => seen_scrambler = true,
+                    Some(NpcKind::ScutlixRider) => seen_rider = true,
                     _ => {}
                 }
             }
@@ -27774,16 +27855,20 @@ mod invasion_bar_tests {
             let mut rng = UnifiedRandom::new(5);
             for _ in 0..200 {
                 assert!(matches!(
-                    invasion_spawn_pick(&mut rng, false, false, 4, true, false, false, 0.0),
-                    NpcKind::GrayGrunt
-                        | NpcKind::GigaZapper
-                        | NpcKind::MartianOfficer
-                        | NpcKind::MartianEngineer
-                        | NpcKind::MartianDrone
-                        | NpcKind::RayGunner
-                        | NpcKind::BrainScrambler
-                        | NpcKind::ScutlixRider
-                        | NpcKind::MartianSaucerCore
+                    crate::spawner::test_invasion_pick(
+                        &w, &mut rng, false, false, 4, true, false, false, 0, 0,
+                    ),
+                    Some(
+                        NpcKind::GrayGrunt
+                            | NpcKind::GigaZapper
+                            | NpcKind::MartianOfficer
+                            | NpcKind::MartianEngineer
+                            | NpcKind::MartianDrone
+                            | NpcKind::RayGunner
+                            | NpcKind::BrainScrambler
+                            | NpcKind::ScutlixRider
+                            | NpcKind::MartianSaucerCore
+                    )
                 ));
             }
         }
@@ -29629,22 +29714,25 @@ mod dutchman_tests {
     #[test]
     fn the_type3_table_spawns_the_dutchman_in_the_half_window() {
         // `NPC.cs:1460-1468`: the half-points window spawns the ship;
-        // elsewhere the pirate table runs.
-        // The faithful `Next(20)` gate (`NPC.cs:1462`): inside the
-        // half-points window one pick in twenty lands the ship (the
-        // `Next(20)` result feeds the count); outside it never does.
+        // elsewhere the pirate table runs. The production table
+        // (`spawner.rs::invasion_spawn_pick`) reads the INTEGER pair
+        // `invasionSize < invasionSizeStart / 2` (`NPC.cs:1472`): 49 < 50 is
+        // inside the window, 60 is outside (and Next(20) is then not drawn).
+        let w = World::new("t".into(), 64, 200);
         let mut in_window_ships = 0;
         for seed in 0..200i32 {
-            if invasion_spawn_pick(
+            if crate::spawner::test_invasion_pick(
+                &w,
                 &mut UnifiedRandom::new(seed + 1),
                 false,
                 false,
                 3,
                 false,
                 false,
-                true,
-                0.75,
-            ) == NpcKind::FlyingDutchman
+                false,
+                49,
+                100,
+            ) == Some(NpcKind::FlyingDutchman)
             {
                 in_window_ships += 1;
             }
@@ -29654,13 +29742,17 @@ mod dutchman_tests {
         let mut rng = UnifiedRandom::new(21);
         for _ in 0..200 {
             assert!(matches!(
-                invasion_spawn_pick(&mut rng, false, false, 3, false, false, true, 0.25),
-                NpcKind::PirateCaptain
-                    | NpcKind::PirateArcher
-                    | NpcKind::PirateCorsair
-                    | NpcKind::PirateCaptainsMate
-                    | NpcKind::PirateDeckhand
-                    | NpcKind::Parrot
+                crate::spawner::test_invasion_pick(
+                    &w, &mut rng, false, false, 3, false, false, false, 60, 100,
+                ),
+                Some(
+                    NpcKind::PirateCaptain
+                        | NpcKind::PirateArcher
+                        | NpcKind::PirateCorsair
+                        | NpcKind::PirateCaptainsMate
+                        | NpcKind::PirateDeckhand
+                        | NpcKind::Parrot
+                )
             ));
         }
     }
@@ -33816,7 +33908,7 @@ mod worm_tests {
             // hits no per-type tweak). The links behind the opaque head
             // (alpha 255 >= 85) spawn nothing; the stationary head's
             // displacement is 0, so the alpha holds 255. W4-f4 b7: the
-            // Leech head's entry burst (site 50976) runs at the latch —
+            // Leech head's entry burst (site 51582) runs at the latch —
             // 20× type-5, 6 internals each, ZERO explicit draws (the
             // oracle replayed it ahead of the budget roll above).
             update_worms_in(&world, None, &mut npcs, &mut rng, &mut next_id);
@@ -34044,11 +34136,11 @@ mod worm_tests {
 
     #[test]
     fn the_destroyer_and_crawltipede_spawns_draw_nothing() {
-        // The Destroyer rides `AI_037`'s own roll (outside the `:51303`
+        // The Destroyer rides `AI_037`'s own roll (outside the `:51908`
         // list — R55's wiring moved the family OUT of this pass entirely:
         // `is_worm()` is false, so the pass never touches it, never draws,
         // never grows a chain here). The crawltipede's fixed 30-link
-        // spawn (`:51369-51392`) draws nothing either.
+        // spawn (`:51976-51999`) draws nothing either.
         let world = World::new("t".into(), 64, 800);
         {
             // The Destroyer: the pass skips it (not is_worm) — no budget
@@ -34153,7 +34245,7 @@ mod worm_tests {
 
     #[test]
     fn the_child_spawns_bottom_at_the_parents_bottom() {
-        // `NPC.cs:51347` + `NewNPC`'s `Bottom` setter (`:81749`,
+        // `NPC.cs:51954` + `NewNPC`'s `Bottom` setter (`:81749`,
         // `Entity.cs:128-131`): the child's BOTTOM sits at the parent's
         // bottom, X/Y int-truncated, X offset by the INT `width / 2`.
         // The Giant Worm head/body/tail are all 14x14, so the child's
@@ -34183,7 +34275,7 @@ mod worm_tests {
 
     #[test]
     fn the_scan_draws_next100_per_overlapping_tile() {
-        // `NPC.cs:51575-51597`: one `Next(100)` per OVERLAPPING tile in
+        // `NPC.cs:52183-52203`: one `Next(100)` per OVERLAPPING tile in
         // scan order (X outer, Y inner), even when the crumble guards
         // fail. A 22x22 Devourer head at (160,160) over a solid floor at
         // row 10 overlaps tiles (10,10),(10,11),(11,10),(11,11) — four
@@ -34244,7 +34336,7 @@ mod worm_tests {
 
     #[test]
     fn the_leech_crumble_draw_still_consumes_the_stream() {
-        // `:51590`: `Main.rand.Next(100) == 0 && this.type != 117 && …`
+        // `:52197`: `Main.rand.Next(100) == 0 && this.type != 117 && …`
         // — the draw runs BEFORE the type guard, so a Leech head digging
         // consumes it too (it just never crumbles).
         let mut world = World::new("t".into(), 64, 800);
@@ -34276,14 +34368,14 @@ mod worm_tests {
         assert_eq!(rng.next(), oracle.next(), "the leech still draws");
     }
 
-    /// W4-f4 batch 7 — site 50976 (`NPC.cs:50965-50978`): the leech
+    /// W4-f4 batch 7 — site 51582 (`NPC.cs:51571-51584`): the leech
     /// head's tunnel-entry burst. The `localAI[1]` 0 → 1 latch fires
     /// ONCE at the chain init: 20× type-5 NewDust((x−20, y−20),
     /// width+40, height+40, num*8, −1) at the 7-arg defaults (alpha 0,
     /// default colour, scale 1f), `num = velocity.X < 0 ? −1 : 1`.
     /// ZERO explicit draws (type 5 hits no per-type tweak); no posts.
     /// The burst precedes the head's budget roll on the stream (the
-    /// latch block sits ahead of `:51310`'s `Next(8,13)`). The queued
+    /// latch block sits ahead of `:51917`'s `Next(8,13)`). The queued
     /// NPCDeath13 play drains after the pass (the audio convention).
     /// WRITTEN NOT RUN (code-only).
     #[test]
@@ -34344,10 +34436,11 @@ mod worm_tests {
 
     /// W4-d127 — the leech head's WoF-hp speed ladder (`NPC.cs:52356-52374`).
     /// The head starts in the air with `vy` above every cap, so the stumble's
-    /// `vy = (vy + 0.11).min(num45)` (`:51929`) clamps to EXACTLY `num45`, and
-    /// the `vy == num45` arm's `vx += num46` (`:51941`, player to the right)
-    /// lands EXACTLY `num46` — both tunables pinned per hp band. The base
-    /// 8/0.07 (`:51670-51671`) plus the three cumulative bumps.
+    /// `vy = (vy + 0.11).min(num46)` (`:52545-52550`) clamps to EXACTLY
+    /// `num46`, and the `vy == num46` arm's `vx += num47`
+    /// (`:52562-52571`, player to the right)
+    /// lands EXACTLY `num47` — both tunables pinned per hp band. The base
+    /// 8/0.07 (`:52281-52282`) plus the three cumulative bumps.
     #[test]
     fn the_leech_head_speeds_up_with_the_walls_missing_hp() {
         // (wof_life fraction of 8000, expected speed, expected accel). The
@@ -34376,8 +34469,8 @@ mod worm_tests {
             // Player deep (below the surface gate) and to the RIGHT, within
             // 1000 px so the dig override stays off (air stumble runs).
             update_worms_in(&world, Some((400.0, 2000.0)), &mut npcs, &mut rng, &mut next_id);
-            assert_eq!(npcs[0].vy, speed, "life {life}: the speed cap (:51748-51762)");
-            assert_eq!(npcs[0].vx, accel, "life {life}: the accel (:51751-51761)");
+            assert_eq!(npcs[0].vy, speed, "life {life}: the speed cap (:52547-52550)");
+            assert_eq!(npcs[0].vx, accel, "life {life}: the accel (:52562-52571)");
         }
     }
 
@@ -34406,8 +34499,8 @@ mod worm_tests {
 
     /// W4-d127 — the leech entry burst's stream ledger (`NPC.cs:50969-50977`).
     /// With a real pool threaded in, the 20 `Dust.NewDust` calls draw the
-    /// shared stream BEFORE the budget roll (the C#'s `:50965` opens
-    /// `AI_006_Worms`, `:51310` follows in the same first tick). ChildSafety
+    /// shared stream BEFORE the budget roll (the C#'s `:51571` opens
+    /// `AI_006_Worms`, `:51917` follows in the same first tick). ChildSafety
     /// is off by default (`ChildSafety.cs:33`) and the empty pool puts every
     /// spawn in the low pressure band (no band draw), so each `NewDust` draws
     /// EXACTLY the default block's six (`Dust.cs:153-193`): position.x/y
@@ -34459,7 +34552,7 @@ mod worm_tests {
         // The pool holds the burst's live dust (type 5, the +8 x-slide bias).
         let live: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
         assert_eq!(live.len(), 20, "20 dust spawned");
-        assert!(live.iter().all(|d| d.dust_type == 5), "type 5 (:50976)");
+        assert!(live.iter().all(|d| d.dust_type == 5), "type 5 (:51582)");
         assert!(
             live.iter().all(|d| d.velocity.x >= 6.0 && d.velocity.x <= 10.0),
             "the +8 x-slide (num*8 ± the ±2 jitter)"
@@ -34630,7 +34723,7 @@ mod worm_tests {
         body.worm_id = 98;
         body.seg_index = 1;
         // The closing link: the classic chain's followerless rule
-        // (`NPC.cs:51396-51433`) would kill a mid segment with no tail, so
+        // (`NPC.cs:52032-52041`) would kill a mid segment with no tail, so
         // the fixture needs the real head/body/tail chain.
         let mut tail = Npc::new(NpcKind::DevourerTail, 160.0, 9644.0, 1, 0.0);
         tail.hp = tail.max_hp;
@@ -34655,7 +34748,7 @@ mod worm_tests {
         // inside the ±1000-px box burrows anyway (flag3 forced). The
         // Giant Worm (type 10) is in the list but NOT in the corruption
         // escape's 7/13 pair — the aim keeps pointing at the far player
-        // (a Devourer here would aim straight down, `:52048-52049`, the
+        // (a Devourer here would aim straight down, `:52659-52660`, the
         // escape's own witness below). W4-d22 compose: the dig steer is
         // the faithful accel approach (audit T1b) — the velocity ramps
         // toward the num45-scaled aim over ticks, not an instant snap.
@@ -34685,7 +34778,7 @@ mod worm_tests {
         let mut next_id = 1u32;
         // Player 3000 px away: outside the box → the dig branch runs.
         // The aim is horizontal (num49 = 0), so the X-dominant else arm
-        // (`:52155-52176`) accelerates vx by num46*1.1 = 0.055 per tick
+        // (`:52766-52787`) accelerates vx by num46*1.1 = 0.055 per tick
         // toward num45 = 6; ~110 ticks saturate it. The head travels
         // ~660 px over those ticks — well inside the 2000-tile row.
         for _ in 0..150 {
@@ -34706,13 +34799,13 @@ mod worm_tests {
 
     #[test]
     fn w4_c8_compose_the_dig_steer_accelerates_instead_of_snapping() {
-        // `NPC.cs:52723-52810`: the dig arm approaches the num45-scaled aim
-        // by num46 per tick — NOT a velocity snap. A Giant Worm head
-        // (num45 = 6, num46 = 0.05) at rest digging toward a far horizontal
-        // player takes the X-dominant else arm (`:52155-52176`): the first
-        // tick nudges vx by num46*1.1 = 0.055 (the pre-fix stand-in snapped
-        // vx straight to 6). The Y slow-speed nudge (`:52165-52175`) fires
-        // too (total speed 0 < num45*0.5, vy == 0 takes the −branch).
+        // `NPC.cs:52723-52810`: the dig arm approaches the num46-scaled aim
+        // by num47 per tick — NOT a velocity snap. A Giant Worm head
+        // (num46 = 6, num47 = 0.05) at rest digging toward a far horizontal
+        // player takes the X-dominant else arm (`:52766-52787`): the first
+        // tick nudges vx by num47*1.1 = 0.055 (the pre-fix stand-in snapped
+        // vx straight to 6). The Y slow-speed nudge (`:52776-52787`) fires
+        // too (total speed 0 < num46*0.5, vy == 0 takes the −branch).
         let world = World::new("t".into(), 2000, 800);
         // The surface gate (`NPC.cs:51118`): with no world surface the
         // player at y=160 would read "above the surface" and the gate
@@ -34744,9 +34837,9 @@ mod worm_tests {
 
     #[test]
     fn w4_c8_compose_the_air_stumble_keys_on_the_velocity_sign() {
-        // `NPC.cs:51940-51950`: the low-speed kick follows the VELOCITY sign
-        // (vx < 0 → −num46*1.1, else +), NOT the facing. A Devourer head
-        // (num45 = 9, num46 = 0.1) in open air with the player INSIDE the
+        // `NPC.cs:52551-52561`: the low-speed kick follows the VELOCITY sign
+        // (vx < 0 → −num47*1.1, else +), NOT the facing. A Devourer head
+        // (num46 = 9, num47 = 0.1) in open air with the player INSIDE the
         // ±1000-px box (so the dig override does not fire) and to the RIGHT:
         // a head already moving LEFT kicks further left even though the
         // player is right — the pre-fix stand-in used `facing` (+1 here).
@@ -34777,7 +34870,7 @@ mod worm_tests {
 
     #[test]
     fn the_heads_move_before_the_followers_snap() {
-        // `NewNPC`'s `Start = whoAmI` (`:51347`/`:81742`) gives children
+        // `NewNPC`'s `Start = whoAmI` (`:51954`/`:81742`) gives children
         // higher slots — the head moves first and the follower snaps to
         // the leader's SAME-TICK centre (`:51867-51922`). The pre-fix
         // pass ran followers first: a one-tick lag.
@@ -34815,13 +34908,13 @@ mod worm_tests {
 
     #[test]
     fn w4_d22_the_dig_steer_accelerates_instead_of_snapping() {
-        // `NPC.cs:52723-52810`: the dig arm approaches the num45-scaled aim
-        // by num46 per tick — NOT a velocity snap. A Giant Worm head
-        // (num45 = 6, num46 = 0.05) at rest digging toward a far horizontal
-        // player takes the X-dominant else arm (`:52155-52176`): the first
-        // tick nudges vx by num46*1.1 = 0.055 (the pre-fix stand-in snapped
-        // vx straight to 6). The Y slow-speed nudge (`:52165-52175`) fires
-        // too (total speed 0 < num45*0.5, vy == 0 takes the −branch).
+        // `NPC.cs:52723-52810`: the dig arm approaches the num46-scaled aim
+        // by num47 per tick — NOT a velocity snap. A Giant Worm head
+        // (num46 = 6, num47 = 0.05) at rest digging toward a far horizontal
+        // player takes the X-dominant else arm (`:52766-52787`): the first
+        // tick nudges vx by num47*1.1 = 0.055 (the pre-fix stand-in snapped
+        // vx straight to 6). The Y slow-speed nudge (`:52776-52787`) fires
+        // too (total speed 0 < num46*0.5, vy == 0 takes the −branch).
         let world = World::new("t".into(), 2000, 800);
         // The surface gate (`NPC.cs:51118`): with no world surface the
         // player at y=160 would read "above the surface" and the gate
@@ -34853,9 +34946,9 @@ mod worm_tests {
 
     #[test]
     fn w4_d22_the_air_stumble_keys_on_the_velocity_sign() {
-        // `NPC.cs:51940-51950`: the low-speed kick follows the VELOCITY sign
-        // (vx < 0 → −num46*1.1, else +), NOT the facing. A Devourer head
-        // (num45 = 9, num46 = 0.1) in open air with the player INSIDE the
+        // `NPC.cs:52551-52561`: the low-speed kick follows the VELOCITY sign
+        // (vx < 0 → −num47*1.1, else +), NOT the facing. A Devourer head
+        // (num46 = 9, num47 = 0.1) in open air with the player INSIDE the
         // ±1000-px box (so the dig override does not fire) and to the RIGHT:
         // a head already moving LEFT kicks further left even though the
         // player is right — the pre-fix stand-in used `facing` (+1 here).
@@ -35121,10 +35214,10 @@ mod worm_tests {
 
     #[test]
     fn the_leech_chain_grows_a_tail_when_the_budget_runs_out() {
-        // W-A2-3 (T3e) witness: `AI_006`'s chain (`NPC.cs:51339-51366`) —
+        // W-A2-3 (T3e) witness: `AI_006`'s chain (`NPC.cs:51954-51966`) —
         // the 117 head rolls `Next(3, 6)`, spawns 118; each 118 with
-        // `ai[2] > 0` spawns another 118 (`:51350-51353`); the exhausted
-        // body spawns `type + 1` = the 119 tail (`:51357`). The old
+        // `ai[2] > 0` spawns another 118 (`:51957-51960`); the exhausted
+        // body spawns `type + 1` = the 119 tail (`:51964`). The old
         // `worm_next(LeechBody) == LeechBody` ended the chain tailless.
         let world = fixture();
         let mut head = Npc::new(
@@ -35139,12 +35232,12 @@ mod worm_tests {
         let mut rng = UnifiedRandom::new(7);
         // The draw census: the whole assembly consumes EXACTLY the
         // head's budget ledger — W-A2-1's discarded `Next(8, 13)` FIRST
-        // (`NPC.cs:51310`) then the `Next(3, 6)` override (`:51341`);
+        // (`NPC.cs:51917`) then the `Next(3, 6)` override (`:51948`);
         // the tail spawn and every link after it draw nothing (the
         // Destroyer laser's `type == 135` gate lives in the wired
         // family machine `npc_ai_style37` — R55 deleted this pass's
         // laser block, so no self-mapping tail can draw here). W4-f4
-        // b7: the entry burst (site 50976) fires at the latch BEFORE
+        // b7: the entry burst (site 51582) fires at the latch BEFORE
         // the budget roll — 20× type-5, 6 pool internals each.
         let mut census = UnifiedRandom::new(7);
         for _ in 0..20 {
@@ -45778,6 +45871,46 @@ mod f197_audit3_tests {
                 n.vy
             );
         }
+    }
+
+    // ---- audit 4 p02176: the dig-rumble exclusions (`NPC.cs:52587`) ----
+    #[test]
+    fn p02176_dig_rumble_skips_cultist_dragon_and_blood_eel_heads() {
+        let mut world = flat_world(500, 300, 0.0);
+        world.day_time = false;
+        let ctx = worm_ctx(5000.0, 1600.0, 5000.0, 1600.0, false);
+        for kind in [NpcKind::CultistDragonHead, NpcKind::BloodEelHead] {
+            let mut n = Npc::new(kind, 1500.0, 1600.0, 1, 0.0);
+            n.hp = n.max_hp;
+            n.sound_delay = 0;
+            n.wants_sound.clear();
+            run_head_step(&mut n, &world, &ctx);
+            assert_eq!(
+                n.sound_delay, 0,
+                "{kind:?}: C# excludes 454/621 from the dig rumble"
+            );
+            assert!(
+                n.wants_sound.is_empty(),
+                "{kind:?}: no dig roar queued (C# 52587)"
+            );
+        }
+    }
+
+    // ---- audit 4 p02176: the 454 head's attack counter (`NPC.cs:52836-52860`) ----
+    #[test]
+    fn p02176_cultist_dragon_head_frame_counter_steps_toward_4() {
+        let world = flat_world(500, 300, 0.0);
+        let mut n = Npc::new(NpcKind::CultistDragonHead, 1000.0, 1600.0, 1, 0.0);
+        n.hp = n.max_hp;
+        let (cx, cy) = n.center();
+        // The player 128 px due right: the aim and the steered velocity
+        // (+X) line up inside the ±PI/2 gate and the distance is < 350.
+        let ctx = worm_ctx(cx + 128.0, cy, cx + 128.0, cy, false);
+        run_head_step(&mut n, &world, &ctx);
+        assert_eq!(
+            n.frame_counter, 1.0,
+            "the 454 head steps frameCounter toward 4 (NPC.cs:52836-52860)"
+        );
     }
 
     // ---- c2808 (EoW tunables): expert / getGoodWorld speed ladder ----

@@ -1069,11 +1069,42 @@ fn transform_nutcracker(npc: &mut Npc, world: &World, player: &Player, new_type:
 /// shooter block runs INSIDE `AI_003_Fighters` after the shared core;
 /// the port runs it at the kind-arm position (the shared stuck/jump core
 /// stays S1-D-3p). `justHit` reads the one-tick `Npc::just_hit` flag
-/// (`NPC.cs:59091`, not the ~11-tick `hurt_cd`); `confused` reads the buff
-/// engine (buff 31, `NPC.cs:92029-92032`). The two-entry draws ride
+/// (`NPC.cs:59781-59787`, not the ~11-tick `hurt_cd`); `confused` reads the
+/// buff engine (`BuffID.Confused` = 31, `BuffID.cs:215`; `NPC.confused`
+/// set/cleared at `NPC.cs:93293`/`:93434`). The two-entry draws ride
 /// `rng` in the module's witnessed order; the FlamingArrow 82 request
 /// rides `wants_hostile_shot` (45 dmg, KnockBack 0).
 fn archer_step(npc: &mut Npc, world: &World, player: &mut Player, rng: &mut UnifiedRandom) {
+    // `NPC.cs:57797-57827` — the shared AI_003 idle/stuck counter at its
+    // C# position (inside `AI_003_Fighters`, before the `:58014` head gate
+    // `elf_archer_ai_retarget` runs): 350 is in the `:57760-57796` switch,
+    // so `flag10` freezes the counter while `ai[2] > 0` (the stopped
+    // cycle); the player-overlap / justHit resets zero `ai[3]`.
+    {
+        let (nw, nh) = npc.size();
+        let player_intersects = {
+            let nx = npc.x as i32;
+            let ny = npc.y as i32;
+            let px = player.x as i32;
+            let py = player.y as i32;
+            nx < px + player.width as i32
+                && nx + nw as i32 > px
+                && ny < py + player.height as i32
+                && ny + nh as i32 > py
+        };
+        npc.ai[3] = crate::ambient_sound::fighter_idle_counter(
+            npc.kind.cs_id() as i32,
+            npc.ai[2],
+            npc.ai[3],
+            npc.vx,
+            npc.vy,
+            npc.facing,
+            npc.x,
+            npc.old_x,
+            npc.just_hit,
+            player_intersects,
+        );
+    }
     let (w, h) = npc.size();
     let mut s = FrostMobBState {
         x: npc.x,
@@ -1118,7 +1149,7 @@ fn archer_step(npc: &mut Npc, world: &World, player: &mut Player, rng: &mut Unif
         item_animation: (player.frame_inputs.swing_anim * 60.0).round() as i32,
     };
     let tick = ArcherTick {
-        // `NPC.justHit` (`:59091`) is the ONE-TICK strike flag; `hurt_cd`
+        // `NPC.justHit` (`:59781-59787`) is the ONE-TICK strike flag; `hurt_cd`
         // is the ~11-tick damage cooldown (`npc.rs`'s field contract).
         just_hit: npc.just_hit,
         confused: npc.buffs.find_buff_index(31).is_some(),
@@ -1156,7 +1187,7 @@ fn archer_step(npc: &mut Npc, world: &World, player: &mut Player, rng: &mut Unif
         ));
     }
     // The movement tail: 350 is a grounded walker (no noGravity row,
-    // `:13444-13456`); the shared AI_003 collision core's stand-in.
+    // `:13484-13496`); the shared AI_003 collision core's stand-in.
     crate::npc_ai::walker_integrate(
         npc,
         world,
@@ -1188,9 +1219,9 @@ mod tests {
         }
     }
 
-    // ---- Flocko (NPC.cs:33971-34018) ----
+    // ---- Flocko (NPC.cs:34329-34376) ----
 
-    /// `:33988-34003` — inside 200px the spin latch fires: ai[0] = 20,
+    /// `:34346-34361` — inside 200px the spin latch fires: ai[0] = 20,
     /// the direction follows the velocity sign, rotation += dir*0.3 and
     /// the velocity is untouched (the early return).
     #[test]
@@ -1208,7 +1239,7 @@ mod tests {
         assert_eq!((s.vx, s.vy), (-2.0, 1.0));
     }
 
-    /// `:33987` + `:34005-34017` — outside 200px with ai[0] <= 0 the
+    /// `:34363-34375` — outside 200px with ai[0] <= 0 the
     /// chase runs all three lerp tiers (dist < 300) and the tilt is
     /// velocity.X * 0.15. The expected values replay the C# float ops.
     #[test]
@@ -1235,7 +1266,7 @@ mod tests {
         assert_eq!(s.rotation, ex * 0.15);
     }
 
-    /// `:33982-33986` — by day the aim reverses (the flee).
+    /// `:34340-34344` — by day the aim reverses (the flee).
     #[test]
     fn flocko_reverses_the_aim_by_day() {
         let mut night = FrostMobState::new(FrostMobKind::Flocko, 1000.0, 600.0);
@@ -1247,9 +1278,9 @@ mod tests {
         assert_eq!(day.vy, -night.vy);
     }
 
-    // ---- ElfCopter (NPC.cs:33922-33969) ----
+    // ---- ElfCopter (NPC.cs:34276-34328) ----
 
-    /// `:33936-33943` — the day flee: the 59/60 lerp AWAY from the aim
+    /// `:34290-34297` — the day flee: the 59/60 lerp AWAY from the aim
     /// and EncourageDespawn(10) (which only lowers the window).
     #[test]
     fn elf_copter_flees_and_despawns_by_day() {
@@ -1289,7 +1320,7 @@ mod tests {
         assert_eq!(s.despawn_timer, 5);
     }
 
-    /// `:33944-33950` — beyond 600px the copter approaches (the +aim
+    /// `:34298-34304` — beyond 600px the copter approaches (the +aim
     /// 59/60 lerp) and never shoots.
     #[test]
     fn elf_copter_approaches_beyond_600px() {
@@ -1311,7 +1342,7 @@ mod tests {
         assert_eq!(s.local_ai[0], 14.0);
     }
 
-    /// `:33951-33967` — the RNG WITNESS: at the 15th slow hover tick the
+    /// `:34305-34327` — the RNG WITNESS: at the 15th slow hover tick the
     /// six draws fire in the C# order and the shot's velocity is the
     /// exact composition; the stream afterwards aligns with a manual
     /// replay of the same six draws.
@@ -1381,9 +1412,9 @@ mod tests {
         }
     }
 
-    // ---- PresentMimic (NPC.cs:25538-25630) ----
+    // ---- PresentMimic (NPC.cs:25708-25800) ----
 
-    /// `:25541-25561` — the first tick nudges X by 8 and the 341 override
+    /// `:25711-25731` — the first tick nudges X by 8 and the 341 override
     /// forces ai[3] = 1 regardless of the layer pick.
     #[test]
     fn present_mimic_first_tick_nudges_and_forces_ai3() {
@@ -1394,7 +1425,7 @@ mod tests {
         assert_eq!(s.ai[3], 1.0);
     }
 
-    /// `:25562-25584` — the idle wakes on movement, on the inflated
+    /// `:25732-25753` — the idle wakes on movement, on the inflated
     /// overlap, or on damage; a far untouched present stays disguised.
     #[test]
     fn present_mimic_idle_wake_conditions() {
@@ -1421,7 +1452,7 @@ mod tests {
         assert_eq!(s4.ai[0], 1.0);
     }
 
-    /// `:25585-25619` — the hop cycle: 12 grounded ticks then the
+    /// `:25755-25790` — the hop cycle: 12 grounded ticks then the
     /// (3.5, -4) hop, 20 more then the (2.5, -8) hop with ai[1] reset.
     #[test]
     fn present_mimic_alternates_the_two_hops() {
@@ -1448,7 +1479,7 @@ mod tests {
         assert_eq!(s.ai[1], 0.0);
     }
 
-    /// `:25622-25629` — the airborne ±0.1 drift toward ±1.
+    /// `:25792-25799` — the airborne ±0.1 drift toward ±1.
     #[test]
     fn present_mimic_airborne_drift() {
         let w = air();
@@ -1467,7 +1498,7 @@ mod tests {
 
     // ---- AI_003 walk arms ----
 
-    /// `:57637-57648` — the elf caps 1.75 / 1.25 / 2f with the 0.07 accel.
+    /// `:58315-58326` — the elf caps 1.75 / 1.25 / 2f with the 0.07 accel.
     #[test]
     fn zombie_elf_walk_caps_match_the_csharp_rows() {
         for (kind, cap) in [
@@ -1487,7 +1518,7 @@ mod tests {
         }
     }
 
-    /// `:57693-57696` — the GingerbreadMan's cap scales with (1-scale).
+    /// `:58371-58374` — the GingerbreadMan's cap scales with (1-scale).
     #[test]
     fn gingerbread_man_cap_rides_the_scale_term() {
         let scale = 0.9f32;
@@ -1500,7 +1531,7 @@ mod tests {
         assert_eq!(vx, cap);
     }
 
-    /// `:57554-57578` — Yeti/Nutcracker/Krampus share the cap-2 arm;
+    /// `:58232-58257` — Yeti/Nutcracker/Krampus share the cap-2 arm;
     /// an over-cap grounded velocity damps BOTH components by 0.8.
     #[test]
     fn the_cap2_group_walks_at_2_and_damps_overspeed() {
@@ -1515,7 +1546,7 @@ mod tests {
             }
             assert_eq!(vx, 2.0, "{kind:?}");
             // Grounded (vy == 0) overspeed damps BOTH components by 0.8
-            // (`:57556-57561`).
+            // (`:58234-58238`).
             let (ox, oy) = fighter_walk_velocity(kind, 3.0, 0.0, 1, 1.0).unwrap();
             assert_eq!((ox, oy), (3.0 * 0.8, 0.0));
             // Airborne (vy != 0) overspeed does NOT damp — and the cap
@@ -1525,7 +1556,7 @@ mod tests {
         }
     }
 
-    /// `:57409-57439` — the spinning Nutcracker: cap 6, and the grounded
+    /// `:58087-58117` — the spinning Nutcracker: cap 6, and the grounded
     /// counter-drift brake (×0.99) before the 0.07 accel.
     #[test]
     fn nutcracker_spinning_cap6_with_the_counter_brake() {
@@ -1599,7 +1630,7 @@ mod tests {
     #[test]
     fn the_seam_preserves_the_update_stream_order() {
         let mut w = air();
-        // The copter only shoots at NIGHT (`:33936` returns by day);
+        // The copter only shoots at NIGHT (`:34290` returns by day);
         // World::new starts at day.
         w.day_time = false;
         let t = target(1300.0, 600.0);
@@ -1742,7 +1773,7 @@ mod tests {
     }
 
     /// Flocko (352) through the seam: the spin latch inside 200px
-    /// (`NPC.cs:33988-34003`), the velocity untouched, and ZERO draws
+    /// (`NPC.cs:34346-34361`), the velocity untouched, and ZERO draws
     /// (the aiStyle-63 arm has no `Main.rand`).
     #[test]
     fn s1_d_3_w6_flocko_spins_through_the_seam_draw_free() {
@@ -1762,8 +1793,8 @@ mod tests {
         let mut rng = UnifiedRandom::new(9);
         let mut probe = UnifiedRandom::new(9);
         frost_mob_step(&mut n, &w, &mut p, &mut rng);
-        assert_eq!(n.ai[0], 20.0, "the <200px latch re-arms (`:33990`)");
-        assert_eq!(n.facing, -1, "the direction follows vx's sign (`:33993`)");
+        assert_eq!(n.ai[0], 20.0, "the <200px latch re-arms (`:34350`)");
+        assert_eq!(n.facing, -1, "the direction follows vx's sign (`:34352-34359`)");
         // The spin early-returns before the chase: velocity unchanged,
         // then the noTileCollide integration adds it to the position.
         assert_eq!(n.vx, -2.0);
@@ -1791,11 +1822,11 @@ mod tests {
         n.local_ai[0] = 14.0; // the next slow tick fires
         let mut rng = UnifiedRandom::new(12345);
         frost_mob_step(&mut n, &w, &mut p, &mut rng);
-        assert_eq!(n.local_ai[0], 0.0, "the cadence resets (`:33957`)");
+        assert_eq!(n.local_ai[0], 0.0, "the cadence resets (`:34311`)");
         assert_eq!(n.wants_hostile_shot.len(), 1);
         let (kind, _sx, _sy, _svx, _svy, dmg) = n.wants_hostile_shot[0];
-        assert_eq!(kind, crate::projectile::PIRATE_ARROW, "Type 180 (`:33967`)");
-        assert_eq!(dmg, 32, "Damage 32 (`:33967`)");
+        assert_eq!(kind, crate::projectile::BULLET_DEADEYE, "Type 180 (`:34325`)");
+        assert_eq!(dmg, 32, "Damage 32 (`:34325`)");
         // The manual replay — the same seed, the same six draws.
         let mut probe = UnifiedRandom::new(12345);
         for (min, max) in [(-35, 36), (-35, 36), (-20, 21), (-20, 21), (-20, 21), (-20, 21)] {
@@ -1835,7 +1866,7 @@ mod tests {
     }
 
     /// PresentMimic (341) through the seam: the first tick nudges X by 8
-    /// and forces ai[3] = 1 (`NPC.cs:25543`/`:25558-25561`); the hop cycle
+    /// and forces ai[3] = 1 (`NPC.cs:25713`/`:25728-25731`); the hop cycle
     /// launches the alternating (3.5, -4) hop after 12 grounded ticks.
     /// ZERO draws (the aiStyle-25 arm has no `Main.rand`).
     #[test]
@@ -1851,10 +1882,10 @@ mod tests {
         let mut rng = UnifiedRandom::new(5);
         let mut probe = UnifiedRandom::new(5);
         frost_mob_step(&mut n, &w, &mut p, &mut rng);
-        assert_eq!(n.ai[3], 1.0, "the 341 override (`:25560`)");
+        assert_eq!(n.ai[3], 1.0, "the 341 override (`:25730`)");
         assert_eq!(n.ai[0], 0.0, "the far untouched present stays disguised");
-        // The +8 nudge (`:25543`) then the gravity integration's first fall.
-        assert!(n.x >= x0 + 8.0, "the one-time +8 nudge (`:25543`)");
+        // The +8 nudge (`:25713`) then the gravity integration's first fall.
+        assert!(n.x >= x0 + 8.0, "the one-time +8 nudge (`:25713`)");
         // Wake it and arm the hop cadence: the 12th grounded tick fires.
         n.ai[0] = 1.0;
         n.ai[2] = 11.0;
@@ -1862,17 +1893,17 @@ mod tests {
         n.vy = 0.0;
         n.on_ground = true;
         frost_mob_step(&mut n, &w, &mut p, &mut rng);
-        assert!(n.vy < 0.0, "the 12th tick launches the hop (`:25608-25619`)");
-        assert_eq!(n.ai[1], 1.0, "the first hop increments ai[1] (`:25608`)");
+        assert!(n.vy < 0.0, "the 12th tick launches the hop (`:25778-25789`)");
+        assert_eq!(n.ai[1], 1.0, "the first hop increments ai[1] (`:25778`)");
         for _ in 0..8 {
             assert_eq!(rng.next(), probe.next(), "the mimic draws nothing");
         }
     }
 
     /// The Nutcracker's 55% transform through the seam (`NPC.cs:57707-57710`
-    /// → `Transform(349)` `:82064-82086`): the kind swaps, the hp fraction
+    /// → `Transform(349)` `:82064-82125`): the kind swaps, the hp fraction
     /// is preserved, the SetDefaults resets apply (`:8546`/`:8563`/`:8565`/
-    /// `:8582`), ai[] zeroes, and the transform draws NOTHING.
+    /// `:8582`), ai[] resets, and the transform draws NOTHING.
     #[test]
     fn s1_d_3_w6_nutcracker_transforms_at_55_percent_through_the_seam() {
         let w = wired_world();
@@ -1909,7 +1940,7 @@ mod tests {
     }
 
     /// ElfArcher (350) through the seam: the aggression entry stops the
-    /// walk and latches the 110-tick cycle (`NPC.cs:59683-59688`), drawing
+    /// walk and latches the 110-tick cycle (`NPC.cs:59801-59804`), drawing
     /// exactly two `Next(-40, 41)`; the fire at ai[1] == 55 requests ONE
     /// FlamingArrow-82 (45 dmg).
     #[test]
@@ -1918,7 +1949,7 @@ mod tests {
         let mut p = wired_player(&w);
         // Archer at (960, 1520) falls onto the ground strip (top y=1600,
         // the 40px box rests at y=1560); the player at (1280, 1520) stands
-        // 320px to the right — inside the 700px aggro gate (`:59655`), LOS
+        // 320px to the right — inside the 700px aggro gate (`:60347`/`:60372`), LOS
         // clear above the ground.
         p.x = 1280.0;
         p.y = 1520.0;
@@ -1926,7 +1957,7 @@ mod tests {
         n.vx = 1.0;
         let mut rng = UnifiedRandom::new(4242);
         // L-B fix round: settle the archer ON the ground strip first.
-        // The stopped arm's wake gate (`NPC.cs:59619-59623`, flag17
+        // The stopped arm's wake gate (`NPC.cs:60311-60315`, flag17
         // false → airborne wakes the cycle) fires one tick after an
         // airborne entry — the C# only holds the stop for a grounded
         // walker (the shared collision core zeroes vy on the landing
@@ -1957,8 +1988,8 @@ mod tests {
                 break;
             }
         }
-        assert_eq!(n.ai[1], 110.0, "the entry latches the cycle (`:59688`)");
-        assert!(n.ai[2] > 0.0, "the octant latches (`:59689-59711`)");
+        assert_eq!(n.ai[1], 110.0, "the entry latches the cycle (`:60380`)");
+        assert!(n.ai[2] > 0.0, "the octant latches (`:60381-60403`)");
         // Run to the fire tick: the decrement walks 110 → 55, the fire
         // lands on the tick that READS 56.
         let mut fired = false;
@@ -1969,9 +2000,9 @@ mod tests {
                 break;
             }
         }
-        assert!(fired, "the fire tick requests the shot (`:59592`)");
+        assert!(fired, "the fire tick requests the shot (`:59900`)");
         let (kind, _sx, _sy, _svx, _svy, dmg) = n.wants_hostile_shot[0];
-        assert_eq!(kind, crate::projectile::FLAMING_ARROW_HOSTILE, "num170 = 82");
-        assert_eq!(dmg, 45, "num169 = 45 (`:59416-59419`)");
+        assert_eq!(kind, crate::projectile::FLAMING_ARROW_HOSTILE, "num171 = 82 (`:60094`)");
+        assert_eq!(dmg, 45, "num170 = 45 (`:60107-60110`)");
     }
 }

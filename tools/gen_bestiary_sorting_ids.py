@@ -108,10 +108,12 @@ while True:
     e = match_brace(SD, bs)
     # Only the `this.type` arms set stats; the world-flag / spawnparams arms
     # are false in the fresh sample.
-    if "this.type" in cond and "Main." not in cond and "spawnparams" not in cond:
+    if re.search(r"(?<![\w.])type\b", cond) and "Main." not in cond and "spawnparams" not in cond and cond_ids(cond):
         for tid in cond_ids(cond):
             arm_by_id.setdefault(tid, SD[bs + 1 : e])
     i = e + 1
+
+assert arm_by_id, "SetDefaults type arms not parsed"
 
 FIELDS = {
     "damage", "defense", "lifeMax", "aiStyle", "townNPC", "boss", "rarity",
@@ -149,26 +151,26 @@ def eval_rhs(expr, st):
     if expr.startswith("Item.buyPrice"):
         return buy_price(expr)
     # The negative-id scale-stat writes (SetDefaultsFromNetId):
-    m = re.fullmatch(r"\(int\)\(\(float\)this\.(\w+) \* this\.scale\)", expr)
+    m = re.fullmatch(r"\(int\)\(\(float\)(?:this\.)?(\w+) \* (?:this\.)?scale\)", expr)
     if m:
         return int(f32(st.get(m.group(1), 0) * st["scale"]))
-    m = re.fullmatch(r"\(int\)\(this\.(\w+) \* this\.scale\)", expr)
+    m = re.fullmatch(r"\(int\)\((?:this\.)?(\w+) \* (?:this\.)?scale\)", expr)
     if m:
         return int(f32(st.get(m.group(1), 0) * st["scale"]))
-    m = re.fullmatch(r"\(int\)\(\(double\)\(\(float\)this\.(\w+) \* this\.scale\) \* ([\d.]+)\)", expr)
+    m = re.fullmatch(r"\(int\)\(\(double\)\(\(float\)(?:this\.)?(\w+) \* (?:this\.)?scale\) \* ([\d.]+)\)", expr)
     if m:
         return int(f32(f32(st.get(m.group(1), 0) * st["scale"]) * float(m.group(2))))
-    m = re.fullmatch(r"\(int\)\(\(double\)\(this\.(\w+) \* this\.scale\) \* ([\d.]+)\)", expr)
+    m = re.fullmatch(r"\(int\)\(\(double\)\((?:this\.)?(\w+) \* (?:this\.)?scale\) \* ([\d.]+)\)", expr)
     if m:
         return int(f32(f32(st.get(m.group(1), 0) * st["scale"]) * float(m.group(2))))
-    m = re.fullmatch(r"([\d.]+)f - this\.scale", expr)
+    m = re.fullmatch(r"([\d.]+)f - (?:this\.)?scale", expr)
     if m:
         return f32(float(m.group(1)) - st["scale"])
     raise ValueError("unhandled RHS: " + expr)
 
 
 def apply_stmt(stmt, st):
-    m = re.match(r"this\.(\w+)\s*(=|\+=|-=|\*=)\s*(.*);$", stmt.strip(), re.S)
+    m = re.match(r"(?:this\.)?(\w+)\s*(=|\+=|-=|\*=)\s*(.*);$", stmt.strip(), re.S)
     if not m:
         return
     f, op, expr = m.group(1), m.group(2), m.group(3).strip()
@@ -199,7 +201,7 @@ def eval_guard(cond, tid):
             (">=", lambda x, y: x >= y), ("<=", lambda x, y: x <= y),
             (">", lambda x, y: x > y), ("<", lambda x, y: x < y),
         ]:
-            m = re.fullmatch(r"this\.type\s*" + re.escape(op) + r"\s*(-?\d+)", a)
+            m = re.fullmatch(r"(?:this\.)?type\s*" + re.escape(op) + r"\s*(-?\d+)", a)
             if m:
                 return fn(tid, int(m.group(1)))
         raise ValueError("guard atom: " + a)
@@ -300,7 +302,7 @@ def set_defaults_negative(nid):
 
 # --- the priority lists --------------------------------------------------------
 def prio_list(name):
-    m = re.search(r"Sets\." + name + r" = new List<int>\s*\{(.*?)\};", NPCID, re.S)
+    m = re.search(r"(?:Sets\.)?" + name + r" = new List<int>\s*\{(.*?)\};", NPCID, re.S)
     assert m, name
     return [int(x) for x in re.findall(r"-?\d+", m.group(1))]
 
@@ -322,28 +324,46 @@ def lineno(pos):
     return POP.count("\n", 0, pos) + 1
 
 
+def method_span(name):
+    m = re.search(rf"private void {name}\(\)\s*\{{", POP)
+    assert m, f"method not found: {name}"
+    return lineno(m.start()), lineno(match_brace(POP, POP.index("{", m.start())))
+
+
+def in_ranges(ln, ranges):
+    return any(a <= ln <= b for a, b in ranges)
+
+
+# Populate (:456-467) runs the relationship passes (:802-1940) BEFORE
+# ModifyEntriesThatNeedIt (:513-662); spans are found by name, not hard-coded.
+REL_RANGES = [
+    method_span("AddNPCBiomeRelationships_Automated"),
+    method_span("AddNPCBiomeRelationships_Manual"),
+]
+MOD_RANGES = [method_span("ModifyEntriesThatNeedIt")]
 per_entry = {}
 events = []
 pat_add = re.compile(
-    r"this\.FindEntryByNPCID\((-?\d+)\)\.Info\.AddRange\(new IBestiaryInfoElement\[\d+\]\s*\{(.*?)\}\)",
+    r"(?:this\.)?FindEntryByNPCID\((-?\d+)\)\.Info\.AddRange\(new IBestiaryInfoElement\[\d+\]\s*\{(.*?)\}\)",
     re.S,
 )
 pat_remove = re.compile(
-    r"this\.FindEntryByNPCID\((-?\d+)\)\.Info\.Remove\(CommonTags\.SpawnConditions\.(\w+)\.(\w+)\)"
+    r"(?:this\.)?FindEntryByNPCID\((-?\d+)\)\.Info\.Remove\(CommonTags\.SpawnConditions\.(\w+)\.(\w+)\)"
 )
 for mm in pat_add.finditer(POP):
     ln = lineno(mm.start())
-    if not (888 <= ln <= 2027):
+    if not in_ranges(ln, REL_RANGES):
         continue
     net = int(mm.group(1))
     for a, b in re.findall(r"CommonTags\.SpawnConditions\.(\w+)\.(\w+)", mm.group(2)):
         events.append((0, ln, net, "add", f"{a}.{b}"))
 for mm in pat_remove.finditer(POP):
     ln = lineno(mm.start())
-    if not (888 <= ln <= 2027 or 601 <= ln <= 748):
+    if not in_ranges(ln, REL_RANGES + MOD_RANGES):
         continue
-    phase = 1 if 601 <= ln <= 748 else 0
+    phase = 1 if in_ranges(ln, MOD_RANGES) else 0
     events.append((phase, ln, int(mm.group(1)), "remove", f"{mm.group(2)}.{mm.group(3)}"))
+assert events, "Populator tag events not parsed"
 events.sort(key=lambda e: (e[0], e[1]))
 for _, ln, net, op, tag in events:
     lst = per_entry.setdefault(net, [])
@@ -351,6 +371,7 @@ for _, ln, net, op, tag in events:
         lst.append(tag)
     elif tag in lst:
         lst.remove(tag)  # List.Remove: first occurrence
+assert per_entry, "Populator tag events not parsed"
 
 
 def lowest_biome(net):
@@ -372,8 +393,9 @@ for mm in re.finditer(
 
 # --- the rarity stars ----------------------------------------------------------
 overrides = {}
-for mm in re.finditer(r"ContentSamples\.NpcBestiaryRarityStars\[(-?\d+)\] = (\d+);", CS):
+for mm in re.finditer(r"(?:ContentSamples\.)?NpcBestiaryRarityStars\[(-?\d+)\] = (\d+);", CS):
     overrides[int(mm.group(1))] = int(mm.group(2))
+assert overrides, "NpcBestiaryRarityStars overrides not parsed"
 
 
 def stars_formula(st):

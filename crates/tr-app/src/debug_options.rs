@@ -3,7 +3,7 @@
 //! re-probe). The C# keeps them as process-wide statics; the port rides
 //! them on the App (one process = one game, the i51 single-instance fold).
 //!
-//! The static ctor's defaults (`DebugOptions.cs:75-79`):
+//! The static ctor's defaults (`Testing/DebugOptions.cs:8-14`):
 //! `Shared_ReportCommandUsage = true`, `Shared_RandomizeProjectileSlots =
 //! false`, `Shared_ServerPing = 0`. `enableDebugCommands` itself is the
 //! `TR_DEBUG_COMMANDS` env pin (the d85 registry's gate,
@@ -14,7 +14,7 @@
 //! `NewProjectile` slot-scan randomizer (`Projectile.cs:10831`, default-off
 //! — the port's pool scan is ordered, the arm stays a recorded no-op until
 //! the randomizer lands); `Shared_ServerPing` feeds
-//! `DebugNetworkStream.Latency = ping / 2` (`MessageBuffer.cs:3482`, the
+//! `DebugNetworkStream.Latency = ping / 2` (`MessageBuffer.cs:3576`, the
 //! test-harness latency stream is unported — the value stores);
 //! `Shared_ReportCommandUsage` gates the command-usage chat report
 //! (`ToolkitDebugCommands.cs:107`, the processors are unported — the value

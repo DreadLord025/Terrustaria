@@ -1140,6 +1140,10 @@ mod tests {
         assert_eq!(app.talk_npc, None, "SetTalkNPC(-1) (`Main.cs:40683`)");
         assert!(app.npc_chat_text.is_empty(), "npcChatText = \"\" (`:40685`)");
         assert!(!app.ui_left_press, "the press is consumed (`NPCChatPanel.cs:152`)");
+        // `Close()` reset `_lastHovered = -1` inside `Interact`, then the
+        // `DrawButtons` tail re-latched the hovered row (`:157-161`); the next
+        // Draw's `CanHoldConversation` false arm calls `Close()` again (`:54-57`).
+        app.handle_npc_chat_clicks();
         assert_eq!(app.npc_chat_last_hovered, -1, "Close resets _lastHovered (`:267`)");
     }
 

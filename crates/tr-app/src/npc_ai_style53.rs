@@ -279,7 +279,7 @@ pub fn ai_053_arm(
     }
 
     // `:32541-32545` — the anchor slot `num840`: the boss, or the expert
-    // hook (`ai[3]` carries hookSlot + 1, `:32004`; the cast truncates).
+    // hook (`ai[3]` carries hookSlot + 1, `:32281`; the cast truncates).
     // The arm cannot index `Main.npc`, so the pool pass resolves the slot
     // (`world_sim/npcs.rs::update_plantera_minions`, `ai[3] > 0 ?
     // ai[3] as usize - 1 : plant_boss`) and hands it in as `ctx.anchor`;
@@ -460,7 +460,7 @@ mod tests {
 
     /// A stand-in tentacle body: Plantera (262) carries no aiStyle-53
     /// row, so the witnesses drive `ai_053_arm(264, ...)` on a spare
-    /// kind with the C#'s 24×24 box + 1000 hp (`NPC.cs:12412-12417`)
+    /// kind with the C#'s 24×24 box + 1000 hp (`NPC.cs:12452-12457`)
     /// pinned via `size_override` — the kind itself lands at wiring.
     fn tentacle(x: f32, y: f32) -> Npc {
         let mut n = Npc::new(crate::npc::NpcKind::Plantera, x, y, 1, 0.0);
@@ -516,14 +516,14 @@ mod tests {
         let untouched = rng.clone();
         let fx = ai_053_step(&mut n, &w, &c, &mut rng);
         assert_eq!(rng, untouched, "the classic orphan path draws nothing");
-        assert_eq!(fx.orphan_strike, Some((9999, 0.0, 0)), ":32256 verbatim");
+        assert_eq!(fx.orphan_strike, Some((9999, 0.0, 0)), ":32537 verbatim");
         assert_eq!(n.hp, 0, "the instant-kill strike (flag, :81237)");
-        assert!(n.net_update, ":32257");
+        assert!(n.net_update, ":32538");
         assert_eq!(n.local_ai[0], 5.0, "the return precedes the timer");
         assert_eq!(fx.reflects_projectiles, None, "not a ftw world");
     }
 
-    /// `NPC.cs:32243-32259` — on a getGood world the orphan's death tick
+    /// `NPC.cs:32524-32540` — on a getGood world the orphan's death tick
     /// STILL draws the reflect `Next(10)` (the draw precedes the return).
     /// Stream-clone replay: one `next_max(10)` and nothing else.
     #[test]
@@ -546,7 +546,7 @@ mod tests {
         assert_eq!(n.hp, 0);
     }
 
-    /// `NPC.cs:32265-32275` — the rearm triple, in order: the timer
+    /// `NPC.cs:32546-32556` — the rearm triple, in order: the timer
     /// counts down every tick; at <= 0 the draws are Next(120, 480),
     /// Next(-100, 101), Next(-100, 101). Stream-clone replay pins both
     /// the values and the order.
@@ -564,13 +564,13 @@ mod tests {
         let ay = mirror.next_range(-100, 101);
         ai_053_step(&mut n, &w, &ctx(&players, boss, boss), &mut rng);
         assert_eq!(rng, mirror, "the triple, in C# order, nothing else");
-        assert_eq!(n.local_ai[0], timer as f32, ":32270");
-        assert_eq!(n.ai[0], ax as f32, ":32271");
-        assert_eq!(n.ai[1], ay as f32, ":32272");
-        assert!(n.net_update, ":32273");
+        assert_eq!(n.local_ai[0], timer as f32, ":32551");
+        assert_eq!(n.ai[0], ax as f32, ":32552");
+        assert_eq!(n.ai[1], ay as f32, ":32553");
+        assert!(n.net_update, ":32554");
     }
 
-    /// `NPC.cs:32267-32268` — a live timer only decrements; NO draw.
+    /// `NPC.cs:32548-32549` — a live timer only decrements; NO draw.
     #[test]
     fn s1_d_3_s53_the_live_timer_decrements_without_drawing() {
         let w = air();
@@ -588,7 +588,7 @@ mod tests {
         assert_eq!(n.ai[0], 100.0, "no rearm — the offset stands");
     }
 
-    /// `NPC.cs:32296-32300` — the anchor lost: `active = false` and
+    /// `NPC.cs:32578-32582` — the anchor lost: `active = false` and
     /// return, but the rearm triple ALREADY drew this tick (the check
     /// sits after the timer block). Stream-clone replay: the triple is
     /// consumed even though the tentacle deactivates. The deactivation is
@@ -616,13 +616,13 @@ mod tests {
         assert_eq!(n.hp, 1000, "active = false is NOT a death — hp stands");
         assert!(
             n.despawn_expired(),
-            ":32298 active = false → the silent despawn cull"
+            ":32580 active = false → the silent despawn cull"
         );
         assert_eq!(fx.orphan_strike, None, "no strike — the boss lives");
         assert_eq!(n.vx, 0.0, "the steering never ran");
     }
 
-    /// `NPC.cs:32301-32302` — the anchor centre uses INTEGER half
+    /// `NPC.cs:32583-32584` — the anchor centre uses INTEGER half
     /// extents: an odd 47×47 box centres at +23, not +23.5.
     #[test]
     fn s1_d_3_s53_the_anchor_center_truncates_the_integer_halves() {
@@ -636,11 +636,11 @@ mod tests {
         assert_eq!(anchor_center(&even), (123.0, 223.0));
     }
 
-    /// `NPC.cs:32311-32358` — the steering: position left of the orbit
+    /// `NPC.cs:32594-32641` — the steering: position left of the orbit
     /// point accelerates +0.2; the sign-reversal damp fires when the
     /// velocity still points against the pull; the caps clamp at ±8.
     /// Anchor at (1000, 1000) (46×46 → centre 1023, 1023), offset
-    /// (100, 0) → orbit point (1223, 1023), radius 200 → num797 = 200.
+    /// (100, 0) → orbit point (1223, 1023), radius 200 → num848 = 200.
     #[test]
     fn s1_d_3_s53_the_steer_accelerates_damps_and_caps() {
         let w = air();
@@ -657,21 +657,21 @@ mod tests {
         assert_eq!(rng, untouched);
         assert!(
             (n.vx - -0.09).abs() < 1e-6,
-            "the reversal damp (:32314-32317), got {}",
+            "the reversal damp (:32597-32600), got {}",
             n.vx
         );
         assert_eq!(n.vy, 0.0, "y == the orbit line — neither Y arm fires");
-        assert_eq!(n.sprite_dir, 1, "num797 > 0 (:32359-32363)");
-        assert_eq!(n.rotation, 0.0f32.atan2(200.0), ":32362");
+        assert_eq!(n.sprite_dir, 1, "num848 > 0 (:32642-32646)");
+        assert_eq!(n.rotation, 0.0f32.atan2(200.0), ":32645");
         // The cap: a velocity already past 8 clamps.
         n.vx = 9.0;
         n.x = 1000.0;
         ai_053_step(&mut n, &w, &ctx(&players, boss, boss), &mut rng);
-        assert_eq!(n.vx, 8.0, ":32343-32346");
+        assert_eq!(n.vx, 8.0, ":32626-32629");
     }
 
-    /// `NPC.cs:32319-32326` + `:32364-32368` — the left-facing mirror:
-    /// offset (−100, 0) → num797 = −200; right of the orbit point the X
+    /// `NPC.cs:32602-32609` + `:32647-32651` — the left-facing mirror:
+    /// offset (−100, 0) → num848 = −200; right of the orbit point the X
     /// accel is −0.2 with its own damp; spriteDirection −1 and the
     /// rotation folds by the LITERAL 3.14f (not PI).
     #[test]
@@ -691,13 +691,13 @@ mod tests {
         assert_eq!(
             n.rotation,
             0.0f32.atan2(-200.0) + 3.14,
-            "the literal 3.14f (:32367), not PI"
+            "the literal 3.14f (:32650), not PI"
         );
         assert_ne!(n.rotation, 0.0f32.atan2(-200.0) + std::f32::consts::PI);
     }
 
-    /// `NPC.cs:32308-32310` — at ai == (0, 0) the normalize divides by
-    /// zero: num799 = +Inf, num797/num798 = 0 * Inf = NaN. Every steering
+    /// `NPC.cs:32590-32593` — at ai == (0, 0) the normalize divides by
+    /// zero: num850 = +Inf, num848/num849 = 0 * Inf = NaN. Every steering
     /// compare and both rotation ifs fail (NaN), so the velocity and the
     /// rotation keep their old values — NO invented zero guard.
     #[test]
@@ -717,22 +717,22 @@ mod tests {
         let untouched = rng.clone();
         ai_053_step(&mut n, &w, &ctx(&players, boss, boss), &mut rng);
         assert_eq!(rng, untouched);
-        assert_eq!(n.vx, 1.25, "NaN fails every compare (:32311-32358)");
+        assert_eq!(n.vx, 1.25, "NaN fails every compare (:32594-32641)");
         assert_eq!(n.vy, -2.5);
         assert_eq!(n.rotation, 0.75, "neither rotation if fires");
         assert_eq!(n.sprite_dir, -1);
     }
 
-    /// `NPC.cs:32279-32286` — the boss hp bands widen the orbit radius:
+    /// `NPC.cs:32560-32567` — the boss hp bands widen the orbit radius:
     /// 200 base, +100 below 25%, +100 more below 10% (BOTH bands stack).
     /// The bands are DOUBLE compares on lifeMax * 0.25 / * 0.1. With the
-    /// offset (100, 0) the normalized num797 equals the radius, so the
+    /// offset (100, 0) the normalized num848 equals the radius, so the
     /// orbit point's distance pins the band.
     #[test]
     fn s1_d_3_s53_the_boss_hp_bands_widen_the_orbit_radius() {
         let w = air();
         let players = [cand(1600.0, 1000.0)];
-        // Pin num797 through the steering geometry: place the tentacle
+        // Pin num848 through the steering geometry: place the tentacle
         // exactly ON the candidate orbit point's X, 1 px BELOW its Y
         // line (y = 24 vs the line 23) — vy == -0.2 (the pull is UP) and
         // vx == 0 only when the radius matches the band; a wrong radius
@@ -763,7 +763,7 @@ mod tests {
         assert_eq!(probe(3000, 300.0), (0.0, -0.2));
     }
 
-    /// `NPC.cs:32287-32295` — expert: the radius adds
+    /// `NPC.cs:32568-32577` — expert: the radius adds
     /// `(1 - life/lifeMax) * 300` on the TENTACLE's own hp (f32), the
     /// accel becomes 0.5; ftw adds +4 more (accel 4.5). A half-hp
     /// tentacle at full-hp boss: r = 200 + 150 = 350, accel 0.5.
@@ -783,7 +783,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(2);
         ai_053_step(&mut n, &w, &c, &mut rng);
         assert_eq!(n.vx, 0.0, "the radius is 350 — on the orbit point");
-        assert_eq!(n.vy, -0.5, "the expert accel, pulling up (:32290)");
+        assert_eq!(n.vy, -0.5, "the expert accel, pulling up (:32572)");
         // ftw stacks +4 on the accel.
         let mut n2 = tentacle(23.0 + 350.0, 24.0);
         n2.hp = 500;
@@ -795,10 +795,10 @@ mod tests {
         let _want = mirror.next_max(10); // the ftw reflect draw
         ai_053_step(&mut n2, &w, &c, &mut rng);
         assert_eq!(rng, mirror, "ftw adds exactly the reflect draw");
-        assert_eq!(n2.vy, -4.5, "0.2 + 0.3 + 4, pulling up (:32294)");
+        assert_eq!(n2.vy, -4.5, "0.2 + 0.3 + 4, pulling up (:32576)");
     }
 
-    /// `NPC.cs:32261-32264` + `:32279-32289` — the expert hook anchor:
+    /// `NPC.cs:32541-32545` + `:32560-32567` — the expert hook anchor:
     /// `ai[3] > 0` steers around `Main.npc[ai[3] - 1]`, but the hp bands
     /// still read the BOSS. A low-hp boss (r = 400) with a full-hp hook
     /// at a different position: the orbit point rides the HOOK centre.
@@ -810,7 +810,7 @@ mod tests {
         n.local_ai[0] = 50.0;
         n.ai[0] = 100.0;
         n.ai[1] = 0.0;
-        n.ai[3] = 7.0; // hook slot 6 (:32004's +1 convention)
+        n.ai[3] = 7.0; // hook slot 6 (:32281's +1 convention)
         let mut boss = view(0.0, 0.0);
         boss.life = 2700; // 9% — both bands, r = 400
         let hook = view(500.0, 500.0); // full hp — irrelevant to the bands
@@ -820,7 +820,7 @@ mod tests {
         assert_eq!(n.vy, -0.2);
     }
 
-    /// `NPC.cs:32276` — the TargetClosest call writes the tracking
+    /// `NPC.cs:32557` — the TargetClosest call writes the tracking
     /// fields (the arm itself never reads target). The player to the
     /// right faces +1; style 53 is not the style-3 fighter arm, so
     /// directionY keeps its value.
@@ -843,7 +843,7 @@ mod tests {
 
     /// The ftw reflect re-roll on a LIVE tick: exactly one Next(10),
     /// before any rearm draw; both outcomes write the flag (a per-tick
-    /// re-roll, not a latch — `:32245-32252`).
+    /// re-roll, not a latch — `:32524-32534`).
     #[test]
     fn s1_d_3_s53_the_ftw_reflect_rerolls_every_tick_before_the_rearm() {
         let w = air();
@@ -913,7 +913,7 @@ mod tests {
         assert!(saw_true && saw_false, "the roll produces both outcomes");
     }
 
-    /// `NPC.cs:32327-32342` — the Y steering is a SEPARATE if/else-if
+    /// `NPC.cs:32610-32625` — the Y steering is a SEPARATE if/else-if
     /// pair: both axes accelerate on the same tick, each with its own
     /// reversal damp.
     #[test]
@@ -938,7 +938,7 @@ mod tests {
         assert_eq!(n.sprite_dir, 1);
         assert!(
             (n.rotation - std::f32::consts::FRAC_PI_4).abs() < 1e-5,
-            "the 45° aim (:32362), got {}",
+            "the 45° aim (:32645), got {}",
             n.rotation
         );
     }

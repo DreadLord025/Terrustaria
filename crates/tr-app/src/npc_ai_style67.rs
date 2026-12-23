@@ -1,7 +1,9 @@
 //! The snail wall-crawler family — the C#'s `else if (this.aiStyle == 67)`
-//! inline arm (`NPC.cs:34348-34622`; the family has no `AI_067_*` method).
+//! inline arm (`NPC.cs:34707-34981`; the family has no `AI_067_*` method).
 //! S1-D-3 (aiStyle-67), **code-only mode**: the machine is ported here as pure
-//! functions over a single `Npc`.
+//! functions over a single `Npc`. Some inline `:NNNNN` comments below predate
+//! the 1.4.6.2 decompile — the full `NPC.cs:...` anchors and the arm
+//! `34707-34981` are authoritative.
 //! **WIRED by W4-c9 (2026-11-21).** The three kinds (`NpcKind::Snail` /
 //! `GlowingSnail` / `MagmaSnail`) claim the aiStyle-67 axis arm
 //! (`npc.rs::ai_067_snail`): the adapter drains the shimmer seam (both
@@ -143,7 +145,7 @@ fn tile_shimmer(tile: &Tile) -> bool {
     tile.liquid_kind() == LiquidKind::Shimmer
 }
 
-/// The aiStyle-67 arm (`NPC.cs:34348-34622`) — one snail's tick. The family
+/// The aiStyle-67 arm (`NPC.cs:34707-34981`) — one snail's tick. The family
 /// reads no sibling NPCs, so this is a single-`Npc` pure fn (the hook's pool
 /// scan has no counterpart here). Returns the seam effects; the snail's
 /// fields are written in place. The caller must have established the
@@ -442,7 +444,7 @@ pub fn snail_ai_step(
     ev
 }
 
-/// `FindFrame`'s case 359/360/655 (`NPC.cs:72238-72295`). The port stores the
+/// `FindFrame`'s case 359/360/655 (`NPC.cs:73184-73241`). The port stores the
 /// frame ROW in `Npc::frame` (the C#'s `frame.Y = num * row`, `num` the frame
 /// height); the row thresholds are the C#'s absolute `frameCounter` ticks.
 /// `vy > 1` → the fall rows 4/5 (6-tick phase, reset at `6*2-1 = 11`); else a
@@ -490,7 +492,7 @@ pub fn snail_find_frame(vx: f32, vy: f32, frame: u32, frame_counter: f32) -> (u3
     }
 }
 
-/// `NPC.Collision_MoveSnailOnSlopes` (`NPC.cs:92704-92721`), the aiStyle-67
+/// `NPC.Collision_MoveSnailOnSlopes` (`NPC.cs:93987-94004`), the aiStyle-67
 /// replacement for the normal slope/stair pass (`:92568-92571`). Rides the
 /// ported `Collision.SlopeCollision` (`collision::slope_collision`; the C#'s
 /// `gravity` argument is unused in `SlopeCollision`'s body — only

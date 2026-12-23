@@ -76,13 +76,13 @@
 //! ticking (and re-arms `active`) after the menu clear, and its next
 //! `activate` fills only the missing lanterns into the SAME vec.
 //!
-//! Residual cross-file deviation (PARTIAL c2132): the C# object lives for
-//! the whole process, so the first lantern night's `_lanterns` length,
-//! `_random` stream and `_opacity` survive world changes; the port builds a
-//! fresh `LanternSky::new(world_seed)` on every world load (`app/mod.rs`,
-//! `app/flow.rs`) and rebuilds the App on menu→world, which resets the vec
-//! length/opacity/stream. Fixing that needs those callers (and an
-//! ANALYSIS.md note), outside this file's mandate.
+//! Process-lifetime instance (c20072/c20073/c20074/c20075/c20077): the C#
+//! object is created once at `ScreenEffectInitializer.cs:74` and `LoadWorld`
+//! never calls `SkyManager.Reset` on it, so the first lantern night's
+//! `_lanterns`, `_random` stream and `_opacity` survive world changes. The
+//! single `LanternSky` rides `App::swap_world`'s rebuild (carried with
+//! `mem::replace`, like `tile_anim`), so world loads reuse the same instance
+//! instead of reconstructing it.
 
 use glam::Vec2;
 use tr_core::UnifiedRandom;
@@ -281,7 +281,9 @@ impl LanternSky {
                 num = 0.1;
             }
             // `:131-135`: the sine bob, the float, the wind drift, rotation.
-            let num2 = (self.lanterns[i].position.x / 120.0).sin() * 0.5;
+            // `:131`: `(float)Math.Sin(Position.X / 120f) * 0.5f` — f32
+            // division, double sin, narrowing cast (c20079).
+            let num2 = ((self.lanterns[i].position.x / 120.0) as f64).sin() as f32 * 0.5;
             self.lanterns[i].position.y += num2 * 0.5;
             self.lanterns[i].position.y += self.lanterns[i].float_adjusted_speed() * 0.5;
             self.lanterns[i].position.x += (0.1 + num)
@@ -318,15 +320,23 @@ impl LanternSky {
         camera: Vec2,
         zoom: f32,
         screen: Vec2,
+        origin: Vec2,
+        logical: Vec2,
         world_surface: f64,
         global_time: f32,
         min_depth: f32,
         max_depth: f32,
     ) {
         // `:165`: the underground / opacity gate (the menu gate is the
-        // phase's own — module docs). `Main.screenPosition.Y` is the
-        // unscaled view top-left (`camera.y - screen.y*0.5`).
-        if (camera.y - screen.y * 0.5) as f64 > world_surface * 16.0 || self.opacity <= 0.0 {
+        // phase's own — module docs). The background pass runs under
+        // `PlayerInput.SetZoom_Background` + the `BackgroundViewMatrix` zoom
+        // (`Main.cs:63703`, `:63736`): `origin` is the LOGICAL view top-left
+        // (`Main.screenPosition` post-Translation) and `logical` the logical
+        // `screenWidth/Height` (`(int)(screen / zoom)`) (c20080).
+        let logical_w = logical.x as i32;
+        let logical_h = logical.y as i32;
+        let screen_position = origin;
+        if screen_position.y as f64 > world_surface * 16.0 || self.opacity <= 0.0 {
             return;
         }
         let Some(sheet) = lookups.lantern_sky else {
@@ -348,16 +358,15 @@ impl LanternSky {
         if num == -1 {
             return;
         }
-        // `:188-189`: the view centre + the 1000-px cull rect. `vector =
-        // screenPosition + (screenWidth>>1, screenHeight>>1)` — the integer
-        // halves; `screenPosition` is the unscaled view top-left
-        // (`camera - screen*0.5`, the bg/ambience convention).
-        let screen_position = camera - screen * 0.5;
-        let vector = screen_position + Vec2::new((screen.x as i32 >> 1) as f32, (screen.y as i32 >> 1) as f32);
+        // `:188-189`: the view centre + the 1000-px cull rect, in LOGICAL px
+        // (`screenPosition + (screenWidth>>1, screenHeight>>1)`).
+        let vector = screen_position + Vec2::new((logical_w >> 1) as f32, (logical_h >> 1) as f32);
         let frame_w = sheet.width / 3;
         let frame_h = sheet.height;
-        // `:244`: the hourly bob phase (the glow's vertical wobble).
-        let y = ((global_time % 6.0) / 6.0 * std::f32::consts::TAU).sin();
+        // `:244-245`: the hourly bob phase (the glow's vertical wobble):
+        // `((GlobalTimeWrappedHourly % 6f / 6f) * ((float)PI * 2f))
+        // .ToRotationVector2().Y` = `(float)Math.Sin(f32 angle)` (c20079).
+        let y = (((global_time % 6.0) / 6.0 * std::f32::consts::TAU) as f64).sin() as f32;
         for k in num..num2 {
             let l = &self.lanterns[k as usize];
             if !l.active {
@@ -406,7 +415,7 @@ impl LanternSky {
             // must not draw the extra 1000 px past the edge.
             let px = position.x as i32;
             let py = position.y as i32;
-            if px < -1000 || py < -1000 || px >= screen.x as i32 || py >= screen.y as i32 {
+            if px < -1000 || py < -1000 || px >= logical_w || py >= logical_h {
                 continue;
             }
             // The source rect: variant column `FrameWidth * Variant`.
@@ -439,13 +448,21 @@ impl LanternSky {
             for n in 0..3 {
                 let frac = n as f32 / 3.0;
                 let ang = std::f32::consts::TAU * frac + l.rotation;
-                let off = Vec2::new(0.0, 2.0).rotate(Vec2::from_angle(ang)) * y;
+                // `:250`: `new Vector2(0f, 2f).RotatedBy(ang)` — double
+                // `Math.Cos/Sin` narrowed to f32 (c20079): `(-2*sin, 2*cos)`.
+                let sin_a = (ang as f64).sin() as f32;
+                let cos_a = (ang as f64).cos() as f32;
+                let off = Vec2::new(-2.0 * sin_a, 2.0 * cos_a) * y;
+                // Logical position lifted to device px by the background
+                // matrix zoom (`Main.cs:63703`), the `push_screen_rot` divide
+                // cancels it back (the `draw_balloons_band` shape).
+                let draw_pos = position + off;
                 push_screen_rot(
                     r,
                     camera,
                     zoom,
                     screen,
-                    [position.x + off.x, position.y + off.y],
+                    [draw_pos.x * zoom, draw_pos.y * zoom],
                     size,
                     uv,
                     glow,
@@ -465,7 +482,7 @@ impl LanternSky {
                 body_c[2] as f32 / 255.0,
                 body_c[3] as f32 / 255.0,
             ];
-            push_screen_rot(r, camera, zoom, screen, [position.x, position.y], size, uv, body_tint, l.rotation);
+            push_screen_rot(r, camera, zoom, screen, [position.x * zoom, position.y * zoom], size, uv, body_tint, l.rotation);
         }
     }
 }

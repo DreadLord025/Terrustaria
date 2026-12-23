@@ -756,11 +756,11 @@ pub(crate) fn fairy_weapon_bounce(
         p.pos = position;
         p.vel = velocity;
         if p.friendly || p.hostile {
-            crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, false);
+            crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, rng, false);
         }
         let cut_roll = rng.next_range(0, 3);
         if cut_roll == 0 && (p.friendly || p.hostile) {
-            crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, true);
+            crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, rng, true);
         }
         // `:18609-18619` — the 931/1039 arm inside `if (flag)`: reflect each
         // blocked axis at −1×last.

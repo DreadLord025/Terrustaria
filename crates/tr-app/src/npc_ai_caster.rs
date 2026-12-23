@@ -26,12 +26,13 @@
 //! they land with their kinds.
 //!
 //! DEAD REFERENCE (code-only mode). The live caster path is
-//! `npc.rs::update_caster` → `npc_ai_bat::ai_style_8_step` (`npc.rs:26204`),
+//! `npc.rs::update_caster` → `npc_ai_bat::ai_style_8_step`,
 //! a second complete port of this same C# arm that also covers the kinds
 //! this module skips (RuneWizard 172, the 281-286 dungeon casters,
 //! LibrarianSkeleton 693). [`caster_ai`] below has NO production caller:
-//! `npc_ai.rs:1424` records that the caster functions moved to
-//! `npc_ai_bat.rs`, and no `caster_cycle` exists in the tree. The module is
+//! `npc_ai.rs` records (its S1-D-3 moved-to note) that the caster functions
+//! moved to `npc_ai_bat.rs` (`ai_style_8_step` + `attempt_find_teleport_spot`),
+//! and no `caster_cycle` exists in the tree. The module is
 //! kept as a reference (`pub fn caster_ai` is an `anchors.txt` marker), NOT
 //! wired — swapping it in would add the skipped arrival-burst / ambient /
 //! Djinn-volley draws and break determinism (docs/ANALYSIS.md "The caster
@@ -42,7 +43,7 @@
 //! caller's, NOT this module's (the faithful arm never integrates).
 //!
 //! RNG by construction (every `Main.rand` draw on the ported paths, in
-//! order; `UnifiedRandom.cs:120-141` via `tr_core::UnifiedRandom`):
+//! order; `Utilities/UnifiedRandom.cs:121-142` via `tr_core::UnifiedRandom`):
 //! 1. Teleport-arrival bursts (`:20925-21077`): types
 //!    29/45 draw `Next(1, 3)` 50× per burst (the scale ARGUMENT — evaluated
 //!    even when `Dust.NewDust` culls), two bursts = exactly 100 draws on
@@ -66,7 +67,7 @@
 //! arithmetic, `TargetClosest` is RNG-free (`NPC.cs:78605-78619`). The
 //! witness tests below pin the stream position for each case (written,
 //! NOT run — code-only mode).
-#![allow(dead_code)] // wiring lands with the update_caster migration
+#![allow(dead_code)] // reference only, excluded from wiring (W4-d128)
 
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
@@ -114,8 +115,10 @@ pub enum CasterShot {
     /// the `ai3` payload (`flag4 ? 1 : 0` for the Dark Caster, else 0).
     Sphere { npc_type: i32, x: i32, y: i32, ai3: f32 },
     /// `Projectile.NewProjectile` type 596, the Djinn's curse volley
-    /// (`NPC.cs:21241`): damage 0, knockback 1, `ai1 = this.target`,
-    /// zero velocity, spawned at the tile centre `(x*16+8, y*16+8)`.
+    /// (`NPC.cs:21241`): damage 0, knockback 1, `ai0 = this.target` (the
+    /// trailing positional argument after Owner, Projectile.cs:10929; ai1 is
+    /// projectile 596's own spin counter), zero velocity, spawned at the
+    /// tile centre `(x*16+8, y*16+8)`.
     Curse { x: f32, y: f32, target: i32 },
 }
 
@@ -148,7 +151,7 @@ pub fn global_firing_distance_check(shoot_x: f32, shoot_y: f32, target_x: f32, t
 }
 
 /// `Collision.SolidTiles(startX, endX, startY, endY)`
-/// (`Collision.cs:3455-3488`): out-of-bounds counts as SOLID (the four
+/// (`Collision.cs:3468-3501`): out-of-bounds counts as SOLID (the four
 /// early returns), and the per-tile test is
 /// `active && !inActive && tileSolid && !tileSolidTop` — platforms do NOT
 /// block the body space.
@@ -177,7 +180,8 @@ pub(crate) fn solid_tiles(world: &World, x0: i32, x1: i32, y0: i32, y1: i32) -> 
 /// target tile): range 20 (the parameter default — num91 is the windup,
 /// NOT the radius), telefrag 5 tiles, fluff 1, not centred, not in-air.
 ///
-/// Faithful details the live `npc_ai.rs::find_teleport_spot` drops:
+/// Faithful details the live `npc_ai_bat.rs::attempt_find_teleport_spot` /
+/// `ai_style_8_step` port drops:
 /// * the >2000-px Manhattan bail (`:18992-18996`) — `num3 = 100` skips the
 ///   whole loop, ZERO draws;
 /// * the dungeon-wall gate (`:19008-19014`) for 32/281-286/693 with the
@@ -213,6 +217,10 @@ fn find_teleport_spot(
         let y_start = rng.next_range(target_tile.1 - radius, target_tile.1 + radius + 1);
         for i in y_start..target_tile.1 + radius {
             // `:19003-19006` — the caster's own ±1 box, then !nactive.
+            // Deliberate bounds-safety deviation (docs/ANALYSIS.md): C#
+            // indexes the raw Main.tile[,] unguarded and would throw on an
+            // OOB candidate near a world edge; world.tile() returns None,
+            // so OOB counts as non-nactive air (wall 0, no lava).
             if (i >= num2 - 1 && i <= num2 + 1 && x >= num - 1 && x <= num + 1)
                 || !world.tile(x, i)
                     .is_some_and(|t| t.active() && !t.inactive())
@@ -454,8 +462,8 @@ pub fn caster_ai(npc: &mut Npc, env: &CasterEnv<'_>, rng: &mut UnifiedRandom) ->
         // `:21175-21179` — num91 is ONLY the post-teleport windup
         // (`ai[1] = num91`, `:21187`); the search call `:21183` passes
         // just (destination, num89, num90), so rangeFromTargetTile takes
-        // its DEFAULT 20 (`:18985`) for EVERY type — the live
-        // CasterParams::FIRE_IMP.teleport_radius = 5 is a defect.
+        // its DEFAULT 20 (`:18985`) for EVERY type (the live
+        // npc_ai_bat.rs step passes 20 the same way).
         let num88 = if net_id == 24 { 5 } else { 20 };
         // `:21180` — 693's book search first (unported skip).
         if let Some((tx, ty)) =

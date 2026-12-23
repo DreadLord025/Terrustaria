@@ -13,8 +13,8 @@
 //!   gate (`screenWidth + 17*16`), the ±17-tile window, the per-cell
 //!   `Next(4)` roll FIRST (the `&&` head — consumed for EVERY cell), the
 //!   17-tile radius, the world bounds, the active + `IsTileSpelunkable`
-//!   tile test, the dust 204 spark (skipped body, its six NewDust draws
-//!   consumed).
+//!   tile test, the dust 204 spark (wired through `ProjDust`:
+//!   `projectile_dust::style90_lantern_spark_492(world, d, tx, ty)`).
 //! * `:32959-32984` — the hover: the owner-centre offset (+40·direction,
 //!   −40), the >1000 teleport (the stale vector/length keep driving the
 //!   accel — the C# does not recompute), the >200 speed ramp +
@@ -36,10 +36,6 @@
 //!
 //! Documented deviations (W4-d9, code-only):
 //! * the light (`:32933`) is skipped — the ProjLight seam owns lights;
-//! * the scan's dust 204 body (`:32949-32953`) is a skipped visual (no dust
-//!   layer), but its `Dust.NewDust` six-draw default block IS consumed, in C#
-//!   order after the cell's explicit `Main.rand.Next(4)` roll (the style-81/86
-//!   `new_dust_draws` shape);
 //! * the scan gate's `Main.player[Main.myPlayer].Center` folds onto the
 //!   owner snapshot: the port simulates only the local owner's slots
 //!   single-player (`Projectile.cs:17210`'s owner gate), so owner ==
@@ -120,23 +116,9 @@ fn center(p: &Projectile) -> Vec2 {
 }
 
 /// `Dust.NewDust(new Vector2(num754 * 16, num755 * 16), 16, 16, 204, 0f, 0f,
-/// 150, default, 0.3f)` (`Projectile.cs:32949`) — its six default-block draws
-/// (`Dust.cs:177-180`, `:182`, `:197`) for the 16×16 box (dimensions clamped to ≥ 5,
-/// `:160-169`). The dust-204 body is a skipped visual and draws nothing
-/// itself: `fadeIn`, `velocity *= 0.1f` and `noLight` (`:32950-32953`) are
-/// plain writes; `ChildSafety.Disabled` is true (`ChildSafety.cs:33`), so the
-/// dangerous-dust re-roll is skipped; type 204 hits none of the later
-/// per-type draw branches (`Dust.cs:221-259`). The pool-pressure band rolls
-/// (`Dust.cs:114-152`) depend on unmodelled `Main.dust` occupancy and stay
-/// with the dust layer (the style-81/86 assumption).
-fn style90_lantern_spark_492(rng: &mut dyn DropRng) {
-    let _ = rng.next_max(12); // `:177` position.X (`Next(16 - 4)`)
-    let _ = rng.next_max(12); // `:178` position.Y (`Next(16 - 4)`)
-    let _ = rng.next_range(-20, 21); // `:179` velocity.X
-    let _ = rng.next_range(-20, 21); // `:180` velocity.Y
-    let _ = rng.next_max(3); // `:182` frame.Y
-    let _ = rng.next_range(-20, 21); // `:197` scale
-}
+/// 150, default, 0.3f)` (`Projectile.cs:32949-32953`) lives in
+/// `projectile_dust::style90_lantern_spark_492` (the real NewDust body on the
+/// pass pool: fadeIn 0.75, velocity *= 0.1, noLight).
 
 /// The arm's `Main.player[owner]` snapshot (the `SpearOwner` seam shape):
 /// the centre, the direction, the death flag and the `magicLantern`
@@ -151,14 +133,14 @@ pub(crate) struct LanternOwner {
 }
 
 /// `AI()`'s aiStyle-90 arm (`Projectile.cs:32910-33038`). `screen_width` is
-/// `Main.screenWidth` (the pool's `set_screen_width` seam), `rng` the
-/// `UpdateProjectiles` stream.
+/// `Main.screenWidth` (the pool's `set_screen_width` seam), `d` the pass's
+/// `ProjDust` (pool + context + the `UpdateProjectiles` stream).
 pub(crate) fn ai_magic_lantern(
     p: &mut Projectile,
     world: &World,
     owner: LanternOwner,
     screen_width: i32,
-    rng: &mut dyn DropRng,
+    d: &mut crate::projectile_dust::ProjDust,
 ) {
     // `:32912-32915` — the owner-death kill. NO return: the C# keeps
     // walking the arm on the dead slot (the writes are harmless).
@@ -202,7 +184,7 @@ pub(crate) fn ai_magic_lantern(
                 for num755 in (num753 - num751)..=(num753 + num751) {
                     // `:32947` — the Next(4) roll is the && HEAD: consumed
                     // for EVERY cell, before the radius/bounds/tile tests.
-                    let roll = rng.next_range(0, 4);
+                    let roll = d.rng.next_range(0, 4);
                     let radius =
                         Vec2::new((num752 - num754) as f32, (num753 - num755) as f32).length();
                     if roll == 0
@@ -214,10 +196,12 @@ pub(crate) fn ai_magic_lantern(
                     {
                         if let Some(t) = world.tile(num754, num755) {
                             if t.active() && is_tile_spelunkable(t.kind, t.frame_x, t.frame_y) {
-                                // `:32949-32953` — the dust 204 spark. The
-                                // body is a skipped visual; the six NewDust
-                                // draws ride the stream after the cell roll.
-                                style90_lantern_spark_492(rng);
+                                // `:32949-32953` — the dust 204 spark: the
+                                // real NewDust body (fadeIn 0.75, vel×0.1,
+                                // noLight) on the pass pool.
+                                crate::projectile_dust::style90_lantern_spark_492(
+                                    world, d, num754, num755,
+                                );
                             }
                         }
                     }
@@ -349,6 +333,19 @@ mod tests {
         World::new("t".into(), 64, 64)
     }
 
+    /// Runs `ai_magic_lantern` on the pass's `ProjDust` (permissive ctx: the
+    /// whole world on-screen, the full budget — dust never culls).
+    fn run_ai(p: &mut Projectile, w: &World, o: LanternOwner, rng: &mut dyn DropRng) {
+        let mut pool = tr_core::particles::DustPool::new();
+        let dc = tr_core::particles::SpawnCtx {
+            screen_size: Vec2::new(3200.0, 3200.0),
+            max_dust_to_draw: 6000,
+            ..Default::default()
+        };
+        let mut d = crate::projectile_dust::ProjDust { pool: &mut pool, ctx: &dc, rng };
+        ai_magic_lantern(p, w, o, 1280, &mut d);
+    }
+
     /// The row matches `SetDefaults` verbatim (`Projectile.cs:5683-5692`).
     #[test]
     fn w4_d9_the_lantern_row_matches_set_defaults() {
@@ -396,7 +393,7 @@ mod tests {
         let mut o = owner_at(p.pos.x + 9.0, p.pos.y + 16.0);
         o.dead = true;
         let mut rng = Recorder { draws: Vec::new() };
-        ai_magic_lantern(&mut p, &w, o, 1280, &mut rng);
+        run_ai(&mut p, &w, o, &mut rng);
         assert!(!p.active, "the dead owner kills the lantern");
     }
 
@@ -408,7 +405,7 @@ mod tests {
         let mut o = owner_at(p.pos.x + 9.0, p.pos.y + 16.0);
         o.magic_lantern = true;
         let mut rng = Recorder { draws: Vec::new() };
-        ai_magic_lantern(&mut p, &w, o, 1280, &mut rng);
+        run_ai(&mut p, &w, o, &mut rng);
         assert_eq!(p.time_left, 2);
         assert!(p.active);
     }
@@ -421,7 +418,7 @@ mod tests {
         let w = empty_world();
         let o = owner_at(p.pos.x + 9.0 + 2000.0, p.pos.y + 16.0);
         let mut rng = Recorder { draws: Vec::new() };
-        ai_magic_lantern(&mut p, &w, o, 1280, &mut rng);
+        run_ai(&mut p, &w, o, &mut rng);
         assert_eq!(
             p.pos,
             o.center - Vec2::new(9.0, 16.0),
@@ -441,7 +438,7 @@ mod tests {
         let w = empty_world();
         let o = owner_at(32.0 * TILE_PX, 32.0 * TILE_PX);
         let mut rng = Recorder { draws: Vec::new() };
-        ai_magic_lantern(&mut p, &w, o, 1280, &mut rng);
+        run_ai(&mut p, &w, o, &mut rng);
         assert_eq!(p.local_ai[0], 0.0, "the counter resets");
         assert_eq!(rng.draws.len(), 35 * 35, "one roll per window cell");
         assert!(rng.draws.iter().all(|&d| d == (0, 4)), "every draw is Next(4)");
@@ -478,7 +475,7 @@ mod tests {
         w.tiles[i].flags |= FLAG_ACTIVE;
         let o = owner_at(32.0 * TILE_PX, 32.0 * TILE_PX);
         let mut rng = Zeroing { draws: Vec::new() };
-        ai_magic_lantern(&mut p, &w, o, 1280, &mut rng);
+        run_ai(&mut p, &w, o, &mut rng);
         assert_eq!(rng.draws.len(), 35 * 35 + 6, "the cell rolls + one spark");
         // The spark's six draws land MID-STREAM, not after the last cell: the
         // centre cell (32, 32) has the 0-based roll index
@@ -508,14 +505,14 @@ mod tests {
         p.pos = Vec2::new(280.0 - 9.0, 160.0 - 16.0); // centre (280, 160)
         let o = owner_at(380.0, 160.0); // 100 px away, across the wall
         let mut rng = Recorder { draws: Vec::new() };
-        ai_magic_lantern(&mut p, &w, o, 1280, &mut rng);
+        run_ai(&mut p, &w, o, &mut rng);
         assert!(!p.tile_collide, "the wall fails CanHit");
 
         let mut p2 = proj();
         p2.pos = Vec2::new(280.0 - 9.0, 160.0 - 16.0);
         let w2 = empty_world();
         let mut rng2 = Recorder { draws: Vec::new() };
-        ai_magic_lantern(&mut p2, &w2, o, 1280, &mut rng2);
+        run_ai(&mut p2, &w2, o, &mut rng2);
         assert!(p2.tile_collide, "open air keeps tileCollide");
     }
 
@@ -531,12 +528,12 @@ mod tests {
         let o = owner_at(c.x - 40.0, c.y + 40.0);
         p.rot = 0.005;
         let mut rng = Recorder { draws: Vec::new() };
-        ai_magic_lantern(&mut p, &w, o, 1280, &mut rng);
+        run_ai(&mut p, &w, o, &mut rng);
         assert_eq!(p.rot, 0.0, "the ±0.01 snap");
         p.rot = 1.0;
         p.frame_counter = 0; // isolate the 7-tick cycle from the snap call
         for _ in 0..7 {
-            ai_magic_lantern(&mut p, &w, o, 1280, &mut rng);
+            run_ai(&mut p, &w, o, &mut rng);
         }
         assert!((p.rot - 1.0 * 0.9f32.powi(7)).abs() < 1e-6, "the ×0.9 decay");
         assert_eq!(p.frame, 1, "the 7th idle tick rolls the frame");
@@ -555,15 +552,15 @@ mod tests {
         let mut rng = Recorder { draws: Vec::new() };
         // 3.14f32 > 3.14 (double): unwrap, then decay (not in ±0.01).
         p.rot = 3.14f32;
-        ai_magic_lantern(&mut p, &w, o, 1280, &mut rng);
+        run_ai(&mut p, &w, o, &mut rng);
         assert_eq!(p.rot, (3.14f32 - 6.28f32) * 0.9f32, "the f32 3.14 unwraps");
         // 0.01f32 < 0.01 (double): the zero-snap fires.
         p.rot = 0.01f32;
-        ai_magic_lantern(&mut p, &w, o, 1280, &mut rng);
+        run_ai(&mut p, &w, o, &mut rng);
         assert_eq!(p.rot, 0.0, "the f32 0.01 snaps");
         // -0.01f32 > -0.01 (double): the zero-snap fires.
         p.rot = -0.01f32;
-        ai_magic_lantern(&mut p, &w, o, 1280, &mut rng);
+        run_ai(&mut p, &w, o, &mut rng);
         assert_eq!(p.rot, 0.0, "the f32 -0.01 snaps");
     }
 }

@@ -31,6 +31,10 @@ pub struct TextBox {
     pub large: bool,
     /// `_textScale` — the base panel's scale.
     pub text_scale: f32,
+    /// `HideContents` (`UITextPanel.cs:24`): mask the drawn text and the
+    /// caret's measured prefix with `'*'` per UTF-16 code unit
+    /// (`UITextPanel.cs:149-155`, `UITextBox.cs:103-107`).
+    pub hide_contents: bool,
 }
 
 impl TextBox {
@@ -45,6 +49,7 @@ impl TextBox {
             hide_self: false,
             large,
             text_scale,
+            hide_contents: false,
         };
         b.set_text(text);
         b
@@ -68,26 +73,40 @@ impl TextBox {
         self.max_length = max_length;
     }
 
+    /// `UITextPanel.DrawText`'s masking (`UITextPanel.cs:149-155`): with
+    /// `HideContents` the drawn string is `'*'` repeated `Text.Length`
+    /// (UTF-16 code units) times.
+    pub fn display_text(&self) -> String {
+        if self.hide_contents {
+            "*".repeat(Self::utf16_len(&self.text))
+        } else {
+            self.text.clone()
+        }
+    }
+
+    /// `UITextBox.DrawSelf`'s caret measure string (`UITextBox.cs:102-107`):
+    /// the display text's first `_cursor` UTF-16 code units (C#
+    /// `Substring(0, _cursor)` over the masked string when `HideContents`).
+    pub fn caret_prefix(&self) -> String {
+        let shown = self.display_text();
+        let cut = self.cursor.min(Self::utf16_len(&shown));
+        let units: Vec<u16> = shown.encode_utf16().take(cut).collect();
+        String::from_utf16_lossy(&units)
+    }
+
     /// `Write` (`:38-42`): insert at the cursor, advance by the inserted
     /// length — **through `SetText`**, so the insert trims to the cap and
     /// the cursor clamps (`:40` calls the override, not the base).
     pub fn write(&mut self, text: &str) {
         let units: Vec<u16> = self.text.encode_utf16().collect();
         let ins: Vec<u16> = text.encode_utf16().collect();
-        let mut at = self.cursor.min(units.len());
-        // `string.Insert` never splits a pair: `CursorRight`/`CursorLeft` walk
-        // code UNITS, so the cursor can park between a high and a low
-        // surrogate. Snap the insert to the pair's start — otherwise the
-        // `from_utf16_lossy` rejoin below replaces BOTH orphaned halves with
-        // U+FFFD (the C# keeps the lone surrogate units). One guarded step is
-        // the closest lossless form without WTF-16 storage.
-        if at > 0
-            && at < units.len()
-            && (0xD800..=0xDBFF).contains(&units[at - 1])
-            && (0xDC00..=0xDFFF).contains(&units[at])
-        {
-            at -= 1;
-        }
+        let at = self.cursor.min(units.len());
+        // `Text.Insert(_cursor, text)` (`:40`) inserts at the raw UTF-16
+        // code-unit index, even between the halves of a surrogate pair
+        // (`CursorLeft`/`CursorRight` walk code units). Rust's `String` cannot
+        // hold the two lone halves, so the lossy rejoin yields U+FFFD for each
+        // — the documented residual deviation (docs/ANALYSIS.md); the insert
+        // index and the cursor below match the C#.
         let mut joined = units[..at].to_vec();
         joined.extend_from_slice(&ins);
         joined.extend_from_slice(&units[at..]);
@@ -178,16 +197,34 @@ mod tests {
         assert_eq!(b.cursor, 6, "SetText's clamp then Write's `+= text.Length`");
     }
 
-    /// `Write` (`:38-42`) — a cursor parked between a surrogate pair (the
-    /// code-UNIT walks can stop there) snaps the insert to the pair's start,
-    /// so the lossy rejoin keeps the emoji instead of two U+FFFD.
+    /// `Write` (`:38-42`) at a cursor parked between a surrogate pair (the
+    /// code-UNIT walks can stop there): C# `string.Insert` inserts at the raw
+    /// UTF-16 index, splitting the pair; Rust's `String` cannot hold the two
+    /// lone halves, so the lossy rejoin yields U+FFFD each (the documented
+    /// deviation, docs/ANALYSIS.md). Index and cursor match the C#.
     #[test]
-    fn write_never_splits_a_surrogate_pair() {
+    fn write_inserts_at_the_raw_utf16_index_between_surrogates() {
         let mut b = TextBox::new("a😀b", 1.0, false);
         b.cursor = 2; // between the high and the low surrogate
         b.write("x");
-        assert_eq!(b.text, "ax😀b");
+        assert_eq!(b.text, "a\u{FFFD}x\u{FFFD}b");
         assert_eq!(b.cursor, 3, "the raw insert length still advances");
+    }
+
+    /// `HideContents` (`UITextPanel.cs:24`, `:149-155`, `UITextBox.cs:102-107`):
+    /// masks the drawn text and the caret prefix with `'*'` per UTF-16 unit.
+    #[test]
+    fn hide_contents_masks_text_and_the_caret_prefix() {
+        let mut b = TextBox::new("ab😀", 1.0, false);
+        b.cursor = 4;
+        assert_eq!(b.display_text(), "ab😀");
+        assert_eq!(b.caret_prefix(), "ab😀");
+        b.hide_contents = true;
+        assert_eq!(b.display_text(), "****", "4 UTF-16 units -> 4 '*'");
+        b.cursor = 2;
+        assert_eq!(b.caret_prefix(), "**");
+        b.cursor = 4;
+        assert_eq!(b.caret_prefix(), "****");
     }
 
     /// `Backspace`/cursor walks (`:56-78`): backspace drops the LAST char

@@ -1,27 +1,30 @@
 //! The loadout buttons beside the equipment column — `Main.DrawLoadoutButtons`
-//! (`Main.cs:41935-41991`). Three 32x32 buttons on the `Extra_259` sheet
+//! (`Main.cs:43033-43089`). Three 32x32 buttons on the `Extra_259` sheet
 //! (`Frame(3, 3, frameX, i)`: frameX 0 idle / 1 active / 2 hover-overlay,
-//! frameY the loadout index), drawn at `screenWidth - 44`, stacked 36 px apart
-//! from `inventoryTop`. Hovering lerps the button's loadout colour toward white
-//! and shows the `UI.LoadoutN` mouse text; a left press-edge switches the set
-//! (`Player.TrySwitchingLoadout`, `Player.cs:5661`). The hover state drives the
-//! 12 cue through `Main.DoStatefulTickSound` (`Main.cs:3249-3259`).
+//! frameY the loadout index), drawn at `screenWidth - 40` (anchor X
+//! `screenWidth - 44`, width 4: `Main.cs:43045`, `:43049`, `:43058`), stacked
+//! 36 px apart from `inventoryTop`. Hovering shows the `UI.LoadoutN` mouse text
+//! and the `OurFavoriteColor` overlay; a left press-edge switches the set
+//! (`Player.TrySwitchingLoadout`, `Player.cs:5658`). The hover state drives the
+//! 12 cue through `Main.DoStatefulTickSound` (`Main.cs:3449-3471`). The per-button
+//! `UILinkPointNavigator.SetPosition(312 + i, centre)` (`Main.cs:43086`) has no
+//! consumer while the navigator is unported (see [`button_center`]).
 
 use tr_render::SpriteRenderer;
 
 use crate::assets;
 use crate::ui::color;
 
-/// `Main.cs:41954-41955`: `num5 = 32` (button size), `num6 = 4` (gap).
+/// `Main.cs:43052-43053`: `num5 = 32` (button size), `num6 = 4` (gap).
 const BUTTON: f32 = 32.0;
 const GAP: f32 = 4.0;
-/// `Main.cs:41017`: `Main.inventoryScale = 0.85f`.
+/// `Main.cs:42103`: `Main.inventoryScale = 0.85f`.
 const INVENTORY_SCALE: f32 = 0.85;
 
 /// `Main.DrawLoadoutButtons`'s row count (`Main.cs:43035-43044`):
 /// `int num = 10; if (!demonHeartSlotAvailable) num--; if (!masterModeSlotAvailable) num--;`
 /// — the live flags are `ExtraAccessoryShow::of(player).demon_heart`/`.master`
-/// (`ui/inventory.rs:173-192`, `Main.cs:41381-41382`, `:42470-42471`).
+/// (`ui/inventory.rs:173-192`, `Main.cs:42470-42471`).
 pub fn row_count(demon_heart_slot_available: bool, master_mode_slot_available: bool) -> i32 {
     let mut num = 10;
     if !demon_heart_slot_available {
@@ -58,44 +61,59 @@ pub fn button_rect(screen_w: f32, base_y: f32, rows: i32, i: usize) -> [f32; 4] 
     ]
 }
 
-/// `rectangle2.Contains(Main.MouseScreen.ToPoint())` (`Main.cs:43063`) —
-/// `Rectangle.Contains` excludes the right/bottom edges. `rows` is [`row_count`].
-pub fn button_hit_rows(screen_w: f32, base_y: f32, rows: i32, mouse: [f32; 2]) -> Option<usize> {
+/// `rectangle2.Contains(Main.MouseScreen.ToPoint()) &&
+/// !PlayerInput.IgnoreMouseInterface` (`Main.cs:43063`): `Rectangle.Contains`
+/// excludes the right/bottom edges and `ToPoint()` truncates the mouse to
+/// integers; `None` while the interface ignores the mouse. `rows` is
+/// [`row_count`].
+pub fn button_hit_rows(
+    screen_w: f32,
+    base_y: f32,
+    rows: i32,
+    mouse: [f32; 2],
+    ignore_mouse_interface: bool,
+) -> Option<usize> {
+    if ignore_mouse_interface {
+        return None;
+    }
+    let (mx, my) = (mouse[0] as i32, mouse[1] as i32);
     for i in 0..3 {
         let r = button_rect(screen_w, base_y, rows, i);
-        if mouse[0] >= r[0]
-            && mouse[0] < r[0] + r[2]
-            && mouse[1] >= r[1]
-            && mouse[1] < r[1] + r[3]
-        {
+        let (rx, ry) = (r[0] as i32, r[1] as i32);
+        if mx >= rx && mx < rx + r[2] as i32 && my >= ry && my < ry + r[3] as i32 {
             return Some(i);
         }
     }
     None
 }
 
-/// [`button_hit_rows`] from `(screen_w, base_y, mouse)` alone — the 8-row
-/// fallback (`row_count(false, false)`). The live callers (`ui/mod.rs:1523`,
-/// `app/clicks.rs:5020`) still call this without the `ExtraAccessoryShow`
-/// flags; threading them through is a caller-side follow-up (F058 PARTIAL).
-pub fn button_hit(screen_w: f32, base_y: f32, mouse: [f32; 2]) -> Option<usize> {
-    button_hit_rows(screen_w, base_y, row_count(false, false), mouse)
+/// [`button_hit_rows`] with the row count, mouse and
+/// `PlayerInput.IgnoreMouseInterface` supplied by the caller (the live
+/// `ExtraAccessoryShow::of(player)` flags give `rows`).
+pub fn button_hit(
+    screen_w: f32,
+    base_y: f32,
+    rows: i32,
+    mouse: [f32; 2],
+    ignore_mouse_interface: bool,
+) -> Option<usize> {
+    button_hit_rows(screen_w, base_y, rows, mouse, ignore_mouse_interface)
 }
 
-/// `ItemSlot.ShiftHueByLoadout` (`ItemSlot.cs:2829-2832`):
+/// `ItemSlot.ShiftHueByLoadout` (`ItemSlot.cs:2835-2838`):
 /// `(hue + loadoutIndex / 8f) % 1f`.
 pub fn shift_hue_by_loadout(hue: f32, loadout_index: usize) -> f32 {
     (hue + loadout_index as f32 / 8.0) % 1.0
 }
 
-/// `ItemSlot.GetLoadoutColor` (`ItemSlot.cs:2834-2837`):
+/// `ItemSlot.GetLoadoutColor` (`ItemSlot.cs:2840-2843`):
 /// `Main.hslToRgb(ShiftHueByLoadout(0.41f, i), 0.7f, 0.5f)`.
 pub fn loadout_color(loadout_index: usize) -> [u8; 4] {
     color::hsl_to_rgb(shift_hue_by_loadout(0.41, loadout_index) as f64, 0.7, 0.5, 255)
 }
 
-/// `Utils.Frame(3, 3, frameX, frameY)` (`Utils.cs:1344`) over the `Extra_259`
-/// sheet, drawn centred in `rect` at scale 1 (`Main.cs:41981-41986`).
+/// `Utils.Frame(3, 3, frameX, frameY)` (`Utils.cs:1381`) over the `Extra_259`
+/// sheet, drawn centred in `rect` at scale 1 (`Main.cs:43079-43085`).
 fn draw_button_frame(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -128,33 +146,39 @@ fn draw_button_frame(
     );
 }
 
-/// `Main.DrawLoadoutButtons` (`Main.cs:41935-41991`): the three buttons. The
-/// base frame is drawn in `Color.White` (`:41982`); a hovered button overlays
-/// frame 2 in `Main.OurFavoriteColor` (`:41985-41986`). Returns the hovered
-/// index (`state`, -1 = none) for `DoStatefulTickSound` (`:41990`).
-/// `PlayerInput.IgnoreMouseInterface` is not ported (always false).
+/// `Main.DrawLoadoutButtons` (`Main.cs:43033-43089`): the three buttons. The
+/// base frame is drawn in `Color.White` (`:43080`); a hovered button overlays
+/// frame 2 in `Main.OurFavoriteColor` (`:43083-43084`) only while
+/// `!PlayerInput.IgnoreMouseInterface` (`:43063`). Returns the hovered index
+/// (`state`, -1 = none) for `DoStatefulTickSound` (`:43088`). The
+/// `UILinkPointNavigator.SetPosition(312 + i, centre)` call (`:43086`) awaits
+/// the unported navigator; [`button_center`] exposes the centres for it.
+#[allow(clippy::too_many_arguments)]
 pub fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     screen_w: f32,
     base_y: f32,
+    rows: i32,
     current_loadout: usize,
     mouse: [f32; 2],
+    ignore_mouse_interface: bool,
 ) -> i32 {
     draw_rows(
         r,
         lookups,
         screen_w,
         base_y,
-        row_count(false, false),
+        rows,
         current_loadout,
         mouse,
+        ignore_mouse_interface,
     )
 }
 
-/// [`draw`] with the C# row count (`rows` = [`row_count`]); the live
-/// `ExtraAccessoryShow` flags are threaded here by the caller follow-up
-/// (`ui/inventory.rs:1325`).
+/// [`draw`] with the C# row count (`rows` = [`row_count`] from the live
+/// `ExtraAccessoryShow` flags) and `ignore_mouse_interface` =
+/// `PlayerInput.IgnoreMouseInterface` (`Main.cs:43063`).
 #[allow(clippy::too_many_arguments)]
 pub fn draw_rows(
     r: &mut SpriteRenderer,
@@ -164,17 +188,18 @@ pub fn draw_rows(
     rows: i32,
     current_loadout: usize,
     mouse: [f32; 2],
+    ignore_mouse_interface: bool,
 ) -> i32 {
     let Some(sheet) = lookups.extra_259 else {
         return -1;
     };
-    let hovered = button_hit_rows(screen_w, base_y, rows, mouse);
+    let hovered = button_hit_rows(screen_w, base_y, rows, mouse, ignore_mouse_interface);
     for i in 0..3usize {
         let rect = button_rect(screen_w, base_y, rows, i);
         let frame_x = if i == current_loadout { 1 } else { 0 };
         draw_button_frame(r, lookups, &sheet, rect, frame_x, i as u32, [1.0; 4]);
         if hovered == Some(i) {
-            // `Main.OurFavoriteColor = (255, 231, 69)` (`Main.cs:66748`).
+            // `Main.OurFavoriteColor = (255, 231, 69)` (`Main.cs:892`).
             draw_button_frame(
                 r,
                 lookups,
@@ -189,13 +214,21 @@ pub fn draw_rows(
     hovered.map_or(-1, |i| i as i32)
 }
 
-/// The hovered button's `UI.LoadoutN` mouse text (`Main.cs:41972`,
+/// `rectangle2.Center.ToVector2()` — the loadout button `i`'s centre, the
+/// position `UILinkPointNavigator.SetPosition(312 + i, ...)` registers each
+/// frame (`Main.cs:43086`).
+pub fn button_center(screen_w: f32, base_y: f32, rows: i32, i: usize) -> [f32; 2] {
+    let r = button_rect(screen_w, base_y, rows, i);
+    [r[0] + r[2] * 0.5, r[1] + r[3] * 0.5]
+}
+
+/// The hovered button's `UI.LoadoutN` mouse text (`Main.cs:43070`,
 /// `Language.GetTextValue("UI.Loadout" + (i + 1))`).
 pub fn hover_label(i: usize) -> String {
     crate::lang::text(&format!("UI.Loadout{}", i + 1))
 }
 
-/// `ItemSlot.canLoadoutShareAt` (`ItemSlot.cs:395-399`): the equip contexts
+/// `ItemSlot.canLoadoutShareAt` (`ItemSlot.cs:367-371`): the equip contexts
 /// 8/9/10/11/12 (armour, vanity, accessories, vanity accessories, dye) carry
 /// the loadout-share flag in place of the grid favourite.
 pub fn can_loadout_share_at(context: i32) -> bool {
@@ -203,11 +236,11 @@ pub fn can_loadout_share_at(context: i32) -> bool {
 }
 
 /// The share-badge sheet's slot in `Lookups::loadout_share_badges`
-/// (`ItemSlot.cs:2736`/`:2743`): the live-item badge is
+/// (`ItemSlot.cs:2737`/`:2746`): the live-item badge is
 /// `(int)MathHelper.Clamp(310 + num18, 310, 312)` with `num18 =
-/// CurrentLoadoutIndex` (`:2487`); the shared-ghost badge is
+/// CurrentLoadoutIndex` (`:2471`); the shared-ghost badge is
 /// `(int)MathHelper.Clamp(313 + num16, 313, 315)` with `num16 =
-/// sharedFromLoadout` (`:2482`). The port's table indexes 0..5 = Extra_310..315,
+/// sharedFromLoadout` (`:2466`). The port's table indexes 0..5 = Extra_310..315,
 /// so the clamp's upper bound is the `min(2)` here (the indices are 0..2 by
 /// construction — the lower bound is a no-op).
 pub fn share_badge_index(loadout: usize, ghost: bool) -> usize {
@@ -220,7 +253,8 @@ mod tests {
     use super::*;
 
     /// W4-g55 — the button geometry at 1280x720, `inventoryTop = 174`:
-    /// `x = 1280 - 44 = 1236`, `y = 174 + 36*i`, 32x32 (`Main.cs:43045-43058`).
+    /// anchor `x = 1280 - 58 + 14 = 1236`, button `x = 1236 + 4 = 1240`,
+    /// `y = 174 + 36*i`, 32x32 (`Main.cs:43045-43058`).
     #[test]
     fn w4_g55_the_button_rects_match_the_csharp_layout() {
         let r0 = button_rect(1280.0, 174.0, 8, 0);
@@ -256,17 +290,27 @@ mod tests {
     /// the right/bottom edges (`Rectangle.Contains`).
     #[test]
     fn w4_g55_the_hit_test_picks_the_hovered_button() {
-        assert_eq!(button_hit(1280.0, 174.0, [1240.0, 180.0]), Some(0));
-        assert_eq!(button_hit(1280.0, 174.0, [1240.0, 215.0]), Some(1));
-        assert_eq!(button_hit(1280.0, 174.0, [1240.0, 250.0]), Some(2));
-        assert_eq!(button_hit(1280.0, 174.0, [1200.0, 180.0]), None);
+        assert_eq!(button_hit(1280.0, 174.0, 8, [1240.0, 180.0], false), Some(0));
+        assert_eq!(button_hit(1280.0, 174.0, 8, [1240.0, 215.0], false), Some(1));
+        assert_eq!(button_hit(1280.0, 174.0, 8, [1240.0, 250.0], false), Some(2));
+        assert_eq!(button_hit(1280.0, 174.0, 8, [1200.0, 180.0], false), None);
         // The right/bottom edges are excluded (the rect is 1240..1272).
-        assert_eq!(button_hit(1280.0, 174.0, [1272.0, 180.0]), None);
-        assert_eq!(button_hit(1280.0, 174.0, [1240.0, 206.0]), None);
+        assert_eq!(button_hit(1280.0, 174.0, 8, [1272.0, 180.0], false), None);
+        assert_eq!(button_hit(1280.0, 174.0, 8, [1240.0, 206.0], false), None);
+        // `!PlayerInput.IgnoreMouseInterface` (`Main.cs:43063`): the gate
+        // suppresses the hit even on a button.
+        assert_eq!(button_hit(1280.0, 174.0, 8, [1240.0, 180.0], true), None);
+        // `MouseScreen.ToPoint()` truncates: the right edge is an integer.
+        assert_eq!(button_hit(1280.0, 174.0, 8, [1271.9, 180.9], false), Some(0));
+        // The live row count never moves the visible rects (`Main.cs:43058`).
+        assert_eq!(button_hit(1280.0, 174.0, 10, [1240.0, 180.0], false), Some(0));
+        // `Main.cs:43086`: link point `312 + i` sits at the button centre.
+        assert_eq!(button_center(1280.0, 174.0, 8, 0), [1256.0, 190.0]);
+        assert_eq!(button_center(1280.0, 174.0, 8, 2), [1256.0, 262.0]);
     }
 
     /// W4-g55 — `GetLoadoutColor` shifts the 0.41 hue by `i/8`
-    /// (`ItemSlot.cs:2829-2837`); the three buttons are distinct colours.
+    /// (`ItemSlot.cs:2835-2843`); the three buttons are distinct colours.
     #[test]
     fn w4_g55_the_loadout_colours_shift_the_hue() {
         assert_eq!(shift_hue_by_loadout(0.41, 0), 0.41);
@@ -280,7 +324,7 @@ mod tests {
         assert_eq!(c0[3], 255);
     }
 
-    /// W4-g55 — the share-badge sheet pick (`ItemSlot.cs:2736`/`:2743`):
+    /// W4-g55 — the share-badge sheet pick (`ItemSlot.cs:2737`/`:2746`):
     /// the live-item badge is Extra_310+CurrentLoadoutIndex (table 0..2),
     /// the shared-ghost badge Extra_313+sharedFromLoadout (table 3..5);
     /// both clamp at the 3-loadout bound (`MathHelper.Clamp`).

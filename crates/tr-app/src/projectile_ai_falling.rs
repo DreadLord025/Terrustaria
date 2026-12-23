@@ -90,9 +90,11 @@
 //! (`:79288-79295`; 1.4.6.2 `Projectile.cs:79288-79295`), else the
 //! `Item.RequestNewItem` drop (`:79301-79308`). The flatten's
 //! `WorldGen.SlopeTile` Dig 0 cue at `(tx*16, (ty+1)*16)`
-//! (`WorldGen.cs:82291`) is omitted — c1932, BLOCKED cross-file:
-//! `death_place` returns ONE `place_cue` slot consumed at
-//! `projectile.rs:49727-49748`. The drop rides the pool's
+//! (`WorldGen.cs:82291`) rides `death_place`'s third return slot
+//! (`flatten_cue`, queued after `place_cue`), its `SquareTileFrame`
+//! (`:82292`) and `slope == 0` player lift (`:82294-82305`) run too; the
+//! tile walk queues one Dig 0 per flattened cell and the same lift through
+//! `wants_flatten_lift_cells`. The drop rides the pool's
 //! `pending_block_drops` intent (the `pending_catches` seam) — the pass
 //! drains it on the `UpdateItems` stream (`spawn_item_drop_px`).
 //!
@@ -109,9 +111,10 @@
 //! ai026_c precedent), the `GetCollisionParams` resize (no served kind
 //! overrides it), the `SlopeCollision` pass (the port's collision helper
 //! carries the slope triangles; the extra `correctSlopeCollision` pass is
-//! the recorded deferred layer), the `SlopeTile` fail-dust/reframe tails of
-//! the tile walk (the `CanPoundTile` gate is ported; the `effectOnly` dust
-//! and the `SquareTileFrame` cascade stay out).
+//! the recorded deferred layer), the `SlopeTile` `effectOnly` fail-dust
+//! (`WorldGen.cs:82289`) of the tile walk (the dust bodies skip; the
+//! `CanPoundTile` gate, the `SquareTileFrame` reframe and the slope == 0
+//! player lift are ported).
 //!
 //! CODE-ONLY MODE (W4-d1): the witness tests in `projectile.rs`
 //! (`w4_d1_falling_block_*`) are WRITTEN NOT RUN; every expected value is
@@ -196,11 +199,10 @@ pub(crate) fn ai010_owner_tile_walk(p: &mut Projectile, world: &mut World, local
                 // the cell (`WorldGen.cs:82294-82305`). The 16 px lift below runs
                 // regardless of the gate (the C# `position.Y -= 16f` is
                 // outside the return value, `:82279` vs `:59043`). The
-                // `effectOnly` fail-dust (`:82289`) and the `SquareTileFrame`
-                // tail (`:82292`) stay unported — no per-tick dust path here,
-                // and the reframe wants the `UnifiedRandom` stream this walk
-                // does not carry (ANALYSIS; BLOCKED-CROSSFILE —
-                // `square_tile_frame_default`'s signature).
+                // `effectOnly` fail-dust (`:82289`) stays the documented
+                // dust-skip (no per-tick dust path here); the `SquareTileFrame`
+                // tail (`:82292`) runs the deterministic legacy genRand
+                // stand-in below (the `death_place` flatten precedent).
                 if tr_core::edit::can_pound_tile(world, tx, ty, false, |_, _| false) {
                     if let Some(t) = world.tile_mut(tx, ty) {
                         t.flags &= !tr_core::tile::FLAG_HALF_BRICK;
@@ -212,6 +214,10 @@ pub(crate) fn ai010_owner_tile_walk(p: &mut Projectile, world: &mut World, local
                     // cue of a multi-cell box, drained in order before the
                     // single `wants_sound` slot (`forward_wants_sound`).
                     p.wants_sounds.push((0, 0, tx as f32 * 16.0, ty as f32 * 16.0, 0.0, 1.0));
+                    // `WorldGen.cs:82292` — `SquareTileFrame(i, j)` (the 3×3
+                    // reframe, the deterministic legacy genRand stand-in as in
+                    // `death_place`).
+                    let _ = tr_core::edit::square_tile_frame_default_legacy(world, tx, ty);
                     // `WorldGen.cs:82294-82305` — resulting slope 0: the
                     // intersecting player is lifted to the cell top
                     // (`gfxOffY += pos.Y + height - rect.Y; position.Y =
@@ -432,10 +438,10 @@ pub(crate) fn step(
         // BODIES are ported now (the shared `cut_tiles_in_flight_box`
         // walk — the box is `position + velocity`, pre-integration, the
         // C#'s HandleMovement-before-UpdatePosition shape).
-        cut_tiles_in_flight_box(p, world, local_owner, false);
+        cut_tiles_in_flight_box(p, world, local_owner, rng, false);
         let cut_roll = rng.next_range(0, 3);
         if cut_roll == 0 {
-            cut_tiles_in_flight_box(p, world, local_owner, true);
+            cut_tiles_in_flight_box(p, world, local_owner, rng, true);
         }
         if p.kind == MUD_BALL_PLAYER {
             // `:19829-19847` — the 1081's blocked arm.
@@ -522,11 +528,20 @@ fn new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
 /// runs ahead of `UpdatePosition` `:20445`). Each matching cell through
 /// `WorldGen.CanCutTile` (`:86828-86839`, the port's
 /// `tileobject::can_cut_tile` — the context does not reach the body) and
-/// `WorldGen.KillTile` (the port's full `kill_tile`, the tile-walk
-/// precedent; the `netMode` sends are MP-only). ZERO call-site rand —
-/// the cracked block's `Next(3)` is the caller's (the first `&&`
-/// operand, drawn on every blocked move).
-pub(crate) fn cut_tiles_in_flight_box(p: &Projectile, world: &mut World, local_owner: u8, cracked: bool) {
+/// `WorldGen.KillTile` (the port's full `kill_tile` on the caller's live
+/// stream — the C# runs it on `Main.rand` inside the projectile tick — the
+/// `netMode` sends are MP-only); the `TileKill` record parks on the slot's
+/// `wants_cut_kill_drops` (c18761/c18762 — the pool forwards it to
+/// `pending_cut_kills`, resolved by `resolve_projectile_cut_kills` so the cut
+/// tiles' drops are not lost). The cracked block's `Next(3)` is the caller's
+/// (the first `&&` operand, drawn on every blocked move).
+pub(crate) fn cut_tiles_in_flight_box(
+    p: &mut Projectile,
+    world: &mut World,
+    local_owner: u8,
+    rng: &mut dyn DropRng,
+    cracked: bool,
+) {
     // The shared gate: the C# predicate `owner == Main.myPlayer &&
     // CanCutTiles() && (friendly || hostile) && damage > 0` (`:17926`/
     // `:17964`). `CanCutTiles` passes every served kind (the module doc's
@@ -552,7 +567,17 @@ pub(crate) fn cut_tiles_in_flight_box(p: &Projectile, world: &mut World, local_o
                 t.kind == 484
             };
             if matches_kind && tr_core::tileobject::can_cut_tile(world, tx, ty) {
-                let _ = tr_core::edit::kill_tile_legacy(world, tx, ty, false);
+                // c18761/c18762 — the C# `WorldGen.KillTile(i, j)` spawns the
+                // cut tile's drops inline on the live `Main.rand`; thread the
+                // caller's stream and park the record on the slot's queue.
+                let kill = if let Some(ur) = rng.as_unified_random() {
+                    tr_core::edit::kill_tile(world, tx, ty, false, ur)
+                } else {
+                    tr_core::edit::kill_tile_legacy(world, tx, ty, false)
+                };
+                if let Some(kill) = kill {
+                    p.wants_cut_kill_drops.push(kill);
+                }
             }
         }
     }

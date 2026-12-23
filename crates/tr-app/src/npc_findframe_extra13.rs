@@ -466,7 +466,7 @@ mod tests {
                                     find_frame_extra13(k13, &mut s13, &i13);
                                     find_frame_extra12(k12, &mut s12, &i12);
                                     assert_eq!(
-                                        (s13.row, s13.counter, s13.sprite_dir, s13.rotation),
+                                        (s13.row, s13.counter as f64, s13.sprite_dir, s13.rotation),
                                         (s12.row, s12.counter, s12.sprite_dir, s12.rotation),
                                         "{k13:?} row {row} tick {tick} (vx {vx}, vy {vy}, dir {direction}, ai0 {ai0}, ai1 {ai1})"
                                     );

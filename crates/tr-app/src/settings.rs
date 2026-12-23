@@ -515,6 +515,14 @@ pub struct Settings {
     /// `Page::LanguageInitial` from it (`app/mod.rs`) and the pick clears it
     /// (`menu/actions.rs`).
     pub needs_language_select: bool,
+    /// `Main.titleMusicStyle` (`Main.cs:2371`, default `Current`): the
+    /// `"TitleMusic"` option (`Put` `:4421`, `Get` `:4767`). The menu tail
+    /// picks the title track from it (`Main.cs:12758-12784`).
+    pub title_music_style: crate::audio::TitleMusicStyle,
+    /// `Main.titleMusicStyleRandom` (`Main.cs:2373`): the once-per-load
+    /// `Next(3)` pick when `title_music_style == Random` (`:4770-4773`).
+    /// Not persisted; recomputed by [`Settings::parse`].
+    pub title_music_random: crate::audio::TitleMusicStyle,
     /// `Main._lastLoadedPacks` / `SaveResourcePacks` (`Main.cs:6523-6536`):
     /// the `"ResourcePacks"` config array — one `{FileName, Enabled,
     /// SortingOrder}` entry per pack (`ResourcePackList.ToJson`,
@@ -610,6 +618,10 @@ impl Default for Settings {
             music_volume: 1.0,
             sound_volume: 1.0,
             ambient_volume: 1.0,
+            // `Main.titleMusicStyle = TitleMusicStyle.Current` (`Main.cs:2371`),
+            // `titleMusicStyleRandom = TitleMusicStyle.Current` (`:2373`).
+            title_music_style: crate::audio::TitleMusicStyle::Current,
+            title_music_random: crate::audio::TitleMusicStyle::Current,
             map_scale: 1.0,
             minimap_frame: "Default".to_string(),
             mouse_color: [255, 50, 95, 255],      // Main.cs:67199
@@ -1504,6 +1516,16 @@ impl Settings {
                         other => other as u8,
                     };
                 }
+                // `configuration.Get("TitleMusic", "Current")` +
+                // `Enum.TryParse<TitleMusicStyle>` (`Main.cs:4767-4774`): an
+                // unknown name leaves the `Current` default.
+                "TitleMusic" => {
+                    if let Some(style) =
+                        crate::audio::TitleMusicStyle::parse(&json_bare_string(value))
+                    {
+                        me.title_music_style = style;
+                    }
+                }
                 // `configuration.Put("ReverseUpDownForArmorSetBonuses",
                 // Main.ReversedUpDownArmorSetBonuses)` (`Main.cs:4145`, read
                 // back at `:4424`).
@@ -1640,6 +1662,22 @@ impl Settings {
         // (`ColorSlidersSet.cs:13`) — the opaque 255 the screen shows.
         me.mouse_color_sliders = ColorSlidersSet::from_rgb(me.mouse_color);
         me.mouse_border_color_sliders = ColorSlidersSet::from_color(me.mouse_border_color);
+        // `if (titleMusicStyle == TitleMusicStyle.Random) titleMusicStyleRandom =
+        // (TitleMusicStyle)new UnifiedRandom((int)DateTime.Now.Ticks).Next(3);`
+        // (`Main.cs:4770-4773`): rolled once per load, resolving to
+        // Current/Old/Console.
+        if me.title_music_style == crate::audio::TitleMusicStyle::Random {
+            let ticks = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| (d.as_secs() as i64 * 10_000_000 + d.subsec_nanos() as i64 / 100) as i32)
+                .unwrap_or(0);
+            let mut rng = tr_core::UnifiedRandom::new(ticks);
+            me.title_music_random = match rng.next_max(3) {
+                0 => crate::audio::TitleMusicStyle::Current,
+                1 => crate::audio::TitleMusicStyle::Old,
+                _ => crate::audio::TitleMusicStyle::Console,
+            };
+        }
         me
     }
 
@@ -1713,7 +1751,7 @@ impl Settings {
              \"HoverControlMode\": {},\n  \"DashControlMode\": {},\n  \"SettingsEnabled_AutoReuseAllItems\": {},\n  \
              \"CraftFromNearbyChests\": {},\n  \
              \"StackToChestsPreferredMode\": {},\n  \
-             \"LockOnPriority\": {},\n  \
+             \"LockOnPriority\": {},\n  \"TitleMusic\": \"{}\",\n  \
              \"ReverseUpDownForArmorSetBonuses\": {},\n  \
              \"DisableLeftShiftTrashCan\": {},\n  \"DisableQuickTrash\": {},\n  \
              \"PlayerResourcesSet\": \"{}\",\n  \"PortraitPreference\": {},\n  \
@@ -1802,6 +1840,9 @@ impl Settings {
             // Player.Settings.StackToChestsPreferredMode)` (`Main.cs:4212`).
             self.stack_to_chests_mode,
             self.lock_on_priority,
+            // `configuration.Put("TitleMusic", titleMusicStyle.ToString())`
+            // (`Main.cs:4421`): the persisted Title Music style.
+            self.title_music_style.as_str(),
             // The Task 5 keys, written under the vanilla names (`Main.cs:4145`,
             // `:4141`, `:4142`, `:4220`; `BigProgressBarSystem.cs:231`;
             // `Main.cs:4216`; `PlayerResourceSetsManager.cs:37`).
@@ -4076,6 +4117,7 @@ mod tests {
                 "CraftFromNearbyChests",
                 "StackToChestsPreferredMode",
                 "LockOnPriority",
+                "TitleMusic",
                 "ReverseUpDownForArmorSetBonuses",
                 "DisableLeftShiftTrashCan",
                 "DisableQuickTrash",

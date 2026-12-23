@@ -1094,14 +1094,15 @@ mod tests {
 
     /// The resting counter (`:56993` — the 981 is on the `flag3 = false`
     /// list) + the drip gate (`:57709`): ONE `Next(6)` per sub-step on the
-    /// pass stream, the dust-279 body skipped; the flight stays straight
+    /// pass stream (returns 1 here, so the gate is not taken and the
+    /// dust-279 body is skipped); the flight stays straight
     /// (no gravity — the generic `ai[0] >= 15` arm never fires). WRITTEN
     /// NOT RUN.
     #[test]
     fn w4_d1_the_silver_bullet_rests_and_draws_the_drip_gate() {
         let w = world();
         let mut p = proj(SILVER_BULLET, 2.0, 0.0);
-        let mut rng = Script { rolls: vec![0], draws: Vec::new() };
+        let mut rng = Script { rolls: vec![1], draws: Vec::new() };
         super::step(&mut p, &w, &[], &[0; 256], &mut rng);
         assert_eq!(p.ai[0], 0.0, "the counter rests (:56993)");
         assert_eq!(p.vel.y, 0.0, "no gravity");

@@ -579,10 +579,10 @@ pub(crate) fn influx_waver_move(
         // CrackedBricks walk on a 0 roll. `p.pos`/`p.vel` are the
         // post-collision values the C# box reads; the owner/friendly/damage
         // gate lives in `cut_tiles_in_flight_box`.
-        crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, false);
+        crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, rng, false);
         let cut_roll = rng.next_range(0, 3);
         if cut_roll == 0 {
-            crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, true);
+            crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, rng, true);
         }
         // `:18127-18133` — the type-451 arm: arm the homing leg and halve
         // the LAST velocity.

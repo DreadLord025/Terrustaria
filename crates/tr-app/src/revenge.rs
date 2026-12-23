@@ -228,8 +228,11 @@ pub(crate) fn respawn_enemy_id(net_id: i16) -> i16 {
 /// The `num = npc.netID` fold (`:377`) reads the NPC's OWN net id (negative
 /// for the slime variants), not the bestiary-folded wire id.
 ///
-/// Remaining documented gap: `RevengeMarker.IsInvalid` (`:98-150` — needs
-/// the live event state in the 60-tick sweep, `world_sim/npcs.rs:9031-9038`).
+/// `RevengeMarker.IsInvalid` (`:98-150`) is not part of this gate: it lives
+/// in the 60-tick sweep as `revenge_marker_invalid` (`world_sim/npcs.rs:10593`,
+/// called at `:10867` and `:19495`). The `should_cache` caller reads
+/// `world_bounds` at `world_sim/npcs.rs:15758` and applies the gate at `:15792`
+/// behind the `extra_value > 0` `CheckActive` driver.
 pub(crate) fn should_cache(n: &Npc, world_bounds: [f32; 4]) -> bool {
     // `int num = npc.netID;` (`:377`). Pinky (-4) carries `rarity = 2`
     // (`NPC.cs:7732`), so the rarity row reads the own id too.
@@ -358,6 +361,14 @@ mod tests {
         assert_eq!(respawn_enemy_id(622), 621);
         assert_eq!(respawn_enemy_id(13), 0, "EoW segments produce no marker");
         assert_eq!(respawn_enemy_id(492), 0);
+        // The Destroyer's 134/135/136 are 0 rows too (`NPCID.cs:4483-4485`):
+        // `CacheEnemy` skips num == 0, so no marker is ever created for them.
+        assert_eq!(respawn_enemy_id(134), 0);
+        assert_eq!(respawn_enemy_id(135), 0);
+        assert_eq!(respawn_enemy_id(136), 0);
+        // DevourerBody/Tail 11/12 fold to the head 10 (`NPCID.cs:4494-4495`).
+        assert_eq!(respawn_enemy_id(11), 10);
+        assert_eq!(respawn_enemy_id(12), 10);
         assert_eq!(respawn_enemy_id(3), 3, "no row: identity");
     }
 

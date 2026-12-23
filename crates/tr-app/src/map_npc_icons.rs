@@ -310,6 +310,7 @@ fn hover_half(w: u32, h: u32, head_scale: f32) -> [f32; 2] {
 /// `silhouette` rides the flat `ColorOnly` pass ([`SpriteRenderer::push_ui_sprite_silhouette`])
 /// the outline target's radius-2 border ring is baked under
 /// (`AnOutlinedDrawRenderTargetContent.cs:25/:37/:57`).
+#[allow(clippy::too_many_arguments)]
 fn push_centered(
     r: &mut SpriteRenderer,
     pos: [f32; 2],

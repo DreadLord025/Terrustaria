@@ -115,8 +115,7 @@ use tr_core::loot::DropRng;
 use crate::npc::Npc;
 use crate::player::Player;
 use crate::projectile::{
-    Projectile, SLIME_MINION, box_solid, can_hit, chaseable, proj_frames, safe_normalize,
-    solid_tile,
+    Projectile, SLIME_MINION, box_solid, can_hit, chaseable, proj_frames, solid_tile,
 };
 
 /// The slice-C type set - the 266 slime minion, the only unclaimed
@@ -171,10 +170,11 @@ impl OwnerView {
 pub(crate) fn ai026_c_tick(
     p: &mut Projectile,
     slot: i32,
-    world: &World,
+    world: &mut World,
     npcs: &[Npc],
     player: Option<&mut Player>,
     rng: &mut dyn DropRng,
+    local_owner: u8,
 ) -> bool {
     if !AI_026_C_KINDS.contains(&p.kind) {
         return false;
@@ -235,17 +235,19 @@ pub(crate) fn ai026_c_tick(
         flag3 = false;
     }
     ground_machine(p, world, npcs, &owner, flag9, flag2, flag3, flag11);
-    // `:17013` - `base.oldPosition = base.position` latches BETWEEN
-    // `AI()` (`:16775`) and `HandleMovement` (`:17015`): the machine's
+    // `:17023` - `base.oldPosition = base.position` latches BETWEEN
+    // `AI()` (`:16785`) and `HandleMovement` (`:17025`): the machine's
     // `flag33` (`:63326`) read the PREVIOUS tick's latch (last tick's
     // pre-movement position), and this tick's AI writes (the >2000
-    // teleport `:60317-60318`, `StepUp`'s lift `:62197`) land before
-    // the new latch - exactly the C# order.
+    // teleport `:61309-61310`, `StepUp`'s lift) land before the new
+    // latch - exactly the C# order. The pool skips its sub-step-start
+    // `old_position` stamp for `AI_026_C_KINDS` so this latch survives
+    // into the next tick's `stalled_x` read.
     p.old_position = p.pos;
-    // `HandleMovement` (`:17469-19865`) + `UpdatePosition`
-    // (`:20433-20446`): the dry collision + integrate, and the ONE
+    // `HandleMovement` (`:17483-19885`) + `UpdatePosition`
+    // (`:20454-20496`): the dry collision + integrate, and the ONE
     // consumed `Next(3)` on a blocked move.
-    ground_movement(p, world, owner.bottom, rng);
+    ground_movement(p, world, owner.bottom, local_owner, rng);
     true
 }
 
@@ -685,7 +687,7 @@ fn ground_machine(
                     .is_some_and(|t| t.half_brick() || t.slope() > 0);
             if stands {
                 // `:62226-62263` - the ladder. `WorldGen.SolidTile`
-                // (`WorldGen.cs:70111-70132`) catches its own
+                // (`WorldGen.cs:70872-70893`) catches its own
                 // out-of-range read and returns `false`, so the C#
                 // outer `catch` is unreachable for these probes; the
                 // local `ladder_solid_tile` mirrors that `false`.
@@ -753,15 +755,15 @@ fn ground_machine(
     }
     // `:63326` - `flag33` (`stalled_x`): the X stall against the
     // PREVIOUS tick's pre-movement latch (`oldPosition` updates after
-    // the AI, `:17013` - the tick-head order note in `ai026_c_tick`).
+    // the AI, `:17023` - the tick-head order note in `ai026_c_tick`).
     let stalled_x = p.pos.x - p.old_position.x == 0.0;
     // `:62319-63803` - the per-type frame chains: the 266 matches none
     // of the early type arms, flag6/flag8 are false, the 268/269/313
     // arms are other types', flag7 is false - it lands on its own arm
-    // at `:64435`.
-    // `:64435-64494` - the 266's ground frames + gravity.
+    // at `:65456`.
+    // `:65456-65515` - the 266's ground frames + gravity.
     if p.vel.y != 0.0 {
-        // `:64437-64449` - airborne: the 5-tick counter steps frames
+        // `:65458-65470` - airborne: the 5-tick counter steps frames
         // 1-7 (0 and 8+ wrap to 1).
         p.frame_counter += 1;
         if p.frame_counter > 4 {
@@ -772,7 +774,7 @@ fn ground_machine(
             p.frame = 1;
         }
     } else {
-        // `:64450-64474` - grounded: the idle sprite faces the owner
+        // `:65471-65495` - grounded: the idle sprite faces the owner
         // when stalled; the 8-tick counter steps frames 5/6/7 (the
         // airborne rows 1-4 and 8+ fold to 0, the 1 -> 5 jump).
         if stalled_x {
@@ -793,7 +795,7 @@ fn ground_machine(
             p.frame = 0;
         }
     }
-    // `:64475-64489` - the wet swim: when the pet is wet, the owner's
+    // `:65496-65510` - the wet swim: when the pet is wet, the owner's
     // feet are above its bottom and it is not attacking
     // (`localAI[0] == 0`), the buoyant `-0.2` / `*0.95` arm; otherwise
     // the dry `+0.4` gravity (the 266 is not `ignoreWater`, so `p.wet`
@@ -808,14 +810,14 @@ fn ground_machine(
     } else {
         p.vel.y += 0.4;
     }
-    // `:64490-64493` - the fall clamp.
+    // `:65511-65514` - the fall clamp.
     if p.vel.y > 10.0 {
         p.vel.y = 10.0;
     }
     // `:65016-65022` - the 891 light plot is the golem pet's.
 }
 
-/// `WorldGen.SolidTileAllowBottomSlope` (`WorldGen.cs:70167-70189`) -
+/// `WorldGen.SolidTileAllowBottomSlope` (`WorldGen.cs:70928-70950`) -
 /// the FULL form: out-of-world / null reads solid, active +
 /// (solid || solidTop), no top slope UNLESS a platform with a proper
 /// top frame, no half-brick, not actuated. (The `tr-core` edit-side
@@ -842,7 +844,7 @@ pub(crate) fn solid_tile_allow_bottom_slope(world: &World, x: i32, y: i32) -> bo
         && !t.inactive()
 }
 
-/// `WorldGen.PlatformProperTopFrame` (`WorldGen.cs:70153-70165`,
+/// `WorldGen.PlatformProperTopFrame` (`WorldGen.cs:70914-70926`,
 /// `PlatformFrameWidth() = 18`, `TileObjectData.cs:5121-5124`) - the
 /// `tr-core` torch-side copy is `pub(crate)`; this local mirror keeps
 /// the frame bands verbatim.
@@ -854,7 +856,7 @@ fn platform_proper_top_frame(frame_x: i16) -> bool {
     true
 }
 
-/// `WorldGen.SolidTile` (`WorldGen.cs:70111-70132`) for the hop
+/// `WorldGen.SolidTile` (`WorldGen.cs:70872-70893`) for the hop
 /// ladder: the C# `try/catch` makes an out-of-range read answer
 /// `false`, while an in-bounds missing tile answers `true`. The shared
 /// [`solid_tile`] keeps the missing-as-solid convention for its
@@ -886,40 +888,54 @@ fn wet_drag(post: Vec2, before: Vec2, factor: f32) -> Vec2 {
     wet
 }
 
-/// `HandleMovement`'s half for the 266 (`Projectile.cs:17469-19865`):
-/// the `Main.projPet[266]` fall-through decision (`:17479-17487` -
+/// `HandleMovement`'s half for the 266 (`Projectile.cs:17483-19885`):
+/// the `Main.projPet[266]` fall-through decision (`:17492-17501` -
 /// false unless the owner's feet are 12+ px below the pet's), the wet arm
 /// (`:17658-17669`: one `TileCollision` on the saved PRE-collision velocity
 /// with `ignoreDoors = Main.projPet[266] = true`, `:17493`, then
 /// `wetVelocity = post * factor` with each changed axis restored to the full
 /// collision offset), else the dry collision branch - the >16 px/tick hoik
-/// step loop (`:17711-17846`, the `pirate_movement` port) else the single
-/// `TileCollision` (`:17849`) - then the blocked-move chain: the
-/// CONSUMED `Next(3)` (`:17948`, module doc) and NO kill - the default
-/// `position += velocity; Kill()` (`:19851-19852`) sits inside the
-/// `!correctSlopeCollision` gate (`:18398`), which the 266's
+/// step loop (`:17725-17862`, the `pirate_movement` port) else the single
+/// `TileCollision` (`:17865`) - then the blocked-move chain: the tile-484
+/// cut scan (`:17926-17963`), the CONSUMED `Next(3)` (`:17964`, module doc)
+/// and the CrackedBricks cut scan on a 0 roll (`:17964-18001`), and NO
+/// kill - the default `position += velocity; Kill()` (`:19871-19872`) sits
+/// inside the `!correctSlopeCollision` gate (`:18414`), which the 266's
 /// `Main.projPet` true closes: a blocked move only stops it (the
 /// `pirate_movement` precedent). Then `UpdatePosition`'s integrate
-/// (`:20439-20446`: `wet ? wetVelocity : velocity`) and its slope pass
-/// (`:20447-20474`, full box, `fall = false`). SKIPPED (ANALYSIS): the inner
-/// `SlopeCollision` passes (`correctSlopeCollision` true), the `SwitchTiles`
-/// plate presses (`:17788-17791`/`:19859-19864`, no plate layer), the
-/// tile-cut bodies (`:17910-17985`, no cutting layer - the ROLL stays).
+/// (`:20460-20467`: `wet ? wetVelocity : velocity`) and its slope pass
+/// (`:20468-20495`, full box, `fall = false`). The inner `SlopeCollision`
+/// passes (`correctSlopeCollision` true) are skipped; the `SwitchTiles`
+/// plate presses (`:17803-17806` per hoik step, `:19879-19884` tail) are
+/// parked on `wants_boulder_switches` for the world-sim drain (objType 4).
 /// Both the wet and dry tile passes ride `tile_collision_ignore_doors`.
-fn ground_movement(p: &mut Projectile, world: &World, owner_bottom: f32, rng: &mut dyn DropRng) {
+fn ground_movement(
+    p: &mut Projectile,
+    world: &mut World,
+    owner_bottom: f32,
+    local_owner: u8,
+    rng: &mut dyn DropRng,
+) {
     if !p.tile_collide {
-        // `:17476`'s gate - no tile pass, just the integrate (the
-        // fly-out arm's `tileCollide = false` tick).
+        // `:17490`'s gate - no tile pass, just the `UpdatePosition`
+        // integrate (`:20460-20466`: `wet ? wetVelocity : velocity`).
+        // While wet this is the pre-AI capture (`p.wet_capture`,
+        // `:16775`): the fly-out arm's `tileCollide = false` tick never
+        // rewrites `wetVelocity`.
         let free_disp = crate::projectile_wet::free_move_velocity(p);
         p.pos += free_disp;
         return;
     }
+    // `:17486` - `flag2` (the hoik sub-step loop ran, `:17802`) gates
+    // the tail `SwitchTiles` (`:19879-19884`); the loop parks its own
+    // per-step calls.
+    let mut flag2 = false;
     // `:17479-17487` - `flag6`: projPet starts false, the owner's feet
     // 12+ px below the pet's bottom re-arms it. (No later override
     // matches the 266; `decidesManualFallThrough` is false, `:708`.)
     let fall = owner_bottom - 12.0 > p.pos.y + p.h;
     let last_velocity = p.vel;
-    // `:17702-17710` - the step size clamp.
+    // `:17716-17724` - the step size clamp.
     let num2 = (p.w.min(p.h) as i32).clamp(3, 16) as f32;
     // `:17658-17669` - the C# `else if (wet)` arm. It saves the
     // PRE-collision velocity (`vector4 = velocity`), runs ONE

@@ -29,12 +29,11 @@
 //! ## Documented stand-ins / drops
 //!
 //! * `Item.NewItem`'s `prefix: 0` (every arm but `:63851`) draws NO prefix
-//!   (`Item.cs:504-512` returns before `CanHavePrefixes`); the port's
-//!   `spawn_item_drop` rolls the natural `Prefix(-1)` — the house-wide
-//!   recorded deviation (`docs/ANALYSIS.md`, "The gore wiring wave 2" — the
-//!   ShakeTree loot-ladder entry). The `:63851` arm's
-//!   `noPrefix ? -4 : 0` maps to `roll_prefix(kind, -4, rng)` (clears to
-//!   none, `Item.cs` `prefixWeWant == -4`, `:554`) vs the natural roll.
+//!   (`Item.cs:505-508` returns before `CanHavePrefixes`); the shake arms go
+//!   through `spawn_item_drop_with_prefix(..., 0)` (no natural `Prefix(-1)`
+//!   roll). The `:63851` arm's `noPrefix ? -4 : 0` maps to
+//!   `roll_prefix(kind, -4, rng)` (its clear draws, forces 0, `Item.cs`
+//!   `prefixWeWant == -4`, `:554-557`) or 0 (no draws).
 //! * `Main.halloween` is the world's seasonal flag (`World.halloween`,
 //!   the `tr_core::season::check_halloween` gates): the `:63841` pumpkin
 //!   arm and the `:63923` raven arm fire in season.
@@ -44,8 +43,8 @@
 //! * `NPC.NewNPC`'s `Bottom` anchor (`NPC.cs` `nPC.Bottom = new Vector2(X,
 //!   Y)`) maps to top-left `(X - w/2, Y - h)`; `timeLeft = activeTime*1.25`
 //!   = 937 (`NPC.cs:6195` activeTime 750 → `:81751`) maps to
-//!   `despawn_timer`. The `CanBeReplacedByOtherNPCs` flag (the jungle bee
-//!   `:63945`) is unported.
+//!   `despawn_timer`. The jungle bee burst also sets
+//!   `CanBeReplacedByOtherNPCs = true` (`:63945`).
 //! * `Projectile.NewProjectile` for the getGood bomb (1136 `TrapBomb`/75
 //!   `HappyBomb`) and the jungle hive (655 `BeeHive`) rides
 //!   `spawn_with_data_ai`; all three have ported `proj_data` rows
@@ -177,43 +176,43 @@ pub(super) fn shake_tree_loot(
     }
     // `:63805-63828` — the forest/jungle rare items (832/933/3360/3361/5517/4366).
     if rng.next_max(300) == 0 && tt == TreeType::Forest {
-        spawn_item_drop(&mut app.items, rng, 832, 1, bx, by);
+        crate::world_sim::items::spawn_item_drop_with_prefix(&mut app.items, rng, 832, 1, bx, by, 0);
         return;
     }
     if rng.next_max(300) == 0 && tt == TreeType::Forest {
-        spawn_item_drop(&mut app.items, rng, 933, 1, bx, by);
+        crate::world_sim::items::spawn_item_drop_with_prefix(&mut app.items, rng, 933, 1, bx, by, 0);
         return;
     }
     if rng.next_max(200) == 0 && tt == TreeType::Jungle {
-        spawn_item_drop(&mut app.items, rng, 3360, 1, bx, by);
+        crate::world_sim::items::spawn_item_drop_with_prefix(&mut app.items, rng, 3360, 1, bx, by, 0);
         return;
     }
     if rng.next_max(200) == 0 && tt == TreeType::Jungle {
-        spawn_item_drop(&mut app.items, rng, 3361, 1, bx, by);
+        crate::world_sim::items::spawn_item_drop_with_prefix(&mut app.items, rng, 3361, 1, bx, by, 0);
         return;
     }
     if rng.next_max(1000) == 0 && tt == TreeType::Forest {
-        spawn_item_drop(&mut app.items, rng, 5517, 1, bx, by);
+        crate::world_sim::items::spawn_item_drop_with_prefix(&mut app.items, rng, 5517, 1, bx, by, 0);
         return;
     }
     if rng.next_max(1000) == 0 && tt == TreeType::Forest {
-        spawn_item_drop(&mut app.items, rng, 4366, 1, bx, by);
+        crate::world_sim::items::spawn_item_drop_with_prefix(&mut app.items, rng, 4366, 1, bx, by, 0);
         return;
     }
     // `:63829-63836` — the 5629 rare + the acorn (27).
     if rng.next_max(100) == 0 && fsha {
-        spawn_item_drop(&mut app.items, rng, 5629, 1, bx, by);
+        crate::world_sim::items::spawn_item_drop_with_prefix(&mut app.items, rng, 5629, 1, bx, by, 0);
         return;
     }
     if rng.next_max(7) == 0 && fsha {
         let stack = rng.next_range(1, 3) as u32;
-        spawn_item_drop(&mut app.items, rng, 27, stack, bx, by);
+        crate::world_sim::items::spawn_item_drop_with_prefix(&mut app.items, rng, 27, stack, bx, by, 0);
         return;
     }
     // `:63837-63840` — the mushroom (194).
     if rng.next_max(8) == 0 && tt == TreeType::Mushroom {
         let stack = rng.next_range(1, 2) as u32;
-        spawn_item_drop(&mut app.items, rng, 194, stack, bx, by);
+        crate::world_sim::items::spawn_item_drop_with_prefix(&mut app.items, rng, 194, stack, bx, by, 0);
         return;
     }
     // `:63841-63844` — the halloween pumpkin (1809). `Next(35) == 0 &&
@@ -221,7 +220,7 @@ pub(super) fn shake_tree_loot(
     // falls THROUGH to the next else-if (the C# short-circuit).
     if rng.next_max(35) == 0 && flags.halloween {
         let stack = rng.next_range(1, 3) as u32;
-        spawn_item_drop(&mut app.items, rng, 1809, stack, bx, by);
+        crate::world_sim::items::spawn_item_drop_with_prefix(&mut app.items, rng, 1809, stack, bx, by, 0);
         return;
     }
     // `:63845-63853` — the per-cell wood drop (KillTile_GetItemDrops).
@@ -252,7 +251,7 @@ pub(super) fn shake_tree_loot(
                 stack += rng.next_range(1, 21);
             }
         }
-        spawn_item_drop(&mut app.items, rng, coin, stack as u32, bx, by);
+        crate::world_sim::items::spawn_item_drop_with_prefix(&mut app.items, rng, coin, stack as u32, bx, by, 0);
         return;
     }
     // `:63886-63901` — the bird/squirrel critter (forest/hallowed).
@@ -335,6 +334,8 @@ pub(super) fn shake_tree_loot(
             if spawned {
                 if let Some(n) = app.npcs.last_mut() {
                     n.ai[1] = 65.0;
+                    // `obj4.CanBeReplacedByOtherNPCs = true` (`WorldGen.cs:63945`).
+                    n.can_be_replaced_by_other_npcs = true;
                 }
             }
         }
@@ -360,10 +361,13 @@ pub(super) fn shake_tree_loot(
         spawn_shake_npc(app, rng, 51, bx as f32 * TILE_PX, by as f32 * TILE_PX, None, flags.get_good);
         return;
     }
-    // `:63965-63968` — the jungle hive projectile (655).
+    // `:63965-63968` — the jungle hive projectile (655). `Projectile.NewProjectile`
+    // stores `position = (X - width/2, Y - height/2)` (`Projectile.cs:10943-10944`);
+    // `spawn_center` subtracts the 31x31 BeeHive's half box (15.5, 15.5).
     if rng.next_max(40) == 0 && tt == TreeType::Jungle {
+        let (hx, hy) = super::spawn_center(655, bx as f32 * TILE_PX + 8.0, (by - 1) as f32 * TILE_PX);
         let _ = app.projectiles.spawn_with_data_ai(
-            655, bx as f32 * TILE_PX + 8.0, (by - 1) as f32 * TILE_PX, 0.0, 0.0, 0, 0.0, 0.0, 0.0,
+            655, hx, hy, 0.0, 0.0, 0, 0.0, 0.0, 0.0,
         );
         return;
     }
@@ -386,7 +390,7 @@ pub(super) fn shake_tree_loot(
     // `:63988-63991` — the remix ash obsidian (965).
     if flags.remix && rng.next_max(20) == 0 && tt == TreeType::Ash && by > flags.max_tiles_y - 250 {
         let stack = rng.next_range(20, 41) as u32;
-        spawn_item_drop(&mut app.items, rng, 965, stack, bx, by);
+        crate::world_sim::items::spawn_item_drop_with_prefix(&mut app.items, rng, 965, stack, bx, by, 0);
         return;
     }
     // `:63992-64031` — the per-biome fruit/seed items (the 12-gate band).
@@ -398,42 +402,42 @@ pub(super) fn shake_tree_loot(
             3 => 4290,
             _ => 4291,
         };
-        spawn_item_drop(&mut app.items, rng, ty, 1, bx, by);
+        crate::world_sim::items::spawn_item_drop_with_prefix(&mut app.items, rng, ty, 1, bx, by, 0);
         return;
     }
     if rng.next_max(12) == 0 && tt == TreeType::Snow {
         let ty = if rng.next_max(2) != 0 { 4295 } else { 4286 };
-        spawn_item_drop(&mut app.items, rng, ty, 1, bx, by);
+        crate::world_sim::items::spawn_item_drop_with_prefix(&mut app.items, rng, ty, 1, bx, by, 0);
         return;
     }
     if rng.next_max(12) == 0 && tt == TreeType::Jungle {
         let ty = if rng.next_max(2) != 0 { 4292 } else { 4294 };
-        spawn_item_drop(&mut app.items, rng, ty, 1, bx, by);
+        crate::world_sim::items::spawn_item_drop_with_prefix(&mut app.items, rng, ty, 1, bx, by, 0);
         return;
     }
     if rng.next_max(12) == 0 && palm && !oasis {
         let ty = if rng.next_max(2) != 0 { 4287 } else { 4283 };
-        spawn_item_drop(&mut app.items, rng, ty, 1, bx, by);
+        crate::world_sim::items::spawn_item_drop_with_prefix(&mut app.items, rng, ty, 1, bx, by, 0);
         return;
     }
     if rng.next_max(12) == 0 && matches!(tt, TreeType::Corrupt | TreeType::PalmCorrupt) {
         let ty = if rng.next_max(2) != 0 { 4289 } else { 4284 };
-        spawn_item_drop(&mut app.items, rng, ty, 1, bx, by);
+        crate::world_sim::items::spawn_item_drop_with_prefix(&mut app.items, rng, ty, 1, bx, by, 0);
         return;
     }
     if rng.next_max(12) == 0 && matches!(tt, TreeType::Hallowed | TreeType::PalmHallowed) {
         let ty = if rng.next_max(2) != 0 { 4288 } else { 4297 };
-        spawn_item_drop(&mut app.items, rng, ty, 1, bx, by);
+        crate::world_sim::items::spawn_item_drop_with_prefix(&mut app.items, rng, ty, 1, bx, by, 0);
         return;
     }
     if rng.next_max(12) == 0 && matches!(tt, TreeType::Crimson | TreeType::PalmCrimson) {
         let ty = if rng.next_max(2) != 0 { 4285 } else { 4296 };
-        spawn_item_drop(&mut app.items, rng, ty, 1, bx, by);
+        crate::world_sim::items::spawn_item_drop_with_prefix(&mut app.items, rng, ty, 1, bx, by, 0);
         return;
     }
     if rng.next_max(12) == 0 && tt == TreeType::Ash {
         let ty = if rng.next_max(2) != 0 { 5278 } else { 5277 };
-        spawn_item_drop(&mut app.items, rng, ty, 1, bx, by);
+        crate::world_sim::items::spawn_item_drop_with_prefix(&mut app.items, rng, ty, 1, bx, by, 0);
         return;
     }
     // No arm hit — the FX tail still runs (the caller's).
@@ -598,13 +602,19 @@ fn shake_cell_drop(
     };
     if drop_item > 0 {
         // `:63851` — the stack is ALWAYS genRand.Next(1, 4); the prefix is
-        // `noPrefix ? -4 : 0` (-4 clears to none, 0 draws nothing — the
-        // natural-roll deviation is spawn_item_drop's, documented).
+        // `noPrefix ? -4 : 0`: 0 returns before any draw (`Item.cs:505-508`),
+        // -4 runs its clear draws and forces 0 (`:554-557`). Neither is the
+        // natural `Prefix(-1)` roll — the carried value goes straight to the
+        // spawn seam.
         let stack = rng.next_range(1, 4) as u32;
-        if no_prefix {
-            let _ = crate::prefix::roll_prefix(drop_item, -4, rng);
-        }
-        spawn_item_drop(&mut app.items, rng, drop_item, stack, bx, by);
+        let prefix = if no_prefix {
+            crate::prefix::roll_prefix(drop_item, -4, rng)
+        } else {
+            0
+        };
+        crate::world_sim::items::spawn_item_drop_with_prefix(
+            &mut app.items, rng, drop_item, stack, bx, by, prefix,
+        );
     }
 }
 
@@ -620,14 +630,23 @@ fn shake_tree_drops(
     rng: &mut UnifiedRandom,
     flags: &ShakeFlags,
 ) -> u16 {
-    // `:66828-66853` — the canopy marker's acorn roll (netMode != 1). Every
+    // `:66828-66853` — the canopy marker's acorn roll (`:66830` netMode != 1):
+    // on a client the block is skipped — no Next(2), dropItem stays 0 and
+    // `:66854` returns before the family wood / bonus rolls. On SP/host every
     // branch sets dropItem = 9 (the secondary acorn 27 is discarded here).
     let mut drop_item: u16 = if tile.frame_x >= 22 && tile.frame_y >= 198 {
-        let _ = rng.next_max(2);
-        9
+        if app.is_client() {
+            0
+        } else {
+            let _ = rng.next_max(2);
+            9
+        }
     } else {
         9
     };
+    if drop_item != 9 {
+        return drop_item;
+    }
     // `:66859-66891` — the family wood (GetTreeTypeAndTreeBottom).
     let (tt, _bx, _by) = tr_core::tree::tree_type_and_bottom(&app.world, i, j);
     match tt {

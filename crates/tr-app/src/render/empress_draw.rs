@@ -707,7 +707,7 @@ mod tests {
         assert_eq!(hallow_boss_arm_frame(7.0, 205.0, 0.0, true), (7, 1, 1));
     }
 
-    /// `hallow_boss_body_color` (`Main.cs:26509`/`:26519`): the state
+    /// `hallow_boss_body_color` (`Main.cs:27121`/`:27131`): the state
     /// white-lerp `Color.Lerp(colour, White, num7)` with the truncating cast.
     #[test]
     fn the_body_colour_lerps_toward_white() {
@@ -826,7 +826,7 @@ mod tests {
         assert!(off[0].is_finite() && off[1].is_finite());
     }
 
-    /// The sun ghost's two position arms (`:26547-26560`).
+    /// The sun ghost's two position arms (`:27160-27174`).
     #[test]
     fn the_sun_ghost_fans_then_orbits() {
         // ai1 < 90: the horizontal fan, 200 * i * num7.
@@ -841,7 +841,7 @@ mod tests {
 
     /// The arm-frame picker returns a valid `(7, frame, frame)` tuple for
     /// every AI state the Empress can be in, so the pair always draws
-    /// (`Main.cs:26668-26806`, J4-1). `case 1/3` falls through with 0.
+    /// (`Main.cs:27271-27494`, J4-1). `case 1/3` falls through with 0.
     #[test]
     fn every_empress_state_yields_an_arm_frame() {
         for state in 0..=11 {
@@ -852,7 +852,7 @@ mod tests {
                     assert_eq!(count, 7, "state {state} count");
                     assert!((0..=6).contains(&left), "state {state} left {left}");
                     assert!((0..=6).contains(&right), "state {state} right {right}");
-                    // Both arms draw exactly once (`:26582-26592`).
+                    // Both arms draw exactly once (`:27197-27207`).
                     let draws = hallow_boss_arm_draws(state as f32, ai1, ai3, false);
                     assert_eq!(draws.len(), 2, "state {state} arms");
                     assert!(draws.iter().any(|&(left, _)| left));
@@ -868,7 +868,7 @@ mod tests {
     }
 
     /// The state-8/9 dash trail and the state-10 sun ring
-    /// (`Main.cs:26523-26594`, J4-2): `-num6..=num6+num5` skipping 0; the
+    /// (`Main.cs:27135-27209`, J4-2): `-num6..=num6+num5` skipping 0; the
     /// `i > num6` trail drops while the 30..70 lerp is 0.
     #[test]
     fn the_ghost_ring_counts_dash_and_sun_copies() {
@@ -913,7 +913,7 @@ mod tests {
         assert_eq!(c[3], 68);
     }
 
-    /// The post-loop trail gate (`:26564-26572`): the 30..70 lerp, the
+    /// The post-loop trail gate (`:27178-27187`): the 30..70 lerp, the
     /// velocity ×-3×(i-4) offset.
     #[test]
     fn the_trail_ghosts_gate_on_the_30_70_lerp() {
@@ -924,7 +924,7 @@ mod tests {
         assert!(hallow_boss_trail_offset(5, 70.0, 10.0, 0.0).is_some());
     }
 
-    /// The Lacewing ring (`:23270-23275`/`:23429-23440`): six ghosts,
+    /// The Lacewing ring (`:23713-23719`/`:23894-23909`): six ghosts,
     /// A=0, the radius rides ai[2], the hue walks j/6.
     #[test]
     fn the_lacewing_ring_is_six_additive_hues() {

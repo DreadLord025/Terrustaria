@@ -34,16 +34,20 @@
 //! the switch (the egg holds its single frame) — skipped with cite.
 //! Landed 5 kinds per commit.
 //!
-//! Shape: the kinds are NOT in `NpcKind` yet (their AI/spawn machines
-//! are later rounds), so — like `npc_findframe_a.rs` /
-//! `npc_findframe_b.rs` (S1-D-3 waves A/B) and the f26/f27 extra waves —
-//! the frame machines land first as pure functions over a small
-//! [`FrameState`]/[`FrameInput`] pair. The wiring seam is
-//! [`find_frame_kind_extra7b`] (the f27 precedent): when a kind joins
-//! `NpcKind`, its `find_frame` arm copies the state fields out, runs
+//! Shape: every kind in this slice is in `NpcKind` and wired. Like
+//! `npc_findframe_a.rs` / `npc_findframe_b.rs` (S1-D-3 waves A/B) and
+//! the f26/f27 extra waves, the frame machines are pure functions over
+//! a small [`FrameState`]/[`FrameInput`] pair, and
+//! `npc.rs::find_frame_wave_extra7b` copies the state fields out, runs
 //! one tick and copies them back (the `Npc::find_frame_wave_a` bridge
-//! precedent). No arm draws `Main.rand`, so the wiring cannot move a
-//! stream.
+//! precedent). The Big Mimics, Mothron, Mothron Spawn, Granite Flyer
+//! and Target Dummy ride that bridge from `find_frame_inner` (and the
+//! Target Dummy world-read arm); Medusa, Greek Skeleton and Granite
+//! Golem have inline `find_frame` arms in `npc.rs`, and the crawler/
+//! grub trio has inline arms in `npc.rs::find_frame_crawler_groups`
+//! (the same machines, kept in sync). [`find_frame_kind_extra7b`] and
+//! [`FindFrameExtra7bKind::vanilla_type`] have test callers only. No
+//! arm draws `Main.rand`, so the wiring cannot move a stream.
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels —
 //! the C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
@@ -68,8 +72,9 @@
 //! * the mimic group's `ai[0]` values outside {0,1,2,3,4,4.1,5,6,7,8}
 //!   BREAK with no write (`NPC.cs:72205-72208`) — carried verbatim.
 
-// The wiring is a later round (the kinds are not in `NpcKind` yet) —
-// the `npc_findframe_a.rs`/`npc_findframe_b.rs` precedent.
+// The kinds are in `NpcKind` and wired (`npc.rs::find_frame_wave_extra7b`);
+// this allow stays only because `find_frame_kind_extra7b` and
+// `vanilla_type` have test callers alone (the module is private).
 #![allow(dead_code)]
 
 /// The extra-wave-7b kinds, keyed by their VANILLA `NPC.type`
@@ -206,8 +211,10 @@ pub fn find_frame_kind_extra7b(vanilla_type: i16) -> Option<FindFrameExtra7bKind
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter`.
-    pub counter: f32,
+    /// `NPC.frameCounter` — a `double` in C# (`NPC.cs:6499`): each arm
+    /// computes its float addend and widens it (`(expr_f32) as f64`)
+    /// before adding, and the thresholds compare in f64.
+    pub counter: f64,
     /// `NPC.spriteDirection` (±1).
     pub sprite_dir: i32,
     /// `NPC.rotation` — the mimic state arms write it (the zero
@@ -408,8 +415,9 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
         // the STRICT row > 5 back to 0 (`:72256-72259` — the full
         // 6-row sheet). No sprite/rotation write.
         FindFrameExtra7bKind::Mothron => {
-            // `:72249-72250`.
-            s.counter += (i.vx * i.vx + i.vy * i.vy).sqrt() / 4.0;
+            // `:72249-72250`. `velocity.Length() / 4f` is the f32
+            // sqrt/divide widened to double (`:6499`), then `++`.
+            s.counter += ((i.vx * i.vx + i.vy * i.vy).sqrt() / 4.0f32) as f64;
             s.counter += 1.0;
             // `:72251-72255`.
             if s.counter >= 6.0 {
@@ -488,8 +496,9 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
                         s.row = 0;
                     }
                 } else {
-                    // `:76094-76110`.
-                    s.counter += 1.0 + i.vx.abs();
+                    // `:76094-76110`. `1f + Math.Abs(velocity.X)` is the
+                    // f32 sum widened to the double accumulator.
+                    s.counter += (1.0f32 + i.vx.abs()) as f64;
                     if s.counter > 6.0 {
                         s.row += 1;
                         s.counter = 0.0;
@@ -552,7 +561,8 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
                     if s.row < 2 {
                         s.row = 2;
                     }
-                    s.counter += i.vx.abs() * 2.0;
+                    // `Math.Abs(velocity.X) * 2f`: f32 product widened.
+                    s.counter += (i.vx.abs() * 2.0f32) as f64;
                     if s.counter > 6.0 {
                         s.row += 1;
                         s.counter = 0.0;
@@ -605,8 +615,9 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
                     s.counter += 1.0;
                     s.row = 0;
                 } else {
-                    // `:76185-76201`.
-                    s.counter += 0.2 + i.vx.abs();
+                    // `:76185-76201`. `0.2f + Math.Abs(velocity.X)` is the
+                    // f32 sum widened to the double accumulator.
+                    s.counter += (0.2f32 + i.vx.abs()) as f64;
                     if s.counter > 8.0 {
                         s.row += 1;
                         s.counter = 0.0;
@@ -728,8 +739,9 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
                     s.row = 1;
                     s.counter = 0.0;
                 } else {
-                    // `:73790-73802`.
-                    s.counter += (i.vx * 5.0).abs();
+                    // `:73790-73802`. `Math.Abs(velocity.X * 5f)` is the
+                    // f32 product widened to the double accumulator.
+                    s.counter += (i.vx * 5.0f32).abs() as f64;
                     if s.counter > 10.0 {
                         s.counter = 0.0;
                         s.row += 1;
@@ -753,23 +765,23 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
             }
         }
         // `case 488` (`NPC.cs:71762-71793`): the Target Dummy's
-        // recoil clock. `num134 = (int)localAI[1]` (the hit
+        // recoil clock. `num135 = (int)localAI[1]` (the hit
         // direction, NPCHit `:83735`), NEGATED when the weapon-rack
         // tile probe reads frameX >= 36 (`:71764-71768`, the
         // header's resolved [`FrameInput::frame_x36`] skip);
         // `localAI[0]` (the recoil magnitude, NPCHit `:83724-83735`
         // clamps it 20..120) clamps to 24 FIRST then decrements
-        // toward 0 (`:71769-71780`); the row is the CEIL of
-        // `localAI[0] / num135` where num135 = 4 for the negated
+        // toward 0 (`:71769-71780`); the row (`num137`) is the CEIL of
+        // `localAI[0] / num136` where num136 = 4 for the negated
         // direction else 6 (`:71781-71786`), PLUS 5 when nonzero
-        // and the direction is +1 (`:71787-71790` — rows 6..10 are
+        // and the direction is +1 (`:71787-71790` — rows 6..9 are
         // the right-facing recoil, rows 1..6 the left). No counter/
         // sprite/rotation write.
         FindFrameExtra7bKind::TargetDummy => {
             // `:71764-71768`.
-            let mut num134 = s.local_ai[1] as i32;
+            let mut num135 = s.local_ai[1] as i32;
             if i.frame_x36 {
-                num134 *= -1;
+                num135 *= -1;
             }
             // `:71769-71780`.
             if s.local_ai[0] > 24.0 {
@@ -782,16 +794,16 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
                 s.local_ai[0] = 0.0;
             }
             // `:71781-71786`.
-            let num135 = if num134 == -1 { 4 } else { 6 };
-            let mut num136 = (s.local_ai[0] as i32) / num135;
-            if s.local_ai[0] % num135 as f32 != 0.0 {
-                num136 += 1;
+            let num136 = if num135 == -1 { 4 } else { 6 };
+            let mut num137 = (s.local_ai[0] as i32) / num136;
+            if s.local_ai[0] % num136 as f32 != 0.0 {
+                num137 += 1;
             }
             // `:71787-71790`.
-            if num136 != 0 && num134 == 1 {
-                num136 += 5;
+            if num137 != 0 && num135 == 1 {
+                num137 += 5;
             }
-            s.row = num136 as u32;
+            s.row = num137 as u32;
         }
     }
 }
@@ -862,9 +874,15 @@ mod tests {
             idle.direction = 0;
             find_frame_extra7b(k, &mut s, &idle);
             assert_eq!((s.row, s.counter, s.rotation, s.sprite_dir), (0, 0.0, 0.0, 0), "{k:?} state 0");
-            idle.ai[0] = 7.0;
-            find_frame_extra7b(k, &mut s, &idle);
-            assert_eq!(s.row, 0, "{k:?} state 7");
+            // State 7 shares the 0/7 snap: seed distinct state (row 3,
+            // counter 4, rotation 0.4, sprite 2) so a missing write
+            // cannot pass; the grounded flip copies direction 0.
+            let mut s7 = FrameState { row: 3, counter: 4.0, sprite_dir: 2, rotation: 0.4, ..Default::default() };
+            let mut seven = input(3.0, 0.0);
+            seven.direction = 0;
+            seven.ai[0] = 7.0;
+            find_frame_extra7b(k, &mut s7, &seven);
+            assert_eq!((s7.row, s7.counter, s7.rotation, s7.sprite_dir), (0, 0.0, 0.0, 0), "{k:?} state 7");
             let mut windup = input(0.0, 0.0);
             windup.ai[0] = 1.0;
             for (a1, row) in [(0.0, 1), (6.0, 2), (12.0, 3), (18.0, 4), (24.0, 5), (30.0, 6), (99.0, 6)] {
@@ -1086,13 +1104,14 @@ mod tests {
         let mut gaze = input(2.0, 0.0);
         gaze.ai[2] = -0.5;
         assert_eq!(rows_over(k, gaze, 13), vec![11, 11, 11, 12, 12, 12, 12, 13, 13, 13, 13, 14, 14]);
-        // The idle: row 0 every tick, the counter free-runs.
-        let mut s = FrameState::default();
+        // The idle: row 0 every tick, the counter free-runs. Seed a
+        // non-zero row/counter so the row-0 snap is non-vacuous.
+        let mut s = FrameState { row: 5, counter: 2.0, ..Default::default() };
         for _ in 0..30 {
             find_frame_extra7b(k, &mut s, &input(0.0, 0.0));
             assert_eq!(s.row, 0);
         }
-        assert_eq!(s.counter, 30.0, "the idle counter never resets");
+        assert_eq!(s.counter, 32.0, "the idle counter never resets");
         // vx 3 → +3.2/tick: the > 8 step fires on ticks 3/6/9...
         // (9.6 > 8, zeroed); the < 2 clamp lifts to 2 (replay).
         assert_eq!(rows_over(k, input(3.0, 0.0), 10), vec![2, 2, 3, 3, 3, 4, 4, 4, 5, 5]);
@@ -1150,12 +1169,18 @@ mod tests {
         find_frame_extra7b(k, &mut s, &input(0.0, 0.0));
         assert_eq!((s.row, s.counter, s.rotation, s.local_ai[0]), (1, 0.0, 0.0, -2.0), "idle + latch");
         // The air: rotation += direction * 0.1, row 1, counter HELD.
+        // Seed a distinguishing pre-state (row 0, counter 7.0, rotation
+        // 0.3) so the row-1 pin and the counter hold are non-vacuous
+        // (`NPC.cs:73748-73752` writes only rotation and frame.Y).
+        s.row = 0;
+        s.counter = 7.0;
+        s.rotation = 0.3;
         let mut air = input(0.0, -2.0);
         air.direction = -1;
         find_frame_extra7b(k, &mut s, &air);
-        assert_eq!(s.row, 1);
-        assert_eq!(s.counter, 0.0, "the air never touches the counter");
-        assert!((s.rotation - -0.1).abs() < 1e-6, "the air tilt accumulates");
+        assert_eq!(s.row, 1, "the air pins row 1");
+        assert_eq!(s.counter, 7.0, "the air never touches the counter");
+        assert!((s.rotation - 0.2).abs() < 1e-6, "the air tilt accumulates");
         // The slope probe snaps ±0.785 and re-latches localAI[0].
         let mut slope = input(2.0, 0.0);
         slope.slope = 1;
@@ -1194,11 +1219,11 @@ mod tests {
     }
 
     /// The Target Dummy's recoil clock (`NPC.cs:71764-71791`): the
-    /// localAI[0] 24-clamp + decrement, the ceil(localAI[0]/num135)
-    /// row with num135 = 4 (negated hit dir) / 6, the +5 bank for
-    /// the +1 direction (rows 6..10 right, 1..6 left), and the
-    /// frameX >= 36 probe's sign flip. NPCHit seeds localAI[0]
-    /// 20..120 (`:83724-83735`).
+    /// localAI[0] 24-clamp + decrement, the ceil(localAI[0]/num136)
+    /// row with num136 = 4 (negated hit dir) / 6 and num135 the hit
+    /// direction, the +5 bank for the +1 direction (rows 6..9 right,
+    /// 1..6 left), and the frameX >= 36 probe's sign flip. NPCHit
+    /// seeds localAI[0] 20..120 (`:83724-83735`).
     #[test]
     fn f26s7b_the_target_dummy_recoil_banks() {
         let k = FindFrameExtra7bKind::TargetDummy;
@@ -1326,5 +1351,34 @@ mod tests {
         for id in [305, 452, 472, 478, 494] {
             assert_eq!(find_frame_kind_extra7b(id), None, "{id}");
         }
+    }
+
+    /// `NPC.frameCounter` is a `double` (`NPC.cs:6499`): each arm
+    /// computes its float addend (`1f + |vx|`, `0.2f + |vx|`,
+    /// `|vx| * 2f`, `|vx * 5f|`) and widens it into the f64 accumulator,
+    /// so the step lands on the C# tick at the band edges (AUDIT-4
+    /// c12124-c12127) instead of the f32-rounded tick.
+    #[test]
+    fn f26s7b_the_double_counter_steps_on_the_csharp_tick() {
+        let mut s = FrameState::default();
+        for _ in 0..5 {
+            find_frame_extra7b(FindFrameExtra7bKind::Medusa, &mut s, &input(0.2, 0.0));
+        }
+        assert_eq!((s.row, s.counter), (11, 0.0), "Medusa vx 0.2: 5th tick > 6.0");
+        let mut s = FrameState::default();
+        for _ in 0..5 {
+            find_frame_extra7b(FindFrameExtra7bKind::GraniteGolem, &mut s, &input(1.4, 0.0));
+        }
+        assert_eq!((s.row, s.counter), (3, 0.0), "Golem vx 1.4: 5th tick > 8.0");
+        let mut s = FrameState::default();
+        for _ in 0..10 {
+            find_frame_extra7b(FindFrameExtra7bKind::GreekSkeleton, &mut s, &input(0.3, 0.0));
+        }
+        assert_eq!((s.row, s.counter), (3, 0.0), "Greek vx 0.3: 10th tick > 6.0");
+        let mut s = FrameState::default();
+        for _ in 0..3 {
+            find_frame_extra7b(FindFrameExtra7bKind::Grubby, &mut s, &input(0.6666667, 0.0));
+        }
+        assert_eq!((s.row, s.counter), (1, 0.0), "Grub vx 0.6666667: 3rd tick > 10.0");
     }
 }

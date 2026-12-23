@@ -2557,6 +2557,8 @@ pub(crate) fn draw_surface_bg(
             camera,
             zoom,
             screen,
+            origin,
+            screen_logical,
             world.world_surface,
             global_time,
             min_depth,

@@ -366,14 +366,14 @@ pub fn map_frame_rect(pos: [f32; 2], scale: f32, screen: Vec2, world: &World) ->
     [x, y, fw, fh]
 }
 
-/// Minimap geometry (`Main.cs:55503-55546`): a 240x240 panel anchored at
-/// `minimap::minimap_origin_raw` (`Main.cs:55508-55511`) showing `240 / scale`
+/// Minimap geometry (`Main.cs:56767-57134`): a 240x240 panel anchored at
+/// `minimap::minimap_origin_raw` (`Main.cs:56773-56776`, `:57024-57025`) showing `240 / scale`
 /// tiles around the view centre. `scale` is `Main.mapMinimapScale` (the zoom
 /// axis, clamped `0.2..3`, `Main.cs:55515-55522`) and `map_scale` is
-/// `Main.MapScale` (clamped `[0.5,1]`, `Main.cs:4494`): the whole tile pass is
+/// `Main.MapScale` (clamped `[0.5,1]`, `Main.cs:4751`): the whole tile pass is
 /// drawn inside `Matrix.CreateScale(Main.MapScale)` (`Main.cs:55309-55329`), so
 /// the destination rect is the raw one multiplied by it. The full map is a
-/// different scale (`Main.mapFullscreenScale`, `Main.cs:55390`) and does not
+/// different scale (`Main.mapFullscreenScale`, `Main.cs:56808`) and does not
 /// read `MapScale`. Shares [`map_full_quad`]'s documented single-quad vertical
 /// 1800-row snap simplification (c0728).
 pub fn map_minimap_quad(
@@ -384,7 +384,7 @@ pub fn map_minimap_quad(
     world: &World,
 ) -> MapQuad {
     let scale = scale.clamp(0.2, 3.0);
-    // `Main.cs:55508-55511`, consolidated onto `minimap::minimap_origin_raw`
+    // `Main.cs:56773-56776` / `:57024-57025`, consolidated onto `minimap::minimap_origin_raw`
     // (identical to the former hardcode `[screen.x - 292.0, 90.0]` at
     // `MapScale = 1` — pinned by `minimap_quad_matches_the_panel` below).
     let panel = crate::ui::minimap::minimap_origin_raw(screen, map_scale);
@@ -1648,7 +1648,7 @@ impl WorldMap {
             self.uploaded = true;
         }
         // `MapRenderer.DrawToMap`'s clear arm + full upload (`MapRenderer.cs:
-        // 161-173`, `DrawChangesToMap`) and its `MapRenderer.cs:196-199` tail.
+        // 161-173`, `DrawChangesToMap`) and its `MapRenderer.cs:197-200` tail.
         self.upload_staged_map(r, gpu, world, map_enabled);
         // `MapRenderer.DrawChangesToMap`: one texel per revealed map tile.
         for (x, y) in self.take_dirty() {
@@ -1669,14 +1669,16 @@ impl WorldMap {
     }
 
     /// `MapRenderer.DrawToMap`'s clear arm (`MapRenderer.cs:161-173`), full
-    /// upload (`DrawChangesToMap`) and tail (`MapRenderer.cs:196-199`), gated
+    /// upload (`DrawChangesToMap`) and tail (`MapRenderer.cs:197-200`), gated
     /// on `Main.mapEnabled` (`MapRenderer.cs:130-133`): `clearMap` wipes every
     /// target and clears itself (`:172`); the port's one texture takes the
     /// wipe as a full re-upload (revealed tiles rewrite their identical
     /// colour, unrevealed write transparent — pixel-identical to
     /// clear-then-redraw-changed). A loaded `.map` (`needs_full_upload`)
-    /// bulk-uploads every revealed tile, then the tail clears `refreshMap`/
-    /// `loadMap`/`loadMapLock`/`loadMapLastX` and sets `mapReady`. With
+    /// bulk-uploads every revealed tile, then the tail clears
+    /// `loadMap`/`loadMapLock`/`loadMapLastX` and sets `mapReady` (the
+    /// `loadMap` head's `refreshMap = false` lives in `WorldMap::load` and
+    /// `map_reveal_draw`, never here). With
     /// `map_enabled == false` the clear is skipped and `loadMap` stays armed.
     /// Shared by [`Self::prepare`] and the reveal driver's `if (loadMap)
     /// DrawToMap(default)` head (`c1874`).
@@ -2501,7 +2503,7 @@ mod tests {
         // zero-fills the tail (`:3372`, `:3374-3377`).
         let short = [1u8, 2, 3, 4, 5, 6, 7];
         let chunks = inflate_compressed_chunks(&with_chunk(&z(&short)), 64, 64).unwrap();
-        assert_eq!(&chunks[0][..7], &short);
+        assert_eq!(&chunks[0][..7], short.as_slice());
         assert!(
             chunks[0][7..].iter().all(|&b| b == 0),
             "the tail past TotalBytesOut is zero-filled"
@@ -4141,7 +4143,7 @@ mod tests {
     /// The panel top-left is exactly `minimap::minimap_origin_raw(screen,
     /// map_scale)` scaled back onto the screen at every interior view centre —
     /// the consolidation of the old hardcode `(screen.x - 292, 90)` onto the
-    /// shared anchor (`Main.cs:55508-55511`).
+    /// shared anchor (`Main.cs:56773-56776`, `:57024-57025`).
     #[test]
     fn minimap_panel_uses_the_shared_anchor() {
         let w = map_world();
@@ -4157,7 +4159,7 @@ mod tests {
     /// DW-4.2: `Main.cs:55309-55329` — the tile pass is drawn inside
     /// `Matrix.CreateScale(Main.MapScale)`, so the destination rect is the raw
     /// one multiplied by the scale: the panel's visible left edge is
-    /// `screenWidth - anchorLeft(MapScale)` (`Main.cs:55275-55276`, `:55508-55511`)
+    /// `screenWidth - anchorLeft(MapScale)` (`Main.cs:57024-57025`, `:56773-56775`)
     /// and the drawn tile size and shown window both shrink with the scale.
     /// The zoom axis (`Main.mapMinimapScale`, clamped `0.2..3`,
     /// `Main.cs:55515-55522`) is a separate multiplier and is NOT scaled.
@@ -4166,14 +4168,14 @@ mod tests {
         let w = map_world();
         let screen = Vec2::new(1600.0, 900.0);
         let eps = 1e-3;
-        // The clamp bounds (`Main.cs:4494`): `InitialMapScale = 1f` (`:67297`)
+        // The clamp bounds (`Main.cs:4751`): `InitialMapScale = 1f` (`:2671`)
         // and the 0.5 floor.
         for map_scale in [1.0f32, 0.5] {
             let q = map_minimap_quad([500.0, 300.0], 1.05, map_scale, screen, &w);
             let raw = map_minimap_quad([500.0, 300.0], 1.05, 1.0, screen, &w);
-            // The visible anchor moves with `MapScale` (`Main.cs:55275-55276`):
+            // The visible anchor moves with `MapScale` (`Main.cs:57024-57025`):
             // the raw origin divided by the scale times the scale back is exactly
-            // `screenWidth - anchorLeft` (`Main.cs:55508-55511`).
+            // `screenWidth - anchorLeft` (`Main.cs:56773-56775`).
             let anchor = crate::ui::minimap::minimap_anchor(map_scale);
             assert_close(q.dest[0], screen.x - anchor.0 as f32, eps);
             assert_close(q.dest[1], anchor.1 as f32, eps);

@@ -382,7 +382,9 @@ pub struct ItemPopup<'a> {
 /// `PrepareEffects` (`:395-412`) and `PrepareDisplayText` (`:414-425`).
 /// `measure` is `FontAssets.MouseText.MeasureString` (`:222-223`, `:253`,
 /// `:317`); `show_item_text` is `Main.showItemText` (`:196`); `netMode == 2`
-/// (`:204-207`) never holds in the single-player port. No `Main.rand` draws.
+/// (`:204-207`) is the dedicated server only (`dedServ`, `Main.cs:6734-6737`);
+/// the Host & Play game process is a netMode 1 client (`Main.cs:53406-53415`),
+/// so the port's Host spawns pickups like single-player (c0209). No `Main.rand` draws.
 /// Returns the slot index, or `None` where the C# returns -1
 /// (`:198`/`:202`/`:206`).
 #[allow(clippy::too_many_arguments)]
@@ -963,8 +965,9 @@ pub fn draw(
             }
             // `:952` — the fill colour: `color * num2 * alpha * num6`.
             let fill_color = popup_fill_color(t.color, num2, t.alpha, num6);
-            // `:941-945` — the shadow is black with the scaled alpha byte.
-            let shadow = [0.0, 0.0, 0.0, num5 / 255.0];
+            // `:957-958` — the black shadow is `new Color(0, 0, 0, (int)num5)`:
+            // the alpha is truncated to a byte before the /255 normalization.
+            let shadow = [0.0, 0.0, 0.0, (num5 as u8) as f32 / 255.0];
             let colored = color != [0, 0, 0, 0];
             if colored && !fill {
                 // `:946-950` — the coloured shadow spreads wider as the
@@ -1119,7 +1122,7 @@ mod tests {
         assert_eq!(pool.texts[0].context, Context::ItemReforgeBest);
     }
 
-    /// `PopupText.cs:652-662`: ±0.01 per tick in [0.7, 1.0].
+    /// `PopupText.cs:659-669`: ±0.01 per tick in [0.7, 1.0].
     #[test]
     fn the_alpha_oscillates_between_0_7_and_1_0() {
         let mut pool = Pool::default();
@@ -1151,7 +1154,7 @@ mod tests {
         );
     }
 
-    /// `PopupText.cs:698-705`, `:730-740`: ×0.86 while rising, the extra
+    /// `PopupText.cs:706-722`, `:738-748`: ×0.86 while rising, the extra
     /// ×0.4 once the scale hits the target (tick 10 ramps 0.9 → 1.0, so
     /// tick 11 is the first ×0.4 tick), and the 0.1/tick scale ramp.
     #[test]
@@ -1186,9 +1189,11 @@ mod tests {
         assert!((ys[10] - want11).abs() < 1e-4, "the settled ×0.4 drag");
     }
 
-    /// `PopupText.cs:716-729`: 60 live ticks, then −0.03/tick until the
-    /// scale drops below 0.1 (30 shrink ticks from 1.0 — f32 accumulation
-    /// lands the 30th sum at 0.09999999, already below 0.1).
+    /// `PopupText.cs:724-737`: 60 live ticks, then −0.03/tick until the
+    /// scale drops below 0.1. Tick 60 (`lifeTime` 1 → 0) already performs
+    /// shrink #1; f32 accumulation reaches 0.100000441 after 30 subtractions
+    /// (still > 0.1) and 0.07000044 on the 31st, so the while-loop below
+    /// counts 30 more updates (31 shrinks in total).
     #[test]
     fn the_popup_lives_60_ticks_then_shrinks_out() {
         let mut pool = Pool::default();
@@ -1215,10 +1220,10 @@ mod tests {
             shrink += 1;
             assert!(shrink < 40);
         }
-        assert_eq!(shrink, 30, "1.0 - 0.03x30 = 0.09999999 < 0.1 in f32");
+        assert_eq!(shrink, 30, "tick 60 did shrink #1; 30 more updates reach the 31st shrink (0.100000441 after 30 is still > 0.1)");
     }
 
-    /// `PopupText.cs:678-697`: overlapping popups extend both lifetimes to
+    /// `PopupText.cs:685-705`: overlapping popups extend both lifetimes to
     /// `activeTime + 15×min(numActive, 3)` and the upper one accelerates
     /// upward (−0.2/tick while Y > −6).
     #[test]
@@ -1254,7 +1259,7 @@ mod tests {
         );
         pool.texts[0].scale = 1.0;
         pool.texts[1].scale = 1.0;
-        pool.num_active = 2; // the previous tick's count (`:689`)
+        pool.num_active = 2; // the previous tick's count (`:697`)
         update_all(&mut pool, 1.0, env(), &sizes());
         // Slot 0's update extends both to 60 + 15×2 = 90; each slot's own
         // update then decrements its life once.
@@ -1265,7 +1270,7 @@ mod tests {
         assert!((pool.texts[0].velocity[1] - (-7.0 * 0.86)).abs() < 1e-4);
     }
 
-    /// `Item.cs:652-707` — the popup rarity table (NOT the tooltip table).
+    /// `Item.cs:647-702` — the popup rarity table (NOT the tooltip table).
     #[test]
     fn the_popup_rarity_table_matches_the_csharp() {
         assert_eq!(popup_rarity_color(0), [255, 255, 255, 255]);
@@ -1284,11 +1289,11 @@ mod tests {
         assert_eq!(popup_rarity_color(11), [180, 40, 255, 255]);
         assert_eq!(popup_rarity_color(15), [180, 40, 255, 255]);
         // -13 (master) falls to White here; the master pulse recolours in
-        // Update (`PopupText.cs:667-670`).
+        // Update (`PopupText.cs:674-677`).
         assert_eq!(popup_rarity_color(-13), [255, 255, 255, 255]);
     }
 
-    /// `PopupText.cs:821` + `Main.hslToRgb` (`Main.cs:47890-47917`):
+    /// `PopupText.cs:828-832` + `Main.hslToRgb` (`Main.cs:47890-47917`):
     /// hue 0 at l=0.6 is (255, 51, 51); ×0.6 truncates to (153, 30, 30),
     /// alpha 255×0.6 = 153.
     #[test]
@@ -1301,7 +1306,7 @@ mod tests {
         assert_ne!(a, best_popup_color(0.0), "the hue actually moves");
     }
 
-    /// `PopupText.cs:663-670`: the expert disco / master pulse recolour.
+    /// `PopupText.cs:670-677`: the expert disco / master pulse recolour.
     #[test]
     fn expert_and_master_popups_recolour_every_tick() {
         let mut pool = Pool::default();
@@ -1386,7 +1391,7 @@ mod tests {
         // MeasureString("Iron Broadsword (3)") = 19 chars × 8 = 152 × 16.
         assert_eq!(t.position, [100.0 - 76.0, 200.0 - 8.0]);
         assert_eq!(t.velocity, [0.0, -7.0]);
-        // PrepareEffects: rare 2 → the popup rarity colour (`Item.cs:658-661`).
+        // PrepareEffects: rare 2 → the popup rarity colour (`Item.cs:653-656`).
         assert_eq!(t.color, popup_rarity_color(2));
         // `showItemText == false` returns -1 (`:196-199`).
         let mut pool2 = Pool::default();
@@ -1669,7 +1674,7 @@ mod tests {
 
     /// `PopupText.cs:395-412`: `PrepareEffects` — `rare == -13` sets master,
     /// `Item.expert` rides, and the non-coin tint is `GetPopupRarityColor`
-    /// (`-13` falls through to White, `Item.cs:706`).
+    /// (`-13` falls through to White, `Item.cs:701`).
     #[test]
     fn pickup_prepare_effects_sets_master_expert_and_rarity_colour() {
         let mut pool = Pool::default();
@@ -1700,7 +1705,7 @@ mod tests {
     }
 
     /// c1487 — `PrepareEffects` copies `newItem.expert` (`PopupText.cs:401`)
-    /// and `Update` recolours an expert popup to the disco colour (`:663-670`).
+    /// and `Update` recolours an expert popup to the disco colour (`:670-677`).
     /// `spawn_reforge` threads the flag through `spawn_reforge(..., expert,
     /// ...)` and the `app/mod.rs` reforge caller passes `registry::expert(kind)`.
     #[test]
@@ -1726,7 +1731,7 @@ mod tests {
         assert_eq!(
             pool.texts[i].color,
             [1, 2, 3, 225],
-            "expert popup recolours to Main.DiscoR/G/B (`:663-670`)"
+            "expert popup recolours to Main.DiscoR/G/B (`:670-677`)"
         );
     }
 

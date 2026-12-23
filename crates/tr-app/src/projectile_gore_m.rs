@@ -1,5 +1,5 @@
 //! `Projectile.cs`'s `Gore.NewGore*` spawn sites — wave M: sites 132-141,
-//! the first ten of `Kill_Bombs_DoUsualKillCode` (`:77674`-`:77972`).
+//! the first ten of `Kill_Bombs_DoUsualKillCode` (`:79387`-`:79726`).
 //!
 //! The pool + the wave-A contract live in `projectile_gore_a.rs` (W4-g16,
 //! the `npc_hit_effect_a.rs` precedent). Dust bodies are the dust lanes'
@@ -10,13 +10,13 @@
 //!
 //! | # | C# site | arm |
 //! | --- | --- | --- |
-//! | 132-135 | `:77674`-`:77686` | 1077 frost bomb, 4 corners (the wave-J row) |
-//! | 136 | `:77721` | 910/911 dirt bomb, 8-gore two-pass (the wave-L row) |
-//! | 137 | `:77765` | 784-903 water bomb, the same two-pass row |
-//! | 138 | `:77804` | 787-904 lava bomb, the same two-pass row |
-//! | 139 | `:77843` | 790-905 honey bomb, the same two-pass row |
-//! | 140 | `:77882` | 799-906 dry bomb, the same two-pass row |
-//! | 141 | `:77972` | 793-809 bomb bundle, 12-gore three-pass |
+//! | 132-135 | `:79413`-`:79428` | 1077 frost bomb, 4 corners (the wave-J row) |
+//! | 136 | `:79455`-`:79466` | 910/911 dirt bomb, 8-gore two-pass (the wave-L row) |
+//! | 137 | `:79500`-`:79511` | 784-903 water bomb, the same two-pass row |
+//! | 138 | `:79540`-`:79551` | 787-904 lava bomb, the same two-pass row |
+//! | 139 | `:79580`-`:79591` | 790-905 honey bomb, the same two-pass row |
+//! | 140 | `:79620`-`:79631` | 799-906 dry bomb, the same two-pass row |
+//! | 141 | `:79696`-`:79724` | 793-809 bomb bundle, 12-gore three-pass |
 //!
 //! ## RNG notes specific to this wave
 //!
@@ -45,19 +45,27 @@ use tr_core::loot::DropRng;
 use tr_core::UnifiedRandom;
 
 /// Sites 132-135 — the 1077 frost bomb's four corners (`Projectile.cs:
-/// 77674-77689`): the wave-J corner row at magnitude 1.0, keep-one.
+/// 79413-79428`): the wave-J corner row at magnitude 1.0, keep-one.
 pub fn frost_bomb_gores(
     p: &Projectile,
     gore: &mut GorePool,
     rng: &mut dyn DropRng,
     world: &World,
 ) {
-    corner_gores(p, 1.0, gore, rng, world);
+    // `:79391`-`:79398` - C# runs `Resize(22, 22)` then re-centres, so the
+    // spawn anchor is the OLD centre minus (11, 11) (the dispatch hands the
+    // un-resized 6x6 default slot). `corner_gores` reads `p.pos`, so hand it
+    // the recentred copy.
+    let mut q = p.clone();
+    q.pos = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5) - Vec2::splat(11.0);
+    q.w = 22.0;
+    q.h = 22.0;
+    corner_gores(&q, 1.0, gore, rng, world);
 }
 
 /// Sites 136-140 — the dirt/water/lava/honey/dry bombs' eight-gore two-pass
-/// block (`Projectile.cs:77715-77726` / `:77759-77770` / `:77798-77809` /
-/// `:77837-77848` / `:77876-77887`): the two-pass 0.4/0.8 × four corners
+/// block (`Projectile.cs:79455-79466` / `:79500-79511` / `:79540-79551` /
+/// `:79580-79591` / `:79620-79631`): the two-pass 0.4/0.8 × four corners
 /// block, scale before signs (the nested loop's (-,-)…(+,+) order), keep-one.
 /// The five arms differ only in their dust type / spread delegate, not the
 /// gore block.
@@ -67,9 +75,10 @@ pub fn fluid_bomb_gores(
     rng: &mut dyn DropRng,
     world: &World,
 ) {
-    // `:77715-77726` - the nested loop emits (-,-), (-,+), (+,-), (+,+)
+    // `:79455-79466` - the nested loop emits (-,-), (-,+), (+,-), (+,+)
     // (the fluid bombs are NOT the `:76912` kill312 row, which is (+,+) first).
-    // C# runs `Resize(22, 22)` first (`:77734`), so `base.position` is the old
+    // C# runs `Resize(22, 22)` first (`:79437` / `:79475` / `:79520` /
+    // `:79560` / `:79600`), so `base.position` is the old
     // centre minus (11, 11) - 4 px left/up from the un-resized top-left on a
     // 14x14 row.
     let pos = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5) - Vec2::splat(11.0);
@@ -88,19 +97,19 @@ pub fn fluid_bomb_gores(
 }
 
 /// Site 141 — the 793-809 bomb bundle's twelve-gore three-pass block
-/// (`Projectile.cs:77966-77977`): `num38` 1..3, each four corners
+/// (`Projectile.cs:79696-79724`): `num38` 1..3, each four corners
 /// `NewGoreDirect(pos, Zero, Next(61,64))`, post `velocity *= num38/3`
-/// then the ±1 signs. The caller ran `Resize(50, 50)` first.
+/// then the ±1 signs. The caller ran `Resize(50, 50)` first (`:79648`).
 pub fn bomb_bundle_gores(
     p: &Projectile,
     gore: &mut GorePool,
     rng: &mut dyn DropRng,
     world: &World,
 ) {
-    // `:77903` - C# runs `Resize(50, 50)` first, so `base.position` is the
+    // `:79648` - C# runs `Resize(50, 50)` first, so `base.position` is the
     // old centre minus (25, 25) (the 18 px shift on a 14x14 row).
     let pos = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5) - Vec2::splat(25.0);
-    // `:77966-77977` - the nested loop emits (-,-), (-,+), (+,-), (+,+).
+    // `:79696-79724` - the nested loop emits (-,-), (-,+), (+,-), (+,+).
     let signs = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)];
     for pass in 1..=3 {
         let scale = pass as f32 / 3.0;
@@ -134,7 +143,7 @@ mod tests {
         p
     }
 
-    /// `Projectile.cs:77966-77977` — the bundle: 12 gores, three passes at
+    /// `Projectile.cs:79696-79724` — the bundle: 12 gores, three passes at
     /// scale 1/3, 2/3, 1, each four corners scale-before-signs.
     #[test]
     fn w4_g16_the_bomb_bundle_three_passes_fractional_scale() {
@@ -144,7 +153,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(93);
         bomb_bundle_gores(&p, &mut gore, &mut rng, &w);
         let mut twin = UnifiedRandom::new(93);
-        // `:77968-77970` — num39/num40 both run -1..1 step 2, so the four
+        // `:79713-79718` — num39/num40 both run -1..1 step 2, so the four
         // corners are (-,-), (-,+), (+,-), (+,+).
         let signs = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)];
         for pass in 1..=3 {
@@ -181,6 +190,17 @@ mod tests {
         }
         assert_eq!(rng.peek(), twin.peek());
         assert_eq!(gore.slots()[..4].iter().filter(|g| g.active).count(), 4);
+        // Un-resized 6x6 default slot: C# `:79391`-`:79398` Resize(22,22)
+        // + recentre puts the anchor at old centre - (11,11) = (92, 92).
+        let mut small = Projectile::default();
+        small.active = true;
+        small.pos = Vec2::new(100.0, 100.0);
+        let mut gore = GorePool::new();
+        let mut rng = UnifiedRandom::new(95);
+        frost_bomb_gores(&small, &mut gore, &mut rng, &w);
+        for i in 0..4 {
+            assert_eq!(gore.slot(i).position, Vec2::new(92.0, 92.0));
+        }
         // Fluid: 8 gores, two passes.
         let mut gore = GorePool::new();
         let mut rng = UnifiedRandom::new(97);

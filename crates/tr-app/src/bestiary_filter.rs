@@ -3,7 +3,7 @@
 //! `Filters` family (`GameContent/Bestiary/Filters.cs:10-184`), the
 //! `SortingSteps` family (`SortingSteps.cs:9-233`) and the
 //! `ContentSamples.NpcBestiarySortingId` order
-//! (`ContentSamples.cs:765-830`/`:1083-1092`).
+//! (`ID/ContentSamples.cs:751-759`/`:1069-1077`).
 //!
 //! The data half (tags, priority lists, aliases) is the generated
 //! [`crate::bestiary_tags`]; the sorting-id table is the generated
@@ -11,12 +11,13 @@
 //! order, W4-e23 remainder 5); the unlock ladder is `tr_core::bestiary` +
 //! [`crate::bestiary_data`] (W4-c37). This module is the working-set
 //! machinery `UIBestiaryTest.UpdateBestiaryContents` drives
-//! (`UIBestiaryTest.cs:432-444`): filter → sort → fill.
+//! (`UIBestiaryTest.cs:436-448`): filter → sort → fill.
 //!
 //! Documented deviations (ANALYSIS "The bestiary grid/filters/sort (W4-e23)"):
-//! * `Alphabetical` compares with Rust's ordinal `str` order — the C#
-//!   `string.CompareTo` is culture-aware (`SortingSteps.cs:136`); identical
-//!   for the English name column;
+//! * `Alphabetical` approximates the C# `string.CompareTo` culture collation
+//!   (`SortingSteps.cs:140`) with [`compare_culture`] (case-folded primary,
+//!   apostrophe/hyphen dropped, raw tie-break): the engine has no ICU
+//!   dependency, so accented letters fall back to code-point order (c4259);
 //! * `BySearch` lowercases both sides (`Filters.cs:30`'s
 //!   `ToLower().IndexOf(..., OrdinalIgnoreCase)`); culture case-folds beyond
 //!   ASCII are not modelled.
@@ -32,7 +33,7 @@ use crate::bestiary_tags as tags;
 // --- Filters (Filters.cs) -----------------------------------------------------
 
 /// One `IBestiaryEntryFilter` of the database's `AvailableFilters` list —
-/// `RegisterFilters` (`BestiaryDatabaseNPCsPopulator.cs:581-591`): the three
+/// `RegisterFilters` (`BestiaryDatabaseNPCsPopulator.cs:493-503`): the three
 /// named filters, then one `ByInfoElement` per common tag (57). The search
 /// filter is NOT in this list — `SetSearchFilterObject` keeps it separate
 /// (`UIBestiaryTest.cs:55`, `EntryFilterer.cs:80-83`).
@@ -49,7 +50,7 @@ pub enum Filter {
     Tag(u32),
 }
 
-/// `AvailableFilters.Count` — 3 + `COMMON_FILTER_COUNT` (`:583-590`).
+/// `AvailableFilters.Count` — 3 + `COMMON_FILTER_COUNT` (`:495-502`).
 pub const FILTER_COUNT: usize = 3 + tags::COMMON_FILTER_COUNT;
 
 /// `AvailableFilters[i]` in registration order.
@@ -64,7 +65,7 @@ pub fn filter_at(i: usize) -> Filter {
 
 /// The entry carries a `BossBestiaryInfoElement` — the factory's boss rule
 /// (`BestiaryEntry.cs:37-41`) minus the Martian Saucer's `RemoveAll`
-/// (`BestiaryDatabaseNPCsPopulator.cs:668`).
+/// (`BestiaryDatabaseNPCsPopulator.cs:580`).
 pub fn is_boss_entry(net_id: i32) -> bool {
     (crate::bestiary_data::set_defaults_boss(net_id)
         || crate::bestiary_data::counted_as_boss_for_bestiary(net_id))
@@ -135,6 +136,55 @@ pub fn filter_icon_frame(f: Filter) -> Option<u32> {
 
 // --- the search filter (Filters.BySearch) --------------------------------------
 
+/// The live world state `ItemDropBestiaryInfoElement.ShouldShowItem`
+/// (`ItemDropBestiaryInfoElement.cs:31-46`) reads through each condition's
+/// `CanShowItemDropInUI()` (`Conditions.cs:430-1576`): `Main.Difficulty`
+/// (`expertMode`/`masterMode`/Legendary), `Main.hardMode`, `WorldGen.crimson`,
+/// the special-seed features and the skyblock census. `Default` is a Classic,
+/// non-crimson, vanilla world.
+#[derive(Clone, Copy, Debug)]
+pub struct DropUiWorld {
+    pub flags: tr_core::loot::LootFlags,
+    pub difficulty: f32,
+    pub extra_gel: bool,
+}
+
+impl Default for DropUiWorld {
+    fn default() -> Self {
+        Self {
+            flags: tr_core::loot::LootFlags::default(),
+            difficulty: crate::npc_scaling::CLASSIC,
+            extra_gel: false,
+        }
+    }
+}
+
+impl DropUiWorld {
+    /// Snapshot the condition-visible world fields from the live world.
+    pub fn from_world(
+        difficulty: f32,
+        hard_mode: bool,
+        crimson: bool,
+        seeds: tr_core::seeds::SeedFlags,
+        skyblock_low_tiles: bool,
+    ) -> Self {
+        Self {
+            flags: tr_core::loot::LootFlags {
+                hard_mode,
+                crimson_world: crimson,
+                remix_seed: seeds.contains(tr_core::seeds::SeedFlags::REMIX),
+                tenth_anniversary: seeds.contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY),
+                dont_starve: seeds.contains(tr_core::seeds::SeedFlags::DONT_STARVE),
+                skyblock: skyblock_low_tiles,
+                mechdusa: seeds.mechdusa(),
+                ..Default::default()
+            },
+            difficulty,
+            extra_gel: seeds.should_drop_extra_gel(),
+        }
+    }
+}
+
 /// `Filters.BySearch.FitsFilter` (`Filters.cs:18-37`): any
 /// `IProvideSearchFilterString` in the entry's Info whose string contains
 /// the query (case-insensitive). The port's providers: the name plate
@@ -145,11 +195,21 @@ pub fn filter_icon_frame(f: Filter) -> Option<u32> {
 /// (`SearchAliasInfoElement.cs:14-21`) and the drop item names
 /// (`ItemDropBestiaryInfoElement.cs:48-60` — tier ≥ 2,
 /// `ContentSamples.ItemsByType[itemId].Name`, the LOCALIZED `Item.Name`).
-/// The C# `ShouldShowItem` / `CanShowItemDropInUI` condition filter
-/// (`ItemDropBestiaryInfoElement.cs:31-46`) is not reachable here yet: the
-/// `DropRateInfo` rows carry their condition tags (`tr-core/loot.rs`), but
-/// the `CanShowItemDropInUI` evaluation needs the live mode flags.
+/// The drop rows are gated by `ShouldShowItem` / `CanShowItemDropInUI`
+/// (`ItemDropBestiaryInfoElement.cs:31-46`) over the live world state in
+/// [`search_fits_world`].
 pub fn search_fits(entry: &BestiaryEntryDef, unlock: UnlockState, search: &str) -> bool {
+    search_fits_world(entry, unlock, search, &DropUiWorld::default())
+}
+
+/// [`search_fits`] with the live world state the drop-row `ShouldShowItem` /
+/// `CanShowItemDropInUI` gate reads (`ItemDropBestiaryInfoElement.cs:31-59`).
+pub fn search_fits_world(
+    entry: &BestiaryEntryDef,
+    unlock: UnlockState,
+    search: &str,
+    world: &DropUiWorld,
+) -> bool {
     let known = unlock > UnlockState::NotKnownAtAll;
     let needle = search.to_lowercase();
     let hit = |s: &str| s.to_lowercase().contains(&needle);
@@ -178,7 +238,23 @@ pub fn search_fits(entry: &BestiaryEntryDef, unlock: UnlockState, search: &str) 
         }
     }
     if unlock >= UnlockState::CanShowStats {
+        let expert = world.difficulty >= crate::npc_scaling::EXPERT;
+        let master = world.difficulty >= crate::npc_scaling::MASTER;
         for row in crate::loot_db::drop_rows(entry.net_id) {
+            // `ShouldShowItem` (`ItemDropBestiaryInfoElement.cs:31-46`): a row
+            // is hidden from the search when any condition's
+            // `CanShowItemDropInUI()` is false for the live world.
+            if !row.conditions.iter().all(|c| {
+                c.can_show_item_drop_in_ui(
+                    &world.flags,
+                    expert,
+                    master,
+                    world.extra_gel,
+                    world.difficulty,
+                )
+            }) {
+                continue;
+            }
             // `ItemDropBestiaryInfoElement.cs:59` returns
             // `ContentSamples.ItemsByType[_droprateInfo.itemId].Name` — the
             // localized `Item.Name`, not the internal registry name.
@@ -203,6 +279,10 @@ pub struct EntryFilterer {
     /// `_searchFilter`'s payload — `None` while null/whitespace
     /// (`SetSearchFilter:85-94`).
     pub search: Option<String>,
+    /// The live world state the `BySearch` drop-row `ShouldShowItem` gate
+    /// reads (`ItemDropBestiaryInfoElement.cs:31-46`); the port's carrier for
+    /// the C# `Main`/`WorldGen` statics.
+    pub drop_world: DropUiWorld,
 }
 
 impl EntryFilterer {
@@ -210,7 +290,7 @@ impl EntryFilterer {
     /// filters OR'd (empty active list passes everything).
     pub fn fits(&self, entry: &BestiaryEntryDef, unlock: UnlockState) -> bool {
         if let Some(s) = &self.search {
-            if !search_fits(entry, unlock, s) {
+            if !search_fits_world(entry, unlock, s, &self.drop_world) {
                 return false; // `:32-35`
             }
         }
@@ -276,7 +356,7 @@ pub fn sorting_id(net_id: i32) -> i32 {
 // --- SortingSteps (SortingSteps.cs) ----------------------------------------------
 
 /// One `IBestiarySortStep` — `RegisterSortSteps`' registration order
-/// (`BestiaryDatabaseNPCsPopulator.cs:562-579`).
+/// (`BestiaryDatabaseNPCsPopulator.cs:474-491`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SortStep {
     UnlockState,
@@ -290,7 +370,7 @@ pub enum SortStep {
     BestiaryRarity,
 }
 
-/// The registered steps, in order (`:566-574`).
+/// The registered steps, in order (`:476-486`).
 pub const SORT_STEPS: &[SortStep] = &[
     SortStep::UnlockState,
     SortStep::BestiarySortingId,
@@ -451,7 +531,9 @@ fn sort_stats(entry: &BestiaryEntryDef, scaling: SortScaling, live_npcs: &[i32])
 
 /// Build the snapshot for one entry at the explicit world scaling — the
 /// `ByStat` sort's `NPC.ScaleStats` inputs (`UIBestiaryTest.cs:327-333`
-/// `UpdateBeforeSorting` → `RefreshStats` → `SetDefaults`). See
+/// `UpdateBeforeSorting` → `RefreshStats` → `SetDefaults`). `live_npcs` is
+/// the live active-NPC `type` list for the getGoodWorld twin arms'
+/// `NPC.AnyNPCs(13/35/113)` (`NPC.cs:18232-18261` / `:18561-18575`). See
 /// [`SortScaling`].
 pub fn sort_key_with_scaling<'a>(
     entry: &'a BestiaryEntryDef,
@@ -1012,5 +1094,45 @@ mod tests {
         f.toggle(1);
         f.toggle(2);
         assert_eq!(f.display_name(), expect(2));
+    }
+
+    #[test]
+    fn the_alphabetical_step_uses_culture_order() {
+        // `SortingSteps.cs:140` `textValue.CompareTo` is culture-aware: en-US
+        // orders "Brain of Cthulhu" before "Brain Scrambler" (the primary
+        // weight of 'o' < 's'), where ordinal byte order puts 'S' (83) first.
+        let tracker = WorldBestiary::new();
+        let mut of = sort_key(entry(3), &tracker, false);
+        let mut scr = sort_key(entry(3), &tracker, false);
+        of.name = "Brain of Cthulhu".to_string();
+        scr.name = "Brain Scrambler".to_string();
+        assert_eq!(compare_step(SortStep::Alphabetical, &of, &scr), Ordering::Less);
+        assert_eq!(compare_step(SortStep::Alphabetical, &scr, &of), Ordering::Greater);
+        // A hyphen gets a near-zero primary weight ("Alien-Hornisse" == "Alienhornisse").
+        let mut hy = sort_key(entry(3), &tracker, false);
+        let mut plain = sort_key(entry(3), &tracker, false);
+        hy.name = "Alien-Hornisse".to_string();
+        plain.name = "Alienhornisse".to_string();
+        assert_eq!(compare_step(SortStep::Alphabetical, &hy, &plain), Ordering::Less);
+    }
+
+    #[test]
+    fn the_stat_sort_reads_the_live_twin_boss_npcs() {
+        // `ScaleStats_ByDifficulty_Tweaks` (`NPC.cs:18232-18261`) /
+        // `ScaleStats_ForExpertHardmode` (`:18561-18575`): in a For-the-Worthy
+        // world the Eater of Souls (type 6) arm reads `NPC.AnyNPCs(13)`.
+        let tracker = WorldBestiary::new();
+        let scaling = SortScaling {
+            difficulty: crate::npc_scaling::MASTER,
+            hard_mode: true,
+            get_good_world: true,
+            ..Default::default()
+        };
+        let alone = sort_key_with_scaling(entry(6), &tracker, scaling, &[]);
+        let with_eow = sort_key_with_scaling(entry(6), &tracker, scaling, &[13]);
+        assert_ne!(with_eow.hp, alone.hp);
+        // A live NPC other than the twin id does not change the key.
+        let other = sort_key_with_scaling(entry(6), &tracker, scaling, &[4]);
+        assert_eq!(other.hp, alone.hp);
     }
 }

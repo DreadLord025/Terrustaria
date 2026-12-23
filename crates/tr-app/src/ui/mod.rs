@@ -112,7 +112,7 @@ use crate::item::{HOTBAR, INV, ItemSlot, EMPTY_SLOT};
 use crate::player::Player;
 
 /// The shared rect hit-test: XNA `Rectangle.Contains(Point)` as the UI reads it
-/// (`UIElement.cs:354-357`'s `ContainsPoint`, `UIColoredSlider.cs:110`,
+/// (`UIElement.cs:360-363`'s `ContainsPoint`, `UIColoredSlider.cs:110`,
 /// `IngameOptions.cs:1557`): inclusive left/top edges, exclusive right/bottom.
 /// The one copy behind every screen's click table and hover test — the former
 /// per-screen `in_rect` / `rect_hover` / `contains` / `inside` duplicates.
@@ -122,10 +122,9 @@ use crate::player::Player;
 /// `Main.cs:41446` comparison is inclusive on the right/bottom too
 /// (`inventory::hit_test`).
 pub(crate) fn in_rect(mouse: Vec2, rect: [f32; 4]) -> bool {
-    // `UIElement.ContainsPoint` (`UIElement.cs:354-357`) tests
+    // `UIElement.ContainsPoint` (`UIElement.cs:360-363`) tests
     // `_dimensions.ToRectangle().Contains(point.ToPoint())`: BOTH the rect and
-    // the point truncate to ints first (`CalculatedStyle.cs:15-18`,
-    // `Utils.cs:1817-1820`). K10-26.
+    // the point truncate to ints first (`CalculatedStyle.cs:15-18`). K10-26.
     let x = rect[0].trunc();
     let y = rect[1].trunc();
     let w = rect[2].trunc();
@@ -135,16 +134,15 @@ pub(crate) fn in_rect(mouse: Vec2, rect: [f32; 4]) -> bool {
     px >= x && px < x + w && py >= y && py < y + h
 }
 
-/// The XNA `Rectangle.Contains` variant with the source's int truncation:
-/// `UIElement.ContainsPoint` builds `_dimensions.ToRectangle()` and compares a
-/// `Point((int)MouseScreen.X, (int)MouseScreen.Y)` (`UIElement.cs:354-357`,
-/// `CalculatedStyle.cs:17`, `Main.cs:2745`). The plain [`in_rect`] float
-/// comparison drifts up to a pixel on fractional layout coordinates.
+/// [`in_rect`] under the source's int spelling: `UIElement.ContainsPoint`
+/// builds `_dimensions.ToRectangle()` (the `(int)` casts of
+/// `CalculatedStyle.ToRectangle`, `CalculatedStyle.cs:15-18`) and compares a
+/// `Point((int)MouseScreen.X, (int)MouseScreen.Y)` (`UIElement.cs:360-363`,
+/// `Main.cs:2745`). Both helpers truncate the rect and the point first, so
+/// this is behaviourally identical to [`in_rect`] for UI coordinates; the
+/// `framework` hit test keeps this name.
 pub(crate) fn in_rect_i32(mouse: Vec2, rect: [f32; 4]) -> bool {
-    let (mx, my) = (mouse.x.trunc() as i32, mouse.y.trunc() as i32);
-    let (x, y) = (rect[0].trunc() as i32, rect[1].trunc() as i32);
-    let (w, h) = (rect[2].trunc() as i32, rect[3].trunc() as i32);
-    mx >= x && mx < x + w && my >= y && my < y + h
+    in_rect(mouse, rect)
 }
 
 /// The strict four-side variant of [`in_rect`] — open on every edge — the HSL
@@ -255,12 +253,14 @@ impl PlayerColors {
 
 /// Per-frame animated UI values shared by the HUD passes: `Main.mouseTextColor`
 /// (which multiplies every interface label/colour) and `Main.cursorScale` (the
-/// heart/mana pulse, `Main.cs:52491`).
+/// heart/mana pulse, `Main.cs:53946` in `CursorColor`).
 #[derive(Clone, Copy, Debug)]
 pub struct UiPulse {
     /// `Main.mouseTextColor / 255` (`Main.cs:18216`; oscillates `190/255..=1.0`).
     pub text: f32,
-    /// `Main.cursorScale` = `cursorAlpha * 0.3 + 0.7 + 0.1` (`Main.cs:52491`).
+    /// `Main.cursorScale` = `cursorAlpha * 0.3 + 0.7 + 0.1` (`Main.cs:53946`;
+    /// `cursorAlpha` floors at `0.6`, `:53935-53937`, so the live range is
+    /// `0.98..=1.1`).
     pub cursor_scale: f32,
     /// W4-g35 item-slot glow clocks: `Main.LocalPlayer.miscCounter`
     /// (`Player.cs:3389`'s `miscCounterNormalized = miscCounter / 300f`
@@ -326,7 +326,9 @@ impl Default for UiPulse {
     fn default() -> Self {
         Self {
             text: 1.0,
-            cursor_scale: 1.0,
+            // `Main.cursorScale` starts at 0, but the first `CursorColor` tick
+            // clamps `cursorAlpha` to 0.6 (`Main.cs:53935-53946`): 0.98.
+            cursor_scale: 0.98,
             misc_counter: 0,
             item_anim_ticks: 0,
             // `Main.Initialize`'s stock (`Main.cs:959-961`): R 255, G/B 0.
@@ -337,30 +339,23 @@ impl Default for UiPulse {
             thick_mouse: true,
             holding_item: false,
             ess_scale: 1.0,
-            g_fade: 255,
+            // `public static byte gFade;` (`Main.cs:722`): 0 before the tick.
+            g_fade: 0,
             potion_delay: 0,
             mana_potion_delay: 0,
             expert_mode: false,
-            inventory_back: [1.0; 4],
+            // `Main.inventoryBack = new Color(220, 220, 220, 220)`
+            // (`Main.cs:2549`).
+            inventory_back: [220.0 / 255.0; 4],
             inv_alpha: 1.0,
-            highlight_new_items: false,
+            // `ItemSlot.Options.HighlightNewItems = true` (`ItemSlot.cs:32`).
+            highlight_new_items: true,
             new_and_shiny: [false; crate::inv::INV_SLOTS],
             player_colors: PlayerColors::default(),
         }
     }
 }
 
-/// Vanilla HUD layout: hotbar top-left (or the open 10x5 inventory grid), hearts
-/// top-right, breath bubbles above the player and the boss bar at the bottom centre
-/// (`GUIHotbarDrawInner`, `Main.DrawInventory`, `ClassicPlayerResourcesDisplaySet`,
-/// `BigProgressBarHelper`). `m_h` is `Main.mH`
-/// (`Main.DrawInterface_16_MapOrMinimap`, `Main.cs:45771-45798`) — `256` while
-/// the minimap HUD is live, `0` otherwise; it pushes the equipment block down.
-/// `map_style` is `Main.mapStyle` (`Main.cs:66750`), driving the map-style icon
-/// row's active tint (`Main.cs:41083-41086`); `boss_bar_text` is
-/// `BigProgressBarSystem.ShowText` (`BigProgressBarSystem.cs:231`/`:236`), the
-/// gate on the boss bar's numbers (`BigProgressBarHelper.cs:53-55`).
-#[allow(clippy::too_many_arguments)]
 /// `Utils.Remap` (`Utils.cs:345-348`) — `MathHelper.Lerp(toMin, toMax,
 /// Utils.GetLerpValue(fromMin, fromMax, v, clamped))` with the C# default
 /// `clamped: true`, so the normalised `t` is clamped to `0..=1` before the
@@ -386,11 +381,22 @@ pub(crate) fn respawn_skip_ramp(frames: i32) -> (f32, f32) {
 }
 
 /// `Game.RespawnSkip` ("{InputTrigger_Jump} to skip", `:832`) with the trigger
-/// tag resolved. The port has no input-binding table yet (M7-UI-5), so the
-/// jump trigger renders as its default key, `Space` — the same key
-/// `world_sim::player` reads for `PlayerInput::jump`.
+/// tag resolved. `lang::refresh_global_substitutions` registers the live
+/// `InputTrigger_Jump` (`Lang.cs:146-165`, `PlayerInput.cs:1977-1990`) from
+/// the `Jump` bind, so `lang::text` resolves to the bound key; when no
+/// substitution pass has run yet (unit tests, early boot) the fallback fills
+/// the keyboard preset's default jump key from `input_map::default_binds`.
 pub(crate) fn respawn_skip_text() -> String {
-    crate::lang::text("Game.RespawnSkip").replace("{InputTrigger_Jump}", "Space")
+    let raw = crate::lang::text("Game.RespawnSkip");
+    if raw.contains("{InputTrigger_Jump}") {
+        let binds = crate::input_map::default_binds();
+        raw.replace(
+            "{InputTrigger_Jump}",
+            &binds[crate::input_map::Action::Jump.index()],
+        )
+    } else {
+        raw
+    }
 }
 
 /// `Main.DrawInterface_35_YouDied`'s row arithmetic (`Main.cs:46488-46559`) as a pure
@@ -510,18 +516,22 @@ pub(crate) fn draw_death_screen(
     if let Some(y) = layout.prompt_y {
         let label = respawn_skip_text();
         let y = y + text::death_line_height(lookups) * 0.5 * 0.7;
+        // `GetDeathAlpha(...) * num4` (`Main.cs:46523`): XNA `Color * float`
+        // truncates every channel to a byte (`color::mul`), so quantise the
+        // base colour's bytes before the multiply like the other tints.
+        let base = [
+            (color[0] * 255.0).round() as u8,
+            (color[1] * 255.0).round() as u8,
+            (color[2] * 255.0).round() as u8,
+            (color[3] * 255.0).round() as u8,
+        ];
         text::draw_death_string_scaled(
             r,
             lookups,
             screen.x,
             y,
             layout.prompt_scale,
-            [
-                color[0] * layout.prompt_alpha,
-                color[1] * layout.prompt_alpha,
-                color[2] * layout.prompt_alpha,
-                color[3] * layout.prompt_alpha,
-            ],
+            color::tint(color::mul(base, layout.prompt_alpha)),
             &label,
         );
     }
@@ -648,7 +658,7 @@ pub(crate) fn draw_invasion_progress(
             r,
             [vector2[0], vector2[1] - num6 / 2.0],
             [num5 * (1.0 - num4), num6],
-            [0.0, 0.0, 0.0, alpha],
+            color::tint(color::mul([0, 0, 0, 255], alpha)),
         );
     } else {
         // --- the `WaveCleared` arm (`:49141-49171`) ------------------------
@@ -721,7 +731,7 @@ pub(crate) fn draw_invasion_progress(
                 r,
                 [vector5[0], vector5[1] - num12 / 2.0],
                 [num11 * (1.0 - num9), num12],
-                [0.0, 0.0, 0.0, alpha],
+                color::tint(color::mul([0, 0, 0, 255], alpha)),
             );
         }
     }
@@ -963,6 +973,17 @@ pub struct DeathScreen<'a> {
     pub immune_alpha: i32,
 }
 
+/// Vanilla HUD layout: hotbar top-left (or the open 10x5 inventory grid), hearts
+/// top-right, breath bubbles above the player and the boss bar at the bottom centre
+/// (`GUIHotbarDrawInner`, `Main.DrawInventory`, `ClassicPlayerResourcesDisplaySet`,
+/// `BigProgressBarHelper`). `m_h` is `Main.mH`
+/// (`Main.DrawInterface_16_MapOrMinimap`, `Main.cs:45771-45798`) — `256` while
+/// the minimap HUD is live, `0` otherwise; it pushes the equipment block down.
+/// `map_style` is `Main.mapStyle` (`Main.cs:66750`), driving the map-style icon
+/// row's active tint (`Main.cs:41083-41086`); `boss_bar_text` is
+/// `BigProgressBarSystem.ShowText` (`BigProgressBarSystem.cs:231`/`:236`), the
+/// gate on the boss bar's numbers (`BigProgressBarHelper.cs:53-55`).
+#[allow(clippy::too_many_arguments)]
 pub fn draw_hud(
     r: &mut SpriteRenderer,
     camera: Vec2,
@@ -1833,20 +1854,21 @@ pub fn draw_hud(
         // `Main.DrawInventory` (`Main.cs:42087`): the bounded 10x5 grid, the coin and
         // ammo columns, the equipment/vanity/dye columns (or the misc-equip page),
         // the trash slot and the "Inventory"/"Coins"/"Ammo" labels.
-        // `Main.DoStatefulTickSound(ref Main.loadoutMouseOver, state)`
-        // (`Main.cs:41990`, `:3249-3259`): the 12 cue fires when the hovered
+        // `Main.cs:43070`, `DoStatefulTickSound(ref Main.loadoutMouseOver, state)`
+        // (`Main.cs:43088`, `:3461-3471`): the 12 cue fires when the hovered
         // button changes onto a button (not on leaving to -1). The hover is
         // probed before the draw so the audio borrow precedes `chest_panel`'s
-        // move into `chest::draw` below.
-        let loadout_hover = if equip_page == 0 {
+        // move into `chest::draw` below. The live `ExtraAccessoryShow` flags
+        // give the row count and `!PlayerInput.IgnoreMouseInterface`
+        // (`:43063`) suppresses the hover (`state = -1`).
+        let loadout_hover = if equip_page == 0 && !ignore_mouse_interface {
+            let show = inventory::ExtraAccessoryShow::of(player);
             loadout::button_hit(
                 screen.x,
-                inventory::equip_page_base_y(
-                    screen.y,
-                    m_h,
-                    inventory::ExtraAccessoryShow::of(player),
-                ),
+                inventory::equip_page_base_y(screen.y, m_h, show),
+                loadout::row_count(show.demon_heart, show.master),
                 [mouse_pos.x, mouse_pos.y],
+                ignore_mouse_interface,
             )
             .map_or(-1, |i| i as i32)
         } else {

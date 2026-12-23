@@ -8,14 +8,19 @@
 //!
 //! The listener is a per-call `&dyn` (the C# shares one static
 //! `GolfHelper.Listener`); the entity rides as an opaque `E: Copy` payload that
-//! the events carry through, mirroring `BallCollisionEvent.Entity`.
+//! the events carry through. In C# `BallCollisionEvent.Entity` is the live
+//! mutable `Entity` reference (the golf listener's `PutBallInCup`/`Kill` act on
+//! it); the port cannot pass a live entity, so entity effects are delegated to
+//! the caller's ordered replay of the listener's contact log (`golf.rs`).
 //!
-//! Deviation: the C# event structs store a `Tile` *reference* (a class instance,
-//! `BallCollision.cs:58`/`:71`), so a C# listener can mutate the contacted cell
-//! through `collision.Tile`. The port's `Tile` is a `Copy` value and [`step`]
-//! only borrows the world immutably, so the events carry snapshots: a listener
-//! can read but not write the cell. Faithfully restoring the reference/mutation
-//! contract needs [`step`] to take `&mut World` (a public signature change).
+//! Deviation: the C# event structs store live `Tile`/`Entity` references (class
+//! instances, `BallCollision.cs:58`/`:71`), so a C# listener can mutate the
+//! contacted cell through `collision.Tile` and the entity through
+//! `collision.Entity`. The port's `Tile` is a `Copy` value and [`step`] only
+//! borrows the world immutably, so the events carry snapshots: a listener can
+//! read but not write the cell or the entity. Faithfully restoring the
+//! reference/mutation contract needs [`step`] to take `&mut World` plus a live
+//! entity (a public signature change).
 
 use glam::Vec2;
 
@@ -157,11 +162,13 @@ fn tile_solid_top(kind: u16) -> bool {
     TILE_SOLID_TOP.has(kind)
 }
 
-/// `Vector2.Normalize(v)` (`v / v.Length()`): a zero vector yields NaN, exactly
-/// as XNA does. `glam`'s `normalize_or_zero` would silently differ.
+/// `Vector2.Normalize(v)` (XNA/FNA): `X*X + Y*Y` in f32, `Math.Sqrt` in double,
+/// then `1f / (float)sqrt` and two f32 multiplies. A zero vector yields NaN,
+/// exactly as XNA does. `glam`'s `normalize_or_zero` would silently differ.
 #[inline]
 fn normalize(v: Vec2) -> Vec2 {
-    v / v.length()
+    let inv = 1.0 / ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32;
+    Vec2::new(v.x * inv, v.y * inv)
 }
 
 /// `Vector2.Reflect(vector, normal)`.
@@ -850,5 +857,16 @@ mod tests {
         let mut av = 0.0f32;
         step(&props, &mut body, &mut av, (), &w, &rec);
         assert_eq!(*rec.0.borrow(), vec![BallPassThroughType::Water]);
+    }
+
+    #[test]
+    fn normalize_matches_xna_reciprocal_multiply_bit_for_bit() {
+        // XNA/FNA `Vector2.Normalize`: double sqrt, f32 reciprocal, multiply.
+        // For (6, 11) the old `v / v.length()` was 1 ulp off per component.
+        let n = normalize(Vec2::new(6.0, 11.0));
+        assert_eq!(n.x.to_bits(), 0x3ef5_2c1c);
+        assert_eq!(n.y.to_bits(), 0x3f60_bdc4);
+        // No zero guard: XNA gives NaN for the zero vector.
+        assert!(normalize(Vec2::ZERO).x.is_nan());
     }
 }

@@ -2263,7 +2263,7 @@ pub(crate) fn style112_dandelion_burst_836(p: &Projectile, world: &World, d: &mu
 pub(crate) fn style117_whip_explosion_612(p: &Projectile, world: &World, d: &mut ProjDust) {
     let (cx, cy) = p.center();
     let center = Vec2::new(cx, cy);
-    let vel_rot = p.vel.y.atan2(p.vel.x) as f64;
+    let vel_rot = (p.vel.y as f64).atan2(p.vel.x as f64) as f32 as f64;
     let unit_y_point = |d: &mut ProjDust| {
         center
             + rotated_by_random(Vec2::Y, 3.1415927410125732, d.rng)
@@ -2318,7 +2318,7 @@ pub(crate) fn style117_whip_explosion_612(p: &Projectile, world: &World, d: &mut
     }
 }
 
-/// `:34540-34627` — the aiStyle-117 flag59 half (the 624 StardustGuardian
+/// `:35118-35215` — the aiStyle-117 flag59 half (the 624 StardustGuardian
 /// dash explosion; STAGED — the d12 machine's skip). 20×135 (alpha 100,
 /// ×1.5, the UnitY recipe, ×2 noGravity fadeIn 2.5), 15×135 (alpha 0,
 /// ×2.7, the UnitX recipe, noGravity ×3), then the SIX pre-loop draws
@@ -2334,7 +2334,7 @@ pub(crate) fn style117_whip_explosion_612(p: &Projectile, world: &World, d: &mut
 pub(crate) fn style117_guardian_explosion_624(p: &Projectile, world: &World, d: &mut ProjDust) {
     let (cx, cy) = p.center();
     let center = Vec2::new(cx, cy);
-    let vel_rot = p.vel.y.atan2(p.vel.x) as f64;
+    let vel_rot = (p.vel.y as f64).atan2(p.vel.x as f64) as f32 as f64;
     for _ in 0..20 {
         let idx = d.new_dust(world, p.pos, p.w as i32, p.h as i32, 135, 0.0, 0.0, 100, Color::default(), 1.5);
         let at = center
@@ -2362,7 +2362,7 @@ pub(crate) fn style117_guardian_explosion_624(p: &Projectile, world: &World, d: 
         dust.no_gravity = true;
         dust.velocity *= 3.0;
     }
-    // `:34557-34562` — the six draws + the max, in FLOAT like the C#:
+    // `:35140-35145` — the six draws + the max, in FLOAT like the C#:
     // `(float)NextDouble() * ((float)Math.PI * 2f)` and
     // `7f + (float)NextDouble() * 7f`, then widened for `RotatedBy`.
     let a1 = (d.rng.next_double() as f32 * (std::f32::consts::PI * 2.0)) as f64;
@@ -2414,7 +2414,7 @@ pub(crate) fn style117_guardian_explosion_624(p: &Projectile, world: &World, d: 
     }
 }
 
-/// `:36445-36453` - the aiStyle-126 state-0 rise (the 654 GeyserTrap + the
+/// `:36446-36453` - the aiStyle-126 state-0 rise (the 654 GeyserTrap + the
 /// 670 DD2OgreStomp; STAGED — the d13 `projectile_ai_geyser` machine keeps
 /// the explicit draws, bodies skipped; this REPLACES that census). THREE
 /// dust-31s, alpha 100; per dust the POST-spawn pair: scale = 0.1 +
@@ -2422,7 +2422,7 @@ pub(crate) fn style117_guardian_explosion_624(p: &Projectile, world: &World, d: 
 /// per dust); noGravity, position = Centre + rot((0,−h/2), rotation)·1.1.
 pub(crate) fn style126_column_rise(p: &Projectile, world: &World, d: &mut ProjDust) {
     let (cx, cy) = p.center();
-    // `:35858` — `-base.height / 2` is INTEGER division in the C# (the
+    // `:36452` — `-base.height / 2` is INTEGER division in the C# (the
     // height is an int field); the 30-px rows are even, but the truncation
     // is kept verbatim.
     let at = Vec2::new(cx, cy)
@@ -2440,12 +2440,12 @@ pub(crate) fn style126_column_rise(p: &Projectile, world: &World, d: &mut ProjDu
     }
 }
 
-/// ONE SelectRandom(6,259,158) column dust (`:35914-35924`/`:35932-35942`
+/// ONE SelectRandom(6,259,158) column dust (`:36506-36524`/`:36527-36543`
 /// share the body): the type pick FIRST (one Next(3)), the spawn with
 /// SpeedY = −2.5·(−sign) = 2.5·sign, alpha 200 post-write, vel ×(0.3,2),
 /// vel.Y += 2·sign, scale += NextFloat, position pinned to the column
 /// base edge; the sign==−1-only Next(4)!=0 → vel.Y −0.2. `pin_edge`
-/// selects the burst/plume position rewrite (the :35986 tail keeps the
+/// selects the burst/plume position rewrite (the :36584-36601 tail keeps the
 /// spawn position); `vel_mul` is (0.3,2) for the burst/plume, (0.6,1.5)
 /// for the tail; `add_sign2` is the burst/plume's vel.Y += 2·sign (the
 /// tail omits it). customData = num939 dropped.
@@ -2480,8 +2480,8 @@ fn column_select_dust(
     }
 }
 
-/// `:35909-35927` — the aiStyle-126 first-solid 60-dust burst (the caller
-/// owns the localAI[0] latch; the Item34 cue at :35926 is the sound
+/// `:36506-36524` — the aiStyle-126 first-solid 60-dust burst (the caller
+/// owns the localAI[0] latch; the Item34 cue at :36523 is the sound
 /// lane's). STAGED — the d13 geyser machine's skip.
 pub(crate) fn style126_column_burst(p: &Projectile, world: &World, d: &mut ProjDust, sign: i32) {
     for _ in 0..60 {
@@ -2492,7 +2492,7 @@ pub(crate) fn style126_column_burst(p: &Projectile, world: &World, d: &mut ProjD
     }
 }
 
-/// `:36524-36543` - the aiStyle-126 sign==1 nine-dust plume (the caller
+/// `:36527-36543` - the aiStyle-126 sign==1 nine-dust plume (the caller
 /// gates `num938 == 1`). STAGED — the d13 machine's skip.
 pub(crate) fn style126_column_plume(p: &Projectile, world: &World, d: &mut ProjDust, sign: i32) {
     for _ in 0..9 {
@@ -2503,7 +2503,7 @@ pub(crate) fn style126_column_plume(p: &Projectile, world: &World, d: &mut ProjD
     }
 }
 
-/// `:35945-35981` — the aiStyle-126 column's six 2-in-3 dust-6s. The
+/// `:36552-36583` — the aiStyle-126 column's six 2-in-3 dust-6s. The
 /// caller computes `num951 = min((int)(ai[1]/60·h)·3, h)` and the two
 /// anchors (vector156 = position + the sign==−1 height offset, vector157
 /// = position + (0,h) when sign==−1). Per iteration: the Next(3)<2 gate;
@@ -4743,7 +4743,7 @@ mod tests {
         }
     }
 
-    /// `:23211-23218` — the 93 head: the Next(5) gate draws every tick; a
+    /// `:23367-23374` — the 93 head: the Next(5) gate draws every tick; a
     /// passed gate spawns one dust-57 with the direction kick and the ×0.3
     /// damp. Mirrored over 20 ticks: identical records + stream position.
     #[test]
@@ -4761,7 +4761,8 @@ mod tests {
             if mirror.next_range(0, 5) == 0 {
                 let idx = mpool.new_dust(
                     &mut mirror, &c, &w, p.pos, 10, 10, 57,
-                    p.vel.x * 0.2 + 3.0, p.vel.y * 0.2, 100, Color::default(), 1.0,
+                    p.vel.x * 0.2 + (p.direction as f32) * 3.0, p.vel.y * 0.2, 100,
+                    Color::default(), 1.0,
                 );
                 let md = mpool.slot_mut(idx);
                 md.no_gravity = true;
@@ -4781,6 +4782,38 @@ mod tests {
             assert_eq!(pool.slot(i).fade_in, 1.0);
         }
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
+        // `Projectile.cs:23369` — the kick is `direction * 3`, not a constant
+        // +3: a direction=-1 run mirrors the -3.0 kick (a hardcoded +3 fails).
+        let mut p_back = proj(93);
+        p_back.direction = -1;
+        let mut bpool = DustPool::new();
+        let mut brng = UnifiedRandom::new(11);
+        let mut mbpool = DustPool::new();
+        let mut bmirror = UnifiedRandom::new(11);
+        for _ in 0..20 {
+            let mut d = ProjDust { pool: &mut bpool, ctx: &c, rng: &mut brng };
+            style2_head_93(&p_back, &w, &mut d);
+            if bmirror.next_range(0, 5) == 0 {
+                let idx = mbpool.new_dust(
+                    &mut bmirror, &c, &w, p_back.pos, 10, 10, 57,
+                    p_back.vel.x * 0.2 + (p_back.direction as f32) * 3.0,
+                    p_back.vel.y * 0.2, 100, Color::default(), 1.0,
+                );
+                let md = mbpool.slot_mut(idx);
+                md.no_gravity = true;
+                md.fade_in = 1.0;
+                md.velocity.x *= 0.3;
+                md.velocity.y *= 0.3;
+            }
+        }
+        let b_act = active(&bpool);
+        assert_eq!(b_act.len(), active(&mbpool).len());
+        assert!(!b_act.is_empty(), "seed 11 passes the gate for direction=-1 too");
+        for &i in &b_act {
+            assert_eq!(bpool.slot(i).velocity, mbpool.slot(i).velocity);
+            assert!(bpool.slot(i).velocity.x < 0.0, "the direction=-1 kick is negative");
+        }
+        assert_eq!(brng.next_range(0, 1000), bmirror.next_range(0, 1000));
         // A non-93 kind draws nothing at all.
         let mut pool2 = DustPool::new();
         let mut rng2 = UnifiedRandom::new(11);
@@ -4790,7 +4823,7 @@ mod tests {
         assert_eq!(rng2.next_range(0, 1000), UnifiedRandom::new(11).next_range(0, 1000));
     }
 
-    /// `:23219-23236` — the 968 burst: 8 dusts, the scale arg's NextFloat
+    /// `:23375-23397` — the 968 burst: 8 dusts, the scale arg's NextFloat
     /// BEFORE the pool internals, then RotatedByRandom's two NextDouble +
     /// the velocity NextFloat. The owner-speed remap clamps at 0.5 for a
     /// length-5 velocity. Mirrored record-for-record.
@@ -4838,7 +4871,7 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// `:23292-23318` — the 162/281 burst (10× dust-31 + 5× dust-6 pairs =
+    /// `:23434-23595` — the 162/281 burst (10× dust-31 + 5× dust-6 pairs =
     /// 20 dusts) and the trailing gore TYPE draw. Mirrored; the stream
     /// after the burst equals the mirror's (the Next(61,64) stays).
     #[test]
@@ -4893,7 +4926,7 @@ mod tests {
         assert_eq!(active(&pool2).len(), 13);
     }
 
-    /// `:23413-23417` — the 497 trail: one dust-27 per tick, the centre
+    /// `:23596-23615` — the 497 trail: one dust-27 per tick, the centre
     /// blend, noGravity, ×0.3 velocity − 0.1·vel. Mirrored.
     #[test]
     fn w4_e3_b1_trail497_blends_to_the_centre() {
@@ -4924,7 +4957,7 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// The off-screen cull (`Dust.cs:97-101`): a spawn outside the widened
+    /// The off-screen cull (`Dust.cs:102-108`): a spawn outside the widened
     /// screen box returns the sentinel and consumes NO pool internals — the
     /// 497 trail (no gate) draws nothing when the ctx is far away.
     #[test]
@@ -4948,9 +4981,9 @@ mod tests {
         );
     }
 
-    /// W4-e3 batch 2 — `:23541-23549`: the spark window's dust-6 (the 979's
+    /// W4-e3 batch 2 — `:23707-23745`: the spark window's dust-6 (the 979's
     /// dust-135) with the centre blend, ×2 velocity, ×1.6 scale, +vel. The
-    /// dust-6/135 per-type tweak (`Dust.cs:214-219`) rolls ONE extra range
+    /// dust-6/135 per-type tweak (`Dust.cs:221-226`) rolls ONE extra range
     /// and rewrites velocity.Y / ×0.3 X / ×0.7 scale BEFORE the post-arms —
     /// mirrored record-for-record.
     #[test]
@@ -4987,7 +5020,7 @@ mod tests {
         }
     }
 
-    /// W4-e3 batch 2 — `:23614-23623`: the 306 trail's four dust-184 sit at
+    /// W4-e3 batch 2 — `:23800-23822`: the 306 trail's four dust-184 sit at
     /// centre − vel/4·i with zero velocity and scale 0.7 (the post-writes
     /// overwrite the jittered positions exactly). Mirrored.
     #[test]
@@ -5023,7 +5056,7 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e3 batch 2 — `:23685-23688`: the 54 tail's Next(20) gate draws
+    /// W4-e3 batch 2 — `:23876-23879`: the 54 tail's Next(20) gate draws
     /// every tick the 54 flies; a passed gate spawns one dust-40 with the
     /// ×0.1 velocity and scale 0.75. Mirrored over 40 ticks.
     #[test]
@@ -5056,7 +5089,7 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e3 batch 2 — `:23784-23812`: the Vilethorn crossing burst is
+    /// W4-e3 batch 2 — `:23972-24002`: the Vilethorn crossing burst is
     /// 3× dust-18 + 1× dust-14 (the else arm); the Nettle 150-152 arm is
     /// 8× dust-7 noGravity ×0.5. Mirrored; the 493/494 arm's per-dust
     /// Next(68,71) type draw rides BEFORE the pool internals.
@@ -6420,7 +6453,7 @@ mod tests {
         style86_ice_mist_ring_464(&p, &w, &mut d);
         let (cx, cy) = p.center();
         let spin = crate::bow_launch::rotated_by(
-            Vec2::new(0.0, -720.0), p.vel.y.atan2(p.vel.x) as f64,
+            Vec2::new(0.0, -720.0), (p.vel.y as f64).atan2(p.vel.x as f64) as f32 as f64,
         ) * (20.0f32 % 45.0 / 45.0);
         for k in 0..6 {
             let angle = (k as f32 * (std::f32::consts::PI * 2.0) / 6.0) as f64;
@@ -6445,7 +6478,7 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e3 AI-inline window — `:31925-31935` (the 482 curtain: the
+    /// W4-e3 AI-inline window — `:32437-32448` (the 482 curtain: the
     /// (w·h)·0.0045 float count, the +6/−2 position nudge) +
     /// `:33039-33084` (the 496 tail: the scale·10 count, the velocity args,
     /// the (pos+Centre)/2 rewrite, fadeIn = 100+owner). Mirrored.
@@ -6553,8 +6586,8 @@ mod tests {
         let mut mpool = DustPool::new();
         let mut mirror = UnifiedRandom::new(61);
         let norm = |v: Vec2| {
-            let len = (v.x * v.x + v.y * v.y).sqrt();
-            Vec2::new(v.x / len, v.y / len)
+            let inv = 1.0f32 / ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32;
+            Vec2::new(v.x * inv, v.y * inv)
         };
         {
             let mut d = ProjDust { pool: &mut pool, ctx: &c, rng: &mut rng };
@@ -6847,7 +6880,7 @@ mod tests {
         style117_whip_explosion_612(&p, &w, &mut d);
         let (cx, cy) = p.center();
         let center = Vec2::new(cx, cy);
-        let vel_rot = p.vel.y.atan2(p.vel.x) as f64;
+        let vel_rot = (p.vel.y as f64).atan2(p.vel.x as f64) as f32 as f64;
         let mut y_point = |m: &mut UnifiedRandom| {
             let a = m.next_double() * 3.1415927410125732 - m.next_double() * 3.1415927410125732;
             center + crate::bow_launch::rotated_by(Vec2::Y, a) * (m.next_double() as f32) * 52.0 / 2.0
@@ -6921,10 +6954,10 @@ mod tests {
         style117_guardian_explosion_624(&p, &w, &mut d);
         let (cx, cy) = p.center();
         let center = Vec2::new(cx, cy);
-        let vel_rot = p.vel.y.atan2(p.vel.x) as f64;
+        let vel_rot = (p.vel.y as f64).atan2(p.vel.x as f64) as f32 as f64;
         let norm = |v: Vec2| {
-            let len = (v.x * v.x + v.y * v.y).sqrt();
-            Vec2::new(v.x / len, v.y / len)
+            let inv = 1.0f32 / ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32;
+            Vec2::new(v.x * inv, v.y * inv)
         };
         for _ in 0..20 {
             let idx = mpool.new_dust(&mut mirror, &c, &w, p.pos, 52, 52, 135, 0.0, 0.0, 100, Color::default(), 1.5);
@@ -7102,8 +7135,8 @@ mod tests {
         }
         let (cx, cy) = p.center();
         let norm = |v: Vec2| {
-            let len = (v.x * v.x + v.y * v.y).sqrt();
-            Vec2::new(v.x / len, v.y / len)
+            let inv = 1.0f32 / ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32;
+            Vec2::new(v.x * inv, v.y * inv)
         };
         for _ in 0..6 {
             if mirror.next_range(0, 3) < 2 {

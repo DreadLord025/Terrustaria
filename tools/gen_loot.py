@@ -18,21 +18,20 @@ Handled forms (everything else is skipped with a warning):
   this.RegisterToMultipleNPCsNotRemixSeed(RULE, ids)  - each wrapped in
     LeadingConditionRule(NotRemixSeedHardmode).OnSuccess(RULE)
   this.RegisterToGlobal(RULE)[.OnFailedRoll(RULE)];   - the global entries
+  IItemDropRule x = RegisterToNPC/RegisterToMultipleNPCs(...); x.OnSuccess(...);
+    RemoveFromMultipleNPCs(x, ids) - rule-local aliases in every method scope
   RULE := ItemDropRule.<ctor>(args) | new <RuleClass>(args) | rule.OnSuccess(R) |
           rule.OnFailedRoll(R)
 
-Skipped (the committed `loot_db_gen.rs` carries these rows by hand, marked
-`// manual:`; a regeneration drops them until the generator learns the non-boss
-rule-local aliases):
-  * the whole `RegisterIceMimic()` / 629 block (`ItemDropDatabase.cs:233-257`) —
-    its `RegisterToMultipleNPCs(..., poolHelper)` entry is built through a
-    helper the statement parser cannot resolve;
-  * `RegisterEclipse`'s (`ItemDropDatabase.cs:199-205`) 477 `rule`/`rule2`
-    post-registration `OnSuccess` mutations (rows 1570 / 2770 / 3292) and its
-    463 `DropBasedOnExpertMode` subtree (rows 3107 / 3108);
-  * the pre-existing non-boss skips: the Ice-Mimic pool helper, the NeverTrue
-    594 locals and the `OneFromOptions` rows whose items the port's item table
-    does not carry (those emit today with a warning).
+`OnSuccess/OnFailedRoll/OnFailedConditions(..., hideLootReport: true)` emits the
+matching `chain_on_*_hidden` builder (`Chains.cs:93-109`; `loot.rs`), so hidden
+chains stay out of the bestiary report. `RegisterIceMimic()` and its
+`RegisterIceMimic_GetEasyModeItemPool(isRemix: ...)` helper
+(`ItemDropDatabase.cs:233-257`) are spliced/expanded like the boss methods.
+The items absent from `itemdata.rs` are still emitted (with a warning); an
+unhandled statement is reported, never dropped silently. A hand-written
+`#[cfg(test)] mod tests` module appended to `loot_db_gen.rs` is preserved on
+regeneration and --check.
 """
 import re
 import sys
@@ -122,6 +121,7 @@ FOLLOW_METHODS = {
     "RegisterBoss_KingSlime", "RegisterBoss_FrostMoon",
     "RegisterBoss_PumpkinMoon", "RegisterBoss_HallowBoss",
     "RegisterBoss_QueenSlime", "RegisterBoss_Deerclops",
+    "RegisterIceMimic",
 }
 
 
@@ -245,7 +245,19 @@ def extract_chains(expr):
                 if depth == 0:
                     break
             j += 1
-        chains.append((kind, expr[i:j]))
+        # `OnSuccess(rule, hideLootReport: true)` (`Chains.cs:93-109`): drop
+        # the named flag and mark the chain hidden so `CHAIN_FN` emits the
+        # matching `chain_on_*_hidden` builder (`loot.rs`).
+        hidden = False
+        kept = []
+        for part in split_args(expr[i:j]):
+            if re.fullmatch(r"hideLootReport\s*:\s*(true|false)", part.strip()):
+                hidden = part.strip().endswith("true")
+                continue
+            kept.append(part)
+        if hidden:
+            kind += "_hidden"
+        chains.append((kind, ", ".join(kept)))
         expr = expr[:start] + expr[j + 1 :]
     return expr, chains
 
@@ -391,7 +403,25 @@ class Gen:
                 or f"by_condition({cond}, {item}, {I(2)}, {I(3)}, {I(4)}, {num})"
             )
         if name == "OneFromOptions":
-            items = [int(x) for x in a[1:]]
+            items = []
+            for x in a[1:]:
+                x = x.strip()
+                mh = re.fullmatch(
+                    r"RegisterIceMimic_GetEasyModeItemPool\(\s*isRemix:\s*(true|false)\s*\)",
+                    x,
+                )
+                if mh:
+                    # `ItemDropDatabase.cs:244-257`: the 8-item easy-mode pool
+                    # (725 remix / 1319 classic).
+                    items += [
+                        670, 724, 950, 6153,
+                        725 if mh.group(1) == "true" else 1319,
+                        987, 1579, 6172,
+                    ]
+                elif locals_ and isinstance(locals_.get(x), list):
+                    items += locals_[x]
+                else:
+                    items.append(int(x))
             bad = [i for i in items if not self.check_item(i, where, warn=False)]
             if bad:
                 self.warn(f"{where}: OneFromOptions unknown items {bad}")
@@ -498,14 +528,23 @@ class Gen:
             return f"DropBasedOnMasterMode::new({normal}, {master})"
         if cls == "CommonDrop":
             a = split_args(args)
-            if len(a) >= 5:
+            vals = []
+            for x in a:
+                if locals_ and x in locals_ and isinstance(locals_[x], int):
+                    vals.append(locals_[x])
+                else:
+                    vals.append(int(x))
+            item, denom = vals[0], vals[1]
+            mn = vals[2] if len(vals) > 2 else 1
+            mx = vals[3] if len(vals) > 3 else 1
+            if len(vals) >= 5:
                 return (
-                    self.check_item(int(a[0]), where)
-                    or f"CommonDrop::with_numerator({a[0]}, {a[1]}, {a[2]}, {a[3]}, {a[4]})"
+                    self.check_item(item, where)
+                    or f"CommonDrop::with_numerator({item}, {denom}, {mn}, {mx}, {vals[4]})"
                 )
             return (
-                self.check_item(int(a[0]), where)
-                or f"common({a[0]}, {a[1]}, {a[2]}, {a[3]})"
+                self.check_item(item, where)
+                or f"common({item}, {denom}, {mn}, {mx})"
             )
         if cls == "DropBasedOnMasterAndExpertMode":
             # `new DropBasedOnMasterAndExpertMode(normal, expert, master)` -

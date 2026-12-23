@@ -445,7 +445,11 @@ fn draw_fake_item_tooltip(
     // `ChatManager.DrawColorCodedStringWithShadow` (`Main.cs:20839`), which
     // renders the description's `[c/FFA500:...]` (elements `:647`) in orange
     // rather than printing the markup.
-    let name_color = super::tooltip::item_name_color(elements::TOOLTIP_ITEM_RARITY);
+    let name_color = super::tooltip::item_name_color_dyn(
+        elements::TOOLTIP_ITEM_RARITY,
+        0,
+        &super::tooltip_lines2::TooltipWorld::STOCK,
+    );
     let mut lines: Vec<Vec<(String, [f32; 4])>> = vec![vec![(title.to_string(), name_color)]];
     for line in desc.split('\n') {
         if line.is_empty() {

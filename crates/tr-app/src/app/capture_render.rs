@@ -1283,6 +1283,8 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 // gates on the live `foreground_sunlight` like the live call
                 // (`frame/draw.rs:4359`), not `settings.CameraSpaceEffects`.
                 self.cw.foreground_sunlight && not_retro,
+                // `DrawCapture` runs in the world (`Main.gameMenu` false).
+                false,
             );
             self.renderer.render_fx_only(
                 gpu,

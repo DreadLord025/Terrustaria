@@ -1165,6 +1165,7 @@ impl App {
                     &mut gen_rng,
                     disco,
                     &mut self.dust,
+                    &mut self.gore,
                     &ctx,
                     &self.world,
                     &players[..],

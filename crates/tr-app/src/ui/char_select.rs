@@ -1766,7 +1766,10 @@ mod tests {
         // the `UIElement.SetSnapPoint` defaults (`UIElement.cs:128-139`:
         // centre anchor, zero offset; the cloud `:99` is absent under
         // `SocialAPI.Cloud == null`); `orderInList` is the row index
-        // (`UICharacterSelect.cs:152-156`).
+        // (`UICharacterSelect.cs:152-156`). Screen level: `UICharacterSelect.cs:73`
+        // sets "Back" on the Back panel and `:83` overwrites that same panel's
+        // single `_snapPoint` with "New" (`uITextPanel2`, the Back panel — a
+        // source typo), so the live table ends with one "New" point id 0.
         let cards = 2usize;
         let l = resolved_layout(SCREEN, 100.0, cards);
         let favorites = vec![false; cards];
@@ -1786,6 +1789,7 @@ mod tests {
                 (select_hit::card_part(1, select_hit::PART_FAVORITE), "Favorite", 1),
                 (select_hit::card_part(1, select_hit::PART_RENAME), "Rename", 1),
                 (select_hit::card_part(1, select_hit::PART_DELETE), "Delete", 1),
+                (select_hit::BACK, "New", 0),
             ]
         );
         for (_, p) in &points {
@@ -1812,6 +1816,7 @@ mod tests {
                 ("Favorite", 1),
                 ("Rename", 1),
                 ("Delete", 1),
+                ("New", 0),
             ]
         );
         let c0 = card_layout(l.list, 0);
@@ -1820,6 +1825,9 @@ mod tests {
         assert_eq!(resolved[1].position, mid(c0.favorite));
         assert_eq!(resolved[2].position, mid(c0.rename));
         assert_eq!(resolved[3].position, mid(c0.delete));
+        // The screen-level "New" point sits on the BACK panel (`:83`): its
+        // position is the Back rect centre, not the New panel's.
+        assert_eq!(resolved[8].position, mid(l.back));
     }
 
     #[test]
@@ -2528,6 +2536,15 @@ mod tests {
         a.misc[0] = (1959, 0, 0, 0); // Baby Grinch Mischief Whistle -> shoot 353
         assert_eq!(a.pet_shoot(), Some(353), "an equipped pet yields a dummy projectile");
         assert_eq!(a.armor_kinds(), [0, 0, 0]);
+        // `Player.cs:35765-35767`: the social column (`armor[10..13]`) overrides
+        // the drawn head/body/legs per part; a non-armor social item falls back.
+        a.armor[0] = 89; // copper helmet
+        assert_eq!(a.armor_kinds(), [89, 0, 0]);
+        a.armor[10] = 730; // ebonwood head vanity
+        assert_eq!(a.armor_kinds(), [730, 0, 0]);
+        a.armor[11] = 2; // Dirt Block: bodySlot -1 -> keeps the functional body
+        a.armor[1] = 80;
+        assert_eq!(a.armor_kinds(), [730, 80, 0]);
         a.hide_misc = 1;
         assert_eq!(a.pet_shoot(), None, "hideMisc[0] hides the pet");
         // The -10 px shift `GetPlayerPosition` applies with a pet (`:122-130`).

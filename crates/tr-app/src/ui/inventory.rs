@@ -1360,16 +1360,20 @@ pub fn draw(
         let vanity_x = equip_column_x(EquipColumn::Vanity, screen.x);
         let dye_x = equip_column_x(EquipColumn::Dye, screen.x);
 
-        // `Main.DrawLoadoutButtons(num20, flag4, flag5)` (`Main.cs:41394`):
+        // `Main.DrawLoadoutButtons(num20, flag4, flag5)` (`Main.cs:42483`):
         // the three loadout buttons beside the armour column, drawn before
-        // the slots. The hover state rides the hit for the tick sound + text.
+        // the slots. The hover state rides the hit for the tick sound + text;
+        // the row count and `PlayerInput.IgnoreMouseInterface` (`:43063`) follow
+        // the live flags.
         hit.loadout_hover = super::loadout::draw(
             r,
             lookups,
             screen.x,
             base_y,
+            super::loadout::row_count(extra.demon_heart, extra.master),
             current_loadout,
             [mouse.x, mouse.y],
+            ignore_mouse_interface,
         );
 
         // `Main.cs:41396-41463`: `Player.armor[0..9]` (context 8 / 10).

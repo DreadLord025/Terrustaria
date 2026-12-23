@@ -3786,7 +3786,12 @@ fn spawn_npc_at_raw(
             let spawn_ty = y / 16;
             let solid = |ty: i32| {
                 ctx.world.tile(x, ty).is_some_and(|t| {
-                    t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                    t.active()
+                        && !t.inactive()
+                        && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                        && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
+                        && !t.half_brick()
+                        && t.slope() == 0
                 })
             };
             // `:1003` — `xRange`: the column inside the player's safe X band
@@ -3938,6 +3943,9 @@ fn spawn_npc_at_raw(
                         t.active()
                             && !t.inactive()
                             && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                            && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
+                            && !t.half_brick()
+                            && t.slope() == 0
                     })
                 };
                 // `:1944-1961`: the first air pocket within 50 tiles above.
@@ -4026,6 +4034,9 @@ fn spawn_npc_at_raw(
                         t.active()
                             && !t.inactive()
                             && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                            && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
+                            && !t.half_brick()
+                            && t.slope() == 0
                     })
                 };
                 // `:2018-2030`: the first air pocket within 50 tiles above.
@@ -4069,8 +4080,11 @@ fn spawn_npc_at_raw(
                     return Npc::spawn_swimmer(ctx.world, x, num25, NpcKind::DuckWhite);
                 }
                 // `:2068-2079`: the fallback chain (void pocket / xRange).
+                // `SpawnNPC(spawnTileX * 16 + 8, num25 * 16, 607)`: the row is
+                // the scanned air-pocket row `num25` (literally, even when
+                // the pocket stayed -1), not `spawnTileY`.
                 if tile_kind == 53 && x > 380 && x < ctx.world.width - 380 {
-                    return Npc::spawn_swimmer(ctx.world, x, spawn_ty, NpcKind::Pupfish);
+                    return Npc::spawn_swimmer(ctx.world, x, num25, NpcKind::Pupfish);
                 }
                 if tr_core::loot::roll_luck(rng, ctx.luck, 400) == 0 {
                     return Npc::spawn_swimmer(ctx.world, x, spawn_ty, NpcKind::GoldGoldfish);
@@ -4191,6 +4205,9 @@ fn spawn_npc_at_raw(
                 t.active()
                     && !t.inactive()
                     && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                    && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
+                    && !t.half_brick()
+                    && t.slope() == 0
             })
         };
         // `:2108-2122`: the graveyard critter pair (`!waterTile`): Maggot
@@ -4290,11 +4307,34 @@ fn spawn_npc_at_raw(
                 roll_dragonfly_type(rng, tile_kind)
             };
             let spawned = Npc::spawn_caster(ctx.world, cattail_x, cattail_y, first);
+            // `:2217-2224`: the two extra dragonflies: `cattailX * 16 + 8 -/+ 16`
+            // (tile `cattail_x -/+ 1`), `cattailY * 16`; each SpawnNPC also
+            // consumes `NewNPC`'s For-the-Worthy `Next(3)`.
             if rng.next_max(3) == 0 {
-                let _ = roll_dragonfly_type(rng, tile_kind);
+                let kind = roll_dragonfly_type(rng, tile_kind);
+                if let Some(extra) = Npc::spawn_caster(ctx.world, cattail_x - 1, cattail_y, kind) {
+                    if ctx
+                        .world
+                        .seeds
+                        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+                    {
+                        let _ = rng.next_max(3);
+                    }
+                    extras.push(extra);
+                }
             }
             if rng.next_max(3) == 0 {
-                let _ = roll_dragonfly_type(rng, tile_kind);
+                let kind = roll_dragonfly_type(rng, tile_kind);
+                if let Some(extra) = Npc::spawn_caster(ctx.world, cattail_x + 1, cattail_y, kind) {
+                    if ctx
+                        .world
+                        .seeds
+                        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+                    {
+                        let _ = rng.next_max(3);
+                    }
+                    extras.push(extra);
+                }
             }
             return spawned;
         }

@@ -1283,6 +1283,9 @@ pub(crate) struct PlayerCompositeState {
     /// `Main.LocalPlayer.miscCounter` (`PlayerDrawLayers.cs:3213`): item 5669
     /// reads the LOCAL player's counter even for remote / display-doll copies.
     pub(crate) local_misc_counter: u32,
+    /// `Main.mouseTextColor` (`PlayerDrawSet.cs:770-772`): the legs-222 glow
+    /// pulse `((mouseTextColor/255)^2)` (and the other per-frame pulse arms).
+    pub(crate) mouse_text_color: u8,
     /// `Player.UsingBiomeTorches` (`PlayerDrawLayers.cs:3160`).
     pub(crate) using_biome_torches: bool,
     /// The drawn kind after the `UsingBiomeTorches` 8/966 remap
@@ -2445,11 +2448,18 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
                 } else {
                     1
                 };
+                let mut sz = g_size;
+                let mut pos = [anchor[0] - g_origin[0], anchor[1] - g_origin[1]];
+                if s.wings == 32 {
+                    // `:1101`: `GlowMask[183]` at scale 1.06 (origin W/2, H/8).
+                    sz = [g_size[0] * 1.06, g_size[1] * 1.06];
+                    pos = [anchor[0] - sz[0] / 2.0, anchor[1] - sz[1] / 2.0];
+                }
                 for _ in 0..copies {
                     out.push(LayerSprite {
                         part: PlayerPart::Wings,
-                        pos: [anchor[0] - g_origin[0], anchor[1] - g_origin[1]],
-                        size: g_size,
+                        pos,
+                        size: sz,
                         uv: g_uv,
                         color: g_color,
                         rotation: 0.0,
@@ -2717,11 +2727,18 @@ pub(crate) fn face_draws_under_hair(face: i16) -> bool {
 }
 
 /// `Player.GetHairDrawOffset` (`Player.cs:4538-4550`): hair 163 (without the
-/// hat-hair arm) sits 2 px up, 164 2 px towards the facing.
-pub(crate) fn hair_draw_offset(hair: i32, hat_hair: bool, facing: f32) -> [f32; 2] {
+/// hat-hair arm) sits 2 px up (`(0,-2) * Directions`, so Y flips under
+/// gravDir = −1), 164 2 px towards the facing.
+pub(crate) fn hair_draw_offset(
+    hair: i32,
+    hat_hair: bool,
+    facing: f32,
+    grav_dir: f32,
+) -> [f32; 2] {
     let dir = if facing < 0.0 { -1.0 } else { 1.0 };
+    let grav = if grav_dir < 0.0 { -1.0 } else { 1.0 };
     if !hat_hair && hair == 163 {
-        return [0.0, -2.0];
+        return [0.0, -2.0 * grav];
     }
     if hair == 164 {
         return [-2.0 * dir, 0.0];
@@ -3166,10 +3183,12 @@ pub(crate) fn apply_player_rotation(sprites: &mut [LayerSprite], pivot: [f32; 2]
 
 /// `PlayerDrawSet.legsGlowMask`/`legsGlowColor` (`PlayerDrawSet.cs:746-806`):
 /// the leg-armor glow overlay's sheet id and base tint (shadow is applied by
-/// the whole-set [`apply_shadow`] pass, so it is not baked in here). The
-/// 222 arm's `(mouseTextColor/255)^2` pulse is not threaded into the draw
-/// state, so it uses the pulse's maximum (white).
-fn legs_glow(leg_armor: i16, under_shirt_color: [f32; 3]) -> Option<(u16, [f32; 4])> {
+/// the whole-set [`apply_shadow`] pass, so it is not baked in here).
+fn legs_glow(
+    leg_armor: i16,
+    under_shirt_color: [f32; 3],
+    mouse_text_color: u8,
+) -> Option<(u16, [f32; 4])> {
     let arkhalis = [
         under_shirt_color[0],
         under_shirt_color[1],
@@ -3183,8 +3202,12 @@ fn legs_glow(leg_armor: i16, under_shirt_color: [f32; 3]) -> Option<(u16, [f32; 
         158 => Some((250, arkhalis)),
         // `:764`.
         210 => Some((274, [230.0 / 255.0, 230.0 / 255.0, 230.0 / 255.0, 60.0 / 255.0])),
-        // `:769`: `White * (mouseTextColor/255)^2` - the pulse max is white.
-        222 => Some((303, [1.0, 1.0, 1.0, 1.0])),
+        // `:769-772`: `new Color(255,255,255) * ((mouseTextColor/255)^2)`.
+        222 => {
+            let m = mouse_text_color as f32 / 255.0;
+            let n = m * m;
+            Some((303, [n, n, n, n]))
+        }
         225 => Some((306, [200.0 / 255.0, 200.0 / 255.0, 200.0 / 255.0, 150.0 / 255.0])),
         226 => Some((307, [200.0 / 255.0, 200.0 / 255.0, 200.0 / 255.0, 150.0 / 255.0])),
         // `:786`.
@@ -3801,7 +3824,9 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         // `PlayerDrawLayers.cs:1478-1496` / `:1556-1574`: the leg-armor glow
         // mask after the armor. The 274 two-copy `Main.rand` jitter is not
         // modelled (the layer pass has no RNG); one copy is drawn.
-        if let Some((mask_id, glow_color)) = legs_glow(s.leg_armor, s.under_shirt_color) {
+        if let Some((mask_id, glow_color)) =
+            legs_glow(s.leg_armor, s.under_shirt_color, s.mouse_text_color)
+        {
             if let Some(tex) = player_glow_tex(a, mask_id) {
                 if s.sitting {
                     push_sitting_legs(
@@ -4327,7 +4352,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     let hair_height = if hs.back_hair_draw { 26.0 } else { 54.0 };
     // `PlayerDrawLayers.cs:2125` (`position += drawinfo.hairOffset`): hair
     // styles 163/164 step 2 px off the head anchor (`Player.cs:4538-4550`).
-    let hair_off = hair_draw_offset(s.hair_style, hs.hat_hair, s.facing);
+    let hair_off = hair_draw_offset(s.hair_style, hs.hat_hair, s.facing, s.grav_dir);
     let mut hair_pos = part_pos(s, seat_drop, HEAD_PIVOT, s.head_rotation);
     hair_pos[0] += hair_off[0] + mount_pos[0];
     hair_pos[1] += hair_off[1] + mount_pos[1];
@@ -5963,11 +5988,11 @@ fn is_staff(kind: i32) -> bool {
 
 /// `Main.DrawPlayerItemPos` (`Main.cs:3261-3370`): the useStyle-5 generic
 /// arm's grip offset. `result` starts at the frame's half size, the case
-/// table rewrites `result.X` (=`num`) and nudges `result.Y` by `gravdir`
-/// (the port keeps `gravDir = 1`). This is the arm that puts a bow's grip at
-/// the sheet's vertical centre - the old generic `origin.Y = frame.Height`
-/// drew the whole sprite one frame-height too high.
-fn draw_player_item_pos(item_type: i32, w: f32, h: f32) -> [f32; 2] {
+/// table rewrites `result.X` (=`num`) and nudges `result.Y` by `gravdir`.
+/// This is the arm that puts a bow's grip at the sheet's vertical centre -
+/// the old generic `origin.Y = frame.Height` drew the whole sprite one
+/// frame-height too high.
+fn draw_player_item_pos(item_type: i32, w: f32, h: f32, grav: f32) -> [f32; 2] {
     let _ = w;
     let mut num = 10.0f32;
     let mut y = h * 0.5;
@@ -6224,6 +6249,11 @@ fn draw_player_item_pos(item_type: i32, w: f32, h: f32) -> [f32; 2] {
             _ => {}
         },
     }
+    // Every `result.Y += delta * gravdir` arm mirrors about the frame's
+    // half-height when `gravdir == -1`.
+    if grav < 0.0 {
+        y = h - y;
+    }
     [num, y]
 }
 
@@ -6239,11 +6269,11 @@ const KITE_ITEMS: [i32; 24] = [
     4671, 4674, 4675, 4676, 4677, 4681, 4683, 4684,
 ];
 
-fn is_yoyo_item(kind: i32) -> bool {
+pub(crate) fn is_yoyo_item(kind: i32) -> bool {
     YOYO_ITEMS.contains(&kind)
 }
 
-fn is_kite_item(kind: i32) -> bool {
+pub(crate) fn is_kite_item(kind: i32) -> bool {
     KITE_ITEMS.contains(&kind)
 }
 
@@ -6419,9 +6449,9 @@ fn adjustments_for_wolf_mount(
             // `:1863-1866`.
             loc[0] += dir * 5.0;
             loc[1] -= 2.0;
-        } else if use_style == 5 {
-            // `:1867-1870`: the C# arm also fires for a drawn projectile;
-            // the port's stand-in is the useStyle-5 bow.
+        } else if use_style == 5 || s.selected_drawn_projectile.is_some() {
+            // `:1867-1870`: `useStyle == 5 || SelectedDrawnProjectile != null`
+            // (`PlayerDrawSet.cs:1833`).
             loc[0] += dir * 4.0;
             loc[1] -= 4.0;
         } else {
@@ -6474,11 +6504,14 @@ fn item_draw_offset_color(
     // `:3199`: the local glow colour starts `Color.White`.
     let mut color = [1.0, 1.0, 1.0, 1.0];
     let mut off = [0.0f32, 0.0];
+    // `Player.Directions = (direction, gravDir)` (`Player.cs:3836`): every
+    // `vector2 = new Vector2(x, y) * Directions` flips its Y with gravity.
+    let grav = if s.grav_dir < 0.0 { -1.0 } else { 1.0 };
     match held_drawn_kind(s) {
         // `:3114-3118`.
-        104 | 5094 | 5095 => off = [4.0 * dir, -4.0],
+        104 | 5094 | 5095 => off = [4.0 * dir, -4.0 * grav],
         // `:3119-3125`.
-        426 | 797 | 1506 | 5096 | 5097 => off = [6.0 * dir, -6.0],
+        426 | 797 | 1506 | 5096 | 5097 => off = [6.0 * dir, -6.0 * grav],
         // `:3126-3128`: `Color.Lerp(Transparent, (255,255,255,127)*0.7,
         // Remap(itemColor.Length/1.731, 0.3, 0.5, 1, 0))`.
         46 => {
@@ -6503,14 +6536,14 @@ fn item_draw_offset_color(
             color = lerp_color_bytes([1.0, 1.0, 1.0, 0.0], target, amount);
         }
         // `:3129-3131`.
-        204 => off = [4.0 * dir, -6.0],
+        204 => off = [4.0 * dir, -6.0 * grav],
         // `:3132-3134`.
-        3349 => off = [2.0 * dir, -2.0],
+        3349 => off = [2.0 * dir, -2.0 * grav],
         // `:3135-3137`.
-        3823 => off = [7.0 * dir, -7.0],
+        3823 => off = [7.0 * dir, -7.0 * grav],
         // `:3138-3142`: `Color.Lerp(GetAlpha(itemColor), White, 0.6)`, A = 66.
         3827 => {
-            off = [13.0 * dir, -13.0];
+            off = [13.0 * dir, -13.0 * grav];
             let alpha = item_alpha_color(s, item_color_pre);
             let mut c = lerp_color_bytes(alpha, [1.0, 1.0, 1.0, 1.0], 0.6);
             c[3] = 66.0 / 255.0;
@@ -6520,7 +6553,7 @@ fn item_draw_offset_color(
         // reports the phase: `Color.Lerp((255, 140, 0, 5), Transparent,
         // Remap(ai[1], 0, 30, 0, 1))` (`Transparent` = `(255, 255, 255, 0)`).
         5462 => {
-            off = [12.0 * dir, -14.0];
+            off = [12.0 * dir, -14.0 * grav];
             color = [0.0, 0.0, 0.0, 0.0];
             if let Some(p) = s.selected_drawn_projectile {
                 if p.active && p.kind == 1040 {
@@ -6958,6 +6991,7 @@ fn held_item_layers_inner(
     }
     // `:3161`: `(width*0.5 - width*0.5*direction, height)`; useStyle tweaks.
     let mut origin = [w * 0.5 - w * 0.5 * dir, h];
+    let grav = if s.grav_dir < 0.0 { -1.0 } else { 1.0 };
     match s.use_style {
         // `PlayerDrawLayers.cs:3267-3357`: the useStyle-5 draw. The staff
         // arm rotates by `itemRotation + PI/4*dir` around the bottom corner
@@ -6977,7 +7011,7 @@ fn held_item_layers_inner(
                     // `:3280-3283`.
                     3210 => {
                         num7 = 8.0 * -dir;
-                        num8 = 2.0;
+                        num8 = 2.0 * grav;
                     }
                     // `:3284-3288`: the quarter-turn vector, int-truncated. The
                     // angle is `itemRotation + PI/4*dir`, NOT the staff arm's
@@ -6986,14 +7020,14 @@ fn held_item_layers_inner(
                         let (sin, cos) =
                             (s.item_rotation + std::f32::consts::FRAC_PI_4 * dir).sin_cos();
                         num7 = (cos * (-dir * 1.5) * 3.0) as i32 as f32;
-                        num8 = (sin * 3.0) as i32 as f32;
+                        num8 = (sin * grav * 3.0) as i32 as f32;
                     }
                     // `:3289-3292`.
-                    3787 => num8 = (8.0 * num6.cos()) as i32 as f32,
+                    3787 => num8 = (8.0 * grav * num6.cos()) as i32 as f32,
                     // `:3293-3297`.
                     6152 => {
                         let v = crate::bow_launch::rotated_by(
-                            Vec2::new(-16.0 * dir, -4.0),
+                            Vec2::new(-16.0 * dir, -4.0 * grav),
                             s.item_rotation as f64,
                         );
                         num7 = v.x;
@@ -7010,8 +7044,19 @@ fn held_item_layers_inner(
                     }
                     _ => {}
                 }
-                // `:3303-3319`: facing left swaps the corner and pulls X.
-                if dir < 0.0 {
+                // `:3303-3319`: under reversed gravity the corner flips and
+                // `num6` turns ±1.57; facing left swaps the corner and pulls
+                // X back by `w`.
+                if grav == -1.0 {
+                    if dir < 0.0 {
+                        num6 += 1.57;
+                        origin4 = [w, 0.0];
+                        num7 -= w;
+                    } else {
+                        num6 -= 1.57;
+                        origin4 = [0.0, 0.0];
+                    }
+                } else if dir < 0.0 {
                     origin4 = [w, h];
                     num7 -= w;
                 }
@@ -7026,7 +7071,7 @@ fn held_item_layers_inner(
                 // `:3332-3341`: the charged blaster's own grip.
                 rotation = s.item_rotation + 1.57 * dir;
                 let v = crate::bow_launch::rotated_by(
-                    Vec2::new(10.0 * dir, 4.0),
+                    Vec2::new(10.0 * dir, 4.0 * grav),
                     s.item_rotation as f64,
                 );
                 // `:3451`: `(int)(ItemLocation.X -... + spinningpoint.X)`.
@@ -7037,7 +7082,7 @@ fn held_item_layers_inner(
                 origin = [w * 0.5, h];
             } else {
                 // `:3342-3350`: `Main.DrawPlayerItemPos`' grip.
-                let grip = draw_player_item_pos(drawn_kind, w, h);
+                let grip = draw_player_item_pos(drawn_kind, w, h, grav);
                 let num9 = grip[0] as i32 as f32;
                 // `:3465`: `(int)(ItemLocation.Y - screenPosition.Y + vector11.Y)`
                 // (`vector11.X` is 0, `vector11.Y` is the grip Y).
@@ -7052,15 +7097,6 @@ fn held_item_layers_inner(
                     [-num9, half_h]
                 };
             }
-        }
-        // `:3293-3302`: a useStyle-8 item always takes the quarter-turn
-        // near-top grip — the C# block sits after the `flag | flag2` gate,
-        // not behind the swing (`itemAnimation > 0`), so a club held at rest
-        // (holdStyle 1) is turned 90 degrees with the `(2*dir, 2)` origin.
-        8 => {
-            rotation -= std::f32::consts::FRAC_PI_2 * dir;
-            origin[1] = 2.0;
-            origin[0] += 2.0 * dir;
         }
         // `:3162-3174`: while animating, useStyle 9 grips at `(0.5, 0.4)` of
         // the frame; the eating/drinking items (Teacup 5009, CoffeeCup 5042,
@@ -7078,6 +7114,11 @@ fn held_item_layers_inner(
         }
         _ => {}
     }
+    // `:3265-3269`: under reversed gravity the origin mirrors vertically
+    // (`if (gravDir == -1f) origin.Y = rectangle.Height - origin.Y`).
+    if grav < 0.0 {
+        origin[1] = h - origin[1];
+    }
     // `:3179`: `origin += vector2` — EXCEPT useStyle 5, whose draw arms read
     // origin4/origin7 only (`:3381-3491`), so the per-item `vector2`
     // (`Player.cs:51385-51541`, e.g. the 3349 (2,−2) nudge) never moves it.
@@ -7089,6 +7130,16 @@ fn held_item_layers_inner(
         origin[0] += item_off[0];
         origin[1] += item_off[1];
     }
+    // `:3293-3302`: a useStyle-8 item always takes the quarter-turn
+    // near-top grip — the C# block sits after `origin += vector2` and the
+    // `flag | flag2` gate, not behind the swing (`itemAnimation > 0`), so a
+    // club held at rest (holdStyle 1) is turned 90 degrees with the
+    // `(2*dir, 2)` origin.
+    if s.use_style == 8 {
+        rotation -= std::f32::consts::FRAC_PI_2 * dir;
+        origin[1] = 2.0;
+        origin[0] += 2.0 * dir;
+    }
     // `:3204-3210`: items 1827 (Bladed Glove) and 3352 on a display doll or
     // inanimate take the same vector3 grip override; `:3268-3270`: item 5466
     // (Dead Cells Swarm Grenade) always overrides the grip origin with
@@ -7099,23 +7150,34 @@ fn held_item_layers_inner(
     {
         origin = [if dir < 0.0 { w - 6.0 } else { 6.0 }, h - 6.0];
     }
-    // `:3195-3216`: the 425/507 vanity swords flip vertically (the default
-    // `itemEffect` is `FlipHorizontally`, set by `BoringSetup` `:439`).
+    // `PlayerDrawSet.cs:1699-1736`: the base `itemEffect` — direction sets
+    // `FlipHorizontally`, gravDir −1 sets `FlipVertically`.
     let mut flip_h = dir < 0.0;
-    let mut flip_v = matches!(drawn_kind, 425 | 507);
+    let mut flip_v = grav < 0.0;
     // `PlayerDrawSet.cs:1737-1755`: the per-item `itemEffect` XOR — 4343/4344
-    // toggle the horizontal flip, 3182/3184/3185/3782 both.
+    // toggle the horizontal flip, 3182/3184/3185/3782 both, 5118 both under
+    // reversed gravity.
     if matches!(s.item_type, 4343 | 4344) {
         flip_h = !flip_h;
     } else if matches!(s.item_type, 3182 | 3184 | 3185 | 3782) {
         flip_h = !flip_h;
         flip_v = !flip_v;
+    } else if s.item_type == 5118 && grav < 0.0 {
+        flip_h = !flip_h;
+        flip_v = !flip_v;
     }
-    // `:3217-3221`: the umbrella pair drops 22 px and takes the −1.57*dir
-    // rotation once its item rotation is non-zero.
+    // `:3307-3328`: the 425/507 vanity swords override `itemEffect` by
+    // gravDir: +1 → FlipVertically (+Horizontally facing left); −1 → None
+    // (FlipHorizontally facing left).
+    if matches!(drawn_kind, 425 | 507) {
+        flip_v = grav > 0.0;
+    }
+    // `:3329-3333`: the umbrella pair drops 22 px against gravity and takes
+    // the `-1.57 * (-direction) * gravDir` rotation once its item rotation is
+    // non-zero.
     if matches!(drawn_kind, 946 | 4707) && rotation != 0.0 {
-        anchor[1] -= 22.0;
-        rotation = 1.57 * dir;
+        anchor[1] -= 22.0 * grav;
+        rotation = 1.57 * dir * grav;
     }
     // `:3222`: `ItemSlot.GetItemLight` + `heldItem.GetAlpha` are folded into
     // `held_item_color` / `item_alpha_color`.
@@ -7436,7 +7498,6 @@ fn held_item_layers_inner(
                         s2[3] as f32 / 255.0,
                     ]
                 };
-                let grav = if s.grav_dir < 0.0 { -1.0 } else { 1.0 };
                 let (sin_r, cos_r) = rotation.sin_cos();
                 if let Some(glow) = def
                     .filter(|d| d.glow_mask >= 0)
@@ -8135,7 +8196,7 @@ pub(crate) const OFFHAND_OFFSET: [[f32; 2]; 20] = [
 /// `DrawPlayer_11_Balloons` (`PlayerDrawLayers.cs:1101-1130`): the balloon
 /// slot 18 takes the torso frame at the body anchor; every other slot rides
 /// `OffsetsPlayerOffhand` with the 4-row animation strip and origin
-/// `(26 + 4·direction, 34)`. The `DateTime` frame uses the caller's
+/// `(26 + 4·direction, 28 + gravDir·6)`. The `DateTime` frame uses the caller's
 /// `global_time` (milliseconds) - the deterministic port stand-in.
 fn balloon_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSprite> {
     if s.balloon <= 0 || (s.balloon as i32) >= crate::id_tables::ARMOR_BALLOON_COUNT {
@@ -8154,10 +8215,15 @@ fn balloon_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSpri
             dye: 0,
         });
     }
+    let dir = if s.facing < 0.0 { -1.0 } else { 1.0 };
+    let grav = if s.grav_dir < 0.0 { -1.0 } else { 1.0 };
     let row = (s.body_frame as usize).min(19);
     let mut v = OFFHAND_OFFSET[row];
     if s.facing < 0.0 {
-        v[0] = 20.0 - v[0];
+        v[0] = s.player_size[0] - v[0];
+    }
+    if s.grav_dir != 1.0 {
+        v[1] -= s.player_size[1];
     }
     let band = tex.h / 4.0;
     let frame = ((s.global_time * 1000.0) as i64 % 800 / 200) as f32;
@@ -8169,10 +8235,10 @@ fn balloon_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSpri
         tex.uv[1] + dv * (frame + 1.0),
     ];
     let anchor = [
-        s.position[0] + v[0],
-        s.position[1] + v[1] + (s.player_size[1] - 42.0),
+        (s.position[0] + v[0]).floor(),
+        (s.position[1] + v[1] * grav + (s.player_size[1] - 42.0)).floor(),
     ];
-    let origin = [26.0 + 4.0 * if flip { -1.0 } else { 1.0 }, 34.0];
+    let origin = [26.0 + 4.0 * dir, 28.0 + grav * 6.0];
     Some(LayerSprite {
         part: PlayerPart::Balloon,
         pos: [anchor[0] - origin[0], anchor[1] - origin[1]],
@@ -8213,7 +8279,7 @@ fn balloon_front_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<Lay
     let row = (s.body_frame as usize).min(19);
     let mut v = OFFHAND_OFFSET[row];
     if s.facing < 0.0 {
-        v[0] = 20.0 - v[0];
+        v[0] = s.player_size[0] - v[0];
     }
     if s.grav_dir != 1.0 {
         v[1] -= s.player_size[1];
@@ -8478,7 +8544,7 @@ fn back_hair_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSp
     };
     // `PlayerDrawLayers.cs:203`: the back hair ends with the same
     // `hairOffset` the front layer takes (`Player.cs:4538-4550`).
-    let hair_off = hair_draw_offset(s.hair_style, hs.hat_hair, s.facing);
+    let hair_off = hair_draw_offset(s.hair_style, hs.hat_hair, s.facing, s.grav_dir);
     let mut pos = part_pos(s, seat_drop, HEAD_PIVOT, s.head_rotation);
     pos[0] += hair_off[0];
     pos[1] += hair_off[1];
@@ -8548,10 +8614,13 @@ fn player_center(s: &PlayerCompositeState) -> [f32; 2] {
 
 /// The C# body anchor `Position + (width/2, height − 24)` (the
 /// `height − bodyFrame.Height + 4` term plus the `bodyFrame/2` origin).
+/// `PlayerDrawLayers.cs:273` (and `:299`, `:362`, `:4006`) casts the
+/// pre-bodyPosition terms with `(int)` (truncation toward zero); the port
+/// reproduces that here (`width / 2` is integer division in C#).
 fn body_anchor(s: &PlayerCompositeState) -> [f32; 2] {
     [
-        s.position[0] + s.player_size[0] * 0.5,
-        s.position[1] + s.player_size[1] - 24.0,
+        (s.position[0] + (s.player_size[0] as i32 / 2) as f32).trunc(),
+        (s.position[1] + s.player_size[1] - 24.0).trunc(),
     ]
 }
 
@@ -14796,6 +14865,26 @@ mod w5_player_visual_tests {
         // `OffsetsPlayerOffhand[0] = (14, 20)`, origin `(26+4, 28+6)`.
         // x = 100 + 14 − 30 = 84; y = 200 + 20 − 34 = 186.
         assert_eq!(b.pos, [84.0, 186.0]);
+        // Facing left mirrors against the live width (`drawPlayer.width`):
+        // width 14 → v.x = 14 − 14 = 0, origin.x = 22 → x = 100 − 22 = 78.
+        s.facing = -1.0;
+        s.player_size = [14.0, 42.0];
+        let left = balloon_layer(&s, &a).expect("left balloon");
+        assert_eq!(left.pos[0], 78.0);
+        // gravDir = -1: v.y = 20 − 42 = −22, anchor.y = floor(200 + 22) = 222,
+        // origin.y = 28 − 6 = 22 → pos.y = 200.
+        s.facing = 1.0;
+        s.player_size = [20.0, 42.0];
+        s.grav_dir = -1.0;
+        let grav_up = balloon_layer(&s, &a).expect("flipped balloon");
+        assert_eq!(grav_up.pos[1], 200.0);
+    }
+
+    #[test]
+    fn body_anchor_truncates_like_the_csharp_int_cast() {
+        let mut s = base();
+        s.position = [100.6, 200.7];
+        assert_eq!(body_anchor(&s), [110.0, 218.0]);
     }
 
     #[test]

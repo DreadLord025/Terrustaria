@@ -1,12 +1,12 @@
 //! W4-d54 batch 7 — ParticleOrchestrator dust sites 21-30 (research/67):
-//! `Spawn_RainbowBoulder4` (`ParticleOrchestrator.cs:1431-1500`, site
-//! 1446), `Spawn_RainbowBoulder1` (`:1502-1556`, site 1545),
-//! `Spawn_RainbowBoulder3` (`:1585-1646`, site 1628 + clone :1638),
-//! `Spawn_MoonLordWhip` (`:1648-1703`, sites 1693/1697),
-//! `Spawn_DeadCellsBarrelExplosion` (`:1705-1779`, site 1775),
-//! `Spawn_DeadCellsFlint` (`:1781-1889`, site 1886),
-//! `SpawnHelper_SpawnSingleLineDust` (`:2016-2026`, site 2018) and
-//! `Spawn_ShadowOrbExplosion` (`:2028-2118`, sites 2088/2091).
+//! `Spawn_RainbowBoulder4` (`ParticleOrchestrator.cs:1435-1504`, site
+//! 1450), `Spawn_RainbowBoulder1` (`:1506-1560`, site 1549),
+//! `Spawn_RainbowBoulder3` (`:1589-1651`, site 1633 + clone :1643),
+//! `Spawn_MoonLordWhip` (`:1653-1708`, sites 1698/1702),
+//! `Spawn_DeadCellsBarrelExplosion` (`:1710-1784`, site 1780),
+//! `Spawn_DeadCellsFlint` (`:1786-1895`, site 1892),
+//! `SpawnHelper_SpawnSingleLineDust` (`:2024-2034`, site 2026) and
+//! `Spawn_ShadowOrbExplosion` (`:2036-2126`, sites 2096/2099).
 //!
 //! RNG contract: the caller's pass stream (S1-A-10), argument draws
 //! before the pool internals. The particle-pool requests are the
@@ -30,7 +30,7 @@ fn hsl(h: f32, s: f32, l: f32, a: u8) -> Color {
     Color::new(r, g, b, a)
 }
 
-/// `Utils.NextVector2CircularEdge` (`Utils.cs:1271-1274`): the unit draw
+/// `Utils.NextVector2CircularEdge` (`Utils.cs:1298-1301`): the unit draw
 /// ONLY (one NextFloat), no radius scale.
 fn circular_edge(rng: &mut UnifiedRandom, hw: f32, hh: f32) -> Vec2 {
     let angle = std::f32::consts::PI * 2.0 * rng.next_float();
@@ -38,13 +38,13 @@ fn circular_edge(rng: &mut UnifiedRandom, hw: f32, hh: f32) -> Vec2 {
     Vec2::new(unit.x * hw, unit.y * hh)
 }
 
-/// `Utils.NextVector2FromRectangle` (`Utils.cs:1256-1259`): two NextFloat
+/// `Utils.NextVector2FromRectangle` (`Utils.cs:1283-1286`): two NextFloat
 /// draws, `X + f·Width` / `Y + f·Height`.
 fn from_rectangle(rng: &mut UnifiedRandom, x: f32, y: f32, w: f32, h: f32) -> Vec2 {
     Vec2::new(x + rng.next_float() * w, y + rng.next_float() * h)
 }
 
-/// `Utils.CenteredRectangle` (`Utils.cs:947-950`): the truncating int
+/// `Utils.CenteredRectangle` (`Utils.cs:961-964`): the truncating int
 /// casts of `center − size/2`.
 fn centered_rectangle(center: Vec2, size: Vec2) -> (i32, i32, i32, i32) {
     (
@@ -55,13 +55,16 @@ fn centered_rectangle(center: Vec2, size: Vec2) -> (i32, i32, i32, i32) {
     )
 }
 
-/// `Spawn_RainbowBoulder4` (`:1431-1500`, site 1446). `pet` picks 8/10
-/// vs 14/20 counts and 1.2 vs 1.7 scale. Per dust: the hsl colour
-/// argument (one NextFloat) BEFORE the 0×0 type-66 spawn (alpha 100),
-/// noGravity, velocity ×2 (pet) / ×3, then the position REPLACEMENT
-/// `position + circular(30,30)`. The 20/12-iteration sparkle loop draws
-/// Next(20,40) + NextFloat(hsl) + 2×from-rectangle + 2×NextFloat(scale)
-/// per step (visuals dropped).
+/// `Spawn_RainbowBoulder4` (`:1435-1504`, site 1450). Non-pet plays the
+/// `SoundID.RainbowBoulder` cue at the truncated position BEFORE the
+/// dust loop (`:1437-1440`). `pet` picks 8/10 vs 14/20 counts and 1.2
+/// vs 1.7 scale. Per dust: the hsl colour argument (one NextFloat)
+/// BEFORE the 0×0 type-66 spawn (alpha 100), noGravity, velocity ×2
+/// (pet) / ×3, then the position REPLACEMENT `position + circular(30,30)`.
+/// The 20/10-iteration sparkle loop (the 20/12 `num4` is the
+/// CenteredRectangle side, not the count) draws Next(20,40) +
+/// NextFloat(hsl) + 2×from-rectangle + 2×NextFloat(scale) per step
+/// (visuals dropped).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn rainbow_boulder4(
     rng: &mut UnifiedRandom,
@@ -71,7 +74,14 @@ pub(crate) fn rainbow_boulder4(
     position: Vec2,
     movement: Vec2,
     pet: bool,
+    audio: Option<&mut crate::audio::Audio>,
 ) {
+    if !pet {
+        if let Some(audio) = audio {
+            // `:1437-1440` — `PlaySound(SoundID.RainbowBoulder, (int)x, (int)y)`.
+            let _ = audio.play_rainbow_boulder(position.x, position.y);
+        }
+    }
     let (num, num2) = if pet { (8, 10) } else { (14, 20) };
     for _ in 0..num {
         let color = hsl(rng.next_float(), 1.0, 0.5, 255);
@@ -85,7 +95,7 @@ pub(crate) fn rainbow_boulder4(
         }
         d.position = position + next_vector2_circular(rng, 30.0, 30.0);
     }
-    // `:1459-1499` — the sparkle loop (RNG-bearing arguments, visuals dropped).
+    // `:1463-1503` — the sparkle loop (RNG-bearing arguments, visuals dropped).
     let num4 = if pet { 12.0 } else { 20.0 };
     let (rx, ry, rw, rh) = centered_rectangle(position, Vec2::splat(num4));
     let _num5 = movement.y.atan2(movement.x) + std::f32::consts::PI / 2.0;
@@ -99,7 +109,7 @@ pub(crate) fn rainbow_boulder4(
     }
 }
 
-/// `Spawn_RainbowBoulder1` (`:1502-1556`, site 1545). Head: NextFloat
+/// `Spawn_RainbowBoulder1` (`:1506-1560`, site 1549). Head: NextFloat
 /// (angle), Next(7) (count 6+n), NextFloat (hue), Next(2) (dead draw).
 /// The sparkle loop (`num2 = 6+Next(7)` steps) keeps its DEAD first-write
 /// draws: NextFloat (vector), NextFloat (num5, overwritten), NextFloat
@@ -128,7 +138,7 @@ pub(crate) fn rainbow_boulder1(
         let _num6 = rng.next_max(20) + 180;
         let _vector3 = next_vector2_circular(rng, 16.0, 16.0);
         let _vector2 = circular_edge(rng, 1.5, 1.5);
-        // `:1527` draws TWO NextFloat; `:1528`'s overwrite `(num4+num3)%1`
+        // `:1531` draws TWO NextFloat; `:1532`'s overwrite `(num4+num3)%1`
         // draws NONE (the dead first write still consumed its two).
         let _c1a = rng.next_float();
         let _c1b = rng.next_float();
@@ -149,7 +159,7 @@ pub(crate) fn rainbow_boulder1(
     }
 }
 
-/// `Spawn_RainbowBoulder3` (`:1585-1646`, site 1628 + clone :1638).
+/// `Spawn_RainbowBoulder3` (`:1589-1651`, site 1633 + clone :1643).
 /// Head: NextFloat (angle), Next(7) (count 3+n), NextFloat (hue num3),
 /// Next(2) (the ±π/2 spin). The sparkle loop keeps its dead draws:
 /// NextFloatDirection (vector), NextFloat (vector2), NextFloat (num6
@@ -180,7 +190,7 @@ pub(crate) fn rainbow_boulder3(
         let _vector3 = 0.3 + 1.5 * rng.next_float();
         let _num7 = rng.next_max(20) + 70;
         let _radius = 14.0 - num2 as f32 + rng.next_float() * 3.0;
-        // `:1604` draws TWO NextFloat; `:1605`'s overwrite draws NONE.
+        // `:1608` draws TWO NextFloat; `:1609`'s overwrite draws NONE.
         let _c1a = rng.next_float();
         let _c1b = rng.next_float();
         num5 += 1.0 / num2 as f32;
@@ -210,7 +220,7 @@ pub(crate) fn rainbow_boulder3(
     }
 }
 
-/// `Spawn_MoonLordWhip` (`:1648-1703`, sites 1693/1697). Head: one
+/// `Spawn_MoonLordWhip` (`:1653-1708`, sites 1698/1702). Head: one
 /// NextFloat (the dead num2 write, overwritten by the movement
 /// rotation). `vector2 = ToRotationVector2(rotation)·4`; the dust pair
 /// mirrors the SnappingStoneMelee shape with type 229, scale 1.2 and
@@ -226,7 +236,7 @@ pub(crate) fn moon_lord_whip(
     let pi = std::f32::consts::PI;
     let _num2_dead = pi * 2.0 * rng.next_float();
     let norm = safe_normalize(movement, Vec2::ZERO);
-    let num2 = norm.y.atan2(norm.x);
+    let num2 = (norm.y as f64).atan2(norm.x as f64) as f32;
     let vector2 = Vec2::new((num2 as f64).cos() as f32, (num2 as f64).sin() as f32) * 4.0;
     for _ in 0..2 {
         let angle = rng.next_float_direction() * (pi * 2.0) * 0.025;
@@ -246,10 +256,10 @@ pub(crate) fn moon_lord_whip(
     }
 }
 
-/// `Spawn_DeadCellsBarrelExplosion` (`:1705-1779`, site 1775). The four
-/// head FadingParticles draw NextFloat + NextFloatDirection (`:1718-
-/// 1719`); the 25-step spark loop (`num2 += 0.04`) draws 3 NextFloat per
-/// step (`:1762` ×2, `:1770`). Then seven type-267 perfects (velocity
+/// `Spawn_DeadCellsBarrelExplosion` (`:1710-1784`, site 1780). The four
+/// head FadingParticles draw NextFloat + NextFloatDirection (`:1723-
+/// 1724`); the 25-step spark loop (`num2 += 0.04`) draws 3 NextFloat per
+/// step (`:1767` ×2, `:1775`). Then seven type-267 perfects (velocity
 /// Zero, colour (100,200,255,127), scale 2): noGravity, velocity =
 /// (0,12).RotatedBy(2π·num5)·NextFloat.
 pub(crate) fn dead_cells_barrel_explosion(
@@ -281,18 +291,23 @@ pub(crate) fn dead_cells_barrel_explosion(
     }
 }
 
-/// `Spawn_DeadCellsFlint` (`:1781-1889`, site 1886). `movement` is
+/// `Spawn_DeadCellsFlint` (`:1786-1895`, site 1892). `movement` is
 /// `settings.MovementVector` (X = the half-width seed, Y = the gore
 /// direction scalar, 0 → 1). The tile scan walks the ±160px box expanded
 /// by 3 tiles, gated on distance ≤ `(int)x/2 + 24`, solid-not-top-not-
 /// frame-important tiles with a non-solid cell above; `flag` marks any
 /// hit. The per-tile dust arms mirror the StormLightning shape with
 /// `num8 = 3` (the second loop gated `num8 >= 2`); the gore sibling
-/// (`:1847-1870`) draws Next(2) gate + Next(3) type + NextFloat velocity
-/// + Next(20,40) + 2 NextFloat scale (g17's, visuals dropped). When no
-/// tile hit, the C# returns BEFORE the 30-dust tail. The tail: per dust
-/// circular(5,3) (Y flipped), then the perfect's position argument
-/// `position + circular(7,0)`, type 228, scale 0.7+0.8·NextFloat.
+/// (`:1853-1877`) spawns `Gore.NewGoreDirect(positionInWorld, Zero,
+/// 61+Next(3), 1 - num8·0.15 + num10·0.5)` with the `Gore.cs:1401-1402`
+/// kicks, the post velocity edits and the `(i·16 + 20·num, j·16)`
+/// placement, then a PrettySparkle whose Next(20,40) + 2 NextFloat scale
+/// draws stay in order (sparkle renderer skip). When no tile hit, the C#
+/// returns BEFORE the 30-dust tail. The tail: per dust circular(5,3)
+/// (Y flipped), then the perfect's position argument
+/// `position + circular(7,0)`, type 228, scale 0.7+0.8·NextFloat; the
+/// `DeadCellsFlintRelease` cue plays after the flag gate (`:1884`) and
+/// the tracked `DD2_MonkStaffGroundImpact` after the loop (`:1894`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn dead_cells_flint(
     rng: &mut UnifiedRandom,
@@ -303,6 +318,8 @@ pub(crate) fn dead_cells_flint(
     world: &World,
     position: Vec2,
     movement: Vec2,
+    mut audio: Option<&mut crate::audio::Audio>,
+    mut gore: Option<&mut tr_core::gore::GorePool>,
 ) {
     let mut num = movement.y;
     if num == 0.0 {
@@ -362,27 +379,50 @@ pub(crate) fn dead_cells_flint(
                 }
             }
             if num9 > 0 && rng.next_max(2) != 0 {
-                // `:1849-1870` — the gore sibling + its sparkle (g17's).
-                let _num10 = (num3 - i).abs() as f32 / (num7 / 2.0);
-                let _gore_type = 61 + rng.next_max(3);
-                // `Gore.cs:1401-1402` — the two `Gore.NewGore` velocity kicks
-                // (Y `Next(10, 31)` then X `Next(-20, 21)`), skipped when
-                // NewGore returns 600 before them on `Main.gamePaused`
-                // (`:1366-1369`) or `WorldGen.isGeneratingOrLoadingWorld`
-                // (`:1370-1373`) — the orch_dust_town gore_kicks gate.
-                if !(ctx.game_paused || ctx.generating) {
-                    rng.next_range(10, 31);
-                    rng.next_range(-20, 21);
+                // `:1853-1877` — the gore sibling + its sparkle.
+                let num10 = (num3 - i).abs() as f32 / (num7 / 2.0);
+                let gore_type = 61 + rng.next_max(3);
+                let gore_scale = 1.0 - num8 as f32 * 0.15 + num10 * 0.5;
+                let gore_x = i as f32 * 16.0 + 20.0 * num;
+                if let Some(pool) = gore.as_deref_mut() {
+                    // `Gore.cs:1401-1402` — the two `Gore.NewGore` velocity
+                    // kicks ride inside `new_gore_direct` (skipped, with the
+                    // sentinel slot, on the `:1366-1373` paused/generating
+                    // guards).
+                    let idx = pool.new_gore_direct(rng, world, position, Vec2::ZERO, gore_type, gore_scale);
+                    if idx != tr_core::gore::GORE_SENTINEL {
+                        let g = pool.slot_mut(idx);
+                        g.velocity.y -= 0.1 + num8 as f32 * 0.5 + num10 * num8 as f32;
+                        g.velocity.y *= rng.next_float();
+                        g.velocity.y *= num;
+                        g.position = Vec2::new(gore_x, j as f32 * 16.0);
+                    } else {
+                        // The sentinel slot: the caller's `*= NextFloat()` still draws.
+                        rng.next_float();
+                    }
+                } else {
+                    // No gore pool in this lane — keep the C# draw order.
+                    if !(ctx.game_paused || ctx.generating) {
+                        rng.next_range(10, 31);
+                        rng.next_range(-20, 21);
+                    }
+                    let _gore_vel = rng.next_float();
                 }
-                let _gore_vel = rng.next_float();
+                // `:1861-1876` — the PrettySparkleParticle (renderer skip);
+                // its life + scale draws stay in source order.
                 let _num11 = rng.next_range(20, 40);
-                let _sx = rng.next_float();
-                let _sy = rng.next_float();
+                let _sx = 2.0 + rng.next_float() * 3.0;
+                let _sy = 0.7 + rng.next_float() * 0.7;
             }
         }
     }
     if !flag {
         return;
+    }
+    if let Some(audio) = audio.as_deref_mut() {
+        // `:1884` — `SoundEngine.PlaySound(SoundID.DeadCellsFlintRelease, positionInWorld)`
+        // (CreateTrackable single-variation legacy style, `SoundID.cs:1116`).
+        let _ = audio.play_npc_trackable("deadcells_flint_release", position.x, position.y);
     }
     for _ in 0..30 {
         let mut value = next_vector2_circular(rng, 5.0, 3.0);
@@ -393,14 +433,20 @@ pub(crate) fn dead_cells_flint(
         let scale = 0.7 + 0.8 * rng.next_float();
         dust.new_dust_perfect(rng, ctx, world, position + offset, 228, Some(value), 0, Color::default(), scale);
     }
+    if let Some(audio) = audio.as_deref_mut() {
+        // `:1894` — `SoundEngine.PlayTrackedSound(SoundID.DD2_MonkStaffGroundImpact, positionInWorld)`.
+        if let Some(style) = crate::tracked_sound::TrackedStyle::by_name("DD2_MonkStaffGroundImpact") {
+            let _ = audio.play_tracked(style, position.x, position.y, Default::default());
+        }
+    }
 }
 
-/// `SpawnHelper_SpawnSingleLineDust` (`:2016-2026`, site 2018): a 1×1
+/// `SpawnHelper_SpawnSingleLineDust` (`:2024-2034`, site 2026): a 1×1
 /// `NewDust`, the position snapped back to `dustPos`, scale =
 /// `Next(70,110)·0.013`, velocity ×0.2, the colour write only when
 /// non-default. The four line emitters (UFOLaser/MagnetSphereBolt/
-/// HeatRay/Shadowbeam, `:1950-1994`) call it per `SpawnHelper_SpawnInLine`
-/// step (`:1996-2014`): the step walk is `num3 = 0; num3 < num; num3 +=
+/// HeatRay/Shadowbeam, `:1956-2000`) call it per `SpawnHelper_SpawnInLine`
+/// step (`:2002-2022`): the step walk is `num3 = 0; num3 < num; num3 +=
 /// num2` with `num = |position − movement|`, `num2 = max(4, |arg|)`,
 /// `arg = SafeNormalize(position − movement)·(UniqueInfoPiece/1000)`.
 pub(crate) fn single_line_dust(
@@ -422,7 +468,7 @@ pub(crate) fn single_line_dust(
     }
 }
 
-/// `SpawnHelper_SpawnInLine` (`:1996-2014`) — the step walk, with the
+/// `SpawnHelper_SpawnInLine` (`:2002-2022`) — the step walk, with the
 /// per-step callback the four line emitters pass. `info` is
 /// `settings.UniqueInfoPiece`.
 pub(crate) fn spawn_in_line(
@@ -446,12 +492,12 @@ pub(crate) fn spawn_in_line(
     }
 }
 
-/// `Spawn_ShadowOrbExplosion` (`:2028-2118`, sites 2088/2091). Head:
+/// `Spawn_ShadowOrbExplosion` (`:2036-2126`, sites 2096/2099). Head:
 /// NextFloat (num), NextFloat (num3), NextFloat (hsl hue), NextFloat
 /// (the colour scale). The first sparkle loop draws circular(16,16) per
 /// step; the second draws circular(16,16) THEN the type-6 dust pair
 /// (the SnappingStoneMelee shape, scale 1.4, no position offset). The
-/// `j < 0` gore loop (`:2099-2117`) is dead — zero iterations, no draws.
+/// `j < 0` gore loop (`:2107-2125`) is dead — zero iterations, no draws.
 pub(crate) fn shadow_orb_explosion(
     rng: &mut UnifiedRandom,
     dust: &mut DustPool,
@@ -543,8 +589,8 @@ mod tests {
         }
     }
 
-    /// `:1444-1458` + the sparkle loop — 14×(hsl NextFloat + type-66
-    /// block + circular) then 20×(Next(20,40) + 5 NextFloat).
+    /// `:1437-1462` + the sparkle loop — 14×(hsl NextFloat + type-66
+    /// block + circular) then 20×(Next(20,40) + 7 NextFloat).
     #[test]
     fn w4_d54_boulder4_draws_match_the_oracle() {
         let w = World::new("t".into(), 200, 200);
@@ -555,7 +601,7 @@ mod tests {
         let mut probe = UnifiedRandom::new(54);
         let mut dust = DustPool::new();
         for i in 0..50 {
-            rainbow_boulder4(&mut rng, &mut dust, &ctx, &w, pos, mv, false);
+            rainbow_boulder4(&mut rng, &mut dust, &ctx, &w, pos, mv, false, None);
             for _ in 0..14 {
                 probe.next_float();
                 block(&mut probe, 66, 0, 0);
@@ -573,7 +619,7 @@ mod tests {
         }
     }
 
-    /// `:1504-1555` — the head 4 draws, the dead-write loop, then
+    /// `:1506-1560` — the head 4 draws, the dead-write loop, then
     /// 21×(hsl + type-66 16×16 block + edge NextFloat + 2 NextFloat).
     #[test]
     fn w4_d54_boulder1_draws_match_the_oracle() {
@@ -613,7 +659,7 @@ mod tests {
         }
     }
 
-    /// `:1626-1645` — four type-267 spawns with the hsl pair, the
+    /// `:1630-1651` — four type-267 spawns with the hsl pair, the
     /// circular + direction + 2 NextFloat post draws, then the clone's
     /// fresh type-267 block (the drained pool keeps indices low).
     #[test]
@@ -658,7 +704,7 @@ mod tests {
         }
     }
 
-    /// `:2018-2025` — one 1×1 block + Next(70,110); the position snaps
+    /// `:2024-2034` — one 1×1 block + Next(70,110); the position snaps
     /// back to the exact dustPos.
     #[test]
     fn w4_d54_single_line_dust_draws_match_the_oracle() {
@@ -681,7 +727,7 @@ mod tests {
         assert_eq!(dust2.slot(0).position, pos);
     }
 
-    /// `:2030-2094` — head 4 NextFloat, 2 circulars, then 2×(circular +
+    /// `:2038-2103` — head 4 NextFloat, 2 circulars, then 2×(circular +
     /// 2×(direction + NextFloat + type-6 block)).
     #[test]
     fn w4_d54_shadow_orb_draws_match_the_oracle() {

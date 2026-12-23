@@ -268,12 +268,11 @@ pub struct FrameState {
     /// `frame.Y / num` — the sheet row (STRIP kinds); the RAW
     /// `frame.Y` grid-cell index (GRID kinds, `is_grid()`).
     pub row: u32,
-    /// `NPC.frameCounter` (the C# field is a `double`, `NPC.cs:6485`;
-    /// the port's f32 is the existing `npc.rs` convention — the
-    /// integer accumulators here are exact in both; the dark mage's
-    /// hover walk adds `|velocity|*0.1 + 1`, the one non-integer
-    /// feed, the e10 sand-elemental precedent).
-    pub counter: f32,
+    /// `NPC.frameCounter` (the C# field is a `double`, `NPC.cs:6485`);
+    /// kept in f64 so the dark mage's hover walk (`|velocity|*0.1f + 1`,
+    /// the one non-integer feed) accumulates exactly as C# and the
+    /// ogre's `Math.Abs(velocity.X)` widens before the sum.
+    pub counter: f64,
     /// `NPC.spriteDirection` (±1) — the strip walks' grounded copy +
     /// the grid ladders' UNCONDITIONAL copy write it; case 551 never.
     pub sprite_dir: i32,
@@ -328,7 +327,7 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                 }
                 // `:67269-67270`.
                 s.row = 5;
-                s.counter = i.ai1 as i32 as f32;
+                s.counter = i.ai1 as i32 as f64;
                 // `:67271-67278` — >= 5*1.
                 if s.counter >= 5.0 {
                     s.row = 6;
@@ -367,7 +366,7 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                 }
                 // `:67323-67324`.
                 s.row = 5;
-                s.counter = i.ai1 as i32 as f32;
+                s.counter = i.ai1 as i32 as f64;
                 // `:67325-67332` — >= 5*1.
                 if s.counter >= 5.0 {
                     s.row = 6;
@@ -407,7 +406,7 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                 }
                 // `:67378-67379`.
                 s.row = 1;
-                s.counter = i.ai1 as i32 as f32;
+                s.counter = i.ai1 as i32 as f64;
                 // `:67380-67443` — the nine >= 8*k rungs.
                 if s.counter >= 8.0 {
                     s.row = 2;
@@ -471,7 +470,7 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                 return;
             }
             // `:67577-67582`.
-            s.counter += i.vx.abs();
+            s.counter += i.vx.abs() as f64;
             if s.counter >= 64.0 || s.counter < 0.0 {
                 s.counter = 0.0;
             }
@@ -509,7 +508,7 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                     10, 11, 12, 13, 14,
                 ];
                 for k in 1..=27usize {
-                    if s.counter >= (5 * k) as f32 {
+                    if s.counter >= (5 * k) as f64 {
                         s.row = AURA[k - 1];
                     }
                 }
@@ -542,7 +541,7 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                 return;
             }
             // `:67251-67256`.
-            s.counter += i.vx.abs();
+            s.counter += i.vx.abs() as f64;
             if s.counter >= 56.0 || s.counter < 0.0 {
                 s.counter = 0.0;
             }
@@ -596,7 +595,7 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                 return;
             }
             // `:67749-67754`.
-            s.counter += i.vx.abs();
+            s.counter += i.vx.abs() as f64;
             if s.counter >= 64.0 || s.counter < 0.0 {
                 s.counter = 0.0;
             }
@@ -631,7 +630,7 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                 // 6/7 then 5/6/7 x2 then 8/9/10/11/12.
                 const SUMMON: [u32; 13] = [6, 7, 5, 6, 7, 5, 6, 7, 8, 9, 10, 11, 12];
                 for k in 1..=13usize {
-                    if s.counter >= (7 * k) as f32 {
+                    if s.counter >= (7 * k) as f64 {
                         s.row = SUMMON[k - 1];
                     }
                 }
@@ -657,7 +656,7 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                 const ATTACK: [u32; 15] =
                     [14, 15, 16, 17, 18, 19, 20, 18, 19, 20, 21, 22, 23, 24, 25];
                 for k in 1..=15usize {
-                    if s.counter >= (8 * k) as f32 {
+                    if s.counter >= (8 * k) as f64 {
                         s.row = ATTACK[k - 1];
                     }
                 }
@@ -685,7 +684,7 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                     36, 37, 38, 39, 40,
                 ];
                 for k in 1..=22usize {
-                    if s.counter >= (8 * k) as f32 {
+                    if s.counter >= (8 * k) as f64 {
                         s.row = GATE[k - 1];
                     }
                 }
@@ -696,40 +695,43 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                 }
                 return;
             }
-            // `:68411-68419` — the hover walk: the |velocity|*0.1 + 1
-            // feed (the one non-integer accumulator, the e10
-            // sand-elemental precedent), the >= 40 (or negative) reset,
-            // the `(int)(counter/8)` row 0-4. No sprite write here.
-            s.counter += (i.vx * i.vx + i.vy * i.vy).sqrt() * 0.1 + 1.0;
+            // `:69290-69298` — the hover walk: `frameCounter + (double)
+            // (velocity.Length() * 0.1f) + 1.0`, the >= 40 (or negative)
+            // reset, the `(int)(frameCounter / 8.0)` row 0-4. No sprite
+            // write here. Vector2.Length() is the FNA f32 length (double
+            // sqrt of the f32 sum-of-squares, cast back to f32), * 0.1f
+            // in f32, then widened to double for the accumulation.
+            let len = ((i.vx * i.vx + i.vy * i.vy) as f64).sqrt() as f32;
+            s.counter += (len * 0.1_f32) as f64 + 1.0;
             if s.counter >= 40.0 || s.counter < 0.0 {
                 s.counter = 0.0;
             }
             s.row = (s.counter / 8.0) as i32 as u32;
         }
-        // `case 576`/`case 577` (`NPC.cs:67584-67585` → `:67586-67709`):
+        // `case 576`/`case 577` (`NPC.cs:68461-68462` → `:68463-68588`):
         // the RAW-`frame.Y` GRID machine (`s.row` holds the raw cell —
         // the draw samples the 5x10 grid `Main.cs:23792`; the wiring is
         // gated on the grid-draw seam). The frame.Width = 80 override
-        // (`:67588`) is draw-side. The entry gate reads the RAW cell
-        // (`num144 = this.frame.Y` `:67587` — cell-index comparisons,
+        // (`:68465`) is draw-side. The entry gate reads the RAW cell
+        // (`num144 = this.frame.Y` `:68464` — cell-index comparisons,
         // NOT pixel). The ai[0] > 0 && ai[1] == 0/2/1 ladders
-        // (`:67589-67681`): the stomp (variable strides 4/8/2), the
+        // (`:68466-68559`): the stomp (variable strides 4/8/2), the
         // pound (the entry snap to 39, the counter-HOLD at 38 and at
         // 46-while-airborne, the >= 47 wrap-to-37), the swipe (5-tick);
-        // else the walk (`:67682-67707`): air cell 43 (NO backpedal
+        // else the walk (`:68560-68586`): air cell 43 (NO backpedal
         // branch), idle cell 0, the |vx| >= 60 reset + `1 +
         // (int)(counter/6)` cells 1-10. The sprite copy is
         // UNCONDITIONAL in every ladder branch.
         FindFrameExtra12Kind::DD2OgreT2 | FindFrameExtra12Kind::DD2OgreT3 => {
             if i.ai0 > 0.0 && i.ai1 == 0.0 {
-                // `:67589-67611` — the stomp ladder.
+                // `:68466-68488` — the stomp ladder.
                 s.sprite_dir = i.direction;
-                // `:67592-67596` — the entry snap to 11 + counter zero.
+                // `:68469-68473` — the entry snap to 11 + counter zero.
                 if s.row < 11 || s.row > 20 {
                     s.row = 11;
                     s.counter = 0.0;
                 }
-                // `:67597-67605` — num145 = 4, the 13/19 = 8 and the
+                // `:68474-68482` — num145 = 4, the 13/19 = 8 and the
                 // 14/18 = 2 overrides.
                 let stride = if s.row == 13 || s.row == 19 {
                     8.0
@@ -738,7 +740,7 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                 } else {
                     4.0
                 };
-                // `:67606-67610` — the ++counter >= stride gated < 20.
+                // `:68483-68487` — the ++counter >= stride gated < 20.
                 s.counter += 1.0;
                 if s.counter >= stride && s.row < 20 {
                     s.counter = 0.0;
@@ -747,14 +749,14 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                 return;
             }
             if i.ai0 > 0.0 && i.ai1 == 2.0 {
-                // `:67612-67667` — the pound ladder.
+                // `:68489-68544` — the pound ladder.
                 s.sprite_dir = i.direction;
-                // `:67615-67619` — the entry snap to 39 (NOT 37).
+                // `:68492-68496` — the entry snap to 39 (NOT 37).
                 if s.row < 37 || s.row > 47 {
                     s.row = 39;
                     s.counter = 0.0;
                 }
-                // `:67620-67640` — num146 = 5, the 42 = 6 / 45 = 8 /
+                // `:68497-68517` — num147 = 5, the 42 = 6 / 45 = 8 /
                 // 46 = 4 / 47 = 26 / 37-38 = 7 overrides.
                 let stride = if s.row == 42 {
                     6.0
@@ -769,14 +771,14 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                 } else {
                     5.0
                 };
-                // `:67641-67649` — flag10: the counter-HOLD at 46-while-
+                // `:68518-68526` — flag10: the counter-HOLD at 46-while-
                 // airborne and at 38.
                 let advance = !(s.row == 46 && i.vy != 0.0) && s.row != 38;
-                // `:67650-67653`.
+                // `:68527-68530`.
                 if advance {
                     s.counter += 1.0;
                 }
-                // `:67654-67666` — the >= stride step (NOT gated on the
+                // `:68531-68543` — the >= stride step (NOT gated on the
                 // cell here): < 47 advances, else wraps to 37.
                 if s.counter >= stride {
                     if s.row < 47 {
@@ -790,14 +792,14 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                 return;
             }
             if i.ai0 > 0.0 && i.ai1 == 1.0 {
-                // `:67668-67681` — the swipe ladder (5-tick).
+                // `:68545-68559` — the swipe ladder (5-tick).
                 s.sprite_dir = i.direction;
-                // `:67671-67675` — the entry snap to 21 + counter zero.
+                // `:68548-68552` — the entry snap to 21 + counter zero.
                 if s.row < 21 || s.row > 38 {
                     s.row = 21;
                     s.counter = 0.0;
                 }
-                // `:67676-67680` — the ++counter >= 5 gated < 38.
+                // `:68553-68558` — the ++counter >= 5 gated < 38.
                 s.counter += 1.0;
                 if s.counter >= 5.0 && s.row < 38 {
                     s.counter = 0.0;
@@ -805,11 +807,11 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                 }
                 return;
             }
-            // `:67682-67707` — the walk: the vy == 0 sprite copy
-            // (`:67684-67687`), the air cell-43 pin (`:67688-67692` —
-            // NO backpedal branch), the idle cell-0 snap (`:67693-
-            // 67697`), the |vx| >= 60 reset (`:67700-67704`) + the
-            // `1 + (int)(counter/6)` cell 1-10 (`:67705`).
+            // `:68560-68586` — the walk: the vy == 0 sprite copy
+            // (`:68562-68565`), the air cell-43 pin (`:68566-68570` —
+            // NO backpedal branch), the idle cell-0 snap (`:68571-
+            // 68575`), the |vx| >= 60 reset (`:68578-68582`) + the
+            // `1 + (int)(counter/6)` cell 1-10 (`:68583`).
             if i.vy == 0.0 {
                 s.sprite_dir = i.direction;
             }
@@ -823,7 +825,7 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                 s.row = 0;
                 return;
             }
-            s.counter += i.vx.abs();
+            s.counter += i.vx.abs() as f64;
             if s.counter >= 60.0 || s.counter < 0.0 {
                 s.counter = 0.0;
             }
@@ -833,7 +835,7 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
 }
 
 // ---------------------------------------------------------------------------
-// W4-d42 - the Owl 611 / OwlMimic 689 `FindFrame` (`NPC.cs:73681-73715`, the
+// W4-d42 - the Owl 611 / OwlMimic 689 `FindFrame` (`NPC.cs:74629-74694`, the
 // shared `case 611 : case 689`). The d42 wave shipped these kinds' SetDefaults
 // rows and the d127 AI, but the FindFrame arm stayed unported; this is that arm.
 //
@@ -844,7 +846,8 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
 // the C# draw ORDER (the draws are consumed only on the cited ticks).
 // ---------------------------------------------------------------------------
 
-/// `Main.npcFrameCount[611]` / `[689]` = 13 (`Main.cs:67145`, row 610-619).
+/// `Main.npcFrameCount[611]` / `[689]` = 13 (`Main.cs:2047`, 611 at `:2110`,
+/// 689 at `:2117`).
 pub const OWL_FRAME_COUNT: u32 = 13;
 
 /// The four `NPC` fields the Owl `FindFrame` reads/writes.
@@ -883,26 +886,26 @@ pub fn is_owl_611_689(vanilla_type: i16) -> bool {
     matches!(vanilla_type, 611 | 689)
 }
 
-/// `NPC.FindFrame`'s `case 611 : case 689` (`NPC.cs:73681-73715`) - one tick.
+/// `NPC.FindFrame`'s `case 611 : case 689` (`NPC.cs:74629-74694`) - one tick.
 pub fn find_frame_owl(s: &mut OwlFrameState, i: &OwlFrameInput) {
-    // `:73683-73684`.
+    // `:74631-74632`.
     s.sprite_dir = -i.direction;
     s.rotation = i.vx * 0.1;
     if i.vx == 0.0 && i.vy == 0.0 {
-        // `:73686-73706` - the roost idle.
+        // `:74635-74679` - the roost idle.
         if s.row >= 8 {
             s.row = 0;
         }
-        // `:73690`: the counter holds on every 40th tick unless the
+        // `:74640`: the counter holds on every 40th tick unless the
         // caller's Next(80) rolled 0.
         if (s.counter as i32) % 40 != 0 || i.rand80 == 0 {
             s.counter += 1.0;
         }
-        // `:73694-73697`: the 39-edge re-roll.
+        // `:74644-74647`: the 39-edge re-roll.
         if (s.counter + 1.0) % 40.0 == 39.0 {
             s.counter = 40.0 * i.rand3 as f32;
         }
-        // `:73698-73705`: the phase map.
+        // `:74648-74679`: the phase map.
         let num112 = (s.counter as i32) % 40 / 10;
         let num113 = (s.counter as i32) / 40;
         let num114 = match num113 {
@@ -921,7 +924,7 @@ pub fn find_frame_owl(s: &mut OwlFrameState, i: &OwlFrameInput) {
         };
         s.row = num114;
     } else {
-        // `:73707-73714` - the flap.
+        // `:74681-74693` - the flap.
         s.counter += 1.0;
         if s.counter >= 5.0 {
             s.row += 1;
@@ -958,7 +961,7 @@ mod tests {
             find_frame_extra12(k, &mut s, &i);
             // The DEAD entry reset: counter 99 → (int)ai1, never 0
             // first; sprite/rotation UNTOUCHED.
-            assert_eq!((s.row, s.counter), (row, ai1 as i32 as f32), "ai1 {ai1}");
+            assert_eq!((s.row, s.counter), (row, ai1 as i32 as f64), "ai1 {ai1}");
             assert_eq!((s.sprite_dir, s.rotation), (-1, 0.5));
         }
         // The short breath (ai0 3): >= 5/34/37/40/98/103/108, the
@@ -971,7 +974,7 @@ mod tests {
             let mut s = FrameState::default();
             let i = FrameInput { ai0: 3.0, ai1, ..Default::default() };
             find_frame_extra12(k, &mut s, &i);
-            assert_eq!((s.row, s.counter), (row, ai1 as i32 as f32), "ai1 {ai1}");
+            assert_eq!((s.row, s.counter), (row, ai1 as i32 as f64), "ai1 {ai1}");
         }
         // The landing ladder (ai0 6): rows 2/3/4/3/4/3/2/1/0 at the
         // nine >= 8*k rungs; the entry row > 4 reset also DEAD.
@@ -984,7 +987,7 @@ mod tests {
             let mut s = FrameState { row: 9, counter: 50.0, ..Default::default() };
             let i = FrameInput { ai0: 6.0, ai1, ..Default::default() };
             find_frame_extra12(k, &mut s, &i);
-            assert_eq!((s.row, s.counter), (row, ai1 as i32 as f32), "ai1 {ai1}");
+            assert_eq!((s.row, s.counter), (row, ai1 as i32 as f64), "ai1 {ai1}");
         }
         // ai0 5: the row-3 pin, counter UNTOUCHED.
         let mut s = FrameState { row: 9, counter: 42.0, ..Default::default() };
@@ -1008,10 +1011,10 @@ mod tests {
         assert_eq!((s.row, s.counter), (5, -5.0));
     }
 
-    /// The frame counts (Main.cs:67139-67141) match the port's
-    /// verbatim table for all 11 kinds; the seam claims exactly the
-    /// 11 ids; the Betsy phase/timer sweep stays inside the 11-row
-    /// sheet.
+    /// The frame counts (`Main.cs:2047-2119`, values at `:2104-2106`)
+    /// match the port's verbatim table for all 11 kinds; the seam claims
+    /// exactly the 11 ids; the Betsy phase/timer sweep stays inside the
+    /// 11-row sheet.
     #[test]
     fn f27s12_frame_count_seam_and_strip_sweep() {
         let kinds = [
@@ -1215,7 +1218,7 @@ mod tests {
             // cell 5 — 6 at 7, 7 at 14, 5 at 21, ... 12 at 91, the
             // >= 98 reset-to-5 + counter 0.
             for (ctr, cell) in [
-                (0.0f32, 5u32), (6.0, 6), (13.0, 7), (20.0, 5), (27.0, 6),
+                (0.0f64, 5u32), (6.0, 6), (13.0, 7), (20.0, 5), (27.0, 6),
                 (34.0, 7), (41.0, 5), (48.0, 6), (55.0, 7), (62.0, 8), (69.0, 9),
                 (76.0, 10), (83.0, 11), (90.0, 12), (97.0, 5),
             ] {
@@ -1230,7 +1233,7 @@ mod tests {
             // 14 at 8, 20 at 56, 18 at 64, 21 at 88, 25 at 120, the
             // >= 128 reset-to-14 + counter 0.
             for (ctr, cell) in [
-                (0.0f32, 13u32), (7.0, 14), (55.0, 20), (63.0, 18), (71.0, 19),
+                (0.0f64, 13u32), (7.0, 14), (55.0, 20), (63.0, 18), (71.0, 19),
                 (79.0, 20), (87.0, 21), (119.0, 25), (127.0, 14),
             ] {
                 let mut s = FrameState { row: 13, counter: ctr, ..Default::default() };
@@ -1243,7 +1246,7 @@ mod tests {
             // 27 at 8, 29 at 24, 26 at 32, 30 at 96, 40 at 176, the
             // >= 184 reset-to-26 + counter 0.
             for (ctr, cell) in [
-                (0.0f32, 26u32), (7.0, 27), (23.0, 29), (31.0, 26), (87.0, 29),
+                (0.0f64, 26u32), (7.0, 27), (23.0, 29), (31.0, 26), (87.0, 29),
                 (95.0, 30), (175.0, 40), (183.0, 26),
             ] {
                 let mut s = FrameState { row: 26, counter: ctr, ..Default::default() };
@@ -1260,7 +1263,8 @@ mod tests {
             // The hover walk (ai0 0), still: +1.0/tick exact, the
             // (int)(counter/8) row 0-4, the >= 40 reset tick shows 0.
             let rows = rows_over(k, input(0.0, 0.0), 40);
-            // `NPC.cs:68410-68416`: counter += 1, then `(int)(counter/8)`.
+            // `NPC.cs:69292-69297`: counter += |v|*0.1 + 1, then
+            // `(int)(counter/8)`.
             // The counter starts at 0, so ticks 1..7 read row 0; each
             // later band holds 8 ticks (8..15 -> 1 ... 32..39 -> 4) and
             // tick 40's `>= 40` reset shows row 0.
@@ -1287,6 +1291,13 @@ mod tests {
             }
             // tick 31: the reset fired.
             assert_eq!((s.row, s.counter), (0, 0.0));
+            // The double-accumulator edge (C# NPC.cs:69292-69297): vx 6
+            // adds (double)(6 * 0.1f) + 1.0 = 1.6000000238.../tick; tick
+            // 24 is 38.4000006 (row 4) and tick 25 crosses 40
+            // (40.0000006 → reset → row 0). An f32 sum gives 39.999996
+            // at tick 25 → row 4 (the pre-fix drift).
+            let rows6 = rows_over(k, input(6.0, 0.0), 25);
+            assert_eq!((rows6[23], rows6[24]), (4, 0));
             // No rotation write; the hover walk writes no sprite.
             let mut s = FrameState { sprite_dir: -1, rotation: 0.5, ..Default::default() };
             find_frame_extra12(k, &mut s, &input(3.0, 0.0));
@@ -1307,7 +1318,7 @@ mod tests {
             // 4 (steps at ctr 3→4), cell 13 stride 8, cell 14 stride 2,
             // cell 19 stride 8, cell 20 holds (the >= 20 gate).
             for (cell, ctr, ncell, nctr) in [
-                (11u32, 3.0f32, 12u32, 0.0f32), (13, 7.0, 14, 0.0), (14, 1.0, 15, 0.0),
+                (11u32, 3.0f64, 12u32, 0.0f64), (13, 7.0, 14, 0.0), (14, 1.0, 15, 0.0),
                 (19, 7.0, 20, 0.0), (20, 5.0, 20, 6.0),
             ] {
                 let mut s = FrameState { row: cell, counter: ctr, sprite_dir: -1, ..Default::default() };
@@ -1323,7 +1334,7 @@ mod tests {
             // The pound (ai1 2): the entry snap to 39 (NOT 37), the
             // strides 42=6/45=8/46=4/47=26/37-38=7, the >= 47 wrap.
             for (cell, ctr, vy, ncell, nctr) in [
-                (39u32, 4.0f32, 0.0f32, 40u32, 0.0f32), (42, 5.0, 0.0, 43, 0.0),
+                (39u32, 4.0f64, 0.0f64, 40u32, 0.0f64), (42, 5.0, 0.0, 43, 0.0),
                 (45, 7.0, 0.0, 46, 0.0), (46, 3.0, 0.0, 47, 0.0),
                 (47, 25.0, 0.0, 37, 0.0), (37, 6.0, 0.0, 38, 0.0),
             ] {
@@ -1349,7 +1360,7 @@ mod tests {
             // The swipe (ai1 1): the 5-tick step gated < 38, cell 38
             // holds (the counter keeps growing).
             for (cell, ctr, ncell, nctr) in [
-                (21u32, 4.0f32, 22u32, 0.0f32), (37, 4.0, 38, 0.0), (38, 5.0, 38, 6.0),
+                (21u32, 4.0f64, 22u32, 0.0f64), (37, 4.0, 38, 0.0), (38, 5.0, 38, 6.0),
             ] {
                 let mut s = FrameState { row: cell, counter: ctr, ..Default::default() };
                 let i = FrameInput { ai0: 1.0, ai1: 1.0, ..Default::default() };
@@ -1377,7 +1388,7 @@ mod tests {
     }
 
     /// W4-d42 - the Owl 611 / OwlMimic 689 `FindFrame`
-    /// (`NPC.cs:73681-73715`): the unconditional
+    /// (`NPC.cs:74629-74694`): the unconditional
     /// `spriteDirection = -direction` + `rotation = vx * 0.1f`, the
     /// 5-tick flap band 8..12, and the roost idle's 40-tick phases
     /// (the `0/1/2/3->1` and `4/5/6` bands) with the Next(80) hold

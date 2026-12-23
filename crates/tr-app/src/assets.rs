@@ -3171,6 +3171,15 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // Beasts' (568/569) glow mask (`Main.cs:23911-23924`); also in
         // `GLOW_SHEET_NAMES`, the atlas dedups by first occurrence.
         "Glow_224",
+        // `TextureAssets.Extra[40..45]` (`Images/Extra_40..45`) — the Flying
+        // Dutchman's (491) flags/sails/rigging overlays (`Main.cs:25215-25248`,
+        // audit 4 c19881/c19882).
+        "Extra_40",
+        "Extra_41",
+        "Extra_42",
+        "Extra_43",
+        "Extra_44",
+        "Extra_45",
 ];
 
 
@@ -6788,6 +6797,30 @@ mod tests {
         let from_world = world_bg_sheet_ids(&w);
         let from_bytes = BgStyleBytes::from_world(&w).sheet_ids();
         assert_eq!(from_world, from_bytes);
+    }
+
+    #[test]
+    fn c2372_atlas_revert_mask_leaves_the_persisted_styles_intact() {
+        // The guard's revert is render-only: the persisted style byte stays,
+        // the getters/from_world read the slot-0 reverted ids (c2372).
+        let mut w = tr_core::world::World::new("t".into(), 64, 64);
+        w.corrupt_bg_style = 4;
+        w.hallow_bg_style = 5;
+        let rolled = w.corrupt_bg();
+        w.revert_surface_bg_for_atlas(&[1]);
+        assert_eq!(w.corrupt_bg_style, 4, "persisted style byte untouched");
+        assert_eq!(w.surface_bg_style(1), 0, "render lookup reverted to slot-0");
+        assert_eq!(
+            w.corrupt_bg(),
+            tr_core::world::surface_bg_texture_ids(1, 0).unwrap()
+        );
+        assert_ne!(w.corrupt_bg(), rolled);
+        assert_eq!(w.surface_bg_style(4), 5, "other slots untouched");
+        assert_eq!(BgStyleBytes::from_world(&w).corrupt, 0);
+        assert_eq!(BgStyleBytes::from_world(&w).hallow, 5);
+        let mut saved = w.clone();
+        saved.bg_atlas_revert = 0;
+        assert_eq!(saved.surface_bg_style(1), 4, "a fresh load sees the saved style");
     }
 
     /// Review N1: the budget guard's trial must not union the rolled bg set

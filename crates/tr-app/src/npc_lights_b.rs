@@ -1401,4 +1401,35 @@ mod tests {
         assert!(cast_flicker_light(265, 160.0, 160.0, (24.0, 24.0), 0, 255, &mut rng).is_none());
         assert_eq!(rng.peek(), tr_core::UnifiedRandom::new(431).peek());
     }
+
+    #[test]
+    fn buff_vfx_can_display_buffs_clears_golem_only_under_ftw() {
+        // `NPC.cs:17887`/`:18052-18066`: the Golem 245-248 rows clear
+        // `canDisplayBuffs` only under `Main.getGoodWorld`; stock keeps it
+        // true (and the free head 249 keeps it true either way).
+        let stock = air();
+        let mut ftw = air();
+        ftw.seeds
+            .insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        for kind in [
+            NpcKind::Golem,
+            NpcKind::GolemHead,
+            NpcKind::GolemFistLeft,
+            NpcKind::GolemFistRight,
+        ] {
+            let mut n = Npc::new(kind, 160.0, 160.0, 1, 0.0);
+            n.last_buff_flags.on_fire = true;
+            assert!(
+                !buff_vfx_lights_world(&n, &stock).is_empty(),
+                "{kind:?} stock keeps canDisplayBuffs"
+            );
+            assert!(
+                buff_vfx_lights_world(&n, &ftw).is_empty(),
+                "{kind:?} FTW clears canDisplayBuffs"
+            );
+        }
+        let mut free = Npc::new(NpcKind::GolemHeadFree, 160.0, 160.0, 1, 0.0);
+        free.last_buff_flags.on_fire = true;
+        assert!(!buff_vfx_lights_world(&free, &ftw).is_empty(), "249 keeps true");
+    }
 }

@@ -48,8 +48,9 @@ pub(crate) fn covers(kind: u16) -> bool {
 
 /// `AI_001`'s per-type body for the two DD2 tracked shots, in the C#'s own
 /// block order. The flight counter rests (`flag3 = false`), the generic
-/// gravity arm is unreachable, and the movement is the port's kill-on-tile
-/// stand-in (`HandleMovement`'s default arm, the slice-B/C `move_only`).
+/// gravity arm is unreachable, and the movement is the `HandleMovement`
+/// port (`move_only`: sweep/short `TileCollision` + `SlopeCollision`, the
+/// default kill arm and the trailing `UpdatePosition`).
 /// `rng` is the pass's `UpdateProjectiles` stream: the 706's dust blocks
 /// (`:56736-56746`, `:56759-56796`, `:56808-56821`) spend `Main.rand`
 /// draws there; the 709 spends none.
@@ -230,7 +231,8 @@ fn sky_dragons_fury(p: &mut Projectile) {
 /// (`:19967-19971`), 709 (7×7) keeps its row box.
 fn move_only(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
     if !p.tile_collide {
-        p.pos += p.vel;
+        let free_disp = crate::projectile_wet::free_move_velocity(p);
+        p.pos += free_disp;
         return;
     }
     // `:19887-19971` — `GetCollisionParams`: 706 narrows to 10x10 (the
@@ -708,5 +710,43 @@ mod tests {
             ]);
         }
         assert_eq!(rb.ranges, expect_b, "16 x 7 = 112 draws on the alpha->0 ring");
+    }
+
+    /// c18089/c18090/c18091 — a 706 tile hit clips to the wall residual
+    /// (`Projectile.cs:17865` `Collision.TileCollision`), then the
+    /// `HandleMovement` default arm (`:19871-19872` `position += velocity;
+    /// Kill();`) and the trailing `UpdatePosition` (`:19878`/`:20466`) each
+    /// add that residual before the slot ends dead.
+    #[test]
+    fn c18089_the_706_tile_hit_advances_by_the_clipped_residual_twice() {
+        let mut w = world();
+        // 706 probes the centred 10x10 box (`:19967-19971`): at pos
+        // (1600, 800) the box is x 1628..1638, y 828..838. The wall at col
+        // 102 (x 1632..1648), rows 51..52 (y 816..848) cuts the 8 px +X
+        // step at x = 1632 — a 4 px residual.
+        for ty in [51i32, 52] {
+            let i = w.index(102, ty);
+            w.tiles[i] = Tile { kind: 1, ..Default::default() };
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let mut rng = tr_core::UnifiedRandom::new(0);
+        let mut p = proj(PHANTOM_PHOENIX);
+        let before = p.pos.x;
+        step(&mut p, &w, &mut rng);
+        assert!(!p.active, "the blocked default arm kills (`:19872`)");
+        assert_eq!(p.time_left, 0, "Kill zeroes timeLeft");
+        assert_eq!(p.kill_time_left, 120, "Kill latches the pre-kill timeLeft");
+        assert!(
+            p.vel.x > 0.0 && p.vel.x < 8.0,
+            "velocity is the clipped residual, not the pre-hit 8 px: {}",
+            p.vel.x
+        );
+        let clipped = p.vel.x;
+        assert!(
+            ((p.pos.x - before) - 2.0 * clipped).abs() < 1e-3,
+            "pos advances by the clipped residual twice (`:19871` + `:20466`): moved {} vs 2 x {}",
+            p.pos.x - before,
+            clipped
+        );
     }
 }

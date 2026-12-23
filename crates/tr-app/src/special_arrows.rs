@@ -221,6 +221,22 @@ pub(crate) fn step_dust(
         d.scale = 1.3 + rng.next_float() * 0.4;
         d.velocity += p.vel * 0.1;
     }
+    // `Projectile.cs:54952-54955` (1.4.6.2) — the 469 water kill at the
+    // AI_001 head: `type == 469 && wet && !honeyWet && !shimmerWet` →
+    // `Kill()`. The C# `wet`/`honeyWet`/`shimmerWet` are the STICKY flags the
+    // previous tick's post-move probe latched (`:16806-16925` → the port's
+    // `wet_block`), so the check reads `p.wet` HERE, before the movement,
+    // not a fresh probe at the post-move box. `Kill()` only flips `active`
+    // (the rest of AI_001 still runs); the movement half below is skipped so
+    // the deferred `Kill()` hook (`bee_arrow_kill`) spawns the swarm from
+    // the pre-move `position`, as the C# does.
+    let bee_water_kill =
+        p.kind == BEE_ARROW && p.wet && !p.honey_wet && !p.shimmer_wet;
+    if bee_water_kill {
+        p.kill_time_left = p.time_left;
+        p.active = false;
+        p.time_left = 0;
+    }
     // ---- 1. The hook group above the counter ------------------------------
     // `:55952-55960` — W4-g63: the 282 Venom Arrow's per-tick dust 171
     // RE-ARMED (the `Next(1,10)` scale draw rides the pass's stream).
@@ -302,10 +318,10 @@ pub(crate) fn step_dust(
         dust.slot_mut(idx).velocity *= 0.25; // `:56539`
     }
     // The 469's water kill (1.4.6.2 `:54952`, `wet && !honeyWet &&
-    // !shimmerWet`) needs the world's liquid flags, so it rides the pool's
-    // dispatch seam (`bee_water_kill` below). It is applied AFTER this step
-    // — the AI_001 head (the PhoenixQuivered `Next(3)`) precedes it, and the
-    // C# `Kill()` only flips `active` while the rest of the arm still runs.
+    // !shimmerWet`) reads the sticky wet flags at the AI_001 head — ABOVE
+    // this step's body (after the PhoenixQuivered `Next(3)`), exactly as the
+    // C# `Kill()` does; the movement half is skipped so the deferred swarm
+    // hook spawns from the pre-move position.
 
     // ---- 2. The flight counter (`:56908-57004`) ---------------------------
     let count_flight = !matches!(p.kind, JESTERS_ARROW | BEE_ARROW);
@@ -428,7 +444,10 @@ pub(crate) fn step_dust(
     crate::projectile_harpy_charm::charm_tail(p, world, npcs, immune);
 
     // ---- 6. Movement -------------------------------------------------------
-    if p.kind == CHLOROPHYTE_ARROW {
+    if bee_water_kill {
+        // `:54952` killed the 469 at the head; the C# `Kill()` spawned the
+        // swarm from the pre-move `position`, so the corpse does not step.
+    } else if p.kind == CHLOROPHYTE_ARROW {
         chlorophyte_move(p, world, npcs, immune);
     } else {
         // The `HandleMovement` default arm (`:19869-19873`): free move
@@ -904,15 +923,22 @@ fn star_kill_census(p: &Projectile, rng: &mut dyn DropRng) {
 pub(crate) fn holy_arrow_kill(
     p: &Projectile,
     rng: &mut dyn DropRng,
+    local_owner: u8,
 ) -> Option<(f32, f32, f32, f32, i32, f32, f32)> {
     if p.kind != HOLY_ARROW {
         return None;
     }
     star_kill_census(p, rng);
+    // `:76774` — `(type == 91 || ...) && owner == Main.myPlayer`: the
+    // census above runs for every owner, the spawn only for the local one.
+    if p.owner != local_owner {
+        return None;
+    }
     let x = p.pos.x + rng.next_range(-400, 400) as f32;
     let y = p.pos.y - rng.next_range(600, 900) as f32;
-    let mut dx = p.pos.x + p.w * 0.5 - x;
-    let mut dy = p.pos.y + p.h * 0.5 - y;
+    // `:76779-76780` — `width / 2` / `height / 2` are C# INTEGER halves.
+    let mut dx = p.pos.x + ((p.w as i32) / 2) as f32 - x;
+    let mut dy = p.pos.y + ((p.h as i32) / 2) as f32 - y;
     let scale = 22.0 / (dx * dx + dy * dy).sqrt();
     dx *= scale;
     dy *= scale;
@@ -930,18 +956,21 @@ pub(crate) fn holy_arrow_kill(
 pub(crate) fn falling_star_kill(
     p: &Projectile,
     rng: &mut dyn DropRng,
+    local_owner: u8,
 ) -> Option<(f32, f32, f32, f32, i32, f32, f32)> {
     if p.kind != FALLING_STAR {
         return None;
     }
     star_kill_census(p, rng);
-    if p.ai[0] <= 0.0 {
+    // `:76774` — `(type == 92 && ai[0] > 0f) && owner == Main.myPlayer`.
+    if p.ai[0] <= 0.0 || p.owner != local_owner {
         return None;
     }
     let x = p.pos.x + rng.next_range(-400, 400) as f32;
     let y = p.pos.y - rng.next_range(600, 900) as f32;
-    let mut dx = p.pos.x + p.w * 0.5 - x;
-    let mut dy = p.pos.y + p.h * 0.5 - y;
+    // `:76779-76780` — C# integer `width / 2` / `height / 2` (19 / 2 = 9).
+    let mut dx = p.pos.x + ((p.w as i32) / 2) as f32 - x;
+    let mut dy = p.pos.y + ((p.h as i32) / 2) as f32 - y;
     let scale = 22.0 / (dx * dx + dy * dy).sqrt();
     dx *= scale;
     dy *= scale;
@@ -954,9 +983,12 @@ pub(crate) fn falling_star_kill(
 /// `damage_pve_boxed` seam, the gem-bolt AoE precedent). Returns `true`
 /// when the resize fired so the pool runs the box walk. The dust/gore
 /// burst (`:77962-77985`, 2× `Next(61, 64)` gore types + the NewGore
-/// kicks) and the `SoundID.Item14` cue are the documented skips.
-/// The C# gates the resize on `owner == Main.myPlayer` — the pool only
-/// simulates local-owned slots, so the gate folds true at the seam.
+/// kicks) runs at the death-dust `41` arm and `kill41_gores` (the C#
+/// order: dust → gores → resize → `Damage()`); the `SoundID.Item14` cue is
+/// the documented skip. The C# gates the resize on `owner == Main.myPlayer`
+/// — the live path is the owner-gated `41` arm of `gore_death_arms`; this
+/// helper stays as the direct test seam (same maths).
+#[allow(dead_code)]
 pub(crate) fn hellfire_kill_resize(p: &mut Projectile) -> bool {
     if p.kind != HELLFIRE_ARROW {
         return false;
@@ -1005,8 +1037,14 @@ pub(crate) fn bee_arrow_kill(
     strong_bees: bool,
     rng: &mut dyn DropRng,
     out: &mut Vec<BeeSpawn>,
+    local_owner: u8,
 ) {
     if p.kind != BEE_ARROW {
+        return;
+    }
+    // `:78074` — the whole 469 swarm (odd gates, draws and spawns) sits
+    // inside `if (owner == Main.myPlayer)`.
+    if p.owner != local_owner {
         return;
     }
     let mut lead = old_velocity;
@@ -1133,14 +1171,13 @@ pub(crate) fn falling_star_step(
         if hit_x || hit_y {
             // `:17964` — `Main.rand.Next(3) == 0 && owner == Main.myPlayer
             // && CanCutTiles() && (friendly || hostile) && damage > 0`: the
-            // `Next(3)` is the first `&&` operand, so it draws whenever the
-            // rest of the gate passes (the star's aiStyle 5 is not on the
+            // `Next(3)` is the FIRST `&&` operand, so C# draws it on every
+            // blocked move regardless of the rest of the gate (those decide
+            // only whether tiles are cut; the star's aiStyle 5 is not on the
             // `CanCutTiles` refusal list, `:15336-15347`; the port's local
-            // player id is 0). The tile-cut bodies are the world-mutating
-            // layer, not this step's seam.
-            if p.owner == 0 && (p.friendly || p.hostile) && p.damage > 0 {
-                let _ = rng.next_range(0, 3);
-            }
+            // player id is 0). The tile-cut body is the world-mutating
+            // layer, not this step's seam, so the draw is unconditional.
+            let _ = rng.next_range(0, 3);
             // `:17865`/`:17904` — the dry TileCollision + SlopeCollision
             // result the terminal `position += velocity; Kill()` integrates
             // (the star's default collision box: `flag6` true, no slope
@@ -1701,7 +1738,7 @@ mod tests {
         rolls.extend_from_slice(&[0, 600]);
         let mut r = ScriptRng::new(rolls);
         let (x, y, vx, vy, dmg, ai0, ai1) =
-            holy_arrow_kill(&p, &mut r).expect("the star");
+            holy_arrow_kill(&p, &mut r, 0).expect("the star");
         let mut want = star_kill_census_ranges(10, 10);
         want.extend_from_slice(&[(-400, 400), (600, 900)]);
         assert_eq!(r.ranges, want);
@@ -1722,7 +1759,7 @@ mod tests {
         let mut rolls = vec![0i32; 69];
         rolls.extend_from_slice(&[0, 600]);
         let mut r = ScriptRng::new(rolls);
-        let (_, _, _, _, dmg, ai0, _) = falling_star_kill(&s, &mut r).expect("the chain");
+        let (_, _, _, _, dmg, ai0, _) = falling_star_kill(&s, &mut r, 0).expect("the chain");
         let mut want = star_kill_census_ranges(19, 19);
         want.extend_from_slice(&[(-400, 400), (600, 900)]);
         assert_eq!(r.ranges, want);
@@ -1732,7 +1769,7 @@ mod tests {
         // 91/92 arm still runs the dust+gore census above it (`:76765-76773`).
         s.ai[0] = 0.0;
         let mut r = ScriptRng::new(vec![0i32; 69]);
-        assert!(falling_star_kill(&s, &mut r).is_none(), "ai0 = 0: no spawn");
+        assert!(falling_star_kill(&s, &mut r, 0).is_none(), "ai0 = 0: no spawn");
         assert_eq!(
             r.ranges,
             star_kill_census_ranges(19, 19),
@@ -1794,7 +1831,7 @@ mod tests {
         ];
         let mut r = ScriptRng::new(rolls);
         let mut out = Vec::new();
-        bee_arrow_kill(&p, old, false, &mut r, &mut out);
+        bee_arrow_kill(&p, old, false, &mut r, &mut out, 0);
         assert_eq!(out.len(), 6, "all gates passed");
         assert_eq!(out[0].kind, BEE);
         assert_eq!(out[0].damage, 11, "10 + Next(2)=1");
@@ -1813,7 +1850,7 @@ mod tests {
             1,              // i5 fails
         ]);
         let mut out = Vec::new();
-        bee_arrow_kill(&p, old, false, &mut r, &mut out);
+        bee_arrow_kill(&p, old, false, &mut r, &mut out, 0);
         assert_eq!(out.len(), 3, "only the even slots");
         // Strong bees: the coin flip precedes the damage roll; a strong
         // bee is 566, damage 10 + Next(1,4), kb 0.5. i0 is the strong bee;
@@ -1830,7 +1867,7 @@ mod tests {
             0, 0, 1, 0,     // i4
             1,              // i5 gate FAILS
         ]);
-        bee_arrow_kill(&p, old, true, &mut r, &mut out);
+        bee_arrow_kill(&p, old, true, &mut r, &mut out, 0);
         assert_eq!(out[0].kind, GIANT_BEE);
         assert_eq!(out[0].damage, 12);
         assert_eq!(out[0].kb, 0.5);
@@ -2032,17 +2069,21 @@ mod tests {
             Vec2::new(1600.0, 781.0),
             "the Kill-time position stops flush on the tile face"
         );
-        // `damage > 0` fails: the rest of the gate still holds but the
-        // `Next(3)` first-operand draw is skipped.
+        // `damage > 0` fails: the `:17964` gate is false, but the `Next(3)`
+        // first-operand draw STILL happens (C# short-circuits only after it).
         let mut p0 = shot(FALLING_STAR);
         p0.ai[0] = 1.0;
         p0.ai[1] = 700.0;
         p0.pos = Vec2::new(1600.0, 780.0);
         p0.vel = Vec2::new(0.0, 22.0);
         p0.damage = 0;
-        let mut rng0 = ScriptRng::new(vec![7, 1, 1]);
+        let mut rng0 = ScriptRng::new(vec![7, 1, 1, 0]);
         falling_star_step(&mut p0, &w, &mut rng0, &mut dust, &dctx, None);
-        assert_eq!(rng0.ranges, vec![(0, 40), (0, 10), (0, 20)], "no :17964 draw");
+        assert_eq!(
+            rng0.ranges,
+            vec![(0, 40), (0, 10), (0, 20), (0, 3)],
+            "the :17964 Next(3) draws even when damage == 0"
+        );
         assert!(!p0.active, "the kill itself is not gated on damage");
     }
 

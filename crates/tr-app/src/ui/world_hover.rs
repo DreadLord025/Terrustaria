@@ -144,13 +144,10 @@ pub fn drop_hover_text_with_world(
     };
     let color = if rare == -12 {
         DISCO_RARE_COLOR
-    } else if rare == -13 {
-        // `Main.cs:20538-20541`: `(255, masterColor * 200, 0)` base colour
-        // (`tooltip_lines2.rs`'s `-13` arm); `draw_hover_text` applies the
-        // `mouseTextColor / 255` pulse (`num3`).
-        tooltip_lines2::tooltip_name_color(rare, false, 0, world)
     } else {
-        tooltip::item_name_color(rare)
+        // `-13` (`:44037-44041`) / static rarities via the full
+        // `GetItemNameColor` table (`Main.cs:20955-21027`).
+        tooltip_lines2::tooltip_name_color(rare, false, 0, world)
     };
     (name, color)
 }

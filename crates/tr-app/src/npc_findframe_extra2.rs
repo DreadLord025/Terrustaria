@@ -1,5 +1,5 @@
 //! W4-e14 — FindFrame extra wave 2: the SECOND 15 remaining missing
-//! case ids of `NPC.FindFrame` (`NPC.cs:66684-77370`), counted off the
+//! case ids of `NPC.FindFrame` (`NPC.cs:67548-78323`), counted off the
 //! ascending census (`ff_missing` — every C# case id whose port has no
 //! arm) after the d46-d49 claims. The first 15 (37/43/46/47/48/56/61/
 //! 62/63/64/67/69/73/74/83) ride `task/W4-e13-findframe-extra-1`; THIS
@@ -9,15 +9,16 @@
 //! Chaos Elemental, the Slimer, the Illuminant Bat, the Toxic Sludge,
 //! Santa Claus, the two Penguins and the Face Monster
 //! (`ID/NPCID.cs:11239-11433`). It is NOT wired: the bridge
-//! (`Npc::find_frame_wave_extra2`, `npc.rs`) has zero call sites, the 7
+//! (`Npc::find_frame_wave_extra2`, `npc.rs`) has zero call sites. The 7
 //! tail ids (121/137/141/142/148/149/181) are dispatched LIVE to the
-//! verbatim `npc_findframe_extra1` arms, and the 8 head ids (84..120)
-//! are duplicated by the equally dead `npc_findframe_low2`. Wiring this
-//! module's lookup as-is would double-tick the 7 tail ids.
+//! verbatim `npc_findframe_extra1` arms, and the 8 head ids (84/93/94/
+//! 101/102/103/116/120) are dispatched LIVE to `npc_findframe_low2` via
+//! `Npc::find_frame_wave_low2`. Kept as the parity reference only;
+//! wiring this module's lookup as-is would double-tick all 15 ids.
 //!
 //! Shape: the kinds ARE in `NpcKind` (their roster waves landed), but no
-//! `find_frame` arm reaches this bridge — the overlapping ids are claimed
-//! by `npc_findframe_extra1` first. The frame machines stay pure
+//! `find_frame` arm reaches this bridge — the 7 tail ids are claimed by
+//! `npc_findframe_extra1` and the 8 head ids by `npc_findframe_low2`. The frame machines stay pure
 //! functions over a small [`FrameState`]/[`FrameInput`] pair (the
 //! `npc_findframe_a.rs` / `npc_findframe_b.rs` S1-D-3 wave-A/B shape).
 //! No RNG is touched (none
@@ -28,47 +29,48 @@
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels — the
 //! C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
-//! `NPC.cs:66694`) cancels out of every comparison, exactly as in
+//! `NPC.cs:67558`) cancels out of every comparison, exactly as in
 //! `npc.rs::find_frame`'s existing arms. The per-kind row counts are
-//! `Main.npcFrameCount` (`Main.cs:67082`'s 697-entry initializer),
+//! `Main.npcFrameCount` (`Main.cs:2047-2119`'s 697-entry initializer),
 //! counted entry-by-entry in [`FindFrameExtra2Kind::frame_count`] and
 //! cross-checked against the port's own `render/entities.rs::
 //! NPC_FRAME_COUNT` table.
 //!
 //! Deliberate skips (recorded in docs/ANALYSIS.md "W4-e14 FindFrame
 //! extra wave 2"):
-//! * the bat group's type-60 dust (`NPC.cs:74839-74843`) and the
-//!   type-634 `Main.rand.Next(10)` dust (`:74844-74849`) — neither is
+//! * the bat group's type-60 dust (`NPC.cs:75788-75792`) and the
+//!   type-634 `Main.rand.Next(10)` dust (`:75793-75799`) — neither is
 //!   93/137; the 210/211 double-increment + `vx * 0.2` tilt
-//!   (`:74859-74863`) and the 49/51/60/634 `num292--` (`:74867-74870`)
+//!   (`:75809-75813`) and the 49/51/60/634 `num297--` (`:75817-75820`)
 //!   are other kinds' too (93/137 flap the FULL 4 rows every 6 ticks);
-//! * the eye group's type-23 dust (`:74007-74013`) and the 660-only
-//!   6-tick cadence (`:74046-74049`) — the Slimer 121 rides the SECOND
-//!   flip branch (`:74032-74043`, the vx-sign flip + `vx * 0.1` tilt)
-//!   because the first list (`:74019`) does not carry 121, and its
-//!   `localAI[0]` init (`:74014-74018`) IS carried (the row-2 pin);
+//! * the eye group's type-23 dust (`:74955-74961`) and the 660-only
+//!   6-tick cadence (`:74994-74997`) — the Slimer 121 rides the SECOND
+//!   flip branch (`:74980-74991`, the vx-sign flip + `vx * 0.1` tilt)
+//!   because the first list (`:74967`) does not carry 121, and its
+//!   `localAI[0]` init (`:74962-74966`) IS carried (the row-2 pin);
 //! * the fish group's out-of-slice siblings 55/57/58/241/465/592/607
-//!   (`:74181-74188`) — the Angler Fish 102 shares the wet/dry bands;
+//!   (`:75129-75136`) — the Angler Fish 102 shares the wet/dry bands;
 //! * the jellyfish group's 256 exclusion from the pulse gate
-//!   (`:73921` — the list is 63/64/103/242, so 103 pulses on
+//!   (`:74869` — the list is 63/64/103/242, so 103 pulses on
 //!   `ai[1] == 1`);
 //! * the humanoid group's town `ai[0]` pose-chain RNG/dust/emote side
 //!   effects (`NPC.cs:69879-69893` `ai[0] == 6` dust,
-//!   `:70296-70397` `16/17` partner emote picks, `:69412`/`:69436`
-//!   chat bubbles for the 637/638/656 talk pairs — the port's
-//!   `npc_findframe_pet` owns those kinds). The full pose chain
+//!   `:70177-70188` partner emote picks, `:69850`/`:69917`/`:69933`/
+//!   `:70395-70396` chat bubbles for the 637/638/656 talk pairs — the
+//!   port's `npc_findframe_pet` owns those kinds). The full pose chain
 //!   (`:69541-70403`) IS carried for 142 (c1177) through
 //!   `npc_findframe_mid1::humanoid_town_pose_full` (the
 //!   `npc_findframe_extra3`/`extra11` precedent); the walk/idle/air
 //!   tail is carried too, with Santa's `ExtraFramesCount[142]` = 9
 //!   wrap (`NPCID.cs:4837`, `townNPC = true` `NPC.cs:10831-10844`) vs
 //!   the fighters' 0;
-//! * the cursed-hammer group's 83/179 siblings (`:74622-74624`) — the
+//! * the cursed-hammer group's 83/179 siblings (`:75570-75572`) — the
 //!   Enchanted Sword 84 shares the spin/bonk arm (179 rides d47).
 
-// `#![allow(dead_code)]` — this module is a dead parity twin: the kinds
-// ARE in `NpcKind`, but `find_frame` routes the overlapping ids to
-// `npc_findframe_extra1`; the bridge here has zero call sites.
+// `#![allow(dead_code)]` — this module is an unwired parity twin: the
+// kinds ARE in `NpcKind`, `find_frame` dispatches the 7 tail ids live to
+// `npc_findframe_extra1` and the 8 head ids live to `npc_findframe_low2`;
+// the bridge here (`Npc::find_frame_wave_extra2`) has zero call sites.
 #![allow(dead_code)]
 
 /// The 15 extra-wave-2 kinds, keyed by their VANILLA `NPC.type`
@@ -194,16 +196,24 @@ impl FindFrameExtra2Kind {
     }
 }
 
-/// The vanilla `NPC.type` → extra-wave-2 kind map. DEAD SEAM: no
-/// production caller (the `NpcKind` rows exist; `find_frame` routes these
-/// ids elsewhere). The 7 ids this map claims —
-/// 121/137/141/142/148/149/181 — are dispatched LIVE to the verbatim
-/// `npc_findframe_extra1` arms, so wiring this lookup as-is would
-/// double-tick them; the 8 head ids (84/93/94/101/102/103/116/120) ride
-/// the equally dead `npc_findframe_low2` hook. Kept only as the parity
-/// reference the module witnesses pin.
+/// The vanilla `NPC.type` → extra-wave-2 kind map (all 15 kinds).
+/// DEAD SEAM: no production caller. The 7 tail ids
+/// (121/137/141/142/148/149/181) are dispatched LIVE to the verbatim
+/// `npc_findframe_extra1` arms, and the 8 head ids (84/93/94/101/102/
+/// 103/116/120) are dispatched LIVE to `npc_findframe_low2`
+/// (`Npc::find_frame_wave_low2`), so wiring this lookup as-is would
+/// double-tick them. Kept only as the parity reference the module
+/// witnesses pin.
 pub fn find_frame_kind_for_cs_id(cs_id: u16) -> Option<FindFrameExtra2Kind> {
     Some(match cs_id {
+        84 => FindFrameExtra2Kind::EnchantedSword,
+        93 => FindFrameExtra2Kind::GiantBat,
+        94 => FindFrameExtra2Kind::Corruptor,
+        101 => FindFrameExtra2Kind::Clinger,
+        102 => FindFrameExtra2Kind::AnglerFish,
+        103 => FindFrameExtra2Kind::GreenJellyfish,
+        116 => FindFrameExtra2Kind::TheHungryII,
+        120 => FindFrameExtra2Kind::ChaosElemental,
         121 => FindFrameExtra2Kind::Slimer,
         137 => FindFrameExtra2Kind::IlluminantBat,
         141 => FindFrameExtra2Kind::ToxicSludge,
@@ -218,15 +228,15 @@ pub fn find_frame_kind_for_cs_id(cs_id: u16) -> Option<FindFrameExtra2Kind> {
 /// The `NPC` fields `FindFrame` reads/writes for these arms:
 /// `frame.Y / num` (the row), `frameCounter`, `spriteDirection`,
 /// `rotation`, and `localAI[0]` (the Slimer's one-shot init writes it,
-/// `NPC.cs:74014-74018`; the penguin group reads it as the colour bank,
-/// `:76398-76409` — the same single NPC field the extra-1 twin reads off
+/// `NPC.cs:74962-74966`; the penguin group reads it as the colour bank,
+/// `:77350-77361` — the same single NPC field the extra-1 twin reads off
 /// `FrameState`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter`.
-    pub counter: f32,
+    /// `NPC.frameCounter` (a C# `double`, `NPC.cs:6499`).
+    pub counter: f64,
     /// `NPC.spriteDirection` (+/-1).
     pub sprite_dir: i32,
     /// `NPC.rotation`.
@@ -239,7 +249,7 @@ pub struct FrameState {
 /// The per-tick inputs the arms read: `velocity`, `direction`, the `ai`
 /// slots, `localAI[0]` (the penguin bank, as a direct-caller fallback —
 /// see the arm) and `wet` (the fish group's swim/flop split,
-/// `NPC.cs:74191`).
+/// `NPC.cs:75139`).
 #[derive(Clone, Copy, Debug)]
 pub struct FrameInput {
     pub vx: f32,
@@ -250,12 +260,12 @@ pub struct FrameInput {
     pub direction: i32,
     pub ai: [f32; 4],
     /// `NPC.localAI[0]` — the penguin group's +3/+6/+9 colour bank
-    /// (`NPC.cs:76398-76409`). The machine prefers `FrameState::local_ai0`
+    /// (`NPC.cs:77350-77361`). The machine prefers `FrameState::local_ai0`
     /// (the C# field, the extra-1 twin's operand) and only falls back to
     /// this feed for callers that seed it alone; every other arm ignores
     /// both.
     pub local_ai0: f32,
-    /// `Entity.wet` — the fish group's swim bands (`NPC.cs:74191`).
+    /// `Entity.wet` — the fish group's swim bands (`NPC.cs:75139`).
     pub wet: bool,
 }
 
@@ -272,23 +282,37 @@ impl Default for FrameInput {
     }
 }
 
-/// `NPC.FindFrame` (`NPC.cs:66684`) for the extra-wave-2 kinds — one
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the extra-wave-2 kinds — one
 /// tick.
 pub fn find_frame_extra2(kind: FindFrameExtra2Kind, s: &mut FrameState, i: &FrameInput) {
+    find_frame_extra2_with(kind, s, i, &crate::npc_findframe_extra3::FrameEnv::default());
+}
+
+/// `NPC.FindFrame` for the extra-wave-2 kinds with the humanoid-group
+/// environment supplied (`Main.netMode` for the CanTalk 3/4 and 16/17
+/// ladders and the pre-resolved `Main.rand.Next(20) == 0` roll of the
+/// `ai[0] == 11` hold, `NPC.cs:69840`; the `find_frame_extra3_with`
+/// shape). Audit 4 c12071.
+pub fn find_frame_extra2_with(
+    kind: FindFrameExtra2Kind,
+    s: &mut FrameState,
+    i: &FrameInput,
+    env: &crate::npc_findframe_extra3::FrameEnv,
+) {
     let count = kind.frame_count();
     match kind {
-        // `case 83 : case 84 : case 179` (`NPC.cs:74622-74641`): the
+        // `case 83 : case 84 : case 179` (`NPC.cs:75570-75589`): the
         // cursed-hammer spin — `ai[0] == 2` (the bonked state) pins
         // row 0 and zeroes the counter; else the 4-tick counter walks
         // the strip and wraps at the frame count. The wrap check sits
         // INSIDE the step branch (the C#'s nesting), not after it.
         FindFrameExtra2Kind::EnchantedSword => {
             if i.ai[0] == 2.0 {
-                // `:74625-74630`.
+                // `:75573-75578`.
                 s.counter = 0.0;
                 s.row = 0;
             } else {
-                // `:74631-74640`.
+                // `:75579-75588`.
                 s.counter += 1.0;
                 if s.counter >= 4.0 {
                     s.counter = 0.0;
@@ -361,28 +385,28 @@ pub fn find_frame_extra2(kind: FindFrameExtra2Kind, s: &mut FrameState, i: &Fram
         // the vanilla quirk kept verbatim).
         FindFrameExtra2Kind::Clinger => {
             s.counter += 1.0;
-            // `:75020-75024`.
+            // `:75970-75974`.
             if s.counter > 6.0 {
                 s.row += 2;
                 s.counter = 0.0;
             }
-            // `:75025-75028`.
+            // `:75975-75978`.
             if s.row > 2 {
                 s.row = 0;
             }
         }
-        // `case 102` in the fish group (`NPC.cs:74181-74226`, shared
+        // `case 102` in the fish group (`NPC.cs:75129-75174`, shared
         // with 55/57/58/241/465/592/607): `spriteDirection = direction`
         // UNCONDITIONALLY, then the wet/dry split — wet rides the
         // <6/<12/<18/<24 bands over rows 0/1/2/3 (the >= 24 tail
         // zeroes the counter and HOLDS the row), dry rides <6/<12 over
         // rows 4/5 (the >= 12 tail likewise holds).
         FindFrameExtra2Kind::AnglerFish => {
-            // `:74189-74190`.
+            // `:75137-75138`.
             s.sprite_dir = i.direction;
             s.counter += 1.0;
             if i.wet {
-                // `:74191-74213`.
+                // `:75139-75161`.
                 if s.counter < 6.0 {
                     s.row = 0;
                 } else if s.counter < 12.0 {
@@ -392,30 +416,30 @@ pub fn find_frame_extra2(kind: FindFrameExtra2Kind, s: &mut FrameState, i: &Fram
                 } else if s.counter < 24.0 {
                     s.row = 3;
                 } else {
-                    // `:74209-74212` — the row holds.
+                    // `:75157-75160` — the row holds.
                     s.counter = 0.0;
                 }
             } else if s.counter < 6.0 {
-                // `:74214-74217`.
+                // `:75162-75165`.
                 s.row = 4;
             } else if s.counter < 12.0 {
-                // `:74218-74221`.
+                // `:75166-75169`.
                 s.row = 5;
             } else {
-                // `:74222-74225` — the row holds.
+                // `:75170-75173` — the row holds.
                 s.counter = 0.0;
             }
         }
-        // `case 103` in the jellyfish group (`NPC.cs:73916-73960`,
+        // `case 103` in the jellyfish group (`NPC.cs:74864-74908`,
         // shared with 63/64/242/256): the pulse gate
-        // (`(type 63/64/103/242) && ai[1] == 1`, `:73921` — 103 IS in
+        // (`(type 63/64/103/242) && ai[1] == 1`, `:74869` — 103 IS in
         // the list, 256 is not) cycles rows 4..6 on the >4 counter
         // with BOTH clamps (the first pulse tick lifts any row into
         // the band) and RETURNS early; else the idle bands <6/<12/<18
         // over rows 0/1/2 with the row-3 tail resetting at >= 23.
         FindFrameExtra2Kind::GreenJellyfish => {
             if i.ai[1] == 1.0 {
-                // `:73921-73938`.
+                // `:74869-74886`.
                 s.counter += 1.0;
                 if s.counter > 4.0 {
                     s.counter = 0.0;
@@ -429,7 +453,7 @@ pub fn find_frame_extra2(kind: FindFrameExtra2Kind, s: &mut FrameState, i: &Fram
                 }
                 return;
             }
-            // `:73939-73959`.
+            // `:74887-74907`.
             s.counter += 1.0;
             if s.counter < 6.0 {
                 s.row = 0;
@@ -444,14 +468,14 @@ pub fn find_frame_extra2(kind: FindFrameExtra2Kind, s: &mut FrameState, i: &Fram
                 }
             }
         }
-        // `case 116` (`NPC.cs:74091-74112`): the Hungry II aims by
+        // `case 116` (`NPC.cs:75039-75060`): the Hungry II aims by
         // velocity — vx > 0 flips +1 and tilts `atan2(vy, vx)`, vx < 0
         // flips -1 and adds the literal `3.14f` (not PI); vx == 0
         // freezes both. The 5-tick strip walks the 6 rows and wraps
         // at the frame count (the wrap sits AFTER the step, outside
         // it — unlike the cursed-hammer group's nesting).
         FindFrameExtra2Kind::TheHungryII => {
-            // `:74092-74101`.
+            // `:75040-75049`.
             if i.vx > 0.0 {
                 s.sprite_dir = 1;
                 s.rotation = i.vy.atan2(i.vx);
@@ -461,7 +485,7 @@ pub fn find_frame_extra2(kind: FindFrameExtra2Kind, s: &mut FrameState, i: &Fram
                 // The original adds the literal `3.14f`, not PI.
                 s.rotation = i.vy.atan2(i.vx) + 3.14;
             }
-            // `:74102-74111`.
+            // `:75050-75059`.
             s.counter += 1.0;
             if s.counter >= 5.0 {
                 s.row += 1;
@@ -472,16 +496,16 @@ pub fn find_frame_extra2(kind: FindFrameExtra2Kind, s: &mut FrameState, i: &Fram
             }
         }
         // `case 120` / `case 181` in the humanoid-group case list
-        // (`NPC.cs:68543-68633`) → the shared fighter walk
-        // (`NPC.cs:68647-69655`) via the wave-B keep-one helper.
-        // Neither is `isLikeATownNPC` (`NPC.cs:6856-6866` — only 453 +
-        // the town flag; 120's SetDefaults `:10453-10465` and 181's
-        // `:11292-11315` set no townNPC), so `num57` = 0 and the walk
+        // (`NPC.cs:69422-69508`) → the shared fighter walk
+        // (`NPC.cs:69513-70571`) via the wave-B keep-one helper.
+        // Neither is `isLikeATownNPC` (`NPC.cs:6887-6897` — only 453 +
+        // the town flag; 120's SetDefaults `:10493-10505` and 181's
+        // `:11332-11355` set no townNPC), so `num57` = 0 and the walk
         // wraps at the FULL `npcFrameCount`; neither is a town slime,
         // so `num108` = 6 and `num109` = row 2. The Chaos Elemental
-        // (120) IS in the airborne pin list (`:69647`) → row 0; the
+        // (120) IS in the airborne pin list (`:70562`) → row 0; the
         // Face Monster (181) is not → the group's row 1. Neither is
-        // the 140/489 idle-row-1 pair.
+        // the 140/489 idle-row-1 pair (`:70425`).
         FindFrameExtra2Kind::ChaosElemental | FindFrameExtra2Kind::FaceMonster => {
             let air_row0 = kind == FindFrameExtra2Kind::ChaosElemental;
             let bi = crate::npc_findframe_b::FrameInput {
@@ -493,32 +517,32 @@ pub fn find_frame_extra2(kind: FindFrameExtra2Kind, s: &mut FrameState, i: &Fram
             };
             let mut bs = crate::npc_findframe_b::FrameState {
                 row: s.row,
-                counter: s.counter as f64,
+                counter: s.counter,
                 sprite_dir: s.sprite_dir,
                 rotation: s.rotation,
             };
             crate::npc_findframe_b::humanoid_fighter_frame(&mut bs, &bi, count, air_row0, false);
             s.row = bs.row;
-            s.counter = bs.counter as f32;
+            s.counter = bs.counter;
             s.sprite_dir = bs.sprite_dir;
             s.rotation = bs.rotation;
         }
-        // `case 121` in the eye group (`NPC.cs:73994-74059`, shared
+        // `case 121` in the eye group (`NPC.cs:74942-75008`, shared
         // with 2/23/169/190-194/317/318/660): the Slimer's one-shot
-        // `localAI[0]` init (`:74014-74018` — while 0, latch 1 and pin
-        // row 2) IS carried; the FIRST flip list (`:74019`) does not
-        // carry 121, so the SECOND branch (`:74032-74043`) fires —
+        // `localAI[0]` init (`:74962-74966` — while 0, latch 1 and pin
+        // row 2) IS carried; the FIRST flip list (`:74967`) does not
+        // carry 121, so the SECOND branch (`:74980-74991`) fires —
         // the vx-sign flip (no rotation atan2) + the `vx * 0.1` tilt.
         // The 8-tick strip (`num142` = 8 — the 6 is type 660's,
-        // `:74046-74049`) walks the 4 rows. The type-23 dust is
+        // `:74994-74997`) walks the 4 rows. The type-23 dust is
         // another kind's.
         FindFrameExtra2Kind::Slimer => {
-            // `:74014-74018`.
+            // `:74962-74966`.
             if s.local_ai0 == 0.0 {
                 s.local_ai0 = 1.0;
                 s.row = 2;
             }
-            // `:74032-74043` — the second flip branch.
+            // `:74980-74991` — the second flip branch.
             if i.vx > 0.0 {
                 s.sprite_dir = 1;
             }
@@ -526,7 +550,7 @@ pub fn find_frame_extra2(kind: FindFrameExtra2Kind, s: &mut FrameState, i: &Fram
                 s.sprite_dir = -1;
             }
             s.rotation = i.vx * 0.1;
-            // `:74044-74058`.
+            // `:74992-75006`.
             s.counter += 1.0;
             if s.counter >= 8.0 {
                 s.row += 1;
@@ -536,18 +560,18 @@ pub fn find_frame_extra2(kind: FindFrameExtra2Kind, s: &mut FrameState, i: &Fram
                 s.row = 0;
             }
         }
-        // `case 141` (`NPC.cs:72977-72994`): the Toxic Sludge flips
+        // `case 141` (`NPC.cs:73925-73942`): the Toxic Sludge flips
         // `spriteDirection = direction` UNCONDITIONALLY (no ground
         // gate), the air pins row 2, and the grounded 8-tick counter
         // walks rows 0/1 with the `> num` wrap (row > 1 → 0).
         FindFrameExtra2Kind::ToxicSludge => {
-            // `:72978`.
+            // `:73926`.
             s.sprite_dir = i.direction;
             if i.vy != 0.0 {
-                // `:72979-72983`.
+                // `:73927-73931`.
                 s.row = 2;
             } else {
-                // `:72984-72993`.
+                // `:73932-73941`.
                 s.counter += 1.0;
                 if s.counter >= 8.0 {
                     s.row += 1;
@@ -560,7 +584,7 @@ pub fn find_frame_extra2(kind: FindFrameExtra2Kind, s: &mut FrameState, i: &Fram
         }
         // `case 142` in the humanoid-group case list
         // (`NPC.cs:69447`) → the shared TOWN walk
-        // (`NPC.cs:69513-70570`). Santa IS `isLikeATownNPC`
+        // (`NPC.cs:69513-70571`). Santa IS `isLikeATownNPC`
         // (`townNPC = true`, `NPC.cs:10831-10844`, aiStyle 7), so
         // `num59` = `ExtraFramesCount[142]` = 9 (`NPCID.cs:4837`) and
         // the walk band wraps at row 25 - 9 = 16 (rows 2..15). He is
@@ -590,16 +614,16 @@ pub fn find_frame_extra2(kind: FindFrameExtra2Kind, s: &mut FrameState, i: &Fram
                         i.ai[1],
                         i.ai[2],
                         s.row,
-                        s.counter,
+                        s.counter as f32,
                         count,
                         4,
                         34,
                         true,
-                        &crate::npc_findframe_extra3::FrameEnv::default(),
+                        env,
                     )
                 {
                     s.row = row;
-                    s.counter = counter;
+                    s.counter = counter as f64;
                 } else if i.vx == 0.0 {
                     // `:70430-70434`.
                     s.row = 0;
@@ -609,7 +633,7 @@ pub fn find_frame_extra2(kind: FindFrameExtra2Kind, s: &mut FrameState, i: &Fram
                     if s.row < 2 {
                         s.row = 2;
                     }
-                    s.counter += i.vx.abs() * 2.0;
+                    s.counter += (i.vx.abs() * 2.0) as f64;
                     s.counter += 1.0;
                     if s.counter > 6.0 {
                         s.row += 1;
@@ -628,9 +652,9 @@ pub fn find_frame_extra2(kind: FindFrameExtra2Kind, s: &mut FrameState, i: &Fram
             }
         }
         // `case 148 : case 149` in the penguin group
-        // (`NPC.cs:76392-76456`, shared with 168/470): the
+        // (`NPC.cs:77344-77409`, shared with 168/470): the
         // `localAI[0]` 2/3/4 colour bank
-        // offsets EVERY row write +3/+6/+9 (`num40`, `:76397-76410`).
+        // offsets EVERY row write +3/+6/+9 (`num42`, `:77349-77362`).
         // The grounded flip writes only on direction ±1; the idle
         // snaps to the bank's row 0 and zeroes the counter; the walk
         // rides the |vx| accumulator's <6/<12/<15 bands over rows
@@ -640,7 +664,7 @@ pub fn find_frame_extra2(kind: FindFrameExtra2Kind, s: &mut FrameState, i: &Fram
         // machine (the C# groups the cases; the 168 CorruptPenguin
         // rides d47's slice, the 470 ViciousPenguin a later wave).
         FindFrameExtra2Kind::Penguin | FindFrameExtra2Kind::PenguinBlack => {
-            // `:76397-76410` — num40, the colour bank. The C# reads the
+            // `:77349-77362` — num42, the colour bank. The C# reads the
             // single `NPC.localAI[0]` field, which is the `FrameState`
             // operand here (the extra-1 twin reads the same field); the
             // W4-g7 bridge seeds both operands from that one field, so
@@ -661,7 +685,7 @@ pub fn find_frame_extra2(kind: FindFrameExtra2Kind, s: &mut FrameState, i: &Fram
                 0
             };
             if i.vy == 0.0 {
-                // `:76413-76420`.
+                // `:77363-77372`.
                 if i.direction == 1 {
                     s.sprite_dir = 1;
                 }
@@ -669,12 +693,12 @@ pub fn find_frame_extra2(kind: FindFrameExtra2Kind, s: &mut FrameState, i: &Fram
                     s.sprite_dir = -1;
                 }
                 if i.vx == 0.0 {
-                    // `:76421-76426`.
+                    // `:77373-77377`.
                     s.row = bank;
                     s.counter = 0.0;
                 } else {
-                    // `:76427-76444`.
-                    s.counter += i.vx.abs() * 1.0;
+                    // `:77379-77396`.
+                    s.counter += (i.vx.abs() * 1.0) as f64;
                     if s.counter < 6.0 {
                         s.row = bank;
                     } else if s.counter < 12.0 {
@@ -682,13 +706,13 @@ pub fn find_frame_extra2(kind: FindFrameExtra2Kind, s: &mut FrameState, i: &Fram
                     } else if s.counter < 15.0 {
                         s.row = 2 + bank;
                     } else {
-                        // `:76443-76444` — the tail holds row 2.
+                        // `:77395-77396` — the tail holds row 2.
                         s.counter = 0.0;
                         s.row = 2 + bank;
                     }
                 }
             } else {
-                // `:76446-76455` — both vy-sign arms write the same
+                // `:77398-77407` — both vy-sign arms write the same
                 // row 2 + bank.
                 s.counter = 0.0;
                 s.row = 2 + bank;
@@ -714,6 +738,20 @@ mod tests {
             out.push(s.row);
         }
         out
+    }
+
+    /// The vanilla-id map covers all 15 wave-2 kinds (round-trip), and
+    /// rejects an id outside the wave.
+    #[test]
+    fn w4_e14_the_cs_id_map_covers_all_fifteen_kinds() {
+        for kind in ALL {
+            assert_eq!(
+                find_frame_kind_for_cs_id(kind.vanilla_type() as u16),
+                Some(kind),
+                "{kind:?} cs_id map"
+            );
+        }
+        assert_eq!(find_frame_kind_for_cs_id(83), None, "83 belongs to extra-1");
     }
 
     /// The 15 `Main.npcFrameCount` rows, counted entry-by-entry out of

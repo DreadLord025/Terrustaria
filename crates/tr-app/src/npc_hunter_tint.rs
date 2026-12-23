@@ -11,7 +11,8 @@
 //! **W4-g78 wiring.** The consumer (`render/entities.rs::draw_npcs`, the
 //! `style.shade` colour) applies the chain on the live draw. The chain is a
 //! PURE colour function — every NPC input rides [`NpcTintFlags`], the caller
-//! folds the live `UpdateNPC_BuffSetFlags` flags (`npc_buffs.rs`) onto it.
+//! folds the last-tick `UpdateNPC_BuffSetFlags` snapshot (`Npc::last_buff_flags`,
+//! `npc_buffs.rs`) onto it.
 //!
 //! Keep-one: the friendly predicate `NPC.AppearsFriendlyToHunterPotion`
 //! (`NPC.cs:92266-92275`, the 689 override
@@ -32,8 +33,10 @@
 //! **WIRING (W4-g78 wiring phase).** The 14 debuff arms are LIVE at the
 //! uncontested NPC colour site (`render/entities.rs::draw_npcs`, the
 //! `style.shade` result — `Main.DrawNPC`'s `npcColor` before the per-kind
-//! draw, `Main.cs:23379`): [`tint_flags_from_buffs_with`] folds the live
-//! `Npc.buffs` bar onto [`NpcTintFlags`] and the chain runs per NPC. The
+//! draw, `Main.cs:23379`): [`tint_flags_from_buffs_with`] folds the last-tick
+//! `UpdateNPC_BuffSetFlags` snapshot (`Npc::last_buff_flags`, latched by
+//! `Npc::update_preamble_with` in the C# reset→set order, `NPC.cs:91607-91608`)
+//! onto [`NpcTintFlags`] and the chain runs per NPC. The
 //! Hunter floor's `hunter_active` input (`CanApplyHunterPotionEffects` =
 //! `Main.SceneMetrics.PerspectivePlayer.detectCreature`) rides
 //! `EmpressDrawCtx::hunter_active` from the world-draw constructors
@@ -52,12 +55,15 @@
 
 use crate::npc::Npc;
 
-/// Fold the live `Npc.buffs` bar onto the tint flags — the
-/// `UpdateNPC_BuffSetFlags` debuff ids (`NPC.cs:93227-93411`) the chain
-/// reads, via `NpcBuffs::has_buff` (the `FindBuffIndex` immune-table gate).
+/// Fold the last-tick `UpdateNPC_BuffSetFlags` snapshot (`Npc::last_buff_flags`,
+/// `NPC.cs:93227-93411`) onto the tint flags — the persistent `NPC.*` fields the
+/// chain reads, latched by `Npc::update_preamble_with` in the C# order (reset
+/// `:93413-93454` then set), so a slot drained `1 -> 0` still sets its flag for
+/// that frame and clears it on the next tick.
 /// `can_display_buffs` is false for the Golem body/head/fists (the C#
-/// `canDisplayBuffs = false` arms `NPC.cs:18052-18066`, types 245-248; the
-/// free head 249 keeps it true `:18067-18070`).
+/// `canDisplayBuffs = false` arms `NPC.cs:18052-18066`, types 245-248)
+/// only under `Main.getGoodWorld`; the stock default is true. The free
+/// head 249 keeps it true (`:18067-18070`).
 ///
 /// `hunter_active`/`hunter_friendly` are the two perspective-player inputs
 /// of the chain's LAST arm (`NPC.cs:92370-92399`, the `CanApplyHunterPotion
@@ -103,45 +109,35 @@ pub fn appears_friendly_to_hunter_potion(n: &Npc) -> bool {
 /// (`CanApplyHunterPotionEffects`, `NPC.cs:92277-92280`) and the drawn NPC
 /// (`NPC.cs:92370-92399`): `hunter_active` = `detectCreature` (the caller's
 /// `player.detect_creature`) and `hunter_friendly` =
-/// `AppearsFriendlyToHunterPotion` (`:92375`). Zero RNG either way.
-///
-/// RESIDUAL (c1203 — needs `npc_buffs.rs`/`npc.rs`, outside this file):
-/// the C# chain reads the persistent `NPC.*` fields written by the LAST
-/// `UpdateNPC_BuffSetFlags` (`NPC.cs:93227-93411`) and cleared by
-/// `UpdateNPC_BuffFlagsReset` (`:93413-93454`) at the top of the next
-/// `UpdateNPC`. The slot test `buffType <= 0 || buffTime <= 0` (`:93231`)
-/// runs BEFORE the `buffTime--` (`:93239-93242`), so the tick that drains
-/// the last point (`1 -> 0`) still sets its flag (`:93243-93246`) and the
-/// render keeps the tint for that frame. This fold reads the LIVE bar
-/// instead, after `clear_expired_buffs` has already evicted the expired
-/// slot (`npc_buffs.rs:1644-1654`), so the last tick loses the tint one
-/// frame early (and a fresh gain tints before the next `UpdateNPC`).
-/// Exact parity requires retaining the last-tick `NpcBuffFlags` snapshot
-/// on `Npc`/`NpcBuffs` and folding that snapshot here.
+/// `AppearsFriendlyToHunterPotion` (`:92375`). Zero RNG either way. The debuff
+/// booleans come from the last-tick snapshot (`NPC.cs:93227-93411`; the slot
+/// test `buffType <= 0 || buffTime <= 0` at `:93231` runs BEFORE `buffTime--`
+/// `:93239-93242`, so a `1 -> 0` tick still sets its flag `:93243-93246` until
+/// the next tick's reset `:93413-93454`).
 pub fn tint_flags_from_buffs_with(
     n: &Npc,
     hunter_active: bool,
     hunter_friendly: bool,
 ) -> NpcTintFlags {
-    let b = &n.buffs;
+    let b = &n.last_buff_flags;
     NpcTintFlags {
         // `NPC.cs:18052-18070` — 245/246/247/248 clear canDisplayBuffs only
         // under Main.getGoodWorld; draw has no world, so stock `false`.
         can_display_buffs: can_display_buffs(n, false),
-        broken_armor: b.has_buff(36),          // `:93287-93290`
-        poisoned: b.has_buff(20),              // `:93243-93246`
-        venom: b.has_buff(70),                 // `:93259-93262`
-        chlorophyte_spore: b.has_buff(397),    // `:93263-93266`
-        potent_acid: b.has_buff(395),          // `:93267-93270`
-        bleeding: b.has_buff(30),              // `:93251-93254`
-        hemorrhage: b.has_buff(375),           // `:93255-93258`
-        midas: b.has_buff(72),                 // `:93279-93282`
-        betsys_curse: b.has_buff(203),         // `:93363-93366`
-        oiled: b.has_buff(204),                // `:93367-93370`
-        stinky: b.has_buff(120),               // `:93323-93326`
-        dripping_slime: b.has_buff(137),       // `:93311-93314`
-        dripping_sparkle_slime: b.has_buff(320), // `:93315-93318`
-        ichor: b.has_buff(69),                 // `:93283-93286`
+        broken_armor: b.broken_armor,          // `:93287-93290`
+        poisoned: b.poisoned,                  // `:93243-93246`
+        venom: b.venom,                        // `:93259-93262`
+        chlorophyte_spore: b.chlorophyte_spore, // `:93263-93266`
+        potent_acid: b.potent_acid,            // `:93267-93270`
+        bleeding: b.bleeding,                  // `:93251-93254`
+        hemorrhage: b.hemorrhage,              // `:93255-93258`
+        midas: b.midas,                        // `:93279-93282`
+        betsys_curse: b.betsys_curse,          // `:93363-93366`
+        oiled: b.oiled,                        // `:93367-93370`
+        stinky: b.stinky,                      // `:93323-93326`
+        dripping_slime: b.dripping_slime,      // `:93311-93314`
+        dripping_sparkle_slime: b.dripping_sparkle_slime, // `:93315-93318`
+        ichor: b.ichor,                        // `:93283-93286`
         // The Hunter-potion inputs (`NPC.cs:92370-92399`): the perspective
         // player's `detectCreature` and the friendly predicate's result.
         hunter_active,
@@ -153,7 +149,7 @@ pub fn tint_flags_from_buffs_with(
 /// A stable hash of the tint-relevant buff state for the G6 `npc_key`
 /// (`npc.rs::render_key`): two frames that differ only in an NPC's active
 /// tint-buffs must not share a cached world range. Bit `i` = the i-th
-/// `has_buff` flag in [`tint_flags_from_buffs`] order. The Golem
+/// last-tick snapshot flag in [`tint_flags_from_buffs`] order. The Golem
 /// `canDisplayBuffs` refusal does NOT ride here — it is a static property
 /// of the kind, and the kind already rides the key (the `<< 5` arm), so
 /// buff-free worlds (Golem included) keep the pre-wiring key bit-for-bit.
@@ -349,6 +345,17 @@ pub fn npc_color_tinted_by_buffs(color: [u8; 4], f: &NpcTintFlags) -> [u8; 4] {
 mod tests {
     use super::*;
 
+    /// Run one NPC buff tick and latch its `UpdateNPC_BuffSetFlags` snapshot
+    /// onto `Npc::last_buff_flags`, exactly as `Npc::update_preamble_with`
+    /// does in the live sim (`NPC.cs:91607-91608`).
+    fn latch_buff_tick(n: &mut Npc) {
+        let mut hp = n.hp;
+        let max_hp = n.max_hp;
+        let flags = n.buffs.update_buffs_tick(&mut hp, max_hp);
+        n.hp = hp;
+        n.last_buff_flags = flags;
+    }
+
     /// `buffColor` (`:92244-92251`): the byte truncate toward zero —
     /// 200 * 0.65f32: the exact product 129.99999523… rounds to 130.0f
     /// (within half an f32 ulp of 130), so the truncate gives 130;
@@ -456,6 +463,11 @@ mod tests {
         n.buffs.add_buff(69, 600); // Ichor
         n.buffs.add_buff(72, 600); // Midas
         n.buffs.add_buff(320, 600); // drippingSparkleSlime
+        assert!(
+            !tint_flags_from_buffs(&n).poisoned,
+            "a fresh gain tints only from the next UpdateNPC (flag latch)"
+        );
+        latch_buff_tick(&mut n);
         let f = tint_flags_from_buffs(&n);
         assert!(f.poisoned && f.ichor && f.midas && f.dripping_sparkle_slime);
         assert!(!f.venom && !f.oiled, "unadded ids stay false");
@@ -463,6 +475,7 @@ mod tests {
         // AddBuff refuses, so the fold sees nothing.
         let mut s = Npc::new(crate::npc::NpcKind::Slime, 0.0, 0.0, 1, 0.0);
         s.buffs.add_buff(20, 600);
+        latch_buff_tick(&mut s);
         assert!(!tint_flags_from_buffs(&s).poisoned);
     }
 
@@ -480,6 +493,7 @@ mod tests {
             // The FTW refusal returns the colour untouched even with ichor.
             let mut n = n;
             n.buffs.add_buff(69, 600);
+            latch_buff_tick(&mut n);
             let f = NpcTintFlags {
                 can_display_buffs: can_display_buffs(&n, true),
                 ..tint_flags_from_buffs(&n)
@@ -501,11 +515,16 @@ mod tests {
         let k0 = tint_key(&n);
         assert_eq!(k0, 0, "a clean bar hashes to zero");
         n.buffs.add_buff(69, 600);
+        latch_buff_tick(&mut n);
         let k1 = tint_key(&n);
         assert_ne!(k0, k1, "the ichor gain must change the key");
         assert_eq!(k1, 1 << 13, "ichor is bit 13 of the fold order");
         n.buffs.buff_time[n.buffs.find_buff_index(69).unwrap()] = 0;
-        assert_eq!(tint_key(&n), k0, "the expiry restores the key");
+        // The drained slot's flag outlives it for the frame (C# reset is on the
+        // next UpdateNPC, `NPC.cs:93231-93246`/`:93413-93454`).
+        assert_eq!(tint_key(&n), k1, "the flag holds until the next tick");
+        latch_buff_tick(&mut n);
+        assert_eq!(tint_key(&n), k0, "the expiry tick restores the key");
         // The Golem refusal does NOT ride the key (the kind already does):
         // a clean Golem hashes to zero like a clean DemonEye — buff-free
         // worlds keep the pre-wiring key bit-for-bit.
@@ -590,6 +609,7 @@ mod tests {
     fn w4_g78_the_wired_chain_tints_a_poisoned_npc() {
         let mut n = Npc::new(crate::npc::NpcKind::DemonEye, 0.0, 0.0, 1, 0.0);
         n.buffs.add_buff(20, 600);
+        latch_buff_tick(&mut n);
         let f = tint_flags_from_buffs(&n);
         assert!(!f.hunter_active, "the plain fold keeps the hunter input false");
         assert_eq!(npc_color_tinted_by_buffs([200, 200, 200, 255], &f), [130, 200, 150, 255]);
@@ -664,26 +684,32 @@ mod tests {
         assert_eq!(hunter_key(&dummy), 0, "lifeMax > 1 gate");
     }
 
-    /// c1203 residual witness (cross-file: `npc_buffs.rs`/`npc.rs`): C#
+    /// c1203 (flipped after the last-tick snapshot fix): C#
     /// `UpdateNPC_BuffSetFlags` skips a slot only when `buffType <= 0 ||
     /// buffTime <= 0` BEFORE the decrement (`NPC.cs:93231-93242`), so the
     /// tick that drains the last point (`1 -> 0`) still sets `poisoned =
     /// true` (`:93243-93246`) and the frame's `GetNPCColorTintedByBuffs`
-    /// (`:92282`) keeps the tint. The port's live-bar fold sees the slot
-    /// already evicted by `clear_expired_buffs` and drops the tint one
-    /// frame early; this witness pins that residual and must flip when the
-    /// last-tick `NpcBuffFlags` snapshot is retained on `Npc`/`NpcBuffs`.
+    /// (`:92282`) keeps the tint until the next tick's reset (`:93413-93454`).
+    /// The fold now reads `Npc::last_buff_flags`, the same persistent fields.
     #[test]
-    fn c1203_last_tick_loses_the_tint_one_frame_early_residual() {
+    fn c1203_last_tick_keeps_the_tint_for_the_draining_frame() {
         let mut n = Npc::new(crate::npc::NpcKind::DemonEye, 0.0, 0.0, 1, 0.0);
         n.buffs.add_buff(20, 1);
-        assert!(tint_flags_from_buffs(&n).poisoned);
-        let mut hp = n.hp;
-        let _ = n.buffs.update_buffs_tick(&mut hp, n.max_hp);
-        // C# would still colour this frame (the flag outlives the slot).
         assert!(
             !tint_flags_from_buffs(&n).poisoned,
-            "residual: the expired slot is already evicted from the live bar"
+            "not tinted before the UpdateNPC that latches the flag"
+        );
+        latch_buff_tick(&mut n);
+        // C# still colours this frame (the flag outlives the drained slot).
+        assert!(
+            tint_flags_from_buffs(&n).poisoned,
+            "the 1 -> 0 tick still sets poisoned = true for this frame"
+        );
+        // The next UpdateNPC resets then sets from the (now empty) bar.
+        latch_buff_tick(&mut n);
+        assert!(
+            !tint_flags_from_buffs(&n).poisoned,
+            "the flag clears on the next tick's reset"
         );
     }
 }

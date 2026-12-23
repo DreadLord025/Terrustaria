@@ -55,6 +55,12 @@ pub enum StatueSpawn {
         y: i32,
         npc_id: i16,
         cap_ids: &'static [i16],
+        /// The `NPC.MechSpawn` measurement anchor: `(num142, num143)` — the
+        /// 2×3 body's bottom edge BEFORE the `NewNPC` spawn offset
+        /// (`Wiring.cs:2359-2361`/`:2365-2367`/`:2421-2423`). `x`/`y` above
+        /// are the spawn anchor (`num142, num143 - 12` etc.).
+        cap_x: i32,
+        cap_y: i32,
     },
     /// Style 28 (`Wiring.cs:2351-2355`): `Utils.SelectRandom(Main.rand, {74, 297,
     /// 298})` **after** `NPC.MechSpawn(74)` passes. The roll is deferred to the app
@@ -81,6 +87,11 @@ pub enum StatueSpawn {
         y: i32,
         item_id: i16,
         cap_ids: &'static [i16],
+        /// The `Item.MechSpawn` measurement anchor: `(num142, num143)` — the
+        /// 2×3 body's bottom edge BEFORE the `NewItem` offset
+        /// (`Wiring.cs:2458-2460`/`:2477-2479`/`:2483-2485`).
+        cap_x: i32,
+        cap_y: i32,
     },
     /// The teleporting statues (styles 40/41, `Wiring.cs:2413-2468`): the anchor plus the
     /// C# NPC-id roster the app collects from (≤50, index order). The single roll and the
@@ -1011,6 +1022,21 @@ impl Wiring {
         }
     }
 
+    /// The logic-sensor `HitSwitch` pulse of `TELogicSensor.Kill`
+    /// (`TELogicSensor.cs:366`) after the port's kill cascade already cleared
+    /// the sensor cell: the C# `HitSwitch` 423 branch (`Wiring.cs:265-272`)
+    /// plays the Mech-28 click and trips the 1×1 wire rectangle at the cell.
+    /// The caller brackets it with
+    /// `set_block_player_teleportation_for_one_iteration` (PlayerAbove) and
+    /// sends the `59` echo.
+    pub fn hit_switch_sensor(&mut self, world: &mut World, i: i32, j: i32) {
+        if !world.in_bounds(i, j) {
+            return;
+        }
+        self.sound_cues.push(SoundCue::SwitchClick(i * 16, j * 16));
+        self.trip_wire(world, i, j, 1, 1);
+    }
+
     /// `Wiring.HitSwitch` (`Wiring.cs:259-525`): a player/device interaction
     /// with a switchable tile turns into a `TripWire` over the device's rect.
     /// The device-specific effects (the mine's explosion `:210`, the geyser
@@ -1660,6 +1686,8 @@ impl Wiring {
                     y: anchor_y,
                     npc_id,
                     cap_ids,
+                    cap_x: anchor_x,
+                    cap_y: anchor_y,
                 });
                 spawned = true;
             }
@@ -1710,6 +1738,8 @@ impl Wiring {
                         y: anchor_y - 12,
                         npc_id: 42,
                         cap_ids: NO_CAPS,
+                        cap_x: anchor_x,
+                        cap_y: anchor_y,
                     });
                 }
             }
@@ -1762,6 +1792,8 @@ impl Wiring {
                             y: anchor_y - 16,
                             item_id: 58,
                             cap_ids: &[58, 1734, 1867],
+                            cap_x: anchor_x,
+                            cap_y: anchor_y,
                         });
                     }
                 }
@@ -1775,6 +1807,8 @@ impl Wiring {
                     y: anchor_y - 12,
                     npc_id: 65,
                     cap_ids: NO_CAPS,
+                    cap_x: anchor_x,
+                    cap_y: anchor_y,
                 });
             }
                 }
@@ -1785,6 +1819,8 @@ impl Wiring {
                             y: anchor_y - 16,
                             item_id: 184,
                             cap_ids: &[184, 1735, 1868],
+                            cap_x: anchor_x,
+                            cap_y: anchor_y,
                         });
                     }
                 }
@@ -1795,6 +1831,8 @@ impl Wiring {
                             y: anchor_y - 20,
                             item_id: 166,
                             cap_ids: &[166],
+                            cap_x: anchor_x,
+                            cap_y: anchor_y,
                         });
                     }
                 }
@@ -1865,6 +1903,8 @@ impl Wiring {
             y,
             npc_id,
             cap_ids,
+            cap_x: num137 * 16 + 16,
+            cap_y: (num136 + 3) * 16,
         });
         true
     }
@@ -3437,15 +3477,12 @@ impl Wiring {
                 // resolves the player-distance gate.
                 self.announcement_events.push((num7, num8, text));
             }
-            // The torch family (`TileID.Sets.Torches` = {4}, `TileID.cs:615`;
+            // The torch family (`TileID.Sets.Torches` = {4}, `TileID.cs:405`;
             // `Wiring.cs:1579-1583` → `ToggleTorch` `:2986-3001`): the cell's
-            // frameX ±66 (the lit/unlit sheet halves). f11's set-guard form
-            // is the C# shape (research/95 §4); the body is the unified
-            // forced-state free fn (`None` at the wire site — the gate
-            // always passes). The C# evaluates the set test after case
-            // 235's switch and before case 429's.
+            // frameX ±66 (the lit/unlit sheet halves). The C# evaluates the
+            // set test after case 235's switch and before case 429's.
             k if crate::tiledata::SET_TORCHES.has(k) => {
-                toggle_torch(world, i, j, None);
+                toggle_torch_alt(world, i, j, None);
             }
             // The wire bulb (429, `:1586-1624`): `frameX` steps by the
             // colour's bit — red +18/−18, green +36, blue +72, yellow +144 —
@@ -3628,41 +3665,40 @@ impl Wiring {
     }
 
     // ---- The Toggle* wire-path wrappers (research/95 §4 unification):
-    // ---- each delegates to the ONE forced-state free-fn family below
-    // ---- (`forced: None` — the wire site passes null, `Wiring.cs:998`),
+    // ---- each delegates to the ONE unified `_alt` family below
+    // ---- (`forced: None` — the wire site passes null, `Wiring.cs:999`),
     // ---- collecting the family's `doSkipWires` cells into `self.skip`
-    // ---- (the wire path's `doSkipWires = true`, `:999`). The bodies were
-    // ---- the base methods; d6's forced halves merged into the free fns.
+    // ---- (the wire path's `doSkipWires = true`, `:1000`).
 
     /// `Wiring.ToggleHolidayLight` (`Wiring.cs:2883-2898`): no SkipWire.
     fn toggle_holiday_light(&mut self, world: &mut World, i: i32, j: i32) {
-        toggle_holiday_light(world, i, j, None);
+        toggle_holiday_light_alt(world, i, j, None);
     }
 
     /// `Wiring.ToggleHangingLantern` (`Wiring.cs:2900-2924`).
     fn toggle_hanging_lantern(&mut self, world: &mut World, i: i32, j: i32) {
         let mut skips = Vec::new();
-        toggle_hanging_lantern_alt(world, i, j, None, Some(&mut skips));
+        toggle_hanging_lantern(world, i, j, None, Some(&mut skips));
         self.skip.extend(skips);
     }
 
     /// `Wiring.Toggle2x2Light` (`Wiring.cs:2926-2960`).
     fn toggle_2x2_light(&mut self, world: &mut World, i: i32, j: i32) {
         let mut skips = Vec::new();
-        toggle_2x2_light_alt(world, i, j, None, Some(&mut skips));
+        toggle_2x2_light(world, i, j, None, Some(&mut skips));
         self.skip.extend(skips);
     }
 
     /// `Wiring.ToggleLampPost` (`Wiring.cs:2962-2984`).
     fn toggle_lamp_post(&mut self, world: &mut World, i: i32, j: i32) {
         let mut skips = Vec::new();
-        toggle_lamp_post_alt(world, i, j, None, Some(&mut skips));
+        toggle_lamp_post(world, i, j, None, Some(&mut skips));
         self.skip.extend(skips);
     }
 
     /// `Wiring.ToggleCandle` (`Wiring.cs:3003-3016`): no SkipWire.
     fn toggle_candle(&mut self, world: &mut World, i: i32, j: i32) {
-        toggle_candle(world, i, j, None);
+        toggle_candle_alt(world, i, j, None);
     }
 
     /// `Wiring.ToggleLamp` (`Wiring.cs:3018-3044`).
@@ -3685,7 +3721,7 @@ impl Wiring {
     fn toggle_camp_fire(&mut self, world: &mut World, i: i32, j: i32) {
         let mut skips = Vec::new();
         let mut drops = Vec::new();
-        toggle_campfire_alt(world, i, j, None, Some(&mut skips), &mut drops);
+        toggle_campfire_alt(world, i, j, None, Some(&mut skips), &mut drops, self.rand_mut());
         self.skip.extend(skips);
         self.actuation_drops.extend(drops);
     }
@@ -4246,17 +4282,16 @@ fn dx_y_to_dir(dx: i32, dy: i32) -> u8 {
 }
 
 // ---------------------------------------------------------------------------
-// The light-toggle family (`WorldGen.TryToggleLight` `WorldGen.cs:72970-73024`
-// → the `Wiring.Toggle*` statics `Wiring.cs:2800-3072`) — W4-d6: the aiStyle-60
+// The light-toggle family (`WorldGen.TryToggleLight` `WorldGen.cs:73790-73844`
+// → the `Wiring.Toggle*` statics `Wiring.cs:2883-3155`) — W4-d6: the aiStyle-60
 // gun streams' tile walk calls it with a forced state (water off / slime on).
 // `forced` is the C# `bool? forcedStateWhereTrueIsOn`; the lit-state flag is
 // per-family (the OFF frame offset). The `NetMessage.SendTileSquare` tails are
-// MP-only. `skip_wires: true` would feed `Wiring.SkipWire`'s per-flood skip
-// set — that set is [`Wiring`] instance state and no free-function caller
-// passes true today (the gun streams pass false); the true path's skip
-// bookkeeping is a documented skip until a wired caller lands.
+// MP-only. `skips` is the `doSkipWires` out-collector of the unified family
+// below: `Some` inserts every `Wiring.SkipWire` cell in C# order, `None` is
+// the gun streams' `skipWires: false`; the [`Wiring`] wrappers feed `self.skip`.
 
-/// `Wiring.ToggleTorch` (`Wiring.cs:2903-2918`): the ±66 frameX flip; the
+/// `Wiring.ToggleTorch` (`Wiring.cs:2986-3001`): the ±66 frameX flip; the
 /// OFF state is `frameX >= 66`. The gate `!forced.HasValue || !forced.Value
 /// != flag` runs the flip only when the forced state differs from the
 /// current OFF flag.
@@ -4270,7 +4305,7 @@ fn toggle_torch(world: &mut World, x: i32, y: i32, forced: Option<bool>) {
     }
 }
 
-/// `Wiring.ToggleCandle` (`Wiring.cs:2920-2933`): the ±18 frameX flip on
+/// `Wiring.ToggleCandle` (`Wiring.cs:3003-3016`): the ±18 frameX flip on
 /// ONE cell (the C# writes only the clicked cell); OFF is `frameX > 0`.
 fn toggle_candle(world: &mut World, x: i32, y: i32, forced: Option<bool>) {
     let Some(t) = world.tile(x, y) else { return };
@@ -4283,168 +4318,7 @@ fn toggle_candle(world: &mut World, x: i32, y: i32, forced: Option<bool>) {
     }
 }
 
-/// `Wiring.ToggleLamp` (`Wiring.cs:2935-2961`): the 1×3 floor lamp — the
-/// `frameY / 18` mod-3 anchor decode, the ±18 flip on all three cells;
-/// OFF is the clicked cell's `frameX > 0`.
-fn toggle_lamp(world: &mut World, x: i32, y: i32, forced: Option<bool>) {
-    let Some(t) = world.tile(x, y) else { return };
-    let top = y - (t.frame_y as i32 / 18) % 3;
-    let off = t.frame_x > 0;
-    let delta: i16 = if off { -18 } else { 18 };
-    if forced.is_none() || forced == Some(off) {
-        for k in top..top + 3 {
-            if let Some(t) = world.tile_mut(x, k) {
-                t.frame_x += delta;
-            }
-        }
-    }
-}
-
-/// `Wiring.ToggleChandelier` (`Wiring.cs:2963-2998`): the 3×3 chandelier —
-/// the mod-3 row/column anchor, the ±54 flip keyed on the ANCHOR's
-/// `frameX % 108 > 0`; the early-return gate form.
-fn toggle_chandelier(world: &mut World, x: i32, y: i32, forced: Option<bool>) {
-    let Some(t) = world.tile(x, y) else { return };
-    let top = y - (t.frame_y as i32 / 18) % 3;
-    let mut col = t.frame_x as i32 % 108 / 18;
-    if col > 2 {
-        col -= 3;
-    }
-    let left = x - col;
-    let Some(a) = world.tile(left, top) else { return };
-    let off = a.frame_x % 108 > 0;
-    if forced.is_some() && forced != Some(off) {
-        return;
-    }
-    let delta: i16 = if off { -54 } else { 54 };
-    for k in left..left + 3 {
-        for l in top..top + 3 {
-            if let Some(t) = world.tile_mut(k, l) {
-                t.frame_x += delta;
-            }
-        }
-    }
-}
-
-/// `Wiring.ToggleCampFire` (`Wiring.cs:3000-3042`): the 3×2 campfire — the
-/// `% 54 / 18` / `% 36 / 18` anchor, the
-/// `ValidateTileSquareIsActiveAndOfType` gate (a mismatched square kills
-/// its matching cells — the drops ride `drops` out to the caller), the
-/// ±36 frameY flip on the matching cells keyed on the anchor's
-/// `frameY >= 36`; the early-return gate form.
-fn toggle_campfire(
-    world: &mut World,
-    x: i32,
-    y: i32,
-    forced: Option<bool>,
-    drops: &mut Vec<crate::edit::ObjectDrop>,
-) {
-    let Some(t) = world.tile(x, y) else { return };
-    if t.kind != 215 {
-        return;
-    }
-    let left = x - (t.frame_x as i32 % 54 / 18);
-    let top = y - (t.frame_y as i32 % 36 / 18);
-    let mut gen_rng = crate::UnifiedRandom::new(world.seed as i32);
-    if !crate::edit::validate_tile_square(world, left, top, 3, 2, 215, drops, &mut gen_rng) {        return;
-    }
-    let Some(a) = world.tile(left, top) else { return };
-    let off = a.frame_y >= 36;
-    if forced.is_some() && forced != Some(off) {
-        return;
-    }
-    let delta: i16 = if off { -36 } else { 36 };
-    for k in left..left + 3 {
-        for l in top..top + 2 {
-            if let Some(t) = world.tile_mut(k, l) {
-                if t.active() && t.kind == 215 {
-                    t.frame_y += delta;
-                }
-            }
-        }
-    }
-}
-
-/// `Wiring.ToggleFirePlace` (`Wiring.cs:3044-3072`): the 3×2 fireplace —
-/// the anchor decode, the ±54 frameX flip on all six cells keyed on the
-/// anchor's `frameX >= 54`; the early-return gate form.
-fn toggle_fireplace(world: &mut World, x: i32, y: i32, forced: Option<bool>) {
-    let Some(t) = world.tile(x, y) else { return };
-    let left = x - t.frame_x as i32 % 54 / 18;
-    let top = y - t.frame_y as i32 % 36 / 18;
-    let Some(a) = world.tile(left, top) else { return };
-    let off = a.frame_x >= 54;
-    if forced.is_some() && forced != Some(off) {
-        return;
-    }
-    let delta: i16 = if off { -54 } else { 54 };
-    for k in left..left + 3 {
-        for l in top..top + 2 {
-            if let Some(t) = world.tile_mut(k, l) {
-                t.frame_x += delta;
-            }
-        }
-    }
-}
-
-/// `Wiring.Toggle2x2Light` (`Wiring.cs:2843-2877`): the 2×2 lights
-/// (95/100/126/173/564) — the mod-2 anchor, the ±36 frameX flip on the
-/// four cells keyed on the anchor's `frameX > 0`.
-fn toggle_2x2_light(world: &mut World, x: i32, y: i32, forced: Option<bool>) {
-    let Some(t) = world.tile(x, y) else { return };
-    let top = y - (t.frame_y as i32 / 18) % 2;
-    let mut col = t.frame_x as i32 / 18;
-    if col > 1 {
-        col -= 2;
-    }
-    let left = x - col;
-    let Some(a) = world.tile(left, top) else { return };
-    let off = a.frame_x > 0;
-    let delta: i16 = if off { -36 } else { 36 };
-    if forced.is_none() || forced == Some(off) {
-        for (k, l) in [(left, top), (left, top + 1), (left + 1, top), (left + 1, top + 1)] {
-            if let Some(t) = world.tile_mut(k, l) {
-                t.frame_x += delta;
-            }
-        }
-    }
-}
-
-/// `Wiring.ToggleLampPost` (`Wiring.cs:2879-2901`): the 1×6 lamp post —
-/// `j - frameY / 18` top, the ±18 flip on all six cells; the early-return
-/// gate form.
-fn toggle_lamp_post(world: &mut World, x: i32, y: i32, forced: Option<bool>) {
-    let Some(t) = world.tile(x, y) else { return };
-    let top = y - t.frame_y as i32 / 18;
-    let off = t.frame_x > 0;
-    let delta: i16 = if off { -18 } else { 18 };
-    if forced.is_some() && forced != Some(off) {
-        return;
-    }
-    for k in top..top + 6 {
-        if let Some(t) = world.tile_mut(x, k) {
-            t.frame_x += delta;
-        }
-    }
-}
-
-/// `Wiring.ToggleHangingLantern` (`Wiring.cs:2817-2841`): the 1×2 lantern
-/// — the mod-2 row anchor, the ±18 flip on both cells.
-fn toggle_hanging_lantern(world: &mut World, x: i32, y: i32, forced: Option<bool>) {
-    let Some(t) = world.tile(x, y) else { return };
-    let top = y - (t.frame_y as i32 / 18) % 2;
-    let off = t.frame_x > 0;
-    let delta: i16 = if off { -18 } else { 18 };
-    if forced.is_none() || forced == Some(off) {
-        for k in top..top + 2 {
-            if let Some(t) = world.tile_mut(x, k) {
-                t.frame_x += delta;
-            }
-        }
-    }
-}
-
-/// `Wiring.ToggleHolidayLight` (`Wiring.cs:2800-2815`): the ±54 frameX
+/// `Wiring.ToggleHolidayLight` (`Wiring.cs:2883-2898`): the ±54 frameX
 /// flip; OFF is `frameX >= 54`.
 fn toggle_holiday_light(world: &mut World, x: i32, y: i32, forced: Option<bool>) {
     let Some(t) = world.tile(x, y) else { return };
@@ -4456,39 +4330,47 @@ fn toggle_holiday_light(world: &mut World, x: i32, y: i32, forced: Option<bool>)
     }
 }
 
-/// `WorldGen.TryToggleLight` (`WorldGen.cs:72970-73024`): the light-source
+/// `WorldGen.TryToggleLight` (`WorldGen.cs:73790-73844`): the light-source
 /// dispatch — inactive cells refuse; the torch set (`TileID.Sets.Torches`
-/// = {4}, `TileID.cs:615`), the campfire set ({215}, `:616`), then the
+/// = {4}, `ID/TileID.cs:405`), the campfire set ({215}, `:407`), then the
 /// kind switch (the candles 33/49/174/372/646, the fireplace 405, the 2×2
 /// lights 95/100/126/173/564, the lamp post 92, the chandelier 34, the
 /// floor lamp 93, the hanging lantern 42, the holiday light 149). Returns
 /// whether a toggle family ran. `drops` collects the campfire validate's
-/// mismatch kills (the caller spawns them). The `skip_wires` parameter is
-/// carried for the signature; the true path's `SkipWire` bookkeeping is
-/// the documented skip above (every current caller passes false).
+/// mismatch kills (the caller spawns them). `skips` is the C# `skipWires`:
+/// `Some(v)` collects every `Wiring.SkipWire` cell in C# order (the
+/// `Wiring.Toggle*` wrappers feed `self.skip` through the same sink),
+/// `None` is `skipWires: false`.
 pub fn try_toggle_light(
     world: &mut World,
     x: i32,
     y: i32,
     forced: Option<bool>,
-    skip_wires: bool,
+    skips: Option<&mut Vec<(i32, i32)>>,
     drops: &mut Vec<crate::edit::ObjectDrop>,
 ) -> bool {
-    let _ = skip_wires;
     let Some(t) = world.tile(x, y) else { return false };
     if !t.active() {
         return false;
     }
-    match t.kind {
-        4 => toggle_torch(world, x, y, forced),
-        215 => toggle_campfire(world, x, y, forced, drops),
+    let kind = t.kind;
+    if crate::tiledata::SET_TORCHES.has(kind) {
+        toggle_torch(world, x, y, forced);
+        return true;
+    }
+    if crate::tiledata::SET_CAMPFIRES.has(kind) {
+        toggle_campfire(world, x, y, forced, skips, drops);
+        return true;
+    }
+    // Each arm moves `skips` — the arms are exclusive (one family runs).
+    match kind {
         33 | 49 | 174 | 372 | 646 => toggle_candle(world, x, y, forced),
-        405 => toggle_fireplace(world, x, y, forced),
-        95 | 100 | 126 | 173 | 564 => toggle_2x2_light(world, x, y, forced),
-        92 => toggle_lamp_post(world, x, y, forced),
-        34 => toggle_chandelier(world, x, y, forced),
-        93 => toggle_lamp(world, x, y, forced),
-        42 => toggle_hanging_lantern(world, x, y, forced),
+        405 => toggle_fireplace(world, x, y, forced, skips),
+        95 | 100 | 126 | 173 | 564 => toggle_2x2_light(world, x, y, forced, skips),
+        92 => toggle_lamp_post(world, x, y, forced, skips),
+        34 => toggle_chandelier(world, x, y, forced, skips),
+        93 => toggle_lamp(world, x, y, forced, skips),
+        42 => toggle_hanging_lantern(world, x, y, forced, skips),
         149 => toggle_holiday_light(world, x, y, forced),
         _ => return false,
     }
@@ -4839,231 +4721,24 @@ mod light_toggle_tests {
     }
 }
 
-/// One cell's outcome inside `MassWireOperationStep` (`Wiring.cs:3329-3421`):
-/// the C# `bool?` — `None` skips the cell (out of world / null tile / the
-/// `CanDoWireStuffHere` refusal), `Some(false)` halts the whole walk (the
-/// resource ran dry), `Some(true)` continues.
-pub type MassStepOutcomeAlt = Option<bool>;
-
-/// `Wiring.MassWireOperationStep` (`Wiring.cs:3329-3421`): one rectangle
-/// cell under the multi-tool mode bits (`crate::smart_cursor::multi_tool_mode`,
-/// the `WiresUI.Settings.MultiToolMode` flags). The placement half runs when
-/// the Cutter bit is OFF, in the C#'s Red → Green → Blue → Yellow → Actuator
-/// order (NOT the colour-pass order); each missing channel burns one wire
-/// (530) and a missing actuator one actuator (849), and a dry stock returns
-/// `Some(false)` — the walk stops there. The cut half runs when the Cutter
-/// bit is ON and never bills. `can_place` is the caller's
-/// `Player.CanDoWireStuffHere` (`Player.cs:46921-46943`) resolved over the
-/// world being edited (the port's gate reads the tile's wall +
-/// `World.downed_golem`). The `SendData(17, …)` per-edit broadcasts and the
-/// `PlaySound(0)` inside `Place*`/`Kill*` are the caller's seams (the port's
-/// `edit::place_wire` family is silent). `cut_cache` accumulates the C#'s
-/// `Item.StartCachingType`/`DropCache` counts (`Wiring.cs:3244-3245`/
-/// `:3325-3326`): every successful `Kill*`'s `Item.NewItem` (530/849,
-/// `WorldGen.cs:58130`/`:58030`) lands in the cache instead of the world;
-/// the caller drops the totals at the player's centre after the walk.
-pub fn mass_wire_operation_step_alt(
-    world: &mut World,
-    x: i32,
-    y: i32,
-    mode: u8,
-    wires_left: &mut i32,
-    actuators_left: &mut i32,
-    can_place: &dyn Fn(&World, i32, i32) -> bool,
-    cut_cache: &mut (i32, i32),
-) -> MassStepOutcome {
-    use crate::smart_cursor::multi_tool_mode as m;
-    // `InWorld(pt.X, pt.Y, 1)` (`:3331`) — fluff 1.
-    if x < 1 || y < 1 || x >= world.width - 1 || y >= world.height - 1 {
-        return None;
-    }
-    if world.tile(x, y).is_none() {
-        return None;
-    }
-    if !can_place(world, x, y) {
-        return None;
-    }
-    let colors = [
-        (m::RED, WireColor::Red),
-        (m::GREEN, WireColor::Green),
-        (m::BLUE, WireColor::Blue),
-        (m::YELLOW, WireColor::Yellow),
-    ];
-    if mode & m::CUTTER == 0 {
-        for (bit, color) in colors {
-            if mode & bit != 0 && !world.wires.get(x, y, color) {
-                if *wires_left <= 0 {
-                    return Some(false);
-                }
-                *wires_left -= 1;
-                crate::edit::place_wire(world, x, y, color); // `:3353` etc.
-            }
-        }
-        if mode & m::ACTUATOR != 0
-            && world
-                .tile(x, y)
-                .is_some_and(|t| t.flags & crate::tile::FLAG_ACTUATOR == 0)
-        {
-            if *actuators_left <= 0 {
-                return Some(false);
-            }
-            *actuators_left -= 1;
-            crate::edit::place_actuator(world, x, y); // `:3393`
-        }
-    }
-    if mode & m::CUTTER != 0 {
-        for (bit, color) in colors {
-            if mode & bit != 0
-                && world.wires.get(x, y, color)
-                && crate::edit::kill_wire(world, x, y, color)
-            {
-                cut_cache.0 += 1; // `KillWire`'s cached `NewItem(530)` (`:3399` etc.)
-            }
-        }
-        if mode & m::ACTUATOR != 0 && crate::edit::kill_actuator(world, x, y) {
-            cut_cache.1 += 1; // `KillActuator`'s cached `NewItem(849)` (`:3415`)
-        }
-    }
-    Some(true)
-}
-
-/// `Wiring.MassWireOperationInner` (`Wiring.cs:3235-3327`): the L-shaped
-/// rectangle walk — `dir` true walks the ps column first (ps.Y → pe.Y at
-/// ps.X), then the pe row (ps.X → pe.X at pe.Y); false mirrors it. The
-/// endpoint `pe` runs once more after both legs unless a dry stock halted
-/// the walk (`flag`). The corner `ps` is NOT re-walked (the legs are
-/// half-open `i != num4`), and a zero-length leg skips straight to the
-/// endpoint — the Multicolor Wrench's single-cell click. The caller bills
-/// the `wires_left`/`actuators_left` decrements and drops the `cut_cache`
-/// totals (`Item.DropCache`, `:3325-3326`).
-pub fn mass_wire_operation_inner_alt(
-    world: &mut World,
-    ps: (i32, i32),
-    pe: (i32, i32),
-    dir: bool,
-    mode: u8,
-    wires_left: &mut i32,
-    actuators_left: &mut i32,
-    can_place: &dyn Fn(&World, i32, i32) -> bool,
-    cut_cache: &mut (i32, i32),
-) {
-    let num = (pe.0 - ps.0).signum();
-    let num2 = (pe.1 - ps.1).signum();
-    let mut pt = (0i32, 0i32);
-    let mut halted = false;
-    let mut step = |world: &mut World, pt: (i32, i32), halted: &mut bool| {
-        let outcome = mass_wire_operation_step(
-            world,
-            pt.0,
-            pt.1,
-            mode,
-            wires_left,
-            actuators_left,
-            can_place,
-            cut_cache,
-        );
-        if outcome == Some(false) {
-            *halted = true;
-        }
-    };
-    // The first leg (`:3250-3284`).
-    let (mut i, end, stride) = if dir {
-        pt.0 = ps.0;
-        (ps.1, pe.1, num2)
-    } else {
-        pt.1 = ps.1;
-        (ps.0, pe.0, num)
-    };
-    while i != end {
-        if halted {
-            break;
-        }
-        if dir {
-            pt.1 = i;
-        } else {
-            pt.0 = i;
-        }
-        step(world, pt, &mut halted);
-        i += stride;
-    }
-    // The second leg (`:3285-3319`).
-    let (mut i, end, stride) = if dir {
-        pt.1 = pe.1;
-        (ps.0, pe.0, num)
-    } else {
-        pt.0 = pe.0;
-        (ps.1, pe.1, num2)
-    };
-    while i != end {
-        if halted {
-            break;
-        }
-        if !dir {
-            pt.1 = i;
-        } else {
-            pt.0 = i;
-        }
-        step(world, pt, &mut halted);
-        i += stride;
-    }
-    // `if (!flag) MassWireOperationStep(user, pe, …)` (`:3320-3323`).
-    if !halted {
-        mass_wire_operation_step(
-            world,
-            pe.0,
-            pe.1,
-            mode,
-            wires_left,
-            actuators_left,
-            can_place,
-            cut_cache,
-        );
-    }
-}
-
 // ---------------------------------------------------------------------------
-// The light-toggle family (`WorldGen.TryToggleLight` `WorldGen.cs:72970-73024`
-// → the `Wiring.Toggle*` statics `Wiring.cs:2800-3072`) — the research/95 §4
-// UNIFICATION (W4-c42 union-exec): the base `Wiring` methods (SkipWire-
-// complete, no forced state) and d6's free fns (forced-complete, no SkipWire)
-// were two halves of each C# static; these are the ONE family serving both
-// callers. `forced` is the C# `bool? forcedStateWhereTrueIsOn` (the
-// `!HasValue || !Value != off` gate, verified equivalent to
+// The unified light-toggle family (`WorldGen.TryToggleLight`
+// `WorldGen.cs:73790-73844` → the `Wiring.Toggle*` statics
+// `Wiring.cs:2883-3155`) — research/95 §4 (W4-c42 union-exec): the base
+// `Wiring` methods (SkipWire-complete, no forced state) and d6's free fns
+// (forced-complete, no SkipWire) were two halves of each C# static; these are
+// the ONE family serving both callers. `forced` is the C# `bool?` forced state
+// (the `!HasValue || !Value != off` gate, verified equivalent to
 // `forced.is_none() || forced == Some(off)`); `skips` is the `doSkipWires`
 // out-collector — the `Wiring` method wrappers pass `Some` and insert into
 // `self.skip` (the wire path's `doSkipWires = true`, `Wiring.cs:999`),
-// `try_toggle_light` passes the caller's `skip_wires`. The
-// `NetMessage.SendTileSquare` tails are MP-only, unported.
+// `try_toggle_light` passes the caller's sink (`None` = `skipWires: false`).
+// The `NetMessage.SendTileSquare` tails are MP-only, unported.
 
-/// `Wiring.ToggleTorch` (`Wiring.cs:2903-2918`): the ±66 frameX flip; the
-/// OFF state is `frameX >= 66`. No SkipWire (the C# static has none).
-fn toggle_torch_alt(world: &mut World, x: i32, y: i32, forced: Option<bool>) {
-    let Some(t) = world.tile(x, y) else { return };
-    let off = t.frame_x >= 66;
-    if forced.is_none() || forced == Some(off) {
-        if let Some(t) = world.tile_mut(x, y) {
-            t.frame_x += if t.frame_x < 66 { 66 } else { -66 };
-        }
-    }
-}
-
-/// `Wiring.ToggleCandle` (`Wiring.cs:2920-2933`): the ±18 frameX flip on
-/// ONE cell (the C# writes only the clicked cell); OFF is `frameX > 0`.
-fn toggle_candle_alt(world: &mut World, x: i32, y: i32, forced: Option<bool>) {
-    let Some(t) = world.tile(x, y) else { return };
-    let off = t.frame_x > 0;
-    let delta: i16 = if off { -18 } else { 18 };
-    if forced.is_none() || forced == Some(off) {
-        if let Some(t) = world.tile_mut(x, y) {
-            t.frame_x += delta;
-        }
-    }
-}
-
-/// `Wiring.ToggleLamp` (`Wiring.cs:2935-2961`): the 1×3 floor lamp — the
+/// `Wiring.ToggleLamp` (`Wiring.cs:3018-3044`): the 1×3 floor lamp — the
 /// `frameY / 18` mod-3 anchor decode, the ±18 flip on all three cells;
-/// OFF is the clicked cell's `frameX > 0`. SkipWire ×3 (`:2952-2955`).
-fn toggle_lamp_alt(
+/// OFF is the clicked cell's `frameX > 0`. SkipWire ×3 (`:3038-3041`).
+fn toggle_lamp(
     world: &mut World,
     x: i32,
     y: i32,
@@ -5088,11 +4763,11 @@ fn toggle_lamp_alt(
     }
 }
 
-/// `Wiring.ToggleChandelier` (`Wiring.cs:2963-2998`): the 3×3 chandelier —
+/// `Wiring.ToggleChandelier` (`Wiring.cs:3046-3081`): the 3×3 chandelier —
 /// the mod-3 row/column anchor, the ±54 flip keyed on the ANCHOR's
 /// `frameX % 108 > 0`; the early-return gate form. SkipWire 3×3
-/// (`:2988-2991`, per cell after its write).
-fn toggle_chandelier_alt(
+/// (`:3074-3077`, per cell after its write).
+fn toggle_chandelier(
     world: &mut World,
     x: i32,
     y: i32,
@@ -5125,14 +4800,15 @@ fn toggle_chandelier_alt(
     }
 }
 
-/// `Wiring.ToggleCampFire` (`Wiring.cs:3000-3042`): the 3×2 campfire — the
-/// `TileID.Sets.Campfires` gate, the `% 54 / 18` / `% 36 / 18` anchor, the
-/// `ValidateTileSquareIsActiveAndOfType` gate (a mismatched square kills
-/// its matching cells — the drops ride `drops` out to the caller), the
-/// ±36 frameY flip on the ACTIVE SAME-KIND cells keyed on the anchor's
-/// `frameY >= 36`; the early-return forced gate sits AFTER the validate
-/// (`:3016-3020`). SkipWire 3×2 (`:3030-3033`, per cell BEFORE its write).
-fn toggle_campfire_alt(
+/// `Wiring.ToggleCampFire` (`Wiring.cs:3083-3125`): the 3×2 campfire — the
+/// `TileID.Sets.Campfires` gate (`:3085-3088`), the `% 54 / 18` / `% 36 / 18`
+/// anchor, the `ValidateTileSquareIsActiveAndOfType` gate (`:3095-3098`: a
+/// mismatched square kills its matching cells — the drops ride `drops` out
+/// to the caller), the ±36 frameY flip on the ACTIVE SAME-KIND cells keyed on
+/// the anchor's `frameY >= 36`; the early-return forced gate sits AFTER the
+/// validate (`:3099-3103`). SkipWire 3×2 (`:3113-3116`, per cell BEFORE its
+/// write).
+fn toggle_campfire(
     world: &mut World,
     x: i32,
     y: i32,
@@ -5143,12 +4819,12 @@ fn toggle_campfire_alt(
     let Some(t) = world.tile(x, y) else { return };
     let kind = t.kind;
     if !crate::tiledata::SET_CAMPFIRES.has(kind) {
-        return; // `:3002-3005`
+        return; // `:3085-3088`
     }
     let left = x - (t.frame_x as i32 % 54 / 18);
     let top = y - (t.frame_y as i32 % 36 / 18);
     let mut gen_rng = crate::UnifiedRandom::new(world.seed as i32);
-    if !crate::edit::validate_tile_square(world, left, top, 3, 2, kind, drops, &mut gen_rng) {        return; // `:3012-3015`
+    if !crate::edit::validate_tile_square(world, left, top, 3, 2, kind, drops, &mut gen_rng) {        return; // `:3095-3098`
     }
     let Some(a) = world.tile(left, top) else { return };
     let off = a.frame_y >= 36;
@@ -5171,11 +4847,11 @@ fn toggle_campfire_alt(
     }
 }
 
-/// `Wiring.ToggleFirePlace` (`Wiring.cs:3044-3072`): the 3×2 fireplace —
+/// `Wiring.ToggleFirePlace` (`Wiring.cs:3127-3155`): the 3×2 fireplace —
 /// the anchor decode, the ±54 frameX flip on all six cells keyed on the
 /// anchor's `frameX >= 54`; the early-return gate form. SkipWire 3×2
-/// (`:3060-3063`, per cell BEFORE its write).
-fn toggle_fireplace_alt(
+/// (`:3147-3150`, per cell BEFORE its write).
+fn toggle_fireplace(
     world: &mut World,
     x: i32,
     y: i32,
@@ -5204,11 +4880,11 @@ fn toggle_fireplace_alt(
     }
 }
 
-/// `Wiring.Toggle2x2Light` (`Wiring.cs:2843-2877`): the 2×2 lights
+/// `Wiring.Toggle2x2Light` (`Wiring.cs:2926-2960`): the 2×2 lights
 /// (95/100/126/173/564) — the mod-2 anchor, the ±36 frameX flip on the
 /// four cells keyed on the anchor's `frameX > 0`. SkipWire 2×2
-/// (`:2870-2873`).
-fn toggle_2x2_light_alt(
+/// (`:2951-2957`).
+fn toggle_2x2_light(
     world: &mut World,
     x: i32,
     y: i32,
@@ -5239,10 +4915,10 @@ fn toggle_2x2_light_alt(
     }
 }
 
-/// `Wiring.ToggleLampPost` (`Wiring.cs:2879-2901`): the 1×6 lamp post —
+/// `Wiring.ToggleLampPost` (`Wiring.cs:2962-2984`): the 1×6 lamp post —
 /// `j - frameY / 18` top, the ±18 flip on all six cells; the early-return
-/// gate form. SkipWire per cell (`:2895-2898`, after its write).
-fn toggle_lamp_post_alt(
+/// gate form. SkipWire per cell (`:2978-2981`, after its write).
+fn toggle_lamp_post(
     world: &mut World,
     x: i32,
     y: i32,
@@ -5267,10 +4943,10 @@ fn toggle_lamp_post_alt(
     }
 }
 
-/// `Wiring.ToggleHangingLantern` (`Wiring.cs:2817-2841`): the 1×2 lantern
+/// `Wiring.ToggleHangingLantern` (`Wiring.cs:2900-2924`): the 1×2 lantern
 /// — the mod-2 row anchor, the ±18 flip on both cells. SkipWire ×2
-/// (`:2833-2836`).
-fn toggle_hanging_lantern_alt(
+/// (`:2917-2921`).
+fn toggle_hanging_lantern(
     world: &mut World,
     x: i32,
     y: i32,
@@ -5294,72 +4970,9 @@ fn toggle_hanging_lantern_alt(
     }
 }
 
-/// `Wiring.ToggleHolidayLight` (`Wiring.cs:2800-2815`): the ±54 frameX
-/// flip; OFF is `frameX >= 54`. No SkipWire (the C# static has none).
-fn toggle_holiday_light_alt(world: &mut World, x: i32, y: i32, forced: Option<bool>) {
-    let Some(t) = world.tile(x, y) else { return };
-    let off = t.frame_x >= 54;
-    if forced.is_none() || forced == Some(off) {
-        if let Some(t) = world.tile_mut(x, y) {
-            t.frame_x += if t.frame_x < 54 { 54 } else { -54 };
-        }
-    }
-}
-
-/// `WorldGen.TryToggleLight` (`WorldGen.cs:72970-73024`): the light-source
-/// dispatch — inactive cells refuse; the torch set (`TileID.Sets.Torches`
-/// = {4}, `TileID.cs:615`), the campfire set ({215}, `:616`), then the
-/// kind switch (the candles 33/49/174/372/646, the fireplace 405, the 2×2
-/// lights 95/100/126/173/564, the lamp post 92, the chandelier 34, the
-/// floor lamp 93, the hanging lantern 42, the holiday light 149). Returns
-/// whether a toggle family ran. `drops` collects the campfire validate's
-/// mismatch kills (the caller spawns them). d6's unique dispatch, kept
-/// and re-pointed at the unified family (research/95 §4): `skip_wires`
-/// now feeds the family's skips out-collector — the collected cells are
-/// discarded here because no free-fn caller owns a flood skip set (the
-/// gun streams pass false; a future wired caller drains the vec — the
-/// §8.5 seam is structurally closed, only the sink is pending).
-pub fn try_toggle_light_alt(
-    world: &mut World,
-    x: i32,
-    y: i32,
-    forced: Option<bool>,
-    skip_wires: bool,
-    drops: &mut Vec<crate::edit::ObjectDrop>,
-) -> bool {
-    let Some(t) = world.tile(x, y) else { return false };
-    if !t.active() {
-        return false;
-    }
-    let mut local_skips = Vec::new();
-    let sink = if skip_wires { Some(&mut local_skips) } else { None };
-    let kind = t.kind;
-    if crate::tiledata::SET_TORCHES.has(kind) {
-        toggle_torch(world, x, y, forced);
-        return true;
-    }
-    if crate::tiledata::SET_CAMPFIRES.has(kind) {
-        toggle_campfire_alt(world, x, y, forced, sink, drops);
-        return true;
-    }
-    // Each arm moves `sink` — the arms are exclusive (one family runs).
-    match kind {
-        33 | 49 | 174 | 372 | 646 => toggle_candle(world, x, y, forced),
-        405 => toggle_fireplace_alt(world, x, y, forced, sink),
-        95 | 100 | 126 | 173 | 564 => toggle_2x2_light_alt(world, x, y, forced, sink),
-        92 => toggle_lamp_post_alt(world, x, y, forced, sink),
-        34 => toggle_chandelier_alt(world, x, y, forced, sink),
-        93 => toggle_lamp_alt(world, x, y, forced, sink),
-        42 => toggle_hanging_lantern_alt(world, x, y, forced, sink),
-        149 => toggle_holiday_light(world, x, y, forced),
-        _ => return false,
-    }
-    true
-}
-
-/// `ItemID.Sets.ItemsThatShouldNotBeInInventory` (`ItemID.cs:345`): the
+/// `ItemID.Sets.ItemsThatShouldNotBeInInventory` (`ID/ItemID.cs:70`): the
 /// hearts/stars/mana pickups, the seasonal souls and the Defender Medals —
-/// the hopper never grabs them (`Wiring.cs:2612`/`:2667`). ONE copy: the
+/// the hopper never grabs them (`Wiring.cs:2692`/`:2748`). ONE copy: the
 /// app hopper's old `HOPPER_BANNED` list aliases this (the keep-one rule).
 pub const ITEMS_THAT_SHOULD_NOT_BE_IN_INVENTORY: &[u16] = &[
     58, 184, 1734, 1735, 1867, 1868, 3453, 3454, 3455, 4143, 5013, 6135, 6136,
@@ -6315,21 +5928,45 @@ mod teleport_tests {
         assert_eq!(w.tile(10, 9).unwrap().liquid, 0, "the corner emptied");
     }
 
+    #[test]
     fn the_pump_registration_caps_at_19() {
         let mut w = world();
-        // 24 pump tiles on one wire line: the queues cap at 19 per pass.
+        // 24 input pumps (142) on one wire line at y = 20, each holding 50
+        // water; the output pump (143) sits below at (10, 24), wired down
+        // from the line. The trip seed is the switch at (9, 20) — a seed
+        // tile is SkipWire'd, so it must not be a pump itself.
         for x in 10..34 {
-            put_pump(&mut w, x, 10, 142, 0, false);
+            put_pump(&mut w, x, 20, 142, 50, false);
         }
+        put_pump(&mut w, 10, 24, 143, 0, false);
+        for y in 21..24 {
+            w.wires.set(10, y, WireColor::Red, true);
+        }
+        put_device(&mut w, 9, 20, 135, 0, 0);
+        w.wires.set(9, 20, WireColor::Red, true);
         let mut wiring = Wiring::new();
-        wiring.trip_wire(&mut w, 10, 10, 1, 1);
-        // The queues are drained per pass; probe via the next transfer — the
-        // observable: only the first 19 in-pump tiles participate. The
-        // internal state is private; assert through behaviour: place 24 in
-        // pumps, all over water — 19 transfer per pass.
-        let full = 0;
-        let _ = full;
-        // (the 19-cap is asserted structurally by `Wiring.cs:2070/2094`)
+        wiring.trip_wire(&mut w, 9, 20, 1, 1);
+        // The per-pass queues cap at 19 entries (`_numInPump >= 19` /
+        // `_numOutPump >= 19`, `Wiring.cs:2135` / `:2168`): 4 corners per
+        // pump tile fill the in queue after 5 pumps + 3 corners of the
+        // sixth.
+        assert_eq!(wiring.in_pumps.len(), 19, "the in-pump queue caps at 19 entries");
+        assert_eq!(wiring.out_pumps.len(), 4, "the single out pump registers its 4 corners");
+        // Pumps x = 10..=14 hold those 19 entries and drain into the out
+        // body (5 × 50 = 250 water; the duplicated left-corner entries are
+        // already empty by then); pump x = 15 onward is never registered and
+        // keeps its water.
+        for x in 10..=14 {
+            assert_eq!(w.tile(x, 20).unwrap().liquid, 0, "registered in pump {x} drained");
+        }
+        for x in 15..34 {
+            assert_eq!(w.tile(x, 20).unwrap().liquid, 50, "uncapped in pump {x} keeps its water");
+        }
+        let out: u32 = [(9, 24), (10, 24), (9, 23), (10, 23)]
+            .iter()
+            .map(|&(x, y)| u32::from(w.tile(x, y).unwrap().liquid))
+            .sum();
+        assert_eq!(out, 250, "only the 19 registered entries transferred");
     }
 
     #[test]
@@ -6459,6 +6096,8 @@ mod statue_tests {
                 y: ANCHOR_Y - 12,
                 npc_id: 1,
                 cap_ids: &[],
+                cap_x: ANCHOR_X,
+                cap_y: ANCHOR_Y,
             }]
         );
         // `CheckMech(30)`: the second trip within 30 ticks is suppressed.
@@ -6485,6 +6124,8 @@ mod statue_tests {
                 y: ANCHOR_Y,
                 npc_id: 2,
                 cap_ids: &[],
+                cap_x: ANCHOR_X,
+                cap_y: ANCHOR_Y,
             }]
         );
     }

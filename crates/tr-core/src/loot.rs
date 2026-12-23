@@ -2243,6 +2243,61 @@ impl DropCondition for Cond {
     }
 }
 
+impl Cond {
+    /// `IItemDropRuleCondition.CanShowItemDropInUI` (`Conditions.cs`) — the
+    /// per-condition predicate `ItemDropBestiaryInfoElement.ShouldShowItem`
+    /// (`ItemDropBestiaryInfoElement.cs:31-46`) ANDs over a drop row. The
+    /// condition's own override verbatim over the live world state: `flags`
+    /// carries the world/seed fields (`hard_mode`, `crimson_world`,
+    /// `remix_seed`, `tenth_anniversary`, `dont_starve`, `skyblock`,
+    /// `mechdusa`), `expert`/`master` are `Main.expertMode`/`Main.masterMode`
+    /// (`Main.cs:2897-2899`), `difficulty` is `Main.Difficulty` (`Main.cs:2901`)
+    /// and `extra_gel` is `SpecialSeedFeatures.ShouldDropExtraGel`. Every
+    /// condition not matched here returns `true` in the C#.
+    pub fn can_show_item_drop_in_ui(
+        self,
+        flags: &LootFlags,
+        expert: bool,
+        master: bool,
+        extra_gel: bool,
+        difficulty: f32,
+    ) -> bool {
+        match self {
+            Cond::NotExpert => !expert,
+            Cond::IsExpert => expert,
+            Cond::IsMasterMode => master,
+            Cond::NotMasterMode => !master,
+            Cond::DropExtraGel => extra_gel,
+            Cond::NotDropExtraGel => !extra_gel,
+            Cond::Easymode => !flags.hard_mode,
+            Cond::LegacyHack_IsBossAndExpert => expert,
+            Cond::LegacyHack_IsBossAndNotExpert => !expert,
+            Cond::IsCrimsonAndNotExpert => flags.crimson_world && !expert,
+            Cond::IsCorruptionAndNotExpert => !flags.crimson_world && !expert,
+            Cond::RemixSeed => flags.remix_seed,
+            Cond::NotRemixSeed => !flags.remix_seed,
+            Cond::NotRemixSeedHardmode => !flags.remix_seed && flags.hard_mode,
+            Cond::RemixSeedHardmode => flags.remix_seed && flags.hard_mode,
+            Cond::RemixSeedEasymode => flags.remix_seed && !flags.hard_mode,
+            Cond::NotRemixSeedEasymode => !flags.remix_seed && !flags.hard_mode,
+            Cond::TenthAnniversaryIsUp => flags.tenth_anniversary,
+            Cond::TenthAnniversaryIsNotUp => !flags.tenth_anniversary,
+            Cond::DontStarveIsUp => flags.dont_starve,
+            Cond::DontStarveIsNotUp => !flags.dont_starve,
+            Cond::SkyblockIsUp => flags.skyblock,
+            // `Conditions.SkyblockIsUpNoSickle.CanShowItemDropInUI` = false.
+            Cond::SkyblockIsUpNoSickle => false,
+            Cond::MechdusaKill => flags.mechdusa,
+            // `Main.Difficulty >= GameDifficultyLevel.Legendary` (4f).
+            Cond::RedHatSkeletron => difficulty >= 4.0,
+            // `Conditions.EyeOfCthulhuDefeatedAndNoAltarsInWorld`
+            // (`Conditions.cs:1433`) returns false unconditionally.
+            Cond::EyeOfCthulhuDefeatedAndNoAltarsInWorld => false,
+            _ => true,
+        }
+    }
+}
+
 /// A boxed condition for the data rules.
 pub fn cond(kind: Cond) -> Box<dyn DropCondition> {
     Box::new(kind)

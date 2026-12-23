@@ -1172,10 +1172,11 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
                 }
                 if let Some((ax, ay)) = altar {
                     if ax > 0 && ay > 0 {
+                        // `WorldGen.SolidTile` (`WorldGen.cs:70872-70893`), the
+                        // full predicate (`:70880`): active, solid, not
+                        // solid-top, not half-brick, slopeless, not actuated.
                         let solid = |x: i32, y: i32| {
-                            app.world.tile(x, y).is_some_and(|t| {
-                                t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind)
-                            })
+                            tr_core::edit::solid_tile(&app.world, x, y)
                         };
                         let mut above = ay - 15;
                         let mut below = ay - 15;
@@ -1216,6 +1217,13 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
             // counterpart and must always produce the boss its row names (the
             // King Slime fallback above), so with no bobber the row falls back
             // to the debug bottom-centre anchor instead of the C# `return`.
+            //
+            // `NPC.cs:81516-81520`: `if (!player.active || player.dead)
+            // return;` — the arm refuses a dead/absent local player before
+            // the bobber scan.
+            if !app.player.as_ref().is_some_and(|p| !p.dead) {
+                return;
+            }
             let mut anchor = (x_px + 8.0, y_px);
             let owner = app.local_id as u8;
             let bobber = app.projectiles.slots().iter().find(|p| {
@@ -1263,6 +1271,13 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
             // `NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:81749`): the tile anchor
             // `(x*16+8, y*16)` is the bottom-centre, so the top-left is
             // `(x*16+8 - w/2, y*16 - h)` (the `spawn_on_player` convention).
+            //
+            // Documented port-only deviation: the F3 workbench has no C#
+            // counterpart and must always produce the boss its row names, so
+            // the generic row deliberately skips `NPC.SpawnOnPlayer`'s
+            // spawn-area scan (`NPC.cs:81542-81611`: 500x50 attempts, 200x30
+            // for 82/316, `Main.rand` draws, spawning nothing when no spot is
+            // found) and places the boss at the fixed debug anchor instead.
             let (w, h) = kind.size();
             let mut b = Npc::new(kind, x_px + 8.0 - w * 0.5, y_px - h, 1, 0.0);
             b.hp = b.max_hp;
@@ -1305,7 +1320,31 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
             );
         }
     }
+    // `NPC.SpawnBoss`'s MechaMayhem bookends (`NPC.cs:81643-81647`,
+    // `:81661-81664`): the four mech types clear the run BEFORE the spawn and
+    // re-arm it after (the new boss joins the scan). Mirror
+    // `world_sim/npcs.rs`'s SpawnBoss path: `_Clear` reads the live roster
+    // before the push, `_Start` reads it after.
+    let is_mech = matches!(npc_type, 125 | 126 | 127 | 134);
+    if is_mech {
+        let ids: Vec<i32> = app
+            .npcs
+            .iter()
+            .filter(|n| n.hp > 0)
+            .map(|n| n.kind.net_id())
+            .collect();
+        app.achievements.mecha_mayhem_clear(ids.into_iter());
+    }
     app.npcs.extend(spawned);
+    if is_mech {
+        let ids: Vec<i32> = app
+            .npcs
+            .iter()
+            .filter(|n| n.hp > 0)
+            .map(|n| n.kind.net_id())
+            .collect();
+        app.achievements.mecha_mayhem_start(ids.into_iter());
+    }
 }
 
 fn world_click(app: &mut App, row: usize) {
@@ -1331,7 +1370,23 @@ fn world_click(app: &mut App, row: usize) {
             // exactly like a natural start. Off is the dawn clear
             // (`:67228`, the only place vanilla lowers the flag).
             if app.world.blood_moon {
+                // `Main.cs:67224-67233`: the dawn clear credits BLOODBATH
+                // (`AchievementsHelper.NotifyProgressionEvent(5)`, host/SP
+                // only: `netMode != 1`) before lowering the flag, then
+                // `Main.stopMoonEvent()` ends the moon event (flag clears
+                // unconditional, point/wave resets host/SP only — the same
+                // tail `world_sim/clock.rs`'s `apply_start_day` runs).
+                let is_client = app.is_client();
+                if !is_client {
+                    let _ = app.notify_progression_net(5);
+                }
                 app.world.blood_moon = false;
+                if is_client {
+                    app.world.pumpkin_moon = false;
+                    app.world.snow_moon = false;
+                } else {
+                    app.world.stop_moon_event();
+                }
             } else {
                 app.world.start_blood_moon();
                 // `Main.cs:67193`: the hit body credits progression 4

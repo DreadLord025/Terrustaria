@@ -20,10 +20,10 @@
 //!   `projectile_dust::style87_clinger_curtain_482`, not by this arm.
 //!
 //! The supporting seams (the C# sites outside `AI()`):
-//! * the CursedInferno debuff — `StatusNPC`'s 482 arm (`:11665-11668`):
+//! * the CursedInferno debuff — `StatusNPC`'s 482 arm (`:11605-11608`):
 //!   buff 39 for 420 ticks.
-//! * the flyer half-damage — `Damage_PVE_Inner`'s 482 clause (`:12951-
-//!   12954`): `dmg /= 2` against aiStyle-6/37 NPCs.
+//! * the flyer half-damage — `Damage_PVE_Inner`'s 482 clause (`:12910-
+//!   12913`): `dmg /= 2` against aiStyle-6/37 NPCs.
 //!
 //! Movement: the wall pins `position.Y` every tick and the micro-velocity
 //! X is negligible; the C# `UpdatePosition` (`:20445`) adds the velocity
@@ -35,9 +35,6 @@
 //! internals (`Dust.cs:177,178,179,180,182,197`) plus the type-75
 //! `Next(-10, 6)` (`Dust.cs:223`).
 //!
-//! Code-only round (W4-d9): the witness tests below are WRITTEN NOT RUN.
-
-#![allow(dead_code)] // wiring deferred (W4-d9, code-only mode)
 
 use crate::npc::Npc;
 use crate::projectile::{Projectile, CLINGER_STAFF};
@@ -68,8 +65,8 @@ pub(crate) fn ai_clinger_staff(p: &mut Projectile, owner_center_x: f32, sibling_
     p.direction = if center_x(p) > owner_center_x { 1 } else { -1 };
     // `:32425` — the micro-velocity.
     p.vel.x = p.direction as f32 * 1e-6;
-    // `:32426-32436` — the keep-one sibling kill (owner-gated in C#; the
-    // pool's local-owner gate folds true for the single-player port).
+    // `:32426-32436` — the keep-one sibling kill (gated to the local owner
+    // in C#; the pool's scan applies the same `owner == local_owner` gate).
     if sibling_kill {
         kill(p);
         return;
@@ -78,11 +75,19 @@ pub(crate) fn ai_clinger_staff(p: &mut Projectile, owner_center_x: f32, sibling_
     // `projectile_dust::style87_clinger_curtain_482`).
 }
 
-/// The keep-one sibling scan (`Projectile.cs:32426-32436`): an active
+/// The keep-one sibling scan (`Projectile.cs:32426-32436`): only the local
+/// owner's wall scans (`if (owner == Main.myPlayer)`); then an active
 /// same-type same-owner projectile with a HIGHER timeLeft kills this one.
 /// `who_am_i` is this slot's index. The pool calls it with the slot array.
-pub(crate) fn clinger_staff_sibling_kill(slots: &[Projectile], who_am_i: usize) -> bool {
+pub(crate) fn clinger_staff_sibling_kill(
+    slots: &[Projectile],
+    who_am_i: usize,
+    local_owner: u8,
+) -> bool {
     let me = &slots[who_am_i];
+    if me.owner != local_owner {
+        return false;
+    }
     slots.iter().enumerate().any(|(i, other)| {
         other.active
             && i != who_am_i
@@ -92,13 +97,13 @@ pub(crate) fn clinger_staff_sibling_kill(slots: &[Projectile], who_am_i: usize) 
     })
 }
 
-/// `StatusNPC`'s type-482 arm (`Projectile.cs:11665-11668`): CursedInferno
+/// `StatusNPC`'s type-482 arm (`Projectile.cs:11605-11608`): CursedInferno
 /// (buff 39) for 420 ticks. Called from the damage walk's StatusNPC seam.
 pub(crate) fn clinger_staff_status_npc(npc: &mut Npc) {
     npc.buffs.add_buff(39, 420);
 }
 
-/// `Damage_PVE_Inner`'s type-482 clause (`Projectile.cs:12951-12954`): the
+/// `Damage_PVE_Inner`'s type-482 clause (`Projectile.cs:12910-12913`): the
 /// wall halves its damage against aiStyle-6/37 NPCs (the flyers). Returns
 /// the adjusted damage.
 pub(crate) fn clinger_staff_damage(p: &Projectile, npc: &Npc, dmg: i32) -> i32 {
@@ -138,7 +143,7 @@ mod tests {
         p
     }
 
-    /// The row matches `SetDefaults` verbatim (`Projectile.cs:5572-5586`).
+    /// The row matches `SetDefaults` verbatim (`Projectile.cs:5610-5624`).
     #[test]
     fn w4_d9_the_clinger_row_matches_set_defaults() {
         let d = proj_data(CLINGER_STAFF).unwrap();
@@ -193,8 +198,18 @@ mod tests {
         let mut newer = proj();
         newer.time_left = 200;
         let slots = vec![older.clone(), newer.clone()];
-        assert!(clinger_staff_sibling_kill(&slots, 0), "the older wall dies");
-        assert!(!clinger_staff_sibling_kill(&slots, 1), "the newer wall lives");
+        assert!(clinger_staff_sibling_kill(&slots, 0, 0), "the older wall dies");
+        assert!(!clinger_staff_sibling_kill(&slots, 1, 0), "the newer wall lives");
+        // `if (owner == Main.myPlayer)`: a remote-owned wall never scans.
+        let mut remote_older = older.clone();
+        remote_older.owner = 3;
+        let mut remote_newer = newer.clone();
+        remote_newer.owner = 3;
+        let remote = vec![remote_older, remote_newer];
+        assert!(
+            !clinger_staff_sibling_kill(&remote, 0, 0),
+            "a remote owner's wall is not scanned"
+        );
         let _ = (&mut older, &mut newer);
     }
 

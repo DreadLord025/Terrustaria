@@ -1,30 +1,30 @@
 //! The item tooltip's SECOND half — `Main.MouseText_DrawItemTooltip_GetLinesInfo`
 //! from the material row's tail through the bestiary notes
-//! (`Main.cs:20937-21342`), the gate repairs the first half's rows need
-//! (`:20669`/`:20717`/`:20753-20765`/`:20816-20826`/`:20876-20887`/
-//! `:20919-20935`) and the name-colour override (`:20328-20332` +
-//! `GetItemNameColor` `:20557-20629`). The first half (the hover name through
+//! (`Main.cs:21029-21761`), the gate repairs the first half's rows need
+//! (`:21072`/`:21121-21155`/`:21158-21206`/`:21220-21231`/`:21280-21297`/
+//! `:21324-21340`) and the name-colour override (`:20756` +
+//! `GetItemNameColor` `:20955-21027`). The first half (the hover name through
 //! the material row, S1-E-20) stays in `tooltip.rs`; this module owns every
 //! line-kind after it plus the shared context the rows read.
 //!
 //! Deferred, cited (ANALYSIS "The tooltip lines' second half (W4-f28)"):
-//! the loadout SharedFrom row (`:20640-20643` — `GetSharedLoadoutItem`
+//! the loadout SharedFrom row (`:21040-21042` — `GetSharedLoadoutItem`
 //! unported; the rest of the loadout head IS live, the e16 salvage per
-//! research/128 §5-e16.4), the Journey research rows (`:21318-21333` — no
+//! research/128 §5-e16.4), the Journey research rows (`:21736-21749` — no
 //! sacrifice tracker
-//! wired into the session), the bestiary-notes rows (`:21334-21342` —
+//! wired into the session), the bestiary-notes rows (`:21752-21760` —
 //! `Item.BestiaryNotes` is only written by `UIBestiaryInfoItemLine.cs:155`,
 //! whose hover line is unported), the shop lines
-//! (`MouseText_DrawItemTooltip_AddShopLines`, `:20448-20555` — the recorded
-//! S1-P-i44 chrome follow-up), `NewCraftingUI.AddTooltipLines` (`:20363-20366`)
-//! and the yoyo-logo draw arm (`:20408-20439` — the row's " " placeholder is
+//! (`MouseText_DrawItemTooltip_AddShopLines`, `:20845-20953` — the recorded
+//! S1-P-i44 chrome follow-up), `NewCraftingUI.AddTooltipLines` (`:20759-20762`)
+//! and the yoyo-logo draw arm (`:20804-20843` — the row's " " placeholder is
 //! emitted; the OneDropLogo texture pass is render work).
 
 use crate::itemdata::ItemDef;
 
-use super::tooltip::{item_name_color, player_crit};
+use super::tooltip::player_crit;
 
-/// `Main.cs:20634-20635` — the prefix rows' negative/positive colours:
+/// `Main.cs:21033-21034` — the prefix rows' negative/positive colours:
 /// `color = (190, 120, 120)`, `color2 = (120, 190, 120)`.
 pub(crate) const PREFIX_NEGATIVE: [f32; 4] = [190.0 / 255.0, 120.0 / 255.0, 120.0 / 255.0, 1.0];
 pub(crate) const PREFIX_POSITIVE: [f32; 4] = [120.0 / 255.0, 190.0 / 255.0, 120.0 / 255.0, 1.0];
@@ -175,43 +175,19 @@ pub fn hover_stats(d: &ItemDef, prefix: u16) -> crate::prefix::PrefixedStats {
     crate::prefix::prefixed_stats_of(d, prefix)
 }
 
-/// The name row's colour (`Main.cs:20328-20332` + `GetItemNameColor`
-/// `:20557-20629`): an expert item overrides `rare` to −12 (the disco
-/// cycle); −13 is the master pulse `(255, (byte)(masterColor * 200f), 0)`.
+/// The name row's colour (`Main.cs:20756` + `GetItemNameColor`
+/// `:20955-21027`): an expert item overrides `rare` to −12 (`:20725-20728`,
+/// the disco cycle); −13 is the master pulse `(255, (byte)(masterColor * 200f), 0)`.
 /// `diff` 1/2 are the mediumcore/hardcore CHARACTER colours (`Main.mcColor`
-/// `(1, 0.6, 0)` / `Main.hcColor` `(1, 0.15, 0.1)`, `Main.cs:66765-66766`) —
-/// the LAST overrides, after every rarity arm (`:20620-20627`). The item
-/// tooltip's own call passes 0 (`DrawInterface_33_MouseText`, `:45419`);
+/// `(1, 0.6, 0)` / `Main.hcColor` `(1, 0.15, 0.1)`, `Main.cs:984-986`) —
+/// the LAST overrides, after every rarity arm (`:21018-21025`). The item
+/// tooltip's own call passes 0 (`DrawInterface_33_MouseText`, `:46588-46592`);
 /// the stealthed-remote-player hover passes `player.difficulty`
-/// (`DrawMouseOver`, `:42934`) — that hover is unported, so the parameter
+/// (`DrawMouseOver`, `:44068`) — that hover is unported, so the parameter
 /// stays 0 at every live call site, but the arms are the C#'s own.
 pub fn tooltip_name_color(rare: i32, expert: bool, diff: u8, world: &TooltipWorld) -> [f32; 4] {
     let rare = if expert { -12 } else { rare };
-    let base = match rare {
-        -13 => [1.0, (world.master_color * 200.0) as u8 as f32 / 255.0, 0.0, 1.0],
-        -12 => [
-            world.disco[0] as f32 / 255.0,
-            world.disco[1] as f32 / 255.0,
-            world.disco[2] as f32 / 255.0,
-            1.0,
-        ],
-        _ => item_name_color(rare),
-    };
-    // `:20620-20627` — the diff overrides win over every rarity colour.
-    match diff {
-        // `Main.mcColor = new Color(1f, 0.6f, 0f)` (`Main.cs:66765`) — the
-        // `Color(float…)` ctor packs the channel bytes (`(uint)(c*255f)`),
-        // so store the quantised byte, as the `-13` arm above does.
-        1 => [1.0, (0.6f32 * 255.0) as u8 as f32 / 255.0, 0.0, 1.0],
-        // `Main.hcColor = new Color(1f, 0.15f, 0.1f)` (`:66766`).
-        2 => [
-            1.0,
-            (0.15f32 * 255.0) as u8 as f32 / 255.0,
-            (0.1f32 * 255.0) as u8 as f32 / 255.0,
-            1.0,
-        ],
-        _ => base,
-    }
+    super::tooltip::item_name_color_dyn(rare, diff, world)
 }
 
 /// The gate repairs + the second half's rows, in the C#'s emission order.

@@ -3047,6 +3047,7 @@ pub(crate) fn draw_tiles(
                             &mut gen_rng,
                             params.disco,
                             dust,
+                            gore,
                             orb_ctx,
                             world,
                             &players[..],
@@ -3489,6 +3490,7 @@ pub(crate) fn draw_tiles(
                                 &mut gen_rng,
                                 params.disco,
                                 dust,
+                                gore,
                                 orb_ctx,
                                 world,
                                 &players[..],
@@ -3640,6 +3642,21 @@ pub(crate) fn draw_tiles(
                         && !crate::render::multi_tile_grass::cattail_should_draw(world, tx, ty)
                     {
                         // No registered object -> no `_rand.Next(4)` roll.
+                        None
+                    } else if tile.kind != 519
+                        && crate::render::multi_tile_grass::is_multi_tile_grass_kind(tile.kind)
+                        && !crate::render::multi_tile_grass::multi_tile_grass_registered(
+                            world,
+                            tile.kind,
+                            tx,
+                            ty,
+                            tile.frame_x,
+                            tile.frame_y,
+                        )
+                    {
+                        // c20101/c20102: unregistered/orphan MultiTileGrass cell
+                        // (C# `continue`s it with no special point,
+                        // `TileDrawing.cs:611-692`) -> no roll.
                         None
                     } else {
                         let hit_s = leaf_rng.next(4) == 0;
@@ -3811,6 +3828,7 @@ pub(crate) fn draw_tiles(
                                     &mut gen_rng,
                                     params.disco,
                                     dust,
+                                    gore,
                                     orb_ctx,
                                     world,
                                     &players[..],
@@ -4007,6 +4025,24 @@ pub(crate) fn draw_tiles(
                     // (no object, no roll).
                     if tile.kind == 519
                         && !crate::render::multi_tile_grass::cattail_should_draw(world, tx, ty)
+                    {
+                        continue;
+                    }
+                    // c20101/c20102: every other MultiTileGrass kind registers
+                    // only when its frame satisfies the `TileDrawing.cs:611-692`
+                    // tuple and the reconstructed top-left is an active
+                    // registered origin; the switch `continue`s an
+                    // unregistered/orphan cell before `DrawSingleTile`, so it
+                    // draws nothing.
+                    if tile.kind != 519
+                        && !crate::render::multi_tile_grass::multi_tile_grass_registered(
+                            world,
+                            tile.kind,
+                            tx,
+                            ty,
+                            tile.frame_x,
+                            tile.frame_y,
+                        )
                     {
                         continue;
                     }

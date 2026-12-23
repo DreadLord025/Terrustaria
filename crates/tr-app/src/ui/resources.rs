@@ -861,17 +861,22 @@ pub(crate) fn banner_hover_names(npc_banner_buff: &[bool]) -> Vec<String> {
     out
 }
 
-/// `MouseTextInner`'s rarity colour table (`Main.cs:20245-20310`) — the
+/// `MouseTextInner`'s rarity colour table (`Main.cs:20538-20609`) — the
 /// `MouseTextHackZoom` flavour the buff hover passes its `rare` through. It
-/// matches the item-name table (`tooltip::item_name_color`) except for `-10`,
-/// the melee-buff green `(65, 255, 110)` (`:20259-20262`), which the item
+/// matches the item-name table (`tooltip::item_name_color_dyn`) except for `-10`,
+/// the melee-buff green `(65, 255, 110)` (`:20550-20553`), which the item
 /// table never uses.
 fn mouse_text_color(rare: i32) -> [f32; 4] {
     match rare {
         -10 => [65.0 / 255.0, 255.0 / 255.0, 110.0 / 255.0, 1.0],
-        // `-13` (master) and `-12` (disco) read `Main.masterColor` /
-        // `Main.Disco*` — documented drops, no such port global.
-        _ => crate::ui::tooltip::item_name_color(rare),
+        // `-13` (master) and `-12` (disco) read the `TooltipWorld` master/disco
+        // state (`Main.cs:20538-20545`); the buff hover carries no live world,
+        // so it sees the `Main.Initialize` stock.
+        _ => crate::ui::tooltip::item_name_color_dyn(
+            rare,
+            0,
+            &crate::ui::tooltip_lines2::TooltipWorld::STOCK,
+        ),
     }
 }
 

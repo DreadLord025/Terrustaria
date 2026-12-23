@@ -1,10 +1,10 @@
 //! The world-chest entity, its store operations and its open/close +
 //! locking interaction (M3-CHEST-UI phases 1-2): `Main.chest`'s entity, the
 //! statics over it and the `Player.cs` chest branch, ported from
-//! `decompiled/Terraria` (1.4.5.8).
+//! `decompiled/Terraria` (1.4.6.2).
 //!
 //! Shape: the C# store operations are statics over `Main.chest`
-//! (`Main.cs:66994`, `new Chest[8000]`) — the port keeps that shape with
+//! (`Main.cs:1734`, `new Chest[8000]`) — the port keeps that shape with
 //! free functions over the app's `App.world_chests: Vec<WorldChest>` (the
 //! field's frozen `Vec` + element shape come from the existing
 //! `world_sim/editing.rs` break-refusal closure and its stocked-chest test,
@@ -15,15 +15,15 @@
 //! ([`EMPTY_SLOT`]), and there are no trailing airs — except the browsed
 //! chest, whose 40-slot window [`open_chest`] materializes (the C#
 //! `Chest.item[]` shape the transfer free-slot walks scan; the craft drain's
-//! tail fold re-tidies it on a full drain). Entries are created lazily on
-//! the first open ([`try_open_chest_at_cursor`]); placement-time creation is
-//! unreachable without `editing.rs` edits (deviation recorded for
-//! `docs/ANALYSIS.md`).
+//! tail fold re-tidies it on a full drain). The right-click path only looks
+//! the entry up (`Chest.FindChest`, `Player.cs:33541-33548`: a miss consumes
+//! the click and opens nothing — no create-on-miss); the entry is owned by
+//! the placement / load / net-apply paths (`Chest.AfterPlacement_Hook`).
 //!
 //! Out of this phase: the panel (phase 3), slot clicks (phase 4), rename +
 //! the `Main.editChest` flush arm of the open path (phase 5), contents-drop
 //! on break, banks (M3-STORE-1), worldgen loot (M5-CHEST-gen). The `.wld`
-//! persistence (`WorldFile.SaveChests:1606` / `LoadChests:2723`) landed with
+//! persistence (`WorldFile.SaveChests:1632` / `LoadChests:2754`) landed with
 //! M6-SAVE-1 phase 3: the entity now owns its `name`/`maxItems`
 //! ([`WorldChest`]) and [`from_wld`]/[`to_wld`] are the app-side seam the
 //! world-file wiring (phase 7) calls.
@@ -41,8 +41,8 @@ use tr_core::{TILE_PX, World};
 use tr_core::tile_entities::{TeData, TeItem, TeKind};
 use tr_core::wld::sections::{WldChest, WldChestSlot};
 
-/// `Main.maxChests` (`Main.cs:1033`), the array size (`Main.cs:66994`) and the
-/// scan bound baked into `Chest.FindEmptyChest` (`Chest.cs:524`).
+/// `Main.maxChests` (`Main.cs:1116`), the array size (`Main.cs:1734`) and the
+/// scan bound baked into `Chest.FindEmptyChest` (`Chest.cs:518`).
 pub(crate) const MAX_CHESTS: usize = 8000;
 
 /// `Chest.DefaultMaxItems` (`Chest.cs:64`). A chest carries the default until
@@ -1241,7 +1241,7 @@ pub(crate) fn unlock_chest(world: &mut World, x: i32, y: i32, plant_boss: bool) 
             return false;
         }
     }
-    // `Chest.cs:352-407` — the style table (`num2 = frameX / 36`).
+    // `Chest.cs:348-403` — the style table (`num2 = frameX / 36`).
     let (kind, style) = {
         let t = world.tile(x, y).expect("the origin tile was just checked");
         (t.kind, t.frame_x / 36)
@@ -1251,36 +1251,37 @@ pub(crate) fn unlock_chest(world: &mut World, x: i32, y: i32, plant_boss: bool) 
             2 | 4 | 36 | 38 | 40 => 36,
             23..=27 => {
                 if !plant_boss {
-                    return false; // `Chest.cs:376-379`
+                    return false; // `Chest.cs:372-375`
                 }
                 180
             }
-            _ => return false, // `Chest.cs:390-391`
+            _ => return false, // `Chest.cs:386-387`
         },
         467 => {
             if style != 13 {
-                return false; // `Chest.cs:406`
+                return false; // `Chest.cs:391,402`
             }
             if !plant_boss {
-                return false; // `Chest.cs:397-400`
+                return false; // `Chest.cs:393-396`
             }
             36
         }
-        // `Chest.cs:357-407` — the outer switch has no `default`: a tile kind
+        // `Chest.cs:353-403` — the outer switch has no `default`: a tile kind
         // other than 21/467 leaves `num` at 0, so the shift is a no-op and
         // the call still answers true (the sound/loop run either way).
         _ => 0,
     };
-    // `Chest.cs:409-424` — every 2×2 tile of the chest's type shifts.
+    // `Chest.cs:404-421` — every 2×2 tile of the chest's type shifts.
     shift_chest_frames(world, x, y, kind, -shift);
     true
 }
 
-/// `Chest.Lock` (`Chest.cs:428-496`): the mirror shift (`+36`, or `+180` for
+/// `Chest.Lock` (`Chest.cs:424-492`): the mirror shift (`+36`, or `+180` for
 /// the Plantera-gated styles 18-22; tile 467 style 12 → 13, gated —
-/// `Chest.cs:454`/:472). Its player-side caller (the lock-item use arm,
-/// `Player.cs:41651`) stays out — it is an `editing.rs` tile-use path
-/// (PHYS-7's file); the function is ported + tested for the DW-2.5 table.
+/// `Chest.cs:450`/:468). Its player-side caller (the lock-item use arm,
+/// `Player.cs:42002-42062` `PlaceThing_LockChest`, called from `PlaceThing`
+/// `:39982`) is the `editing.rs` tile-use path; the function is ported +
+/// tested for the DW-2.5 table.
 /// An unknown tile kind shifts by 0 and answers true (the C# outer switch
 /// has no `default`); the net callers fire the 467-style-12 progression
 /// through [`lock_chest_and_notify`].
@@ -1290,7 +1291,7 @@ pub(crate) fn lock_chest(world: &mut World, x: i32, y: i32, plant_boss: bool) ->
             return false;
         }
     }
-    // `Chest.cs:434-481` — the style table.
+    // `Chest.cs:434-477` — the style table.
     let (kind, style) = {
         let t = world.tile(x, y).expect("the origin tile was just checked");
         (t.kind, t.frame_x / 36)
@@ -1300,34 +1301,34 @@ pub(crate) fn lock_chest(world: &mut World, x: i32, y: i32, plant_boss: bool) ->
             1 | 3 | 35 | 37 | 39 => 36,
             18..=22 => {
                 if !plant_boss {
-                    return false; // `Chest.cs:454-457`
+                    return false; // `Chest.cs:450-453`
                 }
                 180
             }
-            _ => return false, // `Chest.cs:465-466`
+            _ => return false, // `Chest.cs:461-462`
         },
         467 => {
             if style != 12 {
-                return false; // `Chest.cs:480`
+                return false; // `Chest.cs:476`
             }
             if !plant_boss {
-                return false; // `Chest.cs:472-475`
+                return false; // `Chest.cs:468-471`
             }
             36
         }
-        // `Chest.cs:438-481` — the outer switch has no `default`: an unknown
+        // `Chest.cs:434-477` — the outer switch has no `default`: an unknown
         // tile kind shifts by 0 and still answers true.
         _ => 0,
     };
-    // `Chest.cs:483-494` — every 2×2 tile of the chest's type shifts.
+    // `Chest.cs:479-490` — every 2×2 tile of the chest's type shifts.
     shift_chest_frames(world, x, y, kind, shift);
     true
 }
 
 /// The progression event `Chest.Unlock` fires for this style
-/// (`Chest.cs:366` the Golden Chest's 19, `:383` the Plantera-gated styles'
-/// 20, `:404` the Lihzahrd chest's 20). The frame table above answers the
-/// unlock; the achievement ids sit in the same two arms there.
+/// (`Chest.cs:361` the Golden Chest's 19, `:378` the Plantera-gated styles'
+/// 20, `:399` the Lihzahrd chest's 20). The frame table above answers the
+/// unlock; the progression ids sit in the same two arms there.
 fn unlock_progression(kind: u16, style: i16) -> Option<u32> {
     match (kind, style) {
         (21, 2) => Some(19),
@@ -1338,7 +1339,7 @@ fn unlock_progression(kind: u16, style: i16) -> Option<u32> {
 }
 
 /// The progression event `Chest.Lock` fires for this style
-/// (`Chest.cs:477` — the 467 style-12 Lihzahrd arm is Lock's only
+/// (`Chest.cs:473` — the 467 style-12 Lihzahrd arm is Lock's only
 /// `NotifyProgressionEvent`; the 21 arms have none).
 fn lock_progression(kind: u16, style: i16) -> Option<u32> {
     match (kind, style) {
@@ -1347,9 +1348,10 @@ fn lock_progression(kind: u16, style: i16) -> Option<u32> {
     }
 }
 
-/// [`unlock_chest`] plus the achievement the C# fires INSIDE `Chest.Unlock`
-/// (`Chest.cs:365`/:382/:403). The bare function stays `&mut World` for the
-/// click path (which reads the pre-shift style and fires the id through its
+/// [`unlock_chest`] plus the effects `Chest.Unlock` runs after the frame
+/// shift (`Chest.cs:399` progression, `:404` `SoundEngine.PlaySound(22, X * 16,
+/// Y * 16)`, `:414-417` the 4-per-tile dust). The bare function stays
+/// `&mut World` for the click path (which reads the pre-shift style and fires the id through its
 /// own loop) and the tests; the net `52` apply callers have no click path of
 /// their own, so they take this wrapper — the pre-shift style is read before
 /// the frames move, and the event fires only when the unlock actually ran
@@ -1374,8 +1376,8 @@ pub(crate) fn unlock_chest_and_notify(app: &mut App, x: i32, y: i32, plant_boss:
     unlocked
 }
 
-/// [`lock_chest`] plus `Chest.Lock`'s progression event
-/// (`Chest.cs:477`) — the net `52` apply callers' wrapper, the
+/// [`lock_chest`] plus `Chest.Lock`'s progression event and cue
+/// (`Chest.cs:473`/`:478`) — the net `52` apply callers' wrapper, the
 /// [`unlock_chest_and_notify`] twin.
 pub(crate) fn lock_chest_and_notify(app: &mut App, x: i32, y: i32, plant_boss: bool) -> bool {
     let progression = app
@@ -1395,9 +1397,9 @@ pub(crate) fn lock_chest_and_notify(app: &mut App, x: i32, y: i32, plant_boss: b
     locked
 }
 
-/// W4-f6 wiring — `Chest.Unlock`'s 4-per-tile dust (`Chest.cs:418-421`,
-/// site 420): the unlock click runs inside `Player.ItemCheck` →
-/// `TileInteractionsUse` (`Player.cs:33178`/:33204), under the
+/// W4-f6 wiring — `Chest.Unlock`'s 4-per-tile dust (`Chest.cs:414-417`,
+/// site 416): the unlock click runs inside `Player.ItemCheck` →
+/// `TileInteractionsUse` (`Player.cs:33496`/:33522), under the
 /// `UpdatePlayers` swap (`Main.cs:17754`) — NOT the bare global the staged
 /// doc guessed. The match flags read the PRE-shift frames (the C# reads
 /// `tileSafely2.type == type2` inside the same loop that shifts). ZERO
@@ -1431,7 +1433,7 @@ fn unlock_dust(app: &mut App, ox: i32, oy: i32, net_global: bool) {
     );
 }
 
-/// The shared `Unlock`/`Lock` frame pass (`Chest.cs:409-424`/:483-494): the
+/// The shared `Unlock`/`Lock` frame pass (`Chest.cs:405-421`/:479-490): the
 /// shift applies to every 2×2 tile whose type matches the chest's.
 fn shift_chest_frames(world: &mut World, x: i32, y: i32, kind: u16, shift: i16) {
     for dx in 0..=1 {
@@ -1445,13 +1447,13 @@ fn shift_chest_frames(world: &mut World, x: i32, y: i32, kind: u16, shift: i16) 
     }
 }
 
-/// `Player.OpenChest` (`Player.cs:33505-33526`): the index, the crafting
-/// panel close (`NewCraftingUI.Close(quiet: true)` `:33516`), the inventory
-/// open (`Main.playerInventory = true` `:33517`) and the tile origin — set
-/// for the banks too (`:33524-33525`), or the per-tick range close would
+/// `Player.OpenChest` (`Player.cs:33825-33846`): the index, the crafting
+/// panel close (`NewCraftingUI.Close(quiet: true)` `:33836`), the inventory
+/// open (`Main.playerInventory = true` `:33837`) and the tile origin — set
+/// for the banks too (`:33844-33845`), or the per-tick range close would
 /// probe a stale tile. The `ItemSlot.SetGlowForChest` half NOW LANDS below
 /// (W4-g56 void-chain item 5, `ui/glow.rs` — research/274 §4 keep-one); the
-/// input-navigator arms stay unported UI state (`:33518-33523`).
+/// input-navigator arms stay unported UI state (`:33838-33843`).
 ///
 /// The browsed chest's 40-slot window materializes on open: the C#
 /// `Chest.item[]` is 40 real entries for every chest (`Chest.cs:107-109`,
@@ -1628,7 +1630,7 @@ fn tile_in_simple_reach(p: &player::Player, tx: i32, ty: i32) -> bool {
     (lx..=hx).contains(&tx) && (ly..=hy).contains(&ty)
 }
 
-/// The right-click open path (`Player.cs:33056-33260`), the editing.rs
+/// The right-click open path (`Player.cs:33370-33575`), the editing.rs
 /// interception's callee — mirrors `try_open_shop_at_cursor`'s contract:
 /// `true` consumes the click. Every active `BasicChest` tile inside
 /// `Simple` reach consumes (`flag2`/`Main.mouseRightRelease = false`,
@@ -1678,11 +1680,11 @@ pub(crate) fn try_open_chest_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
         // `:33175` — `flag16`: the shadow key (329) unlocks without
         // consuming; every other key decrements.
         let consumes = key != 329;
-        // The `Chest.Unlock` progression ids (`Chest.cs:366`/:383/:404) fire
+        // The `Chest.Unlock` progression ids (`Chest.cs:361`/:378/:399) fire
         // after the key walk: the walk holds a mutable borrow of `app`'s
         // inventory, so the `98` broadcast waits for the loop to end.
         let mut unlocked_progression: Option<u32> = None;
-        // `:33176-33199` — the key scan over `inventory[0..=58]`: the port's
+        // `:33457-33493` — the key scan over `inventory[0..=58]`: the port's
         // inventory grid (0-49), the coins (50-53), the ammo (54-57) and the
         // trash slot (58) — `EquipSlots` mirrors the C# array layout
         // (`inv.rs:26-34`); the equipment rows are outside the scan. The
@@ -1823,10 +1825,10 @@ pub(crate) fn try_open_chest_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
         }
     }
     if !locked {
-        // `:33225` — `Chest.FindChest` on an unlocked click. The port creates
-        // the store entry lazily on the first open (the placement-time
-        // creation is unreachable without editing.rs edits — the recorded
-        // deviation; an empty entry answers like an absent one).
+        // `:33541-33548` — `if (!flag14) num77 = Chest.FindChest(num75, num76);`
+        // then `if (num77 != -1) { ... }`: the right-click path only LOOKS the
+        // chest up; a miss (no store entry) skips the whole open block, so the
+        // click is consumed with no open and no `Chest.CreateChest` (c4679/c4680).
         // `:33103-33119` — in MP the client asks the host with `31
         // RequestChestOpen`; a re-click on the open chest closes locally.
         if let crate::app::NetRole::Client(client) = &app.net {
@@ -1857,15 +1859,11 @@ pub(crate) fn try_open_chest_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
             }
             return true;
         }
-        let new_chest = match find_chest(&app.world_chests, ox, oy) {
-            Some(i) => i,
-            // `:33103-33119` — the C# `num77 == -1` path (a full store, the
-            // `Chest.CreateChest` `-1`: `Chest.cs:595-597`): the click is
-            // consumed with no open, never a panic.
-            None => match try_create_chest(&mut app.world_chests, ox, oy) {
-                Some(i) => i,
-                None => return true,
-            },
+        // `:33543` — `num77 = Chest.FindChest(num75, num76)`: a miss is the
+        // `num77 == -1` path (`:33548`) — the click is consumed with no open
+        // (no `CreateChest` here; entries come from placement/load/net-apply).
+        let Some(new_chest) = find_chest(&app.world_chests, ox, oy) else {
+            return true;
         };
         // `:33230-33252` — the open toggle (`Main.stackSplit = 600` `:33232`
         // rides inside `toggle_open`, S1-P-i43).

@@ -24,7 +24,7 @@ const SFX_CUES: &[(&str, u32)] = &[
     ("Dig_0", 0),
     ("Dig_1", 0),
     ("Dig_2", 0),
-    // `WorldGen.KillTile_PlaySounds` families (`WorldGen.cs:66427-66575`):
+    // `WorldGen.KillTile_PlaySounds` families (`WorldGen.cs:67064-67212`):
     // sound id 6 (`SoundGrass`, `LegacySoundPlayer.cs:706`), 13 (`Shatter`,
     // `:783`), 21 (`Tink_0..2`, `:924`), 18 (`Coins`, `:865`), and the
     // `SoundID.Item*` / `NPCHit25` styles of the item/NPC cases.
@@ -5918,7 +5918,7 @@ impl Audio {
     }
 
     /// S1-E-21h d75 part 4 — one FoxparksFlame play (the 1106's per-life
-    /// flame cue, `Projectile.cs:41369`:
+    /// flame cue, `Projectile.cs:42058`:
     /// `SoundEngine.PlaySound(SoundID.FoxparksFlame, base.Center)`). The
     /// NAMED style (`SoundID.cs:1098`: `new LegacySoundStyle(2, 34)
     /// .WithVolume(0.15f)`) — NOT the plain `Item34` row the `(2, 34)`
@@ -5941,7 +5941,7 @@ impl Audio {
     }
 
     /// S1-E-21h d75 part 2 — one Shatter play with a volume scale (the
-    /// Crystal Shard's first-tick cue, `Projectile.cs:25943`:
+    /// Crystal Shard's first-tick cue, `Projectile.cs:26219`:
     /// `PlaySound(13, x, y, 0, 0.35f)` — the int overload, NO `GetRandomPitch`
     /// draw). Case 13 (`LegacySoundPlayer.cs:783-792`): the previous
     /// instance's Stop (through the single-slot pool), a fresh instance at
@@ -6100,8 +6100,8 @@ impl Audio {
     }
 
     /// W4-c14 - one Meowcart play (`Mount.MeowcartLandingSound`
-    /// `Mount.cs:659-662`: `PlaySound(37, x, y, 5)`; `MeowcartBumperSound`
-    /// `:664-667`: `PlaySound(37, x, y, 3)`). The int overload
+    /// `Mount.cs:664-667`: `PlaySound(37, x, y, 5)`; `MeowcartBumperSound`
+    /// `:669-672`: `PlaySound(37, x, y, 3)`). The int overload
     /// (`SoundEngine.cs:102-108`) draws NO `GetRandomPitch` NextFloat.
     ///
     /// Case 37 (`LegacySoundPlayer.cs:1337-1347`): the `Next(57, 59)` slot
@@ -6232,7 +6232,7 @@ impl Audio {
     /// 22, `:937-946`), the coin-pile Coins (case 18, `:865-870`), the chat
     /// open (case 24, `:957-962`), the full-mana chime (case 25,
     /// `:963-968` — W4-d79) and the camera shutter (case 40,
-    /// `:1359-1368`). The int overload (`SoundEngine.cs:102-108`) draws NO
+    /// `:1370-1379`). The int overload (`SoundEngine.cs:102-108`) draws NO
     /// `GetRandomPitch` and the cases draw NO `Main.rand` — the play is
     /// stream-neutral; the only decision is the attenuation gate and the
     /// slot's Stop-then-recreate (Coins/Chat/MaxMana overwrite without a
@@ -6390,7 +6390,7 @@ impl Audio {
     }
 
     /// research/32 D1/D4 — one `KillTile_PlaySounds`/`CheckPot` cue on the
-    /// faithful per-case paths (`WorldGen.cs:66427-66575`/`:56856-56867`):
+    /// faithful per-case paths (`WorldGen.cs:67064-67212`/`:57352-57423`):
     /// the `tr_core::edit` `(sound id, style)` pair resolves to the case's
     /// slot pool + draws. The `SoundID.ItemN` arms are STYLE plays (the
     /// `SoundEngine.cs:93-99` façade — the `GetRandomPitch` NextFloat on
@@ -6442,11 +6442,14 @@ impl Audio {
     /// rides shared per-loop gains (`liquid_pans`) so the live instance
     /// re-pans exactly like XNA's `SoundInstanceLiquid[n].Pan = num3`
     /// (`:1276`/`:1308`); `pitch` is the re-volume arm's
-    /// `Pitch = -0.2f` (case 34, `:1268`) / `-0f` (case 35, `:1298`) — XNA
+    /// `Pitch = -0.2f` (case 34, `:1277`) / `-0f` (case 35, `:1309`) — XNA
     /// octaves, so the sink's speed is `2^pitch` (the fresh-create arms pass
-    /// `None` and keep the default rate, `:1272-1275`/`:1302-1305`).
+    /// `None` and keep the default rate, `:1279-1285`/`:1311-1317`).
     pub fn set_liquid_loop(&mut self, channel: usize, volume: f32, pan: f32, pitch: Option<f32>) {
-        let Some((channels, rate, samples)) = self.liquid_cues.get(channel).cloned().flatten()
+        // AUDIT-4 c3971 — borrow the cue; only the fresh-create arm needs the
+        // decoded PCM clone (`LegacySoundPlayer.cs:1273-1285`), the stop and
+        // live re-volume arms just touch the live sink.
+        let Some((channels, rate, samples)) = self.liquid_cues.get(channel).and_then(Option::as_ref)
         else {
             return;
         };
@@ -6474,11 +6477,11 @@ impl Audio {
         }
         // A fresh looped sink: the decoded PCM wrapped in an infinite repeat.
         let gains = LiquidPanGains::new(left, right);
-        let buf =
-            rodio::buffer::SamplesBuffer::new(channels, rate, samples).convert_samples::<f32>();
+        let buf = rodio::buffer::SamplesBuffer::new(*channels, *rate, samples.clone())
+            .convert_samples::<f32>();
         let source = PannedShared {
             inner: buf.repeat_infinite(),
-            channels,
+            channels: *channels,
             gains: gains.clone(),
             channel: 0,
             pending: None,
@@ -6548,7 +6551,7 @@ impl Audio {
     /// instance stops and the pool clears. The `!Main.dedServ &&
     /// IsAudioSupported` gate is the port's always-true stand-in (the
     /// headless pool still tracks entries). Called by `SaveAndQuit`
-    /// (`WorldGen.cs:6715`) and `JustQuit` (`:6646`).
+    /// (`WorldGen.cs:6661`) and `JustQuit` (`:6592`).
     pub fn stop_tracked_sounds(&mut self) {
         self.tracked.stop_all();
     }
@@ -6979,6 +6982,43 @@ impl<S: Source<Item = f32>> Source for Panned<S> {
 static MUSIC_HANDLE: std::sync::Mutex<Option<rodio::OutputStreamHandle>> =
     std::sync::Mutex::new(None);
 
+/// `Main.TitleMusicStyle` (`Main.cs:153-159`): the `"TitleMusic"` option
+/// (`Current`/`Old`/`Console`/`Random`) the menu tail reads
+/// (`Main.cs:12758-12784`). AUDIT-4 c3988/c3989.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TitleMusicStyle {
+    #[default]
+    Current,
+    Old,
+    Console,
+    Random,
+}
+
+impl TitleMusicStyle {
+    /// `Enum.TryParse<TitleMusicStyle>` (`Main.cs:4767`): the exact enum
+    /// names; any other string leaves the previous style untouched.
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "Current" => Some(Self::Current),
+            "Old" => Some(Self::Old),
+            "Console" => Some(Self::Console),
+            "Random" => Some(Self::Random),
+            _ => None,
+        }
+    }
+
+    /// `titleMusicStyle.ToString()` for the `"TitleMusic"` config value
+    /// (`Main.cs:4421`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Current => "Current",
+            Self::Old => "Old",
+            Self::Console => "Console",
+            Self::Random => "Random",
+        }
+    }
+}
+
 /// The per-frame world state `Main.UpdateAudio_DecideOnNewMusic` reads.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MusicEnv {
@@ -7153,6 +7193,19 @@ pub struct MusicEnv {
     /// `Main.menuMode == 3000` (`:12750-12753`): the credits page plays
     /// JourneysEnd (89) over every title track except the world-seed ones.
     pub menu_credits: bool,
+    /// `Main.titleMusicStyle` (`Main.cs:12758-12773`): the Title Music
+    /// option (config key `"TitleMusic"`, default `Current`); the menu tail
+    /// picks 51/6/60 from it. AUDIT-4 c3988/c3989.
+    pub title_music_style: TitleMusicStyle,
+    /// `Main.titleMusicStyleRandom` (`Main.cs:2373`): the once-per-load
+    /// resolved style when `title_music_style` is `Random` (`:12769-12772`).
+    pub title_music_style_random: TitleMusicStyle,
+    /// `Main.playOldTile` (`Main.cs:12758`): the sun/moon-grab old title 6
+    /// (only when `title_music_style == Current`).
+    pub play_old_tile: bool,
+    /// `Main._isAsyncLoadComplete` (`Main.cs:12762`): false during the
+    /// initial async asset load → the intro 50 arm.
+    pub async_load_complete: bool,
     /// `CreditsRollEvent.IsEventOngoing` (`GameContent/Events/CreditsRollEvent.cs:12`:
     /// `_creditsRollRemainingTime > 0`) — the world ladder's FIRST arm
     /// (`Main.cs:12803-12806`; TOW `:12142-12145`): JourneysEnd (89), ABOVE
@@ -7340,6 +7393,12 @@ pub struct MusicSystem {
     new_music: u32,
     /// `Main.musicFade[0..MAX_MUSIC]`.
     music_fade: Vec<f32>,
+    /// `Main.musicNoCrossFade[0..MAX_MUSIC]` (`Main.cs:1452`): the persistent
+    /// no-cross-fade flags. The fade scan only sets `[51]` when
+    /// `lastMusicPlayed == 50` (`:12498-12501`); the menu tail turns it into
+    /// `music_fade[newMusic] = 1f` only when that track is selected
+    /// (`:12785-12788`). AUDIT-4 c3980-c3986.
+    music_no_cross_fade: Vec<bool>,
     /// `AudioTracks[0..MAX_MUSIC]`; `Some` while a track is loaded/playing.
     tracks: Vec<Option<rodio::Sink>>,
     handle: Option<rodio::OutputStreamHandle>,
@@ -7407,12 +7466,18 @@ impl MusicSystem {
                 Err(e) => log::warn!("music: cannot read the sound bank ({e:#})"),
             }
         }
+        let mut music_fade = vec![0.0; MAX_MUSIC];
+        // AUDIT-4 c3977 — `Main.cs:6733` (`Main.Initialize`): `musicFade[50] = 1f;`.
+        // The first `UpdateAudio` scan then sets `lastMusicPlayed = 50` and arms
+        // `musicNoCrossFade[51]`, so title 51 starts at fade 1.0.
+        music_fade[50] = 1.0;
         Self {
             wavebank_path,
             wave_indices,
             cur_music: 0,
             new_music: 0,
-            music_fade: vec![0.0; MAX_MUSIC],
+            music_fade,
+            music_no_cross_fade: vec![false; MAX_MUSIC],
             tracks: (0..MAX_MUSIC).map(|_| None).collect(),
             handle: None,
             day_music: 0,
@@ -7725,12 +7790,12 @@ impl MusicSystem {
             self.last_music_played = last;
         }
         // `if (lastMusicPlayed == 50) musicNoCrossFade[51] = true;`
-        // (`Main.cs:12498-12501`): the port folds the flag into the target
-        // track's fade value, consumed when the title 51 starts
-        // (`:12785-12788`: `if (musicNoCrossFade[newMusic]) musicFade[newMusic] = 1f`).
-        // It runs ahead of the volume gate, like the C# (AUDIT-3 c0459).
+        // (`Main.cs:12498-12501`): a PERSISTENT bool flag, not a fade write.
+        // The fade jump happens only in the menu tail when the selected
+        // `newMusic` carries the flag (`:12785-12788`). It runs ahead of the
+        // volume gate, like the C# (AUDIT-3 c0459, AUDIT-4 c3980-c3986).
         if self.last_music_played == 50 {
-            self.music_fade[51] = 1.0;
+            self.music_no_cross_fade[51] = true;
         }
         // `if (Main.musicVolume == 0f) Main.newMusic = 0;` (`Main.cs:12714-12718`)
         if env.music_volume == 0.0 {
@@ -7778,15 +7843,43 @@ impl MusicSystem {
             } else if flags.contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY) {
                 11 // `tenthAnniversaryWorldGen` (`:12754-12757`)
             } else {
-                // The tail's `default:` (`:12773-12784`) - no titleMusicStyle
-                // setting in the port (the `playOldTile` sun/moon-grab 6 and
-                // the async-load intro 50 arms above it are unported states,
-                // census-recorded in research/90's MENU-FINAL section).
-                // The `musicNoCrossFade[51]` jump (`Main.cs:12498-12501` →
-                // `:12785-12788`) is applied with the fade scan above; with
-                // the 50 arm unported `last_music_played` only reaches 50 when
-                // a test/seed holds the intro fade at 1.
-                51
+                // `Main.cs:12758-12789`: the title tail — playOldTile 6, the
+                // async-load intro 50, then the TitleMusicStyle switch (Old 6,
+                // Console 60, default 51) behind the `!IsTrackPlaying(50)` gate,
+                // with the `musicNoCrossFade[newMusic]` fade jump inside the
+                // selected arm (AUDIT-4 c3988/c3989).
+                let style = env.title_music_style;
+                if env.play_old_tile && style == TitleMusicStyle::Current {
+                    self.new_music = 6;
+                } else if !env.async_load_complete
+                    && (style == TitleMusicStyle::Current
+                        || (style == TitleMusicStyle::Random
+                            && env.title_music_style_random == TitleMusicStyle::Current))
+                {
+                    self.new_music = 50;
+                } else if !self.is_track_playing(50) {
+                    let resolved = if style == TitleMusicStyle::Random {
+                        env.title_music_style_random
+                    } else {
+                        style
+                    };
+                    self.new_music = match resolved {
+                        TitleMusicStyle::Console => 60,
+                        TitleMusicStyle::Old => 6,
+                        _ => 51,
+                    };
+                    if self
+                        .music_no_cross_fade
+                        .get(self.new_music as usize)
+                        .copied()
+                        .unwrap_or(false)
+                    {
+                        self.music_fade[self.new_music as usize] = 1.0;
+                    }
+                }
+                // else: `IsTrackPlaying(50)` true leaves `newMusic` untouched
+                // (the C# static keeps its previous value).
+                self.new_music
             };
             return;
         }
@@ -8859,6 +8952,12 @@ fn env(day: bool) -> MusicEnv {
         menu_flags: Default::default(),
         menu_micro_flags: Default::default(),
         menu_credits: false,
+        title_music_style: TitleMusicStyle::Current,
+        title_music_style_random: TitleMusicStyle::Current,
+        play_old_tile: false,
+        // The port loads its assets before the menu loop starts, so the
+        // steady-state is `_isAsyncLoadComplete == true` (`Main.cs:53980`).
+        async_load_complete: true,
     }
 }
 
@@ -10966,7 +11065,7 @@ mod tests {
         assert_eq!(rng.peek(), peek, "the muted play is draw-free");
     }
 
-    /// S1-E-21h d75 part 2 - the Shatter play (`Projectile.cs:25943`,
+    /// S1-E-21h d75 part 2 - the Shatter play (`Projectile.cs:26219`,
     /// `PlaySound(13, x, y, 0, 0.35f)`): case 13 draws NOTHING
     /// (`LegacySoundPlayer.cs:783-792`), the gate precedes the play, the
     /// muted/inaudible plays refuse draw-free.
@@ -12255,13 +12354,13 @@ mod tests {
         let mut m = system();
         let mut e = env(false);
         e.menu = true;
+        assert_eq!(m.music_fade[50], 1.0, "Main.Initialize seeds musicFade[50] = 1");
         m.decide_new_music(e);
         assert_eq!(m.new_music, 51);
-        assert_eq!(m.music_fade[51], 0.0, "the title ramps from silence");
+        assert_eq!(m.music_fade[51], 1.0, "the 50->51 handoff jumps from the start");
         let mut m = system();
         let mut e = env(false);
         e.menu = true;
-        m.music_fade[50] = 1.0; // the intro track held fade 1
         m.decide_new_music(e);
         assert_eq!(m.new_music, 51);
         assert_eq!(m.music_fade[51], 1.0, "the 50→51 handoff jumps");
@@ -12272,6 +12371,78 @@ mod tests {
         e.menu_flags = SeedFlags::from(SeedFlags::DRUNK);
         m.decide_new_music(e);
         assert_eq!(m.music_fade[60], 0.0, "the drunk title ramps normally");
+    }
+
+    /// AUDIT-4 c3980-c3989 — the `Main.cs:12758-12789` title tail:
+    /// playOldTile 6, the async-load intro 50, the TitleMusicStyle switch
+    /// (Old 6 / Console 60 / default 51, Random resolved) and the
+    /// `musicNoCrossFade` flag that only writes `music_fade[newMusic]` when
+    /// that track is selected.
+    #[test]
+    fn audit4_menu_title_styles_and_no_cross_fade_flag() {
+        // The styles with the async load complete.
+        for (style, random, want) in [
+            (TitleMusicStyle::Current, TitleMusicStyle::Current, 51u32),
+            (TitleMusicStyle::Old, TitleMusicStyle::Current, 6),
+            (TitleMusicStyle::Console, TitleMusicStyle::Current, 60),
+            (TitleMusicStyle::Random, TitleMusicStyle::Current, 51),
+            (TitleMusicStyle::Random, TitleMusicStyle::Old, 6),
+            (TitleMusicStyle::Random, TitleMusicStyle::Console, 60),
+        ] {
+            let mut m = system();
+            let mut e = env(false);
+            e.menu = true;
+            e.title_music_style = style;
+            e.title_music_style_random = random;
+            m.decide_new_music(e);
+            assert_eq!(m.new_music, want, "{style:?}/{random:?}");
+        }
+        // `playOldTile && Current` -> 6 (`:12758-12761`), ahead of the tail.
+        let mut m = system();
+        let mut e = env(false);
+        e.menu = true;
+        e.play_old_tile = true;
+        m.decide_new_music(e);
+        assert_eq!(m.new_music, 6, "the old-tile title");
+        // `!_isAsyncLoadComplete && Current` -> intro 50 (`:12762-12765`);
+        // Random resolves through titleMusicStyleRandom for the intro gate.
+        let mut m = system();
+        let mut e = env(false);
+        e.menu = true;
+        e.async_load_complete = false;
+        m.decide_new_music(e);
+        assert_eq!(m.new_music, 50, "the intro track while loading");
+        let mut m = system();
+        let mut e = env(false);
+        e.menu = true;
+        e.async_load_complete = false;
+        e.title_music_style = TitleMusicStyle::Random;
+        e.title_music_style_random = TitleMusicStyle::Current;
+        m.decide_new_music(e);
+        assert_eq!(m.new_music, 50, "Random -> Current takes the intro arm");
+        // The persistent flag: a muted frame latches it without touching
+        // music_fade; a frame that picks another track keeps it for later.
+        let mut m = system();
+        let mut e = env(false);
+        e.menu = true;
+        e.music_volume = 0.0;
+        m.music_fade[50] = 1.0;
+        m.decide_new_music(e);
+        assert!(m.music_no_cross_fade[51]);
+        assert_eq!(m.music_fade[51], 0.0, "muted frame leaves the fade at 0");
+        let mut e = env(false);
+        e.menu = true;
+        e.menu_flags = tr_core::seeds::SeedFlags::from(tr_core::seeds::SeedFlags::DRUNK);
+        m.decide_new_music(e);
+        assert_eq!(m.new_music, 60);
+        assert_eq!(m.music_fade[60], 0.0, "the drunk title does not jump");
+        assert_eq!(m.music_fade[51], 0.0, "and 51 is not selected");
+        assert!(m.music_no_cross_fade[51], "the flag is sticky");
+        let mut e = env(false);
+        e.menu = true;
+        m.decide_new_music(e);
+        assert_eq!(m.new_music, 51);
+        assert_eq!(m.music_fade[51], 1.0, "the selected 51 jumps once");
     }
 
     /// The front-end tick keeps the volume gate: `musicVolume == 0` silences
@@ -14071,7 +14242,11 @@ mod tests_module_scope {
         m.decide_new_music_rng(e, &mut tr_core::UnifiedRandom::new(1));
         assert_eq!(m.new_music, 0, "muted: newMusic = 0");
         assert_eq!(m.last_music_played, 50, "the fade scan still ran");
-        assert_eq!(m.music_fade[51], 1.0, "the 50 -> 51 no-cross-fade jump sticks");
+        assert!(m.music_no_cross_fade[51], "the 50 -> 51 no-cross-fade flag latches");
+        assert_eq!(
+            m.music_fade[51], 0.0,
+            "the fade jump waits for the menu to select 51 (Main.cs:12785-12788)"
+        );
         // A world (non-menu) muted frame updates lastMusicPlayed too.
         let mut m = system();
         let mut e = env(true);

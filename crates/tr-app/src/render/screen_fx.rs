@@ -281,10 +281,6 @@ pub(crate) fn draw_obstruction(
     r.push_fx_sprite_rot([left, top], [w as f32 * zoom, h as f32 * zoom], uv, color, 0.0);
 }
 
-/// `MoonlordPiece.GetLight` (`MoonlordDeathDrama.cs:67-86`): the mean of the
-/// `Lighting.GetColor` samples over the ±5-tile box, white when it is empty.
-/// The C# returns `new Color(zero / num)`, whose `Vector3` ctor truncates every
-/// channel to a byte (`(byte)(v * 255)`), so the mean is quantised here too.
 /// `Utils.ToTileCoordinates(Vector2)` (`Utils.cs:1891-1894`):
 /// `new Point((int)vec.X >> 4, (int)vec.Y >> 4)` — truncate to int, then
 /// arithmetic shift right (= floor division by 16 for negatives; a plain
@@ -293,6 +289,11 @@ fn tile_coord(v: f32) -> i32 {
     (v as i32) >> 4
 }
 
+/// `MoonlordPiece.GetLight` (`MoonlordDeathDrama.cs:67-86`): the mean of the
+/// `Lighting.GetColor` samples over the ±5-tile box, white when it is empty.
+/// The C# returns `new Color(zero / num)`, whose `Vector3` ctor truncates every
+/// channel to a byte (`(byte)(v * 255)`), so the mean is quantised here too.
+/// The tile lookup is `_position.ToTileCoordinates()` (`:72`, see [`tile_coord`]).
 fn piece_light(light: &LightMap, p: [f32; 2]) -> [f32; 3] {
     let (tx, ty) = (tile_coord(p[0]), tile_coord(p[1]));
     let mut sum = [0.0f32; 3];
@@ -1096,7 +1097,7 @@ fn flare_visibilities(
 /// `GetCelestialBodyPosition` (`NextHorizonRenderer.cs:363-366`): the sky
 /// body the surface pass draws, in DEVICE px. `DrawSunAndMoon` computes it in
 /// the background pass' LOGICAL px (`SceneArea` total width =
-/// `screen.x / bg_zoom`, `PlayerInput.cs:2585-2586`) and the background matrix
+/// `(int)(screen.x * (1 / bg_zoom))`, `PlayerInput.cs:2585-2586`) and the background matrix
 /// scales it by `bg_zoom` (`Main.cs:63703,63738-63739`); the fx range is
 /// device px. `sunModY`/`moonModY` are 0 outside the title screen.
 fn flare_sun(
@@ -1124,6 +1125,9 @@ fn flare_sun(
 /// source itself (`HorizonHelper.UpdateSunVisibility`) has no port, so this
 /// wrapper keeps the flare at visibility 1 —
 /// [`draw_lens_flare_with_visibility`] is the seam for the readback.
+/// `game_menu` is `Main.gameMenu` (`Main.cs:63822-63825` draws the flare on
+/// the title screen after `DrawBG`; `NextHorizonRenderer.cs:235-238` zeroes
+/// the temporal visibilities on the drunk-world menu).
 /// W4-d70 DOC-SWEEP: `player` feeds the advanced-shadow offset
 /// (`LensFlareElement.cs:34-37`) and the sun-scorch override
 /// (`AdjustIntensity` `:398-406`); `None` (TR_NOPLAYER) keeps both at 0.
@@ -1142,6 +1146,7 @@ pub(crate) fn draw_lens_flare(
     mushroom: f32,
     should_draw_surface_bg: bool,
     sun_visibility_enabled: bool,
+    game_menu: bool,
 ) {
     draw_lens_flare_with_visibility(
         r,
@@ -1156,6 +1161,7 @@ pub(crate) fn draw_lens_flare(
         mushroom,
         should_draw_surface_bg,
         sun_visibility_enabled,
+        game_menu,
         1.0,
     );
 }
@@ -1181,6 +1187,7 @@ pub(crate) fn draw_lens_flare_with_visibility(
     mushroom: f32,
     should_draw_surface_bg: bool,
     sun_visibility_enabled: bool,
+    game_menu: bool,
     sun_visibility: f32,
 ) {
     if !should_draw_surface_bg || !sun_visibility_enabled {
@@ -1193,9 +1200,9 @@ pub(crate) fn draw_lens_flare_with_visibility(
         cloud_alpha,
         mushroom,
         world.eclipse,
-        // In-world draw only (`draw.rs`): `Main.gameMenu` is false, so the
-        // `:235-238` drunk-menu kill is inert here exactly as in the C#.
-        false,
+        // `Main.gameMenu` (`Main.cs:63825` title-screen call vs the in-world
+        // `:64220` call); the `:235-238` drunk-menu kill keys on it.
+        game_menu,
         world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK),
     );
     let sun_scorch = player.map_or(0, |p| p.sun_scorch_counter);

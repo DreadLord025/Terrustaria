@@ -12,29 +12,29 @@ use crate::assets;
 use crate::item::{HOTBAR, INV, ItemSlot};
 use crate::registry;
 
-/// `toolTipDistance` (`Main.cs:407`, set to 6 at `Main.cs:66563`).
+/// `toolTipDistance` (`Main.cs:415`, 6).
 const TOOL_TIP_DISTANCE: f32 = 6.0;
-/// Opaque-box margin (`num4 = 18`, `Main.cs:20385`) used for the on-screen clamp.
+/// Opaque-box margin (`num4 = 18`, `Main.cs:20781`) used for the on-screen clamp.
 const BOX_MARGIN: f32 = 18.0;
-/// Opaque box offset (`X += 8; Y += 2`, `Main.cs:20383-20384`).
+/// Opaque box offset (`X += 8; Y += 2`, `Main.cs:20779-20780`).
 const BOX_OFFSET: Vec2 = Vec2::new(8.0, 2.0);
-/// Box left/top inset from the text origin (`num8 = 14`, `num9 = 9`, `Main.cs:20400-20401`).
+/// Box left/top inset from the text origin (`num8 = 14`, `num9 = 9`, `Main.cs:20796-20797`).
 const BOX_INSET: Vec2 = Vec2::new(14.0, 9.0);
-/// Box height padding: int `num9 + num9/2` = `9 + 4` = 13 (`Main.cs:20402`).
+/// Box height padding: int `num9 + num9/2` = `9 + 4` = 13 (`Main.cs:20798`).
 const BOX_HEIGHT_PAD: f32 = 13.0;
 /// `Main.MouseTextInner`'s plain-text clamp margin (`num2 = 40`,
-/// `Main.cs:20191`, used by the plain arm's `:20225-20243`).
+/// `Main.cs:20477`, used by the plain arm's `:20516-20534`).
 const MOUSE_TEXT_MARGIN: f32 = 40.0;
 /// `Main.MouseTextInner`'s plain-text origin offset (`X = Main.mouseX + 14`,
-/// `Y = Main.mouseY + 14`, `Main.cs:20196-20197`).
+/// `Y = Main.mouseY + 14`, `Main.cs:20482-20483`).
 const MOUSE_TEXT_OFFSET: f32 = 14.0;
-/// `Main.cs:20402`: `new Color(23, 25, 81, 255) * 0.925f`. XNA's `Color * float`
+/// `Main.cs:20798`: `new Color(23, 25, 81, 255) * 0.925f`. XNA's `Color * float`
 /// stores each channel in a byte, so the multiply truncates per channel
 /// (`23*0.925 -> 21`, `25 -> 23`, `81 -> 74`, `255 -> 235`); the raw fractional
 /// product is not what the sprite batch sees.
 const TOOLTIP_BG: [f32; 4] = [21.0 / 255.0, 23.0 / 255.0, 74.0 / 255.0, 235.0 / 255.0];
 
-/// `Main.cs:42977-42979`: `new Color(23, 25, 81, 255) * 0.925f * 0.85f` — the
+/// `Main.cs:44113`: `new Color(23, 25, 81, 255) * 0.925f * 0.85f` — the
 /// same per-channel byte truncation as [`TOOLTIP_BG`], twice
 /// (`23*0.925 -> 21`, `21*0.85 -> 17`; `25 -> 23 -> 19`; `81 -> 74 -> 62`;
 /// `255 -> 235 -> 199`).
@@ -122,8 +122,10 @@ pub fn draw_inv_bg(
     }
 }
 
-/// `Main.MouseText_DrawItemTooltip_GetItemNameColor` (`Main.cs:20557-20620`): the
-/// item-rare colour table; `rare == 0` and any unknown value are white.
+/// The STATIC rarity table of `Main.MouseText_DrawItemTooltip_GetItemNameColor`
+/// (`Main.cs:20955-21017`); `rare == 0` and any unknown value are white.
+/// The dynamic `-13`/`-12` arms and the `diff` 1/2 overrides live in
+/// [`item_name_color_dyn`] (and [`tooltip_lines2::tooltip_name_color`]).
 pub fn item_name_color(rare: i32) -> [f32; 4] {
     fn rgb(r: f32, g: f32, b: f32) -> [f32; 4] {
         [r / 255.0, g / 255.0, b / 255.0, 1.0]
@@ -141,18 +143,50 @@ pub fn item_name_color(rare: i32) -> [f32; 4] {
         8 => rgb(255.0, 255.0, 10.0),
         9 => rgb(5.0, 200.0, 255.0),
         10 => rgb(255.0, 40.0, 100.0),
-        // `rare >= 11` (`Main.cs:20616-20619`). `-12`/`-13` use the dynamic
-        // disco/master colours and are not modelled (no such items yet).
+        // `rare >= 11` (`Main.cs:21014-21017`). `-12`/`-13` are dynamic
+        // (disco/master) and handled by [`item_name_color_dyn`].
         11..=i32::MAX => rgb(180.0, 40.0, 255.0),
         _ => [1.0, 1.0, 1.0, 1.0],
     }
 }
 
-/// The tooltip box (`Main.MouseText_DrawItemTooltip`, `Main.cs:20196-20402`): from the
-/// mouse, `+14` (`Main.cs:20196`), `+toolTipDistance` (`Main.cs:20378`), then the
-/// opaque-box `(8, 2)` offset (`Main.cs:20383-20384`); clamped so the text plus the
-/// 18 px margin stays on-screen (`Main.cs:20389-20395`). The returned rect is the
-/// `DrawInvBG` box `(X-14, Y-9, w+28, h+13)` (`Main.cs:20402`).
+/// The FULL `Main.MouseText_DrawItemTooltip_GetItemNameColor` (`Main.cs:20955-21027`):
+/// the static table plus the dynamic `-13` master pulse
+/// `(255, (byte)(masterColor * 200), 0)` (`:20958-20961`), the `-12` disco
+/// colours `(DiscoR, DiscoG, DiscoB)` (`:20962-20965`) and the LAST `diff`
+/// 1/2 mediumcore/hardcore overrides `mcColor`/`hcColor` (`:21018-21025`).
+/// `rare` is the post-`hoverItem.expert` value (`:20725-20728`); every direct
+/// caller routes through this or [`tooltip_lines2::tooltip_name_color`].
+pub fn item_name_color_dyn(rare: i32, diff: u8, world: &TooltipWorld) -> [f32; 4] {
+    let base = match rare {
+        -13 => [1.0, (world.master_color * 200.0) as u8 as f32 / 255.0, 0.0, 1.0],
+        -12 => [
+            world.disco[0] as f32 / 255.0,
+            world.disco[1] as f32 / 255.0,
+            world.disco[2] as f32 / 255.0,
+            1.0,
+        ],
+        _ => item_name_color(rare),
+    };
+    match diff {
+        // `Main.mcColor = new Color(1f, 0.6f, 0f)` (`Main.cs:984`).
+        1 => [1.0, (0.6f32 * 255.0) as u8 as f32 / 255.0, 0.0, 1.0],
+        // `Main.hcColor = new Color(1f, 0.15f, 0.1f)` (`Main.cs:986`).
+        2 => [
+            1.0,
+            (0.15f32 * 255.0) as u8 as f32 / 255.0,
+            (0.1f32 * 255.0) as u8 as f32 / 255.0,
+            1.0,
+        ],
+        _ => base,
+    }
+}
+
+/// The tooltip box (`Main.MouseText_DrawItemTooltip`, `Main.cs:20718-20798`): from the
+/// mouse, `+14` (`Main.cs:20482-20483`), `+toolTipDistance` (`Main.cs:20774-20775`), then the
+/// opaque-box `(8, 2)` offset (`Main.cs:20779-20780`); clamped so the text plus the
+/// 18 px margin stays on-screen (`Main.cs:20785-20792`). The returned rect is the
+/// `DrawInvBG` box `(X-14, Y-9, w+28, h+13)` (`Main.cs:20798`).
 pub fn tooltip_box_rect(mouse: Vec2, w: f32, h: f32, screen: Vec2) -> [f32; 4] {
     let mut x = mouse.x + 14.0 + TOOL_TIP_DISTANCE + BOX_OFFSET.x;
     let mut y = mouse.y + 14.0 + TOOL_TIP_DISTANCE + BOX_OFFSET.y;
@@ -162,7 +196,7 @@ pub fn tooltip_box_rect(mouse: Vec2, w: f32, h: f32, screen: Vec2) -> [f32; 4] {
     if y + h + BOX_MARGIN > screen.y {
         y = screen.y - h - BOX_MARGIN;
     }
-    // `:20391-20395`: the clamp writes `(int)(...)`; `:20402` truncates the
+    // `:20787-20791`: the clamp writes `(int)(...)`; `:20798` truncates the
     // box size once (`(int)zero.X + 28`, `(int)zero.Y + 13`) — the retail
     // text width is fractional, so the box is 1 px narrower than the raw sum.
     let x = x as i32 as f32;
@@ -176,11 +210,11 @@ pub fn tooltip_box_rect(mouse: Vec2, w: f32, h: f32, screen: Vec2) -> [f32; 4] {
 }
 
 /// The item tooltip's box + text origin under the
-/// `Main.SettingsEnabled_OpaqueBoxBehindTooltips` gate (`Main.cs:20381-20403`):
+/// `Main.SettingsEnabled_OpaqueBoxBehindTooltips` gate (`Main.cs:20776-20799`):
 /// with the box **on** the `(8, 2)` offset, the 18 px clamp margin and the
 /// `DrawInvBG` rect apply ([`tooltip_box_rect`]); with it **off** the text
 /// sits at `mouse + 14 + toolTipDistance` with the plain `num4 = 4` clamp
-/// margin (`Main.cs:20380`) and no box is drawn. Returns
+/// margin (`Main.cs:20776`) and no box is drawn. Returns
 /// `(box rect or None, text x, text y)`.
 pub fn item_tooltip_layout(
     mouse: Vec2,
@@ -195,23 +229,23 @@ pub fn item_tooltip_layout(
     }
     let mut x = mouse.x + 14.0 + TOOL_TIP_DISTANCE;
     let mut y = mouse.y + 14.0 + TOOL_TIP_DISTANCE;
-    // `num4 = 4` without the box (`Main.cs:20380`, `:20389-20395`).
+    // `num4 = 4` without the box (`Main.cs:20776`, `:20785-20792`).
     if x + w + 4.0 > screen.x {
         x = screen.x - w - 4.0;
     }
     if y + h + 4.0 > screen.y {
         y = screen.y - h - 4.0;
     }
-    // The C# coordinates are `int`s (`:20391-20395`).
+    // The C# coordinates are `int`s (`:20787-20791`).
     (None, x as i32 as f32, y as i32 as f32)
 }
 
-/// `Main.MouseTextInner`'s plain-text arm origin (`Main.cs:20196-20243`):
+/// `Main.MouseTextInner`'s plain-text arm origin (`Main.cs:20482-20534`):
 /// **no** `DrawInvBG` box. `X = mouseX + 14`, `Y = mouseY + 14`, then
 /// `Main.ThickMouse` adds `+6/+6` and a carried item adds `+34` X
-/// (`:20203-20211`) — those run before the `HoverItem` branch, so they apply
+/// (`:20489-20497`) — those run before the `HoverItem` branch, so they apply
 /// to plain text too. Clamped with the 40 px margin (`num2 = 40`,
-/// `:20225-20243`).
+/// `:20516-20534`).
 pub fn mouse_text_layout(
     mouse: Vec2,
     w: f32,
@@ -235,7 +269,7 @@ pub fn mouse_text_layout(
     if y + h + MOUSE_TEXT_MARGIN > screen.y {
         y = screen.y - h - MOUSE_TEXT_MARGIN;
     }
-    // The C# coordinates are `int`s (`:20225-20243`); truncate like
+    // The C# coordinates are `int`s (`:20516-20534`); truncate like
     // [`item_tooltip_layout`].
     (x as i32 as f32, y as i32 as f32)
 }
@@ -246,16 +280,16 @@ fn line_height(lookups: &assets::Lookups) -> f32 {
     super::text::line_height(lookups)
 }
 
-/// `Main.MouseText_DrawItemTooltip_GetLinesInfo` (`Main.cs:20631-20875`) —
+/// `Main.MouseText_DrawItemTooltip_GetLinesInfo` (`Main.cs:21029-21761`) —
 /// The hovered item's context for the tooltip rows: the prefix (the affix
 /// name), the displayed stack and the local player — the player-side layers
 /// the C# folds in (`Main.MouseText_DrawItemTooltip_GetLinesInfo`,
-/// `Main.cs:20631+`): the weapon-damage multiplier, the crit bonuses,
+/// `Main.cs:21029+`): the weapon-damage multiplier, the crit bonuses,
 /// `minionKB`, the quiver, the knockback gloves and the mana cost.
 #[derive(Clone)]
 pub struct TooltipContext<'a> {
     /// The item's rolled prefix (`Item.prefix`) — the affix name
-    /// (`Item.AffixName`, `Item.cs:1194-1201`).
+    /// (`Item.AffixName`, `Item.cs:1189-1196`).
     pub prefix: u16,
     /// The hovered instance's RAW stack (`Item.stack` / `ItemSlot.count`).
     /// The name row prints `ItemSlot.EstimateDisplayStack`
@@ -267,20 +301,20 @@ pub struct TooltipContext<'a> {
     /// The local player.
     pub player: Option<&'a crate::player::Player>,
     /// `Main.LocalPlayer.inventory[Main.LocalPlayer.selectedItem].crit` — the
-    /// held item's own crit, which the crit row subtracts (`Main.cs:20701`).
+    /// held item's own crit, which the crit row subtracts (`Main.cs:21103-21120`).
     pub held_crit: i32,
     /// W4-f28 — the hovered instance's `ItemSlot.MouseHover` stamps +
     /// favourite flag (`ItemSlot.cs:3183-3198`, `Item.favorited`).
     /// The W4-c24c `pub slot_context: i32` field folded into
     /// `flags.context` (same value: the 17-context whitelist gate at
-    /// `Main.cs:21318`, -1 = no context, `Item.cs:117`); the Journey
+    /// `Main.cs:21736`, -1 = no context, `Item.cs:114`); the Journey
     /// sacrifice row reads it through `HoverFlags` — no second field.
     pub flags: HoverFlags<'a>,
     /// W4-f28 — the world/session gates (expert mode, the downed latches,
     /// the seed flags, npcShop, the master/disco colour animators).
     pub world: TooltipWorld,
-    /// `Main.player[myPlayer].HasItem(905)` (`Player.cs:55894-55904`) — the
-    /// coin-gun damage gate's 58-slot scan (`Main.cs:20669`). The draw site
+    /// `Main.player[myPlayer].HasItem(905)` (`Player.cs:56621-56631`) — the
+    /// coin-gun damage gate's 58-slot scan (`Main.cs:21072`). The draw site
     /// computes it over grid + `equip.coins` + `equip.ammo` (`inv::INV_SLOTS`
     /// = 58); a `inventory` slice alone is the 50-slot grid and would miss
     /// the coin/ammo rows 50-57 (research/128 §4.4).
@@ -291,53 +325,53 @@ pub struct TooltipContext<'a> {
     /// this slice alone cannot see the coin/ammo rows 50-57.
     pub inventory: Option<&'a [ItemSlot]>,
     /// The held item's KIND (the inventory scan's `selectedItem` row) —
-    /// the Psycho Knife 3106 self-hold compare (`Main.cs:20762`).
+    /// the Psycho Knife 3106 self-hold compare (`Main.cs:21166`).
     pub held_kind: u16,
-    /// `Main.LocalPlayer.chest` (`Player.cs:2876`) — the favourite rows'
+    /// `Main.LocalPlayer.chest` (`Player.cs:2860`) — the favourite rows'
     /// bank-blocked notice (`Main.cs:21058-21065`). −1 closed.
     pub open_chest: i32,
     /// `ItemSlot.ShiftInUse` (`ItemSlot.cs:300-310`) — `Main.TryingToBulkCraft()`
     /// (`Main.cs:43375-43378`) and the bulk-buy arm of `EstimateDisplayStack`
-    /// (`ItemSlot.cs:3161-3174`). The open shop's copy rides
-    /// `shop_lines.shift_in_use`; the crafting-panel call site in `ui/mod.rs`
-    /// does not feed this field yet (F379/c2601 PARTIAL), default false.
+    /// (`ItemSlot.cs:3161-3174`). Fed every frame from the live pressed
+    /// shift (`PressingShift() || ShiftForcedOn`) in `ui/mod.rs`, shop or
+    /// not; the open shop's copy rides `shop_lines.shift_in_use` as override.
     pub shift_in_use: bool,
     /// `Item.tooltipSlot` (`ItemSlot.MouseHover`, `ItemSlot.cs:3197`):
     /// `Main.HoverOverCraftingItemButton` (`Main.cs:43391`) stamps 1 on a
     /// recipe row that is not the focused one — the bulk-craft arm's
     /// `(tooltipContext == 22 && tooltipSlot == 0)` gate (`ItemSlot.cs:3169`).
     pub tooltip_slot: i32,
-    /// `Player.Settings.ShowLoadoutShareHint` (`Player.cs:372`, static
-    /// ctor true `:412`): the share-hint row's gate (`Main.cs:21312`).
+    /// `Player.Settings.ShowLoadoutShareHint` (`Player.cs:368`, static
+    /// default true): the share-hint row's gate (`Main.cs:21730`).
     pub show_loadout_share_hint: bool,
     /// W4-f28 — `NewCraftingUI._missingRequirementsTooltipText`
-    /// (`NewCraftingUI.cs:526`): the hovered UNAVAILABLE recipe's reason,
+    /// (`NewCraftingUI.cs:202`): the hovered UNAVAILABLE recipe's reason,
     /// appended after the shop lines while the crafting panel is visible
-    /// (`Main.cs:20363-20366`). Filled by `ui/mod.rs`'s crafting hover pass
-    /// (`NewCraftingUI.HandleCraftSlot` `:528-531`) for the hovered unavailable
+    /// (`Main.cs:20759-20762`). Filled by `ui/mod.rs`'s crafting hover pass
+    /// (`NewCraftingUI.HandleCraftSlot` `:530`) for the hovered unavailable
     /// grid cell / detail craft slot; `None` otherwise.
     pub crafting_missing_reason: Option<String>,
-    /// W4-f28 — `MouseTextCache.diff` (`Main.cs:20172`): the mediumcore (1)
+    /// W4-f28 — `MouseTextCache.diff` (`Main.cs:171`): the mediumcore (1)
     /// / hardcore (2) character-colour override on the name row
-    /// (`GetItemNameColor`, `:20620-20627`). The item tooltip's own call
-    /// passes 0 (`DrawInterface_33_MouseText`, `:45419`); the stealthed-
-    /// remote-player hover passes `player.difficulty` (`:42934`, unported).
+    /// (`GetItemNameColor`, `:21018-21025`). The item tooltip's own call
+    /// passes 0 (`DrawInterface_33_MouseText`, `:46588-46592`); the stealthed-
+    /// remote-player hover passes `player.difficulty` (`:44068`, unported).
     pub diff: u8,
-    /// W4-f28 — `Main.LocalPlayer.difficulty` (`Main.cs:21318`): 3 is the
+    /// W4-f28 — `Main.LocalPlayer.difficulty` (`Main.cs:21736`): 3 is the
     /// Journey character, the research rows' gate. The c24 port's
     /// `App.active_player_difficulty` feeds it; 0 (classic) until then.
     pub difficulty: u8,
     /// W4-f28 — the session sacrifice tracker (`Main.LocalPlayerCreativeTracker.
-    /// ItemSacrifices`, `Main.cs:21318`): the c24 App field feeds it;
+    /// ItemSacrifices`, `Main.cs:21736`): the c24 App field feeds it;
     /// `None` until that port lands (the research rows stay off).
     pub research: Option<&'a crate::research::ResearchTracker>,
     /// W4-f28 — the shop price row's hover inputs
-    /// (`Main.MouseText_DrawItemTooltip_AddShopLines`, `Main.cs:20448-20555`):
+    /// (`Main.MouseText_DrawItemTooltip_AddShopLines`, `Main.cs:20845-20953`):
     /// `Some` while a shop is open (`Main.npcShop > 0`) — the row appends
     /// after `GetLinesInfo` on EVERY hover, the shop grid's context-15
     /// stamp (`buy = true`) included. `None` = no shop, no row.
     pub shop_lines: Option<crate::shop::ShopLineContext>,
-    /// `Item._nameOverride` (`Item.cs:331,42066-42073`): the crafting
+    /// `Item._nameOverride` (`Item.cs:331,42068-42073`): the crafting
     /// material hover's `SetRecipeMaterialDisplayName` group text
     /// (`CraftingUI.cs:430-444` → `Recipe.ProcessGroupsForText`). When `Some`
     /// the tooltip's name row prints it INSTEAD of the prefixed item name
@@ -345,7 +379,7 @@ pub struct TooltipContext<'a> {
     pub name_override: Option<&'a str>,
     /// `Item.BestiaryNotes` — the bestiary hover line's condition cache
     /// (`UIBestiaryInfoItemLine.SetBestiaryNotesOnItemCache:137-156` writes
-    /// it onto the line's display item; `Main.cs:21334-21342` prints it).
+    /// it onto the line's display item; `Main.cs:21752-21760` prints it).
     /// [`item_tooltip_rows`] folds this into `flags.bestiary_notes` at the
     /// head, so the notes print once, at the C# slot inside
     /// `GetLinesInfo` (before `AddShopLines`) — see `append_second_half`.
@@ -384,8 +418,9 @@ impl Default for TooltipContext<'_> {
 /// to 1; Shift bulk-buy multiplies by `GetBulkBuyAmount` (`:3132-3149`) and
 /// Shift bulk-craft multiplies by `GetBulkCraftAmount` (`:3151-3159`) on
 /// `(tooltipContext == 22 && tooltipSlot == 0) || 41 || 42`. The shop-hover
-/// flags ride `shop_lines`; `shift_in_use`/`tooltip_slot` carry the
-/// crafting-panel inputs (live `ui/mod.rs` wiring pending — F379/c2601).
+/// flags ride `shop_lines`; `shift_in_use`/`tooltip_slot` carry the live
+/// crafting-panel inputs (fed by `ui/mod.rs` every frame from the pressed
+/// shift and the `HandleCraftSlot` stamp).
 fn estimate_display_stack(item_stack: u32, max_stack: u32, ctx: &TooltipContext<'_>) -> u32 {
     let (buy_once, is_a_shop_item, shop_shift) = ctx.shop_lines.map_or((false, false, false), |c| {
         (c.buy_once, c.is_a_shop_item, c.shift_in_use)
@@ -410,8 +445,8 @@ fn estimate_display_stack(item_stack: u32, max_stack: u32, ctx: &TooltipContext<
     num
 }
 
-/// `Item.GetHoverName(item, stack)` (`Item.cs:438-446`): the affix name
-/// (`Item.AffixName`, `:1194-1201`) plus the stack suffix.
+/// `Item.GetHoverName(item, stack)` (`Item.cs:432-440`): the affix name
+/// (`Item.AffixName`, `:1189-1196`) plus the stack suffix.
 fn hover_name(kind: u16, prefix: u16, stack: u32) -> String {
     let mut name = crate::lang::prefixed_item_name(kind, prefix);
     if stack > 1 {
@@ -420,7 +455,7 @@ fn hover_name(kind: u16, prefix: u16, stack: u32) -> String {
     name
 }
 
-/// `ItemID.Sets.ToolTipDamageMultiplier` (`ItemID.cs:492`): 1 by default, 2
+/// `ItemID.Sets.ToolTipDamageMultiplier` (`ItemID.cs:250`): 1 by default, 2
 /// for the ten ids the vanilla doubles (the set includes item 801).
 pub(super) fn tooltip_damage_multiplier(kind: u16) -> f32 {
     match kind {
@@ -1740,7 +1775,7 @@ mod tests {
 
     #[test]
     fn s1_e_20_the_equipable_gate_admits_the_mounts_and_the_hooks() {
-        // `Main.cs:20816-20830`: the equipable row's gate also admits the
+        // `Main.cs:21220-21231`: the equipable row's gate also admits the
         // hook projectiles (`Main.projHook[item.shoot]`), the mounts
         // (`item.mountType != -1`) and the light / vanity pets.
         let equip = crate::lang::tip(23);
@@ -1772,7 +1807,7 @@ mod tests {
 
     #[test]
     fn s1_e_20_the_player_layers_scale_the_damage_and_the_crit() {
-        // `Main.cs:20672-20717`: the damage row carries the player's
+        // `Main.cs:21072-21120`: the damage row carries the player's
         // weapon-damage multiplier and the crit row the player's crit.
         let pickaxe = crate::registry::get(1).expect("the iron pickaxe row");
         let world = tr_core::World::new("t".into(), 10, 10);
@@ -1809,7 +1844,7 @@ mod tests {
     fn s1_e_20_the_heal_and_mana_rows_appear() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         crate::lang::init(tr_core::localization::GameCulture::English);
-        // `Main.cs:20876-20910`: the life / mana restore rows and the buff
+        // `Main.cs:21280-21318`: the life / mana restore rows and the buff
         // row.
         let pickaxe = crate::registry::get(1).expect("the iron pickaxe row");
         let potion = crate::itemdata::ItemDef {
@@ -1836,7 +1871,7 @@ mod tests {
 
     // --- W4-e16 family 1: the stat-gate corrections ---------------------------
 
-    /// `Main.cs:20669`: the coins 71-74 (notAmmo, useStyle 1 — the place
+    /// `Main.cs:21072`: the coins 71-74 (notAmmo, useStyle 1 — the place
     /// arm admits them) show their damage row ONLY while the Coin Gun 905
     /// is carried; the acorn 27 (notAmmo, useStyle 1) keeps its gate.
     #[test]

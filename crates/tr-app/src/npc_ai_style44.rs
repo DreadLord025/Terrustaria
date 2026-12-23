@@ -111,20 +111,20 @@
 //!   (`:30942-30945`) fires when the flag is set but neither target
 //!   nor facing changed this tick — kept verbatim, including the
 //!   587 burst's own `netUpdate = true` (`:30894`).
-//! * num671 is the CENTRE-to-centre X distance with INTEGER halves
+//! * num716 is the CENTRE-to-centre X distance with INTEGER halves
 //!   (`(float)(width / 2)`, `:30952`) — NOT `Entity.Center`'s float
-//!   halves; the facing code's convention. num672's default is the
+//!   halves; the facing code's convention. num717's default is the
 //!   player's position.Y MINUS the NPC's integer half-height
 //!   (`:30953`); the 509/581 arms replace it with the player's FLOAT
 //!   centre Y minus the same half-height (`:30962`/`:30995`), and 587
 //!   with the player's raw position.Y (`:31028`).
 //! * The X approach (`:31049-31083`) keeps the C#'s asymmetric
-//!   double-add: the second `-= num665` fires only when the velocity
-//!   is still on the WRONG side of ±num667 after the first step
-//!   (crossing zero adds num665/2 instead), then the cap. The Y
+//!   double-add: the second `-= num710` fires only when the velocity
+//!   is still on the WRONG side of ±num712 after the first step
+//!   (crossing zero adds num710/2 instead), then the cap. The Y
 //!   approach (`:31088-31111`) double-adds while moving toward the
-//!   anchor from the wrong side, then clamps ±num668. All f32, in
-//!   source order; `num667 *= 0.8f` and `num665 *= 0.7f` are f32
+//!   anchor from the wrong side, then clamps ±num713. All f32, in
+//!   source order; `num712 *= 0.8f` and `num710 *= 0.7f` are f32
 //!   multiplies of the f32 literals (`:31037-31038`).
 //! * The separation loop (`:30964-30985` / `:30997-31018`) scans ALL
 //!   `Main.maxNPCs` slots in index order (0..200), skipping the NPC
@@ -134,13 +134,13 @@
 //! * The lost-sight anchor is `Center.Y + directionY * 1000`
 //!   (`:31039`, FLOAT centre) and the facing snaps to the velocity
 //!   sign with the `direction == 0` fallback to +1 (`:31040-31047`).
-//! * The 150-px band subtracts `num670 / 2f` from the Y anchor
+//! * The 150-px band subtracts `num715 / 2f` from the Y anchor
 //!   (`:31084-31087`) — AFTER the lost-sight override, so it applies
 //!   to the wander anchor too (250/2 = 125 for 587).
 //! * The wet tail (`:31112-31123`): ×0.95 only while sinking, then
 //!   −0.5 always, then the −4 cap; 587 is exempt. The −4 cap is DEAD
-//!   by the clamp order — the ±num668 clamps (`:31104-31111`) run
-//!   first and num668 ≤ 3.5 < 4; kept verbatim.
+//!   by the clamp order — the ±num713 clamps (`:31104-31111`) run
+//!   first and num713 ≤ 3.5 < 4; kept verbatim.
 //! * The arm writes NO ai[1..3], NO rotation for 224 (the fish tilt
 //!   is FindFrame's, `:74768`/`:74773`), NO position integration —
 //!   `UpdateNPC` integrates after `AI()`; the caller owns the step.
@@ -344,18 +344,18 @@ pub fn style44_step(npc: &mut Npc, env: &mut Style44Env<'_>) {
     // The C# indexes `Main.player[this.target]` unconditionally — slot
     // 255 is the always-present EMPTY player (inactive, dead, position
     // 0), so the gate's `dead` leg fires and the anchors below read the
-    // zero box. The port's slice is short (one session player); the
-    // last-slot clamp stands in for the empty slot — the wiring round
-    // feeds a zeroed dead stand-in at the tail for exactness. With the
-    // gate's `target == 255` leg short-circuiting first, the read is
+    // zero box. The port's slice is short (one session player); an
+    // out-of-range slot (or an empty slice / short `player_wet`) falls
+    // back to the C# dummy slot `NO_TARGET` instead of panicking. With
+    // the gate's `target == 255` leg short-circuiting first, the read is
     // observationally the C#'s for every reachable target.
-    let slot = (npc.target.max(0) as usize).min(env.players.len() - 1);
-    let p = &env.players[slot];
+    let slot = npc.target.max(0) as usize;
+    let p = env.players.get(slot).unwrap_or(&crate::npc_target::NO_TARGET);
     let (cx, cy) = npc.center();
     let pcx = p.x + p.width as f32 / 2.0;
     let pcy = p.y + p.height as f32 / 2.0;
     let visible = crate::projectile::can_hit(env.world, cx, cy, 1.0, 1.0, pcx, pcy, 1.0, 1.0);
-    let wet = env.player_wet[slot];
+    let wet = env.player_wet.get(slot).copied().unwrap_or(false);
     if npc.target == 255 || (npc_type != EYEBALL_FLYING_FISH && wet) || p.dead || visible {
         npc.ai[0] = 90.0;
         target_closest(npc, env.world, env.players, true, 44, env.ticker);
@@ -363,52 +363,56 @@ pub fn style44_step(npc: &mut Npc, env: &mut Style44Env<'_>) {
         npc.ai[0] -= 1.0;
         target_closest(npc, env.world, env.players, true, 44, env.ticker);
     }
-    // `:30942-30945` — the netUpdate clear: set but unchanged.
+    // `:31202-31205` — the netUpdate clear: set but unchanged.
     if npc.net_update && num663 == npc.target && num664 == npc.facing {
         npc.net_update = false;
     }
-    // `:30946-30953` — the default parameters and the anchors. num671
-    // uses INTEGER half-widths (the facing convention), num672 the
+    // `:31206-31213` — the default parameters and the anchors. num716
+    // uses INTEGER half-widths (the facing convention), num717 the
     // player's raw Y minus the NPC's integer half-height.
-    let mut num665 = 0.05f32; // X accel
-    let mut num666 = 0.01f32; // Y accel
-    let mut num667 = 3.0f32; // X cap
-    let mut num668 = 1.0f32; // Y cap
-    let mut num669 = 30.0f32; // X dead band
-    let mut num670 = 100.0f32; // Y hover band
+    let mut num710 = 0.05f32; // X accel
+    let mut num711 = 0.01f32; // Y accel
+    let mut num712 = 3.0f32; // X cap
+    let mut num713 = 1.0f32; // Y cap
+    let mut num714 = 30.0f32; // X dead band
+    let mut num715 = 100.0f32; // Y hover band
     let (w, h) = npc.size();
-    // The same empty-slot stand-in as the gate above: `target` here is
+    // The same dummy-slot fallback as the gate above: `target` here is
     // post-`TargetClosest` (0..254, or the `:77731-77734` fallback 0),
-    // but the clamp keeps the read total for a caller-supplied 255.
-    let p = &env.players[(npc.target.max(0) as usize).min(env.players.len() - 1)];
-    let num671 = (npc.x + (w as i32 / 2) as f32 - (p.x + (p.width / 2) as f32)).abs();
-    let mut num672 = p.y - (h as i32 / 2) as f32;
-    // `:30954-31034` — the per-kind overrides. The separation loops
+    // and `get(..).unwrap_or(&NO_TARGET)` keeps the read total for a
+    // caller-supplied 255 or an empty/short `players` slice.
+    let p = env
+        .players
+        .get(npc.target.max(0) as usize)
+        .unwrap_or(&crate::npc_target::NO_TARGET);
+    let num716 = (npc.x + (w as i32 / 2) as f32 - (p.x + (p.width / 2) as f32)).abs();
+    let mut num717 = p.y - (h as i32 / 2) as f32;
+    // `:31214-31294` — the per-kind overrides. The separation loops
     // are identical bodies with different constants above them; the
     // scan order, the strict `<` and the tie-push-+ are the C#'s.
     if npc_type == GIANT_FLYING_ANTLION || npc_type == FLYING_ANTLION {
         if npc_type == GIANT_FLYING_ANTLION {
-            // `:30956-30961`
-            num665 = 0.08;
-            num666 = 0.03;
-            num667 = 4.5;
-            num668 = 2.0;
-            num669 = 40.0;
-            num670 = 150.0;
+            // `:31214-31221`
+            num710 = 0.08;
+            num711 = 0.03;
+            num712 = 4.5;
+            num713 = 2.0;
+            num714 = 40.0;
+            num715 = 150.0;
         } else {
-            // `:30989-30994`
-            num665 = 0.06;
-            num666 = 0.02;
-            num667 = 4.0;
-            num668 = 2.0;
-            num669 = 40.0;
-            num670 = 150.0;
+            // `:31247-31254`
+            num710 = 0.06;
+            num711 = 0.02;
+            num712 = 4.0;
+            num713 = 2.0;
+            num714 = 40.0;
+            num715 = 150.0;
         }
-        // `:30962`/`:30995` — the player's FLOAT centre Y.
-        num672 = p.y + p.height as f32 / 2.0 - (h as i32 / 2) as f32;
-        // `:30963`/`:30996` — the velocity tilt.
+        // `:31222`/`:31255` — the player's FLOAT centre Y.
+        num717 = p.y + p.height as f32 / 2.0 - (h as i32 / 2) as f32;
+        // `:31223`/`:31256` — the velocity tilt.
         npc.rotation = npc.vx * 0.1;
-        // `:30964-30985`/`:30997-31018` — the swarm separation.
+        // `:31224-31245`/`:31257-31278` — the swarm separation.
         for (j, s) in env.siblings.iter().enumerate() {
             if j != env.self_index
                 && s.active
@@ -428,81 +432,81 @@ pub fn style44_step(npc: &mut Npc, env: &mut Style44Env<'_>) {
             }
         }
     } else if npc_type == EYEBALL_FLYING_FISH {
-        // `:31022-31028`
-        num665 = 0.13;
-        num666 = 0.09;
-        num667 = 6.5;
-        num668 = 3.5;
-        num669 = 0.0;
-        num670 = 250.0;
-        num672 = p.y;
-        // `:31029-31033` — daytime: flee upward (anchor 0) and turn.
+        // `:31280-31288`
+        num710 = 0.13;
+        num711 = 0.09;
+        num712 = 6.5;
+        num713 = 3.5;
+        num714 = 0.0;
+        num715 = 250.0;
+        num717 = p.y;
+        // `:31289-31293` — daytime: flee upward (anchor 0) and turn.
         if env.world.day_time {
-            num672 = 0.0;
+            num717 = 0.0;
             npc.facing *= -1;
         }
     }
-    // `:31035-31048` — lost sight: the slow wander. The anchor rides
+    // `:31295-31308` — lost sight: the slow wander. The anchor rides
     // directionY 1000 px away; the facing snaps to the velocity sign.
     if npc.ai[0] <= 0.0 {
-        num667 *= 0.8;
-        num665 *= 0.7;
-        num672 = npc.center().1 + (npc.direction_y * 1000) as f32;
+        num712 *= 0.8;
+        num710 *= 0.7;
+        num717 = npc.center().1 + (npc.direction_y * 1000) as f32;
         if npc.vx < 0.0 {
             npc.facing = -1;
         } else if npc.vx > 0.0 || npc.facing == 0 {
             npc.facing = 1;
         }
     }
-    // `:31049-31083` — the X approach, outside the dead band. The
+    // `:31309-31343` — the X approach, outside the dead band. The
     // double-add fires only while still on the wrong side of the cap
-    // after the first step; crossing zero adds half instead.
-    if num671 > num669 {
-        if npc.facing == -1 && npc.vx > 0.0 - num667 {
-            npc.vx -= num665;
-            if npc.vx > num667 {
-                npc.vx -= num665;
+    // after the first step; staying on the wrong side of zero adds half.
+    if num716 > num714 {
+        if npc.facing == -1 && npc.vx > 0.0 - num712 {
+            npc.vx -= num710;
+            if npc.vx > num712 {
+                npc.vx -= num710;
             } else if npc.vx > 0.0 {
-                npc.vx -= num665 / 2.0;
+                npc.vx -= num710 / 2.0;
             }
-            if npc.vx < 0.0 - num667 {
-                npc.vx = 0.0 - num667;
+            if npc.vx < 0.0 - num712 {
+                npc.vx = 0.0 - num712;
             }
-        } else if npc.facing == 1 && npc.vx < num667 {
-            npc.vx += num665;
-            if npc.vx < 0.0 - num667 {
-                npc.vx += num665;
+        } else if npc.facing == 1 && npc.vx < num712 {
+            npc.vx += num710;
+            if npc.vx < 0.0 - num712 {
+                npc.vx += num710;
             } else if npc.vx < 0.0 {
-                npc.vx += num665 / 2.0;
+                npc.vx += num710 / 2.0;
             }
-            if npc.vx > num667 {
-                npc.vx = num667;
+            if npc.vx > num712 {
+                npc.vx = num712;
             }
         }
     }
-    // `:31084-31087` — far out: hover half a band ABOVE the anchor.
-    if num671 > num670 {
-        num672 -= num670 / 2.0;
+    // `:31344-31347` — far out: hover half a band ABOVE the anchor.
+    if num716 > num715 {
+        num717 -= num715 / 2.0;
     }
-    // `:31088-31111` — the Y approach + the ±num668 clamp.
-    if npc.y < num672 {
-        npc.vy += num666;
+    // `:31348-31371` — the Y approach + the ±num713 clamp.
+    if npc.y < num717 {
+        npc.vy += num711;
         if npc.vy < 0.0 {
-            npc.vy += num666;
+            npc.vy += num711;
         }
     } else {
-        npc.vy -= num666;
+        npc.vy -= num711;
         if npc.vy > 0.0 {
-            npc.vy -= num666;
+            npc.vy -= num711;
         }
     }
-    if npc.vy < 0.0 - num668 {
-        npc.vy = 0.0 - num668;
+    if npc.vy < 0.0 - num713 {
+        npc.vy = 0.0 - num713;
     }
-    if npc.vy > num668 {
-        npc.vy = num668;
+    if npc.vy > num713 {
+        npc.vy = num713;
     }
-    // `:31112-31123` — the wet lift (587 exempt): damp the sink,
+    // `:31372-31383` — the wet lift (587 exempt): damp the sink,
     // lift 0.5, cap the rise at −4.
     if npc_type != EYEBALL_FLYING_FISH && npc.wet {
         if npc.vy > 0.0 {
@@ -515,13 +519,13 @@ pub fn style44_step(npc: &mut Npc, env: &mut Style44Env<'_>) {
     }
 }
 
-/// `NPC.FindFrame`'s type cases for the family (`NPC.cs:70104-70119`
-/// for 509/581, `:74763-74785` for 224/587). `frame` is the ROW index
+/// `NPC.FindFrame`'s type cases for the family (`NPC.cs:71019-71034`
+/// for 509/581, `:75711-75733` for 224/587). `frame` is the ROW index
 /// (the port's `Npc::frame` convention — the C# stores `frame.Y = row
 /// * frameHeight`), `frame_counter` the C# `frameCounter`, `frame_count`
 /// `Main.npcFrameCount[type]` (224/587: 4, 509/581: 9 — the
 /// `Main.cs:67082` table). The 224/587 arm also writes the velocity
-/// tilt rotation (`:74768`/`:74773`); the 509/581 arm leaves the AI's
+/// tilt rotation (`:75716`/`:75721`); the 509/581 arm leaves the AI's
 /// `velocity.X * 0.1` tilt alone.
 pub fn style44_find_frame(
     npc_type: u16,
@@ -536,11 +540,11 @@ pub fn style44_find_frame(
 ) {
     match npc_type {
         GIANT_FLYING_ANTLION | FLYING_ANTLION => {
-            // `:70106-70109` — face the motion only when they agree.
+            // `:71021-71024` — face the motion only when they agree.
             if (vx > 0.0 && facing > 0) || (vx < 0.0 && facing < 0) {
                 *sprite_dir = facing;
             }
-            // `:70110-70118` — ++frameCounter, advance every 3 ticks,
+            // `:71025-71033` — ++frameCounter, advance every 3 ticks,
             // wrap at npcFrameCount.
             *frame_counter += 1.0;
             if *frame_counter >= 3.0 {
@@ -552,7 +556,7 @@ pub fn style44_find_frame(
             }
         }
         FLYING_FISH | EYEBALL_FLYING_FISH => {
-            // `:74765-74774` — the sprite flips with the velocity sign
+            // `:75713-75722` — the sprite flips with the velocity sign
             // and the tilt is ±velocity.Y * 0.2f. vx == 0 writes
             // neither (the C#'s two independent ifs).
             if vx > 0.0 {
@@ -563,7 +567,7 @@ pub fn style44_find_frame(
                 *sprite_dir = -1;
                 *rotation = (0.0 - vy) * 0.2;
             }
-            // `:74775-74784` — advance every 6 ticks, wrap at row 4
+            // `:75723-75732` — advance every 6 ticks, wrap at row 4
             // (the literal `num * 4`, both kinds' npcFrameCount).
             *frame_counter += 1.0;
             if *frame_counter >= 6.0 {
@@ -643,8 +647,12 @@ mod tests {
 
     impl Bench {
         fn new() -> Self {
+            let mut world = air();
+            // The C# arm's default is night (`Main.dayTime` false); the 587
+            // dawn branch is exercised only by the tests that set it true.
+            world.day_time = false;
             Self {
-                world: air(),
+                world,
                 pool: DustPool::new(),
                 ctx: ctx(),
                 rng: UnifiedRandom::new(12345),
@@ -671,10 +679,10 @@ mod tests {
         }
     }
 
-    /// The census + the parameter table (`NPC.cs:30946-30951`,
-    /// `:30956-30961`, `:30989-30994`, `:31022-31027`): the four ids
+    /// The census + the parameter table (`NPC.cs:31206-31213`,
+    /// `:31214-31221`, `:31247-31254`, `:31280-31287`): the four ids
     /// and the six constants per kind, verified by driving one tick
-    /// from rest with the player far right (num671 > band) and
+    /// from rest with the player far right (num716 > band) and
     /// reading the first-step accelerations.
     #[test]
     fn s1_d_3_s44_the_parameter_table_matches_the_census() {
@@ -699,7 +707,7 @@ mod tests {
             }
             let mut e = b.env(t);
             style44_step(&mut n, &mut e);
-            assert_eq!(n.vx, accel, "type {t}: the first X step is num665");
+            assert_eq!(n.vx, accel, "type {t}: the first X step is num710");
             assert!(e.wants_no_gravity, "type {t}: noGravity latch");
         }
         // The Y caps: start far ABOVE the anchor moving down fast.
@@ -717,20 +725,20 @@ mod tests {
                 n.alpha = 0;
             }
             style44_step(&mut n, &mut b.env(t));
-            assert_eq!(n.vy, ycap, "type {t}: the Y clamp is num668");
+            assert_eq!(n.vy, ycap, "type {t}: the Y clamp is num713");
         }
     }
 
-    /// `NPC.cs:30864-30887` — the bounces read oldVelocity, flip the
+    /// `NPC.cs:31118-31141` — the bounces read oldVelocity, flip the
     /// facing against it and PIN the velocity to ±1 (no damp). The
     /// geometry keeps the later passes from masking the pin: the
     /// player sits inside the 30-px X dead band on the bounce's side
     /// (no X write) and exactly ON the Y anchor (the else branch's
-    /// −0.01 double-add is the only Y write, `:31096-31102`).
+    /// −0.01 double-add is the only Y write, `:31358-31362`).
     #[test]
     fn s1_d_3_s44_the_bounces_pin_the_velocity_against_old_velocity() {
         let mut b = Bench::new();
-        // Player (90, 109): centre X 100 vs the NPC's 116 -> num671 16
+        // Player (90, 109): centre X 100 vs the NPC's 116 -> num716 16
         // (dead band, and TargetClosest faces LEFT, agreeing with the
         // bounce); anchor = 109 - 9 = 100 == the NPC's y; the player's
         // rect centre Y 130 > 109 -> directionY +1, agreeing too.
@@ -750,7 +758,7 @@ mod tests {
         // (y == anchor -> else, still > 0 -> double-add).
         assert_eq!(n.vy, (1.0 - 0.01) - 0.01);
         // The zero oldVelocity edge: `> 0f` is false -> face +1. The
-        // player mirrors to the RIGHT (120, 109): centre 130, num671
+        // player mirrors to the RIGHT (120, 109): centre 130, num716
         // 14, facing +1, same anchor.
         let mut b2 = Bench::new();
         b2.players = [cand(120.0, 109.0)];
@@ -766,7 +774,7 @@ mod tests {
         assert_eq!(n2.vy, (1.0 - 0.01) - 0.01);
     }
 
-    /// `NPC.cs:30932-30941` — visible pins ai[0] = 90; a wall breaks
+    /// `NPC.cs:31192-31201` — visible pins ai[0] = 90; a wall breaks
     /// sight and the countdown runs (TargetClosest still fires); at
     /// zero the wander branch takes over.
     #[test]
@@ -776,7 +784,7 @@ mod tests {
         n.target = 0;
         n.ai[0] = 5.0;
         style44_step(&mut n, &mut b.env(FLYING_FISH));
-        assert_eq!(n.ai[0], 90.0, "open air: the gate pins 90 (:30934)");
+        assert_eq!(n.ai[0], 90.0, "open air: the gate pins 90 (:31194)");
         // A solid column between the centres breaks the 1×1 walk.
         // NPC centre (116, 109) -> tile (7, 6); player centre (410,
         // 510) -> tile (25, 31). The walk steps Y first (|dx| 18 <
@@ -790,7 +798,7 @@ mod tests {
         n2.target = 0;
         n2.ai[0] = 5.0;
         style44_step(&mut n2, &mut b.env(FLYING_FISH));
-        assert_eq!(n2.ai[0], 4.0, "sight broken: the countdown (:30939)");
+        assert_eq!(n2.ai[0], 4.0, "sight broken: the countdown (:31199)");
         // At zero it stays zero (the `> 0f` gate) and the wander
         // anchor rides directionY: vy accelerates toward +1000.
         let mut n3 = flyer(100.0, 100.0, 32.0, 18.0);
@@ -802,7 +810,7 @@ mod tests {
         assert!(n3.vy > 0.0, "the wander anchor is 1000 px below");
     }
 
-    /// `NPC.cs:31035-31048` — the lost-sight wander scales the caps
+    /// `NPC.cs:31295-31308` — the lost-sight wander scales the caps
     /// (×0.8 / ×0.7) and snaps the facing to the velocity sign with
     /// the direction==0 fallback.
     #[test]
@@ -820,9 +828,9 @@ mod tests {
         n.vx = -1.0;
         n.facing = 1;
         style44_step(&mut n, &mut b.env(FLYING_FISH));
-        assert_eq!(n.facing, -1, "vx < 0 snaps the facing (:31040-31043)");
+        assert_eq!(n.facing, -1, "vx < 0 snaps the facing (:31300-31303)");
         // The X approach runs at the scaled accel while the target is
-        // far: num671 = |116 - 410| = 294 > 30. Facing -1 after the
+        // far: num716 = |116 - 410| = 294 > 30. Facing -1 after the
         // snap, vx -1 > -2.4: first step -0.035, still < 0 so no
         // double-add; the witness pins the ×0.7 literal.
         assert_eq!(n.vx, -1.0 - 0.05f32 * 0.7);
@@ -835,13 +843,14 @@ mod tests {
         assert_eq!(n2.facing, 1);
     }
 
-    /// `NPC.cs:31049-31083` — the asymmetric double-add: crossing
-    /// zero adds accel/2, staying on the wrong side of the CAP adds
-    /// the full accel again, then the cap pins.
+    /// `NPC.cs:31309-31343` — the asymmetric double-add: staying beyond
+    /// the opposite cap after the first step adds the full accel again,
+    /// still being on the wrong side of zero adds accel/2, and crossing
+    /// zero skips the half-add; then the cap pins.
     #[test]
     fn s1_d_3_s44_the_x_approach_double_add_is_asymmetric() {
         let mut b = Bench::new();
-        // Facing +1, player far right (num671 = 294 > 30), vx just
+        // Facing +1, player far right (num716 = 294 > 30), vx just
         // below zero: first step crosses to +0.03 (0.05 - 0.02), the
         // `vx < 0` re-test is false -> NO half-add on the far side.
         let mut n = flyer(100.0, 100.0, 32.0, 18.0);
@@ -849,19 +858,20 @@ mod tests {
         n.vx = -0.02;
         style44_step(&mut n, &mut b.env(FLYING_FISH));
         assert_eq!(n.vx, -0.02 + 0.05);
-        // vx positive but small: first step stays > 0 -> half-add.
+        // vx still negative after the first step (-0.08 + 0.05 = -0.03):
+        // the `vx < 0` re-test holds -> half-add fires.
         let mut n2 = flyer(100.0, 100.0, 32.0, 18.0);
         n2.target = 0;
         n2.vx = -0.08;
         style44_step(&mut n2, &mut b.env(FLYING_FISH));
-        assert_eq!(n2.vx, -0.08 + 0.05 + 0.05 / 2.0, "crossing zero: +accel/2");
+        assert_eq!(n2.vx, -0.08 + 0.05 + 0.05 / 2.0, "still negative after first step: +accel/2");
         // The cap: vx at 2.98 + 0.05 = 3.03 > 3 -> pinned 3.
         let mut n3 = flyer(100.0, 100.0, 32.0, 18.0);
         n3.target = 0;
         n3.vx = 2.98;
         style44_step(&mut n3, &mut b.env(FLYING_FISH));
         assert_eq!(n3.vx, 3.0);
-        // Inside the dead band (num671 <= 30): no X write at all.
+        // Inside the dead band (num716 <= 30): no X write at all.
         let mut b2 = Bench::new();
         b2.players = [cand(120.0, 489.0)]; // centres 116 vs 130: 14 < 30
         let mut n4 = flyer(100.0, 100.0, 32.0, 18.0);
@@ -871,12 +881,12 @@ mod tests {
         assert_eq!(n4.vx, 0.7, "the dead band holds the velocity");
     }
 
-    /// `NPC.cs:31084-31111` — the far band lifts the anchor by
-    /// num670/2 and the Y approach double-adds toward it.
+    /// `NPC.cs:31344-31371` — the far band lifts the anchor by
+    /// num715/2 and the Y approach double-adds toward it.
     #[test]
     fn s1_d_3_s44_the_far_band_lifts_the_anchor_half_a_band() {
         let mut b = Bench::new();
-        // num671 = 294 > 100: anchor = player.y - 9 - 50 = 430.
+        // num716 = 294 > 100: anchor = player.y - 9 - 50 = 430.
         // NPC y 100 < 430, vy 0: += 0.01, not < 0 -> single add.
         let mut n = flyer(100.0, 100.0, 32.0, 18.0);
         n.target = 0;
@@ -905,7 +915,7 @@ mod tests {
         n3.target = 0;
         n3.vy = 0.0;
         style44_step(&mut n3, &mut b.env(FLYING_FISH));
-        assert_eq!(n3.vy, -0.01, "y == anchor takes the else (:31096)");
+        assert_eq!(n3.vy, -0.01, "y == anchor takes the else (:31358)");
     }
 
     /// `NPC.cs:30964-30985` — the antlion separation: same-type
@@ -929,7 +939,7 @@ mod tests {
         style44_step(&mut n, &mut b.env(GIANT_FLYING_ANTLION));
         // Only sibling 1 pushes: npc left of it -> vx -= 0.05, above
         // it -> vy -= 0.05, BEFORE the steering adds its own steps.
-        // The X approach then adds num665 = 0.08 (facing +1, far
+        // The X approach then adds num710 = 0.08 (facing +1, far
         // target). The Y approach adds 0.03 TWICE: the anchor is far
         // below (495 - 75 = 420), the first add leaves vy at -0.02,
         // still < 0 -> the wrong-side double-add (`:31091-31094`).
@@ -984,10 +994,10 @@ mod tests {
 
     /// `NPC.cs:31112-31123` — the wet tail: damp the sink ×0.95,
     /// lift 0.5, cap −4; 587 is exempt. NOTE the C# clamp order: the
-    /// ±num668 clamps (`:31104-31111`) run BEFORE the tail, so the
-    /// −4 cap is dead for the family (num668 ≤ 3.5 < 4 and the lift
-    /// only lowers vy from ≥ −num668) — kept verbatim, witnessed by
-    /// the fast riser landing on −num668 − 0.5, NOT −4.
+    /// ±num713 clamps (`:31104-31111`) run BEFORE the tail, so the
+    /// −4 cap is dead for the family (num713 ≤ 3.5 < 4 and the lift
+    /// only lowers vy from ≥ −num713) — kept verbatim, witnessed by
+    /// the fast riser landing on −num713 − 0.5, NOT −4.
     #[test]
     fn s1_d_3_s44_the_wet_lift_damps_the_sink_and_caps_the_rise() {
         let mut b = Bench::new();
@@ -996,11 +1006,11 @@ mod tests {
         n.wet = true;
         n.vy = 1.0;
         style44_step(&mut n, &mut b.env(FLYING_FISH));
-        // num671 = |116 - 410| = 294 > num670 100: anchor = 489 - 9 - 50
+        // num716 = |116 - 410| = 294 > num715 100: anchor = 489 - 9 - 50
         // = 430 < y 480 -> the else branch: 1 - 0.01 = 0.99, still > 0
         // -> double-add -> 0.98; then ×0.95, then −0.5.
         assert_eq!(n.vy, ((1.0 - 0.01) - 0.01) * 0.95 - 0.5);
-        // A fast riser: the steering clamps −10 to −num668 = −1 FIRST
+        // A fast riser: the steering clamps −10 to −num713 = −1 FIRST
         // (`:31104`), then the tail lifts to −1.5 — the −4 cap
         // (`:31119`) never fires (dead by the clamp order).
         let mut n2 = flyer(100.0, 480.0, 32.0, 18.0);
@@ -1017,7 +1027,7 @@ mod tests {
         n3.vy = 1.0;
         style44_step(&mut n3, &mut b.env(EYEBALL_FLYING_FISH));
         // 587's anchor: raw player Y 489 minus the far-band 125
-        // (num671 294 > num670 250) = 364 < 480 -> the else branch:
+        // (num716 294 > num715 250) = 364 < 480 -> the else branch:
         // 1 - 0.09 = 0.91, still > 0 -> double-add -> 0.82. No wet tail.
         assert_eq!(n3.vy, (1.0 - 0.09) - 0.09, "no wet tail for 587 (:31112)");
     }

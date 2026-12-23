@@ -325,7 +325,7 @@ mod s1_e_14_tests {
     /// `ItemDropRule.OneFromOptions(1, 4923, 4952, 4953, 4914)` at `:335`.
     const MOON_LORD_BUNDLE: [i32; 10] = [3063, 3389, 3065, 1553, 3930, 3541, 3570, 3571, 3569, 5480];
     const MECH_SPAWNERS: [i32; 3] = [556, 544, 557];
-    /// Skeletron's five RedHat items (`ItemDropDatabase.cs:570-574`).
+    /// Skeletron's five RedHat items (`ItemDropDatabase.cs:573-577`).
     const RED_HAT_ITEMS: [i32; 5] = [5624, 5625, 5626, 5737, 5628];
 
     /// A scripted rng: the forced draws pop off a script (each asserted
@@ -770,18 +770,19 @@ mod s1_e_14a_tests {
 
     #[test]
     fn s1_e_14a_golem_one_from_rules_picks_one_of_seven_at_one_seventh() {
-        // `RegisterBoss_Golem` (`ItemDropDatabase.cs:649-663`): the NotExpert
+        // `RegisterBoss_Golem` (`ItemDropDatabase.cs:652-666`): the NotExpert
         // leader chains `OneFromRulesRule(1, 7 options)`; the salvaged ctor
         // (16eadf18) takes the chanceDenominator first. Each option reports
-        // (1/7)*(1/1); the 1258 option's hidden-report chain 1261 (60-180)
-        // rides it.
+        // (1/7)*(1/1); the 1258 option's `hideLootReport: true` chain 1261
+        // (60-180) still drops but is hidden from the report.
         let r = rows(245);
         for item in [1258, 1122, 899, 1248, 1295, 1296, 1297] {
             near(rate(&r, item), 1.0 / 7.0);
         }
-        near(rate(&r, 1261), 1.0 / 7.0);
-        let stack = r.iter().find(|x| x.item_id == 1261).unwrap();
-        assert_eq!((stack.stack_min, stack.stack_max), (60, 180));
+        assert!(
+            !r.iter().any(|x| x.item_id == 1261),
+            "1261 is hideLootReport: true (`ItemDropDatabase.cs:663`)"
+        );
         near(rate(&r, 2110), 1.0 / 7.0);
         near(rate(&r, 1294), 1.0 / 4.0);
         near(rate(&r, 6158), 1.0 / 6.0);
@@ -807,7 +808,7 @@ mod s1_e_14a_tests {
 
     #[test]
     fn s1_e_14a_plantera_first_kill_alias_and_repeat_one_from_rules() {
-        // `RegisterBoss_Plantera` (`ItemDropDatabase.cs:414-434`): the
+        // `RegisterBoss_Plantera` (`ItemDropDatabase.cs:417-437`): the
         // NotExpert leader chains the FirstTimeKillingPlantera leader BEFORE
         // the latter's own chains are added (local aliasing); on a repeat
         // kill the inner gate fails and `OnFailedConditions` fires the
@@ -839,13 +840,17 @@ mod s1_e_14a_tests {
                 "option {item} at 1/8"
             );
         }
+        assert!(
+            !r.iter().any(|x| x.item_id == 771),
+            "771 is hideLootReport: true (`ItemDropDatabase.cs:434`)"
+        );
     }
 
     #[test]
     fn s1_e_14a_king_slime_and_skeletron_chain_return_semantics() {
         // `Chains.cs:93-103`: `.OnSuccess(X).OnFailedRoll(Y)` chains Y onto X
         // (the chain returns the CHAINED rule), not onto the leader.
-        // KingSlime (`ItemDropDatabase.cs:409`): 2610 hangs off the 1/3
+        // KingSlime (`ItemDropDatabase.cs:412`): 2610 hangs off the 1/3
         // NotScalingWithLuck 2585 → rate (1 - 1/3) = 2/3.
         let r = rows(50);
         near(rate(&r, 2585), 1.0 / 3.0);
@@ -855,7 +860,7 @@ mod s1_e_14a_tests {
         for item in [256, 257, 258] {
             near(rate(&r, item), 1.0 / 3.0);
         }
-        // Skeletron (`ItemDropDatabase.cs:568`): 1281/7 → 1273/7 → 1313/7,
+        // Skeletron (`ItemDropDatabase.cs:571`): 1281/7 → 1273/7 → 1313/7,
         // each OnFailedRoll onto the previous: 1/7, 6/49, 36/343.
         let r = rows(35);
         near(rate(&r, 1281), 1.0 / 7.0);
@@ -865,7 +870,7 @@ mod s1_e_14a_tests {
 
     #[test]
     fn s1_e_14a_twins_missing_twin_leader_gates_the_whole_bundle() {
-        // `RegisterBoss_Twins` (`ItemDropDatabase.cs:462-475`): the
+        // `RegisterBoss_Twins` (`ItemDropDatabase.cs:465-478`): the
         // MissingTwin leader carries the bag + the NotExpert sub-leader +
         // the master rows; both 125 and 126 register the SAME shape.
         for net in [125, 126] {
@@ -895,7 +900,7 @@ mod s1_e_14a_tests {
 
     #[test]
     fn s1_e_14a_lunar_towers_drop_one_by_one_parameters() {
-        // `RegisterBoss_LunarTowers` (`ItemDropDatabase.cs:613-635`): the
+        // `RegisterBoss_LunarTowers` (`ItemDropDatabase.cs:616-638`): the
         // parameters struct copy + the `(int)(x * 1.5f)` casts — normal
         // stacks 1..3, expert 1..4 (3*1.5 truncates to 4) with the +1/player
         // bonus; 12..20 chunks. `DropOneByOne.ReportDroprates`
@@ -920,10 +925,19 @@ mod s1_e_14a_tests {
         for item in [1829, 1831, 1835, 1837, 1845] {
             near(rate(&r, item), 1.0 / 5.0);
         }
-        near(rate(&r, 1836), 1.0 / 5.0); // the 1835 option's stack chain
+        assert!(
+            !r.iter().any(|x| x.item_id == 1836),
+            "the 1835 option's 1836 chain is hideLootReport: true"
+        ); // the 1835 option's stack chain stays out of the report
         let r = rows(327);
         for item in [1782, 1784, 1811, 1826, 1801, 1802, 4680, 1798] {
             near(rate(&r, item), 1.0 / 8.0);
+        }
+        for item in [1783, 1785] {
+            assert!(
+                !r.iter().any(|x| x.item_id == item),
+                "the {item} chain is hideLootReport: true"
+            );
         }
         // Everscream (344) (`:380`): 1871/15 with the failed-roll pool of
         // three at (1 - 1/15)/3 = 14/45 each.
@@ -939,6 +953,23 @@ mod s1_e_14a_tests {
         for item in [1931, 1946, 1947] {
             near(rate(&r, item), 14.0 / 45.0);
         }
+    }
+
+    #[test]
+    fn s1_e_14a_eclipse_463_3108_chain_is_hidden_from_the_report() {
+        // `RegisterEclipse` (`ItemDropDatabase.cs:216-220`): both 3107 -> 3108
+        // `OnSuccess` chains (normal + WithRerolls expert branch) pass
+        // `hideLootReport: true` (`:218-219`), so 3108 stays out of the
+        // bestiary report (`Chains.cs:52`) while 3107 still reports.
+        let r = rows(463);
+        assert!(
+            r.iter().any(|x| x.item_id == 3107),
+            "3107 itself stays visible"
+        );
+        assert!(
+            !r.iter().any(|x| x.item_id == 3108),
+            "3108 is hideLootReport: true (`ItemDropDatabase.cs:218-219`)"
+        );
     }
 
     #[test]
@@ -967,7 +998,7 @@ mod s1_e_14a_tests {
         near(rate(&r, 4784), 1.0 / 7.0);
         near(rate(&r, 5075), 1.0 / 20.0);
         near(rate(&r, 5005), 1.0);
-        // Deerclops (668, `:527-540`): the single-option OneFromRulesRule
+        // Deerclops (668, `:530-543`): the single-option OneFromRulesRule
         // wrapping the 4-option not-scaling bundle → 1/4 each.
         let r = rows(668);
         for item in [5117, 5118, 5119, 5095] {

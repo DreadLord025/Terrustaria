@@ -3218,6 +3218,18 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     } else {
         app.mine_prev_down
     };
+    // `Player.cs:25625-25629` - `SmartCursorHelper.SmartCursorLookup(this)` runs in
+    // `Player.Update` for the local player (unless the camera tracks an object)
+    // BEFORE `ItemCheck`; its `SmartCursorShowing = false` and continuity-lock
+    // reset (`SmartCursorHelper.cs:63-68`) must not sit behind the CCed / map /
+    // HUD / bug-net / out-of-world early returns further down (c26915).
+    let smart_world = app.mouse_world(screen);
+    let smart_repoint = super::smart_cursor::repoint(
+        app,
+        (smart_world.x / TILE_PX).floor() as i32,
+        (smart_world.y / TILE_PX).floor() as i32,
+        (smart_world.x, smart_world.y),
+    );
     // (Batch-H keep-one: the g79 `MouseOversClear` head-clear moved to the
     // ONE site at the `DoUpdateInWorld` head (`app/frame.rs`, the g81
     // position — `Main.cs:17035` runs before the whole player pass); the
@@ -4468,7 +4480,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // (`SmartCursorHelper.SmartCursorLookup`) before the mining/placement
     // arms below run; the vanilla writeback sets `Player.tileTargetX/Y`
     // alongside `Main.SmartCursorX/Y` (`:157-162`).
-    let (tx, ty) = match super::smart_cursor::repoint(app, tx, ty, (world_pos.x, world_pos.y)) {
+    let (tx, ty) = match smart_repoint {
         Some((sx, sy)) => {
             app.edit_target = Some((sx, sy));
             (sx, sy)
@@ -5348,7 +5360,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             // :52079 < :52162), so a refusal here skips the whole fire block
             // (no swing, no spawn). `downedDD2EventAnyDifficulty` (`:1916`) is
             // the per-tick latch of `DD2Event.DownedInvasionAnyDifficulty`
-            // (`:24450-24453`, `DD2Event.cs:89-99`) — the port reads the
+            // (`:24450-24453`, `GameContent/Events/DD2Event.cs:89-99`) — the port reads the
             // world's three tier flags directly (both monotonic).
             if let Some(proj) = registry::projectile(held.kind) {
                 if tr_core::dd2::is_dd2_turret(proj) {
@@ -7757,7 +7769,7 @@ fn fire_non_ammo_shot(
             app.projectiles.set_bonus_crit_chance(slot, revolver_bonus);
         }
     } else if held.kind == 3787 {
-        // `Player.cs:48808-48827` - the Sky Fracture's spawn:
+        // `Player.cs:49404-49425` - the Sky Fracture's spawn:
         // a ring point 20-60 px out (up to 50 retries with an
         // 8 px line probe), the velocity lerped 25% toward the
         // cursor direction. S1-P-i22: the C# draws the angle AND a radial
@@ -7832,7 +7844,7 @@ fn fire_non_ammo_shot(
             app.projectiles.set_bonus_crit_chance(slot, revolver_bonus);
         }
     } else if held.kind == 494 {
-        // S1-P-i22 — `Player.cs:47392-47423` - the Magical Harp's note:
+        // S1-P-i22 — `Player.cs:47890-47924` - the Magical Harp's note:
         // the kind rolls 76 + Next(3), the velocity scales by
         // the cursor distance over the camera's smaller scaled
         // axis, and the note's ai0 is the clamped pitch.
@@ -7930,7 +7942,7 @@ fn fire_non_ammo_shot(
         // arm — their 37 sites stay cited-unwired (the census).
         progression37 = true;
     } else if held.kind == 1308 {
-        // S1-P-i22 — `Player.cs:48115-48134` - the Poison Staff's volley:
+        // S1-P-i22 — `Player.cs:48667-48690` - the Poison Staff's volley:
         // 3 fangs, 4 on a Next(3)==0 roll; each spreads by
         // 0.05·index and re-normalizes to shootSpeed. The
         // index-0 fang still spends its two draws (×0).
@@ -13225,6 +13237,16 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
         }
     }
     app.request_edit(tx, ty, 0, 0);
+    // c27571 — the per-cell `TileFrame` liquid wakes (`WorldGen.cs:82853-
+    // 82856`) in `SquareTileFrame` visit order, before the 3x3 ring wake.
+    for &(lx, ly) in &kill.liquid_wakes {
+        app.liquids.add_water(
+            &mut app.world,
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            lx,
+            ly,
+        );
+    }
     app.liquids.wake_around(&mut app.world, app.rngs.stream(crate::app::RngKey::UpdatePlayers), tx, ty, 1);
     // `CheckJunglePlant`'s 238 arm (`WorldGen.cs:48412`, the bulb trigger
     // `:48412-48492`): the broken
@@ -13247,6 +13269,11 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
     // `CheckSuper`'s 444 projectile-655 / 485 NPC-582 spawns
     // (`WorldGen.cs:48831-48850`).
     drain_super_spawns(app, &kill, Some(crate::app::RngKey::UpdatePlayers));
+    // `WorldGen.cs:50370-50373` — a broken 488 calls
+    // `mysticLogsEvent.FallenLogDestroyed()` (overworld log rescan, c27673).
+    if kill.pile_events.iter().any(|p| p.kind == 488) {
+        crate::world_events::fallen_log_destroyed(&app.world, &mut app.world_events);
+    }
     check_falling_after_break(app, tx, ty);
     app.world_key = None;
 }
@@ -13762,6 +13789,11 @@ pub(crate) fn replicated_break(
             bulb_summon_plantera(app, summon.x, summon.y, None);
         }
     }
+    // c27571 — the per-cell `TileFrame` liquid wakes (`WorldGen.cs:82853-
+    // 82856`) in `SquareTileFrame` visit order (bare global stream here).
+    for &(lx, ly) in &kill.liquid_wakes {
+        app.liquids.add_water(&mut app.world, app.rngs.global(), lx, ly);
+    }
     app.liquids.wake_around(
             &mut app.world,
             app.rngs.global(),
@@ -14099,6 +14131,11 @@ fn drain_kill_side_effects(app: &mut App, kill: &edit::TileKill, key: crate::app
     // `CheckSuper`'s 444 projectile-655 / 485 NPC-582 spawns
     // (`WorldGen.cs:48831-48850`).
     drain_super_spawns(app, kill, Some(key));
+    // `WorldGen.cs:50370-50373` — a broken 488 calls
+    // `mysticLogsEvent.FallenLogDestroyed()` (overworld log rescan, c27673).
+    if kill.pile_events.iter().any(|p| p.kind == 488) {
+        crate::world_events::fallen_log_destroyed(&app.world, &mut app.world_events);
+    }
     // `Check2x2`'s boulder-trap tail (`WorldGen.cs:49228-49266`): the
     // boulder-family rolling-boulder projectile (velocity 0,0, knockback 10f).
     for &(ptype, px, py, damage) in &kill.boulder_projectiles {
@@ -14119,6 +14156,12 @@ fn drain_kill_side_effects(app: &mut App, kill: &edit::TileKill, key: crate::app
     for &(gx, gy) in &kill.poke_gates {
         app.wiring.poke_logic_gate(&mut app.world, gx, gy);
         app.world_key = None;
+    }
+    // c27571 — the `TileFrame` per-cell liquid wakes (`WorldGen.cs:82853-
+    // 82856`) in `SquareTileFrame` visit order, on the resolver's stream.
+    for &(lx, ly) in &kill.liquid_wakes {
+        app.liquids
+            .add_water(&mut app.world, app.rngs.stream(key), lx, ly);
     }
     if kill.survived {
         return;
@@ -16934,7 +16977,7 @@ fn can_place_with(app: &App, tx: i32, ty: i32, pre_cut: bool) -> bool {
     // (`Player.cs:41247-41261`): a cardinal neighbour supports the placement
     // when it is active and (`tileSolid` OR `TileID.Sets.IsBeam` OR `tileRope`
     // OR the minecart track 314), or it carries any wall; failing all four
-    // neighbours, the target cell's OWN wall > 0 still accepts (:41257-41260).
+    // neighbours, the target cell's OWN wall > 0 still accepts (:41656-41659).
     let neighbour_supports = |n: &tr_core::tile::Tile| {
         n.wall != 0
             || (n.active()
@@ -19169,6 +19212,7 @@ fn resolve_melee_strike(
                         &settings,
                         app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                         &mut app.dust,
+                        &mut app.gore,
                         &ctx,
                         &app.world,
                     );
@@ -26614,7 +26658,7 @@ mod tests {
         app.world.dd2_event_ongoing = true;
         app.world.dd2_spawn_hold = 300;
         // The active crystal's bottom sits on the stand centre (+8, +8):
-        // `IsStandActive` (`DD2Event.cs:1765-1777`) checks `< 36` px.
+        // `IsStandActive` (`GameContent/Events/DD2Event.cs:1765-1777`) checks `< 36` px.
         let stand = Vec2::new(30.0 * TILE_PX + 8.0, 260.0 * TILE_PX + 8.0);
         let crystal = crate::npc::Npc::new(
             NpcKind::DD2EterniaCrystal,
@@ -26634,7 +26678,7 @@ mod tests {
         );
     }
 
-    /// c2746 — the Eternia Crystal Stand summon (`DD2Event.cs:585-602`): the
+    /// c2746 — the Eternia Crystal Stand summon (`GameContent/Events/DD2Event.cs:585-602`): the
     /// clicked tile supplies the bottom row `num28` (`Player.cs:32706-32719`);
     /// `SummonCrystalDirect` re-reads `(myX, num28)`, requires it active 466
     /// and builds the spawn point from THAT tile's frame.
@@ -32916,7 +32960,7 @@ mod tests {
         }
     }
 
-    /// The lava exclusion (`!base.lavaWet`, `Player.cs:52112`): a player in lava
+    /// The lava exclusion (`!base.lavaWet`, `Player.cs:52773`): a player in lava
     /// is NOT refused — the Flamelash fires normally.
     #[test]
     fn s1_p_i20_the_lava_wet_flamelash_still_fires() {
@@ -32975,7 +33019,7 @@ mod tests {
     }
 
     /// The Poison Staff fires 3 fangs, 4 on a `Next(3) == 0` roll
-    /// (`Player.cs:48115-48134`); the index-0 fang still spends its two draws.
+    /// (`Player.cs:48667-48690`); the index-0 fang still spends its two draws.
     #[test]
     fn s1_p_i22_the_poison_staff_volley_count_and_draws() {
         let mut saw3 = false;
@@ -33014,7 +33058,7 @@ mod tests {
     }
 
     /// The Magical Harp rolls the note kind `76 + Next(3)` and spends exactly
-    /// Next(3) + two Next(-40,41) + the circular pair (`Player.cs:47392-47423`;
+    /// Next(3) + two Next(-40,41) + the circular pair (`Player.cs:47890-47924`;
     /// the resync spawn-crit conversion dropped the throw-time crit).
     #[test]
     fn s1_p_i22_the_magical_harp_note_kind_and_draws() {
@@ -33028,7 +33072,7 @@ mod tests {
         let kind = 76 + state.next_range(0, 3);
         assert_eq!(notes[0].kind, kind as u16, "the note kind roll");
         assert!([76u16, 77, 78].contains(&notes[0].kind));
-        // The note's ai1 is 1 (`:47410`), ai0 the clamped pitch (`:47420`).
+        // The note's ai1 is 1 (`:47911`), ai0 the clamped pitch (`:47921`).
         assert_eq!(notes[0].ai[1], 1.0, "ai1 = 1");
         assert!((-1.0..=1.0).contains(&notes[0].ai[0]), "the pitch clamp");
         // Next(3) + Next(-40,41)×2 + circular(angle,radial) = 5 draws.
@@ -33036,7 +33080,7 @@ mod tests {
     }
 
     /// The Sky Fracture's ring spends the pre-loop angle + radial draws, then
-    /// per-iteration radial → probe → angle (`Player.cs:48808-48827`). In open
+    /// per-iteration radial → probe → angle (`Player.cs:49404-49425`). In open
     /// air the first probe passes, so the run is angle + pre-radial +
     /// loop-radial = 3 draws (the resync spawn-crit conversion dropped the
     /// throw-time crit).
@@ -33327,7 +33371,7 @@ mod tests {
     // placement pre-check (`can_place`) and the missing lava gate. Written,
     // not run (code-only mode). Each pins the C# line it restores.
 
-    /// `Player.cs:41253` — the default adjacency arm accepts a neighbour that
+    /// `Player.cs:41652` — the default adjacency arm accepts a neighbour that
     /// is `tileSolid` OR `IsBeam` OR `tileRope` OR the minecart track 314.
     /// The pre-fix port only read `tileSolid`, so a block could not be placed
     /// against a rope / beam / track. Each support kind now accepts; a
@@ -33361,7 +33405,7 @@ mod tests {
         assert!(!can_place(&app, 10, 10), "a torch is no adjacency support");
     }
 
-    /// `Player.cs:41257-41260` — when all four cardinal neighbours fail, the
+    /// `Player.cs:41656-41659` — when all four cardinal neighbours fail, the
     /// target cell's OWN wall > 0 still accepts the placement. The pre-fix
     /// port never read the target's wall.
     #[test]
@@ -33421,7 +33465,7 @@ mod tests {
         assert!(!can_place(&app, 10, 19), "a solid block is blocked by the player box");
     }
 
-    /// `Player.cs:41489-41504` (`IsBlockedByLava`) + `:39743` — a solid tile
+    /// `Player.cs:41888-41903` (`PlaceThing_Tiles_IsBlockedByLava`) + `:40137` — a solid tile
     /// refuses an inactive lava cell outright; a non-solid tile answers
     /// `CheckLiquidPlacement`. The pre-fix port had no lava gate at all.
     #[test]
@@ -33452,7 +33496,7 @@ mod tests {
         assert!(!app.world.tile(10, 19).unwrap().active(), "nothing written");
     }
 
-    /// `Player.cs:39753-39760` (`PlaceThing_IsReplaceableBlock`) — the
+    /// `Player.cs:40147-40154` (`PlaceThing_IsReplaceableBlock`) — the
     /// replaceable-block predicate the lava gate's OR chain reads: a tileCut
     /// target is replaceable except 484/711, the drip band 373-375 + 461/709
     /// always, else `BreakableWhenPlacing`.
@@ -33470,7 +33514,7 @@ mod tests {
         assert!(!is_replaceable_block(1), "stone is not replaceable");
     }
 
-    /// `Player.cs:41332-41345` — the platform fallback: when the default
+    /// `Player.cs:41731-41744` — the platform fallback: when the default
     /// adjacency arm refuses, ANY active tile in the 3x3 (diagonals included)
     /// accepts a platform-placing item. A torch neighbour (4) is no default
     /// support, but its diagonal presence still carries the platform. The
@@ -33856,50 +33900,11 @@ fn summon_item_check(app: &App, item: u16) -> bool {
 /// `Bottom = (num10 * 16 + 8, num11 * 16)` anchor (`:81608-81610`,
 /// `NewNPC` `:81749`). `None` = the C# `if (flag)` false arm (no boss).
 fn summon_scan_ground(app: &mut App, npc_type: i32) -> Option<(i32, i32)> {
-    let p = app.player.as_ref()?;
-    let (pcx, pcy) = p.center();
-    let player_pos = (p.x, p.y);
-    let player_life_max = p.max_hp;
-    let luck = p.luck();
-    let ctx = crate::spawner::SpawnContext {
-        moon_npc_counts: &[],
-        world: &app.world,
-        player_center: (pcx, pcy),
-        player_pos,
-        nearby_active_npcs: 0.0,
-        town_npcs: 0,
-        active_players: 1,
-        screen_players: &[],
-        day_time: app.world.day_time,
-        player_life_max,
-        luck,
-        flags: crate::spawner::SpawnFlags::default(),
-        bound_goblin_ok: false,
-        bound_wizard_ok: false,
-        bound_mech_ok: false,
-        invaders: false,
-        downed_golem: false,
-        downed_martians: false,
-        invasion_type: 0,
-        invasion_summoner_alive: false,
-        invasion_captain_alive: false,
-        invasion_walker_alive: false,
-        invasion_saucer_alive: false,
-        invasion_progress_30: false,
-        invasion_size: 0,
-        invasion_size_start: 0,
-        any_danger: false,
-        probe_exists: false,
-        sky_behind_player: false,
-        wyvern_exists: false,
-        moon_boss_cap_count: 0.0,
-        downed_boss1: app.world.downed_eoc,
-        sandstorm_happening: app.sandstorm.happening,
-        chum_rects: &[],
-        spike_ball_rects: &[],
-    };
-    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-    crate::spawner::spawn_on_player_tile(&ctx, rng, npc_type)
+    crate::world_sim::npcs::spawn_on_player_tile_on_stream(
+        app,
+        npc_type,
+        crate::app::RngKey::UpdatePlayers,
+    )
 }
 
 /// `SpawnBoss` → `NPC.NewNPC`'s bottom-centre placement (`NPC.cs:81749`) at
@@ -34014,8 +34019,8 @@ pub(crate) fn use_boss_summon_item(app: &mut App) -> bool {
         .filter(|t| *t > 0)
         .map(|t| t as f32 * ONE_TICK_SECS)
         .unwrap_or(app.swing_max);
-    // W4-e10 — the C# cue sites (`Player.cs:43760`/`:43775`/`:43792`/
-    // `:43808`/`:43826`/`:43842`/`:43864`/`:43879`/`:43909`), at the
+    // W4-e10 — the C# cue sites (`Player.cs:44189`/`:44221`/`:44237`/
+    // `:44255`/`:44271`/`:44308`/`:44324`/`:44293`/`:44338`), at the
     // player's TOP-LEFT (truncated), before the spawn.
     let (plx, ply) = app
         .player
@@ -34023,7 +34028,7 @@ pub(crate) fn use_boss_summon_item(app: &mut App) -> bool {
         .map(|p| (p.x, p.y))
         .unwrap_or((0.0, 0.0));
     if item == 1133 {
-        // `:43864`: `PlaySound(SoundID.Item173, (int)position.X,
+        // `:44293`: `PlaySound(SoundID.Item173, (int)position.X,
         // (int)position.Y)` — the style façade (`play_proj_sound`'s
         // contract: the NextFloat audio-only, the case-2 pitch on
         // `UpdatePlayers` after the gate).
@@ -34039,7 +34044,7 @@ pub(crate) fn use_boss_summon_item(app: &mut App) -> bool {
         // `PlaySound(15, x, y, 0)` — case 15, slot 0, the playing guard.
         app.audio.play_roar(0, plx, ply);
     }
-    // `Player.cs:44294-44297` — the Abeemination's `SpawnOnPlayer(plr, 222)`
+    // `Player.cs:44290-44302` — the Abeemination's `SpawnOnPlayer(plr, 222)`
     // after `ApplyItemTime` and the Item173 cue (`NPC.cs:81451-81612`: the
     // 500×50 scan, `SpawnBoss` `timeLeft *= 20`, the HasAwoken broadcast;
     // the helper carries the `Main.netMode == 1` client return).
@@ -34171,10 +34176,10 @@ pub(crate) fn use_boss_summon_item(app: &mut App) -> bool {
 /// `Player.cs:45871-45875`): `sItem.type == 5339 && itemAnimation > 0 &&
 /// !usedArcaneCrystal && ItemTimeIsZero` → `ApplyItemTime(sItem)` +
 /// `usedArcaneCrystal = true` (+ the msg-4 MP sync, no port). The flag is a
-/// PERMANENT — no ResetEffects clear (`:45871` is its only write outside the
-/// ctor `:56080` and the file round-trip `:54783`/`:55257`); the regen
-/// engine's two read arms landed with W4-d117 (`:19430-19433` delay −0.05,
-/// `:19453-19456` regen +max/50). The stack pays one through the generic
+/// PERMANENT — no ResetEffects clear (`:45874` is its only write outside the
+/// declaration `:842`); the regen
+/// engine's two read arms landed with W4-d117 (`:19538-19541` delay −0.05,
+/// `:19561-19564` regen +max/50). The stack pays one through the generic
 /// consumable tail (`:43691-43737` — `consumable: true`, no ForceConsumption
 /// row, `CanConsumeConsumableItem` true): the tail gate is `itemTimeMax != 0
 /// && itemTime == itemTimeMax`, which the flag arm's `ApplyItemTime` arms on
@@ -34194,8 +34199,8 @@ pub(crate) fn use_arcane_crystal(app: &mut App) -> bool {
     let Some(p) = app.player.as_mut() else {
         return false;
     };
-    p.used_arcane_crystal = true; // `:45402`
-    // `ApplyItemTime(sItem)` (`:45401` → `:4416-4419` `SetItemTime(useTime)`):
+    p.used_arcane_crystal = true; // `:45874`
+    // `ApplyItemTime(sItem)` (`:45873` -> `:4404-4407` `SetItemTime(useTime)`):
     // the ACTION cadence re-arms to the item's useTime (45, `Item.cs` row);
     // the swing keeps running — the boss-spawner convention.
     app.item_time = crate::item::use_time_secs(5339);
@@ -34620,7 +34625,7 @@ pub(crate) fn use_suspicious_looking_eye(app: &mut App) -> bool {
         .iter()
         .any(|n| n.kind == NpcKind::EyeOfCthulhu);
     // `Player.cs:44201` (`!Main.IsItDay()`): `IsItDay` is
-    // `Main.remixWorld ? false : dayTime` (`Main.cs:62825-62832`), so a remix
+    // `Main.remixWorld ? false : dayTime` (`Main.cs:64539-64546`), so a remix
     // world permits the EoC summon at any hour.
     if (!app.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) && app.world.day_time)
         || eye_alive
@@ -35796,7 +35801,7 @@ pub fn use_pirate_map(app: &mut App) -> bool {
 /// `WouldFailSpawningHere(myX, num28)` (the stand's bottom row `num28`, the
 /// clicked frameY bump `:32706-32719`), then `ConsumeItem(3828,
 /// reverseOrder: true, includeVoidBag: true)` and `DD2Event.SummonCrystal`
-/// (`myX, num28, whoAmI`). `SummonCrystalDirect` (`DD2Event.cs:585-602`)
+/// (`myX, num28, whoAmI`). `SummonCrystalDirect` (`GameContent/Events/DD2Event.cs:585-602`)
 /// RE-READS the bottom-row tile `(myX, num28)`, requires it active 466 and
 /// computes the spawn point from THAT tile's frame (`x*16 - frameX/18*16 +
 /// 40`, `y*16 - frameY/18*16 + 64`), then `StartInvasion` + the crystal NPC
@@ -35808,10 +35813,10 @@ pub fn use_pirate_map(app: &mut App) -> bool {
 /// is the arm body the `doors.rs` type-466 branch calls with the clicked
 /// cell.
 ///
-/// `DropStarterCrystals` (`DD2Event.cs:929-942`, called at `:598` right
+/// `DropStarterCrystals` (`GameContent/Events/DD2Event.cs:929-942`, called at `:598` right
 /// after the crystal's `NewNPC`) lands here (W4-d124): five
 /// `Item.NewItem(EntitySource_WorldEvent, crystal.Center, 3822, 2)` drops.
-/// `WouldFailSpawningHere` (`DD2Event.cs:603-613`) landed with B-6c
+/// `WouldFailSpawningHere` (`GameContent/Events/DD2Event.cs:603-613`) landed with B-6c
 /// (S1-E-12d) — the 60-tile each-side arena check + the bartender warning,
 /// the walker in `tr_core::stray`.
 #[allow(dead_code)] // no production caller: the use arm is the tile interaction
@@ -35842,17 +35847,17 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
     // crystal was consumed at event start).
     // The clicked tile's frameY gives `num28`, the stand's bottom row
     // (`Player.cs:32706-32719`); the spawn point is read from THAT row by
-    // `SummonCrystalDirect` below (`DD2Event.cs:589-596`, c2746).
+    // `SummonCrystalDirect` below (`GameContent/Events/DD2Event.cs:589-596`, c2746).
     let fy = tile.map_or(0, |t| t.frame_y as i32);
     // `if (DD2Event.Ongoing) DD2Event.RequestToSkipWaitTime(myX, myY);`
     // (`Player.cs:32720-32723`): clicking the stand during the event shortens
-    // the between-wave hold (`AttemptToSkipWaitTime`, `DD2Event.cs:1795-1801`)
+    // the between-wave hold (`AttemptToSkipWaitTime`, `GameContent/Events/DD2Event.cs:1795-1801`)
     // — `TimeLeftBetweenWaves > 60 && IsStandActive(x, y)` play the
     // `NPCDeath7` cue (`:1783`) and set the hold to 60. Runs before every item
     // check (`:32724`'s `else`).
     if app.world.dd2_event_ongoing {
         let target = Vec2::new(tx as f32 * 16.0 + 8.0, ty as f32 * 16.0 + 8.0);
-        // `IsStandActive` (`DD2Event.cs:1767-1779`) returns on the FIRST
+        // `IsStandActive` (`GameContent/Events/DD2Event.cs:1767-1779`) returns on the FIRST
         // active 548 (life ignored), so a closer second crystal never overrides it.
         let stand_active = app
             .npcs
@@ -35864,7 +35869,7 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
                 bottom.distance(target) < 36.0
             });
         if app.world.dd2_spawn_hold > 60 && stand_active {
-            // `DD2Event.cs:1785` — `PlaySound(SoundID.NPCDeath7, x*16+8,
+            // `GameContent/Events/DD2Event.cs:1785` — `PlaySound(SoundID.NPCDeath7, x*16+8,
             // y*16+8)`, the style façade (its GetRandomPitch draw rides the
             // audio-only stream).
             app.audio.play_npc_death_style(
@@ -35873,7 +35878,7 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
                 target.y,
                 app.rngs.stream(crate::app::RngKey::UpdatePlayers),
             );
-            // `DD2Event.RequestToSkipWaitTime` (`DD2Event.cs:1781-1795`) netMode
+            // `DD2Event.RequestToSkipWaitTime` (`GameContent/Events/DD2Event.cs:1781-1795`) netMode
             // split: single-player runs `AttemptToSkipWaitTime`; a client sends
             // `143` and leaves its local hold untouched; the server writes
             // nothing more (the host's `143` handler in `netglue.rs` applies the
@@ -35892,7 +35897,7 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
                 crate::app::NetRole::Host(server) => {
                     // Host & Play: the host client's `143` reaches the
                     // in-process server, which applies the skip and broadcasts
-                    // `116` (`DD2Event.cs:946-950`).
+                    // `116` (`GameContent/Events/DD2Event.cs:946-950`).
                     if let Some(hold) =
                         tr_core::dd2_victory::attempt_skip_wait_time(app.world.dd2_spawn_hold)
                     {
@@ -35912,7 +35917,7 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
     if app.world.snow_moon || app.world.pumpkin_moon {
         return false;
     }
-    // `NPC.AnyNPCs(548)` (`Player.cs:32425`, `DD2Event.cs:586`): any ACTIVE
+    // `NPC.AnyNPCs(548)` (`Player.cs:32425`, `GameContent/Events/DD2Event.cs:586`): any ACTIVE
     // crystal counts — `AnyNPCs` ignores the life, so a dying slot still
     // blocks the summon until it leaves the roster.
     let crystal_alive = app
@@ -35927,7 +35932,7 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
         return false;
     }
     // B-6c (S1-E-12d): `WouldFailSpawningHere(myX, num28)`
-    // (`Player.cs:32432`, `DD2Event.cs:603-613`): the arena walker must
+    // (`Player.cs:32432`, `GameContent/Events/DD2Event.cs:603-613`): the arena walker must
     // find >= 60 walkable tiles on EACH side of the clicked stand column
     // (`CheckArenaScore(Point(x,y).ToWorldCoordinates())` — the default
     // (8,8) centre, `Utils.cs:1762-1765`), else the use fails with the
@@ -35960,7 +35965,7 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
     if !consume_item_reverse_incl_void_bag(app, 3828) {
         return false;
     }
-    // `DD2Event.SummonCrystalDirect` (`DD2Event.cs:585-602`, c2746): re-read
+    // `DD2Event.SummonCrystalDirect` (`GameContent/Events/DD2Event.cs:585-602`, c2746): re-read
     // the bottom-row tile `(myX, num28)` = `(tx, stand_y)` and require it
     // active 466; the spawn point `(sx, sy)` comes from THIS tile's frame
     // (`x*16 - frameX/18*16 + 40`, `y*16 - frameY/18*16 + 64`). C# consumes
@@ -35978,7 +35983,7 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
         tx * 16 - sfx / 18 * 16 + 40,
         stand_y * 16 - sfy / 18 * 16 + 64,
     );
-    // `StartInvasion` (`DD2Event.cs:253-291`): the counters and the boss
+    // `StartInvasion` (`GameContent/Events/DD2Event.cs:253-291`): the counters and the boss
     // latches start clean (`:268-275`), `LostThisRun`/`WonThisRun` clear
     // (`:271-272`), the 300-tick spawn hold arms (`:288`) and
     // `WipeEntities` runs (`:289`) — all BEFORE the crystal's `NewNPC`
@@ -35986,7 +35991,7 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
     app.world.dd2_event_ongoing = true;
     app.world.dd2_wave = 1;
     app.world.dd2_wave_kills = 0.0;
-    // `DD2Event.StartInvasion` (`DD2Event.cs:263-267`): `FindProperDifficulty()`
+    // `DD2Event.StartInvasion` (`GameContent/Events/DD2Event.cs:263-267`): `FindProperDifficulty()`
     // latches `OngoingDifficulty` ONCE (`ReadyForTier2` = `hardMode &&
     // NPC.downedMechBossAny`, `ReadyForTier3` = `hardMode && downedGolemBoss`);
     // no caller passes a `difficultyOverride` (`SummonCrystalDirect` `:597`).
@@ -36008,7 +36013,7 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
     app.world.dd2_latches = tr_core::dd2::DownedLatches::default();
     app.world.dd2_spawn_hold = tr_core::dd2::SPAWN_HOLD_START;
     crate::world_sim::npcs::wipe_dd2_entities(app, true);
-    // `DD2Event.cs:278-283` — `WorldGen.BroadcastText("DungeonDefenders2.
+    // `GameContent/Events/DD2Event.cs:278-283` — `WorldGen.BroadcastText("DungeonDefenders2.
     // InvasionStart", INFO_START_INVASION_COLOR)` + the progress dial seed;
     // the single-player path was missing the broadcast (the net path has it).
     app.chat.new_text(
@@ -36025,7 +36030,7 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
         1,
         0.0,
     );
-    // `NPC.cs:16004-16028` — the 548 `SetDefaults` progression scaling:
+    // `NPC.cs:16038-16072` — the 548 `SetDefaults` progression scaling:
     // hardmode+any mech → 3000/def 18, Golem+hardmode → 5000/def 20, then
     // master ×3 / expert ×2 (`Main.masterMode`/`expertMode` are the
     // `Main.Difficulty` buckets, `Main.cs:2698-2727`).
@@ -36055,7 +36060,7 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
         crystal.max_hp *= 2;
     }
     crystal.hp = crystal.max_hp;
-    // `DropStarterCrystals` (`DD2Event.cs:929-942`, `SummonCrystalDirect`'s
+    // `DropStarterCrystals` (`GameContent/Events/DD2Event.cs:929-942`, `SummonCrystalDirect`'s
     // `:598` call — AFTER the crystal's `NewNPC` at `:597`): the FIRST
     // active 548 in `Main.npc` order pays FIVE `Item.NewItem(source,
     // Center, 3822, 2)` drops (`:935-938`) then breaks (`:939`). The port
@@ -36645,8 +36650,8 @@ mod use_loop_tests {
     }
 
     /// S1-P-i25 — the Pygmy Staff picks one of 191-194 via `Main.rand.Next(191,
-    /// 195)` (`Player.cs:48438`), seeds ai1 = 60 (`:49584-49585`) and
-    /// `localAI[0] = 30` (`:48439`). The pick rides the UpdatePlayers stream.
+    /// 195)` (`Player.cs:49012-49017`), seeds ai1 = 60 (`:50194-50196`) and
+    /// `localAI[0] = 30` (`:49016`). The pick rides the UpdatePlayers stream.
     #[test]
     fn i25_the_pygmy_staff_picks_a_kind_and_seeds_the_ai() {
         let mut app = app_with_staff(1157); // Pygmy Staff — shoot 191
@@ -36667,7 +36672,7 @@ mod use_loop_tests {
     }
 
     /// S1-P-i25 — the use-start `ItemCheck_ApplyPetBuffs` grant is 3600 ticks
-    /// (`Player.cs:53190-53281`), the minion-buff PERSISTENCE mechanism: the
+    /// (`Player.cs:53755-54008`), the minion-buff PERSISTENCE mechanism: the
     /// keep-alive arm's 18000 refresh pins it while the minion lives. The
     /// `:42880` `item.buffTime` grant is 0 for the staves (a ghost).
     #[test]
@@ -36689,8 +36694,8 @@ mod use_loop_tests {
 
     /// W4-d13 — the Glommer pet item (5089, `Item.cs:40791-40795`
     /// `DefaultToVanitypet(957, 328)`) use grants buff 328 at 3600 ticks
-    /// (`ItemCheck_ApplyPetBuffs`' vanity-pet switch, `Player.cs:53325` →
-    /// `:53340`): the `buffTime = 0` row's `:42880` grant is a ghost, the
+    /// (`ItemCheck_ApplyPetBuffs`' vanity-pet switch, `Player.cs:53989` →
+    /// `:54004`): the `buffTime = 0` row's `:42880` grant is a ghost, the
     /// 3600 grant is what the `UpdateBuffs` keep-alive arm
     /// (`:11181-11184` → `BuffHandle_SpawnPetIfNeededAndSetTime`) pins at
     /// 18000 while the 957 lives. NOT item 5117 — that is the Xenopopper
@@ -36744,7 +36749,7 @@ mod use_loop_tests {
     }
 
     /// W4-d13 — the six aiStyle-124 pet items' grant rows are the C# switch
-    /// members (`Player.cs:53286-53341`): 4798/4804/4811/4812/4814/5089 in,
+    /// members (`Player.cs:53946-54007`): 4798/4804/4811/4812/4814/5089 in,
     /// the 5117 Xenopopper out; every rowed item's registry `buff_type`
     /// matches the `UpdateBuffs` keep-alive arm's buff (the PET_BUFF_ARMS
     /// pairs + the 190 special case).
@@ -36855,11 +36860,11 @@ mod use_loop_tests {
     }
 
     /// S1-P-i25 round 2 — the cursor minion spawn subtracts the half-box:
-    /// `NewProjectile` takes the CENTRE (`Projectile.cs:10876-10877`), the
+    /// `NewProjectile` takes the CENTRE (`Projectile.cs:10943-10944`), the
     /// port's seam the top-left, so the Hornet's 24x26 box centres on the
     /// CLAMPED cursor. The fixture's 64-wide world is narrower than the
     /// reachable rect's 640-px insets, so `LimitPointToPlayerReachableArea`
-    /// (`Player.cs:45447-45473`) pulls the rect's max BELOW its min and the
+    /// (`Player.cs:45919-45948`) pulls the rect's max BELOW its min and the
     /// max-first `Utils.Clamp` returns the max: rx = 1024−640−1920 = −1536,
     /// mid.x = −1536+960 = −576, and the off.x = 488−(−576) = 1064 > 960
     /// half-width scales to 960/1064 — the clamped cursor X is 384 (col 24),
@@ -36934,7 +36939,7 @@ mod use_loop_tests {
     }
 
     /// S1-P-i25 round 2 — the summon shot spends NO crit draw: the C# rolls
-    /// crit at HIT only for melee/ranged/magic (`Projectile.cs:12890-12901`),
+    /// crit at HIT only for melee/ranged/magic (`Projectile.cs:12847-12858`),
     /// never at spawn for a summon. The plain minion staff's whole use leaves
     /// the `UpdatePlayers` stream untouched.
     #[test]
@@ -36971,8 +36976,8 @@ mod use_loop_tests {
     }
 
     /// S1-P-i25 round 2 — the summon staff's knockback takes `GetWeaponKnockback`'s
-    /// `minionKB` add (`Player.cs:47151`/`:53348-53351`): the Hornet's registry base
-    /// plus the accessory's `minionKB`.
+    /// `minionKB` add (`Player.cs:54012-54015`, call site `:47646`): the Hornet's
+    /// registry base plus the accessory's `minionKB`.
     #[test]
     fn i25_the_minion_knockback_takes_the_minion_kb_add() {
         let mut app = app_with_staff(2364); // Hornet Staff
@@ -37112,9 +37117,9 @@ mod use_loop_tests {
 
     /// S1-P-i25 round 2 — the Frost Hydra (1572 → 308) lands one row above the
     /// first solid row of the cursor column (`PickSentryLandingSpot`,
-    /// `Player.cs:50135-50153`), drops at `vy = 15`, seeds `ai0 = 60`
-    /// (`:48197-48198`), carries the SCALED damage + the UNSCALED
-    /// `originalDamage` (`:48208-48209`), and centres its 80x74 box.
+    /// `Player.cs:50135-50153`), drops at `vy = 15` (`:48755`), seeds `ai0 = 60`
+    /// (`:48759-48760`), carries the SCALED damage + the UNSCALED
+    /// `originalDamage` (`:48771`), and centres its 80x74 box.
     #[test]
     fn i25_the_frost_hydra_lands_above_the_floor_with_the_ai0_seed() {
         // W4-a8: the cursor parks OUT of the tile reach (row 287) — the
@@ -37199,7 +37204,7 @@ mod use_loop_tests {
     }
 
     /// S1-P-i25 round 2 — the sentry spawn runs `UpdateMaxTurrets` right after
-    /// (`Player.cs:48210`): over `max_turrets` the lowest-`timeLeft` wipable
+    /// (`Player.cs:48772`): over `max_turrets` the lowest-`timeLeft` wipable
     /// sentry dies. Two fresh Hydras at the cap of 1 leave only the newest.
     #[test]
     fn i25_the_sentry_spawn_runs_the_turret_cap_sweep() {
@@ -37261,7 +37266,7 @@ mod use_loop_tests {
         // The cursor sits left of the player (the fixture's camera column
         // 30 vs the player column 33) — the aim is (-1, 0). The C# origin
         // `(cx, cy)` centres the 18x32 box at `(cx - 9, cy - 16)` top-left
-        // (`Projectile.cs:10876-10877`).
+        // (`Projectile.cs:10943-10944`).
         assert_eq!(
             (slot.pos.x, slot.pos.y),
             (cx - 9.0, cy - 16.0),
@@ -37576,7 +37581,7 @@ mod sentry_use_tests {
 
     /// The RNG witness: the sentry use draws NO crit on the `UpdatePlayers`
     /// stream — the C# `ItemCheck_Shoot` makes NO spawn-time crit draw for ANY
-    /// summon (`Projectile.Damage`'s crit block `Projectile.cs:12890-12901`
+    /// summon (`Projectile.Damage`'s crit block `Projectile.cs:12847-12858`
     /// gates on the melee/ranged/magic flags no summon row sets; S1-P-i25
     /// removed the port's throw-time roll for the whole `def.summon` family).
     /// The listener is muted so the use-start sound draws nothing either: BOTH
@@ -37617,7 +37622,7 @@ mod sentry_use_tests {
     }
 
     /// The DD2 use gate refuses before any tier is downed and outside the
-    /// event (`:52083-52086`): no swing, no spawn, no crystal payment. A
+    /// event (`:52739-52746`): no swing, no spawn, no crystal payment. A
     /// downed tier opens it (the resting spot's tile-above is clear air).
     #[test]
     fn the_dd2_popper_refuses_without_a_downed_tier() {
@@ -37653,7 +37658,7 @@ mod sentry_use_tests {
     }
 
     /// The Ballista popper (3824 → 677) seeds `ai1` with the
-    /// `GetBallistraShotDelay` ladder (`Projectile.cs:68653-68669`): 160 stock,
+    /// `GetBallistraShotDelay` ladder (`Projectile.cs:69713-69729`): 160 stock,
     /// 100 with setSquireT3, 60 with ballistaPanic, 30 with both.
     #[test]
     fn the_ballista_popper_seeds_the_shot_delay_ladder() {
@@ -37693,8 +37698,8 @@ mod sentry_use_tests {
     }
 
     /// The sentry knockback takes `GetWeaponKnockback`'s summon arm
-    /// (`Player.cs:53346-53369`): `KnockBack += minionKB` (`:53348-53351`),
-    /// then the `kbBuff` ×1.5 (`:53356-53359`). The Frost Hydra staff's base
+    /// (`Player.cs:54010-54033`): `KnockBack += minionKB` (`:54012-54015`),
+    /// then the `kbBuff` ×1.5 (`:54020-54023`). The Frost Hydra staff's base
     /// knockback is 7.5.
     #[test]
     fn the_sentry_spawn_carries_the_summon_knockback() {
@@ -37719,9 +37724,9 @@ mod sentry_use_tests {
         );
     }
 
-    /// The spawn sweep runs right after the sentry spawn (`Player.cs:48210`):
+    /// The spawn sweep runs right after the sentry spawn (`Player.cs:48772`):
     /// at `max_turrets = 1` a second Frost Hydra use evicts the older, lower-
-    /// `timeLeft` sentry (`UpdateMaxTurrets` `:53076-53088` — the lowest life
+    /// `timeLeft` sentry (`UpdateMaxTurrets` `:53725-53753` — the lowest life
     /// dies while the wipable count exceeds the budget). The aged slot is
     /// seeded through the pool seam directly (the use path's own first spawn
     /// would carry the fresh 36000 and tie the scan's first-listed keep).

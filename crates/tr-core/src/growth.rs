@@ -2226,11 +2226,11 @@ fn check_and_adjust_multi_directional_tile(world: &World, x: i32, y: i32) -> Opt
 }
 
 /// The crystal-shard PLACEMENT body of `hardUpdateWorld`
-/// (`WorldGen.cs:69609-69648`): the 4-dir neighbour must be empty, the
+/// (`WorldGen.cs:70367-70408`): the 4-dir neighbour must be empty, the
 /// radius-6 density stays under 2, the style `Next(18)` (the big shard
 /// `18 + Next(6)` at 1/50). The HEAD gates (the shard-stone kind, the
 /// rock-layer/remix depth, the `Next(5)` roll) live at the
-/// `hard_update_world` call site (`:69607`) — the C# short-circuits them
+/// `hard_update_world` call site (`:70367`) — the C# short-circuits them
 /// into the arm's condition; this fn assumes they passed.
 ///
 /// The write is `PlaceTile(i, j, 129, ..., style)` (`:70405`): the prologue
@@ -2245,7 +2245,7 @@ pub fn grow_crystal_shards(world: &mut World, x: i32, y: i32, rng: &mut UnifiedR
     if !t.active() || !CAN_GROW_CRYSTAL_SHARDS.contains(&t.kind) {
         return;
     }
-    // `:69609-69625`: the 4-dir pick — 0 left, 1 right, 2/3 down (the C#'s
+    // `:70367-70384`: the 4-dir pick — 0 left, 1 right, 2/3 down (the C#'s
     // `default: num3 = ((num != 0) ? 1 : -1)` resolves to +1 for both —
     // the shards never grow upward).
     let (dx, dy) = match rng.next_max(4) {
@@ -2257,7 +2257,7 @@ pub fn grow_crystal_shards(world: &mut World, x: i32, y: i32, rng: &mut UnifiedR
     if world.tile(nx, ny).is_some_and(|t| t.active()) {
         return;
     }
-    // `:69629-69638`: the radius-6 density scan for the existing shards
+    // `:70386-70398`: the radius-6 density scan for the existing shards
     // (tile 129).
     let mut count = 0;
     for k in (x - 6)..=(x + 6) {
@@ -2273,7 +2273,7 @@ pub fn grow_crystal_shards(world: &mut World, x: i32, y: i32, rng: &mut UnifiedR
     if count >= 2 {
         return;
     }
-    // `:69639-69643`: the style — the big shards 18..=23 at 1/50.
+    // `:70400-70403`: the style — the big shards 18..=23 at 1/50.
     let mut style = rng.next_max(18);
     if rng.next_max(50) == 0 {
         style = 18 + rng.next_max(6);

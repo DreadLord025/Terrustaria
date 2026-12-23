@@ -40,13 +40,15 @@
 //!
 //! Deliberate skips (recorded in docs/ANALYSIS.md "W4-d44 FindFrame
 //! low-band slice 1"):
-//! * the Old Man's town `ai[0]` pose chain (`NPC.cs:69541-70398`) IS
-//!   carried through `npc_findframe_mid1::humanoid_town_pose` (23, 20-22,
-//!   2, 11's deterministic prefix, 5, 7/19; `num60` = npcFrameCount[37] -
-//!   AttackFrameCount[37] = 21, `NPCID.cs:4839`), so the sit/talk rows
-//!   16..20 are reachable; the talk/attack byte-blocks outside the helper
-//!   (`CanTalk` 3/4/16/17, 6, 9, 10, 12-15, 18, 24/25, 1001) and the 11
-//!   arm's dust/gore/`Next(20)` RNG sub-block stay skipped; the Old Man's
+//! * the Old Man's town `ai[0]` pose chain (`NPC.cs:69541-70403`) IS
+//!   carried through `npc_findframe_mid1::humanoid_town_pose_full` (23,
+//!   20-22, 2, 11, 5, 6, 7/19, 9, 18, 10/13, 15, 25, 12, 14/24, 1001,
+//!   `CanTalk` 3/4 and 16/17; `num60` = npcFrameCount[37] -
+//!   AttackFrameCount[37] = 21, `NPCID.cs:4839`), with `Main.netMode` and
+//!   the `ai[0] == 11` `Next(20)` reset roll arriving pre-resolved in
+//!   [`FrameEnv`]; the `ai[0] == 6` eight-dust burst, the `16/17` partner
+//!   emote loop and the `ai[0] == 11` dust/gore side effects stay skipped
+//!   (the `extra8` precedent); the Old Man's
 //!   walk band's `ExtraFramesCount[37]` = 5 wrap (`NPCID.cs:4837`) IS
 //!   carried (37 is town-like: `townNPC = true`, `NPC.cs:9239`);
 //! * the floater group's type-60 flame dust (`:75788-75792`) and the
@@ -199,8 +201,9 @@ pub struct FrameState {
 }
 
 /// The per-tick inputs the arms read: `velocity`, `direction`, `wet` and
-/// the `ai` slots (only the jellyfish group's `ai[1]` attack gate reads
-/// one). `ai_action` is not carried — none of these kinds reads the
+/// the `ai` slots (the Old Man's pose chain reads `ai[0..=2]`, the
+/// jellyfish group's attack gate reads `ai[1]`) plus [`FrameEnv`].
+/// `ai_action` is not carried — none of these kinds reads the
 /// `num2` motion class (`NPC.cs:66696-66704`) in its arm.
 #[derive(Clone, Copy, Debug)]
 pub struct FrameInput {
@@ -230,7 +233,7 @@ impl Default for FrameInput {
     }
 }
 
-/// `NPC.FindFrame` (`NPC.cs:66684`) for the slice-1 kinds — one tick.
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the slice-1 kinds — one tick.
 pub fn find_frame_low1(kind: FindFrameLow1Kind, s: &mut FrameState, i: &FrameInput) {
     let count = kind.frame_count();
     match kind {
@@ -902,5 +905,67 @@ mod tests {
         find_frame_low1(FindFrameLow1Kind::Crab, &mut s, &air);
         assert_eq!(s.row, 1);
         assert_eq!(s.sprite_dir, -1);
+    }
+
+    /// Audit 4 c12239 — the walk accumulator is the C# `double frameCounter`
+    /// (`NPC.cs:6499`, `:70467-70468`, `:77834-77835`): at fractional `|vx|`
+    /// the f32 product is promoted to f64 before adding, so the `> 6` step
+    /// lands one tick earlier than an f32 sum would.
+    #[test]
+    fn the_old_man_and_bunny_walk_counters_are_double_like_the_csharp() {
+        // Old Man: |0.1f| * 2f = 0.2f (promoted) + 1 -> 6.000000015 on
+        // tick 5 (> 6 -> row 3); an f32 sum is exactly 6.0 until tick 6.
+        let mut s = FrameState::default();
+        let i = input(0.1, 0.0);
+        for _ in 0..5 {
+            find_frame_low1(FindFrameLow1Kind::OldMan, &mut s, &i);
+        }
+        assert_eq!(s.row, 3);
+        // Bunny: |0.2f| + 1 -> 6.000000015 on tick 5 (> 6 -> row 1).
+        let mut s = FrameState::default();
+        let i = input(0.2, 0.0);
+        for _ in 0..5 {
+            find_frame_low1(FindFrameLow1Kind::Bunny, &mut s, &i);
+        }
+        assert_eq!(s.row, 1);
+    }
+
+    /// Audit 4 c12236/c12238 — the Old Man's `ai[0] == 11` hold reset
+    /// (`NPC.cs:69840`: `frameCounter >= 100.0 && Main.rand.Next(20) == 0`)
+    /// reads `env.rand_next20_zero`; without the roll the row holds.
+    #[test]
+    fn the_old_man_ai0_11_reset_reads_the_frame_env() {
+        let pose = |env| FrameInput {
+            ai: [11.0, 0.0, 0.0, 0.0],
+            env,
+            ..input(0.0, 0.0)
+        };
+        let mut s = FrameState { row: 20, counter: 99.0, ..Default::default() };
+        find_frame_low1(FindFrameLow1Kind::OldMan, &mut s, &pose(FrameEnv::default()));
+        assert_eq!((s.row, s.counter), (20, 100.0));
+        let mut s = FrameState { row: 20, counter: 99.0, ..Default::default() };
+        let roll = FrameEnv { net_mode: 0, rand_next20_zero: true };
+        find_frame_low1(FindFrameLow1Kind::OldMan, &mut s, &pose(roll));
+        assert_eq!((s.row, s.counter), (0, 0.0));
+    }
+
+    /// Audit 4 c12237 — the Old Man's `ai[0] == 12` shooting pose passes
+    /// the real `ai[2]` to `GetShootingFrame` (`NPC.cs:70058`), so a
+    /// non-zero `ai[2]` picks the `num60 + n` rows (not `num60 - 4`).
+    #[test]
+    fn the_old_man_ai0_12_uses_ai2_for_the_shooting_frame() {
+        let pose = |ai2: f32| FrameInput {
+            ai: [12.0, 0.0, ai2, 0.0],
+            ..input(0.0, 0.0)
+        };
+        let mut s = FrameState::default();
+        find_frame_low1(FindFrameLow1Kind::OldMan, &mut s, &pose(0.0));
+        assert_eq!(s.row, 17);
+        let mut s = FrameState::default();
+        find_frame_low1(FindFrameLow1Kind::OldMan, &mut s, &pose(0.2));
+        assert_eq!(s.row, 23);
+        let mut s = FrameState::default();
+        find_frame_low1(FindFrameLow1Kind::OldMan, &mut s, &pose(0.4));
+        assert_eq!(s.row, 24);
     }
 }

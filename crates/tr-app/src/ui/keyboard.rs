@@ -281,6 +281,13 @@ pub struct KeyboardState {
     /// `Main.inputText.IsKeyDown(Back)` from the previous pass — the
     /// `held_old` half of the repeat machine (`:20369`).
     pub backspace_held: bool,
+    /// `UITextPanel.HideContents` (`UITextPanel.cs:24`): the password
+    /// keyboards set it from `Main.HidePassword` (`Main.cs:49887`/`:50010`,
+    /// `UIVirtualKeyboard.cs:158`), masking the drawn text and the caret
+    /// prefix with `'*'` per UTF-16 unit (`UITextPanel.cs:149-155`,
+    /// `UITextBox.cs:103-107`). The port's password pages mask in the legacy
+    /// menu (`menu/pages.rs:152`), so the live keyboard keeps the default.
+    pub hide_contents: bool,
 }
 
 impl KeyboardState {
@@ -309,6 +316,7 @@ impl KeyboardState {
             frame_count: 0,
             repeat: BackspaceRepeat::default(),
             backspace_held: false,
+            hide_contents: false,
         }
     }
 
@@ -424,22 +432,15 @@ pub fn write_str(state: &mut KeyboardState, s: &str) {
 /// `Text.Insert(_cursor, text)` in UTF-16 code units: clamp the caret to the
 /// string defensively (C# `string.Insert` throws `ArgumentOutOfRangeException`
 /// past the end; the port clamps, matching the `TextField::write` binding) and
-/// snap a caret parked inside a surrogate pair to the pair's start so the
-/// result stays valid UTF-16/UTF-8.
+/// insert at the raw code-unit index — even between a high and a low surrogate,
+/// exactly like C# `string.Insert` (`CursorLeft`/`CursorRight` walk code
+/// units). Rust's `String` cannot hold the two lone halves, so the lossy
+/// rejoin yields U+FFFD for each: the documented residual deviation
+/// (docs/ANALYSIS.md); the insert index and the cursor match the C#.
 fn insert_at_utf16(text: &str, cursor: usize, s: &str) -> String {
     let units: Vec<u16> = text.encode_utf16().collect();
     let ins: Vec<u16> = s.encode_utf16().collect();
-    let mut at = cursor.min(units.len());
-    // `string.Insert` never splits a surrogate pair; a cursor parked
-    // between a high and a low surrogate snaps to the pair's start (the
-    // `text_box.rs` guard, kept with the unit switch).
-    if at > 0
-        && at < units.len()
-        && (0xD800..=0xDBFF).contains(&units[at - 1])
-        && (0xDC00..=0xDFFF).contains(&units[at])
-    {
-        at -= 1;
-    }
+    let at = cursor.min(units.len());
     let mut joined = units[..at].to_vec();
     joined.extend_from_slice(&ins);
     joined.extend_from_slice(&units[at..]);
@@ -1581,30 +1582,33 @@ pub fn draw(
         // The textbox (`UITextBox.DrawSelf`, `UITextBox.cs:80-108`): a
         // transparent panel (`:211-212`) so only the text shows, centred, with
         // the caret.
-        draw_panel_label(
-            r,
-            lookups,
-            l.textbox,
-            UI_PANEL_PADDING,
-            TEXTBOX_SCALE,
-            &state.text,
-            text_tint,
-        );
+        // `UITextPanel.DrawText` (`UITextPanel.cs:149-157`): under
+        // `HideContents` the drawn string is `'*'` per UTF-16 unit, while the
+        // panel position still centres the unmasked `_textSize`
+        // (`UITextPanel.cs:98`, `:132`).
+        let shown = if state.hide_contents {
+            "*".repeat(state.text.encode_utf16().count())
+        } else {
+            state.text.clone()
+        };
+        let inner = uistate::inner(l.textbox, UI_PANEL_PADDING);
+        let text_w = large_text_width(r, lookups, &state.text);
+        let tx = inner[0] + (inner[2] - text_w * TEXTBOX_SCALE) * 0.5;
+        let ty = inner[1] - 10.0 * TEXTBOX_SCALE * TEXTBOX_SCALE;
+        border_string_big(r, lookups, tx, ty, TEXTBOX_SCALE, text_tint, &shown);
         // The caret (`UITextBox.cs:96-108`): `_cursor` was just pinned to
         // `Text.Length` (`:86`), the blink is the per-textbox `_frameCount`
         // (`:99-108`), the offset `+6 - 8*scale` x and `+2*scale` y from the
         // text position. `_frameCount++` then `%= 40` (K8-22) — start at 0
         // when the keyboard opens, not the global App frame. A hidden box
         // skips the pin and the tick exactly like the `HideSelf` early return.
+        // `:107` measures the shown (masked) prefix, the whole pinned string.
         if tick_caret(&mut state.frame_count) {
-            let inner = uistate::inner(l.textbox, UI_PANEL_PADDING);
-            let text_w = large_text_width(r, lookups, &state.text);
-            let tx = inner[0] + (inner[2] - text_w * TEXTBOX_SCALE) * 0.5;
-            let ty = inner[1] - 10.0 * TEXTBOX_SCALE * TEXTBOX_SCALE;
+            let caret_w = large_text_width(r, lookups, &shown);
             border_string_big(
                 r,
                 lookups,
-                tx + text_w * TEXTBOX_SCALE + (6.0 - 8.0 * TEXTBOX_SCALE),
+                tx + caret_w * TEXTBOX_SCALE + (6.0 - 8.0 * TEXTBOX_SCALE),
                 ty + 2.0 * TEXTBOX_SCALE,
                 TEXTBOX_SCALE,
                 text_tint,
@@ -2139,12 +2143,13 @@ mod tests {
         assert_eq!(full.text, "abcd");
         assert_eq!(full.cursor, 5);
         // UTF-16 units: an astral char costs two, and a caret between its
-        // halves snaps to the pair's start.
+        // halves inserts at the raw index like C# `string.Insert`; the two
+        // lone halves rejoin lossily as U+FFFD (docs/ANALYSIS.md deviation).
         let mut emoji = KeyboardState::new(&req("😀", 4));
         assert_eq!(emoji.cursor, 2);
         emoji.cursor = 1;
         write_str(&mut emoji, "x");
-        assert_eq!(emoji.text, "x😀");
+        assert_eq!(emoji.text, "\u{FFFD}x\u{FFFD}");
         assert_eq!(emoji.cursor, 2);
     }
 

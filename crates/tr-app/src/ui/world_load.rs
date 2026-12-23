@@ -269,10 +269,9 @@ pub(crate) struct WorldLoadState {
     pub cursor: [f32; 2],
     /// A movement key has set `UsedMovementKey` (`KeyConfiguration.cs:41-44`),
     /// so the cursor follows the link point. The key arm only arms this; the
-    /// per-frame [`WorldLoadState::tick_cursor`] runs the lerp/chase. Legacy
-    /// held-key flag: the key-up seam (`App::front_release_key`, `loop.rs`)
-    /// clears it, but the C# latch is [`Self::used_movement_key`] (c2625 —
-    /// cross-file follow-up drops that clear).
+    /// per-frame [`WorldLoadState::tick_cursor`] runs the lerp/chase. The
+    /// sticky latch is [`Self::used_movement_key`]; a key-up seam does not
+    /// clear either flag (`App::front_release_key` is a no-op, c2152/c2154).
     pub cursor_active: bool,
     /// `PlayerInput.Triggers.Current.UsedMovementKey` (`TriggersSet.cs:13`,
     /// `KeyConfiguration.cs:41-44`): the STICKY latch. `TriggersSet.Reset`
@@ -385,10 +384,8 @@ impl WorldLoadState {
 
     /// Clears the sticky `UsedMovementKey` latch — `PlayerInput.cs:1460-1464`
     /// (mouse input), `:124-133` (revert-to-mouse mode) and `:886-889` (the
-    /// rebind lock). Cross-file follow-up: the mouse-motion/click arms and
-    /// the mode revert call this; `App::front_release_key` must stop clearing
-    /// the cursor on key-up (c2625).
-    #[allow(dead_code)]
+    /// rebind lock). Called from `App::clear_world_load_movement_latch` on
+    /// mouse motion / button press (c2152/c2154).
     pub(crate) fn clear_used_movement_key(&mut self) {
         self.used_movement_key = false;
         self.cursor_active = false;

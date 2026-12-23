@@ -1,5 +1,6 @@
 //! The app-side smart-cursor seam — the `SmartCursorHelper.SmartCursorLookup`
-//! call site (`Player.cs:25446`): the once-per-frame re-point of the tile
+//! call site (`Player.cs:25627`, `decompiled/Terraria/GameContent/SmartCursorHelper.cs`):
+//! the once-per-frame re-point of the tile
 //! target before the mining/placement arms run.
 //!
 //! The vanilla lookup runs inside `Player.Update`'s item check with the
@@ -14,15 +15,15 @@ use tr_core::smart_cursor::{self, Lookup};
 
 /// The smart cursor's gate — the vanilla runtime state
 /// (`Main.SmartCursorIsUsed` → `Main.SmartCursorWanted_Mouse`,
-/// `Main.cs:2011`/`:2889`): the press-edge flag flipped by the
-/// left-Control toggle — `Main.cSmart` (`Main.cs:67175`),
-/// `Player.TryToToggleSmartCursor` (`Player.cs:28814-28820`) — with
+/// `Main.cs:3083-3099`/`:2193`): the press-edge flag flipped by the
+/// left-Control toggle — `Main.cSmart` (`Main.cs:2185`),
+/// `Player.TryToToggleSmartCursor` (`Player.cs:29053-29083`) — with
 /// the `TR_SMARTCURSOR=0` pin as the debug kill switch.
 ///
 /// The persisted `settings.smart_cursor_toggle` is the toggle-mode flag
-/// (`Main.cSmartCursorModeIsToggleAndNotHold`, `Main.cs:67178`) and is
+/// (`Main.cSmartCursorModeIsToggleAndNotHold`, `Main.cs:2191`) and is
 /// deliberately **not** read here: vanilla's wanted state defaults off
-/// (`Main.cs:67179`) and is runtime-only.
+/// (`Main.cs:2193`) and is runtime-only.
 pub(crate) fn enabled(app: &App) -> bool {
     static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let off = OFF.get_or_init(|| {
@@ -99,13 +100,15 @@ fn reachable_rect(player: &crate::player::Player, tile_boost: i32) -> (i32, i32,
     let y =
         (player.tile_range_y() as i32).min(smart_cursor::SIMPLE_TILE_REACH_LIMIT) + tile_boost;
     let lx = (player.x / 16.0) as i32 - x;
-    let hx = ((player.x + crate::player::WIDTH) / 16.0).ceil() as i32 - 1 + x;
+    // `TileReachCheckSettings.cs:59` — HX uses the LIVE `player.width`
+    // (`(position.X + width) / 16`), not the 20 px `player::WIDTH` default.
+    let hx = ((player.x + player.width) / 16.0).ceil() as i32 - 1 + x;
     let ly = (player.y / 16.0) as i32 - y;
     let hy = ((player.y + player.height) / 16.0).ceil() as i32 - 1 + y;
     (lx, ly, hx, hy)
 }
 
-/// `Player.cs:25446` — the lookup re-points the tile target; returns the
+/// `Player.cs:25627` — the lookup re-points the tile target; returns the
 /// re-pointed `(x, y)` or `None` (nothing better was found). The
 /// `screen_target` is the un-re-pointed cursor tile and `mouse` the mouse
 /// world position.
@@ -148,23 +151,20 @@ pub(crate) fn repoint(app: &mut App, tx: i32, ty: i32, mouse: (f32, f32)) -> Opt
         clamp_tile(end_y, app.world.height),
     );
     // `SmartCursorHelper.cs:106-116` — the `_grappleTargets` fill: the
-    // player's grappling projectiles' centers over 16. The hooks live in the
-    // pool as aiStyle-7 slots (`AI_007_GrapplingHooks`), so the scan is the
-    // same-owner walk over them; the slot's `pos` is its top-left, hence the
-    // half-box offset to its center.
-    let local = app.local_id as u8;
-    let grapple_targets = smart_cursor::grapple_target_cells(
-        &app.projectiles
-            .slots()
-            .iter()
-            .filter(|pr| {
-                pr.active
-                    && pr.owner == local
-                    && crate::projectile::proj_data(pr.kind).is_some_and(|d| d.ai_style == 7)
-            })
-            .map(|pr| (pr.grapple_center.x, pr.grapple_center.y))
-            .collect::<Vec<_>>(),
-    );
+    // centers of the ATTACHED hooks in `player.grappling[0..grapCount]`
+    // (`Projectile.cs:53615-53618`/`:53774-53775`), NOT every active
+    // aiStyle-7 slot (an in-flight hook is not registered yet). The port's
+    // `Projectiles::hook_reg`/`hook_grap_count` mirror that list; the
+    // slot's `grapple_center` is its `Center`.
+    let (reg, count) = app.projectiles.hook_reg();
+    let grapple_centers: Vec<(f32, f32)> = reg[..count]
+        .iter()
+        .map(|&i| {
+            let pr = &app.projectiles.slots()[i as usize];
+            (pr.grapple_center.x, pr.grapple_center.y)
+        })
+        .collect();
+    let grapple_targets = smart_cursor::grapple_target_cells(&grapple_centers);
     // `SmartCursorHelper.cs:177-191` — the item-type gate BEFORE the
     // inventory scan: no paint lookup for anything but the four tools.
     // `HeldItem => inventory[selectedItem]` (`Player.cs:3853`) — an emptied
@@ -197,12 +197,12 @@ pub(crate) fn repoint(app: &mut App, tx: i32, ty: i32, mouse: (f32, f32)) -> Opt
         weather: tr_core::growth::WeatherCtx {
             raining: app.rain.is_raining(),
             cloud_alpha: app.rain.visual_alpha(),
-            // `Main.remixWorld` — no port state (the M5-SEED-2 arm).
-            remix_world: false,
+            // `Main.remixWorld` — the world's REMIX seed flag (`WorldGen.cs:66797-66805`).
+            remix_world: app.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
         },
         // `TryFindingPaintInplayerInventory` (`SmartCursorHelper.cs:177-191`,
         // called at `:93`): only the held brush/roller reads the inventory —
-        // `Player.FindPaintOrCoating` (`Player.cs:41927-41944`)'s pick fills
+        // `Player.FindPaintOrCoating` (`Player.cs:42327-42344`)'s pick fills
         // both lookups (`coatingLookup = item.paintCoating; paintLookup =
         // item.paint`), every other held kind keeps 0/0 (W4-g79).
         paint_lookup,
@@ -237,7 +237,9 @@ pub(crate) fn repoint(app: &mut App, tx: i32, ty: i32, mouse: (f32, f32)) -> Opt
         is_mp_client: false,
         mp_miners: Default::default(),
         player_position: (player.x, player.y),
-        player_width: crate::player::WIDTH as i32,
+        // `Step_Pickaxe_MineSolids` takes the LIVE `player.width` in C#
+        // (`SmartCursorHelper.cs:124`), not the 20 px default.
+        player_width: player.width as i32,
         player_height: player.height as i32,
     };
     let found = smart_cursor::smart_cursor_lookup(&app.world, &lookup, -1, -1, &mut app.smart_cursor);

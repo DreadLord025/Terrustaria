@@ -1,7 +1,9 @@
 //! The read-only NPC snapshot seam (S1-D-8, research/39 "Phase A — read-only
 //! world + spatial hash"). The port's NPC pass scans `app.npcs.iter()` per
 //! scanning NPC (the carrier-link family: the Moon Lord parts' core lookup
-//! `NPC.cs:41642`/`:42098` + the core's part check `:41251-41269`), re-borrowing
+//! `NPC.cs:42043`/`:42106` (hand) and `:42555`/`:42567` (head) + the core's
+//! part check `:41717-41752`; this module itself is port-only infrastructure
+//! with no direct C# counterpart), re-borrowing
 //! the mutable store for every read. This module is the first read-only view:
 //! [`NpcSnapshot::build`] copies the scan-visible fields once per tick, and the
 //! scan family reads the snapshot (`&NpcSnapshot`) while its writes land on the
@@ -16,7 +18,7 @@
 use crate::npc::{Npc, NpcKind};
 
 /// One NPC's scan-visible state: the stable identity (`NPC.whoAmI`,
-/// `NPC.cs:6145`), the kind, the life, and the centre (`Npc::center`) the
+/// `Entity.cs:8`), the kind, the life, and the centre (`Npc::center`) the
 /// carrier write-through mirrors.
 pub(crate) struct NpcView {
     pub uid: u32,
@@ -75,12 +77,6 @@ impl NpcSnapshot {
             .map(|m| m.uid)
     }
 
-    /// The core's part check (`NPC.cs:41251-41269`): `npcs.iter().any(|m|
-    /// m.uid as i32 == uid && m.hp > 0)`.
-    pub fn any_living_uid(&self, uid: i32) -> bool {
-        self.rows.iter().any(|m| m.uid as i32 == uid && m.hp > 0)
-    }
-
     /// Mirror the pass's own `hp = 0` write on slot `idx` so later scans in
     /// the same family see the death exactly as the live `hp > 0` reads did.
     /// This is the ONLY mutation the seam allows, and only from the owning
@@ -126,20 +122,13 @@ mod tests {
                 "uid {uid}"
             );
         }
-        // The fallback find + the core's alive check.
+        // The fallback find.
         for want in [NpcKind::MoonLordCore, NpcKind::MoonLordHead, NpcKind::Slime] {
             assert_eq!(
                 snap.first_living_kind_uid(want),
                 npcs.iter()
                     .find(|m| m.kind == want && m.hp > 0)
                     .map(|m| m.uid)
-            );
-        }
-        for uid in [0i32, 10, 11, 12, 13, 99] {
-            assert_eq!(
-                snap.any_living_uid(uid),
-                npcs.iter().any(|m| m.uid as i32 == uid && m.hp > 0),
-                "uid {uid}"
             );
         }
         // The centres ride Npc::center at build time.
@@ -153,8 +142,7 @@ mod tests {
         let mut npcs = pool();
         let mut snap = NpcSnapshot::build(&npcs);
         // The pre-pass kills the living head (slot 2): the blob's fallback
-        // and the core's alive check must stop seeing it, exactly like the
-        // live reads.
+        // must stop seeing it, exactly like the live reads.
         npcs[2].hp = 0;
         snap.kill(2);
         assert_eq!(
@@ -164,7 +152,6 @@ mod tests {
                 .map(|m| m.uid)
         );
         assert_eq!(snap.position_living_uid(12), None);
-        assert!(!snap.any_living_uid(12));
         // The core is untouched.
         assert_eq!(snap.position_living_uid(10), Some(0));
     }

@@ -20,7 +20,6 @@ use crate::app::flow::FrontScreenBehaviours;
 use crate::app::App;
 use crate::map;
 use crate::menu;
-use crate::npc::{Npc, NpcKind};
 use crate::ui::pointer::PointerEvent;
 
 /// The port's stand-in for the `UIElement` reference `UserInterface.Update`
@@ -218,7 +217,7 @@ fn clamped_display_size(
 /// The swapchain extent for the live window: fullscreen renders the chosen
 /// internal resolution and lets presentation stretch it
 /// (`Main.SetDisplayMode`'s `PreferredBackBufferWidth/Height = width/height`,
-/// `Main.cs:66374-66392`); windowed uses the client rect, but the C# still
+/// `Main.cs:68117-68281`); windowed uses the client rect, but the C# still
 /// forces it even and clamps to 800x600..`maxScreenW/H` (`Main.cs:68160-68171`
 /// / `:68200-68201`, the form's `MinimumSize` is `:66344-66345`).
 ///
@@ -862,12 +861,12 @@ impl ApplicationHandler for App {
                 // The surface size is not always the client rect: while the
                 // window is fullscreen the vanilla backbuffer is the chosen
                 // internal resolution (`Main.SetResolution`,
-                // `Main.cs:66388-66392`), which `sync_surface_size` applies
+                // `Main.cs:68112-68114`), which `sync_surface_size` applies
                 // below. Re-read the live window instead of the event payload.
                 self.sync_surface_size();
             }
             // `Main.SetResolution` keeps `Main.screenWidth/Height` in step with
-            // the backbuffer (`Main.cs:66388-66391`); the port's equivalent is
+            // the backbuffer (`Main.cs:68237-68240`); the port's equivalent is
             // `Gpu.config`. A DPI/monitor change can arrive as
             // `ScaleFactorChanged` without a matching `Resized`, so re-read the
             // live client rect here as well.
@@ -1196,12 +1195,12 @@ impl ApplicationHandler for App {
                             front.key(self, &event);
                             return;
                         }
-                        // `DoUpdate_Enter_ToggleChat` (`Main.cs:18264-18280`):
+                        // `DoUpdate_Enter_ToggleChat` (`Main.cs:18544-18560`):
                         // Enter opens the player chat **only in-world**. The C#
                         // gate is `chatRelease && !drawingPlayerChat && !editSign
                         // && !editChest && !CaptureManager.Active &&
                         // !ingameOptionsWindow && ((!gameMenu && !inFancyUI) ||
-                        // menuChat) && !Escape held` (`:18268`). The port's
+                        // menuChat) && !Escape held` (`:18548`). The port's
                         // menu/front/options overlays have already consumed the
                         // key above, so only the remaining in-game gates live in
                         // `chat_can_open` (the sign/chest keyboards are front
@@ -1211,7 +1210,7 @@ impl ApplicationHandler for App {
                         if matches!(code, KeyCode::Enter | KeyCode::NumpadEnter)
                             && self.chat_can_open()
                         {
-                            // `:18270` plays sound 10 and `:18272` resets the
+                            // `:18550` plays sound 10 and `:18552` resets the
                             // text — both live in `chat_key`'s closed arm.
                             self.chat_key(code, event.text.as_deref());
                             return;
@@ -1268,7 +1267,7 @@ impl ApplicationHandler for App {
                         // the key-up seam touches nothing (c2152/c2154).
                         self.front_release_key(code);
                         // The F-key diagnostic toggles' release latches
-                        // (`DoUpdate_F7/F8/F10/F11`, `Main.cs:18402-18514`):
+                        // (`DoUpdate_F7/F8/F10/F11`, `Main.cs:18682-18794`):
                         // the else-arm re-arms the release flag on key-up.
                         self.diag_key(code, false);
                         // `DoUpdate_F11_ToggleUI`'s else arm (`Main.cs:18700-18703`):
@@ -2558,13 +2557,13 @@ impl App {
     /// mirroring `UserInterface.GetDimensions()`'s
     /// `PlayerInput.OriginalScreenSize` (`UserInterface.cs:332-336`) and
     /// `Main.SetResolution`'s `screenWidth/Height` write
-    /// (`Main.cs:66388-66391`). `WindowEvent::Resized` and
+    /// (`Main.cs:68237-68240`). `WindowEvent::Resized` and
     /// `ScaleFactorChanged` both route here so the layout never resolves
     /// against a stale height.
     ///
     /// Fullscreen follows the vanilla internal-resolution rule
     /// (`Main.SetDisplayMode`'s `PreferredBackBufferWidth/Height = width/height`
-    /// with `IsFullScreen` unchanged, `Main.cs:66374-66392`): the renderer's
+    /// with `IsFullScreen` unchanged, `Main.cs:68117-68281`): the renderer's
     /// logical screen is the chosen `DisplayWidth/Height` while the swapchain
     /// stays at the client extent, so the sprite shader's NDC maps the internal
     /// grid onto the monitor (the presentation stretch). Windowed keeps the live
@@ -2584,7 +2583,7 @@ impl App {
         // `IsFullScreen == false`); only the persisted `Fullscreen`/forced arm
         // carries winit's `Fullscreen::Borderless` state and stretches the
         // chosen internal resolution (`SetDisplayMode`'s `IsFullScreen`
-        // branch, `Main.cs:66374-66392`). Borderless sizes its backbuffer to
+        // branch, `Main.cs:68117-68281`). Borderless sizes its backbuffer to
         // the monitor (proportional cap, `Main.cs:68139`).
         let exclusive_fullscreen = exclusive_fullscreen_state(
             window.fullscreen().is_some(),
@@ -2592,7 +2591,7 @@ impl App {
             force_fullscreen(),
         );
         // The pending resolution is the persisted `DisplayWidth/Height`
-        // (`Main.SetResolution`, `Main.cs:66388-66392`), which survives the
+        // (`Main.SetResolution`, `Main.cs:68112-68114`), which survives the
         // `App::new` reset a world swap performs — unlike the menu-local
         // `DisplayState` snapshot.
         // a13-151: `Main.LoadContent_TryEnteringHiDef` (`Main.cs:11112-11130`):
@@ -2851,7 +2850,7 @@ impl App {
     }
 
     /// The chat keyboard chain — `DoUpdate_Enter_ToggleChat` +
-    /// `DoUpdate_HandleChat` (`Main.cs:18264-18372`). The **live** path:
+    /// `DoUpdate_HandleChat` (`Main.cs:18544-18651`). The **live** path:
     /// `window_event` forwards the open-chat keys here, and the in-world
     /// Enter arm calls it to open. Extracted like [`Self::world_key`] so the
     /// chain (and its sound cues) is reachable headlessly. Returns `true`
@@ -2859,12 +2858,12 @@ impl App {
     /// chat eats only Enter, and only when [`Self::chat_can_open`]). The world
     /// controls stay live like the source.
     ///
-    /// Sound sites (W4-g21): `:18270` the open plays 10 (`Menu_Open`) BEFORE
-    /// `OpenPlayerChat`; `:18349` any text change plays 12 (`Menu_Tick`);
-    /// `:18370` the submit tail plays 11 (`Menu_Close`) AFTER
-    /// `ClosePlayerChat`. The Escape close (`:18332-18335`) plays nothing.
+    /// Sound sites (W4-g21): `:18550` the open plays 10 (`Menu_Open`) BEFORE
+    /// `OpenPlayerChat`; `:18627-18630` any text change plays 12 (`Menu_Tick`);
+    /// `:18650` the submit tail plays 11 (`Menu_Close`) AFTER
+    /// `ClosePlayerChat`. The Escape close (`:18612-18615`) plays nothing.
     /// The submit also runs the debug-command and Say-overhead tails the C#
-    /// does at `:18355`/`ChatHelper.cs:86-87`.
+    /// does at `:18635-18645`/`ChatHelper.cs:86-87`.
     pub(crate) fn chat_key(&mut self, code: KeyCode, text: Option<&str>) -> bool {
         if self.chat.open {
             // L3-20 — `Main.GetInputText`'s Ctrl/Shift edit accelerators
@@ -2899,7 +2898,7 @@ impl App {
                     if self.trim_chat_input_now() {
                         self.audio.play_menu("Menu_Tick");
                     }
-                    // `DoUpdate_HandleChat` (`Main.cs:18355`): an empty
+                    // `DoUpdate_HandleChat` (`Main.cs:18635`): an empty
                     // `chatText` skips the command processor and just closes.
                     let text = self.chat.text.clone();
                     if text.is_empty() {
@@ -2921,7 +2920,7 @@ impl App {
                     // line to the host, which runs the command processor
                     // and relays the result back as `82` text modules.
                     let is_client = self.is_client();
-                    // `Main.cs:18355`: `ChatManager.DebugCommands.Process`
+                    // `Main.cs:18635`: `ChatManager.DebugCommands.Process`
                     // runs BEFORE the chat command processor — a handled
                     // debug command (`/hh`) skips the send.
                     let debug_handled = self.try_debug_command(&text);
@@ -3156,18 +3155,18 @@ impl App {
                     self.chat.open = false;
                     // `Main.ClosePlayerChat` (`Main.cs:18571-18577`):
                     // `player[myPlayer].releaseHook/releaseThrow = false`
-                    // before the `:18370` close cue.
+                    // before the `:18650` close cue.
                     if let Some(p) = self.player.as_mut() {
                         p.release_hook = false;
                         p.release_throw = false;
                     }
                     self.chat.reset_offset();
-                    // `Main.cs:18370` — the send tail plays sound 11 AFTER
+                    // `Main.cs:18650` — the send tail plays sound 11 AFTER
                     // `ClosePlayerChat` + `chatRelease = false`.
                     self.audio.play_menu("Menu_Close");
                 }
                 KeyCode::Escape if !edit_chord => {
-                    // `Main.cs:18332-18335`: Escape only clears
+                    // `Main.cs:18612-18615`: Escape only clears
                     // `drawingPlayerChat`; `Main.chatText` keeps its contents
                     // (a later `OpenPlayerChat` calls `clrInput`).
                     self.chat.open = false;
@@ -3194,16 +3193,16 @@ impl App {
             return true;
         }
         // `Main.chatRelease && !drawingPlayerChat` → `OpenPlayerChat`
-        // (`Main.cs:18268-18287`): Enter opens the chat, but only in-world —
+        // (`Main.cs:18562-18569`): Enter opens the chat, but only in-world —
         // the menus/front screens/options/capture/fancy overlays own the key
-        // (`:18268`). `window_event` already routes those before this call;
+        // (`:18548`). `window_event` already routes those before this call;
         // the check keeps every direct caller faithful too.
         if matches!(code, KeyCode::Enter | KeyCode::NumpadEnter) && self.chat_can_open() {
-            // `DoUpdate_Enter_ToggleChat` (`Main.cs:18270`): sound 10 plays
+            // `DoUpdate_Enter_ToggleChat` (`Main.cs:18550`): sound 10 plays
             // BEFORE `OpenPlayerChat` + the `chatText = ""` reset.
             self.audio.play_menu("Menu_Open");
             self.chat.open = true;
-            self.chat.text.clear(); // `:18272`
+            self.chat.text.clear(); // `:18552`
             // a13-loop-04-4 — mark the opening frame: C# samples the
             // Alt+Enter chord and the Enter key from ONE state per update
             // (`Main.cs:18667`/`:18546`), so a chord that completes after
@@ -3278,7 +3277,7 @@ impl App {
         false
     }
 
-    /// `DoUpdate_Enter_ToggleChat`'s in-world gate (`Main.cs:18266-18268`): the
+    /// `DoUpdate_Enter_ToggleChat`'s in-world gate (`Main.cs:18546-18548`): the
     /// chat opens only when Alt is NOT held (`!LeftAlt && !RightAlt` — Alt+Enter
     /// is the fullscreen chord, L3-7), and not in a menu, a front screen, the
     /// in-game options window, the capture UI or a fancy overlay, with Escape
@@ -3321,8 +3320,8 @@ impl App {
 
     /// Mirror the chat polled keys (`Up`/`Down`/`Back`) into [`ChatMonitor`]'s
     /// held flags. `Main.DoUpdate_HandleChat` reads the XNA `keyState` once
-    /// per update (`Main.cs:18322-18330`) and `GetInputText` does the same
-    /// for Backspace (`:20089-20107`); the event loop is the state source,
+    /// per update (`Main.cs:18601-18610`) and `GetInputText` does the same
+    /// for Backspace (`:20369-20392`); the event loop is the state source,
     /// not the action source (K8-13b/K8-21).
     fn sync_chat_held_keys(&mut self, code: KeyCode, down: bool) {
         match code {
@@ -3525,7 +3524,8 @@ impl App {
     }
 
     /// The per-drawn-frame Backspace poll `UIVirtualKeyboard` gets from
-    /// `GetInputText` (`:750-788`, the machine at `:20089-20107`). Only a
+    /// `GetInputText` (`UIVirtualKeyboard.cs:827-850`, the machine at
+    /// `Main.cs:20369-20392`). Only a
     /// held Backspace touches the string; every other key arrives through
     /// [`Self::front_keyboard_input`].
     fn front_keyboard_tick(&mut self) {
@@ -3697,7 +3697,7 @@ impl App {
         self.ui_left_press = false;
         self.ui_left_release = true;
         // `Main.inputText`/`oldInputText` (`PlayerInput.cs:515-516`) and the
-        // held-repeat machine (`Main.cs:20089-20107`).
+        // held-repeat machine (`Main.cs:20369-20392`).
         self.chat.scroll_up_held = false;
         self.chat.scroll_down_held = false;
         self.chat.backspace_held = false;
@@ -6379,6 +6379,14 @@ mod tests {
             Some(("MenuLeft", crate::input_profiles::InputMode::Keyboard));
         assert!(app.ingame_options.controls.bind_key("F8"));
         assert!(front_movement_key(&app, KeyCode::KeyF8), "rebound MenuLeft");
+        app.ingame_options.controls.listening =
+            Some(("MenuDown", crate::input_profiles::InputMode::Keyboard));
+        assert!(app.ingame_options.controls.bind_key("F10"));
+        assert!(front_movement_key(&app, KeyCode::KeyF10), "rebound MenuDown");
+        app.ingame_options.controls.listening =
+            Some(("MenuRight", crate::input_profiles::InputMode::Keyboard));
+        assert!(app.ingame_options.controls.bind_key("F12"));
+        assert!(front_movement_key(&app, KeyCode::KeyF12), "rebound MenuRight");
         // The live `W/S/A/D` binds and arrows stay movement keys; an
         // unrelated key is not one.
         assert!(front_movement_key(&app, KeyCode::KeyW));

@@ -1,10 +1,10 @@
 //! M5-SEED-2: the `SecretSeed` bodies the C# runs from the **Grass pass**
-//! slot (`WorldGen.cs:12423`): `DoDigExtraHoles` (`:12427-12430`, flag-gated),
-//! `DoRoundLandMasses` (`:12431-12434`, flag-gated) and the unconditional
-//! `0.002·W·H` grass scatter (`:12435-12461`).
+//! slot (`WorldGen.cs:12465`): `DoDigExtraHoles` (`:12469-12472`, flag-gated),
+//! `DoRoundLandMasses` (`:12473-12476`, flag-gated) and the unconditional
+//! `0.002·W·H` grass scatter (`:12477-12503`).
 //!
 //! Seam: `pipeline.rs`'s `step_micro_grass` at the vanilla Grass slot,
-//! before `jungle` (`:12466`). A classic world draws the scatter (as the C#
+//! before `jungle` (`:12508`). A classic world draws the scatter (as the C#
 //! does); only the two micro-seed bodies are flag-gated.
 
 use super::pipeline::Streams;
@@ -14,7 +14,7 @@ use crate::seeds::MicroSeedFlags;
 use crate::world::World;
 use super::GenOptions;
 
-/// `SecretSeed.DoDigExtraHoles` (`WorldGen.cs:2845-2859`): `maxTilesX * 0.1`
+/// `SecretSeed.DoDigExtraHoles` (`WorldGen.cs:2840-2855`): `maxTilesX * 0.1`
 /// air `TileRunner` calls scattered over the whole world, each carving an
 /// ellipsoidal tunnel through whatever it meets.
 ///
@@ -42,7 +42,7 @@ use super::GenOptions;
 /// per-pass re-seed), so the call shifts no other pass's draws.
 pub(crate) fn run(world: &mut World, streams: &mut Streams, opts: &GenOptions) {
     // Test / standalone entry (no `GenVars` in scope). The C# reads
-    // `GenVars.worldSurfaceLow/High` for the scatter band (`:12477-12478`);
+    // `GenVars.worldSurfaceLow/High` for the scatter band (`:12482, :12493`);
     // here the band is derived from the world itself (each column's first
     // active tile, the per-column terrain surface at this pass slot — see
     // `surface_band`), NOT the published `world_surface`/`rock_layer` pair.
@@ -69,14 +69,14 @@ fn run_core(
     mut gv: Option<&mut super::pipeline::GenVars>,
 ) {
     let mut rng = streams.pass_rng();
-    // `WorldGen.cs:12427`: `if (SecretSeed.digExtraHoles.Enabled)`.
+    // `WorldGen.cs:12469`: `if (SecretSeed.digExtraHoles.Enabled)`.
     if opts.micro_flags.contains(MicroSeedFlags::DIG_EXTRA_HOLES) {
         dig_extra_holes(world, &mut rng);
     }
-    // `WorldGen.cs:12431-12434`: `if (SecretSeed.roundLandmasses.Enabled)`
+    // `WorldGen.cs:12473-12476`: `if (SecretSeed.roundLandmasses.Enabled)`
     // `SecretSeed.DoRoundLandMasses()`. The C# gates on the flag alone, so
     // the body must run whenever it is set — it reads `GenVars`
-    // (`:2871-2926`) and cannot run without the pipeline ledger, hence the
+    // (`:2857-2960`) and cannot run without the pipeline ledger, hence the
     // assert instead of a silent skip.
     if opts.micro_flags.contains(MicroSeedFlags::ROUND_LANDMASSES) {
         debug_assert!(
@@ -87,7 +87,7 @@ fn run_core(
             do_round_land_masses(world, &mut rng, g);
         }
     }
-    // `WorldGen.cs:12435-12461`: the unconditional `0.002·W·H` grass scatter.
+    // `WorldGen.cs:12477-12503`: the unconditional `0.002·W·H` grass scatter.
     // `num3 = genRand.Next((int)worldSurfaceLow, (int)worldSurfaceHigh)` —
     // the pipeline carries the real `GenVars` min/max, the standalone entry
     // derives the same band from the world (see [`surface_band`]).
@@ -102,7 +102,7 @@ fn run_core(
 }
 
 /// The standalone substitute for `GenVars.worldSurfaceLow/High`
-/// (`TerrainPass.cs:73-76`): the min/max of each column's first active tile —
+/// (`TerrainPass.cs:236-237`): the min/max of each column's first active tile —
 /// at the Grass slot that is the per-column terrain surface the C# quartet
 /// records. A fully-solid or top-of-world column set collapses the band (and
 /// `Next(5, low)` would be invalid), so keep the published
@@ -127,12 +127,13 @@ fn surface_band(world: &World) -> (i32, i32) {
     }
 }
 
-/// `SecretSeed.DoDigExtraHoles` (`WorldGen.cs:2845-2859`) — see the module
+/// `SecretSeed.DoDigExtraHoles` (`WorldGen.cs:2840-2855`) — see the module
 /// doc for the draw order.
 fn dig_extra_holes(world: &mut World, rng: &mut Rng) {
     // `TileRunnerOpts::for_world` copies the world's classic seed flags
     // (vanilla's drunk/remix/for-the-worthy runner modifiers fire on EVERY
-    // `TileRunner` call, `WorldGen.cs:76772-76788`), which needs the
+    // `TileRunner` call, `WorldGen.cs:77902-77912`, TileRunner at `:77820`),
+    // which needs the
     // immutable borrow to end before the `&mut World` walk below.
     let runner_opts = TileRunnerOpts::for_world(world);
     let world_surface = world.world_surface;
@@ -145,8 +146,8 @@ fn dig_extra_holes(world: &mut World, rng: &mut Rng) {
             strength += rng.range(0, 15);
         }
         let steps = rng.range(30, 201);
-        let speed_x = rng.range(-15, 16) as f64 * 0.1;
-        let speed_y = rng.range(10, 26) as f64 * 0.1;
+        let speed_x = (rng.range(-15, 16) as f32 * 0.1f32) as f64;
+        let speed_y = (rng.range(10, 26) as f32 * 0.1f32) as f64;
         tile_runner(
             world,
             rng,

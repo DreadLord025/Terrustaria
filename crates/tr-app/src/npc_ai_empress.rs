@@ -91,8 +91,10 @@
 //! * the dust VISUALS, sounds (`SoundID.Item160-165`), the
 //!   `Lighting.AddLight` tail (`:47516`) and `GetSpawnSource_ForProjectile`
 //!   are skipped — the dust RNG is still consumed (above);
-//! * `TargetClosest` is a request (the S1-D-3p `npc_target.rs` helper
-//!   when wired); the caller's target rides unchanged within the tick;
+//! * `TargetClosest` is a request marker for the four C# mid-tick call
+//!   sites; the adapter resolves it SYNCHRONOUSLY before the step on
+//!   those ticks (the fishron pre-gate pattern, `npc.rs::ai_120_empress`),
+//!   so `EmpressEnv` carries the post-selection target in the same tick;
 //! * single-player assumed (`Main.netMode != 1`): every `NewProjectile`
 //!   fires and the `Boss_CanShootExtraAt` scans (`:47537-47557`) run
 //!   over the caller's ascending-slot player slice;
