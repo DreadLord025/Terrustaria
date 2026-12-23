@@ -413,6 +413,16 @@ pub struct TileKill {
     /// active stream; a successful roll records the trigger cell here for the
     /// app's spawn drain (`SpawnOnPlayer(316)`).
     pub ghost_summons: Vec<(i32, i32)>,
+    /// `CheckSuper`'s 485 arm (`WorldGen.cs:48831-48846`): the broken Antlion
+    /// Eggs spawns NPC 582 (Larvae Antlion) at the object origin's bottom,
+    /// `(ox*16, oy*16+32)`. `(origin tile x, origin tile y, npc kind)`; the
+    /// app resolves the available-slot count and the spawn fields.
+    pub super_npc_spawns: Vec<(i32, i32, u16)>,
+    /// `CheckSuper`'s 444 arm (`WorldGen.cs:48847-48850`): the broken Bee Hive
+    /// spawns projectile 655 at `(ox*16+16, oy*16+16)` when no body cell held
+    /// liquid (the C# `flag6`, lifted at `:48704-48707`). `(origin tile x,
+    /// origin tile y, projectile kind)`.
+    pub super_projectile_spawns: Vec<(i32, i32, u16)>,
 }
 
 // The ring walk's re-entrancy cap (`square_tile_frame` → the check → the
@@ -1124,6 +1134,8 @@ pub(crate) fn merge_cascade_record(kill: &mut TileKill, inner: TileKill) {
     kill.poke_gates.extend(inner.poke_gates);
     kill.cell_kills.extend(inner.cell_kills);
     kill.ghost_summons.extend(inner.ghost_summons);
+    kill.super_npc_spawns.extend(inner.super_npc_spawns);
+    kill.super_projectile_spawns.extend(inner.super_projectile_spawns);
 }
 
 /// The `KillTile` TE item arms' anchor decode (`WorldGen.cs:64284-64319`):
@@ -1752,6 +1764,22 @@ fn tile_frame_single(
     square_tile_frame_ordered(world, x, y, destroy_object, kill, rng, &|_, _| false, false, true);
 }
 
+/// [`tile_frame_single`] exposed to the sibling shift module: the per-cell
+/// `WorldGen.TileFrame` dispatcher (`TileFrameImportant` → `Check*`, incl.
+/// `CheckTrapDoor` / `CheckTallGate`) the trailing `ShiftTrapdoor` /
+/// `ShiftTallGate` loops walk (`WorldGen.cs:52015-52021`, `:52054-52060`,
+/// `:52116-52122`, `:52299-52305`). `rng` is the caller's active `genRand`.
+pub(crate) fn tile_frame_at(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    destroy_object: &mut bool,
+    kill: &mut TileKill,
+    rng: &mut UnifiedRandom,
+) {
+    tile_frame_single(world, x, y, destroy_object, kill, rng);
+}
+
 fn square_tile_frame_ordered(
     world: &mut World,
     x: i32,
@@ -1953,7 +1981,7 @@ fn square_tile_frame_ordered(
                 );
                 continue;
             }
-            // `:85214-85227` — `CheckSeaOat` (the water/floor gate).
+            // `:86725-86739` — TileFrameImportant's case 529 (floor + sand support).
             529 => {
                 check_sea_oat(world, cx, cy, no_item, destroy_object, kill, rng);
                 continue;
@@ -1963,7 +1991,7 @@ fn square_tile_frame_ordered(
                 check_projectile_pressure_pad(world, cx, cy, no_item, destroy_object, kill, rng);
                 continue;
             }
-            // `:84989-85058` — the tattered-wood-sign attachment check.
+            // `:86500-86570` — the tattered-wood-sign attachment check.
             136 => {
                 check_tattered_sign(world, cx, cy, no_item, destroy_object, kill, rng);
                 continue;
@@ -2076,6 +2104,15 @@ fn square_tile_frame_ordered(
         let Some(plan) = check_object(world, cx, cy, rng, cell_reset, chest_holds_items) else {
             continue;
         };
+        // `CheckSuper`'s break side effects (`WorldGen.cs:48831-48850`): the
+        // 485 NPC-582 and dry 444 projectile-655 spawns. Recorded BEFORE the
+        // kill loop below clears the body cells (the 444 `flag6` liquid probe
+        // reads them).
+        if matches!(cell_kind, 444 | 485) {
+            if let Some(((rx0, ry0), (rx1, ry1))) = plan.ring {
+                super_break_spawns(world, cell_kind, (rx0 + 1, ry0 + 1), (rx1, ry1), kill);
+            }
+        }
         // B3-19 — the `Check*`-level `Item.NewItem` drop is NOT `noItem`
         // gated: the C# `noItem` only gates `KillTile_DropItems` for the hit
         // cell (`WorldGen.cs:63552`/`:63860`). The piggy/bowl/lantern drops
@@ -2086,7 +2123,7 @@ fn square_tile_frame_ordered(
         // :47128-47131; `Check3x2` :49418-49431 then the table :49432-49435).
         // Hold the drop and the pile loot and push them at the C# position
         // below; the unguarded checks keep their pre-loop order.
-        let check_drop = plan.drop;
+        let mut check_drop = plan.drop;
         let check_pile = plan.pile_event;
         // A4-F4 — a herb killed by this framing walk is a nested `KillTile`
         // with the C# default `noItem: false` (`CheckAlch` :46090), so it is
@@ -2147,6 +2184,15 @@ fn square_tile_frame_ordered(
                 chest_holds_items,
             );
             *destroy_object = false;
+            // `CheckOrb`'s case-31 drop roll (`WorldGen.cs:54762-54771` kill
+            // loop → `:54788`/`:54818` `Main.rand.Next(5)`): drawn here, AFTER
+            // the 2x2 cells are killed, not inside `check_object` (c27642).
+            if cell_kind == 31 {
+                let crimson = i32::from(cell.frame_x) >= 36;
+                if let Some(drop) = check_drop.as_mut() {
+                    drop.item = Some(orb_case31_item(crimson, !world.shadow_orb_smashed, rng));
+                }
+            }
             // A4-F1 — the guarded check's own `Item.NewItem` follows the
             // destroy loop in C# (`Check2x1` :47128-47131, `Check3x2`
             // :49432-49435, `CheckDoorClosed` :88104), so the table/bench/
@@ -2158,6 +2204,15 @@ fn square_tile_frame_ordered(
                 if let Some(drop) = check_drop {
                     kill.object_drops.push(drop);
                 }
+            }
+            // `CheckOrb`'s case-31 flags (`WorldGen.cs:54846-54847`): set
+            // AFTER the drop switch; the summon-half selector (`:54296-54318`)
+            // and the SMASHING_POPPET notify (`:54885`) ride the same arm.
+            if cell_kind == 31 {
+                world.shadow_orb_smashed = true;
+                world.shadow_orb_count += 1;
+                world.orb_smash_crimson = i32::from(cell.frame_x) >= 36;
+                world.orb_smash_notify_pending = true;
             }
             // c2997 — `CheckSign`'s case 85 tail (`WorldGen.cs:44146-44181`):
             // after the 2x2 kill loop + `Item.NewItem`, the tombstone draws
@@ -4533,8 +4588,10 @@ fn painting_6x4_item(num: i32) -> i32 {
 /// super-objects: the TileObjectData-declared grid/frame check, the per-kind
 /// anchor rules (376 floor, 443 ground/ceiling re-orient, 444 ceiling + water
 /// break, 485 floor), the kill loop, the 376 table / 443 item 3722 drop and
-/// the expanded ring. The 485 NPC-582 spawn and 444 projectile 655 are
-/// app-side events not carried by `TileKill` (documented gap).
+/// the expanded ring. The 444 body's liquid probe (the C# `flag6`,
+/// `WorldGen.cs:48704-48707`) is re-read by [`super_break_spawns`] before the
+/// kill loop, which records the 485 NPC-582 and dry 444 projectile-655 spawn
+/// requests on `TileKill` (`:48831-48850`).
 fn check_super(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> {
     let t = *world.tile(x, y)?;
     let style = match kind {
@@ -4686,6 +4743,36 @@ fn check_super(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan
         sound: None,
         cues: Vec::new(),
     })
+}
+
+/// `WorldGen.CheckSuper`'s break side effects (`WorldGen.cs:48831-48850`):
+/// 485 records the NPC 582 (Larvae Antlion) request at the object origin (the
+/// app resolves `NPC.GetAvailableAmountOfNPCsToSpawnUpToSlot(1)` and the
+/// spawn fields); 444 records the projectile 655 request unless a body cell
+/// held liquid (the C# `flag6`, lifted at `:48704-48707`). `ring_end` is the
+/// expanded `region_ring`'s far corner, so the body is
+/// `origin.0..ring_end.0` × `origin.1..ring_end.1`.
+fn super_break_spawns(
+    world: &World,
+    kind: u16,
+    origin: (i32, i32),
+    ring_end: (i32, i32),
+    kill: &mut TileKill,
+) {
+    let (ox, oy) = origin;
+    match kind {
+        485 => kill.super_npc_spawns.push((ox, oy, 582)),
+        444 => {
+            let liquid = (ox..ring_end.0).any(|gx| {
+                (oy..ring_end.1)
+                    .any(|gy| world.tile(gx, gy).is_some_and(|c| c.liquid > 0))
+            });
+            if !liquid {
+                kill.super_projectile_spawns.push((ox, oy, 655));
+            }
+        }
+        _ => {}
+    }
 }
 
 /// `CheckSuper`'s 376 item table (`WorldGen.cs:48743-48826`).
@@ -5504,8 +5591,12 @@ fn check_bamboo(
     }
 }
 
-/// `WorldGen.CheckSeaOat` (`WorldGen.cs:58328-58340`, ED-08): the water gate
-/// kills the oat; see `growth::sea_oat_water_check`.
+/// `TileFrameImportant`'s `case 529` arm (`WorldGen.cs:86725-86739`, ED-08):
+/// a sea oat needs `SolidTileAllowBottomSlope` on the cell below and an active
+/// `TileID.Sets.Conversion.Sand` tile there (out-of-range kinds pass the
+/// `type < TileID.Count` guard); otherwise the tile is killed. The water gate
+/// (`WorldGen.CheckSeaOat`, `WorldGen.cs:58918-58930`) belongs to the growth
+/// tick only (`growth::check_sea_oat_runtime`).
 fn check_sea_oat(
     world: &mut World,
     x: i32,
@@ -5515,15 +5606,20 @@ fn check_sea_oat(
     kill: &mut TileKill,
     rng: &mut UnifiedRandom,
 ) {
-    if !crate::growth::sea_oat_water_check(world, x, y) {
+    let supported = solid_tile_allow_bottom_slope(world, x, y + 1)
+        && world.tile(x, y + 1).is_some_and(|t| {
+            t.active()
+                && (usize::from(t.kind) >= td::TILE_COUNT || td::SET_CONVERSION_SAND.has(t.kind))
+        });
+    if !supported {
         kill_tree_cell(world, x, y, no_item, destroy_object, kill, rng);
     }
 }
 
-/// `WorldGen.CheckLogicTiles` (`WorldGen.cs:45282-45307`): `TileFrameImportant`'s
+/// `WorldGen.CheckLogicTiles` (`WorldGen.cs:45720-45745`): `TileFrameImportant`'s
 /// arm for the logic family (419/420/423/424/429/445). A logic lamp (419) needs
-/// a gate (420) or another lamp directly below it (`:45284-45292`); every logic
-/// tile must keep its `frameX`/`frameY` on the 18-grid (`:45293-45306`),
+/// a gate (420) or another lamp directly below it (`:45722-45730`); every logic
+/// tile must keep its `frameX`/`frameY` on the 18-grid (`:45731-45744`),
 /// otherwise the tile dies. Vanilla's `SquareTileFrame` on a gate/lamp calls
 /// this, so an unported arm would let `check_object` reframe (and corrupt) the
 /// gate's 0/18/36 state.
@@ -5541,7 +5637,7 @@ fn check_logic_tiles(
     };
     if cur.kind == 419 {
         let below = world.tile(x, y + 1).copied();
-        // `:45287` — the C# guard is `tile != null && (...)`, so a missing
+        // `:45725` — the C# guard is `tile != null && (...)`, so a missing
         // below cell does NOT kill the lamp.
         let invalid = match below {
             None => false,
@@ -5557,7 +5653,9 @@ fn check_logic_tiles(
     }
 }
 
-/// `WorldGen.CheckProjectilePressurePad` (`WorldGen.cs:86182-86290`, ED-08):
+/// `WorldGen.CheckProjectilePressurePad` (`WorldGen.cs:87776-87812`, ED-08; the
+/// placement-direction helper `CheckProjectilePressurePad_GetPossiblePlacementDirections`
+/// is `:87814-87885`):
 /// the pad re-frames to a valid attachment direction or dies. The direction
 /// probes are `CheckProjectilePressurePad_GetPossiblePlacementDirections`
 /// (`:86220-86292`).
@@ -5696,7 +5794,7 @@ fn pressure_pad_directions(world: &World, x: i32, y: i32) -> (bool, bool, bool, 
     (can_up, can_left, can_right, can_down)
 }
 
-/// `TileFrameImportant`'s `case 136` (`WorldGen.cs:84989-85058`, ED-08): the
+/// `TileFrameImportant`'s `case 136` (`WorldGen.cs:86500-86570`, ED-08): the
 /// tattered-wood-sign attachment frame (`frameX` 0 below / 18 left / 36 right
 /// / 54 wall) or `KillTile` when nothing holds it.
 fn check_tattered_sign(
@@ -5774,7 +5872,7 @@ fn check_tattered_sign(
     }
 }
 
-/// `PlantCheck_IsBadTypeMatch` (`WorldGen.cs:80680-80694`), verbatim: `true`
+/// `PlantCheck_IsBadTypeMatch` (`WorldGen.cs:82191-82202`), verbatim: `true`
 /// means the plant does NOT match the ground under it.
 fn plant_check_is_bad_type_match(down: i32, kind: i32) -> bool {
     if (kind != 3 || down == 2 || down == 477 || down == 78 || down == 380 || down == 579)
@@ -5795,7 +5893,7 @@ fn plant_check_is_bad_type_match(down: i32, kind: i32) -> bool {
     true
 }
 
-/// `PlantCheck_TryGetNewType` (`WorldGen.cs:80609-80678`), verbatim: the
+/// `PlantCheck_TryGetNewType` (`WorldGen.cs:82118-82189`), verbatim: the
 /// plant species that matches `down`, plus the mushroom/spore frame override
 /// flag.
 fn plant_check_try_get_new_type(
@@ -6071,7 +6169,7 @@ fn sign_top_edge(world: &World, x: i32, y: i32) -> bool {
     }
 }
 
-/// `WorldGen.RightEdgeCanBeAttachedTo` (`:70400-70418`).
+/// `WorldGen.RightEdgeCanBeAttachedTo` (`:71161-71179`).
 fn sign_right_edge(world: &World, x: i32, y: i32) -> bool {
     match world.tile(x, y) {
         None => true,
@@ -6267,25 +6365,53 @@ fn cactus_frame(world: &mut World, i: i32, j: i32) {
     }
 }
 
-/// `WorldGen.CheckOrb` (`WorldGen.cs:54169-54344`) — the 2x2 object arm
+/// `CheckOrb`'s case-31 5-way drop roll (`WorldGen.cs:54785-54845`): drawn
+/// AFTER the 2x2 `KillTile` loop (`:54762-54771` → `:54788`/`:54818`); the
+/// forced first smash still draws then overrides to 0 (`:54789-54792`).
+fn orb_case31_item(crimson: bool, forced_first: bool, rng: &mut UnifiedRandom) -> i32 {
+    let mut pick = rng.next_range(0, 5);
+    if forced_first {
+        pick = 0;
+    }
+    if crimson {
+        match pick {
+            0 => 800,  // The Undertaker
+            1 => 1256, // Crimson Rod
+            2 => 802,  // The Rotted Fork
+            3 => 3062, // Crimson Heart (the pet item)
+            _ => 1290, // Panic Necklace
+        }
+    } else {
+        match pick {
+            0 => 96,  // The Musket
+            1 => 64,  // Vilethorn
+            2 => 162, // Ball O' Hurt
+            3 => 115, // Shadow Orb (the pet item)
+            _ => 111, // Band of Starpower
+        }
+    }
+}
+
+/// `WorldGen.CheckOrb` (`WorldGen.cs:54713-54898`) — the 2x2 object arm
 /// shared by the Shadow Orb (31 — the crimson heart is its `frameX >= 36`
 /// half, NOT tile 12), the Heart/Life Crystal object (12), the Mana
 /// Crystal (639) and the placeable replica (696, W4-g85): the top-left
 /// anchor snap, the integrity scan, the break plan and the drop switch
-/// (`:54226-54333` — 696 → 5469/5470, 12 → 29, 639 → 109, 31 → the 5-way
+/// (`:54772-54887` — 696 → 5469/5470, 12 → 29, 639 → 109, 31 → the 5-way
 /// tables). ONLY case 31 raises `shadowOrbSmashed`/`shadowOrbCount`
-/// (`:54292-54293`); the boss-summon edge (`:54294-54321`'s `count >= 3`)
+/// (`:54846-54847`); the boss-summon edge (`:54848-54875`'s `count >= 3`)
 /// rides the sim pass (the app's `update_npcs` reads the count delta).
 /// The case-0 gun + Musket Ball 100-stack pair resolves app-side
 /// (`break_drop_events`, W4-g85).
-fn check_orb(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) -> Option<CheckPlan> {
+fn check_orb(world: &mut World, x: i32, y: i32, _rng: &mut UnifiedRandom) -> Option<CheckPlan> {
     let t = world.tile(x, y)?;
     let kind = t.kind;
     let frame_x = t.frame_x as i32;
     let frame_y = t.frame_y as i32;
-    // `:54185-54188`'s anchor: the 2x2's top-left — frameX 0/36 is the
-    // left column, 18/54 the right; frameY 18 is the bottom row.
-    let ox = x - (if frame_x == 18 || frame_x == 54 { 1 } else { 0 });
+    // `:54731-54732`'s anchor: the 2x2's top-left — C# snaps one tile left
+    // for ANY frameX other than 0/36 (`frameX != 0 && frameX != 36`), and one
+    // tile up for any non-zero frameY.
+    let ox = x - (if frame_x != 0 && frame_x != 36 { 1 } else { 0 });
     let oy = y - (if frame_y != 0 { 1 } else { 0 });
     let crimson = frame_x >= 36;
     let mut broken = false;
@@ -6322,86 +6448,32 @@ fn check_orb(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) -> Opti
         // break that triggered this check is a different cell.
         return None;
     }
-    // `:54226-54333`'s drop switch (W4-g85 census fix): the four cases are
+    // `:54772-54887`'s drop switch (W4-g85 census fix): the four cases are
     // NOT one table — 696 drops the replica item (5469 orb / 5470 heart),
     // 12 drops the Life Crystal 29, 639 the Mana Crystal 109, all three
     // with NO roll and NO world flags; ONLY case 31 rolls the 5-way table
-    // and raises `shadowOrbSmashed`/`shadowOrbCount` (`:54292-54293` sits
-    // inside case 31). The 31 roll: `Main.rand.Next(5)` is drawn EVEN on
-    // the forced first smash (`:54240`/`:54267` draw, then the
-    // `!shadowOrbSmashed` override to 0). B3-22 — the caller's live
-    // `genRand` stream supplies the draw (the M4-EVENT-3c position-seed
-    // stand-in is retired). The case-0 Musket Ball stack
+    // and raises `shadowOrbSmashed`/`shadowOrbCount` (`:54846-54847` sits
+    // inside case 31). The 31 roll (`Main.rand.Next(5)`, drawn EVEN on the
+    // forced first smash, then overridden to 0) is drawn AFTER the 2x2
+    // `KillTile` loop (`:54762-54771` → `:54788`/`:54818`) in `check_object`,
+    // not here (c27642). The case-0 Musket Ball stack
     // (`genRand.Next(100, 101)` ≡ 100, one draw) pairs app-side in
     // `break_drop_events` (the ObjectDrop carries the single item — the
     // two-item extension folds into the gun-id pairing, W4-g85).
-    // `:54237-54267` — ONLY case 31 draws `Main.rand.Next(5)`: the 12/639/696
-    // arms (`:54228-54236`) contain no draw. Hoisting it out of the match
-    // burned one extra draw on the shared stream for every crystal break
-    // (B2/F2). The forced first smash (`!shadowOrbSmashed`) still DRAWS the
-    // roll, then overrides it to 0.
     let item = match kind {
-        // `:54228-54230` — the replica: `(!flag) ? 5469 : 5470`.
+        // `:54776-54777` — the replica: `(!flag) ? 5469 : 5470`.
         696 => Some(if crimson { 5470 } else { 5469 }),
-        // `:54231-54233` — the Heart object drops the Life Crystal.
+        // `:54779-54780` — the Heart object drops the Life Crystal.
         12 => Some(29),
-        // `:54234-54236`.
+        // `:54782-54783`.
         639 => Some(109),
-        // `:54237-54291` — case 31, the crimson/orb 5-way tables.
-        _ if crimson => {
-            let mut pick = rng.next_range(0, 5);
-            if !world.shadow_orb_smashed {
-                pick = 0;
-            }
-            match pick {
-                0 => Some(800),  // The Undertaker
-                1 => Some(1256), // Crimson Rod
-                2 => Some(802),  // The Rotted Fork
-                3 => Some(3062), // Crimson Heart (the pet item)
-                _ => Some(1290), // Panic Necklace
-            }
-        }
-        _ => {
-            let mut pick = rng.next_range(0, 5);
-            if !world.shadow_orb_smashed {
-                pick = 0;
-            }
-            match pick {
-                0 => Some(96),  // The Musket
-                1 => Some(64),  // Vilethorn
-                2 => Some(162), // Ball O' Hurt
-                3 => Some(115), // Shadow Orb (the pet item)
-                _ => Some(111), // Band of Starpower
-            }
-        }
+        // `:54785-54845` — case 31: the item comes from the post-loop roll.
+        _ => None,
     };
-    // The 2x2's drop position: the orb's centre tile (`Item.NewItem`'s
-    // spawn at the object centre).
-    let cx = ox + 1;
-    let cy = oy + 1;
-    // `:54292-54293`'s flags (outside the drop switch - all three kinds
-    // The 2x2's drop rect top-left (`WorldGen.cs:54229` — `num*16, num2*16`,
+    // The 2x2's drop rect top-left (`WorldGen.cs:54777` — `num*16, num2*16`,
     // a 32x32 box). The centre conversion happens ONCE at the app's
     // ObjectDrop → spawn seam (W4-g34, the g78 centre-gap fix), so the record
     // carries the top-left like every other check — NOT a pre-centred cell.
-    // `:54292-54293`'s flags — INSIDE case 31 only (the 12/639/696 breaks
-    // never count toward the orb counter or arm the goblin rolls).
-    if kind == 31 {
-        world.shadow_orb_smashed = true;
-        world.shadow_orb_count += 1;
-        // `:54296-54318`'s summon-half selector: the smash's own crimson
-        // bit (`flag`), recorded for the app's count-poll summon (the
-        // vanilla summons synchronously inside THIS smash — the port's
-        // poll reads the last completed smash's bit).
-        world.orb_smash_crimson = crimson;
-        // `:54331` — `AchievementsHelper.NotifyProgressionEvent(7)`
-        // (SMASHING_POPPET) sits INSIDE case 31 too (after the chat arm,
-        // before the `:54332` break); the app's break seam drains the
-        // flag into the manager (W4-c36 co-lane keep-one — its batch 5
-        // sets the same flag unconditionally on the pre-fix base; this
-        // gate is the four-case-correct half).
-        world.orb_smash_notify_pending = true;
-    }
     Some(CheckPlan {
         drop: Some(crate::edit::ObjectDrop {
             style: 0, tile_kind: kind,
@@ -11154,16 +11226,14 @@ mod tests {
         assert!(!can_kill_tile(&w, 10, 20, |_, _| false), "wall 350 refuses");
     }
 
-    /// M1.4-TO-6: the refusal contracts gate the outer break sources — but the
-    /// C# `KillTile` ALSO gates itself: it calls `CheckTileBreakability`
-    /// (`WorldGen.cs:64165-64173`) and silently returns on `2` (the gate body
-    /// `:62980-63066`). The port keeps ONE choke (the app-side
-    /// `check_tile_breakability` before `break_tile`) and leaves the core
-    /// `kill_tile` ungated — a recorded deviation (ANALYSIS:7170), NOT a
-    /// vanilla split. This witness pins that deviation: a chest-above stone is
-    /// refused by the gate yet the core still breaks it.
+    /// c27546/c27547/c27548/c27554: core `kill_tile` mirrors
+    /// `WorldGen.KillTile`'s `CheckTileBreakability` gate
+    /// (`WorldGen.cs:64165-64173`): `2` refuses silently (the old one-choke
+    /// deviation is gone, so direct core callers and nested cascade calls are
+    /// gated too), and `1` runs the fail branch (`:64338-64365`): conversion
+    /// + `SquareTileFrame`, cell kept. A chest-above stone is the `2` case.
     #[test]
-    fn kill_tile_itself_stays_ungated() {
+    fn kill_tile_runs_the_check_tile_breakability_gate() {
         let mut w = ground_world();
         set_object_cell(&mut w, 10, 19, 21, 0, 0);
         assert!(!can_kill_tile(&w, 10, 20, |_, _| false));
@@ -11172,7 +11242,32 @@ mod tests {
             2,
             "the C# KillTile gate refuses this break"
         );
-        assert_eq!(kill_tile_rng(&mut w, 10, 20, true).map(|k| k.kind), Some(1));
+        assert!(
+            kill_tile_rng(&mut w, 10, 20, true).is_none(),
+            "num == 2: the core KillTile refuses with no record"
+        );
+        assert!(
+            w.tile(10, 20).is_some_and(|t| t.active() && t.kind == 1),
+            "the refused cell stays"
+        );
+        // num == 1: a locked golden door hit keeps the cell (fail branch).
+        let mut w = object_world();
+        set_active(&mut w, 10, 19, 1);
+        set_object_cell(&mut w, 10, 20, 10, 0, 594);
+        set_object_cell(&mut w, 10, 21, 10, 0, 612);
+        set_object_cell(&mut w, 10, 22, 10, 0, 630);
+        set_active(&mut w, 10, 23, 1);
+        assert_eq!(
+            check_tile_breakability(&w, 10, 20),
+            1,
+            "the locked door hit is the fail tick"
+        );
+        let kill = kill_tile_rng(&mut w, 10, 20, false).expect("the fail branch records");
+        assert!(kill.survived, "the fail tick does not destroy the cell");
+        assert!(
+            w.tile(10, 20).is_some_and(|t| t.active() && t.kind == 10),
+            "the locked door stays"
+        );
     }
 
     #[test]
@@ -11463,6 +11558,12 @@ mod tests {
         // `Item.NewItem` precedes `destroyObject = true` + the 2x2 loop.
         assert!(drop_precedes_cells(236));
         assert!(drop_precedes_cells(702));
+        // c27585-88: `Check3x1` 235 (:49652-49667, 1263), `CheckMan` 128
+        // (:47029-47042, 498), `CheckWoman` 269 (:47092-47105, 1989) and
+        // `CheckWeaponsRack` 334 (:46908-46923, 2699) drop before their loops.
+        for kind in [128u16, 235, 269, 334] {
+            assert!(drop_precedes_cells(kind), "kind {kind}");
+        }
         // Check2x1/Check3x2-family objects drop after the loop.
         for kind in [14u16, 15, 18, 26, 87, 88, 103, 186, 187, 488] {
             assert!(!drop_precedes_cells(kind), "kind {kind}");
@@ -11471,27 +11572,32 @@ mod tests {
 
     #[test]
     fn test_DW_3_1_support_break_kills_the_object_above() {
-        // Mining the ground under a chest column: the cascade reaches the
-        // chest through `SquareTileFrame`'s neighbourhood and `CheckChest`'s
-        // support test destroys it (:57950-57958).
+        // c27546/c27547: `WorldGen.KillTile` gates the hit cell through
+        // `CheckTileBreakability` (`WorldGen.cs:64165-64173`) BEFORE any
+        // destruction: a container above the hit floor refuses the break
+        // (`:63028` returns 2), so neither the floor block nor the chest is
+        // destroyed by the core cascade.
         let mut w = object_world();
         assert!(place_item_tile(&mut w, 10, 19, 21, 0, 1));
-        // This fixture deliberately exercises the UNGATED core `kill_tile`:
-        // the C# `KillTile` itself gates through `CheckTileBreakability`
-        // (`WorldGen.cs:64165-64173`, returning on `2` at :63028) and the
-        // app path refuses the same break, so the support-pop cascade below is
-        // a documented port-only core path (ANALYSIS:7170 Design-A), not
-        // vanilla behaviour.
         assert_eq!(
             check_tile_breakability(&w, 10, 20),
             2,
             "the C#/app gate refuses a container-above break"
         );
-        let kill = kill_tile_rng(&mut w, 10, 20, false).unwrap();
-        assert_eq!(kill.kind, 1, "the floor block is the hit cell");
-        assert_all_gone(&w, &[(10, 18), (11, 18), (10, 19), (11, 19)]);
-        assert_eq!(kill.object_drops.len(), 1);
-        assert_eq!(kill.object_drops[0].tile_kind, 21);
+        assert!(
+            kill_tile_rng(&mut w, 10, 20, false).is_none(),
+            "the core KillTile refuses the container-above break"
+        );
+        assert!(
+            w.tile(10, 20).is_some_and(|t| t.active() && t.kind == 1),
+            "the floor block stays"
+        );
+        for (x, y) in [(10, 18), (11, 18), (10, 19), (11, 19)] {
+            assert!(
+                w.tile(x, y).is_some_and(|t| t.active() && t.kind == 21),
+                "chest cell ({x}, {y}) stays"
+            );
+        }
     }
 
     #[test]
@@ -15499,6 +15605,42 @@ mod tests {
             "the 483 hit records 738: {:?}",
             kill.brick_debris
         );
+    }
+
+    /// c27551/c27552: the 481-483 chain runs BEFORE the hit cell's clear and
+    /// a triggered neighbour deactivates the source (`WorldGen.cs:64460`):
+    /// under For the Worthy that deactivation suppresses the source's own
+    /// drop (`KillTile_DropItems` `:64580` `!getGoodWorld || active`); the
+    /// source is still fully cleared after the chain (`:64514-64519`).
+    #[test]
+    fn b3_5_cracked_brick_chain_suppresses_good_world_source_drop() {
+        let seed = (0..500)
+            .find(|s| UnifiedRandom::new(*s).next_range(0, 6) == 0)
+            .unwrap();
+        let mut w = object_world();
+        w.seeds = crate::seeds::SeedFlags::from_sum(crate::seeds::SeedFlags::FOR_THE_WORTHY);
+        set_object_cell(&mut w, 10, 18, 481, 0, 0);
+        set_object_cell(&mut w, 9, 18, 482, 0, 0);
+        let kill = kill_tile(&mut w, 10, 18, false, &mut UnifiedRandom::new(seed)).unwrap();
+        assert!(
+            w.tile(9, 18).is_some_and(|t| !t.active()),
+            "the left cracked brick chains away"
+        );
+        assert!(
+            kill.suppress_cell_drop,
+            "the :64460 source deactivation suppresses the hit-cell drop under getGoodWorld"
+        );
+        assert!(
+            w.tile(10, 18)
+                .is_some_and(|t| !t.active() && t.kind == 0 && t.frame_x == -1),
+            "the source is cleared after the chain"
+        );
+        // Outside For the Worthy the source drop is not suppressed.
+        let mut w = object_world();
+        set_object_cell(&mut w, 10, 18, 481, 0, 0);
+        set_object_cell(&mut w, 9, 18, 482, 0, 0);
+        let kill = kill_tile(&mut w, 10, 18, false, &mut UnifiedRandom::new(seed)).unwrap();
+        assert!(!kill.suppress_cell_drop, "no getGoodWorld, no suppression");
     }
 
     /// B3-5: the goodWorld thorn 57 spread draws for the first active

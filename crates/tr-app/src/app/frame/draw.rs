@@ -4014,6 +4014,12 @@ impl App {
                         // `Main.hideUI` (`Main.cs:4161`): the outline is
                         // suppressed while the UI is hidden (F11).
                         self.hide_ui,
+                        // `Main.player[Main.myPlayer].blind` (`Lighting.cs:109-116`):
+                        // `GlobalBrightness` drops to 1.0 under Darkness.
+                        player.as_ref().is_some_and(|p| p.blind),
+                        // `Main.chest[]` — the BasicChest open-lid outline row
+                        // shift (`TileDrawing.cs:4342-4353`).
+                        &self.world_chests,
                         &self.temporary_animations,
                     );
                     // W4-g68 wiring: `TileDrawing.EmitLiquidDrops`
@@ -6260,6 +6266,36 @@ impl App {
                                 &inp,
                             );
                         }
+                    }
+                    if menu.is_none()
+                        && (front.is_none() || keyboard_keeps_layers)
+                        && !crate::env::no_hud()
+                        && !fullscreen_map
+                        // `Main.cs:64039-64155`: the whole `DrawInterface` call
+                        // (with the chat bubbles, combat text, item popups, FPS
+                        // and stepper HUD) sits inside `if (!hideUI)`, so F11
+                        // skips every interface layer — cursor, mouse text and
+                        // the layer-1_1 emote/NPC bubbles — not only the layers
+                        // after the layer-8 stop
+                        // (`DrawInterface_8_CheckF11UIHideToggle`, `:47408-47416`).
+                        // The `hide_ui` argument below is therefore always
+                        // false at this sole call site (c0151).
+                        && !self.hide_ui
+                        // c1724/c1725 — `Main.inFancyUI` (`IngameFancyUI.cs:64-72`)
+                        // stops the layer walk at layer 12 (`Main.cs:47386-47389`)
+                        // for the achievements / debug-commands / debug-loadouts
+                        // states (`IngameFancyUI.Draw` returns false for them), so
+                        // the layers after 12 (resources 25, inventory 27, hotbar
+                        // 30, mouse text 33, death 35, cursor 36) never draw under
+                        // them; the fancy tail repaints only the resource bars and
+                        // the cursor (below).
+                        && !fancy_ui_open
+                        // c1728 — the bestiary is NOT excluded here: its state is
+                        // drawn inside `ui::draw_hud` (`bestiary::draw_screen_pulsed`
+                        // + `resources::draw` + cursor, the `IngameFancyUI.Draw`
+                        // layer-12 equivalent) and then early-returns; gating on it
+                        // left the bestiary with no draw site at all.
+                    {
                         // `Recipe.UpdateRecipeList` (`Recipe.cs:230-259`) +
                         // its refocus tail (`:232-233`, `:257`,
                         // `TryRefocusingRecipe` `:477-495`): the RAW
@@ -7155,18 +7191,21 @@ impl App {
                     }
                     // c0152 — `CoinSlot.UpdateSlotAnims()` (`Main.cs:46100`,
                     // S1-H-9) runs right after the layer walk unconditionally:
-                    // when `inFancyUI` is open the walk stops at layer 12
-                    // (`Main.cs:47386-47389`) but the coin cells' clocks still
-                    // step. The HUD branch above ticks them for the normal
-                    // in-world frame; this arm covers the bestiary (skipped by
-                    // that branch) and the in-world virtual keyboard front,
+                    // even when the walk stops at layer 12 (`Main.cs:47386-47389`)
+                    // the coin cells' clocks still step. The HUD branch above
+                    // ticks them for every in-world frame it draws (the bestiary
+                    // included now that it flows through `ui::draw_hud`, c1728);
+                    // this arm covers only the frames that skip that branch: the
+                    // achievements/debug overlays (`c1724`) and an in-world
+                    // keyboard whose `IngameFancyUI.Draw` returns false (`c1726`),
                     // inside `DrawInterface`'s `!hideUI` (`Main.cs:64039`) and
                     // `!mapFullscreen` (`Main.cs:64139`) gates.
                     if menu.is_none()
                         && !crate::env::no_hud()
                         && !fullscreen_map
                         && !self.hide_ui
-                        && (in_world_keyboard || (front.is_none() && self.bestiary_open))
+                        && (fancy_ui_open
+                            || (in_world_keyboard && !keyboard_keeps_layers))
                     {
                         self.coin_slot.update_slot_anims();
                     }
@@ -7309,6 +7348,35 @@ impl App {
                         && !self.hide_ui
                         && !crate::env::no_hud()
                     {
+                        // c1724/c1725 — `IngameFancyUI.Draw`'s `!gameMenu`
+                        // block (`IngameFancyUI.cs:204-223`): the layer-12 stop
+                        // skips the layer-25 resource bars, but the fancy draw
+                        // itself calls `Main.instance.GUIBarsDraw()` (`:211`,
+                        // life / mana / breath) after the state and then
+                        // `DrawMouseOver()` / `DrawCursor()` (`:224-227`).
+                        // The HUD branch is skipped for these overlays, so the
+                        // bars repaint here (the same `ui::resources::draw`
+                        // the bestiary tail and layer 25 use).
+                        ui::resources::draw(
+                            renderer,
+                            lookups,
+                            ui_screen,
+                            player.as_ref(),
+                            *camera,
+                            *zoom / ui_scale.max(1e-6),
+                            ui::UiPulse {
+                                text: self.mouse_text_color as f32 / 255.0,
+                                cursor_scale: self.cursor.scale(),
+                                thick_mouse: ui::cursor::is_thick_mouse(
+                                    settings.mouse_border_color,
+                                ),
+                                holding_item: !self.mouse_item.is_air(),
+                                ..ui::UiPulse::default()
+                            },
+                            self.inventory_open,
+                            self.ingame_options.open,
+                            true,
+                        );
                         if !ui::cursor::draw_override(
                             renderer,
                             lookups,
@@ -9694,7 +9762,7 @@ mod audit3_f210_tests {
         let call = ["ui::draw_hud", "("].concat();
         let hud = src.find(call.as_str()).expect("the HUD call");
         let branch = src[..hud]
-            .rfind("else if menu.is_none()")
+            .rfind("if menu.is_none()")
             .expect("the HUD branch");
         let hide = ["&& !self.", "hide_ui"].concat();
         assert!(

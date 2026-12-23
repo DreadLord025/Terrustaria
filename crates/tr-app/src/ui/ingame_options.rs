@@ -777,6 +777,12 @@ pub struct IngameOptions {
     /// (`Main.PendingResolutionWidth/Height` + `PendingBorderlessState` +
     /// `graphics.IsFullScreen`, `Main.cs:1657`/`:1901-1905`).
     pub display: DisplayState,
+    /// `Main.screenBorderlessPendingResizes` (`Main.cs:1760`): the armed
+    /// countdown `SetDisplayModeAsBorderless` consumes while substituting the
+    /// monitor bounds (`:53719-53725`). Armed to 6 by `apply_display`
+    /// (`:51590`) and to 1 on a borderless boot (`:4581`); [`sync_display`]
+    /// reads the bounds only while it is > 0 (c22502).
+    pub borderless_pending_resizes: i32,
     /// `Main.inFancyUI` + `Main.InGameUI.ManageControlsMenu`
     /// (`IngameFancyUI.cs:56-60` → `UIManageControls`): the Keybinds row's real
     /// settings panel. The port has no retained `UIState` stack, so the panel
@@ -820,6 +826,7 @@ impl Default for IngameOptions {
                 pushed_to_side: false,
             },
             display: DisplayState::default(),
+            borderless_pending_resizes: 0,
             controls_open: false,
             controls: crate::ui::manage_controls::ManageControlsState::new(),
             old_left_hover: -1,
@@ -967,6 +974,20 @@ fn reads_borderless_pending(winit_fullscreen: bool, exclusive: bool, decorated: 
     }
 }
 
+/// c22502 — `SetDisplayModeAsBorderless` substitutes the monitor bounds only
+/// while `screenBorderlessPendingResizes > 0` (`Main.cs:53719`) and consumes
+/// one per apply (`:53721`: `screenBorderlessPendingResizes--`); after the
+/// countdown is spent the chosen pending pair wins. Armed 6 by the Apply row
+/// (`:51590`) and 1 on a borderless boot (`:4581`).
+fn borderless_bounds_armed(
+    counter: i32,
+    winit_fullscreen: bool,
+    exclusive: bool,
+    decorated: bool,
+) -> bool {
+    counter > 0 && reads_borderless_pending(winit_fullscreen, exclusive, decorated)
+}
+
 /// c2489 — `SetDisplayModeAsBorderless`'s monitor bounds
 /// (`Main.cs:53722-53724`) through `SetDisplayMode`'s borderless arm: the
 /// proportional clamp (`Main.cs:68160-68171`), the even mask and the 800x600
@@ -1019,10 +1040,12 @@ pub fn sync_display(app: &mut crate::app::App) {
     // `SetDisplayMode` (`:68248-68249`). Once the counter is spent the chosen
     // pending pair is kept — reading the bounds every frame clobbered the
     // resolution picked in borderless mode.
-    let borderless_armed = app.ingame_options.borderless_pending_resizes > 0;
-    let borderless_bounds = if borderless_armed
-        && reads_borderless_pending(winit_fullscreen.is_some(), exclusive, decorated)
-    {
+    let borderless_bounds = if borderless_bounds_armed(
+        app.ingame_options.borderless_pending_resizes,
+        winit_fullscreen.is_some(),
+        exclusive,
+        decorated,
+    ) {
         // `Screen.FromPoint(form.Location).Bounds`: the current monitor (the
         // primary monitor as the boot fallback), or the client rect when no
         // monitor handle exists.
@@ -1095,9 +1118,12 @@ pub fn sync_display(app: &mut crate::app::App) {
     // which `SetDisplayMode` only ever sets from the form state and clears for
     // a borderless windowed form (`:68124-68135`): never overwrite it from
     // winit's maximized flag while fullscreen or for a borderless window.
-    if let Some(screen_maximized) =
-        screen_maximized_readback(winit_fullscreen.is_some(), decorated, maximized)
-    {
+    if let Some(screen_maximized) = screen_maximized_readback(
+        cfg!(windows),
+        winit_fullscreen.is_some(),
+        decorated,
+        maximized,
+    ) {
         app.settings.window_maximized = screen_maximized;
     }
 }
@@ -1110,8 +1136,10 @@ pub fn sync_display(app: &mut crate::app::App) {
 /// (`:68132-68135`). The port's windowed form is `!winit_fullscreen`: a
 /// decorated window reads `is_maximized()`, a decoration-free (borderless)
 /// window persists `false`; fullscreen leaves the windowed flag untouched
-/// (`None`).
+/// (`None`). c22504/c22505: `on_windows` is `Platform.IsWindows` — off Windows
+/// the windowed result is always `false`.
 fn screen_maximized_readback(
+    on_windows: bool,
     winit_fullscreen: bool,
     decorated: bool,
     maximized: bool,
@@ -1119,7 +1147,7 @@ fn screen_maximized_readback(
     if winit_fullscreen {
         None
     } else {
-        Some(decorated && maximized)
+        Some(on_windows && decorated && maximized)
     }
 }
 
@@ -1296,13 +1324,23 @@ pub fn set_resolution(app: &mut crate::app::App, width: u32, height: u32) {
 
 /// c2493 — `SetDisplayMode`'s `Platform.IsWindows` form read
 /// (`Main.cs:68121-68135`): on Windows `screenMaximized = form.WindowState ==
-/// Maximized` (`:68124`) and `flag = form.FormBorderStyle ==
-/// FormBorderStyle.None` (`:68130`); on other platforms `screenMaximized =
-/// false` (`:68132-68135`) and the borderless-style reset (`:68191-68198`)
-/// never runs. Returns `(screenMaximized, flag)`.
-fn display_form_flags(on_windows: bool, is_maximized: bool, is_decorated: bool) -> (bool, bool) {
+/// Maximized` (`:68124`), a borderless windowed maximized form is forced back
+/// to `FormWindowState.Normal` (`:68125-68129`), and `flag =
+/// form.FormBorderStyle == FormBorderStyle.None` (`:68130`); on other platforms
+/// `screenMaximized = false` (`:68132-68135`) and the borderless-style reset
+/// (`:68191-68198`) never runs. Returns `(screenMaximized, flag)`.
+fn display_form_flags(
+    on_windows: bool,
+    is_maximized: bool,
+    is_decorated: bool,
+    screen_borderless: bool,
+    is_fullscreen: bool,
+) -> (bool, bool) {
     if on_windows {
-        (is_maximized, !is_decorated)
+        // `:68125-68129`: borderless && maximized && !graphics.IsFullScreen
+        // clears `screenMaximized`.
+        let maximized = is_maximized && !(screen_borderless && !is_fullscreen);
+        (maximized, !is_decorated)
     } else {
         (false, false)
     }
@@ -1346,11 +1384,24 @@ fn set_display_mode(app: &mut crate::app::App, width: u32, height: u32, borderle
     // `Platform.IsWindows` (`:68121`/`:68191`): only Windows reads the form
     // state; other platforms force `screenMaximized = false` (`:68132-68135`)
     // and never take the `flag` borderless-style reset (`:68191-68198`).
+    let on_windows = cfg!(windows);
+    let is_maximized = window.as_ref().is_some_and(|w| w.is_maximized());
     let (maximized, form_none) = display_form_flags(
-        cfg!(windows),
-        window.as_ref().is_some_and(|w| w.is_maximized()),
+        on_windows,
+        is_maximized,
         window.as_ref().is_some_and(|w| w.is_decorated()),
+        d.borderless,
+        exclusive,
     );
+    // `:68125-68129`: `if (screenBorderless && screenMaximized &&
+    // !graphics.IsFullScreen) { screenMaximized = false;
+    // form.WindowState = FormWindowState.Normal; }` — a borderless windowed
+    // maximized form is restored to Normal.
+    if on_windows && is_maximized && d.borderless && !exclusive {
+        if let Some(win) = window.as_ref() {
+            win.set_maximized(false);
+        }
+    }
     // `Screen.FromPoint(form.Location).Bounds` (`:53722`/`:53734`): the monitor
     // the form currently sits on; `primary_monitor` is the boot fallback.
     let monitor = window
@@ -1435,11 +1486,14 @@ fn set_display_mode(app: &mut crate::app::App, width: u32, height: u32, borderle
             }
             // `Main.cs:68251-68264`: `ApplyBorderlessResolution` moves the
             // borderless form to the monitor origin and sets `FormBorderStyle.None`;
-            // the plain window is `FormBorderStyle.Sizable`.
-            if let Some(pos) = borderless_bounds {
-                win.set_outer_position(pos);
+            // the plain window is `FormBorderStyle.Sizable`. c22503 — that
+            // form styling is inside `if (Platform.IsWindows && !fullscreen)`.
+            if cfg!(windows) {
+                if let Some(pos) = borderless_bounds {
+                    win.set_outer_position(pos);
+                }
+                win.set_decorations(!app.ingame_options.display.borderless);
             }
-            win.set_decorations(!app.ingame_options.display.borderless);
             let size = if borderless_apply {
                 monitor
                     .as_ref()
@@ -1606,9 +1660,10 @@ pub fn cycle_resolution(app: &mut crate::app::App) {
 /// (`Main.cs:50202`) - the later Settings menu's borderless row; the apply
 /// persists it as `"WindowBorderless"` (`:4385`).
 pub fn toggle_borderless(app: &mut crate::app::App) {
+    // Pending-only (`Main.cs:51571`: `PendingBorderlessState =
+    // !PendingBorderlessState`); `WindowBorderless` is written from
+    // `screenBorderless` (`:4385`) only by the Apply lambda (`:51589`).
     app.ingame_options.display.borderless = !app.ingame_options.display.borderless;
-    let snapshot = app.ingame_options.display;
-    snapshot.write_to(&mut app.settings);
 }
 
 /// `Main.SetResolution` applied with the pending borderless flag
@@ -1634,6 +1689,9 @@ pub fn apply_display(app: &mut crate::app::App) {
     // `Main.screenBorderless = Main.PendingBorderlessState` (`Main.cs:51589`)
     // then `SetResolution` (`:51591`); persist the applied state.
     d.write_to(&mut app.settings);
+    // `screenBorderlessPendingResizes = (screenBorderless ? 6 : 0)` (`:51590`):
+    // the countdown the borderless apply consumes (c22502).
+    app.ingame_options.borderless_pending_resizes = if d.borderless { 6 } else { 0 };
     if app.window.is_none() {
         return;
     }
@@ -3292,24 +3350,28 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
 // hard-coded `(850, 580)`, which is what made its placement wrong at every
 // resolution but 1600x900.
 
-/// `Main.exitScale`'s resting value (`:45547-45555`).
+/// `Main.exitScale`'s resting guard (`Main.cs:46780`): `(double)scale > 0.8`,
+/// so the f32 accumulation settles one step below it at ~0.78 (`0.8f` as a
+/// double is `> 0.8`).
 pub const BUTTON_SCALE_MIN: f32 = 0.8;
-/// ... and its hovered value.
+/// `DrawSettingButton`'s `(double)scale < 0.96` guard (`Main.cs:46775`); the
+/// f32 accumulation overshoots one step past it to ~0.98.
 pub const BUTTON_SCALE_MAX: f32 = 0.96;
-/// The per-frame step between them (`:45551`, `:45555`).
+/// The per-frame step between them (`Main.cs:46777`, `:46782`).
 pub const BUTTON_SCALE_STEP: f32 = 0.02;
 
-/// `Main.DrawSettingButton`'s `ref float scale` step (`:45547-45555`): up while
-/// hovered, down while not, clamped to `[0.8, 0.96]`.
+/// `Main.DrawSettingButton`'s `ref float scale` step (`Main.cs:46773-46783`):
+/// up while hovered, down while not, comparing the f32 value against the
+/// double literals `(double)scale < 0.96` / `> 0.8` with NO clamp, so the f32
+/// accumulation reaches ~0.98 on hover and settles at ~0.78 at rest.
 pub fn advance_button_scale(scale: &mut f32, over: bool) {
     if over {
-        if *scale < BUTTON_SCALE_MAX {
+        if (*scale as f64) < 0.96 {
             *scale += BUTTON_SCALE_STEP;
         }
-    } else if *scale > BUTTON_SCALE_MIN {
+    } else if (*scale as f64) > 0.8 {
         *scale -= BUTTON_SCALE_STEP;
     }
-    *scale = scale.clamp(BUTTON_SCALE_MIN, BUTTON_SCALE_MAX);
 }
 
 /// `Main.RefreshSettingsButtonStatus` (`Main.cs:45492-45527`): the label's centre
@@ -3447,6 +3509,8 @@ pub fn measure_button(lookups: &Lookups) -> (f32, f32, f32) {
 /// The C# does all of this inside the draw; the port splits it out because the
 /// click pass runs before the HUD is built (`App::frame`), and because the
 /// inventory's accessory column count reads `_settingsButtonIsPushedToSide`.
+/// `LocalPlayer.mouseInterface` claim for the hit test (`Main.cs:46821`): when
+/// set the button is not hovered and `mouseOver` clears (`:46839-46842`).
 pub fn refresh_button(
     state: &mut IngameOptions,
     lookups: &Lookups,
@@ -3456,6 +3520,7 @@ pub fn refresh_button(
     mouse: Vec2,
     extra_accessory: i32,
     push_equipment_up: bool,
+    mouse_claimed: bool,
 ) -> ButtonLayout {
     let layout = button_layout(
         screen,
@@ -3471,7 +3536,9 @@ pub fn refresh_button(
     // `:45547-45555`: the scale steps from last frame's `mouseExit`, so the
     // value the draw reads is the one this frame's hover just produced.
     advance_button_scale(&mut state.button_scale, state.button_mouse_over);
-    state.button_mouse_over = layout.hit(mouse);
+    // `Main.cs:46821` `&& !LocalPlayer.mouseInterface`; the else arm (`:46839-46842`)
+    // clears the latch when the pointer is claimed by another interface element.
+    state.button_mouse_over = !mouse_claimed && layout.hit(mouse);
     layout
 }
 
@@ -3763,20 +3830,28 @@ mod tests {
         assert_eq!(pos, [1490.0, 850.0]);
     }
 
-    /// `Main.cs:45547-45555`: `0.02` per frame toward `0.96`/`0.8`.
+    /// `Main.cs:46773-46783`: `0.02` per frame toward `0.96`/`0.8` with the
+    /// `(double)` guards — the f32 accumulation overshoots to ~0.98 on hover
+    /// and settles at ~0.78 at rest (no clamp).
     #[test]
-    fn the_hover_scale_ramps_and_clamps() {
+    fn the_hover_scale_ramps_and_overshoots() {
         let mut s = BUTTON_SCALE_MIN;
         advance_button_scale(&mut s, true);
         assert_eq!(s, 0.82);
         for _ in 0..20 {
             advance_button_scale(&mut s, true);
         }
-        assert_eq!(s, BUTTON_SCALE_MAX, "clamped at 0.96");
+        assert!(
+            s > BUTTON_SCALE_MAX && (s - 0.98).abs() < 0.001,
+            "f32 accumulation steps once past the 0.96 double guard: {s}"
+        );
         for _ in 0..20 {
             advance_button_scale(&mut s, false);
         }
-        assert_eq!(s, BUTTON_SCALE_MIN, "clamped at 0.8");
+        assert!(
+            (s - 0.78).abs() < 0.001,
+            "leaving from 0.8f drops one step (0.8f > 0.8 as double): {s}"
+        );
     }
 
     /// `Main.cs:45589`: strict `>`/`<` box, `- 10` on the bottom edge, and the
@@ -4194,19 +4269,30 @@ mod tests {
     /// windowed flag alone.
     #[test]
     fn c2490_screen_maximized_readback_skips_fullscreen_and_borderless() {
-        assert_eq!(screen_maximized_readback(false, true, true), Some(true));
-        assert_eq!(screen_maximized_readback(false, true, false), Some(false));
+        assert_eq!(screen_maximized_readback(true, false, true, true), Some(true));
         assert_eq!(
-            screen_maximized_readback(false, false, true),
+            screen_maximized_readback(true, false, true, false),
+            Some(false)
+        );
+        assert_eq!(
+            screen_maximized_readback(true, false, false, true),
             Some(false),
             "`screenBorderless && screenMaximized && !IsFullScreen` forces Normal (`:68125-68129`)"
         );
         assert_eq!(
-            screen_maximized_readback(true, true, true),
+            screen_maximized_readback(true, true, true, true),
             None,
             "fullscreen does not rewrite the windowed flag"
         );
-        assert_eq!(screen_maximized_readback(true, false, true), None);
+        assert_eq!(screen_maximized_readback(true, true, false, true), None);
+        // c22504/c22505 — off Windows `SetDisplayMode` forces
+        // `screenMaximized = false` (`Main.cs:68132-68135`).
+        assert_eq!(
+            screen_maximized_readback(false, false, true, true),
+            Some(false),
+            "non-Windows clears screenMaximized"
+        );
+        assert_eq!(screen_maximized_readback(false, true, true, true), None);
     }
 
     /// c2491 (a04-216) — `display_modes` collects every monitor's modes like
@@ -5348,7 +5434,7 @@ mod tests {
     }
 
     /// The display rows' clicks run the window backend: `Main.ToggleFullScreen`
-    /// (`:881` → `Main.cs:66253-66261`) and the
+    /// (`:881` → `Main.cs:68102-68105`) and the
     /// `Main.displayWidth/Height` cycle + `Main.SetResolution` (`:890-906`).
     /// Headless (`window == None`) the cached state still changes, so the rows
     /// stay testable.
@@ -5506,14 +5592,17 @@ mod tests {
         assert!(en.starts_with("Parallax"), "English still reads `Parallax`");
     }
 
-    /// The display helpers persist the vanilla block (`Main.cs:4111-4129`):
+    /// The display helpers persist the vanilla block (`Main.cs:4383-4401`):
     /// every toggle/write updates `Settings`, `DisplayState::from_settings`
     /// reads it back, and the config JSON round-trips it.
     #[test]
     fn the_display_helpers_persist_the_vanilla_block() {
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
-        // A fresh config: `startFullscreen` false, borderless true
-        // (`Main.cs:2149`/`:67005`), the boot backbuffer.
+        // A fresh config: `startFullscreen` false (`Main.cs:2331`), borderless
+        // true (`Main.cs:1758`). 1600x900 is the port's headless boot-window
+        // placeholder (`settings.rs`; C#'s static `PendingResolutionWidth/Height`
+        // default to 800x600, `Main.cs:2009-2011`, and the borderless boot
+        // replaces it with the monitor bounds, `:53722-53724`).
         assert!(!app.settings.fullscreen);
         assert!(app.settings.window_borderless);
         assert_eq!(
@@ -5523,8 +5612,8 @@ mod tests {
         // The headless toggle flips the cached state AND the settings.
         toggle_fullscreen(&mut app);
         assert!(app.ingame_options.display.fullscreen);
-        assert!(app.settings.fullscreen, "`Fullscreen` (`Main.cs:4111`)");
-        // The resolution cycle writes `DisplayWidth/Height` (`:4128-4129`).
+        assert!(app.settings.fullscreen, "`Fullscreen` (`Main.cs:4383`)");
+        // The resolution cycle writes `DisplayWidth/Height` (`:4400-4401`).
         let before = (app.settings.display_width, app.settings.display_height);
         cycle_resolution(&mut app);
         let after = (app.settings.display_width, app.settings.display_height);
@@ -5536,15 +5625,23 @@ mod tests {
                 app.ingame_options.display.height as i32
             )
         );
-        // The borderless toggle writes `WindowBorderless` (`:4113`).
-        toggle_borderless(&mut app);
-        assert!(!app.settings.window_borderless);
         // `DisplayState::from_settings` is the inverse of `write_to`.
         assert_eq!(
             DisplayState::from_settings(&app.settings),
             app.ingame_options.display
         );
-        // `apply_display` (`Main.cs:50218-50223`) persists the applied pair.
+        // The borderless toggle flips only the pending state (`:51571`):
+        // `WindowBorderless` (from `screenBorderless`, `:4385`) changes only in
+        // the Apply lambda (`:51589`).
+        toggle_borderless(&mut app);
+        assert!(!app.ingame_options.display.borderless, "pending flip");
+        assert!(
+            app.settings.window_borderless,
+            "`WindowBorderless` unchanged until Apply"
+        );
+        // `apply_display` (`Main.cs:51585-51592`) persists the applied pair.
+        apply_display(&mut app);
+        assert!(!app.settings.window_borderless);
         app.ingame_options.display.borderless = true;
         apply_display(&mut app);
         assert!(app.settings.window_borderless);
@@ -5691,16 +5788,28 @@ mod tests {
     }
 
     /// c2493 — the `Platform.IsWindows` form read (`Main.cs:68121-68135`,
-    /// `:68191-68198`): Windows reads the maximized state and the
+    /// `:68191-68198`): Windows reads the maximized state (clearing it for a
+    /// borderless windowed maximized form, `:68125-68129`) and the
     /// `FormBorderStyle.None` flag; other platforms force `screenMaximized =
     /// false` and never reset through `displayWidth[0]`.
     #[test]
     fn c2493_display_form_flags_follow_platform_is_windows() {
-        // `(screenMaximized, flag)`.
-        assert_eq!(display_form_flags(true, true, false), (true, true));
-        assert_eq!(display_form_flags(true, true, true), (true, false));
-        assert_eq!(display_form_flags(true, false, true), (false, false));
-        assert_eq!(display_form_flags(false, true, false), (false, false));
+        // `(screenMaximized, flag)`; args are `on_windows, is_maximized,
+        // is_decorated, screenBorderless, graphics.IsFullScreen`.
+        assert_eq!(
+            display_form_flags(true, true, false, true, false),
+            (false, true),
+            "borderless + windowed + maximized -> Normal (`:68125-68129`)"
+        );
+        assert_eq!(display_form_flags(true, true, true, false, false), (true, false));
+        assert_eq!(
+            display_form_flags(true, true, false, true, true),
+            (true, true),
+            "exclusive fullscreen keeps the maximized state"
+        );
+        assert_eq!(display_form_flags(true, false, true, false, false), (false, false));
+        assert_eq!(display_form_flags(true, false, false, false, false), (false, true));
+        assert_eq!(display_form_flags(false, true, false, true, false), (false, false));
     }
 
     /// c2489 (a04-128) — `sync_display` reads the borderless pending pair from
@@ -5718,6 +5827,14 @@ mod tests {
         assert!(!reads_borderless_pending(true, true, false));
         assert!(reads_borderless_pending(false, false, false));
         assert!(!reads_borderless_pending(false, false, true));
+        // c22502 — the bounds substitution is gated by
+        // `screenBorderlessPendingResizes > 0` (`Main.cs:53719`); a spent
+        // counter keeps the chosen pending pair.
+        assert!(borderless_bounds_armed(6, false, false, false));
+        assert!(borderless_bounds_armed(1, false, false, false));
+        assert!(!borderless_bounds_armed(0, false, false, false));
+        assert!(!borderless_bounds_armed(6, false, false, true));
+        assert!(!borderless_bounds_armed(6, true, true, false));
         // Monitor bounds through the `SetDisplayMode` clamp: proportional cap
         // (`:68160-68171`), even mask and 800x600 floor (`:68219-68222`).
         assert_eq!(
@@ -5750,8 +5867,43 @@ mod tests {
         );
     }
 
+    /// c22502 — a borderless resolution choice survives the per-frame
+    /// `sync_display` readback: `SetDisplayModeAsBorderless` only substitutes
+    /// the monitor bounds while `screenBorderlessPendingResizes > 0`
+    /// (`Main.cs:53719-53725`), then `PendingResolutionWidth/Height` keeps the
+    /// chosen pair (`:68248-68249`).
+    #[test]
+    fn c22502_borderless_resolution_choice_survives_sync_display() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        assert!(app.ingame_options.display.borderless, "default config");
+        set_resolution(&mut app, 1280, 720);
+        assert_eq!(
+            (
+                app.ingame_options.display.width,
+                app.ingame_options.display.height
+            ),
+            (1280, 720)
+        );
+        for _ in 0..3 {
+            sync_display(&mut app);
+            assert_eq!(
+                (
+                    app.ingame_options.display.width,
+                    app.ingame_options.display.height
+                ),
+                (1280, 720),
+                "sync_display must not clobber the borderless resolution"
+            );
+        }
+        assert_eq!(
+            (app.settings.display_width, app.settings.display_height),
+            (1280, 720),
+            "the chosen borderless pair stays persisted"
+        );
+    }
+
     /// `Main.screenBorderless` is a separate persisted flag
-    /// (`Main.cs:4113`), not `IsFullScreen`: fullscreen keeps the pending
+    /// (`Main.cs:4385`), not `IsFullScreen`: fullscreen keeps the pending
     /// windowed preference, and a windowed frame reads the live form style.
     #[test]
     fn borderless_readback_keeps_the_live_windowed_preference() {
@@ -5766,7 +5918,7 @@ mod tests {
 
     /// f2 review P1 — `sync_display` must not persist a borderless boot as
     /// `Fullscreen=true` (`Main.SaveSettings` reads `graphics.IsFullScreen`,
-    /// `Main.cs:4111`; the borderless form is winit-fullscreen but not
+    /// `Main.cs:4383`; the borderless form is winit-fullscreen but not
     /// exclusive). A saved `true` would make the next launch stretch the
     /// internal 1600×900 grid (L3-4 regression).
     #[test]
@@ -5783,6 +5935,18 @@ mod tests {
         // The default first-run block: borderless/maximized, fullscreen=false.
         let d = DisplayState::from_settings(&Settings::default());
         assert!(!d.fullscreen && d.borderless);
+        // c22501 — a zero/negative saved pair floors at minScreenW/H 800x600
+        // after the even mask (`Main.cs:68219-68222`), not 1x1.
+        let mut z = Settings::default();
+        z.display_width = 0;
+        z.display_height = -5;
+        let z = DisplayState::from_settings(&z);
+        assert_eq!((z.width, z.height), (800, 600));
+        let mut odd = Settings::default();
+        odd.display_width = 1001;
+        odd.display_height = 701;
+        let o = DisplayState::from_settings(&odd);
+        assert_eq!((o.width, o.height), (1000, 700));
     }
 
     /// c22513 - `Main.ToggleFullScreen` -> `SetDisplayMode(pending, fullscreen)`

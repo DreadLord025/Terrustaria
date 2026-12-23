@@ -3565,13 +3565,31 @@ mod tests {
             assert_eq!(port_is_valid(text), ok, "port {text:?}");
             assert_eq!(!m.items()[2].header, ok, "Accept for port {text:?}");
         }
-        // Accept navigates to the password screen — the plan deviation;
-        // vanilla connects immediately (`OnSubmitServerPort`,
-        // `Main.cs:52047-52054`).
+        // Accept connects immediately (`OnSubmitServerPort`,
+        // `Main.cs:52339-52342` -> `:53446-53455`): Action::Join on the
+        // parsed port, no PlaySound, page unchanged (menuMode 14 overlay);
+        // the password screen (31) opens only on the server's 37 request.
         let mut m = menu(Page::JoinPort);
         m.get_port = "27015".into();
-        m.activate(2);
-        assert_eq!(m.page, Page::JoinPassword);
+        match m.activate(2) {
+            Action::Join { addr, password } => {
+                assert_eq!(addr, ":27015");
+                assert!(password.is_empty(), "autoPass = false");
+            }
+            _ => panic!("expected Action::Join"),
+        }
+        assert_eq!(m.page, Page::JoinPort);
+        assert_eq!(m.take_cue(), None);
+        // A whitespace-padded port accepted by the gate connects on the
+        // PARSED number, never the raw text (`Netplay.ListenPort =
+        // ushort.Parse(candidatePort)`, `Main.cs:53448`).
+        let mut m = menu(Page::JoinPort);
+        m.get_ip = "127.0.0.1".into();
+        m.get_port = " 5 ".into();
+        match m.activate(2) {
+            Action::Join { addr, .. } => assert_eq!(addr, "127.0.0.1:5"),
+            _ => panic!("expected Action::Join"),
+        }
     }
 
     #[test]
@@ -3696,9 +3714,19 @@ mod tests {
         for ch in "27015".chars() {
             m.character(ch);
         }
-        m.activate(2);
-        assert_eq!(m.page, Page::JoinPassword);
-        assert!(m.join_password.is_empty(), "the demand clears the password (`MessageBuffer.cs:2212`)");
+        match m.activate(2) {
+            Action::Join { addr, password } => {
+                assert_eq!(addr, "127.0.0.1:27015");
+                assert_eq!(password, "", "autoPass = false (`OnSubmitServerPort`)");
+            }
+            _ => panic!("expected Action::Join"),
+        }
+        assert_eq!(m.page, Page::JoinPort, "the connect does not change the page");
+        // The server's 37 demand opens the password screen (31) with a clear
+        // field (`MessageBuffer.cs:2278-2289`); its Accept answers the demand
+        // on the same connection (`OnSubmitServerPasswordFromRequest`).
+        m.nav_to(Page::JoinPassword);
+        assert!(m.join_password.is_empty(), "the demand clears the password (`MessageBuffer.cs:2287`)");
         m.character('h');
         m.character('i');
         match m.activate(2) {

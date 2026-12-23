@@ -1111,7 +1111,7 @@ fn lights_generate_switch(
     }
 }
 
-/// `DungeonGlobalLights.Lights` (`DungeonGlobalLights.cs:27-181`): the
+/// `DungeonGlobalLights.Lights` (`DungeonGlobalLights.cs:24-159`): the
 /// dungeon's lanterns (tile 42, two rows under a solid tile), chandeliers
 /// (tile 34, 3x3), and a wired wall switch for each one.
 ///
@@ -1310,7 +1310,7 @@ fn light_item_placement(item: i32) -> Option<(u16, i32)> {
     })
 }
 
-/// `DungeonGlobalLights.Lights` (`DungeonGlobalLights.cs:27-159`) with the
+/// `DungeonGlobalLights.Lights` (`DungeonGlobalLights.cs:24-159`) with the
 /// full `data.CanGenerateFeatureAt(this, num6, num8)` gate (the generated
 /// pit/drop-trap/window bounds) and the `dungeonGenerationStyles` /
 /// `GetStyleForWall` / `ChandelierItemTypes` / `LanternItemTypes` arms.
@@ -2057,6 +2057,11 @@ pub fn place_dart_trap(world: &mut World, x2: i32, y2: i32, r: &mut HallSeed) ->
 /// the crawler materialises halls/rooms as objects.
 ///
 /// Returns the number of traps placed (the C#'s `num4`).
+///
+/// Classic-world wrapper: the empty style list builds the base `Main.*`
+/// dungeon tables and no generated feature bounds. The live call uses
+/// [`place_traps_scoped`] with the real `style_list` and `trap_bounds`
+/// (`dungeon.rs:3189`).
 pub fn place_traps(
     world: &mut World,
     fp: &DungeonFootprint,
@@ -2064,9 +2069,29 @@ pub fn place_traps(
     global_feature_scalar: f64,
     r: &mut HallSeed,
 ) -> usize {
+    place_traps_scoped(world, fp, &[], &[], world_surface, global_feature_scalar, r)
+}
+
+/// [`place_traps`] with the per-dungeon `genVars.isDungeonWall` set
+/// (`DungeonCrawler.cs:133-183`) and `data.CanGenerateFeatureAt`'s generated
+/// feature bounds (`DungeonData.cs:145-156`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn place_traps_scoped(
+    world: &mut World,
+    fp: &DungeonFootprint,
+    generation_styles: &[RoomStyle],
+    feature_bounds: &[(i32, i32, i32, i32)],
+    world_surface: f64,
+    global_feature_scalar: f64,
+    r: &mut HallSeed,
+) -> usize {
     if fp.right <= fp.left || fp.bottom <= fp.top {
         return 0;
     }
+    let sets = [DungeonTileSets::build(generation_styles, true)];
+    let dual = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS);
     // `(int)((double)(8.4f * num) * scalar)`: f32 product first, then the
     // f64 `globalFeatureScalar` (`DungeonGlobalTraps.cs:31`).
     let num = world.width as f32 / 4200.0;
@@ -2084,7 +2109,24 @@ pub fn place_traps(
         attempts += 1;
         let x = r.range(fp.left as u32, fp.right as u32) as i32;
         let y = r.range(lo as u32, fp.bottom as u32) as i32;
-        if is_dungeon_wall(world.tiles[world.index(x, y)].wall) && place_dart_trap(world, x, y, r) {
+        let wall = world.tiles[world.index(x, y)].wall;
+        let hit = if dual {
+            // `DungeonGlobalTraps.cs:39-45`: the dual arm adds
+            // `data.CanGenerateFeatureAt(this, x, y)` and
+            // `!DungeonGenerationStyles.Temple.WallIsInStyle(wall)`
+            // (default `includeWindows: false, includeExtras: false` = the
+            // Temple brick wall 87).
+            is_considered_dungeon_wall(&sets, 0, wall, false)
+                && fp.can_generate_at(world, x, y)
+                && !in_hitbox(feature_bounds, x, y)
+                && wall != 87
+                && place_dart_trap(world, x, y, r)
+        } else {
+            // `:46`: the classic arm tests only IsConsideredDungeonWall.
+            is_considered_dungeon_wall(&sets, 0, wall, false)
+                && place_dart_trap(world, x, y, r)
+        };
+        if hit {
             attempts = max_attempts;
         }
         if attempts > max_attempts {
@@ -2663,7 +2705,7 @@ mod tests {
     }
 
     /// `DungeonGlobalLights.Lights`: a lantern hangs two rows under a dungeon
-    /// brick ceiling, framed `style * 36` / `+18` (`WorldGen.cs:46694-46701`).
+    /// brick ceiling, framed `style * 36` / `+18` (`WorldGen.cs:47151-47159`).
     #[test]
     fn a_lantern_hangs_under_the_dungeon_ceiling() {
         let (mut w, fp) = corridor(4200);
@@ -2700,7 +2742,7 @@ mod tests {
 
     /// `Lights_GenerateSwitch`: a switch lands in the reachable nook below the
     /// light and a red wire runs from it back to the light's tile
-    /// (`DungeonGlobalLights.cs:187-216`).
+    /// (`DungeonGlobalLights.cs:161-211`).
     #[test]
     fn the_switch_wires_back_to_its_light() {
         // An open room (rows 61..=80 free) whose brick ledge at row 78 is a
@@ -2836,7 +2878,7 @@ mod tests {
     }
 
 
-    /// `SpreadWallDungeon` (`DungeonGlobalWallVariants.cs:66-128`): a flood
+    /// `SpreadWallDungeon` (`DungeonGlobalWallVariants.cs:55-127`): a flood
     /// fill repaints the base brick wall and stops at any other wall. The
     /// floor (solid brick) takes the wall but does not spread.
     #[test]
@@ -2866,7 +2908,7 @@ mod tests {
         assert_eq!(w.tiles[w.index(2, 100)].wall, 0, "out of the dungeon");
     }
 
-    /// `WallVariants` (`DungeonGlobalWallVariants.cs:32-64`): five rounds per
+    /// `WallVariants` (`DungeonGlobalWallVariants.cs:24-53`): five rounds per
     /// variant, each a disc seeded from inside the dungeon box. The blue
     /// family paints 94/95 and nothing else.
     #[test]
@@ -4031,6 +4073,42 @@ mod tests {
                 [5, 6, 4][pick],
                 "wall {wall} takes the Desert DerivedPlacementDetails style"
             );
+        }
+    }
+
+    /// The `ChandelierItemTypes`/`LanternItemTypes` tables
+    /// (`DungeonGenerationStyles.cs`) resolve through `DerivedPlacementDetails`
+    /// (`ItemID.cs:1422-1443`): every chandelier item places tile 34 and every
+    /// lantern tile 42 with the item's `placeStyle`; Snow's lantern row carries
+    /// both items (`:249`).
+    #[test]
+    fn light_style_item_tables_match_the_csharp_rows() {
+        let empty: &'static [i32] = &[];
+        assert_eq!(lantern_items_for_style(2), Some(&[2040, 5810][..]));
+        assert_eq!(
+            chandelier_items_for_style(1),
+            Some(&[106, 107, 108, 710, 711, 712, 5885][..])
+        );
+        assert_eq!(lantern_items_for_style(0), Some(empty));
+        assert_eq!(light_item_placement(2040), Some((LANTERN, 18)));
+        assert_eq!(light_item_placement(5804), Some((CHANDELIER, 56)));
+        assert_eq!(light_item_placement(5744), Some((CHANDELIER, 53)));
+        assert_eq!(light_item_placement(5555), Some((CHANDELIER, 49)));
+        for style in 0..=15u8 {
+            for &item in chandelier_items_for_style(style).unwrap() {
+                assert_eq!(
+                    light_item_placement(item).map(|p| p.0),
+                    Some(CHANDELIER),
+                    "chandelier item {item}"
+                );
+            }
+            for &item in lantern_items_for_style(style).unwrap() {
+                assert_eq!(
+                    light_item_placement(item).map(|p| p.0),
+                    Some(LANTERN),
+                    "lantern item {item}"
+                );
+            }
         }
     }
 }

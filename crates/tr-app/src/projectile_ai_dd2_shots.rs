@@ -251,7 +251,7 @@ mod tests {
         assert!(d.ranged, "`:7513`");
         let d = proj_data(SKY_DRAGONS_FURY_SHOT).unwrap();
         assert_eq!(d.ai_style, 1, "`:7556`");
-        assert_eq!((d.w, d.h), (12.0, 12.0), "`:7554-7555`");
+        assert_eq!((d.w, d.h), (7.0, 7.0), "`:7554-7555` + post-scale `:10727-10728`");
         assert_eq!(d.extra_updates, 1, "`:7561`");
         assert!(d.melee, "`:7558`");
         assert!(d.ignore_water, "`:7560`");

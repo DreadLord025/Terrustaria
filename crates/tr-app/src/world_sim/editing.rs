@@ -688,7 +688,7 @@ pub(crate) fn start_swing_extras(app: &mut App, held_kind: u16) {
     // is `itemAnimation == itemAnimationMax - 1` (`Player.cs:4053`), which
     // is TRUE on the press tick (`:43224` decrements the animation
     // `StartActualUse` armed) — the latches arm in `ItemCheck_OwnerOnlyCode`
-    // (`:43264`) AHEAD of the same tick's `ItemCheck_MeleeHitNPCs`
+    // (`:43864`) AHEAD of the same tick's `ItemCheck_MeleeHitNPCs`
     // (`:44102`). [`melee_swing_tick`] mirrors that by arming on the use
     // start before the press-tick scan. The flag is consumed by the first
     // landed melee hit (`resolve_melee_strike`'s `ApplyNPCOnHitEffects`
@@ -715,7 +715,7 @@ fn swing_aim_for_item_rotation(rotation: f32, facing: i32, full_rotation: f32) -
 /// `_spawnBloodButcherer` (795) and `_spawnVolcanoExplosion` (121) arm on
 /// the `ItemAnimationJustStarted` tick — `itemAnimation == itemAnimationMax
 /// - 1` (`Player.cs:4053`), which the press tick already satisfies after
-/// `:43224`'s decrement. `ItemCheck_OwnerOnlyCode` (`:43264`) runs them
+/// `:43224`'s decrement. `ItemCheck_OwnerOnlyCode` (`:43864`) runs them
 /// BEFORE the same tick's `ItemCheck_MeleeHitNPCs` (`:44102`), so the
 /// press-tick strike sees the armed latch; [`melee_swing_tick`] calls this
 /// right after the use start, ahead of the scan.
@@ -3290,7 +3290,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // itemAnimationMax = 0` reset (`:43069-43072`) and the `ApplyReuseDelay` conversion (`:43073-43076`) run at
     // the TOP of the tick. The animation decrement (`:43224`) and `itemTime`
     // decrement (`:43246`) both run AFTER the use-start gate (`:43143-43196`)
-    // and BEFORE `ItemCheck_OwnerOnlyCode` (`:43264`), which reads the
+    // and BEFORE `ItemCheck_OwnerOnlyCode` (`:43864`), which reads the
     // post-decrement values (the press tick sees `itemAnimation ==
     // itemAnimationMax - 1` and `itemTime == 0`; the first shot fires the
     // same tick). The port keeps the head decay for the still-running prior
@@ -3486,6 +3486,51 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
                         d.no_gravity = true;
                         d.velocity *= 0.5;
                     }
+                }
+            }
+        }
+    }
+    // `Player.cs:50748-50770` — the held Spelunker Glowstick 3002:
+    // `ItemCheck_EmitHeldItemLight` (called from `ItemCheck` `:43257-43259`
+    // behind `!JustDroppedAnItem && IsAllowedToHoldItems`) ticks
+    // `spelunkerTimer++` every held tick and every 10th calls
+    // `Main.instance.SpelunkerProjectileHelper.AddSpotToCheck(Center)` —
+    // the arm's gate is `sItem.type == 3002 && !pulley`, NO distance gate.
+    // The helper's `Next(4)` / dust draws ride the `UpdatePlayers` stream;
+    // the shared pool-owned helper instance is the same one the 473/1008
+    // projectile arms use. Dust records are pre-rolled by `check_spot` and
+    // spawned without further RNG (`spawn_spelunker_dust`).
+    {
+        let held = app.inventory[app.selected];
+        if held.kind == 3002 && held.count > 0 {
+            let gate = app.player.as_ref().is_some_and(|p| {
+                !p.pulley
+                    && !p.just_dropped_an_item
+                    && crate::player_lights::held_items_allowed(p)
+            });
+            if gate {
+                let center = app
+                    .player
+                    .as_ref()
+                    .map(|p| {
+                        let (cx, cy) = p.center();
+                        glam::Vec2::new(cx, cy)
+                    })
+                    .unwrap_or(glam::Vec2::ZERO);
+                let mut out: Vec<crate::spelunker_helper::SpelunkerDust> = Vec::new();
+                {
+                    let p = app.player.as_mut().expect("the held-3002 player gate");
+                    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                    app.projectiles.held_spelunker_tick(
+                        &app.world,
+                        center,
+                        &mut p.spelunker_timer,
+                        rng,
+                        &mut out,
+                    );
+                }
+                for d in &out {
+                    crate::spelunker_helper::spawn_spelunker_dust(&mut app.dust, d);
                 }
             }
         }
@@ -5304,7 +5349,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             app.swing_max = apply_item_animation_secs(app, held);
             // `Player.cs:43194` StartActualUse arms the animation, then the
             // same ItemCheck's `itemAnimation--` (`:43224`) and `itemTime--`
-            // (`:43246`) run BEFORE `ItemCheck_OwnerOnlyCode` (`:43264`):
+            // (`:43246`) run BEFORE `ItemCheck_OwnerOnlyCode` (`:43864`):
             // the press tick sees `itemAnimation == max - 1` and
             // `ItemTimeIsZero` (`itemTime` was 0 at the start and
             // StartActualUse does not touch it), so `flag4`
@@ -5782,7 +5827,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     }
     // The use half of `Player.ItemCheck_OwnerOnlyCode` — the bucket/sponge
     // arm (`:43575`), the melee swing dispatch (`:43644`), the mount swap,
-    // the pick/axe/hammer mining pass (`:43593`), the tile/wall placement,
+    // the pick/axe/hammer mining pass (`:46058`), the tile/wall placement,
     // the wiring/paint tools, the block swap, the extractinator and the pot
     // arms. The union merge displaced this ladder into [`item_use_arms`] and
     // dropped the call, so the whole live use path (melee hits, mining
@@ -8729,7 +8774,7 @@ fn fire_non_ammo_shot(
             (-1.0, 0.0)
         } else if proj == crate::projectile::WATER_GUN {
             // W4-d6 residual — `NewProjectile`'s local-owner switch
-            // (`Projectile.cs:10914-10916`): `case 358: ai[1] =
+            // (`Projectile.cs:10979-10981`): `case 358: ai[1] =
             // Main.rand.Next(10, 31) * 0.1f` — the aiStyle-60 accumulator's
             // per-spawn step (1.0..3.0). The C# draw sits INSIDE
             // NewProjectile on the same `UpdatePlayers` stream; the guns'
@@ -8737,14 +8782,14 @@ fn fire_non_ammo_shot(
             // seed), so the payload block is the exact stream position.
             (0.0, loot_rng.next_range(10, 31) as f32 * 0.1)
         } else if proj == crate::projectile::SLIME_GUN {
-            // `Projectile.cs:10917-10919`: `case 406: ai[1] =
+            // `Projectile.cs:10982-10984`: `case 406: ai[1] =
             // Main.rand.Next(10, 21) * 0.1f` (1.0..2.0).
             (0.0, loot_rng.next_range(10, 21) as f32 * 0.1)
         } else if held.kind == 5495 {
             // `Player.cs:49727-49731` — the Shimmer Gun's per-item use arm
             // passes `ai0: 0f, ai1: 1f` (the accumulator steps 1 per armed
             // sub-tick); `NewProjectile`'s default arm assigns them
-            // verbatim (`:10920-10924` — 1042 has no spawn-roll case).
+            // verbatim (`:10985-10989` — 1042 has no spawn-roll case).
             (0.0, 1.0)
         } else if held.kind == 949 {
             // `Player.cs:50007-50010`: `if (sItem.type == 949) ai8 = 1f` —
@@ -9022,7 +9067,7 @@ fn fire_non_ammo_shot(
     true
 }
 
-/// `Main.TryPetting` (`Main.cs:37925-37981`, W4-d21 fold 2) — the right-click
+/// `Main.TryPetting` (`Main.cs:38956-39012`, W4-d21 fold 2) — the right-click
 /// pet interaction, one pool slot. The C# calls it from `DrawProj`'s per-type
 /// arms (the 1094/1113 foxsparks `:33203` icon 5664/6149, the 1098/1123
 /// digtoise `:33700` icon 5667, the 1093/1112/1118 cattiva/claypot `:34264`
@@ -9063,7 +9108,7 @@ fn try_petting(
     }
     let q = &app.projectiles.slots()[slot];
     // `:37932` — `IsProjectileInteractableAndInInteractionRange`
-    // (`Player.cs:23153-23169`): active + interactable + the closest-point
+    // (`Player.cs:23323-23339`): active + interactable + the closest-point
     // tile inside the Simple reach region (`TileReachCheckSettings.cs:45-54`
     // — the chest route's region, `chest.rs:1382-1387`).
     if !q.active || !is_interactable(q.kind) {
@@ -9134,7 +9179,7 @@ fn try_petting(
     // `place_released` latch clear.
     app.ui_right_release_latch = false;
     app.place_released = false;
-    // `GetPettingInfo` + `PetAnimal` (`Player.cs:33358-33399`). The grapple
+    // `GetPettingInfo` + `PetAnimal` (`Player.cs:33677-33718`). The grapple
     // teardown (`RemoveAllGrapplingHooks`, `:33379`) needs the pool — the
     // caller-side order runs it BEFORE `pet_animal` when the snap is going to
     // land, after the `StopVanityActions` head (`:33378`, the sleep_down
@@ -9184,8 +9229,8 @@ fn try_petting(
     let _ = p.pet_animal(&app.world, &app.npcs, info, Some(target_bottom));
     true
 }
-/// `Player.CanHit(Entity)` (`Player.cs:42533-42540`): the permissive compound
-/// the melee strike gate runs (`ProcessHitAgainstNPC`, `:44287`) -- the box
+/// `Player.CanHit(Entity)` (`Player.cs:42937-42944`): the permissive compound
+/// the melee strike gate runs (`ProcessHitAgainstNPC`, `:44728`) -- the box
 /// `Collision.CanHit` OR the three flank sight lines. Not the box-only
 /// `Collision.CanHit` the port used before (c1311). `gravDir` is 1 in the
 /// port (standing convention), so the `gravDir * -height / 3` terms fold.
@@ -9245,7 +9290,7 @@ pub(crate) fn player_can_hit(
 /// cursor-point melee arm: the press starts the use (`start_use_timers`),
 /// then EVERY animation tick the swing rect off `swing_item_placement`
 /// intersects ALL NPCs in slot order (`ItemCheck_MeleeHitNPCs`,
-/// `Player.cs:44241-44253`), one `resolve_melee_strike` call per hit.
+/// `Player.cs:44680-44692`), one `resolve_melee_strike` call per hit.
 /// W4-a1 phase 2 (the pacing pass): NO cooldown decays here beyond the
 /// C# block's own `UpdateMeleeHitCooldowns` (`:43664`) — `attackCD--`
 /// belongs to the player tick (`Player.cs:24710-24712`), hosted once per
@@ -9284,9 +9329,9 @@ fn melee_swing_tick(
     // timers clear, the cursor unblocked. The cursor gates the START only —
     // the C# melee-hit block runs every animation tick cursor-free. The
     // start precedes the scan below: the C# use-start (`:42733`) runs ahead
-    // of `ItemCheck_UseMiningTools` (`:43593`) AND the melee-hit block
+    // of `ItemCheck_UseMiningTools` (`:46058`) AND the melee-hit block
     // (`:43648`). `Player.cs:43143` has no `attackCD` term (c2697): a late
-    // hit's `ApplyAttackCooldown` (`:44428-44431`) must not gate the next
+    // hit's `ApplyAttackCooldown` (`:44880-44883`) must not gate the next
     // swing once `itemAnimation == 0` (`Player.Update` resets `attackCD` at
     // `:24892-24895`; `StartActualUse` sets it to 0 at `:52402`).
     let reuse_ready = def.auto_reuse || app.mine_released;
@@ -9309,7 +9354,7 @@ fn melee_swing_tick(
     {
         start_use_timers(app, held);
         // `Player.cs:43880-43891` runs the 5094/795/121 `ItemAnimationJustStarted`
-        // latches in `ItemCheck_OwnerOnlyCode` (`:43264`), within the same
+        // latches in `ItemCheck_OwnerOnlyCode` (`:43864`), within the same
         // press tick and AHEAD of `ItemCheck_MeleeHitNPCs` (`:44102`): arm
         // them here, before the scan, so the press-tick strike sees the latch.
         arm_melee_proc_latches(app, held.kind);
@@ -9318,7 +9363,7 @@ fn melee_swing_tick(
         // (`start_use_timers` arms the swing-length start lock as the port's
         // rig stand-in; the C# start clears it, so the FIRST animation tick
         // can already hit). The landed strike re-arms it to the C#
-        // `ApplyAttackCooldown` value (`:44428-44431`).
+        // `ApplyAttackCooldown` value (`:44880-44883`).
         app.attack_cd = 0.0;
         if let Some(p) = app.player.as_mut() {
             p.melee_npc_hit_cooldown.clear();
@@ -9343,7 +9388,7 @@ fn melee_swing_tick(
     // `Player.cs:43664`: `UpdateMeleeHitCooldowns` — one decrement per
     // damage tick, BEFORE the NPC scan (`:43681`). The C# melee-hit block is
     // cursor-free and runs alongside the mining arm (`ItemCheck_UseMiningTools`,
-    // `:43593`); they are INDEPENDENT arms of `ItemCheck`, so a tool in the
+    // `:46058`); they are INDEPENDENT arms of `ItemCheck`, so a tool in the
     // minable pose still scans NPCs (F4: the dropped tile-first diversion).
     if let Some(p) = app.player.as_mut() {
         for cd in p.melee_npc_hit_cooldown.values_mut() {
@@ -9403,12 +9448,12 @@ fn melee_swing_tick(
     let held_fx = crate::prefix::prefixed_stats(held.kind, held.prefix);
     let cooldowns = p.melee_npc_hit_cooldown.clone();
     let spawn_volcano_explosion = p.spawn_volcano_explosion;
-    // `ItemCheck_MeleeHitNPCs` (`Player.cs:44241-44253`): the slot-order
+    // `ItemCheck_MeleeHitNPCs` (`Player.cs:44680-44692`): the slot-order
     // scan over ALL NPCs; the gates are `active && immune[whoAmI] == 0 &&
     // CanHitNPCWithMeleeHit && attackCD <= 0`. The `immune` gate rides
     // `strike_melee`'s `hurt_cd` stand-in (the established melee path);
     // `attackCD` reads the LIVE field each slot (`:44246`) — a landed hit
-    // re-arms it (`ApplyAttackCooldown` `:44428-44431`), so the walk stops.
+    // re-arms it (`ApplyAttackCooldown` `:44880-44883`), so the walk stops.
     for idx in 0..app.npcs.len() {
         let n = &app.npcs[idx];
         if n.hp <= 0 || n.dont_take_damage {
@@ -9431,7 +9476,7 @@ fn melee_swing_tick(
             width: nw as i32,
             height: nh as i32,
         };
-        // `ProcessHitAgainstNPC`'s rect intersect (`:44278-44279`) plus the
+        // `ProcessHitAgainstNPC`'s rect intersect (`:44718-44719`) plus the
         // Fiery Greatsword blade-line gate (`:44721-44727`): two points 0.0 /
         // 0.9 along the 70x70 swung path, and `Utils.LineRectangleDistance <=
         // 16f` counts as a hit. When `_spawnVolcanoExplosion` is armed only the
@@ -9450,7 +9495,7 @@ fn melee_swing_tick(
         if !hit {
             continue;
         }
-        // `ProcessHitAgainstNPC` (`:44287`): `!nPC.noTileCollide &&
+        // `ProcessHitAgainstNPC` (`:44728`): `!nPC.noTileCollide &&
         // !this.CanHit(nPC)` refuses the hit — melee no longer reaches
         // through solid tiles. `Player.CanHit` is the compound (box OR the
         // flank sight lines), not box-only.
@@ -9486,7 +9531,7 @@ fn melee_swing_tick(
 /// (`:43178-43181`, routed through the shared `use_attempt` press-edge
 /// gate `:43143` + `TryStartUse`/`CheckCanUse_Inner`), the pick/axe/hammer
 /// mining pass
-/// (`ItemCheck_UseMiningTools`, `:43593`), the tile/wall placement
+/// (`ItemCheck_UseMiningTools`, `:46058`), the tile/wall placement
 /// (`PlaceThing_Tiles_PlaceIt` / `PlaceThing_Walls`, `:40141`/`:39623`),
 /// the wiring/paint tools, the block swap, the extractinator and the pot
 /// arms — i.e. the whole "use" half that `update_editing`'s shoot half
@@ -9512,7 +9557,7 @@ fn item_use_arms(
     use_attempt: bool,
 ) {
     // W4-g45 doc-sweep — the bucket/sponge family
-    // (`Player.ItemCheck_UseBuckets`, `Player.cs:46318-46504`, called at
+    // (`Player.ItemCheck_UseBuckets`, `Player.cs:46795`, called at
     // `:43575` BEFORE the melee-hitbox block `:43644`). The twelve kinds
     // carry `damage = -1` and no pick/axe/hammer/createTile, so the C# never
     // mines, melees or places with them — the arm consumes the tick (the
@@ -9530,7 +9575,7 @@ fn item_use_arms(
     // old cursor-point pick — `melee_swing::melee_hitbox`
     // (`Player.cs:45099-45190`) off the live `swing_item_placement` arc
     // intersects ALL NPCs in slot order (`ItemCheck_MeleeHitNPCs`,
-    // `Player.cs:44241-44253`), one `resolve_melee_strike` per hit. The
+    // `Player.cs:44680-44692`), one `resolve_melee_strike` per hit. The
     // press starts the use (`StartActualUse` `:51657-51698`), every
     // animation tick scans the rect cursor-free; the ammo-shooter/useStyle-3
     // exclusions ride inside (no tile-first diversion — the mining arm and
@@ -9863,7 +9908,7 @@ fn item_use_arms(
         }
     }
     // W4-d21 fold 2 — the pet right-click (`Main.TryPetting`,
-    // `Main.cs:37925-37981`). The C# runs it from DrawProj's per-type arms
+    // `Main.cs:38956-39012`). The C# runs it from DrawProj's per-type arms
     // (the foxsparks `:33203`, the digtoise `:33700`, the cattiva/claypot
     // `:34264`); the port moves it into the sim's right-click chain after
     // the chest/tile routes (the draw→sim deviation, ANALYSIS). The hover
@@ -10424,7 +10469,7 @@ fn item_use_arms(
                 3007 => Vec2::new(-4.0 * p.facing as f32, -2.0),
                 _ => Vec2::ZERO,
             };
-            let spawn = Vec2::new(pcx, pcy) + muzzle;
+            let mut spawn = Vec2::new(pcx, pcy) + muzzle;
             let aim = dir;
             // No crit draw at throw time (S1-P-i11): the projectile crit
             // rolls per-hit in damage_pve (Projectile.cs:12883-12917).
@@ -10947,12 +10992,12 @@ pub(crate) fn can_place_wall(app: &App, tx: i32, ty: i32) -> bool {
     })
 }
 
-/// `Player.PlaceThing_Walls` (`Player.cs:39600-39634`) — the wall placement
+/// `Player.PlaceThing_Walls` (`Player.cs:39990-40024`) — the wall placement
 /// route: the replacement arm first when tile replacement is enabled
-/// (`TileReplacementEnabled`, `:39612-39615` → `PlaceThing_TryReplacingWalls`),
-/// then the plain `WorldGen.PlaceWall` (`:39620`) with the success re-read
-/// (`wall == createWall`, `:39621`), then `PlaceThing_Walls_FillEmptySpace`
-/// (`:39628`). Returns whether either arm consumed the action tick.
+/// (`TileReplacementEnabled`, `:40002-40005` → `PlaceThing_TryReplacingWalls`),
+/// then the plain `WorldGen.PlaceWall` (`:40010`) with the success re-read
+/// (`wall == createWall`, `:40011`), then `PlaceThing_Walls_FillEmptySpace`
+/// (`:40018`). Returns whether either arm consumed the action tick.
 pub(crate) fn place_wall_route(app: &mut App, tx: i32, ty: i32) -> bool {
     let held = app.inventory[app.selected];
     let Some(create_wall) = registry::place_wall(held.kind) else {
@@ -10961,11 +11006,11 @@ pub(crate) fn place_wall_route(app: &mut App, tx: i32, ty: i32) -> bool {
     if !can_place_wall(app, tx, ty) {
         return false;
     }
-    // `PlaceThing_TryReplacingWalls` (`Player.cs:39816-39829`): the
-    // `PlaceThing_ValidWallForReplacement` gate (`:39831-39839`: wall > 0 and
+    // `PlaceThing_TryReplacingWalls` (`Player.cs:40210-40223`): the
+    // `PlaceThing_ValidWallForReplacement` gate (`:40225-40233`: wall > 0 and
     // not 350) + `NearFriendlyWall` + `WorldGen.ReplaceWall`. The replacement
     // toggle (`TileReplacementEnabled` = `builderAccStatus[10] == 0`,
-    // `Player.cs:3373`) defaults ON like vanilla's; the `DrawBlockReplacementIcon`
+    // `Player.cs:3360`) defaults ON like vanilla's; the `DrawBlockReplacementIcon`
     // click flips it (W4-g21 batch 5 host 72, `Main.cs:42545`).
     let cell_wall = app.world.tile(tx, ty).map_or(0, |t| t.wall);
     let replacement_enabled = app
@@ -11323,6 +11368,94 @@ fn bulb_summon_plantera(app: &mut App, bx: i32, by: i32) {
     crate::spawner::stamp_boss_spawn(&mut boss, &mut app.chat, NpcKind::Plantera.net_id());
     app.npcs.push(boss);
 
+}
+/// `CheckSign`'s tombstone ghost (`WorldGen.cs:44173-44180`): when the 85
+/// roll recorded a summon and `NPC.CountNPCS(316) < 2`, the nearest player's
+/// `NPC.SpawnOnPlayer(plr, 316, 0, 0, 0, 1)` generic ground scan (the 200×30
+/// arm, `NPC.cs:80570-80574`) spawns the Ghost 316. The core already drew
+/// `genRand.Next(num13)` and recorded the trigger cell; the scan's `Main.rand`
+/// draws ride `key`'s stream (`None` = the net reader's bare global stream).
+fn tombstone_ghost_summon(
+    app: &mut App,
+    _gx: i32,
+    _gy: i32,
+    key: Option<crate::app::RngKey>,
+) {
+    // `NPC.CountNPCS(316) < 2` (`WorldGen.cs:44173`); `active` = `hp > 0`.
+    if app
+        .npcs
+        .iter()
+        .filter(|n| n.kind == NpcKind::Ghost && n.hp > 0)
+        .count()
+        >= 2
+    {
+        return;
+    }
+    let Some(p) = app.player.as_ref() else {
+        return;
+    };
+    let (pos, center) = ((p.x, p.y), p.center());
+    let spot = {
+        let rng = match key {
+            Some(k) => app.rngs.stream(k),
+            None => app.rngs.global(),
+        };
+        let ctx = crate::spawner::SpawnContext {
+            moon_npc_counts: &[],
+            world: &app.world,
+            player_center: center,
+            player_pos: pos,
+            nearby_active_npcs: 0.0,
+            town_npcs: 0,
+            active_players: 1,
+            screen_players: &[],
+            day_time: app.world.day_time,
+            player_life_max: p.max_hp,
+            luck: p.luck(),
+            underworld_for_bats: false,
+            flags: crate::spawner::SpawnFlags::default(),
+            bound_goblin_ok: false,
+            bound_wizard_ok: false,
+            bound_mech_ok: false,
+            below_deep_dungeon: false,
+            invaders: false,
+            downed_golem: false,
+            downed_martians: false,
+            invasion_type: 0,
+            invasion_summoner_alive: false,
+            invasion_captain_alive: false,
+            invasion_walker_alive: false,
+            invasion_saucer_alive: false,
+            invasion_progress_30: false,
+            invasion_size: 0,
+            invasion_size_start: 0,
+            any_danger: false,
+            probe_exists: false,
+            sky_behind_player: false,
+            wyvern_exists: false,
+            moon_boss_cap_count: 0.0,
+            downed_boss1: app.world.downed_eoc,
+            sandstorm_happening: app.sandstorm.happening,
+        };
+        crate::spawner::spawn_on_player_tile(&ctx, rng, 316)
+    };
+    let Some((sx, sy)) = spot else {
+        return;
+    };
+    // `NewNPC` places `Bottom = (X, Y)` (`NPC.cs:80770`), `SpawnBoss(…, 316,
+    // plr)` passes `start = 1` / `target = plr` and `timeLeft *= 20` (`:80686`);
+    // 316 stays silent in the announcement switch (`:80687`/`:80707`).
+    let (w, h) = NpcKind::Ghost.size();
+    let mut n = Npc::new(
+        NpcKind::Ghost,
+        sx as f32 * TILE_PX + 8.0 - w * 0.5,
+        sy as f32 * TILE_PX - h,
+        1,
+        0.0,
+    );
+    n.despawn_timer = 937 * 20;
+    n.target = 0;
+    app.npcs.push(n);
 }
 /// W4-c14 - one mining fail-tick cue: the `WorldGen.KillTile(x, y, fail:
 /// true)` entry's `KillTile_PlaySounds(fail: true)` (`WorldGen.cs:64184-
@@ -12521,7 +12654,7 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
             0.0,
         );
     }
-    // W4-c31: the larva 231's `Check3x3` case (`WorldGen.cs:53230-53257`)
+    // W4-c31: the larva 231's `Check3x3` case (`WorldGen.cs:53770-53796`)
     // — the object-drop record with `item: None` (no item spawns; the
     // `registry::tile_drop` fallback answers None for 231 too). The C#
     // spawns three gore shards at the check's trigger cell, then the
@@ -12530,7 +12663,7 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
         if drop.tile_kind != 231 || drop.item.is_some() {
             continue;
         }
-        // `:53232-53236`: Gore.NewGore at ((i+1)*16+8, j*16 + {0,8,16}),
+        // `:53772-53776`: Gore.NewGore at ((i+1)*16+8, j*16 + {0,8,16}),
         // zero velocity, types 300/301/302. The rolls ride the break's
         // `UpdatePlayers` swap (`Main.rand`, `Main.cs:17754`).
         let gx = (drop.x + 1) as f32 * TILE_PX + 8.0;
@@ -12546,21 +12679,18 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
                 1.0,
             );
         }
-        // `:53237-53256`: the nearest-player scan — |dx| + |dy| over the
-        // living players, the < 4800 gate, `NPC.SpawnOnPlayer(plr, 222)`.
-        // The port has one player; `Main.gameMenu` is always false here
-        // (the break runs in-game). SpawnOnPlayer's tile-scan spawn rides
-        // the Abeemination precedent (the at-the-player spawn, the
-        // `use_boss_summon_item` deviation note).
-        if let Some(p) = app.player.as_ref().filter(|p| !p.dead) {
-            let dist = (p.x - drop.x as f32 * TILE_PX).abs()
-                + (p.y - drop.y as f32 * TILE_PX).abs();
-            if dist < 4800.0 {
-                let (px, py) = p.center();
-                let mut queen = Npc::new(NpcKind::QueenBee, px, py, 1, 0.0);
-                queen.hp = queen.max_hp;
-                app.npcs.push(queen);
-            }
+        // `:53777-53796`: the nearest-player scan — |dx| + |dy| over the
+        // living players, the < 4800 gate, `NPC.SpawnOnPlayer(plr, 222)`
+        // (the 500×50 scan + `SpawnBoss` ×20 timeLeft + HasAwoken,
+        // `NPC.cs:81451-81612`). `Main.gameMenu` is always false here (the
+        // break runs in-game). The helper itself carries the netMode==1
+        // client return.
+        let queen_dist = app.player.as_ref().filter(|p| !p.dead).map(|p| {
+            (p.x - drop.x as f32 * TILE_PX).abs()
+                + (p.y - drop.y as f32 * TILE_PX).abs()
+        });
+        if queen_dist.is_some_and(|dist| dist < 4800.0) {
+            crate::world_sim::npcs::spawn_queen_bee_on_player(app);
         }
     }
     app.request_edit(tx, ty, 0, 0);
@@ -12607,6 +12737,12 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
     // draws ride that stream.
     for summon in &kill.bulb_summons {
         bulb_summon_plantera(app, summon.x, summon.y);
+    }
+    // c27582 — `CheckSign`'s tombstone ghost (`WorldGen.cs:44173-44180`): the
+    // recorded 85 roll requests `NPC.SpawnOnPlayer(plr, 316)` while fewer than
+    // two 316s live.
+    for &(gx, gy) in &kill.ghost_summons {
+        tombstone_ghost_summon(app, gx, gy, Some(crate::app::RngKey::UpdatePlayers));
     }
     // `WorldGen.TileFrame`'s falling check (`WorldGen.cs:81380`): the tile
     // above the break loses its support and the falling kind spawns the
@@ -12870,6 +13006,12 @@ pub(crate) fn replicated_break(
             );
         }
         drain_pot_spawns(app, &ctx);
+        // c27582 — the tombstone 85 ghost requests (`WorldGen.cs:44173-44180`)
+        // ride the net reader's bare global stream; a client (`spawn_drops ==
+        // false`) does not run the `Main.netMode == 1` break at `:44142`.
+        for &(gx, gy) in &kill.ghost_summons {
+            tombstone_ghost_summon(app, gx, gy, None);
+        }
     }
     // B3-3 / B3-5 — the armour mannequin/womannequin stored piece and the
     // thorn / cracked-brick debris projectiles (`WorldGen.cs:63561-63604`,
@@ -12930,7 +13072,7 @@ pub(crate) fn replicated_break(
             cell.frame_y = frame_y;
         }
     }
-    // W4-c31 — the larva 231's `Check3x3` case (`WorldGen.cs:53230-53257`):
+    // W4-c31 — the larva 231's `Check3x3` case (`WorldGen.cs:53770-53796`):
     // three gore shards at the trigger cell, then the Queen Bee on the
     // living player within Manhattan 4800 px. Mirrored from
     // `break_tile_inner`; the gore rolls ride the net handler's global stream.
@@ -13227,6 +13369,10 @@ fn drain_kill_side_effects(app: &mut App, kill: &edit::TileKill, key: crate::app
             let py = m.y as f32 * TILE_PX + 8.0;
             super::items::spawn_item_drop_centre(&mut app.items, rng, id, 1, Vec2::new(px, py));
         }
+    }
+    // c27582 — the tombstone 85 ghost requests (`WorldGen.cs:44173-44180`).
+    for &(gx, gy) in &kill.ghost_summons {
+        tombstone_ghost_summon(app, gx, gy, Some(key));
     }
     for (bx, by, ptype) in &kill.brick_debris {
         let damage = if *ptype == 40 { 15 } else { 20 };
@@ -17911,7 +18057,7 @@ fn resolve_melee_strike(
                 // S1-P-i05: `ProcessHitAgainstNPC`'s tail
                 // (`Player.cs:44414/:44419`) — the landed hit re-arms the
                 // per-NPC melee lock to the CURRENT `itemAnimation` ticks
-                // and `ApplyAttackCooldown` (`:44428-44431`) sets
+                // and `ApplyAttackCooldown` (`:44880-44883`) sets
                 // `attackCD = max(1, (int)(itemAnimationMax * 0.33))`.
                 // W4-a1 phase 2: BOTH melee callers (the swing-rect scan
                 // and the stab sweep) keep this C# value — the old cursor
@@ -18113,11 +18259,11 @@ fn resolve_melee_strike(
 /// `dontAttack` (`:45168-45172`), the extension/retract rect hits every
 /// NPC it intersects once per swing (`meleeNPCHitCooldown`,
 /// `:44246`/`:44414`), under `attackCD <= 0` (`ApplyAttackCooldown`
-/// `:44428-44431` after each landed hit). The per-tick
+/// `:44880-44883` after each landed hit). The per-tick
 /// `UpdateMeleeHitCooldowns` decrement (`:43664`) runs once per damage
 /// tick before the scan. The friendly/dontTakeDamage gates ride the
 /// same predicates as the cursor arm (`ProcessHitAgainstNPC`
-/// `:44265-44277`); the `CanHit` wall check (`:44287`) and the
+/// `:44265-44277`); the `CanHit` wall check (`:44728`) and the
 /// `nPC.immune[whoAmI] == 0` gate ride the port's established
 /// `strike_melee` `hurt_cd` stand-in. Returns true when the held item
 /// took the thrust path (the caller skips the cursor melee arm).
@@ -18141,7 +18287,7 @@ fn thrust_stab_tick(
     // The cursor gate (`controlUseItem` zeroed over the HUD,
     // `Player.cs:24798-24807`) blocks the START only. `Player.cs:43143` has
     // no `attackCD` term (c2697): once `itemAnimation == 0` the previous
-    // hit's `ApplyAttackCooldown` (`:44428-44431`, reset by `Player.Update`
+    // hit's `ApplyAttackCooldown` (`:44880-44883`, reset by `Player.Update`
     // at `:24892-24895`) does not gate the next stab.
     // `ItemCheck_AutoReuseLogic` / `TryAllowingItemReuse` (`Player.cs:53546-
     // 53584`): `releaseUseItem` is forced true by `sItem.autoReuse` and by
@@ -18275,7 +18421,7 @@ fn thrust_stab_tick(
         if app.attack_cd > 0.0 || cooldowns.get(&n.uid).is_some_and(|&cd| cd > 0) {
             continue;
         }
-        // `ProcessHitAgainstNPC`'s rect intersect (`:44278-44279`).
+        // `ProcessHitAgainstNPC`'s rect intersect (`:44718-44719`).
         let (nw, nh) = n.size();
         let (nx, ny) = (n.x as i32, n.y as i32);
         let intersects = rx < nx + nw as i32
@@ -18285,7 +18431,7 @@ fn thrust_stab_tick(
         if !intersects {
             continue;
         }
-        // `ProcessHitAgainstNPC` (`:44287`): `!nPC.noTileCollide &&
+        // `ProcessHitAgainstNPC` (`:44728`): `!nPC.noTileCollide &&
         // !this.CanHit(nPC)` refuses the hit. `Player.CanHit` is the
         // compound (box OR the flank sight lines), not box-only.
         if !n.kind.no_tile_collide()
@@ -18845,9 +18991,9 @@ mod tests {
         // The Iron Pickaxe (damage 5, knockback 2.0) with the cursor on the
         // NPC: the vanilla's `!noMelee && damage > 0` gate runs the
         // melee arm for the tools too — `ItemCheck_MeleeHitNPCs`
-        // (`Player.cs:44241-44253`) has NO cursor-cell gate, so the tool
+        // (`Player.cs:44680-44692`) has NO cursor-cell gate, so the tool
         // strikes whether the cursor sits on air or a workable tile
-        // (`ItemCheck_UseMiningTools` `:43593` runs earlier and does not
+        // (`ItemCheck_UseMiningTools` `:46058` runs earlier and does not
         // consume the tick).
         let mut b = melee_app();
         b.inventory[b.selected].kind = 1;
@@ -18871,7 +19017,7 @@ mod tests {
         mine_frames(&mut c, 1);
         assert!(
             c.npcs[0].hp < hp_c,
-            "the melee-hit block runs cursor-free (:44241-44253)"
+            "the melee-hit block runs cursor-free (:44680-44692)"
         );
     }
 
@@ -19087,7 +19233,7 @@ mod tests {
 
     /// W4-d12 DOC-SWEEP item 3 — the Tentacle Spike (5094) melee on-hit proc:
     /// the use start arms `_spawnTentacleSpikes` (`Player.cs:43880-43883`)
-    /// in `ItemCheck_OwnerOnlyCode` (`:43264`) BEFORE the same tick's
+    /// in `ItemCheck_OwnerOnlyCode` (`:43864`) BEFORE the same tick's
     /// `ItemCheck_MeleeHitNPCs` (`:44102`) (`ItemAnimationJustStarted` is
     /// true on the press tick after `:43224`), so the PRESS-tick strike
     /// already spawns the pre-pinned 971 (`TentacleSpike_TrySpiking`
@@ -19161,7 +19307,7 @@ mod tests {
 
     /// W4-d12 FINAL item 1 — the Fiery Greatsword / Volcano (121) melee
     /// on-hit proc: the use start arms `_spawnVolcanoExplosion`
-    /// (`Player.cs:43888-43891`) in `ItemCheck_OwnerOnlyCode` (`:43264`) ahead
+    /// (`Player.cs:43888-43891`) in `ItemCheck_OwnerOnlyCode` (`:43864`) ahead
     /// of the same tick's `ItemCheck_MeleeHitNPCs` (`:44102`), so the
     /// PRESS-tick strike lands through the armed 121 blade-line gate and
     /// spawns the 978 explosion at the victim's centre
@@ -19607,9 +19753,9 @@ mod tests {
     }
 
     /// W4-a1 witness 1 — the swing rect intersects ALL NPCs in slot order
-    /// (`ItemCheck_MeleeHitNPCs`, `Player.cs:44241-44253`), one strike per
+    /// (`ItemCheck_MeleeHitNPCs`, `Player.cs:44680-44692`), one strike per
     /// hit. Two slimes inside the right-facing START rect: the tick-1 scan
-    /// hits slot 0 and `ApplyAttackCooldown` (`:44428-44431`) arms
+    /// hits slot 0 and `ApplyAttackCooldown` (`:44880-44883`) arms
     /// `attackCD = max(1, (int)(20 * 0.33)) = 6`, so the LIVE per-slot gate
     /// (`:44246`) skips slot 1 until the cooldown decays. Phase-2 census:
     /// the ONE real decay is `world_sim/npcs.rs:4070` (`update_npcs`, the
@@ -19689,7 +19835,7 @@ mod tests {
     /// releaseUseItem && itemAnimation == 0 && item.useStyle != 0 &&
     /// !selectedItemState.HasBufferedChange` (NO `attackCD` term). A hit in
     /// the last third of a swing arms `attackCD = max(1, (int)(itemAnimationMax
-    /// * 0.33))` (`:44428-44431`), which can outlive `itemAnimation == 0`; C#
+    /// * 0.33))` (`:44880-44883`), which can outlive `itemAnimation == 0`; C#
     /// `Player.Update` zeroes it whenever the animation is 0 (`:24892-24895`)
     /// and `StartActualUse` sets it to 0 (`:52402`). A stale `attack_cd` must
     /// not delay the next swing start.
@@ -20086,7 +20232,7 @@ mod tests {
     /// The one-hit-per-swing lock (`meleeNPCHitCooldown`,
     /// `Player.cs:44246`/`:44414`): the landed hit re-arms the cooldown to
     /// the current `itemAnimation` and `ApplyAttackCooldown`
-    /// (`:44428-44431`) sets `attackCD = max(1, (int)(max * 0.33))` — the
+    /// (`:44880-44883`) sets `attackCD = max(1, (int)(max * 0.33))` — the
     /// rest of the stab ticks cannot re-hit the same NPC.
     #[test]
     fn s1_p_i05_the_stab_hits_once_per_swing() {
@@ -20692,7 +20838,7 @@ mod tests {
     fn c2709_centred_drop_events_and_spawn_centre_land_on_the_worlditem_box() {
         let kill = edit::TileKill {
             kind: 1,
-            object_drops: vec![edit::ObjectDrop {
+            object_drops: vec![edit::ObjectDrop { prefix: None,
                 style: 0,
                 tile_kind: 18,
                 x: 10,
@@ -21023,7 +21169,7 @@ mod tests {
         // closed-door item (`GetDoorItem(0)` = 25).
         let kill = edit::TileKill {
             kind: 18,
-            object_drops: vec![edit::ObjectDrop {
+            object_drops: vec![edit::ObjectDrop { prefix: None,
                 style: 0, tile_kind: 18,
                 x: 10,
                 y: 19,
@@ -21046,7 +21192,7 @@ mod tests {
 
         let kill = edit::TileKill {
             kind: 1,
-            object_drops: vec![edit::ObjectDrop {
+            object_drops: vec![edit::ObjectDrop { prefix: None,
                 style: 0, tile_kind: 11,
                 x: 9,
                 y: 18,
@@ -21082,7 +21228,7 @@ mod tests {
         for (gun, tile_kind) in [(96i32, 31u16), (800, 31)] {
             let kill = edit::TileKill {
                 kind: 31,
-                object_drops: vec![edit::ObjectDrop {
+                object_drops: vec![edit::ObjectDrop { prefix: None,
                     style: 0,
                     tile_kind,
                     x: 10,
@@ -21101,7 +21247,7 @@ mod tests {
         // A non-case-0 table item pairs nothing.
         let kill = edit::TileKill {
             kind: 31,
-            object_drops: vec![edit::ObjectDrop {
+            object_drops: vec![edit::ObjectDrop { prefix: None,
                 style: 0, tile_kind: 31,
                 x: 10,
                 y: 19,
@@ -21115,7 +21261,7 @@ mod tests {
         for (item, tk) in [(5469i32, 696u16), (29, 12), (109, 639)] {
             let kill = edit::TileKill {
                 kind: tk,
-                object_drops: vec![edit::ObjectDrop {
+                object_drops: vec![edit::ObjectDrop { prefix: None,
                     style: 0, tile_kind: tk,
                     x: 10,
                     y: 19,
@@ -21129,7 +21275,7 @@ mod tests {
         // consumes exactly one Next(100,101) per gun record.
         let kill = edit::TileKill {
             kind: 31,
-            object_drops: vec![edit::ObjectDrop {
+            object_drops: vec![edit::ObjectDrop { prefix: None,
                 style: 0, tile_kind: 31,
                 x: 10,
                 y: 19,
@@ -30218,7 +30364,7 @@ mod tests {
     /// useStyle 5, useTime/useAnimation 20, damage 0, shoot 358, shootSpeed
     /// 11, autoReuse, UseSound Item181) fires through the generic tail, and
     /// `NewProjectile`'s local-owner switch rolls the accumulator step
-    /// `ai[1] = Next(10, 31) * 0.1f` (`Projectile.cs:10914-10916`). The roll
+    /// `ai[1] = Next(10, 31) * 0.1f` (`Projectile.cs:10979-10981`). The roll
     /// is the stream's FIRST and ONLY draw of the shot (no spread, no leaf
     /// jitter, no aqua seed for the guns). WRITTEN NOT RUN (code-only).
     #[test]
@@ -30255,7 +30401,7 @@ mod tests {
 
     /// W4-d6 residual — the Slime Gun (item 2610, `Item.cs:25504-25517`:
     /// useTime/useAnimation 12, damage 0, shoot 406, shootSpeed 8) rolls
-    /// `ai[1] = Next(10, 21) * 0.1f` (`Projectile.cs:10917-10919`).
+    /// `ai[1] = Next(10, 21) * 0.1f` (`Projectile.cs:10982-10984`).
     /// WRITTEN NOT RUN (code-only).
     #[test]
     fn w4_d6_the_slime_gun_rolls_its_own_ai1_range() {
@@ -30665,7 +30811,7 @@ mod tests {
     /// The Aqua Scepter (item 157, `useTime 8 < useAnimation 16`,
     /// `Item.cs:2943-2958`) fires TWO shots per swing: the C# decrements
     /// `itemAnimation` on the start tick (`Player.cs:43194`/`:43224`: 17 -> 16)
-    /// before `ItemCheck_OwnerOnlyCode` (`:43264`) and `ItemCheck_Shoot`
+    /// before `ItemCheck_OwnerOnlyCode` (`:43864`) and `ItemCheck_Shoot`
     /// (`:43982`), so the first shot lands at 16 and the second 8 ticks later
     /// at 8; AutoReuseLogic zeroes `itemAnimation` at 1 (`:53546-53557`) so
     /// there is NO third shot in the swing. Mana is paid once per swing
@@ -38717,7 +38863,7 @@ mod w4_e26_gnome_placement_tests {
 }
 
 /// W4-g45 doc-sweep — the bucket/sponge family
-/// (`Player.ItemCheck_UseBuckets`, `Player.cs:46318-46504`) witnesses. The
+/// (`Player.ItemCheck_UseBuckets`, `Player.cs:46795`) witnesses. The
 /// twelve kinds were entirely unported before this pass (the S1-E-21f census
 /// deferred the five bucket splashes `:46374-46493`; research/11 listed
 /// buckets as an open ROADMAP item). The rig drives `update_editing` with the
@@ -40098,7 +40244,7 @@ mod f297_editing_tests {
         );
     }
 
-    /// c2679 — `Player.cs:24977-24978`/`:43264`/`:44182`: the map/minimap/HUD
+    /// c2679 — `Player.cs:24977-24978`/`:43864`/`:44182`: the map/minimap/HUD
     /// states only zero `controlUseItem`; `ItemCheck` still reaches
     /// `ItemCheck_OwnerOnlyCode` and the boss/event/permanent arms fire on
     /// `ItemTimeIsZero && itemAnimation > 0` alone (released button included).

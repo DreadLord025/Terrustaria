@@ -174,8 +174,8 @@ pub struct Style127Outcome {
     /// TRUE only for the floor-failure termination (`:43425`). The
     /// cheer-expiry termination (`:43498-43500`) never calls `HitEffect`
     /// in the C#, so it leaves this `false`; both callers set
-    /// `Npc::skip_death_hit_effect` for a `died && !hit_effect` outcome,
-    /// and `world_sim/npcs.rs`'s death pre-pass skips `HitEffect`
+    /// `Npc::suppress_death_hit_effect` for a `died && !hit_effect`
+    /// outcome, and `world_sim/npcs.rs`'s death pre-pass skips `HitEffect`
     /// (`death_hit_effect_head`/`death_hit_effect_dispatch`, hence
     /// `npc_hit_effect_d::town_pet_smoke_death`'s 25 dust + 4 gores + RNG)
     /// when that flag is set. The floor failure still pays the burst.
@@ -946,5 +946,145 @@ mod tests {
             assert_eq!(a.vx.to_bits(), b.vx.to_bits(), "vx @{tick}");
             assert_eq!(a.ai[0].to_bits(), b.ai[0].to_bits(), "state @{tick}");
         }
+    }
+
+    /// Audit 4 c10597 — an empty `captors` view (the solo wiring) must hold
+    /// `timeLeft = activeTime` instead of reading as "both captors dead".
+    #[test]
+    fn audit4_s127_empty_captors_hold_the_wait() {
+        let w = air();
+        let players = [cand(100000.0, 100000.0)];
+        let mut rng = UnifiedRandom::new(127);
+        let mut n = pal(100.0, 100.0);
+        n.ai[0] = 0.0;
+        n.ai[1] = 0.0;
+        n.ai[2] = 0.0;
+        let mut env = Style127Env {
+            world: &w,
+            rng: &mut rng,
+            players: &players,
+            net_mode: 0,
+            captors: &[],
+            ticker: 7,
+        };
+        let _ = style127_step(&mut n, 695, &mut env);
+        assert_eq!(n.ai[0], 0.0, "the wait stays in state 0");
+        assert_eq!(n.despawn_timer, 750, "timeLeft = activeTime");
+    }
+
+    /// Audit 4 c10598 — the state-1 latch must not panic on an empty
+    /// `players` slice (the head guard already concedes it can be empty).
+    #[test]
+    fn audit4_s127_state1_latch_tolerates_empty_players() {
+        let w = air();
+        let mut rng = UnifiedRandom::new(127);
+        let mut n = pal(100.0, 100.0);
+        n.ai[0] = 1.0;
+        let mut env = Style127Env {
+            world: &w,
+            rng: &mut rng,
+            players: &[],
+            net_mode: 0,
+            captors: &[],
+            ticker: 7,
+        };
+        let _ = style127_step(&mut n, 695, &mut env);
+        assert_eq!(n.ai[0], 1.0, "no transition without a player");
+    }
+
+    /// Audit 4 c10605 — the cheer expiry never calls HitEffect in the C#
+    /// (`NPC.cs:43498-43500`), so `out.hit_effect` must stay false there
+    /// and `captor ai[3]` must encode the stable uid (c10596).
+    #[test]
+    fn audit4_s127_cheer_expiry_is_silent_and_ai3_is_uid() {
+        let w = air();
+        let players = [cand(100000.0, 100000.0)];
+        let mut rng = UnifiedRandom::new(127);
+        let mut n = pal(100.0, 100.0);
+        n.ai[0] = 2.0;
+        n.ai[1] = 119.0;
+        let mut env = Style127Env {
+            world: &w,
+            rng: &mut rng,
+            players: &players,
+            net_mode: 0,
+            captors: &[],
+            ticker: 7,
+        };
+        let out = style127_step(&mut n, 695, &mut env);
+        assert!(out.died);
+        assert!(!out.hit_effect, "cheer expiry owes no HitEffect");
+        // c10596 — the spawn payload encodes the stable uid, not the slot.
+        // The floor fixture makes CheckFloor2 find the two spots.
+        let mut w2 = air();
+        for x in 0..w2.width {
+            for y in 150..w2.height {
+                let i = w2.index(x, y);
+                w2.tiles[i] = Tile {
+                    kind: 1,
+                    ..Default::default()
+                };
+                w2.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        let mut n = pal(100.0 * 16.0 + 8.0, 140.0 * 16.0);
+        n.uid = 42;
+        n.slot = 3;
+        n.local_ai[0] = 0.0;
+        let mut env = Style127Env {
+            world: &w2,
+            rng: &mut rng,
+            players: &players,
+            net_mode: 0,
+            captors: &[],
+            ticker: 7,
+        };
+        let out = style127_step(&mut n, 695, &mut env);
+        assert_eq!(out.spawns.len(), 2);
+        for sp in &out.spawns {
+            assert_eq!(sp.ai3, -43.0, "-((uid) + 1)");
+        }
+    }
+
+    /// Audit 4 c10596 — the GoblinArcher captor hold (`NPC.cs:57648-57692`):
+    /// `ai[3] < 0` keeps the archer at its owner with the `ai[0]` 1000..1300
+    /// cycle and no walk/shoot; `justHit` / player within 200 px releases.
+    #[test]
+    fn audit4_s127_goblin_archer_captor_holds_and_releases() {
+        let w = air();
+        let mut player = crate::player::Player::spawn(&w);
+        player.x = 5000.0;
+        player.y = 100.0;
+        let mut rng = UnifiedRandom::new(127);
+        let mut g = Npc::new(NpcKind::GoblinArcher, 100.0, 100.0, 1, 0.0);
+        g.ai[0] = 0.0;
+        g.ai[1] = 0.0;
+        g.ai[3] = -3.0; // owner uid 2
+        g.captor_owner_center_x = Some(200.0);
+        g.facing = -1;
+        g.vx = 2.0;
+        g.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        assert_eq!(g.ai[0], 1001.0, "ai[0] set to 1000 then incremented");
+        assert_eq!(g.facing, 1, "faces the owner (owner.Center.X > Center.X)");
+        assert!((g.vx - 1.86).abs() < 1e-5, "vx *= 0.93");
+        assert!(g.wants_hostile_shot.is_empty(), "no shot while held");
+        assert_eq!(g.direction_y, -1);
+        // The 1300 wrap.
+        g.ai[0] = 1299.0;
+        g.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        assert_eq!(g.ai[0], 1000.0, "++ai[0] >= 1300 wraps to 1000");
+        // justHit releases: ai[3] = 0, ai[0] = 0.
+        g.just_hit = true;
+        g.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        assert_eq!(g.ai[3], 0.0, "justHit releases the hold");
+        assert_eq!(g.ai[0], 0.0);
+        // Proximity release: the player within 200 px.
+        let mut g = Npc::new(NpcKind::GoblinArcher, 100.0, 100.0, 1, 0.0);
+        g.ai[3] = -3.0;
+        g.captor_owner_center_x = Some(200.0);
+        player.x = 120.0;
+        player.y = 100.0;
+        g.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        assert_eq!(g.ai[3], 0.0, "player within 200 px releases the hold");
     }
 }

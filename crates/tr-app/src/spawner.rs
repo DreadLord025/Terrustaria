@@ -2715,8 +2715,360 @@ fn spawn_npc_at(
             }
         }
         n.stamp_new_npc_window();
+        // `NPC.cs:1634`: the wall-244 gnome arm's `SpawnNPC(...624)
+        // .timeLeft *= 10` (624 only comes off the natural stream there).
+        if n.kind == NpcKind::Gnome {
+            n.despawn_timer *= 10;
+        }
         n
     })
+}
+
+/// `NPC.SpawnAnNPC`'s wall-244 living-tree critter ladder (`NPC.cs:1593-1664`).
+/// `Some(...)` = the arm was taken (terminal); `None` = the gate missed.
+fn spawn_wall244_critter(
+    ctx: &SpawnContext,
+    rng: &mut UnifiedRandom,
+    x: i32,
+    y: i32,
+    wall_type: u16,
+    water_tile: bool,
+) -> Option<Option<Npc>> {
+    let remix = ctx.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+    if wall_type != 244 || remix {
+        return None;
+    }
+    let y_tile = y / 16;
+    let critter = |kind: NpcKind| Npc::spawn_caster(ctx.world, x, y_tile, kind);
+    let gold = 400; // `goldCritterChance` (`NPC.cs:6061`)
+    if water_tile {
+        return Some(if tr_core::loot::roll_luck(rng, ctx.luck, gold) == 0 {
+            critter(NpcKind::GoldGoldfish)
+        } else {
+            critter(NpcKind::Goldfish)
+        });
+    }
+    if (y_tile as f64) > ctx.world.world_surface {
+        let out = if rng.next_max(3) == 0 {
+            if tr_core::loot::roll_luck(rng, ctx.luck, gold) == 0 {
+                critter(NpcKind::GoldMouse)
+            } else {
+                critter(NpcKind::Mouse)
+            }
+        } else if rng.next_max(2) == 0 {
+            critter(NpcKind::Snail)
+        } else if tr_core::loot::roll_luck(rng, ctx.luck, gold) == 0 {
+            critter(NpcKind::GoldWorm)
+        } else if rng.next_max(3) != 0 {
+            critter(NpcKind::Worm)
+        } else {
+            None
+        };
+        return Some(out);
+    }
+    // `GetGnomeChance` (`NPC.cs:5388-5411`).
+    let mut gnome_chance = 10;
+    if ctx.world.skyblock_low_tiles {
+        if remix {
+            gnome_chance = 20;
+        } else {
+            gnome_chance *= 20;
+            if ctx.moon_npc_counts.contains(&NpcKind::Gnome.cs_id()) {
+                gnome_chance *= 20;
+            }
+        }
+    }
+    if remix {
+        gnome_chance /= 2;
+    }
+    let out = if tr_core::loot::roll_luck(rng, ctx.luck, 1 + gnome_chance / 10) == 0 {
+        critter(NpcKind::Gnome)
+    } else if tr_core::loot::roll_luck(rng, ctx.luck, gold) == 0 {
+        critter(NpcKind::GoldBunny)
+    } else if tr_core::loot::roll_luck(rng, ctx.luck, gold) == 0 {
+        critter(NpcKind::SquirrelGold)
+    } else if ctx.flags.halloween && rng.next_max(3) != 0 {
+        critter(NpcKind::BunnySlimed)
+    } else if ctx.flags.xmas && rng.next_max(3) != 0 {
+        critter(NpcKind::BunnyXmas)
+    } else if rng.next_max(3) == 0 {
+        // `Utils.SelectRandom(Main.rand, 299, 538)` (`:1658`).
+        let pick = rng.next_max(2);
+        critter(if pick == 0 {
+            NpcKind::Squirrel
+        } else {
+            NpcKind::SquirrelRed
+        })
+    } else {
+        critter(NpcKind::Bunny)
+    };
+    Some(out)
+}
+
+/// `NPC.SpawnAnNPC`'s bartender arm (`NPC.cs:1665-1668`):
+/// `!savedBartender && DD2Event.ReadyToFindBartender (= NPC.downedBoss2) &&
+/// !AnyNPCs(579) && Next(80) == 0 && !waterTile`. `Some(...)` = arm taken
+/// (terminal); `None` = the gate missed.
+fn spawn_bartender_arm(
+    ctx: &SpawnContext,
+    rng: &mut UnifiedRandom,
+    x: i32,
+    y: i32,
+    water_tile: bool,
+) -> Option<Option<Npc>> {
+    if ctx.world.saved_bartender
+        || !ctx.world.downed_eow
+        || ctx
+            .moon_npc_counts
+            .contains(&NpcKind::BartenderUnconscious.cs_id())
+    {
+        return None;
+    }
+    if rng.next_max(80) != 0 {
+        return None;
+    }
+    if water_tile {
+        return None; // `&& !waterTile` fails -> the next else-if is evaluated
+    }
+    Some(Npc::spawn_caster(
+        ctx.world,
+        x,
+        y / 16,
+        NpcKind::BartenderUnconscious,
+    ))
+}
+
+/// `NPC.SpawnAnNPC`'s underground-desert arm (`NPC.cs:1689-1772`).
+/// `Some(...)` = the arm was taken (terminal); `None` = the gate missed.
+fn spawn_underground_desert_arm(
+    ctx: &SpawnContext,
+    rng: &mut UnifiedRandom,
+    x: i32,
+    y: i32,
+    water_tile: bool,
+    spawn_underground_desert: bool,
+    no_worms: bool,
+) -> Option<Option<Npc>> {
+    let world = ctx.world;
+    let y_tile = y / 16;
+    let desert_wall = |wy: i32| {
+        world
+            .tile(x, wy)
+            .is_some_and(|t| matches!(t.wall, 187 | 220 | 222 | 221 | 216 | 217 | 219 | 218 | 223))
+    };
+    // `SpawnTileOrAboveHasAnyWallInSet` (`NPC.cs:5542-5563`): the tile and
+    // the tile above it.
+    if !(desert_wall(y_tile) || desert_wall(y_tile - 1) || spawn_underground_desert) {
+        return None;
+    }
+    if !crate::world_sim::npcs::check_underground(world, x, y_tile) {
+        return None;
+    }
+    let critter = |kind: NpcKind| Npc::spawn_caster(world, x, y_tile, kind);
+    let mut num10: f32 = 1.3;
+    if (y_tile as f64) > (world.rock_layer * 2.0 + world.height as f64) / 3.0 {
+        num10 *= 0.5;
+    } else if (y_tile as f64) > world.rock_layer {
+        num10 *= 0.85;
+    }
+    if rng.next_max(20) == 0
+        && !water_tile
+        && !world.saved_golfer
+        && !ctx
+            .moon_npc_counts
+            .contains(&NpcKind::SleepingGolfer.cs_id())
+    {
+        return Some(critter(NpcKind::SleepingGolfer));
+    }
+    if ctx.flags.hard_mode
+        && rng.next_max((50.0f32 * num10) as i32) == 0
+        && !no_worms
+        && (y_tile as f64) > world.world_surface + 100.0
+    {
+        return Some(critter(NpcKind::DuneSplicerHead));
+    }
+    if rng.next_max((50.0f32 * num10) as i32) == 0
+        && !no_worms
+        && (y_tile as f64) > world.world_surface + 100.0
+        && !ctx
+            .moon_npc_counts
+            .contains(&NpcKind::TombCrawlerHead.cs_id())
+    {
+        return Some(critter(NpcKind::TombCrawlerHead));
+    }
+    if ctx.flags.hard_mode && rng.next_max(5) != 0 {
+        let zone_corrupt = ctx.flags.zone_evil && !ctx.flags.zone_crimson;
+        let zone_crimson = ctx.flags.zone_crimson;
+        let zone_hallow = ctx.flags.zone_hallow_deep;
+        let mut list: Vec<NpcKind> = Vec::new();
+        if zone_corrupt {
+            list.push(NpcKind::DesertGhoulCorruption);
+            list.push(NpcKind::DesertGhoulCorruption);
+        }
+        if zone_crimson {
+            list.push(NpcKind::DesertGhoulCrimson);
+            list.push(NpcKind::DesertGhoulCrimson);
+        }
+        if zone_hallow {
+            list.push(NpcKind::DesertGhoulHallow);
+            list.push(NpcKind::DesertGhoulHallow);
+        }
+        if list.is_empty() {
+            list.push(NpcKind::DesertGhoul);
+            list.push(NpcKind::DesertGhoul);
+        }
+        if zone_corrupt || zone_crimson {
+            list.push(NpcKind::DesertDjinn);
+            list.push(NpcKind::DesertLamiaDark);
+        } else {
+            list.push(NpcKind::DesertScorpionWalk);
+            list.push(NpcKind::DesertLamiaLight);
+        }
+        list.push(NpcKind::DesertBeast);
+        let pick = rng.next_max(list.len() as i32) as usize;
+        return Some(critter(list[pick]));
+    }
+    // `Utils.SelectRandom<int>(Main.rand, 69, 580, 580, 580, 581)` (`:1754`).
+    let mut num11 = match rng.next_max(5) {
+        0 => NpcKind::Antlion,
+        4 => NpcKind::FlyingAntlion,
+        _ => NpcKind::WalkingAntlion,
+    };
+    if rng.next_max(15) == 0 {
+        num11 = NpcKind::SandSlime;
+    } else if rng.next_max(10) == 0 {
+        match num11 {
+            NpcKind::WalkingAntlion => num11 = NpcKind::GiantWalkingAntlion,
+            NpcKind::FlyingAntlion => num11 = NpcKind::GiantFlyingAntlion,
+            _ => {}
+        }
+    }
+    Some(critter(num11))
+}
+
+/// `NPC.SpawnAnNPC`'s hardmode water jungle/crimson arms (`NPC.cs:1773-1784`).
+/// `Some(...)` = the arm was taken (terminal); `None` = the gate missed.
+fn spawn_hardmode_water_arm(
+    ctx: &SpawnContext,
+    rng: &mut UnifiedRandom,
+    x: i32,
+    y: i32,
+    water_tile: bool,
+) -> Option<Option<Npc>> {
+    if !ctx.flags.hard_mode || !water_tile {
+        return None;
+    }
+    if ctx.flags.zone_jungle && rng.next_max(3) != 0 {
+        return Some(Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::Arapaima));
+    }
+    if ctx.flags.zone_crimson && rng.next_max(3) != 0 {
+        return Some(Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::BloodJelly));
+    }
+    if ctx.flags.zone_crimson && rng.next_max(3) != 0 {
+        return Some(Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::BloodFeeder));
+    }
+    None
+}
+
+/// `NPC.SpawnAnNPC`'s pre-ocean water Angler pocket arm (`NPC.cs:1785-1804`):
+/// `!remix && !isThereAWorldSurface && !savedAngler && !AnyNPCs(376) &&
+/// waterTile && Next(20) == 0` -> the air pocket above the tile. `Some(...)`
+/// = the arm was taken (terminal); `None` = the gate missed.
+fn spawn_water_angler_arm(
+    ctx: &SpawnContext,
+    rng: &mut UnifiedRandom,
+    x: i32,
+    y: i32,
+    water_tile: bool,
+) -> Option<Option<Npc>> {
+    let world = ctx.world;
+    if world.seeds.contains(tr_core::seeds::SeedFlags::REMIX)
+        || world.world_surface > 50.0
+        || world.saved_angler
+        || ctx
+            .moon_npc_counts
+            .contains(&NpcKind::SleepingAngler.cs_id())
+        || !water_tile
+    {
+        return None;
+    }
+    if rng.next_max(20) != 0 {
+        return None;
+    }
+    let y_tile = y / 16;
+    let solid = |ty: i32| {
+        world.tile(x, ty).is_some_and(|t| {
+            t.active()
+                && !t.inactive()
+                && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
+                && !t.half_brick()
+                && t.slope() == 0
+        })
+    };
+    let mut num12 = -1;
+    let mut num13 = y_tile - 1;
+    while num13 > y_tile - 50 {
+        if world.tile(x, num13).is_some_and(|t| t.liquid == 0)
+            && !solid(num13)
+            && !solid(num13 + 1)
+            && !solid(num13 + 2)
+        {
+            num12 = num13 + 2;
+            break;
+        }
+        num13 -= 1;
+    }
+    if num12 > y_tile {
+        num12 = y_tile;
+    }
+    let (_, safe_area) = get_spawn_area(ctx);
+    let x_range = x >= safe_area.left && x < safe_area.right;
+    if num12 > 0 && !x_range {
+        Some(Npc::spawn_caster(world, x, num12, NpcKind::SleepingAngler))
+    } else {
+        Some(None)
+    }
+}
+
+/// `NPC.SharkSpawnChance` (`NPC.cs:5565-5583`): 2 when an active Chum Bucket
+/// projectile (type 820) can hit the water-surface tile above the spawn row,
+/// else 10.
+fn shark_spawn_chance(
+    world: &World,
+    chum_rects: &[(f32, f32, f32, f32)],
+    x: i32,
+    y_tile: i32,
+) -> i32 {
+    let solid_tile3 = |yy: i32| {
+        world.tile(x, yy).is_some_and(|t| {
+            t.active()
+                && !t.inactive()
+                && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
+        })
+    };
+    let mut yy = y_tile - 1;
+    while !solid_tile3(yy) && world.tile(x, yy).is_some_and(|t| t.liquid > 0) {
+        yy -= 1;
+    }
+    yy += 1;
+    for &(px, py, pw, ph) in chum_rects {
+        if crate::projectile::can_hit(
+            world,
+            (x * 16 + 8) as f32,
+            (yy * 16) as f32,
+            1.0,
+            1.0,
+            px,
+            py,
+            pw,
+            ph,
+        ) {
+            return 2;
+        }
+    }
+    10
 }
 
 /// `NPC.cs:3711-3721` — the corruption Devourer arm. Its C# chain position
@@ -3184,27 +3536,30 @@ fn spawn_npc_at_raw(
                 .tile(x, y / 16 - 1)
                 .is_some_and(|t| t.liquid_kind() == tr_core::tile::LiquidKind::Water)
     };
-    // ---- the spider-cave pool (`NPC.cs:1660-1678`) ---- the zone chain's
-    // `(tile.wall == 62 || spawnSpider) && CheckToSpawnSpider` arm. The C#
-    // position: after the wall-244 critter block (`:1584`, unmodelled —
-    // its rolls sit behind the marble-wall gate that never fires here)
-    // and the bartender arm (`:1656`, constants-off), BEFORE the hardmode
-    // water-jungle/crimson arms (`:1763-1773`, unmodelled) and the water
-    // ladder (`:1795`), the underground-desert arm (`:1680`, unmodelled)
-    // and the natural ladders. W4-g41 spawn pool.
+    let water_tile_now = water_tile_probe();
+    // `NPC.cs:1578-1592` (the graveyard Statue Mimic / tresspassing dual-dungeon
+    // arms) stay constants-off (no graveyard place check / dual-dungeon seed).
+    let wall_type = get_spawn_wall_type(ctx.world, x, y / 16);
+    // ---- the wall-244 living-tree critter ladder (`NPC.cs:1593-1664`) ----
+    if let Some(out) = spawn_wall244_critter(ctx, rng, x, y, wall_type, water_tile_now) {
+        return out;
+    }
+    // ---- the bartender arm (`NPC.cs:1665-1668`) ----
+    if let Some(out) = spawn_bartender_arm(ctx, rng, x, y, water_tile_now) {
+        return out;
+    }
+    // ---- the spider-cave pool (`NPC.cs:1669-1688`) ---- the zone chain's
+    // `(tile.wall == 62 || spawnSpider) && CheckToSpawnSpider` arm.
     let spider_wall = ctx.world.tile(x, y / 16).is_some_and(|t| t.wall == 62);
     if (spider_wall || spawn_spider) && check_to_spawn_spider(ctx, y / 16, rng) {
-        // `:1662-1666` — flag7: the Stylist's depth band
-        // (`deeperThanRockLayer && spawnTileY < maxTilesY - 210`; DST
-        // drops the rock floor). `deeperThanRockLayer` is `spawnTileY >=
-        // rockLayer` (`:1203`); the remix override (`:1206-1215`) is
-        // unmodelled (the spawner's remix constants-off note).
-        let mut flag7 = (y as f64 / 16.0) >= ctx.world.rock_layer
-            && (y / 16) < ctx.world.height - 210;
+        // `:1671-1675` — flag7: the chosen-tile `deeperThanRockLayer` (remix
+        // override included) && spawnTileY < maxTilesY - 210; DST drops the
+        // rock floor.
+        let mut flag7 = deeper_than_rock_layer && (y / 16) < ctx.world.height - 210;
         if ctx.flags.dont_starve {
             flag7 = (y / 16) < ctx.world.height - 210;
         }
-        // `:1667-1670` — the webbed Stylist: the spawn tile's OWN wall 62
+        // `:1676-1679` — the webbed Stylist: the spawn tile's OWN wall 62
         // (not the flag), `Next(8) == 0` (the draw runs whenever the wall
         // gate passes — the C# `&` is NON-short-circuit on flag7 but the
         // `&&` chain still gates the draw on the wall), no water, flag7,
@@ -3226,57 +3581,48 @@ fn spawn_npc_at_raw(
             // the Bottom placement on the found tile (the caster ctor).
             return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::WebbedStylist);
         }
-        // `:1671-1678` — the pool pick: hardmode `Next(10) != 0` → the
-        // Black Recluse 163, else the Wall Creeper 164. BOTH kinds are
-        // d36's claimed band (141-210, the CLAIM commit 65e481f96 — zero
-        // code pushed at this port); the arm draws the pick and returns
-        // no spawn until the kinds land (the Wyvern-arm consume-and-None
-        // precedent, `:1407-1410`). The C# arm is TERMINAL either way —
-        // matching it never falls through to the water/natural ladders.
-        // `Main.noSpidersSeed` (`WorldGen.cs:571-574` ← `Variations.noSpiders`
-        // = `MicroSeedFlags::no_spiders()`): both pool arms are skipped —
-        // no `Next(10)` draw and no spawn (`:1680-1686`).
-        if !ctx.world.micro_seeds.no_spiders()
-            && ctx.flags.hard_mode
-            && rng.next_max(10) != 0
-        {
-            // 163 — `NpcKind::BlackRecluse` lands with d36.
-            return None;
+        // `:1680-1687` — the spider pool: hardmode `Next(10) != 0` → the
+        // Black Recluse 163, else the Wall Creeper 164 whenever the
+        // noSpiders seed is clear (`Main.noSpidersSeed` ←
+        // `MicroSeedFlags::no_spiders()`: no `Next(10)` draw and no spawn).
+        // The C# arm is TERMINAL either way — it never falls through to the
+        // water/natural ladders.
+        if !ctx.world.micro_seeds.no_spiders() {
+            if ctx.flags.hard_mode && rng.next_max(10) != 0 {
+                return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::BlackRecluse);
+            }
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::WallCreeper);
         }
-        // 164 — `NpcKind::WallCreeper` lands with d36. (With the seed set the
-        // C# chain falls through; the port's terminal pool returns None.)
         return None;
     }
-    if water_tile_probe() {
-        // The ocean arm (`:1795`): `isOcean` = the x-edge within
-        // `WorldGen.oceanDistance` = 250 (`WorldGen.cs:86913`) on a sand
-        // tile above the rock layer (`NPC.cs`'s isOcean row); the
-        // `SharkSpawnChance` is 10 (`:5546-5563`, the Sonar 2 constants-off).
-        // `Main.tileSand` = {53, 112, 116, 234} (`Main.cs` init); the
-        // pre-fix set {53, 234, 397} dropped ebon/crimson/hallow sand and
-        // wrongly accepted 397.
-        let is_sand = matches!(tile_kind, 53 | 112 | 116 | 234);
-        // `NPC.cs:1205` — the edge-sand term plus the second one: a sand-53
-        // tile anywhere inside the ocean's depth band (`WorldGen.oceanDepths`,
-        // `WorldGen.cs:10989-11000`, with `oceanLevel =
-        // (worldSurface + rockLayer)/2 + 40`, `:4351`, and
-        // `beachDistance` = 380, `:86914`).
-        let is_ocean = ((x < 250 || x > ctx.world.width - 250)
-            && is_sand
-            && (y as f64 / 16.0) < ctx.world.rock_layer)
-            || (tile_kind == 53
-                && (x < 380 || x > ctx.world.width - 380)
-                && (y as f64 / 16.0)
-                    <= (ctx.world.world_surface + ctx.world.rock_layer) / 2.0 + 40.0);
-        // `NPC.cs:1805-1934` — the ocean arm is ONE TERMINAL `else if` body:
-        // `(!spawnFriendly || (!savedAngler && !AnyNPCs(376))) && waterTile
-        // && isOcean`, then the 376 rescue sub-block and the
-        // 602/65/692/220/221/67/64 ladder with its 625/615/627/626/688
-        // critter branch. The pre-fix port drew ONE `Next(10)` for the Shark
-        // and then fell through to the Piranha/fish/critter arms that the C#
-        // never reaches on an ocean tile. `SharkSpawnChance` (`:5565-5583`)
-        // stays 10 (the projectile-820 Sonar arm is constants-off).
-        let shark_spawn_chance = 10;
+    // ---- the underground-desert arm (`NPC.cs:1689-1772`) ----
+    if let Some(out) = spawn_underground_desert_arm(
+        ctx,
+        rng,
+        x,
+        y,
+        water_tile_now,
+        spawn_underground_desert,
+        no_worms,
+    ) {
+        return out;
+    }
+    // ---- the hardmode water jungle/crimson arms (`NPC.cs:1773-1784`) ----
+    if let Some(out) = spawn_hardmode_water_arm(ctx, rng, x, y, water_tile_now) {
+        return out;
+    }
+    // ---- the pre-ocean water Angler pocket arm (`NPC.cs:1785-1804`) ----
+    if let Some(out) = spawn_water_angler_arm(ctx, rng, x, y, water_tile_now) {
+        return out;
+    }
+    if water_tile_now {
+        // The ocean arm (`:1805-1934`): `isOcean` is the chosen-tile flag
+        // (`NPC.cs:1205`, remix overrides included; sand = {53, 112, 116, 234}).
+        // `SharkSpawnChance` (`:5565-5583`) is 2 when an active Chum Bucket
+        // projectile (type 820) has `Collision.CanHit` to the water-surface
+        // tile above the spawn row, else 10.
+        let shark_spawn_chance =
+            shark_spawn_chance(ctx.world, ctx.chum_rects, x, y / 16);
         // `Main.remixWorld` (`World.seeds` REMIX) — the ocean arm's depth
         // terms (`NPC.cs:1808`/`:1835`) inherit the remix override.
         let remix = ctx

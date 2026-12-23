@@ -730,21 +730,18 @@ fn old_dirt_fade_prologue(
     Some((onum, p.start_x, p.loops, p.jitter))
 }
 
-/// `Main.DrawBackground_UpdateBackgroundStyles` (`Main.cs:53802`): the
+/// `Main.DrawBackground_UpdateBackgroundStyles` (`Main.cs:55262`): the
 /// `_drawBackground_backTexture[0..7]` sheet table. The style pick
-/// (`DrawBackground_PickUndergroundBackgroundStyle`, `Main.cs:54033`) is LIVE
+/// (`DrawBackground_PickUndergroundBackgroundStyle`, `Main.cs:55495`) is LIVE
 /// since W4-g72 final: `draw_background` builds a `BgStylePickInput` from the
 /// World's rolled/persisted cave arrays + the frame's `SceneMetrics` and the
 /// picked style feeds `bg_styles::background_style_sheets` (the full 22-case
-/// table). The per-biome SHEETS are still atlas-blocked (d35 research/113
-/// §8.4 per-world bg pages), so `back_texture` maps a non-classic id to its
-/// classic ROLE analogue (`interim_background_role`): the pass still draws the
-/// classic dirt/rock/transition sheet instead of skipping the whole backdrop on
-/// every normal world (the CRIT a17-bg-03-1). Loading the real
-/// `Background_<id>` pages into `SkyAssets` replaces the fallback later.
-/// `hellBackStyle` (a per-world roll,
-/// `WorldGen.cs:8247`) still selects the animated magma sheets
-/// (`Main.cs:54000-54008`) — those three ARE loaded.
+/// table). The per-biome `Background_<id>` pages are packed for the whole
+/// table in the world half (`assets::underground_bg_sheet_ids`) and
+/// `back_texture` resolves each id to its own page
+/// (`SkyAssets::underground_pages`). `hellBackStyle` (a per-world roll,
+/// `WorldGen.cs:8247`) selects the animated magma sheets
+/// (`Main.cs:54000-54008`) — those three ride the static half.
 fn draw_background_update_background_styles(
     style: i32,
     world: &World,
@@ -759,32 +756,12 @@ fn draw_background_update_background_styles(
     back.map(|id| id as usize)
 }
 
-/// Interim fallback for the atlas-blocked per-biome background pages: the ROLE
-/// slot (`0` surface transition, `1` dirt, `2` band, `3` rock, `4` magma
-/// transition) of every sheet id `bg_styles::background_style_sheets` emits.
-/// Built from the full 22-case table (`Main.cs:53814-53992`); returns `None`
-/// for the classic ids (handled directly) and the loaded hell sheets.
-fn interim_background_role(id: usize) -> Option<usize> {
-    Some(match id {
-        // Slot 0 — surface transition (`Background_1` analogue).
-        40 | 62 | 66 | 70 | 73 | 77 | 83 | 121 | 146 | 153 | 160 | 162 | 164 | 290 | 292 | 294
-        | 296 => 0,
-        // Slot 1 — dirt (`Background_2` analogue).
-        33 | 63 | 67 | 71 | 74 | 78 | 81 | 84 | 87 | 118 | 120 | 122 | 147 | 154 | 165 | 291
-        | 293 | 295 | 297 => 1,
-        // Slot 2 — rock band (`Background_4` analogue).
-        34 | 64 | 68 | 75 | 79 | 85 | 88 | 123 | 148 | 155 | 161 | 163 | 166 => 2,
-        // Slot 3 — rock (`Background_3` analogue), incl. the evil/deep variants.
-        32 | 65 | 69 | 72 | 76 | 80 | 82 | 86 | 89 | 117 | 119 | 124 | 149 | 156 | 167
-        | 188..=206 => 3,
-        // Slot 4 — magma transition (`Background_6` analogue).
-        128..=145 | 150..=152 | 157..=159 => 4,
-        _ => return None,
-    })
-}
-
 /// `_drawBackground_backTexture` id → the port's decoded sheet (`LoadBackground`,
 /// `Main.cs:59039`, fills `backgroundWidth`/`backgroundHeight` from the texture).
+/// The classic slot ids resolve from their dedicated static handles; every
+/// per-biome id resolves to its own `Background_<id>` page
+/// (`SkyAssets::underground_pages`, `Main.cs:55471-55477`) — never a classic
+/// stand-in.
 fn back_texture(sky: &SkyAssets, id: usize) -> Option<&BgTex> {
     match id {
         1 => sky.underground_transition.as_ref(),
@@ -794,13 +771,7 @@ fn back_texture(sky: &SkyAssets, id: usize) -> Option<&BgTex> {
         6 => sky.magma_transition.as_ref(),
         125..=127 => sky.magma[id - 125].as_ref(),
         185..=187 => sky.hell_bottom[id - 185].as_ref(),
-        _ => match interim_background_role(id)? {
-            0 => sky.underground_transition.as_ref(),
-            2 => sky.rock_band.as_ref(),
-            3 => sky.rock.as_ref(),
-            4 => sky.magma_transition.as_ref(),
-            _ => sky.underground.as_ref(),
-        },
+        _ => sky.underground_pages.get(&id),
     }
 }
 
@@ -1121,12 +1092,10 @@ pub(crate) fn draw_background(
         transition: ug_back.transition,
     };
     // W4-g72 final: the dirt pass draws `back[1]` (the picked style's dirt
-    // sheet), not the pinned `Background_2`. The per-biome sheets are
-    // atlas-blocked (d35 research/113 §8.4), so `back_texture` maps a
-    // non-classic pick to its classic dirt ROLE analogue
-    // (`interim_background_role`) — the dirt cells still draw. The dims
-    // (`dirt.h` for the rock snap / row pitch) keep reading `Background_2`
-    // like the C#'s `backgroundHeight[2]`.
+    // sheet), not the pinned `Background_2` — the per-biome page resolves by
+    // its real id (`SkyAssets::underground_pages`). The dims (`dirt.h` for the
+    // rock snap / row pitch) keep reading `Background_2` like the C#'s
+    // `backgroundHeight[2]`.
     let dirt_sheet = back_texture(sky, back[1]);
     let rock_transition_point = get_rock_transition_point(world, dirt.h);
 
@@ -1357,9 +1326,10 @@ fn draw_background_dirt_background(
     // `Main.shimmerAlpha` — the flat dirt/band arms dim by `1 - alpha`.
     shimmer_alpha: f32,
     dirt: &BgTex,
-    // W4-g72 final: the picked style's `back[1]` sheet (`None` while the
-    // per-biome sheets are atlas-blocked — the cells skip, the band below
-    // still draws like the C#'s own missing-texture arm).
+    // W4-g72 final: the picked style's `back[1]` sheet (`TextureAssets.Background
+    // [_drawBackground_backTexture[1]]`, `Main.cs:54878`/`:54928`); `None` only
+    // when the page is not packed at all (the cells skip, the band below still
+    // draws like the C#'s own missing-texture arm).
     dirt_sheet: Option<&BgTex>,
     old: &UgOld<'_>,
 ) {
@@ -1372,10 +1342,10 @@ fn draw_background_dirt_background(
     if surface_screen > screen.y + OFF_SCREEN_RANGE {
         return;
     }
-    // The C# reads `Background[backTexture[1]].Width()` for the tiling block;
-    // the port keeps `Background_2`'s dims for the geometry (all dirt-family
-    // sheets share the 128x96 shape) and draws the PICKED sheet's pixels.
-    let num = dirt.w - 32.0;
+    // `Main.cs:54878`: the tiling block is sized from the SELECTED sheet
+    // (`TextureAssets.Background[_drawBackground_backTexture[1]].Width() - 32`),
+    // falling back to `Background_2`'s width only when the page is unresolved.
+    let num = dirt_sheet.map_or(dirt.w, |s| s.w) - 32.0;
     if num < 16.0 {
         return;
     }
@@ -3486,10 +3456,9 @@ mod underground_bg_tests {
     /// arrays were rolled (or loaded from the `.wld`/`.trwld`/net header —
     /// the same fields) picks a NON-zero style through the same
     /// `BgStylePickInput` the frame builds, and the sheet table follows the
-    /// pick + the ice/jungle/hell variant bytes. The per-biome sheets are
-    /// atlas-blocked, so `back_texture` maps them to their classic ROLE
-    /// analogue (`interim_background_role`) — the ids themselves are pinned
-    /// here.
+    /// pick + the ice/jungle/hell variant bytes. The per-biome ids resolve to
+    /// their own `Background_<id>` pages (`SkyAssets::underground_pages`) —
+    /// the ids themselves are pinned here.
     #[test]
     fn w4_g72_the_draw_side_reads_the_rolled_cave_arrays() {
         let mut w = world();
@@ -3573,17 +3542,18 @@ mod underground_bg_tests {
         assert_eq!(s.transition, 0.75);
     }
 
-    /// W4-g72 closeout: the cross-fade overlay wiring — the OLD-style table
-    /// resolves through the same `back_texture` gate as the new one, the
-    /// fade carries the OLD sheet's row pitch, and a slot with no sheet at all
-    /// degrades to a skipped overlay with the NEW pass's pitch
-    /// (`UgOld::pitch`'s fallback). Non-classic ids now resolve to their
-    /// classic ROLE analogue (`interim_background_role`) so the backdrop draws.
+    /// W4-g72 closeout + c19624/c19625: the cross-fade overlay wiring — the
+    /// OLD-style table resolves through the same `back_texture` gate as the new
+    /// one, the fade carries the OLD sheet's row pitch, and a slot with no
+    /// sheet at all degrades to a skipped overlay with the NEW pass's pitch
+    /// (`UgOld::pitch`'s fallback). Non-classic per-biome ids resolve to their
+    /// own `Background_<id>` page (`SkyAssets::underground_pages`), never a
+    /// classic stand-in; a page the atlas does not pack skips.
     #[test]
     fn w4_g72_the_crossfade_old_table_resolves_and_degrades() {
         let w = world();
         // Style 0 (classic) vs style 8 (per-biome): the old table's ids are
-        // the second switch run's output (`Main.cs:53804-53810`).
+        // the second switch run's output (`Main.cs:55266-55272`).
         let old_back = draw_background_update_background_styles(0, &w);
         assert_eq!(old_back, [1, 2, 4, 3, 6, 125, 185]);
         let new_back = draw_background_update_background_styles(8, &w);
@@ -3592,13 +3562,19 @@ mod underground_bg_tests {
         for id in old_back {
             assert!(back_texture(&sky_stub(), id).is_some());
         }
-        // Non-classic per-biome ids resolve to their classic ROLE analogue
-        // (a17-bg-02-2/03-1): surface transition / dirt / band / rock /
-        // magma transition instead of `None`.
-        for (id, role) in [(83usize, 0usize), (84, 1), (85, 2), (86, 3), (137, 4)] {
-            assert_eq!(interim_background_role(id), Some(role), "id {id}");
-            assert!(back_texture(&sky_stub(), id).is_some(), "id {id}");
+        // Non-classic per-biome ids resolve to THEIR OWN `Background_<id>` page
+        // (`SkyAssets::underground_pages`), never a classic role sheet.
+        let mut sky = sky_stub();
+        let page = BgTex { uv: [0.0, 0.0, 0.2, 0.2], w: 160.0, h: 120.0 };
+        for id in [83usize, 84, 85, 86, 137] {
+            sky.underground_pages.insert(id, page);
         }
+        for id in [83usize, 84, 85, 86, 137] {
+            let tex = back_texture(&sky, id).expect("biome page resolves");
+            assert_eq!((tex.w, tex.h), (160.0, 120.0), "id {id} draws its own page");
+        }
+        // An unpacked per-biome page degrades to `None` — never a classic sheet.
+        assert!(back_texture(&sky_stub(), 83).is_none());
         // The fade's pitch: a resolved old sheet keeps its OWN height, an
         // unresolved one falls back to the new pass's pitch.
         let dirt = BgTex { uv: [0.0, 0.0, 0.1, 0.1], w: 128.0, h: 96.0 };

@@ -347,10 +347,11 @@ mod tests {
         assert_eq!(d.scale, 0.8);
         assert_eq!(d.light, 0.9);
         assert!(d.net_important && d.ignore_water);
-        // `:1522-1535`/`:1674-1701` — the fairies: 18x18, NO alpha line.
+        // `:1552-1565`/`:1705-1732` — the fairies: 18x18 pre-scale with the
+        // 0.8 scale → 14x14 post-scale (`:10727-10728`), NO alpha line.
         for k in [BLUE_FAIRY, PINK_FAIRY, GREEN_FAIRY] {
             let d = proj_data(k).unwrap();
-            assert_eq!((d.w, d.h), (18.0, 18.0));
+            assert_eq!((d.w, d.h), (14.0, 14.0));
             assert_eq!(d.ai_style, 11);
             assert_eq!(d.penetrate, -1);
             assert_eq!(d.time_left, 18000);

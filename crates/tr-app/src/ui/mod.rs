@@ -2279,7 +2279,10 @@ pub fn draw_hud(
     // the inventory (27) and hotbar (30), so the open panels paint under it;
     // layer 11 (options) returns false before it. K10-13.
     if !options_window_open {
-        draw_chat(r, lookups, screen, chat_state);
+        // The HUD batch already carries `Main.UIScale` in the renderer, so
+        // the chat coordinates are logical (`1.0`); the fullscreen-map tail
+        // passes the applied scale itself.
+        draw_chat(r, lookups, screen, chat_state, 1.0);
     }
     // `Main.DrawInterface_35_YouDied` (`Main.cs:46488-46559`): layer 35,
     // after the chat (34) and before the layer-36 cursor. K10-12. Layer 35 is
@@ -3013,6 +3016,20 @@ pub fn draw_hud(
                 r, lookups, mouse_pos, false, &label, [1.0; 4], screen, pulse,
             );
             world_hover_drawn = true;
+        } else if equip_page == 1 {
+            // `DrawNPCHousesInWorld` (`Main.cs:41903-41913`): with the housing
+            // tab up and the pointer over a banner's hover box,
+            // `MouseText(Lang.GetNPCHouseBannerText(nPC, num2), 0, 0)` (c0645).
+            // The C# layer 7 draws it before `DrawMouseOver`, so the later
+            // drop/NPC arms above win when both hit.
+            if let Some(text) =
+                crate::house_banners::banner_hover_text(house_banners, npcs, mouse_pos)
+            {
+                world_hover::draw_hover_text(
+                    r, lookups, mouse_pos, false, &text, [1.0; 4], screen, pulse,
+                );
+                world_hover_drawn = true;
+            }
         }
     }
 
@@ -4362,13 +4379,18 @@ pub(crate) fn chat_input_spans(
 /// (`ChatMessageContainer.cs:23`). Rows anchor at
 /// `(88, screenHeight - 30 - 28 - i*22)` (`RemadeChatMonitor.cs:83`),
 /// the input strip at `(88, screenHeight - 30)` (`Main.cs:40987`).
-/// Also called from the fullscreen map's draw tail (`Main.cs:62160`'s
-/// `DrawPlayerChat`, W4-e18 final sweep) — the same pass, the map batch.
+/// Also called from the fullscreen map's draw tail (`Main.cs:63865`'s
+/// `DrawPlayerChat`, W4-e18 final sweep) — the same pass, the map batch, drawn
+/// under `UIScaleMatrix` (`Main.cs:63862-63865`). `ui_scale` is `Main.UIScale`:
+/// the in-world HUD batch already carries it in the renderer and passes `1.0`;
+/// the fullscreen-map tail pins the renderer's `ui_scale` to 1.0 and passes the
+/// applied scale, so every coordinate is multiplied by it here.
 pub fn draw_chat(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     screen: Vec2,
     chat: &mut crate::chat::ChatMonitor,
+    ui_scale: f32,
 ) {
     // `textBlinkerCount`/`textBlinkerState` (`Main.cs:42017-42031`) — 20-frame
     // toggle, like the menu input screens. The counter advances once per
@@ -4382,10 +4404,11 @@ pub fn draw_chat(
     // `Main.ChatLineWidthLimit` changes; `ChatMessageContainer.Refresh`
     // (`:60-77`) re-wraps at `Utils.WordwrapStringSmart(..., limit, 10)`
     // (`:70`). The port prepares lazily here (the C# keeps `_prepared`).
-    // UIScale is pinned to 1.0: the in-world HUD is not scaled in the port
-    // (K10, `ui/resources.rs`), so `ChatLineWidthLimit` currently reduces to
-    // `screenWidth - 320`. When K10 lands, pass `settings.applied_ui_scale`.
-    let width_limit = crate::chat::chat_line_width_limit(screen.x, 1.0);
+    // `Main.ChatLineWidthLimit` (`Main.cs:3035`): `(int)(screenWidth *
+    // (1f / UIScale)) - 320` on the logical `screenWidth`. `ui_scale` is
+    // `Main.UIScale`.
+    let s = ui_scale;
+    let width_limit = crate::chat::chat_line_width_limit(screen.x, ui_scale);
     if chat.open {
         // `Main.cs:42017-42031`: the blinker advances once per drawn frame.
         chat.blink_frame();
@@ -4416,7 +4439,12 @@ pub fn draw_chat(
                 }
                 let x0 = sheet.x as f32 + src_x;
                 let uv = [x0 / aw, sheet.y as f32 / ah, (x0 + src_w) / aw, (sheet.y as f32 + h) / ah];
-                r.push_ui_sprite([x, y], [piece_w, h], uv, [100.0 / 255.0, 100.0 / 255.0, 100.0 / 255.0, 100.0 / 255.0]);
+                r.push_ui_sprite(
+                    [x * s, y * s],
+                    [piece_w * s, h * s],
+                    uv,
+                    [100.0 / 255.0, 100.0 / 255.0, 100.0 / 255.0, 100.0 / 255.0],
+                );
             };
             // `num = screenWidth - 300` paces the loop; the tail consumes the
             // remainder.
@@ -4451,21 +4479,22 @@ pub fn draw_chat(
         // panel anchor (`:42061-42062`) has no renderer/window API; the input
         // passes `""` until that feed lands.
         let input_spans = chat_input_spans(&chat.text, "", chat.blink_on);
+        let input_y = (screen.y - 30.0) * s;
         for [dx, dy] in CHAT_SHADOW {
-            let mut x = 88.0;
+            let mut x = 88.0 * s;
             for span in &input_spans {
                 match span.kind {
-                    crate::chat::ChatSnippetKind::Glyph(_) => x += 26.0,
+                    crate::chat::ChatSnippetKind::Glyph(_) => x += 26.0 * s,
                     // c2545: shadow pass skips the item icon (`Color.Black`) but
                     // keeps the 24 px box (`ItemTagHandler.cs:42-49`).
-                    crate::chat::ChatSnippetKind::Item => x += 24.0,
+                    crate::chat::ChatSnippetKind::Item => x += 24.0 * s,
                     _ => {
                         x += text::hud_text_run(
                             r,
                             lookups,
-                            x + dx,
-                            screen.y - 30.0 + dy,
-                            1.0,
+                            x + dx * s,
+                            input_y + dy * s,
+                            s,
                             [0.0, 0.0, 0.0, 1.0],
                             &span.text,
                         );
@@ -4475,16 +4504,16 @@ pub fn draw_chat(
         }
         let m = if chat.wave_color == 0 { 255 } else { chat.wave_color };
         let f = m as f32 / 255.0;
-        let mut x = 88.0;
+        let mut x = 88.0 * s;
         for span in &input_spans {
             match span.kind {
                 crate::chat::ChatSnippetKind::Glyph(_) => {
-                    x += 26.0;
+                    x += 26.0 * s;
                     continue;
                 }
                 crate::chat::ChatSnippetKind::Item => {
-                    draw_chat_item_icon(r, lookups, span, x, screen.y - 30.0);
-                    x += 24.0;
+                    draw_chat_item_icon(r, lookups, span, x, input_y, s);
+                    x += 24.0 * s;
                     continue;
                 }
                 _ => {}
@@ -4496,11 +4525,12 @@ pub fn draw_chat(
                 span.color[2] as f32 / 255.0 * f,
                 f,
             ];
-            x += text::hud_text_run(r, lookups, x, screen.y - 30.0, 1.0, c, &span.text);
+            x += text::hud_text_run(r, lookups, x, input_y, s, c, &span.text);
         }
     }
     for (i, line) in chat.visible_lines(chat.open).enumerate() {
         let anchor = chat_row_anchor(screen.y, i);
+        let (ax, ay) = (anchor.x * s, anchor.y * s);
         // `RemadeChatMonitor.DrawChat` (`:83`) feeds each row's
         // `GetSnippetWithInversedIndex` array to
         // `ChatManager.DrawColorCodedStringWithShadow` (`:239-244`): the
@@ -4532,24 +4562,24 @@ pub fn draw_chat(
             ]
         };
         for [dx, dy] in CHAT_SHADOW {
-            let mut x = anchor.x;
+            let mut x = ax;
             for span in spans {
                 match span.kind {
                     // `ChatManager.cs:138-148`: the glyph's `UniqueDraw` is
                     // 26*scale; the row advance must match the wrap (F12).
-                    crate::chat::ChatSnippetKind::Glyph(_) => x += 26.0,
+                    crate::chat::ChatSnippetKind::Glyph(_) => x += 26.0 * s,
                     // c2545: the shadow pass passes `Color.Black`, so
                     // `ItemSnippet.UniqueDraw` skips the icon (`color !=
                     // Color.Black`, `ItemTagHandler.cs:42`) but keeps the
                     // 24 px box (`:49`, `32 * 0.75`).
-                    crate::chat::ChatSnippetKind::Item => x += 24.0,
+                    crate::chat::ChatSnippetKind::Item => x += 24.0 * s,
                     _ => {
                         x += text::hud_text_run(
                             r,
                             lookups,
-                            x + dx,
-                            anchor.y + dy,
-                            1.0,
+                            x + dx * s,
+                            ay + dy * s,
+                            s,
                             [0.0, 0.0, 0.0, 1.0],
                             &span.text,
                         );
@@ -4557,21 +4587,21 @@ pub fn draw_chat(
                 }
             }
         }
-        let mut x = anchor.x;
+        let mut x = ax;
         for span in spans {
             match span.kind {
                 crate::chat::ChatSnippetKind::Glyph(_) => {
-                    x += 26.0;
+                    x += 26.0 * s;
                     continue;
                 }
                 crate::chat::ChatSnippetKind::Item => {
-                    draw_chat_item_icon(r, lookups, span, x, anchor.y);
-                    x += 24.0;
+                    draw_chat_item_icon(r, lookups, span, x, ay, s);
+                    x += 24.0 * s;
                     continue;
                 }
                 _ => {}
             }
-            x += text::hud_text_run(r, lookups, x, anchor.y, 1.0, wave(span.color), &span.text);
+            x += text::hud_text_run(r, lookups, x, ay, s, wave(span.color), &span.text);
         }
     }
 
@@ -4591,22 +4621,24 @@ fn draw_chat_item_icon(
     span: &crate::chat::ChatSpan,
     x: f32,
     y: f32,
+    ui_scale: f32,
 ) {
     let tag = span.text_original.replacen("[item", "[i", 1);
     let Some(item) = crate::chat::item_from_tag(&tag) else {
         return;
     };
     const SCALE: f32 = 0.75;
+    let slot_scale = SCALE * ui_scale;
     slot::draw_slot(
         r,
         lookups,
         &item,
-        x - 10.0 * SCALE,
-        y - 10.0 * SCALE,
+        x - 10.0 * slot_scale,
+        y - 10.0 * slot_scale,
         14,
         0,
         false,
-        SCALE,
+        slot_scale,
         [1.0; 4],
         UiPulse::default(),
         None,

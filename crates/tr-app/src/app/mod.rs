@@ -1545,8 +1545,8 @@ pub(crate) struct App {
     /// `Main.GameUpdateCount` (`Main.cs:857`/`:2772`) — one increment per
     /// *executed* world step (`DoUpdateInWorld_Inner`'s head, `Main.cs:17746`),
     /// not per drawn frame (that is [`App::frame_count`]). Initialised 65536 by
-    /// `ResetGameCounter` (`Main.cs:6442-6445`), whose `OnWorldLoad` hook
-    /// (`Main.cs:6605`) makes a world load reset it — the fresh [`App::new`]
+    /// `ResetGameCounter` (`Main.cs:6725-6728`), whose `OnWorldLoad` hook
+    /// (`Main.cs:6890`) makes a world load reset it — the fresh [`App::new`]
     /// a `swap_world` builds carries the same reset. The Phase-2 stepper's
     /// `StartUpdateCount` pin and the HUD overlay read it.
     pub(crate) game_update_count: u32,
@@ -7766,7 +7766,7 @@ impl App {
                     }
                 }
                 // `TR_DMOUNT=<kind>`: the saddle-dye stand-in — `miscDyes[3]`
-                // (`Player.cs:1484`, the vanilla mount dye slot).
+                // (`Player.cs:1478`, the vanilla mount dye slot).
                 let dmount = crate::env::misc_dye_mount();
                 if dmount != 0 {
                     equip.misc_dyes[3] = ItemSlot {
@@ -8177,8 +8177,8 @@ impl App {
             mount_prev: false,
             quick_heal_prev: false,
             // `Main.gamePaused` starts false and `ResetGameCounter` pins
-            // `GameUpdateCount` at 65536 (`Main.cs:6442-6445`, the `OnWorldLoad`
-            // hook at `:6605`) — both ride this constructor, so a `swap_world`
+            // `GameUpdateCount` at 65536 (`Main.cs:6725-6728`, the `OnWorldLoad`
+            // hook at `:6890`) — both ride this constructor, so a `swap_world`
             // reset is the same write the boot path makes.
             game_paused: false,
             window_focused: true,
@@ -8775,7 +8775,14 @@ pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
     }
     let t0 = Instant::now();
     let (mut world, sections) = if is_native_trwld(world_path) {
-        let (world, native, native_version) = save::load_with_version(&world_path)?;
+        let (mut world, native, native_version) = save::load_with_version(&world_path)?;
+        // `LoadWorld_LastMinuteFixes` -> `FixAgainstExploits` (`WorldFile.cs:
+        // 1890-1902`): the native `.trwld` tile entities run the tr-app half
+        // (`maxStack` clamp + unrollable-prefix reset, anchors' `FitsItem`
+        // re-check) that the `.wld` arm below runs; tr-core's `read_all` ran
+        // the banned-kind arm.
+        crate::chest::fix_loaded_tile_entities(&mut world);
+        crate::chest::on_world_loaded_anchors(&mut world);
         (
             world,
             WorldSections {

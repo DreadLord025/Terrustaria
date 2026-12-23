@@ -5602,6 +5602,9 @@ fn step_cave_houses(
             .contains(crate::seeds::MicroSeedFlags::ERROR_WORLD),
         crimson: opts.crimson,
         crimson_left: gv.crimson_left,
+        dual_dungeons: opts
+            .micro_flags
+            .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS),
     };
     mini_biomes::pass_cave_houses(
         world,
@@ -7915,6 +7918,9 @@ fn step_surface_chests(
             .contains(crate::seeds::MicroSeedFlags::ERROR_WORLD),
         crimson: opts.crimson,
         crimson_left: gv.crimson_left,
+        dual_dungeons: opts
+            .micro_flags
+            .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS),
     };
     buried_chest::pass_surface_chests(
         world,
@@ -7957,6 +7963,9 @@ fn step_water_chests(
             .contains(crate::seeds::MicroSeedFlags::ERROR_WORLD),
         crimson: opts.crimson,
         crimson_left: gv.crimson_left,
+        dual_dungeons: opts
+            .micro_flags
+            .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS),
     };
     water_chests::pass_water_chests(
         world,

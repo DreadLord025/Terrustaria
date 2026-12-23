@@ -138,6 +138,36 @@ fn resize_center(s: &DeathSnapshot) -> Vec2 {
     Vec2::new(s.pos.x + (s.w / 2) as f32, s.pos.y + (s.h / 2) as f32)
 }
 
+/// `GetConstellationColor` (1039, `Projectile.cs:21665-21683`) /
+/// `GetFairyQueenWeaponsColor` (931/932, `:21685-21693` ->
+/// `GetFairyQueenWeaponsColorFull`, `:21695-21969`): the constellation colour
+/// has no name switch; the fairy-queen colour dispatches on
+/// `Main.player[owner].name` through the ported
+/// `mount_dust::fairy_queen_weapons_color_full` (the dev-name switch and its
+/// early-return lerps included). Both calls pass the default
+/// alphaChannelMultiplier 1, lerpToWhite 0 and luminance 0.5, `Opacity =
+/// 1 - alpha/255`.
+fn fairy_queen_dust_color(s: &DeathSnapshot) -> Color {
+    let opacity = 1.0 - s.alpha as f32 / 255.0;
+    let is_constellation = s.kind == 1039;
+    let name = if is_constellation {
+        ""
+    } else {
+        s.player_dev_name.unwrap_or("")
+    };
+    crate::mount_dust::fairy_queen_weapons_color_full(
+        name,
+        !is_constellation && s.player_active,
+        s.player_center,
+        Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5),
+        s.ai1,
+        1.0,
+        0.0,
+        opacity,
+        0.5,
+    )
+}
+
 /// `Utils.ToRotationVector2(angle)` (`Utils.cs:1665-1668`): `(cos, sin)` in
 /// double of the widened float, cast back to f32.
 fn rotation_vector(angle: f32) -> Vec2 {
@@ -4029,29 +4059,15 @@ fn death_bursts(
             }
         }
         // `:72333-72379` — the 931/1039 fairy-queen/constellation trail:
-        // colour GetFairyQueenWeaponsColor (931) / GetConstellationColor
-        // (1039) — both hsl((ai1+0.5)%1,1,0.5)×Opacity on the default
-        // (non-dev-name) path; one head NextFloat; walk the ring (break on
-        // ZERO), count Next(1,3) with the 0.3/0.75 decrements, ramp
-        // Lerp(0.3,1,lerp); per dust a dust-267 colour vel×=NextFloat×0.8
-        // noGravity scale 0.9+NextFloat×1.2 fadeIn NextFloat×1.2×ramp
-        // scale×=ramp + a CloneDust (scale/2, fadeIn×0.85, White).
-        //
-        // DOCUMENTED SIMPLIFICATION (a08-034, LOW): the C# 931 call
-        // `GetFairyQueenWeaponsColor()` (`:21685-21693`) routes through
-        // `GetFairyQueenWeaponsColorFull(owner, …)` (`:21695-21889`), whose
-        // dev-name switch (~60 player names: Cenx, Crowno, Artyrian, …)
-        // alters hue/luminance/alpha and has early-return colour lerps.
-        // `DeathSnapshot` carries no owner/player name, so only the default
-        // (non-dev-name) path is ported: hue (ai1+0.5)%1, sat 1, lum 0.5,
-        // ×Opacity, alpha ×1. The 1039 `GetConstellationColor()`
-        // (`:21665-21683`) has no name switch — its default is identical.
+        // colour GetFairyQueenWeaponsColor (931, the dev-name switch through
+        // `fairy_queen_dust_color`) / GetConstellationColor (1039); one head
+        // NextFloat; walk the ring (break on ZERO), count Next(1,3) with the
+        // 0.3/0.75 decrements, ramp Lerp(0.3,1,lerp); per dust a dust-267
+        // colour vel×=NextFloat×0.8 noGravity scale 0.9+NextFloat×1.2
+        // fadeIn NextFloat×1.2×ramp scale×=ramp + a CloneDust (scale/2,
+        // fadeIn×0.85, White).
         931 | 1039 => {
-            let opacity = 1.0 - s.alpha as f32 / 255.0;
-            let h = (s.ai1 + 0.5) % 1.0;
-            let c = crate::ui::color::hsl_to_rgb(h as f64, 1.0, 0.5, 255);
-            let m = crate::ui::color::mul(c, opacity);
-            let color = Color::new(m[0], m[1], m[2], m[3]);
+            let color = fairy_queen_dust_color(s);
             let mut target = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
             let _ = rng.next_float(); // the head draw (`:72294`)
             let trail_len = s.trail_len.min(TRAIL_RING_CAP);
@@ -4468,8 +4484,8 @@ fn death_bursts(
             }
         }
         // `:72289-72332` — the 932 fairy-queen weapon: colour
-        // GetFairyQueenWeaponsColor = hsl((ai1+0.5)%1,1,0.5)×Opacity (the
-        // default non-dev-name path); one head NextFloat; a 10-step trail
+        // GetFairyQueenWeaponsColor (the dev-name switch through
+        // `fairy_queen_dust_color`); one head NextFloat; a 10-step trail
         // at pos − vel×step (NOT the oldPos ring), count Next(1,3) with the
         // 0.3/0.75 decrements, ramp Lerp(0.3,1,GetLerpValue(10,0,step));
         // per dust a dust-267 colour vel×=NextFloat×0.8 noGravity scale
@@ -4478,11 +4494,7 @@ fn death_bursts(
         // (`fairy_queen_death_draws`) is DEDUPED onto this arm — the hook
         // no longer rolls those draws (the keep-one rule).
         932 => {
-            let opacity = 1.0 - s.alpha as f32 / 255.0;
-            let h = (s.ai1 + 0.5) % 1.0;
-            let c = crate::ui::color::hsl_to_rgb(h as f64, 1.0, 0.5, 255);
-            let m = crate::ui::color::mul(c, opacity);
-            let color = Color::new(m[0], m[1], m[2], m[3]);
+            let color = fairy_queen_dust_color(s);
             let mut target = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
             let _ = rng.next_float(); // the head draw (`:72294`)
             for step in 0..10 {
@@ -4577,6 +4589,44 @@ fn death_bursts(
                     d.no_light = true;
                 }
                 d.velocity *= rng.next_float();
+            }
+        }
+        // `:76625-76637` — the 655 BeeHive: 30× dust-147 defaults, a Next(2)
+        // gate → scale×1.4 (the dead `velocity *= 1.9` mutation). The
+        // wet/netMode item drop + NPC spawns (`:76638-76670`) stay their
+        // owner lane's.
+        655 => {
+            for _ in 0..30 {
+                let idx = dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 147, 0.0, 0.0, 0, Color::default(), 1.0);
+                if rng.next_max(2) == 0 {
+                    dust.slot_mut(idx).scale *= 1.4;
+                }
+            }
+        }
+        // `:76763-76773` — the 91/92: 10× dust-58 speed vel×0.1 alpha 150
+        // scale 1.2; then 3 gore rows (`Next(16,18)` + the NewGore kicks,
+        // the gore bodies stay the gore lane's). The owner-gated shard
+        // spawn (`:76774-76801`) stays the spawn lane's.
+        91 | 92 => {
+            for _ in 0..10 {
+                dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 58, s.vel.x * 0.1, s.vel.y * 0.1, 150, Color::default(), 1.2);
+            }
+            for _ in 0..3 {
+                let _ = rng.next_range(16, 18);
+                let _ = rng.next_range(10, 31);
+                let _ = rng.next_range(-20, 21);
+            }
+        }
+        // `:76803-76814` — the 89: 5× dust-68 defaults noGravity vel×1.5
+        // scale×0.9. The owner-gated shard spawn (`:76815-`) stays the
+        // spawn lane's.
+        89 => {
+            for _ in 0..5 {
+                let idx = dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 68, 0.0, 0.0, 0, Color::default(), 1.0);
+                let d = dust.slot_mut(idx);
+                d.no_gravity = true;
+                d.velocity *= 1.5;
+                d.scale *= 0.9;
             }
         }
         _ => {}
@@ -7943,9 +7993,8 @@ mod tests {
         assert!(active[..15].iter().all(|d| d.no_gravity));
     }
 
-    /// The SEAL witness (research/346 §6): the eight documented-deferred
-    /// kinds — 89/91/92/655 (cross-seam spawn/split draws) and
-    /// 868/869/996/1084 (App-frame disco / WorldGen-randomizer state)
+    /// The SEAL witness (research/346 §6): the four documented-deferred
+    /// kinds — 868/869/996/1084 (App-frame disco / WorldGen-randomizer state)
     /// — have NO drain arm: each spawns nothing and draws NOTHING through
     /// the drain (the deferred set is stream-inert until its owner lane
     /// ports the prefix ahead of the state-bearing draws, 346 §4). The 949
@@ -7953,16 +8002,39 @@ mod tests {
     /// live, including the id-66 disco colour, a16-tc1-1 follow-up), and
     /// 183 left it when its `:78098-78106` 20× dust-31 prefix landed
     /// (a08-071; the 4 gores + owner-gated bee swarm stay on their lanes).
+    /// 89/91/92/655 left it with their dust prefixes (`:76803-76814`,
+    /// `:76763-76773`, `:76625-76637`; spawn/split tails stay deferred).
     #[test]
     fn w4_g65_seal_the_deferred_kinds_are_inert() {
         let w = world();
-        for kind in [89u16, 91, 92, 655, 868, 869, 996, 1084] {
+        for kind in [868u16, 869, 996, 1084] {
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(7);
             let before = rng.clone();
             drain(&[snap(kind)], &mut dust, &mut rng, &ctx(), &w);
             assert!(dust.slots().iter().all(|d| !d.active), "kind {kind}");
             assert_eq!(rng, before, "kind {kind} drew on the stream");
+        }
+    }
+
+    /// The 89/91/92/655 dust prefixes (`:76803-76814`, `:76763-76773`,
+    /// `:76625-76637`): 5× dust-68 noGravity/vel×1.5/scale×0.9; 10× dust-58
+    /// + 3 gore draw rows; 30× dust-147 with the Next(2) scale×1.4 gate.
+    #[test]
+    fn w4_g65_the_89_91_92_655_kill_dust() {
+        let w = world();
+        for (kind, dust_type, count) in [(89u16, 68, 5), (91, 58, 10), (92, 58, 10), (655, 147, 30)] {
+            let mut dust = DustPool::new();
+            let mut rng = UnifiedRandom::new(7);
+            let before = rng.clone();
+            drain(&[snap(kind)], &mut dust, &mut rng, &ctx(), &w);
+            let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+            assert_eq!(active.len(), count, "kind {kind}");
+            assert!(active.iter().all(|d| d.dust_type == dust_type), "kind {kind}");
+            assert_ne!(rng, before, "kind {kind} draws on the stream");
+            if kind == 89 {
+                assert!(active.iter().all(|d| d.no_gravity), "the 89 noGravity");
+            }
         }
     }
 

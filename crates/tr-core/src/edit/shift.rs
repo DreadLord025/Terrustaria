@@ -1,11 +1,11 @@
 //! W4-c42 batch 2 — the wired trapdoor/tall-gate shifts:
-//! `WorldGen.ShiftTrapdoor` (`WorldGen.cs:51447-51596`) and
-//! `WorldGen.ShiftTallGate` (`:51723-51775`), the two `HitWireSingle`
-//! device arms (`Wiring.cs:1440-1460`) call. The i34 seams are reused:
-//! `validate_tile_square`, `kill_tile`, `can_kill_tile` (the wiring slice),
-//! `framing::reframe_tiles_area` (the trailing `TileFrame` loops — a bare
-//! `WorldGen.TileFrame`, tile-only: it never runs `Framing.WallFrame`; the
-//! documented radius-superset deviation, the `open_door` precedent).
+//! `WorldGen.ShiftTrapdoor` (`WorldGen.cs:51976-52127`) and
+//! `WorldGen.ShiftTallGate` (`:52254-52307`), the two `HitWireSingle`
+//! device arms (`Wiring.cs:1440-1460`) call. The trailing `TileFrame` loops
+//! are the exact C# rectangles (`reframe_tiles_rect` + the full single-cell
+//! `TileFrame` dispatcher that runs `TileFrameImportant` → `CheckTrapDoor` /
+//! `CheckTallGate`). The i34 seams are reused:
+//! `validate_tile_square`, `kill_tile`, `can_kill_tile` (the wiring slice).
 //!
 //! Seams left open (the claim doc): the `Collision.EmptyTile(ignoreTiles:
 //! true)` entity half rides a `cell_blocked` closure (tr-core carries no
@@ -17,13 +17,14 @@
 //! `PlaySound(8/9)` cues queue into `cues` as `(open, px, py)` — the
 //! door-family cue vocabulary (`audio::play_door_sound`, ids 8/9).
 
+use crate::UnifiedRandom;
 use crate::framing;
 use crate::tile::{Tile, FLAG_ACTIVE, FLAG_FULLBRIGHT, FLAG_HALF_BRICK, FLAG_INACTIVE};
 use crate::world::World;
 
-use super::{ensure_frame_important, kill_tile, kill_tile_legacy, touch, validate_tile_square, ObjectDrop};
+use super::{ensure_frame_important, kill_tile, touch, validate_tile_square, ObjectDrop};
 
-/// `WorldGen.GetTopLeftAndStyles` (`WorldGen.cs:51777-51790`): the object's
+/// `WorldGen.GetTopLeftAndStyles` (`WorldGen.cs:52309-52322`): the object's
 /// top-left cell (mutating `x`/`y`) plus the `(styleX, styleY)` pair — the
 /// frame divided by the whole-object span. `frame_x_inc`/`frame_y_inc` of 0
 /// skip that axis's adjustment. `GetTileSafely` reads a default tile out of
@@ -68,7 +69,7 @@ fn clear_tile(t: &mut Tile) {
 /// uses (`edit/kill.rs:566-577`).
 fn fold_torch_kills(drops: &mut Vec<ObjectDrop>, kills: Vec<crate::torch::TorchKill>) {
     for tk in kills {
-        drops.push(ObjectDrop {
+        drops.push(ObjectDrop { prefix: None,
             tile_kind: tk.kind,
             x: tk.x,
             y: tk.y,
@@ -78,17 +79,45 @@ fn fold_torch_kills(drops: &mut Vec<ObjectDrop>, kills: Vec<crate::torch::TorchK
     }
 }
 
+/// The trailing `WorldGen.TileFrame` loops of `ShiftTrapdoor`/`ShiftTallGate`
+/// (`WorldGen.cs:52015-52021`, `:52054-52060`, `:52116-52122`,
+/// `:52299-52305`): x-outer / y-inner over the exact C# rectangle, each cell
+/// through the single-cell framer (inactive clear, cosmetic frame,
+/// `CheckTorch`) AND the full `TileFrameImportant` dispatch (`CheckTrapDoor`
+/// / `CheckTallGate` and the rest of `Check*`) on the caller's active
+/// `genRand` stream. The cascade's object drops fold into `drops`.
+fn trailing_tile_frame(
+    world: &mut World,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    rng: &mut UnifiedRandom,
+    drops: &mut Vec<ObjectDrop>,
+) {
+    let mut destroy_object = false;
+    let mut kill = super::TileKill::default();
+    for cx in x0..=x1 {
+        for cy in y0..=y1 {
+            fold_torch_kills(drops, framing::reframe_tiles_rect(world, cx, cy, cx, cy));
+            super::kill::tile_frame_at(world, cx, cy, &mut destroy_object, &mut kill, rng);
+        }
+    }
+    drops.extend(kill.object_drops);
+}
+
 /// `WorldGen.ShiftTrapdoor(x, y, playerAbove, onlyCloseOrOpen = -1)`
-/// (`WorldGen.cs:51447-51596`): the trapdoor pair 386 (closed) / 387 (open).
+/// (`WorldGen.cs:51976-52127`): the trapdoor pair 386 (closed) / 387 (open).
 /// The wired caller (`Wiring.cs:1443-1446`) tries `playerAbove: true` first,
 /// then `false` on refusal, both with the C# default `onlyCloseOrOpen = -1`
 /// (f11's param, merged per research/95 §2: −1 = both directions, 0 =
-/// open-only (the close branch gates on `!= 0`, :51534), 1 = close-only (the
-/// open branch gates on `!= 1`, :51450) — a future hammer/interact caller
+/// open-only (the close branch gates on `!= 0`, :52064), 1 = close-only (the
+/// open branch gates on `!= 1`, :51979) — a future hammer/interact caller
 /// needs it).
 /// `wire_skips` collects the `Wiring.running`-gated SkipWire cells (the §1
 /// Option seam), `cues` the PlaySound(8) success / PlaySound(9) fallback
-/// failure positions, `drops` the cut/drip sweep's KillTile cascades.
+/// failure positions, `drops` the cut/drip sweep's KillTile cascades. `rng`
+/// is the caller's active `genRand` (`Main.rand`) stream.
 #[allow(clippy::too_many_arguments)]
 pub fn shift_trapdoor(
     world: &mut World,
@@ -101,32 +130,32 @@ pub fn shift_trapdoor(
     drops: &mut Vec<ObjectDrop>,
     mut wire_skips: Option<&mut Vec<(i32, i32)>>,
     cues: &mut Vec<(bool, i32, i32)>,
+    rng: &mut UnifiedRandom,
 ) -> bool {
-    // `Framing.GetTileSafely(x, y)` (:51449) — the ORIGINAL cell's kind
+    // `Framing.GetTileSafely(x, y)` (:51978) — the ORIGINAL cell's kind
     // drives both type tests (the C# `tileSafely` reference survives the
     // anchor adjustment below).
     let start_kind = world.tile(x, y).map_or(0, |t| t.kind);
     let (mut x, mut y) = (x, y);
     if start_kind == 386 && only_close_or_open != 1 {
-        // :51450 — the open branch gates on `onlyCloseOrOpen != 1`.
+        // :51979 — the open branch gates on `onlyCloseOrOpen != 1`.
         let (style_x, style_y) = top_left_and_styles(world, &mut x, &mut y, 2, 2, 18, 18);
         if style_x == 0 {
-            // :51453-51494 — the top-row variant opens DOWNWARD.
-            let mut _gen_rng = crate::UnifiedRandom::new(world.seed as i32);
-            if !validate_tile_square(world, x, y, 2, 2, 386, drops, &mut _gen_rng) {
+            // :51982-52022 — the top-row variant opens DOWNWARD.
+            if !validate_tile_square(world, x, y, 2, 2, 386, drops, rng) {
                 return false;
             }
             if let Some(skips) = wire_skips.as_mut() {
                 for cell in [(x, y), (x, y + 1), (x + 1, y), (x + 1, y + 1)] {
-                    skips.push(cell); // `Wiring.SkipWire` (:51461-51464)
+                    skips.push(cell); // `Wiring.SkipWire` (:51990-51993)
                 }
             }
             if cell_blocked(x, y + 1) || cell_blocked(x + 1, y + 1) {
-                return false; // `Collision.EmptyTile(ignoreTiles: true)` (:51466)
+                return false; // `Collision.EmptyTile(ignoreTiles: true)` (:51995)
             }
-            cues.push((true, x * 16 + 16, y * 16 + 16)); // PlaySound(8) (:51470)
+            cues.push((true, x * 16 + 16, y * 16 + 16)); // PlaySound(8) (:51999)
             for i in 0..2 {
-                // :51471-51478 — the top row clears (active 386 cells only).
+                // :52000-52007 — the top row clears (active 386 cells only).
                 if let Some(t) = world.tile_mut(x + i, y) {
                     if t.active() && t.kind == 386 {
                         clear_tile(t);
@@ -135,7 +164,7 @@ pub fn shift_trapdoor(
                 }
             }
             for j in 0..2 {
-                // :51479-51485 — the bottom row becomes the open trapdoor.
+                // :52008-52014 — the bottom row becomes the open trapdoor.
                 if let Some(t) = world.tile_mut(x + j, y + 1) {
                     t.kind = 387;
                     t.frame_x = (j * 18) as i16;
@@ -143,35 +172,34 @@ pub fn shift_trapdoor(
                     touch(world, x + j, y + 1);
                 }
             }
-            // The trailing TileFrame 4×3 loop (:51486-51492 / :52015-52021).
+            // The trailing TileFrame loop (:52015-52021): x-1..=x+2, y..=y+2.
             ensure_frame_important(world, 387);
-            fold_torch_kills(drops, framing::reframe_tiles_area(world, x, y + 1, 2, false));
+            trailing_tile_frame(world, x - 1, y, x + 2, y + 2, rng, drops);
             return true;
         }
         if style_x == 1 {
-            // :51495-51532 — the bottom-row variant opens UPWARD.
-            let mut _gen_rng = crate::UnifiedRandom::new(world.seed as i32);
-            if !validate_tile_square(world, x, y, 2, 2, 386, drops, &mut _gen_rng) {
+            // :52024-52060 — the bottom-row variant opens UPWARD.
+            if !validate_tile_square(world, x, y, 2, 2, 386, drops, rng) {
                 return false;
             }
             if let Some(skips) = wire_skips.as_mut() {
                 for cell in [(x, y - 1), (x, y), (x + 1, y - 1), (x + 1, y)] {
-                    skips.push(cell); // :51503-51506
+                    skips.push(cell); // :52032-52035
                 }
             }
             if cell_blocked(x, y) || cell_blocked(x + 1, y) {
-                return false; // :51508
+                return false; // :52037
             }
-            cues.push((true, x * 16 + 16, y * 16)); // PlaySound(8) (:51512)
+            cues.push((true, x * 16 + 16, y * 16)); // PlaySound(8) (:52041)
             for m in 0..2 {
-                // :51513-51516 — the bottom row clears UNCONDITIONALLY.
+                // :52042-52046 — the bottom row clears UNCONDITIONALLY.
                 if let Some(t) = world.tile_mut(x + m, y + 1) {
                     clear_tile(t);
                     touch(world, x + m, y + 1);
                 }
             }
             for n in 0..2 {
-                // :51517-51523 — the top row becomes the open trapdoor.
+                // :52047-52053 — the top row becomes the open trapdoor.
                 if let Some(t) = world.tile_mut(x + n, y) {
                     t.kind = 387;
                     t.frame_x = (n * 18) as i16;
@@ -179,16 +207,16 @@ pub fn shift_trapdoor(
                     touch(world, x + n, y);
                 }
             }
-            // The trailing TileFrame 4×3 loop (:51524-51530 / :52054-52060).
+            // The trailing TileFrame loop (:52054-52060): x-1..=x+2, y-1..=y+1.
             ensure_frame_important(world, 387);
-            fold_torch_kills(drops, framing::reframe_tiles_area(world, x, y, 2, false));
+            trailing_tile_frame(world, x - 1, y - 1, x + 2, y + 1, rng, drops);
             return true;
         }
     }
     if start_kind == 387 && only_close_or_open != 0 {
-        // :51534 — the close branch gates on `onlyCloseOrOpen != 0`.
+        // :52064 — the close branch gates on `onlyCloseOrOpen != 0`.
         let _ = top_left_and_styles(world, &mut x, &mut y, 2, 1, 18, 18);
-        // :51537-51542 — either open cell the kill rules refuse blocks the
+        // :52067-52072 — either open cell the kill rules refuse blocks the
         // close. The caller injects `WorldGen.CanKillTile` — the wiring
         // arms pass the flood's anchored-tile slice (`Wiring::can_kill_tile`,
         // the DeActive precedent), the i34 keep-one.
@@ -199,14 +227,13 @@ pub fn shift_trapdoor(
         {
             return false;
         }
-        let mut _gen_rng = crate::UnifiedRandom::new(world.seed as i32);
-        if !validate_tile_square(world, x, y, 2, 1, 387, drops, &mut _gen_rng) {
-            return false; // :51543-51546
+        if !validate_tile_square(world, x, y, 2, 1, 387, drops, rng) {
+            return false; // :52073-52076
         }
         // `playerAbove.ToDirectionInt()` (`Utils.cs:2010-2017`): +1 / −1.
         let num3 = if player_above { 1 } else { -1 };
         for num4 in 0..2 {
-            // :51548-51555 — the destination row must hold no real blocker.
+            // :52078-52085 — the destination row must hold no real blocker.
             if let Some(t) = world.tile(x + num4, y + num3) {
                 if t.active()
                     && !crate::tileobject::tile_cut(t.kind)
@@ -218,12 +245,12 @@ pub fn shift_trapdoor(
         }
         if let Some(skips) = wire_skips.as_mut() {
             for cell in [(x, y), (x, y + num3), (x + 1, y), (x + 1, y + num3)] {
-                skips.push(cell); // :51558-51561
+                skips.push(cell); // :52088-52091
             }
         }
-        cues.push((true, x * 16 + 16, y * 16)); // PlaySound(8) (:51563)
+        cues.push((true, x * 16 + 16, y * 16)); // PlaySound(8) (:52093)
         for num5 in 0..2 {
-            // :51564-51571 — cut/drip tiles in the way die with a full
+            // :52094-52101 — cut/drip tiles in the way die with a full
             // KillTile (default flags — the cascade runs).
             let cut = world.tile(x + num5, y + num3).is_some_and(|t| {
                 t.active()
@@ -231,13 +258,13 @@ pub fn shift_trapdoor(
                         || crate::tileobject::is_drip_tile(t.kind))
             });
             if cut {
-                if let Some(kill) = kill_tile_legacy(world, x + num5, y + num3, false) {
+                if let Some(kill) = kill_tile(world, x + num5, y + num3, false, rng) {
                     drops.extend(kill.object_drops);
                 }
             }
         }
         for num6 in 0..2 {
-            // :51572-51584 — the 2×2 closed body; the `BlockColorAndCoating`
+            // :52102-52114 — the 2×2 closed body; the `BlockColorAndCoating`
             // cache (paint + Glow + Echo, `Tile.cs:874-882`) reads the OPEN
             // row cell of the same column before any write. The Echo bit is
             // world-side (`invisible_block`, `world.rs:2316-2327`).
@@ -265,24 +292,23 @@ pub fn shift_trapdoor(
                 }
             }
         }
-        // The trailing TileFrame 4×4 loop (:51585-51591 / :52116-52122).
+        // The trailing TileFrame loop (:52116-52122): x-1..=x+2,
+        // y-1..=y+2 shifted by -(!playerAbove)*2.
         ensure_frame_important(world, 386);
-        fold_torch_kills(
-            drops,
-            framing::reframe_tiles_area(world, x, y + 1 - i32::from(!player_above) * 2, 2, false),
-        );
+        let adj = i32::from(!player_above) * 2;
+        trailing_tile_frame(world, x - 1, y - 1 - adj, x + 2, y + 2 - adj, rng, drops);
         return true;
     }
-    // :51594-51595 — the fallback thud (the adjusted anchor, the C# locals).
+    // :52125-52126 — the fallback thud (the adjusted anchor, the C# locals).
     cues.push((false, x * 16, y * 16)); // PlaySound(9)
     false
 }
 
 /// `WorldGen.ShiftTallGate(x, y, closing, forced = false)`
-/// (`WorldGen.cs:51723-51775`): the tall-gate pair 388 (closed) / 389
+/// (`WorldGen.cs:52254-52307`): the tall-gate pair 388 (closed) / 389
 /// (open). The wired caller (`Wiring.cs:1454-1459`) passes
 /// `closing = (type == 389)` and ignores the result. The gate's def is
-/// ALWAYS `GetTileData(388, frameX / 18)` (:51733) — the closed kind's
+/// ALWAYS `GetTileData(388, frameX / 18)` (:52264) — the closed kind's
 /// registry entry, 2-arg → alternate 0, even when opening (the research/95
 /// §3 canonical decode; g4's alternate-1 and f11's no-lookup both dropped).
 ///
@@ -299,10 +325,11 @@ pub fn shift_trapdoor(
 /// `ShiftResult` and the caller plays them on the UpdateNpcs stream
 /// (`play_door_sound(open, px, py, …)` per cue — NOT the old hit-cell
 /// `play_door_sound(true, tx*16, ty*16)` call: this body queues the cue at the
-/// ADJUSTED top `(x*16+16, y*16+16)`, `:51762`), which npcs.rs:11069-11077
+/// ADJUSTED top `(x*16+16, y*16+16)`, `:52293`), which npcs.rs:11069-11077
 /// does. Refusal → `ai[3] = 60.0` + `net_update`; success → `world_key = None`;
-/// drops spawn on UpdateNpcs. The reframe here is radius 4 (the safe superset);
-/// g4's radius-2 copy MISSED rows y−1/y+5 of the C# walk — never revive it.
+/// drops spawn on UpdateNpcs. The trailing loop is the exact C# rectangle
+/// x-1..=x+1, y-1..=y+height (`:52299-52305`). `rng` is the caller's active
+/// `genRand` (`Main.rand`) stream.
 #[allow(clippy::too_many_arguments)]
 pub fn shift_tall_gate(
     world: &mut World,
@@ -314,6 +341,7 @@ pub fn shift_tall_gate(
     drops: &mut Vec<ObjectDrop>,
     wire_skips: Option<&mut Vec<(i32, i32)>>,
     cues: &mut Vec<(bool, i32, i32)>,
+    rng: &mut UnifiedRandom,
 ) -> bool {
     let kind: u16 = if closing { 388 } else { 389 };
     let expected: u16 = if closing { 389 } else { 388 };
@@ -321,9 +349,9 @@ pub fn shift_tall_gate(
         return false;
     };
     if tile.kind != expected {
-        return false; // :51728-51731
+        return false; // :52259-52262
     }
-    // :51732-51743 — the def decode + the row walk. The C# subtracts only
+    // :52263-52274 — the def decode + the row walk. The C# subtracts only
     // `CoordinateHeights[i]` (NOT the padding) in the walk — kept verbatim.
     let style = i32::from(tile.frame_x) / 18;
     let Some(def) = crate::tileobject::def_for_tile(388) else {
@@ -333,7 +361,7 @@ pub fn shift_tall_gate(
         return false;
     };
     let full_height = def.coordinate_full_height();
-    // The C# would divide by zero here (`:51736`); the twin body and the
+    // The C# would divide by zero here (`:52265`); the twin body and the
     // `shift_tall_gate_would_succeed` prediction both guard (a18-e3-9).
     if full_height <= 0 {
         return false;
@@ -346,38 +374,32 @@ pub fn shift_tall_gate(
         row += 1;
     }
     let y = y - row;
-    let mut _gen_rng = crate::UnifiedRandom::new(world.seed as i32);
-    if !validate_tile_square(world, x, y, width, height, expected, drops, &mut _gen_rng) {
-        return false; // :51744-51747
+    if !validate_tile_square(world, x, y, width, height, expected, drops, rng) {
+        return false; // :52275-52278
     }
     if let Some(skips) = wire_skips {
         for j in 0..height {
-            skips.push((x, y + j)); // `Wiring.SkipWire` (:51750-51753)
+            skips.push((x, y + j)); // `Wiring.SkipWire` (:52281-52284)
         }
     }
     for k in 0..height {
-        // :51755-51761 — the entity occupancy gate (`forced` skips it; the
+        // :52286-52292 — the entity occupancy gate (`forced` skips it; the
         // wired caller passes false).
         if !forced && cell_blocked(x, y + k) {
             return false;
         }
     }
-    cues.push((true, x * 16 + 16, y * 16 + 16)); // PlaySound(8) (:51762)
+    cues.push((true, x * 16 + 16, y * 16 + 16)); // PlaySound(8) (:52293)
     for l in 0..height {
-        // :51763-51766 — the kind swaps, the frames survive.
+        // :52294-52298 — the kind swaps, the frames survive.
         if let Some(t) = world.tile_mut(x, y + l) {
             t.kind = kind;
             touch(world, x, y + l);
         }
     }
-    // The trailing TileFrame 3×(height+2) loop (:51767-51773 / :52299-52305) —
-    // rows y−1..y+height (7 rows for the 5-tall gate); centred at y+height/2
-    // the farthest row is 3 away, so radius 4 keeps the documented superset.
+    // The trailing TileFrame loop (:52299-52305): x-1..=x+1, y-1..=y+height.
     ensure_frame_important(world, kind);
-    fold_torch_kills(
-        drops,
-        framing::reframe_tiles_area(world, x, y + height / 2, 4, false),
-    );
+    trailing_tile_frame(world, x - 1, y - 1, x + 1, y + height, rng, drops);
     true
 }
 
@@ -437,7 +459,7 @@ mod tests {
         assert!(!w.tile(13, 15).unwrap().active(), "the torch popped");
         assert_eq!(
             drops,
-            vec![ObjectDrop {
+            vec![ObjectDrop { prefix: None,
                 tile_kind: 4,
                 x: 13,
                 y: 15,
@@ -475,7 +497,7 @@ mod tests {
         ));
         assert_eq!(
             drops,
-            vec![ObjectDrop {
+            vec![ObjectDrop { prefix: None,
                 tile_kind: 4,
                 x: 12,
                 y: 17,
@@ -507,7 +529,7 @@ mod tests {
         ));
         assert_eq!(
             drops,
-            vec![ObjectDrop {
+            vec![ObjectDrop { prefix: None,
                 tile_kind: 4,
                 x: 12,
                 y: 18,

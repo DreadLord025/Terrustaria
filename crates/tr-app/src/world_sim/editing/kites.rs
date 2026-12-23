@@ -136,6 +136,7 @@ pub(super) fn kite_channel_arm(app: &mut App, held: ItemSlot, hold_out: bool) ->
     // inside `ItemCheck_OwnerOnlyCode` regardless of flag2).
     p.channel = true;
     p.channel_item = held.kind;
+    p.channel_prefix = held.prefix;
     p.channel_proj_expected = 0;
     p.channel_index_expected = 0;
     p.channel_shoot = 0;

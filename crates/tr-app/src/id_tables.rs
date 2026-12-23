@@ -2026,6 +2026,14 @@ pub fn hides_top_skin(body: i16) -> bool {
     matches!(body, 82 | 83 | 93 | 21 | 22)
 }
 
+/// `ArmorIDs.Body.Sets.UsesNewFramingCode` (`ArmorIDs.cs:673`): the composite
+/// `Armor/Armor_{n}` bodies (1..=106 and 165..=261). The 107..=164 slots keep
+/// the legacy framing and draw `Images/Armor_Body_{n}` / `Female_Body_{n}`
+/// (`PlayerDrawSet.cs:1920`, `PlayerDrawLayers.cs:1928-1946`).
+pub fn body_uses_new_framing(body: i16) -> bool {
+    (1..=106).contains(&body) || (165..=261).contains(&body)
+}
+
 /// `ArmorIDs.Shoe.Sets.MaleToFemaleID` (`ArmorIDs.cs:1980`): shoe 25 draws as
 /// 26 on a female player (`Player.cs:36914-36917`).
 pub fn male_to_female_shoe(shoe: i16) -> i16 {
@@ -2247,6 +2255,26 @@ const PREVENT_FACE_FLOWER_DRAW: [i16; 2] = [92, 275];
 /// `ArmorIDs.Head.Sets.PreventFaceFlowerDraw[head]`.
 pub fn prevent_face_flower_draw(head: i16) -> bool {
     PREVENT_FACE_FLOWER_DRAW.contains(&head)
+}
+
+/// `ArmorIDs.Head.Sets.PreventBeardDraw` (`ArmorIDs.cs:26`): the helmets that
+/// hide the beard layer (`PlayerDrawLayers.cs:2428-2429`).
+const PREVENT_BEARD_DRAW: [i16; 47] = [
+    118, 119, 107, 129, 127, 125, 136, 162, 168, 210, 213, 28, 135, 31, 17, 261, 169, 186, 47,
+    22, 105, 102, 120, 137, 199, 207, 260, 132, 155, 179, 108, 153, 164, 172, 208, 241, 271,
+    48, 154, 188, 187, 209, 46, 123, 269, 185, 276,
+];
+
+/// `ArmorIDs.Head.Sets.PreventBeardDraw[head]`.
+pub fn prevent_beard_draw(head: i16) -> bool {
+    PREVENT_BEARD_DRAW.contains(&head)
+}
+
+/// `ArmorIDs.Beard.Sets.UseHairColor` (`ArmorIDs.cs:2321`): beards 2-4 tint
+/// with the hair colour instead of `colorArmorHead`
+/// (`PlayerDrawLayers.cs:2437-2440`).
+pub fn beard_uses_hair_color(beard: i16) -> bool {
+    matches!(beard, 2 | 3 | 4)
 }
 
 /// `ItemID.Sets.ItemIconPulse` (`ItemID.cs:1319`): the held-item glow's

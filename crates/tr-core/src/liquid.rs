@@ -96,12 +96,20 @@ pub struct LiquidSystem {
     buffer: Vec<(i32, i32)>,
     /// `Liquid.wetCounter`: the 1-based window index inside the current cycle.
     wet_counter: usize,
-    /// `Liquid.curMaxLiquid`: 25 000 in single-player. Multiplayer scales it by the
-    /// active-player count (`Liquid.cs:998`), which stays out of scope here.
+    /// `Liquid.curMaxLiquid`: 25 000 in single-player. A host scales it by the
+    /// active-player count (`Liquid.cs:996-1013`).
     cur_max_liquid: usize,
     /// `Liquid.cycles` (`Liquid.cs:25`): the runtime value the gfx-quality
     /// pass overrides (`Main.cs:17078`); the default is the statics' 10.
     cycles: usize,
+    /// `Main.netMode` (0 SP, 1 client, 2 host) for `UpdateLiquid`'s host arm
+    /// (`Liquid.cs:996-1013`); fed by the app's liquid tick.
+    net_mode: u8,
+    /// Active player count (`Main.player[0..15]`, `Liquid.cs:999-1005`).
+    active_players: u8,
+    /// Per-pass retirement threshold `num` (`Liquid.cs:994`/`:1008`/`:1120`):
+    /// 8 stock, `10 + active_players / 3` on a host.
+    kill_passes: u16,
     /// Set when any level changed during the current [`LiquidSystem::update`].
     dirty: bool,
     /// `Liquid.skipCount` (`Liquid.cs:19`): the runtime tick divider the
@@ -233,6 +241,12 @@ pub struct LiquidSystem {
     /// runtime `UpdateLiquid` re-arms it per cell. The app layer clears the
     /// flag at the tick head (the `:17753` seam).
     bubble_solid: bool,
+    /// `Main.tileSolid[484]` (the RollingCactus): the live slot the gen
+    /// settle tails clear (`WorldGen.cs:16303`/`:21484`, the
+    /// `World::tile_solid_484` mirror) and `SetBoulderSolidity(true)`
+    /// (`:11035-11046`) restores; boots solid (`Main.cs:7750`). Seeded from
+    /// the world slot in [`Self::new`].
+    boulder_484_solid: bool,
     /// `Main.UnderworldLayer` (`Main.cs:2790`, `maxTilesY - 200`) — the depth
     /// gate of the water evaporation (`Liquid.cs:468`). Production seeds it
     /// from the world height in [`Self::new`]; the flow witnesses pin it to
@@ -273,6 +287,14 @@ impl LiquidSystem {
 
     pub fn set_cur_max_liquid(&mut self, cur_max_liquid: usize) {
         self.cur_max_liquid = cur_max_liquid.max(1);
+    }
+
+    /// Feed `Main.netMode` (0 SP / 1 client / 2 host) and the count of
+    /// `Main.player[i].active` over `i in 0..15` for `UpdateLiquid`'s host
+    /// scaling arm (`Liquid.cs:996-1013`).
+    pub fn set_net_context(&mut self, net_mode: u8, active_players: u8) {
+        self.net_mode = net_mode;
+        self.active_players = active_players.min(15);
     }
 
     /// `Main.Setting_UseReducedMaxLiquids` (`Main.cs:1665`) — the
@@ -503,6 +525,9 @@ impl LiquidSystem {
             wet_counter: 0,
             cur_max_liquid: MAX_ACTIVE,
             cycles: CYCLES,
+            net_mode: 0,
+            active_players: 0,
+            kill_passes: KILL_PASSES,
             dirty: false,
             skip_count: 0,
             quick_fall: false,
@@ -536,6 +561,7 @@ impl LiquidSystem {
             ignore_solids: false,
             gen_ignore_water: false,
             bubble_solid: true,
+            boulder_484_solid: world.tile_solid_484,
             // `Main.UnderworldLayer = maxTilesY - 200` (`Main.cs:2790`).
             underworld_layer: world.height - 200,
         }
@@ -618,7 +644,6 @@ impl LiquidSystem {
         (self.checking[i >> 6] >> (i & 63)) & 1 != 0
     }
 
-    #[inline]
     /// `Tile.skipLiquid` (`Tile.cs:511-521`): the flag the pass leaves on the
     /// two cells a down-transfer just touched, so the same stride does not
     /// re-run them (`Liquid.cs:1096-1104`).
@@ -780,16 +805,32 @@ impl LiquidSystem {
     /// `RngKey::UpdateLiquid`): the merge-tile `KillTile`'s framing dispatch
     /// (W4-g83 contract §2) draws its seaweed tip re-rolls on it.
     pub fn update(&mut self, world: &mut World, rng: &mut crate::UnifiedRandom) {
-        // `Liquid.UpdateLiquid`'s scope (`Liquid.cs:986`/`:1157`): the grate
-        // and the boulders lose solidity for the whole pass, and the bubble
-        // gains it (`Liquid.Update`'s `Main.tileSolid[379] = true`, `:451` —
-        // the C# re-arms it per cell; nothing clears it inside the pass, so
-        // one arm here is the same state).
+        // `Liquid.UpdateLiquid`'s scope (`Liquid.cs:992`/`:1166`): the grate
+        // and the boulders lose solidity for the whole pass (the world-visible
+        // `Main.tileSolid[546]` + boulder state, latched across the panic
+        // early-return), and the bubble gains it (`Liquid.Update`'s
+        // `Main.tileSolid[379] = true`, `:451` — the C# re-arms it per cell;
+        // nothing clears it inside the pass, so one arm here is the same
+        // state).
         self.ignore_solids = true;
         self.bubble_solid = true;
-        // `Liquid.cs:1005-1054` — the runtime panic gate. The WHOLE block
+        world.ignore_solids = true;
+        self.kill_passes = KILL_PASSES;
+        // `Liquid.cs:996-1013` — the host arm: scale `cycles`, `curMaxLiquid`
+        // and the retirement threshold `num` by the active-player count.
+        if self.net_mode == 2 && !self.generating {
+            let n = self.active_players as usize;
+            self.cycles = 10 + n / 3;
+            self.cur_max_liquid = if self.reduced_max_liquids {
+                5000
+            } else {
+                MAX_ACTIVE - n * 250
+            };
+            self.kill_passes = (10 + n / 3) as u16;
+        }
+        // `Liquid.cs:1014-1064` — the runtime panic gate. The WHOLE block
         // (counter + `StartPanic` + the `QuickWater` panic rows) sits under
-        // `if (!WorldGen.isGeneratingOrLoadingWorld)` (`:1005`). The port's
+        // `if (!WorldGen.isGeneratingOrLoadingWorld)` (`:1014`). The port's
         // `generating` field IS that flag — `settle_loaded_world` arms it for
         // the load drain too (`:412`), so without this gate the load settle
         // could enter the panic mid-drain (C3-3).
@@ -818,13 +859,16 @@ impl LiquidSystem {
                         self.water_check(world, rng);
                     }
                 }
-                self.ignore_solids = false;
+                // `:1062` — the C# `return;` runs BEFORE the tail
+                // `tilesIgnoreWater(ignoreSolids: false)` (`:1166`), so the
+                // grate/boulder override stays latched (world-visible) until
+                // a later non-panic pass reaches the tail.
                 return;
             }
         }
-        // `Liquid.cs:1056-1068` — the pass head derives `quickFall` from
+        // `Liquid.cs:1065-1077` — the pass head derives `quickFall` from
         // `quickSettle` every call; `Setting_UseReducedMaxLiquids` ORs in
-        // the `numLiquid > 2000` overload arm (`:1057-1060`).
+        // the `numLiquid > 2000` overload arm (`:1066-1069`).
         self.quick_fall =
             self.quick_settle || (self.reduced_max_liquids && self.active.len() > 2000);
         // `Liquid.cs:1069-1106`: the window is a fixed `curMaxLiquid / cycles`
@@ -876,24 +920,25 @@ impl LiquidSystem {
             world.revision = world.revision.wrapping_add(1);
         }
         // `Liquid.tilesIgnoreWater(ignoreSolids: false)` at the pass tail
-        // (`Liquid.cs:1157`) — the grate/boulder solidity is the stock one
+        // (`Liquid.cs:1166`) — the grate/boulder solidity is the stock one
         // again until the next pass. The bubble stays solid until the app's
         // `Main.cs:17753` seam (the tick head, before the players).
         self.ignore_solids = false;
+        world.ignore_solids = false;
     }
 
-    /// `wetCounter >= cycles` bookkeeping (`Liquid.cs:1106-1149`): the
-    /// `kill >= 8` retirement sweep (descending, swap-remove `DelWater`
-    /// with the 254→255 promotion at `:1113-1116`), the buffer promotion
-    /// counts (`:1118-1139`), then the stuck detection (`:1140-1153`).
+    /// `wetCounter >= cycles` bookkeeping (`Liquid.cs:1115-1159`): the
+    /// `kill >= num` retirement sweep (descending, swap-remove `DelWater`
+    /// with the 254→255 promotion at `:1122-1125`), the buffer promotion
+    /// counts (`:1129-1139`), then the stuck detection (`:1140-1158`).
     fn end_pass(&mut self, world: &mut World, rng: &mut crate::UnifiedRandom) {
-        // `Liquid.cs:1109-1119` — the descending retirement walk: a
+        // `Liquid.cs:1118-1128` — the descending retirement walk: a
         // retired cell sitting at 254 promotes to 255 first, then
         // `DelWater`'s own drain rules decide whether it really leaves.
         let mut l = self.active.len();
         while l > 0 {
             l -= 1;
-            if self.active[l].kill >= KILL_PASSES {
+            if self.active[l].kill >= self.kill_passes {
                 let (x, y) = (self.active[l].x, self.active[l].y);
                 let i = world.index(x, y);
                 if world.tiles[i].liquid == 254 {
@@ -1767,7 +1812,7 @@ impl LiquidSystem {
                             _ => None,
                         };
                         if let Some(style) = style {
-                            old_drop.object_drops.push(crate::edit::ObjectDrop {
+                            old_drop.object_drops.push(crate::edit::ObjectDrop { prefix: None,
                                 tile_kind: plan.old.kind,
                                 x: plan.origin_x,
                                 y: plan.origin_y,
@@ -2297,6 +2342,12 @@ impl LiquidSystem {
         }
         self.clear_pending_liquid(); // `:16205`
         self.quick_settle = false; // `:16206`
+        // `WorldGen.cs:16303` / `:21484` — the pass tail's
+        // `Main.tileSolid[484] = false`: the RollingCactus 484 reads
+        // non-solid until a later `SetBoulderSolidity(true)`
+        // (`:11035-11046`). The world slot carries the poke across passes.
+        self.boulder_484_solid = false;
+        world.tile_solid_484 = false;
     }
 
     /// `Liquid.QuickWater` (`Liquid.cs:104-148`) — the bulk "settle this
@@ -2728,6 +2779,9 @@ impl LiquidSystem {
         // the whole gen settle pass — the C# pokes `Main.tileSolid` itself,
         // so the fold rides the raw-table read every consumer shares.
         if self.gen_ignore_water && matches!(kind, 10 | 192 | 191 | 190) {
+            return false;
+        }
+        if kind == 484 && !self.boulder_484_solid {
             return false;
         }
         if kind == 379 {

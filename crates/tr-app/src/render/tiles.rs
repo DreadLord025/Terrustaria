@@ -2651,7 +2651,7 @@ pub(crate) fn draw_tiles(
                         time_for_visual_effects: params.time_for_visuals,
                         leaf_frequency: tr_core::wind::leaf_frequency(wind.speed_current),
                         luck: player.map_or(0.0, |p| p.luck()),
-                        shimmer_alpha: shimmer_alpha,
+                        shimmer_alpha,
                         tile_frame_anim: tile_anim.animation_row(tile.kind),
                         disco: params.disco,
                         should_show_invisible_blocks: show_invisible_blocks,
@@ -2814,7 +2814,7 @@ pub(crate) fn draw_tiles(
                 // merge is faithful there.
                 // J1-1: the gate is the SHARED `tile_draw_gate` predicate
                 // (`tr-render::animated_tiles`, the verbatim `DrawSingleTile`
-                // flag test `TileDrawing.cs:970-991` + `IsVisible`). It lifts
+                // flag test `TileDrawing.cs:979-1000` + `IsVisible`). It lifts
                 // the flame types, the `glowTexture` records, every
                 // `Main.tileGlowMask[type] != -1` row (37 kinds), the
                 // `TileID.Sets.IgnoreDrawLightConditions` set
@@ -2844,13 +2844,13 @@ pub(crate) fn draw_tiles(
                     true,
                 )
                 };
-                // `TileDrawing.DrawSingleTile` (`:988-991`) paints the tile's
+                // `TileDrawing.DrawSingleTile` (`:997-1000`) paints the tile's
                 // `!flag` black. B02: the WALL black is the independent
                 // `WallDrawing.DrawWalls` strip now (`:104-115`, emitted by
                 // `draw_wall_layer_with_sight`), so it no longer rides this
                 // gate and an AIR cell with a wall still blacks.
-                // `TileDrawing.cs:994-1006`: the shroom cap draws before the
-                // `if (!flag) return` (`:1014`), so a fully-dark (or
+                // `TileDrawing.cs:1003-1015`: the shroom cap draws before the
+                // `if (!flag) return` (`:1023`), so a fully-dark (or
                 // `IsVisible`-false) type-72 cell still emits its 60x42 cap.
                 if active {
                     stats.quads += push_shroom_cap(r, &dd, tile, raw_l, style, anim_time, tx, ty);
@@ -2861,7 +2861,7 @@ pub(crate) fn draw_tiles(
                         // S1-G-13 consumers: under a split half the tile black
                         // belongs to the tile target; the fused `All` arm merges
                         // it here. The tile half only skips the cell (the C#
-                        // `!flag` return, `TileDrawing.cs:1014-1017`).
+                        // `!flag` return, `TileDrawing.cs:1023-1026`).
                         if tile_filter == TileFilter::All {
                             if run_start < 0 {
                                 run_start = tx;
@@ -2885,9 +2885,9 @@ pub(crate) fn draw_tiles(
                     run_start = -1;
                 }
 
-                // `DrawSingleTile`'s `vector` (`TileDrawing.cs:1010-1014`) plus
-                // the switch's per-type nudges (`:1020-1159`, `dd.draw_dx/dy`);
-                // the width centring stays per-arm (`:1013`'s `num5`).
+                // `DrawSingleTile`'s `vector` (`TileDrawing.cs:1016-1022`) plus
+                // the switch's per-type nudges (`:1029+`, `dd.draw_dx/dy`);
+                // the width centring stays per-arm (`:1016`'s `num5`).
                 let pos = [
                     tx as f32 * TILE_PX + dd.draw_dx as f32,
                     ty as f32 * TILE_PX + dd.draw_dy as f32,
@@ -2919,8 +2919,8 @@ pub(crate) fn draw_tiles(
                     })
                 });
                 // W4-g12: the shroom cap is emitted above, before the
-                // `!flag`/black gate (`TileDrawing.cs:994-1006` precedes
-                // `:1014`); it must not be drawn a second time here.
+                // `!flag`/black gate (`TileDrawing.cs:1003-1015` precedes
+                // `:1023`); it must not be drawn a second time here.
                 // The switch's early `return` arms (751/752 off their (0,0)
                 // frame, the palm's frond columns 323): no sprite at all.
                 if dd.skip_draw {
@@ -3049,7 +3049,7 @@ pub(crate) fn draw_tiles(
                             time_for_visual_effects: params.time_for_visuals,
                             leaf_frequency: tr_core::wind::leaf_frequency(wind.speed_current),
                             luck: player.map_or(0.0, |p| p.luck()),
-                            shimmer_alpha: shimmer_alpha,
+                            shimmer_alpha,
                             tile_frame_anim: tile_anim.animation_row(tile.kind),
                             disco: params.disco,
                             should_show_invisible_blocks: show_invisible_blocks,
@@ -3181,7 +3181,7 @@ pub(crate) fn draw_tiles(
                     );
                     stats.quads += 1;
                     // `DrawAnyDirectionalGrass`'s `DrawNatureGlowmask`
-                    // (`TileDrawing.cs:8475`): the same position/origin/
+                    // (`TileDrawing.cs:8658`): the same position/origin/
                     // rotation/effects as the sprite, tinted by the column's
                     // moss colour (110/132/154/176/198/220). Without this the
                     // `continue` skips the generic glow bind below.
@@ -3220,7 +3220,7 @@ pub(crate) fn draw_tiles(
                 // planter/platform gate (`:1531-1534`, BEFORE the cell's own
                 // sprite) and `DrawTile_MinecartTrack` (`:3824`, before the
                 // track sprites). Both run after `DrawSingleTile`'s `!flag`
-                // return (`:1014-1017`) and the switch's early-return arms —
+                // return (`:1023-1026`) and the switch's early-return arms —
                 // the dark-cell merge, `skip_draw`, unframed and echo-hidden
                 // `continue`s above are those gates. The sheet/paint come from
                 // the rope tile at the column's top end (`:3808-3812`).
@@ -3268,7 +3268,7 @@ pub(crate) fn draw_tiles(
                     if !wind.in_a_place_with_wind(world, tx, ty, 1, 1) {
                         num3 = 0.0;
                     }
-                    // `DrawGrass` (`TileDrawing.cs:8368`): the 1-axis gust
+                    // `DrawGrass` (`TileDrawing.cs:8550`): the 1-axis gust
                     // push joins the cycle before the transform.
                     num3 += wind.get_wind_grid_push(tx, ty, 20, 0.35);
                     num3
@@ -3297,9 +3297,9 @@ pub(crate) fn draw_tiles(
                 } else if tile.kind == 27 {
                     // The sunflower never draws through `DrawSingleTile` — C#
                     // registers the flower's top-left cell as a MultiTileGrass
-                    // special (`TileDrawing.cs:600-606`) and
+                    // special (`TileDrawing.cs:605-610`) and
                     // `DrawMultiTileGrass`/`DrawMultiTileGrassInWind`
-                    // (`TileDrawing.cs:8721-8805`, `:8916-9041`) draw the 2x4
+                    // (`TileDrawing.cs:8925-8992`, `:9107-9222`) draw the 2x4
                     // from `_sunflowerWindCounter` (the cadence
                     // `1/420 + num*5/420`, `:374`) about the flower's
                     // bottom-center. The row-major loop draws each cell inline
@@ -3307,7 +3307,7 @@ pub(crate) fn draw_tiles(
                     // approximation, as for the grass sway); `windCycle = 0`
                     // degenerates to the static draw, exactly like the special
                     // pass with no wind.
-                    // DrawMultiTileGrass' `_rand.Next(4)` (`:8974`) still runs.
+                    // DrawMultiTileGrass' `_rand.Next(4)` (`:9165`) still runs.
                     let _ = leaf_rng.next(4);
                     let sw = sunflower_sway(
                         wind,
@@ -3346,8 +3346,8 @@ pub(crate) fn draw_tiles(
                     );
                     stats.quads += 1;
                     // The glowmask: case 27 sets `flag2`/`num2 = 74`
-                    // (`:8924-8928`) — the same transform draws the sheet region
-                    // 74 px below the cell with `Color.White` (`:9004-9008`),
+                    // (`:9120-9124`) — the same transform draws the sheet region
+                    // 74 px below the cell with `Color.White` (`:9216-9218`),
                     // the face glow (Tiles_27.xnb is 108x148: 74 px of styles +
                     // 74 px of glow art).
                     if let Some(a) = atlas {
@@ -3396,9 +3396,9 @@ pub(crate) fn draw_tiles(
                     // W4-g84: the MultiTileGrass 2×2 / 3×2 family does not draw
                     // through `DrawSingleTile` — C# registers the object's
                     // top-left as a MultiTileGrass special
-                    // (`TileDrawing.cs:606-687`) and
+                    // (`TileDrawing.cs:611-692`) and
                     // `DrawMultiTileGrass`/`DrawMultiTileGrassInWind`
-                    // (`:8760-8795`, `:8916-9032`) draw it about the
+                    // (`:8947-8982`, `:9107-9222`) draw it about the
                     // bottom-centre anchor. The row-major loop draws each
                     // cell inline with the same per-cell transform (the
                     // sunflower's documented z-order approximation);
@@ -3407,17 +3407,17 @@ pub(crate) fn draw_tiles(
                     // (236/238/702 bulb + Life Fruit, 485 antlion larva,
                     // 490 weather vane, 652 echo detritus) takes `num = 0.15`;
                     // the dragonfly jars 521-527 freeze (`num = 0`,
-                    // `flag = false`, `:8940-8949`); the 3×2 oasis/echo plants
-                    // 530/651/705 use the wider anchor (`:8769-8774`) — but
+                    // `flag = false`, `:9131-9140`); the 3×2 oasis/echo plants
+                    // 530/651/705 use the wider anchor (`:8956-8961`) — but
                     // only inside their registration window, so a 530/705
-                    // cell past it (`in_multi_tile_grass_window`, `:636-655`)
-                    // falls through to `DrawSingleTile` (`:724`) here; the
-                    // 489 pinwheel is 2×3 (`:8788-8791`) and the 493 golf flag
-                    // 1×2 with a wind-sign flip + ∓6 px shift (`:8792-8795`,
-                    // `:8983-8997`); the 233 detritus splits 3×2 / 2×2 by frame
-                    // row (`:8765-8768`) and the 519 cattail climbs its stem
-                    // (`:8796-8800`, `ClimbCatTail :8807-8827`). Only 238
-                    // animates a row (`:5441-5444`); 485/490/489/493's
+                    // cell past it (`in_multi_tile_grass_window`, `:641-660`)
+                    // falls through to `DrawSingleTile` (`:729`) here; the
+                    // 489 pinwheel is 2×3 (`:8975-8978`) and the 493 golf flag
+                    // 1×2 with a wind-sign flip + ∓6 px shift (`:8979-8982`,
+                    // `:9174-9188`); the 233 detritus splits 3×2 / 2×2 by frame
+                    // row (`:8952-8955`) and the 519 cattail climbs its stem
+                    // (`:8983-8987`, `ClimbCatTail :8994-9014`). Only 238
+                    // animates a row (`:5548-5551`); 485/490/489/493's
                     // animation rides the landed `drawdata_cases_b` arms.
                     // DrawMultiTileGrass' `_rand.Next(4)` (`:8974`).
                     let _ = leaf_rng.next(4);
@@ -4204,14 +4204,14 @@ pub(crate) fn draw_tiles(
     }
     // E6-10: between the two fused passes — after the non-solid tiles' sprites
     // and black coverage, before the solid cells
-    // (`Main.cs:63280` → `:63281` → `:63295`).
+    // (`Main.cs:65076-65092` → `:64999` → `:65061`).
     if split_solid && !pass_solid {
         // `DoDraw_Tiles_NonSolid` → `DrawTileEntities(solidLayer: false)`
-        // (`Main.cs:63374`) = `PostDrawTiles(solidLayer: false)`
-        // (`TileDrawing.cs:414-434`): DrawTrees → DrawVines → DrawReverseVines
+        // (`Main.cs:65092`, helper `:22177-22180`) = `PostDrawTiles(solidLayer: false)`
+        // (`TileDrawing.cs:419-447`): DrawTrees → DrawVines → DrawReverseVines
         // run AFTER the non-solid composite and BEFORE the waterfalls
-        // (`Main.cs:63281`), the behind-tiles NPCs (`:63293`) and the solid
-        // composite (`:63295`). The old tail site put them after the solid
+        // (`Main.cs:64999`), the behind-tiles NPCs (`:65011`) and the solid
+        // composite (`:65061`). The old tail site put them after the solid
         // pass, so trunks/canopies and vine strips painted over solid tiles.
         // a16-mv1-1: `DrawMultiTileVines()` is the FIRST pass of the C#
         // `PostDrawTiles(false)` batch (`TileDrawing.cs:426`), before
@@ -4282,7 +4282,7 @@ pub(crate) fn draw_tiles(
             &mut stats,
             std::mem::take(&mut scratch.waterfall_quads),
         );
-        // `Main.cs:63280` → `:63281` → `:63293` → `:63295`: the behind-tiles
+        // `Main.cs:65076/65092` → `:64999` → `:65011` → `:65061`: the behind-tiles
         // NPCs composite OVER the non-solid tiles and waterfalls and UNDER
         // the solid cells (the C# `DoDraw_DrawNPCsBehindTiles` after the
         // waterfall `spriteBatch.End`, before `DoDraw_Tiles_Solid`).
@@ -4333,8 +4333,8 @@ pub(crate) fn draw_tiles(
 
     // S1-G-13 consumers: the layer callbacks (solid/nonSolid halves, the
     // wall blacks) stop here — `PostDrawTiles(solidLayer: false)`
-    // (`TileDrawing.cs:414-432`) draws the foliage/vines into the SCREEN
-    // batch after the tile2 composite (`Main.cs:63358-63380`); the
+    // (`TileDrawing.cs:419-447`) draws the foliage/vines into the SCREEN
+    // batch after the tile2 composite (`Main.cs:65076-65099`); the
     // direct-screen extras block (`TileFilter::ScreenExtras`) re-runs them
     // there. The tile2 callback's crawl parks its roots for that block
     // (`_vineRootsPositions` survives the callback, `:120`). The entity
@@ -4573,7 +4573,7 @@ pub(crate) fn draw_tiles(
             );
         }
     }
-    // Main.cs:22320,63305 — normal NPC pass (non-behind-tiles).
+    // Main.cs:65108 — normal NPC pass (non-behind-tiles).
     // PP4: the `DrawNPCDirect` bone-arm tip puffs (`Main.cs:23171-23176` /
     // `:23254-23259`) are draw-path spawns. They ride the frame's
     // `main_rand` (the `Main.rand` stand-in) and the C#
@@ -4588,7 +4588,7 @@ pub(crate) fn draw_tiles(
         world,
         allow_misc_dust,
     );
-    // Main.cs:22320,63305 - normal NPC pass (non-behind-tiles). The party
+    // Main.cs:65108 - normal NPC pass (non-behind-tiles). The party
     // hats ride it (`Main.DrawNPCExtras`, W4-c39): the colour hash reads the
     // moon phase + day flag, the strip rides the lookups.
     draw_phase("npcs");
@@ -4608,7 +4608,7 @@ pub(crate) fn draw_tiles(
         latest_filter_strength,
         Some(&*lookups),
     );
-    // `Main.cs:63391` — `DrawCachedNPCs(this.DrawCacheNPCProjectiles,
+    // `Main.cs:65109` — `DrawCachedNPCs(this.DrawCacheNPCProjectiles,
     // behindTiles: false)` runs immediately after the normal NPC pass: the
     // solar pillar's flare (516) and goop (519).
     draw_phase("npcs_projectiles");

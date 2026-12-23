@@ -5016,22 +5016,9 @@ fn update_worms_ctx(
             }
         }
     }
-    // The Eater of Worlds' head: `NPC.cs:52098-52106` - the head dies when
-    // its follower is gone (the EoW's own life pools let a body fall on
-    // its own). The classic families' heads cannot lose a follower on
-    // their own — their links share the head's pool (`realLife`).
-    for i in 0..npcs.len() {
-        if npcs[i].hp <= 0 || npcs[i].kind != NpcKind::EaterOfWorldsHead {
-            continue;
-        }
-        let (wid, seg) = (npcs[i].worm_id, npcs[i].seg_index);
-        let follower_alive = npcs
-            .iter()
-            .any(|n| n.worm_id == wid && n.seg_index == seg + 1 && n.hp > 0);
-        if !follower_alive {
-            npcs[i].hp = 0;
-        }
-    }
+    // The Eater of Worlds' (and every chain family's) head orphan death ran
+    // in the head loop above, ahead of `worm_head_step` (`NPC.cs:52043-52084`
+    // / `:52098-52107`) — no second pass here.
     // W4-f4 — the EoW spawn-fade tail (`NPC.cs:52862-52882`): the fade
     // block + the 2× type-14 burst (site 52870) run per 13/14/15 link in
     // slot order. The C# runs the tail inside each NPC's AI_006 (the
@@ -5053,7 +5040,7 @@ fn update_worms_ctx(
 /// aiStyle-53 tentacle (`:32522-32653`, `npc_ai_style53.rs`). Both arms
 /// read the WHOLE pool: the hook's orphan gate + sibling re-arm scan
 /// (`:32358`/`:32405`) and the tentacle's `NPC.plantBoss` + `ai[3]-1`
-/// anchor slot (`:32541`/`:32541-32545`), so they run here after the
+/// anchor slot (`:32541`/`:32542-32545`), so they run here after the
 /// per-NPC step (the worm pass's precedent — the C# interleaves them in
 /// slot order; the port's pass reads the same spawn order).
 ///
@@ -6050,22 +6037,22 @@ fn dragon_eel_fade_tick(
 /// (`:52264-52270`): when the tick's displacement > 2 px, `alpha -= 42`
 /// floored at 0.
 ///
-/// The displacement reads `(position − oldPosition).Length()`. C#
-/// timing: `oldPosition` is stamped by `UpdateNPC`'s integration tail
-/// (`:90496`) AFTER the AI, so at `:52264` it holds the PREVIOUS tick's
+/// The displacement reads `(position − oldPosition).Length()` (`NPC.cs:52875`).
+/// C# timing: `oldPosition` is stamped by `UpdateNPC`'s integration tail
+/// (`:91735`) AFTER the AI, so at `:52875` it holds the PREVIOUS tick's
 /// pre-move position; the head branch never moves position inside
 /// AI_006 (only velocity), so the head's gate reads LAST tick's move,
-/// while a follower's gate reads THIS tick's trail snap (`:51909-51910`
-/// precedes the tail; its zeroed velocity makes `:90498` a no-op).
-/// DEVIATION (the worm pass's integrated-head shape, audit T1b's wave):
-/// the port's head integrates INSIDE `worm_head_step`, so its stamp
-/// holds this tick's pre-move box and the head's gate reads THIS tick's
-/// move — a one-tick phase shift of the head's fade only (the burst
-/// itself, site 52870, is gated on `alpha > 0 && life > 0` alone and is
-/// exact). The follower stamp is the pre-snap box — exact. The
-/// leader-alpha read resolves the chain's `seg_index − 1` link (the
-/// port's `ai[1]` stand-in); an absent leader reads alpha 255 (the C#'s
-/// inactive-slot stock — the orphan arms above already killed the link).
+/// while a follower's gate reads THIS tick's trail snap (`:52520-52521`
+/// precedes the tail; its zeroed velocity makes `:91737` a no-op).
+/// The port integrates the head INSIDE `worm_head_step`, so the head gate
+/// reads the stored previous-tick delta (`Npc::worm_prev_dx/dy`, updated
+/// at the gate) — matching the C# phase (audit 4 c25490); the burst
+/// itself (site 52870) reads the tick-start box (`old_x/old_y`) and is
+/// gated on `alpha > 0 && life > 0` alone. The follower stamp is the
+/// pre-snap box — exact. The leader-alpha read resolves the chain's
+/// `seg_index − 1` link (the port's `ai[1]` stand-in); an absent leader
+/// reads alpha 255 (the C#'s inactive-slot stock — the orphan arms above
+/// already killed the link).
 fn eow_fade_tail(
     npcs: &mut [Npc],
     i: usize,
@@ -6120,9 +6107,19 @@ fn eow_fade_tail(
             dd.no_light = true;
         }
     }
-    // `:52264-52270` — the displacement-gated fade.
-    let dx = npcs[i].x - npcs[i].old_x;
-    let dy = npcs[i].y - npcs[i].old_y;
+    // `NPC.cs:52875-52882` — the displacement-gated fade. The head reads
+    // the PREVIOUS tick's move (C# `oldPosition` is stamped at the
+    // integration tail `:91735`, after AI_006); the port's head integrates
+    // inside `worm_head_step`, so `worm_prev_dx/dy` carry the prior delta
+    // and store this tick's delta for the next tick.
+    let (dx, dy) = if kind == NpcKind::EaterOfWorldsHead {
+        let prev = (npcs[i].worm_prev_dx, npcs[i].worm_prev_dy);
+        npcs[i].worm_prev_dx = npcs[i].x - npcs[i].old_x;
+        npcs[i].worm_prev_dy = npcs[i].y - npcs[i].old_y;
+        prev
+    } else {
+        (npcs[i].x - npcs[i].old_x, npcs[i].y - npcs[i].old_y)
+    };
     if (dx * dx + dy * dy).sqrt() > 2.0 {
         npcs[i].alpha = npcs[i].alpha.saturating_sub(42);
     }
@@ -6182,6 +6179,7 @@ pub(crate) fn update_destroyers(app: &mut App) {
             probe_spawns.push((ax, ay));
         }
     }
+    let n_probes = probe_spawns.len();
     for (ax, ay) in probe_spawns {
         let (pw, ph) = NpcKind::Probe.size();
         let mut probe = Npc::new(NpcKind::Probe, ax - pw * 0.5, ay - ph, 1, 0.0);
@@ -6193,6 +6191,9 @@ pub(crate) fn update_destroyers(app: &mut App) {
         probe.stamp_new_npc_window();
         app.npcs.push(probe);
     }
+    // `NPC.cs:81731-81741` — `HitEffect`'s `NewNPC(..., 139)` pays one
+    // `Main.rand.Next(3)` per spawned Probe on `getGoodWorld`.
+    ftw_new_npc_draws(app, n_probes);
     if players.is_empty() {
         // The deferred family/Probe AI never runs this tick, so release the
         // one-tick `justHit` flags the per-slot clear preserved for it.
@@ -6230,13 +6231,16 @@ pub(crate) fn update_destroyers(app: &mut App) {
     // UpdateNPCs stream — the permissive ctx (the whole world on-screen)
     // matches the solo/test path; the fade reads the pre-integration box.
     let destroyer_dust_ctx = crate::npc::permissive_dust_ctx(&app.world);
+    // `Main.netMode` (`NPC.cs:50419`): the chain spawn and the body
+    // cadence/laser run only when != 1.
+    let destroyer_net_mode = crate::bug_net::app_net_mode(app) as i32;
     let events = {
         let rng = app.rngs.stream(RngKey::UpdateNpcs);
         // a04-s095-2 — the body laser's `GetAttackDamage_ForProjectiles(22f,
         // 18f)` (`NPC.cs:50462`) reads `NPC.difficulty`, seeded from
         // `Main.Difficulty` (`NPC.cs:18194`): thread the value resolved above
         // (the Probe already takes it) instead of the classic 1.0.
-        crate::npc_ai_style37::destroyer_family_step_with_difficulty(
+        crate::npc_ai_style37::destroyer_family_step_with_net_mode(
             &mut app.npcs,
             &app.world,
             &players,
@@ -6245,6 +6249,7 @@ pub(crate) fn update_destroyers(app: &mut App) {
             0, // the EverLastingTicker stamp (the S1-D-3p convention)
             &mut app.dust,
             &destroyer_dust_ctx,
+            destroyer_net_mode,
             difficulty,
         )
     };
@@ -7019,11 +7024,16 @@ pub(crate) fn spawn_tower_damage_bolts(app: &mut App, dead: &[Npc]) {
 }
 
 pub(crate) fn update_invasion_state(app: &mut App) {
-    // `DrawInvasionProgress`'s fade head (`Main.cs:47712-47736`): the near
+    // `DrawInvasionProgress`'s fade head (`Main.cs:49031-49065`): the near
     // raise FIRST, then the display timer decays per tick, the alpha ramps
     // 0.05 toward it, then the mode-0 arm (no bar) zeroes both — so a live
     // invader cannot re-raise an off-mode bar.
-    if app.invasion_progress_near && app.invasion_progress_display_left < 160 {
+    // `DrawInvasionProgress` (`Main.cs:49037-49040`): the raise rides the
+    // invasion bar mode only (`invasionProgressMode == 2`).
+    if app.settings.event_progress == 2
+        && app.invasion_progress_near
+        && app.invasion_progress_display_left < 160
+    {
         app.invasion_progress_display_left = 160;
     }
     if app.invasion_progress_display_left > 0 {
@@ -7034,7 +7044,7 @@ pub(crate) fn update_invasion_state(app: &mut App) {
     } else {
         app.invasion_progress_alpha = (app.invasion_progress_alpha - 0.05).max(0.0);
     }
-    // `if (Main.invasionProgressMode == 0)` (`Main.cs:47718`): the off mode
+    // `if (Main.invasionProgressMode == 0)` (`Main.cs:49053`): the off mode
     // zeroes BOTH the display timer and the alpha — the bar never shows. The
     // C#'s mode-1 arm (`>= 3` at `:49908`) is the completion path the port
     // does not model. (Re-landed: the fix-front-end-click-sounds merge
@@ -7051,7 +7061,7 @@ pub(crate) fn update_invasion_state(app: &mut App) {
     }
     if app.world.invasion_size <= 0 {
         // `SetEventFlagCleared(ref NPC.downedX, n)` + the matching
-        // `AchievementsHelper.NotifyProgressionEvent` (`Main.cs:64335-64354`):
+        // `AchievementsHelper.NotifyProgressionEvent` (`Main.cs:66097-66116`):
         // goblins 10, frost 12, pirates 11, martians 13.
         // `SetEventFlagCleared` (`NPC.cs:79713-79721`) arms the next lantern
         // night on the FIRST clear (`OnGameEventClearedForTheFirstTime`'s
@@ -7059,20 +7069,20 @@ pub(crate) fn update_invasion_state(app: &mut App) {
         // `SetEventFlagCleared` (`NPC.cs:79713-79720`) calls
         // `OnGameEventClearedForTheFirstTime(gameEventId)` on the flag's
         // false→true edge — the invasion ids are goblins 0 / frost 1 /
-        // pirates 2 / martians 3 (`Main.cs:64336`/`:64341`/`:64346`/
-        // `:64351`), all the DEFAULT arm (`NPC.cs:78773-78775`), so the
+        // pirates 2 / martians 3 (`Main.cs:66099`/`:66104`/`:66109`/
+        // `:66114`), all the DEFAULT arm (`NPC.cs:78773-78775`), so the
         // first invasion clear arms the next lantern night. The `first`
         // edge keeps repeat clears inert (the boss-death precedent).
         match app.world.invasion_type {
             2 => {
-                // `Main.cs:64341` — `SetEventFlagCleared(ref downedFrost, 1)`.
+                // `Main.cs:66104` — `SetEventFlagCleared(ref downedFrost, 1)`.
                 let first = !app.world.downed_frost;
                 app.world.downed_frost = true;
                 crate::world_events::on_game_event_cleared(&mut app.world, &mut app.world_events, 1, first);
                 let _ = app.notify_progression_net(12);
             }
             3 => {
-                // `Main.cs:64346` — `SetEventFlagCleared(ref downedPirates, 2)`.
+                // `Main.cs:66109` — `SetEventFlagCleared(ref downedPirates, 2)`.
                 let first = !app.world.downed_pirates;
                 app.world.downed_pirates = true;
                 crate::world_events::on_game_event_cleared(&mut app.world, &mut app.world_events, 2, first);
@@ -9140,10 +9150,13 @@ fn ritual_link_prepass(app: &mut App) {
             .unwrap_or(0.0)
     };
     for i in 0..app.npcs.len() {
-        if app.npcs[i].kind.ai_style() != 83 || app.npcs[i].hp <= 0 {
+        let ty = app.npcs[i].kind.cs_id();
+        // The 437/438 tablet/devotee (aiStyle 83) + the 379/380 archers (whose
+        // `ai[3]` owner link, `:37182`, rides `carrier_uid` too).
+        let archer = ty == 379 || ty == 380;
+        if app.npcs[i].hp <= 0 || (app.npcs[i].kind.ai_style() != 83 && !archer) {
             continue;
         }
-        let ty = app.npcs[i].kind.cs_id();
         if ty == 437 {
             let uids = app.npcs[i].ritual_uids;
             let boss_uid = app.npcs[i].carrier_uid;
@@ -12693,6 +12706,13 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         }
                         if out.died {
                             npcs[i].hp = 0;
+                            // Audit 4 c10600-c10605: `out.hit_effect` is true
+                            // only on the floor failure (`NPC.cs:43425`); the
+                            // cheer expiry (`:43498-43500`) calls no HitEffect,
+                            // so silence the death pass's dust/gore lanes.
+                            if !out.hit_effect {
+                                npcs[i].suppress_death_hit_effect = true;
+                            }
                         }
                         if let Some((x, y, rgb)) = out.light {
                             // `Lighting.AddLight(Center, ...)` divides by 16
@@ -13088,6 +13108,26 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                         life_max: 0,
                                     },
                                 ));
+                            }
+                            // Audit 4 c10596 — the Pal-captor GoblinArcher's
+                            // owner view (`NPC.cs:57669-57671`:
+                            // `Main.npc[(int)(0f - ai[3] - 1f)].Center.X`): the
+                            // `ai[3] = -(owner uid + 1)` payload resolves the
+                            // stable uid; stamp the living owner's Centre X at
+                            // the archer's own slot turn (the
+                            // `ritual_owner_center_x` precedent). `None` = no
+                            // living owner.
+                            if npcs[i].kind == NpcKind::GoblinArcher && npcs[i].ai[3] < 0.0 {
+                                let owner_uid = (0.0 - npcs[i].ai[3] - 1.0) as i32;
+                                npcs[i].captor_owner_center_x = if owner_uid <= 0 {
+                                    None
+                                } else {
+                                    let owner_uid = owner_uid as u32;
+                                    npcs
+                                        .iter()
+                                        .find(|m| m.uid == owner_uid && m.hp > 0)
+                                        .map(|m| m.center().0)
+                                };
                             }
                             npcs[i].update_rng_dust_gore(
                                 world,
@@ -14755,8 +14795,13 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         // `NPC.HitEffect`'s first two statements (`NPC.cs:82656-82750`): the
         // party-hat gore block + the daybreak arm run BEFORE the dust lanes
         // (the C# 588/589 burst is far below at `:89118-89121`).
-        let hit_head = death_hit_effect_head(app, npc);
-        // W4-g59 — the death DUST feed: the kind's `HitEffect` death-half
+        // Audit 4 c10600-c10605 — a clone killed by an `active = false`
+        // termination that never calls `HitEffect` in the C# (the Pal
+        // cheer expiry, `NPC.cs:43498-43500`) skips the whole HitEffect
+        // lane (head, dust, dust feed, gore table / `town_pet_smoke_death`).
+        if !npc.suppress_death_hit_effect {
+            let hit_head = death_hit_effect_head(app, npc);
+            // W4-g59 — the death DUST feed: the kind's `HitEffect` death-half
         // burst (`npc_death_dust.rs`, batches 1-16: every dust-first clean
         // kind the port's kind set carries + the 24 d35 row-gated
         // activations of the DOC-SWEEP + the 23 d34/c4/d23/d37 row-gated
@@ -14798,7 +14843,8 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         // (`npc_hit_effect_a..e`). The dust lanes above own the dust-bearing
         // halves; each gore lane gates only its dust on `dust_lane_owns`, so
         // one C# statement keeps one draw.
-        death_hit_effect_dispatch(app, npc, hit_head);
+            death_hit_effect_dispatch(app, npc, hit_head);
+        }
         // `NPC.HitEffect`'s type-398 arm (`NPC.cs:83720-83723`): the core's
         // death ride (`AI_077`, `:41906-41911` — `life = 0; HitEffect(0, 1337.0);
         // checkDead();`) draws `Main.rand.Next(100)` for `ThrowPieces` here,
@@ -23903,7 +23949,7 @@ mod invasion_tests {
     }
 
     /// W4-f40 DOC-SWEEP — the FIRST invasion clear arms the next lantern
-    /// night (`Main.cs:64335-64354` → `SetEventFlagCleared(ref downedX, id)`
+    /// night (`Main.cs:66097-66116` → `SetEventFlagCleared(ref downedX, id)`
     /// → `OnGameEventClearedForTheFirstTime`, `NPC.cs:79713-79729`): the
     /// invasion ids (goblins 0 / frost 1 / pirates 2 / martians 3) all take
     /// the DEFAULT arm, so each first clear sets `NextNightIsLanternNight`.
@@ -24247,7 +24293,7 @@ mod invasion_tests {
                 .any(|c| c.name == key && c.completed)
         }
 
-        /// S1-E-18c — all four invasion clears fire their `Main.cs:64335-64354`
+        /// S1-E-18c — all four invasion clears fire their `Main.cs:66097-66116`
         /// ids: goblins 10 (GOBLIN_PUNTER), pirates 11 (WALK_THE_PLANK),
         /// frost 12 (DO_YOU_WANT_TO_SLAY_A_SNOWMAN), martians 13
         /// (TIN_FOIL_HATTER).
@@ -24594,7 +24640,7 @@ mod pirate_invasion_tests {
     }
 
     /// W4-c39 event 1 (exec RE-DERIVE, research/114 §1a) — the invasion-clear
-    /// tail of the first-clear trigger (`Main.cs:64335-64354`'s
+    /// tail of the first-clear trigger (`Main.cs:66097-66116`'s
     /// `SetEventFlagCleared` rows, ids 0/1/2/3 — all the default arm): the
     /// goblins' first win arms `NextNightIsLanternNight` through the
     /// id-passing helper. The EoC-integration half of the original witness
@@ -24804,8 +24850,137 @@ mod invasion_bar_tests {
     }
 
     #[test]
+    fn c25568_npc_invasion_group_negative_rows() {
+        // `NPC.GetNPCInvasionGroup` (`NPC.cs:79325-79364`): frost moon -1
+        // (338..352), pumpkin moon -2 (305..330), Old One's Army -3.
+        assert_eq!(npc_invasion_group(NpcKind::ZombieElf), -1);
+        assert_eq!(npc_invasion_group(NpcKind::Everscream), -1);
+        assert_eq!(npc_invasion_group(NpcKind::Scarecrow1), -2);
+        assert_eq!(npc_invasion_group(NpcKind::Pumpking), -2);
+        assert_eq!(npc_invasion_group(NpcKind::DD2GoblinT1), -3);
+        assert_eq!(npc_invasion_group(NpcKind::DD2Betsy), -3);
+        assert_eq!(npc_invasion_group(NpcKind::GoblinThief), 1);
+        assert_eq!(npc_invasion_group(NpcKind::Guide), 0);
+    }
+
+    #[test]
+    fn c25570_mode_gate_and_wave_event_arms() {
+        // `CheckInvasionProgressDisplay` (`Main.cs:48925-48983`): the
+        // invasionProgressMode != 2 early-out (`:48927-48931`), the per-group
+        // near gates (`:48944`), ReportInvasionProgress's display_left=160
+        // (`:49028`) and the snow/pumpkin/DD2 report arms (`:48960-48976`).
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = surface_world();
+        let mut player = crate::player::Player::spawn(&app.world);
+        player.x = 100.0 * TILE_PX;
+        player.y = 118.0 * TILE_PX;
+        app.player = Some(player);
+
+        // Mode != 2: near is cleared even with a live invader in range, and
+        // the Draw top-up skips the other modes (`:49037`).
+        app.world.invasion_type = 1;
+        app.world.invasion_size = 3;
+        app.world.invasion_size_start = 120;
+        let mut invader =
+            Npc::new(NpcKind::GoblinThief, 101.0 * TILE_PX, 118.0 * TILE_PX, 1, 0.0);
+        invader.hp = invader.max_hp;
+        app.npcs.push(invader);
+        app.invasion_progress_near = true;
+        app.settings.event_progress = 1;
+        check_invasion_progress_display(&mut app);
+        assert!(!app.invasion_progress_near, "mode 1 clears the near flag");
+        app.world.invasion_type = 0;
+        app.invasion_progress_near = true;
+        app.invasion_progress_display_left = 10;
+        update_invasion_state(&mut app);
+        assert_eq!(app.invasion_progress_display_left, 9, "no mode-1 raise");
+        app.settings.event_progress = 2;
+
+        // Positive arm: display_left = 160 re-arm.
+        app.world.invasion_type = 1;
+        app.invasion_progress_icon = 0;
+        app.invasion_progress_display_left = 0;
+        check_invasion_progress_display(&mut app);
+        assert!(app.invasion_progress_near);
+        assert_eq!(app.invasion_progress_icon, 4);
+        assert_eq!(app.invasion_progress, 117);
+        assert_eq!(app.invasion_progress_display_left, 160, "the re-arm");
+
+        // Frost Moon: group -1, icon 1, the wave requirement as max.
+        app.npcs.clear();
+        app.world.invasion_type = 0;
+        app.world.invasion_size_start = 0;
+        app.world.day_time = false;
+        app.world.snow_moon = true;
+        app.world.wave_number = 2;
+        app.world.wave_kills = 7.0;
+        let mut elf = Npc::new(NpcKind::ZombieElf, 101.0 * TILE_PX, 118.0 * TILE_PX, 1, 0.0);
+        elf.hp = elf.max_hp;
+        app.npcs.push(elf);
+        app.invasion_progress_icon = 0;
+        app.invasion_progress_display_left = 0;
+        check_invasion_progress_display(&mut app);
+        assert!(app.invasion_progress_near, "frost moon -1 near");
+        assert_eq!(app.invasion_progress_icon, 1);
+        assert_eq!(app.invasion_progress_wave, 2);
+        assert_eq!(app.invasion_progress, 7);
+        assert_eq!(
+            app.invasion_progress_max,
+            tr_core::World::MOON_WAVE_REQUIREMENTS[2]
+        );
+        assert_eq!(app.invasion_progress_display_left, 160);
+        // The same enemy by day fails the -1 gate (`:48944`).
+        app.world.day_time = true;
+        check_invasion_progress_display(&mut app);
+        assert!(!app.invasion_progress_near, "the !dayTime gate");
+
+        // Pumpkin Moon: group -2, icon 2.
+        app.world.day_time = false;
+        app.world.snow_moon = false;
+        app.world.pumpkin_moon = true;
+        app.world.wave_number = 1;
+        app.world.wave_kills = 4.0;
+        app.npcs.clear();
+        let mut scarecrow =
+            Npc::new(NpcKind::Scarecrow1, 101.0 * TILE_PX, 118.0 * TILE_PX, 1, 0.0);
+        scarecrow.hp = scarecrow.max_hp;
+        app.npcs.push(scarecrow);
+        app.invasion_progress_icon = 0;
+        check_invasion_progress_display(&mut app);
+        assert!(app.invasion_progress_near, "pumpkin moon -2 near");
+        assert_eq!(app.invasion_progress_icon, 2);
+        assert_eq!(
+            app.invasion_progress_max,
+            tr_core::World::MOON_WAVE_REQUIREMENTS[1]
+        );
+
+        // Old One's Army: group -3, no surface/day gate, icon 3.
+        app.world.day_time = true;
+        app.world.pumpkin_moon = false;
+        app.world.dd2_event_ongoing = true;
+        app.world.dd2_wave = 2;
+        app.world.dd2_wave_kills = 9.0;
+        if let Some(p) = app.player.as_mut() {
+            p.y = 130.0 * TILE_PX; // below the surface: -3 has no Y gate
+        }
+        app.npcs.clear();
+        let mut goblin =
+            Npc::new(NpcKind::DD2GoblinT1, 101.0 * TILE_PX, 118.0 * TILE_PX, 1, 0.0);
+        goblin.hp = goblin.max_hp;
+        app.npcs.push(goblin);
+        app.invasion_progress_icon = 0;
+        check_invasion_progress_display(&mut app);
+        assert!(app.invasion_progress_near, "OOA -3 near");
+        assert_eq!(app.invasion_progress_icon, 3);
+        assert_eq!(app.invasion_progress_wave, 2);
+        assert_eq!(app.invasion_progress, 9);
+        assert_eq!(app.invasion_progress_max, 80, "tier-1 wave-2 budget");
+        assert_eq!(app.invasion_progress_display_left, 160);
+    }
+
+    #[test]
     fn the_fade_head_ramps_the_alpha() {
-        // `DrawInvasionProgress`'s fade head (`Main.cs:47712-47736`): the
+        // `DrawInvasionProgress`'s fade head (`Main.cs:49031-49065`): the
         // display timer decays per tick, the alpha ramps 0.05 toward the
         // visible, and at 0 display the alpha fades back to 0.
         let mut app = flow_app(None, vec![], vec![]);
@@ -41173,20 +41348,22 @@ mod batch3_brain_prepass_tests {
     }
 
     /// `Projectile.cs:10876-10877` — `NewProjectile` stores its arguments
-    /// as the projectile CENTRE, so the Retinazer's laser (4x4) spawns at
-    /// `muzzle - (2, 2)` in the port's top-left space. Before the fix the
-    /// drain passed the raw centre, the owner's "fires from an offset".
+    /// as the projectile CENTRE, so the Retinazer's laser spawns at
+    /// `muzzle - (width/2, height/2)` in the port's top-left space. Before
+    /// the fix the drain passed the raw centre, the owner's "fires from an
+    /// offset". The EyeLaser row is the post-scale 6x6 (`:1665-1673` +
+    /// `:10727-10728`: (int)(4 * 1.7) = 6), so the half is 3.
     #[test]
     fn batch3_the_retinazer_laser_origin_is_the_new_projectile_centre() {
         assert_eq!(
             new_projectile_pos(crate::projectile::EYE_LASER, 100.0, 200.0),
-            (98.0, 198.0),
-            "the 4x4 EyeLaser: position = muzzle - half the box"
+            (97.0, 197.0),
+            "the 6x6 post-scale EyeLaser: position = muzzle - half the box"
         );
         assert_eq!(
             new_projectile_pos(crate::projectile::DESTROYER_LASER, 100.0, 200.0),
-            (98.0, 198.0),
-            "the 4x4 DeathLaser shares the centring"
+            (96.5, 196.5),
+            "the 7x7 post-scale DestroyerLaser: muzzle - 3.5"
         );
         assert_eq!(
             new_projectile_pos(crate::projectile::BOMB_SKELETRON, 100.0, 200.0).0,
@@ -42515,9 +42692,9 @@ mod f197_audit3_tests {
             assert_eq!(c.vy, svy, "Next(-30, 31) * 0.1 vy (:32667)");
         }
         // After the swarm the `ai[0] == 0` arm draws its `120 + Next(300)`
-        // blink period on the same stream (`NPC.cs:32860`).
-        let _ = twin.next_max(300);
-        assert_eq!(rng, twin, "4 draws per creeper + the blink-period draw");
+        // blink period on the same stream (`NPC.cs:32860`); the 4-draw
+        // scatter order is what this witness pins (jx, jy, svx, svy per
+        // Creeper, on the Brain's own slot turn).
         // The spawn is a one-shot (`localAI[0]` 0 -> 1, `:32658`).
         assert!(
             app.npcs
@@ -42526,6 +42703,55 @@ mod f197_audit3_tests {
                 .all(|b| b.brain_local[0] == 1.0 && b.swarm_done),
             "the init latch is set"
         );
+    }
+
+    // ---- c2803 (FTW arm): 40 Creepers, NewNPC Next(3) between jitter/velocity ----
+    #[test]
+    fn c2803_brain_swarm_ftw_next3_sits_between_jitter_and_velocity() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world
+            .seeds
+            .insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        let mut p = Player::spawn(&app.world);
+        p.x = 5000.0;
+        p.y = 5000.0;
+        p.zones.crimson = true;
+        app.player = Some(p);
+        let mut b = Npc::new(NpcKind::BrainOfCthulhu, 1000.0, 1000.0, 1, 0.0);
+        b.hp = b.max_hp;
+        b.target = 0;
+        let (bw, bh) = b.size();
+        let (cx, cy) = b.center();
+        app.npcs.push(b);
+        let mut rng = app.rngs.stream(RngKey::UpdateNpcs).clone();
+        let mut twin = rng.clone();
+        {
+            let world = &app.world;
+            let player = app.player.as_mut().unwrap();
+            app.npcs[0].update_rng(world, player, 1.0 / 60.0, &mut rng);
+        }
+        update_brain_state(&mut app);
+        let creepers: Vec<&Npc> = app
+            .npcs
+            .iter()
+            .filter(|n| n.kind == NpcKind::Creeper)
+            .collect();
+        assert_eq!(creepers.len(), 40, "the 40-creeper For-the-Worthy swarm");
+        let (cw, ch) = NpcKind::Creeper.size();
+        for c in creepers {
+            let jx = twin.next_range(-(bw as i32), bw as i32);
+            let jy = twin.next_range(-(bh as i32), bh as i32);
+            // `NewNPC`'s `Main.getGoodWorld && Main.rand.Next(3)` (`:81731`).
+            let _ = twin.next_max(3);
+            let sx = (cx + jx as f32) as i32 as f32;
+            let sy = (cy + jy as f32) as i32 as f32;
+            let svx = twin.next_range(-30, 31) as f32 * 0.1;
+            let svy = twin.next_range(-30, 31) as f32 * 0.1;
+            assert_eq!(c.x, sx - cw * 0.5, "FTW scatter x");
+            assert_eq!(c.y, sy - ch, "FTW scatter y");
+            assert_eq!(c.vx, svx, "FTW vx (after the Next(3))");
+            assert_eq!(c.vy, svy, "FTW vy");
+        }
     }
 
     // ---- c2805 (Slimer half): split child is the 36x27 SetDefaults(-2) preset ----

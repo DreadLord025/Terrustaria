@@ -786,7 +786,7 @@ fn drop_duplicate_positions(chests: &mut Vec<WorldChest>) {
 /// order: an out-of-range or banned item becomes air, an over-stack is clamped
 /// to `maxStack`, an unrollable prefix is reset — `Item.FixAgainstExploit`
 /// (`Item.cs:49489-49504`), one decision per item in that order.
-fn fix_loaded_data(chests: &mut [WorldChest]) {
+pub(crate) fn fix_loaded_data(chests: &mut [WorldChest]) {
     for chest in chests.iter_mut().filter(|c| !is_removed(c)) {
         for slot in &mut chest.slots {
             fix_against_exploit(slot);

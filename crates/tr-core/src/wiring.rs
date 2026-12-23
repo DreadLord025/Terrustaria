@@ -3943,7 +3943,7 @@ fn check_2x2_lever(
             let _ = crate::edit::remove_tile(world, cx, cy);
         }
     }
-    drops.push(crate::edit::ObjectDrop {
+    drops.push(crate::edit::ObjectDrop { prefix: None,
         tile_kind: kind,
         x,
         y,

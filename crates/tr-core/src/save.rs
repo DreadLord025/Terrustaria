@@ -2106,14 +2106,11 @@ pub fn parse_with_version(data: &[u8]) -> Result<(World, WorldSide, u32)> {
     if version >= 10 {
         side.npcs = read_npcs_v10(&mut r, version)?;
     }
-    // v11: the saved ore tiers; a pre-v11 file leaves them at the World's
-    // static defaults (`WorldGen.SavedOreTiers` initialisers,
-    // `WorldGen.cs:3221-3236`, re-applied at the generation setup
-    // `:11293-11296`). This is
-    // a port deviation: the C# pre-216 arm resets Copper..Gold to -1
-    // (`WorldFile.cs:2376-2381`) and `LoadWorld` then runs
-    // `CheckSavedOreTiers` (`:746` / `:810-864`) to re-derive them from the
-    // tile counts before the world goes live.
+    // v11: the saved ore tiers; a pre-v11 file carries none, so the C#
+    // pre-216 arm resets Copper..Gold to -1 (`WorldFile.cs:2376-2381`) and
+    // `LoadWorld` then runs `CheckSavedOreTiers` (`:746` / `:810-864`) to
+    // re-derive them from the tile counts — applied at the end of `parse`,
+    // after the tiles are read.
     if version >= 11 {
         if r.u8()? != 0 {
             let mut tiers = [0i32; 7];
@@ -2319,6 +2316,19 @@ pub fn parse_with_version(data: &[u8]) -> Result<(World, WorldSide, u32)> {
     if version >= 23 {
         read_flags_v23(&mut r, &mut world, &mut side, version)?;
     }
+    // `LoadWorld` -> `CheckSavedOreTiers` (`WorldFile.cs:746`, `:810-864`): the
+    // C# pre-216 arm resets Copper..Gold to -1 (`:2376-2381`) and the load
+    // re-derives all four from the tile counts (7/166, 6/167, 9/168, 8/169).
+    // A pre-v11 `.trwld` (or a v11 file whose presence byte was 0) carries no
+    // stored tiers: apply the same reset and re-derivation once the tiles are
+    // in (unconditionally, like `LoadWorld` — all four already set is a no-op).
+    if side.ore_tiers.is_none() {
+        world.ore_tiers.copper = -1;
+        world.ore_tiers.iron = -1;
+        world.ore_tiers.silver = -1;
+        world.ore_tiers.gold = -1;
+    }
+    crate::wld::check_saved_ore_tiers(&mut world);
     world.revision = 0;
     Ok((world, side, version))
 }
@@ -4528,15 +4538,11 @@ mod tests {
     #[test]
     fn dw_2_6_a_v10_payload_loads_default_tiers() {
         // DW-2.6: a v10 payload (the version field patched) carries no ore
-        // section — the World keeps the `World::new` static defaults
-        // (`WorldGen.SavedOreTiers` initialisers, `WorldGen.cs:3221-3236`,
-        // re-applied by the generation setup `:11293-11296`). This is a port
-        // deviation for the pre-v11 `.trwld` arm: the C# pre-216 reset arm
-        // sets Copper..Gold to -1 (`WorldFile.cs:2376-2381`), not 7/6/9/8,
-        // and `LoadWorld` then runs `CheckSavedOreTiers` (`:746`, `:810-864`)
-        // to re-derive the four metals from the tile counts. The app-side
-        // witness `saveglue::tests::dw_2_6_a_v10_world_starts_at_the_static_defaults`
-        // pins the current static-default behaviour until that re-derive lands.
+        // section; the C# pre-216 arm resets Copper..Gold to -1
+        // (`WorldFile.cs:2376-2381`) and `LoadWorld` runs
+        // `CheckSavedOreTiers` (`:746`, `:810-864`), so the four metals
+        // re-derive from the tile counts — a tile-less rig gets the
+        // alternate metals 166/167/168/169 (hardmode tiers stay -1).
         let mut w = World::new("Test".into(), 32, 32);
         let side = WorldSide {
             chests: Vec::new(),
@@ -4554,7 +4560,13 @@ mod tests {
         downgrade(&mut buf, 10);
         let (back, back_side) = parse(&buf).unwrap();
         assert!(back_side.ore_tiers.is_none(), "no section below v11");
-        assert_eq!(back.ore_tiers, crate::ores::SavedOreTiers::new());
+        assert_eq!(back.ore_tiers.copper, 166);
+        assert_eq!(back.ore_tiers.iron, 167);
+        assert_eq!(back.ore_tiers.silver, 168);
+        assert_eq!(back.ore_tiers.gold, 169);
+        assert_eq!(back.ore_tiers.cobalt, -1);
+        assert_eq!(back.ore_tiers.mythril, -1);
+        assert_eq!(back.ore_tiers.adamantite, -1);
     }
 
     #[test]
@@ -5561,5 +5573,78 @@ mod tests {
             format!("{err:#}").contains("seed text length"),
             "unexpected error: {err:#}"
         );
+    }
+
+    #[test]
+    fn v28_side_and_chest_max_items_round_trip() {
+        use crate::wld::sections::town_rooms::WldTownRoom;
+        // C# `SaveChests:1680-1681` writes the live `chest.maxItems`;
+        // `SaveNPCs:1731-1774` writes block A (ShimmeredTownNPCs) and block C
+        // (SavesAndLoads); `SaveTownManager:3447-3451` writes the rooms;
+        // `SaveBestiary:3458-3462` writes kills + sights + chats.
+        let w = World::new("Test".into(), 32, 32);
+        let side = WorldSide {
+            chests: vec![ChestRecord {
+                x: 3,
+                y: 4,
+                name: "Small".into(),
+                slots: vec![ChestItem {
+                    stack: 5,
+                    kind: 9,
+                    prefix: 0,
+                }],
+                max_items: 20,
+            }],
+            npcs: vec![NpcRecord {
+                kind: 17,
+                given_name: "Merchant".into(),
+                x: 16.0,
+                y: 32.0,
+                homeless: false,
+                home_x: 1,
+                home_y: 2,
+                variation_index: 0,
+                homeless_despawn: true,
+            }],
+            shimmered: vec![17, 18],
+            towers: vec![TowerRecord {
+                kind: 7,
+                x: 100.0,
+                y: 200.0,
+            }],
+            town_rooms: vec![WldTownRoom {
+                npc_id: 17,
+                x: 1,
+                y: 2,
+            }],
+            bestiary: vec![BestiaryKill {
+                credit_id: "BlueSlime".into(),
+                kills: 4,
+            }],
+            bestiary_sights: vec!["GreenSlime".into()],
+            bestiary_chats: vec!["Pinky".into()],
+            ..Default::default()
+        };
+        let mut buf = Vec::new();
+        write_world(&mut buf, &w, &side).unwrap();
+        let (_, back) = parse(&buf).unwrap();
+        assert_eq!(back.chests[0].max_items, 20);
+        assert!(back.npcs[0].homeless_despawn);
+        assert_eq!(back.shimmered, vec![17, 18]);
+        assert_eq!(back.towers, side.towers);
+        assert_eq!(back.town_rooms, side.town_rooms);
+        assert_eq!(back.bestiary, side.bestiary);
+        assert_eq!(back.bestiary_sights, vec!["GreenSlime".to_string()]);
+        assert_eq!(back.bestiary_chats, vec!["Pinky".to_string()]);
+        // A v27 file keeps the old defaults (maxItems 40, no v28 side block).
+        let mut old = Vec::new();
+        write_world_at(&mut old, &w, &side, 27).unwrap();
+        let (_, old_back) = parse(&old).unwrap();
+        assert_eq!(old_back.chests[0].max_items, 40);
+        assert!(old_back.shimmered.is_empty());
+        assert!(old_back.towers.is_empty());
+        assert!(old_back.town_rooms.is_empty());
+        assert!(old_back.bestiary_sights.is_empty());
+        assert!(old_back.bestiary_chats.is_empty());
     }
 }

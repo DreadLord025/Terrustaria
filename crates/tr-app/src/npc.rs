@@ -4416,6 +4416,15 @@ pub struct Npc {
     /// The init latch — `ai[0] == 0`'s "no child spawned yet" analog: the
     /// link spawns its child on the first worm pass.
     pub worm_inited: bool,
+    /// Audit 4 c25490 — the EoW head's PREVIOUS-tick displacement, the C#
+    /// `(position - oldPosition)` read at the `AI_006` fade gate
+    /// (`NPC.cs:52875`). `oldPosition` is stamped at `UpdateNPC`'s
+    /// integration tail (`NPC.cs:91735`), so a head (which does not move
+    /// inside AI_006) reads LAST tick's move; the port integrates the head
+    /// inside `worm_head_step`, so `eow_fade_tail` feeds these then stores
+    /// the tick's own delta for the next tick.
+    pub worm_prev_dx: f32,
+    pub worm_prev_dy: f32,
     /// The strike damage a carrier-linked segment defers to its carrier.
     /// `NPC.StrikeNPC_Inner`'s `realLife` arm (`NPC.cs:81374-81378`) puts
     /// the damage on the CARRIER's life — a segment owns none of its own.
@@ -4666,14 +4675,6 @@ pub struct Npc {
     /// (`:41504`). The death pass must not raise `downed_moon_lord` for
     /// them (the vanilla's flag rides the drama's `checkDead` only).
     pub moon_despawn_kill: bool,
-    /// Audit 4 c10585/c10586 — the cheer-expiry termination
-    /// (`NPC.AI_127_Pal` `:43498-43500`: `life = 0; active = false;`) never
-    /// calls `HitEffect` in the C#, unlike the floor-failure termination
-    /// (`:43424-43427`). `style127_step` reports `hit_effect = false` for
-    /// the cheer expiry; the callers set this flag so `world_sim/npcs.rs`'s
-    /// death pre-pass skips `HitEffect` (the 695/696 town-pet smoke burst
-    /// and its 12 gore/RNG draws) for that death only.
-    pub skip_death_hit_effect: bool,
     /// S1-D-3: `NPC.PrepareForDeathAnimation` (`NPC.cs:78032-78038`) - the
     /// `checkDead` moon arms restore `life = lifeMax` + `dontTakeDamage`
     /// and hand the NPC its death phase (the parts `-2` + a True Eye, the
@@ -7637,6 +7638,8 @@ impl Npc {
             seg_index: 0,
             worm_left: 0,
             worm_inited: false,
+            worm_prev_dx: 0.0,
+            worm_prev_dy: 0.0,
             pending_pool_damage: 0,
             wants_leech: false,
             wants_limbs: false,
@@ -8156,6 +8159,21 @@ impl Npc {
         gravity_on: bool,
         player_bottom_y: Option<f32>,
     ) {
+        self.integrate_grounded_collision(world, gravity_on, player_bottom_y, false);
+    }
+
+    /// The shared `NPC.UpdateCollision` tail (`NPC.cs:93805-93863`) behind
+    /// [`Self::integrate_town_collision`] and the grounded branch of
+    /// [`Self::axis_band_integrate_fall`]; `fall_override` carries a
+    /// caller-computed `Collision_DecideFallThroughPlatforms` result (the
+    /// aiStyle-87 outcome) ORed with the C# row decision.
+    fn integrate_grounded_collision(
+        &mut self,
+        world: &World,
+        gravity_on: bool,
+        player_bottom_y: Option<f32>,
+        fall_override: bool,
+    ) {
         let (w, h) = self.size();
         // `NPC.cs:93888-93890` — `oldPosition = position` immediately before
         // the move (`:94085-94087` in `Collision_MoveWhileWet`; I1-14): the
@@ -8205,7 +8223,9 @@ impl Npc {
         // `Collision_MoveNormal` (`:94006-94009`): the velocity clip.
         // `Collision_DecideFallThroughPlatforms` (`NPC.cs:93820`,
         // `NPC.cs:94008` - the result is BOTH `fallThrough` flags).
-        let fall = self.decide_fall_through_platforms_town(world, h, player_bottom_y);
+        let fall = fall_override
+            || self.decide_fall_through_platforms_town(world, h, player_bottom_y)
+            || crate::npc_ai::decide_fall_through_platforms(self);
         let tc = crate::collision::tile_collision(
             world, [self.x, self.y], [self.vx, self.vy], w, h, fall, fall,
         );
@@ -8656,23 +8676,23 @@ impl Npc {
     }
 
     /// `NPC.UpdateNPC_CastLights` (`NPC.cs:93610`): the RNG-bearing flicker
-    /// arms for the ported types 160/209/254-260/634/635 each spend ONE
-    /// `Next(28, 42)` here (type 261 FungiSpore keeps its one
-    /// `fungi_spore_light` draw in `ai_050_spore_family` — the same
-    /// `:93655` row, so it is excluded here to avoid a double draw). The
-    /// draw must stay on this stream or the `UpdateNPCs` order desyncs
+    /// arms for the ported types 160/209/254-261/634/635 each spend ONE
+    /// `Next(28, 42)` here (the FungiSpore 261 rides the same `:93655` band:
+    /// its `Next(28, 42)` is drawn at the UpdateNPC head BEFORE the DoT and
+    /// the `life <= 0` early return, audit 4 c7652/c7653 — no in-arm draw).
+    /// The draw must stay on this stream or the `UpdateNPCs` order desyncs
     /// (finding 13); the 255 is the `Main.mouseTextColor` stand-in the
     /// module documents.
     /// F040 c0863: C# `NPC.cs:93655-93670` gates `(type >= 254 && type
     /// <= 261) || type == 634 || type == 635`; the band's 0.35 scale and
     /// 0.1 / 0.3+n/2 / 0.6+n rgb are identical to the 635 arm of
     /// `cast_flicker_light` (no 160 variation swap), so the ported
-    /// 254-260 (FungiBulb 259 / GiantFungiBulb 260 included) route
-    /// through key 635.
+    /// 254-261 (FungiBulb 259 / GiantFungiBulb 260 / FungiSpore 261
+    /// included) route through key 635.
     fn cast_flicker_lights(&mut self, rng: &mut UnifiedRandom) {
         let flicker_t = self.kind.cs_id() as i32;
         let flicker_key = match flicker_t {
-            254..=260 => 635,
+            254..=261 => 635,
             t => t,
         };
         if matches!(flicker_key, 160 | 209 | 634 | 635) {
@@ -8721,7 +8741,11 @@ impl Npc {
         // NpcBuffContext/DryadBaneInput snapshots (audit 4 p00389 c11736-39).
         let buff_ctx = self.buff_context(world);
         let bane = Self::dryad_bane_input(world);
-        self.update_preamble_with(dt, buff_ctx, bane, None);
+        let buff_flags = self.update_preamble_with(dt, buff_ctx, bane, None);
+        // `UpdateNPC_BuffApplyVFX` (`NPC.cs:91612`) — the per-flag buff dust
+        // pass between the DoT pass and the blood-moon transform (the shimmer
+        // tail already ran inside the preamble and draws no RNG).
+        self.buff_apply_vfx(&buff_flags, world, rng, dust, dust_ctx);
         // A04/s112-1 - `Main.expertMode` is a world fact, but a score of
         // legacy seams still read the `player.buffs.expert_mode` mirror.
         // Stamp the mirror here so every read this tick (AI arms,
@@ -8734,7 +8758,7 @@ impl Npc {
         // `UpdateNPC_SoulDrainDebuff` (`NPC.cs:91609` / `:92214-92242`),
         // then the blood-moon in-place conversion (`:90379` /
         // `:91911-91963`) and the post-DoT `life <= 0` abort (`:90385-90392`).
-        self.soul_drain_tick(player, rng);
+        self.soul_drain_tick(player, world, rng, dust, dust_ctx);
         self.blood_moon_transform(world, player);
         if self.hp <= 0 {
             self.encourage_despawn(0);
@@ -9974,10 +9998,13 @@ impl Npc {
             // A04/s158-1 — `else if (this.aiStyle == 115)` (`NPC.cs:41545-41548`):
             // the Lady Bug (604) / Gold Lady Bug (605) drift.
             115 => self.axis_style115(world, player, rng),
-            // NOTE (finding F4): `NpcKind::DeadlySphere` (467, aiStyle 85)
-            // has no ported machine (`npc_ai_style85.rs` does not exist);
-            // it still falls through to `update_kind_ai`'s `_ => {}` and
-            // stays frozen until the machine is ported.
+            // `else if (this.aiStyle == 85)` (`NPC.cs:37329-37622`) — the
+            // Deadly Sphere (467) plus the Stardust Cell (405) / Brain
+            // Suckler (421). The 405/421 keep their faithful machines; the
+            // 467 runs the generic phase machine (`axis_style85` ->
+            // `update_deadly_sphere`, the `type != 405 && type != 421` C#
+            // arm) instead of falling through to `update_kind_ai`'s no-op.
+            85 => self.axis_style85(world, player, rng),
             // S1-D-4c fallback contract: the arms above claim EVERY aiStyle
             // that has a retired kind arm in `update_kind_ai` (the
             // `unreachable!("aiStyle N rides the style axis")` markers). A
@@ -10001,7 +10028,7 @@ impl Npc {
         // the NEXT tick's AI, exactly like the C#'s player-update strike.
         // I1-6/I1-7 — the post-AI `extraValue` glint draw + the immune
         // decay (`NPC.cs:91659-91716`), before FindFrame.
-        self.post_ai_common(rng);
+        self.post_ai_common(world, rng, dust, dust_ctx);
         self.just_hit = false;
         // W4-d44 wire — the world-read entry: the worm's slope probe
         // resolves against the live world (`NPC.cs:72807-72815`); every
@@ -14555,7 +14582,7 @@ impl Npc {
         ctx: crate::npc_buffs::NpcBuffContext,
         bane: crate::npc_buffs::DryadBaneInput,
         carrier: Option<crate::npc_buffs::NpcDotLife<'_>>,
-    ) {
+    ) -> crate::npc_buffs::NpcBuffFlags {
         // Audit 4 c7477 — the pre-AI gravity latch is per-tick
         // (`UpdateNPC_UpdateGravity`, `NPC.cs:91614`): invalidate the
         // previous tick's value; `pre_ai_gravity` re-arms it before `AI()`.
@@ -14651,25 +14678,696 @@ impl Npc {
         // AFTER `AI()` and the extra-value block, not here: see
         // [`Self::post_ai_common`].
         self.anim += dt;
+        flags
+    }
+
+    /// `UpdateNPC_BuffApplyVFX` (`NPC.cs:92403-92773`): the per-flag buff
+    /// dust/particle/gore pass, run right after the DoT pass and before the
+    /// shimmer tail (`NPC.cs:91611-91613`). The `canDisplayBuffs` gate
+    /// (`:92405`) is false only for the Golem 245-248 rows under
+    /// `getGoodWorld` (`:18052-18066`). Every dust spawns through the
+    /// verbatim `Dust.NewDustDirect` port (`Dust.cs:65-73` → the pressure
+    /// band + six default-block draws + per-type tweak on the caller's
+    /// `UpdateNPCs` stream) in the exact C# order, with the C# post-spawn
+    /// writes; the lightning particle-orchestra arms keep their `Main.rand`
+    /// draws (2 `NextFloat` for `NextVector2Circular` + 2 for
+    /// `NextVector2FromRectangle`) and the loveStruck gore keeps its
+    /// argument + `Gore.NewGore` kicks (the particle/gore bodies are the
+    /// documented visual skip). The shimmer tail stays in
+    /// [`Self::update_preamble_with`]; it draws no RNG.
+    pub(crate) fn buff_apply_vfx(
+        &mut self,
+        flags: &crate::npc_buffs::NpcBuffFlags,
+        world: &World,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
+        use tr_core::particles::Color;
+        // `:92405-92408` — `!canDisplayBuffs` (the FTW Golem rows).
+        if world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+            && matches!(self.kind.cs_id(), 245..=248)
+        {
+            return;
+        }
+        let (fw, fh) = self.size();
+        let width = fw as i32;
+        let height = fh as i32;
+        // `:92409` — `position += netOffset` (undone at `:92805`; only the
+        // dust origins see the offset here).
+        let px = self.x + self.net_offset.x;
+        let py = self.y + self.net_offset.y;
+        let pos = Vec2::new(px, py);
+        let vx = self.vx;
+        let vy = self.vy;
+        // `Entity.Hitbox` for `NextVector2FromRectangle`: the truncated
+        // position + the box (only the two NextFloat draws matter here).
+        let hit_x = px as i32 as f32;
+        let hit_y = py as i32 as f32;
+        let hit_w = width as f32;
+        let hit_h = height as f32;
+        // `NextVector2Circular(1, 1)`: NextVector2Unit (1 NextFloat angle)
+        // then 1 NextFloat radius — 2 draws.
+        let lightning_draws = |rng: &mut UnifiedRandom| {
+            let _ = rng.next_float();
+            let _ = rng.next_float();
+            let _ = rng.next_float();
+            let _ = rng.next_float();
+        };
+        let _ = (hit_x, hit_y, hit_w, hit_h);
+        // `:92410-92417` — markedByEelWhip (BlueLightningSmall).
+        if flags.marked_by_eel_whip && rng.next_max(10) == 0 {
+            lightning_draws(rng);
+        }
+        // `:92418-92425` — blueLightning.
+        if flags.blue_lightning && rng.next_max(10) == 0 {
+            lightning_draws(rng);
+        }
+        // `:92426-92434` — redLightning (RedLightningSmall).
+        if flags.red_lightning && rng.next_max(10) == 0 {
+            lightning_draws(rng);
+        }
+        // `:92435-92442` — markedByScytheWhip (BlackLightningSmall).
+        if flags.marked_by_scythe_whip && rng.next_max(3) == 0 {
+            lightning_draws(rng);
+        }
+        // `:92443-92448` — poisoned: dust 46 at position, 120, 0.2.
+        if flags.poisoned && rng.next_max(30) == 0 {
+            let i = dust.new_dust_direct(
+                rng, dust_ctx, world, pos, width, height, 46, 0.0, 0.0, 120, Color::default(), 0.2,
+            );
+            if let Some(d) = dust.slots_mut().get_mut(i) {
+                d.no_gravity = true;
+                d.fade_in = 1.9;
+            }
+        }
+        // `:92449-92454` — venom: dust 171 at position, 100, 0.5.
+        if flags.venom && rng.next_max(10) == 0 {
+            let i = dust.new_dust_direct(
+                rng, dust_ctx, world, pos, width, height, 171, 0.0, 0.0, 100, Color::default(), 0.5,
+            );
+            if let Some(d) = dust.slots_mut().get_mut(i) {
+                d.no_gravity = true;
+                d.fade_in = 1.5;
+            }
+        }
+        // `:92455-92467` — chlorophyteSpore: dust 157, next(5) < 4, then a
+        // next(4) noGravity/scale roll inside.
+        if flags.chlorophyte_spore && rng.next_max(5) < 4 {
+            let i = dust.new_dust_direct(
+                rng,
+                dust_ctx,
+                world,
+                Vec2::new(px - 2.0, py - 2.0),
+                width + 4,
+                height + 4,
+                157,
+                vx * 0.4,
+                vy * 0.4,
+                180,
+                Color::default(),
+                1.95,
+            );
+            let mut drop_grav = false;
+            if rng.next_max(4) == 0 {
+                drop_grav = true;
+            }
+            if let Some(d) = dust.slots_mut().get_mut(i) {
+                d.no_gravity = !drop_grav;
+                d.velocity *= 0.75;
+                d.velocity.x *= 0.75;
+                d.velocity.y -= 1.0;
+                if drop_grav {
+                    d.scale *= 0.5;
+                }
+            }
+        }
+        // `:92468-92473` — potentAcid: dust 171 at position, 100, 0.5.
+        if flags.potent_acid && rng.next_max(2) == 0 {
+            let i = dust.new_dust_direct(
+                rng, dust_ctx, world, pos, width, height, 171, 0.0, 0.0, 100, Color::default(), 0.5,
+            );
+            if let Some(d) = dust.slots_mut().get_mut(i) {
+                d.no_gravity = true;
+                d.fade_in = 1.5;
+            }
+        }
+        // `:92474-92479` — (bleeding || hemorrhage): dust 5 at position.
+        if (flags.bleeding || flags.hemorrhage) && rng.next_max(2) == 0 {
+            let i = dust.new_dust_direct(
+                rng, dust_ctx, world, pos, width, height, 5, 0.0, 0.0, 0, Color::default(), 1.0,
+            );
+            if let Some(d) = dust.slots_mut().get_mut(i) {
+                d.velocity.y += 0.5;
+                d.velocity *= 0.35;
+            }
+        }
+        // `:92480-92492` — shadowFlame: dust 27, next(5) < 4, inner next(4).
+        if flags.shadow_flame && rng.next_max(5) < 4 {
+            let i = dust.new_dust_direct(
+                rng,
+                dust_ctx,
+                world,
+                Vec2::new(px - 2.0, py - 2.0),
+                width + 4,
+                height + 4,
+                27,
+                vx * 0.4,
+                vy * 0.4,
+                180,
+                Color::default(),
+                1.95,
+            );
+            let mut drop_grav = false;
+            if rng.next_max(4) == 0 {
+                drop_grav = true;
+            }
+            if let Some(d) = dust.slots_mut().get_mut(i) {
+                d.no_gravity = !drop_grav;
+                d.velocity *= 0.75;
+                d.velocity.x *= 0.75;
+                d.velocity.y -= 1.0;
+                if drop_grav {
+                    d.scale *= 0.5;
+                }
+            }
+        }
+        // `:92493-92508` — onFire: next(4) < 3 dust 6, then inner next(4).
+        if flags.on_fire {
+            if rng.next_max(4) < 3 {
+                let i = dust.new_dust_direct(
+                    rng,
+                    dust_ctx,
+                    world,
+                    Vec2::new(px - 2.0, py - 2.0),
+                    width + 4,
+                    height + 4,
+                    6,
+                    vx * 0.4,
+                    vy * 0.4,
+                    100,
+                    Color::default(),
+                    3.5,
+                );
+                let mut drop_grav = false;
+                if rng.next_max(4) == 0 {
+                    drop_grav = true;
+                }
+                if let Some(d) = dust.slots_mut().get_mut(i) {
+                    d.no_gravity = !drop_grav;
+                    d.velocity *= 1.8;
+                    d.velocity.y -= 0.5;
+                    if drop_grav {
+                        d.scale *= 0.5;
+                    }
+                }
+            }
+        }
+        // `:92509-92525` — onFire3: same as onFire.
+        if flags.on_fire3 {
+            if rng.next_max(4) < 3 {
+                let i = dust.new_dust_direct(
+                    rng,
+                    dust_ctx,
+                    world,
+                    Vec2::new(px - 2.0, py - 2.0),
+                    width + 4,
+                    height + 4,
+                    6,
+                    vx * 0.4,
+                    vy * 0.4,
+                    100,
+                    Color::default(),
+                    3.5,
+                );
+                let mut drop_grav = false;
+                if rng.next_max(4) == 0 {
+                    drop_grav = true;
+                }
+                if let Some(d) = dust.slots_mut().get_mut(i) {
+                    d.no_gravity = !drop_grav;
+                    d.velocity *= 1.8;
+                    d.velocity.y -= 0.5;
+                    if drop_grav {
+                        d.scale *= 0.5;
+                    }
+                }
+            }
+        }
+        // `:92526-92541` — daybreak: dust 158, velocity *= 2.8, inner next(4).
+        if flags.daybreak {
+            if rng.next_max(4) < 3 {
+                let i = dust.new_dust_direct(
+                    rng,
+                    dust_ctx,
+                    world,
+                    Vec2::new(px - 2.0, py - 2.0),
+                    width + 4,
+                    height + 4,
+                    158,
+                    vx * 0.4,
+                    vy * 0.4,
+                    100,
+                    Color::default(),
+                    3.5,
+                );
+                let mut drop_grav = false;
+                if rng.next_max(4) == 0 {
+                    drop_grav = true;
+                }
+                if let Some(d) = dust.slots_mut().get_mut(i) {
+                    d.no_gravity = !drop_grav;
+                    d.velocity *= 2.8;
+                    d.velocity.y -= 0.5;
+                    if drop_grav {
+                        d.scale *= 0.5;
+                    }
+                }
+            }
+        }
+        // `:92542-92556` — betsysCurse: dust 55, next(4) < 3.
+        if flags.betsys_curse {
+            if rng.next_max(4) < 3 {
+                let i = dust.new_dust_direct(
+                    rng,
+                    dust_ctx,
+                    world,
+                    Vec2::new(px - 2.0, py - 2.0),
+                    width + 4,
+                    height + 4,
+                    55,
+                    vx * 0.4,
+                    vy * 0.4,
+                    100,
+                    Color::default(),
+                    3.5,
+                );
+                if let Some(d) = dust.slots_mut().get_mut(i) {
+                    d.no_gravity = false;
+                    d.scale = 0.9;
+                    d.color = Color::new(0, 0, 180, 255);
+                    d.velocity *= 2.8;
+                    d.velocity.y -= 1.5;
+                    d.velocity *= 0.2;
+                }
+            }
+        }
+        // `:92557-92580` — oiled: next(3) != 0, inner next(2) spawns dust 4,
+        // then two next(2) alpha rolls.
+        if flags.oiled && rng.next_max(3) != 0 {
+            if rng.next_max(2) == 0 {
+                let i = dust.new_dust_direct(
+                    rng,
+                    dust_ctx,
+                    world,
+                    Vec2::new(px - 2.0, py - 2.0),
+                    width + 4,
+                    height + 2,
+                    4,
+                    0.0,
+                    0.0,
+                    175,
+                    Color::new(0, 0, 0, 250),
+                    1.4,
+                );
+                let _ = rng.next_max(2);
+                let _ = rng.next_max(2);
+                if let Some(d) = dust.slots_mut().get_mut(i) {
+                    d.no_light = true;
+                    d.velocity *= 0.2;
+                    d.velocity.y += 0.2;
+                    d.velocity += Vec2::new(vx, vy);
+                }
+            }
+        }
+        // `:92581-92587` — dryadWard: velocity.X != 0 gates the next(4).
+        if flags.dryad_ward && vx != 0.0 && rng.next_max(4) == 0 {
+            let i = dust.new_dust_direct(
+                rng,
+                dust_ctx,
+                world,
+                Vec2::new(px - 2.0, py + height as f32 - 2.0),
+                width + 4,
+                4,
+                163,
+                vx * 0.4,
+                vy * 0.4,
+                100,
+                Color::default(),
+                1.5,
+            );
+            if let Some(d) = dust.slots_mut().get_mut(i) {
+                d.no_gravity = true;
+                d.no_light = true;
+                d.velocity *= 0.0;
+            }
+        }
+        // `:92588-92594` — dryadBane: next(4) == 0, dust 163, then the
+        // velocity.nextFloat roll.
+        if flags.dryad_bane && rng.next_max(4) == 0 {
+            let i = dust.new_dust_direct(
+                rng,
+                dust_ctx,
+                world,
+                Vec2::new(px - 2.0, py),
+                width + 4,
+                height,
+                163,
+                vx * 0.4,
+                vy * 0.4,
+                100,
+                Color::default(),
+                1.5,
+            );
+            let roll = rng.next_float() * 4.0 - 2.0;
+            if let Some(d) = dust.slots_mut().get_mut(i) {
+                d.no_gravity = true;
+                d.velocity.x *= roll;
+                d.velocity.y *= 0.0;
+                d.no_light = true;
+            }
+        }
+        // `:92595-92604` — loveStruck: next(5) == 0, the vector pair, the
+        // gore constructor args (width/height/Next(3,6)/Next(40,121)) and
+        // Gore.NewGore's own two kicks (Gore.cs:1401-1402). Visual skip.
+        if flags.love_struck && rng.next_max(5) == 0 {
+            let _ = rng.next_range(-10, 11);
+            let _ = rng.next_range(-10, 11);
+            let _ = rng.next_max(width + 1);
+            let _ = rng.next_max(height + 1);
+            let _ = rng.next_range(3, 6);
+            let _ = rng.next_range(40, 121);
+            // Gore.NewGore (Gore.cs:1395-1402), Type 331: two velocity kicks.
+            let _ = rng.next_range(10, 31);
+            let _ = rng.next_range(-20, 21);
+        }
+        // `:92605-92615` — stinky: next(5) == 0, vector pair + Next(3,5),
+        // then dust 188 at position.
+        if flags.stinky && rng.next_max(5) == 0 {
+            let _ = rng.next_range(-10, 11);
+            let _ = rng.next_range(-10, 11);
+            let _ = rng.next_range(3, 5);
+            let i = dust.new_dust_direct(
+                rng,
+                dust_ctx,
+                world,
+                pos,
+                width,
+                height,
+                188,
+                vx,
+                vy,
+                100,
+                Color::default(),
+                1.5,
+            );
+            if let Some(d) = dust.slots_mut().get_mut(i) {
+                d.velocity *= 0.1;
+                d.velocity.y -= 0.5;
+            }
+        }
+        // `:92616-92654` — dripping: next(4) != 0, next(2) picks the 211
+        // dust 0.8 / 1.1 arm, then two next(2) alpha rolls.
+        if flags.dripping && rng.next_max(4) != 0 {
+            if rng.next_max(2) == 0 {
+                let i = dust.new_dust_direct(
+                    rng,
+                    dust_ctx,
+                    world,
+                    Vec2::new(px - 2.0, py - 2.0),
+                    width + 4,
+                    height + 2,
+                    211,
+                    0.0,
+                    0.0,
+                    50,
+                    Color::default(),
+                    0.8,
+                );
+                let _ = rng.next_max(2);
+                let _ = rng.next_max(2);
+                if let Some(d) = dust.slots_mut().get_mut(i) {
+                    d.no_light = true;
+                    d.velocity *= 0.2;
+                    d.velocity.y += 0.2;
+                    d.velocity += Vec2::new(vx, vy);
+                }
+            } else {
+                let i = dust.new_dust_direct(
+                    rng,
+                    dust_ctx,
+                    world,
+                    Vec2::new(px - 2.0, py - 2.0),
+                    width + 8,
+                    height + 8,
+                    211,
+                    0.0,
+                    0.0,
+                    50,
+                    Color::default(),
+                    1.1,
+                );
+                let _ = rng.next_max(2);
+                let _ = rng.next_max(2);
+                if let Some(d) = dust.slots_mut().get_mut(i) {
+                    d.no_light = true;
+                    d.no_gravity = true;
+                    d.velocity *= 0.2;
+                    d.velocity.y += 1.0;
+                    d.velocity += Vec2::new(vx, vy);
+                }
+            }
+        }
+        // `:92655-92678` — tipsy: next(4) == 0, next(2) spawns dust 4, then
+        // two next(2) alpha rolls.
+        if flags.tipsy && rng.next_max(4) == 0 {
+            if rng.next_max(2) == 0 {
+                let i = dust.new_dust_direct(
+                    rng,
+                    dust_ctx,
+                    world,
+                    Vec2::new(px - 2.0, py - 2.0),
+                    width + 4,
+                    height + 2,
+                    4,
+                    0.0,
+                    0.0,
+                    75,
+                    Color::new(245, 200, 30, 155),
+                    0.9,
+                );
+                let _ = rng.next_max(2);
+                let _ = rng.next_max(2);
+                if let Some(d) = dust.slots_mut().get_mut(i) {
+                    d.no_light = true;
+                    d.velocity *= 0.2;
+                    d.velocity.y += 0.2;
+                    d.velocity += Vec2::new(vx, vy);
+                }
+            }
+        }
+        // `:92679-92702` — drippingSlime: next(4) != 0, next(2) dust 4, two
+        // next(2) alpha rolls.
+        if flags.dripping_slime && rng.next_max(4) != 0 {
+            if rng.next_max(2) == 0 {
+                let i = dust.new_dust_direct(
+                    rng,
+                    dust_ctx,
+                    world,
+                    Vec2::new(px - 2.0, py - 2.0),
+                    width + 4,
+                    height + 2,
+                    4,
+                    0.0,
+                    0.0,
+                    175,
+                    Color::new(0, 80, 255, 100),
+                    1.4,
+                );
+                let _ = rng.next_max(2);
+                let _ = rng.next_max(2);
+                if let Some(d) = dust.slots_mut().get_mut(i) {
+                    d.no_light = true;
+                    d.velocity *= 0.2;
+                    d.velocity.y += 0.2;
+                    d.velocity += Vec2::new(vx, vy);
+                }
+            }
+        }
+        // `:92703-92725` — drippingSparkleSlime: next(4) != 0, next(2)
+        // dust 243, two next(2) alpha rolls.
+        if flags.dripping_sparkle_slime && rng.next_max(4) != 0 {
+            if rng.next_max(2) == 0 {
+                let i = dust.new_dust_direct(
+                    rng,
+                    dust_ctx,
+                    world,
+                    Vec2::new(px - 2.0, py - 2.0),
+                    width + 4,
+                    height + 2,
+                    243,
+                    0.0,
+                    0.0,
+                    150,
+                    Color::default(),
+                    1.0,
+                );
+                let _ = rng.next_max(2);
+                let _ = rng.next_max(2);
+                if let Some(d) = dust.slots_mut().get_mut(i) {
+                    d.no_light = true;
+                    d.velocity *= 0.2;
+                    d.velocity.y += 0.2;
+                    d.velocity += Vec2::new(vx, vy);
+                }
+            }
+        }
+        // `:92726-92741` — onFrostBurn: dust 135, next(4) < 3, inner next(4).
+        if flags.on_frost_burn {
+            if rng.next_max(4) < 3 {
+                let i = dust.new_dust_direct(
+                    rng,
+                    dust_ctx,
+                    world,
+                    Vec2::new(px - 2.0, py - 2.0),
+                    width + 4,
+                    height + 4,
+                    135,
+                    vx * 0.4,
+                    vy * 0.4,
+                    100,
+                    Color::default(),
+                    3.5,
+                );
+                let mut drop_grav = false;
+                if rng.next_max(4) == 0 {
+                    drop_grav = true;
+                }
+                if let Some(d) = dust.slots_mut().get_mut(i) {
+                    d.no_gravity = !drop_grav;
+                    d.velocity *= 1.8;
+                    d.velocity.y -= 0.5;
+                    if drop_grav {
+                        d.scale *= 0.5;
+                    }
+                }
+            }
+        }
+        // `:92742-92757` — onFrostBurn2: same dust 135 block.
+        if flags.on_frost_burn2 {
+            if rng.next_max(4) < 3 {
+                let i = dust.new_dust_direct(
+                    rng,
+                    dust_ctx,
+                    world,
+                    Vec2::new(px - 2.0, py - 2.0),
+                    width + 4,
+                    height + 4,
+                    135,
+                    vx * 0.4,
+                    vy * 0.4,
+                    100,
+                    Color::default(),
+                    3.5,
+                );
+                let mut drop_grav = false;
+                if rng.next_max(4) == 0 {
+                    drop_grav = true;
+                }
+                if let Some(d) = dust.slots_mut().get_mut(i) {
+                    d.no_gravity = !drop_grav;
+                    d.velocity *= 1.8;
+                    d.velocity.y -= 0.5;
+                    if drop_grav {
+                        d.scale *= 0.5;
+                    }
+                }
+            }
+        }
+        // `:92758-92773` — onFire2: dust 75, next(4) < 3, inner next(4).
+        if flags.on_fire2 {
+            if rng.next_max(4) < 3 {
+                let i = dust.new_dust_direct(
+                    rng,
+                    dust_ctx,
+                    world,
+                    Vec2::new(px - 2.0, py - 2.0),
+                    width + 4,
+                    height + 4,
+                    75,
+                    vx * 0.4,
+                    vy * 0.4,
+                    100,
+                    Color::default(),
+                    3.5,
+                );
+                let mut drop_grav = false;
+                if rng.next_max(4) == 0 {
+                    drop_grav = true;
+                }
+                if let Some(d) = dust.slots_mut().get_mut(i) {
+                    d.no_gravity = !drop_grav;
+                    d.velocity *= 1.8;
+                    d.velocity.y -= 0.5;
+                    if drop_grav {
+                        d.scale *= 0.5;
+                    }
+                }
+            }
+        }
     }
 
     /// `NPC.UpdateNPC`'s post-`AI()` block: the `extraValue > 0` coin glint
-    /// RNG draw (`NPC.cs:90425-90451`, dust body is the visual skip) and
-    /// the per-owner i-frame decay (`:90452-90458`). I1-6/I1-7.
-    pub(crate) fn post_ai_common(&mut self, rng: &mut UnifiedRandom) {
+    /// dust (`NPC.cs:91659-91685`) and the per-owner i-frame decay
+    /// (`:90452-90458`). I1-6/I1-7. The glint spawns dust 244-247 through the
+    /// verbatim `Dust.NewDust` port (`Dust.cs:76-263`: pressure band + six
+    /// default draws) on the caller's `UpdateNPCs` stream when the
+    /// `Main.rand.Next((int)num8)` gate hits 0.
+    pub(crate) fn post_ai_common(
+        &mut self,
+        world: &World,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
+        // `Main.netMode != 2 && extraValue > 0` (`:91659`): single-player
+        // port, the server guard folds true.
         if self.extra_value > 0 {
-            // `:90427-90443` — the band selects dust 244/245/246/247 and the
-            // 30 / 22.5 / 15 / 7 tick divisor. The `Main.rand.Next((int)num8)`
-            // draw MUST run even though the dust is a visual skip.
+            let mut num7 = 244i32;
             let mut num8 = 30.0f32;
             if self.extra_value >= 1_000_000 {
+                num7 = 247;
                 num8 *= 0.25;
             } else if self.extra_value >= 10_000 {
+                num7 = 246;
                 num8 *= 0.5;
             } else if self.extra_value >= 100 {
+                num7 = 245;
                 num8 *= 0.75;
             }
-            let _ = rng.next_range(0, num8 as i32);
+            if rng.next_range(0, num8 as i32) == 0 {
+                let (fw, fh) = self.size();
+                let pos = Vec2::new(self.x + self.net_offset.x, self.y + self.net_offset.y);
+                let idx = dust.new_dust(
+                    rng,
+                    dust_ctx,
+                    world,
+                    pos,
+                    fw as i32,
+                    fh as i32,
+                    num7,
+                    0.0,
+                    0.0,
+                    254,
+                    tr_core::particles::Color::default(),
+                    0.25,
+                );
+                if let Some(d) = dust.slots_mut().get_mut(idx) {
+                    d.velocity *= 0.1;
+                }
+            }
         }
         for v in self.immune.iter_mut() {
             if *v > 0 {
@@ -14680,10 +15378,19 @@ impl Npc {
 
     /// `UpdateNPC_SoulDrainDebuff` (`NPC.cs:92214-92242`): a `soulDrain`
     /// NPC within 1100 px of a player wielding the Spirit Flame (3006) who
-    /// is mid-swing increments `Player.soulDrain` and draws the dust RNG
-    /// ladder (the dust body itself is the documented visual skip). The
-    /// port carries one session player (the local `Main.myPlayer`).
-    pub(crate) fn soul_drain_tick(&mut self, player: &mut Player, rng: &mut UnifiedRandom) {
+    /// is mid-swing increments `Player.soulDrain`, rolls `Next(3) != 0`, then
+    /// draws the two ±100 offsets, spawns `Dust.NewDust(center, 1, 1, 235)`
+    /// (the pressure band + six internal draws, `Dust.cs:160-197`) and only
+    /// then draws the `Next(70, 85)` scale — in the C# order. The port
+    /// carries one session player (the local `Main.myPlayer`, slot 0).
+    pub(crate) fn soul_drain_tick(
+        &mut self,
+        player: &mut Player,
+        world: &World,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
         if !self.soul_drain {
             return;
         }
@@ -14697,11 +15404,31 @@ impl Npc {
         {
             player.soul_drain += 1;
             if rng.next_range(0, 3) != 0 {
-                // The two ±100 offsets and the Next(70, 85) scale draw must
-                // run on the UpdateNPCs stream even with the dust skipped.
-                let _ = rng.next_range(-100, 100);
-                let _ = rng.next_range(-100, 100);
-                let _ = rng.next_range(70, 85);
+                let (mx, my) = self.center();
+                let mut center = Vec2::new(mx, my);
+                center.x += rng.next_range(-100, 100) as f32 * 0.05;
+                center.y += rng.next_range(-100, 100) as f32 * 0.05;
+                center += Vec2::new(self.vx, self.vy);
+                let idx = dust.new_dust(
+                    rng,
+                    dust_ctx,
+                    world,
+                    center,
+                    1,
+                    1,
+                    235,
+                    0.0,
+                    0.0,
+                    0,
+                    tr_core::particles::Color::default(),
+                    1.0,
+                );
+                let scale = rng.next_range(70, 85) as f32 * 0.01;
+                if let Some(d) = dust.slots_mut().get_mut(idx) {
+                    d.velocity *= 0.0;
+                    d.scale = scale;
+                    d.fade_in = 1.0; // `i + 1`, the local player slot 0
+                }
             }
         }
     }
@@ -14900,6 +15627,8 @@ impl Npc {
         // `:81090-81091` — the PRE-defaults life pair.
         let num = self.hp;
         let num2 = self.max_hp;
+        // `:81068` — `flag = value == 0f` (restored to 0 after the defaults).
+        let zero_value = self.value() == 0.0;
         // `:81092-81095` — `withReposition`: the bottom edge held across
         // the defaults swap (`position.Y += height` BEFORE, `-= height`
         // AFTER, `:81097-81100`).
@@ -14910,6 +15639,15 @@ impl Npc {
         // the ai/localAI zero loops, ClearTarget's 255 + oldTarget latch
         // and the frame reset.
         self.kind = new_kind;
+        // `:82082-82085` — the zero-value restore. The corrupt/crimson
+        // critters set `value = 500f` in SetDefaults, so a zero-value source
+        // (Bunny 46 / Goldfish 55 / Penguin 148) keeps value 0 through
+        // `value_override`; a non-zero source takes the new kind's row.
+        self.value_override = if keep_zero_value { Some(0.0) } else { None };
+        // SetDefaults rewrites `damage`/`defense` with the new kind's rows —
+        // drop any stale AI-written override so the kind defaults apply.
+        self.damage_override = None;
+        self.defense_override = None;
         self.trail_len = new_kind.trail_cache_length();
         self.old_pos = [Vec2::ZERO; 60];
         self.old_rot = [0.0; 60];
@@ -14952,6 +15690,40 @@ impl Npc {
             NpcKind::TruffleWorm | NpcKind::TruffleWormDigger
         );
         self.rotation = 0.0;
+        // Audit 4 c7645/c7646 — `SetDefaults` resets the stat rows and its
+        // tail runs `ScaleStats(spawnparams.playerCountForMultiplayerDifficulty
+        // Override, spawnparams.difficultyOverride)` then `life = lifeMax`
+        // (`NPC.cs:17857-17901`, `:18190-18213`). Clear the scaling latch
+        // and every per-kind override so the new kind's lifeMax/damage/
+        // defense/knockbackResist are rescaled from ITS base rows (never the
+        // old kind's scaled overrides), then run the port's `ScaleStats`
+        // BEFORE the integer life share below.
+        self.kb_resist_override = None;
+        self.damage_override = None;
+        self.defense_override = None;
+        self.value_override = None;
+        self.difficulty_damage = None;
+        self.difficulty_kb = None;
+        self.difficulty_scaled = false;
+        // `NPC.cs:8582` — `timeLeft = activeTime` (750).
+        self.despawn_timer = Self::ACTIVE_TIME;
+        // `NPC.cs:17862-17882` — the kind's `DebuffImmunitySets` rows (+ the
+        // 20/30/375, 69/36 derivations and the 353 ShimmerImmunity row).
+        self.buffs.buff_immune = crate::npc_buffs::NpcBuffs::for_kind(new_kind).buff_immune;
+        // `Main.Difficulty` (`Main.cs:2901-2926`): the Journey override
+        // (mirrored on the player) + the FTW bump, the sim's `scale_strength`.
+        let ftw = world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        let scale_strength = player
+            .game_mode_difficulty_override
+            .map(|v| v + if ftw { 1.0 } else { 0.0 });
+        self.apply_scale_stats(world, scale_strength, &[]);
+        self.difficulty_scaled = true;
+        // `NPC.cs:82082-82085` — a zero pre-transform value stays zero.
+        if zero_value {
+            self.value_override = Some(0.0);
+        }
         let (_, new_h) = self.size();
         self.y -= new_h;
         // `:81101` — Transform re-picks the target after the defaults.
@@ -15086,8 +15858,9 @@ impl Npc {
             players: &players,
             crimson_boss_center: crate::npc_ai_style55::brain_anchor(world),
             // A20/s112 — `Main.expertMode` from the world GameMode (the
-            // `player.buffs.expert_mode` mirror is never written in
-            // production, so the Creeper's lunge roll read a dead flag).
+            // `player.buffs.expert_mode` mirror is stamped from
+            // `npc_expert_mode(world)` each tick in `Npc::update_style_axis`
+            // and in `world_sim/player.rs:976-985`).
             expert_mode: npc_expert_mode(world),
             get_good_world: world
                 .seeds
@@ -15145,20 +15918,10 @@ impl Npc {
             ticker: 0,
         };
         // The session player is slot 0 (the `TargetCandidate` shape the
-        // zombie/spaz arms feed `npc_target::target_closest`).
-        let cand = crate::npc_target::TargetCandidate {
-            active: true,
-            dead: player.dead,
-            ghost: false,
-            x: player.x,
-            y: player.y,
-            width: crate::player::WIDTH as i32,
-            height: crate::player::HEIGHT as i32,
-            aggro: 0,
-            item_animation: player.frame_inputs.swing_anim as i32,
-            npc_type_no_aggro: false,
-            tank_pet: None,
-        };
+        // zombie/spaz arms feed `npc_target::target_closest`) — the live
+        // candidate: player.width/height, aggro, swing_active and the
+        // per-kind npcTypeNoAggro (audit 4 c7650, `NPC.cs:78637-78703`).
+        let cand = crate::npc_target::session_candidate_for(player, self.kind);
         // The kind-keyed dispatch: 128 → style35_step, 130 → style34_step,
         // 131 → style36_step. RNG: only the cannon/laser draw, exactly two
         // `Next(-40, 41)` (X then Y) per FIRED shot (`:28669-28670` /
@@ -15343,12 +16106,10 @@ impl Npc {
         // `:92384` — the `Next(28, 42)` light draw is gated to
         // `type >= 254 && type <= 261`; only the type-261 FungiSpore in this
         // arm qualifies (the Spore 265 is outside the band and draws nothing).
-        if self.kind == NpcKind::FungiSpore {
-            let (w, h) = self.size();
-            let (lx, ly, rgb) =
-                crate::npc_ai_style50::fungi_spore_light(self.x, self.y, (w, h), 255, rng);
-            self.wants_ai_light.push((lx, ly, rgb));
-        }
+        // Audit 4 c7652/c7653: the FungiSpore's `UpdateNPC_CastLights`
+        // `Next(28, 42)` (`NPC.cs:91585` → `:93655-93670`) is drawn in
+        // `cast_flicker_lights` before the preamble/DoT and the `hp <= 0`
+        // early return, so it is NOT drawn here.
         let players = [crate::npc_target::session_candidate(player)];
         let outcome = crate::npc_ai_style50::ai_style50(
             self,
@@ -15538,8 +16299,8 @@ impl Npc {
         }
         let env = FishronEnv {
             // The port's expert flag rides the player buff (the style31
-            // wiring's convention); single-difficulty normal until the
-            // difficulty system lands.
+            // wiring's convention); `player.buffs.expert_mode` is stamped
+            // from `Main.Difficulty` every tick (`world_sim/player.rs`).
             expert: player.buffs.expert_mode,
             player_cx: pcx,
             player_cy: pcy,
@@ -16404,24 +17165,31 @@ impl Npc {
         no_gravity: bool,
         fall: bool,
     ) {
+        // `NPC.cs:91704-91715` — gravity (`!noGravity`) and the ±0.005 X
+        // dead-band run BEFORE the `noTileCollide` split (`:91729-91742`),
+        // so a noTileCollide body with `noGravity == false` still falls
+        // (Big Mimic attack-roll / state-7 fade; A4 c7699-c7702).
+        if !no_gravity {
+            self.apply_depth_gravity(world);
+        }
+        if (self.vx as f64) < 0.005 && (self.vx as f64) > -0.005 {
+            self.vx = 0.0;
+        }
         if no_tile_collide {
             self.old_x = self.x;
             self.old_y = self.y;
             self.old_direction = self.facing;
             self.integrate_no_tile_collide(world);
         } else {
-            // The per-tick `noGravity` the AI head returns is authoritative:
-            // C# style 17 sets `noGravity = false` on the perch tick
-            // (NPC.cs:24171) even though the Vulture kind's static row reads
-            // `noGravity` true for its flight ticks. Every static caller
-            // already passes `self.kind.no_gravity()`, so only the per-tick
-            // machines change (a04-s074-3).
-            if !no_gravity {
-                self.apply_depth_gravity(world);
-            }
-            let (w, h) = self.size();
-            self.stamp_wet(world, w, h);
-            self.integrate_flyer_collision_fall(world, fall);
+            // `NPC.cs:93805-93863` — the full grounded `UpdateCollision` tail
+            // (`Collision_WalkDownSlopes`, wet probe,
+            // `DecideFallThroughPlatforms`, `TileCollision(fall, fall)`,
+            // dry/wet move, `MoveSlopesAndStairFall` → `SlopeCollision`); the
+            // flyer AABB probe never ran slope movement (A4 c7698). The
+            // per-tick `noGravity` the arm returns is authoritative, and the
+            // C# rule rows (`NPC.cs:94200-94333`) decide `fall` (A4 c7697).
+            let fall = fall || crate::npc_ai::decide_fall_through_platforms(self);
+            self.integrate_grounded_collision(world, false, None, fall);
         }
     }
 
@@ -16435,8 +17203,9 @@ impl Npc {
     /// `ApplyTileCollision` then runs the sandshark collision and the
     /// dry/wet move picks `Collision_MoveWhileDry` (`:93874-93891`) or
     /// `Collision_MoveWhileWet` (`:94068-94088`, per-liquid slowdown).
-    /// `fall` is `Collision_DecideFallThroughPlatforms()` — for a
-    /// non-aiStyle-7 body it stays false (the port's platform fold).
+    /// `fall` is `Collision_DecideFallThroughPlatforms()` — TRUE for the
+    /// sharks 542-545 (`NPC.cs:94279-94282`), so `AdvancedTileCollision`
+    /// receives `(fall, fall) = (true, true)`.
     fn sandshark_move_tail(&mut self, world: &World) {
         // `NPC.cs:91704-91715` — gravity, then the unconditional X
         // dead-band, before `UpdateCollision`.
@@ -16447,6 +17216,21 @@ impl Npc {
             self.vx = 0.0;
         }
         let (w, h) = self.size();
+        // `NPC.cs:93807` — `Collision_WalkDownSlopes` is the first step of
+        // `UpdateCollision` (A4 c7703/c7704). The gate is
+        // `velocity.Y == gravity`; the sharks are noGravity so it rarely
+        // fires, but the call must still be present.
+        let gravity = self.depth_gravity(world);
+        let slope_v = crate::collision::walk_down_slope(
+            world,
+            [self.x, self.y],
+            [self.vx, self.vy],
+            w,
+            h,
+            gravity,
+        );
+        self.vx = slope_v[0];
+        self.vy = slope_v[1];
         // `NPC.cs:93808-93815` — `Collision_LavaCollision` /
         // `Collision_WaterCollision` re-probe at the current position,
         // write `wet` and latch honey/shimmer (a dry probe clears them).
@@ -16870,10 +17654,215 @@ impl Npc {
         self.axis_band_integrate(world, self.kind.no_tile_collide(), self.kind.no_gravity());
     }
 
+    /// The `AI()` aiStyle-85 arm (`NPC.cs:37329-37622`) — the three ported
+    /// kinds: the Stardust Cell big (405) and the Brain Suckler (421) keep
+    /// their faithful machines (`update_stardust_cell_big` /
+    /// `update_brain_suckler`); the Deadly Sphere (467) runs the generic
+    /// `type != 405 && type != 421` phase machine (`update_deadly_sphere`).
+    fn axis_style85(
+        &mut self,
+        world: &World,
+        player: &mut Player,
+        rng: &mut UnifiedRandom,
+    ) {
+        match self.kind {
+            NpcKind::StardustCellBig => self.update_stardust_cell_big(world, player),
+            NpcKind::BrainSuckler => self.update_brain_suckler(world, player, rng),
+            _ => self.update_deadly_sphere(world, player),
+        }
+    }
+
+    /// `AI()`'s aiStyle-85 generic arm (`NPC.cs:37329-37596`) — the Deadly
+    /// Sphere (467, `type != 405 && type != 421`). Phase 0 (`:37332-37388`)
+    /// TargetClosest + the CanHit sight / 800-px blind-charge / X-Y waypoint
+    /// probes and the 0.5 drift; phase 1 (`:37390-37434`) the 5.5-px
+    /// approach over the 50-tick blend (no 421 attach arm); phase 2
+    /// (`:37436-37455`) the 3-px blind charge (`noTileCollide = true`); phase
+    /// 3 (`:37456-37480`) the 2-px waypoint homing; phase 4 (`:37481-37544`)
+    /// the 2-px bounce with the 180-tick re-probe and the 5-tick corner
+    /// probe. The `:37593-37596` `return` ends AI() for 467 before the
+    /// 405/421 sibling separation; `UpdateNPC`'s tail (`:91704-91742`) still
+    /// runs — noGravity (SetDefaults `:15600-15612`) plus UpdateCollision,
+    /// or the raw move in the phase-2 `noTileCollide` tick.
+    fn update_deadly_sphere(&mut self, world: &World, player: &Player) {
+        let (w, h) = self.size();
+        let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
+        let (pcx, pcy) = player.center();
+        let sight = crate::projectile::can_hit(world, cx, cy, 1.0, 1.0, pcx, pcy, 1.0, 1.0);
+        let hit = |ax: f32, ay: f32, bx: f32, by: f32| {
+            crate::projectile::can_hit(world, ax, ay, 1.0, 1.0, bx, by, 1.0, 1.0)
+        };
+        let mut no_tile_collide = false;
+        if self.ai[0] == 0.0 {
+            // `:37332-37388` — phase 0.
+            crate::npc_target::target_closest(
+                self,
+                world,
+                &[crate::npc_target::session_candidate(player)],
+                true,
+                85,
+                0,
+            );
+            if sight {
+                self.ai[0] = 1.0;
+            } else {
+                // `vector155 = player.Center - Center; Y -= height / 4`.
+                let (vx155, vy155) = (pcx - cx, pcy - cy - player.height * 0.25);
+                let len155 = (vx155 * vx155 + vy155 * vy155).sqrt();
+                if len155 > 800.0 {
+                    self.ai[0] = 2.0;
+                } else {
+                    // `center32 = Center; center32.X = player.Center.X`.
+                    let x_only = (pcx, cy);
+                    let xdist = (pcx - cx).abs();
+                    if xdist > 8.0 && hit(cx, cy, x_only.0, x_only.1) {
+                        self.ai[0] = 3.0;
+                        self.ai[1] = x_only.0;
+                        self.ai[2] = x_only.1;
+                        // `center33 = Center; center33.Y = player.Center.Y`.
+                        let y_only = (cx, pcy);
+                        if xdist > 8.0
+                            && hit(cx, cy, y_only.0, y_only.1)
+                            && hit(y_only.0, y_only.1, player.x, player.y)
+                        {
+                            self.ai[0] = 3.0;
+                            self.ai[1] = y_only.0;
+                            self.ai[2] = y_only.1;
+                        }
+                    } else {
+                        let y_only = (cx, pcy);
+                        if (pcy - cy).abs() > 8.0 && hit(cx, cy, y_only.0, y_only.1) {
+                            self.ai[0] = 3.0;
+                            self.ai[1] = y_only.0;
+                            self.ai[2] = y_only.1;
+                        }
+                    }
+                    if self.ai[0] == 0.0 {
+                        self.local_ai[0] = 0.0;
+                        let d = len155.max(0.001);
+                        self.vx += vx155 / d * 0.5;
+                        self.vy += vy155 / d * 0.5;
+                        self.ai[0] = 4.0;
+                        self.ai[1] = 0.0;
+                    }
+                }
+            }
+        } else if self.ai[0] == 1.0 {
+            // `:37390-37434` — phase 1 (the 405 8-px / 421 attach rows excluded).
+            self.rotation += self.facing as f32 * 0.3;
+            let (dx, dy) = (pcx - cx, pcy - cy);
+            let len = (dx * dx + dy * dy).sqrt();
+            let speed = 5.5 + len / 100.0;
+            let d = len.max(0.001);
+            let (tx, ty) = (dx / d * speed, dy / d * speed);
+            self.vx = (self.vx * 49.0 + tx) / 50.0;
+            self.vy = (self.vy * 49.0 + ty) / 50.0;
+            if !sight {
+                self.ai[0] = 0.0;
+                self.ai[1] = 0.0;
+            }
+        } else if self.ai[0] == 2.0 {
+            // `:37436-37455` — phase 2: `noTileCollide = true` (kept for the
+            // UpdateNPC tail even if the exit below flips ai[0] back to 0),
+            // the 3-px aim over the 3-tick blend.
+            self.rotation = self.vx * 0.1;
+            no_tile_collide = true;
+            let (dx, dy) = (pcx - cx, pcy - cy);
+            let len = (dx * dx + dy * dy).sqrt();
+            let d = len.max(0.001);
+            self.vx = (self.vx * 2.0 + dx / d * 3.0) / 3.0;
+            self.vy = (self.vy * 2.0 + dy / d * 3.0) / 3.0;
+            if len < 600.0
+                && !crate::player::Player::solid_collision(world, self.x, self.y, w, h)
+            {
+                self.ai[0] = 0.0;
+            }
+        } else if self.ai[0] == 3.0 {
+            // `:37456-37480` — phase 3: the 2-px waypoint homing.
+            self.rotation = self.vx * 0.1;
+            let (tx, ty) = (self.ai[1], self.ai[2]);
+            let (dx, dy) = (tx - cx, ty - cy);
+            let len = (dx * dx + dy * dy).sqrt();
+            let d = len.max(0.001);
+            self.vx = (self.vx * 2.0 + dx / d * 2.0) / 3.0;
+            self.vy = (self.vy * 2.0 + dy / d * 2.0) / 3.0;
+            if self.collide_x || self.collide_y {
+                self.ai[0] = 4.0;
+                self.ai[1] = 0.0;
+            }
+            if len < 2.0 || len > 800.0 || sight {
+                self.ai[0] = 0.0;
+            }
+        } else if self.ai[0] == 4.0 {
+            // `:37481-37544` — phase 4: the bounce.
+            self.rotation = self.vx * 0.1;
+            if self.collide_x {
+                self.vx *= -0.8;
+            }
+            if self.collide_y {
+                self.vy *= -0.8;
+            }
+            if self.vx == 0.0 && self.vy == 0.0 {
+                let (vx0, vy0) = (pcx - cx, pcy - cy - player.height * 0.25);
+                let vlen = (vx0 * vx0 + vy0 * vy0).sqrt();
+                if vlen > 0.0 {
+                    self.vx = vx0 / vlen * 0.1;
+                    self.vy = vy0 / vlen * 0.1;
+                }
+            }
+            let vl = (self.vx * self.vx + self.vy * self.vy).sqrt();
+            let (ux, uy) = if vl > 0.0 {
+                (self.vx / vl * 2.0, self.vy / vl * 2.0)
+            } else {
+                (0.0, 0.0)
+            };
+            self.vx = (self.vx * 19.0 + ux) / 20.0;
+            self.vy = (self.vy * 19.0 + uy) / 20.0;
+            self.ai[1] += 1.0;
+            if self.ai[1] > 180.0 {
+                self.ai[0] = 0.0;
+                self.ai[1] = 0.0;
+            }
+            if sight {
+                self.ai[0] = 0.0;
+            }
+            self.local_ai[0] += 1.0;
+            if self.local_ai[0] >= 5.0
+                && !collides_rect(world, self.x - 10.0, self.y - 10.0, w + 20.0, h + 20.0)
+            {
+                self.local_ai[0] = 0.0;
+                let x_only = (pcx, cy);
+                // `:37526` repeats the same probe twice — kept verbatim.
+                if hit(cx, cy, x_only.0, x_only.1)
+                    && hit(cx, cy, x_only.0, x_only.1)
+                    && hit(pcx, pcy, x_only.0, x_only.1)
+                {
+                    self.ai[0] = 3.0;
+                    self.ai[1] = x_only.0;
+                    self.ai[2] = x_only.1;
+                } else {
+                    let y_only = (cx, pcy);
+                    if hit(cx, cy, y_only.0, y_only.1)
+                        && hit(pcx, pcy, y_only.0, y_only.1)
+                    {
+                        self.ai[0] = 3.0;
+                        self.ai[1] = y_only.0;
+                        self.ai[2] = y_only.1;
+                    }
+                }
+            }
+        }
+        // `:37593-37596` — 467 returns from AI() here (no `hide` write, no
+        // same-type separation, no in-AI move); the `UpdateNPC` tail still
+        // runs (noGravity + UpdateCollision, or the phase-2 raw move).
+        self.axis_band_integrate(world, no_tile_collide, self.kind.no_gravity());
+    }
+
     /// The `AI()` aiStyle-101 arm (`NPC.cs:40067-40146`), the Ancient Doom.
-    /// The anchor is the Lunatic Cultist slot in `ai[0]`; the solo axis has
-    /// no pool, so the stand-in reports a live 439 anchor at full life (the
-    /// documented fold: the orb's growth step stays at 1).
+    /// The anchor is the Lunatic Cultist slot in `ai[0]`; the live sim
+    /// stamps the real anchor view (`doom_anchor`, `Main.npc[(int)ai[0]]`)
+    /// at the orb's slot turn, and the solo axis (no pool) keeps the
+    /// documented stand-in (a live 439 anchor at full life when `ai[0] >= 0`).
     fn axis_style101(
         &mut self,
         world: &World,
@@ -19352,10 +20341,16 @@ impl Npc {
     /// `self.ai_action` field (the slime AI writes it, so the base Slime
     /// arm's `num2 == 4` attack class does fire for these kinds).
     /// `direction` is `facing` (the C#'s `Entity.direction`).
+    /// C# `NPC.frameCounter` is a `double` (`NPC.cs:6499`): the accumulator
+    /// rides `frame_counter_f64` (re-seeded when the f32 mirror was written
+    /// elsewhere) and the f32 mirror is written back.
     fn find_frame_wave_a(&mut self, kind: crate::npc_findframe_a::FindFrameKind) {
+        if self.frame_counter_f64 as f32 != self.frame_counter {
+            self.frame_counter_f64 = self.frame_counter as f64;
+        }
         let mut s = crate::npc_findframe_a::FrameState {
             row: self.frame,
-            counter: self.frame_counter,
+            counter: self.frame_counter_f64,
             sprite_dir: self.sprite_dir,
             rotation: self.rotation,
         };
@@ -19367,7 +20362,8 @@ impl Npc {
         };
         crate::npc_findframe_a::find_frame_a(kind, &mut s, &i);
         self.frame = s.row;
-        self.frame_counter = s.counter;
+        self.frame_counter_f64 = s.counter;
+        self.frame_counter = s.counter as f32;
         self.sprite_dir = s.sprite_dir;
         self.rotation = s.rotation;
     }
@@ -21482,6 +22478,7 @@ impl Npc {
             | NpcKind::IceSlime
             | NpcKind::Crimslime
             | NpcKind::SpikedIceSlime
+            | NpcKind::SpikedJungleSlime
             | NpcKind::UmbrellaSlime => {
                 self.find_frame_wave_a(
                     crate::npc_findframe_a::find_frame_kind(self.kind)
@@ -25078,7 +26075,7 @@ impl Npc {
             NpcKind::Slimer => self.find_frame_wave_extra1(E1::Slimer),
             NpcKind::IlluminantBat => self.find_frame_wave_extra1(E1::IlluminantBat),
             NpcKind::ToxicSludge => self.find_frame_wave_extra1(E1::ToxicSludge),
-            NpcKind::SantaClaus => self.find_frame_wave_extra1(E1::SantaClaus),
+            NpcKind::SantaClaus => self.find_frame_wave_extra1_with_rng(E1::SantaClaus, rng),
             NpcKind::Penguin => self.find_frame_wave_extra1(E1::Penguin),
             NpcKind::PenguinBlack => self.find_frame_wave_extra1(E1::PenguinBlack),
             NpcKind::FaceMonster => self.find_frame_wave_extra1(E1::FaceMonster),
@@ -25278,9 +26275,40 @@ impl Npc {
     /// The extra-1 bridge (`npc_findframe_extra1`, the wave-A precedent):
     /// copy the five `FindFrame` fields out, run one tick, copy back.
     fn find_frame_wave_extra1(&mut self, kind: crate::npc_findframe_extra1::FindFrameExtra1Kind) {
+        self.find_frame_wave_extra1_with_rng(kind, None);
+    }
+
+    /// The extra-1 bridge with the tick RNG (audit 4 c11966/c11967/
+    /// c11968-c11973, the extra-8/extra-11 convention): the exact double
+    /// mirror `frame_counter_f64` (re-seeded when the f32 mirror was
+    /// written elsewhere) and the Santa (142) `ai[0] == 11` hold's
+    /// `Main.rand.Next(20) == 0` roll (`NPC.cs:69840`, drawn only on the
+    /// hold ticks with the pre-increment row on `num60 - 1` = 20 and
+    /// `frameCounter + 1 >= 100`); `Main.netMode` rides `FrameInput::env`
+    /// from `NpcBuffs::net_mode` (the App mirror stamped by
+    /// `world_sim::npcs::update_npcs`).
+    fn find_frame_wave_extra1_with_rng(
+        &mut self,
+        kind: crate::npc_findframe_extra1::FindFrameExtra1Kind,
+        mut rng: Option<&mut UnifiedRandom>,
+    ) {
+        if self.frame_counter_f64 as f32 != self.frame_counter {
+            self.frame_counter_f64 = self.frame_counter as f64;
+        }
+        let mut rand_next20_zero = false;
+        if kind == crate::npc_findframe_extra1::FindFrameExtra1Kind::SantaClaus
+            && self.vy == 0.0
+            && self.ai[0] == 11.0
+            && self.frame == 20
+            && self.frame_counter_f64 + 1.0 >= 100.0
+        {
+            if let Some(r) = rng.as_deref_mut() {
+                rand_next20_zero = r.next_max(20) == 0;
+            }
+        }
         let mut s = crate::npc_findframe_extra1::FrameState {
             row: self.frame,
-            counter: self.frame_counter,
+            counter: self.frame_counter_f64,
             sprite_dir: self.sprite_dir,
             rotation: self.rotation,
             local_ai0: self.local_ai[0],
@@ -25290,10 +26318,15 @@ impl Npc {
             vy: self.vy,
             direction: self.facing,
             ai: self.ai,
+            env: crate::npc_findframe_extra3::FrameEnv {
+                net_mode: self.buffs.net_mode as i32,
+                rand_next20_zero,
+            },
         };
         crate::npc_findframe_extra1::find_frame_extra1(kind, &mut s, &i);
         self.frame = s.row;
-        self.frame_counter = s.counter;
+        self.frame_counter = s.counter as f32;
+        self.frame_counter_f64 = s.counter;
         self.sprite_dir = s.sprite_dir;
         self.rotation = s.rotation;
         self.local_ai[0] = s.local_ai0;
@@ -39464,6 +40497,13 @@ impl Npc {
         // journey godmode power returns before the whole collision pass — no
         // NPC contact damage and none of the EoC shield-dash arm below.
         if player.creative_god_mode {
+            return;
+        }
+        // `Player.cs:31644` (`Update_NPCCollision`): `dash == 2 && i == eocHit
+        // && eocDash > 0` skips the contact pass (c13312). The Shield of
+        // Cthulhu hit itself now lives in `Player::dash_movement`
+        // (`:21209-21263`) — this arm no longer duplicates it.
+        if player.eoc_dash_contact_gate() {
             return;
         }
         // `Player.cs:31332-31349` — the per-type cooldown-lane pick
@@ -59796,12 +60836,12 @@ mod s1_d_2_tests {
     // ---- S1-D-3ff wave A — the `find_frame` wiring into `npc_findframe_a` ----
     // The pure machines carry their own 11 pinned tests in
     // `npc_findframe_a.rs`; these pin the NPC-side bridge: the arms route
-    // the 24 kinds through `find_frame_wave_a`, the four fields copy
+    // the 30 kinds through `find_frame_wave_a`, the four fields copy
     // both ways, and the per-kind `SetDefaults`/`num107`/immunity rows
     // land on the kind. WRITTEN NOT RUN (code-only mode — no compiler
     // invoked on this branch).
 
-    /// The nine wave-A slimes ride the case-1 hop strip through the
+    /// The ten wave-A slimes ride the case-1 hop strip through the
     /// bridge (`NPC.cs:70801-70846`): idle +1 a tick over the 2 rows,
     /// moving/airborne +2 (`num2 > 0`), and neither `spriteDirection`
     /// nor `rotation` is written (the 302/304 snap is not this wave's).
@@ -59816,6 +60856,7 @@ mod s1_d_2_tests {
             NpcKind::IceSlime,
             NpcKind::Crimslime,
             NpcKind::SpikedIceSlime,
+            NpcKind::SpikedJungleSlime,
             NpcKind::UmbrellaSlime,
         ] {
             let mut n = bare(kind);
@@ -59983,9 +61024,9 @@ mod s1_d_2_tests {
     }
 
     /// The bridge copies all four `FindFrame` fields both ways and the
-    /// `NpcKind` → `FindFrameKind` mapping is the 24-kind bijection.
+    /// `NpcKind` → `FindFrameKind` mapping is the 30-kind bijection.
     #[test]
-    fn s1_d_3ff_the_bridge_maps_the_24_kinds_and_copies_the_fields() {
+    fn s1_d_3ff_the_bridge_maps_the_30_kinds_and_copies_the_fields() {
         use crate::npc_findframe_a::{find_frame_kind, FindFrameKind};
         let table = [
             (NpcKind::MotherSlime, FindFrameKind::MotherSlime),
@@ -59996,6 +61037,7 @@ mod s1_d_2_tests {
             (NpcKind::IceSlime, FindFrameKind::IceSlime),
             (NpcKind::Crimslime, FindFrameKind::Crimslime),
             (NpcKind::SpikedIceSlime, FindFrameKind::SpikedIceSlime),
+            (NpcKind::SpikedJungleSlime, FindFrameKind::SpikedJungleSlime),
             (NpcKind::UmbrellaSlime, FindFrameKind::UmbrellaSlime),
             (NpcKind::CataractEye, FindFrameKind::CataractEye),
             (NpcKind::SleepyEye, FindFrameKind::SleepyEye),
@@ -60012,10 +61054,29 @@ mod s1_d_2_tests {
             (NpcKind::TwiggyZombie, FindFrameKind::TwiggyZombie),
             (NpcKind::FemaleZombie, FindFrameKind::FemaleZombie),
             (NpcKind::ZombieRaincoat, FindFrameKind::ZombieRaincoat),
+            (NpcKind::ZombieDoctor, FindFrameKind::ZombieDoctor),
+            (NpcKind::ZombieSuperman, FindFrameKind::ZombieSuperman),
+            (NpcKind::ZombiePixie, FindFrameKind::ZombiePixie),
+            (NpcKind::ZombieXmas, FindFrameKind::ZombieXmas),
+            (NpcKind::ZombieSweater, FindFrameKind::ZombieSweater),
         ];
         for (kind, ff) in table {
             assert_eq!(find_frame_kind(kind), Some(ff), "{kind:?} mapping");
             assert_eq!(ff.vanilla_type() as i32, kind.net_id(), "{kind:?} net id");
+            // Every mapped kind must reach a live `find_frame` arm: a kind
+            // with no dispatch arm stays frozen (row 0, counter 0).
+            let mut n = bare(kind);
+            n.frame = 0;
+            n.frame_counter = 0.0;
+            n.frame_counter_f64 = 0.0;
+            n.vx = 1.0;
+            n.vy = 0.0;
+            let mut advanced = false;
+            for _ in 0..8 {
+                n.find_frame();
+                advanced |= n.frame != 0 || n.frame_counter != 0.0;
+            }
+            assert!(advanced, "{kind:?} reaches a live find_frame arm");
         }
         // The base kinds keep their own `npc.rs` arms (no mapping).
         assert_eq!(find_frame_kind(NpcKind::Slime), None);

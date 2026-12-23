@@ -7820,6 +7820,45 @@ impl App {
         let favs = self.favorite_slots.clone();
         let fav = move |i: usize| favs.contains(&i);
         let use_void = crate::chest::use_void_bag(self);
+        // `Main.netMode == 1` (`QuickStacking.cs:259-263` →
+        // `SendQuickStackToNearbyChests`, `:289-299`): lock + send one `5` per
+        // packed source slot, then the `85` request, and return before any
+        // local chest transfer.
+        if matches!(self.net, crate::app::NetRole::Client(_)) {
+            let vault_src: Option<&[crate::item::ItemSlot]> = if use_void {
+                self.player.as_ref().map(|p| &p.banks[3][..])
+            } else {
+                None
+            };
+            let src = crate::quick_stack::pack_quick_stackable_items(
+                &self.inventory,
+                vault_src,
+                &fav,
+            );
+            let slots: Vec<i16> = src.iter().map(|s| s.slot_id as i16).collect();
+            let sent: Vec<(i16, crate::net::NetItem)> = slots
+                .iter()
+                .filter_map(|&slot| self.net_item_at_wire_slot(slot).map(|it| (slot, it)))
+                .collect();
+            let me = self.local_id as u8;
+            if let crate::app::NetRole::Client(client) = &self.net {
+                for (slot, item) in sent {
+                    client.send(&crate::net::C2s::Inventory {
+                        player_id: me,
+                        slot,
+                        item,
+                    });
+                }
+                client.send(&crate::net::C2s::QuickStackRequest(
+                    crate::net::QuickStackRequest {
+                        slots,
+                        smart_stack: smart,
+                    },
+                ));
+            }
+            self.audio.play_menu("Menu_Tick");
+            return;
+        }
         // The in-range chests (`NearbyChests.GetChestsInRangeOf`,
         // `NearbyChests.cs:10-31`): the port's `craft::chests_in_range` scans
         // the tile kinds within 600 px of the player's feet, dropping the
@@ -7858,6 +7897,14 @@ impl App {
         let mut chests: Vec<(&mut [crate::item::ItemSlot], bool, (f32, f32), i32)> = Vec::new();
         for (idx, wc) in self.world_chests.iter_mut().enumerate() {
             if let Some(&(locked, pos)) = wanted.get(&idx) {
+                // The lazy store's implicit airs: the C# `Chest.item[]` is
+                // always `maxItems` long (`DestinationHelper.Reset`,
+                // `QuickStacking.cs:53`, sets `itemCount = chest.maxItems`),
+                // so pad each destination before `Dest::new` counts it.
+                let max = wc.max_items;
+                if wc.slots.len() < max {
+                    wc.slots.resize(max, crate::item::EMPTY_SLOT);
+                }
                 chests.push((&mut wc.slots[..], locked, pos, idx as i32));
             }
         }
@@ -7867,7 +7914,7 @@ impl App {
         } else {
             None
         };
-        let _blocked = crate::quick_stack::quick_stack_to_nearby_chests(
+        let outcome = crate::quick_stack::quick_stack_to_nearby_chests_full(
             crate::quick_stack::QuickStackInput {
                 grid: &mut self.inventory,
                 vault,
@@ -7876,6 +7923,67 @@ impl App {
                 smart_stack: smart,
             },
         );
+        // `RestoreToPlayer`'s `else if (flag) ItemSlot.IndicateBlockedSlot(slot)`
+        // (`QuickStacking.cs:360-363`): pulse every blocked source row red
+        // (grid ctx 0; void vault rows carry Bank4_0 + j → ctx 32 slot j).
+        for &slot_id in &outcome.blocked_slots {
+            if slot_id < 50 {
+                let is_air = self.inventory[slot_id].is_air();
+                self.slot_glow
+                    .add_blocked_pulse_with_air(0, slot_id as i32, is_air);
+            } else if slot_id >= crate::quick_stack::BANK4_0 {
+                let j = slot_id - crate::quick_stack::BANK4_0;
+                let is_air = self
+                    .player
+                    .as_ref()
+                    .and_then(|p| p.banks[3].get(j))
+                    .map(|s| s.is_air())
+                    .unwrap_or(true);
+                self.slot_glow
+                    .add_blocked_pulse_with_air(32, j as i32, is_air);
+            }
+        }
+        // `IndicateBlockedChests`/`Chest.IndicateBlockedChest` (`:270-287`):
+        // the port has no world particle system, so the red blocked-chest
+        // particle stays parked (the blocked list is still produced by the
+        // engine, not discarded). `Main.netMode == 2` (`:270-280`, `:356-359`):
+        // the host broadcasts the changed chest slots (`SyncSlot` → `32`) and
+        // every restored source slot (`5`, blocked flag in bit 1).
+        if let crate::app::NetRole::Host(server) = &self.net {
+            let me = self.local_id as u8;
+            for &(chest, slot, item) in &outcome.changed_chests {
+                server.broadcast(&crate::net::S2c::ChestItem(crate::net::ChestItem {
+                    chest: chest as i16,
+                    slot: slot as u8,
+                    stack: item.count.min(i16::MAX as u32) as i16,
+                    prefix: item.prefix.min(u8::MAX as u16) as u8,
+                    kind: item.kind as i16,
+                }));
+            }
+            for s in &outcome.source {
+                let favorited = if s.slot_id >= crate::quick_stack::BANK4_0 {
+                    self.player.as_ref().is_some_and(|p| {
+                        p.vault_favorites
+                            .get(s.slot_id - crate::quick_stack::BANK4_0)
+                            .copied()
+                            .unwrap_or(false)
+                    })
+                } else {
+                    self.favorite_slots.contains(&s.slot_id)
+                };
+                server.broadcast(&crate::net::S2c::Inventory {
+                    player_id: me,
+                    slot: s.slot_id as i16,
+                    item: crate::net::NetItem {
+                        kind: s.item.kind as i16,
+                        stack: s.item.count.min(i16::MAX as u32) as i16,
+                        prefix: s.item.prefix.min(u8::MAX as u16) as u8,
+                        favorited,
+                        blocked: s.blocked,
+                    },
+                });
+            }
+        }
         // `SoundEngine.PlaySound(12)` (`Main.cs:42946`) — AFTER the transfer.
         self.audio.play_menu("Menu_Tick");
     }
@@ -8046,28 +8154,6 @@ impl App {
             Some(p) => [p.melee_damage, p.ranged_damage, p.magic_damage, p.minion_damage],
             None => [1.0; 4],
         };
-        // `ItemSorting.cs:1749-1755`: `SortCoins` clears EVERY coin-holding
-        // slot with `TurnToAir` → `SetDefaults(0)` → `ResetStats`, which
-        // writes `favorited = false` (`Item.cs:42080`, `:41237`). The cleared
-        // set must be sampled BEFORE the sort: the refill pass recreates coin
-        // stacks in those same slots, and a post-sort sample would see them and
-        // keep the stale favourite (a09-IS04-1).
-        let coin_cleared: Vec<usize> = if has_coin_gun {
-            Vec::new()
-        } else {
-            (0..58)
-                .filter(|&i| {
-                    let s = if i < 50 {
-                        &self.inventory[i]
-                    } else if i < 54 {
-                        &self.equip.coins[i - 50]
-                    } else {
-                        &self.equip.ammo[i - 54]
-                    };
-                    (71..=74).contains(&s.kind) && s.count > 0
-                })
-                .collect()
-        };
         // The sort closure owns a copy of the favourite list: `sort_inventory`
         // borrows the inventory mutably, and the prune below needs
         // `favorite_slots` back afterwards.
@@ -8075,7 +8161,7 @@ impl App {
             let favs = self.favorite_slots.clone();
             move |i: usize| favs.contains(&i)
         };
-        let (overflow, glow) = crate::item_sorting::sort_inventory(
+        let (overflow, glow, coin_cleared) = crate::item_sorting::sort_inventory(
             &mut self.inventory,
             &mut self.equip.coins,
             &mut self.equip.ammo,
@@ -8083,11 +8169,12 @@ impl App {
             has_coin_gun,
             mult,
         );
-        // `ItemSorting.cs:1753`: the `TurnToAir` clear sampled above also took
-        // every cleared coin slot's `favorited` bit (`Item.cs:42080`,
-        // `:41237`), so drop those indexes from `App.favorite_slots`
-        // (a09-IS04-1). `has_coin_gun` suppresses the whole `SortCoins` pass
-        // (`ItemSorting.cs:1564-1567`), so nothing is cleared then.
+        // `ItemSorting.cs:1753`: the `TurnToAir` clear also took every cleared
+        // coin slot's `favorited` bit (`Item.cs:42080`, `:41237`), so drop
+        // ONLY the indexes the clear actually ran on (`coin_cleared`, returned
+        // empty on the occupied<needed bail at `:1745-1748` and with the Coin
+        // Gun `has_coin_gun` gate, `:1564-1567`) from `App.favorite_slots`
+        // (a09-IS04-1).
         self.favorite_slots.retain(|f| !coin_cleared.contains(f));
         // `ItemSorting.cs:1584-1586`: `withFeedback` arms `ItemSlot.SetGlow`
         // per written slot; the inventory sort passes `chest = false` (the
@@ -8440,14 +8527,16 @@ impl App {
         self.enter_front(FrontScreen::CharSelect);
     }
 
-    /// `menuMode 12`'s Host & Play entry (`Main.cs:52047-52054`):
-    /// `Main.LoadPlayers()` + `menuMultiplayer = true` + `menuServer = true`
-    /// + `menuMode = 1`. `enter_front(CharSelect)` re-lists `Players/`
-    /// (`Main.LoadPlayers`, `:4001-4032`) and parks the legacy menu. From
-    /// there `CharPlay` opens the world select (`SelectPlayer`'s
-    /// `menuServer` arm, `Main.cs:68049-68082`, host branch `:68078-68082`)
-    /// and `WorldPlay` parks the selected file on `host_world` and opens
-    /// `menuMode = 30` (`app/flow.rs`); the password submit
+    /// `Main.AutoHost` (`Main.cs:5429-5435`, the Host & Play intent:
+    /// `menuMultiplayer = true; menuServer = true;
+    /// ClearPendingPlayerSelectCallbacks(); menuMode = 1`): the port's
+    /// `Action::HostAndPlay` row stands in for the removed 1.4.6.2
+    /// `Lang.menu[88]` (see `docs/ANALYSIS.md`). `enter_front(CharSelect)`
+    /// re-lists `Players/` (`Main.LoadPlayers`, `:4001-4032`) and parks the
+    /// legacy menu. From there `CharPlay` opens the world select
+    /// (`SelectPlayer`'s `menuServer` arm, `Main.cs:68049-68082`, host branch
+    /// `:68078-68082`) and `WorldPlay` parks the selected file on `host_world`
+    /// and opens `menuMode = 30` (`app/flow.rs`); the password submit
     /// (`Main.HostAndPlay`, `Main.cs:53359-53417`) is the load/enter.
     pub(crate) fn begin_host_and_play(&mut self) {
         // Assigned (not only set): a stale pending flag from a failed load
@@ -8776,29 +8865,75 @@ impl App {
                     ui::resource_packs::PackSelectionState::new(),
                 )));
             }
-            Action::Join { addr, password } => match net::Client::connect(&addr) {
-                Ok(client) => {
-                    self.net = NetRole::Client(client);
-                    self.join_target = Some((addr, password));
-                    self.net_state = net::client_state::NOT_CONNECTED;
-                    self.net_last_recv = std::time::Instant::now();
-                    self.net_dropped = false;
-                    // `OnSubmitServerPasswordFromRequest` (`Main.cs:53331-53335`):
-                    // `NetMessage.SendData(38); menuMode = 14;` — the connecting
-                    // overlay (status + Cancel only) is live immediately, before
-                    // the first `9 Status` (which also sets it in netglue.rs).
+            Action::Join { addr, password } => {
+                // A live client answers the server's 37 PasswordRequest from
+                // menuMode 31 (`OnSubmitServerPasswordFromRequest`,
+                // `Main.cs:53331-53335`: `NetMessage.SendData(38); menuMode = 14`):
+                // send `38 Password` on the open socket instead of reconnecting.
+                if let NetRole::Client(client) = &self.net {
+                    client.send(&net::C2s::Password(password));
                     if let Some(m) = self.menu.as_mut() {
                         m.connecting = true;
                         m.error = None;
                     }
-                }
-                Err(e) => {
-                    if let Some(m) = self.menu.as_mut() {
-                        m.connecting = false;
-                        m.error = Some(format!("connect failed: {e}"));
+                } else {
+                    match net::Client::connect(&addr) {
+                        Ok(client) => {
+                            self.net = NetRole::Client(client);
+                            self.join_target = Some((addr, password));
+                            self.net_state = net::client_state::NOT_CONNECTED;
+                            self.net_last_recv = std::time::Instant::now();
+                            self.net_dropped = false;
+                            // `OnSubmitServerPort` (`Main.cs:53446-53455`):
+                            // `menuMode = 14` — the connecting overlay (status +
+                            // Cancel only) is live immediately, before the first
+                            // `9 Status` (which also sets it in netglue.rs).
+                            if let Some(m) = self.menu.as_mut() {
+                                m.connecting = true;
+                                m.error = None;
+                            }
+                        }
+                        Err(e) => {
+                            if let Some(m) = self.menu.as_mut() {
+                                m.connecting = false;
+                                m.error = Some(format!("connect failed: {e}"));
+                            }
+                        }
                     }
                 }
-            },
+            }
+            // menuMode 131 Back (`Main.cs:52333-52338`): 11 + `menuMode = 1`
+            // (OpenCharacterSelectUI — the character select, not the lobby).
+            Action::CharSelect => self.begin_singleplayer(),
+            // menuMode 30 Back (`Main.cs:50061-50065` -> `ExitServerPasswordMenu`
+            // `Main.cs:53419-53430`): silent; `Netplay.ServerPassword = ""`;
+            // menuMode 889 when `SocialAPI.Network != null`, else menuMode 6
+            // (GoToWorldSelect). The port has no Steam network -> world select.
+            Action::ExitServerPassword => {
+                if let Some(m) = self.menu.as_mut() {
+                    m.server_password.clear();
+                }
+                self.enter_front(FrontScreen::WorldSelect);
+            }
+            // menuMode 889 Back (`Main.cs:50149-50152`): 11 (already queued) +
+            // `menuMode = 6` (GoToWorldSelect).
+            Action::OpenWorldSelect => self.enter_front(FrontScreen::WorldSelect),
+            // `CanceledGivingServerPassword` (`Main.cs:53337-53343`): 11 (cue)
+            // + `menuMode = 0` + `Netplay.Disconnect = true` + clear password.
+            Action::CancelGivingPassword => {
+                self.net = NetRole::Off;
+                self.join_target = None;
+                self.net_state = net::client_state::NOT_CONNECTED;
+                self.net_dropped = false;
+                if let Some(m) = self.menu.as_mut() {
+                    m.connecting = false;
+                    m.join_password.clear();
+                    m.page = menu::Page::Main;
+                    m.selected = 0;
+                    m.hint = None;
+                    m.bar_grab = None;
+                }
+            }
         }
     }
 
@@ -9622,26 +9757,26 @@ mod tests {
         assert_eq!(app.bestiary_ui.info_scroll_drag, None);
     }
 
-    /// menuMode 12 row 2 → `Main.SelectPlayer` (`Main.cs:50719-50725`,
-    /// `:66234-66238`): Host & Play sets `menuServer`, clears a stale
+    /// `Main.AutoHost` (`Main.cs:5429-5435`) → `Main.SelectPlayer`
+    /// (`Main.cs:68049-68082`): Host & Play sets `menuServer`, clears a stale
     /// `host_pending`, and opens the character select. The title tree's
-    /// Single Player row clears the pair first (`:48903-48919`).
+    /// Single Player row clears the pair first (`Main.cs:50242-50266`).
     #[test]
     fn host_and_play_starts_at_the_character_select_with_the_server_intent() {
         let mut app = flow_app(None, vec![], vec![]);
         app.menu_server = false;
         app.host_pending = true; // a stale failed-load park
         app.begin_host_and_play();
-        assert!(app.menu_server, "`Main.menuServer = true` (`:50724`)");
+        assert!(app.menu_server, "`Main.menuServer = true` (`:5432`)");
         assert!(!app.host_pending, "the stale park is cleared");
         assert!(
             matches!(app.front, Some(FrontScreen::CharSelect)),
-            "`menuMode = 1` (`:50723`)"
+            "`menuMode = 1` (`:5434`)"
         );
         assert!(app.menu.is_none(), "the title menu is parked");
 
         app.begin_singleplayer();
-        assert!(!app.menu_server, "`Main.menuServer = false` (`:48906`)");
+        assert!(!app.menu_server, "`Main.menuServer = false` (`:50252`)");
         assert!(!app.host_pending);
         assert!(matches!(app.front, Some(FrontScreen::CharSelect)));
     }
@@ -9650,7 +9785,7 @@ mod tests {
     /// (`Main.PendingResolution*`/`PendingBorderlessState`, `Main.cs:
     /// 1901-1905`): the page's snapshot is seeded from
     /// `ingame_options.display` on entry and the latch drops when the page
-    /// changes (Back discards the pending edit, `:50229-50239`).
+    /// changes (Back discards the pending edit, `:51598-51608`).
     #[test]
     fn the_resolution_page_shares_the_in_game_display_state() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -9796,7 +9931,7 @@ mod tests {
         assert!(app.settings.fullscreen);
     }
 
-    /// W4-g24 — `serverLoadWorldCallBack`'s tail (`WorldGen.cs:6921`): the
+    /// W4-g24 — `serverLoadWorldCallBack`'s tail (`WorldGen.cs:6867`): the
     /// successful Host start plays the Menu_Open (10) once — the port hosts
     /// on the live world, so the Host action is the load-success seam. The
     /// failed start (the port is taken) keeps the menu and plays nothing.
@@ -9810,7 +9945,7 @@ mod tests {
         assert_eq!(
             app.audio.played_count(),
             before + 1,
-            "the host-load cue (:6921)"
+            "the host-load cue (:6867)"
         );
         // A second server on the SAME port fails to bind: no cue, the
         // menu error arm.
@@ -10189,11 +10324,12 @@ mod tests {
     }
 
     /// W4-g22 DOC-SWEEP witness — the connecting-cancel end to end: the
-    /// menu queues ONE Menu_Close (`Main.cs:48621`), `cancel_connect`
-    /// drops the client role, clears the join target and returns the main
-    /// page (`menuMode = 0` / `netMode = 0`, `:48622-48623`).
+    /// menu queues ONE Menu_Close (`Main.cs:49967`), `cancel_connect`
+    /// drops the client role, clears the join target and returns to the
+    /// multiplayer lobby (`OpenMPLobbyUI()`, `:49968` → `menuMode = 888` +
+    /// `_multiplayerLobby`, `:53761-53765`).
     #[test]
-    fn doc_sweep_cancel_connect_drops_the_role_and_returns_main() {
+    fn doc_sweep_cancel_connect_drops_the_role_and_returns_lobby() {
         let mut app = flow_app(None, vec![], vec![]);
         let mut m = crate::menu::Menu::new(app.settings.clone(), "T".into());
         m.page = crate::menu::Page::JoinPassword;
@@ -10213,7 +10349,11 @@ mod tests {
         assert!(app.join_target.is_none());
         let m = app.menu.as_ref().unwrap();
         assert!(!m.connecting);
-        assert_eq!(m.page, crate::menu::Page::Main, "menuMode = 0");
+        assert_eq!(
+            m.page,
+            crate::menu::Page::Multiplayer,
+            "OpenMPLobbyUI -> _multiplayerLobby (`:49968`, `:53761-53765`)"
+        );
     }
 
     /// B11 — the quit save reads `App.settings`, but the live language pick
@@ -10234,7 +10374,7 @@ mod tests {
     }
 
     /// W4-g22 DOC-SWEEP witness — the Load Backup probe end to end
-    /// (`Main.cs:48837-48853`): with a `.bak` the corrupt file parks as
+    /// (`Main.cs:50172-50198`): with a `.bak` the corrupt file parks as
     /// `.bad`, the backup takes the world path, ONE Menu_Open plays and
     /// the load re-parks; without one, ONE Menu_Close plays and the page
     /// returns to Main.
@@ -12102,6 +12242,45 @@ mod tests {
         );
     }
 
+    /// c0928 — `RightClick` has no place-one / merge arm for the bank/vault
+    /// contexts (`ItemSlot.cs:1678-1691`): an alien cursor over an occupied
+    /// cell and a non-stackable cursor over an empty vault cell both leave
+    /// the cell, the cursor and `stackSplit` untouched.
+    #[test]
+    fn bank_right_click_never_merges_or_places_in_the_vault() {
+        for vault in [false, true] {
+            let bi = if vault { 3 } else { 0 };
+            // Alien cursor over an occupied cell: no place/merge.
+            let mut app = if vault { vault_app() } else { bank_app() };
+            app.player.as_mut().unwrap().banks[bi][0] = slot(3, 2);
+            app.mouse_item = slot(9, 5);
+            app.mouse_pos = Vec2::new(83.0, 278.0);
+            app.ui_right_press = true;
+            app.place_down = true;
+            app.handle_inventory_clicks();
+            assert_eq!(
+                app.player.as_ref().unwrap().banks[bi][0],
+                slot(3, 2),
+                "no merge across kinds (vault={vault})"
+            );
+            assert_eq!(app.mouse_item, slot(9, 5));
+            // Non-stackable cursor over an empty cell: no place-one.
+            let mut app = if vault { vault_app() } else { bank_app() };
+            app.mouse_item = slot(9, 5);
+            app.mouse_pos = Vec2::new(83.0, 278.0);
+            app.ui_right_press = true;
+            app.place_down = true;
+            app.handle_inventory_clicks();
+            assert_eq!(
+                app.player.as_ref().unwrap().banks[bi][0],
+                EMPTY_SLOT,
+                "no place-one into air (vault={vault})"
+            );
+            assert_eq!(app.mouse_item, slot(9, 5), "the cursor keeps its stack");
+            assert_eq!(app.stack_split, 0, "no split cooldown on the no-op return");
+        }
+    }
+
     /// F033/a13-142 — `LeftClick` refuses the press edge while
     /// `itemAnimation != 0 || itemTime != 0` (`ItemSlot.cs:894-898`) and
     /// `RightClick` returns whenever `itemAnimation > 0` (`:1622-1625`), for
@@ -12182,12 +12361,19 @@ mod tests {
         app.mouse_item = EMPTY_SLOT;
         app.mouse_pos = Vec2::new(83.0, 278.0);
         let before = app.audio.played_count();
+        let cues_before = app.audio.played_cues().len();
         app.ui_left_press = true;
         app.handle_inventory_clicks();
         assert_eq!(app.mouse_item, slot(9, 5));
-        assert!(
-            app.audio.played_count() > before,
-            "the bank move chimes SoundEngine.PlaySound(7)"
+        assert_eq!(
+            app.audio.played_count(),
+            before + 1,
+            "exactly one sound: SoundEngine.PlaySound(7)"
+        );
+        assert_eq!(
+            app.audio.played_cues()[cues_before..],
+            ["Grab".to_string()],
+            "the bank move chimes the case-7 Grab cue (SoundEngine.PlaySound(7))"
         );
     }
 
@@ -12741,6 +12927,7 @@ mod tests {
         // the 0.75 idle scale — `ui::slot::closed_hotbar_metrics`).
         app.mouse_pos = Vec2::new(160.0, 40.0);
         app.ui_left_press = true;
+        app.mine_down = true; // held `Main.mouseLeft` (`Main.cs:44766`)
         app.handle_chest_clicks();
         app.handle_inventory_clicks();
         // S1-P-i54 — the click buffers the request (`Main.cs:43622`
@@ -16714,6 +16901,7 @@ mod w4_g21_sound_site_tests {
         };
         app.mouse_pos = Vec2::new(160.0, 40.0); // closed-hotbar slot 3
         app.ui_left_press = true;
+        app.mine_down = true;
         app.handle_inventory_clicks();
         assert_eq!(app.selection.buffered, -1, "the locked hotbar refuses");
         // Unlock through the icon again, then the select buffers.
@@ -16725,6 +16913,7 @@ mod w4_g21_sound_site_tests {
         app.inventory_open = false;
         app.mouse_pos = Vec2::new(160.0, 40.0);
         app.ui_left_press = true;
+        app.mine_down = true;
         app.handle_inventory_clicks();
         assert_eq!(app.selection.buffered, 3, "the unlocked hotbar selects");
     }

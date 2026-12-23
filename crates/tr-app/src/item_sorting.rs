@@ -397,7 +397,7 @@ static SETUP_LAYERS: [Layer; 52] = [
         filter: |s| def(s.kind).hammer > 0,
         compare: |a, b| def(a.kind).hammer.cmp(&def(b.kind).hammer),
     },
-    // 11 — Tools - Terraforming (`:352-370`)
+    // 11 — Tools - Terraforming (`:223-242`)
     Layer {
         name: "Tools - Terraforming",
         filter: |s| s.kind > 0 && SORTING_PRIORITY_TERRAFORMING.get(s.kind) > -1,
@@ -408,7 +408,7 @@ static SETUP_LAYERS: [Layer; 52] = [
                 .then(b.count.cmp(&a.count))
         },
     },
-    // 12 — Tools - Fishing (`:371-416`)
+    // 12 — Tools - Fishing (`:243-289`)
     Layer {
         name: "Tools - Fishing",
         filter: |s| {
@@ -453,7 +453,7 @@ static SETUP_LAYERS: [Layer; 52] = [
             ord
         },
     },
-    // 13 — Tools - Golf (`:417-439`)
+    // 13 — Tools - Golf (`:290-313`)
     Layer {
         name: "Tools - Golf",
         filter: |s| s.kind > 0 && SORTING_PRIORITY_TOOLS_GOLF.get(s.kind) > -1,
@@ -465,7 +465,7 @@ static SETUP_LAYERS: [Layer; 52] = [
                 .then(b.count.cmp(&a.count))
         },
     },
-    // 14 — Tools - Instruments (`:440-462`)
+    // 14 — Tools - Instruments (`:314-337`)
     Layer {
         name: "Tools - Instruments",
         filter: |s| s.kind > 0 && SORTING_PRIORITY_TOOLS_INSTRUMENTS.get(s.kind) > -1,
@@ -477,7 +477,7 @@ static SETUP_LAYERS: [Layer; 52] = [
                 .then(b.count.cmp(&a.count))
         },
     },
-    // 15 — Tools - Keys (`:463-485`)
+    // 15 — Tools - Keys (`:338-361`)
     Layer {
         name: "Tools - Keys",
         filter: |s| s.kind > 0 && SORTING_PRIORITY_TOOLS_KEYS.get(s.kind) > -1,
@@ -489,7 +489,7 @@ static SETUP_LAYERS: [Layer; 52] = [
                 .then(b.count.cmp(&a.count))
         },
     },
-    // 16 — Tools - Kites (`:486-508`)
+    // 16 — Tools - Kites (`:362-385`)
     Layer {
         name: "Tools - Kites",
         filter: |s| s.kind > 0 && SORTING_PRIORITY_TOOLS_KITES.get(s.kind) > -1,
@@ -501,7 +501,7 @@ static SETUP_LAYERS: [Layer; 52] = [
                 .then(b.count.cmp(&a.count))
         },
     },
-    // 17 — Weapons - Ammo Leftovers (`:509-527`)
+    // 17 — Weapons - Ammo Leftovers (`:386-405`)
     Layer {
         name: "Weapons - Ammo Leftovers",
         filter: |s| {
@@ -516,7 +516,7 @@ static SETUP_LAYERS: [Layer; 52] = [
             db.rare.cmp(&da.rare).then(db.damage.cmp(&da.damage))
         },
     },
-    // 18 — Tools - Misc (`:528-550`)
+    // 18 — Tools - Misc (`:406-429`)
     Layer {
         name: "Tools - Misc",
         filter: |s| s.kind > 0 && SORTING_PRIORITY_TOOLS_MISC.get(s.kind) > -1,
@@ -528,7 +528,7 @@ static SETUP_LAYERS: [Layer; 52] = [
                 .then(b.count.cmp(&a.count))
         },
     },
-    // 19 — Armor - Combat (`:551-573`)
+    // 19 — Armor - Combat (`:430-453`)
     Layer {
         name: "Armor - Combat",
         filter: |s| {
@@ -543,7 +543,7 @@ static SETUP_LAYERS: [Layer; 52] = [
                 .then(a.kind.cmp(&b.kind))
         },
     },
-    // 20 — Armor - Vanity (`:574-592`)
+    // 20 — Armor - Vanity (`:454-473`)
     Layer {
         name: "Armor - Vanity",
         filter: |s| {
@@ -555,7 +555,7 @@ static SETUP_LAYERS: [Layer; 52] = [
             db.rare.cmp(&da.rare).then(a.kind.cmp(&b.kind))
         },
     },
-    // 21 — Armor - Accessories (`:593-619`)
+    // 21 — Armor - Accessories (`:474-501`)
     Layer {
         name: "Armor - Accessories",
         filter: |s| def(s.kind).accessory,
@@ -568,7 +568,7 @@ static SETUP_LAYERS: [Layer; 52] = [
                 .then(a.kind.cmp(&b.kind))
         },
     },
-    // 22 — Equip - Grapple (`:620-638`)
+    // 22 — Equip - Grapple (`:502-521`)
     Layer {
         name: "Equip - Grapple",
         filter: |s| {
@@ -582,7 +582,7 @@ static SETUP_LAYERS: [Layer; 52] = [
             db.rare.cmp(&da.rare).then(a.kind.cmp(&b.kind))
         },
     },
-    // 23 — Equip - Mount (`:639-657`)
+    // 23 — Equip - Mount (`:522-541`)
     Layer {
         name: "Equip - Mount",
         filter: |s| {
@@ -594,7 +594,7 @@ static SETUP_LAYERS: [Layer; 52] = [
             db.rare.cmp(&da.rare).then(a.kind.cmp(&b.kind))
         },
     },
-    // 24 — Equip - Cart (`:658-676`)
+    // 24 — Equip - Cart (`:542-561`)
     Layer {
         name: "Equip - Cart",
         filter: |s| {
@@ -606,7 +606,7 @@ static SETUP_LAYERS: [Layer; 52] = [
             db.rare.cmp(&da.rare).then(a.kind.cmp(&b.kind))
         },
     },
-    // 25 — Equip - Light Pet (`:677-695`)
+    // 25 — Equip - Light Pet (`:562-581`)
     Layer {
         name: "Equip - Light Pet",
         filter: |s| {
@@ -618,7 +618,7 @@ static SETUP_LAYERS: [Layer; 52] = [
             db.rare.cmp(&da.rare).then(a.kind.cmp(&b.kind))
         },
     },
-    // 26 — Equip - Vanity Pet (`:696-714`)
+    // 26 — Equip - Vanity Pet (`:582-601`)
     Layer {
         name: "Equip - Vanity Pet",
         filter: |s| {
@@ -630,7 +630,7 @@ static SETUP_LAYERS: [Layer; 52] = [
             db.rare.cmp(&da.rare).then(a.kind.cmp(&b.kind))
         },
     },
-    // 27 — Potions - Dyes (`:837-863`)
+    // 27 — Potions - Dyes (`:730-757`)
     Layer {
         name: "Potions - Dyes",
         filter: |s| {
@@ -652,7 +652,7 @@ static SETUP_LAYERS: [Layer; 52] = [
                 .then(b.count.cmp(&a.count))
         },
     },
-    // 28 — Potions - Hair Dyes (`:864-886`)
+    // 28 — Potions - Hair Dyes (`:758-781`)
     Layer {
         name: "Potions - Hair Dyes",
         filter: |s| def(s.kind).hair_dye >= 0,
@@ -664,7 +664,7 @@ static SETUP_LAYERS: [Layer; 52] = [
                 .then(b.count.cmp(&a.count))
         },
     },
-    // 29 — Potions - Life (`:715-733`)
+    // 29 — Potions - Life (`:602-621`)
     Layer {
         name: "Potions - Life",
         filter: |s| {
@@ -676,13 +676,13 @@ static SETUP_LAYERS: [Layer; 52] = [
             db.heal_life.cmp(&da.heal_life).then(b.count.cmp(&a.count))
         },
     },
-    // 30 — Potions - Just The Mushroom (`:734-744`)
+    // 30 — Potions - Just The Mushroom (`:622-633`)
     Layer {
         name: "Potions - Just The Mushroom",
         filter: |s| s.kind == 5,
         compare: |a, b| b.count.cmp(&a.count),
     },
-    // 31 — Potions - Mana (`:745-763`)
+    // 31 — Potions - Mana (`:634-653`)
     Layer {
         name: "Potions - Mana",
         filter: |s| {
@@ -694,7 +694,7 @@ static SETUP_LAYERS: [Layer; 52] = [
             db.heal_mana.cmp(&da.heal_mana).then(b.count.cmp(&a.count))
         },
     },
-    // 32 — Potions - Elixirs (`:764-782`)
+    // 32 — Potions - Elixirs (`:654-673`)
     Layer {
         name: "Potions - Elixirs",
         filter: |s| {
@@ -706,7 +706,7 @@ static SETUP_LAYERS: [Layer; 52] = [
             db.heal_life.cmp(&da.heal_life).then(b.count.cmp(&a.count))
         },
     },
-    // 33 — Potions - Buffs (`:783-809`)
+    // 33 — Potions - Buffs (`:674-701`)
     Layer {
         name: "Potions - Buffs",
         filter: |s| {
@@ -725,7 +725,7 @@ static SETUP_LAYERS: [Layer; 52] = [
                 .then(b.count.cmp(&a.count))
         },
     },
-    // 34 — Potions - Food (`:810-836`)
+    // 34 — Potions - Food (`:702-729`)
     Layer {
         name: "Potions - Food",
         filter: |s| {
@@ -753,7 +753,7 @@ static SETUP_LAYERS: [Layer; 52] = [
             ord
         },
     },
-    // 35 — Misc - Importants (`:887-905`)
+    // 35 — Misc - Importants (`:782-801`)
     Layer {
         name: "Misc - Importants",
         filter: |s| s.kind > 0 && SORTING_PRIORITY_MISC_IMPORTANTS.get(s.kind) > -1,
@@ -764,7 +764,7 @@ static SETUP_LAYERS: [Layer; 52] = [
                 .then(b.count.cmp(&a.count))
         },
     },
-    // 36 — Misc - Painting (`:982-1008`)
+    // 36 — Misc - Painting (`:882-909`)
     Layer {
         name: "Misc - Painting",
         filter: |s| {
@@ -781,7 +781,7 @@ static SETUP_LAYERS: [Layer; 52] = [
                 .then(b.count.cmp(&a.count))
         },
     },
-    // 37 — Misc - Wiring (`:906-932`)
+    // 37 — Misc - Wiring (`:802-829`)
     Layer {
         name: "Misc - Wiring",
         filter: |s| {
@@ -798,7 +798,7 @@ static SETUP_LAYERS: [Layer; 52] = [
                 .then(b.count.cmp(&a.count))
         },
     },
-    // 38 — Misc - Materials (`:933-951`)
+    // 38 — Misc - Materials (`:830-849`)
     Layer {
         name: "Misc - Materials",
         filter: |s| s.kind > 0 && SORTING_PRIORITY_MATERIALS.get(s.kind) > -1,
@@ -809,13 +809,13 @@ static SETUP_LAYERS: [Layer; 52] = [
                 .then(b.count.cmp(&a.count))
         },
     },
-    // 39 — Misc - Just The Glowing Mushroom (`:952-962`)
+    // 39 — Misc - Just The Glowing Mushroom (`:850-861`)
     Layer {
         name: "Misc - Just The Glowing Mushroom",
         filter: |s| s.kind == 183,
         compare: |a, b| b.count.cmp(&a.count),
     },
-    // 40 — Misc - Ropes (`:1009-1027`)
+    // 40 — Misc - Ropes (`:910-929`)
     Layer {
         name: "Misc - Ropes",
         filter: |s| s.kind > 0 && SORTING_PRIORITY_ROPES.get(s.kind) > -1,
@@ -826,7 +826,7 @@ static SETUP_LAYERS: [Layer; 52] = [
                 .then(b.count.cmp(&a.count))
         },
     },
-    // 41 — Misc - Herbs And Seeds (`:1028-1046`)
+    // 41 — Misc - Herbs And Seeds (`:930-949`)
     Layer {
         name: "Misc - Herbs And Seeds",
         filter: |s| s.kind > 0 && SORTING_PRIORITY_MISC_HERBS_AND_SEEDS.get(s.kind) > -1,
@@ -837,7 +837,7 @@ static SETUP_LAYERS: [Layer; 52] = [
                 .then(b.count.cmp(&a.count))
         },
     },
-    // 42 — Misc - Acorns (`:1066-1084`)
+    // 42 — Misc - Acorns (`:970-989`)
     Layer {
         name: "Misc - Acorns",
         filter: |s| s.kind > 0 && SORTING_PRIORITY_MISC_ACORNS.get(s.kind) > -1,
@@ -848,7 +848,7 @@ static SETUP_LAYERS: [Layer; 52] = [
                 .then(b.count.cmp(&a.count))
         },
     },
-    // 43 — Misc - Gems (`:1047-1065`)
+    // 43 — Misc - Gems (`:950-969`)
     Layer {
         name: "Misc - Gems",
         filter: |s| s.kind > 0 && SORTING_PRIORITY_MISC_GEMS.get(s.kind) > -1,
@@ -859,7 +859,7 @@ static SETUP_LAYERS: [Layer; 52] = [
                 .then(b.count.cmp(&a.count))
         },
     },
-    // 44 — Misc - Boss Bags (`:1085-1107`)
+    // 44 — Misc - Boss Bags (`:990-1013`)
     Layer {
         name: "Misc - Boss Bags",
         filter: |s| s.kind > 0 && SORTING_PRIORITY_MISC_BOSS_BAGS.get(s.kind) > -1,
@@ -871,7 +871,7 @@ static SETUP_LAYERS: [Layer; 52] = [
                 .then(b.count.cmp(&a.count))
         },
     },
-    // 45 — Misc - Critters (`:1108-1126`)
+    // 45 — Misc - Critters (`:1014-1033`)
     Layer {
         name: "Misc - Critters",
         filter: |s| def(s.kind).make_npc > 0,
@@ -882,7 +882,7 @@ static SETUP_LAYERS: [Layer; 52] = [
                 .then(b.count.cmp(&a.count))
         },
     },
-    // 46 — Misc - Extractinator (`:963-981`)
+    // 46 — Misc - Extractinator (`:862-881`)
     Layer {
         name: "Misc - Extractinator",
         filter: |s| s.kind > 0 && SORTING_PRIORITY_EXTRACTIBLES.get(s.kind) > -1,
@@ -893,13 +893,13 @@ static SETUP_LAYERS: [Layer; 52] = [
                 .then(b.count.cmp(&a.count))
         },
     },
-    // 47 — Last - Materials (`:1127-1149`)
+    // 47 — Last - Materials (`:1034-1057`)
     Layer {
         name: "Last - Materials",
         filter: |s| {
             let d = def(s.kind);
             // `inv[i].rare` is the live (prefix-modified) value, not the
-            // content sample (`ItemSorting.cs:1129`).
+            // content sample (`ItemSorting.cs:1036`).
             let rare = crate::prefix::prefixed_stats_of(d, s.prefix).rare;
             d.tile.is_none() && d.wall.map_or(true, |w| w < 1) && rare != -1
         },

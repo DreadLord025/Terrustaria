@@ -351,6 +351,7 @@ pub(crate) fn is_pressure_plate(tile: Option<&tr_core::Tile>) -> bool {
 /// `Minecart.GetMagnetPosition` (`Minecart.cs:1307-1311`) with the default
 /// settings: `position + (width/2 − 25, height/2) + (25, 26)`. For the mounted
 /// 20×52 body the two halves cancel to the exact bottom-center.
+#[allow(dead_code)]
 pub(crate) fn magnet_position(position: Vec2, width: i32, height: i32) -> Vec2 {
     magnet_position_with(position, width, height, MinecartSettings::default())
 }
@@ -388,6 +389,7 @@ pub(crate) fn magnet_position_with(
 /// C# `Main.tile[x, y]` (`Minecart.cs:627`) throws `IndexOutOfRangeException`,
 /// while the port's bounded `world.tile` returns `None`, so `riding_tile`
 /// stays false and the march continues (documented divergence).
+#[allow(dead_code)]
 pub(crate) fn track_collision(
     world: &World,
     position: &mut Vec2,
@@ -937,6 +939,7 @@ pub(crate) fn on_track_with(
 /// (`tile_x`, `tile_y`). Returns false when the tile is not a track — the C#
 /// NREs on a missing tile (`:1217` reads it unchecked), which the port treats
 /// as "not a track".
+#[allow(dead_code)]
 pub(crate) fn get_on_track(
     world: &World,
     tile_x: i32,
@@ -1063,6 +1066,7 @@ fn get_wheels_positions(
 /// `Minecart.TrackRotation` (`Minecart.cs:1272-1282`): the rail slope through
 /// the two wheel probes. Returns `(gfx_off_y, rotation)` — the C# writes
 /// `rotation` by ref and returns the Y correction.
+#[allow(dead_code)]
 pub(crate) fn track_rotation(
     world: &World,
     position: Vec2,
@@ -1992,6 +1996,7 @@ fn next_range(rng: &mut u64, min: i32, max_exclusive: i32) -> i32 {
 /// `variant` is the row's delegate ([`spark_variant_of`]); the TerraFart 50%
 /// branch (`:350`) rolls HERE, before the side offset + speed rolls (the C#
 /// `if (Main.rand.Next(2) == 0)` precedes the `SparksFart`/green-arm body).
+#[allow(dead_code)]
 pub(crate) fn wheel_sparks(
     sparks: &mut Vec<SparkSpawn>,
     rng: &mut u64,
@@ -2073,6 +2078,7 @@ pub(crate) fn wheel_sparks_with(
 /// `Player.cs:19981-20017` (the left arm, `velocity.X >= 0`) /
 /// `:20039-20075` (the right arm, `velocity.X <= 0`): the Item55 cue, then
 /// the threshold chain over `|velocity.X|` vs `max_run_speed`.
+#[allow(dead_code)]
 pub(crate) fn rolling_wheel_sparks(
     sounds: &mut Vec<CartCue>,
     sparks: &mut Vec<SparkSpawn>,

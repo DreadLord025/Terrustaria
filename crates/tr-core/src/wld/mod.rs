@@ -1208,7 +1208,7 @@ fn convert_illuminant_paint_to_new_field(world: &mut World) {
 /// and pick per pair: the classic metal when its count is strictly greater,
 /// the alternate otherwise. All four pairs are re-derived together, as the
 /// C# does.
-fn check_saved_ore_tiers(world: &mut World) {
+pub(crate) fn check_saved_ore_tiers(world: &mut World) {
     {
         let t = &world.ore_tiers;
         if t.copper != -1 && t.iron != -1 && t.silver != -1 && t.gold != -1 {

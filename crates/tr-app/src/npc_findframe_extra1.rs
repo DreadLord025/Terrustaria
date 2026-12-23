@@ -1041,4 +1041,58 @@ mod tests {
             assert_eq!((s.row, s.counter), (0, 0.0), "{kind:?} the air pin-0");
         }
     }
+
+    /// Audit 4 c11966/c11968-c11973: Santa's town `ai[0]` zones run the
+    /// full pose chain (`NPC.cs:69541-70403`) through
+    /// `humanoid_town_pose_full` and the walk accumulates in f64 like the
+    /// C# `double frameCounter` (c11967).
+    #[test]
+    fn santa_runs_the_full_town_pose_chain_and_the_f64_walk() {
+        // `ai[0] == 2` small talk: row 0 holds 40 ticks, then num60 - 1
+        // (= 20) for 5 ticks, then back to 0 (`NPC.cs:69797-69814`).
+        let mut i = input(0.0, 0.0);
+        i.ai[0] = 2.0;
+        let rows = rows_over(FindFrameExtra1Kind::SantaClaus, i, 46);
+        assert_eq!(rows[38], 0, "small talk tick 39");
+        assert_eq!(rows[39], 20, "tick 40 → num60 - 1");
+        assert_eq!(rows[43], 20, "tick 44 still num60 - 1");
+        assert_eq!(rows[44], 0, "tick 45 resets at 5");
+        // `ai[0] == 25` pins row 1 (`NPC.cs:70044-70047`).
+        let mut i = input(0.0, 0.0);
+        i.ai[0] = 25.0;
+        let mut s = FrameState { row: 7, counter: 3.0, ..Default::default() };
+        find_frame_extra1(FindFrameExtra1Kind::SantaClaus, &mut s, &i);
+        assert_eq!(s.row, 1, "ai[0] == 25 row 1");
+        // `ai[0] == 1001` pins num60 - 1 = 20 and zeroes the counter.
+        let mut i = input(0.0, 0.0);
+        i.ai[0] = 1001.0;
+        let mut s = FrameState { row: 7, counter: 9.0, ..Default::default() };
+        find_frame_extra1(FindFrameExtra1Kind::SantaClaus, &mut s, &i);
+        assert_eq!((s.row, s.counter), (20, 0.0), "ai[0] == 1001 bow row");
+        // `ai[0] == 15`: attack rows num60..num60+3 from ai[1] / 34.
+        for (ai1, row) in [(30.0f32, 21u32), (20.0, 22), (14.0, 23), (3.0, 24), (0.0, 0)] {
+            let mut i = input(0.0, 0.0);
+            i.ai[0] = 15.0;
+            i.ai[1] = ai1;
+            let mut s = FrameState { row: 7, counter: 3.0, ..Default::default() };
+            find_frame_extra1(FindFrameExtra1Kind::SantaClaus, &mut s, &i);
+            assert_eq!(s.row, row, "ai[0] == 15, ai[1] {ai1}");
+        }
+        // `ai[0] == 11` hold: counter 100 resets only when the bridge's
+        // `Next(20) == 0` roll resolved true (`NPC.cs:69840`).
+        let mut i = input(0.0, 0.0);
+        i.ai[0] = 11.0;
+        let mut s = FrameState { row: 20, counter: 99.0, ..Default::default() };
+        find_frame_extra1(FindFrameExtra1Kind::SantaClaus, &mut s, &i);
+        assert_eq!((s.row, s.counter), (20, 100.0), "hold without the roll");
+        let mut s = FrameState { row: 20, counter: 99.0, ..Default::default() };
+        i.env.rand_next20_zero = true;
+        find_frame_extra1(FindFrameExtra1Kind::SantaClaus, &mut s, &i);
+        assert_eq!((s.row, s.counter), (0, 0.0), "hold reset on the roll");
+        // The walk counter is the C# dynamic `double` (`NPC.cs:6499`).
+        let mut s = FrameState { row: 2, counter: 1.25, ..Default::default() };
+        find_frame_extra1(FindFrameExtra1Kind::SantaClaus, &mut s, &input(0.5, 0.0));
+        assert_eq!(std::mem::size_of_val(&s.counter), 8, "frameCounter is f64");
+        assert_eq!((s.row, s.counter), (2, 3.25), "walk counter 1.25 + 2.0");
+    }
 }

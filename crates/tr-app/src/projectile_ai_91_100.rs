@@ -8,16 +8,16 @@
 //!
 //! | style | C# arm | kinds (SetDefaults) | port state at base |
 //! |-------|--------|---------------------|--------------------|
-//! | 91 | inline `AI()` `:32515-32557` | ShadowFlame 496 (`:5692-5704`) | MISSING → this module |
-//! | 92 | inline `:32558-32820` | ToxicCloud 511/512/513 (`:5805-5840`), GasTrap 1007 (`:9558-9569`), ChlorophyteClaymoreSporeCloud 1128 (`:10565-10579`) | MISSING → this module (the 1128 row is d10's keep-one — g2's 229 Kill burst declines the rowless child until this lands, `81c4ab85`; the crosschecks doc) |
-//! | 93 | inline `:32821-32882` | NailFriendly 514 (`:5841-5850`) | MISSING → this module |
-//! | 94 | inline `:32883-32963` | CoinPortal 518 (`:5879-5888`) | MISSING → this module |
-//! | 95 | inline `:32964-33003` | ToxicBubble 523 (`:5929-5938`) | MISSING → this module |
-//! | 96 | inline `:33004-33028` | IchorSplash 524 (`:5939-5952`) | MISSING → this module |
-//! | 97 | inline `:33029-33133` | FlyingPiggyBank 525 (`:5953-5961`) | MISSING → this module |
-//! | 98 | inline `:33134-33152` | CultistBossParticle 526 (`:5962-5970`) | MISSING → this module |
-//! | 99 | `AI_099_1_Counterweights` `:67380-67731` (gate `:33153-33156`) + `AI_099_2_Yoyos` `:67733+` (gate `:33157-33160`) | yoyos 534/541-555/562-564/603/999; counterweights 556-561/1079 (`:6084-6093`) | yoyo half LANDED (`projectile.rs::ai_yoyo`); counterweight sub-arm MISSING (f19 F1) → this module |
-//! | 100 | `AI_100_Medusa` `:44476-44632` (gate `:33161-33164`) | MedusaHead 535 (`:6094-6106`) | MISSING → this module |
+//! | 91 | inline `AI()` `:33039-33084` | ShadowFlame 496 (`:5692-5704`) | MISSING → this module |
+//! | 92 | inline `:33085-33366` | ToxicCloud 511/512/513 (`:5805-5840`), GasTrap 1007 (`:9558-9569`), ChlorophyteClaymoreSporeCloud 1128 (`:10565-10579`) | MISSING → `projectile_ai_91_100` (the 1128 row is d10's keep-one — g2's 229 Kill burst declines the rowless child until this lands, `81c4ab85`; the crosschecks doc) — d10 twin removed, canonical `projectile_ai_clouds::cloud_family_step` |
+//! | 93 | inline `:33367-33429` | NailFriendly 514 (`:5841-5850`) | MISSING → this module |
+//! | 94 | inline `:33430-33513` | CoinPortal 518 (`:5879-5888`) | MISSING → this module |
+//! | 95 | inline `:33514-33553` | ToxicBubble 523 (`:5929-5938`) | MISSING → this module |
+//! | 96 | inline `:33554-33581` | IchorSplash 524 (`:5939-5952`) | MISSING → this module |
+//! | 97 | inline `:33582-33686` | FlyingPiggyBank 525 (`:5953-5961`) | MISSING → this module |
+//! | 98 | inline `:33687-33708` | CultistBossParticle 526 (`:5962-5970`) | MISSING → this module |
+//! | 99 | `AI_099_1_Counterweights` `:68423-68775` (gate `:33709-33712`) + `AI_099_2_Yoyos` `:68777+` (gate `:33713-33716`) | yoyos 534/541-555/562-564/603/999; counterweights 556-561/1079 (`:6084-6093`) | yoyo half LANDED (`projectile.rs::ai_yoyo`); counterweight sub-arm MISSING (f19 F1) → this module |
+//! | 100 | `AI_100_Medusa` `:45265-45428` (gate `:33717-33720`) | MedusaHead 535 (`:6094-6106`) | MISSING → this module |
 //!
 //! Spawn-source censuses (the DOC-SWEEP, `docs/research/166-projectile-ai-
 //! 91-100-docsweep.md`): the 94 CoinPortal 518 spawns from the POT break
@@ -803,17 +803,42 @@ pub(crate) fn ai_coin_portal(p: &mut Projectile, rng: &mut dyn DropRng) {
     }
     // `:33500-33508` — the tail dust gate: the Next(3) ALWAYS draws; the
     // taken branch's `UnitY.RotatedByRandom(6.2831854820251465)` pair
-    // (`:33504`) draws too (the dust body and its position/velocity
-    // writes are the dust-layer skip).
+    // (`:33504`) and the `Dust.NewDust(..., 0, 0, 246)` six internal draws
+    // (`:33505`) draw too (the dust body and its position/velocity writes
+    // are the dust-layer skip).
     if p.alpha < 90 && rng.next_range(0, 3) == 0 {
         // `Utils.cs:1777-1780` — TWO NextDouble scaled by the f32 2π literal.
         let _ = rng.next_double() * 6.2831854820251465
             - rng.next_double() * 6.2831854820251465;
+        new_dust_draws_typed(rng, 246, 0, 0);
     }
-    // `:32962` — Lighting.AddLight: the light-layer skip (module doc).
+    // `:33509-33512` — Lighting.AddLight: the light-layer skip (module doc).
 }
 
-/// `AI()`'s aiStyle-95 arm (`Projectile.cs:32964-33003`) — the Toxic
+/// `Dust.NewDust`'s internal `Main.rand` draws (`Dust.cs:160-197`) plus the
+/// per-type redraw (`:221-226`): the box clamps to `>= 5`, then position
+/// X/Y `Next(w-4)`/`Next(h-4)`, velocity `Next(-20,21)`×2, frame `Next(3)`
+/// and scale `Next(-20,21)`; the `:221` type list (228 included) adds one
+/// `Next(-10,6)`. The dust bodies stay the documented skip.
+fn new_dust_draws_typed(rng: &mut dyn DropRng, dust_type: i32, width: i32, height: i32) {
+    let w = width.max(5);
+    let h = height.max(5);
+    let _ = rng.next_max(w - 4); // `:177` position.X
+    let _ = rng.next_max(h - 4); // `:178` position.Y
+    let _ = rng.next_range(-20, 21); // `:179` velocity.X
+    let _ = rng.next_range(-20, 21); // `:180` velocity.Y
+    let _ = rng.next_max(3); // `:182` frame.Y
+    let _ = rng.next_range(-20, 21); // `:197` scale
+    if matches!(
+        dust_type,
+        228 | 279 | 269 | 135 | 6 | 242 | 75 | 169 | 29 | 59..=65 | 158 | 293..=298 | 302 | 307
+            | 310
+    ) {
+        let _ = rng.next_range(-10, 6); // `:223` per-type velocity.Y redraw
+    }
+}
+
+/// `AI()`'s aiStyle-95 arm (`Projectile.cs:33514-33553`) — the Toxic
 /// Flask's bubble (523). The 3-tick fade-in (localAI[0] counts to 2, then
 /// alpha −20 floors at 100), the 30-tick launch hold then the −0.05 rise
 /// (cap −8) + 0.98 X decay, the vx·0.1 tilt, the wet arm's 0.98 fall decay
@@ -821,7 +846,7 @@ pub(crate) fn ai_coin_portal(p: &mut Projectile, rng: &mut dyn DropRng) {
 /// The `wet` read is the port's one-tick-lag snapshot (the bobber
 /// precedent, ANALYSIS "Fishing rod").
 pub(crate) fn ai_toxic_bubble(p: &mut Projectile) {
-    // `:32966-32977` — the fade-in.
+    // `:33516-33527` — the fade-in.
     if p.local_ai[0] > 2.0 {
         p.alpha -= 20;
         if p.alpha < 100 {
@@ -830,7 +855,7 @@ pub(crate) fn ai_toxic_bubble(p: &mut Projectile) {
     } else {
         p.local_ai[0] += 1.0;
     }
-    // `:32978-32989` — the launch hold then the rise.
+    // `:33528-33539` — the launch hold then the rise.
     if p.ai[0] > 30.0 {
         if p.vel.y > -8.0 {
             p.vel.y -= 0.05;
@@ -839,9 +864,9 @@ pub(crate) fn ai_toxic_bubble(p: &mut Projectile) {
     } else {
         p.ai[0] += 1.0;
     }
-    // `:32990` — the tilt.
+    // `:33540` — the tilt.
     p.rot = p.vel.x * 0.1;
-    // `:32991-33002` — the wet arm.
+    // `:33541-33552` — the wet arm.
     if p.wet {
         if p.vel.y > 0.0 {
             p.vel.y *= 0.98;

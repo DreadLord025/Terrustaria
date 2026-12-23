@@ -543,6 +543,11 @@ impl ApplicationHandler for App {
         // render at `DisplayState::default` instead of the saved
         // `DisplayWidth/Height`.
         self.ingame_options.display = display;
+        // `Main.LoadSettings`'s borderless arm (`Main.cs:4579-4582`): a
+        // borderless windowed boot arms `screenBorderlessPendingResizes = 1` so
+        // the first `SetDisplayMode` takes the monitor bounds (c22502).
+        self.ingame_options.borderless_pending_resizes =
+            if display.borderless && !display.fullscreen { 1 } else { 0 };
         // `Main.SetTitle` (`Main.cs:6382-6399`, deferred to the menu by
         // `Main.changeTheTitle` at `:16896-16900`) replaces the sprite-batch
         // splash title with `Lang.GetRandomGameTitle()`; the port has no

@@ -364,7 +364,7 @@ fn fighter_ground_probe(npc: &mut Npc, world: &World, w: f32, h: f32, hop_flag: 
 /// `directionY == 1` arms and the target-relative arms (`target_rect` is
 /// the stamped player box). The aiStyle-7 home-tile arm needs `homeTileY`
 /// (not carried on the port's `Npc`) and no walker here is aiStyle 7.
-fn decide_fall_through_platforms(npc: &Npc) -> bool {
+pub(crate) fn decide_fall_through_platforms(npc: &Npc) -> bool {
     let id = npc.kind.cs_id();
     let style = npc.kind.ai_style();
     let mut result = matches!(

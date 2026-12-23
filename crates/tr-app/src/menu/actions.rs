@@ -3,7 +3,7 @@
 //! extracted from `menu.rs`).
 
 use super::pages::{
-    cycle_previous, default_keybinds, default_map_binds, parse_port, port_is_valid,
+    cycle_previous, default_keybinds, default_map_binds, parse_port,
     MINIMAP_FRAME_KEYS, RESOURCE_SET_KEYS,
 };
 use super::{Menu, Page, MAX_ITEMS};
@@ -90,14 +90,22 @@ pub enum Action {
     /// `:49961-49980`) runs `Netplay.InvalidateAllOngoingIPSetAttempts`,
     /// `Netplay.Disconnect = true`, the socket close, `PlaySound(11)`,
     /// `OpenMPLobbyUI()` and `tServer.Kill()` — it writes NO
-    /// `menuMode`/`netMode`; menuMode 15 (`:50155-50171`, cancel at
-    /// `:50163-50169`) is `Netplay.Disconnect = true` + 11 + `menuMode = 0` +
-    /// `netMode = 0` (no socket close). The port applies the 15th body to
-    /// both sites (`app/clicks.rs::cancel_connect`: `net = Off`,
-    /// `join_target = None`, `page = Main`); the 14th's `OpenMPLobbyUI` and
-    /// `tServer.Kill()` are unported and its `page = Main` is the port's
-    /// equivalent hop. The 11 rides `pending_cue`.
+    /// `menuMode`/`netMode` (the overlay is driven by `netMode == 1` /
+    /// `menuMode == 14`, exit via `OpenMPLobbyUI` `:53761-53765`); menuMode 15
+    /// (`:50155-50171`, cancel at `:50163-50169`) is
+    /// `Netplay.Disconnect = true` + 11 + `menuMode = 0` + `netMode = 0` (no
+    /// socket close). The port applies the 14th body to both sites
+    /// (`app/clicks.rs::cancel_connect`: `net = Off` — also dropping any
+    /// in-process host server, the `tServer.Kill` analogue — `join_target =
+    /// None`, `page = Multiplayer` = the `OpenMPLobbyUI` lobby stand-in).
+    /// The 11 rides `pending_cue`.
     CancelConnect,
+    /// menuMode 31 Back / `flag5` (`Main.cs:49938-49942` ->
+    /// `CanceledGivingServerPassword`, `Main.cs:53337-53343`): 11 + menuMode 0
+    /// + `Netplay.Disconnect = true` + clear the password. Distinct from
+    /// [`Action::CancelConnect`]: the connecting overlay's Cancel (menuMode 14)
+    /// keeps the lobby, while this one returns to the title (menuMode 0).
+    CancelGivingPassword,
     /// W4-g22 DOC-SWEEP — menuMode 200's "Load Backup" row
     /// (`Main.cs:48837-48853`): the `.bak` probe decides — restore + 10 +
     /// `WorldGen.playWorld` (`:48843-48845`) or 11 + menuMode 0
@@ -433,12 +441,11 @@ impl Menu {
                 // `activate` produces it (W4-g22 DOC-SWEEP).
                 // `CanceledGivingServerPassword` (`Main.cs:53337-53343`): the
                 // menuMode 31 Back row — 11 (`:53339`) + menuMode 0 + disconnect
-                // + clear the password. The App's `cancel_connect` does the
-                // state change.
-                Action::CancelConnect => {
+                // + clear the password.
+                Action::CancelGivingPassword => {
                     self.pending_cue = Some("Menu_Close");
                     self.join_password.clear();
-                    Action::CancelConnect
+                    Action::CancelGivingPassword
                 }
                 // W4-g22 DOC-SWEEP — menuMode 200's Load Backup
                 // (`Main.cs:48837-48853`): the cue is per-branch (10 when
@@ -854,7 +861,7 @@ impl Menu {
                     Page::JoinPassword => {
                         self.pending_cue = Some("Menu_Close");
                         self.join_password.clear();
-                        return Action::CancelConnect;
+                        return Action::CancelGivingPassword;
                     }
                     // `Main.cs:50061-50065` -> `ExitServerPasswordMenu`
                     // (`:53419-53430`): SILENT; clears the password; Steam 889,

@@ -159,6 +159,9 @@ pub(crate) fn spelunker_family(kind: u16) -> bool {
 /// `:4380` applies `actColor` AFTER the lift), on the RAW cell light.
 /// The port's f32 light is the byte/255 scale; values already above the
 /// floor pass through unchanged (the C# `<` compare).
+// c20886: `draw_tiles` now feeds the brightness-applied bytes to the shared
+// `vision_changer_light` byte floor, so this raw-space f32 lift is test-only.
+#[allow(dead_code)]
 pub(crate) fn spelunker_light_lift(light: [f32; 3]) -> [f32; 3] {
     [
         light[0].max(200.0 / 255.0),

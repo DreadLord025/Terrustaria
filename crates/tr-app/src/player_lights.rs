@@ -526,9 +526,10 @@ pub(crate) fn held_item_dust_draws(app: &mut crate::app::App) {
     let Some(p) = app.player.as_ref() else {
         return;
     };
-    if p.just_dropped_an_item || p.pulley || !held_items_allowed(p) {
+    if p.just_dropped_an_item || !held_items_allowed(p) {
         return;
     }
+    let pulley = p.pulley;
     let flag = p.stealth >= 1.0;
     let wet = p.wet;
     let dir = p.facing as f32;
@@ -545,7 +546,7 @@ pub(crate) fn held_item_dust_draws(app: &mut crate::app::App) {
     let queen_anchor = p.rotated_relative_point(loc + Vec2::new(8.0 * dir, -10.0) + pos, 0);
     let torch = crate::entity_lights::TORCHES.contains(&kind);
     let water_torch = crate::entity_lights::WATER_TORCHES.contains(&kind);
-    let torch_dust = if ((torch && !wet) || water_torch) && !happy_fun {
+    let torch_dust = if ((torch && !wet) || water_torch) && !pulley && !happy_fun {
         let style =
             biome_torch_hold_style(kind, p.using_biome_torches(), p.zones, p.y, &app.world);
         Some(crate::tile_draw_particles::torch_dust(
@@ -749,7 +750,11 @@ pub(crate) fn player_buff_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
     let pos = Vec2::new(p.x, p.y);
     for j in 0..p.buffs.buff_type.len() {
         let bt = p.buffs.buff_type[j];
-        if bt == 0 || p.buffs.buff_time[j] <= 0 {
+        // `:9942-9948` skips `buffType <= 0 || buffTime <= 0` BEFORE the
+        // decrement, so a slot that ticks 1 -> 0 still runs its arm
+        // (`:10290`/`:10391`/`:10541`); the post-tick slot holds
+        // `buff_time == 0`, which is live here (`< 0` never occurs).
+        if bt == 0 || p.buffs.buff_time[j] < 0 {
             continue;
         }
         match bt {
@@ -760,31 +765,64 @@ pub(crate) fn player_buff_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
             // module's own witness tests still pin the C# int-division
             // anchor form (`width / 2` = 20 → 10, height 42 → 21).
             11 => {}
-            // `:10287-10290` — Inferno: the flag arm's light half (the
-            // RGB matches `buff_effects.rs::DebuffEffects.inferno_light`).
-            116 => {
-                let x = tile_x(pos, p.width, XAnchor::Center);
-                let y = tile_y(pos, p.height, XAnchor::Center);
-                out.push((x, y, [0.65, 0.4, 0.1]));
-            }
-            // `:10388-10391` — Electrified.
-            144 => {
-                let x = tile_x(pos, p.width, XAnchor::CenterTruncated);
-                let y = tile_y(pos, p.height, XAnchor::CenterTruncated);
-                out.push((x, y, [0.3, 0.8, 1.1]));
-            }
-            // `:10537-10541` — Ice Barrier, only at half life or below.
-            62 => {
-                if p.hp as f64 <= p.stat_life_max2 as f64 * 0.5 {
-                    let x = tile_x(pos, p.width, XAnchor::Center);
-                    let y = tile_y(pos, p.height, XAnchor::Center);
-                    out.push((x, y, [0.1, 0.2, 0.45]));
+            _ => {
+                if let Some(light) = buff_light_at(p, bt, pos) {
+                    out.push(light);
                 }
             }
-            _ => {}
+        }
+    }
+    // `Player.Update`'s expired-buff sweep (`:25791-25797`) removes the
+    // 1 -> 0 slot after `UpdateBuffs` ran the arm; this feed reads the
+    // post-step state, so the pre-purge snapshot (`held_before_purge`,
+    // `player.rs::snapshot_held_buffs`, `Player::holding`) is the only
+    // record of the expiry tick. Emit its light when no live slot already
+    // did (the sweep's `DelBuff` left it out of `buff_type`).
+    for bt in [116i32, 144, 62] {
+        if p.buffs
+            .buff_type
+            .iter()
+            .zip(p.buffs.buff_time.iter())
+            .any(|(&t, &time)| t == bt && time >= 0)
+        {
+            continue;
+        }
+        if !p.holding(bt) {
+            continue;
+        }
+        if let Some(light) = buff_light_at(p, bt, pos) {
+            out.push(light);
         }
     }
     out
+}
+
+/// One `UpdateBuffs` light arm (`Player.cs:10290` Inferno 116, `:10391`
+/// Electrified 144, `:10541` Ice Barrier 62 with its `:10539` half-life
+/// gate). `pos` is `position`; the anchors are the C#'s `Center` forms.
+fn buff_light_at(p: &Player, bt: i32, pos: Vec2) -> Option<(i32, i32, [f32; 3])> {
+    match bt {
+        // `:10287-10290` — Inferno (the RGB matches
+        // `buff_effects.rs::DebuffEffects.inferno_light`).
+        116 => Some((
+            tile_x(pos, p.width, XAnchor::Center),
+            tile_y(pos, p.height, XAnchor::Center),
+            [0.65, 0.4, 0.1],
+        )),
+        // `:10388-10391` — Electrified.
+        144 => Some((
+            tile_x(pos, p.width, XAnchor::CenterTruncated),
+            tile_y(pos, p.height, XAnchor::CenterTruncated),
+            [0.3, 0.8, 1.1],
+        )),
+        // `:10537-10541` — Ice Barrier, only at half life or below.
+        62 if p.hp as f64 <= p.stat_life_max2 as f64 * 0.5 => Some((
+            tile_x(pos, p.width, XAnchor::Center),
+            tile_y(pos, p.height, XAnchor::Center),
+            [0.1, 0.2, 0.45],
+        )),
+        _ => None,
+    }
 }
 
 /// The Jellyfish Necklace family's accessory lights

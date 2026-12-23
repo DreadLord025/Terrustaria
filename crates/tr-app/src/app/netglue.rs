@@ -14,7 +14,7 @@
 use std::time::Instant;
 
 use glam::Vec2;
-use tr_core::{save, World, TILE_PX};
+use tr_core::{World, TILE_PX};
 
 use crate::app::netmodules::ModuleBody;
 use crate::app::{App, LiquidSystem, NetRole};
@@ -5373,10 +5373,10 @@ impl App {
                 // gravity is a per-tick rebase in the port тАФ the flag feeds
                 // `wet_gravity_and_cap`).
                 pl.last_portal_color_index = p.color_index as i32;
-                // The C# sets `portalPhysics` here; the port has no Player
-                // field for it (`player.rs:300-307` documents the flag as
-                // unported тАФ no portals), so the `wet_gravity_and_cap`
-                // `portal_physics` arm keeps its default false.
+                // `teleport_move_core`'s Style == 4 arm sets `portal_physics_flag`
+                // (`Player.cs:37826`); it arms `_portalPhysicsTime = 30` in the
+                // UpdateEquips tail (`:25833-25836`) and feeds the
+                // `wet_gravity_and_cap` `portal_physics` arm.
                 pl.vx = p.velocity_x;
                 pl.vy = p.velocity_y;
             }
@@ -8034,11 +8034,7 @@ impl App {
             self.wiring
                 .release_player_plates(&mut self.world, id as u8);
             let owner = id as u8;
-            for p in self.projectiles.slots_mut() {
-                if p.active && p.owner == owner {
-                    p.active = false;
-                }
-            }
+            self.projectiles.reset_player(owner);
             log::info!("slot {id} left");
         }
     }
@@ -8118,7 +8114,24 @@ impl App {
                     .as_ref()
                     .map(|(_, pw)| pw.clone())
                     .unwrap_or_default();
-                client.send(&C2s::Password(pw));
+                // `MessageBuffer.cs:2278-2289`: `autoPass` answers `38` at
+                // once; otherwise `Netplay.ServerPassword = ""; menuMode = 31;`
+                // — the password screen, whose Accept answers on this same
+                // connection (`OnSubmitServerPasswordFromRequest`,
+                // `Main.cs:53331-53335`). The port's `join_target` password is
+                // the autoPass value; a port-screen join stores an empty one
+                // (`OnSubmitServerPort`, `autoPass = false`, `:53449`).
+                if pw.is_empty() {
+                    if let Some(m) = self.menu.as_mut() {
+                        m.page = crate::menu::Page::JoinPassword;
+                        m.selected = 0;
+                        m.join_password.clear();
+                        m.connecting = false;
+                        m.hint = None;
+                    }
+                } else {
+                    client.send(&C2s::Password(pw));
+                }
             }
             // `case 3` тАФ our id, then the player-data push ends with
             // `6 WorldRequest` (`MessageBuffer.cs:230-282`).
@@ -8154,6 +8167,14 @@ impl App {
                 // world-state burst (`21`/`23`) arrives BEFORE `49`, so this
                 // must not ride the install (`client_install_world`), where
                 // it would wipe what the burst already rebuilt.
+                self.net_npcs.clear();
+                self.net_npc_gen.clear();
+                self.net_items.clear();
+                self.net_reserved.clear();
+                self.net_npc_slots.clear();
+                self.net_pending_damages.clear();
+                self.net_npcs_dirty = true;
+                self.net_items_dirty = true;
                 self.npcs.clear();
                 self.items.clear();
                 // `WorldGen.clearWorld`'s slot half (`WorldGen.cs:7134-7142`):
@@ -11516,6 +11537,10 @@ impl App {
             info.cave_back_style[3] as i32,
         ];
         w.num_clouds = info.num_clouds as i32;
+        // `MessageBuffer.cs:539`: `Main.numClouds = reader.ReadByte()` — the
+        // live `cloud_field` copy (the `w.num_clouds` write above stays as
+        // the save mirror).
+        self.cloud_field.num_clouds = info.num_clouds as i32;
         w.generator_version = info.generator_version;
         // `NetMessage.cs:412`: the per-team anchors ride the header.
         w.extra_spawn_points = info.extra_spawn_points.clone();
@@ -12067,6 +12092,21 @@ impl App {
         self.world_events.manual_lanterns = info.world_flags[5].get(1);
         self.world_events.free_cake = info.world_flags[6].get(3);
         self.lantern_sky.reset();
+        // `Player.Spawn`'s `FindSpawn()` + `CheckSpawn` (`Player.cs:37918-
+        // 37923`): the joining character's saved `.plr` spawn record for this
+        // world name/id (`Player.cs:55315-55332`) seeds the fresh world's
+        // `bed_spawn` before the local body is placed (`Player::spawn` reads
+        // `world.bed_spawn`) and before the `12 PlayerSpawn` pair is read
+        // (c2946-c2949); an invalid/missing record stays None -> (-1,-1).
+        let (bx, by) = self.find_saved_spawn(&info.world_name, info.world_id);
+        world.bed_spawn = if bx >= 0
+            && by >= 0
+            && crate::world_sim::editing::bed_spawn_valid(&world, bx, by).is_ok()
+        {
+            Some((bx, by))
+        } else {
+            None
+        };
         self.world = world;
         // `MessageBuffer.cs:473-661`: the `7` reader applies the whole header
         // at EVERY state, the join install included. Reuse the in-world
@@ -12444,15 +12484,11 @@ impl App {
             // it unchanged, `NetMessage.cs`'s `WorldInfo`).
             game_mode: w.game_mode.clamp(0, u8::MAX as i32) as u8,
             unique_id: w.unique_id,
-            // `Main.ActiveWorldFileData.WorldGeneratorVersion` тАФ the port's
-            // generator version lives in the world seed's place; the save
-            // format's version is the closest port-side marker (M6-NET-2
-            // pins this to the generator build).
-            generator_version: if w.generator_version != 0 {
-                w.generator_version
-            } else {
-                save::VERSION as u64
-            },
+            // `NetMessage.cs:245`: `writer.Write(Main.ActiveWorldFileData.WorldGeneratorVersion)`
+            // — the stored value verbatim (a zero stays zero; world creation
+            // stamps the real generator version in `wld/mod.rs`, no
+            // serialization-time substitute).
+            generator_version: w.generator_version,
             moon_type: w.moon_type,
             backgrounds,
             // `NetMessage.cs:259-278` тАФ the ice/jungle/hell back styles, the
@@ -12461,9 +12497,10 @@ impl App {
             jungle_back_style: w.jungle_back_style,
             hell_back_style: w.hell_back_style,
             wind_speed_target: self.wind.speed_target,
-            // `NetMessage.cs:269`: the live cloud count (the old static
-            // `NUM_CLOUDS_STAND_IN` hard-coded 100, a14-g21-7).
-            num_clouds: w.num_clouds.clamp(0, u8::MAX as i32) as u8,
+            // `NetMessage.cs:269`: `Main.numClouds` is the LIVE cloud field
+            // (`cloud_field.num_clouds`, rolled/capped every tick), not the
+            // save-time mirror on `World` (`saveglue.rs:390`).
+            num_clouds: self.cloud_field.num_clouds.clamp(0, u8::MAX as i32) as u8,
             tree_x: w.tree_x,
             tree_style: [
                 w.tree_style[0] as u8,
@@ -12559,7 +12596,15 @@ impl App {
             let mut m = menu::Menu::new(self.settings.clone(), self.player_name.clone());
             m.error = Some(format!("Disconnected: {reason}"));
             self.menu = Some(m);
+        } else if let Some(m) = self.menu.as_mut() {
+            // The connecting overlay (`menuMode 14`, `Main.cs:49948-49985`) /
+            // an open menu: drop the overlay, clear the pending join and
+            // surface the failure so the Join form is not silently
+            // re-submittable.
+            m.connecting = false;
+            m.error = Some(format!("Disconnected: {reason}"));
         }
+        self.join_target = None;
     }
 
     /// S1-I-4d: `Main.netMode` for this process (0 single-player, 1 client,
@@ -12646,12 +12691,25 @@ impl App {
             st.pending_full_spam_cooldown = false;
             st.sync = [crate::app::net_npc_sync::PlayerNetSyncState::default(); 256];
         }
+        // `MessageBuffer.cs:1883-1886`: C# sends the life-0 `23` once and the
+        // dead NPC's next `UpdateNPC` returns early (`NPC.cs:91541-91544`),
+        // so drop the cadence's last-body book for a dead uid — otherwise the
+        // gone-diff emits a duplicate life-0 despawn `23`. A live priority
+        // body refreshes the reference instead.
+        if info.hp <= 0 {
+            self.net_npc_last_info.remove(&uid);
+            self.net_npc_uid_slot.remove(&uid);
+            self.net_npc_states.remove(&uid);
+        } else {
+            self.net_npc_last_info.insert(uid, info);
+        }
     }
 
-    /// W4-g52 тАФ the `27` relay context for one pool slot: flag3
+    /// W4-g52 — the `27` relay context for one pool slot: flag3
     /// (`NetMessage.cs:1777`) from the verbatim `projPet` table +
-    /// `NetSectionCoordinates` (`Projectile.cs:602` тАФ `(int)position.X >> 4`,
-    /// the arithmetic shift the port's `/ 16` matches for the f32тЖТi32 cast).
+    /// `NetSectionCoordinates` (`Projectile.cs:605` —
+    /// `(int)position.X >> 4`, the arithmetic shift that floors negatives;
+    /// the port's `/ 16` truncated toward zero).
     fn proj_relay_ctx(&self, slot: usize) -> net::RelayCtx {
         use crate::projectile::{proj_data, proj_pet};
         let p = &self.projectiles.slots()[slot];
@@ -12664,8 +12722,8 @@ impl App {
                 p.net_important,
             ),
             section: (
-                net::section_x(p.pos.x as i32 / TILE_PX as i32),
-                net::section_y(p.pos.y as i32 / TILE_PX as i32),
+                net::section_x((p.pos.x as i32) >> 4),
+                net::section_y((p.pos.y as i32) >> 4),
             ),
         }
     }
@@ -15708,7 +15766,16 @@ impl App {
                 return;
             };
             let uid = npc.uid;
-            let dead = npc.hp <= 0;
+            // `NPC.StrikeNPC` (`NPC.cs:82182-82201`): a dead NPC returns BEFORE
+            // the send, and `SendData(28)` runs BEFORE `StrikeNPC_Inner`
+            // (`NPC.cs:82210`) applies the damage, so the case-28 fan-out
+            // (`NetMessage.cs:1856-1865`, `:1861`) evaluates the PRE-hit life
+            // (> 0) and never takes the `life <= 0` section bypass for the
+            // host's own strike. The port's local strike already landed
+            // (`world_sim/editing.rs`), so `npc.hp` is post-hit — the bypass
+            // flag stays false (the client-relayed `28` keeps its post-hit
+            // `dead` in the `C2s::NpcStrike` arm, `MessageBuffer.cs:1880-1882`).
+            let dead = false;
             let section = (
                 net::section_x(npc.x as i32 / TILE_PX as i32),
                 net::section_y(npc.y as i32 / TILE_PX as i32),

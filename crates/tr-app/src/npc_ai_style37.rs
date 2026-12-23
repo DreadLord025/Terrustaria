@@ -2159,6 +2159,126 @@ mod tests {
         assert_eq!(rng, before);
     }
 
+    /// `NPC.cs:50419-50472` — `Main.netMode != 1` gates the head's chain
+    /// spawn and the type-135 cadence/laser: a client (1) spawns no links,
+    /// draws no cadence and fires no laser; the host (2) does both.
+    #[test]
+    fn s1_d_3_s37_the_family_spawn_and_body_laser_are_gated_on_net_mode_not_client() {
+        let w = air();
+        let players = [cand(1000.0, 500.0)];
+        let mut next_id = 1u32;
+        let mut dust = DustPool::new();
+        let dctx = crate::npc::permissive_dust_ctx(&w);
+        // Client chain-spawn gate: alpha 0 keeps the head fade (which is
+        // OUTSIDE the netMode gate) from drawing.
+        let mut h0 = head(500.0, 500.0);
+        h0.alpha = 0;
+        let mut npcs = vec![h0];
+        let mut rng = UnifiedRandom::new(7);
+        let witness = rng.clone();
+        let _ = destroyer_family_step_with_net_mode(
+            &mut npcs, &w, &players, &mut rng, &mut next_id, 0, &mut dust, &dctx, 1, 1.0,
+        );
+        assert_eq!(npcs.len(), 1, "netMode 1 never spawns the chain (:50419)");
+        assert_eq!(rng, witness, "the client head leaves the stream untouched");
+        // Client body cadence/laser gate (the chain already spawned).
+        let mut h = head(500.0, 500.0);
+        h.alpha = 0;
+        h.worm_id = 7;
+        h.ai[0] = 1.0;
+        let mut b = Npc::new(NpcKind::TheDestroyerBody, 500.0, 548.0, 1, 0.0);
+        b.hp = b.max_hp;
+        b.alpha = 0;
+        b.worm_id = 7;
+        b.seg_index = 1;
+        b.local_ai[0] = 30000.0; // above any threshold draw
+        let mut rng = UnifiedRandom::new(9);
+        let witness = rng.clone();
+        let mut npcs = vec![h.clone(), b.clone()];
+        let events = destroyer_family_step_with_net_mode(
+            &mut npcs, &w, &players, &mut rng, &mut next_id, 0, &mut dust, &dctx, 1, 1.0,
+        );
+        assert_eq!(rng, witness, "a client draws no body cadence (:50444-50471)");
+        assert!(events.iter().all(|(_, ev)| ev.laser.is_none()), "a client never fires");
+        // Host (netMode 2): the same body draws and fires.
+        let mut npcs2 = vec![h, b];
+        let mut rng2 = UnifiedRandom::new(9);
+        let events2 = destroyer_family_step_with_net_mode(
+            &mut npcs2, &w, &players, &mut rng2, &mut next_id, 0, &mut dust, &dctx, 2, 1.0,
+        );
+        assert!(events2.iter().any(|(_, ev)| ev.laser.is_some()), "the host fires (:50462)");
+        assert_ne!(rng2, witness);
+    }
+
+    /// `NPC.cs:50423-50439` — the driver stamps a positive `ai[3]`
+    /// (`whoAmI >= 1`, `CannotSpawnInSlot0`) even with the head at pool
+    /// index 0, and chains `ai[0]` parent→child (tail stays 0).
+    #[test]
+    fn s1_d_3_s37_the_driver_stamps_a_positive_carrier_id_and_chain_ai0() {
+        let w = air();
+        let players = [cand(1000.0, 1000.0)];
+        let mut npcs = vec![head(500.0, 500.0)];
+        let mut rng = UnifiedRandom::new(5);
+        let mut next_id = 1u32;
+        let mut dust = DustPool::new();
+        let dctx = crate::npc::permissive_dust_ctx(&w);
+        let events = destroyer_family_step(
+            &mut npcs, &w, &players, &mut rng, &mut next_id, 0, &mut dust, &dctx,
+        );
+        assert_eq!(npcs[0].ai[3], 1.0, "head at pool 0 stamps a positive carrier id");
+        assert_eq!(npcs[1].ai[3], 1.0, "links carry the head's id");
+        assert_eq!(events[0].1.real_life, Some(1), "ai[3] > 0 mirrors into realLife");
+        assert_eq!(npcs[0].ai[0], 1.0, "head -> first child (:50439)");
+        assert_eq!(npcs[1].ai[0], 2.0, "body 1 -> body 2");
+        assert_eq!(npcs[80].ai[0], 81.0, "last body -> tail");
+        assert_eq!(npcs[81].ai[0], 0.0, "the tail is never a parent");
+    }
+
+    /// `NPC.cs:81731-81741` + `:50428-50442` — in For-the-Worthy every
+    /// `NewNPC` call draws `Main.rand.Next(3)`: 101 calls for the
+    /// 100-segment chain, after the head's fade dust and before the links'
+    /// cadence.
+    #[test]
+    fn s1_d_3_s37_the_ftw_chain_spawn_pays_the_new_npc_next3_draws() {
+        let mut w = air();
+        w.seeds.insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        let players = [cand(1000.0, 1000.0)];
+        let mut h = head(500.0, 500.0);
+        h.alpha = 0; // isolate the spawn draws from the head fade dust
+        h.hp = h.max_hp;
+        let mut npcs = vec![h];
+        let mut rng = UnifiedRandom::new(5);
+        let mut witness = rng.clone();
+        let mut next_id = 1u32;
+        let mut dust = DustPool::new();
+        let dctx = crate::npc::permissive_dust_ctx(&w);
+        let _ = destroyer_family_step(
+            &mut npcs, &w, &players, &mut rng, &mut next_id, 0, &mut dust, &dctx,
+        );
+        assert_eq!(npcs.len(), 102, "head + 100 bodies + tail");
+        // Replay: 101× Next(3) (the head's NewNPC loop), the first body's
+        // fade burst (its parent, the head, has alpha 0), then the 100
+        // bodies' cadence (`:50446-50447`).
+        for _ in 0..=100 {
+            let _ = witness.next_max(3);
+        }
+        let mut mirror = DustPool::new();
+        let (bw, bh) = npcs[1].size();
+        for _ in 0..2 {
+            let _ = mirror.new_dust(
+                &mut witness, &dctx, &w,
+                glam::Vec2::new(499.5, 500.0),
+                bw as i32, bh as i32, 182, 0.0, 0.0, 100,
+                Color::default(), 2.0,
+            );
+        }
+        for _ in 0..100 {
+            let _ = witness.next_max(4);
+            let _ = witness.next_range(1400, 26000);
+        }
+        assert_eq!(rng, witness, "101 Next(3) (NewNPC) then the 100 body cadences");
+    }
+
     /// `NPC.cs:51193-51225` — the probe's cadence: localAI[0]++ per tick,
     /// justHit resets, the fire at >= 120 needs the sight line; the shot
     /// is type 84 / damage 25 at the SNAPPED centre with the snapped aim

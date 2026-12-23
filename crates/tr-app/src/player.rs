@@ -2644,6 +2644,12 @@ pub struct Player {
     /// `DrawInfoAccs` pass, so nothing reads this field — kept for 1:1 parity,
     /// a cited seam with an open task (info-accessory speed readout).
     pub instant_movement_accumulated_x: f32,
+    /// `Player.displayedFishingInfo` (`Player.cs:2616`): the last fishing
+    /// info row the bobber / `TryBuildFishingContext` wrote (`Projectile.cs:
+    /// 54737-54740`, `:20641`/`:20648`/`:20676`/`:20698`); `Main.cs:48228-
+    /// 48233` reads it in `Main.DrawInfoAccs` (that HUD pass is unported —
+    /// see `instant_movement_accumulated_x`). p00725.
+    pub displayed_fishing_info: String,
     /// `Player.shieldRaised` (`Player.cs:36481`): body row 10.
     pub shield_raised: bool,
     /// `Player.shield` (`Player.cs:1668`): the visible shield's
@@ -3532,6 +3538,12 @@ pub struct Player {
     /// (`:43338-43339`). Gates the held-item light/particle emissions
     /// (`:42837`/`:42847`).
     pub just_dropped_an_item: bool,
+    /// `Player.spelunkerTimer` (`Player.cs:796`): the held Spelunker
+    /// Glowstick 3002's 10-tick ore-spot counter (`Player.cs:50765-50770`),
+    /// advanced by `SpelunkerProjectileHelper::held_3002_tick` from the
+    /// ItemCheck held-item path (`world_sim/editing.rs::update_editing`).
+    /// A `byte` in C#; never reset by `ResetEffects`, starts 0 on spawn.
+    pub spelunker_timer: u8,
     /// `Player.grappling[0] != -1` (the per-tick rebuilt grapple state): the
     /// hook is attached and `GrappleMovement` drives the velocity.
     pub grappling_active: bool,
@@ -4347,10 +4359,12 @@ pub struct Player {
     /// value changed without hitting its clamp), drained on the `UpdatePlayers`
     /// stream (`player_dust::drain_vortex_stealth`).
     pending_vortex_stealth_dust: Option<VortexStealthDust>,
-    /// W4-f3 — the tick's queued `MakeFloorDust` request (`Player.cs:23966-24219`):
-    /// one snapshot per `FloorVisuals` call (dry, non-cart), drained on the
-    /// `UpdatePlayers` stream (`player_dust::drain_floor_dust`).
-    pending_floor_dust: Option<FloorDust>,
+    /// W4-f3 — the tick's queued `MakeFloorDust` requests (`Player.cs:23966-24219`):
+    /// one snapshot per `FloorVisuals` call (dry, non-cart) in call order — the
+    /// normal `:28481` burst and the basilisk sandwich's `:4143` burst both
+    /// survive the tick — drained on the `UpdatePlayers` stream
+    /// (`player_dust::drain_floor_dust`).
+    pending_floor_dust: Vec<FloorDust>,
     /// W4-f3 — the tick's queued wing-glide dust trail (`Player.cs:27040-27337`):
     /// one snapshot per glide tick, drained on the `UpdatePlayers` stream
     /// (`player_dust::drain_wing_glide`).
@@ -4370,6 +4384,10 @@ pub struct Player {
     /// split around the floor drain so the stream order is C#'s
     /// run -> FloorVisuals -> trail.
     pending_basilisk_floor_split: bool,
+    /// `Player.gravDir` (`Player.cs:1954`): the port keeps the normal `1f`
+    /// (no gravity flip); the mount spawn/dismount dust Y kicks scale by it
+    /// (`Mount.cs:6423`/`:6578`/`:6586`).
+    pub grav_dir: f32,
     /// `Mount.CastSuperCartLaser` (`Mount.cs:4860` → `:5268-5300`): set by
     /// `update_mount_effects` when the Super Cart is live; drained on the
     /// `UpdatePlayers` stream where the pool + NPC roster are available.
@@ -6114,6 +6132,7 @@ impl Player {
             left_timer: 0,
             right_timer: 0,
             instant_movement_accumulated_x: 0.0,
+            displayed_fishing_info: String::new(),
             shield_raised: false,
             shield: -1,
             has_raisable_shield: false,
@@ -6207,6 +6226,7 @@ impl Player {
             release_hook: false,
             release_throw: false,
             just_dropped_an_item: false,
+            spelunker_timer: 0,
             equipped_prefix: [0; 20],
             banks: std::array::from_fn(|_| std::array::from_fn(|_| crate::item::EMPTY_SLOT)),
             chest: crate::bank::CHEST_CLOSED,
@@ -6570,11 +6590,12 @@ impl Player {
             pending_fast_run_dust: None,
             pending_double_jump_dust: None,
             pending_vortex_stealth_dust: None,
-            pending_floor_dust: None,
+            pending_floor_dust: Vec::new(),
             pending_wing_glide_dust: None,
             pending_splash_dust: None,
             pending_mount_dust: Vec::new(),
             pending_basilisk_floor_split: false,
+        grav_dir: 1.0,
             pending_super_cart_laser: false,
             time_for_visuals: 0.0,
             wind_for_visuals: 0.0,
@@ -7984,8 +8005,8 @@ impl Player {
     /// W4-f3 — takes the `MakeFloorDust` snapshot (`Player.cs:23966-24219`);
     /// the caller owns `Main.dust` and the `UpdatePlayers` stream
     /// (`player_dust::drain_floor_dust`).
-    pub(crate) fn take_floor_dust(&mut self) -> Option<FloorDust> {
-        self.pending_floor_dust.take()
+    pub(crate) fn take_floor_dust(&mut self) -> Vec<FloorDust> {
+        std::mem::take(&mut self.pending_floor_dust)
     }
 
     /// W4-f3 — takes the wing-glide dust snapshot (`Player.cs:27040-27337`);
@@ -8347,7 +8368,7 @@ impl Player {
         self.pending_double_jump_dust = None;
         self.pending_wall_dust = None;
         self.pending_vortex_stealth_dust = None;
-        self.pending_floor_dust = None;
+        self.pending_floor_dust.clear();
         self.pending_wing_glide_dust = None;
         self.pending_splash_dust = None;
         self.pending_mount_dust.clear();
@@ -9967,6 +9988,15 @@ impl Player {
             self.immune_time = time;
             self.hurt_cd = time as f32 / 60.0;
         }
+    }
+
+    /// `Player.cs:31644` (`Update_NPCCollision`) — the contact-damage gate:
+    /// `dash == 2 && i == eocHit && eocDash > 0` skips the NPC contact for the
+    /// target the Shield of Cthulhu dash just struck (c13312). The port's
+    /// per-NPC `contact()` has no index, so the gate applies while the dash
+    /// window is live and a target is latched (`eoc_hit >= 0`).
+    pub(crate) fn eoc_dash_contact_gate(&self) -> bool {
+        self.dash == 2 && self.eoc_hit >= 0 && self.eoc_dash > 0
     }
 
     /// `Player.TryTogglingShield` (`Player.cs:32036-32059`), minus the
@@ -19780,7 +19810,7 @@ impl Player {
     /// or was held at the pre-purge snapshot (the expiry tick: the C# flags
     /// stay set through `UpdateLifeRegen`, `Player.cs:25791-25797` /
     /// `:19050-19196`).
-    fn holding(&self, buff_type: i32) -> bool {
+    pub(crate) fn holding(&self, buff_type: i32) -> bool {
         self.holding_index(buff_type).is_some() || self.held_before_purge.contains(&buff_type)
     }
 
@@ -25348,14 +25378,18 @@ impl Player {
             .map(|row| row.height_boost)
             .unwrap_or(0);
         let height = self.height + height_boost as f32;
-        // `:22848-22849` — the on-track snap and the solid-body refusal.
-        if !crate::minecart::get_on_track(
+        // `:22848-22849` — the on-track snap and the solid-body refusal (the
+        // live `MinecartSettings`, `Mount.cs:5233-5242`).
+        let hook_cart_settings =
+            crate::minecart::MinecartSettings::for_mount(self.mount.kind());
+        if !crate::minecart::get_on_track_with(
             world,
             tx,
             ty,
             &mut position,
             WIDTH as i32,
             height as i32,
+            hook_cart_settings,
         ) {
             return false;
         }
@@ -25373,7 +25407,7 @@ impl Player {
         // `base.width, base.height` (not the boosted `num5`) at the
         // POST-`SetMount` `position` field (a08-p48-3: the set_mount above
         // grew the box bottom-anchored, so read the live position).
-        minecart::wheel_sparks(
+        minecart::wheel_sparks_with(
             &mut self.pending_sparks,
             &mut self.spark_rng,
             Vec2::new(self.x, self.y),
@@ -25382,6 +25416,7 @@ impl Player {
             25,
             self.full_rotation,
             minecart::spark_variant_of(self.mount.kind()),
+            crate::minecart::MinecartSettings::for_mount(self.mount.kind()),
         );
         true
     }
@@ -25740,7 +25775,7 @@ impl Player {
                 let body_h = self.height as i32; // live `Player.height` (`:19990`/`:20048`)
                 let max_run = self.max_run_speed;
                 let rotation = self.full_rotation;
-                minecart::rolling_wheel_sparks(
+                minecart::rolling_wheel_sparks_with(
                     &mut self.pending_cart_sounds,
                     &mut self.pending_sparks,
                     &mut self.spark_rng,
@@ -25751,6 +25786,7 @@ impl Player {
                     max_run,
                     rotation,
                     minecart::spark_variant_of(self.mount.kind()),
+                    crate::minecart::MinecartSettings::for_mount(self.mount.kind()),
                 );
             }
         } else if self.control_right && self.vx < self.max_run_speed {
@@ -25784,7 +25820,7 @@ impl Player {
                 let body_h = self.height as i32; // live `Player.height` (`:19990`/`:20048`)
                 let max_run = self.max_run_speed;
                 let rotation = self.full_rotation;
-                minecart::rolling_wheel_sparks(
+                minecart::rolling_wheel_sparks_with(
                     &mut self.pending_cart_sounds,
                     &mut self.pending_sparks,
                     &mut self.spark_rng,
@@ -25795,6 +25831,7 @@ impl Player {
                     max_run,
                     rotation,
                     minecart::spark_variant_of(self.mount.kind()),
+                    crate::minecart::MinecartSettings::for_mount(self.mount.kind()),
                 );
             }
         } else if self.control_left && self.vx > -self.acc_run_speed && self.dash_delay >= 0 {
@@ -26021,7 +26058,7 @@ impl Player {
     /// ParticleOrchestrator lane's); the `Item177` landing cue (`:24006`,
     /// tiles 666/712) is an audio seam.
     fn make_floor_dust(&mut self, falling: bool, kind: i32, frame_x: i32, frame_y: i32, paint: i32) {
-        self.pending_floor_dust = Some(FloorDust {
+        self.pending_floor_dust.push(FloorDust {
             kind,
             frame_x,
             frame_y,
@@ -27040,16 +27077,20 @@ impl Player {
         // the water flag is the box hit minus the honey/shimmer/lava pieces.
         let now_wet = any_liquid && !box_lava && !box_honey && !box_shimmer;
         let now_lava = box_lava;
-        // `Player.cs:27938-27942`: `if (flag28 && !shimmering)` — the honey
-        // grant and `honeyWet = true` are suppressed while shimmering.
-        let now_honey = box_honey && !self.shimmering;
+        // `Player.cs:27938-27942` + `:28139-28152`: `honeyWet = true` and the
+        // Honey buff grant are suppressed while shimmering; `honeyWet` is
+        // cleared only when the raw honey probe (`flag28`) is false.
+        let now_honey = if box_honey {
+            self.honey_wet || !self.shimmering
+        } else {
+            false
+        };
         let now_shimmer = box_shimmer;
         let now_any_wet = now_wet || now_lava || now_honey || now_shimmer;
         // W4-f34 — `Player.cs:27938-27942`: honey contact refreshes the
         // Honey buff every tick (`AddBuff(48, 1800)` — 30 s, the refresh-
         // not-stack path `:5402-5426`); the `!this.shimmering` guard is live
-        // (buff 353 sets `self.shimmering`), folded into `now_honey` above.
-        // The C# runs the
+        // (buff 353 sets `self.shimmering`). The C# runs the
         // grant between the shimmer arm and the extinguish/splash tail; the
         // port folds it ahead of the splash block — observation-identical:
         // `AddBuff` draws no RNG and the splash reads only the wet flags.
@@ -27076,38 +27117,40 @@ impl Player {
                 self.buffs.add_buff(353, 60);
             }
         }
-        if now_honey {
+        if box_honey && !self.shimmering {
             self.buffs.add_buff(48, 1800);
         }
         let mut exited_wet_this_tick = false;
         if now_any_wet && !was_any_wet {
             if self.wet_count == 0 {
                 self.wet_count = 10;
-                // `:27971` — the shimmering (absorbed) state suppresses the play;
-                // the port has no absorbed state (S1-E-16), so the guard is vacuous.
-                // `:27973` — `flag25` is the NEW `Collision.LavaCollision`
-                // (`:27862-27866`): a lava entry plays the `:28040` default-1 arm;
-                // the dry arms read the freshly-set shimmer/honey flags.
-                let (style, arm) = if now_lava {
-                    (1, SplashArm::LavaEntry) // `:28040` — the lava arm, default Style 1
-                } else if now_shimmer {
-                    (2, SplashArm::ShimmerEntry) // `:28000`
-                } else if now_honey {
-                    (1, SplashArm::HoneyEntry) // `:28013`
-                } else {
-                    (0, SplashArm::WaterEntry) // `:28026`
-                };
-                self.pending_splash_sound = Some((style, self.x, self.y));
-                // W4-f3 — the entry dust burst (`:27975-28041`), drained BEFORE the
-                // splash sound (the C# runs the dust loop before `PlaySound(19)`).
-                self.pending_splash_dust = Some(SplashDust {
-                    arm,
-                    x: self.x,
-                    y: self.y,
-                    width: self.width,
-                    height: self.height,
-                    water_style,
-                });
+                // `:27971` — the shimmering (absorbed) state suppresses the
+                // entry splash sound + dust (wetCount = 10 still arms).
+                if !self.shimmering {
+                    // `:27973` — `flag25` is the NEW `Collision.LavaCollision`
+                    // (`:27862-27866`): a lava entry plays the `:28040` default-1 arm;
+                    // the dry arms read the freshly-set shimmer/honey flags.
+                    let (style, arm) = if now_lava {
+                        (1, SplashArm::LavaEntry) // `:28040` — the lava arm, default Style 1
+                    } else if now_shimmer {
+                        (2, SplashArm::ShimmerEntry) // `:28000`
+                    } else if now_honey {
+                        (1, SplashArm::HoneyEntry) // `:28013`
+                    } else {
+                        (0, SplashArm::WaterEntry) // `:28026`
+                    };
+                    self.pending_splash_sound = Some((style, self.x, self.y));
+                    // W4-f3 — the entry dust burst (`:27975-28041`), drained BEFORE the
+                    // splash sound (the C# runs the dust loop before `PlaySound(19)`).
+                    self.pending_splash_dust = Some(SplashDust {
+                        arm,
+                        x: self.x,
+                        y: self.y,
+                        width: self.width,
+                        height: self.height,
+                        water_style,
+                    });
+                }
             }
             // `Player.cs:28044-28052` — the water-entry damping while floating
             // (Water Strider / Float tube): `vy /= 2`, cap 3. The C# applies it
@@ -27125,27 +27168,30 @@ impl Player {
             // movement seam, not a sound one; the splash gate stands alone.
             if self.wet_count == 0 {
                 self.wet_count = 10;
-                // `:28067` — `flag24` is the OLD lava flag (the pre-update
-                // `lavaWet`); the dry arms read the old shimmer/honey flags.
-                let (style, arm) = if self.lava_wet {
-                    (1, SplashArm::LavaExit) // `:28134` — flag24, the OLD lava flag
-                } else if self.shimmer_wet {
-                    (3, SplashArm::ShimmerExit) // `:28094`
-                } else if self.honey_wet {
-                    (1, SplashArm::HoneyExit) // `:28107`
-                } else {
-                    (0, SplashArm::WaterExit) // `:28120`
-                };
-                self.pending_splash_sound = Some((style, self.x, self.y));
-                // W4-f3 — the exit dust burst (`:28069-28134`).
-                self.pending_splash_dust = Some(SplashDust {
-                    arm,
-                    x: self.x,
-                    y: self.y,
-                    width: self.width,
-                    height: self.height,
-                    water_style,
-                });
+                // `:28065` — `if (!shimmering)` wraps the exit splash sound + dust.
+                if !self.shimmering {
+                    // `:28067` — `flag24` is the OLD lava flag (the pre-update
+                    // `lavaWet`); the dry arms read the old shimmer/honey flags.
+                    let (style, arm) = if self.lava_wet {
+                        (1, SplashArm::LavaExit) // `:28134` — flag24, the OLD lava flag
+                    } else if self.shimmer_wet {
+                        (3, SplashArm::ShimmerExit) // `:28094`
+                    } else if self.honey_wet {
+                        (1, SplashArm::HoneyExit) // `:28107`
+                    } else {
+                        (0, SplashArm::WaterExit) // `:28120`
+                    };
+                    self.pending_splash_sound = Some((style, self.x, self.y));
+                    // W4-f3 — the exit dust burst (`:28069-28134`).
+                    self.pending_splash_dust = Some(SplashDust {
+                        arm,
+                        x: self.x,
+                        y: self.y,
+                        width: self.width,
+                        height: self.height,
+                        water_style,
+                    });
+                }
             }
         }
         // `Player.cs:27855` — `flag23` snapshots `base.wet` before the
@@ -47839,19 +47885,19 @@ mod w4_e1b_witness_tests {
         p.shimmer_wet = false;
         p.floor_visuals(&w, false);
         assert!(p.buffs.find_buff_index(120).is_some(), ":23908 the Stinky buff-120 grant");
-        assert!(p.pending_floor_dust.is_some(), "dry feet queue the floor dust");
+        assert!(p.pending_floor_dust.len() == 1, "dry feet queue the floor dust");
         // Lava-wet feet: ANY liquid suppresses the dust (the union gate).
-        p.pending_floor_dust = None;
+        p.pending_floor_dust.clear();
         p.lava_wet = true;
         p.floor_visuals(&w, false);
-        assert!(p.pending_floor_dust.is_none(), ":23916 lava-wet feet spawn no floor dust");
+        assert!(p.pending_floor_dust.is_empty(), ":23916 lava-wet feet spawn no floor dust");
         // A sloped tile in the window suppresses the dust KIND (not the buff):
         // f3's host still queues with kind = -1; the drain's allow-list refuses.
         p.lava_wet = false;
-        p.pending_floor_dust = None;
+        p.pending_floor_dust.clear();
         w.tiles[i].set_slope(1);
         p.floor_visuals(&w, false);
-        assert_eq!(p.pending_floor_dust.map(|b| b.kind), Some(-1), ":23912 the slope carve-out suppresses the dust KIND");
+        assert_eq!(p.pending_floor_dust.first().map(|b| b.kind), Some(-1), ":23912 the slope carve-out suppresses the dust KIND");
         assert!(p.buffs.find_buff_index(120).is_some(), "the buff reads the real tile, pre-carve-out");
     }
 

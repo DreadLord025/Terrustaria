@@ -12,21 +12,15 @@
 //! `step_world_tail` ahead of the moon roll — the `world_hash` pins carry
 //! stale-by-design notes).
 //!
-//! The remaining blocker is SHEET SUPPLY, not logic: the per-biome
-//! `Background_<id>` sheets overflow the single 8192 px atlas (the pre-wave
-//! static+gore set measured 7530 px with the `tools/atlas_sim.js` skyline
-//! twin). d35's atlas-repack (research/113 §7.1/§8.4) re-measured the cavern
-//! sets as CHEAP (≤0.101 Mpx per style) and contracts per-world bg pages
-//! appended after the union pages; until that lands, `bg.rs::back_texture`
-//! resolves only the classic-set ids and a non-classic pick gracefully
-//! degrades (missing sheet → pass skipped, never a wrong sheet). The
-//! cross-fade overlay draws (`_drawBackground_oldBackTexture`) are WIRED
-//! since the W4-g72 closeout (`bg.rs::UgOld` + `push_cave_cell`'s fade arm,
-//! the tint through `bg_target::ug_crossfade_tint`): the old-style table
-//! resolves per frame and every pass draws its overlay while
-//! `ugBackTransition > 0` — a non-classic old slot resolves `None` and its
-//! overlay skips (the same graceful degradation), so classic↔classic fades
-//! draw today and the rest close when d35's pages land.
+//! Per-biome `Background_<id>` pages are packed in the world half
+//! (`assets::underground_bg_sheet_ids` covers the whole 22-case table) and
+//! resolved by their real id (`SkyAssets::underground_pages` in
+//! `bg.rs::back_texture`); an unpacked page still degrades gracefully
+//! (missing sheet → pass skipped, never a wrong sheet). The cross-fade overlay
+//! draws (`_drawBackground_oldBackTexture`) are WIRED since the W4-g72
+//! closeout (`bg.rs::UgOld` + `push_cave_cell`'s fade arm, the tint through
+//! `bg_target::ug_crossfade_tint`): the old-style table resolves per frame and
+//! every pass draws its overlay while `ugBackTransition > 0`.
 //!
 //! Everything here is pure (no RNG draws anywhere in the three C# functions)
 //! and witnessed against the source line-by-line.

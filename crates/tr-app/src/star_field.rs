@@ -17,6 +17,7 @@
 //! spawner's call, `Main.cs:17775`).
 
 use tr_core::tile_light::FastRandom;
+use tr_core::loot::DropRng;
 
 /// One `Star` (`Star.cs:7-39`). Positions live in the original's
 /// 1920x1200 design space (`Main.MaxWorldViewSize`, `Main.cs:66714`).
@@ -199,7 +200,7 @@ impl StarField {
         &mut self,
         position_x: f32,
         right_world: f32,
-        rng: &mut dyn tr_core::loot::DropRng,
+        rng: &mut dyn DropRng,
         any_secret_seed: bool,
     ) {
         let target = position_x / right_world * 1920.0;

@@ -686,6 +686,9 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // `UnifiedRandom`: the pool drains each dying slot's `Kill()` death-dust
     // INLINE at the death hook in slot order (C# `Main.rand` order).
     app.projectiles.set_inline_death_dust(true);
+    // c18908/c18909 — the 931/932 fairy-queen death colour's dev-name switch
+    // reads `Main.player[owner].name` (`app.player_name`).
+    app.projectiles.set_player_name(&app.player_name);
     // `Player.SceneMetrics.NPCBannerBuff` as the hostile shots' `Damage_EVP`
     // banner arm reads it (`Projectile.cs:14832` → `Player.cs:44197`); the
     // per-tick scene-scan snapshot (the `set_disco` precedent).
@@ -2126,6 +2129,16 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     for (style, x, y) in app.projectiles.drain_splashes() {
         app.audio.play_splash_sound(style, x, y, app.rngs.stream(crate::app::RngKey::UpdateProjectiles));
     }
+    // p00725 — the bobber's `displayedFishingInfo` drain (`Projectile.cs:
+    // 54737-54740`, `:20641`/`:20648`/`:20676`/`:20698`): the local owner's
+    // last fishing info row. The C# reader `Main.DrawInfoAccs`
+    // (`Main.cs:48226-48234`) is unported, so the port stores the text on the
+    // player for that pass.
+    if let Some(info) = app.projectiles.drain_fishing_info() {
+        if let Some(p) = app.player.as_mut() {
+            p.displayed_fishing_info = info.format();
+        }
+    }
     // W4-d53 — the tick's `Dust.NewDust` bursts (`Projectile.cs:16700-16703`
     // enchantment visuals, `:17036-17077` the arrow trail, `:17117-17125` the
     // stationary Vortex-bolt puff, `:16843-16996` the wet entry/exit splash):
@@ -2527,6 +2540,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                         // steady-state clear; the cancel is the same tick.
                         p.channel = false;
                         p.channel_item = 0;
+                        p.channel_prefix = 0;
                         p.channel_target = Vec2::ZERO;
                     } else if let Some(frames) = dummy_item_time {
                         // `SetDummyItemTime(frames)` (`Player.cs:4432-

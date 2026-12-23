@@ -38,9 +38,9 @@
 //!   effects (`:4750-4854`); the minecart anchors are passed UN-rotated and
 //!   the drain folds every per-puff `Center + anchor + jitter` through the
 //!   port's `Player::rotated_relative_point`.
-//! - 4824/4849 — `UpdateEffects` case 23's witch-broom trinket sparkle
+//! - 4883/4898 — `UpdateEffects` case 23's witch-broom trinket sparkle
 //!   + trail (`:4877-4920`), the RNG-free sway helper ported with it.
-//! - 5061/5071 — case 11's drill-mount lerp trail (`:5080-5143`).
+//! - 5116/5135 — case 11's drill-mount lerp trail (`:5080-5143`).
 //! WRITTEN AND RUN: the witnesses below execute in `cargo test`; a red one
 //! is reported as TEST-IMPACT rather than edited (lane protocol).
 
@@ -1857,7 +1857,7 @@ pub fn broom_trinket_trail(
     true
 }
 
-/// Sites 5061/5071 — the Drill-mount's exhaust trail (`Mount.cs:5080-5143`,
+/// Sites 5116/5135 — the Drill-mount's exhaust trail (`Mount.cs:5080-5143`,
 /// case 11): the trail anchors `vector8 = Bottom + vector6 + vector7` and
 /// `vector9 = oldPosition + Size*(0.5, 1) + vector6 + vector7` (the
 /// `vector6`/`vector7` fullRotation folds are the caller's, :5108-5113).
@@ -2339,7 +2339,7 @@ pub fn fairy_queen_dev_name(name: &str) -> Option<&'static str> {
     })
 }
 
-/// Site 5149 — the Pixie mount's dust tail (`Mount.cs:5206-5232`, case 61):
+/// Site 5210 — the Pixie mount's dust tail (`Mount.cs:5206-5232`, case 61):
 /// `flag = Next(15) == 0` EVERY tick; the spawn gate is
 /// `(int)timeForVisualEffects % 2 == 0 && (flag || (Next(6) + 1) <
 /// velocity.Length())` — the `Next(6)` draws ONLY when `flag` is false (the
@@ -2474,7 +2474,7 @@ pub fn failed_dismount_dust(
     }
 }
 
-/// Sites 6382/6391 — the Wolf's (52) spawn/dismount burst
+/// Sites 6454/6466 — the Wolf's (52) spawn/dismount burst
 /// (`Mount.cs:6454-6475`): 100 dusts, each
 /// `NewDustDirect((position.X - 20, position.Y), width + 40, height, 267,
 /// 0, 0, 60, Color(130, 60, 255, 70))`; `scale += Next(-10, 21)*0.01`,
@@ -3887,7 +3887,7 @@ mod tests_union_b {
         assert_eq!(frng.next(), probe.next());
     }
 
-    /// W4-f6 — sites 5061/5071: a > 3 px gap spawns ceil(dist/3) lerped
+    /// W4-f6 — Mount.cs:5116-5141 (site 5061/5071): a > 3 px gap spawns ceil(dist/3) lerped
     /// dusts; a <= 3 px gap spawns one at the now-anchor. Each is a type-182
     /// noGravity zero-velocity dust.
     #[test]
@@ -4008,7 +4008,7 @@ mod tests_union_b {
         assert_eq!(redigit, Color::new(51, 0, 255, 255));
     }
 
-    /// W4-f6 — site 5149: the Next(15) flag draws every tick; the time gate
+    /// W4-f6 — Mount.cs:5210 (site 5149): the Next(15) flag draws every tick; the time gate
     /// (even timeForVisualEffects) precedes the Next(6) speed gate (which
     /// draws only when !flag). A fired spawn mirrors the full chain.
     #[test]
@@ -4120,7 +4120,7 @@ mod tests_union_b {
         assert_eq!(rng.next(), mirror.next());
     }
 
-    /// W4-f6 — sites 6382/6391: the Wolf burst spawns 100 type-267 dusts
+    /// W4-f6 — Mount.cs:6454-6475 (site 6382/6391): the Wolf burst spawns 100 type-267 dusts
     /// plus a clone per Next(3) == 0. The mirror replays the per-dust chain
     /// and the clone's white/half-scale/zero-alpha writes.
     #[test]

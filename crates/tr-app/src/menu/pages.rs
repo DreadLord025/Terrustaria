@@ -1076,7 +1076,7 @@ impl Menu {
             // Row 3 (`Main.cs:49938-49942`): Back / `flag5` runs
             // `CanceledGivingServerPassword` (`:53337-53343`): 11 +
             // menuMode 0 + disconnect + clear the password.
-            Item::new(crate::lang::menu(5), Act::Out(Action::CancelConnect)),
+            Item::new(crate::lang::menu(5), Act::Out(Action::CancelGivingPassword)),
         ]
     }
 

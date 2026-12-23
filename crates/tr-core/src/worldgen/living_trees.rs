@@ -2111,6 +2111,7 @@ fn room_chest_flags(world: &World) -> super::buried_chest::ChestSeedFlags {
         error_world: world.micro_seeds.contains(MicroSeedFlags::ERROR_WORLD),
         crimson: world.crimson,
         crimson_left: world.crimson,
+        dual_dungeons: world.micro_seeds.contains(MicroSeedFlags::DUAL_DUNGEONS),
     }
 }
 

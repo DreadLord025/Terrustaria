@@ -6257,11 +6257,13 @@ mod tests {
         assert_eq!(rng2.next_range(0, 1000), mirror2.next_range(0, 1000));
     }
 
-    /// W4-e3 AI-inline window — `:31011-31209`: the 451's four spark sites
+    /// W4-e3 AI-inline window — `:31482-31700`: the 451's four spark sites
     /// share ONE body (SelectRandom(226,229), the rotated (−32,32) corner,
-    /// vel×0.1); the fade arms draw the Next(6) noGravity gate, the strike
-    /// arm (gate_next6=false) writes it unconditionally. Mirrored across
-    /// three calls with distinct scales. WRITTEN NOT RUN.
+    /// vel×0.1); the two fade arms (`:31493`/`:31531`) are scale 1f with the
+    /// Next(6) noGravity gate, the homing arm (`:31627`) sits under an outer
+    /// Next(3)==0 with scale 0.6f and unconditional noGravity, and the strike
+    /// arm (`:31690`) is scale 0.6f. Mirrored over the four real sites.
+    /// WRITTEN NOT RUN.
     #[test]
     fn w4_e3_style81_influx_451_spark_shape_mirror() {
         let w = world();
@@ -6272,7 +6274,21 @@ mod tests {
         let mut rng = UnifiedRandom::new(47);
         let mut mpool = DustPool::new();
         let mut mirror = UnifiedRandom::new(47);
-        for (scale, gate) in [(1.0f32, true), (0.6, true), (0.6, false)] {
+        let mut expected = 0usize;
+        for site in 0..4 {
+            // `:31493`/`:31531` fade (scale 1f, Next(6) gate); `:31627`
+            // homing (outer Next(3)==0, scale 0.6f); `:31690` strike (0.6f).
+            let (scale, gate) = match site {
+                0 | 1 => (1.0f32, true),
+                _ => (0.6f32, false),
+            };
+            if site == 2 {
+                let hit = rng.next_range(0, 3) == 0;
+                assert_eq!(mirror.next_range(0, 3) == 0, hit);
+                if !hit {
+                    continue;
+                }
+            }
             let mut d = ProjDust { pool: &mut pool, ctx: &c, rng: &mut rng };
             style81_influx_spark_451(&p, &w, &mut d, scale, gate);
             let ty = [226, 229][mirror.next_range(0, 2) as usize];
@@ -6287,15 +6303,16 @@ mod tests {
             if !gate || mirror.next_range(0, 6) != 0 {
                 md.no_gravity = true;
             }
+            expected += 1;
         }
-        assert_eq!(active(&pool).len(), 3);
-        for i in 0..3 {
+        assert_eq!(active(&pool).len(), expected);
+        for i in 0..expected {
             assert!([226, 229].contains(&pool.slot(i).dust_type));
             assert_eq!(pool.slot(i).position, mpool.slot(i).position);
             assert_eq!(pool.slot(i).velocity, mpool.slot(i).velocity);
             assert_eq!(pool.slot(i).no_gravity, mpool.slot(i).no_gravity);
         }
-        assert!(pool.slot(2).no_gravity, "the strike arm writes noGravity unconditionally");
+        assert!(pool.slot(expected - 1).no_gravity, "the strike arm writes noGravity unconditionally");
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
@@ -6344,7 +6361,7 @@ mod tests {
 
     /// W4-e3 AI-inline window — `:31925-31935` (the 482 curtain: the
     /// (w·h)·0.0045 float count, the +6/−2 position nudge) +
-    /// `:32544-32556` (the 496 tail: the scale·10 count, the velocity args,
+    /// `:33039-33084` (the 496 tail: the scale·10 count, the velocity args,
     /// the (pos+Centre)/2 rewrite, fadeIn = 100+owner). Mirrored.
     /// WRITTEN NOT RUN.
     #[test]
@@ -6391,8 +6408,14 @@ mod tests {
         let mut q = proj(496);
         q.scale = 0.6;
         q.owner = 3;
-        q.w = 40.0;
-        q.h = 40.0;
+        // `:33041-33046` — aiStyle 91 resizes the box to
+        // width = height = (int)(20*scale) = 12 and re-centres around Center
+        // before the NewDust loop.
+        let (ocx, ocy) = q.center();
+        q.w = (20.0 * q.scale) as i32 as f32;
+        q.h = q.w;
+        q.pos = Vec2::new(ocx - q.w / 2.0, ocy - q.h / 2.0);
+        assert_eq!((q.w as i32, q.h as i32), (12, 12));
         let mut pool2 = DustPool::new();
         let mut rng2 = UnifiedRandom::new(58);
         let mut mpool2 = DustPool::new();
@@ -6403,7 +6426,7 @@ mod tests {
         let mut i = 0.0f32;
         while i < 0.6 * 10.0 {
             let idx = mpool2.new_dust(
-                &mut mirror2, &c, &w, q.pos, 40, 40, 27,
+                &mut mirror2, &c, &w, q.pos, q.w as i32, q.h as i32, 27,
                 q.vel.x, q.vel.y, 100, Color::default(), 1.1,
             );
             let md = mpool2.slot_mut(idx);
@@ -6425,7 +6448,7 @@ mod tests {
         assert_eq!(rng2.next_range(0, 1000), mirror2.next_range(0, 1000));
     }
 
-    /// W4-e3 AI-inline window — `:32292-32344`: the 490's alpha-0 ring
+    /// W4-e3 AI-inline window — `:32783-32868`: the 490's alpha-0 ring
     /// (Next(2,4) speed, i=1's ×−0.75/×0.42, the UNGUARDED normalize of the
     /// Next(-10,11)² pick, the Next(8) variant) + the post-60 puff
     /// (Next(1,3), Next(2), fadeIn 2). Mirrored. WRITTEN NOT RUN.
@@ -6434,7 +6457,11 @@ mod tests {
         let w = world();
         let c = ctx();
         let mut p = proj(490);
-        p.scale = 0.5;
+        // `:5695-5696` type 490 is width=height=14; `:32805-32806` at
+        // alpha==0 gives scale = (1 - 0/255) * 0.6 = 0.6.
+        p.w = 14.0;
+        p.h = 14.0;
+        p.scale = 0.6;
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(61);
         let mut mpool = DustPool::new();
@@ -6450,7 +6477,7 @@ mod tests {
         let (cx, cy) = p.center();
         for i in 0..2 {
             let mut speed = mirror.next_range(2, 4) as f32;
-            let mut sc = 0.5f32;
+            let mut sc = p.scale;
             if i == 1 {
                 sc *= 0.42;
                 speed *= -0.75;
@@ -6460,7 +6487,7 @@ mod tests {
                 mirror.next_range(-10, 11) as f32,
             ));
             let idx = mpool.new_dust(
-                &mut mirror, &c, &w, p.pos, 14, 14, 228,
+                &mut mirror, &c, &w, p.pos, p.w as i32, p.h as i32, 228,
                 0.0, 0.0, 100, Color::default(), 2.0,
             );
             let md = mpool.slot_mut(idx);

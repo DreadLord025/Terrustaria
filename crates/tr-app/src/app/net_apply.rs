@@ -2866,14 +2866,14 @@ mod tests {
         spawn_object_drops(
             &mut app,
             vec![
-                edit::ObjectDrop {
+                edit::ObjectDrop { prefix: None,
                     tile_kind: 10, // door: 16x16 rect -> centre +8
                     style: 0,
                     x: 4,
                     y: 3,
                     item: None,
                 },
-                edit::ObjectDrop {
+                edit::ObjectDrop { prefix: None,
                     tile_kind: 236, // Life Fruit: item override 1291
                     style: 0,
                     x: 4,
@@ -2888,7 +2888,7 @@ mod tests {
             .iter()
             .find(|d| d.kind == 25)
             .expect("door 10 style 0 drops item 25");
-        let (cx, cy) = edit::ObjectDrop {
+        let (cx, cy) = edit::ObjectDrop { prefix: None,
             tile_kind: 10,
             style: 0,
             x: 4,
@@ -2917,7 +2917,7 @@ mod tests {
             .iter()
             .find(|d| d.kind == 1291)
             .expect("the record's item override wins over object_drop(236)");
-        let (fx, fy) = edit::ObjectDrop {
+        let (fx, fy) = edit::ObjectDrop { prefix: None,
             tile_kind: 236,
             style: 0,
             x: 4,

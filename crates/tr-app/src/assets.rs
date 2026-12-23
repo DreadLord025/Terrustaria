@@ -3127,11 +3127,18 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // `TextureAssets.Extra[30]`: the Lunatic Cultist's oldPos trail / ring
         // (`Main.cs:25072-25141`).
         "Extra_30",
+        // `TextureAssets.GlowMask[239]`: the Eternia Crystal's glow mask
+        // (`Main.cs:24553-24563`); also in `GLOW_SHEET_NAMES` (atlas dedups).
+        "Glow_239",
         // `TextureAssets.Logo2` (`Images/Logo2`, AssetInitializer.cs:788).
         "Logo2",
         // `TextureAssets.Extra[89]` (`Images/Extra_89`) — the DD2 Wither
         // Beasts' (568/569) materialise circle (`Main.cs:23937`).
         "Extra_89",
+        // `TextureAssets.GlowMask[224]` (`Images/Glow_224`) — the DD2 Wither
+        // Beasts' (568/569) glow mask (`Main.cs:23911-23924`); also in
+        // `GLOW_SHEET_NAMES`, the atlas dedups by first occurrence.
+        "Glow_224",
 ];
 
 

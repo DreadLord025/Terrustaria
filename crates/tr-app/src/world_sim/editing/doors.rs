@@ -2538,7 +2538,7 @@ mod tests {
         assert!(interaction_events(TileInteraction::None).is_none());
 
         let (cue, events) = interaction_events(TileInteraction::DoorOpened {
-            object_drops: vec![edit::ObjectDrop {
+            object_drops: vec![edit::ObjectDrop { prefix: None,
                 style: 0, tile_kind: 10,
                 x: 10,
                 y: 18,
@@ -2561,7 +2561,7 @@ mod tests {
         // The blocked path carries cleanup drops with no cue — `PlaySound`
         // sits behind every failure return in the C# bodies.
         let (cue, events) = interaction_events(TileInteraction::DoorBlocked {
-            object_drops: vec![edit::ObjectDrop {
+            object_drops: vec![edit::ObjectDrop { prefix: None,
                 style: 0, tile_kind: 14,
                 x: 10,
                 y: 17,
@@ -4168,7 +4168,7 @@ mod tests {
     #[test]
     fn c2774_the_cleanup_drops_land_on_the_item_new_item_rect_centre() {
         use edit::ObjectDrop;
-        let drop = ObjectDrop {
+        let drop = ObjectDrop { prefix: None,
             tile_kind: 10, // door: 16x16 rect -> centre +8/+8
             style: 0,
             x: 10,

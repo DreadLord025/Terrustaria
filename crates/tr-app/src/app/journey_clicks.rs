@@ -897,8 +897,13 @@ impl App {
         // The slot element (`UIItemSlot.HandleItemSlotLogic`, `:24-31`):
         // context 30 forces movement action 0 (`ItemSlot.cs:1629-1632`) —
         // the whole-stack swap/merge (`LeftClick` case 0, `:934-1017`),
-        // sound 7 when either side holds an item.
-        if (left || right) && crate::ui::in_rect(self.hud_pointer(), l.slot) {
+        // sound 7 when either side holds an item. Draw-driven (`DrawSelf`), so
+        // it only runs while the powers UI is drawn (`!Blocked`,
+        // `CreativeUI.cs:102-116`).
+        if self.journey_available()
+            && (left || right)
+            && crate::ui::in_rect(self.hud_pointer(), l.slot)
+        {
             // The busy gates: `LeftClick` refuses the press edge while
             // `itemAnimation != 0 || itemTime != 0` (`ItemSlot.cs:894-898`);
             // `RightClick` returns whenever `itemAnimation > 0` (`:1622-1625`).
@@ -1071,7 +1076,12 @@ impl App {
             return true;
         }
         // The grid cells (`UICreativeItemGrid.DrawSlot` → `ItemSlot.Handle`).
+        // Draw-driven, so they are dead while blocked (`CreativeUI.cs:102-116`
+        // skips `_powersUI.Draw`).
         if let Some(i) = j::grid_hit(l.list, self.journey.scroll, items.len(), self.hud_pointer()) {
+            if !self.journey_available() {
+                return false;
+            }
             let kind = items[i];
             let ctx = j::grid_context(&self.research, kind);
             if left && self.ui_left_press {
@@ -1225,7 +1235,9 @@ impl App {
                 }
             }
             let bar = j::time_slider_bar(panel);
-            if crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar)) {
+            if self.journey_available()
+                && crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar))
+            {
                 self.ui_left_press = false;
                 // The press only arms `CurrentLockedSlider` (`UIVerticalSlider.cs:
                 // 71-74`); `journey_tick` writes the value and plays the usage
@@ -1304,7 +1316,9 @@ impl App {
                 }
             }
             let bar = j::slider_bar(panel);
-            if crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar)) {
+            if self.journey_available()
+                && crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar))
+            {
                 self.ui_left_press = false;
                 // The press only arms `CurrentLockedSlider` (`UIVerticalSlider.cs:
                 // 71-74`); `journey_tick` drives the slider from the next frame.
@@ -1389,7 +1403,9 @@ impl App {
                 }
             }
             let bar = j::slider_bar(panel);
-            if crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar)) {
+            if self.journey_available()
+                && crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar))
+            {
                 self.ui_left_press = false;
                 // The press only arms `CurrentLockedSlider` (`UIVerticalSlider.cs:
                 // 71-74`); `journey_tick` drives the slider from the next frame.
@@ -1424,7 +1440,9 @@ impl App {
             }
         }
         let bar = j::slider_bar(panel);
-        if crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar)) {
+        if self.journey_available()
+            && crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar))
+        {
             self.ui_left_press = false;
             // The press only arms `CurrentLockedSlider` (`UIVerticalSlider.cs:
             // 71-74`); `journey_tick` writes the value from the next held frame.

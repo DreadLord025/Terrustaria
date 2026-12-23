@@ -1223,28 +1223,12 @@ fn stock_chest(
     // the hook re-applies it for the direct sites and shims (F024 c0567).
     let living_tree_reset = chest_kind == 21 && raw_style == 12 && !ctx.living_tree;
     let mut chest_style = if living_tree_reset { 0 } else { raw_style };
-    // The family arms run in C# SOURCE order and OVERWRITE `num10` even when
-    // the caller pre-set a main (`mainItemInChest`): the ice arm's style
-    // disjuncts (`chestTileType == 21 && chestStyle == 11` /
-    // `chestTileType == 467 && chestStyle == 24`, `:36480-36499`) always
-    // re-roll `num10 = Utils.SelectRandom(genRand, iceTable)`, and the desert
-    // arm's `(chestTileType == 467 && chestStyle == 10)` + desert probe
-    // (`:36439-36459`) unconditionally assign `num10 = SelectRandom(...)`.
-    // Zeroing the preset here lets `family_main` take the pick. The hell arm
-    // (`:36531-36541`) is NOT zeroed: the placement core already resolved
-    // `num10 = GenVars.hellChestItem[GenVars.hellChest]` and returned it as
-    // the event's `main_item` (F024 c0562), and a kind-467 style-4 chest
-    // matches NEITHER arm in the C# (both carry the `kind == 21` gate), so
-    // its preset main survives (a09-CG03-2 / a09-CG08-1).
-    let main_item = if living_tree_reset {
-        0
-    } else if (chest_kind == 21 && chest_style == 11)
-        || (chest_kind == 467 && matches!(chest_style, 10 | 24))
-    {
-        0
-    } else {
-        ev.main_item
-    };
+    // The placement core resolves the family mains in C# source order
+    // (`:36459-36463` desert, `:36491-36503` ice, `:36534` hell; see
+    // `buried_chest.rs`) and returns the pick in `ev.main_item`, so the hook
+    // keeps the event main as-is instead of re-rolling it. Only the
+    // living-tree reset (`:36555`) clears it.
+    let main_item = if living_tree_reset { 0 } else { ev.main_item };
     // `GetDungeonLootAndChestStyle` (`:36216-36264`): the dungeon regular
     // chest cycle. F024 c0550: the override is `y < worldSurface + 50.0`
     // (not the hell band) and the remix style-2 row is 2623. The returned
@@ -1353,6 +1337,11 @@ fn stock_chest(
     // `flag` and `flag3`'s `chestStyle == 42` test keep the pre-arm style.
     let flag16 = remix && get_good;
     let flag19 = chest_kind == 21;
+    // The core draws the desert (`:36459`) and ice (`:36491`) mains at their
+    // C# position and returns the pick as the event's `main_item`; recognise
+    // those picks so the family flags still classify a resolved chest.
+    let desert_resolved = matches!(main_item, 4056 | 4055 | 4262 | 4263 | 4061 | 4062 | 4276);
+    let ice_resolved = matches!(main_item, 670 | 724 | 950 | 1319 | 725 | 987 | 1579 | 6153 | 997);
     let desert_probe = main_item == 0
         && dungeon_item.is_none()
         && y <= ev.height - 205
@@ -1361,11 +1350,12 @@ fn stock_chest(
         && ctx.desert;
     let flag3 = (chest_kind == 467 && chest_style == 10)
         || (chest_kind == 21 && chest_style == 42 && flag16)
+        || desert_resolved
         || desert_probe;
     let mut chest_kind = chest_kind;
-    // The desert arm overwrites `num10` with its own desert pick, so the
-    // preset main and the flag4/flag8 main disjuncts no longer see it.
-    let main_item = if flag3 { 0 } else { main_item };
+    // The desert arm overwrites `num10` with its own desert pick; the event's
+    // `main_item` already carries that resolved pick (the core drew it), so
+    // the value stays — only a mainless synthetic event rolls below.
     // `flag11` (`:36588`) and `flag12` (`:36592`) are evaluated AFTER the
     // desert retype in the C#; with the kind at 467 (or 21 / num9 42 for the
     // anniversary branch) neither can hold once the desert arm fired.
@@ -1409,6 +1399,7 @@ fn stock_chest(
     };
     let flag2 = (chest_kind == 21 && chest_style == 11)
         || (chest_kind == 467 && chest_style == 24)
+        || ice_resolved
         || (main_item == 0 && !flag3 && ctx.ice);
     // `:36505` (flag4): the jungle family — kind 21 style 10, or one of the
     // four jungle chest mains. The C# style arm carries the
@@ -1902,6 +1893,12 @@ pub(crate) fn store_from_records(
             ..Default::default()
         });
     }
+    // `LoadWorld_LastMinuteFixes` -> `FixAgainstExploits:1890-1895` ->
+    // `Chest.FixLoadedData` (`Chest.cs:3698-3705`) -> `Item.FixAgainstExploit`
+    // (`Item.cs:41680-41695`): the tr-app half (maxStack clamp + unrollable
+    // prefix reset) runs on the `.trwld` store too, exactly like `from_wld`.
+    // tr-core's `read_chests_v7` only runs the banned-kind arm.
+    crate::chest::fix_loaded_data(&mut out);
     out
 }
 
@@ -2517,6 +2514,33 @@ mod tests {
         assert_eq!(store[1].tile, (60, 198));
         assert_eq!(store[2].tile, (80, 198));
         assert_eq!(store[2].name, "c", "a non-container anchor is not culled on load");
+    }
+
+    /// `.trwld` chest slots run the full `Item.FixAgainstExploit` after the
+    /// native record build (`WorldFile.cs:1890-1895` -> `Chest.FixLoadedData`
+    /// -> `Item.cs:41680-41695`): a stack past `maxStack` clamps, an unrollable
+    /// prefix resets, and a banned kind turns to air.
+    #[test]
+    fn store_from_records_applies_fix_against_exploit() {
+        let w = rig();
+        let rec = ChestRecord {
+            x: 40,
+            y: 198,
+            name: "fix".into(),
+            max_items: 40,
+            slots: vec![
+                ChestItem { stack: 999, kind: 71, prefix: 0 }, // copper coins, maxStack 100
+                ChestItem { stack: 5, kind: 9, prefix: 1 },    // wood: no rollable prefix
+                ChestItem { stack: 7, kind: 58, prefix: 4 },   // banned -> air
+            ],
+        };
+        let store = store_from_records(&w, &[rec]);
+        let slots = &store[0].slots;
+        assert_eq!(slots[0].count, crate::registry::max_stack(71));
+        assert!(slots[0].count <= 100);
+        assert_eq!(slots[1].prefix, 0, "an unrollable prefix resets");
+        assert_eq!(slots[1].count, 5);
+        assert_eq!(slots[2], EMPTY_SLOT, "banned item turns to air");
     }
     #[test]
     fn jungle_chests_stock_the_cycle_item() {
@@ -4754,7 +4778,10 @@ mod tests {
             y: 340,
             chest_style: 11,
             chest_tile_type: 21,
-            main_item: 997,
+            // The core now resolves the ice pick into `main_item`
+            // (`buried_chest.rs` `:36491`); the shim passes 0 so the hook's
+            // synthetic draw (the `Next(7)` ice pick) still runs here.
+            main_item: 0,
             not_near_other_chests: false,
             hell: false,
             plain_wood: None,

@@ -41,12 +41,13 @@
 //!   non-solid until a later `SetBoulderSolidity(true)`
 //!   (`WorldGen.cs:11035-11046`; e.g. the PotsGraveyardsAndBoulderPiles
 //!   noTraps arm `:18140`, the Traps pass `:18911`, `:19619`), affecting
-//!   any `tileSolid[484]` query in between. The port's generated static
-//!   `TILE_SOLID` table keeps 484 solid and has no mutable per-pass
-//!   `tileSolid` state, so the poke is recorded (there and in
-//!   docs/ANALYSIS.md "The Settle Liquids pass (W4-f25)"), not applied —
-//!   the `desert.rs` / `biome_detail.rs` precedent. A witness test pins the
-//!   current table state.
+//!   any `tileSolid[484]` query in between. The port models the live slot as
+//!   `World::tile_solid_484` (mirrored on `LiquidSystem::boulder_484_solid`
+//!   and read by `kind_solid`): the `gen_settle_loop` tail applies the
+//!   `:16303`/`:21484` poke, `cleanup::final_cleanup` the `:22337` one, and
+//!   the `SetBoulderSolidity(true)` sites (Traps tail, Piles tail,
+//!   `finish_no_traps`) restore it. A witness test pins the post-pass
+//!   non-solid state.
 //!
 //! W4-f25 g46 liquid-union (2026-11-21, research/70 carried on
 //! `task/W4-g46-liquid-evaporation` @ 9bc722e5f): at the liquid merge this
@@ -180,9 +181,10 @@ pub(crate) fn settle_liquids(world: &mut World, gv: &GenVars, remix: bool) {
     sys.gen_settle_loop(world, &mut gen_rng.0);
 
     sys.world_gen_tiles_ignore_water(false);
-    // `Main.tileSolid[484] = false` (`WorldGen.cs:16303`) — the load-order
-    // poke the static `TILE_SOLID` table does not model (module doc, F432
-    // c3367); the C# restore sites are `SetBoulderSolidity` (`:11035-11046`).
+    // `Main.tileSolid[484] = false` (`WorldGen.cs:16303`) — the live
+    // `World::tile_solid_484` slot is cleared by the `gen_settle_loop` tail
+    // (module doc, F432 c3367); the C# restore sites are
+    // `SetBoulderSolidity` (`:11035-11046`).
 }
 
 /// `SecretSeed.DoExtraLiquidAddLiquid` (`WorldGen.cs:1591-1637`): the
@@ -790,20 +792,30 @@ mod tests {
         assert_eq!(e.liquid_kind(), LiquidKind::Honey, "wall-86 cavity is honey");
     }
 
-    /// F432 c3367 — `Main.tileSolid[484] = false` (`WorldGen.cs:16303`) is a
-    /// recorded deviation: C# clears RollingCactus 484's solidity after the
-    /// settle tail (`worldGenTilesIgnoreWater(false)` `:16302`, then the
-    /// poke `:16303`) until `SetBoulderSolidity(true)`
-    /// (`WorldGen.cs:11035-11046`, `Main.tileSolid[484] = solid;` `:11038`),
-    /// while the port's generated static `TILE_SOLID` table keeps 484 solid
-    /// (no mutable per-pass `tileSolid` state — module doc / docs/ANALYSIS.md).
-    /// Pinning the table state keeps the deviation visible until a mutable
-    /// `tileSolid` table lands.
+    /// F432 c3367 — `Main.tileSolid[484] = false` (`WorldGen.cs:16303`): the
+    /// C# clears RollingCactus 484's solidity after the settle tail
+    /// (`worldGenTilesIgnoreWater(false)` `:16302`, then the poke `:16303`)
+    /// until `SetBoulderSolidity(true)` (`WorldGen.cs:11035-11046`,
+    /// `Main.tileSolid[484] = solid;` `:11038`). The port models the live slot
+    /// as `World::tile_solid_484` (+ `LiquidSystem::boulder_484_solid`): the
+    /// pass tail clears it and the liquid reads (`kind_solid`) see 484
+    /// non-solid.
     #[test]
     fn f432_c3367_boulder_484_solidity_poke_is_a_recorded_deviation() {
+        let mut w = World::new("f432".into(), 120, 120);
+        w.world_surface = 30.0;
+        w.rock_layer = 70.0;
+        assert!(w.tile_solid_484, "boot Main.tileSolid[484] is solid (Main.cs:7750)");
+        settle_liquids(&mut w, &gv(), false);
         assert!(
-            crate::tiledata::TILE_SOLID.has(484),
-            "static TILE_SOLID keeps RollingCactus 484 solid; C# WorldGen.cs:16303 clears it"
+            !w.tile_solid_484,
+            "the settle tail clears Main.tileSolid[484] (WorldGen.cs:16303)"
+        );
+        let sys = LiquidSystem::new(&w);
+        let rock = Tile { kind: 484, flags: FLAG_ACTIVE, ..Default::default() };
+        assert!(
+            !sys.tile_is_solid(&rock),
+            "RollingCactus 484 reads non-solid after the settle tail"
         );
     }
 }

@@ -2396,8 +2396,6 @@ mod tests {
         pin_drop(&mut rain, 3, Vec2::new(500.0, 591.0), Vec2::new(0.0, 14.0));
         let mut r = StreamReplay(rain.rng.clone());
         let _gate = r.next(0, 100);
-        let _gate = rain.update_drops(&w, &i, None);
-        let _gate = rain.update_drops;
         rain.update_drops(&w, &i, None);
         assert!(!rain.drops[3].active, "the below-screen kill fired");
         assert_eq!(rain.rng, r.0, "exactly ONE draw: the gate");
@@ -2442,7 +2440,7 @@ mod tests {
         si.camera = Vec2::new(512.0, 1300.0);
         si.gfx_quality = 0.0;
         pin_drop(&mut solid_rain, 1, Vec2::new(500.0, 1268.0), Vec2::new(0.0, 14.0));
-        let mut r = StreamReplay(solid_rain.rng);
+        let mut r = StreamReplay(solid_rain.rng.clone());
         let _gate = r.next(0, 100);
         solid_rain.update_drops(&tall, &si, None);
         assert!(!solid_rain.drops[1].active, "the solid kill fired");
@@ -2460,7 +2458,7 @@ mod tests {
         wet_w.compute_chunks();
         let mut wet_rain = Rain::with_forced(7, Some(0.0), false);
         pin_drop(&mut wet_rain, 2, Vec2::new(500.0, 1268.0), Vec2::new(0.0, 14.0));
-        let mut r = StreamReplay(wet_rain.rng);
+        let mut r = StreamReplay(wet_rain.rng.clone());
         let _gate = r.next(0, 100);
         wet_rain.update_drops(&wet_w, &si, None);
         assert!(!wet_rain.drops[2].active, "the wet kill fired");
@@ -3441,7 +3439,7 @@ mod tests {
             ..weather
         };
         assert!((above.graveyard_intensity as f64) > 0.9);
-        let before = rain.rng;
+        let before = rain.rng.clone();
         let _ = rain.thunder_step(above, &|_| false);
         assert_ne!(rain.rng, before, "the gate consumes Next(120) above 0.9");
     }
@@ -3474,8 +3472,10 @@ mod tests {
         let mut w = rain_world();
         let fire_at_60 = (1..2_000_000u64)
             .find(|&s| {
-                let d = StreamReplay::new(s).next_u64();
-                d % 8280 == 0 && d % 496_800 != 0
+                // `Next((int)(num2 * 5.75))` == 0 hits at dayRate 60 (8280)
+                // but not at dayRate 1 (496800) — same first sample, two spans.
+                StreamReplay::new(s).next(0, 8_280) == 0
+                    && StreamReplay::new(s).next(0, 496_800) != 0
             })
             .expect("a 8280-only seed exists");
         let mut fast = Rain::with_forced(fire_at_60, None, false);
@@ -3492,7 +3492,7 @@ mod tests {
         // A draw ≡ 0 mod 496800 hits BOTH denominators (496800 = 8280 × 60) —
         // dayRate 1 is the plain 86400 shape.
         let fire_at_both = (1..8_000_000u64)
-            .find(|&s| StreamReplay::new(s).next_u64() % 496_800 == 0)
+            .find(|&s| StreamReplay::new(s).next(0, 496_800) == 0)
             .expect("a 496800 seed exists");
         let mut both_fast = Rain::with_forced(fire_at_both, None, false);
         both_fast.update_time(60, &mut w, true, false, 0.0, false, false, false, 0.0, 100);
@@ -3584,7 +3584,7 @@ mod tests {
     fn the_64890_gate_flags_close_the_start_arms_before_any_roll() {
         let mut w = rain_world();
         let fire = (1..8_000_000u64)
-            .find(|&s| StreamReplay::new(s).next_u64() % 496_800 == 0)
+            .find(|&s| StreamReplay::new(s).next(0, 496_800) == 0)
             .expect("a 496800 seed exists");
         // The control: all flags down, the same seed starts the rain.
         let mut open = Rain::with_forced(fire, None, false);
@@ -3594,7 +3594,7 @@ mod tests {
         for (slime, lantern, next) in [(true, false, false), (false, true, false), (false, false, true)]
         {
             let mut gated = Rain::with_forced(fire, None, false);
-            let state = gated.rng;
+            let state = gated.rng.clone();
             gated.update_time(1, &mut w, true, false, 0.0, slime, lantern, next, 0.0, 100);
             assert!(!gated.is_raining(), "the gate ({slime},{lantern},{next}) closes");
             assert_eq!(gated.rng, state, "no roll under the gate");
@@ -3608,7 +3608,7 @@ mod tests {
         // M4. A hit on the ×5.75 bound starts rain regardless of time of day.
         let mut w = rain_world();
         let fire = (1..8_000_000u64)
-            .find(|&s| StreamReplay::new(s).next_u64() % 496_800 == 0)
+            .find(|&s| StreamReplay::new(s).next(0, 496_800) == 0)
             .expect("a 496800 seed exists");
         let mut rain = Rain::with_forced(fire, None, false);
         rain.update_time(1, &mut w, true, false, 0.0, false, false, false, 0.0, 100);
@@ -3636,9 +3636,9 @@ mod tests {
                 // The first draw is arm 1's miss; the third arm's roll is the
                 // SECOND stream draw.
                 let mut r = StreamReplay::new(s);
-                let d1 = r.next_u64();
-                let d2 = r.next_u64();
-                d1 % 8280 != 0 && d2 % 1440 == 0
+                let d1 = r.next(0, 8_280);
+                let d2 = r.next(0, 1_440);
+                d1 != 0 && d2 == 0
             })
             .expect("a ladybug-arm seed exists");
         let mut rain = Rain::with_forced(fire, None, false);
@@ -3795,8 +3795,9 @@ mod tests {
         let seed = (1..100_000u64)
             .find(|&s| {
                 let mut r = StreamReplay::new(s);
-                let d = r.next_u64();
-                d % 5 == 0 && d % 25 != 0
+                let d = r.next(0, 5);
+                let q = StreamReplay::new(s).next(0, 25);
+                d == 0 && q != 0
             })
             .expect("a discriminating seed exists");
         let mut a = Rain::with_forced(seed, None, false);
@@ -3835,7 +3836,7 @@ mod tests {
         // unported (M2/M4). The stream position proves both draws happened; the
         // event still starts with the full ladder behind them.
         let hit = (1..10_000u64)
-            .find(|&s| StreamReplay::new(s).next_u64() % 25 == 0)
+            .find(|&s| StreamReplay::new(s).next(0, 25) == 0)
             .expect("a RollLuck hit seed exists");
         let mut w = rain_world();
         let mut rain = Rain::with_forced(hit, None, false);

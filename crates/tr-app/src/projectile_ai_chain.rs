@@ -755,9 +755,10 @@ mod tests {
         assert_eq!(d.alpha, 255);
         assert!(d.melee);
         assert_eq!(d.extra_updates, 1);
-        // `:3601-3611` — the boxing glove: 20x20, scale 1.2.
+        // `:3601-3611` — the boxing glove: 20x20 pre-scale, scale 1.2
+        // (post-scale tail `:10727-10728` → 24x24).
         let d = proj_data(BOXING_GLOVE).unwrap();
-        assert_eq!((d.w, d.h), (20.0, 20.0));
+        assert_eq!((d.w, d.h), (24.0, 24.0));
         assert_eq!(d.scale, 1.2);
         assert!(d.melee);
         // `:3622-3631` — the chain knife: 26x26.
@@ -978,8 +979,13 @@ mod tests {
         p.vel = Vec2::new(10.0, 0.0);
         step(&mut p, &mut w, Some(&pl), true, None, false);
         assert_eq!(p.ai[0], 1.0);
-        assert_eq!(p.vel.x, 0.0, "the blocked axis zeroes (TileCollision)");
-        assert_eq!(p.wants_sound, Some((0, 0, p.pos.x, p.pos.y, 0.0, 1.0)));
+        // `Collision.TileCollision` (`:17865`) clamps the blocked axis to the
+        // wall face: rx - (vector.x + width) = 352 - 345 = 7.
+        assert_eq!(p.vel.x, 7.0, "the blocked axis clamps to the wall face");
+        // The Dig thud records the PRE-integration position (`:19591`), then
+        // UpdatePosition adds the clamped velocity (`:20466`).
+        assert_eq!(p.wants_sound, Some((0, 0, 330.0, 320.0, 0.0, 1.0)));
+        assert_eq!(p.pos, Vec2::new(337.0, 320.0));
         // The harpoon sticks fully (its 4-px box must reach the wall:
         // pos.x 346 + vel 10 → 356 inside 352..368).
         let mut h = chain(HARPOON);
@@ -1038,22 +1044,67 @@ mod tests {
     }
 
     #[test]
-    fn the_chain_ai_draws_no_rand() {
-        // The AI body has ZERO explicit Main.rand (the HitTiles /
-        // HitTilesInACircle dust is effectOnly — module doc). A
-        // recording stream that panics on any draw proves it.
-        struct NoDraws;
-        impl tr_core::loot::DropRng for NoDraws {
-            fn next_range(&mut self, _: i32, _: i32) -> i32 {
-                panic!("the chain AI draws no integers");
+    fn the_blocked_move_draws_the_cut_roll_and_hit_tiles_dust() {
+        // `:17964` — the `Main.rand.Next(3)` cut roll is drawn on EVERY
+        // flagged move (before the owner/damage gate); `:19568` —
+        // `Collision.HitTiles` then runs the `KillTile(fail: true,
+        // effectOnly: true)` dust loop per hit cell on the same stream.
+        // An air tick draws nothing.
+        use std::cell::Cell;
+        struct Recorder {
+            ranges: Vec<(i32, i32)>,
+            floats: Cell<usize>,
+        }
+        impl tr_core::loot::DropRng for Recorder {
+            fn next_range(&mut self, lo: i32, hi: i32) -> i32 {
+                self.ranges.push((lo, hi));
+                lo
             }
             fn next_float(&mut self) -> f32 {
-                panic!("the chain AI draws no floats");
+                self.floats.set(self.floats.get() + 1);
+                0.0
             }
         }
-        // chain_step takes no rng at all — the signature IS the
-        // witness; this test pins the census claim for the reader.
-        let _ = NoDraws;
+        let pl = owner();
+        let run = |p: &mut Projectile, w: &mut World, rng: &mut Recorder| -> ChainTick {
+            let mut dust = DustPool::new();
+            let ctx = SpawnCtx {
+                screen_size: Vec2::new(w.width as f32 * 16.0, w.height as f32 * 16.0),
+                ..Default::default()
+            };
+            chain_step(p, w, Some(&pl), true, None, false, rng, 0, &mut dust, &ctx)
+        };
+        // Air tick: the tile probe leaves the velocity unchanged → no flag.
+        let mut w = air_world();
+        let mut air = chain(BOXING_GLOVE);
+        air.alpha = 0;
+        air.damage = 10;
+        let mut rec = Recorder { ranges: Vec::new(), floats: Cell::new(0) };
+        run(&mut air, &mut w, &mut rec);
+        assert!(
+            rec.ranges.is_empty() && rec.floats.get() == 0,
+            "an air tick draws nothing"
+        );
+        // A solid wall at tile x = 22 (px 352..368): the blocked tick draws
+        // the Next(3) cut roll first, then the HitTiles dust of the hit cell.
+        for y in 18..24 {
+            let i = w.index(22, y);
+            w.tiles[i] = Tile { kind: 1, ..Default::default() };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        let mut p = chain(BOXING_GLOVE);
+        p.alpha = 0;
+        p.damage = 10;
+        p.pos = Vec2::new(330.0, 320.0);
+        p.vel = Vec2::new(10.0, 0.0);
+        let mut rec = Recorder { ranges: Vec::new(), floats: Cell::new(0) };
+        run(&mut p, &mut w, &mut rec);
+        assert_eq!(p.ai[0], 1.0);
+        assert_eq!(rec.ranges.first(), Some(&(0, 3)), "the Next(3) cut roll is the first draw");
+        assert!(
+            rec.ranges.len() + rec.floats.get() > 1,
+            "the Collision.HitTiles dust draws follow the cut roll"
+        );
         assert_eq!(CHAIN_KINDS.len(), 5);
     }
 }

@@ -1693,6 +1693,7 @@ fn island_house(
         error_world: world.micro_seeds.contains(MicroSeedFlags::ERROR_WORLD),
         crimson,
         crimson_left,
+        dual_dungeons: world.micro_seeds.contains(MicroSeedFlags::DUAL_DUNGEONS),
     };
     // `GenVars.desertHiveHigh/Low`'s Reset sentinels (`:11147-11148`:
     // maxTilesY / 0) until the hive bounds land; the desert arm never

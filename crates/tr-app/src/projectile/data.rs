@@ -3051,6 +3051,24 @@ pub(crate) fn set_defaults_hostile(kind: u16) -> bool {
     )
 }
 
+/// `Projectile.friendly`'s `SetDefaults` slice: the reset `friendly = false`
+/// (`Projectile.cs:803`) that survives the thrown-light / bobber / default
+/// tombstone / switch-pose / cultist-particle arms (c17357): the glowstick
+/// family (`:1356`/`:1384`/`:5523`/`:5888`/`:8394`/`:10208`), every bobber
+/// row (`:4508-4516`/`:9422-9435`), the tombstones in the default world (43
+/// `:1288-1300`, 201-205 `:2906-2970`, 527-531 `:6011-6023` — the
+/// `Main.getGoodWorld` arm flips them), the Flying Piggy Bank 525
+/// (`:5993-6000`) and the Cultist Boss Particle 526 (`:6002-6010`). Every
+/// other rowed kind's C# `SetDefaults` sets `friendly = true`; the pool's
+/// coil / gun-stream flips stay in `spawn_with_data_ai_owned`.
+pub(crate) fn set_defaults_friendly(kind: u16) -> bool {
+    !matches!(
+        kind,
+        GLOWSTICK | STICKY_GLOWSTICK | SPELUNKER_GLOWSTICK | BOUNCY_GLOWSTICK
+            | FAIRY_GLOWSTICK | RAINBOW_GLOWSTICK | 43 | 201..=205 | 527..=531 | 525 | 526
+    ) && !BOBBER_KINDS.contains(&kind)
+}
+
 /// `Projectile.noEnchantments`'s `SetDefaults` slice (W4-c19): the reset
 /// false (`Projectile.cs:794`) and the four `this.noEnchantments = true`
 /// writes — the 480 dart (`:5559`), the 1121/1131/1132 Dead Cells flint
@@ -3706,9 +3724,9 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 (64.0, 64.0, 6, -1, TIME_LEFT_DEFAULT, 0, false, false, false,
                     (false, -2, false, -1, 255, 1.0))
             }
-            // `Projectile.cs:1122-1130` — the grenade (30): 14x14, aiStyle 16,
-            // `penetrate = -1`; `NewProjectile` pins `timeLeft = 180`
-            // (`:10993-10996`).
+            // `Projectile.cs:1150-1159` — the grenade (30): 14x14, aiStyle 16,
+            // `penetrate = -1`; the arm itself sets `friendly = true`,
+            // `ranged = true` and `timeLeft = 180` (`:1155-1158`).
             GRENADE => (14.0, 14.0, 16, -1, 180, 0, true, false, false, RESET_STATE),
             // `Projectile.cs:4781-4790` — the sticky grenade (397): the same
             // box/style, `tileCollide = false`; `timeLeft = 180`
@@ -5308,10 +5326,11 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // ignoreWater (the local immunity stays at the reset — only
             // 34/79 carry the 12-tick cooldown).
             MAGIC_MISSILE => (32.0, 32.0, 9, 1, TIME_LEFT_DEFAULT, 0, true, false, false, (false, -2, false, -1, 100, 1.0)),
-            // `:1033-1045` — the green laser: 4x4, aiStyle 1 (the rider
+            // `:1033-1045` — the green laser: 2x2 post-scale (4x4 x 0.65,
+            // `:10727-10728`), aiStyle 1 (the rider
             // hook), `penetrate = 3`, `extraUpdates = 2`, `scale = 0.65f`,
             // `timeLeft = 600`.
-            GREEN_LASER => (4.0, 4.0, 1, 3, 600, 2, true, false, false, (false, -2, false, -1, 0, 0.65)),
+            GREEN_LASER => (2.0, 2.0, 1, 3, 600, 2, true, false, false, (false, -2, false, -1, 0, 0.65)),
             // `:1055-1071` — the Aqua Scepter's stream: 18x18, aiStyle 12,
             // alpha 255, `penetrate = 5`, `extraUpdates = 2`, `ignoreWater`.
             // The remix-world local-immunity arm (`:1051-1055`) is unported
@@ -5347,10 +5366,11 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // seed (research/125 §2).
             FLYING_KNIFE => (26.0, 26.0, 9, -1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE),
             // `:1271-1282` — the demon sickle (the Demon/VoodooDemon's
-            // hostile shot, `NPC.cs:23449`): 48x48, aiStyle 18, alpha 100,
+            // hostile shot, `NPC.cs:23449`): 43x43 post-scale (48x48 x 0.9,
+            // `:10727-10728`), aiStyle 18, alpha 100,
             // `penetrate = -1`, `scale = 0.9f`; the spawn site overrides
             // `timeLeft = 300` (`NPC.cs:23450`).
-            DEMON_SICKLE => (48.0, 48.0, 18, -1, TIME_LEFT_DEFAULT, 0, true, false, false, (false, -2, false, -1, 100, 0.9)),
+            DEMON_SICKLE => (43.0, 43.0, 18, -1, TIME_LEFT_DEFAULT, 0, true, false, false, (false, -2, false, -1, 100, 0.9)),
             // `:1207-1216` — the harpy feather (the Harpy's hostile shot,
             // `NPC.cs:23428`, W4-d23): 14x14, aiStyle 1 (the `:1214` write
             // over `:1211`'s 0), `penetrate = -1`, the stock 3600 life and
@@ -5360,19 +5380,20 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // feather flies dead straight (`ai_style1_rider`'s resting
             // flight; the AI_STYLE_1_RIDERS gate carries the kind).
 
-            // `:1283-1294` — the demon scythe: 48x48, aiStyle 18, alpha 100,
-            // `penetrate = 5`, `scale = 0.9f`.
-            DEMON_SCYTHE => (48.0, 48.0, 18, 5, TIME_LEFT_DEFAULT, 0, true, false, false, (false, -2, false, -1, 100, 0.9)),
+            // `:1283-1294` — the demon scythe: 43x43 post-scale (48x48 x 0.9,
+            // `:10727-10728`), aiStyle 18, alpha 100, `penetrate = 5`, `scale = 0.9f`.
+            DEMON_SCYTHE => (43.0, 43.0, 18, 5, TIME_LEFT_DEFAULT, 0, true, false, false, (false, -2, false, -1, 100, 0.9)),
             // `:1594-1606` — the rainbow rod's bullet: 32x32, aiStyle 9,
             // `penetrate = 3`, the local immunity with the 12-tick cooldown.
             RAINBOW_ROD_BULLET => (32.0, 32.0, 9, 3, TIME_LEFT_DEFAULT, 0, true, false, false, (true, 12, false, -1, 0, 1.0)),
             // `:1607-1618` — the ice block: 16x16, aiStyle 22,
             // `tileCollide = false` (the placed phase writes tiles).
             ICE_BLOCK => (16.0, 16.0, 22, 1, TIME_LEFT_DEFAULT, 0, false, false, false, RESET_STATE),
-            // `:1702-1712` — the purple laser: 6x6, aiStyle 1 (the rider
+            // `:1702-1712` — the purple laser: 3x3 post-scale (6x6 x 0.65,
+            // `:10727-10728`), aiStyle 1 (the rider
             // hook), `penetrate = 3`, `extraUpdates = 4`, `scale = 0.65f`,
             // `timeLeft = 600`.
-            PURPLE_LASER => (6.0, 6.0, 1, 3, 600, 4, true, false, false, (false, -2, false, -1, 0, 0.65)),
+            PURPLE_LASER => (3.0, 3.0, 1, 3, 600, 4, true, false, false, (false, -2, false, -1, 0, 0.65)),
             // `:1777-1790` — the crystal storm: 9x9 post-scale (8x8 base,
             // `(int)(8 * 1.2f)`), aiStyle 24, alpha 50,
             // `scale = 1.2f`, `penetrate = 1`, `timeLeft = 600`, ignoreWater.
@@ -11533,6 +11554,17 @@ mod tests {
             (DRILL_ORICHALCUM, 22.0, 22.0, 0.93, 20.0),
             (DRILL_TITANIUM, 22.0, 22.0, 0.95, 20.0),
             (DRAX, 22.0, 22.0, 1.1, 24.0),
+            // c17354 — the fairy light pets 72/86/87 (`:1552-1565`/`:1705-1732`,
+            // 18x18, scale 0.8) and c17355 — the Boxing Glove 271
+            // (`:3601-3611`, 20x20, scale 1.2).
+            (BLUE_FAIRY, 18.0, 18.0, 0.8, 14.0),
+            (PINK_FAIRY, 18.0, 18.0, 0.8, 14.0),
+            (GREEN_FAIRY, 18.0, 18.0, 0.8, 14.0),
+            (BOXING_GLOVE, 20.0, 20.0, 1.2, 24.0),
+            // c17365 — DestroyerLaser 100 (`:1902-1915`, 4x4, 1.8) and
+            // SnowBallHostile 109 (`:1997-2008`, 10x10, 0.9).
+            (DESTROYER_LASER, 4.0, 4.0, 1.8, 7.0),
+            (SNOW_BALL_HOSTILE, 10.0, 10.0, 0.9, 9.0),
             // c17379/c17383/c17386 — the Everscream pine needle 345
             // (`:4387-4394`, 4x4 at 0.8 -> 3x3).
             (PINE_NEEDLE_HOSTILE, 4.0, 4.0, 0.8, 3.0),
@@ -11549,6 +11581,14 @@ mod tests {
             (CRYSTAL_SHARD_MELEE, 6.0, 6.0, 1.2, 7.0),
             // c17415-c17420 — TerrarianBeam 604 (`:6111-6123`).
             (TERRARIAN_BEAM, 14.0, 14.0, 1.2, 16.0),
+            // c17389/c17391/c17392/c17394/c17395/c17397-c17399 — the rows of
+            // this window (`:10727-10728`).
+            (GREEN_LASER, 4.0, 4.0, 0.65, 2.0),
+            (DEMON_SICKLE, 48.0, 48.0, 0.9, 43.0),
+            (DEMON_SCYTHE, 48.0, 48.0, 0.9, 43.0),
+            (PURPLE_LASER, 6.0, 6.0, 0.65, 3.0),
+            (MONK_STAFF_T1, 16.0, 16.0, 1.35, 21.0),
+            (SKY_DRAGONS_FURY_SHOT, 12.0, 12.0, 0.6, 7.0),
         ];
         for &(kind, bw, bh, scale, side) in cases {
             let d = proj_data(kind).unwrap_or_else(|| panic!("kind {kind} rowed"));

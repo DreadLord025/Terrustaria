@@ -7,12 +7,12 @@
 //! ports the helper itself so the wiring lane has the real seam.
 //!
 //! **WIRED (W4-g78):** the pool owns one shared helper
-//! (`ProjectilePool::spelunker`, ≈ `Main.instance.SpelunkerProjectileHelper`
+//! (`ProjectilePool::spelunker_helper`, ≈ `Main.instance.SpelunkerProjectileHelper`
 //! `Main.cs:2415`); `update_dust` calls `on_pre_update_all_projectiles` once
 //! per pass, passes `Some(SpelunkerSpot)` to the aiStyle-14/33 arms and
-//! drains the dust requests inline; `world_sim/player.rs` calls
-//! `held_spelunker_tick` from the ItemCheck port (the `UpdatePlayers`
-//! stream). Call sites:
+//! drains the dust requests inline; the held-3002 caller
+//! (`world_sim/player.rs`'s ItemCheck port, `ProjectilePool::held_spelunker_tick`)
+//! ticks `held_3002_tick` on the `UpdatePlayers` stream. Call sites:
 //! * `Main.PreUpdateAllProjectiles` (`Main.cs:17815-17819`, called from
 //!   `UpdateWorld_Projectiles` `:18281` BEFORE the 1000-slot walk) →
 //!   [`SpelunkerProjectileHelper::on_pre_update_all_projectiles`] once per

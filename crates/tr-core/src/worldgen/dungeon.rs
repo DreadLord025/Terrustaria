@@ -2133,6 +2133,7 @@ fn chest_flags(world: &World) -> super::buried_chest::ChestSeedFlags {
         error_world: world.micro_seeds.contains(MicroSeedFlags::ERROR_WORLD),
         crimson: world.crimson,
         crimson_left: world.crimson_left,
+        dual_dungeons: world.micro_seeds.contains(MicroSeedFlags::DUAL_DUNGEONS),
     }
 }
 
@@ -3185,8 +3186,19 @@ pub fn generate_dungeon_with_setup(
             },
             r,
         );
-        // `:497` — Traps.
-        super::dungeon_features::place_traps(world, &fp_light, world.world_surface, 1.0, r);
+        // `:497` — Traps. The dual arm reads `IsConsideredDungeonWall` over
+        // the per-dungeon style sets plus `CanGenerateFeatureAt` and the
+        // Temple wall guard, so it gets the `style_list` and `trap_bounds`
+        // like the lights pass above.
+        super::dungeon_features::place_traps_scoped(
+            world,
+            &fp_light,
+            style_list,
+            &trap_bounds,
+            world.world_surface,
+            1.0,
+            r,
+        );
         // `:499` — Ground furniture: the classic `GroundFurniture` pass
         // (the `dungeon_room_content` selection + placement tail) and the
         // `GroundFurniture_DualDungeons` arm on a dual world.

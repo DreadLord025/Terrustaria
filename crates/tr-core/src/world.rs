@@ -152,6 +152,11 @@ pub struct World {
     /// `GenVars.desertHiveLow` (`WorldGen.cs:11148`): the hive's tight bottom
     /// row — reset to 0, narrowed with [`Self::desert_hive_high`].
     pub desert_hive_low: i32,
+    /// `GenVars.CurrentDungeonGenVars.desertChestLootState`
+    /// (`WorldGen.cs:36450-36454`): the dualDungeons desert `flag20`
+    /// alternation toggled by each AddBuriedChest desert arm
+    /// (`buried_chest.rs`). Runtime-only worldgen state (never saved).
+    pub desert_chest_loot_state: bool,
     /// `Main.time`: world time in ticks (0..=54000).
     pub time: f64,
     /// `Main.dayTime`: whether the saved world is in daylight.
@@ -1265,6 +1270,7 @@ impl World {
             // sentinels maxTilesY / 0 until a hive narrows them.
             desert_hive_high: height,
             desert_hive_low: 0,
+            desert_chest_loot_state: false,
             time: 0.0,
             day_time: true,
             moon_type: 0,

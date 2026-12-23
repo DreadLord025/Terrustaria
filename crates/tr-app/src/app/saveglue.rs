@@ -499,7 +499,7 @@ impl App {
                 // filters on the same predicate). A live survivor whose
                 // `FindChest` key was deleted by a duplicate anchor is still a
                 // non-null `Main.chest[i]` in the C# and IS written.
-                if chest.tile == chest::removed_tile() {
+                if chest.tile == crate::chest::removed_tile() {
                     continue;
                 }
                 chests.push(ChestRecord {
@@ -2077,8 +2077,17 @@ mod tests {
         assert_eq!(sidecar_one, sidecar_two, "the sidecar pair is byte-equal");
         // The world round-trips through the native reader, and no `.wld`-only
         // write appeared beside it.
-        let (world, _native) = tr_core::save::load(&path).expect("reads back");
+        let (world, native) = tr_core::save::load(&path).expect("reads back");
         assert_eq!(world.name, "t", "the `ground()` fixture world");
+        // v28: the native `.trwld` keeps `chest.maxItems` (`WorldFile.cs:1680`),
+        // the shimmered block A, the `homelessDespawn` flag, the town rooms
+        // and the bestiary sight/chat sets.
+        assert_eq!(native.chests[0].max_items, 20);
+        assert_eq!(native.shimmered, vec![17]);
+        assert!(native.npcs[1].homeless_despawn);
+        assert_eq!(native.town_rooms, app.town_rooms.to_wld_rooms());
+        assert_eq!(native.bestiary_sights, vec!["GreenSlime".to_string()]);
+        assert_eq!(native.bestiary_chats, vec!["Pinky".to_string()]);
         assert!(
             !dir.join("native.wld").exists(),
             "no `.wld` beside a `.trwld`"
@@ -3567,13 +3576,10 @@ mod chest_save_tests {
     }
 
     /// DW-2.6 (the back-compat arm): a world whose save carries no ore section
-    /// (pre-v11) starts the runtime copy at the static defaults. NOTE (c0422):
-    /// C# `WorldFile.cs:746` runs `CheckSavedOreTiers()` (`:810-864`), which
-    /// derives the four metals from the tiles (pre-216 files get -1 at
-    /// `:2375-2380`), so the C# result for this tile-less rig is 166/167/168/169,
-    /// not the static 7/6/9/8 the port currently produces. The production fix
-    /// needs `save.rs::parse` / `app/mod.rs::load_world` (outside F116's file),
-    /// so this witness keeps the current behaviour until that lands.
+    /// (pre-v11) gets the C# `WorldFile.cs:2376-2381` reset (Copper..Gold =
+    /// -1) and `CheckSavedOreTiers` (`:746`, `:810-864`) re-derives the four
+    /// metals from the tiles, so a tile-less rig lands on the alternate
+    /// metals 166/167/168/169 (not the static defaults 7/6/9/8).
     #[test]
     fn dw_2_6_a_v10_world_starts_at_the_static_defaults() {
         let mut world = chest_rig();
@@ -3595,11 +3601,20 @@ mod chest_save_tests {
         let (world, sections) = crate::app::load_world(&path).expect("the v10 world reloads");
         let _ = std::fs::remove_file(&path);
         assert!(sections.native.ore_tiers.is_none());
-        assert_eq!(world.ore_tiers, tr_core::ores::SavedOreTiers::new());
+        let expected = tr_core::ores::SavedOreTiers {
+            copper: 166,
+            iron: 167,
+            silver: 168,
+            gold: 169,
+            cobalt: -1,
+            mythril: -1,
+            adamantite: -1,
+        };
+        assert_eq!(world.ore_tiers, expected);
         let back = app_for(world, sections, PathBuf::new());
         assert_eq!(
-            back.ore_tiers.copper, 7,
-            "the static default, not the dropped roll"
+            back.ore_tiers.copper, 166,
+            "the CheckSavedOreTiers re-derive, not the dropped roll"
         );
         crate::test_world_helpers::remove_scratch(&dir);
     }

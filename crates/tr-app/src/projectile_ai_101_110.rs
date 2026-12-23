@@ -18,8 +18,8 @@
 //!   578/579 core is armed (`ai_vortex_ritual`); the 813 arm + the
 //!   dust-gate census + the cues land in projectile.rs (a separate
 //!   commit).
-//! - **109** (`:34026-34065`, the 582 MechanicWrench) — MISSING.
-//! - **110** (`:34066-34109`, the 584 NurseSyringeHeal) — MISSING.
+//! - **109** (`:34593-34632`, the 582 MechanicWrench) — MISSING.
+//! - **110** (`:34633-34677`, the 584 NurseSyringeHeal) — MISSING.
 //!
 //! RNG contract (the `UpdateProjectiles` stream, `Main.cs:17775-17777`):
 //! every EXPLICIT `Main.rand` draw at the call sites stays, in the C#'s
@@ -31,7 +31,7 @@
 //! Movement is the dispatch's `kill_step` (the `HandleMovement` default
 //! arm's stand-in) run AFTER the AI, exactly as the C# runs
 //! `HandleMovement` after `AI()` (`:17015`) — EXCEPT the 582 wrench,
-//! whose aiStyle-109 `HandleMovement` arm (`:19512-19571`) bounces off
+//! whose aiStyle-109 `HandleMovement` arm (`:19531-19592`) bounces off
 //! tiles instead of dying: that arm integrates its own movement (the
 //! `ai_boomerang` precedent).
 //!
@@ -1240,7 +1240,7 @@ mod tests {
         );
     }
 
-    /// `:33355-33401` — the 574's release tick: the four jitter draws in
+    /// `:33912-33959` — the 574's release tick: the four jitter draws in
     /// order, the 576 laser spawn request (LOS open), the ai[0] reset.
     #[test]
     fn w4_d11_102_the_eye_fires_the_576_at_release() {
@@ -1286,12 +1286,12 @@ mod tests {
         let mut p = proj(539);
         p.ai[0] = 209.0;
         ai_tower_orb(&mut p, &w, Some((0, &h)), Some((900.0, 400.0)), false, 0, &mut rng);
-        assert!(p.net_update, ":33392");
+        assert!(p.net_update, ":33949");
         assert!(p.wants_dart_spawns.is_empty(), "no child spawn");
         // CensusRng returns min: jitter (-50,-50) * 0.8 -> the shot
         // flies up-left at 16 px; the flight-state dust gates follow.
         assert!(p.vel.x < 0.0 && p.vel.y < 0.0);
-        assert!((p.vel.length() - 16.0).abs() < 1e-3, ":33391 speed 16");
+        assert!((p.vel.length() - 16.0).abs() < 1e-3, ":33948 speed 16");
         assert_eq!(
             rng.ranges,
             vec![
@@ -1321,7 +1321,7 @@ mod tests {
         assert_eq!(rng.floats, 2, "the two fadeIn draws");
     }
 
-    /// `:33290-33291` — a dead host jumps ai[0] to the release tick (the
+    /// `:33845-33846` — a dead host jumps ai[0] to the release tick (the
     /// orb fires immediately, no drag).
     #[test]
     fn w4_d11_102_a_dead_host_jumps_to_release() {
@@ -1866,7 +1866,10 @@ mod tests {
     }
 
     /// `HandleMovement` `:19583-19591` — the tile bounce reverses both
-    /// axes, arms the return, sets netUpdate + the Dig thud.
+    /// axes, arms the return, sets netUpdate + the Dig thud; the probe is
+    /// the `GetCollisionParams` 582 centred 8x8 box (`:20017-20021`), not
+    /// the 20x20 row box, and has no world-bound bounce (`:17916` is
+    /// aiStyle 3 only).
     #[test]
     fn w4_d11_109_the_wrench_bounces_off_tiles() {
         let mut w = world();
@@ -1875,15 +1878,34 @@ mod tests {
         w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
         w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
         let mut p = proj(582);
-        // Flush against the wall's left face (tile 110 starts at x = 1760):
-        // the 20-px box's next +6 move overlaps it.
-        p.pos = Vec2::new(110.0 * 16.0 - p.w - 1.0, 50.0 * 16.0);
+        // The centred 8x8 probe box starts at pos + (6, 6) (`:17603`):
+        // at pos.x = 1744 its next +6 move (1756..1764) overlaps the wall
+        // at x = 1760.
+        p.pos = Vec2::new(110.0 * 16.0 - 16.0, 50.0 * 16.0);
         p.vel = Vec2::new(6.0, 0.0);
         ai_mechanic_wrench(&mut p, &w, None);
         assert_eq!(p.vel, Vec2::new(-6.0, 0.0), "the X reversal");
         assert_eq!(p.ai[0], 1.0, "the return arms");
         assert!(p.net_update, ":19590");
         assert!(p.wants_sound.is_some(), "the Dig thud");
+        // The 20x20 row box is NOT the probe: at pos.x = 1738 the old
+        // full-box probe (1744..1764) would have hit, while the centred
+        // 8x8 box (moved 1750..1758) clears the wall.
+        let mut p = proj(582);
+        p.pos = Vec2::new(1738.0, 50.0 * 16.0);
+        p.vel = Vec2::new(6.0, 0.0);
+        ai_mechanic_wrench(&mut p, &w, None);
+        assert_eq!(p.vel, Vec2::new(6.0, 0.0), "the centred 8x8 probe clears the wall");
+        assert_eq!(p.ai[0], 0.0, "no bounce, no return armed");
+        assert_eq!(p.pos.x, 1744.0, "the velocity integrates");
+        // No world-bound bounce: at the left edge the wrench keeps flying
+        // (the out-of-world guard despawns it on the next tick).
+        let mut p = proj(582);
+        p.pos = Vec2::new(0.0, 0.0);
+        p.vel = Vec2::new(-6.0, 0.0);
+        ai_mechanic_wrench(&mut p, &w, None);
+        assert_eq!(p.vel, Vec2::new(-6.0, 0.0), "no world-bounds reflection");
+        assert_eq!(p.ai[0], 0.0, "no return armed at the world edge");
     }
 
     /// W4-d11 DOC-SWEEP — `:34617`'s latch + `NPC.cs:53779-53792`'s
@@ -2048,5 +2070,70 @@ mod tests {
         assert!((p.vel.x - 6.0).abs() < 1e-4);
         assert!((p.vel.y - 2.04).abs() < 1e-4, "the Y floor + ++ + lerp");
         assert!((p.rot - 6.0 * 0.05).abs() < 1e-5, "the spin");
+        assert!(rng.ranges.is_empty(), "the seek (no catch) draws nothing");
+    }
+
+    /// `:18140-18163` — `HandleMovement`'s type-584 arm: a blocked move
+    /// reflects the blocked axes at -0.75x `lastVelocity`, renormalises by
+    /// `last.Length() / velocity.Length()` and spends one `penetrate`
+    /// instead of `Kill()` (584 is `tileCollide = true`, `penetrate = 3`).
+    #[test]
+    fn w4_d11_110_the_syringe_bounces_off_tiles() {
+        let mut w = world();
+        let i = w.index(110, 50);
+        w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        // The centred 8x8 collision box (`GetCollisionParams` :20017-20021;
+        // ox = (8 - 8) / 2 = 0) flush against the wall at x = 1760: the +8
+        // move overlaps it.
+        let mut p = proj(584);
+        p.pos = Vec2::new(110.0 * 16.0 - p.w, 50.0 * 16.0);
+        p.vel = Vec2::new(8.0, 0.0);
+        p.penetrate = 3;
+        p.syringe_move(&w);
+        assert!(p.active, "the wall hit does NOT kill the 584");
+        // `num17 = last.Length() (8) / velocity.Length() (6)`; the -0.75x
+        // reflected X is divided through: 6 / (8 / 6) = 4.5.
+        assert!(
+            (p.vel.x + 4.5).abs() < 1e-4,
+            "the -0.75x renormalised X bounce: {:?}",
+            p.vel
+        );
+        assert_eq!(p.vel.y, 0.0);
+        assert_eq!(p.penetrate, 2, "one penetrate spent on the bounce");
+        assert!(
+            (p.pos.x - (110.0 * 16.0 - p.w - 4.5)).abs() < 1e-4,
+            "the reflected step integrates"
+        );
+        // The `penetrate == 0` death (`:17217`): the fourth contact spends
+        // the last penetrate -> the pool's post-update block kills it.
+        p.penetrate = 1;
+        p.vel = Vec2::new(8.0, 0.0);
+        p.pos = Vec2::new(110.0 * 16.0 - p.w, 50.0 * 16.0);
+        p.syringe_move(&w);
+        assert_eq!(p.penetrate, 0, "the fourth contact spends the last penetrate");
+        // An unblocked move is the plain `position += velocity` integrate.
+        let mut free = proj(584);
+        free.pos = Vec2::new(100.0, 100.0);
+        free.vel = Vec2::new(3.0, -2.0);
+        free.syringe_move(&w);
+        assert_eq!(free.vel, Vec2::new(3.0, -2.0), "unblocked: velocity unchanged");
+        assert_eq!(free.pos, Vec2::new(103.0, 98.0), "unblocked: pos += vel");
+        assert_eq!(free.penetrate, 3, "unblocked: no penetrate spent");
+    }
+
+    /// c17732/c17737 — the volley/seek normalisations use XNA's exact
+    /// `Vector2.Normalize` sequence (`bow_launch::safe_normalize`: f32
+    /// squared sum, f64 sqrt, f32 reciprocal) and the NaN/zero fallback is
+    /// `Vector2.UnitY`.
+    #[test]
+    fn w4_d11_the_direction_normalise_matches_xna() {
+        let unit = crate::bow_launch::safe_normalize(Vec2::new(3.0, 4.0), Vec2::ZERO);
+        assert_eq!(unit, Vec2::new(0.6, 0.8));
+        assert_eq!(
+            crate::bow_launch::safe_normalize(Vec2::ZERO, Vec2::ZERO),
+            Vec2::ZERO,
+            "zero -> the default (the caller's UnitY fallback)"
+        );
     }
 }

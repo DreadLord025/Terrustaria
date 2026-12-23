@@ -2171,9 +2171,9 @@ pub(crate) fn ai_toilet_pop(p: &mut Projectile, rng: &mut dyn DropRng) {
 }
 
 /// `AI_154_VoidLens` (`Projectile.cs:53053-53095`) тАФ the Void Lens'
-/// placed lens (734). The owner-gated same-type dedupe (the YOUNGER lens
-/// kills the older siblings; an older sibling kills THIS lens and
-/// returns), the ├Ч0.94 velocity damp, the direction pin, the 5-tick
+/// placed lens (734). The owner-gated same-type dedupe (lower timeLeft
+/// kills itself and returns; otherwise THIS lens kills the sibling, so the
+/// higher timeLeft survives; equal kills the sibling), the ├Ч0.94 velocity damp, the direction pin, the 5-tick
 /// 8-frame cycle, the +0.03 opacity climb and the `VoidLensHelper.Update`
 /// dust gate.
 ///
@@ -5123,14 +5123,25 @@ mod tests {
         assert_eq!(big.pos, center - Vec2::splat(120.0));
     }
 
-    /// The 932 death census (`:71109-71147`): the discarded float, the
-    /// ten `Next(1, 3)` steps (CensusRng min = 1 тЖТ counts 1,1,1,0,0,0,0,
-    /// тИТ1,тИТ2,тИТ2 after the ring marks), three floats per spawned dust.
+    /// The 932 death census (`Projectile.cs:72289-72332`): the discarded
+    /// float, the ten `Next(1, 3)` steps (CensusRng min = 1 тЖТ counts
+    /// 1,1,1,0,0,0,0,0,-2,-2 after the ring marks), the three spawned
+    /// dusts' `NewDust` internals (6 ranges each, `:72313`) interleaved
+    /// after the step rolls, three floats per spawned dust.
     #[test]
     fn s1_d_4_unarmed_the_fairy_death_census() {
         let mut rng = census();
         fairy_queen_death_census(&mut rng);
-        assert_eq!(rng.ranges, vec![(1, 3); 10], "the ten trail steps");
+        let dust: [(i32, i32); 6] =
+            [(0, 6), (0, 6), (-20, 21), (-20, 21), (0, 3), (-20, 21)];
+        let mut want = Vec::new();
+        for step in 0..10 {
+            want.push((1, 3));
+            if step < 3 {
+                want.extend_from_slice(&dust);
+            }
+        }
+        assert_eq!(rng.ranges, want, "the ten trail steps + 3 dust internals");
         assert_eq!(rng.floats, 1 + 3 * 3, "the lead + 3 dusts ├Ч 3 floats");
     }
 
@@ -6189,21 +6200,21 @@ mod tests {
 
     // ---- W4-d20 aiStyle 192 (JuminoAnimation) тАФ WRITTEN NOT RUN ----
 
-    /// The row carries the census slice (`Projectile.cs:9446-9457`):
+    /// The row carries the census slice (`Projectile.cs:9500-9511`):
     /// 240x104, aiStyle 192, penetrate -1, tileCollide false, ignoreWater,
     /// timeLeft 18000 (3600 * 5); the 20-frame sheet (`Main.cs:8709`).
     #[test]
     fn w4_d20_the_jumino_row_carries_style_192() {
         let d = proj_data(995).unwrap();
         assert_eq!(d.ai_style, 192);
-        assert_eq!((d.w, d.h), (240.0, 104.0), "`:9449-9450`");
-        assert_eq!(d.penetrate, -1, "`:9453`");
-        assert!(!d.tile_collide, "`:9454`");
-        assert!(d.ignore_water, "`:9455`");
-        assert_eq!(d.time_left, 18000, "`:9456` timeLeft *= 5");
+        assert_eq!((d.w, d.h), (240.0, 104.0), "`:9503-9504`");
+        assert_eq!(d.penetrate, -1, "`:9507`");
+        assert!(!d.tile_collide, "`:9508`");
+        assert!(d.ignore_water, "`:9509`");
+        assert_eq!(d.time_left, 18000, "`:9510` timeLeft *= 5");
     }
 
-    /// The fall helper (`:41501-41514`): timeSinceFall = max(ai0 - 420, 0),
+    /// The fall helper (`:42196-42212`): timeSinceFall = max(ai0 - 420, 0),
     /// fall = -4t + 0.1t┬▓ capped at 24.
     #[test]
     fn w4_d20_the_jumino_fall_helper() {
@@ -6215,10 +6226,10 @@ mod tests {
         assert!((f - (-4.0 + 0.1)).abs() < 1e-6, "-4*1 + 0.2*1/2");
         // The cap: a large t clamps fall at 24.
         let (_, f) = jumino_fall(500.0);
-        assert_eq!(f, 24.0, "the 24 cap (`:41510-41513`)");
+        assert_eq!(f, 24.0, "the 24 cap (`:42208-42211`)");
     }
 
-    /// The pre-fall frame pin (`:41553-41556`): while ai[0] < 420 the frame
+    /// The pre-fall frame pin (`:42252-42255`): while ai[0] < 420 the frame
     /// is 1; the counter advances and the sprite faces the owner.
     #[test]
     fn w4_d20_the_jumino_pre_fall_pins_frame_one() {
@@ -6226,12 +6237,12 @@ mod tests {
         p.ai[0] = 10.0;
         p.frame = 5;
         ai_jumino(&mut p, None, &mut census());
-        assert_eq!(p.frame, 1, "the pre-fall pin (`:41555`)");
+        assert_eq!(p.frame, 1, "the pre-fall pin (`:42254`)");
         assert_eq!(p.ai[0], 11.0, "the counter advanced");
         assert_eq!(p.sprite_direction, 1, "no owner тЖТ own centre, >= 0");
     }
 
-    /// The completion gift (`:41632-41637`): at ai[0] >= num5 the arm queues
+    /// The completion gift (`:42333-42338`): at ai[0] >= num5 the arm queues
     /// the 5276 gift at Center + (0, 12) and kills. num5 = 540 + 20*60 + 30
     /// = 1770 when frame == 1 (num4 = 60).
     #[test]
@@ -6270,18 +6281,18 @@ mod tests {
 
     // ---- W4-d20 aiStyle 195 (JimsDrone) тАФ WRITTEN NOT RUN ----
 
-    /// The row carries the census slice (`Projectile.cs:9659-9666`): 12x12,
+    /// The row carries the census slice (`Projectile.cs:9713-9720`): 12x12,
     /// aiStyle 195, penetrate -1, stock tileCollide true.
     #[test]
     fn w4_d20_the_drone_row_carries_style_195() {
         let d = proj_data(1020).unwrap();
         assert_eq!(d.ai_style, 195);
-        assert_eq!((d.w, d.h), (12.0, 12.0), "`:9661-9662`");
-        assert_eq!(d.penetrate, -1, "`:9665`");
+        assert_eq!((d.w, d.h), (12.0, 12.0), "`:9715-9716`");
+        assert_eq!(d.penetrate, -1, "`:9719`");
         assert!(d.tile_collide, "the stock true");
     }
 
-    /// The altitude kill (`:40933-40937`): position.Y - height <= 640 kills
+    /// The altitude kill (`:41615-41619`): position.Y - height <= 640 kills
     /// the drone (owner-gated).
     #[test]
     fn w4_d20_the_drone_altitude_kill() {
@@ -6292,10 +6303,10 @@ mod tests {
         p.owner = 0;
         p.pos = Vec2::new(1600.0, 600.0); // 600 - 12 = 588 <= 640
         ai_jims_drone(&mut p, &w, Some(&pl), 0, &mut census());
-        assert!(!p.active, "the altitude kill (`:40933`)");
+        assert!(!p.active, "the altitude kill (`:41615`)");
     }
 
-    /// The held-item gate (`:40938-40941`): not holding the 5451 transmitter
+    /// The held-item gate (`:41620-41623`): not holding the 5451 transmitter
     /// sets the kill flag (after the altitude check passes).
     #[test]
     fn w4_d20_the_drone_wrong_held_item_kills() {
@@ -6306,10 +6317,10 @@ mod tests {
         p.owner = 0;
         p.pos = Vec2::new(1600.0, 2000.0); // well below 640
         ai_jims_drone(&mut p, &w, Some(&pl), 0, &mut census());
-        assert!(!p.active, "the wrong-held-item kill (`:40938`)");
+        assert!(!p.active, "the wrong-held-item kill (`:41620`)");
     }
 
-    /// The input-bit pack (`:40942-40954`): left=bit0, right=bit1, up=bit2,
+    /// The input-bit pack (`:41624-41636`): left=bit0, right=bit1, up=bit2,
     /// down=bit3 (gravDir=1 folds the XOR off). The keep-alive sets timeLeft=2.
     #[test]
     fn w4_d20_the_drone_packs_the_input_bits() {
@@ -6326,10 +6337,10 @@ mod tests {
         assert!(p.active);
         assert_eq!(p.ai[0], 2.0 + 4.0, "right(bit1) + up(bit2)");
         assert!(p.net_update, "the input change dirties the slot");
-        assert_eq!(p.time_left, 2, "the keep-alive (`:41032`)");
+        assert_eq!(p.time_left, 2, "the keep-alive (`:41718`)");
     }
 
-    /// The grounded tilt damp (`:40999-41008`): vel.Y == 0 wraps the rotation
+    /// The grounded tilt damp (`:41683-41693`): vel.Y == 0 wraps the rotation
     /// ├Ч0.7 and drags X ├Ч0.97; gravity is 0.15 (no thrust).
     #[test]
     fn w4_d20_the_drone_grounded_damps_the_tilt() {
@@ -6362,7 +6373,7 @@ mod tests {
         drone_move(&mut p, &w);
         assert!((p.vel.x - (-24.0 * 0.25)).abs() < 1e-6, "the ├Ч0.25 reversal");
         // A slow blocked axis (|last| <= 1) does NOT reverse; the collision
-        // already zeroed it, so the resolved 0 stays (`:18057-18067` only
+        // already zeroed it, so the resolved 0 stays (`:18073-18083` only
         // rewrites the velocity when the gate fires).
         let mut q = proj(1020);
         q.pos = Vec2::new(1620.0, 800.0); // right edge 1632, +0.5 overlaps wall
@@ -6404,19 +6415,19 @@ mod tests {
     fn w4_d20_the_flint_rows_carry_their_styles() {
         let f = proj_data(1040).unwrap();
         assert_eq!(f.ai_style, 198);
-        assert_eq!((f.w, f.h), (2.0, 2.0), "`:9823-9824`");
-        assert!(!f.tile_collide, "`:9826`");
-        assert!(f.ignore_water, "`:9827`");
-        assert_eq!(f.alpha, 255, "`:9831`");
+        assert_eq!((f.w, f.h), (2.0, 2.0), "`:9877-9878`");
+        assert!(!f.tile_collide, "`:9880`");
+        assert!(f.ignore_water, "`:9881`");
+        assert_eq!(f.alpha, 255, "`:9885`");
         let s = proj_data(1041).unwrap();
         assert_eq!(s.ai_style, 157);
-        assert_eq!(s.penetrate, 4, "`:9844`");
-        assert!(s.melee, "`:9841`");
-        assert!(s.uses_local_immunity && s.local_hit_cooldown == 25, "`:9845-9846`");
+        assert_eq!(s.penetrate, 4, "`:9898`");
+        assert!(s.melee, "`:9895`");
+        assert!(s.uses_local_immunity && s.local_hit_cooldown == 25, "`:9899-9900`");
         let sl = proj_data(1043).unwrap();
         assert_eq!(sl.ai_style, 190);
-        assert_eq!(sl.penetrate, 2, "`:9865`");
-        assert!(sl.melee, "`:9864`");
+        assert_eq!(sl.penetrate, 2, "`:9919`");
+        assert!(sl.melee, "`:9918`");
     }
 
     /// A flint player snapshot for the arm tests.
@@ -6942,7 +6953,7 @@ mod w4_d16_151_tests {
     /// The on-screen gore gate (`:22275-22276`): the hitbox inside the
     /// grown screen rect ╤В╨Ц╨в `Next(6)`; on the taken branch the
     /// `SelectRandom` pick `Next(4)` + the NewGore kicks `Next(10,31)` /
-    /// `Next(-20,21)` (`Gore.cs:1327-1328`). The dust gates ride the dispatch.
+    /// `Next(-20,21)` (`Gore.cs:1401-1402`). The dust gates ride the dispatch.
     #[test]
     fn w4_d16_151_the_on_screen_gore_census() {
         let mut p = star();
@@ -7322,7 +7333,7 @@ mod w4_d16_153_tests {
         p
     }
 
-    /// The row (`Projectile.cs:7716-7725`): 2x2, aiStyle 153, tileCollide
+    /// The row (`Projectile.cs:7760-7769`): 2x2, aiStyle 153, tileCollide
     /// false, ignoreWater, penetrate -1, alpha 255.
     #[test]
     fn w4_d16_153_the_row_matches_set_defaults() {
@@ -7434,7 +7445,7 @@ mod w4_d16_154_tests {
     //! 53095`, the dispatch `:36579-36582`). WRITTEN NOT RUN (code-only
     //! mode). The row + sheet, the damp/direction/frame/opacity body, the
     //! VoidLensHelper dust census (both branches), the pool-side dedupe
-    //! (the younger lens kills the older; an older sibling kills this).
+    //! (lower timeLeft dies; higher timeLeft survives; equal kills the sibling).
     use super::*;
     use crate::projectile::{FlailInputs, ProjectilePool, VOID_LENS, YoyoInputs, proj_data};
 
@@ -7471,7 +7482,7 @@ mod w4_d16_154_tests {
         p
     }
 
-    /// The row (`Projectile.cs:7726-7735`) + the 8-frame sheet
+    /// The row (`Projectile.cs:7770-7778`) + the 8-frame sheet
     /// (`Main.cs:8504`).
     #[test]
     fn w4_d16_154_the_row_and_sheet_match_set_defaults() {
@@ -7529,8 +7540,8 @@ mod w4_d16_154_tests {
     }
 
     /// The dedupe (`:53056-53075`): two lenses, one owner ╤В╨Р╨д the YOUNGER
-    /// (lower timeLeft) dies, the older survives; the scan kills the
-    /// older siblings when THIS lens is the oldest.
+    /// (lower timeLeft) kills itself and returns; otherwise THIS lens kills
+    /// the sibling (higher timeLeft survives; equal kills the sibling).
     #[test]
     fn w4_d16_154_the_dedupe_keeps_the_oldest() {
         let mut w = World::new("t".into(), 300, 200);
@@ -7598,7 +7609,7 @@ mod w4_d16_155_tests {
         p.active = true;
         p.kind = MYSTIC_SNAKE_COIL;
         p.owner = 0;
-        // The whip's spawn shape (`Player.cs:47884`): pos.y = ai[0] =
+        // The whip's spawn shape (`Player.cs:47921`): pos.y = ai[0] =
         // the anchor's cell centre ╤В╨Ш╨в 16 (row 50 ╤В╨Ц╨в 792). Centre
         // (1608, 800) ╤В╨Р╨д tile (100, 50); the rope-scan rows are
         // `position.Y / 16` = 49 (NOT the centre row).
@@ -7624,7 +7635,7 @@ mod w4_d16_155_tests {
         w.tiles[i].flags |= FLAG_ACTIVE;
     }
 
-    /// The row (`Projectile.cs:7767-7776`).
+    /// The row (`Projectile.cs:7811-7820`).
     #[test]
     fn w4_d16_155_the_row_matches_set_defaults() {
         let d = proj_data(MYSTIC_SNAKE_COIL).unwrap();
@@ -8857,18 +8868,24 @@ pub(crate) fn ai_ice_whip_slicer(
             }
         }
         if p.time_left % 3 == 0 {
-            // `:45243` ╤В╨Р╨д the first dust's NextVector2Circular(2,2) pair.
+            // `:46048` — the first dust's NewDust internals (`Dust.cs:177-182`,
+            // `:197`), then its NextVector2Circular(2,2) pair (`:46051`).
+            new_dust_draws(rng, p.w as i32, p.h as i32);
             let _ = (rng.next_float(), rng.next_float());
-            // `:45244-45251` ╤В╨Р╨д the two direct dusts' pairs.
+            // `:46052-46059` — the two direct dusts: internals (NewDustDirect)
+            // then the pair each.
             for _ in 0..2 {
+                new_dust_draws(rng, p.w as i32, p.h as i32);
                 let _ = (rng.next_float(), rng.next_float());
             }
         }
     } else {
-        // `:45254-45264` ╤В╨Р╨д the snowflake tail: the spin and the 1-in-3
-        // dust gate (the taken branch's NextVector2Circular(1,1) pair).
+        // `:46064-46071` — the snowflake tail: the spin and the 1-in-3 dust
+        // gate (the taken branch's NewDustDirect(0, 0) internals, then its
+        // NextVector2Circular(1,1) pair).
         p.rot += 0.020943953 + p.vel.x.abs() * 0.2;
         if rng.next_range(0, 3) == 0 {
+            new_dust_draws(rng, 0, 0);
             let _ = (rng.next_float(), rng.next_float());
         }
     }

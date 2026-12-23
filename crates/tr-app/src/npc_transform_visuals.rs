@@ -35,7 +35,11 @@
 //! (`Gore.cs:1362-1394`) all run live. The two waterfowl sites
 //! (`npc.rs::ai_068_waterfowl` landing, `npc.rs::waterfowl_walker_step`
 //! takeoff) match no arm and stay on the pool-less [`transform_visuals`]
-//! (zero draws either way). [`transform_visuals`],
+//! (zero draws either way); the stardust witness test is
+//! `npc.rs::tests::w4_c10_final_the_stardust_growth_flip_draws_the_ring`.
+//! Citations name the `npc.rs` symbols (not pinned line numbers: `npc.rs`
+//! is edited concurrently and the old 14129/25159/28528/30955/31073/59699
+//! numbers were stale). [`transform_visuals`],
 //! [`transform_visuals_with_pressure`] and [`transform_visuals_with_pool`]
 //! remain the draw-order CENSUS for the module witnesses (empty pool,
 //! guards clear); the live path keeps the same `Main.rand` order.

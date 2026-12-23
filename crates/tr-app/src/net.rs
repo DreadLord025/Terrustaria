@@ -11780,6 +11780,44 @@ mod tests {
         assert_eq!(r.u32(), Some(sentinel), "the next field is aligned");
     }
 
+    /// c6949/c6950: a `LocalizationKey` NetText is written as mode 2 + key +
+    /// substitution list (`NetworkText.cs:57-82`), decoded keeping its key
+    /// (`IsFromKey`, `NetworkText.cs:123-130`), resolved on demand; the
+    /// `Crossplay.UPNPMessage` substitution is masked when `HidePassword` is
+    /// on (`NetworkText.cs:146-165`).
+    #[test]
+    fn network_text_keeps_mode_key_and_substitutions() {
+        use crate::chat::WireText;
+        let t = NetText::from_key(
+            "LegacyMultiplayer.5",
+            vec![WireText::literal("Bob")],
+        );
+        assert!(t.is_from_key("LegacyMultiplayer.5"));
+        assert!(!t.is_from_key("LegacyMultiplayer.1"));
+        let body = t.clone().write_to(NetWriter::open(0)).finish()[3..].to_vec();
+        assert_eq!(body[0], 2, "mode LocalizationKey");
+        let mut r = NetReader::new(&body);
+        let back = NetText::read_from(&mut r).expect("keyed text");
+        assert_eq!(r.remaining(), 0, "keys and substitutions consumed");
+        assert_eq!(back, t);
+        assert!(back.is_from_key("LegacyMultiplayer.5"));
+        assert_eq!(
+            back.resolve(),
+            crate::lang::text_args("LegacyMultiplayer.5", &["Bob".to_string()])
+        );
+        // The Crossplay.UPNPMessage HidePassword mask never leaks the literal
+        // substitution (one `*` per UTF-16 unit) when the key resolves.
+        let upnp = NetText::from_key(
+            "Crossplay.UPNPMessage",
+            vec![WireText::literal("secret12")],
+        );
+        assert!(!upnp.resolve_with(true).contains("secret12"));
+        // A literal stays mode 0 (`NetworkText.FromLiteral`).
+        let lit = NetText::literal("bye");
+        assert_eq!(lit.clone().write_to(NetWriter::open(0)).finish()[3..].to_vec()[0], 0);
+        assert_eq!(NetText::read_from(&mut NetReader::new(&[0, 3, b'b', b'y', b'e'])).expect("lit").resolve(), "bye");
+    }
+
     /// L7-9: `132 PlayLegacySound`'s `NetSoundInfo` body.
     #[test]
     fn play_legacy_sound_round_trips() {

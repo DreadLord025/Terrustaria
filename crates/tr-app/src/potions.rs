@@ -2530,7 +2530,21 @@ mod tests {
         assert_eq!(p.buffs.buff_time[i], 3600);
         assert_eq!(app.inventory[0].count, 2);
         assert!(app.swing > 0.0, "the swing seam armed");
-        assert!(app.attack_cd > 0.0);
+        assert_eq!(
+            (app.swing * 60.0).round() as i32,
+            16,
+            "ApplyItemAnimation 17 - same-tick itemAnimation-- (`:43224`)"
+        );
+        assert_eq!(
+            app.attack_cd, 0.0,
+            "StartActualUse zeroes attackCD (`:52402`); drinks never re-arm it"
+        );
+        assert_eq!(
+            (app.item_time * 60.0).round() as i32,
+            17,
+            "ApplyItemTime -> SetItemTime(useTime) (`:43280`, `:4404-4407`)"
+        );
+        assert_eq!((app.item_time_max * 60.0).round() as i32, 17);
         // The HealLife text spawned (silent listener: no pitch draw; the
         // folded press-tick mouth particle (`:43260-43261`) draws its 11,
         // then the text's 2 jitters — see `replay_mouth_particles`).
@@ -2858,6 +2872,28 @@ mod tests {
         app.player.as_mut().unwrap().hp = 50;
         let held = app.inventory[0];
         assert!(use_potion_item(&mut app, held));
+        // `:43728-43735`: the consume decrements the stack and arms
+        // `itemTime = itemAnimation`; the 0-stack slot stays `IsAir`
+        // (`Item.cs:379-389`) with its type through the swing — `TurnToAir`
+        // runs only at the `itemAnimation == 0` head (`:43234-43238`).
+        assert_eq!(app.inventory[0].kind, 188, "type kept through the swing");
+        assert_eq!(app.inventory[0].count, 0);
+        assert_eq!(
+            (app.item_time * 60.0).round() as i32,
+            (app.swing * 60.0).round() as i32,
+            "`itemTime = itemAnimation` (`:43734`), not useTime"
+        );
+        assert_eq!((app.swing * 60.0).round() as i32, 16);
+        // Mid-swing: the head tick leaves the 0-stack slot alone.
+        app.swing = (app.swing - 1.0 / 60.0).max(0.0);
+        potion_item_check_tick(&mut app);
+        assert_eq!(app.inventory[0].kind, 188, "still mid-swing");
+        // Walk the remaining animation ticks: the head TurnToAir fires when
+        // `itemAnimation` reaches 0.
+        while app.swing > 0.0 {
+            app.swing = (app.swing - 1.0 / 60.0).max(0.0);
+            potion_item_check_tick(&mut app);
+        }
         assert_eq!(app.inventory[0], crate::item::EMPTY_SLOT);
     }
 

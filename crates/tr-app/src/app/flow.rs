@@ -450,19 +450,21 @@ pub(crate) fn next_flow_state(
         // `UIWorldCreation.cs:313-326`: it first installs a fresh
         // `WorldFileData`, whose plain-int `GameMode` is 0, so the
         // `Main.GameMode` getter reads Normal before the Creative write).
-        FlowClick::WorldNew(worlds, active) => {
-            let mut draft = ui::world_creation::NewWorldDraft::new(worlds, active);
-            if let Some(mut rng) = pinned_world_name_rng(worlds) {
-                draft.assign_random_world_name_with(&mut rng);
-            }
-            (Some(FrontScreen::WorldCreation(draft)), None, None)
-        }
-        // `GoBack` (`UIWorldCreation.cs:670-674`): `OpenWorldSelectUI` — no
+        // `SetDefaultOptions` (`UIWorldCreation.cs:313-326`) → `AssignRandomWorldName`
+        // (`:1007-1028`): `NewWorldDraft::new` already draws the default name
+        // (its `TR_SHOT` pin + the empty-pools `stand_in_name` fallback), so no
+        // second re-roll here — the old pinned re-roll overwrote the fallback
+        // with `""` when the RandomWorldName pools were missing (c1127).
+        FlowClick::WorldNew(worlds, active) => (
+            Some(FrontScreen::WorldCreation(
+                ui::world_creation::NewWorldDraft::new(worlds, active),
+            )),
+            None,
+            None,
+        ),
+        // `GoBack` (`UIWorldCreation.cs:669-678`): `OpenWorldSelectUI` — no
         // discard confirm on this screen (its draft is choice-only).
         FlowClick::WorldCreateBack => (Some(FrontScreen::WorldSelect), None, None),
-        // `FinishCreatingWorld` (`:845-863`) runs before the table row; the
-        // reopen re-lists like `OpenWorldSelectUI`'s `OnActivate`.
-        FlowClick::WorldCreate => (Some(FrontScreen::WorldSelect), None, None),
         // Modes 5/9: Yes and No both reopen the screen the confirm came from
         // (`Main.cs:49434-49439`, `:49684-49692`).
         FlowClick::ConfirmYes | FlowClick::ConfirmNo if page == Some(P::ConfirmDeletePlayer) => {

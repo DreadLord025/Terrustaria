@@ -40,7 +40,7 @@
 //! | 2-5 | `:85718-85721` | the 153 Giant Tortoise death (177/178/179/179) |
 //! | 6-9 | `:85737-85740` | the 177 Derpling death (234/235/236/236) |
 //!
-//! Later commits extend the table through ``. The per-arm census
+//! Later commits extend the table through `:91091`. The per-arm census
 //! grows in this header as the batches land.
 //!
 //! ## Anchor revision note (1.4.5.8 -> 1.4.6.2 reference tree)
@@ -284,7 +284,7 @@ fn tortoise_death(
     gore.new_gore(rng, world, pos, vel, 179, 1.0); // :85721
 }
 
-/// The 177 Derpling death (`NPC.cs`, sites 6-9): the same
+/// The 177 Derpling death (`NPC.cs:86857-86875`, sites 6-9): the same
 /// shape as the tortoise — the 15x dust-5 burst, then 4 gores
 /// 234/235/236/236 at position, scale 1f.
 fn derpling_death(
@@ -320,7 +320,7 @@ fn derpling_death(
     gore.new_gore(rng, world, pos, vel, 236, 1.0); // :85740
 }
 
-/// The 494/495 Crawdad death (`NPC.cs`, sites 10-11): the
+/// The 494/495 Crawdad death (`NPC.cs:86876-86893`, sites 10-11): the
 /// 15x dust-5 burst, then `num454 = (type - 494) * 2` picks the pair —
 /// `736 + num454` then `735 + num454` (the HIGHER type first, 495→738/737),
 /// at position, scale 1f.
@@ -391,7 +391,7 @@ fn shelly_death(
     gore.new_gore(rng, world, pos, vel, 739 + (npc_type - 496), 1.0); // :86909
 }
 
-/// The 498-506 Salamander death (`NPC.cs`, sites 13-15 per
+/// The 498-506 Salamander death (`NPC.cs:86911-86929`, sites 13-15 per
 /// variant, 27 across the nine): the 15x dust-5 burst, then
 /// `num459 = type - 498` picks the triple — `750 + num459` at position,
 /// `741 + num459` at +16 Y, `759 + num459` at +18 Y, scale 1f.
@@ -518,7 +518,7 @@ fn owl_death(
     gore.new_gore(rng, world, pos, vel, 1165, 1.0); // :85858
 }
 
-/// The 624 Gnome death (`NPC.cs`, sites 31-34): the 10x dust-5
+/// The 624 Gnome death (`NPC.cs:86993-87011`, sites 31-34): the 10x dust-5
 /// burst (the count drops to 10 here), then 1190/1191/1192/1193 at
 /// position, scale 1f.
 fn gnome_death(
@@ -552,7 +552,7 @@ fn gnome_death(
     gore.new_gore(rng, world, pos, vel, 1193, 1.0); // :85877
 }
 
-/// The 628 Dandelion death (`NPC.cs`, sites 35-38): the 10x
+/// The 628 Dandelion death (`NPC.cs:87012-87030`, sites 35-38): the 10x
 /// dust-3 burst (type 3, the leaf puff — NOT 5), then
 /// 1205/1206/1206/1207 at position, scale 1f.
 fn dandelion_death(
@@ -586,7 +586,7 @@ fn dandelion_death(
     gore.new_gore(rng, world, pos, vel, 1207, 1.0); // :85896
 }
 
-/// The 646-652 Gem Bunny death (`NPC.cs`, sites 39-40): the
+/// The 646-652 Gem Bunny death (`NPC.cs:87031-87053`, sites 39-40): the
 /// dust type is the gem's own (`num468 = 86 + (type - 646)`, except the
 /// 652 Amber Topaz variant's 138 — `:85900-85904`), 10x burst, then
 /// `num471 = (type - 646) * 2` picks the pair 1234+n/1235+n at position,
@@ -625,7 +625,7 @@ fn gem_bunny_death(
     gore.new_gore(rng, world, pos, vel, 1235 + num471, 1.0); // :85919
 }
 
-/// The 639-645 Gem Squirrel death (`NPC.cs`, site 41): the
+/// The 639-645 Gem Squirrel death (`NPC.cs:87054-87074`, site 41): the
 /// same gem-dust shape (`num472 = 86 + (type - 639)`, the 645's 138), 10x
 /// burst, then ONE gore `1227 + (type - 639)` at position, scale 1f.
 fn gem_squirrel_death(
@@ -659,7 +659,7 @@ fn gem_squirrel_death(
     gore.new_gore(rng, world, pos, vel, 1227 + (npc_type - 639), 1.0); // :85940
 }
 
-/// The 29-type critter arm's death (`NPC.cs`): the 10x dust-5
+/// The 29-type critter arm's death (`NPC.cs:87075-87224`): the 10x dust-5
 /// burst, then the per-kind sub-branch. The branches land in source order
 /// — the live sub-branches: 46/303/337/540 → 76/77 (+ the 303's extra 10x
 /// dust-193 AFTER the two gores, + the 540's extra gore 926,
@@ -827,7 +827,7 @@ fn critter_arm_death(
     }
 }
 
-/// The 148/149/168/470 penguin arm (`NPC.cs`, sites
+/// The 148/149/168/470 penguin arm (`NPC.cs:87225-87260`, sites
 /// 94-102): the 10x dust-5 burst, then the per-kind pair/triple at
 /// position, scale 1f. The 148 Penguin → 160/161 (`:86108-86109`), the
 /// 149 Black Penguin → 162/163 (`:86113-86114`), the 168 Corrupt Penguin
@@ -875,7 +875,7 @@ fn penguin_frog_death(
     }
 }
 
-/// The 361 Frog death (`NPC.cs`, sites 103-104):
+/// The 361 Frog death (`NPC.cs:87261-87277`, sites 103-104):
 /// the 10x dust-5 burst, then 551/552 at position, scale 1f.
 fn frog_361_death(
     npc: &Npc,
@@ -2779,7 +2779,7 @@ fn wall_of_flesh_death(
     outcome.wof_screen_sweep = Some((npc.x, npc.y));
 }
 
-/// The 115/116 Hungry death (`NPC.cs`, sites 409-410): the
+/// The 115/116 Hungry death (`NPC.cs:88556-88581`, sites 409-410): the
 /// 115's death spawns NPC-116 at `(pos.X + width/2, pos.Y + height)` +
 /// the 10x dust-5 burst at (hd, в€’1) + return (the roster seam,
 /// `hungry_spawn`); the 116's death runs the 20x dust-5 burst at
@@ -2822,7 +2822,7 @@ fn hungry_death(
     gore.new_gore(rng, world, pos, vel, 133, s); // :87434
 }
 
-/// The 117-119 Leech death (`NPC.cs`, site 411): the 10x
+/// The 117-119 Leech death (`NPC.cs:88582-88597`, site 411): the 10x
 /// dust-5 burst at (hd, в€’1), then ONE gore `134 + (type - 117)` at
 /// position, `this.scale` carried.
 fn leech_death(
@@ -2916,7 +2916,7 @@ fn beetle_death(
     }
 }
 
-/// The 222 Queen Bee death (`NPC.cs`, sites 417-422): the
+/// The 222 Queen Bee death (`NPC.cs:88627-88647`, sites 417-422): the
 /// 50x dust-18 burst carrying `this.alpha`/`this.color`/`this.scale`
 /// (the color default stand-in — no `Npc.color`; a visible tint loss, no
 /// draw difference), speed (hd, −2) — the 1×
@@ -2964,7 +2964,7 @@ fn queen_bee_death(
     }
 }
 
-/// The 6/94/166 Eater family death (`NPC.cs`, sites
+/// The 6/94/166 Eater family death (`NPC.cs:88648-88682`, sites
 /// 423-432): the 50x dust-18 burst carrying
 /// `this.alpha`/`this.color`/`this.scale` (color default stand-in),
 /// speed (hd, в€’2) вЂ” the 1Г— hitDirection вЂ” then the per-kind sub-branch:
@@ -3019,7 +3019,7 @@ fn eater_family_death(
     }
 }
 
-/// The 101 Clinger death (`NPC.cs`, sites 432-435): the 50x
+/// The 101 Clinger death (`NPC.cs:88683-88701`, sites 432-435): the 50x
 /// dust-18 dye burst (same contract), then 110/114/114/115 at position,
 /// `this.scale` carried.
 fn clinger_death(
@@ -3056,7 +3056,7 @@ fn clinger_death(
     gore.new_gore(rng, world, pos, vel, 115, s); // :87554
 }
 
-/// The 7/8/9 Devourer death (`NPC.cs`, site 436): the 50x
+/// The 7/8/9 Devourer death (`NPC.cs:88702-88718`, site 436): the 50x
 /// dust-18 dye burst, then ONE gore `type - 7 + 18` (18/19/20) with the
 /// post `alpha = this.alpha` write, scale 1f (no this.scale argument).
 fn devourer_death(
@@ -3102,7 +3102,7 @@ fn devourer_death(
     gore.slot_mut(idx).alpha = npc.alpha as i32; // :87571
 }
 
-/// The 98/99/100 Bone Serpent death (`NPC.cs`, site 437):
+/// The 98/99/100 Bone Serpent death (`NPC.cs:88719-88735`, site 437):
 /// the 50x dust-18 dye burst, then ONE gore 110 with the post
 /// `alpha = this.alpha` write, scale 1f.
 fn bone_serpent_death(
@@ -3136,7 +3136,7 @@ fn bone_serpent_death(
     gore.slot_mut(idx).alpha = npc.alpha as i32; // :87588
 }
 
-/// The 10/11/12 Giant Worm death (`NPC.cs`, site 438): the
+/// The 10/11/12 Giant Worm death (`NPC.cs:88736-88751`, site 438): the
 /// 10x dust-5 burst at (2.5В·hd, в€’2.5), then ONE gore `type - 7 + 18`
 /// (21/22/23 вЂ” the SAME arithmetic as the Devourer, different base
 /// types), scale 1f.
@@ -3215,7 +3215,7 @@ fn digger_death(
     gore.new_gore(rng, world, pos, vel, seg - 95 + 111, 1.0); // :88766
 }
 
-/// The 13/14/15 Eater of Worlds death (`NPC.cs`, sites
+/// The 13/14/15 Eater of Worlds death (`NPC.cs:88768-88797`, sites
 /// 440-445): the 50x dust-18 dye burst (alpha/color/scale carried, 1Г—
 /// hd), then the per-segment pair вЂ” 13 Head в†’ 24/25 (`:87638-87639`),
 /// 14 Body в†’ 26/27 (`:87643-87644`), 15 Tail в†’ 28/29 (`:87648-87649`),
@@ -3315,7 +3315,7 @@ fn guide_death(
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0); // :88819
 }
 
-/// The 441 Tax Collector death (`NPC.cs`, sites 450-454):
+/// The 441 Tax Collector death (`NPC.cs:88821-88840`, sites 450-454):
 /// the 50x dust-5 burst at (2.5В·hd, в€’2.5), then the five gores at the
 /// +0/+20/+20/+34/+34 Y ladder, scale 1f, with the shimmer split вЂ”
 /// normal 768/769/770/771x2 vs shimmer 1358/1359/1361/1360x2 (NOTE the
@@ -3357,7 +3357,7 @@ fn tax_collector_town_death(
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0); // :87693
 }
 
-/// The 86 Unicorn death (`NPC.cs`, sites 455-461): the 50x
+/// The 86 Unicorn death (`NPC.cs:88841-88862`, sites 455-461): the 50x
 /// dust-5 burst at (2.5В·hd, в€’2.5), then SEVEN gores ALL at position вЂ”
 /// 101/102/103/103/104/104/105, scale 1f.
 fn unicorn_death(
@@ -3386,7 +3386,7 @@ fn unicorn_death(
     }
 }
 
-/// The 155 Wolf death (`NPC.cs`, sites 462-464): the 50x
+/// The 155 Wolf death (`NPC.cs:88863-88880`, sites 462-464): the 50x
 /// dust-5 burst at (2.5В·hd, в€’2.5), then 181/182/183 at position, scale
 /// 1f.
 fn wolf_death(
@@ -3460,7 +3460,7 @@ fn spider_death(
     }
 }
 
-/// The 329 Hellhound death (`NPC.cs`, sites 485-487): the
+/// The 329 Hellhound death (`NPC.cs:88881-88898`, sites 485-487): the
 /// 50x dust-5 burst at (2.5В·hd, в€’2.5), then 485/486/487 at position,
 /// scale 1f.
 fn hellhound_death(
@@ -3489,7 +3489,7 @@ fn hellhound_death(
     gore.new_gore(rng, world, pos, vel, 487, 1.0); // :87751
 }
 
-/// The 241 Blood Feeder death (`NPC.cs`, sites 488-489):
+/// The 241 Blood Feeder death (`NPC.cs:88979-88995`, sites 488-489):
 /// the 50x dust-5 burst at (2.5В·hd, в€’2.5), then 354/355 at position,
 /// scale 1f.
 fn blood_feeder_death(
@@ -3515,7 +3515,7 @@ fn blood_feeder_death(
     gore.new_gore(rng, world, pos, vel, 355, 1.0); // :87848
 }
 
-/// The 242 Blood Jelly death (`NPC.cs`, sites 490-494): the
+/// The 242 Blood Jelly death (`NPC.cs:88996-89015`, sites 490-494): the
 /// 50x dust-5 burst at (2.5В·hd, в€’2.5), then 356/357/357/358/358 at
 /// position, scale 1f.
 fn blood_jelly_death(
@@ -3542,7 +3542,7 @@ fn blood_jelly_death(
     }
 }
 
-/// The 105-108 bound-town arm (`NPC.cs`, sites 495-504): the
+/// The 105-108 bound-town arm (`NPC.cs:89016-89047`, sites 495-504): the
 /// 50x dust-5 burst at (2.5В·hd, в€’2.5), then the shimmer ladder. The
 /// 105/107 Bound Goblin/Goblin Tinkerer в†’ 124/125x2/126x2 (shimmer
 /// 1308/1309x2/1310x2) + return (`:87886-87890`); the 106/108 Wizard в†’
@@ -3695,7 +3695,7 @@ fn old_man_clothier_death(
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0);
 }
 
-/// The 550 DD2 Bartender death (`NPC.cs`, sites 515-519):
+/// The 550 DD2 Bartender death (`NPC.cs:89088-89107`, sites 515-519):
 /// the 50x dust-5 burst at (2.5В·hd, в€’2.5), then the shimmer ladder with
 /// the +8 X second-column offsets вЂ” 967 at +0, 968 at (+0,+20) and
 /// (+8,+20), 969 at (+0,+34) and (+8,+34) (shimmer 1355/1356/1357),
@@ -3732,7 +3732,7 @@ fn bartender_death(
     gore.new_gore(rng, world, Vec2::new(pos.x + 8.0, pos.y + 34.0), vel, legs, 1.0); // :87960
 }
 
-/// The 588/589 Golfer death (`NPC.cs`, sites 520-524): the
+/// The 588/589 Golfer death (`NPC.cs:89108-89130`, sites 520-524): the
 /// 50x dust-5 burst at (2.5В·hd, в€’2.5), then the altTexture-gated head
 /// 1109 (shimmer 1311, `NPC.cs:89122-89125` вЂ” skipped when `party_hat`
 /// sets altTexture 1) + the +8 X column
@@ -3776,7 +3776,7 @@ fn golfer_death(
     gore.new_gore(rng, world, Vec2::new(pos.x + 8.0, pos.y + 34.0), vel, legs, 1.0); // :87983
 }
 
-/// The 633 Zoologist death (`NPC.cs`, sites 525-530): the
+/// The 633 Zoologist death (`NPC.cs:89131-89168`, sites 525-530): the
 /// 50x dust-5 burst at (2.5В·hd, в€’2.5), then the SIX-gore ladder with the
 /// altTexture/shimmer type matrix (`:87999-88015`): normal 1219/1220
 /// (altTexture==2 в†’ 1223/1224), shimmer 1377/1379 (altTexture==2 в†’
@@ -3837,7 +3837,7 @@ fn zoologist_death(
     gore.new_gore(rng, world, Vec2::new(pos.x + 8.0, pos.y + 34.0), vel, leg2, 1.0); // :88021
 }
 
-/// The 368 Travelling Merchant death (`NPC.cs`, sites
+/// The 368 Travelling Merchant death (`NPC.cs:89169-89191`, sites
 /// 531-535): the 50x dust-5 burst at (2.5В·hd, в€’2.5), then the
 /// altTexture-gated head 567 (shimmer 1362, `NPC.cs:89183-89186` вЂ” skipped
 /// when `party_hat` sets altTexture 1) +
@@ -3880,7 +3880,7 @@ fn travelling_merchant_death(
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0); // :88044
 }
 
-/// The town-pet smoke death (`NPC.cs`, sites 536-539): the
+/// The town-pet smoke death (`NPC.cs:89192-89222`, sites 536-539): the
 /// 369/376/663/IsTownPet/695/696 arm вЂ” the 25x dust-31 burst (Г—1.4,
 /// noLight, noGravity, alpha 100, scale 2), then FOUR `Next(61,64)`
 /// smoke gores at `Center - (24,24)` with zero velocity base, the post
@@ -3924,7 +3924,7 @@ fn town_pet_smoke_death(
     }
 }
 
-/// The 227 Painter death (`NPC.cs`, sites 540-544): the 50x
+/// The 227 Painter death (`NPC.cs:89223-89245`, sites 540-544): the 50x
 /// dust-5 burst at (2.5В·hd, в€’2.5), then the altTexture-gated head 320
 /// (shimmer 1331, `NPC.cs:89237-89240` вЂ” skipped when `party_hat` sets
 /// altTexture 1) + the mid split 321/322 (shimmer
@@ -3969,7 +3969,7 @@ fn painter_death(
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0); // :88097
 }
 
-/// The 228 Witch Doctor death (`NPC.cs`, sites 545-549): the
+/// The 228 Witch Doctor death (`NPC.cs:89246-89265`, sites 545-549): the
 /// 50x dust-5 burst at (2.5В·hd, в€’2.5), then 324 head + the mid split
 /// 325/326 (shimmer 1370/1372 вЂ” the two +20 slots DIFFER) + 327x2 at
 /// +34 Y (shimmer 1371x2), scale 1f. NO altTexture gate here.
@@ -4009,7 +4009,7 @@ fn witch_doctor_death(
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0); // :88117
 }
 
-/// The 229 Pirate death (`NPC.cs`, sites 550-554): the
+/// The 229 Pirate death (`NPC.cs:89266-89300`, sites 550-554): the
 /// SHIMMER branch returns early with the 50x dust-180 burst (velocity
 /// args = base.velocity, post Г—2 + noGravity + scale pinned 1.4,
 /// `:88129-88138`) and NO gores; the normal branch runs the 50x dust-5
@@ -4068,7 +4068,7 @@ fn pirate_death(
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 330, 1.0); // :88151
 }
 
-/// The 142 Santa Claus death (`NPC.cs`, sites 555-559): the
+/// The 142 Santa Claus death (`NPC.cs:89301-89323`, sites 555-559): the
 /// 50x dust-5 burst at (2.5В·hd, в€’2.5), then the altTexture-gated head
 /// 157 (shimmer 1338, `NPC.cs:89315-89318` вЂ” skipped when `party_hat` sets
 /// altTexture 1) + 158x2 at +20 Y + 159x2 at +34 Y (shimmer 1340/1341),
@@ -4111,7 +4111,7 @@ fn santa_death(
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0); // :88174
 }
 
-/// The 178 Steampunker death (`NPC.cs`, sites 560-563): the
+/// The 178 Steampunker death (`NPC.cs:89324-89345`, sites 560-563): the
 /// 50x dust-5 burst at (2.5В·hd, в€’2.5), then the altTexture-gated head
 /// 231 (shimmer 1348, `NPC.cs:89338-89341` вЂ” skipped when `party_hat` sets
 /// altTexture 1) + 232x2 at +20 Y + ONE 233 at
@@ -4154,7 +4154,7 @@ fn steampunker_death(
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0); // :88196
 }
 
-/// The 353/354 Stylist death (`NPC.cs`, sites 564-569): the
+/// The 353/354 Stylist death (`NPC.cs:89346-89369`, sites 564-569): the
 /// 50x dust-5 burst at (2.5В·hd, в€’2.5), then the altTexture-gated head
 /// 544 (shimmer 1351, `NPC.cs:89360-89363` вЂ” skipped when `party_hat`
 /// sets altTexture 1) + the SECOND head-slot 543
@@ -4201,7 +4201,7 @@ fn stylist_death(
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0); // :88220
 }
 
-/// The 160 Truffle death (`NPC.cs`, sites 580-584): the 50x
+/// The 160 Truffle death (`NPC.cs:89410-89429`, sites 580-584): the 50x
 /// dust-26 burst at (2.5В·hd, в€’2.5) вЂ” the mushroom spores, NOT dust-5 вЂ”
 /// then 188/189x2/190x2 (shimmer 1366/1367x2/1368x2), scale 1f.
 fn truffle_death(
@@ -4236,7 +4236,7 @@ fn truffle_death(
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0); // :88280
 }
 
-/// The 18 Nurse death (`NPC.cs`, sites 585-589): the 50x
+/// The 18 Nurse death (`NPC.cs:89430-89452`, sites 585-589): the 50x
 /// dust-5 burst at (2.5В·hd, в€’2.5), then the altTexture-gated head 33
 /// (shimmer 1324, `NPC.cs:89444-89447` вЂ” skipped when `party_hat` sets
 /// altTexture 1) + 34x2 at +20 Y + 35x2 at +34 Y (shimmer 1326/1327),
@@ -4377,7 +4377,7 @@ fn dryad_dye_trader_death(
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0);
 }
 
-/// The 208 Party Girl death (`NPC.cs`, sites 610-614): the
+/// The 208 Party Girl death (`NPC.cs:89539-89558`, sites 610-614): the
 /// 50x dust-5 burst at (2.5В·hd, в€’2.5), then 286/287x2/288x2 (shimmer
 /// 1335/1336x2/1337x2), scale 1f, NO head gate.
 fn party_girl_death(
@@ -4412,7 +4412,7 @@ fn party_girl_death(
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0); // :88409
 }
 
-/// The 209 Cyborg death (`NPC.cs`, sites 615-619): the 50x
+/// The 209 Cyborg death (`NPC.cs:89576-89595`, sites 615-619): the 50x
 /// dust-5 burst at (2.5В·hd, в€’2.5), then 289/290x2/291x2 (shimmer
 /// 1294/1295x2/1296x2), scale 1f, NO head gate.
 fn cyborg_death(
@@ -4447,7 +4447,7 @@ fn cyborg_death(
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0); // :88446
 }
 
-/// The 212-216 pirate crew death (`NPC.cs`, sites 620-644):
+/// The 212-216 pirate crew death (`NPC.cs:89596-89650`, sites 620-644):
 /// the 50x dust-5 burst at (2.5В·hd, в€’2.5), then the per-kind ladder,
 /// scale 1f, NO shimmer (the invasion pirates have no town variants):
 /// 212 Deckhand в†’ 336/337x2/338x2, 213 Corsair в†’ 339/340x2/341x2, 214
@@ -4489,7 +4489,7 @@ fn pirate_crew_death(
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0);
 }
 
-/// The 220/221 sea snail/squid death (`NPC.cs`, sites
+/// The 220/221 sea snail/squid death (`NPC.cs:89651-89674`, sites
 /// 645-647): the 20x dust-151 burst at (2.5В·hd, в€’2.5), scale 0.7 (the
 /// ink), then the per-kind вЂ” 221 Squid в†’ 298/299 (`:88519-88520`), the
 /// 220 Sea Snail fallthrough в†’ 297 (`:88524`), `this.scale` carried.
@@ -4525,7 +4525,7 @@ fn squid_snail_death(
     }
 }
 
-/// The skeleton-family arm's death (`NPC.cs`): the 20x
+/// The skeleton-family arm's death (`NPC.cs:89675-89788`): the 20x
 /// dust-26 burst at (2.5В·hd, в€’2.5), then the per-kind sub-branch +
 /// early return, `this.scale` carried throughout. The live branches:
 /// 167 Undead Viking в†’ 213/214 + 43x2 at +20 Y + 212x2 at +34 Y
@@ -4676,7 +4676,7 @@ fn skeleton_family_death(
     gore.new_gore(rng, world, p34, vel, 44, s); // :88639
 }
 
-/// The 694 Water Bolt Mimic death (`NPC.cs`, sites 702-709):
+/// The 694 Water Bolt Mimic death (`NPC.cs:89789-89811`, sites 702-709):
 /// NO dust вЂ” the death half's 5-iteration loop spawns 1008 each round +
 /// 1007 on the first three rounds (`num697 < 3`), each at
 /// `Center + ((-width + (int)(width*NextFloat))*0.5, (-height +
@@ -4753,7 +4753,7 @@ fn skeleton_merchant_death(
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, leg2, s); // :88682
 }
 
-/// The 269-276/281-286 armored bones death (`NPC.cs`): the
+/// The 269-276/281-286 armored bones death (`NPC.cs:89835-89874`): the
 /// 20x dust-26 burst at (2.5В·hd, в€’2.5), then the base five 42/43x2/44x2
 /// (`:88698-88702`, sites 715-719), then the per-kind weapon extra at
 /// +20 Y: 269 в†’ 406 (`:88705`, site 720), 270 в†’ 407 (`:88709`, site
@@ -4802,7 +4802,7 @@ fn armored_bones_death(
     }
 }
 
-/// The 341 Present Mimic death (`NPC.cs`, sites 725-727):
+/// The 341 Present Mimic death (`NPC.cs:89896-89920`, sites 725-727):
 /// the 20x dust-196 burst (the DEFAULT NewDust args вЂ” speed (0,0),
 /// alpha 0, scale 1), then the three smoke gores 61/62/63 at the
 /// в€’10/+h/2в€’10/+hв€’10 Y offsets with velocity `(hitDirection, 0)`, the
@@ -4837,7 +4837,7 @@ fn present_mimic_death(
     }
 }
 
-/// The 85/629 Mimic death (`NPC.cs`, sites 728-730): the
+/// The 85/629 Mimic death (`NPC.cs:89921-89953`, sites 728-730): the
 /// dust type rides `ai[3]` (7 default, 10 at ai[3]==2, 37 at ai[3]==3,
 /// `:88768-88776`), the 20x burst with default args, then the same
 /// three smoke gores 61/62/63 at the в€’10/+h/2в€’10/+hв€’10 Y offsets with
@@ -4879,7 +4879,7 @@ fn mimic_death(
     }
 }
 
-/// The 473-476 big mimic death (`NPC.cs`, sites 731-733):
+/// The 473-476 big mimic death (`NPC.cs:89954-89978`, sites 731-733):
 /// the 20x dust-31 burst (default args), then the three smoke gores
 /// 61/62/63 ALL at Center with velocity `(hitDirection, 0)` + the Г—0.3
 /// post, `this.scale` carried.
@@ -4911,7 +4911,7 @@ fn big_mimic_death(
     }
 }
 
-/// The 170/180 Pigron death (`NPC.cs`, sites 734-737): the
+/// The 170/180 Pigron death (`NPC.cs:90001-90027`, sites 734-737): the
 /// 10x dust-54 burst (Г—2, noGravity, scale 1.5 arg), then FOUR gore-99
 /// at `(pos.X, pos.Y + height/2 - 10)` with velocity `(hitDirection,
 /// 0)` + the Г—0.3 post, `this.scale` carried.
@@ -4946,7 +4946,7 @@ fn pigron_death(
     }
 }
 
-/// The 171 Hallowed Pigron death (`NPC.cs`, sites 738-741):
+/// The 171 Hallowed Pigron death (`NPC.cs:90028-90059`, sites 738-741):
 /// the 10x dust-16 burst (Г—2, noGravity), then FOUR gores вЂ” the type
 /// `11 + i` for i in 0..4, but the FOURTH (14 > 13) re-rolls
 /// `Next(11,14)` (the argument draw BEFORE the NewGore, only on the
@@ -4987,7 +4987,7 @@ fn pigron_hallow_death(
     }
 }
 
-/// The 290 arm (`NPC.cs`, sites 742-744): the 10x dust-16
+/// The 290 arm (`NPC.cs:90060-90081`, sites 742-744): the 10x dust-16
 /// burst (Г—2, noGravity), then THREE `Next(11,14)` smoke gores at
 /// +0/+20/+40 Y with ZERO velocity base (the type argument draws
 /// BEFORE each NewGore) + the Г—0.5 post, `this.scale` carried. The
@@ -5022,7 +5022,7 @@ fn paladin_smoke_death(
     }
 }
 
-/// The 87-92 Wyvern death (`NPC.cs`, site 745): the 10x
+/// The 87-92 Wyvern death (`NPC.cs:90082-90109`, site 745): the 10x
 /// dust-16 burst (Г—2, noGravity), then `Next(1,4)` (1-3) smoke gores вЂ”
 /// the COUNT draw first, then per-gore the `Next(11,14)` type argument
 /// BEFORE the NewGore вЂ” at `pos + h/2 - 10` with velocity
@@ -5064,7 +5064,7 @@ fn wyvern_death(
     }
 }
 
-/// The 78/79/80/630 mummy death (`NPC.cs`, sites 746-748):
+/// The 78/79/80/630 mummy death (`NPC.cs:90110-90139`, sites 746-748):
 /// the 20x dust-31 burst (Г—2, noGravity), then the three smoke gores
 /// 61/62/63 at the в€’10/+h/2в€’10/+hв€’10 Y offsets with velocity
 /// `(hitDirection, 0)` + the Г—0.3 post, `this.scale` carried.
@@ -5101,7 +5101,7 @@ fn mummy_death(
     }
 }
 
-/// The 82/158/159/250/253 arm (`NPC.cs`, sites 749-751):
+/// The 82/158/159/250/253 arm (`NPC.cs:90140-90169`, sites 749-751):
 /// the 20x dust-54 burst (alpha 50, Г—2, noGravity), then THREE gore-99
 /// at the в€’10/+h/2в€’15/+hв€’20 Y offsets (NOTE the в€’15/в€’20, not в€’10) with
 /// velocity `(hitDirection, 0)` + the Г—0.3 post, `this.scale` carried.
@@ -5138,7 +5138,7 @@ fn ice_tortoise_smoke_death(
     }
 }
 
-/// The 315 Headless Horseman death (`NPC.cs`, sites
+/// The 315 Headless Horseman death (`NPC.cs:90214-90246`, sites
 /// 752-755): the 20x dust-54 burst (alpha 50, Г—2, noGravity), then the
 /// three gore-99 at the в€’10/+h/2в€’15/+hв€’20 Y offsets + the Г—0.3 post,
 /// then the FOURTH gore 446 (the pumpkin) at position with the Г—0.1
@@ -5178,7 +5178,7 @@ fn headless_horseman_death(
     gore.slot_mut(idx).velocity *= 0.1;
 }
 
-/// The 254-261/634/635 mushroom zombie death (`NPC.cs`,
+/// The 254-261/634/635 mushroom zombie death (`NPC.cs:90247-90279`,
 /// sites 756-758): the 20x dust-165 burst (alpha 50, Г—2, noGravity),
 /// then вЂ” UNLESS the type is 261 (the Fungi Spore, dust-only) вЂ” the
 /// three gores 375/376/377 at the в€’10/+h/2в€’15/+hв€’20 Y offsets + the
@@ -5219,7 +5219,7 @@ fn mushroom_zombie_death(
     }
 }
 
-/// The 140 Possessed Armor death (`NPC.cs`, sites 759-761):
+/// The 140 Possessed Armor death (`NPC.cs:90280-90301`, sites 759-761):
 /// the 20x dust-54 burst (alpha 50, Г—2, noGravity), then the three
 /// gore-99 at the в€’10/+h/2в€’15/+hв€’20 Y offsets + the Г—0.3 post,
 /// `this.scale` carried. The `life <= 0` gate wraps the whole body.
@@ -5421,7 +5421,7 @@ fn mech_quadrant_smoke(
     }
 }
 
-/// The 139 Probe death (``, sites 776-779): the
+/// The 139 Probe death (`NPC.cs:90419-90460`, sites 776-779): the
 /// 10x/5x mech smoke burst, then the four quadrant smoke gores. The
 /// `life <= 0` gate wraps the whole body.
 fn probe_death(
@@ -5433,13 +5433,13 @@ fn probe_death(
     world: &World,
     _hit_direction: f32,
 ) {
-    // `` вЂ” the 10x dust-31 + 5x paired dust-6 census.
+    // `:90423-90438` вЂ” the 10x dust-31 + 5x paired dust-6 census.
     mech_smoke_burst(npc, dust, dust_ctx, rng, world, 10, 5);
-    // `` вЂ” the four quadrant smoke gores.
+    // `:90439-90458` вЂ” the four quadrant smoke gores.
     mech_quadrant_smoke(npc, gore, rng, world);
 }
 
-/// The 467 Deadly Sphere death (``, sites 780-781):
+/// The 467 Deadly Sphere death (`NPC.cs:90461-90484`, sites 780-781):
 /// the 7x/3x mech smoke burst, then TWO gore-660 at position, scale
 /// 1f. The `life <= 0` gate wraps the whole body.
 fn deadly_sphere_death(
@@ -5451,19 +5451,19 @@ fn deadly_sphere_death(
     world: &World,
     _hit_direction: f32,
 ) {
-    // `` вЂ” the 7x dust-31 + 3x paired dust-6 census.
+    // `:90465-90480` вЂ” the 7x dust-31 + 3x paired dust-6 census.
     mech_smoke_burst(npc, dust, dust_ctx, rng, world, 7, 3);
     let pos = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
-    gore.new_gore(rng, world, pos, vel, 660, 1.0); // 
-    gore.new_gore(rng, world, pos, vel, 660, 1.0); // 
+    gore.new_gore(rng, world, pos, vel, 660, 1.0); // :90481
+    gore.new_gore(rng, world, pos, vel, 660, 1.0); // :90482
 }
 
-/// The 134-136 Destroyer death (``, sites 782-786):
+/// The 134-136 Destroyer death (`NPC.cs:90485-90549`, sites 782-786):
 /// ONE gore 156 at position (ungated), then the 1-in-2 gate
 /// (`Next(2) == 0`) wraps the 10x/5x mech smoke burst + the four
 /// quadrant smoke gores. The 135's hit-half probe-launch seam
-/// (``, the ai[2] latch + Next(25/50) + NPC.NewNPC(139))
+/// (`:90487-90504`, the ai[2] latch + Next(25/50) + NPC.NewNPC(139))
 /// is a HIT-half seam вЂ” g62's/wiring's, not ported here (the
 /// dispatcher's hp gate skips it; the `npc_ai_style37.rs`
 /// probe_launch_on_hit precedent owns the launch).
@@ -5478,17 +5478,17 @@ fn destroyer_death(
 ) {
     let pos = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
-    gore.new_gore(rng, world, pos, vel, 156, 1.0); // 
-    // `` вЂ” the 1-in-2 gate.
+    gore.new_gore(rng, world, pos, vel, 156, 1.0); // :90509
+    // `:90510` вЂ” the 1-in-2 gate.
     if rng.next_max(2) == 0 {
-        // `` вЂ” the 10x dust-31 + 5x paired dust-6 census.
+        // `:90512-90527` вЂ” the 10x dust-31 + 5x paired dust-6 census.
         mech_smoke_burst(npc, dust, dust_ctx, rng, world, 10, 5);
-        // `` вЂ” the four quadrant smoke gores.
+        // `:90528-90547` вЂ” the four quadrant smoke gores.
         mech_quadrant_smoke(npc, gore, rng, world);
     }
 }
 
-/// The 347 Elf Copter death (``, sites 787-792): the
+/// The 347 Elf Copter death (`NPC.cs:90550-90585`, sites 787-792): the
 /// FOUR gores 524/525/526/527 at position FIRST (before the dust), then
 /// the 7x/4x mech smoke burst, then only TWO quadrant smoke gores вЂ”
 /// the +/+ and the -/- (NOT the full four), scale 1f.
@@ -5503,13 +5503,13 @@ fn elf_copter_death(
 ) {
     let pos = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
-    // `` вЂ” the four gores BEFORE the dust.
+    // `:90554-90557` вЂ” the four gores BEFORE the dust.
     for t in [524, 525, 526, 527] {
         gore.new_gore(rng, world, pos, vel, t, 1.0);
     }
-    // `` вЂ” the 7x dust-31 + 4x paired dust-6 census.
+    // `:90558-90573` вЂ” the 7x dust-31 + 4x paired dust-6 census.
     mech_smoke_burst(npc, dust, dust_ctx, rng, world, 7, 4);
-    // `` вЂ” the TWO quadrant smoke gores (+/+ then -/-).
+    // `:90574-90583` вЂ” the TWO quadrant smoke gores (+/+ then -/-).
     for (dx, dy) in [(1.0, 1.0), (-1.0, -1.0)] {
         let t = rng.next_range(61, 64);
         let idx = gore.new_gore(rng, world, pos, Vec2::ZERO, t, 1.0);
@@ -5520,7 +5520,7 @@ fn elf_copter_death(
     }
 }
 
-/// The 346 Santa-NK1 death (``, sites 793-802): the
+/// The 346 Santa-NK1 death (`NPC.cs:90586-90633`, sites 793-802): the
 /// SIX gores 518-523 at position FIRST, then the 10x/5x mech smoke
 /// burst, then the four quadrant smoke gores, scale 1f.
 fn santa_nk1_death(
@@ -5534,17 +5534,17 @@ fn santa_nk1_death(
 ) {
     let pos = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
-    // `` вЂ” the six gores BEFORE the dust.
+    // `:90590-90595` вЂ” the six gores BEFORE the dust.
     for t in [518, 519, 520, 521, 522, 523] {
         gore.new_gore(rng, world, pos, vel, t, 1.0);
     }
-    // `` вЂ” the 10x dust-31 + 5x paired dust-6 census.
+    // `:90596-90611` вЂ” the 10x dust-31 + 5x paired dust-6 census.
     mech_smoke_burst(npc, dust, dust_ctx, rng, world, 10, 5);
-    // `` вЂ” the four quadrant smoke gores.
+    // `:90612-90631` вЂ” the four quadrant smoke gores.
     mech_quadrant_smoke(npc, gore, rng, world);
 }
 
-/// The 127 Skeletron Prime death (``, sites 803-808):
+/// The 127 Skeletron Prime death (`NPC.cs:90634-90677`, sites 803-808):
 /// the two gores 149/150 at position FIRST, then the 10x/5x mech smoke
 /// burst, then the four quadrant smoke gores, scale 1f.
 fn skeletron_prime_death(
@@ -5558,17 +5558,17 @@ fn skeletron_prime_death(
 ) {
     let pos = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
-    // `` вЂ” the two gores BEFORE the dust.
+    // `:90638-90639` вЂ” the two gores BEFORE the dust.
     for t in [149, 150] {
         gore.new_gore(rng, world, pos, vel, t, 1.0);
     }
-    // `` вЂ” the 10x dust-31 + 5x paired dust-6 census.
+    // `:90640-90655` вЂ” the 10x dust-31 + 5x paired dust-6 census.
     mech_smoke_burst(npc, dust, dust_ctx, rng, world, 10, 5);
-    // `` вЂ” the four quadrant smoke gores.
+    // `:90656-90675` вЂ” the four quadrant smoke gores.
     mech_quadrant_smoke(npc, gore, rng, world);
 }
 
-/// The 128-131 Skeletron Prime limbs death (``,
+/// The 128-131 Skeletron Prime limbs death (`NPC.cs:90678-90721`,
 /// sites 809-814): the two gores 147/148 at position FIRST, then the
 /// 10x/5x mech smoke burst, then the four quadrant smoke gores, scale 1f.
 fn skeletron_prime_limb_death(
@@ -5582,13 +5582,13 @@ fn skeletron_prime_limb_death(
 ) {
     let pos = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
-    // `` вЂ” the two gores BEFORE the dust.
+    // `:90682-90683` вЂ” the two gores BEFORE the dust.
     for t in [147, 148] {
         gore.new_gore(rng, world, pos, vel, t, 1.0);
     }
-    // `` вЂ” the 10x dust-31 + 5x paired dust-6 census.
+    // `:90684-90699` вЂ” the 10x dust-31 + 5x paired dust-6 census.
     mech_smoke_burst(npc, dust, dust_ctx, rng, world, 10, 5);
-    // `` вЂ” the four quadrant smoke gores.
+    // `:90700-90719` вЂ” the four quadrant smoke gores.
     mech_quadrant_smoke(npc, gore, rng, world);
 }
 
@@ -5608,7 +5608,7 @@ fn fire_imp_death(
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
-    // `` вЂ” the 50x dust-6 census.
+    // `:90767-90773` вЂ” the 50x dust-6 census.
     if !crate::npc_death_dust::dust_lane_owns(24) {
         for _ in 0..50 {
             let idx = dust.new_dust(
@@ -5622,15 +5622,15 @@ fn fire_imp_death(
             }
         }
     }
-    // `` вЂ” the head/torso/legs ladder, scale 1f.
-    gore.new_gore(rng, world, pos, vel, 45, 1.0); // 
-    gore.new_gore(rng, world, pos + Vec2::new(0.0, 20.0), vel, 46, 1.0); // 
-    gore.new_gore(rng, world, pos + Vec2::new(0.0, 20.0), vel, 46, 1.0); // 
-    gore.new_gore(rng, world, pos + Vec2::new(0.0, 34.0), vel, 47, 1.0); // 
-    gore.new_gore(rng, world, pos + Vec2::new(0.0, 34.0), vel, 47, 1.0); // 
+    // `:90774-90778` вЂ” the head/torso/legs ladder, scale 1f.
+    gore.new_gore(rng, world, pos, vel, 45, 1.0); // :90774
+    gore.new_gore(rng, world, pos + Vec2::new(0.0, 20.0), vel, 46, 1.0); // :90775
+    gore.new_gore(rng, world, pos + Vec2::new(0.0, 20.0), vel, 46, 1.0); // :90776
+    gore.new_gore(rng, world, pos + Vec2::new(0.0, 34.0), vel, 47, 1.0); // :90777
+    gore.new_gore(rng, world, pos + Vec2::new(0.0, 34.0), vel, 47, 1.0); // :90778
 }
 
-/// The 26/27/28/29/73/111 goblin family death (``,
+/// The 26/27/28/29/73/111 goblin family death (`NPC.cs:90808-90864`,
 /// sites 820-825): the 50x dust-5 burst at (2.5В·hd, в€’2.5), then the
 /// head/torsoГ—2/legsГ—2 ladder at +0/+20/+20/+34/+34 Y, `this.scale`
 /// carried. The gore triple is per-type (the 29 Goblin Sorcerer keeps
@@ -5646,7 +5646,7 @@ fn goblin_death(
     world: &World,
     hit_direction: f32,
 ) {
-    // `` вЂ” the 50x dust-5 burst at the wider velocity.
+    // `:90818-90821` вЂ” the 50x dust-5 burst at the wider velocity.
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     if !crate::npc_death_dust::dust_lane_owns(npc_type) {
@@ -5667,28 +5667,28 @@ fn goblin_death(
             );
         }
     }
-    // `` вЂ” the per-type gore triple (the 29 keeps 48/49/50).
+    // `:90822-90854` вЂ” the per-type gore triple (the 29 keeps 48/49/50).
     let (head, mid, legs) = match npc_type {
-        111 => (623, 624, 625), // 
-        26 => (626, 627, 628),  // 
-        73 => (629, 630, 631),  // 
-        27 => (632, 633, 634),  // 
-        28 => (635, 636, 637),  // 
-        _ => (48, 49, 50),      //  вЂ” the 29 Goblin Sorcerer
+        111 => (623, 624, 625), // :90825-90830
+        26 => (626, 627, 628),  // :90831-90836
+        73 => (629, 630, 631),  // :90837-90842
+        27 => (632, 633, 634),  // :90843-90848
+        28 => (635, 636, 637),  // :90849-90854
+        _ => (48, 49, 50),      // :90822-90824 вЂ” the 29 Goblin Sorcerer
     };
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, head, s); // 
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, mid, s); // 
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, mid, s); // 
+    gore.new_gore(rng, world, pos, vel, head, s); // :90855
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, mid, s); // :90856
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, mid, s); // :90857
     if npc_type == 111 {
-        gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 131, s); // 
+        gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 131, s); // :90860
     }
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, s); // 
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, s); // 
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, s); // :90862
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, s); // :90863
 }
 
-/// The 471 Goblin Summoner death (``, sites 826-830):
+/// The 471 Goblin Summoner death (`NPC.cs:90865-90884`, sites 826-830):
 /// the 50x dust-5 burst at (2.5В·hd, в€’2.5), then 675 at position, 676/677
 /// at Y+20, TWO 678 at Y+34 вЂ” `this.scale` carried.
 fn goblin_summoner_death(
@@ -5700,7 +5700,7 @@ fn goblin_summoner_death(
     world: &World,
     hit_direction: f32,
 ) {
-    // `` вЂ” the 50x dust-5 burst at the wider velocity.
+    // `:90875-90878` вЂ” the 50x dust-5 burst at the wider velocity.
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     if !crate::npc_death_dust::dust_lane_owns(471) {
@@ -5723,14 +5723,14 @@ fn goblin_summoner_death(
     }
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, 675, s); // 
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 676, s); // 
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 677, s); // 
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 678, s); // 
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 678, s); // 
+    gore.new_gore(rng, world, pos, vel, 675, s); // :90879
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 676, s); // :90880
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 677, s); // :90881
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 678, s); // :90882
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 678, s); // :90883
 }
 
-/// The 472 Shadowflame Apparition death (``, sites
+/// The 472 Shadowflame Apparition death (`NPC.cs:90885-90911`, sites
 /// 831-832): the 50x dust-5 burst at (2.5В·hd, в€’2.5) with a per-dust
 /// `Next(3)` gate (2-in-3 noGravity) + alpha 100 post-write, then 679/680
 /// at position вЂ” `this.scale` carried.
@@ -5743,7 +5743,7 @@ fn shadowflame_apparition_death(
     world: &World,
     hit_direction: f32,
 ) {
-    // `` вЂ” the 50x gated dust-5 burst.
+    // `:90900-90908` вЂ” the 50x gated dust-5 burst.
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     for _ in 0..50 {
@@ -5768,11 +5768,11 @@ fn shadowflame_apparition_death(
     }
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, 679, s); // 
-    gore.new_gore(rng, world, pos, vel, 680, s); // 
+    gore.new_gore(rng, world, pos, vel, 679, s); // :90909
+    gore.new_gore(rng, world, pos, vel, 680, s); // :90910
 }
 
-/// The 480 Medusa death (``, sites 833-837): the 50x
+/// The 480 Medusa death (`NPC.cs:90912-90931`, sites 833-837): the 50x
 /// dust-5 burst at (2.5В·hd, в€’2.5), then 692 at position, TWO 693 at Y+20,
 /// TWO 694 at Y+34 вЂ” `this.scale` carried.
 fn medusa_death(
@@ -5784,7 +5784,7 @@ fn medusa_death(
     world: &World,
     hit_direction: f32,
 ) {
-    // `` вЂ” the 50x dust-5 burst at the wider velocity.
+    // `:90922-90925` вЂ” the 50x dust-5 burst at the wider velocity.
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     for _ in 0..50 {
@@ -5805,14 +5805,14 @@ fn medusa_death(
     }
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, 692, s); // 
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 693, s); // 
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 693, s); // 
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 694, s); // 
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 694, s); // 
+    gore.new_gore(rng, world, pos, vel, 692, s); // :90926
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 693, s); // :90927
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 693, s); // :90928
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 694, s); // :90929
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 694, s); // :90930
 }
 
-/// The 185 Snow Flinx death (``, site 838): the 50x
+/// The 185 Snow Flinx death (`NPC.cs:90932-90947`, site 838): the 50x
 /// dust-5 burst at (2.5В·hd, в€’2.5), then ONE gore 240 at position вЂ”
 /// `this.scale` carried.
 fn snow_flinx_death(
@@ -5824,7 +5824,7 @@ fn snow_flinx_death(
     world: &World,
     hit_direction: f32,
 ) {
-    // `` вЂ” the 50x dust-5 burst at the wider velocity.
+    // `:90942-90945` вЂ” the 50x dust-5 burst at the wider velocity.
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     for _ in 0..50 {
@@ -5843,7 +5843,7 @@ fn snow_flinx_death(
             1.0,
         );
     }
-    // `` вЂ” the single gore, scale carried.
+    // `:90946` вЂ” the single gore, scale carried.
     let vel = Vec2::new(npc.vx, npc.vy);
     gore.new_gore(rng, world, pos, vel, 240, npc.scale);
 }
@@ -5852,9 +5852,9 @@ fn snow_flinx_death(
 /// sites 839-842): the 50x dust-18 burst carrying
 /// `this.alpha`/`this.color`/`this.scale` (color default stand-in), speed
 /// (hd, в€’2) вЂ” the 1Г— hitDirection вЂ” then the per-kind sub-branch: the 205
-/// Moth в†’ 270/271/271/272 (``), the 176 Moss Hornet в†’ 229/230
-/// (``), the rest в†’ num857/71 where num857 = 70 except the 232
-/// Hornet Honey в†’ 1384 and the 234 Hornet Spikey в†’ 1385 (``).
+/// Moth в†’ 270/271/271/272 (`:90978-90981`), the 176 Moss Hornet в†’ 229/230
+/// (`:90986-90987`), the rest в†’ num857/71 where num857 = 70 except the 232
+/// Hornet Honey в†’ 1384 and the 234 Hornet Spikey в†’ 1385 (`:90990-91000`).
 /// All `this.scale` carried.
 fn hornet_family_death(
     npc: &Npc,
@@ -5866,7 +5866,7 @@ fn hornet_family_death(
     world: &World,
     hit_direction: f32,
 ) {
-    // `` вЂ” the 50x dust-18 burst, alpha/scale carried.
+    // `:90972-90975` вЂ” the 50x dust-18 burst, alpha/scale carried.
     if !crate::npc_death_dust::dust_lane_owns(npc_type) {
         death_dust_loop(
             npc,
@@ -5886,29 +5886,29 @@ fn hornet_family_death(
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
     if npc_type == 205 {
-        // `` вЂ” the Moth quartet.
+        // `:90978-90981` вЂ” the Moth quartet.
         for t in [270, 271, 271, 272] {
             gore.new_gore(rng, world, pos, vel, t, s);
         }
         return;
     }
     if npc_type == 176 {
-        // `` вЂ” the Moss Hornet pair.
+        // `:90986-90987` вЂ” the Moss Hornet pair.
         gore.new_gore(rng, world, pos, vel, 229, s);
         gore.new_gore(rng, world, pos, vel, 230, s);
         return;
     }
-    // `` вЂ” the hornet head pick (the 29-analogue default 70).
+    // `:90990-90998` вЂ” the hornet head pick (the 29-analogue default 70).
     let head = match npc_type {
-        232 => 1384, // 
-        234 => 1385, // 
-        _ => 70,     // 
+        232 => 1384, // :90993
+        234 => 1385, // :90997
+        _ => 70,     // :90990
     };
-    gore.new_gore(rng, world, pos, vel, head, s); // 
-    gore.new_gore(rng, world, pos, vel, 71, s); // 
+    gore.new_gore(rng, world, pos, vel, head, s); // :90999
+    gore.new_gore(rng, world, pos, vel, 71, s); // :91000
 }
 
-/// The 43/56 Man Eater/Snatcher death (``, sites
+/// The 43/56 Man Eater/Snatcher death (`NPC.cs:91002-91018`, sites
 /// 843-844): the 50x dust-40 burst carrying `this.alpha`/`this.color`
 /// (color default stand-in) at scale 1.2f, speed (hd, в€’2) вЂ” the 1Г—
 /// hitDirection вЂ” then TWO gores 72 at position, scale 1f (the C# passes
@@ -5922,7 +5922,7 @@ fn man_eater_death(
     world: &World,
     hit_direction: f32,
 ) {
-    // `` вЂ” the 50x dust-40 burst, alpha carried, scale 1.2f.
+    // `:91012-91015` вЂ” the 50x dust-40 burst, alpha carried, scale 1.2f.
     if !crate::npc_death_dust::dust_lane_owns(43) {
         death_dust_loop(
             npc,
@@ -5940,11 +5940,11 @@ fn man_eater_death(
     }
     let pos = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
-    gore.new_gore(rng, world, pos, vel, 72, 1.0); // 
-    gore.new_gore(rng, world, pos, vel, 72, 1.0); // 
+    gore.new_gore(rng, world, pos, vel, 72, 1.0); // :91016
+    gore.new_gore(rng, world, pos, vel, 72, 1.0); // :91017
 }
 
-/// The 175 Angry Trapper death (``, sites 845-846):
+/// The 175 Angry Trapper death (`NPC.cs:91019-91035`, sites 845-846):
 /// the same 50x dust-40 census, then 227/228 at position, scale 1f.
 fn angry_trapper_death(
     npc: &Npc,
@@ -5955,7 +5955,7 @@ fn angry_trapper_death(
     world: &World,
     hit_direction: f32,
 ) {
-    // `` вЂ” the 50x dust-40 burst, alpha carried, scale 1.2f.
+    // `:91029-91032` вЂ” the 50x dust-40 burst, alpha carried, scale 1.2f.
     if !crate::npc_death_dust::dust_lane_owns(175) {
         death_dust_loop(
             npc,
@@ -5973,11 +5973,11 @@ fn angry_trapper_death(
     }
     let pos = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
-    gore.new_gore(rng, world, pos, vel, 227, 1.0); // 
-    gore.new_gore(rng, world, pos, vel, 228, 1.0); // 
+    gore.new_gore(rng, world, pos, vel, 227, 1.0); // :91033
+    gore.new_gore(rng, world, pos, vel, 228, 1.0); // :91034
 }
 
-/// The 48 Harpy death (``, sites 847-848): the 50x
+/// The 48 Harpy death (`NPC.cs:91036-91052`, sites 847-848): the 50x
 /// dust-5 burst at (2В·hd, в€’2), then 80/81 at position, scale 1f.
 fn harpy_death(
     npc: &Npc,
@@ -5988,17 +5988,17 @@ fn harpy_death(
     world: &World,
     hit_direction: f32,
 ) {
-    // `` вЂ” the 50x dust-5 burst.
+    // `:91046-91049` вЂ” the 50x dust-5 burst.
     if !crate::npc_death_dust::dust_lane_owns(48) {
         death_dust_loop(npc, dust, dust_ctx, rng, world, 5, hit_direction, 50, 0, Color::default(), 1.0);
     }
     let pos = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
-    gore.new_gore(rng, world, pos, vel, 80, 1.0); // 
-    gore.new_gore(rng, world, pos, vel, 81, 1.0); // 
+    gore.new_gore(rng, world, pos, vel, 80, 1.0); // :91050
+    gore.new_gore(rng, world, pos, vel, 81, 1.0); // :91051
 }
 
-/// The 62/66 Demon/Voodoo Demon death (``, sites
+/// The 62/66 Demon/Voodoo Demon death (`NPC.cs:91053-91070`, sites
 /// 849-851): the 50x dust-5 burst at (2В·hd, в€’2), then 93/94/94 at
 /// position, scale 1f.
 fn demon_death(
@@ -6010,15 +6010,15 @@ fn demon_death(
     world: &World,
     hit_direction: f32,
 ) {
-    // `` вЂ” the 50x dust-5 burst.
+    // `:91063-91066` вЂ” the 50x dust-5 burst.
     if !crate::npc_death_dust::dust_lane_owns(62) {
         death_dust_loop(npc, dust, dust_ctx, rng, world, 5, hit_direction, 50, 0, Color::default(), 1.0);
     }
     let pos = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
-    gore.new_gore(rng, world, pos, vel, 93, 1.0); // 
-    gore.new_gore(rng, world, pos, vel, 94, 1.0); // 
-    gore.new_gore(rng, world, pos, vel, 94, 1.0); // 
+    gore.new_gore(rng, world, pos, vel, 93, 1.0); // :91067
+    gore.new_gore(rng, world, pos, vel, 94, 1.0); // :91068
+    gore.new_gore(rng, world, pos, vel, 94, 1.0); // :91069
 }
 
 /// The 156 tail (`NPC.cs:91071-91092`, sites 851-853): the else-arm's
@@ -6034,13 +6034,13 @@ fn type_156_tail_death(
     world: &World,
     hit_direction: f32,
 ) {
-    // `` вЂ” the 50x dust-5 burst.
+    // `:91085-91088` вЂ” the 50x dust-5 burst.
     death_dust_loop(npc, dust, dust_ctx, rng, world, 5, hit_direction, 50, 0, Color::default(), 1.0);
     let pos = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
-    gore.new_gore(rng, world, pos, vel, 184, 1.0); // 
-    gore.new_gore(rng, world, pos, vel, 185, 1.0); // 
-    gore.new_gore(rng, world, pos, vel, 185, 1.0); // 
+    gore.new_gore(rng, world, pos, vel, 184, 1.0); // :91089
+    gore.new_gore(rng, world, pos, vel, 185, 1.0); // :91090
+    gore.new_gore(rng, world, pos, vel, 185, 1.0); // :91091
 }
 
 /// The classic-mob chain's death halves (`NPC.cs:85560-89835`), in source
@@ -6138,7 +6138,7 @@ pub fn hit_effect_d_with_party_hat(
             );
         }
     }
-    // `` вЂ” the 50 King Slime arm (site 1).
+    // `:86802-86837` вЂ” the 50 King Slime arm (site 1).
     if npc_type == 50 {
         king_slime_death(npc, dust, dust_ctx, gore, rng, world, hit_direction, &mut outcome);
     }
@@ -6146,23 +6146,23 @@ pub fn hit_effect_d_with_party_hat(
     else if npc_type == 153 {
         tortoise_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 177 Derpling arm (sites 6-9).
+    // `:86857-86875` вЂ” the 177 Derpling arm (sites 6-9).
     else if npc_type == 177 {
         derpling_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 494/495 Crawdad arm (sites 10-11).
+    // `:86876-86893` вЂ” the 494/495 Crawdad arm (sites 10-11).
     else if (494..=495).contains(&npc_type) {
         crawdad_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 496/497 Giant Shelly arm (site 12).
+    // `:86894-86910` вЂ” the 496/497 Giant Shelly arm (site 12).
     else if (496..=497).contains(&npc_type) {
         shelly_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 498-506 Salamander arm (sites 13-15 per variant).
+    // `:86911-86929` вЂ” the 498-506 Salamander arm (sites 13-15 per variant).
     else if (498..=506).contains(&npc_type) {
         salamander_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the bat family arm (49/51/93/150/152/226, sites
+    // `:86930-86974` вЂ” the bat family arm (49/51/93/150/152/226, sites
     // 16-27, all six sub-branches).
     else if matches!(npc_type, 49 | 51 | 93 | 150 | 152 | 226) {
         bat_family_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
@@ -6171,23 +6171,23 @@ pub fn hit_effect_d_with_party_hat(
     else if npc_type == 611 || npc_type == 689 {
         owl_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 624 Gnome arm (sites 31-34).
+    // `:86993-87011` вЂ” the 624 Gnome arm (sites 31-34).
     else if npc_type == 624 {
         gnome_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 628 Dandelion arm (sites 35-38).
+    // `:87012-87030` вЂ” the 628 Dandelion arm (sites 35-38).
     else if npc_type == 628 {
         dandelion_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 646-652 Gem Bunny arm (sites 39-40).
+    // `:87031-87053` вЂ” the 646-652 Gem Bunny arm (sites 39-40).
     else if (646..=652).contains(&npc_type) {
         gem_bunny_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 639-645 Gem Squirrel arm (site 41).
+    // `:87054-87074` вЂ” the 639-645 Gem Squirrel arm (site 41).
     else if (639..=645).contains(&npc_type) {
         gem_squirrel_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 29-type critter arm, COMPLETE (sites 42-93):
+    // `:87075-87224` вЂ” the 29-type critter arm, COMPLETE (sites 42-93):
     // every gore sub-branch landed; the 614/627 kinds have no gore
     // sub-branch in the C# (dust burst only).
     else if matches!(
@@ -6223,136 +6223,136 @@ pub fn hit_effect_d_with_party_hat(
     ) {
         critter_arm_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 148/149/168/470 penguin arm, COMPLETE (sites
+    // `:87225-87260` вЂ” the 148/149/168/470 penguin arm, COMPLETE (sites
     // 94-102).
     else if matches!(npc_type, 148 | 149 | 168 | 470) {
         penguin_frog_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 361 Frog arm (sites 103-104).
+    // `:87261-87277` вЂ” the 361 Frog arm (sites 103-104).
     else if npc_type == 361 {
         frog_361_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 687 bound-town-slime arm: NO gore sites (the
+    // `:87278-87292` вЂ” the 687 bound-town-slime arm: NO gore sites (the
     // hit half puffs dust-16, the death half PoofOfSmoke вЂ” the dust
     // lanes'; recorded, not ported).
-    // `` вЂ” the 685 bound-town-slime arm: NO gore sites (the
+    // `:87293-87307` вЂ” the 685 bound-town-slime arm: NO gore sites (the
     // hit half dust-0, the death half PoofOfSmoke; same drop).
     // `:87308-87324` - the 607 Pupfish arm (sites 105-106).
     else if npc_type == 607 {
         pupfish_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 688 Pufferfish arm (sites 107-112, the ai[2]
+    // `:87325-87351` вЂ” the 688 Pufferfish arm (sites 107-112, the ai[2]
     // puffed/deflated split).
     else if npc_type == 688 {
         pufferfish_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 366/367 scorpion arm, COMPLETE (sites
+    // `:87352-87378` вЂ” the 366/367 scorpion arm, COMPLETE (sites
     // 113-118).
     else if npc_type == 366 || npc_type == 367 {
         scorpion_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 362-365 duck arm (sites 119-121 per pair).
+    // `:87379-87405` вЂ” the 362-365 duck arm (sites 119-121 per pair).
     else if (362..=365).contains(&npc_type) {
         duck_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 602/603 seagull arm (sites 122-123).
+    // `:87406-87425` вЂ” the 602/603 seagull arm (sites 122-123).
     else if npc_type == 602 || npc_type == 603 {
         seagull_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 608/609 grebe arm (sites 124-126).
+    // `:87426-87446` вЂ” the 608/609 grebe arm (sites 124-126).
     else if npc_type == 608 || npc_type == 609 {
         grebe_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 348/349 Nutcracker arm (sites 127-131).
+    // `:87447-87466` вЂ” the 348/349 Nutcracker arm (sites 127-131).
     else if npc_type == 348 || npc_type == 349 {
         nutcracker_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 351 Krampus arm (sites 132-136).
+    // `:87467-87486` вЂ” the 351 Krampus arm (sites 132-136).
     else if npc_type == 351 {
         krampus_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 350 Elf Archer arm (sites 137-140).
+    // `:87487-87505` вЂ” the 350 Elf Archer arm (sites 137-140).
     else if npc_type == 350 {
         elf_archer_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 47/57/58/464/465 corrupt/crimson critter arm
+    // `:87506-87543` вЂ” the 47/57/58/464/465 corrupt/crimson critter arm
     // (sites 141-148).
     else if matches!(npc_type, 47 | 57 | 58 | 464 | 465) {
         corrupt_critter_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 173/174/181/182/268 crimson mob arm (sites
+    // `:87544-87583` вЂ” the 173/174/181/182/268 crimson mob arm (sites
     // 149-158, the alpha-carrying 50x dust burst).
     else if matches!(npc_type, 173 | 174 | 181 | 182 | 268) {
         crimson_mob_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the demon-eye variant arm, COMPLETE (sites
+    // `:87584-87638` вЂ” the demon-eye variant arm, COMPLETE (sites
     // 159-174).
     else if matches!(npc_type, 2 | 190 | 191 | 192 | 193 | 194 | 317 | 318) {
         demon_eye_variant_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 157 Arapaima arm (sites 175-176).
+    // `:87639-87655` вЂ” the 157 Arapaima arm (sites 175-176).
     else if npc_type == 157 {
         arapaima_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 133 Wandering Eye arm (sites 177-178; the hit
+    // `:87656-87679` вЂ” the 133 Wandering Eye arm (sites 177-178; the hit
     // half's half-life one-shot gore is g62's seam).
     else if npc_type == 133 {
         wandering_eye_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the antlion arm, COMPLETE (sites 182-203).
+    // `:87680-87741` вЂ” the antlion arm, COMPLETE (sites 182-203).
     else if matches!(npc_type, 69 | 580 | 581 | 508 | 509 | 582) {
         antlion_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 61 Vulture arm (sites 179-181).
+    // `:87742-87759` вЂ” the 61 Vulture arm (sites 179-181).
     else if npc_type == 61 {
         vulture_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 301 Raven arm (sites 204-205).
+    // `:87760-87776` вЂ” the 301 Raven arm (sites 204-205).
     else if npc_type == 301 {
         raven_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 252 Parrot arm (sites 206-207).
+    // `:87777-87793` вЂ” the 252 Parrot arm (sites 206-207).
     else if npc_type == 252 {
         parrot_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 489/586 blood zombie arm (sites 208-217).
+    // `:87794-87824` вЂ” the 489/586 blood zombie arm (sites 208-217).
     else if npc_type == 489 || npc_type == 586 {
         blood_zombie_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 534 Demon Tax Collector arm (sites 218-222).
+    // `:87825-87844` вЂ” the 534 Demon Tax Collector arm (sites 218-222).
     else if npc_type == 534 {
         tax_collector_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 490 Drippler arm (sites 223-227, the two
+    // `:87845-87864` вЂ” the 490 Drippler arm (sites 223-227, the two
     // Next(3) argument picks).
     else if npc_type == 490 {
         drippler_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the shark arm, COMPLETE (sites 228-251).
+    // `:87865-87921` вЂ” the shark arm, COMPLETE (sites 228-251).
     else if matches!(npc_type, 65 | 692 | 542 | 543 | 544 | 545) {
         shark_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 195/196 Lost Girl/Nymph arm (sites 252-256).
+    // `:87922-87941` вЂ” the 195/196 Lost Girl/Nymph arm (sites 252-256).
     else if npc_type == 195 || npc_type == 196 {
         nymph_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 198/199 Lihzahrd arm (sites 257-262).
+    // `:87942-87962` вЂ” the 198/199 Lihzahrd arm (sites 257-262).
     else if npc_type == 198 || npc_type == 199 {
         lihzahrd_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 206 Icy Merman arm (sites 263-267).
+    // `:87963-87982` вЂ” the 206 Icy Merman arm (sites 263-267).
     else if npc_type == 206 {
         icy_merman_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 342 Gingerbread Man arm (sites 268-272).
+    // `:87983-88002` вЂ” the 342 Gingerbread Man arm (sites 268-272).
     else if npc_type == 342 {
         gingerbread_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 338-340 Zombie Elf arm (sites 273-276).
+    // `:88003-88032` вЂ” the 338-340 Zombie Elf arm (sites 273-276).
     else if (338..=340).contains(&npc_type) {
         zombie_elf_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 343 Yeti arm (sites 277-280).
+    // `:88033-88051` вЂ” the 343 Yeti arm (sites 277-280).
     else if npc_type == 343 {
         yeti_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
@@ -6360,7 +6360,7 @@ pub fn hit_effect_d_with_party_hat(
     else if npc_type == 691 {
         moss_zombie_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the giant zombie arm (430-436/590/591/3/52/53/536/
+    // `:88072-88275` вЂ” the giant zombie arm (430-436/590/591/3/52/53/536/
     // 104/109/331/332/132/161/162/186-189/200/223/251/319-321/632); the
     // 104/632/331/332/109/161/162/188/200/319/320/321/223 branches + the
     // head-switch/shared-tail + the 186 extras are live (sites 286-361,
@@ -6379,7 +6379,7 @@ pub fn hit_effect_d_with_party_hat(
             &mut outcome,
         );
     }
-    // `` вЂ” the 83/84/179 cursed weapon arm (sites 362-364).
+    // `:88276-88303` вЂ” the 83/84/179 cursed weapon arm (sites 362-364).
     else if matches!(npc_type, 83 | 84 | 179) {
         cursed_weapon_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
@@ -6388,28 +6388,28 @@ pub fn hit_effect_d_with_party_hat(
     else if matches!(npc_type, 262 | 263 | 264) {
         plantera_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 265 Spore arm: NO gore sites (the 15x
+    // `:88359-88376` вЂ” the 265 Spore arm: NO gore sites (the 15x
     // Next(3)-gated dust-166/167 census is the dust lanes'; the
     // life >= 0 gate вЂ” at exactly hp==0 the arm returns with NO dust,
     // the g60 fix precedent). Recorded, not ported.
-    // `` вЂ” the 266 Brain of Cthulhu arm (sites 378-383).
+    // `:88377-88397` вЂ” the 266 Brain of Cthulhu arm (sites 378-383).
     else if npc_type == 266 {
         brain_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 267 Creeper arm (site 384).
+    // `:88398-88413` вЂ” the 267 Creeper arm (site 384).
     else if npc_type == 267 {
         creeper_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 4/125/126 Eye family arm, COMPLETE (sites
+    // `:88414-88486` вЂ” the 4/125/126 Eye family arm, COMPLETE (sites
     // 385-398).
     else if matches!(npc_type, 4 | 125 | 126) {
         eye_family_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 5 Servant of Cthulhu arm (sites 399-400).
+    // `:88487-88503` вЂ” the 5 Servant of Cthulhu arm (sites 399-400).
     else if npc_type == 5 {
         servant_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` — the 113/114 Wall of Flesh arm (sites 401-408; the
+    // `:88504-88555` — the 113/114 Wall of Flesh arm (sites 401-408; the
     // underworld screen sweep is the consumer's seam).
     else if npc_type == 113 || npc_type == 114 {
         wall_of_flesh_death(
@@ -6424,7 +6424,7 @@ pub fn hit_effect_d_with_party_hat(
             &mut outcome,
         );
     }
-    // `` вЂ” the 115/116 Hungry arm (sites 409-410).
+    // `:88556-88581` вЂ” the 115/116 Hungry arm (sites 409-410).
     else if npc_type == 115 || npc_type == 116 {
         hungry_death(
             npc,
@@ -6438,7 +6438,7 @@ pub fn hit_effect_d_with_party_hat(
             &mut outcome,
         );
     }
-    // `` вЂ” the 117-119 Leech arm (site 411).
+    // `:88582-88597` вЂ” the 117-119 Leech arm (site 411).
     else if (117..=119).contains(&npc_type) {
         leech_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
@@ -6446,35 +6446,35 @@ pub fn hit_effect_d_with_party_hat(
     else if matches!(npc_type, 217 | 218 | 219) {
         beetle_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 222 Queen Bee arm (sites 417-422).
+    // `:88627-88647` вЂ” the 222 Queen Bee arm (sites 417-422).
     else if npc_type == 222 {
         queen_bee_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 6/94/166 Eater family arm (sites 423-431).
+    // `:88648-88682` вЂ” the 6/94/166 Eater family arm (sites 423-431).
     else if matches!(npc_type, 6 | 94 | 166) {
         eater_family_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 101 Clinger arm (sites 432-435).
+    // `:88683-88701` вЂ” the 101 Clinger arm (sites 432-435).
     else if npc_type == 101 {
         clinger_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 7/8/9 Devourer arm (site 436).
+    // `:88702-88718` вЂ” the 7/8/9 Devourer arm (site 436).
     else if matches!(npc_type, 7 | 8 | 9) {
         devourer_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 98/99/100 Bone Serpent arm (site 437).
+    // `:88719-88735` вЂ” the 98/99/100 Bone Serpent arm (site 437).
     else if matches!(npc_type, 98 | 99 | 100) {
         bone_serpent_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 10/11/12 Giant Worm arm (site 438).
+    // `:88736-88751` вЂ” the 10/11/12 Giant Worm arm (site 438).
     else if matches!(npc_type, 10 | 11 | 12) {
         giant_worm_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 95/96/97 Digger arm (site 439).
+    // `:88752-88767` вЂ” the 95/96/97 Digger arm (site 439).
     else if matches!(npc_type, 95 | 96 | 97) {
         digger_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 13/14/15 Eater of Worlds arm (sites 440-445).
+    // `:88768-88797` вЂ” the 13/14/15 Eater of Worlds arm (sites 440-445).
     else if matches!(npc_type, 13 | 14 | 15) {
         eater_of_worlds_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
@@ -6493,40 +6493,40 @@ pub fn hit_effect_d_with_party_hat(
             party_hat,
         );
     }
-    // `` вЂ” the 441 Tax Collector arm (sites 450-454, the
+    // `:88821-88840` вЂ” the 441 Tax Collector arm (sites 450-454, the
     // shimmer mid/legs swap).
     else if npc_type == 441 {
         tax_collector_town_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 86 Unicorn arm (sites 455-461).
+    // `:88841-88862` вЂ” the 86 Unicorn arm (sites 455-461).
     else if npc_type == 86 {
         unicorn_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 155 Wolf arm (sites 462-464).
+    // `:88863-88880` вЂ” the 155 Wolf arm (sites 462-464).
     else if npc_type == 155 {
         wolf_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the spider arms COMPLETE: 163/238 Black Recluse,
+    // `:88899-88978` вЂ” the spider arms COMPLETE: 163/238 Black Recluse,
     // 164/165 Wall Creeper, 239/240 Blood Crawler, 236/237 Jungle
     // Creeper (sites 465-484).
     else if matches!(npc_type, 163 | 238 | 164 | 165 | 239 | 240 | 236 | 237) {
         spider_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 329 Hellhound arm (sites 485-487). NOTE the
+    // `:88881-88898` вЂ” the 329 Hellhound arm (sites 485-487). NOTE the
     // C# chain order: the 329 arm precedes the spider arms; the arms are
     // mutually exclusive on type so the port's order is equivalent.
     else if npc_type == 329 {
         hellhound_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 241 Blood Feeder arm (sites 488-489).
+    // `:88979-88995` вЂ” the 241 Blood Feeder arm (sites 488-489).
     else if npc_type == 241 {
         blood_feeder_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 242 Blood Jelly arm (sites 490-494).
+    // `:88996-89015` вЂ” the 242 Blood Jelly arm (sites 490-494).
     else if npc_type == 242 {
         blood_jelly_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` — the 105-108 bound-town arm, COMPLETE (sites
+    // `:89016-89047` — the 105-108 bound-town arm, COMPLETE (sites
     // 495-504).
     else if (105..=108).contains(&npc_type) {
         bound_town_death(
@@ -6541,16 +6541,16 @@ pub fn hit_effect_d_with_party_hat(
             party_hat,
         );
     }
-    // `` вЂ” the 123/124 Mechanic + 22 town Guide arms (sites
+    // `:89048-89087` вЂ” the 123/124 Mechanic + 22 town Guide arms (sites
     // 505-514, the shared shimmer ladder).
     else if matches!(npc_type, 123 | 124 | 22) {
         town_ladder_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 550 DD2 Bartender arm (sites 515-519).
+    // `:89088-89107` вЂ” the 550 DD2 Bartender arm (sites 515-519).
     else if npc_type == 550 {
         bartender_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 588/589 Golfer arm (sites 520-524).
+    // `:89108-89130` вЂ” the 588/589 Golfer arm (sites 520-524).
     else if npc_type == 588 || npc_type == 589 {
         golfer_death(
             npc,
@@ -6564,7 +6564,7 @@ pub fn hit_effect_d_with_party_hat(
             party_hat,
         );
     }
-    // `` вЂ” the 633 Zoologist arm (sites 525-530). The
+    // `:89131-89168` вЂ” the 633 Zoologist arm (sites 525-530). The
     // `altTexture == 2` (lycanthrope) override (`NPC.cs:91489-91492`) is
     // `ShouldBestiaryGirlBeLycantrope()` (`NPC.cs:95039-95050`); 633 never
     // takes the party altTexture 1 (`NPC.cs:91480-91482`).
@@ -6586,7 +6586,7 @@ pub fn hit_effect_d_with_party_hat(
             lycanthrope,
         );
     }
-    // `` вЂ” the 368 Travelling Merchant arm (sites 531-535).
+    // `:89169-89191` вЂ” the 368 Travelling Merchant arm (sites 531-535).
     else if npc_type == 368 {
         travelling_merchant_death(
             npc,
@@ -6600,14 +6600,14 @@ pub fn hit_effect_d_with_party_hat(
             party_hat,
         );
     }
-    // `` вЂ” the town-pet smoke arm (369/376/663/IsTownPet/
+    // `:89192-89222` вЂ” the town-pet smoke arm (369/376/663/IsTownPet/
     // 695/696, sites 536-539).
     else if matches!(npc_type, 369 | 376 | 663 | 695 | 696)
         || crate::npc_ai_town::is_town_pet(npc_type)
     {
         town_pet_smoke_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 227 Painter arm (sites 540-544).
+    // `:89223-89245` вЂ” the 227 Painter arm (sites 540-544).
     else if npc_type == 227 {
         painter_death(
             npc,
@@ -6621,11 +6621,11 @@ pub fn hit_effect_d_with_party_hat(
             party_hat,
         );
     }
-    // `` вЂ” the 228 Witch Doctor arm (sites 545-549).
+    // `:89246-89265` вЂ” the 228 Witch Doctor arm (sites 545-549).
     else if npc_type == 228 {
         witch_doctor_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 229 Pirate arm (sites 550-554; the shimmer
+    // `:89266-89300` вЂ” the 229 Pirate arm (sites 550-554; the shimmer
     // branch is dust-only).
     else if npc_type == 229 {
         pirate_death(
@@ -6640,7 +6640,7 @@ pub fn hit_effect_d_with_party_hat(
             party_hat,
         );
     }
-    // `` вЂ” the 142 Santa Claus arm (sites 555-559).
+    // `:89301-89323` вЂ” the 142 Santa Claus arm (sites 555-559).
     else if npc_type == 142 {
         santa_death(
             npc,
@@ -6654,7 +6654,7 @@ pub fn hit_effect_d_with_party_hat(
             party_hat,
         );
     }
-    // `` вЂ” the 178 Steampunker arm (sites 560-563).
+    // `:89324-89345` вЂ” the 178 Steampunker arm (sites 560-563).
     else if npc_type == 178 {
         steampunker_death(
             npc,
@@ -6668,7 +6668,7 @@ pub fn hit_effect_d_with_party_hat(
             party_hat,
         );
     }
-    // `` вЂ” the 353/354 Stylist arm (sites 564-569).
+    // `:89346-89369` вЂ” the 353/354 Stylist arm (sites 564-569).
     else if npc_type == 353 || npc_type == 354 {
         stylist_death(
             npc,
@@ -6682,16 +6682,16 @@ pub fn hit_effect_d_with_party_hat(
             party_hat,
         );
     }
-    // `` вЂ” the 37 Old Man + 54 Clothier arms (sites 570-579,
+    // `:89370-89409` вЂ” the 37 Old Man + 54 Clothier arms (sites 570-579,
     // the same normal types, different shimmer).
     else if npc_type == 37 || npc_type == 54 {
         old_man_clothier_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 160 Truffle arm (sites 580-584).
+    // `:89410-89429` вЂ” the 160 Truffle arm (sites 580-584).
     else if npc_type == 160 {
         truffle_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 18 Nurse arm (sites 585-589).
+    // `:89430-89452` вЂ” the 18 Nurse arm (sites 585-589).
     else if npc_type == 18 {
         nurse_death(
             npc,
@@ -6705,7 +6705,7 @@ pub fn hit_effect_d_with_party_hat(
             party_hat,
         );
     }
-    // `` - the 19 Arms Dealer + 38 Demolitionist arms (sites
+    // `:89453-89495` - the 19 Arms Dealer + 38 Demolitionist arms (sites
     // 590-599).
     else if npc_type == 19 || npc_type == 38 {
         arms_dealer_demolitionist_death(
@@ -6735,35 +6735,35 @@ pub fn hit_effect_d_with_party_hat(
             party_hat,
         );
     }
-    // `` вЂ” the 208 Party Girl arm (sites 610-614).
+    // `:89539-89558` вЂ” the 208 Party Girl arm (sites 610-614).
     else if npc_type == 208 {
         party_girl_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 663 Princess arm: NO gore sites (the death
+    // `:89559-89575` вЂ” the 663 Princess arm: NO gore sites (the death
     // half is the 50x dust-5 census only; the town-pet smoke arm at
     // :88046 catches 663 FIRST in the C# chain вЂ” the port's dispatcher
     // order matches, so this arm is unreachable for 663; recorded).
-    // `` вЂ” the 209 Cyborg arm (sites 615-619).
+    // `:89576-89595` вЂ” the 209 Cyborg arm (sites 615-619).
     else if npc_type == 209 {
         cyborg_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 212-216 pirate crew arm, COMPLETE (sites
+    // `:89596-89650` вЂ” the 212-216 pirate crew arm, COMPLETE (sites
     // 620-644).
     else if (212..=216).contains(&npc_type) {
         pirate_crew_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 220/221 sea snail/squid arm (sites 645-647).
+    // `:89651-89674` вЂ” the 220/221 sea snail/squid arm (sites 645-647).
     else if npc_type == 220 || npc_type == 221 {
         squid_snail_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the skeleton-family arm (21/31/294-296/32/44/45/
+    // `:89675-89788` вЂ” the skeleton-family arm (21/31/294-296/32/44/45/
     // 77/110/167/197/201-203/287/291-293/322-324/481/449-452/693),
     // COMPLETE (sites 648-701).
     else if matches!(npc_type, 21 | 31 | 294 | 295 | 296 | 32 | 44 | 45 | 77 | 110 | 167 | 197 | 201 | 202 | 203 | 287 | 291 | 292 | 293 | 322 | 323 | 324 | 481 | 449 | 450 | 451 | 452 | 693)
     {
         skeleton_family_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 694 Water Bolt Mimic arm (sites 702-709, the
+    // `:89789-89811` вЂ” the 694 Water Bolt Mimic arm (sites 702-709, the
     // NextFloat scatter anchors, no dust).
     else if npc_type == 694 {
         water_bolt_mimic_death(npc, gore, rng, world);
@@ -6782,79 +6782,79 @@ pub fn hit_effect_d_with_party_hat(
             party_hat,
         );
     }
-    // `` вЂ” the 269-276/281-286 armored bones arm (sites
+    // `:89835-89874` вЂ” the 269-276/281-286 armored bones arm (sites
     // 715-724).
     else if matches!(npc_type, 269..=276 | 281..=286) {
         armored_bones_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 277-280 ragged caster arm: NO gore sites
+    // `:89875-89895` вЂ” the 277-280 ragged caster arm: NO gore sites
     // (the 75x dust-174 census is the dust lanes'; recorded, not
     // ported).
-    // `` вЂ” the 341 Present Mimic arm (sites 725-727).
+    // `:89896-89920` вЂ” the 341 Present Mimic arm (sites 725-727).
     else if npc_type == 341 {
         present_mimic_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 85/629 Mimic arm (sites 728-730).
+    // `:89921-89953` вЂ” the 85/629 Mimic arm (sites 728-730).
     else if npc_type == 85 || npc_type == 629 {
         mimic_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 473-476 big mimic arm (sites 731-733).
+    // `:89954-89978` вЂ” the 473-476 big mimic arm (sites 731-733).
     else if (473..=476).contains(&npc_type) {
         big_mimic_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 169 Frost Legion snowman arm: NO gore sites
+    // `:89979-90000` вЂ” the 169 Frost Legion snowman arm: NO gore sites
     // (the 100x dust-92 census is the dust lanes'; recorded, not
     // ported).
-    // `` вЂ” the 170/180 Pigron arm (sites 734-737).
+    // `:90001-90027` вЂ” the 170/180 Pigron arm (sites 734-737).
     else if npc_type == 170 || npc_type == 180 {
         pigron_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 171 Hallowed Pigron arm (sites 738-741).
+    // `:90028-90059` вЂ” the 171 Hallowed Pigron arm (sites 738-741).
     else if npc_type == 171 {
         pigron_hallow_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 290 arm (sites 742-744).
+    // `:90060-90081` вЂ” the 290 arm (sites 742-744).
     else if npc_type == 290 {
         paladin_smoke_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 87-92 Wyvern arm (site 745, the Next(1,4)
+    // `:90082-90109` вЂ” the 87-92 Wyvern arm (site 745, the Next(1,4)
     // count).
     else if (87..=92).contains(&npc_type) {
         wyvern_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 78/79/80/630 mummy arm (sites 746-748).
+    // `:90110-90139` вЂ” the 78/79/80/630 mummy arm (sites 746-748).
     else if matches!(npc_type, 78 | 79 | 80 | 630) {
         mummy_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 82/158/159/250/253 arm (sites 749-751).
+    // `:90140-90169` вЂ” the 82/158/159/250/253 arm (sites 749-751).
     else if matches!(npc_type, 82 | 158 | 159 | 250 | 253) {
         ice_tortoise_smoke_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 316/330 arm: NO gore sites (the 50x tinted
+    // `:90170-90188` вЂ” the 316/330 arm: NO gore sites (the 50x tinted
     // dust-192 census is the dust lanes'; recorded, not ported).
-    // `` вЂ” the 662 arm: NO gore sites (the 50x dust-180
+    // `:90189-90213` вЂ” the 662 arm: NO gore sites (the 50x dust-180
     // census; recorded, not ported).
-    // `` вЂ” the 315 Headless Horseman arm (sites 752-755).
+    // `:90214-90246` вЂ” the 315 Headless Horseman arm (sites 752-755).
     else if npc_type == 315 {
         headless_horseman_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 254-261/634/635 mushroom zombie arm (sites
+    // `:90247-90279` вЂ” the 254-261/634/635 mushroom zombie arm (sites
     // 756-758; the 261 Fungi Spore is dust-only).
     else if matches!(npc_type, 254..=261 | 634 | 635) {
         mushroom_zombie_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 140 Possessed Armor arm (sites 759-761).
+    // `:90280-90301` вЂ” the 140 Possessed Armor arm (sites 759-761).
     else if npc_type == 140 {
         possessed_armor_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 39/40/41 Bone Serpent segment arm (site
+    // `:90302-90317` вЂ” the 39/40/41 Bone Serpent segment arm (site
     // 762).
     else if matches!(npc_type, 39 | 40 | 41) {
         bone_serpent_segment_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `` вЂ” the 34 arm: NO gore sites (the paired dust-15/26
+    // `:90318-90350` вЂ” the 34 arm: NO gore sites (the paired dust-15/26
     // census is the dust lanes'; recorded, not ported).
-    // `` вЂ” the 289 arm: NO gore sites (the dust-181 census;
+    // `:90351-90375` вЂ” the 289 arm: NO gore sites (the dust-181 census;
     // recorded, not ported).
     // `:90376-90418` вЂ” the 35/36/68 Skeletron arm (sites 763-775, the
     // RedHat split).
@@ -11536,8 +11536,8 @@ mod tests {
         }
     }
 
-    /// `NPC.cs` вЂ” the Probe's four quadrant smoke gores
-    /// after the 10x/5x mech census; `-89263` вЂ” the Deadly
+    /// `NPC.cs:90439-90458` вЂ” the Probe's four quadrant smoke gores
+    /// after the 10x/5x mech census; `:90481-90482` вЂ” the Deadly
     /// Sphere's two 660 after the 7x/3x census.
     #[test]
     fn w4_f5d_the_probe_quadrants_and_the_deadly_sphere_pair() {
@@ -11592,7 +11592,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the deadly sphere mirrors the C# draws");
     }
 
-    /// `NPC.cs-89321` вЂ” the Destroyer: the ungated 156 then the
+    /// `NPC.cs:90485-90549` вЂ” the Destroyer: the ungated 156 then the
     /// 1-in-2 gate wrapping the mech census + quadrants; the twin
     /// replay pins both the taken and refused paths.
     #[test]
@@ -11809,7 +11809,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the fire imp mirrors the C# draws");
     }
 
-    /// `NPC.cs-89605` вЂ” the goblin family ladder: the per-type triple
+    /// `NPC.cs:90855-90863` вЂ” the goblin family ladder: the per-type triple
     /// at +0/+20/+20/+34/+34 Y, this.scale carried; the 111 inserts the 131
     /// BEFORE its legs pair (six gores), the 29 keeps the default 48/49/50.
     #[test]
@@ -11858,8 +11858,8 @@ mod tests {
         }
     }
 
-    /// `NPC.cs-89625` вЂ” the Goblin Summoner ladder 675/676/677/678+678;
-    /// `:89642-89652` вЂ” the Shadowflame Apparition's gated dust census (a
+    /// `NPC.cs:90879-90883` вЂ” the Goblin Summoner ladder 675/676/677/678+678;
+    /// `:90900-90910` вЂ” the Shadowflame Apparition's gated dust census (a
     /// Next(3) AFTER each dust) then 679/680 at position.
     #[test]
     fn w4_f5d_the_summoner_ladder_and_the_apparition_gate() {
@@ -11913,8 +11913,8 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the apparition mirrors the C# draws");
     }
 
-    /// `NPC.cs-89672` вЂ” the Medusa ladder 692/693+693/694+694;
-    /// `` вЂ” the Snow Flinx single 240 after the same dust census.
+    /// `NPC.cs:90926-90930` вЂ” the Medusa ladder 692/693+693/694+694;
+    /// `:90946` вЂ” the Snow Flinx single 240 after the same dust census.
     #[test]
     fn w4_f5d_the_medusa_ladder_and_the_flinx_single() {
         let w = air();
@@ -12016,7 +12016,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs-89757` / `-89774` вЂ” the Man Eater/Snatcher
+    /// `NPC.cs:91016-91017` / `:91033-91034` вЂ” the Man Eater/Snatcher
     /// 72+72 and the Angry Trapper 227/228 after the 50x dust-40 census
     /// (this.alpha, scale 1.2f); the gores ride scale 1f.
     #[test]
@@ -12053,7 +12053,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs-89791` / `-89809` / `-89831` вЂ” the Harpy
+    /// `NPC.cs:91050-91051` / `:91067-91069` / `:91089-91091` вЂ” the Harpy
     /// 80/81, the Demon 93/94/94 and the 156 tail 184/185/185 after the
     /// 50x dust-5 burst; an unmatched type draws nothing (the else-arm's
     /// early-return).

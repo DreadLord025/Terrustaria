@@ -12244,11 +12244,16 @@ Deviations:
   honey, and the port takes the plan fallback (DW-2.2): the cure is
   conditioned on a water probe distinct from honey
   (`in_water && !in_honey && !in_lava`).
-- **The NPC DoT drain stops at hp в‰¤ 0** вЂ” the C# `GetHurtByDebuff` clamps
-  `life = 1` and finishes the kill with `StrikeNPCNoInteraction(9999)`
-  (`NPC.cs:91880-91887`); the port instead breaks the drain loop at
-  `hp <= 0` and lets the existing hp в‰¤ 0 collect (`world_sim/npcs.rs:38`)
-  run the normal death path (coins/gel drop exactly once).
+- **The NPC DoT drain is a host-side fold of the C# kill** — the C#
+  `GetHurtByDebuff` clamps `life = 1` and finishes the kill with
+  `StrikeNPCNoInteraction(9999)` (`NPC.cs:93142-93149`; a client keeps
+  `life = 1` without the strike); the port clamps to 1 then folds the host's
+  `netMode != 1` instant kill to `hp = 0` (the aiStyle-122 orphan-strike
+  convention, `npc_buffs.rs` `get_hurt_by_debuff`) and keeps the drain loop
+  running (`:93005-93018`), so the existing hp в‰¤ 0 collect
+  (`world_sim/npcs.rs`) runs the normal death path (coins/gel drop once).
+  The `NPCDamageTracker` and combat-text side effects of the C# remain
+  unported.
 - **The player-side DoT drain stops at the first hp в‰¤ 0 crossing** вЂ” the C#
   while-loops keep chunking a dead player until the counter empties (fast
   lane `:19315-19334`, generic `:19357-19385`); the port returns one death

@@ -181,7 +181,7 @@ pub(crate) enum GolfEffect {
         dummy_item_time: Option<i32>,
         cancel_use: bool,
         /// W4-d20 — `player.itemAnimationMax = useAnimation`
-        /// (`AI_198_Flint` `Projectile.cs:52307`). `None` on the golf paths
+        /// (`AI_198_Flint` `Projectile.cs:53207`). `None` on the golf paths
         /// (the helper never writes it).
         item_animation_max: Option<i32>,
     },
@@ -276,15 +276,15 @@ pub(crate) fn ai_golf_ball(
     if result.state == BallState::Resting {
         p.damage = 0;
     }
-    // `:20356-20361` — the state latch, then the spin: the angular velocity
+    // `:20377-20382` — the state latch, then the spin: the angular velocity
     // every tick, plus the velocity term while airborne and moving.
     p.local_ai[1] = ball_state_f32(result.state);
     p.rot += p.local_ai[0];
     if p.vel.y != 0.0 && result.state == BallState::Moving {
         p.rot += p.vel.x * 0.1 + p.vel.y * 0.1;
     }
-    // `:20362-20369` — the pressure-pad probe (the pool runs the wiring
-    // call). `ForcePlateDetection[135]` is null (`ProjectileID.cs:434-520`
+    // `:20383-20390` — the pressure-pad probe (the pool runs the wiring
+    // call). `ForcePlateDetection[135]` is null (`ProjectileID.cs:297`
     // — 135 is unlisted), so `!flag.HasValue` holds. `localAI[1]` was JUST
     // written to the state, so `!= 0` is `state != Resting` — and the outer
     // gate already requires Moving. The C# reads `base.position` AFTER the
@@ -293,22 +293,22 @@ pub(crate) fn ai_golf_ball(
     if result.state == BallState::Moving && p.owner == local_owner && p.local_ai[1] != 0.0 {
         tick.wants_pad_probe = Some((p.pos, p.old_position, p.w, p.h));
     }
-    // `:20370-20373` — CheckSectionsInCaseOwnerIsWatching: MP section
+    // `:20391-20394` — CheckSectionsInCaseOwnerIsWatching: MP section
     // loading, no ported layer (module doc).
     //
     // The listener's reported contacts, in COLLISION order (the engine's
     // sub-step order — `GolfContact`'s doc). The cup capture rides out (the
-    // pool scores it); the toy-breaker kill (`GolfHelper.cs:71-74`) is
+    // pool scores it); the toy-breaker kill (`GolfHelper.cs:73-76`) is
     // `BreaksFromToyBreaker[type] && tile.nactive() && BreaksToys[kind]` —
-    // every golf ball is in the set (`ProjectileID.cs:189`) and the only
-    // BreaksToys tile is 740 (`TileID.cs:479`), so the core listener's
+    // every golf ball is in the set (`ProjectileID.cs:285`) and the only
+    // BreaksToys tile is 740 (`TileID.cs:145`), so the core listener's
     // `BreaksToy` contact is the kill. Both kills flip the C#'s
-    // `projectile.active`, which gates the later dust draws (`:63`/`:75`)
+    // `projectile.active`, which gates the later dust draws (`:65`/`:77`)
     // — replaying in order keeps the stream exact across the engine's
     // `ceil(speed/2)` sub-steps. The CUP kill is the pool's
-    // (`PutBallInCup`'s `:112`, AFTER the scoring reads the live ball), so
+    // (`PutBallInCup`'s `:114`, AFTER the scoring reads the live ball), so
     // the capture only flips the replay-local `alive` flag here; the
-    // toy-breaker kill is immediate (`:73`).
+    // toy-breaker kill is immediate (`:75`).
     let mut alive = p.active;
     for contact in listener.take_contacts() {
         match contact {
@@ -319,8 +319,8 @@ pub(crate) fn ai_golf_ball(
                 normal,
             } => {
                 // The FIRST capture wins: the C#'s `PutBallInCup` kills the
-                // ball (`:112`), so a second capture's `projectile.active`
-                // gate (`:63`) refuses it — but the velocity zeroing still
+                // ball (`:114`), so a second capture's `projectile.active`
+                // gate (`:65`) refuses it — but the velocity zeroing still
                 // ran (the engine already did it).
                 if alive && tick.in_cup.is_none() {
                     tick.in_cup = Some((tile_x, tile_y, impact_point, normal));
@@ -375,32 +375,32 @@ fn ball_state_f32(state: BallState) -> f32 {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct GolfClubTick {
     /// `TryPlacingAGolfBallNearANearbyTee(player.Center)`
-    /// (`Projectile.cs:53342-53345`) — the pool resolves it (it needs the
-    /// player + the inventory + the pool itself). C# calls it synchronously
-    /// BEFORE the release scan (`:53346-53379`); here it is only requested
-    /// and drained after `update` (F416 c1935, module doc).
+    /// (`Projectile.cs:53342-53345`): the gate's result as seen by the
+    /// helper. The aiStyle-150 dispatch performs the placement synchronously
+    /// BEFORE the release scan (`:53346-53379`) and only falls back to
+    /// `GolfEffect::TeePlace` when it did not attempt the placement.
     pub wants_tee_place: bool,
     /// The struck balls, in the C#'s scan order: `(slot, velocity,
     /// rough_land_resistance)` — the pool applies `HitGolfBall`'s
     /// projectile writes + `RecordSwing` per entry (the velocity blend
     /// needs the world + the materials, which the slot arm cannot see).
     pub strikes: Vec<(usize, Vec2, f32)>,
-    /// `player.SetDummyItemTime(frames)` (`Player.cs:4432-4441`) — the
+    /// `player.SetDummyItemTime(frames)` (`Player.cs:4420-4429`) — the
     /// dispatch converts to the app's swing/item-time pair.
     pub dummy_item_time: Option<i32>,
     /// The right-click cancel's `SetItemTime(0)` + the three counter
-    /// zeroes (`Projectile.cs:52515-52518`).
+    /// zeroes (`Projectile.cs:53416-53419`).
     pub cancel_use: bool,
-    /// `player.ChangeDir(direction)` (`:52489`/`:52534`) — the flail
+    /// `player.ChangeDir(direction)` (`:53390`/`:53435`) — the flail
     /// precedent: the facing rides out, the dispatch applies it.
     pub facing: Option<i32>,
-    /// `player.heldProj = whoAmI` (`:52490`/`:52535`) — true on the paths
+    /// `player.heldProj = whoAmI` (`:53391`/`:53436`) — true on the paths
     /// that reach a write (the follow-through's live ticks, the charge
     /// hold); false on the early returns (the orphan kill, the death
     /// tick, the cancel).
     pub writes_held_proj: bool,
     /// The strike arm's cue list, in the C#'s play order: Item1 at the
-    /// player (`:52448`), then one Item126 per struck ball (`:52467`). The
+    /// player (`:53348`), then one Item126 per struck ball (`:53367`). The
     /// slot's `wants_sound` is a single Option — a multi-ball strike would
     /// lose every cue but the last — so the golf arm queues through this
     /// list and the dispatch drains it into the pool's sound queue.
@@ -412,7 +412,7 @@ pub(crate) struct GolfClubTick {
 /// builds this once (the `FlailInputs` pattern).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GolfClubPlayer {
-    /// `player.active` — the port's player presence (`:52420`).
+    /// `player.active` — the port's player presence (`:53320`).
     pub active: bool,
     /// `player.Center`.
     pub center: Vec2,
@@ -420,26 +420,58 @@ pub(crate) struct GolfClubPlayer {
     pub bottom: Vec2,
     /// `player.direction`.
     pub direction: i32,
-    /// `player.channel` (`:52446`).
+    /// `player.channel` (`:53346`).
     pub channel: bool,
-    /// `player.HeldItem.useAnimation` (`:52482`/`:52491`/`:52537`).
+    /// `player.HeldItem.useAnimation` (`:53392`/`:53438`/`:53443`).
     pub use_animation: i32,
     /// `player.HeldItem.type` — `GetClubPropertiesFromGolfHelper`
-    /// (`GolfHelper.cs:326-329`).
+    /// (`GolfHelper.cs:343-346`).
     pub held_item_type: i32,
     /// W4-d20 — `player.MountedCenter` (`AI_198_Flint`'s spawn anchor,
-    /// `Projectile.cs:52254`/`:52257`). The golf helper does not read it.
+    /// `Projectile.cs:53154`/`:53157`). The golf helper does not read it.
     pub mounted_center: Vec2,
     /// W4-d20 — `player.itemRotation` (the flint charge dust's rotation,
-    /// `Projectile.cs:52312`). The golf helper does not read it.
+    /// `Projectile.cs:53212`). The golf helper does not read it.
     pub item_rotation: f32,
 }
 
-/// `AI_150_GolfClubHelper` (`Projectile.cs:52417-52548`) for one slot.
+/// `Projectile.cs:53331-53345` — the tee-placement gate shared by the
+/// aiStyle-150 dispatch (the synchronous placement before the release scan)
+/// and [`ai_golf_club_helper`]: the 500x500 rect centred on the player
+/// (`Utils.CenteredRectangle`, `Utils.cs:961-965` — the (int) truncation of
+/// `center - size/2`) with any ACTIVE local-owned golf ball whose truncated
+/// centre is inside (`flag`), then `!flag && owner == Main.myPlayer &&
+/// ai[0] == 0f`. The orphan-kill gate (`!player.active`) is folded in so a
+/// dead/inactive player never places.
+pub(crate) fn golf_tee_should_place(
+    p: &Projectile,
+    slots: &[Projectile],
+    player: &GolfClubPlayer,
+    local_owner: u8,
+) -> bool {
+    if !player.active {
+        return false;
+    }
+    let rx = (player.center.x - 250.0) as i32;
+    let ry = (player.center.y - 250.0) as i32;
+    for q in slots.iter() {
+        if q.active && q.owner == local_owner && is_a_golf_ball(q.kind as i32) {
+            let (cx, cy) = q.center();
+            let (px, py) = (cx as i32, cy as i32);
+            // `Rectangle.Contains(Point)`: x in [X, X+Width), y likewise.
+            if px >= rx && px < rx + 500 && py >= ry && py < ry + 500 {
+                return false;
+            }
+        }
+    }
+    p.owner == local_owner && p.ai[0] == 0.0
+}
+
+/// `AI_150_GolfClubHelper` (`Projectile.cs:53317-53449`) for one slot.
 ///
 /// `slots` is the pool's full array (the two 1000-slot scans read it);
 /// `mouse_world` is `Main.MouseWorld`, `mouse_right`/`mouse_right_release`
-/// the `Main.mouseRight`/`Main.mouseRightRelease` pair (`:52510`).
+/// the `Main.mouseRight`/`Main.mouseRightRelease` pair (`:53411`).
 /// `local_owner` is `Main.myPlayer`.
 pub(crate) fn ai_golf_club_helper(
     p: &mut Projectile,
@@ -452,44 +484,29 @@ pub(crate) fn ai_golf_club_helper(
     rng: &mut dyn DropRng,
 ) -> GolfClubTick {
     let mut tick = GolfClubTick::default();
-    // `:52419-52424` — the orphan kill.
+    // `:53319-53324` — the orphan kill.
     if !player.active {
         p.active = false;
         p.time_left = 0;
         return tick;
     }
-    // `:52425-52430` — the flipped-gravity kill: gravDir is 1 in the port
+    // `:53325-53330` — the flipped-gravity kill: gravDir is 1 in the port
     // (module doc), unreachable.
     //
-    // `:52431-52445` — the nearby-ball scan: a 500x500 rect centred on the
-    // player (`Utils.CenteredRectangle`, `Utils.cs:947-950` — the (int)
-    // truncation of `center - size/2`), any ACTIVE local-owned golf ball
-    // whose truncated centre point is inside. With none, the helper tees
-    // a fresh ball (ai[0] == 0 only).
-    let rx = (player.center.x - 250.0) as i32;
-    let ry = (player.center.y - 250.0) as i32;
-    let mut near_ball = false;
-    for q in slots.iter() {
-        if q.active && q.owner == local_owner && is_a_golf_ball(q.kind as i32) {
-            let (cx, cy) = q.center();
-            let (px, py) = (cx as i32, cy as i32);
-            // `Rectangle.Contains(Point)`: x in [X, X+Width), y likewise.
-            if px >= rx && px < rx + 500 && py >= ry && py < ry + 500 {
-                near_ball = true;
-                break;
-            }
-        }
-    }
-    // `Projectile.cs:53342-53345` — `if (!flag && owner == Main.myPlayer &&
-    // ai[0] == 0f) player.TryPlacingAGolfBallNearANearbyTee(Main.player
-    // [owner].Center);` The arm cannot spawn synchronously here (no pool /
-    // world / inventory handle), so the placement is queued for the
-    // world-sim pass after `update`: the fresh tee ball is not in `slots`
-    // for the `:53346-53379` release scan below (F416 c1935, module doc).
-    if !near_ball && p.owner == local_owner && p.ai[0] == 0.0 {
+    // `:53331-53345` — the nearby-ball scan + tee gate (`if (!flag && owner
+    // == Main.myPlayer && ai[0] == 0f) player.TryPlacingAGolfBallNearANearby
+    // Tee(Main.player[owner].Center);`). The C# places the ball synchronously
+    // BEFORE the release scan (`:53346-53379`); the aiStyle-150 dispatch
+    // performs that placement first ([`golf_tee_should_place`] +
+    // [`try_place_golf_ball_near_tee`]) and clones the scan view after it,
+    // so a fresh tee ball is in `slots` here and this gate is false (it can
+    // be struck by this tick's scan), exactly as in C#. If the placement
+    // failed (no reachable tee) or the helper is driven directly (tests),
+    // the gate reports the pending request.
+    if golf_tee_should_place(p, slots, &player, local_owner) {
         tick.wants_tee_place = true;
     }
-    // `:52446-52478` — the release strike: the channel let go while still
+    // `:53346-53379` — the release strike: the channel let go while still
     // charging. SoundID.Item1 plays (the cue rides the tick's `sounds`
     // list — the S1-E-21h queue), then EVERY active owned golf ball that
     // passes `ValidateShot` is struck — the scan does NOT break on the
@@ -626,7 +643,7 @@ pub(crate) fn ai_golf_club_helper(
     tick
 }
 
-/// `GolfHelper.HitGolfBall` (`GolfHelper.cs:434-457`) — the projectile
+/// `GolfHelper.HitGolfBall` (`GolfHelper.cs:451-474`) — the projectile
 /// half. The velocity blend is `tr_core::golf::hit_golf_ball_velocity`
 /// (REUSED); this applies it plus the four projectile writes and the
 /// `GolfState.RecordSwing` (`:448-455`). `who_am_i` is the slot index (the
@@ -668,7 +685,7 @@ pub(crate) fn strike_golf_ball(
     });
 }
 
-/// `Player.GetPreferredGolfBallToUse` (`Player.cs:49739-49770`): the held
+/// `Player.GetPreferredGolfBallToUse` (`Player.cs:50358-50389`): the held
 /// item's golf-ball shoot wins, then the armour slots 19..0 (the port's
 /// `equipped` kinds — `GetEffectiveArmor`'s loadout fold is the port's
 /// direct slot), then the first golf-ball shoot in the 50 inventory slots.
@@ -703,7 +720,7 @@ pub(crate) fn preferred_golf_ball(
 }
 
 /// The tee-placement decision — the RNG-free half of
-/// `Player.TryPlacingAGolfBallNearANearbyTee` (`Player.cs:49677-49737`):
+/// `Player.TryPlacingAGolfBallNearANearbyTee` (`Player.cs:50296-50356`):
 /// the ±2-tile tee scan around `place_position` (the INNER loop breaks on
 /// the first tee per column — at most one candidate per i), the nearest
 /// candidate to `mouse_world` (the `num3 == -1f || num4 < num3` pick — the
@@ -764,7 +781,7 @@ pub(crate) fn tee_placement_target(
 }
 
 /// The full tee placement — the pool-side resolver: the decision above,
-/// then the C#'s effects (`Player.cs:49724-49733`): EVERY owned golf ball
+/// then the C#'s effects (`Player.cs:50343-50352`): EVERY owned golf ball
 /// dies (no `active` gate — the C# loop tests type+owner only, and
 /// `Kill()` on an inactive slot is a no-op), then the preferred ball
 /// spawns at `(x*16 + 8.5, y*16 + 6)` with zero velocity, damage 0,
@@ -772,7 +789,7 @@ pub(crate) fn tee_placement_target(
 /// fired (the C# `result`).
 ///
 /// The spawn is centre-anchored (`NewProjectile` subtracts half the box,
-/// `Projectile.cs:10876-10877`), so the port's top-left spawn subtracts
+/// `Projectile.cs:10943-10944`), so the port's top-left spawn subtracts
 /// the row's half-box.
 pub(crate) fn try_place_golf_ball_near_tee(
     pool: &mut ProjectilePool,
@@ -813,7 +830,7 @@ pub(crate) fn try_place_golf_ball_near_tee(
 
 /// `TileReachCheckSettings.Simple.GetTileRegion`
 /// (`TileReachCheckSettings.cs:20-54`, `:81-85`) + the caller's clamp
-/// (`Player.cs:49680-49683`): the player's tile box widened by the reach
+/// (`Player.cs:50299-50302`): the player's tile box widened by the reach
 /// (min(tileRange, 20)), clamped to [10, maxTiles-10]. `tile_range_x/y`
 /// are `Player.tileRangeX/Y` (the port's accessors).
 pub(crate) fn simple_tee_reach(
@@ -907,7 +924,7 @@ pub(crate) fn emit_golf_ball_explosion_draws(
     (2, 129, center.x, center.y, 0.0, 1.0)
 }
 
-/// `PutBallInCup_TextAndEffects` (`GolfHelper.cs:115-123`): the hole-in-one
+/// `PutBallInCup_TextAndEffects` (`GolfHelper.cs:117-135`): the hole-in-one
 /// / stroke-count chat line. `numberOfHits == 0` prints nothing (the tee
 /// ball dropped in untouched). The explosion's draws run only when the
 /// line prints. Returns the chat text (`None` = silent) and the cue.
@@ -1158,7 +1175,7 @@ pub(crate) fn try_place_golf_ball_near_tee_parts(
     placed
 }
 
-/// `GetPreferredGolfBallToUse`'s inventory reads (`Player.cs:49739-49770`):
+/// `GetPreferredGolfBallToUse`'s inventory reads (`Player.cs:50358-50389`):
 /// the selected slot's shoot, the 20 equipped kinds' shoots, the 50
 /// inventory slots' shoots — all resolved through the registry (an empty
 /// slot reads shoot 0, the C#'s `IsAir` refusal).
@@ -1291,7 +1308,7 @@ mod tests {
         assert!(!p.net_update, "no netUpdate in netMode 0");
     }
 
-    /// `GolfHelper.cs:434-457` — the strike writes: timeLeft 18000, the
+    /// `GolfHelper.cs:451-474` — the strike writes: timeLeft 18000, the
     /// negative ai[1] reset then ++, localAI[1] = 1, the material-dampened
     /// velocity, and RecordSwing's fresh-record-on-first-hit.
     #[test]
@@ -1324,7 +1341,7 @@ mod tests {
         assert_eq!(
             p.vel,
             Vec2::new(5.0, 0.0),
-            "rough 0 fully applies the half club dampening (GolfHelper.cs:457-460)"
+            "rough 0 fully applies the half club dampening (GolfHelper.cs:459-460)"
         );
         // The swing recorded: a second strike from 160 px away scores
         // (160/16)/(1+2) = 3 at the full timer.
@@ -1346,7 +1363,7 @@ mod tests {
         assert_eq!(state.get_golf_ball_score(&snap), 3);
     }
 
-    /// `Player.cs:49739-49770` — the preference order: held > armour
+    /// `Player.cs:50358-50389` — the preference order: held > armour
     /// (19..0) > inventory (0..49), default 721.
     #[test]
     fn the_preferred_ball_follows_the_csharp_scan_order() {
@@ -1369,7 +1386,7 @@ mod tests {
         assert_eq!(preferred_golf_ball(10, &armor, &inv), 721);
     }
 
-    /// `Player.cs:49691-49707` — the tee scan's inner break: one candidate
+    /// `Player.cs:50310-50326` — the tee scan's inner break: one candidate
     /// per column; the nearest-to-mouse pick; the reach box refusal.
     #[test]
     fn the_tee_scan_breaks_per_column_and_picks_the_nearest() {
@@ -1396,7 +1413,7 @@ mod tests {
         assert_eq!(t, None);
     }
 
-    /// `Projectile.cs:10932-10955` — the 11th damage-0 owned ball kills
+    /// `Projectile.cs:10996-11017` — the 11th damage-0 owned ball kills
     /// the lowest-timeLeft one; damage > 0 balls never cull.
     #[test]
     fn the_eleventh_ball_culls_the_oldest() {
@@ -1550,17 +1567,30 @@ mod tests {
     }
 
     /// `GolfHelper.cs:166-226` — the explosion's draw count, pinned by a
-    /// mirrored stream: 12 + 1 + 1 + per-spoke(1 + 1 + 2·count) + 5 + 1 +
-    /// 14 draws. The f32 ring steps are the C#'s own accumulation.
+    /// mirrored stream: every `Dust.NewDustPerfect` adds the six internal
+    /// `NewDust(Position, 0, 0, ...)` draws (`Dust.cs:177-197`) BEFORE the
+    /// explicit colour/vector draws. The f32 ring steps are the C#'s own
+    /// accumulation.
     #[test]
     fn the_cup_explosion_draws_mirror_the_csharp_stream() {
         let mut live = UnifiedRandom::new(42);
         let _ = emit_golf_ball_explosion_draws(Vec2::new(100.0, 100.0), &mut live);
         let mut witness = UnifiedRandom::new(42);
+        // The six `NewDust(Position, 0, 0, ...)` draws of one
+        // `Dust.NewDustPerfect` (`Dust.cs:177-182`, `:197`).
+        let dust = |w: &mut UnifiedRandom| {
+            let _ = w.next_max(1);
+            let _ = w.next_max(1);
+            let _ = w.next_range(-20, 21);
+            let _ = w.next_range(-20, 21);
+            let _ = w.next_max(3);
+            let _ = w.next_range(-20, 21);
+        };
         // The 0.085 ring: f32 accumulation — 12 iterations (0.085·11 =
-        // 0.935 < 1, 0.085·12 = 1.02 ≥ 1).
+        // 0.935 < 1, 0.085·12 = 1.02 ≥ 1); dust then colour.
         let mut n = 0.0f32;
         while n < 1.0 {
+            dust(&mut witness);
             let _ = witness.next_float();
             n += 0.085;
         }
@@ -1570,18 +1600,21 @@ mod tests {
             let count = witness.next_range(5, 22);
             let _ = witness.next_float();
             for _ in 0..count {
+                dust(&mut witness);
                 let _ = witness.next_float();
                 let _ = witness.next_float();
             }
         }
         let mut n = 0.0f32;
         while n < 1.0 {
+            dust(&mut witness);
             let _ = witness.next_float();
             n += 0.2;
         }
         let _ = witness.next_float(); // NextFloatDirection
         let mut n = 0.0f32;
         while n < 1.0 {
+            dust(&mut witness);
             let _ = witness.next_float();
             let _ = witness.next_float();
             n += 0.15;
@@ -1589,7 +1622,7 @@ mod tests {
         assert_eq!(live, witness, "the explosion's draws replay identically");
     }
 
-    /// `Projectile.cs:52446-52478` — the release strike: one
+    /// `Projectile.cs:53346-53379` — the release strike: one
     /// NextFloatDirection per struck ball, the ai[0]/ai[1] transition, and
     /// the out-of-box ball is NOT struck (ValidateShot's legality box).
     #[test]
@@ -1635,13 +1668,23 @@ mod tests {
         assert_eq!(tick.sounds.len(), 2, "Item1 + one Item126");
         assert_eq!(tick.sounds[0], (2, 1, 500.0, 521.0, 0.0, 1.0), "Item1 at player.Center");
         assert_eq!(tick.sounds[1], (2, 126, 510.0, 540.0, 0.0, 1.0), "Item126 at the ball");
-        // Exactly ONE NextFloatDirection on the stream (the near ball).
+        // ONE NextFloatDirection per struck ball, then the 10-dust ring's
+        // six internal `NewDust` draws per `Dust.NewDustPerfect`
+        // (`Projectile.cs:53357-53366`).
         let mut witness = UnifiedRandom::new(7);
         let _ = witness.next_float();
-        assert_eq!(rng, witness, "one draw per struck ball");
+        for _ in 0..10 {
+            let _ = witness.next_max(1);
+            let _ = witness.next_max(1);
+            let _ = witness.next_range(-20, 21);
+            let _ = witness.next_range(-20, 21);
+            let _ = witness.next_max(3);
+            let _ = witness.next_range(-20, 21);
+        }
+        assert_eq!(rng, witness, "one NextFloatDirection + 10 dust rings per struck ball");
     }
 
-    /// `Projectile.cs:52479-52497` — the follow-through dies at
+    /// `Projectile.cs:53380-53398` — the follow-through dies at
     /// useAnimation + 30 and the dummy time floors at 2.
     #[test]
     fn the_follow_through_dies_at_use_animation_plus_thirty() {
@@ -1687,7 +1730,7 @@ mod tests {
         assert_eq!(helper.time_left, 0);
     }
 
-    /// `Projectile.cs:52536-52547` — the charge counter wraps at
+    /// `Projectile.cs:53437-53448` — the charge counter wraps at
     /// useAnimation*4*3 back to useAnimation*4, and the dummy time is
     /// useAnimation + min(useAnimation*4, ai[1]).
     #[test]
@@ -1804,7 +1847,7 @@ mod tests {
         let mut other = ball(GOLF_BALL, 700.0, 500.0);
         other.owner = 1;
         let (text, cue, wire) = put_ball_in_cup(
-            &mut other, 3, (31, 31), &mut state, &mut score, "Tester", 0, 0.0, &mut rng,
+            &mut other, 3, (31, 31), &mut state, &mut score, "Tester", 0, None, 0.0, &mut rng,
         );
         assert_eq!((text, cue, wire), (None, None, None), "the local-owner gate refuses");
         assert!(!other.active, "the unconditional kill");

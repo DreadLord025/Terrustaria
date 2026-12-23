@@ -571,6 +571,19 @@ pub fn object_drop(tile: u16, style: i32) -> Option<u16> {
         87 => st::get_item_drop_pianos(style),
         // `GetItemDrop_Dressers` (`:49855-50037`).
         88 => crate::chest::get_item_drop_dressers(style),
+        // `GetCampfireItemDrop(style)` (`WorldGen.cs:50039-50074`) — the
+        // `KillTile_GetItemDrops` large-object arm for the campfire 215
+        // (`:64613-64616`).
+        215 => match style {
+            0 => 966,
+            1..=5 => (3046 + style - 1) as u16,
+            6 => 3723,
+            7 => 3724,
+            8..=13 => (4689 + style - 8) as u16,
+            14 => 5299,
+            15 => 5357,
+            _ => 966,
+        },
         // `GetItemDrop_Candelabras` (`:40254-40433`).
         100 => st::get_item_drop_candelabras(style),
         // `GetItemDrop_Clocks` (`:40089-40167`).

@@ -1334,6 +1334,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 if p.channel {
                     p.channel = false;
                     p.channel_item = 0;
+                    p.channel_prefix = 0;
                     p.channel_target = Vec2::ZERO;
                 }
             }
@@ -1446,10 +1447,11 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         // tick's velocity, exactly the C# order. The counters are not
         // ResetEffects fields, so the later `update_with_grapple` clear
         // block does not touch them.
-        {
-            let item_animation = (app.swing * 60.0).round() as i32;
-            super::editing::kites::afk_counter_tick(app, item_animation, control_torch);
-        }
+        // a4 p00992 c26602/c26603 — the afk counter's ONE tick lives in
+        // `Player::update_with_grapple_pooled` (the C# `:25678` slot, after
+        // the controls land and after `ResetEffects`); this pre-borrow
+        // duplicate ticked the counter twice and read the previous tick's
+        // control flags.
     }
 
     // W4-g11 — the `Player.Teleport` effect pair, collected the same way (the

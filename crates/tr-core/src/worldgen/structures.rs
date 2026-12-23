@@ -3838,7 +3838,12 @@ pub(crate) fn pass_traps(
         }
     }
     // `:18909-18914`: restore boulder solidity + placingTraps=false +
-    // tileSolid[379]=true — all pass-local/UI state, no tile writes.
+    // tileSolid[379]=true — all pass-local/UI state, no tile writes. The
+    // live `Main.tileSolid[484]` slot follows the no-traps
+    // `SetBoulderSolidity(solid: true)` (`:18909-18912`).
+    if seeds.no_traps {
+        world.tile_solid_484 = true;
+    }
 }
 
 // ============================================================================
@@ -4098,6 +4103,9 @@ pub(crate) fn pass_piles(world: &mut World, layers: &Layers, rng: &mut super::Rn
     }
     let no_traps = opts.flags.contains(SeedFlags::NO_TRAPS);
     let skyblock = opts.flags.contains(SeedFlags::SKYBLOCK);
+    // `:18933` — the pass head's `Main.tileSolid[484] = false` (the live
+    // slot mirror; the pass-local `PILE_NONSOLID` window carries the reads).
+    world.tile_solid_484 = false;
     let world_surface = layers.world_surface;
     // oceanLevel (`WorldGen.cs:10963-10974` reads `WorldGen.oceanLevel` =
     // `(worldSurface + rockLayer)/2 + 40`, the C2/evil.rs convention).
@@ -4659,7 +4667,9 @@ pub(crate) fn pass_piles(world: &mut World, layers: &Layers, rng: &mut super::Rn
     }
     // `:19608-19619`: the solidity restores (190/192/196/189/717-719/202/
     // 225/460/379 + SetBoulderSolidity(true)) — pass-local state, no tile
-    // writes; the port's TILE_SOLID is static.
+    // writes; the port's TILE_SOLID is static. The live `Main.tileSolid[484]`
+    // slot follows `SetBoulderSolidity(solid: true)` (`:19619`).
+    world.tile_solid_484 = true;
 }
 
 #[cfg(test)]

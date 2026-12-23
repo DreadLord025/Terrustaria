@@ -95,8 +95,9 @@
 //!   `AssetInitializer.cs`, plus the `Colors.cs`/`Lighting.cs`/`Player.cs`/
 //!   `PlayerInput.cs`/`WorldGen.cs` references).
 //! * c2229: the box/outline light bytes go through [`light_color_bytes`]
-//!   with the non-blind fold (`false`) — the blind flag (`Lighting.cs:109-116`)
-//!   needs `app/frame/draw.rs` to thread `player.blind`. The locked-direction
+//!   with `player[myPlayer].blind` (`Lighting.cs:109-116`) threaded from
+//!   `app/frame/draw.rs` — `GlobalBrightness` is 1.0 under Darkness, 1.2
+//!   otherwise. The locked-direction
 //!   arrow gate + geometry is ported in [`smart_cursor_locked_arrow`]
 //!   (`Main.cs:47882-47897`, tested); the draw branch still needs
 //!   `App.smart_cursor.locked_desired_direction` threaded from `draw.rs` and
@@ -175,9 +176,9 @@ pub(crate) fn selection_glow_color_bytes(selected: bool, avg: i32) -> [u8; 4] {
     }
 }
 
-/// The `GetTileOutlineInfo` result + the `:1404-1408` draw arguments: the
+/// The `GetTileOutlineInfo` result + the `:1422-1428` draw arguments: the
 /// `HighlightMask[type]` sheet name, the framed source rect and the tint.
-/// Position/centring reuse the tile's own `vector` maths (the `:1407`
+/// Position/centring reuse the tile's own `vector` maths (the `:1427`
 /// anchor is the plain `tileTop` anchor, NOT the half-brick-shifted one).
 pub(crate) struct OutlineQuad {
     /// `TextureAssets.HighlightMask[typeCache]` —
@@ -255,11 +256,8 @@ pub(crate) fn scale_rgba(c: [u8; 4], scale: f32) -> [u8; 4] {
 }
 
 /// `Lighting.GlobalBrightness` (`Lighting.cs:109-116`): 1.2, or 1.0 while
-/// `Main.player[Main.myPlayer].blind` (the Darkness buff).
-///
-/// F587 c2229 (a16-169): `blind` is not an input of the outline pass yet
-/// (`app/frame/draw.rs` would have to thread `player.blind`), so the two
-/// call sites keep the explicit non-blind `false` fold.
+/// `Main.player[Main.myPlayer].blind` (the Darkness buff); the outline pass
+/// receives it as `player_blind` from `app/frame/draw.rs`.
 pub(crate) fn global_brightness(blind: bool) -> f32 {
     if blind {
         1.0
@@ -437,7 +435,7 @@ fn smart_cursor_box_pos(
 /// pass's scan-instead-of-registry convention), resolve each cell's
 /// `TileDrawData` through the same chain the tile pass uses
 /// (`tiles.rs:653-734`: `draw_data` → `apply_world_corrections` →
-/// `case_draw_data` → `apply_cases_a`) and push the `:1404-1408` quad into
+/// `case_draw_data` → `apply_cases_a`) and push the `:1422-1428` quad into
 /// the always-rebuilt world-effect range (screen space, the `pylons.rs`
 /// convention — the G6-cached world range and its key stay untouched).
 /// Returns the quad count.
@@ -468,6 +466,8 @@ pub(crate) fn draw_tile_outlines(
     weather: &tr_core::growth::WeatherCtx,
     player_dead: bool,
     hide_ui: bool,
+    player_blind: bool,
+    chests: &[crate::chest::WorldChest],
     temporary_animations: &crate::drawdata_cases_b::TemporaryAnimations,
 ) -> u32 {
     draw_tile_outlines_with_chests(
@@ -489,7 +489,8 @@ pub(crate) fn draw_tile_outlines(
         weather,
         player_dead,
         hide_ui,
-        &[],
+        player_blind,
+        chests,
         temporary_animations,
     )
 }
@@ -497,7 +498,7 @@ pub(crate) fn draw_tile_outlines(
 /// [`draw_tile_outlines`] with the live `Main.chest[]` store
 /// (`App.world_chests`) for `CacheSpecialDraws_Part2`'s BasicChest block
 /// (`TileDrawing.cs:1002`, `:4321-4363`): the lid frame shifts `addFrY` by
-/// +38/+76 and the bottom row sets `tileHeight = 18`, feeding the `:1406`
+/// +38/+76 and the bottom row sets `tileHeight = 18`, feeding the `:1424`
 /// outline rect (`tileFrameX + addFrX`, `tileFrameY + addFrY`, width,
 /// height). The `chest_positions` map is the per-pass `_chestPositions`
 /// cache, the `render/tiles.rs:1354` convention.
@@ -528,6 +529,9 @@ pub(crate) fn draw_tile_outlines_with_chests(
     // refusal (`Main.cs:4161`, `if (hideUI) return false;`): the outline is
     // suppressed while the UI is hidden (the F11 toggle).
     hide_ui: bool,
+    // `Main.player[Main.myPlayer].blind` (`Lighting.cs:109-116`) —
+    // `GlobalBrightness` drops to 1.0 under the Darkness debuff.
+    player_blind: bool,
     // `Main.chest[]` (`App.world_chests`) — the BasicChest lid-frame input.
     chests: &[crate::chest::WorldChest],
     temporary_animations: &crate::drawdata_cases_b::TemporaryAnimations,
@@ -541,21 +545,20 @@ pub(crate) fn draw_tile_outlines_with_chests(
     // The box draws BEFORE the outline (it is a separate, always-on overlay;
     // the smart-interact ring only exists when a coords list is filled).
     let mut quads = 0u32;
+    // `Main.DrawSmartCursor` opens its own `spriteBatch.Begin(... ZoomMatrix)`
+    // AFTER the world (`Main.cs:47854-47855`), so the box draws ABOVE the
+    // outline (which stays in the tile batch, `TileDrawing.cs:1427`). The
+    // box quads are collected here and pushed AFTER the outline loop.
+    let mut box_quads: Vec<([f32; 2], [f32; 2], [f32; 4])> = Vec::new();
     if state.smart_cursor_showing && !player_dead {
         let tx = state.smart_cursor_x;
         let ty = state.smart_cursor_y;
         // `Lighting.GetColor(Main.SmartCursorX, Main.SmartCursorY)` (`:47864`)
         // as XNA bytes — `GetColor` multiplies by `GlobalBrightness`
         // before the `* 255` trunc (`Lighting.cs:222-250`). `GlobalBrightness`
-        // drops to 1.0 while `player[myPlayer].blind` (`Lighting.cs:109-116`);
-        // blind is not an input of this pass, so the non-blind fold stands
-        // (F587 c2229 a16-169 — cross-file seam in `app/frame/draw.rs`).
+        // drops to 1.0 while `player[myPlayer].blind` (`Lighting.cs:109-116`).
         let cell = light.get(tx, ty);
-        let cell_bytes = light_color_bytes(cell, false);
-        // `TextureAssets.MagicPixel` is a 1x1 white texture (`:47865`'s
-        // `Rectangle(0, 0, 1, 1)`); the renderer's `white_uv()` is its
-        // untextured-quad stand-in.
-        let white_uv = r.white_uv();
+        let cell_bytes = light_color_bytes(cell, player_blind);
         for (off, size, color) in smart_cursor_box_quads(cell_bytes) {
             // `:47856-47859`: `vector = new Vector2(SmartCursorX,
             // SmartCursorY) * 16 - Main.screenPosition` in the
@@ -565,22 +568,27 @@ pub(crate) fn draw_tile_outlines_with_chests(
             // `:47860-47863`: the `gravDir == -1` Y flip is unreachable — the
             // port's gravDir is always 1 (`player.rs:729`).
             let pos = smart_cursor_box_pos(tx, ty, off, camera, zoom, screen);
-            r.push_fx_sprite_rot(
+            box_quads.push((
                 pos,
                 [size[0] * zoom, size[1] * zoom],
-                white_uv,
                 [
                     color[0] as f32 / 255.0,
                     color[1] as f32 / 255.0,
                     color[2] as f32 / 255.0,
                     color[3] as f32 / 255.0,
                 ],
-                0.0,
-            );
-            quads += 1;
+            ));
         }
     }
     if state.coords.is_empty() {
+        // `TextureAssets.MagicPixel` is a 1x1 white texture (`:47865`'s
+        // `Rectangle(0, 0, 1, 1)`); the renderer's `white_uv()` is its
+        // untextured-quad stand-in.
+        let white_uv = r.white_uv();
+        for (pos, size, color) in box_quads {
+            r.push_fx_sprite_rot(pos, size, white_uv, color, 0.0);
+            quads += 1;
+        }
         return quads;
     }
     let area = HighlightArea {
@@ -682,10 +690,10 @@ pub(crate) fn draw_tile_outlines_with_chests(
         // `Lighting.GetColor(x, y)` (`TileDrawing.cs:879`) as XNA bytes —
         // the `cell_bytes` convention (`tiles.rs:725-730`), the RAW light
         // with `GlobalBrightness` (`Lighting.cs:222-250`) before the trunc.
-        // Same non-blind fold as the smart-cursor box above (F587 c2229
-        // a16-169).
+        // The blind fold is the caller's `player[myPlayer].blind`
+        // (`Lighting.cs:109-116`).
         let cell = light.get(x, y);
-        let cell_bytes = light_color_bytes(cell, false);
+        let cell_bytes = light_color_bytes(cell, player_blind);
         // The glow result is discarded here (the outline pass draws none), so
         // the disco/tile-frame inputs are the neutral/first-frame values.
         let _glow = crate::drawdata_cases_a::apply_cases_a(
@@ -705,7 +713,7 @@ pub(crate) fn draw_tile_outlines_with_chests(
         // and BEFORE the source rectangle. The BasicChest block
         // (`:4321-4363`) shifts `addFrY` by +38/+76 for the open lid
         // (`Main.chest[].frame == 1/2`) and clamps the bottom row
-        // (`num2 != 0`) to `tileHeight = 18`; the `:1406` outline rect
+        // (`num2 != 0`) to `tileHeight = 18`; the `:1424` outline rect
         // reads `tileFrameY + addFrY` and `tileHeight` after this step.
         // Same block as the tile pass (`render/tiles.rs:1751-1772`).
         if tr_core::drawdata_furniture::is_basic_chest(tile.kind) {
@@ -745,7 +753,7 @@ pub(crate) fn draw_tile_outlines_with_chests(
         ) else {
             continue;
         };
-        // `:1407` — the plain tileTop anchor: `x*16 - (width-16)/2`,
+        // `:1427` — the plain tileTop anchor: `x*16 - (width-16)/2`,
         // `y*16 + tileTop` (NO half-brick shift, NO draw_dx/dy nudge —
         // the C# tail builds its own vector, not `DrawSingleTile`'s).
         let pos = [
@@ -773,6 +781,13 @@ pub(crate) fn draw_tile_outlines_with_chests(
             c,
             0.0,
         );
+        quads += 1;
+    }
+    // The smart-cursor box flush (`Main.cs:47854-47855`, a spriteBatch opened
+    // after the world): pushed AFTER the outline quads so it draws above them.
+    let white_uv = r.white_uv();
+    for (pos, size, color) in box_quads {
+        r.push_fx_sprite_rot(pos, size, white_uv, color, 0.0);
         quads += 1;
     }
     quads
@@ -829,7 +844,7 @@ mod w4_g86_tests {
     }
 
     /// The crimson columns (fx 54/72/90) keep the outline; the rect rides
-    /// the resolved frame + addFr (`:1406`), full 18-px height.
+    /// the resolved frame + addFr (`:1424`), full 18-px height.
     #[test]
     fn w4_g86_the_crimson_columns_outline_with_the_framed_rect() {
         let a = area(&[(5, 5)], &[(5, 5)]);
@@ -840,7 +855,8 @@ mod w4_g86_tests {
         assert_eq!(q.color, [120, 120, 40, 120]);
     }
 
-    /// The ≤10 average-light refusal (`:4483`): 10 refuses, 11 passes;
+    /// The ≤10 average-light refusal (`:4522-4523` in `GetTileOutlineInfo`):
+    /// 10 refuses, 11 passes;
     /// the average is the INTEGER third (30+30+31)/3 = 30, not 30.33.
     #[test]
     fn w4_g86_the_dark_cell_refuses_at_ten_and_the_average_truncates() {
