@@ -881,7 +881,8 @@ mod tests {
         // `Chest.NearOtherChests(x-1, y-1)`'s 50×16 window around the
         // bottom-left anchor: a basic chest inside it refuses the place
         // when `notNearOtherChests` is set. Plant one inside the window
-        // of the (49, 62) anchor — centre (48, 62), x 23..72 / y 54..61.
+        // of the (49, 62) anchor — centre (48, 62), x 23..72 / y 54..69
+        // (`Chest.cs:541-543`: `i < x + 25`, `j < y + 8`).
         let mut world = pocket_world();
         let c = world.index(45, 60);
         world.tiles[c].kind = 21;
@@ -902,6 +903,22 @@ mod tests {
             20.0, 200.0, flags(), 500, 0, &mut hell, &[], &mut Rng(42),
         );
         assert!(p2.is_some(), "notNearOtherChests=false ignores the window");
+        // Boundary cells of `NearOtherChests(48, 62)`: x 23..=72, y 54..=69.
+        let probe = |cx: i32, cy: i32| {
+            let mut w = pocket_world();
+            let idx = w.index(cx, cy);
+            w.tiles[idx].kind = 21;
+            w.tiles[idx].flags |= FLAG_ACTIVE;
+            near_other_chests(&w, 48, 62)
+        };
+        for (x, y, hit) in [
+            (23, 62, true), (22, 62, false),
+            (72, 62, true), (73, 62, false),
+            (48, 54, true), (48, 53, false),
+            (48, 69, true), (48, 70, false),
+        ] {
+            assert_eq!(probe(x, y), hit, "NearOtherChests(48, 62) at ({x}, {y})");
+        }
     }
 
     #[test]

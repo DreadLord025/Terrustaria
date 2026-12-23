@@ -1,7 +1,7 @@
 //! The tag-damage system — `Player.TagEffectStack` and its per-NPC state
 //! (`Terraria/GameContent/Items/TagEffectStack.cs`, `TagEffectState.cs`), the
 //! tagged-hit math (`Projectile.cs:12876-12888`, `TagDamageChanges.cs`) and
-//! the vanilla tag table's consumers (`ItemID.cs:1473-1580`).
+//! the vanilla tag table's consumers (`ItemID.cs:1311-1419`).
 //!
 //! The marks ride the *player*, like the C#: a whip hit tags the NPC in the
 //! player's stack, and the summon/sentry shots that hit a tagged NPC take
@@ -24,12 +24,12 @@ use tr_core::loot::DropRng;
 /// `Main.maxNPCs`' index space as the pool's local immunity uses it
 /// (`Projectile.cs`'s `localNPCImmunity = new int[Main.maxNPCs]`).
 pub const NPC_INDEX_MAX: usize = 256;
-/// `TagEffectStack.MaxEffects` (`TagEffectStack.cs:142`).
+/// `TagEffectStack.MaxEffects` (`TagEffectStack.cs:8`).
 pub const MAX_EFFECTS: usize = 5;
-/// `Player.maxTagEffects`'s default (`Player.cs:18517`, re-set by the
-/// accessories in `ResetEffects` — M3-EQUIP).
+/// `Player.maxTagEffects`'s default (`Player.cs:18618`, `ResetEffects`; the
+/// accessories add in `UpdateEquips` — M3-EQUIP).
 pub const MAX_TAG_EFFECTS_DEFAULT: usize = 1;
-/// `Player.tagEffectDuration`'s default (`Player.cs:18518`).
+/// `Player.tagEffectDuration`'s default (`Player.cs:18619`).
 pub const TAG_EFFECT_DURATION_DEFAULT: f32 = 1.0;
 
 /// One active tag effect — `TagEffectState.cs`. The two int arrays are the
@@ -73,9 +73,9 @@ pub struct TagEffectStack {
     /// `_effectStates` — the 5 slots, `_activeEffectCount` of them live.
     states: [Option<TagEffectState>; MAX_EFFECTS],
     active: usize,
-    /// `Player.maxTagEffects` (`Player.cs:1204`; the default 1).
+    /// `Player.maxTagEffects` (`Player.cs:1190`; the default 1).
     max_tag_effects: usize,
-    /// `Player.tagEffectDuration` (`Player.cs:1206`; the default 1f).
+    /// `Player.tagEffectDuration` (`Player.cs:1192`; the default 1f).
     tag_effect_duration: f32,
     /// `WhipTagEffect.OnRemovedFromPlayer` (`WhipTagEffect.cs:37-43`) buff
     /// ids of the effects `Deactivate`d by [`Self::limit_active`]
@@ -103,17 +103,17 @@ impl Default for TagEffectStack {
 }
 
 impl TagEffectStack {
-    /// `Player.maxTagEffects` / `Player.tagEffectDuration` (`Player.cs:1204`/
-    /// `:1206`) — the stack reads them off its owner every `Update`/`TrySet…`;
+    /// `Player.maxTagEffects` / `Player.tagEffectDuration` (`Player.cs:1190`/
+    /// `:1192`) — the stack reads them off its owner every `Update`/`TrySet…`;
     /// the port folds them in through this seam (the `ResetEffects` base
-    /// 1/1f and the accessory adds, `Player.cs:12970-12984`).
+    /// 1/1f and the accessory adds, `Player.cs:13059-13069`).
     pub fn set_player_caps(&mut self, max_tag_effects: usize, tag_effect_duration: f32) {
         self.max_tag_effects = max_tag_effects;
         self.tag_effect_duration = tag_effect_duration;
     }
 
     /// `Player.ResetEffects`' `maxTagEffects = 1` / `tagEffectDuration = 1f`
-    /// (`Player.cs:18517-18518`): the C# stack reads the PLAYER's fields
+    /// (`Player.cs:18618-18619`): the C# stack reads the PLAYER's fields
     /// live (`TagEffectStack.cs:47`, `:133`, `TagEffectState.cs:64`); the
     /// port keeps copies on the stack, so the reset syncs them here
     /// (S1-P-i27 — same seam as i24's `set_player_caps`, kept for the i27
@@ -122,8 +122,8 @@ impl TagEffectStack {
         self.set_player_caps(max_tag_effects, tag_effect_duration);
     }
 
-    /// The `UpdateEquips` fold's per-accessory adds (`Player.cs:12974`,
-    /// `:12978`, `:12983` `maxTagEffects++`; `:12973` `tagEffectDuration
+    /// The `UpdateEquips` fold's per-accessory adds (`Player.cs:13060`,
+    /// `:13064`, `:13069` `maxTagEffects++`; `:13059` `tagEffectDuration
     /// += 2f`). Uncapped like the C# `int` — the stack's `limit_active`
     /// clamps at `MaxEffects` (5) on use (`TagEffectStack.cs:35`).
     /// Gate-merge note: the live fold rides i24's local-sum +
@@ -176,13 +176,9 @@ impl TagEffectStack {
     /// Drains the `PlayerBuffId`s of the effects deactivated since the last
     /// call (`WhipTagEffect.OnRemovedFromPlayer`, `WhipTagEffect.cs:37-43`).
     /// The owning local player clears each with
-    /// `player.buffs.clear_buff(id)` (`Player.ClearBuff`, `Player.cs:5474`).
-    ///
-    /// Cross-file wiring pending (see the F473 report): `projectile.rs`
-    /// after `try_apply_tag_to_npc` (`:33934`) and `player.rs` after
-    /// `update_tick` (`:13400`) must drain this; until then an evicted tag
-    /// effect's buff is not removed in production.
-    #[allow(dead_code)]
+    /// `player.buffs.clear_buff(id)` (`Player.ClearBuff`, `Player.cs:5467`)
+    /// right after `try_apply_tag_to_npc` (`projectile.rs` / `editing.rs`)
+    /// and after `update_tick` (`player.rs`).
     pub fn take_evicted_buff_ids(&mut self) -> Vec<i32> {
         std::mem::take(&mut self.evicted_buff_ids)
     }
@@ -378,7 +374,7 @@ impl TagEffectStack {
     /// `TagEffectStack.ModifyHit` (`:107-113` → `TagEffectState.cs:97-107`):
     /// the tagged-hit arm and, while the proc window stands, the proc arm.
     /// Only summon/sentry shots pass `can_run_hit_effects`
-    /// (`GameContent/Items/WhipTagEffect.cs:75-86`) — the caller checks it.
+    /// (`GameContent/Items/WhipTagEffect.cs:72-83`) — the caller checks it.
     ///
     /// The proc arm is the C# `_effect.ModifyProcHit(_owner, optionalProjectile,
     /// npcHit, ref changes)` (`TagEffectState.cs:104`): `hit` is the struck NPC
@@ -646,7 +642,7 @@ mod tests {
         s.modify_hit(8, 4672, &mut none, &mut FixedRoll(50), &hit, &[], &mut no_bolt);
         assert!(!none.add_projectile_tag_damage);
         assert_eq!(apply_tag_damage(100, &none, 0, 1), 100);
-        // The proc window: the first-hit latches (`:13907`), the proc arm
+        // The proc window: the first-hit latches (`:13904`), the proc arm
         // adds on top, and the consuming classes clear the window.
         s.try_enable_proc(4672, 7);
         assert!(s.can_proc(4672, 7));

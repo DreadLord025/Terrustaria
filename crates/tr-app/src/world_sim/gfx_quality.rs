@@ -22,7 +22,9 @@ pub(crate) struct GfxQuality {
     pub quality: f32,
     /// `Main.gfxRate` — the climb step, self-reinforcing on good fps.
     pub rate: f32,
-    /// `Main.fpsCount` (`:738`) — the frames since the current window's start.
+    /// `Main.fpsCount` (`:738`) — the DRAWN frames since the current window's
+    /// start: incremented in `DoDraw` (`:63452`, [`Self::note_drawn_frame`]),
+    /// read and reset by the per-second `DoUpdate` block (`:17240-17265`).
     fps_count: u32,
     /// `Main.fpsTimer` (`:740`, started at `:10958`): the wall-clock window
     /// start. `None` until the first counted frame — the C# gate reads
@@ -92,17 +94,25 @@ impl Default for GfxQuality {
 // population (`main_dust.rs`), not a Rain-vector cap.
 
 impl GfxQuality {
-    /// The per-frame half of the adaptive loop
-    /// (`Main.cs:17237-17266`'s counter, the per-second block
-    /// `:17238-17278`): count, and once the `fpsTimer` window reads a real
-    /// second, run the fps arms.
+    /// `Main.DoDraw`'s `fpsCount++` (`Main.cs:63452`): the drawn frames since
+    /// the current window's start. It runs on every drawn frame — `DoDraw` is
+    /// independent of the update-side capture gate (`:17161-17165`) and focus
+    /// return (`:17402-17413`), so the count keeps accumulating while
+    /// capturing/unfocused. `frames` is 60 under `TR_SHOT` (the dt-pinned
+    /// harness clock counts one drawn frame as one 1/60 s step).
+    pub fn note_drawn_frame(&mut self, frames: u32) {
+        self.fps_count += frames;
+    }
+
+    /// The per-update half of the adaptive loop (`Main.cs:17237-17278`): once
+    /// the `fpsTimer` window reads a real second, run the fps arms over the
+    /// [`Self::note_drawn_frame`] count.
     ///
     /// The window is wall-clock (`fpsTimer.ElapsedMilliseconds`), not the
     /// frame dt — the C# `Restart()` (`:17266`) drops the overshoot instead of
     /// carrying it. `dt` stays in the signature for `frame_head` but no longer
     /// sums into the window.
-    pub fn count_frame(&mut self, _dt: f32, fps_counted: u32) {
-        self.fps_count += fps_counted;
+    pub fn count_frame(&mut self, _dt: f32) {
         let now = Instant::now();
         let start = *self.window_start.get_or_insert(now);
         if now.duration_since(start) < Duration::from_secs(1) {
@@ -150,11 +160,12 @@ impl GfxQuality {
     /// `if (!IsActive) maxQ = true` (`Main.cs:63452-63456`): mirror the
     /// window focus and arm `maxQ` on every unfocused/hidden-UI frame. The
     /// C# runs this from `DoDraw` on every drawn frame — menus and focus
-    /// pauses included — while the port's [`Self::apply`] (which calls this)
-    /// only runs inside the in-world branch (`frame/world.rs:1692`); the
-    /// frame loop must call [`Self::set_active`] every accepted update
-    /// (e.g. `frame_head`, next to `count_frame` at `frame.rs:204-205`)
-    /// before the focus/menu gates.
+    /// pauses included — and the port's [`Self::apply`] (which calls this)
+    /// already runs on every accepted non-capture frame: `app/frame.rs`
+    /// (`gfx.apply(self)` in the `!in_world_branch && !capture` block) for
+    /// menu/front/focus-paused frames and `app/frame/world.rs`
+    /// (`gfx_quality_apply`) in-world, so the focus/menu gates are covered
+    /// without a separate `frame_head` call.
     pub fn set_active(&mut self, window_focused: bool, hide_ui: bool) {
         self.active = window_focused;
         if !window_focused || hide_ui {
@@ -162,8 +173,10 @@ impl GfxQuality {
         }
     }
 
-    /// `Main.maxQ = true` (`Main.cs:64268`, `BlackFadeCameraTeleport`): arm
-    /// the next per-second snap back to `gfxQuality = 1`.
+    /// `Main.maxQ = true` — arm the next per-second snap back to
+    /// `gfxQuality = 1`: `Main.cs:64268` (`BlackFadeCameraTeleport`),
+    /// `Player.cs:37818` (`Player.Teleport`'s `num > 0.1f || Style != 0` arm)
+    /// and `Player.cs:37924` (`Player.Spawn`).
     pub fn arm_max_q(&mut self) {
         self.max_q = true;
     }
@@ -174,14 +187,14 @@ impl GfxQuality {
     }
 
     /// The per-update gates (`Main.cs:17329-17388` — the `Update` block after
-    /// `DoUpdate_AnimateBackgrounds`; `WorldGen.isGeneratingOrLoadingWorld`'s
-    /// liquid gate is the generation-side exclusion the port's sim never
-    /// runs under). It also carries the `maxQ` re-arms: the C# arms the field
-    /// from the draw path (`:47412`/`:63455`/`:64158`) and from
-    /// `BlackFadeCameraTeleport` (`:64268`, the port's
-    /// `camera::black_fade_camera_teleport` → [`Self::arm_max_q`]), so the arm
-    /// set here is the initial `true` (`:1034`) plus the hidden-UI/focus-loss
-    /// pair.
+    /// `DoUpdate_AnimateBackgrounds`). The liquid budget writes and the
+    /// quickSettle override sit behind `!WorldGen.isGeneratingOrLoadingWorld`
+    /// (`:17351`/`:17380`); the port's stand-in is the generation job
+    /// (`App.world_gen_job`) / the `FrontScreen::WorldLoad` screen. It also
+    /// carries the `maxQ` re-arms (`:47412`/`:63455`/`:64158`) via
+    /// [`Self::set_active`]; the other writers arm through [`Self::arm_max_q`]
+    /// (`camera::black_fade_camera_teleport`, `Player.Teleport`,
+    /// `Player.Spawn`).
     pub fn apply(&mut self, app: &mut App) {
         // `:17329-17340` — the qaStyle overrides.
         match app.settings.quality {
@@ -210,29 +223,40 @@ impl GfxQuality {
         // (`Gore.cs:1341-1359`, `:1415-1420`, `:1439`). C# writes the field
         // every update (`Main.cs:17350`); the port's pool must follow.
         app.gore.gore_time = self.gore_time;
-        // `:17353-17359` — the liquid budgets (the runtime pair S1-A-8 walks).
-        app.liquids.set_cycles((17.0 - 10.0 * self.quality) as usize);
+        // `:17353-17359` — the liquid budgets (the runtime pair S1-A-8 walks),
+        // gated by `:17351`'s `if (!WorldGen.isGeneratingOrLoadingWorld)`: the
+        // generation job (`App.world_gen_job`) and the `FrontScreen::WorldLoad`
+        // screen are the port's stand-ins, so skip the liquid writes while
+        // they are up.
+        let generating_or_loading = app.world_gen_job.is_some()
+            || matches!(
+                app.front.as_ref(),
+                Some(crate::app::flow::FrontScreen::WorldLoad(_))
+            );
         let max_liquid = app.liquids.max_active();
-        // The launch flag is process-wide in the C# (`Main.cs:1665`); the
+        // The launch flag is process-wide in the C# (`Main.cs:1766`); the
         // settings copy is the master (re-read here so a mid-session sim
         // rebuild — `LiquidSystem::new` resets the field — cannot drop it).
         let reduced = app.settings.reduced_max_liquids;
         app.liquids.set_reduced_max_liquids(reduced);
-        app.liquids
-            .set_cur_max_liquid((max_liquid as f64 * 0.25 + max_liquid as f64 * 0.75 * self.quality as f64) as usize);
-        // `:17355-17358` — `Setting_UseReducedMaxLiquids` overrides the
-        // quality window with `2500 + 2500 * gfxQuality` (W4-g47 census).
-        if reduced {
+        if !generating_or_loading {
+            app.liquids.set_cycles((17.0 - 10.0 * self.quality) as usize);
             app.liquids
-                .set_cur_max_liquid((2500.0 + 2500.0 * self.quality) as usize);
-        }
-        // `:17380-17388` — quickSettle overrides the quality budgets: the
-        // full window and a single cycle, so the settle drain walks the
-        // whole active list every update (W4-g47). The reduced-liquids
-        // setting caps the override at a flat 5000 (`:17383-17386`).
-        if app.liquids.quick_settle() {
-            app.liquids.set_cur_max_liquid(if reduced { 5000 } else { max_liquid });
-            app.liquids.set_cycles(1);
+                .set_cur_max_liquid((max_liquid as f64 * 0.25 + max_liquid as f64 * 0.75 * self.quality as f64) as usize);
+            // `:17355-17358` — `Setting_UseReducedMaxLiquids` overrides the
+            // quality window with `2500 + 2500 * gfxQuality` (W4-g47 census).
+            if reduced {
+                app.liquids
+                    .set_cur_max_liquid((2500.0 + 2500.0 * self.quality) as usize);
+            }
+            // `:17380-17388` — quickSettle overrides the quality budgets: the
+            // full window and a single cycle, so the settle drain walks the
+            // whole active list every update (W4-g47). The reduced-liquids
+            // setting caps the override at a flat 5000 (`:17383-17386`).
+            if app.liquids.quick_settle() {
+                app.liquids.set_cur_max_liquid(if reduced { 5000 } else { max_liquid });
+                app.liquids.set_cycles(1);
+            }
         }
         // `:17360-17379` — the legacy light scanner's render phases.
         self.render_phases = if (self.quality as f64) < 0.2 {
@@ -382,10 +406,12 @@ mod tests {
     /// Ages the wall-clock `fpsTimer` window past one second, then counts the
     /// frame — the unit-test stand-in for the real 1 s `Stopwatch` wait
     /// (`Main.cs:17238`/`:17266`). `count_frame` restarts the window when it
-    /// fires, so every `tick` is a distinct second.
+    /// fires, so every `tick` is a distinct second. `frames` is the drawn-frame
+    /// count `DoDraw` would have accumulated (`note_drawn_frame`, `:63452`).
     fn tick(gfx: &mut GfxQuality, frames: u32) {
+        gfx.note_drawn_frame(frames);
         gfx.window_start = Some(Instant::now() - Duration::from_millis(1001));
-        gfx.count_frame(0.0, frames);
+        gfx.count_frame(0.0);
     }
 
     /// c1745 — `Main.updateRate = uCount` (`Main.cs:17263`): the latched
@@ -393,8 +419,8 @@ mod tests {
     #[test]
     fn c1745_update_rate_latches_the_second_window_update_count() {
         let mut gfx = GfxQuality::default();
-        gfx.count_frame(0.0, 1);
-        gfx.count_frame(0.0, 1);
+        gfx.count_frame(0.0);
+        gfx.count_frame(0.0);
         tick(&mut gfx, 60);
         assert_eq!(gfx.update_rate, 2, "two updates counted before the roll");
         tick(&mut gfx, 60);
@@ -442,7 +468,8 @@ mod tests {
         // A window that has been open 3.5 s fires once and restarts at `now`:
         // the 2.5 s overshoot is discarded, not banked.
         gfx.window_start = Some(Instant::now() - Duration::from_millis(3500));
-        gfx.count_frame(0.0, 60);
+        gfx.note_drawn_frame(60);
+        gfx.count_frame(0.0);
         let restarted = gfx.window_start.expect("the window restarted");
         assert!(
             restarted.elapsed() < Duration::from_millis(100),
@@ -452,7 +479,8 @@ mod tests {
         // dt no longer opens the window: 0.9 s of accumulated dt under a fresh
         // window counts frames but runs no arm (the old `fps_timer` bug).
         let quality = gfx.quality;
-        gfx.count_frame(0.9, 60);
+        gfx.note_drawn_frame(60);
+        gfx.count_frame(0.9);
         assert_eq!(gfx.fps_count, 60, "the count accumulates");
         assert!((gfx.quality - quality).abs() < 1e-6, "a 0.9 dt second does not fire");
     }
@@ -501,8 +529,10 @@ mod tests {
     /// every drawn frame (menus and focus pauses included) and
     /// `Main.cs:17258-17262` snaps `gfxQuality` to 1 on the next active
     /// second. [`GfxQuality::set_active`] is that per-frame seam without the
-    /// budget side effects; the live wiring must call it outside the
-    /// in-world branch.
+    /// budget side effects; the live wiring already calls it outside the
+    /// in-world branch through `apply` in `app/frame.rs`'s non-capture
+    /// `!in_world_branch` block (and inside `app/frame/world.rs`'s
+    /// `gfx_quality_apply` in-world).
     #[test]
     fn set_active_rearms_max_q_every_frame_without_the_budget_pass() {
         let mut gfx = GfxQuality::default();
@@ -607,10 +637,59 @@ fn int_ceil(v: f32) -> i32 {
         assert_eq!(app.liquids.cycles(), 1);
         // The apply re-seeded the sim field from the settings master.
         assert!(app.liquids.reduced_max_liquids(), "the flag rides the sim");
-        // Flag off: the stock formulas hold (the re-seed clears the sim).
+        // Flag off with quickSettle cleared: the stock q=0 formulas hold
+        // (the re-seed clears the sim field).
+        app.liquids.set_quick_settle(false);
         app.settings.reduced_max_liquids = false;
         gfx.apply(&mut app);
-        assert_eq!(app.liquids.cur_max_liquid(), app.liquids.max_active());
+        assert_eq!(app.liquids.cycles(), 17, "`17 - 10 * 0` (`:17353`)");
+        assert_eq!(
+            app.liquids.cur_max_liquid(),
+            app.liquids.max_active() / 4,
+            "the stock quarter window, not the quickSettle override"
+        );
         assert!(!app.liquids.reduced_max_liquids());
+    }
+
+    /// c25092 — `fpsCount++` is `DoDraw`'s (`Main.cs:63452`), not the update's:
+    /// the per-second block reads the drawn-frame count, so an update alone
+    /// never feeds the window and `note_drawn_frame` accumulates between rolls.
+    #[test]
+    fn c25092_fps_samples_count_drawn_frames_not_updates() {
+        let mut gfx = GfxQuality::default();
+        gfx.window_start = Some(Instant::now() - Duration::from_millis(1001));
+        gfx.count_frame(0.0);
+        assert_eq!(gfx.fps_count, 0, "the update-side block adds no frames");
+        gfx.note_drawn_frame(1);
+        gfx.note_drawn_frame(1);
+        assert_eq!(gfx.fps_count, 2, "DoDraw's fpsCount++ accumulates");
+    }
+
+    /// c25099 — `Main.cs:17351`/`:17380`: `WorldGen.isGeneratingOrLoadingWorld`
+    /// gates the liquid budget pair and the quickSettle override. The port's
+    /// stand-ins are the generation job / `FrontScreen::WorldLoad` screen.
+    #[test]
+    fn c25099_generating_or_loading_skips_the_liquid_budget_writes() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        let mut gfx = GfxQuality::default();
+        app.settings.quality = 3; // q=0 → the stock writes would be 17 cycles / quarter window
+        app.liquids.set_quick_settle(true);
+        let cycles = app.liquids.cycles();
+        let cur_max = app.liquids.cur_max_liquid();
+        app.front = Some(crate::app::flow::FrontScreen::WorldLoad(Box::new(
+            crate::ui::world_load::WorldLoadState::new(),
+        )));
+        gfx.apply(&mut app);
+        assert_eq!(app.liquids.cycles(), cycles, "cycles untouched while loading");
+        assert_eq!(
+            app.liquids.cur_max_liquid(),
+            cur_max,
+            "curMaxLiquid untouched while loading"
+        );
+        // Leaving the loading screen restores the writes (quickSettle override).
+        app.front = None;
+        gfx.apply(&mut app);
+        assert_eq!(app.liquids.cycles(), 1, "quickSettle arms after loading");
+        assert_eq!(app.liquids.cur_max_liquid(), app.liquids.max_active());
     }
 }

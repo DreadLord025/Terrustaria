@@ -1858,7 +1858,7 @@ mod tests {
             crate::lang::text(&format!("PartyGirlSpecialText.Cake{n}")),
             "the Next(1, 4) text draw rides the seed-0 global stream"
         );
-        assert!(!app.world_events.free_cake, "`:60` clears the latch");
+        assert!(!app.world_events.free_cake, "`:51` clears the latch");
         assert_eq!(app.inventory[0].kind, 3750, "the hotbar forward pass");
         assert_eq!(app.inventory[0].count, 1);
         assert_eq!(app.npc_chat_text, text, "`Main.cs:43082`");
@@ -1927,7 +1927,7 @@ mod tests {
         assert_eq!(app.talk_npc, Some(0));
     }
 
-    /// `Player.cs:7193-7199` — `GetOrDropItem`: a full inventory overflows
+    /// `Player.cs:7180-7187` — `GetOrDropItem`: a full inventory overflows
     /// to `Item.RequestNewItem` at the player centre (the bobber-catch
     /// shape); the gift still clears the latch and answers the text.
     /// RE-DERIVED (research/70 §4): the row is LATCHED first; the
@@ -1957,7 +1957,7 @@ mod tests {
         let text = crate::world_sim::npcs::talk_to_npc(&mut app, false)
             .expect("the overflow still answers the cake text");
         // The overflow drop pays the scatter's TWO integer draws
-        // (`Item.cs:49749-49750`: Next(-30,31) then Next(-40,-15)); the cake
+        // (`Item.cs:41941-41942`: Next(-30,31) then Next(-40,-15)); the cake
         // is not prefixable — `roll_prefix` draws nothing — THEN the text's
         // Next(1, 4) — all on the same seed-0 global stream.
         let mut expect = tr_core::UnifiedRandom::new(0);
@@ -2323,17 +2323,18 @@ mod tests {
         assert_eq!(*log.borrow(), vec![2], "no 1/3 rolls: the event text never ran");
     }
 
-    /// `NPC.cs:93976-93984` — the Nurse's mixed arm: `Next(4 + FindAll.len)`
+    /// `NPC.cs:95301-95312` — the Nurse's mixed arm: `Next(4 + FindAll.len)`
     /// with the FORWARD row for indices >= 4 (NurseChatter has one row),
     /// the low indices the four fixed lines 48..51.
     #[test]
     fn the_nurse_mixed_arm_walks_findall_forward() {
-        init_lang();
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        seed_bartender(); // the `{Bartender}` token resolves → the row counts
         let nurse = npc(NpcKind::Nurse);
         let npcs = [nurse];
-        // The row carries `{Bartender}` — it only counts while that
-        // substitution resolves, so the census computes the count live.
         let count = crate::lang::dialog_count("NurseChatter.") as i32;
+        assert_eq!(count, 1, "NurseChatter.Chatter_1 carries the Bartender token");
         let log = std::cell::RefCell::new(Vec::new());
         let mut rng = census_vec(vec![1, 1, 4], &log);
         let mut ctx = context(&npcs, &mut rng);
@@ -2359,21 +2360,16 @@ mod tests {
     /// (`:96169`) sit LEFT of `&&`, so absent neighbours skip the draws.
     #[test]
     fn the_stylist_moon_band_sizes_the_mixed_draw() {
-        init_lang();
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        seed_bartender(); // the `{Bartender}` row resolves (`Lang.cs:123`)
         let stylist = npc(NpcKind::Stylist);
         let npcs = [stylist];
-        // The chatter row carries `{Bartender}` (`Town.json`), which only
-        // resolves while a Tavernkeep lives (`Lang.cs`'s
-        // `RegisterGlobalSubstitution("Bartender", … NPC 550)`), so the
-        // filter's live count is 0 without one. `NPC.cs:96188-96192` then
-        // sizes the draw `Next(5 + array6.Length)`: on an empty filter that
-        // is `Next(5)`, whose values are 0..4 — the row branch
-        // (`num17 >= num16`) is unreachable, and slot 4 of the fixed band
-        // answers `Lang.dialog(294)` (`:96210-96211`).
+        // `NPC.cs:96187-96212`: the draw is `Next(fixed + array6.Length)`;
+        // with the one chatter row counting, slot 5 answers the FORWARD row
+        // and slot 4 still answers the fixed band's `Lang.dialog(294)`.
         let count = crate::lang::dialog_count("StylistChatter.") as i32;
-        // Queue an IN-RANGE index for the actual max: 5 (= 5 + 0) only
-        // exists when a chatter row ships, otherwise the fixed band's last
-        // slot (4) is the draw the C# can produce.
+        assert_eq!(count, 1, "StylistChatter.Chatter_1 carries the Bartender token");
         let row_index = if count > 0 { 5 } else { 4 };
         let log = std::cell::RefCell::new(Vec::new());
         let mut rng = census_vec(vec![1, 1, row_index], &log);
@@ -2397,7 +2393,7 @@ mod tests {
         assert_eq!(*log.borrow(), vec![3, 3, 4 + count], "the fixed band shrinks to 4");
     }
 
-    /// `NPC.cs:94784-94787` → `Lang.BartenderChat` (`Lang.cs:331-338`): the
+    /// `NPC.cs:96347-96350` → `Lang.BartenderChat` (`Lang.cs:348-368`): the
     /// 1/5 tier line reads T3 first, then T2, then the !T1 default.
     #[test]
     fn the_bartender_tier_line_reads_t3_first() {
@@ -2424,7 +2420,7 @@ mod tests {
         assert_eq!(*log.borrow(), vec![5]);
     }
 
-    /// `NPC.cs:94760` — the Angler's blood-moon fishing filter carries NO
+    /// `NPC.cs:96294` — the Angler's blood-moon fishing filter carries NO
     /// trailing dot (`AnglerSpecialText.BloodMoonFishing` matches
     /// `BloodMoonFishing1/2`); the pick is the reverse index.
     #[test]
@@ -2444,17 +2440,19 @@ mod tests {
         assert_eq!(*log.borrow(), vec![5, 3, 2], "quest roll, 1/3 roll, Next(count=2)");
     }
 
-    /// `NPC.cs:94843-94858` — the wizard's luck gate: the 1/3 roll, the
+    /// `NPC.cs:96430-96473` — the wizard's luck gate: the 1/3 roll, the
     /// NormalizedLuck band, then the dot-less filter's reverse pick. The
     /// cursed rows carry `{WorldName}` in row 2 — count them live.
     #[test]
     fn the_wizard_luck_band_picks_the_cursed_rows_in_reverse() {
-        init_lang();
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        seed_bartender(); // also installs `WorldName` (`Lang.cs:124`) → both rows count
         let mut wizard = npc(NpcKind::Wizard);
         wizard.home = Some((10, 10)); // housed — the homeless arm is separate
         let npcs = [wizard];
         let count = crate::lang::dialog_count("WizardSpecialText.LuckIsCursed") as i32;
-        assert!(count >= 1, "LuckIsCursed1 carries no variables");
+        assert_eq!(count, 2, "both LuckIsCursed rows count once WorldName resolves");
         let log = std::cell::RefCell::new(Vec::new());
         let mut rng = census_vec(vec![0, 0], &log);
         let mut ctx = context(&npcs, &mut rng);
@@ -2467,7 +2465,7 @@ mod tests {
         assert_eq!(*log.borrow(), vec![3, count]);
     }
 
-    /// `Player.NormalizedLuck` (`Player.cs:4107-4122`): the ±cap ratio
+    /// `Player.NormalizedLuck` (`Player.cs:4094-4109`): the ±cap ratio
     /// (`luckMaximumCap = 1f`, `luckMinimumCap = -0.7f`) clamped to [-1, 1].
     #[test]
     fn normalized_luck_divides_by_the_sign_cap_and_clamps() {
@@ -2506,7 +2504,7 @@ mod tests {
             crate::lang::text(&format!("PartyGirlSpecialText.Cake{n}")),
             "the Next(1, 4) text draw rides the seed-0 global stream"
         );
-        assert!(!app.world_events.free_cake, "`:60` clears the latch");
+        assert!(!app.world_events.free_cake, "`:51` clears the latch");
         assert_eq!(app.inventory[0].kind, 3750, "the hotbar forward pass");
         assert_eq!(app.inventory[0].count, 1);
         assert_eq!(app.npc_chat_text, text, "`Main.cs:43082`");
@@ -2514,7 +2512,7 @@ mod tests {
         assert!(crate::world_sim::npcs::talk_to_npc(&mut app, false).is_none());
     }
 
-    /// `Player.cs:7193-7199` — `GetOrDropItem`: a full inventory overflows
+    /// `Player.cs:7180-7187` — `GetOrDropItem`: a full inventory overflows
     /// to `Item.RequestNewItem` at the player centre (the bobber-catch
     /// shape); the gift still clears the latch and answers the text.
     #[test]
@@ -2541,7 +2539,7 @@ mod tests {
         let text = crate::world_sim::npcs::talk_to_npc(&mut app, false)
             .expect("the overflow still answers the cake text");
         // The overflow drop pays the scatter's TWO integer draws
-        // (`Item.cs:49749-49750`: Next(-30,31) then Next(-40,-15)); the cake
+        // (`Item.cs:41941-41942`: Next(-30,31) then Next(-40,-15)); the cake
         // is not prefixable — `roll_prefix` draws nothing — THEN the text's
         // Next(1, 4) — all on the same seed-0 global stream.
         let mut expect = tr_core::UnifiedRandom::new(0);
@@ -2565,7 +2563,7 @@ mod tests {
 
     // ---- W4-d120: the claimed kinds' arms (batch 1: 37/142/160) --------
 
-    /// `NPC.cs:94017-94037` — the Old Man: NO event text, the night/remix
+    /// `NPC.cs:95410-95437` — the Old Man: NO event text, the night/remix
     /// stat band (`statLifeMax < 300 || statDefense < 10` → 85-88, else
     /// 89-92), the plain day's 82-84 trio. The kind rides the d34 lane —
     /// the arm is driven directly until it merges.
@@ -2594,7 +2592,7 @@ mod tests {
         let mut ctx = context(&npcs, &mut rng);
         assert_eq!(old_man(&mut ctx), crate::lang::dialog(83), "day 82+1");
         assert_eq!(*log.borrow(), vec![3]);
-        // Remix answers the night band even by day (`:94019`).
+        // Remix answers the night band even by day (`:95412`).
         let log = std::cell::RefCell::new(Vec::new());
         let mut rng = census(&[3], &log);
         let mut ctx = context(&npcs, &mut rng);
@@ -2603,7 +2601,7 @@ mod tests {
         assert_eq!(*log.borrow(), vec![4]);
     }
 
-    /// `NPC.cs:94279-94301` — Santa: `Next(3)` UP FRONT (before the event
+    /// `NPC.cs:95782-95804` — Santa: `Next(3)` UP FRONT (before the event
     /// text), then the three fixed lines 224/225/226.
     #[test]
     fn the_santa_rolls_three_up_front() {
@@ -2621,7 +2619,7 @@ mod tests {
         assert_eq!(*log.borrow(), vec![3], "the up-front draw only");
     }
 
-    /// `NPC.cs:94302-94341` — the Truffle: `Next(6)` UP FRONT, the event
+    /// `NPC.cs:95805-95844` — the Truffle: `Next(6)` UP FRONT, the event
     /// text, the Dryad/Clothier gates (each `Next(6)`), then the six fixed
     /// lines 231/233/234/235/240/241 — 232/236 are the neighbour lines.
     #[test]
@@ -2643,7 +2641,7 @@ mod tests {
         assert_eq!(get_chat(&npcs[0], &mut ctx), crate::lang::dialog(232));
         assert_eq!(*log.borrow(), vec![6, 6], "the up-front draw + the Dryad gate");
         // A passed event roll short-circuits the gates but NOT the up-front
-        // draw (`:94304` precedes `HasSpecialEventText`).
+        // draw (`:95807` precedes `HasSpecialEventText`).
         let npcs = [npc(NpcKind::Truffle)];
         let log = std::cell::RefCell::new(Vec::new());
         let mut rng = census(&[5, 0, 0], &log);
@@ -2663,7 +2661,7 @@ mod tests {
 
     // ---- W4-d120: the claimed kinds' arms (batch 2: 178/209/229) -------
 
-    /// `NPC.cs:94342-94382` — the Steampunker: `Next(5)` UP FRONT, the
+    /// `NPC.cs:95845-95885` — the Steampunker: `Next(5)` UP FRONT, the
     /// blood-moon `Next(3)` gate, the Cyborg/Pirate `Next(6)` gates, the
     /// five fixed lines 242/243/244/248/249.
     #[test]
@@ -2692,22 +2690,30 @@ mod tests {
         assert_eq!(*log.borrow(), vec![5, 6], "the up-front draw + the Cyborg gate");
     }
 
-    /// `NPC.cs:94457-94501` — the Cyborg: NO up-front draw, the
+    /// `NPC.cs:95960-96004` — the Cyborg: NO up-front draw, the
     /// Pirate/Steampunker gates, then the FindAll-FORWARD mixed arm
     /// (`Next(5 + count)`, index >= 5 answers `array4[index - 5]`).
     #[test]
     fn the_cyborg_mixed_arm_walks_findall_forward() {
-        init_lang();
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        seed_bartender(); // CyborgChatter.Chatter_1 carries the Bartender token
         let cyborg = npc(NpcKind::Cyborg);
         let npcs = [cyborg];
         let count = crate::lang::dialog_count("CyborgChatter.") as i32;
+        assert_eq!(count, 1, "the CyborgChatter row counts once Bartender resolves");
         let log = std::cell::RefCell::new(Vec::new());
         let mut rng = census_vec(vec![5], &log);
         let mut ctx = context(&npcs, &mut rng);
+        let row = get_chat(&npcs[0], &mut ctx);
         assert_eq!(
-            get_chat(&npcs[0], &mut ctx),
+            row,
             crate::lang::dialog_row("CyborgChatter.", 0),
             "index 5 answers the FIRST FindAll row (forward)"
+        );
+        assert!(
+            !row.is_empty() && !row.contains("{Bartender}"),
+            "the row resolved to text: {row}"
         );
         assert_eq!(*log.borrow(), vec![5 + count], "one mixed draw, no gates");
         // A low index answers the fixed band (280/281/282/285/286).
@@ -2725,7 +2731,7 @@ mod tests {
         assert_eq!(*log.borrow(), vec![6], "the gate wins — no mixed draw");
     }
 
-    /// `NPC.cs:94569-94609` — the Pirate: the mixed draw fires BEFORE the
+    /// `NPC.cs:96072-96112` — the Pirate: the mixed draw fires BEFORE the
     /// event text; below 6 the event text, the `!Male` Next(5) gate, then
     /// the fixed band (273/274/275/277/278/279 — 276 is the gate line).
     /// The kind rides d37 — the arm is driven directly until it merges.
@@ -2774,11 +2780,11 @@ mod tests {
 
     // ---- W4-d120: the claimed kinds' arms (batch 3: 453/579) -----------
 
-    /// `NPC.cs:94762-94775` — the Skeleton Merchant: the event text, then
+    /// `NPC.cs:96306-96319` — the Skeleton Merchant: the event text, then
     /// `Next(8 + GetCategorySize)`; a high index pays a SECOND
     /// `Next(count)` and answers the FORWARD category row
-    /// (`LanguageManager.cs:413-419`), a low one `Lang.dialog(356 + n)`.
-    /// `HasNoPartyText` (`NPCID.cs:10461`: 441/453) — the party roll fires
+    /// (`LanguageManager.cs:425-432`), a low one `Lang.dialog(356 + n)`.
+    /// `HasNoPartyText` (`NPCID.cs:4831`: 441/453) — the party roll fires
     /// but never its category draw.
     #[test]
     fn the_skeleton_merchant_pays_two_draws_for_the_category_row() {
@@ -2812,7 +2818,7 @@ mod tests {
         assert_eq!(*log.borrow(), vec![3, 8 + count], "the party roll, then the mixed draw");
     }
 
-    /// `NPC.cs:94780-94783` — the unconscious Bartender answers the fixed
+    /// `NPC.cs:96343-96346` — the unconscious Bartender answers the fixed
     /// `BartenderSpecialText.FirstMeeting` line with NO draw at all.
     #[test]
     fn the_unconscious_bartender_answers_the_fixed_line() {
@@ -2833,16 +2839,22 @@ mod tests {
 
     // ---- W4-d120 final census: the LAST GetChat arms (pets/slime) ------
 
-    /// `NPC.cs:94804-94815` + `Lang.cs:360-373` — the pet arms: the event
+    /// `NPC.cs:96391-96402` + `Lang.cs:390-403` — the pet arms: the event
     /// text first, else ONE reverse pick over the DOT-LESS
-    /// `<Pet>Chatter.Chatter` filter (`Chatter_1/2/...`). The kinds ride
-    /// d43 — the arm is driven directly until they merge.
+    /// `<Pet>Chatter.Chatter` filter (`Chatter_1/2/...`). Driven through
+    /// `get_chat`'s type-keyed dispatch (`type == 637/638/656`), not the
+    /// helper directly.
     #[test]
     fn the_pet_arms_pick_the_dotless_chatter_category() {
         init_lang();
-        let guide = npc(NpcKind::Guide); // any live shell — the arm is type-keyed
-        let npcs = [guide];
-        for (pet, ty) in [("Cat", 637u16), ("Dog", 638), ("Bunny", 656)] {
+        for (kind, ty, pet) in [
+            (NpcKind::TownCat, 637u16, "Cat"),
+            (NpcKind::TownDog, 638, "Dog"),
+            (NpcKind::TownBunny, 656, "Bunny"),
+        ] {
+            let pet_npc = npc(kind);
+            let npcs = [pet_npc];
+            assert_eq!(npcs[0].kind.cs_id(), ty, "{pet}: the GetChat dispatch key");
             let prefix = format!("{pet}Chatter.Chatter");
             let count = crate::lang::dialog_count(&prefix) as i32;
             assert!(count >= 1, "{pet} chatter rows ship");
@@ -2850,7 +2862,7 @@ mod tests {
             let mut rng = census_vec(vec![0], &log);
             let mut ctx = context(&npcs, &mut rng);
             assert_eq!(
-                pet_chat(&mut ctx, pet),
+                get_chat(&npcs[0], &mut ctx),
                 crate::lang::select_dialog(&prefix, 0),
                 "{pet}: reverse index 0 = the LAST row"
             );
@@ -2860,7 +2872,7 @@ mod tests {
             let mut rng = census_vec(vec![0, 0], &log);
             let mut ctx = context(&npcs, &mut rng);
             ctx.party_is_up = true;
-            let text = pet_chat(&mut ctx, pet);
+            let text = get_chat(&npcs[0], &mut ctx);
             let event_prefix = format!("{pet}SpecialText.Party");
             if crate::lang::dialog_count(&event_prefix) > 0 {
                 assert_eq!(text, crate::lang::select_dialog(&event_prefix, 0));
@@ -2869,15 +2881,15 @@ mod tests {
                 // An empty event category still pays Next(0), then declines.
                 assert_eq!(*log.borrow(), vec![3, 0, count]);
             }
-            let _ = ty; // the dispatch keys ride get_chat's `ty` match
         }
     }
 
-    /// `Lang.GetSlimeType` (`Lang.cs:375-406`) — the town-slime colour
+    /// `Lang.GetSlimeType` (`Lang.cs:405-436`) — the town-slime colour
     /// words: 670 Blue (the default), 678 Green, 679 Old, 680 Purple,
     /// 681 Rainbow, 682 Red, 683 Yellow, 684 Copper. The GetChat arm
-    /// (`NPC.cs:94816-94819`) is type-keyed on `NPCID.Sets.IsTownSlime`
-    /// (`NPCID.cs:10119`); no port kind reaches it until d43/f43 merge.
+    /// (`NPC.cs:96403-96406`) is type-keyed on `NPCID.Sets.IsTownSlime`
+    /// (`NPCID.cs:4448`), and the landed TownSlime* kinds reach it through
+    /// `get_chat`'s `_ => match ty` dispatch.
     #[test]
     fn the_town_slime_colour_words_match_the_switch() {
         assert_eq!(slime_chat_colour(670), "Blue");
@@ -2894,9 +2906,36 @@ mod tests {
             assert!(crate::npc_ai_town::is_town_slime(ty), "{ty}");
         }
         assert!(!crate::npc_ai_town::is_town_slime(1), "the wild blue slime");
-        // The category names the arm composes (Lang.SlimeChat, :408-411).
+        // The category names the arm composes (Lang.SlimeChat, :438-442).
         init_lang();
         let count = crate::lang::dialog_count("SlimeBlueChatter.Chatter");
         assert!(count >= 1, "the blue town slime's rows ship");
+        // Every landed kind reaches the arm through get_chat's type dispatch.
+        let kinds = [
+            (NpcKind::TownSlimeBlue, "Blue"),
+            (NpcKind::TownSlimeGreen, "Green"),
+            (NpcKind::TownSlimeOld, "Old"),
+            (NpcKind::TownSlimePurple, "Purple"),
+            (NpcKind::TownSlimeRainbow, "Rainbow"),
+            (NpcKind::TownSlimeRed, "Red"),
+            (NpcKind::TownSlimeYellow, "Yellow"),
+            (NpcKind::TownSlimeCopper, "Copper"),
+        ];
+        for (kind, colour) in kinds {
+            let slime = npc(kind);
+            let npcs = [slime];
+            let prefix = format!("Slime{colour}Chatter.Chatter");
+            let rows = crate::lang::dialog_count(&prefix) as i32;
+            assert!(rows >= 1, "{colour} slime rows ship");
+            let log = std::cell::RefCell::new(Vec::new());
+            let mut rng = census_vec(vec![0], &log);
+            let mut ctx = context(&npcs, &mut rng);
+            assert_eq!(
+                get_chat(&npcs[0], &mut ctx),
+                crate::lang::select_dialog(&prefix, 0),
+                "{kind:?}: reverse index 0 = the LAST row"
+            );
+            assert_eq!(*log.borrow(), vec![rows], "{kind:?}: one Next(count), no events");
+        }
     }
 }

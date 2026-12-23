@@ -100,8 +100,9 @@
 //! ## The 634 SporeBat RNG-seam contract (published for the d44f
 //! ## seam-fed wave — NOT ported here)
 //!
-//! 634 rides the floater group `case 182/210/211/253/316/634/662/664`
-//! (`NPC.cs:75776-75835`, label `:75784`). The arm's ONLY RNG draw is
+//! 634 rides the floater group `case 48/49/51/60/82/93/137/182/210/
+//! 211/253/316/634/662/664` (`NPC.cs:75772-75835`, label `:75784`).
+//! The arm's ONLY RNG draw is
 //! `NPC.cs:75793`: `if (this.type == 634 && Main.rand.Next(10) == 0)`
 //! — a per-tick 1-in-10 spore-dust spawn (Dust type 165, `:75795`,
 //! the velocity `*= 0.1f` + `noGravity` at `:75797-75798`). Contract

@@ -1052,6 +1052,28 @@ mod tests {
     }
 
     #[test]
+    fn the_search_hides_drops_whose_conditions_are_false_in_the_live_world() {
+        // `ItemDropBestiaryInfoElement.ShouldShowItem` /
+        // `CanShowItemDropInUI` (`ItemDropBestiaryInfoElement.cs:31-59`): the
+        // EoC's Eye Mask (2112) is a NotExpert drop (`DropBasedOnExpertMode`),
+        // so its name is searchable in a Classic world and hidden in Expert;
+        // the permacondition Suspicious Looking Eye (43) on the Demon Eye (2)
+        // is never searchable.
+        let _guard = crate::lang::test_lock().lock().unwrap();
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let eoc = entry(4);
+        let known = UnlockState::CanShowDropsWithDropRates;
+        let mask = crate::lang::item_name(2112).to_lowercase();
+        assert!(!mask.is_empty());
+        assert!(search_fits_world(eoc, known, &mask, &DropUiWorld::default()));
+        let expert = DropUiWorld { difficulty: crate::npc_scaling::EXPERT, ..Default::default() };
+        assert!(!search_fits_world(eoc, known, &mask, &expert));
+        let eye = crate::lang::item_name(43).to_lowercase();
+        assert!(!eye.is_empty());
+        assert!(!search_fits_world(entry(2), known, &eye, &DropUiWorld::default()));
+    }
+
+    #[test]
     fn the_working_set_filters_then_sorts() {
         let _guard = crate::lang::test_lock().lock().unwrap();
         crate::lang::init(tr_core::localization::GameCulture::English);

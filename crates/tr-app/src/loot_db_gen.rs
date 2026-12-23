@@ -1682,4 +1682,46 @@ mod tests {
             );
         }
     }
+
+    /// c6232/c6233 — Windy Balloon (594) NeverTrue kite-report block
+    /// (`ItemDropDatabase.cs:1201-1215`): LeadingConditionRule(NeverTrue) ->
+    /// OneFromOptions(8, empty) -> nine CommonDrop(9) chains, each reported at
+    /// (1/8)*(1/9) = 1/72 (`NeverTrue.CanShowItemDropInUI` is true). Also
+    /// pins the alias-emitted rows: RegisterEclipse's 477/463 blocks, the
+    /// RegisterIceMimic 629 block and the register-then-remove slime rows.
+    #[test]
+    fn c6232_windy_balloon_594_kite_rows_and_alias_blocks() {
+        let mut db = ItemDropDatabase::new();
+        populate(&mut db);
+        let feed = tr_core::loot::DropRateInfoChainFeed::new(1.0);
+        let mut rows = Vec::new();
+        assert_eq!(db.rules_for_npc(594).len(), 1, "one NeverTrue root for 594");
+        for r in db.rules_for_npc(594) {
+            r.report_droprates(&mut rows, &feed);
+        }
+        for item in [4367, 4368, 4369, 4370, 4371, 4612, 4674, 4343, 4344] {
+            let row = rows
+                .iter()
+                .find(|r| r.item_id == item)
+                .unwrap_or_else(|| panic!("NPC 594 kite row {item} missing"));
+            assert!(
+                (row.drop_rate - 1.0 / 72.0).abs() < 1e-5,
+                "NPC 594 kite {item} reports (1/8)*(1/9): {}",
+                row.drop_rate
+            );
+        }
+        assert!(db.rules_for_npc(477).len() >= 2, "477 common + Eclipse root");
+        assert!(!db.rules_for_npc(463).is_empty(), "463 Eclipse expert subtree");
+        assert!(db.rules_for_npc(629).len() >= 2, "629 Ice Mimic pool + Easymode");
+        let mut blue = Vec::new();
+        for r in db.rules_for_npc(1) {
+            r.report_droprates(&mut blue, &feed);
+        }
+        assert!(blue.iter().any(|r| r.item_id == 23), "blue slime gel");
+        let mut pinky = Vec::new();
+        for r in db.rules_for_npc(-4) {
+            r.report_droprates(&mut pinky, &feed);
+        }
+        assert!(!pinky.iter().any(|r| r.item_id == 23), "removed -4 gel row");
+    }
 }

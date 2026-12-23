@@ -281,9 +281,9 @@ pub(crate) fn spawn_orchestra_d54(
         HEAT_RAY => heat_ray(settings, rng, dust, ctx, world),
         SHADOWBEAM_HOSTILE => shadowbeam(settings, true, rng, dust, ctx, world),
         SHADOWBEAM_FRIENDLY => shadowbeam(settings, false, rng, dust, ctx, world),
-        DEAD_CELLS_DOWN_DASH_EXPLOSION => orch_dust_town::dead_cells_down_dash_explosion(rng, gen_rng, disco, dust, ctx, world, settings.position, settings.movement, settings.info),
+        DEAD_CELLS_DOWN_DASH_EXPLOSION => orch_dust_town::dead_cells_down_dash_explosion(rng, gen_rng, disco, dust, gore, ctx, world, settings.position, settings.movement, settings.info),
         SHIMMER_TOWN_NPC => orch_dust_town::shimmer_town_npc(rng, dust, ctx, world, settings.position),
-        DIGESTION => orch_dust_town::digestion(rng, dust, ctx, world, settings.position, settings.movement.x),
+        DIGESTION => orch_dust_town::digestion(rng, dust, gore, ctx, world, settings.position, settings.movement.x),
         LOADOUT_CHANGE => {
             // `:2381-2382` — the player must exist AND be active.
             let Some(Some(p)) = players.get(settings.invoker as usize) else { return };
@@ -295,7 +295,7 @@ pub(crate) fn spawn_orchestra_d54(
             // Copper / 2 Elder; no default arm — other info draws nothing.
             0 => orch_dust_town::nerdy_slime_effect(rng, dust, ctx, world, settings.position, settings.movement),
             1 => orch_dust_town::copper_slime_effect(rng, dust, ctx, world, settings.position, settings.movement),
-            2 => orch_dust_town::elder_slime_effect(rng, dust, ctx, world, settings.position, settings.movement),
+            2 => orch_dust_town::elder_slime_effect(rng, dust, gore, ctx, world, settings.position, settings.movement),
             _ => {}
         },
         // e4-owned (its router) or unported Spawn_* bodies — the lane

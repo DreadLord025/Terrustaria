@@ -1,8 +1,9 @@
 //! The OS text clipboard behind the character creator's Copy/Paste buttons —
-//! the port of `Platform.Get<IClipboard>().Value` (`Terraria/Platform.cs`),
-//! which `UICharacterCreation` reads and writes at
-//! `UICharacterCreation.cs:1334` (copy hex), `:1341` (paste hex), `:1411`
-//! (copy template) and `:1419` (paste template).
+//! the port of `Platform.Get<IClipboard>().Value` (`Platform`/`IClipboard` live in
+//! the ReLogic dependency, not in `decompiled/Terraria`), which `UICharacterCreation`
+//! reads and writes at `decompiled/Terraria/GameContent/UI/States/UICharacterCreation.cs`:
+//! `:1361` (Click_CopyHex), `:1367` (Click_PasteHex), `:1432` (Click_CopyPlayerTemplate)
+//! and `:1440` (Click_PastePlayerTemplate).
 //!
 //! The C# routes this through the `Platform` service locator; the front-end is
 //! the only caller, so the port keeps it as a stateless free-function bridge
@@ -14,7 +15,8 @@
 use arboard::Clipboard;
 
 /// `IClipboard.Value`'s getter (`Platform.Get<IClipboard>().Value`): the current
-/// clipboard text, or `None` when the clipboard is unavailable or empty.
+/// clipboard text, or `None` when the clipboard is unavailable (an empty text
+/// clipboard yields `Some("")`, matching C# passing the raw string to its parser).
 pub fn get_text() -> Option<String> {
     Clipboard::new().ok().and_then(|mut c| c.get_text().ok())
 }

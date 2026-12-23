@@ -30,7 +30,7 @@
 //! `ItemCheck` machine (g88's `life_fruit::permanent_upgrade_item_check`
 //! shape, inlined here so the branch is self-contained — the merge dedupes
 //! onto g88's shared helper): the use START on the `controlUseItem &&
-//! releaseUseItem && itemAnimation == 0` press edge (`:42733`), the grant on
+//! releaseUseItem && itemAnimation == 0` press edge (`:43143`), the grant on
 //! the first action tick inside the animation at `ItemTimeIsZero`
 //! (`StartActualUse` leaves `itemTime` 0 — the boss-spawner precedent). Both
 //! stock `useTime 30 / useAnimation 30 / useStyle 4` (`Item.cs`'s 3335/5289
@@ -232,10 +232,10 @@ fn permanent_upgrade_item_check(
     false
 }
 
-/// `ItemCheck_UseDemonHeart`'s gate + body (`Player.cs:45194-45199`), run on
+/// `ItemCheck_UseDemonHeart`'s gate + body (`Player.cs:45664-45672`), run on
 /// an action tick inside the animation. Returns true when the heart fired.
 fn try_use_demon_heart(app: &mut App, held: ItemSlot) -> bool {
-    // `:45194`: `!this.extraAccessory && Main.expertMode` + ItemTimeIsZero.
+    // `:45666`: `!this.extraAccessory && Main.expertMode` + ItemTimeIsZero.
     // The caller owns the `itemAnimation > 0` half (the swing gate). The
     // expert mirror is `buffs.expert_mode` (the `is_item_slot_unlocked_and_usable`
     // slot-8 read's same flag, `player.rs:4880`).
@@ -246,74 +246,74 @@ fn try_use_demon_heart(app: &mut App, held: ItemSlot) -> bool {
     if !can || ticks_of(app.item_time) != 0 {
         return false;
     }
-    // `:45196`: ApplyItemTime(sItem).
+    // `:45668`: ApplyItemTime(sItem).
     app.item_time = use_time_secs(held);
-    // `:45197`: extraAccessory = true — the permanent sixth accessory slot.
-    // The `IsItemSlotUnlockedAndUsable` slot-8 gate (`:12587`) and the
+    // `:45669`: extraAccessory = true — the permanent sixth accessory slot.
+    // The `IsItemSlotUnlockedAndUsable` slot-8 gate (`:12656`) and the
     // equip-swap row-8 scan (`equip_swap.rs:104`) already consume the flag.
     if let Some(p) = app.player.as_mut() {
         p.extra_accessory = true;
     }
-    // `:45198`: NetMessage.SendData(4) — the player-info sync, no SP port.
-    // `:43280-43326`: the generic consumable tail — one per use.
+    // `:45670`: NetMessage.SendData(4) — the player-info sync, no SP port.
+    // `:43691-43737`: the generic consumable tail — one per use.
     consume_one(app);
     true
 }
 
 /// The Demon Heart `ItemCheck` machine — called once per tick from
-/// `update_editing` at the permanent-item seam (`Player.cs:43598`, after the
-/// Mana Crystal `:43597`). Returns true when it STARTED a use this tick.
+/// `update_editing` at the permanent-item seam (`Player.cs:44011`, after the
+/// Mana Crystal `:44010`). Returns true when it STARTED a use this tick.
 pub(crate) fn demon_heart_item_check(app: &mut App, press_edge: bool) -> bool {
     permanent_upgrade_item_check(app, press_edge, DEMON_HEART, try_use_demon_heart)
 }
 
-/// `ItemCheck_UseMinecartPowerUp`'s gate + body (`Player.cs:45204-45213`),
+/// `ItemCheck_UseMinecartPowerUp`'s gate + body (`Player.cs:45674-45686`),
 /// run on an action tick inside the animation. Unlike the other permanents
 /// the use is NOT gated on the unlock flag — a second use still spawns a
-/// Mech (the C# pays the stack each time, `:45204` has no `!unlockedSuperCart`).
+/// Mech (the C# pays the stack each time, `:45676` has no `!unlockedSuperCart`).
 fn try_use_minecart_powerup(app: &mut App, held: ItemSlot) -> bool {
-    // `:45204`: `type == 5289 && itemAnimation > 0 && ItemTimeIsZero` — no
+    // `:45676`: `type == 5289 && itemAnimation > 0 && ItemTimeIsZero` — no
     // flag gate. The caller owns the swing half.
     if ticks_of(app.item_time) != 0 {
         return false;
     }
-    // `:45206`: ApplyItemTime(sItem).
+    // `:45678`: ApplyItemTime(sItem).
     app.item_time = use_time_secs(held);
-    // `:45207-45211`: the Super Cart unlock ONCE.
+    // `:45679-45683`: the Super Cart unlock ONCE.
     if let Some(p) = app.player.as_mut() {
         if !p.unlocked_super_cart {
-            p.unlocked_super_cart = true; // `:45209`
-            // `:45210`: NetMessage.SendData(4) — no SP port.
+            p.unlocked_super_cart = true; // `:45681`
+            // `:45682`: NetMessage.SendData(4) — no SP port.
         }
     }
-    // `:45212`: QuickSpawnItem(GetItemSource_OpenItem(5289), 3353) — the
+    // `:45684`: QuickSpawnItem(GetItemSource_OpenItem(5289), 3353) — the
     // Minecart Mech, ALWAYS (even on a re-use).
     quick_spawn_item(app, MINECART_MECH, 1);
-    // `:43280-43326`: the generic consumable tail — one per use.
+    // `:43691-43737`: the generic consumable tail — one per use.
     consume_one(app);
     true
 }
 
 /// The Minecart Powerup `ItemCheck` machine — called once per tick from
-/// `update_editing` at the permanent-item seam (`Player.cs:43599`, after the
-/// Demon Heart `:43598`). Returns true when it STARTED a use this tick.
+/// `update_editing` at the permanent-item seam (`Player.cs:44012`, after the
+/// Demon Heart `:44011`). Returns true when it STARTED a use this tick.
 pub(crate) fn minecart_powerup_item_check(app: &mut App, press_edge: bool) -> bool {
     permanent_upgrade_item_check(app, press_edge, MINECART_POWERUP, try_use_minecart_powerup)
 }
 
-/// `Player.QuickSpawnItem(source, item, stack)` (`Player.cs:7170-7199`) →
-/// `GetOrDropItem(item, GetItemSettings.PickupItemFromWorld)` (`:7187-7199`):
-/// `GetItem`'s FULL deposit walk (`:39330-39399` — the shared
+/// `Player.QuickSpawnItem(source, item, stack)` (`Player.cs:7157-7187`) →
+/// `GetOrDropItem(item, GetItemSettings.PickupItemFromWorld)` (`:7180-7187`):
+/// `GetItem`'s FULL deposit walk (`:39719-39788` — the shared
 /// `item::deposit_pickup`, per-slot chime + `NotifyItemPickup`), the void
-/// vault as the LAST resort (`:39395-39398`, `PickupItemFromWorld`'s
-/// `CanGoIntoVoidVault: true`, `GetItemSettings.cs:57`), and the overflow
+/// vault as the LAST resort (`:39784-39786`, `PickupItemFromWorld`'s
+/// `CanGoIntoVoidVault: true`, `GetItemSettings.cs:13`), and the overflow
 /// spawns a world drop at `base.Center` with the prefix PRESERVED
-/// (`Item.RequestNewItem`, `:7196-7199` — no fresh roll; the shared
+/// (`Item.RequestNewItem`, `:7185` — no fresh roll; the shared
 /// `items::spawn_item_drop_centre_prefix` seam does the C# two integer
 /// velocity draws, the `centre − SIZE/2` box and the 400-slot pool). The a6
 /// `bb36e6ee`
 /// fold-input shape (research/263): the C# rolls `Prefix(-1)` ONCE on the
-/// fresh instance (`:7176`) under the use's `UpdatePlayers` swap
+/// fresh instance (`:7163`) under the use's `UpdatePlayers` swap
 /// (`Item.cs:528`'s `Main.rand`) — the Minecart Mech is in NO prefixable set
 /// (`rollable_prefixes` → None: not a weapon, `accessory: false`), so the
 /// roll draws NOTHING and the stream choice is census-identical.
@@ -328,7 +328,7 @@ fn quick_spawn_item(app: &mut App, kind: u16, stack: u32) {
         .as_ref()
         .map(|p| (p.void_vault_enabled, p.center()))
         .unwrap_or((false, (0.0, 0.0)));
-    // `Item.Prefix(-1)` on the fresh instance (`:7176`) — `Main.rand` is the
+    // `Item.Prefix(-1)` on the fresh instance (`:7163`) — `Main.rand` is the
     // use's UpdatePlayers swap; non-prefixable kinds draw nothing.
     let prefix =
         crate::prefix::roll_prefix(kind, -1, app.rngs.stream(crate::app::RngKey::UpdatePlayers));
@@ -348,14 +348,14 @@ fn quick_spawn_item(app: &mut App, kind: u16, stack: u32) {
         stack,
         favorite,
         &mut |moved| {
-            // One chime + one notify per accepted slot (`:39491`/`:39505`,
+            // One chime + one notify per accepted slot (`:39834`/`:39844`,
             // the `world_sim/items.rs` pickup convention).
             audio.play_pickup_sound(false, rngs.stream(crate::app::RngKey::UpdatePlayers));
             let _ = moved;
             let _ = achievements.notify(crate::achievements::CondKind::ItemPickup(kind));
         },
     );
-    // The void vault is GetItem's LAST resort (`:39395-39398`).
+    // The void vault is GetItem's LAST resort (`:39784-39786`).
     if remaining > 0 && vault_enabled && crate::bank::can_void_vault_accept(kind) {
         let mut carry = crate::item::carry_slots_mut(inventory, coins, None);
         let taken = crate::bank::void_vault_take(
@@ -372,8 +372,8 @@ fn quick_spawn_item(app: &mut App, kind: u16, stack: u32) {
         );
         remaining -= taken;
     }
-    // `GetOrDropItem`'s overflow leg (`:7196-7199`, `Item.RequestNewItem`
-    // `:49730-49752`): the remainder becomes a world drop at `base.Center`,
+    // `GetOrDropItem`'s overflow leg (`:7180-7187`, `Item.RequestNewItem`
+    // `:41831`): the remainder becomes a world drop at `base.Center`,
     // prefix preserved (no fresh roll). The corrected seam does the two
     // integer velocity draws and the `centre − SIZE/2` box with the 400-slot
     // `push_world_drop` pool (a08-pw01-2/-3).
@@ -389,9 +389,9 @@ fn quick_spawn_item(app: &mut App, kind: u16, stack: u32) {
     }
 }
 
-/// `ItemCheck_UsePetLicenses` (`Player.cs:45352-45366`) → `LicenseOrExchangePet`
-/// (`:45438-45445`) → `NPC.UnlockOrExchangePet` (`NPC.cs:80894-80918`). The
-/// grant gate (`:45440`) is `ItemTimeIsZero && (!petBoughtFlag ||
+/// `ItemCheck_UsePetLicenses` (`Player.cs:45824-45838`) → `LicenseOrExchangePet`
+/// (`:45910-45917`) → `NPC.UnlockOrExchangePet` (`NPC.cs:81873-81897`). The
+/// grant gate (`:45912`) is `ItemTimeIsZero && (!petBoughtFlag ||
 /// NPC.AnyNPCs(npcType))`.
 fn try_use_pet_license(app: &mut App, held: ItemSlot, npc_type: i32, key: &str) -> bool {
     let bought = match npc_type {

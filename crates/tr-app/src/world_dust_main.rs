@@ -11,9 +11,11 @@
 //! (`Player.cs:37791`/`:37836`) under `UpdatePlayers`. Both bodies take
 //! the stream as a parameter; the caller picks the slot.
 //!
-//! LATENT bodies (the claim doc): this module is declared in the UNWIRED
-//! group of `main.rs` (`:844`) and has no live caller — the canonical
-//! snowfall is `snow.rs::snowing` (`MAX_SCREEN_W = 4096`) and the
+//! LATENT bodies (the claim doc): this module is declared in `main.rs`
+//! (`:866`) and has no live caller — the LIVE snowfall is
+//! `main_dust.rs::snowing` (called from
+//! `world_sim/scene_scan.rs::emit_weather_dust`); `snow.rs::snowing` is
+//! the DEAD duplicate (keep-one, `main_dust.rs:139-146`) and the
 //! canonical teleport burst is `teleport_dust.rs::teleport_effect`
 //! (invoked from `main_dust.rs`). The retired rain.rs `Snowflake`
 //! stand-in is gone (ANALYSIS.md:2122-2149). The bodies are kept
@@ -173,7 +175,7 @@ pub(crate) fn snowing(
 /// needs the exact `(byte)Math.Round(c * 255.0)` (banker's rounding,
 /// `hue2rgb` `:49255-49278`).
 fn hsl_to_rgb_bytes(hue: f32, saturation: f32, luminosity: f32, a: u8) -> Color {
-    let round = |v: f64| -> u8 { v.round_ties_even() as u8 };
+    let round = |v: f64| -> u8 { v.round_ties_even() as i64 as u8 };
     if saturation == 0.0 {
         let g = round(luminosity as f64 * 255.0);
         return Color::new(g, g, g, a);
@@ -199,7 +201,14 @@ fn hsl_to_rgb_bytes(hue: f32, saturation: f32, luminosity: f32, a: u8) -> Color 
     let num = hue as f64;
     let l = luminosity as f64;
     let s = saturation as f64;
-    let num2 = if !(l < 0.5) { l + s - l * s } else { l * (1.0 + s) };
+    // C# `Main.cs:49240`: the `Luminosity >= 0.5` arm is computed in float
+    // (`Luminosity + Saturation - Luminosity * Saturation`) and only then
+    // widened to double; the else arm is double like the C#.
+    let num2 = if !(luminosity < 0.5) {
+        (luminosity + saturation - luminosity * saturation) as f64
+    } else {
+        l * (1.0 + s)
+    };
     let t = 2.0 * l - num2;
     let r = round(hue2rgb(num + 1.0 / 3.0, t, num2) * 255.0);
     let g = round(hue2rgb(num, t, num2) * 255.0);

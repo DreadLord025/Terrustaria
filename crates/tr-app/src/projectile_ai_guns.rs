@@ -145,6 +145,28 @@ fn gun_kill(
     p.active = false;
 }
 
+/// `Wiring.Toggle*`'s campfire validate-kill rides the active `Main.rand`
+/// stream: forward the live `UnifiedRandom` view; a scripted test stream has
+/// no `UnifiedRandom` and falls back to the world-seeded stand-in.
+fn toggle_light_with_rng(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    forced: bool,
+    rng: &mut dyn DropRng,
+    drops: &mut Vec<tr_core::edit::ObjectDrop>,
+) {
+    let mut scratch;
+    let ur = match rng.as_unified_random() {
+        Some(ur) => ur,
+        None => {
+            scratch = tr_core::UnifiedRandom::new(world.seed as i32);
+            &mut scratch
+        }
+    };
+    let _ = tr_core::wiring::try_toggle_light(world, x, y, Some(forced), None, drops, ur);
+}
+
 /// `AI()`'s aiStyle-60 arm (`Projectile.cs:29365-29722`). Returns the
 /// campfire-validate mismatch kills the slime walk produced (the pool
 /// drains them into item spawns). `old_velocity` is the sub-step-start
@@ -264,15 +286,11 @@ pub(crate) fn gun_stream_dust(
                         match buff {
                             // `:29462` — the Water Gun turns lights OFF.
                             103 => {
-                                let _ = tr_core::wiring::try_toggle_light(
-                                    world, tx, ty, Some(false), false, &mut drops,
-                                );
+                                toggle_light_with_rng(world, tx, ty, false, rng, &mut drops);
                             }
                             // `:29494` — the Slime Gun turns them ON.
                             137 => {
-                                let _ = tr_core::wiring::try_toggle_light(
-                                    world, tx, ty, Some(true), false, &mut drops,
-                                );
+                                toggle_light_with_rng(world, tx, ty, true, rng, &mut drops);
                             }
                             // `:29520-29535` — the Shimmer Gun converts
                             // biome torches to the owner's biome style.

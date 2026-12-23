@@ -26,8 +26,8 @@
 //! - **`customData`** — `particles.rs`'s `Dust` record carries the `Color` /
 //!   `NPC` / `Vector2` / `int` tag kinds; the Player/Projectile/float follower
 //!   halves never fire (dropped field kinds). Each dropped arm is cited; the
-//!   31 `else if (noGravity)` arm (`:1372`) becomes
-//!   reachable BECAUSE the NPC `customData` branch is dropped (noted there).
+//!   31 NPC follower (`:1352-1371`) reads `Dust::custom_npc` and gates the
+//!   `else if (noGravity)` arm (`:1372`), which is reachable for untagged dust.
 //! - **`Main.snowDust`** (`:1822`) — a `Main` static (`Main.cs:621`), not a
 //!   `Dust` one; the 76 arm feeds it through [`DustPhysicsEnv::snow_dust`]
 //!   (the `sand_storm_count` env-delta pattern — the d54 ONE-EDIT hunk
@@ -593,10 +593,27 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
         d.velocity.y *= 0.98;
         d.velocity.x *= 0.98;
         if ty == 31 {
-            // `:1272-1276` the float customData velocity add — dropped.
-            // `:1277-1296` the NPC customData follower — dropped (field gone),
-            // so the `else if (noGravity)` (`:1297`) IS reachable.
-            if d.no_gravity {
+            // `:1272-1276` the float customData velocity add — dropped (that
+            // tag kind is not carried). `:1277-1296` the NPC customData
+            // follower: `Dust::custom_npc` carries the `Main.npc` slot; the
+            // `position - oldPosition` displacement is applied at the draft of
+            // the tick (`minecart.rs`, mirroring the type-272 follower), and
+            // the rest of the branch runs here ahead of the `noGravity`
+            // `else if` (`:1297`).
+            if d.custom_npc.is_some() {
+                if d.no_gravity {
+                    d.velocity *= 1.02;
+                }
+                d.alpha -= 70;
+                if d.alpha < 0 {
+                    d.alpha = 0;
+                }
+                d.scale *= 0.97;
+                if d.scale <= 0.01 {
+                    d.scale = 0.0001;
+                    d.alpha = 255;
+                }
+            } else if d.no_gravity {
                 d.velocity *= 1.02;
                 d.scale += 0.02;
                 d.alpha += 4;
@@ -1729,8 +1746,46 @@ mod tests {
     }
 
     #[test]
+    fn w4_d50_the_31_npc_follower_branch() {
+        // `Dust.cs:1352-1371` — `customData is NPC` (`Dust::custom_npc`):
+        // velocity *= 1.02 (noGravity), alpha -= 70 (clamped 0), scale *= 0.97,
+        // and scale <= 0.01 collapses to (0.0001, alpha 255) — the `else if`
+        // noGravity ramp is NOT taken.
+        let mut rng = UnifiedRandom::new(7);
+        let mut d = dust(31, 1.0);
+        d.no_gravity = true;
+        d.alpha = 250;
+        d.velocity = Vec2::new(1.0, 1.0);
+        d.custom_npc = Some(3);
+        run(&mut d, &mut rng);
+        // *0.98 then *1.02; the generic `:2073` drag on vx.
+        assert_eq!(d.velocity, Vec2::new(0.98 * 1.02 * 0.99, 0.98 * 1.02));
+        assert_eq!(d.alpha, 180, "250 - 70");
+        // *0.97 then the generic burn-out −0.01.
+        assert_eq!(d.scale, 0.97 - 0.01);
+        // Floor clamp: alpha 30 → 0; scale 0.05 → 0.0485 (still > 0.01).
+        let mut d = dust(31, 1.0);
+        d.no_gravity = true;
+        d.alpha = 30;
+        d.scale = 0.05;
+        d.custom_npc = Some(0);
+        run(&mut d, &mut rng);
+        assert_eq!(d.alpha, 0);
+        assert_eq!(d.scale, 0.05 * 0.97 - 0.01);
+        // scale <= 0.01 → 0.0001 / alpha 255.
+        let mut d = dust(31, 1.0);
+        d.no_gravity = true;
+        d.alpha = 100;
+        d.scale = 0.01;
+        d.custom_npc = Some(0);
+        run(&mut d, &mut rng);
+        assert_eq!(d.alpha, 255);
+        assert_eq!(d.scale, 0.0001 - 0.01);
+    }
+
+    #[test]
     fn w4_d50_the_31_no_gravity_arm_is_reachable_without_custom_data() {
-        // `:1297` — with the NPC customData branch dropped, the else-if fires.
+        // `:1297` — untagged type 31 (no `custom_npc`) takes the else-if.
         let mut rng = UnifiedRandom::new(7);
         let mut d = dust(31, 1.0);
         d.no_gravity = true;

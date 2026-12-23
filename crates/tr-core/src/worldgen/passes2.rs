@@ -1,7 +1,7 @@
 //! W4-d102 — the second slice of unexecuted worldgen passes, in C# anchor
 //! order (the lane's range declaration: `docs/research/12a-d102-passes-2.md`):
 //! Silt (`WorldGen.cs:13203`), Webs (`:13670`), Slush (`:14767`), Mountain
-//! Caves (`:11820`), Gems (`:15120`), Clean Up Dirt (`:15321`), Dirt Rock
+//! Caves (`:14943`), Gems (`:15120`), Clean Up Dirt (`:15321`), Dirt Rock
 //! Wall Runner (`:15547`) and Wood Tree Walls (`:15803`). The Shimmer pass
 //! (`:15267`) lives in its own module (`worldgen/shimmer.rs`).
 //!
@@ -35,9 +35,10 @@ const WALL_HARDENED_SAND: u16 = 216;
 /// blobs (`Next(5, 12)` strength, `Next(15, 50)` steps), the second
 /// `(int)((float)area * 0.0005f)` small ones (`Next(2, 5)` × `Next(2, 5)`).
 /// Each candidate draws x then y; the remix band swap draws y AGAIN from
-/// `worldSurface..rockLayer` (the C# overwrites `num3`/`num5` after the
-/// first draw — both draws ride the stream). Candidates on the desert
-/// walls 187/216 are skipped without the strength/steps draws.
+/// `worldSurface..rockLayer` (the C# overwrites `num4`/`num7` after the
+/// first draw — `:13218`/`:13234` — both draws ride the stream).
+/// Candidates on the desert walls 187/216 are skipped without the
+/// strength/steps draws.
 pub(crate) fn pass_silt(
     world: &mut World,
     rock_layer_high: f64,
@@ -154,7 +155,7 @@ pub(crate) fn pass_webs(
         over_ride: false,
         ..TileRunnerOpts::for_world(world)
     };
-    // `:13612` — the double multiply, truncated.
+    // `:13675` — the double multiply, truncated.
     let count = ((world.width * world.height) as f64 * 0.0006) as i32;
     for i in 0..count {
         let mut j = rng.range(20, world.width - 20);
@@ -164,10 +165,10 @@ pub(crate) fn pass_webs(
             num = m_cave_y[i as usize];
         }
         let inactive = !world.tile(j, num).is_some_and(|t| t.active());
-        // `:13621` — only an INACTIVE candidate enters, and above the
+        // `:13684` — only an INACTIVE candidate enters, and above the
         // surface line it needs a real wall.
         if inactive && ((num as f64) > world_surface || walled(world, j, num)) {
-            // The climb (`:13623-13626`): up while inactive, stopping at
+            // The climb (`:13686-13689`): up while inactive, stopping at
             // the worldSurfaceLow floor; then one step back down.
             while !world.tile(j, num).is_some_and(|t| t.active())
                 && num > world_surface_low as i32
@@ -179,7 +180,7 @@ pub(crate) fn pass_webs(
             if rng.range(0, 2) == 0 {
                 num2 = -1;
             }
-            // The ceiling slide (`:13633-13636`).
+            // The ceiling slide (`:13696-13698`).
             while !world.tile(j, num).is_some_and(|t| t.active())
                 && j > 10
                 && j < world.width - 10
@@ -214,7 +215,7 @@ pub(crate) fn pass_webs(
 /// C#'s inner `break` leaves only the inner loop — the scan keeps walking
 /// the outer columns, and a later hit still clears the flag), stone 1 →
 /// ice 161. The `surfaceIsDesert && noSurface` micro-seed pair retypes to
-/// sand 53 instead of slush (`:14708-14715`, `:14734-14741`). The C#
+/// sand 53 instead of slush (`:14778-14785`, `:14804-14811`). The C#
 /// switches on `tile.type` without an active gate for 123/1 — kept
 /// verbatim; the mud arm's scan checks `active()` on the neighbours.
 /// Draws nothing.
@@ -236,7 +237,7 @@ pub(crate) fn pass_slush(
                     world.tile_mut(j, i).unwrap().kind = slush_or_sand;
                 }
                 59 => {
-                    // The 7×7 jungle-grass scan (`:14719-14731`): 60/70/71/72.
+                    // The 7×7 jungle-grass scan (`:14791-14801`): 60/70/71/72.
                     let mut flag = true;
                     let num = 3;
                     for k in (j - num)..=(j + num) {
@@ -262,24 +263,19 @@ pub(crate) fn pass_slush(
     }
 }
 
-/// `Main.tileDungeon` (`Main.cs:7992-7997`) — the dungeon bricks the
+/// `Main.tileDungeon` (`Main.cs:8278-8283`) — the dungeon bricks the
 /// Cavinator refuses to carve through (`WorldGen.cs:81529-81533`).
 const TILE_DUNGEON: [u16; 6] = [41, 43, 44, 677, 678, 679];
-/// `Main.wallDungeon` (`Main.cs:10598-10606`) — the dungeon walls.
+/// `Main.wallDungeon` (`Main.cs:10884-10892`) — the dungeon walls.
 const WALL_DUNGEON: [u16; 9] = [7, 8, 9, 94, 95, 96, 97, 98, 99];
 
-/// `WorldGen.CanBeClearedDuringGeneration`'s `dualDungeons` state lives in
-/// [`super::tile_runner::DualDungeonVeto`] (shared with the TileRunner
-/// guard): the outer potential-bounds rects of both dungeons
-/// (`DungeonUtils.InAnyPotentialDungeonBounds`) and the `allDungeons: true`
-/// tile/wall sets (`GenVars.dungeonGenVars`).
-///
 /// The Mountain Caves pass (`MountainCaveOpenings`,
 /// `WorldGen.cs:14943-14957`): per `GenVars.mCaveX/mCaveY` anchor, a
 /// `CaveOpenater` surface-opening walk then a recursive `Cavinator` with
 /// `Next(40, 50)` recursion budget (the argument draws BEFORE the
-/// Cavinator's own draws). A no-op until d101's Mount Caves producer
-/// writes the anchors (`numMCaves == 0`).
+/// Cavinator's own draws). The `DualDungeonVeto`/`can_be_cleared_during_generation`
+/// guard is the shared one in [`super::tile_runner`]. A no-op until d101's
+/// Mount Caves producer writes the anchors (`numMCaves == 0`).
 pub(crate) fn pass_mountain_caves(
     world: &mut World,
     rock_layer: f64,
@@ -464,11 +460,11 @@ fn cavinator(
     }
 }
 
-/// `Main.tileSand` (`Main.cs:7228-7231`) — the four sand kinds the Gems
+/// `Main.tileSand` (`Main.cs:7514-7517`) — the four sand kinds the Gems
 /// pass's edge slide moves.
 const TILE_SAND_SET: [u16; 4] = [53, 112, 116, 234];
 
-/// One gem band's blob count (`WorldGen.cs:15056-15082`): the per-kind
+/// One gem band's blob count (`WorldGen.cs:15126-15152`): the per-kind
 /// density (`0.3` amethyst 63, `0.1` topaz 64, `0.25` sapphire 65, `0.45`
 /// emerald 66, `0.5` ruby 67, `0.05` diamond 68) times the width, then
 /// `num *= 0.2`. At 4200 that is ruby 420 / emerald 378 / amethyst 252 /
@@ -491,13 +487,14 @@ fn gem_band_count(i: i32, width: i32) -> f64 {
 /// bands (63..68, densities 0.3/0.1/0.25/0.45/0.5/0.05 × width × 0.2) with
 /// the 3-attempt stone-site do-while, then the two-direction sand-edge
 /// slide (the desert rect's columns are exempt). The C#'s
-/// `Main.tileSolid[484] = false` poke (`:15055`) has no reader inside the
+/// `Main.tileSolid[484] = false` poke (`:15125`) has no reader inside the
 /// pass — `TileRunner` gates on `TileFrameImportant`/`TileCut`/`SaveSlopes`/
-/// `CanBeClearedDuringGeneration` (`:76871-76927`), never `tileSolid`, and
-/// the slide tests only `active()`/`Main.tileSand` (`:15116-15129`) — so
-/// keeping 484 solid is behaviour-identical here. The poke's window ends at
-/// the boulder restore (`:18012`); no port pass in that window threads a
-/// 484 exception, which is the recorded deviation (the `desert.rs` /
+/// `CanBeClearedDuringGeneration` (`:77930`, `:77999`, `:78055`), never
+/// `tileSolid`, and the slide tests only `active()`/`Main.tileSand`
+/// (`:15187-15200`) — so keeping 484 solid is behaviour-identical here.
+/// The poke is undone only by `SetBoulderSolidity(true)` (`:11035-11046`,
+/// the 484 line `:11038`); no port pass in that window threads a 484
+/// exception, which is the recorded deviation (the `desert.rs` /
 /// `settle_liquids.rs` precedent).
 pub(crate) fn pass_gems(
     world: &mut World,
@@ -511,7 +508,7 @@ pub(crate) fn pass_gems(
         let mut j = 0;
         while (j as f64) < num {
             j += 1;
-            // The do-while (`:15084-15092`): up to 3 draws, the decrement
+            // The do-while (`:15158-15163`): up to 3 draws, the decrement
             // only on a non-stone site (the C#'s `&&` short-circuit).
             let mut num2 = 3;
             let (mut x, mut y) = (0, 0);
@@ -544,12 +541,12 @@ pub(crate) fn pass_gems(
             }
         }
     }
-    // The sand-edge slide (`:15099-15135`).
+    // The sand-edge slide (`:15170-15206`).
     gems_sand_edge_slide(world, underground_desert);
 }
 
 /// The Gems pass's two-direction sand-edge slide
-/// (`WorldGen.cs:15099-15135`): left-to-right then right-to-left, the
+/// (`WorldGen.cs:15170-15206`): left-to-right then right-to-left, the
 /// desert rect's columns exempt (the C#'s `Rectangle.Empty` — the port's
 /// `None` — exempts nothing: `l <= 0 || l >= 0` is always true). Draws
 /// nothing.
@@ -579,7 +576,7 @@ fn gems_sand_edge_slide(world: &mut World, underground_desert: Option<super::des
                         if !world.tile(num8, m).is_some_and(|t| t.active())
                             && !world.tile(num8, n).is_some_and(|t| t.active())
                         {
-                            // The fall (`:15123-15126`): down while
+                            // The fall (`:15194-15200`): down while
                             // inactive, inside the 10-tile world margin.
                             while !world.tile(num8, n).is_some_and(|t| t.active())
                                 && in_world(world, num8, n, 10)
@@ -603,7 +600,7 @@ fn gems_sand_edge_slide(world: &mut World, underground_desert: Option<super::des
     }
 }
 
-/// `WorldGen.InWorld(x, y, fluff)` (`WorldGen.cs:9688-9695`).
+/// `WorldGen.InWorld(x, y, fluff)` (`WorldGen.cs:9640-9647`).
 fn in_world(world: &World, x: i32, y: i32, fluff: i32) -> bool {
     x >= fluff && x < world.width - fluff && y >= fluff && y < world.height - fluff
 }
@@ -617,17 +614,17 @@ fn in_world(world: &World, x: i32, y: i32, fluff: i32) -> bool {
 /// walls scrub too — ±1 unconditional, ±2/±3 gated on `Next(2) == 0` (the
 /// draw only fires when the neighbour wall test passes — the C# `&&`).
 /// An active cell clears `flag`; the else arm re-sets it once a 5-row
-/// zero-wall air pocket opens (`:15301`/`:15351`). The C#'s duplicated
-/// `== 40` terms in every neighbour test (`:15271` etc. — 64/86 absent
+/// zero-wall air pocket opens (`:15377`/`:15428`). The C#'s duplicated
+/// `== 40` terms in every neighbour test (`:15347` etc. — 64/86 absent
 /// there) are kept verbatim: the neighbour set is {2, 40}.
 ///
-/// The `noSurface` micro-seed arm (`:15250-15253`) runs
+/// The `noSurface` micro-seed arm (`:15325-15328`) runs
 /// `DoNoSurfaceFillTheTop` instead. The port's baseline wall 2 under the
 /// solid rows IS the vanilla Dirt Wall Backgrounds wall the sweep scrubs
 /// (the equality tests read identically — no `BASELINE_WALLS` adaptation
 /// needed, unlike the `wall > 0` gates).
 pub(crate) fn pass_clean_up_dirt(world: &mut World, world_surface: f64, rng: &mut Rng) {
-    // `:15248` — the skyblock outer gate (module doc).
+    // `:15323` — the skyblock outer gate (module doc).
     if world.seeds.contains(SeedFlags::SKYBLOCK) {
         return;
     }
@@ -635,7 +632,7 @@ pub(crate) fn pass_clean_up_dirt(world: &mut World, world_surface: f64, rng: &mu
         do_no_surface_fill_the_top(world, rng);
         return;
     }
-    // The first sweep (`:15257-15306`).
+    // The first sweep (`:15332-15382`).
     for i in 3..world.width - 3 {
         let mut flag = true;
         let mut j = 0;
@@ -658,7 +655,7 @@ pub(crate) fn pass_clean_up_dirt(world: &mut World, world_surface: f64, rng: &mu
             j += 1;
         }
     }
-    // The second sweep (`:15307-15356`): right-to-left, the centre set
+    // The second sweep (`:15383-15433`): right-to-left, the centre set
     // loses 86 and the sand gate narrows to 53.
     let mut num = world.width - 5;
     while num >= 5 {
@@ -686,7 +683,7 @@ pub(crate) fn pass_clean_up_dirt(world: &mut World, world_surface: f64, rng: &mu
     }
 }
 
-/// The six neighbour scrubs (`:15271-15294` / `:15321-15344`), in the C#'s
+/// The six neighbour scrubs (`:15347-15370` / `:15398-15421`), in the C#'s
 /// order: i-1 unconditional, i-2/i-3 `Next(2)`-gated, i+1 unconditional,
 /// i+2/i+3 gated. The wall test is {2, 40} — the C#'s `== 2 || == 40 ||
 /// == 40` duplication kept as the set it computes.
@@ -699,7 +696,7 @@ fn scrub_neighbours(world: &mut World, rng: &mut Rng, i: i32, j: i32) {
     }
 }
 
-/// The flag-resume pocket test (`:15301` / `:15351`): the centre column's
+/// The flag-resume pocket test (`:15377` / `:15428`): the centre column's
 /// five walls (j..j+4) and the four side walls (±1/±2 at j) all zero, and
 /// the centre four tiles (j..j+3) inactive.
 fn scrub_resume(world: &World, i: i32, j: i32) -> bool {
@@ -720,13 +717,13 @@ fn scrub_resume(world: &World, i: i32, j: i32) -> bool {
         && inactive(j + 3)
 }
 
-/// `SecretSeed.DoNoSurfaceFillTheTop` (`WorldGen.cs:1055-1082`): per
+/// `SecretSeed.DoNoSurfaceFillTheTop` (`WorldGen.cs:1043-1070`): per
 /// column, fill the top rows active — the loop bound `100 + Next(2)` is
 /// re-evaluated EVERY condition check (the C# `for` draws on each
 /// iteration test, so the column runs 100 or 101 rows and the final
 /// failing check still draws). Dungeon walls/tiles are exempt; jungle
 /// grass 60 and mushroom grass 70 retype to mud 59. The inner
-/// `skyblockWorldGen` guard (`:1057`) is redundant behind the pass's own
+/// `skyblockWorldGen` guard (`:1045-1048`) is redundant behind the pass's own
 /// `!denyAllGeneration` gate — the adapter never calls this on skyblock.
 fn do_no_surface_fill_the_top(world: &mut World, rng: &mut Rng) {
     for i in 0..world.width {
@@ -760,7 +757,7 @@ fn do_no_surface_fill_the_top(world: &mut World, rng: &mut Rng) {
 /// `worldSurface < 10`; the port skips the pass before any draw (the
 /// `mining explosives` width-guard precedent).
 pub(crate) fn pass_dirt_rock_wall_runner(world: &mut World, world_surface: f64, rng: &mut Rng) {
-    // `:15463` — the skyblock outer gate (module doc).
+    // `:15549` — the skyblock outer gate (module doc).
     if world.seeds.contains(SeedFlags::SKYBLOCK) {
         return;
     }
@@ -836,9 +833,9 @@ fn dirty_rock_runner(world: &mut World, rng: &mut Rng, i: i32, j: i32) {
 /// DIAGONAL corner (`k != i && l != j` — the four corners of the 3×3, the
 /// C# has no break) is an active 191 or already carries wall 244; then the
 /// centre wall becomes 244 (no active gate on the write either). Draws
-/// nothing; the progress message is the Living Trees key (`:15721`).
+/// nothing; the progress message is the Living Trees key (`:15807`).
 pub(crate) fn pass_wood_tree_walls(world: &mut World, world_surface: f64) {
-    // `:15719` — the skyblock outer gate (module doc).
+    // `:15805` — the skyblock outer gate (module doc).
     if world.seeds.contains(SeedFlags::SKYBLOCK) {
         return;
     }
@@ -960,7 +957,7 @@ mod tests {
         // The ceiling walk climbs to the pocket ceiling (row 120); the
         // cobweb runner then climbs UP from there (speedY -1, overRide
         // false => `TileRunner` replaces the solid stone above,
-        // `WorldGen.cs:76924`). Webs therefore sit in the pocket and the
+        // `WorldGen.cs:78052`). Webs therefore sit in the pocket and the
         // ceiling stone just above it — never below the pocket floor
         // (row 140). The band below bounds the up-climb blob.
         for y in 0..a.height {
@@ -975,7 +972,7 @@ mod tests {
     #[test]
     fn a_solid_world_grows_no_webs() {
         // Every candidate below worldSurfaceHigh is active — the entry
-        // gate (`:13621`) rejects them all without a direction draw.
+        // gate (`:13684`) rejects them all without a direction draw.
         let mut w = stone_world(600, 600);
         let anchors = [0i32; 30];
         pass_webs(&mut w, 100.0, 90.0, 100.0, 0, &anchors, &anchors, &mut Rng(0xEB));
@@ -1172,7 +1169,7 @@ mod tests {
     }
 
     /// A2-2 ledger: the six per-type blob counts at the vanilla small-world
-    /// width 4200 (`WorldGen.cs:15060-15082`).
+    /// width 4200 (`WorldGen.cs:15126-15152`).
     #[test]
     fn the_gem_band_counts_match_the_csharp_at_4200() {
         // 63 amethyst, 64 topaz, 65 sapphire, 66 emerald, 67 ruby, 68 diamond.
@@ -1271,7 +1268,7 @@ mod tests {
             }
         }
         // The first active row's OWN wall zeroes too (the centre scrub at
-        // `:15265` runs before the flag clears); the rows BELOW the floor
+        // `:15341-15344` runs before the flag clears); the rows BELOW the floor
         // keep their walls — the flag stays false and the pocket never
         // re-opens (the floor rows are solid).
         assert_eq!(a.tile(50, 40).unwrap().wall, 0);
@@ -1281,7 +1278,7 @@ mod tests {
     #[test]
     fn active_sand_keeps_the_flag_and_its_neighbours() {
         // An active sand 53 cell does NOT enter the neighbour-scrub branch
-        // (`:15269`) — the flag stays true and the column keeps scrubbing
+        // (`:15345`) — the flag stays true and the column keeps scrubbing
         // below it; the sand cell's own wall still zeroes.
         let mut w = walled_sky_world();
         for y in 0..40 {

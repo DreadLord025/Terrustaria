@@ -2,17 +2,17 @@
 //! auto-places an actuator on every newly placed solid block, the Paint
 //! Sprayer (2216) / Architect Gizmo Pack (3061) / Hand Of Creation (5126)
 //! auto-paint every newly placed tile. The C# pair:
-//! `Player.PlaceThing_Tiles_GetAutoAccessoryCache` (`Player.cs:40460-40488`,
+//! `Player.PlaceThing_Tiles_GetAutoAccessoryCache` (`Player.cs:40857-40885`,
 //! the pre-placement 11×11 snapshot) +
-//! `PlaceThing_Tiles_PlaceIt_AutoPaintAndActuate` (`:40594-40669`, BOTH
-//! halves), called at the tail of `PlaceThing_Tiles_PlaceIt` (`:40163`).
+//! `PlaceThing_Tiles_PlaceIt_AutoPaintAndActuate` (`:40991-41066`, BOTH
+//! halves), called at the tail of `PlaceThing_Tiles_PlaceIt` (`:40560`).
 //! The flags are granted by `grant_mechanical_accs` (`world_sim/player.rs`,
-//! `Player.cs:12813-12820` + the held-item arms `:15271-15298`). The paint
-//! writes/effects ride `auto_paint.rs` (`TryPainting`, `:41946-42024`).
+//! `Player.cs:12896-12903` + the held-item arms `:15372-15399`). The paint
+//! writes/effects ride `auto_paint.rs` (`TryPainting`, `:42346-42424`).
 //!
-//! The block-swap consumer (`:39892/:39909`,
+//! The block-swap consumer (`:40286/:40305`,
 //! `PlaceThing_TryReplacingTiles`) is ported in `block_swap.rs` — it calls
-//! THIS pass with the same cache (`:39909`).
+//! THIS pass with the same cache (`:40305`).
 
 use tr_core::tiledata as td;
 use tr_core::{World, edit};
@@ -22,9 +22,9 @@ use crate::app::App;
 use super::wiring::{ACTUATOR_ITEM, wire_placed_feedback};
 
 /// One pre-placement cell — the C# `Vector3(tile.type, tile.frameX,
-/// tile.frameY)` (`Player.cs:40477`). An in-bounds INACTIVE cell snapshots
-/// `(-1, -1, -1)` (`:40481`); a null (out-of-world) cell keeps the array's
-/// default `(0, 0, 0)` (`:40473`'s `tile != null` guard leaves it untouched).
+/// tile.frameY)` (`Player.cs:40874`). An in-bounds INACTIVE cell snapshots
+/// `(-1, -1, -1)` (`:40878`); a null (out-of-world) cell keeps the array's
+/// default `(0, 0, 0)` (`:40870`'s `tile != null` guard leaves it untouched).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CacheCell {
     kind: i32,
@@ -32,19 +32,19 @@ pub(crate) struct CacheCell {
     frame_y: i32,
 }
 
-/// `Player.PlaceThing_Tiles_GetAutoAccessoryCache` (`Player.cs:40460-40488`):
+/// `Player.PlaceThing_Tiles_GetAutoAccessoryCache` (`Player.cs:40857-40885`):
 /// the 11×11 snapshot centred on the placement target, taken BEFORE the
-/// dispatcher writes (the C# calls it at `:40115`, ahead of
+/// dispatcher writes (the C# calls it at `:40512`, ahead of
 /// `TileObject.Place`/`WorldGen.PlaceTile`; the block-swap route takes its
-/// own at `:39892`). The C# gates the allocation on
-/// `autoPaint || autoActuator` (`:40463`); the caller gates the same way.
+/// own at `:40286`). The C# gates the allocation on
+/// `autoPaint || autoActuator` (`:40860`); the caller gates the same way.
 pub(crate) fn auto_accessory_cache(world: &World, tx: i32, ty: i32) -> [[CacheCell; 11]; 11] {
     let mut cache = [[CacheCell::default(); 11]; 11];
     for i in 0..11 {
         for j in 0..11 {
             let x = tx - 5 + i as i32;
             let y = ty - 5 + j as i32;
-            // `:40473-40483`: null keeps the default; active snapshots the
+            // `:40869-40880`: null keeps the default; active snapshots the
             // type + frame; inactive snapshots (-1, -1, -1).
             if let Some(t) = world.tile(x, y) {
                 cache[i][j] = if t.active() {
@@ -67,11 +67,11 @@ pub(crate) fn auto_accessory_cache(world: &World, tx: i32, ty: i32) -> [[CacheCe
 }
 
 /// `Player.PlaceThing_Tiles_PlaceIt_AutoPaintAndActuate`
-/// (`Player.cs:40594-40669`): after a successful placement, scan the window
+/// (`Player.cs:40991-41066`): after a successful placement, scan the window
 /// around the target and auto-paint / auto-actuate every cell that NOW holds
 /// the placed kind but did NOT hold it (or its exact frame) before. The
-/// paint half runs FIRST per cell (`:40632-40635`), the actuator half after
-/// (`:40636-40666`) — a cell can take both.
+/// paint half runs FIRST per cell (`:41029-41032`), the actuator half after
+/// (`:41033-41063`) — a cell can take both.
 pub(crate) fn auto_actuate_after_place(
     app: &mut App,
     tx: i32,
@@ -79,7 +79,7 @@ pub(crate) fn auto_actuate_after_place(
     tile_to_create: u16,
     cache: &[[CacheCell; 11]; 11],
 ) {
-    // `:40596-40599` — the flag gate: the C# returns when BOTH autoPaint and
+    // `:40993-40996` — the flag gate: the C# returns when BOTH autoPaint and
     // autoActuator are off.
     let Some(p) = app.player.as_ref() else {
         return;
@@ -87,19 +87,19 @@ pub(crate) fn auto_actuate_after_place(
     if !p.auto_paint && !p.auto_actuator {
         return;
     }
-    // `:40632`/:40636-40639 — the builder toggles
+    // `:41029`/:41033-41036 — the builder toggles
     // (`BuilderAccToggleIDs.AutoPaint = 3`, `AutoActuate = 2`,
     // `Player.cs:53-55`). The C# checks them per cell; nothing in the pass
     // mutates them, so the port hoists each to one gate.
     let paint_on = p.auto_paint && p.builder_acc_status[3] == 0;
     let actuate_on = p.auto_actuator && p.builder_acc_status[2] == 0;
-    // `:40600-40612` — the TARGET cell (read AFTER the placement) decides the
+    // `:40997-41009` — the TARGET cell (read AFTER the placement) decides the
     // scan window and the same-kind compare mode.
     let Some(target) = app.world.tile(tx, ty).copied() else {
         return;
     };
     let platform = td::SET_PLATFORMS.has(target.kind);
-    // `flag2` (`:40606`) — the frame-exact same-kind families. Every member
+    // `flag2` (`:41003`) — the frame-exact same-kind families. Every member
     // (chests, dressers, campfires, torches) is non-solid, so the frame
     // compare only ever gates the autoPaint half; kept verbatim.
     let same_frame_kind = (td::SET_BASIC_CHEST.has(target.kind)
@@ -110,13 +110,13 @@ pub(crate) fn auto_actuate_after_place(
             && td::SET_BASIC_DRESSER.has(tile_to_create))
         || (td::SET_CAMPFIRES.has(target.kind) && td::SET_CAMPFIRES.has(tile_to_create))
         || (td::SET_TORCHES.has(target.kind) && td::SET_TORCHES.has(tile_to_create));
-    // `flag3` (`:40607`) — flag2 OR the platform pair. NOTE the C# quirk at
-    // `:40628`: the skip reads `(!flag3 && type == cached) || (flag2 && type
+    // `flag3` (`:41004`) — flag2 OR the platform pair. NOTE the C# quirk at
+    // `:41025`: the skip reads `(!flag3 && type == cached) || (flag2 && type
     // == cached && frames == cached)` — a platform pair sets flag3 but NOT
     // flag2, so NEITHER disjunct fires and an unchanged platform cell is
     // never skipped (the auto pass re-acts it every placement).
     let platform_pair = same_frame_kind || (platform && td::SET_PLATFORMS.has(tile_to_create));
-    // `:40608-40612` — a non-frame-important target (or a platform) shrinks
+    // `:41005-41009` — a non-frame-important target (or a platform) shrinks
     // the 11×11 scan to the single target cell (i = j = 5).
     let (lo, hi) = if !tr_core::tileobject::frame_important(target.kind) || platform {
         (5, 6)
@@ -127,14 +127,14 @@ pub(crate) fn auto_actuate_after_place(
         for j in lo..hi {
             let x = tx - 5 + i as i32;
             let y = ty - 5 + j as i32;
-            // `:40619-40623` — only active cells of the placed kind.
+            // `:41016-41020` — only active cells of the placed kind.
             let Some(t) = app.world.tile(x, y).copied() else {
                 continue;
             };
             if !t.active() || t.kind != tile_to_create {
                 continue;
             }
-            // `:40624-40631` — the unchanged-cell skip (the quirk above).
+            // `:41021-41028` — the unchanged-cell skip (the quirk above).
             let c = cache[i][j];
             if (!platform_pair && t.kind as i32 == c.kind)
                 || (same_frame_kind
@@ -144,21 +144,21 @@ pub(crate) fn auto_actuate_after_place(
             {
                 continue;
             }
-            // `:40632-40635` — the autoPaint half: `TryPainting(num5, num6,
+            // `:41029-41032` — the autoPaint half: `TryPainting(num5, num6,
             // paintingAWall: false, applyItemAnimation: false)`. The paint
             // source scan runs per cell (the C# re-finds after each burn).
             if paint_on {
                 super::auto_paint::try_painting(app, x, y, false);
             }
-            // `:40636-40639` — the actuator gate (hoisted above).
+            // `:41033-41036` — the actuator gate (hoisted above).
             if !actuate_on {
                 continue;
             }
-            // `:40640-40652` — the `Wiring.DeActive` solid gate
-            // (`Wiring.cs:3201-3213`) WITHOUT the above-cell/`CanKillTile`
-            // rule (`:3214` has no twin here): active + tileSolid +
+            // `:41037-41049` — the `Wiring.DeActive` solid gate
+            // (`Wiring.cs:3278-3297`) WITHOUT the above-cell/`CanKillTile`
+            // rule (`:3297` has no twin here): active + tileSolid +
             // !NotReallySolid, minus the {314, 379, 386-389, 476} exceptions.
-            // The C# RE-READS `Main.tile[num5, num6]` here (`:40640`) — the
+            // The C# RE-READS `Main.tile[num5, num6]` here (`:41037`) — the
             // coating's SquareTileFrame cascade may have changed the cell.
             let Some(t) = app.world.tile(x, y).copied() else {
                 continue;

@@ -1,22 +1,22 @@
 //! S1-G-1 wave D: the pylon / master-trophy / void-lens special tile passes.
 //!
-//! C# `TileDrawing.PostDrawTiles(solidLayer: false)` (`TileDrawing.cs:414-434`)
+//! C# `TileDrawing.PostDrawTiles(solidLayer: false)` (`TileDrawing.cs:419-447`)
 //! draws the deferred special-point families after the tile layers; this module
 //! ports three of them 1:1:
-//! * `DrawTeleportationPylons` (`TileDrawing.cs:8639-8706`) — the pylon crystal
+//! * `DrawTeleportationPylons` (`TileDrawing.cs:8825-8893`) — the pylon crystal
 //!   (`TextureAssets.Extra[181]`) with its bobbing 6-copy glow ring,
-//! * `DrawMasterTrophies` (`TileDrawing.cs:8597-8637`) — the boss relic
+//! * `DrawMasterTrophies` (`TileDrawing.cs:8781-8823`) — the boss relic
 //!   (`TextureAssets.Extra[198]`) with the same ring, tinted by the tile light,
-//! * `DrawVoidLenses` (`TileDrawing.cs:8708-8736` + `VoidLensHelper.cs:11-105`)
+//! * `DrawVoidLenses` (`TileDrawing.cs:8895-8923` + `GameContent/VoidLensHelper.cs:11-108`)
 //!   — the void lens (`TextureAssets.Projectile[734]`) with its 3-copy purple
 //!   ring and the `Lighting.AddLight(0.4, 0.2, 0.9)` source.
 //!
 //! The special points are collected by the `Draw` classification switch
-//! (`TileDrawing.cs:695-712`): pylon 597 at `frameX % 54 == 0 && frameY == 0`,
+//! (`TileDrawing.cs:700-717`): pylon 597 at `frameX % 54 == 0 && frameY == 0`,
 //! trophy 617 at `frameX % 54 == 0 && frameY % 72 == 0`, void lens 491 at
 //! `frameX == 18 && frameY == 18`. The port collects each family in row-major
 //! view-rect order (the `_specialPositions` fill order) and then draws them
-//! lens → pylon → trophy, the `PostDrawTiles` order (`TileDrawing.cs:423-425`).
+//! lens → pylon → trophy, the `PostDrawTiles` order (`TileDrawing.cs:428-430`).
 //!
 //! Deliberate deviations (ANALYSIS "The pylon/trophy/void-lens passes"):
 //! * the sprites ride the always-rebuilt world-effect range (screen space,
@@ -28,10 +28,10 @@
 //!   draw the private `TileDrawing._rand` stand-in (`App.tile_draw_rand`,
 //!   world-seeded — the `mine_crack_rng` determinism convention), the spawn
 //!   + the void lens draw the bare `Main.rand` (`NamedRngs::global()`). The
-//!   void-lens `Update` is gated on `!Main.gamePaused` (`TileDrawing.cs:8717`);
+//!   void-lens `Update` is gated on `!Main.gamePaused` (`TileDrawing.cs:8904`);
 //!   the pylon dust is gated on `_isActiveAndNotPaused` =
 //!   `!WorldUpdateStepper.DrawnThisUpdate` (`FocusHelper.cs:27`,
-//!   `TileDrawing.cs:469,8670`),
+//!   `TileDrawing.cs:474,8856`),
 //! * `Main.tileFrameCounter[597]/[491]` (`Main.cs:19564-19567`/`:19507-19510`,
 //!   `AnimateTiles`' wrap-at-64/40 counters; bumped pre-gate every 60 Hz tick
 //!   like `Main.cs:17425`) are carried raw in
@@ -43,7 +43,7 @@
 //!   gate and rotated the lens by `65536 % 40 = 16` at boot,
 //! * the smart-cursor selection glow arms read `selection_mode` off the
 //!   smart-interact highlight area (`Main.InSmartCursorHighlightArea`,
-//!   `TileDrawing.cs:8687-8695`/`:8721-8729`) — the W4-g86 follow-up wired
+//!   `TileDrawing.cs:8874-8891`/`:8908-8916`) — the W4-g86 follow-up wired
 //!   the seam the first pass left at 0 (`tile_outlines::selection_mode`).
 
 use glam::Vec2;
@@ -155,7 +155,7 @@ pub(crate) fn selection_glow_color(selected: bool, avg: i32) -> [f32; 4] {
     }
 }
 
-/// `TileDrawing.IsVisible` (`TileDrawing.cs:1411-1432`): an Echo-coated block
+/// `TileDrawing.IsVisible` (`TileDrawing.cs:1431-1452`): an Echo-coated block
 /// hides unless sight is granted; platforms on row 48 and the two invisible
 /// wiring tiles (541/631) always ride the flag. KEEP-ONE (batch-H compose):
 /// thin wrapper over the promoted `tr_render::tile_visibility::is_visible`
@@ -198,9 +198,10 @@ fn special_kind(tile: &tr_core::Tile) -> Option<u16> {
     }
 }
 
-/// `DrawTeleportationPylons` (`TileDrawing.cs:8639-8706`), one pylon.
+/// `DrawTeleportationPylons` (`TileDrawing.cs:8825-8893`), one pylon.
 /// `selection_mode` is 0/1/2 (`InSmartCursorHighlightArea` + actuallySelected).
-/// The dust roll (`:8669-8673`) is skipped — see the module docs.
+/// Emits the sprites only; the dust roll (`:8855-8860`) is wired in
+/// `draw_pylons_trophies_void` (`pylon_spawn_dust`).
 pub(crate) fn pylon_sprites(
     world: &World,
     light_at: impl Fn(i32, i32) -> [f32; 3],
@@ -215,7 +216,7 @@ pub(crate) fn pylon_sprites(
     let Some(tile) = world.tile(x, y).filter(|t| t.active()) else {
         return Vec::new();
     };
-    // `:8651-8655`: the bottom-right cell must be active and visible.
+    // `:8837-8841`: the bottom-right cell must be active and visible.
     let Some(tile2) = world.tile(x + 1, y + 1).filter(|t| t.active()) else {
         return Vec::new();
     };
@@ -227,15 +228,15 @@ pub(crate) fn pylon_sprites(
     // the raw counter is 0..63 and p.X/p.Y are non-negative, so `rem_euclid` == C# `%`.
     let frame_y = ((env.pylon_counter as i32 + x + y).rem_euclid(64)) / 8;
     let (fw, fh) = (sizes.pylon[0], sizes.pylon[1]);
-    // `value.Frame(14, 8, 3 + num3, frameY)` (`:8662`); the selection mask is
-    // column 2 (`value2`, `:8663`).
+    // `value.Frame(14, 8, 3 + num3, frameY)` (`:8848`); the selection mask is
+    // column 2 (`value2`, `:8849`).
     let src = [(3 + num3) as f32 * fw, frame_y as f32 * fh, fw, fh];
     let src_sel = [2.0 * fw, frame_y as f32 * fh, fw, fh];
-    // `:8666-8668`: `p.ToWorldCoordinates(24, 64) + (0, -40) + (0, sin*4)`.
+    // `:8851-8854`: `p.ToWorldCoordinates(24, 64) + (0, -40) + (0, sin*4)`.
     let bob = (env.global_time * (std::f32::consts::PI * 2.0) / 5.0).sin();
     let base = to_world(x, y, 24.0, 64.0);
     let center = [base[0], base[1] - 40.0 + bob * 4.0];
-    // `:8674-8679`: `Lighting.GetColor(p.X, p.Y)`, white when the anchor cell
+    // `:8861-8866`: `Lighting.GetColor(p.X, p.Y)`, white when the anchor cell
     // is Glow-coated, then `Lerp(_, White, 0.8)`.
     let mut c = color_bytes(style.shade(light_at(x, y), x, y, anim_time));
     if tile2.fullbright_block() {

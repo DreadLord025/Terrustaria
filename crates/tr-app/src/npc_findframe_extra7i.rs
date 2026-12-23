@@ -49,8 +49,8 @@
 //!   `|vx| * 1f` THEN `++` accumulator with the STRICT >6.0 step
 //!   (`:77834-77840`), the wrap at `row >= count` back to row **0**
 //!   (`:77841-77844` — the FULL 7 rows walk, NO count−1 decrement
-//!   (the squirrel's `:76497` decrement does NOT apply here) and NO
-//!   lift-to-start-row);
+//!   (`NPC.cs:77449-77452` is the squirrel's — does NOT apply here)
+//!   and NO lift-to-start-row);
 //! * air: row **4** rising (`:77846-77850`) / row **6** falling
 //!   (`:77851-77855`), both counter-zeroed with the sprite UNTOUCHED
 //!   (the grounded-only flip). Unlike the squirrel arm the two air
@@ -76,8 +76,8 @@
 //!
 //! Row convention: frame ROW indices, not pixels (the C#'s `num`
 //! cancels). Frame counts `Main.npcFrameCount` (`Main.cs:2047`'s
-//! 697-entry initializer): 646-649 = **7** each (`:2049-2050` entries
-//! 8-11) — counted entry-by-entry in
+//! 697-entry initializer): 646-649 = **7** each (`Main.cs:2113`,
+//! indices 646-649) — counted entry-by-entry in
 //! [`FindFrameExtra7iKind::frame_count`] and cross-checked against
 //! `render/entities.rs::NPC_FRAME_COUNT` (all 697 slots re-diffed =
 //! ZERO mismatches, a mechanical text-parse diff).
@@ -116,7 +116,7 @@ impl FindFrameExtra7iKind {
     }
 
     /// `Main.npcFrameCount[type]` (`Main.cs:2047`'s initializer,
-    /// counted entry-by-entry): 646-649 = 7 (`:2049-2050` entries 8-11).
+    /// counted entry-by-entry): 646-649 = 7 (`Main.cs:2113`, indices 646-649).
     pub fn frame_count(self) -> u32 {
         7
     }
@@ -144,10 +144,10 @@ pub fn find_frame_kind_extra7i(vanilla_type: i16) -> Option<FindFrameExtra7iKind
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter` (the C# field is a `double`, `NPC.cs:6485`;
-    /// the port's f32 is the existing `npc.rs` convention — the
-    /// integer accumulators here are exact in both).
-    pub counter: f32,
+    /// `NPC.frameCounter` (the C# field is a `double`, `NPC.cs:6499`;
+    /// exact f64 accumulation, mirrored through `Npc::frame_counter_f64`
+    /// at the npc.rs bridge).
+    pub counter: f64,
     /// `NPC.spriteDirection` (±1).
     pub sprite_dir: i32,
     /// `NPC.rotation` — the arm never writes it.
@@ -192,7 +192,7 @@ pub fn find_frame_extra7i(kind: FindFrameExtra7iKind, s: &mut FrameState, i: &Fr
             return;
         }
         // `:77834-77840` — |vx| * 1f THEN ++, STRICT > 6.0.
-        s.counter += i.vx.abs() * 1.0;
+        s.counter += (i.vx.abs() * 1.0f32) as f64;
         s.counter += 1.0;
         if s.counter > 6.0 {
             s.row += 1;
@@ -280,7 +280,7 @@ mod tests {
 
     /// The slower feed: vx 1 adds 2.0 a tick — the >6 step lands
     /// every 4th tick; counter 4 + 2 = 6.0 does NOT step (the strict
-    /// edge exact in f32 and the C# double alike).
+    /// edge exact in the C# double).
     #[test]
     fn f26s7i_the_bunny_strict_six_cadence() {
         let k = FindFrameExtra7iKind::GemBunnyAmethyst;
@@ -291,6 +291,18 @@ mod tests {
         let mut s = FrameState { row: 2, counter: 4.0, ..Default::default() };
         find_frame_extra7i(k, &mut s, &input(1.0, 0.0));
         assert_eq!((s.row, s.counter), (2, 6.0));
+    }
+
+    /// `NPC.frameCounter` is a `double` (`NPC.cs:6499`; `:77834-77836`):
+    /// with vx = 0.2f32 the f64 accumulator reaches 6.0000000149 > 6.0
+    /// on tick 5 and steps (an f32 sum stops at exactly 6.0, tick 6).
+    #[test]
+    fn f26s7i_the_bunny_fractional_vx_steps_like_csharp_double() {
+        let k = FindFrameExtra7iKind::GemBunnyAmethyst;
+        assert_eq!(
+            rows_over(k, input(0.2, 0.0), 10),
+            vec![0, 0, 0, 0, 1, 1, 1, 1, 1, 2]
+        );
     }
 
     /// The idle/air pins: the idle zeroes BOTH row and counter; the

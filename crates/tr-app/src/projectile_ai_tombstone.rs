@@ -77,8 +77,9 @@
 //!   `:761-793` random-style block never runs; the `place_rng` stream
 //!   is taken/restored exactly like `edit::place_item_tile`).
 //! - The blocked move consumes ONE `Next(3)` (`:17964`); the two cut
-//!   walks (`:17926-17963`/`:17964-18001`) draw ZERO — the shared helper
-//!   takes no stream.
+//!   walks (`:17926-17963`/`:17964-18001`) run `WorldGen.KillTile` on the
+//!   same live stream (its cascade rolls; c18761/c18762) and park the
+//!   `TileKill` records on `wants_cut_kill_drops`.
 //! - The spawn's two launch draws ride the `UpdatePlayers` stream
 //!   (`KillMe` runs inside `Player.Update`, `Main.cs:17754`) AFTER the
 //!   kind roll — witnessed in `death.rs`.
@@ -171,16 +172,16 @@ pub(crate) fn tombstone_ai(
         p.damage = 0;
         p.knock_back = 0.0;
     }
-    // `:25329-25332` — the placement is LOCAL-OWNER only.
+    // `:25588-25591` — the placement is LOCAL-OWNER only.
     if p.owner == local_owner {
-        // `:25333-25334` — the probe cell (the C# `(int)` truncation).
+        // `:25592-25593` — the probe cell (the C# `(int)` truncation).
         // `base.width / 2` is INTEGER halving before the float cast
         // (`Entity.cs:22` — `width` is `int`), so the half-size is 12
         // for the 24-wide rows rather than a float 12.0.
         let half_w = (p.w as i32) / 2;
         let tx = ((p.pos.x + half_w as f32) / 16.0) as i32;
         let ty = ((p.pos.y + p.h - 4.0) / 16.0) as i32;
-        // `:25335-25338` — `Main.tile[x, y] == null → return` (the
+        // `:25594-25597` — `Main.tile[x, y] == null → return` (the
         // out-of-world cell; the port's `tile()` None).
         if world.tile(tx, ty).is_some() {
             let style = tomb_style(p.kind);
@@ -200,10 +201,10 @@ pub(crate) fn tombstone_ai(
             // `place_rng` (tile 85 carries no random styles).
             // `TileObject.Place`'s cut/breakable-cell loop (`TileObject.cs:79-
             // 93`) runs the full `WorldGen.KillTile(..., noItem=false)`, whose
-            // drops spawn inline in the C#. The port's pending-drop seam has
-            // no `TileKill` channel on `Projectile`/`ProjectilePool` yet, so
-            // the records are collected and not forwarded (F394 c1998 PARTIAL
-            // — needs the cross-file pool intent + world_sim drain); the
+            // drops spawn inline in the C#. The records are parked on
+            // `wants_cut_kill_drops` (forwarded to the pool's
+            // `pending_cut_kills`, resolved by `resolve_projectile_cut_kills`
+            // on the `UpdateProjectiles` stream — c18759-c18763); the
             // framing sweep itself is gone.
             let mut placed = false;
             if let Some(def) = tr_core::tileobject::def_for_tile(85) {
@@ -233,10 +234,10 @@ pub(crate) fn tombstone_ai(
                 }
             }
             if placed {
-                // `:25356-25357` — the SendObjectPlacement wire is the
+                // `:25615-25616` — the SendObjectPlacement wire is the
                 // SP no-op; the Dig thud plays at the TILE corner.
                 p.wants_sound = Some((0, 0, (tx * 16) as f32, (ty * 16) as f32, 0.0, 1.0));
-                // `:25358-25363` — Sign.ReadSign + TextSign(miscText):
+                // `:25617-25622` — Sign.ReadSign + TextSign(miscText):
                 // the tombstone tile 85 is a `tileSign` kind, so the
                 // origin decode resolves and the record is created
                 // when missing (the SendData(47) wire is the SP no-op).
@@ -247,12 +248,12 @@ pub(crate) fn tombstone_ai(
                         crate::signs::text_sign(world, idx, ox, oy, p.misc_text.clone());
                     }
                 }
-                // `:25364` — Kill(). The C# has NO `return` here: this
+                // `:25623` — Kill(). The C# has NO `return` here: this
                 // arm exits `AI()`, and `Update` then still runs the
                 // `oldPosition`/`oldDirection` latch, `HandleMovement`
-                // (`:17013-17015`), `AutomaticallyChangesDirection`
-                // (`:17016`) and only THEN the `!active` return
-                // (`:17027-17030`). The dead slot therefore takes one
+                // (`:17023-17025`), `AutomaticallyChangesDirection`
+                // (`:17026-17036`) and only THEN the `!active` return
+                // (`:17037-17040`). The dead slot therefore takes one
                 // last movement/integration step this tick — falling
                 // through to the movement half below, which is exactly
                 // that step.
@@ -573,12 +574,12 @@ pub(crate) fn tombstone_move(
             4,
         ));
     }
-    // `AutomaticallyChangesDirection` (`:17283` — 17 not excluded).
+    // `AutomaticallyChangesDirection` (`:17292-17299` — 17 not excluded).
     p.direction = if p.vel.x < 0.0 { -1 } else { 1 };
 }
 
 // =====================================================================
-// Witness tests — WRITTEN, NOT RUN (code-only mode: no cargo/rustc).
+// Witness tests — pinned to the C# 1.4.6.2 lines cited above.
 // Every expected value is hand-derived from the cited C# lines.
 // =====================================================================
 #[cfg(test)]
@@ -708,7 +709,7 @@ mod tests {
 
     #[test]
     fn the_blocked_move_bounces_and_draws_one_next3() {
-        // `:19329-19339` + `:17948` — the changed X ×−0.75, the
+        // `:19329-19339` + `:17964` — the changed X ×−0.75, the
         // changed Y ×−0.7 only when last.Y > 1.5; ONE Next(3) per
         // blocked move.
         let mut w = floor_world();
@@ -880,7 +881,7 @@ mod tests {
 
     #[test]
     fn the_x_bounce_reverses_at_075() {
-        // `:19312-19315` — a wall blocks X: ×−0.75 of the last X.
+        // `:19329-19339` — a wall blocks X: ×−0.75 of the last X.
         let mut w = air_world();
         for y in 18..24 {
             let i = w.index(22, y);
@@ -966,6 +967,12 @@ mod tests {
         tombstone_step(&mut p, &mut w, &mut rng, 0, true);
         assert!(w.tile(21, 19).is_some_and(|t| !t.active()), "the 484 cut lands");
         assert!(w.tile(20, 20).is_some_and(|t| t.active()), "roll 1 keeps the cracked brick");
+        // c18761/c18762 — the cut's `TileKill` record is parked on the slot
+        // (`wants_cut_kill_drops` -> `pending_cut_kills`), not discarded.
+        assert!(
+            p.wants_cut_kill_drops.iter().any(|k| k.kind == 484),
+            "the 484 KillTile record is forwarded, not dropped"
+        );
 
         // Roll 0: the cracked-brick pass runs too (`:17964-18001`).
         let mut w = wall_world();
@@ -1014,6 +1021,30 @@ mod tests {
         assert_eq!(w.place_rng.peek(), rng_before.peek(),
             "the place_rng stream is untouched");
         assert!(rng.draws.is_empty(), "the placement tick drew no Next(3) — the probe cell is air");
+    }
+
+    #[test]
+    fn the_placement_forwards_the_cut_tile_kill_record() {
+        // c18759-c18763 — `TileObject.Place`'s cut/breakable-cell loop
+        // (`TileObject.cs:79-93`, `WorldGen.KillTile(..., noItem=false)`)
+        // kills a `tileCut` plant under the 2x2 footprint and its drops
+        // spawn inline in C#; the port parks the `TileKill` record on the
+        // slot's `wants_cut_kill_drops` (forwarded to `pending_cut_kills`).
+        let mut w = floor_world();
+        let i = w.index(21, 29);
+        w.tiles[i] = Tile { kind: 3, ..Default::default() }; // a `tileCut` plant
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        let mut p = tomb(203);
+        p.pos = Vec2::new(320.0, 450.0);
+        p.vel = Vec2::ZERO;
+        let mut rng = Recorder { draws: Vec::new(), next: 1 };
+        tombstone_step(&mut p, &mut w, &mut rng, 0, false);
+        assert!(!p.active, "the placement kills");
+        assert!(w.tile(20, 29).is_some_and(|t| t.active() && t.kind == 85));
+        assert!(
+            p.wants_cut_kill_drops.iter().any(|k| k.kind == 3),
+            "the cut tile's TileKill record is parked, not discarded"
+        );
     }
 
     /// c1998 — the AI arm's `TileObject.CanPlace`/`Place` pair
@@ -1071,7 +1102,7 @@ mod tests {
 
     #[test]
     fn the_bounce_next3_mirrors_the_unified_stream() {
-        // `:17948` — the blocked-move Next(3) is the ONLY draw of the tick:
+        // `:17964` — the blocked-move Next(3) is the ONLY draw of the tick:
         // driving tombstone_step on the floor fixture with a fixed-seed
         // UnifiedRandom leaves the stream exactly one next_range(0, 3) ahead
         // of an untouched same-seed mirror.

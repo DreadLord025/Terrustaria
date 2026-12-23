@@ -36,7 +36,8 @@
 //! moment; the wiring wave calls them on the cited pass.
 //!
 //! The dropped duplicates live in their wired homes:
-//! `npc_spawn_visuals::poof_of_smoke` (called from `bug_net.rs`) and the
+//! `npc_spawn_visuals::poof_of_smoke` (called from `bug_net.rs`,
+//! `projectile.rs`, `npc_hit_effect_d.rs` and `world_sim/wiring.rs`) and the
 //! `rain.rs` splash.
 //!
 //! RNG passes (one slot per C# pass, S1-A-10): the chest unlock rides

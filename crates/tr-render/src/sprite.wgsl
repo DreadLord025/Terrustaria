@@ -28,6 +28,11 @@ const FONT_LAYER: u32 = 0x80000000u;
 /// silhouette pass (`AnOutlinedDrawRenderTargetContent.cs:25/:37/:57`).
 const DYE_SILHOUETTE: u32 = 0x80000000u;
 
+/// Bit 30 of `Instance.dye` (`sprite.rs::DYE_TILE_PAINT`): the low 30 bits are
+/// a tile-paint id (the display doll's `skinDyePacked`, `TEDisplayDoll.cs:496`)
+/// drawn through `paint_recolor` instead of an armor-dye slot.
+const DYE_TILE_PAINT: u32 = 0x40000000u;
+
 /// One dye row (`sprite.rs`'s `DyeParam`): the pass mode, the C#
 /// `_uSaturation` and the two colors — the CPU constants `DyeInitializer`
 /// bakes at `BindShader` time (`DyeInitializer.cs:9-140`), folded onto the
@@ -456,8 +461,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             alpha,
         );
     }
-    let dyed = dye_recolor(tex, in.dye, in.grad_v);
-    let painted = paint_recolor(dyed, u32(in.paint + 0.5));
+    let tile_paint = (in.dye & DYE_TILE_PAINT) != 0u;
+    let dyed = dye_recolor(tex, select(in.dye, 0u, tile_paint), in.grad_v);
+    let paint_id = select(u32(in.paint + 0.5), in.dye & 0x3fffffffu, tile_paint);
+    let painted = paint_recolor(dyed, paint_id);
     // The SpriteBatch tint: XNA's formats are plain `Color` (no sRGB decode),
     // so the vanilla multiplies the baked texture's sRGB bytes with the tint
     // bytes in gamma space and the backbuffer stores that product raw:

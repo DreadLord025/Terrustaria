@@ -16,7 +16,7 @@
 //! `from_world_emits_ascending_ids_not_dictionary_slot_order`; recorded in
 //! docs/ANALYSIS.md).
 //!
-//! The payload shapes (`TEItemFrame.cs:47-56`, `TEHatRack.cs:59-80`,
+//! The payload shapes (`TEItemFrame.cs:47-53`, `TEHatRack.cs:59-83`,
 //! `TETrainingDummy.cs`, `TELogicSensor.cs`,
 //! `TELeashedEntityAnchorWithItem.cs:12-21`) are read and written here over the
 //! kinds the port models in `crate::tile_entities::TeData`. Every kind is
@@ -49,7 +49,7 @@ use crate::world::World;
 
 /// The item-holder item triple: `(i16 type, u8 prefix, i16 stack)`, written
 /// unconditionally for item frames / weapons racks / food platters / display
-/// jars (`TEItemFrame.cs:47-56`; the port already round-trips it in
+/// jars (`TEItemFrame.cs:47-53`; the port already round-trips it in
 /// `tile_entities.rs:48-64`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WldTeItem {
@@ -64,13 +64,13 @@ pub struct WldTeItem {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum WldTeExtra {
     /// No extra data at all — `TETeleportationPylon` overrides neither
-    /// `WriteExtraData` nor `ReadExtraData` (`TileEntity.cs:229-237`).
+    /// `WriteExtraData` nor `ReadExtraData` (`TileEntity.cs:209-215`).
     #[default]
     None,
     /// Item holders: item frames, weapons racks, food platters, display jars.
     Item { item: WldTeItem },
     /// Hat rack: a presence bitsByte, then up to four triples — two items and
-    /// two dyes (`TEHatRack.cs:59-80`).
+    /// two dyes (`TEHatRack.cs:59-83`).
     HatRack {
         items: [Option<WldTeItem>; 2],
         dyes: [Option<WldTeItem>; 2],
@@ -178,7 +178,7 @@ fn read_extra(r: &mut Reader, ty: u8, version: i32) -> Option<WldTeExtra> {
         | TeKind::DeadCellsDisplayJar => WldTeExtra::Item {
             item: read_item(r)?,
         },
-        // `TEHatRack.cs:59-80`: the presence bitsByte, then each present slot.
+        // `TEHatRack.cs:59-83`: the presence bitsByte, then each present slot.
         TeKind::HatRack => {
             let (items, dyes) = hat_rack_read(r)?;
             WldTeExtra::HatRack {
@@ -311,7 +311,7 @@ fn write_dummies(w: &mut Writer, data: &SectionData) {
     }
 }
 
-/// `Item.IsAir` (`Item.cs:385-395`) on a wire triple: `type > 0 ? stack <= 0
+/// `Item.IsAir` (`Item.cs:379-389`) on a wire triple: `type > 0 ? stack <= 0
 /// : true`, i.e. a slot is empty when the kind or the stack is non-positive.
 fn wire_air(item: &WldTeItem) -> bool {
     item.kind <= 0 || item.stack <= 0
@@ -460,36 +460,16 @@ fn in_world(world: &World, x: i16, y: i16) -> bool {
     x >= 1 && y >= 1 && x < world.width - 1 && y < world.height - 1
 }
 
-/// The raw out-of-range logic-check save byte 255: the C# casts the byte
-/// straight to the enum with no range check (`logicCheck =
-/// (LogicCheckType)reader.ReadByte()`, `TELogicSensor.cs:394`) and writes it
-/// back verbatim (`writer.Write((byte)logicCheck)`, `:385`). `SENSOR_NONE`
-/// is `u8::MAX`, the port's sentinel for the valid wire byte 0 (`None`), so
-/// raw 255 cannot share it. It rides the otherwise-unused internal index 7
-/// so the two wire bytes stay distinct across a `.wld` load/save (the shared
-/// `sensor_check_to_wire` maps both 7 and `SENSOR_NONE` to 0; only this
-/// section's boundary keeps them apart — a crate-wide fix belongs beside the
-/// shared helpers in `tile_entities.rs`).
-const SENSOR_RAW_255: u8 = 7;
-
 /// The save byte → the stored check index, keeping raw 255 distinct from
 /// wire 0 (`None` → `SENSOR_NONE`). Every other byte follows the shared
 /// [`crate::tile_entities::sensor_check_from_wire`] table.
 fn store_check(byte: u8) -> u8 {
-    if byte == u8::MAX {
-        SENSOR_RAW_255
-    } else {
-        crate::tile_entities::sensor_check_from_wire(byte)
-    }
+    crate::tile_entities::sensor_check_from_wire(byte)
 }
 
 /// The stored check index → the save byte: the inverse of [`store_check`].
 fn wire_check(check: u8) -> u8 {
-    if check == SENSOR_RAW_255 {
-        u8::MAX
-    } else {
-        crate::tile_entities::sensor_check_to_wire(check)
-    }
+    crate::tile_entities::sensor_check_to_wire(check)
 }
 
 /// The wire payload → the stored payload. The one-slot item holders' triple is
@@ -497,7 +477,7 @@ fn wire_check(check: u8) -> u8 {
 /// (`TeData::Item(None)`) and every other triple is stored verbatim — a
 /// bijection, so any vanilla file round-trips byte-exactly. The hat-rack and
 /// display-doll slots are presence-gated instead: the C# rebuilds each bit
-/// from `!Item.IsAir` (`Item.cs:385-395`), so [`store_slot`] folds an air
+/// from `!Item.IsAir` (`Item.cs:379-389`), so [`store_slot`] folds an air
 /// triple to `None` even when the file carried its bytes. [`store_item`]'s
 /// banned-kind wipe (`FixAgainstExploit`) applies to every slot.
 fn store_data(extra: &WldTeExtra) -> TeData {
@@ -522,8 +502,9 @@ fn store_data(extra: &WldTeExtra) -> TeData {
         WldTeExtra::Logic { check, on } => TeData::Logic {
             // The wire byte is the C# `LogicCheckType` enum value (1..=7 for
             // Day..Liquid, 0 = None); the store's index is `frameY / 18`
-            // (0..=6), so remap at the boundary. Raw 255 is kept distinct
-            // from wire 0 (see [`store_check`]).
+            // (0..=6) plus `SENSOR_NONE` (7), so remap at the boundary. The
+            // shared map keeps raw 8..=255 (255 included) distinct from wire 0
+            // (`TELogicSensor.cs:385`/`:394`, no range check in the C#).
             check: store_check(*check),
             on: *on,
             // `TELogicSensor`'s liquid grace is runtime state, reset on load.
@@ -556,7 +537,7 @@ fn store_item(item: &WldTeItem) -> Option<TeItem> {
 
 /// A presence-gated slot (hat rack, display doll). Unlike an item holder's
 /// unconditional triple, the C# decides both the bit and the triple with
-/// `Item.IsAir` — `type > 0 ? stack <= 0 : true` (`Item.cs:385-395`) — so a
+/// `Item.IsAir` — `type > 0 ? stack <= 0 : true` (`Item.cs:379-389`) — so a
 /// non-positive kind or stack is air even when the file carried its bytes.
 fn store_slot(item: &WldTeItem) -> Option<TeItem> {
     if wire_air(item) {
@@ -605,8 +586,8 @@ fn wire_data(data: &TeData) -> WldTeExtra {
         },
         TeData::Dummy(npc) => WldTeExtra::Dummy { npc: *npc },
         TeData::Logic { check, on, .. } => WldTeExtra::Logic {
-            // Store index (`frameY / 18`) → the C# enum byte, restoring raw
-            // 255 from its internal sentinel (see [`wire_check`]).
+            // Store index (`frameY / 18`, or `SENSOR_NONE` = 7) → the C# enum
+            // byte; raw save bytes 8..=255 go back verbatim (see [`wire_check`]).
             check: wire_check(*check),
             on: *on,
         },
@@ -659,8 +640,8 @@ mod tests {
     use super::*;
     use crate::tile::{Tile, FLAG_ACTIVE};
 
-    /// Format version the current C# writes (`SaveFileFormatHeader:1174`).
-    const VER: i32 = 326;
+    /// Format version the current C# writes (`SaveFileFormatHeader:1187-1191`).
+    const VER: i32 = 329;
 
     /// `i16` little-endian.
     fn i16_bytes(v: i16) -> Vec<u8> {
@@ -714,7 +695,8 @@ mod tests {
         (read(&mut r, version), r.pos())
     }
 
-    /// D1-3 / D2-1 — `WorldFile.cs:1796-1805` → `LoadDummies:2908-2916`:
+    /// D1-3 / D2-1 — `WorldFile.cs:1822-1840` (`LoadDummies` at `:1826`,
+    /// `LoadTileEntities` at `:1834`) → `LoadDummies:2908-2916`:
     /// format 116..121 stores `i32 count` + `count × (i16 X, i16 Y)` at
     /// pointer 6. A non-empty list must consume exactly (the old port fed
     /// these bytes to the modern reader and failed the end-offset check).
@@ -733,7 +715,7 @@ mod tests {
             assert_eq!(parsed.map(|v| v.len()), Some(0), "v{version} discards dummies");
             assert_eq!(pos, bytes.len(), "v{version} consumes the whole dummies payload");
         }
-        // 122 is the split version (`:1798`): the modern record reader.
+        // 122 is the split version (`:1824`): the modern record reader.
         let modern = section(&[entity(0, 0, 10, 20, WldTeExtra::Dummy { npc: -1 })]);
         let (parsed, pos) = read_at(&modern, 122);
         assert_eq!(pos, modern.len(), "v122 reads a modern record, not dummies");

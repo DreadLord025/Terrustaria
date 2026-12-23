@@ -439,24 +439,28 @@ pub(crate) fn walker_integrate(
     max_fall: f32,
 ) {
     let (w, h) = (npc_size_w(npc), npc_size_h(npc));
-    // I2-5 — the flat default pair (`GRAVITY`/`MAX_FALL`) is a surface-only
-    // shortcut: the C# `UpdateNPC_UpdateGravity` (`NPC.cs:90878-90955`)
-    // scales gravity by the depth factor (0.25..1) and carries the wet
-    // merges. Route the default pair through the shared depth-scaled
-    // producer; any caller passing a custom pair keeps its explicit values.
+    // I2-5 — the C# `UpdateNPC_UpdateGravity` (`NPC.cs:92134-92212`) scales
+    // gravity by the depth factor (0.25..1) and carries the wet merges for
+    // EVERY type; the pre-AI latch (`NPC.cs:91614`) holds the resulting pair.
+    // Audit 4 c9661 — route the default pair AND every live (pre-AI-latched)
+    // caller through the shared depth-scaled producer, so the custom-pair
+    // seam (the 426 caller's 0.1/3.0 row) no longer bypasses the factor;
+    // only a direct call that never ran the pre-AI step keeps its explicit
+    // values.
     let default_pair = gravity == crate::npc::GRAVITY && max_fall == crate::npc::MAX_FALL;
+    let depth_scaled = default_pair || npc.pre_ai_gravity_valid;
     // `NPC.gravity` for `Collision.WalkDownSlope`'s gate (`NPC.cs:93807`).
-    let g = if default_pair {
+    let g = if depth_scaled {
         npc.depth_gravity(world)
     } else {
         gravity
     };
-    if default_pair {
+    if depth_scaled {
         npc.apply_depth_gravity(world);
     } else {
         npc.vy = (npc.vy + gravity).min(max_fall);
     }
-    // I1-14 — the pre-move oldPosition latch (`NPC.cs:92605`).
+    // I1-14 — the pre-move oldPosition latch (`NPC.cs:93888-93890`).
     npc.old_x = npc.x;
     npc.old_y = npc.y;
     npc.old_direction = npc.facing;
@@ -715,7 +719,7 @@ pub fn run_ai3_ladder(
         center_y: cy,
         // `NPC.gravity` for this tick: the depth-scaled (+ wet override)
         // value the `UpdateNPC_UpdateGravity` port produces
-        // (`NPC.cs:90878-90955`), exactly the static the ladder's
+        // (`NPC.cs:92134-92212`), exactly the static the ladder's
         // `:58180-58188` gate reads. (`_gravity` carries the caller's raw
         // constant only for signature parity; it is NOT the C# value.)
         gravity: npc.depth_gravity(world),

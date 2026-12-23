@@ -523,7 +523,7 @@ mod tests {
     // flag-gated (a classic world skips them). Re-pin DEFERRED to the merge
     // gate. On the 512-wide pin world the poo scatter's `Next(50, w-50)` /
     // `Next(50, h-200)` ranges stay valid (512 > 250), so the scatter runs.
-    // W4-g36 A1 (code-only): the Shimmer pass (`WorldGen.cs:15195-15245`,
+    // W4-g36 A1 (code-only): the Shimmer pass (`WorldGen.cs:15267-15320`,
     // `shimmer.rs::pass_shimmer`) lands between `ocean caves` and
     // `fragile ice`. This pin is UNCHANGED by this pass alone: the
     // sub-vanilla width guard skips the pass before any draw on a
@@ -865,7 +865,7 @@ mod tests {
     // vein stone on every world and the sand-edge slide shuffles the
     // shore columns, so this pin moves BY DESIGN; deferred to the gate.
     // W4-d102 pass 6 (code-only): the Shimmer pass
-    // (`WorldGen.cs:15195-15245` + ShimmerMakeBiome `:34853-35057`,
+    // (`WorldGen.cs:15267-15320` + ShimmerMakeBiome `:35248-35452`,
     // `worldgen/shimmer.rs`) lands after `ocean caves` — UNCHANGED by this
     // pass alone on the 512-wide world: the sub-vanilla valve (the x band
     // `Next(200, 0.2·512)` collapses) skips the pass BEFORE any draw, so
@@ -1509,8 +1509,8 @@ mod tests {
     // — the 2×2 hearts (and the errorWorld/noSurface mana stars) move this
     // pin BY DESIGN; deferred. Own `pass_rng("Life Crystals")` stream.
     // W4-g36 gap-fill (code-only): the ShimmerCleanUp arm
-    // (`WorldGen.cs:34716-34821`, `shimmer.rs::shimmer_clean_up`) — the Final
-    // Cleanup pass's `:22472` shimmer tail, deferred back to g36 by g37's
+    // (`WorldGen.cs:35109-35216`, `shimmer.rs::shimmer_clean_up`) — the Final
+    // Cleanup pass's `:22670` shimmer tail, deferred back to g36 by g37's
     // Final Cleanup port (`4ced188f9`). UNWIRED by design (the g39/f25
     // convention): no executed step calls it yet, so BOTH pins stay UNCHANGED
     // on this branch. The merger composes it into g37's Final Cleanup at
@@ -1973,11 +1973,11 @@ mod tests {
     // fringe, the LandmassData ledger. STILL UNWIRED (A4 lands the gated
     // step) — both classic pins stay, a == b untouched.
     // W4-f24 A3: `seed_tails.rs` ports the skyblock generator's tail helpers
-    // — DoPooEverywhere (WorldGen.cs:2966-2993), DoErrorWorldShuffleBlocks
-    // (:1094-1278 + GetRandomBlock :1084 + SwapTiles :1280 +
-    // errorWorldAdjustment :329), DoAdditionalChangesAroundSpawnIfNeeded
-    // (:24936 + PlaceTorchesAroundSpawn :24989 + RemoveSpecificTilesUnderSpawn
-    // :24953). STILL UNWIRED (A4 lands the gated step) — both pins stay.
+    // — DoPooEverywhere (WorldGen.cs:2962-2989), DoErrorWorldShuffleBlocks
+    // (:1082-1269 + GetRandomBlock :1072 + SwapTiles :1271 +
+    // errorWorldAdjustment :317), DoAdditionalChangesAroundSpawnIfNeeded
+    // (:25210 + PlaceTorchesAroundSpawn :25263 + RemoveSpecificTilesUnderSpawn
+    // :25227). STILL UNWIRED (A4 lands the gated step) — both pins stay.
     // W4-f24 A4: the gated Skyblock step lands — `skyblock.rs` gains
     // GenerateSkyBlockWorld (WorldGen.cs:22526-22816: the tile clear, the
     // spawn-centre seed bands, the spawn/team/shimmer islands, the flag2

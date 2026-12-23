@@ -1569,6 +1569,9 @@ fn render_capture_layer(
                     show_invisible, &capture_metrics, cw.ug_back,
                     cw.shimmer_alpha, cw.background_enabled,
                     global_brightness,
+                    // `Main.cs:58291-58292`: DrawCapture saves and zeroes
+                    // `offScreenRange` (the 2048 chunk family's pad is 0).
+                    0.0,
                 );
                 renderer.render_back(gpu, view, layer_cam.to_array(), 1.0, cw.anim_time, None);
                 renderer.restore_back(parked);

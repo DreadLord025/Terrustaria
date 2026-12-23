@@ -99,9 +99,10 @@
 //!   `app/frame/draw.rs` — `GlobalBrightness` is 1.0 under Darkness, 1.2
 //!   otherwise. The locked-direction
 //!   arrow gate + geometry is ported in [`smart_cursor_locked_arrow`]
-//!   (`Main.cs:47882-47897`, tested); the draw branch still needs
-//!   `App.smart_cursor.locked_desired_direction` threaded from `draw.rs` and
-//!   `UI/SmartCursorArrow` packed by `assets.rs` (`AssetInitializer.cs:557`).
+//!   (`Main.cs:47882-47897`, tested); the draw branch is wired: `draw.rs`
+//!   passes `App.smart_cursor.locked_desired_direction` and `assets.rs`
+//!   packs `UI/SmartCursorArrow` (`AssetInitializer.cs:557`), so the
+//!   `Frame(8, 1, num2)` quad draws right after the eight box quads.
 //! * c2230: the outline loop gates on `tr_core::scene::tile_is_visible`
 //!   (`DrawSingleTile` `:992-996`/`:1023-1026` before the `:1422-1428` tail).
 
@@ -282,7 +283,6 @@ pub(crate) fn light_color_bytes(cell: [f32; 3], blind: bool) -> [u8; 3] {
 /// `Main.SmartCursorDirectionLocks` (`Main.cs:2603-2613`): the eight
 /// quantised lock vectors in `Array.IndexOf` order (index 0 = up, 1 = NE,
 /// 2 = right, … clockwise).
-#[allow(dead_code)] // F587 c2229: consumed by the deferred locked-arrow draw call.
 pub(crate) const SMART_CURSOR_DIRECTION_LOCKS: [(i32, i32); 8] = [
     (0, -1),
     (1, -1),
@@ -298,7 +298,6 @@ pub(crate) const SMART_CURSOR_DIRECTION_LOCKS: [(i32, i32); 8] = [
 /// one quad: the `Frame(8, 1, frame)` column index and the world-pixel
 /// offset from the smart-cursor cell's top-left `vector` (`:47894`).
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[allow(dead_code)] // F587 c2229: the draw branch waits on the draw.rs/assets.rs seam.
 pub(crate) struct SmartCursorArrow {
     /// `num2 = Array.IndexOf(SmartCursorDirectionLocks, value)` (`:47885`).
     /// `-1` only for a direction outside the table (the C# still draws it
@@ -336,11 +335,9 @@ pub(crate) struct SmartCursorArrow {
 /// `global_time_wrapped_hourly` is the port's `anim_time % 3600.0` f32; the
 /// C# reads the double `Main.GlobalTimeWrappedHourly`, so this helper keeps
 /// the C# double division/modulo before casting `num3` to f32
-/// (`:47892-47893`). F587 c2229 (a16-168): the draw call itself is deferred
-/// — `app/frame/draw.rs` does not pass
-/// `App.smart_cursor.locked_desired_direction`, and `assets.rs` does not
-/// pack `UI/SmartCursorArrow` (`AssetInitializer.cs:557`) yet.
-#[allow(dead_code)] // F587 c2229: the draw branch waits on the draw.rs/assets.rs seam.
+/// (`:47892-47893`). Wired by [`draw_tile_outlines_with_chests`]:
+/// `app/frame/draw.rs` passes `App.smart_cursor.locked_desired_direction`
+/// and `assets.rs` packs `UI/SmartCursorArrow` (`AssetInitializer.cs:557`).
 pub(crate) fn smart_cursor_locked_arrow(
     world: &tr_core::World,
     smart_x: i32,
@@ -462,6 +459,9 @@ pub(crate) fn draw_tile_outlines(
     show_invisible: bool,
     player_center_x: Option<f32>,
     global_time: f32,
+    // `SmartCursorHelper.LockedDesiredDirection` (`Main.cs:47882`) — the
+    // locked-direction arrow input (`App.smart_cursor.locked_desired_direction`).
+    locked_direction: Option<(i32, i32)>,
     weather_vane_bobframe: i32,
     weather: &tr_core::growth::WeatherCtx,
     player_dead: bool,
@@ -485,6 +485,7 @@ pub(crate) fn draw_tile_outlines(
         show_invisible,
         player_center_x,
         global_time,
+        locked_direction,
         weather_vane_bobframe,
         weather,
         player_dead,
@@ -518,6 +519,9 @@ pub(crate) fn draw_tile_outlines_with_chests(
     show_invisible: bool,
     player_center_x: Option<f32>,
     global_time: f32,
+    // `SmartCursorHelper.LockedDesiredDirection` (`Main.cs:47882`) — the
+    // locked-direction arrow input (`App.smart_cursor.locked_desired_direction`).
+    locked_direction: Option<(i32, i32)>,
     weather_vane_bobframe: i32,
     // The `GetTileDrawData` world corrections' weather inputs (the same
     // `WeatherCtx` the fused tile pass builds from `Main.raining`/cloudAlpha).

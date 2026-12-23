@@ -302,26 +302,92 @@ mod tests {
         app
     }
 
+    /// A 200x150 empty world (the mine-solids/hammer beam's `InWorld` margin)
+    /// with the player parked mid-world at (480, 660) and the smart cursor on.
+    fn beam_app() -> crate::app::App {
+        let mut w = tr_core::World::new("w".into(), 200, 150);
+        w.frame_important = vec![false; tr_core::tiledata::TILE_COUNT];
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = w;
+        let mut player = Player::spawn(&app.world);
+        player.x = 480.0;
+        player.y = 660.0;
+        app.player = Some(player);
+        app.smart_cursor_used = true;
+        app
+    }
+
     #[test]
     fn the_lookup_carries_the_grapple_hook_cell() {
         // `SmartCursorHelper.cs:106-116` — the reach rect's off-screen gate
-        // fills `_grappleTargets` from the player's grappling projectiles.
-        // The hooks are aiStyle-7 pool slots owned by the local player, so the
-        // test spawns one through `spawn_hook`; the torch step still
-        // re-points (the targets only gate the pickaxe-solids walk).
-        let mut app = wiring_app();
+        // fills `_grappleTargets` from the player's attached hooks
+        // (`player.grappling[0..grapCount]`). `Step_Pickaxe_MineSolids`
+        // (`:2449-2488`) skips a hooked cell, so the pickaxe beam reaches the
+        // stone at (35, 41) with no hook and finds nothing once a hook latches
+        // on that very cell — the lookup must carry the app's hook cell.
+        let mut app = beam_app();
+        let i = app.world.index(35, 41);
+        app.world.tiles[i] = Tile {
+            kind: 1,
+            ..Default::default()
+        };
+        app.world.tiles[i].flags |= FLAG_ACTIVE;
+        // The Iron Pickaxe (pick 40).
+        app.inventory[app.selected] = ItemSlot {
+            kind: 1,
+            name: "Iron Pickaxe",
+            count: 1,
+            prefix: 0,
+        };
+        let mouse = (760.0, 681.0);
+        assert_eq!(
+            repoint(&mut app, 48, 41, mouse),
+            Some((35, 41)),
+            "the beam mines the stone on its way without a hook"
+        );
+        // Spawn the Hook (13) above the stone aimed down; the projectile pass
+        // latches it on (35, 41) and registers it in `hook_reg`.
         app.projectiles.spawn_hook(
             crate::projectile::HOOK,
-            glam::Vec2::new(40.0 * 16.0, 42.0 * 16.0),
-            glam::Vec2::new(41.0 * 16.0, 42.0 * 16.0),
+            glam::Vec2::new(35.0 * 16.0 + 8.0, 38.0 * 16.0),
+            glam::Vec2::new(35.0 * 16.0 + 8.0, 42.0 * 16.0),
             16.0,
             0,
             0.0,
             app.local_id as u8,
             1,
         );
-        let found = repoint(&mut app, 35, 41, (35.0 * 16.0 + 8.0, 41.0 * 16.0 + 8.0));
-        assert_eq!(found, Some((35, 39)), "the torch step still re-points");
+        let mut rng = tr_core::tile_light::FastRandom::new(1);
+        for _ in 0..20 {
+            app.projectiles.update(
+                &mut app.world,
+                &mut [],
+                Some((490.0, 681.0)),
+                None,
+                None,
+                crate::projectile::YoyoInputs::default(),
+                crate::projectile::FlailInputs::default(),
+                &mut rng,
+                app.local_id as u8,
+                false,
+            );
+        }
+        let (reg, count) = app.projectiles.hook_reg();
+        assert_eq!(count, 1, "the hook latched and registered");
+        let slot = &app.projectiles.slots()[reg[0] as usize];
+        assert_eq!(
+            (
+                slot.grapple_center.x as i32 / 16,
+                slot.grapple_center.y as i32 / 16
+            ),
+            (35, 41),
+            "the hook's center cell is the beam's stone"
+        );
+        assert_eq!(
+            repoint(&mut app, 48, 41, mouse),
+            None,
+            "the hooked cell is skipped, so the beam has no target"
+        );
     }
 
     #[test]
@@ -349,6 +415,94 @@ mod tests {
             None,
             "the pickaxe has no ported step"
         );
+    }
+
+    #[test]
+    fn the_right_mouse_hold_resets_the_continuity_locks() {
+        // `SmartCursorHelper.cs:64-68` resets both locks on
+        // `!player.controlUseItem`; `controlUseItem` is MouseLeft only
+        // (`TriggersSet.cs:837-843`) while MouseRight is `controlUseTile`
+        // (`:865-868`) — the port's `place_down`. An RMB-only hold must clear
+        // the locks; an LMB hold keeps them.
+        let mut app = wiring_app();
+        // Wood Platform 94 places platform tile 19 (`UsingSmartCursorWithContinuity`).
+        app.inventory[app.selected] = ItemSlot {
+            kind: 94,
+            name: "Wood Platform",
+            count: 1,
+            prefix: 0,
+        };
+        let mouse = (35.0 * 16.0 + 8.0, 41.0 * 16.0 + 8.0);
+        app.smart_cursor.locked_desired_direction = Some((1, 0));
+        app.smart_cursor.locked_continuity_coords = Some((31, 39));
+        // Only RMB (place_down = controlUseTile), LMB released.
+        app.place_down = true;
+        app.mine_down = false;
+        let _ = repoint(&mut app, 35, 41, mouse);
+        assert_eq!(
+            app.smart_cursor.locked_desired_direction, None,
+            "RMB-only resets the direction lock (:66)"
+        );
+        assert_eq!(
+            app.smart_cursor.locked_continuity_coords, None,
+            "RMB-only clears the coords lock (:67)"
+        );
+        // Counter-test: holding LMB keeps the locks.
+        app.smart_cursor.locked_desired_direction = Some((1, 0));
+        app.smart_cursor.locked_continuity_coords = Some((31, 39));
+        app.place_down = false;
+        app.mine_down = true;
+        let _ = repoint(&mut app, 35, 41, mouse);
+        assert_eq!(
+            app.smart_cursor.locked_desired_direction,
+            Some((1, 0)),
+            "LMB keeps the direction lock"
+        );
+        assert_eq!(
+            app.smart_cursor.locked_continuity_coords,
+            Some((31, 39)),
+            "LMB keeps the coords lock"
+        );
+    }
+
+    #[test]
+    fn the_smart_cursor_hammer_commit_clears_pound_release() {
+        // `SmartCursorHelper.cs:1684`/`:1726` — `Step_Hammers`' commit writes
+        // `player.poundRelease = false`. The core reports the commit through
+        // `ContinuityState::hammer_hit`; `repoint` must apply it to the app's
+        // `pound_release` latch.
+        let mut app = beam_app();
+        // The Iron Hammer (hammer 40).
+        app.inventory[app.selected] = ItemSlot {
+            kind: 7,
+            name: "Iron Hammer",
+            count: 1,
+            prefix: 0,
+        };
+        // The beam's wall at (35, 41): the hammer commit clears the latch.
+        let i = app.world.index(35, 41);
+        app.world.tiles[i].wall = 1;
+        app.pound_release = true;
+        assert_eq!(
+            repoint(&mut app, 48, 41, (760.0, 681.0)),
+            Some((35, 41)),
+            "the hammer beam commits the wall"
+        );
+        assert!(
+            !app.pound_release,
+            "the hammer commit clears poundRelease (:1684)"
+        );
+        // Negative control: no wall -> no commit -> the latch survives.
+        let mut miss = beam_app();
+        miss.inventory[miss.selected] = ItemSlot {
+            kind: 7,
+            name: "Iron Hammer",
+            count: 1,
+            prefix: 0,
+        };
+        miss.pound_release = true;
+        assert_eq!(repoint(&mut miss, 48, 41, (760.0, 681.0)), None);
+        assert!(miss.pound_release, "a hammer miss leaves the latch alone");
     }
 
     #[test]

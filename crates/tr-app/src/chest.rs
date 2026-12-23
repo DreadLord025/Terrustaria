@@ -326,7 +326,7 @@ pub(crate) fn placement_free(
     find_empty_chest(chests, x - def.origin.x, y - def.origin.y).is_some()
 }
 
-/// `WorldGen.GetItemDrop_Chests(style, secondType)` (`WorldGen.cs:41554-41838`):
+/// `WorldGen.GetItemDrop_Chests(style, secondType)` (`WorldGen.cs:41989`):
 /// the item a refused chest placement drops back. `secondType` selects the
 /// 467 family (the `3884` base), else the 21 family (the `48` base). The
 /// table is `tr_core::edit::item_drop_chests` - the ONE port, shared with
@@ -335,7 +335,7 @@ pub(crate) fn get_item_drop_chests(style: i32, second_type: bool) -> u16 {
     tr_core::edit::item_drop_chests(style, second_type)
 }
 
-/// `WorldGen.GetItemDrop_Dressers(style)` (`WorldGen.cs:49855-50036`): the item
+/// `WorldGen.GetItemDrop_Dressers(style)` (`WorldGen.cs:50376-50558`): the item
 /// a refused dresser placement drops back. Styles 1..=3 are `646 + style`,
 /// 5..=15 are `2386 + style - 5`, the rest the C#'s nested switch; an unlisted
 /// style keeps the `334` base.
@@ -399,7 +399,7 @@ pub(crate) fn get_item_drop_dressers(style: i32) -> u16 {
     }
 }
 
-/// `Chest.RemoveChest` (`Chest.cs:132-141`): the slot becomes null. Index
+/// `Chest.RemoveChest` (`Chest.cs:128-136`): the slot becomes null. Index
 /// stable — the C# array slot is nulled, not compacted, so held indices
 /// (`Player.chest`) stay valid.
 pub(crate) fn remove_chest(chests: &mut Vec<WorldChest>, idx: usize) {
@@ -416,7 +416,7 @@ pub(crate) fn remove_chest(chests: &mut Vec<WorldChest>, idx: usize) {
     }
 }
 
-/// `WorldGen.GetCampfireItemDrop(style)` (`WorldGen.cs:50039-50072`): the
+/// `WorldGen.GetCampfireItemDrop(style)` (`WorldGen.cs:50560-50595`): the
 /// campfire item the `ReplaceTile` large-object drop reads
 /// (`KillTile_GetItemDrops` `:63983-63985`, `frameX / 54`). W4-g48.
 pub(crate) fn campfire_item_drop(style: i32) -> u16 {
@@ -442,8 +442,8 @@ pub(crate) fn item_drop_dressers(style: i32) -> u16 {
     get_item_drop_dressers(style)
 }
 
-/// `WorldGen.PlaceChestDirect(x, y, type, style, id)` (`WorldGen.cs:57848-
-/// 57881`): the client's `34` apply — `Chest.CreateChest(x, y-1, id)` then the
+/// `WorldGen.PlaceChestDirect(x, y, type, style, id)` (`WorldGen.cs:58436-
+/// 58469`): the client's `34` apply — `Chest.CreateChest(x, y-1, id)` then the
 /// 2x2 tile write (frameX = 36*style + 18*dx, frameY = 18*dy, halfBrick off).
 /// The C# writes the tiles unconditionally (no placement gate — the host
 /// already validated). `id` is the host's store index.
@@ -469,8 +469,8 @@ pub(crate) fn place_chest_direct(
     }
 }
 
-/// `WorldGen.PlaceDresserDirect(x, y, type, style, id)` (`WorldGen.cs:57883-
-/// 57921`): the 3x2 dresser write (frameX = 54*style + 18*dx, dx -1..1).
+/// `WorldGen.PlaceDresserDirect(x, y, type, style, id)` (`WorldGen.cs:58471-
+/// 58509`): the 3x2 dresser write (frameX = 54*style + 18*dx, dx -1..1).
 pub(crate) fn place_dresser_direct(
     app: &mut App,
     x: i32,
@@ -488,15 +488,15 @@ pub(crate) fn place_dresser_direct(
                 t.frame_x = (base + 18 * (dx + 1)) as i16;
                 t.frame_y = (18 * (dy + 1)) as i16;
                 t.flags |= tr_core::tile::FLAG_ACTIVE;
-                // `WorldGen.cs:57883-57921` never calls `halfBrick(false)`
-                // (only `PlaceChestDirect` does, `:57880`), so a dresser
+                // `WorldGen.cs:58471-58509` never calls `halfBrick(false)`
+                // (only `PlaceChestDirect` does, `:58453`), so a dresser
                 // placed over a half brick keeps that flag.
             }
         }
     }
 }
 
-/// `Chest.CreateChest(X, Y, id)` (`Chest.cs:590-607`) with an explicit index:
+/// `Chest.CreateChest(X, Y, id)` (`Chest.cs:586-603`) with an explicit index:
 /// the client's `34` apply materialises the host's store slot at the coords.
 /// `id == -1` is the find-first path (the host's `PlaceChest`); a taken coord
 /// or a full store is the C# `-1` (no write).
@@ -513,7 +513,7 @@ fn create_chest_at(app: &mut App, x: i32, y: i32, id: i32) {
         return;
     }
     while app.world_chests.len() <= idx {
-        // The gap slots are the C# `new Chest[8000]`'s nulls (`Main.cs:66994`):
+        // The gap slots are the C# `new Chest[8000]`'s nulls (`Main.cs:1734`):
         // padding with the removed tombstone (rather than a live
         // `unplaced_tile` entry) makes `to_wld` and `update_chest_frames` skip
         // them and lets `find_empty_chest` reuse them, exactly like a null
@@ -525,13 +525,34 @@ fn create_chest_at(app: &mut App, x: i32, y: i32, id: i32) {
         });
     }
     let max = DEFAULT_MAX_ITEMS as usize;
-    app.world_chests[idx] = WorldChest {
+    // c4651: an explicit-id overwrite replaces a live `Main.chest[idx]` object
+    // but `Chest.Assign` (`Chest.cs:108-112`) only writes the NEW coords key;
+    // the old key keeps pointing at the old chest object whose `index` is `idx`.
+    let prev = app.world_chests.get(idx).cloned();
+    let mut fresh = WorldChest {
         tile: (x, y),
         slots: vec![crate::item::EMPTY_SLOT; max],
         name: String::new(),
         max_items: max,
         ..Default::default()
     };
+    if let Some(p) = prev {
+        if !is_removed(&p) && !p.unfindable {
+            fresh.stale_coords = p.stale_coords.clone();
+            if p.tile != (x, y) {
+                fresh.stale_coords.push(p.tile);
+            }
+        }
+    }
+    app.world_chests[idx] = fresh;
+    // c4649: `_chestsByCoords[(x, y)] = newChest` rebinds the key, so any other
+    // live chest at the same coords loses the lookup (`FindChest` returns only
+    // the newly assigned index).
+    for (j, c) in app.world_chests.iter_mut().enumerate() {
+        if j != idx && !is_removed(c) && c.tile == (x, y) {
+            c.unfindable = true;
+        }
+    }
 }
 
 /// `Chest.DestroyChestDirect(X, Y, id)` (`Chest.cs:647-668`): the client's
@@ -576,8 +597,8 @@ pub(crate) fn chest_slots_mut(chests: &mut [WorldChest], idx: usize) -> Option<&
         .map(|c| c.slots.as_mut_slice())
 }
 
-/// `Chest.IsLocked` (`Chest.cs:301-313`): the locked-frame decode. A missing
-/// tile reads locked (the C# null-tile branch, `Chest.cs:303-305`); tile 21
+/// `Chest.IsLocked` (`Chest.cs:297-312`): the locked-frame decode. A missing
+/// tile reads locked (the C# null-tile branch, `Chest.cs:299-302`); tile 21
 /// (`TileID.Containers`) is locked in the six inclusive `frameX` ranges; tile
 /// 467 (`TileID.Containers2`) iff `frameX / 36 == 13` (style 13). The decode
 /// reads `type`/`frameX` without an activity check, as in the C#.
@@ -600,49 +621,75 @@ pub(crate) fn is_locked(world: &World, x: i32, y: i32) -> bool {
     false
 }
 
-/// `Chest.IsLockedOrInUse` (`Chest.cs:178-188`): true when any player is
-/// browsing the chest (`IsPlayerInChest`, `Chest.cs:267-274`) or the tile is
-/// locked. The bank early-false (`bankChest` → false, `:180-183`) needs no
+/// `Chest.IsLockedOrInUse` (`Chest.cs:174-185`): true when any player is
+/// browsing the chest (`IsPlayerInChest`, `Chest.cs:267-277`) or the tile is
+/// locked. The bank early-false (`bankChest` → false, `:176-184`) needs no
 /// port arm: the banks are `Player.banks` slot arrays (M3-STORE-1 landed),
 /// never `WorldChest` entries, so they never reach this fn — the early false
 /// is vacuous (S1-P-i43, the stale M3-STORE-1 note retired).
-/// The 255-player loop collapses to the local player (single player): their
-/// `Player.chest` (`-1` = none) against the index. An absent or removed slot
-/// is neither locked nor in use (the C# instance method can only run on a
-/// found chest).
+/// Single-player wrapper over [`is_locked_or_in_use_any`]: the C# 255-player
+/// loop (`IsPlayerInChest`) is the occupied-chest set, the local player's
+/// `Player.chest` plus every remote peer's synced `PlayerNet.chest`
+/// (`App::open_chest_indices`). An absent or removed slot is neither locked
+/// nor in use (the C# instance method can only run on a found chest).
 pub(crate) fn is_locked_or_in_use(
     chests: &[WorldChest],
     world: &World,
     idx: usize,
     open_player_chest: i32,
 ) -> bool {
+    is_locked_or_in_use_any(chests, world, idx, &[open_player_chest])
+}
+
+/// The multi-player [`is_locked_or_in_use`]: `chest` is in use when ANY entry
+/// of `open_chests` (every active player's `Player.chest`, c4652) names it —
+/// the C# `for (int j = 0; j < 255; j++) if (Main.player[j].chest == i)`
+/// (`IsPlayerInChest`, `Chest.cs:267-277`).
+pub(crate) fn is_locked_or_in_use_any(
+    chests: &[WorldChest],
+    world: &World,
+    idx: usize,
+    open_chests: &[i32],
+) -> bool {
     let Some(chest) = chests.get(idx).filter(|c| !is_removed(c)) else {
         return false;
     };
-    if open_player_chest == idx as i32 {
+    if open_chests.contains(&(idx as i32)) {
         return true;
     }
     is_locked(world, chest.tile.0, chest.tile.1)
 }
 
-/// `Chest.UsingChest` (`Chest.cs:498-509`): the first active player browsing
-/// chest `i`, or `-1`. Single-player reading: the local player is the only
-/// candidate, so the answer is whether they are browsing an existing (live)
-/// slot — the C# player index collapses to this bool.
+/// `Chest.UsingChest` (`Chest.cs:494-507`): the first active player browsing
+/// chest `i`, or `-1`. Single-player wrapper over [`using_chest_any`] — the
+/// C# player index collapses to this bool.
 pub(crate) fn using_chest(chests: &[WorldChest], idx: usize, open_player_chest: i32) -> bool {
-    chests.get(idx).is_some_and(|c| !is_removed(c)) && open_player_chest == idx as i32
+    using_chest_any(chests, idx, &[open_player_chest])
 }
 
-/// `Chest.GetCurrentlyOpenChests` (`Chest.cs:283-294`): every active player's
+/// The multi-player [`using_chest`]: the 255-player scan (`Main.player[j].active
+/// && Main.player[j].chest == i`, `Chest.cs:494-507`) over the occupied-chest
+/// set (c4652).
+pub(crate) fn using_chest_any(chests: &[WorldChest], idx: usize, open_chests: &[i32]) -> bool {
+    chests.get(idx).is_some_and(|c| !is_removed(c)) && open_chests.contains(&(idx as i32))
+}
+
+/// `Chest.GetCurrentlyOpenChests` (`Chest.cs:279-290`): every active player's
 /// open world-chest index (`chest > -1`), in player order. Single-player
-/// reading: the local player's index when it is a world chest, else empty.
-/// The banks (`-2..-5`) are excluded exactly like the C#'s `> -1` gate.
+/// wrapper over [`currently_open_chests_any`]; the banks (`-2..-5`) are
+/// excluded exactly like the C#'s `> -1` gate.
 pub(crate) fn currently_open_chests(open_player_chest: i32) -> Vec<usize> {
-    if open_player_chest > -1 {
-        vec![open_player_chest as usize]
-    } else {
-        Vec::new()
-    }
+    currently_open_chests_any(&[open_player_chest])
+}
+
+/// The multi-player [`currently_open_chests`] (`Chest.cs:279-290`'s 255-player
+/// scan, c4652): every `> -1` index of the occupied-chest set in order.
+pub(crate) fn currently_open_chests_any(open_chests: &[i32]) -> Vec<usize> {
+    open_chests
+        .iter()
+        .filter(|&&i| i > -1)
+        .map(|&i| i as usize)
+        .collect()
 }
 
 /// `Chest.UpdateChestFrames` (`Chest.cs:3617-3696`), the open/close lid
@@ -706,30 +753,47 @@ pub(crate) fn update_chest_frames(chests: &mut [WorldChest], open_chests: &[i32]
 
 // --- `.wld` persistence (M6-SAVE-1 phase 3) ---------------------------------
 //
-// `WorldFile.SaveChests:1606` (write) / `LoadChests:2723` (read), plus every
+// `WorldFile.SaveChests:1632` (write) / `LoadChests:2754` (read), plus every
 // fix-up the C# applies — the duplicate-position and tail passes
-// (`LoadChests:2781-2800`), the pre-115 `FixDresserChests:3269`, the
-// `Chest.FixLoadedData:3664` item chain (`Item.FixAgainstExploit`,
-// `Item.cs:49489-49504`) and the save-side pre-pass that destroys chests with
-// dead anchors (`SaveChests:1609-1642`). The plain wire records are
+// (`LoadChests:2815-2834`), the pre-115 `FixDresserChests:3305`, the
+// `Chest.FixLoadedData:3698` item chain (`Item.FixAgainstExploit`,
+// `Item.cs:41680-41695`) and the save-side pre-pass that destroys chests with
+// dead anchors (`SaveChests:1635-1668`). The plain wire records are
 // `tr_core::wld::sections::{WldChest, WldChestSlot}` — the codec's both halves
 // live there (`wld/sections/chests.rs`); this is the app-side seam the
 // world-file wiring calls.
 
-/// `LoadChests:2732-2800`: the file's records become the store entries, in
+/// `LoadChests:2763-2814`: the file's records become the store entries, in
 /// file order and index-stable (a dropped chest is a tombstone, not a
-/// compaction — the C# array slot is nulled, `Chest.RemoveChest:132-141`, and
-/// `Player.chest` holds the index). The tail clear (`:2797-2800`) is a no-op
+/// compaction — the C# array slot is nulled, `Chest.RemoveChest:128-136`, and
+/// `Player.chest` holds the index). The tail clear (`:2831-2834`) is a no-op
 /// here: the port's store is built fresh from the file, so nothing beyond the
 /// loaded count exists. The item-level fix-ups run last, exactly as the C#
-/// runs them in `LoadWorld_LastMinuteFixes` → `FixAgainstExploits:1864`
+/// runs them in `LoadWorld_LastMinuteFixes` → `FixAgainstExploits:1887`
 /// *after* every section has read.
+///
+/// The plain wrapper runs on a fresh seed-0 `Main.rand` stream (the `.plr`
+/// reader's convention); production callers holding the live `Main.rand` pass
+/// it through [`from_wld_with_rng`].
 pub fn from_wld(records: &[WldChest]) -> Vec<WorldChest> {
+    let mut rng = tr_core::UnifiedRandom::new(0);
+    from_wld_with_rng(records, &mut rng)
+}
+
+/// [`from_wld`] with the load-time `Main.rand` stream: `LoadChests` runs
+/// outside `WorldGen.isGeneratingOrLoadingWorld` (`WorldFile.cs:749` sets it
+/// true only AFTER `LoadWorld_Version2` returns), so `Item.Prefix(byte)`'s
+/// `unifiedRandom` is `Main.rand` (`Item.cs:522`) = the app's
+/// `NamedRngs::global`.
+pub fn from_wld_with_rng<T: crate::prefix::PrefixRandom + ?Sized>(
+    records: &[WldChest],
+    rng: &mut T,
+) -> Vec<WorldChest> {
     let mut chests: Vec<WorldChest> = records
         .iter()
         .map(|r| WorldChest {
             tile: (r.x, r.y),
-            slots: slots_from_wld(&r.slots, r.max_items.max(0) as usize),
+            slots: slots_from_wld(&r.slots, r.max_items.max(0) as usize, &mut *rng),
             name: r.name.clone(),
             max_items: r.max_items.max(0) as usize,
             ..Default::default()
@@ -740,14 +804,18 @@ pub fn from_wld(records: &[WldChest]) -> Vec<WorldChest> {
     chests
 }
 
-/// `chest.Resize(num3)` + `FillWithEmptyInstances` (`Chest.cs:118-130`,
-/// `:157-164`): the loaded slot list is `maxItems` long, the C# array shape —
+/// `chest.Resize(num3)` + `FillWithEmptyInstances` (`Chest.cs:114-126`,
+/// `:152-159`): the loaded slot list is `maxItems` long, the C# array shape —
 /// the implicit-air tail is materialized on load, and the free-slot walks the
 /// generic transfers run see the same 40 (or per-chest N) entries.
-fn slots_from_wld(records: &[WldChestSlot], max_items: usize) -> Vec<ItemSlot> {
+fn slots_from_wld<T: crate::prefix::PrefixRandom + ?Sized>(
+    records: &[WldChestSlot],
+    max_items: usize,
+    rng: &mut T,
+) -> Vec<ItemSlot> {
     let mut slots: Vec<ItemSlot> = Vec::with_capacity(max_items);
     for rec in records.iter().take(max_items) {
-        slots.push(slot_from_wld(rec));
+        slots.push(slot_from_wld(rec, &mut *rng));
     }
     slots.resize(max_items, EMPTY_SLOT);
     slots
@@ -769,17 +837,18 @@ fn slots_from_wld(records: &[WldChestSlot], max_items: usize) -> Vec<ItemSlot> {
 /// `Item.Prefix` refuses prefixes on type 0 (`Item.cs:509-512`), so the prefix
 /// stays 0 (a20-104). A record with `stack <= 0` is the bare air record.
 ///
-/// KNOWN DEVIATION (c0542/a12-040): C# `item.Prefix(reader.ReadByte())`
-/// (`Item.cs:504-613`) also rejects a rollable prefix whose stat multipliers
-/// are a no-op for this kind (`TryGetPrefixStatMultipliersForItem`,
-/// `Item.cs:1058-1073` — e.g. Keen (3) on the Wooden Sword 24: damage 7 →
-/// `Math.Round(7 * 1.05) == 7`) and re-rolls via `RollAPrefix` on
-/// `WorldGen.genRand` (1/4 → 0, `:538-546`). `from_wld` has no load-time
-/// `genRand` seam (its callers `app/mod.rs:6890` / `saveglue.rs:1576` pass
-/// no stream), so the port keeps the stored in-table prefix and lets
-/// [`fix_against_exploit`] reset only out-of-table prefixes; closing this
-/// needs the load-time RNG threaded through `from_wld`.
-fn slot_from_wld(rec: &WldChestSlot) -> ItemSlot {
+/// `Item.Prefix(reader.ReadByte())` (`Item.cs:498-613`) runs on the stored
+/// byte: `0` and non-prefixable kinds keep 0 (`:505-512`); an in-table prefix
+/// whose `TryGetPrefixStatMultipliersForItem` (`:558`, `:1058-1074`) is a
+/// stat no-op for this kind (e.g. Keen (3) on the Wooden Sword 24: damage 7 →
+/// `Math.Round(7 * 1.05) == 7`) is rejected and re-rolled through the
+/// `Next(4) → 0` / `RollAPrefix` loop (`:535-568`) on the load-time RNG
+/// ([`crate::prefix::apply_loaded_prefix`] → `roll_prefix`), c4656-c4664; the
+/// out-of-table reset of [`fix_against_exploit`] still runs afterwards.
+fn slot_from_wld<T: crate::prefix::PrefixRandom + ?Sized>(
+    rec: &WldChestSlot,
+    rng: &mut T,
+) -> ItemSlot {
     if rec.stack <= 0 {
         return EMPTY_SLOT; // bare `i16 0` — `new Item()` (type 0, stack 0)
     }
@@ -1344,6 +1413,74 @@ pub(crate) fn lock_chest(world: &mut World, x: i32, y: i32, plant_boss: bool) ->
     };
     // `Chest.cs:479-490` — every 2×2 tile of the chest's type shifts.
     shift_chest_frames(world, x, y, kind, shift);
+    true
+}
+
+/// `Player.PlaceThing_LockChest` (`Player.cs:42002-42062`): the Chest Lock
+/// (item 5328) use arm, called from `PlaceThing` (`:39982`) between the
+/// extractinator (`:39981`) and the tile/wall routes (`:39985-39986`). The
+/// caller owns the `ItemTimeIsZero && itemAnimation > 0 && controlUseItem`
+/// gate and the reach gate (`IsInTileInteractionRange(Simple, item.tileBoost
+/// + blockRange)`); this checks the item, the active container (`IsAContainer`
+/// is {21, 467, 88} and 88 is excluded — the remaining 21/467 are the basic
+/// chests), the `frameX / 36` style gate, decodes the anchor, runs `Chest.Lock`
+/// (sound 22 included, `Chest.cs:478`), spends one lock and sends the client
+/// `52` action 3. Returns whether the lock happened. (c4670)
+pub(crate) fn place_thing_lock_chest(app: &mut App, tx: i32, ty: i32) -> bool {
+    let held = app.inventory[app.selected];
+    if held.kind != 5328 || held.count == 0 {
+        return false;
+    }
+    let Some(tile) = app.world.tile(tx, ty).copied() else {
+        return false;
+    };
+    if !tile.active() || !is_basic_chest(tile.kind) {
+        return false;
+    }
+    let style = tile.frame_x / 36;
+    match tile.kind {
+        21 => {
+            if !matches!(style, 1 | 3 | 18..=22 | 35 | 37 | 39) {
+                return false; // `:42016-42031`
+            }
+        }
+        467 => {
+            if style != 12 {
+                return false; // `:42034-42037`
+            }
+        }
+        _ => return false,
+    }
+    // Anchor decode (`:42044-42049`): the frame column halved down, row from
+    // `frameY / 18`.
+    let mut col = tile.frame_x / 18;
+    while col > 1 {
+        col -= 2;
+    }
+    let ox = tx - col as i32;
+    let oy = ty - (tile.frame_y / 18) as i32;
+    let downed_plant = app.world.downed_plant_boss;
+    if !lock_chest(&mut app.world, ox, oy, downed_plant) {
+        return false;
+    }
+    // `:42052-42056` — spend one lock; an emptied slot becomes `new Item()`.
+    let slot = &mut app.inventory[app.selected];
+    slot.count = slot.count.saturating_sub(1);
+    if slot.count == 0 {
+        *slot = EMPTY_SLOT;
+    }
+    // `Chest.cs:478` — `Chest.Lock` plays sound 22 at the chest origin.
+    app.audio
+        .play_single_voice("Unlock", ox as f32 * 16.0, oy as f32 * 16.0);
+    // `:42057-42060` — `if (Main.netMode == 1) NetMessage.SendData(52, ...,
+    // 3f, num2, num3)`.
+    if let crate::app::NetRole::Client(client) = &app.net {
+        client.send(&crate::net::C2s::LockAndUnlock(crate::net::LockAndUnlock {
+            action: 3,
+            x: ox as i16,
+            y: oy as i16,
+        }));
+    }
     true
 }
 
@@ -2132,7 +2269,7 @@ fn force_close(app: &mut App) -> u32 {
 /// 0 && Main.chest[lastChest] != null`) runs `NPC.BigMimicSummonCheck` on the
 /// just-closed chest (the key-summon); the open edge (`lastChest != chest &&
 /// chest >= 0 && Main.chest[chest] != null`) runs `Projectile.GasTrapCheck`
-/// (the gas-trap item 5346 — unported, a cited skip) + the glow clear.
+/// (`Projectile.cs:41928-41978`, the gas-trap item 5346) + the glow clear.
 /// `lastChest` latches to `chest` at the end. The `netMode != 1` gate folds to
 /// the SP/host path (the client never runs it). The port runs this at the
 /// player-tick tail beside `tick_open` (the C# call sits inside `Player.Update`,
@@ -2160,10 +2297,10 @@ pub(crate) fn chest_change_events(app: &mut App) {
         big_mimic_summon_check(app, x, y);
     }
     // `:29004-29010`: the open edge — `lastChest != chest && chest >= 0 &&
-    // Main.chest[chest] != null`. `GasTrapCheck` (`Projectile.cs:41242-41290`)
-    // is unported (no gas-trap projectile family); the `Main.chest[chest] !=
-    // null` guard keeps a missing/removed slot from arming the glow clear
-    // (`ItemSlot.forceClearGlowsOnChest`, `:29009`).
+    // Main.chest[chest] != null`. `Projectile.GasTrapCheck(x2, y2, this)`
+    // (`:29008`) runs BEFORE `ItemSlot.forceClearGlowsOnChest = true` (`:29009`)
+    // — the chest coords are `Main.chest[chest].x/y`. The `Main.chest[chest] !=
+    // null` guard keeps a missing/removed slot from arming the glow clear.
     if chest != last_chest
         && chest >= 0
         && app
@@ -2171,10 +2308,181 @@ pub(crate) fn chest_change_events(app: &mut App) {
             .get(chest as usize)
             .is_some_and(|c| !is_removed(c))
     {
+        if let Some((x2, y2)) = app.world_chests.get(chest as usize).map(|c| c.tile) {
+            gas_trap_check(app, x2, y2);
+        }
         app.slot_glow.force_clear_chest = true;
     }
     if let Some(p) = app.player.as_mut() {
         p.last_chest = p.chest; // `:29011`
+    }
+}
+
+/// `Projectile.GasTrapCheck` (`Projectile.cs:41928-41978`): on the chest-open
+/// edge, scan the chest's slots for the first Gas Trap item (5346); when found,
+/// [`use_gas_trap_in_chest`] consumes it and the gas-trap projectile (`Type
+/// 1007`, damage 10, knockback 0, owner `Main.myPlayer`) spawns at
+/// `(x*16 + num2, y*16 + num3 - 8)` where `num2`/`num3` are the TileObjectData
+/// width offsets (`ceil(Width / 2) * 16`, +8 when that half is odd — the C#
+/// reads `tileData.Width` for BOTH num5 and num6, `:41951-41952`). `netMode ==
+/// 1` refuses (`:41930-41933`, the caller already folds the client gate).
+/// Returns whether a trap fired.
+fn gas_trap_check(app: &mut App, x: i32, y: i32) -> bool {
+    if matches!(app.net, crate::app::NetRole::Client(_)) {
+        return false; // `:41930-41933`
+    }
+    let Some(idx) = find_chest(&app.world_chests, x, y) else {
+        return false; // `:41934-41938`
+    };
+    let max_items = app.world_chests[idx].max_items;
+    let (cx, cy) = app.world_chests[idx].tile;
+    let mut num2: i32 = 16; // `:41940`
+    let mut num3: i32 = 16; // `:41941`
+    let mut flag = false;
+    for i in 0..max_items {
+        // `:41945`: `ushort num4 = Main.tile[chest.x, chest.y].type;` — re-read
+        // every slot iteration (the C# keeps it inside the loop).
+        if let Some(t) = app.world.tile(cx, cy) {
+            let kind = t.kind;
+            if tr_core::tileobject::custom_place(kind, 0) {
+                if let Some(def) = tr_core::tileobject::def_for_tile(kind)
+                    .and_then(|d| tr_core::tileobject::get_tile_data(d, 0, 0))
+                {
+                    let num5 = (def.width as f32 / 2.0).ceil() as i32; // `:41951`
+                    let num6 = (def.width as f32 / 2.0).ceil() as i32; // `:41952` (Width again)
+                    num2 = num5 * 16;
+                    num3 = num6 * 16;
+                    if num5 % 2 != 0 {
+                        num2 += 8; // `:41955-41958`
+                    }
+                    if num6 % 2 != 0 {
+                        num3 += 8; // `:41959-41962`
+                    }
+                }
+            }
+        }
+        // `:41965` — `chest.item[i] != null && chest.item[i].type == 5346`.
+        let slot = chest_slot(&app.world_chests, idx, i).unwrap_or(EMPTY_SLOT);
+        if slot.kind == 5346 {
+            use_gas_trap_in_chest(app, idx, i, num2, num3);
+            flag = true; // `:41968`
+            break; // `:41969`
+        }
+    }
+    if flag {
+        num3 -= 8; // `:41974`
+        // `:41975` — `NewProjectile(position: (x*16 + num2, y*16 + num3),
+        // velocity: Zero, Type: 1007, Damage: 10, KnockBack: 0f, Owner:
+        // Main.myPlayer)`. The port's owner 0 is the local player (the C#
+        // `Main.myPlayer`).
+        let _ = app.projectiles.spawn_with_data_owned(
+            crate::projectile::GAS_TRAP,
+            0,
+            (x * 16 + num2) as f32,
+            (y * 16 + num3) as f32,
+            0.0,
+            0.0,
+            10,
+            0.0,
+            0.0,
+            0.0,
+        );
+    }
+    flag
+}
+
+/// `Projectile.UseGasTrapInChest` (`Projectile.cs:41755-41818`): consumes one
+/// Gas Trap (5346) at `gas_trap_index`. A Used Gas Trap (5356) stack below its
+/// max is topped up (`flag`); otherwise the emptied trap slot becomes a 5356
+/// (or air when one was topped up), the first air slot homes the spare 5356,
+/// and a chest with no room drops one 5356 on the floor at
+/// `(x*16 + gas_offset_x, y*16 + gas_offset_y)` (`Item.NewItem(center: …)`).
+/// Every changed slot sends `32 SyncChestItem` when `Main.netMode != 0`
+/// (`app.send_chest_item` — Host broadcasts; Off is a no-op).
+fn use_gas_trap_in_chest(
+    app: &mut App,
+    chest_index: usize,
+    gas_trap_index: usize,
+    gas_offset_x: i32,
+    gas_offset_y: i32,
+) {
+    if matches!(app.net, crate::app::NetRole::Client(_)) {
+        return; // `:41757-41760`
+    }
+    let max_items = app.world_chests.get(chest_index).map_or(0, |c| c.max_items);
+    let used_gas_trap = |count: u32| ItemSlot {
+        kind: 5356,
+        name: registry::name(5356),
+        count,
+        prefix: 0,
+    };
+    let mut flag = false; // `:41761`
+    let mut num: Option<usize> = None; // `:41762` (first air slot)
+    for i in 0..max_items {
+        let slot = chest_slot(&app.world_chests, chest_index, i).unwrap_or(EMPTY_SLOT);
+        if slot.kind == 0 || slot.count == 0 {
+            // `:41770-41776` — `item.IsAir` → remember the first air slot.
+            if num.is_none() {
+                num = Some(i);
+            }
+        } else if slot.kind == 5356 && slot.count < registry::max_stack(5356) {
+            // `:41777-41786` — top up a non-full Used Gas Trap stack.
+            flag = true;
+            set_chest_slot(
+                &mut app.world_chests,
+                chest_index,
+                i,
+                ItemSlot {
+                    count: slot.count + 1,
+                    ..slot
+                },
+            );
+            app.send_chest_item(chest_index as i32, i); // `:41781-41784` SendData(32)
+            break;
+        }
+    }
+    // `:41788-41800` — `theChest.item[gasTrapIndex].stack--`; an emptied slot
+    // turns to air when a 5356 was topped up, else becomes a 5356.
+    let mut trap = chest_slot(&app.world_chests, chest_index, gas_trap_index).unwrap_or(EMPTY_SLOT);
+    trap.count = trap.count.saturating_sub(1);
+    if trap.count == 0 {
+        if flag {
+            trap = EMPTY_SLOT; // `:41793` TurnToAir()
+        } else {
+            flag = true;
+            trap = used_gas_trap(1); // `:41798` SetDefaults(5356)
+        }
+    }
+    set_chest_slot(&mut app.world_chests, chest_index, gas_trap_index, trap);
+    app.send_chest_item(chest_index as i32, gas_trap_index); // `:41801-41804` SendData(32)
+    if !flag {
+        if let Some(n) = num {
+            // `:41805-41813` — home the spare 5356 in the first air slot.
+            flag = true;
+            set_chest_slot(&mut app.world_chests, chest_index, n, used_gas_trap(1));
+            app.send_chest_item(chest_index as i32, n); // `:41809-41812` SendData(32)
+        }
+    }
+    if !flag {
+        // `:41814-41817` — the overfull chest drops one 5356 at the centre
+        // `(theChest.x*16 + gasOffsetX, theChest.y*16 + gasOffsetY)`
+        // (`Item.NewItem(center: …, source: EntitySource_OverfullChest, type: 5356)`).
+        let (cx, cy) = app
+            .world_chests
+            .get(chest_index)
+            .map_or((0, 0), |c| c.tile);
+        let centre = Vec2::new(
+            (cx * 16 + gas_offset_x) as f32,
+            (cy * 16 + gas_offset_y) as f32,
+        );
+        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+        crate::world_sim::items::spawn_item_drop_centre(
+            &mut app.items,
+            rng,
+            5356,
+            1,
+            centre,
+        );
     }
 }
 
@@ -2324,25 +2632,37 @@ pub(crate) fn big_mimic_summon_check(app: &mut App, x: i32, y: i32) -> bool {
     npc.despawn_timer = (750.0 * 1.25) as i32;
     npc.net_update = true;
     app.npcs.push(npc);
-    // `:77602`: `BigMimicSpawnSmoke` — the 20× type-54 smoke + the 3×2 gore-99
-    // grid, on the `UpdatePlayers` stream (the summon runs inside
-    // `Player.Update`'s `ChestChangeEvents`, `Main.cs:17754`).
-    let ctx = app.spawn_ctx();
-    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-    let mut env = crate::npc_spawn_visuals::SpawnVisualsEnv {
-        world: &app.world,
-        dust: &mut app.dust,
-        dust_ctx: &ctx,
-        gore: &mut app.gore,
-        rng,
-        play_sound: &mut |_, _, _, _, _| {},
-    };
-    crate::npc_spawn_visuals::big_mimic_spawn_smoke(
-        &mut env,
-        Vec2::new(spawn_x, spawn_y),
-        w as i32,
-        h as i32,
-    );
+    let npc_slot = app.npcs.len() - 1;
+    // `:77602`: `BigMimicSpawnSmoke` (`NPC.cs:78447-78468`). On the server
+    // (`netMode == 2`) the C# sends `51` with `(whoAmI, 4)` and RETURNS
+    // without drawing (`:78449-78453`); the burst runs on every client's
+    // `MessageBuffer.cs:2586-2588` arm (`S2c::MiscDataSync` kind 4, handled in
+    // `app/netglue.rs`). Only single-player runs the local 20× type-54 smoke +
+    // 3×2 gore-99 grid (`:78454-78467`), on the `UpdatePlayers` stream (the
+    // summon runs inside `Player.Update`'s `ChestChangeEvents`, `Main.cs:17754`).
+    if let crate::app::NetRole::Host(server) = &app.net {
+        server.broadcast(&crate::net::S2c::MiscDataSync(crate::net::MiscDataSync {
+            player_id: npc_slot as u8,
+            kind: 4,
+        }));
+    } else {
+        let ctx = app.spawn_ctx();
+        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+        let mut env = crate::npc_spawn_visuals::SpawnVisualsEnv {
+            world: &app.world,
+            dust: &mut app.dust,
+            dust_ctx: &ctx,
+            gore: &mut app.gore,
+            rng,
+            play_sound: &mut |_, _, _, _, _| {},
+        };
+        crate::npc_spawn_visuals::big_mimic_spawn_smoke(
+            &mut env,
+            Vec2::new(spawn_x, spawn_y),
+            w as i32,
+            h as i32,
+        );
+    }
     true
 }
 
@@ -2410,9 +2730,10 @@ fn in_interaction_range_to_multi_tile_hitbox(
     if py > bottom {
         py = bottom;
     }
-    // `ToTileCoordinates` — the C# `(int)` truncation.
-    let tx = (px / 16.0) as i32;
-    let ty = (py / 16.0) as i32;
+    // `Utils.ToTileCoordinates` (`Utils.cs:1891-1894`): `(int)vec.X >> 4` —
+    // truncate the float to int toward zero first, then arithmetic shift.
+    let tx = (px as i32) >> 4;
+    let ty = (py as i32) >> 4;
     // `IsInTileInteractionRange` (`Player.cs:32320-32324`) over the Simple
     // region (`TileReachCheckSettings.cs:45-62`) — the live statics through
     // `tile_interaction_reach` (the journey/accessory/Toolbox grants and the
@@ -2424,14 +2745,14 @@ fn in_interaction_range_to_multi_tile_hitbox(
 //
 // The chest-side click helpers: the shift transfers (`ItemSlot.OverrideLeftClick`
 // cursor 8/9, `ItemSlot.cs:800-850`), `ChestUI.TryPlacingInChest`
-// (`ChestUI.cs:1209-1289`) and the favorite context tables (`ItemSlot.cs:
+// (`ChestUI.cs:1201-1281`) and the favorite context tables (`ItemSlot.cs:
 // 386-394`). The per-slot click dispatch itself lives in `app/clicks.rs`
 // (`handle_chest_clicks`); the right-click stack-split's timing state is
 // `Main.stackSplit`'s cluster (`Main.cs:1693-1697`), ticked by `app/frame.rs`.
 // Out: the bank containers (M3-STORE-1 — `GetCurrentContainer`'s chest < -1
 // arms and the bank-only `IsBlockedFromTransferIntoChest`, `ChestUI.cs:
-// 1291-1302`), the net messages 32/38 (`:1247`/:1258/:1283, `ItemSlot.cs:808`),
-// `DoCoins`' roll-over (`Player.cs:39567-39569`) landed with S1-P-i50
+// 1283-1294`), the net messages 32/38 (`:1239`/`:1250`/`:1275`, `ItemSlot.cs:808`),
+// `DoCoins`' roll-over (`Player.cs:39635-39651`) landed with S1-P-i50
 // (`item.rs::do_coins`, wired at the transfer tails). The cursor-override
 // texture draw landed W4-e19 (`ui::cursor::draw_override`).
 
@@ -2446,7 +2767,7 @@ pub(crate) fn chest_slot(chests: &[WorldChest], idx: usize, slot: usize) -> Opti
 /// Writes chest slot `slot` of the entry `idx`, extending with airs first when
 /// the position is past the stored length (decision #4). The written value is
 /// normalized to air — the C#'s `SetDefaults(0)` / `new Item()` writes
-/// (`ItemSlot.cs:976-979`, `ChestUI.cs:1244/:1278`) — so the store never holds
+/// (`ItemSlot.cs:976-979`, `ChestUI.cs:1246/:1270`) — so the store never holds
 /// a half-air slot, and a real item's `name` is derived from the registry at
 /// write (the store's items are registry-named like the C#'s `SetDefaults`
 /// entries). `false` for a missing/removed entry.
@@ -2516,8 +2837,9 @@ pub(crate) fn set_chest_favorite(chests: &mut [WorldChest], idx: usize, slot: us
 }
 
 /// `ItemSlot.canFavoriteAt` (`ItemSlot.cs:386-394`): only the inventory
-/// contexts 0/1/2/32 can favorite — a chest slot (3) cannot, so its items
-/// never carry the flag and the cursor-3 favorite arm never fires on them.
+/// contexts 0/1/2/32 can toggle favorite — a chest slot (3) cannot, so the
+/// cursor-3 favorite arm never fires on it (a chest stack can still carry the
+/// `favorited` flag cloned in by a shift deposit; see [`WorldChest::favorites`]).
 pub(crate) fn can_favorite_at(context: i32) -> bool {
     matches!(context, 0 | 1 | 2 | 32)
 }
@@ -2633,15 +2955,15 @@ pub(crate) fn inventory_has_room_for(app: &App, kind: u16) -> bool {
     inventory_has_room_for_prefixed(app, kind, 0)
 }
 
-/// `ChestUI.TryPlacingInChest` (`ChestUI.cs:1209-1289`) — the shift-in
+/// `ChestUI.TryPlacingInChest` (`ChestUI.cs:1201-1281`) — the shift-in
 /// transfer from inventory `slot` into the open chest: a stack-merge pass
 /// over every partial same-kind chest slot, then the whole remainder into the
 /// first empty slot. The return mirrors the C#'s `flag2`: only the
-/// `just_check` branches set it (`:1234-1237`/:1271-1274), so the real pass
+/// `just_check` branches set it (`:1226-1230`/:1263-1267), so the real pass
 /// always answers false — its only caller ignores the value
 /// (`ItemSlot.cs:846`) — and mutates without playing a cue for the probe.
 /// The bank containers (`chest < -1`) are M3-STORE-1;
-/// `IsBlockedFromTransferIntoChest` (`:1291-1302`) is a bank-only rule —
+/// `IsBlockedFromTransferIntoChest` (`ChestUI.cs:1283-1294`) is a bank-only rule —
 /// noted for STORE-1.
 /// The source slot of a `TryPlacingInChest` walk. The C# reads and writes
 /// through the `inv[slot]` reference of one `Player.inventory[0..58]` array; the
@@ -2744,7 +3066,7 @@ pub(crate) fn try_placing_from(app: &mut App, from: Source, just_check: bool) ->
                         num = slot_max - s.count;
                     }
                     if just_check {
-                        placeable = placeable || num > 0; // `:1234-1237`
+                        placeable = placeable || num > 0; // `:1226-1230`
                         break;
                     }
                     bank[i] = ItemSlot {
@@ -2919,9 +3241,9 @@ pub(crate) fn try_placing_from(app: &mut App, from: Source, just_check: bool) ->
 /// `inv[slot] = player.GetItem(inv[slot], QuickTransferFromSlot)`.
 /// `GetItemSettings.QuickTransferFromSlot` (`GetItemSettings.cs:58`) is
 /// NoText-only. The remainder stays in the chest slot. The
-/// `FitsAmmoSlot`/`FillAmmo` pre-pass (`Player.cs:39345-39352`) runs before
+/// `FitsAmmoSlot`/`FillAmmo` pre-pass (`Player.cs:39734-39741`) runs before
 /// the grid walk (ammo goes to the 4 ammo rows first); the void vault
-/// (`:39395-39398`) stays out; `DoCoins` (`:39567-39569`) landed
+/// (`:39784-39787`) stays out; `DoCoins` (`:39635-39651`) landed
 /// with S1-P-i50 (immediate per-fill calls, the retry fix — not a deferred
 /// sweep).
 pub(crate) fn quick_transfer_from_slot(app: &mut App, chest_slot_idx: usize) {
@@ -2935,7 +3257,12 @@ pub(crate) fn quick_transfer_from_slot(app: &mut App, chest_slot_idx: usize) {
     if src.kind == 0 || src.count == 0 {
         return;
     }
-    let remainder = quick_transfer_into_player(app, src);
+    // The chest stack's `Item.favorited` (a shift deposit clones it into the
+    // chest, `ChestUI.cs:1269`): it drives the forward empty-slot pass and the
+    // favorited flag of the destination slot (`Player.cs:39764-39783`,
+    // `:39951`).
+    let favorited = chest_favorite(&app.world_chests, chest_idx, chest_slot_idx);
+    let remainder = quick_transfer_into_player(app, src, favorited);
     set_chest_slot(&mut app.world_chests, chest_idx, chest_slot_idx, remainder);
 }
 
@@ -2957,7 +3284,7 @@ pub(crate) fn quick_transfer_from_bank(app: &mut App, bi: usize, bank_slot_idx: 
     if src.kind == 0 || src.count == 0 {
         return;
     }
-    let remainder = quick_transfer_into_player(app, src);
+    let remainder = quick_transfer_into_player(app, src, false);
     let remainder = if remainder.count == 0 {
         EMPTY_SLOT
     } else {
@@ -2971,13 +3298,16 @@ pub(crate) fn quick_transfer_from_bank(app: &mut App, bi: usize, bank_slot_idx: 
     }
 }
 
-/// `Player.GetItem(item, QuickTransferFromSlot)` (`Player.cs:39330-39400`) and
+/// `Player.GetItem(item, QuickTransferFromSlot)` (`Player.cs:39719-39789`) and
 /// its fill helpers — shared by the world-chest and bank cursor-8 arms; returns
-/// the unplaced remainder (`ItemSlot { count: remainder, ..src }`).
-fn quick_transfer_into_player(app: &mut App, src: ItemSlot) -> ItemSlot {
-    /// `GetItem_FillIntoOccupiedSlot`'s merge step (`Player.cs:39485-39524`):
+/// the unplaced remainder (`ItemSlot { count: remainder, ..src }`). `favorited`
+/// is the source stack's `Item.favorited` (the chest slot's parallel bit):
+/// it flips the empty-slot scan forward (`:39764-39773`) and marks the
+/// destination slot favorited on an empty fill (`:39951`).
+fn quick_transfer_into_player(app: &mut App, src: ItemSlot, favorited: bool) -> ItemSlot {
+    /// `GetItem_FillIntoOccupiedSlot`'s merge step (`Player.cs:39875-39914`):
     /// as much of `remainder` as a partial slot accepts — the accept gate is
-    /// `CanItemSlotAcceptPickup` (`Player.cs:39487`): the favorited
+    /// `CanItemSlotAcceptPickup` (`Player.cs:39609-39624`): the favorited
     /// one-per-inventory refusal (`:39615-39618`) plus `Item.CanStack` (same
     /// kind AND same prefix, `Item.cs:49865-49871`).
     fn merge_into(
@@ -3000,7 +3330,7 @@ fn quick_transfer_into_player(app: &mut App, src: ItemSlot) -> ItemSlot {
         }
     }
 
-    /// `GetItem_FillEmptyInventorySlot` (`Player.cs:39551-39578`): one empty
+    /// `GetItem_FillEmptyInventorySlot` (`Player.cs:39941-39968`): one empty
     /// slot takes the whole remainder — `inventory[i] = returnItem` clones
     /// the whole item, prefix included.
     fn fill_empty(s: &mut ItemSlot, item: &ItemSlot, remainder: &mut u32) -> bool {
@@ -3019,7 +3349,7 @@ fn quick_transfer_into_player(app: &mut App, src: ItemSlot) -> ItemSlot {
     let is_coin = registry::is_coin(src.kind); // `Item.IsACoin` (`Item.cs:373-383`)
     let mut remainder = src.count;
     // S1-E-21f — the fill chimes are `PlaySound(IsACoin ? 38 : 7)`
-    // (`Player.cs:39444`/`:39559`) through the case-7/case-38 maths. The
+    // (`Player.cs:39881`/`:39949`) through the case-7/case-38 maths. The
     // chest transfer runs from the CLICK handler, outside every SwapRandom
     // block — the bare-`Main.rand` stand-in (the wave-C net-strike
     // precedent), snapshotted before the field borrows below.
@@ -3032,43 +3362,47 @@ fn quick_transfer_into_player(app: &mut App, src: ItemSlot) -> ItemSlot {
         achievements,
         ..
     } = app;
-    // `Player.cs:39345-39352` — the `FitsAmmoSlot`/`FillAmmo` pre-pass: an
+    // `Player.cs:39734-39741` — the `FitsAmmoSlot`/`FillAmmo` pre-pass: an
     // ammo-fitting item merges into the 4 ammo rows (partial same-kind slots
     // first, then the first EMPTY row when `CanFillEmptyAmmoSlot`) before
-    // the grid walk. Each accepted fill is one case-7 chime (`:39274`/
-    // `:39321`); a fully consumed stack leaves the chest slot air.
+    // the grid walk. Each accepted fill is one case-7 chime (`:39663`/
+    // `:39710`); a fully consumed stack leaves the chest slot air.
     if crate::item::fits_ammo_slot(src.kind) {
         let max = registry::max_stack(src.kind);
         for slot in equip.ammo.iter_mut() {
             if slot.kind == 0 || slot.count >= max || !can_stack(slot, &src) {
-                continue; // `:39268` — `type <= 0 || stack >= maxStack`
+                continue; // `:39657` — `type <= 0 || stack >= maxStack`
             }
-            audio.play_pickup_sound(false, &mut pickup_rng); // `:39274`
+            audio.play_pickup_sound(false, &mut pickup_rng); // `:39663`
             let room = max - slot.count;
             if remainder <= room {
                 slot.count += remainder;
                 remainder = 0;
-                break; // `:39289` — `new Item`
+                break; // `:39678` — `new Item`
             }
             slot.count = max;
             remainder -= room;
         }
         if remainder > 0 && crate::item::can_fill_empty_ammo_slot(src.kind) {
-            if let Some(slot) = equip.ammo.iter_mut().find(|s| s.kind == 0) {
-                *slot = ItemSlot {
+            if let Some(j) = equip.ammo.iter().position(|s| s.kind == 0) {
+                equip.ammo[j] = ItemSlot {
                     count: remainder,
                     ..src
-                }; // `:39311`
+                }; // `:39700`
                 remainder = 0;
-                audio.play_pickup_sound(false, &mut pickup_rng); // `:39321`
+                if favorited && !favorite_slots.contains(&crate::inv::ammo_slot_index(j)) {
+                    // `inventory[j] = newItem` (`:39700`) carries `favorited`.
+                    favorite_slots.push(crate::inv::ammo_slot_index(j));
+                }
+                audio.play_pickup_sound(false, &mut pickup_rng); // `:39710`
             }
         }
     }
-    // The occupied-slot pass (`Player.cs:39353-39364`): coins start at the C#
-    // coin slots 50-53 (the `num2 = -4` arm, `:39340-39343`), then the grid.
-    // `:39444` — `IsACoin ? 38 : 7` per accepted slot. S1-P-i50 retry: coins
+    // The occupied-slot pass (`Player.cs:39742-39753`): coins start at the C#
+    // coin slots 50-53 (the `num2 = -4` arm, `:39729-39733`), then the grid.
+    // `:39881` — `IsACoin ? 38 : 7` per accepted slot. S1-P-i50 retry: coins
     // walk the carry view in C# index order with `DoCoins` IMMEDIATELY per
-    // fill (`:39503`/`:39519`) — a conversion can merge-and-air a coin row
+    // fill (`:39893`/`:39909`) — a conversion can merge-and-air a coin row
     // the later empty pass then refills, so the deferred sweep changed slot
     // placement.
     if is_coin {
@@ -3085,24 +3419,30 @@ fn quick_transfer_into_player(app: &mut App, src: ItemSlot) -> ItemSlot {
                 favorite_slots.contains(&i),
                 &mut remainder,
             ) > 0 {
-                audio.play_pickup_sound(true, &mut pickup_rng); // `:39491`
+                audio.play_pickup_sound(true, &mut pickup_rng); // `:39881`
                 // `AchievementsHelper.NotifyItemPickup` (`Player.cs:39895`/`:39900`)
                 let _ = achievements
                     .notify(crate::achievements::CondKind::ItemPickup(src.kind));
                 crate::item::do_coins_fav(&mut slots, i, Some(&mut *favorite_slots)); // `:39893`/`:39909`
             }
         }
-        // Empty pass, C# `i = 53..0` DESCENDING (`:39387-39394`; the
-        // `!isACoin` gate `:39365` skips the coin hotbar-first empty pass).
-        for i in (0..n).rev() {
+        // Empty pass: favorited coins scan FORWARD 0..54 (`Player.cs:39764-39772`),
+        // otherwise DESCENDING 53..0 (`:39774-39783`); the `!isACoin` gate
+        // (`:39754`) skips the hotbar-first empty pass for coins.
+        for step in 0..n {
+            let i = if favorited { step } else { n - 1 - step };
             if remainder == 0 {
                 break;
             }
             if fill_empty(&mut slots[i], &src, &mut remainder) {
-                audio.play_pickup_sound(true, &mut pickup_rng); // `:39559`
+                audio.play_pickup_sound(true, &mut pickup_rng); // `:39949`
                 // `NotifyItemPickup` (`Player.cs:39961`)
                 let _ = achievements
                     .notify(crate::achievements::CondKind::ItemPickup(src.kind));
+                if favorited && !favorite_slots.contains(&i) {
+                    // `inventory[i] = returnItem` (`:39951`) keeps `favorited`.
+                    favorite_slots.push(i);
+                }
                 crate::item::do_coins_fav(&mut slots, i, Some(&mut *favorite_slots)); // `:39959`
                 break;
             }
@@ -3110,7 +3450,7 @@ fn quick_transfer_into_player(app: &mut App, src: ItemSlot) -> ItemSlot {
     } else {
         for (i, s) in inventory[..INV].iter_mut().enumerate() {
             if merge_into(s, &src, favorite_slots.contains(&i), &mut remainder) > 0 {
-                audio.play_pickup_sound(false, &mut pickup_rng); // `:39491`
+                audio.play_pickup_sound(false, &mut pickup_rng); // `:39881`
                 // `NotifyItemPickup` (`Player.cs:39895`/`:39900`)
                 let _ = achievements
                     .notify(crate::achievements::CondKind::ItemPickup(src.kind));
@@ -3119,29 +3459,40 @@ fn quick_transfer_into_player(app: &mut App, src: ItemSlot) -> ItemSlot {
                 break;
             }
         }
-        // The empty-slot passes (`Player.cs:39365-39394`): the hotbar-first
-        // arm for usable kinds (`useStyle != 0`, `:39365-39374`), then the
-        // non-favorited REVERSE scan (`:39387-39394`; chest items cannot be
-        // favorited — [`can_favorite_at`] excludes ctx 3 — so the favorited
-        // forward arm `:39375-39384` is unreachable here).
+        // The empty-slot passes (`Player.cs:39754-39783`): the hotbar-first
+        // arm for usable kinds (`!isACoin && newItem.useStyle != 0`, `:39754-39763`),
+        // then favorited items scan FORWARD (`:39764-39773`) and the rest
+        // REVERSE (`:39774-39783`). `favorited` is the chest stack's bit
+        // (`ChestUI.cs:1269`'s `item.Clone()` keeps `Item.favorited`, and a
+        // chest slot is not ctx 3's canFavoriteAt — the flag arrives with the
+        // deposited item, not a chest-slot toggle).
         if remainder > 0 && crate::item::use_style(src.kind) != 0 {
-            for s in inventory[..HOTBAR].iter_mut() {
-                if fill_empty(s, &src, &mut remainder) {
-                    audio.play_pickup_sound(false, &mut pickup_rng); // `:39559`
+            for i in 0..HOTBAR {
+                if fill_empty(&mut inventory[i], &src, &mut remainder) {
+                    audio.play_pickup_sound(false, &mut pickup_rng); // `:39949`
                     // `NotifyItemPickup` (`Player.cs:39961`)
                     let _ = achievements
                         .notify(crate::achievements::CondKind::ItemPickup(src.kind));
+                    if favorited && !favorite_slots.contains(&i) {
+                        // `inventory[i] = returnItem` (`:39951`) keeps `favorited`.
+                        favorite_slots.push(i);
+                    }
                     break;
                 }
             }
         }
         if remainder > 0 {
-            for s in inventory[..INV].iter_mut().rev() {
-                if fill_empty(s, &src, &mut remainder) {
-                    audio.play_pickup_sound(false, &mut pickup_rng); // `:39559`
+            for step in 0..INV {
+                let i = if favorited { step } else { INV - 1 - step };
+                if fill_empty(&mut inventory[i], &src, &mut remainder) {
+                    audio.play_pickup_sound(false, &mut pickup_rng); // `:39949`
                     // `NotifyItemPickup` (`Player.cs:39961`)
                     let _ = achievements
                         .notify(crate::achievements::CondKind::ItemPickup(src.kind));
+                    if favorited && !favorite_slots.contains(&i) {
+                        // `inventory[i] = returnItem` (`:39951`) keeps `favorited`.
+                        favorite_slots.push(i);
+                    }
                     break;
                 }
             }
@@ -3242,24 +3593,28 @@ pub(crate) fn open_rename(app: &mut App) -> bool {
         _ => return false, // the DW-5.4 guard (`ChestUI.cs:844-848`'s calm arm)
     };
     app.audio.play_menu("Menu_Tick"); // `:90` — `SoundEngine.PlaySound(12)`
-    // `:103-119` — the tile-default decode at the open chest's origin (the
-    // phase-3 `default_chest_name` chain).
+    // `:103-119` — the tile-default decode at the open chest's origin. The C#
+    // assigns `Main.defaultChestName` ONLY inside the tile.type 21 / 467 / 88
+    // branches; any other kind leaves the previous value untouched.
     let default_name = app
         .world
         .tile(chest_x, chest_y)
-        .map(|t| default_chest_name(t.kind, t.frame_x))
-        .unwrap_or_default();
-    // `:102-123` — `npcChatText = chest.name`; an empty name falls to the
-    // default, which becomes the keyboard's starting text.
+        .filter(|t| matches!(t.kind, 21 | 467 | 88))
+        .map(|t| default_chest_name(t.kind, t.frame_x));
+    if let Some(name) = &default_name {
+        app.chest_default_name = name.clone();
+    }
+    // `:102-123` — `npcChatText = chest.name`; an empty name falls to
+    // `Main.defaultChestName` (the just-assigned or stale value), which
+    // becomes the keyboard's starting text.
     let initial = {
         let stored = chest_name(app, chest);
         if stored.is_empty() {
-            default_name.clone()
+            app.chest_default_name.clone()
         } else {
             stored.to_string()
         }
     };
-    app.chest_default_name = default_name;
     // `:124` — `Main.editChest = true`; `:133-156` — the ctx-2 keyboard onto
     // `Main.InGameUI` with the submit/cancel closures
     // (`ChestUI.RenameChestSubmit`/`RenameChestCancel` + `Close`).
@@ -3422,8 +3777,9 @@ mod tests {
         w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
     }
 
-    /// W4-g52 — the `34` refusal drop tables (`WorldGen.cs:41554-41838` /
-    /// `:49855-50036`): the C#'s switch arms verbatim, the base for unlisted
+    /// W4-g52 — the `34` refusal drop tables (`WorldGen.cs:41989-42274`
+    /// `GetItemDrop_Chests` / `:50376-50558` `GetItemDrop_Dressers`): the
+    /// C#'s switch arms verbatim, the base for unlisted
     /// styles, and the `secondType` family split.
     #[test]
     fn w4_g52_the_chest_refusal_drop_tables_match_the_csharp() {
@@ -3929,7 +4285,7 @@ mod tests {
         assert!(miss.world_chests.is_empty(), "no create-on-miss");
     }
 
-    /// The gold-chest style-1 frame band (`Player.cs:33243-33246`,
+    /// The gold-chest style-1 frame band (`Player.cs:33561-33564`,
     /// `AchievementsHelper.cs:346-348`) completes I_AM_LOOT's `Peek` flag on a
     /// fresh open. frameX 36..72 is the plain Gold Chest (`default_chest_name
     /// (21, 36) == "Gold Chest"`); the locked style-2 frame starts at 72 and
@@ -3948,7 +4304,7 @@ mod tests {
     }
 
     /// DW-2.2 - the per-tick close (`HandleBeingInChestRange`,
-    /// `Player.cs:31015-31097`): out of the `Simple` reach of the chest's
+    /// `Player.cs:31303-31385`): out of the `Simple` reach of the chest's
     /// hitbox, or a dead tile at the origin, force-closes with sound 11 —
     /// the close is the tick's job, not an open-time guard.
     #[test]
@@ -3960,30 +4316,42 @@ mod tests {
         assert_eq!(app.player.as_ref().unwrap().chest, 0);
 
         // In range (the player's center clamps into the chest's deflated
-        // rect inside the ±5/±3 bounds): stays open.
+        // rect inside the ±5/±3 bounds): stays open and plays no close cue.
         {
             let p = app.player.as_mut().unwrap();
             p.x = 150.0;
             p.y = 150.0;
         }
+        let cues = app.audio.played_cues().len();
         tick_open(&mut app);
         assert_eq!(app.player.as_ref().unwrap().chest, 0, "in range stays open");
+        assert_eq!(
+            app.audio.played_cues().len(),
+            cues,
+            "in range plays no cue"
+        );
 
-        // Out of range: the force close (`:31078-31085`, sound 11).
+        // Out of range: the force close (`Player.cs:31366-31373`, sound 11 =
+        // legacy `Menu_Close` through `play_menu_sound`).
         {
             let p = app.player.as_mut().unwrap();
             p.x = 480.0;
             p.y = 150.0;
         }
+        let cues = app.audio.played_cues().len();
         tick_open(&mut app);
         assert_eq!(
             app.player.as_ref().unwrap().chest,
             -1,
             "out of range force-closes"
         );
-        assert_eq!(force_close(&mut app), 11, "the close sound is 11");
+        assert_eq!(
+            app.audio.played_cues()[cues..].to_vec(),
+            vec!["Menu_Close".to_string()],
+            "the out-of-range close plays legacy 11 (Menu_Close) once"
+        );
 
-        // Re-open, then kill the tile: the dead-tile arm (:31086-31090).
+        // Re-open, then kill the tile: the dead-tile arm (`Player.cs:31374-31378`).
         assert!(open_chest_at(&mut app, 10, 10));
         assert_eq!(app.player.as_ref().unwrap().chest, 0);
         {
@@ -3993,50 +4361,56 @@ mod tests {
         }
         let i = app.world.index(10, 10);
         app.world.tiles[i].flags &= !tr_core::tile::FLAG_ACTIVE;
+        let cues = app.audio.played_cues().len();
         tick_open(&mut app);
         assert_eq!(
             app.player.as_ref().unwrap().chest,
             -1,
             "a dead tile force-closes"
         );
+        assert_eq!(
+            app.audio.played_cues()[cues..].to_vec(),
+            vec!["Menu_Close".to_string()],
+            "the dead-tile close plays legacy 11 (Menu_Close) once"
+        );
 
-        // Nothing open: the tick is a no-op (`:31017`).
+        // Nothing open: the tick is a no-op (`Player.cs:31305` guard).
         tick_open(&mut app);
         assert_eq!(app.player.as_ref().unwrap().chest, -1);
     }
 
-    /// DW-1.2 — the per-tile hitbox table (`Player.cs:31101-31118`): every
+    /// DW-1.2 — the per-tile hitbox table (`Player.cs:31387-31412`): every
     /// container family's rect at the origin, in world px, before the
-    /// `Inflate(-1, -1)` deflation (`:31119` — X += 1, Y += 1, W −= 2, H −= 2
-    /// inside [`in_interaction_range_to_multi_tile_hitbox`]; the 1 px shrink
-    /// is below the tile granularity the tick's clamp probes can observe, so
-    /// the rect values are pinned here directly). The bank rows are the
-    /// M3-CHEST-INT addition — the banks share the world chest's per-tick
-    /// close now.
+    /// `Inflate(-1, -1)` deflation (`:31407` — X += 1, Y += 1, W −= 2, H −= 2
+    /// inside [`in_interaction_range_to_multi_tile_hitbox`]; the deflate is
+    /// observable at the right/bottom clamp edge at tile granularity — see
+    /// the boundary test below — so the undeformed rect values are pinned
+    /// here directly). The bank rows are the M3-CHEST-INT addition — the
+    /// banks share the world chest's per-tick close now.
     #[test]
     fn test_DW_1_2_hitbox_rect_table_matches_the_csharp() {
-        // 463/491 (`:31103-31105`) — 3×4 at −1/−2 tiles.
+        // 463/491 (`:31391-31394`) — 3×4 at −1/−2 tiles.
         assert_eq!(multi_tile_hitbox_px_rect(463, 10, 20), (144, 288, 48, 64));
         assert_eq!(multi_tile_hitbox_px_rect(491, 10, 20), (144, 288, 48, 64));
         // The `BasicChest` set {21, 467} (`TileID.cs:570`) + the 97 safe
-        // (`:31107-31109`) — 2×2.
+        // (`:31395-31398`) — 2×2.
         assert_eq!(multi_tile_hitbox_px_rect(21, 10, 10), (160, 160, 32, 32));
         assert_eq!(multi_tile_hitbox_px_rect(467, 10, 10), (160, 160, 32, 32));
         assert_eq!(multi_tile_hitbox_px_rect(97, 10, 10), (160, 160, 32, 32));
-        // The 88 dresser (`:31110-31112`) — 3×2.
+        // The 88 dresser (`:31399-31402`) — 3×2.
         assert_eq!(multi_tile_hitbox_px_rect(88, 10, 10), (160, 160, 48, 32));
-        // The 29 piggy (`:31115-31117`) — 2×1.
+        // The 29 piggy (`:31403-31406`) — 2×1.
         assert_eq!(multi_tile_hitbox_px_rect(29, 10, 19), (160, 304, 32, 16));
-        // An unmatched kind answers `Rectangle.Empty` (`:31100`).
+        // An unmatched kind answers `Rectangle.Empty` (`:31389`).
         assert_eq!(multi_tile_hitbox_px_rect(0, 10, 10), (0, 0, 0, 0));
     }
 
     /// DW-1.2 — the bank tile (29) rides the per-tick close
-    /// (`HandleBeingInChestRange`, `Player.cs:31015-31097`): the piggy's 2×1
-    /// rect (`:31115-31117`, inflated to 30×14) keeps the open bank in reach
+    /// (`HandleBeingInChestRange`, `Player.cs:31303-31385`): the piggy's 2×1
+    /// rect (`:31403-31406`, deflated to 30×14) keeps the open bank in reach
     /// below it and force-closes out of reach above — the bank auto-close
-    /// the port never had (M3-CHEST-INT). The close's sound id is 11 (the
-    /// `force_close` return, the dw_2_2 pin).
+    /// the port never had (M3-CHEST-INT). The close plays legacy sound 11
+    /// (`Menu_Close`, `Player.cs:31370`).
     #[test]
     fn test_DW_1_2_tick_open_range_closes_bank_out_of_range() {
         let mut w = world();
@@ -4058,31 +4432,39 @@ mod tests {
             p.x = 166.0; // center x 176 — inside [161, 191]
             p.y = 320.0; // center y 341 — clamps to the rect's bottom
         }
+        let cues = app.audio.played_cues().len();
         tick_open(&mut app);
         assert_eq!(
             app.player.as_ref().unwrap().chest,
             -2,
             "in range stays open"
         );
+        assert_eq!(app.audio.played_cues().len(), cues, "in range plays no cue");
 
         // Out of range: far above, the clamp still lands on tile 19 but the
-        // reach's hy is 18 — the close (`:31078-31085`, sound 11).
+        // reach's hy is 18 — the close (`Player.cs:31366-31373`, sound 11).
         {
             let p = app.player.as_mut().unwrap();
             p.x = 166.0;
             p.y = 200.0;
         }
+        let cues = app.audio.played_cues().len();
         tick_open(&mut app);
         assert_eq!(
             app.player.as_ref().unwrap().chest,
             -1,
             "out of range closes"
         );
-        assert_eq!(force_close(&mut app), 11, "the close sound is 11");
+        assert_eq!(
+            app.audio.played_cues()[cues..].to_vec(),
+            vec!["Menu_Close".to_string()],
+            "the close plays legacy 11 (Menu_Close) once"
+        );
     }
 
-    /// DW-1.2 — the bank's dead-tile close (`:31086-31090`): a deactivated
-    /// origin tile force-closes the open bank, same as the world chests.
+    /// DW-1.2 — the bank's dead-tile close (`Player.cs:31374-31378`): a
+    /// deactivated origin tile force-closes the open bank, same as the world
+    /// chests.
     #[test]
     fn test_DW_1_2_tick_open_bank_dead_tile_closes() {
         let mut w = world();
@@ -4105,14 +4487,15 @@ mod tests {
         );
     }
 
-    /// DW-1.2 — the inflate(−1)/closest-point boundary (`:31119-31123`): the
-    /// reach test runs on the CLAMPED point (`Utils.ClosestPointInRect`,
+    /// DW-1.2 — the inflate(−1)/closest-point boundary (`Player.cs:31407-31411`):
+    /// the reach test runs on the CLAMPED point (`Utils.ClosestPointInRect`,
     /// `Utils.cs:1581-1595`) and the `Simple` bounds are inclusive
     /// (`Collision.InTileBounds`, `Collision.cs:3776`) over the `ceil`-derived
     /// edges (`TileReachCheckSettings.cs:51-53`) — one px across the edge
-    /// flips the answer. The inflate's 1 px itself sits inside the pinned
-    /// rect values (the table test above): the tick's tile granularity
-    /// cannot split it.
+    /// flips the answer. The `Inflate(-1, -1)` deflate (`:31407`) moves the
+    /// chest (10, 10) rect's Right/Bottom to 191 px (`:31397` 160+32, deflated
+    /// to 191 vs 192 undeformed), which `(int)x >> 4` maps to tile 11 vs 12:
+    /// the right/bottom clamp probes below pin it at tile granularity.
     #[test]
     fn test_DW_1_2_inflate_closest_point_boundary_at_the_reach_edge() {
         let mut w = world();
@@ -4175,12 +4558,62 @@ mod tests {
             -1,
             "one px past the vertical reach closes"
         );
+
+        // The deflate is observable at the right/bottom clamp edges: the
+        // 191 px Right/Bottom maps to tile 11; the undeformed 192 px would map
+        // to tile 12, which the same probe keeps in reach. Re-open (fresh, 10).
+        assert_eq!(toggle_open(&mut app, 10, 10, 0), 10);
+        {
+            let p = app.player.as_mut().unwrap();
+            p.x = 271.0; // lx = 16 - 5 = 11 → clamped tx 11 stays in reach
+            p.y = 150.0;
+        }
+        tick_open(&mut app);
+        assert_eq!(
+            app.player.as_ref().unwrap().chest,
+            0,
+            "the deflated right edge clamps to tile 11 and stays in reach"
+        );
+        {
+            let p = app.player.as_mut().unwrap();
+            p.x = 272.0; // lx = 17 - 5 = 12 → tx 11 < 12 closes
+        }
+        tick_open(&mut app);
+        assert_eq!(
+            app.player.as_ref().unwrap().chest,
+            -1,
+            "one px past the right clamp closes (191 px deflate, not 192)"
+        );
+
+        // Bottom edge: y 239 keeps it (ly = 11), y 240 closes (ly = 12).
+        assert_eq!(toggle_open(&mut app, 10, 10, 0), 10);
+        {
+            let p = app.player.as_mut().unwrap();
+            p.x = 166.0;
+            p.y = 239.0; // center y 260 clamps to 191 → ty 11; ly = 11
+        }
+        tick_open(&mut app);
+        assert_eq!(
+            app.player.as_ref().unwrap().chest,
+            0,
+            "the deflated bottom edge clamps to tile 11 and stays in reach"
+        );
+        {
+            let p = app.player.as_mut().unwrap();
+            p.y = 240.0; // ly = 15 - 3 = 12 → ty 11 < 12 closes
+        }
+        tick_open(&mut app);
+        assert_eq!(
+            app.player.as_ref().unwrap().chest,
+            -1,
+            "one px past the bottom clamp closes (191 px deflate, not 192)"
+        );
     }
 
     /// DW-1.3 — the shared block's sound ids for the bank values
-    /// (`Player.cs:33230-33252`): a fresh bank open plays 10 (`:33241-33243`),
-    /// the same bank's re-click closes with 11 (`:33235-33237`), opening
-    /// another bank while one is open plays 12 (`:33248-33252`). The ids are
+    /// (`Player.cs:33548-33570`): a fresh bank open plays 10 (`:33557-33560`),
+    /// the same bank's re-click closes with 11 (`:33552-33556`), opening
+    /// another bank while one is open plays 12 (`:33566-33570`). The ids are
     /// `toggle_open`'s returned legacy ids — the callers play them through
     /// `play_menu_sound`'s 10/11/12 → Menu_Open/Menu_Close/Menu_Tick mapping
     /// (the world-chest values ride the same contract, the dw_2_1 pin).
@@ -4213,7 +4646,7 @@ mod tests {
         assert_eq!(toggle_open(&mut app, 10, 19, -2), 10, "the piggy opens");
         assert_eq!(app.player.as_ref().unwrap().chest, -2);
         // The echo clears the lock; the vault opens — with the piggy still
-        // open this is the SWITCH arm, sound 12 (`Player.cs:33248-33252`).
+        // open this is the SWITCH arm, sound 12 (`Player.cs:33566-33570`).
         app.player.as_mut().unwrap().clear_void_bag_lock_on_echo(0);
         assert_eq!(toggle_open(&mut app, 10, 19, -5), 12, "the cleared lock opens (the switch)");
         assert_eq!(app.player.as_ref().unwrap().chest, -5);
@@ -4371,6 +4804,40 @@ mod tests {
         assert!(!progression(&app, 19) && !progression(&app, 20));
     }
 
+    /// S1-E-18b — `Chest.Lock`'s only progression arm is the tile-467
+    /// style-12 Lihzahrd chest (`Chest.cs:466-476`: style 12 with
+    /// `NPC.downedPlantBoss` → `NotifyProgressionEvent(20)` at `:473`); the
+    /// plain tile-21 lock arms and a refused gate credit neither 19 nor 20.
+    #[test]
+    fn s1_e_18b_lock_fires_progression_20_for_the_lihzahrd_arm() {
+        // Tile 467 style 12 (frameX 432), gated on Plantera: the lock runs,
+        // shifts +36 (432 -> 468) and credits event 20 only.
+        let mut w = world();
+        w.downed_plant_boss = true;
+        place_chest(&mut w, 20, 10, 467, 432);
+        let mut app = interact_app(w);
+        assert!(lock_chest_and_notify(&mut app, 20, 10, true));
+        assert_eq!(app.world.tile(20, 10).unwrap().frame_x, 468, "432 + 36");
+        assert!(progression(&app, 20), "BIG_BOOTY's Lihzahrd lock arm");
+        assert!(!progression(&app, 19), "Chest.Lock never credits DUNGEON_HEIST");
+
+        // The Plantera gate refuses: no shift, no credit (`Chest.cs:468-471`).
+        let mut w = world();
+        place_chest(&mut w, 20, 10, 467, 432);
+        let mut app = interact_app(w);
+        assert!(!lock_chest_and_notify(&mut app, 20, 10, false));
+        assert_eq!(app.world.tile(20, 10).unwrap().frame_x, 432);
+        assert!(!progression(&app, 19) && !progression(&app, 20));
+
+        // A plain tile-21 style-1 lock (frameX 36 -> 72) fires no event.
+        let mut w = world();
+        place_chest(&mut w, 30, 10, 21, 36);
+        let mut app = interact_app(w);
+        assert!(lock_chest_and_notify(&mut app, 30, 10, true));
+        assert_eq!(app.world.tile(30, 10).unwrap().frame_x, 72, "36 + 36");
+        assert!(!progression(&app, 19) && !progression(&app, 20));
+    }
+
     /// Whether the `PROGRESSION_EVENT_<id>` condition (the C# condition's
     /// `Name`, `AchievementCondition.Name`) is completed on any row. The
     /// Golden Chest's event closes DUNGEON_HEIST's second condition
@@ -4440,6 +4907,18 @@ mod tests {
         assert_eq!(app.equip.trash.count, 1);
         assert_eq!(app.mouse_item.kind, 327, "`Main.mouseItem` mirrors");
         assert_eq!(app.mouse_item.count, 1);
+
+        // c4724 — consuming the LAST key: the C# replaces the slot with
+        // `new Item()` (air) and still mirrors it unconditionally
+        // (`Player.cs:33508-33511`), leaving `Main.mouseItem` air.
+        let mut w = world();
+        place_chest(&mut w, 60, 40, 21, 72);
+        let mut app = interact_app(w);
+        app.equip.trash = slot(327, 1);
+        assert!(open_chest_at(&mut app, 60, 40));
+        assert_eq!(app.equip.trash.count, 0, "the last key is consumed");
+        assert_eq!(app.equip.trash.kind, 0, "the emptied slot is air");
+        assert_eq!(app.mouse_item, EMPTY_SLOT, "`Main.mouseItem` mirrors air");
     }
 
     /// DW-2.4 — the key-id derivation at the frame boundaries
@@ -4612,7 +5091,7 @@ mod tests {
 
     // --- Phase 4: the slot-interaction helpers -------------------------------
 
-    /// DW-4.4 — `ItemSlot.canFavoriteAt` (`ItemSlot.cs:386-394`): only the
+    /// DW-4.4 — `ItemSlot.canFavoriteAt` (`UI/ItemSlot.cs:358-361`): only the
     /// inventory contexts 0/1/2/32 can favorite — a chest slot (3) can never
     /// carry the flag, so the cursor-3 favorite arm never fires on it.
     #[test]
@@ -4626,11 +5105,14 @@ mod tests {
         assert!(!can_favorite_at(13));
     }
 
-    /// DW-4.4 — `ItemSlot.retainFavoriteOnMoveAt` (`ItemSlot.cs:390-394`):
-    /// moving out of a chest (3) clears the favorite (`MouseItemSwap`,
-    /// `ItemSlot.cs:1255-1263`). The port's `ItemSlot` carries no favorite
-    /// field yet (item.rs:52-57), so the clear itself is a no-op with the
-    /// citation — the tables are the ported rule, M7-UI-2 consumes them.
+    /// DW-4.4 — `ItemSlot.retainFavoriteOnMoveAt`
+    /// (`UI/ItemSlot.cs:362-366`): moving out of a chest (3) clears the
+    /// favorite (`MouseItemSwap`, `UI/ItemSlot.cs:1227-1235`). The port
+    /// tracks favorites positionally in `App.favorite_slots` (not on
+    /// `ItemSlot`): the ctx-4/32 prune is tested in `clicks.rs`
+    /// (`the_ctx4_bank_move_clears_the_stale_favorite`), and the ctx-3 chest
+    /// swap prunes an emptied inventory cell's stale index in
+    /// `clicks.rs:9602-9624` (mirroring `MouseItemSwap`'s both-sides clear).
     #[test]
     fn dw_4_4_retain_favorite_on_move_excludes_chest_context() {
         for ctx in [0, 1, 2, 32, 5] {
@@ -4965,10 +5447,10 @@ mod tests {
     // --- Phase 5: the rename flow ----------------------------------------
 
     /// DW-5.1 — the submit writes the store name and the second submit with
-    /// the unchanged text re-writes nothing (`ChestUI.cs:853-860`'s
+    /// the unchanged text re-writes nothing (`UI/ChestUI.cs:849-856`'s
     /// write-if-different guard). The submitted text is the keyboard
     /// session's live text (`Main.npcChatText`'s sync,
-    /// `UIVirtualKeyboard.cs:1061-1067`).
+    /// `GameContent/UI/States/UIVirtualKeyboard.cs:1165-1171`).
     #[test]
     fn dw_5_1_submit_sets_the_store_name() {
         let mut w = world();
@@ -4980,10 +5462,10 @@ mod tests {
         if let Some(crate::app::flow::FrontScreen::Keyboard(s)) = app.front.as_mut() {
             keyboard::write_str(&mut s.state, "Custom");
         }
-        assert_eq!(rename_submit(&mut app, "Custom"), 12, "`:842` — sound 12");
+        assert_eq!(rename_submit(&mut app, "Custom"), 12, "`:838` — sound 12");
         assert_eq!(chest_name(&app, 0), "Custom");
-        assert!(!app.chest_editing(), "the editor closed (`:843` + `Close`)");
-        // The unchanged-name submit skips the write (`:853-860`) — the
+        assert!(!app.chest_editing(), "the editor closed (`:839` + `Close`)");
+        // The unchanged-name submit skips the write (`:849-856`) — the
         // entity's field stays the same object.
         assert_eq!(rename_submit(&mut app, "Custom"), 12);
         assert_eq!(
@@ -4993,7 +5475,7 @@ mod tests {
         );
     }
 
-    /// DW-5.1 — the empty-if-default rule (`ChestUI.cs:849-852`): a submit
+    /// DW-5.1 — the empty-if-default rule (`UI/ChestUI.cs:845-848`): a submit
     /// whose text equals `Main.defaultChestName` stores "" — on an unnamed
     /// chest the equal write is skipped, on a renamed chest it clears.
     #[test]
@@ -5028,14 +5510,15 @@ mod tests {
         assert_eq!(
             chest_name(&app, 0),
             "",
-            "the default-name submit cleared the stored name (:849-852)"
+            "the default-name submit cleared the stored name (:845-848)"
         );
     }
 
-    /// DW-5.1 (dirty) — the 20-character cap (`Chest.cs:70`'s
-    /// `MaxNameLength` = the ctx-2 ctor's `maxLength`, `UIVirtualKeyboard.cs:
-    /// 159`) lives in the keyboard session: the 21st+ characters never land
-    /// and the submit stores exactly the capped 20.
+    /// DW-5.1 (dirty) — the 20-character cap (`Chest.cs:64`'s
+    /// `MaxNameLength` = the ctx-2 ctor's `maxLength`,
+    /// `GameContent/UI/States/UIVirtualKeyboard.cs:186`) lives in the
+    /// keyboard session: the 21st+ characters never land and the submit
+    /// stores exactly the capped 20.
     #[test]
     fn dw_5_1_twenty_char_cap_caps_the_session_text() {
         let mut w = world();
@@ -5058,7 +5541,7 @@ mod tests {
     }
 
     /// DW-5.2 — the cancel closes the editor without writing and plays 12
-    /// (`ChestUI.cs:863-869`).
+    /// (`UI/ChestUI.cs:859-865`).
     #[test]
     fn dw_5_2_cancel_closes_editing_without_writing_sound_12() {
         let mut w = world();
@@ -5077,14 +5560,14 @@ mod tests {
         if let Some(crate::app::flow::FrontScreen::Keyboard(s)) = app.front.as_mut() {
             keyboard::write_str(&mut s.state, "New");
         }
-        assert_eq!(rename_cancel(&mut app), 12, "`:865` — sound 12");
+        assert_eq!(rename_cancel(&mut app), 12, "`:861` — sound 12");
         assert!(!app.chest_editing(), "the editor closed");
         assert_eq!(chest_name(&app, 0), "Old", "the cancel never wrote");
     }
 
     /// DW-5.3 — the ctx-2 keyboard prefills from the chest: the stored name,
-    /// or the tile default for an unnamed one, with the `IngameFancyUI.cs:
-    /// 98-125` request shape (`UI.EnterNewName`, `allowEmpty: false`,
+    /// or the tile default for an unnamed one, with the `UI/IngameFancyUI.cs:
+    /// 100-124` request shape (`UI.EnterNewName`, `allowEmpty: false`,
     /// `maxLength: 20`, context 2).
     #[test]
     fn dw_5_3_keyboard_context_2_prefills_from_the_chest() {
@@ -5101,7 +5584,7 @@ mod tests {
             assert_eq!(s.request.label, crate::ui::keyboard::enter_new_name());
             assert_eq!(s.request.initial, "Chest", "the tile default prefills");
             assert_eq!(s.state.text, "Chest");
-            assert_eq!(s.request.allow_empty, false, "the ctor default (:147-156)");
+            assert_eq!(s.request.allow_empty, false, "the ctor default (:186-194)");
             assert_eq!(
                 s.request.max_length, 20,
                 "the ctor default == MaxNameLength"
@@ -5141,14 +5624,14 @@ mod tests {
             keyboard::write_str(&mut s.state, "Named");
         }
         // Enter (`Main.inputTextEnter`'s chest arm, `UIVirtualKeyboard.cs:
-        // 757-762` → `RenameChestSubmit`): the chest text is always valid
+        // 834-839` → `RenameChestSubmit`): the chest text is always valid
         // (`TextIsValidForSubmit`'s `_editingChest` gate).
         app.keyboard_enter();
         assert!(!app.chest_editing(), "Enter closed the editor");
         assert_eq!(app.front, None, "back into gameplay");
         assert_eq!(chest_name(&app, 0), "Named");
         // Escape (`Main.inputTextEscape` → `TryEscapingMenu` → `Cancel()`,
-        // `:771-774`/:804-819 → `RenameChestCancel`).
+        // `:848`/:881-900 → `RenameChestCancel`).
         assert!(open_rename(&mut app));
         if let Some(crate::app::flow::FrontScreen::Keyboard(s)) = app.front.as_mut() {
             s.state.text.clear();
@@ -5185,7 +5668,7 @@ mod tests {
         );
     }
 
-    /// `ChestUI.RenameChest` (`ChestUI.cs:827-838`) — the button's dispatch:
+    /// `UI/ChestUI.cs:823-834` — `ChestUI.RenameChest`'s dispatch:
     /// not editing → the keyboard opens; editing → the live text submits.
     #[test]
     fn rename_button_click_opens_or_submits() {
@@ -5193,10 +5676,10 @@ mod tests {
         place_chest(&mut w, 10, 18, 21, 0);
         let mut app = interact_app(w);
         assert!(open_chest_at(&mut app, 10, 18));
-        // Not editing: the keyboard opens (`:830-833`).
+        // Not editing: the keyboard opens (`:826-833`).
         rename_button_click(&mut app);
         assert!(app.chest_editing(), "the keyboard opened");
-        // Editing: the live text submits (`:834-837` → `RenameChestSubmit`).
+        // Editing: the live text submits (`:831-832` → `RenameChestSubmit`).
         if let Some(crate::app::flow::FrontScreen::Keyboard(s)) = app.front.as_mut() {
             s.state.text.clear();
             keyboard::write_str(&mut s.state, "Clicked");
@@ -5206,7 +5689,7 @@ mod tests {
         assert_eq!(chest_name(&app, 0), "Clicked");
     }
 
-    /// `Player.cs:33091-33096` — a chest-tile click while the editor is live
+    /// `Player.cs:33405-33415` — a chest-tile click while the editor is live
     /// flushes it (sound 12, editor closed, nothing written) before the open
     /// toggle runs.
     #[test]
@@ -5264,7 +5747,7 @@ mod tests {
     }
 
     /// A dresser anchor tile: kind 88 at a `frameX % 54 == 0` / `frameY % 36 == 0`
-    /// corner (`FixDresserChests:3276`).
+    /// corner (`WorldFile.cs:3305-3318`).
     fn set_dresser(w: &mut World, x: i32, y: i32, frame_x: i16, frame_y: i16) {
         let i = w.index(x, y);
         w.tiles[i].kind = 88;
@@ -5286,7 +5769,7 @@ mod tests {
         let chests = from_wld(&records);
         assert_eq!(chests.len(), 3);
         // The entity's own fields: the name and the per-chest max come from
-        // the file (`LoadChests:2735`/`:2738`).
+        // the file (`LoadChests:2765-2774`).
         assert_eq!(chests[1].name, "Vault");
         assert_eq!(chests[1].max_items, 3);
         // `slots.len()` is the max — the materialized `Chest.item[]`.
@@ -5298,7 +5781,7 @@ mod tests {
         assert_eq!(to_wld(&chests), records, "entities re-encode byte-equal");
     }
 
-    /// DW-3.2 — the duplicate-`(x, y)` removal (`LoadChests:2781-2796`): the
+    /// DW-3.2 — the duplicate-`(x, y)` removal (`LoadChests:2815-2830`): the
     /// walk goes ascending and keeps the FIRST record at a position, so the
     /// earliest chest survives and every later one is tombstoned in place
     /// (index-stable — a held `Player.chest` still points at it).
@@ -5321,7 +5804,7 @@ mod tests {
         );
         assert_eq!(chests[3].tile, REMOVED_TILE);
         assert_eq!(chests[4].tile, (50, 60));
-        // A removed slot reads as absent (`Chest.RemoveChest:132-141`).
+        // A removed slot reads as absent (`Chest.RemoveChest:128-136`).
         assert_eq!(chest_slots(&chests, 2), None);
         // c0541 — the survivor is still a live `Main.chest[]` slot...
         assert_eq!(chest_slots(&chests, 0).map(|s| s.len()), Some(2));
@@ -5371,7 +5854,7 @@ mod tests {
         );
     }
 
-    /// DW-3.2 — `Chest.FixLoadedData:3664` → `Item.FixAgainstExploit:49489`
+    /// DW-3.2 — `Chest.FixLoadedData:3698-3705` → `Item.FixAgainstExploit:41680-41695`
     /// in the C# order: banned -> air (the stack/prefix arms are skipped),
     /// stack clamp to `maxStack`, unrollable prefix reset. One item per rule,
     /// plus the all-three hostile item whose outcome proves the order.
@@ -5383,7 +5866,7 @@ mod tests {
             "",
             4,
             vec![
-                wld_slot(58, 99, 7),   // banned (ItemID.cs:345) + oversized + prefixed
+                wld_slot(58, 99, 7),   // banned (ID/ItemID.cs:70) + oversized + prefixed
                 wld_slot(71, 999, 0),  // copper coins past their maxStack (100)
                 wld_slot(9, 5, 1),      // wood carries no rollable prefix
                 wld_slot(24, 4, 3),     // an in-table prefix stays (c0542 KNOWN DEVIATION)
@@ -5408,7 +5891,7 @@ mod tests {
 
     /// DW-3.2 / a20-104 — `SetDefaults`'s type-range fold (`Item.cs:40861-
     /// 40864`: `if (type >= ItemID.Count) type = 0;` then `:40875-40878`
-    /// `if (type == 0) stack = 0;`), followed by `LoadChests:2793-2794`'s
+    /// `if (type == 0) stack = 0;`), followed by `LoadChests:2793-2795`'s
     /// `item.stack = num6` AFTER `netDefaults`. The slot is type 0 (air by
     /// `Item.IsAir`) but KEEPS the loaded stack and `SaveChests:1693-1698`
     /// writes `(stack, type 0, prefix)` — not the bare `i16 0`.
@@ -5429,7 +5912,7 @@ mod tests {
         );
     }
 
-    /// DW-3.2 — the legacy negative-stack record (`LoadChests:2764-2769`):
+    /// DW-3.2 — the legacy negative-stack record (`LoadChests:2797-2801`):
     /// the type and prefix are read and the stack becomes 1, which the
     /// app-side store keeps as a one-count item. A pre-294 stream, where the
     /// shape is the legacy one.
@@ -5439,7 +5922,7 @@ mod tests {
         // whose stack is negative — the `i16 -5` + `(type, prefix)` shape.
         let mut b = tr_core::binio::Writer::new();
         b.i16(1); // chest count
-        b.i16(1); // the shared slot count (`LoadChests:2726-2729`)
+        b.i16(1); // the shared slot count (`LoadChests:2758-2761`)
         b.i32(10);
         b.i32(18);
         b.cs_string("");
@@ -5597,7 +6080,7 @@ mod tests {
             "WorldFile.SaveChests:1606",
             "WorldFile.LoadChests:2723",
             "SaveChests:1609-1642",
-            "LoadChests:2781-2800",
+            "LoadChests:2815-2830",
             "FixDresserChests:3269-3282",
             "Item.cs:49489-49504",
             "Chest.cs:3664",

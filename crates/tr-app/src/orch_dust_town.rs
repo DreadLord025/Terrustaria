@@ -60,22 +60,32 @@ fn from_rectangle(rng: &mut UnifiedRandom, x: f32, y: f32, w: f32, h: f32) -> Ve
 /// sentinel and NO kicks when all are active (`:1382-1394`) — and rolls
 /// the kicks `Next(10, 31)` then `Next(-20, 21)` (`:1401-1402`). The
 /// `netMode == 2` guard (`:1362-1365`) is the single-player port's
-/// documented drop. Returns the slot index the post-writes land on.
+/// documented drop. `gore` is `None` when the lane carries no pool: the
+/// kicks are then still rolled in C# order (guarded like `:1366-1373`) so
+/// the caller's stream stays aligned. Returns the slot index the
+/// post-writes land on (`Some(GORE_SENTINEL)` = `Main.gore[600]`).
 #[allow(clippy::too_many_arguments)]
 fn gore_direct(
     rng: &mut UnifiedRandom,
-    gore: &mut GorePool,
+    gore: Option<&mut GorePool>,
     ctx: &SpawnCtx,
     world: &World,
     position: Vec2,
     velocity: Vec2,
     gore_type: i32,
     scale: f32,
-) -> usize {
+) -> Option<usize> {
+    let Some(pool) = gore else {
+        if !(ctx.game_paused || ctx.generating) {
+            rng.next_range(10, 31);
+            rng.next_range(-20, 21);
+        }
+        return None;
+    };
     if ctx.game_paused || ctx.generating {
-        return GORE_SENTINEL;
+        return Some(GORE_SENTINEL);
     }
-    gore.new_gore_direct(rng, world, position, velocity, gore_type, scale)
+    Some(pool.new_gore_direct(rng, world, position, velocity, gore_type, scale))
 }
 
 /// `Spawn_DeadCellsDownDashExplosion` (`:2128-2222`, site 2144). `info`
@@ -94,13 +104,20 @@ pub(crate) fn dead_cells_down_dash_explosion(
     gen_rng: &mut UnifiedRandom,
     disco: [u8; 3],
     dust: &mut DustPool,
-    gore: &mut GorePool,
     ctx: &SpawnCtx,
     world: &World,
     position: Vec2,
     movement: Vec2,
     info: i32,
+    mut audio: Option<&mut crate::audio::Audio>,
+    mut gore: Option<&mut tr_core::gore::GorePool>,
 ) {
+    // `:2132` — `SoundEngine.PlayTrackedSound(SoundID.DD2_MonkStaffGroundImpact,
+    // positionInWorld)` precedes every draw: the id-42 trackable play draws
+    // no gameplay RNG (the variation/GetRandomPitch rolls are audio-only).
+    if let Some(audio) = audio.as_deref_mut() {
+        let _ = audio.play_proj_sound((42, 208), position.x, position.y, 0.0, 1.0, rng);
+    }
     let x = movement.x;
     let (ax, ay) = tile_coords(position + Vec2::new(-x, -160.0));
     let (bx, by) = tile_coords(position + Vec2::new(x, 160.0));
@@ -174,22 +191,30 @@ pub(crate) fn dead_cells_down_dash_explosion(
                 // `:2199` — `Gore.NewGoreDirect(positionInWorld, Zero, type,
                 // 1f - num7*0.15f + num9*0.5f)`; the paused/generating and
                 // pool-full refusals skip the kicks (`Gore.cs:1366-1394`).
-                let gi = gore_direct(
+                let gore_scale = 1.0 - num7 as f32 * 0.15 + num9 * 0.5;
+                match gore_direct(
                     rng,
-                    gore,
+                    gore.as_deref_mut(),
                     ctx,
                     world,
                     position,
                     Vec2::ZERO,
                     gore_type,
-                    1.0 - num7 as f32 * 0.15 + num9 * 0.5,
-                );
-                let g = gore.slot_mut(gi);
-                // `:2200-2202` — the velocity.Y kick, the NextFloat scale and
-                // the tile-anchored position overwrite.
-                g.velocity.y -= 0.1 + num7 as f32 * 0.5 + num9 * num7 as f32;
-                g.velocity.y *= rng.next_float();
-                g.position = Vec2::new((j * 16 + 20) as f32, (k * 16) as f32);
+                    gore_scale,
+                ) {
+                    Some(gi) => {
+                        let g = gore.as_deref_mut().unwrap().slot_mut(gi);
+                        // `:2200-2202` — the velocity.Y kick, the NextFloat
+                        // scale and the tile-anchored position overwrite.
+                        g.velocity.y -= 0.1 + num7 as f32 * 0.5 + num9 * num7 as f32;
+                        g.velocity.y *= rng.next_float();
+                        g.position = Vec2::new((j * 16 + 20) as f32, (k * 16) as f32);
+                    }
+                    None => {
+                        // No gore pool in this lane — keep the C# draw order.
+                        rng.next_float();
+                    }
+                }
                 // `:2204-2208` — the PrettySparkle argument draws.
                 let _num10 = rng.next_range(20, 40);
                 let _hue_t = rng.next_float();
@@ -214,6 +239,7 @@ pub(crate) fn shimmer_town_npc(
     ctx: &SpawnCtx,
     world: &World,
     position: Vec2,
+    mut audio: Option<&mut crate::audio::Audio>,
 ) {
     let rx = (position.x - 15.0) as i32;
     let ry = (position.y - 30.0) as i32;
@@ -240,6 +266,12 @@ pub(crate) fn shimmer_town_npc(
             _ => Color::new(190, 175, 255, 255),
         };
     }
+    // `:2323` — `SoundEngine.PlaySound(SoundID.Item29, settings.PositionInWorld)`
+    // AFTER the dust loop: the id-2 style facade rolls the case-2 pitch
+    // `Next(-6, 7)` on the caller's stream after the attenuation gate.
+    if let Some(audio) = audio.as_deref_mut() {
+        let _ = audio.play_proj_sound((2, 29), position.x, position.y, 0.0, 1.0, rng);
+    }
 }
 
 /// `Spawn_Digestion` (`:2337-2356`, site 2344). `num = movement.X < 0 ?
@@ -252,11 +284,12 @@ pub(crate) fn shimmer_town_npc(
 pub(crate) fn digestion(
     rng: &mut UnifiedRandom,
     dust: &mut DustPool,
-    gore: &mut GorePool,
     ctx: &SpawnCtx,
     world: &World,
     position: Vec2,
     movement_x: f32,
+    mut audio: Option<&mut crate::audio::Audio>,
+    mut gore: Option<&mut tr_core::gore::GorePool>,
 ) {
     let num = if movement_x < 0.0 { 1 } else { -1 };
     let num2 = rng.next_max(4);
@@ -272,11 +305,18 @@ pub(crate) fn digestion(
         // `Gore.NewGore`'s guards/kicks (C# argument evaluation order).
         let gore_type = rng.next_range(580, 583);
         let gore_pos = position + Vec2::new(-num as f32 * 8.0, 0.0);
-        let gi = gore_direct(rng, gore, ctx, world, gore_pos, Vec2::ZERO, gore_type, 1.0);
-        let g = gore.slot_mut(gi);
-        g.velocity /= 2.0;
-        g.velocity.y = g.velocity.y.abs();
-        g.velocity.x = -g.velocity.x.abs() * num as f32;
+        if let Some(gi) = gore_direct(rng, gore.as_deref_mut(), ctx, world, gore_pos, Vec2::ZERO, gore_type, 1.0) {
+            let g = gore.as_deref_mut().unwrap().slot_mut(gi);
+            g.velocity /= 2.0;
+            g.velocity.y = g.velocity.y.abs();
+            g.velocity.x = -g.velocity.x.abs() * num as f32;
+        }
+    }
+    // `:2355` — `SoundEngine.PlaySound(SoundID.Item16, settings.PositionInWorld)`
+    // AFTER the body; the case-2 pitch roll rides the caller's stream after
+    // the attenuation gate.
+    if let Some(audio) = audio.as_deref_mut() {
+        let _ = audio.play_proj_sound((2, 16), position.x, position.y, 0.0, 1.0, rng);
     }
 }
 
@@ -439,11 +479,11 @@ fn slime_perfect(
 pub(crate) fn elder_slime_effect(
     rng: &mut UnifiedRandom,
     dust: &mut DustPool,
-    gore: &mut GorePool,
     ctx: &SpawnCtx,
     world: &World,
     position: Vec2,
     movement: Vec2,
+    mut gore: Option<&mut tr_core::gore::GorePool>,
 ) {
     for _ in 0..30 {
         slime_perfect(rng, dust, ctx, world, position, movement, 43, 26, OUR_FAVORITE_COLOR, 1.0, 1.0, true, true);
@@ -455,8 +495,9 @@ pub(crate) fn elder_slime_effect(
         let ry = 60.0 * rng.next_double() as f32 - 30.0;
         let gore_pos = position + Vec2::new(rx * 0.5, ry);
         let gore_type = 61 + rng.next_max(3);
-        let gi = gore_direct(rng, gore, ctx, world, gore_pos, Vec2::ZERO, gore_type, 1.0);
-        gore.slot_mut(gi).velocity *= 0.5;
+        if let Some(gi) = gore_direct(rng, gore.as_deref_mut(), ctx, world, gore_pos, Vec2::ZERO, gore_type, 1.0) {
+            gore.as_deref_mut().unwrap().slot_mut(gi).velocity *= 0.5;
+        }
     }
 }
 
@@ -545,7 +586,7 @@ mod tests {
         let mut probe = UnifiedRandom::new(54);
         let mut dust = DustPool::new();
         for i in 0..50 {
-            shimmer_town_npc(&mut rng, &mut dust, &ctx, &w, pos);
+            shimmer_town_npc(&mut rng, &mut dust, &ctx, &w, pos, None);
             for _ in 0..20 {
                 probe.next_range(20, 40);
                 // hsl(1) + from-rect(2) + scale(2) + from-rect(2) = 7.
@@ -784,7 +825,7 @@ mod tests {
             let _ = p.next_max(30);
             let _ = p.next_range(580, 583);
             let mut d = DustPool::new();
-            digestion(&mut r, &mut d, &mut gp, &c, &w, pos, -3.0);
+            digestion(&mut r, &mut d, &c, &w, pos, -3.0, None, Some(&mut gp));
             assert_eq!(
                 r.peek(),
                 p.peek(),
@@ -812,7 +853,7 @@ mod tests {
             assert_eq!(p.next_max(30), 0);
             let _ = p.next_range(580, 583);
             let mut d = DustPool::new();
-            digestion(&mut r, &mut d, &mut gp, &ctx, &w, pos, -3.0);
+            digestion(&mut r, &mut d, &ctx, &w, pos, -3.0, None, Some(&mut gp));
             assert_eq!(r.peek(), p.peek(), "full pool: no kick draws");
             assert_eq!(
                 (0..tr_core::gore::GORE_SLOTS).filter(|&i| gp.slot(i).active).count(),
@@ -841,7 +882,7 @@ mod tests {
                 let mut dust = DustPool::new();
                 let mut gore = GorePool::new();
                 for i in 0..60 {
-                    digestion(&mut rng, &mut dust, &mut gore, &ctx, &w, pos, -3.0);
+                    digestion(&mut rng, &mut dust, &ctx, &w, pos, -3.0, None, Some(&mut gore));
                     let _n = probe.next_max(4);
                     if probe.next_max(30) == 0 {
                         saw_gore = true;

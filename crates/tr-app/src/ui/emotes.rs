@@ -315,10 +315,10 @@ pub fn back_hit(panel: &[f32; 4], mouse: Vec2) -> bool {
 // `compare_group_order` — deduped into the g54 definitions above; the bodies
 // were term-identical.)
 
-/// `EmoteBubble.GetPosition`'s entity arm (`EmoteBubble.cs:247-249`):
+/// `EmoteBubble.GetPosition`'s entity arm (`EmoteBubble.cs:192-194`):
 /// `(entity.Top.X, VisualPosition.Y) + (-direction*width*0.75, 2)` in world
 /// px — `Top.X` is the hitbox's horizontal centre. Returns the anchor and
-/// the `SpriteEffects.FlipHorizontally` flag (`direction != -1`, `:248`).
+/// the `SpriteEffects.FlipHorizontally` flag (`direction != -1`, `:193`).
 /// The port anchors the local player only; `VisualPosition`'s net/gfx
 /// offsets are not modelled for the local player, and the reverse-gravity
 /// arm (`:207-212`) stays out with the unported gravity flip.
@@ -388,7 +388,7 @@ pub fn draw(
             r.push_ui_sprite(pos, [sw * zoom, sh * zoom], uv, [1.0; 4]);
         };
         for b in &emotes.bubbles {
-            // `GetPosition`'s entity arm (`:247-249`) on the resolved
+            // `GetPosition`'s entity arm (`:192-194`) on the resolved
             // anchor: the local player, a peer snapshot, an NPC or a
             // projectile. An unresolvable anchor draws nothing (the C#
             // entity reference would be null — the port skips it).
@@ -618,7 +618,7 @@ fn draw_group(
         let hover = hovered == Some(id);
         // The shell frame (column 1, row 0 — `:58-59`), the emote frame,
         // then the border — black idle, `Main.OurFavoriteColor` (255,231,69,
-        // `Main.cs:66748`) hovered, at `vector - One*2` (`:69`).
+        // `Main.cs:892`) hovered, at `vector - One*2` (`:69`).
         let shell_x0 = sheet.x as f32 + sw;
         let shell_y0 = sheet.y as f32;
         let shell_uv = [
@@ -915,7 +915,7 @@ mod tests {
 
     #[test]
     fn the_bubble_anchor_is_the_c_sharp_entity_arm() {
-        // `GetPosition` (`EmoteBubble.cs:247-249`).
+        // `GetPosition` (`EmoteBubble.cs:192-194`).
         let (pos, flip) = bubble_anchor(1000.0, 2000.0, 20.0, 1);
         assert_eq!(pos, [1000.0 + 10.0 - 15.0, 2002.0]);
         assert!(flip);

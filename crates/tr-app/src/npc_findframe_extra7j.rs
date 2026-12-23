@@ -708,4 +708,27 @@ mod tests {
             }
         }
     }
+
+    /// Audit 4 c12195-c12197 witness: the counter is a double like
+    /// `NPC.frameCounter` (`NPC.cs:6499`), so the f32 velocity feeds
+    /// accumulate without narrowing. Hop vx 0.2f: C# reaches
+    /// 6.0000000149 > 6.0 on tick 5 (row steps then), not tick 6.
+    /// Butterfly vx 0.8f: C# reaches 14.00000006 >= 14 on tick 10
+    /// (row 2), while an f32 accumulator would still be < 14 (row 1).
+    #[test]
+    fn f26s7j_the_counter_is_a_csharp_double() {
+        let mut s = FrameState::default();
+        for _ in 0..4 {
+            find_frame_extra7j(FindFrameExtra7jKind::GemBunnyRuby, &mut s, &input(0.2, 0.0));
+        }
+        assert_eq!(s.row, 0);
+        find_frame_extra7j(FindFrameExtra7jKind::GemBunnyRuby, &mut s, &input(0.2, 0.0));
+        assert_eq!((s.row, s.counter), (1, 0.0));
+
+        let mut s = FrameState::default();
+        for _ in 0..10 {
+            find_frame_extra7j(FindFrameExtra7jKind::HellButterfly, &mut s, &input(0.8, 0.0));
+        }
+        assert_eq!(s.row, 2);
+    }
 }

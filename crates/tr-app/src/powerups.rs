@@ -77,20 +77,6 @@ pub(crate) fn is_powerup(kind: u16) -> bool {
     )
 }
 
-/// `Player.ItemCheck_CheckCanUse_Inner`'s Demon Heart refusal
-/// (`Player.cs:52711-52714`): `extraAccessory || !Main.expertMode` refuses
-/// the use START — no swing, no consume. The crystal/fruit caps gate the
-/// GRANT, not the start (the C# has no cap leg here).
-fn use_start_refused(app: &App, kind: u16) -> bool {
-    if kind == 3335 {
-        return app
-            .player
-            .as_ref()
-            .is_some_and(|p| p.extra_accessory || !p.buffs.expert_mode);
-    }
-    false
-}
-
 /// The mid-swing grant dispatch — the C# call order
 /// (`Player.cs:44008-44014`): LifeCrystal → LifeFruit → ManaCrystal →
 /// DemonHeart → MinecartPowerUp → TorchGodsFavor → ArtisanLoaf. Returns
@@ -140,24 +126,27 @@ fn run_powerup_arm_with(
         app.item_time = use_time_secs(held);
         app.item_time_max = app.item_time;
         consume_one(app);
-        // `Player.cs:43732-43735` — the generic consumable tail: the emptied
-        // stack re-pins `itemTime = itemAnimation` (`app.swing`).
-        if app.inventory[app.selected].count == 0 {
-            app.item_time = app.swing;
-        }
     }
     fired
 }
 
 /// The generic consumable tail (`Player.cs:43691-43737`): one per granted
 /// use — `CanConsumeConsumableItem` is `return true` (`:5491-5494`), the
-/// crystals are neither ranged nor coins nor ForceConsumption. Only the
-/// stack decrements here; the 0-stack slot is `TurnToAir`'d at the
-/// `itemAnimation == 0` head (`:43234-43238`) by `powerup_item_check`.
+/// crystals are neither ranged nor coins nor ForceConsumption. On the last
+/// unit the stack hits 0 and `itemTime = itemAnimation` (`:43732-43735`);
+/// the 0-stack slot is `TurnToAir`'d at the `itemAnimation == 0` head
+/// (`:43234-43238`) by `powerup_item_check`.
 fn consume_one(app: &mut App) {
-    let slot = &mut app.inventory[app.selected];
-    if slot.count > 0 {
-        slot.count -= 1; // `:43728-43731`
+    let empty = {
+        let slot = &mut app.inventory[app.selected];
+        if slot.count > 0 {
+            slot.count -= 1; // `:43728-43731`
+        }
+        slot.count == 0
+    };
+    if empty {
+        // `:43732-43735`: `if (item.stack <= 0) itemTime = itemAnimation;`
+        app.item_time = app.swing;
     }
 }
 
@@ -177,6 +166,7 @@ fn use_life_fruit(app: &mut App) -> bool {
         }
         p.life_max_base += 5;
         p.max_hp += 5;
+        p.stat_life_max2 += 5; // `:45768` the effective statLifeMax2
         p.hp += 5;
         // `HealEffect(5)` (`:45772`) — the RAW 5 text, no statLife cap.
         (p.life_max_base, p.mana_max_base)
@@ -493,9 +483,6 @@ pub(crate) fn powerup_item_check(app: &mut App, press_edge: bool) -> bool {
         return false;
     }
     if app.mine_down && !app.mouse_interface_now() && press_edge {
-        if use_start_refused(app, held.kind) {
-            return false;
-        }
         // `ItemCheck_StartActualUse` → `ApplyItemAnimation` (`:52404`) arms
         // `itemAnimation = itemAnimationMax`, then the SAME ItemCheck's
         // `itemAnimation--` (`:43224`) leaves `max - 1` on the press tick;
@@ -898,12 +885,31 @@ mod tests {
         *app.rngs.stream(crate::app::RngKey::UpdatePlayers) = tr_core::UnifiedRandom::new(0x687);
         app.mine_down = true;
         tick(&mut app);
-        assert!(ticks_of(app.swing) > 0, "the heart use starts");
-        assert_eq!(ticks_of(app.item_time), 30, "ApplyItemTime re-arms useTime 30");
+        assert_eq!(
+            ticks_of(app.swing),
+            29,
+            "30 - same-tick itemAnimation-- (:43224)"
+        );
+        assert_eq!(
+            ticks_of(app.item_time),
+            29,
+            "last stack: itemTime = itemAnimation (:43732-43735)"
+        );
         assert_eq!(
             app.rngs.stream(crate::app::RngKey::UpdatePlayers).clone(),
             tr_core::UnifiedRandom::new(0x687),
             "the Demon Heart use draws nothing on UpdatePlayers"
+        );
+        // A NON-last heart keeps ApplyItemTime's full useTime 30 (the
+        // `item.stack <= 0` clamp does not run).
+        let mut heart2 = rig(3335, 2);
+        heart2.player.as_mut().unwrap().buffs.expert_mode = true;
+        heart2.mine_down = true;
+        tick(&mut heart2);
+        assert_eq!(
+            ticks_of(heart2.item_time),
+            30,
+            "stack left: itemTime = useTime 30"
         );
 
         let mut lic = rig(4829, 1);
@@ -921,7 +927,11 @@ mod tests {
         *cart.rngs.stream(crate::app::RngKey::UpdatePlayers) = tr_core::UnifiedRandom::new(0x687);
         cart.mine_down = true;
         tick(&mut cart);
-        assert!(ticks_of(cart.swing) > 0, "the powerup use starts");
+        assert_eq!(
+            ticks_of(cart.swing),
+            29,
+            "30 - same-tick itemAnimation-- (:43224)"
+        );
         assert_eq!(
             cart.rngs.stream(crate::app::RngKey::UpdatePlayers).clone(),
             tr_core::UnifiedRandom::new(0x687),

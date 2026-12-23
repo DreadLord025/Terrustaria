@@ -1382,10 +1382,52 @@ fn spawn_on_player_with_announcement(
             // + `:81581-81591` headroom `CanHit` pair) lives in the dedicated
             // scanner; `SpawnBoss` passes `targetPlayerIndex = plr` (`:81655`),
             // so the scanner's slot-0 target is overwritten by the tail.
+            // `GetSpawnArea(Main.player[plr], ...)` reads the summoner's held
+            // item / scope (`NPC.cs:938-961`), and `CheckNotSpawningOnScreen`
+            // (`NPC.cs:5456-5467`) walks every active player slot.
+            let (held_item, scope) = if plr == 0 {
+                app.player
+                    .as_ref()
+                    .map_or((0, false), |p| (p.held_item_kind as i32, p.scope))
+            } else {
+                (0, false)
+            };
+            let dual = app
+                .world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::DUAL_DUNGEONS);
+            let mut screen_players: Vec<crate::spawner::ScreenPlayer> = Vec::new();
+            if let Some(p) = app.player.as_ref() {
+                screen_players.push(crate::spawner::ScreenPlayer {
+                    center: p.center(),
+                    inside_unbreakable_walls: dual && app.scene_metrics.inside_unbreakable_walls,
+                });
+            }
+            let mut ids: Vec<u32> = app.remote_players.keys().copied().collect();
+            ids.sort_unstable();
+            for id in ids {
+                let peer = &app.remote_players[&id];
+                let center = (
+                    peer.x + crate::player::WIDTH * 0.5,
+                    peer.y + crate::player::HEIGHT * 0.5,
+                );
+                screen_players.push(crate::spawner::ScreenPlayer {
+                    center,
+                    inside_unbreakable_walls: dual
+                        && tr_core::scene::inside_unbreakable_walls(
+                            &app.world,
+                            (center.0 / TILE_PX) as i32,
+                            (center.1 / TILE_PX) as i32,
+                        ),
+                });
+            }
             crate::spawner::spawn_king_slime_on_player(
                 &app.world,
                 player_pos,
                 (px, py),
+                held_item,
+                scope,
+                &screen_players,
                 rng,
             )
         } else if kind == NpcKind::EyeOfCthulhu {
@@ -4455,6 +4497,11 @@ fn apply_npc_tracked_cue(
             // (the folded-true flag21 `Next(1000) == 0` roll).
             let _ = play(audio, "DD2_GoblinScream");
         }
+        NpcSoundCue::GoblinBomberScream => {
+            // `NPC.cs:64301`/`:64797-64798` - the AI_107 bomber (555-557)
+            // chase scream (the folded-true flag21 `Next(800) == 0` roll).
+            let _ = play(audio, "DD2_GoblinBomberScream");
+        }
         NpcSoundCue::WyvernDiveDown { scream } => {
             // `NPC.cs:66452-66458` - the dive-down into `localAI[1]`, then
             // the 1-in-5 scream into `localAI[2]` (the machine rolled the
@@ -6955,6 +7002,8 @@ pub(crate) fn update_wyverns(app: &mut App) {
     let ctx = crate::npc_ai_wyvern::WyvernCtx {
         net_mode: 0, // single-player (the chain gate `netMode != 1`)
         world_surface: app.world.world_surface,
+        // The session player's `ZoneCorrupt` (flag7, `NPC.cs:52629-52636`).
+        zone_corrupt: app.scene_metrics.zone_corrupt,
     };
     crate::npc_ai_wyvern::wyvern_family_step(
         &mut app.npcs,
@@ -8053,10 +8102,12 @@ fn dd2_report_kill(app: &mut App, kind: NpcKind) {
     };
     // `GetMonsterPointsWorth` (`:546-554`): the tier's worth row — 0 for
     // any id outside the two Old One's Army ranges (`:1117`); the wave-5/-7
-    // boss rows latch (`:1112`, `:1205`).
-    let Some(slain_id) = dd2_pool_id(kind) else {
-        return;
-    };
+    // boss rows latch (`:1112`, `:1205`). Any other slain id scores 0 but
+    // STILL runs this tail: `CheckProgress` (`NPC.cs:79186`) has no id gate,
+    // and `GetInvasionStatus` above can move the bucket (tier-3 wave-7
+    // Betsy HP, `:1490-1496`; the wave caps), so the report at `:473` fires
+    // on a non-OOA death whenever `currentKillCount != waveKills` (c25582).
+    let slain_id = dd2_pool_id(kind).unwrap_or(0);
     // `Main.expertMode` (`Main.cs:2899`): `Difficulty >= Expert`; the
     // For-the-Worthy `getGoodWorld` +1 (`:2920-2923`) makes a Classic FTW
     // world expert too (`App::expert_mode`).
@@ -8373,9 +8424,14 @@ fn dd2_wave_text(wave: i32, roster: &[u16]) -> String {
 /// `DD2Event.SummonBetsy` (`DD2Event.cs:914-927`) — the tier-3 wave-7
 /// opening's boss: once per invasion (`_spawnedBetsyT3`) and only with no
 /// live Betsy, `NPC.SpawnOnPlayer(Player.FindClosest(crystalCenter, 1, 1),
-/// 551)`. The port spawns at the player (the boss-summon convention —
-/// `SpawnOnPlayer`'s surface scan is the recorded deviation, the
-/// `use_boss_summon_item` family).
+/// 551)`. The port's single local player is the `FindClosest` target; the
+/// generic `SpawnOnPlayer` scan (`NPC.cs:81451-81612`, 500×50 candidates
+/// over `GetSpawnArea`) picks the ground tile and `SpawnBoss` places the
+/// bottom-centre at `(num10 * 16 + 8, num11 * 16)` (`:81608-81610`) —
+/// `timeLeft *= 20` (`:81665`, 551 is in the silent announcement list
+/// `:81684-81691`). It rides the `UpdateTime` stream
+/// (`Main.UpdateTime` → `DD2Event.UpdateTime`, `Main.cs:66804`); the `:925`
+/// latch arms even when no spot validates (`:81606`, c25586).
 fn dd2_summon_betsy(app: &mut App) {
     if app.world.dd2_betsy_spawned {
         return;
@@ -8387,19 +8443,26 @@ fn dd2_summon_betsy(app: &mut App) {
     {
         return;
     }
-    let (px, py) = app
-        .player
-        .as_ref()
-        .map(|p| p.center())
-        .unwrap_or((0.0, 0.0));
-    // `NPC.SpawnOnPlayer(..., 551)` (`DD2Event.cs:926`) → `NPC.NewNPC`, whose
-    // `Bottom = (X, Y)` (`NPC.cs:81749`): the spawn point is the player's
-    // centre, so the top-left is `(px - w/2, py - h)` (c2814 / a11-057; the
-    // gate-spawn anchor convention, `spawn_dd2_from_gate`).
-    let (w, h) = NpcKind::DD2Betsy.size();
-    let mut betsy = Npc::new(NpcKind::DD2Betsy, px - w * 0.5, py - h, 1, 0.0);
-    betsy.hp = betsy.max_hp;
-    app.npcs.push(betsy);
+    // `NPC.SpawnOnPlayer`'s `if (Main.netMode == 1) return;` (`NPC.cs:81453`).
+    if !app.is_client() {
+        if let Some((x, y)) =
+            spawn_on_player_tile_on_stream(app, 551, crate::app::RngKey::UpdateTime)
+        {
+            let (w, h) = NpcKind::DD2Betsy.size();
+            let mut betsy = Npc::new(
+                NpcKind::DD2Betsy,
+                x as f32 * TILE_PX + 8.0 - w * 0.5,
+                y as f32 * TILE_PX - h,
+                1,
+                0.0,
+            );
+            betsy.hp = betsy.max_hp;
+            betsy.target = app.local_id as i32;
+            betsy.target_set_frame = app.frame_count;
+            crate::spawner::stamp_boss_spawn(&mut betsy, &mut app.chat, 551);
+            app.npcs.push(betsy);
+        }
+    }
     app.world.dd2_betsy_spawned = true; // `:925`
 }
 
@@ -9853,7 +9916,7 @@ fn king_slime_minion_batch(king: &Npc, count: u32, rng: &mut UnifiedRandom) -> V
         let x = (king.x + rng.next_max(kw as i32 - 32) as f32) as i32;
         let y = (king.y + rng.next_max(kh as i32 - 32) as f32) as i32;
         // `:43897` + `NPC.cs:81749` — `NewNPC`'s X/Y anchor the BOTTOM;
-        // `direction` stays the ctor's 0 (`NPC.cs:8354`) until the AI writes.
+        // `direction` stays the ctor's 0 (`NPC.cs:8390-8394`) until the AI writes.
         let mut m = Npc::new(
             NpcKind::Slime,
             x as f32 - sw * 0.5,
@@ -10988,12 +11051,12 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     }
     // W4-f45 — `Main.UpdateWorld_NPCs`'s doom-party arm (`Main.cs:18206-18223`):
     // once the getfixedboi anniversary party ends (`afterPartyOfDoom &&
-    // !PartyIsUp`), every town NPC dies (the 9999 strike — the port's hp=0
-    // instant-kill deviation) except the five exclusions (Old Man 37, Skeleton
-    // Merchant 453, Travelling Merchant 368, Town Slime Purple 680, Dryad 20 —
-    // all five have ported kinds), and the mech/party-girl/princess/
-    // rainbow/green unlocks + the bunny license clear. Draw-free. The C#
-    // reads `townNPC`, so the census predicate is `is_town_npc_flag`
+    // !PartyIsUp`), every town NPC dies (`StrikeNPCNoInteraction(9999, 10f,
+    // -direction)` routed through the pooled strike seam) except the five
+    // exclusions (Old Man 37, Skeleton Merchant 453, Travelling Merchant 368,
+    // Town Slime Purple 680, Dryad 20 — all five have ported kinds), and the
+    // mech/party-girl/princess/rainbow/green unlocks + the bunny license clear.
+    // The C# reads `townNPC`, so the census predicate is `is_town_npc_flag`
     // (the Skeleton Merchant is `isLikeATownNPC` only, `townNPC == false`).
     // The C# gate also carries `netMode != 1` (`Main.cs:18206`): the
     // multiplayer client never runs the wipe.
@@ -11001,7 +11064,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         && app.world.after_party_of_doom
         && !crate::world_events::party_is_up(&app.world_events)
     {
-        for n in app.npcs.iter_mut() {
+        let expert = app.expert_mode();
+        for i in 0..app.npcs.len() {
+            let n = &app.npcs[i];
             if n.hp > 0
                 && n.kind.is_town_npc_flag()
                 && !matches!(
@@ -11013,7 +11078,22 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         | NpcKind::Dryad
                 )
             {
-                n.hp = 0; // `StrikeNPCNoInteraction(9999, 10f, -direction)`
+                // `StrikeNPCNoInteraction(9999, 10f, -direction)`
+                // (`NPC.cs:82167-82170` → `StrikeNPC_Inner`): owner 255,
+                // defense-folded 9999, knockback 10, hit side -direction.
+                let dmg = tr_core::damage::strike_npc_damage(9999, n.defense(), false);
+                let hit_direction = -n.facing;
+                let _ = Npc::strike_projectile_with_hit_direction(
+                    &mut app.npcs,
+                    i,
+                    dmg,
+                    10.0,
+                    false,
+                    Some(255),
+                    expert,
+                    hit_direction,
+                    app.rngs.stream(RngKey::UpdateNpcs),
+                );
             }
         }
         app.world.saved_mech = false;
@@ -14243,8 +14323,21 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                     n.gfx_off_y = g;
                                 }
                                 let _ = outcome.light;
+                                if outcome.died {
+                                    // Audit 4 c11297 — `HitEffect()` at
+                                    // `NPC.cs:35460` runs at the bubble's
+                                    // own UpdateNPCs slot: pay the 384 death
+                                    // arm's 70x type-226 dust
+                                    // (`:85464-85471`) HERE, before the
+                                    // later slots draw, instead of in the
+                                    // end-of-tick death retain (which skips
+                                    // the pop via `moon_despawn_kill`).
+                                    crate::npc_death_dust::force_bubble_pop_hit_effect(
+                                        &npcs[i], dust, &dust_ctx, npcs_rng, world,
+                                    );
+                                }
                             }
-                            // Audit 4 c25721 — the shared aiStyle-65
+                            // Audit 4 c25721 - the shared aiStyle-65
                             // butterfly arm scans `Main.npc` LIVE inside
                             // `AI_065_Butterflies` (`NPC.cs:45623-45641`):
                             // re-stamp the threat views at the butterfly's
@@ -14692,8 +14785,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         if let Some(ty) = out.transform {
                             npcs[i].wants_transform = Some(ty);
                         }
-                        // `out.died`: hp is already 0 — the death pass owns
-                        // the HitEffect + deactivation pair.
+                        // `out.died`: hp is already 0 and the orphan
+                        // `HitEffect()` ran IN-STEP (audit 4 p01625 c11362;
+                        // `hit_effect_inline_done` stops the death pass
+                        // replaying its dust/gore lane) — the death pass owns
+                        // only the deactivation/checkDead tail.
                         // W4-c8 sweep — the world-read entry (the d44
                         // pattern, BOTH production call sites): the
                         // crawler groups' slope tail reads the live world.
@@ -15040,6 +15136,10 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                 &*npcs,
                                 &app.remote_players,
                             ),
+                        );
+                        crate::world_sim::wiring::stamp_wiring_projectiles(
+                            &mut app.wiring,
+                            &app.projectiles,
                         );
                         let (sw, sh) = npcs[i].size();
                         let switch = crate::collision::switch_tiles(
@@ -19436,7 +19536,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         for (kind, x, y, vx, vy, ai0) in n.wants_minion_spawns.drain(..) {
             // `:43897` + `NPC.cs:81749` — `NewNPC`'s X/Y anchor the BOTTOM
             // (with the minion kind's own `SetDefaults` box); `direction`
-            // stays the ctor's 0 (`NPC.cs:8354`) until the AI writes.
+            // stays the ctor's 0 (`NPC.cs:8390-8394`) until the AI writes.
             let (sw, sh) = kind.size();
             let mut m = Npc::new(kind, x - sw * 0.5, y - sh, 0, 0.0);
             m.hp = m.max_hp;
@@ -22000,13 +22100,55 @@ pub(crate) fn advance_slime_rain(app: &mut App, npc: &Npc) {
         // `timeLeft *= 20` (`spawner::spawn_king_slime_on_player`); the
         // pre-fix `spawn_king_slime` surface scan silently refused and left
         // the King untargeted. Draws ride the `UpdateNPCs` stream.
-        let spawn = app.player.as_ref().map(|p| ((p.x, p.y), p.center()));
-        if let Some((pos, center)) = spawn {
+        let spawn = app.player.as_ref().map(|p| {
+            (
+                (p.x, p.y),
+                p.center(),
+                p.held_item_kind as i32,
+                p.scope,
+            )
+        });
+        // `GetSpawnArea(Main.player[plr])` scope state (`NPC.cs:938-961`) +
+        // `CheckNotSpawningOnScreen` (`NPC.cs:5456-5467`): every active
+        // `Main.player` slot (local + connected peers).
+        let dual = app
+            .world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::DUAL_DUNGEONS);
+        let mut screen_players: Vec<crate::spawner::ScreenPlayer> = Vec::new();
+        if let Some(p) = app.player.as_ref() {
+            screen_players.push(crate::spawner::ScreenPlayer {
+                center: p.center(),
+                inside_unbreakable_walls: dual && app.scene_metrics.inside_unbreakable_walls,
+            });
+        }
+        let mut ids: Vec<u32> = app.remote_players.keys().copied().collect();
+        ids.sort_unstable();
+        for id in ids {
+            let peer = &app.remote_players[&id];
+            let center = (
+                peer.x + crate::player::WIDTH * 0.5,
+                peer.y + crate::player::HEIGHT * 0.5,
+            );
+            screen_players.push(crate::spawner::ScreenPlayer {
+                center,
+                inside_unbreakable_walls: dual
+                    && tr_core::scene::inside_unbreakable_walls(
+                        &app.world,
+                        (center.0 / TILE_PX) as i32,
+                        (center.1 / TILE_PX) as i32,
+                    ),
+            });
+        }
+        if let Some((pos, center, held_item, scope)) = spawn {
             let rng = app.rngs.stream(RngKey::UpdateNpcs);
             if let Some(mut k) = crate::spawner::spawn_king_slime_on_player(
                 &app.world,
                 pos,
                 center,
+                held_item,
+                scope,
+                &screen_players,
                 rng,
             ) {
                 // `NPC.SpawnBoss`'s stamp: the `NewNPC` type-50 arm
@@ -36169,8 +36311,8 @@ mod tower_mob_tests {
 
     #[test]
     fn the_spider_big_spawns_the_small_on_its_cycle() {
-        // `:59585-59589`'s 409 attack: the 60-tick cycle fires the 410
-        // spawn (no projectile) at the big spider's centre.
+        // `:60277-60281`'s 409 attack (60-tick cadence `:59845-59848`): the
+        // cycle fires the 410 spawn (no projectile) at the big spider's centre.
         let (_app, mut player) = {
             let mut a = flow_app(None, vec![], vec![]);
             let p = Player::spawn(&a.world);
@@ -36209,8 +36351,8 @@ mod tower_mob_tests {
 
     #[test]
     fn the_small_spider_kamikazes_with_three_538s() {
-        // `AI_026_Unicorns`'s 410 arm (`NPC.cs:62470-62494`): the 240-tick
-        // counter fires three 538s (50) and the spider self-destructs.
+        // `AI_026_Unicorns`'s 410 arm (`NPC.cs:63218-63244`): the 240-tick
+        // counter fires three 538s (`:63237`, 50) and the spider self-destructs.
         let (_app, mut player) = {
             let mut a = flow_app(None, vec![], vec![]);
             let p = Player::spawn(&a.world);
@@ -36323,7 +36465,8 @@ mod tower_mob_tests {
     #[test]
     fn the_corite_implodes_on_contact() {
         // W4-c12 reconcile onto the faithful aiStyle-74 arm
-        // (`NPC.cs:35455-35499`): the implosion swells the box to 192×192
+        // (`NPC.cs:35584-35876`, the 192 swell at `:35828`): the implosion
+        // swells the box to 192×192
         // about the OLD centre, the scaled 80 damage + alpha 255 land on
         // the FIRST state-3 tick, and the 3-tick fuse kills it. The C#
         // arm has NO blast projectile — the retired stand-in's
@@ -36416,9 +36559,9 @@ mod nebula_trio_tests {
 
     #[test]
     fn the_floater_emits_the_574_on_its_60_tick_cadence() {
-        // `AI()`'s aiStyle-97 block (`NPC.cs:39485-39496`): the first 180
+        // `AI()`'s aiStyle-97 block (`NPC.cs:39900-39918`): the first 180
         // ticks throw the 574 (0 damage) every 60 from the ±π/2 (4, 2.5)
-        // ring resampled until |X| >= 1.5.
+        // ring resampled until |X| >= 1.5 (`:39912-39916`).
         let (_app, mut player) = {
             let mut a = flow_app(None, vec![], vec![]);
             let p = Player::spawn(&a.world);
@@ -36448,7 +36591,7 @@ mod nebula_trio_tests {
         let shot = n.wants_hostile_shot_ai.last().copied().expect("the payload");
         assert_eq!(shot.kind, 574, "the projection");
         assert_eq!(shot.damage, 0, "the zero-damage emission");
-        // `NPC.cs:39489` — the orb carries `ai1 = base.whoAmI`; the aiStyle-102
+        // `NPC.cs:39916` — the orb carries `ai1 = base.whoAmI`; the aiStyle-102
         // machine resolves its host through that index (`Projectile.cs:33280`).
         assert_eq!(shot.ai1, n.slot as f32, "the host slot payload");
         assert_eq!(shot.ai0, 0.0, "no ai0 payload");
@@ -36458,8 +36601,8 @@ mod nebula_trio_tests {
 
     #[test]
     fn the_floater_teleports_on_the_480th_tick() {
-        // `:39566-39615`'s teleport cycle: the 480-tick counter arms the
-        // 20-tick fade, and the hop lands the floater at the chosen tile.
+        // `:39900-39999`'s teleport cycle: the 480-tick counter arms the
+        // 20-tick fade (`:39982-39999`), and the hop lands the floater at the chosen tile.
         let (_app, mut player) = {
             let mut a = flow_app(None, vec![], vec![]);
             let p = Player::spawn(&a.world);
@@ -42400,6 +42543,8 @@ mod w4_d31_style83_wiring_tests {
         for m in &app.npcs[1..] {
             assert_eq!(m.carrier_uid, 10, "the four link back to the tablet");
             assert_eq!(m.despawn_timer, 937, "NewNPC's activeTime*1.25");
+            assert_eq!(m.facing, 0, "the NPC() ctor direction 0 (`NPC.cs:8390-8394`)");
+            assert_eq!(m.sprite_dir, -1, "spriteDirection default -1 (`NPC.cs:6515`)");
         }
         // c11373 — the spawned archers carry `ai[3] = -(owner slot + 1)`
         // (`NPC.cs:37182`); the pre-pass re-derives it from `carrier_uid`.
@@ -46847,16 +46992,19 @@ mod f545_audit3_tests {
         }
     }
 
-    // ---- c2814: Betsy spawn anchors the bottom-centre at the player ----
+    // ---- c25586: SummonBetsy spawns via SpawnOnPlayer's ground scan ----
     #[test]
-    fn c2814_betsy_spawn_anchors_her_bottom_at_the_player_centre() {
-        // `NPC.SpawnOnPlayer(..., 551)` (`DD2Event.cs:926`) → `NPC.NewNPC`
-        // sets `Bottom = (X, Y)` (`NPC.cs:81749`): top-left = (cx - w/2, cy - h).
+    fn c2814_betsy_spawns_via_spawn_on_player_ground_scan() {
+        // `DD2Event.SummonBetsy` (`DD2Event.cs:916-929`): `NPC.SpawnOnPlayer(
+        // Player.FindClosest(crystal.Center, 1, 1), 551)` — the generic 500×50
+        // scan (`NPC.cs:81542-81611`) picks the ground tile and `SpawnBoss`
+        // places `Bottom = (num10 * 16 + 8, num11 * 16)` (`:81608-81610`)
+        // with `timeLeft *= 20` (`:81665`).
         let mut app = flow_app(None, vec![], vec![]);
+        app.world = surface_world();
         let mut player = Player::spawn(&app.world);
         player.x = 150.0 * TILE_PX;
         player.y = 110.0 * TILE_PX;
-        let (cx, cy) = player.center();
         app.player = Some(player);
         dd2_summon_betsy(&mut app);
         let betsy = app
@@ -46865,10 +47013,26 @@ mod f545_audit3_tests {
             .find(|n| n.kind == NpcKind::DD2Betsy)
             .expect("SummonBetsy spawns");
         let (w, h) = NpcKind::DD2Betsy.size();
-        assert_eq!(betsy.x, cx - w * 0.5, "centred on the player's X");
-        assert_eq!(betsy.y, cy - h, "Bottom = (X, Y)");
-        assert!((betsy.x + w * 0.5 - cx).abs() < 1e-3);
-        assert!((betsy.y + h - cy).abs() < 1e-3);
+        let anchor_x = betsy.x + w * 0.5;
+        let anchor_y = betsy.y + h;
+        assert!(
+            (anchor_x - 8.0).rem_euclid(TILE_PX).abs() < 1e-3,
+            "num10 * 16 + 8 column (`NPC.cs:81608`)"
+        );
+        assert!(
+            anchor_y.rem_euclid(TILE_PX).abs() < 1e-3,
+            "num11 * 16 ground row (`NPC.cs:81609`)"
+        );
+        assert!(
+            anchor_y >= 120.0 * TILE_PX,
+            "spawned on the solid ground, not at the player's centre"
+        );
+        assert_eq!(
+            betsy.despawn_timer,
+            Npc::NEW_NPC_TIME_LEFT * 20,
+            "SpawnBoss's timeLeft *= 20 (`NPC.cs:81665`)"
+        );
+        assert_eq!(betsy.hp, betsy.max_hp);
         assert!(app.world.dd2_betsy_spawned, "`:925`'s latch");
     }
 

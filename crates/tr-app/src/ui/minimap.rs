@@ -278,7 +278,7 @@ pub enum MinimapAction {
 /// Main.LocalPlayer.controlTorch` (`:158-161`) runs before `IsHighlighted`/
 /// `mouseInterface`/`Click`: `handle_minimap_clicks` applies the
 /// `IgnoreMouseInterface`/`controlTorch` arm before calling here
-/// (`app/clicks.rs:1925-1943`), and [`update_suppressed`] folds the same gate
+/// (`app/clicks.rs:2309-2342`), and [`update_suppressed`] folds the same gate
 /// into this pure pass.
 pub fn update(
     mouse: glam::Vec2,

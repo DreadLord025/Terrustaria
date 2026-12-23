@@ -1,14 +1,14 @@
 //! The aiStyle-122 family — the Pirate Ghost
-//! (`NPC.AI_122_PirateGhost`, `NPC.cs:44843-44882`, dispatched at
-//! `:41108-41111`). W4-d33, research/25 row 122, CODE-ONLY MODE (no
+//! (`NPC.AI_122_PirateGhost`, `NPC.cs:45362-45402`, dispatched at
+//! `:41573-41576`). W4-d33, research/25 row 122, CODE-ONLY MODE (no
 //! compiler invoked; the witness tests below are written, not run).
 //!
 //! ## Census
 //!
 //! The family has exactly ONE vanilla member: the PirateGhost 662
 //! (`NPCID.PirateGhost`, `ID/NPCID.cs:12001`; `SetDefaults` row
-//! `NPC.cs:17367-17383`). The census of `this.aiStyle = 122;` returns
-//! exactly that one hit (`:17371`) — no projectile-space user. The
+//! `NPC.cs:17411-17427`). The census of `this.aiStyle = 122;` returns
+//! exactly that one hit (`:17415`) — no projectile-space user. The
 //! port's roster has no pirate-ghost kind — the module lands UNWIRED
 //! (the `npc_ai_style73.rs` precedent).
 //!
@@ -18,16 +18,16 @@
 //! capped hover, separates from its siblings, and fades out (dies)
 //! when no target remains.
 //!
-//! The spawn cue (`:44845-44849`): `localAI[0] == 0` latches 1 and
+//! The spawn cue (`:45364-45368`): `localAI[0] == 0` latches 1 and
 //! plays `SoundID.NPCHit6` `(3, 6)` at the position (the audio seam).
 //!
-//! The target (`:44850-44865`): `GetTargetData` — invalid →
+//! The target (`:45369-45384`): `GetTargetData` — invalid →
 //! TargetClosest + re-read; STILL invalid → the fade-out: `velocity *=
 //! 0.9`, `alpha = Clamp(alpha + 5, 0, 255)`, at 255
 //! `StrikeNPCNoInteraction(9999, 0, 0)` (the port's instant-kill hp=0
 //! convention, `npc.rs:11697`), RETURN.
 //!
-//! The chase (`:44866-44881`): `alpha = Clamp(alpha - 5, 0, 255)`;
+//! The chase (`:45385-45400`): `alpha = Clamp(alpha - 5, 0, 255)`;
 //! `velocity = MoveTowards(velocity, Zero.MoveTowards(target -
 //! Center, 4), 2/15)` — the desired velocity is the target vector
 //! capped at 4, the actual velocity walks toward it at 2/15 per tick.
@@ -42,7 +42,7 @@
 //!
 //! ## FindFrame case 662
 //!
-//! `NPC.cs:74836-74884` (the shared 662/664 case): the 662 path skips
+//! `NPC.cs:75782-75835` (the shared 662/664 case): the 662 path skips
 //! the type-60/634 dust arms and the 210/211 double-counter; the
 //! vx-sign spriteDirection, `rotation = vx * 0.1`, the 6-tick row
 //! advance over `Main.npcFrameCount[662] = 4`. The LIVE seam is
@@ -57,7 +57,7 @@ use crate::projectile::move_towards;
 use glam::Vec2;
 use tr_core::World;
 
-/// The type-662 `SetDefaults` row (`NPC.cs:17367-17383`), verbatim.
+/// The type-662 `SetDefaults` row (`NPC.cs:17411-17427`), verbatim.
 pub struct PirateGhostDefaults {
     pub width: i32,
     pub height: i32,
@@ -77,7 +77,7 @@ pub struct PirateGhostDefaults {
     pub no_gravity: bool,
 }
 
-/// `NPC.cs:17367-17383` — `else if (this.type == 662)`.
+/// `NPC.cs:17411-17427` — `else if (this.type == 662)`.
 pub const PIRATE_GHOST: PirateGhostDefaults = PirateGhostDefaults {
     width: 18,
     height: 40,
@@ -95,7 +95,7 @@ pub const PIRATE_GHOST: PirateGhostDefaults = PirateGhostDefaults {
     no_gravity: true,
 };
 
-/// One `Main.npc[i]` slot as the separation scan sees it (`:44870`).
+/// One `Main.npc[i]` slot as the separation scan sees it (`:45389`).
 #[derive(Clone, Copy, Debug)]
 pub struct GhostNeighbor {
     /// `i != whoAmI` — the self skip, precomputed by the wiring.
@@ -123,12 +123,12 @@ pub struct Style122Env<'a> {
 /// The arm's per-tick side effects beyond the NPC state.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Style122Outcome {
-    /// The fade-out expiry (`:44862`): `StrikeNPCNoInteraction(9999)`
+    /// The fade-out expiry (`:45381`): `StrikeNPCNoInteraction(9999)`
     /// — the port's instant-kill hp=0 already applied; the caller owes
     /// the death processing (the style100 `died` seam).
     pub died: bool,
     /// The spawn cue `SoundEngine.PlaySound(SoundID.NPCHit6,
-    /// position)` (`:44848`) — `(type, style, x, y)` = `(3, 6)`.
+    /// position)` (`:45367`) — `(type, style, x, y)` = `(3, 6)`.
     pub sounds: Vec<(i32, i32, f32, f32)>,
 }
 
@@ -162,19 +162,19 @@ fn ghost_target(npc: &Npc, env: &Style122Env<'_>) -> Option<Vec2> {
     None
 }
 
-/// One fixed step of the aiStyle-122 arm (`NPC.cs:44843-44882`), in C#
+/// One fixed step of the aiStyle-122 arm (`NPC.cs:45362-45402`), in C#
 /// order. The caller owns the movement integration (the row's
 /// noGravity/noTileCollide are true) and drains [`Style122Outcome`].
 pub fn style122_step(npc: &mut Npc, env: &mut Style122Env<'_>) -> Style122Outcome {
     let mut out = Style122Outcome::default();
     let (w, h) = npc.size();
     let center = Vec2::new(npc.x + w / 2.0, npc.y + h / 2.0);
-    // `:44845-44849` — the spawn cue.
+    // `:45364-45368` — the spawn cue.
     if npc.local_ai[0] == 0.0 {
         npc.local_ai[0] = 1.0;
         out.sounds.push((3, 6, npc.x, npc.y));
     }
-    // `:44850-44855` — the target re-pick.
+    // `:45369-45374` — the target re-pick.
     let mut target = ghost_target(npc, env);
     if target.is_none() {
         if !env.players.is_empty() {
@@ -182,7 +182,7 @@ pub fn style122_step(npc: &mut Npc, env: &mut Style122Env<'_>) -> Style122Outcom
         }
         target = ghost_target(npc, env);
     }
-    // `:44856-44865` — the fade-out.
+    // `:45375-45384` — the fade-out.
     let Some(target) = target else {
         npc.vx *= 0.9;
         npc.vy *= 0.9;
@@ -195,13 +195,13 @@ pub fn style122_step(npc: &mut Npc, env: &mut Style122Env<'_>) -> Style122Outcom
         }
         return out;
     };
-    // `:44866-44867` — the fade-in + the capped hover.
+    // `:45385-45386` — the fade-in + the capped hover.
     npc.alpha = npc.alpha.saturating_sub(5); // Clamp(-5, 0, 255)
     let desired = move_towards(Vec2::ZERO, target - center, 4.0);
     let v = move_towards(Vec2::new(npc.vx, npc.vy), desired, 2.0 / 15.0);
     npc.vx = v.x;
     npc.vy = v.y;
-    // `:44868-44881` — the separation.
+    // `:45387-45400` — the separation.
     for n in env.neighbors {
         if n.active && n.ty == 662 && !n.is_self {
             let their_center = Vec2::new(n.x + n.width as f32 / 2.0, n.y + n.height as f32 / 2.0);
@@ -210,7 +210,7 @@ pub fn style122_step(npc: &mut Npc, env: &mut Style122Env<'_>) -> Style122Outcom
                 let push = normalize_xna(delta) * 0.1;
                 npc.vx -= push.x;
                 npc.vy -= push.y;
-                // The X double-push (`:44878`).
+                // The X double-push (`:45397`).
                 npc.vx -= push.x * 1.0;
             }
         }
@@ -257,7 +257,7 @@ mod tests {
         World::new("t".into(), 400, 300)
     }
 
-    /// `NPC.cs:17367-17383` — the SetDefaults row, field by field.
+    /// `NPC.cs:17411-17427` — the SetDefaults row, field by field.
     #[test]
     fn w4_d33_s122_the_defaults_row() {
         let d = &PIRATE_GHOST;
@@ -271,7 +271,7 @@ mod tests {
         assert!(d.no_tile_collide && d.lava_immune && d.trap_immune && d.no_gravity);
     }
 
-    /// `:44845-44849` — the spawn cue fires once (the localAI[0] latch).
+    /// `:45364-45368` — the spawn cue fires once (the localAI[0] latch).
     #[test]
     fn w4_d33_s122_the_spawn_cue() {
         let w = air();
@@ -291,7 +291,7 @@ mod tests {
         assert!(out.sounds.is_empty(), "the cue fires once");
     }
 
-    /// `:44856-44865` — the no-target fade-out: the ×0.9 damp, the +5
+    /// `:45375-45384` — the no-target fade-out: the ×0.9 damp, the +5
     /// alpha, the 255 expiry (hp=0 + died).
     #[test]
     fn w4_d33_s122_the_fade_out() {
@@ -319,7 +319,7 @@ mod tests {
         assert!(!out.died);
     }
 
-    /// `:44866-44867` — the chase: the -5 alpha, the desired velocity
+    /// `:45385-45386` — the chase: the -5 alpha, the desired velocity
     /// capped at 4, the actual walking at 2/15.
     #[test]
     fn w4_d33_s122_the_capped_hover() {
@@ -337,7 +337,7 @@ mod tests {
         };
         let _ = style122_step(&mut n, &mut env);
         assert_eq!(n.alpha, 95);
-        // `:44867` — `Utils.MoveTowards(velocity,
+        // `:45386-45387` — `Utils.MoveTowards(velocity,
         // Zero.MoveTowards(target - Center, 4f), 2f / 15f)`: the inner cap
         // picks the unit direction and the outer walks exactly 2/15 along
         // it (maxAmountAllowedToMove is a DISTANCE, not a lerp fraction).
@@ -347,7 +347,7 @@ mod tests {
         assert!((n.vy - unit.y * step).abs() < 1e-6, "vy {}", n.vy);
     }
 
-    /// `:44868-44881` — the separation: the near sibling pushes away
+    /// `:45387-45400` — the separation: the near sibling pushes away
     /// with the X double-push.
     #[test]
     fn w4_d33_s122_the_separation() {
@@ -383,8 +383,8 @@ mod tests {
             ticker: 7,
         };
         let _ = style122_step(&mut n, &mut env);
-        // `:44867` gives the 2/15 chase step along the unit aim; the
-        // sibling at (+30, 0) is inside 50 px, so `:44877-44878` applies
+        // `:45386-45387` gives the 2/15 chase step along the unit aim; the
+        // sibling at (+30, 0) is inside 50 px, so `:45396-45397` applies
         // the ±0.1 push plus the extra X push (vx -= 0.2, vy unchanged).
         let unit = Vec2::new(1010.0 - 109.0, 121.0 - 120.0).normalize();
         let step = 2.0 / 15.0;

@@ -56,7 +56,7 @@
 //! 522 split spawns + the tile break) stays g1's.
 //!
 //! Sound cues (`Item27`/`Item110`/`Item118`) are the sound-lane skip
-//! (g21-25/d77 — the 521 Item110 cue `:73294` and the 80 Item27 gate
+//! (g21-25/d77 — the 521 Item110 cue `:74680` and the 80 Item27 gate
 //! `:77122` are already armed on d77's `kill_tail_cue`, cue-first, per
 //! 26f §5); the `PlaySound` draws nothing on this stream in the port's
 //! queue convention until the cue lands.
@@ -72,8 +72,8 @@ use crate::projectile::{Projectile, safe_normalize};
 
 /// One gore's draw row (the `celeb2_explosion::gore` shape, the 459 burst):
 /// the position `Next(100)` pair, the `Next(61,64)` type, the `NewGore`
-/// kicks (`Gore.cs:1327-1328`), the two post-write `Next(-10,11)` velocity
-/// kicks (`:73369-73370`).
+/// kicks (`Gore.cs:1401-1402`), the two post-write `Next(-10,11)` velocity
+/// kicks (`:74760-74761`).
 fn gore(rng: &mut dyn DropRng) {
     let _ = rng.next_range(0, 100);
     let _ = rng.next_range(0, 100);
@@ -84,7 +84,7 @@ fn gore(rng: &mut dyn DropRng) {
     let _ = rng.next_range(-10, 11);
 }
 
-/// One ring-dust particle's two DOUBLE draws (`:73356` etc.): the
+/// One ring-dust particle's two DOUBLE draws (`:74745` etc.): the
 /// `RotatedBy(2π·NextDouble())` angle, then the `NextDouble()` radius. The
 /// dust body is the skip; only the draws stay.
 fn ring_dust(rng: &mut dyn DropRng) {
@@ -92,9 +92,10 @@ fn ring_dust(rng: &mut dyn DropRng) {
     let _ = rng.next_double();
 }
 
-/// `Entity.Resize` (`Projectile.cs:22353-22359`): the position snaps to the
-/// old centre, the box grows, then `Center = position` recentres on the
-/// INTEGER half (`width / 2` on the C#'s int field). The 459's scale-gated
+/// `Resize` (`Projectile.cs:22490-22496`): the position snaps to the
+/// old centre (`Entity.Center` getter, `Entity.cs:50-60`), the box grows,
+/// then `Center = position` recentres on the float half (`width / 2f` on
+/// the C#'s int field, `Entity.cs:56-59`). The 459's scale-gated
 /// resize rides this.
 fn resize(p: &mut Projectile, side: f32) {
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
@@ -112,43 +113,43 @@ fn resize(p: &mut Projectile, side: f32) {
 // g1's raw-damage `death_burst_player_hit` + standalone censuses DROPPED.)
 
 /// **459 ChargedBlasterOrb** — `Kill()`'s 459/709 SHARED arm
-/// (`Projectile.cs:73338-73352`), the resize + burst-flag half: at
+/// (`Projectile.cs:74727-74741`), the resize + burst-flag half: at
 /// `scale >= 1` the Resize-144 and the `Damage()` flag (the pool hook runs
-/// the PVE burst BETWEEN this and the draw census below — the C# `:73351`
-/// `Damage()` precedes the `:73353` dust rings, so the per-hit crit /
+/// the PVE burst BETWEEN this and the draw census below — the C# `:74740`
+/// `Damage()` precedes the `:74742` dust rings, so the per-hit crit />
 /// DamageVar draws stay ahead of the ring draws on the stream). Below 1:
 /// no resize, no `Damage()`. Returns whether the burst fired.
 pub(crate) fn charged_blaster_orb_kill(p: &mut Projectile) -> bool {
-    let burst = p.scale >= 1.0; // `:73343`
+    let burst = p.scale >= 1.0; // `:74732`
     if burst {
-        // `:73345-73347` — the resize (the Damage flag rides the return).
+        // `:74734-74736` — the resize (the Damage flag rides the return).
         resize(p, 144.0);
     }
     burst
 }
 
-/// The 459/709 shared arm's draw census (`Projectile.cs:73340-73342` /
-/// `:73348-73350` counts, `:73353-73371` loops): at burst the 7+30 ring
+/// The 459/709 shared arm's draw census (`Projectile.cs:74729-74731` /
+/// `:74737-74739` counts, `:74742-74761` loops): at burst the 7+30 ring
 /// dusts (TWO doubles each) and TWO gores; below scale 1 the small 3+10
 /// ring-dust census, zero gores. Runs AFTER the pool's `Damage()` burst
 /// (the C# body order).
 pub(crate) fn charged_blaster_orb_kill_draws(burst: bool, rng: &mut dyn DropRng) {
     let (n31, n226, n_gore) = if burst { (7, 30, 2) } else { (3, 10, 0) };
-    // `:73353-73357` — the dust-31 ring.
+    // `:74742-74746` — the dust-31 ring.
     for _ in 0..n31 {
         ring_dust(rng);
     }
-    // `:73358-73364` — the dust-226 ring.
+    // `:74747-74754` — the dust-226 ring.
     for _ in 0..n226 {
         ring_dust(rng);
     }
-    // `:73365-73371` — the gores (0 below scale 1).
+    // `:74755-74762` — the gores (0 below scale 1).
     for _ in 0..n_gore {
         gore(rng);
     }
 }
 
-/// **522 CrystalPulse2** — `Kill()`'s own arm (`Projectile.cs:73271-73290`),
+/// **522 CrystalPulse2** — `Kill()`'s own arm (`Projectile.cs:74655-74677`),
 /// the draw census: the 10-dust-254 loop, one `Next(3)` gate per dust, then
 /// the taken branch's two `Next(-10,11)` draws OR the else branch's one
 /// (the SAME shape as the 521 census below, different constants only). No
@@ -156,7 +157,7 @@ pub(crate) fn charged_blaster_orb_kill_draws(burst: bool, rng: &mut dyn DropRng)
 /// hook runs this for every 522 corpse (the ai[1] > 40 kill, the lifetime
 /// kill, the tile kill alike).
 pub(crate) fn crystal_pulse2_kill_draws(rng: &mut dyn DropRng) {
-    // `:73274-73290` — the 10-dust census.
+    // `:74658-74676` — the 10-dust census.
     for _ in 0..10 {
         if rng.next_range(0, 3) == 0 {
             let _ = rng.next_range(-10, 11); // fadeIn
@@ -167,7 +168,7 @@ pub(crate) fn crystal_pulse2_kill_draws(rng: &mut dyn DropRng) {
     }
 }
 
-/// **521 CrystalPulse** — `Kill()`'s arm (`Projectile.cs:73292-73327`): the
+/// **521 CrystalPulse** — `Kill()`'s arm (`Projectile.cs:74678-74715`): the
 /// 20-dust-254 census (one `Next(3)` gate per dust, then the taken branch's
 /// two `Next(-10,11)` draws OR the else branch's one), then the owner-gated
 /// split: `Next(3,6)` shards, each a `Next(-100,101)` velocity pair (re-rolled
@@ -181,7 +182,7 @@ pub(crate) fn crystal_pulse_kill(
     rng: &mut dyn DropRng,
     local_owner: u8,
 ) -> Vec<PulseShard> {
-    // `:73295-73311` — the 20-dust census.
+    // `:74681-74699` — the 20-dust census.
     for _ in 0..20 {
         if rng.next_range(0, 3) == 0 {
             let _ = rng.next_range(-10, 11); // fadeIn
@@ -192,24 +193,24 @@ pub(crate) fn crystal_pulse_kill(
     }
     let mut shards = Vec::new();
     if p.owner != local_owner {
-        return shards; // `:73312`
+        return shards; // `:74700`
     }
-    let count = rng.next_range(3, 6); // `:73314`
-    // `:73324` — the spawn centre is `oldPosition + (width/2, height/2)`
+    let count = rng.next_range(3, 6); // `:74702`
+    // `:74712` — the spawn centre is `oldPosition + (width/2, height/2)`
     // (the integer halves of the C#'s int fields).
     let sx = p.old_position.x + (p.w as i32 / 2) as f32;
     let sy = p.old_position.y + (p.h as i32 / 2) as f32;
-    let damage = (p.damage as f64 * 0.8) as i32; // `:73324`
+    let damage = (p.damage as f64 * 0.8) as i32; // `:74712`
     let kb = p.knock_back * 0.8;
     for _ in 0..count {
-        // `:73317-73321` — the velocity pair, re-rolled while both zero.
+        // `:74705-74709` — the velocity pair, re-rolled while both zero.
         let mut vx = rng.next_range(-100, 101) as f32;
         let mut vy = rng.next_range(-100, 101) as f32;
         while vx == 0.0 && vy == 0.0 {
             vx = rng.next_range(-100, 101) as f32;
             vy = rng.next_range(-100, 101) as f32;
         }
-        // `:73322-73323` — normalise, then the speed scale.
+        // `:74710-74711` — normalise, then the speed scale.
         let dir = safe_normalize(Vec2::new(vx, vy));
         let speed = rng.next_range(70, 101) as f32 * 0.1;
         let v = dir * speed;
@@ -226,7 +227,7 @@ pub(crate) fn crystal_pulse_kill(
 }
 
 /// One CrystalPulse2 (522) split spawn the 521 hook queues
-/// (`Projectile.cs:73324`): the C# spawn CENTRE (`NewProjectile` subtracts
+/// (`Projectile.cs:74712`): the C# spawn CENTRE (`NewProjectile` subtracts
 /// w/2, h/2 — the pool spawn takes the top-left, so the hook recentres by the
 /// 522 row's 8×8 box).
 pub(crate) struct PulseShard {
@@ -239,24 +240,25 @@ pub(crate) struct PulseShard {
 }
 
 /// **522 CrystalPulse2** — `AI_029_GemStaffs`'s own arm
-/// (`Projectile.cs:37742-37773`): `ai[1]++`, the `(60 − ai[1])/60` fade
+/// (`Projectile.cs:38370-38401`, inside `AI_029_GemStaffs` at `:38271`):
+/// `ai[1]++`, the `(60 − ai[1])/60` fade
 /// factor (dust-only), the `ai[1] > 40` kill, `velocity.Y += 0.2` clamped 18,
 /// `velocity.X *= 0.98`. The 2+1 dust spawns are the dust-lane skip (they
 /// roll nothing explicit). The C# `Kill()` does NOT return — the velocity
 /// writes still run on the kill tick (the `ai_001` precedent). Returns
 /// whether the slot died (the pool's death convention zeroes it).
 pub(crate) fn crystal_pulse2_step(p: &mut Projectile) -> bool {
-    p.ai[1] += 1.0; // `:37744`
-    // `:37745` — the fade factor feeds only the skipped dust.
+    p.ai[1] += 1.0; // `:38372`
+    // `:38373` — the fade factor feeds only the skipped dust.
     if p.ai[1] > 40.0 {
-        // `:37746-37749` — the kill (the `kill()` convention: the `num`
-        // capture `:70649` rides kill_time_left; the pool death hook runs
+        // `:38374-38377` — the kill (the `kill()` convention: the `num`
+        // capture `:71798` rides kill_time_left; the pool death hook runs
         // the 522 Kill arm's draw census, `crystal_pulse2_kill_draws`).
         p.kill_time_left = p.time_left;
         p.active = false;
         p.time_left = 0;
     }
-    // `:37750-37755` — the gravity + drag (run even on the kill tick).
+    // `:38378-38383` — the gravity + drag (run even on the kill tick).
     p.vel.y += 0.2;
     if p.vel.y > 18.0 {
         p.vel.y = 18.0;
@@ -341,7 +343,7 @@ mod tests {
     /// The 459 arm at scale 1: the Resize-144 + burst flag TRUE, then the
     /// census (37 ring dusts = 74 doubles + 2 gores = 14 ranges). Below 1:
     /// flag FALSE, no resize, 13 ring dusts (26 doubles), zero gores. The
-    /// pool runs `Damage()` BETWEEN the two halves (the C# :73351 order).
+    /// pool runs `Damage()` BETWEEN the two halves (the C# :74740 order).
     #[test]
     fn w4_g1a_the_charged_blaster_orb_kill_gates_on_scale() {
         let mut big = proj(CHARGED_BLASTER_ORB);

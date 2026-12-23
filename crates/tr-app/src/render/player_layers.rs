@@ -10,6 +10,27 @@ use super::entities::PlayerAssets;
 use crate::player::CompositeArmState;
 use crate::player::CompositeStretch;
 
+/// `Main.player[whoAmI].name` for the local player's Fairy Queen mount colour
+/// (`Mount.cs:5820` -> `Projectile.cs:21695-21705`), resolved to the dev-name
+/// switch keys as a `'static` literal (`fairy_queen_dev_name`): set once per
+/// draw frame by `App::draw_region` from `app.player_name`; `None` = a
+/// non-dev name, which takes the generic HSL path.
+thread_local! {
+    static FAIRY_PLAYER_NAME: std::cell::Cell<Option<&'static str>> =
+        std::cell::Cell::new(None);
+}
+
+/// Publish the local player's name for the Fairy Queen dev-name switch.
+pub(crate) fn set_fairy_player_name(name: &str) {
+    let dev = crate::mount_dust::fairy_queen_dev_name(name);
+    FAIRY_PLAYER_NAME.with(|c| c.set(dev));
+}
+
+/// The local player's dev-name key (`None` = the generic colour path).
+pub(crate) fn fairy_player_name() -> Option<&'static str> {
+    FAIRY_PLAYER_NAME.with(|c| c.get())
+}
+
 /// The starter palette of `Player_0_*` (`colorBodySkin`/`colorShirt`/... from
 /// the default skin; the M3-EQUIP equipment palette will replace these).
 pub(crate) const SKIN: [f32; 3] = [1.0, 125.0 / 255.0, 90.0 / 255.0];
@@ -1291,12 +1312,12 @@ pub(crate) struct PlayerCompositeState {
     /// shader (`PlayerDrawLayers.cs:2857`).
     pub(crate) c_face_flower: u32,
     /// `Main.essScale` (`Main.cs:62264-62277`): the held-item icon pulse
-    /// (`ItemSlot.cs:3784-3799`) and `Main.DiscoR/G/B` for the disco arm
+    /// (`UI/ItemSlot.cs:3785-3826`) and `Main.DiscoR/G/B` for the disco arm
     /// (`:3766-3781`). 1.0 / the boot red when the caller has no live value.
     pub(crate) ess_scale: f32,
     pub(crate) disco: [f32; 3],
     /// `Player.stealth` (`Player.cs:4259`): the `GetItemLight`/`GetAlpha`
-    /// `lightScalar` (`ItemSlot.cs:3760-3800`).
+    /// `lightScalar` (`UI/ItemSlot.cs:3785-3826`).
     pub(crate) stealth: f32,
     /// `Player.shroomiteStealth` / `Player.setVortex`: the
     /// `DrawPlayer_27_HeldItem_ApplyStealthToColor` gates
@@ -1369,7 +1390,7 @@ pub(crate) struct PlayerCompositeState {
     /// `Player.wingFrame` (`Player.cs:1340`) — the animated band the wing
     /// machine (`UpdateWings`) advances.
     pub(crate) wing_frame: i32,
-    /// `ShouldDrawWingsThatAreAlwaysAnimated` (`Player.cs:30737-30748`): the
+    /// `ShouldDrawWingsThatAreAlwaysAnimated` (`Player.cs:31025-31036`): the
     /// `ArmorIDs.Wing.Sets.AlwaysAnimated` styles (22/28/45/34/48/39/40/44)
     /// draw only while airborne and not grappling/floating.
     pub(crate) wing_animated: bool,
@@ -1919,16 +1940,17 @@ pub(crate) const WING_GLOW_IDS: [u16; 7] = [92, 181, 183, 213, 251, 272, 366];
 /// The non-wing `GlowMask` overlays the body/leg/held-item layers read:
 /// `PlayerDrawSet.legsGlowMask` (17/187/199/212/249/250/274/303/306/307,
 /// `PlayerDrawSet.cs:746-806`), the long-coat 363 and held-item 195/218/220,
-/// the Shimmer Cloak's 331 (`PlayerDrawLayers.cs:3926-3977`) and the
+/// the Shimmer Cloak's 331/332 (`PlayerDrawLayers.cs:3926-3977`, `:630-651`)
+/// and the
 /// `Item.glow_mask` sheets of the drawable (non-`noUseGraphic`, `useStyle`/
 /// `holdStyle` non-zero) held items the `PlayerDrawLayers.cs:3499-3510` glow
 /// pass reads: 5/10/36/38/93/98/129/178/194/196/197/198/218/227/234/238/244/
 /// 328/355/372/373 (incl. the 3870 staff's 238, `:3437-3441`). The atlas
 /// packer and `make_player_assets` both walk this list.
-pub(crate) const PLAYER_GLOW_IDS: [u16; 57] = [
+pub(crate) const PLAYER_GLOW_IDS: [u16; 58] = [
     5, 10, 15, 16, 17, 36, 38, 41, 93, 96, 98, 129, 178, 184, 187, 194, 195, 196, 197, 198, 199,
     208, 209, 212, 218, 220, 227, 234, 238, 240, 242, 244, 245, 249, 250, 256, 273, 274, 301, 302,
-    303, 304, 305, 306, 307, 328, 331, 355, 357, 363, 364, 367, 372, 373, 375, 376, 378,
+    303, 304, 305, 306, 307, 328, 331, 332, 355, 357, 363, 364, 367, 372, 373, 375, 376, 378,
 ];
 
 /// Look up a `GlowMask[id]` sheet from [`PlayerAssets::player_glow`].
@@ -2995,7 +3017,7 @@ pub(crate) fn bed_visual_offset(bed_style: u32) -> [f32; 2] {
     }
 }
 
-/// `DrawSittingLegs`' slice geometry (`PlayerDrawLayers.cs:1536-1707`) for one
+/// `DrawSittingLegs`' slice geometry (`DataStructures/PlayerDrawLayers.cs:1585-1756`) for one
 /// leg texture: the per-`legIndex` parameter table (`:1557-1670`) plus the
 /// `num3+1` strip loop (`:1672-1706`). Returns
 /// `(x_offset, y_offset, cell_y, cell_h, source_row)` per strip in draw order
@@ -5764,7 +5786,7 @@ fn hold_item_placement(s: &PlayerCompositeState, dir: f32, w: f32, h: f32) -> ([
     // (`FlipItemLocationAndRotationForGravity`, `:52371-52379`): under reversed
     // gravity the held item mirrors about `Bottom.Y = position.Y + height`
     // and the rotation negates (holdStyle 3 has no flip, `:51207-51215`).
-    if s.grav_dir < 0.0 && s.hold_style != 3 {
+    if s.grav_dir < 0.0 && matches!(s.hold_style, 1 | 2 | 4 | 5 | 6 | 8) {
         rot = -rot;
         loc[1] = pos_y + crate::player::HEIGHT + (pos_y - loc[1]);
         if s.hold_style == 1 && s.item_type == 930 {
@@ -6795,7 +6817,7 @@ fn item_alpha_color(s: &PlayerCompositeState, color: [f32; 4]) -> [f32; 4] {
     ]
 }
 
-/// `ItemSlot.GetItemLight` (`ItemSlot.cs:3760-3801`): the held item's own
+/// `ItemSlot.GetItemLight` (`UI/ItemSlot.cs:3785-3826`): the held item's own
 /// glow tint. 662/663/5444/5450/5643/5128 take `Main.DiscoR/G/B`; the
 /// `ItemIconPulse` set scales every byte channel by `Main.essScale`
 /// (truncated, then re-divided); 58/184/4143 use `essScale*0.25 + 0.75`.
@@ -6849,7 +6871,7 @@ fn held_item_anchor(s: &PlayerCompositeState) -> (f32, [f32; 2], f32) {
         hold_item_placement(s, dir, w, h)
     } else {
         // The per-style held-item placement — `Player.ItemDraw`'s
-        // useStyle branches (`Player.cs:50686-51243`).
+        // useStyle branches (`Player.cs:51382-52107`).
         use_item_placement(s, dir, w, h)
     };
     // `Player.cs:50668` — `ItemCheck_EmitHeldItemLight` mutates the
@@ -8003,12 +8025,23 @@ fn mount_strip(s: &PlayerCompositeState, a: &PlayerAssets, draw_type: u8) -> Opt
                 base[3] * 0.5 + 0.5,
             ];
             if draw_type == 3 {
-                // The local player's name is not threaded into the draw
-                // state (`player_lights`' stand-in: the generic colour path).
+                // `:5820`: `GetFairyQueenWeaponsColorFull(drawPlayer.whoAmI,
+                // ...)` -> `Main.player[whoAmI]`: the dev-name switch reads the
+                // local player's name (`App.player_name`, published each frame
+                // by `set_fairy_player_name`); a non-dev name is the generic
+                // HSL path (`Projectile.cs:21695-21705`).
                 let center = player_center(s);
                 let p = Vec2::new(center[0], center[1]);
                 let fq = crate::mount_dust::fairy_queen_weapons_color_full(
-                    "Player", true, p, p, 0.41, 1.0, 0.15, 1.0, 0.7,
+                    fairy_player_name().unwrap_or("Player"),
+                    true,
+                    p,
+                    p,
+                    0.41,
+                    1.0,
+                    0.15,
+                    1.0,
+                    0.7,
                 );
                 c = [
                     fq.r as f32 / 255.0,
@@ -8023,12 +8056,30 @@ fn mount_strip(s: &PlayerCompositeState, a: &PlayerAssets, draw_type: u8) -> Opt
         _ => {}
     }
     // `Mount.cs:5895-5904`: the `spriteEffects` override — type 7 is never
-    // flipped, type 8 flips only the right-facing front pass. (The Cart
-    // reverse flip needs `velocity.X`, which the draw state does not carry.)
-    let flip = match m.id {
+    // flipped, type 8 flips only the right-facing front pass; then `Cart`
+    // (every `MountData.minecart` row) resets to `playerEffect` and toggles
+    // `FlipHorizontally` when `Math.Sign(drawPlayer.velocity.X) == -direction`.
+    let base_flip = match m.id {
         7 => false,
         8 => dir > 0.0 && draw_type == 2,
         _ => dir < 0.0,
+    };
+    let flip = if row.minecart {
+        let vx_sign = if s.velocity_x > 0.0 {
+            1.0
+        } else if s.velocity_x < 0.0 {
+            -1.0
+        } else {
+            0.0
+        };
+        let player_flip = dir < 0.0;
+        if vx_sign == -dir {
+            !player_flip
+        } else {
+            player_flip
+        }
+    } else {
+        base_flip
     };
     // `Mount.cs:5870-5890`: the `num9` rotation switch — type 7 rides
     // `drawPlayer.fullRotation`; the Drill (8) drawType 0 the outer-ring
@@ -9184,11 +9235,16 @@ fn push_long_coat(
         return;
     }
     let flip = s.facing < 0.0;
+    // `LegacyPlayerRenderer.cs:205-207`: 16_ArmorLongCoat draws inside the
+    // `TorsoPlus/Minus` span, so the seated `torsoOffset` rides the tall
+    // branch too (13_ArmorBackCoat at `:193` sits outside it).
+    let shift = if back { 0.0 } else { seat_drop(s) };
+    let grav_flip = s.grav_dir == -1.0;
     out.push(LayerSprite {
         part,
-        pos: part_pos(s, 0.0, [0.0, 0.0], 0.0),
+        pos: part_pos(s, shift, [0.0, 0.0], 0.0),
         size: [40.0, 56.0],
-        uv: flip_uv(player_frame_uv(&tex, s.leg_frame), flip),
+        uv: flip_uv_v(flip_uv(player_frame_uv(&tex, s.leg_frame), flip), grav_flip),
         color,
         rotation: 0.0,
         dye,
@@ -9198,9 +9254,9 @@ fn push_long_coat(
         if let Some(glow) = player_glow_tex(a, 363) {
             out.push(LayerSprite {
                 part,
-                pos: part_pos(s, 0.0, [0.0, 0.0], 0.0),
+                pos: part_pos(s, shift, [0.0, 0.0], 0.0),
                 size: [40.0, 56.0],
-                uv: flip_uv(player_frame_uv(&glow, s.leg_frame), flip),
+                uv: flip_uv_v(flip_uv(player_frame_uv(&glow, s.leg_frame), flip), grav_flip),
                 color: chicken_bones_robe_glow(s),
                 rotation: 0.0,
                 dye,
@@ -9229,7 +9285,7 @@ fn skin_long_coat_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Laye
         part: PlayerPart::SkinLongCoat,
         pos: part_pos(s, 0.0, [0.0, 0.0], 0.0),
         size: [40.0, 56.0],
-        uv: flip_uv(player_frame_uv(&tex, s.leg_frame), flip),
+        uv: flip_uv_v(flip_uv(player_frame_uv(&tex, s.leg_frame), flip), s.grav_dir == -1.0),
         color,
         rotation: 0.0,
         dye: 0,
@@ -9265,7 +9321,10 @@ fn magilum_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSpri
         part: PlayerPart::Magilum,
         pos: [anchor[0] - 20.0, anchor[1] - 28.0],
         size: [40.0, 56.0],
-        uv: flip_uv(player_frame_uv(&tex, s.body_frame), flip),
+        uv: flip_uv_v(
+            flip_uv(player_frame_uv(&tex, s.body_frame), flip),
+            s.grav_dir == -1.0,
+        ),
         color,
         rotation: s.body_rotation,
         dye: 0,
@@ -9283,20 +9342,33 @@ fn pulley_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSprit
     let mut px = s.position[0] + s.player_size[0] / 2.0 - 9.0 * dir;
     let py;
     let rotation;
+    // `LegacyPlayerRenderer.cs:205-246`: 24_Pulley sits inside the
+    // `TorsoPlus/Minus` span, so `Position.Y` carries the seated `torsoOffset`.
     if s.pulley_dir == 2 {
-        py = s.position[1] + s.player_size[1] / 2.0 + 2.0 * s.grav_dir - 25.0 * s.grav_dir;
+        py = s.position[1] + seat_drop(s) + s.player_size[1] / 2.0 + 2.0 * s.grav_dir
+            - 25.0 * s.grav_dir;
         rotation = 0.0;
     } else {
         px += 10.0 * dir;
-        py = s.position[1] + s.player_size[1] / 2.0 + 2.0 * s.grav_dir - 26.0 * s.grav_dir;
+        py = s.position[1] + seat_drop(s) + s.player_size[1] / 2.0 + 2.0 * s.grav_dir
+            - 26.0 * s.grav_dir;
         rotation = 0.35 * -dir;
     }
     let origin = [tex.w / 2.0, tex.h / 4.0];
+    // XNA rotates about `origin`: the pre-rotation top-left is
+    // `anchor - R(rotation) * origin`.
+    let (sin_r, cos_r) = rotation.sin_cos();
     Some(LayerSprite {
         part: PlayerPart::Pulley,
-        pos: [((px as i32) as f32) - origin[0], ((py as i32) as f32) - origin[1]],
+        pos: [
+            ((px as i32) as f32) - (origin[0] * cos_r - origin[1] * sin_r),
+            ((py as i32) as f32) - (origin[0] * sin_r + origin[1] * cos_r),
+        ],
         size: [tex.w, tex.h / 2.0],
-        uv: flip_uv(strip_uv(&tex, s.pulley_frame, 2), s.facing < 0.0),
+        uv: flip_uv_v(
+            flip_uv(strip_uv(&tex, s.pulley_frame, 2), s.facing < 0.0),
+            s.grav_dir == -1.0,
+        ),
         color: tint(s.light_head, ARMOR_WHITE),
         rotation,
         dye: 0,
@@ -9330,14 +9402,17 @@ fn solar_shield_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<Laye
     // size) and only then `+ solarShieldPos[0]`.
     let center = [
         ((s.position[0] + (s.player_size[0] as i32 / 2) as f32) as i32) as f32,
-        ((s.position[1] + mount_half + (s.player_size[1] as i32 / 2) as f32) as i32) as f32,
+        // `LegacyPlayerRenderer.cs:205-246`: 26_SolarShield sits inside the
+        // `TorsoPlus/Minus` span, so `Position.Y` carries the seated `torsoOffset`.
+        ((s.position[1] + seat_drop(s) + mount_half + (s.player_size[1] as i32 / 2) as f32) as i32)
+            as f32,
     ];
     let p = [center[0] + pos[0], center[1] + pos[1]];
     Some(LayerSprite {
         part: PlayerPart::SolarShield,
         pos: [p[0] - tex.w / 2.0, p[1] - tex.h / 2.0],
         size: [tex.w, tex.h],
-        uv: flip_uv(tex.uv, s.facing < 0.0),
+        uv: flip_uv_v(flip_uv(tex.uv, s.facing < 0.0), s.grav_dir == -1.0),
         color: [1.0, 1.0, 1.0, 127.0 / 255.0],
         rotation,
         dye: 0,
@@ -9362,7 +9437,7 @@ fn frozen_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSprit
         part: PlayerPart::FrozenDebuff,
         pos: [anchor[0] - tex.w / 2.0, anchor[1] - tex.h / 2.0],
         size: [tex.w, tex.h],
-        uv: flip_uv(tex.uv, s.facing < 0.0),
+        uv: flip_uv_v(flip_uv(tex.uv, s.facing < 0.0), s.grav_dir == -1.0),
         color,
         rotation: s.body_rotation,
         dye: 0,
@@ -9383,7 +9458,10 @@ fn ice_barrier_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<Layer
         part: PlayerPart::IceBarrier,
         pos: [anchor[0] - frame.w / 2.0, anchor[1] - frame.h / 2.0],
         size: [tex.w, h],
-        uv: flip_uv(strip_uv(&tex, s.ice_barrier_frame, 12), s.facing < 0.0),
+        uv: flip_uv_v(
+            flip_uv(strip_uv(&tex, s.ice_barrier_frame, 12), s.facing < 0.0),
+            s.grav_dir == -1.0,
+        ),
         color: [1.0, 1.0, 1.0, 1.0],
         rotation: 0.0,
         dye: 0,
@@ -9391,7 +9469,7 @@ fn ice_barrier_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<Layer
 }
 
 /// `DrawPlayer_36_CTG` (`:4051-4127`): the orbiting large-gem ring above the
-/// player. `mouseTextColor` is 255 in the port (no HUD pulse source).
+/// player. `Main.mouseTextColor` is `s.mouse_text_color`.
 fn ctg_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
     if s.shadow != 0.0 || s.owned_large_gems == 0 {
         return Vec::new();
@@ -9433,7 +9511,7 @@ fn ctg_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
         ((s.position[0] + (s.player_size[0] as i32 / 2) as f32) as i32) as f32 - visual_x,
         ((s.position[1] - 38.0 + player_offset) as i32) as f32,
     ];
-    let mouse = 255.0f32;
+    let mouse = s.mouse_text_color;
     let mut out = Vec::new();
     for j in 0..7 {
         if s.owned_large_gems & (1 << j) == 0 {
@@ -9445,8 +9523,12 @@ fn ctg_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
         let Some(gem) = a.gems[j as usize] else {
             continue;
         };
-        let scale = (mouse / 1000.0 + 0.8) * num2;
+        // `PlayerDrawLayers.cs:4120`: `((float)(int)Main.mouseTextColor / 1000f + 0.8f) * num8`.
+        let scale = (mouse as f32 / 1000.0 + 0.8) * num2;
         let p = [center[0] + cs * num3, center[1] + sn * num3];
+        // `new Color(250, 250, 250, Main.mouseTextColor / 2)`: the alpha is the
+        // C# integer division before the byte normalisation.
+        let alpha = ((mouse as i32) / 2) as f32 / 255.0;
         out.push(LayerSprite {
             part: PlayerPart::Ctg,
             pos: [
@@ -9455,7 +9537,7 @@ fn ctg_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
             ],
             size: [gem.w * scale, gem.h * scale],
             uv: gem.uv,
-            color: [250.0 / 255.0, 250.0 / 255.0, 250.0 / 255.0, mouse / 2.0 / 255.0],
+            color: [250.0 / 255.0, 250.0 / 255.0, 250.0 / 255.0, alpha],
             rotation: 0.0,
             dye: 0,
         });
@@ -9643,7 +9725,10 @@ fn front_acc_back_half(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<Lay
         part: PlayerPart::FrontAcc,
         pos: left,
         size: [20.0, 56.0],
-        uv: flip_uv(half_frame_uv(&tex, s.body_frame, true), s.facing < 0.0),
+        uv: flip_uv_v(
+            flip_uv(half_frame_uv(&tex, s.body_frame, true), s.facing < 0.0),
+            s.grav_dir == -1.0,
+        ),
         color: tint(s.light, ARMOR_WHITE),
         rotation: s.body_rotation,
         dye: 0,
@@ -9679,7 +9764,10 @@ fn front_acc_front_half(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<La
         part: PlayerPart::FrontAccFront,
         pos: left,
         size: [20.0, 56.0],
-        uv: flip_uv(half_frame_uv(&tex, s.body_frame, false), s.facing < 0.0),
+        uv: flip_uv_v(
+            flip_uv(half_frame_uv(&tex, s.body_frame, false), s.facing < 0.0),
+            s.grav_dir == -1.0,
+        ),
         color: tint(s.light, ARMOR_WHITE),
         rotation: s.body_rotation,
         dye: 0,
@@ -9746,6 +9834,54 @@ fn front_acc_shimmer_strips(
             } else {
                 PlayerPart::FrontAccFront
             },
+            pos: [base_pos[0] + num2 + i as f32 * num4, base_pos[1]],
+            size: [2.0, 56.0],
+            uv: flip_uv_v(flip_uv(raw_uv, flip), s.grav_dir == -1.0),
+            color: [g(c[0]), g(c[1]), g(c[2]), 0.0],
+            rotation: s.body_rotation,
+            dye: 0,
+        });
+    }
+    out
+}
+
+/// `DrawPlayer_10_BackAcc`'s Shimmer Cloak glitter (`PlayerDrawLayers.cs:630-651`):
+/// `back == 36` loops `bodyFrame.Width / 2` (= 20) times drawing 2-px
+/// `GlowMask[332]` strips over the base `AccBack[36]` sprite at
+/// `vec + (num2 + i * num4, 0)`, source `Rectangle(2i, bodyFrame.Y, 2, 56)`,
+/// tinted `GetImmuneAlpha(GetShimmerGlitterColor(true, i/16f, 0), shadow) *
+/// colorArmorBody.A / 255`. The port's whole-set `apply_shadow` supplies the
+/// `colorArmorBody.A / 255` factor, so the colour carries the `GetImmuneAlpha`
+/// `(1 - shadow)` byte truncation once (RGB, alpha stays 0) — the same form as
+/// [`front_acc_shimmer_strips`].
+fn back_acc_shimmer_strips(
+    s: &PlayerCompositeState,
+    a: &PlayerAssets,
+    base_pos: [f32; 2],
+) -> Vec<LayerSprite> {
+    let Some(glow) = player_glow_tex(a, 332) else {
+        return Vec::new();
+    };
+    let flip = s.facing < 0.0;
+    // `bodyFrame.Width / 2` for the 40-px sheet; `num2`/`num4` reverse the
+    // destination order when the playerEffect flips horizontally.
+    let (num2, num4) = if flip { (38.0f32, -2.0f32) } else { (0.0f32, 2.0f32) };
+    let keep = 1.0 - s.shadow.clamp(0.0, 1.0);
+    let tve = (s.global_time as f64 * 60.0) % 216000.0;
+    let y = s.body_frame as f32 * 56.0;
+    let mut out = Vec::with_capacity(20);
+    for i in 0..20usize {
+        // `GetShimmerGlitterColor(top: true, (float)i / 16f, 0f)`.
+        let x = i as f32 / 16.0;
+        let combined = (x as f64 + tve / 30.0) / 6.0;
+        let hue = (combined as f32) % 1.0;
+        let c = crate::ui::color::hsl_to_rgb(hue as f64, 1.0, 0.5, 255);
+        // `new Color(ToVector4() * 0.5f)` — the truncating 0.5 byte scale,
+        // alpha 0; then the `GetImmuneAlpha` `(1 - shadow)` byte truncation.
+        let g = |ch: u8| ((ch as f32 * 0.5) as u8 as f32 * keep) / 255.0;
+        let raw_uv = sheet_px_uv(&glow, 2.0 * i as f32, y, 2.0, 56.0);
+        out.push(LayerSprite {
+            part: PlayerPart::BackAcc,
             pos: [base_pos[0] + num2 + i as f32 * num4, base_pos[1]],
             size: [2.0, 56.0],
             uv: flip_uv(raw_uv, flip),
@@ -9825,6 +9961,106 @@ fn apply_shadow(layers: &mut [LayerSprite], shadow: f32) {
         l.color[1] *= keep;
         l.color[2] *= keep;
         l.color[3] *= keep;
+    }
+}
+
+/// `PlayerDrawSet.cs:1489-1517`: `if (drawPlayer.socialGhost)` — the ten
+/// body colours (`colorEyeWhites`/`colorEyes`/`colorHair`/`colorHead`/
+/// `colorBodySkin`/`colorShirt`/`colorUnderShirt`/`colorPants`/`colorShoes`/
+/// `colorLegs`) become `Color.Transparent` and the armor-head/body/legs alpha
+/// clamps to `Main.gFade` (the `Wings == 11` arm at `:2144-2150` already
+/// reads the same `main_g_fade` clock). Runs after the `apply_shadow` multiply
+/// like the C# `SetColors` block (`self.color = [0,0,0,0]` holds the
+/// premultiplied-zero rule).
+fn apply_social_ghost(layers: &mut [LayerSprite], s: &PlayerCompositeState) {
+    if !s.social_ghost {
+        return;
+    }
+    let gf = crate::item::main_g_fade(s.global_time) as f32 / 255.0;
+    for l in layers {
+        match l.part {
+            // `PlayerDrawSet.cs:1493`: `colorHair = Color.Transparent`; the
+            // hair-coloured beard rows read `colorHair`.
+            PlayerPart::Beard if crate::id_tables::beard_uses_hair_color(s.beard) => {
+                l.color = [0.0, 0.0, 0.0, 0.0];
+            }
+            // `colorEyeWhites`/`colorEyes`/`colorHair`/`colorHead`/
+            // `colorBodySkin`/`colorShirt`/`colorUnderShirt`/`colorPants`/
+            // `colorShoes`/`colorLegs` -> Transparent.
+            PlayerPart::Head
+            | PlayerPart::EyeWhites
+            | PlayerPart::Eyes
+            | PlayerPart::Hair
+            | PlayerPart::BackHair
+            | PlayerPart::TorsoSkin
+            | PlayerPart::LegsSkin
+            | PlayerPart::BackArmSkin
+            | PlayerPart::BackUnder
+            | PlayerPart::BackUnderArm
+            | PlayerPart::BackSleeve
+            | PlayerPart::Pants
+            | PlayerPart::Shoes
+            | PlayerPart::Shirt
+            | PlayerPart::TorsoUnderShirt
+            | PlayerPart::FrontArmSkin
+            | PlayerPart::FrontArmUnder
+            | PlayerPart::FrontSleeve
+            | PlayerPart::FrontShirt
+            | PlayerPart::FrontShoulderSkin
+            | PlayerPart::FrontShoulderUnder
+            | PlayerPart::FrontShoulderSleeve
+            | PlayerPart::FrontShoulderShirt
+            | PlayerPart::SkinLongCoat
+            | PlayerPart::Eyelid
+            | PlayerPart::HelmetOverlay => l.color = [0.0, 0.0, 0.0, 0.0],
+            // `colorArmorHead`/`colorArmorBody`/`colorArmorLegs` (plus the
+            // accessory/wardrobe layers tinted `colorArmorBody`) -> alpha
+            // clamped to `Main.gFade`.
+            PlayerPart::Helmet
+            | PlayerPart::HelmetGlow
+            | PlayerPart::BackHead
+            | PlayerPart::Pulley
+            | PlayerPart::FaceAcc
+            | PlayerPart::FaceHead
+            | PlayerPart::FaceMask
+            | PlayerPart::FaceFlower
+            | PlayerPart::UnicornHorn
+            | PlayerPart::AngelHalo
+            | PlayerPart::ArmorTorso
+            | PlayerPart::BackShoulderArmor
+            | PlayerPart::BackArmArmor
+            | PlayerPart::FrontArmArmor
+            | PlayerPart::FrontShoulderArmor
+            | PlayerPart::ArmorBackCoat
+            | PlayerPart::ArmorLongCoat
+            | PlayerPart::FrontArmCoat
+            | PlayerPart::FrontShoulderCoat
+            | PlayerPart::BackShoulderCoat
+            | PlayerPart::BackArmCoat
+            | PlayerPart::TorsoCoat
+            | PlayerPart::Wings
+            | PlayerPart::BackAcc
+            | PlayerPart::Backpack
+            | PlayerPart::Tail
+            | PlayerPart::WaistAcc
+            | PlayerPart::HandOffAcc
+            | PlayerPart::HandOnAcc
+            | PlayerPart::Balloon
+            | PlayerPart::BalloonFront
+            | PlayerPart::FrontAcc
+            | PlayerPart::FrontAccFront
+            | PlayerPart::AccShoes
+            | PlayerPart::NeckAcc
+            | PlayerPart::Body71Extra
+            | PlayerPart::Body71LegsExtra
+            | PlayerPart::Shield
+            | PlayerPart::Beard => {
+                if l.color[3] > gf {
+                    l.color[3] = gf;
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -10016,7 +10252,15 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
         s.body_frame,
         body_light,
     ) {
+        // `PlayerDrawLayers.cs:630-651`: ShimmerCloak (back 36) adds its
+        // shimmer-glitter `GlowMask[332]` strips after the base sprite.
+        let strips = if s.back == 36 {
+            back_acc_shimmer_strips(s, a, back.pos)
+        } else {
+            Vec::new()
+        };
         out.push(back);
+        out.extend(strips);
     }
     // `:188` 11_Balloons (outside the torso pair).
     if let Some(bh) = back_head_layer(s, a) {
@@ -10243,6 +10487,7 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
     }
     apply_dye(&mut out, s);
     apply_shadow(&mut out, s.shadow);
+    apply_social_ghost(&mut out, s);
     // `PlayerDrawLayers.cs:2659-2663`: the Velociraptor head-288 mask assigns
     // `Color.Black` AFTER `GetImmuneAlpha(..., shadow)`, so the shadow pass
     // never fades it — restore the opaque colour after the whole-set fold.
@@ -10406,6 +10651,67 @@ mod tests {
         let (loc, _) = hold_item_placement(&s, 1.0, 16.0, 16.0);
         assert!((loc[0] - 126.0).abs() < 1e-6, "{:?}", loc);
         assert!((loc[1] - (200.0 + 10.0 + 30.0 - 2.0 + 2.0)).abs() < 1e-6, "{:?}", loc);
+    }
+
+    /// p01944 — the held-item `gravDir == -1` mirrors (`Player.cs:51160-51168`,
+    /// `:52371-52379`, `:51568-51572`, `:51685-51689`, `:51739-51743`) and the
+    /// useStyle 2/11 integer frame halves (`:51684`, `:51738`).
+    #[test]
+    fn p01944_held_item_gravity_mirror_and_int_frame_halves() {
+        // holdStyle 5 at gravDir -1: y = pos_y + 40 + headgear (2) = 252 is
+        // mirrored about position.Y + height = 252 -> 210.
+        let mut s = state();
+        s.body_frame = 0;
+        s.hold_style = 5;
+        s.grav_dir = -1.0;
+        let (loc, rot) = hold_item_placement(&s, 1.0, 16.0, 16.0);
+        assert!((rot - 0.0).abs() < 1e-6);
+        assert!((loc[0] - 112.0).abs() < 1e-6, "{:?}", loc);
+        assert!((loc[1] - 210.0).abs() < 1e-6, "{:?}", loc);
+        // holdStyle 2 umbrella: y = 210 + 22 = 232 -> 252 + (210 - 232) = 230.
+        s.hold_style = 2;
+        s.item_type = 946;
+        let (loc, _) = hold_item_placement(&s, 1.0, 44.0, 44.0);
+        assert!((loc[0] - 104.0).abs() < 1e-6, "{:?}", loc);
+        assert!((loc[1] - 230.0).abs() < 1e-6, "{:?}", loc);
+        // useStyle 2 with an odd 21x31 frame: int half 10/15, not 10.5/15.5.
+        let mut u = state();
+        u.use_style = 2;
+        u.swing = 0.5;
+        u.front_arm = CompositeArmState {
+            enabled: true,
+            stretch: CompositeStretch::Full,
+            rotation: 0.0,
+        };
+        let (loc, _) = use_item_placement(&u, 1.0, 21.0, 31.0);
+        assert!((loc[0] - 128.0).abs() < 1e-6, "{:?}", loc);
+        assert!((loc[1] - 242.0).abs() < 1e-6, "{:?}", loc);
+        u.grav_dir = -1.0;
+        let (loc, _) = use_item_placement(&u, 1.0, 21.0, 31.0);
+        assert!((loc[0] - 128.0).abs() < 1e-6, "{:?}", loc);
+        assert!((loc[1] - 220.0).abs() < 1e-6, "{:?}", loc);
+        // useStyle 11: x = 120 + (8 + 22 - 10) = 140, y = 231 + 15 - 8 = 238.
+        u.use_style = 11;
+        u.grav_dir = 1.0;
+        let (loc, _) = use_item_placement(&u, 1.0, 21.0, 31.0);
+        assert!((loc[0] - 140.0).abs() < 1e-6, "{:?}", loc);
+        assert!((loc[1] - 238.0).abs() < 1e-6, "{:?}", loc);
+        u.grav_dir = -1.0;
+        let (loc, _) = use_item_placement(&u, 1.0, 21.0, 31.0);
+        assert!((loc[1] - 224.0).abs() < 1e-6, "{:?}", loc);
+        // useStyle 1 default arm at gravDir -1: loc (126, 234) mirrors to
+        // (126, 228) and the 0.75 rotation negates.
+        let mut sw = state();
+        sw.use_style = 1;
+        sw.item_type = 0;
+        sw.swing = 0.2;
+        sw.swing_anim_ticks = 4.0;
+        sw.swing_max_ticks = 20.0;
+        sw.grav_dir = -1.0;
+        let (loc, rot) = use_item_placement(&sw, 1.0, 40.0, 16.0);
+        assert!((loc[0] - 126.0).abs() < 1e-6, "{:?}", loc);
+        assert!((loc[1] - 228.0).abs() < 1e-6, "{:?}", loc);
+        assert!((rot + 0.75).abs() < 1e-6, "{rot}");
     }
 
     /// W4-g67 (folded `01ba6c7a`, research/134 R7) — the umbrella holdStyle-2
@@ -12120,7 +12426,7 @@ mod tests {
         flip.item_type = 425;
         let f = held_item_layers(&flip)[0];
         assert!(f.uv[1] > f.uv[3], "425 flips vertically");
-        // GetItemLight (ItemSlot.cs:3760-3801): the pulse truncates by ess.
+        // GetItemLight (UI/ItemSlot.cs:3785-3826): the pulse truncates by ess.
         let c = get_item_light([1.0, 1.0, 1.0, 1.0], 520, 0.5, [1.0, 0.0, 0.0], 1.0);
         assert!((c[0] - 127.0 / 255.0).abs() < 1e-6, "{c:?}");
         let d = get_item_light([1.0, 1.0, 1.0, 1.0], 662, 1.0, [1.0, 0.5, 0.0], 1.0);
@@ -12862,8 +13168,8 @@ mod tests {
 
     #[test]
     fn the_seated_legs_draw_three_resliced_strips() {
-        // DW-2.1 — `DrawSittingLegs` (`PlayerDrawLayers.cs:1545-1554`,
-        // `:1672-1695`): each leg texture becomes three strips of the
+        // DW-2.1 - `DrawSittingLegs` (`DataStructures/PlayerDrawLayers.cs:1585-1756`,
+        // `:1585-1756`): each leg texture becomes three strips of the
         // standing cell — the 10-px bottom block (cell rows 46..56) fanned
         // +4 px along the facing over two 2-px knee slices (44..46 at +2,
         // 42..44 at +0) — dropped 42 px below the sheet anchor.
@@ -16078,6 +16384,69 @@ mod w5_player_visual_tests {
         assert!((m[0].pos[1] - expect[1]).abs() < 1e-4, "{:?}", m[0].pos);
     }
 
+    /// c20378-c20386 — the seated `torsoOffset` on 26_SolarShield/24_Pulley
+    /// (`LegacyPlayerRenderer.cs:205-246`), the rotated pulley pivot, the
+    /// `FlipVertically` playerEffect under `gravDir == -1` and the CTG
+    /// `Main.mouseTextColor` scale/alpha pulse (`PlayerDrawLayers.cs:4120`).
+    #[test]
+    fn c20378_c20386_seat_drop_pulley_pivot_grav_flip_and_ctg_pulse() {
+        let mut a = base_assets();
+        a.pulley = tex(24.0, 48.0);
+        a.solar_shields[0] = tex(40.0, 40.0);
+        a.frozen = tex(40.0, 56.0);
+        a.ice_barrier = tex(40.0, 672.0);
+        a.gems[0] = tex(16.0, 16.0);
+        let mut s = base();
+        // Seated solar shield: centre y = (int)(200 + (-4) + 21) = 217.
+        s.solar_shields = 1;
+        s.sitting = true;
+        s.seat_y_offset = -4;
+        let solar = solar_shield_layer(&s, &a).expect("solar shield");
+        assert!((solar.pos[1] - 197.0).abs() < 1e-6, "{:?}", solar.pos);
+        // Pulley dir 1: rotation -0.35; TL = anchor - R(rot) * origin.
+        s.sitting = false;
+        s.pulley = true;
+        s.pulley_dir = 1;
+        let p = pulley_layer(&s, &a).expect("pulley");
+        let rot = 0.35f32 * -1.0;
+        let (sn, cs) = rot.sin_cos();
+        let want = [
+            111.0 - (12.0 * cs - 12.0 * sn),
+            197.0 - (12.0 * sn + 12.0 * cs),
+        ];
+        assert!((p.pos[0] - want[0]).abs() < 1e-4, "{:?} vs {want:?}", p.pos);
+        assert!((p.pos[1] - want[1]).abs() < 1e-4, "{:?} vs {want:?}", p.pos);
+        // Seated pulley dir 2: py = 200 - 4 + 21 + 2 - 25 = 194.
+        s.pulley_dir = 2;
+        s.sitting = true;
+        let ps = pulley_layer(&s, &a).expect("seated pulley");
+        assert_eq!(ps.pos, [89.0, 182.0]);
+        // gravDir -1: frozen/ice barrier quads mirror vertically.
+        s.pulley = false;
+        s.sitting = false;
+        s.frozen = true;
+        s.grav_dir = -1.0;
+        let frozen_uv = a.frozen.unwrap().uv;
+        let fr = frozen_layer(&s, &a).expect("frozen");
+        assert_eq!(fr.uv, flip_uv_v(frozen_uv, true));
+        s.ice_barrier = true;
+        let ice_tex = a.ice_barrier.unwrap();
+        let ice = ice_barrier_layer(&s, &a).expect("ice barrier");
+        assert_eq!(ice.uv, flip_uv_v(strip_uv(&ice_tex, 0, 12), true));
+        // CTG gems read mouse_text_color: scale + integer /2 alpha.
+        s.frozen = false;
+        s.ice_barrier = false;
+        s.grav_dir = 1.0;
+        s.owned_large_gems = 1;
+        s.mouse_text_color = 255;
+        let g255 = ctg_layers(&s, &a);
+        assert!((g255[0].color[3] - 127.0 / 255.0).abs() < 1e-6, "{:?}", g255[0].color);
+        s.mouse_text_color = 190;
+        let g190 = ctg_layers(&s, &a);
+        assert!((g190[0].color[3] - 95.0 / 255.0).abs() < 1e-6, "{:?}", g190[0].color);
+        assert!(g190[0].size[0] < g255[0].size[0], "scale pulses with mouseTextColor");
+    }
+
     /// F464 c2174 (a01-053, a16-207) — `PlayerDrawLayers.cs:2642-2671`: the
     /// eyelid is one full 40x56 frame of the 40x168 sheet (`Frame(1,3)`),
     /// not a 56/3-tall quad, and its `(0, headgear - 2)` shift and vertical
@@ -16397,6 +16766,15 @@ mod w5_player_visual_tests {
         let glow = legs_glow(130, [1.0, 1.0, 1.0], 255).expect("legs 130 glow");
         assert_eq!(glow.0, 187);
         assert_eq!(glow.1, [252.0 / 255.0, 252.0 / 255.0, 252.0 / 255.0, 0.0]);
+        // c20213/c20214/c20215 — legs 222 glow pulses as (mouseTextColor/255)^2.
+        let g222 = legs_glow(222, [1.0, 1.0, 1.0], 128).expect("legs 222 glow");
+        assert_eq!(g222.0, 303);
+        let n222 = (128.0f32 / 255.0) * (128.0f32 / 255.0);
+        assert!((g222.1[0] - n222).abs() < 1e-6 && (g222.1[3] - n222).abs() < 1e-6);
+        // c20204/c20205/c20206 — hair 163 offset is `(0,-2) * Directions`.
+        assert_eq!(hair_draw_offset(163, false, 1.0, 1.0), [0.0, -2.0]);
+        assert_eq!(hair_draw_offset(163, false, 1.0, -1.0), [0.0, 2.0]);
+        assert_eq!(hair_draw_offset(164, false, -1.0, -1.0), [2.0, 0.0]);
         // 112/130 override the leg-armor tint with the grey byte.
         let mut s = base();
         s.light_legs = [0.5, 0.5, 0.5];

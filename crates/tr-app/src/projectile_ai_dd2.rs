@@ -1195,9 +1195,18 @@ pub(crate) fn ai_book_staff_storm(
         d.no_gravity = true;
     }
     // `:71534-71561` — the three gore gates: 1-in-5, 1-in-7, 1-in-7.
-    for (branch, gate) in [5i32, 7, 7].into_iter().enumerate() {
-        if rng.next_range(0, gate) == 0 {
-            gore_1007_1008(p, world, rng, gore.as_deref_mut(), branch as u8);
+    for (gate, time_left, alpha, add_vx) in
+        [(5i32, 60, 50, true), (7, 0, 80, false), (7, 0, 80, false)]
+    {
+        if let Some(g) = gore.as_deref_mut() {
+            // Live path: the wave-E site row owns the gate draw, the
+            // NextVector2Square pair, the SelectRandom type, the NewGore
+            // internals (incl. SpecialAI == 3) and the post-writes.
+            crate::projectile_gore_e::book_storm_gore(
+                p, gate, time_left, alpha, add_vx, g, rng, world,
+            );
+        } else if rng.next_range(0, gate) == 0 {
+            gore_1007_1008(p, world, rng, None, 0);
         }
     }
 }

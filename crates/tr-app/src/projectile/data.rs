@@ -8613,6 +8613,15 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 kind,
                 BALL_O_HURT | BLUE_MOON | SUNFURY | DAO_OF_POW | THE_MEATBALL
                     | FLOWER_POW | DRIPPLER_FLAIL | MACE | FLAMING_MACE
+            )
+            // c17471 — the 29 remaining C# `netImportant = true` arms; all are
+            // row-less today (`proj_data` returns None until their rows land),
+            // so the clause is latent and completes the C# 295-kind census.
+            || matches!(
+                kind,
+                111 | 112 | 334 | 353 | 765 | 816 | 821 | 825 | 854 | 858 | 859
+                    | 860 | 861 | 875 | 884 | 890 | 891 | 897 | 899 | 900 | 958
+                    | 959 | 960 | 998 | 1003 | 1004 | 1027 | 1095 | 1096
             ),
         ignore_water: ((minion || sentry)
             && !matches!(
@@ -8743,9 +8752,9 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             || matches!(kind, FAIRY_QUEEN_MAGIC_ITEM_SHOT | CONSTELLATION_STAR)
             // W4-d18 tail: the friendly Insanity shadow (`:9137`) sets
             // `ignoreWater = true`; the Foxsparks flames (1106) do NOT
-            // (`:10303-10315` has no line). PROJ-171 retire: the 978
-            // Volcano's `ignoreWater` term (`:9260`) is DROPPED with its
-            // row (keep-d12c — d12c's 9e668d0f0 owns the 978 overlay).
+            // (`:10303-10315` has no line). The 978 Volcano keeps its
+            // `ignoreWater` term above (`|| kind == VOLCANO`; keep-d12c;
+            // `Projectile.cs:9314`).
             || kind == INSANITY_SHADOW_FRIENDLY
             // W4-d18: the multisegment pets' `ignoreWater = true`
             // (`Projectile.cs:8482`/`:8504`/`:8539`).
@@ -8953,6 +8962,16 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                     | NEBULA_BLAZE_1 | SPIRIT_FLAME | SKY_FRACTURE | 714
                     | SPARKLE_GUITAR | DEERCLOPS_ICE_SPIKE | DEERCLOPS_ICE_CHUNK
                     | SHADOW_HAND | CASCADE_EXPLOSION
+            )
+            // c17472/c17473 — the 15 remaining C# `ignoreWater = true` hostile
+            // kinds (`Projectile.cs:3437`/`:3494`/`:3815`/`:3940`/`:4017`/
+            // `:4929`/`:5108`/`:5127`/`:5140`/`:6450`/`:6460`/`:6608`/`:6830`/
+            // `:7315`/`:7837`); all are row-less today (`proj_data` returns
+            // None until their rows land), listed to complete the C# census.
+            || matches!(
+                kind,
+                257 | 261 | 288 | 300 | 306 | 408 | 437 | 439 | 440 | 592 | 593
+                    | 611 | 631 | 682 | 756
             ),
         // The aiStyle-67 summon rows set `decidesManualFallThrough`
         // (`:4767`/`:7825`/`:8092`/`:8106`/`:8120`); the pirates/frog's arm
@@ -9788,11 +9807,11 @@ pub const MINION_TARGETING_FEATURE: &[u16] = &[
     1025,
 ];
 
-/// `Main.projFrames` (`Main.cs:1223` — the array `Initialize_TileAndNPCData1`
+/// `Main.projFrames` (`Main.cs:1322` — the array `Initialize_TileAndNPCData1`
 /// fills with 1 for every id at `Main.cs:8725-8728` and overrides per kind at
 /// `:8729-9013` in 1.4.6.2): the vertical frame count the draw slices
 /// `Projectile_<id>.xnb` by. The table carries the COMPLETE C# override set
-/// (284 ids; F150 c1878 closed the 112 omissions — 191-194, 313, 951, 1022,
+/// (284 ids; F150 c1878 closed the 109 omissions — 191-194, 313, 951, 1022,
 /// 1093/1112, 1118, …), so every id C# omits reads the init 1 as the source
 /// does.
 pub(crate) const fn proj_frames(kind: u16) -> u32 {
@@ -10036,7 +10055,7 @@ pub(crate) const fn proj_frames(kind: u16) -> u32 {
         // (`Projectile.cs:68948-68955`) wraps at `projFrames`.
         LIGHTNING_AURA_1 | LIGHTNING_AURA_2 => 6,
         LIGHTNING_AURA_3 => 8,
-        // The dungeon-debris trio's 3-frame sheets (`Main.cs:8445-8447`) —
+        // The dungeon-debris trio's 3-frame sheets (`Main.cs:8731-8733`) —
         // `AI_010`'s first-tick frame roll (`Projectile.cs:57946`) picks the
         // row and the per-frame rotation (`:58073-58086`) spins it.
         BLUE_DUNGEON_DEBRIS | GREEN_DUNGEON_DEBRIS | PINK_DUNGEON_DEBRIS => 3,
@@ -10094,7 +10113,7 @@ pub(crate) const fn proj_frames(kind: u16) -> u32 {
         // it, back to frame 1.
         861 => 4,
         // W4-d17 (canonical, research/114 §1c) — the Release Doves (851) /
-        // Release Lantern (855) 4-frame sheets (`Main.cs:8657`/`:8660`):
+        // Release Lantern (855) 4-frame sheets (`Main.cs:8943`/`:8946`):
         // `AI_166_Dove`'s frame machine wraps at 4 (`Projectile.cs:47556`).
         // c39's rows omitted the sheet count (the draw would use 1 frame).
         RELEASE_DOVES | RELEASE_LANTERN => 4,
@@ -10200,7 +10219,7 @@ pub(crate) const fn proj_frames(kind: u16) -> u32 {
         // W4-d80 — the Phantom Phoenix's 8-frame sheet (`Main.cs:8456`) —
         // `frame = frameCounter / 5` (`Projectile.cs:55841`).
         PHANTOM_PHOENIX => 8,
-        // F150 (c1878) — the remaining 112 `Main.projFrames` overrides
+        // F150 (c1878) — the remaining 109 `Main.projFrames` overrides
         // (`Main.cs:8729-9013`, 1.4.6.2) the table omitted: the minion/pet
         // rows (111/112/127/191-194/208-210/236/266-276/313/314/317/319/
         // 321/324/334/353/373/375/377/387-398/407/423/467/468/492/499/533/
@@ -10238,7 +10257,7 @@ pub(crate) const fn proj_frames(kind: u16) -> u32 {
     }
 }
 
-/// `Main.projPet` (`Main.cs:8728-8852`) — the pet/light-pet projectile set.
+/// `Main.projPet` (`Main.cs:9014-9138`) — the pet/light-pet projectile set.
 /// The `SendData(27)` relay's flag3 section-cull exemption reads it
 /// (`NetMessage.cs:1777`); the whole 125-row census lands verbatim (the
 /// array is zero-initialised and only these writes set it true — the other
@@ -10378,7 +10397,7 @@ mod tests {
     use super::*;
 
     /// I2-2 re-review — the `ProjectileID.BloodShot` (811) `SetDefaults` arm
-    /// (`Projectile.cs:7925-7938`): 10x10, aiStyle 1, alpha 255,
+    /// (`Projectile.cs:7970-7983`): 10x10, aiStyle 1, alpha 255,
     /// `penetrate = -1`, hostile (the `friendly=false`/`hostile=true` pair);
     /// `tileCollide` stays true (only the 814 sibling clears it) and the
     /// stock 3600 life / scale 1 stand. The 811 AI/draw arms
@@ -10388,13 +10407,13 @@ mod tests {
     fn i2_2_the_blood_shot_811_row_matches_set_defaults() {
         assert_eq!(BLOOD_SHOT, 811, "ProjectileID.BloodShot");
         let d = proj_data(BLOOD_SHOT).expect("the 811 row");
-        assert_eq!((d.w, d.h), (10.0, 10.0), "(:7927-7928)");
-        assert_eq!(d.ai_style, 1, "(:7929)");
-        assert_eq!(d.alpha, 255, "(:7930)");
-        assert_eq!(d.penetrate, -1, "(:7931)");
-        assert!(d.tile_collide, "814-only (:7933-7935); 811 keeps the stock true");
-        assert_eq!(d.time_left, TIME_LEFT_DEFAULT, "the stock :787 life");
-        assert_eq!(d.scale, 1.0, "the stock :785");
+        assert_eq!((d.w, d.h), (10.0, 10.0), "(:7972-7973)");
+        assert_eq!(d.ai_style, 1, "(:7974)");
+        assert_eq!(d.alpha, 255, "(:7975)");
+        assert_eq!(d.penetrate, -1, "(:7976)");
+        assert!(d.tile_collide, "814-only (:7979-7981); 811 keeps the stock true");
+        assert_eq!(d.time_left, TIME_LEFT_DEFAULT, "the stock :802 life");
+        assert_eq!(d.scale, 1.0, "the stock :800");
         assert_eq!(d.extra_updates, 0, "no AI-arm bonus update");
         assert!(!d.arrow && !d.trap, "no arrow/trap override");
     }
@@ -10436,7 +10455,7 @@ mod tests {
         for k in [99, 727, 1013, 1014, 1053, 1054, 1055, 1057, 811, 814] {
             assert!(proj_hostile(k), "multi-kind arm {k}");
         }
-        // Friendly staples read false (the `hostile = false` reset `:764`).
+        // Friendly staples read false (the `hostile = false` reset `:779`).
         for k in [0, 1, 2, 14, 602, 651, 1006] {
             assert!(!proj_hostile(k), "friendly kind {k}");
         }
@@ -10444,7 +10463,7 @@ mod tests {
         assert!(!proj_hostile(u16::MAX));
     }
 
-    /// W4-g52 — the `Main.projPet` census (`Main.cs:8728-8852`): all 125
+    /// W4-g52 — the `Main.projPet` census (`Main.cs:9014-9138`): all 125
     /// `= true` write sites, and nothing else. The boundary kinds pin the
     /// gaps (12 is flag3 by its own type test, NOT a pet; 72/18/500/650 are
     /// the `Player.cs:48561` companion special-cases, not `projPet` rows).
@@ -10465,7 +10484,7 @@ mod tests {
             assert_eq!(
                 proj_pet(k),
                 ROWS.contains(&k),
-                "projPet[{k}] vs Main.cs:8728-8852"
+                "projPet[{k}] vs Main.cs:9014-9138"
             );
         }
         assert!(!proj_pet(12), "type 12 is flag3 by its own arm, not projPet");
@@ -10522,8 +10541,8 @@ mod tests {
 
     #[test]
     fn the_damage_class_flags_match_the_set_defaults_census() {
-        // W3-i11 — the per-hit crit block's class flags (`Projectile.cs:751-
-        // 753` reset false, the per-type `this.melee/ranged/magic = true`
+        // W3-i11 — the per-hit crit block's class flags (`Projectile.cs:766-
+        // 768` reset false, the per-type `this.melee/ranged/magic = true`
         // writes + the DefaultTo* helpers). The whip sets NONE.
         let flags = |k: u16| {
             let d = proj_data(k).expect("a row");
@@ -10544,7 +10563,7 @@ mod tests {
             assert_eq!(flags(k), (false, true, false), "kind {k}");
         }
         // W4-d78 batch 2 — the Kill child-spawn family's ranged kinds
-        // (246/249 `:3295`/`:3320`, 1124 `:10523`).
+        // (246/249 `:3329`/`:3354`, 1124 `:10523`).
         for k in [STYNGER, STYNGER_SHRAPNEL, BONE_SHARD] {
             assert_eq!(flags(k), (false, true, false), "kind {k}");
         }
@@ -10566,9 +10585,9 @@ mod tests {
         assert_eq!(flags(145), (false, false, false));
         assert_eq!(flags(1088), (false, false, false));
         // W4-d18 — the seven solution sprays set none either
-        // (`:2350-2397`/`DefaultToSpray` `:10691-10702`).
+        // (`:2350-2397`/`DefaultToSpray` `:10747-10758`).
         // W4-d1 retire (the spray compose) — the seven solution sprays set
-        // none either (`:2350-2397`/`DefaultToSpray` `:10691-10702`).
+        // none either (`:2350-2397`/`DefaultToSpray` `:10747-10758`).
         for k in (146..=149).chain(1015..=1017) {
             assert_eq!(flags(k), (false, false, false), "kind {k}");
         }
@@ -10583,7 +10602,7 @@ mod tests {
         assert_eq!(flags(SKY_FRACTURE), (false, false, true));
         assert_eq!(flags(LAST_PRISM), (false, false, true));
         assert_eq!(flags(LEAF), (false, false, true));
-        // W4-d78 batch 2 — the Arcanum's death shard (620, `:6687`).
+        // W4-d78 batch 2 — the Arcanum's death shard (620, `:6728`).
         assert_eq!(flags(NEBULA_ARCANUM_EXPLOSION_SHOT_SHARD), (false, false, true));
         // The melee families: yoyos (DefaultToYoyo), flails (DefaultToFlail),
         // the boomerangs, the sword beams, the yoyo on-hit shots.
@@ -10606,50 +10625,50 @@ mod tests {
     }
 
     /// The Nebula Arcanum family's `SetDefaults` census (`Projectile.cs
-    /// :6644-6690`) — the 617 bolt, its 618 subshot and the 620 death shard.
+    /// :6685-6731`) — the 617 bolt, its 618 subshot and the 620 death shard.
     /// W4-d78's Kill arm (`:72278-72373`) resizes the 617 to its 176 box,
     /// sweeps the keyed 618s and spawns the 620 fans; all three rows are the
     /// spawns' only gate (`spawn_with_data` declines rowless kinds), so this
     /// pins every ported field against the source.
     #[test]
     fn the_nebula_arcanum_family_rows_are_verbatim() {
-        // `:6644-6657` — 617: 32x32, aiStyle 118, friendly, alpha 255,
-        // `ignoreWater` (`:6651`), magic, penetrate 3, local immunity 8.
+        // `:6685-6698` — 617: 32x32, aiStyle 118, friendly, alpha 255,
+        // `ignoreWater` (`:6692`), magic, penetrate 3, local immunity 8.
         let bolt = proj_data(NEBULA_ARCANUM).expect("the 617 row");
         assert_eq!((bolt.w, bolt.h), (32.0, 32.0));
-        assert_eq!(bolt.ai_style, 118, ":6648");
-        assert_eq!(bolt.penetrate, 3, ":6654");
-        assert_eq!(bolt.time_left, TIME_LEFT_DEFAULT, "the stock :787");
-        assert!(bolt.tile_collide, "the stock :775");
+        assert_eq!(bolt.ai_style, 118, ":6689");
+        assert_eq!(bolt.penetrate, 3, ":6695");
+        assert_eq!(bolt.time_left, TIME_LEFT_DEFAULT, "the stock :802");
+        assert!(bolt.tile_collide, "the stock :790");
         assert!(!bolt.arrow && !bolt.trap);
-        assert_eq!(bolt.alpha, 255, ":6650");
-        assert!(bolt.ignore_water, ":6651");
-        assert!(bolt.uses_local_immunity && bolt.local_hit_cooldown == 8, ":6655-6656");
-        assert!(bolt.magic && !bolt.melee && !bolt.ranged, ":6653");
+        assert_eq!(bolt.alpha, 255, ":6691");
+        assert!(bolt.ignore_water, ":6692");
+        assert!(bolt.uses_local_immunity && bolt.local_hit_cooldown == 8, ":6696-6697");
+        assert!(bolt.magic && !bolt.melee && !bolt.ranged, ":6694");
         assert!(!bolt.minion && !bolt.sentry);
-        // `:6658-6670` — 618: tileCollide false, 18x30, aiStyle 119,
+        // `:6699-6711` — 618: tileCollide false, 18x30, aiStyle 119,
         // penetrate -1, timeLeft 420, magic, local immunity 20.
         let sub = proj_data(NEBULA_ARCANUM_SUBSHOT).expect("the 618 row");
         assert_eq!((sub.w, sub.h), (18.0, 30.0));
-        assert_eq!(sub.ai_style, 119, ":6663");
-        assert_eq!(sub.penetrate, -1, ":6664");
-        assert_eq!(sub.time_left, 420, ":6665");
-        assert!(!sub.tile_collide, ":6660");
-        assert_eq!(sub.alpha, 0, "the stock :779 — no alpha write");
-        assert!(!sub.ignore_water, ":6658-6670 sets none");
-        assert!(sub.uses_local_immunity && sub.local_hit_cooldown == 20, ":6668-6669");
-        assert!(sub.magic && !sub.melee && !sub.ranged, ":6666");
-        // `:6681-6690` — 620: 8x8, aiStyle 29, alpha 255, magic,
+        assert_eq!(sub.ai_style, 119, ":6704");
+        assert_eq!(sub.penetrate, -1, ":6705");
+        assert_eq!(sub.time_left, 420, ":6706");
+        assert!(!sub.tile_collide, ":6701");
+        assert_eq!(sub.alpha, 0, "the stock :794 — no alpha write");
+        assert!(!sub.ignore_water, ":6699-6711 sets none");
+        assert!(sub.uses_local_immunity && sub.local_hit_cooldown == 20, ":6709-6710");
+        assert!(sub.magic && !sub.melee && !sub.ranged, ":6707");
+        // `:6722-6731` — 620: 8x8, aiStyle 29, alpha 255, magic,
         // penetrate 1; the stock tileCollide true / 3600 life.
         let shard = proj_data(NEBULA_ARCANUM_EXPLOSION_SHOT_SHARD).expect("the 620 row");
         assert_eq!((shard.w, shard.h), (8.0, 8.0));
-        assert_eq!(shard.ai_style, 29, ":6685");
-        assert_eq!(shard.penetrate, 1, ":6688");
-        assert_eq!(shard.time_left, TIME_LEFT_DEFAULT, "the stock :787");
-        assert!(shard.tile_collide, "the stock :775");
-        assert_eq!(shard.alpha, 255, ":6686");
-        assert!(!shard.ignore_water, ":6681-6690 sets none");
-        assert!(shard.magic && !shard.melee && !shard.ranged, ":6687");
+        assert_eq!(shard.ai_style, 29, ":6726");
+        assert_eq!(shard.penetrate, 1, ":6729");
+        assert_eq!(shard.time_left, TIME_LEFT_DEFAULT, "the stock :802");
+        assert!(shard.tile_collide, "the stock :790");
+        assert_eq!(shard.alpha, 255, ":6727");
+        assert!(!shard.ignore_water, ":6722-6731 sets none");
+        assert!(shard.magic && !shard.melee && !shard.ranged, ":6728");
         assert!(!shard.uses_local_immunity && shard.local_hit_cooldown == -2);
         // The spawns' data gate: all three pack their sheets.
         for k in [NEBULA_ARCANUM, NEBULA_ARCANUM_SUBSHOT, NEBULA_ARCANUM_EXPLOSION_SHOT_SHARD] {
@@ -10657,9 +10676,9 @@ mod tests {
         }
     }
 
-    /// W4-d18 — the seven solution-spray rows (`Projectile.cs:2350-2397`
-    /// the four 146-149 blocks, `:9633-9636` → `DefaultToSpray`
-    /// `:10691-10702` for 1015-1017): every block is the 145 shape
+    /// W4-d18 — the seven solution-spray rows (`Projectile.cs:2373-2432`
+    /// the five 145-149 blocks, `:9687-9690` → `DefaultToSpray`
+    /// `:10747-10758` for 1015-1017): every block is the 145 shape
     /// verbatim — 6x6, aiStyle 31, penetrate −1, the stock 3600 life (the
     /// arm caps it at 133), extraUpdates 2, tileCollide false, alpha 255,
     /// ignoreWater true, NO class flag, NO immunity pair. WRITTEN NOT RUN
@@ -10674,12 +10693,8 @@ mod tests {
             assert_eq!(d.time_left, 3600, "kind {k} stock life");
             assert_eq!(d.extra_updates, 2, "kind {k} extraUpdates");
             assert!(!d.tile_collide, "kind {k} tileCollide false");
-            assert!(d.ignore_water, "kind {k} ignoreWater (`:2358`/`:10701`)");
-            assert_eq!(d.alpha, 255, "kind {k} alpha (`:2356`/`:10697`)");
-            assert!(!d.uses_local_immunity && !d.uses_id_static_immunity, "kind {k} stock immunity");
-            assert!(!d.melee && !d.ranged && !d.magic, "kind {k} no class flag");
-            assert!(d.ignore_water, "kind {k} ignoreWater (`:2360`/`:10701`)");
-            assert_eq!(d.alpha, 255, "kind {k} alpha (`:2356`/`:10697`)");
+            assert!(d.ignore_water, "kind {k} ignoreWater (`:2373-2432`/`:10747-10758`)");
+            assert_eq!(d.alpha, 255, "kind {k} alpha (`:2373-2432`/`:10747-10758`)");
             assert!(!d.uses_local_immunity && !d.uses_id_static_immunity, "kind {k} stock immunity");
             assert!(!d.melee && !d.ranged && !d.magic, "kind {k} no class flag");
             assert!(!d.arrow && !d.trap, "kind {k} no arrow/trap flag");
@@ -10692,30 +10707,30 @@ mod tests {
     }
 
     /// W4-e7 lane 23 — the Snapping Stone strike effect rows
-    /// (`Projectile.cs:10491-10503`/`:10611-10635`): 10×10, aiStyle 0,
+    /// (`Projectile.cs:10547-10559`/`:10667-10691`): 10×10, aiStyle 0,
     /// stock penetrate 1, tileCollide false, timeLeft 2, local-immunity 60;
     /// 1121 ranged, 1131 melee, 1132 no class. WRITTEN NOT RUN (code-only).
     #[test]
     fn w4_e7_the_snapping_stone_effect_rows_match_set_defaults() {
         for k in [SNAPPING_STONE_EFFECT, SNAPPING_STONE_MELEE_EFFECT, SNAPPING_STONE_SUMMON_EFFECT] {
             let d = proj_data(k).expect("the strike effect row");
-            assert_eq!((d.w, d.h), (10.0, 10.0), "kind {k} (:10493-10494)");
-            assert_eq!(d.ai_style, 0, "kind {k} — the :778 reset, no AI arm");
-            assert_eq!(d.penetrate, 1, "kind {k} — the stock :774");
-            assert_eq!(d.time_left, 2, "kind {k} (:10499)");
-            assert!(!d.tile_collide, "kind {k} (:10495)");
-            assert!(d.uses_local_immunity, "kind {k} (:10497)");
-            assert_eq!(d.local_hit_cooldown, 60, "kind {k} (:10498)");
+            assert_eq!((d.w, d.h), (10.0, 10.0), "kind {k} (:10549-10550)");
+            assert_eq!(d.ai_style, 0, "kind {k} — the :793 reset, no AI arm");
+            assert_eq!(d.penetrate, 1, "kind {k} — the stock :789");
+            assert_eq!(d.time_left, 2, "kind {k} (:10555)");
+            assert!(!d.tile_collide, "kind {k} (:10551)");
+            assert!(d.uses_local_immunity, "kind {k} (:10553)");
+            assert_eq!(d.local_hit_cooldown, 60, "kind {k} (:10554)");
             assert!(!d.uses_id_static_immunity, "kind {k}");
-            assert_eq!(d.alpha, 0, "kind {k} — the stock :779");
-            assert_eq!(d.scale, 1.0, "kind {k} — the stock :785");
+            assert_eq!(d.alpha, 0, "kind {k} — the stock :794");
+            assert_eq!(d.scale, 1.0, "kind {k} — the stock :800");
         }
-        assert_eq!(proj_data(SNAPPING_STONE_EFFECT).unwrap().ranged, true, "(:10500)");
+        assert_eq!(proj_data(SNAPPING_STONE_EFFECT).unwrap().ranged, true, "(:10556)");
         assert_eq!(proj_data(SNAPPING_STONE_EFFECT).unwrap().melee, false);
-        assert_eq!(proj_data(SNAPPING_STONE_MELEE_EFFECT).unwrap().melee, true, "(:10620)");
+        assert_eq!(proj_data(SNAPPING_STONE_MELEE_EFFECT).unwrap().melee, true, "(:10676)");
         assert_eq!(proj_data(SNAPPING_STONE_MELEE_EFFECT).unwrap().ranged, false);
         let summon = proj_data(SNAPPING_STONE_SUMMON_EFFECT).unwrap();
-        assert!(!summon.melee && !summon.ranged && !summon.magic, "(:10624-10635) sets none");
+        assert!(!summon.melee && !summon.ranged && !summon.magic, "(:10680-10691) sets none");
     }
     /// S1-E-21h d75 part 5 — the 502 Meowmere row (`Projectile.cs:5769-5779`):
     /// the verbatim `SetDefaults` arm — 16x16, aiStyle 8, `penetrate = 5`,
@@ -10726,10 +10741,10 @@ mod tests {
         assert_eq!((d.w, d.h), (16.0, 16.0));
         assert_eq!(d.ai_style, 8);
         assert_eq!(d.penetrate, 5);
-        assert!(d.melee, "`:5738`");
+        assert!(d.melee, "`:5775`");
         assert!(!d.ranged && !d.magic);
-        assert!(d.uses_local_immunity, "`:5740`");
-        assert_eq!(d.local_hit_cooldown, 10, "`:5741`");
+        assert!(d.uses_local_immunity, "`:5777`");
+        assert_eq!(d.local_hit_cooldown, 10, "`:5778`");
         assert!(!d.uses_id_static_immunity);
         // The stock reset the arm never overrides.
         assert_eq!(d.time_left, TIME_LEFT_DEFAULT);
@@ -10763,11 +10778,11 @@ mod tests {
             assert_eq!((d.w, d.h), (box_size, box_size), "kind {kind}");
             assert_eq!(d.ai_style, 3, "kind {kind}");
             assert_eq!(d.penetrate, -1, "kind {kind}");
-            assert!(d.melee, "kind {kind}: `:10013`/`:10029`/`:10054`");
+            assert!(d.melee, "kind {kind}: `:10066`/`:10082`/`:10107`");
             assert!(!d.ranged && !d.magic, "kind {kind}");
             assert!(d.uses_local_immunity, "kind {kind}");
             assert_eq!(d.local_hit_cooldown, 10, "kind {kind}");
-            assert!(d.net_important, "kind {kind}: `:10014`/`:10030`/`:10055`");
+            assert!(d.net_important, "kind {kind}: `:10067`/`:10083`/`:10108`");
             // The stock reset the arms never override.
             assert_eq!(d.time_left, TIME_LEFT_DEFAULT, "kind {kind}");
             assert_eq!(d.extra_updates, 0, "kind {kind}");
@@ -10790,21 +10805,21 @@ mod tests {
 
     /// W4-g2 reconciliation — the four sibling rows the first census missed
     /// (`163-projectile-rowless-kinds-w4-g2.md` "Recorded gaps"): the melee
-    /// 228/732 (`Projectile.cs:3144`/`:7713`) and the magic 239/294
-    /// (`:3214`/`:3844`). WRITTEN NOT RUN (code-only mode).
+    /// 228/732 (`Projectile.cs:3178`/`:7757`) and the magic 239/294
+    /// (`:3248`/`:3878`). WRITTEN NOT RUN (code-only mode).
     #[test]
     fn the_w4_g2_sibling_class_flags_are_census_complete() {
         let flags = |k: u16| {
             let d = proj_data(k).expect("a row");
             (d.melee, d.ranged, d.magic)
         };
-        // The Partisan's spore cloud 228: melee (`:3144`), no ranged/magic.
+        // The Partisan's spore cloud 228: melee (`:3178`), no ranged/magic.
         assert_eq!(flags(CHLOROPHYTE_SPORE_CLOUD), (true, false, false));
-        // The Thunder Spear's bolt 732: melee (`:7713`).
+        // The Thunder Spear's bolt 732: melee (`:7757`).
         assert_eq!(flags(THUNDER_SPEAR_BOLT), (true, false, false));
-        // The Nimbus Rod's rain drop 239: magic (`:3214`).
+        // The Nimbus Rod's rain drop 239: magic (`:3248`).
         assert_eq!(flags(RAIN_FRIENDLY), (false, false, true));
-        // The Shadowbeam Staff's beam 294: magic (`:3844`).
+        // The Shadowbeam Staff's beam 294: magic (`:3878`).
         assert_eq!(flags(SHADOWBEAM), (false, false, true));
     }
 
@@ -10816,8 +10831,8 @@ mod tests {
         // `CANNON_EXPLOSIVE` stays for the other modules). The C# block in
         // 1.4.6.2 is `Projectile.cs:6543-6551`: 10x10, aiStyle 1, alpha
         // 255, friendly, extraUpdates 30 — penetrate stays the stock 1
-        // (`:774`), timeLeft the stock 3600 (`:787`), tileCollide the stock
-        // true (`:775`). The old M7-WIRE-2 row carried -1/alpha 0 under the
+        // (`:789`), timeLeft the stock 3600 (`:802`), tileCollide the stock
+        // true (`:790`). The old M7-WIRE-2 row carried -1/alpha 0 under the
         // 178-cannonball comment; the 178 row is untouched.
         let bolt = proj_data(PORTAL_GUN_BOLT).expect("the 601 row");
         assert_eq!(PORTAL_GUN_BOLT, 601);
@@ -10825,10 +10840,10 @@ mod tests {
         assert_eq!((bolt.w, bolt.h), (10.0, 10.0), ":6545-6546");
         assert_eq!(bolt.ai_style, 1, ":6547");
         assert_eq!(bolt.alpha, 255, ":6548");
-        assert_eq!(bolt.penetrate, 1, "the stock :774 — NOT the 178's -1");
+        assert_eq!(bolt.penetrate, 1, "the stock :789 — NOT the 178's -1");
         assert_eq!(bolt.extra_updates, 30, ":6550");
-        assert_eq!(bolt.time_left, TIME_LEFT_DEFAULT, "the stock :787");
-        assert!(bolt.tile_collide, "the stock :775");
+        assert_eq!(bolt.time_left, TIME_LEFT_DEFAULT, "the stock :802");
+        assert!(bolt.tile_collide, "the stock :790");
         assert!(!bolt.arrow && !bolt.trap);
         assert!(!bolt.ignore_water, ":6543-6551 sets no ignoreWater");
         let bomb = proj_data(CANNON_BOMB).expect("the 178 row");
@@ -10837,7 +10852,7 @@ mod tests {
         assert_eq!(bomb.alpha, 255, ":2680");
         // The aiStyle-1 slice-B fade consumes the 255 spawn: 255 - 17*15 = 0
         // clamps on tick 18 (`:54096-54100`); the trailing-mode row keeps 0
-        // (`ProjectileID.cs:521` lists 601 -> 0).
+        // (`ProjectileID.cs:385` lists 601 -> 0).
         assert_eq!(crate::projectile::trailing_mode(PORTAL_GUN_BOLT), 0);
     }
 
@@ -11010,7 +11025,7 @@ mod tests {
             assert_eq!(d.scale, scale, "kind {kind} scale");
         }
         // The immunity pairs: the orb / blood drop ride idStatic-10
-        // (`:3161-3162`/`:3286-3287`); the rest keep the reset.
+        // (`:3195-3196`/`:3320-3321`); the rest keep the reset.
         for kind in [CHLOROPHYTE_ORB, BLOOD_RAIN] {
             let d = proj_data(kind).unwrap();
             assert!(d.uses_id_static_immunity, "kind {kind} idStatic");
@@ -11023,8 +11038,8 @@ mod tests {
             let d = proj_data(kind).unwrap();
             assert!(!d.uses_local_immunity && !d.uses_id_static_immunity, "kind {kind} reset");
         }
-        // The class flags: melee 229 (`:3157`), magic 245/290/291/292
-        // (`:3284`/`:3799`/`:3811`/`:3822`); the clouds/drops 243/244/264
+        // The class flags: melee 229 (`:3191`), magic 245/290/291/292
+        // (`:3318`/`:3833`/`:3845`/`:3856`); the clouds/drops 243/244/264
         // and the laser 433 set NONE.
         assert!(proj_data(CHLOROPHYTE_ORB).unwrap().melee);
         for kind in [BLOOD_RAIN, SHADOWBEAM_HOSTILE, INFERNO_HOSTILE_BOLT, INFERNO_HOSTILE_BLAST] {
@@ -11034,18 +11049,18 @@ mod tests {
             let d = proj_data(kind).unwrap();
             assert!(!d.melee && !d.ranged && !d.magic, "kind {kind} no class flag");
         }
-        // netImportant: the two blood clouds (`:3257`/`:3265`); the drop
+        // netImportant: the two blood clouds (`:3291`/`:3299`); the drop
         // 245 and the rest keep false.
         assert!(proj_data(BLOOD_CLOUD_MOVING).unwrap().net_important);
         assert!(proj_data(BLOOD_CLOUD_RAINING).unwrap().net_important);
         assert!(!proj_data(BLOOD_RAIN).unwrap().net_important);
-        // ignoreWater: 244/245/264/433 (`:3267`/`:3276`/`:3493`/`:5045`);
+        // ignoreWater: 244/245/264/433 (`:3301`/`:3310`/`:3527`/`:5081`);
         // the moving cloud 243 keeps false.
         for kind in [BLOOD_CLOUD_RAINING, BLOOD_RAIN, RAIN_NIMBUS, UFO_LASER] {
             assert!(proj_data(kind).unwrap().ignore_water, "kind {kind} ignoreWater");
         }
         assert!(!proj_data(BLOOD_CLOUD_MOVING).unwrap().ignore_water);
-        // The orb's light 0.2 (`:3159`) — every other new kind stays dark.
+        // The orb's light 0.2 (`:3193`) — every other new kind stays dark.
         assert_eq!(proj_data(CHLOROPHYTE_ORB).unwrap().light, 0.2);
         // The frame sheets (`Main.cs:8606-8609`): orb 4, clouds 4/6; the
         // drops/beams/bolts/blasts keep the stock 1.
@@ -11060,20 +11075,20 @@ mod tests {
     }
 
     /// W4-g2d rowless-rider batch — the Silver Bullet 981's `SetDefaults`
-    /// slice (`Projectile.cs:9340-9353`), WRITTEN NOT RUN (code-only mode).
+    /// slice (`Projectile.cs:9394-9407`), WRITTEN NOT RUN (code-only mode).
     #[test]
     fn the_w4_g2d_silver_bullet_row_is_verbatim() {
         let d = proj_data(SILVER_BULLET).expect("the 981 row landed");
-        assert_eq!((d.w, d.h), (4.0, 4.0), ":9342-9343");
-        assert_eq!(d.ai_style, 1, ":9344");
-        assert_eq!(d.penetrate, 1, ":9346");
-        assert_eq!(d.light, 0.5, ":9347");
-        assert_eq!(d.alpha, 255, ":9348");
-        assert_eq!(d.scale, 1.2, ":9349");
-        assert_eq!(d.time_left, 600, ":9350");
-        assert!(d.ranged && !d.melee && !d.magic, ":9351");
-        assert_eq!(d.extra_updates, 1, ":9352 — NOT the hardmode 2");
-        assert!(d.tile_collide, "the stock true (:775) stands");
+        assert_eq!((d.w, d.h), (4.0, 4.0), ":9396-9397");
+        assert_eq!(d.ai_style, 1, ":9398");
+        assert_eq!(d.penetrate, 1, ":9400");
+        assert_eq!(d.light, 0.5, ":9401");
+        assert_eq!(d.alpha, 255, ":9402");
+        assert_eq!(d.scale, 1.2, ":9403");
+        assert_eq!(d.time_left, 600, ":9404");
+        assert!(d.ranged && !d.melee && !d.magic, ":9405");
+        assert_eq!(d.extra_updates, 1, ":9406 — NOT the hardmode 2");
+        assert!(d.tile_collide, "the stock true (:790) stands");
         assert!(!d.ignore_water && !d.net_important && !d.arrow && !d.trap);
         assert!(!d.uses_local_immunity && !d.uses_id_static_immunity);
         assert_eq!(proj_frames(SILVER_BULLET), 1, "no Main.projFrames override");
@@ -11123,9 +11138,9 @@ mod tests {
     /// nothing. WRITTEN, NOT RUN (code-only mode).
     #[test]
     fn w4_d8_the_proj_ai_71_80_missing_rows_match_set_defaults() {
-        // The aiStyle-72 Bubble (410, `:4917-4932`): 14x14, penetrate 1,
+        // The aiStyle-72 Bubble (410, `:4952-4967`): 14x14, penetrate 1,
         // timeLeft 100, alpha 255, magic, ignoreWater; the stock tileCollide
-        // true (`:775`) and extraUpdates 0 stand. The remix `armorPenetration
+        // true (`:790`) and extraUpdates 0 stand. The remix `armorPenetration
         // = 20` arm (`:4963-4966`) is applied at the spawn seam
         // (`ProjectilePool::spawn_with_data_ai_owned`).
         let b = proj_data(BUBBLE).unwrap();
@@ -11138,10 +11153,10 @@ mod tests {
         assert!(b.tile_collide);
         assert!(b.magic);
         assert!(b.ignore_water);
-        // The aiStyle-73 firework fountains (419-422, `:4951-4959`): 4x4,
+        // The aiStyle-73 firework fountains (419-422, `:4986-4994`): 4x4,
         // the idStatic-3 pair, the stock penetrate 1 / tileCollide true,
         // timeLeft 600 (the `NewProjectile` seed `:11033-11048`). NO class
-        // flag (`:4951-4959` sets none).
+        // flag (`:4986-4994` sets none).
         for k in FIREWORK_FOUNTAINS {
             let d = proj_data(k).unwrap();
             assert_eq!((d.w, d.h), (4.0, 4.0), "kind {k}");
@@ -11176,27 +11191,27 @@ mod tests {
 
     }
 
-    /// W4-c11 witness — `Projectile.cs:5056-5063`: the Martian Turret's
+    /// W4-c11 witness — `Projectile.cs:5092-5099`: the Martian Turret's
     /// bolt (435) is 10x10, aiStyle 1, hostile, `ignoreWater = true`, with
-    /// the stock penetrate 1 (`:774`), tileCollide (`:775`), timeLeft 3600
-    /// (`:787`) and extraUpdates 0 — the arm writes no override. The
+    /// the stock penetrate 1 (`:789`), tileCollide (`:790`), timeLeft 3600
+    /// (`:802`) and extraUpdates 0 — the arm writes no override. The
     /// aiStyle-73 shot (`npc_ai_style73::TurretBolt`) spawns through
     /// `spawn_hostile`, which reads exactly this row.
     #[test]
     fn the_martian_turret_bolt_row_matches_the_csharp() {
         let d = proj_data(MARTIAN_TURRET_BOLT).expect("the 435 row");
-        assert_eq!((d.w, d.h), (10.0, 10.0), ":5058-5059");
-        assert_eq!(d.ai_style, 1, ":5060");
-        // `:5062` sets `ignoreWater = true`; the explicit overlay carries it
+        assert_eq!((d.w, d.h), (10.0, 10.0), ":5094-5095");
+        assert_eq!(d.ai_style, 1, ":5096");
+        // `:5098` sets `ignoreWater = true`; the explicit overlay carries it
         // (a06-d103-1) even though 435 is hostile rather than a minion.
-        assert!(d.ignore_water, ":5062");
-        assert_eq!(d.penetrate, 1, ":774 stock");
-        assert!(d.tile_collide, ":775 stock");
-        assert_eq!(d.time_left, 3600, ":787 stock");
+        assert!(d.ignore_water, ":5098");
+        assert_eq!(d.penetrate, 1, ":789 stock");
+        assert!(d.tile_collide, ":790 stock");
+        assert_eq!(d.time_left, 3600, ":802 stock");
         assert_eq!(d.extra_updates, 0);
         assert!(!d.arrow && !d.trap, "the arm sets neither");
-        assert_eq!(d.alpha, 0, ":779 stock");
-        assert_eq!(d.scale, 1.0, ":785 stock");
+        assert_eq!(d.alpha, 0, ":794 stock");
+        assert_eq!(d.scale, 1.0, ":800 stock");
         // `Main.projFrames[435] = 4` (`Main.cs:8532`) — the sheet slices 4.
         assert_eq!(proj_frames(MARTIAN_TURRET_BOLT), 4);
         // The Scrambler twin (436) has the identical `SetDefaults` shape
@@ -11206,11 +11221,11 @@ mod tests {
     }
 
     /// W4-d12 census F1 — the EXACT aiStyle-113 SetDefaults census: six kinds
-    /// ride `this.aiStyle = 113` (`Projectile.cs:6474`/`:6615`/`:6842`/
-    /// `:9201`/`:9291`/`:9697`); every one carries a row. The shadowflame
-    /// family is NOT on the style: 495 is aiStyle 1 (`:5681`, the arrow row),
-    /// 496 is aiStyle 91 (`:5692`, d10's decade), 659 is aiStyle 129
-    /// (`:7083`, the rowed Spirit Flame).
+    /// ride `this.aiStyle = 113` (`Projectile.cs:6515`/`:6656`/`:6883`/
+    /// `:9255`/`:9345`/`:9751`); every one carries a row. The shadowflame
+    /// family is NOT on the style: 495 is aiStyle 1 (`:5723`, the arrow row),
+    /// 496 is aiStyle 91 (`:5734`, d10's decade), 659 is aiStyle 129
+    /// (`:7129`, the rowed Spirit Flame).
     #[test]
     fn w4_d12_f1_the_113_census_rows() {
         for k in [BONE_JAVELIN, STARDUST_CELL_MINION_SHOT, DAYBREAK, TENTACLE_SPIKE,
@@ -11219,39 +11234,39 @@ mod tests {
             assert_eq!(d.ai_style, 113, "kind {k}");
             assert_eq!((d.w, d.h), (16.0, 16.0), "kind {k}: the 16x16 box");
             assert_eq!(d.penetrate, -1, "kind {k}: penetrate -1");
-            assert_eq!(d.time_left, 3600, "kind {k}: the stock life (:787)");
-            assert!(d.tile_collide, "kind {k}: the stock tileCollide (:775)");
+            assert_eq!(d.time_left, 3600, "kind {k}: the stock life (:802)");
+            assert!(d.tile_collide, "kind {k}: the stock tileCollide (:790)");
             assert!(!d.arrow && !d.trap, "kind {k}");
         }
         // The shadowflame guess stays OUT of the style.
-        assert_eq!(proj_data(495).unwrap().ai_style, 1, ":5681");
-        assert_eq!(proj_data(SPIRIT_FLAME).unwrap().ai_style, 129, ":7083");
-        // 496 ShadowFlame rides aiStyle 91 (`:5692`, d10's decade) — rowless
+        assert_eq!(proj_data(495).unwrap().ai_style, 1, ":5723");
+        assert_eq!(proj_data(SPIRIT_FLAME).unwrap().ai_style, 129, ":7129");
+        // 496 ShadowFlame rides aiStyle 91 (`:5734`, d10's decade) — rowless
         // on this branch; when d10 lands its row the style must be 91.
         if let Some(d) = proj_data(496) {
-            assert_eq!(d.ai_style, 91, ":5692");
+            assert_eq!(d.ai_style, 91, ":5734");
         }
         // The per-kind state: alpha / class flags / updates / immunity.
         let cell = proj_data(STARDUST_CELL_MINION_SHOT).unwrap();
-        assert_eq!(cell.alpha, 255, ":6617");
-        assert_eq!(cell.extra_updates, 0, ":6611-6619 no MaxUpdates");
+        assert_eq!(cell.alpha, 255, ":6659");
+        assert_eq!(cell.extra_updates, 0, ":6652-6660 no MaxUpdates");
         assert!(!cell.melee && !cell.ranged && !cell.magic, "the cell sets no class");
         assert!(!cell.uses_local_immunity, "the stock reset");
         let day = proj_data(DAYBREAK).unwrap();
-        assert_eq!(day.alpha, 255, ":6846");
-        assert_eq!(day.extra_updates, 1, ":6848 MaxUpdates = 2");
-        assert!(day.melee, ":6844");
+        assert_eq!(day.alpha, 255, ":6887");
+        assert_eq!(day.extra_updates, 1, ":6889 MaxUpdates = 2");
+        assert!(day.melee, ":6885");
         let spike = proj_data(TENTACLE_SPIKE).unwrap();
-        assert_eq!(spike.alpha, 255, ":9204");
-        assert!(spike.melee, ":9203");
+        assert_eq!(spike.alpha, 255, ":9259");
+        assert!(spike.melee, ":9257");
         let butcher = proj_data(BLOOD_BUTCHERER).unwrap();
-        assert_eq!(butcher.alpha, 0, ":9294 (hide=true is the F3 skip)");
-        assert!(butcher.melee, ":9293");
+        assert_eq!(butcher.alpha, 0, ":9349 (hide=true :9350 is the F3 skip)");
+        assert!(butcher.melee, ":9347");
         let card = proj_data(DEAD_CELLS_KILLING_DECK_CARD).unwrap();
-        assert_eq!(card.alpha, 255, ":9700");
-        assert_eq!(card.extra_updates, 1, ":9705");
-        assert!(card.magic, ":9699");
-        assert!(card.uses_local_immunity && card.local_hit_cooldown == -1, ":9702-9703");
+        assert_eq!(card.alpha, 255, ":9755");
+        assert_eq!(card.extra_updates, 1, ":9759");
+        assert!(card.magic, ":9753");
+        assert!(card.uses_local_immunity && card.local_hit_cooldown == -1, ":9757-9758");
         // The frame sheets (`Main.cs:8495`/`:8444`; the rest init 1).
         assert_eq!(proj_frames(STARDUST_CELL_MINION_SHOT), 4);
         assert_eq!(proj_frames(DEAD_CELLS_KILLING_DECK_CARD), 8);
@@ -11277,28 +11292,28 @@ mod tests {
             assert_eq!(d.ai_style, style, "kind {k}");
         }
         // The 978 flag58 term: Volcano's SetDefaults is aiStyle 189
-        // (`Projectile.cs:9253-9268`). W4-d12 DOC-SWEEP item 7: d19's
+        // (`Projectile.cs:9307-9323`). W4-d12 DOC-SWEEP item 7: d19's
         // a4185f89 landed the 189 ARM but NOT the row, so the row ports here
         // (`VOLCANO`). The flag58 term in the 117 arm stays unreachable for
         // it (verbatim) — the 978 rides the 189 dispatch.
         let d = proj_data(VOLCANO).expect("the Volcano row landed (DOC-SWEEP item 7)");
-        assert_eq!(d.ai_style, 189, ":9257");
-        assert_eq!(d.time_left, 30, "the second timeLeft = 30 wins (:9268)");
-        assert_eq!(d.penetrate, 3, ":9264");
-        assert!(d.uses_local_immunity && d.local_hit_cooldown == -1, ":9265-9266");
-        assert!(d.melee, ":9267");
+        assert_eq!(d.ai_style, 189, ":9311");
+        assert_eq!(d.time_left, 30, "the second timeLeft = 30 wins (:9322)");
+        assert_eq!(d.penetrate, 3, ":9318");
+        assert!(d.uses_local_immunity && d.local_hit_cooldown == -1, ":9319-9320");
+        assert!(d.melee, ":9321");
         assert_eq!(proj_frames(VOLCANO), 5, "Main.cs:8493");
     }
 
     /// W4-d16 residual 5 — the aiStyle-161 shortsword census (the g4 G4
     /// finding: styles 160/161 ride the `DefaultToKite`/`DefaultToShortsword`
-    /// helpers). `DefaultToShortsword` (`Projectile.cs:10773-10787`): 18x18,
+    /// helpers). `DefaultToShortsword` (`Projectile.cs:10829-10843`): 18x18,
     /// aiStyle 161, friendly, penetrate −1, tileCollide FALSE, scale 1,
     /// ownerHitCheck, melee, extraUpdates 1, drawLayer 7, usesOwnerLight.
     /// The FOUR call sites cover exactly ELEVEN kinds: the Gladius 802
-    /// (`:7921-7924`), the Ruler 842 (`:8145-8148`), the eight ore
-    /// shortswords 938-945 (`:8917-8921`, + timeLeft 360) and the
-    /// Chlorophyte Saber 1127 (`:10559-10564`, + usesLocalNPCImmunity /
+    /// (`:7966`), the Ruler 842 (`:8195`), the eight ore
+    /// shortswords 938-945 (`:8971`, + timeLeft 360) and the
+    /// Chlorophyte Saber 1127 (`:10615`, + usesLocalNPCImmunity /
     /// localNPCHitCooldown −1). The dispatch is `AI_161_RapierStabs`
     /// (`:36607-36610` → `:47612-47665`). NO other `aiStyle = 161` write
     /// exists in Projectile.cs (census). The port rows are UNROWED — the
@@ -11357,7 +11372,7 @@ mod tests {
     }
 
     /// W4-e3 coverage phase — the three UNROWED aiStyle-5 kinds' rows land
-    /// verbatim (`Projectile.cs:5743-5756`/`:9780-9792`/`:9938-9952`), the
+    /// verbatim (`Projectile.cs:5780-5793`/`:9834-9846`/`:9991-10005`), the
     /// census in docs/research/231-proj-dust-coverage.md (was 125). They unblock the
     /// `ai_falling_star_family` kind gate (the e3 batch-3 emitters were
     /// already written; g64's unwired `trail_503` twin is the merge
@@ -11365,43 +11380,43 @@ mod tests {
     #[test]
     fn w4_e3_the_star_wrath_and_meteor_rows_are_verbatim() {
         let star = proj_data(STAR_WRATH).expect("the 503 row");
-        assert_eq!((star.w, star.h), (24.0, 24.0), ":5745-5746");
-        assert_eq!(star.ai_style, 5, ":5747");
-        assert_eq!(star.penetrate, 2, ":5749");
-        assert_eq!(star.alpha, 255, ":5750");
-        assert!(!star.tile_collide, ":5751");
-        assert!(star.melee, ":5752");
-        assert_eq!(star.extra_updates, 1, ":5753");
-        assert!(star.uses_local_immunity, ":5754");
-        assert_eq!(star.local_hit_cooldown, 15, ":5755");
-        assert_eq!(star.time_left, TIME_LEFT_DEFAULT, "the stock :787");
-        assert_eq!(star.scale, 1.0, "the stock :785");
+        assert_eq!((star.w, star.h), (24.0, 24.0), ":5782-5783");
+        assert_eq!(star.ai_style, 5, ":5784");
+        assert_eq!(star.penetrate, 2, ":5786");
+        assert_eq!(star.alpha, 255, ":5787");
+        assert!(!star.tile_collide, ":5788");
+        assert!(star.melee, ":5789");
+        assert_eq!(star.extra_updates, 1, ":5790");
+        assert!(star.uses_local_immunity, ":5791");
+        assert_eq!(star.local_hit_cooldown, 15, ":5792");
+        assert_eq!(star.time_left, TIME_LEFT_DEFAULT, "the stock :802");
+        assert_eq!(star.scale, 1.0, "the stock :800");
         let whip = proj_data(METEOR_WHIP_METEOR).expect("the 1037 row");
         // `Projectile.cs:9836-9837` stores 24x24 pre-scale with scale 0.8
         // (`:9842`); the tail `:10727-10728` yields (int)(24 * 0.8) = 19x19.
         assert_eq!((whip.w, whip.h), (19.0, 19.0), ":9836-9837 + :10727-10728");
-        assert_eq!(whip.ai_style, 5, ":9784");
-        assert!(whip.uses_local_immunity, ":9786");
-        assert_eq!(whip.local_hit_cooldown, -1, ":9787");
-        assert_eq!(whip.scale, 0.8, ":9788");
-        assert_eq!(whip.extra_updates, 1, ":9789");
-        assert_eq!(whip.alpha, 254, ":9790");
-        assert!(!whip.tile_collide, ":9791");
-        assert_eq!(whip.penetrate, 1, "the stock :774 — the arm sets none");
+        assert_eq!(whip.ai_style, 5, ":9838");
+        assert!(whip.uses_local_immunity, ":9840");
+        assert_eq!(whip.local_hit_cooldown, -1, ":9841");
+        assert_eq!(whip.scale, 0.8, ":9842");
+        assert_eq!(whip.extra_updates, 1, ":9843");
+        assert_eq!(whip.alpha, 254, ":9844");
+        assert!(!whip.tile_collide, ":9845");
+        assert_eq!(whip.penetrate, 1, "the stock :789 — the arm sets none");
         assert!(!whip.melee && !whip.ranged && !whip.magic, "no class flag");
         let storm = proj_data(METEOR_STORM_METEOR).expect("the 1049 row");
         // `Projectile.cs:9993-9994` stores 24x24 pre-scale with scale 0.8
         // (`:9998`); the tail `:10727-10728` yields (int)(24 * 0.8) = 19x19.
         assert_eq!((storm.w, storm.h), (19.0, 19.0), ":9993-9994 + :10727-10728");
-        assert_eq!(storm.ai_style, 5, ":9942");
-        assert_eq!(storm.scale, 0.8, ":9945");
-        assert_eq!(storm.time_left, 1200, ":9946");
-        assert_eq!(storm.extra_updates, 1, ":9947");
-        assert_eq!(storm.alpha, 254, ":9948");
-        assert_eq!(storm.penetrate, -1, ":9949");
-        assert!(!storm.tile_collide, ":9950");
-        assert!(storm.trap, ":9951");
-        // The friendly+hostile pair (`:9943-9944`): the row carries friendly
+        assert_eq!(storm.ai_style, 5, ":9995");
+        assert_eq!(storm.scale, 0.8, ":9998");
+        assert_eq!(storm.time_left, 1200, ":9999");
+        assert_eq!(storm.extra_updates, 1, ":10000");
+        assert_eq!(storm.alpha, 254, ":10001");
+        assert_eq!(storm.penetrate, -1, ":10002");
+        assert!(!storm.tile_collide, ":10003");
+        assert!(storm.trap, ":10004");
+        // The friendly+hostile pair (`:9996-9997`): the row carries friendly
         // (the pool's spawn default true); the hostile half is the
         // `spawn_hostile` flip, not a ProjData field (the FLAMES_TRAP shape).
         assert!(!storm.melee && !storm.ranged && !storm.magic, "no class flag");
@@ -11425,10 +11440,10 @@ mod tests {
         assert_eq!(d.penetrate, -1, ":6537");
         assert!(!d.tile_collide, ":6538");
         assert!(d.ignore_water, ":6541");
-        assert_eq!(d.alpha, 0, "the stock :779 — the arm writes no alpha");
-        assert_eq!(d.time_left, TIME_LEFT_DEFAULT, "the stock :787");
+        assert_eq!(d.alpha, 0, "the stock :794 — the arm writes no alpha");
+        assert_eq!(d.time_left, TIME_LEFT_DEFAULT, "the stock :802");
         assert_eq!(d.extra_updates, 0, "no extraUpdates write");
-        assert_eq!(d.scale, 1.0, "the stock :785");
+        assert_eq!(d.scale, 1.0, "the stock :800");
         assert!(!d.arrow && !d.trap, "the arm sets neither");
         assert!(!d.net_important, "the arm sets no netImportant");
         assert!(!d.uses_local_immunity && !d.uses_id_static_immunity, "stock immunity");
@@ -11810,7 +11825,7 @@ mod tests {
     }
 
     /// c17367 — `Projectile.cs:3461-3474`: SetDefaults(259) writes no
-    /// `timeLeft`, so the row keeps the stock 3600 (`:787`); the Golem's 300
+    /// `timeLeft`, so the row keeps the stock 3600 (`:802`); the Golem's 300
     /// is the call-site override (`NPC.cs:31567`) applied post-spawn.
     /// c17370 — `Projectile.cs:1677-1690`: PinkLaser 84 sets `light = 0.75f`
     /// (`:1684`).

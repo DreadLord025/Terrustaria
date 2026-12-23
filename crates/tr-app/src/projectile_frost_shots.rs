@@ -448,18 +448,18 @@ fn spike(p: &mut Projectile, world: &World) {
     spear_core(p, world);
 }
 
-/// **351 Present** — the whole aiStyle-58 arm (`Projectile.cs:28906-28937`),
+/// **351 Present** — the whole aiStyle-58 arm (`Projectile.cs:29272-29303`),
 /// rand-free. The alpha fade, the `ai[0]` 0→1 flip at `velocity.Y >= 0`,
 /// the 0.1 gravity / 3f cap / 0.99 X friction, the atan2+1.57 rotation.
-/// Movement rides `UpdatePosition` (`:20445`, aiStyle 58 is not on the
-/// `:20435` early-return list) — the raw integrate, `tileCollide` false.
+/// Movement rides `UpdatePosition` (`:20454-20467`, aiStyle 58 is not on the
+/// `:20456` early-return list) — the raw integrate, `tileCollide` false.
 fn present(p: &mut Projectile, world: &World) {
-    // `:28908-28912` — the alpha fade.
+    // `:29274-29278` — the alpha fade.
     p.alpha -= 50;
     if p.alpha < 0 {
         p.alpha = 0;
     }
-    // `:28913-28925` — the ai[0] == 0 state.
+    // `:29279-29291` — the ai[0] == 0 state.
     if p.ai[0] == 0.0 {
         p.frame = 0;
         p.ai[1] += 1.0;
@@ -470,7 +470,7 @@ fn present(p: &mut Projectile, world: &World) {
             p.ai[0] = 1.0;
         }
     }
-    // `:28926-28935` — the ai[0] == 1 state (a SIBLING if, runs the same
+    // `:29292-29301` — the ai[0] == 1 state (a SIBLING if, runs the same
     // tick the flip above lands).
     if p.ai[0] == 1.0 {
         p.frame = 1;
@@ -480,11 +480,11 @@ fn present(p: &mut Projectile, world: &World) {
         }
         p.vel.x *= 0.99;
     }
-    // `:28936` — the rotation.
+    // `:29302` — the rotation.
     p.rot = p.vel.y.atan2(p.vel.x) + 1.57;
-    // `UpdatePosition` (`:20445`) — the raw integrate (tileCollide false).
-    // S1-P-i57 — `:20441`'s wet swap via `wet_velocity` (the `:17476` gate
-    // keeps it un-scaled; dry byte-identical).
+    // `UpdatePosition` (`:20454-20467`) — the raw integrate (tileCollide false).
+    // S1-P-i57 — `:17626-17669`/`:20460-20463`'s wet swap via `wet_velocity`
+    // (the `:17490` `tileCollide` gate keeps it un-scaled; dry byte-identical).
     let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
     p.pos += wet_disp;
 }
@@ -523,7 +523,7 @@ mod tests {
         p
     }
 
-    /// `:57123-57127` — the needle flies straight for 50 ticks (the
+    /// `:58087-58091` — the needle flies straight for 50 ticks (the
     /// counter pins at 50) then falls at 0.5/tick. Hand arithmetic: after
     /// 55 ticks ai[0] = 50, gravity fired on ticks 50..55 = 6 times →
     /// vel.y ≈ 6 × 0.5 = 3.0.
@@ -534,8 +534,8 @@ mod tests {
         for _ in 0..55 {
             frost_shot_step(&mut p, &w);
         }
-        assert_eq!(p.ai[0], 50.0, "the pin (`:57125`)");
-        assert_eq!(p.local_ai[0], 1.0, "the first-tick latch (`:57120`)");
+        assert_eq!(p.ai[0], 50.0, "the pin (`:58089`)");
+        assert_eq!(p.local_ai[0], 1.0, "the first-tick latch (`:58084`)");
         assert!((p.vel.y - 6.0 * 0.5).abs() < 1e-4, "6 gravity ticks × 0.5");
         // The generic 15/0.1 gravity must NOT apply: at tick 20 the needle
         // still flies flat (its arm starts at 50).
@@ -546,7 +546,7 @@ mod tests {
         assert_eq!(q.vel.y, 0.0, "no gravity before tick 50");
     }
 
-    /// `:56246-56273` — the FrostWave rests the counter (flag3 false), no
+    /// `:57209-57236` — the FrostWave rests the counter (flag3 false), no
     /// gravity; the pulse fades alpha 255→0 over 6 ticks (state 0→1 at tick
     /// 6), then oscillates 1↔2 (state 1→2 at tick 12, 2→1 at 18, 1→2 at 24).
     /// Hand arithmetic: after 24 ticks ai[0] = 2, alpha = 255.
@@ -559,13 +559,13 @@ mod tests {
             frost_shot_step(&mut p, &w);
         }
         assert_eq!(p.ai[0], 2.0, "the pulse at state 2 on tick 24");
-        assert_eq!(p.alpha, 255, "the state-2 entry clamps alpha (`:56270`)");
-        assert_eq!(p.vel.y, 0.0, "no gravity — flag3 false (`:55985`)");
-        assert_eq!(p.local_ai[1], 1.0, "the latch (`:56250`)");
+        assert_eq!(p.alpha, 255, "the state-2 entry clamps alpha (`:57233`)");
+        assert_eq!(p.vel.y, 0.0, "no gravity — flag3 false (`:56948`)");
+        assert_eq!(p.local_ai[1], 1.0, "the latch (`:57213`)");
         assert!((p.pos.x - (160.0 + 72.0)).abs() < 1e-3, "3 px/tick × 24");
     }
 
-    /// `:56221-56245` — the shard falls at 0.2/tick every tick, frame rides
+    /// `:57184-57208` — the shard falls at 0.2/tick every tick, frame rides
     /// ai[0] (the drop's Next(5) payload).
     #[test]
     fn the_shard_falls_every_tick_and_frames_from_ai0() {
@@ -575,12 +575,12 @@ mod tests {
         for _ in 0..10 {
             frost_shot_step(&mut p, &w);
         }
-        assert_eq!(p.frame, 3, "frame = (int)ai[0] (`:56223`)");
+        assert_eq!(p.frame, 3, "frame = (int)ai[0] (`:57186`)");
         assert!((p.vel.y - 10.0 * 0.2).abs() < 1e-4, "0.2/tick × 10");
-        assert_eq!(p.ai[0], 3.0, "the counter rests — flag3 false (`:55986`)");
+        assert_eq!(p.ai[0], 3.0, "the counter rests — flag3 false (`:56949`)");
     }
 
-    /// `:55130-55163` — the missile fades alpha 255→0 over 3 ticks, rests
+    /// `:56079-56112` — the missile fades alpha 255→0 over 3 ticks, rests
     /// the counter, latches ai[1].
     #[test]
     fn the_missile_fades_and_latches() {
@@ -589,13 +589,13 @@ mod tests {
         for _ in 0..5 {
             frost_shot_step(&mut p, &w);
         }
-        assert_eq!(p.alpha, 0, "255 − 100×3 clamped (`:55132-55136`)");
-        assert_eq!(p.ai[1], 1.0, "the latch (`:55160`)");
-        assert_eq!(p.ai[0], 0.0, "flag3 false (`:55987`)");
+        assert_eq!(p.alpha, 0, "255 − 100×3 clamped (`:56081-56085`)");
+        assert_eq!(p.ai[1], 1.0, "the latch (`:56109`)");
+        assert_eq!(p.ai[0], 0.0, "flag3 false (`:56950`)");
         assert_eq!(p.vel.y, 0.0, "no gravity");
     }
 
-    /// `:24848-24866` — the spike's alpha/scale pulse: alpha climbs 25/tick
+    /// `:25082-25100` — the spike's alpha/scale pulse: alpha climbs 25/tick
     /// to 255 then localAI[1] flips to −1.
     #[test]
     fn the_spike_pulses_alpha_and_scale() {
@@ -605,12 +605,12 @@ mod tests {
         for _ in 0..11 {
             frost_shot_step(&mut p, &w);
         }
-        assert_eq!(p.alpha, 255, "the clamp (`:24862`)");
-        assert_eq!(p.local_ai[1], -1.0, "the flip (`:24863`)");
+        assert_eq!(p.alpha, 255, "the clamp (`:25096`)");
+        assert_eq!(p.local_ai[1], -1.0, "the flip (`:25097`)");
         assert_eq!(p.local_ai[0], 0.0, "the spike uses localAI[1], not [0]");
     }
 
-    /// `:24867-24897` — the ornament frames from ai[1] (the lob's Next(2))
+    /// `:25101-25134` — the ornament frames from ai[1] (the lob's Next(2))
     /// and rides the spear gravity (0.2 after ai[0] > 5).
     #[test]
     fn the_ornament_frames_from_ai1_and_falls_like_a_spear() {
@@ -620,14 +620,14 @@ mod tests {
         for _ in 0..10 {
             frost_shot_step(&mut p, &w);
         }
-        assert_eq!(p.frame, 1, "frame = (int)ai[1] (`:24874`)");
-        assert_eq!(p.local_ai[0], 1.0, "the latch (`:24871`)");
-        assert_eq!(p.ai[0], 5.0, "the spear pin (`:25147`)");
+        assert_eq!(p.frame, 1, "frame = (int)ai[1] (`:25108`)");
+        assert_eq!(p.local_ai[0], 1.0, "the latch (`:25105`)");
+        assert_eq!(p.ai[0], 5.0, "the spear pin (`:25392`)");
         // Gravity fired on ticks 6..10 = 5 times → vel.y = −3 + 5×0.2 = −2.
         assert!((p.vel.y - (-3.0 + 5.0 * 0.2)).abs() < 1e-4);
     }
 
-    /// `:28906-28937` — the present: launched upward (vy < 0), the ai[0]==0
+    /// `:29272-29303` — the present: launched upward (vy < 0), the ai[0]==0
     /// state counts ai[1]; past 30 it adds 0.1 gravity; at vy >= 0 it flips
     /// to ai[0]==1 (the same tick), then falls at 0.1 capped 3 with 0.99 X
     /// friction.
@@ -646,16 +646,16 @@ mod tests {
         for _ in 0..74 {
             frost_shot_step(&mut p, &w);
         }
-        assert_eq!(p.ai[0], 1.0, "the flip at vy >= 0 (`:28921-28924`)");
-        assert_eq!(p.frame, 1, "the state-1 frame (`:28928`)");
+        assert_eq!(p.ai[0], 1.0, "the flip at vy >= 0 (`:29287-29290`)");
+        assert_eq!(p.frame, 1, "the state-1 frame (`:29294`)");
         // A few more ticks: vy capped at 3, vx friction 0.99.
         let vx_before = p.vel.x;
         for _ in 0..40 {
             frost_shot_step(&mut p, &w);
         }
-        assert!(p.vel.y <= 3.0 + 1e-4, "the 3f cap (`:28930-28933`)");
-        assert!(p.vel.x < vx_before, "the 0.99 friction (`:28934`)");
-        assert_eq!(p.alpha, 0, "the fade (`:28908-28912`)");
+        assert!(p.vel.y <= 3.0 + 1e-4, "the 3f cap (`:29296-29299`)");
+        assert!(p.vel.x < vx_before, "the 0.99 friction (`:29300`)");
+        assert_eq!(p.alpha, 0, "the fade (`:29274-29278`)");
     }
 
     /// The dispatch claims exactly the seven kinds.
@@ -671,7 +671,7 @@ mod tests {
 
     /// D3-1 -- the 346 ornament's `timeLeft == 1` death burst now spawns the
     /// five 347 shrapnel with the four-draw-per-fragment order
-    /// (`Projectile.cs:24883-24896`).
+    /// (`Projectile.cs:25117-25133`).
     #[test]
     fn d3_1_the_ornament_death_burst_spawns_five_shrapnel() {
         struct Rec {
@@ -705,9 +705,9 @@ mod tests {
             max_dust_to_draw: 6000,
         };
         frost_shot_step_dust(&mut p, &w, &mut rng, &mut dust, &ctx, 0);
-        assert_eq!(p.wants_dart_spawns.len(), 5, ":24885");
+        assert_eq!(p.wants_dart_spawns.len(), 5, ":25119");
         for s in &p.wants_dart_spawns {
-            assert_eq!(s.0, ORNAMENT_SHRAPNEL, ":24894");
+            assert_eq!(s.0, ORNAMENT_SHRAPNEL, ":25131");
             assert_eq!(s.5, 40, "Damage: 40");
             assert_eq!(s.8, 1.0, "ai1 = this.ai[1]");
             assert_eq!(s.9, 0, "no timeLeft delta");
@@ -732,7 +732,7 @@ mod tests {
 
     /// c2026 / a08-059 — the aiStyle-14 collision uses the FULL w×h box
     /// (`Collision.TileCollision(position, velocity, width, height, ...)`,
-    /// `Projectile.cs:17714-17865`): the 346 (18×18) and the 352 (30×30)
+    /// `Projectile.cs:17863-17910`): the 346 (18×18) and the 352 (30×30)
     /// hit a wall tile their old 8×8 pos+(4..12) probe missed, and tile 127
     /// is solid (`Main.tileSolid[127] = true`, `Main.cs:8095` — no skip).
     #[test]

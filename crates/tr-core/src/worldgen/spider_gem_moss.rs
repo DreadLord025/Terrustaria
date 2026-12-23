@@ -294,6 +294,22 @@ pub(super) fn count_tiles(
     max: i32,
     strict_wall: bool,
 ) -> CaveCounts {
+    count_tiles_bubble(world, x, y, lava_ok, max, strict_wall, false)
+}
+
+/// [`count_tiles`] with the `Main.tileSolid[379]` bubble state explicit: the
+/// Dead Man's Chest pocket gate runs at MicroBiomes time, where `tileSolid[379]`
+/// is restored true (`WorldGen.cs:19748`, not reset until TileCleanup `:21703`),
+/// so active 379 counts as solid there; the spider/gem windows keep false.
+pub(super) fn count_tiles_bubble(
+    world: &World,
+    x: i32,
+    y: i32,
+    lava_ok: bool,
+    max: i32,
+    strict_wall: bool,
+    bubble_solid: bool,
+) -> CaveCounts {
     let mut c = CaveCounts::default();
     let mut seen: HashSet<(i32, i32)> = HashSet::new();
     let mut stack = vec![(x, y)];
@@ -314,7 +330,7 @@ pub(super) fn count_tiles(
         // memoised, so it is re-counted once per adjacent open cell. The
         // early-out must therefore run for open cells only; it sits before
         // the wall/lava/shimmer gates exactly like the C# `ContainsKey` test.
-        let open = !solid_tile(world, x, y, false);
+        let open = !solid_tile(world, x, y, bubble_solid);
         if open && !seen.insert((x, y)) {
             continue;
         }

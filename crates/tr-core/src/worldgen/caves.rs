@@ -17,7 +17,7 @@ use crate::world::World;
 /// tunnel ledger.
 pub(crate) const MAX_TUNNELS: usize = 50;
 
-/// The `Tunnels` pass (`WorldGen.cs:11718-11782`): the ten-sample surface
+/// The `Tunnels` pass (`WorldGen.cs:11754-11819`): the ten-sample surface
 /// scan per tunnel slot, each sample a `j - Next(11,16)` anchor above the
 /// next active column cell, and two opposed dirt `TileRunner` walks per
 /// sample (`kind 0`, `addTile`, speeds ±2 / −0.3). Replaces the old pure-noise
@@ -158,7 +158,7 @@ pub(crate) fn tunnels(
     (tunnel_x, placed)
 }
 
-/// The `RocksInDirt` pass body (`WorldGen.cs:11896-11925`): three
+/// The `RocksInDirt` pass body (`WorldGen.cs:11933-11962`): three
 /// `TileRunner` batches of stone (type 1) — the surface band at `0.00015`,
 /// the mid band at `0.0002` (the C# re-rolls the y anchor when the cell ten
 /// rows above is open) and the rock band at `0.0045`. The loops use the C#
@@ -237,7 +237,7 @@ pub(crate) fn rocks_in_dirt(world: &mut World, rng: &mut Rng, layers: &Layers) {
     }
 }
 
-/// The `DirtInRocks` pass body (`WorldGen.cs:11926-11958`): the rock-layer
+/// The `DirtInRocks` pass body (`WorldGen.cs:11963-11995`): the rock-layer
 /// dirt batches at `0.005`, then the remix sweep that swaps every active
 /// dirt/stone cell below `worldSurface + Next(-1, 3)`.
 pub(crate) fn dirt_in_rocks(world: &mut World, rng: &mut Rng, layers: &Layers) {
@@ -422,7 +422,7 @@ const DRUNK_TIER_PAIRS: [(i32, i32); 11] = [
     (TILE_SILVER as i32, TILE_TUNGSTEN as i32),
     (TILE_GOLD as i32, TILE_PLATINUM as i32),
 ];
-/// The `OresAndShinies` generation pass (`WorldGen.cs:13182-13606`): twelve
+/// The `OresAndShinies` generation pass (`WorldGen.cs:13244-13669`): twelve
 /// `TileRunner` band loops carrying the per-tile density table, closed by the
 /// evil band. The four tier coin-flips are **not** part of this pass — vanilla
 /// rolls them in `Reset` (`:11274-11297`) and the pass reads the saved
@@ -571,7 +571,7 @@ pub(crate) fn hellstone(world: &mut World, rng: &mut Rng, world_surface: f64) {
     }
 }
 
-/// The `Underworld` pass (`WorldGen.cs:13651-13864`) — C-1. This is the
+/// The `Underworld` pass (`WorldGen.cs:13708-13929`) — C-1. This is the
 /// vanilla column walk: the two shell passes (ash edge + air), the lava fill,
 /// the three `TileRunner` families, the `QuickWater(-2)` settle and the two
 /// per-column lava rows, the faithful [`hellstone`] loop, then the
@@ -1012,7 +1012,7 @@ pub(crate) fn underworld(
     }
 }
 
-/// `WorldGen.GenerateUnderworldStartingMound` (`WorldGen.cs:23558-23645`): the
+/// `WorldGen.GenerateUnderworldStartingMound` (`WorldGen.cs:23822-23908`): the
 /// remix underworld mound — the undulating ash cap over the 38-62 % columns,
 /// the two `QuickWater(-2)` settles, the 633 shell recolour and the 634 trees.
 fn generate_underworld_starting_mound(
@@ -1149,7 +1149,7 @@ fn settle_underworld_lava(
     super::settle_liquids::liquid_interactions_cleanup(world);
 }
 
-/// The `SurfaceCaves` pass (`WorldGen.cs:12162-12270`) — groups 1-4, the
+/// The `SurfaceCaves` pass (`WorldGen.cs:12202-12311`) — groups 1-4, the
 /// surface-opening tunnels: each group rolls its column with the C#
 /// rejection loop (the spawn middle 0.4-0.6 and the beach margins
 /// excluded), scans from the sky down to `GenVars.worldSurfaceHigh` for the

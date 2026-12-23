@@ -345,21 +345,31 @@ fn place_curved_line(
             let num4 = desc.surface.height(p.0).wrapping_add(csharp_int_cast_f64(skirt));
             // The roof notch (`:149-155`): non-sand tiles above the crest clear.
             for i in (p.1 - 10)..p.1 {
-                if let Some(t) = world.tile(p.0, i) {
-                    if t.active() && t.kind != TILE_SAND {
-                        // `GenBase._tiles[..].ClearEverything()` (`DunesBiome.cs:153`,
-                        // `Tile.cs:110-121`): type, wall, liquid, every header bit,
-                        // both frames and `bTileHeader3` (the wall autotile cell).
-                        if let Some(t) = world.tile_mut(p.0, i) {
-                            t.kind = 0;
-                            t.flags = 0;
-                            t.meta = 0;
-                            t.liquid = 0;
-                            t.frame_x = 0;
-                            t.frame_y = 0;
-                            t.wall = 0;
-                            t.wall_frame = 0;
-                        }
+                let clear = world
+                    .tile(p.0, i)
+                    .is_some_and(|t| t.active() && t.kind != TILE_SAND);
+                if clear {
+                    // `GenBase._tiles[..].ClearEverything()` (`DunesBiome.cs:153`,
+                    // `Tile.cs:110-121`): type, wall, liquid, every header bit,
+                    // both frames and `bTileHeader3` (the wall autotile cell),
+                    // plus the `World` side tables the headers map to (`extras`,
+                    // `wires`, `variants`).
+                    if let Some(t) = world.tile_mut(p.0, i) {
+                        t.kind = 0;
+                        t.flags = 0;
+                        t.meta = 0;
+                        t.liquid = 0;
+                        t.frame_x = 0;
+                        t.frame_y = 0;
+                        t.wall = 0;
+                        t.wall_frame = 0;
+                    }
+                    let idx = world.index(p.0, i);
+                    world.set_frame_number(idx, 0);
+                    world.set_wall_frame_number(idx, 0);
+                    world.set_extras_at(idx, 0);
+                    for color in [WireColor::Red, WireColor::Blue, WireColor::Green, WireColor::Yellow] {
+                        world.wires.set(p.0, i, color, false);
                     }
                 }
             }
@@ -368,6 +378,7 @@ fn place_curved_line(
             // `bTileHeader3` — the wall autotile cell among them (`Tile.cs:454-
             // 492`) — while leaving `wall` itself untouched, like the
             // `ClearEverything` branch above which sets `wall_frame = 0`.
+            // `bTileHeader` (wall paint) and the wire bits clear with it too.
             for j in p.1..num4 {
                 if let Some(t) = world.tile_mut(p.0, j) {
                     t.kind = TILE_SAND;
@@ -377,6 +388,13 @@ fn place_curved_line(
                     t.frame_x = 0;
                     t.frame_y = 0;
                     t.wall_frame = 0;
+                }
+                let idx = world.index(p.0, j);
+                world.set_frame_number(idx, 0);
+                world.set_wall_frame_number(idx, 0);
+                world.set_extras_at(idx, 0);
+                for color in [WireColor::Red, WireColor::Blue, WireColor::Green, WireColor::Yellow] {
+                    world.wires.set(p.0, j, color, false);
                 }
             }
         }
@@ -445,7 +463,7 @@ mod tests {
 
     #[test]
     fn dunes_carve_sand_above_the_flat_surface() {
-        let (mut world, gv) = flat(4200, 1200);
+        let (mut world, mut gv) = flat(4200, 1200);
         let before = world
             .tiles
             .iter()
@@ -453,13 +471,15 @@ mod tests {
             .count();
         let mut rng = Rng(0x5EED);
         let surface_cap = world.world_surface;
-        let anchors = dunes(&mut world, &gv, surface_cap, 2, 0.8, &mut rng);
+        let anchors = dunes(&mut world, &mut gv, surface_cap, 2, 0.8, &mut rng);
         let after = world
             .tiles
             .iter()
             .filter(|t| t.active() && t.kind == TILE_SAND)
             .count();
         assert!(after > before, "the dunes drop sand ({before} -> {after})");
+        // `DunesBiome.cs:86`: every carver registers its area inflated by 20.
+        assert_eq!(gv.protected_structures.len(), 4, "two groups x two carvers");
         // The sand sits at or above the flat surface row plus the dune skirt.
         let width = world.width as usize;
         let shallow = world.tiles.iter().enumerate().any(|(i, t)| {
@@ -535,18 +555,52 @@ mod tests {
     }
 
     #[test]
+    fn place_curved_line_clears_side_table_headers() {
+        // `ClearEverything` (`Tile.cs:110-121`) and `ResetToType`
+        // (`Tile.cs:249-259`) zero all headers: extras (wall paint/coatings),
+        // the four wire channels and frame numbers (the `World` side tables).
+        let (mut world, _) = flat(40, 200);
+        let surface = DuneSurface::from_area(&world, 0, 40);
+        let desc = DunesDescription {
+            area: Rect::new(0, 10, 40, 60),
+            surface,
+            wind_left: true,
+        };
+        let colours = [WireColor::Red, WireColor::Blue, WireColor::Green, WireColor::Yellow];
+        for &(x, y) in &[(20, 42), (20, 55)] {
+            let idx = world.index(x, y);
+            world.set_extras_at(idx, 0x1f);
+            world.set_frame_number(idx, 2);
+            world.set_wall_frame_number(idx, 3);
+            for c in colours {
+                world.wires.set(x, y, c, true);
+            }
+        }
+        place_curved_line(&mut world, (10, 50), (30, 50), (0, -10), &desc, 40.0);
+        for &(x, y) in &[(20, 42), (20, 55)] {
+            let idx = world.index(x, y);
+            assert_eq!(world.extras_at(idx), 0, "extras survived at ({x},{y})");
+            assert_eq!(world.frame_number(idx), 0, "frame number survived at ({x},{y})");
+            assert_eq!(world.wall_frame_number(idx), 0, "wall frame number survived at ({x},{y})");
+            for c in colours {
+                assert!(!world.wires.get(x, y, c), "wire {c:?} survived at ({x},{y})");
+            }
+        }
+    }
+
+    #[test]
     fn dunes_are_deterministic_for_a_seed() {
         // A 4200×1200 world: the origin X rolls need the `Next(500, W-500)`
         // band the C# `RandomWorldPoint(0, 500, 0, 500)` makes, so the fixture
         // is the default-world size (Y spans the whole map, `Next(0, H)`).
-        let (mut a, ga) = flat(4200, 1200);
-        let (mut b, gb) = flat(4200, 1200);
+        let (mut a, mut ga) = flat(4200, 1200);
+        let (mut b, mut gb) = flat(4200, 1200);
         let mut ra = Rng(0xD1CE);
         let mut rb = Rng(0xD1CE);
         let cap_a = a.world_surface;
-        let anchors_a = dunes(&mut a, &ga, cap_a, 2, 0.8, &mut ra);
+        let anchors_a = dunes(&mut a, &mut ga, cap_a, 2, 0.8, &mut ra);
         let cap_b = b.world_surface;
-        let anchors_b = dunes(&mut b, &gb, cap_b, 2, 0.8, &mut rb);
+        let anchors_b = dunes(&mut b, &mut gb, cap_b, 2, 0.8, &mut rb);
         assert_eq!(anchors_a, anchors_b);
         assert_eq!(a.tiles.len(), b.tiles.len());
         for (n, (ta, tb)) in a.tiles.iter().zip(b.tiles.iter()).enumerate() {

@@ -3966,13 +3966,15 @@ pub struct Player {
     /// `Player.dashTime` (`Player.cs:1034`): the signed 15-tick double-tap window.
     dash_time: i32,
     /// `Settings.DashControl` (`Settings.DashPreference`, `Player.cs:21722`):
-    /// 0 = `AllowDoubleTap`, 1 = `OnlyThroughHotkeys`. Gate for the two
+    /// 0 = `AllowDoubleTap`, 1 = `OnlyThroughHotkeys`; the raw C# `int`
+    /// (`Player.cs:348-352`, persisted through `Settings::dash_control` as
+    /// `i32`, so `-1`/`300` survive). Gate for the two
     /// movement-key press edges in `DoCommonDashHandle`
     /// (`(controlRight && releaseRight) & flag`, `:21734`/`:21749`). The
     /// default 0 matches `Settings::default().dash_control`
     /// (`settings.rs:548`, the `Player.cs:366` vanilla default); the app layer
     /// mirrors its persisted `"DashControlMode"` here per tick.
-    pub dash_control: u8,
+    pub dash_control: i32,
     /// `Player.dashDelay` (`Player.cs:1038`): 0 ready, -1 dashing, >0 cooldown.
     pub dash_delay: i32,
     /// `Player.eocDash` / `eocHit` (`Player.cs:1040,1042`): the Shield of Cthulhu
@@ -4099,7 +4101,7 @@ pub struct Player {
     /// `Player.PlayHurtSound` (`Player.cs:38948-39092`): the hurt cue the
     /// damage path queues (`Player.cs:38904`) — the caller owns the audio
     /// device, so the Player hands the cue over.
-    pending_hurt_sound: Option<&'static str>,
+    pending_hurt_sound: Vec<&'static str>,
     /// `Player.PlayDeathSound` (`Player.cs:39094-39126`): the death cue
     /// `Player.KillMe` resolves at the death moment (`Player.cs:39247`) while
     /// `voiceOverride` and the world seeds are still intact.
@@ -4298,7 +4300,7 @@ pub struct Player {
     /// state) AND the Retaliate-set membership of the cooldown counter;
     /// `hurt_inner` reads both from the counter (M4-HAZARD-1 — the
     /// lava/tile/bug-net lanes are not members).
-    pending_retaliate: Option<crate::hurt_modifiers::RetaliateRequest>,
+    pending_retaliate: Vec<crate::hurt_modifiers::RetaliateRequest>,
     /// W4-f50 — the Solar Flare hurt blast request (`Player.cs:38316-38318`):
     /// `(center, damage)` — the 608 projectile spawns at the player's center
     /// with `(int)(150 * meleeDamage)` damage, kb 15, then immediately
@@ -4306,14 +4308,14 @@ pub struct Player {
     /// spawn + box walk need the projectile pool + NPC list, so `hurt_inner`
     /// queues it and the world-sim drain resolves it (the `pending_retaliate`
     /// convention). `None` when no charge was consumed.
-    pending_solar_blast: Option<((f32, f32), i32)>,
+    pending_solar_blast: Vec<((f32, f32), i32)>,
     /// W4-f50 — the player hurt combat-text request (`Player.cs:38382`):
     /// `(amount, crit)` — `CombatText.NewText(playerRect, DamagedFriendly[ Crit],
     /// num2, Crit)`. The C# draws it BEFORE the retaliate block (`:38401`),
     /// so the drain spawns it ahead of the retaliate rolls on the hit lane's
     /// stream. The caller owns `Main.combatText` (the `pending_mana_effect`
     /// convention). `None` when no hit landed.
-    pending_hurt_text: Option<(i32, bool)>,
+    pending_hurt_text: Vec<(i32, bool)>,
     /// W4-f50 — the hit-dust loop request (`Player.cs:38527-38553`):
     /// `(hit_direction, num2)` — the `statLife > 0` dust burst, `num2 /
     /// statLifeMax2 * 100` particles keyed to the armor set (stoned 1 /
@@ -4323,13 +4325,13 @@ pub struct Player {
     /// lives on the App, so the tick queues it and the world-sim drain
     /// spawns them (the `pending_sticky_dust` convention). `None` when the
     /// hit killed.
-    pending_hurt_dust: Option<(i32, f64)>,
+    pending_hurt_dust: Vec<crate::hurt_modifiers::HurtDustRequest>,
     /// W4-f50 — the football hurt request (`Player.cs:38255-38269`): the
     /// `hasFootball` flag — the drain scans the inventory for the Football
     /// (4743) and spawns the 861 return at the player's center with
     /// `(-hitDirection * 4, -6)`, damage 0, ai1 = 1, ai2 = stack, then
     /// clears the slot. The projectile pool + inventory live on the App.
-    pending_football: Option<i32>,
+    pending_football: Vec<crate::hurt_modifiers::FootballRequest>,
     /// W4-f50 — the golf-club hurt request (`Player.cs:38271-38280`): the
     /// held item is a jousting lance (4788/4789/4790) — the drain kills
     /// every owned 877/878/879 projectile. The pool lives on the App.
@@ -4398,7 +4400,7 @@ pub struct Player {
     /// `player_gore_c::{mystic_sash,ninja}_dodge_gores` on the
     /// `UpdatePlayers` stream (the S1-E-21c batch convention). `None`
     /// unless a dodge proc landed.
-    pending_dodge_gores: Option<(u8, crate::player_gore_c::DodgeGoreState)>,
+    pending_dodge_gores: Vec<(u8, crate::player_gore_c::DodgeGoreState)>,
     /// S1-P-i41 — the Chillet mount's `SoundID.PalChillet` play
     /// (`Mount.SetMount` `Mount.cs:6283-6286`, `SoundEngine.PlaySound(
     /// SoundID.PalChillet, mountedPlayer.Center)`): `(position.X,
@@ -4925,6 +4927,14 @@ pub struct Player {
     /// bladed-glove `(W-6|6, H-6)` grip override
     /// (`PlayerDrawLayers.cs:3204-3210`, `:3877-3880`).
     pub is_display_doll_or_inanimate: bool,
+    /// `Player.isFullbright` (`Player.cs:1552`): the display doll's anchor
+    /// tile Glow coating (`TEDisplayDoll.cs:495`). `PlayerDrawSet.cs:915-928`
+    /// draws the doll's skin/armour/eye colours untinted (`Color.White`).
+    pub is_fullbright: bool,
+    /// `Player.skinDyePacked` (`Player.cs:2552`): the display doll's anchor
+    /// tile paint (`TEDisplayDoll.cs:496` `PackShader(tile.color(),
+    /// TilePaintID)`), encoded as `tr_render::sprite::DYE_TILE_PAINT | paint`.
+    pub skin_dye_packed: u32,
     /// Render-transient `PlayerDrawSet.SelectedDrawnProjectile`
     /// (`PlayerDrawSet.cs:262,270-277`): populated by the draw frame from
     /// `Main.projectile[held_proj]`; the 5462 charged-shot block reads it
@@ -6928,7 +6938,7 @@ impl Player {
             item_rotation: 0.0,
             fall_start2: (sy / TILE_PX) as i32,
             pending_switch_trip: None,
-            pending_hurt_sound: None,
+            pending_hurt_sound: Vec::new(),
             pending_death_sound: None,
             run_sound_delay: 0,
             // `Player.cs:2556` — `new SoundPlaySet()` defaults to (0, 0, 0);
@@ -6962,11 +6972,11 @@ impl Player {
             pending_camera_x: 0.0,
             pending_mana_effect: Vec::new(),
             pending_heal_effect: Vec::new(),
-            pending_retaliate: None,
-            pending_solar_blast: None,
-            pending_hurt_text: None,
-            pending_hurt_dust: None,
-            pending_football: None,
+            pending_retaliate: Vec::new(),
+            pending_solar_blast: Vec::new(),
+            pending_hurt_text: Vec::new(),
+            pending_hurt_dust: Vec::new(),
+            pending_football: Vec::new(),
             pending_golf_club_kill: false,
             pending_poop: None,
             pending_digestion: None,
@@ -6974,7 +6984,7 @@ impl Player {
             sitting_on_toilet: false,
             pending_dismount: false,
             pending_dodge_sends: Vec::new(),
-            pending_dodge_gores: None,
+            pending_dodge_gores: Vec::new(),
             pending_chillet_sound: None,
             pending_petting_joy_sound: None,
             pending_pet_achievement: false,
@@ -7092,6 +7102,8 @@ impl Player {
             has_lucy_the_axe: false,
             prevent_all_item_pickups: false,
             is_display_doll_or_inanimate: false,
+            is_fullbright: false,
+            skin_dye_packed: 0,
             selected_drawn_projectile: None,
             old_style_parkour: false,
             stoned: false,
@@ -7860,7 +7872,11 @@ impl Player {
 /// Takes the queued hurt cue (`Player.PlayHurtSound`, `Player.cs:38904`)
     /// — the caller owns the audio device.
     pub(crate) fn take_hurt_sound(&mut self) -> Option<&'static str> {
-        self.pending_hurt_sound.take()
+        if self.pending_hurt_sound.is_empty() {
+            None
+        } else {
+            Some(self.pending_hurt_sound.remove(0))
+        }
     }
 
     /// W4-d115 — takes the queued `62 SyncDodge` sends (the dodge handlers'
@@ -7879,7 +7895,11 @@ impl Player {
     pub(crate) fn take_dodge_gores(
         &mut self,
     ) -> Option<(u8, crate::player_gore_c::DodgeGoreState)> {
-        self.pending_dodge_gores.take()
+        if self.pending_dodge_gores.is_empty() {
+            None
+        } else {
+            Some(self.pending_dodge_gores.remove(0))
+        }
     }
 
     /// Takes the queued death cue (`Player.PlayDeathSound`,
@@ -8251,7 +8271,11 @@ impl Player {
     /// NPC list + projectile pool + the hit lane's RNG
     /// (`hurt_modifiers::drain_retaliate`).
     pub(crate) fn take_retaliate(&mut self) -> Option<crate::hurt_modifiers::RetaliateRequest> {
-        self.pending_retaliate.take()
+        if self.pending_retaliate.is_empty() {
+            None
+        } else {
+            Some(self.pending_retaliate.remove(0))
+        }
     }
 
     /// W4-f50 — takes the Solar Flare hurt blast request (`Player.cs:38316-
@@ -8263,7 +8287,11 @@ impl Player {
     }
 
     pub(crate) fn take_solar_blast(&mut self) -> Option<((f32, f32), i32)> {
-        self.pending_solar_blast.take()
+        if self.pending_solar_blast.is_empty() {
+            None
+        } else {
+            Some(self.pending_solar_blast.remove(0))
+        }
     }
 
     /// Takes the queued Dead Cells ground-pound request (`Player.cs:29015-
@@ -8276,19 +8304,31 @@ impl Player {
     /// W4-f50 — takes the player hurt combat-text request (`Player.cs:38382`):
     /// `(amount, crit)`. The caller owns `Main.combatText`.
     pub(crate) fn take_hurt_text(&mut self) -> Option<(i32, bool)> {
-        self.pending_hurt_text.take()
+        if self.pending_hurt_text.is_empty() {
+            None
+        } else {
+            Some(self.pending_hurt_text.remove(0))
+        }
     }
 
     /// W4-f50 — takes the hit-dust loop request (`Player.cs:38527-38553`):
     /// `(hit_direction, num2)`. The caller owns the dust pool.
-    pub(crate) fn take_hurt_dust(&mut self) -> Option<(i32, f64)> {
-        self.pending_hurt_dust.take()
+    pub(crate) fn take_hurt_dust(&mut self) -> Option<crate::hurt_modifiers::HurtDustRequest> {
+        if self.pending_hurt_dust.is_empty() {
+            None
+        } else {
+            Some(self.pending_hurt_dust.remove(0))
+        }
     }
 
     /// W4-f50 — takes the football hurt request (`Player.cs:38255-38269`):
     /// the hit direction. The caller owns the projectile pool + inventory.
-    pub(crate) fn take_football(&mut self) -> Option<i32> {
-        self.pending_football.take()
+    pub(crate) fn take_football(&mut self) -> Option<crate::hurt_modifiers::FootballRequest> {
+        if self.pending_football.is_empty() {
+            None
+        } else {
+            Some(self.pending_football.remove(0))
+        }
     }
 
     /// W4-f50 — takes the golf-club hurt request (`Player.cs:38271-38280`).
@@ -8891,10 +8931,10 @@ impl Player {
         self.pending_camera_x = 0.0;
         self.pending_mana_effect.clear();
         self.pending_heal_effect.clear();
-        self.pending_retaliate = None;
-        self.pending_solar_blast = None;
+        self.pending_retaliate.clear();
+        self.pending_solar_blast.clear();
         self.pending_ground_pound = None;
-        self.pending_hurt_text = None;
+        self.pending_hurt_text.clear();
         self.last_visualized_item = None;
         self.drawing_football = false;
         self.teleport_core_inline_done = None;
@@ -8902,9 +8942,10 @@ impl Player {
         self.held_before_purge.clear();
         self.shine_light = None;
         self.wet_del_skipped = None;
-        self.pending_hurt_dust = None;
-        self.pending_football = None;
+        self.pending_hurt_dust.clear();
+        self.pending_football.clear();
         self.pending_golf_club_kill = false;
+        self.pending_hurt_sound.clear();
         self.pending_double_jump_sound = None;
         self.pending_fart_sound = None;
         self.pending_splash_sound = None;
@@ -8915,7 +8956,7 @@ impl Player {
         self.pending_flap_sound = None;
         self.pending_dismount = false;
         self.pending_dodge_sends.clear();
-        self.pending_dodge_gores = None;
+        self.pending_dodge_gores.clear();
         // `Player.spawn`/`Spawn` never resets `stickyBreak` (`Player.cs:1966` —
         // the only writers are `StickyMovement`'s own four sites), so the port
         // keeps the counter across a revive too.
@@ -11485,7 +11526,9 @@ impl Player {
             -1
         };
         if self.has_football {
-            self.pending_football = Some(hit_dir);
+            let (cx, cy) = self.center();
+            self.pending_football
+                .push(crate::hurt_modifiers::FootballRequest { hit_dir, cx, cy });
         }
         // W4-f50 — the golf-club hurt arm (`Player.cs:38623-38632`): the held
         // item is a jousting lance (4788/4789/4790) — the drain kills every
@@ -11530,7 +11573,8 @@ impl Player {
         // for the world-sim drain (the `pending_retaliate` convention).
         if crate::id_tables::immunity_counter(cooldown_counter) && self.consume_solar_flare() {
             num2 = ((0.800000011920929f64 * num2) as i32) as f64;
-            self.pending_solar_blast = Some((self.center(), (150.0 * self.melee_damage) as i32));
+            self.pending_solar_blast
+                .push((self.center(), (150.0 * self.melee_damage) as i32));
         }
         // W4-f50 — the Beetle Defense orbs (`Player.cs:38675-38692`):
         // `num2 = (int)((1 - 0.15 * beetleOrbs) * num2)`, one orb consumed,
@@ -11623,7 +11667,7 @@ impl Player {
         // block (`:38769`), so the drain spawns it ahead of the retaliate
         // rolls on the hit lane's stream. The caller owns `Main.combatText`
         // (the `pending_mana_effect` convention).
-        self.pending_hurt_text = Some((amount, crit));
+        self.pending_hurt_text.push((amount, crit));
         // `Player.Hurt`'s immunity window (`Player.cs:38741-38762`):
         // W4-f30 — the killing blow's source projectile (`PlayerDeathReason.
         // SourceProjectileType`, `Player.cs:39213`): the gravestone teammate-
@@ -11710,7 +11754,7 @@ impl Player {
             // The hit-moment snapshot: the C# block runs BEFORE `Hurt`'s own
             // knockback (`:38898-38903`), so the dart's `velocity * 0.3`, the
             // stars' aim and the bees' spawn read the pre-knockback state.
-            self.pending_retaliate = Some(crate::hurt_modifiers::RetaliateRequest {
+            self.pending_retaliate.push(crate::hurt_modifiers::RetaliateRequest {
                 damage: amount,
                 x: self.x,
                 y: self.y,
@@ -15547,6 +15591,13 @@ impl Player {
         // `Player.cs:24769`: the tag stack's update right after the buff head —
         // the `maxTagEffects` cap plus the per-NPC mark/proc timers.
         self.tag_effects.update_tick();
+        // `TagEffectStack.LimitActiveEffects` -> `TagEffectState.Deactivate` ->
+        // `WhipTagEffect.OnRemovedFromPlayer` (`WhipTagEffect.cs:37-43`): an
+        // evicted effect's `PlayerBuffId` is cleared on the local player
+        // (`Player.ClearBuff`, `Player.cs:5467`).
+        for id in self.tag_effects.take_evicted_buff_ids() {
+            self.buffs.clear_buff(id);
+        }
         // `Player.cs:24773-24776`: the Inferno aura's cadence counter ticks
         // and caps at 180 (the `:10293` `% 60 == 0` damage gate reads it).
         self.inferno_counter += 1;
@@ -15702,6 +15753,11 @@ impl Player {
         let prev_control_up = self.control_up;
         self.control_left = input.left;
         self.control_right = input.right;
+        // `Player.cs:25036-25040` — Left+Right cancel each other before movement.
+        if self.control_left && self.control_right {
+            self.control_left = false;
+            self.control_right = false;
+        }
         self.control_jump = input.jump;
         self.control_down = input.down;
         self.control_up = input.up;
@@ -29496,7 +29552,8 @@ impl Player {
             if remix {
                 // `:24247-24254` — the KillMe below `topWorld+num-height`
                 // (`PlayerDeathReason.ByOther(19)`, progression event 44).
-                if !self.dead && self.y < top_world + num - body_h {
+                // `KillMe`'s head (`:39188-39191`) refuses god mode / the dead.
+                if !self.dead && !self.creative_god_mode && self.y < top_world + num - body_h {
                     self.death_reason = Some(crate::net::PlayerDeathReason::by_other(19));
                     self.start_death(world, false, false);
                     self.pending_progression_events.push(44);
@@ -29521,7 +29578,7 @@ impl Player {
         let skyblock = world.seeds.contains(tr_core::seeds::SeedFlags::SKYBLOCK);
         if self.y > bottom_world - num {
             // `:24280-24283` — the skyblock `KillMe(ByOther(21))`.
-            if skyblock && !self.dead {
+            if skyblock && !self.dead && !self.creative_god_mode {
                 self.death_reason = Some(crate::net::PlayerDeathReason::by_other(21));
                 self.start_death(world, false, false);
             }
@@ -40263,59 +40320,108 @@ mod tests {
         assert!(!q.slippy, "dirt is not slippery");
     }
 
+    /// A 1200-row dirt world with the surface at row 400 (`world_surface`
+    /// 300): the C# space fade (`num6 = clamp((row - 60 - 10*num5) /
+    /// (worldSurface/6))`, `Player.cs:24846-24868`) is 1.0 there, so falls keep
+    /// full gravity and take fall damage. The resting feet row is 397
+    /// (`400*16 - HEIGHT`).
+    fn fall_world() -> World {
+        let mut w = World::new("t".into(), 64, 1200);
+        for x in 0..64 {
+            for y in 400..1200 {
+                let i = w.index(x, y);
+                w.tiles[i] = Tile {
+                    kind: 1,
+                    ..Default::default()
+                };
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        w.spawn_x = 10;
+        w.spawn_y = 380;
+        w
+    }
+
     /// `Player.cs:25544`: `(fell - (25 + extraFall)) * 10`, `fell` truncated on
-    /// both ends. Dropping from tile 25 lands at row 57 → fell = 32 → 70.
+    /// both ends. Dropping from tile 365 lands at row 397 → fell = 32 → 70.
     #[test]
     fn fall_damage_matches_the_vanilla_formula() {
-        let w = ground_world();
-        let (lost, landed) = drop_and_settle(&w, 25);
-        assert_eq!(landed, 57, "feet rest on row 57");
-        assert_eq!(lost, (landed - 25 - 25) * 10, "fell = 57 - 25 = 32 tiles");
+        let w = fall_world();
+        let (lost, landed) = drop_and_settle(&w, 365);
+        assert_eq!(landed, 397, "feet rest on row 397");
+        assert_eq!(lost, (landed - 365 - 25) * 10, "fell = 397 - 365 = 32 tiles");
     }
 
     /// `Player.cs:25541`: `num11 > num10` is strict — a 25-tile fall hurts for
     /// nothing; the first damaging tile is 26.
     #[test]
     fn the_safe_fall_threshold_is_strict() {
-        let w = ground_world();
-        // From tile 32 the feet land at row 57 → fell 25 → no damage.
-        let (lost, _) = drop_and_settle(&w, 32);
+        let w = fall_world();
+        // From tile 372 the feet land at row 397 → fell 25 → no damage.
+        let (lost, _) = drop_and_settle(&w, 372);
         assert_eq!(lost, 0, "25-tile fall is free");
+    }
+
+    /// `Player.cs:25560-25562` + `:24846-24868`: in the space band (`num6 <
+    /// 0.8`, clamped to 0.25) the fall origin resets every tick, so a tall
+    /// drop is free — the same fall that costs 70 hp in [`fall_world`] does
+    /// nothing in `ground_world` (surface row 60 sits inside the band).
+    #[test]
+    fn space_band_resets_the_fall_origin_and_forgives_the_fall() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.y = 25.0 * TILE_PX;
+        p.fall_start = 25;
+        p.update(&w, PlayerInput::default());
+        assert!(p.space_scale < 0.8, "the space band: {}", p.space_scale);
+        assert_eq!(
+            p.fall_start,
+            (p.y / TILE_PX) as i32,
+            "num6 < 0.8 refreshes fallStart every tick"
+        );
+        let (lost, landed) = drop_and_settle(&w, 25);
+        assert_eq!(landed, 57);
+        assert_eq!(lost, 0, "no fall damage in the space band");
     }
 
     /// `Player.cs:25543`: the normal branch forces `immune = false` BEFORE the
     /// Hurt — a fall lands through any iframes the contact damage granted.
     #[test]
     fn fall_damage_ignores_iframes() {
-        let w = ground_world();
+        let w = fall_world();
         let mut p = Player::spawn(&w);
-        p.hurt_cd = 5.0; // mid-iframes
-        p.y = 25.0 * TILE_PX;
-        p.fall_start = 25;
+        // Real General-lane i-frames (the gate reads `immune`).
+        p.immune = true;
+        p.immune_time = 600;
+        p.hurt_cd = 10.0;
+        assert!(p.immune, "mid-iframes");
+        p.y = 365.0 * TILE_PX;
+        p.fall_start = 365;
         for _ in 0..600 {
             p.update(&w, PlayerInput::default());
             if p.on_ground {
                 break;
             }
         }
+        assert!(p.immune, "the i-frames still hold at the landing");
         // `:25479` — the fall block runs on the tick after the collision zeroes
         // `velocity.Y` (the C# reads the previous tick's post-move velocity).
         p.update(&w, PlayerInput::default());
-        assert!(p.hp < 100, "fall must land through iframes");
+        assert!(p.hp < 100, "fall must land through iframes, hp {}", p.hp);
     }
 
     /// The liquid reset (`Player.cs:25560-25562`): while `wet` the fall origin rides
     /// the player, so a fall through water lands for nothing.
     #[test]
     fn water_forgives_the_fall() {
-        let mut w = ground_world();
-        for y in 50..58 {
+        let mut w = fall_world();
+        for y in 370..400 {
             for x in 0..64 {
                 let i = w.index(x, y);
                 w.tiles[i].liquid = 200;
             }
         }
-        let (lost, _) = drop_and_settle(&w, 20);
+        let (lost, _) = drop_and_settle(&w, 365);
         assert_eq!(lost, 0, "a fall through water is free");
     }
 
@@ -40323,12 +40429,12 @@ mod tests {
     /// zeroes the fall distance.
     #[test]
     fn clouds_forgive_the_fall() {
-        let mut w = ground_world();
+        let mut w = fall_world();
         for x in 0..64 {
-            let i = w.index(x, 60);
+            let i = w.index(x, 400);
             w.tiles[i].kind = 189;
         }
-        let (lost, _) = drop_and_settle(&w, 25);
+        let (lost, _) = drop_and_settle(&w, 365);
         assert_eq!(lost, 0, "a landing on clouds is free");
     }
 
@@ -40336,14 +40442,13 @@ mod tests {
     /// 2-tile grace at 20 damage per tile, ignoring extraFall.
     #[test]
     fn stoned_landing_uses_the_petrified_formula() {
-        let mut w = ground_world();
-        // Clouds out of the picture: the plain dirt surface again.
+        let w = fall_world();
         let mut p = Player::spawn(&w);
         p.max_hp = 1000;
         p.hp = 1000;
         p.buffs.add_buff(156, 600); // Petrified
-        p.y = 25.0 * TILE_PX;
-        p.fall_start = 25;
+        p.y = 365.0 * TILE_PX;
+        p.fall_start = 365;
         for _ in 0..600 {
             p.update(&w, PlayerInput::default());
             if p.on_ground {
@@ -40356,17 +40461,17 @@ mod tests {
         let landed = (p.y / TILE_PX) as i32;
         // (fell - 2) * 20 = (32 - 2) * 20 = 600, minus the flat petrify hit of
         // 20 taken the moment the buff appeared.
-        assert_eq!(p.hp, 1000 - (landed - 25 - 2) * 20 - 20, "petrified hp");
+        assert_eq!(p.hp, 1000 - (landed - 365 - 2) * 20 - 20, "petrified hp");
     }
 
     /// `Player.cs:25551`: fall damage calls Hurt with hitDirection 0 — no
     /// knockback, the player stays planted where they landed.
     #[test]
     fn fall_landing_has_no_knockback() {
-        let w = ground_world();
+        let w = fall_world();
         let mut p = Player::spawn(&w);
-        p.y = 25.0 * TILE_PX;
-        p.fall_start = 25;
+        p.y = 365.0 * TILE_PX;
+        p.fall_start = 365;
         for _ in 0..600 {
             p.update(&w, PlayerInput::default());
             if p.on_ground {
@@ -40374,7 +40479,13 @@ mod tests {
             }
         }
         assert!(p.on_ground, "must rest after landing");
+        let rest_y = p.y;
+        // `:25479` — the Hurt runs on the tick AFTER the landing collision;
+        // without it this test never reaches the fall block.
+        p.update(&w, PlayerInput::default());
+        assert_eq!(p.hp, 30, "the 32-tile fall hit for 70");
         assert_eq!(p.vy, 0.0, "no upward knock");
+        assert_eq!(p.y, rest_y, "no displacement from the hit");
     }
 
     #[test]
@@ -40489,10 +40600,12 @@ mod tests {
 
     #[test]
     fn walks_down_a_slope_smoothly() {
-        let mut w = World::new("t".into(), 64, 128);
+        // A 1200-row world with the ledge at rows 400/401: the space fade
+        // (`num6 >= 0.8`, `Player.cs:24846-24868`) leaves the vanilla gravity.
+        let mut w = World::new("t".into(), 64, 1200);
         for x in 0..64 {
-            let top = if x < 20 { 60 } else { 61 };
-            for y in top..100 {
+            let top = if x < 20 { 400 } else { 401 };
+            for y in top..1200 {
                 let i = w.index(x, y);
                 w.tiles[i] = Tile {
                     kind: 1,
@@ -40501,14 +40614,19 @@ mod tests {
                 w.tiles[i].flags |= FLAG_ACTIVE;
             }
         }
-        let i = w.index(19, 60);
+        let i = w.index(19, 400);
         w.tiles[i].set_slope(1);
         w.spawn_x = 10;
-        w.spawn_y = 58;
+        w.spawn_y = 398;
         let mut p = Player::spawn(&w);
         for _ in 0..120 {
             p.update(&w, PlayerInput::default());
         }
+        let settled_y = p.y;
+        assert!(
+            (settled_y - (400.0 * TILE_PX - HEIGHT)).abs() < 1.0,
+            "starts on the upper ledge: y={settled_y}"
+        );
         let mut last = p.y + p.gfx_off_y;
         let mut max_step: f32 = 0.0;
         for _ in 0..180 {
@@ -40523,7 +40641,16 @@ mod tests {
             max_step = max_step.max((vis - last).abs());
             last = vis;
         }
-        assert!(p.y > 56.0 * TILE_PX, "should have descended, y={}", p.y);
+        assert!(
+            p.x > 24.0 * TILE_PX,
+            "should have walked past the slope, x={}",
+            p.x
+        );
+        assert!(
+            p.y >= 401.0 * TILE_PX - HEIGHT - 1.0,
+            "should have descended to the lower ledge, y={} (was {settled_y})",
+            p.y
+        );
         assert!(max_step < 8.0, "slope caused a {max_step} px visual jump");
     }
 
@@ -40799,7 +40926,7 @@ mod tests {
         p.borders_movement(&w);
         assert_eq!((p.y, p.vy), (640.0, 0.5), "vy stays above 0.11");
 
-        // `:24293-24297` bottom (`BordersMovement`; the skyblock death clamp
+        // `:24293-24298` bottom (`BordersMovement`; the skyblock death clamp
         // `:24278-24287` precedes it): `bottomWorld - 640(-height)` and vy = 0.
         p.y = bottom - 100.0;
         p.vy = 2.0;
@@ -40808,6 +40935,65 @@ mod tests {
             (p.y, p.vy),
             (bottom - 640.0 - p.body_height(), 0.0),
             "bottom border"
+        );
+
+        // `:24245-24264` remix top arm: below `topWorld + 640 - height` the
+        // player dies (`KillMe(ByOther(19))`, progression event 44) and the
+        // half-margin clamp holds `topWorld + 320`.
+        let mut wr = World::new("r".into(), 4200, 300);
+        wr.world_surface = 75.0;
+        wr.seeds.insert(tr_core::seeds::SeedFlags::REMIX);
+        let mut r = Player::spawn(&wr);
+        r.x = 1000.0;
+        r.y = 100.0;
+        r.vy = -3.0;
+        r.borders_movement(&wr);
+        assert!(r.dead, "remix: the deep top is lethal");
+        assert_eq!(
+            r.death_reason,
+            Some(crate::net::PlayerDeathReason::by_other(19)),
+            "KillMe(ByOther(19))"
+        );
+        assert!(r.pending_progression_events.contains(&44), "event 44");
+        assert_eq!((r.y, r.vy), (320.0, 0.0), "remix half-margin clamp");
+        // Already dead: `KillMe` refuses (`:39188`), the clamp still holds.
+        r.y = 100.0;
+        r.vy = -3.0;
+        r.borders_movement(&wr);
+        assert_eq!(r.pending_progression_events.len(), 1, "no second KillMe");
+        assert_eq!((r.y, r.vy), (320.0, 0.0), "dead: the half-margin clamp");
+
+        // `:24278-24298` skyblock bottom: `KillMe(ByOther(21))` then the plain
+        // `bottomWorld - 640` clamp (`flag = creativeGodMode || !skyblockWorld`
+        // is false, so the `- height` clamp does not run).
+        let mut ws = World::new("s".into(), 4200, 300);
+        ws.world_surface = 75.0;
+        ws.seeds.insert(tr_core::seeds::SeedFlags::SKYBLOCK);
+        let mut s = Player::spawn(&ws);
+        s.x = 1000.0;
+        s.y = bottom - 100.0;
+        s.vy = 2.0;
+        s.borders_movement(&ws);
+        assert!(s.dead, "skyblock: the deep bottom is lethal");
+        assert_eq!(
+            s.death_reason,
+            Some(crate::net::PlayerDeathReason::by_other(21)),
+            "KillMe(ByOther(21))"
+        );
+        assert_eq!((s.y, s.vy), (bottom - 640.0, 0.0), "skyblock bottom clamp");
+        // Creative god mode: `KillMe` refuses (`:39188`), so the skyblock arm
+        // survives and the `flag = true` `- height` clamp holds.
+        let mut g = Player::spawn(&ws);
+        g.creative_god_mode = true;
+        g.x = 1000.0;
+        g.y = bottom - 100.0;
+        g.vy = 2.0;
+        g.borders_movement(&ws);
+        assert!(!g.dead && g.death_reason.is_none(), "god mode refuses the kill");
+        assert_eq!(
+            (g.y, g.vy),
+            (bottom - 640.0 - g.body_height(), 0.0),
+            "god mode: the -height clamp"
         );
     }
 
@@ -41397,8 +41583,9 @@ mod tests {
         let mut p = Player::spawn(&w);
         // `Player::spawn` lands above the pool (`Spawn_GetPositionAtSpawn`), so
         // hold the body at the surface band: the wet box overlaps the water
-        // (wet = true) while the head probe at `y - 2` (`Collision.cs:1572-
-        // 1578`) stays dry, so `CheckDrowning`'s own `accMerman` hand-off
+        // (wet = true) while the head probe at `y - 2` (`Collision.cs:1385-
+        // 1398`, `DrownCollision`; probe at `:1398`) stays dry, so
+        // `CheckDrowning`'s own `accMerman` hand-off
         // (`Player.cs:23411-23418`) does not set `merman` on tick 1 — the
         // `:25758-25770` derivation-order read is observable.
         let hold_y = 40.0 * TILE_PX - 30.0;
@@ -41481,8 +41668,8 @@ mod tests {
     /// W4-c46 — `UpdateDead`'s hardcore arm (`Player.cs:17146-17155`): a
     /// difficulty-2 death drains the timer ONLY while positive, then latches
     /// `ghost` — no revive, no jump skip (`AllowsRespawnTimerSkip`'s ghost
-    /// gate, `:38964`). The Don't-Starve × anniversary crossover
-    /// (`Main.surviveHardcoreDeath`, `Main.cs:2638-2647`) revives instead —
+    /// gate, `:39345-39348`). The Don't-Starve × anniversary crossover
+    /// (`Main.surviveHardcoreDeath`, `Main.cs:2837-2847`) revives instead —
     /// unless For the Worthy is also on.
     #[test]
     fn w4_c46_the_hardcore_death_latches_the_ghost() {
@@ -41536,7 +41723,7 @@ mod tests {
         // The dead tick's fade climbs 2/tick to 255 (`:17125-17129`).
         let mut t = Player::spawn(&w);
         t.start_death(&w, false, false);
-        assert_eq!(t.immune_alpha, 0, "KillMe resets the fade (:38911)");
+        assert_eq!(t.immune_alpha, 0, "KillMe resets the fade (:39292)");
         for _ in 0..200 {
             t.update_dead(false, false, false, false, false);
         }

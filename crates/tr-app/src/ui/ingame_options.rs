@@ -188,18 +188,18 @@ pub enum RowAct {
 }
 
 /// The Video page's live display rows (`IngameOptions.cs:899-934`; the
-/// borderless row is the later Settings menu's, `Main.cs:50196-50204`).
+/// borderless row is the later Settings menu's, `Main.cs:51567-51590`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DisplayRow {
     /// `Main.graphics.IsFullScreen ? Lang.menu[49] : Lang.menu[50]` →
-    /// `Main.ToggleFullScreen()` (`:899-910`, `Main.cs:66253-66261`).
+    /// `Main.ToggleFullScreen()` (`:902-910`, `Main.cs:68102-68105`).
     Fullscreen,
     /// `Lang.menu[51] + ": " + Main.PendingResolutionWidth + "x" +
     /// Main.PendingResolutionHeight` → the `Main.displayWidth/Height` cycle +
-    /// `Main.SetResolution` (`:911-934`, `:66263-66360`).
+    /// `Main.SetResolution` (`:911-934`, `Main.cs:68112-68115`).
     Resolution,
     /// `Main.PendingBorderlessState` toggle + `Main.screenBorderless` apply
-    /// (`Main.cs:50198-50224`). 1.4.5.8's in-game page has no such row; the
+    /// (`Main.cs:51567-51590`). 1.4.5.8's in-game page has no such row; the
     /// shared backend carries it for [`crate::menu::Page::Resolution`].
     Borderless,
 }
@@ -218,11 +218,11 @@ pub enum Bar {
     /// `GameUI.UIScale` + `Main.UIScale` (`:561-601`) → `ui_scale` (the wanted
     /// scale; the bar's track spans the C# slider's 0.5..2.0 range).
     UiScale,
-    /// `Lang.menu[52]` + `Main.bgScroll` (`:911-945`) → `parallax_scroll`.
+    /// `Lang.menu[52]` + `Main.bgScroll` (`:937-961`) → `parallax_scroll`.
     Parallax,
     /// `GameUI.MapScale` + `Main.MapScale` (`:761-796`) → `map_scale` (the
     /// bar's track spans the C# slider's 0.5..1.0 range, `(MapScale - 0.5f) /
-    /// 0.5f` at `:776`).
+    /// 0.5f` at `:789`).
     MapScale,
 }
 
@@ -309,21 +309,21 @@ pub enum Cycle {
     /// `Lang.menu[123] + " " + Lang.menu[124 + Main.invasionProgressMode]`
     /// (`:702-714`) → `event_progress`; `++` then `>= 3 => 0` (`:719-723`).
     EventProgress,
-    /// `Lang.menu[247 + Main.FrameSkipMode]` (`:946-954`) → `frame_skip`.
+    /// `Lang.menu[247 + Main.FrameSkipMode]` (`:972-980`) → `frame_skip`.
     FrameSkip,
-    /// `"UI.LightMode_" + Lighting.Mode` (`:955-963`) → `light_mode`.
+    /// `"UI.LightMode_" + Lighting.Mode` (`:981-989`) → `light_mode`.
     LightMode,
-    /// `Lang.menu[59 + Main.qaStyle]` (`:964-976`) → `quality`.
+    /// `Lang.menu[59 + Main.qaStyle]` (`:990-1000`) → `quality`.
     Quality,
-    /// `GameUI.WaveQuality` (`:1022-1036`) → `wave_quality`.
+    /// `GameUI.WaveQuality` (`:1048-1062`) → `wave_quality`.
     WaveQuality,
     /// `Lang.menu[253/224/223]` — the quick-trash key (`:857-886`).
     QuickTrash,
-    /// `Lang.menu[215/216]` — smart block placement (`:1381-1389`).
+    /// `Lang.menu[215/216]` — smart block placement (`:1408-1416`).
     SmartBlocks,
-    /// `Lang.menu[121/122]` — smart cursor mode (`:1390-1398`).
+    /// `Lang.menu[121/122]` — smart cursor mode (`:1417-1425`).
     SmartCursorMode,
-    /// `Lang.menu[214/213]` — the smart-cursor priority (`:1399-1440`).
+    /// `Lang.menu[214/213]` — the smart-cursor priority (`:1426-1434`).
     SmartCursorPriority,
     /// `UI.SmartDoors{Disabled,Gamepad,Enabled}` — `DoorOpeningHelper`'s
     /// `PreferenceSettings` (`IngameOptions.cs:656-668`,
@@ -335,7 +335,7 @@ pub enum Cycle {
     /// (`:659-675`, `Player.cs:379-383`).
     HoverControl,
     /// `UI.SelectMapBorder` + `UI.MinimapFrame_{key}` —
-    /// `MinimapFrameManagerInstance.CycleSelection()` (`:751-758`) →
+    /// `MinimapFrameManagerInstance.CycleSelection()` (`:763-773`) →
     /// `minimap_frame`.
     MinimapFrame,
     /// `UI.SelectHealthStyle` + `UI.HealthManaStyle_{key}` —
@@ -543,35 +543,35 @@ static INTERFACE: &[Row] = &[
 /// The `Video` page (`:899-1091`, `num13 = 14` and 15 drawn rows — the vanilla's
 /// own `vector7.Y -= 2f` compensation at `:373-376`).
 static VIDEO: &[Row] = &[
-    // 0 windowed/fullscreen (`:876-884`): `Main.ToggleFullScreen()`, the label
+    // 0 windowed/fullscreen (`:902-910`): `Main.ToggleFullScreen()`, the label
     // flips between `Lang.menu[49]` and `[50]` on the live window state.
     Row {
         label: Label::Menu(50),
         act: RowAct::Display(DisplayRow::Fullscreen),
     },
-    // 1 resolution (`:885-910`): `Lang.menu[51] + ": WxH"`, the click cycles
+    // 1 resolution (`:911-934`): `Lang.menu[51] + ": WxH"`, the click cycles
     // `Main.displayWidth/Height` and calls `Main.SetResolution`.
     Row {
         label: Label::Menu(51),
         act: RowAct::Display(DisplayRow::Resolution),
     },
-    // 2 parallax (`:911-945`).
+    // 2 parallax (`:937-961`).
     Row {
         label: Label::Menu(52),
         act: RowAct::Bar(Bar::Parallax),
     },
-    // 3 frame skip (`:946-954`).
+    // 3 frame skip (`:972-980`).
     Row {
         label: Label::Menu(247),
         act: RowAct::Cycle(Cycle::FrameSkip),
     },
-    // 4 lighting mode (`:955-963`) — `"UI.LightMode_" + Lighting.Mode`, the
+    // 4 lighting mode (`:981-989`) — `"UI.LightMode_" + Lighting.Mode`, the
     // enum *name* (Color/White/Retro/Trippy), not an ordinal.
     Row {
         label: Label::Text("UI.LightMode_Color"),
         act: RowAct::Cycle(Cycle::LightMode),
     },
-    // 5 quality (`:964-976`).
+    // 5 quality (`:990-1000`).
     Row {
         label: Label::Menu(59),
         act: RowAct::Cycle(Cycle::Quality),
@@ -700,10 +700,10 @@ static CONTROLS: &[Row] = &[
     },
 ];
 
-/// `SoundEngine.PlaySound` ids the window emits (`:421-436`).
+/// `SoundEngine.PlaySound` ids the window emits (`:73`, `:106`, `:173-184`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cue {
-    /// `SoundEngine.PlaySound(12)` — the hover tick (`:187-195`).
+    /// `SoundEngine.PlaySound(12)` — the hover tick (`:173-180`).
     Tick,
     /// `SoundEngine.PlaySound(10)` — a category click (`:222`).
     Open,
@@ -902,7 +902,7 @@ impl IngameOptions {
 ///
 /// `width`/`height` are the *pending windowed* resolution, exactly like the
 /// C# statics: entering fullscreen does not overwrite them, so leaving it
-/// restores the same window (`Main.ToggleFullScreen`, `:66253-66261`).
+/// restores the same window (`Main.ToggleFullScreen`, `Main.cs:68102-68105`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DisplayState {
     pub fullscreen: bool,
@@ -913,7 +913,7 @@ pub struct DisplayState {
 
 impl Default for DisplayState {
     fn default() -> Self {
-        // The persisted display block (`Main.cs:4111-4129`): a fresh config's
+        // The persisted display block (`Main.cs:4383-4401`): a fresh config's
         // `startFullscreen` is false and the pending size is the boot
         // backbuffer (1600x900 in `app/loop.rs`).
         Self::from_settings(&Settings::default())
@@ -937,7 +937,7 @@ impl DisplayState {
         }
     }
 
-    /// `Main.SaveSettings`'s display block (`Main.cs:4111-4129`): `Fullscreen`,
+    /// `Main.SaveSettings`'s display block (`Main.cs:4383-4401`): `Fullscreen`,
     /// `WindowBorderless`, `DisplayWidth`, `DisplayHeight`. (`WindowMaximized`
     /// is not part of this snapshot — see [`sync_display`].)
     pub fn write_to(&self, settings: &mut Settings) {
@@ -951,7 +951,7 @@ impl DisplayState {
 /// The persisted `graphics.IsFullScreen` readback: winit reports the borderless
 /// form as a `Fullscreen` state too, so only a winit-fullscreen window whose
 /// persisted `Fullscreen` flag is set is vanilla's exclusive mode
-/// (`Main.cs:4111`/`:66253-66261`, `SetDisplayModeAsBorderless` `:52315-52338`).
+/// (`Main.cs:4383-4401`/`:68102-68105`, `SetDisplayModeAsBorderless` `:53717-53728`).
 pub fn live_exclusive_fullscreen(winit_fullscreen: bool, persisted_fullscreen: bool) -> bool {
     winit_fullscreen && persisted_fullscreen
 }
@@ -1010,7 +1010,7 @@ fn borderless_pending_size(monitor: (u32, u32), max_screen: (u32, u32)) -> (u32,
 
 /// Refresh the cached [`DisplayState`] from the live window and write it back
 /// into [`Settings`] — `Main.SaveSettings` reads `graphics.IsFullScreen`,
-/// `screenBorderless` and `PreferredBackBufferWidth/Height` (`Main.cs:4111-4129`),
+/// `screenBorderless` and `PreferredBackBufferWidth/Height` (`Main.cs:4383-4401`),
 /// so any later `settings.save()` persists the live mode.
 ///
 /// Headless (tests, `TR_SHOT` without a window) the cached state mirrors the
@@ -1029,7 +1029,7 @@ pub fn sync_display(app: &mut crate::app::App) {
         (app.settings.display_height.max(0) as u32 & !1).max(MODE_MIN_H),
     );
     let persisted_borderless = app.settings.window_borderless;
-    // `Main.SaveSettings` persists `graphics.IsFullScreen` (`Main.cs:4111`),
+    // `Main.SaveSettings` persists `graphics.IsFullScreen` (`Main.cs:4383`),
     // NOT the winit state: XNA's exclusive fullscreen is `IsFullScreen`, while
     // the borderless form is a windowed decoration mode that winit reports as
     // `Fullscreen::Borderless`. Reading the raw winit flag would persist a
@@ -1861,7 +1861,7 @@ pub fn left_pitch() -> f32 {
 }
 
 /// Row `i`'s label anchor in the left column — `anchor + offset * (1 + i)`
-/// (`DrawLeftSide`'s `anchor + offset * (1 + i)`, `:1469`).
+/// (`DrawLeftSide`'s `anchor + offset * (1 + i)`, `:1496`).
 pub fn left_row_anchor(screen: Vec2, i: usize) -> [f32; 2] {
     let a = left_anchor(screen);
     [a[0], a[1] + left_pitch() * (1 + i) as f32]
@@ -1878,7 +1878,7 @@ pub fn left_row_label(i: usize) -> String {
 }
 
 /// The left row's hover rect — `DrawLeftSide`'s measured-string box
-/// (`:1470`): `Rectangle(anchor.X - size.X/2, anchor.Y + offset.Y*(1+i) -
+/// (`:1497`): `Rectangle(anchor.X - size.X/2, anchor.Y + offset.Y*(1+i) -
 /// size.Y/2, size.X, size.Y)` with every component int-truncated, where
 /// `size = DeathText.MeasureString(label) * scale` (`DrawBorderStringBig`,
 /// `Utils.cs:2535`). The box is **centred** on the anchor — the old port rect
@@ -1890,7 +1890,7 @@ pub fn left_row_rect(screen: Vec2, lookups: &Lookups, i: usize, scale: f32) -> [
     let w = text::death_font_width(lookups, &label).unwrap_or(7.0 * label.chars().count() as f32)
         * scale;
     let h = text::death_line_height(lookups) * scale;
-    // `IngameOptions.cs:1470`: every component is truncated separately —
+    // `IngameOptions.cs:1497`: every component is truncated separately —
     // `(int)anchor.X - (int)vector.X / 2`, `(int)(offset.Y * (1 + i))`,
     // `(int)vector.Y / 2`. Truncating the whole expression (the old port)
     // shifted the hit box by a pixel on fractional anchors (low finding 6).
@@ -1920,7 +1920,7 @@ pub fn right_pitch(category: u8) -> f32 {
 }
 
 /// Row `i`'s label anchor in the right column — `anchor + offset * (1 + i)`
-/// (`DrawRightSide`'s `anchor + offset * (1 + i)`, `:1490`).
+/// (`DrawRightSide`'s `anchor + offset * (1 + i)`, `:1517`).
 ///
 /// A **bar** row's anchor is `BAR_SHIFT` (`num = 70`) further left: the C# moves
 /// the shared `vector6.X` before a bar group and restores it before the next
@@ -1946,11 +1946,11 @@ fn gray_to_white(t: f32) -> [f32; 4] {
     [g + (1.0 - g) * t, g + (1.0 - g) * t, g + (1.0 - g) * t, 1.0]
 }
 
-/// `Color.Gold` — the selected category's tint (`:1469`).
+/// `Color.Gold` — the selected category's tint (`:1494`).
 const GOLD: [f32; 4] = [1.0, 215.0 / 255.0, 0.0, 1.0];
 
 /// `Utils.DrawBorderStringMeasured`'s centred anchor (`origin 0.5, 0.5`,
-/// `:1490`): the MouseText label with `ChatManager`'s four-way black shadow at
+/// `:1517`): the MouseText label with `ChatManager`'s four-way black shadow at
 /// `spread = 1.5f` (`Utils.cs:2506`, `ChatManager.cs:333-344`).
 ///
 /// The long cultures' three scale rows are wrapped to `maxWidth`
@@ -1987,7 +1987,7 @@ fn centred_text(
     }
 }
 
-/// `Utils.DrawBorderStringBig`'s centred anchor (`origin 0.5, 0.5`, `:1469`):
+/// `Utils.DrawBorderStringBig`'s centred anchor (`origin 0.5, 0.5`, `:1496`):
 /// the **DeathText** label with the 3x3 black ring at ±1 px
 /// (`Utils.cs:2527-2534`) — the left column's font, not the MouseText one.
 fn centred_big_text(
@@ -2017,7 +2017,7 @@ fn centred_big_text(
 }
 
 /// The right row's hover rect — `DrawRightSide`'s measured-string box
-/// (`:1492`): the same centred, int-truncated rectangle as [`left_row_rect`],
+/// (`:1519`): the same centred, int-truncated rectangle as [`left_row_rect`],
 /// but over the **drawn** label (the bar rows' box follows them left) at the
 /// row's draw scale ([`row_draw_scale`]). The MouseText font measures it
 /// (`DrawBorderStringMeasured`, `Utils.cs:2504-2507`).
@@ -2057,7 +2057,7 @@ pub fn right_row_rect_live(
     // The hover box must follow the **drawn** label: bar rows use
     // `right_row_anchor`'s 70 px `BAR_SHIFT` (K3-1) and every row uses its
     // own pitch. `DrawRightSide` measures the box at that same anchor
-    // (`IngameOptions.cs:1492`).
+    // (`IngameOptions.cs:1519`).
     let a = right_row_anchor(screen, category, i);
     let base_y = right_anchor(screen, category)[1];
     let row = &page(category)[i];
@@ -2068,7 +2068,7 @@ pub fn right_row_rect_live(
     // wrapped label's box is max-line-width x row-count.
     let (w, h) = crate::ui::text_wrap::measure_string(lookups.ui_font.as_ref(), &label);
     let (w, h) = (w * draw_scale, h * draw_scale);
-    // `IngameOptions.cs:1492`: `(int)anchor.X - (int)vector.X / 2`,
+    // `IngameOptions.cs:1519`: `(int)anchor.X - (int)vector.X / 2`,
     // `(int)anchor.Y + (int)(offset.Y * (1 + i)) - (int)vector.Y / 2` — the
     // base anchor and the per-row offset truncate separately.
     let x = a[0] as i32;
@@ -2078,10 +2078,10 @@ pub fn right_row_rect_live(
 }
 
 /// The per-row scale multiplier the C# passes to `DrawRightSide`: the zoom
-/// label draws at `rightScale * 0.85f` (`:519`), the UI-scale label at
-/// `* 0.75f` (`:561`), the map-scale label at `* 0.85f` (`:766`), and the
-/// lock-on / smart-blocks / smart-priority rows at `* 0.9f` (`:1372`, `:1381`,
-/// `:1399`); every other row at 1.
+/// label draws at `rightScale * 0.85f` (`:530`), the UI-scale label at
+/// `* 0.75f` (`:572`), the map-scale label at `* 0.85f` (`:779`), and the
+/// lock-on / smart-blocks / smart-priority rows at `* 0.9f` (`:1399`, `:1408`,
+/// `:1426`); every other row at 1.
 pub fn row_draw_scale(category: u8, i: usize) -> f32 {
     match (category, i) {
         (0, 6) | (1, 7) => 0.85,
@@ -2154,13 +2154,13 @@ pub fn bar_value(settings: &Settings, bar: Bar) -> f32 {
         // the 1.0..2.0 range.
         Bar::Zoom => settings.zoom - 1.0,
         // `Main.temporaryGUIScaleSlider` tracks 0.5..2.0
-        // (`num14 * 1.5f + 0.5f`, `:577`) and the bar fraction is
-        // `(slider - 0.5f) / 1.5f` clamped 0..1 (`:571`); the port's stored
+        // (`num16 * 1.5f + 0.5f`, `:588`) and the bar fraction is
+        // `(slider - 0.5f) / 1.5f` clamped 0..1 (`:582`); the port's stored
         // `ui_scale` is that slider's value.
         Bar::UiScale => ((settings.ui_scale - 0.5) / 1.5).clamp(0.0, 1.0),
-        // `Main.bgScroll` 0..100 (`:911-945`).
+        // `Main.bgScroll` 0..100 (`:937-961`).
         Bar::Parallax => settings.parallax_scroll as f32 / 100.0,
-        // `(Main.MapScale - 0.5f) / 0.5f` (`:776`): the 0.5..1.0 range.
+        // `(Main.MapScale - 0.5f) / 0.5f` (`:789`): the 0.5..1.0 range.
         Bar::MapScale => ((settings.map_scale - 0.5) / 0.5).clamp(0.0, 1.0),
     }
 }
@@ -2175,8 +2175,8 @@ pub fn set_bar_value(settings: &mut Settings, bar: Bar, v: f32) {
         // `Main.bgScroll = (int)(num19 * 100f)` (`:928`) — truncation, not
         // rounding.
         Bar::Parallax => settings.parallax_scroll = (v * 100.0) as i32,
-        // `Main.temporaryGUIScaleSlider = num14 * 1.5f + 0.5f` then truncated
-        // to two decimals (`(float)(int)(x * 100f) / 100f`, `:577-578`); the
+        // `Main.temporaryGUIScaleSlider = num16 * 1.5f + 0.5f` then truncated
+        // to two decimals (`(float)(int)(x * 100f) / 100f`, `:588-589`); the
         // provisional slider becomes `Main.UIScale` on the drop (`:585`).
         Bar::UiScale => settings.ui_scale = ui_scale_slider(v),
         // `Main.MapScale = num16 * 0.5f + 0.5f` (`:782`).
@@ -2233,7 +2233,7 @@ pub fn color_bar_value(settings: &Settings, bar: ColorBar) -> f32 {
 /// channel lands in the set ([`Settings::set_color_slider_value`]) and the
 /// stored colour is re-derived from it, so only `GetColor` quantises
 /// (`ColorSlidersSet.cs:30-35`): the cursor colour keeps alpha 255 (vanilla
-/// persists R/G/B only, `Main.cs:4164-4176`), the border colour's alpha rides
+/// persists R/G/B only, `Main.cs:4436-4441`), the border colour's alpha rides
 /// its own bar (`:33`).
 pub fn set_color_bar_value(settings: &mut Settings, bar: ColorBar, v: f32) {
     let (border, channel) = color_bar_channel(bar);
@@ -2405,16 +2405,16 @@ pub fn cycle_label(settings: &Settings, c: Cycle) -> String {
                 crate::lang::menu(if idx < 0 { 0 } else { idx as usize })
             )
         }
-        // `Lang.menu[(int)(247 + Main.FrameSkipMode)]` (`:946`).
+        // `Lang.menu[(int)(247 + Main.FrameSkipMode)]` (`:972`).
         Cycle::FrameSkip => crate::lang::menu(247 + settings.frame_skip as usize),
-        // `"UI.LightMode_" + Lighting.Mode` (`:955`) — the enum's **name**
+        // `"UI.LightMode_" + Lighting.Mode` (`:981`) — the enum's **name**
         // (`LightMode.cs:3-9`), through the port's internal order
         // (`lighting::params::LightMode::ALL`).
         Cycle::LightMode => crate::lang::text(&format!(
             "UI.LightMode_{}",
             tr_core::lighting::LightMode::ALL[(settings.light_mode as usize).min(3)].label()
         )),
-        // `Lang.menu[59 + Main.qaStyle]` (`:964-976`): the C# index is
+        // `Lang.menu[59 + Main.qaStyle]` (`:990-1000`): the C# index is
         // unchecked (stored 4 reads `menu[63]`, -1 reads `menu[58]`); only a
         // value below the table, which the C# would throw on, falls back to 0.
         Cycle::Quality => {
@@ -2445,7 +2445,7 @@ pub fn cycle_label(settings: &Settings, c: Cycle) -> String {
             };
             crate::lang::menu(idx)
         }
-        // `Lang.menu[215]` To Cursor / `[216]` Disabled (`:1381-1389`).
+        // `Lang.menu[215]` To Cursor / `[216]` Disabled (`:1408-1416`).
         Cycle::SmartBlocks => crate::lang::menu(if settings.smart_blocks { 215 } else { 216 }),
         // `Lang.menu[121]` Toggle / `[122]` Hold (`:1390-1398`).
         Cycle::SmartCursorMode => crate::lang::menu(if settings.smart_cursor_toggle {
@@ -2474,7 +2474,7 @@ pub fn cycle_label(settings: &Settings, c: Cycle) -> String {
             "UI.HoverControlSettingIsClick"
         }),
         // `UI.SelectMapBorder` with `UI.MinimapFrame_{ActiveSelectionKeyName}`
-        // (`:751`); an unknown key normalizes to the first option
+        // (`:763`); an unknown key normalizes to the first option
         // (`SelectionHolder.cs:67-78`).
         Cycle::MinimapFrame => {
             let key = if crate::menu::MINIMAP_FRAME_KEYS.contains(&settings.minimap_frame.as_str())
@@ -2539,7 +2539,7 @@ pub fn advance_cycle(settings: &mut Settings, c: Cycle) {
                 settings.quality = 0;
             }
         }
-        // `Main.WaveQuality = (Main.WaveQuality + 1) % 4` (`:1033`).
+        // `Main.WaveQuality = (Main.WaveQuality + 1) % 4` (`:1059`).
         Cycle::WaveQuality => settings.wave_quality = (settings.wave_quality + 1) % 4,
         Cycle::QuickTrash => {
             // Default (F,T) Left Control -> Left Shift -> Disabled -> Left
@@ -2594,7 +2594,7 @@ pub fn advance_cycle(settings: &mut Settings, c: Cycle) {
                 &settings.resource_sets,
             )
         }
-        // `Main.CycleNPCPortraitMode()` (`:819`, `Main.cs:40297-40315`):
+        // `Main.CycleNPCPortraitMode()` (`:823-834`, `Main.cs:41367-41386`):
         // Detailed -> CloseUp -> FullBodyRetro -> Disabled -> Detailed. The C#
         // switch has no default arm, so any other stored value stays as-is.
         Cycle::PortraitPreference => {
@@ -2655,8 +2655,8 @@ impl RowLive {
 ///
 /// The three scale rows wrap under the long-label cultures —
 /// `FontAssets.ItemStack.CreateWrappedText(text, maxWidth, culture)`
-/// (`IngameOptions.cs:515-518` zoom, `:557-560` UI scale, `:762-765` map scale)
-/// with `maxWidth = 300f` and `200f` for Polish (`:118-126`). Without the wrap
+/// (`IngameOptions.cs:526-529` zoom, `:568-571` UI scale, `:774-778` map scale)
+/// with `maxWidth = 300f` and `200f` for Polish (`:120-136`). Without the wrap
 /// the Russian labels ("Масштаб пользовательского интерфейса") run out of the
 /// 670 px panel.
 pub fn row_label(
@@ -2690,7 +2690,7 @@ pub fn row_label_live(
                 // `Language.GetTextValue("GameUI.GameZoom",
                 // Math.Round(Main.GameZoomTarget * 100f),
                 // Math.Round(Main.GameViewMatrix.Zoom.X * 100f))`) while the bar
-                // itself is fed `GameZoomTarget - 1f` (`:529`).
+                // itself is fed `GameZoomTarget - 1f` (`:540`).
                 Bar::Zoom => {
                     let zoom_pct = (settings.zoom * 100.0).round_ties_even();
                     let live_pct =
@@ -2727,7 +2727,7 @@ pub fn row_label_live(
                     let pct = (settings.map_scale * 100.0).round_ties_even();
                     crate::lang::text_args("GameUI.MapScale", &[format!("{pct}")])
                 }
-                // `Lang.menu[52].Value + ": " + Main.bgScroll + "%"` (`:911`)
+                // `Lang.menu[52].Value + ": " + Main.bgScroll + "%"` (`:937`)
                 // — the parallax row's own colon (the volume labels carry
                 // theirs in the lang value).
                 Bar::Parallax => {
@@ -2736,7 +2736,7 @@ pub fn row_label_live(
                 _ => format!("{} {pct}%", label_text(row.label)),
             };
             // `if (flag3) text = CreateWrappedText(text, maxWidth, culture)`
-            // (`:515-518`, `:557-560`, `:762-765`).
+            // (`:526-529`, `:568-571`, `:774-778`).
             if long_label_culture() && matches!(bar, Bar::Zoom | Bar::UiScale | Bar::MapScale) {
                 let max_width = if crate::lang::active_culture() == GameCulture::Polish {
                     200.0
@@ -2816,7 +2816,7 @@ pub fn tick_hover(
     state.old_left_hover = state.left_hover;
     state.old_right_hover = state.right_hover;
     // The left column's scale steps (`:187-210`): hovered **or selected**
-    // (`(leftHover == j) | flag6`, `:194`) — the selected category's row stays
+    // (`(leftHover == j) | flag6`, `:205`) — the selected category's row stays
     // at the plateau even without the mouse.
     let (lmin, lmax, lspeed) = left_scale_band();
     for i in 0..LEFT_SLOTS {
@@ -3122,7 +3122,7 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
         // `GlyphTagHandler.GlyphStyle` (`Main.cs:4621`); mirror the screen's
         // copies back so `config.json` persists them and the per-tick
         // `DoCommonDashHandle` mask (`Player.cs:21722`) sees the toggle.
-        app.settings.dash_control = app.ingame_options.controls.dash_control as u8;
+        app.settings.dash_control = app.ingame_options.controls.dash_control as i32;
         app.settings.glyph_style = app.ingame_options.controls.glyph_style;
         if back {
             app.ingame_options.close();
@@ -3256,7 +3256,7 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                 // `IngameOptions.cs:1483-1502` (label) and `:427-434` (the
                 // wide band from the 2/3 mark to the track, ±10 px): both set
                 // `rightHover`, so a press plays 12 and latches `rightLock`.
-                // `notBar` (`:409-413` / `:430-433`) keeps the label/band from
+                // `notBar` (`:420-423` / `:438-445`) keeps the label/band from
                 // dragging the value.
                 let band_left = panel_origin(screen)[0] + PANEL_W * 2.0 / 3.0 + PAD;
                 let live = RowLive::sample(&app.ingame_options);
@@ -3659,7 +3659,7 @@ pub fn draw_options(
     if !options.open {
         return;
     }
-    // `Close()` + `IngameFancyUI.OpenKeybinds()` (`IngameOptions.cs:252-256` →
+    // `Close()` + `IngameFancyUI.OpenKeybinds()` (`IngameOptions.cs:265-273` →
     // `IngameFancyUI.cs:56-60`): the port hosts the `UIManageControls` panel in
     // the options window (no retained `UIState` stack). The C# opens it as a
     // full-screen fancy UI, so it replaces the options panel here too.
@@ -3768,7 +3768,7 @@ pub fn draw_options(
             gray_to_white((scale - rmin) / (rmax - rmin))
         };
         // The bar rows carry their track on the panel's right edge
-        // (`valuePosition.X = ...`, `:416`), the label centred as usual at
+        // (`valuePosition.X = ...`, `:427`), the label centred as usual at
         // its own draw scale.
         centred_text(
             r,

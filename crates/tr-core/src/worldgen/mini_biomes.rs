@@ -4508,15 +4508,11 @@ fn place_3x2_sword(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
         return;
     }
     // `:60070-60073`: `tile.Clear(Tile | TilePaint | Slope)` on the inactive
-    // anchor cell (keeps the wall and the liquid).
-    if let Some(t) = world.tile_mut(x, y) {
-        t.kind = 0;
-        t.frame_x = 0;
-        t.frame_y = 0;
-        t.set_slope(0);
-        t.set_paint(0);
-        t.flags &= !crate::tile::FLAG_HALF_BRICK;
-    }
+    // anchor cell (keeps the wall and the liquid);
+    // [`clear_tile_and_paint_slope`] also clears the Glow flag
+    // (`FLAG_FULLBRIGHT`) and the Echo coating (`ClearBlockPaintAndCoating`,
+    // `Tile.cs:904-909`).
+    clear_tile_and_paint_slope(world, x, y);
     // `:52606-52609`: the `Place3x2` 5-tile margin.
     if x < 5 || x > world.width - 5 || y < 5 || y > world.height - 5 {
         return;
@@ -4592,21 +4588,20 @@ fn place_flower_tile(world: &mut World, rng: &mut super::Rng, x: i32, y: i32, ki
     if kind == 3 && world.tile(x, y).is_some_and(|t| t.liquid > 0) {
         return false;
     }
-    // `:60070-60073`: `if (!tile.active()) tile.Clear(Tile | TilePaint | Slope)`.
-    if let Some(t) = world.tile_mut(x, y) {
-        if !t.active() {
-            t.kind = 0;
-            t.frame_x = 0;
-            t.frame_y = 0;
-            t.set_slope(0);
-            t.set_paint(0);
-            t.flags &= !crate::tile::FLAG_HALF_BRICK;
-        }
+    // `:60070-60073`: `if (!tile.active()) tile.Clear(Tile | TilePaint | Slope)`
+    // (also clears the Glow flag and the Echo coating via
+    // [`clear_tile_and_paint_slope`]).
+    if world.tile(x, y).is_some_and(|t| !t.active()) {
+        clear_tile_and_paint_slope(world, x, y);
     }
     if kind == 3 {
-        // `IsFitToPlaceFlowerIn(i, j, 3)` (`:58820-58840`): active, slope 0,
-        // not a half brick, and tile 2/78/380/477/579 (the `:58829` list
-        // for `typeAttemptedToPlace == 3`).
+        // `IsFitToPlaceFlowerIn(i, j, 3)` (`:58820-58840`): `if (y < 1 || y >
+        // Main.maxTilesY - 1) return false` before the below-tile read, then
+        // active, slope 0, not a half brick, and tile 2/78/380/477/579 (the
+        // `:58829` list for `typeAttemptedToPlace == 3`).
+        if y < 1 || y >= world.height {
+            return false;
+        }
         if y + 1 >= world.height {
             return false;
         }
@@ -4911,13 +4906,20 @@ fn is_solid_cond(world: &World, x: i32, y: i32) -> bool {
 /// post-pipeline `frame_world`/`frame_walls` (the port's framing seam — the
 /// same deferral every micro pass documents).
 fn set_tile_clear(world: &mut World, x: i32, y: i32, kind: u16) {
-    let Some(t) = world.tile_mut(x, y) else {
-        return;
-    };
-    let keep = t.flags & (crate::tile::FLAG_ACTUATOR | crate::tile::FLAG_INACTIVE);
-    *t = Tile::default();
-    t.kind = kind;
-    t.flags = FLAG_ACTIVE | keep;
+    {
+        let Some(t) = world.tile_mut(x, y) else {
+            return;
+        };
+        let keep = t.flags & (crate::tile::FLAG_ACTUATOR | crate::tile::FLAG_INACTIVE);
+        *t = Tile::default();
+        t.kind = kind;
+        t.flags = FLAG_ACTIVE | keep;
+    }
+    // `Clear(~(Wiring | Actuator))` also runs `ClearBlockPaintAndCoating` and
+    // `ClearWallPaintAndCoating` (`Tile.cs:759-766`, `:904-916`): the block
+    // Echo coating and the wall paint/Glow/Echo coating live in `World::extras`
+    // (`world.rs`), so wipe them with the tile.
+    world.set_extras_at(world.index(x, y), 0);
 }
 
 /// `WorldUtils.ClearTile` (`WorldUtils.cs:53-63` → `Tile.ClearTile`,
@@ -5095,11 +5097,10 @@ fn shape_root(
 /// false, 10, false, 0)`, `:89`).
 ///
 /// Deviations (ANALYSIS "Micro-biomes"): the `SetFrames`/`PlaceWall`
-/// framing rides the post-pipeline framing seam; the `AddBuriedChest`
-/// down-scan keeps the solid-floor search and the boulder/altar exclusion
-/// but not the special-seed loot arms (the port's chest sites share the
-/// `place_chest` + `stock_placed_chest` stand-in); the `dualDungeons`
-/// origin veto is not modelled (the seed is deferred).
+/// framing rides the post-pipeline framing seam. The chest rides the shared
+/// `buried_chest::add_buried_chest` core (the remix centre-bottom veto, the
+/// special-seed arms and the stocking); the `dualDungeons` origin veto rides
+/// [`pass_mahogany_trees`].
 pub(crate) fn place_mahogany_tree(
     world: &mut World,
     ox: i32,
@@ -5311,65 +5312,77 @@ pub(crate) fn place_mahogany_tree(
         });
     }
     // `:89`: the jungle chest — the item draws at the call site (the C#
-    // evaluates the argument before AddBuriedChest), then the down-scan
-    // for the solid floor (`WorldGen.cs:36287-36680`) and the style-10
-    // placement at (i-1, k-1) (`:36622`).
+    // evaluates the argument before AddBuriedChest), then the full
+    // `WorldGen.AddBuriedChest` core (`WorldGen.cs:36293-37984`): the
+    // down-scan with the shimmer/231 aborts, the remix centre-bottom veto
+    // (`:36361-36364`), the 5×5 boulder/altar exclusion, the errorWorld /
+    // getGoodWorld / notTheBees special-seed arms and `PlaceChest(i - 1,
+    // num7 - 1)` (`:36622`), then the style-10 jungle stocking.
     let main = super::structures::get_next_jungle_chest_item(jungle_cycle, rng);
-    let ci = rx + 3;
-    let mut floor = None;
-    'chest_scan: for k in ry - 1..world.height - 10 {
-        // `:36310-36317`: a shimmer cell or the planter's bulb 231 in the
-        // chest column aborts AddBuriedChest (the port generates no shimmer
-        // and no 231 yet — the checks stay 1:1 with the source). The C#
-        // ignores the return value (`:89`), so the tree still places.
-        if world.tile(ci, k).is_some_and(|t| {
-            (t.liquid > 0 && t.liquid_kind() == crate::tile::LiquidKind::Shimmer)
-                || (t.active() && t.kind == 231)
-        }) {
-            break 'chest_scan;
-        }
-        // `:35950-35959`: the 5×5 boulder/altar exclusion (InWorld fluff 100).
-        for n in ci - 2..=ci + 2 {
-            for m in k - 2..=k + 2 {
-                if n >= 100
-                    && m >= 100
-                    && n < world.width - 100
-                    && m < world.height - 100
-                    && world.tile(n, m).is_some_and(|t| {
-                        t.active()
-                            && (crate::tiledata::SET_BOULDERS.has(t.kind)
-                                || t.kind == 26
-                                || t.kind == 237)
-                    })
-                {
-                    break 'chest_scan;
-                }
-            }
-        }
-        if solid_tile(world, ci, k) {
-            floor = Some(k);
-            break;
-        }
-    }
-    if let Some(k) = floor {
-        // `PlaceChest(i-1, num7-1)` (`:36622`) anchors the chest's
-        // bottom-left at (ci-1, k-1) (`TileObjectData` origin (0,1)), so
-        // the 2×2 occupies rows k-2..k-1 above the floor — the port's
-        // `place_chest` takes the top-left cell.
-        if super::structures::place_chest(world, ci - 1, k - 2, 10) {
-            // The stocking's band/context reads ride the pass's layer
-            // anchors — `world.world_surface` is only published by the
-            // world tail, after this step.
-            let saved_surface = world.world_surface;
-            let saved_rock = world.rock_layer;
-            world.world_surface = world_surface;
-            world.rock_layer = rock_layer;
-            super::chest_stock::stock_placed_chest(
-                world, stock, rng, ci - 1, k - 2, 10, 21, main, false,
-            );
-            world.world_surface = saved_surface;
-            world.rock_layer = saved_rock;
-        }
+    let flags = super::buried_chest::ChestSeedFlags {
+        remix: world.seeds.contains(crate::seeds::SeedFlags::REMIX),
+        get_good: world.seeds.contains(crate::seeds::SeedFlags::FOR_THE_WORTHY),
+        drunk: world.seeds.contains(crate::seeds::SeedFlags::DRUNK),
+        anniversary: world
+            .seeds
+            .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY),
+        not_the_bees: world.seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES),
+        dont_starve: world.seeds.contains(crate::seeds::SeedFlags::DONT_STARVE),
+        no_traps: world.seeds.contains(crate::seeds::SeedFlags::NO_TRAPS),
+        error_world: world
+            .micro_seeds
+            .contains(crate::seeds::MicroSeedFlags::ERROR_WORLD),
+        crimson: world.crimson,
+        crimson_left: world.crimson_left,
+        dual_dungeons: world
+            .micro_seeds
+            .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS),
+    };
+    // The style-10 jungle arm is the only reachable one: `main` is one of
+    // {211, 212, 213, 964, 2292, 3017} (never 0), so the desert/hive and hell
+    // arms are false and their `GenVars` counters are unused here.
+    let mut hell_counter = 0usize;
+    if let Some(placed) = super::buried_chest::add_buried_chest(
+        world,
+        rx + 3,
+        ry - 1,
+        main,
+        false,
+        10,
+        false,
+        0,
+        world_surface,
+        rock_layer,
+        flags,
+        0,
+        0,
+        &mut hell_counter,
+        &[],
+        rng,
+    ) {
+        // The stocking's band/context reads ride the pass's layer anchors —
+        // `world.world_surface` is only published by the world tail, after
+        // this step.
+        let saved_surface = world.world_surface;
+        let saved_rock = world.rock_layer;
+        world.world_surface = world_surface;
+        world.rock_layer = rock_layer;
+        super::chest_stock::stock_placed_chest_plain_flag12(
+            world,
+            stock,
+            rng,
+            placed.x,
+            placed.y,
+            10,
+            placed.style,
+            placed.kind,
+            placed.main_item,
+            false,
+            Some(placed.plain_wood),
+            placed.flag12,
+        );
+        world.world_surface = saved_surface;
+        world.rock_layer = saved_rock;
     }
     // `:90`: the protected 60×60 box.
     protected.push((rx - 30, ry - 30, 60, 60));
@@ -5387,6 +5400,7 @@ pub(crate) fn pass_mahogany_trees(
     world_surface: f64,
     rock_layer: f64,
     count: i32,
+    protected: &mut Vec<(i32, i32, i32, i32)>,
     rng: &mut super::Rng,
     jungle_cycle: &mut u32,
     mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
@@ -5399,23 +5413,31 @@ pub(crate) fn pass_mahogany_trees(
     if y_hi <= y_lo || world.width <= 100 {
         return 0;
     }
-    let mut protected: Vec<(i32, i32, i32, i32)> = Vec::new();
     let mut placed = 0u32;
     let mut attempts = 0;
+    let dual_dungeons = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS);
     while (placed as i32) < count && attempts < 20000 {
         let x = rng.range(50, world.width - 50);
         let y = rng.range(y_lo, y_hi);
-        if place_mahogany_tree(
-            world,
-            x,
-            y,
-            world_surface,
-            rock_layer,
-            &mut protected,
-            rng,
-            jungle_cycle,
-            stock.as_deref_mut(),
-        ) {
+        // `WorldGen.cs:21287-21292`: `flag = !(dualDungeons &&
+        // InAnyPotentialDungeonBounds)`; a vetoed point still counts the
+        // attempt (`num22++`) without a `Place`.
+        let flag = !(dual_dungeons && intersects_any_potential_dungeon_bounds(world, &[(x, y, 1, 1)]));
+        if flag
+            && place_mahogany_tree(
+                world,
+                x,
+                y,
+                world_surface,
+                rock_layer,
+                protected,
+                rng,
+                jungle_cycle,
+                stock.as_deref_mut(),
+            )
+        {
             placed += 1;
         }
         attempts += 1;
@@ -5631,7 +5653,7 @@ pub(crate) fn place_thin_ice(
 /// `RandomWorldPoint(worldSurface + 20, 50, 200, 50)`
 /// (`WorldGen.cs:27386-27389`: x = Next(50, maxX-50), y = Next(top,
 /// maxY-200)) attempts until the count is met — a failure streak over
-/// 1000 burns one wanted patch (`:20963-20970`, the vanilla give-up).
+/// 1000 burns one wanted patch (`WorldGen.cs:21116-21141`, the vanilla give-up).
 pub(crate) fn pass_thin_ice(
     world: &mut World,
     world_surface: f64,
@@ -5649,10 +5671,17 @@ pub(crate) fn pass_thin_ice(
     let mut placed = 0u32;
     let mut done = 0i32;
     let mut fails = 0i32;
+    let dual_dungeons = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS);
     while done < count {
         let x = rng.range(50, world.width - 50);
         let y = rng.range(y_lo, y_hi);
-        if place_thin_ice(world, x, y, rng) {
+        // `WorldGen.cs:21123-21128`: `flag = !(dualDungeons &&
+        // InAnyPotentialDungeonBounds)`; a vetoed point takes the same
+        // failure arm as a refused `Place` (`fails += 1`, `> 1000` burn).
+        let flag = !(dual_dungeons && intersects_any_potential_dungeon_bounds(world, &[(x, y, 1, 1)]));
+        if flag && place_thin_ice(world, x, y, rng) {
             done += 1;
             placed += 1;
             fails = 0;
@@ -5710,7 +5739,7 @@ pub(crate) fn place_honey_patches_around(
 
 // --- the mining explosives (S1-K-2 wave B) ----------------------------------
 //
-// `MiningExplosivesBiome` (`MiningExplosivesBiome.cs:10-83`) + the Micro
+// `MiningExplosivesBiome` (`MiningExplosivesBiome.cs:10-84`) + the Micro
 // Biomes pass's explosives block (`WorldGen.cs:21233-21274`). Wave-B choice
 // (documented in ROADMAP/ANALYSIS): the alphabetically earlier unported
 // classes are either big (`DeadMansChestBiome.cs` 16 KB, `HiveBiome.cs`
@@ -5992,6 +6021,30 @@ fn place_explosives_tile(world: &mut World, x: i32, y: i32) {
     t.frame_y = 0;
 }
 
+/// `Tile.ResetToType(kind)` (`Tile.cs:249-259`) over the `World`: liquid 0,
+/// `sTileHeader = 32` (the active bit alone), every header zeroed — the block
+/// paint/fullbright, the frame/wall-frame numbers and the four wire colours
+/// live outside `Tile` in `World::extras`/`World::variants`/`World::wires` —
+/// frames 0, the new kind; the wall survives.
+fn reset_to_type_world(world: &mut World, x: i32, y: i32, kind: u16) {
+    if !world.in_bounds(x, y) {
+        return;
+    }
+    let idx = world.index(x, y);
+    super::ocean::reset_to_type(&mut world.tiles[idx], kind);
+    world.set_extras_at(idx, 0);
+    world.set_frame_number(idx, 0);
+    world.set_wall_frame_number(idx, 0);
+    for color in [
+        crate::wiring::WireColor::Red,
+        crate::wiring::WireColor::Blue,
+        crate::wiring::WireColor::Green,
+        crate::wiring::WireColor::Yellow,
+    ] {
+        world.wires.set(x, y, color, false);
+    }
+}
+
 /// `WorldGen.Place2x2(x, y, kind, style 0)` (`WorldGen.cs:51859-51952`): the
 /// floor-supported 2×2 write — the 5-tile bounds gate, the 2×2 body
 /// `(x-1..=x, y-1..=y)` empty, both floor columns `(x-1, y+1)`/`(x, y+1)`
@@ -6001,6 +6054,29 @@ fn place_explosives_tile(world: &mut World, x: i32, y: i32) {
 /// `frameY = l*18`. The detonator 411 site (`MiningExplosivesBiome.cs:80`)
 /// and the boulder 138 site (`DeadMansChestBiome.cs:612`) share it.
 fn place_2x2_floor_tile(world: &mut World, x: i32, y: i32, kind: u16) {
+    // `WorldGen.cs:59951`: the plain in-world gate (`i >= 0 && j >= 0 && i <
+    // maxTilesX && j < maxTilesY`).
+    if !in_world_fluff(world, x, y, 0) {
+        return;
+    }
+    // `WorldGen.cs:60070-60073`: PlaceTile clears an inactive anchor
+    // (`Tile.Clear(Tile | TilePaint | Slope)`) BEFORE dispatching to
+    // `Place2x2` (`:60335-60341`), so the anchor's type/frames, block paint,
+    // Glow/Echo coatings and slope/half-brick are wiped even when Place2x2
+    // refuses (wall, liquid, wires, actuator/inActive survive).
+    if !active_at(world, x, y) {
+        world.set_invisible_block(x, y, false);
+        let idx = world.index(x, y);
+        let t = &mut world.tiles[idx];
+        t.kind = 0;
+        t.flags &= !(FLAG_ACTIVE
+            | crate::tile::FLAG_FULLBRIGHT
+            | crate::tile::FLAG_HALF_BRICK);
+        t.frame_x = 0;
+        t.frame_y = 0;
+        t.set_paint(0);
+        t.set_slope(0);
+    }
     if x < 5 || x > world.width - 5 || y < 5 || y > world.height - 5 {
         return;
     }
@@ -6059,7 +6135,7 @@ fn wire_line(world: &mut World, start: (i32, i32), end: (i32, i32)) {
     }
 }
 
-/// `MiningExplosivesBiome.Place` (`MiningExplosivesBiome.cs:10-83`): the
+/// `MiningExplosivesBiome.Place` (`MiningExplosivesBiome.cs:10-84`): the
 /// wired ore-vein trap — the solid-origin and spider/lichzahrd wall vetoes,
 /// the `SelectRandom` ore pick over the world's four tier kinds (gold,
 /// silver, iron, copper order - `Utils.cs:2620-2623`, one `Next(4)`), the
@@ -6182,13 +6258,7 @@ pub(crate) fn place_mining_explosives(
         let fx = result2.0 + i;
         let fy = result2.1 + 1;
         if !solid_or_sloped(world, fx, fy) {
-            if let Some(t) = world.tile_mut(fx, fy) {
-                let wall = t.wall;
-                *t = Tile::default();
-                t.kind = 1;
-                t.wall = wall;
-                t.flags |= FLAG_ACTIVE;
-            }
+            reset_to_type_world(world, fx, fy, 1);
         }
         if let Some(t) = world.tile_mut(fx, fy) {
             t.set_slope(0);
@@ -6211,7 +6281,7 @@ pub(crate) fn place_mining_explosives(
     true
 }
 
-/// `WorldGen.cs:21068-21071`: the trap-world count multiplier —
+/// `WorldGen.cs:21240-21243`: the trap-world count multiplier —
 /// `(getGoodWorldGen || noTrapsWorldGen) && !notTheBees` scales the
 /// `ExplosiveTrapCount` roll by 1.5 (int truncation).
 fn explosive_trap_count(count: i32, flags: crate::seeds::SeedFlags) -> i32 {
@@ -6238,8 +6308,8 @@ fn explosive_trap_count(count: i32, flags: crate::seeds::SeedFlags) -> i32 {
 /// world ≤ 760 wide (the beach band collapses) — the port's 512-wide test
 /// worlds skip the block (the same idiom `pass_mahogany_trees` carries), so
 /// `SEED42_512` is unchanged. The `DualDungeons` +
-/// `InAnyPotentialDungeonBounds` veto is inactive in the port (no
-/// dual-dungeon bounds model — the `ocean.rs:620` precedent).
+/// `InAnyPotentialDungeonBounds` veto (`WorldGen.cs:21263-21268`) skips the
+/// `Place` on a vetoed draw while keeping the budget decrement/attempt.
 pub(crate) fn pass_mining_explosives(
     world: &mut World,
     world_surface: f64,
@@ -6251,13 +6321,13 @@ pub(crate) fn pass_mining_explosives(
 ) -> u32 {
     let remix = flags.contains(crate::seeds::SeedFlags::REMIX);
     let count = explosive_trap_count(count, flags);
-    // `WorldGen.beachDistance` = 380 (`WorldGen.cs:86914`).
+    // `WorldGen.beachDistance` = 380 (`WorldGen.cs:4058`).
     let x_lo = 380;
     let x_hi = world.width - 380;
     if x_hi <= x_lo {
         return 0;
     }
-    // `:21082-21088`: the classic band is rockLayer..maxY-200; remix swaps
+    // `:21255-21261`: the classic band is rockLayer..maxY-200; remix swaps
     // to worldSurface..maxY-rockLayer.
     let y_lo = if remix { world_surface as i32 } else { rock_layer as i32 };
     let y_hi = world.height - if remix { rock_layer as i32 } else { 200 };
@@ -6266,6 +6336,9 @@ pub(crate) fn pass_mining_explosives(
     }
     let mut placed = 0u32;
     let mut budget = 3000;
+    let dual_dungeons = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS);
     while (placed as i32) < count {
         budget -= 1;
         if budget <= 0 {
@@ -6273,7 +6346,10 @@ pub(crate) fn pass_mining_explosives(
         }
         let x = rng.range(x_lo, x_hi);
         let y = rng.range(y_lo, y_hi);
-        if place_mining_explosives(world, x, y, protected, rng) {
+        // `WorldGen.cs:21263-21268`: `flag3 = !(dualDungeons &&
+        // InAnyPotentialDungeonBounds)`; a vetoed draw skips `Place`.
+        let flag = !(dual_dungeons && intersects_any_potential_dungeon_bounds(world, &[(x, y, 1, 1)]));
+        if flag && place_mining_explosives(world, x, y, protected, rng) {
             placed += 1;
         }
     }
@@ -6282,7 +6358,7 @@ pub(crate) fn pass_mining_explosives(
 
 // --- the dead man's chests (W4-c29) -------------------------------------------
 //
-// `DeadMansChestBiome` (`DeadMansChestBiome.cs:10-625`) + the Micro Biomes
+// `DeadMansChestBiome` (`DeadMansChestBiome.cs:10-626`) + the Micro Biomes
 // pass's dead-man's-chest block (`WorldGen.cs:21083-21108`). The gold chest
 // is retyped to the dead man's chest 467 (style 4) and wired to dart traps,
 // boulder traps and explosives found around it. The four placement-attempt
@@ -6315,7 +6391,7 @@ fn dead_mans_good_spot(world: &World, x: i32, y: i32) -> bool {
     }
     // `:469-472`: the floor two rows down must be clearable.
     let floor_kind = world.tile(x, y + 2).map(|t| t.kind).unwrap_or(0);
-    if !crate::tiledata::SET_CAN_BE_CLEARED_DURING_GENERATION.has(floor_kind) {
+    if !clearable(world, floor_kind, x, y + 2) {
         return false;
     }
     // `:473-476`: countWires(x, y, 20) > 0 vetoes (any of the four colours).
@@ -6326,8 +6402,9 @@ fn dead_mans_good_spot(world: &World, x: i32, y: i32) -> bool {
     // maxTileCount is 3500 at MicroBiomes time (`WorldGen.cs:19755`). The
     // wall gate is the literal `wall != 0` bail (`WorldGen.cs:9539-9543`);
     // the spider/moss baseline-wall adaptation does not apply to this caller
-    // (drain `a02-MB5-1`).
-    let c = super::spider_gem_moss::count_tiles(world, x, y, true, 3500, true);
+    // (drain `a02-MB5-1`). At MicroBiomes time `Main.tileSolid[379]` is true
+    // (`WorldGen.cs:19748`), so active bubble 379 is solid (`WorldGen.cs:9577`).
+    let c = super::spider_gem_moss::count_tiles_bubble(world, x, y, true, 3500, true, true);
     c.tiles >= 40
 }
 
@@ -6355,11 +6432,14 @@ fn dead_mans_count_wires(world: &World, x: i32, y: i32, size: i32) -> i32 {
     n
 }
 
-/// `WorldGen.CanBeClearedDuringGeneration` (`WorldGen.cs:81677-81684`) — the
-/// `dualDungeons` veto is inactive in the port (no dual-dungeon bounds
-/// model), so the set lookup stands.
-fn clearable(kind: u16) -> bool {
-    crate::tiledata::SET_CAN_BE_CLEARED_DURING_GENERATION.has(kind)
+/// `WorldGen.CanBeClearedDuringGeneration(tileType, x, y)`
+/// (`WorldGen.cs:81677-81684`): the static clearable set, plus the
+/// `dualDungeons` veto — a considered dungeon tile (`allDungeons: true`) inside
+/// either potential dungeon's outer bounds is never clearable. Shared with
+/// `tile_runner::can_be_cleared_during_generation`.
+fn clearable(world: &World, kind: u16, x: i32, y: i32) -> bool {
+    let dual = super::tile_runner::DualDungeonVeto::for_world(world);
+    super::tile_runner::can_be_cleared_during_generation(dual.as_ref(), kind, x, y)
 }
 
 /// `TileID.Sets.IsAContainer` (`TileID.cs:409`): 21, 467, 88.
@@ -6464,7 +6544,7 @@ fn find_boulder_trap_spot_check(world: &World, pos: (i32, i32), y_push: i32, c: 
             {
                 hist[t.kind as usize] += 1;
             }
-            if t.active() && (!clearable(t.kind) || is_container(t.kind)) {
+            if t.active() && (!clearable(world, t.kind, i, j) || is_container(t.kind)) {
                 return;
             }
         }
@@ -6541,7 +6621,7 @@ fn find_dart_trap_spot_single(world: &World, pos: (i32, i32), dir: i32, c: &mut 
             if i >= 5
                 && !t.actuator()
                 && !world.frame_important.get(t.kind as usize).copied().unwrap_or(false)
-                && clearable(t.kind)
+                && clearable(world, t.kind, px, pos.1)
             {
                 c.darts.push(DartSpot { pos, direction_x: dir, x: px, y: pos.1, x_push: i });
                 return true;
@@ -6864,11 +6944,11 @@ fn possible_chests_to_trapify(
 /// adapter (there is NO notTheBees gate here — unlike the explosives
 /// block); the candidate scan runs FIRST, then the `DeadManChests` config
 /// roll (Min 10 / Max 20 / WorldWidth — `worldgen_configuration.json:191-
-/// 195`) is drawn AFTER it (`:20923-20924` — the scan's finder draws
+/// 195`) is drawn AFTER it (`:21090-21091` — the scan's finder draws
 /// consume the stream before the count), then the pick loop:
 /// `Next(candidates.Count)` per iteration, the 3000-attempt budget
 /// decremented BEFORE the `<= 0` break (2999 picks max), `Place` at the
-/// chest anchor, the counter advances even on a failed Place (`:20936` —
+/// chest anchor, the counter advances even on a failed Place (`:21104` —
 /// the C# ignores the return), the picked index is removed. The
 /// `num *= 3.0` trap-world multiplier (`:20918-20921`) scales only the
 /// progress denominator — no count change.
@@ -6888,7 +6968,7 @@ pub(crate) fn pass_dead_mans_chests(
     // the shared structure map's protected boxes, threaded in by the caller
     // (`pipeline::step_dead_mans_chests` -> `gv.protected_structures`).
     let mut candidates = possible_chests_to_trapify(world, protected, rng);
-    // `:20924`: the count roll AFTER the scan (the C# order is load-bearing
+    // `:21091`: the count roll AFTER the scan (the C# order is load-bearing
     // — the finder draws for every good-spot candidate precede it).
     let count = count_range
         .map(|r| r.get_random(rng, world.width, world.height))
@@ -7401,11 +7481,96 @@ mod tests {
     fn the_mahogany_pass_is_deterministic_for_a_seed() {
         let run = || {
             let mut w = mud_cavern(600, 800, 250, 300);
+            let mut protected = Vec::new();
             let mut cycle = 0u32;
-            pass_mahogany_trees(&mut w, 100.0, 300.0, 3, &mut Rng::from_seed(21), &mut cycle, None);
+            pass_mahogany_trees(
+                &mut w,
+                100.0,
+                300.0,
+                3,
+                &mut protected,
+                &mut Rng::from_seed(21),
+                &mut cycle,
+                None,
+            );
             super::super::world_hash::world_hash(&w)
         };
         assert_eq!(run(), run());
+    }
+
+    #[test]
+    fn the_mahogany_chest_is_vetoed_in_the_remix_centre_bottom_band() {
+        // `WorldGen.cs:36361-36364`: `remixWorldGen && 0.37W < i < 0.63W &&
+        // k > maxTilesY - 250` aborts AddBuriedChest. Floor 650, height 800:
+        // the chest column lies in the centre band and below 550.
+        let plant = |remix: bool| {
+            let mut w = mud_cavern(600, 800, 600, 650);
+            if remix {
+                w.seeds |= crate::seeds::SeedFlags::REMIX;
+            }
+            let mut protected = Vec::new();
+            let mut cycle = 0u32;
+            let mut rng = Rng::from_seed(5);
+            assert!(place_mahogany_tree(
+                &mut w, 300, 620, 100.0, 300.0, &mut protected, &mut rng, &mut cycle, None
+            ));
+            w.tiles.iter().filter(|t| t.active() && t.kind == 21).count()
+        };
+        assert_eq!(plant(false), 4, "the classic world places the 2x2 chest");
+        assert_eq!(plant(true), 0, "the remix centre-bottom veto skips it");
+    }
+
+    #[test]
+    fn the_sword_anchor_clear_drops_the_glow_and_echo_coatings() {
+        // `WorldGen.cs:60070-60073` `Tile.Clear(Tile | TilePaint | Slope)`
+        // runs `ClearBlockPaintAndCoating` (`Tile.cs:904-909`): the Glow flag
+        // and the Echo coating go with the clear.
+        let mut w = World::new("swc".into(), 100, 100);
+        for x in 19..=21 {
+            let i = w.index(x, 21);
+            w.tiles[i].kind = 1;
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        let a = w.index(20, 20);
+        w.tiles[a].flags |= crate::tile::FLAG_FULLBRIGHT;
+        w.set_invisible_block(20, 20, true);
+        place_3x2_sword(&mut w, 20, 20, 187, 17);
+        let t = w.tile(20, 20).unwrap();
+        assert!(!t.fullbright_block());
+        assert!(!w.invisible_block(20, 20));
+    }
+
+    #[test]
+    fn set_tile_clear_wipes_the_world_side_paint_and_coatings() {
+        // `Actions.SetTile` (`Actions.cs:203-236`) clears WallPaint/TilePaint
+        // (`Tile.cs:759-766`, `:904-916`): the wall paint and the Echo/Glow
+        // coatings in `World::extras` go; actuator/inActive survive.
+        let mut w = World::new("sc".into(), 40, 40);
+        let idx = w.index(20, 20);
+        w.set_extras_at(idx, 0x1f | 0x20 | 0x40 | 0x80);
+        w.tiles[idx].flags |= crate::tile::FLAG_FULLBRIGHT
+            | crate::tile::FLAG_ACTUATOR
+            | crate::tile::FLAG_INACTIVE;
+        set_tile_clear(&mut w, 20, 20, 383);
+        let t = w.tile(20, 20).unwrap();
+        assert!(t.active() && t.kind == 383);
+        assert!(!t.fullbright_block());
+        assert_eq!(w.extras_at(idx), 0);
+        assert!(t.actuator() && t.inactive());
+    }
+
+    #[test]
+    fn place_flower_tile_rejects_y_zero_for_tile_3() {
+        // `IsFitToPlaceFlowerIn` (`WorldGen.cs:58820-58825`): `y < 1` returns
+        // false before the below-tile read.
+        let mut w = World::new("gr".into(), 40, 40);
+        let i = w.index(10, 1);
+        w.tiles[i].kind = 2;
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        let mut rng = Rng(5);
+        let before = rng.0.clone();
+        assert!(!place_flower_tile(&mut w, &mut rng, 10, 0, 3));
+        assert_eq!(rng.0, before);
     }
 
     // --- the mining explosives (S1-K-2 wave B) ------------------------------
@@ -7740,7 +7905,7 @@ mod tests {
 
     #[test]
     fn the_mining_count_multiplier_is_the_trap_world_one_point_five() {
-        // `WorldGen.cs:21068-21071`: `(getGoodWorld || noTraps) &&
+        // `WorldGen.cs:21240-21243`: `(getGoodWorld || noTraps) &&
         // !notTheBees` scales the count by 1.5 (int truncation); the
         // notTheBees arm keeps the raw count.
         use crate::seeds::SeedFlags;
@@ -7877,7 +8042,7 @@ mod tests {
     fn the_thin_ice_pass_is_deterministic_and_gives_up_on_dry_worlds() {
         // The pass replays bit-exact for a seed; on a world where every
         // gate rejects (the stone cavern), the 1000-failure streak burns
-        // the wanted patches (`WorldGen.cs:20963-20970`) and the pass
+        // the wanted patches (`WorldGen.cs:21116-21141`) and the pass
         // terminates with zero placed — no 162 anywhere.
         let run = || {
             let mut w = snow_pocket_world();
@@ -8093,7 +8258,7 @@ mod tests {
 
     #[test]
     fn the_dead_mans_pass_draws_the_count_after_the_scan() {
-        // `WorldGen.cs:20923-20924`: the candidate scan's finder draws
+        // `WorldGen.cs:21090-21091`: the candidate scan's finder draws
         // precede the DeadManChests roll; the pick loop follows. The
         // manual replay pins the exact stream order.
         use super::super::config::{ScalingMode, WorldGenRange};

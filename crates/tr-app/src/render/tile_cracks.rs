@@ -697,7 +697,10 @@ pub(crate) fn fresh_wobble_quads(
         } else {
             (style_id * 18 + 2, row * 18 + 2)
         };
-        // `:464-466`: the tile first, then the crack at alpha 180.
+        // `:464-466`: the tile first, then the crack at alpha 180. Both use
+        // the same origin `(8,8)` and `scale` (`:462`), so XNA sizes the
+        // draws as source*scale: the 16x16 tile at 16*scale and the
+        // `Inflate(-2)` 12x12 crack rect at 12*scale (`:431-432`).
         out.push(WobbleQuad {
             kind: tile.kind,
             crack: false,
@@ -716,7 +719,7 @@ pub(crate) fn fresh_wobble_quads(
             kind: tile.kind,
             crack: true,
             pos,
-            size,
+            size: [12.0 * scale, 12.0 * scale],
             src: [sx as f32, sy as f32, 12.0, 12.0],
             tint: [tint[0], tint[1], tint[2], 180.0 / 255.0],
             paint: 0,
@@ -729,6 +732,10 @@ pub(crate) fn fresh_wobble_quads(
 /// `Tiles_<kind>` sheet (the C#'s `TilePaintSystem` lookup, `:453`) and the
 /// crack through `TileCracks` (`:466`). `replace` selects the `hitReplace`
 /// book's style/wobble columns; called once per book.
+///
+/// `HitTile.cs:453-467`: both draws sit inside the single `if (texture2D !=
+/// null)` guard after the tile-sheet lookup, so a missing/unavailable tile
+/// sheet (`r.uv` returns `None`) skips the slot's crack quad too.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_fresh_animations(
     r: &mut SpriteRenderer,
@@ -742,6 +749,7 @@ pub(crate) fn draw_fresh_animations(
     show_invisible: bool,
     miners_wobble: bool,
 ) {
+    let mut tile_ready = false;
     for q in fresh_wobble_quads(
         world,
         light,
@@ -753,6 +761,15 @@ pub(crate) fn draw_fresh_animations(
         show_invisible,
         miners_wobble,
     ) {
+        if q.crack {
+            // Paired crack of the slot's tile quad: only drawn when the
+            // tile sheet resolved and its sprite was pushed (`texture2D != null`).
+            if !tile_ready {
+                continue;
+            }
+        } else {
+            tile_ready = false;
+        }
         let sheet = if q.crack {
             "TileCracks".to_string()
         } else {
@@ -761,6 +778,9 @@ pub(crate) fn draw_fresh_animations(
         let Some(uv) = r.uv(&sheet, q.src[0], q.src[1], q.src[2], q.src[3]) else {
             continue;
         };
+        if !q.crack {
+            tile_ready = true;
+        }
         r.push_sprite_paint(q.pos, q.size, uv, q.tint, 0.0, q.paint);
     }
 }
@@ -1371,11 +1391,15 @@ mod tests {
         );
         let expect_y = 6.0 * TILE_PX + 8.0 - q[0].size[1] * 0.5;
         assert!((q[0].pos[1] - expect_y).abs() < 1e-4);
-        // The crack rect is inflated -2 on every side (`:432`).
+        // The crack rect is inflated -2 on every side (`:432`), so its 12x12
+        // source is drawn at 12*scale (`:466`) — not the tile's 16*scale.
         assert!(q[1].crack);
         assert_eq!(q[1].src, [(styles.styles[id] * 18 + 2) as f32, 56.0, 12.0, 12.0]);
         assert_eq!(q[1].pos, q[0].pos);
-        assert_eq!(q[1].size, q[0].size);
+        let pulse = q[0].size[0] / TILE_PX;
+        assert_eq!(q[0].kind, q[1].kind);
+        assert_eq!(q[1].size, [12.0 * pulse, 12.0 * pulse]);
+        assert!((q[1].size[0] - 12.0 * 1.08).abs() < 1e-4, "crack at 12*scale");
         assert!((q[1].tint[3] - 180.0 / 255.0).abs() < 1e-6, "crack alpha 180");
         // Eight more frames reach the tenth, then the pulse stops (`:437`).
         for _ in 0..8 {
@@ -1417,14 +1441,12 @@ mod tests {
         .is_empty());
     }
 
-    /// c2214 PARTIAL — the `AddDamage` edge is not only a damage rise:
-    /// `HitTileObject.AddDamage` resets `animationTimeElapsed` on every call
-    /// (`HitTile.cs:59-65`, `animationTimeElapsed = 0;` at `:63`), sets
-    /// `timeToLive = 60` (`:62`) and adds damage (`:61`); `Prune` lowers
-    /// both (`:283-331`). A hit whose added damage lands at or below the
-    /// last drawn damage still restarts the pulse because the TTL jumped
-    /// back to 60; a same-slot `Clear` + re-`Prepare` + `AddDamage` with
-    /// the same damage/TTL restarts it because `clear_generation` advanced.
+    /// The `AddDamage` reset edge (`HitTile.cs:59-65`, `animationTimeElapsed
+    /// = 0;` at `:63`): the sim `hit_generation` bumps on every real
+    /// `HitTile.AddDamage` call, so a hit whose added damage lands at or
+    /// below the last drawn damage, a same-slot `Clear` + re-`Prepare` +
+    /// `AddDamage` with the same damage/TTL, a zero-damage hit at TTL 60
+    /// and an `AddDamage` + `Prune` between draws all restart the pulse.
     #[test]
     fn a16_tc1_2_the_wobble_restarts_on_a_ttl_reset_and_a_clear_reuse() {
         let w = world_with(1, 5, 6);

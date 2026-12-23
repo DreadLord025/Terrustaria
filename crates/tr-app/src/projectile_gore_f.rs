@@ -1,9 +1,11 @@
 //! `Projectile.cs`'s `Gore.NewGore*` spawn sites — wave F: sites 52-63 in
-//! source order (`:72847`, `:73145`-`:73159`, `:73191`-`:73210`,
+//! source order (`:72846`, `:73144`-`:73158`, `:73190`-`:73209`,
 //! `:73399`-`:73406`, `:73507`-`:73515`, `:73622`-`:73630`,
 //! `:73951`-`:73965`). The 681 goblin-bomb four
-//! (`:73191-73210`) and the 590 triple (`:73951-73965`) are consecutive
+//! (`:73190-73209`) and the 590 triple (`:73951-73965`) are consecutive
 //! statement blocks kept intact (the wave-E mirror precedent) — 12 sites.
+//! All line anchors are verified against the in-repo 1.4.6.2 decompile
+//! (`decompiled/Terraria/Projectile.cs`, revision 1.4.6.2).
 //!
 //! The pool + the wave-A contract live in `projectile_gore_a.rs` (W4-g16,
 //! the `npc_hit_effect_a.rs` precedent). Dust bodies are the dust lanes'
@@ -14,9 +16,9 @@
 //!
 //! | # | C# site | arm |
 //! | --- | --- | --- |
-//! | 52 | `:72847` | `Kill()` 856 Stellar Tune gore |
-//! | 53 | `:73145`-`:73159` | `Kill()` 664/666/668/706 DD2 loop (num127) |
-//! | 54-57 | `:73191`-`:73210` | `Kill()` 681 goblin-bomb corners |
+//! | 52 | `:72846` | `Kill()` 856 Stellar Tune gore |
+//! | 53 | `:73144`-`:73158` | `Kill()` 664/666/668/706 DD2 loop (num127) |
+//! | 54-57 | `:73190`-`:73209` | `Kill()` 681 goblin-bomb corners |
 //! | 58 | `:73399`-`:73406` | `Kill()` 645 gore (the wave-C row) |
 //! | 59 | `:73507`-`:73515` | `Kill()` 608 gores ×2 (the wave-B row) |
 //! | 60 | `:73622`-`:73630` | `Kill()` 617 gores ×2 (the wave-B row) |
@@ -25,12 +27,12 @@
 //! ## RNG notes specific to this wave
 //!
 //! * The 856 gore (52) has NO `Next` gate — only the screen intersect; the
-//!   `SelectRandom(16)` STILL draws `Next(1)` (`Utils.cs:2620-2623` picks
+//!   `SelectRandom(16)` STILL draws `Next(1)` (`Utils.cs:2619-2622` picks
 //!   `choices[Next(len)]` even for a one-element list).
 //! * The DD2 loop (53) is the fire-explosion row (wave B) PLUS `position
-//!   -= (16,16)` and a `Next(2)` Y-drop gate (`:73151-73154`); the count
+//!   -= (16,16)` and a `Next(2)` Y-drop gate (`:73150-73152`); the count
 //!   `num127` (4, or 8 with `setApprenticeT3`) is the caller's input — the
-//!   flag also resizes the box BEFORE the dust loops (`:73097-73098`).
+//!   flag also resizes the box BEFORE the dust loops (`:73097-73099`).
 //! * The goblin-bomb corners (54-57) read the RESIZED 22×22 position (the
 //!   caller ran `:73163-73169` first); the four sign pairs are data.
 //! * The 590 triple (61-63) draws ONE `NextFloat` for the shared scale
@@ -55,14 +57,14 @@ fn center(p: &Projectile) -> Vec2 {
     Vec2::new(p.pos.x + p.w / 2.0, p.pos.y + p.h / 2.0)
 }
 
-/// `Utils.RotatedBy` (`Utils.cs:1744-1752`), centre (0,0).
+/// `Utils.RotatedBy` (`Utils.cs:1743-1752`), centre (0,0).
 fn rotated_by(v: Vec2, radians: f64) -> Vec2 {
     let c = radians.cos() as f32;
     let s = radians.sin() as f32;
     Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c)
 }
 
-/// `Utils.RotatedByRandom` (`Utils.cs:1777-1780`) — TWO `NextDouble`.
+/// `Utils.RotatedByRandom` (`Utils.cs:1776-1779`) — TWO `NextDouble`.
 fn rotated_by_random(rng: &mut dyn DropRng, v: Vec2, max: f64) -> Vec2 {
     let a = rng.next_double() * max;
     let b = rng.next_double() * max;
@@ -76,7 +78,7 @@ fn next_vector2_unit(rng: &mut dyn DropRng) -> Vec2 {
 }
 
 /// Site 52 — `Kill()`'s 856 Stellar Tune gore (`Projectile.cs:72842-
-/// 72849`): the caller gates on the padded-screen intersect (NO Next
+/// 72848`): the caller gates on the padded-screen intersect (NO Next
 /// gate); velocity = `CircularEdge(0.5, 0.5) * 3` (ONE NextFloat), type
 /// `SelectRandom(16)` — the one-element pick STILL draws `Next(1)`.
 pub fn stellar_tune_gore(
@@ -92,7 +94,7 @@ pub fn stellar_tune_gore(
 }
 
 /// Site 53 — `Kill()`'s 664/666/668/706 DD2 gore loop (`Projectile.cs:
-/// 73145-73159`): `count` = num127 (4, or 8 with setApprenticeT3 — the
+/// 73144-73158`): `count` = num127 (4, or 8 with setApprenticeT3 — the
 /// caller's, the box resize at `:73097-73098` precedes the dust loops).
 /// Per gore: the fire-explosion argument row (Next(100) pair + Next(61,64)
 /// + kicks), post `position = Center + UnitY.RotatedByRandom(PI) *
@@ -126,7 +128,7 @@ pub fn dd2_explosion_gores(
 }
 
 /// Sites 54-57 — `Kill()`'s 681 goblin-bomb corner gores (`Projectile.cs:
-/// 73191-73210`): four `NewGore(pos, Zero, Next(61,64))` at the RESIZED
+/// 73190-73209`): four `NewGore(pos, Zero, Next(61,64))` at the RESIZED
 /// 22×22 position (the caller ran `:73163-73169`); post `velocity *= 0.4`
 /// then the sign pair (+,+), (-,+), (+,-), (-,-) in order.
 pub fn goblin_bomb_gores(
@@ -227,7 +229,7 @@ mod tests {
         p
     }
 
-    /// `Projectile.cs:72847` — the Stellar Tune gore: ONE NextFloat (the
+    /// `Projectile.cs:72846` — the Stellar Tune gore: ONE NextFloat (the
     /// edge unit) + Next(1) (the one-element SelectRandom) + kicks.
     #[test]
     fn w4_g16_the_stellar_tune_pick_still_draws_next_one() {
@@ -245,7 +247,7 @@ mod tests {
         assert_eq!(gore.slot(0).gore_type, 16);
     }
 
-    /// `Projectile.cs:73145-73159` — the DD2 loop: per gore the argument
+    /// `Projectile.cs:73144-73158` — the DD2 loop: per gore the argument
     /// pair + type + kicks, then THREE doubles (RotatedByRandom + radius),
     /// the Next(2) Y-drop gate and the two velocity kicks.
     #[test]
@@ -274,7 +276,7 @@ mod tests {
         assert_eq!(active, 4);
     }
 
-    /// `Projectile.cs:73191-73210` — the goblin bomb: four type rolls +
+    /// `Projectile.cs:73190-73209` — the goblin bomb: four type rolls +
     /// kicks, the sign pairs land in order (+,+ / -, + / +, - / -, -).
     #[test]
     fn w4_g16_the_goblin_bomb_corners_sign_in_order() {

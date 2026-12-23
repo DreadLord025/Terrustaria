@@ -406,7 +406,7 @@ fn fairy_queen_use_location(p: &Player) -> Vec2 {
 /// held item's live `itemAnimation > 0` (`swing_active`) and its use/hold
 /// style table. `Directions` is `(facing, 1)` (gravDir = 1 in the port);
 /// `row` is the body row (`bodyFrame.Y / bodyFrame.Height`).
-fn item_position_offset_from_mount(p: &Player, kind: u16) -> Vec2 {
+pub(crate) fn item_position_offset_from_mount(p: &Player, kind: u16) -> Vec2 {
     if !p.mount.is_active() || p.mount.kind() != 54 {
         return Vec2::ZERO;
     }

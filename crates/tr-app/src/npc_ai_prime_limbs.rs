@@ -1,6 +1,6 @@
 //! The aiStyle-34/35/36 arms — the Skeletron Prime Vice, Cannon and Laser
 //! (`NPC.AI()`'s inline `else if (this.aiStyle == 34/35/36)` blocks,
-//! `NPC.cs:28245-28521` / `:28522-28756` / `:28757-28990`).
+//! `NPC.cs:28447-28726` / `:28727-28961` / `:28963-29197`).
 //!
 //! S1-D-3 (prime-limbs round, code-only mode): this module is the faithful
 //! 1:1 port of the three arms as pure step functions over `Npc` + a shared
@@ -40,7 +40,7 @@
 //!
 //! The machines (`ai[2]` is the state, `ai[3]` the per-state counter,
 //! `localAI[0]` the cannon/laser shot cadence):
-//! * Vice (34, `:28245-28521`): the saw's dock/desync/despawn prologue
+//! * Vice (34, `:28447-28726`): the saw's dock/desync/despawn prologue
 //!   (`:28247-28272`) + state 99's 0.96-damp return (`:28273-28323`), the
 //!   0/3 block's DOUBLE `TargetClosest` (`:28332-28333`) + the 12-speed
 //!   |vx|+|vy| < 2 snap-vs-0.97-damp chase (`:28344-28361`), the hover's
@@ -52,7 +52,7 @@
 //!   4's head-velocity Y blend + ±500 centre gate + 17-speed side dash
 //!   (`:28482-28507`), state 5's playerCentre−100 gate + four-cycle
 //!   (`:28508-28520`).
-//! * Cannon (35, `:28522-28756`): NO desync hysteresis and NO 99 state —
+//! * Cannon (35, `:28727-28961`): NO desync hysteresis and NO 99 state —
 //!   only 0 (hover/fire) and 1 (bombard), everything else RETURNS
 //!   (`:28679-28682`). State 0's head-gated drift (`localAI[0] += 2` on
 //!   attack `:28543`, the −100 Y band ±6, the −120·side X point ±8; the
@@ -63,7 +63,7 @@
 //!   head-X/player-Y−80 6-speed aim with the OVERWRITTEN dead Y store
 //!   (`:28692-28694`), the post-steer `TargetClosest` (`:28730`), the
 //!   40-tick bomb at the player (`:28736-28753`).
-//! * Laser (36, `:28757-28990`): also only 0/3 and 1 (`:28914-28917`
+//! * Laser (36, `:28963-29197`): also only 0/3 and 1 (`:28914-28917`
 //!   returns). State 0/3's head-gated drift (`localAI[0] += 3` `:28778`,
 //!   the −100 Y band ±6, the −120·side X point ±8; the hover's 800-tick
 //!   `ai[2]++` `:28830-28836`, the −100 Y band ±3 at 0.1 steps, the
@@ -248,7 +248,7 @@ pub fn prime_limb_step(
     }
 }
 
-/// `NPC.AI()`'s aiStyle-34 arm — the Prime Vice (`NPC.cs:28245-28521`),
+/// `NPC.AI()`'s aiStyle-34 arm - the Prime Vice (`NPC.cs:28447-28726`),
 /// one tick. The grab-and-throw limb: dock hover → rise on the wide 280
 /// dock → up to four 20-speed dashes at the player → the side sweep
 /// (state 4/5's 17-speed dashes), then back to the dock.
@@ -544,7 +544,7 @@ pub fn style34_step(npc: &mut Npc, world: &World, ctx: &PrimeLimbContext, player
     // `UpdateNPC` integrates after `AI()` (`NPC.cs:90498`).
 }
 
-/// `NPC.AI()`'s aiStyle-35 arm — the Prime Cannon (`NPC.cs:28522-28756`),
+/// `NPC.AI()`'s aiStyle-35 arm - the Prime Cannon (`NPC.cs:28727-28961`),
 /// one tick. The bombard limb: dock hover with a 140-tick bomb lobbed
 /// BACK along the dock vector, then the 1100-tick jump into the
 /// player-tracking bombard state (40-tick bombs). NO desync hysteresis,
@@ -799,7 +799,7 @@ pub fn style35_step(
     // No `position += velocity` here: noTileCollide (`NPC.cs:90498`).
 }
 
-/// `NPC.AI()`'s aiStyle-36 arm — the Prime Laser (`NPC.cs:28757-28990`),
+/// `NPC.AI()`'s aiStyle-36 arm - the Prime Laser (`NPC.cs:28963-29197`),
 /// one tick. The beam limb: dock hover with a 200-tick DeathLaser volley
 /// aimed at the player, the 800-tick `ai[2]++` into state 1 (the
 /// player-flanking position at playerCentre − 350/− 20 with an 80-tick
@@ -1359,7 +1359,7 @@ mod tests {
         let before = r.clone();
         let mut n = limb(NpcKind::PrimeVice, 1814.0, 1204.0);
         assert!(prime_limb_step(&mut n, &w, &c, &p, &mut r));
-        assert_eq!(r, before, "the vice provably draws zero (:28245-28521)");
+        assert_eq!(r, before, "the vice provably draws zero (:28447-28726)");
     }
 
     // ---- the cannon (35) ----

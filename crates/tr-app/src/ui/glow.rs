@@ -1,4 +1,4 @@
-//! W4-g56 — the inventory/chest slot glow (`ItemSlot.cs`'s glow arrays).
+//! W4-g56 — the inventory/chest slot glow (`Terraria/UI/ItemSlot.cs`'s glow arrays).
 //!
 //! The C# keeps four static arrays: `inventoryGlowTime`/`inventoryGlowHue`
 //! (the player grid, contexts 0/2) and `inventoryGlowTimeChest`/
@@ -59,7 +59,7 @@ fn blocked_key(context: i32, slot: i32) -> i32 {
 
 /// `ItemSlot.inventoryGlowTime`'s arm value (`ItemSlot.cs:477`/`:483`).
 const GLOW_TIME: i32 = 300;
-/// The player grid's glow-array length (`ItemSlot.cs:360-361`, `new int[58]`).
+/// The player grid's glow-array length (`ItemSlot.cs:331-333`, `new int[58]`).
 const GRID_LEN: usize = 58;
 
 /// The four glow arrays (`ItemSlot.cs:302-304` + the static ctor `:360-361`).
@@ -76,10 +76,10 @@ pub(crate) struct GlowState {
     pub(crate) chest_time: Vec<i32>,
     /// `inventoryGlowHueChest`.
     pub(crate) chest_hue: Vec<f32>,
-    /// `ItemSlot.forceClearGlowsOnChest` (`ItemSlot.cs:310`) — set by
+    /// `ItemSlot.forceClearGlowsOnChest` (`ItemSlot.cs:282`) — set by
     /// `ChestChangeEvents` (`Player.cs:28771`), consumed by the decay.
     pub(crate) force_clear_chest: bool,
-    /// `ItemSlot.playerSlotPulseEffects` (`ItemSlot.cs:306`) keyed by the
+    /// `ItemSlot.playerSlotPulseEffects` (`ItemSlot.cs:278`) keyed by the
     /// VANILLA inventory slot id (K1-23): the blocked-slot red pulses.
     pub(crate) blocked: HashMap<i32, BlockedPulse>,
 }
@@ -89,7 +89,7 @@ impl Default for GlowState {
         Self {
             grid_time: [0; GRID_LEN],
             grid_hue: [0.0; GRID_LEN],
-            // The static ctor's `new int[58]`/`new float[58]` (`:360-361`).
+            // The static ctor's `new int[58]`/`new float[58]` (`:330-333`).
             chest_time: vec![0; GRID_LEN],
             chest_hue: vec![0.0; GRID_LEN],
             force_clear_chest: false,

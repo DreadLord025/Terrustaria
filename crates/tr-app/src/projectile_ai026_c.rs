@@ -196,7 +196,7 @@ pub(crate) fn ai026_c_tick(
         // pass the pet's own bottom (`owner_bottom - 12 <= bottom`).
         let owner_bottom = p.pos.y + p.h;
         p.old_position = p.pos;
-        ground_movement(p, world, owner_bottom, rng);
+        ground_movement(p, world, owner_bottom, local_owner, rng);
         return true;
     };
     // `:59424-59434` - the 266 keep-alive: death clears `player.slime`
@@ -260,7 +260,7 @@ pub(crate) fn ai026_c_tick(
     true
 }
 
-/// `Update`'s `gfxOffY` decay (`Projectile.cs:16740-16764`) - the
+/// `Update`'s `gfxOffY` decay (`Projectile.cs:16750-16774`) - the
 /// per-tick ease of `StepUp`'s draw lift, clamped at +/-16.
 fn gfx_decay(p: &mut Projectile) {
     let num = 1.0 + p.vel.x.abs() / 3.0;
@@ -284,11 +284,11 @@ fn center(p: &Projectile) -> Vec2 {
     Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5)
 }
 
-/// The ground machine (`Projectile.cs:60254-65015`) with every
+/// The ground machine (`Projectile.cs:61246-66036`) with every
 /// non-266 arm folded out - the folds are cited at each site. The
 /// `flag6`/`flag7`/`flag8`/`flag10` type groups are all false for the
-/// 266 (`:58115-58119`), `flag9` (petting) is the owner's live pet
-/// state, and `flag` (the Chester interactable pin, `:58182-58186`)
+/// 266 (`:59090-59094`), `flag9` (petting) is the owner's live pet
+/// state, and `flag` (the Chester interactable pin, `:59157-59161`)
 /// is 960-only.
 #[allow(clippy::too_many_arguments)]
 fn ground_machine(
@@ -301,12 +301,12 @@ fn ground_machine(
     mut flag3: bool,
     flag11: bool,
 ) {
-    // ===== The fly-out decision (`:60254-60344`) =====
-    // `flag22 = ai[1] == 0f` (`:60254`; the Chester `flag` OR is false).
+    // ===== The fly-out decision (`:61246-61336`) =====
+    // `flag22 = ai[1] == 0f` (`:61246`; the Chester `flag` OR is false).
     if p.ai[1] == 0.0 {
-        // `:60261-60307` - the return distance: 500 base, +40 per
+        // `:61253-61299` - the return distance: 500 base, +40 per
         // formation slot, +500 while attacking (`localAI[0] > 0`),
-        // +100 more for the 266 (`:60299-60302`). The `flag7` +400 is
+        // +100 more for the 266 (`:61291-61294`). The `flag7` +400 is
         // the spiders'.
         let mut num82 = 500.0 + 40.0 * p.minion_pos as f32;
         if p.local_ai[0] > 0.0 {
@@ -319,11 +319,11 @@ fn ground_machine(
         let mut flag23 = false;
         if !flag11 {
             if num85 > 2000.0 {
-                // `:60315-60319` - the far teleport: the center snaps
+                // `:61307-61310` - the far teleport: the center snaps
                 // to the owner, NO dust (unlike the flyers'), no rand.
                 p.pos = owner.center - Vec2::new(p.w * 0.5, p.h * 0.5);
             } else if num85 > num82 || (num84.abs() > 300.0 && !(p.local_ai[0] > 0.0)) {
-                // `:60320-60334` - the vertical-velocity sign kill on
+                // `:61312-61326` - the vertical-velocity sign kill on
                 // the way out (the 324 exemption is not the 266).
                 if num84 > 0.0 && p.vel.y < 0.0 {
                     p.vel.y = 0.0;
@@ -335,21 +335,21 @@ fn ground_machine(
             }
         }
         if flag23 {
-            // `:60336-60343` - the fly-out state (the `flag8` alpha pin
+            // `:61328-61335` - the fly-out state (the `flag8` alpha pin
             // is the Pal summons').
             p.ai[0] = 1.0;
         }
     }
     if p.ai[0] != 0.0 && !flag11 {
-        // ===== The fly-out arm (`:60387-61548`) =====
-        // (The 209/956/1027 materialize arm `:60345-60386` is other
+        // ===== The fly-out arm (`:61381-62555`) =====
+        // (The 209/956/1027 materialize arm `:61337-61380` is other
         // types'.)
         let num90 = 0.2f32; // accel
         let num91 = 200.0f32; // the grounded-reset range
-        p.tile_collide = false; // `:60405`
+        p.tile_collide = false; // `:61399`
         let c = center(p);
         let mut num92 = owner.center.x - c.x;
-        // `:60408-60444` - the chase scan: the target point sits 40 px
+        // `:61400-61437` - the chase scan: the target point sits 40 px
         // behind the owner; a chaseable NPC within 700 px (Manhattan,
         // owner-relative) with line of sight cancels the fly-out and
         // drops the formation offset.
@@ -362,8 +362,10 @@ fn ground_machine(
                 continue;
             }
             let (nw, nh) = n.size();
-            let nx = n.x + nw * 0.5;
-            let ny = n.y + nh * 0.5;
+            // `:61418-61419` - `position.X + (float)(width / 2)`: the
+            // C# width/height are int, so the halving is integer.
+            let nx = n.x + ((nw as i32) / 2) as f32;
+            let ny = n.y + ((nh as i32) / 2) as f32;
             if (owner.center.x - nx).abs() + (owner.center.y - ny).abs() < num93 {
                 if can_hit(world, p.pos.x, p.pos.y, p.w, p.h, n.x, n.y, nw, nh) {
                     num94 = i as i32;
@@ -381,9 +383,9 @@ fn ground_machine(
         let mut num98 = owner.center.y - c.y;
         let mut num99 = (num92 * num92 + num98 * num98).sqrt();
         let num101 = 10.0f32; // speed
-        // `:60471-60483` - the long type list does not contain the
+        // `:61465-61477` - the long type list does not contain the
         // 266: speed stays 10, accel 0.2 (no owner-velocity boost).
-        // `:60488-60495` - the grounded reset back to the idle state.
+        // `:61482-61489` - the grounded reset back to the idle state.
         if num99 < num91
             && owner.vel.y == 0.0
             && p.pos.y + p.h <= owner.bottom
@@ -394,7 +396,7 @@ fn ground_machine(
                 p.vel.y = -6.0;
             }
         }
-        // `:60496-60506` - inside 60 px the target IS the velocity
+        // `:61490-61500` - inside 60 px the target IS the velocity
         // (the damping); beyond, normalize to speed 10.
         if num99 < 60.0 {
             num92 = p.vel.x;
@@ -404,7 +406,7 @@ fn ground_machine(
             num92 *= num99;
             num98 *= num99;
         }
-        // `:60582-60616` - the generic steering: the same-sign second
+        // `:61576-61610` - the generic steering: the same-sign second
         // boost (x1.5) HAS the sign guard here (unlike slice B's).
         if p.vel.x < num92 {
             p.vel.x += num90;
@@ -430,16 +432,16 @@ fn ground_machine(
                 p.vel.y -= num90 * 1.5;
             }
         }
-        // `:60621-60625` - the `flag6` frame roll is the pygmies'.
-        // `:60626-60636` - the sprite faces AGAINST the motion (the
+        // `:61615-61619` - the `flag6` frame roll is the pygmies'.
+        // `:61620-61630` - the sprite faces AGAINST the motion (the
         // 313 exemption is the wall pet's).
         if (p.vel.x as f64) > 0.5 {
             p.sprite_direction = -1;
         } else if (p.vel.x as f64) < -0.5 {
             p.sprite_direction = 1;
         }
-        // `:61201-61214` - the 266's flight frames: the 6-tick counter
-        // steps frames 8..projFrames-1 (12 frames, `Main.cs:8612`),
+        // `:62205-62218` - the 266's flight frames: the 6-tick counter
+        // steps frames 8..projFrames-1 (12 frames, `Main.cs:8898`),
         // rotation = velocity.X * 0.1.
         p.frame_counter += 1;
         if p.frame_counter > 5 {
@@ -450,14 +452,14 @@ fn ground_machine(
             p.frame = 8;
         }
         p.rot = p.vel.x * 0.1;
-        // `:61458-61548` - the flight dust chain excludes the 266 by
-        // type (`:61541`): no dust, no rand.
+        // `:62462-62554` - the flight dust chain excludes the 266 by
+        // type (`:62547`): no dust, no rand.
         return;
     }
-    // ===== The ground arm (`:61550-65015`) =====
-    // (The `flag10` pygmy/Pal attack block `:61552-61751` is folded
+    // ===== The ground arm (`:62556-66036`) =====
+    // (The `flag10` pygmy/Pal attack block `:62558-62759` is folded
     // out - false for the 266.)
-    // `:61755-62004` - the 266's target scan.
+    // `:62763-63012` - the 266's target scan.
     let num151 = 40.0 * p.minion_pos as f32;
     let num152 = 60.0f32; // the attack cooldown
     p.local_ai[0] -= 1.0;
@@ -467,7 +469,7 @@ fn ground_machine(
     if p.ai[1] > 0.0 {
         p.ai[1] -= 1.0;
     } else {
-        // `:61770-61826` - the closest chaseable: the whip mark first
+        // `:62778-62834` - the closest chaseable: the whip mark first
         // (no velocity lead), then the scan (the fallback keeps the
         // nearest-by-Manhattan point even without line of sight).
         let c = center(p);
@@ -505,8 +507,10 @@ fn ground_machine(
                     continue;
                 }
                 let (nw, nh) = n.size();
-                let num160 = n.x + nw * 0.5;
-                let num161 = n.y + nh * 0.5;
+                // `:62814-62815` - `position.X + (float)(width / 2)`: the
+                // C# width/height are int, so the halving is integer.
+                let num160 = n.x + ((nw as i32) / 2) as f32;
+                let num161 = n.y + ((nh as i32) / 2) as f32;
                 let num162 = (c.x - num160).abs() + (c.y - num161).abs();
                 if num162 < num155 {
                     if num157 == -1 && num162 <= num156 {
@@ -523,19 +527,19 @@ fn ground_machine(
                 }
             }
         }
-        // `:61827-61830` - the spiders' tileCollide re-arm is flag7.
+        // `:62835-62838` - the spiders' tileCollide re-arm is flag7.
         if num157 == -1 && num156 < num155 {
             num155 = num156;
         }
-        // `:61835-61913` - the flag28/flag29 spider contact block is
+        // `:62843-62921` - the flag28/flag29 spider contact block is
         // flag7-gated inside; for the 266 both stay false.
-        // `:61914-61926` - the idle walk range: 300 above the surface,
+        // `:62922-62934` - the idle walk range: 300 above the surface,
         // 150 below (`(double)position.Y > worldSurface * 16.0`).
         let mut num168 = 300.0f32;
         if (p.pos.y as f64) > world.world_surface * 16.0 {
             num168 = 150.0;
         }
-        // `:61927-61940` - no target: face the nearest point within
+        // `:62935-62948` - no target: face the nearest point within
         // range (+/-5 px dead band).
         if num155 < num168 + num151 && num157 == -1 {
             let num169 = num153 - (p.pos.x + p.w * 0.5);
@@ -547,9 +551,9 @@ fn ground_machine(
                 flag2 = false;
             }
         }
-        // `:61941-61946` - the spiders' post-bite recoil is flag7.
+        // `:62949-62954` - the spiders' post-bite recoil is flag7.
         if num157 >= 0 && num155 < 800.0 + num151 {
-            // `:61947-61998` - the attack: friendly on, the 60-tick
+            // `:62955-63006` - the attack: friendly on, the 60-tick
             // cooldown, face the target (+/-10 px dead band).
             p.friendly = true;
             p.local_ai[0] = num152;
@@ -561,7 +565,7 @@ fn ground_machine(
                 flag3 = true;
                 flag2 = false;
             }
-            // `:61962-61985` - the height ladder: a target 100+ px
+            // `:62970-62993` - the height ladder: a target 100+ px
             // above within +/-50 px X and grounded -> the jump impulse
             // grows with the height difference.
             let c = center(p);
@@ -579,7 +583,7 @@ fn ground_machine(
                     p.vel.y = -18.0;
                 }
             }
-            // `:61986-61997` - the flag30 recoil is the spiders'.
+            // `:62994-63005` - the flag31 body is the spiders'.
         } else {
             p.friendly = false;
         }
@@ -591,17 +595,19 @@ fn ground_machine(
         flag2 = false;
         flag3 = false;
     }
-    // `:62014-62022` - flag31 (the Pal shot-stall) folds true.
-    // `:62023-62041` - the 127 rotation ease is the turtle's; the 266
-    // takes the `type != 313 && !flag29` zero (`:62038-62041`).
+    // `:62949-62954` - flag31 is `false; if (flag7 && localAI[1] > 0f)`:
+    // the flag7-gate (390..392) is false for the 266, so it folds FALSE
+    // (the Pal shot-stall `if (flag31)` body `:62994-63005` is dead here).
+    // `:63031-63049` - the 127 rotation ease is the turtle's; the 266
+    // takes the `type != 313 && !flag30` zero (`:63046-63049`).
     p.rot = 0.0;
-    // `:62042-62045` - `!flag7` re-arms tileCollide every ground tick.
+    // `:63050-63053` - `!flag7` re-arms tileCollide every ground tick.
     p.tile_collide = true;
-    // `:62046-62118` - the walk parameters: the 266 rides the big
-    // minion group (`:62083-62100`): speed 6 / accel 0.2, boosted to
+    // `:63054-63126` - the walk parameters: the 266 rides the big
+    // minion group (`:63091-63108`): speed 6 / accel 0.2, boosted to
     // the owner's |vx|+|vy| with accel 0.3 when the owner is faster;
     // the flag10 x2 and 1027 x1.5 are other types'. flag11 pins
-    // speed 6 (`:62115-62118`).
+    // speed 6 (`:63123-63126`).
     let mut num172 = 0.2f32;
     let mut num173 = 6.0f32;
     let owner_speed = owner.vel.x.abs() + owner.vel.y.abs();
@@ -612,7 +618,7 @@ fn ground_machine(
     if flag11 {
         num173 = 6.0;
     }
-    // `:62119-62148` - the walk: the +/-3.5 band gets the full accel,
+    // `:63127-63156` - the walk: the +/-3.5 band gets the full accel,
     // beyond it a quarter; no direction -> the 0.9 damping with the
     // accel-wide zero snap.
     if flag2 {
@@ -633,8 +639,8 @@ fn ground_machine(
             p.vel.x = 0.0;
         }
     }
-    // `:62149-62158` - the 208 parrot damping is another type's.
-    // `:62159-62180` - the wall probe ahead (flag5): the tile beside
+    // `:63157-63166` - the 208 parrot damping is another type's.
+    // `:63167-63188` - the wall probe ahead (flag5): the tile beside
     // the center, shifted by the direction and the velocity, solid
     // and not a closed door -> the hop intent.
     let mut flag5 = false;
@@ -659,11 +665,11 @@ fn ground_machine(
             flag5 = true;
         }
     }
-    // `:62181-62184` - flag4: the owner's feet 8+ px BELOW the pet's.
+    // `:63189-63192` - flag4: the owner's feet 8+ px BELOW the pet's.
     let flag4 = owner.bottom - 8.0 > p.pos.y + p.h;
-    // `:62185-62196` - the 268/860/881/934 flag5 overrides are other
+    // `:63193-63204` - the 268/860/881/934 flag5 overrides are other
     // types'.
-    // `:62197` - `Collision.StepUp` (the port's gravDir-1 variant;
+    // `:63205` - `Collision.StepUp` (the port's gravDir-1 variant;
     // `holds_matching` false - the 266 holds nothing).
     let mut pos = [p.pos.x, p.pos.y];
     let mut vel = [p.vel.x, p.vel.y];
@@ -680,12 +686,12 @@ fn ground_machine(
     p.pos = Vec2::new(pos[0], pos[1]);
     p.vel = Vec2::new(vel[0], vel[1]);
     if p.vel.y == 0.0 {
-        // `:62198-62213` - the !flag4 ground probe's `SolidTile` call
+        // `:63206-63221` - the !flag4 ground probe's `SolidTile` call
         // discards its result (a decompiled no-op) - skipped; `flag4`
         // itself feeds nothing else on the 266's path.
         let _ = flag4;
         if flag5 {
-            // `:62214-62270` - the ledge hop: the tile under the feet
+            // `:63222-63278` - the ledge hop: the tile under the feet
             // solid (bottom slopes allowed), half-brick or sloped ->
             // the wall-height ladder picks the jump impulse.
             let num177 = (p.pos.x + p.w * 0.5) as i32 / 16;
@@ -695,7 +701,7 @@ fn ground_machine(
                     .tile(num177, num178)
                     .is_some_and(|t| t.half_brick() || t.slope() > 0);
             if stands {
-                // `:62226-62263` - the ladder. `WorldGen.SolidTile`
+                // `:63234-63271` - the ladder. `WorldGen.SolidTile`
                 // (`WorldGen.cs:70872-70893`) catches its own
                 // out-of-range read and returns `false`, so the C#
                 // outer `catch` is unreachable for these probes; the
@@ -722,15 +728,15 @@ fn ground_machine(
                 } else {
                     p.vel.y = -9.1;
                 }
-                // `:62265-62268` - the 127 fly-out pin is the turtle's.
+                // `:63273-63276` - the 127 fly-out pin is the turtle's.
             }
         } else if flag2 | flag3 {
-            // `:62271-62274` - THE 266 HOP: walking on the ground with
+            // `:63279-63282` - THE 266 HOP: walking on the ground with
             // no wall ahead -> velocity.Y -= 6 (the slime's bounce).
             p.vel.y -= 6.0;
         }
     }
-    // `:62276-62283` - the speed clamp.
+    // `:63284-63291` - the speed clamp.
     if p.vel.x > num173 {
         p.vel.x = num173;
     }
@@ -753,8 +759,8 @@ fn ground_machine(
     if (p.vel.x < 0.0 - num172) & flag2 {
         p.direction = -1;
     }
-    // `:62303-62313` - the sprite faces AGAINST the direction (the
-    // 313 exemption is the wall pet's; the `:62314-62317` with-facing
+    // `:63311-63321` - the sprite faces AGAINST the direction (the
+    // 313 exemption is the wall pet's; the `:63322-63325` with-facing
     // list does not contain the 266).
     if p.direction == -1 {
         p.sprite_direction = 1;
@@ -766,7 +772,7 @@ fn ground_machine(
     // PREVIOUS tick's pre-movement latch (`oldPosition` updates after
     // the AI, `:17023` - the tick-head order note in `ai026_c_tick`).
     let stalled_x = p.pos.x - p.old_position.x == 0.0;
-    // `:62319-63803` - the per-type frame chains: the 266 matches none
+    // `:63327-64811` - the per-type frame chains: the 266 matches none
     // of the early type arms, flag6/flag8 are false, the 268/269/313
     // arms are other types', flag7 is false - it lands on its own arm
     // at `:65456`.
@@ -823,7 +829,7 @@ fn ground_machine(
     if p.vel.y > 10.0 {
         p.vel.y = 10.0;
     }
-    // `:65016-65022` - the 891 light plot is the golem pet's.
+    // `:66037-66043` - the 891 light plot is the golem pet's.
 }
 
 /// `WorldGen.SolidTileAllowBottomSlope` (`WorldGen.cs:70928-70950`) -
@@ -854,7 +860,7 @@ pub(crate) fn solid_tile_allow_bottom_slope(world: &World, x: i32, y: i32) -> bo
 }
 
 /// `WorldGen.PlatformProperTopFrame` (`WorldGen.cs:70914-70926`,
-/// `PlatformFrameWidth() = 18`, `TileObjectData.cs:5121-5124`) - the
+/// `PlatformFrameWidth() = 18`, `TileObjectData.cs:5122-5125`) - the
 /// `tr-core` torch-side copy is `pub(crate)`; this local mirror keeps
 /// the frame bands verbatim.
 fn platform_proper_top_frame(frame_x: i16) -> bool {
@@ -1072,14 +1078,14 @@ fn ground_movement(
         // && CanCutTiles() && (friendly || hostile) && damage > 0` (the
         // 266 passes `CanCutTiles()`, `:15323-15334`; the shared walk
         // checks the owner/flags/damage).
-        crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, false);
+        crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, rng, false);
         // `:17964` - `Main.rand.Next(3) == 0 && ...`: the draw is the
         // FIRST operand - consumed unconditionally on a blocked move
         // (even when the cut gates fail); on the 0 roll the
         // CrackedBricks scan (`:17964-18001`) runs under the same gate.
         let cut_roll = rng.next_range(0, 3);
         if cut_roll == 0 {
-            crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, true);
+            crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, rng, true);
         }
         // `:18002-18414` - the blocked-move type chain: the 266
         // matches no arm, and the default `position += velocity;
@@ -1161,7 +1167,7 @@ fn ground_movement(
 ///   958 idle `Next(100)` re-roll `:62389`, the 1027 materialize
 ///   `NextFloat` + 25-dust ring `:62559-62566`), the 816/860/859/858/
 ///   900/899/897/891/890/884/881/934/875/854/825/821 chains (the 860
-///   gore burst's `Next(3)`/`Next(1,10)`/`Next(4)` draws `:62889-62892`,
+///   gore burst's `Next(3)`/`Next(1,10)`/`Next(4)` draws `:63907-63913`,
 ///   the 825 idle `Next(50)`+`Next(2)` `:63500-63502`), the flag6 pygmy
 ///   frames, the flag8 Pal frames (the 36-41 shot cycle + the 45-52
 ///   petting cycle), the 268/269/313/flag7/314/319/236/499/765/334/

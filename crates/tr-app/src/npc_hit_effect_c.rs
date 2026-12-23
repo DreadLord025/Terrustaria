@@ -4074,7 +4074,9 @@ pub fn hit_effect_c(
         dutchman_death_tail(npc, dust, dust_ctx, rng, world, &mut outcome);
     }
     // `:84819-84836` — the 492 Flying Dutchman cannon arm (sites 333-342).
-    if npc_type == 492 && npc.hp <= 0 {
+    // Audit 4 p01625 c11362 — the style-75 orphan death already ran this
+    // arm inline (`hit_effect_inline_done`): no replay.
+    if npc_type == 492 && npc.hp <= 0 && !npc.hit_effect_inline_done {
         dutchman_cannon_death(npc, dust, dust_ctx, gore, rng, world);
     }
     // `:84838-84895` — the 524-527 Desert Ghoul arm (sites 343-348).
@@ -4221,7 +4223,13 @@ pub fn hit_effect_c(
     }
     // `:85665-85701` — the 392/393/394/395 Martian Saucer family arm
     // (sites 469-476; the 392 saucer spawns no gore).
-    if (npc_type == 392 || npc_type == 393 || npc_type == 394 || npc_type == 395) && npc.hp <= 0 {
+    // Audit 4 p01625 c11362 — a style-75 ORPHAN death already ran this arm
+    // inline (`hit_effect_inline_done`; dust burned by `style75_step`): no
+    // replay. A strike/death-pass kill keeps the canonical arm.
+    if (npc_type == 392 || npc_type == 393 || npc_type == 394 || npc_type == 395)
+        && npc.hp <= 0
+        && !npc.hit_effect_inline_done
+    {
         martian_saucer_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
     // `:85703-85725` — the 482/483 GraniteGolem/Flyer arm (sites 477-480;

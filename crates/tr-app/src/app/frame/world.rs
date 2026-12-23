@@ -575,7 +575,10 @@ impl App {
             .seeds
             .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
     let mut boss_music: Option<u32> = None;
+    let mut tow_boss_music: Option<u32> = None;
     let mut invasion_music: Option<u32> = None;
+    let mut normal_done = false;
+    let mut tow_done = false;
     for n in &self.npcs {
         if n.hp <= 0 {
             continue;
@@ -617,18 +620,40 @@ impl App {
         };
         // `if (num3 == 0) continue;` (`:12627-12630`) — before the rect test.
         let Some(track) = track else { continue };
+        // The TOW scan's own `num2` slot (`Main.cs:11967-12068`): limbs
+        // 128-131 / 135-136 and any non-boss with no TOW case are skipped
+        // (`:12065-12068`), and an invasion group re-slots to flag9/10/12/13
+        // -> 82 (`:12039-12056`, `:12158-12217`).
+        let tow_track = if invasion.is_some() {
+            Some(82)
+        } else {
+            audio::tow_boss_slot(cs_id, n.boss, state_slot20, remix_good)
+                .map(audio::tow_boss_track)
+        };
         let (cx, cy) = n.center();
         let near = cx + radius >= screen_rect[0]
             && cx - radius <= screen_rect[0] + screen_rect[2]
             && cy + radius >= screen_rect[1]
             && cy - radius <= screen_rect[1] + screen_rect[3];
         if near {
-            if invasion.is_some() {
-                invasion_music = Some(track);
-            } else {
-                boss_music = Some(track);
+            // `break` per scan (`:12709`, `:12126`): each ladder latches its
+            // own first near NPC (a skipped TOW limb does not stop the normal
+            // latch and vice versa).
+            if !normal_done {
+                normal_done = true;
+                if invasion.is_some() {
+                    invasion_music = Some(track);
+                } else {
+                    boss_music = Some(track);
+                }
             }
-            break;
+            if !tow_done && tow_track.is_some() {
+                tow_done = true;
+                tow_boss_music = tow_track;
+            }
+            if normal_done && tow_done {
+                break;
+            }
         }
     }
     let underworld_px = (self.world.height - 200) as f32 * TILE_PX;
@@ -665,6 +690,7 @@ impl App {
         // keeps the rain track until the clouds clear.
         rain: self.rain.is_it_raining(),
         boss_music,
+        tow_boss_music,
         invasion_music,
         rainbow_boulder_music,
         rainbow_boulder_finished,
@@ -1046,6 +1072,7 @@ impl App {
                 vy: p.vy,
                 wet: p.wet,
                 center: Vec2::new(cx, cy),
+                delta: Vec2::new(p.x - p.old_x, p.y - p.old_y),
             }
         },
     );

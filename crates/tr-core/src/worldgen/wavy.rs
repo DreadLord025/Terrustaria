@@ -1,7 +1,7 @@
 //! The Don't Starve ("the constant") passes — the seed's own generation
-//! work (`WorldGen.cs`): the `WavyCaves` pass (`:12271-12311`, the only
+//! work (`WorldGen.cs`): the `WavyCaves` pass (`:12312-12353`, the only
 //! seed that runs it) and the `LavaLayerCaverer` the Dungeon pass appends
-//! for the Constant (`:14867`, `:73950-74060`).
+//! for the Constant (`:14937-14940`, body `:74771-74907`).
 //!
 //! M5-SEED-1 seam: this module is the Constant's pass bodies; the pipeline
 //! hooks live in `pipeline.rs` (`step_wavy_caves`, the vanilla "Wavy Caves"
@@ -26,18 +26,13 @@
 //!   `GenBase._random => WorldGen.genRand` (`GenBase.cs:9`), stored as
 //!   `GenVars.waterLine = num13` (`:238`), and `LavaLayerCaverer` reads it
 //!   directly (`WorldGen.cs:74777-74779`). The port's terrain fill step
-//!   already draws and stores that same value as `gv.water_line`
-//!   (`pipeline.rs:2829-2870`), so [`lava_layer_caverer_at`] takes it as a
-//!   parameter. SEAM GAP (c3426): `pipeline.rs`'s
-//!   `step_constant_lava_layer` still calls the
-//!   [`lava_layer_caverer_from`]/[`lava_layer_caverer`] wrappers, which
-//!   re-derive the line from the FIRST draw of a fresh seed-keyed
-//!   `pass_rng()` — not the post-walk draw; handing `gv.water_line` to
-//!   [`lava_layer_caverer_at`] there is a `pipeline.rs` edit outside this
-//!   file's mandate.
+//!   draws and stores that same value as `gv.water_line`
+//!   (`pipeline.rs:2829-2870`), and `pipeline.rs`'s
+//!   `step_constant_lava_layer` hands it straight to
+//!   [`lava_layer_caverer_at`], the single entry point.
 
 use crate::seeds::SeedFlags;
-use crate::tile::{FLAG_ACTIVE, LiquidKind, Tile};
+use crate::tile::{FLAG_ACTIVE, FLAG_FULLBRIGHT, FLAG_HALF_BRICK, FLAG_INACTIVE, LiquidKind};
 use crate::world::World;
 use super::noise::Rng;
 use super::pipeline::{GenVars, Streams};
@@ -45,13 +40,13 @@ use super::{GenOptions, TILE_DIRT, TILE_ICE, TILE_SNOW, TILE_STONE};
 
 // --- the id sets the LavaLayer sweep reads ----------------------------------
 
-/// `Main.wallDungeon` (`Main.cs:10598-10606`) — the nine dungeon walls.
+/// `Main.wallDungeon` (`Main.cs:10880-10892`) — the nine dungeon walls.
 const WALL_DUNGEON: [u16; 9] = [7, 8, 9, 94, 95, 96, 97, 98, 99];
-/// `Main.tileDungeon` (`Main.cs:7992-7997`) — the six dungeon bricks: the
+/// `Main.tileDungeon` (`Main.cs:8278-8283`) — the six dungeon bricks: the
 /// blue/green/pink 41/43/44 plus the ancient 677/678/679.
 const TILE_DUNGEON: [u16; 6] = [41, 43, 44, 677, 678, 679];
 
-/// `WorldGen.InWorld(x, y, fluff)` (`WorldGen.cs:9688-9696`) — the bounds
+/// `WorldGen.InWorld(x, y, fluff)` (`WorldGen.cs:9640-9647`) — the bounds
 /// test with a margin, the WavyCaverer's per-cell gate.
 #[inline]
 fn in_world(world: &World, x: i32, y: i32, fluff: i32) -> bool {

@@ -19520,21 +19520,33 @@ impl Projectile {
             return;
         }
         let last = self.vel;
-        let (cw, ch, ox, oy) = self.collision_params();
-        // `:17538-17541` `type == 281` forces flag6 = false, passed as both
-        // fallThrough and fall2 (`:17865`): solid-top platforms block the
-        // descending pass (c14946/c14947); `TileCollision` also keeps the
-        // stop-at-face residual on a blocked axis (c14945/c14948).
-        let tc = crate::collision::tile_collision(
-            world,
-            [self.pos.x + ox, self.pos.y + oy],
-            [last.x, last.y],
-            cw,
-            ch,
-            false,
-            false,
-        );
-        let post = Vec2::new(tc.vel[0], tc.vel[1]);
+        let (post, wet_disp) = if self.wet {
+            // `:17626-17713` — the wet arm: full-velocity `TileCollision`
+            // (flag6 = false for 281, `:17538-17541`), the drag + blocked-axis
+            // restore, the slope pass; the shared helper writes the
+            // post-collision velocity back to `self.vel` and returns the
+            // `wetVelocity` displacement that `UpdatePosition` integrates
+            // (`:20460-20463`). The type-281 arm reads that velocity.
+            let d = crate::projectile_wet::wet_velocity_mut(self, world);
+            (self.vel, d)
+        } else {
+            let (cw, ch, ox, oy) = self.collision_params();
+            // `:17538-17541` `type == 281` forces flag6 = false, passed as both
+            // fallThrough and fall2 (`:17865`): solid-top platforms block the
+            // descending pass (c14946/c14947); `TileCollision` also keeps the
+            // stop-at-face residual on a blocked axis (c14945/c14948).
+            let tc = crate::collision::tile_collision(
+                world,
+                [self.pos.x + ox, self.pos.y + oy],
+                [last.x, last.y],
+                cw,
+                ch,
+                false,
+                false,
+            );
+            let p = Vec2::new(tc.vel[0], tc.vel[1]);
+            (p, p)
+        };
         // `:18852-18866` — the blocked arm's slow/rest release: the gate reads
         // the POST-`TileCollision` velocity, and the owner-side machine parks
         // an `NPC.ReleaseNPC(614, style)` request for the world sim (the
@@ -19579,8 +19591,9 @@ impl Projectile {
         // `:19878` → `:20466`: `UpdatePosition` runs AFTER the type-281 arm and
         // adds the arm's final velocity in the same tick (the 0.5× rebound on a
         // bounced axis, the collision-resolved `post` when the release latch
-        // fires, `last` on a free step) — the weather_pain_move pattern.
-        self.pos += self.vel;
+        // fires, `last` on a free step) — the weather_pain_move pattern; a wet
+        // slot integrates the `wetVelocity` displacement (`:20460-20463`).
+        self.pos += if self.wet { wet_disp } else { self.vel };
     }
 
     /// `HandleMovement`'s aiStyle-54 arm (`Projectile.cs:18362-18371`): the
@@ -19669,9 +19682,12 @@ impl Projectile {
             return;
         }
         // `:17604` — `type == 580 && localAI[1] > 0f` skips the whole
-        // collision pass; the `UpdatePosition` integrate is the bare move.
+        // collision pass; the `UpdatePosition` integrate then adds the bare
+        // velocity when dry, or the unchanged `:16775` capture when wet
+        // (`:20460-20467`, [`free_move_velocity`]).
         if self.local_ai[1] > 0.0 {
-            self.pos += self.vel;
+            let disp = crate::projectile_wet::free_move_velocity(self);
+            self.pos += disp;
             return;
         }
         let (cw, ch, ox, oy) = self.collision_params();
@@ -19682,6 +19698,25 @@ impl Projectile {
         // (`Collision.cs:2418`), NOT 0 on a blocked axis. `:18326-18331` then
         // adds that residual to position and zeroes the velocity.
         let last = self.vel;
+        if self.wet {
+            // `:17626-17713` — the wet arm: full-velocity `TileCollision`
+            // (flag6 = true), the drag + blocked-axis restore, the slope pass
+            // (the shared helper writes the post-collision `self.vel` back and
+            // returns the `wetVelocity` displacement). The type-580 arm reads
+            // the post-collision (un-dragged) velocity: `:18329 position +=
+            // velocity` adds the resolved vector, `:18330` zeroes the
+            // velocity, and `UpdatePosition` (`:20460-20463`) still adds
+            // `wetVelocity` on top.
+            let disp = crate::projectile_wet::wet_velocity_mut(self, world);
+            let resolved = self.vel;
+            if (resolved.x != last.x || resolved.y != last.y) && self.local_ai[1] < 1.0 {
+                self.local_ai[1] += 2.0; // `:18328` (`< 1` gate at `:18326`)
+                self.pos += resolved; // `:18329` the resolved `position += velocity`
+                self.vel = Vec2::ZERO; // `:18330`
+            }
+            self.pos += disp;
+            return;
+        }
         let tc = crate::collision::tile_collision(
             world,
             [cx, cy],
@@ -19965,12 +20000,29 @@ impl Projectile {
         proj_data(self.kind).is_some_and(|d| d.ai_style == 99)
     }
 
+    /// `Main.cs:28645-28654` — the yoyo string's hand anchor:
+    /// `Player.MountedCenter`, the mount-52 `(direction * 14, -10)` nudge,
+    /// then `Player.ApplyItemPositionOffsetFromMount` (`Player.cs:52109-52266`).
+    /// The draw path adds `gfxOffY` separately (`:28653`).
+    pub fn yoyo_hand_anchor(pl: &crate::player::Player) -> (f32, f32) {
+        let (mut x, mut y) = pl.mounted_center();
+        if pl.mount.is_active() && pl.mount.kind() == 52 {
+            x += pl.facing as f32 * 14.0;
+            y -= 10.0;
+        }
+        let off =
+            crate::player_lights::item_position_offset_from_mount(pl, pl.held_item_kind);
+        (x + off.x, y + off.y)
+    }
+
     /// The M4-PROJ-4c yoyo path: the string segments from the owner's hand
     /// to the projectile (`Main.DrawProjDirect`, `Main.cs:28615+`) then
-    /// the sprite quad. `owner_hand` is `Player.MountedCenter` (F7-5); the
-    /// yoyo arm's C# `pos.Y += player.gfxOffY` (`:28652-28653`) rides the
-    /// separate `owner_gfx_off_y` so the hook chain (which reads
-    /// `mountedCenter` alone, `:29204`) stays unshifted.
+    /// the sprite quad. `owner_hand` is the `yoyo_hand_anchor` point
+    /// (MountedCenter + mount-52 nudge + mount item offset); the yoyo arm's
+    /// C# `pos.Y += player.gfxOffY` (`:28652-28653`) rides the separate
+    /// `owner_gfx_off_y` so the hook chain (which reads `mountedCenter`
+    /// alone, `:29204`) stays unshifted.
+    #[allow(clippy::too_many_arguments)]
     fn draw_yoyo(
         &self,
         r: &mut SpriteRenderer,
@@ -19983,6 +20035,8 @@ impl Projectile {
         owner_gfx_off_y: f32,
         string_color: i32,
         disco: [f32; 3],
+        mouse_text_color: u8,
+        rng: &mut dyn DropRng,
     ) {
         let world_light = |x: f32, y: f32| -> [f32; 3] {
             let tx = (x / TILE_PX) as i32;
@@ -20031,11 +20085,38 @@ impl Projectile {
                         seg.x - crate::yoyo_string::line_x_offset(),
                         seg.y + crate::yoyo_string::line_y_offset(),
                     ];
-                    let snapped = crate::render::entities::snap_to_screen_pub(
-                        pos, camera, zoom, screen,
-                    );
-                    r.push_sprite_origin_rot(
-                        snapped,
+                    // `Main.cs:28752` — `TryApplyingPlayerStringColor` for 29
+                    // draws `Main.rand.Next(-100,101)` then the three
+                    // `Next(-40,41)` channel jitters per segment, in that order.
+                    let rainbow = if string_color == 29 {
+                        crate::yoyo_string::rainbow_string_color(
+                            mouse_text_color as i32,
+                            rng.next_range(-100, 101) as f32 * 0.005,
+                            rng.next_range(-40, 41) as f32,
+                            rng.next_range(-40, 41) as f32,
+                            rng.next_range(-40, 41) as f32,
+                        )
+                    } else {
+                        [0.0; 3]
+                    };
+                    // `Main.cs:28758` — `position = pos + (W/2, H/2) - (6, 0)`
+                    // with origin `(W/2, 0)` and scale 1, in the screen-pixel
+                    // ui range (re-tagged into fx by the projectile pass);
+                    // world sizes were zoom-premultiplied into the world range
+                    // before (zoom applied twice).
+                    let origin = [
+                        crate::yoyo_string::FISHING_LINE_WIDTH * 0.5 * zoom,
+                        0.0,
+                    ];
+                    let sx = ((pos[0] - camera.x) * zoom + screen.x * 0.5).trunc();
+                    let sy = ((pos[1] - camera.y) * zoom + screen.y * 0.5).trunc();
+                    let (sr, cr) = seg.rot.sin_cos();
+                    let tl = [
+                        sx + origin[0] - (origin[0] * cr - origin[1] * sr),
+                        sy + origin[1] - (origin[0] * sr + origin[1] * cr),
+                    ];
+                    r.push_ui_sprite_rot(
+                        tl,
                         [
                             crate::yoyo_string::FISHING_LINE_WIDTH * zoom,
                             num5 as f32 * zoom,
@@ -20046,14 +20127,10 @@ impl Projectile {
                         crate::yoyo_string::segment_color(
                             string_color,
                             disco,
-                            [0.0; 3],
+                            rainbow,
                             world_light(seg.x, seg.y),
                         ),
                         seg.rot,
-                        [
-                            crate::yoyo_string::FISHING_LINE_WIDTH * 0.5 * zoom,
-                            0.0,
-                        ],
                     );
                 }
             }
@@ -20070,36 +20147,50 @@ impl Projectile {
         };
         let atlas = (sheet.width.max(1), sheet.height.max(1));
         let uv = assets::uv_rect(&sheet, atlas, 0, 0, sheet.width, sheet.height);
-        let c = world_light(self.pos.x, self.pos.y);
+        // `Main.cs:30352`: the generic projectile light is sampled at the box
+        // centre, not the top-left tile.
+        let c = world_light(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
         // `Projectile.GetAlpha` (`:79744-79757`): the light colour scales by
         // `(255 - alpha)/255` (RGB AND alpha) — NOT `alpha/255`, which inverted
         // the fade (normal yoyos alpha 0 drew fully transparent, the -3 ghost
         // opaque).
         let fade = (1.0 - self.alpha as f32 / 255.0).clamp(0.0, 1.0);
-        let pos = [
-            self.pos.x + self.w * 0.5,
-            self.pos.y + self.h * 0.5,
+        // `Projectile.GetAlpha`'s per-kind constant arms ahead of the default:
+        // 603/633 (`:80842-80845`), 554 (`:80874-80877`), 546 (`:80920-80923`),
+        // 553 (`:80924-80927`); then the aiStyle-99 rainbow White
+        // (`:81511-81514`) which bypasses the light × fade tint.
+        let tint = match self.kind {
+            603 | 633 => [1.0, 1.0, 1.0, 200.0 / 255.0],
+            554 => [200.0 / 255.0, 200.0 / 255.0, 200.0 / 255.0, 200.0 / 255.0],
+            546 => [1.0, 200.0 / 255.0, 1.0, 200.0 / 255.0],
+            553 => [1.0, 1.0, 200.0 / 255.0, 200.0 / 255.0],
+            _ if self.ai_style_is_yoyo() && string_color == 29 && self.alpha == 0 => {
+                [1.0, 1.0, 1.0, 1.0]
+            }
+            _ => [c[0] * fade, c[1] * fade, c[2] * fade, fade],
+        };
+        // `Main.cs:35811`: `position = (pos.X + texW/2, pos.Y + height/2 +
+        // gfxOffY)`, `origin = (texW/2, height/2)`, `scale = proj.scale`, in
+        // the screen-pixel ui range (re-tagged into fx by the pass).
+        let tex_w = sheet.width as f32;
+        let tex_h = sheet.height as f32;
+        let scale = self.scale.max(0.0) * zoom;
+        let origin = [tex_w * 0.5 * scale, self.h * 0.5 * scale];
+        let ax = self.pos.x + tex_w * 0.5;
+        let ay = self.pos.y + self.h * 0.5 + self.gfx_off_y;
+        let sx = ((ax - camera.x) * zoom + screen.x * 0.5).trunc();
+        let sy = ((ay - camera.y) * zoom + screen.y * 0.5).trunc();
+        let (sr, cr) = self.rot.sin_cos();
+        let tl = [
+            sx - (origin[0] * cr - origin[1] * sr),
+            sy - (origin[0] * sr + origin[1] * cr),
         ];
-        let snapped =
-            crate::render::entities::snap_to_screen_pub(pos, camera, zoom, screen);
-        // c32250: XNA `EntitySpriteDraw(position: proj.Center, origin: half)`
-        // anchors the origin at the screen position — the pre-rotation
-        // top-left is `anchor − origin` (`push_sprite_origin_rot`'s contract,
-        // sprite.rs:45-63).
-        let origin = [
-            self.w.max(self.h) * self.scale * zoom * 0.5,
-            self.w.max(self.h) * self.scale * zoom * 0.5,
-        ];
-        r.push_sprite_origin_rot(
-            [snapped[0] - origin[0], snapped[1] - origin[1]],
-            [
-                self.w.max(self.h) * self.scale * zoom,
-                self.w.max(self.h) * self.scale * zoom,
-            ],
+        r.push_ui_sprite_rot(
+            tl,
+            [tex_w * scale, tex_h * scale],
             uv,
-            [c[0] * fade, c[1] * fade, c[2] * fade, fade],
+            tint,
             self.rot,
-            origin,
         );
     }
 
@@ -20114,9 +20205,10 @@ impl Projectile {
         global_time: f32,
     ) {
         let style = LightStyle::for_mode(tr_core::lighting::LightMode::Color);
+        let mut rng = tr_core::UnifiedRandom::new(0);
         self.draw_with_hand(
             r, lookups, light, camera, zoom, screen, None, 0.0, global_time, 0.0, 0.0, 0,
-            [0.0; 3], &style, global_time,
+            [0.0; 3], &style, global_time, 0, &mut rng,
         );
     }
 
@@ -20146,11 +20238,13 @@ impl Projectile {
         disco: [f32; 3],
         style: &LightStyle,
         anim_time: f32,
+        mouse_text_color: u8,
+        rng: &mut dyn DropRng,
     ) {
         if crate::yoyo_string::is_yoyo_sprite(self.kind) {
             self.draw_yoyo(
                 r, lookups, light, camera, zoom, screen, owner_hand, owner_gfx_off_y, string_color,
-                disco,
+                disco, mouse_text_color, rng,
             );
             return;
         }
@@ -21264,7 +21358,12 @@ impl Projectile {
     /// (`:68732-68741`/`:68766-68775`) вЂ” the bodies are skipped, the
     /// explicit draws stay. The `num5 <= 0` short-circuit (`:68755`)
     /// skips the gate draw entirely (the `||`'s left operand).
-    fn ai_ogre_stomp(&mut self, world: &World, rng: &mut dyn tr_core::loot::DropRng) {
+    fn ai_ogre_stomp(
+        &mut self,
+        world: &World,
+        rng: &mut dyn tr_core::loot::DropRng,
+        mut gore: Option<&mut tr_core::gore::GorePool>,
+    ) {
         // `:68673-68677` вЂ” the radius cap.
         let cap = if self.kind == QUEEN_SLIME_SMASH { 30.0 } else { 40.0 };
         // `:68678-68683` вЂ” the counter and the 10-tick kill.
@@ -21364,7 +21463,7 @@ impl Projectile {
                     continue;
                 }
                 // `:68759` вЂ” the gore scale's column term (draw-only).
-                let _col = (mid_col - i).abs() as f32 / (cap / 2.0);
+                let col = (mid_col - i).abs() as f32 / (cap / 2.0);
                 if self.kind == QUEEN_SLIME_SMASH {
                     // `:68762-68776` вЂ” three crystal dusts: the colour
                     // helper's 2 floats, then per dust the Y-scale float,
@@ -21381,10 +21480,16 @@ impl Projectile {
                 } else {
                     // `:68780-68783` вЂ” the gore: the type roll, the two
                     // NewGore kicks, the velocity.Y scale.
-                    let _ = rng.next_range(0, 3); // `:68780` 61 + Next(3)
-                    let _ = rng.next_range(10, 31); // Gore.cs:1327
-                    let _ = rng.next_range(-20, 21); // Gore.cs:1328
-                    let _ = rng.next_float(); // `:68782`
+                    if let Some(g) = gore.as_deref_mut() {
+                        crate::projectile_gore_e::ogre_stomp_tile_gore(
+                            self, i, j, layer, col, g, rng, world,
+                        );
+                    } else {
+                        let _ = rng.next_range(0, 3); // `:68780` 61 + Next(3)
+                        let _ = rng.next_range(10, 31); // Gore.cs:1327
+                        let _ = rng.next_range(-20, 21); // Gore.cs:1328
+                        let _ = rng.next_float(); // `:68782`
+                    }
                 }
             }
         }
@@ -36067,7 +36172,7 @@ impl ProjectilePool {
         _world: &World,
         _npcs: &mut [Npc],
         old_velocity: Vec2,
-        mut player: Option<&mut crate::player::Player>,
+        player: Option<&mut crate::player::Player>,
         rng: &mut dyn DropRng,
         _luck: f32,
         local_owner: u8,
@@ -41583,6 +41688,13 @@ fn colliding_special_arm(
             if tag_type > 0 {
                 if let Some(p) = player.as_deref_mut() {
                     p.tag_effects.try_apply_tag_to_npc(tag_type, idx, npcs[idx].kind);
+                    // `TagEffectStack.LimitActiveEffects` -> `TagEffectState.Deactivate`
+                    // -> `WhipTagEffect.OnRemovedFromPlayer` (`WhipTagEffect.cs:37-43`):
+                    // clear an evicted effect's buff before the new buff is granted
+                    // (`Player.ClearBuff`, `Player.cs:5467`).
+                    for id in p.tag_effects.take_evicted_buff_ids() {
+                        p.buffs.clear_buff(id);
+                    }
                     // W4-d17 doc-sweep вЂ” `WhipTagEffect.OnTagAppliedToNPC`
                     // (`WhipTagEffect.cs:45-59`): the tag application grants
                     // the effect's PlayerBuffId for
@@ -47713,25 +47825,10 @@ fn colliding_special_arm(
             // Next(61,64))`, `velocity *= 0.2`, `scale *= 0.65`,
             // `velocity += (num10, num11) * 0.5`) spawns the bodies.
             1020 | 1105 => {
-                let pos = self.slots[slot].pos;
                 if let Some(g) = self.gore_pool.as_mut() {
-                    for (sx, sy) in [(-1.0f32, -1.0f32), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
-                        if rng.next_max(5) == 0 {
-                            let ty = rng.next_range(61, 64);
-                            let idx = g.new_gore_direct(
-                                &mut DynGoreRng(rng),
-                                world,
-                                pos,
-                                Vec2::ZERO,
-                                ty,
-                                1.0,
-                            );
-                            let gg = g.slot_mut(idx);
-                            gg.velocity *= 0.2;
-                            gg.scale *= 0.65;
-                            gg.velocity += Vec2::new(sx, sy) * 0.5;
-                        }
-                    }
+                    crate::projectile_gore_e::rocket_corner_gores(
+                        &self.slots[slot], g, rng, world,
+                    );
                 }
             }
             // c18889 — `Projectile.cs:72063-72085` — the 1085 PrettyMirror:
@@ -47740,14 +47837,13 @@ fn colliding_special_arm(
             // with `-oldVelocity` (fixed types, only the NewGore kicks draw).
             1085 => {
                 let old_vel = self.slots[slot].old_velocity * 0.2;
-                let c = {
-                    let p = &self.slots[slot];
-                    Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5) - old_vel
-                };
                 if let Some(g) = self.gore_pool.as_mut() {
-                    for ty in [1394, 1395, 1396, 1397] {
-                        g.new_gore(&mut DynGoreRng(rng), world, c, -old_vel, ty, 1.0);
-                    }
+                    // `position -= oldVelocity` (`:72066`): the four gores
+                    // sit at the pulled-back centre; hand the wave-E row
+                    // that copy (it reads `center(p)`).
+                    let mut q = self.slots[slot].clone();
+                    q.pos -= old_vel;
+                    crate::projectile_gore_e::mirror_gores(&q, old_vel, g, rng, world);
                 }
             }
             // c18889 — `Projectile.cs:78900-78931` — the 370/371 ducks: 30
@@ -55065,10 +55161,9 @@ fn colliding_special_arm(
                                 // `HandleMovement` -> `UpdatePosition` (`:19858`/`:20445`).
                                 // The aiStyle-197 rows keep `tileCollide = true` and are NOT in
                                 // the blocked-move chain's kill default: their arm
-                                // (`:18637-18643`) calls `AI_197_HandleTileCollision`, whose
-                                // observable half is `ai[0] = 1f` (`:40250`). The sound, the
-                                // `HitTiles` and the 1025 gore/dust burst (`:40248-40316`) are
-                                // SKIPPED - no sound, dust or gore layer in the pool.
+                                // (`:18654-18659`) calls `AI_197_HandleTileCollision` before
+                                // the integration; the cut roll, the sound, the HitTiles
+                                // dust and the 1025 dust/gore burst (`:40921-40980`) run there.
                                 let gore = self.gore_pool.as_mut();
                                 self.slots[i].sentry_turret_step(world, rng, gore, dust, dust_ctx);
                         }
@@ -55816,7 +55911,11 @@ fn colliding_special_arm(
                                 }
                                 // `:68826-68831` вЂ” the gore roll: `Next(5)` is
                                 // drawn every tick (the `&&`'s left operand).
-                                if rng.next_range(0, 5) == 0 && p.ai[0] >= 15.0 {
+                                if let Some(g) = self.gore_pool.as_mut() {
+                                    crate::projectile_gore_e::betsy_breath_gore(
+                                        p, g, rng, world,
+                                    );
+                                } else if rng.next_range(0, 5) == 0 && p.ai[0] >= 15.0 {
                                     let _ = rng.next_double(); // RandomVector2 X
                                     let _ = rng.next_double(); // RandomVector2 Y
                                     let _ = rng.next_range(0, 3); // 61+Next(3)
@@ -57437,7 +57536,10 @@ fn colliding_special_arm(
                         // W4-a9 -- aiStyle 132: the Elder Wins shadow.
                         132 => self.slots[i].ai_elder_wins(world, rng, dust, dust_ctx),
                         // W4-a9 -- aiStyle 135: the Ogre/QueenSlime stomp.
-                        135 => self.slots[i].ai_ogre_stomp(world, rng),
+                        135 => {
+                            let gore = self.gore_pool.as_mut();
+                            self.slots[i].ai_ogre_stomp(world, rng, gore);
+                        }
                         // W4-d14 -- aiStyle 140: the Monk Staff T1 swing (697/707).
                         140 => {
                             let aim2 = flail_inputs.aim.map(|(x, y)| Vec2::new(x, y));
@@ -61244,7 +61346,14 @@ mod s1_e_21h_sound_tests {
             tile_collide: true,
             ..Default::default()
         };
-        p.sentry_turret_step(&w, &mut tr_core::tile_light::FastRandom::new(7), None);
+        let (mut dust, ctx) = scratch_dust(&w);
+        p.sentry_turret_step(
+            &mut w,
+            &mut tr_core::tile_light::FastRandom::new(7),
+            None,
+            &mut dust,
+            &ctx,
+        );
         assert_eq!(p.ai[0], 1.0, "the stuck latch");
         assert_eq!(
             p.wants_sound,
@@ -61261,7 +61370,13 @@ mod s1_e_21h_sound_tests {
         p.wants_sound_extra = None;
         p.pos = Vec2::new(72.0, 64.0);
         p.vel = Vec2::new(8.0, 0.0);
-        p.sentry_turret_step(&w, &mut tr_core::tile_light::FastRandom::new(7), None);
+        p.sentry_turret_step(
+            &mut w,
+            &mut tr_core::tile_light::FastRandom::new(7),
+            None,
+            &mut dust,
+            &ctx,
+        );
         assert_eq!(p.wants_sound, None, "one cue per stuck run");
         assert_eq!(p.wants_sound_extra, None, "no second cue either");
     }
@@ -96635,7 +96750,7 @@ mod w4_d14_ogre_stomp_tests {
         p.vel = Vec2::new(5.0, 5.0);
         let c0 = Vec2::new(p.pos.x + 15.0, p.pos.y + 15.0);
         let mut rng = R { ranges: Vec::new(), floats: 0 };
-        p.ai_ogre_stomp(&w, &mut rng);
+        p.ai_ogre_stomp(&w, &mut rng, None);
         assert_eq!(p.ai[0], 1.0);
         assert_eq!(p.vel, Vec2::ZERO, ":68684");
         assert_eq!((p.w, p.h), (142.0, 142.0), "16┬╖(5+35/9) = 142.22 тЖТ 142");
@@ -96644,12 +96759,12 @@ mod w4_d14_ogre_stomp_tests {
         assert!(rng.ranges.is_empty(), "tick 1: no walk (1 % 3 != 0)");
         // Ticks 2..9 in an empty world: the walk finds no tiles.
         for _ in 0..8 {
-            p.ai_ogre_stomp(&w, &mut rng);
+            p.ai_ogre_stomp(&w, &mut rng, None);
         }
         assert_eq!(p.ai[0], 9.0);
         assert_eq!((p.w, p.h), (640.0, 640.0), "tick 9: the full 16┬╖40");
         assert!(p.active);
-        p.ai_ogre_stomp(&w, &mut rng);
+        p.ai_ogre_stomp(&w, &mut rng, None);
         assert!(!p.active, ":68679-68683 тАФ ai[0] > 9 kills");
     }
 
@@ -96669,13 +96784,13 @@ mod w4_d14_ogre_stomp_tests {
         let mut p = stomp(OGRE_SMASH);
         let mut rng = R { ranges: Vec::new(), floats: 0 };
         for _ in 0..3 {
-            p.ai_ogre_stomp(&w, &mut rng);
+            p.ai_ogre_stomp(&w, &mut rng, None);
         }
         // Tick 3: amount = 3 (the fail row), layer 1 тЖТ no second row.
         assert_eq!(rng.floats, 3 + 1, "3 dust scales + the gore velocity");
         assert_eq!(rng.ranges, [(0, 3), (0, 3), (10, 31), (-20, 21)]);
         for _ in 0..3 {
-            p.ai_ogre_stomp(&w, &mut rng);
+            p.ai_ogre_stomp(&w, &mut rng, None);
         }
         // Tick 6: layer 2 тЖТ the second row's 2 floats join.
         assert_eq!(rng.floats, 4 + 3 + 2 + 1);
@@ -96684,7 +96799,7 @@ mod w4_d14_ogre_stomp_tests {
         let mut q = stomp(QUEEN_SLIME_SMASH);
         let mut rng2 = R { ranges: Vec::new(), floats: 0 };
         for _ in 0..3 {
-            q.ai_ogre_stomp(&w, &mut rng2);
+            q.ai_ogre_stomp(&w, &mut rng2, None);
         }
         // Tick 3 (layer 1): 3 dust floats + the gate + 2 colour floats +
         // 3 dusts ├Ч (2 floats + Next(3)).
@@ -108578,12 +108693,12 @@ mod h_proj_tail2_ledger {
     #[test]
     fn h3_6_the_raven_bounces_off_solid_tiles() {
         let mut w = world(64, 64);
-        // c1852 - the box (60..80) sits flush against tile 5 (80..96): the
-        // C# `Collision.TileCollision` clean-face hit (`Collision.cs:2406`)
+        // c1852/c14938 - the box (60..80) sits flush against tile 5 (80..96):
+        // the C# `Collision.TileCollision` clean-face hit (`Collision.cs:2406`)
         // blocks the axis (velocity.X resolves to 0), then the aiStyle-54
-        // arm reverses it at -0.6 (`:18380-18382`). An embedded start
-        // (64..84 overlapping the tile) does NOT bounce in C#; the port's
-        // pre-move probe approximation is documented on `raven_move`.
+        // arm reverses it at -0.6 (`:18380-18382`). `raven_move` now runs the
+        // real `tile_collision`, so an embedded start no longer bounces
+        // either (clean-face predicates, `Collision.cs:2388-2456`).
         for ty in 4..=6 {
             for tx in 5..=6 {
                 put_solid(&mut w, tx, ty);
@@ -108619,6 +108734,35 @@ mod h_proj_tail2_ledger {
         p.raven_move(&w);
         assert_eq!(p.vel.x, 8.0, "no bounce on the return (:28621-28657)");
         assert_eq!(p.pos.x, 72.0);
+    }
+
+    /// c14938 - the four movement helpers run the wet arm (`:17626-17713`):
+    /// `wet_velocity_mut` resolves TileCollision + drag, the per-type arm
+    /// reads the post-collision velocity and `UpdatePosition` (`:20460-20463`)
+    /// integrates the `wetVelocity` displacement (water 0.5x), not the full
+    /// velocity. Witness on raven_move (317, free wet step).
+    #[test]
+    fn c14938_raven_wet_arm_integrates_wet_velocity() {
+        let w = world(64, 64);
+        let mut p = Projectile {
+            active: true,
+            kind: 317,
+            owner: 0,
+            pos: Vec2::new(100.0, 100.0),
+            w: 20.0,
+            h: 20.0,
+            vel: Vec2::new(8.0, 0.0),
+            tile_collide: true,
+            wet: true,
+            ..Default::default()
+        };
+        p.raven_move(&w);
+        assert_eq!(p.vel, Vec2::new(8.0, 0.0), "a free wet move keeps the velocity");
+        assert_eq!(
+            p.pos,
+            Vec2::new(104.0, 100.0),
+            "UpdatePosition adds wetVelocity (0.5x, :17660/:20462)"
+        );
     }
 
     /// H6 - `Player.cs:6983-7028`: the Crystal Leaf OnHit arm. With the
@@ -112102,7 +112246,7 @@ mod f087_audit_fixes_tests {
             vel: Vec2::new(4.0, 0.0),
             ..Default::default()
         };
-        q.sentry_hydra_step(&w);
+        q.sentry_hydra_step(&w, &mut tr_core::UnifiedRandom::new(0));
         assert_eq!(q.vel, Vec2::new(4.0, 0.0), "the full-box side tile does not block");
         assert_eq!(q.pos.x, 324.0);
     }

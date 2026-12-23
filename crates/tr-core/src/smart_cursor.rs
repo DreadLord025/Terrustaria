@@ -168,6 +168,17 @@ pub struct Lookup {
     pub player_width: i32,
     /// `providedInfo.player.height`.
     pub player_height: i32,
+    /// `Main.player[0..255)` — the hitboxes of every ACTIVE, LIVING player
+    /// (`active && !dead`; the local player included when it qualifies):
+    /// `Step_Boulders`' veto (`SmartCursorHelper.cs:941-949`) and
+    /// `Collision.EmptyTile`'s player loop (`Collision.cs:1368-1374`, which
+    /// also gates `!ghost`). The player table is app-side, so the caller
+    /// passes it; empty = the holding player's box alone (the single-player
+    /// default).
+    pub player_hitboxes: Vec<PlayerHitbox>,
+    /// `Main.npc[0..Main.maxNPCs)` — every ACTIVE NPC's hitbox
+    /// (`Collision.EmptyTile`, `Collision.cs:1375-1381`); caller-passed.
+    pub npc_hitboxes: Vec<PlayerHitbox>,
     /// `Main`'s weather/seed state `IsAlchemyPlantHarvestable` reads
     /// (`WorldGen.cs:66148-66175`) beyond the `World`'s saved fields.
     pub weather: crate::growth::WeatherCtx,
@@ -2930,24 +2941,26 @@ pub fn step_pickaxe_mine_solids(
 
 // ------------------------------------------------------- wall beam helpers --
 
-/// `Collision.HitWallSubstep` (`Collision.cs:1310-1357`): the wall cell a
+/// `Collision.HitWallSubstep` (`Collision.cs:1312-1359`): the wall cell a
 /// hammer's beam may remove — a house wall (`Main.wallHouse`, the FULL table
 /// via `edit::wall_house`, not the housing subset), or an unsafe wall that
 /// borders an open cell; when the cell also holds a tile, that tile must NOT
 /// be a full solid surrounded by full solids (the wall buried behind it
 /// refuses the beam).
-pub fn hit_wall_substep(w: &crate::World, x: i32, y: i32) -> bool {
-    let Some(t) = w.tile(x, y) else {
-        return false;
-    };
+///
+/// `None` mirrors the C# `IndexOutOfRangeException` when a `Main.tile`
+/// read leaves the world array (the cell or one of its eight neighbours);
+/// `HitLineWall`'s catch turns that into `(-1, -1)` (`Collision.cs:1306-1309`).
+fn hit_wall_substep_checked(w: &crate::World, x: i32, y: i32) -> Option<bool> {
+    let t = w.tile(x, y)?;
     if t.wall == 0 {
-        return false;
+        return Some(false);
     }
     let mut flag = crate::edit::wall_house(t.wall);
     if !flag {
         for i in -1..=1 {
             for j in -1..=1 {
-                if (i != 0 || j != 0) && w.tile(x + i, y + j).is_some_and(|t| t.wall == 0) {
+                if (i != 0 || j != 0) && w.tile(x + i, y + j)?.wall == 0 {
                     flag = true;
                 }
             }
@@ -2959,13 +2972,12 @@ pub fn hit_wall_substep(w: &crate::World, x: i32, y: i32) -> bool {
         for k in -1..=1 {
             for l in -1..=1 {
                 if k != 0 || l != 0 {
-                    if let Some(tn) = w.tile(x + k, y + l) {
-                        if !tn.active()
-                            || !crate::tiledata::TILE_SOLID.has(tn.kind)
-                            || crate::tiledata::TILE_SOLID_TOP.has(tn.kind)
-                        {
-                            solid = false;
-                        }
+                    let tn = w.tile(x + k, y + l)?;
+                    if !tn.active()
+                        || !crate::tiledata::TILE_SOLID.has(tn.kind)
+                        || crate::tiledata::TILE_SOLID_TOP.has(tn.kind)
+                    {
+                        solid = false;
                     }
                 }
             }
@@ -2974,7 +2986,13 @@ pub fn hit_wall_substep(w: &crate::World, x: i32, y: i32) -> bool {
             flag = false;
         }
     }
-    flag
+    Some(flag)
+}
+
+/// The infallible wrapper for callers whose cells are already clamped inside
+/// the reachable rect (`HitWallSubstep` itself throws on an out-of-world read).
+pub fn hit_wall_substep(w: &crate::World, x: i32, y: i32) -> bool {
+    hit_wall_substep_checked(w, x, y).unwrap_or(false)
 }
 
 /// `Collision.HitLineWall` (`Collision.cs:1146-1312`): the line walk from
@@ -3051,8 +3069,10 @@ fn hit_line_wall(w: &crate::World, x1: i32, y1: i32, x2: i32, y2: i32) -> (i32, 
                 let mut num17 = num9 as i32;
                 num9 -= num17 as f32;
                 for _ in 0..num17 {
-                    if hit_wall_substep(w, num, num2) {
-                        return (num, num2);
+                    match hit_wall_substep_checked(w, num, num2) {
+                        Some(true) => return (num, num2),
+                        Some(false) => {}
+                        None => return (-1, -1),
                     }
                     if num12 == 0 && num13 == 0 {
                         flag = true;
@@ -3073,8 +3093,10 @@ fn hit_line_wall(w: &crate::World, x1: i32, y1: i32, x2: i32, y2: i32) -> (i32, 
                 let mut num16 = num10 as i32;
                 num10 -= num16 as f32;
                 for _ in 0..num16 {
-                    if hit_wall_substep(w, num, num2) {
-                        return (num, num2);
+                    match hit_wall_substep_checked(w, num, num2) {
+                        Some(true) => return (num, num2),
+                        Some(false) => {}
+                        None => return (-1, -1),
                     }
                     if num12 == 0 && num13 == 0 {
                         flag = true;
@@ -3094,8 +3116,10 @@ fn hit_line_wall(w: &crate::World, x1: i32, y1: i32, x2: i32, y2: i32) -> (i32, 
         if w.tile(num, num2).is_none() {
             return (-1, -1);
         }
-        if hit_wall_substep(w, num, num2) {
-            return (num, num2);
+        match hit_wall_substep_checked(w, num, num2) {
+            Some(true) => return (num, num2),
+            Some(false) => {}
+            None => return (-1, -1),
         }
         if flag || flag2 {
             break;

@@ -1,12 +1,12 @@
 //! `TileDrawing.GetTileDrawData`: per-type sprite size/top/flip/frame.
 //!
 //! Ported from `Terraria.GameContent.Drawing.TileDrawing.GetTileDrawData`
-//! (`decompiled/Terraria/GameContent/Drawing/TileDrawing.cs:4527`, type switch
-//! at 4540-6032). The function is a pure table: given the tile kind, its
+//! (`decompiled/Terraria/GameContent/Drawing/TileDrawing.cs:4567`, type switch
+//! at 4580-6143). The function is a pure table: given the tile kind, its
 //! coordinates, its framing and the animation row `tile_frame`
 //! (= `Main.tileFrame[type]`, 0 until the animator is ported — exactly the
 //! vanilla t=0 state), it returns every metric `DrawSingleTile` needs to build
-//! the source rectangle (`TileDrawing.cs:1007`). Branches that need engine
+//! the source rectangle (`TileDrawing.cs:1016`). Branches that need engine
 //! state the port does not have yet (wind, liquids, biome probes, ...) keep
 //! only their unconditional static part and carry a
 //! deviation comment; cases without any static part fall to the 16x16 default.
@@ -34,39 +34,39 @@ pub struct TileDrawData {
     pub flip: bool,
     /// Final value of C#'s `ref tileFrameX` when the case rewrites it
     /// (`None` = keep the tile's frame). The caller builds the source
-    /// rectangle from the overridden frame (`TileDrawing.cs:1007`).
+    /// rectangle from the overridden frame (`TileDrawing.cs:1016`).
     pub frame_x_override: Option<i16>,
     /// Final value of C#'s `ref tileFrameY` when the case rewrites it.
     pub frame_y_override: Option<i16>,
     /// The `DrawSingleTile`-local `rectangle.Y` shift (case 80's biome-cactus
-    /// `rectangle.Y += 54/108/162`, `TileDrawing.cs:1132-1147`). The C# builds
-    /// `rectangle` once (`:1007`) and the PLAIN flat arm draws it
-    /// (`DrawBasicTile`'s `normalTileRect`, `:1523`), while the half-brick,
+    /// `rectangle.Y += 54/108/162`, `TileDrawing.cs:1150-1166`). The C# builds
+    /// `rectangle` once (`:1016`) and the PLAIN flat arm draws it
+    /// (`DrawBasicTile`'s `normalTileRect`, `:1741`), while the half-brick,
     /// slice, slope and edge arms rebuild their own rects from
     /// `tileFrameX/Y + addFrX/addFrY` — so the renderer applies this offset to
     /// the flat draw's source rectangle only.
     pub src_y_shift: i16,
-    /// `DrawSingleTile`'s local `vector.X/Y` nudges (`TileDrawing.cs:1020-1159`):
+    /// `DrawSingleTile`'s local `vector.X/Y` nudges (`TileDrawing.cs:1029-1183`):
     /// the per-type sprite offsets C# applies to the draw position after it is
     /// built from `tileX * 16 - num5, tileY * 16 + tileTop + halfBrickHeight`
-    /// (`:1010-1014`). Every draw arm shares `vector`, so the renderer adds
+    /// (`:1022`). Every draw arm shares `vector`, so the renderer adds
     /// these to the cell origin before dispatching.
     pub draw_dx: i16,
     pub draw_dy: i16,
     /// The switch's early `return` arms (751/752 off their `(0, 0)` frame): C#
     /// draws nothing at all for those cells.
     pub skip_draw: bool,
-    /// `case 51/697`'s `finalColor = tileLight * 0.5f` (`:1076-1079`): the
+    /// `case 51/697`'s `finalColor = tileLight * 0.5f` (`:1086-1089`): the
     /// renderer scales the shaded tile light (1.0 = untouched).
     pub light_scale: f32,
     /// `case 129`'s `new Color(255, 255, 255, 100)` / `Color.Transparent`
     /// (`:1089-1092`): the source alpha of the flat draw (1.0 = opaque).
     pub src_alpha: f32,
-    /// `case 129` (`TileDrawing.cs:1091`): the final RGB is fixed white,
+    /// `case 129` (`TileDrawing.cs:1103`): the final RGB is fixed white,
     /// independent of the cell light. `None` = shade the light normally.
     pub fixed_rgb: Option<[u8; 3]>,
     /// `case 160/692`'s `finalColor = new Color(Main.DiscoR, Main.DiscoG,
-    /// Main.DiscoB, 255)` (`TileDrawing.cs:1078-1088`, W4-g80): the final
+    /// Main.DiscoB, 255)` (`TileDrawing.cs:1090-1100`, W4-g80): the final
     /// colour is the disco cycle, NOT the light — an actuated cell ghosts
     /// the DISCO colour via `Tile.actColor` (`Tile.cs:272-280`, the double
     /// 0.4 truncating multiply). The renderer draws the disco bytes and
@@ -74,11 +74,11 @@ pub struct TileDrawData {
     /// override replaces `GetFinalLight` wholesale).
     pub disco_override: bool,
     /// `TileID.Sets.DoNotAdjustDrawPositionBasedOnTileWidth` (711,
-    /// `TileDrawing.cs:1011-1015`): the `(tileWidth - 16) / 2` centring is
+    /// `TileDrawing.cs:1018-1021`): the `(tileWidth - 16) / 2` centring is
     /// skipped, so the sprite hangs from the cell's left edge.
     pub no_width_adjust: bool,
-    /// `DrawSingleTile` `case 83`'s texture re-pick (`TileDrawing.cs:1149-1151`
-    /// → `GetTileDrawTexture(tile, x, y)` `:1450-1455`): a harvestable herb
+    /// `DrawSingleTile` `case 83`'s texture re-pick (`TileDrawing.cs:1167-1169`
+    /// → `GetTileDrawTexture(tile, x, y)` `:1470-1475`): a harvestable herb
     /// (`WorldGen.IsAlchemyPlantHarvestable(frameX / 18, tileY)`) draws from
     /// the MATURE herb sheet (`key.TileType = 84`) instead of its own.
     /// `None` = the tile's own sheet (the default for every other kind).
@@ -133,11 +133,11 @@ pub fn act_color_bytes(c: [u8; 4]) -> [u8; 4] {
 /// `frame_y` the tile's framing, `tile_frame` the animation row
 /// `Main.tileFrame[kind]` (0 until the animator is ported — the vanilla t=0
 /// state), and `solid_above` is the caller's `WorldGen.SolidTile(x, y - 1)`
-/// probe (`WorldGen.cs:70111-70132`): the tile at `(x, y - 1)` is active, in
+/// probe (`WorldGen.cs:70872-70893`): the tile at `(x, y - 1)` is active, in
 /// `TILE_SOLID`, not in `TILE_SOLID_TOP`, not half-brick, slope 0 and not
 /// actuated-inactive (a null tile is `true`). Fed from
 /// `drawdata_cases_a::solid_tile` (`render/tiles.rs`); the C# analogue is
-/// case 4's probe, TileDrawing.cs:4672-4679. World/engine-dependent
+/// case 4's probe, TileDrawing.cs:4729-4736. World/engine-dependent
 /// sub-branches keep their unconditional static part; everything else is a
 /// documented deviation.
 pub fn draw_data(
@@ -169,19 +169,19 @@ pub fn draw_data(
             data.top = 2;
         }
         // `case 751` — PalworldDigtoiseSleeping: 56x46, the sleeping-cycle row
-        // is `tileFrameY += (x + y * 2) % 7 * 46` (TileDrawing.cs:4547-4551).
+        // is `tileFrameY += (x + y * 2) % 7 * 46` (TileDrawing.cs:4587-4594).
         751 => {
             data.height = 46;
             data.width = 56;
             data.frame_y_override = Some((fy + (x + y * 2) % 7 * 46) as i16);
         }
         // `case 739 / 748` — JellyfishBlock / WaterBlock:
-        // `addFrY = Main.tileFrame * 90` (TileDrawing.cs:4552-4555).
+        // `addFrY = Main.tileFrame * 90` (TileDrawing.cs:4595-4601).
         739 | 748 => {
             data.add_fr_y = (tile_frame * 90) as i16;
         }
         // `case 726` — Tattered Cloth dummy / target dummy: resets the frame
-        // to the sheet origin, 20x20 (TileDrawing.cs:4556-4561).
+        // to the sheet origin, 20x20 (TileDrawing.cs:4602-4607).
         726 => {
             data.frame_x_override = Some(0);
             data.frame_y_override = Some(0);
@@ -189,10 +189,10 @@ pub fn draw_data(
             data.height = 20;
         }
         // `case 719` (RainbowCloud) needs `Main.GlobalTimeWrappedHourly`
-        // (4562-4570): no static part in the port — default 16x16 (documented
+        // (4608-4616): no static part in the port — default 16x16 (documented
         // deviation).
         // `case 443` — GeyserTrap: `tileTop` by the frame column
-        // (TileDrawing.cs:4571-4580).
+        // (TileDrawing.cs:4617-4626).
         443 => {
             if fx / 36 >= 2 {
                 data.top = -2;
@@ -201,41 +201,41 @@ pub fn draw_data(
             }
         }
         // `case 571` — Bamboo: flip on even columns, top 2
-        // (TileDrawing.cs:4581-4587).
+        // (TileDrawing.cs:4627-4633).
         571 => {
             data.flip = flip_x;
             data.top = 2;
         }
         // `case 698` — DeadCellsDisplayJar: 36x44 and the frame X column is
-        // remapped through `/18*38` (TileDrawing.cs:4588-4592).
+        // remapped through `/18*38` (TileDrawing.cs:4634-4641).
         698 => {
             data.width = 36;
             data.frame_x_override = Some((fx / 18 * 38) as i16);
             data.height = 44;
         }
         // `case 136` — Switches: top 2 on the first frame column
-        // (TileDrawing.cs:4593-4598).
+        // (TileDrawing.cs:4642-4647).
         136 => {
             if fx == 0 {
                 data.top = 2;
             }
         }
         // `case 561` — MarbleColumn: raised 2 px, 20 px tall,
-        // `addFrY = tileFrameY / 18 * 4` (TileDrawing.cs:4599-4603).
+        // `addFrY = tileFrameY / 18 * 4` (TileDrawing.cs:4648-4652).
         561 => {
             data.top -= 2;
             data.height = 20;
             data.add_fr_y = (fy / 18 * 4) as i16;
         }
         // `case 518` (LilyPad) needs `tile.liquid` + the block below
-        // (4604-4630): no static part — default 16x16 (documented deviation).
-        // `case 330..333` — candy cane blocks: top 2 (TileDrawing.cs:4631-4636).
+        // (4653-4680): no static part — default 16x16 (documented deviation).
+        // `case 330..333` — candy cane blocks: top 2 (TileDrawing.cs:4681-4686).
         330..=333 => {
             data.top += 2;
         }
         // `case 129` — Crystals (Life Crystals): kills the default animation
         // row and walks the small-crystal variants by frame column
-        // (TileDrawing.cs:4637-4644).
+        // (TileDrawing.cs:4687-4695).
         129 => {
             data.add_fr_y = 0;
             if fx >= 324 {
@@ -245,7 +245,7 @@ pub fn draw_data(
         }
         // `case 5` — trees: 20x20; C# shifts the sheet section with
         // `tileFrameX += 176 * (GetTreeBiome(x, y, fx, fy) + 1)`
-        // (TileDrawing.cs:4645-4649) — applied by `apply_world_corrections`
+        // (TileDrawing.cs:4696-4703) — applied by `apply_world_corrections`
         // (the probe needs the world). The app routes kind 5 through the
         // dedicated tree path (`tree::trunk_sheet_offset_at`) before
         // `draw_data`, so this arm is the table's faithful static part.
@@ -255,26 +255,26 @@ pub fn draw_data(
         }
         // `case 583..589 / 596 / 616 / 634` — tree variants: 20x20 sprites,
         // no biome shift — each variant kind has its own trunk sheet
-        // (TileDrawing.cs:4650-4662). Dead in the app for the same reason;
+        // (TileDrawing.cs:4704-4716). Dead in the app for the same reason;
         // the metrics themselves are complete.
         583..=589 | 596 | 616 | 634 => {
             data.width = 20;
             data.height = 20;
         }
-        // `case 476` — GolfHole: 20x18 (TileDrawing.cs:4663-4666).
+        // `case 476` — GolfHole: 20x18 (TileDrawing.cs:4717-4720).
         476 => {
             data.width = 20;
             data.height = 18;
         }
         // `case 323` — palm tree: 20x20; C# replaces the frame row with
-        // `tileFrameY = 22 * GetPalmTreeBiome(x, y)` (4670) — applied by
+        // `tileFrameY = 22 * GetPalmTreeBiome(x, y)` (4726) — applied by
         // `apply_world_corrections` (the probe needs the world).
         323 => {
             data.width = 20;
             data.height = 20;
         }
         // `case 4` — torches: 20x20, tileTop 4 when the tile above is solid
-        // (TileDrawing.cs:4672-4679).
+        // (TileDrawing.cs:4729-4736).
         4 => {
             data.width = 20;
             data.height = 20;
@@ -285,12 +285,12 @@ pub fn draw_data(
         // `case 78`-group — ClayPot / Tombstones / forges / anvils / candelabra
         // / LandMine / PlantDetritus / Pumpkins / HeavyWorkBench / TargetDummy
         // / PartyPresent / ElderCrystalStand / FoodPlatter / detritus echoes:
-        // top 2 (TileDrawing.cs:4680-4696).
+        // top 2 (TileDrawing.cs:4737-4753).
         78 | 85 | 133 | 134 | 173 | 210 | 233 | 254 | 283 | 378 | 457 | 466 | 520 | 651 | 652 => {
             data.top = 2;
         }
         // `case 100` — Candelabras: top 2 and the 2016 style stride is
-        // unwound into addFrX/addFrY (TileDrawing.cs:4697-4704).
+        // unwound into addFrX/addFrY (TileDrawing.cs:4754-4761).
         100 => {
             data.top = 2;
             let n41 = fy / 2016;
@@ -298,24 +298,24 @@ pub fn draw_data(
             data.add_fr_x = (72 * n41) as i16;
         }
         // `case 530` — OasisPlants: top 2; the `addFrY += 36 * <biome pick>`
-        // rewrite needs `WorldGen.GetBiomeInfluence` (TileDrawing.cs:4705-4722)
+        // rewrite needs `WorldGen.GetBiomeInfluence` (TileDrawing.cs:4762-4781)
         // — documented deviation.
         530 => {
             data.top = 2;
         }
-        // `case 705` — OasisPlantsEcho: top 2 (TileDrawing.cs:4724-4726).
+        // `case 705` — OasisPlantsEcho: top 2 (TileDrawing.cs:4782-4784).
         705 => {
             data.top = 2;
         }
         // `case 485` — AntlionLarva: top 2; the addFrY animation
         // `(Main.tileFrameCounter / 5 + ...) % 4 * 36` is a documented
-        // deviation (TileDrawing.cs:4727-4730).
+        // deviation (TileDrawing.cs:4785-4796).
         485 => {
             data.top = 2;
         }
         // `case 489` — PinWheel: top 2; the addFrY animation runs only inside
         // `InAPlaceWithWind` and needs `Main.tileFrameCounter`
-        // (TileDrawing.cs:4731-4741) — documented deviation.
+        // (TileDrawing.cs:4797-4811) — documented deviation.
         489 => {
             data.top = 2;
         }
@@ -332,7 +332,7 @@ pub fn draw_data(
             data.add_fr_y = 0;
         }
         // `case 33`-group — candles: 20 px tall, raised 4 px
-        // (TileDrawing.cs:4819-4826).
+        // (TileDrawing.cs:4892-4899).
         33 | 49 | 174 | 372 | 646 => {
             data.height = 20;
             data.top = -4;
@@ -340,20 +340,20 @@ pub fn draw_data(
         // `case 529` — SeaOats: 32 px tall, raised 14 px, flip on even
         // columns; the `addFrY += 34 * <biome/beach pick> - tileFrameY`
         // rewrite needs `WorldGen.GetBiomeInfluence` and the beach band
-        // (TileDrawing.cs:4827-4849) — documented deviation.
+        // (TileDrawing.cs:4900-4934) — documented deviation.
         529 => {
             data.height = 32;
             data.top = -14;
             data.flip = flip_x;
         }
         // `case 3`-group — plants: 20 px tall, flip on even columns
-        // (TileDrawing.cs:4850-4863).
+        // (TileDrawing.cs:4935-4948).
         3 | 24 | 61 | 71 | 110 | 201 | 637 | 703 => {
             data.height = 20;
             data.flip = flip_x;
         }
         // `case 20 / 590 / 595 / 615` — saplings: 18 px tall, flip on even
-        // columns (TileDrawing.cs:4864-4878).
+        // columns (TileDrawing.cs:4949-4964).
         20 | 590 | 595 | 615 => {
             data.height = 18;
             data.flip = flip_x;
@@ -361,7 +361,7 @@ pub fn draw_data(
         // Anvils / Furnaces / DemonAltar / thorns / MushroomTrees / Hellforge
         // / WoodenBeam / Traps / Boulder / DjinnLamp / PicnicTable /
         // FallenLog / beams / BouncyBoulder / altars / boulders: 18 px tall
-        // (TileDrawing.cs:4880-4908).
+        // (TileDrawing.cs:4965-4993).
         16
         | 17
         | 26
@@ -384,7 +384,7 @@ pub fn draw_data(
             data.height = 18;
         }
         // `case 79` — beds: 18 px tall; the 2016 style stride unwinds into
-        // addFrX/addFrY (TileDrawing.cs:4909-4916).
+        // addFrX/addFrY (TileDrawing.cs:4994-5001).
         79 => {
             data.height = 18;
             let n23 = fy / 2016;
@@ -392,22 +392,22 @@ pub fn draw_data(
             data.add_fr_x = (144 * n23) as i16;
         }
         // `case 90` — Bathtubs: 2016 style stride only
-        // (TileDrawing.cs:4917-4923).
+        // (TileDrawing.cs:5002-5008).
         90 => {
             let n22 = fy / 2016;
             data.add_fr_y = (tile_frame * 38 - 2016 * n22) as i16;
             data.add_fr_x = (144 * n22) as i16;
         }
         // `case 18` — WorkBenches: the 2016 style stride lives in frame X
-        // here (TileDrawing.cs:4924-4930).
+        // here (TileDrawing.cs:5009-5015).
         18 => {
             let n21 = fx / 2016;
             data.add_fr_x = (-2016 * n21) as i16;
             data.add_fr_y = (tile_frame * 38 + 20 * n21) as i16;
         }
         // `case 711` — RainbowBoulder: 18 wide on later frame columns, 20 px
-        // tall (TileDrawing.cs:4931-4939). The first-switch glow record
-        // (:4937-4938) rides `drawdata_cases_a::glow_switch`'s 711 arm
+        // tall (TileDrawing.cs:5016-5024). The first-switch glow record
+        // (:5022-5023) rides `drawdata_cases_a::glow_switch`'s 711 arm
         // (TILE_SHEET_GLOW); binding it is TILE-DRAW-2 (W4-d62).
         711 => {
             if fx > 0 {
@@ -415,80 +415,80 @@ pub fn draw_data(
             }
             data.height = 20;
         }
-        // `case 654` — TNTBarrel: top 2 (TileDrawing.cs:4940-4942).
+        // `case 654` — TNTBarrel: top 2 (TileDrawing.cs:5025-5027).
         654 => {
             data.top += 2;
         }
         // `case 14`-group — Tables / Chests / Detonator / Containers2 /
         // Tables2: 18 px tall only on the `tileFrameY == 18` row
-        // (TileDrawing.cs:4943-4952).
+        // (TileDrawing.cs:5028-5037).
         14 | 21 | 411 | 467 | 469 => {
             if fy == 18 {
                 data.height = 18;
             }
         }
         // `case 15`-group — chairs/toilets: 18 px tall when
-        // `tileFrameY % 40 == 18` (TileDrawing.cs:4953-4959).
+        // `tileFrameY % 40 == 18` (TileDrawing.cs:5038-5044).
         15 | 497 => {
             if fy % 40 == 18 {
                 data.height = 18;
             }
         }
         // `case 172 / 376` — Sinks / FishingCrate: 18 px tall when
-        // `tileFrameY % 38 == 18` (TileDrawing.cs:4960-4966).
+        // `tileFrameY % 38 == 18` (TileDrawing.cs:5045-5051).
         172 | 376 => {
             if fy % 38 == 18 {
                 data.height = 18;
             }
         }
         // `case 27` — Sunflower: 18 px tall when `tileFrameY % 74 == 54`
-        // (TileDrawing.cs:4967-4972).
+        // (TileDrawing.cs:5052-5057).
         27 => {
             if fy % 74 == 54 {
                 data.height = 18;
             }
         }
         // `case 132 / 135` — Lever / PressurePlates: top 2, 18 px tall
-        // (TileDrawing.cs:4973-4977).
+        // (TileDrawing.cs:5058-5062).
         132 | 135 => {
             data.top = 2;
             data.height = 18;
         }
         // `case 82-84` — herbs: 20 px tall, raised 2 px, flip on even columns
-        // (TileDrawing.cs:4978-4987).
+        // (TileDrawing.cs:5063-5072).
         82 | 83 | 84 => {
             data.height = 20;
             data.top = -2;
             data.flip = flip_x;
         }
         // `case 324` — BeachPiles: 20x20, raised 2 px, flip on even columns
-        // (TileDrawing.cs:4988-4996).
+        // (TileDrawing.cs:5073-5081).
         324 => {
             data.width = 20;
             data.height = 20;
             data.top = -2;
             data.flip = flip_x;
         }
-        // `case 494` — GolfTee: top 2 (TileDrawing.cs:4997-4999).
+        // `case 494` — GolfTee: top 2 (TileDrawing.cs:5082-5084).
         494 => {
             data.top = 2;
         }
         // Vine family: raised 2 px, flip on even columns
-        // (TileDrawing.cs:5000-5013).
+        // (TileDrawing.cs:5085-5098).
         52 | 62 | 115 | 205 | 382 | 528 | 636 | 638 => {
             data.top = -2;
             data.flip = flip_x;
         }
         // `case 80 / 142 / 143` — cacti and pumps: top 2
-        // (TileDrawing.cs:5014-5018). `DrawSingleTile` adds 54/108/162 to the
+        // (TileDrawing.cs:5099-5103). `DrawSingleTile` adds 54/108/162 to the
         // source Y for the corrupt / hallowed / crimson grounds — `case 80:`
-        // only (TileDrawing.cs:1132-1147), applied by
+        // only (TileDrawing.cs:1150-1166), applied by
         // `apply_world_corrections`.
         80 | 142 | 143 => {
             data.top = 2;
         }
         // `case 139` — MusicBoxes: top 2, 2016 stride unwound
-        // (TileDrawing.cs:5019-5026).
+        // (TileDrawing.cs:5104-5111).
         139 => {
             data.top = 2;
             let n3 = fy / 2016;
@@ -496,14 +496,14 @@ pub fn draw_data(
             data.add_fr_x = (72 * n3) as i16;
         }
         // `case 73 / 74 / 113` — jungle plants: 32 px tall, raised 12 px,
-        // flip on even columns (TileDrawing.cs:5027-5036).
+        // flip on even columns (TileDrawing.cs:5112-5121).
         73 | 74 | 113 => {
             data.top = -12;
             data.height = 32;
             data.flip = flip_x;
         }
         // `case 388 / 389` — TallGates: 18 px tall on the seam rows, top -2
-        // except on the two lower rows (TileDrawing.cs:5037-5051).
+        // except on the two lower rows (TileDrawing.cs:5122-5136).
         388 | 389 => {
             const N42: i32 = 94;
             data.top = -2;
@@ -515,10 +515,10 @@ pub fn draw_data(
             }
         }
         // `case 227` — dye plants: 32x38; top -6 on the planted column
-        // (`tileFrameX == 238`) else -20 (5052-5062); `tileFrameX == 204`
-        // rewrites the frame per `WorldGen.GetCactusType` (5063-5078) —
+        // (`tileFrameX == 238`) else -20 (5137-5147); `tileFrameX == 204`
+        // rewrites the frame per `WorldGen.GetCactusType` (5148-5163) —
         // applied by `apply_world_corrections`; flip on even columns
-        // (5079-5082).
+        // (5164-5168).
         227 => {
             data.width = 32;
             data.height = 38;
@@ -526,7 +526,7 @@ pub fn draw_data(
             data.flip = flip_x;
         }
         // `case 624 / 700` — AbigailsFlower family: 20x16, top 2, flip on
-        // even columns (TileDrawing.cs:5084-5093).
+        // even columns (TileDrawing.cs:5169-5178).
         624 | 700 => {
             data.width = 20;
             data.height = 16;
@@ -534,7 +534,7 @@ pub fn draw_data(
             data.flip = flip_x;
         }
         // `case 656 / 701` — GlowTulip family: 24x34, raised 16 px, flip on
-        // even columns (TileDrawing.cs:5094-5103).
+        // even columns (TileDrawing.cs:5179-5188).
         656 | 701 => {
             data.width = 24;
             data.height = 34;
@@ -551,7 +551,7 @@ pub fn draw_data(
         // change or the split subtracts 2 twice (c2975, cross-file — the
         // default 16x16 here is the documented deviation).
         // `case 567` — GardenGnome: 26x18, top -2 on the first row, flip on
-        // even columns (TileDrawing.cs:5131-5142).
+        // even columns (TileDrawing.cs:5216-5227).
         567 => {
             data.width = 26;
             data.height = 18;
@@ -562,7 +562,7 @@ pub fn draw_data(
         }
         // `case 185-187` — SmallPiles / LargePiles / LargePiles2: top 2; the
         // `Main.tileShine2` writes are not ported (shine system); the
-        // 185/187 strides unwind into addFrX/addFrY (TileDrawing.cs:5143-5183).
+        // 185/187 strides unwind into addFrX/addFrY (TileDrawing.cs:5228-5268).
         185 | 186 | 187 => {
             data.top = 2;
             match kind {
@@ -581,12 +581,12 @@ pub fn draw_data(
                 _ => {}
             }
         }
-        // `case 650` — top 2 (TileDrawing.cs:5184-5186).
+        // `case 650` — top 2 (TileDrawing.cs:5269-5271).
         650 => {
             data.top = 2;
         }
         // `case 649` — SmallPiles2x1Echo: top 2, 1908 stride unwound
-        // (TileDrawing.cs:5187-5194).
+        // (TileDrawing.cs:5272-5279).
         649 => {
             data.top = 2;
             let n16 = fx / 1908;
@@ -594,12 +594,12 @@ pub fn draw_data(
             data.add_fr_y = (tile_frame * 38 + 18 * n16) as i16;
         }
         // `case 647 / 706` — LargePilesEcho / TerragrimShrineEcho: top 2
-        // (TileDrawing.cs:5195-5198).
+        // (TileDrawing.cs:5280-5283).
         647 | 706 => {
             data.top = 2;
         }
         // `case 648` — LargePiles2Echo: top 2, 1890 stride unwound
-        // (TileDrawing.cs:5199-5206).
+        // (TileDrawing.cs:5284-5291).
         648 => {
             data.top = 2;
             let n15 = fx / 1890;
@@ -607,14 +607,14 @@ pub fn draw_data(
             data.add_fr_y = (tile_frame * 38 + 36 * n15) as i16;
         }
         // `case 178` — ExposedGems: top 2 on the upper rows
-        // (TileDrawing.cs:5207-5212).
+        // (TileDrawing.cs:5292-5297).
         178 => {
             if fy <= 36 {
                 data.top = 2;
             }
         }
         // `case 184` — LongMoss: 20 wide; top 2 upper rows, -2 mid rows
-        // (TileDrawing.cs:5213-5223).
+        // (TileDrawing.cs:5298-5308).
         184 => {
             data.width = 20;
             if fy <= 36 {
@@ -624,13 +624,13 @@ pub fn draw_data(
             }
         }
         // `case 519` — Cattail: top 2, flip on even columns
-        // (TileDrawing.cs:5224-5230).
+        // (TileDrawing.cs:5309-5315).
         519 => {
             data.top = 2;
             data.flip = flip_x;
         }
         // `case 493` — GolfCupFlag: top 2; the addFrY animation needs
-        // `Main.tileFrameCounter` + wind (5232-5255) — documented deviation.
+        // `Main.tileFrameCounter` + wind (5316-5348) — documented deviation.
         493 => {
             data.top = 2;
         }

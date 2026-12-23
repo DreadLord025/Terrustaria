@@ -1,6 +1,6 @@
 //! The Wyvern's head machine — the type-87 arms of `NPC.AI_006_Worms`
 //! (`NPC.cs:51569-52883`, dispatched by `aiStyle == 6`, `SetDefaults`
-//! `NPC.cs:9945`). S1-D-3 (wyvern) + N16 (wiring): the machine is ported
+//! `NPC.cs:9979-10086`). S1-D-3 (wyvern) + N16 (wiring): the machine is ported
 //! here as pure functions over the NPC pool; the live route is the sim's
 //! `world_sim/npcs.rs::update_wyverns` pool pass (the Destroyer
 //! precedent — the family is NOT `is_worm()`, the shared worm pass
@@ -12,7 +12,7 @@
 //! indices 1/8), the body (89, the default), body2 (90, index 11), body3
 //! (91, index 12) and the tail (92, index 13), all aiStyle 6, 32×32,
 //! lifeMax 4000, noGravity/noTileCollide/netAlways, kb 0
-//! (`SetDefaults`, `NPC.cs:9939-10046`; the head dmg 80 / def 10 /
+//! (`SetDefaults`, `NPC.cs:9979-10086`; the head dmg 80 / def 10 /
 //! npcSlots 5 / value 10000, the segments dmg 40 / def 20 / dontCountMe,
 //! value 10000 except the plain body's 2000). The port has all six
 //! `NpcKind`s; the stats ride `npc/data.rs`'s tables.
@@ -52,8 +52,8 @@
 //! The 87-92 arm of `AI_006_Worms` itself has no `Main.rand` draw: the 117
 //! leech dust (`:51580-51583`), the 454-459/621-623 fade dust
 //! (`:51597`/`:51619`/`:51630-51632`), the 402 stardust burst (`:51645-51666`),
-//! the expert EoW VileSpit rolls (`:51693`/`:51707`), the 454 chain's
-//! `Next(6,10)` (`:51842`), the 513 chain's `Next(12,21)` (`:51866`), the
+//! the expert EoW VileSpit rolls (`:51693`/`:51707`), the 513 chain's
+//! `Next(6,10)` (`:51842`), the 510 chain's `Next(12,21)` (`:51866`), the
 //! budget rolls `Next(8,13)` etc. (`:51917-51953` — the type list `:51908`
 //! excludes 87), the tile-scan crumble `Next(100)` (`:52197` —
 //! unreachable, flag3 true) and the 412 crawltipede dust (`:52267`/
@@ -61,7 +61,7 @@
 //! (`:81731`) is gated on `Main.getGoodWorld` (false in the port).
 //!
 //! One real draw site is the ORPHAN-DEATH `HitEffect()` call inside the AI
-//! (`:52033-52037`/`:52076-52080`): for 87-92 with `life = 0` it runs the
+//! (`:52032-52040`/`:52075-52083`): for 87-92 with `life = 0` it runs the
 //! death half (`:90082-90109`) — 10 `Dust.NewDust` calls at six draws each
 //! (two box, two velocity, frame, scale; `ChildSafety.Disabled` skips the
 //! seventh) = 60 draws, then `Next(1,4)` and one `Next(11,14)` per gore
@@ -104,13 +104,13 @@
 //! [`WyvernEvents::wants_chain`] gate, drained in-tick BEFORE the orphan
 //! switches), resolves each follower's leader by `worm_id`/`seg_index -
 //! 1`, runs the orphan deaths (`:52032-52040` / `:52075-52083`) and the
-//! noGravity/noTileCollide integration tail (`NPC.cs:90494-90498`). The
+//! noGravity/noTileCollide integration tail (`NPC.cs:91704-91715`/`:91729-91742`). The
 //! `realLife` mirror rides `shares_carrier_life` + `carrier_index` (the
 //! pool already carries it); the death half's draws are the death pass's
 //! (`npc_death_dust` + `npc_hit_effect_d::wyvern_death`).
 
 use crate::npc::{Npc, NpcKind};
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use tr_core::World;
 
 /// The family membership — the C#'s `type >= 87 && type <= 92` arms
@@ -238,9 +238,17 @@ pub struct WyvernCtx {
     pub net_mode: i32,
     /// `Main.worldSurface` (`Main.cs`'s tile row, `tr_core::World`'s
     /// `world_surface` f64) — the climb gate's player-below-surface test
-    /// (`NPC.cs:52063`) compares in TILES against this f64, exactly like
+    /// (`NPC.cs:52674`) compares in TILES against this f64, exactly like
     /// the C#'s `(double)(Center.Y / 16f) > Main.worldSurface`.
     pub world_surface: f64,
+    /// The session player's `ZoneCorrupt` (`Main.player[j].ZoneCorrupt`,
+    /// the `scene_metrics.zone_corrupt` wiring of `world_sim/npcs.rs::
+    /// update_wyverns`, the Plantera `zone_jungle` precedent) — the flag7
+    /// scan (`NPC.cs:52629-52636`: any active, non-dead player whose
+    /// `ZoneCorrupt` is set clears flag7). The port models one session
+    /// player, so the 255-slot scan folds onto this flag times the
+    /// `players` slice's live-slot test.
+    pub zone_corrupt: bool,
 }
 
 /// The side effects the machine cannot apply itself. Everything the
@@ -261,14 +269,17 @@ pub struct WyvernEvents {
 }
 
 /// The `Main.player[this.target]` read after a selection: the C# indexes
-/// the 255-slot array (an absent slot is an inactive, non-dead player at
-/// the origin); the port's slice holds the session player(s) and
-/// `TargetClosest` itself falls back to slot 0 (`NPC.cs:77731-77734`).
-/// The style-37 module's convention.
+/// the 255-slot `Main.player` array (an absent slot is an inactive,
+/// non-dead player at the origin, box 20×42); the port's slice holds the
+/// session player(s), so an absent/out-of-range slot takes that same
+/// `NO_TARGET` origin dummy instead of borrowing `players[0]` (the C#
+/// out-of-range fallback to slot 0 belongs to `TargetClosest`'s own commit,
+/// `SetTargetTrackingValues`, `NPC.cs:78685-78688`). The style-37 + eye +
+/// caster convention.
 fn target_player<'a>(players: &'a [TargetCandidate], target: i32) -> &'a TargetCandidate {
     players
         .get(target as usize)
-        .unwrap_or(&players[0])
+        .unwrap_or(&NO_TARGET)
 }
 
 /// `Entity.Center` (`Entity.cs:54`): `position + (width, height) / 2f` —
@@ -278,7 +289,7 @@ fn center(n: &Npc) -> (f32, f32) {
     (n.x + w * 0.5, n.y + h * 0.5)
 }
 
-/// The shared `AI_006_Worms` prologue (`NPC.cs:51736-51763`): the realLife
+/// The shared `AI_006_Worms` prologue (`NPC.cs:51717-51763`): the realLife
 /// mirror (`:51740-51743`), the invalid/dead-target re-pick (`:51744-51747`),
 /// the dead-target `EncourageDespawn(300)` (`:51748-51755`) and the chain
 /// assembly request (`:51761-51763`). The driver runs this before the
@@ -434,15 +445,12 @@ fn wyvern_fly_machine(
     // disjunct is NOT type-gated: a dead target arms flag6 for the
     // wyvern too.
     if p.dead {
-        // `:52629-52636` — flag7: no live player in the corruption.
-        // PARTIAL (cluster c1155): `TargetCandidate` does not carry
-        // `ZoneCorrupt`; the slice is the session's players, so a live
-        // non-dead player is read as the corruption disjunct (latent —
-        // the single-player config has only the dead target slot). A
-        // faithful fix needs `zone_corrupt` on `TargetCandidate`
-        // (`npc_target.rs`) and its wiring (`world_sim/npcs.rs`), outside
-        // this job's file scope.
-        let flag7 = !players.iter().any(|q| q.active && !q.dead);
+        // `:52629-52636` — flag7: no active, non-dead player in the
+        // corruption (`Main.player[j].ZoneCorrupt`). The C# scans all 255
+        // slots; the port models the one session player, whose
+        // `ZoneCorrupt` rides `ctx.zone_corrupt` (`scene_metrics.
+        // zone_corrupt`, wired in `world_sim/npcs.rs::update_wyverns`).
+        let flag7 = !(ctx.zone_corrupt && players.iter().any(|q| q.active && !q.dead));
         if flag7 {
             // `:52639-52658` — the `netMode != 1` deep-underground chain
             // kill. `(double)(position.Y / 16f)` is an f32 divide then
@@ -1000,7 +1008,7 @@ mod tests {
     }
 
     fn ctx() -> WyvernCtx {
-        WyvernCtx { net_mode: 0, world_surface: 50.0 }
+        WyvernCtx { net_mode: 0, world_surface: 50.0, zone_corrupt: false }
     }
 
     /// `NPC.cs:9939-10046` — the six SetDefaults rows, field by field,
@@ -1348,7 +1356,7 @@ mod tests {
         let ev = wyvern_head_step(&mut n, &w, &players, &ctx(), 0);
         assert!(!ev.wants_chain);
         n.ai[0] = 0.0;
-        let client = WyvernCtx { net_mode: 1, world_surface: 50.0 };
+        let client = WyvernCtx { net_mode: 1, world_surface: 50.0, zone_corrupt: false };
         let ev = wyvern_head_step(&mut n, &w, &players, &client, 0);
         assert!(!ev.wants_chain);
     }
@@ -1372,7 +1380,7 @@ mod tests {
         assert_eq!(npcs.len(), 14);
         let head_before = (npcs[0].x, npcs[0].y);
         let seg2_before = (npcs[1].x, npcs[1].y);
-        let client = WyvernCtx { net_mode: 1, world_surface: 50.0 };
+        let client = WyvernCtx { net_mode: 1, world_surface: 50.0, zone_corrupt: false };
         wyvern_family_step(&mut npcs, &w, &players, &client, &mut id, 0);
         assert!(npcs.iter().all(|n| n.hp > 0), "no orphan death on a client");
         assert_eq!(npcs.len(), 14, "the client never re-assembles");

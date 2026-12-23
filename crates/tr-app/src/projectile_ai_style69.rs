@@ -1,15 +1,15 @@
 //! W4-d7 (aiStyle-69) — the Flairon's recall head (404), `Projectile.AI`'s
-//! `else if (this.aiStyle == 69)` block (`Projectile.cs:30240-30303`), its
-//! two hit latches (`Damage_PVE_Inner` `:14166-14170` / `Damage_PVP`
-//! `:14709-14713`) and its `HandleMovement` blocked-move arm (the
-//! `:19512-19571` aiStyle-3/13/69/109 group's 69 half), ported 1:1 as PURE
+//! `else if (this.aiStyle == 69)` block (`Projectile.cs:30671-30737`), its
+//! two hit latches (`Damage_PVE_Inner` `:14158-14162` / `Damage_PVP`
+//! `:14707-14711`) and its `HandleMovement` blocked-move arm (the
+//! `:19531-19592` aiStyle-3/13/69/109 group's 69 half), ported 1:1 as PURE
 //! machines (code-only mode: no compiler/tests were run on this branch;
 //! the witness tests below are written, not executed).
 //!
 //! ## Census (research/167 row 69)
 //!
 //! ONE vanilla member: Flairon 404 (`ProjectileID.cs:1362`, `SetDefaults`
-//! `Projectile.cs:4847-4856`: 26×26, friendly, `penetrate = -1`,
+//! `Projectile.cs:4882-4891`: 26×26, friendly, `penetrate = -1`,
 //! `alpha = 255`, melee). NOT the port's `FLAIRON` const (1058 =
 //! FlaironFlail, the aiStyle-15 flail BODY, data.rs:613): item 2611
 //! Flairon shoots **404** (`Item.cs:25528` — the port's itemdata row
@@ -21,44 +21,46 @@
 //! latches `ai[0] = 1` and the head recalls to the owner, spawning 405
 //! bubbles on the way back.
 //!
-//! ## The AI machine (verbatim, `:30240-30303`)
+//! ## The AI machine (verbatim, `:30671-30737`)
 //!
-//! * `:30242-30243` — `v = owner.Center − Center`;
+//! * `:30673-30674` — `v = owner.Center − Center`;
 //!   `rotation = v.ToRotation() − 1.57f` (the f32 literal) BEFORE the
 //!   dead check.
-//! * `:30244-30248` — owner dead: `Kill()` + return.
-//! * `:30249-30263` — `SetDummyItemTime(10)`, `ChangeDir(v.X < 0 ? 1 : −1)`
+//! * `:30675-30679` — owner dead: `Kill()` + return.
+//! * `:30680-30694` — `SetDummyItemTime(10)`, `ChangeDir(v.X < 0 ? 1 : −1)`
 //!   + `direction` the same, `itemRotation = (v * −1 * direction)
 //!   .ToRotation()`, `spriteDirection = !(v.X > 0) ? 1 : −1` (the X == 0
 //!   quirk: direction −1 but spriteDirection +1 — kept).
-//! * `:30264-30267` — the arm latch: `ai[0] == 0 && |v| > 400` → 1.
-//! * `:30268-30292` — the recall (`ai[0]` 1 or 2): `|v| > 1500` → Kill +
+//! * `:30695-30698` — the arm latch: `ai[0] == 0 && |v| > 400` → 1.
+//! * `:30699-30723` — the recall (`ai[0]` 1 or 2): `|v| > 1500` → Kill +
 //!   return; `|v| > 600` → state 2; `tileCollide = false`; speed 20
 //!   (state 2: 40); `velocity = Normalize(v) * speed`; `|v| < speed` →
 //!   the arrival Kill + return.
-//! * `:30293-30297` — `ai[1]++` every tick; `> 5` → `alpha = 0`.
-//! * `:30298-30302` — `(int)ai[1] % 4 == 0` + local owner: the 405 bubble
+//! * `:30724-30728` — `ai[1]++` every tick; `> 5` → `alpha = 0`.
+//! * `:30729-30736` — `(int)ai[1] % 4 == 0` + local owner: the 405 bubble
 //!   spawn — `(−v).SafeNormalize(0) * (Next(45,65) * 0.1f)` rotated by
 //!   `(NextDouble() − 0.5) * 1.5707963705062866` (the f64 seam,
 //!   `bow_launch::rotated_by`), at Centre, `this.damage`/`this.knockBack`,
 //!   `ai0 = −10f`.
 //!
 //! Movement: the row keeps `tileCollide = true` until the recall clears
-//! it; `AutomaticallyChangesDirection` EXCLUDES 69 (`:17283`) — the arm
-//! owns the direction. A blocked move reaches the `:19512` group (NOT the
-//! kill-on-tile default): [`flairon_tile_hit`] latches `ai[0] = 1` +
+//! it; `AutomaticallyChangesDirection` EXCLUDES 69 (`:17292`/`:17294`) —
+//! the arm owns the direction. A blocked move reaches the `:19531` group
+//! (NOT the kill-on-tile default): [`flairon_tile_hit`] runs the
+//! `Collision.HitTiles` dust (`:19568`) then latches `ai[0] = 1` +
 //! netUpdate with NO velocity flip (the flip is the 3/109-only arm
-//! `:19564-19568`); `UpdatePosition`'s shared integrate (`:20445`, 69 is
+//! `:19584-19588`); `UpdatePosition`'s shared integrate (`:20445`, 69 is
 //! not in the `:20435` skip list) is the wiring caller's.
 //!
 //! ## RNG contract
 //!
-//! The ONLY draws are the local-owner every-4th-tick bubble spawn's
-//! `Next(45,65)` speed THEN one `NextDouble` jitter (`:30300`), on the
-//! `UpdateProjectiles` stream (`Main.cs:17775-17777`). Every other path
-//! (the outbound flight, the recall, the kills, the latches) draws zero.
-//! The `Collision.HitTiles` dust + `PlaySound(0)` of the tile arm are the
-//! documented dust skip / the `wants_sound` cue.
+//! The local-owner every-4th-tick bubble spawn draws `Next(45,65)` speed
+//! THEN one `NextDouble` jitter (`:30733-30734`), on the
+//! `UpdateProjectiles` stream (`Main.cs:17775-17777`). A blocked outbound
+//! move draws the `Next(3)` grass-cut roll (`:17964`) then
+//! `Collision.HitTiles`'s `KillTile(fail: true, effectOnly: true)` dust
+//! (`:19568`). Every other path (the recall, the kills, the latches)
+//! draws zero. `PlaySound(0)` (`:19591`) is the `wants_sound` cue.
 
 use crate::projectile::Projectile;
 use glam::Vec2;
@@ -69,7 +71,7 @@ use tr_core::loot::DropRng;
 /// kind (the aiStyle-15 body); this module owns 404 only.
 pub const FLAIRON_HEAD: u16 = 404;
 
-/// The `SetDefaults` row (`Projectile.cs:4847-4856`):
+/// The `SetDefaults` row (`Projectile.cs:4882-4891`):
 /// (width, height, penetrate, alpha); friendly + melee + the stock
 /// `timeLeft = 3600` / `tileCollide = true` ride the wiring row.
 pub const FLAIRON_HEAD_DEFAULTS: (f32, f32, i32, i32) = (26.0, 26.0, -1, 255);
@@ -82,7 +84,7 @@ pub struct FlaironOwner {
     pub dead: bool,
 }
 
-/// The arm's player writes (`:30249-30262`), riding back to the wiring
+/// The arm's player writes (`:30680-30694`), riding back to the wiring
 /// caller (the `FlailTick.facing`/`item_rotation` + the golf
 /// `dummy_item_time` precedents): `ChangeDir(dir)`,
 /// `itemRotation = (−v * dir).ToRotation()`, `SetDummyItemTime(10)`
@@ -94,7 +96,7 @@ pub struct FlaironPlayerWrites {
     pub dummy_item_time: i32,
 }
 
-/// One queued 405 bubble spawn (`Projectile.NewProjectile` `:30301`): the
+/// One queued 405 bubble spawn (`Projectile.NewProjectile` `:30735`): the
 /// C# spawn arguments; `ai0 = −10f` is the constant below, the owner rides
 /// the slot's. The wiring spawn subtracts the row's half-box
 /// (`:10876-10877`, the `FlailSpawnRequest` precedent).
@@ -108,7 +110,7 @@ pub struct FlaironBubbleSpawn {
     pub knock_back: f32,
 }
 
-/// The bubble's `NewProjectile` `ai0` argument (`:30301`'s trailing −10f).
+/// The bubble's `NewProjectile` `ai0` argument (`:30735`'s trailing −10f).
 pub const FLAIRON_BUBBLE_AI0: f32 = -10.0;
 
 /// The tick's outcomes: the player writes (None only on the dead-owner
@@ -126,7 +128,7 @@ fn kill(p: &mut Projectile) {
     p.time_left = 0;
 }
 
-/// `AI()`'s aiStyle-69 arm (`Projectile.cs:30240-30303`), verbatim.
+/// `AI()`'s aiStyle-69 arm (`Projectile.cs:30671-30737`), verbatim.
 pub fn flairon_step(
     p: &mut Projectile,
     owner: &FlaironOwner,
@@ -136,16 +138,16 @@ pub fn flairon_step(
     let mut tick = FlaironTick::default();
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
     let v = owner.center - center;
-    // `:30243` — the owner-facing rotation (the f32 literal 1.57):
+    // `:30674` — the owner-facing rotation (the f32 literal 1.57):
     // `vector46.ToRotation()` = `(float)Math.Atan2(v.Y, v.X)`
     // (`Utils.cs:1721-1724`), the double atan2 cast to f32.
     p.rot = (v.y as f64).atan2(v.x as f64) as f32 - 1.57;
-    // `:30244-30248` — the dead-owner kill.
+    // `:30675-30679` — the dead-owner kill.
     if owner.dead {
         kill(p);
         return tick;
     }
-    // `:30249-30263` — the player writes + the facing pair.
+    // `:30680-30694` — the player writes + the facing pair.
     let dir = if v.x < 0.0 { 1 } else { -1 };
     p.direction = dir;
     let iv = v * -1.0 * dir as f32;
@@ -155,13 +157,13 @@ pub fn flairon_step(
         item_rotation,
         dummy_item_time: 10,
     });
-    // `:30263` — the X == 0 quirk: spriteDirection reads `!(X > 0)`.
+    // `:30694` — the X == 0 quirk: spriteDirection reads `!(X > 0)`.
     p.sprite_direction = if !(v.x > 0.0) { 1 } else { -1 };
-    // `:30264-30267` — the 400-px arm latch.
+    // `:30695-30698` — the 400-px arm latch.
     if p.ai[0] == 0.0 && v.length() > 400.0 {
         p.ai[0] = 1.0;
     }
-    // `:30268-30292` — the recall ladder.
+    // `:30699-30723` — the recall ladder.
     if p.ai[0] == 1.0 || p.ai[0] == 2.0 {
         let num545 = v.length();
         if num545 > 1500.0 {
@@ -187,12 +189,12 @@ pub fn flairon_step(
             return tick;
         }
     }
-    // `:30293-30297` — the age counter + the alpha fade-in.
+    // `:30724-30728` — the age counter + the alpha fade-in.
     p.ai[1] += 1.0;
     if p.ai[1] > 5.0 {
         p.alpha = 0;
     }
-    // `:30298-30302` — the local-owner every-4th-tick bubble spawn.
+    // `:30729-30736` — the local-owner every-4th-tick bubble spawn.
     if (p.ai[1] as i32) % 4 == 0 && p.owner == local_owner {
         // The speed draw FIRST, then the ONE NextDouble jitter (the f64
         // seam — `Utils.RotatedBy` takes double radians).
@@ -217,10 +219,10 @@ pub fn flairon_step(
     tick
 }
 
-/// `Damage_PVE_Inner`'s aiStyle-69 arm (`Projectile.cs:14166-14170`) and
-/// `Damage_PVP`'s identical arm (`:14709-14713`): the FIRST hit latches
+/// `Damage_PVE_Inner`'s aiStyle-69 arm (`Projectile.cs:14158-14162`) and
+/// `Damage_PVP`'s identical arm (`:14707-14711`): the FIRST hit latches
 /// the recall (`ai[0] = 1`) + netUpdate. The live PVE latch is applied
-/// inline by `damage_pve`'s aiStyle-13/69 arm (`projectile.rs:31298-31303`);
+/// inline by `damage_pve`'s aiStyle-13/69 arm (`projectile.rs:42682-42687`);
 /// this helper mirrors those two writes and has no production caller yet
 /// (the 404 row's penetrate −1 keeps the head alive until the hit).
 pub fn flairon_hit_latch(p: &mut Projectile) {
@@ -228,27 +230,50 @@ pub fn flairon_hit_latch(p: &mut Projectile) {
     p.net_update = true;
 }
 
-/// `HandleMovement`'s blocked-move group (`Projectile.cs:19512-19571`),
-/// the 69 half: 404 matches none of the 106/23/383/301 type arms (the
-/// `Collision.HitTiles` else `:19548` is the documented dust skip) and
-/// none of the 33/106/866 trio, so the generic else latches `ai[0] = 1`
-/// (`:19563`) — the velocity flip is the 3/109-only arm (`:19564-19568`),
-/// NOT 69's — then netUpdate (`:19570`) + `PlaySound(0, (int)x, (int)y)`
-/// (`:19571`, the int overload: style 0). The head does NOT die on the
-/// tile; it recalls.
-pub fn flairon_tile_hit(p: &mut Projectile) {
+/// `HandleMovement`'s blocked-move group (`Projectile.cs:19531-19592`),
+/// the 69 half: 404 matches none of the 106/23/383/301 type arms, so the
+/// generic else runs `Collision.HitTiles(position, velocity, width,
+/// height)` (`:19568` — the effect-only `KillTile(fail: true)` dust loop)
+/// and, matching none of the 33/106/866 trio, latches `ai[0] = 1`
+/// (`:19583`) — the velocity flip is the 3/109-only arm (`:19584-19588`),
+/// NOT 69's — then netUpdate (`:19590`) + `PlaySound(0, (int)x, (int)y)`
+/// (`:19591`, the int overload: style 0). `position` at `:19568` is the
+/// resolved (post-collision) position, `p.pos + p.vel` pre-integrate. The
+/// head does NOT die on the tile; it recalls.
+#[allow(clippy::too_many_arguments)]
+pub fn flairon_tile_hit(
+    p: &mut Projectile,
+    world: &tr_core::World,
+    rng: &mut dyn DropRng,
+    gen_rng: &mut tr_core::UnifiedRandom,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+) {
+    // `:19568` — `Collision.HitTiles(position, velocity, width, height)`.
+    crate::projectile_ai_boulder::hit_tiles_dust(
+        world,
+        p.pos + p.vel,
+        p.vel,
+        p.w as i32,
+        p.h as i32,
+        rng,
+        gen_rng,
+        dust,
+        dust_ctx,
+    );
+    // `:19583-19591` — the latch, netUpdate and int-overload sound 0.
     p.ai[0] = 1.0;
     p.net_update = true;
     p.wants_sound = Some((0, 0, p.pos.x, p.pos.y, 0.0, 1.0));
 }
 
-/// `HandleMovement`'s type-405 blocked-move arm (`Projectile.cs:18317-18335`,
+/// `HandleMovement`'s type-405 blocked-move arm (`Projectile.cs:18333-18351`,
 /// W4-d7 F5): `localAI[0]++`; the FIRST bounce (`localAI[0] < 2`) reflects
 /// each changed axis from `lastVelocity` (full speed, no damping); the
-/// SECOND (`localAI[0] >= 2`) `Kill()`s. The wiring caller invokes it when
-/// the move was blocked (the `:18398` gate is NOT reached — the 405 type arm
-/// precedes it), with the pre-collision velocity. Returns true when the
-/// bubble died (the second bounce).
+/// SECOND (`localAI[0] >= 2`) `Kill()`s (the type arm precedes the later
+/// `aiStyle` gates). The wiring caller invokes it when the move was
+/// blocked, with the pre-collision velocity. Returns true when the bubble
+/// died (the second bounce).
 pub fn bubble_bounce(p: &mut Projectile, last_vel: Vec2) -> bool {
     p.local_ai[0] += 1.0;
     if p.local_ai[0] < 2.0 {
@@ -260,7 +285,7 @@ pub fn bubble_bounce(p: &mut Projectile, last_vel: Vec2) -> bool {
         }
         false
     } else {
-        // `:18333` — `Kill()` (the pool's kill convention).
+        // `:18349` — `Kill()` (the pool's kill convention).
         p.kill_time_left = p.time_left;
         p.active = false;
         p.time_left = 0;
@@ -268,16 +293,39 @@ pub fn bubble_bounce(p: &mut Projectile, last_vel: Vec2) -> bool {
     }
 }
 
-/// `Kill()`'s type-405 arm (`Projectile.cs:72849-72873`, W4-d7 F5): sound
-/// Item54 + 20× dust 212, each ONE `NextDouble` hue draw (`:72868`). The
-/// `num286 < 30` branch (`:72860`) is ALWAYS taken (the loop runs 0..20), so
-/// the `Next(45,91)` else arm (`:72866`) is DEAD — zero draws there. The 20
-/// hue draws stay on the stream (the bodies skipped); the sound cue rides
-/// the pool's death hook.
+/// `Kill()`'s type-405 arm (`Projectile.cs:74201-74225`, W4-d7 F5): sound
+/// Item54 (`:74203`) + 20× `Dust.NewDust(..., 20, 20, 212)` (`:74208`).
+/// Each iteration's `NewDust` spends the 6 default-block `Main.rand` draws
+/// (`Dust.cs:177-197`: position X/Y `Next(16)`, velocity X/Y
+/// `Next(-20,21)`, frame.Y `Next(3)`, scale `Next(-20,21)`; type 212 is
+/// not in the `Dust.cs:221` special-family list and `ChildSafety.Disabled`
+/// is true, so no extra draw) BEFORE the ONE `NextDouble` hue draw
+/// (`:74220`) — 20×(6+1) = 140 draws on screen. The `num297 < 30` branch
+/// (`:74212`) is ALWAYS taken (the loop runs 0..20), so the `Next(45,91)`
+/// else arm (`:74218`) is DEAD — zero draws there. The dust bodies + hue
+/// ride `projectile_death_dust`'s `chlorophyte_ring` (`:74201-74225`, the
+/// live 405 death lane); this helper is the draw-census reference only.
 pub fn bubble_kill_draws(rng: &mut dyn DropRng) {
     for _ in 0..20 {
-        let _ = rng.next_double(); // `:72868` — the hslToRgb hue
+        new_dust_draws(rng, 20, 20);
+        let _ = rng.next_double(); // `:74220` — the hslToRgb hue
     }
+}
+
+/// `Dust.NewDust`'s six default-block draws (`Dust.cs:177-182`, `:197`):
+/// the two box `Next(w-4)`/`Next(h-4)` (dimensions clamped to 5,
+/// `:162-169`), the velocity `Next(-20, 21)` pair, the frame `Next(3)`,
+/// then the scale `Next(-20, 21)`. The body/cull/pressure-band gates stay
+/// with the dust layer (the `projectile_ai_style81.rs:87-96` shape).
+fn new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
+    let w = width.max(5);
+    let h = height.max(5);
+    let _ = rng.next_max(w - 4); // `:177` position.X
+    let _ = rng.next_max(h - 4); // `:178` position.Y
+    let _ = rng.next_range(-20, 21); // `:179` velocity.X
+    let _ = rng.next_range(-20, 21); // `:180` velocity.Y
+    let _ = rng.next_max(3); // `:182` frame.Y
+    let _ = rng.next_range(-20, 21); // `:197` scale
 }
 
 #[cfg(test)]
@@ -311,7 +359,7 @@ mod tests {
         FlaironOwner { center: Vec2::new(cx, cy), dead: false }
     }
 
-    /// `:30242-30248` — the rotation faces the owner BEFORE the dead
+    /// `:30673-30679` — the rotation faces the owner BEFORE the dead
     /// check; a dead owner kills and returns no writes, no draws.
     #[test]
     fn w4_d7_s69_the_dead_owner_kills_after_the_rotation() {
@@ -325,7 +373,7 @@ mod tests {
         assert!(!p.active);
         assert!((p.rot - (std::f32::consts::FRAC_PI_2 - 1.57)).abs() < 1e-5);
         assert!(tick.writes.is_none() && tick.spawn.is_none());
-        // `:30729` — the dead-owner exit draws nothing. Compare a non-degenerate
+        // `:30675-30679` — the dead-owner exit draws nothing. Compare a non-degenerate
         // draw: `Next(0, 1)` is 0 for every state, so it could never detect a
         // stray draw (a07-091).
         assert_eq!(
@@ -335,7 +383,7 @@ mod tests {
         );
     }
 
-    /// `:30249-30263` — the writes + the facing pair, incl. the X == 0
+    /// `:30680-30694` — the writes + the facing pair, incl. the X == 0
     /// quirk (direction −1, spriteDirection +1).
     #[test]
     fn w4_d7_s69_the_player_writes_and_the_zero_x_quirk() {
@@ -363,7 +411,7 @@ mod tests {
         assert_eq!(r.sprite_direction, -1);
     }
 
-    /// `:30264-30292` — the 400-px latch arms the recall the SAME tick:
+    /// `:30695-30723` — the 400-px latch arms the recall the SAME tick:
     /// state 1, speed 20 toward the owner, tileCollide cleared.
     #[test]
     fn w4_d7_s69_the_400px_latch_arms_the_recall() {
@@ -382,7 +430,7 @@ mod tests {
         assert_eq!(q.vel, Vec2::new(14.0, 0.0), "the outbound velocity holds");
     }
 
-    /// `:30271-30291` — the ladder: > 1500 kills; > 600 escalates to
+    /// `:30699-30723` — the ladder: > 1500 kills; > 600 escalates to
     /// state 2 / speed 40; the arrival (|v| < speed) kills.
     #[test]
     fn w4_d7_s69_the_recall_ladder() {
@@ -406,7 +454,7 @@ mod tests {
         assert!(!r.active);
     }
 
-    /// `:30293-30297` — the age counter ticks every path that survives;
+    /// `:30724-30728` — the age counter ticks every path that survives;
     /// alpha pins 0 from the 6th tick.
     #[test]
     fn w4_d7_s69_the_age_counter_and_alpha() {
@@ -424,7 +472,7 @@ mod tests {
         }
     }
 
-    /// `:30298-30302` — tick 4 spawns ONE bubble: Next(45,65) speed then
+    /// `:30729-30736` — tick 4 spawns ONE bubble: Next(45,65) speed then
     /// ONE NextDouble jitter, the −v direction, the slot's damage/KB, the
     /// centre spawn point; the oracle replay pins the draw order.
     #[test]
@@ -458,7 +506,7 @@ mod tests {
         }
     }
 
-    /// `:30298` — a foreign-owned head never spawns and never draws.
+    /// `:30729` — a foreign-owned head never spawns and never draws.
     #[test]
     fn w4_d7_s69_the_spawn_is_local_owner_only() {
         let mut rng = UnifiedRandom::new(5);
@@ -468,7 +516,7 @@ mod tests {
         p.ai[1] = 3.0;
         let tick = flairon_step(&mut p, &owner_at(113.0, 213.0), 0, &mut rng);
         assert!(tick.spawn.is_none());
-        // `:30298` — the foreign-owner gate draws nothing; non-degenerate
+        // `:30729` — the foreign-owner gate draws nothing; non-degenerate
         // compare (a07-091).
         assert_eq!(
             rng.next_double().to_bits(),
@@ -477,7 +525,7 @@ mod tests {
         );
     }
 
-    /// `:14166-14170` / `:14709-14713` — the hit latch arms the recall.
+    /// `:14158-14162` / `:14707-14711` — the hit latch arms the recall.
     #[test]
     fn w4_d7_s69_the_hit_latch() {
         let mut p = head(Vec2::new(100.0, 100.0), Vec2::new(14.0, 0.0));
@@ -487,20 +535,62 @@ mod tests {
         assert!(p.active, "penetrate −1 — the hit does not kill");
     }
 
-    /// `:19512-19571` — the tile block latches the recall with NO velocity
-    /// flip (the 3/109-only arm) and queues the int-overload sound 0.
+    /// `:19531-19592` — the tile block latches the recall with NO velocity
+    /// flip (the 3/109-only arm) and queues the int-overload sound 0; the
+    /// `:19568` `Collision.HitTiles` dust loop (`KillTile(fail: true,
+    /// effectOnly: true)`) runs BEFORE the `:19583` latch.
     #[test]
     fn w4_d7_s69_the_tile_hit_latches_without_a_flip() {
+        use std::cell::Cell;
+        use tr_core::tile::{Tile, FLAG_ACTIVE};
+        struct Recorder {
+            ranges: Vec<(i32, i32)>,
+            floats: Cell<usize>,
+        }
+        impl DropRng for Recorder {
+            fn next_range(&mut self, lo: i32, hi: i32) -> i32 {
+                self.ranges.push((lo, hi));
+                lo
+            }
+            fn next_float(&mut self) -> f32 {
+                self.floats.set(self.floats.get() + 1);
+                0.0
+            }
+        }
+        let ctx = tr_core::particles::SpawnCtx::default();
+        // Air: the latch fires and `HitTiles` finds no cell → zero draws.
         let mut p = head(Vec2::new(100.0, 100.0), Vec2::new(14.0, 3.0));
-        flairon_tile_hit(&mut p);
+        let world = tr_core::World::new("t".into(), 64, 64);
+        let mut dust = tr_core::particles::DustPool::new();
+        let mut gen_rng = UnifiedRandom::new(0);
+        let mut air = Recorder { ranges: Vec::new(), floats: Cell::new(0) };
+        flairon_tile_hit(&mut p, &world, &mut air, &mut gen_rng, &mut dust, &ctx);
+        assert!(air.ranges.is_empty() && air.floats.get() == 0, "air draws nothing");
         assert_eq!(p.ai[0], 1.0);
         assert!(p.net_update);
         assert_eq!(p.vel, Vec2::new(14.0, 3.0), "69 keeps its velocity");
         assert_eq!(p.wants_sound, Some((0, 0, 100.0, 100.0, 0.0, 1.0)));
         assert!(p.active, "the head recalls, it does not die on the tile");
+        // A solid dirt tile (8, 7) = px 128..144 × 112..128 overlaps the
+        // HitTiles target box ((100,100)+(14,3) + 26×26): the effect-only
+        // dust draws run on the same stream before the latch.
+        let mut w = tr_core::World::new("t".into(), 64, 64);
+        let idx = w.index(8, 7);
+        w.tiles[idx] = Tile { kind: 1, ..Default::default() };
+        w.tiles[idx].flags |= FLAG_ACTIVE;
+        let mut q = head(Vec2::new(100.0, 100.0), Vec2::new(14.0, 3.0));
+        let mut solid = Recorder { ranges: Vec::new(), floats: Cell::new(0) };
+        let mut dust2 = tr_core::particles::DustPool::new();
+        flairon_tile_hit(&mut q, &w, &mut solid, &mut gen_rng, &mut dust2, &ctx);
+        assert!(
+            solid.ranges.len() + solid.floats.get() > 0,
+            "the Collision.HitTiles dust draws run on the blocked arm"
+        );
+        assert_eq!(q.ai[0], 1.0);
+        assert_eq!(q.vel, Vec2::new(14.0, 3.0));
     }
 
-    /// W4-d7 F5 — `:18317-18335`: the first bounce reflects each changed axis
+    /// W4-d7 F5 — `:18333-18351`: the first bounce reflects each changed axis
     /// at full speed; the second kills. An unchanged axis keeps its value.
     #[test]
     fn w4_d7_f5_the_bubble_bounce_ladder() {
@@ -522,22 +612,32 @@ mod tests {
         assert_eq!(p.time_left, 0);
     }
 
-    /// W4-d7 F5 — `:72849-72873`: the Kill census draws exactly 20 NextDouble
-    /// hue values (the num286<30 branch always taken, the Next(45,91) dead).
+    /// W4-d7 F5 — `:74201-74225`: the Kill census draws 20× (the 6
+    /// `Dust.NewDust` default-block internals + the `:74220` NextDouble hue)
+    /// = 140 draws (the num297<30 branch always taken, the Next(45,91) dead).
     #[test]
     fn w4_d7_f5_the_bubble_kill_draws_twenty_hues() {
         let mut rng = UnifiedRandom::new(405);
         let mut oracle = UnifiedRandom::new(405);
         bubble_kill_draws(&mut rng);
         for _ in 0..20 {
+            // `:74208` — Dust.NewDust's six default-block draws
+            // (`Dust.cs:177-197`); type 212 has no family redraw.
+            let _ = oracle.next_max(20 - 4);
+            let _ = oracle.next_max(20 - 4);
+            let _ = oracle.next_range(-20, 21);
+            let _ = oracle.next_range(-20, 21);
+            let _ = oracle.next_max(3);
+            let _ = oracle.next_range(-20, 21);
+            // `:74220` — the hslToRgb hue.
             let _ = oracle.next_double();
         }
-        // `:72868` — exactly 20 draws; non-degenerate compare (a07-091):
-        // `Next(0, 1)` is 0 for every state and could never fail.
+        // `:74208`/`:74220` — exactly 140 draws; non-degenerate compare
+        // (a07-091): `Next(0, 1)` is 0 for every state and could never fail.
         assert_eq!(
             rng.next_double().to_bits(),
             oracle.next_double().to_bits(),
-            "exactly 20 draws"
+            "exactly 140 draws"
         );
     }
 

@@ -458,6 +458,18 @@ pub(crate) fn death_layout(
     }
 }
 
+/// `Main.DrawInterface_35_YouDied`'s respawn countdown (`Main.cs:46549-46553`):
+/// only a timer above 1 draws, and the line is the bare
+/// `Language.GetTextValue("Game.RespawnInSuffix", (int)(1 + respawnTimer / 60f))`
+/// (en-US `"{0}"` — no "Respawn in" prefix; `RespawnInPrefix` is unused).
+pub(crate) fn respawn_countdown_line(respawn_timer: i32) -> Option<String> {
+    if respawn_timer <= 1 {
+        return None;
+    }
+    let seconds = (1 + respawn_timer / 60).to_string();
+    Some(crate::lang::text_args("Game.RespawnInSuffix", &[seconds]))
+}
+
 /// `Player.GetDeathAlpha` (`Player.cs:54917-54932`): the death-screen text
 /// colour lifted by the death fade — `newColor` is `Color.Transparent`
 /// (0,0,0,0) at every `DrawInterface_35_YouDied` call site, so the result is
@@ -539,9 +551,9 @@ pub(crate) fn draw_death_screen(
     // the ceil'ed seconds through the suffix key, drawn at the `num2 = 0.7`
     // scale (`:46553` — the old port drew it full-size).
     if let Some(y) = layout.countdown_y {
-        let seconds = (1 + respawn_timer / 60).to_string();
-        let line = crate::lang::text_args("Game.RespawnInSuffix", &[seconds]);
-        text::draw_death_string_scaled(r, lookups, screen.x, y, 0.7, color, &line);
+        if let Some(line) = respawn_countdown_line(respawn_timer) {
+            text::draw_death_string_scaled(r, lookups, screen.x, y, 0.7, color, &line);
+        }
     }
 }
 
@@ -961,6 +973,25 @@ fn draw_anchored_text(
     );
 }
 
+/// `DrawInterface_8_CheckF11UIHideToggle` (`Main.cs:47408-47416`): with
+/// `Main.hideUI` set the interface layer loop stops after layer 1_1, so only
+/// the layer-1_1 emote/NPC chat bubbles draw — overhead chat
+/// (`Main.cs:64039-64043`), resources, inventory, hotbar, mouse text and
+/// cursor are skipped (c2530).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HudLayerScope {
+    Layer1_1Only,
+    All,
+}
+
+fn hud_layer_scope(hide_ui: bool) -> HudLayerScope {
+    if hide_ui {
+        HudLayerScope::Layer1_1Only
+    } else {
+        HudLayerScope::All
+    }
+}
+
 /// `Main.DrawInterface_35_YouDied`'s inputs, drawn inside `draw_hud` just
 /// before the layer-36 cursor (`Main.cs:46048-46052`). K10-12.
 #[derive(Clone, Copy)]
@@ -1333,7 +1364,7 @@ pub fn draw_hud(
     // slots 13..19 always; the item is read through `GetEffectiveArmor`.
     // K10-29.
     let rainbow_cursor = has_rainbow_cursor(player, equip, hide_visible_accessory);
-    if hide_ui {
+    if hud_layer_scope(hide_ui) == HudLayerScope::Layer1_1Only {
         // The two layer-1_1 passes, then the layer-8 stop: nothing else of
         // the interface draws (resources 25, inventory 27, hotbar 30, mouse
         // text 33, cursor 36 all sit after the check).
@@ -1702,7 +1733,7 @@ pub fn draw_hud(
         // `Main.cs:44074-44120`: the sign hover arm (`!mouseText && signHover
         // != -1 && !player.mouseInterface && !IsNullOrWhiteSpace`). The
         // `mouseInterface` half is the pointer over the bestiary state handled
-        // above; `draw_sign_hover_tooltip` keeps the whitespace gate (`:42940`).
+        // above; `draw_sign_hover_tooltip` keeps the whitespace gate (`:44074-44119`).
         if let Some(text) =
             sign_hover_text.filter(|_| !bestiary_mouse_text && !mouse_text_no_override)
         {
@@ -1717,7 +1748,7 @@ pub fn draw_hud(
             );
         }
         // The bestiary is a fancy-UI state: `DrawInterface_12_IngameFancyUI`
-        // (`Main.cs:46148-46158`) returns false for it, stopping the layer loop
+        // (`Main.cs:47381-47391`) returns false for it, stopping the layer loop
         // before layer 36's cursor. `IngameFancyUI.Draw` draws the cursor itself
         // after the state (`IngameFancyUI.cs:220-223`, `Main.DrawCursor`), so the
         // early return must not skip the cursor pass. K10-7: unless the caller
@@ -2018,6 +2049,8 @@ pub fn draw_hud(
             mouse_pos,
             (mouse_item.kind, mouse_item.count),
             mouse_item_is_dye,
+            capture_mode_disabled,
+            ignore_mouse_interface,
         );
         // `Main.DoStatefulTickSound(ref Main.equipPageMouseOver, num22)`
         // (`Main.cs:42240-42241`): the 12 cue fires when the hovered tab
@@ -2070,22 +2103,22 @@ pub fn draw_hud(
         // 2026-11-30 §C-10). The modern panel's own guide branch draws the
         // localized label inside the slot (`ui::crafting::draw_detail_area`).
         // The shop row (`Main.DrawInventory`'s shop block,
-        // `Main.cs:41788-41818`): the 10×4 context-15 slot grid at
+        // (`Main.cs:42882-42916`): the 10×4 context-15 slot grid at
         // (73, invBottom=258), scale 0.755 — the same layout the chest
         // panel draws at (`ui::chest`). The ported stock resolves to ≤39
         // dense rows (`Chest.AddItemToShop`'s window) EXCEPT the Tavernkeep
         // (index 21), whose stock is slot-indexed to the C# fixed `num`
         // jumps (air gaps included, `shop::setup_tavernkeep_shop`); a cell
         // past the stock's end draws air.
-        // `Main.cs:41788-41818`): the happiness chrome (the Shop label +
-        // the DrawSavings pile + the icon + the P0 percent, `:41790-
-        // 41797`) then the 10×4 context-15 slot grid at (73, invBottom=
+        // `Main.cs:42882-42916`): the happiness chrome (the Shop label +
+        // the DrawSavings pile + the icon + the P0 percent, `:42883-42895`)
+        // then the 10×4 context-15 slot grid at (73, invBottom=
         // 258), scale 0.755 — the same layout the chest panel draws at
         // (`ui::chest`). The ported stock resolves to ≤39 rows
         // (`Chest.AddItemToShop`'s window); a cell past the stock's end
         // draws air.
         if let Some((stock, mood, _discount)) = shop {
-            // `:41790-41797` — the pile reads the player's four banks
+            // `:42883-42895` — the pile reads the player's four banks
             // (`Player.bank/bank2/bank3/bank4`) + the currency latch.
             let banks: Option<[&[ItemSlot]; 4]> = player
                 .map(|p| [&p.banks[0][..], &p.banks[1][..], &p.banks[2][..], &p.banks[3][..]]);
@@ -2094,7 +2127,7 @@ pub fn draw_hud(
                 None => None,
             };
             shop_happiness::draw(r, lookups, mood, pulse, savings_state);
-            // The hovered shop row (`Main.cs:41811`'s per-cell hit test
+            // The hovered shop row (`Main.cs:42908`'s per-cell hit test
             // → `ItemSlot.Handle` → `MouseHover`). The cell geometry is
             // the draw's own (`inventory::shop_slot_at`), so the hover
             // and the click cannot drift.
@@ -2137,7 +2170,7 @@ pub fn draw_hud(
                     );
                 }
             }
-            // W4-f28 — the shop cell hover (`Main.cs:41811-41814`):
+            // W4-f28 — the shop cell hover (`Main.cs:42908-42911`):
             // `ItemSlot.Handle(shop.item, 15, slot)` runs `MouseHover`,
             // which stamps `Main.HoverItem` (context 15 sets `buy = true`,
             // `ItemSlot.cs:3195-3197`). The port's tooltip layer reads the
@@ -2150,8 +2183,8 @@ pub fn draw_hud(
             // `ItemSlot.MouseHover` (`ItemSlot.cs:3175-3177`) on the hovered
             // shop row: the row's `shopSpecialCurrency` latches
             // `_customCurrencyForSavings` (a Tavernkeep medal row → 0, a plain
-            // row → −1). The C#'s shop-grid Handle (`Main.cs:41814`) runs AFTER
-            // this frame's DrawSavings (`:41791`), so the stamp lands here — the
+            // row → −1). The C#'s shop-grid Handle (`Main.cs:42911`) runs AFTER
+            // this frame's DrawSavings (`:42885`), so the stamp lands here — the
             // NEXT frame's pile reads it.
             if let Some(entry) = shop_hover {
                 if entry.item > 0 && entry.stack > 0 {
@@ -2160,11 +2193,11 @@ pub fn draw_hud(
             }
         }
         // The reforge menu (`Main.DrawInventory`'s inline block,
-        // `Main.cs:41581-41679`, W4-g57): the (50, 270) context-5 slot, the
+        // `Main.cs:42650-42774`, W4-g57): the (50, 270) context-5 slot, the
         // `Lang.inter[46]` label + coin breakdown, the (120, 310) hammer
         // button at `Main.reforgeScale` and the empty-slot hint. The C#
         // draws at the literal coordinates — neither rides `Main.mH` (only
-        // the equipment column's `num20` does, `Main.cs:41146`) — so the
+        // the equipment column's `num20` does, `Main.cs:42232`) — so the
         // labels align with the click hit boxes
         // (`ui::inventory::reforge_*_hit`).
         if let Some((slot_item, cost, scale, hovered)) = reforge {
@@ -2182,9 +2215,9 @@ pub fn draw_hud(
             {
                 *custom_currency_for_savings = crate::custom_currency::CURRENCY_NONE;
             }
-            // W4-d122: `Main.cs:41637` — `ItemSlot.DrawSavings(spriteBatch,
-            // num51 + 130, invBottom, horizontal: true)` inside the
-            // `reforgeItem.type > 0` block (`:41584`): (50 + 130, 258) =
+            // W4-d122: `Main.cs:42731` — `ItemSlot.DrawSavings(spriteBatch,
+            // num54 + 130, invBottom, horizontal: true)` inside the
+            // `reforgeItem.type > 0` block (`:42677`): (50 + 130, 258) =
             // (180, 258), the four banks' coin pile + the "Savings" row.
             if slot_item.kind > 0 {
                 if let Some(p) = player {
@@ -2219,7 +2252,7 @@ pub fn draw_hud(
                 pulse,
             );
         }
-        // `Main.cs:41831`: `ChestUI.Draw` runs after the shop pass — the chest
+        // `Main.cs:42928`: `ChestUI.Draw` runs after the shop pass — the chest
         // panel draws together with the inventory (`OpenChest` sets
         // `playerInventory`, `Player.cs:33517`, chest.rs:409). The closed arm
         // decays the button state (`ChestUI.cs:99-104`). While a shop is
@@ -2272,9 +2305,9 @@ pub fn draw_hud(
         }
         // K10-17: the PVP/team icons already drew above, before the inventory
         // grid (C# `DrawPVPIcons` is the first call in `DrawInventory`).
-        // `Main.DrawHotbarLockIcon(num, num2, pushSideToolsUp)` (`Main.cs:41046`):
-        // `num = num2 = 0` in `DrawInventory` (`:41004-41005`), the push-up gate
-        // `totalDrawnIcons >= 10` (`:41042-41043`). W4-g21 batch 5 host 71.
+        // `Main.DrawHotbarLockIcon(num, num2, pushSideToolsUp)` (`Main.cs:43612`):
+        // `num = num2 = 0` in `DrawInventory` (`:42090-42091`), the push-up gate
+        // `totalDrawnIcons >= 10` (`:42128-42129`). W4-g21 batch 5 host 71.
         let push_side_tools_up = chrome::builder_accs_count_to_show(
             info_acc_mech_show_wires,
             ruler_line,
@@ -2295,7 +2328,7 @@ pub fn draw_hud(
             chest_panel.audio.play("Menu_Tick"); // `:42515` → `:3244`
         }
         // `Main.DrawBuilderAccToggles`' block-replacement + torch-biome icons
-        // (`Main.cs:47575-47588`): the shared `toggleAccMouseOver` int latch
+        // (`Main.cs:48665`): the shared `toggleAccMouseOver` int latch
         // (`DoStatefulTickSound(ref int, state)`, `:3249-3259`) lives in
         // `builder_toggles::draw_builder_acc_toggles_with_latch` (F539 c2424,
         // `app/frame/draw.rs`); draw_hud only paints the two side icons.
@@ -2307,15 +2340,15 @@ pub fn draw_hud(
                 r, lookups, push_side_tools_up, using_biome_torches, mouse_pos,
             );
         }
-        // `Main.DrawInventory`'s map-style icon row (`Main.cs:41055-41126`),
-        // after `DrawHotbarLockIcon` (`:41046`) and before the crafting panel
-        // (`:41706`). The row is gated on `Main.mapEnabled` (`:41056`).
+        // `Main.DrawInventory`'s map-style icon row (`Main.cs:42141-42212`),
+        // after `DrawHotbarLockIcon` (`:42132`) and before the crafting panel
+        // (`:42800`). The row is gated on `Main.mapEnabled` (`:42142`).
         if chrome::draw_map_style_icons(r, lookups, screen, map_style, mouse_pos, map_enabled) {
             // `Main.DoStatefulTickSound(ref Main.mapStyleMouseOver, state)`
-            // (`Main.cs:41126`): the 12 cue on the icon enter edge.
+            // (`Main.cs:42212`): the 12 cue on the icon enter edge.
             chest_panel.audio.play("Menu_Tick");
         }
-        // `Main.cs:41706-41709`: with `NewCraftingUI.Visible` the crafting panel is
+        // `Main.cs:42800-42803`: with `NewCraftingUI.Visible` the crafting panel is
         // drawn after `Main.DrawInventory`'s own passes. The guide slot cannot be
         // opened in the port yet (the guide arm is unported; the old
         // unconditional guide-text call was removed in bug 2026-11-30 C-10), so
@@ -2369,7 +2402,7 @@ pub fn draw_hud(
                 ));
             }
             // Hovering a recipe shows the crafted item's tooltip
-            // (`Main.HoverOverCraftingItemButton`, `Main.cs:42250`). The C#
+            // (`Main.HoverOverCraftingItemButton`, `Main.cs:43380`). The C#
             // only stamps `HoverItem` + `MouseHover(22)` (`:43380-43388`); the
             // drawn tooltip is the pending mouse text (`:46103`), so feed the
             // hover item into the shared tooltip pass below instead of drawing
@@ -2484,12 +2517,12 @@ pub fn draw_hud(
             && !journey.is_some_and(|(menu, _, _, _)| menu.enabled)
             && !tile_entity_anchor_in_use
         {
-            // `Main.DrawInventory`'s `else` arm (`Main.cs:41710-41732`): with
+            // `Main.DrawInventory`'s `else` arm (`Main.cs:42804-42830`): with
             // `NewCraftingUI.Visible` false the pips CraftToggle and the
             // nearby-chests toggle draw at `(94, 450 + num50)` / 40 px below
             // (`num50 = (screenHeight - 600) / 2`, `(screenHeight - 508) / 2`
             // below 700 px). The C# gates the whole arm on `!InReforgeMenu &&
-            // !tileEntityAnchor.InUse && !flag9` (`:41711`) — `flag9` is the
+            // !tileEntityAnchor.InUse && !flag9` (`:42804`) — `flag9` is the
             // enabled, unblocked Journey powers menu. This is the closed
             // panel's open path (K2-8 review): the left press re-enters it.
             crafting::draw_inventory_toggles(
@@ -2520,7 +2553,7 @@ pub fn draw_hud(
             // gate (`ItemSlot.cs:2955-2961`): `Main.LocalPlayer.
             // ownedProjectileCounts[1098] > 0 || [1123] > 0`.
             let owns_notify_projectile = player.is_some_and(|p| {
-                p.owned_projectile_counts[1098] > 0 || p.owned_projectile_counts[1123] > 0
+                closed_hotbar_notify_projectile(&p.owned_projectile_counts)
             });
             // Selected item name, centred on x=236 at y=0 like the original
             // (`GUIHotbarDrawInner`, `Main.cs:44737-44743`): `text` defaults to
@@ -2628,16 +2661,44 @@ pub fn draw_hud(
             }
         }
     }
-    // `Main.DrawSettingButton` (`Main.cs:45532-45580`): layer 29 of
+    // c22861 — `Main.cs:42798`: `Main.CreativeMenu.Draw` runs at `DrawInventory`'s
+    // tail (layer 27, BEFORE `DrawSettingButton` layer 29, chat layer 34 and
+    // death layer 35). The crafting panel never coexists — opening the powers
+    // menu closes crafting (`CreativeUI.cs:206`). `DrawInventory` only runs
+    // while `playerInventory` (`Main.cs:46869-46878`), and the layer-11 options
+    // stop returns before layer 27 (`:47393-47403`), so the Journey panel and
+    // Creative toggle draw only under `journey_draw_visible` (c2534).
+    let mut journey_hover: Option<journey::Hover> = None;
+    if journey_draw_visible(inventory_open, options_window_open) {
+        if let Some((jm, tracker, powers, (wind_current, wind_target, cloud_alpha, max_raining))) = journey {
+            journey_hover = Some(journey::draw(
+                r,
+                lookups,
+                screen,
+                mouse_pos,
+                jm,
+                tracker,
+                powers,
+                inventory_open,
+                pulse,
+                wind_current,
+                wind_target,
+                cloud_alpha,
+                max_raining,
+                player,
+            ));
+        }
+    }
+    // `Main.DrawSettingButton` (`Main.cs:46767`): layer 29 of
     // `SetupDrawInterfaceLayers` (`Main.cs:46013-46017`), AFTER the inventory
     // layer 27 (the port's inventory block also holds the closed-hotbar
     // layer-30 arm, so the call sits after the whole block) — the button
     // paints over the equipment columns it is pushed into on a short screen
     // (`RefreshSettingsButtonStatus`, `:46730-46746`), not under them.
     // `IngameOptions.Draw` is layer 11 and returns `false`
-    // (`Main.cs:46160-46173`), so with the window open the layer never draws
+    // (`Main.cs:47393-47403`), so with the window open the layer never draws
     // and `IngameOptions.Open` has already cleared `Main.playerInventory`.
-    // The C#'s gate includes the death screen (`:45527`: `... || dead`).
+    // The C#'s gate includes the death screen (`:46753`: `... || dead`).
     if let Some((_settings, options)) = ingame_options {
         let dead = player.is_some_and(|p| p.dead);
         if (inventory_open || dead) && !options.open {
@@ -2649,7 +2710,7 @@ pub fn draw_hud(
             );
         }
     }
-    // `Main.DrawInterface`'s chat tail (`Main.cs:40928-40997`): layer 34, after
+    // `Main.DrawInterface`'s chat tail (`Main.cs:46561-46700`): layer 34, after
     // the inventory (27) and hotbar (30), so the open panels paint under it;
     // layer 11 (options) returns false before it. K10-13.
     if !options_window_open {
@@ -2676,7 +2737,7 @@ pub fn draw_hud(
             );
         }
     }
-    // `IngameOptions.Draw` (`:103-1441`) is layer 11 (`Main.cs:46160-46173`):
+    // `IngameOptions.Draw` (`:103-1441`) is layer 11 (`Main.cs:47393-47403`):
     // while the window is up that layer returns `false`, so the interface layers
     // after it (resources 25, inventory 27, Settings button 29, hotbar 30) are
     // skipped — the panel is not drawn "over" a live HUD. `IngameOptions.Open`
@@ -2684,34 +2745,6 @@ pub fn draw_hud(
     if let Some((_settings, options)) = ingame_options {
         if options.open {
             ingame_options::draw_options(r, lookups, _settings, options, screen, mouse_pos);
-        }
-    }
-    // `Main.cs:41704`: `Main.CreativeMenu.Draw` runs at `DrawInventory`'s
-    // tail (the port draws it after the inventory/hotbar block; the crafting
-    // panel never coexists — opening the powers menu closes crafting,
-    // `CreativeUI.cs:206`). `DrawInventory` only runs while `playerInventory`
-    // (`Main.cs:46869-46878`), and the layer-11 options stop returns before
-    // layer 27 (`:46160-46173`), so the Journey panel and Creative toggle draw
-    // only under `journey_draw_visible` (c2534).
-    let mut journey_hover: Option<journey::Hover> = None;
-    if journey_draw_visible(inventory_open, options_window_open) {
-        if let Some((jm, tracker, powers, (wind_current, wind_target, cloud_alpha, max_raining))) = journey {
-            journey_hover = Some(journey::draw(
-                r,
-                lookups,
-                screen,
-                mouse_pos,
-                jm,
-                tracker,
-                powers,
-                inventory_open,
-                pulse,
-                wind_current,
-                wind_target,
-                cloud_alpha,
-                max_raining,
-                player,
-            ));
         }
     }
     // K10-3: the selected-item name (`Main.DrawInterface_30_Hotbar` layer 30)
@@ -2782,49 +2815,11 @@ pub fn draw_hud(
         }
     }
 
-    // W4-g79 - `DrawInterface_40_InteractItemIcon` (`Main.cs:46201-46310`),
-    // interface layer 40 after the mouse-item layer 38 (`:46065-46075`):
-    // the held tool's cursor icon while a tile-interaction gate arms
-    // `cursorItemIconEnabled` (the paint-tool gates), plus the paint
-    // preview riding it (`TryGetAmmo`'s brush/roller arm through
-    // `item::paint_tool_preview`). K10-1: this is the ONE layer-40 pass —
-    // the old inline sprite compose was dropped, and the
-    // `HoveringOverAnNPC || mouseInterface` gate is applied here.
-    if !icon_suppressed {
-        let (icon_id, icon_push, icon_reversed, _icon_text) = icon_override;
-        interact_icon::draw_with_pulse(
-            r,
-            lookups,
-            inventory,
-            equip,
-            selected,
-            player,
-            world,
-            mouse_item,
-            [mouse_pos.x, mouse_pos.y],
-            pulse.cursor_scale,
-            icon_cache,
-            icon_id,
-            icon_push,
-            icon_reversed,
-            pulse,
-        );
-    }
-
-    // c2533 — the crafting filter tab's `ShowButtonName` mouse text
-    // (`UICreativeItemsInfiniteFilteringOptions.cs:125-132`), deferred from the
-    // crafting panel draw to the pending-mouse-text tail after the layer-40
-    // interact icon (`Main.cs:46103`). The recipe tooltip rides `hover_item`
-    // below (context 22).
-    if let Some(text) = craft_filter_text.as_deref() {
-        tooltip::draw_mouse_text(r, lookups, mouse_pos, text, screen, pulse);
-    }
-
     // Boss bar: moved to `DrawInterface_15` in `app/frame/draw.rs` (before the
     // minimap layer). The `boss` parameter stays for the caller's layer-15 pass.
     let _ = boss;
 
-    // `Main.DrawPendingMouseText()` → `Main.MouseText` (`Main.cs:20162`, `20322`):
+    // `Main.DrawPendingMouseText()` → `Main.MouseText` (`Main.cs:20418`, `20447`):
     // the hovered slot's item tooltip, drawn over the interface just before the
     // cursor. With the inventory open the hover comes from the panel layout
     // (`inventory::draw`); closed, only the hotbar row is hoverable.
@@ -2862,7 +2857,7 @@ pub fn draw_hud(
     } else {
         None
     };
-    // The reforge button's hover name (`Main.cs:41651`: `Main.hoverItemName
+    // The reforge button's hover name (`Main.cs:42745`: `Main.hoverItemName
     // = Lang.inter[19].Value`, W4-g57) — printed through the same
     // pending-mouse-text layer, below the slot tooltip like the PVP rows.
     let reforge_hover_text: Option<String> = if ignore_mouse_interface {
@@ -2877,7 +2872,7 @@ pub fn draw_hud(
     // head rides the cursor.
     // W4-f28 — the shop grid's hover wins over the inventory panels under
     // it: the C# runs `ItemSlot.Handle(shop.item, 15, slot)` AFTER the grid
-    // passes (`Main.cs:41814`), so its `MouseHover` stamp is the last
+    // passes (`Main.cs:42911`), so its `MouseHover` stamp is the last
     // `Main.HoverItem` write. The shop cell's instance is the stock row
     // (the kind default + the sold-in prefix/stack).
     let shop_hover_slot = shop_hover.map(|e| ItemSlot {
@@ -2902,7 +2897,11 @@ pub fn draw_hud(
     // `:44762` also refuses the hit while the hotbar is locked, the player
     // channels or the torch control is held (`a11-mod-03-6`);
     // `PlayerInput.IgnoreMouseInterface` has no port field.
+    // c22860 — the layer-11 options stop (`Main.cs:47393-47403`) returns
+    // `false`, skipping layer 30 (`GUIHotbarDrawInner`), so with the options
+    // window open the hidden hotbar is neither drawn nor hoverable.
     let closed_hotbar_hover: Option<usize> = if inventory_open
+        || options_window_open
         || player.is_some_and(|p| p.ghost)
         || hb_locked
         || player.is_some_and(|p| p.channel || p.control_torch)
@@ -2959,7 +2958,7 @@ pub fn draw_hud(
         None
     } else if journey_hover.as_ref().is_some_and(|h| h.text_drawn) {
         // A journey `MouseTextNoOverride` line already owns the hover text
-        // (`Main.mouseText` set, `Main.cs:20162`'s pending-text gate).
+        // (`Main.mouseText` set, `Main.cs:20418`'s pending-text gate).
         None
     } else if shop_hover_slot.is_some() {
         // The shop grid's context-15 stamp (`ItemSlot.cs:3195-3197`).
@@ -3452,7 +3451,7 @@ pub fn draw_hud(
     // `!mouseInterface` (the pointer over a UI panel suppresses it). The
     // port's `mouseInterface` stand-in is the per-cell hover `inventory::draw`
     // returned (`open_hover` — the C# sets the flag from every per-cell
-    // `ItemSlot.Handle` hit, `Main.cs:41811-41813`, and the coin/ammo/equip
+    // `ItemSlot.Handle` hit, `Main.cs:42908-42910`, and the coin/ammo/equip
     // arms, c2542) plus the panel rect tests: open inventory grid / shop grid
     // / chest panel / dialog box under the cursor, and the fullscreen bestiary.
     // W4-f22.
@@ -3507,10 +3506,10 @@ pub fn draw_hud(
     // The chest half of `mouseInterface` is the panel's own hit test
     // (`ChestUI.LastChestDisplayRectangle`, `ChestUI.cs:359`), not the open
     // flag: a pointer outside the slots/buttons does not set the flag
-    // (`ItemSlot.Handle` sets it per cell, `Main.cs:41811-41813`).
+    // (`ItemSlot.Handle` sets it per cell, `Main.cs:42908-42910`).
     let over_chest_panel = in_rect(mouse_pos, chest::display_rectangle());
     // The reforge menu's own hit boxes (`Main.DrawInventory`'s inline block,
-    // `Main.cs:41581`/`:41639`): the context-5 slot and the hammer button set
+    // `Main.cs:42767`/`:42735`): the context-5 slot and the hammer button set
     // `mouseInterface` in the C# (`ItemSlot.Handle` / the button's hover test),
     // so a pointer over them suppresses the sign tooltip.
     // `Main.cs:42767`/`:42735`: both hit tests carry
@@ -3623,7 +3622,9 @@ fn cursor_icon_text_gate(
     let mouse_air = mouse_item.kind == 0 || mouse_item.count == 0;
     let flag = icon_enabled && num != 0 && mouse_air;
     // `flag2`: `_itemIconCacheTime > 0 && mouseItem.type < 1` (`:46227`).
-    let cache_live = icon_cache.1 > 0 && mouse_item.kind == 0;
+    // Layer 33 zeroes `mouseItem.type` when `stack <= 0` (`Main.cs:46579-
+    // 46582`) before this pass, so `type < 1` is `mouse_air` (`Item.IsAir`).
+    let cache_live = icon_cache.1 > 0 && mouse_air;
     flag || cache_live
 }
 
@@ -3685,6 +3686,15 @@ fn hover_context(hit: inventory::HoverRef, chest: i32) -> i32 {
         // before the item pick, so this arm is a shape guard only).
         _ => -1,
     }
+}
+
+/// `ItemSlot.cs:2955-2961`'s 5667/6174 notification gate: the closed-hotbar
+/// context-13 cells announce when the player owns projectile 1098 or 1123
+/// (`Main.LocalPlayer.ownedProjectileCounts[1098] > 0 || [1123] > 0`).
+fn closed_hotbar_notify_projectile(
+    counts: &[i32; crate::player::PROJ_ID_COUNT],
+) -> bool {
+    counts[1098] > 0 || counts[1123] > 0
 }
 
 /// `Player.HasItem(905)` (`Player.cs:55894-55904`): the Coin Gun scan over
@@ -3802,7 +3812,10 @@ pub(crate) fn has_rainbow_cursor(
     equip: &inv::EquipSlots,
     hide_visible_accessory: &[bool; 10],
 ) -> bool {
-    let is_rainbow = |slot: &ItemSlot| slot.kind == 5075 && slot_non_empty(slot);
+    // `if (item.type == 5075) { hasRainbowCursor = true; }` (`Player.cs:37333-37336`):
+    // no stack/`IsAir` gate — `GetEffectiveArmor` returns the live `armor[slot]`
+    // even for an empty stack when no shared loadout item replaces it.
+    let is_rainbow = |slot: &ItemSlot| slot.kind == 5075;
     // `GetEffectiveArmor`: the live slot when non-air, else the first shared
     // favourited loadout item (read off the Player), else the live slot.
     let effective = |i: usize| -> ItemSlot {
@@ -3893,56 +3906,6 @@ pub struct ShopTooltipState<'a> {
     // (`:45072-45073` — the port draws the icon plain white, the g81
     // stand-in kept).
 
-/// `DrawInterface_40_InteractItemIcon`'s icon-kind selection
-/// (`Main.cs:45057-45092`, W4-g86 research/244 phase 1): the ID override
-/// (`:45057-45060`, `cursorItemIconID != 0` REPLACES the held kind —
-/// independent of the held stack, the C# reads `heldItem.type` which is 0
-/// for an empty slot), the live gate (`:45061`, `enabled && num != 0 &&
-/// MouseDisplayItem.IsAir`), the linger gate (`:45063`, `flag | (cacheTime
-/// > 0 && mouseItem.type < 1)`) and the `num > 0` draw gate (`:45087` —
-/// negative ids, the sign arm's -1 sentinel `Player.cs:34306`, draw
-/// nothing). The `!flag` linger path only ARMS the draw: the `:45070` swap
-/// puts the cached id in `cursorItemIconID` around the call and `:45113`
-/// swaps it back, so `num` (the live kind) is drawn in both lanes and the
-/// cache id never reaches `DrawItemIcon` (`a11-mod-04-1`). `icon_cache` is `(cached kind, cache time)`. `mouse_air` is
-/// `MouseDisplayItem.IsAir` (`Item.cs:385`: `type <= 0 || stack <= 0`) for
-/// the live flag; `mouse_kind_air` is the linger's own `mouseItem.type < 1`
-/// (`:45063` — kind only, so an empty stack of a real kind passes IsAir but
-/// REFUSES the linger).
-// K10-1: the production layer-40 selection now lives in
-// `interact_icon::draw`; this helper is kept as the witness of the
-// override/linger maths.
-#[cfg(test)]
-pub(crate) fn interact_icon_kind(
-    icon_enabled: bool,
-    icon_id: i32,
-    held_kind: u16,
-    mouse_air: bool,
-    mouse_kind_air: bool,
-    icon_cache: (u16, i32),
-) -> Option<u16> {
-    // `:45087` gate: a negative `cursorItemIconID` (`-1` sign sentinel) never
-    // draws even when the linger arm would otherwise supply a cached kind —
-    // production `interact_icon::draw` returns before the cache arm.
-    if icon_id < 0 {
-        return None;
-    }
-    // `:45057-45060` — the override.
-    let num = if icon_id != 0 { icon_id } else { i32::from(held_kind) };
-    // `:45061` — the live gate.
-    let flag = icon_enabled && num != 0 && mouse_air;
-    // `:45063` + `:45067-45071` — the linger arm only ARMS the draw (the cache
-    // id is swapped into `cursorItemIconID` around the call and swapped back),
-    // so the drawn kind is always the live `num` (`a11-mod-04-1`).
-    let kind = if flag || (icon_cache.1 > 0 && mouse_kind_air) {
-        num
-    } else {
-        0
-    };
-    // `:45087` — only positive ids draw.
-    (kind > 0).then_some(kind as u16)
-}
-
 /// Maps an `inventory::HoverRef` (which panel the pointer is over) to the item it
 /// holds, so the tooltip layer can show its name.
 fn hover_item_for<'a>(
@@ -4011,82 +3974,124 @@ mod tests {
     }
 
     /// W4-g86 research/244 phase 1 — the layer-40 override precedence
-    /// (`Main.cs:45057-45092`): a lit `cursorItemIconID` REPLACES the held
-    /// kind even with an empty held slot; ID 0 falls back to the held kind
-    /// (the g81 arm); the live gate needs `enabled && num != 0 &&
-    /// MouseDisplayItem.IsAir`; the linger draws the CACHED kind, never the
-    /// live id; negative ids (the sign arm's -1 sentinel) draw nothing.
-    /// WRITTEN NOT RUN (code-only lane).
+    /// (`Main.cs:46221-46231`), through the PRODUCTION selector
+    /// `interact_icon::layer40_selection`: a lit `cursorItemIconID` (6135)
+    /// REPLACES the held kind (509) even with an empty held slot; ID 0 falls
+    /// back to the held kind; the live gate needs `enabled && num != 0 &&
+    /// MouseDisplayItem.IsAir`; the linger (`!flag`) gate draws the LIVE `num`
+    /// (the cache id is only swapped into `cursorItemIconID` around the
+    /// draw); layer 33 zeroes `mouseItem.type` when `stack <= 0`
+    /// (`Main.cs:46579-46582`), so an empty stack of a real kind lingers;
+    /// negative ids (the sign arm's -1 sentinel) draw nothing.
     #[test]
     fn w4_g86_the_layer40_id_override_beats_the_held_kind() {
+        let air = EMPTY_SLOT;
+        let carried = ItemSlot { kind: 9, count: 3, ..EMPTY_SLOT };
+        let empty_stack = ItemSlot { kind: 40, count: 0, ..EMPTY_SLOT };
         // The altar hover (ID 6135) overrides a held Copper Pickaxe (1).
         assert_eq!(
-            interact_icon_kind(true, 6135, 1, true, true, (0, 0)),
-            Some(6135),
-            "the override replaces the held kind (:45057-45060)"
+            interact_icon::layer40_selection(true, 6135, 1, &air, (0, 0)),
+            Some((6135, true)),
+            "the override replaces the held kind (:46221-46224)"
         );
         // The override fires with an EMPTY held slot — the C# num comes
         // from the ID, not the stack.
-        assert_eq!(interact_icon_kind(true, 1293, 0, true, true, (0, 0)), Some(1293));
-        // ID 0: the held kind is the icon (the g81 held-kind arm).
-        assert_eq!(interact_icon_kind(true, 0, 509, true, true, (0, 0)), Some(509));
-        // The live gate: disabled → no live icon even with a lit ID…
-        assert_eq!(interact_icon_kind(false, 6135, 1, true, true, (0, 0)), None);
-        // …a carried cursor stack (MouseDisplayItem NOT air) → same.
-        assert_eq!(interact_icon_kind(true, 6135, 1, false, false, (0, 0)), None);
-        // An empty held slot with ID 0 draws nothing (num == 0).
-        assert_eq!(interact_icon_kind(true, 0, 0, true, true, (0, 0)), None);
-        // The linger (`cacheTime > 0`, mouse kind air, live gate shut) draws
-        // the LIVE `num`, not the cached id: the C# swap is net-zero
-        // (`a11-mod-04-1`).
         assert_eq!(
-            interact_icon_kind(false, 6135, 1, true, true, (509, 7)),
-            Some(6135),
+            interact_icon::layer40_selection(true, 1293, 0, &air, (0, 0)),
+            Some((1293, true))
+        );
+        // ID 0: the held kind is the icon (the g81 held-kind arm).
+        assert_eq!(
+            interact_icon::layer40_selection(true, 0, 509, &air, (0, 0)),
+            Some((509, true))
+        );
+        // The live gate: disabled → no live icon even with a lit ID…
+        assert_eq!(
+            interact_icon::layer40_selection(false, 6135, 1, &air, (0, 0)),
+            None
+        );
+        // …a carried cursor stack (MouseDisplayItem NOT air) → same.
+        assert_eq!(
+            interact_icon::layer40_selection(true, 6135, 1, &carried, (0, 0)),
+            None
+        );
+        // An empty held slot with ID 0 draws nothing (num == 0).
+        assert_eq!(
+            interact_icon::layer40_selection(true, 0, 0, &air, (0, 0)),
+            None
+        );
+        // The linger (`cacheTime > 0`, mouse type < 1, live gate shut) draws
+        // the LIVE `num`, not the cached id (the swap is net-zero).
+        assert_eq!(
+            interact_icon::layer40_selection(false, 6135, 1, &air, (509, 7)),
+            Some((6135, false)),
             "the linger draws the live kind (the cache id is never drawn)"
         );
-        // The two air gates DIFFER: an empty stack of a real kind (kind 40,
-        // count 0) is `IsAir` (live flag true) AND `type < 1` false — the
-        // linger refuses (`mouseItem.type < 1` reads the kind only).
-        assert_eq!(interact_icon_kind(false, 0, 1, true, false, (509, 7)), None);
+        // Layer 33 zeroes `mouseItem.type` at `stack <= 0` (`Main.cs:46579-
+        // 46582`) before layer 40 reads `type < 1` (`:46227`), so an empty
+        // stack of a real kind lingers too (live gate shut — disabled).
+        assert_eq!(
+            interact_icon::layer40_selection(false, 0, 1, &empty_stack, (509, 7)),
+            Some((1, false))
+        );
         // A carried cursor stack kills the linger too.
-        assert_eq!(interact_icon_kind(false, 0, 1, false, false, (509, 7)), None);
+        assert_eq!(
+            interact_icon::layer40_selection(false, 0, 1, &carried, (509, 7)),
+            None
+        );
         // The sign arm's -1 sentinel: enabled, non-zero num — but `num > 0`
-        // (:45087) refuses the draw.
-        assert_eq!(interact_icon_kind(true, -1, 1, true, true, (0, 0)), None);
+        // (:46252) refuses the draw.
+        assert_eq!(
+            interact_icon::layer40_selection(true, -1, 1, &air, (0, 0)),
+            None
+        );
     }
 
     /// W4-g86 research/244 phase 1 — the Reversed UV mirror
-    /// (`Main.cs:45083-45086`, `SpriteEffects.FlipHorizontally`): the draw
-    /// block swaps the U pair exactly like `player_layers.rs`'s mirror
-    /// (`[uv[2], uv[1], uv[0], uv[3]]`) — the V pair and the quad size stay.
-    /// WRITTEN NOT RUN (code-only lane).
+    /// (`Main.cs:46247-46264`, `SpriteEffects.FlipHorizontally`): the
+    /// production pass mirrors the preview UV through
+    /// `player_layers::flip_uv` — the U pair swaps, the V pair and the quad
+    /// size stay.
     #[test]
     fn w4_g86_the_reversed_flag_mirrors_the_icon_uv() {
         let uv = [0.1f32, 0.2, 0.3, 0.4];
-        let mirrored = [uv[2], uv[1], uv[0], uv[3]];
+        let mirrored = crate::render::player_layers::flip_uv(uv, true);
         assert_eq!(mirrored, [0.3, 0.2, 0.1, 0.4]);
         // A double mirror is the identity (the per-frame Reversed clear
-        // never lets a stale flip survive two frames).
-        let back = [mirrored[2], mirrored[1], mirrored[0], mirrored[3]];
-        assert_eq!(back, uv);
+        // never lets a stale flip survive two frames); Reversed off keeps uv.
+        assert_eq!(crate::render::player_layers::flip_uv(mirrored, true), uv);
+        assert_eq!(crate::render::player_layers::flip_uv(uv, false), uv);
+        // The production draw call site uses the same helper.
+        let src = include_str!("interact_icon.rs");
+        assert!(src.contains("flip_uv(uv, icon_reversed)"), "production mirror");
     }
 
-    /// W4-g86 research/244 phase 1 — the Push offset (`Main.cs:45089`,
+    /// W4-g86 research/244 phase 1 — the Push offset (`Main.cs:46254-46257`,
     /// `num3 = 10 + cursorItemIconPush`): the icon centre rides
-    /// `mouse + (10 + Push) + hitbox*cursorScale/2` (`:45091-45092`). The
-    /// pole's bait arm pushes 6 → base 16; the solution arm pushes 10 →
-    /// base 20; the tool latch keeps Push 0 → base 10 (the g81 geometry).
-    /// WRITTEN NOT RUN (code-only lane).
+    /// `mouse + (10 + Push) + hitbox*cursorScale/2`. The pole's bait arm
+    /// pushes 6; the solution arm pushes 10; the tool latch keeps Push 0.
+    /// Calls the PRODUCTION `interact_icon::icon_center_pushed`.
     #[test]
     fn w4_g86_the_push_offsets_the_icon_base_10() {
-        let mouse = Vec2::new(100.0, 200.0);
-        let (iw, ih, s) = (20.0f32, 20.0f32, 1.0f32);
-        for (push, base) in [(0i32, 10.0f32), (6, 16.0), (10, 20.0)] {
-            let off = 10.0 + push as f32;
-            assert_eq!(off, base, "10 + push {push}");
-            let center = [mouse.x + off + iw * s * 0.5, mouse.y + off + ih * s * 0.5];
-            assert_eq!(center, [100.0 + base + 10.0, 200.0 + base + 10.0]);
-        }
+        let mouse = [100.0f32, 200.0];
+        // 20x20 hitbox at cursorScale 1: mouse + (10 + push) + 10.
+        assert_eq!(
+            interact_icon::icon_center_pushed(mouse, 20.0, 20.0, 1.0, 0),
+            (120.0, 220.0)
+        );
+        assert_eq!(
+            interact_icon::icon_center_pushed(mouse, 20.0, 20.0, 1.0, 6),
+            (126.0, 226.0)
+        );
+        assert_eq!(
+            interact_icon::icon_center_pushed(mouse, 20.0, 20.0, 1.0, 10),
+            (130.0, 230.0)
+        );
+        // cursorScale 2: mouse + 16 + 20 = 136 / 236.
+        assert_eq!(
+            interact_icon::icon_center_pushed(mouse, 20.0, 20.0, 2.0, 6),
+            (136.0, 236.0)
+        );
     }
 
     /// The corner chat's row anchor (`RemadeChatMonitor.cs:83`):
@@ -4411,10 +4416,12 @@ mod tests {
         equip.armor[13] = EMPTY_SLOT;
         equip.misc_equips[0] = rainbow;
         assert!(!has_rainbow_cursor(None, &equip, &hide), "misc_equips is not armor[]");
-        // An empty stack is `IsAir` (`Item.cs:385`).
+        // `UpdateVisibleAccessory` checks `item.type == 5075` with no stack
+        // gate (`Player.cs:37333-37336`): an empty stack of type 5075 still
+        // sets `hasRainbowCursor` (GetEffectiveArmor returns the live slot).
         equip.misc_equips[0] = EMPTY_SLOT;
         equip.armor[3] = ItemSlot { count: 0, ..rainbow };
-        assert!(!has_rainbow_cursor(None, &equip, &hide));
+        assert!(has_rainbow_cursor(None, &equip, &hide));
     }
 
     /// c2538 — the void vault (`player.chest == -5`, context 32) is the only
@@ -4620,10 +4627,11 @@ mod tests {
         // A carried cursor stack fails BOTH: MouseDisplayItem not air and
         // mouseItem.type >= 1.
         assert!(!cursor_icon_text_gate(true, 1, -1, &carried, (306, 7)));
-        // Empty stack of a real kind: IsAir (flag passes) but `type < 1`
-        // fails (no linger) — enabled -> true, disabled -> false.
+        // Empty stack of a real kind: layer 33 zeroes `mouseItem.type` at
+        // `stack <= 0` (`Main.cs:46579-46582`), so `type < 1` holds and the
+        // linger passes whether or not the live flag is enabled.
         assert!(cursor_icon_text_gate(true, 1, -1, &empty_stack, (306, 7)));
-        assert!(!cursor_icon_text_gate(false, 1, -1, &empty_stack, (306, 7)));
+        assert!(cursor_icon_text_gate(false, 1, -1, &empty_stack, (306, 7)));
         // Cache time 0 is not live.
         assert!(!cursor_icon_text_gate(false, 1, -1, &air, (306, 0)));
         // Held-kind path (icon_id == 0) when enabled: nonzero held kind passes
@@ -4953,12 +4961,16 @@ pub fn draw_chat(
                     [100.0 / 255.0, 100.0 / 255.0, 100.0 / 255.0, 100.0 / 255.0],
                 );
             };
-            // `num = screenWidth - 300` paces the loop; the tail consumes the
-            // remainder.
+        // `if (screenWidth > 800)` (`Main.cs:42033-42058`): wide screens tile
+        // head + 300 px middles + trimmed tail; `<= 800` draws the full
+        // `Text_Back` sheet once at `(78, screenHeight - 36)`.
+        if screen.x > 800.0 {
+            // `num = screenWidth - 300` paces the loop; `num2 += 400`
+            // (`:42039`) advances past the head, then 300 px per middle tile.
             let mut num = screen.x - 300.0;
             let mut x = 78.0;
             draw_piece(x, head, 0.0, head);
-            x += head;
+            x += 400.0;
             num -= 400.0;
             while num > 0.0 {
                 if num > 300.0 {
@@ -4971,6 +4983,9 @@ pub fn draw_chat(
                     num = 0.0;
                 }
             }
+        } else {
+            draw_piece(78.0, w, 0.0, w);
+        }
         }
         // c2546 (`Main.cs:42060-42071`): the C# runs
         // `ChatManager.ParseMessage(Main.chatText, Color.White)`, appends the

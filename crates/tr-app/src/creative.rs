@@ -1261,6 +1261,9 @@ mod tests {
         // to 10 (even), not 11. Remap(0,0.33,0.5,1) hits 0.525 at
         // v = 0.33*0.05 = 0.0165.
         assert_eq!(difficulty_strength_from_cache(0.0165), 0.5);
+        // A hostile/corrupt NaN cache stays NaN (`Math.Round(NaN)` = NaN,
+        // `CreativePowers.cs:1025-1034`), not 0.0.
+        assert!(difficulty_strength_from_cache(f32::NAN).is_nan());
         // The override seam (`Main.cs:17569-17580`): Journey answers the
         // strength, a Classic world answers None (the world's GameMode).
         let p = CreativePowers::new();

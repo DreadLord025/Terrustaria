@@ -115,10 +115,10 @@ fn center(p: &Projectile) -> Vec2 {
     Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5)
 }
 
-/// `Dust.NewDust(new Vector2(num754 * 16, num755 * 16), 16, 16, 204, 0f, 0f,
-/// 150, default, 0.3f)` (`Projectile.cs:32949-32953`) lives in
-/// `projectile_dust::style90_lantern_spark_492` (the real NewDust body on the
-/// pass pool: fadeIn 0.75, velocity *= 0.1, noLight).
+// `Dust.NewDust(new Vector2(num754 * 16, num755 * 16), 16, 16, 204, 0f, 0f,
+// 150, default, 0.3f)` (`Projectile.cs:32949-32953`) lives in
+// `projectile_dust::style90_lantern_spark_492` (the real NewDust body on the
+// pass pool: fadeIn 0.75, velocity *= 0.1, noLight).
 
 /// The arm's `Main.player[owner]` snapshot (the `SpearOwner` seam shape):
 /// the centre, the direction, the death flag and the `magicLantern`

@@ -420,32 +420,32 @@ fn shimmer_make_biome_opening(
 // profiles, the same draw schedule and the `RangeFrame` tail (a02-SH1-4).
 
 
-// --- ShimmerCleanUp (the Final Cleanup tail arm, WorldGen.cs:34716-34821) -----
+// --- ShimmerCleanUp (the Final Cleanup tail arm, WorldGen.cs:35109-35216) -----
 //
 // W4-g36 gap-fill: g37 ported the Final Cleanup pass body (`4ced188f9`,
 // `final_cleanup.rs`) but DEFERRED this arm back to g36 — "reads
 // GenVars.shimmerPosition, which g36 A1 owns; no slot on this branch". g36 A1
 // publishes `GenVars.shimmer_position` (`step_shimmer`), so the arm lands here.
-// It stays UNWIRED (the g39/f25 convention): the merger composes it into g37's
-// Final Cleanup at `:22472`, after the `Finish*` tails and before the
-// `Liquid.LiquidCheck` merge sweep. Every helper below is pass-local and cited;
-// the shared `spread::convert_cleanse` (Convert type 0) and `edit::kill_tile`
+// WIRED: `step_seed_finish` calls it at the C# `:22670` slot, after the
+// `Finish*` tails and before the `Liquid.LiquidCheck` merge sweep (`:22671-22681`).
+// Every helper below is pass-local and cited; the shared
+// `spread::convert_cleanse` (Convert type 0) and `edit::kill_tile`
 // are reused, not copied.
 
-/// `WorldGen.maxTileCount` (`WorldGen.cs:86921`, static ctor) — the value at
+/// `WorldGen.maxTileCount` (`WorldGen.cs:4152`, static field) — the value at
 /// the Final Cleanup slot: the last write before it is `SurfaceDirtWallsToGrassWalls`
-/// (`:19593`, 3500); the only later write is `AddSpikeCaves` (`:24087`), which
-/// runs inside the Shell Piles pass (`:16305`) under a seed gate and also sets
+/// (`:19751`, 3500); the only later write is `AddSpikeCaves` (`:24348`), which
+/// runs inside the Shell Piles pass (`:16364`) under a seed gate and also sets
 /// 3500. So the Shimmerator flood budget is 3500 on every world.
 const SHIMMERATOR_MAX_TILES: usize = 3500;
 
-/// `WorldGen.SetBoulderSolidity`'s tile set (`WorldGen.cs:11009-11019`) — the
+/// `WorldGen.SetBoulderSolidity`'s tile set (`WorldGen.cs:11035-11045`) — the
 /// nine boulder kinds `Liquid.tilesIgnoreWater` strips alongside the grate 546
 /// (`liquid.rs::BOULDER_SOLIDS`'s cited local copy — the pass-local convention).
 const BOULDER_SOLIDS: [u16; 9] = [138, 484, 664, 711, 712, 713, 714, 715, 716];
 
 /// `WorldGen.SolidTile` under the `Liquid.tilesIgnoreWater(ignoreSolids: true)`
-/// window (`:34767`): the grate 546 and the boulder family lose solidity, so
+/// window (`:35162`): the grate 546 and the boulder family lose solidity, so
 /// the Shimmerator flood walks through them. The stock `solid_tile` predicate
 /// plus the nine-kind + 546 exemption (`liquid.rs::tile_is_solid`'s window arm).
 fn solid_tile_ignore_water(world: &World, x: i32, y: i32) -> bool {
@@ -471,10 +471,10 @@ fn tile_honey(t: &Tile) -> bool {
     t.liquid_kind() == LiquidKind::Honey
 }
 
-/// `WorldGen.ShimmerRemoveWater` (`WorldGen.cs:34823-34851`): the ±150 ×
+/// `WorldGen.ShimmerRemoveWater` (`WorldGen.cs:35218-35246`): the ±150 ×
 /// [-150, +75] box around the centre; inside the 150-radius disc, non-shimmer
 /// liquid clears and a 162 (BreakableIce) deactivates. The `generatingWorld`
-/// gate (`:34825`) is always true at the Final Cleanup slot.
+/// gate (`:35220`) is always true at the Final Cleanup slot.
 fn shimmer_remove_water(world: &mut World, cx: i32, cy: i32) {
     let num = 150;
     for i in (cy - num)..=(cy + num / 2) {
@@ -505,7 +505,7 @@ fn shimmer_remove_water(world: &mut World, cx: i32, cy: i32) {
 }
 
 /// `WorldGen.Shimmerator` + `ShimmeratorNext` + `Shimminate`
-/// (`WorldGen.cs:35118-35147`, `:35104-35116`): the bounded flood over the
+/// (`WorldGen.cs:35513-35542`, `:35499-35511`): the bounded flood over the
 /// connected non-solid liquid pool (plus active obsidian 56), then every
 /// counted cell turns to shimmer-255 and the tree/obsidian/cut tiles die.
 /// The C# recurses (`ShimmeratorNext` calls itself on the four neighbours);
@@ -530,7 +530,7 @@ fn shimmerator(world: &mut World, x: i32, y: i32, rng: &mut Rng) {
         if num_tile_count >= SHIMMERATOR_MAX_TILES {
             break;
         }
-        // `:35133-35136` — the edge cell saturates the budget (the C# sets
+        // `:35528-35531` — the edge cell saturates the budget (the C# sets
         // numTileCount = maxTileCount, which aborts the whole flood).
         if px <= 1 || px >= world.width - 1 || py <= 1 || py >= world.height - 1 {
             num_tile_count = SHIMMERATOR_MAX_TILES;
@@ -552,7 +552,7 @@ fn shimmerator(world: &mut World, x: i32, y: i32, rng: &mut Rng) {
         counted.insert((px, py));
         order.push((px, py));
         num_tile_count += 1;
-        // `:35141-35144` — the C# recurses left, right, up, down. The LIFO
+        // `:35536-35539` — the C# recurses left, right, up, down. The LIFO
         // stack pops last-pushed-first, so push down/up/right/left to visit
         // left first (the reverse-push DFS pre-order — deterministic, a == b).
         stack.push((px, py + 1));
@@ -560,11 +560,11 @@ fn shimmerator(world: &mut World, x: i32, y: i32, rng: &mut Rng) {
         stack.push((px + 1, py));
         stack.push((px - 1, py));
     }
-    // `:35123` — Shimminate only when 0 < numTileCount < maxTileCount.
+    // `:35518` — Shimminate only when 0 < numTileCount < maxTileCount.
     if num_tile_count == 0 || num_tile_count >= SHIMMERATOR_MAX_TILES {
         return;
     }
-    // `Shimminate` (`:35104-35116`): every counted cell → shimmer-255, then
+    // `Shimminate` (`:35499-35511`): every counted cell → shimmer-255, then
     // the tree 5 / obsidian 56 / cut (except pot 28) tiles die.
     for &(px, py) in &order {
         if let Some(cell) = world.tile_mut(px, py) {
@@ -580,44 +580,41 @@ fn shimmerator(world: &mut World, x: i32, y: i32, rng: &mut Rng) {
     }
 }
 
-/// `WorldGen.ShimmerCleanUp` (`WorldGen.cs:34716-34821`) — the Final Cleanup
-/// pass's shimmer arm (`:22472`). `shimmer_position` is the `GenVars` centre
-/// g36 A1 publishes (`None` = the zero-vector sentinel, the C# `:34718` early
+/// `WorldGen.ShimmerCleanUp` (`WorldGen.cs:35109-35216`) — the Final Cleanup
+/// pass's shimmer arm (`:22670`). `shimmer_position` is the `GenVars` centre
+/// g36 A1 publishes (`None` = the zero-vector sentinel, the C# `:35111` early
 /// return). `anniversary` gates the tenth-anniversary drip/Shimmerator tail
-/// (`:34789-34809`). Draws on the pass's own stream (the two `NextDouble`
-/// jitter rolls per outer-sweep cell, `:34753`); the merger passes
+/// (`:35184-35204`). Draws on the pass's own stream (the two `NextDouble`
+/// jitter rolls per outer-sweep cell, `:35147`); the merger passes
 /// `pass_rng("Final Cleanup")` (the scatter's stream, the C# `genRand`).
 ///
-/// UNWIRED by design — the merger composes this into g37's Final Cleanup at
-/// `:22472`. The `Liquid.LiquidCheck` merge sweep that follows it in the C#
-/// (`:22473-22483`) is the f25/d106 liquid-core seam (§3.3), not this arm.
-/// The witnesses below exercise it (the g39 `place_helpers` unwired convention);
-/// `allow(dead_code)` keeps the non-test build quiet until the merger wires it.
-#[allow(dead_code)]
+/// WIRED — `step_seed_finish` composes it at the C# `:22670` slot. The
+/// `Liquid.LiquidCheck` merge sweep that follows it in the C#
+/// (`:22671-22681`) is the f25/d106 liquid-core seam (§3.3), not this arm.
 pub fn shimmer_clean_up(
     world: &mut World,
     shimmer_position: Option<(i32, i32)>,
     anniversary: bool,
     rng: &mut Rng,
 ) {
-    // `:34718-34721` — the zero-vector sentinel: no shimmer placed, no arm.
+    // `:35111-35114` — the zero-vector sentinel: no shimmer placed, no arm.
     let Some((cx, cy)) = shimmer_position else {
         return;
     };
     if cx == 0 && cy == 0 {
         return;
     }
-    // `:34722` — ShimmerRemoveWater.
+    // `:35115` — ShimmerRemoveWater.
     shimmer_remove_water(world, cx, cy);
     let num = 120;
     let num2 = 90;
-    // `:34730-34763` — the ±120 box, two distance gates per cell.
+    // `:35123-35158` — the ±120 box, two distance gates per cell.
     for i in (cy - num)..=(cy + num) {
         for j in (cx - num)..=(cx + num) {
             if world.tile(j, i).is_none() {
                 continue;
             }
-            // `:34734` — the inner 120-radius disc (no jitter): the evil-ore
+            // `:35127-35128` — the inner 120-radius disc (no jitter): the evil-ore
             // cleanse, the merge-block/cobweb kill, the moss cleanse, the
             // long-moss kill. Each `if` re-reads the (possibly just-written)
             // kind — the C# reads Main.tile[j,i].type fresh each time.
@@ -649,7 +646,7 @@ pub fn shimmer_clean_up(
                     }
                 }
             }
-            // `:34753` — the outer 90-radius ellipse, y-stretch 1.4 above the
+            // `:35147` — the outer 90-radius ellipse, y-stretch 1.4 above the
             // centre / 1.2 below, each axis jittered ±2% (two NextDouble per
             // cell, drawn unconditionally — the C# ternary picks the stretch
             // but both arms draw the same two rolls).
@@ -665,15 +662,15 @@ pub fn shimmer_clean_up(
                 if let Some(cell) = world.tile_mut(j, i) {
                     cell.wall = 0;
                 }
-                // `:34760` — Convert(j, i, 0, 3): the cleanse, size 3, on the
+                // `:35155` — Convert(j, i, 0, 3): the cleanse, size 3, on the
                 // SAME Final Cleanup `genRand` stream as the jitter above
-                // (`:34761` -> `:55535`/`:55584`), not a per-cell re-seed.
+                // (`:35147` -> `:55535`/`:55584`), not a per-cell re-seed.
                 crate::spread::convert_cleanse(world, j, i, 3, &mut rng.0);
             }
         }
     }
-    // `:34764-34788` — the pool refill walk. `Liquid.tilesIgnoreWater(true)`
-    // (`:34767`) opens the ignore-solids window that must stay open through
+    // `:35159-35183` — the pool refill walk. `Liquid.tilesIgnoreWater(true)`
+    // (`:35162`) opens the ignore-solids window that must stay open through
     // the Shimmerator tail below: it strips the grate 546 and the nine
     // boulders from the worldgen `SolidTile` reads, which the refill walk
     // never makes (it writes liquid directly) but the `KillTile` cascade of
@@ -693,7 +690,7 @@ pub fn shimmer_clean_up(
         if !(cur.liquid <= b || !tile_shimmer(&cur)) {
             break;
         }
-        // `:34770-34775` — walk left filling inactive cells.
+        // `:35165-35170` — walk left filling inactive cells.
         while world.tile(num7, num8).is_some_and(|t| !t.active()) {
             if let Some(cell) = world.tile_mut(num7, num8) {
                 cell.liquid = b;
@@ -704,7 +701,7 @@ pub fn shimmer_clean_up(
                 break;
             }
         }
-        // `:34776-34780` — walk right from the centre filling inactive cells.
+        // `:35171-35175` — walk right from the centre filling inactive cells.
         num7 = cx;
         while world.tile(num7, num8).is_some_and(|t| !t.active()) {
             if let Some(cell) = world.tile_mut(num7, num8) {
@@ -726,7 +723,7 @@ pub fn shimmer_clean_up(
             break;
         }
     }
-    // `:34789-34809` — the tenth-anniversary tail: the ±170 × [+40, height-430)
+    // `:35184-35204` — the tenth-anniversary tail: the ±170 × [+40, height-430)
     // band retypes the drip blocks to shimmer-drip 709 and Shimmerators every
     // non-shimmer/non-honey liquid cell (wall != 86).
     if anniversary {
@@ -753,10 +750,10 @@ pub fn shimmer_clean_up(
             }
         }
     }
-    // `:34810` — Liquid.tilesIgnoreWater(false): the window closes before the
+    // `:35205` — Liquid.tilesIgnoreWater(false): the window closes before the
     // tree-kill sweep (the C# restores `Main.tileSolid` here).
     world.ignore_solids = false;
-    // `:34811-34820` — the tree-under-shimmer kill: every active tree 5 holding
+    // `:35206-35215` — the tree-under-shimmer kill: every active tree 5 holding
     // shimmer liquid in the 10-margin box dies.
     for m in 10..(world.width - 10) {
         for n in 10..(world.height - 10) {
@@ -789,7 +786,7 @@ mod tests {
         w
     }
 
-    /// W4-g36 A1: the veto scan (`WorldGen.cs:34875-34888`) refuses an
+    /// W4-g36 A1: the veto scan (`WorldGen.cs:35270-35283`) refuses an
     /// out-of-bounds rect and a crimstone/ebonstone cell WITHOUT writing.
     #[test]
     fn a1_the_veto_scan_refuses_bounds_and_evil_stone() {
@@ -798,12 +795,34 @@ mod tests {
         // The rect [x±105..125, y±105..125] at (60, 150) leaves the world.
         assert!(!shimmer_make_biome(&mut w, 60, 150, &mut Rng(7)));
         assert_eq!(w.tiles, before, "the veto leaves the world untouched");
-        // A crimstone cell inside the rect vetoes too.
-        let i = w.index(150, 150);
+        // A crimstone cell inside the rect vetoes too. The world is 400x400
+        // and the centre 200 so the whole rect [200±124] = [76,324] satisfies
+        // InWorld(50) ([50,350]) — otherwise the bounds arm fires first and
+        // the crimstone check is never reached.
+        let mut ctrl = stone_world(400, 400);
+        assert!(shimmer_make_biome(&mut ctrl, 200, 200, &mut Rng(7)), "the control rect passes InWorld(50)");
+        let mut w = stone_world(400, 400);
+        let i = w.index(200, 200);
         w.tiles[i].kind = TILE_CRIMSTONE;
         let before = w.tiles.clone();
-        assert!(!shimmer_make_biome(&mut w, 150, 150, &mut Rng(7)));
+        assert!(!shimmer_make_biome(&mut w, 200, 200, &mut Rng(7)));
         assert_eq!(w.tiles, before);
+    }
+
+    /// The pool fill clears stale liquid-type bits (`Tile.shimmer(true)`
+    /// masks the header with `0x9F`, `Tile.cs:384-394`): a pre-existing lava
+    /// flag at the centre ends shimmer-only, never lava|shimmer.
+    #[test]
+    fn a1_the_pool_fill_clears_stale_lava_bits() {
+        let mut w = stone_world(400, 400);
+        let i = w.index(200, 200);
+        w.tiles[i].flags |= crate::tile::FLAG_LIQUID_LAVA;
+        w.tiles[i].liquid = 255;
+        assert!(shimmer_make_biome(&mut w, 200, 200, &mut Rng(42)));
+        let t = w.tile(200, 200).unwrap();
+        assert_eq!(t.liquid, 127, "the centre row holds 127");
+        assert_eq!(t.liquid_kind(), LiquidKind::Shimmer);
+        assert_eq!(t.flags & crate::tile::FLAG_LIQUID_LAVA, 0, "the stale lava bit is cleared");
     }
 
     /// W4-g36 A1: a successful carve leaves the shimmer pool (liquid 127
@@ -829,7 +848,7 @@ mod tests {
     /// W4-g36 A1: the full pass terminates on a vanilla-width world (the
     /// retry loop's bands stay non-empty), publishes a centre inside the
     /// world, and replays tile-for-tile. The 512-wide world takes the
-    /// sub-vanilla width guard (the x-band `Next(200, (int)(0.11*512))`
+    /// per-arm width guard (the narrow-arm x-band `Next(200, (int)(0.11*512))`
     /// is empty — the C# throws; the port skips before any draw).
     #[test]
     fn a1_the_pass_terminates_and_replays() {
@@ -854,8 +873,26 @@ mod tests {
         assert_eq!(rng.0, Rng(42).0, "the width guard draws nothing");
     }
 
+    /// The width guard is per-arm (`WorldGen.cs:15285`): at width 1820 the
+    /// wide arm `Next((int)(0.89W), W-200)` = `Next(1619, 1620)` and the
+    /// narrow arm `Next(200, (int)(0.11W))` = `Next(200, 200)` are both
+    /// valid (`UnifiedRandom.Next` throws only on `min > max`; equal returns
+    /// `min`), so the pass runs (the old unified `(0.11W) as i32 <= 200`
+    /// guard skipped every width <= 1827).
+    #[test]
+    fn a1_the_width_guard_is_per_arm() {
+        let mut wide = stone_world(1820, 1200);
+        assert!(
+            pass_shimmer(&mut wide, 100.0, 220.0, 0, false, &mut Rng(42)).is_some(),
+            "wide arm valid at 1820 (1810 is the threshold)"
+        );
+        let mut narrow = stone_world(1820, 1200);
+        let placed = pass_shimmer(&mut narrow, 100.0, 220.0, 1, false, &mut Rng(42));
+        assert_eq!(placed.map(|(x, _)| x), Some(200), "Next(200, 200) returns 200");
+    }
+
     /// W4-g36 A1: the opening walk clears its column band and stops at the
-    /// 100-step budget (`WorldGen.cs:35101`).
+    /// 100-step budget (`WorldGen.cs:35496`).
     #[test]
     fn a1_the_opening_clears_and_stops_at_the_budget() {
         let mut w = stone_world(400, 400);
@@ -908,7 +945,7 @@ mod tests {
         w
     }
 
-    /// The zero-vector sentinel (`:34718`): `None` and `Some((0,0))` both
+    /// The zero-vector sentinel (`:35111`): `None` and `Some((0,0))` both
     /// return before any write or draw.
     #[test]
     fn cleanup_the_zero_sentinel_is_a_noop() {
@@ -923,7 +960,7 @@ mod tests {
         assert_eq!(rng.0, Rng(42).0, "the zero vector draws nothing");
     }
 
-    /// The inner-disc cleanse (`:34736-34751`): an evil-ore 22 → stone 1, a
+    /// The inner-disc cleanse (`:35127-35146`): an evil-ore 22 → stone 1, a
     /// cobweb 51 deactivates, a moss conversion tile → stone 1, a long-moss
     /// 184 deactivates — all inside the 120-radius disc around the centre.
     #[test]
@@ -950,7 +987,7 @@ mod tests {
         assert_eq!(w.tile(220, 200).unwrap().kind, 1, "the moss cleansed");
     }
 
-    /// The outer-ellipse wall clear + cleanse (`:34753-34761`): a walled cell
+    /// The outer-ellipse wall clear + cleanse (`:35147-35156`): a walled cell
     /// inside the 90-radius ellipse loses its wall and runs Convert-0. The
     /// two NextDouble jitter rolls are drawn per cell (a == b replays them).
     #[test]
@@ -976,7 +1013,7 @@ mod tests {
         assert_eq!(a.tile(200, 195).unwrap().wall, 0, "the wall cleared");
     }
 
-    /// The pool refill walk (`:34764-34788`): an inactive cell above the
+    /// The pool refill walk (`:35159-35183`): an inactive cell above the
     /// centre pool fills with shimmer-127, and the walk terminates at the
     /// active floor below (the carve's stone shell).
     #[test]
@@ -991,7 +1028,7 @@ mod tests {
         assert_eq!(t.liquid_kind(), LiquidKind::Shimmer, "filled with shimmer");
     }
 
-    /// The tree-under-shimmer kill (`:34811-34820`): an active tree 5 holding
+    /// The tree-under-shimmer kill (`:35206-35215`): an active tree 5 holding
     /// shimmer liquid in the 10-margin box dies.
     #[test]
     fn cleanup_the_tree_under_shimmer_dies() {
@@ -1005,7 +1042,7 @@ mod tests {
         assert!(!w.tile(100, 100).unwrap().active(), "the shimmer-soaked tree died");
     }
 
-    /// The tenth-anniversary tail (`:34789-34809`): a drip block 373 in the
+    /// The tenth-anniversary tail (`:35184-35204`): a drip block 373 in the
     /// band retypes to shimmer-drip 709; the classic arm leaves it alone.
     #[test]
     fn cleanup_the_anniversary_tail_retypes_drips() {
@@ -1026,7 +1063,7 @@ mod tests {
         assert_eq!(anniversary.tile(300, 360).unwrap().kind, 709, "anniversary retypes to shimmer-drip");
     }
 
-    /// The Shimmerator flood (`:35118-35147`): a connected non-shimmer liquid
+    /// The Shimmerator flood (`:35513-35542`): a connected non-shimmer liquid
     /// pool turns to shimmer-255; the flood is bounded and deterministic.
     #[test]
     fn cleanup_the_shimmerator_floods_the_pool() {

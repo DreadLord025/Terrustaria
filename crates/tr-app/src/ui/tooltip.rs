@@ -2273,7 +2273,7 @@ mod tests {
         assert!(rows.iter().any(|(t, _)| t == "44 second duration"), "{rows:?}");
     }
 
-    /// `Main.cs:21016-21031`: the Code 1 yoyo appends the blank logo line;
+    /// `Main.cs:21421-21436`: the Code 1 yoyo appends the blank logo line;
     /// the Hive Backpack 3333 prints GameUI.Expert and takes the −12 disco
     /// name colour; the Pirate Ship Mount 4792 (rare −13) prints
     /// GameUI.Master with the masterColor green channel.
@@ -2298,7 +2298,7 @@ mod tests {
 
     // --- W4-e16 family 3: the prefix comparison rows --------------------------
 
-    /// `Main.cs:21032-21137`: the Legendary 81 Iron Broadsword 4 prints the
+    /// `Main.cs:21437-21555`: the Legendary 81 Iron Broadsword 4 prints the
     /// percent deltas against the base — damage 12→14 (+17%), speed 20→18
     /// (+10%, negated), crit +5 (raw), knockback 5.5→6.325 (+15%), size
     /// 1→1.1 (+10%) — all green; the name colour rides the prefixed rare.
@@ -2328,15 +2328,15 @@ mod tests {
         }
     }
 
-    /// `Main.cs:21040-21051`: the Broken 10 prefix (dmg 0.85) prints the
+    /// `Main.cs:21445-21459`: the Dull 10 prefix (dmg 0.85) prints the
     /// negative damage delta in RED (190,120,120); the mana row's colour
-    /// test is INVERTED (`:21093` — a cost increase is the worse arm).
+    /// test is INVERTED (`:21505` — a cost increase is the worse arm).
     #[test]
     fn w4_e16_the_negative_deltas_are_red_and_the_mana_colour_inverts() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         register_tail_language();
         let sword = crate::registry::get(4).expect("the iron broadsword row");
-        // Broken 10: dmg 0.85 -> round(12 * 0.85) = 10 -> (10-12)/12 = -17%.
+        // Dull 10: dmg 0.85 -> round(12 * 0.85) = 10 -> (10-12)/12 = -17%.
         let rows = item_tooltip_lines(
             4,
             sword,
@@ -2347,7 +2347,7 @@ mod tests {
             .find(|(t, _)| *t == format!("-17{}", crate::lang::tip(39)))
             .expect("the negative damage delta");
         assert_eq!(bad.1, PREFIX_BAD);
-        // The Adept 26 prefix on the Space Gun 127 (mana 6 -> round(6*0.85)
+        // The Mystic 26 prefix on the Space Gun 127 (mana 6 -> round(6*0.85)
         // = 5): the mana delta is -17% and GREEN (a decrease is good).
         let gun = crate::registry::get(127).expect("the space gun row");
         let rows = item_tooltip_lines(
@@ -2360,7 +2360,7 @@ mod tests {
             .find(|(t, _)| t.ends_with(&crate::lang::tip(42)))
             .expect("the mana delta");
         assert_eq!(mana.1, PREFIX_GOOD, "{mana:?}");
-        // The Mystical 35 prefix (mcst 1.2): mana 6 -> round(7.2) = 7,
+        // The Furious 35 prefix (mcst 1.2): mana 6 -> round(7.2) = 7,
         // +17% — RED through the inverted test.
         let rows = item_tooltip_lines(
             127,
@@ -2374,7 +2374,7 @@ mod tests {
         assert_eq!(mana.1, PREFIX_BAD);
     }
 
-    /// `Main.cs:21138-21151`: the Ruthless 85 Sanguine Staff 4269 prints
+    /// `Main.cs:21556-21569`: the Fabled 85 Sanguine Staff 4269 prints
     /// the armor-penetration (+10) and tag-damage (+3) rows through the
     /// `{0:+0;-#}` keys (the sign applied port-side, research/33 D5).
     #[test]
@@ -2405,9 +2405,9 @@ mod tests {
         );
     }
 
-    /// `Main.cs:21152-21265`: the accessory prefixes print fixed green
+    /// `Main.cs:21570-21684`: the accessory prefixes print fixed green
     /// rows — Hard 62 "+1 defense", Arcane 66 "+20 mana" (the literal
-    /// space), Quick 2 67 "+2% critical strike chance".
+    /// space), Precise 67 "+2% critical strike chance".
     #[test]
     fn w4_e16_the_accessory_prefixes_print_the_fixed_rows() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -2429,7 +2429,7 @@ mod tests {
         }
     }
 
-    /// `Main.cs:20333` + `:21124`: oldKB is captured BEFORE the glove
+    /// `Main.cs:20729` + `:21540-21555`: oldKB is captured BEFORE the glove
     /// scale — the knockback DELTA row stays prefix-only (+15%) even with
     /// the glove, while the WORD tier reads the glove-scaled knockback
     /// (5.5 × 1.15 × 2 = 12.65 → the insane word tip[22]).
@@ -2461,7 +2461,7 @@ mod tests {
 
     // --- W4-e16 family 4: favourite/social/loadout + armor-set + hint ---------
 
-    /// `Main.cs:20655-20663`: the favorited grid item prints tip[56]/[57];
+    /// `Main.cs:21054-21066`: the favorited grid item prints tip[56]/[57];
     /// the favorited Money Trough 3213 with the piggy bank open adds the
     /// "Placing into itself will be blocked" row.
     #[test]
@@ -2497,7 +2497,7 @@ mod tests {
         );
     }
 
-    /// `Main.cs:20638-20654` + `:20816`: a shareable context (8-12) latches
+    /// `Main.cs:21037-21053` + `:21220`: a shareable context (8-12) latches
     /// `flag` — the favorited piece prints UI.ItemLoadoutShared and the
     /// equipable row drops; the unfavourited piece latches flag2 (the
     /// share hint at the tail).
@@ -2518,7 +2518,7 @@ mod tests {
         assert!(!rows.iter().any(|(t, _)| *t == crate::lang::tip(23)));
         assert!(!rows.iter().any(|(t, _)| *t == crate::lang::tip(56)));
         // The unfavourited shareable slot: the hint row, OurFavoriteColor
-        // at alpha 190 (`Main.cs:21315`, `Main.cs:66748`).
+        // at alpha 190 (`Main.cs:21730-21735`, `Main.cs:892`).
         let rows = item_tooltip_lines(
             123,
             helmet,
@@ -2540,7 +2540,7 @@ mod tests {
         );
     }
 
-    /// `Main.cs:20664-20668`: the social vanity slot (context 9/11) prints
+    /// `Main.cs:21067-21071`: the social vanity slot (context 9/11) prints
     /// tip[61] — except the vanity kinds and the hasVanityEffects kinds
     /// (the Compass 393 keeps its function).
     #[test]
@@ -2573,7 +2573,7 @@ mod tests {
         assert!(!rows.iter().any(|(t, _)| *t == crate::lang::tip(61)));
     }
 
-    /// `Main.cs:21267-21311`: the Meteor Helmet 123 in the grid prints the
+    /// `Main.cs:21685-21729`: the Meteor Helmet 123 in the grid prints the
     /// grey single-piece set row; worn (context 8) with the full set
     /// equipped it prints the LimeGreen found/needed row.
     #[test]
@@ -2583,7 +2583,7 @@ mod tests {
         let helmet = crate::registry::get(123).expect("the meteor helmet row");
         let world = tr_core::World::new("t".into(), 10, 10);
         let mut player = crate::player::Player::spawn(&world);
-        // The worn arm reads `GetEffectiveArmor(0..2)` (`Player.cs:5690-5710`
+        // The worn arm reads `GetEffectiveArmor(0..2)` (`Player.cs:5681-5707`
         // via `ArmorSetBonus.QueryContext`), i.e. the LIVE `armor_items`
         // slots, not the `equipped` kind mirror.
         let set = |p: &mut crate::player::Player, slot: usize, kind: u16| {
@@ -2632,7 +2632,7 @@ mod tests {
         );
     }
 
-    /// `ItemID.Sets.ToolTipDamageMultiplier` (`ItemID.cs:492`): the exact
+    /// `ItemID.Sets.ToolTipDamageMultiplier` (`ItemID.cs:250`): the exact
     /// `CreateFloatSet(1f, 162f,2f, 801f,2f, 163f,2f, 220f,2f, 389f,2f,
     /// 1259f,2f, 4272f,2f, 5011f,2f, 5012f,2f, 5526f,2f)` list — item 801 is
     /// the row the port used to miss (K8-19).

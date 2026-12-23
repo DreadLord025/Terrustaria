@@ -45,6 +45,8 @@ pub(crate) enum PlayerSend {
     Mana { mana: i16, max_mana: i16 },
     /// `35 PlayerHeal` (`NetMessage.cs:929-931`).
     Heal { amount: i16 },
+    /// `43 ManaEffect` (`NetMessage.cs:975-978`): the restore amount.
+    ManaEffect { amount: i16 },
     /// `36 SyncPlayerZone` (`NetMessage.cs:933-944`) — the c27 body's fields.
     Zone {
         zone1: u8,
@@ -425,6 +427,20 @@ pub(crate) fn heal_effect_for(
 ) {
     if broadcast && net_mode == 1 && is_local {
         out.push(PlayerSend::Heal {
+            amount: amount.clamp(0, i16::MAX as i32) as i16,
+        });
+    }
+}
+
+/// `Player.ManaEffect` (`Player.cs:4520-4527`): `CombatText.NewText` runs
+/// unconditionally (the caller spawns the text) and the `43 ManaEffect` fires
+/// when `Main.netMode == 1 && whoAmI == Main.myPlayer` (`:4523-4525`). The
+/// sole production caller (`world_sim/items.rs`, the local player's star /
+/// 4143 pickup) is the local player, so the 3-argument local shape mirrors
+/// [`heal_effect`].
+pub(crate) fn mana_effect(amount: i32, net_mode: u8, out: &mut Vec<PlayerSend>) {
+    if net_mode == 1 {
+        out.push(PlayerSend::ManaEffect {
             amount: amount.clamp(0, i16::MAX as i32) as i16,
         });
     }
@@ -988,6 +1004,20 @@ mod tests {
         assert!(out.is_empty(), "a non-local whoAmI sends no 35");
         heal_effect_for(20, true, 1, true, &mut out);
         assert_eq!(out, vec![PlayerSend::Heal { amount: 20 }]);
+    }
+
+    #[test]
+    fn mana_effect_sends_43_only_on_the_client() {
+        let mut out = Vec::new();
+        mana_effect(100, 1, &mut out);
+        assert_eq!(out, vec![PlayerSend::ManaEffect { amount: 100 }]);
+        out.clear();
+        mana_effect(50, 1, &mut out);
+        assert_eq!(out, vec![PlayerSend::ManaEffect { amount: 50 }]);
+        out.clear();
+        mana_effect(100, 0, &mut out);
+        mana_effect(100, 2, &mut out);
+        assert!(out.is_empty(), "SP / host send no 43");
     }
 
     // --- AddBuff's remote-peer 55 branch (Player.cs:5258-5271) ---

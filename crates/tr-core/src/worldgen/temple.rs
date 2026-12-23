@@ -1160,7 +1160,7 @@ fn temple_bounds(world: &World, rooms: &[TempleRoom]) -> Bounds {
         bottom: 20,
     };
     for room in rooms {
-        // `WorldGen.cs:33794`: the C# only unions a room whose origin AND
+        // `WorldGen.cs:34144`: the C# only unions a room whose origin AND
         // extent are all nonzero (`X != 0 && Y != 0 && Width != 0 && Height != 0`).
         if room.rect.x == 0 || room.rect.y == 0 || room.rect.w == 0 || room.rect.h == 0 {
             continue;
@@ -1173,7 +1173,7 @@ fn temple_bounds(world: &World, rooms: &[TempleRoom]) -> Bounds {
     b
 }
 
-/// The four `outerTempled` sweeps (`WorldGen.cs:33819-33850`): two x-major
+/// The four `outerTempled` sweeps (`WorldGen.cs:34169-34216`): two x-major
 /// (ascending, then descending) and two y-major (ascending, then descending)
 /// over the bounds — the order is the C#'s, the conversion site differs per
 /// sweep direction.
@@ -1204,8 +1204,8 @@ fn outer_templed_sweeps(world: &mut World, b: Bounds) {
     }
 }
 
-/// `WorldGen.PlaceTile`'s door branch (`WorldGen.cs:59837-59897`) +
-/// `WorldGen.PlaceDoor` (`WorldGen.cs:31773-31806`): the anchor check (three
+/// `WorldGen.PlaceTile`'s door branch (`WorldGen.cs:60440-60480`) +
+/// `WorldGen.PlaceDoor` (`WorldGen.cs:32083-32113`): the anchor check (three
 /// clear rows above or below, the solid frame at the far end) selects the
 /// branch, then the three-row closed door (tile 10) writes
 /// `frameY = 54 * (style % 36) + row * 18` and
@@ -1238,7 +1238,7 @@ pub(crate) fn place_temple_door(world: &mut World, x: i32, y: i32, style: i32, r
     false
 }
 
-/// `WorldGen.PlaceDoor` (`WorldGen.cs:31773-31806`): the three-row door
+/// `WorldGen.PlaceDoor` (`WorldGen.cs:32083-32113`): the three-row door
 /// around its MIDDLE row (`y-1`/`y`/`y+1`); the anchor is the solid tile two
 /// rows above and the solid floor two rows below (`:31790`), each row's
 /// `frameX` rolling the swing.
@@ -1275,7 +1275,7 @@ fn place_door(world: &mut World, x: i32, y: i32, style: i32, rng: &mut super::Rn
     true
 }
 
-/// `makeTemple`'s entrance shaft (`WorldGen.cs:33851-33857`): the
+/// `makeTemple`'s entrance shaft (`WorldGen.cs:34217-34315`): the
 /// horizontal walk from the bury point (opposite the initial direction,
 /// every `Next(9, 14)` steps one row up), the band carve of width
 /// `± Next(2, 5)`, then the drop column, the brick column, the carved mouth
@@ -1405,7 +1405,7 @@ fn temple_cleaner(world: &mut World, x: i32, y: i32) {
     }
 }
 
-/// The two `templeCleaner` sweeps (`WorldGen.cs:33954-33961`): forward over
+/// The two `templeCleaner` sweeps (`WorldGen.cs:34316-34329`): forward over
 /// the bounds, then the full reverse.
 fn temple_cleaner_sweeps(world: &mut World, b: Bounds) {
     for num77 in b.left..b.right {
@@ -1424,7 +1424,7 @@ fn temple_cleaner_sweeps(world: &mut World, b: Bounds) {
     }
 }
 
-/// The wall-87 widen pass (`WorldGen.cs:33963-33986`): a cell whose whole
+/// The wall-87 widen pass (`WorldGen.cs:34330-34356`): a cell whose whole
 /// 3×3 is temple brick or unsafe wall becomes unsafe wall — sealing the
 /// shell's inner surface.
 fn temple_widen(world: &mut World, b: Bounds) {
@@ -1481,7 +1481,7 @@ fn clear_anchor_tile(world: &mut World, x: i32, y: i32) {
     world.set_invisible_block(x, y, false);
 }
 
-/// `WorldGen.Place3x2`'s default path (`WorldGen.cs:52066-52195`) for the
+/// `WorldGen.Place3x2`'s default path (`WorldGen.cs:52604-52734`) for the
 /// altar 237: the bounds guard, the 3×2 body must be empty, the floor solid
 /// under all three columns, then the frame write
 /// `frameX = 54 * style + col * 18`, `frameY = row * 18`. `false` when the
@@ -1489,6 +1489,13 @@ fn clear_anchor_tile(world: &mut World, x: i32, y: i32) {
 /// runs `SquareTileFrame` on success — the port's framer keeps the stored
 /// 237 frames (frame-important).
 fn place_altar(world: &mut World, x: i32, y: i32) -> bool {
+    // `WorldGen.cs:60070-60073`: `PlaceTile` clears the anchor cell's tile data
+    // (type/frames/paint/slope/half-brick/invisible) *before* the 3×2 dispatch
+    // and its margin guards (`:52606-52608`), so an edge-band or refused
+    // attempt still leaves the anchor cleared (`makeTemple` calls
+    // `PlaceTile(x, y, 237)`, `:34361-34376`). `clear_anchor_tile` self-guards
+    // with the outer 0..width bounds (`:59951`).
+    clear_anchor_tile(world, x, y);
     if x < 5 || x > world.width - 5 || y < 5 || y > world.height - 5 {
         return false;
     }
@@ -1503,11 +1510,6 @@ fn place_altar(world: &mut World, x: i32, y: i32) -> bool {
             flag2 = false;
         }
     }
-    // `WorldGen.cs:60070-60073`: `PlaceTile` clears the anchor cell's tile data
-    // (type/frames/paint/slope/half-brick/invisible) *before* the 3×2 dispatch
-    // and its guards, so a refused attempt still leaves the anchor cleared
-    // (`makeTemple` calls `PlaceTile(x, y, 237)`, `:34361-34376`).
-    clear_anchor_tile(world, x, y);
     if !flag2 {
         return false;
     }
@@ -1542,7 +1544,7 @@ fn brick_tile_at(world: &mut World, x: i32, y: i32, frame_x: i16, frame_y: i16) 
     }
 }
 
-/// The altar placement loop (`WorldGen.cs:33988-34068`): up to 1000 tries at
+/// The altar placement loop (`WorldGen.cs:34357-34433`): up to 1000 tries at
 /// `centre + 15 - Next(30)` per axis in the last room; on success the
 /// published anchor is `x - frameX / 18`, `y - frameY / 18` (the 3×2's
 /// top-left). The 1000th failure runs the hand-built fallback (the 3-wide
@@ -1590,8 +1592,10 @@ fn altar_spot(
         {
             num85 += 1;
         }
-        // The port's edge guard: the C# walks until a tile answers (it throws
-        // past the world's bottom); the walk stops at the world edge.
+        // The port's edge guard (deliberate sub-vanilla deviation): the C#
+        // walks until a tile answers (`:34383`, it would throw past the
+        // world's bottom); the walk stops at the world edge and the writes
+        // below stay `in_world`-guarded.
         while num85 < world.height - 1 && !world.tile(num84, num85).is_some_and(|t| t.active()) {
             num85 += 1;
         }
@@ -1652,15 +1656,15 @@ fn square_frame_altar(world: &mut World, x: i32, y: i32) {
     crate::edit::square_tile_frame_gen_legacy(world, x, y);
 }
 
-/// The spike loop (`WorldGen.cs:34069-34217`): `num2 * 1.1 * (1 +
+/// The spike loop (`WorldGen.cs:34434-34604`): `num2 * 1.1 * (1 +
 /// Next(-25, 26) * 0.01)` wooden spikes (232), placed on the room walls in
 /// `Next(3, 10)`-wide staircase runs — the vertical branch walks down to the
 /// floor, the horizontal one sideways, each run alternating the neighbour
 /// column and requiring solid neighbours on both sides. The drunk-world
-/// ×1.5 budget + second rows/columns (`:34065-34068`, `:34122-34207`) are
-/// W4-d108's claimed seed-branch scope — not re-landed here.
+/// ×1.5 budget and second rows/columns (`:34436-34438`, `:34497-34511`,
+/// `:34568-34582`) are implemented below.
 fn temple_spikes(world: &mut World, rooms: &[TempleRoom], b: Bounds, rng: &mut super::Rng) {
-    // `:34065-34068` (W4-d108 / M5-SEED): the drunk world's ×1.5 budget.
+    // `:34436-34438` (W4-d108 / M5-SEED): the drunk world's ×1.5 budget.
     let drunk = world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
     let num2 = rooms.len() as f64;
     let mut num92 = num2 * 1.1 * (1.0 + (rng.range(-25, 26) as f64) * 0.01);
@@ -1735,13 +1739,13 @@ fn temple_spikes(world: &mut World, rooms: &[TempleRoom], b: Bounds, rng: &mut s
                             flag6 = true;
                             if flip == 0 {
                                 spike_cell(world, num103, num104 - 1);
-                                // `:34122-34126`: the drunk second row.
+                                // `:34497-34501`: the drunk second row.
                                 if drunk {
                                     spike_cell(world, num103, num104 - 2);
                                 }
                             } else {
                                 spike_cell(world, num103, num104 + 1);
-                                // `:34132-34136`: the drunk second row.
+                                // `:34507-34511`: the drunk second row.
                                 if drunk {
                                     spike_cell(world, num103, num104 + 2);
                                 }
@@ -1772,7 +1776,10 @@ fn temple_spikes(world: &mut World, rooms: &[TempleRoom], b: Bounds, rng: &mut s
                         break;
                     }
                 }
-                if world.tile(x, num97).is_none() {
+                // The edge break leaves `x` at 0 / width-1 (in-world, still
+                // inactive), so retire whenever the scan did not land on an
+                // active tile — the vertical branch's convention (`:34463-34465`).
+                if !world.tile(x, num97).is_some_and(|t| t.active()) {
                     num92 -= 1.0;
                     continue;
                 }
@@ -1813,13 +1820,13 @@ fn temple_spikes(world: &mut World, rooms: &[TempleRoom], b: Bounds, rng: &mut s
                             flag6 = true;
                             if flip == 0 {
                                 spike_cell(world, num110 - 1, num111);
-                                // `:34193-34197`: the drunk second column.
+                                // `:34568-34572`: the drunk second column.
                                 if drunk {
                                     spike_cell(world, num110 - 2, num111);
                                 }
                             } else {
                                 spike_cell(world, num110 + 1, num111);
-                                // `:34203-34207`: the drunk second column —
+                                // `:34578-34582`: the drunk second column —
                                 // the C# writes `num110 - 2` here, NOT
                                 // `num110 + 2` (the copy-paste quirk in the
                                 // source); ported verbatim.
@@ -1848,7 +1855,7 @@ fn temple_spikes(world: &mut World, rooms: &[TempleRoom], b: Bounds, rng: &mut s
     let _ = b;
 }
 
-/// The primary spike write (`WorldGen.cs:34116` / `:34187`): `type = 232`
+/// The primary spike write (`WorldGen.cs:34491` / `:34562`): `type = 232`
 /// only — the floor cell is already active (`SolidTile` gates the loop), so
 /// the C# leaves its activity untouched.
 fn spike_type_cell(world: &mut World, x: i32, y: i32) {
@@ -1859,8 +1866,8 @@ fn spike_type_cell(world: &mut World, x: i32, y: i32) {
     world.tiles[i].kind = 232;
 }
 
-/// The alternating neighbour spike write (`WorldGen.cs:34120-34136` /
-/// `:34191-34207`): `type = 232` plus `active(true)`. The drunk-world second
+/// The alternating neighbour spike write (`WorldGen.cs:34495-34511` /
+/// `:34566-34582`): `type = 232` plus `active(true)`. The drunk-world second
 /// row/column lands with the `drunk` gate at the call sites (W4-d108 / M5-SEED).
 fn spike_cell(world: &mut World, x: i32, y: i32) {
     if !in_world(world, x, y, 0) {
@@ -1907,7 +1914,7 @@ fn solid_tile_p2(t: &Tile, spike_solid: bool) -> bool {
         && (t.flags & crate::tile::FLAG_INACTIVE) == 0
 }
 
-/// `WorldGen.SolidTile2(Tile)` (`WorldGen.cs:71253-71268`) under the window.
+/// `WorldGen.SolidTile2(int, int)` (`WorldGen.cs:71253-71270`) under the window.
 fn solid_tile2_p2(world: &World, x: i32, y: i32, spike_solid: bool) -> bool {
     let Some(t) = world.tile(x, y) else {
         // The `SolidTile2(int, int)` `catch` returns false (`:71265-71267`).
@@ -1921,7 +1928,7 @@ fn solid_tile2_p2(world: &World, x: i32, y: i32, spike_solid: bool) -> bool {
     }
     t.active()
         && td::TILE_SOLID.has(t.kind)
-        && t.slope() == 0
+        && ((td::SET_PLATFORMS.has(t.kind) && t.top_slope()) || t.slope() == 0)
         && !t.half_brick()
         && (t.flags & crate::tile::FLAG_INACTIVE) == 0
 }
@@ -1943,13 +1950,13 @@ fn solid_or_sloped_p2(world: &World, x: i32, y: i32, spike_solid: bool) -> bool 
         && (t.flags & crate::tile::FLAG_INACTIVE) == 0
 }
 
-/// `WorldGen.SolidTileAllowBottomSlope(i, j)` (`WorldGen.cs:70157-70180`)
+/// `WorldGen.SolidTileAllowBottomSlope(i, j)` (`WorldGen.cs:70928-70950`)
 /// under the window — the solid-or-solid-top test the pressure plates
-/// stand on. The platform frame branch never fires (no platform tiles in
-/// the temple), so the port keeps `!top_slope()`.
+/// stand on. A top-sloped platform still passes when its frame is a proper
+/// platform top frame (`:70941`).
 fn solid_allow_bottom_slope_p2(world: &World, x: i32, y: i32, spike_solid: bool) -> bool {
     if !in_world(world, x, y, 0) {
-        // The C#'s out-of-world read (`:70160-70163`).
+        // The C#'s out-of-world read (`:70932-70935`).
         return true;
     }
     let Some(t) = world.tile(x, y) else {
@@ -1960,7 +1967,8 @@ fn solid_allow_bottom_slope_p2(world: &World, x: i32, y: i32, spike_solid: bool)
     }
     t.active()
         && (td::TILE_SOLID.has(t.kind) || td::TILE_SOLID_TOP.has(t.kind))
-        && !t.top_slope()
+        && (!t.top_slope()
+            || (td::SET_PLATFORMS.has(t.kind) && crate::torch::platform_proper_top_frame(t.frame_x)))
         && !t.half_brick()
         && (t.flags & crate::tile::FLAG_INACTIVE) == 0
 }

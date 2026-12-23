@@ -1533,6 +1533,9 @@ pub(crate) struct DustPlayerSnap {
     pub vy: f32,
     pub wet: bool,
     pub center: Vec2,
+    /// `player.position - player.oldPosition` for this tick — the type-228/229/
+    /// 279 `customData is Player` follower (`Dust.cs:908-912`).
+    pub delta: Vec2,
 }
 
 impl Default for DustPlayerSnap {
@@ -1542,6 +1545,7 @@ impl Default for DustPlayerSnap {
             vy: 0.0,
             wet: false,
             center: Vec2::new(10.0, 21.0),
+            delta: Vec2::ZERO,
         }
     }
 }
@@ -1749,7 +1753,8 @@ pub(crate) fn tick(
 ///
 /// `npc_deltas[i]` is `Main.npc[i].position - Main.npc[i].oldPosition` for
 /// this tick — the type-272 `customData is NPC` follower (`Dust.cs:2405-2409`)
-/// reads it for dusts tagged through [`tr_core::particles::Dust::custom_npc`].
+/// and the type-31 NPC follower (`Dust.cs:1352-1356`) read it for dusts
+/// tagged through [`tr_core::particles::Dust::custom_npc`].
 pub(crate) fn tick_lit(
     pool: &mut tr_core::particles::DustPool,
     rng: &mut impl tr_core::particles::DustRng,
@@ -1836,15 +1841,21 @@ fn tick_with_light(
         |d: &mut tr_core::particles::Dust,
          rng: &mut _,
          spawns: &mut Vec<tr_core::dust_physics::DustChildSpawn>| {
-            // `Dust.cs:2405-2409` — the type-272 `customData is NPC` follower:
-            // `dust.position += npc.position - npc.oldPosition`. The tag is the
-            // `Main.npc` slot; the delta snapshot is this tick's displacement.
-            if d.dust_type == 272 {
+            // `Dust.cs:2405-2409` (type 272) / `:1352-1356` (type 31) — the
+            // `customData is NPC` follower: `dust.position += npc.position -
+            // npc.oldPosition`. The tag is the `Main.npc` slot; the delta
+            // snapshot is this tick's displacement.
+            if d.dust_type == 272 || d.dust_type == 31 {
                 if let Some(i) = d.custom_npc {
                     if let Some(delta) = npc_deltas.get(i) {
                         d.position += *delta;
                     }
                 }
+            }
+            // `Dust.cs:908-912` — the 229/228/279 `customData is Player`
+            // follower: `dust.position += player.position - player.oldPosition`.
+            if matches!(d.dust_type, 229 | 228 | 279) && d.custom_player {
+                d.position += player.delta;
             }
             let mut env = tr_core::dust_physics::DustPhysicsEnv {
                 world,

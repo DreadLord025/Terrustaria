@@ -549,16 +549,21 @@ pub fn completion_percent_world(bestiary: &WorldBestiary) -> f32 {
 /// portal — keep the kill provider; the digger 375 folds onto the
 /// TruffleWorm credit here, its own row stands for the sweep witness.)
 pub(crate) fn scan_world_for_critter_sights(app: &mut crate::app::App) {
-    let Some(p) = app.player.as_ref() else {
-        return;
-    };
-    // `HitboxForBestiaryNearbyCheck`: the box inflated 300 px per
-    // horizontal side, 200 per vertical side.
-    let (px, py) = (p.x as i32 - 300, p.y as i32 - 200);
-    let (pw, ph) = (
+    // `ScanWorldForFinds` (`NPCWasNearPlayerTracker.cs:103-113`): the
+    // `HitboxForBestiaryNearbyCheck` box of every ACTIVE player
+    // (`Player.cs:3300-3307`: the int hitbox inflated 300 px per horizontal
+    // side, 200 per vertical side) — the local player plus the remote peers.
+    let mut boxes: Vec<(i32, i32, i32, i32)> = Vec::with_capacity(1 + app.remote_players.len());
+    let (bw, bh) = (
         crate::player::WIDTH as i32 + 600,
         crate::player::HEIGHT as i32 + 400,
     );
+    if let Some(p) = app.player.as_ref() {
+        boxes.push((p.x as i32 - 300, p.y as i32 - 200, bw, bh));
+    }
+    for peer in app.remote_players.values() {
+        boxes.push((peer.x as i32 - 300, peer.y as i32 - 200, bw, bh));
+    }
     let mut found: Vec<&'static str> = Vec::new();
     for n in &app.npcs {
         if n.hp <= 0 {
@@ -578,7 +583,10 @@ pub(crate) fn scan_world_for_critter_sights(app: &mut crate::app::App) {
         let (nw, nh) = n.size();
         let (nx, ny) = (n.x as i32, n.y as i32);
         // XNA `Rectangle.Intersects` — half-open on both axes.
-        if !(nx < px + pw && nx + nw as i32 > px && ny < py + ph && ny + nh as i32 > py) {
+        let near = boxes.iter().any(|&(px, py, pw, ph)| {
+            nx < px + pw && nx + nw as i32 > px && ny < py + ph && ny + nh as i32 > py
+        });
+        if !near {
             continue;
         }
         // `NPCWasNearPlayerTracker.RegisterWasNearby` (`:32-41`) keys

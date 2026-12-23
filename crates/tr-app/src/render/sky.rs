@@ -20,7 +20,7 @@ use super::BgTex;
 use super::bg::{
     FrontLayer, bg_offsets, bg_scale_adjust, draw_background, draw_bg_layer, draw_bg_layer_shifted,
     draw_bg_layer_x,
-    draw_front_trees, forest_173_frame_id, forest_layers, front_layers, ieee_remainder,
+    draw_front_trees, forest_173_frame_id, forest_layers, front_layers, ieee_remainder_f64,
     layer_y_offset, mushroom_tint, push_screen, push_screen_rot,
 };
 use crate::app::next_rand;
@@ -1305,17 +1305,19 @@ fn draw_hallow_holy_pair(
     let Some(far) = sky.hallow_holy_far else {
         return;
     };
-    // `:61121-61132`: num11 0.17, num12 = 1.1 * num4 (num4 = 2), num14
-    // 900 (1100 when `hallowBG == 3`), num16 = (int)(2100 * num12 * 1.05).
-    let num11 = 0.17f32;
+    // `:61121-61132`: num11 0.17 (double), num12 = 1.1 * num4 (num4 = 2), num14
+    // 900 (1100 when `hallowBG == 3`), num16 = (int)((double)(2100f * num12) * 1.05),
+    // num17 = (int)(0.0 - Math.IEEERemainder((double)screenPosition.X * num11, num16)
+    // - (double)(num16 / 2)) — the multiply and remainder run in f64.
+    let num11 = 0.17f64;
     let num12 = 1.1f32 * 2.0;
     let num14 = if world.surface_bg_style(4) == 3 { 1100.0 } else { 900.0 };
     let mut num15 = magic * 1400.0 + num14 + sc_adj + mountain_hack;
-    let num16 = (2100.0 * num12 * 1.05) as i32;
+    let num16 = ((2100.0f32 * num12) as f64 * 1.05) as i32;
     let screen_left = camera.x - screen.x * 0.5 / zoom;
     let mut num17 = (0.0
-        - ieee_remainder(screen_left * num11, num16 as f32)
-        - (num16 / 2) as f32) as i32 as f32;
+        - ieee_remainder_f64(screen_left as f64 * num11, num16 as f64)
+        - (num16 / 2) as f64) as i32 as f32;
     // `:61134-61138`: `if (gameMenu) { num15 = 230 + pushBGTopHack; num17 -= 500; }`
     // — the front end pins the pair's top and shifts its phase half a stride.
     if game_menu {
@@ -1782,9 +1784,10 @@ pub(crate) fn draw_sky(
                 continue;
             }
             let v = ((n3 as f64 * 1.4) as i32).min(255) as u8;
-            // `:64802`: `color *= starOpacity` — XNA's byte multiply.
+            // `:64802`: `color *= starOpacity` — XNA's byte multiply over the
+            // `default` Color (R/G/B assigned, alpha stays 0: `:64782`, `:64799-64802`).
             let vb = ((v as f32 * star_opacity) as i32) as u8;
-            let mut color = [vb, vb, vb, vb];
+            let mut color = [vb, vb, vb, 0];
             // `:64803-64827`: the shimmer recolour — one channel per index
             // class scales by twinkle² (the `1 - num*0` factor is a no-op),
             // lerped by the shimmer alpha; the natural pass then scales by
@@ -1843,11 +1846,11 @@ pub(crate) fn draw_sky(
                 }
             }
             // `Main.cs:64888`: `tex.Size() * scale * twinkle`, rotated about
-            // the centre. The decompile builds the colour from `default`
-            // and assigns only R/G/B (`:64799-64802`) — a zero alpha would
-            // make every star invisible under the port's blend, so the
-            // port draws them at the computed brightness with the byte
-            // alpha the `color *=` chain produces (see ANALYSIS.md).
+            // the centre. The decompile builds the colour from `default` and
+            // assigns only R/G/B (`:64799-64802`), so alpha stays 0: under the
+            // premultiplied `AlphaBlend` (One, OneMinusSrcAlpha) a zero-alpha
+            // tint leaves the destination untouched and ADDS the tinted star
+            // rgb, exactly like XNA's `BlendState.AlphaBlend`.
             let k = s.scale * s.twinkle;
             push_screen_rot(
                 r,
@@ -2193,6 +2196,11 @@ pub(crate) fn draw_sky(
     // per-column gradient used to hang a dark "wall" underneath every player-placed
     // row of blocks.)
     if !crate::env::no_bg() && !skip_underground_background {
+        // `Main.offScreenRange` / `drawOffset` (`Main.cs:54279`): the live pad
+        // follows `drawToScreen` (`ReleaseTargets` zeroes it) and the
+        // `InitTargets` clamp against `_renderTargetMaxSize`.
+        let off_screen_range =
+            crate::render::bg::live_offscreen_range(screen, r.draw_to_screen());
         draw_background(
             r,
             camera,
@@ -2213,6 +2221,7 @@ pub(crate) fn draw_sky(
             shimmer_alpha,
             background_enabled,
             global_brightness,
+            off_screen_range,
         );
     }
 
@@ -2450,6 +2459,10 @@ pub(crate) fn draw_surface_bg(
     // the pushes map `local` to `origin + scale * local` (the logical layout
     // stays in `view_top` / `screen_logical`), so the push triple is derived
     // from the override; the live frame keeps the passed camera/zoom/screen.
+    // `Main.GetBackgroundCounter` (`Main.cs:62946-62953`): the main menu drives
+    // every animated sheet and the 173 frame from `GlobalTimeWrappedHourly * 40`
+    // instead of the (static) `GameUpdateCount`.
+    let counter = crate::render::bg::background_counter(game_menu, global_time, counter);
     let screen_logical = logical_screen(screen, zoom);
     let view_top = camera.y - screen.y * 0.5 / zoom;
     let origin = camera - screen * 0.5 / zoom;
@@ -5009,7 +5022,7 @@ mod j5_sky_fix_tests {
                 );
                 // The pre-fix expression (missing the extra `- num10`) is the
                 // bug the reviewer flagged.
-                let old = (-ieee_remainder(phase, num10) - num10 / 2.0) as i32 as f32 + shift;
+                let old = (-crate::render::bg::ieee_remainder(phase, num10) - num10 / 2.0) as i32 as f32 + shift;
                 if old > 0.0 {
                     old_can_start_positive = true;
                 }
@@ -5244,5 +5257,24 @@ mod j5_sky_fix_tests {
             0.0,
         );
         assert!((dusk.x - 2004.0).abs() < 1e-2, "dusk x {}", dusk.x);
+    }
+
+    /// c20545/c20546 — the hallow holy-tile pair's phase (`Main.cs:61121-61132`)
+    /// computes `(double)screenPosition.X * 0.17` and `Math.IEEERemainder` in
+    /// f64 with `num16 = (int)((double)(2100f * num12) * 1.05)` = 4851. At the
+    /// large world X 100002.9609375 the f32 form truncates to -22 while the
+    /// C# f64 form gives -21.
+    #[test]
+    fn hallow_phase_uses_double_ieee_remainder() {
+        let num16 = 4851i32;
+        let screen_left = 100002.9609375f32;
+        let phase = (0.0
+            - ieee_remainder_f64(screen_left as f64 * 0.17, num16 as f64)
+            - (num16 / 2) as f64) as i32 as f32;
+        assert_eq!(phase, -21.0);
+        let old = (0.0
+            - crate::render::bg::ieee_remainder(screen_left * 0.17f32, num16 as f32)
+            - (num16 / 2) as f32) as i32 as f32;
+        assert_eq!(old, -22.0, "the pre-fix f32 phase drifts 1 px");
     }
 }

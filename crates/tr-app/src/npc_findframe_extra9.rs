@@ -39,24 +39,23 @@
 //!   is FIXED this slice.
 //!
 //! The EXCLUDED faithful arms (the verdict table's cites): 464
-//! CrimsonBunny (`NPC.cs:76851-76904`, the e8 443 bunny twin), 465
-//! CrimsonGoldfish (`:74181-74226`, the d44 fish twin), 466 Psycho
-//! (`:75466-75531`), 468 DrManFly (`:71516-71577`, the f26 481
-//! ladder twin), 469 ThePossessed (`:75665-75732`), 470
-//! CrimsonPenguin (`:76395-76456`, the d47 168 twin) — all d40
+//! CrimsonBunny (`NPC.cs:77808-77856`, the e8 443 bunny twin), 465
+//! CrimsonGoldfish (`:75134-75174`, the d44 fish twin), 466 Psycho
+//! (`:76418-76483`), 468 DrManFly (`:72434-72495`, the f26 481
+//! ladder twin), 469 ThePossessed (`:76617-76684`), 470
+//! CrimsonPenguin (`:77347-77408`, the d47 168 twin) — all d40
 //! inline arms line-for-line faithful; 489 BloodZombie / 490
 //! Drippler — OUR faithful S1-D-3z arms (`npc.rs:6418`/`:6460`);
 //! 491 PirateShip / 493 LunarTowerStardust — NO FindFrame case
 //! label, npcFrameCount 1 (`Main.cs:2047`), the row-0 pins
 //! correct-by-construction (the 478 MothronEgg / tower precedent).
 //!
-//! Shape: 463/467/472 are d40 roster kinds (NOT in this branch's
-//! `NpcKind`) — their machines land as pure functions over a small
+//! Shape: the machines land as pure functions over a small
 //! [`FrameState`]/[`FrameInput`] pair (the extra-8 precedent); the
-//! wiring seam is [`find_frame_kind_extra9`] and the roster merge
-//! copies row/counter/sprite_dir/rotation/direction out and back.
-//! 471/492 ARE our kinds — their `npc.rs` find_frame arms delegate
-//! here THIS slice (the 439-fix bridge shape). No arm draws
+//! wiring seam is [`find_frame_kind_extra9`] and `npc.rs`'s
+//! `find_frame_extra9_dispatch` copies row/counter/sprite_dir/
+//! rotation/direction out and back (live for 463/467/471/472; the
+//! 492 bridge delegates its row). No arm draws
 //! `Main.rand` — verified mechanically per cited range (the
 //! humanoid group's town pose zones with their chat-bubble draws
 //! are the documented skip; the 463 fighter never enters them).
@@ -72,7 +71,7 @@
 //! Deliberate skips (recorded in docs/ANALYSIS.md "W4-f27 FindFrame
 //! extra wave 9"):
 //! * the sphere's `IsABestiaryIconDummy` disjunct + reset
-//!   (`NPC.cs:75070`/`:75081-75084`) — a display-only dummy path,
+//!   (`NPC.cs:76020`/`:76031-76034`) — a display-only dummy path,
 //!   the port has no bestiary-dummy NPC entity (the extra-7/8
 //!   precedent);
 //! * the humanoid group's town `ai[0]` sit/talk/attack pose zones
@@ -430,7 +429,7 @@ mod tests {
     }
 
     /// The frame-count table agrees with the port's verbatim
-    /// `NPC_FRAME_COUNT` (`Main.cs:67082` initializer cross-check).
+    /// `NPC_FRAME_COUNT` (`Main.cs:2047` initializer cross-check).
     #[test]
     fn f27s9_frame_counts_match_the_port_table() {
         let table = crate::render::entities::NPC_FRAME_COUNT;

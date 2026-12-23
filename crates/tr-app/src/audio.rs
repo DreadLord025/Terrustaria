@@ -495,7 +495,7 @@ const SFX_CUES: &[(&str, u32)] = &[
     // (`LegacySoundPlayer.cs:239`, case 25 `:963-968`).
     // W4-d79 — the Moon Lord crash cry's single-instance slot
     // (`SoundInstanceMoonlordCry`, `LegacySoundPlayer.cs:82`/:301, case 41
-    // `:1369-1375`): `SoundID.MoonLord = 41` (`SoundID.cs:104`). The case
+    // `:1380-1386`): `SoundID.MoonLord = 41` (`SoundID.cs:104`). The case
     // re-creates from `SoundNpcKilled[10]` — the SAME `Sounds/NPC_Killed_10`
     // asset the case-4 death family loads (`:251`), so the bank resolves the
     // cry through that name; the dedicated `Moonlord_Cry` row pins the case
@@ -3957,9 +3957,9 @@ impl Audio {
         // positioned walk; the cry's custom volume replaces `num2` AFTER the
         // gate decides audibility.
         let playback = sound::play_sound(41, x, y, self.listener, 1.0)?;
-        // `:1373` — the one pitch draw, only past the gate.
+        // `:1384` — the one pitch draw, only past the gate.
         let pitch = (rng.next_range(-10, 11) as f32 * 0.01).clamp(-1.0, 1.0);
-        // `:1371` — the player-distance volume override.
+        // `:1382` — the player-distance volume override.
         let dx = x - player_pos.0;
         let dy = y - player_pos.1;
         let volume = 1.0 / (1.0 + (dx * dx + dy * dy).sqrt());
@@ -3967,7 +3967,7 @@ impl Audio {
         // The custom-volume emit: resample for the pitch, pan from the gate,
         // the cry's own falloff (NOT `prepared.volume`).
         let sink = self.emit_custom_volume("Moonlord_Cry", volume, playback.pan, pitch);
-        // `:1370` — the slot overwrites WITHOUT a Stop (detach the old cry).
+        // `:1381` — the slot overwrites WITHOUT a Stop (detach the old cry).
         if let Some(old) = self.moonlord_cry_slot.take() {
             old.detach();
         }
@@ -3988,9 +3988,9 @@ impl Audio {
     /// quiet-ambient/menu-muted drip still draws its pitch at volume 0;
     /// the TOP `soundVolume == 0` gate `:369` still refuses it draw-free).
     /// Past the gate ONE `Main.rand.Next(-30, 31) * 0.01` pitch draw
-    /// (`:1356`) rides the caller's `UpdateGores` stream; the slot
-    /// overwrites WITHOUT a Stop (`:1353` — the no-Stop family) at
-    /// `num2 * 0.5` volume (`:1354`, the gate's `volume_scale`).
+    /// (`:1367`) rides the caller's `UpdateGores` stream; the slot
+    /// overwrites WITHOUT a Stop (`:1364-1368` — the no-Stop family) at
+    /// `num2 * 0.5` volume (`:1365`, the gate's `volume_scale`).
     /// Returns the cue; `None` when the gate refused (no pitch draw).
     pub fn play_drip(
         &mut self,
@@ -4015,10 +4015,10 @@ impl Audio {
         if !(0..3).contains(&style) {
             return None;
         }
-        // `:1356` — the one pitch draw, only past the gate.
+        // `:1367` — the one pitch draw, only past the gate.
         let pitch = (rng(-30, 31) as f32 * 0.01).clamp(-1.0, 1.0);
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        // `:1354` — the 0.5 factor rode the gate's `volume_scale` (the
+        // `:1365` — the 0.5 factor rode the gate's `volume_scale` (the
         // C# `num2 * 0.5f` on the post-gate volume); emit at it directly.
         let sink = self
             .emit_custom_volume(cue, playback.volume, playback.pan, pitch)
@@ -6547,7 +6547,7 @@ impl Audio {
     }
 
     /// `SoundEngine.StopTrackedSounds` (`SoundEngine.cs:159-165` →
-    /// `SoundPlayer.StopAll`, `SoundPlayer.cs:79-86`): every tracked
+    /// `SoundPlayer.StopAll`, `SoundPlayer.cs:91-99`): every tracked
     /// instance stops and the pool clears. The `!Main.dedServ &&
     /// IsAudioSupported` gate is the port's always-true stand-in (the
     /// headless pool still tracks entries). Called by `SaveAndQuit`
@@ -7931,18 +7931,17 @@ impl MusicSystem {
             };
             return;
         }
-        // `:12807-12809` (W4-f33): the Torch God minigame — track 101, ABOVE
-        // the boss-flag ladder (the C# order: credits-roll 89, then this,
-        // then the bosses). The credits-roll arm is FIRST (`:12803-12806`).
+        // `:12803-12809` (W4-f33, AUDIT-4 c3991/c3992): CreditsRoll 89 and the
+        // Torch God minigame 101 are arms of the SAME else-if chain as the
+        // world ladder — not early returns — so the moon-event tail
+        // (`:13247-13254`) still overrides them to 30/32 when it applies.
         if env.credits_roll {
             self.new_music = 89;
-            return;
-        }
-        if env.in_torch_god_minigame {
+        } else if env.in_torch_god_minigame {
             self.new_music = 101;
-            return;
+        } else {
+            self.decide_world_music(env, rand);
         }
-        self.decide_world_music(env, rand);
         // `:13247-13254` — the moon-event tail: two plain `if`s AFTER the
         // whole else-if chain, so the event tracks override EVERY world
         // pick including the bosses (the pumpking/ice-queen fight music
@@ -7993,10 +7992,23 @@ impl MusicSystem {
             self.new_music = 87;
             return;
         }
-        // `:11967-12129`, `:12150-12217` — the boss scan's type table
-        // (AUDIT-3 c0460: the per-type pick, not the generic 81).
+        // `:11967-12068`, `:12150-12217` — the TOW boss scan's own type table
+        // (`num2` slot → track, AUDIT-4 c3993): the normal-ladder
+        // `boss_music` track is NOT invertible (Destroyer segments 135/136
+        // and Skeletron Prime arms 128-131 share their head's normal track
+        // but have no TOW case → generic 81 if `boss` else skipped).
+        if let Some(tow) = env.tow_boss_music {
+            self.new_music = tow;
+            return;
+        }
         if let Some(boss) = env.boss_music {
-            self.new_music = tow_boss_music(boss);
+            // Test/legacy fallback only: production always feeds
+            // `tow_boss_music` from the scan.
+            self.new_music = if boss == GENERIC_BOSS_MUSIC {
+                81
+            } else {
+                tow_boss_track(1)
+            };
             return;
         }
         // `Main.cs:12039-12056`, `:12158-12217`: every invasion group
@@ -8976,6 +8988,7 @@ fn env(day: bool) -> MusicEnv {
         underground_strict: false,
         rain: false,
         boss_music: None,
+        tow_boss_music: None,
         clock: 27000.0,
         eclipse: false,
         in_torch_god_minigame: false,
@@ -9130,7 +9143,7 @@ mod tests {
     }
 
     /// S1-E-21g — the roar plays are stream-NEUTRAL: case 15
-    /// (`LegacySoundPlayer.cs:826-842`) and case 36 (`:1309-1325`) draw
+    /// (`LegacySoundPlayer.cs:826-842`) and case 36 (`:1320-1336`) draw
     /// nothing from `Main.rand` and no NextFloat — the attenuation gate
     /// is the only refusal, and the style-4 remap picks `Roar_1`.
     #[test]
@@ -9187,8 +9200,8 @@ mod tests {
     }
 
     /// `WorldGen.StopWaterfallAmbienceAudio` (`WorldGen.cs:6635-6645`) +
-    /// `StopTrackedSounds` (`:6646`/`:6715` → `SoundPlayer.StopAll`,
-    /// `SoundPlayer.cs:79-86`): the sentinel pair stops BOTH liquid
+    /// `StopTrackedSounds` (`:6592`/`:6661` → `SoundPlayer.StopAll`,
+    /// `SoundPlayer.cs:91-99`): the sentinel pair stops BOTH liquid
     /// channels draw-free and the tracked pool empties. Headless there is
     /// no sink, so the stop count is the witness seam; a tracked entry
     /// registered through the test cue proves the pool drain. (The
@@ -9501,8 +9514,8 @@ mod tests {
         assert_eq!(rng.peek(), peek, "the inaudible play is draw-free");
     }
 
-    /// W4-d79 — the Moon Lord crash cry (case 41, `LegacySoundPlayer.cs:1369-
-    /// 1375`): the SINGLE_SLOT_CUES audit's one missing single-instance field
+    /// W4-d79 — the Moon Lord crash cry (case 41, `LegacySoundPlayer.cs:1380-
+    /// 1386`): the SINGLE_SLOT_CUES audit's one missing single-instance field
     /// (`SoundInstanceMoonlordCry`, `:82`). ONE `Next(-10, 11)` pitch draw
     /// past the attenuation gate, the player-distance volume override, the
     /// no-Stop slot overwrite. The bank row resolves to id 41 and aliases the
@@ -9516,7 +9529,7 @@ mod tests {
         assert!(SFX_CUES.iter().any(|(c, _)| *c == "Moonlord_Cry"));
         let mut rng = UnifiedRandom::new(7);
         let mut witness = UnifiedRandom::new(7);
-        let _ = witness.next_range(-10, 11); // `:1373`
+        let _ = witness.next_range(-10, 11); // `:1384`
         assert_eq!(
             audio.play_moonlord_cry(0.0, 0.0, (0.0, 0.0), &mut rng),
             Some("Moonlord_Cry")
@@ -9570,7 +9583,7 @@ mod tests {
         assert_eq!(sound_type("Drip_2"), 39);
         let mut rng = UnifiedRandom::new(7);
         let mut witness = UnifiedRandom::new(7);
-        let _ = witness.next_range(-30, 31); // `:1356`
+        let _ = witness.next_range(-30, 31); // `:1367`
         assert_eq!(
             audio.play_drip(0.0, 0.0, 1, &mut |lo, hi| rng.next_range(lo, hi)),
             Some("Drip_1")
@@ -9713,7 +9726,7 @@ mod tests {
     }
 
     /// W4-e19 aether census — the ZoneShimmer music gate (`Main.cs:12931-12934`,
-    /// `MusicID.Aether = 91`, `MusicID.cs:200`): the shimmer zone beats the
+    /// `MusicID.Aether = 91`, `MusicID.cs:194`): the shimmer zone beats the
     /// town/sandstorm/underworld/biome tail but loses to the eclipse and the
     /// boss scan. The TOW ladder's 72 (`Main.cs:12234-12237`) runs through
     /// `decide_tow_music` on a drunk world (`Main.cs:11358-11377`, ported)
@@ -9729,7 +9742,7 @@ mod tests {
         e.jungle = true;
         m.decide_new_music(e);
         assert_eq!(m.new_music, 91, "the aether beats the tail");
-        // The eclipse outranks it (`:12911` before `:12919`).
+        // The eclipse outranks it (`:12911` before `:12931`).
         let mut m = system();
         let mut e = env(true);
         e.shimmer = true;
@@ -9859,7 +9872,7 @@ mod tests {
         let mut m = system();
         m.decide_new_music(env(false));
         assert_eq!(m.new_music, 3);
-        // Day rain: the morning split on the clock (`:12940-12947`).
+        // Day rain: the morning split on the clock (`:13199-13206`).
         let mut m = system();
         let mut e = env(true);
         e.rain = true;
@@ -9870,7 +9883,7 @@ mod tests {
         let mut m = system();
         m.decide_new_music(e);
         assert_eq!(m.new_music, 19);
-        // The windy-day override rides AFTER the 1/18 pick (`:13149`).
+        // The windy-day override rides AFTER the 1/18 pick (`:13226-13229`).
         let mut m = system();
         let mut e = env(true);
         e.windy_music = true;
@@ -9879,12 +9892,57 @@ mod tests {
     }
 
     #[test]
+    fn c4009_c4010_the_remix_blood_moon_arms_in_both_ladders() {
+        // `Main.cs:12927-12930` (world ladder -> 2): below the underworld
+        // line and `Center.X/16` inside `maxTilesX*0.37+50 .. maxTilesX*0.63`.
+        let mut m = system();
+        let mut e = env(false);
+        e.remix_world = true;
+        e.blood_moon = true;
+        e.underworld = true;
+        e.max_tiles_x = 4200.0;
+        e.center_x = 2000.0 * 16.0;
+        m.decide_new_music(e);
+        assert_eq!(m.new_music, 2);
+        // Outside the band the underworld track 36 wins.
+        let mut m = system();
+        e.center_x = 100.0 * 16.0;
+        m.decide_new_music(e);
+        assert_eq!(m.new_music, 36);
+        // `Main.cs:12923-12926`: the depth arm (raw `rockLayer*16`) -> 2.
+        let mut m = system();
+        let mut e = env(false);
+        e.remix_world = true;
+        e.blood_moon = true;
+        e.center_y = 2100.0;
+        m.decide_new_music(e);
+        assert_eq!(m.new_music, 2);
+        // The TOW ladder (`Main.cs:12226-12233`): depth -> 79, X band -> 79.
+        let mut m = system();
+        let mut e = env(false);
+        e.remix_world = true;
+        e.blood_moon = true;
+        e.center_y = 2100.0;
+        m.decide_tow_music(e);
+        assert_eq!(m.new_music, 79);
+        let mut m = system();
+        let mut e = env(false);
+        e.remix_world = true;
+        e.blood_moon = true;
+        e.underworld = true;
+        e.max_tiles_x = 4200.0;
+        e.center_x = 2000.0 * 16.0;
+        m.decide_tow_music(e);
+        assert_eq!(m.new_music, 79);
+    }
+
+    #[test]
     fn the_music_box_overrides_the_whole_ladder() {
         // `Main.cs:11379+`: the box chain sits behind `DecideOnNewMusic`,
         // so a playing box beats the boss/eclipse/biome arms. A silent box
         // does NOT zero the pick here — it only starts the 240-frame
         // `_musicSilencerCounter` ramp in `update` (L9-1). The box id 85 →
-        // the credits track 89 (`SceneMetrics.cs:349`'s CanPlayCreditsRoll
+        // the credits track 89 (`SceneMetrics.cs:350`'s CanPlayCreditsRoll
         // trigger).
         let mut m = system();
         let mut e = env(true);
@@ -13827,45 +13885,60 @@ mod tests_module_scope {
         assert_eq!(m.music_fade[1], 0.5);
     }
 
-    /// AUDIT-3 c0460 — the TOW boss per-type table (`Main.cs:11967-12038`,
-    /// `:12061-12064`, `:12072-12125`, `:12150-12217`) keyed through the
-    /// normal-ladder track (`boss_music_track`).
+    /// AUDIT-3 c0460 — the TOW boss per-type table (`Main.cs:11967-12068`,
+    /// `:12072-12125`, `:12150-12217`). AUDIT-4 c3993: keyed by the NPC type
+    /// (`num2` slot), not the normal-ladder track — the Skeletron Prime arms
+    /// 128-131 and Destroyer segments 135-136 have no TOW case and are not
+    /// `boss`, so they are skipped, never 80.
     #[test]
     fn c0460_tow_boss_music_follows_the_type_table() {
         use tr_core::unified_random::UnifiedRandom;
         let cases = [
-            (99u32, 81u32), // EoW 13/14/15 -> num2 1
-            (13, 81),       // Brain 266 -> 1
-            (96, 81),       // Queen Bee 222 -> 1
-            (104, 81),      // Skeletron 35/36: no TOW case -> generic boss
-            (93, 81),       // King Slime 50 -> generic boss
-            (5, 81),        // GENERIC_BOSS_MUSIC -> generic boss
-            (12, 87),       // WoF 113/114 -> num2 3
-            (97, 80),       // Twins 125/126 -> 2
-            (92, 80),       // Destroyer 134 -> 2
-            (98, 80),       // Skeletron Prime 127 -> 2
-            (17, 80),       // Golem 245 -> 2
-            (94, 80),       // Cultist 439 -> 2
-            (56, 80),       // Queen Slime 657 -> 13
-            (57, 80),       // Empress 636 -> 14
-            (58, 80),       // Fishron 370 -> 15
-            (90, 80),       // Deerclops 668 -> 16
-            (24, 85),       // Plantera 262..264 -> 6
-            (38, 84),       // Moon Lord 398 -> 7
-            (34, 83),       // DD2 422/493/507/517 -> 10
+            (13, true, 81u32),  // EoW 13/14/15 -> num2 1
+            (266, true, 81),    // Brain 266 -> 1
+            (222, true, 81),    // Queen Bee 222 -> 1
+            (35, true, 81),     // Skeletron 35: no TOW case -> generic boss
+            (36, false, 0),     // Skeletron hand 36: no case, not boss -> skip
+            (50, true, 81),     // King Slime 50 -> generic boss
+            (113, true, 87),    // WoF 113/114 -> num2 3
+            (125, true, 80),    // Twins 125/126 -> 2
+            (134, true, 80),    // Destroyer head 134 -> 2
+            (127, true, 80),    // Skeletron Prime head 127 -> 2
+            (128, false, 0),    // Skeletron Prime arm 128 -> skipped
+            (131, false, 0),    // Skeletron Prime arm 131 -> skipped
+            (135, false, 0),    // Destroyer segment 135 -> skipped
+            (136, false, 0),    // Destroyer segment 136 -> skipped
+            (245, true, 80),    // Golem 245 -> 2
+            (439, true, 80),    // Cultist 439 -> 2
+            (657, true, 80),    // Queen Slime 657 -> 13
+            (636, true, 80),    // Empress 636 -> 14
+            (370, true, 80),    // Fishron 370 -> 15
+            (668, true, 80),    // Deerclops 668 -> 16
+            (262, true, 85),    // Plantera 262..264 -> 6
+            (398, true, 84),    // Moon Lord 398 -> 7
+            (422, true, 83),    // DD2 422/493/507/517 -> 10
         ];
-        for (normal, tow) in cases {
-            assert_eq!(tow_boss_music(normal), tow, "normal track {normal}");
+        for (kind, boss, tow) in cases {
+            let got = tow_boss_slot(kind, boss, false, false)
+                .map(tow_boss_track)
+                .unwrap_or(0);
+            assert_eq!(got, tow, "TOW type {kind} boss {boss}");
         }
+        // The remix+getGood override re-slots the heads to 17 -> 81.
+        assert_eq!(
+            tow_boss_slot(127, true, false, true).map(tow_boss_track),
+            Some(81)
+        );
         // Through the drunk-world TOW ladder.
         let mut rng = UnifiedRandom::new(1);
-        for (normal, tow) in [(38u32, 84u32), (24, 85), (12, 87), (34, 83), (97, 80), (5, 81)] {
+        for (tow, want) in [(84u32, 84u32), (85, 85), (87, 87), (83, 83), (80, 80), (81, 81)] {
             let mut m = system();
             let mut e = env(true);
             e.drunk = true;
-            e.boss_music = Some(normal);
+            e.tow_boss_music = Some(tow);
+            e.boss_music = Some(93);
             m.decide_ladder(e, &mut rng);
-            assert_eq!(m.new_music, tow, "TOW ladder boss normal {normal}");
+            assert_eq!(m.new_music, want, "TOW ladder boss {tow}");
         }
     }
 

@@ -84,8 +84,9 @@ pub struct BestiaryUi {
     /// `_filteringGrid.Parent != null`, `:396`/`:408`).
     pub options: OptionsGrid,
     /// `_sortingGrid._currentSelected` (`UIBestiarySortingOptionsGrid.cs:18`)
-    /// — the last clicked STEP index (not the prioritized one: a re-click
-    /// falls back to `_defaultStepIndex` 0 while this stays the clicked id).
+    /// — set to the post-fallback value (`_currentSelected = num`, `:109`):
+    /// a re-click of the selected step sets it to `_defaultStepIndex` 0, so
+    /// the next click of the same button selects it again.
     pub sort_selected: i32,
     /// The wrapped search bar (`:103-112`) — the Blue theme, the
     /// `UI.PlayerNameSlot` placeholder (`UIWrappedSearchBar.cs:80`).
@@ -148,6 +149,16 @@ pub struct BestiaryUi {
     /// The live active NPCs' `type` ids — `NPC.AnyNPCs(type)`
     /// (`NPC.cs:91133-91143`), read by the getGoodWorld tweaks.
     pub live_npcs: Vec<i32>,
+    /// `Main.netMode` (`NPC.GetActivePlayerCount`, `NPC.cs:18540-18555`):
+    /// 0 singleplayer, 1 client, 2 host.
+    pub net_mode: i32,
+    /// The `(active, ghost)` player slots `NPC.GetActivePlayerCount` sweeps
+    /// for the Expert+ player-count boss scaling: the local player (when
+    /// loaded) plus the remote mirrors.
+    pub player_slots: Vec<(bool, bool)>,
+    /// The live world snapshot the drop-row `ShouldShowItem` /
+    /// `CanShowItemDropInUI` gate reads (`ItemDropBestiaryInfoElement.cs:31-46`).
+    pub drop_world: bf::DropUiWorld,
     /// `InputPointerCache.LastDown` for the left button (`UserInterface.cs:19`):
     /// the element the press latched; the release dispatches its
     /// `OnLeftClick` only while the pointer is still inside it (`:247-256`).
@@ -179,6 +190,9 @@ impl Default for BestiaryUi {
             downed_plant_boss: false,
             get_good_world: false,
             live_npcs: Vec::new(),
+            net_mode: 0,
+            player_slots: Vec::new(),
+            drop_world: bf::DropUiWorld::default(),
             click_left: None,
             click_right: None,
         }
@@ -217,6 +231,7 @@ impl BestiaryUi {
         }
         let available = self.filter_available;
         self.filterer.active.retain(|&i| available.get(i).copied().unwrap_or(false));
+        self.filterer.drop_world = self.drop_world;
         self.working = bf::working_set_with_scaling(
             tracker,
             &self.filterer,
@@ -226,9 +241,10 @@ impl BestiaryUi {
                 hard_mode: self.hard_mode,
                 get_good_world: self.get_good_world,
                 downed_plant_boss: self.downed_plant_boss,
-                net_mode: 0,
+                net_mode: self.net_mode,
             },
             &self.live_npcs,
+            &self.player_slots,
         );
         let capacity = grid_capacity(screen);
         self.at = layout::fix_grid_range(self.at, 0, capacity, self.working.len());
@@ -303,10 +319,9 @@ impl BestiaryUi {
     /// `UIBestiaryTest.FillBestiarySpaceWithEntries` (`UIBestiaryTest.cs:338-346`,
     /// call at `:342`), reached from `UpdateBestiaryContents` (`:436-443`) /
     /// `Recalculate` (`:353-356`), never from `OffsetLibraryByPages` — a page
-    /// turn keeps the selected entry and the info-page scroll. NOTE (c2418):
-    /// the Back/Forward click arms in `app/clicks.rs` still clear
-    /// `bestiary_selected`/`info_scroll`/`info_scroll_drag` after this call;
-    /// that cross-file fix is pending.
+    /// turn keeps the selected entry and the info-page scroll (c2418: the
+    /// Back/Forward click arms in `app/clicks.rs` just call `page`, no
+    /// deselect).
     pub fn page(&mut self, pages: i64, screen: Vec2) {
         let capacity = grid_capacity(screen);
         self.at =
@@ -566,10 +581,7 @@ pub fn sort_step_at(screen: Vec2, mouse: Vec2) -> Option<usize> {
 /// only AVAILABLE filters carry a click handler (`UpdateAvailability:94-105`
 /// — the unavailable `-2` buttons never append `ClickOption`, `:119-147`).
 ///
-/// The Back/Forward click path in `app/clicks.rs` still calls the live
-/// [`filter_at_cursor`] below; it must switch to this snapshot helper (a
-/// cross-file change outside F539's files).
-#[allow(dead_code)] // the clicks.rs call-site switch is the cross-file half of c2419
+/// `app/clicks.rs` calls this snapshot helper for filter clicks (c2419).
 pub fn filter_at_cursor_cached(screen: Vec2, mouse: Vec2, ui: &BestiaryUi) -> Option<usize> {
     (0..bf::FILTER_COUNT).find(|&i| {
         super::in_rect(mouse, filter_button_rect(screen, i)) && ui.filter_available(i)
@@ -589,8 +601,9 @@ pub fn filter_button_at(screen: Vec2, mouse: Vec2) -> Option<usize> {
 /// against the LIVE tracker. NOTE (c2419): the C# `UpdateAvailability`
 /// (`UIBestiaryFilteringOptionsGrid.cs:80-150`, called only from
 /// `UpdateBestiaryContents`, `UIBestiaryTest.cs:438`) decides availability
-/// from the snapshot; prefer [`filter_at_cursor_cached`]. Kept for the
-/// unmigrated `app/clicks.rs:3315` call site.
+/// from the snapshot — production uses [`filter_at_cursor_cached`] (as
+/// `app/clicks.rs` does); this live variant is kept as a test oracle only.
+#[cfg(test)]
 pub fn filter_at_cursor(screen: Vec2, mouse: Vec2, tracker: &WorldBestiary) -> Option<usize> {
     (0..bf::FILTER_COUNT).find(|&i| {
         super::in_rect(mouse, filter_button_rect(screen, i)) && bf::filter_available(i, tracker)
@@ -720,7 +733,7 @@ mod tests {
         let f1_center = Vec2::new(f1[0] + 16.0, f1[1] + 16.0);
         assert_eq!(filter_at_cursor_cached(SCREEN, f1_center, &ui), None);
         // A new kill makes Boss available LIVE, but the snapshot only changes
-        // on the next UpdateBestiaryContents (open/search/option/close/resize
+        // on the next UpdateBestiaryContents (open/search/option/close
         // are the rebuild sites; update_contents is the model).
         let eoc = ENTRIES.iter().find(|e| e.net_id == 4).expect("the EoC entry");
         tracker.kills.register_kill(eoc.credit_id);

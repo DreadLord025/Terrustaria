@@ -3747,7 +3747,7 @@ mod d53_tests {
         }
     }
 
-    /// W4-d53 — `Projectile.cs:17036-17077`: the per-kind arrow-trail draw
+    /// W4-d53 — `Projectile.cs:17046-17088`: the per-kind arrow-trail draw
     /// census. The mirror replays 200 ticks per kind from one seed, draining
     /// the pool per tick so the census stays on the empty-pool path. 2/82/172
     /// draw one block; 103/278 add the `Next(2)` lift gate; 4 draws the
@@ -3886,7 +3886,7 @@ mod d53_tests {
                     match kind {
                         103 => {
                             assert_eq!(d.no_gravity, lift, "kind 103 noGravity follows Next(2)");
-                            let (lo, hi) = if lift { (1.12f32, 1.68f32) } else { (0.56, 0.84) };
+                            let (lo, hi) = if lift { (1.115f32, 1.685f32) } else { (0.555, 0.845) };
                             assert!((lo..=hi).contains(&d.scale), "kind 103 lift={lift} scale {}", d.scale);
                             if lift {
                                 lift_seen[1] = true;
@@ -3896,7 +3896,7 @@ mod d53_tests {
                         }
                         278 => {
                             assert_eq!(d.no_gravity, lift, "kind 278 noGravity follows Next(2)");
-                            let (lo, hi) = if lift { (0.84f32, 1.26f32) } else { (0.56, 0.84) };
+                            let (lo, hi) = if lift { (0.835f32, 1.265f32) } else { (0.555, 0.845) };
                             assert!((lo..=hi).contains(&d.scale), "kind 278 lift={lift} scale {}", d.scale);
                             if lift {
                                 lift_seen[1] = true;
@@ -3963,9 +3963,9 @@ mod d53_tests {
             let d = dust.slot(0);
             assert!(d.no_gravity);
             assert_eq!(d.scale, 1.7);
-            // The 0×0 box clamps to 5×5 (`Dust.cs:155-162`), so the default
+            // The 0×0 box clamps to 5×5 (`Dust.cs:160-169`), so the default
             // block's position is `at + Next(1) + 4` = `at + 4` per axis
-            // (`:170-171`) — the anchor plus the inset, NOT the exact anchor.
+            // (`:177-178`) — the anchor plus the inset, NOT the exact anchor.
             assert_eq!(d.position, at + Vec2::splat(4.0), "the oldest-ring-entry anchor + inset");
             for s in dust.slots_mut() {
                 s.active = false;
@@ -3996,7 +3996,7 @@ mod d53_tests {
         }
     }
 
-    /// W4-d53 — `Projectile.cs:17323-17340`: the frostBurn gate draws
+    /// W4-d53 — `Projectile.cs:17334-17340`: the frostBurn gate draws
     /// `Next(2*(1+extraUpdates))` then the type-135 block; the magmaStone
     /// gate draws `Next(3)` then (on a pass) the type-6 block + the `Next(2)`
     /// scale arm. With both flags off and no imbue the chain draws NOTHING.
@@ -4045,9 +4045,9 @@ mod d53_tests {
         }
     }
 
-    /// W4-d53 — `Projectile.cs:17366-17466`: the imbue ladder's per-value
-    /// census. Imbue 1 draws TWO `Next(3)` gates (the `:17366` block AND the
-    /// `:17375` one), each opening a type-171 block; 2/3/4/5/6 draw one
+    /// W4-d53 — `Projectile.cs:17378-17480`: the imbue ladder's per-value
+    /// census. Imbue 1 draws TWO `Next(3)` gates (the `:17378` block AND the
+    /// `:17385` one), each opening a type-171 block; 2/3/4/5/6 draw one
     /// `Next(2)` gate + their type's block; 8 draws one `Next(4)` gate.
     #[test]
     fn w4_d53_enchantment_imbue_ladder_census() {
@@ -4113,7 +4113,7 @@ mod d53_tests {
         }
     }
 
-    /// W4-d53 — `Projectile.cs:17434-17458`: imbue 7's Party census — the
+    /// W4-d53 — `Projectile.cs:17446-17472`: imbue 7's Party census — the
     /// `Next(20)` gate, the `Next(139,143)` type pick + the five jitter
     /// draws, then the `Next(40)` gore gate whose body draws the type pick +
     /// the two NewGore kicks + the four post-arms (the d55 visual skip keeps
@@ -4386,11 +4386,11 @@ mod d53_tests {
     }
 
     /// W4-d53 batch 3 — `Projectile.cs:17119-17127`: the 466 arc's
-    /// stationary trail is the 580 twin's body verbatim (the same
-    /// `Next(2)` sign + `NextDouble` radius + type-229 block + noGravity/
-    /// scale-1.7 writes). The row + TrailingMode-1 entry landed with it;
-    /// the census pins both kinds share `trailing_mode == 1` and the
-    /// stationary intent fires for the 466 at zero velocity.
+    /// stationary trail is the 580 twin's body verbatim (`:17128-17136`: the
+    /// same `Next(2)` sign + `NextDouble` radius + type-229 block +
+    /// noGravity/scale-1.7 writes). The row + TrailingMode-1 entry landed
+    /// with it; the census pins both kinds share `trailing_mode == 1`, the
+    /// 466 row's `ignoreWater` (`:5436`) and the exact trail velocity.
     #[test]
     fn w4_d53_466_trail_matches_the_580_twin() {
         use crate::projectile::{trailing_mode, CULTIST_LIGHTNING_ORB_ARC, VORTEX_RITUAL_BOLT};
@@ -4399,28 +4399,41 @@ mod d53_tests {
         let row = crate::projectile::proj_data(CULTIST_LIGHTNING_ORB_ARC).expect("the 466 row");
         assert_eq!((row.w, row.h, row.ai_style, row.extra_updates), (14.0, 14.0, 88, 4));
         assert_eq!(row.alpha, 255, "`:5435`");
+        assert!(row.ignore_water, "`:5436`");
         assert!(row.tile_collide, "`:5437`");
-        // `:5399`'s ignoreWater — the data tail's ignore_water census does
-        // not list the 466/580 pair (the 580 row keeps false too, the
-        // pre-existing S1-D-4 gap); the wet machine's ignoreWater gate
-        // reads the SLOT flag, so the trail-only row's gap is inert here.
+        let bolt = crate::projectile::proj_data(VORTEX_RITUAL_BOLT).expect("the 580 row");
+        assert!(bolt.ignore_water, "`:6341`");
         // The drain body is shared: one StationaryTrail burst draws the
         // same census for either kind (the kind never enters the burst).
         let w = ground_air();
         let c = ctx(&w);
         let at = Vec2::new(60.0 * 16.0, 100.0 * 16.0);
+        let rot = 1.1f32;
         let mut rng = UnifiedRandom::new(53);
         let mut probe = UnifiedRandom::new(53);
         let mut dust = DustPool::new();
-        drain_burst(&mut rng, &mut dust, &c, &w, 0, DustBurst::StationaryTrail { at, rot: 1.1 });
-        probe.next_max(2);
-        probe.next_double();
-        burst_block(&mut probe, 229, 0, 0);
+        drain_burst(&mut rng, &mut dust, &c, &w, 0, DustBurst::StationaryTrail { at, rot });
+        // Mirror `:17121-17126`: the `Next(2)` sign, the `NextDouble` radius
+        // (cast to f32 BEFORE `*2 + 2`), then the type-229 new_dust internals
+        // including the two velocity jitter rolls.
+        let sign = if probe.next_max(2) == 1 { -1.0f32 } else { 1.0 };
+        let angle = rot + std::f32::consts::FRAC_PI_2 + sign * std::f32::consts::FRAC_PI_2;
+        let r = (probe.next_double() as f32) * 2.0 + 2.0;
+        let vx = (angle as f64).cos() as f32 * r;
+        let vy = (angle as f64).sin() as f32 * r;
+        probe.next_max(5 - 4);
+        probe.next_max(5 - 4);
+        let jx = probe.next_range(-20, 21) as f32 * 0.1;
+        let jy = probe.next_range(-20, 21) as f32 * 0.1;
+        probe.next_max(3);
+        probe.next_range(-20, 21);
         assert_eq!(rng.peek(), probe.peek(), "the 466/580 shared trail census");
         let d = dust.slot(0);
+        assert_eq!(d.dust_type, 229);
         assert!(d.no_gravity);
         assert_eq!(d.scale, 1.7);
-        assert_eq!(d.dust_type, 229);
+        assert_eq!(d.velocity.x, vx + jx, "the 466/580 trail x velocity (f32 radius)");
+        assert_eq!(d.velocity.y, vy + jy, "the 466/580 trail y velocity (f32 radius)");
     }
 
     /// W4-d53 batch 3 — `Projectile.cs:17310-17316`: the aiStyle-190/191
@@ -4433,12 +4446,7 @@ mod d53_tests {
         use crate::projectile::{Projectile, ProjectilePool};
         let w = ground_air();
         let pl = crate::player::Player::spawn(&w);
-        // A Night's Edge-shaped slot: the d19 row is unmerged here, so the
-        // builder's ai_style read needs a row — use the pool's 972-shaped
-        // stand-in via a whip-free melee kind with a manually pinned
-        // aiStyle is not possible without the row; instead pin the
-        // GEOMETRY through the plain-box path and the two-box count via
-        // the 580 (aiStyle 88 — NOT 190/191: one box).
+        // A plain kind (580, aiStyle 88) emits the single plain box.
         let mut pool = ProjectilePool::new();
         pool.spawn_with_data_owned(580, 0, 60.0 * 16.0, 100.0 * 16.0, 0.0, 0.0, 10, 0.0, 0.0, 0.0);
         let p = &pool.slots()[0];
@@ -4451,21 +4459,50 @@ mod d53_tests {
             }
             _ => panic!("the plain box is an Enchantment burst"),
         }
-        // The ring geometry, hand-derived (`:17314`): center (100, 100),
-        // rotation 0, scale 1 → the ±π/4 dirs (√2/2, ±√2/2)·70 =
-        // (49.497, ±49.497); the centered 60×60 rect's top-left truncates
-        // to (119, 20) and (119, 119).
-        let center = Vec2::new(100.0, 100.0);
-        let side = 60.0f32;
-        for num in [-std::f32::consts::FRAC_PI_4, std::f32::consts::FRAC_PI_4] {
-            let dir = Vec2::new((num as f64).cos() as f32, (num as f64).sin() as f32);
-            let c = center + dir * 70.0;
-            let x = (c.x - side / 2.0) as i32;
-            let y = (c.y - side / 2.0) as i32;
-            assert_eq!(x, 119);
-            assert!(y == 20 || y == 119, "the two ring rows {y}");
+        // The ring rows exercise the `:17310` two-box loop: 972 Night's Edge
+        // (aiStyle 190) and 973 True Night's Edge (aiStyle 191). Center
+        // (100, 100), rotation 0, scale 1 → the ±π/4 dirs
+        // (√2/2, ±√2/2)·70 = (49.497, ±49.497); the centered 60×60 rect's
+        // top-left truncates to (119, 20) and (119, 119).
+        for (kind, ai_style) in [(972u16, 190), (973u16, 191)] {
+            let p = Projectile {
+                active: true,
+                kind,
+                pos: Vec2::new(92.0, 92.0),
+                w: 16.0,
+                h: 16.0,
+                rot: 0.0,
+                scale: 1.0,
+                ..Default::default()
+            };
+            assert_eq!(p.center(), (100.0, 100.0));
+            assert_eq!(
+                crate::projectile::proj_data(kind).map(|d| d.ai_style),
+                Some(ai_style),
+                "kind {kind} row aiStyle"
+            );
+            let bursts = enchantment_burst(&p, &pl, None);
+            assert_eq!(
+                bursts.len(),
+                2,
+                "kind {kind} (aiStyle {ai_style}): the ring emits two boxes"
+            );
+            let mut boxes: Vec<(i32, i32, i32, i32)> = bursts
+                .iter()
+                .map(|b| match b {
+                    DustBurst::Enchantment(e) => {
+                        (e.pos.x as i32, e.pos.y as i32, e.w, e.h)
+                    }
+                    _ => panic!("the ring box is an Enchantment burst"),
+                })
+                .collect();
+            boxes.sort();
+            assert_eq!(
+                boxes,
+                vec![(119, 20, 60, 60), (119, 119, 60, 60)],
+                "kind {kind}: CenteredRectangle top-lefts + size"
+            );
         }
-        let _ = Projectile::default(); // the type import anchor
     }
 
     /// W4-d53 batch 3 — `Projectile.cs:22280-22291`: the STAGED SuperStar

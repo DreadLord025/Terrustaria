@@ -1,11 +1,11 @@
 //! The secret-seed tail helpers the Skyblock generator calls
-//! (`WorldGen.cs:22803-22815`) — `DoPooEverywhere` (`:2966-2993`),
-//! `DoErrorWorldShuffleBlocks` (`:1094-1278` + `DoErrorWorldGetRandomBlock`
-//! `:1084-1092` + `ErrorWorldSwapTiles` `:1280-1295` +
-//! `Variations.errorWorldAdjustment` `:329-336`), and
-//! `DoAdditionalChangesAroundSpawnIfNeeded` (`:24936-24951` +
-//! `PlaceTorchesAroundSpawn` `:24989-25087` + `RemoveSpecificTilesUnderSpawn`
-//! `:24953-24987`).
+//! (`WorldGen.cs:22803-22815`) — `DoPooEverywhere` (`:2962-2989`),
+//! `DoErrorWorldShuffleBlocks` (`:1082-1269` + `DoErrorWorldGetRandomBlock`
+//! `:1072-1080` + `ErrorWorldSwapTiles` `:1271-1285` +
+//! `Variations.errorWorldAdjustment` `:317-325`), and
+//! `DoAdditionalChangesAroundSpawnIfNeeded` (`:25210-25226` +
+//! `PlaceTorchesAroundSpawn` `:25263-25361` + `RemoveSpecificTilesUnderSpawn`
+//! `:25227-25262`).
 //!
 //! W4-f24 lane A3. These are shared helpers (the C# also calls them from the
 //! Beaches/Life Crystals passes, `:14894`/`:16761` — those call sites belong
@@ -51,7 +51,7 @@ fn any_shimmer(world: &World, x: i32, y: i32) -> bool {
         .is_some_and(|t| t.liquid > 0 && t.liquid_kind() == crate::tile::LiquidKind::Shimmer)
 }
 
-/// `WorldGen.IsTileNearby` (`WorldGen.cs:8862-8884`) — the 235 stride-3
+/// `WorldGen.IsTileNearby` (`WorldGen.cs:8810-8832`) - the 235 stride-3
 /// special case kept.
 fn is_tile_nearby(world: &World, x: i32, y: i32, kind: u16, distance: i32) -> bool {
     let stride = if kind == 235 { 3 } else { 1 };
@@ -147,7 +147,7 @@ fn shuffle_rejects(world: &World, x: i32, y: i32) -> bool {
     !TILE_SOLID.has(t.kind) || TILE_SOLID_TOP.has(t.kind) || world.frame_important[t.kind as usize]
 }
 
-/// `SecretSeed.DoErrorWorldShuffleBlocks` (`WorldGen.cs:1094-1278`) — the
+/// `SecretSeed.DoErrorWorldShuffleBlocks` (`WorldGen.cs:1082-1269`) - the
 /// four loops: random-block replacement (`maxTilesX*10/adjustment`, halved
 /// on skyblock), the pair swaps (`maxTilesX/2/adjustment`, the spawn-band
 /// veto), the rect swaps (same count, the ±50 band veto), and the line
@@ -349,7 +349,7 @@ pub(crate) fn do_error_world_shuffle_blocks(
     }
 }
 
-/// `SecretSeed.DoPooEverywhere` (`WorldGen.cs:2966-2993`) — the poo-666
+/// `SecretSeed.DoPooEverywhere` (`WorldGen.cs:2962-2989`) - the poo-666
 /// TileRunner scatter: `area * 0.0002` sites divided by
 /// `(2 + activeSecretSeedCount) / 3` (min 1), the 30-step downward solid
 /// find, the dungeon/cloud/wall-73 veto (skyblock bypasses it), then
@@ -420,7 +420,7 @@ pub(crate) fn remove_specific_tiles_under_spawn(world: &mut World, spawn_x: i32,
     }
 }
 
-/// `WorldGen.PlaceTorchesAroundSpawn` (`WorldGen.cs:24989-25087`) — the
+/// `WorldGen.PlaceTorchesAroundSpawn` (`WorldGen.cs:25263-25361`) - the
 /// 2000-attempt torch scatter: the growing ±num box (num caps at 120), the
 /// 200-retry InWorld(50) find, the ±1 horizontal walk to the first solid
 /// (maxTilesX/2 budget), the step-back, the torch-4 proximity gate

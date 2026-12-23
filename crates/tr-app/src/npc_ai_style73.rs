@@ -357,6 +357,23 @@ pub fn turret_light(ai1: f32, center: (f32, f32)) -> (i32, i32, [f32; 3]) {
     (center.0 as i32 / 16, (center.1 - 10.0) as i32 / 16, rgb)
 }
 
+/// `NPC.cs:35568-35573` — `Vector2.Normalize()` then the NaN fallback
+/// and the ×14 speed. XNA's Normalize is `1f / (float)Math.Sqrt(x²+y²)`
+/// and then a MULTIPLY per component (the reciprocal-first form, not a
+/// division — `npc.rs`'s brain witness pins that difference); a zero
+/// vector yields NaN (0 × ∞) and takes the `-Vector2.UnitY` branch.
+/// Shared by `style73_step` and the NaN-fallback witness.
+fn normalize_aim(ax: f32, ay: f32) -> (f32, f32) {
+    let inv = 1.0f32 / ((ax * ax + ay * ay) as f64).sqrt() as f32;
+    let mut ax = ax * inv;
+    let mut ay = ay * inv;
+    if ax.is_nan() || ay.is_nan() {
+        ax = 0.0;
+        ay = -1.0;
+    }
+    (ax * 14.0, ay * 14.0)
+}
+
 /// One fixed step of the aiStyle-73 arm (`NPC.cs:35465-35583`), in C#
 /// order. `npc_type` is the vanilla id (387) until the roster kind
 /// lands; `just_hit` is `this.justHit` for this tick (the port's `Npc`
@@ -486,21 +503,9 @@ pub fn style73_step(
         ay += rng.next_range(-100, 101) as f32;
         ax *= rng.next_range(70, 131) as f32 * 0.01;
         ay *= rng.next_range(70, 131) as f32 * 0.01;
-        // `:35568-35572` — Vector2.Normalize() then the NaN fallback.
-        // XNA's Normalize is `1f / (float)Math.Sqrt(x²+y²)` and then a
-        // MULTIPLY per component (the reciprocal-first form, not a
-        // division — `npc.rs`'s brain witness pins that difference); a
-        // zero vector yields NaN (0 × ∞) and takes the -UnitY branch.
-        let inv = 1.0f32 / ((ax * ax + ay * ay) as f64).sqrt() as f32;
-        ax *= inv;
-        ay *= inv;
-        if ax.is_nan() || ay.is_nan() {
-            ax = 0.0;
-            ay = -1.0;
-        }
-        // `:35573` — ×14.
-        ax *= 14.0;
-        ay *= 14.0;
+        // `:35568-35573` — Vector2.Normalize() then the NaN fallback,
+        // then ×14 (see `normalize_aim`).
+        let (ax, ay) = normalize_aim(ax, ay);
         // `:35574-35579` — num1023 = 35, num1024 = 1 → 0.8 for the
         // Martian band 381..=392 (387 is inside; the census's only kind).
         let num1023 = 35.0f32;
@@ -817,26 +822,20 @@ mod tests {
         assert_eq!(rng.next(), oracle.next(), "exactly four draws consumed");
     }
 
-    /// `NPC.cs:35568-35572` — the NaN fallback: a zero aim vector
-    /// (player centre exactly on the muzzle, all four jitters/scales
-    /// landing zero — unreachable with the 70..130 scale band, so the
-    /// normalize helper is pinned through a constructed zero) takes
-    /// -UnitY ×14. The witness drives the pure normalize chain.
+    /// `NPC.cs:35568-35573` — the NaN fallback, driven through the
+    /// production `normalize_aim` helper (`style73_step` calls the same
+    /// one). A zero aim takes -UnitY ×14. The branch IS reachable: the
+    /// raw aim is (player centre - muzzle), and the integer jitters
+    /// Next(-100, 101) can cancel it exactly on both axes (e.g. player
+    /// centre on the muzzle with both jitters 0); 0 times any 0.70..1.30
+    /// scale stays 0, so `Normalize(0,0)` is NaN.
     #[test]
     fn the_nan_aim_falls_back_to_negative_unit_y() {
-        // The arm's chain, spelled out: Normalize of (0,0) is NaN.
-        let (mut ax, mut ay) = (0.0f32, 0.0f32);
-        let len = (ax * ax + ay * ay).sqrt();
-        ax /= len;
-        ay /= len;
-        assert!(ax.is_nan() && ay.is_nan());
-        if ax.is_nan() || ay.is_nan() {
-            ax = 0.0;
-            ay = -1.0;
-        }
-        ax *= 14.0;
-        ay *= 14.0;
-        assert_eq!((ax, ay), (0.0, -14.0), ":35571 -Vector2.UnitY");
+        // Normalize of (0,0) is NaN (0 × ∞) → -Vector2.UnitY, ×14.
+        assert_eq!(normalize_aim(0.0, 0.0), (0.0, -14.0), ":35571 -Vector2.UnitY");
+        // And a non-zero aim is normalized to unit length then ×14.
+        let (x, y) = normalize_aim(3.0, 4.0);
+        assert!((x - 8.4).abs() < 1e-5 && (y - 11.2).abs() < 1e-5, "unit ×14: {:?}", (x, y));
     }
 
     /// `NPC.cs:35467-35468` — TargetClosest(faceTarget: false): the

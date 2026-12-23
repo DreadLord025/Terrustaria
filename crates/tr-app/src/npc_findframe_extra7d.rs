@@ -433,6 +433,10 @@ mod tests {
                 rows_over(k, input(1.0, 0.0), 22),
                 vec![2, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 6, 6, 6]
             );
+            // f64 accumulator (NPC.cs:70843-70845, `double frameCounter`):
+            // 0.8f widens to 0.800000011920929, so five ticks reach
+            // 9.0000000596 > 9.0 (f32 would round to exactly 9.0f).
+            assert_eq!(rows_over(k, input(0.8, 0.0), 6), vec![2, 2, 2, 2, 3, 3]);
             // The lift: row 1 → 2, the grounded copy rides direction
             // -1, counter 0 + 3 + 1 = 4.
             let mut s = FrameState { row: 1, sprite_dir: 1, direction: -1, ..Default::default() };

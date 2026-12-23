@@ -106,7 +106,7 @@ while True:
     cond = SD[p + 1 : q]
     bs = SD.index("{", q)
     e = match_brace(SD, bs)
-    # Only the `this.type` arms set stats; the world-flag / spawnparams arms
+    # Only the `type` arms set stats; the world-flag / spawnparams arms
     # are false in the fresh sample.
     if re.search(r"(?<![\w.])type\b", cond) and "Main." not in cond and "spawnparams" not in cond and cond_ids(cond):
         for tid in cond_ids(cond):

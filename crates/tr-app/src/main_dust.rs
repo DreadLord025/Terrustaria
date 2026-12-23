@@ -3369,9 +3369,9 @@ mod tests_union_b {
             teleport_effect(&mut app, rect(), style, 0, mult, Vec2::ZERO, KEY);
             let slots = live(&app);
             assert_eq!(slots.len(), 5);
-            // The waterStyle->type table pinned independently of the
-            // production `dust_water`: style 0 → 33, style 7 → 35
-            // (`Dust.cs:410-426`).
+            // Style 5 uses `Dust.dustWater()` (waterStyle 0 → the `_ => 33`
+            // default, `Dust.cs:410-426` / `:424`); style 7 uses the literal
+            // type 35 in `Main.TeleportEffect` case 7 (`Main.cs:13630`).
             let ty = if style == 5 { 33 } else { 35 };
             let mut rng = UnifiedRandom::new(23);
             for d in &slots {

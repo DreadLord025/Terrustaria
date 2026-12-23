@@ -133,20 +133,23 @@ pub fn duck_gores(
             rng.next_range(-10, 11) as f32,
             rng.next_range(-10, 11) as f32,
         );
-        // `Vector2.Normalize` (`:78910`/`:78926`) is `v / sqrt(v·v)`: the exact
-        // (0,0) draw yields NaN/NaN (the invisible gore the C# adds), NOT the
-        // glam zero vector.
-        let len = dir.length();
-        dir = if len == 0.0 {
+        // `Vector2.Normalize` (`:78910`/`:78926`) is the XNA `v * (1 / sqrt(v·v))`
+        // (reciprocal multiply, f32 sum widened to f64 for the root — the
+        // `npc_ai_style100::normalize_xna` shape); the exact (0,0) draw yields
+        // NaN/NaN (the invisible gore the C# adds), NOT the glam zero vector.
+        let sum = dir.x * dir.x + dir.y * dir.y;
+        dir = if sum == 0.0 {
             Vec2::new(f32::NAN, f32::NAN)
         } else {
-            dir / len
+            let inv = 1.0f32 / (sum as f64).sqrt() as f32;
+            Vec2::new(dir.x * inv, dir.y * inv)
         };
         if is_371 {
             dir *= 0.4;
         }
-        let speed = rng.next_range(4, 9) as f32 * 0.66;
-        let vel = dir * speed + Vec2::new(0.0, 1.5);
+        // C# `dir * Next(4,9) * 0.66f + UnitY * 1.5f` — left-associated
+        // `((dir * k) * 0.66f)`; do NOT pre-multiply `k * 0.66`.
+        let vel = (dir * rng.next_range(4, 9) as f32) * 0.66 + Vec2::new(0.0, 1.5);
         let (ty, scale) = if is_371 {
             (rng.next_range(435, 438), rng.next_range(20, 100) as f32 * 0.01)
         } else {

@@ -20,8 +20,9 @@
 //! * `:51147-51178` — the plain approach (flag5 false: no double-add).
 //! * `:51245-51248` — the aim rotation (atan2 - 1.57).
 //! * `:51258-51296` — the tile bounce at 0.7 with the small-velocity
-//!   clamps + ONE type-5 dust (`:51292-51296`: not reproduced, so this
-//!   duplicate stays draw-neutral).
+//!   clamps + ONE per-tick type-5 `Dust.NewDust` (`:51292-51296`; not
+//!   reproduced here — it consumes `Main.rand` draws, so this omission is
+//!   NOT draw-neutral; the live `npc_ai::hover_dust_wet` owns it).
 //! * `:51316-51327` — the wet rise: vy>0 ×0.95, -0.3, floor -2.
 //!
 //! Deviations (recorded): this standalone copy does NOT reproduce the dust
@@ -35,24 +36,32 @@
 //! in the single-player port (`net_offset` is zero on the host).
 //!
 //! Dead-shard note (audit a04-s008-3): this copy has NO live caller — the
-//! real 619 path is `npc.rs::update_hover` + `blood_squid_attack` +
-//! `npc_ai::hover_flee`. Two C# blocks of the 619 arm are therefore not
-//! reproduced here either: the `localAI[0]` volley (`NPC.cs:51480-51510`,
-//! implemented live in `blood_squid_attack`) and the dead-target despawn
-//! (`NPC.cs:51512-51516` — 619 is exempt from the `Main.IsItDay()` arm, so
-//! only `| flag` applies: `velocity.Y -= num2 * 2`, `EncourageDespawn(10)`).
-//! Deleting the shard instead would drop the `pub fn blood_squid_step`
-//! marker pinned by `anchors.txt` (`crates/tr-core/build.rs` fails on a
-//! missing marker), so the copy stays as documentation.
+//! real 619 path is `npc.rs::update_hover` + `hover_dust_wet` +
+//! `blood_squid_attack` + `npc_ai::hover_flee`. Two C# blocks of the 619
+//! arm are therefore not reproduced here either: the `localAI[0]` volley
+//! (`NPC.cs:51480-51510`, implemented live in `blood_squid_attack`) and
+//! the dead-target despawn (`NPC.cs:51512-51516` — 619 is exempt from the
+//! `Main.IsItDay()` arm, so only `| flag` applies: `velocity.Y -= num2 * 2`,
+//! `EncourageDespawn(10)`). The function is gated `#[cfg(test)]`: no
+//! production build carries this unreferenced, incomplete copy; it stays
+//! as a reference witness and keeps the `pub fn blood_squid_step` marker
+//! pinned by `anchors.txt` (`crates/tr-core/build.rs` fails on a missing
+//! marker).
 
+#[cfg(test)]
 use crate::npc::Npc;
+#[cfg(test)]
 use crate::npc_ai::{snap8, HoverTarget};
+#[cfg(test)]
 use tr_core::World;
 
-/// The 619 arm of `AI_005_EaterOfSouls` (`NPC.cs:50841-51521`).
+/// Test-only partial reference for the 619 arm of `AI_005_EaterOfSouls`
+/// (`NPC.cs:50841-51521`) — no production caller; the live 619 path is
+/// `npc.rs::update_hover` + `npc_ai::hover_dust_wet` + `blood_squid_attack`.
 /// `day_time` is `Main.dayTime`; the target is the family's
 /// `GetTargetData` snapshot (the caller ran `TargetClosest` —
 /// `:50847-50849` — before the arm).
+#[cfg(test)]
 pub fn blood_squid_step(npc: &mut Npc, _world: &World, target: HoverTarget, day_time: bool) {
     debug_assert_eq!(npc.kind, crate::npc::NpcKind::BloodSquid);
     let (w, h) = npc.size();
@@ -129,8 +138,8 @@ pub fn blood_squid_step(npc: &mut Npc, _world: &World, target: HoverTarget, day_
     } else if npc.vy > num5 {
         npc.vy -= num2;
     }
-    // `:51245-51248` — the aim rotation.
-    npc.rotation = num5.atan2(num4) - 1.57;
+    // `:51245-51248` — the aim rotation (`(float)Math.Atan2(double, double) - 1.57f`).
+    npc.rotation = (num5 as f64).atan2(num4 as f64) as f32 - 1.57;
     // `:51258-51290` — the tile bounce (num14 = 0.7, `:51260`). AI_005 does
     // NOT integrate movement (the C# runs `UpdateCollision` AFTER `AI()`,
     // `:90490-90498`), so the bounce reads the PREVIOUS tick's
@@ -156,9 +165,10 @@ pub fn blood_squid_step(npc: &mut Npc, _world: &World, target: HoverTarget, day_
             npc.vy = -2.0;
         }
     }
-    // `:51292-51296` — ONE type-5 dust per tick, not reproduced (the
-    // `NewDust` position/velocity args are all read from the NPC, so this
-    // duplicate stays draw-neutral).
+    // `:51292-51296` — ONE type-5 dust per tick is skipped here: the C#
+    // `Dust.NewDust(position, width, height, 5, vx*0.2, vy*0.2, 100)` (then
+    // `velocity *= 0.5`) rolls `Main.rand` draws, so this omission is NOT
+    // draw-neutral. The live `npc_ai::hover_dust_wet` emits it with its RNG.
     // `:51316-51327` — the wet rise (the C# runs it BEFORE `UpdateCollision`).
     if npc.wet {
         if npc.vy > 0.0 {
@@ -225,7 +235,7 @@ mod tests {
         assert!(NpcKind::BloodSquid.no_gravity());
         assert_eq!(NpcKind::BloodSquid.hit_sound(), Some("NPC_Hit_1"));
         assert_eq!(NpcKind::BloodSquid.death_sound(), Some("NPC_Killed_1"));
-        assert!(n.buffs.buff_immune[31], "NPCID.cs:9648-9654's {{31}}");
+        assert!(n.buffs.buff_immune[31], "NPCID.cs:3968-3974's {{31}}");
         // The protocol id keeps the vanilla 619 and round-trips.
         assert_eq!(NpcKind::BloodSquid.to_u16(), 619);
         assert_eq!(NpcKind::from_u16(619), Some(NpcKind::BloodSquid));

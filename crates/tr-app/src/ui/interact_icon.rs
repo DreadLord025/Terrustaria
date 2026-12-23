@@ -17,8 +17,8 @@
 //!   (`:46254`), and `Reversed` mirrors ONLY the ammo-preview quad
 //!   (`:46247-46251`, `:46264`): `ItemSlot.DrawItemIcon` takes its default
 //!   `flip = false` (`UI/ItemSlot.cs:2854`), so the main icon is never flipped.
-//!   The text arm (`:46267-46270`) and the rarity-colour second draw
-//!   (`:46271-46275`, `item.color`) stay in `draw_hud` / unported.
+//!   The text arm (`:46267-46270`) stays in `draw_hud`; the rarity-colour
+//!   second draw (`:46271-46275`, `item.color`) rides the pass below.
 //! * The `_itemIconCacheTime` linger (`ItemIconCacheUpdate`/`Verification`,
 //!   `Main.cs:46515-46540`) IS ported (S1-W4-g81: the wiring/mining in-reach
 //!   latch writes the cache, `app/mod.rs::item_icon_cache_update`; the
@@ -92,6 +92,49 @@ pub(crate) fn interact_icon_gate(enabled: bool, kind: u16, mouse_item: &ItemSlot
     enabled && kind != 0 && mouse_air
 }
 
+/// `Main.cs:46221-46231` — the layer-40 selection shared by `draw_with_pulse`
+/// and its tests: the `cursorItemIconID` override (`:46221-46224`), the live
+/// `flag` gate (`:46225`, `cursorItemIconEnabled && num != 0 &&
+/// MouseDisplayItem.IsAir`) and the linger `flag2` gate (`:46227`,
+/// `_itemIconCacheTime > 0 && mouseItem.type < 1`). Layer 33 zeroes
+/// `mouseItem.type` when `stack <= 0` (`Main.cs:46579-46582`) BEFORE this
+/// pass runs, so `type < 1` is `kind == 0 || count == 0` (`Item.IsAir`): an
+/// empty stack of a real kind still lingers. A negative `-1` sentinel (the
+/// sign arm, `Player.cs:34306`) never draws. Returns the drawn live `num` and
+/// whether the live `flag` lane won (`false` = the `!flag` linger swapped the
+/// cached id into `cursorItemIconID`, `:46232-46236`); `num <= 0` draws nothing.
+pub(crate) fn layer40_selection(
+    icon_enabled: bool,
+    icon_id: i32,
+    held_kind: u16,
+    mouse_item: &ItemSlot,
+    icon_cache: (u16, i32),
+) -> Option<(u16, bool)> {
+    if icon_id < 0 {
+        return None;
+    }
+    let num = if icon_id != 0 { icon_id } else { i32::from(held_kind) };
+    let mouse_air = mouse_item.kind == 0 || mouse_item.count == 0;
+    // `flag`: `icon_enabled && num != 0 && IsAir` — through the shared gate.
+    let flag = interact_icon_gate(icon_enabled, u16::from(num != 0), mouse_item);
+    // The linger `flag2` (`:46227`, `_itemIconCacheTime > 0 && mouseItem.type
+    // < 1`): layer 33 already zeroed `mouseItem.type` when `stack <= 0`
+    // (`:46579-46582`), so `type < 1` is `mouse_air` (`Item.IsAir`).
+    let cache_live = icon_cache.1 > 0 && mouse_air;
+    if !(flag | cache_live) {
+        return None;
+    }
+    (num > 0).then_some((num as u16, flag))
+}
+
+/// `Main.cs:46232-46243` — the `cursorItemIconID` the tint override and the
+/// colour-overlay gate (`:46271`) read after the `!flag` swap
+/// (`Utils.Swap(ref t, ref cursorItemIconID)`): the live id in the flag lane,
+/// the cached `_itemIconCacheSelectedItemID` in the linger lane.
+pub(crate) fn layer40_override_id(flag: bool, icon_id: i32, icon_cache: (u16, i32)) -> i32 {
+    if flag { icon_id } else { i32::from(icon_cache.0) }
+}
+
 /// The main icon's centre (`Main.cs:45089-45092`): `(mouseX + num3, mouseY +
 /// num3) + GetDrawHitbox(num).Size() * cursorScale * 0.5`, where `num3 =
 /// 10 + cursorItemIconPush`. The caller applies the push to `mouse` first
@@ -106,6 +149,21 @@ pub(crate) fn icon_center(
         mouse[0] + 10.0 + icon_w * cursor_scale * 0.5,
         mouse[1] + 10.0 + icon_h * cursor_scale * 0.5,
     )
+}
+
+/// The pushed main-icon centre (`Main.cs:46254-46257`):
+/// `num3 = 10 + cursorItemIconPush`, centre `(mouseX + num3, mouseY + num3) +
+/// hitbox * cursorScale * 0.5`. Callers pass the raw mouse; this applies the
+/// push and the constant 10 through [`icon_center`].
+pub(crate) fn icon_center_pushed(
+    mouse: [f32; 2],
+    icon_w: f32,
+    icon_h: f32,
+    cursor_scale: f32,
+    icon_push: i32,
+) -> (f32, f32) {
+    let pushed = [mouse[0] + icon_push as f32, mouse[1] + icon_push as f32];
+    icon_center(pushed, icon_w, icon_h, cursor_scale)
 }
 
 /// The paint preview's top-left + size (`Main.cs:45095-45099`): the raw
@@ -205,28 +263,26 @@ pub(crate) fn draw_with_pulse(
         return;
     };
     let held = inventory[selected];
-    let mut kind = interact_icon_kind(held.kind, p, world);
-    // `Main.cs:46221-46224` — the ID override REPLACES the held/biome kind. A
-    // negative id (the sign arm's -1 sentinel) fails the `:46252 num > 0`
-    // draw gate; the text arm still runs in `draw_hud`.
-    if icon_id < 0 {
+    let biome_kind = interact_icon_kind(held.kind, p, world);
+    // `Main.cs:46221-46231` — the ID override, the live `flag` gate and the
+    // linger `flag2` gate in one shared helper (`layer40_selection`), which
+    // the tests call directly. A negative id (the sign arm's -1 sentinel)
+    // draws nothing.
+    let Some((kind, flag)) = layer40_selection(
+        p.cursor_item_icon_enabled,
+        icon_id,
+        biome_kind,
+        mouse_item,
+        icon_cache,
+    ) else {
         return;
-    }
-    if icon_id != 0 {
-        kind = icon_id as u16;
-    }
-    let flag = interact_icon_gate(p.cursor_item_icon_enabled, kind, mouse_item);
-    // `Main.cs:46225-46228` — `flag | (_itemIconCacheTime > 0 && Main.mouseItem.type < 1)`:
-    // the cache lane tests the cursor's TYPE only (`type < 1`), NOT `IsAir` —
-    // an empty stack of a real kind still refuses the linger.
-    let cache_live = icon_cache.1 > 0 && mouse_item.kind == 0;
-    if !(flag | cache_live) {
-        return;
-    }
-    // `Main.cs:46232-46236` — `t = _itemIconCacheSelectedItemID` is swapped into
-    // `cursorItemIconID` (and back at `:46276-46279`) only to arm the tint
-    // override; it is never drawn. The icon is ALWAYS `num` — the current
-    // post-biome, post-override `kind`, in both the flag and linger lanes.
+    };
+    // `Main.cs:46232-46236` — in the linger lane (`!flag`) the cached id is
+    // swapped into `cursorItemIconID` (and back at `:46276-46279`) around the
+    // draw: the tint override (`:46239-46243`) and the colour-overlay gate
+    // (`:46271`) read the swapped id, while the drawn icon is always the live
+    // `num` (the cache id is never drawn).
+    let override_id = layer40_override_id(flag, icon_id, icon_cache);
 
     // `Main.cs:46237-46246` — the first tint pass (held-item GetAlpha, the
     // `cursorItemIconID != 0` white override, the drawn-kind GetItemLight);
@@ -235,15 +291,14 @@ pub(crate) fn draw_with_pulse(
     // icon at cursorScale, sizeLimit 9999 (no clamp), pushed by
     // `cursorItemIconPush`.
     if kind > 0 {
-        let tint = cursor_icon_tint(held.kind, kind, icon_id, pulse);
+        let tint = cursor_icon_tint(held.kind, kind, override_id, pulse);
         // `ItemSlot.cs:2854-2865` — the source rect is `DrawItemIcon`'s LIVE
         // `Main.itemAnimations[type].GetFrame` (the pulse's `miscCounter`);
         // `Main.cs:46256` then centres on `Item.GetDrawHitbox(num).Size()`,
         // a DIFFERENT rect (one frame cell for the animated sets, one row of
         // three for food).
         if let Some((hit_w, hit_h)) = slot::item_draw_hitbox_size(lookups, kind) {
-            let pushed = [mouse[0] + icon_push as f32, mouse[1] + icon_push as f32];
-            let center = icon_center(pushed, hit_w, hit_h, cursor_scale);
+            let center = icon_center_pushed(mouse, hit_w, hit_h, cursor_scale, icon_push);
             let icon = ItemSlot { kind, ..held };
             // `:46257`: `ItemSlot.DrawItemIcon(ContentSamples.ItemsByType[num],
             // 21, ..., num2, 9999f, currentColor)` — `flip` is not passed
@@ -278,11 +333,7 @@ pub(crate) fn draw_with_pulse(
                     // `:46264` is the ONLY consumer of `effects`
                     // (`:46247-46251`): mirror the preview UV when
                     // `cursorItemIconReversed`.
-                    let uv = if icon_reversed {
-                        [uv[2], uv[1], uv[0], uv[3]]
-                    } else {
-                        uv
-                    };
+                    let uv = crate::render::player_layers::flip_uv(uv, icon_reversed);
                     // `ammoItem.GetAlpha(ammoColor)` — white at alpha 0
                     // (`Item.cs:41515-41530`, the previewed paint takes the
                     // default arm).
@@ -299,9 +350,10 @@ pub(crate) fn draw_with_pulse(
     // `Item.GetDrawHitbox(type, null)` as the source rect, top-left at
     // `(mouseX + 10, mouseY + 10)` (NO `cursorItemIconPush`), `cursorScale`
     // and `SpriteEffects.None` (never flipped). In the cache-linger lane
-    // (`!flag`) the C# swaps the nonzero cache id into `cursorItemIconID`
-    // (`:46232-46236`), so the `== 0` gate fails there: `flag && icon_id == 0`.
-    if flag && icon_id == 0 {
+    // (`!flag`) the C# swaps the cached id into `cursorItemIconID`
+    // (`:46232-46236`), so the `== 0` gate reads that swapped id
+    // (`override_id`).
+    if override_id == 0 {
         let slot_color = super::slot::item_color(held.kind, pulse.player_colors);
         if slot_color != [0, 0, 0, 0] {
             if let Some((uv, w, h)) = slot::item_draw_hitbox_rect(lookups, held.kind) {
@@ -506,6 +558,25 @@ mod tests {
         for c in &t[..3] {
             assert!((*c - expect).abs() < 1e-6, "GetItemLight: {t:?}");
         }
+    }
+
+    /// c22890 — the layer-40 linger (`!flag`) swaps the cached id into
+    /// `cursorItemIconID` (`Main.cs:46232-46236`): the tint override
+    /// (`:46239-46243`) and the colour-overlay gate (`:46271`) read it, while
+    /// the drawn icon stays the live `num` (`layer40_selection`).
+    #[test]
+    fn c22890_the_linger_override_reads_the_cached_id() {
+        assert_eq!(layer40_override_id(true, 0, (509, 7)), 0, "live lane: no override");
+        assert_eq!(layer40_override_id(true, 6135, (509, 7)), 6135, "live ID wins");
+        assert_eq!(layer40_override_id(false, 0, (509, 7)), 509, "linger swaps the cached id in");
+        assert_eq!(layer40_override_id(false, 6135, (0, 7)), 0, "linger with cache id 0");
+        // A non-zero cached id forces the white tint even when the live id is 0.
+        let pulse = super::super::UiPulse::default();
+        assert_eq!(
+            cursor_icon_tint(23, 23, layer40_override_id(false, 0, (509, 7)), pulse),
+            [1.0; 4]
+        );
+        assert_ne!(cursor_icon_tint(23, 23, 0, pulse), [1.0; 4], "no override: dimmed Gel");
     }
 
     /// c2502 — the cursor icon's tint reads the live `UiPulse` feeds when the

@@ -155,6 +155,11 @@ pub(crate) fn body_glow_plan(npc: u16, variation_index: i32) -> Option<NpcGlowPl
         // `:26643` 472 keeps the default (255-alpha) grey a0; `:26700`,
         // `:26703`, `:26706` use (255-alpha) in all four channels.
         409 | 410 | 407 => plan.tint = NpcGlowTint::Grey255A255,
+        // Audit 4 c19923 — `:26643` ShadowFlameApparition 472: (255-alpha)
+        // grey a0 (the default plan); the census row existed but no arm
+        // matched it, so the generic glow pass skipped the GlowMask[110]
+        // overlay. An explicit no-op arm opts into the default plan.
+        472 => {}
         // `:26764`: 157 + type - 412; 414's tail recolours on localAI[2] != 0.
         412 | 413 | 414 => plan.tint = NpcGlowTint::Crawltipede,
         // `:26697`, `:26709-26736`: (128 - alpha/2) grey a0.

@@ -1,9 +1,10 @@
 //! The grass/spread family of the world-growth ticks (S1-K-3b split out of
 //! `growth.rs`; behaviour frozen - verbatim move). `UpdateWorld_GrassGrowth`
-//! (`:74269-74424`), `SpreadGrass` (`:75146-75257`), `MossConversion`
-//! (`:71457-71503`) + the moss arm (`:72371-72424`), and the M5-SPREAD-1 wall
-//! arms: `Convert`'s wall chains (`:55100+`), `SpreadGrassWalls`
-//! (`:74884-74982`) and `SpreadDesertWalls` (`:74984-75123`). The public
+//! (`WorldGen.cs:75101-75341`), `SpreadGrass` (`:75978-76089`),
+//! `MossConversion` (`:72225-72261`) + the moss arms (`:73176-73235`
+//! overground / `:74519-74575` underground), and the M5-SPREAD-1 wall arms:
+//! `Convert`'s wall chains (`:55654-56499`), `SpreadGrassWalls`
+//! (`:75716-75814`) and `SpreadDesertWalls` (`:75816-75955`). The public
 //! seams stay re-exported from `growth`.
 
 use crate::tile::{FLAG_ACTIVE, FLAG_FULLBRIGHT};
@@ -12,15 +13,16 @@ use crate::world::World;
 
 use super::trees::kill_invalid_tree_above;
 
-/// `WorldGen.UpdateWorld_GrassGrowth` (:74269-74508), the UNDERGROUND slice
-/// (the `underground: true` caller, `:73282`): the per-type table
-/// (:74284-74354 - the infection rows gated by `AllowedToSpreadInfections`,
-/// the jungle/mushroom/plant rows maxValue 10), the plant-above roll
-/// (:74356-74376, the 226 density veto + CopyPaintAndCoating), the 3x3 soil
-/// scan converting the neighbours via [`spread_grass`] (:74377-74413) and
-/// the tail switch (:74414-74507, [`super::underground_tail`]). The kind-2
-/// row the old port carried is NOT in the C# table (2 is not in
-/// `TileID.Sets.SpreadUnderground`, `TileID.cs:622`) — the overworld kind 2
+/// `WorldGen.UpdateWorld_GrassGrowth` (`WorldGen.cs:75101-75341`), the
+/// UNDERGROUND slice (the `underground: true` caller, `:74102`): the
+/// per-type table (`:75116-75186` - the infection rows gated by
+/// `AllowedToSpreadInfections`, the jungle/mushroom/plant rows maxValue 10),
+/// the plant-above roll (`:75188-75208`, the 226 density veto +
+/// CopyPaintAndCoating), the 3x3 soil scan converting the neighbours via
+/// [`spread_grass`] (`:75209-75245`) and the tail switch (`:75246-75340`,
+/// [`super::underground_tail`]). The kind-2 row the old port carried is NOT
+/// in the C# table (2 is not in `TileID.Sets.SpreadUnderground`,
+/// `TileID.cs:419`) — the overworld kind 2
 /// rides [`super::overworld::overworld_grass_growth`] (W4-g42 dispatcher
 /// follow-up D1).
 pub fn update_world_grass_growth(
@@ -58,21 +60,21 @@ pub fn update_world_grass_growth(
     if matches!(kind, 23 | 199 | 661 | 662) && !allowed_to_spread {
         return;
     }
-    // The plant-above roll (:74356-74376). `flag` records the placement for
-    // the tail switch's case-60 gate (`:74418`).
+    // The plant-above roll (`:75188-75208`). `flag` records the placement for
+    // the tail switch's case-60 gate (`:75250`).
     let mut flag = false;
     if plant != -1
         && min_j < world.height as i32
         && world.tile(i, min_j).is_none_or(|t| !t.active())
         && rng.next_max(max_value) == 0
     {
-        // `:74359-74362`: the 226 density veto — AFTER the roll (the draw is
+        // `:75191-75194`: the 226 density veto — AFTER the roll (the draw is
         // spent even when the scan refuses).
         let flag2 = !(kind == 226
             && super::jungle::too_many_jungle_plants_nearby(world, i, min_j, 2));
         if flag2 {
             flag = true;
-            // `WorldGen.PlaceTile(i, minJ, num3, mute: true)` (`:74366`):
+            // `WorldGen.PlaceTile(i, minJ, num3, mute: true)` (`:75198`):
             // the per-kind arms — the flowers ride the flower ladder, the
             // jungle plant 61 its own arm, the glowing mushroom 71 the
             // below-gate + Next(5) frame (the G5 plants-pass arm).
@@ -84,10 +86,10 @@ pub fn update_world_grass_growth(
                     super::overworld::place_jungle_plant_tile(world, i, min_j, rng);
                 }
                 71 => {
-                    // `WorldGen.cs:59651-59678`: the flat mushroom-grass 70
+                    // `WorldGen.cs:60248-60276`: the flat mushroom-grass 70
                     // below; below the world surface the cattail climb is
-                    // tried first (`:59656-59658`), and only a refused climb
-                    // falls back to the Next(5)*18 frameX write (`:59676`).
+                    // tried first (`:60253-60256`), and only a refused climb
+                    // falls back to the Next(5)*18 frameX write (`:60273`).
                     let below_ok = min_j + 1 < world.height as i32
                         && world.tile(i, min_j + 1).is_some_and(|t| {
                             t.active() && t.slope() == 0 && !t.half_brick() && t.kind == 70
@@ -114,7 +116,13 @@ pub fn update_world_grass_growth(
                 }
                 _ => {}
             }
-            // `:74367-74369`: CopyPaintAndCoating when the placed type took.
+            // `WorldGen.PlaceTile`'s tail (`:60852-60859`): an active cell
+            // runs `SquareTileFrame(i, j)` (the plant types are not in
+            // `TruncatesWalls`, so no `SquareWallFrame`).
+            if world.tile(i, min_j).is_some_and(|t| t.active()) {
+                super::decorations::square_tile_frame_runtime(world, i, min_j, true, rng);
+            }
+            // `:75199-75201`: CopyPaintAndCoating when the placed type took.
             if world.tile(i, min_j).is_some_and(|t| t.active() && t.kind == plant as u16) {
                 super::overworld::copy_paint_from(world, i, min_j, i, j);
             }
@@ -201,13 +209,13 @@ pub fn update_world_grass_growth(
     }
 }
 
-/// `WorldGen.SpreadGrass` (`WorldGen.cs:75146-75257`) — the runtime slice
+/// `WorldGen.SpreadGrass` (`WorldGen.cs:75978-76089`) — the runtime slice
 /// (`repeat: false`; the growth tick never recurses) lives in
-/// [`spread_grass_impl`]: the `InWorld(10)` and dirt-type guards (`:75150`),
-/// the surface rule with the infection-grass exemption (`:75154-75165`), the
-/// 3×3 enclosure scan with the lava exception (`:75186-75201`), the
-/// `CanBeClearedDuringGeneration` gate (`:75202`), the flower-27 exclusions
-/// (`:75202-75205`) and the conversion dispatch / plain write (`:75206-75229`).
+/// [`spread_grass_impl`]: the `InWorld(10)` and dirt-type guards (`:75982`),
+/// the surface rule with the infection-grass exemption (`:75986-75995`), the
+/// 3×3 enclosure scan with the lava exception (`:76018-76034`), the
+/// `CanBeClearedDuringGeneration` gate (`:76034`), the flower-27 exclusions
+/// (`:76034`) and the conversion dispatch / plain write (`:76038-76057`).
 ///
 /// `TileColorCache`'s block half (`Tile.BlockColorAndCoating`, `Tile.cs:345`):
 /// the paint colour plus the Glow (fullbright) and Echo (invisible) coating
@@ -231,7 +239,7 @@ pub(crate) fn block_color_at(world: &World, x: i32, y: i32) -> BlockColor {
     }
 }
 
-/// `Main.tile[i, j].UseBlockColors(color)` (`WorldGen.cs:75228`): the block
+/// `Main.tile[i, j].UseBlockColors(color)` (`WorldGen.cs:76060`): the block
 /// paint + Glow + Echo bits (the wall fields are untouched).
 pub(crate) fn use_block_colors(world: &mut World, x: i32, y: i32, color: BlockColor) {
     if let Some(t) = world.tile_mut(x, y) {
@@ -255,7 +263,7 @@ fn rainbow_sand_walls() -> bool {
     false
 }
 
-/// `WorldGen.SpreadGrass` (`WorldGen.cs:75978-76085`), the worldgen/legacy
+/// `WorldGen.SpreadGrass` (`WorldGen.cs:75978-76089`), the worldgen/legacy
 /// entry: the `color` parameter defaults to `default(TileColorCache)` (an
 /// all-zero cache) and `UseBlockColors` (`:76058-76061`) runs
 /// unconditionally, so the top cell's paint/Glow/Echo are cleared; the
@@ -327,7 +335,7 @@ pub(crate) fn spread_grass_colored(
     rng: &mut crate::UnifiedRandom,
 ) {
     // The runtime arm is `repeat: false` and not generation-time
-    // (`:74391,74400` pass `repeat: false`).
+    // (`:75223,75232` pass `repeat: false`).
     let mut grass_spread = 0i32;
     spread_grass_impl(
         world,
@@ -357,7 +365,7 @@ fn spread_grass_impl(
     rng: &mut crate::UnifiedRandom,
     bubble_solid: bool,
 ) {
-    // `!InWorld(i, j, 10)` (`:75150`).
+    // `!InWorld(i, j, 10)` (`:75982`).
     if i < 10 || j < 10 || i >= world.width as i32 - 10 || j >= world.height as i32 - 10 {
         return;
     }
@@ -367,17 +375,17 @@ fn spread_grass_impl(
     if !t.active() || t.kind != dirt {
         return;
     }
-    // The surface rule (`:75154-75165`): at runtime the C#'s else-if only
+    // The surface rule (`:75986-75995`): at runtime the C#'s else-if only
     // fires for the NON-infection grasses — `grass != 199 && grass != 23 &&
     // grass != 661 && grass != 662` — so plain grass 2 (and jungle 60 /
     // mushroom 70 / hallow 109 / ash 633) never converts dirt 0 at or below
     // `worldSurface`, while the infection grasses convert dirt at any depth.
     // (The earlier slice applied the rule to every grass, freezing the
     // corrupt/crimson dirt spread below the surface line.)
-    // `:75162` closes the else-if with `&& !WorldGen.growGrassUnderground`:
+    // `:75994` closes the else-if with `&& !WorldGen.growGrassUnderground`:
     // the not-the-bees / remix loops raise that flag so plain grass may
     // convert dirt below the surface line (C2-16).
-    // The surface rule (`:75154-75165`): the C# `else if` is
+    // The surface rule (`:75986-75995`): the C# `else if` is
     // `(isGeneratingOrLoadingWorld || grass ∉ {199,23,661,662})
     //  && (j >= worldSurface && dirt == 0) && !growGrassUnderground`.
     // The generation-time 23/199 branch above it (`:75986-75993`) refuses the
@@ -385,23 +393,20 @@ fn spread_grass_impl(
     // other 23/199 cell skips this surface rule.
     let gen_infection = generating && matches!(grass, 23 | 199);
     if gen_infection {
-        // `WorldGen.beachDistance` (`:86914`) — the port carries the fixed 380
-        // the other worldgen slices use (`map/option.rs:20`). The exclusion
-        // only means something on a full-size map: the unit fixtures are
-        // <= 200 wide, where a 380 margin would swallow the whole map, and C#
-        // never generates such a world.
+        // `WorldGen.beachDistance` (`WorldGen.cs:4058`) — the fixed 380 the
+        // other worldgen slices use (`map/option.rs:20`). The C# applies the
+        // centre-band/beach refusal unconditionally (no width guard,
+        // `:75986-75993`).
         const BEACH_DISTANCE: i32 = 380;
         let width = world.width;
-        if width >= 2 * BEACH_DISTANCE {
-            let tenth_anniversary = world
-                .seeds
-                .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY);
-            let in_centre_band = !tenth_anniversary
-                && i as f64 > width as f64 * 0.45
-                && i as f64 <= width as f64 * 0.55;
-            if in_centre_band || i < BEACH_DISTANCE || i >= width - BEACH_DISTANCE {
-                return;
-            }
+        let tenth_anniversary = world
+            .seeds
+            .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY);
+        let in_centre_band = !tenth_anniversary
+            && i as f64 > width as f64 * 0.45
+            && i as f64 <= width as f64 * 0.55;
+        if in_centre_band || i < BEACH_DISTANCE || i >= width - BEACH_DISTANCE {
+            return;
         }
     }
     if !gen_infection
@@ -412,7 +417,7 @@ fn spread_grass_impl(
     {
         return;
     }
-    // The +-1 enclosure scan with the lava exception (:75186-75201): the C#'s
+    // The +-1 enclosure scan with the lava exception (`:76018-76034`): the C#'s
     // `flag` starts true, ANY non-solid tile in the 3x3 clears it, and a lava
     // tile re-arms it and breaks the INNER row loop only (`:76030`'s plain
     // `break`), so a later `k` row can clear `flag` again. The spread proceeds
@@ -445,21 +450,21 @@ fn spread_grass_impl(
         return;
     }
     // `!CanBeClearedDuringGeneration(type, i, j, skipDualDungeonCheck: true)`
-    // (`:75202` → `:80168-80175`): with the dual-dungeon check skipped the
+    // (`:76034` → `:80168-80175`): with the dual-dungeon check skipped the
     // gate is the bare `TileID.Sets.CanBeClearedDuringGeneration` set
-    // (`TileID.cs:573` — default true, the listed kinds false). The same
+    // (`TileID.cs:321` — default true, the listed kinds false). The same
     // gate `worldgen/biomes.rs`'s `spread_jungle_grass` carries.
     if !crate::tiledata::SET_CAN_BE_CLEARED_DURING_GENERATION.has(t.kind) {
         return;
     }
-    // The flower-27 exclusions (:75204-75206).
+    // The flower-27 exclusions (`:76034`).
     if matches!(grass, 23 | 661 | 199 | 662 | 109)
         && world.tile(i, j - 1).is_some_and(|t| t.kind == 27)
     {
         return;
     }
-    // `flag2 = dirt > 0 && TileID.Sets.Conversion.Grass[dirt]` (`:75207`) and
-    // the conversion dispatch (`:75208-75221`): spreading a conversion grass
+    // `flag2 = dirt > 0 && TileID.Sets.Conversion.Grass[dirt]` (`:76038`) and
+    // the conversion dispatch (`:76039-76051`): spreading a conversion grass
     // over a conversion-grass dirt converts the cell through the flavor's
     // map instead of the plain type write — corruption for 23/661, crimson
     // for 199/662, hallow for 109 (the W4-f25 C3 type-2 cell, tiles-only).
@@ -485,21 +490,21 @@ fn spread_grass_impl(
             &mut *rng,
         );
     } else if conversion_dirt && grass == 109 {
-        // `:75216-75219` — `Convert(i, j, 2, tiles: true, walls: false)`:
+        // `:76048-76050` — `Convert(i, j, 2, tiles: true, walls: false)`:
         // the W4-f25 C3 type-2 cell, tiles-only (the full ladder incl. the
         // torch/golf/mud-adjacency rows the flavor map lacked). The cell's
         // tree cross-kill / frame rolls ride the caller's stream (a03-P1-2).
         crate::spread::convert_hallow_cell_halves_rng(world, i, j, true, false, &mut *rng);
     } else {
         kill_invalid_tree_above(world, i, j, grass, &mut *rng);
-        // `Main.tile[i, j].type = (ushort)grass` (`:75223`) — a FIELD write:
+        // `Main.tile[i, j].type = (ushort)grass` (`:76055`) — a FIELD write:
         // the cell's wall/liquid/frames survive (the vine-arm precedent,
         // W4-g42 GROWTH FINAL; the old whole-Tile replacement zeroed them).
         // The active bit is already set (the entry gate proved it).
         let idx = world.index(i, j);
         world.tiles[idx].kind = grass;
         // `WorldGen.SpreadGrass` never touches `Main.tileFrameImportant`
-        // (`:75220-75225`): the port used to invent a global
+        // (`:76054-76056`): the port used to invent a global
         // `frame_important[grass] = true` here for the legacy/worldgen path,
         // which is not C# state (the flag would also route the converted grass
         // away from `reframe_area` and feed the frame-important tree gates in
@@ -528,7 +533,7 @@ fn spread_grass_impl(
             use_block_colors(world, i, j, color);
         }
     }
-    // The `repeat` recursion (`:75238-75252`): after the spread, re-run
+    // The `repeat` recursion (`:76063-76084`): after the spread, re-run
     // `SpreadGrass` over the same 3x3 for every neighbour still of type
     // `dirt`, bounded by `grassSpread < 1000`. The C# recursive call
     // (`:76076`) uses the parameter defaults — `color: default(TileColorCache)`
@@ -567,12 +572,12 @@ fn spread_grass_impl(
     }
 }
 
-/// `WorldGen.MossConversion` (`WorldGen.cs:71457-71503`): the moss family's
+/// `WorldGen.MossConversion` (`WorldGen.cs:72225-72261`): the moss family's
 /// internal conversion map — a moss-brick tile spreads over the pearlstone 38
 /// unchanged, a moss tile over the dirt 1 unchanged, and every other kind maps
 /// through the stone/moss-id pairs (the gray × purple × blue × green × brown
 /// families); an unmapped kind returns 0, which `SpreadGrass(dirt, 0)` writes as
-/// dirt 0 (`:72384-72390`).
+/// dirt 0 (`:73190-73192`).
 fn moss_conversion(this_type: u16, other_type: u16) -> u16 {
     if crate::tiledata::SET_TILE_MOSS_BRICK.has(this_type) && other_type == 38 {
         return this_type;
@@ -662,50 +667,51 @@ fn moss_conversion(this_type: u16, other_type: u16) -> u16 {
     }
 }
 
-/// `UpdateWorld_OvergroundTile`'s moss branch (`WorldGen.cs:72371-72424`): a
+/// `UpdateWorld_OvergroundTile`'s moss branch (`WorldGen.cs:73176-73235`): a
 /// moss tile (the `Main.tileMoss` family or the `tileMossBrick` family) with a
 /// `NextDouble() < 0.5` roll converts the dirt/pearlstone neighbours in its
 /// clamped box through [`moss_conversion`] — each conversion re-frames its
 /// cell — and a `Next(6)` roll sprays a loose moss 184 into a free neighbour.
 ///
-/// The port's omissions (recorded in ANALYSIS): the netcode
-/// (`NetMessage.SendTileSquare`), the paint/coating copy (no color cache) and
-/// the `color` argument of `SpreadGrass` (the port's growth writes carry none).
+/// The port's only omission is the netcode (`NetMessage.SendTileSquare`,
+/// `:73200-73203` / `:74541-74544`): the paint/coating copy and the `color`
+/// argument of `SpreadGrass` are ported ([`block_color_at`] →
+/// [`spread_grass_colored`] / [`copy_paint_and_coating`]).
 pub(super) fn grow_moss_arm(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_j: i32, max_j: i32, rng: &mut UnifiedRandom) {
-    // `:72373`: the overground-only `NextDouble() < 0.5` gate. The underground
-    // twin (`:73699`) has NO such gate — it calls [`moss_arm_body`] directly.
+    // `:73178`: the overground-only `NextDouble() < 0.5` gate. The underground
+    // twin (`:74519`) has NO such gate — it calls [`moss_arm_body`] directly.
     if rng.next_double() >= 0.5 {
         return;
     }
     moss_arm_body(world, i, j, min_i, max_i, min_j, max_j, rng);
 }
 
-/// `UpdateWorld_UndergroundTile`'s moss branch (`WorldGen.cs:73699-73755`):
+/// `UpdateWorld_UndergroundTile`'s moss branch (`WorldGen.cs:74519-74575`):
 /// the SAME body as the overground arm but with NO `NextDouble` gate — every
 /// active moss/moss-brick pick converts its box and rolls the 184 spray. The
-/// `flag9` net gate (`:73720-73723`, `netMode == 2 & flag9`) is netcode and
+/// `flag9` net gate (`:74541-74544`, `netMode == 2 & flag9`) is netcode and
 /// parks with the rest of the growth netcode.
 pub(super) fn grow_moss_arm_underground(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_j: i32, max_j: i32, rng: &mut UnifiedRandom) {
     moss_arm_body(world, i, j, min_i, max_i, min_j, max_j, rng);
 }
 
-/// The shared moss-arm body (`WorldGen.cs:72375-72428` overground /
-/// `:73701-73754` underground — identical bar the caller's `NextDouble` gate):
+/// The shared moss-arm body (`WorldGen.cs:73178-73235` overground /
+/// `:74519-74575` underground — identical bar the caller's `NextDouble` gate):
 /// the clamped-box dirt/pearlstone conversion through [`moss_conversion`] +
 /// `SpreadGrass` + the per-cell re-frame, then the `Next(6)` / `Next(4)` loose
 /// moss 184 spray into a free 4-neighbour.
 ///
-/// The spray routes through `PlaceTile(…, 184)` (`:59703-59721` — the
+/// The spray routes through `PlaceTile(…, 184)` (`:60300-60318` — the
 /// solid-moss/moss-brick 4-neighbour support gate, `frameX = style*18`,
 /// `frameY = Next(3)*18`, `SquareTileFrame`), then copies the source cell's
-/// paint/coating (`:72421`/`:73748`). The C2-13 fix carries the support gate,
+/// paint/coating (`:73227`/`:74568`). The C2-13 fix carries the support gate,
 /// the frame roll, the re-frame and the colour copy; only the netcode parks.
 fn moss_arm_body(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_j: i32, max_j: i32, rng: &mut UnifiedRandom) {
     let Some(tile) = world.tile(i, j) else {
         return;
     };
     let this_type = tile.kind;
-    // `:72377` / `:73706`: the `TileColorCache` the conversions inherit.
+    // `:73182` / `:74523`: the `TileColorCache` the conversions inherit.
     let color = block_color_at(world, i, j);
     for m in min_i..max_i {
         for n in min_j..max_j {
@@ -718,9 +724,9 @@ fn moss_arm_body(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_
             if !neighbour.active() || !matches!(neighbour.kind, 1 | 38) {
                 continue;
             }
-            // `:72384-72385` — the C# calls `SpreadGrass(dirt, MossConversion(..))`
+            // `:73190-73191` — the C# calls `SpreadGrass(dirt, MossConversion(..))`
             // unconditionally: an unmapped pair yields `num19 == 0`, and
-            // `SpreadGrass` then writes dirt 0 (`:75223`) rather than skipping.
+            // `SpreadGrass` then writes dirt 0 (`:76055`) rather than skipping.
             let converted = moss_conversion(this_type, neighbour.kind);
             spread_grass_colored(world, m, n, neighbour.kind, converted, color, rng);
             if world.tile(m, n).is_some_and(|t| t.kind == converted) {
@@ -734,7 +740,7 @@ fn moss_arm_body(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_
         }
     }
     if rng.next_max(6) == 0 {
-        // The ±1 spray (`:72404-72421` / `:73728-73748`): a free neighbour
+        // The ±1 spray (`:73204-73229` / `:74545-74570`): a free neighbour
         // takes the loose moss 184 through `PlaceTile` (the support gate +
         // frame roll), then `CopyPaintAndCoating` from the sprayed-from cell.
         let (mut tx, mut ty) = (i, j);
@@ -826,39 +832,39 @@ fn place_moss_184(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) ->
 
 // --- M5-SPREAD-1: the underground dispatcher + its wall arms -----------------
 
-/// `WallID.Sets.SpreadsCorruption` (`WallID.cs:93`) — the walls that carry the
+/// `WallID.Sets.SpreadsCorruption` (`WallID.cs:48`) — the walls that carry the
 /// corruption into `SpreadGrassWalls`/`SpreadDesertWalls`.
 const SPREADS_CORRUPTION_WALLS: [u16; 4] = [69, 217, 220, 3];
-/// `WallID.Sets.SpreadsCrimson` (`WallID.cs:94`).
+/// `WallID.Sets.SpreadsCrimson` (`WallID.cs:50`).
 const SPREADS_CRIMSON_WALLS: [u16; 4] = [83, 81, 218, 221];
-/// `WallID.Sets.SpreadsHallow` (`WallID.cs:95`).
+/// `WallID.Sets.SpreadsHallow` (`WallID.cs:52`).
 const SPREADS_HALLOW_WALLS: [u16; 4] = [70, 219, 222, 28];
-/// `WallID.Sets.Conversion.Grass` (`WallID.cs:37`).
+/// `WallID.Sets.Conversion.Grass` (`WallID.cs:11`).
 const CONVERSION_GRASS_WALLS: [u16; 12] = [63, 64, 65, 66, 67, 68, 69, 70, 81, 264, 265, 268];
-/// `WallID.Sets.Conversion.Stone` (`WallID.cs:38`).
+/// `WallID.Sets.Conversion.Stone` (`WallID.cs:13`).
 const CONVERSION_STONE_WALLS: [u16; 12] = [1, 61, 185, 3, 28, 83, 262, 274, 246, 248, 269, 349];
-/// `WallID.Sets.Conversion.Dirt` (`WallID.cs:39`).
+/// `WallID.Sets.Conversion.Dirt` (`WallID.cs:15`).
 const CONVERSION_DIRT_WALLS: [u16; 2] = [2, 16];
-/// `WallID.Sets.Conversion.Snow` (`WallID.cs:40`).
+/// `WallID.Sets.Conversion.Snow` (`WallID.cs:17`).
 const CONVERSION_SNOW_WALLS: [u16; 2] = [40, 249];
-/// `WallID.Sets.Conversion.Ice` (`WallID.cs:41`).
+/// `WallID.Sets.Conversion.Ice` (`WallID.cs:19`).
 const CONVERSION_ICE_WALLS: [u16; 2] = [71, 266];
-/// `WallID.Sets.CanBeConvertedToGlowingMushroom` (`WallID.cs:88`).
+/// `WallID.Sets.CanBeConvertedToGlowingMushroom` (`WallID.cs:40`).
 const CAN_BECOME_GLOWING_MUSHROOM_WALLS: [u16; 4] = [64, 67, 15, 247];
-/// `WallID.Sets.Conversion.HardenedSand` (`WallID.cs:43`).
+/// `WallID.Sets.Conversion.HardenedSand` (`WallID.cs:23`).
 const CONVERSION_HARDENED_SAND_WALLS: [u16; 8] = [216, 217, 219, 218, 304, 305, 307, 306];
-/// `WallID.Sets.Conversion.Sandstone` (`WallID.cs:42`).
+/// `WallID.Sets.Conversion.Sandstone` (`WallID.cs:21`).
 const CONVERSION_SANDSTONE_WALLS: [u16; 8] = [187, 220, 222, 221, 275, 308, 310, 309];
-/// `WallID.Sets.Conversion.PureSand` (`WallID.cs:44`).
+/// `WallID.Sets.Conversion.PureSand` (`WallID.cs:25`).
 const CONVERSION_PURE_SAND_WALLS: [u16; 4] = [216, 187, 304, 275];
-/// `WallID.Sets.Conversion.NewWall1..4` (`WallID.cs:45-48`).
+/// `WallID.Sets.Conversion.NewWall1..4` (`WallID.cs:27-33`).
 const CONVERSION_NEW_WALLS: [[u16; 10]; 4] = [
     [188, 192, 200, 204, 212, 276, 280, 288, 292, 300],
     [189, 193, 201, 205, 213, 277, 281, 289, 293, 301],
     [190, 194, 202, 206, 214, 278, 282, 290, 294, 302],
     [191, 195, 203, 207, 215, 279, 283, 291, 295, 303],
 ];
-/// `TileID.Sets.SpreadsHallow` (`TileID.cs:584`): the hallow-source tiles.
+/// `TileID.Sets.SpreadsHallow` (`TileID.cs:343`): the hallow-source tiles.
 const SPREADS_HALLOW: [u16; 10] = [109, 492, 117, 116, 402, 403, 164, 115, 110, 113];
 
 /// W4-f25 C4 seam: the type-7 purify cell's `:55465` dirt arm unions
@@ -1166,7 +1172,7 @@ fn box_has_source(
     false
 }
 
-/// `WorldGen.SpreadGrassWalls` (`WorldGen.cs:74884-74982`): an evil cell
+/// `WorldGen.SpreadGrassWalls` (`WorldGen.cs:75716-75814`): an evil cell
 /// spreads into the neighbouring natural walls (the 63-68 family) when its own
 /// source sits in the `wallDist` box — the crimson branch checks the crimson
 /// source, the corruption branch the corruption one, the hallow branch the
@@ -1236,12 +1242,13 @@ pub fn spread_grass_walls(
     world.tiles[idx].wall = new;
     // `Convert_ActuallyConvertWall` (`WorldGen.cs:56883-56896`) ends with
     // `SquareWallFrame(x, y)` (`:56894`), whose default `resetFrame: true`
-    // (`:81707-81718`, `Framing.cs:388-395`) re-rolls the centre wall variant;
-    // the tiles are NOT framed (`Convert(..., tiles: false)`).
-    crate::framing::reframe_walls_area(world, x, y, 1, true);
+    // (`:81707-81718`, `Framing.cs:388-395`) re-rolls the centre wall variant
+    // from the caller `rng` (C# `WorldGen.genRand`, c28234); the tiles are NOT
+    // framed (`Convert(..., tiles: false)`).
+    crate::framing::reframe_walls_area_with_rng(world, x, y, 1, true, rng);
 }
 
-/// `WorldGen.SpreadDesertWalls` (`WorldGen.cs:74984-75123`): the desert walls
+/// `WorldGen.SpreadDesertWalls` (`WorldGen.cs:75816-75955`): the desert walls
 /// (the sandstone/hardened-sand family) convert to their evil variant when an
 /// evil source sits in the `wallDist` box and the neighbour cell is still pure
 /// sand.
@@ -1259,7 +1266,7 @@ pub fn spread_desert_walls(
         return;
     };
     let (wall, active, kind) = (tile.wall, tile.active(), tile.kind);
-    // `:74986`: the entry gate is the Sandstone WALL, the Sandstone TILE,
+    // `:75818`: the entry gate is the Sandstone WALL, the Sandstone TILE,
     // or the HardenedSand WALL — there is NO HardenedSand-tile arm (the
     // old port's extra check let a plain hardened-sand tile with an evil
     // wall through; W4-g42 GROWTH FINAL).
@@ -1270,8 +1277,8 @@ pub fn spread_desert_walls(
         return;
     }
     let mut flavour = 0u8;
-    // `:74993-75001`: the flavour source reads the tile TYPE without an
-    // active check (unlike SpreadGrassWalls' `:74891` — an actuated evil
+    // `:75823-75836`: the flavour source reads the tile TYPE without an
+    // active check (unlike SpreadGrassWalls' `:75723` — an actuated evil
     // sandstone still carries its flavour; W4-g42 GROWTH FINAL).
     if SPREADS_CORRUPTION_WALLS.contains(&wall)
         || crate::spread::SPREADS_CORRUPTION.contains(&kind)
@@ -1309,7 +1316,7 @@ pub fn spread_desert_walls(
     if !box_has_source(world, wall_dist, i, j, source) {
         return;
     }
-    // `:75088-75122`: the conversion fires only when the neighbour wall is
+    // `:75920-75954`: the conversion fires only when the neighbour wall is
     // in the Sandstone or HardenedSand family (the num6 switch) AND differs
     // from the flavour's target — the PureSand gate alone is not enough.
     let neighbour_wall = neighbour.wall;

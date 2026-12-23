@@ -1,7 +1,9 @@
 //! `Projectile.cs`'s `Gore.NewGore*` spawn sites — wave E: sites 41-51 in
-//! source order (`:63911`, `:69840`, `:69890`, `:71538`-`:71557`,
-//! `:72052`, `:72074`-`:72077`). The 1085 mirror's four consecutive
-//! `NewGore` lines (`:72074-72077`) are ONE keep-one group — the wave
+//! source order (`:63910`-`:63911`, `:69839`-`:69842`, `:69889`-`:69891`,
+//! `:71537`/`:71547`/`:71556`, `:72051`, `:72073`-`:72076`), verified against
+//! the in-repo 1.4.6.2 decompile (`decompiled/Terraria/Projectile.cs`,
+//! revision 1.4.6.2). The 1085 mirror's four consecutive
+//! `NewGore` lines (`:72073`-`:72076`) are ONE keep-one group — the wave
 //! carries 11 sites rather than split a C# statement block (the d55
 //! party-hat-block precedent).
 //!
@@ -14,12 +16,12 @@
 //!
 //! | # | C# site | arm |
 //! | --- | --- | --- |
-//! | 41 | `:63911` | `AI_026` 860 idle gore loop (3+Next(3) × 1218) |
-//! | 42 | `:69840` | `AI_135_OgreStomp` tile gore (the wave-D row) |
-//! | 43 | `:69890` | `AI_136_BetsyBreath` gore |
-//! | 44-46 | `:71538`/`:71548`/`:71557` | `AI_145_BookStaffStorm` 3 gores |
-//! | 47 | `:72052` | `Kill()` 1020/1105 corner gores (4 × Next(5)) |
-//! | 48-51 | `:72074`-`:72077` | `Kill()` 1085 mirror (1394-1397) |
+//! | 41 | `:63910` | `AI_026` 860 idle gore loop (3+Next(3) × 1218) |
+//! | 42 | `:69839` | `AI_135_OgreStomp` tile gore (the wave-D row) |
+//! | 43 | `:69889` | `AI_136_BetsyBreath` gore |
+//! | 44-46 | `:71537`/`:71547`/`:71556` | `AI_145_BookStaffStorm` 3 gores |
+//! | 47 | `:72051` | `Kill()` 1020/1105 corner gores (4 × Next(5)) |
+//! | 48-51 | `:72073`-`:72076` | `Kill()` 1085 mirror (1394-1397) |
 //!
 //! ## RNG notes specific to this wave
 //!
@@ -27,19 +29,19 @@
 //!   (`:54377`) — keep-one onto `ground_explosion_tile_gore`; the caller's
 //!   walk keeps the `num5 <= 0 || Next(3) == 0` gate (`:69815`) and the
 //!   922 dust-only branch (`:69820-69837`).
-//! * `Utils.RandomVector2` (`Utils.cs:2591-2594`) draws TWO `NextDouble`
+//! * `Utils.RandomVector2` (`Utils.cs:2590-2593`) draws TWO `NextDouble`
 //!   (the Betsy position jitter); the type `61 + Next(3)` evaluates AFTER
 //!   the position argument (C# left-to-right).
 //! * The book-storm gores (44-46) share the drill shape (wave B) but the
 //!   gates are 5/7/7 and the post-writes differ (timeLeft 60/0/0, alpha
 //!   50/80/80; only the FIRST adds `velocity.X += vx`). The 1007/1008
-//!   SpecialAI==3 four draw inside the pool (`Gore.cs:1464-1476`).
+//!   SpecialAI==3 four draw inside the pool (`Gore.cs:1464-1475`).
 //! * The mirror gores (48-51) read `base.oldVelocity` AFTER the `*= 0.2`
-//!   and the position pullback (`:72066-72067`) — the caller passes the
+//!   and the position pullback (`:72065-72066`) — the caller passes the
 //!   already-scaled vector; the four types are data, only kicks draw.
 //!
 //! See docs/ANALYSIS.md "The Projectile gore sites (W4-g16)".
-#![allow(dead_code)] // wiring deferred (code-only mode)
+#![allow(dead_code)] // only ai026_860_idle_gores is still uncalled: the 860 ground machine has no proj_data row yet (projectile_ai026_c census)
 
 use crate::projectile::Projectile;
 use crate::projectile_gore_d::ground_explosion_tile_gore;
@@ -55,14 +57,14 @@ fn center(p: &Projectile) -> Vec2 {
     Vec2::new(p.pos.x + p.w / 2.0, p.pos.y + p.h / 2.0)
 }
 
-/// `Utils.NextVector2Square` (`Utils.cs:1251-1254`) — TWO `NextDouble`.
+/// `Utils.NextVector2Square` (`Utils.cs:1278-1281`) — TWO `NextDouble`.
 fn next_vector2_square(rng: &mut dyn DropRng, min: f32, max: f32) -> Vec2 {
     let x = (max - min) * rng.next_double() as f32 + min;
     let y = (max - min) * rng.next_double() as f32 + min;
     Vec2::new(x, y)
 }
 
-/// Site 41 — `AI_026`'s 860 idle gore loop (`Projectile.cs:62889-62893`):
+/// Site 41 — `AI_026`'s 860 idle gore loop (`Projectile.cs:63907-63913`):
 /// the caller gates on `frame == 3 && localAI[0] == 820`; the loop bound is
 /// `3 + Next(3)` in the `for` CONDITION, so one `Next(3)` is drawn per test
 /// (`iterations + 1` draws), each gore type 1218 at
@@ -77,7 +79,7 @@ pub fn ai026_860_idle_gores(
 ) {
     let pos = Vec2::new(p.pos.x, center(p).y - 10.0);
     // `for (int num185 = 0; num185 < 3 + Main.rand.Next(3); num185++)`
-    // (`Projectile.cs:62889`) — the draw happens on EVERY condition test,
+    // (`Projectile.cs:63908`) — the draw happens on EVERY condition test,
     // including the terminating one (audit F1).
     let mut num185: i32 = 0;
     loop {
@@ -93,7 +95,7 @@ pub fn ai026_860_idle_gores(
     }
 }
 
-/// Site 42 — `AI_135_OgreStomp`'s tile gore (`Projectile.cs:69839-69844`):
+/// Site 42 — `AI_135_OgreStomp`'s tile gore (`Projectile.cs:69839-69842`):
 /// the SAME row as `CreateGroundExplosion` (`:54377`) — keep-one. The
 /// caller's walk keeps the dust gates and the 922 branch.
 pub fn ogre_stomp_tile_gore(
@@ -109,7 +111,7 @@ pub fn ogre_stomp_tile_gore(
     ground_explosion_tile_gore(p, i, j, num4, num7, gore, rng, world);
 }
 
-/// Site 43 — `AI_136_BetsyBreath`'s gore (`Projectile.cs:68826-68831`):
+/// Site 43 — `AI_136_BetsyBreath`'s gore (`Projectile.cs:69887-69891`):
 /// the gate is `Main.rand.Next(5) == 0 && ai[0] >= 15f` — the `&&`
 /// short-circuits, so the `Next(5)` is drawn FIRST and the `ai[0]` test
 /// cannot be pushed to the caller without losing that early draw;
@@ -126,17 +128,17 @@ pub fn betsy_breath_gore(
     if rng.next_max(5) != 0 {
         return;
     }
-    // `&& ai[0] >= 15f` (`Projectile.cs:69888`) — tested AFTER the draw.
+    // `&& ai[0] >= 15f` (`Projectile.cs:69887`) — tested AFTER the draw.
     if p.ai[0] < 15.0 {
         return;
     }
-    // `rotation.ToRotationVector2()` (`Utils.cs:1665-1668`): cos/sin of the
+    // `rotation.ToRotationVector2()` (`Utils.cs:1733-1736`): cos/sin of the
     // f32 angle widened to double, cast back.
     let rotvec = Vec2::new(
         (p.rot as f64).cos() as f32,
         (p.rot as f64).sin() as f32,
     );
-    // `Utils.RandomVector2` (`Utils.cs:2591-2594`) — two NextDouble.
+    // `Utils.RandomVector2` (`Utils.cs:2590-2593`) — two NextDouble.
     let jx = 40.0 * rng.next_double() as f32 - 20.0;
     let jy = 40.0 * rng.next_double() as f32 - 20.0;
     let pos = center(p) + rotvec * 300.0 - Vec2::new(jx, jy);
@@ -148,7 +150,7 @@ pub fn betsy_breath_gore(
 }
 
 /// Sites 44-46 — `AI_145_BookStaffStorm`'s three gores (`Projectile.cs:
-/// 70440-70467`): the shared drill shape with per-site gate (5/7/7),
+/// 71534-71560`): the shared drill shape with per-site gate (5/7/7),
 /// timeLeft (60/0/0), alpha (50/80/80) and the first-only `velocity.X +=
 /// vx`. One keep-one fn; the caller runs it three times in order.
 pub fn book_storm_gore(
@@ -176,8 +178,8 @@ pub fn book_storm_gore(
     }
 }
 
-/// Site 47 — `Kill()`'s 1020/1105 corner gores (`Projectile.cs:70888-
-/// 70900`): the double loop `n = -1..1 step 2`, `num10 = -1..1 step 2`,
+/// Site 47 — `Kill()`'s 1020/1105 corner gores (`Projectile.cs:72045-
+/// 72060`): the double loop `n = -1..1 step 2`, `num10 = -1..1 step 2`,
 /// each a `Next(5)` gate; taken → `NewGoreDirect(pos, Zero, Next(61,64))`,
 /// post `velocity *= 0.2`, `scale *= 0.65`, `velocity += (n, num10)*0.5`.
 /// The dust loops before are the dust lane's.
@@ -205,10 +207,10 @@ pub fn rocket_corner_gores(
     }
 }
 
-/// Sites 48-51 — `Kill()`'s 1085 mirror gores (`Projectile.cs:72074-
-/// 72077`): four consecutive `NewGore(Center, -oldVelocity, 1394..1397)`.
+/// Sites 48-51 — `Kill()`'s 1085 mirror gores (`Projectile.cs:72073-
+/// 72076`): four consecutive `NewGore(Center, -oldVelocity, 1394..1397)`.
 /// `old_velocity` is the ALREADY-scaled `base.oldVelocity` (the caller ran
-/// `*= 0.2` and the position pullback at `:72066-72067`); the 10-dust loop
+/// `*= 0.2` and the position pullback at `:72065-72066`); the 10-dust loop
 /// before is the dust lane's. The types are data — only the kicks draw.
 pub fn mirror_gores(
     p: &Projectile,
@@ -243,7 +245,7 @@ mod tests {
         p
     }
 
-    /// `Projectile.cs:62889-62893` — the 860 loop: `for (num185 = 0;
+    /// `Projectile.cs:63907-63913` — the 860 loop: `for (num185 = 0;
     /// num185 < 3 + Main.rand.Next(3); num185++)` — the bound re-rolls on
     /// EVERY condition test, so the terminating draw is consumed too. Per
     /// gore: the NewGore kicks + `Next(1,10)` + `Next(4)`.
@@ -273,14 +275,14 @@ mod tests {
             assert_eq!(g.gore_type, 1218);
             // spriteDirection -1 → vx positive; vy always negative.
             assert!(g.velocity.x > 0.0);
-            // `Projectile.cs:62892`: `0f - (2f + Next(4) * 0.3f)` — Next(4) ∈
+            // `Projectile.cs:63911`: `0f - (2f + Next(4) * 0.3f)` — Next(4) ∈
             // {0,1,2,3}, so vy ∈ {-2.0, -2.3, -2.6, -2.9}; the Next(4) == 0
             // draw gives EXACTLY -2.0, so `<` was too strict.
             assert!(g.velocity.y <= -2.0);
         }
     }
 
-    /// `Projectile.cs:68826-68831` — the Betsy gore: `Next(5)` gate then the
+    /// `Projectile.cs:69887-69891` — the Betsy gore: `Next(5)` gate then the
     /// `ai[0] >= 15f` test (both must pass), TWO NextDouble (RandomVector2),
     /// Next(3) type, kicks; the post-writes draw nothing.
     #[test]
@@ -308,7 +310,7 @@ mod tests {
         assert_eq!(g.scale, 0.5);
     }
 
-    /// `Projectile.cs:70440-70467` — the book-storm triple: gates 5/7/7 in
+    /// `Projectile.cs:71534-71560` — the book-storm triple: gates 5/7/7 in
     /// order; a taken gore draws the square (2 doubles) + NextFloat + Next(3)
     /// + kicks + the SpecialAI four. The post-writes differ per site.
     #[test]
@@ -344,7 +346,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the triple's stream mirrors");
     }
 
-    /// `Projectile.cs:70888-70900` — the corner gores: FOUR Next(5) gates
+    /// `Projectile.cs:72045-72060` — the corner gores: FOUR Next(5) gates
     /// always draw (the double loop), each taken branch adds type + kicks.
     #[test]
     fn w4_g16_the_corner_gores_draw_four_gates() {
@@ -369,7 +371,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek());
     }
 
-    /// `Projectile.cs:72074-72077` — the mirror: four gores 1394-1397 at
+    /// `Projectile.cs:72073-72076` — the mirror: four gores 1394-1397 at
     /// the centre with -oldVelocity; only the kicks draw (2 per gore).
     #[test]
     fn w4_g16_the_mirror_gores_spawn_the_four_types() {

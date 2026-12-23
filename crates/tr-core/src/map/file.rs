@@ -1379,12 +1379,14 @@ mod tests {
         let header = map_test_header(&world);
         let (tile_options, wall_options) = map_test_options();
         let body = encode_tiles(&map, w, h);
-        // Pin the exact bytes of the row-end run: b3 = 0x62 (category 1 +
-        // flag2 0x20 + run 0x40), type 5, first light 20, run count 5, then the
-        // five run lights. The C# writer stops at byte 4 (`num6 = 0`,
-        // `MapHelper.cs:3330-3334`); the trailing five bytes are this port's
-        // documented deviation (c3098) so the C#-faithful reader's
-        // `ReadByte` per run tile (`:4054-4060`) stays in sync.
+        // Pin the port's c3098 deviation form for a row-end run: b3 = 0x62
+        // (category 1 + flag2 0x20 + run 0x40), type 5, first light 20, run
+        // count 5, then the five run lights. The C# 1.4.6.2 writer stops at
+        // byte 4 (`num6 = 0`, `MapHelper.cs:3330-3334`; see
+        // `vanilla_writer_row_end_variable_light_run_is_four_bytes` and
+        // `docs/ANALYSIS.md` "c3098"); the trailing five bytes are this port's
+        // documented deviation so the C#-faithful reader's `ReadByte` per run
+        // tile (`:4054-4060`) stays in sync.
         assert_eq!(
             body,
             vec![0x62, 0x05, 0x14, 0x05, 0x1E, 0x28, 0x32, 0x3C, 0x46],
@@ -1402,6 +1404,31 @@ mod tests {
         )
         .expect("a row-end variable-light run must round-trip");
         assert_eq!(decoded, map);
+    }
+
+    /// C# 1.4.6.2 `InternalSaveMap` reference for the same row: an
+    /// `EqualsWithoutLight` run reaching the row end leaves `num6 = 0`
+    /// (`MapHelper.cs:3171`, set only on a mismatch `:3251`), so the light
+    /// flush loop (`:3330-3334`) emits nothing — vanilla writes only
+    /// `[b3, type, first light, run]` (4 bytes). The port's 5 extra lights are
+    /// the documented deviation c3098 (`docs/ANALYSIS.md`) that keeps its
+    /// C#-faithful reader (`:4054-4060`) in sync.
+    #[test]
+    fn vanilla_writer_row_end_variable_light_run_is_four_bytes() {
+        let vanilla = [0x62u8, 0x05, 0x14, 0x05];
+        let t = color_table();
+        let (w, h) = (6usize, 1usize);
+        let mut map = vec![MapTile::default(); w * h];
+        for (x, light) in [(0usize, 20u8), (1, 30), (2, 40), (3, 50), (4, 60), (5, 70)] {
+            put(&mut map, w, x, 0, MapTile::create(t.tile_position + 5, light, 0));
+        }
+        let body = encode_tiles(&map, w, h);
+        assert_eq!(&body[..vanilla.len()], &vanilla[..], "C# 1.4.6.2 writer bytes");
+        assert_eq!(
+            &body[vanilla.len()..],
+            &[0x1E, 0x28, 0x32, 0x3C, 0x46][..],
+            "c3098 compensating run lights"
+        );
     }
 
     #[test]

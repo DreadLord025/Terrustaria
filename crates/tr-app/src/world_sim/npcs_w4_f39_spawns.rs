@@ -234,6 +234,30 @@ fn w4_f39_the_kind_chain_includes_the_next200_pinky() {
     let spawned = app.npcs.last().expect("the spawn fired");
     assert_eq!(spawned.slime, SlimeVariant::Pinky, "the Next(200) arm");
     assert_eq!(spawned.max_hp, 150, "Pinky's 150 life (`NPC.cs:7728`)");
+    // c25648/c25646 — For-the-Worthy: `NPC.NewNPC` burns one
+    // `Main.rand.Next(3)` (`NPC.cs:81731`) on the SpawnNpc stream, and
+    // `SetDefaults`'s FTW size re-curve (`NPC.cs:8468-8471`) makes the
+    // `nPC.Bottom = (X, Y)` placement use the recurved int box.
+    // Drop the first spawn so the crowd gate reads nearby = 0 again.
+    app.npcs.clear();
+    app.world.seeds.insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+    app.rngs.reset(fire);
+    super::slime_rain_spawns(&mut app);
+    let ftw = app.npcs.last().expect("the FTW spawn fired");
+    let mut witness = UnifiedRandom::new(fire);
+    let _ = witness.next_max(45);
+    let xt = witness.next_range(num3, num3 + 3840) / 16;
+    let yt = witness.next_range(ylo, yhi) / 16;
+    let _ = witness.next_max(200);
+    let _ = witness.next_max(3);
+    // Pinky 24x18 * ((0.6 + 0.6^2) / 2 = 0.48) → int 11x8.
+    assert_eq!(ftw.x, xt as f32 * TILE_PX + 8.0 - 11.0 * 0.5);
+    assert_eq!(ftw.y, yt as f32 * TILE_PX - 8.0);
+    assert_eq!(
+        *app.rngs.stream(RngKey::SpawnNpc),
+        witness,
+        "the FTW NewNPC Next(3) draw lands after the variant chain"
+    );
 }
 
 #[test]

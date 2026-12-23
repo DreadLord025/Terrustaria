@@ -259,6 +259,12 @@ pub const FONT_LAYER: u32 = 0x8000_0000;
 /// [`SpriteRenderer::push_ui_sprite_silhouette`] sets it.
 pub const DYE_SILHOUETTE: u32 = 0x8000_0000;
 
+/// Bit 30 of [`SpriteInstance::dye`]: the dye value carries a tile-paint id
+/// (`low 30 bits`, `TEDisplayDoll.cs:496` `PackShader(tile.color(),
+/// TilePaintID)`) instead of an armor-dye slot. `sprite.wgsl` then runs the
+/// `paint_recolor` pass (`Main.ConvertPaintIdToTileShaderIndex`).
+pub const DYE_TILE_PAINT: u32 = 0x4000_0000;
+
 #[derive(Default, Clone, Copy, Debug)]
 pub struct RenderStats {
     pub instances: u32,
@@ -2412,6 +2418,12 @@ impl SpriteRenderer {
     /// `Retro|Trippy && both zooms <= 1` (`app/frame/draw.rs`, c32255-c32258).
     pub fn set_draw_to_screen(&mut self, draw_to_screen: bool) {
         self.draw_to_screen = draw_to_screen;
+    }
+
+    /// Whether the world/fx ranges currently take the `drawToScreen` path
+    /// (`Main.drawToScreen` = `Lighting.UpdateEveryFrame`, `Main.cs:63436-63443`).
+    pub fn draw_to_screen(&self) -> bool {
+        self.draw_to_screen
     }
 
     /// G6: clear only the UI range and keep the previous frame's world instances. The

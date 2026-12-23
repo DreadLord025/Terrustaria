@@ -240,8 +240,16 @@ fn w4_f39_the_spawn_scan_lands_off_screen_and_the_stream_advances() {
     let center = p.center();
     let mut rng = UnifiedRandom::new(12345);
     let pristine = rng.clone();
-    let king = spawner::spawn_king_slime_on_player(&app.world, pos, center, &mut rng)
-        .expect("the flat plain gives the scan a tile");
+    let king = spawner::spawn_king_slime_on_player(
+        &app.world,
+        pos,
+        center,
+        0,
+        false,
+        &[],
+        &mut rng,
+    )
+    .expect("the flat plain gives the scan a tile");
     assert_ne!(rng, pristine, "the scan drew candidate tiles");
     let (cx, _) = center;
     let king_cx = king.x + king.size().0 * 0.5;

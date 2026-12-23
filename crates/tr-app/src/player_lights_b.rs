@@ -101,7 +101,7 @@
 use glam::Vec2;
 use tr_core::TILE_PX;
 
-use crate::player::{Player, WIDTH};
+use crate::player::Player;
 
 /// The `AddLight(Vector2, …)` overload's tile form (`Lighting.cs:139-147`):
 /// `(int)(v / 16f)` per axis — truncate the QUOTIENT, not the pixel.
@@ -408,6 +408,9 @@ fn anim_ticks(secs: f32) -> i32 {
 /// `ItemCheck_ApplyUseStyle`'s `mountOffset` is `HeightOffsetHitboxCenter`
 /// (`Player.cs:43009` → `:3240-3254`), i.e. `mount.PlayerOffsetHitbox` while
 /// mounted — the port's `player_offset_hitbox()`; 0 unmounted.
+/// The player extent is the LIVE `p.width`/`p.height`: C# reads the live
+/// fields (`(float)width * 0.5f`, `:51450`/`:51481`/`:51537`), which the
+/// Rat/Pixie mounts shrink to 14/8 (`Mount.cs:6328-6329`).
 fn swing_placement(p: &Player, kind: u16, frame_w: f32, frame_h: f32) -> Option<Vec2> {
     let anim = anim_ticks(p.frame_inputs.swing_anim);
     let max = anim_ticks(p.frame_inputs.swing_anim_max).max(1);
@@ -419,7 +422,7 @@ fn swing_placement(p: &Player, kind: u16, frame_w: f32, frame_h: f32) -> Option<
         p.facing,
         1.0,
         [p.x, p.y],
-        WIDTH,
+        p.width,
         p.height,
         frame_w,
         frame_h,
@@ -431,14 +434,18 @@ fn swing_placement(p: &Player, kind: u16, frame_w: f32, frame_h: f32) -> Option<
 /// The phase-blade held light (`ItemCheck_EmitUseVisuals`,
 /// `Player.cs:45379-45386`): `GetPhaseColor(shoot) * 0.5f` at
 /// `(int)((itemLocation.X + 6 + velocity.X) / 16f)`,
-/// `(int)((itemLocation.Y - 14) / 16f)`. The outer `ItemCheck` gate
-/// (`:44063-44068`) is `itemAnimation > 0 && !dontAttack` (useStyle 1 → false).
+/// `(int)((itemLocation.Y - 14) / 16f)`. The outer `ItemCheck` gates are
+/// `itemAnimation > 0 && !dontAttack` (`:44063-44068`), reached only under
+/// `!JustDroppedAnItem && IsAllowedToHoldItems` (`:43257-43265`).
 pub(crate) fn phase_blade_light(
     p: &Player,
     kind: u16,
     frame_w: f32,
     frame_h: f32,
 ) -> Option<(i32, i32, [f32; 3])> {
+    if p.just_dropped_an_item || !crate::player_lights::held_items_allowed(p) {
+        return None;
+    }
     if !p.frame_inputs.swing_active || !is_phase_blade(kind) {
         return None;
     }
@@ -475,6 +482,9 @@ pub(crate) fn chillet_swing_light(
     frame_h: f32,
 ) -> Option<(i32, i32, [f32; 3])> {
     let kind_mount = p.mount.kind();
+    if p.just_dropped_an_item || !crate::player_lights::held_items_allowed(p) {
+        return None;
+    }
     if !p.mount.is_active() || !(62..=65).contains(&kind_mount) {
         return None;
     }
@@ -524,7 +534,7 @@ pub(crate) fn chillet_swing_light(
             let (loc, _) = crate::player::thrust_item_placement(
                 p.x,
                 p.y,
-                WIDTH,
+                p.width,
                 p.facing as f32,
                 remaining,
                 frame_w,
@@ -621,14 +631,15 @@ pub(crate) fn snapping_stone_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
 }
 
 /// The whole gap batch, in the C#'s intra-`Update` family order (Rudolph trail
-/// `:24670` → the Snapping Stone trio `:24749` → armor `:25865` → wing
-/// `:27005` → the dash + two use-visual lights inside `ItemCheckWrapped`
-/// `:28498`). The `EntityLights` max-merge is commutative and no arm draws
-/// RNG, so the order only documents the C# layout.
+/// `:24670` → the Snapping Stone trio `:24749` → armor `:25865` → dash
+/// (`DashMovement` `:26675`/`:26942`, light `:21515`) → wing (`WingFrame`
+/// `:27005`, light `:29790`) → the two use-visual lights inside
+/// `ItemCheckWrapped` `:28498`). The `EntityLights` max-merge is commutative
+/// and no arm draws RNG, so the order only documents the C# layout.
 ///
 /// `held_prefix` is the held slot's rolled prefix for the Chillet swing
-/// light's `item.scale` (`Item.cs:577`); [`player_lights_b`] is the
-/// prefix-0 entry point the draw feed calls today.
+/// light's `item.scale` (`Item.cs:577`); the draw feed calls
+/// [`player_lights_b_prefixed`] with the selected slot's prefix.
 pub(crate) fn player_lights_b_prefixed(
     p: &Player,
     held_kind: u16,

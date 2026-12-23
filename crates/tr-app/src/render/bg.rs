@@ -662,6 +662,10 @@ struct UndergroundBgLayout {
     /// `Main.Camera.ScaledPosition.Y + screenHeight`: the dirt sheet is clamped at the
     /// rock transition while this bottom edge is below `GetRockTransitionPoint`.
     scaled_bottom: f32,
+    /// Effective `Main.offScreenRange` (`live_offscreen_range`), threaded from the
+    /// frame so `pass_prologue` and the dirt visibility pad follow `drawToScreen`
+    /// and any `InitTargets` clamp.
+    offscreen_range: f32,
 }
 
 fn underground_bg_layout(
@@ -669,6 +673,7 @@ fn underground_bg_layout(
     camera: Vec2,
     zoom: f32,
     screen: Vec2,
+    offscreen_range: f32,
 ) -> UndergroundBgLayout {
     let screen_pos = camera - screen * 0.5;
     let transition_top = world.world_surface as f32 * TILE_PX - screen_pos.y;
@@ -680,6 +685,7 @@ fn underground_bg_layout(
         // translation is `screenSize.Y / 2 * (1 - 1 / zoom)`, so the top-left of the
         // scaled view is `camera.Y - screenSize.Y / (2 * zoom)`.
         scaled_bottom: camera.y - screen.y / (2.0 * zoom) + screen.y,
+        offscreen_range,
     }
 }
 
@@ -1085,6 +1091,9 @@ pub(crate) fn draw_background(
     // 1.2, or 1.0 while `Main.player[myPlayer].blind`. The base the
     // `background_brightness` ramp blends toward 1.0 (a17-bg-02-1/-08-1).
     global_brightness: f32,
+    // Effective `Main.offScreenRange` / `drawOffset` (`Main.cs:54279`): 0 under
+    // `drawToScreen`, else the live `InitTargets` clamp (`live_offscreen_range`).
+    off_screen_range: f32,
 ) {
     // The frame's magma index was latched by the DoDraw-equivalent tick
     // (`Main.cs:63923-63931`, [`tick_magma_bg_frame`]); the pass only reads
@@ -1114,6 +1123,7 @@ pub(crate) fn draw_background(
             ug_back,
             global_brightness,
             frame,
+            off_screen_range,
         );
         return;
     }
@@ -1129,7 +1139,7 @@ pub(crate) fn draw_background(
     // and the layout is in *unzoomed* screen coordinates: `Main.screenPosition`
     // (`camera - screenSize / 2`) is used verbatim, never divided by the game zoom.
     // `push_cave_cell` maps those screen px 1:1 with a fixed 16 px cell.
-    let layout = underground_bg_layout(world, camera, zoom, screen);
+    let layout = underground_bg_layout(world, camera, zoom, screen, off_screen_range);
     let screen_pos = layout.screen_pos;
     // `Main.cs:54280-54282`: the whole pass starts from
     // `Lighting.GlobalBrightness` (1.2, or 1.0 while `player[myPlayer].blind`,
@@ -1146,9 +1156,11 @@ pub(crate) fn draw_background(
     // `:17329-17340`), mirrored by `GfxQuality` into `LIVE_GFX_QUALITY`.
     let gfx_quality = live_gfx_quality();
     let (q1, q2) = rock_slice_thresholds(gfx_quality);
-    // `Main.cs:54279-54280`: `drawToScreen` is false, so `drawOffset = offScreenRange`;
+    // `Main.cs:54279-54280`: `drawOffset` is `(offScreenRange, offScreenRange)`
+    // unless `drawToScreen` (where `ReleaseTargets` already zeroed
+    // `offScreenRange`, so the effective range is 0 either way);
     // `backgroundColor` is a flat 0.9 multiplier, folded into `push_cave_cell`.
-    let draw_offset = Vec2::new(OFF_SCREEN_RANGE, OFF_SCREEN_RANGE);
+    let draw_offset = Vec2::new(off_screen_range, off_screen_range);
     // `Main.cs:54281-54282`/`:54305`/`:54312`: after the passes C# writes
     // `Lighting.GlobalBrightness = 1.2 - 0.2*value` (`value = clamp((screenPosition.Y
     // - screenHeight/2 + 200 - rockLayer*16)/300, 0, 1)`, `:54283-54284`) for the
@@ -1321,7 +1333,7 @@ fn draw_background_surface_transition_background(
         start_x,
         loops,
         jitter: n2,
-    } = pass_prologue(screen, screen_pos, num, cave_parallax);
+    } = pass_prologue(screen, screen_pos, num, cave_parallax, layout.offscreen_range);
     // The surface row's overlay is NOT a per-cell twin — the C# runs a second
     // whole loop below (`Main.cs:53768-53797`), so the base cells draw with the
     // fade disabled.
@@ -1368,7 +1380,7 @@ fn draw_background_surface_transition_background(
         start_x,
         loops,
         jitter: n5,
-    } = pass_prologue(screen, screen_pos, num, cave_parallax);
+    } = pass_prologue(screen, screen_pos, num, cave_parallax, layout.offscreen_range);
     for i in 0..loops {
         for j in 0..(num as i32 / 16) {
             let cell_x = start_x + num * i as f32 + 16.0 * j as f32;
@@ -1431,7 +1443,7 @@ fn draw_background_dirt_background(
     // `offScreenRange` (192) px below the screen bottom (the padded target's
     // overscan). Those cells are off-screen and clipped by `push_cave_cell`, so the
     // padding only matters for exactness, not for the visible picture.
-    if surface_screen > screen.y + OFF_SCREEN_RANGE {
+    if surface_screen > screen.y + layout.offscreen_range {
         return;
     }
     // `Main.cs:54878`: the tiling block is sized from the SELECTED sheet
@@ -1445,7 +1457,7 @@ fn draw_background_dirt_background(
         start_x,
         loops,
         jitter: n2,
-    } = pass_prologue(screen, screen_pos, num, cave_parallax);
+    } = pass_prologue(screen, screen_pos, num, cave_parallax, layout.offscreen_range);
     // `bgTopY = worldSurface * 16 - screenPosition.Y + 16` (Main.cs:54871).
     let top = layout.dirt_top;
     // `bgStartY`: `if (worldSurface * 16 < screenPosition.Y - 16)` the sheet is repeated
@@ -1551,6 +1563,7 @@ fn draw_background_dirt_background(
         screen,
         screen_pos,
         cave_parallax,
+        layout.offscreen_range,
     );
     if let Some(f) = old_fade.as_ref() {
         band_jitter = f.3; // `:55118` overwrites the shared `num2`
@@ -1623,7 +1636,7 @@ fn draw_background_dirt_background(
     let num = 128.0; // Main.cs:55157 — the band block is 128 px wide
     let PassPrologue {
         start_x, loops, ..
-    } = pass_prologue(screen, screen_pos, num, cave_parallax);
+    } = pass_prologue(screen, screen_pos, num, cave_parallax, layout.offscreen_range);
     let band_top = rock_transition_point - screen_pos.y - 16.0; // Main.cs:55165
     if !(band_top > -32.0) {
         return; // Main.cs:55166-55169
@@ -1753,7 +1766,6 @@ fn draw_background_draw_rock_layer(
     show_invisible_walls: bool,
     old: &UgOld<'_>,
 ) {
-    let _ = draw_offset;
     // The 9-slice/4-slice smoothing branches (`Main.cs:54619-54799`) now draw the
     // real sub-quad grid (`cave_slice_mode` + `CaveLight::Slice9/4`); the flat
     // fallback keeps the old per-cell overlay twin. The rock overlay twins
@@ -1780,7 +1792,7 @@ fn draw_background_draw_rock_layer(
         start_x,
         loops,
         jitter: num4,
-    } = pass_prologue(screen, screen_pos, num3, cave_parallax);
+    } = pass_prologue(screen, screen_pos, num3, cave_parallax, draw_offset.x);
     state.start_x = start_x;
     state.loops = loops;
     // Main.cs:54580-54589: far above the band the sheet repeats from above the
@@ -1879,6 +1891,7 @@ fn draw_background_draw_rock_layer(
         back,
         block_h,
         num4,
+        draw_offset,
         cave_parallax,
         magma_bg_frame,
         old,
@@ -1905,6 +1918,7 @@ fn draw_background_draw_magma_transition(
     block_h: f32,
     // `diff` — the rock pass's half-tile jitter (`Main.cs:54806`).
     diff: f32,
+    draw_offset: Vec2,
     cave_parallax: f32,
     magma_bg_frame: usize,
     old: &UgOld<'_>,
@@ -1920,7 +1934,7 @@ fn draw_background_draw_magma_transition(
     // The band keeps the rock pass's `diff` jitter, so only the phase/loop count
     // comes from the shared prologue.
     let PassPrologue { start_x, loops, .. } =
-        pass_prologue(screen, screen_pos, background_width, cave_parallax);
+        pass_prologue(screen, screen_pos, background_width, cave_parallax, draw_offset.x);
     state.start_x = start_x;
     state.loops = loops;
     state.top_y = state.start_y + state.loops_y as f32 * block_h; // Main.cs:54819
@@ -1981,7 +1995,6 @@ fn draw_background_draw_magma_layer(
     show_invisible_walls: bool,
     old: &UgOld<'_>,
 ) {
-    let _ = draw_offset;
     // The 9-slice/4-slice smoothing branches (`Main.cs:54373-54515`) draw the real
     // sub-quad grid below. The magma FIELD has NO
     // overlay twin in ANY arm (`backTexture[5]` draws at `:54464/:54495/:54503/:54511`
@@ -2001,7 +2014,7 @@ fn draw_background_draw_magma_layer(
         start_x,
         loops,
         jitter: num2,
-    } = pass_prologue(screen, screen_pos, num, cave_parallax);
+    } = pass_prologue(screen, screen_pos, num, cave_parallax, draw_offset.x);
     state.start_x = start_x;
     state.loops = loops;
     let mut flag = false;
@@ -2092,7 +2105,8 @@ fn draw_background_draw_magma_layer(
     }
     // Main.cs:54521-54525: the hell floor row, pinned to the underworld floor line.
     // Same 128 px block as the field above, so the phase repeats the prologue.
-    let PassPrologue { start_x, loops, .. } = pass_prologue(screen, screen_pos, num, cave_parallax);
+    let PassPrologue { start_x, loops, .. } =
+        pass_prologue(screen, screen_pos, num, cave_parallax, draw_offset.x);
     state.start_x = start_x;
     state.loops = loops;
     state.top_y = state.start_y + state.loops_y as f32 * block_h;
@@ -2553,6 +2567,17 @@ pub(crate) fn forest_layers(
 /// `251 + (GetBackgroundCounter() / 10) % 4`.
 pub(crate) fn forest_173_frame_id(counter: u32) -> i32 {
     251 + (counter / 10 % 4) as i32
+}
+
+/// `Main.GetBackgroundCounter` (`Main.cs:62946-62953`): `GameUpdateCount` in
+/// game, `(uint)(GlobalTimeWrappedHourly * 40f)` in the main menu. Feeds every
+/// `GetBackgroundRect` sheet and the 173 tree line (`forest_173_frame_id`).
+pub(crate) fn background_counter(game_menu: bool, global_time: f32, game_update_count: u32) -> u32 {
+    if game_menu {
+        (global_time * 40.0) as u32
+    } else {
+        game_update_count
+    }
 }
 
 /// The Mushroom chain's per-row colour (`Main.cs:61679-61715`, `:61746-61780`,
@@ -3567,6 +3592,7 @@ fn old_draw_background(
     ug_back: &mut super::bg_styles::UgBackState,
     global_brightness: f32,
     magma_bg_frame: usize,
+    off_screen_range: f32,
 ) {
     let Some(dirt) = sky.underground.as_ref() else {
         return;
@@ -3674,7 +3700,7 @@ fn old_draw_background(
     let old_tex: [Option<&BgTex>; 6] = old_ids.map(|id| back_texture(sky, id.max(0) as usize));
     // `Main.cs:55589-55590`: the 128 px tiling block (`num3`).
     let block_w = 128.0f32;
-    let pro = pass_prologue(screen, screen_pos, block_w, cave_parallax);
+    let pro = pass_prologue(screen, screen_pos, block_w, cave_parallax, off_screen_range);
     let world_top_px = world.world_surface as f32 * TILE_PX;
 
     // `Main.cs:55868-55895`: the surface transition row (`array[0]`).
@@ -3722,7 +3748,7 @@ fn old_draw_background(
 
     // `Main.cs:55901-56194`: the dirt sheet (`array[1]`), corner-lit.
     let dirt_top = world_top_px - screen_pos.y + 16.0;
-    if world_top_px <= screen_pos.y + screen.y + OFF_SCREEN_RANGE {
+    if world_top_px <= screen_pos.y + screen.y + off_screen_range {
         let start_y = if world_top_px < screen_pos.y - 16.0 {
             (ieee_remainder(dirt_top, h2) - h2) as i32 as f32
         } else {
@@ -4308,12 +4334,22 @@ mod underground_bg_tests {
         w
     }
 
+    /// c19670: `Main.GetBackgroundCounter` (`Main.cs:62946-62953`) switches to
+    /// `(uint)(GlobalTimeWrappedHourly * 40f)` in the main menu.
+    #[test]
+    fn background_counter_switches_to_global_time_in_the_menu() {
+        assert_eq!(background_counter(false, 12.5, 1234), 1234);
+        assert_eq!(background_counter(true, 0.5, 1234), 20);
+        assert_eq!(background_counter(true, 2.0, 1234), 80);
+        assert_eq!(background_counter(true, 0.0, 1234), 0);
+    }
+
     #[test]
     fn layout_matches_dirt_background_with_identity_background_matrix() {
         // `Terrustaria.trwld` reference camera: tile (2196, 361) at 1600x900.
         let w = world();
         let cam = Vec2::new(2196.0 * TILE_PX, 361.0 * TILE_PX);
-        let l = underground_bg_layout(&w, cam, 1.28, Vec2::new(1600.0, 900.0));
+        let l = underground_bg_layout(&w, cam, 1.28, Vec2::new(1600.0, 900.0), 192.0);
         assert_eq!(l.screen_pos, Vec2::new(cam.x - 800.0, cam.y - 450.0));
         // bgTopY = worldSurface*16 - screenPosition.Y  (+16 for the dirt sheet)
         assert_eq!(l.transition_top, 356.0 * 16.0 - (cam.y - 450.0));
@@ -4327,8 +4363,8 @@ mod underground_bg_tests {
         let w = world();
         let cam = Vec2::new(2196.0 * TILE_PX, 361.0 * TILE_PX);
         let screen = Vec2::new(1600.0, 900.0);
-        let a = underground_bg_layout(&w, cam, 1.0, screen);
-        let b = underground_bg_layout(&w, cam, 2.0, screen);
+        let a = underground_bg_layout(&w, cam, 1.0, screen, 192.0);
+        let b = underground_bg_layout(&w, cam, 2.0, screen, 192.0);
         assert_eq!(a.transition_top, b.transition_top);
         assert_eq!(a.dirt_top, b.dirt_top);
         // The rock clamp *is* scaled: `camera.Y - screenHeight / (2 * zoom)`.
@@ -4458,10 +4494,10 @@ mod underground_bg_tests {
         let screen_pos = Vec2::new(123.0, 456.0);
         let parallax = 0.88f32;
         // New sheet 128 px -> num 96 -> jitter +1; old 144 px -> num 112 -> -7.
-        let base = pass_prologue(screen, screen_pos, 96.0, parallax).jitter;
+        let base = pass_prologue(screen, screen_pos, 96.0, parallax, 192.0).jitter;
         assert_eq!(base, 1.0);
         let Some((onum, _, _, jitter)) =
-            old_dirt_fade_prologue(0.75, Some(144.0), screen, screen_pos, parallax)
+            old_dirt_fade_prologue(0.75, Some(144.0), screen, screen_pos, parallax, 192.0)
         else {
             panic!("old-sheet prologue must run on ugBackTransition > 0");
         };
@@ -4469,10 +4505,12 @@ mod underground_bg_tests {
         assert_eq!(jitter, -7.0);
         assert_ne!(jitter, base);
         // transition 0 or an unresolved/too-narrow old sheet keeps the new jitter.
-        assert!(old_dirt_fade_prologue(0.0, Some(144.0), screen, screen_pos, parallax).is_none());
-        assert!(old_dirt_fade_prologue(0.75, None, screen, screen_pos, parallax).is_none());
         assert!(
-            old_dirt_fade_prologue(0.75, Some(40.0), screen, screen_pos, parallax).is_none()
+            old_dirt_fade_prologue(0.0, Some(144.0), screen, screen_pos, parallax, 192.0).is_none()
+        );
+        assert!(old_dirt_fade_prologue(0.75, None, screen, screen_pos, parallax, 192.0).is_none());
+        assert!(
+            old_dirt_fade_prologue(0.75, Some(40.0), screen, screen_pos, parallax, 192.0).is_none()
         );
     }
 
@@ -4485,9 +4523,21 @@ mod underground_bg_tests {
     #[test]
     fn pass_prologue_phase_uses_double_ieee_remainder() {
         let screen = Vec2::new(1920.0, 1080.0);
-        let p = pass_prologue(screen, Vec2::new(25.0, 0.0), 128.0, cave_parallax(60));
+        let p = pass_prologue(screen, Vec2::new(25.0, 0.0), 128.0, cave_parallax(60), 192.0);
         assert_eq!(p.start_x, -277.0);
         assert_eq!(p.jitter, -4.0);
+        // The live pad: 192 under `!drawToScreen`, 0 under `drawToScreen`
+        // (`ReleaseTargets`), and any `InitTargets` clamp shrinks the phase pad
+        // and loop growth by the same amount.
+        let p0 = pass_prologue(screen, Vec2::new(25.0, 0.0), 128.0, cave_parallax(60), 0.0);
+        let p64 = pass_prologue(screen, Vec2::new(25.0, 0.0), 128.0, cave_parallax(60), 64.0);
+        assert_eq!(p0.start_x, -85.0);
+        assert_eq!(p0.loops, 17);
+        assert_eq!(p64.start_x, -149.0);
+        assert_eq!(p64.loops, 18);
+        assert_eq!(p.loops, 20);
+        assert_eq!(live_offscreen_range(screen, false), 192.0);
+        assert_eq!(live_offscreen_range(screen, true), 0.0);
     }
 
     #[test]
@@ -5321,6 +5371,27 @@ mod w4_g70_forest_layer_tests {
 
     fn tex() -> Option<BgTex> {
         Some(BgTex { uv: [0.0, 0.0, 1.0, 1.0], w: 1024.0, h: 512.0 })
+    }
+
+    /// c19671/c19672/c19673: a `-1` row (`tex == None`) opens no `DrawToDepth`
+    /// boundary in C# — Forest rows 1/2 are gated on `bgTexIndexes[i] >= 0`
+    /// (`Main.cs:63070`, `:63132`) while row 0's boundary (`:62986`) precedes the
+    /// gate; the other biomes gate every row the same way. `emits_boundary`
+    /// carries that per-row flag.
+    #[test]
+    fn front_layer_boundaries_match_the_csharp_id_gates() {
+        let r91 = forest_layers([91, -1, 92], [tex(), None, tex()], HACK, None, false);
+        assert_eq!(r91.map(|l| l.emits_boundary), [true, false, true]);
+        let frame = Some(BgTex { uv: [0.5, 0.5, 1.0, 1.0], w: 100.0, h: 100.0 });
+        let r173 = forest_layers([173, -1, -1], [tex(), None, None], HACK, frame, false);
+        assert_eq!(r173.map(|l| l.emits_boundary), [true, false, false]);
+        let base = [(1.25, 0.40, 1800.0, 1500.0); 3];
+        let fallback = front_layers([26, 27, -1], base, [tex(), tex(), None], HACK);
+        assert_eq!(fallback.map(|l| l.emits_boundary), [true, true, false]);
+        let desert = front_layers([207, 208, -1], base, [tex(), tex(), None], HACK);
+        assert_eq!(desert.map(|l| l.emits_boundary), [true, true, false]);
+        let snow = front_layers([-1, -1, -1], base, [None; 3], HACK);
+        assert_eq!(snow.map(|l| l.emits_boundary), [false, false, false]);
     }
 
     /// Style 0 (`[9, 10, 11]`): the plain row bases — scale 1.25/1.31/1.34 x2,

@@ -108,9 +108,10 @@
 //! fadeIn `NextFloat`s) run AFTER the allocator returned — the 6000
 //! sentinel slot included (`Main.dust[6000]` exists, the pool keeps
 //! it). The off-screen cull / menu guards refuse with ZERO draws
-//! (`Dust.cs:77-101`); the gore allocator's own draws (`Gore.cs:1321-
-//! 1333`'s velocity pair, the ChildSafety re-type when armed) ride the
-//! same stream through `GorePool::new_gore`.
+//! (`Dust.cs:77-101`, the cull `:102-108`); the gore allocator's own
+//! draws (`Gore.cs:1401-1402`'s velocity pair, the ChildSafety re-type
+//! `:1408-1414` when armed) ride the same stream through
+//! `GorePool::new_gore`.
 //!
 //! Drops (single-player port, cited at the sites): the `netMode == 2`
 //! server arms (`BigMimicSpawnSmoke`'s `SendData(51, .., 4)` relay
@@ -319,6 +320,7 @@ pub fn big_mimic_spawn_smoke<R: DustRng + GoreRng>(
 /// rounding of the restored position must match). The first three
 /// arms are an if/else-if chain; the 428→427 and 427→426 arms are
 /// SEPARATE `if`s in the C# (`:81988` / `:82000`) — kept separate.
+#[cfg(test)] // FOLD-SOURCE duplicate of `npc_transform_visuals::transform_visuals` (merger drops it; test-only now)
 pub fn transform_visuals<R: DustRng + GoreRng>(
     env: &mut SpawnVisualsEnv<'_, R>,
     npc: &mut Npc,
@@ -510,10 +512,11 @@ pub fn transform_visuals<R: DustRng + GoreRng>(
 /// INTEGER-cast top-left + the integer width/height. Styles 9/10
 /// `Inflate(15,15)` mutate the rect FIRST (X−15, Y−15, W+30, H+30).
 ///
-/// `PortalHelper.GetPortalColor` (`PortalHelper.cs:373-392`) rides the
+/// `PortalHelper.GetPortalColor` (`GameContent/PortalHelper.cs:375-394`) rides the
 /// `netMode == 0` arm: portal 0 → hsl(0.12, 1, 0.5), else
 /// hsl(0.52, 1, 0.6), alpha 66 — then style 4's `obj.color.A = 255`
 /// overwrite (`Main.cs:13602`).
+#[cfg(test)] // FOLD-SOURCE duplicate of `teleport_dust::teleport_effect` (merger drops it; test-only now)
 #[allow(clippy::too_many_arguments)]
 pub fn teleport_effect<R: DustRng + GoreRng>(
     env: &mut SpawnVisualsEnv<'_, R>,
@@ -887,14 +890,18 @@ pub fn teleport_effect<R: DustRng + GoreRng>(
 }
 
 /// `PortalHelper.GetPortalColor(int colorIndex)`
-/// (`PortalHelper.cs:373-392`), the `netMode == 0` single-player arm:
-/// `colorIndex / 2` is the player (unread here), `colorIndex % 2` the
-/// portal — 0 → hsl(0.12, 1, 0.5), else hsl(0.52, 1, 0.6); alpha 66.
+/// (`GameContent/PortalHelper.cs:375-394`), the `netMode == 0`
+/// single-player arm: `colorIndex / 2` is the player (unread here),
+/// `colorIndex % 2` the portal — 0 → hsl(0.12, 1, 0.5), else
+/// hsl(0.52, 1, 0.6); alpha 66. (The live surviving copy,
+/// `teleport_dust.rs::portal_color`, also carries the `netMode != 0`
+/// per-player hue arm, `:389-390`.)
 ///
 /// DEPRECATED (FOLD-SOURCE — g11 research/116 §4): g11's
 /// `teleport_dust.rs::portal_color` is the surviving copy (same
 /// canonical `ui::color::hsl_to_rgb`); the merger drops this one with
 /// the teleport family.
+#[cfg(test)] // FOLD-SOURCE duplicate of `main_dust::npc_teleport` (merger drops it; test-only now)
 pub fn portal_color(color_index: i32) -> Color {
     let rgb = if color_index % 2 != 0 {
         crate::ui::color::hsl_to_rgb(0.52, 1.0, 0.6, 66)
@@ -905,14 +912,15 @@ pub fn portal_color(color_index: i32) -> Color {
 }
 
 /// `TeleportPylonsSystem.SpawnInWorldDust`
-/// (`TeleportPylonsSystem.cs:327-393`): the per-pylon-type colour
-/// (the `TeleportPylonType` byte enum, `TeleportPylonType.cs:3-17`),
-/// one type-43 dust (alpha 254, scale 0.5), velocity ×0.1 then
-/// Y −0.2. The colour rides the float ctor `new Color(r,g,b,1f)`
-/// (`:390`). That ctor is NOT in `decompiled/`/`decompiled-libs/`, so
+/// (`GameContent/TeleportPylonsSystem.cs:338-404`): the per-pylon-type
+/// colour (the `TeleportPylonType` byte enum, `TeleportPylonType.cs:3-17`,
+/// the switch `:343-400`), one type-43 dust (alpha 254, scale 0.5),
+/// velocity ×0.1 then Y −0.2 (`:402-403`). The colour rides the float
+/// ctor `new Color(r,g,b,1f)` (`:401`). That ctor is NOT in
+/// `decompiled/`/`decompiled-libs/`, so
 /// its pack semantics are unverified: the port assumes the byte-range
 /// clamp `(byte)MathHelper.Clamp(v * 255, 0, 255)`, which packs
-/// Snow/Mushroom's `b = 1.2` (`:367`/`:372`) as 255 and `0.05` as 12.
+/// Snow/Mushroom's `b = 1.2` (`:378`/`:383`) as 255 and `0.05` as 12.
 /// If the runtime instead does an unchecked `(byte)(v * 255)`, `1.2`
 /// packs 50 and the Snow/Mushroom dust blue is visibly off. The
 /// `byte` closure below is therefore an ASSUMPTION, not a proven
@@ -921,12 +929,13 @@ pub fn portal_color(color_index: i32) -> Color {
 /// DEPRECATED (FOLD-SOURCE — g11 research/116 §4): the surviving copy
 /// is g11's `teleport_dust.rs::pylon_spawn_in_world_dust` (the style-9
 /// body); the merger drops this one with the teleport family.
+#[cfg(test)] // FOLD-SOURCE duplicate of `teleport_dust::pylon_spawn_in_world_dust` (merger drops it; test-only now)
 fn pylon_spawn_in_world_dust<R: DustRng + GoreRng>(
     env: &mut SpawnVisualsEnv<'_, R>,
     tile_style: i32,
     rect: (i32, i32, i32, i32),
 ) {
-    // `:329-389` — the colour table, default (1,1,1).
+    // `:343-400` — the colour table, default (1,1,1).
     let (r, g, b) = match tile_style {
         0 | 9 | 10 => (0.05, 0.8, 0.3),  // SurfacePurity/Underworld/Shimmer
         1 => (0.7, 0.8, 0.05),          // Jungle
@@ -942,7 +951,7 @@ fn pylon_spawn_in_world_dust<R: DustRng + GoreRng>(
     // Clamp-then-scale assumes the float ctor's byte-bounds clamp (see
     // the doc — unverified); unchecked packing would give 50 for b = 1.2.
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
-    // `:390` — NewDust(TopLeft, W, H, 43, 0, 0, 254, color, 0.5).
+    // `:401` — NewDust(TopLeft, W, H, 43, 0, 0, 254, color, 0.5).
     let idx = env.dust.new_dust(
         env.rng,
         env.dust_ctx,
@@ -957,7 +966,7 @@ fn pylon_spawn_in_world_dust<R: DustRng + GoreRng>(
         Color::new(byte(r), byte(g), byte(b), 255),
         0.5,
     );
-    // `:391-392`.
+    // `:402-403`.
     let d = env.dust.slot_mut(idx);
     d.velocity *= 0.1;
     d.velocity.y -= 0.2;
@@ -969,7 +978,7 @@ fn pylon_spawn_in_world_dust<R: DustRng + GoreRng>(
 /// else 0), the position move, the style-4 lastPortalColorIndex latch,
 /// the Exit call at the NEW rect (otherPosition = the old position),
 /// then teleportTime = 1 / teleportStyle = Style. The `netMode == 2`
-/// `SendData(65)` relay (`:81054-81057`) is the server arm — dropped.
+/// `SendData(65)` relay (`:82034-82037`) is the server arm — dropped.
 /// The teleport fields ride the caller's `(teleport_time,
 /// teleport_style, last_portal_color_index)` triple — the wiring
 /// copies the `Npc` fields in, calls this, and writes them back (the
@@ -984,6 +993,7 @@ fn pylon_spawn_in_world_dust<R: DustRng + GoreRng>(
 /// the §5 DUP RISK: the merger keeps the g11 QUEUE replay (the pad
 /// drain + the §5 Fold B statue queue) and drops the helper with this
 /// driver. Kept compiling until the merge (the seam witnesses pin it).
+#[cfg(test)] // FOLD-SOURCE driver duplicate of g11's App-level replay (merger drops it; test-only now)
 #[allow(clippy::too_many_arguments)]
 pub fn npc_teleport<R: DustRng + GoreRng>(
     env: &mut SpawnVisualsEnv<'_, R>,
@@ -994,31 +1004,31 @@ pub fn npc_teleport<R: DustRng + GoreRng>(
     teleport: &mut (f32, i32, i32), // (teleportTime, teleportStyle, lastPortalColorIndex)
     water_style: i32,
 ) {
-    // `:81037-81041` — extraInfo2 starts 0; style 4 pre-reads the OLD
+    // `:82017-82021` — extraInfo2 starts 0; style 4 pre-reads the OLD
     // portal colour index.
     let mut extra_info2 = 0;
     if style == 4 {
         extra_info2 = teleport.2;
     }
-    // `:81042` — the mult reads the PRE-move teleportTime.
+    // `:82022` — the mult reads the PRE-move teleportTime.
     let dust_count_mult = if teleport.0 > 0.0 { 0.3 } else { 1.0 };
-    // `:81043-81044` — the Entry burst at the OLD rect.
+    // `:82023-82024` — the Entry burst at the OLD rect.
     let other_position = Vec2::new(npc.x, npc.y);
     let (w, h) = npc.size();
     let old_rect = (npc.x as i32, npc.y as i32, w as i32, h as i32);
     teleport_effect(env, old_rect, style, extra_info2, dust_count_mult, new_pos, water_style);
-    // `:81045` — the move.
+    // `:82025` — the move.
     npc.x = new_pos.x;
     npc.y = new_pos.y;
-    // `:81046-81050` — the style-4 latch BEFORE the Exit call.
+    // `:82026-82030` — the style-4 latch BEFORE the Exit call.
     if style == 4 {
         teleport.2 = extra_info;
         extra_info2 = teleport.2;
     }
-    // `:81051` — the Exit burst at the NEW rect, otherPosition = old.
+    // `:82031` — the Exit burst at the NEW rect, otherPosition = old.
     let new_rect = (npc.x as i32, npc.y as i32, w as i32, h as i32);
     teleport_effect(env, new_rect, style, extra_info2, dust_count_mult, other_position, water_style);
-    // `:81052-81053`.
+    // `:82032-82033`.
     teleport.0 = 1.0;
     teleport.1 = style;
 }
@@ -1057,6 +1067,7 @@ pub fn npc_teleport<R: DustRng + GoreRng>(
 /// preamble (the §5 Fold A of this branch's seam-4 order). The merger
 /// drops THIS fn + the `world_sim/npcs.rs` copy-in/out drain and keeps
 /// the g11 wiring. Kept compiling until the merge.
+#[cfg(test)] // FOLD-SOURCE duplicate of `teleport_dust::update_npc_teleport_visuals` (merger drops it; test-only now)
 pub fn update_npc_teleport_visuals<R: DustRng + GoreRng>(
     env: &mut SpawnVisualsEnv<'_, R>,
     npc: &Npc,
@@ -1443,7 +1454,7 @@ mod tests {
         }
     }
 
-    /// `Dust.cs:97-101` — the off-screen cull refuses with ZERO dust
+    /// `Dust.cs:102-108` — the off-screen cull refuses with ZERO dust
     /// draws, but the C# still writes into `Main.dust[6000]` and the
     /// gore loop still rolls: the sentinel writes + the gore-only
     /// stream.

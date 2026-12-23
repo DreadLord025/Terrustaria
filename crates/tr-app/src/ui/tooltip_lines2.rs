@@ -1201,10 +1201,10 @@ mod w4_f28_tests {
         let rows = item_tooltip_lines(4924, def(4924), ctx);
         assert!(!texts(&rows).contains(&"Master"), "the prefix shifted rare off −13");
         // The e16 keep-both matrix (research/128 §6, retire receipts
-        // research/130 §1-S12): the Broken 10 prefix (dmg ×0.85) prints
-        // the negative damage delta in RED (`:21051`); the mana row's
-        // colour test INVERTS (`:21093` — a cost increase is the worse
-        // arm). Broken: round(12×0.85)=10 → (10−12)/12×100 → −17.
+        // research/130 §1-S12): the Dull 10 prefix (dmg ×0.85) prints
+        // the negative damage delta in RED (`:21458`); the mana row's
+        // colour test INVERTS (`:21505` — a cost increase is the worse
+        // arm). Dull: round(12×0.85)=10 → (10−12)/12×100 → −17.
         let ctx = TooltipContext { prefix: 10, ..Default::default() };
         let rows = item_tooltip_lines(4, def(4), ctx);
         let bad = rows
@@ -1212,7 +1212,7 @@ mod w4_f28_tests {
             .find(|(t, _)| *t == format!("-17{}", crate::lang::tip(39)))
             .expect("the negative damage delta");
         assert_eq!(bad.1, PREFIX_NEGATIVE);
-        // Adept 26 on the Space Gun 127 (mana 6, mcst 0.85): round(5.1)=5
+        // Mystic 26 on the Space Gun 127 (mana 6, mcst 0.85): round(5.1)=5
         // → −17% and GREEN (a decrease is good).
         let ctx = TooltipContext { prefix: 26, ..Default::default() };
         let rows = item_tooltip_lines(127, def(127), ctx);
@@ -1221,7 +1221,7 @@ mod w4_f28_tests {
             .find(|(t, _)| t.ends_with(&crate::lang::tip(42)))
             .expect("the mana delta");
         assert_eq!(mana.1, PREFIX_POSITIVE, "{mana:?}");
-        // Mystical 35 (mcst 1.2): round(7.2)=7 → +17% — RED through the
+        // Furious 35 (mcst 1.2): round(7.2)=7 → +17% — RED through the
         // inverted test.
         let ctx = TooltipContext { prefix: 35, ..Default::default() };
         let rows = item_tooltip_lines(127, def(127), ctx);

@@ -19,16 +19,16 @@
 //!   1055 rotation wrap + player-chase flight, the wall-nudge ladder
 //!   (`:26534-26617`), the rotation/gravity/accel tail and the wet kills
 //!   (`:26687-26701`);
-//! * the Shimmer anti-gravity arm (`Shimmer()` `:22504-22515`, called from
-//!   `Update` `:17009-17012` — the style-25/17 exemption at `:22363` means
+//! * the Shimmer anti-gravity arm (`Shimmer()` `:22641-22652`, called from
+//!   `Update` `:17009-17012` — the style-25/17 exemption at `:22500` means
 //!   even the hostile boulders float);
 //! * `HandleMovement`'s collision + per-kind bounce ladder
 //!   (`:18960-19296`) with the slope pass (`:17656-17698`/`:17744-17845`/
 //!   `:17850-17892`) and the blocked-move tile-cut prologue
 //!   (`:17926-18001`, the 484 cut + the `Next(3)` cracked-brick cut). The
 //!   two movement-dust sites THIS task owns: the 1053 bounce 10×2 burst
-//!   (`:18947-18956`) and the 1048 bounce 10-dust ring (`:19242-19246`);
-//! * the RainbowBoulder smart-bounce machine (`:20024-20315`):
+//!   (`:18964-18976`) and the 1048 bounce 10-dust ring (`:19261-19265`);
+//! * the RainbowBoulder smart-bounce machine (`:20044-20336`):
 //!   PreventSpam (the pool precomputes the sibling count — the
 //!   `snowflake_sibling_push` pattern), HighlightNearbyTreasure, the
 //!   enemy/treasure/player target pick and the intercept-solve jump
@@ -40,7 +40,7 @@
 //!   1005 arm (`:76505-76610`), the 763 spike arm (`:76611-76624`) and the
 //!   655 bee/honey arm (`:76625-76670`). The dust/gore BODIES spawn through the
 //!   verbatim `DustPool`/`GorePool` (the g64/g16 seams);
-//! * the 763 spike's `AI_001` spawn-latch 5-dust burst (`:55518-55529`,
+//! * the 763 spike's `AI_001` spawn-latch 5-dust burst (`:56467-56479`,
 //!   wired kind-gated in the style-1 dispatch ahead of the generic flight).
 //!
 //! RNG (the `UpdateProjectiles` stream): every EXPLICIT `Main.rand` call in
@@ -67,7 +67,7 @@
 //! drain arms (`play_npc_hit_sound`/`play_npc_death_style` + the
 //! `rainbow_boulder` trackable in `ITEM_CUSTOM_CUES`); on THIS branch
 //! alone they drop at the `play_proj_sound` façade. The 655's `(4,1)` is
-//! the int overload (`:75082` has no style arg) — d77's int route serves
+//! the int overload (`:76627` has no style arg) — d77's int route serves
 //! it at the union.
 //!
 //! GORE CENSUS (the directive's "rainbow-boulder gore"): the 1047 Kill arm
@@ -100,7 +100,7 @@
 //!   `:71718-71740`) parks a WallCreeper 164 / WallCreeperWall 165 on the bee
 //!   channel ([`spider_boulder_spawn`]); the arm's own reads are RNG-free;
 //! * the bee-hive slot cap folds `GetAvailableAmountOfNPCsToSpawnUpToSlot`
-//!   (`NPC.cs:80635-80654`) onto `100 - npcs.len()` (the port's Vec roster
+//!   (`NPC.cs:81614-81633`) onto `100 - npcs.len()` (the port's Vec roster
 //!   has no 200-slot array);
 //! * the hostile boulders (every kind but the friendly-only 1047, plus the
 //!   763 spike) ride the shared `damage_player` Damage_EVP lane
@@ -156,18 +156,18 @@ impl DustRng for DustDraw<'_> {
 /// runs the 1047 kill arm's dust at its C# `Kill()` point (inline, BEFORE the
 /// rest of the AI tick's draws) and stamps `ai[2]` with this value so the
 /// pool's later `boulder_kill` 1047 arm skips the duplicate body. The 1047
-/// uses only `ai[0]` (the `:26336` first-tick latch) and `ai[1]` (the flight
+/// uses only `ai[0]` (the `:26622` first-tick latch) and `ai[1]` (the flight
 /// time), so `ai[2]` is free for the corpse flag.
 pub(crate) const RAINBOW_DEATH_CONSUMED: f32 = -1.0;
 
-/// `Utils.NextVector2Unit` (`Utils.cs:1261-1264`): one `NextFloat` angle,
+/// `Utils.NextVector2Unit` (`Utils.cs:1288-1291`): one `NextFloat` angle,
 /// `ToRotationVector2` = the double-angle float cos/sin.
 fn next_vector2_unit(rng: &mut dyn DropRng) -> Vec2 {
     let angle = (std::f64::consts::PI * 2.0) as f32 * rng.next_float();
     Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32)
 }
 
-/// `Utils.NextVector2Circular` (`Utils.cs:1266-1269`): the unit draw THEN a
+/// `Utils.NextVector2Circular` (`Utils.cs:1293-1296`): the unit draw THEN a
 /// second `NextFloat` radius scale — `unit * (halfW, halfH) * r`.
 fn next_vector2_circular(rng: &mut dyn DropRng, half_w: f32, half_h: f32) -> Vec2 {
     let unit = next_vector2_unit(rng);
@@ -175,7 +175,7 @@ fn next_vector2_circular(rng: &mut dyn DropRng, half_w: f32, half_h: f32) -> Vec
     Vec2::new(unit.x * half_w * r, unit.y * half_h * r)
 }
 
-/// `Utils.NextVector2FromRectangle` (`Utils.cs:1256-1259`): TWO `NextFloat`
+/// `Utils.NextVector2FromRectangle` (`Utils.cs:1283-1286`): TWO `NextFloat`
 /// draws, X then Y — `(rect.X + r*rect.Width, rect.Y + r*rect.Height)` on the
 /// int-truncated `Hitbox` (`(int)position.X` etc.).
 fn next_vector2_from_rect(rng: &mut dyn DropRng, x: f32, y: f32, w: f32, h: f32) -> Vec2 {
@@ -228,7 +228,7 @@ pub(crate) fn hurts_player(kind: u16) -> bool {
         || kind == ROLLING_CACTUS_SPIKE
 }
 
-/// One 727 bounce spike (`Projectile.cs:19103`/`:19121`): the resolved
+/// One 727 bounce spike (`Projectile.cs:19122`/`:19140`): the resolved
 /// `NewProjectile(Center, vector, 763, 30, 2f, myPlayer)` payload. The pool
 /// spawns it through `spawn_with_data_ai_owned` with the corpse-flag lift
 /// (the electrosphere precedent — the X-block arm kills BEFORE the burst).
@@ -241,20 +241,20 @@ pub(crate) struct SpikeSpawn {
 
 /// One `Collision.SwitchTiles` request the arm parks (the pool cannot borrow
 /// the wiring): `(pos_x, pos_y, old_x, old_y, w, h, obj_type)` — the
-/// `:17089` objType-3 plate scan and the `:19863` objType-4 pad call. The
+/// `:17098` objType-3 plate scan and the `:19883` objType-4 pad call. The
 /// world sim drains them through `crate::collision::switch_tiles` (the
 /// `world_sim/npcs.rs:4654` precedent).
 pub(crate) type SwitchRequest = (f32, f32, f32, f32, i32, i32, i32);
 
-/// The 12 kinds the `:17087` objType-3 `SwitchTiles` gate names (every
+/// The 12 kinds the `:17098` objType-3 `SwitchTiles` gate names (every
 /// boulder EXCEPT the 1005 MiniBoulder; the 763 spike is aiStyle 1).
 fn plate_scan_kind(kind: u16) -> bool {
     BOULDER_KINDS.contains(&kind) && kind != MINI_BOULDER
 }
 
-/// `ProjectileID.Sets.ForcePlateDetection` (`ProjectileID.cs:434-520`): the
+/// `ProjectileID.Sets.ForcePlateDetection` (`ProjectileID.cs:297-383`): the
 /// 11 boulder kinds carry an explicit `false` — `flag4 = true` suppresses
-/// the `:19859` pad call for them. The 1005 (and the 763) are unlisted
+/// the `:19879` pad call for them. The 1005 (and the 763) are unlisted
 /// (`null`): `flag4 = false`, the pad call may fire.
 fn force_plate_detection_false(kind: u16) -> bool {
     matches!(
@@ -270,7 +270,7 @@ fn center(p: &Projectile) -> Vec2 {
     Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5)
 }
 
-/// `Utils.CenteredRectangle(center, size)` (`Utils.cs:947-950`) as the
+/// `Utils.CenteredRectangle(center, size)` (`Utils.cs:961-964`) as the
 /// `(left, top, right, bottom)` inclusive-exclusive box the scans walk.
 fn centered_rect(c: Vec2, size: Vec2) -> (i32, i32, i32, i32) {
     let x = (c.x - size.x / 2.0) as i32;
@@ -289,7 +289,7 @@ fn rect_hits_box(r: (i32, i32, i32, i32), x: f32, y: f32, w: f32, h: f32) -> boo
     (r.0 as f32) < x + w && (r.2 as f32) > x && (r.1 as f32) < y + h && (r.3 as f32) > y
 }
 
-/// The single-player `Player.FindClosest` fold (`Player.cs:4942-4967`): the
+/// The single-player `Player.FindClosest` fold (`Player.cs:4937-4962`): the
 /// port has one player, so the scan resolves to it. `None` reads the C#'s
 /// inactive-player-0 stand-in (position 0, the stock 20×42 box, direction 0
 /// — the orphan read the pool-only tests exercise).
@@ -320,9 +320,9 @@ fn closest_player(player: Option<&Player>) -> ClosestPlayer {
     }
 }
 
-/// `RainbowBoulder_GetAreas` (`Projectile.cs:20193-20199`): the closest
+/// `RainbowBoulder_GetAreas` (`Projectile.cs:20214-20220`): the closest
 /// player, the 1920×1200 play area (`Main.MaxWorldViewSize`,
-/// `Main.cs:677-679`) and the 300×150 close-to-me box.
+/// `Main.cs:758-762`) and the 300×150 close-to-me box.
 fn rainbow_areas(
     p: &Projectile,
     player: Option<&Player>,
@@ -333,14 +333,14 @@ fn rainbow_areas(
     (cp, play, close)
 }
 
-/// `Utils.FactorAcceleration` (`Utils.cs:705-709`):
+/// `Utils.FactorAcceleration` (`Utils.cs:714-719`):
 /// `velocity - descend * max(0, t - lenience)^2 / 2 / t`.
 fn factor_acceleration(vel: Vec2, time: f32, descend: Vec2, lenience: i32) -> Vec2 {
     let num = (time - lenience as f32).max(0.0);
     vel - descend * (num * num) / 2.0 / time
 }
 
-/// `RainbowBoulder_PreventSpam` (`Projectile.cs:20024-20048`): the pool
+/// `RainbowBoulder_PreventSpam` (`Projectile.cs:20044-20068`): the pool
 /// precomputes the count (the sibling-scan pattern — the count cannot
 /// change inside this slot's sub-step: only THIS slot dies, and it is
 /// excluded). `>= 7` same-owner same-kind boulders inside the 6000×6000

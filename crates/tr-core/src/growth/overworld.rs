@@ -261,13 +261,17 @@ pub(crate) fn place_flower_tile(
     if !is_fit_to_place_flower_in(world, i, j, num) {
         return;
     }
-    // `:60108-60119`: the thorn conversions draw Next(13) for 24/201 only.
+    // `:60108-60119`: the thorn conversions draw Next(13) for 24/201 only;
+    // each branch runs its own `SquareTileFrame(i, j)` (the PlaceTile tail
+    // then frames the active cell a second time).
     if num == 24 && rng.next_max(13) == 0 {
         write_plant(world, i, j, 32, 0);
+        super::decorations::square_tile_frame_runtime(world, i, j, true, rng);
         return;
     }
     if num == 201 && rng.next_max(13) == 0 {
         write_plant(world, i, j, 352, 0);
+        super::decorations::square_tile_frame_runtime(world, i, j, true, rng);
         return;
     }
     // `:60120-60139`: the planter boxes 78/380/579 — the 22-style list, the

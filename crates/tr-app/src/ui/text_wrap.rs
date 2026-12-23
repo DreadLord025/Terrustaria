@@ -354,41 +354,46 @@ impl<'a> WrappedTextBuilder<'a> {
 }
 
 /// `DynamicSpriteFont.CreateWrappedText(text, maxWidth, culture)`
-/// (`DynamicSpriteFont.cs:329-341`): `maxWidth <= 0` returns the text
-/// unchanged; otherwise the builder's wrapped string ('\n'-separated).
+/// (`DynamicSpriteFont.cs:245-247` → `:251-257`): `maxWidth <= 0` returns the
+/// text unchanged; otherwise the builder's wrapped string ('\n'-separated).
 pub(crate) fn create_wrapped_text(
     font: Option<&UiFont>,
     text: &str,
     max_width: f32,
     culture: GameCulture,
 ) -> String {
-    create_wrapped_text_offset(font, text, max_width, 0.0, culture)
+    create_wrapped_text_offset(font, text, 1.0, max_width, 0.0, culture)
 }
 
 /// `DynamicSpriteFont.CreateWrappedText(text, scale, maxWidth, firstLineOffset,
-/// culture)` (`DynamicSpriteFont.cs:320-341`, reached from
-/// `ChatManager.LayoutSnippets` `:153`): the same `maxWidth <= 0` guard, the
-/// builder seeded with `first_line_offset` as the first line's working width
-/// (`WrappedTextBuilder.cs:64-71`). A token that does not fit after the pen
-/// offset commits the empty first line and moves whole to the next row at the
-/// full `max_width` (`:93-115`).
+/// culture)` (`DynamicSpriteFont.cs:235-241`) → `CreateWrappedText(text,
+/// maxWidth / scale, firstLineOffset, culture)` (`:251-257`, reached from
+/// `ChatManager.LayoutSnippets` `:153`): `scale == 0` reads as 1, the limit is
+/// divided by the scale, the `maxWidth <= 0` guard runs after the division, and
+/// the builder is seeded with `first_line_offset` as the first line's working
+/// width (`WrappedTextBuilder.cs:12-18`). A token that does not fit after the
+/// pen offset commits the empty first line and moves whole to the next row at
+/// the full limit (`:44-72`).
 pub(crate) fn create_wrapped_text_offset(
     font: Option<&UiFont>,
     text: &str,
+    scale: f32,
     max_width: f32,
     first_line_offset: f32,
     culture: GameCulture,
 ) -> String {
+    let scale = if scale == 0.0 { 1.0 } else { scale };
+    let max_width = max_width / scale;
     if max_width <= 0.0 {
         return text.to_string();
     }
     WrappedTextBuilder::new(font, culture, max_width, first_line_offset).build(text)
 }
 
-/// `Utils.WordwrapString(text, font, maxWidth, maxLines)` (`Utils.cs:874-881`):
-/// `CreateWrappedText` split on '\n', the first `min(len, maxLines)` rows
-/// copied into a `maxLines`-slot array — the tail slots stay null in the C#;
-/// the port returns only the filled rows.
+/// `Utils.WordwrapString(text, font, maxWidth, maxLines, out lineAmount)`
+/// (`Utils.cs:874-881`): `CreateWrappedText` split on '\n', the first
+/// `min(len, maxLines)` rows copied into a `maxLines`-slot array — the tail
+/// slots stay `None` (null in C#), plus the `lineAmount` out value.
 #[allow(dead_code)] // d121's npc_chat::panel_lines consumer rides the d121 branch
 pub(crate) fn wordwrap_string(
     font: Option<&UiFont>,
@@ -396,13 +401,16 @@ pub(crate) fn wordwrap_string(
     max_width: f32,
     max_lines: usize,
     culture: GameCulture,
-) -> Vec<String> {
+) -> (Vec<Option<String>>, usize) {
     let wrapped = create_wrapped_text(font, text, max_width, culture);
-    wrapped
+    let mut array: Vec<Option<String>> = wrapped
         .split('\n')
         .take(max_lines)
-        .map(str::to_string)
-        .collect()
+        .map(|s| Some(s.to_string()))
+        .collect();
+    let line_amount = array.len();
+    array.resize(max_lines, None);
+    (array, line_amount)
 }
 
 /// `DynamicSpriteFont.MeasureString(text)` (`DynamicSpriteFont.cs:272-318`):
@@ -558,15 +566,26 @@ mod tests {
         );
     }
 
-    /// `Utils.WordwrapString` (`Utils.cs:874-881`): the maxLines cap.
+    /// `Utils.WordwrapString` (`Utils.cs:874-881`): the maxLines cap, the
+    /// `lineAmount` out value and the null tail slots (`None`).
     #[test]
     fn wordwrap_caps_the_line_count() {
         let f = flat_font();
         let many = "line\n".repeat(30);
-        assert_eq!(
-            wordwrap_string(Some(&f), &many, 460.0, 10, GameCulture::English).len(),
-            10
-        );
+        let (rows, line_amount) =
+            wordwrap_string(Some(&f), &many, 460.0, 10, GameCulture::English);
+        assert_eq!(line_amount, 10);
+        assert_eq!(rows.len(), 10);
+        assert!(rows.iter().all(Option::is_some));
+        // Fewer rows than maxLines: lineAmount counts the filled ones, the
+        // rest of the fixed maxLines array stays null (`None`).
+        let (short, short_amount) =
+            wordwrap_string(Some(&f), "one\ntwo", 460.0, 10, GameCulture::English);
+        assert_eq!(short_amount, 2);
+        assert_eq!(short.len(), 10);
+        assert_eq!(short[0].as_deref(), Some("one"));
+        assert_eq!(short[1].as_deref(), Some("two"));
+        assert!(short[2..].iter().all(Option::is_none));
     }
 
     /// The Chinese branch (`CanBreakBetween`, `:64-75`): CJK text breaks
@@ -611,13 +630,24 @@ mod tests {
         let f = flat_font();
         // 64 px pen + "hello" (40 px) > 80: empty first line, word intact.
         assert_eq!(
-            create_wrapped_text_offset(Some(&f), "hello", 80.0, 64.0, GameCulture::English),
+            create_wrapped_text_offset(Some(&f), "hello", 1.0, 80.0, 64.0, GameCulture::English),
             "\nhello"
         );
         // The offset counts toward the first token's fit: 24 + 40 <= 80.
         assert_eq!(
-            create_wrapped_text_offset(Some(&f), "hello", 80.0, 24.0, GameCulture::English),
+            create_wrapped_text_offset(Some(&f), "hello", 1.0, 80.0, 24.0, GameCulture::English),
             "hello"
+        );
+        // Scale divides only maxWidth (`DynamicSpriteFont.cs:235-241`): at
+        // scale 2 the 80 px limit becomes 40 px, so "aaaa bbbb" wraps like
+        // the 40 px case; scale 0 reads as 1 (`:237-240`).
+        assert_eq!(
+            create_wrapped_text_offset(Some(&f), "aaaa bbbb", 2.0, 80.0, 0.0, GameCulture::English),
+            "aaaa \nbbbb"
+        );
+        assert_eq!(
+            create_wrapped_text_offset(Some(&f), "aaaa bbbb", 0.0, 40.0, 0.0, GameCulture::English),
+            "aaaa \nbbbb"
         );
     }
 

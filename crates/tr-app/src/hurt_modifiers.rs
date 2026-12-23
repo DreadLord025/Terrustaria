@@ -66,6 +66,30 @@ pub struct RetaliateRequest {
     pub vy: f32,
 }
 
+/// W4-f50 — the football return request (`Player.cs:38607-38621`): the hit
+/// direction and the hit-moment `base.Center` (the C# spawns the 861 at
+/// `Center` inline inside `Hurt`, before the tick integrates the player).
+#[derive(Clone, Copy, Debug)]
+pub struct FootballRequest {
+    pub hit_dir: i32,
+    pub cx: f32,
+    pub cy: f32,
+}
+
+/// W4-f50 — the hit-dust loop request (`Player.cs:38906-38932`): the hit
+/// direction, the `double num2` damage and the hit-moment player box
+/// (`position`/`width`/`height`), which the C# `Dust.NewDust` calls read
+/// inline inside `Hurt`.
+#[derive(Clone, Copy, Debug)]
+pub struct HurtDustRequest {
+    pub hit_dir: i32,
+    pub num2: f64,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
 /// `Player.beeType` (`Player.cs:12493-12502`): the strong-bee coin flip —
 /// `strongBees && Main.rand.Next(2) == 0` arms `makeStrongBee` and picks the
 /// giant bee 566, else the bee 181. The C# `makeStrongBee` field's only
@@ -359,9 +383,8 @@ pub fn drain_hurt_dust(
     world: &tr_core::world::World,
     rng: &mut tr_core::UnifiedRandom,
 ) {
-    let Some((hit_dir, num2)) = p.take_hurt_dust() else {
-        return;
-    };
+    while let Some(req) = p.take_hurt_dust() {
+    let (hit_dir, num2) = (req.hit_dir, req.num2);
     // `:38908`: `num24 = num2 / (double)statLifeMax2 * 100.0` — the loop bound.
     // F2-5: the numerator is the C# `double num2` and the denominator is
     // the EFFECTIVE max (`statLifeMax2`), not the base `max_hp`. The
@@ -398,9 +421,9 @@ pub fn drain_hurt_dust(
             rng,
             ctx,
             world,
-            glam::Vec2::new(p.x, p.y),
-            p.width as i32,
-            p.height as i32,
+            glam::Vec2::new(req.x, req.y),
+            req.width as i32,
+            req.height as i32,
             dust_type,
             vx,
             -2.0,
@@ -410,6 +433,7 @@ pub fn drain_hurt_dust(
         );
         let _ = idx;
         num23 += 1.0;
+    }
     }
 }
 
@@ -436,10 +460,9 @@ pub fn drain_football(
     mouse_item: &mut crate::item::ItemSlot,
     owner: u8,
 ) {
-    let Some(hit_dir) = p.take_football() else {
-        return;
-    };
-    let (cx, cy) = p.center();
+    while let Some(req) = p.take_football() {
+    let hit_dir = req.hit_dir;
+    let (cx, cy) = (req.cx, req.cy);
     // `Center - (5, 5)`: the C# `NewProjectile(.., Center, .., 861, ..)`
     // subtracts the 861 half-box after `SetDefaults` (`Projectile.cs:10943-
     // 10944`, box 10x10 at `:8317-8324`); the raw `spawn` writes `pos` as-is.
@@ -494,6 +517,7 @@ pub fn drain_football(
             p.net_important = true;
         }
         *mouse_item = crate::item::EMPTY_SLOT;
+    }
     }
 }
 

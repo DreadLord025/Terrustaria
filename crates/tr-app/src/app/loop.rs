@@ -840,6 +840,17 @@ impl ApplicationHandler for App {
             self.debug_panel.open = true;
         }
         self.window = Some(window);
+        // c2279 — `Main.LoadSettings`/`SetDisplayMode` leave
+        // `graphics.PreferredBackBufferWidth/Height` at the live backbuffer or
+        // the borderless monitor bounds (`Main.cs:4572-4575`, `:53722-53724`),
+        // not the 1600x900 headless placeholder. Now that the window exists,
+        // refresh the display snapshot and write it back into `settings`
+        // (consuming the borderless-boot `screenBorderlessPendingResizes = 1`
+        // armed above, like `:4581` -> `:53719-53721`). The deterministic
+        // capture/bench harness keeps its pinned 1600x900 windowed start.
+        if !matches!(mode, BootWindowMode::DeterministicWindowed) {
+            crate::ui::ingame_options::sync_display(self);
+        }
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {

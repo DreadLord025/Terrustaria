@@ -4045,6 +4045,9 @@ pub enum NpcSoundCue {
     /// (552-554) chase scream (`NPC.cs:64797-64798`: the folded-true `flag21`
     /// `Main.rand.Next(1000) == 0` roll, audit 4 c8158/c8162). No slot storage.
     GoblinScream,
+    /// The kobold bomber's `Next(800)` scream roll (`NPC.cs:64797-64799` with
+    /// `num22 = 800`, `style = SoundID.DD2_GoblinBomberScream` at `:64301`).
+    GoblinBomberScream,
     /// The wyvern's wind-up launch pair (`NPC.cs:65610-65614`):
     /// `DD2_WyvernDiveDown` into `local_ai[1]`, then the `Next(5) == 0`
     /// scream into `local_ai[2]` — the payload is the C#'s roll result
@@ -26820,8 +26823,8 @@ impl Npc {
                     };
                 }
             }
-            // The fungi bulbs (259/260) have NO FindFrame case (`NPC.cs:66684-
-            // 77370` has no case 259/260; the post-switch tail is aiStyle-39
+            // The fungi bulbs (259/260) have NO FindFrame case (`NPC.cs:67548-
+            // 78349` has no case 259/260; the post-switch tail is aiStyle-39
             // only) — the single frame never advances (the ForceBubble
             // precedent). npcFrameCount 259=4/260=2, but no case writes them.
             NpcKind::FungiBulb | NpcKind::GiantFungiBulb => {}
@@ -27210,7 +27213,7 @@ impl Npc {
         use crate::npc_findframe_mid1::FindFrameMid1Kind as Mid1;
         use crate::npc_findframe_mid2::FindFrameMid2Kind as Mid2;
         match self.kind {
-            // npc_findframe_extra1 (`NPC.cs:66684-77370`, wave 1).
+            // npc_findframe_extra1 (`NPC.cs:67548-78349`, wave 1).
             NpcKind::Slimer => self.find_frame_wave_extra1(E1::Slimer),
             NpcKind::IlluminantBat => self.find_frame_wave_extra1(E1::IlluminantBat),
             NpcKind::ToxicSludge => self.find_frame_wave_extra1(E1::ToxicSludge),
@@ -28073,9 +28076,12 @@ impl Npc {
         &mut self,
         kind: crate::npc_findframe_extra7i::FindFrameExtra7iKind,
     ) {
+        if self.frame_counter_f64 as f32 != self.frame_counter {
+            self.frame_counter_f64 = self.frame_counter as f64;
+        }
         let mut s = crate::npc_findframe_extra7i::FrameState {
             row: self.frame,
-            counter: self.frame_counter,
+            counter: self.frame_counter_f64,
             sprite_dir: self.sprite_dir,
             rotation: self.rotation,
             local_ai: [self.local_ai[0], self.local_ai[1]],
@@ -28087,7 +28093,8 @@ impl Npc {
         };
         crate::npc_findframe_extra7i::find_frame_extra7i(kind, &mut s, &i);
         self.frame = s.row;
-        self.frame_counter = s.counter;
+        self.frame_counter = s.counter as f32;
+        self.frame_counter_f64 = s.counter;
         self.sprite_dir = s.sprite_dir;
         self.rotation = s.rotation;
     }
@@ -32771,6 +32778,10 @@ impl Npc {
         let target_valid =
             self.target >= 0 && self.target < 255 && !player.dead && !player.ghost;
         let dist = ((pcx - cx).powi(2) + (pcy - cy).powi(2)).sqrt();
+        // `:63714` — the AI-entry `flag`: zero velocity and not just hit (read
+        // by the `ai[3] == 1` kick at `:65130`; cleared by the `ai[0] < 0`
+        // rest at `:64664`).
+        let mut flag = self.vx == 0.0 && self.vy == 0.0 && !self.just_hit;
         // The per-tier walk row (`NPC.cs:63910-63931`): num23 speed
         // 1/1.2/1.4, num24 accel 0.07/0.08/0.09 before the wave ramp.
         let (speed_add, accel_add) = match self.kind {
@@ -32828,6 +32839,7 @@ impl Npc {
         let flag18 = !(self.ai[0] > 0.0);
         if self.ai[0] < 0.0 {
             self.ai[0] += 1.0;
+            flag = false; // `:64664`
         }
         if self.ai[0] == 0.0
             && self.vy == 0.0
@@ -32867,7 +32879,7 @@ impl Npc {
             self.net_update = true;
             self.ai[0] -= 1.0;
             if self.ai[0] == 0.0 {
-                self.ai[0] = 0.0; // `ai[0] = -num6`, num6 = 0 (`:64687`)
+                // `ai[0] = -num6` (`:64687`); num6 = 0 leaves the slot at zero.
                 self.net_update = true;
             }
         }
@@ -32984,6 +32996,104 @@ impl Npc {
                 || (self.vx > -cap && self.facing == -1)
             {
                 self.vx = (self.vx + accel * self.facing as f32).clamp(-cap, cap);
+            }
+        }
+        // `:64984-65005` — `flag35`: grounded (`velocity.Y == 0`) with a solid
+        // tile on the bottom row `(int)(Bottom.Y + 7) / 16` between the body's
+        // Left.X/16 and Right.X/16 columns.
+        let mut flag35 = false;
+        if self.vy == 0.0 {
+            let row = ((self.y + h + 7.0) as i32) / 16;
+            let left = (self.x as i32) / 16;
+            let right = ((self.x + w) as i32) / 16;
+            for col in left..=right {
+                if world.tile(col, row).is_some_and(|t| {
+                    t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                }) {
+                    flag35 = true;
+                    break;
+                }
+            }
+        }
+        // `:65006-65013` — `Collision.StepUp` at the `Center.ToTileCoordinates`
+        // `InWorld(..., 5)` / `!noGravity` gate (`cPosition == position` for
+        // 552-554: the type-specific `GetTileCollisionParameters` rows are the
+        // 594/686/243/290/351/482 families).
+        let (ptx, pty) = ((cx / TILE_PX) as i32, (cy / TILE_PX) as i32);
+        if ptx >= 5
+            && ptx < world.width - 5
+            && pty >= 5
+            && pty < world.height - 5
+            && !self.live_no_gravity
+        {
+            let mut pos = [self.x, self.y];
+            let mut vel = [self.vx, self.vy];
+            let mut step_speed = self.step_speed;
+            let mut gfx_off_y = self.gfx_off_y;
+            crate::collision::step_up(
+                world,
+                &mut pos,
+                &mut vel,
+                w,
+                h,
+                &mut step_speed,
+                &mut gfx_off_y,
+                false,
+            );
+            self.x = pos[0];
+            self.y = pos[1];
+            self.vx = vel[0];
+            self.vy = vel[1];
+            self.step_speed = step_speed;
+            self.gfx_off_y = gfx_off_y;
+        }
+        // `:65014-65143` — the `flag35` probe jump ladder: `num26 = width / 2 + 6`
+        // (`num63` column), `num64 = ((int)Bottom.Y - 15) / 16` (feet row), the
+        // -7/-8 two-to-three-tile wall (height >= 32), the -6 one-tile wall,
+        // the -5 sunken floor (`flag39`, non-sloped `tileSafely3`), the
+        // `directionY < 0` gap leap (-8 + `velocity.X *= 1.5`) and the
+        // `ai[3] == 1` -5 kick (audit 4 c8168/c8169; the `flag8` door/tall-gate
+        // arm is off for 552-554 and `flag26` is false).
+        if flag35 {
+            let num26 = (w as i32 / 2) as f32 + 6.0;
+            let num63 = ((cx + num26 * self.facing as f32) / TILE_PX) as i32;
+            let num64 = (((self.y + h) as i32) - 15) / 16;
+            let flag39 = self.y + h - (num64 * 16) as f32 > 20.0;
+            let solid_at = |dx: i32, dy: i32| -> bool {
+                world.tile(num63 + dx, num64 + dy).is_some_and(|t| {
+                    t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                })
+            };
+            let num66 = self.sprite_dir;
+            if self.vx * num66 as f32 > 0.0 {
+                if h >= 32.0 && solid_at(0, -2) {
+                    self.net_update = true;
+                    self.vy = -7.0;
+                    if solid_at(0, -3) {
+                        self.vy = -8.0;
+                    }
+                } else if solid_at(0, -1) {
+                    self.vy = -6.0;
+                    self.net_update = true;
+                } else if flag39
+                    && world.tile(num63, num64).is_some_and(|t| {
+                        t.active()
+                            && !t.inactive()
+                            && !t.top_slope()
+                            && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                    })
+                {
+                    self.vy = -5.0;
+                    self.net_update = true;
+                } else if self.direction_y < 0 && !solid_at(0, 1) && !solid_at(self.facing, 1) {
+                    self.vx *= 1.5;
+                    self.vy = -8.0;
+                    self.net_update = true;
+                }
+                if self.vy == 0.0 && flag && self.ai[3] == 1.0 {
+                    self.vy = -5.0;
+                    self.net_update = true;
+                }
             }
         }
         // `:65149-65221` — the `flag2 && noTileCollide` portal-flight tail:
@@ -33168,6 +33278,15 @@ impl Npc {
             self.live_no_gravity = false;
             self.live_no_tile_collide = false;
         }
+        // `:64339-64342` — `PlayTrackedSound(DD2_GoblinBomberThrow, Center)`
+        // when `ai[1] == num9` (18), checked BEFORE the flag12 decrement/lob.
+        if self.ai[1] == 18.0 {
+            self.wants_sound.push(NpcSoundRequest {
+                cue: NpcSoundCue::GoblinBomberThrow,
+                x: cx,
+                y: cy,
+            });
+        }
         // `:64304` sets `flag24 = true` for 555-557, so the shared `if (!flag24)`
         // walker block (`:64840-64853`) is skipped: the only bomber walk is the
         // `flag12` idle re-walk below (`:64970-64980`), and `ai[0] > 0` only
@@ -33241,7 +33360,7 @@ impl Npc {
         if self.ai[3] < 30.0 {
             if rng.next_max(800) == 0 {
                 self.wants_sound.push(NpcSoundRequest {
-                    cue: NpcSoundCue::Trackable("DD2_GoblinBomberScream"),
+                    cue: NpcSoundCue::Trackable("dd2_goblin_bomber_scream"),
                     x: cx,
                     y: cy,
                 });
@@ -33380,19 +33499,189 @@ impl Npc {
                 }
             }
         }
-        // The gravity/tile-collision integration (the AI_003 movement tail).
-        crate::npc_ai::walker_integrate(
-            self,
-            world,
-            crate::npc_ai::WalkerParams {
-                speed,
-                jump: -6.0,
-                aggro_x: 80.0 * TILE_PX,
-                aggro_y: 40.0 * TILE_PX,
-            },
-            GRAVITY,
-            MAX_FALL,
-        );
+        // `:64984-65005` — `flag35`: grounded (`velocity.Y == 0`) with a solid
+        // tile on the bottom row `(int)(Bottom.Y + 7) / 16` between the body's
+        // Left.X/16 and Right.X/16 columns.
+        let mut flag35 = false;
+        if self.vy == 0.0 {
+            let row = ((self.y + h + 7.0) as i32) / 16;
+            let left = (self.x as i32) / 16;
+            let right = ((self.x + w) as i32) / 16;
+            for col in left..=right {
+                if world.tile(col, row).is_some_and(|t| {
+                    t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                }) {
+                    flag35 = true;
+                    break;
+                }
+            }
+        }
+        // `:65006-65013` — `Collision.StepUp` at the `Center.ToTileCoordinates`
+        // `InWorld(..., 5)` / `!noGravity` gate (`cPosition == position` for
+        // 555-557: the type-specific `GetTileCollisionParameters` rows are the
+        // 594/686/243/290/351/482 families).
+        let (ptx, pty) = ((cx / TILE_PX) as i32, (cy / TILE_PX) as i32);
+        if ptx >= 5
+            && ptx < world.width - 5
+            && pty >= 5
+            && pty < world.height - 5
+            && !self.live_no_gravity
+        {
+            let mut pos = [self.x, self.y];
+            let mut vel = [self.vx, self.vy];
+            let mut step_speed = self.step_speed;
+            let mut gfx_off_y = self.gfx_off_y;
+            crate::collision::step_up(
+                world,
+                &mut pos,
+                &mut vel,
+                w,
+                h,
+                &mut step_speed,
+                &mut gfx_off_y,
+                false,
+            );
+            self.x = pos[0];
+            self.y = pos[1];
+            self.vx = vel[0];
+            self.vy = vel[1];
+            self.step_speed = step_speed;
+            self.gfx_off_y = gfx_off_y;
+        }
+        // `:65014-65143` — the `flag35` probe jump ladder: `num26 = width / 2 + 6`
+        // (`num63` column), `num64 = ((int)Bottom.Y - 15) / 16` (feet row), the
+        // -7/-8 two-to-three-tile wall (height >= 32), the -6 one-tile wall,
+        // the -5 sunken floor (`flag39`, non-sloped `tileSafely3`), the
+        // `directionY < 0` gap leap (-8 + `velocity.X *= 1.5`) and the
+        // `ai[3] == 1` -5 kick (audit 4 c8168/c8169; the `flag8` door/tall-gate
+        // arm is off for 555-557 and `flag26` is false).
+        if flag35 {
+            let num26 = (w as i32 / 2) as f32 + 6.0;
+            let num63 = ((cx + num26 * self.facing as f32) / TILE_PX) as i32;
+            let num64 = (((self.y + h) as i32) - 15) / 16;
+            let flag39 = self.y + h - (num64 * 16) as f32 > 20.0;
+            let solid_at = |dx: i32, dy: i32| -> bool {
+                world.tile(num63 + dx, num64 + dy).is_some_and(|t| {
+                    t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                })
+            };
+            let num66 = self.sprite_dir;
+            if self.vx * num66 as f32 > 0.0 {
+                if h >= 32.0 && solid_at(0, -2) {
+                    self.net_update = true;
+                    self.vy = -7.0;
+                    if solid_at(0, -3) {
+                        self.vy = -8.0;
+                    }
+                } else if solid_at(0, -1) {
+                    self.vy = -6.0;
+                    self.net_update = true;
+                } else if flag39
+                    && world.tile(num63, num64).is_some_and(|t| {
+                        t.active()
+                            && !t.inactive()
+                            && !t.top_slope()
+                            && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                    })
+                {
+                    self.vy = -5.0;
+                    self.net_update = true;
+                } else if self.direction_y < 0 && !solid_at(0, 1) && !solid_at(self.facing, 1) {
+                    self.vx *= 1.5;
+                    self.vy = -8.0;
+                    self.net_update = true;
+                }
+                if self.vy == 0.0 && flag && self.ai[3] == 1.0 {
+                    self.vy = -5.0;
+                    self.net_update = true;
+                }
+            }
+        }
+        // `:65149-65221` — the `flag2 && noTileCollide` portal-flight tail:
+        // the alpha walk-in to `localAI[3] = 40`, the 200-px homing and the
+        // floor/ceiling hover (audit 4 c8167/c8169).
+        if flag2 && self.live_no_tile_collide {
+            self.wet = false;
+            if self.alpha < 60 {
+                self.alpha += 20;
+            }
+            self.caster_counter = 40;
+            let flag43 = self.vy == 0.0;
+            let (tx, ty) = if target_valid {
+                (pcx, pcy)
+            } else {
+                (0.0, 0.0)
+            };
+            if (tx - cx).abs() > 200.0 {
+                let dir = math_sign(tx - cx) as i32;
+                self.facing = dir;
+                self.sprite_dir = dir;
+                self.vx += (dir as f32 - self.vx) * 0.05;
+            }
+            let (rect_y, rect_h) = if target_valid {
+                (player.y, player.height)
+            } else {
+                (0.0, 0.0)
+            };
+            let num67 = 80.0f32;
+            let probe_x = cx - num67 / 2.0;
+            let probe_y = self.y;
+            let flag44 = self.y + h < rect_y + rect_h - 16.0;
+            if flag44 {
+                self.vy += 0.5;
+            } else if crate::player::Player::solid_collision(
+                world, probe_x, probe_y, num67, h,
+            ) || ty - cy < -100.0
+                || (ty - cy < 10.0 && (tx - cx).abs() < 60.0)
+            {
+                if self.vy > 0.0 {
+                    self.vy = 0.0;
+                }
+                if (self.vy as f64) > -0.2 {
+                    self.vy -= 0.025;
+                } else {
+                    self.vy -= 0.2;
+                }
+                if self.vy < -4.0 {
+                    self.vy = -4.0;
+                }
+            } else {
+                if self.vy < 0.0 {
+                    self.vy = 0.0;
+                }
+                if (self.vy as f64) < 0.1 {
+                    self.vy += 0.025;
+                } else {
+                    self.vy += 0.5;
+                }
+            }
+            if self.vy > 10.0 {
+                self.vy = 10.0;
+            }
+            if flag43 {
+                self.vy = 0.0;
+            }
+        }
+        // The UpdateNPC tail (`:91729-91731`): noTileCollide → the raw add
+        // (`:91733-91742`); otherwise gravity + tile collision (the AI_003
+        // movement tail). `noGravity` is only ever set together with
+        // `noTileCollide` here.
+        if self.live_no_tile_collide {
+            self.integrate_no_tile_collide(world);
+        } else {
+            crate::npc_ai::walker_integrate(
+                self,
+                world,
+                crate::npc_ai::WalkerParams {
+                    speed,
+                    jump: -6.0,
+                    aggro_x: 80.0 * TILE_PX,
+                    aggro_y: 40.0 * TILE_PX,
+                },
+                GRAVITY,
+                MAX_FALL,
+            );
+        }
     }
 
     /// `AI_109_DarkMage` (`NPC.cs:65791-66186`) — the Old One's Army's
@@ -33422,9 +33711,7 @@ impl Npc {
     /// `TargetClosestOldOnesInvasion` (`NPCUtils.cs:262-278`) is modelled
     /// in full over the tick-stamped `dd2_neighbors` pool (the 200-px
     /// player filter + the `OnlyCrystal` 548 filter; audit 4 c8200).
-    /// Deviations: the re-arm's `flag8` damaged-NPC scan still needs the
-    /// NPC list this method cannot see. The
-    /// `GetAttackDamage_ScaledByDifficulty` runs classic. The tracked sounds
+    /// Deviations: the `GetAttackDamage_ScaledByDifficulty` runs classic. The tracked sounds
     /// (portal spawn, summon, heal) ride the audio pass; the portal
     /// materialize dust (type 27) is emitted here on the `UpdateNPCs` stream
     /// (`:66801-66819`).
@@ -33946,7 +34233,7 @@ impl Npc {
         self.integrate_grounded_collision(world, false, None, false);
     }
 
-    /// `AI_110_Betsy` (`NPC.cs:62582-63010`) — the Old One's Army's
+    /// `AI_110_Betsy` (`NPC.cs:62569-63052`) — the Old One's Army's
     /// dragon. Phase 0 (the hover-in — the spawn pause), phase 1 (the
     /// approach to the 300/-200 offset past the player with the
     /// `num7 = 7.5` speed / `num6 = 0.45` accel flight, the phase pick per
@@ -33962,12 +34249,32 @@ impl Npc {
     fn update_betsy(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         let (w, h) = self.size();
         let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
-        let (pcx, pcy) = player.center();
+        // Audit 4 c8200/c8207 — `NPCUtils.TargetClosestBetsy(this,
+        // faceTarget: false)` (`NPC.cs:62582` → `NPCUtils.cs:321-338`):
+        // `SearchForTarget(All, null, OnlyCrystal)` pits the players
+        // against the nearest active 548 crystal with
+        // `!dontTakeDamageFromHostiles`; the crystal wins only when its
+        // distance is strictly below the player's aggro-adjusted distance.
+        // `faceTarget: false` leaves the facing to the phases. `GetTargetData`
+        // (`NPC.cs:62583` → `:6932-6943`) centres on the chosen target.
+        let cand = crate::npc_target::session_candidate_for(player, self.kind);
+        let neighbors = self.dd2_neighbors.clone();
+        crate::npc_ai_style111::target_closest_crystal(
+            self,
+            world,
+            &[cand],
+            &neighbors,
+            None,
+            false,
+        );
+        let target_center =
+            crate::npc_ai_style111::target_data_center(self, &[cand], &neighbors);
+        let (pcx, pcy) = (target_center.x, target_center.y);
         // `NPC.cs:62585` — `float num2 = 1f`, the per-tick wing-animation
         // speed factor (1.5 in phases 3/4, *0.7 in phase 5, *0.85 in phase 6).
         let mut num2 = 1.0f32;
         if self.ai[0] == 0.0 {
-            // The spawn pause (`:61878-61884`).
+            // The spawn pause (`NPC.cs:62618-62627`).
             self.ai[1] += 1.0;
             if self.ai[1] >= 10.0 {
                 self.ai[1] = 0.0;
@@ -33975,9 +34282,9 @@ impl Npc {
                 self.ai[2] = 0.0;
             }
         } else if self.ai[0] == 1.0 {
-            // The approach (`:61886-61900`).
+            // The approach (`NPC.cs:62628-62638`).
             if self.ai[2] == 0.0 {
-                // `:61899`: `(Center.X < target.Center.X) ? 1 : -1` — positive
+                // `:62632`: `(Center.X < targetData.Center.X) ? 1 : -1` — positive
                 // when the player is to the RIGHT.
                 self.ai[2] = if cx < pcx { 1.0 } else { -1.0 };
             }
@@ -33989,11 +34296,12 @@ impl Npc {
             // `NPC.cs:62635-62636` — `DirectionTo(destination) * num7` with
             // `SimpleFlyMovement(desired, num6)` (7.5 / 0.45), not a lerp.
             simple_fly_step(&mut self.vx, &mut self.vy, dx * inv, dy * inv, 0.45);
-            // `:61902`: `direction = spriteDirection = (Center.X < target.Center.X) ? 1 : -1`.
+            // `:62637-62638`: `direction = spriteDirection = (Center.X < targetData.Center.X) ? 1 : -1`.
             self.facing = if cx < pcx { 1 } else { -1 };
             self.sprite_dir = self.facing;
-            // The phase pick — `num29`'s table (`:61905-61941`) verbatim,
-            // including the wrap and the single `ai[3]++` per arrival.
+            // The phase pick — `num32`'s table (`:62639-62676`, switch
+            // `:62646-62668`) verbatim, including the wrap and the single
+            // `ai[3]++` per arrival.
             self.ai[1] += 1.0;
             if self.ai[1] >= 30.0 {
                 let mut pick = 1;
@@ -34043,7 +34351,7 @@ impl Npc {
                 }
             }
         } else if self.ai[0] == 2.0 {
-            // The wind-attack pause (`NPC.cs:61931-61940`): the 30-tick
+            // The wind-attack pause (`NPC.cs:62714-62726`): the 30-tick
             // pause before the return to phase 1 (the flame breath rides
             // phase 3).
             self.ai[1] += 1.0;
@@ -34053,14 +34361,14 @@ impl Npc {
                 self.ai[2] = 0.0;
             }
         } else if self.ai[0] == 3.0 {
-            // The flame breath (`NPC.cs:61942-61985`): the reposition to
+            // The flame breath (`NPC.cs:62727-62782`): the reposition to
             // the 600-px past-the-player offset at −250 (the 12-speed
             // approach, the 16-px snap), the 40-tick arrival, the dash
             // (the 10-speed lunge + the 687 breath at 35), the 120-tick
             // ride with the 0.5 accel past 550 px.
             self.ai[1] += 1.0;
-            // `:61999-62000`: `num30 = (Center.X < target.Center.X) ? 1 : -1`;
-            // `this.ai[2] = num30`.
+            // `:62735-62736`: `num33 = (Center.X < targetData.Center.X) ? 1 : -1`;
+            // `this.ai[2] = num33`.
             let dir = if cx < pcx { 1.0 } else { -1.0 };
             self.ai[2] = dir;
             if self.ai[1] < 40.0 {
@@ -34089,7 +34397,7 @@ impl Npc {
                 self.vy = 0.0;
                 self.facing = dir2 as i32;
                 self.sprite_dir = self.facing;
-                // `:62024-62026` — `NewProjectile(base.Center,
+                // `:62760-62763` — `NewProjectile(base.Center,
                 // base.velocity, 687, num3, ai0: 0, owner: myPlayer,
                 // ai1: base.whoAmI)`: the breath rides the AI-shot seam
                 // so the drain keeps the `ai1 = whoAmI` carrier link the
@@ -34154,7 +34462,7 @@ impl Npc {
                 let d = (ax * ax + ay * ay).sqrt().max(1.0);
                 ax /= d;
                 ay /= d;
-                // `:62064`: `SafeNormalize(Vector2.UnitX * direction)` then
+                // `:62805`: `SafeNormalize(Vector2.UnitX * direction)` then
                 // `spriteDirection = (v.X > 0) ? 1 : -1` — the VELOCITY's side,
                 // not the raw aim.
                 self.facing = if ax > 0.0 { 1 } else { -1 };
@@ -34186,7 +34494,7 @@ impl Npc {
                 }
                 let n33 = (self.ai[1] - 60.0 + 1.0) as i32;
                 if n33 <= 60 && n33 % 10 == 0 {
-                    // `:62081`: the muzzle is `(110 + 30) * direction` rotated
+                    // `:62821-62822`: the muzzle is `(110 + 30) * direction` rotated
                     // by `rotation` — 140 px off the centre, not 170.
                     let (mx, my) = rot(140.0 * self.facing as f32, 20.0, self.rotation);
                     self.wants_hostile_shot
@@ -34205,7 +34513,7 @@ impl Npc {
                 self.ai[2] = 0.0;
             }
         } else if self.ai[0] == 5.0 {
-            // The circle flight (`NPC.cs:61986-62000`): the velocity rotates
+            // The circle flight (`NPC.cs:62841-62859`): the velocity rotates
             // by `num24` (the 60-tick full turn) per side, the upward creep,
             // the 10-toward-the-player pull, the rotation mirror, the
             // 60-tick exit at half velocity.
@@ -34236,7 +34544,7 @@ impl Npc {
                 self.vy /= 2.0;
             }
         } else if self.ai[0] == 6.0 {
-            // The dash (`NPC.cs:62001-62060`): the first segment flies to
+            // The dash (`NPC.cs:62860-62986`): the first segment flies to
             // the player + (0, −200) at 2× speed until the 350-px contact
             // or 180 ticks; then the 20-tick 0.95 decay, the 0.98 ride,
             // the 90-tick exit.
@@ -34248,7 +34556,7 @@ impl Npc {
                 // `NPC.cs:62864-62866` — `SimpleFlyMovement(desired, num6 * 2)`
                 // with `desired = DirectionTo(dest) * num7 * 2` (15 / 0.9).
                 simple_fly_step(&mut self.vx, &mut self.vy, dx * inv, dy * inv, 0.9);
-                // `:62053`: `direction = spriteDirection = (Center.X < target.Center.X) ? 1 : -1`.
+                // `:62867-62868`: `direction = spriteDirection = (Center.X < targetData.Center.X) ? 1 : -1`.
                 self.facing = if cx < pcx { 1 } else { -1 };
                 self.sprite_dir = self.facing;
                 self.ai[2] += 1.0;
@@ -34291,7 +34599,7 @@ impl Npc {
         if self.local_ai[1] >= 60.0 {
             self.local_ai[1] = 0.0;
         }
-        // `:62256-62301` — the body/wing roll. Every tick the C# aims a
+        // `:63000-63045` — the body/wing roll. Every tick the C# aims a
         // target angle `num40` by the phase and turns `rotation` toward it
         // with `AngleTowards(rotation, num40, num41)`; the `num41` 0 cases
         // (2 and 5) leave the aim the phase itself wrote. Without this the
@@ -34310,7 +34618,7 @@ impl Npc {
                 if self.sprite_dir == -1 {
                     num40 -= std::f32::consts::PI;
                 }
-                // `:62271-62275` — past the reposition the aim leans off-axis
+                // `:63015-63019` — past the reposition the aim leans off-axis
                 // by `spriteDirection * π/12` and the turn quickens to 0.05.
                 if self.ai[1] >= 40.0 {
                     num40 += self.sprite_dir as f32 * std::f32::consts::PI / 12.0;

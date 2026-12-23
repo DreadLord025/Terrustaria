@@ -12,25 +12,25 @@ use tr_core::{UnifiedRandom, World, TILE_PX};
 
 use crate::npc::{Npc, NpcKind, SlimeVariant};
 
-/// `NPC.defaultSpawnRate` (set in `NPC.cs:95187`).
+/// `NPC.defaultSpawnRate` (set in `NPC.cs:6197`).
 pub const DEFAULT_SPAWN_RATE: i32 = 600;
-/// `NPC.defaultMaxSpawns` (set in `NPC.cs:95188`).
+/// `NPC.defaultMaxSpawns` (set in `NPC.cs:6199`).
 pub const DEFAULT_MAX_SPAWNS: i32 = 5;
-/// `NPC.sWidth` / `NPC.sHeight` (NPC.cs:6767-6769).
+/// `NPC.sWidth` / `NPC.sHeight` (NPC.cs:6798-6800).
 pub const S_WIDTH: i32 = 1920;
 pub const S_HEIGHT: i32 = 1200;
-/// `Main.UnderworldLayer` (Main.cs:2790).
+/// `Main.UnderworldLayer` (Main.cs:3000).
 pub const UNDERWORLD_LAYER: fn(i32) -> i32 = |max_tiles_y| max_tiles_y - 200;
-/// `Spawner.spawnSpaceX/Y` (NPC.cs:5999-6000): the clear-tile rect an NPC needs.
+/// `Spawner.spawnSpaceX/Y` (NPC.cs:146-148): the clear-tile rect an NPC needs.
 const SPAWN_SPACE_X: i32 = 2;
 const SPAWN_SPACE_Y: i32 = 3;
 
-/// `NPC.npcSlots` (`NPC.cs:6177`, the `SetDefaults` table). `CheckActive`
-/// sums this weight into `player.nearbyActiveNPCs` (`NPC.cs:77914-77922`)
+/// `NPC.npcSlots` (`NPC.cs:6191`, the `SetDefaults` table). `CheckActive`
+/// sums this weight into `player.nearbyActiveNPCs` (`NPC.cs:78874-78878`)
 /// for the spawn-rate crowd gate. The extract covers the explicit
 /// `npcSlots = X` rows and the `this.type >= a && this.type <= b` group
-/// blocks in `SetDefaults` (`NPC.cs:8426-17858`); everything else keeps the
-/// 1f default (`:6177`/`:8510`). The negative-net-id slime variants -1..-10
+/// blocks in `SetDefaults` (`NPC.cs:8466+`); everything else keeps the
+/// 1f default (`:6191`/`:8466+`). The negative-net-id slime variants -1..-10
 /// call `SetDefaults_ForNetId(num, spawnparams, scale)` (`:7695-7790`)
 /// WITHOUT any `npcSlots *= scale` row, so a slime keeps the 1f default too;
 /// the scale multiply exists only in the non-slime size variants -11..-65
@@ -405,27 +405,27 @@ impl Default for SpawnFlags {
 /// RNG census (the enclosing `case 2/109/477/492` block,
 /// `NPC.cs:2377+`, `flag10 = surfaceSpawn`):
 /// * the owl gate `(!raining && !dayTime && Next(5) == 0) & flag10`
-///   (`:2437`): ONE Next(5); on hit `RollBadLuckExtreme(100)`
-///   (`Luck.cs:40-51` — positive luck: NextFloat + Next(1000) on hit;
-///   negative: NextFloat + Next(10) on hit; zero luck: Next(100)
+///   (`:2447-2457`): ONE Next(5); on hit `RollBadLuckExtreme(100)`
+///   (`GameContent/Luck.cs:40-51` — positive luck: NextFloat + Next(1000)
+///   on hit; negative: NextFloat + Next(10) on hit; zero luck: Next(100)
 ///   only) picks 689 mimic on 0 else 611 owl;
 /// * the day-bird gate `(dayTime && time < 18000.0 && Next(3) != 0)
-///   & flag10` (`:2449`): Next(3); on hit ONE Next(4) pick, then the
+///   & flag10` (`:2459-2480`): Next(3); on hit ONE Next(4) pick, then the
 ///   gold promotion `RollLuck(goldCritterChance=400)`
-///   (`NPC.cs:95159`) → 442, else pick 0→297, 1→298, default→74
-///   (`:2451-2470` — the Next(4) draws BEFORE the gold roll);
-/// * the ANYTIME bird gate `(Next(2) == 0) & flag10` (`:2532`): ONE
+///   (`NPC.cs:6061`) → 442, else pick 0→297, 1→298, default→74
+///   (`:2461-2478` — the Next(4) draws BEFORE the gold roll);
+/// * the ANYTIME bird gate `(Next(2) == 0) & flag10` (`:2542-2563`): ONE
 ///   Next(2), day OR night, no weather/time gate; on hit the SAME
-///   Next(4) pick + gold RollLuck(400) → 442/297/298/74 (`:2534-2552`,
+///   Next(4) pick + gold RollLuck(400) → 442/297/298/74 (`:2544-2562`,
 ///   [`bird_spawn_anytime_pick`]) — the case-block's last bird band,
 ///   reached only when the owl/day/stinkbug/butterfly gates above miss;
 /// * the jungle surface gate `surfaceSpawn && ZoneJungle &&
-///   !ZoneCrimson && !ZoneCorrupt && Next(7) == 0` (`:3801`): on hit
-///   `dayTime && time < 43200.00064373016 && Next(3) != 0` → ONE
-///   Next(5) pick 671-675 (`:3803-3826`); else `SpawnFrog`
-///   (`:5609-5622` — the 687/445/361 ladder, NOT a bird);
+///   !ZoneCrimson && !ZoneCorrupt && Next(7) == 0` (`:3813-3840`): on hit
+///   `dayTime && time < 43200.00064373016 && Next(3) != 0` (`:3815`) → ONE
+///   Next(5) pick 671-675 (`:3817-3832`); else `SpawnFrog`
+///   (`:5628-5642` — the 687/445/361 ladder, NOT a bird);
 /// * the jungle MUD tile gate `tileType == 60 && dayTime &&
-///   Next(3) != 0` (`:2336-2361`, the water-ladder mud-critter scan):
+///   Next(3) != 0` (`:2346-2372`, the water-ladder mud-critter scan):
 ///   ONE Next(5) pick 671-675; else SpawnFrog.
 #[derive(Clone, Copy)]
 pub struct BirdSpawnGates {
@@ -446,11 +446,11 @@ pub struct BirdSpawnGates {
     pub luck: f32,
 }
 
-/// The owl gate's pick (`NPC.cs:2437-2447`): `Some(true)` = the 689
+/// The owl gate's pick (`NPC.cs:2447-2457`): `Some(true)` = the 689
 /// mimic, `Some(false)` = the 611 owl, `None` = no spawn (the gate
 /// missed). Draw order: Next(5) gate, then RollBadLuckExtreme(100).
 pub fn bird_spawn_owl_pick(g: &BirdSpawnGates, rng: &mut UnifiedRandom) -> Option<bool> {
-    // `:2437` — `(!this.raining && !Main.dayTime && Main.rand.Next(5)
+    // `:2447` — `(!this.raining && !Main.dayTime && Main.rand.Next(5)
     // == 0) & flag10`: the C# `&` evaluates BOTH sides, but the Next(5)
     // sits inside the parenthesised `&&` chain — it draws only when
     // !raining && !dayTime hold (the short-circuit), and flag10 gates
@@ -466,11 +466,11 @@ pub fn bird_spawn_owl_pick(g: &BirdSpawnGates, rng: &mut UnifiedRandom) -> Optio
     if !g.surface {
         return None;
     }
-    // `:2439` — RollBadLuckExtreme(100) == 0 → 689, else 611.
+    // `:2449` — RollBadLuckExtreme(100) == 0 → 689, else 611.
     Some(roll_bad_luck_extreme(g.luck, 100, rng) == 0)
 }
 
-/// `Luck.RollBadLuckExtreme(float luck, int range)` (`Luck.cs:40-51`):
+/// `Luck.RollBadLuckExtreme(float luck, int range)` (`GameContent/Luck.cs:40-51`):
 /// positive luck rolls NextFloat() then Next(range*10) on a hit;
 /// negative rolls NextFloat() then Next(range/10) on a hit; zero luck
 /// draws Next(range) only. (The style-24 module's
@@ -485,7 +485,7 @@ pub fn roll_bad_luck_extreme(luck: f32, range: i32, rng: &mut UnifiedRandom) -> 
     rng.next_max(range)
 }
 
-/// `Luck.RollLuck(float luck, int range)` (`Luck.cs:5-16`): positive
+/// `Luck.RollLuck(float luck, int range)` (`GameContent/Luck.cs:5-16`): positive
 /// luck NextFloat + Next(Next(range/2, range)) on hit; negative
 /// NextFloat + Next(Next(range, range*2)) on hit; else Next(range).
 pub fn roll_luck(luck: f32, range: i32, rng: &mut UnifiedRandom) -> i32 {
@@ -500,12 +500,12 @@ pub fn roll_luck(luck: f32, range: i32, rng: &mut UnifiedRandom) -> i32 {
     rng.next_max(range)
 }
 
-/// The day-bird gate's pick (`NPC.cs:2449-2470`): the vanilla type
+/// The day-bird gate's pick (`NPC.cs:2459-2480`): the vanilla type
 /// (74/297/298/442) or `None`. Draw order: Next(3) gate, Next(4) pick,
 /// THEN the gold RollLuck(400) — the pick draws even when the gold
 /// promotion wins (`num38 = Main.rand.Next(4)` precedes the roll).
 pub fn bird_spawn_day_pick(g: &BirdSpawnGates, rng: &mut UnifiedRandom) -> Option<i32> {
-    // `:2449` — `(Main.dayTime && Main.time < 18000.0 &&
+    // `:2459` — `(Main.dayTime && Main.time < 18000.0 &&
     // Main.rand.Next(3) != 0) & flag10`.
     if !g.day_time || g.time >= 18000.0 {
         return None;
@@ -516,14 +516,14 @@ pub fn bird_spawn_day_pick(g: &BirdSpawnGates, rng: &mut UnifiedRandom) -> Optio
     if !g.surface {
         return None;
     }
-    // `:2451` — the pick draws FIRST.
+    // `:2461` — the pick draws FIRST.
     let num38 = rng.next_max(4);
-    // `:2452-2456` — the gold promotion (goldCritterChance = 400,
-    // `NPC.cs:95159`).
+    // `:2462-2466` — the gold promotion (goldCritterChance = 400,
+    // `NPC.cs:6061`).
     if roll_luck(g.luck, 400, rng) == 0 {
         return Some(442);
     }
-    // `:2457-2469` — 0→297, 1→298, default→74.
+    // `:2467-2478` — 0→297, 1→298, default→74.
     Some(match num38 {
         0 => 297,
         1 => 298,
@@ -531,17 +531,17 @@ pub fn bird_spawn_day_pick(g: &BirdSpawnGates, rng: &mut UnifiedRandom) -> Optio
     })
 }
 
-/// The jungle-surface gate's pick (`NPC.cs:3803-3829`): `Some(ty)` =
+/// The jungle-surface gate's pick (`NPC.cs:3813-3840`): `Some(ty)` =
 /// one of 671-675, `None` = no bird (the gate missed OR the SpawnFrog
 /// fallback won — the frog ladder is NOT this lane's). Draw order:
 /// Next(7) gate, Next(3) day gate, Next(5) pick.
 ///
-/// CENSUS LINE FIX (W4-d127 final): the gate is `:3803` (NOT `:3801` —
+/// CENSUS LINE FIX (W4-d127 final): the gate is `:3813` (NOT `:3811` —
 /// that line is the PRECEDING `else if`'s 359 spawn); the inner day
-/// gate is `:3805`, the Next(5) pick `:3807-3823`, the SpawnFrog
-/// fallback `:3828`. The conditions/draw order below are unchanged.
+/// gate is `:3815`, the Next(5) pick `:3817-3832`, the SpawnFrog
+/// fallback `:3838`. The conditions/draw order below are unchanged.
 pub fn bird_spawn_jungle_pick(g: &BirdSpawnGates, rng: &mut UnifiedRandom) -> Option<i32> {
-    // `:3803` — `this.surfaceSpawn && this.ZoneJungle &&
+    // `:3813` — `this.surfaceSpawn && this.ZoneJungle &&
     // !this.ZoneCrimson && !this.ZoneCorrupt && Main.rand.Next(7) == 0`.
     if !g.surface || !g.zone_jungle || g.zone_evil {
         return None;
@@ -549,25 +549,25 @@ pub fn bird_spawn_jungle_pick(g: &BirdSpawnGates, rng: &mut UnifiedRandom) -> Op
     if rng.next_max(7) != 0 {
         return None;
     }
-    // `:3805` — `Main.dayTime && Main.time < 43200.00064373016 &&
+    // `:3815` — `Main.dayTime && Main.time < 43200.00064373016 &&
     // Main.rand.Next(3) != 0` (the double literal kept verbatim).
     if !g.day_time || g.time >= 43200.00064373016 || rng.next_max(3) == 0 {
-        return None; // the SpawnFrog fallback (`:3828`)
+        return None; // the SpawnFrog fallback (`:3838`)
     }
-    // `:3807-3823` — the Next(5) pick, case 0..4 → 671..675.
+    // `:3817-3832` — the Next(5) pick, case 0..4 → 671..675.
     Some(671 + rng.next_max(5))
 }
 
-/// The ANYTIME bird gate's pick (`NPC.cs:2532-2553`): the case-block's
+/// The ANYTIME bird gate's pick (`NPC.cs:2542-2563`): the case-block's
 /// FOURTH bird band, after the owl/day/stinkbug/butterfly gates. Unlike
 /// [`bird_spawn_day_pick`] it has NO day/time/weather gate — day OR
 /// night, rain or clear. `Some(ty)` = 74/297/298/442, `None` = the
 /// Next(2) gate missed (the C# falls through to the `flag11` depth
-/// ladder, `:2554+`). Draw order: Next(2) gate, Next(4) pick, THEN the
+/// ladder, `:2564+`). Draw order: Next(2) gate, Next(4) pick, THEN the
 /// gold RollLuck(400) — the pick draws even when the gold promotion
-/// wins (`num39 = Main.rand.Next(4)` precedes the roll, `:2534`).
+/// wins (`num39 = Main.rand.Next(4)` precedes the roll, `:2544`).
 pub fn bird_spawn_anytime_pick(g: &BirdSpawnGates, rng: &mut UnifiedRandom) -> Option<i32> {
-    // `:2532` — `(Main.rand.Next(2) == 0) & flag10`: the `Next(2)` draws
+    // `:2542` — `(Main.rand.Next(2) == 0) & flag10`: the `Next(2)` draws
     // unconditionally (no `&&` short-circuit ahead of it). The C# `&`
     // evaluates both OPERANDS, but the BODY (the `Next(4)` pick + gold
     // roll) only runs on a hit AND `flag10`; a non-surface hit skips the
@@ -578,15 +578,15 @@ pub fn bird_spawn_anytime_pick(g: &BirdSpawnGates, rng: &mut UnifiedRandom) -> O
     if !g.surface {
         return None;
     }
-    // `:2534` — the pick draws FIRST.
+    // `:2544` — the pick draws FIRST.
     let num39 = rng.next_max(4);
-    // `:2535-2539` — the gold promotion (goldCritterChance = 400,
-    // `NPC.cs:95159`).
+    // `:2545-2549` — the gold promotion (goldCritterChance = 400,
+    // `NPC.cs:6061`).
     let gold = roll_luck(g.luck, 400, rng) == 0;
     if gold {
         return Some(442);
     }
-    // `:2540-2551` — 0→297, 1→298, default→74.
+    // `:2550-2561` — 0→297, 1→298, default→74.
     Some(match num39 {
         0 => 297,
         1 => 298,
@@ -608,28 +608,28 @@ pub fn bird_spawn_anytime_pick(g: &BirdSpawnGates, rng: &mut UnifiedRandom) -> O
 // THIS lane's `spawn_npc_at` at the merge. The exact attach points:
 //
 // C# STRUCTURE (`NPC.SpawnAnNPC`, NPC.cs:1282+): the general surface
-// chain is an else-if ladder. After the bound-NPC arms (:2084/:2088/
-// :2092) the `else if (this.spawnFriendly)` block (:2096-2322) handles
-// the town-friendly water/beach critters and RETURNS (:2321) — it never
+// chain is an else-if ladder. After the bound-NPC arms (:2094/:2098/
+// :2102) the `else if (this.spawnFriendly)` block (:2106-2331) handles
+// the town-friendly water/beach critters and RETURNS (:2331) — it never
 // reaches the bird bands. When spawnFriendly is FALSE the chain falls to
-// the `switch (tileType)` (:2323); `case 2/109/477/492` (:2372-2576) is
+// the `switch (tileType)` (:2333); `case 2/109/477/492` (:2382-2633) is
 // the grass/hallow tile block that carries the FOUR bird bands:
 //
-//   1. rain-underworld critter ladder (:2378-2405, `break`s out),
-//   2. starfall 484 (:2406), firefly friendly (:2411),
-//   3. OWL band      (:2437-2447) — `bird_spawn_owl_pick`,
-//   4. DAY-BIRD band (:2449-2470) — `bird_spawn_day_pick`,
-//   5. stinkbug 669 (:2471), butterfly 356/444 (:2484), windy 604/605
-//      (:2504) — each `break`s on hit,
-//   6. ANYTIME bird band (:2532-2553) — `bird_spawn_anytime_pick`,
-//   7. flag11 depth ladder (:2554+) — the fall-through when every band
+//   1. rain-underworld critter ladder (:2388-2415, `break`s out),
+//   2. starfall 484 (:2416), firefly friendly (:2421),
+//   3. OWL band      (:2447-2457) — `bird_spawn_owl_pick`,
+//   4. DAY-BIRD band (:2459-2480) — `bird_spawn_day_pick`,
+//   5. stinkbug 669 (:2481), butterfly 356/444 (:2494), windy 604/605
+//      (:2514) — each `break`s on hit,
+//   6. ANYTIME bird band (:2542-2563) — `bird_spawn_anytime_pick`,
+//   7. flag11 depth ladder (:2564+) — the fall-through when every band
 //      above misses.
 //
 // The jungle band is NOT in this switch: it is a LATER else-if arm of
-// the general chain (`:3803`, `bird_spawn_jungle_pick`), reached only
+// the general chain (`:3813`, `bird_spawn_jungle_pick`), reached only
 // when the surfaceSpawn probe arm (:4165) and every zone arm before it
-// miss. The mud-tile band (:2336-2361) is the spawnFriendly water
-// switch's `case 60` — a town-block path, NOT this lane's.
+// miss. The mud-tile band (:2346-2372) is the `case 60` arm of the same
+// tileType switch — NOT this lane's.
 //
 // PORT ATTACH (this lane's `spawn_npc_at`): the port's surface day arm
 // (`if ctx.day_time { return spawn_basic_slime(...) }`, the forest-slime
@@ -644,20 +644,19 @@ pub fn bird_spawn_anytime_pick(g: &BirdSpawnGates, rng: &mut UnifiedRandom) -> O
 //
 // STREAM DEPENDENCIES the merger MUST land first (the bands' gates draw
 // AFTER these in the C#; skipping them shifts the stream):
-//   * `NPC.setFireFlyChance` (NPC.cs:93352-93399) — the per-world
+//   * `NPC.setFireFlyChance` (NPC.cs:94635-94681) — the per-world
 //     fireFlyChance/fireFlyFriendly/fireFlyMultiple/butterflyChance/
 //     stinkBugChance rolls (WorldGen.genRand gates + Main.rand picks).
-//     UNPORTED: `World.butterfly_chance` exists (world.rs:569) but is
-//     never written (ctor 0, world.rs:800); the firefly/stinkbug fields
-//     have no `World` slot. The stinkbug/butterfly/windy bands (:2471/
-//     :2484/:2504) read these chances — until they land, those bands'
-//     Next(chance) draws must be modelled or the bird bands' stream
-//     position is wrong.
+//     The chances now live on `World` (`firefly_chance`,
+//     `firefly_multiple`, `stink_bug_chance`, `butterfly_chance`) and
+//     `too_windy_for_butterflies(world)` exists, so the stinkbug/butterfly/
+//     windy bands (:2481/:2494/:2514) can read them directly.
 //   * `tooWindyForButterflies` (NPC.TooWindyForButterflies) and `flag`
-//     (|windSpeedTarget| > 0.45) — the wind gates ahead of the butterfly
-//     bands; constants-off in the port today.
-//   * the bird KINDS (74/297/298/442/611/671-675/689) — `kind_from_net_id`
-//     reads None until d35/d38/d40/d42/d43 merge; the gates still draw.
+//     (|windSpeedTarget| > 0.45) — `too_windy_for_butterflies(world)`.
+//   * the bird KINDS (74/297/298/442/611/671-675/689) are on the roster
+//     (`NpcKind::Bird`, `BirdBlue`, `BirdRed`, `GoldBird`, `Owl`,
+//     `OwlMimic`, `ScarletMacaw`..`GrayCockatiel`), so a hit maps through
+//     `spawn_net_id`/`spawn_caster`.
 //
 // Until those land, the bands stay PURE helpers (the moon_boss_slots
 // precedent) — wiring them into spawn_npc_at NOW would either consume
@@ -729,7 +728,7 @@ pub fn moon_boss_cap_reached(count: f32) -> bool {
     moon_boss_cap_reached_for(count, 1)
 }
 
-/// `Main.wallLight` (`Main.cs:10578-10595`) — the wall list
+/// `Main.wallLight` (`Main.cs:10864-10879`) — the wall list
 /// `SetSpawnFlags`' `skyBehindPlayer` gate reads (plus wall 73's separate
 /// `||` arm, `NPC.cs:412`).
 pub(crate) const LIGHT_WALLS: [u16; 16] = [
@@ -996,17 +995,41 @@ pub(crate) fn spawn_king_slime_on_player(
     world: &World,
     player_pos: (f32, f32),
     player_center: (f32, f32),
+    held_item: i32,
+    scope: bool,
+    screen_players: &[ScreenPlayer],
     rng: &mut UnifiedRandom,
 ) -> Option<Npc> {
-    // `Spawner.GetSpawnArea` (`NPC.cs:931-967`) — the scope/biome-gun
-    // extension folds (no scopes); the dual-dungeons safe-area halving
-    // folds (seed not ported). The same arithmetic as `get_spawn_area`
-    // (the full `SpawnContext` needs two dozen fields the scan never
-    // reads; the area math is duplicated here to keep the call light).
-    let num = (S_WIDTH / 16 * 7) / 10;
-    let num2 = (S_HEIGHT / 16 * 7) / 10;
-    let safe_range_x = (S_WIDTH / 16 * 52) / 100;
-    let safe_range_y = (S_HEIGHT / 16 * 52) / 100;
+    // `Spawner.GetSpawnArea` (`NPC.cs:931-967`) — the dual-dungeons
+    // safe-area halving folds (seed not ported). The scope/biome-gun
+    // extension (`:938-961`): selected item 1254/1299 or `player.scope`
+    // inflates both the spawn radius and the safe range. The same
+    // arithmetic as `get_spawn_area` (the full `SpawnContext` needs two
+    // dozen fields the scan never reads; the area math is duplicated here
+    // to keep the call light).
+    let mut num = (S_WIDTH / 16 * 7) / 10;
+    let mut num2 = (S_HEIGHT / 16 * 7) / 10;
+    let mut safe_range_x = (S_WIDTH / 16 * 52) / 100;
+    let mut safe_range_y = (S_HEIGHT / 16 * 52) / 100;
+    // `NPC.cs:938-961`: `held == 1254 || held == 1299 || player.scope`.
+    if held_item == 1254 || held_item == 1299 || scope {
+        // `NPC.cs:940-956`: 1.25 (1254 + scope), 1.5 (1254 or 1299),
+        // 2.0 (scope alone).
+        let num3 = if held_item == 1254 && scope {
+            1.25f64
+        } else if held_item == 1254 || held_item == 1299 {
+            1.5f64
+        } else {
+            2.0f64
+        };
+        // `NPC.cs:957-960`: `+= (int)((double)(sWidth / 16) * 0.5 / (double)num3)`.
+        let add_x = ((S_WIDTH / 16) as f64 * 0.5 / num3) as i32;
+        let add_y = ((S_HEIGHT / 16) as f64 * 0.5 / num3) as i32;
+        num += add_x;
+        num2 += add_y;
+        safe_range_x += add_x;
+        safe_range_y += add_y;
+    }
     let px = (player_pos.0 / TILE_PX).floor() as i32;
     let py = (player_pos.1 / TILE_PX).floor() as i32;
     // `WorldUtils.ClampToWorld` (`WorldUtils.cs:9-13`): clamp to
@@ -1114,24 +1137,37 @@ pub(crate) fn spawn_king_slime_on_player(
         }
         // `:81601-81604`: `(!flag || flag2 || CheckNotSpawningOnScreen)
         // && flag` — with a candidate up, break when the last attempt OR
-        // the tile is off-screen. The rect test reads the player's
-        // centre + the safe ranges directly (the full `SpawnContext`
-        // the ambient spawner builds is not needed). `:5444` uses
-        // `safeRangeX`/`safeRangeY` RAW as pixels (62/39 — tile-count
-        // fields spent unscaled in the screen rect; the ambient
-        // helper's `* TILE_PX` is that lane's own deviation, not copied
-        // here).
-        if flag && (flag2 || {
-            let rect_x = player_center.0 - (S_WIDTH / 2) as f32 - safe_range_x as f32;
-            let rect_y = player_center.1 - (S_HEIGHT / 2) as f32 - safe_range_y as f32;
-            let tile_px = num10 as f32 * TILE_PX;
-            let tile_py = num11 as f32 * TILE_PX;
-            let on_screen = tile_px + TILE_PX > rect_x
-                && tile_px < rect_x + (S_WIDTH + safe_range_x * 2) as f32
-                && tile_py + TILE_PX > rect_y
-                && tile_py < rect_y + (S_HEIGHT + safe_range_y * 2) as f32;
-            !on_screen
-        }) {
+        // the tile is off-screen. `Spawner.CheckNotSpawningOnScreen`
+        // (`NPC.cs:5451-5469`) walks EVERY active player slot and truncates
+        // the rect origin to `int` (`(int)(player.Center.X - num - safeRangeX)`,
+        // `:5461`); an empty `screen_players` slice falls back to the
+        // scanned player's centre. `safeRangeX`/`safeRangeY` are spent RAW
+        // as pixel paddings (`:5444`), and a dual-dungeon seed skips a
+        // player inside unbreakable walls (`:5459`).
+        let hits_screen = |center: (f32, f32)| -> bool {
+            let rect_x = (center.0 - (S_WIDTH / 2) as f32 - safe_range_x as f32) as i32;
+            let rect_y = (center.1 - (S_HEIGHT / 2) as f32 - safe_range_y as f32) as i32;
+            let tile_px = num10 * 16;
+            let tile_py = num11 * 16;
+            tile_px + 16 > rect_x
+                && tile_px < rect_x + S_WIDTH + safe_range_x * 2
+                && tile_py + 16 > rect_y
+                && tile_py < rect_y + S_HEIGHT + safe_range_y * 2
+        };
+        if flag
+            && (flag2 || {
+                let dual_dungeons = world
+                    .seeds
+                    .contains(tr_core::seeds::SeedFlags::DUAL_DUNGEONS);
+                if screen_players.is_empty() {
+                    !hits_screen(player_center)
+                } else {
+                    screen_players.iter().all(|p| {
+                        (dual_dungeons && p.inside_unbreakable_walls) || !hits_screen(p.center)
+                    })
+                }
+            })
+        {
             break;
         }
     }
@@ -1640,14 +1676,20 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
             } else {
                 // `!Main.expertMode || Main.rand.Next(30) != 0` (`:917`):
                 // `Main.expertMode` is `Main.Difficulty >= Expert`
-                // (`Main.cs:2899`), i.e. GameMode 1/2 (Expert/Master) plus
-                // the For-the-Worthy `getGoodWorld` bump (Classic+FTW is
-                // Expert; Journey's GameMode 3 stays in the Classic bucket).
-                // The world-only helper is the same value the other
-                // spawner arms read. An expert world draws the `Next(30)`
-                // and only a zero keeps `spawnFriendly`; Classic
-                // short-circuits BEFORE the draw, as the C# `||` does.
-                if !crate::npc::npc_expert_mode(ctx.world) || rng.next_max(30) != 0 {
+                // (`Main.cs:2899`); `Main.Difficulty` (`Main.cs:2901-2926`)
+                // reads the Journey slider override (`_gameModeDifficultyOverride`,
+                // mirrored as `World::difficulty_override`, synced by the
+                // growth tick) FIRST, else GameMode 1/2 (Expert/Master), then
+                // adds the For-the-Worthy `getGoodWorld` bump (Classic+FTW is
+                // Expert; Journey without the slider stays Classic). An expert
+                // world draws the `Next(30)` and only a zero keeps
+                // `spawnFriendly`; Classic short-circuits BEFORE the draw, as
+                // the C# `||` does.
+                let expert_mode = crate::npc_ai_town::difficulty_with_override(
+                    ctx.world,
+                    ctx.world.difficulty_override,
+                ) >= crate::npc_scaling::EXPERT;
+                if !expert_mode || rng.next_max(30) != 0 {
                     rate.spawn_friendly = true; // `:919`
                 }
                 rate.max_spawns = (rate.max_spawns as f32 as f64 * 0.6) as i32; // `:921`
@@ -3397,9 +3439,9 @@ fn spawn_water_strider_pack(
 /// `npc_expert_mode`).
 /// M5-SEED-2 replaces the halloween/xmas placeholders with the real
 /// `endlessHalloween`/`endlessChristmas` gates (`Main.forceHalloweenForever`
-/// /`forceXMasForever` ← `WorldGen.cs:572-578`) in the night zombie ladder
+/// /`forceXMasForever` ← `WorldGen.cs:556`/`:560`, read at `Main.cs:11222`/`:11226`) in the night zombie ladder
 /// (`spawn_npc_at`, `NPC.cs:4728-4735`) and in `GetBasicSlimeToSpawn`'s
-/// holiday arm (`spawn_basic_slime`, `NPC.cs:5643-5651`).
+/// holiday arm (`spawn_basic_slime`, `NPC.cs:5663-5670`).
 ///
 /// Deviations (documented):
 /// - the shallow `underGround` band (`spawnTileY <= rockLayer`, `NPC.cs:1144`;
@@ -4447,8 +4489,8 @@ fn spawn_npc_at_raw(
         // — the `(double)spawnTileY <= Main.worldSurface` twin is the
         // reduction, and the enclosing `if surface` IS that band.
         if !day_time && (ctx.world.snow_moon || ctx.world.pumpkin_moon) {
-            let pick = if ctx.world.snow_moon {
-                frost_moon_ladder(ctx, rng)
+            let (lead, pick) = if ctx.world.snow_moon {
+                (None, frost_moon_ladder(ctx, rng))
             } else {
                 pumpkin_moon_ladder(ctx, rng)
             };
@@ -4467,7 +4509,12 @@ fn spawn_npc_at_raw(
             // consume-and-return-None shape (`spawner.rs:989-994`).
             // `S1-F-13c` slices A+B land all 15 frost kinds (338-352), so
             // every frost pick spawns through the same map.
-            if let Some(kind) = pick.and_then(crate::npc::NpcKind::moon_wave_kind) {
+            // `NPC.cs:3273-3288` (cases 18/17/15/14): the standalone 327 `if`
+            // and the `else if` chain are independent statements — on a double
+            // hit C# spawns BOTH, 327 first. `lead` is that 327 pick, `pick`
+            // the chain's; the extra lands in `extras` (C# spawn order, ahead
+            // of the primary) with the per-NewNPC For-the-Worthy draw.
+            let moon_npc = |kind: NpcKind| {
                 let (nw, nh) = kind.size();
                 let mut n = Npc::new(
                     kind,
@@ -4480,7 +4527,20 @@ fn spawn_npc_at_raw(
                     0.0,
                 );
                 n.hp = n.max_hp;
-                return Some(n);
+                n
+            };
+            if let Some(kind) = lead.and_then(crate::npc::NpcKind::moon_wave_kind) {
+                if ctx
+                    .world
+                    .seeds
+                    .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+                {
+                    let _ = rng.next_max(3);
+                }
+                extras.push(moon_npc(kind));
+            }
+            if let Some(kind) = pick.and_then(crate::npc::NpcKind::moon_wave_kind) {
+                return Some(moon_npc(kind));
             }
             return None;
         }
@@ -5398,9 +5458,9 @@ fn spawn_npc_at_raw(
             if matches!(tile_kind, 147 | 161 | 162 | 163 | 164) || ctx.flags.zone_snow {
                 return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::IceSlime); // 147
             }
-            // `SpawnNPC`'s promotion (`NPC.cs:5255-5265`): `FromNetId(-9)` /
+            // `SpawnNPC`'s promotion (`NPC.cs:5253-5265`): `FromNetId(-9)` /
             // `FromNetId(-8)` are both 1, so `RollLuck(180)` → Pinky (-4)
-            // and the tenth-anniversary `RollLuck(180)` (667, unported) run.
+            // and the tenth-anniversary `RollLuck(180)` → 667 (Golden Slime) run.
             let variant = if rng.next_max(3) == 0 {
                 SlimeVariant::Yellow // -9
             } else {
@@ -5417,7 +5477,11 @@ fn spawn_npc_at_raw(
                 .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY)
                 && tr_core::loot::roll_luck(rng, ctx.luck, 180) == 0
             {
-                // 667 has no SlimeVariant — the roll is consumed, the pick stands.
+                // `Type = 667` overrides Pinky and the base pick (`NPC.cs:5261-5264`).
+                return slime_at_tile(
+                    Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::GoldenSlime),
+                    y / 16,
+                );
             }
             return slime_at_tile(Npc::spawn_slime_variant(ctx.world, x, variant), y / 16);
         }
@@ -6404,11 +6468,12 @@ fn frost_moon_ladder(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Option<u16>
     }
 }
 
-/// The 327-arm quirk of the pumpkin cases 18/17/15/14 (`NPC.cs:3263`/`:3281`/
-/// `3329`/`:3351`): the leading 327 `if` is a SEPARATE statement from the
+/// The 327-arm quirk of the pumpkin cases 18/17/15/14 (`NPC.cs:3273`/`:3291`/
+/// `3335`/`:3357`): the leading 327 `if` is a SEPARATE statement from the
 /// `else if` chain after it, so its roll always draws — and when both fire the
-/// C# spawns BOTH NPCs in one attempt (the picker returns the first; the stream
-/// stays 1:1 — the deviation is recorded in ANALYSIS).
+/// C# spawns BOTH NPCs in one attempt (the 327 first, then the chain's pick;
+/// the stream stays 1:1). Returns `(lead, chain)`: the standalone 327 pick and
+/// the `else if` chain's pick, spawned in that order.
 fn pumpkin_327_chain<F>(
     ctx: &SpawnContext,
     rng: &mut UnifiedRandom,
@@ -6416,49 +6481,56 @@ fn pumpkin_327_chain<F>(
     cap: Option<i32>,
     chain: &[(i32, Option<i32>, u16)],
     fallback: F,
-) -> Option<u16>
+) -> (Option<u16>, Option<u16>)
 where
     F: FnOnce(&mut UnifiedRandom) -> Option<u16>,
 {
     let mut picked = None;
     moon_arm(ctx, &mut picked, rng, n, cap, 327);
-    picked.or(moon_chain(ctx, rng, chain, fallback))
+    (picked, moon_chain(ctx, rng, chain, fallback))
 }
 
 /// The pumpkin-moon roster ladder: `SpawnAnNPC`'s `!Main.dayTime &&
-/// Main.pumpkinMoon` arm (`NPC.cs:3224-3548`) — the `waveNumber >= 20` boss
-/// trio (`:3227`) and the `switch (waveNumber2)` cases (`:3246`). Same return
-/// contract as [`frost_moon_ladder`]. Every pick is one of the 16 Pumpkin Moon
-/// wave kinds (305-314/315/325/326/327/329/330), ported since `S1-F-13b` Phase
-/// 2 — the moon arm maps it through [`crate::npc::NpcKind::moon_wave_kind`]
-/// and spawns it at the found tile.
-fn pumpkin_moon_ladder(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Option<u16> {
+/// Main.pumpkinMoon` arm (`NPC.cs:3234-3558`) — the `waveNumber >= 20` boss
+/// trio (`:3237`) and the `switch (waveNumber2)` cases (`:3256`). Returns
+/// `(lead, chain)`: `lead` is the standalone leading 327 `if` of cases
+/// 18/17/15/14 (`NPC.cs:3273`/`:3291`/`:3335`/`:3357`), `chain` the
+/// `if`/`else if` chain's pick (the only pick — same slot as
+/// [`frost_moon_ladder`]'s — for every other wave). Both spawn, in that order,
+/// when both are `Some` (a double hit). Every pick is one of the 16 Pumpkin
+/// Moon wave kinds (305-314/315/325/326/327/329/330), ported since `S1-F-13b`
+/// Phase 2 — the moon arm maps it through
+/// [`crate::npc::NpcKind::moon_wave_kind`] and spawns it at the found tile.
+fn pumpkin_moon_ladder(
+    ctx: &SpawnContext,
+    rng: &mut UnifiedRandom,
+) -> (Option<u16>, Option<u16>) {
     let wave = ctx.world.wave_number;
     if wave >= 20 {
-        // The trio sits WHOLLY inside `!reachedInvasionBossCap` (`:3229`): a
+        // The trio sits WHOLLY inside `!reachedInvasionBossCap` (`:3239`): a
         // reached cap draws nothing and spawns nothing.
         if moon_boss_cap_reached_for(ctx.moon_boss_cap_count, ctx.active_players) {
-            return None;
+            return (None, None);
         }
         let mut picked = None;
         if moon_arm(ctx, &mut picked, rng, 2, Some(2), 327) {
-            return picked; // 327
+            return (None, picked); // 327
         }
-        // `Next(3) != 0 && CountNPCS(325) < 2` (`:3235`) — the inverted roll.
+        // `Next(3) != 0 && CountNPCS(325) < 2` (`:3245`) — the inverted roll.
         if rng.next_max(3) != 0
             && (ctx.moon_npc_counts.iter().filter(|&&t| t == 325).count() as i32) < 2
         {
-            return Some(325);
+            return (None, Some(325));
         }
-        // The 315 arm (`:3239`) draws no roll.
+        // The 315 arm (`:3249`) draws no roll.
         if (ctx.moon_npc_counts.iter().filter(|&&t| t == 315).count() as i32) < 3 {
-            return Some(315);
+            return (None, Some(315));
         }
-        return None;
+        return (None, None);
     }
     match wave {
         19 => {
-            // `:3249-3260`: 327, 325, then the 315 arm whose gate ALSO carries
+            // `:3258-3271`: 327, 325, then the 315 arm whose gate ALSO carries
             // `!reachedInvasionBossCap`; the case has no final `else`.
             let mut picked = None;
             if !moon_arm(ctx, &mut picked, rng, 5, Some(2), 327)
@@ -6468,7 +6540,7 @@ fn pumpkin_moon_ladder(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Option<u1
             {
                 picked = Some(315);
             }
-            picked
+            (None, picked)
         }
         18 => pumpkin_327_chain(ctx, rng, 7, Some(2), &[(7, Some(2), 325), (7, Some(3), 315)], |_| Some(330)),
         17 => pumpkin_327_chain(
@@ -6479,11 +6551,14 @@ fn pumpkin_moon_ladder(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Option<u1
             &[(7, Some(2), 325), (7, Some(2), 315), (3, None, 330)],
             |_| Some(329),
         ),
-        16 => moon_chain(
-            ctx,
-            rng,
-            &[(10, Some(2), 327), (10, Some(2), 315), (6, None, 330), (3, None, 329)],
-            |_| Some(326),
+        16 => (
+            None,
+            moon_chain(
+                ctx,
+                rng,
+                &[(10, Some(2), 327), (10, Some(2), 315), (6, None, 330), (3, None, 329)],
+                |_| Some(326),
+            ),
         ),
         15 => pumpkin_327_chain(
             ctx,
@@ -6507,31 +6582,43 @@ fn pumpkin_moon_ladder(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Option<u1
             ],
             |r| Some(305 + r.next_max(10) as u16),
         ),
-        13 => moon_chain(
-            ctx,
-            rng,
-            &[(7, Some(2), 325), (10, Some(2), 315), (6, None, 330), (3, None, 329)],
-            |_| Some(326),
+        13 => (
+            None,
+            moon_chain(
+                ctx,
+                rng,
+                &[(7, Some(2), 325), (10, Some(2), 315), (6, None, 330), (3, None, 329)],
+                |_| Some(326),
+            ),
         ),
-        12 => moon_chain(ctx, rng, &[(5, Some(1), 327)], |_| Some(330)),
-        11 => moon_chain(ctx, rng, &[(7, Some(2), 325), (3, None, 330)], |_| Some(326)),
-        10 => moon_chain(ctx, rng, &[(10, Some(1), 327), (3, None, 329)], |r| {
-            Some(305 + r.next_max(10) as u16)
-        }),
-        9 => moon_chain(
-            ctx,
-            rng,
-            &[(10, Some(2), 325), (8, None, 330), (5, None, 329), (2, None, 326)],
-            |r| Some(305 + r.next_max(10) as u16),
+        12 => (None, moon_chain(ctx, rng, &[(5, Some(1), 327)], |_| Some(330))),
+        11 => (None, moon_chain(ctx, rng, &[(7, Some(2), 325), (3, None, 330)], |_| Some(326))),
+        10 => (
+            None,
+            moon_chain(ctx, rng, &[(10, Some(1), 327), (3, None, 329)], |r| {
+                Some(305 + r.next_max(10) as u16)
+            }),
         ),
-        8 => moon_chain(ctx, rng, &[(8, Some(2), 315), (4, None, 330)], |_| Some(329)),
-        7 => moon_chain(ctx, rng, &[(7, Some(2), 325), (4, None, 330)], |_| Some(329)),
-        6 => moon_chain(ctx, rng, &[(7, Some(2), 325), (2, None, 326)], |r| {
-            Some(305 + r.next_max(10) as u16)
-        }),
-        5 => moon_chain(ctx, rng, &[(10, Some(1), 315)], |_| Some(329)),
+        9 => (
+            None,
+            moon_chain(
+                ctx,
+                rng,
+                &[(10, Some(2), 325), (8, None, 330), (5, None, 329), (2, None, 326)],
+                |r| Some(305 + r.next_max(10) as u16),
+            ),
+        ),
+        8 => (None, moon_chain(ctx, rng, &[(8, Some(2), 315), (4, None, 330)], |_| Some(329))),
+        7 => (None, moon_chain(ctx, rng, &[(7, Some(2), 325), (4, None, 330)], |_| Some(329))),
+        6 => (
+            None,
+            moon_chain(ctx, rng, &[(7, Some(2), 325), (2, None, 326)], |r| {
+                Some(305 + r.next_max(10) as u16)
+            }),
+        ),
+        5 => (None, moon_chain(ctx, rng, &[(10, Some(1), 315)], |_| Some(329))),
         4 => {
-            // Verbatim quirk (`NPC.cs:3511-3513`): the roll gates on
+            // Verbatim quirk (`NPC.cs:3521-3524`): the roll gates on
             // `!AnyNPCs(325)` but the arm spawns 330 — the cap must count the
             // GATE kind 325, not the spawned 330 (`moon_chain`'s generic
             // count-by-kind would count the wrong family).
@@ -6539,14 +6626,20 @@ fn pumpkin_moon_ladder(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Option<u1
             let gate_count = ctx.moon_npc_counts.iter().filter(|&&t| t == 325).count() as i32;
             moon_arm_count(&mut picked, rng, 8, Some(1), 330, gate_count);
             if picked.is_some() {
-                return picked;
+                return (None, picked);
             }
-            moon_chain(ctx, rng, &[(2, None, 326)], |r| Some(305 + r.next_max(10) as u16))
+            (
+                None,
+                moon_chain(ctx, rng, &[(2, None, 326)], |r| Some(305 + r.next_max(10) as u16)),
+            )
         }
-        3 => moon_chain(ctx, rng, &[(3, None, 329)], |_| Some(326)),
-        2 => moon_chain(ctx, rng, &[(3, None, 326)], |r| Some(305 + r.next_max(10) as u16)),
-        // `:3545` — the C#'s default: no roll gate, the type is `Next(305, 315)`.
-        _ => Some(305 + rng.next_max(10) as u16),
+        3 => (None, moon_chain(ctx, rng, &[(3, None, 329)], |_| Some(326))),
+        2 => (
+            None,
+            moon_chain(ctx, rng, &[(3, None, 326)], |r| Some(305 + r.next_max(10) as u16)),
+        ),
+        // `:3554` — the C#'s default: no roll gate, the type is `Next(305, 315)`.
+        _ => (None, Some(305 + rng.next_max(10) as u16)),
     }
 }
 
@@ -7559,11 +7652,14 @@ fn spawn_dungeon_band(ctx: &SpawnContext, rng: &mut UnifiedRandom, x: i32, y: i3
     let mut flag13_spawn: Option<Npc> = None;
     if rng.next_max(8) == 0 {
         if let Some((bx, by)) = find_nearby_book(ctx, x, y) {
+            // `SpawnNPC(bookPosition.X * 16 + 8, bookPosition.Y * 16, 694,
+            // 0, 0f, 0f, 0f, 3f)` (`NPC.cs:2761`): the 4th argument is the
+            // start slot, not direction — `NewNPC` leaves `direction` 0.
             let mut n = Npc::new(
                 NpcKind::WaterBoltMimic,
                 bx as f32 * TILE_PX + 8.0 - 22.0,
                 by as f32 * TILE_PX - 44.0,
-                1,
+                0,
                 0.0,
             );
             n.hp = n.max_hp;
@@ -7740,8 +7836,9 @@ fn spawn_basic_slime_tile(
     // through to the forest ladder below. The flags are the RESOLVED season
     // statics (`ctx.flags.halloween`/`xmas` = `World.halloween`/`xmas`): the
     // endless micro seeds feed them through
-    // `forceHalloweenForever`/`forceXMasForever` (`Main.cs:13168`/`:13135` ←
-    // `WorldGen.cs:572-578`), and the Oct/Dec windows open them too.
+    // `forceHalloweenForever`/`forceXMasForever` (`Main.cs:11222`/`:11226`,
+    // also `:13437`/`:13404` ← `WorldGen.cs:556`/`:560`), and the Oct/Dec
+    // windows open them too.
     //
     // Both holiday groups are real `NpcKind` rows (`SetDefaults` 24x18 /
     // aiStyle 1), spawned through the same `SpawnNPC(x * 16 + 8, y * 16,
@@ -7787,14 +7884,14 @@ fn spawn_basic_slime_tile(
     } else {
         SlimeVariant::Red
     };
-    // `Spawner.SpawnNPC`'s Blue-Slime promotion (`NPC.cs:5240-5249`):
+    // `Spawner.SpawnNPC`'s Blue-Slime promotion (`NPC.cs:5253-5265`):
     // the outer gate `NPCID.FromNetId(Type) == 1` is true for EVERY
     // ambient slime variant (green/purple/red/yellow/blue all FromNetId
     // to the Blue Slime 1; the pre-fix `variant == Blue` gate skipped
     // the luck draws and the promotion for the other four). `RollLuck(180)
     // == 0` → -4 (Pinky), THEN the anniversary `tenthAnniversaryWorld &&
-    // RollLuck(180) == 0` → 667 (the Golden Slime — unported, the hit
-    // consumes the roll and keeps the pick). The second roll runs even
+    // RollLuck(180) == 0` → 667 (the Golden Slime — overrides Pinky and
+    // the base pick). The second roll runs even
     // when the first promoted to Pinky (the gate read the ORIGINAL type).
     // Both rolls are the real `Luck.RollLuck` over `ctx.luck` (W4-f32).
     let variant = if tr_core::loot::roll_luck(rng, ctx.luck, 180) == 0 {
@@ -7808,8 +7905,8 @@ fn spawn_basic_slime_tile(
         .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY)
         && tr_core::loot::roll_luck(rng, ctx.luck, 180) == 0
     {
-        // 667 has no SlimeVariant — the roll is consumed, the pick stands
-        // (the C# spawns the Golden Slime; the kind lands with its wave).
+        // `Type = 667`: the Golden Slime replaces the pick (Pinky included).
+        return slime_at_tile(Npc::spawn_caster(ctx.world, x, y, NpcKind::GoldenSlime), y);
     }
     slime_at_tile(Npc::spawn_slime_variant(ctx.world, x, variant), y)
 }
@@ -7818,7 +7915,7 @@ fn spawn_basic_slime_tile(
 // definition above — the sand set {53,112,116,234} is SET_CONVERSION_SAND.)
 
 /// W4-f42 — the sandstorm arm's ground spawn (`SpawnNPC(spawnTileX * 16 + 8,
-/// spawnTileY * 16, kind)` → `NewNPC`'s `Bottom = (X, Y)`, `NPC.cs:80772`):
+/// spawnTileY * 16, kind)` → `NewNPC`'s `Bottom = (X, Y)`, `NPC.cs:81749`):
 /// feet on the found tile's top edge, X centred 8 px into the tile.
 /// `direction` arrives 0 — `SpawnNPC` → `NewNPC` never writes `direction`
 /// (`NPC.cs:81729-81771`) and the ctor/set-defaults leave it 0 (the moon
@@ -7838,11 +7935,11 @@ fn spawn_desert_ground(_ctx: &SpawnContext, x: i32, y: i32, kind: NpcKind) -> Op
 
 /// `NPCID.Shimmerfly` (`NPCID.cs:12031`) — the faeling the `36
 /// SyncPlayerZone` zone5[0] rising edge spawns (`NPC.Spawner.SpawnFaelings`,
-/// `NPC.cs:5957-5995`). NOT 570 (`DD2DrakinT2`, `NPCID.cs:11817` — the
+/// `NPC.cs:5978-6016`). NOT 570 (`DD2DrakinT2`, `NPCID.cs:11817` — the
 /// census correction, W4-g48).
 pub const SHIMMERFLY_TYPE: i32 = 677;
 
-/// `NPC.Spawner.SpawnFaelings(player)` (`NPC.cs:5957-5995`) — the shimmer
+/// `NPC.Spawner.SpawnFaelings(player)` (`NPC.cs:5978-6016`) — the shimmer
 /// critter burst the `36` reader's faeling edge runs
 /// (`MessageBuffer.cs:2195-2198`). `player_pos`/`player_center` are the
 /// EDGE PEER's snapshot (the C# passes the zone sender's `Main.player`);
@@ -7852,13 +7949,11 @@ pub const SHIMMERFLY_TYPE: i32 = 677;
 /// S1-E-21i). The `AnyNPCs(677)` uniqueness gate reads the live roster's
 /// vanilla `cs_id`s.
 ///
-/// The roster gap (the `spawn_shimmer_release` precedent): the Shimmerfly
-/// kind is not rowed yet (`kind_from_net_id(677)` → None, no bestiary
-/// entry — the M4-NPC roster). The scan runs VERBATIM either way (the
-/// draws are consumed exactly as the C# would — the RNG census stays
-/// whole); only the `NPC.NewNPC` spawn is gated on the row. When the kind
-/// lands the spawn activates with zero changes here. Returns the spawned
-/// count (0 while the roster gap holds).
+/// The Shimmerfly kind is rowed (`kind_from_net_id(677)` resolves to
+/// `Some(NpcKind::Shimmerfly)` via `npc/data.rs` / `bestiary_roster.rs`),
+/// so the `NPC.NewNPC` spawn runs whenever a candidate passes the scan.
+/// The scan draws are consumed exactly as the C# would. Returns the spawned
+/// count.
 pub fn spawn_faelings(
     world: &World,
     npcs: &mut Vec<Npc>,
@@ -7867,32 +7962,32 @@ pub fn spawn_faelings(
     screen_players: &[ScreenPlayer],
     rng: &mut UnifiedRandom,
 ) -> i32 {
-    // `:5959-5962` — `NPC.AnyNPCs(677)`: one live Shimmerfly refuses.
+    // `:5980-5983` — `NPC.AnyNPCs(677)`: one live Shimmerfly refuses.
     if npcs.iter().any(|n| n.hp > 0 && n.kind.cs_id() == 677) {
         return 0;
     }
-    let num = rng.next_range(2, 6); // `:5963`
+    let num = rng.next_range(2, 6); // `:5984`
     let (spawn_area, safe_area) = spawn_area_rects(world, player_pos);
-    // The roster row (the spawn gate — the scan below runs regardless).
+    // The Shimmerfly row (677 resolves to `Some(NpcKind::Shimmerfly)`).
     let row = crate::npc::kind_from_net_id(SHIMMERFLY_TYPE);
     let mut spawned = 0;
     for _ in 0..num {
-        // `:5967-5968` — 1000 candidates per faeling.
+        // `:5988-5989` — 1000 candidates per faeling.
         for _ in 0..1000 {
-            // `:5970-5971` — Next(Left, Right)/Next(Top, Bottom). A
+            // `:5991-5992` — Next(Left, Right)/Next(Top, Bottom). A
             // degenerate rect (an out-of-world snapshot clamps both bounds
             // together) still draws one Sample per axis and returns the
             // bound, like the C# `Next(x, x)` (`UnifiedRandom.cs:127-131`).
             let num3 = rng.next_range(spawn_area.left, spawn_area.right);
             let mut num4 = rng.next_range(spawn_area.top, spawn_area.bottom);
-            // `:5972-5975` — the candidate must sit IN shimmer liquid.
+            // `:5993-5996` — the candidate must sit IN shimmer liquid.
             let shimmer = world.tile(num3, num4).is_some_and(|t| {
                 t.liquid > 0 && t.liquid_kind() == tr_core::tile::LiquidKind::Shimmer
             });
             if !shimmer {
                 continue;
             }
-            // `:5976-5983` — walk up out of the liquid; above row 50 the
+            // `:5997-6004` — walk up out of the liquid; above row 50 the
             // WHOLE call returns (not just this candidate).
             while world.tile(num3, num4).is_some_and(|t| t.liquid > 0) {
                 if num4 < 50 {
@@ -7900,7 +7995,7 @@ pub fn spawn_faelings(
                 }
                 num4 -= 1;
             }
-            // `:5984-5992` — outside the safe rect AND off every active
+            // `:6005-6013` — outside the safe rect AND off every active
             // player's screen (`CheckNotSpawningOnScreen`, `:5451-5469`;
             // an empty `screen_players` slice falls back to `player_center`).
             let off_screen = if screen_players.is_empty() {
@@ -7918,19 +8013,20 @@ pub fn spawn_faelings(
                 if let Some((kind, slime)) = row {
                     // `NPC.NewNPC(source, num3*16+8, num4*16, 677)` — the
                     // spawn point is the NPC's Bottom centre
-                    // (`NPC.cs:80770`); the port's `Npc::new` takes the
+                    // (`NPC.cs:81749`); the port's `Npc::new` takes the
                     // top-left, so the box recentres (the
-                    // `spawn_shimmer_release` convention).
+                    // `spawn_shimmer_release` convention). `NewNPC` leaves
+                    // `direction` 0 (ctor default, `NPC.cs:8390-8394`).
                     let (w, h) = kind.size();
                     let mut npc = Npc::new(
                         kind,
                         num3 as f32 * TILE_PX + 8.0 - w * 0.5,
                         num4 as f32 * TILE_PX - h,
-                        1,
+                        0,
                         0.0,
                     );
                     npc.slime = slime;
-                    // `NPC.cs:80783-80785` — the netMode==2 spawn latches
+                    // `NPC.cs:81762-81764` — the netMode==2 spawn latches
                     // spawnNeedsSyncing; the port's cadence arms it on the
                     // first sighting (`netglue`'s `first` branch) — the
                     // net_update flag nudges the same priority send.
@@ -8651,12 +8747,12 @@ mod tests {
 
     #[test]
     fn the_surface_town_arms_latch_no_worms_and_roll_the_ladders() {
-        // `NPC.cs:855-921`: the surface latches `noWorms` unconditionally
-        // (`:857/:882/:904`) and rolls the graveyard/peace-candle ladders —
+        // `NPC.cs:856-922`: the surface latches `noWorms` unconditionally
+        // (`:858/:883/:905`) and rolls the graveyard/peace-candle ladders —
         // no graveyard: town 1 `Next(3) == 1` → friendly + ×0.6 else ×2
-        // (`:869-877`), town 2 `Next(3) != 0` → friendly + ×0.6 else ×3
-        // (`:892-900`), town ≥3 classic sets friendly without a draw and
-        // always ×0.6 (`:916-920`, `!Main.expertMode` = `!npc_expert_mode`).
+        // (`:870-878`), town 2 `Next(3) != 0` → friendly + ×0.6 else ×3
+        // (`:893-901`), town ≥3 classic sets friendly without a draw and
+        // always ×0.6 (`:917-921`, `!Main.expertMode` = `!npc_expert_mode`).
         let w = ground();
         let y = 25.0 * 16.0; // surface, day
         for town in [1, 2, 3] {
@@ -8665,7 +8761,7 @@ mod tests {
             let mut ref_rng = UnifiedRandom::new(42);
             let (want_fr, want_rate, want_max) = match town {
                 1 => {
-                    let d = ref_rng.next_max(3); // `:869`
+                    let d = ref_rng.next_max(3); // `:870`
                     (
                         d == 1,
                         if d == 1 { 600 } else { 1200 },
@@ -8673,7 +8769,7 @@ mod tests {
                     )
                 }
                 2 => {
-                    let d = ref_rng.next_max(3); // `:892`
+                    let d = ref_rng.next_max(3); // `:893`
                     (
                         d != 0,
                         if d != 0 { 600 } else { 1800 },
@@ -9748,9 +9844,9 @@ mod tests {
 
     // W4-f39 (was M5-SEED-2): the resolved season flags gate the night zombie
     // ladder's holiday arms (`NPC.cs:4728-4735`) and `GetBasicSlimeToSpawn`'s
-    // holiday slimes (`NPC.cs:5643-5651`). The endless micro seeds feed
+    // holiday slimes (`NPC.cs:5663-5670`). The endless micro seeds feed
     // `World.halloween`/`xmas` through `forceHalloweenForever`/`forceXMasForever`
-    // (`Main.cs:13168`/`:13135` ← `WorldGen.cs:572-578`); the spawner reads the
+    // (`Main.cs:11222`/`:11226`, also `:13437`/`:13404` ← `WorldGen.cs:556`/`:560`); the spawner reads the
     // resolved flag (`ctx.flags.halloween`). Both C# arms sit behind
     // `Main.halloween`/`Main.xMas &&` short-circuits, so the flag's ONLY effect
     // on a classic out-of-season world is nothing — and in season it spends
@@ -9946,9 +10042,10 @@ mod tests {
         assert!(disagreements > 0, "expertMode must change the distance gates");
     }
 
-    // M5-SEED-2: the `vampirism` town-NPC pick (`WorldGen.cs:19836-19844`) —
-    // the Zoologist (633) at the world spawn instead of the Guide (22),
-    // outranked by the `worldIsInfected` Nurse (20, `:19821-19835`).
+    // M5-SEED-2: the `vampirism` town-NPC pick (`WorldGen.cs:19998-20005`) —
+    // the Zoologist (633) at the world spawn instead of the Guide (22,
+    // `:20051-20058`), outranked by the `worldIsInfected` Dryad (20,
+    // `:19985-19997`).
     #[test]
     fn the_vampirism_pick_places_the_zoologist_at_the_spawn() {
         use tr_core::seeds::{MicroSeedFlags, SeedFlags};
@@ -10052,7 +10149,7 @@ mod tests {
     #[test]
     fn the_night_ladder_produces_both_eyes_and_zombies() {
         // The 1/6 eye roll and the zombie fallthrough both hit across the
-        // seed sweep (NPC.cs:4549 vs :4764+).
+        // seed sweep (NPC.cs:4561 vs :4764+).
         let w = ground_tall();
         let c = night_ctx_flags(&w, false, false);
         let mut eyes = 0;
@@ -10072,11 +10169,11 @@ mod tests {
     }
 
     #[test]
-    fn the_full_moon_doubles_the_eye_roll() {
-        // `Next(6) == 0 || (moonPhase == 4 && Next(2) == 0)` (`:4549`): the
-        // phase-4 second roll can only fire where the first missed, so the
-        // phase-4 sweep must see strictly more eyes than the same seeds at
-        // phase 0.
+    fn the_new_moon_doubles_the_eye_roll() {
+        // `Next(6) == 0 || (moonPhase == 4 && Next(2) == 0)` (`:4561`): the
+        // phase-4 (New Moon, Main.cs:48195-48198) second roll can only fire
+        // where the first missed, so the phase-4 sweep must see strictly more
+        // eyes than the same seeds at phase 0 (Full Moon, Main.cs:48179-48182).
         let mut w0 = ground_tall();
         w0.moon_phase = 0;
         let c0 = night_ctx_flags(&w0, false, false);
@@ -10127,7 +10224,7 @@ mod tests {
 
     #[test]
     fn hardmode_night_yields_the_wandering_eye() {
-        // `:4551-4558`: hardmode eyes take 133 on the 1/3 roll.
+        // `:4563-4567`: hardmode eyes take 133 on the 1/3 roll.
         let w = ground_tall();
         let c = night_ctx_flags(&w, true, false);
         let mut wandering = 0;
@@ -10139,7 +10236,7 @@ mod tests {
         assert!(wandering > 0, "no wandering eye in the hardmode sweep");
     }
 
-    /// F466/c2329 — the night pre-ladder arms (`NPC.cs:4516-4560`) and the
+    /// F466/c2329 — the night pre-ladder arms (`NPC.cs:4546-4560`) and the
     /// fresh Wandering Eye (133, `:4563-4567`).
     #[test]
     fn night_pre_ladder_arms_and_wandering_eye_stats() {
@@ -10193,8 +10290,8 @@ mod tests {
         // Hardmode night, liquid-free classic-difficulty world, blood moon
         // up, moonPhase 0 (the default): the `Next(50)` Clown roll draws on
         // every hardmode night; bloodMoon opens its hit and the
-        // `RollOnlyBadLuck(300)` Groom/Bride pair; the new-moon Werewolf
-        // (`Next(3) != 0`) and Possessed Armor (`Next(3) == 0`) split the
+        // `RollOnlyBadLuck(300)` Groom/Bride pair; the full-moon Werewolf
+        // (`moonPhase == 0`, `NPC.cs:4640`) and Possessed Armor (`Next(3) == 0`) split the
         // rest.
         let mut w = ground_tall();
         w.blood_moon = true;
@@ -10356,7 +10453,7 @@ mod tests {
         assert!(slimes > 0, "the :4711 slime fallback never fired");
         assert_eq!(armed, 0, "spawnArmedZombies is false on boss-less skyblock");
         // `:4719-4728` graveyard: RollOnlyBadLuckExtreme(30) returns -1
-        // without drawing at luck >= 0 (`Luck.cs:50-58`), so 691 never
+        // without drawing at luck >= 0 (`GameContent/Luck.cs:53-60`), so 691 never
         // fires; the Maggot Zombie Next(20) (`:4724`) does.
         let wg = ground_tall();
         let mut cg = night_ctx_flags(&wg, false, false);
@@ -10968,9 +11065,9 @@ mod tests {
         let r = get_spawn_rate(&c, &mut UnifiedRandom::new(1));
         assert_eq!(r.max_spawns, 10);
 
-        // The surface town-≥3 arm latches `noWorms` (`:904`), sets
+        // The surface town-≥3 arm latches `noWorms` (`:905`), sets
         // `spawnFriendly` without a draw (classic `!Main.expertMode`,
-        // `:916-918`) and halves the cap ×0.6 (`:920`) — the rate itself is
+        // `:917-919`) and halves the cap ×0.6 (`:921`) — the rate itself is
         // untouched (360, the nearby ramp; NPC.cs:673-690).
         let mut c = ctx_at(&w, true);
         c.town_npcs = 3;
@@ -12243,7 +12340,7 @@ mod tests {
 
     #[test]
     fn the_goblin_table_picks_the_army() {
-        // `invasionType == 1` (`NPC.cs:1429-1440`): the hardmode Summoner
+        // `invasionType == 1` (`NPC.cs:1430-1453`): the hardmode Summoner
         // 1/30 while none alive (471), then the Sorcerer 1/9 (29), the Peon
         // 1/5 (26), the Archer 1/3 (111), the Thief 1/3 (27), else the
         // Warrior (28) — the port's net-id kinds per arm.
@@ -12290,11 +12387,21 @@ mod tests {
 
     #[test]
     fn the_frost_spawn_table_picks_the_trio() {
-        // `invasionType == 2` (`NPC.cs:1453-1466`): the Balla's net 145
-        // rides the 1/7 arm, the Gangsta's net 143 the 1/3 arm, the
-        // Stabby's net 144 the else — always the frost trio (the port's
-        // kind *names* for net 144/145 ride the pre-existing roster
-        // labels: SnowBalla = 144, MysterySnowman = 145).
+        // `invasionType == 2` (`NPC.cs:1455-1469`): the Snow Balla's net 145
+        // rides the 1/7 arm, the Snowman Gangsta 143 the 1/3 arm, Mister
+        // Stabby 144 the else — always the frost trio by NET ID. The port's
+        // kind labels are shifted vs NPCID: `SnowBalla` is net 144 (= C#
+        // MisterStabby) and `MysterySnowman` is net 145 (= C# SnowBalla),
+        // pinned by `WIRE_IDS` (npc/data.rs) and the bestiary roster.
+        assert_eq!(
+            (
+                NpcKind::SnowmanGangsta.cs_id(),
+                NpcKind::SnowBalla.cs_id(),
+                NpcKind::MysterySnowman.cs_id()
+            ),
+            (143, 144, 145),
+            "NPCID: 143 SnowmanGangsta, 144 MisterStabby, 145 SnowBalla"
+        );
         let w = ground();
         let c = inv_pick_ctx(&w, 2, false);
         let mut rng = UnifiedRandom::new(9);
@@ -12305,11 +12412,27 @@ mod tests {
                 kind,
                 NpcKind::SnowmanGangsta | NpcKind::SnowBalla | NpcKind::MysterySnowman
             ));
-            gangsta |= kind == NpcKind::SnowmanGangsta;
-            stabby |= kind == NpcKind::SnowBalla;
-            balla |= kind == NpcKind::MysterySnowman;
+            gangsta |= kind == NpcKind::SnowmanGangsta; // net 143
+            stabby |= kind == NpcKind::SnowBalla; // net 144 = C# MisterStabby
+            balla |= kind == NpcKind::MysterySnowman; // net 145 = C# SnowBalla
         }
         assert!(gangsta && stabby && balla, "the trio's three arms fire");
+        // The roll order by net id: `Next(7) == 0` → 145, else
+        // `Next(3) == 0` → 143, else → 144.
+        for seed in 1..120i32 {
+            let mut want = UnifiedRandom::new(seed);
+            let id: u16 = if want.next_max(7) == 0 {
+                145
+            } else if want.next_max(3) == 0 {
+                143
+            } else {
+                144
+            };
+            let mut rng = UnifiedRandom::new(seed);
+            let got = inv_pick(&c, &mut rng).expect("type 2 picks");
+            assert_eq!(got.cs_id(), id, "seed {seed}: the frost arm's net id");
+            assert_eq!(rng, want, "seed {seed}: the frost roll order");
+        }
         // The goblin table stays on type 1.
         let c = inv_pick_ctx(&w, 1, false);
         let mut rng = UnifiedRandom::new(9);
@@ -12327,7 +12450,7 @@ mod tests {
 
     #[test]
     fn the_pirate_spawn_table_picks_the_crew() {
-        // `invasionType == 3` (`NPC.cs:1460-1484`): the Captain 1/30 while
+        // `invasionType == 3` (`NPC.cs:1470-1500`): the Captain 1/30 while
         // none alive (216), then the net-215 arm (the port's Corsair kind),
         // the Parrot 252 (1/9), the net-214 arm (the Archer kind), the
         // net-213 arm (the CaptainsMate kind), else the Deckhand (212).
@@ -12344,6 +12467,39 @@ mod tests {
                     | NpcKind::PirateCaptain
                     | NpcKind::Parrot
             ));
+        }
+        // All seven arms by net id and roll order (`NPC.cs:1472-1499`): the
+        // Next(20) Dutchman 491, the Next(30) Captain 216, Next(11) 215,
+        // Next(9) Parrot 252, Next(7) 214, Next(3) 213, else 212.
+        let mut cw = inv_pick_ctx(&w, 3, false);
+        cw.invasion_size_start = 100;
+        cw.invasion_size = 49;
+        let mut seen = std::collections::BTreeSet::new();
+        for seed in 1..400i32 {
+            let mut want = UnifiedRandom::new(seed);
+            let id: u16 = if want.next_max(20) == 0 {
+                491
+            } else if want.next_max(30) == 0 && !cw.invasion_captain_alive {
+                216
+            } else if want.next_max(11) == 0 {
+                215
+            } else if want.next_max(9) == 0 {
+                252
+            } else if want.next_max(7) == 0 {
+                214
+            } else if want.next_max(3) == 0 {
+                213
+            } else {
+                212
+            };
+            let mut rng = UnifiedRandom::new(seed);
+            let got = inv_pick(&cw, &mut rng).expect("type 3 picks");
+            assert_eq!(got.cs_id(), id, "seed {seed}: the pirate arm's net id");
+            assert_eq!(rng, want, "seed {seed}: the pirate roll order");
+            seen.insert(id);
+        }
+        for id in [491u16, 216, 215, 252, 214, 213, 212] {
+            assert!(seen.contains(&id), "arm net {id} fires within the sweep");
         }
         // The Captain roll fires within the 1/30 odds...
         let mut rng = UnifiedRandom::new(5);
@@ -12375,7 +12531,7 @@ mod tests {
 
     #[test]
     fn the_type3_table_spawns_the_dutchman_in_the_half_window() {
-        // `NPC.cs:1460-1468`: the half-points window draws `Next(20)` and
+        // `NPC.cs:1470-1500`: the half-points window draws `Next(20)` and
         // spawns the ship on the hit while the `SolidTiles(spawnTileX - 20 ..
         // +20, spawnTileY - 40 .. -10)` box is clear (`NPC.cs:1472`);
         // outside the window the pirate crew table runs and the ship never
@@ -12513,7 +12669,7 @@ mod tests {
 
     #[test]
     fn the_martian_spawn_table_picks_the_ground_four() {
-        // `invasionType == 4`'s ported table (`NPC.cs:1487-1540`): every
+        // `invasionType == 4`'s ported table (`NPC.cs:1503-1575`): every
         // rolled kind is one of the ported ten — the ground four (the
         // GrayGrunt 385, the GigaZapper 389, the Officer 383, the Walker
         // 520's walk-in), the Engineer 386's rider arm and the Drone 388's
@@ -12589,8 +12745,8 @@ mod tests {
     #[test]
     fn the_invasion_ladder_draws_the_spawner_stream_in_vanilla_order() {
         // DW-1.2: the whole path on one stream — `GetZombieSettings`'s
-        // `Next(7)` first (`NPC.cs:1284`), then the goblin ladder's rolls
-        // (`Next(9)/(5)/(3)/(3)`, `:1429-1440`) with the vanilla
+        // `Next(7)` first (`NPC.cs:5608`), then the goblin ladder's rolls
+        // (`Next(9)/(5)/(3)/(3)`, `:1430-1453`) with the vanilla
         // thresholds. The reference replays that draw order on a fresh
         // stream: both the kind and the stream tail must match, so any
         // extra/missing draw (or an `item_rng` interleave) breaks it.
@@ -12635,8 +12791,8 @@ mod tests {
     #[test]
     fn the_type4_ladder_draws_in_vanilla_order() {
         // DW-1.2 (the martian table): `Next(7)` (num6), the always-drawn
-        // `Next(45)` — `(Next(45) == 0) & flag6` is a bitwise `&` (`:1494`)
-        // — then the num6 arms (`:1500-1540`). Two sweeps: the progress
+        // `Next(45)` — `(Next(45) == 0) & flag6` is a bitwise `&` (`:1510`)
+        // — then the num6 arms (`:1503-1575`). Two sweeps: the progress
         // gate closed (the Saucer draws consume, nothing spawns) and open.
         let w = ground_tall();
         let mut c = ctx(&w, 295.0 * 16.0, true);

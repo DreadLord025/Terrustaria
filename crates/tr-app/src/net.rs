@@ -1812,6 +1812,22 @@ pub struct PlayerNet {
     /// The peer's dodge immunity window in ticks (`Player.immuneTime`), armed
     /// by the 62 kind (120/80 shadow, 90 brain).
     pub immune_time: i32,
+    /// `Player.immune` / `.deadTime` / `.active` / `.immuneNoBlink` — the
+    /// `158 ExtraSpawnLoaded` peer half has to stamp the `Player.Spawn`
+    /// (`Player.cs:37960-38020`) resets (a18-139 c0311).
+    pub immune: bool,
+    pub dead_time: i32,
+    pub active: bool,
+    pub immune_no_blink: bool,
+    /// `Player.wet`/`.wetCount`/`.lavaWet` — the `Spawn` block clears the
+    /// liquid state (`Player.cs:37983-37987`).
+    pub wet: bool,
+    pub wet_count: i32,
+    pub lava_wet: bool,
+    /// `Player.fallStart`/`.fallStart2` — `ResetFallDamage` seeds them from
+    /// `position.Y / 16f` (`Player.cs:38065-38068`).
+    pub fall_start: i32,
+    pub fall_start2: i32,
     /// `Player.brainOfConfusionDodgeAnimationCounter` for the peer
     /// (`Player.cs:38401`, set 300 by a kind-4 `BrainOfConfusionDodge` and
     /// decremented per tick like `Player.cs:18895-18898`). Drives the remote
@@ -1976,6 +1992,15 @@ impl Default for PlayerNet {
             immune_alpha: 0,
             dodge_kind: 0,
             immune_time: 0,
+            immune: false,
+            dead_time: 0,
+            active: false,
+            immune_no_blink: false,
+            wet: false,
+            wet_count: 0,
+            lava_wet: false,
+            fall_start: 0,
+            fall_start2: 0,
             brain_of_confusion_dodge_animation_counter: 0,
             teleport_time: 0.0,
             teleport_style_id: 0,
@@ -19926,7 +19951,7 @@ mod tests {
 
     #[test]
     fn s1_i_1_projectile_trackers_round_trips() {
-        // `NetMessage.cs:1603-1610`: (byte)number + two
+        // `NetMessage.cs:1639-1646`: (byte)number + two
         // TrackedProjectileReference.Write bodies — (int)Key + (short)type
         // (`TrackedProjectileReference.cs:22-26`).
         let t = ProjectileTrackers {
@@ -19962,7 +19987,7 @@ mod tests {
 
     #[test]
     fn w4_f21_tile_entity_placement_round_trips() {
-        // `NetMessage.cs:1227-1231`: (short)x + (short)y + (byte)type —
+        // `NetMessage.cs:1240-1244`: (short)x + (short)y + (byte)type —
         // the type is the manager's registration id
         // (`TileEntitiesManager.cs:26-39`: ItemFrame = 1).
         let b = TileEntityPlacement {
@@ -19991,7 +20016,7 @@ mod tests {
     #[test]
     fn w4_f21_tile_entity_sharing_item_frame_round_trips() {
         use tr_core::tile_entities::{TeData, TeItem, TeKind, TileEntity};
-        // `NetMessage.cs:1216-1226` + `TileEntity.cs:173-197` (net path):
+        // `NetMessage.cs:1229-1239` + `TileEntity.cs:173-197` (net path):
         // int id + bool + type byte + (short)x + (short)y + extra data.
         // ItemFrame's extra is one (short)type + (byte)prefix + (short)stack
         // (`TEItemFrame.cs:40-45`).
@@ -20158,7 +20183,7 @@ mod tests {
 
     #[test]
     fn w4_f21_item_tweaker_round_trips() {
-        // `NetMessage.cs:1232-1296`: (short)slot + BitsByte 1 + gated
+        // `NetMessage.cs:1245-1301`: (short)slot + BitsByte 1 + gated
         // fields; BitsByte 2 rides only under bit 7. The CommonCode.cs
         // sends pass number2 = 1f (`CommonCode.cs:68-74`), so bitsByte6 =
         // (byte)1 → bit 0 = `inner.color.PackedValue` (`uint`,
@@ -20210,14 +20235,20 @@ mod tests {
             other => panic!("expected 88, got {:?}", other.msg_id()),
         }
         assert_eq!(r.remaining(), 0);
-        // The empty form: slot + a zero flag byte, no second byte.
-        let empty = ItemTweaker { slot: -1, ..Default::default() };
+        // The empty form: slot + a zero flag byte, no second byte. The slot
+        // must be in 0..=400 (`MessageBuffer.cs:3407`, enforced by
+        // `ItemTweaker::read_from`); 400 is the C# maximum reachable slot.
+        let empty = ItemTweaker { slot: 400, ..Default::default() };
         let f = S2c::ItemTweaker(empty).encode();
-        assert_eq!(&f[3..], &[0xFF, 0xFF, 0]);
+        assert_eq!(&f[3..], &[0x90, 0x01, 0]);
         match S2c::decode(88, &mut NetReader::new(&f[3..])).expect("decode") {
             S2c::ItemTweaker(d) => assert_eq!(d, empty),
             other => panic!("expected 88, got {:?}", other.msg_id()),
         }
+        // Out-of-range slots are dropped before the flag byte is read
+        // (`MessageBuffer.cs:3406-3410`: num8 < 0 || num8 > 400).
+        assert!(S2c::decode(88, &mut NetReader::new(&[0xFF, 0xFF, 0])).is_none());
+        assert!(S2c::decode(88, &mut NetReader::new(&[0x91, 0x01, 0])).is_none());
         // A second-byte-only tweak still rides bit 7 + the byte.
         let scale_only = ItemTweaker {
             slot: 0,
@@ -20236,7 +20267,7 @@ mod tests {
 
     #[test]
     fn w4_f21_item_frame_try_placing_round_trips() {
-        // `NetMessage.cs:1297-1306`: (short)x + (short)y + (short)type +
+        // `NetMessage.cs:1302-1311`: (short)x + (short)y + (short)type +
         // prefix byte + (short)stack — the player/slot indices select the
         // item on the writer side only, never on the wire.
         let b = TryPlacingItem {
@@ -20269,10 +20300,13 @@ mod tests {
 
     #[test]
     fn w4_f21_spawn_instanced_item_shares_the_case_21_body() {
-        // `NetMessage.cs:652-653`: case 21 and case 90 share the writer —
-        // the same ItemState bytes under a different id byte.
+        // `NetMessage.cs:652-676`: case 21 (`:652`) and case 90 (`:653`)
+        // share the writer — the same ItemState bytes under a different id
+        // byte. Slot 400 is the C# maximum reachable index (`Main.item` has
+        // 401 entries, `Main.cs:1720`; 400 is special-cased at
+        // `MessageBuffer.cs:1554`).
         let d = ItemState {
-            slot: 401,
+            slot: 400,
             x: 100.5,
             y: -20.25,
             vx: 1.0,
@@ -20303,15 +20337,19 @@ mod tests {
             S2c::SpawnInstancedItem(got) => assert_eq!(*got, sh),
             other => panic!("expected 90, got {:?}", other.msg_id()),
         }
-        // S2c-only: no C2s arm (MakeInstanced is host-gated).
+        // Deliberate S2c-only narrowing: the C# reader (`MessageBuffer.cs:1497-1588`,
+        // `case 21: case 90:`) is not netMode-gated and a C# server applies
+        // and relays a client-sent 90, but the only vanilla sender is
+        // `WorldItem.MakeInstanced` (`WorldItem.cs:330-345`, netMode == 2
+        // only), so no vanilla client emits 90; the port's C2s decoder drops it.
         assert!(C2s::decode(90, &mut NetReader::new(&f90[3..])).is_none());
     }
 
     #[test]
     fn w4_f21_social_handshake_is_a_bare_whitelisted_frame() {
         // `93` — the reader ignore group's last member
-        // (`MessageBuffer.cs:4483-4490`); unlike 15/25/26/44/67/83 it IS
-        // accept-gate-whitelisted pre-spawn (`:165`'s `b != 93` escape).
+        // (`MessageBuffer.cs:4643-4650`); unlike 15/25/26/44/67/83 it IS
+        // accept-gate-whitelisted pre-spawn (`:166`'s `b != 93` escape).
         let f = S2c::SocialHandshake.encode();
         assert_eq!(f[2], 93);
         assert_eq!(f.len(), 3);
@@ -20431,7 +20469,7 @@ mod tests {
 
     #[test]
     fn w4_f21_gem_lock_toggle_round_trips() {
-        // `NetMessage.cs:1395-1399`: (short)x + (short)y + (number3 == 1f)
+        // `NetMessage.cs:1425-1429`: (short)x + (short)y + (number3 == 1f)
         // bool — `Player.cs:32547` sends 1f (on), `:32559` the default 0f.
         for on in [true, false] {
             let b = GemLockToggle { x: -9, y: 800, on };
@@ -20506,10 +20544,10 @@ mod tests {
 
     #[test]
     fn w4_f21_display_doll_sync_round_trips_both_directions() {
-        // `NetMessage.cs:1458-1474`: (byte)player + int id + (byte)slot +
+        // `NetMessage.cs:1488-1504`: (byte)player + int id + (byte)slot +
         // (byte)command + WriteData. Command 0/1/3 = the WriteItem slot
         // order (ushort type + ushort STACK + byte PREFIX —
-        // TEDisplayDoll.cs:758-764), command 2 = the pose byte.
+        // TEDisplayDoll.cs:770-776), command 2 = the pose byte.
         let d = DisplayDollSync {
             player_id: 1,
             entity_id: 77,
@@ -20540,10 +20578,10 @@ mod tests {
             other => panic!("expected 121, got {:?}", other.msg_id()),
         }
         // The pose command (2) carries ONE byte
-        // (`TEDisplayDoll.cs:785-789`, the :907 pose-sync send).
+        // (`TEDisplayDoll.cs:797-801`, the :921 pose-sync send).
         let pose = DisplayDollSync {
             command: 2,
-            item_index: 3, // the pose rides item_index at :907
+            item_index: 3, // the pose rides item_index at :921
             data: DollSyncData::Pose(3),
             ..d
         };
@@ -20555,7 +20593,7 @@ mod tests {
         }
         // The dummy fallback is byte-width-identical: command 2 → one
         // zero byte (decodes Pose(0)); else int 0 + byte 0 (decodes an
-        // air TeItem) — `WriteDummySync` :824-833.
+        // air TeItem) — `WriteDummySync` :836-845.
         let dummy_pose = DisplayDollSync { command: 2, data: DollSyncData::Dummy, ..d };
         let f = C2s::DisplayDollSync(dummy_pose).encode();
         assert_eq!(*f.last().unwrap(), 0);
@@ -20684,7 +20722,7 @@ mod tests {
             match C2s::decode(f[2], &mut r).expect("decode") {
                 C2s::HatRackItemSync(d) => {
                     assert_eq!(d, h);
-                    // The reader's unfold (:4005-4009).
+                    // The reader's unfold (:4107-4112).
                     assert_eq!(d.is_dye(), wire_slot >= 2);
                     assert_eq!(d.slot_index(), wire_slot % 2);
                 }
@@ -20736,7 +20774,7 @@ mod tests {
 
     #[test]
     fn w4_f21_food_platter_try_placing_is_the_89_twin() {
-        // `NetMessage.cs:1545-1554` — the exact 89 body under id 133.
+        // `NetMessage.cs:1578-1587` — the exact 89 body under id 133.
         let b = TryPlacingItem {
             x: 40,
             y: 600,
@@ -20760,9 +20798,9 @@ mod tests {
 
     #[test]
     fn w4_f21_client_synced_inventory_is_a_bodyless_default_drop() {
-        // `138` — NO writer case (`SendData(138)` at Main.cs:17700 writes
+        // `138` — NO writer case (`SendData(138)` at Main.cs:17980 writes
         // a bare frame) and NO reader case: the default arm
-        // (`MessageBuffer.cs:4477-4482`) reads nothing.
+        // (`MessageBuffer.cs:4637-4642`) reads nothing.
         let f = C2s::ClientSyncedInventory.encode();
         assert_eq!(f[2], 138);
         assert_eq!(f.len(), 3);
@@ -20778,7 +20816,7 @@ mod tests {
 
     #[test]
     fn w4_f21_counts_as_host_round_trips() {
-        // `NetMessage.cs:1587-1590`: (byte)player + (number2 == 1f) bool;
+        // `NetMessage.cs:1620-1626`: (byte)player + (number2 == 1f) bool;
         // the join arm sends flag13.ToInt() (`MessageBuffer.cs:934`).
         for flag in [true, false] {
             let c = CountsAsHost { player_id: 3, counts_as_host: flag };
@@ -20800,9 +20838,9 @@ mod tests {
 
     #[test]
     fn w4_f21_request_quest_effect_is_a_bodyless_client_ask() {
-        // `144` has NO writer case — `SendData(144)` (Main.cs:40287, the
+        // `144` has NO writer case — `SendData(144)` (Main.cs:41357, the
         // Stardew dryad bit) writes only the header; the host reader reads
-        // nothing (`MessageBuffer.cs:4304-4309`).
+        // nothing, just calls `HaveDryadDoStardewAnimation` (`MessageBuffer.cs:4410-4415`).
         let f = C2s::RequestQuestEffect.encode();
         assert_eq!(f[2], 144);
         assert_eq!(f.len(), 3);
@@ -20830,7 +20868,7 @@ mod tests {
 
     #[test]
     fn w4_f21_shimmer_actions_round_trips() {
-        // `NetMessage.cs:1611-1623`: (byte)kind; 0 → Vector2, 1 →
+        // `NetMessage.cs:1647-1659`: (byte)kind; 0 → Vector2, 1 →
         // Vector2 + (int)amount, else nothing.
         let fx = ShimmerAction::Effect { x: 100.5, y: -20.25 };
         let f = S2c::ShimmerAction(fx).encode();
@@ -20883,7 +20921,7 @@ mod tests {
 
     #[test]
     fn w4_f21_dead_cells_jar_try_placing_is_the_89_twin() {
-        // `NetMessage.cs:1629-1638` — the exact 89 body under id 149.
+        // `NetMessage.cs:1665-1674` — the exact 89 body under id 149.
         let b = TryPlacingItem {
             x: 60,
             y: 400,
@@ -20907,9 +20945,9 @@ mod tests {
 
     #[test]
     fn w4_f21_item_use_sound_round_trips_both_directions() {
-        // `NetMessage.cs:1643-1645`: (byte)player only - the sound itself
+        // `NetMessage.cs:1679-1681`: (byte)player only - the sound itself
         // is re-derived from the peer's held item on the client
-        // (`MessageBuffer.cs:4399-4404`).
+        // (`MessageBuffer.cs:4503-4511`).
         let f = C2s::ItemUseSound { player_id: 5 }.encode();
         assert_eq!(f[2], 152);
         assert_eq!(&f[3..], &[5]);
@@ -20979,7 +21017,7 @@ mod tests {
 
     #[test]
     fn w4_f21_leashed_anchor_place_item_round_trips() {
-        // `NetMessage.cs:1654-1658`: three (short)s — x, y, itemType.
+        // `NetMessage.cs:1690-1694`: three (short)s — x, y, itemType.
         let b = LeashedAnchorPlaceItem { x: -4, y: 500, item_type: 4765 };
         let mut body = (-4i16).to_le_bytes().to_vec();
         body.extend_from_slice(&500i16.to_le_bytes());
@@ -21001,7 +21039,7 @@ mod tests {
 
     #[test]
     fn w4_f21_item_position_round_trips() {
-        // `NetMessage.cs:1666-1672`: (short)slot + WriteVector2(position)
+        // `NetMessage.cs:1702-1708`: (short)slot + WriteVector2(position)
         // — no velocity (the section-sweep snap, WorldItem.cs:1864).
         let p = ItemPosition { slot: 399, x: 1234.5, y: -67.25 };
         let mut body = 399i16.to_le_bytes().to_vec();
@@ -21024,7 +21062,7 @@ mod tests {
 
     #[test]
     fn w4_f21_host_token_round_trips() {
-        // `NetMessage.cs:1673-1675`: one plain string (text.ToString());
+        // `NetMessage.cs:1709-1711`: one plain string (text.ToString());
         // the join push sends Netplay.HostToken (`MessageBuffer.cs:275`).
         let token = "a-host-token-123".to_string();
         let f = C2s::HostToken(token.clone()).encode();
@@ -21078,7 +21116,7 @@ mod tests {
 
     /// W4-c27 SEAL (research/332): the PARKED `sunModY`/`moonModY` offsets
     /// still ride the wire verbatim — the full `short` range round-trips
-    /// (`NetMessage.cs:534-535`, both `short`, `Main.cs:1185`/`:1187`), so a
+    /// (`NetMessage.cs:537-542`, both `short`, `Main.cs:1284`/`:1286`), so a
     /// future title-screen-drag sender needs no codec change.
     #[test]
     fn w4_c27_set_time_mod_offsets_ride_the_full_short_range() {
@@ -21230,7 +21268,7 @@ mod tests {
 
     #[test]
     fn w4_c27_player_buff_pvp_round_trips() {
-        // `NetMessage.cs:1041-1045`: (byte)number + (ushort)number2 +
+        // `NetMessage.cs:1050-1054`: (byte)number + (ushort)number2 +
         // (int)number3.
         let b = PlayerBuffPvp {
             player_id: 1,
@@ -21259,7 +21297,7 @@ mod tests {
 
     #[test]
     fn w4_c27_player_stealth_round_trips() {
-        // `NetMessage.cs:1197-1204`: (byte)id + the live stealth float.
+        // `NetMessage.cs:1210-1217`: (byte)id + the live stealth float.
         let s = PlayerStealth {
             player_id: 2,
             stealth: 0.625,
@@ -21285,7 +21323,7 @@ mod tests {
 
     #[test]
     fn s1_i_1_d94_npc_portal_teleport_round_trips() {
-        // `NetMessage.cs:1361-1369` (case 100), verbatim field order:
+        // `NetMessage.cs:1391-1400` (case 100), verbatim field order:
         // (ushort)number (npc slot), (short)number4 (color index), number2
         // (x), number3 (y), WriteVector2(nPC2.velocity) — the velocity is
         // the NPC's live one, deliberately different from the destination

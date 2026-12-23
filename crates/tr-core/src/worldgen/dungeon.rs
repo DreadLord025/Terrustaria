@@ -4957,12 +4957,12 @@ fn legacy_entrance(
     // underground, `Top - 10` otherwise) under `DualDungeon` (`:245-248`).
     let cutoff = if dual {
         if underground {
-            outer_self.top() - 5
+            (outer_self.top() - 5) as f64
         } else {
-            outer_self.top() - 10
+            (outer_self.top() - 10) as f64
         }
     } else {
-        world_surface
+        world_surface as f64
     };
     for x in num3..num4 {
         let mut y = num5;
@@ -5079,7 +5079,11 @@ fn legacy_entrance(
     // Main.worldSurface` (`:400`), or `outerPotentialDungeonBounds.Top - 5`
     // under `DualDungeon` (`:401-404`).
     bounds_union(&mut bounds, num3, num5, num4, world_surface as i32);
-    let cutoff2 = if dual { outer_self.top() - 5 } else { world_surface };
+    let cutoff2 = if dual {
+        (outer_self.top() - 5) as f64
+    } else {
+        world_surface
+    };
     for x in num3..num4 {
         let mut y = num6;
         while (y as f64) < cutoff2 {

@@ -631,7 +631,7 @@ fn son_of_lakinater(
 }
 
 /// `WorldGen.SolidTile` inside the Waterfalls pass's
-/// `Main.tileSolid[191] = false` window (`WorldGen.cs:16615`/`:16664`):
+/// `Main.tileSolid[191] = false` window (`WorldGen.cs:16716`/`:16767`):
 /// living wood (191, `TileID.cs:1011`) reads non-solid for the pass's two
 /// sweeps only; the toggle is restored at the pass tail, so the port models
 /// it as a local predicate over the shared `solid_tile` (the
@@ -659,23 +659,23 @@ fn scan_liquid(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| t.liquid > 0)
 }
 
-/// The `Waterfalls` pass (`WorldGen.cs:16610-16666`): two full-world sweeps
+/// The `Waterfalls` pass (`WorldGen.cs:16711-16769`): two full-world sweeps
 /// that pound the solid cells beside liquid into half bricks so water pours
-/// over the edge. Sweep 1 (`:16616-16645`) finds a solid cell with air on
+/// over the edge. Sweep 1 (`:16717-16747`) finds a solid cell with air on
 /// both sides, solid below and liquid on either side, draws the
 /// `Next(8, 20)` pair for the vertical half-brick veto window, then the
 /// conditional `Next(10)` for the obsidian/hellstone brick (75/76) rarity,
-/// and pounds. Sweep 2 (`:16646-16663`) pounds the solid cell whose
+/// and pounds. Sweep 2 (`:16748-16766`) pounds the solid cell whose
 /// neighbour is a half-brick shore with liquid two cells out (no draws).
 /// `PoundTile` is the shared gated port (`edit/hammer.rs`, the
 /// `isGeneratingOrLoadingWorld` arm — the temple/mini-biomes `|_, _| false`
 /// chest-closure precedent). The `tileSolid[191]` window rides
 /// [`solid_waterfalls`]; the skyblock gate lives in the step adapter.
 pub(crate) fn pass_waterfalls(world: &mut World, rng: &mut Rng) {
-    // Sweep 1 (`:16616-16645`).
+    // Sweep 1 (`:16717-16747`).
     for i in 20..world.width - 20 {
         for j in 20..world.height - 20 {
-            // `:16621` — the liquid-edge gate, C# short-circuit order.
+            // `:16723` — the liquid-edge gate, C# short-circuit order.
             if solid_waterfalls(world, i, j)
                 && !scan_active(world, i - 1, j)
                 && solid_waterfalls(world, i, j + 1)
@@ -683,32 +683,32 @@ pub(crate) fn pass_waterfalls(world: &mut World, rng: &mut Rng) {
                 && (scan_liquid(world, i - 1, j) || scan_liquid(world, i + 1, j))
             {
                 let mut flag = true;
-                // `:16624-16627` — the two draws, then the window bounds.
+                // `:16726-16729` — the two draws, then the window bounds.
                 let num = j - rng.range(8, 20);
                 let num2 = j + rng.range(8, 20);
-                // `:16628-16634` — any half brick in the column window vetoes.
+                // `:16730-16736` — any half brick in the column window vetoes.
                 for k in num..=num2 {
                     if scan_active(world, i, k) && scan_half_brick(world, i, k) {
                         flag = false;
                     }
                 }
-                // `:16635-16638` — the brick rarity draw (75/76 only).
+                // `:16737-16740` — the brick rarity draw (75/76 only).
                 let kind = world.tile(i, j).map_or(0, |t| t.kind);
                 if (kind == 75 || kind == 76) && !rng.chance(10) {
                     flag = false;
                 }
                 if flag {
-                    // `:16641` — `WorldGen.PoundTile(i, j)`.
+                    // `:16743` — `WorldGen.PoundTile(i, j)`.
                     let mut _gen_rng = crate::UnifiedRandom::new(world.seed as i32);
                     crate::edit::pound_tile(world, i, j, true, |_, _| false, &mut _gen_rng);
                 }
             }
         }
     }
-    // Sweep 2 (`:16646-16663`) — the half-brick shore arms, no RNG.
+    // Sweep 2 (`:16748-16766`) — the half-brick shore arms, no RNG.
     for l in 20..world.width - 20 {
         for m in 20..world.height - 20 {
-            // `:16651` — the spike (48) / wooden-spike (232) exclusions read
+            // `:16754` — the spike (48) / wooden-spike (232) exclusions read
             // the stored type, then the two-solid column gate.
             let kind = world.tile(l, m).map_or(0, |t| t.kind);
             if kind != 48
@@ -716,7 +716,7 @@ pub(crate) fn pass_waterfalls(world: &mut World, rng: &mut Rng) {
                 && solid_waterfalls(world, l, m)
                 && solid_waterfalls(world, l, m + 1)
             {
-                // `:16653-16656` — the left half-brick shore.
+                // `:16756-16759` — the left half-brick shore.
                 if !solid_waterfalls(world, l + 1, m)
                     && scan_active(world, l - 1, m)
                     && scan_half_brick(world, l - 1, m)
@@ -725,7 +725,7 @@ pub(crate) fn pass_waterfalls(world: &mut World, rng: &mut Rng) {
                     let mut _gen_rng = crate::UnifiedRandom::new(world.seed as i32);
                     crate::edit::pound_tile(world, l, m, true, |_, _| false, &mut _gen_rng);
                 }
-                // `:16657-16660` — the right half-brick shore.
+                // `:16760-16763` — the right half-brick shore.
                 if !solid_waterfalls(world, l - 1, m)
                     && scan_active(world, l + 1, m)
                     && scan_half_brick(world, l + 1, m)

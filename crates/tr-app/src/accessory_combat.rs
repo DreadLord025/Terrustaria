@@ -246,7 +246,7 @@ pub(crate) fn apply_ammo_cycler_damage(p: &mut Player) {
 /// inside `projectile_hit_crit` at hit time (`projectile.rs`'s per-hit
 /// block, `Projectile.cs:12883-12917`), so this is NOT a spawn stamp and
 /// adds no draws. The barb's OTHER half (+1 arrow ammo damage,
-/// `:53548-53551`) stays in `ammo.rs`'s resolver. Called after
+/// `:54212-54216`) stays in `ammo.rs`'s resolver. Called after
 /// [`apply_ammo_cycler_damage`] at the ammo-mastery seam tail. No RNG.
 pub(crate) fn apply_sharp_barb_crit(p: &mut Player) {
     p.ranged_crit += 8;
@@ -259,7 +259,8 @@ mod tests {
     use crate::test_world_helpers;
 
     /// A spawned player (baseline: damage classes 1.0, crits 4, speed
-    /// bonus 0 — `Player::spawn`, `player.rs:1608-1621`).
+    /// bonus 0 — `Player::spawn` `player.rs:6236`; baseline fields at
+    /// `player.rs:6415-6421`).
     fn fresh() -> Player {
         Player::spawn(&test_world_helpers::ground())
     }
@@ -270,7 +271,7 @@ mod tests {
 
     #[test]
     fn the_class_emblems_raise_only_their_class_by_15_percent() {
-        // `Player.cs:15428-15443`.
+        // `Player.cs:15529-15544`.
         let mut p = fresh();
         assert!(apply_combat_accessory(489, &mut p));
         assert!(near(p.magic_damage, 1.15));
@@ -296,7 +297,7 @@ mod tests {
 
     #[test]
     fn the_avenger_emblem_raises_all_four_classes_by_12_percent() {
-        // `Player.cs:15444-15450`.
+        // `Player.cs:15545-15551`.
         let mut p = fresh();
         assert!(apply_combat_accessory(935, &mut p));
         assert!(near(p.melee_damage, 1.12));
@@ -310,7 +311,7 @@ mod tests {
 
     #[test]
     fn the_destroyer_emblem_adds_8_crit_and_10_percent_damage() {
-        // `Player.cs:14912-14921` — the three non-minion crits +8 (the
+        // `Player.cs:15005-15014` — the three non-minion crits +8 (the
         // spawn baseline is 4), all four damage classes +10%.
         let mut p = fresh();
         assert!(apply_combat_accessory(1301, &mut p));
@@ -444,7 +445,7 @@ mod tests {
 
     #[test]
     fn the_sky_stone_flag_follows_the_day_night_gates() {
-        // `Player.cs:15412-15423`.
+        // `Player.cs:15513-15524`.
         let stone = [1865u16];
         let shell = [3110u16];
         let sun = [899u16];
@@ -465,7 +466,7 @@ mod tests {
 
     #[test]
     fn the_sky_stone_bundle_folds_the_update_equips_stats() {
-        // `Player.cs:12989-13003` (the `lifeRegen += 2` half rides the
+        // `Player.cs:13075-13089` (the `lifeRegen += 2` half rides the
         // port's `accessory_life_regen` fold in `player.rs`).
         let mut p = fresh();
         apply_sky_stone_effects(&mut p);
@@ -484,7 +485,7 @@ mod tests {
 
     #[test]
     fn the_ammo_cycler_fold_adds_8_percent_ranged_only() {
-        // `Player.cs:12958-12961` — ADDITIVE `rangedDamage += 0.08f`;
+        // `Player.cs:13041-13044` — ADDITIVE `rangedDamage += 0.08f`;
         // melee/magic/minion and every crit stay at the spawn baseline.
         let mut p = fresh();
         apply_ammo_cycler_damage(&mut p);
@@ -497,7 +498,7 @@ mod tests {
 
     #[test]
     fn the_sharp_barb_fold_adds_8_ranged_crit_only() {
-        // `Player.cs:12966-12969` — ADDITIVE `rangedCrit += 8` on the crit
+        // `Player.cs:13050-13054` — ADDITIVE `rangedCrit += 8` on the crit
         // CHANCE (the per-hit roll reads it); no damage row, no other crit.
         let mut p = fresh();
         apply_sharp_barb_crit(&mut p);

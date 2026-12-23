@@ -1399,23 +1399,26 @@ mod tests {
             let x = page_tab_x(screen.x, i);
             let inside = Vec2::new(x + 1.0, y + 1.0);
             assert_eq!(
-                page_tab_hit(screen, y, inside, (0, 0), false, SIZES),
+                page_tab_hit(screen, y, inside, (0, 0), false, SIZES, false),
                 Some(*want)
             );
             let corner = Vec2::new(x, y);
             assert_eq!(
-                page_tab_hit(screen, y, corner, (0, 0), false, SIZES),
+                page_tab_hit(screen, y, corner, (0, 0), false, SIZES, false),
                 Some(*want),
                 "`Collision.CheckAABBvAABBCollision` is inclusive at the min corner"
             );
             let past = Vec2::new(x + 22.0, y + 1.0);
             assert_eq!(
-                page_tab_hit(screen, y, past, (0, 0), false, SIZES),
+                page_tab_hit(screen, y, past, (0, 0), false, SIZES, false),
                 None,
                 "... and exclusive at the max edge"
             );
             let below = Vec2::new(x + 1.0, y + 18.0);
-            assert_eq!(page_tab_hit(screen, y, below, (0, 0), false, SIZES), None);
+            assert_eq!(
+                page_tab_hit(screen, y, below, (0, 0), false, SIZES, false),
+                None
+            );
         }
     }
 
@@ -1426,14 +1429,29 @@ mod tests {
         let tab2 = Vec2::new(page_tab_x(screen.x, 0) + 4.0, y + 4.0);
         let tab1 = Vec2::new(page_tab_x(screen.x, 1) + 4.0, y + 4.0);
         // Anything held refuses every tab (`:42805`/`:42817`).
-        assert_eq!(page_tab_hit(screen, y, tab2, (74, 3), false, SIZES), None);
-        assert_eq!(page_tab_hit(screen, y, tab1, (74, 3), false, SIZES), None);
+        assert_eq!(
+            page_tab_hit(screen, y, tab2, (74, 3), false, SIZES, false),
+            None
+        );
+        assert_eq!(
+            page_tab_hit(screen, y, tab1, (74, 3), false, SIZES, false),
+            None
+        );
         // ... except tab 2 for a dye (`:42793` `Main.mouseItem.dye > 0`).
         assert_eq!(
-            page_tab_hit(screen, y, tab2, (1007, 3), true, SIZES),
+            page_tab_hit(screen, y, tab2, (1007, 3), true, SIZES, false),
             Some(2)
         );
-        assert_eq!(page_tab_hit(screen, y, tab1, (1007, 3), true, SIZES), None);
+        assert_eq!(
+            page_tab_hit(screen, y, tab1, (1007, 3), true, SIZES, false),
+            None
+        );
+        // c22245/c22247: `!PlayerInput.IgnoreMouseInterface` (`Main.cs:43926`,
+        // `:43938`, `:43950`) refuses every tab while an item is in use.
+        for (x, _) in [(page_tab_x(screen.x, 0), 2), (page_tab_x(screen.x, 1), 1), (page_tab_x(screen.x, 2), 3)] {
+            let p = Vec2::new(x + 4.0, y + 4.0);
+            assert_eq!(page_tab_hit(screen, y, p, (0, 0), false, SIZES, true), None);
+        }
     }
 
     #[test]

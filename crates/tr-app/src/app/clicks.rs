@@ -1015,6 +1015,34 @@ impl App {
                 x += w;
             }
         }
+        // `Main.DrawPlayerChat`'s input-line snippets (`Main.cs:42072-42081`):
+        // `DrawColorCodedStringWithShadow` hit-tests the typed spans at
+        // `(88, screenHeight - 30)` with the same layout (24 px item box,
+        // 26 px glyph, measured text) and routes the hovered snippet to
+        // `OnHover`/`OnClick` (`:42074-42080`).
+        if self.chat.open {
+            let y = sh - 30.0;
+            let mut x = 88.0;
+            for span in crate::ui::chat_input_spans(&self.chat.text, "", self.chat.blink_on) {
+                let (w, h) = match span.kind {
+                    crate::chat::ChatSnippetKind::Item => (24.0, 24.0),
+                    crate::chat::ChatSnippetKind::Glyph { .. } => (26.0, 26.0),
+                    _ => crate::ui::text_wrap::measure_string(font, &span.text),
+                };
+                if matches!(
+                    span.kind,
+                    crate::chat::ChatSnippetKind::Item
+                        | crate::chat::ChatSnippetKind::Achievement
+                ) && p.x >= x
+                    && p.x <= x + w
+                    && p.y >= y
+                    && p.y <= y + h
+                {
+                    hovered = Some(span.clone());
+                }
+                x += w;
+            }
+        }
         hovered
     }
 
@@ -1499,6 +1527,7 @@ impl App {
             (self.mouse_item.kind, self.mouse_item.count),
             mouse_item_is_dye,
             ui::chrome::page_tab_sizes(&self.lookups),
+            self.ignore_mouse_interface(),
         )
         .is_some()
         {
@@ -6445,6 +6474,7 @@ impl App {
                 (self.mouse_item.kind, self.mouse_item.count),
                 mouse_item_is_dye,
                 ui::chrome::page_tab_sizes(&self.lookups),
+                self.ignore_mouse_interface(),
             ) {
                 if tab == 3 {
                     // `Main.DrawPageIcons`' capture-mode arm (`Main.cs:43966-43993`,
@@ -15248,6 +15278,7 @@ mod tests {
             (0, 0),
             false,
             ui::chrome::page_tab_sizes(&app.lookups),
+            false,
         );
         if tab.is_some() {
             app.mouse_pos = Vec2::new(

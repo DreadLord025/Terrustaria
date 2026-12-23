@@ -106,6 +106,7 @@ fn try_use_life_fruit(app: &mut App, held: ItemSlot) -> bool {
         };
         p.life_max_base += 5; // `:45767` statLifeMax += 5
         p.max_hp += 5; // `:45768` statLifeMax2 += 5
+        p.stat_life_max2 += 5; // `:45768` the effective cap (crystals.rs twin)
         p.hp += 5; // `:45769` statLife += 5
         (p.life_max_base, p.mana_max_base)
     };
@@ -281,6 +282,7 @@ mod tests {
         let mut p = Player::spawn(&app.world);
         p.life_max_base = life_max;
         p.max_hp = life_max;
+        p.stat_life_max2 = life_max;
         p.hp = life_max - 30; // headroom: the +5 must not clamp
         app.player = Some(p);
         app.inventory[app.selected] = ItemSlot {
@@ -325,6 +327,7 @@ mod tests {
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.life_max_base, 405, "statLifeMax += 5 (:45295)");
         assert_eq!(p.max_hp, 405, "statLifeMax2 += 5 (:45296)");
+        assert_eq!(p.stat_life_max2, 405, "the effective cap too (:45768)");
         assert_eq!(p.hp, hp0 + 5, "statLife += 5 (:45297)");
         assert_eq!(ticks_of(app.item_time), 30, "ApplyItemTime(useTime 30)");
         assert_eq!(app.inventory[app.selected].count, 2, "one consumed");

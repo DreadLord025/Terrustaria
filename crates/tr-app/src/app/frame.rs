@@ -257,12 +257,12 @@ impl App {
         if !self.capture.is_capturing() && !self.focus_paused_now() {
             self.update_view_zoom_keys();
         }
-        // The adaptive fps loop's counter (`Main.cs:17236-17239`, S1-B-6):
-        // the per-second arms run off the measured frames, dt-pinned under
-        // `TR_SHOT` like the rest of the clock. The capture gate freezes it.
+        // The adaptive fps loop's per-second block (`Main.cs:17237-17278`,
+        // S1-B-6): it reads the drawn-frame count that `draw_region`'s
+        // `Main.DoDraw` `fpsCount++` (`:63452`) accumulates. The capture gate
+        // freezes this update-side block, not the `DoDraw` count.
         if !self.capture.is_capturing() {
-            self.gfx_quality
-                .count_frame(dt, if self.shot_path.is_some() { 60 } else { 1 });
+            self.gfx_quality.count_frame(dt);
         }
         // S1-B-3 — the step keys' snapshot pair (`WorldUpdateStepper.cs:39-43`):
         // `down` reads live (the frame's events have landed), then the
@@ -1103,6 +1103,29 @@ impl App {
         self.bestiary_ui
             .live_npcs
             .extend(self.npcs.iter().filter(|n| n.hp > 0).map(|n| n.kind.cs_id() as i32));
+        // `Main.netMode` (`NPC.GetActivePlayerCount`, `NPC.cs:18540-18555`) and
+        // the `(active, ghost)` slots: the local player plus the net mirrors.
+        let net_mode = crate::bug_net::app_net_mode(self) as i32;
+        let local_slot = self.player.as_ref().map(|p| (true, p.ghost));
+        let remote_count = self.remote_players.len();
+        // `ItemDropBestiaryInfoElement.ShouldShowItem` → `CanShowItemDropInUI`
+        // (`ItemDropBestiaryInfoElement.cs:31-46`): the live mode/seed snapshot.
+        let seeds = self.world.seeds;
+        let skyblock = self.world.skyblock_low_tiles;
+        let ui = &mut self.bestiary_ui;
+        ui.net_mode = net_mode;
+        ui.player_slots.clear();
+        if let Some(slot) = local_slot {
+            ui.player_slots.push(slot);
+        }
+        ui.player_slots.extend((0..remote_count).map(|_| (true, false)));
+        ui.drop_world = crate::bestiary_filter::DropUiWorld::from_world(
+            ui.difficulty,
+            ui.hard_mode,
+            ui.crimson,
+            seeds,
+            skyblock,
+        );
     }
 
     fn bestiary_open_latch(&mut self, screen: Vec2) {
@@ -1193,7 +1216,7 @@ impl App {
                     crate::lang::refresh_global_substitutions(self);
                     if !self.capture.is_capturing() {
                         self.poll_net();
-                        self.gfx_quality.count_frame(wall_step, 1);
+                        self.gfx_quality.count_frame(wall_step);
                     }
                     return;
                 }

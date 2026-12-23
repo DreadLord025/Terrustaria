@@ -31,6 +31,30 @@ use crate::player::Player;
 pub(crate) fn stamp_wiring_entity_boxes(app: &mut App) {
     let boxes = collect_entity_boxes(app.player.as_ref(), &app.npcs, &app.remote_players);
     app.wiring.set_entity_boxes(boxes);
+    stamp_wiring_projectiles(&mut app.wiring, &app.projectiles);
+}
+
+/// c29497 — the projectile-pool stamp (the C# `HitWireSingle` cases 137/338
+/// scan the live `Main.projectile` pool): the active fountain anchors
+/// (419-422, `ai[0]/ai[1]`) and the spiky-ball (185) Centers, copied into the
+/// wiring engine before a trip entry so the core draws the `-7`/`338` rolls
+/// inline at the hit position and evaluates the caps at hit time.
+pub(crate) fn stamp_wiring_projectiles(
+    wiring: &mut tr_core::wiring::Wiring,
+    projectiles: &crate::projectile::ProjectilePool,
+) {
+    let mut fountains = Vec::new();
+    let mut spiky = Vec::new();
+    for p in projectiles.slots().iter().filter(|p| p.active) {
+        if (419..=422).contains(&p.kind) {
+            fountains.push((p.ai[0], p.ai[1]));
+        }
+        if p.kind == crate::projectile::TRAP_SPIKY_BALL {
+            spiky.push(p.center());
+        }
+    }
+    wiring.set_fountain_anchors(fountains);
+    wiring.set_spiky_ball_centers(spiky);
 }
 
 /// The parts form for sites inside a player borrow (the `p` alias borrows
@@ -288,6 +312,7 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
         // against the `wiring_step` borrow.
         let boxes = collect_entity_boxes(app.player.as_ref(), &app.npcs, &app.remote_players);
         app.wiring.set_entity_boxes(boxes);
+        stamp_wiring_projectiles(&mut app.wiring, &app.projectiles);
         // `BirthdayParty.PartyIsUp` at the `HitWireSingle` site
         // (`Wiring.cs:2376-2388`): the statue style-9 arm reads the live
         // party state — mirror the app's `WorldEvents` book in before the
@@ -834,8 +859,13 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
     for req in trap_requests {
         let allow = match req {
             tr_core::wiring::TrapRequest::Shot { .. } => true,
-            tr_core::wiring::TrapRequest::Spear { .. } => {
-                if blocked.contains(&req) {
+            tr_core::wiring::TrapRequest::Spear { deferred_roll, .. } => {
+                if !deferred_roll {
+                    // c29497: the core now runs the proximity cap at wire-hit
+                    // time (the stamped pool + this flood's pending balls) and
+                    // rolls the spread inline; the request is ready to spawn.
+                    true
+                } else if blocked.contains(&req) {
                     false
                 } else if decided.iter().any(|(r, _, _)| *r == req) {
                     true
@@ -991,6 +1021,10 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
             shot.ai1,
         );
     }
+    // c29497: the flood-local pending pool entries were counted by later
+    // hits of the same flood; the spawned projectiles are now live and join
+    // the next entry's stamp.
+    app.wiring.clear_pending_pool();
     // The switch-track flips (`HitWireSingle` case 314 → `Minecart.FlipSwitchTrack`,
     // `Wiring.cs:1748-1753`/`Minecart.cs:1296-1319`): the engine's CheckMech(5)
     // already gated the request; the flip reads the track-frame table. The C#
@@ -1937,6 +1971,8 @@ mod tests {
     /// One trip plus one wiring tick: the trip accumulates the requests, the
     /// tick drains them (the player's use path runs the trip).
     fn trip_and_tick(app: &mut App) {
+        // c29497: the hit-time pool scan reads the stamped live pool.
+        stamp_wiring_projectiles(&mut app.wiring, &app.projectiles);
         app.wiring.trip_wire(&mut app.world, 8, 20, 1, 1);
         update_wiring(app, 1.0 / 60.0);
     }

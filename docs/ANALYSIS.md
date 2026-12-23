@@ -2800,9 +2800,10 @@ natural star 12 → `Star.StarFall`). Deliberate deviations:
   destination alpha untouched while the tinted rgb ADDS, matching vanilla's
   additive glow.
 - **Star draw alpha.** The decompile builds the star colour from `default` and
-  assigns only R/G/B (`Main.cs:63083-63086`) — a zero alpha would make every star
-  invisible under the port's blend, so the port draws them at the computed
-  brightness with the byte alpha the `color *=` chain produces.
+  assigns only R/G/B (`Main.cs:63083-63086`), so alpha stays 0; under the port's
+  premultiplied `AlphaBlend` (One, OneMinusSrcAlpha) that zero alpha leaves the
+  destination untouched and ADDS the tinted star rgb, exactly like XNA's
+  `BlendState.AlphaBlend`.
 - **Sound/dust/gore bodies skipped.** The starfall chain's dust/gore BODIES are the
   pool-wide skip (the draws stay on the stream); the `SoundID.Item10` cue is the
   sound skip. The gore types 16/17 carry no SpecialAI (`GoreID.cs:20`).
@@ -3395,10 +3396,8 @@ pins the stream to the world seed so screenshots stay deterministic. `draw_sky` 
 graveyard dim is PORTED at the W4-g69 retire, see the RETIRE UPDATE below), the greyscale brightness formula, the
 `position/1920В·screenWidth + sceneArea.bgTopY` mapping with the frame wrap, and the
 `tex.Size()В·scaleВ·twinkle` draw with `Star.Update`'s rotation/twinkle speeds (the 0.6..1
-twinkle oscillation is sine-approximated around the same centre and range). Two known
-deviations: `DrawStar` builds its colour from `default` and assigns only R/G/B
-(`Main.cs:63083-63086`) вЂ” a zero alpha would make every star invisible, so the port draws
-them fully opaque at the computed brightness вЂ” and the per-tick twinkle/rotation advance
+twinkle oscillation is sine-approximated around the same centre and range). One known
+deviation: the per-tick twinkle/rotation advance
 is driven by the pinned animation clock instead of integrated state.
 
 Falling-star VISUAL (W4-g69 DOC-SWEEP census, docs/research/117 §5): the port's
@@ -10978,7 +10977,10 @@ What landed:
 - **Residual (pre-existing):** `S2c::SignData`/case `47` still addresses the
   dense `world.signs` Vec by the host's `Main.sign` slot index, so a sign
   whose slot has a gap/splice can land on the wrong record; the `10`
-  trailer already resolves by `x/y` (`find_or_create` + `text_sign`).
+  trailer resolves by `x/y` (`find_or_create`, then writes `text`
+  unconditionally like `DecompressTileBlock_Inner`, `NetMessage.cs:2566-2583`
+  — no `Sign.TextSign` liveness null-out), the documented dense-Vec deviation
+  from C#'s stable `Main.sign[num5]` slot write (audit 4 c3276).
 - **`Player.OpenSign`/`CloseSign`** (`Player.cs:33542-33551`/`:33528-33540`) —
   `signs::open_sign`/`close_sign`: `IngameUIWindows.CloseAll(quiet)`'s live
   pieces (map/options/emotes/bestiary/talk), sound 10/11, the `player.sign`
@@ -13442,6 +13444,15 @@ Deviations:
   `CheckValidTile`/`InWorld` drop pass and `OnWorldLoaded`); the port's own `.trwld`
   still carries no TE section, so its worlds lose the entities on reload вЂ” the
   M6-SAVE-1b follow-up.
+- **Tile-entity save order is ascending id, not `ByID` slot order**:
+  `SaveTileEntities:3369-3372` walks `Dictionary<int, TileEntity> ByID` in
+  slot order (a `Remove` frees a slot the next `Add` reuses,
+  `TileEntity.cs:82`, `:118-133`), while the port's dense `by_id` `Vec`
+  (`live_entities`) writes ascending ids after a remove + re-place. Accepted
+  deviation: the ids are reassigned by file order on load
+  (`WorldFile.cs:3385`); pinned by
+  `from_world_emits_ascending_ids_not_dictionary_slot_order`
+  (`wld/sections/tile_entities.rs`).
 - **`MaxEntitiesPerChunk = 1000`** (`TileEntity.cs:14`) is not enforced вЂ” the
   per-chunk cap exists for the C#'s save-section packing; the port's books
   are unbounded maps.
@@ -40288,14 +40299,22 @@ Deviations (deliberate):
   (`world_sim/editing.rs`). `hitReplace` still draws nothing until
   replacement mining lands (the port has no second book); the wall pair
   draws the WALL-kind slots through the same hook with `CRACK_WALL`.
-- **World-seeded crack style.** `HitTileObject.Clear` rolls
-  `rand.Next(4)` re-rolled against the static `lastCrack` (`HitTile.cs:40-45`)
-  from a `DateTime.Now.Ticks`-seeded stream. The port keeps the roll + the
-  no-repeat loop verbatim but seeds `App.mine_crack_rng` with the world seed
-  (the determinism rule, same deviation class as `NamedRngs::global`).
-  W4-g77: the roll fires per NEW slot occupancy (`CrackStyles.records`,
-  the `kind == 0` -> occupied edge; the C# rolls on `Clear` just before
-  reuse - a clear that is never reused draws no roll in the port).
+- **World-seeded, lazy crack style (c20744/c20747/c20748).** `HitTileObject.Clear`
+  rolls `rand.Next(4)` re-rolled against the static `lastCrack` (`HitTile.cs:40-45`)
+  from a `DateTime.Now.Ticks`-seeded stream and rolls it synchronously in
+  `Clear` (the 501 ctor clears `:118-122`, `SortSlots` `:213`, `Clear` `:242`,
+  `Prune` `:292-327` — every clear consumes >= 1 draw in Clear order, even for
+  a slot never reused). The port keeps the roll + the no-repeat loop verbatim
+  but seeds `App.mine_crack_rng` with the world seed (the determinism rule,
+  same deviation class as `NamedRngs::global`). The sim book stays RNG-free
+  (i29), so the roll is **lazy and render-side** in `CrackStyles.records` /
+  `records_replace`: it fires at the first draw of an OCCUPIED slot when the
+  style is unset or the slot's `clear_generation` advanced (`HitTile.cs:40-45`
+  sits inside `Clear`, so a same-frame clear + reuse still rerolls), walking
+  the 501 slots in `data` INDEX order (`Main.cs:63226`) — NOT in Clear call
+  order — and a slot cleared and never reused draws no roll. The C# stream is
+  clock-seeded and therefore not reproducible; the RNG roll timing/order is
+  not a parity contract.
 - **Invisible-block stand-in (W4-g77).** `ShouldShowInvisibleBlocksAndWalls`
   (`Main.cs:58023-58030`) reads the echo monolith / `CanSeeInvisibleBlocks`;
   the port stands it in with the `TR_SHOW_INVISIBLE` pin
@@ -40307,10 +40326,11 @@ Deviations (deliberate):
   the book decays every tick, so the crack cannot ride the G6-cached
   range. The `WorldFrameKey` is untouched; the existing tile draw order
   and framing are unchanged. The fused cached range paints walls and
-  tiles together, so a wall crack under a covering solid tile would paint
-  over it - the same z-order approximation the pylon pass records; in
-  practice `PickWall` only lands on exposed walls (`Player.cs:45832-45967`),
-  so the cracked cell has no active block.
+  tiles together, so the hook runs both pairs after it; to keep the C#
+  z-order result (`WallDrawing.cs:206-207` draws wall cracks at the end of
+  the wall pass, BEFORE `TileDrawing.cs:737-738` draws the solid tiles)
+  `crack_draw_plan` skips a wall-kind record whose cell holds a drawing
+  active block — the active block covers the wall crack (c20741/c20742).
 - The C#'s `type == 72` arm (`:61591`) is kept verbatim but unreachable: 72 is
   in `TileID.Sets.IsATreeTrunk` (bits 71-77), so the tree arm claims it first.
 

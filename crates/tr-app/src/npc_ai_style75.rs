@@ -41,7 +41,9 @@
 //! 35890`/`:35901-35907`); when the carrier is gone they `Transform`
 //! (390 → 382 RayGunner, 416 → 518 SolarSpearman, `:36446-36453`); any
 //! other member with a dead host dies (`life = 0` + `HitEffect` +
-//! deactivate, `:36454-36459`).
+//! deactivate, `:36454-36459`): the `HitEffect()` draws (the 392/393/394
+//! 30×228 burst + the 393/394 gore kicks, the 492 7×31 burst + 10-gore
+//! scatter) run IN-ARM on the slot's stream (audit 4 p01625 c11362).
 //!
 //! Per-kind weapon blocks (all inside the `num1055 != -1` ride):
 //! * **390** (`:36053-36131`): the `timeLeft`/`velocity`/`target`
@@ -95,6 +97,16 @@
 //!    (`:36416` etc). The velocity writes land on the returned slot
 //!    EVEN when it is the 6000 sentinel (`Main.dust[6000]` — the C#
 //!    writes it and the draws happen regardless).
+//! 6. orphan-death `HitEffect()` (`:36457`, default hitDirection 0): the
+//!    saucer family's `life <= 0` arm (`NPC.cs:85665-85701`) — 30 ×
+//!    dust-228 `Dust.NewDust(position, w, h, 228, 0, -1.5)` then the
+//!    scale-0.5 overwrite, then for 393/394 one gore's `NewGore` kicks
+//!    (`Next(10,31)`, `Next(-20,21)`); the 492 arm
+//!    (`NPC.cs:84819-84836`) — 7 × dust-31 (alpha 100, scale 1.5,
+//!    velocity ×1.4), then 10 × (`Next(61, 64)` + the two `NewGore`
+//!    kicks + the rotation `NextDouble`). The gore BODIES are the
+//!    cosmetic skip; the `hit_effect_inline_done` latch keeps the
+//!    tick-tail death pass from replaying the lane.
 //!
 //! The arm's `SoundEngine.PlaySound(Item12/Item39)` cues ride
 //! [`Style75Out::sounds`]; every play's case-2 `Main.rand.Next(-6, 7)`
@@ -144,9 +156,12 @@
 //!   has no port field (the port's `despawn_timer` is the only
 //!   despawn state). The `timeLeft = host.timeLeft` mirrors copy
 //!   `despawn_timer` raw.
-//! * The orphan death sets `hp = 0` + [`Style75Out::died`]; the caller
-//!   owes the `HitEffect()` + deactivation pair (the style72 pop
-//!   precedent).
+//! * The orphan death runs `HitEffect()` IN-ARM (its dust is spawned for
+//!   real, its gore draws are burned stream-only — cosmetic skip, the
+//!   style83 tablet precedent — and `Npc::hit_effect_inline_done`
+//!   suppresses the tick-tail replay), then sets `hp = 0` +
+//!   [`Style75Out::died`]; the caller still owes the deactivation (the
+//!   style72 pop precedent).
 //!
 //! See docs/ANALYSIS.md "The mount machine (S1-D-3 aiStyle-75, code-only)"
 //! and "The saucer wiring (S1-D-3-wire-saucer, code-only)".
@@ -195,8 +210,9 @@ pub struct Style75Out {
     pub spawn_carrier: Option<(i32, f32, f32)>,
     /// The carrier-gone `Transform(newType)` request (382 / 518).
     pub transform: Option<i32>,
-    /// The orphan death (`:36456-36458`): `hp` is already 0; the caller
-    /// owes `HitEffect()` + deactivation.
+    /// The orphan death (`:36456-36458`): `hp` is already 0 and the
+    /// `HitEffect()` draws ran in-arm (`Npc::hit_effect_inline_done`);
+    /// the caller owes the deactivation.
     pub died: bool,
 }
 
@@ -517,7 +533,78 @@ pub fn style75_step(
         } else if ty == 416 {
             out.transform = Some(518); // Transform(518) (:36062)
         } else {
+            // `:36456-36458` — `life = 0; HitEffect(); active = false;`.
+            // `HitEffect()` runs synchronously here with its default
+            // `hitDirection = 0`, so the `life <= 0` body burns its draws
+            // IN-ARM on this slot's stream (audit 4 p01625 c11362; the
+            // style83-orphan precedent): later slots in the tick see the
+            // post-hit RNG state, and the tick-tail death pass must not
+            // replay the lane.
+            let (w, h) = npcs[me].size();
+            let pos = Vec2::new(npcs[me].x, npcs[me].y);
             npcs[me].hp = 0; // life = 0; HitEffect(); active = false.
+            if ty == 492 {
+                // `NPC.cs:84819-84836` — the Dutchman cannon: 7 × dust-31
+                // (alpha 100, scale 1.5, velocity ×1.4), then 10 gores of
+                // `Next(61, 64)` at position with zero velocity: per gore
+                // `NewGore`'s two kicks (`Gore.cs:1401-1402`) then the
+                // post-write `NextDouble` rotation.
+                for _ in 0..7 {
+                    let idx = dust.new_dust(
+                        rng,
+                        dust_ctx,
+                        world,
+                        pos,
+                        w as i32,
+                        h as i32,
+                        31,
+                        0.0,
+                        0.0,
+                        100,
+                        Color::default(),
+                        1.5,
+                    );
+                    dust.slot_mut(idx).velocity *= 1.4;
+                }
+                for _ in 0..10 {
+                    let _gore_type = rng.next_range(61, 64);
+                    let _vy = rng.next_range(10, 31); // NewGore default block
+                    let _vx = rng.next_range(-20, 21);
+                    let _rot = rng.next_double(); // `:84834` rotation
+                }
+            } else {
+                // `NPC.cs:85665-85701` — the saucer parts (392/393/394):
+                // 30 × dust-228 at `(-1.5 * hitDirection, -1.5)` = (0, -1.5)
+                // with the scale = 0.5 overwrite, then `Center`'s gore: the
+                // 393 turret's 616 / the 394 cannon's 617 (392 spawns none).
+                for _ in 0..30 {
+                    let idx = dust.new_dust(
+                        rng,
+                        dust_ctx,
+                        world,
+                        pos,
+                        w as i32,
+                        h as i32,
+                        228,
+                        0.0,
+                        -1.5,
+                        0,
+                        Color::default(),
+                        1.0,
+                    );
+                    dust.slot_mut(idx).scale = 0.5;
+                }
+                if ty == 393 || ty == 394 {
+                    let _vy = rng.next_range(10, 31); // Gore.NewGore kicks
+                    let _vx = rng.next_range(-20, 21);
+                }
+            }
+            // The gore BODIES are the documented cosmetic skip (this step
+            // carries no gore pool — the style83 tablet precedent): only the
+            // RNG draws are burned. The latch stops the tick-tail death pass
+            // replaying the dust/gore lane (`npc_death_dust::death_dust_feed`
+            // gates 392-395, `npc_hit_effect_c` gates 392-395/492).
+            npcs[me].hit_effect_inline_done = true;
             out.died = true;
         }
         return out;
@@ -1974,23 +2061,57 @@ mod tests {
     }
 
     /// `NPC.cs:36454-36459` — a saucer part whose core slot is dead
-    /// dies at once (hp 0 + the died seam), with no draws.
+    /// dies at once (hp 0 + the died seam). C# runs `HitEffect()` there
+    /// synchronously (`:36457`, default hitDirection 0): the shared
+    /// saucer arm's `life <= 0` body (`:85676-85700`) burns 30 type-228
+    /// `Dust.NewDust` calls (scale 0.5 post-write) then the 393 gore 616's
+    /// `Gore.NewGore` kicks — in-arm on the slot's stream (audit 4 c11362).
     #[test]
     fn an_orphaned_saucer_part_dies() {
         let w = air();
         let mut pool = pair(NpcKind::MartianSaucerTurret, NpcKind::MartianSaucerCore);
         pool[0].ai[0] = 1.0;
         pool[1].hp = 0;
+        let (pw, ph) = pool[0].size();
+        let pos = Vec2::new(pool[0].x, pool[0].y);
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(12);
-        let witness = rng.clone();
+        let mut oracle_rng = UnifiedRandom::new(12);
+        let mut oracle_dust = DustPool::new();
         let out = style75_step(
             &mut pool, 0, &w, &[cand(2500.0, 1500.0)], &ctx(), &mut dust, &dust_ctx(), &mut rng,
         );
         assert!(out.died);
         assert_eq!(pool[0].hp, 0);
         assert!(out.transform.is_none(), "only the riders transform");
-        assert_eq!(rng, witness);
+        assert!(
+            pool[0].hit_effect_inline_done,
+            "the orphan HitEffect ran inline"
+        );
+        // Replay the C# draws: 30 × Dust.NewDust(position, w, h, 228, 0, -1.5)
+        // + scale 0.5, then the 393 gore 616's two NewGore kicks.
+        for _ in 0..30 {
+            let i = oracle_dust.new_dust(
+                &mut oracle_rng,
+                &dust_ctx(),
+                &w,
+                pos,
+                pw as i32,
+                ph as i32,
+                228,
+                0.0,
+                -1.5,
+                0,
+                Color::default(),
+                1.0,
+            );
+            oracle_dust.slot_mut(i).scale = 0.5;
+        }
+        let _vy = oracle_rng.next_range(10, 31);
+        let _vx = oracle_rng.next_range(-20, 21);
+        assert_eq!(rng, oracle_rng, "the orphan HitEffect draws replay exactly");
+        assert!(dust.slot(0).active, "the fresh pool spawns the first dust slot");
+        assert_eq!(dust.slot(0).scale, 0.5);
     }
 
     /// `NPC.cs:7086-7089` — the difficulty ladder: the clamped

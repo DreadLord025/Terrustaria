@@ -586,7 +586,7 @@ pub(crate) struct GenVars {
     /// `GenVars.numMCaves`/`mCaveX`/`mCaveY` (`GenVars.cs:228-232`, the
     /// `[30]` arrays allocated in `ResetGenerator`, `:457-458`): the Mount
     /// Caves pass's mountain-top anchors (`WorldGen.cs:11847-11849`).
-    /// W4-d101 pass 2 publishes them; d102's Mountain Caves (`:14873`) and
+    /// W4-d101 pass 2 publishes them; d102's Mountain Caves (`:14943`) and
     /// Webs (`:13607`) consume them. Zero-init like the C# statics; the
     /// pass re-zeroes the counter at its head (`:11788`).
     pub(crate) num_m_caves: i32,
@@ -4483,7 +4483,7 @@ fn step_slush(
     passes2::pass_slush(world, gv.snow_top, gv.snow_bottom, &gv.snow_min_x, &gv.snow_max_x);
 }
 
-/// The vanilla Mountain Caves slot (`WorldGen.cs:14873-14887`) — W4-d102
+/// The vanilla Mountain Caves slot (`WorldGen.cs:14943-14957`) — W4-d102
 /// pass 4: CaveOpenater + the recursive Cavinator per mCave anchor.
 fn step_mountain_caves(
     world: &mut World,
@@ -4537,8 +4537,8 @@ fn step_clean_up_dirt(
     passes2::pass_clean_up_dirt(world, world_surface, &mut streams.pass_rng());
 }
 
-/// The vanilla Dirt Rock Wall Runner slot (`WorldGen.cs:15461-15475` +
-/// DirtyRockRunner `:77145-77210`) — W4-d102 pass 8: the wall-2→59 blobs.
+/// The vanilla Dirt Rock Wall Runner slot (`WorldGen.cs:15547-15561` +
+/// DirtyRockRunner `:78273-78352`) — W4-d102 pass 8: the wall-2→59 blobs.
 fn step_dirt_rock_wall_runner(
     world: &mut World,
     gv: &mut GenVars,
@@ -7148,6 +7148,7 @@ fn step_mahogany_trees(
         world_surface,
         rock_layer,
         count,
+        &mut gv.protected_structures,
         &mut rng,
         &mut gv.jungle_chest_cycle,
         streams.chest_stock.as_deref_mut(),
@@ -13618,7 +13619,7 @@ mod tests {
         gv.water_line = 100;
         gv.lava_line = 150;
         // `DoExtraLiquidFinish`'s `QuickWater(-2)` calls `ShimmerRemoveWater`
-        // (`WorldGen.cs:34823-34851`), which clears every non-shimmer liquid
+        // (`WorldGen.cs:35218-35246`), which clears every non-shimmer liquid
         // inside the 150-radius circle around `GenVars.shimmerPosition` —
         // `(0, 0)` on a default `GenVars` would erase the (5, 70) cup. A
         // real world's Shimmer pass sets the position; pin it away from the

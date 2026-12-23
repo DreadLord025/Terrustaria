@@ -697,6 +697,13 @@ pub(crate) fn death_dust_feed(app: &mut crate::app::App, npc: &Npc) {
     if npc.kind == NpcKind::ForceBubble && npc.moon_despawn_kill {
         return;
     }
+    // Audit 4 p01625 c11362 — the style-75 orphan death runs `HitEffect()`
+    // at its own slot turn (`npc_ai_style75::style75_step`: the 392-395
+    // 30×228 dust burst spawned for real + the gore draws burned there);
+    // the latch stops the death retain replaying that dust chain.
+    if npc.hit_effect_inline_done {
+        return;
+    }
     // The vanilla type: the Sharkron2 fold is explicit (the style71
     // adapter's precedent — `cs_id`'s bestiary fallback folds 373 onto
     // the Sharkron 372 row, and the shared arm covers both).
@@ -2634,6 +2641,49 @@ mod tests {
             assert!(pool.slot((n - 1) as usize).active);
             assert!(!pool.slot(n as usize).active, "{ty}: exactly {n} dusts");
         }
+    }
+
+    /// Audit 4 c11297 — the ForceBubble pop's `HitEffect()` is emitted at
+    /// the bubble's own UpdateNPCs slot: `force_bubble_pop_hit_effect`
+    /// draws exactly the 384 death arm's 70× type-226 (scale 0.5,
+    /// hit_dir 0 → sx 0, sy -2.5) on the caller's stream, even when the
+    /// bubble was struck earlier (`last_hit_dir` ignored, C# default
+    /// hitDirection 0), matching `death_dust_draws` for ty 384.
+    #[test]
+    fn audit4_c11297_force_bubble_pop_hit_effect_bursts_70_dust_at_the_slot() {
+        let wld = air();
+        let c = ctx();
+        let mut live = Npc::new(NpcKind::ForceBubble, 100.0, 100.0, 1, 0.0);
+        live.last_hit_dir = 1; // a struck bubble: the pop still uses hitDirection 0
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(404);
+        force_bubble_pop_hit_effect(&live, &mut pool, &c, &mut rng, &wld);
+        let mut ref_pool = DustPool::new();
+        let mut ref_rng = UnifiedRandom::new(404);
+        let mut fx = DeathFx {
+            ty: 384,
+            pos: Vec2::new(live.x, live.y),
+            w: 18,
+            h: 40,
+            vel: Vec2::new(live.vx, live.vy),
+            hit_dir: 0,
+            old_pos: live.old_pos,
+            trail_len: live.trail_len,
+            rng: &mut ref_rng,
+            dust: &mut ref_pool,
+            ctx: &c,
+            world: &wld,
+        };
+        death_dust_draws(&mut fx);
+        for k in 0..70 {
+            let d = pool.slot(k);
+            assert!(d.active, "dust {k}");
+            assert_eq!(d.dust_type, 226, "dust {k}");
+            assert_eq!(d.scale, 0.5, "dust {k}");
+            assert_eq!(d.velocity, ref_pool.slot(k).velocity, "dust {k}");
+        }
+        assert!(!pool.slot(70).active, "exactly 70 dusts");
+        assert_eq!(rng, ref_rng, "same UpdateNPCs draws as the 384 death arm");
     }
 }
 

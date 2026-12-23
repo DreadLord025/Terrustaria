@@ -1,8 +1,8 @@
 //! The worldgen progress feed seam (S1-E-17) — the port of the
-//! `WorldGenerator` loop's progress bookkeeping (`WorldGenerator.cs:419-515`)
+//! `WorldGenerator` loop's progress bookkeeping (`WorldGenerator.cs:421-517`)
 //! over the executed pipeline: `GenerateWorld` sums the enabled passes'
-//! weights (`:424`), `RunPass` bookends every pass with
-//! `_progress.Start(pass.Weight)` / `_progress.End()` (`:498`/`:507`), and
+//! weights (`:426`), `RunPass` bookends every pass with
+//! `_progress.Start(pass.Weight)` / `_progress.End()` (`:500`/`:509`), and
 //! the pass bodies set their own `progress.Message` / `progress.Set`
 //! (`WorldGen.cs:11513+`).
 //!
@@ -66,110 +66,109 @@ fn classic_step_message(step: &str) -> Option<PassMessage> {
     Some(match step {
         // TerrainPass.cs:59 — both terrain steps are the one TerrainPass.
         "terrain height map" | "terrain fill" => PassMessage::Gen(0),
-        // WorldGen.cs:11528 (DunesAndPyramidLocations).
+        // WorldGen.cs:11562 (DunesAndPyramidLocations).
         "dunes" => PassMessage::Gen(1),
-        // WorldGen.cs:11584.
+        // WorldGen.cs:11618.
         "ocean sand" => PassMessage::Key("WorldGeneration.OceanSand"),
-        // WorldGen.cs:11693 (Sand Patches, W4-d101).
+        // WorldGen.cs:11727 (Sand Patches, W4-d101).
         "sand patches" => PassMessage::Key("WorldGeneration.SandPatches"),
-        // WorldGen.cs:11789 (Mount Caves, W4-d101 — Lang.gen[2]).
+        // WorldGen.cs:11825 (Mount Caves, W4-d101 — Lang.gen[2]).
         "mount caves" => PassMessage::Gen(2),
-        // WorldGen.cs:11862 (Dirt Wall Backgrounds, W4-d101 — Lang.gen[3]).
+        // WorldGen.cs:11898 (Dirt Wall Backgrounds, W4-d101 — Lang.gen[3]).
         "dirt wall backgrounds" => PassMessage::Gen(3),
-        // WorldGen.cs:11963 (Clay, W4-d101 — Lang.gen[6]).
+        // WorldGen.cs:12000 (Clay, W4-d101 — Lang.gen[6]).
         "clay" => PassMessage::Gen(6),
-        // WorldGen.cs:12012 (Small Holes, W4-d101 — Lang.gen[7]).
+        // WorldGen.cs:12049 (Small Holes, W4-d101 — Lang.gen[7]).
         "small holes" => PassMessage::Gen(7),
-        // WorldGen.cs:12071 (Dirt Layer Caves, W4-d101 — Lang.gen[8]).
+        // WorldGen.cs:12109 (Dirt Layer Caves, W4-d101 — Lang.gen[8]).
         "dirt layer caves" => PassMessage::Gen(8),
-        // WorldGen.cs:12111 (Rock Layer Caves, W4-d101 — Lang.gen[9]).
+        // WorldGen.cs:12150 (Rock Layer Caves, W4-d101 — Lang.gen[9]).
         "rock layer caves" => PassMessage::Gen(9),
-        // WorldGen.cs:12316 (Generate Ice Biome, W4-d101 — Lang.gen[56]).
+        // WorldGen.cs:12358 (Generate Ice Biome, W4-d101 — Lang.gen[56]).
         "generate ice biome" => PassMessage::Gen(56),
         // JunglePass.cs:21.
         "jungle" => PassMessage::Gen(11),
-        // WorldGen.cs:12472.
+        // WorldGen.cs:12514.
         "mud caves to grass" => PassMessage::Gen(77),
-        // WorldGen.cs:12504.
+        // WorldGen.cs:12547.
         "full desert" => PassMessage::Gen(78),
-        // WorldGen.cs:12548.
+        // WorldGen.cs:12598.
         "mushroom patches" => PassMessage::Gen(13),
-        // WorldGen.cs:11722 (Tunnels).
+        // WorldGen.cs:11758 (Tunnels).
         "cave fields" => PassMessage::Key("WorldGeneration.SurfaceTunnels"),
-        // WorldGen.cs:12761 (Marble — the W4-d101 pass-9 split row).
+        // WorldGen.cs:12815 (Marble — the W4-d101 pass-9 split row).
         "marble" => PassMessage::Gen(80),
-        // WorldGen.cs:12843 (Granite — Lang.gen[81], the pass-9 split row).
+        // WorldGen.cs:12899 (Granite — Lang.gen[81], the pass-9 split row).
         "granite" => PassMessage::Gen(81),
-        // WorldGen.cs:11900.
+        // WorldGen.cs:11937.
         "stone-in-dirt blobs" => PassMessage::Gen(4),
-        // WorldGen.cs:11930.
+        // WorldGen.cs:11967.
         "dirt-in-stone blobs" => PassMessage::Gen(5),
-        // WorldGen.cs:12166.
+        // WorldGen.cs:12206.
         "surface caves" => PassMessage::Gen(10),
-        // WorldGen.cs:13127.
+        // WorldGen.cs:13187.
         "dirt to mud" => PassMessage::Gen(14),
-        // WorldGen.cs:13147 (W4-d102).
+        // WorldGen.cs:13207 (W4-d102).
         "silt" => PassMessage::Gen(15),
-        // WorldGen.cs:13649.
+        // WorldGen.cs:13712.
         "ash blobs" => PassMessage::Gen(18),
-        // WorldGen.cs:13186.
+        // WorldGen.cs:13248.
         "ores and gems" => PassMessage::Gen(16),
-        // WorldGen.cs:13611 (W4-d102).
+        // WorldGen.cs:13674 (W4-d102).
         "webs" => PassMessage::Gen(17),
         // WorldGen.cs:14007-14009 via :14345-14351. The classic table is the
         // crimson arm (gen[72]) — the resolved-crimson / drunk final message
         // is `step_message_with_crimson`; `step_message_with_flags` keeps
         // gen[20] for the drunk flag only.
         "evil" => PassMessage::Gen(72),
-        // WorldGen.cs:14560.
+        // WorldGen.cs:14628.
         "liquids" => PassMessage::Gen(19),
-        // DitherSnakePass.cs:24 — the dual-dungeons snake pass's message.
+        // DitherSnakePass.cs:30 — the dual-dungeons snake pass's message.
         "Dual Dungeons Dither Snake" => PassMessage::Key("WorldGeneration.DualDungeonsDitherSnake"),
-        // DungeonCrawler.cs:346 — the pass's first progress message
-        // (the later UpdateDungeonProgress rows are the faithful-pass work).
+        // DungeonCrawler.cs:365 — the pass's first progress message
+        // (the later UpdateDungeonProgress rows are emitted mid-step by the
+        // dungeon adapter through `GenProgressHook::mid_step_progress`).
         "dungeon" => PassMessage::Key("WorldGeneration.DungeonVariableSetup"),
-        // DitherSnakePass.cs:24 — the gated dual-dungeon snake's message.
+        // DitherSnakePass.cs:30 — the gated dual-dungeon snake's message.
         "dither snake" => PassMessage::Key("WorldGeneration.DualDungeonsDitherSnake"),
-        // WorldGen.cs:22513 — the gated skyblock generator's message.
+        // WorldGen.cs:11547 — the gated skyblock generator's message.
         "skyblock" => PassMessage::Gen(12),
-        // WorldGen.cs:14877 (W4-d102).
+        // WorldGen.cs:14947 (W4-d102).
         "mountain caves" => PassMessage::Gen(21),
-        // WorldGen.cs:14899.
+        // WorldGen.cs:14969.
         "beaches" => PassMessage::Gen(22),
-        // WorldGen.cs:15142.
+        // WorldGen.cs:15213.
         "gravitating sand" => PassMessage::Gen(24),
-        // WorldGen.cs:15054 (W4-d102).
+        // WorldGen.cs:15124 (W4-d102).
         "gems" => PassMessage::Gen(23),
-        // WorldGen.cs:15256 (W4-d102).
+        // WorldGen.cs:15331 (W4-d102).
         "clean up dirt" => PassMessage::Gen(25),
-        // WorldGen.cs:15252 (c3365): the assignment sits INSIDE the per-side
-        // dungeon-side + `Next(maxValue) == 0 || drunk || tenth` branch
-        // (`:15250-15252`), so a world whose sides both fail the roll keeps
-        // the previous message. The static table cannot observe the pass
-        // stream: the faithful fix needs a mid-step progress message seam in
-        // `step_ocean_caves`/`ocean::ocean_caves` (cross-file, F364 report).
-        "ocean caves" => PassMessage::Gen(90),
-        // WorldGen.cs:17845 (Jungle Trees).
+        // `ocean caves` has no static row: C# assigns `Lang.gen[90]`
+        // (`WorldGen.cs:15252`) INSIDE the per-side dungeon-side +
+        // `Next(maxValue) == 0 || drunk || tenth` branch (`:15248-15253`), so a
+        // world whose sides both fail the roll keeps the previous message. The
+        // adapter emits it mid-step (`GenProgressHook::mid_step_progress`).
+        // WorldGen.cs:17971 (Jungle Trees).
         "underground jungle trees" => PassMessage::Gen(83),
-        // WorldGen.cs:17215.
+        // WorldGen.cs:17326.
         "chests" => PassMessage::Gen(32),
-        // WorldGen.cs:17249 (UnderwaterChests).
+        // WorldGen.cs:17361 (UnderwaterChests).
         "water chests" => PassMessage::Gen(33),
-        // WorldGen.cs:17361.
+        // WorldGen.cs:17474.
         "spider caves" => PassMessage::Gen(64),
-        // WorldGen.cs:17432 (the same Lang.gen[64] row).
+        // WorldGen.cs:17546 (the same Lang.gen[64] row).
         "gem caves" => PassMessage::Gen(64),
-        // WorldGen.cs:17476.
+        // WorldGen.cs:17597.
         "moss" => PassMessage::Gen(61),
-        // WorldGen.cs:15755.
+        // WorldGen.cs:15843.
         "altars" => PassMessage::Gen(26),
-        // WorldGen.cs:18000.
+        // WorldGen.cs:18126.
         "pots" => PassMessage::Gen(35),
-        // WorldGen.cs:15931.
+        // WorldGen.cs:16020.
         "beehives" => PassMessage::Gen(71),
-        // WorldGen.cs:15839.
+        // WorldGen.cs:15927.
         "lihzahrd temple" => PassMessage::Gen(70),
-        // WorldGen.cs:16980.
+        // WorldGen.cs:17089.
         "cave houses" => PassMessage::Gen(30),
         // W4-g37 B1/B2/B3/B4/B5 KEEP-ONE (matrix-88 §2.7-2.11): the statues /
         // surface chests / water chests / cave walls / floating island houses
@@ -179,39 +178,37 @@ fn classic_step_message(step: &str) -> Option<PassMessage> {
         // feed when d104 lands. B9 (surface ore and stone) sets only
         // `progress.Set(1.0)` — no message (`WorldGen.cs:18576-18641`) — so it
         // is absent from the table and the feed keeps the previous gen[37].
-        // WorldGen.cs:17879 (W4-g37 B6).
+        // WorldGen.cs:18005 (W4-g37 B6).
         "quick cleanup" => PassMessage::Key("WorldGeneration.QuickCleanup"),
-        // WorldGen.cs:18191 (W4-g37 B7).
+        // WorldGen.cs:18319 (W4-g37 B7).
         "hellforge" => PassMessage::Gen(36),
-        // WorldGen.cs:18241 (W4-g37 B8).
+        // WorldGen.cs:18370 (W4-g37 B8).
         "spreading grass" => PassMessage::Gen(37),
-        // WorldGen.cs:18524 (FallenLogsAndWaterFeatures - Lang.gen[85]).
-        "fallen log" => PassMessage::Gen(85),
-        // WorldGen.cs:18663 (Traps - Lang.gen[34]; the no-traps seed's
+        // WorldGen.cs:18792 (Traps - Lang.gen[34]; the no-traps seed's
         // Lang.gen[91] override is a seed arm, the classic feed is [34]).
         "traps" => PassMessage::Gen(34),
-        // WorldGen.cs:18792 (Piles - Lang.gen[89]).
+        // WorldGen.cs:18921 (Piles - Lang.gen[89]).
         "piles" => PassMessage::Gen(89),
-        // WorldGen.cs:19902 (SunflowersPart2 - Lang.gen[39]).
+        // WorldGen.cs:20064 (SunflowersPart2 - Lang.gen[39]).
         "sunflowers" => PassMessage::Gen(39),
-        // WorldGen.cs:19973 (AlchemyHerbs - Lang.gen[41]).
+        // WorldGen.cs:20135 (AlchemyHerbs - Lang.gen[41]).
         "herbs" => PassMessage::Gen(41),
-        // WorldGen.cs:20910 (Micro Biomes — the grouped steps).
+        // WorldGen.cs:21077 (Micro Biomes — the grouped steps).
         "campsites" | "sword shrines" | "mahogany trees" | "mining explosives" | "thin ice"
         | "dead man's chests" => PassMessage::Gen(76),
-        // WorldGen.cs:16309 (ShellPilesMarblePilesAndSpikePits — the
+        // WorldGen.cs:16408 (ShellPilesMarblePilesAndSpikePits — the
         // classic-world arm; the MarblePiles/SpikeCaves messages are the
         // Don't Starve / no-traps arms, not the classic feed).
         "spike pits" | "shell piles" => PassMessage::Key("WorldGeneration.ShellPiles"),
-        // WorldGen.cs:16247 (Oasis).
+        // WorldGen.cs:16342 (Oasis).
         "oasis" => PassMessage::Key("WorldGeneration.Oasis"),
-        // WorldGen.cs:20197.
+        // WorldGen.cs:20359 (Vines).
         "vines" => PassMessage::Gen(43),
-        // WorldGen.cs:20451 (Flowers).
+        // WorldGen.cs:20613 (Flowers).
         "flowers" => PassMessage::Gen(44),
-        // WorldGen.cs:20603 (Mushrooms).
+        // WorldGen.cs:20765 (Mushrooms).
         "mushrooms" => PassMessage::Gen(45),
-        // WorldGen.cs:20773 (LongMoss).
+        // WorldGen.cs:20936 (LongMoss).
         "moss grass" => PassMessage::Key("WorldGeneration.LongMoss"),
         // WorldGen.cs:20868-20900 (BeeLarvaInBeehives) sets no
         // progress.Message — only progress.Set(1.0) — so the step carries
@@ -219,58 +216,59 @@ fn classic_step_message(step: &str) -> Option<PassMessage> {
         // WorldGen.cs:20729-20768 (ExposedGemsUnderground) sets no
         // progress.Message — only progress.Set(1.0) — so the step carries
         // none (the C# keeps the previous pass's message).
-        // WorldGen.cs:12933.
+        // WorldGen.cs:12993.
         "floating islands" => PassMessage::Gen(12),
-        // WorldGen.cs:16136 (Settle Liquids, W4-f25) — `Lang.gen[27]`.
+        // WorldGen.cs:16230 (Settle Liquids, W4-f25) — `Lang.gen[27]`.
         "settle liquids" => PassMessage::Gen(27),
-        // WorldGen.cs:17863 (the FloatingIslandHouses pass's message).
+        // WorldGen.cs:17989 (the FloatingIslandHouses pass's message).
         "floating island houses" => PassMessage::Key("WorldGeneration.FloatingIslandHouses"),
-        // WorldGen.cs:16421.
+        // WorldGen.cs:16520.
         "slopes" => PassMessage::Gen(60),
-        // WorldGen.cs:16614 (Waterfalls).
+        // WorldGen.cs:16715 (Waterfalls).
         "waterfalls" => PassMessage::Gen(69),
-        // WorldGen.cs:16701 (Wall Variety).
+        // WorldGen.cs:16806 (Wall Variety).
         "wall variety" => PassMessage::Gen(79),
-        // WorldGen.cs:16771 (Life Crystals).
+        // WorldGen.cs:16877 (Life Crystals).
         "life crystals" => PassMessage::Gen(28),
-        // WorldGen.cs:16857 (Statues).
+        // WorldGen.cs:16965 (Statues).
         "statues" => PassMessage::Gen(29),
-        // WorldGen.cs:17134 (Surface Chests).
+        // WorldGen.cs:17244 (Surface Chests).
         "surface chests" => PassMessage::Gen(31),
-        // WorldGen.cs:17718 (Cave Walls / CaveWallsInEnclosedSpaces).
+        // WorldGen.cs:17840 (Cave Walls / CaveWallsInEnclosedSpaces).
         "cave walls" => PassMessage::Gen(63),
-        // WorldGen.cs:15480.
+        // WorldGen.cs:15566.
         "living trees" => PassMessage::Key("WorldGeneration.LivingTrees"),
-        // WorldGen.cs:15721 (W4-g36 A4 — the same LivingTrees message).
+        // WorldGen.cs:15807 (W4-g36 A4 — the same LivingTrees message).
         "wood tree walls" => PassMessage::Key("WorldGeneration.LivingTrees"),
         // Surface Ore and Stone (W4-d104) sets only `progress.Set(1.0)` — no
         // message (`WorldGen.cs:18576-18641`): absent from the table.
-        // WorldGen.cs:18524 — Lang.gen[85] (Place Fallen Log, W4-d104).
+        // WorldGen.cs:18653 — Lang.gen[85], inside `!denySomeGeneration`
+        // (:18644) and `!noSurface` (:18651) (Place Fallen Log, W4-d104).
         "place fallen log" => PassMessage::Gen(85),
         // WorldGen.cs:19460 — the Spawn Point pass sets only
         // progress.Set(1.0), no message (W4-d104): absent from the table.
-        // WorldGen.cs:19944.
+        // WorldGen.cs:20106.
         "trees" => PassMessage::Gen(40),
         // WorldGen.cs:19981-19994 (DyePlants) sets no progress.Message —
         // only progress.Set(1.0) — so the step carries none (the C# keeps
         // the previous pass's message).
-        // WorldGen.cs:20068.
+        // WorldGen.cs:20230.
         "surface flora" => PassMessage::Gen(42),
-        // WorldGen.cs:21254 — `Lang.gen[27]` (the settle message; the
+        // WorldGen.cs:21431 — `Lang.gen[27]` (the settle message; the
         // extraLiquid seed overrides it to "WorldGeneration.WaterFeatures",
-        // `:21257` — the classic feed is Gen(27)).
+        // `:21434` — the classic feed is Gen(27)).
         "settle liquids again" => PassMessage::Gen(27),
-        // WorldGen.cs:21314.
+        // WorldGen.cs:21491.
         "cacti" => PassMessage::Gen(38),
-        // WorldGen.cs:21525 — `Lang.gen[84]`.
+        // WorldGen.cs:21704 — `Lang.gen[84]`.
         "tile cleanup" => PassMessage::Gen(84),
-        // WorldGen.cs:21977.
+        // WorldGen.cs:22166.
         "water plants" => PassMessage::Gen(88),
-        // WorldGen.cs:22040 — `Language.GetTextValue("WorldGeneration.Speleothems")`.
+        // WorldGen.cs:22229 — `Language.GetTextValue("WorldGeneration.Speleothems")`.
         "stalac" => PassMessage::Key("WorldGeneration.Speleothems"),
-        // WorldGen.cs:22125 — `Lang.gen[82]`.
+        // WorldGen.cs:22318 — `Lang.gen[82]`.
         "remove broken traps" => PassMessage::Gen(82),
-        // WorldGen.cs:22145 — `Lang.gen[86]`.
+        // WorldGen.cs:22339 — `Lang.gen[86]`.
         "final cleanup" => PassMessage::Gen(86),
         // WorldGen.cs:22339 — the same FinalCleanup head (`Lang.gen[86]`): the
         // port splits that one pass into `final cleanup` + `seed finish`, so
@@ -297,9 +295,12 @@ pub fn step_message(step: &str) -> Option<PassMessage> {
 /// The per-pass `if (...)` gates the C# wraps its `progress.Message = ...`
 /// assignment in (`WorldGen.cs` anchors per arm). A closed gate performs no
 /// assignment, so the previous pass's message persists —
-/// [`step_message_with_flags`] returns `None` for it. The `Skyblock`
-/// denyAll/denySome gates are included verbatim even though the pipeline
-/// prunes those passes before `begin_step` (`pipeline.rs:1519-1529`).
+/// [`step_message_with_flags`] returns `None` for it. Every `Skyblock`
+/// `denyAllGeneration` / `denySomeGeneration` / `denyFloatingIslands`
+/// pass-body gate and the `noSpiders` / `notTheBees` micro gates are
+/// mirrored here: `apply_step` calls `begin_step` before its
+/// `skyblock_prunes` body skip, so pruned skyblock passes still resolve a
+/// message through this table.
 ///
 /// F025 c3363 (micro-seed-gated sites) and c3364 (`WavyCaves`,
 /// `CorruptionAndCrimson`); the `SecretSeed.Variations` combinations mirror
@@ -405,6 +406,64 @@ fn message_gate_closed(
                 && !flags.contains(F::TENTH_ANNIVERSARY)
                 && !flags.contains(F::NOT_THE_BEES)
         }
+        // The remaining `!Skyblock.denyAllGeneration` pass bodies
+        // (`WorldGen.cs:3084`), gate anchors per row: SandPatches :11725,
+        // RocksInDirt :11935, DirtInRocks :11965, Clay :11998,
+        // SmallHoles :12047, DirtLayerCaves :12107, RockLayerCaves :12148,
+        // IceBiome :12356, JunglePass :12506, MudCavesToJungleGrass :12512,
+        // DesertBiome :12545, GlowingMushroomPatches :12596, Marble :12813,
+        // Granite :12897, DirtToMud :13185, Silt :13205, OresAndShinies :13246,
+        // Webs :13672, Underworld :13710, DitherSnakePass :14823,
+        // Dungeon :14829, MountainCaveOpenings :14945, Gems :15122,
+        // DemonAndCrimsonAltars :15840, LihzahrdTemple :15924,
+        // LivingTreeWalls :15805, SettleLiquids :16228, CaveWallVariety :16804,
+        // ChestsInJungleShrines :17324, UnderwaterChests :17359,
+        // CaveWallsInEnclosedSpaces :17838, UndergroundJungleTrees :17968,
+        // QuickCleanup :18003, Hellforges :18317, AlchemyHerbs :20128,
+        // MicroBiomes :21070, SettleLiquidsPart2AndNotTheBees :21425,
+        // LilypadsCattailsBambooAndSeaweed :22164.
+        "sand patches" | "stone-in-dirt blobs" | "dirt-in-stone blobs" | "clay"
+        | "small holes" | "dirt layer caves" | "rock layer caves"
+        | "generate ice biome" | "jungle" | "mud caves to grass" | "full desert"
+        | "mushroom patches" | "marble" | "granite" | "dirt to mud" | "silt"
+        | "ores and gems" | "webs" | "ash blobs" | "dither snake" | "dungeon"
+        | "mountain caves" | "gems" | "altars" | "beehives" | "lihzahrd temple"
+        | "wood tree walls" | "settle liquids" | "wall variety" | "chests"
+        | "water chests" | "underground jungle trees" | "quick cleanup"
+        | "hellforge" | "herbs" | "campsites" | "sword shrines"
+        | "mahogany trees" | "mining explosives" | "thin ice"
+        | "dead man's chests" | "cave walls" | "settle liquids again"
+        | "water plants" => sky,
+        // The remaining `!Skyblock.denySomeGeneration` pass bodies
+        // (`WorldGen.cs:3086-3100`), gate anchors per row: Waterfalls :16713,
+        // LifeCrystals :16863, Statues :16963,
+        // UndergroundHousesAndBuriedChests :17082,
+        // PotsGraveyardsAndBoulderPiles :18124,
+        // FallenLogsAndWaterFeatures :18644, Piles :18919,
+        // SunflowersPart2 :20062, Trees :20104,
+        // GrassPlantsEvilPlantsAndPumpkinsOnSurface :20228, Vines :20357,
+        // Flowers :20611, Mushrooms :20763, LongMoss :20934,
+        // TileCleanup :21701.
+        "waterfalls" | "life crystals" | "statues" | "cave houses" | "pots"
+        | "place fallen log" | "piles" | "sunflowers" | "trees" | "surface flora"
+        | "vines" | "flowers" | "mushrooms" | "moss grass" | "tile cleanup" => {
+            super::skyblock::deny_some_generation(flags, micro_flags)
+        }
+        // `WorldGen.cs:17987-17989` (FloatingIslandHouses):
+        // `!Skyblock.denyFloatingIslands`.
+        "floating island houses" => {
+            super::skyblock::deny_floating_islands(flags, micro_flags)
+        }
+        // `WorldGen.cs:17471-17474` (SpiderCaves):
+        // `!denyAllGeneration && !Variations.noSpiders`.
+        "spider caves" => sky || micro_flags.no_spiders(),
+        // `WorldGen.cs:17544-17546` (GemCaves):
+        // `!denyAllGeneration && !notTheBees`.
+        "gem caves" => sky || flags.contains(F::NOT_THE_BEES),
+        // `WorldGen.cs:11539-11550`: the Skyblock pass is registered only
+        // under `skyblockWorldGen`, so its gen[12] never lands on a classic
+        // world.
+        "skyblock" => !sky,
         _ => false,
     }
 }
@@ -894,6 +953,142 @@ mod tests {
                 "{step} skyblock"
             );
         }
+        // c31447-c31452: the remaining `!denyAllGeneration` pass bodies.
+        for step in [
+            "settle liquids",
+            "settle liquids again",
+            "sand patches",
+            "stone-in-dirt blobs",
+            "dirt-in-stone blobs",
+            "clay",
+            "small holes",
+            "dirt layer caves",
+            "rock layer caves",
+            "generate ice biome",
+            "jungle",
+            "mud caves to grass",
+            "full desert",
+            "mushroom patches",
+            "marble",
+            "granite",
+            "dirt to mud",
+            "silt",
+            "ores and gems",
+            "webs",
+            "ash blobs",
+            "dungeon",
+            "dither snake",
+            "mountain caves",
+            "gems",
+            "altars",
+            "beehives",
+            "lihzahrd temple",
+            "quick cleanup",
+            "hellforge",
+            "herbs",
+            "chests",
+            "water chests",
+            "wall variety",
+            "underground jungle trees",
+            "campsites",
+            "cave walls",
+            "wood tree walls",
+            "water plants",
+        ] {
+            assert!(
+                step_message_with_flags(step, none, no_micro).is_some(),
+                "{step} classic"
+            );
+            assert_eq!(
+                step_message_with_flags(step, f(F::SKYBLOCK), no_micro),
+                None,
+                "{step} skyblock denyAll"
+            );
+        }
+        // `!Skyblock.denySomeGeneration`: closed under plain skyblock, reopened
+        // by one of the eight micro seeds (`EXTRA_LIQUID` here).
+        for step in [
+            "waterfalls",
+            "life crystals",
+            "statues",
+            "cave houses",
+            "pots",
+            "place fallen log",
+            "piles",
+            "sunflowers",
+            "trees",
+            "surface flora",
+            "vines",
+            "flowers",
+            "mushrooms",
+            "moss grass",
+            "tile cleanup",
+        ] {
+            assert!(
+                step_message_with_flags(step, none, no_micro).is_some(),
+                "{step} classic"
+            );
+            assert_eq!(
+                step_message_with_flags(step, f(F::SKYBLOCK), no_micro),
+                None,
+                "{step} skyblock denySome"
+            );
+            assert!(
+                step_message_with_flags(step, f(F::SKYBLOCK), m(M::EXTRA_LIQUID)).is_some(),
+                "{step} skyblock + extraLiquid reopens denySome"
+            );
+        }
+        // `!Skyblock.denyFloatingIslands` (FloatingIslandHouses).
+        assert_eq!(
+            step_message_with_flags("floating island houses", f(F::SKYBLOCK), no_micro),
+            None
+        );
+        assert!(
+            step_message_with_flags(
+                "floating island houses",
+                f(F::SKYBLOCK),
+                m(M::EXTRA_FLOATING_ISLANDS)
+            )
+            .is_some()
+        );
+        // SpiderCaves `!denyAllGeneration && !Variations.noSpiders`.
+        assert_eq!(
+            step_message_with_flags("spider caves", none, m(M::NO_SPIDER_CAVES)),
+            None
+        );
+        assert_eq!(
+            step_message_with_flags("spider caves", f(F::SKYBLOCK), no_micro),
+            None
+        );
+        assert!(
+            step_message_with_flags(
+                "spider caves",
+                none,
+                m(M::NO_SPIDER_CAVES | M::MANY_SPIDER_CAVES)
+            )
+            .is_some(),
+            "manySpiderCaves reopens the spider caves message"
+        );
+        // GemCaves `!denyAllGeneration && !notTheBees`.
+        assert_eq!(
+            step_message_with_flags("gem caves", f(F::NOT_THE_BEES), no_micro),
+            None
+        );
+        assert_eq!(
+            step_message_with_flags("gem caves", f(F::SKYBLOCK), no_micro),
+            None
+        );
+        assert!(step_message_with_flags("gem caves", none, no_micro).is_some());
+        // The Skyblock pass is registered only under `skyblockWorldGen`.
+        assert_eq!(
+            step_message_with_flags("skyblock", none, no_micro),
+            None,
+            "classic world never sets gen[12]"
+        );
+        assert_eq!(
+            step_message_with_flags("skyblock", f(F::SKYBLOCK), no_micro),
+            Some(PassMessage::Gen(12))
+        );
     }
 
     /// F025 c3364 — `WavyCaves` is a Don't Starve-only body (`WorldGen.cs:

@@ -145,8 +145,8 @@ mod tests {
     use super::*;
     use crate::tile::{Tile, FLAG_ACTIVE};
 
-    /// Format version the current C# writes (`SaveFileFormatHeader:1174`).
-    const VER: i32 = 326;
+    /// Format version the current C# writes (`SaveFileFormatHeader:1187-1191`).
+    const VER: i32 = 329;
 
     /// A `.NET`-style string: 7-bit length prefix + UTF-8 payload (the
     /// production encoder — a hand-rolled single-byte prefix mis-encodes

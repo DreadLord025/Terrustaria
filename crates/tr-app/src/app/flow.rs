@@ -10463,18 +10463,20 @@ pub(crate) mod front_flow_tests {
     }
 
     /// The favourites survive the save/load round (BUG-03): two slots
-    /// toggled, flattened into the `.plr` bitfield and read back, land on the
-    /// same two slots — the App's `favorite_slots` used to be UI state with no
-    /// file representation.
+    /// toggled, flattened into the App's internal `favorite_slots`/
+    /// `inv_favorites` u64 slot mask (serialized to `.plr` as one bool
+    /// `favorited` after `prefix` per item, `Player.cs:55547-55553`/
+    /// `56085-56088`) and read back, land on the same two slots — the App's
+    /// `favorite_slots` used to be UI state with no file representation.
     #[test]
-    fn the_favorites_round_trip_through_the_bitfield() {
+    fn the_favorites_round_trip_through_the_slot_mask() {
         let mut app = flow_app(None, Vec::new(), Vec::new());
         app.hydrate_favorites(0);
         assert_eq!(app.toggle_favorite(3), 12, "the menu tick id");
         assert!(app.is_favorite(3));
         app.toggle_favorite(9);
         let bits = app.favorite_bits();
-        assert_eq!(bits, 1 << 3 | 1 << 9, "the two stars flatten into the bits");
+        assert_eq!(bits, 1 << 3 | 1 << 9, "the two stars land in the internal slot mask");
         // The load half: a fresh App hydrates the same two slots.
         let mut loaded = flow_app(None, Vec::new(), Vec::new());
         loaded.hydrate_favorites(bits);

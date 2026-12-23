@@ -8,10 +8,10 @@
 //! ## Census
 //!
 //! The family has exactly ONE vanilla member: the QueenSlimeBoss 657
-//! (`NPCID.QueenSlimeBoss`, `ID/NPCID.cs:11991`; the `SetDefaults` row
+//! (`NPCID.QueenSlimeBoss`, `ID/NPCID.cs:12385`; the `SetDefaults` row
 //! `NPC.cs:17354-17369`, `aiStyle = 121` at `:17358`). The census of
 //! `this.aiStyle = 121;` returns that row plus one projectile-space hit
-//! (`Projectile.cs:6741`, out of NPC scope). The port is WIRED:
+//! (`Projectile.cs:6782`, out of NPC scope). The port is WIRED:
 //! `NpcKind::QueenSlimeBoss` exists (`npc.rs`) and the AI dispatch runs
 //! `121 => self.axis_style121(..)` into [`style121_step`]; the FindFrame
 //! arm rides `npc_findframe_extra7k` (`FindFrameExtra7kKind::
@@ -102,7 +102,7 @@
 //! `npc_findframe_extra7k` (`FindFrameExtra7kKind::QueenSlimeBoss`), which
 //! the FindFrame dispatch calls (a04-s063-4: the local `queen_find_frame`
 //! duplicate was removed with this pass).
-#![allow(dead_code)] // wiring deferred — the kind + dispatch arm land with the roster wave
+#![allow(dead_code)] // persist across the parity suite (the 121 dispatch is live — see the header)
 
 use crate::bow_launch::safe_normalize;
 use crate::npc::Npc;
@@ -151,7 +151,7 @@ pub const QUEEN_SLIME: QueenSlimeDefaults = QueenSlimeDefaults {
     npc_slots: 5.0,
 };
 
-/// `Main.npcFrameCount[657]` = 16 (`Main.cs:67149`, the 650-659 row).
+/// `Main.npcFrameCount[657]` = 16 (`Main.cs:2047-2119`, the 650-659 row at `:2114`).
 pub const QUEEN_SLIME_FRAME_COUNT: u32 = 16;
 
 /// The per-tick environment.
@@ -290,7 +290,7 @@ fn queen_fly_movement(npc: &mut Npc, env: &mut Style121Env<'_>, out: &mut Style1
     let (w, h) = npc.size();
     let center = Vec2::new(npc.x + w / 2.0, npc.y + h / 2.0);
     let p = target_of(npc, env.players);
-    let pc = Vec2::new(p.x + (p.width / 2) as f32, p.y + (p.height / 2) as f32);
+    let pc = Vec2::new(p.x + p.width as f32 / 2.0, p.y + p.height as f32 / 2.0);
     let mut desired = center; // desiredVelocity (the C# inits to Center)
     // `timeLeft > 10` (`:45691`); a `-1` `despawn_timer` is the unstamped idle
     // sentinel (`Npc::new`), i.e. alive — the King-Slime guard (npc.rs:24629).
@@ -386,13 +386,13 @@ pub fn style121_step(npc: &mut Npc, env: &mut Style121Env<'_>) -> Style121Outcom
     let range = 500; // num4
     {
         let p = target_of(npc, env.players);
-        let pcx = p.x + (p.width / 2) as f32;
+        let pcx = p.x + p.width as f32 / 2.0;
         if p.dead || (center.x - pcx).abs() / 16.0 > range as f32 {
             if !env.players.is_empty() {
                 target_closest(npc, env.world, env.players, true, 121, env.ticker);
             }
             let p = target_of(npc, env.players);
-            let pcx = p.x + (p.width / 2) as f32;
+            let pcx = p.x + p.width as f32 / 2.0;
             if p.dead || (center.x - pcx).abs() / 16.0 > range as f32 {
                 npc.encourage_despawn(10);
                 npc.facing = if pcx < center.x { 1 } else { -1 };
@@ -425,7 +425,7 @@ pub fn style121_step(npc: &mut Npc, env: &mut Style121Env<'_>) -> Style121Outcom
                 npc.net_update = true;
                 target_closest(npc, env.world, env.players, false, 121, env.ticker);
                 let p = target_of(npc, env.players);
-                let pc = Vec2::new(p.x + (p.width / 2) as f32, p.y + (p.height / 2) as f32);
+                let pc = Vec2::new(p.x + p.width as f32 / 2.0, p.y + p.height as f32 / 2.0);
                 let to_player = pc - center;
                 let mut anti_cheese = false;
                 if npc.ai[3] >= 360.0 || length(to_player) > 2000.0 {
@@ -434,25 +434,31 @@ pub fn style121_step(npc: &mut Npc, env: &mut Style121Env<'_>) -> Style121Outcom
                     }
                     anti_cheese = true;
                 }
-                // The King-Slime teleport cache (the shared candidate
-                // core). The C# returns false on the anti-cheese /
-                // no-cache fall back to `Main.player[Player.FindClosest(
-                // position, width, height)].Bottom` (`NPC.cs:43579-43582`,
+                // The King-Slime teleport cache (the shared candidate core).
+                // The cache origin and CanHitLine endpoint read
+                // `Main.player[target].Center` (`NPC.cs:43584`, `:43554`) — the
+                // TargetClosest target; only the anti-cheese / empty-cache
+                // fallback reads `Main.player[Player.FindClosest(position,
+                // width, height)].Bottom` (`NPC.cs:43579-43582`,
                 // `:43603-43606`) — the NEAREST live player, not `npc.target`
                 // (a04-s063-5). The ai[3]=0 reset on the false branch is the
                 // wiring's (the helper cannot signal it; documented).
+                let target = target_of(npc, env.players);
+                let tpc = Vec2::new(
+                    target.x + target.width as f32 / 2.0,
+                    target.y + target.height as f32 / 2.0,
+                );
                 let nearest =
                     find_closest_player(env.players, npc.x, npc.y, w as i32, h as i32);
-                let p = match env.players.get(nearest) {
+                let np = match env.players.get(nearest) {
                     Some(p) => p,
-                    None => target_of(npc, env.players),
+                    None => target,
                 };
-                let pc = Vec2::new(p.x + (p.width / 2) as f32, p.y + (p.height / 2) as f32);
-                let p_bottom = (pc.x, p.y + p.height as f32);
+                let p_bottom = (np.x + np.width as f32 / 2.0, np.y + np.height as f32);
                 let spot = crate::npc::king_slime_find_teleport_spot_at(
                     env.world,
-                    pc.x,
-                    pc.y,
+                    tpc.x,
+                    tpc.y,
                     p_bottom,
                     anti_cheese,
                     h,
@@ -471,7 +477,7 @@ pub fn style121_step(npc: &mut Npc, env: &mut Style121Env<'_>) -> Style121Outcom
     // `:45261-45277` — the teleport charge.
     {
         let p = target_of(npc, env.players);
-        let pc = Vec2::new(p.x + (p.width / 2) as f32, p.y + (p.height / 2) as f32);
+        let pc = Vec2::new(p.x + p.width as f32 / 2.0, p.y + p.height as f32 / 2.0);
         let p_bottom = p.y + p.height as f32;
         let sighted = crate::projectile::can_hit_line(
             env.world, center.x, center.y, 0.0, 0.0, pc.x, pc.y, 0.0, 0.0,
@@ -544,7 +550,7 @@ pub fn style121_step(npc: &mut Npc, env: &mut Style121Env<'_>) -> Style121Outcom
                         if npc.ai[0] == 4.0 {
                             npc.ai[2] = 1.0;
                             let pc =
-                                Vec2::new(p.x + (p.width / 2) as f32, p.y + (p.height / 2) as f32);
+                                Vec2::new(p.x + p.width as f32 / 2.0, p.y + p.height as f32 / 2.0);
                             let p_bottom = p.y + p.height as f32;
                             let bottom = npc.y + h;
                             if p.active
@@ -856,7 +862,7 @@ pub fn style121_step(npc: &mut Npc, env: &mut Style121Env<'_>) -> Style121Outcom
                         }
                     }
                     let p = target_of(npc, env.players);
-                    let pc = Vec2::new(p.x + (p.width / 2) as f32, p.y + (p.height / 2) as f32);
+                    let pc = Vec2::new(p.x + p.width as f32 / 2.0, p.y + p.height as f32 / 2.0);
                     let mut aim = center;
                     if !p.dead && p.active && (center.x - pc.x).abs() / 16.0 <= range as f32 {
                         aim = pc;
@@ -954,7 +960,9 @@ pub fn style121_step(npc: &mut Npc, env: &mut Style121Env<'_>) -> Style121Outcom
                     d.no_gravity = true;
                     d.alpha = 250;
                     d.velocity = vel;
-                    // `customData = this` — the dropped field.
+                    // `customData = this` (`NPC.cs:46294`): the type-31 NPC
+                    // follower reads `Dust::custom_npc` (`Dust.cs:1352-1371`).
+                    d.custom_npc = Some(npc.slot);
                 }
                 if phase2 {
                     queen_fly_movement(npc, env, &mut out);
@@ -1482,6 +1490,41 @@ mod tests {
     // `npc_findframe_extra7k` port (`FindFrameExtra7kKind::QueenSlimeBoss`),
     // whose witnesses pin every phase/cycle (`f26s7k_the_boss_*`); the
     // local duplicate this module carried was removed (a04-s063-4/-s064-3).
+
+    /// `NPC.cs:46288-46294` — the state-5 orbit dust sets `customData = this`:
+    /// the tag rides `Dust::custom_npc` (the type-31 NPC follower,
+    /// `Dust.cs:1352-1371`).
+    #[test]
+    fn w4_d33_s121_the_orbit_dust_carries_the_npc_follow_tag() {
+        let w = air();
+        let mut pool = DustPool::new();
+        let mut gore = GorePool::new();
+        let c = spawn_ctx();
+        let players = [cand(300.0, 100.0)];
+        let mut rng = UnifiedRandom::new(121);
+        let mut n = queen(100.0, 100.0);
+        n.slot = 5;
+        n.ai[0] = 5.0;
+        n.ai[1] = 1.0;
+        n.ai[2] = 0.0;
+        let mut env = Style121Env {
+            world: &w,
+            dust: &mut pool,
+            dust_ctx: &c,
+            gore: &mut gore,
+            rng: &mut rng,
+            players: &players,
+            net_mode: 0,
+            get_good_world: false,
+            ticker: 7,
+        };
+        let _ = style121_step(&mut n, &mut env);
+        let d = pool.slot(tr_core::particles::DUST_SENTINEL);
+        assert_eq!(d.custom_npc, Some(5), "customData = this (`NPC.cs:46294`)");
+        assert!(d.no_gravity);
+        assert_eq!(d.alpha, 250);
+        assert_eq!(d.dust_type, 31);
+    }
 
     /// The full-pool stream parity: 40 ticks on the REAL dust ctx must
     /// match a cloned twin bit-for-bit (the style101 twin precedent).

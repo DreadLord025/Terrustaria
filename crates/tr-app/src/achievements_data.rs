@@ -1,11 +1,11 @@
 //! The full achievement registry — `AchievementInitializer.Load`
-//! (`Initializers/AchievementInitializer.cs:13-441`) transcribed row by row:
+//! (`Initializers/AchievementInitializer.cs:16-443`) transcribed row by row:
 //! every `new Achievement("NAME")` with its `AddCondition` calls, the
-//! `RegisterIconIndex` pass (`:445-582`) and the `RegisterAchievementCategory`
-//! pass (`:584-736`). Data only; the runtime lives in [`crate::achievements`].
+//! `RegisterIconIndex` pass (`:444-581`) and the `RegisterAchievementCategory`
+//! pass (`:582-721`). Data only; the runtime lives in [`crate::achievements`].
 //!
 //! The rows keep the initializer's construction order — `Achievement.Id` is
-//! assigned in that order (`Achievement.cs:17`) and `UIAchievementListItem.
+//! assigned in that order (`Achievement.cs:23`) and `UIAchievementListItem.
 //! CompareTo` sorts the menu list by it, while the icon index has its own
 //! order (e.g. `BENCHED` is constructed second but carries icon 88).
 //!
@@ -20,7 +20,7 @@
 use crate::achievements::Category;
 
 /// `Achievement.UseTrackerFromCondition(name)` / `UseConditionsCompletedTracker()`
-/// (`Achievement.cs:34-48`).
+/// (`Achievement.cs:116-129`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tracker {
     /// `UseConditionsCompletedTracker` — `(completed, conditions count)`
@@ -32,7 +32,7 @@ pub enum Tracker {
 }
 
 /// One `AddCondition` call, in the initializer's shape
-/// (`AchievementInitializer.cs:16-441`).
+/// (`AchievementInitializer.cs:16-443`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Cond {
     /// `NPCKilledCondition.Create(id)` — the net id is a C# `short`, so the
@@ -51,7 +51,7 @@ pub enum Cond {
     /// `ItemCraftCondition.Create(id)`.
     Craft(u16),
     /// `ItemCraftCondition.Create(id, …)` — `BENCHED` expands
-    /// `ItemID.Sets.Workbenches` (`ItemID.cs:1375-1384`, 44 workbenches).
+    /// `ItemID.Sets.Workbenches` (`ItemID.cs:1204-1211`, 44 workbenches).
     Crafts(&'static [u16]),
     /// `ProgressionEventCondition.Create(id)`.
     Progression(u32),
@@ -292,7 +292,7 @@ pub const ROWS: &[Row] = &[
 			// `Create(125, 126)` — one condition for the two Retinazer eyes.
 			Cond::Npcs(&[125, 126]),
 			// `CreateMany(127, 134)` — one condition per id
-			// (`NPCKilledCondition.cs:70-79`).
+			// (`NPCKilledCondition.cs:69-77`).
 			Cond::Npc(127),
 			Cond::Npc(134),
 		],
@@ -540,7 +540,7 @@ pub const ROWS: &[Row] = &[
 		conditions: &[
 			// `CreateMany(-5, -6, 1, 81, 71, -3, 147, 138, -10, 50, 59, 16,
 			// -7, 244, -8, -1, -2, 184, 204, 225, -9, 141)` — one condition per
-			// gel-family id (`NPCKilledCondition.cs:70-79`).
+			// gel-family id (`NPCKilledCondition.cs:69-77`).
 			Cond::Npc(-5),
 			Cond::Npc(-6),
 			Cond::Npc(1),
@@ -1265,7 +1265,7 @@ mod tests {
     /// every row's condition count and full `AddCondition`/`AddConditions`
     /// argument list, with the four `CreateMany` calls already expanded
     /// (`NPCKilledCondition.cs:69-77`: one condition per id). `BENCHED`'s
-    /// `ItemID.Sets.Workbenches` is expanded from `ItemID.cs:1375-1421`.
+    /// `ItemID.Sets.Workbenches` is expanded from `ItemID.cs:1204-1211`.
     /// The test below compares this against `ROWS` entry by entry, so a
     /// folded or dropped condition (the old "139 of 180" lossy-`CreateMany`
     /// bug class) fails the build's test pass.

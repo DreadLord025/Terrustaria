@@ -1,5 +1,5 @@
 //! The resource-pack list card — W4-d83 (research/18b row 47):
-//! `UIResourcePack` (`GameContent/UI/Elements/UIResourcePack.cs:10-142`),
+//! `UIResourcePack` (`GameContent/UI/Elements/UIResourcePack.cs:10-134`),
 //! the `UIPanel` subclass the resource-packs screen lists. The port carries
 //! the static colour pairs, the fixed 102 px sizing, the `BuildChildren`
 //! vertical layout walk and the icon/workshop-badge geometry; the panel
@@ -21,17 +21,17 @@ pub const HEIGHT: f32 = 102.0;
 /// `MIN_WIDTH` (`:22`) — MinWidth 102, Width 100% (`:49-50`).
 pub const MIN_WIDTH: f32 = 102.0;
 
-/// `DefaultBackgroundColor` (`:137`): `new Color(26, 40, 89) * 0.8f` —
+/// `DefaultBackgroundColor` (`:24`): `new Color(26, 40, 89) * 0.8f` —
 /// XNA truncates every channel incl. alpha (255 * 0.8 = 204).
 pub const DEFAULT_BACKGROUND: [u8; 4] = [20, 32, 71, 204];
-/// `DefaultBorderColor` (`:138`): `new Color(13, 20, 44) * 0.8f`.
+/// `DefaultBorderColor` (`:26`): `new Color(13, 20, 44) * 0.8f`.
 pub const DEFAULT_BORDER: [u8; 4] = [10, 16, 35, 204];
-/// `HoverBackgroundColor` (`:139`): `new Color(46, 60, 119)` — opaque.
+/// `HoverBackgroundColor` (`:28`): `new Color(46, 60, 119)` — opaque.
 pub const HOVER_BACKGROUND: [u8; 4] = [46, 60, 119, 255];
-/// `HoverBorderColor` (`:140`): `new Color(20, 30, 56)`.
+/// `HoverBorderColor` (`:30`): `new Color(20, 30, 56)`.
 pub const HOVER_BORDER: [u8; 4] = [20, 30, 56, 255];
 
-/// `UIResourcePack` (`UIResourcePack.cs:10-142`), research/18b row 47
+/// `UIResourcePack` (`UIResourcePack.cs:10-134`), research/18b row 47
 /// (W4-d83): the pack card's state — the hover colour swap and the sort
 /// order. The pack itself (name/author/icon/branding) is the caller's data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,7 +143,7 @@ pub fn pack_child_layout(
 mod tests {
     use super::*;
 
-    /// The static colours (`UIResourcePack.cs:135-141`): the defaults are
+    /// The static colours (`UIResourcePack.cs:24-30`): the defaults are
     /// the `* 0.8f` truncation (alpha included: 255*0.8 = 204), the hover
     /// pair opaque; the swap round-trips.
     #[test]

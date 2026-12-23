@@ -47,8 +47,8 @@
 //!   resets the count, so the `renderCount == 3` gate sees the C# value),
 //!   writing through [`MapLightExport`] — the `Main.mapTime/mapEnabled`
 //!   counters, the `Main.Map` tile array and the `Main.updateMap` rect. The
-//!   `Main.mapDelay` countdown (`Main.cs:229`, static ctor `= 2` at
-//!   `:66504`, world-load re-arm `WorldGen.cs:6947`) lives on the engine;
+//!   `Main.mapDelay` countdown (`Main.cs:232`, static initial `= 2`,
+//!   world-load re-arm `WorldGen.cs:6947`) lives on the engine;
 //!   the frame driver resets it via [`LegacyLighting::reset_map_delay`] on
 //!   world entry. The frame driver attaches the export only while a legacy
 //!   mode is active; the modern path keeps `LightingEngine.ExportToMiniMap`
@@ -1416,10 +1416,11 @@ fn legacy_mask(tile: &crate::tile::Tile, invisible_block: bool, draw_invisible: 
 /// after E1-6 — and the hell gate is `Main.UnderworldLayer = maxTilesY - 200`
 /// (`Main.cs:2790`). The per-type arms are the shared `tile_light` port.
 ///
-/// The C# `Main.tileNoSunLight` base rule is the `Main.cs:8387-8395` sweep,
+/// The C# `Main.tileNoSunLight` base rule is the `Main.cs:8673-8681` sweep,
 /// which runs in `Initialize_TileAndNPCData2` AFTER `Initialize_TileAndNPCData1`
-/// (`:6609-6610`), so it sees the final `tileSolid` table; the `:8396-8411`
-/// clears are the only post-sweep transparent solids. The shared
+/// (`:6894-6895`), so it sees the final `tileSolid` table; the `:8682-8697`
+/// (and Data2's later `:10270`/`:10272-10281`) clears are the only post-sweep
+/// transparent solids. The shared
 /// [`tile_light::tile_no_sun_light`] predicate is the one copy of that rule.
 fn sun_blocked(kind: u16) -> bool {
     tile_light::tile_no_sun_light(kind)
@@ -1452,9 +1453,9 @@ fn legacy_seed(
     c
 }
 
-/// One swipe pass — `doColors_Mode1_Swipe` (`:1192-1271`, White),
-/// `doColors_Mode2_Swipe` (`:1273-1329`, Retro) and `doColors_Mode3_Swipe`
-/// (`:1331-1435`, Trippy). The forward sweep runs `[in1s, in1e)` then the
+/// One swipe pass — `doColors_Mode1_Swipe` (`:1248-1327`, White),
+/// `doColors_Mode2_Swipe` (`:1329-1396`, Retro) and `doColors_Mode3_Swipe`
+/// (`:1398-1516`, Trippy). The forward sweep runs `[in1s, in1e)` then the
 /// backward sweep `[in2s, in2e)` with step -1, per outer index. The C#
 /// `try/catch` abort semantics: an out-of-bounds inner index ends the whole
 /// pass (see the module note on the single sequential chunk).
@@ -1498,8 +1499,8 @@ fn swipe_pass(
                 let i = idx(outer, j);
                 match mode {
                     2 => {
-                        // Retro: subtractive falloff, no neighbour gate
-                        // (`:1302-1315`).
+                        // Retro (Mode2 1329-1396): subtractive falloff, no
+                        // neighbour gate (`:1356-1383`).
                         let s = &mut states[i];
                         if s.r2 > carry[0] {
                             carry[0] = s.r2;
@@ -1521,11 +1522,12 @@ fn swipe_pass(
                         };
                     }
                     3 => {
-                        // Trippy: per-channel subtractive falloff with the
-                        // `<= 0` done gate (`:1362-1421`). The StopLight
-                        // subtraction is ADDITIVE to the channel's own decay
-                        // (`:1379-1383`), and the B channel has no wet arm
-                        // (`:1421`) — both C# quirks kept.
+                        // Trippy (Mode3 1398-1516): per-channel subtractive
+                        // falloff with the `<= 0` done gate (`:1427-1503`).
+                        // The StopLight subtraction is ADDITIVE to the
+                        // channel's own decay (`:1446-1448`/`:1498-1500`),
+                        // and the B channel has no wet arm (`:1502`) — both
+                        // C# quirks kept.
                         let s = &mut states[i];
                         for c in 0..3 {
                             let v = match c {
@@ -1555,9 +1557,9 @@ fn swipe_pass(
                         }
                     }
                     _ => {
-                        // White (Mode 1): the R2 luminance channel only
-                        // (`:1222-1257`). Mode 0 falls through here — it is
-                        // unreachable through the selector.
+                        // White (Mode 1, 1248-1327): the R2 luminance channel
+                        // only (`:1254-1322`). Mode 0 falls through here — it
+                        // is unreachable through the selector.
                         let s = &mut states[i];
                         if s.r2 > carry[0] {
                             carry[0] = s.r2;
@@ -1576,7 +1578,7 @@ fn swipe_pass(
                             }
                         }
                         // The neighbour gate reads `array[j+step].R2`
-                        // (`:1238`) — out of bounds aborts AFTER the raise.
+                        // (`:1294`) — out of bounds aborts AFTER the raise.
                         let nj = j + step;
                         if nj < 0 || nj >= len {
                             return;
@@ -1892,24 +1894,24 @@ mod tests {
         }
     }
 
-    /// B2-1 review correction: the C# sweep (`Main.cs:8387-8395`) lives in
+    /// B2-1 review correction: the C# sweep (`Main.cs:8673-8681`) lives in
     /// `Initialize_TileAndNPCData2`, which runs AFTER `Initialize_TileAndNPCData1`
-    /// (`:6609-6610`). The 255-268 / 435-439 / 727-732 `tileSolid` loops are in
+    /// (`:6894-6895`). The 255-268 / 435-439 / 727-732 `tileSolid` loops are in
     /// Data1, so the sweep sees them and marks them no-sun; the Data1
-    /// `tileNoSunLight[427]/[435..439] = false` lines (`:9984,9994`) are
-    /// overwritten. Only the post-sweep clears (`:8396-8411`) transmit sun.
+    /// `tileNoSunLight[427]/[435..439] = false` lines (`:10270`, `:10280`) are
+    /// overwritten. Only the post-sweep clears (`:8682-8697`) transmit sun.
     #[test]
     fn b2_1_call_order_sweep_marks_loop_solids_no_sun() {
         for kind in 255..=268 {
-            assert!(sun_blocked(kind), "gemspark {kind} is swept no-sun (:10336)");
+            assert!(sun_blocked(kind), "gemspark {kind} is swept no-sun (:8673-8681)");
         }
         for kind in 435..=439 {
-            assert!(sun_blocked(kind), "team platform {kind} is swept no-sun (:9990)");
+            assert!(sun_blocked(kind), "team platform {kind} is swept no-sun (:8673-8681)");
         }
         for kind in 727..=732 {
-            assert!(sun_blocked(kind), "team block {kind} is swept no-sun (:9972)");
+            assert!(sun_blocked(kind), "team block {kind} is swept no-sun (:8673-8681)");
         }
-        assert!(sun_blocked(427), "427's :9984 clear is overwritten by the sweep");
+        assert!(sun_blocked(427), "427's :10270 clear is overwritten by the sweep");
         assert!(sun_blocked(1), "ordinary dirt is a sweep-time solid");
         assert!(sun_blocked(53), "sand is a sweep-time solid");
         for kind in [
@@ -1921,7 +1923,7 @@ mod tests {
     }
 
     /// BUG-27: `Main.tileNoSunLight` starts TRUE for every `Main.tileSolid`
-    /// type at the `Main.cs:8387-8395` sweep before the post-sweep clears.
+    /// type at the `Main.cs:8673-8681` sweep before the post-sweep clears.
     /// The generated `TILE_NO_SUN_LIGHT` carries only the override lines, so
     /// `tile_light::tile_no_sun_light` adds the final `TILE_SOLID` base;
     /// otherwise a buried sand cell (and every above-surface block) takes full
@@ -1973,7 +1975,7 @@ mod tests {
     }
 
     /// E1-8: one scanner serves both engines, so `ApplySurfaceLight`'s
-    /// hidden-Echo exemption (`TileLightScanner.cs:3149`: an
+    /// hidden-Echo exemption (`TileLightScanner.cs:3170`: an
     /// `invisibleBlock() && !_drawInvisibleWalls` solid passes the no-sun gate
     /// when its four neighbours are dry) must reach the legacy seed too. The
     /// old `full_solid` veto skipped the helper for every solid and made the
@@ -2061,9 +2063,10 @@ mod tests {
         // branch (`:598`) from `num4` (already `-= num`). A rightward camera
         // move (num in 1..16) must still publish the rightmost columns in
         // Trippy (the only reachable _rgb legacy mode); the flattened bound
-        // left them stale. Drive a cycle, shift the camera right 3 tiles,
-        // run another cycle, and assert the presented area is fully fresh
-        // (no stale zero column at the right edge that GetColor expands into).
+        // left them stale. The pre-render (which latches `_scrX`, `:845`) must
+        // run at the OLD camera and the count-2 copy (`:541`) at the SHIFTED
+        // one so num is 3 at the copy — passing `shifted` on every call
+        // re-anchors scr_x and yields num = 0 (the vacuous shape).
         let w = torch_world();
         let mut engine = LegacyLighting::new(LightMode::Trippy);
         run_cycle(&mut engine, &w, &LegacyInputs::default());
@@ -2071,17 +2074,59 @@ mod tests {
         let shifted = [pos[0] + 3.0 * 16.0, pos[1]];
         let params = LightParams::default();
         let inputs = LegacyInputs::default();
-        let mut prerendered = false;
-        for _ in 0..32 {
-            engine.process_area(&w, shifted, size, &params, &inputs, &[], None);
+        // Drive the OLD camera through counts 3, 4, 5 into the next
+        // PreRenderPhase (count 0), which latches scr_x at the old position.
+        for _ in 0..8 {
+            engine.process_area(&w, pos, size, &params, &inputs, &[], None);
             if engine.render_count == 0 {
-                prerendered = true;
-            }
-            if prerendered && engine.render_count == 2 {
                 break;
             }
         }
-        assert!(prerendered && engine.render_count == 2, "shifted cycle published");
+        assert_eq!(engine.render_count, 0, "pre-render latched the old camera");
+        // Count-1 frame still at the old camera.
+        engine.process_area(&w, pos, size, &params, &inputs, &[], None);
+        assert_eq!(engine.render_count, 1, "count-1 frame");
+        // Arm the working set at state columns 66..=68 with values above any
+        // sunlit carry (pass 3's swipes keep them), and zero the presented
+        // columns 63..=65 that a flattened non-RGB bound would leave stale.
+        let ly = 48 - engine.expanded[2];
+        let sh = engine.sh;
+        for (k, i) in (66..=68).enumerate() {
+            let s = &mut engine.states[(i * sh + ly) as usize];
+            s.r2 = 2.0 + 2.0 * k as f32;
+            s.g2 = 2.5 + 0.1 * k as f32;
+            s.b2 = 3.0 + 0.1 * k as f32;
+        }
+        for i in 63..=65 {
+            let s = &mut engine.states[(i * sh + ly) as usize];
+            s.r = 0.0;
+            s.g = 0.0;
+            s.b = 0.0;
+        }
+        // Count-2 copy frame with the shifted camera: num = 41 - 38 = 3.
+        engine.process_area(&w, shifted, size, &params, &inputs, &[], None);
+        assert_eq!(engine.render_count, 2, "copy frame");
+        assert_eq!(
+            (shifted[0] / 16.0).floor() as i32 - engine.scr_x,
+            3,
+            "the copy must see a non-zero num"
+        );
+        // The RGB bound (`:573`) publishes i = 63, 64, 65 from src i + 3 =
+        // 66, 67, 68; a flattened non-RGB bound (`:598`) stops at i = 63 and
+        // leaves the zeroed presented columns stale.
+        let left = engine.expanded[0];
+        for (k, i) in (63..=65).enumerate() {
+            let got = engine.get_color(left + i, 48);
+            assert_eq!(
+                got,
+                [
+                    2.0 + 2.0 * k as f32,
+                    2.5 + 0.1 * k as f32,
+                    3.0 + 0.1 * k as f32
+                ],
+                "right-edge column {i} must be published from the working set"
+            );
+        }
         // The torch seed must still be presented after the shift (it sits
         // inside the expanded rect), and the column immediately right of the
         // seed must carry the subtracted fresh value, not a stale zero.
@@ -2115,7 +2160,7 @@ mod tests {
         run_cycle(&mut engine, &w, &LegacyInputs::default());
         let white = engine.get_color(49, 48);
         assert!(white[0] > 0.0);
-        // NextLightMode (`Lighting.cs:165-173`): the setter resets the count
+        // NextLightMode (`Lighting.cs:169-177`): the setter resets the count
         // and Clear zeroes the presented values.
         engine.set_mode(LightMode::Retro);
         engine.clear();
@@ -2387,7 +2432,7 @@ mod tests {
         // `ProcessArea` `:334-358`: a fresh engine (count 99) pre-renders on
         // call 1 (count 0); the shift branch (`else if`, any count != 2 with
         // a camera anchor) runs from call 2. `mapDelay` starts 2
-        // (`Main.cs:66504`) and counts down on calls 2/4; the export gate
+        // (`Main.cs:232`) and counts down on calls 2/4; the export gate
         // additionally needs `renderCount == 3`, so the first export fires
         // on call 9 (the first count-3 frame after the delay expired). With
         // `mapTimeMax = 0` the re-arm keeps the gate open, so call 14 (count

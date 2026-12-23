@@ -447,11 +447,9 @@ pub fn push_favor_drop(
     );
     // `Item.cs:41949-41952` — ReserveForLocalPlayer sets the monster-grab clock.
     drop.apply_enemy_grab_delay();
-    items.push(drop);
-    // The port's 300-drop overflow guard (the `spawn_item_drop_px` tail).
-    if items.len() > 300 {
-        items.remove(0);
-    }
+    // `Item.cs:41912`/`:41966-42027` — spawn through the 400-slot pool
+    // (`PickAnItemSlotToSpawnItemOn`), never a destructive FIFO drop.
+    crate::world_sim::items::push_world_drop(items, drop);
 }
 
 /// The world_sim drain — called right after `p.update_with_grapple` inside
@@ -492,11 +490,15 @@ pub fn drain_pending(
     // `ai[0]`/`ai[1]` re-writes (`:18002-18003` — the same values the
     // spawn arguments carry) + `netUpdate = true` (`:18004`).
     if let Some(launch) = pending.launch {
+        // `Projectile.cs:10943-10944` — the X/Y overload subtracts half the
+        // projectile size; the 949 is 4×4 (`:9002-9005`).
+        let d = crate::projectile::proj_data(TORCH_GOD_PROJECTILE);
+        let (hw, hh) = d.map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
         if let Some(slot) = projectiles.spawn_with_data_ai_owned(
             TORCH_GOD_PROJECTILE,
             local_owner,
-            launch.x,
-            launch.y,
+            launch.x - hw,
+            launch.y - hh,
             launch.vx,
             launch.vy,
             launch.damage,
@@ -859,9 +861,9 @@ mod tests {
     }
 
     #[test]
-    fn w4_f33_the_trigger_gates_match_player_cs_18066() {
-        // cooldown 0, !unlocked, >100 torches, !running, below surface,
-        // no favor — every gate must hold.
+    fn w4_f33_the_trigger_gates_match_player_cs_18167() {
+        // `Player.cs:18167-18188` — cooldown 0, !unlocked, >100 torches,
+        // !running, below surface, no favor — every gate must hold.
         let mut luck = LuckState { nearby_torches: 101, ..Default::default() };
         let mut state = TorchGodState::default();
         let mut buffs = crate::buffs::BuffSlots::default();
@@ -876,16 +878,22 @@ mod tests {
         torch_god_trigger_check(&mut ctx, &luck, 200.0);
         assert!(state.happy_fun_torch_time);
         assert_eq!(state.number_of_torch_attacks_made, 0);
-        // Each gate blocks: exactly 100 torches...
-        let cases: [(bool, bool, i32, i32, f32); 5] = [
-            (true, false, 101, 0, POS_Y),  // unlocked
-            (false, true, 101, 0, POS_Y),  // has favor
-            (false, false, 100, 0, POS_Y), // not > 100
-            (false, false, 101, 1, POS_Y), // cooldown
-            (false, false, 101, 0, 100.0), // above surface
+        // Each gate blocks: exactly 100 torches, already running, ...
+        let cases: [(bool, bool, i32, i32, f32, bool); 6] = [
+            (true, false, 101, 0, POS_Y, false),  // unlocked
+            (false, true, 101, 0, POS_Y, false),  // has favor
+            (false, false, 100, 0, POS_Y, false), // not > 100
+            (false, false, 101, 1, POS_Y, false), // cooldown
+            (false, false, 101, 0, 100.0, false), // above surface
+            (false, false, 101, 0, POS_Y, true),  // already running
         ];
-        for (unlocked, favor, torches, cooldown, y) in cases {
-            let mut state = TorchGodState { torch_god_cooldown: cooldown, ..Default::default() };
+        for (unlocked, favor, torches, cooldown, y, happy) in cases {
+            let mut state = TorchGodState {
+                torch_god_cooldown: cooldown,
+                happy_fun_torch_time: happy,
+                number_of_torch_attacks_made: 7,
+                ..Default::default()
+            };
             let mut buffs = crate::buffs::BuffSlots::default();
             luck.nearby_torches = torches;
             let mut ctx = TorchGodEventCtx {
@@ -897,7 +905,11 @@ mod tests {
                 difficulty: 1.0,
             };
             torch_god_trigger_check(&mut ctx, &luck, 200.0);
-            assert!(!state.happy_fun_torch_time, "gate ({unlocked},{favor},{torches},{cooldown},{y})");
+            assert_eq!(
+                state.happy_fun_torch_time, happy,
+                "gate ({unlocked},{favor},{torches},{cooldown},{y},{happy})"
+            );
+            assert_eq!(state.number_of_torch_attacks_made, 7, "attacks untouched");
         }
     }
 

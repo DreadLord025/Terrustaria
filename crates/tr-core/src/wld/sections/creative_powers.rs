@@ -116,6 +116,12 @@ const TIME_RATE_MAX: f32 = 24.0;
 /// (`tr_app::creative::difficulty_strength_from_cache` delegates here so
 /// the wire and the UI derive the same strength).
 pub fn difficulty_strength_from_cache(cache: f32) -> f32 {
+    // C# `Math.Round(double.NaN)` is NaN and the `/ 20f` keeps it NaN
+    // (`CreativePowers.cs:1025-1034`); `round_bankers` folds NaN to 0 through
+    // its saturating `as i64` cast, so a NaN cache stays NaN here.
+    if cache.is_nan() {
+        return f32::NAN;
+    }
     let strength = if cache <= 0.33 {
         remap(cache, 0.0, 0.33, 0.5, 1.0)
     } else {

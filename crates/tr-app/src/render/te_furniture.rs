@@ -61,8 +61,9 @@
 //!   `invis = true` is exempt from `Player.ShouldNotDraw`
 //!   (`Player.cs:3989-4003`, `isDisplayDollOrInanimate`), so the caller
 //!   reproduces the transparent body/head by keeping only the helmet layer.
-//! * The anchor tile's paint/fullbright set (`TEDisplayDoll.cs:495-496`) has
-//!   no port paint shader or `Player.isFullbright` field (ANALYSIS).
+//! * The anchor tile's paint/fullbright set (`TEDisplayDoll.cs:495-496`) is
+//!   applied to the doll's synthetic player (`Player.isFullbright` /
+//!   `Player.skinDyePacked`, `DYE_TILE_PAINT | paint`).
 //! * The dummy projectile `ai[]` writes inside `AI_DisplayDoll` (the 301
 //!   `ai[0] = -1000f`, `Projectile.cs:22869-22872`; the Zenith `ai[0] =
 //!   1000f`, `:23097-23099`; the Laser Drill 445 `ai[2] = -1000f`,
@@ -2504,6 +2505,12 @@ fn p_reset_doll(
     let misc_def = misc
         .filter(|i| !i.is_air())
         .and_then(|i| crate::registry::get(i.kind));
+    // `Item.Prefix` (`Item.cs:571-578`) mutates the doll's live item instance
+    // (`TEDisplayDoll.cs:347-348`), so `useAnimation`/`useTime` are the
+    // PREFIXED stats (`spd` multiplier).
+    let misc_prefixed = misc
+        .filter(|i| !i.is_air())
+        .and_then(|i| crate::prefix::prefixed_stats(i.kind, i.prefix as u16));
     let use_style = misc_def.map_or(0, |d| d.use_style);
     let hold_style = misc_def.map_or(0, |d| d.hold_style);
     let item_animation = doll.item_animation;
@@ -2536,10 +2543,16 @@ fn p_reset_doll(
         },
         swing_anim: item_animation as f32 / 60.0,
         swing_anim_max: item_animation_max as f32 / 60.0,
-        // `Item.useAnimation` (`Item.cs:150`), not the live counter: the
-        // style-13 rhythm base reads it.
-        use_animation: misc_def.map_or(0, |d| i32::from(d.use_animation)),
-        use_time_ticks: misc_def.map_or(0, |d| i32::from(d.use_time)),
+        // `Item.useAnimation`/`useTime` (`Item.cs:150`, prefixed `:572-575`),
+        // not the live counter: the style-13 rhythm base reads them.
+        use_animation: misc_prefixed.map_or_else(
+            || misc_def.map_or(0, |d| i32::from(d.use_animation)),
+            |s| s.use_animation,
+        ),
+        use_time_ticks: misc_prefixed.map_or_else(
+            || misc_def.map_or(0, |d| i32::from(d.use_time)),
+            |s| s.use_time,
+        ),
         item_rotation: doll.item_rotation,
         aim_relative: doll.item_rotation * doll.direction as f32,
         hold_style_dry: true,
@@ -2576,6 +2589,10 @@ fn p_reset_hat(p: &mut Player, pos: [f32; 2], direction: i32, _skip: bool) {
     p.invis = false;
     // `TEHatRack.cs:174`: `dollPlayer.isDisplayDollOrInanimate = true`.
     p.is_display_doll_or_inanimate = true;
+    // The rack has no anchor-tile paint/fullbright write (`TEDisplayDoll.cs:
+    // 495-496` only); clear the recycled doll's values.
+    p.is_fullbright = false;
+    p.skin_dye_packed = 0;
     p.item_rotation = 0.0;
     p.frame_inputs.item_rotation = 0.0;
     p.frame_inputs.swing_anim = 0.0;
@@ -3009,7 +3026,24 @@ fn doll_layers_at(
                     };
                     (i.kind, frac, i.prefix as u16)
                 });
+                // `TEDisplayDoll.cs:364` -> `Player.DisplayDollUpdate`
+                // (`Player.cs:36061-36067`) -> `UpdateMiscCounter`
+                // (`Player.cs:29538-29545`): the doll player's 0..299 counter
+                // advances once per non-paused draw (the spawn default stayed
+                // 0, freezing `CalculateFrameFromMiscCounter`).
+                base.misc_counter = ((cx.anim_time.max(0.0) * 60.0) as u32) % 300;
                 p_reset_doll(base, &doll, misc.as_ref(), equip, dye, cx.world);
+                // `TEDisplayDoll.cs:495-496`: the anchor tile's Glow coating and
+                // paint. `isFullbright` forces the doll's light samples to
+                // White (`PlayerDrawSet.cs:915-928`); `skinDyePacked` reruns the
+                // skin layers through the tile-paint pass (`DYE_TILE_PAINT |
+                // paint`, `PlayerDrawHelper.cs:53-57`).
+                base.is_fullbright = tile.fullbright_block();
+                base.skin_dye_packed = if tile.paint() != 0 {
+                    tr_render::sprite::DYE_TILE_PAINT | u32::from(tile.paint())
+                } else {
+                    0
+                };
                 let assets = match &doll_assets {
                     Some((male, female)) => if doll.male { male } else { female },
                     None => cx.player_assets,
@@ -3056,7 +3090,14 @@ fn doll_layers_at(
                         body_frame_row: base.body_frame,
                         grav_dir: 1.0,
                         misc_counter: base.misc_counter,
-                        mount_player_offset: 0,
+                        // `Player.cs:4220` `mount.PlayerOffset / 2 + 4` in
+                        // `RotatedRelativePoint`: the live mount's per-frame
+                        // `PlayerOffset` (0 when unmounted).
+                        mount_player_offset: if base.mount.is_active() {
+                            base.mount.player_offset()
+                        } else {
+                            0
+                        },
                         sitting: doll.sitting,
                         seat_y_offset: base.seat_y_offset,
                         width: base.width,
@@ -3097,7 +3138,19 @@ fn doll_layers_at(
                                 )
                         },
                     );
-                    let wspeed = misc_def.map_or(0.0, |d| d.shoot_speed);
+                    // `Item.Prefix` (`Item.cs:571-579`) mutates the doll's live
+                    // item instance, so `shootSpeed` is the PREFIXED stat
+                    // (`shtspd` multiplier) like the scale above.
+                    let wspeed = misc.as_ref().map_or_else(
+                        || 0.0,
+                        |i| {
+                            crate::prefix::prefixed_stats(i.kind as u16, i.prefix as u16)
+                                .map_or_else(
+                                    || misc_def.map_or(0.0, |d| d.shoot_speed),
+                                    |s| s.shoot_speed,
+                                )
+                        },
+                    );
                     defaults.and_then(|defaults| {
                         let up = supported_use_poses(key)
                             .iter()
@@ -4316,6 +4369,29 @@ mod tests {
             .find(|l| l.part == PlayerPart::TorsoSkin)
             .expect("the torso skin layer");
         assert_eq!(torso.pos, [156.0, 310.0]);
+    }
+
+    #[test]
+    fn the_doll_applies_the_anchor_tiles_paint_and_fullbright() {
+        // `TEDisplayDoll.cs:495-496`: `dollPlayer.isFullbright =
+        // tileSafely.fullbrightBlock()` and `skinDyePacked = PackShader(
+        // tileSafely.color(), TilePaintID)`; `PlayerDrawSet.cs:915-928` forces
+        // the fullbright colours to White.
+        let (mut w, _id) = te_world(470, TeKind::DisplayDoll, 0);
+        let i = w.index(10, 20);
+        w.tiles[i].set_paint(5);
+        w.tiles[i].flags |= tr_core::tile::FLAG_FULLBRIGHT;
+        let l = Lookups::default();
+        let a = test_assets();
+        let light = LightMap::default();
+        let st = style();
+        let layers = doll_layers(&draw_ctx(&w, &l, &a, &light, &st));
+        let skin = layers
+            .iter()
+            .find(|l| l.part == PlayerPart::TorsoSkin)
+            .expect("the torso skin layer");
+        assert_eq!(skin.dye, tr_render::sprite::DYE_TILE_PAINT | 5);
+        assert_eq!(&skin.color[0..3], &[1.0, 1.0, 1.0], "fullbright White");
     }
 
     #[test]

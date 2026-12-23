@@ -497,7 +497,7 @@ pub enum WallBreak {
 pub fn kill_wall(world: &mut World, x: i32, y: i32, fail: bool) -> Option<WallBreak> {
     kill_wall_apply(world, x, y, fail, |world| {
         let mut rng = world.frame_rng.clone();
-        let record = super::kill::square_tile_frame_record(world, x, y, &mut rng);
+        let record = super::kill::tile_frame_single_record(world, x, y, &mut rng);
         world.frame_rng = rng;
         record
     })
@@ -522,7 +522,7 @@ pub fn kill_wall_with_drops(
     rng: &mut crate::unified_random::UnifiedRandom,
 ) -> Option<(WallBreak, TileKill)> {
     kill_wall_apply(world, x, y, fail, |world| {
-        super::kill::square_tile_frame_record(world, x, y, rng)
+        super::kill::tile_frame_single_record(world, x, y, rng)
     })
 }
 
@@ -612,13 +612,9 @@ fn kill_wall_apply(
     // TileID.Sets.FramesOnKillWall[tile.type]) TileFrame(i, j);`. No
     // `active()` test (W5 F2): the kind survives `active(false)` and
     // `TileFrame` takes its own inactive branch; `TileSet::has` already
-    // bounds-checks `type < TileID.Count`.
-    //
-    // AUDIT 3 c3014 (BLOCKED cross-file): the C# `TileFrame(i, j)` is ONE
-    // cell (resetFrame false, no 3x3 ring, no radius-2 tail), but
-    // `kill::tile_frame_single` is private to `edit/kill.rs`; the tail stays
-    // the `square_tile_frame_record` walk until that file exposes a
-    // single-cell record (`pub(crate) fn tile_frame_single_record`).
+    // bounds-checks `type < TileID.Count`. `TileFrame(i, j)` is the ONE cell
+    // with `resetFrame: false` (no 3x3 ring, no reset roll); the tail's
+    // `tile_frame_single_record` carries the same five-tile edge guard.
     if let Some(cur) = world.tile(x, y).copied() {
         if crate::tiledata::SET_FRAMES_ON_KILL_WALL.has(cur.kind) {
             let r = tail(world);

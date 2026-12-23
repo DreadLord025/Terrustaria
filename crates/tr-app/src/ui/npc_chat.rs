@@ -44,13 +44,14 @@ use crate::npc_chat::{chat_box_height, chat_box_rect};
 pub(crate) fn panel_lines(lookups: &Lookups, chat_text: &str) -> Vec<String> {
     const MAX_LINES: usize = 10; // `TextDisplayCache.cs:27`'s maxLines
     let max_w = crate::npc_chat::CHAT_TEXT_WRAP_WIDTH as f32;
-    text_wrap::wordwrap_string(
+    let (rows, line_amount) = text_wrap::wordwrap_string(
         lookups.ui_font.as_ref(),
         chat_text,
         max_w,
         MAX_LINES,
         crate::lang::active_culture(),
-    )
+    );
+    rows.into_iter().take(line_amount).flatten().collect()
 }
 
 /// `_neededInteractionLines = (int)Math.Ceiling(count / 4f)`

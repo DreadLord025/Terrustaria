@@ -778,8 +778,8 @@ mod tests {
 // the port needs the real hash, not a word list.
 // Storage is a 64-bit bitset beside the classic `SeedFlags` (whose `u16` is
 // the `serializedSeedsSum` mirror and must stay byte-identical, M5-SEED-1).
-// `activeSecretSeedCount` (`WorldGen.cs:425-427`, maintained by
-// `SecretSeed.Enable`/`Disable`) is every `Variations` gate's input and
+// `activeSecretSeedCount` (`WorldGen.cs:415`, maintained by
+// `SecretSeed.Enable`/`Disable` at `:514`/`:531`, methods `:510-534`) is every `Variations` gate's input and
 // counts ONLY the 38 micro objects - the classic options are a separate
 // registry (`WorldGenerationOptions`) and never touch it (A5-1/A10-4):
 // [`active_secret_seed_count`] takes just the micro bitset.
@@ -902,7 +902,7 @@ impl MicroSeedFlags {
         MicroSeedFlags { bits }
     }
 
-    /// `SecretSeed.activeSecretSeedCount`'s micro half (`WorldGen.cs:425-427`)
+    /// `SecretSeed.activeSecretSeedCount`'s micro half (`WorldGen.cs:415`)
     /// - the enabled-seed population the `Variations` thresholds read.
     pub fn count(self) -> u32 {
         self.bits.count_ones()
@@ -1029,8 +1029,8 @@ pub fn to_secret(text: &str) -> String {
     s
 }
 
-/// The registered micro-seed a normalised text unlocks - `SecretSeed.Check`
-/// (`WorldGen.cs:468-481`), the hash comparison over the whole registry (the
+/// The registered micro-seed a normalised text unlocks - `SecretSeed.TryGet`
+/// (`WorldGen.cs:473-496`), the hash comparison over the whole registry (the
 /// registration-order walk, first match wins).
 pub fn micro_seed_for_text(normalised: &str) -> Option<&'static str> {
     if normalised.is_empty() {
@@ -1043,7 +1043,7 @@ pub fn micro_seed_for_text(normalised: &str) -> Option<&'static str> {
         .map(|(id, _)| *id)
 }
 
-/// `SecretSeed.CheckInputForSecretSeed` (`WorldGen.cs:498-525`): the
+/// `SecretSeed.CheckInputForSecretSeed` (`WorldGen.cs:498-508`): the
 /// normalised text, then the hash match. The C# checks its `_plaintext`
 /// session cache first - the port is stateless, so the hash walk plays both
 /// roles (equivalent for the world-creation path, which has no session).
@@ -1063,7 +1063,7 @@ pub fn bit_for_id(id: &str) -> u64 {
 /// The 38 `SecretSeed.Enable` calls of one world-creation entry - the
 /// `|`-split plaintexts `FinishCreatingWorld` joins
 /// (`UIWorldCreation.cs:993`) and `TryParseSecretSeed` re-splits
-/// (`WorldFileData.cs:292-308`).
+/// (`WorldFileData.cs:295-311`).
 pub fn micro_flags_for_texts<'a>(texts: impl IntoIterator<Item = &'a str>) -> MicroSeedFlags {
     let mut flags = MicroSeedFlags::none();
     for text in texts {
@@ -1078,8 +1078,8 @@ pub fn micro_flags_for_texts<'a>(texts: impl IntoIterator<Item = &'a str>) -> Mi
 }
 
 /// `SecretSeed.Variations`'s count gate - `activeSecretSeedCount`
-/// (`WorldGen.cs:425`) is incremented ONLY by `SecretSeed.Enable`/
-/// decremented by `Disable` (`:527-551`) for the 38 micro objects. The nine
+/// (`WorldGen.cs:415`) is incremented ONLY by `SecretSeed.Enable`/
+/// decremented by `Disable` (`:514`/`:531`, methods `:510-534`) for the 38 micro objects. The nine
 /// classic `WorldSeedOption_*` flags are a SEPARATE registry
 /// (`WorldBuilding/WorldGenerationOptions.cs:27-40`) and never touch the
 /// counter, so this takes only the micro bitset (A5-1/A10-4).
@@ -1087,11 +1087,11 @@ pub fn active_secret_seed_count(micro: MicroSeedFlags) -> u32 {
     micro.count()
 }
 
-/// `TryApplyingCopiedSeed`'s final-seed grammar (`WorldFileData.cs:219-274`,
-/// `:292-308`): the joined seed text is `[secret|secret|...|]<base seed text>`
+/// `TryApplyingCopiedSeed`'s final-seed grammar (`WorldFileData.cs:222-277`,
+/// `:295-311`): the joined seed text is `[secret|secret|...|]<base seed text>`
 /// (the classic `serializedSeedsSum` rides its own field, not the text).
 /// Returns the micro flags, the classic flags and the base seed text itself.
-/// `TryParseSecretSeed` (`:292-308`) walks the `|`-separated leading segments
+/// `TryParseSecretSeed` (`:295-311`) walks the `|`-separated leading segments
 /// and STOPS at the first one `CheckInputForSecretSeed` rejects, without
 /// consuming it, so the base is everything from that segment on; a text with
 /// no `|` is entirely base. The four leading `.`-separated paste values
@@ -1112,7 +1112,7 @@ pub fn resolve_seed_text(seed_text: &str) -> (MicroSeedFlags, SeedFlags, String)
     let mut rest = seed_text;
     while let Some(p) = rest.find('|') {
         let Some(id) = check_input_for_secret_seed(&rest[..p]) else {
-            break; // `:302-305` — a non-secret stops the walk unconsumed
+            break; // `:305-308` — a non-secret stops the walk unconsumed
         };
         flags.insert(bit_for_id(id));
         rest = &rest[p + 1..];

@@ -449,7 +449,10 @@ pub(crate) fn draw_capture_entity_tail(
     // (`Main.cs:27936`/`:29204`), not the box centre + gfxOffY. The yoyo
     // string's `gfxOffY` half rides the separate argument.
     let (hand, hand_gfx) = match ents.player {
-        Some(pl) => (Some(pl.mounted_center()), pl.gfx_off_y),
+        Some(pl) => (
+            Some(crate::projectile::Projectile::yoyo_hand_anchor(pl)),
+            pl.gfx_off_y,
+        ),
         None => (None, 0.0),
     };
     let string_color = ents
@@ -492,6 +495,8 @@ pub(crate) fn draw_capture_entity_tail(
                 disco,
                 cw.style,
                 cw.anim_time,
+                cw.mouse_text_color,
+                &mut *cw.main_rand,
             );
         }
     }
@@ -665,7 +670,10 @@ pub(crate) fn draw_capture_proj_layer(
     renderer.overlay_ui.clear();
     let fx_screen = Vec2::splat(FB_SIZE);
     let (hand, hand_gfx) = match ents.player {
-        Some(pl) => (Some(pl.mounted_center()), pl.gfx_off_y),
+        Some(pl) => (
+            Some(crate::projectile::Projectile::yoyo_hand_anchor(pl)),
+            pl.gfx_off_y,
+        ),
         None => (None, 0.0),
     };
     let string_color = ents

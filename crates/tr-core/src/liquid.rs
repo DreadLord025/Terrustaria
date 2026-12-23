@@ -135,7 +135,7 @@ pub struct LiquidSystem {
     /// from it (`:1065-1071`). The gfx-quality pass reads it for the
     /// full-window / single-cycle override (`Main.cs:17105-17113`).
     quick_settle: bool,
-    /// `Main.Setting_UseReducedMaxLiquids` (`Main.cs:1665`) — the
+    /// `Main.Setting_UseReducedMaxLiquids` (`Main.cs:1766`) — the
     /// `slowliquids=1` launch flag. Caps `curMaxLiquid` at 5000 (`ReInit`
     /// `Liquid.cs:98-101`, the gfx pair `Main.cs:17080-17083`/`:17108-17111`)
     /// and ORs `numLiquid > 2000` into the `quickFall` derivation
@@ -302,7 +302,7 @@ impl LiquidSystem {
         self.active_players = active_players.min(15);
     }
 
-    /// `Main.Setting_UseReducedMaxLiquids` (`Main.cs:1665`) — the
+    /// `Main.Setting_UseReducedMaxLiquids` (`Main.cs:1766`) — the
     /// `slowliquids=1` command-line flag (`Main.cs:5079-5083`, reset false
     /// at `static Main()` `:67008`; no config.json key). It caps
     /// `curMaxLiquid` at 5000 in `ReInit` (`Liquid.cs:98-101`) and the
@@ -5765,7 +5765,8 @@ mod liquid_delwater {
         // ground walk must find a grass family (dirt-grass 2 here → frame row
         // 0); the empty cell below the pad takes it. Union re-pin: the g47
         // `check_lily_pad(world, x, y, raw_solid)` seam carries the move;
-        // the pad's sink queues no kill record (the move returns None).
+        // the pad's sink returns `Some(TileKill { object_drops: [], .. })`
+        // (the move's 3x3 `SquareTileFrame` tail produced no drops here).
         let mut w = floor_world(17, 120, 8);
         // 518 is a TileFrameImportant tile (`WorldGen.cs:84966-84968`); the
         // reframe arm dispatches to CheckLilyPad only when the flag is up.

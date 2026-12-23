@@ -35,6 +35,7 @@ use tr_core::UnifiedRandom;
 use crate::npc::{Npc, NpcKind};
 use crate::town::{room_occupancy, TownRooms};
 use crate::town_arrival::ArrivalState;
+use crate::town_spawn::TownSpawnStatics;
 
 /// `WorldGen.UpdatePrioritizedTownNPC` (`WorldGen.cs:72398-72412`): unless the
 /// prioritized type is already the Old Man (37), the first live homeless town
@@ -56,8 +57,11 @@ pub(crate) fn update_prioritized_town_npc(npcs: &[Npc], state: &mut ArrivalState
     }
     for n in npcs {
         // `:72406`: active && homeless && townNPC && timeout == 0 && type
-        // != 368 && type != 160. The live list holds only active NPCs.
-        if n.kind.is_town_npc_flag()
+        // != 368 && type != 160. The live list still holds a corpse until the
+        // post-NPC-pass retain (`world_sim/npcs.rs`), so the `active` half is
+        // explicit — the same liveness guard as `town.rs:334`.
+        if n.hp > 0
+            && n.kind.is_town_npc_flag()
             && (n.homeless || n.home.is_none())
             && n.look_for_home_timeout == 0
             && !matches!(n.kind.net_id(), 368 | 160)
@@ -69,69 +73,111 @@ pub(crate) fn update_prioritized_town_npc(npcs: &[Npc], state: &mut ArrivalState
 }
 
 /// One `SpawnTownNPC(x, y, canSpawnNewTownNPC: false)` relocation attempt
-/// (`WorldGen.cs:5317-5370`): the room check + furniture + stinkbug + score
+/// (`WorldGen.cs:5317-5524`): the room check + furniture + stinkbug + score
 /// gates, then `FindNPCLookingForHomeThatCanMoveIn` moves an existing homeless
 /// NPC of the prioritized type into the scored spot. With
-/// `canSpawnNewTownNPC: false` the new-spawn tail (`:5372-5525`) is unreachable,
-/// so this returns only `RelocatedHomeless` or `Blocked`/`FoundHouseNoSpawn`.
+/// `canSpawnNewTownNPC: false` the new-spawn tail (`:5372-5520`) is
+/// unreachable, so this returns only `RelocatedHomeless` or `None`
+/// (`Blocked`/`FoundHouseNoSpawn`).
 ///
-/// The C#'s `WorldGen.canSpawn` gate (`:5319-5326`) is satisfied by the caller's
-/// house-wall pick (`Main.wallHouse[wall]` sets it true); the port folds that
-/// into the caller's `wall_house` probe, so the room check runs directly.
+/// The sticky `WorldGen.canSpawn` writes (`:5321`, StartRoomCheck `:5996`/
+/// `:6001`, RoomNeeds `:5630-5637`) are mirrored onto `statics.wg_can_spawn`
+/// exactly like the full `town_spawn::spawn_town_npc`, and the
+/// `FoundHouseNoSpawn` fall-through writes `statics.last_found_house = (x, y)`
+/// (`:5522-5523`) for the `SpawnHomelessNPC` retry (`:4973`).
 /// Returns the relocated NPC's index, or `None`.
+#[allow(clippy::too_many_arguments)]
 fn spawn_town_npc_relocate(
     world: &World,
     npcs: &mut [Npc],
     rooms: &mut TownRooms,
     state: &mut ArrivalState,
+    statics: &mut TownSpawnStatics,
     x: i32,
     y: i32,
     unlocked_truffle_spawn: bool,
 ) -> Option<usize> {
-    // `:5327-5334`: StartRoomCheck + RoomNeeds.
-    let scan: RoomScan = check_room(world, x, y).ok()?;
+    // `:5319-5326`: the house-wall pick arms the sticky flag; a clear flag
+    // blocks (the caller only calls on a house wall, so it passes).
+    let wall = world.tile(x, y).map(|t| t.wall).unwrap_or(0);
+    if tr_core::edit::wall_house(wall) {
+        statics.wg_can_spawn = true;
+    }
+    if !statics.wg_can_spawn {
+        return None;
+    }
+    // `:5327-5334`: StartRoomCheck + RoomNeeds (both write the sticky flag).
+    let scan: RoomScan = match check_room(world, x, y) {
+        Ok(s) => {
+            statics.wg_can_spawn = true;
+            s
+        }
+        Err(_) => {
+            statics.wg_can_spawn = false;
+            return None;
+        }
+    };
     if !room_needs(&scan.house_tiles) {
+        // `RoomNeeds` writes the flag too (`WorldGen.cs:5630-5637`).
+        statics.wg_can_spawn = false;
         return None;
     }
-    // `:5335-5336`: the prioritized type + the homeless NPC that can move in.
-    let kind = state.prioritized?;
-    // `WorldGen.SpawnTownNPC` relocates only `prioritizedTownNPCType`, which
-    // the C# sets from `townNPC`-flagged NPCs (`WorldGen.cs:72406`; the
-    // arrival ladder `Main.cs:67798-67955`). The Skeleton Merchant (453) is
-    // `isLikeATownNPC` only (`townNPC == false`, `NPC.cs:14439-14453`), so a
-    // stale/foreign priority must not let the mover lookup relocate it.
-    if !kind.is_town_npc_flag() {
-        return None;
-    }
-    let net_id = kind.net_id();
-    let mover = crate::town::find_npc_looking_for_home_that_can_move_in(
-        world,
-        &scan,
-        npcs,
-        net_id,
-        unlocked_truffle_spawn,
-    )?;
+    statics.wg_can_spawn = true;
+    // `:5335-5336`: the prioritized type (0 when unset) + the homeless NPC
+    // that can move in. `WorldGen.SpawnTownNPC` relocates only
+    // `prioritizedTownNPCType`, which the C# sets from `townNPC`-flagged NPCs
+    // (`WorldGen.cs:72406`; the arrival ladder `Main.cs:67798-67955`). The
+    // Skeleton Merchant (453) is `isLikeATownNPC` only (`townNPC == false`,
+    // `NPC.cs:14439-14453`), so a stale/foreign priority must not let the
+    // mover lookup relocate it.
+    let prioritized = state.prioritized;
+    let num = prioritized.map_or(0, |k| k.net_id());
+    let mover = if prioritized.is_some_and(|k| k.is_town_npc_flag()) {
+        crate::town::find_npc_looking_for_home_that_can_move_in(
+            world,
+            &scan,
+            npcs,
+            num,
+            unlocked_truffle_spawn,
+        )
+    } else {
+        None
+    };
     // `:5338-5342`: the stinkbug gates — a town pet with a stored room is
     // exempt. The port's housing set has no pet kind, so `flag` is false and
     // any stinkbug blocks.
     let pet_with_room =
-        crate::town::is_town_pet(net_id) && rooms.has_room(net_id).is_some();
+        crate::town::is_town_pet(num) && rooms.has_room(num).is_some();
     if (scan.has_stinkbug || scan.has_echo_stinkbug) && !pet_with_room {
         return None;
     }
     // `:5343-5347`: ScoreRoom(-1, type) — no ignoreNPC, so the mover's own
     // (homeless) home does not occupy; the occupancy scan skips homeless NPCs.
-    let (occupied, shared_room_x) = room_occupancy(&scan, npcs, None, net_id);
+    let (occupied, shared_room_x) = room_occupancy(&scan, npcs, None, num);
     let report = score_room_report(world, &scan, occupied, shared_room_x);
     if report.hi_score <= 0 {
         return None;
     }
-    let (bx, by) = report.best?;
+    // `:5348-5360`: with a resident of the prioritized type `num2` keeps the
+    // mover; otherwise it resets to -1, and `canSpawnNewTownNPC: false` skips
+    // the repick, so the call falls to `:5522-5523` — `FoundHouseNoSpawn`
+    // records the house in `WorldGen.LastFoundHouse` for the
+    // `SpawnHomelessNPC` retry.
+    let Some((bx, by)) = report.best else {
+        statics.last_found_house = (x, y);
+        return None;
+    };
+    let Some(mover) = mover else {
+        statics.last_found_house = (x, y);
+        return None;
+    };
     // `:5361-5370`: the relocation arm — `townNPCCanSpawn[type]` cleared,
     // home = bestX/bestY, homeless cleared, homelessDespawn cleared, NO_HOBO
     // (8), prioritized zeroed. The caller fires the progression event (it
     // needs `&mut App`).
-    state.clear_can_spawn(kind); // `:5363`
+    if let Some(kind) = prioritized {
+        state.clear_can_spawn(kind); // `:5363`
+    }
     npcs[mover].home = Some((bx, by));
     npcs[mover].homeless_despawn = false;
     // I8-21 — `WorldGen.cs:5361-5370` writes only
@@ -427,11 +473,20 @@ mod tests {
             &mut rng,
         );
         assert!(moved.is_none());
-        // Twin: 300 picks × Next(left,right) + Next(top,bottom).
+        // Twin: 300 picks × Next(left,right) + Next(top,bottom), using the same
+        // player-centred view rect (±60,±37) clamped to [10, size-10]
+        // (`WorldGen.cs:72429-72434`, `Utils.cs:1275`).
+        let (tx, ty) = (((66.0f32 * 16.0) as i32) >> 4, ((104.0f32 * 16.0) as i32) >> 4);
+        let clamp = |v: i32, max: i32| v.max(10).min(max - 10);
+        let left = clamp(tx - 60, w.width);
+        let right = clamp(tx + 60, w.width);
+        let top = clamp(ty - 37, w.height);
+        let bottom = clamp(ty + 37, w.height);
+        assert_eq!((left, right, top, bottom), (10, 126, 67, 141));
         let mut twin = UnifiedRandom::new(7);
         for _ in 0..300 {
-            let _ = twin.next_range(10, w.width - 10);
-            let _ = twin.next_range(10, w.height - 10);
+            let _ = twin.next_range(left, right);
+            let _ = twin.next_range(top, bottom);
         }
         assert_eq!(rng, twin, "exactly 600 draws, no more, no fewer");
     }

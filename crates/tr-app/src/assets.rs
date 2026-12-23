@@ -1469,7 +1469,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Bone_Laser",
         // fix12-boss-draw: the Prime limbs' arm bones
         // (`TextureAssets.BoneArm2` = `Images/Arm_Bone_2`, the
-        // `aiStyle 33..36` chain draw, `Main.cs:22810`) — 26x98.
+        // `aiStyle 33..36` chain draw, `Main.cs:23247`) — 26x98.
         "Arm_Bone_2",
         // W4-c6 style-59 - the Pumpking blade's two-link arm chain
         // (`TextureAssets.PumpkingArm`, `Main.cs:22693`): drawn from the
@@ -1481,6 +1481,9 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // `Main.cs:26254-26262`).
         "PumpkingCloak",
         "PumpkingFace",
+        // Audit 4 c19914 — `TextureAssets.SantaTank` (`Images/SantaTank`): the
+        // Santa-NK1's below-half-HP body replacement (`Main.cs:25853-25856`).
+        "SantaTank",
         // The Destroyer segments' and the Probe's glow strips
         // (`TextureAssets.Dest[0..2]` = `Images/Dest1..3`,
         // `AssetInitializer.cs:699-701`; `TextureAssets.Probe` =
@@ -3351,7 +3354,7 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
     for name in [
         "Extra_73", "Extra_143", "Extra_77", "Extra_90", "Extra_214", "Extra_284", "Extra_300",
         "Extra_276", "Extra_100", "JackHat", "Extra_278", "Extra_105", "Extra_277", "Extra_275",
-        "Extra_38", "Extra_67", "Flame_8", "Extra_64", "Extra_92", "Extra_174",
+        "Extra_38", "Flame_8", "Extra_64", "Extra_92", "Extra_174",
         // Style-22 Flame Wings trail (`PlayerDrawLayers.cs:677/695`) and the
         // style-44 `PlayerRainbowWings` overlay (`:1026-1034`).
         "Extra_171", "ItemFlame_1866",
@@ -4215,6 +4218,11 @@ const GLOW_SHEET_NAMES: &[&str] = &[
     "Glow_369", // 721 RetroMonolith
     "Glow_371", // 725 NoirMonolith
     // The named single-sheet textures.
+    // Audit 4 c19915 — `TextureAssets.Firefly`/`Lightningbug` (`Images/
+    // Firefly.xnb`/`LightningBug.xnb`): the Firefly (355) / Lightning Bug
+    // (358) glow twin drawn after the body (`Main.cs:26282-26289`).
+    "Firefly",
+    "LightningBug",
     "GlowSnail",
     "FireflyJar",
     "LightningBugJar",

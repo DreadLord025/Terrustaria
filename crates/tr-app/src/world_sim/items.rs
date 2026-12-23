@@ -179,17 +179,34 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                 crate::item::SIZE,
             )
         };
-        let ids: Vec<u32> = app
+        // Host-slot mapping: on a client `app.items` is a dense projection of
+        // `app.net_items` sorted by the host slot (`net_rebuild_lists`), so the
+        // reservation/Pickup keys are the host slot ids, not the Vec indices.
+        let slot_keys: Vec<i16> = {
+            let mut k: Vec<i16> = app.net_items.keys().copied().collect();
+            k.sort_unstable();
+            k
+        };
+        let slot_of = |i: usize| -> i16 {
+            if slot_keys.len() == app.items.len() {
+                slot_keys[i]
+            } else {
+                i as i16
+            }
+        };
+        let ids: Vec<usize> = app
             .items
             .iter()
             .enumerate()
             .filter(|(i, it)| {
-                in_range(it)
+                it.kind != 0
+                    && it.count != 0
+                    && in_range(it)
                     // `22 ItemOwner` gate (`GrabItems`, `Player.cs:35237-35255`):
                     // a drop reserved for another peer is not grabbable yet.
                     && !app
                         .net_reserved
-                        .get(&(*i as i16))
+                        .get(&slot_of(*i))
                         .is_some_and(|(who, _)| *who != app.local_id as u8 && *who != 255)
                     // The grab-delay gate (`Player.cs:34911`, S1-P-i51): the
                     // host's `22 ItemOwner` carries the drop's live delay —
@@ -199,21 +216,21 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                         && (it.grab_delay_player == app.local_id as u8
                             || it.grab_delay_player == 255))
             })
-            .map(|(i, _)| i as u32)
+            .map(|(i, _)| i)
             .collect();
         if let NetRole::Client(client) = &app.net {
-            for &id in &ids {
-                client.send(&crate::net::C2s::Pickup { drop: id });
+            for &i in &ids {
+                client.send(&crate::net::C2s::Pickup { drop: slot_of(i) as u32 });
             }
         }
         // Only the REQUESTED drops hide locally — a delayed/reserved drop
         // stays visible until its lock expires (the C# keeps it in
-        // `Main.item`; the grab gate just refuses it, S1-P-i51). The ids are
-        // ascending indices, so remove them high-first to keep them valid.
-        let mut requested = ids.clone();
-        requested.sort_unstable_by(|a, b| b.cmp(a));
-        for id in requested {
-            app.items.remove(id as usize);
+        // `Main.item`; the grab gate just refuses it, S1-P-i51). Hide them IN
+        // PLACE as air tombstones: removing from the Vec would shift every
+        // later drop down and renumber the host-slot keys (`Main.item[400]`
+        // keeps fixed slots, `whoAmI == j`).
+        for &i in &ids {
+            app.items[i] = ItemDrop::new(0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
         }
         return;
     }
@@ -261,6 +278,9 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
     let mut copper_slime: Option<usize> = None;
     // The drops whose shimmer ramp crossed 0.9 this step (the post-pass apply).
     let mut shimmer_due: Vec<u32> = Vec::new();
+    // Inline-transformed drops whose RNG-free `NotifyProgressionEvent(27)` runs
+    // after the pass (their ShimmerEffect draws already ran in slot order).
+    let mut shimmer_progression_due: u32 = 0;
     // W4-g15 — the dust spawn ctx captured ONCE per tick, before the items
     // borrow (the `world_sim/npcs.rs` dust convention / the
     // `world_sim/player.rs:426` snapshot pattern). The day/remix/DD2 gates
@@ -423,7 +443,8 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     if let Some(p) = player.as_mut() {
                         p.nebula_levelup(buff_kind);
                     }
-                    items.swap_remove(i);
+                    items[i] = ItemDrop::new(0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                    i += 1;
                     continue;
                 }
                 // S1-P-i52 — `Player.PickupItem`'s heart/star arms
@@ -488,7 +509,8 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                             );
                         }
                     }
-                    items.swap_remove(i);
+                    items[i] = ItemDrop::new(0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                    i += 1;
                     continue;
                 }
                 if crate::item::STAR_KINDS.contains(&kind) {
@@ -503,6 +525,13 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     if let Some(p) = player.as_mut() {
                         p.mana += 100;
                         p.try_apply_mana_heat(0.2, 2.0);
+                        // `ManaEffect(100)` (`Player.cs:4520-4527`): the text
+                        // plus the client `43 ManaEffect` send.
+                        crate::app::net_player_sync::mana_effect(
+                            100,
+                            net_mode,
+                            &mut app.net_player_outbox,
+                        );
                         let text = "100".to_string();
                         let size = match app.lookups.combat_text_font.as_ref() {
                             Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
@@ -530,7 +559,8 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                             p.mana = p.mana_max;
                         }
                     }
-                    items.swap_remove(i);
+                    items[i] = ItemDrop::new(0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                    i += 1;
                     continue;
                 }
                 // W4-f49 lane 12 — the Mana Cloak star 4143 (`:35080-
@@ -554,6 +584,13 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     if let Some(p) = player.as_mut() {
                         p.mana += 50;
                         p.try_apply_mana_heat(0.2, 2.0);
+                        // `ManaEffect(50)` (`Player.cs:4520-4527`): the text
+                        // plus the client `43 ManaEffect` send.
+                        crate::app::net_player_sync::mana_effect(
+                            50,
+                            net_mode,
+                            &mut app.net_player_outbox,
+                        );
                         let text = "50".to_string();
                         let size = match app.lookups.combat_text_font.as_ref() {
                             Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
@@ -581,7 +618,8 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                             p.mana = p.mana_max;
                         }
                     }
-                    items.swap_remove(i);
+                    items[i] = ItemDrop::new(0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                    i += 1;
                     continue;
                 }
                 if registry::is_coin(kind) {
@@ -663,11 +701,27 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                                         [pc.x, pc.y],
                                     );
                                     crate::item::do_coins_fav(&mut slots, i, Some(&mut app.favorite_slots)); // `:39893`
+                                    // `AchievementsHelper.NotifyItemPickup(this, returnItem)`
+                                    // (`Player.cs:39895`) — unconditional, coins included.
+                                    if let Some(_done) = app
+                                        .achievements
+                                        .notify(achievements::CondKind::ItemPickup(kind))
+                                    {
+                                        log::info!("achievement completed");
+                                    }
                                     break;
                                 }
                                 let moved = room;
                                 s.count = cap;
                                 remaining -= room;
+                                // `AchievementsHelper.NotifyItemPickup(this, returnItem, moved)`
+                                // (`Player.cs:39900`) — before the popup/DoCoins.
+                                if let Some(_done) = app
+                                    .achievements
+                                    .notify(achievements::CondKind::ItemPickup(kind))
+                                {
+                                    log::info!("achievement completed");
+                                }
                                 // The partial fill's popup (`:39902-39905`).
                                 spawn_pickup_popup(
                                     &mut app.popup_texts,
@@ -718,6 +772,14 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                                     [pc.x, pc.y],
                                 );
                                 crate::item::do_coins_fav(&mut slots, i, Some(&mut app.favorite_slots)); // `:39959`
+                                // `AchievementsHelper.NotifyItemPickup(this, returnItem)`
+                                // (`Player.cs:39961`) — unconditional, coins included.
+                                if let Some(_done) = app
+                                    .achievements
+                                    .notify(achievements::CondKind::ItemPickup(kind))
+                                {
+                                    log::info!("achievement completed");
+                                }
                             }
                         }
                     }
@@ -766,7 +828,8 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                         remaining -= taken;
                     }
                     if remaining == 0 {
-                        items.swap_remove(i);
+                        items[i] = ItemDrop::new(0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                        i += 1;
                         continue;
                     }
                     // `PickupItem`'s `ReplaceWith(item)` (`Player.cs:
@@ -881,7 +944,8 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     remaining -= taken;
                 }
                 if remaining == 0 {
-                    items.swap_remove(i);
+                    items[i] = ItemDrop::new(0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                    i += 1;
                     continue;
                 }
                 // The surplus stays where it fell (`ReplaceWith(item)`).
@@ -1018,6 +1082,127 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     day_rate,
                 );
             }
+            // `WorldItem.cs:459-481` — `UpdateShimmer`'s shimmered sparkle runs
+            // INSIDE UpdateShimmer (`:403`, `:412`) BEFORE the `:527-554` ramp
+            // and BEFORE `TryCombiningIntoNearbyItems` (`:413`) / the monster
+            // arms (`:414-421`), same slot order on the `UpdateItems` stream.
+            if !was_grabbed && drop.shimmered {
+                let mut s = crate::item_dust::DustSink {
+                    rng: app.rngs.stream(crate::app::RngKey::UpdateItems),
+                    dust: &mut app.dust,
+                    world,
+                    ctx: &dust_ctx,
+                    audio: &mut *audio,
+                    gore: &mut app.gore,
+                };
+                crate::item_dust::shimmered_sparkle(&mut s, &drop);
+            }
+            // `WorldItem.UpdateItem` (`WorldItem.cs:406-422`): UpdateShimmer
+            // (`:412`) precedes TryCombiningIntoNearbyItems (`:413`), the
+            // monster arms (`:414-421`) and MoveInWorld (`:422`). The 0.9
+            // `GetShimmered` transform arm applies its in-place state inline
+            // (item.rs `update_shimmer`) and its `ShimmerEffect` draws ride
+            // this slot's position (below), before combine/monster/move.
+            let grab_delay_pre = drop.grab_delay_time;
+            let (shimmered_pre, shimmer_time_pre, pos_pre) =
+                (drop.shimmered, drop.shimmer_time, drop.pos);
+            let mut move_state = drop.shimmer_phase(world, step);
+            if !was_grabbed && move_state.is_some() {
+                // `WorldItem.UpdateShimmer`'s shimmered glow (`WorldItem.cs:491`).
+                if let Some((x, y, rgb)) = crate::entity_lights::shimmer_light(
+                    shimmered_pre,
+                    shimmer_time_pre,
+                    pos_pre,
+                    crate::item::SIZE,
+                ) {
+                    app.entity_lights.add(x, y, rgb);
+                }
+                // `WorldItem.cs:540-544` -> `GetShimmered` (`:1723-1885`) ->
+                // `ShimmerEffect(Center)` (`:1878`): the inline-transformed drop
+                // (`shimmer_pending && shimmered`) emits its Item176 cue + 20
+                // type-309 dust draws HERE, on the `UpdateItems` stream in slot
+                // order, before combine/monster/move. The RNG-free
+                // `NotifyProgressionEvent(27)` rides the post-tick pass;
+                // non-Transform arms (coin merge / decraft / releases) keep the
+                // app-wholesale post-loop apply (`shimmer::apply_due_transforms`).
+                if drop.shimmer_effects_due() && drop.shimmered {
+                    let sh_idx = crate::soundid::SOUND_STYLES
+                        .iter()
+                        .position(|s| s.name == "Item176")
+                        .expect("Item176 is in the generated style table")
+                        as u16;
+                    let center = drop.center();
+                    let sx = center.x as i32 as f32;
+                    let sy = center.y as i32 as f32;
+                    let rng = app.rngs.stream(crate::app::RngKey::UpdateItems);
+                    audio.play_use_sound(sh_idx, sx, sy, 0.0, rng);
+                    let rng = app.rngs.stream(crate::app::RngKey::UpdateItems);
+                    for _ in 0..20 {
+                        let di = app.dust.new_dust(
+                            rng,
+                            &dust_ctx,
+                            world,
+                            center,
+                            1,
+                            1,
+                            309,
+                            0.0,
+                            0.0,
+                            0,
+                            tr_core::particles::Color::default(),
+                            1.0,
+                        );
+                        let d = app.dust.slot_mut(di);
+                        d.scale *= 1.2;
+                        d.color = match rng.next_max(6) {
+                            0 => tr_core::particles::Color {
+                                r: 255,
+                                g: 255,
+                                b: 210,
+                                a: 255,
+                            },
+                            1 => tr_core::particles::Color {
+                                r: 190,
+                                g: 245,
+                                b: 255,
+                                a: 255,
+                            },
+                            2 => tr_core::particles::Color {
+                                r: 255,
+                                g: 150,
+                                b: 255,
+                                a: 255,
+                            },
+                            _ => tr_core::particles::Color {
+                                r: 190,
+                                g: 175,
+                                b: 255,
+                                a: 255,
+                            },
+                        };
+                    }
+                    shimmer_progression_due += 1;
+                }
+                // `WorldItem.cs:413` — `TryCombiningIntoNearbyItems` right after
+                // UpdateShimmer and BEFORE the monster arms (`:414-421`) and
+                // MoveInWorld (`:422`): the lerp targets and the 30 px window
+                // read the pre-move positions/velocities, and a drained source
+                // is air before its own update this tick.
+                items[i] = drop;
+                let reserved_for: Vec<u8> = (0..items.len())
+                    .map(|idx| match app.net_reserved.get(&(idx as i16)) {
+                        Some((who, _)) if *who != 255 => *who,
+                        _ => 255,
+                    })
+                    .collect();
+                let _ = crate::item::ItemDrop::combine_nearby(
+                    items,
+                    i,
+                    reserved_elsewhere,
+                    &reserved_for,
+                );
+                drop = items[i].clone();
+            }
             // W4-g15 lane 5 — `GetPickedUpByMonsters_Special`
             // (`WorldItem.cs:414-416`, `:1098-1128`): a dropped Copper
             // Shortsword (89) / Chain Knife (3507) touching a convertible
@@ -1075,27 +1260,12 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     continue;
                 }
             }
-            // W4-g15 — `WorldItem.UpdateShimmer`'s shimmered sparkle
-            // (`WorldItem.cs:459-481`) draws `Main.rand` INSIDE UpdateShimmer
-            // (`:403`), BEFORE MoveInWorld's splash. The port's `update` is
-            // RNG-free, so the sparkle drain runs here first (the C# position),
-            // then the movement, then the splash drain below.
-            if !was_grabbed && drop.shimmered {
-                let mut s = crate::item_dust::DustSink {
-                    rng: app.rngs.stream(crate::app::RngKey::UpdateItems),
-                    dust: &mut app.dust,
-                    world,
-                    ctx: &dust_ctx,
-                    audio: &mut *audio,
-                    gore: &mut app.gore,
-                };
-                crate::item_dust::shimmered_sparkle(&mut s, &drop);
-            }
             // `MoveInWorld`'s repulsion scan (`WorldItem.cs:790-847`) runs at
-            // the head of the movement half, AFTER `UpdateShimmer` (`:412`) —
-            // it moved below, between `shimmer_phase` and `move_phase`, so a
-            // drop whose 0.9 shimmer trigger fired this tick (`shimmered`
-            // applied inline) is scanned on the trigger tick like the C#.
+            // the head of the movement half, AFTER `UpdateShimmer` (`:412`), the
+            // combine (`:413`) and the monster arms (`:414-421`) — it runs
+            // below, so a drop whose 0.9 shimmer trigger fired this tick
+            // (`shimmered` applied inline) is scanned on the trigger tick like
+            // the C#.
             // S1-P-i50 — `GetPickedUpByMonsters_Money`
             // (`WorldItem.cs:417-420`, `:1130-1219`): EXPERT-ONLY
             // (`Main.expertMode && IsACoin`), a nearby hostile NPC
@@ -1257,65 +1427,16 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     continue;
                 }
             }
-            // `WorldItem.UpdateItem` calls `TryGrantingMakeAWishSet` (`:423-426`)
-            // BEFORE its end-of-update `grabDelayTime--` (`:450-453`), so the
-            // grant reads the pre-decrement delay. `ItemDrop::update` folds
-            // the decrement in (`item.rs:2124-2126`); restore the captured
-            // pre value for the rest of the tick and apply the one-tick
-            // decrement to every live drop after the grant pass (below).
-            let grab_delay_pre = drop.grab_delay_time;
-            // `WorldItem.UpdateItem` (`WorldItem.cs:412-422`): `UpdateShimmer`
-            // runs BEFORE `MoveInWorld`, and its 0.9 `GetShimmered` transform
-            // now applies the transform arm's in-place state inline (item.rs
-            // `update_shimmer`), so the repulsion scan (`:801`) and this
-            // tick's MoveInWorld see the transformed, shimmered drop.
-            let (shimmered_pre, shimmer_time_pre, pos_pre) =
-                (drop.shimmered, drop.shimmer_time, drop.pos);
-            if let Some(mut phase) = drop.shimmer_phase(world, step) {
-                // `WorldItem.UpdateShimmer`'s shimmered glow (`WorldItem.cs:491`):
-                // the C# calls `Lighting.AddLight(Center, (1 - shimmerTime) * 0.8)`
-                // INSIDE `UpdateShimmer`, BEFORE the `:527-554` ramp and the
-                // movement half — so the source reads the pre-tick `shimmered` /
-                // `shimmerTime` and the pre-move `Center` (and is skipped when
-                // `beingGrabbed`, where `shimmer_phase` returns `None`). Feeding
-                // it here keeps it on the `UpdateItems` stream like `item_lights`
-                // and one tick exact (c0622 / c5455-c5461).
-                if let Some((x, y, rgb)) = crate::entity_lights::shimmer_light(
-                    shimmered_pre,
-                    shimmer_time_pre,
-                    pos_pre,
-                    crate::item::SIZE,
-                ) {
-                    app.entity_lights.add(x, y, rgb);
-                }
-                // `WorldItem.cs:413` — `TryCombiningIntoNearbyItems` runs right
-                // after `UpdateShimmer` (`:412`) and BEFORE `MoveInWorld`
-                // (`:422`) and `tick_age` (`:437-440`): the lerp targets and the
-                // 30 px window read the pre-move positions/velocities, and a
-                // drained source is air before its own update this tick. The
-                // shimmered clone is synced into the slot for the slice-level
-                // merge and re-read afterwards.
-                if !was_grabbed {
-                    items[i] = drop;
-                    let reserved_for: Vec<u8> = (0..items.len())
-                        .map(|idx| match app.net_reserved.get(&(idx as i16)) {
-                            Some((who, _)) if *who != 255 => *who,
-                            _ => 255,
-                        })
-                        .collect();
-                    let _ = crate::item::ItemDrop::combine_nearby(
-                        items,
-                        i,
-                        reserved_elsewhere,
-                        &reserved_for,
-                    );
-                    drop = items[i].clone();
-                }
+            // `WorldItem.UpdateItem` (`WorldItem.cs:422-426`): MoveInWorld runs
+            // after the monster arms (`:414-421`); the Heroicis grant below
+            // reads the pre-decrement `grabDelayTime` captured at the top of
+            // this slot (`:450-453` decrements at the end of UpdateItem).
+            if let Some(mut phase) = move_state {
                 if drop.shimmered {
-                    // `MoveInWorld`'s repulsion scan (`WorldItem.cs:790-847`,
-                    // the e19 KEEP form per 379) runs at the head of the
-                    // movement half; the pre-repulsion `wetVelocity` was
-                    // already captured by `shimmer_phase` (`:388-394`).
+                    // `MoveInWorld`'s repulsion scan (`WorldItem.cs:790-847`)
+                    // runs at the head of the movement half; the pre-repulsion
+                    // `wetVelocity` was already captured by `shimmer_phase`
+                    // (`:388-394`).
                     let pre_repulsion_vel = drop.vel;
                     drop.repulsion_brake = crate::item::ItemDrop::repel_shimmered(items, i);
                     drop.vel.x = items[i].vel.x;

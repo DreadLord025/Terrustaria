@@ -502,7 +502,7 @@ fn held_kind_is_repeated_right_click(kind: u16) -> bool {
 }
 
 /// `Player.ItemCheck_ManageRightClickFeatures`'s held-item variant swap
-/// (`Player.cs:31832-31926`): `(new_kind, sound_type)`. The C# switch sets
+/// (`Player.cs:31820-31934`, 1.4.6.2): `(new_kind, sound_type)`. The C# switch sets
 /// `num` and `type` (default 7, 22 for the listed cases); `None` for a kind
 /// outside the table. `Item.ChangeItemType(num)` keeps the stack and
 /// re-applies the prefix (`Item.cs:40061-40070`).
@@ -622,18 +622,21 @@ fn summoner_weapon_scales_with_attack_speed(kind: u16) -> bool {
     )
 }
 
-/// `Player.ApplyItemAnimation` (`Player.cs:4463-4497`): the swing length off
-/// the PREFIXED instance's `useAnimation`, through the branch chain —
-/// melee (unless `ItemID.Sets.NoMeleeSpeedBonus`, the Ale Throwing Glove
-/// 3821, `ItemID.cs:340`) scales by the inverted `meleeSpeed`; the scaling
-/// whips by `summonerWeaponSpeedBonus * whipUseTimeMultiplier`; the ManaV2
-/// slow cast (`:4478-4483`, S1-P-i19 — `DebugOptions.ManaV2` is the SHIPPED
+/// `Player.ApplyItemAnimation` (`Player.cs:4451-4486`, 1.4.6.2): the swing
+/// length off the PREFIXED instance's `useAnimation`, through the branch
+/// chain — melee (`:4458-4461`) scales by the inverted `meleeSpeed` (the Ale
+/// Throwing Glove 3821 has `noMelee = true; ranged = true`, `Item.cs:28727-
+/// 28742`, so `sItem.melee` is false and it takes the else arm; there is no
+/// `NoMeleeSpeedBonus` set in 1.4.6.2); the scaling
+/// whips (`:4462-4465`) by `summonerWeaponSpeedBonus * whipUseTimeMultiplier`; the ManaV2
+/// slow cast (`:4466-4472`, S1-P-i19 — `DebugOptions.ManaV2` is the SHIPPED
 /// true, `DebugOptions.cs:85`) stretches a mana weapon's swing ×2.5 THEN
-/// adds the `num` bump; `createTile` items by `tileSpeed`, `createWall`
-/// items by `wallSpeed`; everything else keeps the raw animation plus the
-/// `num` bump — `autoReuse && reuseDelay == 0 && useTime <= useAnimation &&
-/// shoot > 0 && useStyle == 5` adds ONE frame (`:4466-4469`) to the
-/// non-melee/summon/tile/wall branches. The tail (`:4496`) re-arms
+/// adds the `num` bump; `createTile` items (`:4473-4476`) by `tileSpeed`,
+/// `createWall` items (`:4477-4480`) by `wallSpeed`; everything else
+/// (`:4481-4484`) keeps the raw animation plus the `num` bump —
+/// `autoReuse && reuseDelay == 0 && useTime <= useAnimation &&
+/// shoot > 0 && useStyle == 5` adds ONE frame (`:4454-4457`) to the
+/// non-melee/summon/tile/wall branches. The tail (`:4485`) re-arms
 /// `reuseDelay = sItem.reuseDelay` — the caller applies it through
 /// [`arm_reuse_delay`].
 pub(super) fn apply_item_animation_secs(app: &App, held: ItemSlot) -> f32 {
@@ -658,19 +661,19 @@ pub(super) fn apply_item_animation_secs(app: &App, held: ItemSlot) -> f32 {
         0
     };
     let p = app.player.as_ref();
-    if def.melee && held.kind != 3821 {
-        // `:4470-4473`: `SetItemAnimation(useAnimation, meleeSpeed)` — the
+    if def.melee {
+        // `:4458-4461`: `SetItemAnimation(useAnimation, meleeSpeed)` — the
         // INVERTED, held-item-scaled multiplier (`:25912` + `:29021-29039`).
         let mult = p.map_or(1.0, |p| p.melee_speed(held.kind));
         scaled_anim_secs(use_anim, mult)
     } else if def.summon && summoner_weapon_scales_with_attack_speed(held.kind) {
-        // `:4474-4477`: the summoner multiplier already carries the
+        // `:4462-4465`: the summoner multiplier already carries the
         // `whipUseTimeMultiplier` factor (`CapAttackSpeeds` `:29025` +
         // `Player.cs:4476`).
         let mult = p.map_or(1.0, |p| p.summoner_weapon_speed_multiplier(held.kind));
         scaled_anim_secs(use_anim, mult)
     } else if def.mana > 0 && p.is_some_and(|p| p.slow_magic_use) {
-        // `:4478-4483`: `DebugOptions.ManaV2 && sItem.mana > 0 &&
+        // `:4466-4472`: `DebugOptions.ManaV2 && sItem.mana > 0 &&
         // slowMagicUse` — `SetItemAnimation(useAnimation, 2.5)` (int
         // truncation, floor 1) THEN `itemAnimation += num` (the bump rides
         // AFTER the scale, not before — the i19 resync fold into the i12
@@ -678,20 +681,20 @@ pub(super) fn apply_item_animation_secs(app: &App, held: ItemSlot) -> f32 {
         let base = scaled_anim_secs(use_anim, crate::regen::SLOW_MAGIC_MULTIPLIER);
         base + num as f32 * ONE_TICK_SECS
     } else if def.tile.is_some() {
-        // `:4484-4487`: `createTile >= 0` — the tileSpeed branch.
+        // `:4473-4476`: `createTile >= 0` — the tileSpeed branch.
         let mult = p.map_or(1.0, |p| p.tile_speed_multiplier());
         scaled_anim_secs(use_anim, mult)
     } else if def.wall.is_some() {
-        // `:4488-4491`: `createWall >= 0` — the wallSpeed branch.
+        // `:4477-4480`: `createWall >= 0` — the wallSpeed branch.
         let mult = p.map_or(1.0, |p| p.wall_speed_multiplier());
         scaled_anim_secs(use_anim, mult)
     } else {
-        // `:4492-4495`: `SetItemAnimation(useAnimation + num)`.
+        // `:4481-4484`: `SetItemAnimation(useAnimation + num)`.
         (use_anim + num) as f32 * ONE_TICK_SECS
     }
 }
 
-/// `ApplyItemAnimation`'s tail (`Player.cs:4496`): `reuseDelay =
+/// `ApplyItemAnimation`'s tail (`Player.cs:4485`): `reuseDelay =
 /// sItem.reuseDelay` — the PREFIXED instance value (`Item.cs:579` scales it
 /// with `spd`). The C# never decrements the lock per tick; `ApplyReuseDelay`
 /// (`:52835-52840`) consumes it whole at the next animation-zero head,
@@ -704,7 +707,7 @@ pub(super) fn arm_reuse_delay(app: &mut App, held: ItemSlot) {
     app.reuse_delay = rd as f32 * ONE_TICK_SECS;
 }
 
-/// The use-start timer pair — `ItemCheck_StartActualUse` (`Player.cs:51678-51680`):
+/// The use-start timer pair — `ItemCheck_StartActualUse` (`Player.cs:52402-52404`, 1.4.6.2):
 /// `attackCD = 0` then `ApplyItemAnimation`. The port's `attack_cd` carries the
 /// swing length as the use-start lock (the C# gate is the animation itself;
 /// `attack_cd` decays in `world_sim/npcs.rs` alongside the other per-tick
@@ -726,8 +729,9 @@ pub(super) fn start_use_timers(app: &mut App, held: ItemSlot) {
     arm_reuse_delay(app, held);
 }
 
-/// The `Player.ApplyItemAnimation` tail (`Player.cs:4449-4451`): the swing
-/// carries the item's `useStyle` and the current aim angle — the per-style
+/// `Player.ApplyItemAnimation` / `ItemCheck_StartActualUse` tail
+/// (`Player.cs:4485`, `:52404-52422`): the swing carries the item's `useStyle`,
+/// the current aim angle and the UseSound. The per-style
 /// body dispatch and the held-item draw read both.
 pub(crate) fn start_swing_extras(app: &mut App, held_kind: u16) {
     // Every successful use start (`start_use_timers` and the direct
@@ -771,11 +775,11 @@ pub(crate) fn start_swing_extras(app: &mut App, held_kind: u16) {
             .y
             .atan2((mouse_world - Vec2::new(cx, cy)).x);
     }
-    // `Player.ItemCheck_StartActualUse` (`Player.cs:51681-51698`) plays the
+    // `Player.ItemCheck_StartActualUse` (`Player.cs:52405-52422`) plays the
     // item's `UseSound` at `base.Center` right after `ApplyItemAnimation`
-    // (`:51680`) — this seam is the port's use-start (every swing/shot/
+    // (`:52404`) — this seam is the port's use-start (every swing/shot/
     // consume arm calls it). Single-player: the `whoAmI == Main.myPlayer`
-    // arm always plays (`:51694`); the net-sync arm (`:51690-51692`) has no
+    // arm always plays (`:52418-52420`); the net-sync arm (`:52414-52416`) has no
     // port. The case-2 `Main.rand` draws ride the `UpdatePlayers` stream
     // (`Player.ItemCheck` under the `Main.cs:17754` swap) and run only when
     // the attenuation gate passed — inside `play_use_sound`.
@@ -817,8 +821,8 @@ pub(crate) fn start_swing_extras(app: &mut App, held_kind: u16) {
     // start before the press-tick scan. The flag is consumed by the first
     // landed melee hit (`resolve_melee_strike`'s `ApplyNPCOnHitEffects`
     // tail). The 155 Muramasa / 5097 BatBat latches are the other
-    // `ItemCheck_OwnerOnlyCode` arms — their procs are the player-lane
-    // follow-ups, not this lane.
+    // `ItemCheck_OwnerOnlyCode` arms; their on-hit consumers live in the
+    // player OnHitEffects lane (`batbat_can_heal` / `spawn_muramasa_cut`).
 }
 
 /// The inverse of [`crate::player::item_rotation_for_aim`]: the raw aim
@@ -835,10 +839,11 @@ fn swing_aim_for_item_rotation(rotation: f32, facing: i32, full_rotation: f32) -
 }
 
 /// `Player.ItemCheck_OwnerOnlyCode`'s on-hit spawn latches
-/// (`Player.cs:43880-43891`): `_spawnTentacleSpikes` (5094),
-/// `_spawnBloodButcherer` (795) and `_spawnVolcanoExplosion` (121) arm on
-/// the `ItemAnimationJustStarted` tick — `itemAnimation == itemAnimationMax
-/// - 1` (`Player.cs:4053`), which the press tick already satisfies after
+/// (`Player.cs:43876-43895`): `_batbatCanHeal` (5097), `_spawnTentacleSpikes`
+/// (5094), `_spawnBloodButcherer` (795), `_spawnVolcanoExplosion` (121) and
+/// `_spawnMuramasaCut` (155) arm on
+/// the `ItemAnimationJustStarted` tick (`itemAnimation == itemAnimationMax
+/// - 1`, `Player.cs:4053`), which the press tick already satisfies after
 /// `:43224`'s decrement. `ItemCheck_OwnerOnlyCode` (`:43864`) runs them
 /// BEFORE the same tick's `ItemCheck_MeleeHitNPCs` (`:44102`), so the
 /// press-tick strike sees the armed latch; [`melee_swing_tick`] calls this
@@ -857,7 +862,7 @@ fn arm_melee_proc_latches(app: &mut App, held_kind: u16) {
     }
 }
 
-/// W4-f32 — `Player.PlayGuitarChord`'s play seam (`Player.cs:46671-46703`):
+/// W4-f32 — `Player.PlayGuitarChord`'s play seam (`Player.cs:47162-47195`, 1.4.6.2):
 /// the range clamp, the luck roll + pitch draw (`luck::guitar_chord_cue`)
 /// and the cue's `play_use_sound` at the player's Centre — all on the
 /// `UpdatePlayers` stream. Shared by the use-start seam (the Sparkle
@@ -875,7 +880,7 @@ fn play_guitar_chord(app: &mut App, centre: Vec2, mouse_world: Vec2, screen: Vec
         luck,
         range,
     );
-    // `Player.cs:46679-46702` — the C# passes the legacy INT type 47..52 to
+    // `Player.cs:47162-47195` (1.4.6.2) — the C# passes the legacy INT type 47..52 to
     // `SoundEngine.PlaySound(type, Center, 1, pitchOffset)`. Case 47..52
     // remaps `num = 133 + type - 47` at ×0.45 (`LegacySoundPlayer.cs:1212-1231`)
     // and draws NOTHING; routing the `Item49` STYLE through the id-2 façade
@@ -1042,7 +1047,7 @@ fn remap_gem(value: f32, from_min: f32, from_max: f32, to_min: f32, to_max: f32)
     to_min + (to_max - to_min) * t
 }
 
-/// `Player.LimitPointToPlayerReachableArea` (`Player.cs:45447-45473`): the
+/// `Player.LimitPointToPlayerReachableArea` (`Player.cs:45919-45948`, 1.4.6.2): the
 /// point pulled into the 1920x1200 box centred on the player by the per-axis
 /// scale. The box is `Utils.CenteredRectangle(Center, MaxWorldViewSize)`
 /// (`Utils.cs:947-950` — the `(int)` corner truncation, the size stays
@@ -1134,8 +1139,9 @@ pub(super) fn mining_tile_range(app: &App) -> (i32, i32) {
 
 /// The `GetPickaxeDamage` world inputs (`Player.cs:53902-54045`) from the
 /// port's `World` + seed flags. `Main.getGoodWorld` = the For-the-Worthy
-/// seed (`worldgen_job.rs:143`); `Main.infectedSeed` is always false in
-/// 1.4.5.8 (`Main.cs:52266`/`:66541`).
+/// seed (`worldgen_job.rs:143`); `Main.infectedSeed` is the `worldIsInfected`
+/// secret seed (`WorldGen.cs:542-545`: `if (worldIsInfected.Enabled) Main.infectedSeed = true`)
+/// modelled in the port as `MicroSeedFlags::WORLD_IS_INFECTED` (`seeds.rs`).
 fn pick_world(app: &App) -> tr_core::tool::PickWorld {
     let seeds = app.world.seeds;
     tr_core::tool::PickWorld {
@@ -1143,7 +1149,10 @@ fn pick_world(app: &App) -> tr_core::tool::PickWorld {
         underworld_layer: app.world.height - 200,
         max_tiles_x: app.world.width,
         get_good: seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
-        infected_seed: false,
+        infected_seed: app
+            .world
+            .micro_seeds
+            .contains(tr_core::seeds::MicroSeedFlags::WORLD_IS_INFECTED),
         not_the_bees: seeds.contains(tr_core::seeds::SeedFlags::NOT_THE_BEES),
         no_traps: seeds.contains(tr_core::seeds::SeedFlags::NO_TRAPS),
         tenth_anniversary: seeds.contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY),
@@ -1231,12 +1240,15 @@ fn pick_tile_hit(app: &mut App, tx: i32, ty: i32, pick_power: i32) -> bool {
     let total = app.hit_tile.add_damage(buffer_index, damage, true);
     if total >= 100 || would_break {
         if transforms {
-            // The conversion (`WorldGen.KillTile(fail: true)`'s grass/moss
-            // arms, `WorldGen.cs:63715-63735`): the tile becomes its soil,
-            // the framing refreshes, no item drop. The C# does NOT call
-            // `ClearMiningCacheAt` on this path (`:53846-53850` is only on
-            // the broken branch), so the accumulated hit book survives.
-            convert_grass_tile(app, tx, ty, tile.kind);
+            // The `KillTile(fail: true)` path (`WorldGen.cs:64186` cue,
+            // `:64328-64332` fail dust, `:64344-64364` grass/moss conversion +
+            // `SquareTileFrame`): the C# zeroes `damage` on the preview, so
+            // `AddDamage(0)` stays < 100 and falls into the else arm
+            // `WorldGen.KillTile(x, y, fail: true)` (`Player.cs:54481-54483`).
+            // `play_kill_fail_cue` runs the whole fail tick — the cue, the
+            // dust loop and the conversion — in C# order. The accumulated hit
+            // book survives (the C# does NOT call `ClearMiningCacheAt` here).
+            play_kill_fail_cue(app, tx, ty);
             return false;
         }
         // `:53773` — `ClearMiningCacheAt` clears the hit + replacement
@@ -1718,7 +1730,7 @@ fn mining_tick(app: &mut App, tx: i32, ty: i32, held: ItemSlot) {
     }
     // The swing start — the C# `ItemCheck_TryStartUse` →
     // `ItemCheck_StartActualUse` (`Player.cs:42733`/`:51657`) arms the
-    // animation on the press edge (`ApplyItemAnimation`, `:4463-4497`); the
+    // animation on the press edge (`ApplyItemAnimation`, `:4451-4486`); the
     // port starts the swing when none runs. The autoReuse restart rides the
     // generic swing block below (`Player.cs:42819-42822`); a non-autoReuse
     // pick waits for a release. `StartActualUse` sets `toolTime = 1`
@@ -3992,7 +4004,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // shadow `permanent_upgrades::pet_license_item_check` call is removed so
     // one machine owns the C# `:43606` call row.
     // The boss spawners (`Player.ItemCheck_UseBossSpawners`,
-    // `Player.cs:43751-43900`) and the event items (`ItemCheck_UseEventItems`,
+    // `Player.cs:44180-44348`) and the event items (`ItemCheck_UseEventItems`,
     // `:43921-44055`) fire MID-SWING: their gate is `ItemTimeIsZero &&
     // itemAnimation > 0` (`:43753`, `:43923` etc.) — the use START
     // (`ApplyItemAnimation`) already ran on the press tick, the summon fires
@@ -4190,7 +4202,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             // `use_etherian_crystal_at`. A held-item arm here would summon on a
             // plain left-click, which vanilla does not do.
             // `ItemCheck_UseBossSpawners`' pre-hardmode summons
-            // (`Player.cs:43751-43900`): the Worm Food 70, the Slime Crown
+            // (`Player.cs:44180-44348`): the Worm Food 70, the Slime Crown
             // 560, the Abeemination 1133, the Bloody Spine 1331 (the eye 43
             // keeps its own fn above).
             if use_boss_summon_item(app) {
@@ -4734,6 +4746,18 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         if let Some(p) = app.player.as_mut() {
             p.last_item_use_attempt_success = false;
         }
+        // `Player.cs:43149-43152` (1.4.6.2): on every press edge
+        // (`controlUseItem && releaseUseItem && itemAnimation == 0 && useStyle != 0`)
+        // a `shoot == 0` held item zeroes `itemRotation` BEFORE
+        // `ItemCheck_TryStartUse` — independent of useStyle and even when the
+        // use is refused (c23917).
+        if registry::get(held.kind).map_or(true, |d| d.projectile.map_or(0, |p| p as i32) == 0) {
+            let (facing, full_rotation) = app
+                .player
+                .as_ref()
+                .map_or((1, 0.0), |p| (p.facing, p.full_rotation));
+            app.swing_aim = swing_aim_for_item_rotation(0.0, facing, full_rotation);
+        }
     }
     // `Player.ItemCheck_CheckCanUse_Inner`'s noItems gate (`Player.cs:52801-
     // 52809`) inside `ItemCheck_TryStartUse` (`:52681-52700`): a Cursed (23) or
@@ -4780,6 +4804,8 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         // W4-g55 — same pre-decrement gate as `use_attempt` above.
         && !app.pending_item_reuse
         && app.reuse_delay <= 0.0
+        // c24022 — `Player.cs:43143`: `item.useStyle != 0`.
+        && crate::item::use_style(held.kind) != 0
         && !selection_change_pending
         && !pending_inventory_actions;
     // W5 arch-dead — the Rod of Discord 1326 / Rod of Harmony 5335 arm
@@ -4911,13 +4937,13 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         if use_gummy_worm(app, held) {
             return;
         }
-        // W4-g89c — the 5342 Ambrosia arm (`Player.cs:45417-45422`): the
+        // W4-g89c — the 5342 Ambrosia arm (`Player.cs:45889-45894`): the
         // permanent mining/placement speed (`:12861-12866`), the LAST arm
         // of `ItemCheck_UseShimmerPermanentItems`.
         if use_ambrosia(app, held) {
             return;
         }
-        // W4-g89e — `ItemCheck_UseCombatBook` (`Player.cs:45322-45350`,
+        // W4-g89e — `ItemCheck_UseCombatBook` (`Player.cs:45794-45822`,
         // called `:43604` BEFORE the shimmer machine `:43607`): the 4382 /
         // 5336 world-global books. The kinds are disjoint from every arm
         // above, so the press-edge position is observation-identical.
@@ -4936,7 +4962,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         // `torch_god_favor_use::torch_gods_favor_item_check`, the C#
         // `ItemCheck_OwnerOnlyCode` seam `Player.cs:43600`.)
         // W4-g90 — the Artisan Loaf 5326 (`Player.ItemCheck_UseArtisanLoaf`,
-        // `Player.cs:45216-45224`, called at `:43601`): the permanent
+        // `Player.cs:45688-45696`, called at `:43601`): the permanent
         // +4-tile crafting-reach unlock. The C# gate is `itemAnimation > 0
         // && !ateArtisanBread && ItemTimeIsZero` — the port folds the
         // mid-swing window onto the press tick like the food/drink arms
@@ -4946,7 +4972,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             return;
         }
         // W4-g90 lane 7 — the Peddler's Satchel (`ItemCheck_UsePeddlersSatchel`,
-        // `:45368-45383`, called at `:43605`). The combat books already ran in
+        // `:45840-45855`, called at `:43605`). The combat books already ran in
         // the ladder above (keep-one: the same `:43604` slot).
         if held.kind == 5343 && use_peddlers_satchel(app) {
             return;
@@ -5204,6 +5230,27 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             }
             app.alt_function_use = 2;
             start_use_timers(app, held);
+            // c24023 — `Player.cs:43218-43222` → `:51290-51296`: the
+            // `StartActualUse` tick applies the mana regen delay for a
+            // mana-using item even on the pay-skip arm, except the spaceGun
+            // four.
+            let held_mana = registry::get(held.kind).map_or(0, |d| d.mana);
+            if held_mana > 0 {
+                if let Some(p) = app.player.as_mut() {
+                    if !crate::armor_sets::space_gun_skips_mana_regen_delay(
+                        p.space_gun,
+                        held.kind,
+                    ) {
+                        let (max_mana, cur, buff) = (p.mana_max, p.mana, p.mana_regen_buff);
+                        crate::regen::apply_mana_regen_delay(
+                            &mut p.regen,
+                            max_mana,
+                            cur,
+                            buff,
+                        );
+                    }
+                }
+            }
             app.mine_target = None;
             app.mine_timer = 0.0;
         }
@@ -5253,6 +5300,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             && app.attack_cd <= 0.0
             && app.reuse_delay <= 0.0
             && throw_ready
+            && crate::item::use_style(held.kind) != 0
             && !selection_change_pending
             && !pending_inventory_actions
         {
@@ -5330,13 +5378,22 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         {
             return;
         }
-        // W4-d15 — `Player.cs:43145-43147`: the use-start gate converts
-        // the pending right-click 1 into the active 2 BEFORE
-        // `ItemCheck_TryStartUse` — the conversion runs even when the
-        // use is refused (the C# `if` precedes the TryStartUse call),
-        // and the 3858's `ItemCheck_Shoot` arm (`:49336`) reads 2 on
-        // the very first shot of the alt swing.
-        if app.alt_function_use == 1 && !selection_change_pending {
+        // W4-d15 / c24020/c24021 — `Player.cs:43143-43148`: the 1 -> 2
+        // conversion sits INSIDE the use-start gate (`controlUseItem &&
+        // releaseUseItem && itemAnimation == 0 && item.useStyle != 0 &&
+        // !selectedItemState.HasBufferedChange`), BEFORE
+        // `ItemCheck_TryStartUse` (so a refused use still converts, but a
+        // mid-swing / held-button / useStyle-0 tick must NOT). The port's
+        // `itemAnimation == 0` is `swing <= 0.0` with the pre-decrement
+        // `pending_item_reuse` term (a pending `reuse_delay` already turned
+        // into the animation hold at the head, keeping `swing > 0`).
+        if app.alt_function_use == 1
+            && app.mine_released
+            && app.swing <= 0.0
+            && !app.pending_item_reuse
+            && crate::item::use_style(held.kind) != 0
+            && !selection_change_pending
+        {
             app.alt_function_use = 2;
         }
         // W4-d16 — the kite arm above owns the launch (the IsAKite use
@@ -5349,6 +5406,9 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             && held_use_ammo == 0
             && !drill_tool
             && !kites::is_kite(held.kind)
+            // c24022 — `Player.cs:43143`: `item.useStyle != 0` (ammo rows
+            // carry `projectile` so `is_weapon` is true, yet useStyle 0).
+            && crate::item::use_style(held.kind) != 0
             && !selection_change_pending
             && !pending_inventory_actions
         {
@@ -5504,24 +5564,45 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
                     app.alt_function_use == 2,
                 )
             });
+            // c24023/c24024/c24026 — `ItemCheck_ApplyManaRegenDelay`
+            // (`Player.cs:51290-51296`) exempts ONLY `spaceGun` + {127, 4347,
+            // 4348, 514}; 3269's `ShouldSkipManaUse` arm (`:53352-53355`) is
+            // the PAY skip, not a regen-delay exemption.
+            let delay_skip = app.player.as_ref().is_some_and(|p| {
+                crate::armor_sets::space_gun_skips_mana_regen_delay(p.space_gun, held.kind)
+            });
             if base_mana > 0 && !skip_mana {
-                // `CheckMana(rawAmountToPay, pay: true)` (`:52650`): the
-                // entry clears `slowMagicUse` (`:52578`); the ManaV2 empty
+                // `CheckMana(rawAmountToPay, pay: !freeUsage)` (`:53311`):
+                // the entry clears `slowMagicUse` (`:53239`); the ManaV2 empty
                 // arm re-arms it. `ItemCheck_PayMana_GetManaCostToPay`
-                // (`:52679-52687`) is the plain `item.mana` here (the 3852
+                // (`:53340-53348`) is the plain `item.mana` here (the 3852
                 // alt-fire ×2 has no port seam).
+                // c24025 — `ItemCheck_PayMana_ShouldPayManaAfterCheck`
+                // (`:53326-53338`): the Laser Machinegun 2795 and the Soul
+                // Drain 3006 pass `pay = !freeUsage = false` — the use start
+                // only checks mana; the projectile AI pays.
                 // W4-f49 — the App-level twin runs the WHOLE `CheckMana`
-                // (`:52576-52617`) including the mana-flower auto-drink lane
+                // (`:53237-53278`) including the mana-flower auto-drink lane
                 // (`:52588-52609`): on a short bar the flower drinks the
                 // first healMana potion (`QuickMana` `:52592`) and re-pays;
                 // a failed drink keeps the same V2 empty arm. The pure
                 // `regen::check_mana` stays for the pool-side pays.
-                crate::potions::check_mana_with_flower(app, base_mana, true, false);
-                // The use-start tick's `ItemCheck_ApplyManaRegenDelay`
-                // (`Player.cs:42808-42813` → `:50587-50593`): the animation
-                // was just armed by `StartActualUse`, so the delay re-arms
-                // from the POST-pay mana this same tick. The ongoing
-                // animation ticks re-arm it at the `update_editing` head.
+                let free_usage = matches!(held.kind, 2795 | 3006);
+                crate::potions::check_mana_with_flower(app, base_mana, !free_usage, false);
+            } else if base_mana > 0 {
+                // spaceGun / 3269 / alt-fire skip: `ItemCheck_ActuallyPayMana`'s
+                // skipUsageCheck arm clears `slowMagicUse` (`:53308`) and pays
+                // nothing.
+                app.player.as_mut().unwrap().slow_magic_use = false;
+            }
+            // The use-start tick's `ItemCheck_ApplyManaRegenDelay`
+            // (`Player.cs:43218-43222` → `:51290-51296`): the animation was
+            // just armed by `StartActualUse` (`:43194`), so the delay re-arms
+            // from the POST-pay mana this same tick for EVERY mana item
+            // (the 3269 and freeUsage pay-skips included), unless the
+            // spaceGun four are exempt. The ongoing animation ticks re-arm it
+            // at the `update_editing` head.
+            if base_mana > 0 && !delay_skip {
                 let p = app.player.as_mut().unwrap();
                 crate::regen::apply_mana_regen_delay(
                     &mut p.regen,
@@ -5529,10 +5610,6 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
                     p.mana,
                     p.mana_regen_buff,
                 );
-            } else if base_mana > 0 {
-                // spaceGun skip: `ItemCheck_ActuallyPayMana`'s skipUsageCheck
-                // arm clears `slowMagicUse` (`:52645-52648`) and pays nothing.
-                app.player.as_mut().unwrap().slow_magic_use = false;
             }
             // W4-f49 — no long-lived player borrow across the shoot block:
             // `fire_non_ammo_shot` takes the whole app (the flower drink
@@ -5753,7 +5830,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
                 if !can_fire_now
                     || fire_non_ammo_shot(app, held, held_fx, world_pos, proj, def, screen)
                 {
-                    // `Player.ApplyItemAnimation` (`Player.cs:4463-4497`):
+                    // `Player.ApplyItemAnimation` (`Player.cs:4451-4486`):
                     // the i12 branch chain — melee/summoner speed scales,
                     // the ManaV2 slow cast (×2.5 + the num bump, the i19
                     // fold), tile/wall speed, else useAnimation + num.
@@ -5773,7 +5850,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
                         // shot re-arms the action cadence to `useTime` — the mid-swing
                         // volley gate below reads it. A `useTime < useAnimation` staff
                         // (the Aqua Scepter 8 < 16) fires its whole volley in this swing.
-                        // `Player.cs:43321-43324`: an emptied stack latches
+                        // `Player.cs:43732-43735`: an emptied stack latches
                         // `itemTime = itemAnimation` — the post-decrement `swing`.
                         let mut next_item_time =
                             shooter_use_time_secs(held.kind, held.prefix, app.swing_max);
@@ -6396,7 +6473,7 @@ fn fire_non_ammo_shot(
     }
     let dir = (world_pos - point_position).normalize_or_zero();
     // S1-P-i08 — the useStyle-1 aiStyle-3 boomerang variant (the ported kinds
-    // 6/52/113/106): the zero-aim case still fires in the C# (`:47291-47296`)
+    // 6/52/113/106): the zero-aim case still fires in the C# (`:47789-47794`)
     // at the facing fallback below (every item takes it now).
     let boomerang_use = def.use_style == 1
         && crate::projectile::proj_data(proj).is_some_and(|d| d.ai_style == 3);
@@ -6409,9 +6486,9 @@ fn fire_non_ammo_shot(
     // `:48455-48466` + the `ranged = false`/`noUseGraphic` overrides): the
     // LANTERN 4702 carries NO per-item `ItemCheck_Shoot` arm — it rides the
     // generic tail (`Player.cs:50047`) at the EXACT
-    // `RotatedRelativePoint(MountedCenter)` (`:47196`, no `+dir*10` lead),
-    // and the zero-aim fallback (`:47291-47296`) fires it at the facing
-    // like the boomerangs. The DOVES 4682 DO have an arm (`:48383-48392`,
+    // `RotatedRelativePoint(MountedCenter)` (`:47692-47693`, no `+dir*10` lead),
+    // and the zero-aim fallback (`:47789-47794`) fires it at the facing
+    // like the boomerangs. The DOVES 4682 DO have an arm (`:48955-48965`,
     // FINAL census correction): three projectiles, each velocity
     // `aim + Next(-20, 21) * 0.1` per axis, then `return`. RETIRE keep-one
     // (d17 `8a9e035e` vs f40 `3d7a9b77` adjudicated, research/105 §9.1):
@@ -6495,7 +6572,8 @@ fn fire_non_ammo_shot(
     }
     // S1-P-i28 — `if (sItem.type == 3094 || sItem.type == 3378 ||
     // sItem.type == 3543) pointPosition.Y = position.Y + height / 3`
-    // (`Player.cs:47225-47228`): the two javelins throw from the upper third
+    // (`Player.cs:47723-47726`, and 5117 at `:47727-47730`): the javelins
+    // throw from the upper third
     // of the hitbox, not the centre. The integer `height / 3` truncates.
     if held.kind == 3094 || held.kind == 3378 || held.kind == 3543 {
         // `NewProjectile` centres the box on the passed point
@@ -6503,10 +6581,10 @@ fn fire_non_ammo_shot(
         // `spawn_center` subtracts the half box, so only the y drop is local.
         spawn.y = point_position.y;
     }
-    // W4-d17 DOC-SWEEP — `Player.cs:47143-47146`: the Chlorophyte Saber
+    // W4-d17 DOC-SWEEP — `Player.cs:47638-47641`: the Chlorophyte Saber
     // 1227's `Damage = (int)((double)Damage * 0.7)` pre-pass runs BEFORE
     // every spawn arm (the rapier launch below reads it). `Damage` is the
-    // already-truncated `GetWeaponDamage` (`:53421-53429`, the `+5E-06f`
+    // already-truncated `GetWeaponDamage` (`:54085-54093`, the `+5E-06f`
     // epsilon), so the epsilon rides before the 0.7 cast; the double
     // multiply is the C#'s cast, the port keeps f64 for the truncation.
     let raw = if held.kind == 1227 {
@@ -6554,13 +6632,13 @@ fn fire_non_ammo_shot(
     } else {
         0
     };
-    // W4-d17 DOC-SWEEP — the Zenith pair's launch arm (`Player.cs:48691-
-    // 48730`) spawns at `pointPosition` (the rotated mount anchor, NOT the
+    // W4-d17 DOC-SWEEP — the Zenith pair's launch arm (`Player.cs:49280-
+    // 49321`) spawns at `pointPosition` (the rotated mount anchor, NOT the
     // generic `+dir*10` tail); the velocity is `(target − MountedCenter)/2`,
     // ai0 = Next(-100,101), ai1 = the profile index. The C# `return`s.
     if held.kind == 4956 || held.kind == 5669 {
         let zenith_anchor = anchor;
-        // `:48693` — the shot ordinal: `(itemAnimationMax − itemAnimation)
+        // `:49282` — the shot ordinal: `(itemAnimationMax − itemAnimation)
         // / itemTime`. The port derives the integer counts off the 60 Hz
         // timers (the volley-window convention). `ApplyItemTime` re-armed
         // `itemTime = useTime` at the shot head (`:47185-47194`) — the
@@ -6576,7 +6654,7 @@ fn fire_non_ammo_shot(
             .map(|s| s.use_time)
             .unwrap_or(registry::get(held.kind).map_or(0, |d| d.use_time as i32));
         let ordinal = if use_time > 0 { (anim_max - anim_left) / use_time } else { 0 };
-        // `:48695-48707` — the profile: the Zenith rolls
+        // `:49284-49296` — the profile: the Zenith rolls
         // GetRandomProfileIndex (shot 0 forced to 4956, the Zenith itself);
         // the True Copper Shortsword is always the 3507 copper profile.
         let mut profile: u16 = 4956;
@@ -6589,13 +6667,13 @@ fn fire_non_ammo_shot(
         if held.kind == 5669 {
             profile = 3507;
         }
-        // `:48708-48709` — the cursor clamped to the reachable area.
+        // `:49297-49298` — the cursor clamped to the reachable area.
         let target =
             limit_point_to_player_reachable_area(zenith_anchor, world_pos, &app.world);
-        // `:48710` — the aim vector from the MOUNTED centre.
+        // `:49299` — the aim vector from the MOUNTED centre.
         let (mcx, mcy) = p.mounted_center();
         let mut aim_vec = target - Vec2::new(mcx, mcy);
-        // `:48711-48727` — shots 1/2 retarget the nearest chaseable NPC
+        // `:49300-49316` — shots 1/2 retarget the nearest chaseable NPC
         // within 400 px; a miss (or shot 2) scatters ±150 px.
         if ordinal == 1 || ordinal == 2 {
             let found = zenith_target(target, 400.0, &app.npcs);
@@ -6608,7 +6686,7 @@ fn fire_non_ammo_shot(
                 aim_vec += next_vector2_circular(loot_rng, 150.0, 150.0);
             }
         }
-        // `:48728` — the spawn: velocity = aim/2, ai0 = Next(-100,101),
+        // `:49318-49319` — the spawn: velocity = aim/2, ai0 = Next(-100,101),
         // ai1 = the profile. `NewProjectile` centres the box on the point.
         let ai0 = loot_rng.next_range(-100, 101) as f32;
         let vel = aim_vec / 2.0;
@@ -6642,7 +6720,7 @@ fn fire_non_ammo_shot(
         p.ammo_cost80,
         p.ammo_cost75,
     );
-    // `Player.cs:47119-47130` - the Nebula Blaze's pre-pass: a
+    // `Player.cs:47614-47625` - the Nebula Blaze's pre-pass: a
     // 20% roll upgrades the bolt (634→635) at triple damage —
     // `Damage *= 3` on the weapon-damage int (`:42653`'s
     // `GetWeaponDamage` truncation, so the port triples the
@@ -6664,7 +6742,7 @@ fn fire_non_ammo_shot(
     // each `return`ing in the C#; the port folds them into
     // one if/else chain before the shared swing tail. The
     // base velocity is the aim normalized to `shootSpeed`.
-    // S1-P-i08 — the zero-aim fallback (`:47291-47296`):
+    // S1-P-i08 — the zero-aim fallback (`:47789-47794`):
     // `num4 = direction, num5 = 0, num6 = speed` then the
     // `num4 *= num6` scale — the shot flies at the facing
     // × the shootSpeed (the NaN arm is unreachable through
@@ -6677,7 +6755,7 @@ fn fire_non_ammo_shot(
     // W4-d17 DOC-SWEEP — `Player.cs:47376-47381`: the useStyle-13 shoot
     // writes `itemRotation` off the (unjittered) aim ONCE per shot — the
     // ore shortswords 938-945 take this generic path (no jitter block,
-    // `:47335` names only 802/842/1127); the rapier trio's arm below
+    // `:47833` names only 802/842/1127); the rapier trio's arm below
     // overwrites it with the jittered angle. The use-start seam skips the
     // style-13 mouse write, so this is the only aim source.
     if def.use_style == 13 {
@@ -6779,19 +6857,19 @@ fn fire_non_ammo_shot(
         }
     } else if held.kind == 4463 || held.kind == 486 || held.kind == 1227 {
         // W4-d17 DOC-SWEEP — `ItemCheck_Shoot`'s rapier launch arm
-        // (`Player.cs:48840-48844`): the Gladius 4463 / Ruler 486 /
+        // (`Player.cs:49438-49442`): the Gladius 4463 / Ruler 486 /
         // Chlorophyte Saber 1227 spawn their stab (`802`/`842`/`1127`)
         // with the EXACT `pointPosition` (no `+dir*10` — the C# passes
         // `pointPosition` itself) and `ai1 = sItem.shootSpeed / speed`.
         // `speed` already divided by `meleeSpeed` at `:47061-47063`
         // (the port's `fx_spd`), so the quotient is the INVERTED
         // melee-speed multiplier — the `AI_161_RapierStabs` 1127 stretch
-        // (`:47621-47626`) reads it. The aim jitter ran at `:47335-47348`
+        // (`Projectile.cs:48469-48479`) reads it. The aim jitter ran at `:47833-47846`
         // (the 802/842/1127 block below `fire_non_ammo_shot`'s shot build).
         // The C# `return`s — the generic tail's tweaks never run. The
         // anchor is `RotatedRelativePoint(MountedCenter)` itself (the
         // port's stationary-player fold = the centre, the i08 precedent).
-        // `Player.cs:47335-47348` — the 802/842/1127 aim jitter, BEFORE
+        // `Player.cs:47833-47846` — the 802/842/1127 aim jitter, BEFORE
         // the spawn arms: `v2.SafeNormalize(Zero).RotatedBy(num8 *
         // (NextFloat - 0.5)) * (v2.Length - NextFloatDirection * num9)`.
         // num8 = π/4, num9 = 0.7; the 1127 takes num9 = 0.5 and
@@ -6843,7 +6921,7 @@ fn fire_non_ammo_shot(
         // the s7 envelope exactly); d17's copies of these four arms drop,
         // its 368/1826/1226 arms stay in the sword-family gate above.
         // W4-d20 T5 — `Player.ItemCheck_Shoot`'s terra-chain spawn arms
-        // (`Player.cs:48870-48937`): the Night's Edge 273 / True Night's
+        // (`Player.cs:49468-49537`): the Night's Edge 273 / True Night's
         // Edge 675 / True Excalibur 674 / Terra Blade 757 each spawn a
         // PAIRED slash + beam and `return` — the generic tail never runs
         // for them. Both AI arms read `ai[1]` as the lifetime envelope
@@ -6879,7 +6957,7 @@ fn fire_non_ammo_shot(
         // useAnimation through the inverted held-kind meleeSpeed, int
         // truncation floored at 1 (`scaled_anim_secs`, the same helper
         // `apply_item_animation_secs`' melee branch reads; all four kinds
-        // are melee, none is the 3821 NoMeleeSpeedBonus exemption). The
+        // are melee, none is `noMelee`, so `sItem.melee` is true). The
         // use-start caller arms the identical swing right after this shot.
         let use_anim = held_fx.map_or(def.use_animation as i32, |s| s.use_animation);
         let anim_max = ticks_of(scaled_anim_secs(use_anim, melee_speed_held)) as f32;
@@ -6996,7 +7074,7 @@ fn fire_non_ammo_shot(
         // skip is recorded). The C# `return`s each arm.
         let facing = p.facing as f32;
         // `ai1 = this.itemAnimationMax`: the melee branch of
-        // `ApplyItemAnimation` (`:4463-4497`) scales the prefixed
+        // `ApplyItemAnimation` (`:4451-4486`) scales the prefixed
         // useAnimation by the held-kind meleeSpeed (`SetItemAnimation`,
         // `:4453-4461`) — the same helper the terra-chain sibling above
         // uses.
@@ -9099,7 +9177,7 @@ fn fire_non_ammo_shot(
         // `if (item.stack > 0) item.stack--` (`:43317-43320`).
         app.inventory[app.selected].count =
             app.inventory[app.selected].count.saturating_sub(1);
-        // `if (item.stack <= 0) itemTime = itemAnimation` (`:43321-43324`):
+        // `if (item.stack <= 0) itemTime = itemAnimation` (`:43732-43735`):
         // the empty stack's cadence latch. This arm now runs only on the
         // press tick (`app.swing == 0`), so the running-swing write below is
         // inert; the use-start caller re-arms `item_time = useTime` right
@@ -10130,7 +10208,7 @@ fn item_use_arms(
     // W4-g56 / c2702 — the HELD-ITEM right-click variant swap
     // (`Player.ItemCheck_ManageRightClickFeatures`, `Player.cs:31820-31990`,
     // the `:28496` call inside `Player.Update` ahead of `ItemCheckWrapped`).
-    // The whole held-item switch (`:31832-31926`) maps the paired kinds
+    // The whole held-item switch (`:31820-31934`) maps the paired kinds
     // (5324→5329→5330→5324, 4346↔5391, 5325↔4131, 6190↔6195, 5323↔5455,
     // 4767↔5453, 5309↔5454, 5358→5360→5361→5359→5358, 5437→5358,
     // 6168→6169→6193→6194→6168, 2611↔5526) with `type = 22` (Unlock) on the
@@ -10570,7 +10648,7 @@ fn item_use_arms(
             // the Xenopopper bubbles, the Onyx Blaster's bolt, the Vortex
             // Beater's fixed 615 + ai0 roll, the Pew-matic Horn's frame roll).
             // The per-gun UseSound plays at the USE START (`start_swing_extras`,
-            // `Player.cs:51681-51698`) — the launch itself is silent.
+            // `Player.cs:52405-52422`) — the launch itself is silent.
             //
             // The bullet `gunProj` item (the Vortex Beater 3475) rides here with
             // its fixed projectile (`g.projectile`, the `:47646` reset);
@@ -10613,31 +10691,65 @@ fn item_use_arms(
         } else {
             // The remaining non-arrow, non-bullet shooters (the rocket
             // launchers + the Celebration Mk2 3930, the dart guns, the
-            // Clentaminators, the Snowball/Nail cannons) keep the generic
-            // spawn — the rocket/dart launch arms are i16's task. The pre-i13
-            // centre + 10 px anchor stands for them until then.
-            let Some(p) = app.player.as_ref() else {
+            // Clentaminators, the Snowball/Nail cannons) take the shared
+            // launch frame (`Player.cs:47692-47805`): `pointPosition =
+            // RotatedRelativePoint(MountedCenter)`, the `Dot(UnitX.RotatedBy(
+            // fullRotation), aim)` facing flip → ChangeDir (±1), and the aim
+            // `MouseWorld - pointPosition` normalized to `speed` with the
+            // zero/NaN fallback to `(direction, 0)` (`:47789-47794`).
+            let Some((frame, _misc_counter)) =
+                crate::bow_launch::launch_frame(app, world_pos, speed, None)
+            else {
                 return;
             };
-            let (pcx, pcy) = p.center();
-            let dir = (world_pos - Vec2::new(pcx, pcy)).normalize_or_zero();
-            if dir == Vec2::ZERO {
-                return;
-            }
+            let direction = frame.direction;
+            let mut spawn = frame.spawn;
+            let mut vel = frame.vel;
             // S1-P-i16 — the dart guns' muzzle offsets
             // (`Player.cs:47765-47774`): the Blowgun 986 / Blowpipe 281
             // `pointPosition.X += 6 * direction; pointPosition.Y -= 6f *
             // gravDir`, the Dart Pistol 3007 `X -= 4 * direction; Y -= 2f *
-            // gravDir` (the port keeps gravDir 1). `pointPosition` is the
-            // rotated mount centre (`Player.cs:47693`) — no +10·dir lead
-            // (c2733).
+            // gravDir` (the port keeps gravDir 1). They move `pointPosition`
+            // BEFORE the aim vector (`:47775-47778`) is formed, so the aim
+            // velocity is re-derived from the shifted anchor.
             let muzzle = match held.kind {
-                986 | 281 => Vec2::new(6.0 * p.facing as f32, -6.0),
-                3007 => Vec2::new(-4.0 * p.facing as f32, -2.0),
+                986 | 281 => Vec2::new(6.0 * direction as f32, -6.0),
+                3007 => Vec2::new(-4.0 * direction as f32, -2.0),
                 _ => Vec2::ZERO,
             };
-            let mut spawn = Vec2::new(pcx, pcy) + muzzle;
-            let aim = dir;
+            if muzzle != Vec2::ZERO {
+                spawn += muzzle;
+                let mut num4 = world_pos.x - spawn.x;
+                let mut num5 = world_pos.y - spawn.y;
+                let mut num6 = ((num4 * num4 + num5 * num5) as f64).sqrt() as f32;
+                if (num4.is_nan() && num5.is_nan()) || (num4 == 0.0 && num5 == 0.0) {
+                    num4 = direction as f32;
+                    num5 = 0.0;
+                    num6 = speed;
+                } else {
+                    num6 = speed / num6;
+                }
+                num4 *= num6;
+                num5 *= num6;
+                vel = Vec2::new(num4, num5);
+            }
+            // `Player.cs:47847-47873` — the `useStyle == 5` `itemRotation`
+            // block on the post-fallback aim (`num4/num5`).
+            if crate::item::use_style(held.kind) == 5 {
+                let full_rotation = app.player.as_ref().map_or(0.0, |p| p.full_rotation);
+                let rotation = crate::player::item_rotation_for_aim_xy(
+                    vel.x,
+                    vel.y,
+                    direction,
+                    full_rotation,
+                );
+                if let Some(p) = app.player.as_mut() {
+                    p.item_rotation = rotation;
+                    p.frame_inputs.item_rotation = rotation;
+                    p.frame_inputs.aim_relative = rotation * direction as f32;
+                }
+                app.swing_aim = swing_aim_for_item_rotation(rotation, direction, full_rotation);
+            }
             // No crit draw at throw time (S1-P-i11): the projectile crit
             // rolls per-hit in damage_pve (Projectile.cs:12883-12917).
             // `ApplyStatsFromSource` (`Projectile.cs:11128`): the weapon
@@ -10652,15 +10764,14 @@ fn item_use_arms(
             let mut shot_kind = gun_proj.map_or(resolved.projectile, |g| g.projectile);
             let mut ai0 = 0.0f32;
             let mut ai1 = 0.0f32;
-            let mut vel = Vec2::new(aim.x * speed, aim.y * speed);
             // `Player.cs:47825-47832` — the Flamethrower 506 / Elf Melter 1910
             // (projectile 85) muzzle shift `(0, -6 * direction)` rotated by
             // the aim angle, then the 4 px line-of-sight advance
             // (`Collision.CanHitLine(pointPosition, pointPosition + vel*5)`;
             // `vel` holds the C# pre-jitter `num4/num5`).
             if shot_kind == 85 {
-                spawn += Vec2::new(0.0, -6.0 * p.facing as f32)
-                    .rotate(Vec2::from_angle(aim.y.atan2(aim.x)));
+                spawn += Vec2::new(0.0, -6.0 * direction as f32)
+                    .rotate(Vec2::from_angle(vel.y.atan2(vel.x)));
                 if crate::projectile::can_hit_line(
                     &app.world,
                     spawn.x,
@@ -10722,7 +10833,33 @@ fn item_use_arms(
             // block above — the gate's named-const copies were the same
             // arms. The crit stamp is GONE (per-hit canonical), the
             // arpen/revolver spawn stamps ride every ammo spawn.)
-            if held.kind == 3546 {
+            // `Player.cs:48691-48701` — the Stynger 1258: `Next(-40, 41) *
+            // 0.01` per velocity axis, then `pointPosition` jitter
+            // `Next(-40, 41) * 0.05` X / `Next(-45, 36) * 0.05` Y.
+            if held.kind == 1258 {
+                let loot_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                let vx = vel.x + loot_rng.next_range(-40, 41) as f32 * 0.01;
+                let vy = vel.y + loot_rng.next_range(-40, 41) as f32 * 0.01;
+                spawn.x += loot_rng.next_range(-40, 41) as f32 * 0.05;
+                spawn.y += loot_rng.next_range(-45, 36) as f32 * 0.05;
+                let (sx, sy) = spawn_center(shot_kind, spawn.x, spawn.y);
+                let slot = app.projectiles.spawn_with_data_owned(
+                    shot_kind,
+                    app.local_id as u8,
+                    sx,
+                    sy,
+                    vx,
+                    vy,
+                    damage as i32,
+                    knock_back,
+                    0.0,
+                    0.0,
+                );
+                if let Some(slot) = slot {
+                    app.projectiles.set_armor_penetration(slot, arpen);
+                    app.projectiles.set_bonus_crit_chance(slot, revolver_bonus);
+                }
+            } else if held.kind == 3546 {
                 // `Player.cs:49019-49031` — the Fireworks Launcher: TWO
                 // rockets per shot, each a jittered aim (`Next(-40,41) *
                 // 0.05` per axis), the spawn 6 px perpendicular to the
@@ -10731,13 +10868,13 @@ fn item_use_arms(
                 // both (the C# passes the same Damage/KnockBack).
                 for _ in 0..2 {
                     let loot_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                    let jx = aim.x * speed + loot_rng.next_range(-40, 41) as f32 * 0.05;
-                    let jy = aim.y * speed + loot_rng.next_range(-40, 41) as f32 * 0.05;
+                    let jx = vel.x + loot_rng.next_range(-40, 41) as f32 * 0.05;
+                    let jy = vel.y + loot_rng.next_range(-40, 41) as f32 * 0.05;
                     let jitter = Vec2::new(jx, jy);
                     let perp = jitter
                         .normalize_or_zero()
                         .rotate(Vec2::from_angle(
-                            -std::f32::consts::FRAC_PI_2 * p.facing as f32,
+                            -std::f32::consts::FRAC_PI_2 * direction as f32,
                         ))
                         * 6.0;
                     let pos = spawn + perp;
@@ -10969,6 +11106,25 @@ fn item_use_arms(
     if lmb_extracted {
         // The trade consumed the tick; the C# PlaceThing tail (`:39983-39987`)
         // is skipped on this tick.
+    } else if held.kind == 5328 && held.count > 0 {
+        // `Player.PlaceThing_LockChest` (`Player.cs:42002-42062`) — the
+        // `PlaceThing` arm of the Chest Lock 5328 (`:39982`), between the
+        // extractinator (`:39981`) and the tile/wall routes (`:39985-39986`).
+        // 5328 has no `ApplyItemTime` arm: the use start is the plain
+        // `ApplyItemAnimation` (`:52404`), so `starting` arms the 15-tick
+        // swing and every `ItemTimeIsZero && itemAnimation > 0` cell retries
+        // the lock (`:42006`). The item places no tile/wall, so the place
+        // block below is skipped (c4670).
+        if app.mine_down && !app.mouse_interface_now() && (starting || inside_swing) {
+            if starting {
+                start_use_timers(app, held);
+            }
+            // `:42006` — `IsInTileInteractionRange(tileTargetX, tileTargetY,
+            // Simple, item.tileBoost + blockRange)`.
+            if player_in_reach {
+                crate::chest::place_thing_lock_chest(app, tx, ty);
+            }
+        }
     } else if use_paint_tool(app, tx, ty, starting, inside_swing) {
         // The paint arm owns the timers; nothing below re-arms them.
     } else if app.mine_down && !app.mouse_interface_now() && (starting || inside_swing) {
@@ -11101,7 +11257,7 @@ fn item_use_arms(
                 }
             } else {
                 if starting {
-                    // The use start: `ApplyItemAnimation` (`Player.cs:4463-4497`)
+                    // The use start: `ApplyItemAnimation` (`Player.cs:4451-4486`)
                     // — the createTile/createWall branches scale by the
                     // inverted tileSpeed/wallSpeed — and the reuse lock rides
                     // the same start (`:4496`).
@@ -22090,7 +22246,7 @@ mod tests {
     /// equality after (the established clone pattern — the seam's own
     /// draws, if any, would desync the clone). The use-START is excluded:
     /// its `UseSound` draws belong to `start_swing_extras`, not the sweep
-    /// (`Player.cs:51681-51698`). WRITTEN NOT RUN (code-only mode).
+    /// (`Player.cs:52405-52422`). WRITTEN NOT RUN (code-only mode).
     #[test]
     fn s1_p_i05_the_windup_and_miss_ticks_draw_nothing() {
         let mut app = thrust_app();
@@ -30484,7 +30640,7 @@ mod tests {
         assert_eq!(app.inventory[app.selected].kind, 4131, "the held press refuses");
     }
 
-    /// c2702 — the whole held-item right-click switch (`Player.cs:31832-31926`)
+    /// c2702 — the whole held-item right-click switch (`Player.cs:31820-31934`)
     /// and its `SoundEngine.PlaySound(type)` audio (`:31931`): the listed cases
     /// pass `type = 22` (Unlock, `LegacySoundPlayer.cs:937-946`, draw-free) and
     /// the rest keep the default 7 (Grab, `LegacySoundPlayer.cs:717-727`, one
@@ -30548,7 +30704,7 @@ mod tests {
         assert_eq!(held_right_click_swap(4767), Some((5453, 7)));
         assert_eq!(held_right_click_swap(5309), Some((5454, 7)));
         assert_eq!(held_right_click_swap(5526), Some((2611, 7)));
-        assert_eq!(held_right_click_swap(5059), None, "5059 is not in Player.cs:31832-31926");
+        assert_eq!(held_right_click_swap(5059), None, "5059 is not in Player.cs:31820-31934");
         // `altFunctionUse != 0` refuses (`Player.cs:31828`). The witness uses
         // the non-autoReuse Shellphone pair: the head's autoReuse early-out
         // (`Player.cs:53546-53564`) zeroes `itemAnimation` for an autoReuse
@@ -31176,7 +31332,7 @@ mod tests {
 
     #[test]
     fn s1_p_i23_the_clamp_keeps_the_box_size_on_a_small_world() {
-        // `LimitPointToPlayerReachableArea` (`Player.cs:45447-45473`): the
+        // `LimitPointToPlayerReachableArea` (`Player.cs:45919-45948`): the
         // 1920x1200 box KEEPS its size through `Utils.Clamp(Rectangle,
         // Rectangle)` (`Utils.cs:236-239`) — on a world smaller than the
         // view the clamp's max < min and `Utils.Clamp<T>` (`:223-234`, max
@@ -31545,9 +31701,8 @@ mod tests {
         assert_eq!(ticks_of(scaled_anim_secs(0, 0.5)), 0);
     }
 
-    /// `ApplyItemAnimation`'s branch chain (`Player.cs:4463-4497`): the melee
-    /// branch scales by the inverted meleeSpeed (except the Ale Throwing
-    /// Glove 3821, `NoMeleeSpeedBonus`), the createTile/createWall branches
+    /// `ApplyItemAnimation`'s branch chain (`Player.cs:4451-4486`, 1.4.6.2): the melee
+    /// branch scales by the inverted meleeSpeed, the createTile/createWall branches
     /// by the inverted tile/wallSpeed, and the style-5 autoReuse shooters
     /// take the `num` +1 tick. Mirror clone, written not run.
     #[test]
@@ -31560,9 +31715,10 @@ mod tests {
         // With the Feral Claws' +0.12: 20 × (1/1.12) = 17.857 → 17.
         app.player.as_mut().unwrap().melee_speed_bonus = 0.12;
         assert_eq!(ticks_of(apply_item_animation_secs(&app, slot(1))), 17);
-        // The Ale Throwing Glove (3821) is `NoMeleeSpeedBonus` (`ItemID.cs:340`)
-        // and the port's row is ranged (`melee: false`), so it never enters the
-        // melee branch — it keeps its raw animation (32) despite the speed grant.
+        // The Ale Throwing Glove (3821) is `noMelee = true; ranged = true`
+        // (`Item.cs:28727-28742`) so it is not in the melee branch; the
+        // port's row is ranged (`melee: false`) and it keeps its raw animation
+        // (32) despite the speed grant.
         let ale = registry::get(3821).map(|d| d.use_animation as i32).unwrap_or(0);
         if ale > 0 {
             assert_eq!(ticks_of(apply_item_animation_secs(&app, slot(3821))), ale);
@@ -35098,7 +35254,7 @@ mod loot_summon_tests {
 
     #[test]
     fn the_mech_summons_night_gated_pair_and_refusals() {
-        // `ItemCheck_UseBossSpawners`' mech arms (`Player.cs:44232-44265`):
+        // `ItemCheck_UseBossSpawners`' mech arms (`Player.cs:44232-44281`):
         // day refuses free; night summons — the Eye spawns BOTH eyes, the
         // Worm the 80-budget chain, the Skull the Prime; the living-boss
         // refusal rides `SummonItemCheck`'s 125/126 pair.
@@ -35163,6 +35319,38 @@ mod loot_summon_tests {
         );
     }
 
+    /// c24690/c24691 — `ItemVariants.DisabledBossSummonVariant` for
+    /// 544/556/557 on a Mechdusa (REMIX + FOR_THE_WORTHY) world: the C#
+    /// gates at `Player.cs:44234`/`44252`/`44268` refuse the arm outright
+    /// (no spawn, no consume) day and night (`Item.cs:6796-6803`/`6900-6918`
+    /// zero the useStyle and consumable for the variant).
+    #[test]
+    fn c24690_mechdusa_world_refuses_the_individual_mech_summons() {
+        for night in [false, true] {
+            for kind in [544u16, 556, 557] {
+                let mut app = summon_ground_app();
+                app.world.seeds |= tr_core::seeds::SeedFlags::REMIX
+                    | tr_core::seeds::SeedFlags::FOR_THE_WORTHY;
+                app.world.day_time = night;
+                app.inventory[app.selected] = ItemSlot {
+                    kind,
+                    name: String::new(),
+                    count: 1,
+                    prefix: 0,
+                };
+                assert!(
+                    !use_boss_summon_item(&mut app),
+                    "item {kind}: the DisabledBossSummonVariant refuses (day_time={night})"
+                );
+                assert_eq!(
+                    app.inventory[app.selected].count, 1,
+                    "item {kind}: the refusal is free"
+                );
+                assert!(app.npcs.is_empty(), "item {kind}: no boss spawned");
+            }
+        }
+    }
+
     /// W4-f30 — the summon seam's MechaMayhem bookends (`NPC.SpawnBoss`
     /// `NPC.cs:81640-81693`): summoning all three mech families arms
     /// `mayhemOK` (the last Start sees Prime + Destroyer + both Twins alive).
@@ -35185,7 +35373,7 @@ mod loot_summon_tests {
         assert!(app.achievements.mecha_mayhem.ok, "all three families arm the run");
     }
 
-    /// c2741 (a14-133) — the Mechanical Eye 544 (`Player.cs:44232-44242`):
+    /// c2741 (a14-133) — the Mechanical Eye 544 (`Player.cs:44232-44249`):
     /// both eyes go through `SpawnOnPlayer` → `SpawnBoss`
     /// (`NPC.cs:81640-81693`) after the roar: `timeLeft *= 20` (937 → 18740),
     /// the target stamp, and the announcement switch (125 broadcasts
@@ -36513,7 +36701,7 @@ mod use_loop_tests {
     }
 
     /// W4-g89c — the 5342 Ambrosia use arm
-    /// (`ItemCheck_UseShimmerPermanentItems`, `Player.cs:45417-45422`):
+    /// (`ItemCheck_UseShimmerPermanentItems`, `Player.cs:45889-45894`):
     /// ONE press unlocks `usedAmbrosia`, pays one and re-arms the 45-tick
     /// cadence (`Item.cs:42386-42395`). A second Ambrosia is refused
     /// (`!usedAmbrosia`, `:45417`) — the stack stays; the last one
@@ -38899,7 +39087,7 @@ mod item_mechanics {
         );
     }
 
-    /// The last throw locks the action cadence (`Player.cs:43321-43324`):
+    /// The last throw locks the action cadence (`Player.cs:43732-43735`):
     /// `itemTime = itemAnimation` when the stack empties.
     #[test]
     fn s1_p_i28_last_throw_locks_cadence() {
@@ -39916,7 +40104,7 @@ mod s1_p_i08_throw_tests {
     }
     // ---- W4-g90: the Artisan Loaf's permanent unlock -----------------------
     // WRITTEN NOT RUN (code-only mode). `ItemCheck_UseArtisanLoaf`
-    // (`Player.cs:45216-45224`): the 5326 use sets `ateArtisanBread` ONCE —
+    // (`Player.cs:45688-45696`): the 5326 use sets `ateArtisanBread` ONCE —
     // the `!ateArtisanBread` gate refuses every later loaf, the stack pays
     // one through the generic consumable tail (`:43691-43737`), and the
     // flag is permanent (no `ResetEffects` clear — `Player.cs:2048`).
@@ -39979,8 +40167,8 @@ mod s1_p_i08_throw_tests {
 
     // ---- W4-g90 lane 7: the shimmer permanents + the world-flag books ------
     // WRITTEN NOT RUN (code-only mode). `ItemCheck_UseShimmerPermanentItems`
-    // (`Player.cs:45385-45423`), `ItemCheck_UseCombatBook` (`:45322-45350`)
-    // and `ItemCheck_UsePeddlersSatchel` (`:45368-45383`).
+    // (`Player.cs:45857-45895`), `ItemCheck_UseCombatBook` (`:45794-45822`)
+    // and `ItemCheck_UsePeddlersSatchel` (`:45840-45855`).
 
     /// Each of the five shimmer arms sets ITS flag once, consumes one and
     /// re-arms the 45-tick cadence (`Item.cs`'s useTime 45 rows).
@@ -40255,7 +40443,7 @@ mod w4_f40_release_tests {
     }
 
     /// The stack-empty latch: the last lantern's consume pins
-    /// `itemTime = itemAnimation` (`Player.cs:43321-43324`) so the empty
+    /// `itemTime = itemAnimation` (`Player.cs:43732-43735`) so the empty
     /// slot cannot re-fire. The port's `item_time` rides the swing it armed.
     #[test]
     fn w4_f40_the_last_release_latches_the_item_time() {

@@ -963,11 +963,13 @@ fn layout_snippets(
         }
         let mut rest = span.text.clone();
         loop {
-            // `CreateWrappedText(..., maxWidth, pos.X, ...)` (`ChatManager.cs:153`):
-            // the live pen X is the builder's `firstLineOffset` and the wrap
-            // limit stays the full maxWidth; later lines re-enter at x = 0.
+            // `CreateWrappedText(snippet.Text, scale.X, maxWidth, pos.X, ...)`
+            // (`ChatManager.cs:153`): `WordwrapStringSmart` (`Utils.cs:859`)
+            // calls `LayoutSnippets` at `Vector2.One`, so scale.X = 1; the live
+            // pen X is the builder's `firstLineOffset` and the wrap limit
+            // stays the full maxWidth; later lines re-enter at x = 0.
             let wrapped = crate::ui::text_wrap::create_wrapped_text_offset(
-                font, &rest, max_width, x, culture,
+                font, &rest, 1.0, max_width, x, culture,
             );
             if let Some((head, tail)) = wrapped.split_once('\n') {
                 if !head.is_empty() {

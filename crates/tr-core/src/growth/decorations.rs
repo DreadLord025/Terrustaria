@@ -338,7 +338,13 @@ pub fn check_cat_tail(
 /// `18 * Next(2, 5)` and then the tip chain (90 → 108/126..162) which spawns
 /// the next 519 cell above with the matching paired frame, so the stalk gains
 /// one tile per successful tip step.
-pub fn grow_cat_tail(world: &mut World, x: i32, j: i32, rng: &mut UnifiedRandom) {
+pub fn grow_cat_tail(
+    world: &mut World,
+    x: i32,
+    j: i32,
+    rng: &mut UnifiedRandom,
+    mut kills: Option<&mut dyn crate::growth::GrowthSink>,
+) {
     let max_y = world.height as i32 - 50;
     let mut num = j;
     // `:58980-58983`: up through the liquid.
@@ -371,7 +377,13 @@ pub fn grow_cat_tail(world: &mut World, x: i32, j: i32, rng: &mut UnifiedRandom)
         && cell(world, x, num - 1).is_some_and(|t| t.active() && crate::tileobject::tile_cut(t.kind))
     {
         // W4-g83: the cascade rides the caller's ACTIVE genRand stream.
-        crate::edit::kill_tile(world, x, num - 1, false, rng);
+        // C# `KillTile(x, num - 1)` drops with `noItem = false` (`:59597`):
+        // the record goes to the caller's growth-kill sink (c28163).
+        if let Some(kill) = crate::edit::kill_tile(world, x, num - 1, false, rng) {
+            if let Some(sink) = kills.as_mut() {
+                sink.kill(world, rng, kill);
+            }
+        }
     }
     if cell(world, x, num - 1).is_some_and(|t| t.active()) {
         return;
@@ -469,6 +481,17 @@ pub(crate) fn place_underwater_plant_runtime(
     y: i32,
     rng: &mut UnifiedRandom,
 ) {
+    place_underwater_plant_runtime_sink(world, kind, x, y, rng, None);
+}
+
+fn place_underwater_plant_runtime_sink(
+    world: &mut World,
+    kind: u16,
+    x: i32,
+    y: i32,
+    rng: &mut UnifiedRandom,
+    mut kills: Option<&mut dyn crate::growth::GrowthSink>,
+) {
     if !crate::vine_checks::can_underwater_plant_grow_here(world, kind, x, y, false) {
         return;
     }
@@ -516,7 +539,14 @@ pub(crate) fn place_underwater_plant_runtime(
     for (dx, dy) in SQUARE_FRAME_ORDER {
         let (cx, cy) = (x + dx, y + dy);
         if cell(world, cx, cy).is_some_and(|t| t.active() && t.kind == 549) {
-            crate::vine_checks::check_underwater_plant(world, 549, cx, cy, rng);
+            // C# `CheckUnderwaterPlant` runs its `KillTile(x, y)` inline
+            // (`:59174`/`:59179`); the record rides the caller's growth-kill
+            // sink instead of being discarded (c28163).
+            for kill in crate::vine_checks::check_underwater_plant_record(world, 549, cx, cy, rng) {
+                if let Some(sink) = kills.as_mut() {
+                    sink.kill(world, rng, kill);
+                }
+            }
         }
     }
 }
@@ -527,16 +557,28 @@ pub(crate) fn place_underwater_plant_runtime(
 /// over-dense neighbourhood (the 9×13 box's 30-cap) and otherwise places the
 /// next 549 above when the water below the surface is deep enough
 /// (`k - y < 17 - Next(20)`).
-pub fn grow_check_seaweed(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) {
+pub fn grow_check_seaweed(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    rng: &mut UnifiedRandom,
+    mut kills: Option<&mut dyn crate::growth::GrowthSink>,
+) {
     let Some(here) = cell(world, x, y) else { return };
     if (here.kind == 549 && here.liquid < 200)
         || cell(world, x, y - 1).is_some_and(|t| t.liquid < 200)
     {
         // `:58925-58933`: the dry-out kill — the cascade's framing dispatch
         // (incl. the neighbouring seaweed tips' re-rolls) rides the SAME
-        // active genRand stream (W4-g83 contract §2).
+        // active genRand stream (W4-g83 contract §2). C# `KillTile(x, y)`
+        // drops with `noItem = false` (`:59523`): the record goes to the
+        // caller's growth-kill sink (c28165/c28166/c28167).
         if here.active() && here.kind == 549 && rng.next_max(2) == 0 {
-            crate::edit::kill_tile(world, x, y, false, rng);
+            if let Some(kill) = crate::edit::kill_tile(world, x, y, false, rng) {
+                if let Some(sink) = kills.as_mut() {
+                    sink.kill(world, rng, kill);
+                }
+            }
         }
         return;
     }
@@ -576,7 +618,7 @@ pub fn grow_check_seaweed(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRa
         // (`:60246`) → `PlaceUnderwaterPlant`, NOT a bare field poke: the
         // gate + the `Clear(Tile|TilePaint|Slope)` of the seat the prior
         // version skipped (leaving stale frames/paint/slope on the empty cell).
-        place_underwater_plant_runtime(world, 549, x, y - 1, rng);
+        place_underwater_plant_runtime_sink(world, 549, x, y - 1, rng, kills);
     }
 }
 
@@ -1105,7 +1147,7 @@ mod tests {
         w.tiles[bi].frame_y = 22;
         let mut rng = UnifiedRandom::new(11);
         for _ in 0..4 {
-            grow_cat_tail(&mut w, 100, 201, &mut rng);
+            grow_cat_tail(&mut w, 100, 201, &mut rng, None);
         }
         let stalk: Vec<i16> = (190..=201)
             .filter(|&y| w.tile(100, y).is_some_and(|t| t.active() && t.kind == 519))
@@ -1175,7 +1217,7 @@ mod tests {
         let mut placed = false;
         for seed in 1..64u64 {
             let mut rng = UnifiedRandom::new(seed as i32);
-            grow_check_seaweed(&mut w, 100, 209, &mut rng);
+            grow_check_seaweed(&mut w, 100, 209, &mut rng, None);
             if w.tile(100, 208).is_some_and(|t| t.active() && t.kind == 549) {
                 placed = true;
                 break;
@@ -1192,7 +1234,7 @@ mod tests {
         }
         for seed in 1..64u64 {
             let mut rng = UnifiedRandom::new(seed as i32);
-            grow_check_seaweed(&mut w2, 100, 209, &mut rng);
+            grow_check_seaweed(&mut w2, 100, 209, &mut rng, None);
             assert!(
                 !w2.tile(100, 208).is_some_and(|t| t.active()),
                 "no growth under a 200-level column"
@@ -1211,7 +1253,7 @@ mod tests {
         put(&mut w, 100, 209, 549, 0);
         for seed in 1..64u64 {
             let mut rng = UnifiedRandom::new(seed as i32);
-            grow_check_seaweed(&mut w, 100, 209, &mut rng);
+            grow_check_seaweed(&mut w, 100, 209, &mut rng, None);
             if !w.tile(100, 209).is_some_and(|t| t.active()) {
                 break;
             }
@@ -1707,7 +1749,7 @@ mod tests {
         w.tiles[ai].liquid = 255;
         let mut rng = UnifiedRandom::new(5);
         let pristine = rng.clone();
-        grow_check_seaweed(&mut w, 100, 100, &mut rng);
+        grow_check_seaweed(&mut w, 100, 100, &mut rng, None);
         assert_eq!(rng, pristine, "the blocked short-circuit does not draw Next(1)");
     }
 
@@ -1776,7 +1818,7 @@ mod tests {
                 w.tiles[i].liquid = 255;
             }
             let mut rng = UnifiedRandom::new(seed as i32);
-            grow_check_seaweed(&mut w, 100, 209, &mut rng);
+            grow_check_seaweed(&mut w, 100, 209, &mut rng, None);
             let Some(tip) = w
                 .tile(100, 208)
                 .filter(|t| t.active() && t.kind == 549)
@@ -1826,7 +1868,7 @@ mod tests {
         let bi = w.index(100, 201);
         w.tiles[bi].frame_y = 22;
         let mut rng = UnifiedRandom::new(11);
-        grow_cat_tail(&mut w, 100, 201, &mut rng);
+        grow_cat_tail(&mut w, 100, 201, &mut rng, None);
         let base = *w.tile(100, 201).unwrap();
         assert_eq!(base.frame_x, 18, "the 0 -> 18 growth step");
         assert_eq!(

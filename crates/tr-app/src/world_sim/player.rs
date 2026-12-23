@@ -735,11 +735,10 @@ fn myplayer_tail(
     // `:28549-28563` — five `Dust.NewDustPerfect(position, 228, null, 255)`
     // bodies. Each consumes the NewDust draws (0×0 box) and then the
     // `NextFloat()` X pick; the position/velocity overrides follow the C#.
-    // c2854 — the C# also sets `dust.customData = this` (`Player.cs:28561`)
-    // so the five particles follow the player (`Dust.cs:908-912`);
-    // `tr_core::particles::Dust` has no `customData` follower yet (S1-E-3),
-    // so the port spawns them at the static position.
-    let (pw, ph) = (crate::player::WIDTH as i32, p.height as i32);
+    // `:28561` — `dust.customData = this`; the type-228 Player follower
+    // (`Dust.cs:908-912`) adds `player.position - player.oldPosition` each
+    // dust tick (`Dust::custom_player`, `minecart.rs`).
+    let (pw, ph) = (p.width, p.height);
     let pos = glam::Vec2::new(p.x, p.y);
     let charge_frac = p.acc_timer_crit_charge / 1000.0;
     for _ in 0..5 {
@@ -766,11 +765,12 @@ fn myplayer_tail(
             d.no_gravity = true;
             d.scale = 0.9;
             d.fade_in = 1.1;
-            d.position.y = p.y + ph as f32 * (1.0 - charge_frac);
-            d.position.x = p.x - pw as f32 * 0.3 + 1.6 * fx * pw as f32;
+            d.position.y = p.y + ph * (1.0 - charge_frac);
+            d.position.x = p.x - pw * 0.3 + 1.6 * fx * pw;
             d.velocity.y = 0.01;
             d.velocity *= 0.5;
             d.velocity.y *= 3.0;
+            d.custom_player = true; // `dust.customData = this` (:28561)
             d.no_light_emittance = true;
         }
     }
@@ -4347,6 +4347,10 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                         &app.remote_players,
                     ),
                 );
+                crate::world_sim::wiring::stamp_wiring_projectiles(
+                    &mut app.wiring,
+                    &app.projectiles,
+                );
                 app.wiring.hit_switch(&mut app.world, i, j);
                 switch_sends.push((i, j));
                 // S1-E-21i — the track switch's Mech-28 click rides the
@@ -4506,6 +4510,10 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     &app.remote_players,
                 ),
             );
+            crate::world_sim::wiring::stamp_wiring_projectiles(
+                &mut app.wiring,
+                &app.projectiles,
+            );
             if !p.shimmering {
                 let switch = crate::collision::switch_tiles(
                     &mut app.wiring,
@@ -4582,6 +4590,10 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     &app.npcs,
                     &app.remote_players,
                 ),
+            );
+            crate::world_sim::wiring::stamp_wiring_projectiles(
+                &mut app.wiring,
+                &app.projectiles,
             );
             crate::world_sim::wiring::update_pressure_plates(
                 &mut app.wiring,
@@ -5373,6 +5385,21 @@ mod tests {
         app.keys.insert(KeyCode::Space);
         let input = player_input(&app, &binds, false, false, false, false);
         assert!(input.jump, "Space is controlJump");
+    }
+
+    /// c26567 — `Player.cs:25036-25040`: Left+Right cancel each other.
+    #[test]
+    fn c26567_left_and_right_cancel_each_other() {
+        let mut app = ammo_app();
+        app.keys.clear();
+        app.keys.insert(KeyCode::KeyA);
+        app.keys.insert(KeyCode::KeyD);
+        tick_ammo(&mut app);
+        let p = app.player.as_ref().unwrap();
+        assert!(
+            !p.control_left && !p.control_right,
+            "A+D is neutral, not left"
+        );
     }
 
     /// F5-3 — `update_map_input` (`Player.cs:24950-24986` pan,

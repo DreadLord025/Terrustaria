@@ -181,12 +181,16 @@ fn count_tiles(
     c
 }
 
-/// `Spread.Wall` (`WorldGen.cs:3356-3414`): the wave-front BFS — the
+/// `Spread.Wall` (`WorldGen.cs:3283-3341`): the wave-front BFS — the
 /// solid/walled cells take the wall only when active and unwalled (no
 /// expansion), the open cells take it unconditionally and expand to the
-/// four neighbours. The duplicate-tolerant pop is verbatim (the C# does
-/// not re-check the hashSet on pop). The wall tests ride the baseline
-/// adaptation (the module note).
+/// four neighbours. The `seen`-skip is a deliberate deviation from the C#
+/// duplicate-tolerant pop: the C# does not re-check its hashSet on pop
+/// because its `tile.wall = wall` write makes a re-popped cell hit the
+/// `tile.wall != 0` arm; the port's baseline-adapted `has_real_wall` reads
+/// a painted baseline cell as unwalled again, so a re-pop would re-expand
+/// without bound (the inline note in the loop). The wall tests ride the
+/// baseline adaptation (the module note).
 fn spread_wall(world: &mut World, x: i32, y: i32, wall: u16, rock_layer: f64) {
     if x < 0 || y < 0 || x >= world.width || y >= world.height {
         return;
@@ -204,7 +208,7 @@ fn spread_wall(world: &mut World, x: i32, y: i32, wall: u16, rock_layer: f64) {
                 continue;
             }
             // Expand each open cell exactly once. The C# `Spread.Wall`
-            // (`WorldGen.cs:3356-3414`) gets this for free: it writes
+            // (`WorldGen.cs:3283-3341`) gets this for free: it writes
             // `tile.wall = wall` on the first visit, so the re-pop hits its
             // `tile.wall != 0` test and returns without expanding. The port's
             // wall test is the baseline-wall-adapted `has_real_wall`, which
@@ -220,7 +224,7 @@ fn spread_wall(world: &mut World, x: i32, y: i32, wall: u16, rock_layer: f64) {
             let solid = solid_cave_walls(world, px, py);
             let walled = has_real_wall(world, px, py, rock_layer);
             if solid || walled {
-                // `:3385-3389` — active + unwalled takes the wall.
+                // `:3312-3316` — active + unwalled takes the wall.
                 if world.tile(px, py).is_some_and(|t| t.active()) && !walled {
                     if let Some(t) = world.tile_mut(px, py) {
                         t.wall = wall;
@@ -240,7 +244,7 @@ fn spread_wall(world: &mut World, x: i32, y: i32, wall: u16, rock_layer: f64) {
     }
 }
 
-/// `Spread.Wall2` (`WorldGen.cs:3416-3524`): the budgeted conversion —
+/// `Spread.Wall2` (`WorldGen.cs:3343-3451`): the budgeted conversion —
 /// the same-wall / cannot-be-replaced cells skip, the open cells count
 /// against `maxWallOut2` (5000) and expand (the `WallSpreadStopsAtAir`
 /// walls also stop at air and expand diagonally +2), the solid active
@@ -265,12 +269,12 @@ fn spread_wall2(world: &mut World, x: i32, y: i32, wall: u16) {
             }
             seen.insert(item);
             let cur_wall = world.tile(px, py).map_or(0, |t| t.wall);
-            // `:3445-3448` — the same-wall / protected skip.
+            // `:3372-3375` — the same-wall / protected skip.
             if cur_wall == wall || CANNOT_BE_REPLACED.contains(&cur_wall) {
                 continue;
             }
             if !solid_cave_walls(world, px, py) {
-                // `:3451-3456` — the stops-at-air gate.
+                // `:3378-3383` — the stops-at-air gate.
                 if stops_at_air && cur_wall == 0 {
                     continue;
                 }
@@ -286,7 +290,7 @@ fn spread_wall2(world: &mut World, x: i32, y: i32, wall: u16) {
                         next.push(n);
                     }
                 }
-                // `:3484-3516` — the stops-at-air extra ring.
+                // `:3411-3443` — the stops-at-air extra ring.
                 if stops_at_air {
                     for n in [
                         (px - 1, py - 1),
@@ -302,7 +306,7 @@ fn spread_wall2(world: &mut World, x: i32, y: i32, wall: u16) {
                     }
                 }
             } else if world.tile(px, py).is_some_and(|t| t.active()) {
-                // `:3518-3521` — the solid active cell takes the wall.
+                // `:3445-3448` — the solid active cell takes the wall.
                 if let Some(t) = world.tile_mut(px, py) {
                     t.wall = wall;
                 }
@@ -311,8 +315,9 @@ fn spread_wall2(world: &mut World, x: i32, y: i32, wall: u16) {
     }
 }
 
-/// The `Cave Walls` pass (`WorldGen.cs:17711-17839`). The skyblock gate
-/// (`denyAllGeneration`, `:17716`) lives in the step adapter. Sub-vanilla
+/// The `Cave Walls` pass (`WorldGen.cs:17833-17965`, sweep 1 `:17841-17909`,
+/// sweep 2 `:17910-17934`, sweep 3 `:17935-17963`). The skyblock gate
+/// (`denyAllGeneration`, `:17838`) lives in the step adapter. Sub-vanilla
 /// size guard: a band is skipped only when the C# `Next(min, max)` would be
 /// illegal (`min > max`, which `UnifiedRandom.cs:122-125` throws on). A
 /// collapsed band (`min == max`) is legal and still consumes a `Sample`
@@ -337,7 +342,7 @@ pub(crate) fn pass_cave_walls(
         return;
     }
     let max_tile_count = 1500;
-    // `:17720-17786` — sweep 1: the family pick over the counted pockets.
+    // `:17841-17909` — sweep 1: the family pick over the counted pockets.
     let attempts = (world.width as f64 * 0.04) as i32;
     for _ in 0..attempts {
         let mut num = 0;
@@ -357,7 +362,7 @@ pub(crate) fn pass_cave_walls(
             c = count_tiles(world, x, y, false, true, max_tile_count, rock_layer);
         }
         if num < 500 {
-            // `:17744-17783` — the family ladder over the LAST count.
+            // `:17867-17907` — the family ladder over the LAST count.
             let mut num3 = rng.range(0, 2);
             if c.shroom as f64 > c.rock as f64 * 0.75 {
                 num3 = 80;
@@ -379,7 +384,7 @@ pub(crate) fn pass_cave_walls(
             spread_wall(world, x, y, num3 as u16, rock_layer);
         }
     }
-    // `:17787-17809` — sweep 2 (remix only): the dirt/grass walls over the
+    // `:17910-17934` — sweep 2 (remix only): the dirt/grass walls over the
     // clean deep pockets.
     if remix {
         for _ in 0..attempts {
@@ -399,7 +404,7 @@ pub(crate) fn pass_cave_walls(
             }
         }
     }
-    // `:17810-17837` — sweep 3: the jungle-wall pockets take the mud wall
+    // `:17935-17963` — sweep 3: the jungle-wall pockets take the mud wall
     // through Spread.Wall2 (the wallHouse/244 re-draw gate).
     let num6 = world.width as f64 * 0.02;
     let mut k = 0;
@@ -417,7 +422,7 @@ pub(crate) fn pass_cave_walls(
             num8 = rng.range(200, world.width - 200);
             num9 = rng.range(world_surface as i32, lava_line);
             let wall = world.tile(num8, num9).map_or(0, |t| t.wall);
-            // `:17828-17831` — the wallHouse/244 gate keeps num10 as-is.
+            // `:17954-17956` — the wallHouse/244 gate keeps num10 as-is.
             if !crate::edit::wall_house(wall) && wall != 244 {
                 num10 = if wall == 64 {
                     count_tiles(world, num8, num9, true, false, max_tile_count, rock_layer).tiles

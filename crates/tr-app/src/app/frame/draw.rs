@@ -1089,6 +1089,13 @@ impl App {
         screen: Vec2,
         m_h: f32,
     ) -> Option<(tr_render::sprite::RenderStats, TileDrawStats)> {
+            // `Main.DoDraw`'s `fpsCount++` (`Main.cs:63452`): the adaptive
+            // `gfxQuality` window counts DRAWN frames. `DoDraw` is separate
+            // from the update-side capture gate (`:17161-17165`), so the
+            // count keeps accumulating while capturing/unfocused; `TR_SHOT`
+            // pins one drawn frame to 60 (the dt-pinned harness clock).
+            self.gfx_quality
+                .note_drawn_frame(if self.shot_path.is_some() { 60 } else { 1 });
             // `Main.DoDraw`'s `_rainbowBoulderMusicFramesCounter` tick
             // (`Main.cs:63530-63534` decrement at the draw head, `:33516`
             // reset to 6 while a 1047 RainbowBoulder passes the
@@ -1108,6 +1115,9 @@ impl App {
             // now, before the renderer is borrowed (the C# loads the image
             // inline at first draw: `TileDrawing.cs:531-533`,
             // `WallDrawing.cs:118`).
+            // `Mount.cs:5820`: the Fairy Queen dev-name colour switch reads
+            // `Main.player[whoAmI].name` (`app.player_name`).
+            crate::render::player_layers::set_fairy_player_name(&self.player_name);
             self.ensure_world_sheets();
             // `Main.UpdateMenu`'s clock/background rerolls + `Main.DrawMenu`'s
             // surface-bottom camera anchor (`Main.cs:19873-19993`,
@@ -3847,7 +3857,14 @@ impl App {
                     // `ForegroundSunlightEffects && NotRetro` latch (same as
                     // the in-world call). The `:235-238` `gameMenu &&
                     // drunkWorldGen` kill is applied inside via `game_menu`.
-                    if is_front {
+                    // `Main.gameMenu` excludes the in-world virtual keyboard
+                    // (`FrontScreen::Keyboard` is `Main.InGameUI`,
+                    // `IngameFancyUI.cs:86-160`).
+                    let game_menu = menu.is_some()
+                        || front.as_ref().is_some_and(|f| {
+                            !matches!(f, crate::app::flow::FrontScreen::Keyboard(_))
+                        });
+                    if game_menu {
                         let map_fullscreen =
                             settings.map_enabled && map.as_ref().is_some_and(|m| m.open);
                         crate::render::screen_fx::draw_lens_flare(
@@ -4617,12 +4634,7 @@ impl App {
                                     );
                                     (arm.x, arm.y)
                                 } else {
-                                    let (mut x, mut y) = pl.mounted_center();
-                                    if pl.mount.is_active() && pl.mount.kind() == 52 {
-                                        x += pl.facing as f32 * 14.0;
-                                        y -= 10.0;
-                                    }
-                                    (x, y)
+                                    crate::projectile::Projectile::yoyo_hand_anchor(pl)
                                 };
                                 (
                                     Some((hx, hy)),
@@ -4674,6 +4686,8 @@ impl App {
                             disco,
                             &style,
                             anim_time,
+                            self.mouse_text_color,
+                            self.rngs.global(),
                         );
                     }
                     // The re-tag above: move this pass's UI-range quads into

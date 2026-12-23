@@ -1263,7 +1263,7 @@ fn gem_bolt_light(kind: u16) -> Option<[f32; 3]> {
         // default with num == 262 (`:38629-38635`): 0.9 / 0.6 / 0.2.
         GEM_BOLT_AMBER => Some([0.9, 0.6, 0.2]),
         // default with num != 262 (`:38629-38636`): the 1120
-        // ForbiddenMinionShot keeps num25/26/27 = 1 → (1,1,1). Its row is
+        // ForbiddenMinionShot keeps num26/27/28 = 1 → (1,1,1). Its row is
         // aiStyle 29 (`data.rs:6275`), so it runs the same tail.
         1120 => Some([1.0, 1.0, 1.0]),
         _ => None,
@@ -1951,12 +1951,12 @@ mod tests {
 
     #[test]
     fn the_d19_sword_arms_light_their_colours() {
-        // Site 47 (`:42206`) — the 984 TerraBlade2: (15,84,125)/255.
+        // Site 47 (`:42921-42923`) — the 984 TerraBlade2: (15,84,125)/255.
         assert_eq!(
             proj_lights_a(&slot(984), None, DISCO)[0].2,
             [15.0 / 255.0, 84.0 / 255.0, 125.0 / 255.0]
         );
-        // Site 46 (`:42181`) — the 1126 Claymore: (0,96,0)/255 base; the
+        // Site 46 (`:42898`) — the 1126 Claymore: (0,96,0)/255 base; the
         // localAI[2]==1 ground-bloom lerps toward (34,128,0) by localAI[0]/ai[1].
         let mut p = slot(1126);
         p.local_ai[2] = 0.0;
@@ -1972,7 +1972,7 @@ mod tests {
 
     #[test]
     fn the_d19_fractal_pair_lights_the_profile_colour() {
-        // Sites 48/49 (`:43172`/`:43173`) — the 933/1100 fractal: the profile
+        // Sites 48/49 (`:43943`/`:43944`) — the 933/1100 fractal: the profile
         // trailColor·0.5·Opacity at the centre + Lerp(One,trail,0.7)·Opacity·0.15
         // at the mounted centre. ai[1]=65 → (236,62,192); alpha 0 → Opacity 1.
         let mut p = slot(933);
@@ -2002,11 +2002,11 @@ mod tests {
 
     #[test]
     fn the_d20_activated_arms_light_their_colours() {
-        // Site 38 (`:40038`) — the 1078 meteor ore: (1,0,0).
+        // Site 38 (`:40712`) — the 1078 meteor ore: (1,0,0).
         assert_eq!(proj_lights_a(&slot(1078), None, DISCO), vec![(10, 11, [1.0, 0.0, 0.0])]);
-        // Site 44 (`:41031`) — the 1020 drone: One·0.3.
+        // Site 44 (`:41717`) — the 1020 drone: One·0.3.
         assert_eq!(proj_lights_a(&slot(1020), None, DISCO), vec![(10, 11, [0.3, 0.3, 0.3])]);
-        // Site 45 (`:41775`) — the 985 TerraBlade2Shot: the rot·85·scale lead,
+        // Site 45 (`:42479`) — the 985 TerraBlade2Shot: the rot·85·scale lead,
         // (64,220,96)/255. rot 0, scale 1 → lead (168+85,184) = (253,184) → (15,11).
         let mut p = slot(985);
         p.rot = 0.0;
@@ -2019,7 +2019,7 @@ mod tests {
 
     #[test]
     fn the_d20_petal_arms_gate_on_the_age_counter() {
-        // Site 40 (`:40507`) — the 1038 petal: post-step ai[0] in [10,20] →
+        // Site 40 (`:41183`) — the 1038 petal: post-step ai[0] in [10,20] →
         // (0.5,0,0.2) (the C# flag is pre-increment, so the boundary shifts).
         let mut p = slot(1038);
         p.ai[0] = 9.0;
@@ -2030,7 +2030,7 @@ mod tests {
         assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.5, 0.0, 0.2]);
         p.ai[0] = 21.0; // the 1038 has no >20 light
         assert!(proj_lights_a(&p, None, DISCO).is_empty());
-        // Site 41 (`:40513`) — the 1116 petalstorm: post-step ai[0] > 20 scales
+        // Site 41 (`:41189`) — the 1116 petalstorm: post-step ai[0] > 20 scales
         // (0,0.6,0.6) by Remap(timeLeft,120,0,1,0). timeLeft 60 → 0.5.
         let mut p = slot(1116);
         p.ai[0] = 25.0;
@@ -2042,15 +2042,15 @@ mod tests {
 
     #[test]
     fn the_d21_activated_arms_light_their_colours() {
-        // Site 33 (`:38458`) — the 1105 RC car: One·0.3.
+        // Site 33 (`:39112`) — the 1105 RC car: One·0.3.
         assert_eq!(proj_lights_a(&slot(1105), None, DISCO), vec![(10, 11, [0.3, 0.3, 0.3])]);
-        // Site 34 (`:38707`) — the 1098/1123 digtoise: the light sits inside
+        // Site 34 (`:39361`) — the 1098/1123 digtoise: the light sits inside
         // `flag8` (ai[0] in {1,2,3}) AND `ai[1] > num4` (num4 = 40), so a
         // fresh mining phase is dark for its first ~40 frames.
         for k in [1098u16, 1123] {
             let mut p = slot(k);
             p.ai[0] = 2.0;
-            p.ai[1] = 40.0; // the `:38656` gate is strict: 40 is still dark
+            p.ai[1] = 40.0; // the `:39384` gate is strict: 40 is still dark
             assert!(proj_lights_a(&p, None, DISCO).is_empty(), "ai[1] == 40");
             p.ai[1] = 41.0;
             assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.3, 0.3, 0.1]);
@@ -2059,7 +2059,7 @@ mod tests {
             p.ai[0] = 4.0; // the despawn state → dark
             assert!(proj_lights_a(&p, None, DISCO).is_empty());
         }
-        // Site 29 (`:37022`) — the 1115 glacier fang: (0.2,0.5,0.8)·Remap(ai0,0,60,0.5,1).
+        // Site 29 (`:37638`) — the 1115 glacier fang: (0.2,0.5,0.8)·Remap(ai0,0,60,0.5,1).
         let mut p = slot(1115);
         p.ai[0] = 0.0; // Remap → 0.5
         assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.1, 0.25, 0.4]);
@@ -2069,7 +2069,7 @@ mod tests {
 
     #[test]
     fn the_d21_storm_lightning_scales_by_the_age_envelope() {
-        // Site 37 (`:39783`) — the 1091/1117: GetLightningColor·num9, where
+        // Site 37 (`:40451`) — the 1091/1117: GetLightningColor·num9, where
         // num9 = sqrt(1-(Remap(ai1/num,0,0.5,0,1)-1)^2)·0.3. At ai1=0 → num9=0
         // (a zeroed light is still appended); at ai1=num/4 → num8=0.5 →
         // num9 = sqrt(0.75)·0.3.
@@ -2138,7 +2138,7 @@ mod tests {
 
     #[test]
     fn the_meowmere_disco_light_rides_the_snapshot() {
-        // Site 4 (`:24307`) — round 4, rowed by W4-d75 (`b59e3a874`,
+        // Site 4 (`:24525`) — round 4, rowed by W4-d75 (`b59e3a874`,
         // `:5732-5742`): `AddLight(Center, (0.5 + Disco/255)/2)` per channel,
         // unconditional inside the AI_008 type-502 arm. The disco cycle is
         // the draw-pass snapshot (the 79 ProjLight precedent).
@@ -2149,7 +2149,7 @@ mod tests {
             vec![(10, 11, [0.75, 0.25, 0.25])]
         );
         // Full-white disco → (0.5 + 255/255)/2 = 0.75 (f32); all-zero → the
-        // 0.25 floor (`Projectile.cs:24303-24309`).
+        // 0.25 floor (`Projectile.cs:24517-24525`).
         assert_eq!(proj_lights_a(&p, None, [255, 255, 255])[0].2, [0.75, 0.75, 0.75]);
         assert_eq!(proj_lights_a(&p, None, [0, 0, 0])[0].2, [0.25, 0.25, 0.25]);
         // A mid-cycle byte: G = 128 → (0.5 + 128/255)/2, no byte rounding
@@ -2162,7 +2162,7 @@ mod tests {
 
     #[test]
     fn the_librarian_book_lights_a_fixed_warm_head() {
-        // Site 7 (`:25394`) — round 4, rowed + wired by W4-g5 (`96f074959`,
+        // Site 7 (`:25653`) — round 4, rowed + wired by W4-g5 (`96f074959`,
         // `:10186-10194` + `ai_librarian_book`): the unconditional
         // (0.3, 0.25, 0.1) at the centre, BEFORE the ai[0] machine (the
         // rand frame pick at ai[0]==0 comes after the light).
@@ -2175,7 +2175,7 @@ mod tests {
 
     #[test]
     fn the_cultist_orb_arc_lights_the_580_teal() {
-        // Site 16 (`:32049`) — round 4, rowed by W4-d53 (`c0dc7d37f`,
+        // Site 16 (`:32563`) — round 4, rowed by W4-d53 (`c0dc7d37f`,
         // `:5392-5403` — the 580 shape + alpha 255): `frameCounter++` then
         // the unconditional (0.3, 0.45, 0.5), the same colour the 580 else
         // arm lights. The alpha-255 spawn does NOT gate it (unlike the

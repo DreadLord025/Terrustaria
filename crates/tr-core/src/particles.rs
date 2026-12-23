@@ -153,9 +153,9 @@ pub struct Dust {
     /// (`Dust.cs:184`) and copied by `CloneDust` (`:291`).
     pub custom_color: Option<Color>,
     /// C# `Dust.customData` when it holds an `NPC` (`Dust.cs:50`,
-    /// `:2405-2409`) — the `Main.npc` slot whose per-tick displacement
-    /// `position - oldPosition` the type-272 follower adds to `position`
-    /// (`Dust.cs:2405-2409`). `None` = no NPC customData. Cleared on spawn
+    /// `:2405-2409`, `:1352-1371`) — the `Main.npc` slot whose per-tick
+    /// displacement `position - oldPosition` the type-272 / type-31 followers
+    /// add to `position`. `None` = no NPC customData. Cleared on spawn
     /// (`Dust.cs:184`) and copied by `CloneDust` (`:291`).
     pub custom_npc: Option<usize>,
     /// C# `Dust.customData` when it holds a `Vector2` (`Dust.cs:50`) — the
@@ -168,6 +168,11 @@ pub struct Dust {
     /// tag read by the 259/6/158/135 solid-contact damp (`Dust.cs:609-628`).
     /// Cleared on spawn (`Dust.cs:184`) and copied by `CloneDust` (`:291`).
     pub custom_int: Option<i32>,
+    /// C# `Dust.customData` when it holds a `Player` (`Dust.cs:50`) — the
+    /// type-228/229/279 follower that translates by `player.position -
+    /// player.oldPosition` (`Dust.cs:908-912`). Cleared on spawn
+    /// (`Dust.cs:184`) and copied by `CloneDust` (`:291`).
+    pub custom_player: bool,
     pub alpha: i32,
     /// C# `Rectangle frame` (`Dust.cs:46`) — the 8×8 sheet cell
     /// (`frame.X = 10*Type`, per-100 shift, `Dust.cs:174-188`).
@@ -765,6 +770,7 @@ impl DustPool {
                 d.custom_npc = None;
                 d.custom_vec = None;
                 d.custom_int = None;
+                d.custom_player = false;
                 d.no_light_emittance = false;
                 d.full_bright = false;
                 let mut num4 = dust_type;
@@ -1001,6 +1007,7 @@ impl DustPool {
                 obj.custom_npc = rf.custom_npc;
                 obj.custom_vec = rf.custom_vec;
                 obj.custom_int = rf.custom_int;
+                obj.custom_player = rf.custom_player;
                 // `obj.shader = rf.shader;` (`:290`) — dropped field. `noLightEmittance`, `fullBright`
                 // and `firstFrame` are not in the C# copy list either.
             }

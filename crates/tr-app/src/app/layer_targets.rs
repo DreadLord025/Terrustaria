@@ -641,6 +641,9 @@ fn render_one_layer(
                 crate::env::show_invisible(), frame.metrics, frame.ug_back, 0.0,
                 frame.background_enabled,
                 frame.global_brightness,
+                // `!drawToScreen` under the layer family: `InitTargets`' 192 clamp
+                // (`Main.cs:59802-59806`) from the live backbuffer size.
+                crate::render::bg::live_offscreen_range(frame.screen, false),
             );
             HELL_BLACK_BOX_BOTTOM.store(
                 hell_bottom.to_bits(),

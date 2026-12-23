@@ -70,6 +70,10 @@ pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
             &app.remote_players,
         );
         wiring.set_entity_boxes(start_boxes);
+        crate::world_sim::wiring::stamp_wiring_projectiles(
+            &mut *wiring,
+            &app.projectiles,
+        );
         let pending = tr_core::tile_entities::scan_logic_sensors(world, wiring, day, &boxes);
         // `TELogicSensor.Kill` (`:338-369`) fires its `HitSwitch` during
         // `Update`, so its switch/door cues drain here, before the dummies.
@@ -165,6 +169,10 @@ pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
             &app.remote_players,
         );
         wiring.set_entity_boxes(entity_boxes);
+        crate::world_sim::wiring::stamp_wiring_projectiles(
+            &mut *wiring,
+            &app.projectiles,
+        );
         // `UpdateEndInternal` (`TELogicSensor.cs:82-95`): each `tripPoint` runs
         // end to end — `Wiring.blockPlayerTeleportationForOneIteration =
         // Item2`, `Wiring.HitSwitch` (its Mech-28 click and the wire flood's

@@ -162,9 +162,9 @@ pub fn is_rope_tile(kind: u16) -> bool {
 
 /// The world inputs `GetPickaxeDamage` reads. `Main.getGoodWorld` is the
 /// For-the-Worthy seed (`SeedFlags::FOR_THE_WORTHY`, the port's
-/// `worldgen_job.rs:143` mapping); `Main.infectedSeed` is always false in
-/// 1.4.5.8 (`Main.cs:52266`/`:66541`, the wld save writes it false) — the
-/// field keeps the C# shape for the gate at `:53914`.
+/// `worldgen_job.rs:143` mapping); `Main.infectedSeed` is the `worldIsInfected`
+/// secret seed (`MicroSeedFlags::WORLD_IS_INFECTED`, `WorldGen.cs:542-545`,
+/// `Player.cs:54626-54629`).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PickWorld {
     /// `Main.worldSurface` — the demonite/crimtane + dungeon depth gates.
@@ -178,7 +178,8 @@ pub struct PickWorld {
     /// `Main.getGoodWorld` — the tombstone quarter-power and the ×2 damage
     /// (`Player.cs:53909`, `:53836-53839`).
     pub get_good: bool,
-    /// `Main.infectedSeed` — always false in 1.4.5.8 (see the type doc).
+    /// `Main.infectedSeed` — the `worldIsInfected` secret seed
+    /// (`MicroSeedFlags::WORLD_IS_INFECTED`; see the type doc).
     pub infected_seed: bool,
     /// `Main.notTheBeesWorld` / `Main.noTrapsWorld` /
     /// `Main.tenthAnniversaryWorld` — the trap gate's seed clause
@@ -668,5 +669,28 @@ mod tests {
             }),
             100
         );
+    }
+
+    /// The `Main.infectedSeed` clause of `GetPickaxeDamage` (`Player.cs:54626-
+    /// 54629`): ebonstone 25 / crimstone 203 zero below pick power 65 on a
+    /// normal world, but are mineable on an Infected-seed world.
+    #[test]
+    fn the_infected_seed_lifts_the_ebonstone_power_gate() {
+        let plain = PickWorld::default();
+        let infected = PickWorld {
+            infected_seed: true,
+            ..PickWorld::default()
+        };
+        for kind in [25u16, 203] {
+            assert_eq!(
+                pickaxe_damage(10, 10, 60, kind, 0, 0, &plain, |_, _| None),
+                0,
+                "kind {kind}: normal world refuses below 65"
+            );
+            assert!(
+                pickaxe_damage(10, 10, 60, kind, 0, 0, &infected, |_, _| None) > 0,
+                "kind {kind}: infected world allows the hit"
+            );
+        }
     }
 }

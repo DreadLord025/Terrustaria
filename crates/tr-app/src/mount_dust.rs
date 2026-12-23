@@ -1055,37 +1055,203 @@ mod tests {
 
     /// W4-e4 — sites 4824/4849: the witch-broom trinket's Next(45) gate,
     /// the Circular(4,4) jitter + Perfect 43, then the num12 gate +
-    /// num13 + 8×Next(15) trail. Twin-pool parity over the whole arm;
-    /// the yellow colour / alpha 254 / scale 0.3 / fadeIn 0.3 /
-    /// noLightEmittance pin on every spawned dust.
+    /// num13 + 8×Next(15) trail, mirrored against the C# draw order
+    /// (`Mount.cs:4883-4919`). Seed 213 (vx = 4 → num12 = 0.1 + 4/30) passes
+    /// ALL THREE gates: Next(45) == 0, gate float 0.2155 <= num12, and the
+    /// trail's first Next(15) == 0 (the later seven refuse) → the sparkle
+    /// plus ONE trail dust. The scale is the NewDust jitter
+    /// `(1 + Next(-20,21)*0.01) * 0.3` (`Dust.cs:197-198`), never the
+    /// literal 0.3; every field is checked against the C# replay (c6910-
+    /// c6913 — the old seed 139 run exited at the num12 gate and compared
+    /// two identical empty runs).
     #[test]
     fn w4_e4_witch_broom_trinket_gates_and_trails() {
         let w = world();
         let c = ctx();
         let mut p = parked_player(&w);
-        p.vx = 4.0; // num12 = 0.1 + 4/30 ≈ 0.233
+        p.vx = 4.0; // num12 = 0.1 + 4/30 ≈ 0.2333
         let origin = Vec2::new(929.0, 896.0);
+        let num12 = 0.1 + Vec2::new(p.vx, p.vy).length() / 30.0;
         let mut pool = DustPool::new();
-        let mut rng = UnifiedRandom::new(139);
-        let mut pool2 = DustPool::new();
-        let mut rng2 = UnifiedRandom::new(139);
+        let mut rng = UnifiedRandom::new(213);
+        let mut mirror = UnifiedRandom::new(213);
         witch_broom_trinket(&p, origin, &mut rng, &mut pool, &c, &w);
-        witch_broom_trinket(&p, origin, &mut rng2, &mut pool2, &c, &w);
+
+        // C# Mount.cs:4883-4919 replay, draw for draw: (position, velocity,
+        // jittered scale) per spawned dust.
+        let mut want: Vec<(Vec2, Vec2, f32)> = Vec::new();
+        let sparkle = mirror.next_max(45) == 0;
+        if sparkle {
+            let jitter = next_vector2_circular(&mut mirror, 4.0, 4.0); // `:4885`
+            // The 43 NewDustPerfect internals (0×0 box: Next(1), Next(1),
+            // velocity jitter ×2, frame row, then the scale roll).
+            let _ = mirror.next_max(1);
+            let _ = mirror.next_max(1);
+            let _ = mirror.next_range(-20, 21);
+            let _ = mirror.next_range(-20, 21);
+            let _ = mirror.next_max(3);
+            let scale = (1.0 + mirror.next_range(-20, 21) as f32 * 0.01) * 0.3;
+            let pos = origin + jitter;
+            let vel = if jitter != Vec2::ZERO {
+                direction_to_v1(origin, pos) * 0.2 // `:4887-4890`
+            } else {
+                Vec2::ZERO // the NewDustPerfect `Vector2.Zero` argument
+            };
+            want.push((pos, vel, scale));
+        }
+        let (cx, cy) = p.center();
+        let centre = Vec2::new(cx, cy);
+        // `:4898-4902` — the pos4 jitter draw, then the num12 gate (the gate
+        // float draws even on failure).
+        let off4 = Vec2::new(18.0 - 20.0 * mirror.next_float() * p.facing as f32, 12.0);
+        let pos4 = centre + off4;
+        let pos5 = centre + Vec2::new(52.0 * p.facing as f32, -6.0);
+        let gate = mirror.next_float() <= num12;
+        if gate {
+            let num13 = mirror.next_float(); // `:4906`
+            let mut num14 = 0.0f32;
+            while num14 < 1.0 {
+                if mirror.next_max(15) == 0 {
+                    // `:4911-4912` — ToRotationVector2 × (0.5,1) × 4, rotated.
+                    let ang = std::f32::consts::PI * 2.0 * num14 + num13;
+                    let unit = Vec2::new(
+                        (ang as f64).cos() as f32,
+                        (ang as f64).sin() as f32,
+                    );
+                    let ring = rotated_by(
+                        unit * Vec2::new(0.5, 1.0) * 4.0,
+                        p.full_rotation as f64,
+                    );
+                    let _ = mirror.next_max(1);
+                    let _ = mirror.next_max(1);
+                    let _ = mirror.next_range(-20, 21);
+                    let _ = mirror.next_range(-20, 21);
+                    let _ = mirror.next_max(3);
+                    let scale = (1.0 + mirror.next_range(-20, 21) as f32 * 0.01) * 0.3;
+                    let pos = pos4 + ring;
+                    let vel = ring * 0.025 + direction_to_v1(pos5, pos) * 0.5; // `:4914`
+                    want.push((pos, vel, scale));
+                }
+                num14 += 0.125;
+            }
+        }
         let slots = active(&pool);
-        let slots2 = active(&pool2);
-        assert_eq!(slots.len(), slots2.len());
-        for (&i, &j) in slots.iter().zip(slots2.iter()) {
+        assert!(sparkle && gate, "seed 213 must pass both gates");
+        assert_eq!(slots.len(), 2, "the sparkle + one trail dust");
+        assert_eq!(slots.len(), want.len());
+        for (&i, &(pos, vel, scale)) in slots.iter().zip(want.iter()) {
             let d = pool.slot(i);
             assert_eq!(d.dust_type, 43);
             assert_eq!(d.alpha, 254);
             assert_eq!(d.color, Color::new(255, 255, 0, 255));
-            assert_eq!(d.scale, 0.3);
+            assert_eq!(d.scale, scale, "NewDust jitter, not the literal 0.3");
+            assert_ne!(scale, 0.3, "the scale roll is non-zero for seed 213");
             assert_eq!(d.fade_in, 0.3);
             assert!(d.no_light_emittance);
-            assert_eq!(d.position, pool2.slot(j).position);
-            assert_eq!(d.velocity, pool2.slot(j).velocity);
+            assert_eq!(d.position, pos);
+            assert_eq!(d.velocity, vel);
         }
-        assert_eq!(rng.next_range(0, 1000), rng2.next_range(0, 1000));
+        assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
+    }
+
+    /// W4-f6 — c6917: the four LIVE `*_folded` entrances (`Mount.cs:4758`/
+    /// `:4776`/`:4809`/`:4843`) fold `anchor + offset` through the player's
+    /// `RotatedRelativePoint`; the identity wrappers never exercise that.
+    /// Drive each folded entrance through a non-identity 90° rotation fold
+    /// and pin the spawn positions against the C# draw order.
+    #[test]
+    fn w4_f6_folded_minecart_entrances_apply_the_fold() {
+        let w = world();
+        let c = ctx();
+        let pivot = Vec2::new(600.0, 500.0);
+        let rot = |p: Vec2| {
+            let d = p - pivot;
+            pivot + Vec2::new(-d.y, d.x) // the RotatedRelativePoint 90° shape
+        };
+        let spawn = Vec2::new(612.0, 498.0);
+        // Gem sparkle (`:4758`): Next(10) == 0 gate, square jitter in the fold.
+        let mut seed = 0;
+        loop {
+            let mut probe = UnifiedRandom::new(seed);
+            if probe.next_max(10) == 0 {
+                break;
+            }
+            seed += 1;
+        }
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(seed);
+        let mut mirror = UnifiedRandom::new(seed);
+        assert!(gem_minecart_sparkle_folded(spawn, 86, rot, &mut rng, &mut pool, &c, &w));
+        assert_eq!(mirror.next_max(10), 0);
+        let off = next_vector2_square(&mut mirror, -1.0, 1.0) * Vec2::new(22.0, 10.0);
+        for _ in 0..6 {
+            let _ = mirror.next(); // the type-86 NewDust internals
+        }
+        assert_eq!(active(&pool).len(), 1);
+        assert_eq!(pool.slot(0).position, rot(spawn + off));
+        assert_ne!(pool.slot(0).position, spawn + off, "the fold moved the point");
+        assert_eq!(rng.next(), mirror.next());
+
+        // Steam puff (`:4776`): |vx| = 3 at frame 0 fires with no gate draw.
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(7);
+        let mut mirror = UnifiedRandom::new(7);
+        assert!(steam_minecart_puff_folded(spawn, 303, 3.0, 0, rot, &mut rng, &mut pool, &c, &w));
+        let off = next_vector2_square(&mut mirror, -1.0, 1.0) * Vec2::new(3.0, 3.0);
+        for _ in 0..6 {
+            let _ = mirror.next(); // the type-303 NewDust internals
+        }
+        assert_eq!(active(&pool).len(), 1);
+        assert_eq!(pool.slot(0).position, rot(spawn + off));
+        assert_eq!(rng.next(), mirror.next());
+
+        // Exhaust smoke (`:4809`): |vel| = 7 skips the Next(4) gate, num2 = 2
+        // puffs, each `center + anchor + offset` folded.
+        let centre = Vec2::new(598.0, 503.0);
+        let vel = Vec2::new(7.0, 0.0);
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(8);
+        let mut mirror = UnifiedRandom::new(8);
+        exhaust_minecart_smoke_folded(centre, 1, vel, 31, rot, &mut rng, &mut pool, &c, &w);
+        let slots = active(&pool);
+        assert_eq!(slots.len(), 2);
+        let mut num2 = 1 + (vel.length() as i32) / 6;
+        for &i in &slots {
+            num2 -= 1;
+            let off = next_vector2_square(&mut mirror, -1.0, 1.0) * Vec2::new(3.0, 3.0);
+            let mut anchor = Vec2::new(-18.0, 20.0);
+            anchor.x += 4.0; // num > 6 (`:4799-4802`)
+            if num2 > 0 {
+                anchor += vel * (num2 / 3) as f32;
+            }
+            for _ in 0..6 {
+                let _ = mirror.next(); // the type-31 NewDust internals
+            }
+            assert_eq!(pool.slot(i).position, rot(centre + anchor + off));
+        }
+        assert_eq!(rng.next(), mirror.next());
+
+        // Confetti burst (`:4843`): |vel| = 4 >= 3 skips both gates, num2 = 1
+        // puff: wobble NextFloat, square offset, then the 139 + Next(4) type.
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(12);
+        let mut mirror = UnifiedRandom::new(12);
+        confetti_minecart_burst_folded(
+            centre, -1, Vec2::new(4.0, 0.0), rot, &mut rng, &mut pool, &c, &w,
+        );
+        assert_eq!(active(&pool).len(), 1);
+        let num3 = mirror.next_float() * 2.0;
+        let off = next_vector2_square(&mut mirror, -1.0, 1.0) * Vec2::new(3.0, 8.0);
+        let mut anchor = Vec2::new(-18.0, 4.0) * Vec2::new(-1.0, 1.0);
+        anchor.x += 4.0 * -1.0 * 0.5; // num*dir*0.5; num2 == 0 → no num3 term
+        let ty = 139 + mirror.next_max(4);
+        for _ in 0..6 {
+            let _ = mirror.next(); // the type-139..142 NewDust internals
+        }
+        assert_eq!(pool.slot(0).dust_type, ty);
+        assert_eq!(pool.slot(0).position, rot(centre + anchor + off));
+        assert_eq!(pool.slot(0).scale, 0.5 + num3 / 2.0);
+        assert_eq!(rng.next(), mirror.next());
     }
 }
 

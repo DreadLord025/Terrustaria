@@ -540,28 +540,37 @@ impl WorldLoadState {
     }
 
     /// `GetStatusText` (`UIWorldLoad.cs:129-136`): `"{0:0.0%} - {Message} -
-    /// {1:0.0%}"`, or `"0.0% - ... - 0.0%"` with no snapshot. The percent
-    /// formatting rides [`format_percent_tenth`].
+    /// {1:0.0%}"`, or `"0.0% - ... - 0.0%"` with no snapshot. C#
+    /// `string.Format` runs under `Thread.CurrentThread.CurrentCulture`, which
+    /// `LanguageManager.SetLanguage` sets to the active game culture
+    /// (`LanguageManager.cs:95-98`), so both percentages follow the active
+    /// culture's decimal separator (`format_percent_for_culture`).
     pub(crate) fn status_text(&self) -> String {
+        let culture = crate::lang::active_culture();
+        let pct = |value: f64| {
+            tr_core::generation_progress::format_percent_for_culture(value, culture)
+        };
         match &self.progress {
-            None => "0.0% - ... - 0.0%".to_string(),
+            None => format!("{} - ... - {}", pct(0.0), pct(0.0)),
             Some(p) => format!(
                 "{} - {} - {}",
-                format_percent_tenth(p.total_progress),
+                pct(p.total_progress),
                 p.message,
-                format_percent_tenth(p.value)
+                pct(p.value)
             ),
         }
     }
 }
 
 /// .NET's `"0.0%"` custom format on the progress doubles
-/// (`UIWorldLoad.cs:133`, `:135`): ×100, one decimal, `%` appended. .NET
-/// rounds the scaled value half-away-from-zero — a tie IS representable
-/// (e.g. `0.0625` → `6.25%` → `"6.3%"`), where Rust's `{:.1}` half-to-even
-/// would print `"6.2%"`. Rides the shared
-/// [`tr_core::generation_progress::format_percent`] so the status text and
-/// the `Message` `{0:0.0%}` substitution can never disagree.
+/// (`UIWorldLoad.cs:133`, `:135`): ×100, one decimal, `%` appended, under the
+/// default (en-US) separator. .NET rounds the scaled value half-away-from-zero
+/// — a tie IS representable (e.g. `0.0625` → `6.25%` → `"6.3%"`), where
+/// Rust's `{:.1}` half-to-even would print `"6.2%"`. The status text and the
+/// `Message` `{0:0.0%}` substitution ride the same maths through
+/// [`tr_core::generation_progress::format_percent_for_culture`] with the
+/// active game culture.
+#[cfg(test)]
 pub(crate) fn format_percent_tenth(value: f64) -> String {
     tr_core::generation_progress::format_percent(value)
 }
@@ -577,7 +586,7 @@ use super::text::{font_width, push_font_text};
 use super::uistate::{self, Style};
 
 /// `UIWorldLoad.Draw` + `DrawSelf` + the `UIGenProgressBar`/`UIHeader`
-/// children (`UIWorldLoad.cs:67-120`, `UIGenProgressBar.cs:57-86`,
+/// children (`UIWorldLoad.cs:67-120`, `UIGenProgressBar.cs:57-95`,
 /// `UIHeader.cs:46-62`). The frame has already latched the progress
 /// snapshot and run `draw_self_message` (the `SetProgress` feed + the
 /// message overrides); this paints the bar and the header.
@@ -656,7 +665,7 @@ pub(crate) fn draw(
     );
 }
 
-/// `UIGenProgressBar.DrawSelf`'s sprite half (`UIGenProgressBar.cs:70-84`):
+/// `UIGenProgressBar.DrawSelf`'s sprite half (`UIGenProgressBar.cs:57-95`):
 /// the two `DrawFilling2` bars, then the outer frame + the lower strip.
 fn draw_bar(r: &mut SpriteRenderer, lookups: &assets::Lookups, rect: [f32; 4], frame: GenBarFrame) {
     // C# truncates the bar origin at every use: `DrawFilling2` casts each
@@ -802,7 +811,7 @@ fn draw_header(
     push(r, x, y, top);
 }
 
-/// `Main.DrawMenu`'s cursor tail (`Main.cs:51887`) for the loading screen: the
+/// `Main.DrawMenu`'s cursor tail (`Main.cs:53273`) for the loading screen: the
 /// gamepad cursor (`Main.DrawCursor`'s gamepad branch, `Main.cs:49320-49387`)
 /// at the position the lemniscate chase holds in the state. Drawn only after
 /// the sticky `UsedMovementKey` latch has armed it, matching
@@ -1154,6 +1163,23 @@ mod tests {
         // rounds half-away-from-zero ("6.3%"); Rust's {:.1} half-to-even
         // would print "6.2%" — the shared tr_core formatter must win.
         assert_eq!(format_percent_tenth(0.0625), "6.3%");
+    }
+
+    /// `GetStatusText` formats under `Thread.CurrentThread.CurrentCulture`
+    /// (`UIWorldLoad.cs:133-135`) = the active game language
+    /// (`LanguageManager.cs:95-98`): a comma culture prints `50,0%` (and the
+    /// no-snapshot arm `0,0%`), not the en-US dot.
+    #[test]
+    fn status_text_follows_the_active_culture_decimal_separator() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::German);
+        let mut state = WorldLoadState::new();
+        assert_eq!(state.status_text(), "0,0% - ... - 0,0%");
+        state.set_progress(Some(progress(0.5, 0.1234, "Resetting")));
+        assert_eq!(state.status_text(), "50,0% - Resetting - 12,3%");
+        crate::lang::init(tr_core::localization::GameCulture::English);
     }
 
     fn close(a: [f32; 2], b: [f32; 2]) {

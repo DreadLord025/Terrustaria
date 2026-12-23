@@ -1,8 +1,8 @@
 //! W4-f26 slice 7e — FindFrame extra wave 7e: the NEXT 5 TRULY
-//! unclaimed missing case ids of `NPC.FindFrame` (`NPC.cs:66684-77370`)
+//! unclaimed missing case ids of `NPC.FindFrame` (`NPC.cs:67548`)
 //! after the 7d slice — **526/527/528/529/530** — the last two Desert
 //! Ghouls, the Desert Lamia pair and the walking Desert Scorpion
-//! (`ID/NPCID.cs:11729-11737`).
+//! (`ID/NPCID.cs:12123-12131`).
 //!
 //! The census (the 7c docs method, `docs/research/68` addendum): 122
 //! unclaimed after the pushed 7d tip `63417edd`'s 5 claims; − THIS
@@ -22,16 +22,16 @@
 //!
 //! The 524..527 group completes: 526 DesertGhoulCrimson / 527
 //! DesertGhoulHallow are the 7d-deferred pair riding the SAME
-//! `case 524/525/526/527` body (`NPC.cs:69908-69945`, labels
-//! `:69910-69911`) — the machine is copied VERBATIM from
+//! `case 524/525/526/527` body (`NPC.cs:70823-70860`, labels
+//! `:70825-70826`) — the machine is copied VERBATIM from
 //! `npc_findframe_extra7d.rs` (the 7c nine-salamander ONE-group
 //! precedent: each slice's module carries its own copy, the wiring
 //! round keeps one). 528/529 DesertLamiaLight/Dark ride their own
-//! group (`:69946-69977`) — the ghoul shape MINUS the lift-to-2, with
+//! group (`:70861-70892`) — the ghoul shape MINUS the lift-to-2, with
 //! the walk wrapping at row >= count − 1 back to 1 and the air pinning
 //! row count − 1 (the last row is the AIR row, not walkable). 530
 //! DesertScorpionWalk rides the `case 164/236/239/530` body
-//! (`:73083-73111`, label `:73086`) — the air zeroes the counter and
+//! (`:74031-74059`, label `:74034`) — the air zeroes the counter and
 //! pins row 4 rising / 0 falling and BREAKS (sprite UNTOUCHED); the
 //! grounded branch copies the sprite UNCONDITIONALLY (no `!= 0` gate)
 //! and feeds a WHILE-loop stepper (multiple rows per tick at high
@@ -48,7 +48,7 @@
 //! copies them back (the `Npc::find_frame_wave_a` bridge precedent).
 //!
 //! RNG: NONE — all five arms draw ZERO `Main.rand` (mechanical grep
-//! over `NPC.cs:69908-69977` + `:73083-73111` = ZERO). The 7d flare's
+//! over `NPC.cs:70823-70892` + `:74031-74059` = ZERO). The 7d flare's
 //! resolved-draw seams are NOT needed this wave; `FrameInput` carries
 //! only vx/vy (the 7c shape). No world reads either: none of the five
 //! machines touches `Framing`/`Main.tile`, no `ai`/`localAI` reads —
@@ -64,10 +64,10 @@
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels —
 //! the C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
-//! `NPC.cs:66694`) cancels out of every comparison, exactly as in
+//! `NPC.cs:67558`) cancels out of every comparison, exactly as in
 //! `npc.rs::find_frame`'s existing arms. The per-kind row counts are
-//! `Main.npcFrameCount` (`Main.cs:67082`'s 697-entry initializer,
-//! `:67136-67137`'s rows), counted entry-by-entry in
+//! `Main.npcFrameCount` (`Main.cs:2047`'s 697-entry initializer,
+//! `:2101-2102`'s rows), counted entry-by-entry in
 //! [`FindFrameExtra7eKind::frame_count`] and cross-checked against the
 //! port's own `render/entities.rs::NPC_FRAME_COUNT` table.
 
@@ -79,20 +79,20 @@
 /// (`ID/NPCID.cs`'s `public const short` rows).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameExtra7eKind {
-    /// `NPCID.DesertGhoulCrimson` = 526 (`NPCID.cs:11729`) — the
-    /// 524..527 group (`NPC.cs:69910`); the 7d-deferred pair.
+    /// `NPCID.DesertGhoulCrimson` = 526 (`NPCID.cs:12123`) — the
+    /// 524..527 group (`NPC.cs:70825`); the 7d-deferred pair.
     DesertGhoulCrimson,
-    /// `NPCID.DesertGhoulHallow` = 527 (`NPCID.cs:11731`) — the same
-    /// group (`NPC.cs:69911`).
+    /// `NPCID.DesertGhoulHallow` = 527 (`NPCID.cs:12125`) — the same
+    /// group (`NPC.cs:70826`).
     DesertGhoulHallow,
-    /// `NPCID.DesertLamiaLight` = 528 (`NPCID.cs:11733`) — the 528/529
-    /// group (`NPC.cs:69946`).
+    /// `NPCID.DesertLamiaLight` = 528 (`NPCID.cs:12127`) — the 528/529
+    /// group (`NPC.cs:70861`).
     DesertLamiaLight,
-    /// `NPCID.DesertLamiaDark` = 529 (`NPCID.cs:11735`) — the same
-    /// group (`NPC.cs:69947`).
+    /// `NPCID.DesertLamiaDark` = 529 (`NPCID.cs:12129`) — the same
+    /// group (`NPC.cs:70862`).
     DesertLamiaDark,
-    /// `NPCID.DesertScorpionWalk` = 530 (`NPCID.cs:11737`) — the
-    /// 164/236/239/530 group (`NPC.cs:73086`); only 530 is this
+    /// `NPCID.DesertScorpionWalk` = 530 (`NPCID.cs:12131`) — the
+    /// 164/236/239/530 group (`NPC.cs:74034`); only 530 is this
     /// wave's (164/236/239 are port-covered).
     DesertScorpionWalk,
 }
@@ -109,10 +109,10 @@ impl FindFrameExtra7eKind {
         }
     }
 
-    /// `Main.npcFrameCount[type]` (`Main.cs:67082`'s initializer,
-    /// counted entry-by-entry): 526/527 = 8 (`:67136`'s 520-529 row,
-    /// entries 7/8), 528/529 = 9 (`:67136`, entries 9/10), 530 = 5
-    /// (`:67137`'s 530-539 row, entry 1).
+    /// `Main.npcFrameCount[type]` (`Main.cs:2047`'s initializer,
+    /// counted entry-by-entry): 526/527 = 8 (`:2101`'s 520-529 row,
+    /// entries 7/8), 528/529 = 9 (`:2101`, entries 9/10), 530 = 5
+    /// (`:2102`'s 530-539 row, entry 1).
     pub fn frame_count(self) -> u32 {
         match self {
             Self::DesertGhoulCrimson | Self::DesertGhoulHallow => 8,
@@ -146,18 +146,18 @@ pub fn find_frame_kind_extra7e(vanilla_type: i16) -> Option<FindFrameExtra7eKind
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter` (the C# field is a `double`, `NPC.cs:6485`;
-    /// the port's f32 is the existing `npc.rs` convention — the integer
-    /// accumulators here are exact in both).
+    /// `NPC.frameCounter` (the C# field is a `double`, `NPC.cs:6499`;
+    /// the port's f32 is the existing `npc.rs` convention — the ghoul/
+    /// lamia `|vx|` accumulation rounds differently in f32).
     pub counter: f32,
     /// `NPC.spriteDirection` (±1).
     pub sprite_dir: i32,
     /// `NPC.rotation` — no arm writes it this wave.
     pub rotation: f32,
     /// `Entity.direction` (±1) — the ghoul/lamia grounded copy is
-    /// `!= 0`-gated (`:69914-69917`/`:69950-69953`, 0 leaves the sprite
+    /// `!= 0`-gated (`:70829-70832`/`:70865-70868`, 0 leaves the sprite
     /// alone); the scorpion's grounded copy is UNCONDITIONAL
-    /// (`:73100`, a 0 direction zeroes the sprite).
+    /// (`:74048`, a 0 direction zeroes the sprite).
     pub direction: i32,
     /// `NPC.localAI[0]`/`[1]` — never read/written this wave; carried
     /// for the uniform wiring copy.
@@ -172,36 +172,36 @@ pub struct FrameInput {
     pub vy: f32,
 }
 
-/// `NPC.FindFrame` (`NPC.cs:66684`) for the extra-wave-7e kinds — one
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the extra-wave-7e kinds — one
 /// tick.
 pub fn find_frame_extra7e(kind: FindFrameExtra7eKind, s: &mut FrameState, i: &FrameInput) {
     match kind {
-        // `case 524/525/526/527` (`NPC.cs:69908-69945`): the Desert
+        // `case 524/525/526/527` (`NPC.cs:70823-70860`): the Desert
         // Ghouls (only 526/527 are this wave's — the machine copied
         // VERBATIM from the 7d module). The grounded branch
-        // (`:69912-69939`): the `!= 0`-gated direction copy
-        // (`:69914-69917` — 0 leaves the sprite alone); the idle
-        // (`:69918-69923`) zeroes BOTH row and counter and BREAKS;
-        // the walk lifts any row <= 1 to 2 (`:69924-69927`),
-        // accumulates `|vx|` THEN `++` (`:69928-69929` — the +1 rides
+        // (`:70827-70854`): the `!= 0`-gated direction copy
+        // (`:70829-70832` — 0 leaves the sprite alone); the idle
+        // (`:70833-70838`) zeroes BOTH row and counter and BREAKS;
+        // the walk lifts any row <= 1 to 2 (`:70839-70842`),
+        // accumulates `|vx|` THEN `++` (`:70843-70844` — the +1 rides
         // AFTER the |vx| add), the STRICT > 9 counter steps a row
-        // (`:69930-69934`), wrapping at row >= the 8-row count back
-        // to 2 (`:69935-69938` — rows 2..7 are the walk strip). The
-        // air (`:69940-69944`) pins row 1 and zeroes the counter,
+        // (`:70845-70849`), wrapping at row >= the 8-row count back
+        // to 2 (`:70850-70853` — rows 2..7 are the walk strip). The
+        // air (`:70855-70859`) pins row 1 and zeroes the counter,
         // sprite UNTOUCHED. No rotation write.
         FindFrameExtra7eKind::DesertGhoulCrimson | FindFrameExtra7eKind::DesertGhoulHallow => {
             if i.vy == 0.0 {
-                // `:69914-69917`.
+                // `:70829-70832`.
                 if s.direction != 0 {
                     s.sprite_dir = s.direction;
                 }
                 if i.vx == 0.0 {
-                    // `:69918-69923`.
+                    // `:70833-70838`.
                     s.row = 0;
                     s.counter = 0.0;
                     return;
                 }
-                // `:69924-69938`.
+                // `:70839-70853`.
                 if s.row <= 1 {
                     s.row = 2;
                 }
@@ -215,36 +215,36 @@ pub fn find_frame_extra7e(kind: FindFrameExtra7eKind, s: &mut FrameState, i: &Fr
                     s.row = 2;
                 }
             } else {
-                // `:69940-69944`.
+                // `:70855-70859`.
                 s.row = 1;
                 s.counter = 0.0;
             }
         }
-        // `case 528/529` (`NPC.cs:69946-69977`): the Desert Lamias.
+        // `case 528/529` (`NPC.cs:70861-70892`): the Desert Lamias.
         // The ghoul shape MINUS the lift-to-2: the grounded branch
-        // (`:69948-69971`) keeps the `!= 0`-gated direction copy
-        // (`:69950-69953`) and the idle row-0 + counter-0 BREAK
-        // (`:69954-69959`); the walk accumulates `|vx|` THEN `++`
-        // (`:69960-69961`), the STRICT > 9 counter steps a row
-        // (`:69962-69966`) — but the wrap fires at row >= count − 1
-        // back to 1 (`:69967-69970` — rows 1..7 are the walk strip on
+        // (`:70863-70886`) keeps the `!= 0`-gated direction copy
+        // (`:70865-70868`) and the idle row-0 + counter-0 BREAK
+        // (`:70869-70874`); the walk accumulates `|vx|` THEN `++`
+        // (`:70875-70876`), the STRICT > 9 counter steps a row
+        // (`:70877-70881`) — but the wrap fires at row >= count − 1
+        // back to 1 (`:70882-70885` — rows 1..7 are the walk strip on
         // the 9-row sheet, row 0 is idle-only and row 8 is the AIR
-        // row). The air (`:69972-69976`) pins row count − 1 (row 8)
+        // row). The air (`:70887-70891`) pins row count − 1 (row 8)
         // and zeroes the counter, sprite UNTOUCHED. NO lift: a row-0
         // start walks 0 → 1 → 2 … (the ghoul would snap it to 2).
         FindFrameExtra7eKind::DesertLamiaLight | FindFrameExtra7eKind::DesertLamiaDark => {
             if i.vy == 0.0 {
-                // `:69950-69953`.
+                // `:70865-70868`.
                 if s.direction != 0 {
                     s.sprite_dir = s.direction;
                 }
                 if i.vx == 0.0 {
-                    // `:69954-69959`.
+                    // `:70869-70874`.
                     s.row = 0;
                     s.counter = 0.0;
                     return;
                 }
-                // `:69960-69970`.
+                // `:70875-70885`.
                 s.counter += i.vx.abs();
                 s.counter += 1.0;
                 if s.counter > 9.0 {
@@ -255,19 +255,19 @@ pub fn find_frame_extra7e(kind: FindFrameExtra7eKind, s: &mut FrameState, i: &Fr
                     s.row = 1;
                 }
             } else {
-                // `:69972-69976`.
+                // `:70887-70891`.
                 s.row = kind.frame_count() - 1;
                 s.counter = 0.0;
             }
         }
-        // `case 164/236/239/530` (`NPC.cs:73083-73111`): the walking
+        // `case 164/236/239/530` (`NPC.cs:74031-74059`): the walking
         // Desert Scorpion (only 530 is this wave's). The air
-        // (`:73087-73099`) zeroes the counter FIRST, pins row 4
+        // (`:74035-74047`) zeroes the counter FIRST, pins row 4
         // rising (vy < 0) / row 0 falling and BREAKS — sprite
         // UNTOUCHED. The grounded branch copies the sprite
-        // UNCONDITIONALLY (`:73100` — no `!= 0` gate; direction 0
+        // UNCONDITIONALLY (`:74048` — no `!= 0` gate; direction 0
         // zeroes the sprite), accumulates `|vx| * 1.1` with NO +1
-        // (`:73101`), then the WHILE `>= 6` stepper (`:73102-73110`)
+        // (`:74049`), then the WHILE `>= 6` stepper (`:74050-74058`)
         // subtracts 6 and steps a row PER LOOP — multiple rows per
         // tick at high |vx| — wrapping at row > 3 back to 0 (the
         // STRICT > on the 4-row walk strip; row 4 is the air-rise
@@ -275,14 +275,14 @@ pub fn find_frame_extra7e(kind: FindFrameExtra7eKind, s: &mut FrameState, i: &Fr
         // counter/row HELD (the accumulator adds 0). No rotation.
         FindFrameExtra7eKind::DesertScorpionWalk => {
             if i.vy != 0.0 {
-                // `:73087-73099`.
+                // `:74035-74047`.
                 s.counter = 0.0;
                 s.row = if i.vy < 0.0 { 4 } else { 0 };
                 return;
             }
-            // `:73100`.
+            // `:74048`.
             s.sprite_dir = s.direction;
-            // `:73101-73110`.
+            // `:74049-74058`.
             s.counter += i.vx.abs() * 1.1;
             while s.counter >= 6.0 {
                 s.counter -= 6.0;
@@ -314,7 +314,7 @@ mod tests {
     }
 
     /// The frame-count table agrees with the port's verbatim
-    /// `NPC_FRAME_COUNT` (`Main.cs:67082` initializer cross-check).
+    /// `NPC_FRAME_COUNT` (`Main.cs:2047` initializer cross-check).
     #[test]
     fn f26s7e_frame_counts_match_the_port_table() {
         let table = crate::render::entities::NPC_FRAME_COUNT;

@@ -1947,11 +1947,6 @@ pub(crate) fn pass_place_fallen_log_with_remix(
     rng: &mut Rng,
     remix_layer: Option<(i32, i32)>,
 ) {
-    // The sub-vanilla width guard: the column draw `Next(400, width -
-    // 400)` throws on a тЙд800-wide world тАФ skip before any draw.
-    if world.width <= 800 {
-        return;
-    }
     if world.micro_seeds.contains(crate::seeds::MicroSeedFlags::NO_SURFACE) {
         return;
     }
@@ -1968,6 +1963,12 @@ pub(crate) fn pass_place_fallen_log_with_remix(
         } else {
             rng.range(-1, 2)
         };
+    // The sub-vanilla width guard: the column draw `Next(400, width - 400)`
+    // throws on a <=800-wide world. C# rolls the count first and would throw
+    // inside the loop; the port keeps the count draw and skips the loop.
+    if world.width <= 800 {
+        return;
+    }
     for _ in 0..num {
         let num2 = 380 + 20;
         let mut num3 = if skyblock { 3000 } else { 30000 };
@@ -2598,20 +2599,34 @@ fn place_dye(world: &mut World, x: i32, y: i32, style: i32) {
     // `PlaceTile`'s inactive-anchor `Clear` (`:60070-60073`) runs before the
     // 227 dispatch; 227 is not on the `:60065` liquid-refusal list.
     clear_place_seat(world, x, y);
+    // `PlaceTile` case 227's unconditional `SquareTileFrame(i, j)`
+    // (`:60641`) plus the wrapper tail's second call on an active anchor
+    // (`:60852-60858`), same pair as `place_sunflower`.
+    let reframe = |world: &mut World| {
+        crate::edit::square_tile_frame_gen_legacy(world, x, y);
+        if world.tile(x, y).is_some_and(|t| t.active()) {
+            crate::edit::square_tile_frame_gen_legacy(world, x, y);
+        }
+    };
     // `:54533-54536` тАФ both neighbours must exist.
     let (Some(above), Some(below)) = (world.tile(x, y - 1).copied(), world.tile(x, y + 1).copied())
     else {
+        reframe(world);
         return;
     };
     let cell = match world.tile(x, y).copied() {
         Some(t) => t,
-        None => return,
+        None => {
+            reframe(world);
+            return;
+        }
     };
     let mut ok = false;
     if style == 7 {
         // `:54537-54547` тАФ the hanging arm: the below cell free or a cut
         // plant, the above cell solid, the below cell inactive.
         if below.active() && !matches!(below.kind, 3 | 51 | 697 | 61 | 703 | 73 | 74 | 184) {
+            reframe(world);
             return;
         }
         if crate::edit::solid_tile(world, x, y - 1) && !below.active() {
@@ -2620,6 +2635,7 @@ fn place_dye(world: &mut World, x: i32, y: i32, style: i32) {
     } else {
         // `:54550-54553` тАФ the above cell free or a cut plant.
         if above.active() && !matches!(above.kind, 3 | 51 | 697 | 61 | 703 | 73 | 74 | 184) {
+            reframe(world);
             return;
         }
         if style == 6 {
@@ -2673,9 +2689,11 @@ fn place_dye(world: &mut World, x: i32, y: i32, style: i32) {
             t.frame_y = 0;
             t.frame_x = (34 * style) as i16;
         }
-        // `PlaceTile`'s tail `SquareTileFrame` (`:60858`).
-        crate::edit::square_tile_frame_gen_legacy(world, x, y);
     }
+    // `PlaceTile` case 227's unconditional `SquareTileFrame(i, j)`
+    // (`:60641`) plus the wrapper tail's second call on an active anchor
+    // (`:60858`).
+    reframe(world);
 }
 
 /// `WorldGen.MatureTheHerbPlants` (`WorldGen.cs:46189-46216`): the
@@ -2886,11 +2904,8 @@ fn grow_glow_tulips(world: &mut World, world_surface: f64, remix: bool, rng: &mu
         // when the first half is already placed AND the budget is above
         // the floor (the C# `||` short-circuits).
         let right = placed >= quota / 2 && (budget <= budget_floor || rng.range(0, 2) != 0);
-        // The sub-vanilla band collapse: the C# throws AFTER the x draw;
-        // the port draws then stops (the consumed draws stay consumed).
-        if world.width <= 400 {
-            break;
-        }
+        // C# has no width guard here: the x band is non-empty for any width
+        // (`Next(width-300, width-100)` / `Next(100, 300)`), so the draw runs.
         let x = if right {
             rng.range(world.width - 300, world.width - 100)
         } else {
@@ -3034,9 +3049,6 @@ fn place_chillet_eggs(world: &mut World, rock_layer: f64, remix: bool, rng: &mut
             break;
         }
         let y_lo = rock_layer as i32;
-        if world.width <= 200 {
-            break;
-        }
         let x = rng.range(100, world.width - 100);
         if y_hi <= y_lo {
             break;
@@ -3501,7 +3513,7 @@ fn cannot_be_replaced_by_wall_spread(wall: u16) -> bool {
     matches!(wall, 4 | 40 | 3 | 83 | 87 | 244 | 34)
 }
 
-/// `Spread.Wall2` (`WorldGen.cs:3343-3519`): the wave-front wall flood.
+/// `Spread.Wall2` (`WorldGen.cs:3343-3451`): the wave-front wall flood.
 /// The two-list + visited-set structure is verbatim (`list` = this wave,
 /// `list2` = the next; every popped point joins `hashSet` before its tile
 /// tests). A non-solid cell converts and fans out 4-way тАФ plus the
@@ -3509,10 +3521,10 @@ fn cannot_be_replaced_by_wall_spread(wall: u16) -> bool {
 /// (`WallID.cs:99` тАФ the set is {63, 62}, true for both walls this pass
 /// spreads) тАФ under the 5000-conversion budget; the budget hit skips the
 /// write but still fans nothing (the C# `continue`s before the write).
-/// A solid active cell takes the wall without fanning out (`:3518-3521`).
+/// A solid active cell takes the wall without fanning out (`:3445-3448`).
 /// RNG-free.
 fn spread_wall(world: &mut World, x: i32, y: i32, wall_type: u16) {
-    // `!InWorld(x, y)` (`:3418`).
+    // `!InWorld(x, y)` (`:3345`).
     if !in_world(world, x, y, 0) {
         return;
     }
@@ -3523,18 +3535,18 @@ fn spread_wall(world: &mut World, x: i32, y: i32, wall_type: u16) {
     while !wave.is_empty() {
         let mut next: Vec<(i32, i32)> = Vec::new();
         for (px, py) in wave.drain(..) {
-            // `!InWorld(item.X, item.Y, 1)` (`:3437`).
+            // `!InWorld(item.X, item.Y, 1)` (`:3364`).
             if !in_world(world, px, py, 1) {
                 continue;
             }
             visited.insert((px, py));
             let t = world.tiles[world.index(px, py)];
-            // `tile.wall == num || CannotBeReplacedByWallSpread[wall]` (`:3445`).
+            // `tile.wall == num || CannotBeReplacedByWallSpread[wall]` (`:3372`).
             if t.wall == wall_type || cannot_be_replaced_by_wall_spread(t.wall) {
                 continue;
             }
             if !super::biome_detail::solid_tile(world, px, py) {
-                // `WallSpreadStopsAtAir[num] && tile.wall == 0` (`:3451-3456`).
+                // `WallSpreadStopsAtAir[num] && tile.wall == 0` (`:3378-3379`).
                 if stops_at_air && t.wall == 0 {
                     continue;
                 }
@@ -3544,7 +3556,7 @@ fn spread_wall(world: &mut World, x: i32, y: i32, wall_type: u16) {
                 }
                 let wall_idx = world.index(px, py);
                 world.tiles[wall_idx].wall = wall_type;
-                // The 4-way fan (`:3464-3483`).
+                // The 4-way fan (`:3391-3410`).
                 let mut fan = [
                     (px - 1, py),
                     (px + 1, py),
@@ -3553,7 +3565,7 @@ fn spread_wall(world: &mut World, x: i32, y: i32, wall_type: u16) {
                 ]
                 .to_vec();
                 if stops_at_air {
-                    // The diagonals + the ┬▒2 columns (`:3484-3516`).
+                    // The diagonals + the ┬▒2 columns (`:3411-3443`).
                     fan.extend([
                         (px - 1, py - 1),
                         (px + 1, py - 1),
@@ -3569,7 +3581,7 @@ fn spread_wall(world: &mut World, x: i32, y: i32, wall_type: u16) {
                     }
                 }
             } else if t.active() {
-                // The solid-active arm (`:3518-3521`): the wall only.
+                // The solid-active arm (`:3445-3448`): the wall only.
                 let wall_idx = world.index(px, py);
                 world.tiles[wall_idx].wall = wall_type;
             }
@@ -3905,8 +3917,8 @@ mod grass_wall_tests {
     }
 
     /// W4-d106 R1: `Spread.Wall2` converts the exposed pocket and takes the
-    /// wall behind solid active cells (`WorldGen.cs:3449-3521`), while
-    /// wall-0 air stops the spread (`WallSpreadStopsAtAir`, `:3451-3456`)
+    /// wall behind solid active cells (`WorldGen.cs:3445-3448`), while
+    /// wall-0 air stops the spread (`WallSpreadStopsAtAir`, `:3378-3379`)
     /// and the protected walls (`WallID.cs:98`) are never replaced.
     #[test]
     fn r1_wall2_converts_the_pocket_and_stops_at_air_and_protected_walls() {
@@ -3926,7 +3938,7 @@ mod grass_wall_tests {
         assert_eq!(w.tile(30, 30).unwrap().wall, WALL_GRASS_UNSAFE);
         assert_eq!(w.tile(31, 30).unwrap().wall, WALL_GRASS_UNSAFE);
         assert_eq!(w.tile(30, 31).unwrap().wall, WALL_GRASS_UNSAFE);
-        // The solid-active arm (`:3518-3521`): the wall lands behind it.
+        // The solid-active arm (`:3445-3448`): the wall lands behind it.
         assert_eq!(w.tile(29, 30).unwrap().wall, WALL_GRASS_UNSAFE);
         // The protected wall survives; wall-0 air never converts.
         assert_eq!(w.tile(32, 30).unwrap().wall, 4);
@@ -4429,7 +4441,13 @@ mod fallen_log_tests {
             &mut rng_admitted,
         );
         assert_eq!(w.tiles, before);
-        assert_eq!(rng_admitted.next_u32(), Rng(7).next_u32(), "width guard: no draw");
+        let mut admitted_count = Rng(7);
+        let _ = admitted_count.range(-1, 2);
+        assert_eq!(
+            rng_admitted.next_u32(),
+            admitted_count.next_u32(),
+            "width guard: only the count roll is consumed"
+        );
         // noSurface skips the log loop (`:18651`).
         let mut nos = GenOptions::default();
         nos.micro_flags.insert(MicroSeedFlags::NO_SURFACE);
@@ -4445,8 +4463,9 @@ mod fallen_log_tests {
         );
         assert_eq!(w.tiles, before);
         assert_eq!(rng_nos.next_u32(), Rng(7).next_u32(), "no draw");
-        // The 64-wide world's sub-vanilla guard keeps the whole scatter
-        // draw-free (d104 guards BEFORE the count roll; g38 rolled first).
+        // The 64-wide world: C# rolls the count (`Next(-1, 2)`, `:18655`)
+        // before the loop, so the port consumes that one draw and then skips
+        // the loop (whose column band would throw).
         let classic = GenOptions::default();
         w.seeds = classic.flags;
         w.micro_seeds = classic.micro_flags;
@@ -4459,7 +4478,9 @@ mod fallen_log_tests {
             &mut rng_b,
         );
         assert_eq!(w.tiles, before);
-        assert_eq!(rng_b.next_u32(), Rng(7).next_u32(), "width guard: no draw");
+        let mut count_only = Rng(7);
+        let _ = count_only.range(-1, 2);
+        assert_eq!(rng_b.next_u32(), count_only.next_u32(), "count roll only");
     }
 }
 

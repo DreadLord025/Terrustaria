@@ -15,9 +15,10 @@
 //! nothing, so `Lookups::default()` renders blank chrome and panics nowhere
 //! (plan Review Focus 7).
 //!
-//! Also not ported (documented deviation): the ctor's `GameTipsDisplay`
-//! (`:170`) — the rotating hint line the `Draw` tail paints under the panel
-//! (`:1998-2005`); the ANALYSIS pass records it in Task 9.
+//! Also not ported (accepted documented deviation): the ctor's
+//! `GameTipsDisplay` (`:170`) — the rotating hint line the `Draw` tail updates
+//! and paints under the panel (`:2020-2035`, `_tips.Update()` at `:2020`,
+//! `_tips.Draw()` at `:2034`); the ANALYSIS pass records it in Task 9.
 
 use glam::Vec2;
 use serde_json::json;
@@ -48,43 +49,43 @@ use crate::assets;
 // --- The draft (Main.PendingPlayer) ------------------------------------------
 
 /// `Main.PendingPlayer` — the fields the screen edits. Defaults from
-/// `Player.cs:826,2554-2566` and `difficulty = 0`
+/// `Player.cs:812,2538-2552` and `difficulty = 0`
 /// (`UICharacterCreation.cs:169`'s ctor assignment).
 #[derive(Clone, Debug, PartialEq)]
 pub struct NewPlayerDraft {
-    /// `Player.name = ""` (`Player.cs:826`).
+    /// `Player.name = ""` (`Player.cs:812`).
     pub name: String,
     /// `this._player.difficulty = 0` (`UICharacterCreation.cs:169`).
     pub difficulty: u8,
-    /// `public int hair;` (`Player.cs:2570`) — default 0.
+    /// `public int hair;` (`Player.cs:2552`) — default 0.
     pub hair: i32,
     /// `public int skinVariant` — the cloth style
-    /// (`Click_CharClothStyle`, `UICharacterCreation.cs:1286`).
+    /// (`Click_CharClothStyle`, `UICharacterCreation.cs:1304-1318`).
     pub skin_variant: i32,
-    /// `public Color hairColor = new Color(215, 90, 55)` (`Player.cs:2554`).
+    /// `public Color hairColor = new Color(215, 90, 55)` (`Player.cs:2538`).
     pub hair_color: [u8; 4],
-    /// `public Color eyeColor = new Color(105, 90, 75)` (`Player.cs:2558`).
+    /// `public Color eyeColor = new Color(105, 90, 75)` (`Player.cs:2542`).
     pub eye_color: [u8; 4],
-    /// `public Color skinColor = new Color(255, 125, 90)` (`Player.cs:2556`).
+    /// `public Color skinColor = new Color(255, 125, 90)` (`Player.cs:2540`).
     pub skin_color: [u8; 4],
-    /// `public Color shirtColor = new Color(175, 165, 140)` (`Player.cs:2560`).
+    /// `public Color shirtColor = new Color(175, 165, 140)` (`Player.cs:2544`).
     pub shirt_color: [u8; 4],
-    /// `public Color underShirtColor = new Color(160, 180, 215)` (`Player.cs:2562`).
+    /// `public Color underShirtColor = new Color(160, 180, 215)` (`Player.cs:2546`).
     pub undershirt_color: [u8; 4],
-    /// `public Color pantsColor = new Color(255, 230, 175)` (`Player.cs:2564`).
+    /// `public Color pantsColor = new Color(255, 230, 175)` (`Player.cs:2548`).
     pub pants_color: [u8; 4],
-    /// `public Color shoeColor = new Color(160, 105, 60)` (`Player.cs:2566`).
+    /// `public Color shoeColor = new Color(160, 105, 60)` (`Player.cs:2550`).
     pub shoe_color: [u8; 4],
-    /// W4-e10 — `Player.voiceVariant` (`Player.cs:1346`, ctor default 1
-    /// `:56045`): the hurt-voice family the picker cycles
+    /// W4-e10 — `Player.voiceVariant` (`Player.cs:1330`, ctor default 1
+    /// `:56772`): the hurt-voice family the picker cycles
     /// (`PlayerVoiceID.VariantOrder` {1,2,3}).
     pub voice_variant: i32,
-    /// W4-e10 — `Player.voicePitchOffset` (`Player.cs:1348`, default 0): the
-    /// pitch slider's value, quantized to 1/20 steps (`:680-684`).
+    /// W4-e10 — `Player.voicePitchOffset` (`Player.cs:1332`, default 0): the
+    /// pitch slider's value, quantized to 1/20 steps (`:681-685`).
     pub voice_pitch_offset: f32,
-    /// `UICharacterCreation.dirty` (`:154`): the Draw-time check of `:2011-2021`
+    /// `UICharacterCreation.dirty` (`:154`): the Draw-time check of `:2036-2046`
     /// — the name went non-empty or the template (hair/cloth/colours) left
-    /// [`NewPlayerDraft::new`]'s initial state. Back consults it (`:1213`).
+    /// [`NewPlayerDraft::new`]'s initial state. Back consults it (`:1240`).
     pub dirty: bool,
 }
 
@@ -96,7 +97,7 @@ impl Default for NewPlayerDraft {
 
 impl NewPlayerDraft {
     /// `Main.PendingPlayer = new Player()` (`UICharacterSelect.cs:110`) — the
-    /// field initializers of `Player.cs:826,2554-2566`, plus the ctor's
+    /// field initializers of `Player.cs:812,2538-2552`, plus the ctor's
     /// `difficulty = 0` (`UICharacterCreation.cs:169`).
     pub fn new() -> Self {
         Self {
@@ -104,21 +105,21 @@ impl NewPlayerDraft {
             difficulty: 0,
             hair: 0,
             skin_variant: 0,
-            hair_color: [215, 90, 55, 255],    // `Player.cs:2554`
-            eye_color: [105, 90, 75, 255],     // `Player.cs:2558`
-            skin_color: [255, 125, 90, 255],   // `Player.cs:2556`
-            shirt_color: [175, 165, 140, 255], // `Player.cs:2560`
-            undershirt_color: [160, 180, 215, 255], // `Player.cs:2562`
-            pants_color: [255, 230, 175, 255], // `Player.cs:2564`
-            shoe_color: [160, 105, 60, 255],   // `Player.cs:2566`
-            voice_variant: 1,                  // `Player.cs:56045`
-            voice_pitch_offset: 0.0,           // `Player.cs:1348`
+            hair_color: [215, 90, 55, 255],    // `Player.cs:2538`
+            eye_color: [105, 90, 75, 255],     // `Player.cs:2542`
+            skin_color: [255, 125, 90, 255],   // `Player.cs:2540`
+            shirt_color: [175, 165, 140, 255], // `Player.cs:2544`
+            undershirt_color: [160, 180, 215, 255], // `Player.cs:2546`
+            pants_color: [255, 230, 175, 255], // `Player.cs:2548`
+            shoe_color: [160, 105, 60, 255],   // `Player.cs:2550`
+            voice_variant: 1,                  // `Player.cs:56772`
+            voice_pitch_offset: 0.0,           // `Player.cs:1332`
             dirty: false,
         }
     }
 
     /// The colour one of the seven colour categories edits — the
-    /// `ApplyPendingColor` switch (`UICharacterCreation.cs:1137-1163`) read
+    /// `ApplyPendingColor` switch (`UICharacterCreation.cs:1164-1189`) read
     /// back. `id` is the `CategoryId` (3..=9; anything else is `None` —
     /// CharInfo/Clothing/HairStyle carry no picker colour).
     pub fn color_of(&self, id: usize) -> Option<[u8; 4]> {
@@ -134,7 +135,7 @@ impl NewPlayerDraft {
         })
     }
 
-    /// The [`ApplyPendingColor`](UICharacterCreation.cs) switch (`:1137-1163`).
+    /// The [`ApplyPendingColor`](UICharacterCreation.cs) switch (`:1164-1189`).
     pub fn set_color_of(&mut self, id: usize, c: [u8; 4]) {
         match id {
             3 => self.hair_color = c,
@@ -149,7 +150,7 @@ impl NewPlayerDraft {
     }
 
     /// `GetPlayerTemplateValues() != initialState` (`UICharacterCreation.cs:
-    /// 2017-2019`): the serialized template covers hair, clothing style, the
+    /// 2042-2045`): the serialized template covers hair, clothing style, the
     /// voice pair (W4-e10) and the seven colours — not the name and not the
     /// difficulty.
     pub fn template_dirty(&self) -> bool {
@@ -167,11 +168,11 @@ impl NewPlayerDraft {
             || self.shoe_color != initial.shoe_color
     }
 
-    /// The Draw-time dirty check (`:2011-2021`), run once per frame while the
+    /// The Draw-time dirty check (`:2036-2046`), run once per frame while the
     /// flag is clear — exactly like the source's `if (!dirty)` gate.
     pub fn refresh_dirty(&mut self) {
         if !self.dirty {
-            // `if (!string.IsNullOrEmpty(_player.name)) dirty = true;` (`:2013`).
+            // `if (!string.IsNullOrEmpty(_player.name)) dirty = true;` (`:2038`).
             self.dirty = !self.name.is_empty() || self.template_dirty();
         }
     }
@@ -198,10 +199,10 @@ pub struct CreationState {
     pub pitch_grab: bool,
     /// W4-e10 — `_oldMaleForVoiceAutoSwitch` (`:136`, default true): the
     /// gender the voice auto-switch last saw (`UpdateSelectedGender`,
-    /// `:1305-1329`).
+    /// `:1332-1356`).
     pub old_male_for_voice: bool,
     /// W4-e10 — `_playedVoicePreviewThisFrame` (`:144`): the per-frame
-    /// preview latch (`PlayVoicePreview`, `:1517-1527`), cleared at the head
+    /// preview latch (`PlayVoicePreview`, `:1540-1548`), cleared at the head
     /// of every update (`:178`).
     pub played_voice_preview: bool,
     /// W4-e10 — `_pitchChanged`/`_pitchChangedCooldown` (`:158-160`): the
@@ -693,44 +694,67 @@ pub fn preview_skin_long_coat_visible(variant: i32, body_armor: i16) -> bool {
         && (body_armor <= 0 || body_armor >= crate::id_tables::ARMOR_BODY_COUNT as i16)
 }
 
+/// Which `Player` cape slot (`back` / `backpack` / `tail`) a body armour's
+/// included cape lands in — the preview draws `AccBack[slot]` in that layer's
+/// pass: `Back` is `DrawPlayer_10_BackAcc` (`PlayerDrawLayers.cs:590-629`),
+/// `Backpack` is `DrawPlayer_08_Backpacks` (`:479-487`), `Tail` is
+/// `DrawPlayer_08_1_Tails` (`:568-588`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewCapePlacement {
+    None,
+    Back(i16),
+    Backpack(i16),
+    Tail(i16),
+}
+
+/// `PlayerFrame`'s included-cape assignment (`Player.cs:36167-36211`) for the
+/// preview's empty accessory slots (`back = front = backpack = tail = -1`):
 /// `ArmorIDs.Body.Sets.IncludedCapeBack` / `IncludedCapeBackFemale`
-/// (`ID/ArmorIDs.cs:649-651`) filtered by `PlayerFrame`'s back assignment
-/// (`Player.cs:36167-36187`): the body's included back cape, unless the slot
-/// draws in the backpack layer (`ArmorIDs.cs:1717`: 7-10, 15, 16, 32, 33) or
-/// the tail layer (`:1719`: 18, 19, 21, 25-28). The preview player wears no
-/// accessories, so `Player.back` starts at -1 and the cape takes the slot.
-/// Returns `-1` when the body includes no back-layer cape.
-pub fn preview_included_cape_back(body: i16, female: bool) -> i16 {
-    let slot = match (body, female) {
-        (207, _) => 13,
-        (206, _) => 12,
-        (205, _) => 11,
-        (185, _) => 17,
-        (96, _) => 18,
-        (94, _) => 19,
-        (80, _) => 21,
-        (217, false) => 22,
-        (217, true) => 23,
-        (24, _) => 29,
-        (238, _) => 32,
-        _ => -1,
-    };
-    let hidden_layer = matches!(
-        slot,
-        7 | 8 | 9 | 10 | 15 | 16 | 18 | 19 | 21 | 25 | 26 | 27 | 28 | 32 | 33
-    );
-    if slot == -1 || hidden_layer {
-        -1
+/// (`ID/ArmorIDs.cs:649-651`), routed to the backpack layer
+/// (`ArmorIDs.Back.Sets.DrawInBackpackLayer`, `:1717`: 7-10, 15, 16, 32, 33) or
+/// the tail layer (`:1719`: 18, 19, 21, 25-28) when the set says so, else to
+/// `back`; then `IncludeCapeFrontAndBack` (`:655-671`: bodies 85/235/236 carry
+/// front 7/9/10 + back 20/30/31) when neither `back` nor `front` was assigned
+/// (`:36195-36211`).
+pub fn preview_included_cape_placement(body: i16, female: bool) -> PreviewCapePlacement {
+    let included_back = crate::id_tables::body_included_cape_back(body, female);
+    let slot = if included_back != -1 {
+        included_back
+    } else if crate::id_tables::body_included_cape_front(body) == -1 {
+        match crate::id_tables::body_include_cape_front_and_back(body) {
+            Some((_front, back_cape)) => back_cape,
+            None => -1,
+        }
     } else {
-        slot
+        -1
+    };
+    if slot == -1 {
+        PreviewCapePlacement::None
+    } else if crate::id_tables::back_draw_in_backpack(slot) {
+        PreviewCapePlacement::Backpack(slot)
+    } else if crate::id_tables::back_draw_in_tail(slot) {
+        PreviewCapePlacement::Tail(slot)
+    } else {
+        PreviewCapePlacement::Back(slot)
+    }
+}
+
+/// The body's included back cape slot (−1 = none) whichever layer it draws
+/// in; [`preview_included_cape_placement`] tells where it is drawn.
+pub fn preview_included_cape_back(body: i16, female: bool) -> i16 {
+    match preview_included_cape_placement(body, female) {
+        PreviewCapePlacement::None => -1,
+        PreviewCapePlacement::Back(s)
+        | PreviewCapePlacement::Backpack(s)
+        | PreviewCapePlacement::Tail(s) => s,
     }
 }
 
 /// The composite cells a fresh player's preview reads (`PlayerDrawSet.cs:
 /// 1937-2047`): `(torso, front shoulder, back shoulder, front arm, back arm)`.
 /// `pt3 = (0,0)`, `pt2 = (0,1)`, `pt = (1,1)`; a female shifts those three by
-/// two rows (`:2040-2042`), while the arm cells come from
-/// [`front_arm_cell`]`(body)` and its `+2` back-arm twin (`:2034`).
+/// two rows (`:2043-2048`), while the arm cells come from
+/// [`front_arm_cell`]`(body)` and its `+2` back-arm twin (`:2039-2040`).
 pub fn composite_preview_cells(
     female: bool,
     body: u32,
@@ -817,7 +841,7 @@ fn preview_eyelid_layer(
 /// (`PreparePreview_ClothStyle`, `UICharacterCreation.cs:623-628`), the main
 /// preview faces right (`PreparePreview_Main`, `:616-621`). `female` is
 /// `!Male`: the composite torso/shoulder cells sit two rows lower
-/// (`PlayerDrawSet.cs:2040-2042`).
+/// (`PlayerDrawSet.cs:2043-2048`).
 /// Kept here (rather than extending the shared helper) so
 /// `ui/char_select.rs`'s card path is untouched.
 pub(crate) fn draw_character_preview(
@@ -987,45 +1011,68 @@ pub(crate) fn draw_character_preview(
         }
     };
 
-    // `DrawPlayer_10_BackAcc` (`PlayerDrawLayers.cs:590-629`): a chest piece
-    // with an included back cape (`ArmorIDs.Body.Sets.IncludedCapeBack`,
-    // `ID/ArmorIDs.cs:649-651`; `PlayerFrame` assigns it to `Player.back`,
-    // `Player.cs:36167-36187`) draws `AccBack[back]` on the body frame at the
-    // body anchor, after `01_BackHair` and before the skin layers. Color
+    // `DrawPlayer_10_BackAcc` (`PlayerDrawLayers.cs:590-629`) /
+    // `DrawPlayer_08_Backpacks` (`:479-487`) / `DrawPlayer_08_1_Tails`
+    // (`:568-588`): a chest piece with an included cape
+    // (`ArmorIDs.Body.Sets.IncludedCapeBack`, `ID/ArmorIDs.cs:649-651`;
+    // `IncludeCapeFrontAndBack`, `:655-671`; `PlayerFrame` routes it to
+    // `back`/`backpack`/`tail`, `Player.cs:36167-36211`) draws `AccBack[slot]`
+    // on the body frame after `01_BackHair` and before the skin layers. Color
     // `colorArmorBody` is white for the preview.
-    let included_back = preview_included_cape_back(body_armor, female);
-    if included_back > 0 {
-        if let Some(tex) = assets
-            .acc_back
-            .get(included_back as usize)
-            .copied()
-            .flatten()
-        {
+    let cape_placement = preview_included_cape_placement(body_armor, female);
+    let cape_slot = match cape_placement {
+        PreviewCapePlacement::None => -1,
+        PreviewCapePlacement::Back(s)
+        | PreviewCapePlacement::Backpack(s)
+        | PreviewCapePlacement::Tail(s) => s,
+    };
+    if cape_slot > 0 {
+        if let Some(tex) = assets.acc_back.get(cape_slot as usize).copied().flatten() {
             let uv = flip_uv(player_frame_uv(&tex, body), flip);
-            r.push_ui_sprite(body_pos, size, uv, ARMOR_WHITE);
+            // `DrawPlayer_08_1_Tails` (`PlayerDrawLayers.cs:577-583`): a female
+            // tail shifts 2 px towards the facing (`direction` is -1 only for
+            // the mirrored female cloth-style preview); the `back`/`backpack`
+            // passes draw at the body anchor.
+            let dx = if female && matches!(cape_placement, PreviewCapePlacement::Tail(_)) {
+                2.0 * scale * if flip { -1.0 } else { 1.0 }
+            } else {
+                0.0
+            };
+            r.push_ui_sprite([body_pos[0] + dx, body_pos[1]], size, uv, ARMOR_WHITE);
             quads += 1;
         }
     }
 
-    // `DrawPlayer_12_Skin_Composite` (`PlayerDrawLayers.cs:1211-1257`): the
-    // torso skin first, then the leg skin, then the back-arm stack
-    // (`DrawPlayer_12_SkinComposite_BackArmShirt`, `:1260-1393`).
-    part(
-        r,
-        &mut quads,
-        assets.torso.as_ref(),
-        cell_uv(assets.torso.as_ref(), torso_cell),
-        skin,
-        torso_pos,
-    );
-    part(
-        r,
-        &mut quads,
-        assets.legs.as_ref(),
-        frame_uv(assets.legs.as_ref(), body),
-        skin,
-        body_pos,
-    );
+    // `DrawPlayer_12_Skin_Composite` (`PlayerDrawLayers.cs:1253-1300`): the
+    // torso skin (`:1255` `!hidesTopSkin`), then the leg skin (`:1285`
+    // `!hidesBottomSkin && !IsBottomOverridden`), then the back-arm stack
+    // (`DrawPlayer_12_SkinComposite_BackArmShirt`, `:1302-1393`).
+    if !hides_top_skin {
+        part(
+            r,
+            &mut quads,
+            assets.torso.as_ref(),
+            cell_uv(assets.torso.as_ref(), torso_cell),
+            skin,
+            torso_pos,
+        );
+    }
+    // `PlayerDrawSet.cs:1796` `hidesBottomSkin` (body 93; legs 20/21/214-216)
+    // and `IsBottomOverridden` (`PlayerDrawLayers.cs:1205-1216`: the pants
+    // override 55/63/67/106/138/140/143/217/222/226/228, or shoe 15 — the
+    // preview wears no accessories, so its shoe slot is empty).
+    if !crate::id_tables::hides_bottom_skin(body_armor, leg_armor)
+        && !crate::id_tables::legs_override_pants(leg_armor, -1)
+    {
+        part(
+            r,
+            &mut quads,
+            assets.legs.as_ref(),
+            frame_uv(assets.legs.as_ref(), body),
+            skin,
+            body_pos,
+        );
+    }
     // With a chest armour the `Armor/Armor_{n}` composite replaces the three
     // shirt sleeves (`PlayerDrawLayers.cs:1304-1333`): the back arm piece at
     // the arm anchor and the back shoulder at the torso anchor.
@@ -1516,10 +1563,10 @@ pub const VOICE_ICON_COLORS: [[u8; 4]; 4] = [
 /// was needed.
 pub const ARMOR_BUTTON_ITEM_IDS: [u16; 5] = [271, 5660, 91, 239, 237];
 
-/// W4-e10 — `Main.CycleVoiceStyle` (`Main.cs:52377-52395`): find the variant's
+/// W4-e10 — `Main.CycleVoiceStyle` (`Main.cs:53826-53844`): find the variant's
 /// index in `VariantOrder` (0 when absent), add `offset`, wrap modulo 3 with
 /// the negative fix, land `VariantOrder[num]`. The prev/next buttons
-/// (`Click_VoiceCycleBack`/`Forward`, `:1529-1539`) call it with ±1.
+/// (`Click_VoiceCycleBack`/`Forward`, `:1551-1561`) call it with ±1.
 pub fn cycle_voice_style(voice_variant: i32, offset: i32) -> i32 {
     let mut num = 0;
     for (i, v) in VALID_VOICE_STYLES.iter().enumerate() {
@@ -1546,7 +1593,7 @@ pub fn voice_number(voice_variant: i32) -> i32 {
         + 1
 }
 
-/// W4-e10 — `UpdateSelectedGender` (`:1305-1329`): when the gender flipped
+/// W4-e10 — `UpdateSelectedGender` (`:1332-1356`): when the gender flipped
 /// since the last call, variant 1 (male) becomes 2 on a male→female flip and
 /// variant 2 becomes 1 on female→male; variant 3 is gender-neutral. Returns
 /// whether a preview should play — ALWAYS true (both arms end in
@@ -1715,19 +1762,20 @@ const EARLY_SINGLES: [i32; 5] = [154, 155, 157, 158, 161];
 /// The RebuildList singles after it (`:82-87`).
 const LATE_SINGLES: [i32; 9] = [134, 135, 146, 152, 153, 156, 159, 165, 160];
 
-/// `MakeInfoMenu`'s four difficulty rows in build order (`:889-932`) — the
-/// buttons append Journey (3), Classic (0), Mediumcore (1), Hardcore (2).
+/// `MakeInfoMenu`'s four difficulty rows in build order (`:892-919`) — the
+/// buttons append Journey (3), Classic (0), Mediumcore (1), Hardcore (2)
+/// (`:952-955`).
 pub const DIFFICULTY_IDS: [u8; 4] = [3, 0, 1, 2];
 
-/// The difficulty row titles (`MakeInfoMenu`, `UICharacterCreation.cs:889-910`):
+/// The difficulty row titles (`MakeInfoMenu`, `UICharacterCreation.cs:892-913`):
 /// `Lang.menu[26]` "Classic", `[25]` "Mediumcore", `[24]` "Hardcore"
 /// (the `LegacyMenu` localization), and `UI.Creative` "Journey".
 pub fn difficulty_titles(k: usize) -> String {
     match k {
-        0 => crate::lang::text("UI.Creative"),       // `UI.Creative` "Journey" (`:910`)
-        1 => crate::lang::menu(26),                  // `Lang.menu[26]` "Classic" (`:889`)
-        2 => crate::lang::menu(25),                  // `Lang.menu[25]` "Mediumcore" (`:896`)
-        _ => crate::lang::menu(24),                  // `Lang.menu[24]` "Hardcore" (`:903`)
+        0 => crate::lang::text("UI.Creative"),       // `UI.Creative` "Journey" (`:913`)
+        1 => crate::lang::menu(26),                  // `Lang.menu[26]` "Classic" (`:892`)
+        2 => crate::lang::menu(25),                  // `Lang.menu[25]` "Mediumcore" (`:899`)
+        _ => crate::lang::menu(24),                  // `Lang.menu[24]` "Hardcore" (`:906`)
     }
 }
 
@@ -1763,32 +1811,32 @@ pub fn difficulty_text_y(l: &Layout) -> f32 {
     l.info_highlight[1] + 15.0 - 2.0 * difficulty_text_style().1
 }
 
-/// The difficulty row colours (`:889-910`): `Color.Cyan`, `Main.mcColor`,
+/// The difficulty row colours (`:892-913`): `Color.Cyan`, `Main.mcColor`,
 /// `Main.hcColor`, `Main.creativeModeColor`.
 pub const DIFFICULTY_COLORS: [[u8; 4]; 4] = [
-    [0, 255, 255, 255],           // Color.Cyan (`:889`)
-    uistate::MC_COLOR,            // `Main.mcColor` (`:896`)
-    uistate::HC_COLOR,            // `Main.hcColor` (`:903`)
-    uistate::CREATIVE_MODE_COLOR, // `Main.creativeModeColor` (`:910`)
+    [0, 255, 255, 255],           // Color.Cyan (`:892`)
+    uistate::MC_COLOR,            // `Main.mcColor` (`:899`)
+    uistate::HC_COLOR,            // `Main.hcColor` (`:906`)
+    uistate::CREATIVE_MODE_COLOR, // `Main.creativeModeColor` (`:913`)
 ];
 
 /// The colour palette for build row `k`: the table above is in **difficulty-id
 /// order**, but `MakeInfoMenu` appends the rows in `DIFFICULTY_IDS` order
-/// (Journey, Classic, Mediumcore, Hardcore at `:929-932`), so the row must look
+/// (Journey, Classic, Mediumcore, Hardcore at `:952-955`), so the row must look
 /// its colour up by id (K4-1).
 pub fn difficulty_row_color(k: usize) -> [u8; 4] {
     DIFFICULTY_COLORS[DIFFICULTY_IDS[k] as usize]
 }
 
 /// The difficulty descriptions, in `UpdateDifficultyDescription`'s
-/// difficulty order 0..=3 (`:946-965`): `Lang.menu[31/30/29]` and
+/// difficulty order 0..=3 (`:969-989`): `Lang.menu[31/30/29]` and
 /// `UI.CreativeDescriptionPlayer`.
 pub fn difficulty_descriptions(k: usize) -> String {
     match k {
-        1 => crate::lang::menu(30),                          // `Lang.menu[30]` (`:956`)
-        2 => crate::lang::menu(29),                          // `Lang.menu[29]` (`:959`)
-        3 => crate::lang::text("UI.CreativeDescriptionPlayer"), // `:962`
-        _ => crate::lang::menu(31),                          // `Lang.menu[31]` (`:953`)
+        1 => crate::lang::menu(30),                          // `Lang.menu[30]` (`:978`)
+        2 => crate::lang::menu(29),                          // `Lang.menu[29]` (`:981`)
+        3 => crate::lang::text("UI.CreativeDescriptionPlayer"), // `:984`
+        _ => crate::lang::menu(31),                          // `Lang.menu[31]` (`:975`)
     }
 }
 
@@ -1842,7 +1890,7 @@ pub struct Layout {
     /// (756, 379, 280, 107) — the description highlight (`:877-887`).
     pub info_highlight: [f32; 4],
     /// The four 188x26.75 difficulty rows, build order Journey/Classic/
-    /// Mediumcore/Hardcore (`:889-932`).
+    /// Mediumcore/Hardcore (`:892-919`).
     pub difficulty_buttons: [[f32; 4]; 4],
     /// (690, 329, 220, 158) — the HSL container (`MakeHSLMenu`, `:969-977`).
     pub hsl: [f32; 4],
@@ -1876,15 +1924,20 @@ pub struct Layout {
     pub armor_buttons: [[f32; 4]; 5],
     /// (860/894/928, 459, 32, 32) — Copy/Paste/Randomize template (`:396-430`).
     pub template_buttons: [[f32; 4]; 3],
-    /// (669, 420, 52, 52) — the voice play button (`:474-504`).
+    /// (669, 421, 52, 50) — the voice play button (`:475-505`): its 52x52
+    /// height clamps to the 90x50 voice row (`MaxHeight = Fill`,
+    /// `UIElement.cs:33-35,321-326`).
     pub voice_button: [f32; 4],
-    /// W4-e10 — (650/708, 429, 32, 32) — the prev/next `TexturePackButtons`
-    /// `UIImageButton`s (`:452-473`): `Frame(2,2,0,1)`/`(1,1)` of the 64x64
-    /// sheet = 32x32, `VAlign .5, HAlign 0/1` of the 90x50 voice row.
+    /// W4-e10 — (650/708, 430, 32, 32) — the prev/next `TexturePackButtons`
+    /// `UIImageButton`s (`:453-474`): `Frame(2,2,0,1)`/`(1,1)` of the 64x64
+    /// sheet = 32x32, `VAlign .5, HAlign 0/1` of the 90x50 voice row (y =
+    /// 421 + (50 - 32) / 2 = 430).
     pub voice_prev: [f32; 4],
     pub voice_next: [f32; 4],
-    /// W4-e10 — the pitch `UIColoredSlider` (`:505-517`): `187x0`,
-    /// `VAlign 1, HAlign .5, Top -10, Left 55` of the voice row. Carries the
+    /// W4-e10 — the pitch `UIColoredSlider` (`:506-513`): `187x0`,
+    /// `VAlign 1, HAlign .5, Top -10, Left 55` of the voice row. Its width
+    /// clamps 187 to the 90 px row (`MaxWidth = Fill`), landing at
+    /// `[705, 461, 90, 0]` (x = 650 + 55, y = 421 + 50 - 10). Carries the
     /// element rect; the bar/hit/knob derive through [`voice_pitch_rects`].
     pub voice_pitch: [f32; 4],
     /// (550, 509, 240, 50) — Back (`MakeBackAndCreatebuttons`, `:1177-1184`).
@@ -2148,15 +2201,45 @@ pub fn trim_last_character(s: &str) -> String {
     }
 }
 
-/// `TrimDisplayIfOverElementDimensions` (`UICharacterNameButton.cs:106-131`):
-/// while the text's right edge (`text_left + measure(text)`) runs past the
-/// element's right edge minus `padding`, drop the last character and re-measure
-/// (`:117-126`); if anything was dropped, drop one more and append "…" (`:129`).
-/// `measure` injects the Mouse-font width (the `RecalculateChildren` re-layout,
-/// `:121`). The callers pass padding 27 (name) / 40 (seed)
-/// (`UIWorldCreation.cs:737, 746`). The C# `Utils.TrimLastCharacter("")` throws
-/// (`Utils.cs:2839-2855`, `Substring(0, -1)`), so the loop stops at the empty
-/// string here rather than spinning on a start already past the limit.
+/// `TrimDisplayIfOverElementDimensions` (`UICharacterNameButton.cs:106-135`):
+/// C# builds both rectangles from per-component `(int)` casts (`:113-119`):
+/// `rectangle.Right = (int)X + (int)Width`, `rectangle2.Right =
+/// (int)textX + (int)textWidth`. While `rectangle2.Right > rectangle.Right -
+/// padding` (`:121`), drop the last character and re-measure (`:123-129`); if
+/// anything was dropped, drop one more and append "…" (`:133`). `measure`
+/// injects the Mouse-font width (the `RecalculateChildren` re-layout, `:125`).
+/// The callers pass padding 27 (name) / 40 (seed) (`UIWorldCreation.cs:737,
+/// 746`). The C# `Utils.TrimLastCharacter("")` throws (`Utils.cs:2839-2855`,
+/// `Substring(0, -1)`), so the loop stops at the empty string here rather than
+/// spinning on a start already past the limit.
+#[allow(dead_code)] // the plates draw raw strings today (documented deviation)
+pub fn trim_display_to_fit_rect(
+    text: &str,
+    element_x: f32,
+    element_width: f32,
+    text_left: f32,
+    padding: f32,
+    measure: impl Fn(&str) -> f32,
+) -> String {
+    let mut s = text.to_string();
+    let mut trimmed = false; // `flag` (`:120`)
+    // `rectangle.Right - padding` = `(int)X + (int)Width - padding`
+    // (`:113-115`); X and Width are truncated separately, like C#.
+    let limit = element_x as i32 + element_width as i32 - padding as i32;
+    while !s.is_empty() && text_left as i32 + measure(&s) as i32 > limit {
+        // `rectangle2.Right > rectangle.Right - padding` (`:121`)
+        s = trim_last_character(&s); // `:123`
+        trimmed = true; // `:124`
+    }
+    if trimmed {
+        s = trim_last_character(&s) + "…"; // `:133`
+    }
+    s
+}
+
+/// Edge-only facade of [`trim_display_to_fit_rect`] for callers that know only
+/// the element's right edge (`X + Width`, with `X = 0`). Prefer the rect form:
+/// C# truncates X and Width separately, not their sum.
 #[allow(dead_code)] // the plates draw raw strings today (documented deviation)
 pub fn trim_display_to_fit(
     text: &str,
@@ -2165,17 +2248,7 @@ pub fn trim_display_to_fit(
     padding: f32,
     measure: impl Fn(&str) -> f32,
 ) -> String {
-    let mut s = text.to_string();
-    let mut trimmed = false; // `flag` (`:116`)
-    while !s.is_empty() && text_left + measure(&s) > element_right - padding {
-        // `rectangle2.Right > rectangle.Right - padding` (`:117`)
-        s = trim_last_character(&s); // `:119`
-        trimmed = true; // `:120`
-    }
-    if trimmed {
-        s = trim_last_character(&s) + "…"; // `:127-130`
-    }
-    s
+    trim_display_to_fit_rect(text, 0.0, element_right, text_left, padding, measure)
 }
 
 // --- UIClothStyleButton's missing halves (W4-d81 census row 19) -----------------
@@ -2922,16 +2995,13 @@ pub fn slider_blip_color(id: usize, point_at: f32, hsl: [f32; 3]) -> [u8; 4] {
     }
 }
 
-/// XNA `Color.Lerp(a, b, t)` in vector space, byte-truncated on the way out —
-/// `Color.Lerp` lerps the `Vector4`s and `Color(Vector4)` casts `(byte)(x *
-/// 255f)`. Alpha rides along like every channel.
+/// XNA `Color.Lerp(a, b, t)`: `MathHelper.Clamp(t, 0, 1)` then
+/// `MathHelper.Lerp` on the unpacked bytes per channel, truncated toward
+/// zero — the byte-space `color::lerp` the `GetVoicePitchColorAt` port uses.
+/// (The old `/255 → lerp → *255` vector round-trip could come back one byte
+/// low and never clamped `t`.)
 pub fn lerp_rgb(a: [u8; 4], b: [u8; 4], t: f32) -> [u8; 4] {
-    let f = |x: u8, y: u8| {
-        let av = x as f32 / 255.0;
-        let bv = y as f32 / 255.0;
-        ((av + (bv - av) * t) * 255.0) as i64 as u8
-    };
-    [f(a[0], b[0]), f(a[1], b[1]), f(a[2], b[2]), f(a[3], b[3])]
+    color::lerp(a, b, t.clamp(0.0, 1.0))
 }
 
 /// The slider chrome at `(right_x, centre_y)` — `UIColoredSlider.DrawSelf`
@@ -2981,13 +3051,18 @@ fn hsl_slider_value(hit: [f32; 4], mouse_x: f32) -> f32 {
     1.0
 }
 
-/// One bar's draw-time drag row — the `UIColoredSlider.DrawSelf` latch
-/// (`UIColoredSlider.cs:50-90`) driving `UpdateHSLValue` (`:1102-1124`) for
-/// row `k`: while the button is held a row latches on hover (`hsl_grab` 1..=3)
-/// and re-writes its HSL component every frame, the conversion landing back in
-/// the draft's colour through `ScaledHslToRgb`/`ApplyPendingColor`; releasing
-/// clears the latch. Returns whether the row is aimed (its `ColorHighlight`
-/// flag), computed from the lock BEFORE this row's latch (`GetUsageLevel`).
+/// One bar's draw-time drag row — the `UIColoredSlider.DrawSelf` aim/lock
+/// (`UIColoredSlider.cs:46-107`) driving `UpdateHSLValue` (`:1102-1124`) for
+/// row `k`. Mirrors C# per slider, in append order:
+/// - start (`:49-52`): clear the lock when the button is up — so a later
+///   sibling wipes an earlier sibling's hover lock;
+/// - `GetUsageLevel` (`UISliderBase.cs:17-29`): another row locked → this row's
+///   hover is suppressed (`:139-142`);
+/// - aim (`:87`): `(lock == this) | wasInBar`; write only when the button is
+///   down AND the lock was already held from a previous pass (`:90-97`);
+/// - end (`:104-107`): if aimed and no lock, latch the lock to this row —
+///   regardless of `mouse_down`, so a plain hover frame arms it.
+/// Returns whether the row is aimed (its `ColorHighlight` flag).
 fn hsl_slider_row_update(
     l: &Layout,
     state: &mut CreationState,
@@ -2996,29 +3071,39 @@ fn hsl_slider_row_update(
     mouse: Vec2,
     mouse_down: bool,
 ) -> bool {
+    if !mouse_down {
+        // `if (!Main.mouseLeft) UISliderBase.CurrentLockedSlider = null;`
+        // (`UIColoredSlider.cs:49-52`), at the head of THIS slider's DrawSelf.
+        state.hsl_grab = 0;
+    }
     let [right_x, centre_y] = l.hsl_sliders[k];
     let (_, hit) = hsl_slider_rects(right_x, centre_y);
     let in_bar = in_rect(mouse, hit);
-    // `UIColoredSlider.cs:87` — the write gate is the lock held from a
-    // PREVIOUS pass; the latch lands at `:104-107`, AFTER the test, so the
-    // frame that first aims the bar writes nothing (the C# defers by one
-    // frame).
+    // `GetUsageLevel` (`UISliderBase.cs:17-29`): 1 = locked to this row,
+    // 2 = another row holds the lock.
     let locked = state.hsl_grab == (k + 1) as u8;
-    // `(CurrentLockedSlider == this) | wasInBar` aims this row.
-    let active = locked || (in_bar && state.hsl_grab == 0);
-    if active && mouse_down {
-        if locked {
+    let other_locked = state.hsl_grab != 0 && !locked;
+    // `DrawValueBar` (`UIColoredSlider.cs:134-142`): `flag` (the hover) is
+    // forced false when another row is locked; `wasInBar` is that flag.
+    let was_in_bar = in_bar && !other_locked;
+    // `:87` — `(CurrentLockedSlider == this) | wasInBar` aims this row.
+    let active = locked || was_in_bar;
+    if active {
+        if mouse_down && locked {
             // `UpdateHSLValue(id, obj)` (`:1102-1124`): the one dragged
             // component writes into the retained `_currentColorHSL`, the
             // colour converts, `ApplyPendingColor` lands it. The other two
             // components keep their exact values (never re-derived from
-            // the quantised RGB).
+            // the quantised RGB). Needs the lock held from a PREVIOUS pass
+            // (the latch below lands after this test, `:104-107`).
             state.color_hsl[k] = hsl_slider_value(hit, mouse.x);
             state
                 .draft
                 .set_color_of(color_id, hsl_to_rgb_scaled(state.color_hsl));
-        } else if in_bar && state.hsl_grab == 0 {
-            // `:104-107` — latch only from an unlocked state.
+        }
+        // `:104-107` — `CurrentLockedSlider = CurrentAimedSlider` whenever it
+        // is null: a hover-only frame (button up) arms the lock too.
+        if state.hsl_grab == 0 {
             state.hsl_grab = (k + 1) as u8;
             state.hsl_latched = true;
         }
@@ -3027,12 +3112,12 @@ fn hsl_slider_row_update(
 }
 
 /// The draw-time drag half of the HSL menu — `UIColoredSlider.DrawSelf`'s
-/// `CurrentAimedSlider`/`CurrentLockedSlider` latch (`UIColoredSlider.cs:50-90`)
-/// driving `UpdateHSLValue` (`:1102-1124`): while the button is held a row
-/// latches on hover (`hsl_grab` 1..=3) and re-writes its HSL component every
-/// frame, the conversion landing back in the draft's colour through
-/// `ScaledHslToRgb`/`ApplyPendingColor`; releasing clears the latch. Returns
-/// the three hover flags (the `ColorHighlight` overlay).
+/// `CurrentAimedSlider`/`CurrentLockedSlider` aim/lock (`UIColoredSlider.cs:
+/// 49-107`) driving `UpdateHSLValue` (`:1102-1124`) for the three bars in
+/// append order (Hue, Saturation, Luminance): the lock is cleared per bar
+/// when the button is up, latched on any aimed frame (hover included) and
+/// re-writes the locked bar's HSL component while held; releasing clears it.
+/// Returns the three hover flags (the `ColorHighlight` overlay).
 pub fn hsl_sliders_update(
     l: &Layout,
     state: &mut CreationState,
@@ -3049,11 +3134,9 @@ pub fn hsl_sliders_update(
         return highlight;
     }
     let color_id = state.category;
-    if !mouse_down {
-        // `if (!Main.mouseLeft) UISliderBase.CurrentLockedSlider = null;`
-        // (`UIColoredSlider.cs:50-52`).
-        state.hsl_grab = 0;
-    }
+    // The per-bar `if (!mouseLeft) CurrentLockedSlider = null` head
+    // (`UIColoredSlider.cs:49-52`) lives in `hsl_slider_row_update`, so each
+    // later bar clears an earlier bar's hover lock exactly as C# does.
     for k in 0..3 {
         highlight[k] = hsl_slider_row_update(l, state, k, color_id, mouse, mouse_down);
     }
@@ -7078,15 +7161,49 @@ mod tests {
         assert_eq!(preview_included_cape_back(185, true), 17);
         // Backpack layer (`ArmorIDs.cs:1717`: 32) and tail layer (`:1719`:
         // 18/19/21) are not `Player.back` -- `PlayerFrame` routes them to
-        // backpack/tail (`Player.cs:36172-36181`).
-        assert_eq!(preview_included_cape_back(238, false), -1);
-        assert_eq!(preview_included_cape_back(96, false), -1);
-        assert_eq!(preview_included_cape_back(94, true), -1);
-        assert_eq!(preview_included_cape_back(80, false), -1);
+        // backpack/tail (`Player.cs:36172-36181`) and the preview draws them in
+        // those layers.
+        assert_eq!(preview_included_cape_back(238, false), 32);
+        assert_eq!(preview_included_cape_back(96, false), 18);
+        assert_eq!(preview_included_cape_back(94, true), 19);
+        assert_eq!(preview_included_cape_back(80, false), 21);
+        assert_eq!(
+            preview_included_cape_placement(238, false),
+            PreviewCapePlacement::Backpack(32)
+        );
+        assert_eq!(
+            preview_included_cape_placement(96, false),
+            PreviewCapePlacement::Tail(18)
+        );
+        assert_eq!(
+            preview_included_cape_placement(94, true),
+            PreviewCapePlacement::Tail(19)
+        );
+        assert_eq!(
+            preview_included_cape_placement(80, false),
+            PreviewCapePlacement::Tail(21)
+        );
+        assert_eq!(
+            preview_included_cape_placement(24, false),
+            PreviewCapePlacement::Back(29)
+        );
+        // `IncludeCapeFrontAndBack` (`ArmorIDs.cs:655-671`): bodies 85/235/236
+        // get back cape 20/30/31 (`Player.cs:36195-36211`).
+        assert_eq!(preview_included_cape_back(85, false), 20);
+        assert_eq!(preview_included_cape_back(235, false), 30);
+        assert_eq!(preview_included_cape_back(236, false), 31);
+        assert_eq!(
+            preview_included_cape_placement(85, true),
+            PreviewCapePlacement::Back(20)
+        );
         // No cape body (0 / 10 / 191).
         assert_eq!(preview_included_cape_back(0, false), -1);
         assert_eq!(preview_included_cape_back(10, false), -1);
         assert_eq!(preview_included_cape_back(191, true), -1);
+        assert_eq!(
+            preview_included_cape_placement(191, true),
+            PreviewCapePlacement::None
+        );
     }
 
     #[test]

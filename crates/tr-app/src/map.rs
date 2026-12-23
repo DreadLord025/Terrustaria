@@ -369,9 +369,9 @@ pub fn map_frame_rect(pos: [f32; 2], scale: f32, screen: Vec2, world: &World) ->
 /// Minimap geometry (`Main.cs:56767-57134`): a 240x240 panel anchored at
 /// `minimap::minimap_origin_raw` (`Main.cs:56773-56776`, `:57024-57025`) showing `240 / scale`
 /// tiles around the view centre. `scale` is `Main.mapMinimapScale` (the zoom
-/// axis, clamped `0.2..3`, `Main.cs:55515-55522`) and `map_scale` is
+/// axis, clamped `0.2..3`, `Main.cs:57031-57038`) and `map_scale` is
 /// `Main.MapScale` (clamped `[0.5,1]`, `Main.cs:4751`): the whole tile pass is
-/// drawn inside `Matrix.CreateScale(Main.MapScale)` (`Main.cs:55309-55329`), so
+/// drawn inside `Matrix.CreateScale(Main.MapScale)` (`Main.cs:56815-56822,56833-56836`), so
 /// the destination rect is the raw one multiplied by it. The full map is a
 /// different scale (`Main.mapFullscreenScale`, `Main.cs:56808`) and does not
 /// read `MapScale`. Shares [`map_full_quad`]'s documented single-quad vertical
@@ -770,16 +770,18 @@ pub struct WorldMap {
     /// `Main.mapFullscreenScale` (px per tile) and `Main.mapFullscreenPos` (tiles).
     pub scale: f32,
     pub pos: [f32; 2],
-    /// `Main.mapMinimapScale` (`Main.cs:66751-66752`, default 1.05): the
-    /// minimap zoom axis — the frame buttons (`MinimapFrame.cs:107-136`) and
-    /// the MapZoomIn/Out keys (`Player.cs:24913-24920`) multiply it, clamped
-    /// 0.2..3 (`Main.cs:55515-55522`, `ui::minimap::clamp_minimap_scale`).
+    /// `Main.mapMinimapScale` (`Main.cs:914`, default 1.05): the minimap zoom
+    /// axis — the frame buttons (`MinimapFrame.cs:107-136`) and the
+    /// MapZoomIn/Out keys (`Player.cs:25087-25098`) multiply it; `DrawMap`
+    /// writes the clamp `0.2..3` back into it every drawn frame
+    /// (`Main.cs:57031-57038`; the port's `App::update_minimap_zoom_keys` does
+    /// the same via `ui::minimap::clamp_minimap_scale`).
     pub minimap_scale: f32,
-    /// `Main.mapMinimapAlpha` (`Main.cs:66753`, default 1): the minimap's
+    /// `Main.mapMinimapAlpha` (`Main.cs:916`, default 1): the minimap's
     /// opacity — the MapAlphaUp/Down keys step it ±0.015
-    /// (`Player.cs:24921-24928`), clamped 0.01..1 (`Main.cs:55523-55530`);
+    /// (`Player.cs:25099-25106`), clamped 0.01..1 (`Main.cs:57039-57046`);
     /// it tints the backdrop AND the tile pass (`b = (byte)(255 * alpha)`,
-    /// `:55532`). State ported from W4-e18 `249a0c1b` (final sweep P1).
+    /// `:57048`). State ported from W4-e18 `249a0c1b` (final sweep P1).
     pub minimap_alpha: f32,
     /// `Main.mapOverlayScale` (`Main.cs:66754`, default 2.5): the overlay's
     /// zoom axis — keys ×1.05/×0.95 (`Player.cs:24932-24939`), clamped
@@ -1780,8 +1782,8 @@ impl WorldMap {
     /// on the **view centre** (`Main.cs:55537-55538`), so the caller passes that
     /// tile, and `MapRenderer.DrawMap` (`MapRenderer.cs:380`) draws the one tile
     /// quad from `map_minimap_quad`'s `MapScale`-scaled destination. `map_scale` is
-    /// `Main.MapScale` (`Main.cs:4494`/`:67297`) — the zoom axis
-    /// `self.minimap_scale` is a separate multiplier (`Main.cs:55515-55522`).
+    /// `Main.MapScale` (`Main.cs:2673`, clamped `0.5..1` at `:4751`) — the zoom
+    /// axis `self.minimap_scale` is a separate multiplier (`Main.cs:57031-57038`).
     pub fn draw_minimap(
         &self,
         r: &mut SpriteRenderer,
@@ -1790,11 +1792,13 @@ impl WorldMap {
         center_tile: [f32; 2],
         map_scale: f32,
     ) {
-        // `Main.cs:55515-55522` clamps `Main.mapMinimapScale` to `0.2..3`
-        // at DRAW time; the stored value stays raw (`ui::minimap::apply`).
+        // `Main.cs:57031-57038`: `DrawMap` clamps `Main.mapMinimapScale` to
+        // `0.2..3` AND writes the clamped value back into the field every
+        // drawn frame (the port's `App::update_minimap_zoom_keys` mirrors the
+        // write-back); this local clamp keeps the draw bounded on its own.
         let scale = crate::ui::minimap::clamp_minimap_scale(self.minimap_scale);
         let q = map_minimap_quad(center_tile, scale, map_scale, screen, world);
-        // `b = (byte)(255f * Main.mapMinimapAlpha)` (`Main.cs:55532`) →
+        // `b = (byte)(255f * Main.mapMinimapAlpha)` (`Main.cs:57048`) →
         // `MapRenderer.DrawMap(..., b)` tints the tile pass
         // `new Color(alpha, alpha, alpha, alpha)` (`MapRenderer.cs:438`).
         let a = (255.0 * self.minimap_alpha) as u8 as f32 / 255.0;
@@ -4156,13 +4160,13 @@ mod tests {
         }
     }
 
-    /// DW-4.2: `Main.cs:55309-55329` — the tile pass is drawn inside
+    /// DW-4.2: `Main.cs:56815-56822,56833-56836` — the tile pass is drawn inside
     /// `Matrix.CreateScale(Main.MapScale)`, so the destination rect is the raw
     /// one multiplied by the scale: the panel's visible left edge is
     /// `screenWidth - anchorLeft(MapScale)` (`Main.cs:57024-57025`, `:56773-56775`)
     /// and the drawn tile size and shown window both shrink with the scale.
     /// The zoom axis (`Main.mapMinimapScale`, clamped `0.2..3`,
-    /// `Main.cs:55515-55522`) is a separate multiplier and is NOT scaled.
+    /// `Main.cs:57031-57038`) is a separate multiplier and is NOT scaled.
     #[test]
     fn minimap_quad_scales_the_tile_pass_by_map_scale() {
         let w = map_world();
@@ -4190,10 +4194,10 @@ mod tests {
             assert_close(q.uv[2], raw.uv[2], eps);
             assert_close(q.uv[3], raw.uv[3], eps);
         }
-        // The clamp bounds (`Main.cs:4494`): the 0.5 floor halves the panel.
+        // The clamp bounds (`Main.cs:4751`): the 0.5 floor halves the panel.
         let half = map_minimap_quad([500.0, 300.0], 1.05, 0.5, screen, &w);
         assert_close(half.dest[2], 229.0 * 1.05 * 0.5, eps);
-        // The zoom axis clamps at 0.2..3 on its own (`Main.cs:55515-55522`)
+        // The zoom axis clamps at 0.2..3 on its own (`Main.cs:57031-57038`)
         // and is never scaled by `MapScale`: the shown tile window (the UV rect)
         // is identical at either scale, and only the drawn size follows the
         // transform. Zoomed all the way out the window hits the world edge, so

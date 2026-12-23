@@ -290,7 +290,7 @@ pub(crate) fn proj_light(
             b = 0.0;
         }
     } else if kind == FLAME_ARROW || kind == crate::projectile::FLAMING_ARROW_HOSTILE {
-        // `:16249-16253` — 2/82 (hostile 82 shares the arm): `num2 *=
+        // `:16273-16277` — 2/82 (hostile 82 shares the arm): `num2 *=
         // 0.75f; num3 *= 0.55f;`.
         g *= 0.75;
         b *= 0.55;
@@ -682,7 +682,7 @@ mod tests {
 
     #[test]
     fn the_flame_arrow_arm_and_the_armless_boomerang() {
-        // `:16249-16253` — 2/82: (l, 0.75l, 0.55l).
+        // `:16273-16277` — 2/82: (l, 0.75l, 0.55l).
         let l = 1.0f32; // `Projectile.cs:824`
         assert_eq!(at(FLAME_ARROW, l).unwrap().2, [l, l * 0.75, l * 0.55]);
         assert_eq!(

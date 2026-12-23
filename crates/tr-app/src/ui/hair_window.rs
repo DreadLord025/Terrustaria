@@ -1,5 +1,5 @@
 //! The Stylist hair window's PRICE core — `Main.DrawHairWindow`
-//! (`Main.cs:43786-43862`): the hairstyle-change price arithmetic, the
+//! (`Main.cs:44856-45012`): the hairstyle-change price arithmetic, the
 //! four-denomination coin text and the savings-draw position. W4-d122 final
 //! phase (the third savings caller, research/142 §caller-3).
 //!
@@ -11,18 +11,18 @@
 //! chat trigger (`NPCInteractions.cs:425-441`). Those ride the hair-system
 //! task (the task-seed in research/142). This module ports the SELF-CONTAINED
 //! price + savings-apply core the window consumes, so the third
-//! `ItemSlot.DrawSavings` caller (`Main.cs:43862`, horizontal, price-gated)
+//! `ItemSlot.DrawSavings` caller (`Main.cs:45011`, horizontal, price-gated)
 //! has its arithmetic + position ready when the window lands.
 
 use super::savings::coins_split;
 use crate::lang;
 use crate::shop::round_half_to_even;
 
-/// `Main.DrawHairWindow`'s price (`Main.cs:43786-43799`): a hairstyle change
-/// costs 100000 copper (10 gold, `:43787-43790`), a colour change 20000 (2
-/// gold, `:43791-43794`); the Discount Card takes 20% off (`:43795-43798`,
+/// `Main.DrawHairWindow`'s price (`Main.cs:44934-44948`): a hairstyle change
+/// costs 100000 copper (10 gold, `:44935-44938`), a colour change 20000 (2
+/// gold, `:44939-44942`); the Discount Card takes 20% off (`:44943-44946`,
 /// `(int)(num11 * 0.8f)` truncation); then the happiness adjustment scales
-/// and the result rounds to whole gold (`:43799`,
+/// and the result rounds to whole gold (`:44947-44948`,
 /// `(int)Math.Round((float)(int)((float)num11 * PriceAdjustment) / 10000f) *
 /// 10000` — the inner `(int)` truncates the scaled copper, the `/10000`
 /// float-divides, `Math.Round` is banker's, the outer `*10000` restores
@@ -37,26 +37,26 @@ pub(crate) fn hair_price(
 ) -> i64 {
     let mut num11: i64 = 0;
     if style_changed {
-        num11 += 100000; // `:43789`
+        num11 += 100000; // `:44937`
     }
     if color_changed {
-        num11 += 20000; // `:43793`
+        num11 += 20000; // `:44941`
     }
     if discount_available {
-        num11 = (num11 as f32 * 0.8) as i64; // `:43797` — the (int) truncation
+        num11 = (num11 as f32 * 0.8) as i64; // `:44945` — the (int) truncation
     }
-    // `:43799`: the inner (int) truncates the adjusted copper, /10000f
+    // `:44948`: the inner (int) truncates the adjusted copper, /10000f
     // float-divides, Math.Round bankers, *10000 restores copper.
     let scaled = (num11 as f32 * price_adjustment) as i32;
     (round_half_to_even(scaled as f32 / 10000.0) as i64) * 10000
 }
 
-/// `Main.DrawHairWindow`'s coin text (`Main.cs:43800-43852`): the price
+/// `Main.DrawHairWindow`'s coin text (`Main.cs:44949-45001`): the price
 /// split into platinum/gold/silver/copper (`CoinsSplit`), each non-zero
 /// denomination appended as `"<count> <name> "` (`Lang.inter[15..18]`,
-/// `:43832-43847`), then `Language.GetTextValue("GameUI.BuyWithValue", text2)`
-/// (`:43848`); a zero price reads `GameUI.Buy` (`:43849-43852`). The price
-/// is clamped at 0 first (`:43808-43812`).
+/// `:44981-44996`), then `Language.GetTextValue("GameUI.BuyWithValue", text2)`
+/// (`:44997`); a zero price reads `GameUI.Buy` (`:44998-45001`). The price
+/// is clamped at 0 first (`:44955-44961`).
 pub(crate) fn hair_price_text(price: i64) -> String {
     let num11 = price.max(0);
     if num11 == 0 {
@@ -93,7 +93,7 @@ pub(crate) fn hair_savings_pos(screen_w: f32, screen_h: f32, back_w: f32) -> (f3
 mod tests {
     use super::*;
 
-    /// The price ladder (`Main.cs:43786-43799`): style 10g, colour 2g, both
+    /// The price ladder (`Main.cs:44934-44948`): style 10g, colour 2g, both
     /// 12g; the Discount Card ×0.8; the adjustment rounds to whole gold.
     #[test]
     fn the_hair_price_matches_the_csharp_ladder() {
@@ -139,7 +139,7 @@ mod tests {
         assert_eq!((x4, y4), (668.0, 596.0), "back width 301/2 = 150");
     }
 
-    /// The coin text (`Main.cs:43800-43852`): the platinum-first
+    /// The coin text (`Main.cs:44949-45001`): the platinum-first
     /// denomination walk + the BuyWithValue/Buy keys. Needs the language
     /// manager (the process-global test lock + init, the chat.rs pattern).
     #[test]

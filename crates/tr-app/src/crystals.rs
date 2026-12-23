@@ -300,9 +300,12 @@ fn crystal_item_check(
         // instance value (the stock 29/109 rows carry 0).
         app.reuse_delay = crate::prefix::prefixed_stats(held.kind, held.prefix)
             .map_or(0.0, |s| s.reuse_delay as f32 * TICK_SECS);
-        // StartActualUse leaves itemTime 0 → the grant fires THIS tick.
-        app.item_time = 0.0;
-        app.item_time_max = app.item_time;
+        // `StartActualUse` (`:52381-52404` → `ApplyItemAnimation`) never
+        // assigns `itemTime`; C# `:43244-43246` only decrements a residual
+        // timer and the `ItemCheck_Use*` (`:45780`/`:45748`) gates the grant
+        // on `ItemTimeIsZero`. Do NOT zero `item_time` here: with `itemTime`
+        // already 0 the grant fires THIS tick, with a residual (from a prior
+        // item) it waits for the per-tick arm until the timer drains.
         grant(app, held);
         app.mine_target = None;
         app.mine_timer = 0.0;
