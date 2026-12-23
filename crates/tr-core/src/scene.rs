@@ -3460,11 +3460,11 @@ pub fn noir_intensity(
 }
 
 /// `Utils.GetDayTimeAs24FloatStartingFromMidnight` (`Utils.cs:770-777`).
-fn day_time_as_24(time: f32, day_time: bool) -> f32 {
+fn day_time_as_24(time: f64, day_time: bool) -> f32 {
     if day_time {
-        4.5 + (time / 54000.0) * 15.0
+        4.5 + ((time / 54000.0) as f32) * 15.0
     } else {
-        19.5 + (time / 32400.0) * 9.0
+        19.5 + ((time / 32400.0) as f32) * 9.0
     }
 }
 
@@ -3485,7 +3485,7 @@ pub fn sepia_shader_params(
     world_surface: f32,
     cloud_alpha: f32,
     day_time: bool,
-    world_time: f32,
+    world_time: f64,
     moon_phase: i32,
     blood_moon: bool,
 ) -> ([f32; 3], f32, f32) {
@@ -3506,7 +3506,7 @@ pub fn sepia_shader_params(
     let mut dawn_power = remap(from_value2, 0.66, 1.0, 0.0, 1.0);
     let mut moon_power = 0.0;
     if !day_time {
-        let mut n = (world_time / 32400.0) * 2.0;
+        let mut n = ((world_time / 32400.0) as f32) * 2.0;
         if n > 1.0 {
             n = 2.0 - n;
         }

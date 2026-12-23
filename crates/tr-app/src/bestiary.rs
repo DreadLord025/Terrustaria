@@ -751,13 +751,16 @@ pub fn try_entry_for_npc(
         // its credit id stays its own "VileSpit" (`NPCID.cs`), which no entry
         // provider reads — the death credit is inert (DetonatingBubble precedent).
         NpcKind::VileSpit => return None,
-        // W4-d35 (D): the 96/97/99/100 Hide=true kinds fold onto
-        // the head's entry (NPCID.cs DrawOffset Hide; the populator's
-        // GetExclusions skips them - the Wyvern-segment precedent).
-        NpcKind::DiggerBody => NpcKind::DiggerHead,
-        NpcKind::DiggerTail => NpcKind::DiggerHead,
-        NpcKind::SeekerBody => NpcKind::SeekerHead,
-        NpcKind::SeekerTail => NpcKind::SeekerHead,
+        // Audit 4 p00322 c9266: `ContentSamples.ModifyNPCIds` (`:949-1067`)
+        // remaps none of the 96/97/99/100 Hide=true Digger/Seeker segments:
+        // their credit ids stay their own names (`DiggerBody`/`DiggerTail`/
+        // `SeekerBody`/`SeekerTail`), which no entry provider reads — their
+        // deaths are inert (the VileSpit / DetonatingBubble precedent).
+        // `entry_for_npc` keeps the UI fold only.
+        NpcKind::DiggerBody
+        | NpcKind::DiggerTail
+        | NpcKind::SeekerBody
+        | NpcKind::SeekerTail => return None,
         // `ContentSamples.ModifyNPCIds` remaps none of the Golem's parts
         // 246-249: their credit ids stay their own names
         // (`GolemHead`/`GolemFistLeft`/`GolemFistRight`/`GolemHeadFree`,

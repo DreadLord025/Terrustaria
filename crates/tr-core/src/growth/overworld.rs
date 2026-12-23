@@ -167,17 +167,17 @@ pub(super) fn overworld_grass_growth(
                 || (matches!(num10, 23 | 661 | 199 | 662)
                     && matches!(type2, 2 | 109 | 477 | 492))
             {
-                spread_grass_colored(world, num19, num20, 0, grass as u16, color, rng, sink.as_deref_mut());
+                spread_grass_colored(world, num19, num20, 0, grass as u16, color, rng, super::reborrow_sink(&mut sink));
                 if num18 > -1 {
-                    spread_grass_colored(world, num19, num20, 59, num18 as u16, color, rng, sink.as_deref_mut());
+                    spread_grass_colored(world, num19, num20, 59, num18 as u16, color, rng, super::reborrow_sink(&mut sink));
                 }
                 if allowed && matches!(num10, 23 | 199 | 661 | 662) {
-                    spread_grass_colored(world, num19, num20, 2, grass as u16, color, rng, sink.as_deref_mut());
-                    spread_grass_colored(world, num19, num20, 109, grass as u16, color, rng, sink.as_deref_mut());
-                    spread_grass_colored(world, num19, num20, 477, grass as u16, color, rng, sink.as_deref_mut());
-                    spread_grass_colored(world, num19, num20, 492, grass as u16, color, rng, sink.as_deref_mut());
+                    spread_grass_colored(world, num19, num20, 2, grass as u16, color, rng, super::reborrow_sink(&mut sink));
+                    spread_grass_colored(world, num19, num20, 109, grass as u16, color, rng, super::reborrow_sink(&mut sink));
+                    spread_grass_colored(world, num19, num20, 477, grass as u16, color, rng, super::reborrow_sink(&mut sink));
+                    spread_grass_colored(world, num19, num20, 492, grass as u16, color, rng, super::reborrow_sink(&mut sink));
                     if num18 > -1 {
-                        spread_grass_colored(world, num19, num20, 60, num18 as u16, color, rng, sink.as_deref_mut());
+                        spread_grass_colored(world, num19, num20, 60, num18 as u16, color, rng, super::reborrow_sink(&mut sink));
                     }
                 }
                 // `:75492-75496`: the caller-side `SquareTileFrame(num19,
@@ -198,20 +198,20 @@ pub(super) fn overworld_grass_growth(
             if type2 == 0
                 || (matches!(num10, 109 | 492) && matches!(type2, 2 | 477 | 23 | 199))
             {
-                spread_grass_colored(world, num19, num20, 0, grass as u16, color, rng, sink.as_deref_mut());
+                spread_grass_colored(world, num19, num20, 0, grass as u16, color, rng, super::reborrow_sink(&mut sink));
                 if num10 == 109 {
-                    spread_grass_colored(world, num19, num20, 2, grass as u16, color, rng, sink.as_deref_mut());
+                    spread_grass_colored(world, num19, num20, 2, grass as u16, color, rng, super::reborrow_sink(&mut sink));
                 }
                 match num10 {
-                    492 => spread_grass_colored(world, num19, num20, 477, grass as u16, color, rng, sink.as_deref_mut()),
-                    109 => spread_grass_colored(world, num19, num20, 477, 492, color, rng, sink.as_deref_mut()),
+                    492 => spread_grass_colored(world, num19, num20, 477, grass as u16, color, rng, super::reborrow_sink(&mut sink)),
+                    109 => spread_grass_colored(world, num19, num20, 477, 492, color, rng, super::reborrow_sink(&mut sink)),
                     _ => {}
                 }
                 if matches!(num10, 492 | 109) && allowed {
-                    spread_grass_colored(world, num19, num20, 23, 109, color, rng, sink.as_deref_mut());
+                    spread_grass_colored(world, num19, num20, 23, 109, color, rng, super::reborrow_sink(&mut sink));
                 }
                 if matches!(num10, 492 | 109) && allowed {
-                    spread_grass_colored(world, num19, num20, 199, 109, color, rng, sink.as_deref_mut());
+                    spread_grass_colored(world, num19, num20, 199, 109, color, rng, super::reborrow_sink(&mut sink));
                 }
                 // `:75522-75526`: the hallow block's caller-side
                 // `SquareTileFrame` + `flag7` latch.
@@ -226,7 +226,7 @@ pub(super) fn overworld_grass_growth(
     // NetMessage.SendTileSquare(-1, i, j, 3)` — centred 3×3, origin (i - 1,
     // j - 1); the sink relays it on the host only.
     if flag7 {
-        if let Some(sink) = sink.as_deref_mut() {
+        if let Some(sink) = super::reborrow_sink(&mut sink) {
             sink.tile_square(world, rng, i - 1, j - 1, 3, 3);
         }
     }
@@ -489,14 +489,14 @@ pub(super) fn overworld_jungle_growth(
             // `if (Main.netMode == 2) NetMessage.SendTileSquare(-1, i - 1,
             // j - num2, 3, num2)` (`:30551-30554`).
             if let Some((sx, sy, sw, sh)) = super::trees::grown_tree_tile_square(world, i, j) {
-                if let Some(sink) = sink.as_deref_mut() {
+                if let Some(sink) = super::reborrow_sink(&mut sink) {
                     sink.tile_square(world, rng, sx, sy, sw, sh);
                 }
             }
             if crate::tree::player_los(i, j, players)
                 && crate::tree::tree_grow_fx_check(world, i, j - 1).is_some()
             {
-                if let Some(sink) = sink.as_deref_mut() {
+                if let Some(sink) = super::reborrow_sink(&mut sink) {
                     sink.tree_grow_fx(world, rng, i, j - 1);
                 }
             }
@@ -521,7 +521,7 @@ pub(super) fn overworld_jungle_growth(
                     .tile(num21, num22)
                     .is_some_and(|t| t.active() && t.kind == 59)
             {
-                spread_grass_colored(world, num21, num22, 59, 60, color, rng, sink.as_deref_mut());
+                spread_grass_colored(world, num21, num22, 59, 60, color, rng, super::reborrow_sink(&mut sink));
                 // `:75633-75637`: the caller-side `SquareTileFrame` after the
                 // nested `SpreadGrass` took the jungle grass.
                 if world.tile(num21, num22).is_some_and(|t| t.kind == 60) {
@@ -534,7 +534,7 @@ pub(super) fn overworld_jungle_growth(
     // `:75641-75644`: `if ((Main.netMode == 2) & flag9)
     // NetMessage.SendTileSquare(-1, i, j, 3)` — centred 3×3, host only.
     if flag9 {
-        if let Some(sink) = sink.as_deref_mut() {
+        if let Some(sink) = super::reborrow_sink(&mut sink) {
             sink.tile_square(world, rng, i - 1, j - 1, 3, 3);
         }
     }
@@ -701,7 +701,7 @@ pub(super) fn overworld_ash_growth(
                     .tile(num11, num12)
                     .is_some_and(|t| t.active() && t.kind == 57)
             {
-                spread_grass_colored(world, num11, num12, 57, 633, color, rng, sink.as_deref_mut());
+                spread_grass_colored(world, num11, num12, 57, 633, color, rng, super::reborrow_sink(&mut sink));
                 // `:75684-75688`: the caller-side `SquareTileFrame` after the
                 // nested `SpreadGrass` took the ash grass.
                 if world.tile(num11, num12).is_some_and(|t| t.kind == 633) {
@@ -714,7 +714,7 @@ pub(super) fn overworld_ash_growth(
     // `:75692-75695`: `if ((Main.netMode == 2) & flag6)
     // NetMessage.SendTileSquare(-1, i, j, 3)` — centred 3×3, host only.
     if flag6 {
-        if let Some(sink) = sink.as_deref_mut() {
+        if let Some(sink) = super::reborrow_sink(&mut sink) {
             sink.tile_square(world, rng, i - 1, j - 1, 3, 3);
         }
     }

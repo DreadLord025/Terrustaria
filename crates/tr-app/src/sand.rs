@@ -307,6 +307,30 @@ pub fn draw(
     screen: Vec2,
     max_dust_to_draw: i32,
 ) {
+    // `Main.cs:39885` walks `i < Main.maxDustToDraw` (6000 -> 1000 by gfx
+    // quality, `:17341-17348`), never the whole pool.
+    let limit = (max_dust_to_draw.max(0) as usize).min(DUST_SENTINEL);
+    for i in 0..limit {
+        draw_slot(pool, i, r, lookups, light, brightness, camera, zoom, screen);
+    }
+}
+
+/// One slot of the type-268 pass (the `Main.DrawDust` loop body,
+/// `Main.cs:39896-40090`): `draw.rs` calls this from the single slot-ordered
+/// `DrawDust` walk so the sand shares the C# slot order with the other
+/// families. Inactive / non-268 slots are a no-op.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_slot(
+    pool: &mut DustPool,
+    i: usize,
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    light: &LightMap,
+    brightness: f32,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+) {
     let to_screen = |p: Vec2| {
         [
             (p.x - camera.x) * zoom + screen.x * 0.5,
@@ -318,18 +342,14 @@ pub fn draw(
     // both (PP5). The rect starts at the UNSCALED view top-left
     // (`Camera.cs:8-10`, `Main.cs:64280`) — no zoom term (a20-s19-2).
     let cull = cull_rect(camera, screen);
-    // `Main.cs:39885` walks `i < Main.maxDustToDraw` (6000 -> 1000 by gfx
-    // quality, `:17341-17348`), never the whole pool.
-    let limit = (max_dust_to_draw.max(0) as usize).min(DUST_SENTINEL);
-    for i in 0..limit {
-        if !pool.slot(i).active || pool.slot(i).dust_type != 268 {
-            continue;
-        }
-        let pos = pool.slot(i).position;
-        if !crate::rain::dust_in_cull_rect(pos, cull) {
-            pool.slot_mut(i).active = false;
-            continue;
-        }
+    if !pool.slot(i).active || pool.slot(i).dust_type != 268 {
+        return;
+    }
+    let pos = pool.slot(i).position;
+    if !crate::rain::dust_in_cull_rect(pos, cull) {
+        pool.slot_mut(i).active = false;
+        return;
+    }
         // `Main.cs:40035`: the light at `(int)((pos + 4) / 16)` per axis.
         // `Lighting.GetColor` quantises each channel to a byte:
         // `(int)(color * (GlobalBrightness * 255))`, capped at 255
@@ -346,7 +366,7 @@ pub fn draw(
         // The 268 sheet cell (`Dust.cs:174-188`): the pool's per-100 shift
         // gives x = 680, y = 60 + 10*row; the source cell is 8×8 (`:187-188`).
         let Some(uv) = lookups.dust_uv(680, d.frame_y, 8, 8) else {
-            continue;
+            return;
         };
         let size = 8.0 * d.scale * zoom;
         // `Main.cs:40072`/`:40078` draw the Dust 268 cell with the XNA
@@ -394,9 +414,7 @@ pub fn draw(
         if black {
             pool.slot_mut(i).active = false;
         }
-    }
 }
-
 /// XNA's `(4f, 4f)` sprite origin on the 8×8 Dust 268 cell (`Main.cs:40072`,
 /// `:40078`): the drawn top-left sits `4 * scale * zoom` screen pixels up-left
 /// of the dust's screen position. Type 268 pins `rotation = 0`

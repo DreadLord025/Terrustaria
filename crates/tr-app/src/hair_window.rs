@@ -138,7 +138,7 @@ pub fn force_close_gate(app: &mut App) -> bool {
         || app.open_container() != crate::bank::CHEST_CLOSED // `chest != -1`
         || app.shop_npc.is_some() // `Main.npcShop != 0`
         || app.talk_npc.is_none() // `talkNPC == -1`
-        || app.crafting_open; // `Main.InGuideCraftMenu`
+        || app.in_guide_craft_menu; // `Main.InGuideCraftMenu`
     if gate {
         cancel(app, false); // `:44860` — the loud cancel
     }
@@ -386,7 +386,7 @@ mod tests {
                 2 => app.player.as_mut().unwrap().chest = 0,
                 3 => app.shop_npc = Some(0),
                 4 => app.talk_npc = None,
-                _ => app.crafting_open = true,
+                _ => app.in_guide_craft_menu = true,
             }
             assert!(force_close_gate(&mut app), "cond {cond} fires");
             assert!(!app.hair_window, "cond {cond} cancels");

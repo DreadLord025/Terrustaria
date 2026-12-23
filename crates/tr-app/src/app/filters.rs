@@ -1593,7 +1593,7 @@ impl FilterDriver {
                     inputs.world_surface as f32,
                     inputs.cloud_alpha,
                     inputs.day_time,
-                    inputs.world_time as f32,
+                    inputs.world_time,
                     inputs.moon_phase,
                     state.blood_moon,
                 );

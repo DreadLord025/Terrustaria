@@ -5821,7 +5821,8 @@ impl Projectile {
     /// `ai[0]` rotation sweep, the 180-tick lifetime with the `sin`
     /// scale curve and the `LaserScan`-length smoothing.
     ///
-    /// Deviations: the shade/light tails are unmodelled.
+    /// Deviations: the shade tail is unmodelled (the `:32134-32135`
+    /// `CastLight` ray now rides `wants_ai_lights`).
     fn ai_phasmal_deathray_dust(
         &mut self,
         world: &World,
@@ -17008,21 +17009,21 @@ impl Projectile {
         rng: &mut dyn DropRng,
         local_owner: u8,
     ) -> Option<(Vec2, usize)> {
-        // `:41405-41408`: the first tick caches the spawn velocity — guarded
+        // `:42096-42100`: the first tick caches the spawn velocity - guarded
         // on `ai[0] == 0` only (the C# has no `ai[1]` term, so a straight
         // vertical spawn re-caches every tick).
         if self.ai[0] == 0.0 {
             self.ai[0] = self.vel.x;
             self.ai[1] = self.vel.y;
         }
-        // `:41409-41415`: the spin rate, signed by the flight direction.
+        // `:42101-42108`: the spin rate, signed by the flight direction.
         let rate = (self.vel.y.abs() + self.vel.x.abs()) * 0.001;
         if self.vel.x > 0.0 {
             self.rot += rate;
         } else {
             self.rot -= rate;
         }
-        // `:41418-41427`: the 5-frame wrap (`frameCounter++ > 6` в†’ `frame++`,
+        // `:42109-42118`: the 5-frame wrap (`frameCounter++ > 6` в†’ `frame++`,
         // wrapping past frame 4). The slot carries the frame fields.
         self.frame_counter += 1;
         if self.frame_counter > 6 {
@@ -17032,7 +17033,7 @@ impl Projectile {
                 self.frame = 0;
             }
         }
-        // `:41424-41427`: the damp while the flight outruns 2f.
+        // `:42119-42122`: the damp while the flight outruns 2f.
         if self.vel.length() > 2.0 {
             self.vel *= 0.98;
         }
@@ -17089,7 +17090,7 @@ impl Projectile {
         // `:42175` — the random candidate pick.
         let pick = rng.next_range(0, candidates.len() as i32) as usize;
         let target = candidates[pick];
-        // `:41487-41497`: the cooldown — `localAI[0]++` with a candidate
+        // `:42179-42182`: the cooldown - `localAI[0]++` with a candidate
         // present, the bolt once past 8.
         self.local_ai[0] += 1.0;
         if self.local_ai[0] <= 8.0 {
@@ -18932,8 +18933,9 @@ impl Projectile {
     /// RNG: the tip dust (`:32137-32159`) is SKIPPED but its draws stay on
     /// the stream вЂ” two iterations of `Next(2)` + `NextDouble`
     /// (`:32140-32148`), then the `Next(5)` gate and the taken branch's
-    /// `NextDouble` (`:32149-32156`). The `PlotTileLine` light and the
-    /// `CutTiles` arm (`:15206`) have no pool layer вЂ” skipped (ANALYSIS).
+    /// `NextDouble` (`:32149-32156`). The `PlotTileLine` light (`:32157-32158`)
+    /// rides `wants_ai_lights`; the `CutTiles` arm (`:15206`) is skipped
+    /// (ANALYSIS).
     fn ai_moonlord_turret_laser(
         &mut self,
         world: &World,
@@ -31298,6 +31300,55 @@ pub(crate) fn chaseable_held(n: &Npc) -> bool {
     n.hp > 0 && n.chaseable && n.max_hp > 5 && !n.friendly && !n.immortal
 }
 
+/// `NPC.TreatedAsABossForRainbowBoulders` (`NPC.cs:6875-6885`):
+/// `boss || NPCID.Sets.ShouldBeCountedAsBossForRainbowBoulders[type]`
+/// (`NPCID.cs:4873`). The 1047 Rainbow Boulder's landed-hit kill
+/// (`Projectile.cs:14264-14268`) gates on it.
+fn treated_as_boss_for_rainbow_boulders(n: &Npc) -> bool {
+    n.boss
+        || matches!(
+            n.kind.cs_id(),
+            517
+                | 422
+                | 507
+                | 493
+                | 13
+                | 14
+                | 15
+                | 267
+                | 36
+                | 114
+                | 664
+                | 134
+                | 135
+                | 136
+                | 128
+                | 129
+                | 130
+                | 131
+                | 245
+                | 247
+                | 248
+                | 246
+                | 491
+                | 492
+                | 392
+                | 395
+                | 394
+                | 393
+                | 564
+                | 565
+                | 576
+                | 577
+                | 551
+                | 325
+                | 327
+                | 344
+                | 345
+                | 346
+        )
+}
+
 /// `NPC.Center` (`Entity.cs`: `position + Size / 2f`) for the pool's slots.
 /// `pub(crate)`: S1-P-i18's special-bullet homing / re-target arms read it.
 pub(crate) fn npc_center(n: &Npc) -> Vec2 {
@@ -32628,6 +32679,20 @@ pub struct ProjectilePool {
     /// itself mid-walk — the `drain_light_drops` intent pattern). The C#
     /// spawn is draw-free (`NewProjectile`'s 298 path rolls nothing).
     pending_heal_orbs: Vec<(u8, f32, f32, f32, f32)>,
+    /// The local owner's swing timers in ticks, synced from `app.swing` /
+    /// `app.swing_max` each step (the `set_spear_owner` snapshot convention):
+    /// `Player.TakeDamageFromJellyfish` (`Player.cs:44694-44700`) reads
+    /// `itemAnimation` for `SetMeleeHitCooldown` and `itemAnimationMax` for
+    /// `ApplyAttackCooldown`.
+    owner_item_animation: i32,
+    owner_item_animation_max: i32,
+    /// `Player.ApplyAttackCooldown` frames queued by `TakeDamageFromJellyfish`,
+    /// drained by the world-sim pass onto `app.attack_cd`.
+    pending_attack_cooldown: Option<i32>,
+    /// `NPC.HealEffect` combat texts queued by the 1091 Storm Lightning heal
+    /// (`Projectile.cs:12737`); `drain_heal_texts` appends them after the
+    /// slot-side `wants_heal_text` requests.
+    pending_heal_texts: Vec<(f32, f32, f32, f32, i32, i32, i32)>,
     /// W4-d6 residual 5 — `Projectile.ghostHurt`'s SpectreWrath spawn
     /// requests (`Projectile.cs:12060`): `(owner, x, y, vx, vy, damage,
     /// ai0 target)` per qualifying hit, drained by the world-sim pass into
@@ -32781,6 +32846,12 @@ pub struct ProjectilePool {
     /// 410 `armorPenetration = 20` (`Projectile.cs:4963-4966`). Synced from
     /// the world at the head of `update_dust` (the `good_world` precedent).
     remix_world: bool,
+    /// `Main.noLightningSeed` / `Main.moreLightningSeed`
+    /// (`MicroSeedFlags::NO_LIGHTNING` / `MORE_LIGHTNING`): the 1091 Storm
+    /// Lightning `Damage_EVP` secret-seed arm (`Projectile.cs:14825-14829` —
+    /// `Heal(80)` + forced parry). Synced with `good_world` per pass.
+    no_lightning_seed: bool,
+    more_lightning_seed: bool,
     /// W4-g16 — the onto-screen trail bounds for the death gore.
     trail_screen: Option<(Vec2, Vec2)>,
     /// F089 c1664/c1665 — `Damage_TryUsingPowders` side intents drained in
@@ -33289,6 +33360,10 @@ impl ProjectilePool {
             pending_piranha_dummy: false,
             pending_light_drops: Vec::new(),
             pending_heal_orbs: Vec::new(),
+            owner_item_animation: 0,
+            owner_item_animation_max: 0,
+            pending_attack_cooldown: None,
+            pending_heal_texts: Vec::new(),
             pending_wraths: Vec::new(),
             pending_vampire_orbs: Vec::new(),
             pending_gun_splashes: Vec::new(),
@@ -33316,6 +33391,8 @@ impl ProjectilePool {
             anniversary: false,
             good_world: false,
             remix_world: false,
+            no_lightning_seed: false,
+            more_lightning_seed: false,
             trail_screen: None,
             pending_poofs: Vec::new(),
             pending_slime_yellow_unlock: false,
@@ -33709,6 +33786,19 @@ impl ProjectilePool {
     /// pattern). `None` clears the link (the arm's orphan guard).
     pub fn set_spear_owner(&mut self, owner: Option<crate::projectile_ai_spear::SpearOwner>) {
         self.spear_owner = owner;
+    }
+
+    /// The local owner's swing timers (ticks) for `TakeDamageFromJellyfish`
+    /// (`Player.cs:44694-44700`), set by the world-sim pass before `update`.
+    pub fn set_owner_swing(&mut self, item_animation: i32, item_animation_max: i32) {
+        self.owner_item_animation = item_animation;
+        self.owner_item_animation_max = item_animation_max;
+    }
+
+    /// `Player.ApplyAttackCooldown` frames queued by the jellyfish hit, drained
+    /// by the world-sim pass onto `app.attack_cd`.
+    pub fn take_attack_cooldown(&mut self) -> Option<i32> {
+        self.pending_attack_cooldown.take()
     }
 
     /// S1-P-i06 вЂ” drain the lances' channel-hold write-back
@@ -35901,6 +35991,7 @@ impl ProjectilePool {
                 out.push(req);
             }
         }
+        out.append(&mut self.pending_heal_texts);
         out
     }
 
@@ -37896,7 +37987,7 @@ impl ProjectilePool {
         // the box walk through the resized box (the gem_bolt_aoe precedent),
         // both gated `owner == Main.myPlayer` (`:12451-12455`).
         if owner == local_owner {
-            self.damage_cut_tiles(world, slot, None, player.as_deref());
+            self.damage_cut_tiles(world, slot, None, player.as_deref(), rng);
             self.damage_pve_boxed_player(slot, npcs, dolls, rng, luck, player);
         }
         // `:73644` — the explosion burst (sites 31/32 ride the gore pool).
@@ -38150,7 +38241,7 @@ impl ProjectilePool {
         p.max_penetrate = -1;
         // `Damage()`'s head (`:12446-12448`/`:12451`): the `CutTiles` cut
         // first, then the resized box walk (the gem_bolt_aoe precedent).
-        self.damage_cut_tiles(world, slot, None, player.as_deref());
+        self.damage_cut_tiles(world, slot, None, player.as_deref(), rng);
         self.damage_pve_boxed_player(slot, npcs, dolls, rng, luck, player);
         let p = &mut self.slots[slot];
         // `:34935`/`:73456` вЂ” the flag restores with the box.
@@ -38879,8 +38970,8 @@ impl ProjectilePool {
                 for (ox, oy) in offsets {
                     // `NewProjectile`'s spawn recentre (`:10943-10944`):
                     // the C# passes `pos + (num651, num652)` as the CENTRE;
-                    // the port's seam takes the top-left, so the 6Г—6 shard
-                    // box lands at `pos + offset в€’ 3` on each axis.
+                    // the port's seam takes the top-left, so the 7Г—7 shard
+                    // box lands at `pos + offset в€’ 3.5` on each axis.
                     self.spawn_with_data_ai_owned(
                         CRYSTAL_SHARD,
                         owner,
@@ -39086,7 +39177,7 @@ impl ProjectilePool {
         for step in 0..3 {
             // `Damage()`'s head (`:12446-12448`): `CutTiles` runs on the
             // current 80x80 spread box before the debuff walk (c15562).
-            self.damage_cut_tiles(world, slot, None, player);
+            self.damage_cut_tiles(world, slot, None, player, rng);
             self.venom_spread_walk(slot, npcs, dolls, player, &mut *rng);
             if step < 2 {
                 self.slots[slot].pos += dir * 80.0 * 0.75;
@@ -39130,6 +39221,9 @@ impl ProjectilePool {
                 acc_poison_barb: pl.acc_poison_barb,
                 catalyst_band: pl.catalyst_band,
                 frost_burn: pl.frost_burn,
+                melee_enchant: pl.melee_enchant,
+                magma_stone: pl.magma_stone,
+                set_huntress_t2: pl.set_huntress_t2,
             },
             None => crate::special_arrows::PlayerHitFlags::NONE,
         };
@@ -39233,7 +39327,7 @@ impl ProjectilePool {
         p.id_static_hit_cooldown = 5;
         // `Damage()`'s head (`:12446-12448`): `CutTiles` runs on the 80x80
         // burst box before the PVE walk (c15562).
-        self.damage_cut_tiles(world, slot, None, player.as_deref());
+        self.damage_cut_tiles(world, slot, None, player.as_deref(), rng);
         self.damage_pve_boxed_player(slot, npcs, dolls, rng, luck, player);
         self.id_static
             .retain(|&(k, _), stamp| !(k == EXPLODING_BULLET && *stamp == expected_time));
@@ -39587,7 +39681,7 @@ impl ProjectilePool {
         // Resize / damage math / immunity reset above and the trailing
         // `Resize(22, 22)` are unconditional, as in `:77045-77065`).
         if self.slots[slot].owner == local_owner {
-            self.damage_cut_tiles(world, slot, owner, player.as_deref());
+            self.damage_cut_tiles(world, slot, owner, player.as_deref(), rng);
             self.damage_pve_boxed_player(slot, npcs, dolls, rng, luck, player.as_deref_mut());
         }
         // `:77065`: the trailing `Resize(22, 22)`.
@@ -39650,7 +39744,7 @@ impl ProjectilePool {
         // for `owner == Main.myPlayer`, then `Damage_EVP` (the hostile flip
         // above lets the `:14802-14809` 281 flag rule land the hit).
         if self.slots[slot].owner == local_owner {
-            self.damage_cut_tiles(world, slot, owner, player.as_deref());
+            self.damage_cut_tiles(world, slot, owner, player.as_deref(), rng);
             self.damage_pve_boxed_player(slot, npcs, dolls, rng, luck, player.as_deref_mut());
         }
         self.damage_evp_boxed(slot, player, rng, local_owner);
@@ -40300,12 +40394,12 @@ impl ProjectilePool {
         rng: &mut dyn tr_core::loot::DropRng,
         local_owner: u8,
     ) {
-        // `:42827-42830`: `(int)Main.timeForVisualEffects % 120 == 0` вЂ” the
+        // `:43564-43565`: `(int)Main.timeForVisualEffects % 120 == 0` вЂ” the
         // visual clock, not the pool tick (fed via `set_time_for_visuals`).
         if (self.time_for_visuals as i32) % 120 == 0 {
             self.slots[i].net_update = true;
         }
-        // `:42831-42835` вЂ” the owner-inactive kill. The C# writes ONLY
+        // `:43568-43572` вЂ” the owner-inactive kill. The C# writes ONLY
         // `active = false` (`timeLeft` stays untouched), unlike the port's
         // `kill()` death convention.
         let Some(pl) = player.as_deref_mut() else {
@@ -40313,7 +40407,7 @@ impl ProjectilePool {
             return;
         };
         let kind = self.slots[i].kind;
-        // `:42836-42837` вЂ” `flag` is the head gate, `flag2` the chain set
+        // `:43573-43577` вЂ” `flag` is the head gate, `flag2` the chain set
         // (`ProjectileID.Sets.StardustDragon`, `ProjectileID.cs:540` вЂ” the
         // style's ONLY rows, so flag2 is always true here).
         let head = kind == STARDUST_DRAGON_HEAD;
@@ -40326,7 +40420,7 @@ impl ProjectilePool {
         );
         let mut num = 10.0f32;
         if chain {
-            // `:42841-42848` вЂ” death clears the summon flag; the live flag
+            // `:43581-43588` вЂ” death clears the summon flag; the live flag
             // pins `timeLeft = 2`. `num = 30` is the chain's box base.
             if pl.dead {
                 pl.stardust_dragon = false;
@@ -40363,17 +40457,17 @@ impl ProjectilePool {
                 self.finish_kill(i, local_owner, player.as_deref_mut());
                 return;
             }
-            // `:42864-42872` вЂ” the 2000-px leash teleport onto the owner.
+            // `:43609-43616` вЂ” the 2000-px leash teleport onto the owner.
             let mut c = Vec2::from(self.slots[i].center());
             if c.distance(player_center) > 2000.0 {
                 self.slots[i].set_center(player_center);
                 self.slots[i].net_update = true;
                 c = player_center;
             }
-            // `:42873-42899` вЂ” the target pick: the owner's whip target
+            // `:43618-43652` вЂ” the target pick: the owner's whip target
             // first (chaseable, within 2Г—700 of the HEAD), else the LAST
             // chaseable NPC within 1000 of the owner AND 700 of the head
-            // (the C# loop keeps assigning вЂ” no break, `:42890-42897`).
+            // (the C# loop keeps assigning вЂ” no break, `:43639-43651`).
             let mut num5: i32 = -1;
             if whip_target >= 0 {
                 if let Some(n) = npcs.get(whip_target as usize) {
@@ -40395,7 +40489,7 @@ impl ProjectilePool {
             }
             let p = &mut self.slots[i];
             if num5 != -1 {
-                // `:42901-42928` вЂ” the chase steering: the 0.4/0.6/0.8
+                // `:43654-43682` вЂ” the chase steering: the 0.4/0.6/0.8
                 // distance ladder, the size-gated accel and the backwards-
                 // dot damp, then the 30-speed clamp.
                 let n = &npcs[num5 as usize];
@@ -40418,7 +40512,7 @@ impl ProjectilePool {
                     p.vel = p.vel.normalize_or_zero() * 30.0;
                 }
             } else {
-                // `:42930-42965` вЂ” the hover: the 0.2/0.12/0.06 ladder, the
+                // `:43683-43719` вЂ” the hover: the 0.2/0.12/0.06 ladder, the
                 // 20/10-px axis gates (the float `Math.Sign` вЂ” `csign`), the
                 // near-owner 0.96 damp, the в€’0.1 lift and the 15 clamp.
                 let mut num8 = 0.2f32;
@@ -40446,7 +40540,7 @@ impl ProjectilePool {
                     p.vel = p.vel.normalize_or_zero() * 15.0;
                 }
             }
-            // `:42967-42973` вЂ” the heading rotation and the facing flip
+            // `:43720-43726` вЂ” the heading rotation and the facing flip
             // (the flip arms the netUpdate).
             p.rot = p.vel.to_angle() + std::f32::consts::FRAC_PI_2;
             let old_dir = p.direction;
@@ -40455,7 +40549,7 @@ impl ProjectilePool {
             if old_dir != p.direction {
                 p.net_update = true;
             }
-            // `:42974-42978` вЂ” the scale growth: `localAI[0]` (written by
+            // `:43727-43731` вЂ” the scale growth: `localAI[0]` (written by
             // the segments) clamped 0..50 feeds `1 + nВ·0.01`; the box resize
             // keeps the CENTRE (the C#'s position=Center / Center=position
             // pair) with the `(int)` truncation.
@@ -40502,7 +40596,7 @@ impl ProjectilePool {
             // `:43759` — `TryGetActive(ProjectileID.Sets.StardustDragon, out
             // proj)`: the set is 625/626/627/628 (`ProjectileID.cs:415`), so
             // a 628 tail is a valid parent too (c1649).
-            // `:43007-43028` вЂ” the parent resolve: the key's raw bits in
+            // `:43767-43772` вЂ” the parent resolve: the key's raw bits in
             // `ai[0]`, the active+owner+generation lookup gated to the
             // 625-628 StardustDragon set (`ProjectileID.cs:415`).
             let key = self.slots[i].ai[0];
@@ -40526,14 +40620,14 @@ impl ProjectilePool {
                     par.kind,
                 )
             };
-            // `:43017-43021` — the parent writes: the scale counter is the
+            // `:43773-43774` — the parent writes: the scale counter is the
             // CHILD's counter + 1 (the chain grows tail-ward), and the
             // backlink names this slot on EVERY parent (1.4.6.2's
             // `proj.localAI[1] = whoAmI`, `:43774`, has no head exemption).
             let num15 = parent_scale.clamp(0.0, 50.0);
             self.slots[ps].local_ai[0] = self.slots[i].local_ai[0] + 1.0;
             self.slots[ps].local_ai[1] = i as f32;
-            // `:43022-43027` (1.4.6.2 `:43775-43779`) — a broken-chain contact
+            // `:43775-43779` — a broken-chain contact
             // kills only THIS segment (local owner): the tail touching the
             // head, or a body-2 whose parent is not a body-1. The head dies on
             // its own next-segment check on the following tick.
@@ -40560,7 +40654,7 @@ impl ProjectilePool {
             if p.alpha < 0 {
                 p.alpha = 0;
             }
-            // `:43061-43076` вЂ” the follow: zero velocity, the 0.1-wrap
+            // `:43794-43810` вЂ” the follow: zero velocity, the 0.1-wrap
             // rotation blend of the gap vector, the parent's clamped scale
             // on the resized box (centre kept), then the 16В·scale stand-off
             // along the gap and the gap-sign facing.
@@ -40581,7 +40675,7 @@ impl ProjectilePool {
             }
             p.sprite_direction = if vector4.x > 0.0 { 1 } else { -1 };
         }
-        // `:43078-43079` вЂ” the position clamp (both branches' normal exit;
+        // `:43812-43813` вЂ” the position clamp (both branches' normal exit;
         // the C# early returns above skip it).
         let p = &mut self.slots[i];
         p.pos.x = p.pos.x.clamp(160.0, world.width as f32 * 16.0 - 160.0);
@@ -40707,6 +40801,13 @@ impl ProjectilePool {
         // (the old 64-px resize was the fold's stand-in, now gone).
         self.custom_hitbox = Some(hitbox);
         self.damage_pve_boxed_world(slot, npcs, dolls, rng, luck, player.as_deref_mut(), Some(world));
+        // `:71988` — `Damage()`'s EVP arm: a hostile 1091 bolt also runs
+        // `Damage_EVP` against the local player (the `Projectile.cs:14825-14829`
+        // secret-seed Heal(80) + forced-parry arm lives in `damage_player`)
+        // while the bolt's `customHitbox` is still installed.
+        if kind == STORM_LIGHTNING {
+            self.damage_player(slot, player.as_deref_mut(), rng, local_owner);
+        }
         // `:71989-71992` — `if (localAI[0] == 3f && type == 1117 && owner ==
         // Main.myPlayer) SelfHurtPlayers();` (`Projectile.cs:15033-15073`):
         // the 1117's liquid strike hurts the local player. Gate
@@ -41131,9 +41232,15 @@ impl ProjectilePool {
     /// `:20461`). `GetCollisionParams` keeps the full box (the 204 is not in
     /// the per-type narrowing list). F089 c1652: routes through the shared
     /// `vehicle_move` (wet + 16-px sub-step arms).
-    fn digtoise_move(&mut self, slot: usize, world: &World) {
+    fn digtoise_move(
+        &mut self,
+        slot: usize,
+        world: &mut World,
+        rng: &mut dyn DropRng,
+        local_owner: u8,
+    ) {
         let fall = self.slots[slot].kind == DIGTOISE;
-        self.vehicle_move(slot, world, true, fall);
+        self.vehicle_move(slot, world, true, fall, rng, local_owner);
     }
 
     /// W4-d21 — `HandleMovement` + `UpdatePosition` for the aiStyle-205 RC
@@ -41142,8 +41249,14 @@ impl ProjectilePool {
     /// pass, then `UpdatePosition`'s `position += velocity` + the slope pass
     /// `fall = false`). F089 c1652: routes through the shared `vehicle_move`
     /// (wet + 16-px sub-step arms).
-    fn rc_car_move(&mut self, slot: usize, world: &World) {
-        self.vehicle_move(slot, world, false, false);
+    fn rc_car_move(
+        &mut self,
+        slot: usize,
+        world: &mut World,
+        rng: &mut dyn DropRng,
+        local_owner: u8,
+    ) {
+        self.vehicle_move(slot, world, false, false, rng, local_owner);
     }
 
     /// W4-d21 — the digtoise dig intents drain (`AI_204_Digtoise`'s
@@ -41466,7 +41579,7 @@ impl ProjectilePool {
         ));
         let landed = pl.hurt_with_source(dmg, pcx - dir as f32, rng, dodgeable, kind);
         if landed && !pl.dead {
-            self.status_player_evp(slot, pl, rng);
+            self.status_player_evp(slot, &mut *pl, rng);
         }
         if trap {
             pl.trap_debuff_source = true;
@@ -41515,6 +41628,11 @@ impl ProjectilePool {
                 let p = &self.slots[slot];
                 (p.w, p.h, None, p.knock_back)
             }
+            // `:47640-47644` — the 681 DD2 goblin bomb: Resize(80, 80),
+            // knockback 8, damage kept. `Kill_Bombs_DoUsualKillCode` has no
+            // 681 arm (its dust + gores live in the death dust lane and the
+            // `gore_death_arms` DD2_BOMB arm, the `:73161-73218` chain).
+            DD2_BOMB => (80.0, 80.0, None, 8.0),
             _ => {
                 self.slots[slot].detonated = false;
                 return;
@@ -41550,7 +41668,7 @@ impl ProjectilePool {
             let p = &self.slots[slot];
             p.friendly && p.owner == local_owner && !p.npc_proj && !p.minion && p.kind != 1054
         } {
-            self.damage_cut_tiles(world, slot, None, player.as_deref());
+            self.damage_cut_tiles(world, slot, None, player.as_deref(), rng);
         }
         // `Damage()` вЂ” the PVE walk through the resized box. F043 c1677: the
         // pass's `owner`/`player` reach `Damage_PVE_Inner` so the Expert
@@ -41597,7 +41715,7 @@ impl ProjectilePool {
                 p.w = 10.0;
                 p.h = 10.0;
                 p.pos = Vec2::new(cx - 5.0, cy - 5.0);
-            } else {
+            } else if kind != DD2_BOMB {
                 // `:78332` вЂ” `Resize(22, 22)` (centre-preserving).
                 {
                     let p = &mut self.slots[slot];
@@ -41738,7 +41856,7 @@ impl ProjectilePool {
             // crater list: its Kill_ExplodeTiles path ends at the
             // `:80078-80131` dust/gore/second-blast arm, so it breaks no
             // tiles.
-            75 | LANDMINE_BLAST => {
+            75 | LANDMINE_BLAST | DD2_BOMB => {
                 self.slots[slot].active = false;
                 self.slots[slot].time_left = 0;
                 return;
@@ -41948,7 +42066,7 @@ impl ProjectilePool {
             let p = &self.slots[slot];
             p.friendly && p.owner == local_owner && !p.npc_proj && !p.minion && p.kind != 1054
         } {
-            self.damage_cut_tiles(world, slot, None, player.as_deref());
+            self.damage_cut_tiles(world, slot, None, player.as_deref(), rng);
         }
         // `Damage()` (`:70671`) — the box walk through the resized box (the
         // `celeb2_death` precedent — the dolls/luck ride the pass's player).
@@ -42067,12 +42185,7 @@ impl ProjectilePool {
     /// ammo") вЂ” the fills draw nothing, so the census is complete without
     /// them.
     fn rocket_kill_census(&mut self, slot: usize, rng: &mut dyn tr_core::loot::DropRng, _local_owner: u8) {
-        // One gore's draw row: the type pick + the two NewGore kicks.
-        fn gore(rng: &mut dyn tr_core::loot::DropRng) {
-            let _ = rng.next_range(61, 64);
-            let _ = rng.next_range(10, 31);
-            let _ = rng.next_range(-20, 21);
-        }
+        // c16019-c16023 — the gore rows are owned once, by `gore_death_arms`.
         // One `Dust.NewDust*` call's internal `Main.rand` spend
         // (`Dust.cs:177-197`): the six NewDust draws plus the type-dependent
         // `Next(-10, 6)` arm (`Dust.cs:221-223` for 6/228/…).
@@ -42122,14 +42235,8 @@ impl ProjectilePool {
                 dust(rng, 22, 22, 33);
                 dust(rng, 22, 22, 33);
             }
-            // 784/787/790's 8 gores are spawned AND drawn by
-            // `gore_death_arms`' `fluid_bomb_gores` (`:79500-79511`); the
-            // other family members keep the census row (`:79500-79511`).
-            if matches!(kind, 785 | 786 | 805 | 788 | 789 | 806 | 791 | 792 | 807) {
-                for _ in 0..8 {
-                    gore(rng);
-                }
-            }
+            // c16020/c16023 — every fluid-family kind's 8 gores are spawned AND
+            // drawn by `gore_death_arms`' `fluid_bomb_gores`; no census row here.
         } else if matches!(kind, 799 | 800 | 801 | 810) {
             // `:77854-77892` вЂ” the dry family: the same shape (the sound
             // is 62 for 799, 14 otherwise вЂ” the cue skip).
@@ -42149,13 +42256,8 @@ impl ProjectilePool {
                 dust(rng, 22, 22, 31);
                 dust(rng, 22, 22, 31);
             }
-            // 799's 8 gores are `gore_death_arms`' `fluid_bomb_gores`; the
-            // 800/801/810 members keep the census row.
-            if !matches!(kind, 799) {
-                for _ in 0..8 {
-                    gore(rng);
-                }
-            }
+            // c16020/c16023 — the whole dry family's 8 gores are
+            // `gore_death_arms`' `fluid_bomb_gores`; no census row here.
         } else if matches!(kind, 793 | 796 | 794 | 797 | 795 | 798 | 808 | 809) {
             // `:77893-77979` вЂ” the Mini Nuke family: the 50Г—50 resize, the
             // 50 smoke dust with a `Next(5)` scale + a `Next(2)` gate (one
@@ -42206,13 +42308,8 @@ impl ProjectilePool {
                     t += 1.0 / 11.0;
                 }
             }
-            // 793/809's 12 gores are `gore_death_arms`' `bomb_bundle_gores`
-            // (`:79713-79724`); the other Mini Nukes keep the census row.
-            if !matches!(kind, 793 | 809) {
-                for _ in 0..12 {
-                    gore(rng);
-                }
-            }
+            // c16020/c16023 — the whole Mini Nuke family's 12 gores are
+            // `gore_death_arms`' `bomb_bundle_gores` (`:79713-79724`); no census row here.
             resize(&mut self.slots[slot], 10.0);
         } else if matches!(kind, 779 | 783 | 862 | 863) {
             // `:77980-78019` вЂ” the cluster shrapnel: the 22Г—22 resize, the
@@ -42872,6 +42969,7 @@ impl ProjectilePool {
                         kind,
                         p.ai[0],
                         ignore_dont_hurt_nature,
+                        rng,
                     );
                 }
             }
@@ -42886,6 +42984,7 @@ impl ProjectilePool {
                 kind,
                 p.ai[0],
                 ignore_dont_hurt_nature,
+                rng,
             );
         }
     }
@@ -43589,42 +43688,6 @@ fn colliding_special_arm(
                 ))
             }
         }
-        // `:15761-15771` — 758 (Vampire Frog): at ai[0] == 2 a centred 50x20
-        // rect 30 px ahead in spriteDirection; a hit returns true, a miss
-        // falls through to the base rect test.
-        758 => {
-            if p.ai[0] == 2.0 {
-                let c = Vec2::new(ccx + p.sprite_direction as f32 * 30.0, ccy);
-                let r = tr_core::whip::Rect::new(
-                    (c.x - 25.0) as i32,
-                    (c.y - 10.0) as i32,
-                    50,
-                    20,
-                );
-                if r.intersects(target) {
-                    return Some(true);
-                }
-            }
-            None
-        }
-        // `:15773-15795` — 1093/1112 and 1118: at ai[0] == 2 a centred 20x20
-        // rect 8 px ahead in spriteDirection; a hit returns true, a miss
-        // falls through to the base rect test.
-        1093 | 1112 | 1118 => {
-            if p.ai[0] == 2.0 {
-                let c = Vec2::new(ccx + p.sprite_direction as f32 * 8.0, ccy);
-                let r = tr_core::whip::Rect::new(
-                    (c.x - 10.0) as i32,
-                    (c.y - 10.0) as i32,
-                    20,
-                    20,
-                );
-                if r.intersects(target) {
-                    return Some(true);
-                }
-            }
-            None
-        }
         _ => None,
     }
 }
@@ -43767,7 +43830,9 @@ fn colliding_special_arm(
         // wraps the whole PVE/PVP/EVP triple. The gate runs at the TOP of this
         // function now (H1-12: the 188 ramp must refuse before the draws); this
         // spot keeps the `ownedBySomeone` comment.
-        let owned_by_someone = owner_idx < 255 && !self.slots[slot].trap;
+        // `Projectile.cs:581-590` — `OwnedBySomeone => !npcProj ? !trap : false`.
+        let owned_by_someone =
+            !self.slots[slot].npc_proj && owner_idx < 255 && !self.slots[slot].trap;
         // `:12558` — `flag = (usesOwnerMeleeHitCD & ownedBySomeone) &&
         // owner < 255`. H1-3: the melee sword/claw projectiles check the
         // owner's per-NPC melee lock before every hit.
@@ -44383,8 +44448,8 @@ fn colliding_special_arm(
                 );
                 my_rect.intersects(npc_rect)
                     && npc_rect.distance(c.0, c.1) < lim
-                    && (self.ai_137_lightning_aura_can_hit(world, tc)
-                        || self.ai_137_lightning_aura_can_hit(world, tm))
+                    && (p.ai_137_lightning_aura_can_hit(world, tc)
+                        || p.ai_137_lightning_aura_can_hit(world, tm))
             } else if let Some(hit) =
                 Self::colliding_special_arm(&p, world, n, my_rect, npc_rect, player.as_deref())
             {
@@ -44402,6 +44467,55 @@ fn colliding_special_arm(
             if !touches {
                 continue;
             }
+            // `:12611-12621` — ZappingJellyfish on-contact block: a blocked
+            // jelly (dontTakeDamage or un-hittable) hurts the owner when the
+            // shot is a spear/shortsword style (19/75/140/161), a whip, or one
+            // of the contact-damage whips (972/982/984/997/1043); then the
+            // projectile returns without damaging a dontTakeDamage or
+            // `!flag` target.
+            if zapping {
+                let can_be_hit =
+                    can_npc_be_hit_by_player_or_player_projectile(n, &p, dont_hurt_critters);
+                if (n.dont_take_damage || !can_be_hit)
+                    && (matches!(
+                        proj_data(p.kind).map(|d| d.ai_style),
+                        Some(19 | 75 | 140 | 161)
+                    ) || is_whip
+                        || matches!(p.kind, 972 | 982 | 984 | 997 | 1043))
+                {
+                    if let Some(pl) = player.as_deref_mut() {
+                        let dmg = (n.damage as f64 * 1.3) as i32;
+                        let cx = pl.x + crate::player::WIDTH * 0.5;
+                        // `Player.TakeDamageFromJellyfish` passes `-direction`
+                        // as the attack's hitDirection: the NPC-source lane in
+                        // `hurt_inner` derives the same sign from `from_x < cx`.
+                        let from_x = cx + pl.facing as f32 * 1000.0;
+                        pl.next_hurt_reason =
+                            Some(crate::net::PlayerDeathReason::by_npc(idx as i16));
+                        let _ = pl.hurt_cooldown_from_npc(
+                            dmg,
+                            from_x,
+                            rng,
+                            true,
+                            crate::id_tables::IMMUNITY_GENERAL,
+                            n.kind.cs_id() as i32,
+                            n.boss,
+                        );
+                        // `SetMeleeHitCooldown(victimIndex, itemAnimation)`.
+                        pl.melee_npc_hit_cooldown
+                            .insert(n.uid, self.owner_item_animation);
+                        // `ApplyAttackCooldown`: max(1, (int)(max * 0.33)).
+                        let cd =
+                            1.max(((self.owner_item_animation_max as f64) * 0.33) as i32);
+                        self.pending_attack_cooldown = Some(
+                            self.pending_attack_cooldown.map_or(cd, |old| old.max(cd)),
+                        );
+                    }
+                }
+                if n.dont_take_damage || !flag {
+                    continue;
+                }
+            }
             // `:12712-12722` - the NPC's `ReflectProjectiles` gate (plus the
             // FTW star-shot case at `:12713-12716`): a reflectable shot is
             // bounced back at its owner and the walk stops.
@@ -44415,7 +44529,16 @@ fn colliding_special_arm(
                 let (nw, nh) = n.size();
                 let target =
                     tr_core::whip::Rect::new(n.x as i32, n.y as i32, nw as i32, nh as i32);
-                if target.intersects(proj_rect) {
+                // `NPC.CanReflectProjectile` (`NPC.cs:67267-67276`) tests
+                // `proj.Hitbox`, the raw (position, width, height) rect — NOT
+                // the `Damage_GetHitbox` inflates/shrinks (`Projectile.cs:14962+`).
+                let raw_hitbox = tr_core::whip::Rect::new(
+                    p.pos.x as i32,
+                    p.pos.y as i32,
+                    p.w as i32,
+                    p.h as i32,
+                );
+                if target.intersects(raw_hitbox) {
                     let oc = player.as_deref().map_or(
                         Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5),
                         |pl| {
@@ -44428,6 +44551,40 @@ fn colliding_special_arm(
                     self.slots[slot].reflect_projectile(oc, world, rng, dust);
                     break;
                 }
+            }
+            // `:12726-12740` — Storm Lightning (1091) under both secret seeds
+            // heals the target NPC (or its `realLife` carrier) for
+            // `max(damage * mult, 10% lifeMax)` capped at lifeMax, flags
+            // `netUpdate`, spawns the target's HealEffect and returns from
+            // `Damage_PVE_Inner` without damaging it.
+            if p.kind == STORM_LIGHTNING
+                && world
+                    .micro_seeds
+                    .contains(tr_core::seeds::MicroSeedFlags::NO_LIGHTNING)
+                && world
+                    .micro_seeds
+                    .contains(tr_core::seeds::MicroSeedFlags::MORE_LIGHTNING)
+            {
+                let (tx, ty, nw, nh) = {
+                    let tn = &npcs[idx];
+                    let (nw, nh) = tn.size();
+                    (tn.x as i32, tn.y as i32, nw, nh)
+                };
+                let ci = Npc::carrier_index(npcs, idx).unwrap_or(idx);
+                let max_hp = npcs[ci].max_hp;
+                let num4 = damage.max((max_hp as f32 * 0.1) as i32);
+                let add = num4.min(max_hp - npcs[ci].hp);
+                npcs[ci].hp += add;
+                npcs[ci].net_update = true;
+                // `targetNPC.HealEffect(num4)` -> `CombatText.NewText`
+                // (`CombatText.cs:88-89`): the two placement jitter draws.
+                let half_w = (nw * 0.5) as i32;
+                let half_h = (nh * 0.5) as i32;
+                let jx = rng.next_range(-half_w, half_w + 1);
+                let jy = rng.next_range(-half_h, half_h + 1);
+                self.pending_heal_texts
+                    .push((tx as f32, ty as f32, nw, nh, num4, jx, jy));
+                continue;
             }
             // `:12741-12743` - the 442 Electrosphere Missile sets `flag7` on
             // any NPC contact: `Kill()` then `keepIterating = false; return;`
@@ -44691,7 +44848,10 @@ fn colliding_special_arm(
                 let sx = rng.next_float();
                 let sy = rng.next_float();
                 let mut settings = crate::orchestrator_dust::OrchestraSettings {
-                    position: Vec2::new(npcs[idx].x + sx * nw, npcs[idx].y + sy * nh),
+                    position: Vec2::new(
+                        (npcs[idx].x as i32) as f32 + sx * nw,
+                        (npcs[idx].y as i32) as f32 + sy * nh,
+                    ),
                     movement: Vec2::ZERO,
                     info: 0,
                     invoker: self.slots[slot].owner,
@@ -44764,10 +44924,6 @@ fn colliding_special_arm(
                     }
                     // `:14227-14239` — the Rainbow Rod's hit: RainbowRodHit at
                     // the NPC centre, movement = velocity, no argument draw.
-                    79 => self.queue_orchestra(
-                        crate::orchestrator_dust::orchestra_kind::RAINBOW_ROD_HIT,
-                        Vec2::new(ncx, ncy), vel, 0, self.slots[slot].owner,
-                    ),
                     _ => {}
                 }
             }
@@ -45458,6 +45614,9 @@ fn colliding_special_arm(
                         // `Projectile.cs:11456-11459` — the Frost set's
                         // `frostBurn`: AddBuff(324, 60 * Next(5, 15)).
                         frost_burn: pl.frost_burn,
+                        melee_enchant: pl.melee_enchant,
+                        magma_stone: pl.magma_stone,
+                        set_huntress_t2: pl.set_huntress_t2,
                         ..crate::special_arrows::PlayerHitFlags::NONE
                     }
                 }
@@ -45723,9 +45882,32 @@ fn colliding_special_arm(
                     from_x = nc - dir as f32 * 1000.0;
                 }
             }
+            // `Projectile.cs:13579-13610` — `num37` (the `StrikeNPC` hitDirection
+            // argument): the 697/699/707/708/759/1118 kinds, aiStyles 188-191
+            // and type 22 all override the shot's `direction` with the
+            // OWNER-centre side. (`aiStyle == 15`'s same override and its
+            // knockback x0.35/x0.5 terms ride the flail path,
+            // `flail_damage_adjust`.)
+            if matches!(pkind, 697 | 699 | 707 | 708 | 759 | 1118 | 22)
+                || (188..=191).contains(&proj_data(pkind).map_or(0, |d| d.ai_style))
+            {
+                if let Some((ox, _)) = owner {
+                    let (ncx, _) = npcs[idx].center();
+                    let dir = if ox < ncx { 1 } else { -1 };
+                    self.slots[slot].direction = dir;
+                    from_x = ncx - dir as f32 * 1000.0;
+                }
+            }
             let expert = player.as_deref().is_some_and(|pl| pl.buffs.expert_mode);
             let landed = Npc::strike_projectile(
-                npcs, idx, strike_dmg, from_x, kb, hit_crit, Some(owner_idx as u8), expert,
+                npcs,
+                idx,
+                strike_dmg,
+                from_x,
+                kb,
+                hit_crit,
+                if owned_by_someone { Some(owner_idx as u8) } else { None },
+                expert,
                 &mut *rng,
             );
             // `NPC.cs:81368-81386` — the immortal life gate now lives in
@@ -45747,7 +45929,7 @@ fn colliding_special_arm(
             // `NPC.cs:82220`/`:82233` - the combat-text intent: `!flag &&
             // lifeMax > 1` with `flag = Damage >= 9999 && owner == 255`; the C#
             // tests the pre-defense `Damage` argument (`dmg`), not `num38`.
-            if landed && !(dmg >= 9999 && owner_idx == 255) && npcs[idx].max_hp > 1 {
+            if landed && !(dmg >= 9999 && !owned_by_someone) && npcs[idx].max_hp > 1 {
                 let n = &npcs[idx];
                 let (nw, nh) = n.size();
                 self.pending_npc_damage_texts.push((
@@ -45781,11 +45963,37 @@ fn colliding_special_arm(
             if landed {
                 self.queue_npc_strike_hit_sound(&npcs[idx], rng);
             }
+            // `Projectile.cs:13649-13653` — the Shimmer Slime (676) reflection:
+            // `flag8 && active && timeLeft > 10 && targetNPC.active &&
+            // targetNPC.type == 676 && CanBeReflected()` reflects the shot at
+            // the owner's centre (`NPC.ReflectProjectile`) and bumps `penetrate`.
+            if !npc_immortal
+                && self.slots[slot].active
+                && self.slots[slot].time_left > 10
+                && npcs[idx].kind == NpcKind::ShimmerSlime
+                && self.slots[slot].can_be_reflected()
+            {
+                let oc = player.as_deref().map_or_else(
+                    || {
+                        let p = &self.slots[slot];
+                        Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5)
+                    },
+                    |pl| {
+                        Vec2::new(
+                            pl.x + crate::player::WIDTH * 0.5,
+                            pl.y + pl.height * 0.5,
+                        )
+                    },
+                );
+                let refl_dust = dust.as_mut().map(|p| (&mut *p.0, &*p.1));
+                self.slots[slot].reflect_projectile(oc, world, rng, refl_dust);
+                self.slots[slot].penetrate += 1;
+            }
             // `:13585-13588` (the `flag10` block) + `:13816-13821` — the
             // Spectre Mask's healing orb: a friendly, non-hostile magic shot
             // that dealt damage to a `canGhostHeal` NPC owes the `ghostHeal`
             // share (the helper owns the owner/budget/magic gates).
-            if landed && strike_dmg > 0 {
+            if owned_by_someone && !npc_immortal && landed && dealt_dmg > 0 {
                 let (flag10, can_ghost, ncx, ncy) = {
                     let p = &self.slots[slot];
                     let style = proj_data(p.kind).map_or(0, |d| d.ai_style);
@@ -45851,7 +46059,7 @@ fn colliding_special_arm(
             // inside `flag10`, `magic && setNebula && nebulaCD == 0 &&
             // Next(3) == 0` arms the 30-tick cooldown and queues the drop
             // (SelectRandom 3453/3454/3455, the two velocity rolls).
-            if landed && strike_dmg > 0
+            if owned_by_someone && !npc_immortal && landed && dealt_dmg > 0
                 && self.slots[slot].magic
                 && self.slots[slot].friendly
                 && !self.slots[slot].hostile
@@ -45884,11 +46092,14 @@ fn colliding_special_arm(
             // THREE new draws on the UpdateProjectiles stream per proc: the X
             // offset `Next(-400, 400)`, the Y offset `Next(500, 800)` and the
             // aim jitter `Next(-100, 101)`.
-            if landed && strike_dmg > 0
+            if owned_by_someone && !npc_immortal && landed && dealt_dmg > 0
                 && self.slots[slot].magic
                 && self.slots[slot].friendly
                 && !self.slots[slot].hostile
                 && npcs[idx].max_hp > 5
+                // `:13803`/`:13819` - the Mana Cloak star sits inside the
+                // `canGhostHeal | flag9` gate too (flag9 false in play).
+                && npcs[idx].can_ghost_heal
                 && proj_data(self.slots[slot].kind).map_or(0, |d| d.ai_style) != 59
             {
                 let (px, py, pw, ph, owner) = {
@@ -45923,6 +46134,71 @@ fn colliding_special_arm(
                         ) {
                             // `:13844` — the trailing `ai2 = 1f`.
                             self.slots[child].ai[2] = 1.0;
+                        }
+                    }
+                }
+            }
+            // W4-g3 DOC-SWEEP — `Projectile.cs:13871-13894`: the Honeyed Barb
+            // (Sweet Barb 6184's `accHoneyedBarb`) bee burst for owned arrow
+            // hits, inside `ownedBySomeone & flag8` -> `flag10` right after the
+            // beetle/phantasm arms. `NextFloat` proc roll scaled by the live
+            // 181+566 count; the six-slot loop's odd slots draw `Next(3)`
+            // first; each bee takes two `NextVector2Circular(8, 8)` draws, then
+            // `beeType` / `beeDamage((int)(damage*0.05)+4)` / `beeKB(0f)` in
+            // the C#'s argument order, spawned as a CENTRE (`NewProjectile`
+            // subtracts half the row box) and stamped magic=false, ranged=true,
+            // penetrate=2.
+            if landed && strike_dmg > 0
+                && self.slots[slot].arrow
+                && self.slots[slot].friendly
+                && !self.slots[slot].hostile
+                && npcs[idx].max_hp > 5
+                && proj_data(self.slots[slot].kind).map_or(0, |d| d.ai_style) != 59
+            {
+                if let Some(pl) = player.as_deref_mut() {
+                    if pl.acc_honeyed_barb {
+                        let num67 =
+                            pl.owned_projectile_counts[181] + pl.owned_projectile_counts[566];
+                        if rng.next_float() < 0.2 - num67 as f32 * 0.02 {
+                            let (pcx, pcy, damage) = {
+                                let p = &self.slots[slot];
+                                (p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5, p.damage)
+                            };
+                            let base = (damage as f32 * 0.05) as i32 + 4;
+                            for num71 in 0..6 {
+                                if num71 % 2 != 1 || rng.next_range(0, 3) == 0 {
+                                    let off = crate::projectile_trail_dust::next_vector2_circular(
+                                        rng, 8.0, 8.0,
+                                    );
+                                    let vector11 = Vec2::new(pcx + off.x, pcy + off.y);
+                                    let vector12 = crate::projectile_trail_dust::next_vector2_circular(
+                                        rng, 8.0, 8.0,
+                                    );
+                                    let (kind, strong) =
+                                        crate::hurt_modifiers::bee_type(pl, rng);
+                                    let dmg =
+                                        crate::hurt_modifiers::bee_damage(strong, base, rng);
+                                    let kb = crate::hurt_modifiers::bee_kb(strong, 0.0);
+                                    let (hw, hh) = proj_data(kind)
+                                        .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
+                                    if let Some(child) = self.spawn_with_data_ai_owned(
+                                        kind,
+                                        owner_idx as u8,
+                                        vector11.x - hw,
+                                        vector11.y - hh,
+                                        vector12.x,
+                                        vector12.y,
+                                        dmg,
+                                        kb,
+                                        0.0,
+                                        0.0,
+                                    ) {
+                                        self.slots[child].magic = false;
+                                        self.slots[child].ranged = true;
+                                        self.slots[child].penetrate = 2;
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -45993,10 +46269,15 @@ fn colliding_special_arm(
                 self.kill_oldest_javelin(slot, idx as u16, pkind, cap);
             } else if pkind == LAST_PRISM_LASER {
                 // `:13992-13995` — the Last Prism laser (632):
-                // `GetSlowMagicUseTime(5)`; the `slowMagicUse` state is
-                // unported (`Player.cs:47019-47026` returns the original
-                // time when the flag is false), so the window is 5.
-                npcs[idx].immune[owner_idx] = 5;
+                // `GetSlowMagicUseTime(5)` (`Player.cs:47512-47519`): 5 unless
+                // the owner is in the out-of-mana slow cast, then
+                // `(int)(2.5f * 5) = 12`.
+                npcs[idx].immune[owner_idx] =
+                    if player.as_deref().is_some_and(|p| p.slow_magic_use) {
+                        (crate::regen::SLOW_MAGIC_MULTIPLIER * 5.0) as i32
+                    } else {
+                        5
+                    };
             } else if matches!(pkind, NEBULA_BLAZE_1 | NEBULA_BLAZE_2 | SPIRIT_FLAME) {
                 // `:14016-14023` — the 634/635/659 per-type arm: 5 ticks.
                 npcs[idx].immune[owner_idx] = 5;
@@ -46099,6 +46380,13 @@ fn colliding_special_arm(
                     pj.ai[1] = 0.0;
                     pj.net_update = true;
                 }
+            } else if matches!(pkind, 611 | 612) {
+                // `:14098-14102` — the 611/612 pair (SolarWhipSword and its
+                // explosion): 4 ticks on the owner + the local row. The 612's
+                // row has `uses_local` (cd 6), so without this arm it would
+                // fall into the local pair below and clear `immune[owner]`.
+                npcs[idx].immune[owner_idx] = 4;
+                self.local_immunity[immune_slot * 256 + idx] = plocal_cd;
             } else if puses_local && plocal_cd != -2 {
                 // `:14111-14115` — the local pair.
                 npcs[idx].immune[owner_idx] = 0;
@@ -46255,6 +46543,62 @@ fn colliding_special_arm(
                     &mut self.slots[slot],
                     owned_by_someone,
                 );
+                // `Projectile.cs:13656-13659` — the Horseman's Blade (997) pumpkin
+                // (`ownedBySomeone & flag8`, not a statue spawn, not a critter):
+                // `Player.HorsemansBlade_SpawnPumpkin` (`Player.cs:42523-42542`) —
+                // `Next(100,300)` x2, `Next(2)` x2, then a 321 FLAMING_JACK at the
+                // drawn point aimed at the victim centre at speed 8, damage =
+                // damage, kb = knockBack, ai0 = victim index.
+                if owned_by_someone
+                    && !npc_immortal
+                    && pkind == 997
+                    && !npcs[idx].spawned_from_statue
+                    && !counts_as_critter(&npcs[idx])
+                {
+                    if let Some(pl) = player.as_deref() {
+                        let (ncx, ncy) = npcs[idx].center();
+                        // `Main.MaxWorldViewSize` (`Main.cs:762`) = 1920x1200.
+                        let (x, y) = (1920i32, 1200i32);
+                        let mut num = rng.next_range(100, 300);
+                        let mut num2 = rng.next_range(100, 300);
+                        num = if rng.next_range(0, 2) != 0 {
+                            num + (x / 2 - num)
+                        } else {
+                            num - (x / 2 + num)
+                        };
+                        num2 = if rng.next_range(0, 2) != 0 {
+                            num2 + (y / 2 - num2)
+                        } else {
+                            num2 - (y / 2 + num2)
+                        };
+                        let num = num + pl.x as i32;
+                        let num2 = num2 + pl.y as i32;
+                        let mut num3 = ncx - num as f32;
+                        let mut num4 = ncy - num2 as f32;
+                        let len = (num3 * num3 + num4 * num4).sqrt();
+                        let scale = if len > 0.0 { 8.0 / len } else { 0.0 };
+                        num3 *= scale;
+                        num4 *= scale;
+                        let (kb_base, owner_id) = {
+                            let p = &self.slots[slot];
+                            (p.knock_back, p.owner)
+                        };
+                        let (hw, hh) = proj_data(FLAMING_JACK)
+                            .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
+                        let _ = self.spawn_with_data_ai_owned(
+                            FLAMING_JACK,
+                            owner_id,
+                            num as f32 - hw,
+                            num2 as f32 - hh,
+                            num3,
+                            num4,
+                            damage,
+                            kb_base,
+                            idx as f32,
+                            0.0,
+                        );
+                    }
+                }
                 // `:13666-13679` — `ownedBySomeone & flag8`'s Lucky Coin proc:
                 // `(flag9 || value > 0) && hasLuckyCoin && Next(5) == 0`, then
                 // `Next(10)` silver / `Next(100)` gold upgrades, the `Next(1,11)`
@@ -46296,6 +46640,50 @@ fn colliding_special_arm(
                     let vx = rng.next_range(10, 31) as f32 * 0.2 * dir;
                     let vy = rng.next_range(-20, 1) as f32 * 0.2;
                     self.pending_lucky_coin_drops.push((coin, stack, ncx, ncy, vx, vy));
+                }
+                // `Projectile.cs:13680-13688` — the Hive-Five (999) bee:
+                // `owner == Main.myPlayer && Next(3) == 0` spawns the owner's bee
+                // at the shot's centre, velocity `SafeNormalize(Center -
+                // targetNPC.Center) * 0.25`, damage / 2, kb = knockBack, and
+                // marks it `melee = true`.
+                if owned_by_someone
+                    && !npc_immortal
+                    && pkind == 999
+                    && owner_idx == 0
+                    && rng.next_range(0, 3) == 0
+                {
+                    if let Some(pl) = player.as_deref_mut() {
+                        let (pcx, pcy, kb_base, owner_id) = {
+                            let p = &self.slots[slot];
+                            (p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5, p.knock_back, p.owner)
+                        };
+                        let (ncx, ncy) = npcs[idx].center();
+                        let mut v = Vec2::new(pcx - ncx, pcy - ncy);
+                        let len = v.length();
+                        if len > 0.0 {
+                            v /= len;
+                        }
+                        v *= 0.25;
+                        let (bee_kind, strong) = crate::hurt_modifiers::bee_type(pl, rng);
+                        let bee_dmg = crate::hurt_modifiers::bee_damage(strong, damage / 2, rng);
+                        let bee_kb = crate::hurt_modifiers::bee_kb(strong, kb_base);
+                        let (hw, hh) = proj_data(bee_kind)
+                            .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
+                        if let Some(child) = self.spawn_with_data_ai_owned(
+                            bee_kind,
+                            owner_id,
+                            pcx - hw,
+                            pcy - hh,
+                            v.x,
+                            v.y,
+                            bee_dmg,
+                            bee_kb,
+                            0.0,
+                            0.0,
+                        ) {
+                            self.slots[child].melee = true;
+                        }
+                    }
                 }
                 // `:13673` (`ownedBySomeone & flag8`) + `:13810` (`if (flag10)`):
                 // the whip per-type switch's gate. `flag8 = !immortal`
@@ -46491,6 +46879,17 @@ fn colliding_special_arm(
                     p.ai[1] = -1.0;
                     p.net_update = true;
                 }
+                // `:14192-14198` — the 697 Monk Staff T1's hit latch: once
+                // `ai[0] >= 42` the landed hit arms `localAI[1] = 1`.
+                if p.kind == MONK_STAFF_T1 && p.ai[0] >= 42.0 {
+                    p.local_ai[1] = 1.0;
+                }
+                // `:14203-14206` — the 706 Phantom Phoenix's landed-hit
+                // decay of the stored damage (`damage = (int)((float)damage
+                // * 0.95f)`).
+                if p.kind == PHANTOM_PHOENIX {
+                    p.damage = (p.damage as f32 * 0.95) as i32;
+                }
                 // `:14219-14233` — the 34 Flamelash / 79 Rainbow Rod bolt's
                 // re-arm: when `ai[0] == -1` (the spell's return state), the
                 // hit sets `ai[1] = -1` (drop the target). The 79's particle
@@ -46511,6 +46910,143 @@ fn colliding_special_arm(
                 if (511..=513).contains(&p.kind) {
                     p.ai[1] += 1.0;
                     p.net_update = true;
+                }
+            }
+            // `:14199-14210` — the 699 Monk Staff T2's first landed hit summons
+            // the 700 ghast (`SummonMonkGhast`, `:15166-15195`) and the 728
+            // Super Star's landed hit spawns the 729 SuperStarSlash
+            // (`SummonSuperStarSlash`, `:15154-15164`). The RNG order inside
+            // each helper is the C#'s.
+            if matches!(self.slots[slot].kind, MONK_STAFF_T2 | SUPER_STAR) {
+                let kind = self.slots[slot].kind;
+                if kind == MONK_STAFF_T2 {
+                    // `:15168-15172` — `if (localAI[0] > 0f) return; localAI[0]
+                    // = 1000f;`.
+                    if self.slots[slot].local_ai[0] <= 0.0 {
+                        self.slots[slot].local_ai[0] = 1000.0;
+                        let (pcx, pcy) = self.slots[slot].center();
+                        let pcenter = Vec2::new(pcx, pcy);
+                        let mut list: Vec<usize> = Vec::new();
+                        for (i, n) in npcs.iter().enumerate() {
+                            if chaseable(n) && pcenter.distance(npc_center(n)) < 800.0 {
+                                list.push(i);
+                            }
+                        }
+                        let (mut center, mut zero) = (pcenter, Vec2::ZERO);
+                        if !list.is_empty() {
+                            let pick =
+                                list[rng.next_range(0, list.len() as i32) as usize];
+                            center = npc_center(&npcs[pick]);
+                            zero = Vec2::new(npcs[pick].vx, npcs[pick].vy);
+                        }
+                        let num = rng.next_range(0, 2) * 2 - 1;
+                        let numf = num as f32;
+                        let mut vector =
+                            Vec2::new(numf * (4.0 + rng.next_range(0, 3) as f32), 0.0);
+                        let vector2 = center + Vec2::new(-numf * 120.0, 0.0);
+                        vector +=
+                            safe_normalize_or(center + zero * 15.0 - vector2, Vec2::ZERO) * 2.0;
+                        let (hw, hh) = proj_data(MONK_STAFF_T2_GHAST)
+                            .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
+                        let owner = self.slots[slot].owner;
+                        let dmg = self.slots[slot].damage;
+                        let _ = self.spawn_with_data_ai_owned(
+                            MONK_STAFF_T2_GHAST,
+                            owner,
+                            vector2.x - hw,
+                            vector2.y - hh,
+                            vector.x,
+                            vector.y,
+                            dmg,
+                            0.0,
+                            0.0,
+                            0.0,
+                        );
+                    }
+                } else {
+                    // `:15154-15164` — SummonSuperStarSlash(targetNPC.Center):
+                    // `NextVector2CircularEdge(200, 200)`, the `Y < 0` flip,
+                    // `Y += 100`, `SafeNormalize(UnitY) * 6`, then the 729 at
+                    // `target - vector * 20` with `damage * 0.75` and
+                    // `ai[1] = target.Y`.
+                    let target = npc_center(&npcs[idx]);
+                    let ang = rng.next_float() * std::f32::consts::TAU;
+                    let mut v = Vec2::new(ang.cos() * 200.0, ang.sin() * 200.0);
+                    if v.y < 0.0 {
+                        v.y *= -1.0;
+                    }
+                    v.y += 100.0;
+                    let vector = safe_normalize_or(v, Vec2::new(0.0, 1.0)) * 6.0;
+                    let (hw, hh) = proj_data(SUPER_STAR_SLASH)
+                        .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
+                    let owner = self.slots[slot].owner;
+                    let dmg = (self.slots[slot].damage as f64 * 0.75) as i32;
+                    let pos = target - vector * 20.0;
+                    let _ = self.spawn_with_data_ai_owned(
+                        SUPER_STAR_SLASH,
+                        owner,
+                        pos.x - hw,
+                        pos.y - hh,
+                        vector.x,
+                        vector.y,
+                        dmg,
+                        0.0,
+                        0.0,
+                        target.y,
+                    );
+                }
+            }
+            // `:14232-14248` — the 931 Fairy Queen magic shot / 1039
+            // Constellation star re-target through
+            // `FindTargetWithLineOfSight()` (`:46443-46476`, the 800f default,
+            // skipping the slot's own `localNPCImmunity` row) into `ai[0]`;
+            // the 1039 also spawns its StardustPunch particle with three
+            // draws (`NextFloatDirection`, `NextFloatDirection`, `NextFloat`)
+            // at the 2 + 2 * NextFloat magnitude.
+            if matches!(
+                self.slots[slot].kind,
+                FAIRY_QUEEN_MAGIC_ITEM_SHOT | CONSTELLATION_STAR
+            ) {
+                let (ppos, pw, ph) = {
+                    let p = &self.slots[slot];
+                    (p.pos, p.w, p.h)
+                };
+                let found = find_target_with_line_of_sight(
+                    world,
+                    npcs,
+                    ppos,
+                    pw,
+                    ph,
+                    800.0,
+                    &self.local_immunity[slot * 256..slot * 256 + 256],
+                );
+                if found != -1 {
+                    let p = &mut self.slots[slot];
+                    p.ai[0] = found as f32;
+                    p.net_update = true;
+                }
+                if self.slots[slot].kind == CONSTELLATION_STAR {
+                    let (dir, owner) = {
+                        let p = &self.slots[slot];
+                        (p.direction as f32, p.owner)
+                    };
+                    let (cx, cy) = self.slots[slot].center();
+                    let (hx, hy) =
+                        (npcs[idx].x as i32 as f32, npcs[idx].y as i32 as f32);
+                    let (nw, nh) = npcs[idx].size();
+                    let cpx = cx.clamp(hx, hx + nw);
+                    let cpy = cy.clamp(hy, hy + nh);
+                    let jitter = rng.next_float_direction() * 10.0;
+                    let my = rng.next_float_direction() * 0.5;
+                    let mag = 2.0 + 2.0 * rng.next_float();
+                    let pos = Vec2::new((cx + cpx) * 0.5, (cy + cpy) * 0.5 + jitter);
+                    self.queue_orchestra(
+                        crate::orchestrator_dust::orchestra_kind::STARDUST_PUNCH,
+                        pos,
+                        Vec2::new(dir, my) * mag,
+                        0,
+                        owner,
+                    );
                 }
             }
             // `:14264-14271` — the Stardust Guardian's (623) punch. The C#
@@ -46544,6 +47080,26 @@ fn colliding_special_arm(
                     owner,
                 );
             }
+            // `:14264-14268` — the 1047 Rainbow Boulder's landed hit kills it
+            // against a boss-flagged victim (`TreatedAsABossForRainbowBoulders`,
+            // `NPC.cs:6875-6885`) and ends the scan (`keepIterating = false`).
+            if self.slots[slot].kind == RAINBOW_BOULDER
+                && treated_as_boss_for_rainbow_boulders(&npcs[idx])
+            {
+                self.kill(slot);
+                spent_pen = true;
+            }
+            // `:14269-14272` — `if (CareForAttackCD)`: CareForAttackCD is
+            // `usesOwnerMeleeHitCD && OwnedBySomeone && owner < 255`
+            // (`:593-603`); the landed hit re-arms the owner's per-NPC melee
+            // lock to the current `itemAnimation` (`SetMeleeHitCooldown`,
+            // `Player.cs:44675-44678`).
+            if uses_owner_melee_hit_cd && owned_by_someone && owner_idx < 255 {
+                if let Some(pl) = player.as_deref_mut() {
+                    let anim_ticks = (pl.swing_anim * 60.0).round() as i32;
+                    pl.melee_npc_hit_cooldown.insert(npcs[idx].uid, anim_ticks);
+                }
+            }
             // The C# `keepIterating = false` (`:14139`) only ends the NPC
             // scan AFTER the chain arms + `numHits++`; break here.
             if spent_pen {
@@ -46571,7 +47127,7 @@ fn colliding_special_arm(
         // c24097 — `Projectile.Damage()`'s head (`Projectile.cs:12443-12449`)
         // runs `CutTiles()` for friendly, non-minion, non-1054 projectiles
         // before the PVE walk; the recall calls `Damage()` (Player.cs:49856).
-        self.damage_cut_tiles(world, slot, None, player);
+        self.damage_cut_tiles(world, slot, None, player, rng);
         self.damage_pve_boxed(slot, npcs, dolls, rng, luck);
     }
 
@@ -46609,7 +47165,7 @@ fn colliding_special_arm(
         };
         // `Damage()`'s head (`:12443-12455`): `CutTiles` for a friendly local
         // non-minion shot, then the PVE walk through the resized rectangle.
-        self.damage_cut_tiles(world, slot, None, player.as_deref());
+        self.damage_cut_tiles(world, slot, None, player.as_deref(), rng);
         let dolls = doll_flags(player.as_deref());
         let luck = player.as_deref().map_or(0.0, |pl| pl.luck_state.luck);
         self.damage_pve_boxed_player(slot, npcs, dolls, rng, luck, player.as_deref_mut());
@@ -46699,7 +47255,9 @@ fn colliding_special_arm(
         // player borrow is threaded only for the ghostHeal arm (c1706); the
         // class crits still read 0 (the base-4 default is the player's; the
         // per-hit roll still rides the stream in the C# order).
-        let owned_by_someone = owner < 255 && !self.slots[slot].trap;
+        // `Projectile.cs:581-590` — `OwnedBySomeone => !npcProj ? !trap : false`.
+        let owned_by_someone =
+            !self.slots[slot].npc_proj && owner < 255 && !self.slots[slot].trap;
         // H1-7 — `:12897`: a non-owned boxed shot rolls without the owner's
         // luck (`DamageVar(d)`, the same single `Next(-15,16)` at luck 0).
         let luck = if owned_by_someone { luck } else { 0.0 };
@@ -46724,6 +47282,23 @@ fn colliding_special_arm(
         // plain walk applies (the Kill's `Damage()` rides this boxed walk).
         let damage = if self.slots[slot].kind == 1023 && self.slots[slot].local_ai[1] > 0.0 {
             (damage as f32 * 1.33) as i32
+        } else {
+            damage
+        };
+        // `:14435-14442` — `Damage_GetProjectileSpecificDamageMultiplier`
+        // (`:12804`): the rocket `timeLeft > 3` ×2 and the stationary mine ×3
+        // (the plain walk's arms); the boxed walk omitted both.
+        let damage = if (rocket_straight(self.slots[slot].kind) || self.slots[slot].kind == 246)
+            && self.slots[slot].time_left > 3
+        {
+            (damage as f32 * 2.0) as i32
+        } else {
+            damage
+        };
+        let damage = if rocket_mine(self.slots[slot].kind)
+            && self.slots[slot].vel.length() < 0.5
+        {
+            (damage as f32 * 3.0) as i32
         } else {
             damage
         };
@@ -46794,60 +47369,100 @@ fn colliding_special_arm(
             // 15877`): the pool field the death arm sets around the
             // boxed call (the C#'s `customHitbox = ...; Damage();
             // customHitbox = null`, `:71948-71950`).
+            // `Projectile.cs:12593-12606` — the Solar Crawltipede tail (NPC
+            // 414) `targetRect` is inflated by 8 in every direction before
+            // `Colliding` (the plain walk's arm).
+            let mut target_rect =
+                tr_core::whip::Rect::new(n.x as i32, n.y as i32, nw as i32, nh as i32);
+            if matches!(n.kind, NpcKind::SolarCrawltipedeTail) {
+                target_rect.inflate(8, 8);
+            }
             let hit = if proj_data(p.kind).is_some_and(|d| d.ai_style == 203) {
-                let target =
-                    tr_core::whip::Rect::new(n.x as i32, n.y as i32, nw as i32, nh as i32);
                 // W5-PROJ-DEEP BOXED_MULTIPOINT_HITBOX: the real `Colliding` chain (the 1117 +60
                 // inflate, the 64-px explosion rect, the liquid line and the
                 // Kill()'s MultiPointHitbox) — not the old 60-px-only
                 // stand-in. `world` is `Some` on the Kill()-time call.
-                storm_lightning_collision_check(p, world, target, self.custom_hitbox.as_ref())
+                storm_lightning_collision_check(p, world, target_rect, self.custom_hitbox.as_ref())
             } else {
-                rect.intersects(tr_core::whip::Rect::new(
-                    n.x as i32,
-                    n.y as i32,
-                    nw as i32,
-                    nh as i32,
-                ))
+                rect.intersects(target_rect)
             };
             if !hit {
                 continue;
+            }
+            // `:12726-12740` — the 1091 Storm Lightning secret-seed heal arm
+            // (the boxed `Damage()` copy): `max(damage * mult, 10% lifeMax)`
+            // capped at lifeMax on the target or its `realLife` carrier, then
+            // return from `Damage_PVE_Inner` without damage.
+            if p.kind == STORM_LIGHTNING {
+                if let Some(w) = world {
+                    if w.micro_seeds
+                        .contains(tr_core::seeds::MicroSeedFlags::NO_LIGHTNING)
+                        && w.micro_seeds
+                            .contains(tr_core::seeds::MicroSeedFlags::MORE_LIGHTNING)
+                    {
+                        let level = match w.game_mode {
+                            1 => 1,
+                            2 => 2,
+                            _ => 0,
+                        };
+                        let ftw = i32::from(
+                            w.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
+                        );
+                        let mult = (1 + level + ftw).clamp(1, 3) as f32;
+                        let dmg0 = (damage as f32 * mult) as i32;
+                        let (tx, ty, tw, th) = {
+                            let tn = &npcs[idx];
+                            let (a, b) = tn.size();
+                            (tn.x as i32, tn.y as i32, a, b)
+                        };
+                        let ci = Npc::carrier_index(npcs, idx).unwrap_or(idx);
+                        let max_hp = npcs[ci].max_hp;
+                        let num4 = dmg0.max((max_hp as f32 * 0.1) as i32);
+                        let add = num4.min(max_hp - npcs[ci].hp);
+                        npcs[ci].hp += add;
+                        npcs[ci].net_update = true;
+                        let half_w = (tw * 0.5) as i32;
+                        let half_h = (th * 0.5) as i32;
+                        let jx = rng.next_range(-half_w, half_w + 1);
+                        let jy = rng.next_range(-half_h, half_h + 1);
+                        self.pending_heal_texts
+                            .push((tx as f32, ty as f32, tw, th, num4, jx, jy));
+                        continue;
+                    }
+                }
             }
             let (cx, _cy) = (
                 rect.x as f32 + rect.w as f32 * 0.5,
                 rect.y as f32 + rect.h as f32 * 0.5,
             );
-            // `Damage_PVE_Inner`'s per-hit crit block (`:12883-12917`) вЂ” the
-            // boxed walk rolls it like the plain pass, BEFORE DamageVar. The
-            // class crits read 0 (no player in this seam); the roll still
-            // consumes its draws on the stream in the C# order.
+            // `Damage_PVE_Inner`'s per-hit crit block (`:12883-12917`) — the
+            // boxed walk rolls it like the plain pass, BEFORE the tag math and
+            // DamageVar, with the owner's class crit chances and timer crit.
             let mut crit = false;
             if owned_by_someone {
+                let (melee_crit, ranged_crit, magic_crit) = player
+                    .as_deref()
+                    .map(|pl| (pl.melee_crit, pl.ranged_crit, pl.magic_crit))
+                    .unwrap_or((0, 0, 0));
                 let p = &self.slots[slot];
                 crit = tr_core::damage::projectile_hit_crit(
-                    rng, p.melee, p.ranged, p.magic, 0, 0, 0, p.bonus_crit_chance,
+                    rng, p.melee, p.ranged, p.magic, melee_crit, ranged_crit, magic_crit,
+                    p.bonus_crit_chance,
                 );
+                // `:12859` — `TryConsumingTimerCrit`: a charged timer crit forces the crit.
+                if let Some(pl) = player.as_deref_mut() {
+                    if pl.try_consuming_timer_crit() {
+                        crit = true;
+                    }
+                }
                 // `:12860-12874` — the monk-set arm (types 688-690); the
                 // boxed walk has the player here when the caller threaded it.
-                let (monk_t2, monk_t3, acc_golem) = player.as_deref().map_or(
-                    (false, false, false),
-                    |pl| (pl.set_monk_t2, pl.set_monk_t3, pl.acc_golem_sentry_backpack),
-                );
+                let (monk_t2, monk_t3) = player
+                    .as_deref()
+                    .map_or((false, false), |pl| (pl.set_monk_t2, pl.set_monk_t3));
                 if tr_core::damage::projectile_monk_set_crit(rng, p.kind, monk_t2, monk_t3) {
                     crit = true;
                 }
-                // `:12889-12892` — the Golem sentry backpack's Next(10) roll.
-                if tr_core::damage::projectile_sentry_backpack_crit(
-                    rng,
-                    true,
-                    p.sentry || SENTRY_SHOT.contains(&p.kind),
-                    acc_golem,
-                ) {
-                    crit = true;
-                }
-            }
-            if self.slots[slot].kind == EYE_OF_CTHULHU_DASH {
-                crit = false; // `:12934-12937`
             }
             // Projectile.cs:12897, NPC.cs:81189,81239 вЂ” the boxed Damage() walk
             // applies DamageVar and defense/crit like the plain PVE pass.
@@ -46907,6 +47522,41 @@ fn colliding_special_arm(
                 }
                 d
             };
+            // `:12919-12933` — `TagEffectStack.ModifyHit(this, targetNPC, ref changes)`:
+            // the tag-damage math runs on the hit's damage BEFORE DamageVar
+            // (`tag_damage_for`, the plain walk's helper); the tag's forced crit
+            // wins over the slot's.
+            let mut chain_hits: Vec<(usize, i32, u8)> = Vec::new();
+            let (mut dmg, mut hit_crit, _add_projectile_tag_damage) = self.tag_damage_for(
+                slot,
+                idx as u16,
+                dmg,
+                crit,
+                npcs,
+                player.as_deref(),
+                rng,
+                &mut chain_hits,
+            );
+            self.pending_chain_hits.extend(chain_hits);
+            // `:12889-12892` — the Golem sentry backpack's Next(10) roll, AFTER
+            // the tag math and BEFORE the type-1130 force-false.
+            if owned_by_someone {
+                let p = &self.slots[slot];
+                let acc_golem = player
+                    .as_deref()
+                    .is_some_and(|pl| pl.acc_golem_sentry_backpack);
+                if tr_core::damage::projectile_sentry_backpack_crit(
+                    rng,
+                    true,
+                    p.sentry || SENTRY_SHOT.contains(&p.kind),
+                    acc_golem,
+                ) {
+                    hit_crit = true;
+                }
+            }
+            if self.slots[slot].kind == EYE_OF_CTHULHU_DASH {
+                hit_crit = false; // `:12934-12937`
+            }
             let mut dmg = tr_core::damage::damage_var(rng, dmg as f32, luck);
             // `Projectile.cs:12898-12901` — `if (type == 1002) dmg /= 2;`
             // (TNT Barrel) immediately after DamageVar, before any later arm.
@@ -46926,7 +47576,10 @@ fn colliding_special_arm(
                 let sx = rng.next_float();
                 let sy = rng.next_float();
                 let mut settings = crate::orchestrator_dust::OrchestraSettings {
-                    position: Vec2::new(npcs[idx].x + sx * nw, npcs[idx].y + sy * nh),
+                    position: Vec2::new(
+                        (npcs[idx].x as i32) as f32 + sx * nw,
+                        (npcs[idx].y as i32) as f32 + sy * nh,
+                    ),
                     movement: Vec2::ZERO,
                     info: 0,
                     invoker: self.slots[slot].owner,
@@ -46989,10 +47642,6 @@ fn colliding_special_arm(
                             settings.position, settings.movement, settings.info, settings.invoker,
                         );
                     }
-                    79 => self.queue_orchestra(
-                        crate::orchestrator_dust::orchestra_kind::RAINBOW_ROD_HIT,
-                        Vec2::new(ncx, ncy), vel, 0, self.slots[slot].owner,
-                    ),
                     _ => {}
                 }
             }
@@ -47028,31 +47677,49 @@ fn colliding_special_arm(
             // `:13315-13318` - the placed victim banner's DamageDealt sample
             // (the plain walk's arm; `netMode != 2` folds true). The pool's
             // scene-scan snapshot supplies the banner rows without a player.
+            // `:13315-13318` — the banner DamageDealt sample and the strike's
+            // expert flag read `Main.Difficulty`/`Main.expertMode`; the owner's
+            // player carries them when the seam threaded it, else the world.
+            let expert = player.as_deref().map_or_else(
+                || world.is_some_and(|w| matches!(w.game_mode, 1 | 2)),
+                |pl| pl.buffs.expert_mode,
+            );
             if owned_by_someone {
                 // F043 c1674 — `banner_buff_for` indexes the NPCtoBanner space
                 // (`npc_to_banner(net_id)`), the same key the plain walk uses.
                 let banner = tr_core::bestiary::npc_to_banner(
                     crate::banners::npc_banner_net_id(&npcs[idx]),
                 );
-                if let Some((dealt, _)) = self.banner_buff_for(
-                    banner,
-                    false, // the boxed seam carries no player: classic sample
-                ) {
+                if let Some((dealt, _)) = self.banner_buff_for(banner, expert) {
                     dmg = (dmg as f32 * dealt) as i32;
                 }
             }
-            // `:13630-13633` — `ownedBySomeone && !this.hostile`: the victim's
-            // `checkArmorPenetration(num5, percent)` add, exactly as the plain
-            // walk applies it. The boxed walk threads the player only for
-            // ghostHeal (c1706), so `num5` is the slot's own `armorPenetration`;
-            // the owner's base + Sharpened melee share is the boxed walk's
-            // recorded no-player deviation (the same convention as its class
-            // crits).
+            // `:13611-13614` — `ownedBySomeone && !this.hostile`:
+            // `dmg += targetNPC.checkArmorPenetration(num6, armorPenetrationPercent)`.
+            // `num6 = Main.player[owner].GetArmorPenetration(melee) + armorPenetration`
+            // (+5 strong-bee 189, `:12786-12791`); the 688-690 Lightning Aura
+            // sentries pass percent 1.0 unless defense >= 999 (`:13232-13235`).
             if owned_by_someone && !self.slots[slot].hostile {
                 let victim_flags = npcs[idx].last_buff_flags;
+                let (mut num6, mut armor_pen_percent) =
+                    (self.slots[slot].armor_penetration, 0.0);
+                if let Some(pl) = player.as_deref() {
+                    num6 = pl.get_armor_penetration(self.slots[slot].melee)
+                        + self.slots[slot].armor_penetration;
+                    if self.slots[slot].kind == 189 && pl.strong_bees {
+                        num6 += 5;
+                    }
+                    if matches!(
+                        self.slots[slot].kind,
+                        LIGHTNING_AURA_1 | LIGHTNING_AURA_2 | LIGHTNING_AURA_3
+                    ) && npcs[idx].defense() < 999
+                    {
+                        armor_pen_percent = 1.0;
+                    }
+                }
                 dmg += tr_core::damage::check_armor_penetration(
-                    self.slots[slot].armor_penetration,
-                    0.0,
+                    num6,
+                    armor_pen_percent,
                     npcs[idx].defense(),
                     victim_flags.ichor,
                     victim_flags.broken_armor,
@@ -47088,6 +47755,9 @@ fn colliding_special_arm(
                         acc_poison_barb: pl.acc_poison_barb,
                         catalyst_band: pl.catalyst_band,
                         frost_burn: pl.frost_burn,
+                        melee_enchant: pl.melee_enchant,
+                        magma_stone: pl.magma_stone,
+                        set_huntress_t2: pl.set_huntress_t2,
                     }
                 }
                 _ => crate::special_arrows::PlayerHitFlags::NONE,
@@ -47099,8 +47769,150 @@ fn colliding_special_arm(
                 hit_flags,
             );
             self.special_bullet_status_npc(slot, &mut npcs[idx], rng);
-            let landed =
-                Npc::strike_projectile(npcs, idx, strike_dmg, cx, kb, crit, Some(owner as u8), false, &mut *rng);
+            // `:11605-11608` — the 482 Clinger Staff's CursedInferno (39, 420).
+            if self.slots[slot].kind == CLINGER_STAFF {
+                crate::projectile_ai_style87::clinger_staff_status_npc(&mut npcs[idx]);
+            }
+            // `StatusNPC`'s dart debuffs (`:11573-11583` 267, `:11420-11426`
+            // 478/480/479), run BEFORE the tag application and OnHit.
+            match self.slots[slot].kind {
+                267 => {
+                    if rng.next_range(0, 3) == 0 {
+                        npcs[idx].buffs.add_buff(20, 3600);
+                    } else {
+                        npcs[idx].buffs.add_buff(20, 1800);
+                    }
+                }
+                478 | 480 => {
+                    let t = 60 * rng.next_range(3, 7);
+                    npcs[idx].buffs.add_buff(39, t);
+                }
+                479 => {
+                    let t = 60 * rng.next_range(7, 15);
+                    npcs[idx].buffs.add_buff(69, t);
+                }
+                _ => {}
+            }
+            // `:11618-11636` — the flare arms (OnFire Next(3), Cursed Flare 39/600).
+            let status_kind = self.slots[slot].kind;
+            if matches!(
+                status_kind,
+                FLARE | BLUE_FLARE | SPELUNKER_FLARE | RAINBOW_FLARE | SHIMMER_FLARE
+            ) {
+                if rng.next_range(0, 3) == 0 {
+                    npcs[idx].buffs.add_buff(24, 600);
+                } else {
+                    npcs[idx].buffs.add_buff(24, 300);
+                }
+            }
+            if status_kind == CURSED_FLARE {
+                npcs[idx].buffs.add_buff(39, 600);
+            }
+            // `:11251-11378` — the thrown-consumable StatusNPC debuffs.
+            crate::projectile_ai_thrown::thrown_on_hit(
+                &self.slots[slot],
+                &mut npcs[idx],
+                idx as u16,
+                rng,
+            );
+            // `:13562-13565` — `ownedBySomeone && tagEffectType > 0`:
+            // `TagEffectStack.TryApplyTagToNPC` (+ the evicted-buff clear and
+            // the WhipTagEffect.OnTagAppliedToNPC player buff, as the plain walk).
+            let tag_type = self.slots[slot].tag_effect_type;
+            if owned_by_someone && tag_type > 0 {
+                if let Some(p) = player.as_deref_mut() {
+                    p.tag_effects
+                        .try_apply_tag_to_npc(tag_type, idx, npcs[idx].kind);
+                    for id in p.tag_effects.take_evicted_buff_ids() {
+                        p.buffs.clear_buff(id);
+                    }
+                    if let Some(e) = tr_core::whip::tag_effect(tag_type) {
+                        if !e.player_buff_applied_manually
+                            && e.player_buff_id > 0
+                            && !crate::npc_buffs::whip_immune(npcs[idx].kind)
+                        {
+                            let time = (e.player_buff_time as f32
+                                * p.tag_effects.tag_effect_duration()) as i32;
+                            p.buffs.add_buff(e.player_buff_id, time);
+                        }
+                    }
+                }
+            }
+            // `:13566-13569` — `ownedBySomeone && targetNPC.life > 5`:
+            // `TryDoingOnHitEffects` (`Player.OnHit`: Titanium Storm, Hallowed/
+            // Palladium grant, stardustMinion, petal, Crystal Leaf); the six
+            // kinds skip the seam (`:15132-15138`).
+            if owned_by_someone
+                && npcs[idx].hp > 5
+                && !matches!(self.slots[slot].kind, 221 | 227 | 614 | 729 | 908 | 977)
+            {
+                let (px, py) = npcs[idx].center();
+                let victim_chaseable = chaseable(&npcs[idx]);
+                let victim_vel = Vec2::new(npcs[idx].vx, npcs[idx].vy);
+                let victim_blocked =
+                    npcs[idx].spawned_from_statue || npcs[idx].kind.net_id() == 488;
+                if let Some(pl) = player.as_deref_mut() {
+                    let cooldown_blocked = pl.titanium_storm_cooldown > 0;
+                    if pl.titanium_storm_on_hit(victim_blocked || cooldown_blocked) {
+                        let (cx2, cy2) = pl.center();
+                        let (hw, hh) = proj_data(TITANIUM_STORM_SHARD)
+                            .map_or((7.0, 7.0), |d| (d.w * 0.5, d.h * 0.5));
+                        let owner_j = self.slots[slot].owner;
+                        self.spawn_with_data_ai_owned(
+                            908, owner_j, cx2 - hw, cy2 - hh, 0.0, 0.0, 50, 15.0, 0.0, 0.0,
+                        );
+                    }
+                    pl.on_hit_dodge_grant();
+                    if pl.stardust_minion {
+                        let owner_id = self.slots[slot].owner;
+                        for j in 0..MAX_PROJECTILES {
+                            let (eligible, cx2, cy2, dmg_j, owner_j) = {
+                                let pr = &self.slots[j];
+                                (
+                                    pr.active
+                                        && pr.kind == STARDUST_CELL
+                                        && pr.owner == owner_id
+                                        && !(pr.local_ai[1] > 0.0),
+                                    pr.pos.x + pr.w * 0.5,
+                                    pr.pos.y + pr.h * 0.5,
+                                    pr.damage,
+                                    pr.owner,
+                                )
+                            };
+                            if !eligible || rng.next_range(0, 2) != 0 {
+                                continue;
+                            }
+                            let mut dir = Vec2::new(px - cx2, py - cy2);
+                            let len = dir.length();
+                            if len > 0.0 {
+                                dir /= len;
+                            }
+                            dir *= 20.0;
+                            let (hw, hh) = proj_data(STARDUST_CELL_MINION_SHOT)
+                                .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
+                            let _ = self.spawn_with_data_ai_owned(
+                                STARDUST_CELL_MINION_SHOT,
+                                owner_j,
+                                cx2 - hw,
+                                cy2 - hh,
+                                dir.x,
+                                dir.y,
+                                dmg_j / 3,
+                                0.0,
+                                0.0,
+                                idx as f32,
+                            );
+                            self.slots[j].local_ai[1] =
+                                30.0 + rng.next_range(0, 4) as f32 * 10.0;
+                        }
+                    }
+                    self.petal_on_hit(pl, px, py, rng);
+                    self.crystal_leaf_on_hit(pl, px, py, victim_chaseable, victim_vel);
+                }
+            }
+            let landed = Npc::strike_projectile(
+                npcs, idx, strike_dmg, cx, kb, hit_crit, Some(owner as u8), expert, &mut *rng,
+            );
             // `NPC.StrikeNPC_Inner`'s `HitEffect` tail (`NPC.cs:81488`): the
             // Destroyer body's probe gate is deferred to the sim-side drain
             // (the text jitter precedes its `Next(25)` roll).
@@ -47115,12 +47927,124 @@ fn colliding_special_arm(
             if landed {
                 self.queue_npc_strike_hit_sound(&npcs[idx], rng);
             }
+            // `:13639` — `Main.player[owner].TagEffectStack.OnHit(this,
+            // targetNPC, num7)` runs right after the strike and BEFORE the
+            // Harpy Charm / Lucky Coin / yoyo / whip arms (`tag_on_hit`, the
+            // plain walk's helper).
+            {
+                let (ncx_t, ncy_t) = npcs[idx].center();
+                let (nw_t, nh_t) = npcs[idx].size();
+                let nvel_t = Vec2::new(npcs[idx].vx, npcs[idx].vy);
+                self.tag_on_hit(
+                    slot,
+                    idx as u16,
+                    player.as_deref_mut(),
+                    Vec2::new(ncx_t, ncy_t),
+                    npcs[idx].y,
+                    Vec2::new(nw_t, nh_t),
+                    nvel_t,
+                    damage,
+                    rng,
+                );
+            }
             // `Projectile.cs:13641-13648` — the Harpy Charm on-hit bit
-            // write, right after the strike (`:13630`) like the plain walk.
+            // write, right after TagEffectStack.OnHit (`:13639`).
             crate::projectile_harpy_charm::damage_npc_on_hit(
                 &mut self.slots[slot],
                 owned_by_someone,
             );
+            // `:13654-13950` — the `ownedBySomeone & flag8` on-hit block
+            // (`flag8 = !targetNPC.immortal`, `:12815`): Lucky Coin, the whip
+            // per-type switch (incl. 1045) and the yoyo spawns, in C# order.
+            if owned_by_someone && !npcs[idx].immortal {
+                // `:13666-13679` — the Lucky Coin proc.
+                if npcs[idx].value() > 0.0
+                    && player.as_deref().is_some_and(|pl| pl.has_lucky_coin)
+                    && rng.next_range(0, 5) == 0
+                {
+                    let mut coin = 71u16;
+                    if rng.next_range(0, 10) == 0 {
+                        coin = 72;
+                    }
+                    if rng.next_range(0, 100) == 0 {
+                        coin = 73;
+                    }
+                    let stack = rng.next_range(1, 11) as u32;
+                    let (ncx, ncy) = npcs[idx].center();
+                    let kind = self.slots[slot].kind;
+                    let style = proj_data(kind).map_or(0, |d| d.ai_style);
+                    let owner_side = player.as_deref().map(|pl| {
+                        let ox = pl.x + crate::player::WIDTH as f32 * 0.5;
+                        if ox < ncx { 1.0 } else { -1.0 }
+                    });
+                    let dir = if matches!(kind, 697 | 699 | 707 | 708 | 759 | 1118)
+                        || (188..=191).contains(&style)
+                        || style == 15
+                        || kind == 22
+                    {
+                        owner_side.unwrap_or(self.slots[slot].direction as f32)
+                    } else {
+                        self.slots[slot].direction as f32
+                    };
+                    let vx = rng.next_range(10, 31) as f32 * 0.2 * dir;
+                    let vy = rng.next_range(-20, 1) as f32 * 0.2;
+                    self.pending_lucky_coin_drops
+                        .push((coin, stack, ncx, ncy, vx, vy));
+                }
+                // `:13797-13949` + `:13810` — the whip per-type switch (also
+                // carries the 1045 MoonLordWhipProc rung arm).
+                if tr_core::whip::is_whip(self.slots[slot].kind)
+                    || self.slots[slot].kind == MOON_LORD_WHIP_PROC
+                {
+                    let on_hit_effects_run =
+                        !npcs[idx].immortal && dealt_dmg > 0 && npcs[idx].max_hp > 5;
+                    let target_active = npcs[idx].hp > 0;
+                    let (ncx, ncy) = npcs[idx].center();
+                    let (nws, nhs) = npcs[idx].size();
+                    let nvel = Vec2::new(npcs[idx].vx, npcs[idx].vy);
+                    let arm_anchor = player
+                        .as_deref()
+                        .map(|pl| {
+                            Vec2::new(
+                                pl.x + crate::player::WIDTH as f32 * 0.5,
+                                pl.y + pl.height as f32 * 0.5,
+                            )
+                        })
+                        .unwrap_or_else(|| {
+                            let p = &self.slots[slot];
+                            p.pos + Vec2::new(p.w * 0.5, p.h * 0.5)
+                        });
+                    if let Some(w) = world {
+                        self.whip_on_hit(
+                            slot,
+                            idx as u16,
+                            on_hit_effects_run,
+                            player.as_deref_mut(),
+                            target_active,
+                            Vec2::new(ncx, ncy),
+                            Vec2::new(nws, nhs),
+                            nvel,
+                            dealt_dmg,
+                            arm_anchor,
+                            w,
+                            rng,
+                        );
+                    }
+                }
+                // `:13707-13809` — the yoyo on-hit spawns.
+                if let Some(w) = world {
+                    let (ncx, ncy) = npcs[idx].center();
+                    self.yoyo_on_hit(
+                        w,
+                        npcs,
+                        slot,
+                        idx as u16,
+                        Vec2::new(ncx, ncy),
+                        player.as_deref_mut(),
+                        rng,
+                    );
+                }
+            }
             // `:13585-13588` + `:13803-13821` — the boxed walk's Spectre
             // healing orb (same gates as the plain PVE pass, including the
             // `:13805` caller's `!moonLeech` gate; `ghostHeal` itself has
@@ -47188,9 +48112,15 @@ fn colliding_special_arm(
                 };
                 self.kill_oldest_javelin(slot, idx as u16, pkind, cap);
             } else if pkind == LAST_PRISM_LASER {
-                // `:13992-13995` — `GetSlowMagicUseTime(5)`; `slowMagicUse`
-                // is unported (`Player.cs:47019-47026`), so the window is 5.
-                npcs[idx].immune[owner] = 5;
+                // `:13992-13995` — `GetSlowMagicUseTime(5)`
+                // (`Player.cs:47512-47519`): 5 unless the owner is in the
+                // out-of-mana slow cast, then `(int)(2.5f * 5) = 12`.
+                npcs[idx].immune[owner] =
+                    if player.as_deref().is_some_and(|p| p.slow_magic_use) {
+                        (crate::regen::SLOW_MAGIC_MULTIPLIER * 5.0) as i32
+                    } else {
+                        5
+                    };
             } else if pkind == NAIL_FRIENDLY {
                 // `:13996-13999` — the Nail Gun's nail (514): one tick.
                 npcs[idx].immune[owner] = 1;
@@ -47284,14 +48214,26 @@ fn colliding_special_arm(
             } else if ppen != 1 || papplies {
                 npcs[idx].immune[owner] = OWNER_IMMUNE_TICKS;
             }
+            let mut spent_pen = false;
+            // The 611 SolarWhipSword's 612 explosion spawn request
+            // (`Projectile.cs:14177-14184`); resolved after the slot borrow.
+            let mut solar_blast: Option<(f32, f32, i32, f32)> = None;
             if landed {
                 let p = &mut self.slots[slot];
+                // `:14177-14180` — the 638/639/640 moon-lord shot decay.
+                if matches!(p.kind, MOONLORD_BULLET | MOONLORD_ARROW | MOONLORD_ARROW_TRAIL) {
+                    p.damage = (p.damage as f64 * 0.96) as i32;
+                }
                 // `:14125` — the spend only when `penetrate > 0`; a stock
                 // −1/0 shot keeps its value (the death-blast resizes set
                 // −1 and the hit must not drive it to −2). The same 317/866
                 // exclusions as the plain walk (`:14125`): the Raven keeps
                 // its penetrate and the 866 owns its spend in its chain arm.
                 if p.penetrate > 0 && p.kind != 317 && p.kind != BOUNCING_SHIELD {
+                    // `:14127-14130` — the 357 Pulse Bolt's ×0.8 decay.
+                    if p.kind == 357 {
+                        p.damage = (p.damage as f64 * 0.8) as i32;
+                    }
                     p.penetrate -= 1;
                     if p.penetrate == 0 {
                         // H1-4 — `:14134-14138`: the stop-at-zero branch, the
@@ -47302,9 +48244,117 @@ fn colliding_special_arm(
                             p.penetrate = -1;
                             p.damage = 0;
                         }
-                        break;
+                        spent_pen = true;
                     }
                 }
+                // `:14129-14162` + `:14173-14175` — the chain-weapon return
+                // arms (harpoon 23, aiStyle 7/13/69, 607, 611 -> 612, 656),
+                // the same order as the plain walk.
+                if p.kind == HARPOON {
+                    if p.penetrate <= 0 {
+                        if p.ai[0] == 0.0 {
+                            p.vel = Vec2::ZERO;
+                        }
+                        p.penetrate = -1;
+                        p.ai[0] = 1.0;
+                        p.net_update = true;
+                    }
+                } else if proj_data(p.kind).is_some_and(|d| d.ai_style == 7) {
+                    p.ai[0] = 1.0;
+                    p.damage = 0;
+                    p.net_update = true;
+                } else if proj_data(p.kind).is_some_and(|d| matches!(d.ai_style, 13 | 69)) {
+                    p.ai[0] = 1.0;
+                    p.net_update = true;
+                } else if p.kind == 607 {
+                    p.ai[0] = 1.0;
+                    p.net_update = true;
+                    p.friendly = false;
+                } else if p.kind == 611 {
+                    if p.local_ai[1] <= 0.0 {
+                        let (ncx, ncy) = npcs[idx].center();
+                        let ai1 = 0.85 + rng.next_float() * 1.15;
+                        solar_blast = Some((ncx, ncy, p.damage, ai1));
+                    }
+                    p.local_ai[1] = 4.0;
+                } else if p.kind == 656 {
+                    p.local_ai[0] += 1.0;
+                }
+                // `:14199` — `this.numHits++` on every landed hit (the
+                // ghostHeal 0.2 - numHits*0.05 share and the OnHit chains).
+                p.num_hits += 1;
+            }
+            if let Some((bx, by, dmg_b, ai1)) = solar_blast {
+                let owner_b = self.slots[slot].owner;
+                let (hw, hh) = proj_data(SOLAR_WHIP_SWORD_EXPLOSION)
+                    .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
+                self.spawn_with_data_ai_owned(
+                    SOLAR_WHIP_SWORD_EXPLOSION,
+                    owner_b,
+                    bx - hw,
+                    by - hh,
+                    0.0,
+                    0.0,
+                    dmg_b,
+                    10.0,
+                    0.0,
+                    ai1,
+                );
+            }
+            // `:14193-14233` — the post-strike numHits++ else-if chain (the
+            // boxed copy): 645 Poison Dart cloud placement and the 34/79
+            // Flamelash/Rainbow Rod re-arm.
+            {
+                let p = &mut self.slots[slot];
+                if p.kind == POISON_DART && p.ai[1] != -1.0 {
+                    p.ai[0] = 0.0;
+                    p.ai[1] = -1.0;
+                    p.net_update = true;
+                }
+                if matches!(p.kind, FLAMELASH | RAINBOW_ROD_BULLET) && p.ai[0] == -1.0 {
+                    p.ai[1] = -1.0;
+                    p.net_update = true;
+                }
+            }
+            // `:14226-14230` — the 79 RainbowRodHit particle (post-strike, at
+            // the NPC centre, movement = velocity), after the ai[1] latch.
+            if self.slots[slot].kind == RAINBOW_ROD_BULLET {
+                let (ncx, ncy) = npcs[idx].center();
+                let vel_b = self.slots[slot].vel;
+                let owner_b = self.slots[slot].owner;
+                self.queue_orchestra(
+                    crate::orchestrator_dust::orchestra_kind::RAINBOW_ROD_HIT,
+                    Vec2::new(ncx, ncy), vel_b, 0, owner_b,
+                );
+            }
+            // `:14264-14271` — the Stardust Guardian's (623) punch (post-strike,
+            // after the OnHit proc draws; same as the plain walk).
+            if self.slots[slot].kind == STARDUST_GUARDIAN {
+                let (dir, owner_g) = {
+                    let p = &self.slots[slot];
+                    (p.direction as f32, p.owner)
+                };
+                let (cx_g, cy_g) = self.slots[slot].center();
+                let (hx, hy) = (npcs[idx].x as i32 as f32, npcs[idx].y as i32 as f32);
+                let (nw, nh) = npcs[idx].size();
+                let cpx = cx_g.clamp(hx, hx + nw);
+                let cpy = cy_g.clamp(hy, hy + nh);
+                let jitter = rng.next_float_direction() * 10.0;
+                let my = rng.next_float_direction() * 0.5;
+                let mag = 3.0 + 3.0 * rng.next_float();
+                let pos = Vec2::new((cx_g + cpx) * 0.5, (cy_g + cpy) * 0.5 + jitter);
+                self.queue_orchestra(
+                    crate::orchestrator_dust::orchestra_kind::STARDUST_PUNCH,
+                    pos,
+                    Vec2::new(dir, my) * mag,
+                    0,
+                    owner_g,
+                );
+            }
+            // The C# `keepIterating = false` (`:14139`) only ends the NPC
+            // scan AFTER the chain arms + `numHits++`; break here.
+            if spent_pen {
+                break;
             }
         }
     }
@@ -47557,6 +48607,59 @@ fn colliding_special_arm(
         }
     }
 
+    /// `Main.Difficulty` (`Main.cs:2901-2923`) rebuilt from the port's
+    /// mirrors: the Journey override (`Player.game_mode_difficulty_override`),
+    /// the Expert/Master flags (`buffs.expert_mode`/`master_mode`; Master
+    /// implies Expert) and the For-the-Worthy bump (`Main.getGoodWorld`,
+    /// the pool's `good_world` mirror).
+    fn evp_world_difficulty(&self, player: &crate::player::Player) -> f32 {
+        let base = player.game_mode_difficulty_override.unwrap_or(
+            if player.buffs.master_mode {
+                3.0
+            } else if player.buffs.expert_mode {
+                2.0
+            } else {
+                1.0
+            },
+        );
+        base + if self.good_world { 1.0 } else { 0.0 }
+    }
+
+    /// `GameDifficultyData.LightningPlayerDamageScaling`
+    /// (`GameDifficultyData.cs:77`; `LinearCurve.Sample` `:35-55`): Journey
+    /// 0.5→0.04, Classic 1→0.08, Master 3→0.24, Legendary 4→0.4, linear
+    /// between the keys and clamped at the outer ones (`Sample(2) == 0.16`).
+    fn lightning_player_damage_scaling(difficulty: f32) -> f32 {
+        const KEYS: [(f32, f32); 4] = [(0.5, 0.04), (1.0, 0.08), (3.0, 0.24), (4.0, 0.4)];
+        let mut key = KEYS[0];
+        let mut key2 = key;
+        for &k in &KEYS {
+            key2 = k;
+            if difficulty <= k.0 {
+                break;
+            }
+            key = key2;
+        }
+        let num = key2.0 - key.0;
+        if num == 0.0 {
+            return key.1;
+        }
+        (difficulty - key.0) * (key2.1 - key.1) / num + key.1
+    }
+
+    /// `Damage_EVP`'s `hostileDamageScaling.Sample(Main.Difficulty)`
+    /// (`Projectile.cs:14842-14845`): Storm Lightning 1091's `SetDefaults`
+    /// swaps the curve to `LightningPlayerDamageScaling` (`:10239`), every
+    /// other kind samples `HostileProjectileDamageMultiplier`
+    /// (`GameDifficultyData.cs:67`).
+    fn evp_damage_scaling(kind: u16, difficulty: f32) -> f32 {
+        if kind == STORM_LIGHTNING {
+            Self::lightning_player_damage_scaling(difficulty)
+        } else {
+            crate::torch_god::hostile_projectile_damage_multiplier(difficulty)
+        }
+    }
+
     /// The hostile shot's player contact: the box overlap with the
     /// player's rect hurts through `Player.hurt` (its iframe gate holds
     /// the per-tick repeats off) and kills the shot (the single-hit
@@ -47602,9 +48705,12 @@ fn colliding_special_arm(
             return;
         }
         // W4-d125 — `Damage_EVP`'s `Colliding(projRectangle, player.getRect())`
-        // (`Projectile.cs:14816`) special-case arms for the empress bolts.
-        // The three arms REPLACE the box test (each returns true/false
-        // outright, never falling through to `:15888`'s base intersect).
+        // (`Projectile.cs:14818`) per-kind arms (mirroring `Projectile.Colliding`,
+        // `:15349-16132`). As in the C#, the base `myRect.Intersects(targetRect)`
+        // test (`:15902-15906`) is OR'd in where it precedes a post-base arm
+        // (632/455/611/684/537/687/461/802-family/466-580-686); the 919|932,
+        // 923, 872, 871, 464, 756/961/1041/1125 and aiStyle-203 arms decide
+        // outright.
         // `Damage()`'s head (`Projectile.cs:12445`) computes `projRectangle =
         // Damage_GetHitbox()` ONCE and hands that SAME rect to `Damage_EVP`'s
         // `Colliding(projRectangle, Main.player[myPlayer].getRect())`
@@ -47620,6 +48726,38 @@ fn colliding_special_arm(
         if p.h <= 0.0 {
             proj_rect.h = SIZE as i32;
         }
+        // `Projectile.cs:14780-14818` — the `ImmunityCooldownID` pick and the
+        // `flag` gate run BEFORE `Colliding`/`CanParryAgainst`: a dead,
+        // General-immune (or 281/1073/1078-refused) player returns before the
+        // hit test and before the parry / `evp_pen_tail` spend.
+        // `:14780-14797`: the 452/454/455/462 group + the 871-874/919/923/924
+        // empress group ride BossNoCheese, so `!immune || num != General` lets
+        // them land THROUGH the General i-frames (their own `hurtCooldowns[1]`
+        // window gates them, not `immune`). (`coldDamage`'s 30% `resistCold`
+        // cut rides `COLD_DAMAGE_KINDS` below.)
+        let boss_no_cheese = matches!(p.kind, 452 | 454 | 455 | 462 | 871 | 872 | 873 | 874 | 919 | 923 | 924);
+        // `Projectile.cs:14799-14815` — `bool flag = player.active && !dead &&
+        // (!immune || num != General);` plus the four special-case overrides:
+        // `if (flag && type == 281) flag = ai[1] - 1f == myPlayer;` (myPlayer
+        // = 0), `if (Main.getGoodWorld && type == 281) flag = true;`, `if
+        // (type == 1073 && npcTypeNoAggro[1]) flag = false;`, `if (type ==
+        // 1078 && spaceGun) flag = false;` — all before `Colliding`.
+        let mut flag = player.hp > 0 && !(player.immune && !boss_no_cheese);
+        if flag && p.kind == 281 {
+            flag = p.ai[1] - 1.0 == 0.0;
+        }
+        if self.good_world && p.kind == 281 {
+            flag = true;
+        }
+        if p.kind == 1073 && player.npc_type_no_aggro[1] {
+            flag = false;
+        }
+        if p.kind == 1078 && player.space_gun {
+            flag = false;
+        }
+        if !flag {
+            return;
+        }
         let target = tr_core::whip::Rect::new(
             player.x as i32,
             player.y as i32,
@@ -47628,24 +48766,26 @@ fn colliding_special_arm(
         );
         let touches = match p.kind {
             LAST_PRISM_LASER => {
-                // `Colliding`'s 632 arm (`:15991-16003`): the beam line from
-                // the centre to centre + velocity * localAI[1] at a
-                // 22 * scale width; the arm returns outright.
+                // `Colliding`'s base test (`:15902-15906`) runs BEFORE the 632
+                // arm (`:15991-16003`): base rect OR the beam line from the
+                // centre to centre + velocity * localAI[1] at a 22 * scale
+                // width.
                 let cx = p.pos.x + p.w * 0.5;
                 let cy = p.pos.y + p.h * 0.5;
                 let end = [
                     cx + p.vel.x * p.local_ai[1],
                     cy + p.vel.y * p.local_ai[1],
                 ];
-                crate::collision::check_aabb_v_line_collision(
-                    [target.x as f32, target.y as f32],
-                    [target.w as f32, target.h as f32],
-                    [cx, cy],
-                    end,
-                    22.0 * p.scale,
-                )
+                proj_rect.intersects(target)
+                    || crate::collision::check_aabb_v_line_collision(
+                        [target.x as f32, target.y as f32],
+                        [target.w as f32, target.h as f32],
+                        [cx, cy],
+                        end,
+                        22.0 * p.scale,
+                    )
             }
-            FAIRY_QUEEN_LANCE => {
+            FAIRY_QUEEN_LANCE | FAIRY_QUEEN_RANGED_ITEM_SHOT => {
                 // `:15625-15641` (the 919 || 932 arm): the ±40 px line along
                 // the rotation at width 8, gated on the 300×300
                 // `_lanceHitboxBounds` (`:79777`) centred on the TRUNCATED
@@ -47736,28 +48876,26 @@ fn colliding_special_arm(
             454 if p.ai[0] >= 0.0 && p.ai[0] < 60.0 && p.ai[1] != -1.0 => false,
             PHANTASMAL_DEATHRAY => {
                 // F044 c1769 — `Colliding`'s type-455 arm
-                // (`Projectile.cs:16004-16021`): `if (localAI[0] < 20) return
-                // false;` then `CheckAABBvLineCollision(targetRect.TopLeft(),
-                // targetRect.Size(), Center, Center + velocity *
-                // localAI[1], 36f * scale)`. The arm returns outright (never
-                // falls through to the base rect).
-                if p.local_ai[0] < 20.0 {
-                    false
-                } else {
-                    let cx = p.pos.x + p.w * 0.5;
-                    let cy = p.pos.y + p.h * 0.5;
-                    let end = [
-                        cx + p.vel.x * p.local_ai[1],
-                        cy + p.vel.y * p.local_ai[1],
-                    ];
-                    crate::collision::check_aabb_v_line_collision(
-                        [target.x as f32, target.y as f32],
-                        [target.w as f32, target.h as f32],
-                        [cx, cy],
-                        end,
-                        36.0 * p.scale,
-                    )
-                }
+                // (`Projectile.cs:15902-15906` + `:16004-16021`): the base
+                // `myRect.Intersects(targetRect)` test runs BEFORE the arm, so
+                // the result is base rect OR (`localAI[0] >= 20` and
+                // `CheckAABBvLineCollision(targetRect.TopLeft(),
+                // targetRect.Size(), Center, Center + velocity * localAI[1],
+                // 36f * scale)`).
+                let cx = p.pos.x + p.w * 0.5;
+                let cy = p.pos.y + p.h * 0.5;
+                proj_rect.intersects(target)
+                    || (p.local_ai[0] >= 20.0
+                        && crate::collision::check_aabb_v_line_collision(
+                            [target.x as f32, target.y as f32],
+                            [target.w as f32, target.h as f32],
+                            [cx, cy],
+                            [
+                                cx + p.vel.x * p.local_ai[1],
+                                cy + p.vel.y * p.local_ai[1],
+                            ],
+                            36.0 * p.scale,
+                        ))
             }
             HALLOW_BOSS_SPLIT_SHOT_CORE => {
                 // `Colliding`'s 871 arm (`Projectile.cs:15710-15724`, a07-misc-11-1):
@@ -47778,6 +48916,166 @@ fn colliding_special_arm(
                     }
                 }
                 hit
+            }
+            965 => {
+                // `Colliding`'s 965 arm (`:15434-15441`): `alpha > 64` refuses
+                // outright; otherwise the rect shifts 30 px behind the
+                // rotation direction and falls into the base `:15902-15906`
+                // intersect.
+                if p.alpha > 64 {
+                    false
+                } else {
+                    let (s, c) = p.rot.sin_cos();
+                    let off = Vec2::new(-30.0 * c, -30.0 * s) * p.sprite_direction as f32;
+                    let mut r = proj_rect;
+                    r.x += off.x as i32;
+                    r.y += off.y as i32;
+                    r.intersects(target)
+                }
+            }
+            756 | 961 | 1041 | 1125 => {
+                // `:15861-15877` — the 200 * scale line in the velocity
+                // direction (22 * scale wide); `ai[0] < 0` refuses outright.
+                if p.ai[0] < 0.0 {
+                    false
+                } else {
+                    let d = safe_normalize_or(p.vel, Vec2::new(0.0, -1.0));
+                    let cx = p.pos.x + p.w * 0.5;
+                    let cy = p.pos.y + p.h * 0.5;
+                    crate::collision::check_aabb_v_line_collision(
+                        [target.x as f32, target.y as f32],
+                        [target.w as f32, target.h as f32],
+                        [cx, cy],
+                        [cx + d.x * 200.0 * p.scale, cy + d.y * 200.0 * p.scale],
+                        22.0 * p.scale,
+                    )
+                }
+            }
+            802 | 842 | 938 | 939 | 940 | 941 | 942 | 943 | 944 | 945 | 1127 => {
+                // `:15971-15990` — base rect OR the stab line (centre to
+                // centre + velocity * 6, 28 for the 1127, width 10 * scale).
+                let len = if p.kind == 1127 { 28.0 } else { 6.0 };
+                let cx = p.pos.x + p.w * 0.5;
+                let cy = p.pos.y + p.h * 0.5;
+                proj_rect.intersects(target)
+                    || crate::collision::check_aabb_v_line_collision(
+                        [target.x as f32, target.y as f32],
+                        [target.w as f32, target.h as f32],
+                        [cx, cy],
+                        [cx + p.vel.x * len, cy + p.vel.y * len],
+                        10.0 * p.scale,
+                    )
+            }
+            611 => {
+                // `:16022-16034` — base rect OR centre → centre + velocity +
+                // the unit direction * 48 (16 * scale wide).
+                let cx = p.pos.x + p.w * 0.5;
+                let cy = p.pos.y + p.h * 0.5;
+                let n = safe_normalize(p.vel);
+                proj_rect.intersects(target)
+                    || crate::collision::check_aabb_v_line_collision(
+                        [target.x as f32, target.y as f32],
+                        [target.w as f32, target.h as f32],
+                        [cx, cy],
+                        [cx + p.vel.x + n.x * 48.0, cy + p.vel.y + n.y * 48.0],
+                        16.0 * p.scale,
+                    )
+            }
+            684 => {
+                // `:16035-16048` — base rect OR the ±40 * scale line across
+                // the velocity direction (`RotatedBy(-PI/2)`), 16 * scale wide.
+                let cx = p.pos.x + p.w * 0.5;
+                let cy = p.pos.y + p.h * 0.5;
+                let n = safe_normalize_or(p.vel, Vec2::new(0.0, 1.0));
+                let v = Vec2::new(n.y, -n.x) * p.scale;
+                proj_rect.intersects(target)
+                    || crate::collision::check_aabb_v_line_collision(
+                        [target.x as f32, target.y as f32],
+                        [target.w as f32, target.h as f32],
+                        [cx - v.x * 40.0, cy - v.y * 40.0],
+                        [cx + v.x * 40.0, cy + v.y * 40.0],
+                        16.0 * p.scale,
+                    )
+            }
+            537 => {
+                // `:16049-16061` — base rect OR centre → centre + velocity *
+                // localAI[1] (22 * scale wide).
+                let cx = p.pos.x + p.w * 0.5;
+                let cy = p.pos.y + p.h * 0.5;
+                proj_rect.intersects(target)
+                    || crate::collision::check_aabb_v_line_collision(
+                        [target.x as f32, target.y as f32],
+                        [target.w as f32, target.h as f32],
+                        [cx, cy],
+                        [cx + p.vel.x * p.local_ai[1], cy + p.vel.y * p.local_ai[1]],
+                        22.0 * p.scale,
+                    )
+            }
+            687 => {
+                // `:16062-16084` — base rect OR the 40 * scale wide line
+                // between the clamped `ai[0] / 25` and `(ai[0] - 38) / 40`
+                // fractions of 400 px along the rotation.
+                let cx = p.pos.x + p.w * 0.5;
+                let cy = p.pos.y + p.h * 0.5;
+                let num42 = (p.ai[0] / 25.0).min(1.0);
+                let num43 = ((p.ai[0] - 38.0) / 40.0).max(0.0);
+                let (s, c) = p.rot.sin_cos();
+                proj_rect.intersects(target)
+                    || crate::collision::check_aabb_v_line_collision(
+                        [target.x as f32, target.y as f32],
+                        [target.w as f32, target.h as f32],
+                        [cx + c * 400.0 * num43, cy + s * 400.0 * num43],
+                        [cx + c * 400.0 * num42, cy + s * 400.0 * num42],
+                        40.0 * p.scale,
+                    )
+            }
+            461 => {
+                // `:15907-15919` — base rect OR centre → centre + velocity *
+                // localAI[1] (22 * scale wide).
+                let cx = p.pos.x + p.w * 0.5;
+                let cy = p.pos.y + p.h * 0.5;
+                proj_rect.intersects(target)
+                    || crate::collision::check_aabb_v_line_collision(
+                        [target.x as f32, target.y as f32],
+                        [target.w as f32, target.h as f32],
+                        [cx, cy],
+                        [cx + p.vel.x * p.local_ai[1], cy + p.vel.y * p.local_ai[1]],
+                        22.0 * p.scale,
+                    )
+            }
+            466 | 580 | 686 => {
+                // `:16085-16098` — base rect OR any non-zero oldPos sample's
+                // own box.
+                let mut hit = proj_rect.intersects(target);
+                if !hit {
+                    let mut k = 0usize;
+                    while k < p.trail_len && k < TRAIL_RING_CAP {
+                        let e = p.old_pos[k];
+                        if e.x == 0.0 && e.y == 0.0 {
+                            break;
+                        }
+                        if tr_core::whip::Rect::new(
+                            e.x as i32,
+                            e.y as i32,
+                            p.w as i32,
+                            p.h as i32,
+                        )
+                        .intersects(target)
+                        {
+                            hit = true;
+                            break;
+                        }
+                        k += 1;
+                    }
+                }
+                hit
+            }
+            _ if proj_data(p.kind).is_some_and(|d| d.ai_style == 203) => {
+                // `:15878-15892` — aiStyle 203: the 1117 +60 box then
+                // `StormLightningCollisionCheck` (explosion rect at
+                // localAI[0] == 1, liquid chain at 3, customHitbox). The pool
+                // carries no world here, so the liquid chain folds off.
+                storm_lightning_collision_check(p, None, target, self.custom_hitbox.as_ref())
             }
             _ => {
                 // `Projectile.cs:15888` — the base `Colliding` arm: the
@@ -47801,45 +49099,23 @@ fn colliding_special_arm(
         // penetrate spend). `CanParryAgainst` compares the struck rects'
         // integer centre X sign with `player.direction`.
         let enemy_cx = p.pos.x as i32 + p.w as i32 / 2;
-        if player.can_parry_against(enemy_cx, p.vel.x, p.vel.y) {
+        let mut parried = player.can_parry_against(enemy_cx, p.vel.x, p.vel.y);
+        // `Projectile.cs:14825-14829` — the 1091 Storm Lightning secret-seed
+        // arm: `if (type == 1091 && Main.noLightningSeed && Main.moreLightningSeed)
+        // { Main.player[myPlayer].Heal(80); flag2 = true; }` — heals 80 and
+        // forces the parry, so the `!flag2` block is skipped; the `:14881-14899`
+        // tail below still runs.
+        if p.kind == STORM_LIGHTNING && self.no_lightning_seed && self.more_lightning_seed {
+            player.heal(80);
+            parried = true;
+        }
+        if parried {
             // `Projectile.cs:14881-14899` — the tail block runs even on a
             // parried contact (it sits outside the `!flag2` branch).
             self.evp_pen_tail(slot);
             return;
         }
         let cx = p.pos.x + p.w * 0.5;
-        // W4-d125: `Damage_EVP`'s `ImmunityCooldownID` switch
-        // (`Projectile.cs:14780-14797`): the 452/454/455/462 group + the
-        // 871/872/873/874/919/923/924 empress group ride BossNoCheese.
-        // The `:14799` gate — `!player.immune || num != General` — means
-        // the BossNoCheese shots land THROUGH the General i-frames (their
-        // own `hurtCooldowns[1]` window gates them, not `immune`).
-        let boss_no_cheese = matches!(p.kind, 452 | 454 | 455 | 462 | 871 | 872 | 873 | 874 | 919 | 923 | 924);
-        // `Projectile.cs:14799-14815` — `bool flag = player.active && !dead &&
-        // (!immune || num != General);` plus the four special-case overrides:
-        // `if (flag && type == 281) flag = ai[1] - 1f == myPlayer;` (myPlayer
-        // = 0), `if (Main.getGoodWorld && type == 281) flag = true;`, `if
-        // (type == 1073 && npcTypeNoAggro[1]) flag = false;`, `if (type ==
-        // 1078 && spaceGun) flag = false;` — all before `Colliding`. Without
-        // this gate every General-i-framed contact consumes a DamageVar draw
-        // C# never makes. (`coldDamage`'s 30% `resistCold` cut rides
-        // `COLD_DAMAGE_KINDS` below.)
-        let mut flag = player.hp > 0 && !(player.immune && !boss_no_cheese);
-        if flag && p.kind == 281 {
-            flag = p.ai[1] - 1.0 == 0.0;
-        }
-        if self.good_world && p.kind == 281 {
-            flag = true;
-        }
-        if p.kind == 1073 && player.npc_type_no_aggro[1] {
-            flag = false;
-        }
-        if p.kind == 1078 && player.space_gun {
-            flag = false;
-        }
-        if !flag {
-            return;
-        }
         // The RETIRE compose (research/319 §3): d78's `damage_evp_boxed`
         // damage chain lands HERE on the live-contact path — the same
         // C# body (`Projectile.cs:14831-14844`), one keeper. g1's
@@ -47866,15 +49142,15 @@ fn colliding_special_arm(
         if player.buffs.resist_cold && COLD_DAMAGE_KINDS.contains(&p.kind) {
             dmg = (dmg as f32 * 0.7) as i32;
         }
-        // `:14842` — `hostileDamageScaling.Sample(Difficulty)`: the
-        // identity line on [0.5, 3] (`GameDifficultyData.cs:85`), the
-        // port's difficulty mirror is the expert flag (2) vs classic (1).
+        // `:14842` — `hostileDamageScaling.Sample(Difficulty)`: sampled at
+        // `Main.Difficulty` (`GameDifficultyData.cs:67`/`:77`; 1091's
+        // `SetDefaults` swaps to `LightningPlayerDamageScaling`, `:10239`).
         // `:14842-14845` - `if (!reflected) { num3 = (int)((float)num3 *
         // hostileDamageScaling.Sample(Main.Difficulty)); }` (c1695): a
         // reflected shot never takes the difficulty multiplier.
         if !p.reflected {
-            let difficulty = if player.buffs.expert_mode { 2.0 } else { 1.0 };
-            dmg = (dmg as f32 * difficulty) as i32;
+            let difficulty = self.evp_world_difficulty(player);
+            dmg = (dmg as f32 * Self::evp_damage_scaling(p.kind, difficulty)) as i32;
         }
         // `:14844` — the EVP double.
         dmg *= 2;
@@ -47920,9 +49196,21 @@ fn colliding_special_arm(
         };
         // `Projectile.cs:14872-14875` — `if (Hurt(...) > 0.0 && !Main.player[myPlayer].dead)
         // StatusPlayer(Main.player[myPlayer]);` — the FULL StatusPlayer port
-        // (F043 c1696; the old Ale-only 669 call was replaced).
-        if landed && !player.dead {
+        // (F043 c1696; the old Ale-only 669 call was replaced). C# `dead` is
+        // set synchronously by KillMe on a lethal Hurt; the port's Hurt only
+        // clamps hp to 0 (dead latches in the NPC phase), so `hp > 0` is the
+        // surviving-player gate.
+        if landed && !player.dead && player.hp > 0 {
             self.status_player_evp(slot, &mut *player, &mut *rng);
+        }
+        // `Projectile.cs:14876-14883` — the trap tail inside `if (!flag2)`:
+        // every non-parried trap contact arms `trapDebuffSource` (KillMe's
+        // death pipeline reads it for WATCH_YOUR_STEP, `death.rs::death_pipeline`);
+        // the C# block is not gated on `Hurt(...) > 0`. A lethal trap hit (hp
+        // 0) carries the flag into that pipeline, which fires the event-4
+        // completion on death.
+        if p.trap {
+            player.trap_debuff_source = true;
         }
         // `:14850-14899` — `Damage_EVP`'s post-hit state tail (the 961 ice
         // spike decay, the 435/436/437/682 pen spends and 681's detonation),
@@ -47952,9 +49240,9 @@ fn colliding_special_arm(
     }
 
 // ===== grafted methods for impl ProjectilePool =====
-    /// W4-g3 — `Kill()`'s aimed-spell arms (`Projectile.cs:71257-71489`): the
-    /// Magic Missile (16, `:71329-71408`), Flamelash (34, `:71409-71489`) and
-    /// Rainbow Rod bolt (79, `:71257-71328`) each resize to a square blast box
+    /// W4-g3 — `Kill()`'s aimed-spell arms (`Projectile.cs:72451-72715`): the
+    /// Magic Missile (16, `:72529-72622`), Flamelash (34, `:72623-72715`) and
+    /// Rainbow Rod bolt (79, `:72451-72528`) each resize to a square blast box
     /// (128 / 96 / 128), open `penetrate`/`maxPenetrate` to −1, run `Damage()`
     /// through the resized box, restore the old box, play `SoundID.Item10`;
     /// the trail-death dust census is owned by the death-dust lane's
@@ -48024,7 +49312,7 @@ fn colliding_special_arm(
         // retired hook-side calls now no-ops — F151 c1837 drops the calls).
     }
 
-    /// W4-d7 wiring (F4) — `Kill()`'s Ale arm (`Projectile.cs:71952-71985`):
+    /// W4-d7 wiring (F4) — `Kill()`'s Ale arm (`Projectile.cs:73219-73257`):
     /// the sound 13 cue, the 12× dust 4 (no call-site draws) + 80×2 dust 4
     /// (each ONE `Next(10,71)` / `Next(10,41)` velocity draw — kept, bodies
     /// skipped), the `Resize(144,144)`, the Tipsy (25) 3659-tick grant to the
@@ -48163,7 +49451,7 @@ fn colliding_special_arm(
         (idle_spot, idle_rotation)
     }
 
-    /// `AI_156_StartAttack` (`Projectile.cs:51848-51851`) —
+    /// `AI_156_StartAttack` (`Projectile.cs:52745-52748`) —
     /// `ResetLocalNPCHitImmunity` (`:43719-43722`): the slot's 256-entry
     /// local-immunity row clears (the pool-array half a slot arm cannot
     /// reach — the reason this machine is pool-side).
@@ -48172,8 +49460,8 @@ fn colliding_special_arm(
         self.local_immunity[base..base + 256].fill(0);
     }
 
-    /// W4-a9 — `AI_156_BatOfLight` (`Projectile.cs:51516-51566`, the dispatch
-    /// `:36587-36590`) + `AI_156_Think` (`:51583-51846`): the Sanguine bat
+    /// W4-a9 — `AI_156_BatOfLight` (`Projectile.cs:52408-52458`, the dispatch
+    /// `:37202`) + `AI_156_Think` (`:52475-52808`): the Sanguine bat
     /// (755) and the Empress Blade (946), the style's ONLY SetDefaults rows
     /// (`:7777-7792`/`:8922-8940`). A pool-side step (the `dragon_step`
     /// shape): `AI_156_StartAttack`'s `ResetLocalNPCHitImmunity` clears the
@@ -48188,8 +49476,9 @@ fn colliding_special_arm(
     /// (`:51662`) — the verbatim vanilla dead-write pair.
     ///
     /// The `AI_156_GetColor` + `CastLightOpen` light casts
-    /// (`:51532-51534`/`:51560-51562`) ride `wants_ai_lights` (tile
-    /// `Center.ToTileCoordinates()`; Crimson for 755, Transparent for 946).
+    /// (`:52424-52426`/`:52452-52454`) ride `wants_ai_lights` (tile
+    /// `Center.ToTileCoordinates()`; Crimson (220,20,60) for 755 and
+    /// Color.Transparent = (255,255,255,0) -> ToVector3() = (1,1,1) for 946).
     /// Skips (ANALYSIS): the static
     /// `_ai156_blacklistedTargets` list (`:512`/`:51518`/`:51564`) is never
     /// `.Add`ed anywhere in the C# — the blacklist folds to EMPTY (the
@@ -48220,7 +49509,7 @@ fn colliding_special_arm(
             if pl.bats_of_light {
                 self.slots[i].time_left = 2;
             }
-            // `:51532-51534` — `DelegateMethods.v3_1 = AI_156_GetColor().ToVector3()`
+            // `:51532-51534` (1.4.6.2 `:52424-52426`) — `DelegateMethods.v3_1 = AI_156_GetColor().ToVector3()`
             // (Color.Crimson = (220, 20, 60) for the 755) + `CastLightOpen` at
             // `Center.ToTileCoordinates()` (`(int)X >> 4`, `Utils.cs:1891-1894`).
             let (cx, cy) = self.slots[i].center();
@@ -48236,7 +49525,7 @@ fn colliding_special_arm(
                 &env,
                 &mut self.slots[i].wants_ai_lights,
             );
-            // `:51535-51542` — the 6-tick flap, wrapping at projFrames − 1.
+            // `:51535-51542` (1.4.6.2 `:52427-52434`) — the 6-tick flap, wrapping at projFrames − 1.
             let frames = proj_frames(self.slots[i].kind) as i32;
             let p = &mut self.slots[i];
             p.frame_counter += 1;
@@ -48256,11 +49545,12 @@ fn colliding_special_arm(
             p.sprite_direction = num;
         }
         if flag2 {
-            // `:51552-51562` — the blade's keep-alive pair, then the same
+            // `:52442-52455` — the blade's keep-alive pair, then the same
             // `v3_1 = AI_156_GetColor().ToVector3()` + `CastLightOpen` cast.
             // `AI_156_GetColor()` returns Color.Transparent for the 946
-            // (`:52466-52472`), so the colour vector is (0, 0, 0). The blade
-            // carries NO frame machine (the C# block ends at the cast).
+            // (`:52460-52473`): XNA Color.Transparent = (255,255,255,0) and
+            // ToVector3() ignores alpha, so v3_1 = (1, 1, 1) — white light.
+            // The blade carries NO frame machine (the C# block ends at the cast).
             if pl.dead {
                 pl.empress_blade = false;
             }
@@ -48269,7 +49559,7 @@ fn colliding_special_arm(
             }
             let (cx, cy) = self.slots[i].center();
             let env = crate::tile_lights::CastLightEnv {
-                rgb: [0.0, 0.0, 0.0],
+                rgb: [1.0, 1.0, 1.0],
                 origin: Vec2::ZERO,
                 range: 0.0,
             };
@@ -48286,7 +49576,7 @@ fn colliding_special_arm(
         self.bat_of_light_think(i, world, npcs, pl, rng);
     }
 
-    /// `AI_156_Think` (`Projectile.cs:51583-51846`) — the state machine:
+    /// `AI_156_Think` (`Projectile.cs:52475-52808`) — the state machine:
     /// the −1 return-home glide, the 0 idle hover + acquire gate, the bat's
     /// single-loop strike and the blade's two-phase (loop + overhead dive)
     /// strike. The parameter ladder: the bat keeps the stock 60-window
@@ -48301,7 +49591,7 @@ fn colliding_special_arm(
     ) {
         let flag = self.slots[i].kind == 755;
         let flag2 = self.slots[i].kind == 946;
-        // `:51587-51603` — the parameter block.
+        // `:52479-52495` — the parameter block.
         let mut num = 60.0f32;
         let mut num2 = num - 1.0;
         let mut num3 = num + 60.0;
@@ -48652,9 +49942,14 @@ fn colliding_special_arm(
     /// (`HandleMovement` + `UpdatePosition`, `:17483-19885`/`:20454-20467`)
     /// live in [`Self::beach_ball_move`], run after the pool's wet block.
     ///
-    /// `Kill_Inner`'s 155 return request (`:79359-79362`) behind the
-    /// `:77267`/`:77367` owner + noDropItem gates (c1700).
+    /// `Kill_ExplodeTiles`'s 155 return request (`:79359-79362`) behind the
+    /// `:79005`/`:79106` owner + noDropItem gates (c1700).
     fn beach_ball_return_drop(p: &Projectile, local_owner: u8) -> Option<(f32, f32)> {
+        // `:71769-71772` — `Kill()` returns early on `!active`, so the 155
+        // return fires once: a prior `kill()` this tick masks the second arm.
+        if !p.active {
+            return None;
+        }
         if p.owner == local_owner && !p.no_drop_item {
             Some(p.center())
         } else {
@@ -48668,43 +49963,50 @@ fn colliding_special_arm(
         player: Option<&crate::player::Player>,
         local_owner: u8,
     ) {
-        // `:26963-27000` — the 1000-projectile scan's snapshot (skips self),
-        // taken BEFORE the mutable slot borrow (the C# reads the LIVE array
-        // while mutating this slot; the scan never reads the mutating slot's
-        // own entry — the `whoAmI` skip — so the snapshot is byte-identical
-        // for every read, the golf club-helper precedent).
-        let others: Vec<(i32, f32, f32, tr_core::whip::Rect)> = self
-            .slots
-            .iter()
-            .enumerate()
-            .filter(|(j, q)| *j != i && q.active)
-            .map(|(_, q)| {
-                (
-                    q.direction,
-                    q.vel.x,
-                    q.vel.y,
-                    tr_core::whip::Rect::new(
-                        q.pos.x as i32,
-                        q.pos.y as i32,
-                        q.w as i32,
-                        q.h as i32,
-                    ),
-                )
-            })
-            .collect();
-        let p = &mut self.slots[i];
         // `:26889-26890` — the life pin + the counter.
-        p.time_left = 10;
-        p.ai[0] += 1.0;
-        // `:26891-27001` — the bounce machine at ai[0] ≥ 20.
-        if p.ai[0] >= 20.0 {
+        {
+            let p = &mut self.slots[i];
+            p.time_left = 10;
+            p.ai[0] += 1.0;
+        }
+        // `:26891-27001` — the bounce machine at ai[0] ≥ 20. The C# builds
+        // the rect and the 1000-projectile scan only inside this gate (ai[0]
+        // resets to 18 / 0, so it runs about one tick in twenty).
+        if self.slots[i].ai[0] >= 20.0 {
+            let rect = {
+                let p = &self.slots[i];
+                tr_core::whip::Rect::new(
+                    p.pos.x as i32,
+                    p.pos.y as i32,
+                    p.w as i32,
+                    p.h as i32,
+                )
+            };
+            // `:26963-27000` — the 1000-projectile scan's snapshot (skips
+            // self). The C# reads the LIVE array while mutating this slot,
+            // but the scan never reads the mutating slot's own entry (the
+            // `whoAmI` skip), so the snapshot is byte-identical for every read.
+            let others: Vec<(i32, f32, f32, tr_core::whip::Rect)> = self
+                .slots
+                .iter()
+                .enumerate()
+                .filter(|(j, q)| *j != i && q.active)
+                .map(|(_, q)| {
+                    (
+                        q.direction,
+                        q.vel.x,
+                        q.vel.y,
+                        tr_core::whip::Rect::new(
+                            q.pos.x as i32,
+                            q.pos.y as i32,
+                            q.w as i32,
+                            q.h as i32,
+                        ),
+                    )
+                })
+                .collect();
+            let p = &mut self.slots[i];
             p.ai[0] = 18.0;
-            let rect = tr_core::whip::Rect::new(
-                p.pos.x as i32,
-                p.pos.y as i32,
-                p.w as i32,
-                p.h as i32,
-            );
             // The shared kick (`:26900-26926` / `:26934-26960` /
             // `:26972-26998`): ai[0]=0, vy=-4.5, the ±2 X clamp, the
             // (vx + dir·1.75)/2 blend, +3× the entity's vx, + its vy, the
@@ -48767,13 +50069,14 @@ fn colliding_special_arm(
                 }
             }
         }
+        let p = &mut self.slots[i];
         // `:27317-27320` — the zero-velocity kill.
         if p.vel.x == 0.0 && p.vel.y == 0.0 {
-            // `Kill()`'s beach-ball return (`:77620-77623` -> `Kill_Inner`
-            // `:79359-79362`) reads `base.Center` at the Kill point — the C#
-            // Kill runs INSIDE the AI, ahead of the `:27019-27043`
-            // gravity/drag tail — so the request is queued here with the
-            // pre-tail centre (the `:77267`/`:77367` gates in the helper).
+            // `Kill_ExplodeTiles`'s beach-ball return (`:79359-79362`) reads
+            // `base.Center` at the Kill point — the C# Kill runs INSIDE the
+            // AI, ahead of the `:27019-27043` gravity/drag tail — so the
+            // request is queued here with the pre-tail centre (the `:79005`/
+            // `:79106` gates in the helper).
             if let Some((cx, cy)) = Self::beach_ball_return_drop(p, local_owner) {
                 self.pending_death_drops.push((859, 1, cx, cy, true));
             }
@@ -48789,8 +50092,9 @@ fn colliding_special_arm(
         } else {
             p.vel.x *= 0.995;
         }
-        // `:27019-27022` — the ±0.03 X deadzone.
-        if p.vel.x > -0.03 && p.vel.x < 0.03 {
+        // `:27019-27022` — the ±0.03 X deadzone (C# widens velocity.X to
+        // double and compares against the double literals).
+        if (p.vel.x as f64) > -0.03 && (p.vel.x as f64) < 0.03 {
             p.vel.x = 0.0;
         }
         // `:27023-27043` — the wet buoyancy / dry gravity.
@@ -48804,7 +50108,7 @@ fn colliding_special_arm(
                 p.vel.y = -4.0;
             }
             if p.vel.x == 0.0 {
-                // `:27350-27353` — Kill() -> Kill_Inner's 155 return (c1700).
+                // `:27350-27353` — Kill() -> Kill_ExplodeTiles' 155 return (c1700).
                 if let Some((cx, cy)) = Self::beach_ball_return_drop(p, local_owner) {
                     self.pending_death_drops.push((859, 1, cx, cy, true));
                 }
@@ -48854,7 +50158,7 @@ fn colliding_special_arm(
     /// `:17709-17710`). `UpdatePosition` (`:20445`) adds `wetVelocity`
     /// while wet (the bounce arm rewrites `velocity` only) and the
     /// post-bounce `velocity` while dry.
-    fn beach_ball_move(&mut self, i: usize, world: &World) {
+    fn beach_ball_move(&mut self, i: usize, world: &World, rng: &mut dyn DropRng) {
         let p = &mut self.slots[i];
         if !p.tile_collide {
             // `:17476` — no tile pass: `UpdatePosition` integrates the
@@ -48866,11 +50170,15 @@ fn colliding_special_arm(
         let mut bounce_chat: Option<String> = None;
         if p.wet {
             let last = p.vel;
-            let disp = crate::projectile_wet::wet_velocity_mut(p, world);
-            // `:17912` + the wet slope comparison (`:17673-17705`): a
-            // velocity change is the blocked flag.
-            let blocked = p.vel != last;
+            let (disp, slope_snapped) =
+                crate::projectile_wet::wet_velocity_mut_flagged(p, world);
+            // `:17690-17705` + `:17912-17915` — the wet slope position snap
+            // and a velocity change both set the blocked flag.
+            let blocked = p.vel != last || slope_snapped;
             if blocked {
+                // `:17964` — `Main.rand.Next(3)` is the FIRST `&&` operand of
+                // the cut roll: drawn on every flagged move (damage 0 or not).
+                let _ = rng.next_range(0, 3);
                 Self::beach_ball_bounce(p, last, &mut bounce_chat);
             }
             // `:20460-20463` — wet integrates the PRE-bounce wetVelocity.
@@ -48878,13 +50186,14 @@ fn colliding_special_arm(
         } else {
             let (cw, ch, ox, oy) = p.collision_params();
             let last = p.vel;
+            let probe = [p.pos.x + ox, p.pos.y + oy];
             // `:17714-17911` — the single-step dry `TileCollision` over the
             // `GetCollisionParams` probe box + the `SlopeCollision` follow-up
             // (`:17656-17697` helper, the yoyo precedent): a ramp slide also
             // arms the blocked flag.
             let tc = crate::collision::tile_collision(
                 world,
-                [p.pos.x + ox, p.pos.y + oy],
+                probe,
                 [p.vel.x, p.vel.y],
                 cw,
                 ch,
@@ -48894,17 +50203,21 @@ fn colliding_special_arm(
             let after_tc = Vec2::new(tc.vel[0], tc.vel[1]);
             let sc = crate::collision::slope_collision(
                 world,
-                [p.pos.x + ox, p.pos.y + oy],
+                probe,
                 [after_tc.x, after_tc.y],
                 cw,
                 ch,
                 true,
             );
             let after_sc = Vec2::new(sc.vel[0], sc.vel[1]);
+            // `:17886-17901` — `vector != vector16` (slope position snap).
+            let snapped = sc.pos[0] != probe[0] || sc.pos[1] != probe[1];
             p.pos = Vec2::new(sc.pos[0], sc.pos[1]);
-            let blocked = after_tc != last || after_sc != after_tc;
+            let blocked = after_tc != last || after_sc != after_tc || snapped;
             p.vel = after_sc;
             if blocked {
+                // `:17964` — the flagged-move cut roll (first `&&` operand).
+                let _ = rng.next_range(0, 3);
                 Self::beach_ball_bounce(p, last, &mut bounce_chat);
             }
             // `:20464-20467` — dry integrates the post-bounce velocity.
@@ -48918,7 +50231,7 @@ fn colliding_special_arm(
     }
 
     /// S1-E-21h d77 — `Kill()`'s 710 DD2BetsyArrow burst
-    /// (`Projectile.cs:71652-71679`): `ai[1] = -1` (the AI_001 overlay's
+    /// (`Projectile.cs:72882-72911`): `ai[1] = -1` (the AI_001 overlay's
     /// spent latch), the manual recentre `position = Center; width =
     /// height = 40; Center = position` (the `Resize(40,40)` centre-keep,
     /// `:22353-22359`), `Damage()` through the 40-box (the
@@ -48950,27 +50263,27 @@ fn colliding_special_arm(
         };
         {
             let p = &mut self.slots[slot];
-            p.ai[1] = -1.0; // `:71654`
-            // `:71655-71657` — the 40-box centre-snap.
+            p.ai[1] = -1.0; // `:72884`
+            // `:72885-72887` — the 40-box centre-snap.
             p.w = 40.0;
             p.h = 40.0;
             p.pos = center - Vec2::splat(20.0);
         }
-        // `:71658` — `Damage()` through the resized box.
+        // `:72888` — `Damage()` through the resized box.
         self.damage_pve_boxed_player(slot, npcs, dolls, rng, luck, player);
-        // `:71659` — the Item14 cue at the post-resize position.
+        // `:72889` — the Item14 cue at the post-resize position.
         let (sx, sy) = {
             let p = &self.slots[slot];
             (p.pos.x, p.pos.y)
         };
         self.pending_proj_sounds.push((2, 14, sx, sy, 0.0, 1.0));
-        // `:71660-71678` — the 2+10+5 dust census is owned by the death-dust
+        // `:72890-72910` — the 2+10+5 dust census is owned by the death-dust
         // lane's 710 arm (`projectile_death_dust.rs`); spending it here too
         // would double the `UpdateProjectiles` stream.
     }
 
-    /// W4-d3 — `Kill()`'s boulder-family arms (`Projectile.cs:70688-70702`,
-    /// `:71192-71255`, `:74841-74968`, `:74970-74981`, `:75080-75123`), in the
+    /// W4-d3 — `Kill()`'s boulder-family arms (`Projectile.cs:71840-71854`,
+    /// `:72380-72450`, `:76369-76504`, `:76505-76518`, `:76625-76671`), in the
     /// C# body order. Kind-gated, one-shot per death (a dead slot never returns
     /// to `active`). The dust/gore/particle BODIES skip; every explicit
     /// `Main.rand` gate/settings draw stays in order (the module's G3 census).
@@ -49051,6 +50364,12 @@ fn colliding_special_arm(
                 | MOON_BOULDER | POULDER | LAVA_BOULDER | SPIDER_BOULDER | GHOULDER
                 | BOULDER_THAT_SPAWNS_PET
         ) {
+            // `:76369-76374` — `if (owner == Main.myPlayer && Main.netMode != 0)
+            // NetMessage.SendData(27, -1, -1, null, whoAmI);` at the head of
+            // the boulder death arm. Immediate `27`, outside the budget.
+            if self.slots[slot].owner == local_owner && self.death_net_mode != 0 {
+                self.slots[slot].net_sync_now = true;
+            }
             // `:74857-74876` — the per-kind death cue at `(int)position`:
             // 1048 Item16 (2,16), 1053 Item14 (2,14), 1054 NPCHit29 (3,29),
             // 1055 NPCDeath6's STYLE façade `(4,-6)` sentinel (the drain's
@@ -49465,11 +50784,16 @@ fn colliding_special_arm(
                         vx *= 0.97;
                         vy *= 0.97;
                     }
+                    // `:10943-10944` — `NewProjectile` centres the 5×5 BoneShard
+                    // box (`width = (int)(6 * 0.95f) = 5`, `:10727-10728`), so
+                    // the top-left is the centre minus the row's half-box 2.5.
+                    let (hw, hh) =
+                        proj_data(BONE_SHARD).map_or((2.5, 2.5), |d| (d.w * 0.5, d.h * 0.5));
                     let _ = self.spawn_with_data_ai_owned(
                         BONE_SHARD,
                         owner,
-                        pos.x - 3.0,
-                        pos.y - 3.0,
+                        pos.x - hw,
+                        pos.y - hh,
                         vx,
                         vy,
                         damage,
@@ -49535,22 +50859,20 @@ fn colliding_special_arm(
         }
     }
 
-    /// W4-g2 (d5 F6) — `Kill()`'s type-229 arm (`Projectile.cs:74450-74474`):
+    /// W4-g2 (d5 F6) — `Kill()`'s type-229 arm (`Projectile.cs:75948-75977`):
     /// the Partisan orb's death plays `SoundID.Item167` (every owner — the
     /// cue precedes the owner gate) and, owner-only, bursts 32 spore-cloud
-    /// children (1128, two rows of 16, `:74456-74465`). The children are
-    /// ROWLESS (the aiStyle-92 claymore cloud is another family — a
-    /// recorded follow-up, the d5 census convention): the loop is ported
-    /// VERBATIM with its 64 `Main.rand` draws KEPT in order (`:74462`:
-    /// `Next(-25, 26)` X then `Next(-45, 46)` Y per child, `num533` 0..2 ×
-    /// `num534` 0..16) so the UpdateProjectiles stream stays aligned; the
-    /// spawn itself rides `spawn_with_data_ai_owned`, whose `proj_data`
-    /// guard silently declines the rowless 1128 until its row lands (the
-    /// same seam this task closes for the 229). The velocity maths
-    /// (`num535 = num534 / 4`, `num536 = num534 % 4`, the X/Y rolls with
-    /// the `0.35 + 0.125 * (num535 + 1)` velocity weight) rides the
+    /// children (1128, two rows of 16, `:75953-75967`). The 1128 SPORE_CLOUD
+    /// row exists (33×33, aiStyle 92, data.rs:3525-3527), so all 32 children
+    /// spawn through `spawn_with_data_ai_owned`; the loop is ported VERBATIM
+    /// with its 64 `Main.rand` draws KEPT in order (`:75961-75962`:
+    /// `Next(-25, 26)` X then `Next(-45, 46)` Y per child, `num549` 0..2 ×
+    /// `num550` 0..16) so the UpdateProjectiles stream stays aligned. The
+    /// velocity maths
+    /// (`num552 = num551 / 4`, `num553 = num551 % 4`, the X/Y rolls with
+    /// the `0.35 + 0.125 * (num552 + 1)` velocity weight) rides the
     /// request so the 1128 round needs no re-derivation. The 25× dust-157
-    /// tail (`:74467-74473`) draws nothing (the plain `Dust.NewDust`
+    /// tail (`:75969-75976`) draws nothing (the plain `Dust.NewDust`
     /// overload) — skipped with the dust layer. The cue pushes straight
     /// into the pool's queue: the death hook runs AFTER the sub-step
     /// loop's `wants_sound` drain (the golf `tick.sounds` precedent).
@@ -49559,12 +50881,12 @@ fn colliding_special_arm(
         if p.kind != CHLOROPHYTE_ORB {
             return;
         }
-        // `:74452` — the death cue at `base.position` (the 6-tuple queue:
+        // `:75950` — the death cue at `base.position` (the 6-tuple queue:
         // stock volume 1.0, the merge fold).
         self.pending_proj_sounds
             .push((2, 167, p.pos.x, p.pos.y, 0.0, 1.0));
-        // `:74453-74466` (`Projectile.cs:75951`) — the owner-gated 32-child
-        // burst (`if (owner == Main.myPlayer)`).
+        // `:75951-75967` — the owner-gated 32-child burst
+        // (`if (owner == Main.myPlayer)`).
         if p.owner != local_owner {
             return;
         }
@@ -49574,19 +50896,17 @@ fn colliding_special_arm(
             for num534 in 0..16i32 {
                 let num535 = num534 / 4;
                 let num536 = num534 % 4;
-                // `:74462` — the X roll first, then the Y roll (the C#
+                // `:75961-75962` — the X roll first, then the Y roll (the C#
                 // constructor evaluates X before Y).
                 let sx = num536 as f32 - 2.0
                     + (rng.next_range(-25, 26) as f32 * 0.01
                         + vx * (0.35 + 0.125 * (num535 + 1) as f32));
                 let sy = rng.next_range(-45, 46) as f32 * 0.01;
-                // `:74463` — `NewProjectile(Center.X + num536 * 8 - 16,
-                // Center.Y, ..., 1128, 40, 0f, owner)`: the C# spawn takes
-                // the CENTRE and offsets the box (`:10943-10944`); the
-                // port's spawn takes the top-left, so the child's half-box
-                // comes off (the style-57 dispatch's `map_or` idiom — the
-                // rowless 1128 reads 0 until its row lands, and the spawn
-                // declines before the position is used either way).
+                // `:75965` — `NewProjectile(Center.X + num556, Center.Y, …,
+                // 1128, 40, 0f, owner)`: the C# spawn takes the CENTRE and
+                // offsets the box (`:10943-10944`); the port's spawn takes
+                // the top-left, so the child row's half-box comes off (16.5
+                // for the 33×33 SPORE_CLOUD row, data.rs:3525).
                 let x = cx + (num536 * 8 - 16) as f32
                     - proj_data(1128).map_or(0.0, |d| d.w) * 0.5;
                 let y = cy - proj_data(1128).map_or(0.0, |d| d.h) * 0.5;
@@ -49596,14 +50916,14 @@ fn colliding_special_arm(
     }
 
     /// W4-g82 — the coils' `Kill()` arms, kind-gated, once per death:
-    /// * the `ai[1] == 0` Dig cue (`Projectile.cs:74617-74620` for
-    ///   475/505/506, `:74681-74684` for 171 — `SoundEngine.PlaySound(0,
+    /// * the `ai[1] == 0` Dig cue (`Projectile.cs:76134-76138` for
+    ///   475/505/506, `:76199-76203` for 171 — `SoundEngine.PlaySound(0,
     ///   (int)position.X, (int)position.Y)`, the int overload's truncated
     ///   position; the dust walks sharing the chain geometry stay
     ///   skipped). Queued straight into the pool's sound queue — the
     ///   death hook runs AFTER the sub-step loop's `wants_sound` forward
     ///   (the d77 kill_tail_cue convention).
-    /// * the refund ladder (`:77572-77615`, `coil_death_drop`): one coil
+    /// * the refund ladder (`:79311-79354`, `coil_death_drop`): one coil
     ///   item back at ai1==0, `10-ai1` rope items at ai1<10, nothing at
     ///   ai1>=10. `Item.RequestNewItem` at `base.Center` — a world DROP
     ///   (not the bobber's inventory fill), queued for the world sim's
@@ -49616,7 +50936,7 @@ fn colliding_special_arm(
         if !crate::projectile_rope_coil::is_coil(p.kind) {
             return;
         }
-        // :74617-74620/:74681-74684 — the cue, position truncated.
+        // :76138/:76203 — the cue, position truncated.
         if p.ai[1] == 0.0 {
             self.pending_proj_sounds
                 .push((0, 0, p.pos.x.trunc(), p.pos.y.trunc(), 0.0, 1.0));
@@ -49632,7 +50952,7 @@ fn colliding_special_arm(
     }
 
     /// W4-d10 — the `Player.Counterweight` spawn lane's pool side
-    /// (`Player.cs:12356-12415`): the pure scan/decision lives in
+    /// (`Player.cs:12432-12491`): the pure scan/decision lives in
     /// `projectile_ai_91_100::counterweight_spawn`; the request spawns at
     /// the owner's Centre (`NewProjectile` re-centres the child's box —
     /// the ghost-twin dispatch convention). Draw-free, `InheritSource`
@@ -49691,29 +51011,30 @@ fn colliding_special_arm(
     ///   window `0 <= ai[0] < 60 && ai[1] != -1`, `:15447-15450` the 452's
     ///   `ai[0] < 2` warm-up) then the plain rectangle overlap
     ///   (`:15888` — no other `Colliding` arm names these kinds/styles).
-    /// - `:14820-14821`: the hit direction from the centre compare — the
-    ///   port's `hurt` derives it from `from_x` (the blast centre).
-    /// - `:14822`: the hit direction from the centre compare — the port's
-    ///   `hurt` derives it from `from_x` (the blast centre) — then
+    /// - `:14820-14822`: the hit direction from the centre compare — the
+    ///   port's `hurt` derives it from `from_x` (the blast centre) — then
     ///   `CanParryAgainst(player.Hitbox, Hitbox, velocity)` (c1705): a live
     ///   parry window facing the moving blast eats the hit (no `DamageVar`
     ///   draw, no `Hurt`) and only the unconditional `if (true)` tail runs.
-    ///   The 1091 heal arm names an unported kind. `SpawnHitVisuals`
+    ///   The 1091 heal arm (`:14825-14829`, `Heal(80)` + forced parry) is
+    ///   wired on the no-lightning/more-lightning seed. `SpawnHitVisuals`
     ///   (`:14397-14430`) names 916/1091/1093/1112 only — a no-op here, no
     ///   draws.
     /// - `:14831`: `DamageVar(damage, -Main.player[owner].luck)` — the
     ///   owner-255 dummy player's luck is 0; an owned shot reads the local
     ///   player's luck (the `damage_pve` convention).
-    /// - `:14832-14848`: the banner effect (`bannerIdToRespondTo` — no
-    ///   port field), `resistCold && coldDamage` (no port fields) and the
-    ///   `deadMansSweater && trap` cap (no port field; these kinds are not
-    ///   traps) are SKIPPED; the `!reflected` gate scales by
-    ///   `hostileDamageScaling.Sample(Difficulty)` (c1695: the C#
-    ///   `if (!reflected)` wraps the sample, `:14842-14845`)
-    ///   (`GameDifficultyData.cs:85`: Journey 0.5→0.5, Master 3→3 — the
-    ///   identity line on [0.5, 3], so the sample IS the difficulty; the
-    ///   port's difficulty mirror is `buffs.expert_mode` → 2, else 1 —
-    ///   journey/master/legendary unported, recorded), then `num3 *= 2`.
+    /// - `:14832-14848`: the placed banner's DamageReceived sample
+    ///   (`bannerIdToRespondTo` → `banner_buff_for`, `:14832-14835`) and the
+    ///   Warmth `resistCold && coldDamage` 30% cut (`COLD_DAMAGE_KINDS`,
+    ///   `:14838-14841`) are applied; only the `deadMansSweater && trap` cap
+    ///   (`:14848-14852`) is absent here (these death-blast kinds are not
+    ///   traps; the halve+cap lives on the `damage_player` path). The
+    ///   `!reflected` gate scales by `hostileDamageScaling.Sample(Difficulty)`
+    ///   (c1695: the C# `if (!reflected)` wraps the sample, `:14842-14845`)
+    ///   via `evp_world_difficulty` + `evp_damage_scaling`
+    ///   (`DataStructures/GameDifficultyData.cs:67`: Journey 0.5→0.5,
+    ///   Master 3→3 — the identity line on [0.5, 3], clamped at 3 above
+    ///   Master), then `num3 *= 2`.
     /// - `:14850-14861`: the 961 damage-decay arm names an unported kind.
     /// - `:14862-14871`: `Hurt(ByProjectile(-1, whoAmI), num4, dir, pvp:
     ///   false, Crit: false, num, dodgeable)` — the cooldown counter rides
@@ -49785,10 +51106,16 @@ fn colliding_special_arm(
         // window facing the moving blast eats the hit whole (no `DamageVar`
         // draw, no `Hurt`); the `if (true)` tail (`:14881-14899`) still runs
         // on a parried contact (c1705).
-        let parried = {
+        let mut parried = {
             let enemy_cx = p.pos.x as i32 + p.w as i32 / 2;
             player.can_parry_against(enemy_cx, p.vel.x, p.vel.y)
         };
+        // `Projectile.cs:14825-14829` — the 1091 secret-seed `Heal(80)` +
+        // forced-parry arm (same as the live-contact path).
+        if p.kind == STORM_LIGHTNING && self.no_lightning_seed && self.more_lightning_seed {
+            player.heal(80);
+            parried = true;
+        }
         if parried {
             self.evp_pen_tail(slot);
             return;
@@ -49816,15 +51143,15 @@ fn colliding_special_arm(
         if player.buffs.resist_cold && COLD_DAMAGE_KINDS.contains(&p.kind) {
             dmg = (dmg as f32 * 0.7) as i32;
         }
-        // `:14842` — `hostileDamageScaling.Sample(Difficulty)`: the identity
-        // line on [0.5, 3] (`GameDifficultyData.cs:85`), the port's
-        // difficulty mirror is the expert flag (2) vs classic (1).
+        // `:14842` — `hostileDamageScaling.Sample(Difficulty)`: sampled at
+        // `Main.Difficulty` (`GameDifficultyData.cs:67`/`:77`; 1091's
+        // `SetDefaults` swaps to `LightningPlayerDamageScaling`, `:10239`).
         // `:14842-14845` - `if (!reflected) { num3 = (int)((float)num3 *
         // hostileDamageScaling.Sample(Main.Difficulty)); }` (c1695): a
         // reflected shot never takes the difficulty multiplier.
         if !p.reflected {
-            let difficulty = if player.buffs.expert_mode { 2.0 } else { 1.0 };
-            dmg = (dmg as f32 * difficulty) as i32;
+            let difficulty = self.evp_world_difficulty(player);
+            dmg = (dmg as f32 * Self::evp_damage_scaling(p.kind, difficulty)) as i32;
         }
         // `:14844` — the EVP double.
         dmg *= 2;
@@ -49853,9 +51180,17 @@ fn colliding_special_arm(
             false,
         );
         // `Projectile.cs:14872-14875` — `if (Hurt(..) > 0.0 && !dead)
-        // StatusPlayer(player);` (F043 c1696: full StatusPlayer port).
-        if landed && !player.dead {
+        // StatusPlayer(player);` (F043 c1696: full StatusPlayer port). As in
+        // `damage_player`, Rust's Hurt leaves `dead` false until the NPC
+        // phase on a lethal hit, so `hp > 0` is the surviving-player gate.
+        if landed && !player.dead && player.hp > 0 {
             self.status_player_evp(slot, player, rng);
+        }
+        // `Projectile.cs:14876-14883` — the `if (trap)` tail inside
+        // `if (!flag2)` (ungated by the Hurt result): arm `trapDebuffSource`
+        // for the WATCH_YOUR_STEP death pipeline.
+        if p.trap {
+            player.trap_debuff_source = true;
         }
         // `:14850-14899` — `Damage_EVP`'s post-hit state tail (the 961
         // decay, the 435/436/437/682 spends, 681's detonation).
@@ -51109,6 +52444,9 @@ fn colliding_special_arm(
                 }
                 resize(&mut self.slots[slot], 96.0);
                 self.damage_pve_boxed_player(slot, npcs, dolls, rng, luck, player.as_deref_mut());
+                // c16015 — `Damage()` (`:12451-12460`) runs `Damage_EVP` after the
+                // PVE half; 240 is hostile and not in `SkipDamage_EVP`.
+                self.damage_evp_boxed(slot, player.as_deref_mut(), rng, local_owner);
             }
             // `Projectile.cs:75296-75322` — the 1037 MeteorWhipMeteor /
             // 1049 MeteorStormMeteor kill: `(int)(192*scale)` resize with
@@ -51118,6 +52456,12 @@ fn colliding_special_arm(
             // rings (`:75323-75358`) are the death-dust lane's
             // (`cursed_flame_death`), drawn once.
             1037 | 1049 => {
+                // `:75298-75301` — `if (owner == Main.myPlayer && Main.netMode
+                // != 0) NetMessage.SendData(27, -1, -1, null, whoAmI);` before
+                // the resize/Damage. Immediate `27`, outside the budget.
+                if self.slots[slot].owner == local_owner && self.death_net_mode != 0 {
+                    self.slots[slot].net_sync_now = true;
+                }
                 let p = &mut self.slots[slot];
                 p.pos.x += (p.w as i32 / 2) as f32;
                 p.pos.y += (p.h as i32 / 2) as f32;
@@ -51226,14 +52570,14 @@ fn colliding_special_arm(
                     );
                 }
             }
-            784 | 903 | 787 | 904 | 790 | 905 | 799 | 906 | 910 | 911 => {
+            784..=792 | 799..=801 | 805..=807 | 810 | 903..=906 | 910 | 911 => {
                 if let Some(g) = self.gore_pool.as_mut() {
                     crate::projectile_gore_m::fluid_bomb_gores(
                         &self.slots[slot], g, rng, world,
                     );
                 }
             }
-            793 | 809 => {
+            793..=798 | 808 | 809 => {
                 if let Some(g) = self.gore_pool.as_mut() {
                     crate::projectile_gore_m::bomb_bundle_gores(
                         &self.slots[slot], g, rng, world,
@@ -51267,11 +52611,15 @@ fn colliding_special_arm(
                 }
             }
             139..=144 | 340 | 341 => {
+                // c16024 — the C# arm resizes to 80×80 for the gore block
+                // (`:79901-79904`), then shrinks to 10×10 (`:79951-79956`).
+                resize(&mut self.slots[slot], 80.0);
                 if let Some(g) = self.gore_pool.as_mut() {
                     crate::projectile_gore_n::sticky_bomb_gores(
                         &self.slots[slot], g, rng, world,
                     );
                 }
+                resize(&mut self.slots[slot], 10.0);
             }
             773 => {
                 // `:79958-80077` — the scarab bomb: `Resize(80, 80)`, the dust
@@ -51403,7 +52751,7 @@ fn colliding_special_arm(
                     p.pos.y -= (p.h as i32 / 2) as f32;
                     // `Damage()`'s head (`:12446-12448`): the `CutTiles` cut
                     // runs on the resized 64x64 box before the PVE walk (c15562).
-                    self.damage_cut_tiles(world, slot, None, player.as_deref());
+                    self.damage_cut_tiles(world, slot, None, player.as_deref(), rng);
                     self.damage_pve_boxed_player(slot, npcs, dolls, rng, luck, player.as_deref_mut());
                 }
             }
@@ -52303,7 +53651,7 @@ fn colliding_special_arm(
             1037 | 1049 => Some((2, 89, x, y, 0.0)),
             // `:74754` — the 1124 BoneShard's Dig thud (the play precedes
             // the 5-dust census; the row rides d78's pushed tip `cbae0aa3`,
-            // data.rs:3302, `BONE_SHARD`: 6x6, aiStyle 1).
+            // data.rs:6443, `BONE_SHARD`: 5x5 (6×6 × scale 0.95), aiStyle 1).
             1124 => Some((0, 0, x, y, 0.0)),
             // `:74859` — the 1048 Poulder's Item16 (the `!projPet`
             // boulder chain's int-position play; the row rides d3's
@@ -54288,6 +55636,14 @@ fn colliding_special_arm(
         self.remix_world = world
             .seeds
             .contains(tr_core::seeds::SeedFlags::REMIX);
+        // `Main.noLightningSeed` / `Main.moreLightningSeed` for the 1091
+        // `Damage_EVP` `Heal(80)` + forced-parry arm (`Projectile.cs:14825-14829`).
+        self.no_lightning_seed = world
+            .micro_seeds
+            .contains(tr_core::seeds::MicroSeedFlags::NO_LIGHTNING);
+        self.more_lightning_seed = world
+            .micro_seeds
+            .contains(tr_core::seeds::MicroSeedFlags::MORE_LIGHTNING);
         self.update_count += 1;
         // `Main.PreUpdateAllProjectiles` (`Main.cs:17535-17539`, called from
         // `UpdateWorld_Projectiles` `:18001` BEFORE the 1000-slot walk): the
@@ -61672,6 +63028,9 @@ fn colliding_special_arm(
                                 &mut self.slots[i],
                                 world,
                                 rng,
+                                dust,
+                                dust_ctx,
+                                self.disco,
                             );
                             self.slots[i].kill_step(world, rng);
                         }
@@ -61685,6 +63044,9 @@ fn colliding_special_arm(
                                     &o,
                                     local_owner,
                                     rng,
+                                    world,
+                                    dust,
+                                    dust_ctx,
                                 );
                                 self.pending_dd2_writes
                                     .push((tick.held_proj, tick.reuse_delay));
@@ -61726,7 +63088,10 @@ fn colliding_special_arm(
                         143 => {
                             crate::projectile_ai_dd2::ai_monk_staff_t2_ghast(
                                 &mut self.slots[i],
+                                world,
                                 rng,
+                                dust,
+                                dust_ctx,
                             );
                             self.slots[i].kill_step(world, rng);
                         }
@@ -61741,6 +63106,8 @@ fn colliding_special_arm(
                                     world,
                                     rng,
                                     &mut shakes,
+                                    dust,
+                                    dust_ctx,
                                 );
                                 for s in &mut shakes {
                                     s.slot = i;
@@ -62071,7 +63438,7 @@ fn colliding_special_arm(
                             for (tx, ty) in digs {
                                 self.digtoise_digs.push((i, tx, ty));
                             }
-                            self.digtoise_move(i, world);
+                            self.digtoise_move(i, world, rng, local_owner);
                         }
                         // W4-d21 -- aiStyle 205: the RC car (1105).
                         205 => {
@@ -62086,7 +63453,7 @@ fn colliding_special_arm(
                                 dust,
                                 dust_ctx,
                             );
-                            self.rc_car_move(i, world);
+                            self.rc_car_move(i, world, rng, local_owner);
                         }
                         // W4-d21 -- aiStyle 208: the Glacier Fang shot (1115).
                         208 => {
@@ -62346,7 +63713,7 @@ fn colliding_special_arm(
                 // and `AutomaticallyChangesDirection` (`:17026`). The Beach
                 // Ball's move half therefore lives here, after the wet state.
                 if self.slots[i].kind == BEACH_BALL {
-                    self.beach_ball_move(i, world);
+                    self.beach_ball_move(i, world, rng);
                     self.slots[i].direction =
                         if self.slots[i].vel.x < 0.0 { -1 } else { 1 };
                 }
@@ -62568,7 +63935,7 @@ fn colliding_special_arm(
                 // the death hook instead; the helper owns the
                 // `CanCutTiles`/friendly/minion/type gate.
                 if self.slots[i].active && self.slots[i].owner == local_owner {
-                    self.damage_cut_tiles(world, i, owner, player.as_deref());
+                    self.damage_cut_tiles(world, i, owner, player.as_deref(), rng);
                 }
                 if self.slots[i].active && self.slots[i].owner == local_owner {
                     self.damage_pve_dust(world, i, npcs, Some(flail_inputs), owner, player.as_deref_mut(), rng, Some((&mut *dust, dust_ctx)));
@@ -70868,7 +72235,10 @@ mod tests {
         };
         assert_eq!(run_281(0.0, false), (0, 0), "281 ai[1]=0: flag false, no draw");
         assert_eq!(run_281(1.0, false).0, 40, "281 ai[1]=1: myPlayer 0 lands (:14802)");
-        assert_eq!(run_281(0.0, true).0, 40, "getGoodWorld forces the 281 flag true (:14806)");
+        // getGoodWorld (For the Worthy) bumps `Main.Difficulty` to 2
+        // (`Main.cs:2901-2923`), so the EVP scale samples 2 (`:14842`):
+        // 20 x 2 x 2 = 80.
+        assert_eq!(run_281(0.0, true).0, 80, "getGoodWorld forces the 281 flag true (:14806) and lifts Difficulty to 2");
         // 1073 / 1078: the npcTypeNoAggro[1] / spaceGun refusals.
         let run_kind = |kind: u16, no_aggro: bool, space_gun: bool| {
             let mut player = mk_player();
@@ -73205,6 +74575,37 @@ mod arrow_tests {
             (cx - 1622.0).abs() < 1e-3 && (cy - 422.0).abs() < 1e-3,
             "base.Center at the AI Kill point"
         );
+    }
+
+    /// p00586 c15951/c15953 — a wet Beach Ball with zero velocity on entry
+    /// kills in the `:27317` arm; the wet `:27350` arm later runs on the now
+    /// inactive slot, and C# `Kill()` returns on `!active` (`:71769-71772`),
+    /// so the 859 return is queued exactly once.
+    #[test]
+    fn f291_beach_ball_wet_zero_velocity_returns_the_item_once() {
+        let mut w = World::new("t".into(), 300, 200);
+        let mut pool = ProjectilePool::new();
+        let ball = pool
+            .spawn_with_data(BEACH_BALL, 1600.0, 400.0, 0.0, 0.0, 0, 0.0)
+            .unwrap();
+        pool.slots_mut()[ball].wet = true;
+        let mut npcs: Vec<Npc> = Vec::new();
+        pool.update(
+            &mut w,
+            &mut npcs,
+            None,
+            None,
+            None,
+            YoyoInputs::default(),
+            FlailInputs::default(),
+            &mut tr_core::tile_light::FastRandom::new(7),
+            0,
+            true,
+        );
+        assert!(!pool.slots()[ball].active, "the zero-velocity kill (`:27317`)");
+        let drops = pool.drain_death_drops();
+        assert_eq!(drops.len(), 1, "one Beach Ball return request, not two");
+        assert_eq!((drops[0].0, drops[0].1), (859, 1));
     }
 
     /// c1703 — the LIVE `Kill()` tail cue map (`kill_tail_cue_t3`, run by the
@@ -99435,7 +100836,7 @@ mod s1_p_i25_dragon_tests {
         }
     }
 
-    /// The owner-inactive kill (`:42831-42835`): no player в†’ dead slot with
+    /// The owner-inactive kill (`:43568-43572`): no player в†’ dead slot with
     /// `timeLeft` untouched (the C# writes only `active = false`), and the
     /// kill runs AHEAD of the chain block (no gate draw).
     #[test]
@@ -99464,7 +100865,7 @@ mod s1_p_i25_dragon_tests {
         assert!(rng.draws.is_empty(), "the kill precedes the gate draw");
     }
 
-    /// The head's hover steering (`:42930-42965`): 300 px right of the
+    /// The head's hover steering (`:43683-43719`): 300 px right of the
     /// owner, no NPC вЂ” the 0.2 ladder rung, the X gate fires (300 > 20),
     /// the Y gate rests (0 в‰¤ 10), the в€’0.1 lift, no clamp. The pin drops
     /// timeLeft to 2 (the tail decrements to 1), the fade runs 255 в†’ 213,
@@ -99517,10 +100918,10 @@ mod s1_p_i25_dragon_tests {
         assert_eq!(rng.floats, 0);
     }
 
-    /// The head's chase steering (`:42901-42928`): an NPC 100 px ahead вЂ”
+    /// The head's chase steering (`:43654-43682`): an NPC 100 px ahead вЂ”
     /// the <300 ladder rung 0.8, the size gate passes, the 0.8В·1.5 accel,
     /// the forward dot skips the damp, no clamp. The scan keeps the LAST
-    /// eligible NPC (`:42890-42897` вЂ” no break).
+    /// eligible NPC (`:43639-43651` вЂ” no break).
     #[test]
     fn s1_p_i25_the_head_chases_the_scanned_target() {
         let mut w = world();
@@ -99693,7 +101094,7 @@ mod s1_p_i25_dragon_tests {
         assert_eq!(pool.slots()[head].local_ai[1], 5.0, "no backlink stamp");
     }
 
-    /// The scale growth (`:42974-42978`): the counter (written by the
+    /// The scale growth (`:43727-43731`): the counter (written by the
     /// segments) clamps 0..50 and feeds 1 + nВ·0.01; the box truncates вЂ”
     /// counter 10 в†’ scale 1.1 в†’ (int)(30В·1.1) = 33, centre kept.
     #[test]
@@ -106622,6 +108023,30 @@ mod w4_a9_bat_of_light_tests_extra {
         assert!((c.y - 349.0).abs() < 0.01, "381 − 32 = 349 (:51616): {c}");
         assert!(rng.draws.is_empty(), "the glide draws nothing");
     }
+
+    /// p00586 c15946 — the Empress Blade (946) light: `AI_156_GetColor`
+    /// returns `Color.Transparent` = (255,255,255,0) and `ToVector3()`
+    /// ignores alpha, so `CastLightOpen` adds white (1,1,1), not (0,0,0).
+    #[test]
+    fn w4_a9_the_empress_blade_casts_white_light() {
+        let mut w = world();
+        let mut p = owner(&w);
+        p.empress_blade = true;
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(946, 0, 405.0, 316.0, 0.0, 0.0, 40, 0.0, 0.0, 0.0)
+            .unwrap();
+        let (bcx, bcy) = pool.slots()[slot].center();
+        let mut npcs: Vec<Npc> = Vec::new();
+        let mut rng = GateRng { draws: Vec::new() };
+        tick(&mut pool, &mut w, &mut p, &mut npcs, &mut rng);
+        let lights = pool.drain_ai_lights();
+        assert_eq!(
+            lights,
+            vec![((bcx as i32) >> 4, (bcy as i32) >> 4, [1.0, 1.0, 1.0])],
+            ":52452-52454/:52472 — Color.Transparent.ToVector3() == (1,1,1)"
+        );
+    }
 }
 
 
@@ -110823,6 +112248,44 @@ mod w4_g3_doc_sweep_proj_hooks_tests_extra {
         };
         pool.evp_pen_tail(0);
         assert_eq!(pool.slots[0].time_left, 0, "the goblin bomb detonates");
+    }
+
+    /// p00585 — the EVP difficulty curves (`GameDifficultyData.cs:67`/`:77`)
+    /// and the trap tail (`Projectile.cs:14876-14883`): 1091 samples
+    /// LightningPlayerDamageScaling, every other kind
+    /// HostileProjectileDamageMultiplier; a trap contact arms
+    /// `trapDebuffSource`.
+    #[test]
+    fn p00585_evp_difficulty_curves_and_trap_tail() {
+        for (d, want) in [(0.5f32, 0.04f32), (1.0, 0.08), (2.0, 0.16), (3.0, 0.24), (4.0, 0.4), (6.0, 0.4)] {
+            let got = ProjectilePool::lightning_player_damage_scaling(d);
+            assert!((got - want).abs() < 1e-6, "1091 curve at {d}: {got} vs {want}");
+        }
+        for (d, want) in [(0.5f32, 0.5f32), (1.0, 1.0), (2.0, 2.0), (3.0, 3.0), (4.0, 3.0)] {
+            assert!((ProjectilePool::evp_damage_scaling(100, d) - want).abs() < 1e-6, "hostile curve at {d}");
+        }
+        let w = ground();
+        let mut player = crate::player::Player::spawn(&w);
+        player.immune = false;
+        player.immune_time = 0;
+        player.hurt_cd = 0.0;
+        let (pcx, pcy) = player.center();
+        let mut pool = ProjectilePool::new();
+        pool.slots[0] = Projectile {
+            active: true,
+            kind: 100,
+            friendly: false,
+            hostile: true,
+            trap: true,
+            damage: 10,
+            w: 20.0,
+            h: 20.0,
+            pos: Vec2::new(pcx - 10.0, pcy - 10.0),
+            ..Default::default()
+        };
+        let mut rng = tr_core::tile_light::FastRandom::new(7);
+        pool.damage_player(0, Some(&mut player), &mut rng, 0);
+        assert!(player.trap_debuff_source, "trap contact arms trapDebuffSource (:14876-14878)");
     }
 }
 
@@ -117969,6 +119432,7 @@ mod f089_audit_fixes_tests {
                 w.tiles[i].liquid = 255;
             }
         }
+        let mut rng = tr_core::UnifiedRandom::default();
         for kind in [DIGTOISE, REMOTE_CONTROL_CAR] {
             let mut pool = ProjectilePool::new();
             let slot = pool
@@ -117976,9 +119440,9 @@ mod f089_audit_fixes_tests {
                 .unwrap();
             let x0 = pool.slots()[slot].pos.x;
             if kind == DIGTOISE {
-                pool.digtoise_move(slot, &w);
+                pool.digtoise_move(slot, &mut w, &mut rng, 0);
             } else {
-                pool.rc_car_move(slot, &w);
+                pool.rc_car_move(slot, &mut w, &mut rng, 0);
             }
             let p = &pool.slots()[slot];
             assert!(p.wet, "kind {kind}: probe_wet sets the wet flag");
@@ -121317,7 +122781,7 @@ mod f346_audit_fixes_tests {
                 trap,
                 ..Default::default()
             };
-            pool.damage_cut_tiles(&mut w, 0, None, Some(&pl));
+            pool.damage_cut_tiles(&mut w, 0, None, Some(&pl), &mut tr_core::UnifiedRandom::new(1));
             (tile_active(&w, 10, 10), tile_active(&w, 11, 10))
         };
         // No accessory: both cells cut (the pre-fix baseline).
@@ -121360,7 +122824,7 @@ mod f346_audit_fixes_tests {
                 local_ai: [0.0, local_ai1, 0.0],
                 ..Default::default()
             };
-            pool.damage_cut_tiles(&mut w, 0, None, Some(&pl));
+            pool.damage_cut_tiles(&mut w, 0, None, Some(&pl), &mut tr_core::UnifiedRandom::new(1));
             !tile_active(&w, 10, 10)
         };
         assert!(!run(0.0, 0.0), "held flail tick 0: no cut (`:12394`)");

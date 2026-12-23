@@ -14767,10 +14767,24 @@ impl App {
         // too, so the queue cannot grow); the gone-key loop routes those keys
         // through `despawn_sync` (the silent NaN `29` body).
         let despawned = self.projectiles.take_despawned_keys();
+        // c2649 — drain the AI-moment immediate `27` requests (`net_sync_now`):
+        // the C# sites (`Projectile.cs:23935`, `:53373`, `:58784`, `:75300`,
+        // `:76373`) call `NetMessage.SendData(27)` inline, OUTSIDE the `netSpam`
+        // budget. The pool arms the flag under the site's own `owner ==
+        // Main.myPlayer` / `netMode != 0` gate; `sync_now` applies only
+        // `SendData`'s `netMode == 0` return and never touches the budget. Take
+        // the list every step (SP too) so single-player flags cannot leak into
+        // a later online step.
+        let sync_now_slots = self.projectiles.take_sync_now_slots();
         if net_mode == 0 {
             return; // `NetMessage.cs:83-86` — SendData's netMode gate.
         }
         let local = self.local_id as u8;
+        for slot in sync_now_slots {
+            if let Some(send) = self.proj_sync.sync_now(&self.projectiles, slot, net_mode) {
+                self.net_proj_outbox.push(send);
+            }
+        }
         // Snapshot this machine's OWN bodies + detect spawns / changes. The
         // owner gate matches `Projectile.cs:17210` (and the old diff's scope):
         // the server-owned hostile shots (owner 255) are a recorded follow-up —

@@ -982,7 +982,7 @@ impl Wiring {
     /// timers re-`TripWire` themselves on their period and expire off the
     /// queue (flipping the 411 lamp pair when they do).
     pub fn update(&mut self, world: &mut World) {
-        self.update_engine(world, None);
+        self.update_engine(world, &mut |w: &mut Wiring, ev| w.teleport_events.push(ev));
     }
 
     /// [`Self::update`] with the synchronous `Wiring.Teleport` entity hook
@@ -991,10 +991,14 @@ impl Wiring {
     /// `LogicGatePass` re-trips and the later mechs of this `UpdateMech` pass
     /// read the moved boxes.
     pub fn update_with_teleport_hook(&mut self, world: &mut World, hook: TeleportHook<'_>) {
-        self.update_engine(world, Some(hook));
+        self.update_engine(world, hook);
     }
 
-    fn update_engine(&mut self, world: &mut World, mut hook: Option<TeleportHook<'_>>) {
+    fn update_engine(
+        &mut self,
+        world: &mut World,
+        hook: &mut dyn FnMut(&mut Wiring, ((f32, f32), (f32, f32), bool)),
+    ) {
         self.cannon_cooldown = (self.cannon_cooldown - 1).max(0);
         self.bunny_cannon_cooldown = (self.bunny_cannon_cooldown - 1).max(0);
         self.snowball_cannon_cooldown = (self.snowball_cannon_cooldown - 1).max(0);
@@ -1054,14 +1058,7 @@ impl Wiring {
                     // therefore never trips.
                     if period != 0 && time % period == 0 {
                         self.set_mech_time(num, 18000);
-                        self.trip_wire_hook(
-                            world,
-                            mech.x,
-                            mech.y,
-                            1,
-                            1,
-                            hook.as_mut().map(|h| &mut **h),
-                        );
+                        self.trip_wire_hook(world, mech.x, mech.y, 1, 1, hook);
                     }
                 }
             }
@@ -1309,7 +1306,12 @@ impl Wiring {
     /// draw rides the caller's stream, so the app plays them (S1-E-21i).
     /// The mine (210) and the geyser (443) are silent (`:288-295`).
     pub fn hit_switch(&mut self, world: &mut World, i: i32, j: i32) {
-        self.hit_switch_hook(world, i, j, None);
+        self.hit_switch_hook(
+            world,
+            i,
+            j,
+            &mut |w: &mut Wiring, ev| w.teleport_events.push(ev),
+        );
     }
 
     fn hit_switch_hook(
@@ -1317,7 +1319,7 @@ impl Wiring {
         world: &mut World,
         i: i32,
         j: i32,
-        mut hook: Option<TeleportHook<'_>>,
+        hook: &mut dyn FnMut(&mut Wiring, ((f32, f32), (f32, f32), bool)),
     ) {
         if !world.in_bounds(i, j) {
             return;
@@ -1331,18 +1333,18 @@ impl Wiring {
         // The standard switches/levers/plates: a 1×1 trip (`:265-272`).
         if matches!(kind, 135 | 314 | 423 | 428 | 442 | 476) {
             self.sound_cues.push(SoundCue::SwitchClick(i * 16, j * 16)); // `PlaySound(28)` `:267`
-            self.trip_wire_hook(world, i, j, 1, 1, hook.as_mut().map(|h| &mut **h));
+            self.trip_wire_hook(world, i, j, 1, 1, hook);
         } else if kind == 440 {
             // The wide switch: a 3×3 trip (`:274-277`). The click's position
             // is the device's far corner (`:272`: `i * 16 + 16, j * 16 + 16`).
             self.sound_cues.push(SoundCue::SwitchClick(i * 16 + 16, j * 16 + 16));
-            self.trip_wire_hook(world, i, j, 3, 3, hook.as_mut().map(|h| &mut **h));
+            self.trip_wire_hook(world, i, j, 3, 3, hook);
         } else if kind == 136 {
             // The lever toggles its frame and trips (`:279-288`).
             let next = if frame_y == 0 { 18 } else { 0 };
             world.set_tile_frame_y(i, j, next);
             self.sound_cues.push(SoundCue::SwitchClick(i * 16, j * 16)); // `:285`
-            self.trip_wire_hook(world, i, j, 1, 1, hook.as_mut().map(|h| &mut **h));
+            self.trip_wire_hook(world, i, j, 1, 1, hook);
         } else if kind == 144 {
             // The timer arms a 18000-tick cooldown when switched on (`:293`).
             if frame_y == 0 {
@@ -1363,12 +1365,12 @@ impl Wiring {
             // (`:323`), not the corner.
             let (num, num2) = corner_from_frame(frame_x, frame_y, i, j);
             self.sound_cues.push(SoundCue::SwitchClick(i * 16, j * 16));
-            self.trip_wire_hook(world, num, num2, 2, 2, hook.as_mut().map(|h| &mut **h));
+            self.trip_wire_hook(world, num, num2, 2, 2, hook);
         } else if kind == 467 && frame_x / 36 == 4 {
             // The large gem lock's trigger variant (`:317-330`).
             let (num, num2) = corner_from_frame(frame_x, frame_y, i, j);
             self.sound_cues.push(SoundCue::SwitchClick(i * 16, j * 16)); // `:339`
-            self.trip_wire_hook(world, num, num2, 2, 2, hook.as_mut().map(|h| &mut **h));
+            self.trip_wire_hook(world, num, num2, 2, 2, hook);
         } else if kind == 210 {
             // The land mine explodes through the switch too (`:288-291`).
             self.explode_mine(world, i, j);
@@ -1421,7 +1423,7 @@ impl Wiring {
             check_2x2_lever(world, num6, num7, &mut drops, self.rand_mut());
             self.push_actuation_drops(drops);
             self.sound_cues.push(SoundCue::SwitchClick(i * 16, j * 16)); // `PlaySound(28)` `:375`
-            self.trip_wire_hook(world, num6, num7, 2, 2, hook.as_mut().map(|h| &mut **h)); // `:368`
+            self.trip_wire_hook(world, num6, num7, 2, 2, hook); // `:368`
         }
     }
 
@@ -1430,7 +1432,14 @@ impl Wiring {
     /// collection, the `Teleport()` call per registered pair, the pixel-box
     /// pass and the logic-gate pass.
     pub fn trip_wire(&mut self, world: &mut World, left: i32, top: i32, width: i32, height: i32) {
-        self.trip_wire_hook(world, left, top, width, height, None);
+        self.trip_wire_hook(
+            world,
+            left,
+            top,
+            width,
+            height,
+            &mut |w: &mut Wiring, ev| w.teleport_events.push(ev),
+        );
     }
 
     /// [`Self::trip_wire`] with the synchronous `Wiring.Teleport` entity hook
@@ -1446,7 +1455,7 @@ impl Wiring {
         height: i32,
         hook: TeleportHook<'_>,
     ) {
-        self.trip_wire_hook(world, left, top, width, height, Some(hook));
+        self.trip_wire_hook(world, left, top, width, height, hook);
     }
 
     fn trip_wire_hook(
@@ -1456,7 +1465,7 @@ impl Wiring {
         top: i32,
         width: i32,
         height: i32,
-        mut hook: Option<TeleportHook<'_>>,
+        hook: &mut dyn FnMut(&mut Wiring, ((f32, f32), (f32, f32), bool)),
     ) {
         // `if (Main.netMode == 1) { return; }` (`Wiring.cs:527-530`): the
         // client replays the 59 frame/sound only, never the flood.
@@ -1480,7 +1489,7 @@ impl Wiring {
                 width,
                 height,
                 color,
-                hook.as_mut().map(|h| &mut **h),
+                hook,
             );
             pairs[pass] = (self.teleport[0], self.teleport[1]);
         }
@@ -1491,11 +1500,7 @@ impl Wiring {
         for pair in pairs {
             if pair.0 .0 >= 0.0 && pair.1 .0 >= 0.0 {
                 if let Some(event) = self.teleport(world, pair.0, pair.1) {
-                    if let Some(h) = hook.as_mut() {
-                        h(self, event);
-                    } else {
-                        self.teleport_events.push(event);
-                    }
+                    hook(self, event);
                 }
             }
         }
@@ -1503,7 +1508,7 @@ impl Wiring {
         // port used to run it before — research-23 D3), then
         // `Wiring.LogicGatePass()` (`:665`).
         self.pixel_box_pass(world);
-        self.logic_gate_pass_hook(world, hook.as_mut().map(|h| &mut **h));
+        self.logic_gate_pass_hook(world, hook);
     }
 
     /// `Wiring.PixelBoxPass` (`Wiring.cs:666-678`): the pixel-box tiles
@@ -3171,7 +3176,7 @@ impl Wiring {
                         key.1,
                         1,
                         1,
-                        hook.as_mut().map(|h| &mut **h),
+                        hook,
                     );
                     self.gates_next.pop_front();
                 }
@@ -3366,7 +3371,7 @@ impl Wiring {
         // `HitWire` pops from the front (`DoubleStack.PopFront`) — BFS.
         while let Some(((x, y), dir)) = next.pop_front() {
             if !self.skip.contains(&(x, y)) {
-                self.hit_wire_single_hook(world, x, y, hook.as_mut().map(|h| &mut **h));
+                self.hit_wire_single_hook(world, x, y, hook);
             }
             for (j, (dx, dy)) in [(0, (0, 1)), (1, (0, -1)), (2, (1, 0)), (3, (-1, 0))] {
                 let nx = x + dx;
@@ -3510,7 +3515,7 @@ impl Wiring {
             // `SquareTileFrame` wake (`:1014`) — the port's object-cascade
             // slice, drops queued like the actuation cascade's.
             144 => {
-                self.hit_switch_hook(world, i, j, hook.as_mut().map(|h| &mut **h));
+                self.hit_switch_hook(world, i, j, hook);
                 let drops = crate::edit::square_tile_frame_default(world, i, j, self.rand_mut());
                 self.push_actuation_drops(drops);
             }

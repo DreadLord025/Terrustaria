@@ -2280,9 +2280,12 @@ fn cactus_frame_of(world: &World, i: i32, j: i32) -> Option<(i16, i16)> {
 }
 
 /// [`frame_of`] with the caller's `frameNumber` variant — the roll-vs-read
-/// split the C# makes at `WorldGen.cs:83214-83223`.
+/// split the C# makes at `WorldGen.cs:83214-83223`. Reads the live
+/// `Main.ShouldShowInvisibleBlocksAndWalls()` mirror (`:86351`, see
+/// [`set_show_invisible_blocks_and_walls`]) so every production path —
+/// `frame_world`, the growth tails, `frame_of` — matches the C# static read.
 pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option<(i16, i16)> {
-    frame_of_variant_with_show_invisible(world, x, y, variant, false)
+    frame_of_variant_with_show_invisible(world, x, y, variant, show_invisible_blocks_and_walls())
 }
 
 /// [`frame_of`] with `Main.ShouldShowInvisibleBlocksAndWalls()` threaded
@@ -2828,15 +2831,16 @@ fn wall_frame_of_variant(
 
 /// `Framing.WallFrame(i, j)` with `resetFrame: false` (`Framing.cs:399`) — the
 /// stored `wallFrameNumber` variant is reused. `None` when there is no wall.
-/// `Main.ShouldShowInvisibleBlocksAndWalls()` is read as false here; see
-/// [`wall_frame_of_showing_invisible`] for the echo-monolith mask.
+/// Reads the live `Main.ShouldShowInvisibleBlocksAndWalls()` mirror
+/// (`Framing.cs:344`, see [`set_show_invisible_blocks_and_walls`]);
+/// [`wall_frame_of_showing_invisible`] stays the explicit-`true` entry.
 pub fn wall_frame_of(world: &World, x: i32, y: i32) -> Option<(u8, u8)> {
     // `Framing.cs:328-331` — the border guard runs before the index read.
     if x <= 0 || y <= 0 || x >= world.width - 1 || y >= world.height - 1 {
         return None;
     }
     let variant = world.wall_frame_number(world.index(x, y)) as usize;
-    Some(wall_frame_of_variant(world, x, y, variant, false)?.0)
+    Some(wall_frame_of_variant(world, x, y, variant, show_invisible_blocks_and_walls())?.0)
 }
 
 /// [`wall_frame_of`] with `Main.ShouldShowInvisibleBlocksAndWalls()` threaded

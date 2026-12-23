@@ -479,7 +479,34 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
             app.wiring.rand_mut(),
             app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
         );
-        app.wiring.update(&mut app.world);
+        {
+            // c27092 — the `Wiring.Teleport()` entity half runs HERE, at the
+            // C# point inside the flood (`Wiring.cs:651-661`): the pad walk
+            // moves the live player/NPCs and re-stamps the entity boxes before
+            // `PixelBoxPass`/`LogicGatePass` (`:664-665`) and the later mechs
+            // of this `UpdateMech` pass, so their gates read the moved
+            // positions. The Entry/Exit effects + grants still replay after
+            // the step (`teleport_replays`).
+            let mut hook = |wiring: &mut tr_core::wiring::Wiring,
+                            event: ((f32, f32), (f32, f32), bool)| {
+                let moved = queue_pad_pair(
+                    &mut app.player,
+                    &mut app.npcs,
+                    &mut teleport_replays,
+                    event.0,
+                    event.1,
+                    event.2,
+                    true,
+                );
+                if moved {
+                    let boxes =
+                        collect_entity_boxes(app.player.as_ref(), &app.npcs, &app.remote_players);
+                    wiring.set_entity_boxes(boxes);
+                }
+            };
+            app.wiring
+                .update_with_teleport_hook(&mut app.world, &mut hook);
+        }
         std::mem::swap(
             app.wiring.rand_mut(),
             app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
@@ -783,123 +810,34 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
         }
         // `Wiring.Teleport()` per registered pad pair (`Wiring.cs:3203-3266`):
         // every living player/NPC standing in a pad's 48×48 box moves to the
-        // other pad. The `teleporting` re-entry flag and the MP section sync
-        // are single-player no-ops.
+        // other pad. The events still queued here come from trips without the
+        // synchronous hook (edit-time `hit_switch`/`trip_wire` entries); the
+        // `update` trips were consumed in the hook. Same entity half as the
+        // hook (`queue_pad_pair`): the move runs at the C# point and the
+        // Entry/Exit effects replay after the step. The `teleporting`
+        // re-entry flag and the MP section sync are single-player no-ops.
         for (from, to, block_player) in app.wiring.take_teleport_events() {
-            // `Wiring.Teleport` (`Wiring.cs:3135-3174`): the pad box is the
-            // 48×48 rectangle at `(x*16, y*16-48)`, and the C# walks BOTH
-            // pads (`for i = 0, 1`), so an entity on either pad is sent to
-            // the other. The `teleporting` flag set by the first pass keeps
-            // the just-arrived entity from being sent back; the port's move
-            // defers to the replay, so it tracks the queued player/NPC ids.
-            let pad = |p: (f32, f32)| {
-                ((p.0 * 16.0) as i32, (p.1 * 16.0) as i32 - 48)
-            };
-            let (ax, ay) = pad(from);
-            let (bx, by) = pad(to);
-            let mut player_done = false;
-            let mut npc_done: Vec<usize> = Vec::new();
-            for (ox, oy, dx, dy) in [
-                (ax, ay, (bx - ax) as f32, (by - ay) as f32),
-                (bx, by, (ax - bx) as f32, (ay - by) as f32),
-            ] {
-                // `TeleporterHitboxIntersects` (`Wiring.cs:3181-3189`): the
-                // union of the 48×48 box and the entity box fits both spans.
-                let hits = |ex: f32, ey: f32, ew: f32, eh: f32| {
-                    let ux0 = ox.max(ex as i32);
-                    let uy0 = oy.max(ey as i32);
-                    let ux1 = (ox + 48).min((ex as f32 + ew) as i32);
-                    let uy1 = (oy + 48).min((ey as f32 + eh) as i32);
-                    ux1 >= ux0 && uy1 >= uy0
-                };
-                // `Wiring.cs:3225`: the one-iteration player-teleport block
-                // is read by `Teleport()` BEFORE `LogicGatePass` clears it
-                // (`:714-717`); the core snapshots the flag into the event at
-                // queue time (the NPC loop below stays ungated per C#).
-                if !player_done && !block_player {
-                    // W4-g11 union-exec: queue ONLY (the move defers to the
-                    // replay so the Entry effect reads the true OLD box — the
-                    // C# order Entry-at-OLD, move, Exit-at-NEW). The camera
-                    // transition moved INTO the replay (`player_teleport`,
-                    // `Player.cs:37456-37463` — research/116 gap 5: the pad and
-                    // the player-tick callers share the one C#-position arm).
-                    if let Some(p) = &mut app.player {
-                        let px = p.x;
-                        let py = p.y;
-                        // `TeleporterHitboxIntersects` reads `Main.player[j].Hitbox`
-                        // (`Wiring.cs:3229`), the live `width`/`height` (`Entity.cs:171-176`),
-                        // not the default constants.
-                        let pw = p.width;
-                        let ph = p.height;
-                        if !p.dead && hits(px, py, pw, ph) {
-                            player_done = true;
-                            p.queue_teleport_effect(px + dx, py + dy, 0, 0);
-                            if let Some((ox2, oy2, nx, ny, style, e2, ei, mult)) =
-                                p.take_teleport_effect()
-                            {
-                                teleport_replays.push(TeleportReplay::Player(
-                                    crate::main_dust::PlayerTeleportReq {
-                                        old_x: ox2,
-                                        old_y: oy2,
-                                        new_x: nx,
-                                        new_y: ny,
-                                        style,
-                                        extra_info2: e2,
-                                        extra_info: ei,
-                                        mult,
-                                        key: crate::app::RngKey::UpdateWorldGen,
-                                    },
-                                ));
-                            }
-                        }
-                    }
-                }
-                // `Wiring.cs:3147-3157`: the NPC gates — `lifeMax > 5`,
-                // `!boss`, `!noTileCollide` and the `TeleportationImmune`
-                // set. W4-g11: each hit NPC rides `NPC.Teleport`
-                // (`Wiring.cs:3170`, the default style 0) — the Entry/Exit
-                // effect pair + the grants replay on the `UpdateWorldGen`
-                // stream, in pool order (the C#'s `k` walk).
-                for idx in 0..app.npcs.len() {
-                    if npc_done.contains(&idx) {
-                        continue;
-                    }
-                    let n = &app.npcs[idx];
-                    if n.max_hp > 5
-                        && n.hp > 0
-                        && !n.kind.is_boss_kind()
-                        && !n.kind.no_tile_collide()
-                        && !teleportation_immune(n.kind)
-                    {
-                        let (w, h) = n.size();
-                        if hits(n.x, n.y, w, h) {
-                            npc_done.push(idx);
-                            teleport_replays.push(TeleportReplay::Npc(
-                                crate::main_dust::NpcTeleportReq {
-                                    index: idx,
-                                    new_x: n.x + dx,
-                                    new_y: n.y + dy,
-                                    style: 0,
-                                    extra_info: 0,
-                                    key: crate::app::RngKey::UpdateWorldGen,
-                                },
-                            ));
-                        }
-                    }
-                }
-            }
+            let _ = queue_pad_pair(
+                &mut app.player,
+                &mut app.npcs,
+                &mut teleport_replays,
+                from,
+                to,
+                block_player,
+                true,
+            );
         }
         // S1-E-21i — the timer expiries' Mech-28 clicks (`UpdateMech`'s
-        // case-144 `HitSwitch`, `Wiring.cs:2159`'s port; `WorldGen.cs:71509`
+        // case-144 `HitSwitch`, `Wiring.cs:2159`'s port; `WorldGen.cs:72277`
         // calls `Wiring.UpdateMech` from `UpdateWorld`): the wiring tick
-        // rides the `UpdateWorldGen` swap (`Main.cs:17802-17805` →
+        // rides the `UpdateWorldGen` swap (`Main.cs:18082-18085` →
         // `UpdateWorld_WorldGenAndInvasion`), so the pitch draws use that
         // stream — drained at the step tail like the statue spawns.
         // c27093: the switch clicks (`PlaySound(28)`, timer/switch
         // `HitSwitch`) and the door cues (`PlaySound(8/9)`, `HitWireSingle`'s
         // door arms) are played from ONE cue list in the wire flood's hit
         // order (the C# runs both inline inside `HitWireSingle`), on the
-        // `UpdateWorldGen` stage stream (`Main.cs:17802-17805`).
+        // `UpdateWorldGen` stage stream (`Main.cs:18082-18085`).
         for cue in app.wiring.take_sound_cues() {
             match cue {
                 tr_core::wiring::SoundCue::SwitchClick(px, py) => app.audio.play_switch_click(
@@ -1070,7 +1008,7 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
             // The position is the C# `Item.NewItem` rect CENTRE (the g78
             // FIX-ONCE, `ObjectDrop::spawn_center_px`).
             // F-12: the actuation drops' `Item.NewItem` draws ride the
-            // `UpdateWorldGen` stream (the `Main.cs:17802` swap).
+            // `UpdateWorldGen` stream (the `Main.cs:18082` swap).
             let rng = app.rngs.stream(crate::app::RngKey::UpdateWorldGen);
             // W4-g78 FIX-ONCE (research/375 §2) × g34 (research/204 §7.4, the
             // batch-H keep-one): the actuation cascade's `Check*` drops spawn

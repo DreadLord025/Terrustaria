@@ -1947,6 +1947,27 @@ pub(crate) fn draw_with_brightness(
     zoom: f32,
     screen: Vec2,
 ) {
+    for i in 0..tr_core::particles::DUST_SENTINEL {
+        draw_slot(pool, i, r, lookups, light, brightness, camera, zoom, screen);
+    }
+}
+
+/// One slot of the cart-spark pass (213/260/211/107; the `Main.DrawDust` loop
+/// body, `Main.cs:39896-40090`): `draw.rs` calls this from the single
+/// slot-ordered `DrawDust` walk so the sparks share the C# slot order with the
+/// other families. Inactive / other-type slots are a no-op.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_slot(
+    pool: &mut tr_core::particles::DustPool,
+    i: usize,
+    r: &mut tr_render::sprite::SpriteRenderer,
+    lookups: &crate::assets::Lookups,
+    light: &tr_core::lighting::LightMap,
+    brightness: f32,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+) {
     let to_screen = |p: Vec2| {
         [
             (p.x - camera.x) * zoom + screen.x * 0.5,
@@ -1958,25 +1979,24 @@ pub(crate) fn draw_with_brightness(
     // so the cull must land before this draw — an off-screen spark is
     // deactivated without the extra off-screen draw (c5297/c5299).
     let cull = crate::rain::splash_cull_rect(camera - screen * 0.5, screen);
-    for i in 0..tr_core::particles::DUST_SENTINEL {
-        let d = *pool.slot(i);
-        if !d.active {
-            continue;
-        }
-        if matches!(d.dust_type, 213 | 260 | 211 | 107)
-            && !crate::dust_draw::dust_in_cull_rect(d.position, cull)
-        {
-            pool.slot_mut(i).active = false;
-            continue;
-        }
-        match d.dust_type {
+    let d = *pool.slot(i);
+    if !d.active {
+        return;
+    }
+    if matches!(d.dust_type, 213 | 260 | 211 | 107)
+        && !crate::dust_draw::dust_in_cull_rect(d.position, cull)
+    {
+        pool.slot_mut(i).active = false;
+        return;
+    }
+    match d.dust_type {
             213 | 260 => {
                 // `Dust.frame` (`Dust.cs:177-189`): the pool's per-100 shift
                 // gives the 8×8 cell (213: x=130; 260: x=600, y=60+10*row).
                 let Some(uv) =
                     lookups.dust_uv(d.frame_x, d.frame_y, d.frame_w as u32, d.frame_h as u32)
                 else {
-                    continue;
+                    return;
                 };
                 // `Dust.cs:2575-2579` — the 213|260 arm: `int num2 =
                 // (int)(scale / 2.5f * 255f)` through the ctor's byte cast. The
@@ -2009,7 +2029,7 @@ pub(crate) fn draw_with_brightness(
                 let Some(uv) =
                     lookups.dust_uv(d.frame_x, d.frame_y, d.frame_w as u32, d.frame_h as u32)
                 else {
-                    continue;
+                    return;
                 };
                 let scale = d.scale;
                 let size = 8.0 * scale * zoom;
@@ -2046,7 +2066,6 @@ pub(crate) fn draw_with_brightness(
             }
             _ => {}
         }
-    }
 }
 
 /// The rotated `(4, 4)` origin pivot of `Main.DrawDust`'s sprite draws

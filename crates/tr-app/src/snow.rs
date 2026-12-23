@@ -70,6 +70,33 @@ pub(crate) fn draw_capped(
     screen_pos: Vec2,
     max_dust_to_draw: i32,
 ) {
+    // `:39896` + `:40087-40090`: the outside-the-rect else-kill (a pre-pass;
+    // the kill is slot-local, so it is equivalent to the C# in-loop check).
+    cull_pool(pool, screen_pos, screen, max_dust_to_draw);
+    for i in 0..loop_limit(max_dust_to_draw) {
+        draw_slot(
+            pool, i, r, lookups, light, brightness, camera, zoom, screen, screen_pos,
+        );
+    }
+}
+
+/// One slot of the type-76 pass (the `Main.DrawDust` loop body,
+/// `Main.cs:39896-40090`): `draw.rs` calls this from the single slot-ordered
+/// `DrawDust` walk so the snowflakes share the C# slot order with the other
+/// families. Inactive / non-76 slots are a no-op.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_slot(
+    pool: &mut DustPool,
+    i: usize,
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    light: &LightMap,
+    brightness: f32,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+    screen_pos: Vec2,
+) {
     let to_screen = |p: Vec2| {
         [
             (p.x - camera.x) * zoom + screen.x * 0.5,
@@ -83,14 +110,15 @@ pub(crate) fn draw_capped(
     // zoom-adjusted `camera` (`draw_cam`): `trunc(draw_cam - screen/2)` carries
     // the translation's rounding residual and lands 1 px low at some snapped
     // zooms (c21314/c21315).
-    // `:39896` + `:40087-40090`: the outside-the-rect else-kill (a pre-pass;
-    // the kill is slot-local, so it is equivalent to the C# in-loop check).
-    cull_pool(pool, screen_pos, screen, max_dust_to_draw);
-    for i in 0..loop_limit(max_dust_to_draw) {
-        let d = *pool.slot(i);
-        if !d.active || d.dust_type != 76 {
-            continue;
-        }
+    let cull = cull_rect(screen_pos, screen);
+    let d = *pool.slot(i);
+    if !d.active || d.dust_type != 76 {
+        return;
+    }
+    if !crate::rain::dust_in_cull_rect(d.position, cull) {
+        pool.slot_mut(i).active = false;
+        return;
+    }
         // `:40035`: the light at `(int)(pos + 4.0) / 16` per axis.
         // `Lighting.GetColor` quantises each channel to a byte:
         // `(int)(color * (GlobalBrightness * 255))`, clamped to 255
@@ -104,7 +132,7 @@ pub(crate) fn draw_capped(
         // The 76 sheet cell (`Dust.cs:181-195`): x = 760, y = 10*row, 8×8.
         let Some(uv) = lookups.dust_uv(d.frame_x, d.frame_y, d.frame_w as u32, d.frame_h as u32)
         else {
-            continue;
+            return;
         };
         let scale = tr_core::dust_table::get_visual_scale(&d);
         let size = 8.0 * scale * zoom;
@@ -134,7 +162,6 @@ pub(crate) fn draw_capped(
         if tint == Color::new(0, 0, 0, 255) {
             pool.slot_mut(i).active = false;
         }
-    }
 }
 
 /// `Main.cs:39885`: the loop bound `Main.maxDustToDraw` clamped to the pool

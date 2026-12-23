@@ -146,7 +146,7 @@ pub(crate) fn in_rect_i32(mouse: Vec2, rect: [f32; 4]) -> bool {
 }
 
 /// The strict four-side variant of [`in_rect`] — open on every edge — the HSL
-/// colour rows' hit test (`Main.cs:51142` and the row twins: `mouseX > num53 -
+/// colour rows' hit test (`Main.cs:52521` and the row twins: `mouseX > num53 -
 /// 4 && mouseX < num53 + Hue.Width() + 4 && ...`).
 pub(crate) fn in_rect_strict(mouse: Vec2, rect: [f32; 4]) -> bool {
     mouse.x > rect[0]
@@ -1008,7 +1008,7 @@ pub struct DeathScreen<'a> {
 /// top-right, breath bubbles above the player and the boss bar at the bottom centre
 /// (`GUIHotbarDrawInner`, `Main.DrawInventory`, `ClassicPlayerResourcesDisplaySet`,
 /// `BigProgressBarHelper`). `m_h` is `Main.mH`
-/// (`Main.DrawInterface_16_MapOrMinimap`, `Main.cs:45771-45798`) — `256` while
+/// (`Main.DrawInterface_16_MapOrMinimap`, `Main.cs:47000-47024`) — `256` while
 /// the minimap HUD is live, `0` otherwise; it pushes the equipment block down.
 /// `map_style` is `Main.mapStyle` (`Main.cs:898`), driving the map-style icon
 /// row's active tint (`Main.cs:42169`); `boss_bar_text` is
@@ -1226,7 +1226,7 @@ pub fn draw_hud(
     // compose — g79's module draws, g81's cache feeds the linger arm).
     icon_cache: (u16, i32),
     // The sign dialog half (W4-f22): `GUIChatDraw`'s gate
-    // (`Main.cs:46713` — `(npcChatText != "" || sign != -1) && !editChest`),
+    // (`Main.cs:47953` — `(npcChatText != "" || sign != -1) && !editChest`),
     // `CanHoldConversation`'s sign arm (`NPCChatPanel.cs:276-283`), the
     // `OpenSign` interaction's `Main.editSign` label switch
     // (`NPCInteractions.cs:22-29`) and the panel's caret blinker
@@ -3954,9 +3954,9 @@ fn hover_context(hit: inventory::HoverRef, chest: i32) -> i32 {
         H::Trash => 6,
         H::Armor(i) => {
             // The draw-site picks (`inventory.rs:716`/`:767`, `Main.cs:
-            // 41409-41414`/`:41482-41485`): head/body/legs 0..2 → 8, the
+            // 42498-42504`/`:42575-42579`): head/body/legs 0..2 → 8, the
             // accessories 3..9 → 10; vanity 10..12 → 9, 13..19 → 11. None
-            // of 8..11 is whitelisted by the sacrifice row (`:21318`).
+            // of 8..11 is whitelisted by the sacrifice row (`:21736`).
             match i {
                 0..=2 => 8,
                 3..=9 => 10,

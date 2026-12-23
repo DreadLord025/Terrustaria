@@ -247,6 +247,51 @@ fn plan_capped(
     rng: &mut impl DustRng,
     max_dust_to_draw: i32,
 ) -> Vec<DustQuad> {
+    // The live quad count is a few dozen in normal play; one allocation per
+    // pass (not one per dust).
+    let mut out = Vec::with_capacity(64);
+    // `:39885`: the C# walks `i < Main.maxDustToDraw` (6000, scaled down by
+    // gfx quality — `Main.cs:17341-17348`), the same cap `rain::draw_splashes`
+    // takes (`rain.rs:1858-1859`, a18-dd1-1).
+    let limit = (max_dust_to_draw.max(0) as usize).min(DUST_SENTINEL);
+    for i in 0..limit {
+        plan_slot(
+            pool,
+            i,
+            lookups,
+            light,
+            brightness,
+            camera,
+            zoom,
+            screen,
+            globals,
+            rng,
+            &mut out,
+        );
+    }
+    out
+}
+
+/// One slot of the generic pass (the `Main.DrawDust` loop body,
+/// `Main.cs:39896-40090`): appends the slot's quads to `out` and applies the
+/// C# pool mutations (cull kill, `Color.Black` kill). `draw.rs` calls this
+/// from the single slot-ordered `DrawDust` walk so the generic dust shares the
+/// C# slot order with the four specialised families; a slot those families own
+/// ([`handled_elsewhere`]) is skipped here (the cart sparks keep their cull).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn plan_slot(
+    pool: &mut DustPool,
+    i: usize,
+    lookups: &assets::Lookups,
+    light: &LightMap,
+    brightness: f32,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+    globals: &DustDrawGlobals,
+    rng: &mut impl DustRng,
+    out: &mut Vec<DustQuad>,
+) {
     let to_screen = |p: Vec2| {
         [
             (p.x - camera.x) * zoom + screen.x * 0.5,
@@ -259,41 +304,31 @@ fn plan_capped(
     // screen centre), so the box is zoom-independent. `rain::draw_splashes`
     // uses the same `camera - screen * 0.5` (`rain.rs:1854`).
     let cull = crate::rain::splash_cull_rect(camera - screen * 0.5, screen);
-    // The live quad count is a few dozen in normal play; one allocation per
-    // pass (not one per dust).
-    let mut out = Vec::with_capacity(64);
-    // `:39885`: the C# walks `i < Main.maxDustToDraw` (6000, scaled down by
-    // gfx quality — `Main.cs:17341-17348`), the same cap `rain::draw_splashes`
-    // takes (`rain.rs:1858-1859`, a18-dd1-1).
-    let limit = (max_dust_to_draw.max(0) as usize).min(DUST_SENTINEL);
-    for i in 0..limit {
-        let d = *pool.slot(i);
-        if !d.active {
-            continue;
-        }
-        if handled_elsewhere(d.dust_type) {
-            // The four specialised passes own their drawing, but `minecart::draw`
-            // has no cull rect of its own (`minecart.rs:1858-1957`), so the
-            // C# else-kill (`Main.cs:40087-40090`) would never fire for the cart
-            // sparks. `minecart::draw_with_brightness` now applies the same
-            // cull BEFORE drawing them (`dust_in_cull_rect`), so an off-screen
-            // spark is never drawn; this pass keeps the kill for direct callers.
-            if matches!(d.dust_type, 213 | 260 | 211 | 107)
-                && !dust_in_cull_rect(d.position, cull)
-            {
-                pool.slot_mut(i).active = false;
-            }
-            continue;
-        }
-        // `:39896` + `:40087-40090`: outside the rect → deactivate, no draw.
-        if !dust_in_cull_rect(d.position, cull) {
+    let d = *pool.slot(i);
+    if !d.active {
+        return;
+    }
+    if handled_elsewhere(d.dust_type) {
+        // The four specialised passes own their drawing, but `minecart::draw`
+        // has no cull rect of its own (`minecart.rs:1858-1957`), so the
+        // C# else-kill (`Main.cs:40087-40090`) would never fire for the cart
+        // sparks. `minecart::draw_with_brightness` now applies the same
+        // cull BEFORE drawing them (`dust_in_cull_rect`), so an off-screen
+        // spark is never drawn; this pass keeps the kill for direct callers.
+        if matches!(d.dust_type, 213 | 260 | 211 | 107) && !dust_in_cull_rect(d.position, cull) {
             pool.slot_mut(i).active = false;
-            continue;
         }
-        let Some(uv) = lookups.dust_uv(d.frame_x, d.frame_y, d.frame_w as u32, d.frame_h as u32)
-        else {
-            continue;
-        };
+        return;
+    }
+    // `:39896` + `:40087-40090`: outside the rect → deactivate, no draw.
+    if !dust_in_cull_rect(d.position, cull) {
+        pool.slot_mut(i).active = false;
+        return;
+    }
+    let Some(uv) = lookups.dust_uv(d.frame_x, d.frame_y, d.frame_w as u32, d.frame_h as u32)
+    else {
+        return;
+    };
         let t = d.dust_type;
         // `:39913-40034` — the trail arms, before the main sprite.
         if (130..=134).contains(&t) {
@@ -428,8 +463,6 @@ fn plan_capped(
         if alpha == Color::new(0, 0, 0, 255) {
             pool.slot_mut(i).active = false;
         }
-    }
-    out
 }
 
 /// The pass: plan then push. Same signature shape as the other dust draws,

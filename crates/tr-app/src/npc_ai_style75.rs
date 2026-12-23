@@ -142,15 +142,18 @@
 //!   translation. `active` ≈ `hp > 0` (the style37 orphan stand-in).
 //! * `Main.netMode` is the single-player 0: every `netMode != 1` arm is
 //!   active, the `netMode == 1` client skips never taken.
-//! * The 390/416 first-tick carrier spawn rides
-//!   [`Style75Out::spawn_carrier`] (the `wants_scutlix` shape): the C#
-//!   writes `ai[0] = NewNPC(...)` synchronously and falls through to the
+//! * The 390/416 first-tick carrier spawn: the C# writes
+//!   `ai[0] = NewNPC(...)` synchronously and falls through to the
 //!   `num1120 != -1` ride block the SAME tick — spawn tick snaps, mirrors
-//!   and increments `ai[1]` (`NPC.cs:35884-35907`, ride `:36035-36052`).
-//!   The port's caller allocates after the tick, so the spawn tick returns
-//!   early (no ride, NO Transform fallback) — a documented, accepted
-//!   one-tick fold (a04-s126-3 / a09-091; pinned by the module witnesses).
-//!   `NewNPC` places by `Bottom = (X, Y)` (`NPC.cs:81749`).
+//!   and increments `ai[1]` (`NPC.cs:35884-35914`, ride `:36035-36052`).
+//!   The sim's aiStyle-75 arm pre-spawns the 391/415 into the pool before
+//!   `style75_step`, links `carrier_uid` and writes the slot-aligned
+//!   `ai[0]`, so the host check and ride run on the latch tick (audit 4
+//!   p00371 c11326-c11331). The request still rides
+//!   [`Style75Out::spawn_carrier`] for callers that could not pre-spawn
+//!   (the solo one-slot pool), which keep the documented one-tick fold
+//!   (a04-s126-3 / a09-091). `NewNPC` places by `Bottom = (X, Y)`
+//!   (`NPC.cs:81749`).
 //! * `Transform(382/518)` rides [`Style75Out::transform`]: the caller
 //!   runs `NPC.Transform` (`NPC.cs:82064-82125` — the bottom-anchored
 //!   reposition, `SetDefaults`, `TargetClosest`, the
@@ -1352,13 +1355,17 @@ mod tests {
         assert_eq!(pool_type(&member(NpcKind::Zombie, 0.0, 0.0)), None);
     }
 
-    /// `NPC.cs:35884-35897` — the 390 first tick latches localAI[0], requests
-    /// the 391 at the truncated centre and syncs. The port then RETURNS (the
-    /// documented one-tick fold, `a04-s126-3`): the C# `ai[0] = NewNPC(...)`
+    /// `NPC.cs:35884-35897` — the 390 first tick latches localAI[0] and
+    /// spawns the 391 at the truncated centre; the C# `ai[0] = NewNPC(...)`
     /// falls straight through to the ride, so the spawn tick also snaps,
-    /// mirrors and increments `ai[1]` (`:36035-36061`). The fold is pinned
-    /// here (nothing is snapped/advanced), then the caller's post-tick
-    /// carrier is emulated and the next tick shows the ride the fold skipped.
+    /// mirrors and increments `ai[1]` (`:36035-36061`). The live sim
+    /// pre-spawns the 391 and links `ai[0]` before `style75_step`, so that
+    /// path rides on the latch tick
+    /// (`the_pre_spawned_carrier_rides_on_the_spawn_tick`). This test pins
+    /// the SOLO one-slot caller (no host in the pool): it keeps the
+    /// `spawn_carrier` request + one-tick fold (`a04-s126-3`, nothing
+    /// snapped/advanced), then the emulated post-tick carrier and the next
+    /// tick's ride.
     /// The fallback uses a REAL dead carrier slot (`ai[0] = 9`, no slot 9),
     /// not the rider's own 0.
     #[test]
@@ -1375,7 +1382,8 @@ mod tests {
         assert_eq!(out.spawn_carrier, Some((391, 1009.0, 920.0)));
         assert!(pool[0].net_update);
         assert!(out.transform.is_none(), "no Transform on the spawn tick");
-        // The fold: the C# would already ride the fresh carrier this tick.
+        // The solo no-host fallback fold (the live pre-spawned carrier
+        // rides on the latch tick: `the_pre_spawned_carrier_rides_on_the_spawn_tick`).
         assert_eq!((pool[0].x, pool[0].y), (1000.5, 900.9), "no snap yet");
         assert_eq!((pool[0].ai[1], pool[0].gfx_off_y), (0.0, 0.0), "no ai[1]/gfx mirror yet");
         // The caller now allocates the 391 (Bottom at the trunc centre); the
@@ -1406,7 +1414,9 @@ mod tests {
     }
 
     /// `NPC.cs:35901-35907` + `:36452` — the 416 twin: the 415 spawn
-    /// and the Transform(518) fallback.
+    /// and the Transform(518) fallback. As above, this pins the solo
+    /// no-host caller (the live sim pre-spawns the 415 and rides it on the
+    /// spawn tick, ditto `the_pre_spawned_carrier_rides_on_the_spawn_tick`).
     #[test]
     fn the_drakomire_rider_spawns_and_transforms_to_the_spearman() {
         let w = air();
@@ -1421,6 +1431,42 @@ mod tests {
             &mut pool, 0, &w, &[cand(700.0, 500.0)], &ctx(), &mut dust, &dust_ctx(), &mut rng,
         );
         assert_eq!(out2.transform, Some(518));
+    }
+
+    /// Audit 4 p00371 c11326-c11331 — `NPC.cs:35884-35897` falls through
+    /// from `ai[0] = NewNPC(...)` into the host check and the ride block
+    /// (`:36035-36061`) the SAME tick. With the caller's synchronous
+    /// carrier (`ai[0] = 1` already pointing at the live 391) the module
+    /// rides it on the latch tick: snap, mirrors and `ai[1]++`.
+    #[test]
+    fn the_pre_spawned_carrier_rides_on_the_spawn_tick() {
+        let w = air();
+        let mut pool = pair(NpcKind::ScutlixRider, NpcKind::Scutlix);
+        pool[0].ai[0] = 1.0; // the caller's synchronous `ai[0] = NewNPC(...)`
+        pool[0].local_ai[0] = 0.0; // the spawn latch has not fired yet
+        pool[1].vx = 3.0;
+        pool[1].facing = -1;
+        pool[1].sprite_dir = -1;
+        pool[1].gfx_off_y = 2.5;
+        pool[1].despawn_timer = 500;
+        let mut dust = DustPool::new();
+        let mut rng = UnifiedRandom::new(2);
+        let witness = rng.clone();
+        // The player far away (>700) → no fire, no draws.
+        let out = style75_step(
+            &mut pool, 0, &w, &[cand(9000.0, 9000.0)], &ctx(), &mut dust, &dust_ctx(), &mut rng,
+        );
+        assert_eq!(rng, witness, "the ride alone draws nothing");
+        assert_eq!(pool[0].local_ai[0], 1.0, "the latch fires once");
+        assert_eq!(out.spawn_carrier, Some((391, 1009.0, 1020.0)));
+        assert!(out.transform.is_none(), "the live slot 1 is not a miss");
+        // Host centre (2030, 1520), offset UnitY·−14, integer halves (9, 20).
+        assert_eq!((pool[0].x, pool[0].y), (2021.0, 1486.0), "the same-tick ride snap");
+        assert_eq!(pool[0].gfx_off_y, 2.5);
+        assert_eq!((pool[0].facing, pool[0].sprite_dir), (-1, -1));
+        assert_eq!(pool[0].vx, 3.0, "the velocity mirror (:36056)");
+        assert_eq!(pool[0].despawn_timer, 500, "the timeLeft mirror (:36055)");
+        assert_eq!(pool[0].ai[1], 1.0, "the ride's ai[1]++ (:36058-36060)");
     }
 
     /// `NPC.cs:36035-36057` — the ride: the INTEGER-half snap onto the

@@ -1446,6 +1446,10 @@ pub const HALLOW_BOSS_DEATH_AURORA: u16 = 874;
 /// `ProjectileID.FairyQueenLance` (919, `ProjectileID.cs:2392`) — the
 /// telegraph-then-dash ethereal lance, aiStyle 179 (`Projectile.cs:8714-8726`).
 pub const FAIRY_QUEEN_LANCE: u16 = 919;
+/// `ProjectileID.FairyQueenRangedItemShot` (932, `ProjectileID.cs:2316`) —
+/// the empress's ranged item shot; shares the 919 Colliding arm
+/// (`Projectile.cs:15639-15656`) and aiStyle 181.
+pub const FAIRY_QUEEN_RANGED_ITEM_SHOT: u16 = 932;
 /// `ProjectileID.FairyQueenSunDance` (923, `ProjectileID.cs:2400`) — the
 /// boss-tethered sun-dance beam, aiStyle 180 (`Projectile.cs:8757-8770`).
 pub const FAIRY_QUEEN_SUN_DANCE: u16 = 923;
@@ -12145,6 +12149,24 @@ mod tests {
                 1
             };
             assert_eq!(d.extra_updates, extra, "kind {kind}");
+        }
+    }
+
+    /// c17356 — `Projectile.usesOwnerLight` (`Projectile.cs:771` reset, `:5136`
+    /// `:5208` `:5350` `:6143` `:6156` `:6447` `:6540` `:6618` `:6669` `:6816`
+    /// `:7421` `:7456` `:7528` `:7545` `:7624` `:9884`, plus
+    /// `DefaultToSpear`/`DefaultToDrillOrChainsaw`/`DefaultToShortsword`
+    /// `:10783`/`:10795`/`:10842`).
+    #[test]
+    fn c17356_uses_owner_light_census() {
+        for kind in [
+            439u16, 445, 460, 535, 536, 591, 600, 611, 615, 630, 705, 697, 699, 707, 708, 714,
+            1040, 46, 57, 802,
+        ] {
+            assert!(set_defaults_uses_owner_light(kind), "kind {kind}");
+        }
+        for kind in [1u16, 14, 1007, 1135] {
+            assert!(!set_defaults_uses_owner_light(kind), "kind {kind}");
         }
     }
 }

@@ -521,6 +521,13 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         }
     });
     app.projectiles.set_spear_owner(spear_owner);
+    // `Player.TakeDamageFromJellyfish` (`Player.cs:44694-44700`) reads the
+    // owner's `itemAnimation` / `itemAnimationMax` (ticks) for
+    // `SetMeleeHitCooldown` and `ApplyAttackCooldown`.
+    app.projectiles.set_owner_swing(
+        (app.swing * 60.0).round() as i32,
+        (app.swing_max * 60.0).round() as i32,
+    );
     // W4-d9 — the aiStyle-90 lantern's owner snapshot
     // (`Projectile.cs:32389-32416`'s `Main.player[owner]` reads; the scan
     // gate's `Main.myPlayer` centre folds onto the same owner — the port
@@ -1345,6 +1352,11 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // `take_spear_hold` write-back precedent, the seconds timer).
     if let Some(frames) = app.projectiles.take_monk_reuse() {
         app.reuse_delay = frames as f32 / 60.0;
+    }
+    // `Player.ApplyAttackCooldown` (`Player.cs:44699` + `:44880-44883`) from
+    // the ZappingJellyfish hit: `attackCD = max(1, (int)(itemAnimationMax * 0.33))`.
+    if let Some(frames) = app.projectiles.take_attack_cooldown() {
+        app.attack_cd = app.attack_cd.max(frames as f32 / 60.0);
     }
     // W4-d15 — the 142 arm's player writes (`Projectile.cs:70894`'s
     // `player.heldProj = whoAmI` + `:71040`'s `player.reuseDelay = 2`),

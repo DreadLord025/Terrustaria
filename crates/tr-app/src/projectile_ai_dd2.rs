@@ -234,8 +234,9 @@ fn direction_to(origin: Vec2, target: Vec2) -> Vec2 {
 /// (`Utils.cs:1278-1281`) THEN `Next(4)` (`:70997`) — the switch
 /// overwrite (`:70985-70996`) keeps the draws spent; the two dust gates
 /// (`k = 0, 2`, `:71000`) roll `Next(6)` each and the taken branch one
-/// `NextFloat` (`:71022`) + one `Next(3)` (`:71028`). The dust bodies
-/// themselves are the pool skip; `Lighting.AddLight` (`:70958`) queues
+/// `NextFloat` (`:71022`) + one `Next(3)` (`:71028`). The dust bodies spawn
+/// through the pass pool (228 at `:70935`/`:70946`, 226 at `:71021`);
+/// `Lighting.AddLight` (`:70958`) queues
 /// through `Projectile::wants_ai_light`.
 pub(crate) fn ai_monk_staff_t2_and_3(
     p: &mut Projectile,
@@ -632,7 +633,7 @@ fn impact_explosion_sleepy_octopod(
             for _ in 0..amount {
                 let spawned = if let Some(ur) = rng.as_unified_random() {
                     Some(tr_core::worldgen_dust_tile::kill_tile_make_tile_dust_shared(
-                        i, j, t, disco, ur, dust, dust_ctx, world,
+                        i, j, t, (disco[0], disco[1], disco[2]), ur, dust, dust_ctx, world,
                     ))
                 } else {
                     crate::projectile_ai_misc::kill_tile_make_tile_dust_draws(t.kind, rng);
@@ -656,7 +657,7 @@ fn impact_explosion_sleepy_octopod(
             for _ in 0..(amount - 1) {
                 let spawned = if let Some(ur) = rng.as_unified_random() {
                     Some(tr_core::worldgen_dust_tile::kill_tile_make_tile_dust_shared(
-                        i, j, t, disco, ur, dust, dust_ctx, world,
+                        i, j, t, (disco[0], disco[1], disco[2]), ur, dust, dust_ctx, world,
                     ))
                 } else {
                     crate::projectile_ai_misc::kill_tile_make_tile_dust_draws(t.kind, rng);
@@ -739,8 +740,9 @@ fn cast_line_light(
 /// TWO `NextFloat`s (the X kick `:70824` + the fadeIn `:70825`); the
 /// `!causedShockwaves` second ring (`:70828-70843`) adds 25 more
 /// `NewDustDirect(position, width, height, 55)` (`:70833`) with ONE each
-/// (the fadeIn `:70840` — the X kick `:70839` is fixed). The
-/// rotations/colour/dust bodies are the pool's skip.
+/// (the fadeIn `:70840` — the X kick `:70839` is fixed). Each `NewDustDirect`
+/// spawns the real `Dust` body (type 55, colour `(20,255,100,200)`, the
+/// ring position/velocity/fadeIn post-writes, `:70815-70826`/`:70834-70841`).
 fn impact_explosion2_sleepy_octopod(
     p: &Projectile,
     world: &World,
@@ -1126,7 +1128,7 @@ pub(crate) fn ai_dd2_pet(
                     dust.slot_mut(idx).no_light_emittance = true;
                 }
             }
-            // `:70150-70155` — the opacity triangle: `num11 =
+            // `:71234-71246` — the opacity triangle: `num11 =
             // localAI[0]/120 * 2`, folded back past 1, then `Opacity =
             // Lerp(0.4, 0.75, num11)`. Opacity is the alpha view
             // (`Projectile.cs:540-549`), so the setter writes alpha.
@@ -1141,7 +1143,7 @@ pub(crate) fn ai_dd2_pet(
             }
         }
         AXE_FAIRY_PET => {
-            // `:70163-70239` — the Axe Fairy: the mirrored hover, the
+            // `:71247-71323` — the Axe Fairy: the mirrored hover, the
             // 320-px tree-shake scan and the π/30 bob.
             if o.pet_flag_axe_fairy {
                 p.time_left = 2;
@@ -1155,12 +1157,12 @@ pub(crate) fn ai_dd2_pet(
                 p.local_ai[1] += 1.0;
             }
             if p.local_ai[1] >= 0.0 {
-                // `:70179` — `base.Distance(MountedCenter)` reads the
+                // `:71263` — `base.Distance(MountedCenter)` reads the
                 // slot CENTRE (`Entity.cs:195-198`).
                 let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
                 if center.distance(o.mounted_center) < 320.0 {
                     p.local_ai[2] += 1.0;
-                    // `:70182-70208` — the tree scan: 12 steps along the
+                    // `:71266-71292` — the tree scan: 12 steps along the
                     // facing, stopping on a shakeable or full-solid tile.
                     let num8 = p.direction;
                     // `base.Center.ToTileCoordinates()` = `(int)X >> 4`.
@@ -1189,7 +1191,7 @@ pub(crate) fn ai_dd2_pet(
                         px -= num8;
                     }
                     if flag3 {
-                        // `:70211-70214` — the shake hover point:
+                        // `:71295-71298` — the shake hover point:
                         // `ToWorldCoordinates` = tile*16 + (8, 8)
                         // (`Utils.cs:1762-1765`).
                         vector = Vec2::new(px as f32 * 16.0 + 8.0, py as f32 * 16.0 + 8.0)
@@ -1212,7 +1214,7 @@ pub(crate) fn ai_dd2_pet(
                         }
                     }
                 } else {
-                    // `:70235` — out of range: the 300-tick cooldown.
+                    // `:71317-71320` — out of range: the 300-tick cooldown.
                     p.local_ai[1] = -300.0;
                 }
             }
@@ -1220,12 +1222,12 @@ pub(crate) fn ai_dd2_pet(
         }
         _ => {}
     }
-    // `:70241-70244` — the hover shift: `flag2 && (suspiciouslookingTentacle
+    // `:71325-71328` — the hover shift: `flag2 && (suspiciouslookingTentacle
     // || petFlagDD2Ghost)`.
     if flag2 && (o.suspicious_looking_tentacle || o.pet_flag_dd2_ghost) {
         vector.x += -o.direction as f32 * 64.0;
     }
-    // `:70245-70251` — the facing pin, the hover point and the 1000-px
+    // `:71329-71335` — the facing pin, the hover point and the 1000-px
     // teleport (num12 is the PRE-teleport distance).
     p.direction = o.direction;
     p.sprite_direction = o.direction;
@@ -1236,7 +1238,7 @@ pub(crate) fn ai_dd2_pet(
         let c = o.center + vector;
         p.pos = c - Vec2::new(p.w * 0.5, p.h * 0.5);
     }
-    // `:70252-70267` — the leash velocity (vector5 reads the
+    // `:71336-71351` — the leash velocity (vector5 reads the
     // POST-teleport centre).
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
     let vector5 = vector4 - center;
@@ -1250,7 +1252,7 @@ pub(crate) fn ai_dd2_pet(
             p.vel = vector5 * num7;
         }
     }
-    // `:70268-70315` — the flight/idle rotation + frame machines.
+    // `:71352-71399` — the flight/idle rotation + frame machines.
     if p.vel.length() > 6.0 {
         let num13 = p.vel.x * num6 + p.vel.y * p.sprite_direction as f32 * 0.02;
         if (p.rot - num13).abs() >= std::f32::consts::PI {
@@ -1288,7 +1290,7 @@ pub(crate) fn ai_dd2_pet(
             }
         }
     }
-    // `:70316-70323` — the shared counter (the 764 owns its own).
+    // `:71400-71407` — the shared counter (the 764 owns its own).
     if !flag {
         p.local_ai[0] += 1.0;
         if p.local_ai[0] > 120.0 {
@@ -1784,7 +1786,9 @@ mod tests {
         put(&mut w, 102, 62, 1); // dirt — amount 3 (the fail table default)
         let mut p = proj(MONK_STAFF_T1_EXPLOSION);
         let mut rng = census();
-        ai_monk_staff_t1_explosion(&mut p, &w, &mut rng);
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = storm_ctx(&w);
+        ai_monk_staff_t1_explosion(&mut p, &w, &mut rng, &mut dust, &ctx, [255, 0, 0]);
         assert_eq!(p.ai[0], 1.0, ":70682");
         assert!(p.active);
         assert_eq!(rng.floats, 24 * 2 + 23 + 25 * 2, ":70781-70782 + 70792 + 70824-70825");
@@ -1806,7 +1810,9 @@ mod tests {
         put(&mut w, 102, 62, 2); // grass — amount 3 (the fail table default)
         let mut p = proj(MONK_STAFF_T1_EXPLOSION);
         let mut rng = census();
-        ai_monk_staff_t1_explosion(&mut p, &w, &mut rng);
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = storm_ctx(&w);
+        ai_monk_staff_t1_explosion(&mut p, &w, &mut rng, &mut dust, &ctx, [255, 0, 0]);
         assert_eq!(rng.floats, 121, "the dust-body floats are unchanged");
         assert_eq!(
             rng.ranges.len(),
@@ -1827,11 +1833,13 @@ mod tests {
         let w = world();
         let mut p = proj(MONK_STAFF_T1_EXPLOSION);
         let mut rng = census();
-        ai_monk_staff_t1_explosion(&mut p, &w, &mut rng);
-        assert_eq!(rng.floats, 75, ":69739-69770 — the unshocked double ring");
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = storm_ctx(&w);
+        ai_monk_staff_t1_explosion(&mut p, &w, &mut rng, &mut dust, &ctx, [255, 0, 0]);
+        assert_eq!(rng.floats, 75, ":70811-70843 — the unshocked double ring");
     }
 
-    /// The counter kills past 20 (`:69611-69613`); ticks 2..20 draw
+    /// The counter kills past 20 (`:70682-70686`); ticks 2..20 draw
     /// nothing (the impact helpers run on tick 1 only).
     #[test]
     fn the_counter_kills_past_twenty_and_the_middle_ticks_are_draw_free() {
@@ -1839,10 +1847,12 @@ mod tests {
         let mut p = proj(MONK_STAFF_T1_EXPLOSION);
         p.ai[0] = 19.0;
         let mut rng = census();
-        ai_monk_staff_t1_explosion(&mut p, &w, &mut rng);
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = storm_ctx(&w);
+        ai_monk_staff_t1_explosion(&mut p, &w, &mut rng, &mut dust, &ctx, [255, 0, 0]);
         assert!(p.active, "tick 20 stays live");
         assert_eq!(rng.floats, 0);
-        ai_monk_staff_t1_explosion(&mut p, &w, &mut rng);
+        ai_monk_staff_t1_explosion(&mut p, &w, &mut rng, &mut dust, &ctx, [255, 0, 0]);
         assert!(!p.active, "tick 21 kills");
         assert_eq!(p.time_left, 0);
     }
@@ -1900,11 +1910,14 @@ mod tests {
     /// the type arms (`:70891-70900`).
     #[test]
     fn the_head_block_pins_the_centre_and_the_dead_owner_kills() {
+        let w = world();
+        let ctx = storm_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
         let o = owner(20, 20);
         let mut p = proj(MONK_STAFF_T2);
         p.vel = Vec2::new(12.0, 0.0);
         let mut rng = census();
-        let tick = ai_monk_staff_t2_and_3(&mut p, 7, &o, 0, &mut rng);
+        let tick = ai_monk_staff_t2_and_3(&mut p, 7, &o, 0, &mut rng, &w, &mut dust, &ctx);
         assert_eq!(tick.held_proj, Some(7), ":70894");
         let c = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
         // The swing arc moves the position AFTER the pin; with ai[0] = 0
@@ -1917,7 +1930,7 @@ mod tests {
         dead_o.dead = true;
         let mut p2 = proj(MONK_STAFF_T2);
         let mut rng2 = census();
-        let tick2 = ai_monk_staff_t2_and_3(&mut p2, 3, &dead_o, 0, &mut rng2);
+        let tick2 = ai_monk_staff_t2_and_3(&mut p2, 3, &dead_o, 0, &mut rng2, &w, &mut dust, &ctx);
         assert!(!p2.active, ":70898");
         assert_eq!(tick2.held_proj, Some(3), "the claim precedes the kill");
         assert_eq!(rng2.floats, 0, "the dead arm draws nothing");
@@ -1928,22 +1941,49 @@ mod tests {
     /// animation end (<= 2, local owner) kills and arms reuseDelay 2.
     #[test]
     fn the_699_draw_census_and_the_animation_end_kill() {
+        let w = world();
+        let ctx = storm_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
         let o = owner(20, 20);
         let mut p = proj(MONK_STAFF_T2);
         p.alpha = 255;
         p.local_ai[0] = 5.0;
         p.vel = Vec2::new(12.0, 0.0);
         let mut rng = census();
-        let tick = ai_monk_staff_t2_and_3(&mut p, 0, &o, 0, &mut rng);
+        let tick = ai_monk_staff_t2_and_3(&mut p, 0, &o, 0, &mut rng, &w, &mut dust, &ctx);
         assert_eq!(rng.floats, 4, ":70938 ×2 + :70949-70950");
-        assert_eq!(rng.ranges, vec![(0, 3)], ":70944");
+        let mut want_ranges = vec![
+            // i = 0: NewDustDirect(Center, 14, 14, 228, 0, 0, 110) (:70935)
+            (0, 10),
+            (0, 10),
+            (-20, 21),
+            (-20, 21),
+            (0, 3),
+            (-20, 21),
+            (-10, 6),
+        ];
+        let trail = want_ranges.clone();
+        // i = 1: the same block; then the Next(3) gate (:70944) and the
+        // taken NewDustDirect(Center, 20, 20, 228, 0, 0, 110) (:70946).
+        want_ranges.extend_from_slice(&trail);
+        want_ranges.push((0, 3));
+        want_ranges.extend_from_slice(&[
+            (0, 16),
+            (0, 16),
+            (-20, 21),
+            (-20, 21),
+            (0, 3),
+            (-20, 21),
+            (-10, 6),
+        ]);
+        assert_eq!(rng.ranges, want_ranges, ":70935 ×2 + :70944 + :70946 internals");
         assert_eq!(p.alpha, 128, ":70907-70911");
         assert_eq!(p.local_ai[0], 4.0, ":70912-70915");
         assert!(p.active);
         assert!(tick.reuse_delay.is_none());
         // The animation-end tick.
         let end_o = owner(2, 20);
-        let tick = ai_monk_staff_t2_and_3(&mut p, 0, &end_o, 0, &mut rng);
+        let tick = ai_monk_staff_t2_and_3(&mut p, 0, &end_o, 0, &mut rng, &w, &mut dust, &ctx);
         assert!(!p.active, ":71039");
         assert_eq!(tick.reuse_delay, Some(2), ":71040");
     }
@@ -1952,12 +1992,15 @@ mod tests {
     /// but the head block + the animation-end kill still run.
     #[test]
     fn the_frozen_owner_holds_the_swing_pose() {
+        let w = world();
+        let ctx = storm_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
         let mut o = owner(20, 20);
         o.frozen = true;
         let mut p = proj(MONK_STAFF_T2);
         p.alpha = 255;
         let mut rng = census();
-        ai_monk_staff_t2_and_3(&mut p, 0, &o, 0, &mut rng);
+        ai_monk_staff_t2_and_3(&mut p, 0, &o, 0, &mut rng, &w, &mut dust, &ctx);
         assert_eq!(p.alpha, 255, "the fade is inside !frozen");
         assert_eq!(rng.floats, 0);
         assert!(rng.ranges.is_empty());
@@ -1969,17 +2012,34 @@ mod tests {
     /// (min ≠ 0 → both taken: 1 float + 1 Next(3) each).
     #[test]
     fn the_708_volley_draw_order_and_spawn() {
+        let w = world();
+        let ctx = storm_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
         let o = owner(2, 20);
         let mut p = proj(MONK_STAFF_T3_ALT);
         p.damage = 42;
         p.vel = Vec2::new(12.0, 0.0);
         let mut rng = gate_census();
-        let tick = ai_monk_staff_t2_and_3(&mut p, 0, &o, 0, &mut rng);
+        let tick = ai_monk_staff_t2_and_3(&mut p, 0, &o, 0, &mut rng, &w, &mut dust, &ctx);
         assert_eq!(rng.doubles, 2, ":70983 — NextVector2Square(-0.2, 0.2)");
+        let gate_226 = [
+            (0, 20),
+            (0, 20),
+            (-20, 21),
+            (-20, 21),
+            (0, 3),
+            (-20, 21),
+        ];
+        let mut want = vec![(0, 4), (0, 6)];
+        want.extend_from_slice(&gate_226);
+        want.push((0, 3));
+        want.push((0, 6));
+        want.extend_from_slice(&gate_226);
+        want.push((0, 3));
         assert_eq!(
             rng.ranges,
-            vec![(0, 4), (0, 6), (0, 3), (0, 6), (0, 3)],
-            ":70997 then the k=0/2 gates :71018/:71028"
+            want,
+            ":70997 then the k=0/2 gates :71018/:71021 internals/:71022/:71028"
         );
         assert_eq!(rng.floats, 2, ":71022 ×2");
         assert_eq!(tick.shots.len(), 1, ":70998");
@@ -2000,15 +2060,32 @@ mod tests {
     /// gate, `:70981`) but keeps the dust gates; no reuseDelay write.
     #[test]
     fn the_foreign_owner_skips_the_volley_and_the_reuse_write() {
+        let w = world();
+        let ctx = storm_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
         let o = owner(2, 20);
         let mut p = proj(MONK_STAFF_T3_ALT);
         p.owner = 3;
         p.vel = Vec2::new(12.0, 0.0);
         let mut rng = gate_census();
-        let tick = ai_monk_staff_t2_and_3(&mut p, 0, &o, 0, &mut rng);
+        let tick = ai_monk_staff_t2_and_3(&mut p, 0, &o, 0, &mut rng, &w, &mut dust, &ctx);
         assert!(tick.shots.is_empty(), ":70981");
         assert_eq!(rng.doubles, 0);
-        assert_eq!(rng.ranges, vec![(0, 6), (0, 3), (0, 6), (0, 3)]);
+        let gate_226 = [
+            (0, 20),
+            (0, 20),
+            (-20, 21),
+            (-20, 21),
+            (0, 3),
+            (-20, 21),
+        ];
+        let mut want = vec![(0, 6)];
+        want.extend_from_slice(&gate_226);
+        want.push((0, 3));
+        want.push((0, 6));
+        want.extend_from_slice(&gate_226);
+        want.push((0, 3));
+        assert_eq!(rng.ranges, want);
         assert!(p.active, ":71037 — the local-owner gate");
         assert!(tick.reuse_delay.is_none());
     }
@@ -2032,13 +2109,16 @@ mod tests {
     /// facing ride every tick. The trail window [10, 34) draws 2 floats.
     #[test]
     fn the_ghast_alpha_ramps_decay_and_trail_window() {
+        let w = world();
+        let ctx = storm_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
         let mut p = proj(MONK_STAFF_T2_GHAST);
         p.vel = Vec2::new(10.0, 0.0);
         let mut rng = census();
         // Ticks 1..9: alpha 255 → 100 floor (255-25*7 = 80 → clamped 100
         // at tick 7), no trail draws.
         for _ in 0..9 {
-            ai_monk_staff_t2_ghast(&mut p, &mut rng);
+            ai_monk_staff_t2_ghast(&mut p, &w, &mut rng, &mut dust, &ctx);
         }
         assert_eq!(p.ai[0], 9.0);
         assert_eq!(p.alpha, 100, ":71078-71085");
@@ -2046,25 +2126,25 @@ mod tests {
         assert!((p.vel.x - 10.0 * 0.98f32.powi(9)).abs() < 1e-3, ":71086");
         assert_eq!(p.direction, 1, ":71099");
         // Tick 10 opens the window: 2 floats per tick through 33.
-        ai_monk_staff_t2_ghast(&mut p, &mut rng);
+        ai_monk_staff_t2_ghast(&mut p, &w, &mut rng, &mut dust, &ctx);
         assert_eq!(rng.floats, 2, ":71105-71119");
         for _ in 0..23 {
-            ai_monk_staff_t2_ghast(&mut p, &mut rng);
+            ai_monk_staff_t2_ghast(&mut p, &w, &mut rng, &mut dust, &ctx);
         }
         assert_eq!(p.ai[0], 33.0);
         assert_eq!(rng.floats, 24 * 2);
         // Tick 34 closes the window; the ramp flips past 50.
-        ai_monk_staff_t2_ghast(&mut p, &mut rng);
+        ai_monk_staff_t2_ghast(&mut p, &w, &mut rng, &mut dust, &ctx);
         assert_eq!(rng.floats, 48, "no draw at 34");
         for _ in 0..17 {
-            ai_monk_staff_t2_ghast(&mut p, &mut rng);
+            ai_monk_staff_t2_ghast(&mut p, &w, &mut rng, &mut dust, &ctx);
         }
         assert_eq!(p.ai[0], 51.0);
         assert_eq!(p.alpha, 125, ":71070-71072 — one +25 step past 50");
         // The 60-tick kill; the facing/rotation still run on the kill
         // tick (no early return in the C#).
         for _ in 0..9 {
-            ai_monk_staff_t2_ghast(&mut p, &mut rng);
+            ai_monk_staff_t2_ghast(&mut p, &w, &mut rng, &mut dust, &ctx);
         }
         assert!(!p.active, ":71095-71098");
         assert_eq!(p.time_left, 0);
@@ -2075,10 +2155,13 @@ mod tests {
     /// ghost impact sound rides `wants_tracked` (the follow arm every tick).
     #[test]
     fn the_ghast_frame_wrap_and_the_sound_fold() {
+        let w = world();
+        let ctx = storm_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
         let mut p = proj(MONK_STAFF_T2_GHAST);
         p.vel = Vec2::new(-5.0, 0.0);
         let mut rng = census();
-        ai_monk_staff_t2_ghast(&mut p, &mut rng);
+        ai_monk_staff_t2_ghast(&mut p, &w, &mut rng, &mut dust, &ctx);
         assert_eq!(
             p.wants_tracked,
             Some(crate::projectile::ProjTrackedCue::HandlePlayFollow {
@@ -2089,12 +2172,12 @@ mod tests {
             "first tick plays + follows (:71052-71068)"
         );
         for _ in 0..4 {
-            ai_monk_staff_t2_ghast(&mut p, &mut rng);
+            ai_monk_staff_t2_ghast(&mut p, &w, &mut rng, &mut dust, &ctx);
         }
         assert_eq!(p.frame, 1, "the first wrap at tick 5");
         assert_eq!(p.frame_counter, 0);
         for _ in 0..15 {
-            ai_monk_staff_t2_ghast(&mut p, &mut rng);
+            ai_monk_staff_t2_ghast(&mut p, &w, &mut rng, &mut dust, &ctx);
         }
         assert_eq!(p.frame, 0, "4 wraps back to 0 at tick 20");
         assert_eq!(
@@ -2135,18 +2218,20 @@ mod tests {
     #[test]
     fn the_pet_dead_kill_and_the_flag_repin() {
         let w = world();
+        let ctx = storm_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
         let mut o = owner(0, 0);
         o.dead = true;
         let mut p = proj(DD2_PET_DRAGON);
         let mut rng = census();
-        ai_dd2_pet(&mut p, &o, &w, &mut rng, &mut Vec::new());
+        ai_dd2_pet(&mut p, &o, &w, &mut rng, &mut Vec::new(), &mut dust, &ctx);
         assert!(!p.active, ":71136");
         assert_eq!(rng.ranges.len(), 0);
         let mut o = owner(0, 0);
         o.pet_flag_dd2_dragon = true;
         let mut p = proj(DD2_PET_DRAGON);
         p.pos = o.mounted_center + Vec2::new(30.0, -20.0) - Vec2::new(10.0, 10.0);
-        ai_dd2_pet(&mut p, &o, &w, &mut rng, &mut Vec::new());
+        ai_dd2_pet(&mut p, &o, &w, &mut rng, &mut Vec::new(), &mut dust, &ctx);
         assert_eq!(p.time_left, 2, ":71190-71192");
         assert!(p.active);
     }
@@ -2157,6 +2242,8 @@ mod tests {
     #[test]
     fn the_pet_leash_and_the_teleport() {
         let w = world();
+        let ctx = storm_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
         let o = owner(0, 0);
         let mut p = proj(DD2_PET_DRAGON);
         // Sit exactly on the hover point: localAI[0] = 0, the dragon has
@@ -2164,21 +2251,21 @@ mod tests {
         let hover = o.mounted_center + Vec2::new(30.0, -20.0);
         p.pos = hover - Vec2::new(10.0, 10.0);
         let mut rng = census();
-        ai_dd2_pet(&mut p, &o, &w, &mut rng, &mut Vec::new());
+        ai_dd2_pet(&mut p, &o, &w, &mut rng, &mut Vec::new(), &mut dust, &ctx);
         // num12 = 0 < 4 → ×0.25 first, then vector5 = 0 → no rewrite.
         assert_eq!(p.vel, Vec2::ZERO);
         assert_eq!(p.local_ai[0], 1.0, ":71402");
         // Far but under 1000: the ×0.1 lerp toward the hover point.
         let mut p = proj(DD2_PET_DRAGON);
         p.pos = o.mounted_center + Vec2::new(500.0, 0.0) - Vec2::new(10.0, 10.0);
-        ai_dd2_pet(&mut p, &o, &w, &mut rng, &mut Vec::new());
+        ai_dd2_pet(&mut p, &o, &w, &mut rng, &mut Vec::new(), &mut dust, &ctx);
         let want = (hover - (o.mounted_center + Vec2::new(500.0, 0.0))) * 0.1;
         assert!((p.vel - want).length() < 1e-3, ":71349");
         // Past 1000: the teleport onto player.Center + vector, THEN the
         // leash reads the post-teleport centre.
         let mut p = proj(DD2_PET_DRAGON);
         p.pos = o.mounted_center + Vec2::new(1500.0, 0.0) - Vec2::new(10.0, 10.0);
-        ai_dd2_pet(&mut p, &o, &w, &mut rng, &mut Vec::new());
+        ai_dd2_pet(&mut p, &o, &w, &mut rng, &mut Vec::new(), &mut dust, &ctx);
         let c = Vec2::new(p.pos.x + 10.0, p.pos.y + 10.0);
         let want_c = o.center + Vec2::new(30.0, -20.0);
         assert!((c - want_c).length() < 1e-3, ":71334");
@@ -2192,12 +2279,14 @@ mod tests {
     #[test]
     fn the_ghost_sparkle_census_and_no_hover_shift() {
         let w = world();
+        let ctx = storm_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
         let mut o = owner(0, 0);
         o.pet_flag_dd2_ghost = true;
         let mut p = proj(DD2_PET_GHOST);
         p.pos = o.mounted_center - Vec2::new(10.0, 10.0);
         let mut rng = census();
-        ai_dd2_pet(&mut p, &o, &w, &mut rng, &mut Vec::new());
+        ai_dd2_pet(&mut p, &o, &w, &mut rng, &mut Vec::new(), &mut dust, &ctx);
         assert_eq!(
             rng.ranges,
             vec![
@@ -2220,7 +2309,7 @@ mod tests {
         let mut d = proj(DD2_PET_DRAGON);
         d.pos = o.mounted_center + Vec2::new(-34.0, -20.0) - Vec2::new(10.0, 10.0);
         let mut rng2 = census();
-        ai_dd2_pet(&mut d, &o, &w, &mut rng2, &mut Vec::new());
+        ai_dd2_pet(&mut d, &o, &w, &mut rng2, &mut Vec::new(), &mut dust, &ctx);
         // hover = mounted + (30 − 64, −20) → the dragon sits on it:
         // velocity stays zero.
         assert_eq!(d.vel, Vec2::ZERO, "the shifted hover point");
@@ -2233,12 +2322,14 @@ mod tests {
     #[test]
     fn the_upbeat_star_counter_and_spin() {
         let w = world();
+        let ctx = storm_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
         let o = owner(0, 0);
         let mut p = proj(UPBEAT_STAR);
         p.pos = o.mounted_center + Vec2::new(30.0, -20.0) - Vec2::new(10.0, 10.0);
         p.vel = Vec2::new(1.0, 0.0);
         let mut rng = census();
-        ai_dd2_pet(&mut p, &o, &w, &mut rng, &mut Vec::new());
+        ai_dd2_pet(&mut p, &o, &w, &mut rng, &mut Vec::new(), &mut dust, &ctx);
         assert_eq!(p.local_ai[0], 1.0, ":71200 — once, not twice");
         let phase = 1.0 * 0.01 + 1.0 / 120.0;
         assert!((p.local_ai[1] - phase * 0.9).abs() < 1e-5, ":71205-71217");
@@ -2251,7 +2342,7 @@ mod tests {
         let mut p2 = proj(UPBEAT_STAR);
         p2.pos = p.pos;
         let mut rng2 = census();
-        ai_dd2_pet(&mut p2, &o, &w, &mut rng2, &mut Vec::new());
+        ai_dd2_pet(&mut p2, &o, &w, &mut rng2, &mut Vec::new(), &mut dust, &ctx);
         assert!(rng2.ranges.is_empty(), ":71218 — the 0.1 floor");
     }
 
@@ -2263,6 +2354,8 @@ mod tests {
     #[test]
     fn the_axe_fairy_tree_scan_and_cooldown() {
         let mut w = world();
+        let ctx = storm_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
         let mut p = proj(AXE_FAIRY_PET);
         // Centre at tile (100, 50); the tree at (105, 50) — 5 steps in.
         // The owner sits 200 px away (inside the 320 scan radius).
@@ -2279,7 +2372,7 @@ mod tests {
         put(&mut w, 105, 50, 5); // a tree — IsShakeable
         let mut rng = census();
         let mut shakes = Vec::new();
-        ai_dd2_pet(&mut p, &o, &w, &mut rng, &mut shakes);
+        ai_dd2_pet(&mut p, &o, &w, &mut rng, &mut shakes, &mut dust, &ctx);
         assert!(rng.ranges.is_empty(), "the arm draws nothing; the drain owns :71304-71309");
         assert_eq!(p.local_ai[2], 101.0, "the arm leaves the counter reset to the drain");
         // W4-d15 seam — the shake tick queues the effect request: the
@@ -2298,11 +2391,11 @@ mod tests {
         let mut p2 = proj(AXE_FAIRY_PET);
         p2.pos = o.mounted_center + Vec2::new(400.0, 0.0) - Vec2::new(10.0, 10.0);
         let mut rng2 = census();
-        ai_dd2_pet(&mut p2, &o, &w, &mut rng2, &mut Vec::new());
+        ai_dd2_pet(&mut p2, &o, &w, &mut rng2, &mut Vec::new(), &mut dust, &ctx);
         assert_eq!(p2.local_ai[1], -300.0, ":71319");
         assert!(rng2.ranges.is_empty());
         // The cooldown counts back up one per tick (`:71257-71260`).
-        ai_dd2_pet(&mut p2, &o, &w, &mut rng2, &mut Vec::new());
+        ai_dd2_pet(&mut p2, &o, &w, &mut rng2, &mut Vec::new(), &mut dust, &ctx);
         assert_eq!(p2.local_ai[1], -299.0);
     }
 
@@ -2328,7 +2421,7 @@ mod tests {
         // (:69118), 583-589 → the Next(10) gem rolls (:67031-67049),
         // 596/616 → 78 (:67055/:67061), 634 → the Next(10)+Next(12)
         // pair (:67071). NONE returns num<0 — every shakeable cell
-        // spawns exactly one dust on the shake frame (:70218).
+        // spawns exactly one dust on the shake frame (:71302).
         // The plain-tail spawn (:69166) is `Dust.NewDust(pos, 16, 16,
         // num)` — the 5/72/596/616 kinds ride it; 323 rides the
         // offset arm. The witness pins the SET; the ladder values

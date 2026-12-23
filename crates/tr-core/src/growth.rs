@@ -1558,7 +1558,7 @@ fn overworld_mushroom_growth(
                     .tile(num23, num24)
                     .is_some_and(|t| t.active() && t.kind == 59)
             {
-                grass::spread_grass_colored(world, num23, num24, 59, 70, color, rng, sink.as_deref_mut());
+                grass::spread_grass_colored(world, num23, num24, 59, 70, color, rng, reborrow_sink(&mut sink));
             }
         }
     }

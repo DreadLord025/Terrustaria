@@ -2300,23 +2300,43 @@ pub(crate) fn draw_splashes(
     screen: Vec2,
     max_dust_to_draw: i32,
 ) {
-    // `:39881`: the cull rect off `Main.screenPosition` (the UNSCALED view
-    // top-left — `Camera.cs:8-14`; the rect is zoom-independent).
-    let screen_pos = camera - screen * 0.5;
-    let cull = splash_cull_rect(screen_pos, screen);
     // `Main.cs:39885` walks `i < Main.maxDustToDraw` (6000 -> 1000 by gfx
     // quality, `:17341-17348`), never the whole pool.
     let limit = (max_dust_to_draw.max(0) as usize).min(tr_core::particles::DUST_SENTINEL);
     for i in 0..limit {
-        if !pool.slot(i).active || !is_splash_type(pool.slot(i).dust_type) {
-            continue;
-        }
-        let d = *pool.slot(i);
-        // `:39896` + `:40087-40090`: outside the rect → deactivate, no draw.
-        if !dust_in_cull_rect(d.position, cull) {
-            pool.slot_mut(i).active = false;
-            continue;
-        }
+        draw_splash_slot(pool, i, r, lookups, light, brightness, camera, zoom, screen);
+    }
+}
+
+/// One slot of the splash-dust pass (the `Main.DrawDust` loop body,
+/// `Main.cs:39896-40090`): `draw.rs` calls this from the single slot-ordered
+/// `DrawDust` walk so the splashes share the C# slot order with the other
+/// families. Inactive / non-[`is_splash_type`] slots are a no-op.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_splash_slot(
+    pool: &mut tr_core::particles::DustPool,
+    i: usize,
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    light: &LightMap,
+    brightness: f32,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+) {
+    // `:39881`: the cull rect off `Main.screenPosition` (the UNSCALED view
+    // top-left — `Camera.cs:8-14`; the rect is zoom-independent).
+    let screen_pos = camera - screen * 0.5;
+    let cull = splash_cull_rect(screen_pos, screen);
+    if !pool.slot(i).active || !is_splash_type(pool.slot(i).dust_type) {
+        return;
+    }
+    let d = *pool.slot(i);
+    // `:39896` + `:40087-40090`: outside the rect → deactivate, no draw.
+    if !dust_in_cull_rect(d.position, cull) {
+        pool.slot_mut(i).active = false;
+        return;
+    }
         // `:40035`: `Lighting.GetColor((int)((double)pos.X + 4.0) / 16, …)`
         // as XNA bytes (the gore-pass convention, `render/gore.rs`).
         let raw = light_at(light, d.position + Vec2::splat(4.0));
@@ -2336,7 +2356,7 @@ pub(crate) fn draw_splashes(
         let rot = tr_core::dust_table::get_visual_rotation(&d);
         let Some(uv) = lookups.dust_uv(d.frame_x, d.frame_y, d.frame_w as u32, d.frame_h as u32)
         else {
-            continue;
+            return;
         };
         // The `(4, 4)` origin (`:40072`): XNA rotates about `position` with
         // the origin scaled by scale·zoom — the rotated top-left is
@@ -2390,7 +2410,6 @@ pub(crate) fn draw_splashes(
         if tint == tr_core::particles::Color::new(0, 0, 0, 255) {
             pool.slot_mut(i).active = false;
         }
-    }
 }
 
 /// `Main.DrawDust`'s on-screen cull rect (`Main.cs:39881`, g67b `2c452eddb`

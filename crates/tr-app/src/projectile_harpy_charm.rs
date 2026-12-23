@@ -21,8 +21,9 @@
 //! 4. [`apply_harpy_charm`] (`Projectile.cs:58762-58799`): the π turn
 //!    toward the target, the ai[2] bit writes (HarpyCharmed +
 //!    PhoenixQuivered/SeraphNecklaced per the itemID), the 300-tick
-//!    timeLeft cap. The `NetMessage.SendData(27)` (`:58784`) folds to
-//!    `net_update = true` (the pool's sync convention); the
+//!    timeLeft cap. The `NetMessage.SendData(27)` (`:58784`) is immediate,
+//!    outside the `netSpam` budget: it arms `net_sync_now` (drained by
+//!    `netglue::proj_sync_cadence` through `ProjSync::sync_now`); the
 //!    `ParticleOrchestrator` request (`:58794-58798`) spawns no port
 //!    particle layer, but its cue and its `Main.rand` draws are kept —
 //!    see [`apply_harpy_charm`].
@@ -291,7 +292,9 @@ fn harpy_charm_effect(
 /// turn toward the target (`Utils.rotateTowards`, `:58767`), the
 /// `velocity *= 1f` no-op (`:58768`), the bit writes (`:58769-58779`,
 /// item flags `:58765-58766`) and the 300-tick life cap (`:58780-58783`).
-/// The `SendData(27)` (`:58784`) folds to `net_update`; the particle
+/// The `SendData(27)` (`:58784`) is the immediate AI-moment send, outside
+/// the `netSpam` budget: it arms `net_sync_now` (drained through
+/// `ProjSync::sync_now`); the particle
 /// request (`:58785-58798`, `RequestParticleSpawn` `:58794-58798`)
 /// spawns no port particle layer (renderer skip, research/15), but keeps
 /// `Spawn_HarpyCharm`'s cue (`ParticleOrchestrator.cs:512`) and its
@@ -323,8 +326,10 @@ fn apply_harpy_charm(
     if p.time_left > 300 {
         p.time_left = 300;
     }
-    // `:58784` — the sync send folds to the flag.
-    p.net_update = true;
+    // `:58784` — `NetMessage.SendData(27, -1, -1, null, whoAmI)`: the
+    // immediate `27` at the AI moment, outside the `netSpam` budget (the C#
+    // `ApplyHarpyCharm` sets no netUpdate; the site is unguarded).
+    p.net_sync_now = true;
     // `:58785-58798` — the `ParticleOrchestrator` request. The particle
     // body is the documented renderer skip (research/15: no particle
     // renderer; the FadingParticle/PrettySparkle requests are dropped
@@ -607,7 +612,7 @@ mod tests {
         // The π turn: the arrow flies +X, the target is +X — no turn.
         assert_eq!(q.vel, Vec2::new(6.0, 0.0), ":57801 — the turn keeps the heading");
         assert_eq!(q.time_left, 300, ":57814-57817 — the 1200 life caps at 300");
-        assert!(q.net_update, ":57818 — the sync flag");
+        assert!(q.net_sync_now, ":58784 — the immediate 27 flag");
         assert_eq!(p.acc_harpy_charm_cooldown, 90, ":28488 — the 90-tick cooldown");
     }
 

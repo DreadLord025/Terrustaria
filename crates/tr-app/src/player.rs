@@ -22537,11 +22537,12 @@ impl Player {
             return;
         }
         // `Player.cs:21209-21277` — the active Shield of Cthulhu window:
-        // `dash == 2 && eocDash > 0` scans the `width+8` box, arms the
-        // 10-tick dash / 30-tick cooldown on a hit, bounces (`vx = -dir*9`,
-        // `vy = -4`) and decays `vx *= 0.95` on a no-hit frame (F1-16). The
-        // hit's damage / `GiveImmuneTimeForCollisionAttack` is the F2 lane
-        // (not yet ported); the bounce and the window state land here.
+        // `dash == 2 && eocDash > 0` scans the shifted `width+8` box
+        // (`position + velocity*0.5 - 4`), applies the hit
+        // (`30 * meleeDamage`, crit, banner/penetration, `eocDash = 10`,
+        // `dashDelay = 30`, `eocHit = i`, `GiveImmuneTimeForCollisionAttack(4)`
+        // — c13310/c13312), bounces (`vx = -dir*9`, `vy = -4`) and decays
+        // `vx *= 0.95` on a no-hit frame.
         if self.dash == 2 && self.eoc_dash > 0 {
             if self.eoc_hit < 0 {
                 let rx = (self.x + self.vx * 0.5 - 4.0) as i32;
@@ -48936,6 +48937,11 @@ mod tests {
             "functional 4054 arms bloodMoonMonolithShader"
         );
         let w = ground_world();
+        let vortex = player_with_accessory(3536);
+        assert!(
+            vortex.vortex_monolith_shader,
+            "functional 3536 arms vortexMonolithShader"
+        );
         let mut vanity = Player::spawn(&w);
         vanity.equipped[13] = 4054;
         vanity.update(&w, PlayerInput::default());
@@ -48943,6 +48949,10 @@ mod tests {
             vanity.blood_moon_monolith_shader,
             "vanity 4054 arms bloodMoonMonolithShader"
         );
+        let mut noir = Player::spawn(&w);
+        noir.equipped[13] = 5655;
+        noir.update(&w, PlayerInput::default());
+        assert!(noir.noir_shader, "vanity 5655 arms noirShader");
         vanity.equipped[13] = 0;
         vanity.update(&w, PlayerInput::default());
         assert!(
@@ -48974,7 +48984,7 @@ mod tests {
         let (rcx, rcy) = r.center();
         let (sx, sy, vx, vy) = r.take_bone_glove_throw(true, 10, Vec2::new(rcx + 100.0, rcy)).expect("throw");
         assert_eq!((sx, sy), (rcx, rcy), "spawn at Center");
-        assert!((vx * vx + vy * vy).sqrt() - 10.0 < 1e-3, "speed 10");
+        assert!(((vx * vx + vy * vy).sqrt() - 10.0).abs() < 1e-3, "speed 10");
         assert!(vx > 0.0, "aims toward the mouse");
     }
 

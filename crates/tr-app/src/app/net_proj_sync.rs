@@ -40,8 +40,9 @@
 //! BUDGET itself is the faithful C# gate, not the diff.
 
 // The cadence engine is wired through netglue; the event-site helpers
-// (sync_now / despawn_mark_applies / recheck_sections) stay exercised by the
-// per-site tests until their simulation callers land.
+// (sync_now / recheck_sections) run from the live cadence (`sync_now` drains
+// the pool's `net_sync_now` flags). `despawn_mark_applies` stays test-only
+// until the right-click `TryDespawningProjectile` site is ported (c2649).
 #![allow(dead_code)]
 
 use crate::net;
@@ -903,5 +904,28 @@ mod tests {
             [false; 255],
             "flag3 clears all 255 flags"
         );
+    }
+
+    /// c2649 — an AI-moment immediate `27` site arms the pool's
+    /// `net_sync_now` flag; the drain returns the flagged slots in order and
+    /// clears them, and `sync_now` sends one `27` outside the `netSpam`
+    /// budget (`Sync` on any online role, nothing in single-player).
+    #[test]
+    fn c2649_the_ai_immediate_flag_drains_through_sync_now() {
+        let mut pool = pool_with_arrow(0);
+        pool.slots_mut()[0].net_sync_now = true;
+        let slots = pool.take_sync_now_slots();
+        assert_eq!(slots, vec![0]);
+        assert!(pool.take_sync_now_slots().is_empty(), "the drain clears the flag");
+        let mut sync = ProjSync::default();
+        let send = sync.sync_now(&pool, slots[0], 2).expect("the immediate send");
+        assert!(matches!(send, ProjSend::Sync(st) if st.key == pool.key_of(0)));
+        assert_eq!(sync.slots[0].net_spam, 0, "outside the budget");
+        // `clear_net_update_flags` (the world-switch cleanup) clears it too.
+        pool.slots_mut()[0].net_sync_now = true;
+        pool.clear_net_update_flags();
+        assert!(!pool.slots()[0].net_sync_now);
+        // Single-player: the helper emits nothing (`SendData` netMode gate).
+        assert_eq!(sync.sync_now(&pool, 0, NET_SP), None);
     }
 }

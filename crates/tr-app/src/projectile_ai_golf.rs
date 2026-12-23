@@ -80,8 +80,10 @@
 //!   `ForcePlateDetection[135]` is null in the set (`ProjectileID.cs:297`
 //!   lists no 135) so `!flag.HasValue` holds — the pad call fires for
 //!   every moving owned ball with `localAI[1] != 0`.
-//! - `NetMessage.SendData(27/59/128)` — the `27` rides the pool's
-//!   `net_update` flag; the cup's `59` rides `App::send_hit_switch`; the
+//! - `NetMessage.SendData(27/59/128)` — the strike's `27` (`:53373`) rides
+//!   the pool's `net_sync_now` flag (immediate, outside the netSpam budget);
+//!   the helper's own `netUpdate` writes stay on `net_update`; the cup's
+//!   `59` rides `App::send_hit_switch`; the
 //!   `128` golf-score message rides `GolfEffect::CupScored` →
 //!   `C2s::GolfBallInCup` on a client (`GolfHelper.cs:109-112`).
 //! - the dust/gore bodies, the chat colour's byte-255 alpha, the

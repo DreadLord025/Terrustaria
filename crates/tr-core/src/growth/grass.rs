@@ -155,12 +155,12 @@ pub fn update_world_grass_growth(
                 // cell took the target grass (the SpreadGrass-internal
                 // `:76056` frame is separate — the C# frames the cell twice).
                 if n.kind == soil as u16 {
-                    spread_grass_colored(world, k, l, soil as u16, grass as u16, color, rng, sink.as_deref_mut());
+                    spread_grass_colored(world, k, l, soil as u16, grass as u16, color, rng, super::reborrow_sink(&mut sink));
                     if world.tile(k, l).is_some_and(|t| t.kind == grass as u16) {
                         super::decorations::square_tile_frame_runtime(world, k, l, true, rng);
                     }
                 } else if soil2 > -1 && grass2 > -1 && n.kind == soil2 as u16 {
-                    spread_grass_colored(world, k, l, soil2 as u16, grass2 as u16, color, rng, sink.as_deref_mut());
+                    spread_grass_colored(world, k, l, soil2 as u16, grass2 as u16, color, rng, super::reborrow_sink(&mut sink));
                     if world.tile(k, l).is_some_and(|t| t.kind == grass2 as u16) {
                         super::decorations::square_tile_frame_runtime(world, k, l, true, rng);
                     }
@@ -197,7 +197,7 @@ pub fn update_world_grass_growth(
             // j - num2, 3, num2)` (`WorldGen.cs:30551-30554`).
             if grew {
                 if let Some((sx, sy, sw, sh)) = super::trees::grown_tree_tile_square(world, i, j) {
-                    if let Some(sink) = sink.as_deref_mut() {
+                    if let Some(sink) = super::reborrow_sink(&mut sink) {
                         sink.tile_square(world, rng, sx, sy, sw, sh);
                     }
                 }
@@ -381,7 +381,7 @@ pub(crate) fn spread_grass_colored(
         &mut grass_spread,
         rng,
         true,
-        sink.as_deref_mut(),
+        super::reborrow_sink(&mut sink),
     );
 }
 
@@ -530,7 +530,7 @@ fn spread_grass_impl(
         // tree cross-kill / frame rolls ride the caller's stream (a03-P1-2).
         crate::spread::convert_hallow_cell_halves_rng(world, i, j, true, false, &mut *rng);
     } else {
-        kill_invalid_tree_above(world, i, j, grass, &mut *rng, sink.as_deref_mut());
+        kill_invalid_tree_above(world, i, j, grass, &mut *rng, super::reborrow_sink(&mut sink));
         // `Main.tile[i, j].type = (ushort)grass` (`:76055`) — a FIELD write:
         // the cell's wall/liquid/frames survive (the vine-arm precedent,
         // W4-g42 GROWTH FINAL; the old whole-Tile replacement zeroed them).
@@ -598,7 +598,7 @@ fn spread_grass_impl(
                         grass_spread,
                         &mut *rng,
                         bubble_solid,
-                        sink.as_deref_mut(),
+                        super::reborrow_sink(&mut sink),
                     );
                     *grass_spread -= 1;
                 }
@@ -718,7 +718,7 @@ pub(super) fn grow_moss_arm(world: &mut World, i: i32, j: i32, min_i: i32, max_i
     if rng.next_double() >= 0.5 {
         return;
     }
-    moss_arm_body(world, i, j, min_i, max_i, min_j, max_j, rng, sink.as_deref_mut());
+    moss_arm_body(world, i, j, min_i, max_i, min_j, max_j, rng, super::reborrow_sink(&mut sink));
 }
 
 /// `UpdateWorld_UndergroundTile`'s moss branch (`WorldGen.cs:74519-74575`):
@@ -727,7 +727,7 @@ pub(super) fn grow_moss_arm(world: &mut World, i: i32, j: i32, min_i: i32, max_i
 /// `flag9` net gate (`:74541-74544`, `netMode == 2 & flag9`) is netcode and
 /// parks with the rest of the growth netcode.
 pub(super) fn grow_moss_arm_underground(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_j: i32, max_j: i32, rng: &mut UnifiedRandom, mut sink: Option<&mut dyn super::GrowthSink>) {
-    moss_arm_body(world, i, j, min_i, max_i, min_j, max_j, rng, sink.as_deref_mut());
+    moss_arm_body(world, i, j, min_i, max_i, min_j, max_j, rng, super::reborrow_sink(&mut sink));
 }
 
 /// The shared moss-arm body (`WorldGen.cs:73178-73235` overground /
@@ -763,7 +763,7 @@ fn moss_arm_body(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_
             // unconditionally: an unmapped pair yields `num19 == 0`, and
             // `SpreadGrass` then writes dirt 0 (`:76055`) rather than skipping.
             let converted = moss_conversion(this_type, neighbour.kind);
-            spread_grass_colored(world, m, n, neighbour.kind, converted, color, rng, sink.as_deref_mut());
+            spread_grass_colored(world, m, n, neighbour.kind, converted, color, rng, super::reborrow_sink(&mut sink));
             if world.tile(m, n).is_some_and(|t| t.kind == converted) {
                 // `SquareTileFrame(num17, num18)` (`WorldGen.cs:73192-73196` /
                 // `:74533-74537` = nine `TileFrame`s, `:81694-81705`): the

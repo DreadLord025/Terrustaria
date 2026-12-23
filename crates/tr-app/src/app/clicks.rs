@@ -1606,11 +1606,12 @@ impl App {
                     self.hud_pointer(),
                     shift,
                 )
-                || crate::ui::crafting::nearby_toggle_hit(
-                    Vec2::new(sw, sh),
-                    self.hud_pointer(),
-                    shift,
-                )
+                || (!self.in_guide_craft_menu
+                    && crate::ui::crafting::nearby_toggle_hit(
+                        Vec2::new(sw, sh),
+                        self.hud_pointer(),
+                        shift,
+                    ))
             {
                 return true;
             }

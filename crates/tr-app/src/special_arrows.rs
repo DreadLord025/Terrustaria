@@ -77,9 +77,10 @@ use tr_core::loot::DropRng;
 
 use crate::npc::Npc;
 use crate::projectile::{
-    Projectile, BEE, BEE_ARROW, BONE_ARROW, BONE_ARROW_MERCHANT, CHLOROPHYTE_ARROW, CURSED_ARROW,
-    FALLING_STAR, FLAME_ARROW, FROSTBURN_ARROW, FROST_ARROW, GIANT_BEE, HELLFIRE_ARROW, HOLY_ARROW,
-    ICHOR_ARROW, JESTERS_ARROW, SHADOWFLAME_ARROW, SHIMMER_ARROW, UNHOLY_ARROW, VENOM_ARROW,
+    Projectile, BEE, BEE_ARROW, BONE_ARROW, BONE_ARROW_MERCHANT, CASCADE_EXPLOSION, CASCADE_YOYO,
+    CHLOROPHYTE_ARROW, CURSED_ARROW, FALLING_STAR, FLAME_ARROW, FROSTBURN_ARROW, FROST_ARROW,
+    GIANT_BEE, HELLFIRE_ARROW, HOLY_ARROW, ICHOR_ARROW, JESTERS_ARROW, SHADOWFLAME_ARROW,
+    SHIMMER_ARROW, UNHOLY_ARROW, VENOM_ARROW,
 };
 
 /// The aiStyle-1 per-type kind set this module owns. Disjoint from
@@ -789,19 +790,96 @@ pub(crate) fn status_npc_projectile_flags(
 /// the `accPoisonBarb` `Next(100)` BEFORE the 495 arm (`:11118`) and the
 /// `frostBurn` `Next(5, 15)` between the 495 and flame arms (`:11458`).
 pub(crate) fn status_npc(kind: u16, npc: &mut Npc, rng: &mut dyn DropRng) {
-    status_npc_flags(kind, npc, rng, false, PlayerHitFlags::NONE);
+    status_npc_flags(None, kind, npc, rng, PlayerHitFlags::NONE);
 }
 
-/// [`status_npc`] with the owner flags + the slot's `melee || ranged` row
-/// (the C# `(melee || ranged)` gate on the frostBurn arm): arms the per-type
-/// chain in the C#'s statement order.
+/// [`status_npc`] with the projectile (`p`, when a live shot drives the hit)
+/// and the owner flags: arms the full `StatusNPC` per-type chain
+/// (`Projectile.cs:11128-11664`) in the C#'s statement order, keeping every
+/// `Next` draw on the caller's stream. Kinds whose arms live in sibling
+/// helpers (`669`/`54`/`399-402`/`598`/`636`/`971`/`975`/`614` in
+/// `thrown_on_hit`, `287`/`285`/`104`/`279`/`283` in
+/// `bullet_on_hit_debuffs`, `476`/`379`/`390-392`/`611`/`612`/`953`/`978` in
+/// `special_bullet_status_npc`, `482` in `clinger_staff_status_npc`,
+/// `267`/`478`/`479`/`480` in the dart match, the flares, and the whip
+/// `ApplyWhipDebuffs`) are skipped here so each arm fires once.
 pub(crate) fn status_npc_flags(
+    p: Option<&Projectile>,
     kind: u16,
     npc: &mut Npc,
     rng: &mut dyn DropRng,
-    melee_or_ranged: bool,
     flags: PlayerHitFlags,
 ) {
+    let melee = p.is_some_and(|p| p.melee);
+    let ranged = p.is_some_and(|p| p.ranged);
+    let is_whip = tr_core::whip::is_whip(kind);
+    let no_ench = crate::projectile::set_defaults_no_enchantments(kind);
+    // `:11128-11160` — the flask `meleeEnchant` chain for `(melee ||
+    // IsAWhip[type]) && !npcProj && meleeEnchant > 0 && !noEnchantments`.
+    // Source order 1, 2, 3, 5, 6, 8, 4 (enchant 7 has no debuff arm).
+    if (melee || is_whip) && !no_ench && flags.melee_enchant > 0 {
+        let enc = flags.melee_enchant;
+        if enc == 1 {
+            npc.buffs.add_buff(70, 60 * rng.next_range(5, 10));
+            npc.buffs.add_buff(395, 60);
+        }
+        if enc == 2 {
+            npc.buffs.add_buff(39, 60 * rng.next_range(3, 7));
+        }
+        if enc == 3 {
+            npc.buffs.add_buff(24, 60 * rng.next_range(3, 7));
+        }
+        if enc == 5 {
+            npc.buffs.add_buff(69, 60 * rng.next_range(10, 20));
+        }
+        if enc == 6 {
+            npc.buffs.add_buff(31, 60 * rng.next_range(1, 4));
+        }
+        if enc == 8 {
+            npc.buffs.add_buff(20, 60 * rng.next_range(5, 10));
+        }
+        if enc == 4 {
+            npc.buffs.add_buff(72, 120);
+        }
+    }
+    // `:11161-11455` — the standalone per-type arms ABOVE the frostBurn arm.
+    if kind == 1117 {
+        npc.buffs.add_buff(323, 60 * rng.next_range(4, 8));
+        npc.buffs.add_buff(399, 60 * rng.next_range(4, 8));
+    }
+    if kind == 1122 {
+        npc.buffs.add_buff(400, 60 * rng.next_range(4, 8));
+    }
+    if kind == 1083 {
+        npc.buffs.add_buff(30, 60 * rng.next_range(4, 7));
+    }
+    if kind == 1078 {
+        npc.buffs.add_buff(24, rng.next_range(300, 600));
+    }
+    if kind == 114 {
+        npc.buffs.add_buff(153, rng.next_range(300, 600));
+    }
+    if kind == 1026 {
+        npc.buffs.add_buff(20, rng.next_range(300, 600));
+    }
+    if kind == 1104 {
+        // `:11186-11201` — `AddBuff(137, 180)`; the whip-tip OnFire 24 roll
+        // needs `FillWhipControlPoints`' arm anchor (not threaded here).
+        npc.buffs.add_buff(137, 180);
+    }
+    if kind == 182 {
+        npc.buffs.add_buff(375, 60 * rng.next_range(2, 5));
+    }
+    if kind == 190 {
+        npc.buffs.add_buff(375, 60 * rng.next_range(4, 7));
+    }
+    if kind == 301 {
+        npc.buffs.add_buff(36, 90);
+    }
+    if kind == 383 && rng.next_range(0, 3) == 0 {
+        let d = rng.next_range(10, 21);
+        npc.buffs.add_buff(31, 60 * ((d as f64) * 0.1) as i32);
+    }
     // `:11218-11220` — the Golem fist (262): `Main.rand.Next(3) == 0` then
     // Confused (31) for `60 * (int)(Next(10, 21) * 0.1)` ticks (60–120).
     // The draw order is gate-then-duration, and the duration draw rides the
@@ -815,35 +893,212 @@ pub(crate) fn status_npc_flags(
     if kind == 23 {
         npc.buffs.add_buff(30, 60 * rng.next_range(8, 13));
     }
+    if kind == 320 {
+        npc.buffs.add_buff(30, 60 * rng.next_range(3, 6));
+    }
+    if kind == 195 {
+        npc.buffs.add_buff(70, 60 * rng.next_range(5, 11));
+    }
+    if kind == 119 {
+        npc.buffs.add_buff(324, 240);
+    }
+    if kind == 309 {
+        npc.buffs.add_buff(324, 300);
+    }
+    if kind == 359 {
+        npc.buffs.add_buff(324, 420);
+    }
+    if kind == 1097 {
+        // `:11246-11250` — `ai[1] > 0f ? 323 : 24`, `Next(300, 600)`.
+        let buff = if p.is_some_and(|p| p.ai[1] > 0.0) { 323 } else { 24 };
+        npc.buffs.add_buff(buff, rng.next_range(300, 600));
+    }
+    if kind == 664 && rng.next_range(0, 3) == 0 {
+        npc.buffs.add_buff(24, 60 * rng.next_range(3, 6));
+    }
+    if kind == 666 && rng.next_range(0, 2) == 0 {
+        npc.buffs.add_buff(323, 60 * rng.next_range(3, 9));
+    }
+    if kind == 668 && rng.next_range(0, 3) != 0 {
+        npc.buffs.add_buff(323, 60 * rng.next_range(6, 9));
+    }
+    if kind == 567 || kind == 568 {
+        npc.buffs.add_buff(20, 60 * rng.next_range(5, 11));
+    }
+    if kind == 711 {
+        npc.buffs.add_buff(203, 600);
+    }
+    if kind == 706 {
+        npc.buffs.add_buff(323, 480);
+    }
+    if kind == 585 {
+        npc.buffs.add_buff(153, 60 * rng.next_range(5, 11));
+    }
+    if kind == 583 {
+        npc.buffs.add_buff(20, 60 * rng.next_range(3, 6));
+    }
+    if kind == 524 {
+        npc.buffs.add_buff(69, 60 * rng.next_range(3, 8));
+    }
+    if kind == 954 && rng.next_range(0, 2) == 0 {
+        // `:11328-11343` — `num5 = 24` (`Main.remixWorld` would pick 323).
+        if rng.next_range(0, 3) == 0 {
+            npc.buffs.add_buff(24, rng.next_range(60, 240));
+        } else {
+            npc.buffs.add_buff(24, rng.next_range(60, 120));
+        }
+    }
+    if kind == 504 && rng.next_range(0, 2) == 0 {
+        if rng.next_range(0, 3) == 0 {
+            npc.buffs.add_buff(323, rng.next_range(60, 240));
+        } else {
+            npc.buffs.add_buff(323, rng.next_range(60, 120));
+        }
+    }
+    if kind == 979 && rng.next_range(0, 2) == 0 {
+        // `:11355-11370` — `num6 = 44` (`Main.remixWorld` would pick 324).
+        if rng.next_range(0, 3) == 0 {
+            npc.buffs.add_buff(44, rng.next_range(60, 240));
+        } else {
+            npc.buffs.add_buff(44, rng.next_range(60, 120));
+        }
+    }
+    if matches!(kind, 694 | 695 | 696) && flags.set_huntress_t2 {
+        npc.buffs.add_buff(204, rng.next_range(8, 18) * 30);
+    }
+    // `:11375-11382` — the Cascade yoyo (545) and Cascade explosion (1125):
+    // 1/3 OnFire (24) for `Next(60, 240)` (two independent `if`s).
+    if kind == CASCADE_YOYO && rng.next_range(0, 3) == 0 {
+        npc.buffs.add_buff(24, rng.next_range(60, 240));
+    }
+    if kind == CASCADE_EXPLOSION && rng.next_range(0, 3) == 0 {
+        npc.buffs.add_buff(24, rng.next_range(60, 240));
+    }
+    // `:11383-11395` — the yoyos.
+    if kind == 553 {
+        npc.buffs.add_buff(323, rng.next_range(180, 480));
+    }
+    if kind == 549 {
+        npc.buffs.add_buff(70, 120);
+    }
+    if kind == 552 && rng.next_range(0, 3) != 0 {
+        npc.buffs.add_buff(324, rng.next_range(120, 320));
+    }
     // `:11396-11399` — the Shadowflame Arrow: ShadowFlame (153) for
     // `Next(120, 300)` ticks.
     if kind == SHADOWFLAME_ARROW {
         let time = rng.next_range(120, 300);
         npc.buffs.add_buff(153, time);
     }
+    if kind == 497 {
+        npc.buffs.add_buff(153, rng.next_range(60, 180));
+    }
+    if kind == 496 {
+        npc.buffs.add_buff(153, rng.next_range(240, 480));
+    }
+    if kind == 46 {
+        npc.buffs.add_buff(153, rng.next_range(240, 300));
+    }
+    if kind == 523 {
+        npc.buffs.add_buff(20, 60 * rng.next_range(10, 30));
+    }
+    if kind == 374 {
+        npc.buffs.add_buff(20, 60 * rng.next_range(4, 7));
+    }
+    if kind == 376 {
+        npc.buffs.add_buff(24, 60 * rng.next_range(3, 7));
+    }
+    if (1107..=1109).contains(&kind) {
+        npc.buffs.add_buff(323, 60 * rng.next_range(3, 7));
+    }
+    if kind == 295 || kind == 296 {
+        npc.buffs.add_buff(323, 60 * rng.next_range(8, 16));
+    }
     // `:11456-11459` — `(melee || ranged) && !npcProj && frostBurn &&
-    // !noEnchantments`: AddBuff(324, 60 * Main.rand.Next(5, 15)). The C#
-    // slot sits AFTER the 495 arm and BEFORE the flame arrow's roll, so the
-    // draw order is 495 → frostBurn → flame. `!noEnchantments` is the kind
-    // set; `!npcProj` rides the caller's [`PlayerHitFlags::NONE`] snapshot.
-    if melee_or_ranged
-        && !crate::projectile::set_defaults_no_enchantments(kind)
-        && flags.frost_burn
-    {
+    // !noEnchantments`: AddBuff(324, 60 * Main.rand.Next(5, 15)).
+    if (melee || ranged) && !no_ench && flags.frost_burn {
         let time = 60 * rng.next_range(5, 15);
         npc.buffs.add_buff(324, time);
+    }
+    // `:11460-11474` — `melee && magmaStone && !noEnchantments`: OnFire3 323
+    // always; the 1/7 roll picks 360, else the 1/3 roll picks 120 vs 60.
+    if melee && !no_ench && flags.magma_stone {
+        if rng.next_range(0, 7) == 0 {
+            npc.buffs.add_buff(323, 360);
+        } else if rng.next_range(0, 3) == 0 {
+            npc.buffs.add_buff(323, 120);
+        } else {
+            npc.buffs.add_buff(323, 60);
+        }
     }
     // `:11490-11493` — the FlameArrow (2, the Flaming Arrow item's shot
     // and the Molten Fury/Molten Quiver conversion): 1/3 OnFire (24) 180.
     if kind == FLAME_ARROW && rng.next_range(0, 3) == 0 {
         npc.buffs.add_buff(24, 180);
     }
-    // `:11494-11664` — the else-if chain. The ported arms:
+    // `:11494-11664` — the else-if chain. The ported arms (the kinds served
+    // by the sibling helpers are not chain members here):
     if kind == FROSTBURN_ARROW {
         // `:11494-11500` — 1/3 Frostburn (44) 180.
         if rng.next_range(0, 3) == 0 {
             npc.buffs.add_buff(44, 180);
         }
+    } else if kind == 15 {
+        // `:11501-11512` — `num7 = 24` (`Main.remixWorld` would pick 323).
+        if rng.next_range(0, 2) == 0 {
+            npc.buffs.add_buff(24, 300);
+        }
+    } else if kind == 253 {
+        npc.buffs.add_buff(324, 480);
+    } else if kind == 19 {
+        if rng.next_range(0, 2) == 0 {
+            npc.buffs.add_buff(24, 360);
+        }
+    } else if kind == 113 {
+        if rng.next_range(0, 2) == 0 {
+            npc.buffs.add_buff(44, 180);
+        }
+    } else if kind == 33 {
+        if rng.next_range(0, 2) == 0 {
+            npc.buffs.add_buff(20, 420);
+        }
+    } else if kind == 976 {
+        if rng.next_range(0, 4) == 0 {
+            npc.buffs.add_buff(20, 420);
+        }
+    } else if kind == 34 {
+        // `:11545-11551` — Flamelash: 1/2 OnFire 24 for `Next(240, 480)`.
+        if rng.next_range(0, 2) == 0 {
+            npc.buffs.add_buff(24, rng.next_range(240, 480));
+        }
+    } else if kind == 948 {
+        // `:11552-11558` — Flaming Mace: 1/6 OnFire 24 for `60 * Next(2, 4)`.
+        if rng.next_range(0, 6) == 0 {
+            npc.buffs.add_buff(24, 60 * rng.next_range(2, 4));
+        }
+    } else if kind == 35 {
+        // `:11559-11565` — Sunfury: 1/2 OnFire 24, 300.
+        if rng.next_range(0, 2) == 0 {
+            npc.buffs.add_buff(24, 300);
+        }
+    } else if kind == 63 {
+        // `:11584-11590` — Dao of Pow: `Next(5) != 0` → Confused 31 for
+        // `60 * Next(2, 5)`.
+        if rng.next_range(0, 5) != 0 {
+            npc.buffs.add_buff(31, 60 * rng.next_range(2, 5));
+        }
+    } else if kind == 85 {
+        // `:11591-11595` — `ai[0] == 1f ? 324 : 323`, 1200.
+        let buff = if p.is_some_and(|p| p.ai[0] == 1.0) { 324 } else { 323 };
+        npc.buffs.add_buff(buff, 1200);
+    } else if kind == 1106 {
+        // `:11596-11600` — Foxsparks' Flames: `velocity.Length() > 10f ?
+        // 323 : 24`, 300.
+        let fast = p.is_some_and(|p| p.vel.length() > 10.0);
+        npc.buffs.add_buff(if fast { 323 } else { 24 }, 300);
+    } else if kind == 188 {
+        // `:11601-11604` — Flames Trap: Hellfire 323, 1200.
+        npc.buffs.add_buff(323, 1200);
     } else if kind == CURSED_ARROW {
         // `:11605-11608` — the 95/103/104/482 group: CursedInferno (39)
         // 420, unconditional.
@@ -856,6 +1111,27 @@ pub(crate) fn status_npc_flags(
         // PotentAcid (395) 120.
         npc.buffs.add_buff(70, 600);
         npc.buffs.add_buff(395, 120);
+    }
+    // `:11629-11631` — 1053 OnFire 24, 300. (The flares 163/310/1008/1009/
+    // 1010/1011 are handled by the flare block in `projectile.rs`.)
+    if kind == 1053 {
+        npc.buffs.add_buff(24, 300);
+    }
+    // `:11637-11664` — the tail else-if chain after the 1009 arm.
+    if kind == 98 {
+        npc.buffs.add_buff(20, 600);
+    } else if kind == 184 {
+        npc.buffs.add_buff(20, 900);
+    } else if kind == 980 {
+        npc.buffs.add_buff(70, 300);
+    } else if kind == 265 {
+        npc.buffs.add_buff(20, 1800);
+    } else if kind == 355 {
+        npc.buffs.add_buff(70, 1800);
+    } else if kind == 1103 {
+        npc.buffs.add_buff(137, 180);
+    } else if kind == 1127 {
+        npc.buffs.add_buff(397, 300);
     }
     // The wooden/unholy/jester/holy/hellfire/bone/frost/chlorophyte/bee/
     // shimmer arrows have NO StatusNPC arm — their effects are the pierce
@@ -1621,6 +1897,9 @@ mod tests {
             acc_poison_barb: true,
             catalyst_band: true,
             frost_burn: true,
+            melee_enchant: 0,
+            magma_stone: false,
+            set_huntress_t2: false,
         };
         let mut n = npc_at(0.0, 0.0);
         let mut r = ScriptRng::new(vec![50, 200, 5]);

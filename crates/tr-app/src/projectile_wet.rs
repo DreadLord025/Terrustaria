@@ -385,7 +385,10 @@ pub(crate) fn handle_movement_flag6(p: &Projectile, style: u8) -> bool {
 /// vector5.Z; velocity.Y = vector5.W` (`:17709-17710`; aiStyle 137 Y-only
 /// `:17686`). `None` = the slot's `vel` is untouched (dry / free-move /
 /// latch gates).
-fn wet_step(p: &Projectile, world: &World) -> (glam::Vec2, Option<glam::Vec2>) {
+fn wet_step(
+    p: &Projectile,
+    world: &World,
+) -> (glam::Vec2, Option<glam::Vec2>, bool) {
     wet_step_factor(p, world, None)
 }
 
@@ -393,7 +396,7 @@ fn wet_step_factor(
     p: &Projectile,
     world: &World,
     forced: Option<f32>,
-) -> (glam::Vec2, Option<glam::Vec2>) {
+) -> (glam::Vec2, Option<glam::Vec2>, bool) {
     // `:16775` — `Vector2 wetVelocity = velocity;` captured BEFORE `AI()`
     // (`:16785`). Every `HandleMovement` gate that never rewrites
     // `wetVelocity` (the `:17490` free-move gate, the `:17604` latch gate,
@@ -407,7 +410,7 @@ fn wet_step_factor(
     // `TileCollision` + drag + slope pass and writes `velocity` back.
     let skips = update_position_skips(p);
     let Some(f) = forced.or_else(|| wet_factor(p)) else {
-        return (p.vel, None);
+        return (p.vel, None, false);
     };
     if !p.tile_collide {
         // `:17490` — `if (tileCollide)`: the whole tile pass is closed, so
@@ -415,9 +418,9 @@ fn wet_step_factor(
         // never runs); `UpdatePosition` integrates the `:16775` capture
         // while wet (`:20460-20463`) — the `:20456` skip list returns first.
         if skips {
-            return (glam::Vec2::ZERO, None);
+            return (glam::Vec2::ZERO, None, false);
         }
-        return (capture, None);
+        return (capture, None, false);
     }
     // `:17604-17606` — the latch gate + the aiStyle-10 arm precede the
     // `else if (base.wet)` factor block; neither writes `wetVelocity`
@@ -429,9 +432,9 @@ fn wet_step_factor(
         || (matches!(p.kind, 580 | 640) && p.local_ai[1] > 0.0)
     {
         return if skips {
-            (glam::Vec2::ZERO, None)
+            (glam::Vec2::ZERO, None, false)
         } else {
-            (capture, None)
+            (capture, None, false)
         };
     }
     let before = p.vel;
@@ -480,6 +483,7 @@ fn wet_step_factor(
     // position delta into the pure displacement and carries the velocity into
     // `new_vel` for the [`wet_velocity_mut`] write-back.
     let mut slope_disp = glam::Vec2::ZERO;
+    let mut slope_snapped = false;
     if !correct_slope_collision(p.kind) {
         let sc = crate::collision::slope_collision(
             world,
@@ -492,10 +496,12 @@ fn wet_step_factor(
         if style == 137 {
             // `:17674-17687` — the aiStyle-137 variant takes ONLY the Y axis
             // (`position.Y = vector.Y + vector6.Y`, `velocity.Y = vector5.W`).
+            slope_snapped = sc.pos[1] != probe_box[1];
             slope_disp.y += sc.pos[1] - probe_box[1];
             new_vel.y = sc.vel[1];
         } else {
             // `:17706-17710` — both axes.
+            slope_snapped = sc.pos[0] != probe_box[0] || sc.pos[1] != probe_box[1];
             slope_disp.x += sc.pos[0] - probe_box[0];
             slope_disp.y += sc.pos[1] - probe_box[1];
             new_vel.x = sc.vel[0];
@@ -506,11 +512,11 @@ fn wet_step_factor(
         // `:20456-20459` — the skip list returns from `UpdatePosition`
         // BEFORE `position += wetVelocity` (and its correctSlopeCollision
         // post-pass): only `HandleMovement`'s slope pass moved `position`.
-        return (slope_disp, Some(new_vel));
+        return (slope_disp, Some(new_vel), slope_snapped);
     }
     let mut disp = wet_drag(post, before, f);
     disp += slope_disp;
-    (disp, Some(new_vel))
+    (disp, Some(new_vel), slope_snapped)
 }
 
 /// `UpdatePosition`'s `tileCollide = false` integrate (`:20460-20467`): while
@@ -597,11 +603,25 @@ pub(crate) fn wet_velocity(p: &Projectile, world: &World) -> glam::Vec2 {
 /// `projectile_special_bullets.rs`, `special_arrows.rs`, `grapple.rs`); the
 /// pure [`wet_velocity`] wrapper is kept `cfg(test)` only.
 pub(crate) fn wet_velocity_mut(p: &mut Projectile, world: &World) -> glam::Vec2 {
-    let (disp, new_vel) = wet_step(p, world);
+    let (disp, new_vel, _) = wet_step(p, world);
     if let Some(v) = new_vel {
         p.vel = v;
     }
     disp
+}
+
+/// [`wet_velocity_mut`] plus the C# `flag` part from the wet slope pass
+/// (`:17690-17705`/`:17886-17901`): `true` when `SlopeCollision` snapped the
+/// probe box position. Callers OR it into their blocked flag.
+pub(crate) fn wet_velocity_mut_flagged(
+    p: &mut Projectile,
+    world: &World,
+) -> (glam::Vec2, bool) {
+    let (disp, new_vel, slope_snapped) = wet_step(p, world);
+    if let Some(v) = new_vel {
+        p.vel = v;
+    }
+    (disp, slope_snapped)
 }
 
 /// The fused aiStyle-9 `HandleMovement` wet factor (16/34/79): the dispatch
@@ -642,7 +662,7 @@ pub(crate) fn ai9_handle_wet(p: &Projectile, world: &World) -> Option<f32> {
 /// [`wet_velocity_mut`] with an explicit drag factor (the fresh-probe
 /// [`ai9_handle_wet`] entry tick, where `p.wet` has not latched yet).
 pub(crate) fn wet_velocity_fresh_mut(p: &mut Projectile, world: &World, f: f32) -> glam::Vec2 {
-    let (disp, new_vel) = wet_step_factor(p, world, Some(f));
+    let (disp, new_vel, _) = wet_step_factor(p, world, Some(f));
     if let Some(v) = new_vel {
         p.vel = v;
     }

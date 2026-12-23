@@ -176,16 +176,28 @@ pub(crate) fn fighter_core_step(
     player: &crate::player::Player,
     rng: &mut tr_core::UnifiedRandom,
 ) {
-    let t = npc.kind.cs_id();
-    let (w, h) = npc.size();
     // `:56498-56501` — the head: the player's bottom edge exactly level
     // with the NPC's flips directionY up.
     crate::npc_ai_fighter_scan::fighter_head_direction_y(npc, player.y + player.height);
     // `:57693-57702` — flag5/flag6 init. flag6 (`vx == 0 && !justHit`) is
     // sampled HERE at the AI head, BEFORE the ladder/scan write vx.
     let flag6 = npc.vx == 0.0 && !npc.just_hit;
-    // `:57703-57710` — the Nutcracker transform: 348 has no claim here
-    // (the frost sibling owns it); the 198 row names no port kind.
+    // `:57703-57706` — the Lihzahrd 198 → LihzahrdCrawler 199 in-place
+    // Transform (no return; `Main.netMode != 1` is the host path): the
+    // rest of THIS tick runs as type 199 — flag8=false (`:57749`), the 199
+    // ladder row (cap 4 / accel 0.1, `:58164-58197`) and the widened
+    // obstacle probe (`:60647`). `transform_to_kind` is the port's
+    // `Transform(199)` (SetDefaults subset, ai reset, bottom-anchored box
+    // swap, TargetClosest, integer life share).
+    if npc.kind == NpcKind::Lihzahrd
+        && (npc.hp as f64) <= (npc.max_hp as f64) * 0.55
+    {
+        npc.transform_to_kind(world, player, NpcKind::LihzahrdCrawler);
+    }
+    // `:57707-57710` — the Nutcracker 348 → 349 transform: 348 has no
+    // claim here (the frost sibling owns it).
+    let t = npc.kind.cs_id();
+    let (w, h) = npc.size();
     // `:57711-57742` — num57: 60. The type-120 row (`num57 = 180` plus the
     // `ai[3] == -120` warp/dust block, `NPC.cs:57712-57742`) is NOT ported:
     // ChaosElemental (120) is no longer claimed here (the F1 narrowing

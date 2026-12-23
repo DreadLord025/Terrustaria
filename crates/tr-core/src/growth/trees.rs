@@ -933,7 +933,7 @@ pub(crate) fn kill_invalid_tree_above(
                 new_floor,
                 tree_kind,
                 new_tree,
-                sink.as_deref_mut(),
+                sink,
             );
         } else if let Some(kill) = crate::edit::kill_tile(world, i, j - 1, false, rng) {
             // `:55403` — the plain `KillTile` arm's record goes to the growth
