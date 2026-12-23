@@ -538,10 +538,11 @@ pub(crate) struct NpcAssets {
     pub(crate) prime: Option<BgTex>,
     pub(crate) retinazer: Option<BgTex>,
     pub(crate) spazmatism: Option<BgTex>,
-    /// F462 c2123 (a16-084) — `TextureAssets.EyeLaser` (`Images/EyeLaser`,
-    /// `AssetInitializer.cs`): the Retinazer's additive eye-laser glow
-    /// (`Main.cs:26159-26161`). The `assets.rs` `STATIC_SHEET_NAMES` row is
-    /// still pending, so it rides `npc_tex_if_packed` (the F459 precedent).
+    /// F462 c2123 (a16-084) — `TextureAssets.EyeLaser` (`Images/Eye_Laser`,
+    /// `AssetInitializer.cs:874`): the Retinazer's additive eye-laser glow
+    /// (`Main.cs:26159-26161`). The `assets.rs` `STATIC_SHEET_NAMES` row packs
+    /// it under the retail file name `Eye_Laser` (not `EyeLaser`), so the
+    /// lookup reads `npc_tex(atlas, "Eye_Laser")`.
     pub(crate) eye_laser: Option<BgTex>,
     /// F533 c2111 (a16-100) - `TextureAssets.Extra[289]` (`Images/Extra_289`,
     /// `Main.cs:23267`): the Librarian Skeleton's (693) book-circle ring
@@ -3779,11 +3780,13 @@ fn pumpkin_moon_draw<'a>(
 ) -> (Option<&'a BgTex>, f32, [f32; 2], [f32; 2]) {
     let fh = tex.map_or(0.0, |t| vanilla_row_h(t, rows));
     let fw = tex.map_or(0.0, |t| t.w);
+    // `(float)(width / 2)` (`Main.cs:25179`): integer division.
+    let half_w = (w as i32 / 2) as f32;
     (
         tex,
         fh,
         [fw, fh],
-        [n.x + w * 0.5 - fw * 0.5, n.y + h * 0.5 - fh * 0.5],
+        [n.x + half_w - fw * 0.5, n.y + h * 0.5 - fh * 0.5],
     )
 }
 
@@ -4262,11 +4265,14 @@ fn generic_anchor<'a>(
     // vanilla 27) — `vanilla_row_h` carries the integer height.
     let fh = tex.map_or(40.0, |t| vanilla_row_h(t, count));
     let fw = tex.map_or(18.0, |t| t.w);
+    // `(float)(rCurrentNPC.width / 2)` (`Main.cs:25179`): INTEGER division in
+    // C#, so an odd width floors (w = 45 -> 22, not 22.5).
+    let half_w = (w as i32 / 2) as f32;
     (
         tex,
         fh,
         [fw, fh],
-        [n.x + w * 0.5 - fw * 0.5, n.y + h * 0.5 - fh * 0.5],
+        [n.x + half_w - fw * 0.5, n.y + h * 0.5 - fh * 0.5],
     )
 }
 
@@ -4295,6 +4301,8 @@ fn boss_draw<'a>(
 ) -> (Option<&'a BgTex>, f32, [f32; 2], [f32; 2]) {
     let fh = tex.map_or(166.0, |t| vanilla_row_h(t, count));
     let fw = tex.map_or(110.0, |t| t.w);
+    // `(float)(rCurrentNPC.width / 2)` (`Main.cs:25179`): integer division.
+    let half_w = (w as i32 / 2) as f32;
     // The C#'s anchor lands the frame's centre at `box_bottom + 4`; the
     // `halfSize` override and the `num47` nudge are applied once for every
     // generic-anchored kind after the match (see `draw_npcs`).
@@ -4302,7 +4310,7 @@ fn boss_draw<'a>(
         tex,
         fh,
         [fw, fh],
-        [n.x + w * 0.5 - fw * 0.5, n.y + h * 0.5 - fh * 0.5],
+        [n.x + half_w - fw * 0.5, n.y + h * 0.5 - fh * 0.5],
     )
 }
 
@@ -4340,7 +4348,6 @@ fn uses_generic_anchor(kind: NpcKind) -> bool {
             | NpcKind::MoonLordFreeEye
             | NpcKind::Slime
             | NpcKind::FlyingDutchman
-            | NpcKind::MartianWalker
             | NpcKind::AncientCultist
             | NpcKind::DD2DarkMage
             | NpcKind::DD2DarkMageT3
@@ -4482,11 +4489,14 @@ pub fn snap_to_screen_pub(pos: [f32; 2], camera: Vec2, zoom: f32, screen: Vec2) 
 }
 
 fn snap_to_screen(pos: [f32; 2], camera: Vec2, zoom: f32, screen: Vec2) -> [f32; 2] {
+    // The C# player layers cast the screen-space position with `(int)`
+    // (`PlayerDrawLayers.cs:2617-2618`, `:4149`), which TRUNCATES toward zero
+    // (`(int)10.6f == 10`), not round-to-nearest.
     let sx = (pos[0] - camera.x) * zoom + screen.x * 0.5;
     let sy = (pos[1] - camera.y) * zoom + screen.y * 0.5;
     [
-        camera.x + (sx.round() - screen.x * 0.5) / zoom,
-        camera.y + (sy.round() - screen.y * 0.5) / zoom,
+        camera.x + (sx.trunc() - screen.x * 0.5) / zoom,
+        camera.y + (sy.trunc() - screen.y * 0.5) / zoom,
     ]
 }
 
@@ -4566,9 +4576,8 @@ pub(crate) fn push_layers(
 /// The screen-space top-left matches [`push_layers`] exactly: unrotated
 /// sprites snap to the whole screen pixel, rotated ones keep their pivot.
 ///
-/// The display-doll/hat-rack dye rows are a recorded deferral, so the
-/// synthetic layers never carry a dye slot (the `fx` queue has no dye
-/// variant); debug builds assert it.
+/// The display-doll/hat-rack layers carry their `UpdateDyes` shader ids in
+/// `s.dye`, so the `fx` range needs the dye-capable push as well.
 pub(crate) fn push_layers_fx(
     r: &mut SpriteRenderer,
     layers: &[LayerSprite],
@@ -4578,19 +4587,20 @@ pub(crate) fn push_layers_fx(
 ) -> u32 {
     let mut quads = 0;
     for s in layers {
-        // No `fx` dye variant exists; the display-doll/hat-rack dye chain is a
-        // recorded deferral (ANALYSIS "The TE furniture draw"), so these
-        // synthetic layers always carry dye 0. If that changes, the dye path
-        // must be restored through a dye-capable range.
-        debug_assert_eq!(s.dye, 0, "the TE doll layers carry no dye shader");
         let sx = (s.pos[0] - camera.x) * zoom + screen.x * 0.5;
         let sy = (s.pos[1] - camera.y) * zoom + screen.y * 0.5;
         let pos = if s.rotation != 0.0 {
             [sx, sy]
         } else {
-            [sx.round(), sy.round()]
+            // C# `(int)` cast = truncation toward zero (`PlayerDrawLayers.cs:2617`).
+            [sx.trunc(), sy.trunc()]
         };
-        r.push_fx_sprite_rot(pos, [s.size[0] * zoom, s.size[1] * zoom], s.uv, s.color, s.rotation);
+        let size = [s.size[0] * zoom, s.size[1] * zoom];
+        if s.dye != 0 {
+            r.push_fx_sprite_dye(pos, size, s.uv, s.color, s.rotation, s.dye);
+        } else {
+            r.push_fx_sprite_rot(pos, size, s.uv, s.color, s.rotation);
+        }
         quads += 1;
     }
     quads
@@ -4974,6 +4984,8 @@ fn player_draw_layers_with_shadow(
             crate::player::adjusted_item_scale(
                 crate::prefix::prefixed_stats(kind, prefix)
                     .map_or_else(|| crate::registry::get(kind).map_or(1.0, |d| d.scale), |s| s.scale),
+                crate::registry::get(kind).is_some_and(|d| d.melee),
+                player.melee_scale_glove,
             )
         }),
         light: light_c,
@@ -5016,6 +5028,7 @@ fn player_draw_layers_with_shadow(
         c_waist: acc.c_waist,
         c_shoe: acc.c_shoe,
         c_balloon: acc.c_balloon,
+        c_balloon_front: acc.c_balloon_front,
         c_hand_on: acc.c_hand_on,
         c_hand_off: acc.c_hand_off,
         c_face: acc.c_face,
@@ -8235,15 +8248,12 @@ pub(crate) fn draw_npcs(
             NpcKind::DD2JavelinT3 => {
                 generic_anchor(assets.dd2_javelins_t3.as_ref(), 14, n, w, h)
             }
-            NpcKind::MartianWalker => (
-                assets.martian_walker_big.as_ref(),
-                assets
-                    .martian_walker_big
-                    .as_ref()
-                    .map_or(110.0, |t| t.h / 8.0),
-                [34.0, 110.0],
-                [n.x, n.y],
-            ),
+            // Martian Walker (520): C# has no dedicated body arm — it uses the
+            // generic bottom-centred anchor with `NPCAddHeight` +2
+            // (`Main.cs:22480-22483`, `:25179`), which `npc_add_height` carries.
+            NpcKind::MartianWalker => {
+                generic_anchor(assets.martian_walker_big.as_ref(), npc_rows(520), n, w, h)
+            }
             // fix15 H36 — the pirates draw their OWN sheets at the art row
             // size: Deckhand NPC_212 40x896 (16 rows of 40x56), CaptainsMate
             // NPC_213 60x896 (16 rows of 60x56), Archer NPC_214 /
@@ -12209,9 +12219,13 @@ mod anchor_tests {
             (net_top - want).abs() < 1e-3,
             "net top {net_top} != C# anchor {want}"
         );
-        // The x centre stays the box centre.
+        // The x anchor is C#'s `(float)(width / 2)` (INTEGER division,
+        // `Main.cs:25179`): MotherSlime's odd 45-px width floors to 22.
         let net_cx = pos[0] + size[0] * 0.5;
-        assert!((net_cx - (n.x + w * 0.5)).abs() < 1e-3);
+        let half_w = (w as i32 / 2) as f32;
+        assert!((net_cx - (n.x + half_w)).abs() < 1e-3);
+        assert_eq!(w, 45.0);
+        assert_eq!(half_w, 22.0);
         // A scale-1 slime (IceSlime) is unchanged by the new arm.
         let ice = bare(NpcKind::IceSlime);
         let (iw, ih) = ice.size();

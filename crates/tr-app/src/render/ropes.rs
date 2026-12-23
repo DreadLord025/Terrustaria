@@ -223,12 +223,29 @@ fn hook_link_quad(p: [f32; 2], sheet: [f32; 2], zoom: f32, rot: f32) -> ([f32; 2
     )
 }
 
-/// The `Main.DrawProj` aiStyle-7 arm (`Main.cs:29200-29229`): the grappling
-/// hook's chain links. Starting at the hook CENTER, the walk steps 12 px
-/// toward `mounted_center` (the player's `MountedCenter`, `Main.cs:27936`)
-/// until the remaining distance drops below 25 px, drawing one `Chain` sheet
-/// copy per step at the stepped centre, rotated `atan2(dy, dx) - 1.57` and
-/// tinted `Lighting.GetColor((int)v.X / 16, (int)(v.Y / 16))`.
+/// The chain sheet for one hook — `Main.DrawProj`'s per-type arms run BEFORE
+/// the generic `aiStyle == 7` fallback: type 73 draws `TextureAssets.Chain8`
+/// (`Main.cs:29149-29179`), type 74 draws `TextureAssets.Chain9` with the
+/// `Chain8` source rect/origin (`Main.cs:29191-29221`), and every other hook
+/// draws `TextureAssets.Chain` (the `aiStyle == 7` arm, `Main.cs:29941-29971`).
+/// Returns `(texture sheet, sizing sheet)`.
+fn hook_chain_sheets(kind: u16) -> (&'static str, &'static str) {
+    match kind {
+        73 => ("Chain8", "Chain8"),
+        74 => ("Chain9", "Chain8"),
+        _ => ("Chain", "Chain"),
+    }
+}
+
+/// The `Main.DrawProj` hook-chain arms (`Main.cs:29191-29221` type 74,
+/// `Main.cs:29941-29971` aiStyle 7; type 73 at `Main.cs:29149-29179`): the
+/// grappling hook's chain links. Starting at the hook CENTER, the walk steps
+/// 12 px toward `mounted_center` (the player's `MountedCenter`,
+/// `Main.cs:28645`) until the remaining distance drops below 25 px, drawing
+/// one chain copy per step at the stepped centre, rotated
+/// `atan2(dy, dx) - 1.57` and tinted `Lighting.GetColor((int)v.X / 16,
+/// (int)(v.Y / 16))`. Type 74 uses the `Chain9` sheet cropped to the `Chain8`
+/// rectangle, type 73 the `Chain8` sheet, the rest the `Chain` sheet.
 ///
 /// `camera`/`zoom`/`screen` are the projectile draw pass's world-to-screen
 /// projection (the same one `Projectile::draw_with_hand` uses); the chain
@@ -244,14 +261,36 @@ pub(crate) fn draw_hook_chain(
     mounted_center: Vec2,
     style: &LightStyle,
     anim_time: f32,
+    kind: u16,
 ) -> u32 {
-    let Some(uv) = r.sheets.get("Chain").copied() else {
+    let (tex_name, size_name) = hook_chain_sheets(kind);
+    let Some(full) = r.sheets.get(tex_name).copied() else {
         return 0;
     };
-    let sheet = [
-        ((uv[2] - uv[0]) * r.atlas_size.0 as f32).round(),
-        ((uv[3] - uv[1]) * r.atlas_size.1 as f32).round(),
-    ];
+    let size_uv = r.sheets.get(size_name).copied().unwrap_or(full);
+    let atlas_size = r.atlas_size;
+    let dims = |uv: [f32; 4]| -> [f32; 2] {
+        [
+            ((uv[2] - uv[0]) * atlas_size.0 as f32).round(),
+            ((uv[3] - uv[1]) * atlas_size.1 as f32).round(),
+        ]
+    };
+    let sheet = dims(size_uv);
+    // Type 74 samples `Rectangle(0, 0, Chain8.Width, Chain8.Height)` of the
+    // `Chain9` sheet (`Main.cs:29219`): crop the texture uv to that extent.
+    let tex = dims(full);
+    let uv = if tex_name != size_name && tex[0] > 0.0 && tex[1] > 0.0 {
+        let fu = (sheet[0] / tex[0]).min(1.0);
+        let fv = (sheet[1] / tex[1]).min(1.0);
+        [
+            full[0],
+            full[1],
+            full[0] + (full[2] - full[0]) * fu,
+            full[1] + (full[3] - full[1]) * fv,
+        ]
+    } else {
+        full
+    };
     let to_screen = |v: Vec2| {
         [
             (v.x - camera.x) * zoom + screen.x * 0.5,
@@ -265,7 +304,7 @@ pub(crate) fn draw_hook_chain(
     let mut pushed = 0;
     loop {
         let mut len = (dx * dx + dy * dy).sqrt();
-        // `:29207-29215` — the < 25 px end and the NaN guard.
+        // `:29950-29966` — the < 25 px end and the NaN guard.
         if len < 25.0 || len.is_nan() {
             break;
         }
@@ -302,9 +341,9 @@ pub(crate) fn draw_hook_chain(
 
 // ---------------------------------------------------------------- W4-g82
 // The rope variant draw residual: `WorldGen.TileFrameCosmetic`'s rope arm
-// (`WorldGen.cs:81894-81931`) — the neighbour merges that pick which rope
+// (`WorldGen.cs:83405-83442`) — the neighbour merges that pick which rope
 // sprite a cell draws. The port's generic framing (`tr-core/framing.rs`)
-// carries only the `!tileRope` blend-all gate (`:81731`, framing.rs:928);
+// carries only the `!tileRope` blend-all gate (`:83242`, framing.rs:928);
 // the rope arm itself was never ported, so every rope cell framed through
 // the generic RULES as if it were a plain block. This is the DRAW-side
 // decision maths, verbatim; WIRED W4-g82 (2026-11-21) via the tr-core twin
@@ -312,53 +351,53 @@ pub(crate) fn draw_hook_chain(
 // witness-pinned reference (the module doc's wiring note).
 //
 // Call site (LIVE in the core twin): `frame_of_variant` (tr-core/framing.rs), as an
-// `else if td::TILE_ROPE.has(me)` arm AFTER the dirt branch (`:81743`) and
-// BEFORE the generic per-type switch (`:81934`), replacing the four side
+// `else if td::TILE_ROPE.has(me)` arm AFTER the dirt branch (`:83254`) and
+// BEFORE the generic per-type switch (`:83445`), replacing the four side
 // slots of `n` before the mask build (framing.rs:1009). The two recursive
-// `WorldGen.TileFrame(i, j±1)` calls (`:81923-81930`) are returned as
+// `WorldGen.TileFrame(i, j±1)` calls (`:83434-83441`) are returned as
 // [`RopeFrameResult::reframes`] requests — the pure probe never mutates the
 // world; the caller runs `reframe_area`/`frame_of` on them (the C# runs
 // them BEFORE the mask is read, so the caller must re-probe after).
 
-/// The rope arm's decision output (`WorldGen.cs:81894-81931`): the four
+/// The rope arm's decision output (`WorldGen.cs:83405-83442`): the four
 /// side slots after the merges, plus the two neighbour re-frame requests
-/// (`:81923-81930`, only when the matching side ended `-1`).
+/// (`:83434-83441`, only when the matching side ended `-1`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RopeFrameResult {
     pub up: i32,
     pub down: i32,
     pub left: i32,
     pub right: i32,
-    /// `(x, y-1)` when `up == -1` (`:81923-81926`).
+    /// `(x, y-1)` when `up == -1` (`:83434-83437`).
     pub reframe_up: bool,
-    /// `(x, y+1)` when `down == -1` (`:81927-81930`).
+    /// `(x, y+1)` when `down == -1` (`:83438-83441`).
     pub reframe_down: bool,
 }
 
-/// `WorldGen.IsRope(i, j)` — the 2-arg overload (`WorldGen.cs:70074-70079`)
+/// `WorldGen.IsRope(i, j)` — the 2-arg overload (`WorldGen.cs:70835-70840`)
 /// the rope arm calls: a rope cell answers true, a platform/track/planter
-/// answers true only with rope on BOTH ends (`:70099-70103`).
+/// answers true only with rope on BOTH ends (`:70860-70864`).
 #[inline]
 fn is_rope_cell(world: &World, x: i32, y: i32) -> bool {
     is_rope(world, x, y).0
 }
 
-/// `TileFrameCosmetic`'s rope arm (`WorldGen.cs:81894-81931`), verbatim.
+/// `TileFrameCosmetic`'s rope arm (`WorldGen.cs:83405-83442`), verbatim.
 /// `num` is the (framing-normalised) rope kind; `up/down/left/right` are
 /// the four side slots AFTER the slope adjustments (the C# reads them at
-/// `:81488-81507`). Order of the seven writes:
-/// 1. `num != 504 && up != num && IsRope(i, j-1)` → `up = num` (`:81896`)
+/// `:83194-83209`). Order of the seven writes:
+/// 1. `num != 504 && up != num && IsRope(i, j-1)` → `up = num` (`:83407`)
 ///    — the mystic snake rope 504 never merges upward through a rope.
 /// 2. `down != num && (IsRope(i, j+1) || down == 698)` → `down = num`
-///    (`:81900`) — the Dead Cells display jar 698 anchors a rope below it.
+///    (`:83411`) — the Dead Cells display jar 698 anchors a rope below it.
 /// 3. `num != 504 && up > -1 && tileSolid[up] && !tileSolidTop[up]` →
-///    `up = num` (`:81904`) — a full block above anchors the top.
-/// 4. `down > -1 && tileSolid[down]` → `down = num` (`:81908`) — ANY solid
+///    `up = num` (`:83415`) — a full block above anchors the top.
+/// 4. `down > -1 && tileSolid[down]` → `down = num` (`:83419`) — ANY solid
 ///    below anchors the bottom (solid-top platforms included).
 /// 5. `num != 504 && up != num` → the left/right slots merge into `num`
-///    when their neighbour is solid (`:81912-81922`) — a rope hanging from
+///    when their neighbour is solid (`:83423-83433`) — a rope hanging from
 ///    a ceiling draws the side-attached sprites.
-/// 6/7. the `-1` re-frame requests (`:81923-81930`).
+/// 6/7. the `-1` re-frame requests (`:83434-83441`).
 pub(crate) fn rope_frame_arm(
     world: &World,
     x: i32,
@@ -370,23 +409,23 @@ pub(crate) fn rope_frame_arm(
     right: i32,
 ) -> RopeFrameResult {
     let (mut up, mut down, mut left, mut right) = (up, down, left, right);
-    // WorldGen.cs:81896-81899
+    // WorldGen.cs:83407-83410
     if num != 504 && up != num && is_rope_cell(world, x, y - 1) {
         up = num;
     }
-    // WorldGen.cs:81900-81903
+    // WorldGen.cs:83411-83414
     if down != num && (is_rope_cell(world, x, y + 1) || down == 698) {
         down = num;
     }
-    // WorldGen.cs:81904-81907
+    // WorldGen.cs:83415-83418
     if num != 504 && up > -1 && td::TILE_SOLID.has(up as u16) && !td::TILE_SOLID_TOP.has(up as u16) {
         up = num;
     }
-    // WorldGen.cs:81908-81911
+    // WorldGen.cs:83419-83422
     if down > -1 && td::TILE_SOLID.has(down as u16) {
         down = num;
     }
-    // WorldGen.cs:81912-81922
+    // WorldGen.cs:83423-83433
     if num != 504 && up != num {
         if left > -1 && td::TILE_SOLID.has(left as u16) {
             left = num;
@@ -400,7 +439,7 @@ pub(crate) fn rope_frame_arm(
         down,
         left,
         right,
-        // WorldGen.cs:81923-81930
+        // WorldGen.cs:83434-83441
         reframe_up: up == -1,
         reframe_down: down == -1,
     }
@@ -424,7 +463,7 @@ mod tests {
 
     #[test]
     fn the_rope_set_matches_the_main_init() {
-        // Main.cs:9313-9321: exactly these nine ids are `Main.tileRope`.
+        // Main.cs:9599-9607: exactly these nine ids are `Main.tileRope`.
         for id in [213u16, 214, 353, 365, 366, 449, 450, 451, 504] {
             assert!(td::TILE_ROPE.has(id), "rope id {id}");
         }
@@ -435,7 +474,7 @@ mod tests {
 
     #[test]
     fn is_rope_answers_true_for_a_rope_tile_with_both_ends_minus_one() {
-        // WorldGen.cs:70090-70093: the early return leaves the out params at
+        // WorldGen.cs:70851-70854: the early return leaves the out params at
         // their entry values (-1, -1) — GetRopeEnds never runs.
         let w = world_with(&[(10, 10, 213)]);
         assert_eq!(is_rope(&w, 10, 10), (true, -1, -1));
@@ -450,14 +489,14 @@ mod tests {
         let mut w = world_with(&[(10, 10, 19)]);
         w.tile_mut(10, 10).unwrap().flags &= !FLAG_ACTIVE;
         assert_eq!(is_rope(&w, 10, 10), (false, -1, -1));
-        // Out of the world: the null-tile arm (WorldGen.cs:70085-70089).
+        // Out of the world: the null-tile arm (WorldGen.cs:70846-70850).
         assert_eq!(is_rope(&w, -1, 10), (false, -1, -1));
     }
 
     #[test]
     fn a_platform_between_two_rope_ends_is_rope() {
         // A contiguous column: rope at y-2/y-1, platform at y, rope at y+1.
-        // The scans break on inactive cells (WorldGen.cs:70037/:70058), so
+        // The scans break on inactive cells (WorldGen.cs:70797/:70819), so
         // the cells between the ends must be active.
         let w = world_with(&[(10, 8, 213), (10, 9, 213), (10, 10, 19), (10, 11, 365)]);
         assert_eq!(is_rope(&w, 10, 10), (true, 9, 11));
@@ -470,7 +509,7 @@ mod tests {
 
     #[test]
     fn one_missing_end_means_not_rope() {
-        // Only a top end: bottom stays -1 → false (WorldGen.cs:70099-70103).
+        // Only a top end: bottom stays -1 → false (WorldGen.cs:70860-70864).
         let w = world_with(&[(10, 8, 213), (10, 9, 213), (10, 10, 19)]);
         assert_eq!(is_rope(&w, 10, 10), (false, 9, -1));
         // Only a bottom end: the up scan breaks on the empty cell above,
@@ -483,7 +522,7 @@ mod tests {
     #[test]
     fn the_up_scan_stops_at_five_cells() {
         // rangeToCheck = 5: active non-rope cells keep the scan going
-        // (WorldGen.cs:70030-70050 has no break for them), but a rope six
+        // (WorldGen.cs:70790-70810 has no break for them), but a rope six
         // above is out of reach.
         let w = world_with(&[
             (10, 4, 213),
@@ -540,7 +579,7 @@ mod tests {
 
     #[test]
     fn the_no_top_end_down_scan_keeps_the_c_sharp_quirk() {
-        // WorldGen.cs:70051: with top = -1 the loop walks absolute rows j-1
+        // WorldGen.cs:70812: with top = -1 the loop walks absolute rows j-1
         // for j in (y+2)..=6 — it only runs near the world's top rows.
         let w = world_with(&[(10, 2, 19), (10, 3, 213)]);
         assert_eq!(rope_ends(&w, 10, 2, false, 5), (-1, 3));
@@ -553,7 +592,7 @@ mod tests {
 
     #[test]
     fn treat_empty_as_the_rope_end_records_inactive_cells() {
-        // WorldGen.cs:70037-70044 / :70058-70065 (the flag IsRope passes
+        // WorldGen.cs:70797-70804 / :70819-70826 (the flag IsRope passes
         // false, but GetRopeEnds' other callers pass true).
         let mut w = world_with(&[(10, 8, 213), (10, 10, 19), (10, 12, 213)]);
         w.tile_mut(10, 9).unwrap().flags &= !FLAG_ACTIVE; // empty above

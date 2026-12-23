@@ -433,16 +433,30 @@ fn hair_alt_sheet_name(hair: i32) -> Option<String> {
     }
 }
 
+/// The atlas name of one `TextureAssets.Players[variant, part]` sheet: the
+/// `CopyVariant` chain ([`player_texture_source`]) plus the display-doll alias
+/// (`LoadDisplayDollMale`/`LoadDisplayDollFemale`,
+/// `Initializers/PlayerDataInitializer.cs:115-124`/`:131-140`): variants 10
+/// and 11 rebind the parts `{1,2,4,6,8,11,12,13,15}` to ONE shared asset,
+/// `Players[10, 2]`. The atlas packs only `Player_10_2` (no pixel copies), so
+/// the alias names resolve to that sheet's rect here.
+pub(crate) fn player_part_sheet_name(variant: u8, part: u8) -> String {
+    let src = player_texture_source(variant, part);
+    if src == 10 && assets::PLAYER_DISPLAY_DOLL_ALIAS_PARTS.contains(&part) {
+        "Player_10_2".to_string()
+    } else {
+        format!("Player_{src}_{part}")
+    }
+}
+
 /// One `TextureAssets.Players[variant, part]` sheet via the
-/// `CopyVariant` chain ([`player_texture_source`]) — the draw-time name
-/// lookup [`variant_player_assets`] and the composite torso's true
-/// `Undershirt` piece (part 4, which [`PlayerAssets`] has no field for) share.
+/// `CopyVariant` chain ([`player_texture_source`]) and the display-doll alias
+/// ([`player_part_sheet_name`]) — the draw-time name lookup
+/// [`variant_player_assets`] and the composite torso's true `Undershirt` piece
+/// (part 4, which [`PlayerAssets`] has no field for) share.
 fn player_part_sheet(r: &SpriteRenderer, variant: i32, part: u8) -> Option<BgTex> {
     let v = variant.clamp(0, 11) as u8;
-    sheet_tex(
-        r,
-        &format!("Player_{}_{}", player_texture_source(v, part), part),
-    )
+    sheet_tex(r, &player_part_sheet_name(v, part))
 }
 
 /// One `TextureAssets.ArmorHead` / `ArmorBodyComposite` / `ArmorLeg` table as

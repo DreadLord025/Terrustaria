@@ -31,7 +31,7 @@
 //! `Npc::ai_007_town_family`, which builds the solo classic [`TownEnv`]
 //! (one session player, empty NPC list, the unported statics folded
 //! false), the kind defaults ([`TownKindStats`]), the caller-carried
-//! door latch (the `Npc`'s `town_door_close/x/y`, `NPC.cs:6511-6513`)
+//! door latch (the `Npc`'s `town_door_close/x/y`, `NPC.cs:6579-6583`)
 //! and a NO-OP [`TownDoorOps`] — every attempt fails, so the arm takes
 //! the C#'s all-fail direction flip (tick-exact against a world with no
 //! door port yet). The retired `update_guide` stand-in (the 240-tick
@@ -109,7 +109,7 @@
 //!   `ParticleOrchestrator`, `SoundEngine`): the render/audio tasks'.
 //!
 //! The arm RETURNS at `:56198` — the generic `UpdateNPC` tail (gravity
-//! `NPC.cs:90881`'s `NPC.gravity = 0.3f`, `position += velocity`,
+//! `NPC.cs:92137`'s `NPC.gravity = 0.3f`, `position += velocity`,
 //! `UpdateCollision`) is the caller's, NOT this module's.
 //!
 //! RNG by construction (every `Main.rand` draw on the ported paths, in
@@ -138,7 +138,7 @@
 //!    (`:54918`, `:54920`), 6/7/18/19 (`:54949`, `:54951`): the cited
 //!    `Next(60)` pairs.
 //! 6. Attacks 10/12/14: the shot jitter `Utils.RandomVector2` = TWO
-//!    `NextDouble` draws (`Utils.cs:2431-2434`), the Santa `Next(5)`
+//!    `NextDouble` draws (`Utils.cs:2591-2594`), the Santa `Next(5)`
 //!    proj ai1 (`:55136`), the Steampunker `SelectRandom` = `Next(3)`
 //!    (`:55361`), the DyeTrader `Next(12)` (`:55409`), the Wizard's
 //!    `SelectRandom(1,1,1,1,2,2,3)` = `Next(7)` + `NextDouble`×2 per
@@ -169,7 +169,7 @@
 //!     `Next(20, 20+num)` (num 0 for slimes: NO draw) → `Next(300)` →
 //!     the per-pet `Next(200)`/`Next(100)`/`Next(200)`/`Next(240)`.
 //! No other block draws: `TargetClosest` is RNG-free
-//! (`NPC.cs:77652-77781`), the resting-spot/teleport/prediction scans
+//! (`NPC.cs:78605-78737`), the resting-spot/teleport/prediction scans
 //! are pure tile reads, `UpdateHomeTileState` is RNG-free. The witness
 //! tests below pin the stream position for each case (WRITTEN NOT RUN —
 //! code-only mode).
@@ -191,7 +191,7 @@ pub fn is_town_pet(net_id: i32) -> bool {
     matches!(net_id, 637 | 638 | 656 | 670 | 678..=684)
 }
 
-/// `NPCID.Sets.IsTownSlime` (`ID/NPCID.cs:10119`): 670/678-684.
+/// `NPCID.Sets.IsTownSlime` (`ID/NPCID.cs:4448`): 670/678-684.
 pub fn is_town_slime(net_id: i32) -> bool {
     matches!(net_id, 670 | 678..=684)
 }
@@ -245,7 +245,7 @@ pub fn critter_turns_on_players(net_id: i32) -> bool {
 }
 
 /// `NPCID.Sets.ShimmerTownTransform` (`ID/NPCID.cs:4847`) — the
-/// `IsShimmerVariant` gate (`NPC.cs:6713-6723`).
+/// `IsShimmerVariant` gate (`NPC.cs:6744-6754`).
 pub fn shimmer_town_transform(net_id: i32) -> bool {
     matches!(
         net_id,
@@ -360,25 +360,25 @@ pub fn attack_average_chance(net_id: i32) -> i32 {
     }
 }
 
-/// `Main.tileDungeon` (`Main.cs:7992-7997`): 41/43/44/677/678/679.
+/// `Main.tileDungeon` (`Main.cs:8278-8283`): 41/43/44/677/678/679.
 pub fn tile_dungeon(kind: u16) -> bool {
     matches!(kind, 41 | 43 | 44 | 677 | 678 | 679)
 }
 
-/// `TileID.Sets.CanBeSatOnForNPCs` (`ID/TileID.cs:512`): chairs 15 and
+/// `TileID.Sets.CanBeSatOnForNPCs` (`ID/TileID.cs:211`): chairs 15 and
 /// beds 497.
 fn can_be_sat_on(kind: u16) -> bool {
     kind == 15 || kind == 497
 }
 
-/// `TileID.Sets.IgnoredByNpcStepUp` (`ID/TileID.cs:511`): the furniture
+/// `TileID.Sets.IgnoredByNpcStepUp` (`ID/TileID.cs:209`): the furniture
 /// the NPC StepUp's `specialChecksMode == 1` refuses to climb
 /// (`Collision.cs:3709-3712`).
 fn ignored_by_npc_step_up(kind: u16) -> bool {
     matches!(kind, 14 | 469 | 18 | 16 | 134)
 }
 
-/// `TileID.Sets.AvoidedByNPCs` (`ID/TileID.cs:601`).
+/// `TileID.Sets.AvoidedByNPCs` (`ID/TileID.cs:377`).
 fn avoided_by_npcs(kind: u16) -> bool {
     matches!(
         kind,
@@ -409,7 +409,7 @@ fn avoided_by_npcs(kind: u16) -> bool {
     )
 }
 
-/// `TileID.Sets.InteractableByNPCs` (`ID/TileID.cs:602`).
+/// `TileID.Sets.InteractableByNPCs` (`ID/TileID.cs:379`).
 fn interactable_by_npcs(kind: u16) -> bool {
     matches!(
         kind,
@@ -510,9 +510,9 @@ fn interactable_by_npcs(kind: u16) -> bool {
 /// the port's `Npc` stores only the CURRENT values.
 #[derive(Clone, Copy, Debug)]
 pub struct TownKindStats {
-    /// `NPC.defLifeMax` (`NPC.cs:6209`).
+    /// `NPC.defLifeMax` (`NPC.cs:6483`).
     pub def_life_max: i32,
-    /// `NPC.defDefense` (`NPC.cs:6211`).
+    /// `NPC.defDefense` (`NPC.cs:6481`).
     pub def_defense: i32,
 }
 
@@ -577,9 +577,9 @@ pub fn town_npc_damage_multiplier_with_override(
 }
 
 /// `GameDifficultyData.TownNPCDamageMultiplier`
-/// (`DataStructures/GameDifficultyData.cs:88`): Journey 2 / Classic 1 /
+/// (`DataStructures/GameDifficultyData.cs:73`): Journey 2 / Classic 1 /
 /// Expert 1.5 / Legendary 2. `GetAttackDamage_ForTownNPC`
-/// (`NPC.cs:7062-7065`) multiplies and truncates.
+/// (`NPC.cs:7096-7099`) multiplies and truncates.
 pub fn town_attack_damage(normal_damage: f32, difficulty_multiplier: f32) -> i32 {
     (normal_damage * difficulty_multiplier) as i32
 }
@@ -601,7 +601,7 @@ pub struct TownPlayer {
     pub stinky: bool,
     /// `Player.sitting.isSitting` (`NPC.cs:56008`).
     pub sitting: bool,
-    /// `Player.CanBeTalkedTo` (`Player.cs:3888-3898`): active, alive,
+    /// `Player.CanBeTalkedTo` (`Player.cs:3875-3885`): active, alive,
     /// drawn, `stealth == 1f`.
     pub can_be_talked_to: bool,
 }
@@ -618,7 +618,7 @@ pub struct TownNpcView {
     /// field): a corpse killed by a projectile in the SAME tick still sits
     /// in `main.npc[]` until the tick-tail retain, so without this gate the
     /// siblings would scan it as a live town NPC (the `checkDead` →
-    /// `active=false` immediate C# flip, `NPC.cs:81557-81561`).
+    /// `active=false` immediate C# flip, `NPC.cs:79181`).
     pub active: bool,
     pub x: f32,
     pub y: f32,
@@ -639,7 +639,7 @@ pub struct TownNpcView {
     pub life_max: i32,
     /// `aiStyle == 7 && townNPC` — the sitting-occupancy gates.
     pub town_ai7: bool,
-    /// `NPC.CanBeTalkedTo` (`NPC.cs:6645-6655`).
+    /// `NPC.CanBeTalkedTo` (`NPC.cs:6676-6686`).
     pub can_be_talked_to: bool,
     /// The door latch (`closeDoor`) — the chatter busy test
     /// (`NPC.cs:55874`).
@@ -671,7 +671,7 @@ impl TownNpcView {
     pub fn from_live(n: &Npc) -> Self {
         let (width, height) = n.size();
         let town_like = n.kind.is_town_npc_like() && n.kind.ai_style() == 7;
-        // `NPC.townNPC` (`NPC.cs:90479`) — the seat-occupancy gates test
+        // `NPC.townNPC` (`NPC.cs:6551`) — the seat-occupancy gates test
         // `aiStyle == 7 && townNPC` (`NPC.cs:53467`/`:53497`/`:56000`);
         // `isLikeATownNPC` would wrongly admit the Skeleton Merchant 453.
         let town_npc = n.kind.is_town_npc_flag();
@@ -697,7 +697,7 @@ impl TownNpcView {
             life: n.hp,
             life_max: n.max_hp,
             town_ai7: town_npc && n.kind.ai_style() == 7,
-            // `NPC.CanBeTalkedTo` (`NPC.cs:6645-6655`): `isLikeATownNPC &&
+            // `NPC.CanBeTalkedTo` (`NPC.cs:6676-6686`): `isLikeATownNPC &&
             // aiStyle == 7` and vertical rest.
             can_be_talked_to: town_like && n.vy == 0.0,
             close_door: n.town_door_close,
@@ -721,10 +721,15 @@ impl TownNpcView {
     fn sit_tile(&self) -> (i32, i32) {
         bottom_to_tile(self.x, self.width, self.y, self.height)
     }
-    /// `NPC.CanBeChasedBy` (`NPC.cs:90030-90041`) — the stock
+    /// `NPC.CanBeChasedBy` (`NPC.cs:91294-91305`) — the stock
     /// `LetProjectilesAimAtTargetDummies = false` path.
     fn can_be_chased_by(&self) -> bool {
-        self.chaseable && self.life_max > 5 && !self.dont_take_damage && !self.friendly && !self.immortal
+        self.active
+            && self.chaseable
+            && self.life_max > 5
+            && !self.dont_take_damage
+            && !self.friendly
+            && !self.immortal
     }
 }
 
@@ -785,18 +790,18 @@ pub struct TownEnv<'a> {
     pub downed_fishron: bool,
     pub downed_golem: bool,
     pub downed_cultist: bool,
-    /// `NPC.homeless` (`NPC.cs:6219`) — distinct from `home == None`
+    /// `NPC.homeless` (`NPC.cs:6557`) — distinct from `home == None`
     /// in the C# (a homeless NPC keeps its last home tiles until
     /// UpdateHomeTileState rewrites them); the port's `Npc.home` folds
     /// the two, so the seam carries the flag for the `:54036` /
     /// `:54427` gates. The wiring latches it from the home updates.
     pub homeless: bool,
-    /// `NPC.breath` (`NPC.cs:6247`) — the Nurse's heal gate
+    /// `NPC.breath` (`NPC.cs:6587`) — the Nurse's heal gate
     /// (`:56056`); the stock full breath reads > 0.
     pub breath: i32,
-    /// `NPC.shimmering` (`NPC.cs:92141`) — the `:53909` home-stamp gate.
+    /// `NPC.shimmering` (`NPC.cs:6259`) — the `:53909` home-stamp gate.
     pub shimmering: bool,
-    /// `Main.timeForVisualEffects` (`Main.cs:1181`, the double counter) —
+    /// `Main.timeForVisualEffects` (`Main.cs:1280`, the double counter) —
     /// the state-25 emergence light's hue (`NPC.cs:53845`).
     pub time_for_visual_effects: f64,
 }

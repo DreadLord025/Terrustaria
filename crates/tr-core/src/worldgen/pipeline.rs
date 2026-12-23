@@ -8305,7 +8305,7 @@ fn step_world_tail(
     // W4-g72 final ORDER-CONTRACT (research/181 §6) EXECUTED here: the
     // surface roll draws AFTER apply_cave_backgrounds and BEFORE the moon
     // draw (the contiguous `:11339→:11340→:11341` genRand sequence; the
-    // ahead-of-cave `:11337` WorldId / `:11338` TreeStyle seats ride their
+    // ahead-of-cave `:11364` WorldId / `:11338` TreeStyle seats ride their
     // own pass_rng slots above — the recorded per-pass-stream deviation).
     let styles = match gv.reset_surface {
         Some(styles) => styles,

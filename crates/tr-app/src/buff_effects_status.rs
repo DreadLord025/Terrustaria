@@ -404,7 +404,7 @@ mod tests {
 
     #[test]
     fn s1_e_7e_every_late_pet_row_pins_sets_and_spawns() {
-        // One assertion set per id — the 20 rows of `Player.cs:11406-11706`.
+        // One assertion set per id — the 20 rows of `Player.cs:11481-11781`.
         let owned = vec![0i32; 1000];
         let c = ctx(&owned, &NO_SOLID);
         assert_eq!(STATUS_PET_ARMS.len(), 20);
@@ -419,7 +419,7 @@ mod tests {
 
     #[test]
     fn s1_e_7e_the_pet_spawn_gate_is_the_owned_count() {
-        // `:11410-11414`: owned > 0 → flag + pin still run, NO spawn.
+        // `:11485-11489`: owned > 0 → flag + pin still run, NO spawn.
         let mut owned = vec![0i32; 1000];
         owned[319] = 1;
         let c = ctx(&owned, &NO_SOLID);
@@ -431,7 +431,7 @@ mod tests {
 
     #[test]
     fn s1_e_7e_crystal_leaf_spawns_at_zero_dedupes_past_one() {
-        // `Player.cs:11658-11678`: the pool walk keeps the first owned 226.
+        // `Player.cs:11733-11753`: the pool walk keeps the first owned 226.
         let mut owned = vec![0i32; 1000];
         let c0 = ctx(&owned, &NO_SOLID);
         let e = run(60, &c0);
@@ -453,22 +453,22 @@ mod tests {
 
     #[test]
     fn s1_e_7e_the_bare_status_flag_arms() {
-        // One assertion per bare-flag id (`Player.cs:11727-11885`).
+        // One assertion per bare-flag id (`Player.cs:11802-11960`).
         let owned = vec![0i32; 1000];
         let c = ctx(&owned, &NO_SOLID);
-        assert!(run(80, &c).blackout); // `:11729`
-        assert!(run(320, &c).dripping_sparkle_slime); // `:11758`
-        let e = run(163, &c); // `:11828-11829` — BOTH fields
+        assert!(run(80, &c).blackout); // `:11804`
+        assert!(run(320, &c).dripping_sparkle_slime); // `:11833`
+        let e = run(163, &c); // `:11903-11904` — BOTH fields
         assert!(e.headcovered && e.bleed);
-        assert!(run(164, &c).vortex_debuff); // `:11833`
-        assert!(run(194, &c).wind_pushed); // `:11837`
-        assert!(run(195, &c).withered_armor); // `:11841`
-        assert!(run(196, &c).withered_weapon); // `:11849`
-        assert!(run(197, &c).slow_ogre_spit); // `:11853`
-        assert!(run(198, &c).parry_damage_buff); // `:11857`
-        assert!(run(145, &c).moon_leech); // `:11861`
-        assert!(run(43, &c).defended_by_paladin); // `:11884`
-        assert!(run(336, &c).hearty_meal); // `:12011` — flag ONLY
+        assert!(run(164, &c).vortex_debuff); // `:11908`
+        assert!(run(194, &c).wind_pushed); // `:11912`
+        assert!(run(195, &c).withered_armor); // `:11916`
+        assert!(run(196, &c).withered_weapon); // `:11924`
+        assert!(run(197, &c).slow_ogre_spit); // `:11928`
+        assert!(run(198, &c).parry_damage_buff); // `:11932`
+        assert!(run(145, &c).moon_leech); // `:11936`
+        assert!(run(43, &c).defended_by_paladin); // `:11959`
+        assert!(run(336, &c).hearty_meal); // `:12086` — flag ONLY
         let e = run(336, &c);
         assert_eq!(e.stat_defense, 0);
         assert_eq!(e.move_speed, 0.0);
@@ -476,7 +476,7 @@ mod tests {
 
     #[test]
     fn s1_e_7e_shimmering_pins_state_and_fall_start() {
-        // `Player.cs:11786-11788`: shimmering + frozen + fallStart, always.
+        // `Player.cs:11861-11863`: shimmering + frozen + fallStart, always.
         let owned = vec![0i32; 1000];
         let solid: fn(i32, i32) -> bool = |_, _| true;
         let c = ctx(&owned, &solid);
@@ -489,7 +489,7 @@ mod tests {
 
     #[test]
     fn s1_e_7e_shimmering_dies_below_the_underworld_layer() {
-        // `:11793-11800`: position.Y / 16 > UnderworldLayer → DelBuff.
+        // `:11868-11875`: position.Y / 16 > UnderworldLayer → DelBuff.
         let owned = vec![0i32; 1000];
         let mut c = ctx(&owned, &NO_SOLID);
         c.y = 32_016.0; // 2001 tiles > 2000
@@ -502,7 +502,7 @@ mod tests {
 
     #[test]
     fn s1_e_7e_shimmering_holds_sixty_in_shimmer() {
-        // `:11801-11805`: shimmerWet → buffTime = 60, no tile scan.
+        // `:11876-11880`: shimmerWet → buffTime = 60, no tile scan.
         let owned = vec![0i32; 1000];
         let mut c = ctx(&owned, &NO_SOLID);
         c.shimmer_wet = true;
@@ -513,7 +513,7 @@ mod tests {
 
     #[test]
     fn s1_e_7e_shimmering_dies_without_a_solid_tile() {
-        // `:11806-11824`: no SolidTile3 in the box → DelBuff (no rescan).
+        // `:11881-11899`: no SolidTile3 in the box → DelBuff (no rescan).
         let owned = vec![0i32; 1000];
         let c = ctx(&owned, &NO_SOLID);
         let e = run(353, &c);
@@ -524,7 +524,7 @@ mod tests {
 
     #[test]
     fn s1_e_7e_shimmering_scan_bounds_are_inclusive_floats() {
-        // `:11807-11809`: `(float)num <= (pos + size) / 16f` — the far-edge
+        // `:11882-11884`: `(float)num <= (pos + size) / 16f` — the far-edge
         // tile counts. Box 320..340 x 160..202 → x tiles 20..=21, y 10..=12.
         let owned = vec![0i32; 1000];
         let solid = |x: i32, y: i32| x == 21 && y == 12;
@@ -540,7 +540,7 @@ mod tests {
 
     #[test]
     fn s1_e_7e_werewolf_grants_the_night_stat_block() {
-        // `Player.cs:11895-11904`: 0.051f damage AND speed (not 0.05).
+        // `Player.cs:11970-11979`: 0.051f damage AND speed (not 0.05).
         let owned = vec![0i32; 1000];
         let c = ctx(&owned, &NO_SOLID);
         let e = run(28, &c);
@@ -556,7 +556,7 @@ mod tests {
 
     #[test]
     fn s1_e_7e_werewolf_dies_by_day_charmless_or_merman() {
-        // `:11905-11909`: each gate failure → DelBuff + the j-- rescan.
+        // `:11980-11984`: each gate failure → DelBuff + the j-- rescan.
         let owned = vec![0i32; 1000];
         let mut c = ctx(&owned, &NO_SOLID);
         c.day_time = true;
@@ -573,7 +573,7 @@ mod tests {
 
     #[test]
     fn s1_e_7e_hungry_subtracts_the_tier_one_block() {
-        // `Player.cs:11979-11993` — no moveSpeed line in the C# arm.
+        // `Player.cs:12054-12068` — no moveSpeed line in the C# arm.
         let owned = vec![0i32; 1000];
         let c = ctx(&owned, &NO_SOLID);
         let e = run(333, &c);
@@ -594,7 +594,7 @@ mod tests {
 
     #[test]
     fn s1_e_7e_starving_subtracts_the_tier_two_block() {
-        // `Player.cs:11994-12008`.
+        // `Player.cs:12069-12083`.
         let owned = vec![0i32; 1000];
         let c = ctx(&owned, &NO_SOLID);
         let e = run(334, &c);
@@ -666,7 +666,7 @@ mod tests {
         assert!(out[0].blackout);
         assert_eq!(out[1].pet_flags, vec!["blackCat"]);
         assert_eq!(out[2].pet_flags, vec!["miniMinotaur"]);
-        // The 18000 pin landed on the live slots (`:11408`/`:11695`).
+        // The 18000 pin landed on the live slots (`:11483`/`:11770`).
         assert_eq!(slots.buff_time[1], 18000);
         assert_eq!(slots.buff_time[2], 18000);
         // Blackout's timer is untouched (no assignment in its arm).
@@ -675,7 +675,7 @@ mod tests {
 
     #[test]
     fn s1_e_7e_werewolf_delete_rescans_the_compacted_slot() {
-        // `:11907-11908`: DelBuff(j); j-- — the buff compacted into the
+        // `:11982-11983`: DelBuff(j); j-- — the buff compacted into the
         // slot RUNS this pass (day-time Werewolf ahead of Blackout).
         let owned = vec![0i32; 1000];
         let mut c = ctx(&owned, &NO_SOLID);

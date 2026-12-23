@@ -40,15 +40,13 @@ fn effective_armor_slot(p: &Player, armor: &[ItemSlot; ARMOR], slot: usize) -> I
 /// - the ammo-cost armor-set flags from `GetEffectiveArmor(0..10)` — the port's
 ///   `equip.armor[0..10]` (3 armor + 7 accessories, `ui/inventory.rs:395-421`);
 /// - the quiver / Sharp Barb / cycler accessories from `ApplyEquipFunctional`'s
-///   accessory slots 3..10 (`:13029-13035`) — extended with the port's five
-///   `misc_equips` rows, the functional-accessory host the C#'s `miscEquips`
-///   (pet/light/cart/mount/hook) does not carry. The superset is a documented
-///   deviation: a quiver in `miscEquips[0]` grants nothing in the vanilla,
-///   because the port has no other home for an 8th+ accessory.
+///   accessory slots 3..10 (`:13029-13035`). `miscEquips` (pet/light/cart/
+///   mount/hook) is NOT a functional-accessory host in the C# and is not
+///   scanned; the 7th accessory lives in `armor[9]` (`IsItemSlotUnlockedAndUsable`).
 pub(crate) fn grant_ammo_mastery_with_buffs(
     p: &mut Player,
     armor: &[ItemSlot; ARMOR],
-    misc: &[ItemSlot; MISC],
+    _misc: &[ItemSlot; MISC],
     buff_types: &[i32],
 ) {
     // The clear: every flag false, every count zero, the mode None — the grants
@@ -134,8 +132,8 @@ pub(crate) fn grant_ammo_mastery_with_buffs(
             _ => {}
         }
     }
-    // `ApplyEquipFunctional`'s accessory switch arms shared by the armor
-    // accessory slots 3..10 and the port's `misc_equips` host.
+    // `ApplyEquipFunctional`'s accessory switch arms over the armor
+    // accessory slots 3..10 (`Player.cs:13029-13035`).
     let apply_accessory = |p: &mut Player, kind: u16| match kind {
         // `:14557-14561`, `:14686-14692`, `:14574-14578`, `:15432-15436` — the
         // Magic Quiver family. 4002 Molten / 6181 Phoenix also convert the wooden
@@ -186,8 +184,8 @@ pub(crate) fn grant_ammo_mastery_with_buffs(
         _ => {}
     };
     // `UpdateEquips` → `ApplyEquipFunctional` over the accessory slots 3..10
-    // (`Player.cs:13029-13035`), plus the port's `misc_equips` host (see the
-    // doc): the quivers, the Sharp Barb and the four cycler accessories. The
+    // (`Player.cs:13029-13035`): the quivers, the Sharp Barb and the four
+    // cycler accessories. The
     // call site gates `IsItemSlotUnlockedAndUsable(m)` (`:13031`), and
     // `ApplyEquipFunctional` early-returns on `expertOnly` (`:14463-14466`);
     // it does NOT apply `UpdateEquips_CanItemGrantBenefits` (the switch runs
@@ -204,9 +202,6 @@ pub(crate) fn grant_ammo_mastery_with_buffs(
             continue; // `:14463-14466`
         }
         apply_accessory(p, effective.kind);
-    }
-    for slot in misc.iter() {
-        apply_accessory(p, slot.kind);
     }
     // S1-C-12 wave D — the completed ammo sets' cost flags
     // (`ArmorSetBonuses.Benefits.Fossil`/`CobaltRanged`/`MythrilRanged` →
@@ -502,6 +497,8 @@ fn mouse_held(app: &App) -> crate::input_map::MouseHeld {
         left: app.mouse_down,
         right: app.place_down,
         back: app.mouse_back_held,
+        middle: app.mouse_middle_held,
+        forward: app.mouse_forward_held,
     }
 }
 
@@ -987,6 +984,14 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         pl.buffs.expert_mode = expert_now;
         pl.buffs.master_mode = master_now;
     }
+    // `Player.Update`'s overhead timer runs for every active `Main.player`
+    // slot (`Player.cs:24732-24735`); the peer snapshots carry their own
+    // `chatOverhead` (`ChatHelper.DisplayMessage`, `ChatHelper.cs:86-87`).
+    for rp in app.remote_players.values_mut() {
+        if rp.chat_overhead.time_left > 0 {
+            rp.chat_overhead.time_left -= 1;
+        }
+    }
     // a08-r01-4 — `Player.ZoneDesert`/`ZoneSnow` are `SceneMetrics` copies
     // (`Player.cs:167xx`); the starving drain's doubling arm
     // (`:19443-19450`) reads them. Stamp from the scan every tick (the
@@ -1073,6 +1078,9 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
     // the C# fires them from inside `Player.Update` but the port's closure
     // holds `app` — they go out once it releases the borrow.
     let mut switch_sends: Vec<(i32, i32)> = Vec::new();
+    // `Collision.cs:3355-3358`: a client's own plate trip resends the `13`
+    // `PlayerState` before the plate's `59` (`send_player_sync` on the outcome).
+    let mut switch_player_sync = false;
     // S1-P-i54 — `TriggersSet.CopyInto` (`TriggersSet.cs:844-847`): the
     // left button up clears `Main.blockMouse` every tick (the port's
     // `mine_down` is the button state the winit arm keeps current).
@@ -1151,6 +1159,8 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         left: app.mouse_down,
         right: app.place_down,
         back: app.mouse_back_held,
+        middle: app.mouse_middle_held,
+        forward: app.mouse_forward_held,
     };
     let mount_key = !text_input
         && crate::input_map::is_bound_hold(&binds, crate::input_map::Action::Mount, app.keys.iter(), mouse);
@@ -1602,20 +1612,23 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                         );
                     }
                 }
-                p.ammo_cycling.tick();
-                if p.acc_sentry_backpack_grab_cooldown > 0 {
-                    p.acc_sentry_backpack_grab_cooldown -= 1;
-                }
-                p.update_snake_band();
-                crate::projectile_harpy_charm::update_harpy_charm(
+                // `Player.cs:24743` — Update_HarpyCharm right after
+                // Update_SnappingStone (`:24742`), before Update_AmmoCycler
+                // (`:24744`) and Update_SnakeBand (`:24745`).
+                crate::projectile_harpy_charm::update_harpy_charm_mut(
                     p,
                     &mut app.projectiles,
                     &app.world,
                     &app.npcs,
                     app.local_id as u8,
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    &app.audio,
+                    &mut app.audio,
                 );
+                p.ammo_cycling.tick();
+                if p.acc_sentry_backpack_grab_cooldown > 0 {
+                    p.acc_sentry_backpack_grab_cooldown -= 1;
+                }
+                p.update_snake_band();
                 // `Player.cs:24738-24747` - the snowball lock + `Update_TimerCrit`
                 // (the dead player runs this block too: it is above the dead
                 // early return, `:24927-24929`). `UsingOrReusingItem`
@@ -2287,19 +2300,21 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // called at `:24743` right after Update_SnappingStone): the charm
             // cooldown decrements, then the nearest-arrow charm scan runs
             // (`HarpyCharmEffect` `:28664-28715` → `ApplyHarpyCharm`
-            // `Projectile.cs:57796-57824`). The scan itself draws nothing, but
-            // a landed charm's `ParticleOrchestrator.Spawn_HarpyCharm` burns
+            // `Projectile.cs:58762-58799`). The scan itself draws nothing, but
+            // a landed charm's `ParticleOrchestrator.Spawn_HarpyCharm` plays its
+            // cue through `play_use_sound` (the audible case-2 `Next(-6, 7)`
+            // pitch roll, `LegacySoundPlayer.cs:631-633`) and then burns
             // 36 (6166) / 71 (6180, 6181) `Main.rand` values on the
-            // `UpdatePlayers` stream, and its cue plays on `app.audio`
-            // (`Projectile.cs:57819-57823`, `ParticleOrchestrator.cs:512`).
-            crate::projectile_harpy_charm::update_harpy_charm(
+            // `UpdatePlayers` stream (`Projectile.cs:58794-58798`,
+            // `ParticleOrchestrator.cs:512`, `:514-561`).
+            crate::projectile_harpy_charm::update_harpy_charm_mut(
                 p,
                 &mut app.projectiles,
                 &app.world,
                 &app.npcs,
                 app.local_id as u8,
                 app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                &app.audio,
+                &mut app.audio,
             );
             // `Player.Update_AmmoCycler` (`Player.cs:28635-28641`, called at
             // `:24744` right after Update_HarpyCharm).
@@ -2863,33 +2878,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 );
             }
             for puff in p.take_sticky_dust() {
-                let idx = app.dust.new_dust(
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    &spawn_ctx,
-                    &app.world,
-                    puff.pos,
-                    puff.w,
-                    puff.h,
-                    puff.kind,
-                    0.0,
-                    0.0,
-                    if puff.post_arms { 50 } else { 0 },
-                    tr_core::particles::Color::default(),
-                    puff.scale,
-                );
-                if !puff.post_arms {
-                    continue;
-                }
-                // `Player.cs:23080-23100`: the `Next(0,6)` scale, the ×0.1
-                // velocity and `noGravity`.
-                let slot = app.dust.slot_mut(idx);
-                slot.scale += app
-                    .rngs
-                    .stream(crate::app::RngKey::UpdatePlayers)
-                    .next_range(0, 6) as f32
-                    * 0.1;
-                slot.velocity *= 0.1;
-                slot.no_gravity = true;
+                crate::player_dust::drain_sticky_dust(app, puff);
             }
             // The sandstorm dust lane is `player_dust::dj_sandstorm`
             // (`double_jump_visuals` -> `pending_double_jump_dust`, drained
@@ -3023,31 +3012,17 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     p.y,
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 );
-                let (pos, w, h) = (glam::Vec2::new(p.x, p.y), crate::player::WIDTH as i32, p.height as i32);
-                for _ in 0..20 {
-                    let idx = app.dust.new_dust(
-                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                        &spawn_ctx,
-                        &app.world,
-                        pos,
-                        w,
-                        h,
-                        1,
-                        0.0,
-                        0.0,
-                        0,
-                        tr_core::particles::Color::default(),
-                        1.0,
-                    );
-                    let no_gravity = app
-                        .rngs
-                        .stream(crate::app::RngKey::UpdatePlayers)
-                        .next_range(0, 2)
-                        == 0;
-                    if no_gravity && idx != tr_core::particles::DUST_SENTINEL {
-                        app.dust.slot_mut(idx).no_gravity = true;
-                    }
-                }
+                // W4-e10 / c13832: one implementation — the live tick calls
+                // `player_dust::drain_stoned_dust` (no inline duplicate).
+                crate::player_dust::drain_stoned_dust(
+                    app,
+                    crate::player::StonedDust {
+                        x: p.x,
+                        y: p.y,
+                        width: crate::player::WIDTH,
+                        height: p.height,
+                    },
+                );
             }
             if let Some(b) = p.take_yoraiz_eye_dust() {
                 crate::player_dust2::yoraiz_eye_trail(
@@ -3614,6 +3589,11 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 // The `59 HitSwitch` send sites (`Collision.cs:3317`/`:3331`/
                 // `:3337`/`:3360`).
                 switch_sends.extend(switch.switches.iter().copied());
+                // `Collision.cs:3355-3358`: the player's plate trip resends the
+                // `13` before the `59`s (`Main.netMode == 1` gate at the sender).
+                if switch.send_player_sync {
+                    switch_player_sync = true;
+                }
                 // S1-E-21i — the tripped switches' Mech-28 clicks
                 // (`Wiring.cs:267` et al.): the pitch draws ride the
                 // `UpdatePlayers` stream — `Collision.SwitchTiles` runs inside
@@ -4090,7 +4070,11 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         app.drain_npc_buff_sends();
     }
     // The `59 HitSwitch` sends (`Collision.cs:3317`/`:3331`/`:3337`/`:3360`) —
-    // after the tick closure and the player borrow released `app`.
+    // after the tick closure and the player borrow released `app`. The plate
+    // trip's `13` (`Collision.cs:3355-3358`) goes out before its `59`s.
+    if switch_player_sync {
+        app.send_switch_player_state();
+    }
     for (x, y) in switch_sends {
         app.send_hit_switch(x, y);
     }

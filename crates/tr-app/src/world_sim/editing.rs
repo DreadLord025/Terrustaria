@@ -66,7 +66,7 @@ pub(super) const ONE_TICK_SECS: f32 = 1.0 / 60.0;
 
 /// `Utils.Remap(fromValue, fromMin, fromMax, toMin, toMax)` (`Utils.cs:345-348`)
 /// — `Lerp(toMin, toMax, GetLerpValue(fromMin, fromMax, fromValue, clamped:
-/// true))`. The harp's note-speed curve (`Player.cs:47407`) uses the clamped
+/// true))`. The harp's note-speed curve (`Player.cs:47906`) uses the clamped
 /// default; the descending-range branches are [`crate::projectile::get_lerp_value`]'s.
 fn remap_clamped(value: f32, from_min: f32, from_max: f32, to_min: f32, to_max: f32) -> f32 {
     to_min + (to_max - to_min) * crate::projectile::get_lerp_value(from_min, from_max, value)
@@ -77,7 +77,7 @@ fn remap_clamped(value: f32, from_min: f32, from_max: f32, to_min: f32, to_max: 
 /// * 2` (`Camera.cs:14`). The translation is the zoom frame's offset
 /// (`SpriteViewMatrix.cs:149-153`, the `app/frame/draw.rs:735-746` formula:
 /// `Round(screen/2 - (screen/2) / Round(zoom/(1/128))*(1/128))`, banker's
-/// rounding). The Magical Harp's distance scale reads it (`Player.cs:47395`).
+/// rounding). The Magical Harp's distance scale reads it (`Player.cs:47893-47894`).
 /// Takes the screen + zoom by value — the use pass calls it under the live
 /// `app.player`/`app.rngs` borrows (the disjoint-field convention).
 fn smaller_scaled_axis(screen: Vec2, zoom: f32) -> f32 {
@@ -424,46 +424,36 @@ fn shooter_auto_reuse(kind: u16) -> bool {
 }
 
 /// The shooter's instance `useAnimation` in ticks — `sItem.useAnimation`
-/// (`Item.cs:49029`, prefix-scaled `Item.cs:577`), NOT `itemAnimationMax`:
-/// `ApplyItemAnimation`'s style-5 `num` bump (`Player.cs:4466-4469`) makes the
-/// max one tick longer, but the cycler cooldown (`:53571`) and the Fairy
-/// Queen's save window (`:53635`) read the raw instance value. The four
-/// `gunProj` placeholders take their id-keyed vanilla row.
+/// (`Item.cs:150`, prefix-scaled `Item.cs:572`), NOT `itemAnimationMax`:
+/// `ApplyItemAnimation`'s style-5 `num` bump (`Player.cs:4454-4457`) makes the
+/// max one tick longer, but the cycler cooldown (`:54238`, `useAnimation + 120`)
+/// and the Fairy Queen's save window read the raw instance value. The four
+/// `gunProj` items read their prefix-scaled registry row like every other item.
 fn shooter_use_anim_ticks(kind: u16, prefix: u16) -> i32 {
-    gun_proj_row(kind).map_or_else(
-        || {
-            crate::prefix::prefixed_stats(kind, prefix)
-                .map(|s| s.use_animation)
-                .or_else(|| registry::get(kind).map(|d| d.use_animation as i32))
-                .unwrap_or(0)
-        },
-        |g| g.use_animation,
-    )
+    crate::prefix::prefixed_stats(kind, prefix)
+        .map(|s| s.use_animation)
+        .or_else(|| registry::get(kind).map(|d| d.use_animation as i32))
+        .unwrap_or(0)
 }
 
 /// The shooter's action cadence in seconds — `Player.ApplyItemTime`
-/// (`Player.cs:4416-4418` → `SetItemTime(sItem.useTime)`, `:4416-4419`):
-/// `Item.useTime` (`Item.cs:49028`) read off the PREFIXED instance, with the
+/// (`Player.cs:4404-4407` → `SetItemTime(sItem.useTime)`):
+/// `Item.useTime` (`Item.cs:152`) read off the PREFIXED instance, with the
 /// same fallback the swing start uses (a kind with no `useTime` paces off its
-/// whole animation — the C#'s `Item.useTime` stock is 100,
-/// `Item.cs:49028`-adjacent), and the vanilla value for the four `gunProj`
-/// placeholders.
+/// whole animation), and the prefix-scaled registry row for the four `gunProj`
+/// items as for every other item.
 pub(super) fn shooter_use_time_secs(kind: u16, prefix: u16, swing_secs: f32) -> f32 {
-    gun_proj_row(kind).map_or_else(
-        || {
-            crate::prefix::prefixed_stats(kind, prefix)
-                .map(|s| s.use_time as f32 * ONE_TICK_SECS)
-                .filter(|t| *t > 0.0)
-                .unwrap_or(swing_secs)
-        },
-        |g| g.use_time as f32 * ONE_TICK_SECS,
-    )
+    crate::prefix::prefixed_stats(kind, prefix)
+        .map(|s| s.use_time as f32 * ONE_TICK_SECS)
+        .filter(|t| *t > 0.0)
+        .unwrap_or(swing_secs)
 }
 
 /// The C#'s INTEGER tick comparisons out of the port's per-frame seconds
 /// timers: `round(secs * 60)` at the 60 Hz fixed step. The C# reads
 /// `itemAnimation` / `itemAnimationMax` / `useTime` as integers
-/// (`Player.cs:4066`, `:53635`, `:53663`) while `app.swing` / `app.item_time`
+/// (`Player.cs:53549` (`itemAnimation == 1`), `:4406`/`:4411` (`sItem.useTime`),
+/// `:47563-47576`) while `app.swing` / `app.item_time`
 /// decay by the frame's `dt`, so every window the roll chain reads is derived
 /// from these counts — never from a raw float compare against "eight ticks",
 /// which would drift with the frame time.
@@ -471,7 +461,7 @@ pub(super) fn ticks_of(secs: f32) -> i32 {
     (secs * 60.0).round() as i32
 }
 
-/// `SetItemAnimation(int baseFrames, float multiplier)` (`Player.cs:4453-4461`):
+/// `SetItemAnimation(int baseFrames, float multiplier)` (`Player.cs:4441-4449`):
 /// `val = (int)((float)baseFrames * multiplier)` — truncation, NOT rounding —
 /// floored at 1 when `baseFrames > 0`. Seconds out of the tick count.
 pub(super) fn scaled_anim_secs(base_frames: i32, multiplier: f32) -> f32 {
@@ -482,9 +472,9 @@ pub(super) fn scaled_anim_secs(base_frames: i32, multiplier: f32) -> f32 {
     val as f32 * ONE_TICK_SECS
 }
 
-/// `ItemID.Sets.SummonerWeaponThatScalesWithAttackSpeed` (`ItemID.cs:497`):
+/// `ItemID.Sets.SummonerWeaponThatScalesWithAttackSpeed` (`ItemID.cs:260`):
 /// the whip family whose `ApplyItemAnimation` rides the summoner attack-speed
-/// multiplier (`Player.cs:4474-4477`).
+/// multiplier (`Player.cs:4462-4465`).
 fn summoner_weapon_scales_with_attack_speed(kind: u16) -> bool {
     matches!(
         kind,
@@ -2602,6 +2592,8 @@ fn axe_tile_hit(app: &mut App, tx: i32, ty: i32, kind: u16, axe_power: i32, held
         let dmg = tr_core::damage::damage_var(rng, 6.0, -luck);
         if let Some(p) = app.player.as_mut() {
             let (cx, _) = p.center();
+            // `Player.cs:46197`: `Hurt(PlayerDeathReason.ByOther(3), ..)`.
+            p.next_hurt_reason = Some(crate::net::PlayerDeathReason::by_other(3));
             let _ = p.hurt_inner(
                 dmg,
                 cx,
@@ -2976,7 +2968,7 @@ fn projectile_stack_limit(shoot: u16) -> Option<usize> {
 /// tool mode, drones, DD2 sentry gates, wet fire, tile wand, boomerang
 /// stack limits, potion/silence, day/zone/event/boss gates, SummonItemCheck,
 /// extractinator, mount and `HasAmmo`) — c2680.
-fn trying_to_use_can_use(app: &App, held: ItemSlot, tx: i32, ty: i32, world_pos: Vec2) -> bool {
+fn trying_to_use_can_use(app: &App, held: ItemSlot, _tx: i32, _ty: i32, world_pos: Vec2) -> bool {
     // `:52704-52707` — pending inventory actions refuse every use.
     if !app.mouse_item.is_air() {
         return false;
@@ -3147,11 +3139,16 @@ fn trying_to_use_can_use(app: &App, held: ItemSlot, tx: i32, ty: i32, world_pos:
         return false;
     }
     // `:52946-52953` — the extractinator consumables need an active
-    // extractinator tile under the cursor.
+    // extractinator tile under the cursor. c23970 — `GetTargetTileWithReverseGravity`
+    // (`Player.cs:52984-52992`): the RAW mouse cell (`(mouseX+screenPosition.X)/16`),
+    // NOT the smart-cursor-repointed `(tx, ty)`; `gravDir` is the port's fixed
+    // 1f (`world_sim/player.rs`: no flipped-gravity state), so no Y flip.
     if tr_core::extract::chlorophyte_extractinator_consumable(held.kind) {
+        let raw_tx = (world_pos.x / TILE_PX).floor() as i32;
+        let raw_ty = (world_pos.y / TILE_PX).floor() as i32;
         let over_extractinator = app
             .world
-            .tile(tx, ty)
+            .tile(raw_tx, raw_ty)
             .is_some_and(|t| t.active() && (t.kind == 642 || t.kind == 219));
         if !over_extractinator {
             return false;
@@ -3705,8 +3702,10 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // inventory actions (`ItemCheck_CheckCanUse_Inner` `:52704-52707`), while
     // a live swing's per-tick arm still runs. `press_edge` gates only the
     // start inside `recall_item_check`, so the two start vetoes ride it.
-    let recall_press_edge =
-        app.mine_released && !pending_inventory_actions && !selection_change_pending;
+    let recall_press_edge = app.mine_released
+        && !pending_inventory_actions
+        && !selection_change_pending
+        && !app.player.as_ref().is_some_and(|p| p.no_items);
     if !app.player.as_ref().is_some_and(|p| p.just_dropped_an_item)
         && crate::recall_teleport::recall_item_check(app, recall_press_edge)
     {
@@ -3878,6 +3877,25 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
                     _ => true,
                 }
                 && summon_item_check(app, held.kind);
+            // `Player.cs:43153-43161` — a refused `ItemCheck_TryStartUse`
+            // recomputes `lastItemUseAttemptSuccess = false` (the buffered-
+            // change gate keeps the attempt out entirely, so the field is
+            // left alone there).
+            if app.mine_down
+                && app.mine_released
+                && !app.mouse_interface_now()
+                && !ui_blocked
+                && app.swing <= 0.0
+                && app.attack_cd <= 0.0
+                && app.reuse_delay <= 0.0
+                && crate::item::use_style(held.kind) != 0
+                && !selection_change_pending
+                && !summon_can_use
+            {
+                if let Some(p) = app.player.as_mut() {
+                    p.last_item_use_attempt_success = false;
+                }
+            }
             if app.mine_down
                 && !app.mouse_interface_now()
                 && !ui_blocked
@@ -4001,6 +4019,152 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             }
         }
     }
+    // c23999/c24000/c24001/c24002/c24003 — `Player.ItemCheck`'s Snake Band
+    // repeat swing (`Player.cs:43120-43141`): with `accSnakeBand`, every third
+    // swing (`repeatWhipSwings % 3 == 0`) fires a second whip at the half-way
+    // point (`itemAnimation == (int)(itemAnimationMax * 0.5f)`,
+    // `itemAnimation > 0`, `item.shoot > 0`, whip) via
+    // `ItemCheck_Shoot(..., withAudioVisualFeedback: false)`. It sits inside
+    // ItemCheck BEFORE the map/minimap/HUD/cursor/reach early returns and
+    // BEFORE the `:43224` `itemAnimation--`, reading the PRE-decrement
+    // animation. The port's head decay ran at `:3326`, so the pre-decrement
+    // ticks are `ticks_of(app.swing + dt)` while `swing_was_running`.
+    {
+        let held = app.inventory[app.selected];
+        app.whip_snake_refire = false;
+        if let Some(p) = app.player.as_ref() {
+            if p.acc_snake_band
+                && held.count > 0
+                && held.kind > 0
+                && tr_core::whip::is_whip(registry::projectile(held.kind).unwrap_or(0))
+                && p.repeat_whip_swings % 3 == 0
+                && swing_was_running
+            {
+                let anim = ticks_of(app.swing + dt);
+                let anim_max = ticks_of(app.swing_max);
+                if anim > 0 && anim == (anim_max as f32 * 0.5) as i32 {
+                    app.whip_snake_refire = true;
+                }
+            }
+        }
+        if app.whip_snake_refire {
+            // `Player.cs:43126-43139`: `Item sItem = item; if (maxTagEffects > 1)
+            // { for (int k = selectedItem + 1; k < 50; k++) { Item item2 =
+            // inventory[k]; if (!item2.IsAir && item2.shoot >= 0 &&
+            // ProjectileID.Sets.IsAWhip[item2.shoot]) { sItem = item2; break; }
+            // } }` — the first whip in the slots AFTER the selected one is shot;
+            // with no later whip (or maxTagEffects <= 1) the held item is shot.
+            let mut refire = held;
+            let max_tag_effects = app
+                .player
+                .as_ref()
+                .map_or(1, |p| p.tag_effects.max_tag_effects());
+            if max_tag_effects > 1 {
+                for k in (app.selected + 1)..50 {
+                    let item2 = app.inventory[k];
+                    if !item2.is_air()
+                        && registry::projectile(item2.kind).is_some_and(tr_core::whip::is_whip)
+                    {
+                        refire = item2;
+                        break;
+                    }
+                }
+            }
+            // c24002/c24003 — `Player.cs:43139` calls the FULL
+            // `ItemCheck_Shoot(whoAmI, sItem, GetWeaponDamage(sItem),
+            // withAudioVisualFeedback: false)`: `KnockBack =
+            // GetWeaponKnockback(sItem, KnockBack)` (`:47646`), the
+            // `RotatedRelativePoint(MountedCenter)` spawn point (`:47692-47693`),
+            // the aim-facing ChangeDir (`:47700-47722`, not for 3611), the
+            // zero-aim fallback `(direction, 0, speed)` (`:47789-47794`) and
+            // the useStyle-5 itemRotation (`:47847-47873`) all apply; only the
+            // audio-visual use-start (withAudioVisualFeedback false) is
+            // skipped. The whip arm then rotates/damages/knocks back in
+            // `spawn_whip_shot` (`:49240-49279`).
+            if let (Some(def), Some(proj)) =
+                (registry::get(refire.kind), registry::projectile(refire.kind))
+            {
+                let held_fx = crate::prefix::prefixed_stats(refire.kind, refire.prefix);
+                let (fx_dmg, fx_spd, fx_kb) = held_fx.map_or(
+                    (def.damage, def.shoot_speed, def.knock_back),
+                    |s| (s.damage, s.shoot_speed, s.knock_back),
+                );
+                // The preamble scalars read the player immutably; the borrow
+                // ends before the ChangeDir / itemRotation writes and the
+                // spawn helper re-borrows the pool/player/rng.
+                let preamble = app.player.as_ref().map(|p| {
+                    let (mcx, mcy) = p.mounted_center();
+                    let point = p.rotated_relative_point(Vec2::new(mcx, mcy), 0);
+                    let (sw, sh) = app.screen_size();
+                    let mouse_world = app.mouse_world(Vec2::new(sw, sh));
+                    let aim_vec = mouse_world - point;
+                    let aim_unit = if aim_vec != Vec2::ZERO {
+                        aim_vec.normalize()
+                    } else {
+                        aim_vec
+                    };
+                    let unit_x = Vec2::new(p.full_rotation.cos(), p.full_rotation.sin());
+                    let turn = if unit_x.dot(aim_unit) > 0.0 { 1 } else { -1 };
+                    let kb = p.weapon_knockback(def, fx_kb);
+                    let raw = whip_weapon_damage(fx_dmg, p.weapon_damage_multiplier(def.class));
+                    (point, aim_vec, turn, kb, raw, p.full_rotation)
+                });
+                if let Some((point, aim_vec, turn, kb, raw, full_rotation)) = preamble {
+                    // `Player.cs:47694-47722` — aim-facing ChangeDir (`flag`
+                    // false only for the Wire Kite 3611).
+                    if refire.kind != 3611 {
+                        if let Some(pl) = app.player.as_mut() {
+                            pl.change_dir(&app.world, turn);
+                        }
+                    }
+                    // `:47775-47798` — aim normalized to shootSpeed; the
+                    // degenerate aim falls back to the facing after the flip.
+                    let facing = app.player.as_ref().map_or(1, |p| p.facing);
+                    let shot = if aim_vec == Vec2::ZERO
+                        || aim_vec.x.is_nan()
+                        || aim_vec.y.is_nan()
+                    {
+                        Vec2::new(facing as f32 * fx_spd, 0.0)
+                    } else {
+                        aim_vec.normalize() * fx_spd
+                    };
+                    // `:47847-47873` — the useStyle-5 itemRotation (whips are
+                    // useStyle 1, so this guard stays closed for them).
+                    if def.use_style == 5 {
+                        let rotation = crate::player::item_rotation_for_aim_xy(
+                            shot.x, shot.y, facing, full_rotation,
+                        );
+                        app.swing_aim =
+                            swing_aim_for_item_rotation(rotation, facing, full_rotation);
+                        if let Some(pl) = app.player.as_mut() {
+                            pl.item_rotation = rotation;
+                            pl.frame_inputs.item_rotation = rotation;
+                            pl.frame_inputs.aim_relative = rotation * facing as f32;
+                        }
+                    }
+                    // `:49261` / `Projectile.cs:49204`: the refire reads the
+                    // player's LIVE `itemAnimationMax` (the running held
+                    // swing's max), not `sItem.useAnimation`.
+                    let animation_max = ticks_of(app.swing_max) as f32;
+                    let loot_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                    spawn_whip_shot(
+                        &mut app.projectiles,
+                        app.player.as_mut(),
+                        loot_rng,
+                        refire,
+                        held_fx,
+                        proj,
+                        point,
+                        shot,
+                        raw,
+                        kb,
+                        true,
+                        animation_max,
+                    );
+                }
+            }
+            app.whip_snake_refire = false;
+        }
     }
     // c23988/c23989 — `Player.cs:43262-43265`: `ItemCheck_OwnerOnlyCode` runs
     // every tick regardless of the fullscreen map / minimap hover / HUD hover
@@ -4461,110 +4625,9 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         }
     }
     let held_weapon = held.count > 0 && registry::is_weapon(held.kind);
-    // `Player.ItemCheck`'s Snake Band repeat swing (`Player.cs:42711-42731`):
-    // with `accSnakeBand`, every third swing (`repeatWhipSwings % 3 == 0`)
-    // fires a second whip at the animation's half-way point
-    // (`itemAnimation == (int)(itemAnimationMax * 0.5f)`), via
-    // `ItemCheck_Shoot(..., withAudioVisualFeedback: false)`. The port's
-    // `app.swing` counts DOWN from `swing_max`, so the C# countdown value
-    // `itemAnimation` maps to `ticks_of(app.swing)`. The refire picks the
-    // next whip in the inventory when `maxTagEffects > 1` (`:42717-42728`);
-    // the port fires the held whip (the inventory-scan variant is a
-    // documented follow-up). The trigger arms `whip_snake_refire` for the
-    // fire arm below and spawns the refire projectile directly (the C#
-    // calls `ItemCheck_Shoot` mid-animation, not at the use start).
-    app.whip_snake_refire = false;
-    if let Some(p) = app.player.as_ref() {
-        if p.acc_snake_band
-            && held.count > 0
-            && held.kind > 0
-            && tr_core::whip::is_whip(registry::projectile(held.kind).unwrap_or(0))
-            && p.repeat_whip_swings % 3 == 0
-            && app.swing > 0.0
-        {
-            let anim = ticks_of(app.swing);
-            let anim_max = ticks_of(app.swing_max);
-            if anim > 0 && anim == (anim_max as f32 * 0.5) as i32 {
-                app.whip_snake_refire = true;
-            }
-        }
-    }
-    if app.whip_snake_refire {
-        // `Player.cs:43126-43139`: `Item sItem = item; if (maxTagEffects > 1)
-        // { for (int k = selectedItem + 1; k < 50; k++) { Item item2 =
-        // inventory[k]; if (!item2.IsAir && item2.shoot >= 0 &&
-        // ProjectileID.Sets.IsAWhip[item2.shoot]) { sItem = item2; break; }
-        // } }` — the first whip in the slots AFTER the selected one is shot;
-        // with no later whip (or maxTagEffects <= 1) the held item is shot.
-        let mut refire = held;
-        let max_tag_effects = app
-            .player
-            .as_ref()
-            .map_or(1, |p| p.tag_effects.max_tag_effects());
-        if max_tag_effects > 1 {
-            for k in (app.selected + 1)..50 {
-                let item2 = app.inventory[k];
-                if !item2.is_air()
-                    && registry::projectile(item2.kind).is_some_and(tr_core::whip::is_whip)
-                {
-                    refire = item2;
-                    break;
-                }
-            }
-        }
-        // The refire is a direct `ItemCheck_Shoot(..., withAudioVisualFeedback:
-        // false)` call (`Player.cs:43139`) — it spawns mid-animation without
-        // the use-start timers. The aim/spawn mirror the fire path: the mouse
-        // direction normalized to `shootSpeed`, the spawn at the player
-        // center + 10 px along the aim. The damage is `GetWeaponDamage(sItem)`
-        // (`:54085-54093`), the knockback the item's.
-        if let (Some(def), Some(proj)) =
-            (registry::get(refire.kind), registry::projectile(refire.kind))
-        {
-            let held_fx = crate::prefix::prefixed_stats(refire.kind, refire.prefix);
-            let (fx_dmg, fx_spd, fx_kb) = held_fx.map_or(
-                (def.damage, def.shoot_speed, def.knock_back),
-                |s| (s.damage, s.shoot_speed, s.knock_back),
-            );
-            // The aim/spawn scalars read the player immutably; the borrow
-            // ends before the spawn helper re-borrows the pool/player/rng.
-            let aim = app.player.as_ref().map(|p| {
-                let (pcx, pcy) = p.center();
-                let (sw, sh) = app.screen_size();
-                let mouse_world = app.mouse_world(Vec2::new(sw, sh));
-                let dir = (mouse_world - Vec2::new(pcx, pcy)).normalize_or_zero();
-                let raw = whip_weapon_damage(fx_dmg, p.weapon_damage_multiplier(def.class));
-                (dir, raw)
-            });
-            if let Some((dir, raw)) = aim {
-                if dir != Vec2::ZERO {
-                    let (pcx, pcy) = app.player.as_ref().unwrap().center();
-                    let spawn = Vec2::new(pcx, pcy) + dir * 10.0;
-                    let shot = dir * fx_spd;
-                    // `:49261` / `Projectile.cs:49204`: the refire reads the
-                    // player's LIVE `itemAnimationMax` (the running held
-                    // swing's max), not `sItem.useAnimation`.
-                    let animation_max = ticks_of(app.swing_max) as f32;
-                    let loot_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                    spawn_whip_shot(
-                        &mut app.projectiles,
-                        app.player.as_mut(),
-                        loot_rng,
-                        refire,
-                        held_fx,
-                        proj,
-                        spawn,
-                        shot,
-                        raw,
-                        fx_kb,
-                        true,
-                        animation_max,
-                    );
-                }
-            }
-        }
-        app.whip_snake_refire = false;
-    }
+    // `Player.ItemCheck`'s Snake Band repeat swing moved above the
+    // map/minimap/HUD/cursor early returns (c23999) — see the `ui_blocked`
+    // block head.
     // `Player.ItemCheck`'s use-start gate (`Player.cs:43143`): `controlUseItem
     // && releaseUseItem && itemAnimation == 0 && item.useStyle != 0 &&
     // !selectedItemState.HasBufferedChange` — ONE use per press edge (S1-P-i37:
@@ -4931,16 +4994,100 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         {
             return;
         }
-        // The LMB launch (`Player.cs:42733`'s use-start gate).
+        // The LMB launch (`Player.cs:43143`'s use-start gate:
+        // `controlUseItem && releaseUseItem && itemAnimation == 0 &&
+        // useStyle != 0 && !selectedItemState.HasBufferedChange`, plus the
+        // `ItemCheck_CheckCanUse_Inner` pending-inventory veto `:52704-52707`
+        // and the pre-decrement `pendingItemReuse` term — the port's
+        // `use_press_edge` set; c24012/c24013).
         if app.mine_down
             && app.mine_released
+            && app.swing <= 0.0
+            && !app.pending_item_reuse
             && app.attack_cd <= 0.0
             && app.reuse_delay <= 0.0
+            && !selection_change_pending
+            && !pending_inventory_actions
             && kites::kite_launch(app, held, world_pos)
         {
             start_use_timers(app, held);
             app.item_time = shooter_use_time_secs(held.kind, held.prefix, app.swing_max);
             return;
+        }
+    }
+    // M4-PROJ-8 Phase 6 + c24015-c24018 — the MinionTargetingFeature staves'
+    // right-click target aim (`ItemCheck_ManageRightClickFeatures`
+    // `Player.cs:31970-31974` -> `ItemCheck_MinionAltFeatureUse`
+    // `:50391-50398`): a right-press arms `altFunctionUse = 1` +
+    // `controlUseItem = true` with NO left button, the `:43143` use-start gate
+    // converts 1 -> 2 and runs `ItemCheck_StartActualUse` (`:43192-43194`), and
+    // the OwnerOnlyCode arm (`:43955`) re-aims on every `ItemTimeIsZero`
+    // during the swing (`ApplyItemTime` + `MinionNPCTargetAim(false)`). The
+    // old branch sat inside the LMB `if app.mine_down` block and compared the
+    // already-overwritten `app.place_prev_down` (dead code).
+    if held.count > 0
+        && registry::projectile(held.kind)
+            .is_some_and(|proj| crate::projectile::MINION_TARGETING_FEATURE.contains(&proj))
+    {
+        // `ItemCheck_ManageRightClickFeatures` flag2 (`:31822-31827`,
+        // `:31970-31974`): not a repeated-right-click item, so the
+        // `Main.mouseRightRelease` gate makes this the right-press edge;
+        // `!controlUseItem` is `!app.mine_down`, the pending-inventory veto
+        // is `pending_inventory_actions`. `:43143`'s `itemAnimation == 0` /
+        // `HasBufferedChange` terms and the `use_press_edge` gates guard the
+        // start (`StartActualUse`); the conversion runs only when the use is
+        // accepted (no `alt == 1` latch survives downstream).
+        if app.place_down
+            && !prev_place_down
+            && !app.mine_down
+            && app.mine_released
+            && app.selected != 58
+            && !app.mouse_interface_now()
+            && !pending_inventory_actions
+            && app.alt_function_use == 0
+            && crate::item::use_style(held.kind) != 0
+            && app.swing <= 0.0
+            && !app.pending_item_reuse
+            && app.reuse_delay <= 0.0
+            && !selection_change_pending
+        {
+            // `:43143-43147` + `ItemCheck_StartActualUse` (`:43192-43194`):
+            // the forced use starts the swing (the use-start `flag3` alt bit
+            // does NOT skip `StartActualUse` in 1.4.6.2).
+            app.alt_function_use = 2;
+            start_use_timers(app, held);
+            app.mine_target = None;
+            app.mine_timer = 0.0;
+        }
+        // `ItemCheck_OwnerOnlyCode` -> `ItemCheck_MinionAltFeatureUse`
+        // (`Player.cs:43955`, `:50391-50398`): `altFunctionUse == 2 &&
+        // cShoot && ItemTimeIsZero` -> `ApplyItemTime(sItem)` (`itemTime =
+        // useTime`) + `MinionNPCTargetAim(false)`. No button term: the aim
+        // repeats every `useTime` ticks while the swing lives; `alt == 2` is
+        // cleared at the animation-zero head (`:43078`). `cShoot` folds the
+        // `:43867-43870` `HasBufferedChange && useTime > itemAnimation` veto.
+        let use_time = crate::prefix::prefixed_stats(held.kind, held.prefix)
+            .map(|s| s.use_time)
+            .filter(|t| *t > 0)
+            .unwrap_or(0);
+        let c_shoot =
+            !selection_change_pending || use_time <= 0 || ticks_of(app.swing) >= use_time;
+        if app.alt_function_use == 2 && app.item_time <= 0.0 && c_shoot {
+            // `ApplyItemTime` (`Player.cs:4404-4407`): `itemTime = useTime`.
+            app.item_time = if use_time > 0 {
+                use_time as f32 * ONE_TICK_SECS
+            } else {
+                app.swing_max
+            };
+            // `MinionNPCTargetAim` (`Player.cs:57668+`): the nearest
+            // chaseable NPC to the mouse world point; the same target clears.
+            let (sw, sh) = app.screen_size();
+            let mouse_world = app.mouse_world(Vec2::new(sw, sh));
+            if let Some(p) = app.player.as_mut() {
+                // `ItemCheck_MinionAltFeatureUse` passes
+                // `doNotDisableIfTheTargetIsTheSame: false` (`Player.cs:50396`).
+                p.minion_npc_target_aim(&app.npcs, mouse_world, false);
+            }
         }
     }
     if app.mine_down && held_weapon && !app.mouse_interface_now() {
@@ -4972,17 +5119,16 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             // The shooter's use start — the ammo exists (`HasAmmo` above);
             // the shot itself fires at `ItemTimeIsZero` (the fire block
             // below).
-            // `ApplyItemAnimation` (`Player.cs:4463-4497`): the gunProj four
-            // keep their id-keyed vanilla animation but still take the
-            // `num` bump (`:4466-4469` + the `:4494` tail — all four are
-            // autoReuse style-5 shooters with `useTime <= useAnimation`,
-            // `shoot > 0` and `reuseDelay == 0`, so each swings ONE tick
-            // longer than its raw `useAnimation`); everything else runs the
-            // branch chain. (S1-P-i12)
-            app.swing_max = gun_proj_row(held.kind).map_or_else(
-                || apply_item_animation_secs(app, held),
-                |g| (g.use_animation + 1) as f32 * ONE_TICK_SECS,
-            );
+            // `ApplyItemAnimation` (`Player.cs:4451-4486`): reads the
+            // PREFIXED instance `useAnimation` (`Item.cs:571-578` scales it
+            // by the prefix speed). The four gunProj items' registry rows
+            // carry the real vanilla values
+            // (`itemdata.rs:3757/3822/4136/4212`), so the shared branch chain
+            // applies (all four are autoReuse style-5 shooters with
+            // `useTime <= useAnimation`, `shoot > 0` and `reuseDelay == 0` →
+            // the `num` bump = 1); the old raw GUN_PROG arm ignored the
+            // prefix (c24014). (S1-P-i12)
+            app.swing_max = apply_item_animation_secs(app, held);
             // `Player.cs:43194` StartActualUse arms the animation, then the
             // same ItemCheck's `itemAnimation--` (`:43224`) and `itemTime--`
             // (`:43246`) run BEFORE `ItemCheck_OwnerOnlyCode` (`:43264`):
@@ -5002,29 +5148,6 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             app.shot_fired = false;
             app.world_key = None;
         }
-        // M4-PROJ-8 Phase 6 — `ItemCheck_MinionAltFeatureUse`
-        // (`Player.cs:49773-49780`): the summon staff's right-click picks the
-        // minions' target. The port's right-button press edge stands for the
-        // C#'s `altFunctionUse == 2`; the feature set gates which staves.
-        let targeting_staff = registry::projectile(held.kind)
-            .is_some_and(|proj| crate::projectile::MINION_TARGETING_FEATURE.contains(&proj));
-        if targeting_staff
-            && app.place_down
-            && !app.place_prev_down
-            && app.attack_cd <= 0.0
-            && app.reuse_delay <= 0.0
-        {
-            start_use_timers(app, held);
-            // `MinionNPCTargetAim` (`Player.cs:56913-56931`): the nearest
-            // chaseable NPC to the mouse world point; the same target clears.
-            let (sw, sh) = app.screen_size();
-            let mouse_world = app.mouse_world(Vec2::new(sw, sh));
-            if let Some(p) = app.player.as_mut() {
-                // `ItemCheck_MinionAltFeatureUse` passes
-                // `doNotDisableIfTheTargetIsTheSame: false` (`Player.cs:49777`).
-                p.minion_npc_target_aim(&app.npcs, mouse_world, false);
-            }
-        }
         // S1-P-i29/i30 — the drills and chainsaws (a `channel` item with
         // `pick > 0` or `axe > 0`) are mining tools, not throws: their
         // projectile spawns once via the channel start
@@ -5037,18 +5160,23 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         let drill_tool =
             registry::get(held.kind).is_some_and(|d| d.channel && (d.pick > 0 || d.axe > 0));
         // S1-W4-g81 residuals — `Player.ItemCheck_CheckCanUse_Inner`
-        // (`Player.cs:52063-52066`): the Wire Kite (3611) refuses the use
-        // start while NO placement channel is selected (the ToolMode
-        // bitfield minus the Cutter). The `wireOperationsCooldown` gate
-        // (`:52075-52078`) is unported (no cooldown field — ANALYSIS).
+        // (`Player.cs:52063-52066`, `:52723-52726`, `:52735-52738`): the Wire
+        // Kite (3611) refuses the use start while NO placement channel is
+        // selected (the ToolMode bitfield minus the Cutter) OR while the
+        // port's `wire_operations_cooldown` (`player.rs:2059`; the C#
+        // `wireOperationsCooldown > 0`) is live (c24019).
         if held.kind == 3611
-            && app.wire_tool_mode
+            && (app.wire_tool_mode
                 & (tr_core::smart_cursor::multi_tool_mode::RED
                     | tr_core::smart_cursor::multi_tool_mode::GREEN
                     | tr_core::smart_cursor::multi_tool_mode::BLUE
                     | tr_core::smart_cursor::multi_tool_mode::YELLOW
                     | tr_core::smart_cursor::multi_tool_mode::ACTUATOR)
                 == 0
+                || app
+                    .player
+                    .as_ref()
+                    .is_some_and(|p| p.wire_operations_cooldown > 0))
         {
             return;
         }
@@ -6316,7 +6444,7 @@ fn fire_non_ammo_shot(
         let scale = crate::melee_swing::adjusted_item_scale(
             held_fx.map_or(def.scale, |s| s.scale),
             def.melee,
-            false,
+            p.melee_scale_glove,
         );
         // `itemAnimationMax` (`SetItemAnimation` `:4449-4450`): the melee
         // arm of `ApplyItemAnimation` (`:4470-4473`) — the PREFIXED
@@ -6448,6 +6576,8 @@ fn fire_non_ammo_shot(
         let anim_max = ticks_of(scaled_anim_secs(use_anim, melee_speed_held)) as f32;
         let scale = crate::player::adjusted_item_scale(
             held_fx.map_or(def.scale, |s| s.scale),
+            def.melee,
+            p.melee_scale_glove,
         );
         // `:48885-48890` / `:48891-48896` - Excalibur / Horseman's Blade:
         // the single slash (982 / 997 rides `projToShoot`), no beam.
@@ -8638,7 +8768,7 @@ fn try_petting(
 /// `Collision.CanHit` the port used before (c1311). `gravDir` is 1 in the
 /// port (standing convention), so the `gravDir * -height / 3` terms fold.
 #[allow(clippy::too_many_arguments)]
-fn player_can_hit(
+pub(crate) fn player_can_hit(
     world: &World,
     px: f32,
     py: f32,
@@ -8809,6 +8939,8 @@ fn melee_swing_tick(
     let scale = crate::player::adjusted_item_scale(
         crate::prefix::prefixed_stats(held.kind, held.prefix)
             .map_or(def.scale, |s| s.scale),
+        def.melee,
+        p.melee_scale_glove,
     );
     // The held frame — the atlas icon quad is the `GetDrawHitbox` stand-in
     // (the thrust seam's same fallback).
@@ -10924,6 +11056,8 @@ pub(crate) fn item_use_visuals_tick(app: &mut App) {
     let scale = crate::player::adjusted_item_scale(
         crate::prefix::prefixed_stats(held.kind, held.prefix)
             .map_or(def.scale, |s| s.scale),
+        def.melee,
+        p.melee_scale_glove,
     );
     let (frame_w, frame_h) = app
         .lookups
@@ -12050,6 +12184,11 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
     app.world_key = None;
 }
 
+/// The neighbours a replicated break's `AttemptFossilShattering` chain broke
+/// (`WorldGen.cs:63507`): the host `17` reader broadcasts one kind-0 `17` per
+/// cell. Not `#[must_use]`: the client arms and nested kills ignore it.
+pub(crate) struct ShatteredFossils(pub Vec<(i32, i32)>);
+
 /// The replicated break of the `17 TileManipulation` reader
 /// (`MessageBuffer.cs:1157-1163`, W4-g48): the same `kill_tile` cascade +
 /// `KillTile_PlaySounds` + drop resolution as [`break_tile`], WITHOUT the
@@ -12063,11 +12202,6 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
 /// bare global stream. `spawn_drops` is the
 /// `Main.netMode != 1` gate (`WorldGen.cs:63860`): the host spawns the loot,
 /// the client receives it as `21` messages instead.
-/// The neighbours a replicated break's `AttemptFossilShattering` chain broke
-/// (`WorldGen.cs:63507`): the host `17` reader broadcasts one kind-0 `17` per
-/// cell. Not `#[must_use]`: the client arms and nested kills ignore it.
-pub(crate) struct ShatteredFossils(pub Vec<(i32, i32)>);
-
 pub(crate) fn replicated_break(
     app: &mut App,
     tx: i32,
@@ -17589,6 +17723,8 @@ fn thrust_stab_tick(
     let scale = crate::player::adjusted_item_scale(
         crate::prefix::prefixed_stats(held.kind, held.prefix)
             .map_or(def.scale, |s| s.scale),
+        def.melee,
+        p.melee_scale_glove,
     );
     // The held frame: the atlas icon quad is the `GetDrawHitbox`
     // stand-in the renderer uses (`Item.GetDrawHitbox` returns the
@@ -17776,6 +17912,33 @@ mod tests {
                 &twin.world,
             );
         }
+        // The axe fail tick's `WorldGen.KillTile(fail: true)` tail: the fail
+        // dust loop (`WorldGen.cs:64328-64332`) then `SquareTileFrame`
+        // (`:64364`; kind 5 is not a grass/moss conversion).
+        let dust_tile = twin.world.tile(30, 260).copied().expect("tree cell");
+        {
+            let mut gen_rng = twin.world.frame_rng.clone();
+            let rng = twin.rngs.stream(crate::app::RngKey::UpdatePlayers);
+            crate::world_dust_tile::tile_break_burst(
+                rng,
+                &mut gen_rng,
+                twin.disco,
+                &mut twin.dust,
+                &spawn_ctx,
+                &twin.world,
+                30,
+                260,
+                &dust_tile,
+                true,
+            );
+            twin.world.frame_rng = gen_rng;
+        }
+        let _ = edit::square_tile_frame_default(
+            &mut twin.world,
+            30,
+            260,
+            twin.rngs.stream(crate::app::RngKey::UpdatePlayers),
+        );
         assert_eq!(
             live.rngs.stream(crate::app::RngKey::UpdatePlayers),
             twin.rngs.stream(crate::app::RngKey::UpdatePlayers),
@@ -33518,7 +33681,10 @@ mod use_loop_tests {
         assert!(!app.world.combat_book_volume_two_was_used);
         assert_eq!(app.inventory[app.selected].count, 0);
         assert_eq!(app.inventory[app.selected].kind, 0, "TurnToAir folded");
-        assert_eq!(app.item_time, 45.0 * super::ONE_TICK_SECS, "`:45326`");
+        assert_eq!(
+            app.item_time, app.swing,
+            "last stack: itemTime = itemAnimation (`Player.cs:43732-43735`)"
+        );
         // Once ever: a fresh stack is refused while the world flag holds.
         app.inventory[app.selected].kind = 4382;
         app.inventory[app.selected].count = 1;

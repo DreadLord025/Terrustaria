@@ -679,6 +679,10 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // it (`Projectile.cs:37262`); the clock's `advance_disco` owns the cycle.
     let disco = app.disco;
     app.projectiles.set_disco(disco);
+    // c18846/c18847 — the live `UpdateProjectiles` stream is a concrete
+    // `UnifiedRandom`: the pool drains each dying slot's `Kill()` death-dust
+    // INLINE at the death hook in slot order (C# `Main.rand` order).
+    app.projectiles.set_inline_death_dust(true);
     // `Player.SceneMetrics.NPCBannerBuff` as the hostile shots' `Damage_EVP`
     // banner arm reads it (`Projectile.cs:14832` → `Player.cs:44197`); the
     // per-tick scene-scan snapshot (the `set_disco` precedent).

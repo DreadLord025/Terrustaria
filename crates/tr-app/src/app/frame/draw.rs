@@ -1568,8 +1568,10 @@ impl App {
                         disco: self.disco,
                         // `Main.GlobalTimeWrappedHourly = TotalGameTime.TotalSeconds % 3600`.
                         global_time: anim_time % 3600.0,
-                        // `Main.timeForVisualEffects`: ticks since start, wrapped at 216000.
-                        time_for_visuals: (anim_time as f64 * 60.0) % 216000.0,
+                        // `Main.timeForVisualEffects`: the per-accepted-Update
+                        // tick counter (`app/frame.rs`, `Main.cs:17437-17440`),
+                        // wrapped at 216000 and frozen by the focus return.
+                        time_for_visuals: self.time_for_visuals,
                         time: clock_time as f32,
                         day_time: is_day,
                         raining: rain.is_raining(),
@@ -3721,6 +3723,10 @@ impl App {
                                 | tr_core::lighting::LightMode::Trippy
                         );
                         let mut drew_lava = false; // `Main.drewLava` reset per DrawWaters (`:57472`)
+                        // `Main.drawToScreen = Lighting.UpdateEveryFrame`
+                        // (`Main.cs:63436-63443`, `Lighting.cs:77-87`): true
+                        // while `!RenderTargetsRequired` (both zooms at 1).
+                        let draw_to_screen = *zoom <= 1.0 && world_zoom <= 1.0;
                         if retro {
                             // `DrawWaters(isBackground:true)` (`Main.cs:59074-59124`):
                             // the current waterStyle plus one `oldDrawWater` pass per
@@ -3728,7 +3734,7 @@ impl App {
                             crate::main_dust::retro_liquid_dust_feed_styled(
                                 world, light, style.brightness, draw_cam, screen,
                                 true, allow_effects, water_style_now, &*liquid_alpha, &mut drew_lava,
-                                rng, dust, &dust_ctx,
+                                rng, dust, &dust_ctx, draw_to_screen,
                             );
                         }
                         // Site 17 — the Moon Lord core tentacle-tip puff
@@ -3754,7 +3760,7 @@ impl App {
                             crate::main_dust::retro_liquid_dust_feed_styled(
                                 world, light, style.brightness, draw_cam, screen,
                                 false, allow_effects, water_style_now, &*liquid_alpha, &mut drew_lava_fg,
-                                rng, dust, &dust_ctx,
+                                rng, dust, &dust_ctx, draw_to_screen,
                             );
                         }
                     }

@@ -548,7 +548,7 @@ impl Menu {
                 // vanilla anchor even though the focused text scale makes the
                 // two 50 px rows tight. Vanilla's row 10 calls
                 // `OpenMPLobbyUI()` (`Main.cs:52182-52187`); the port's Back
-                // returns to the legacy `Page::Multiplayer` (the same
+                // returns to the lobby stand-in `Page::Multiplayer` (the same
                 // documented deviation, pinned by the escape test).
                 Item::new(crate::lang::menu(5), Act::Nav(Page::Multiplayer)).at(64.0),
             ]

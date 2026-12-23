@@ -385,7 +385,7 @@ fn be_hurt_by_other_npc(
     // interaction; the explicit `dir` is C#'s `num4` (`:93741`), and `expert`
     // is `Main.expertMode` for the strong-hit knockback gate
     // (`NPC.cs:82410-82415`).
-    Npc::strike_projectile_with_hit_direction(npcs, idx, dealt_base, 6.0, false, None, expert, dir);
+    Npc::strike_projectile_with_hit_direction(npcs, idx, dealt_base, 6.0, false, None, expert, dir, &mut *rng);
     npcs[idx].immune[255] = num;
     // `:92465-92472` — the Dryad's ward reflects `num5 / 3` back. The integer
     // division may be 0; the struck NPC's own `StrikeNPC` applies the min-1
@@ -396,7 +396,7 @@ fn be_hurt_by_other_npc(
         let back = tr_core::damage::strike_npc_damage(back, that_def, false);
         // `NPC.cs:93748-93749` — `num4 *= -1` before the reflect strike.
         dir = -dir;
-        Npc::strike_projectile_with_hit_direction(npcs, attacker, back, 6.0, false, None, expert, dir);
+        Npc::strike_projectile_with_hit_direction(npcs, attacker, back, 6.0, false, None, expert, dir, &mut *rng);
         npcs[attacker].immune[255] = num;
     }
     // `:92473-92477` — a bee that hits something takes the victim's
@@ -408,7 +408,7 @@ fn be_hurt_by_other_npc(
         let that_def = npcs[attacker].defense();
         let dmg = tr_core::damage::strike_npc_damage(dmg, that_def, false).max(1);
         dir = -dir;
-        Npc::strike_projectile_with_hit_direction(npcs, attacker, dmg, 6.0, false, None, expert, dir);
+        Npc::strike_projectile_with_hit_direction(npcs, attacker, dmg, 6.0, false, None, expert, dir, &mut *rng);
         npcs[attacker].immune[255] = num;
     }
 }

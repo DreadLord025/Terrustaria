@@ -1,17 +1,17 @@
 //! The NPC light-cast sites, THIRD batch (W4-f8, S1-E-5 wave 4).
 //!
 //! `NPC.cs` carries exactly 80 DIRECT `Lighting.AddLight` call sites. The
-//! first 40 (`:21307`–`:48641`) ride `task/W4-c20-addlight-npcs-tiles`
+//! first 40 (`:21399`–`:49225`) ride `task/W4-c20-addlight-npcs-tiles`
 //! (pushed claim `9555e586`, `npc_lights_a.rs`); the second 40
-//! (`:49929`–`:92412`) ride W4-e7's in-flight `npc_lights_b.rs` (its header
+//! (`:50518`–`:93691`) ride W4-e7's in-flight `npc_lights_b.rs` (its header
 //! table claims all 40). This module ports the UNCLAIMED REMAINDER: the
 //! two INDIRECT light writes — `Utils.PlotTileLine(base.Top, base.Bottom,
 //! base.width, DelegateMethods.CastLightOpen)`:
 //!
 //! | # | site | arm | port |
 //! |---|------|-----|------|
-//! | R1 | `:63542-63543` | `AI_107_ImprovedWalkers` case 566/567 (DD2SkeletonT1/T3) | [`dd2_body_cast_light`] |
-//! | R2 | `:65828-65829` | `AI_109_DarkMage`'s `type == 564 || type == 565` block | [`dd2_body_cast_light`] |
+//! | R1 | `:64348-64349` | `AI_107_ImprovedWalkers` case 566/567 (DD2SkeletonT1/T3) | [`dd2_body_cast_light`] |
+//! | R2 | `:66685-66686` | `AI_109_DarkMage`'s `type == 564 || type == 565` block | [`dd2_body_cast_light`] |
 //!
 //! Both arms set `DelegateMethods.v3_1 = new Vector3(0.3f, 0.05f, 0.45f)
 //! * 1.5f` and then cast the body line — the same colour and the same
@@ -24,10 +24,10 @@
 //!
 //! * Case-insensitive `addlight` over the full NPC.cs: the same 80 direct
 //!   sites, no other spelling.
-//! * `Lighting.` forms outside `AddLight`: only `:92348`'s
+//! * `Lighting.` forms outside `AddLight`: only `:93615`'s
 //!   `Lighting.GetColor` — a READ (the gold-critter sparkle gate), already
 //!   cited in e7's module docs.
-//! * `PlotTileLine` forms: `:55401`/`:55680` pass
+//! * `PlotTileLine` forms: `:56035`/`:56318` pass
 //!   `DelegateMethods.SearchAvoidedByNPCs` (a collision probe, NO light;
 //!   ported in `npc_ai_town.rs::body_line_avoids`), plus the two
 //!   `CastLightOpen` casts ported here.
@@ -44,17 +44,17 @@
 //!
 //! Both casts are RNG-free: the `v3_1` write and the `PlotTileLine` walk
 //! draw nothing. In `AI_107` the cast runs BEFORE the case's
-//! `localAI[3]`-gated dust/gore halves (`:63573-63610`, `Main.rand`), and
+//! `localAI[3]`-gated dust/gore halves (`:64366-64418`, `Main.rand`), and
 //! in `AI_109` before the cast-cycle sounds/projectiles — the feed's
 //! placement cannot move any stream (the `npc_lights.rs` precedent).
-//! The `Main.rand.Next(600)` at `:55401` belongs to the SearchAvoided
+//! The `Main.rand.Next(600)` at `:56035` belongs to the SearchAvoided
 //! probe, not a light.
 //!
 //! ## netOffset conventions (verbatim per site)
 //!
 //! Both casts read the RAW position: `AI_107`'s only netOffset wrap is
-//! the Drakin 620 arm's (`:63655`/`:63690`, AFTER the 566/567 case), and
-//! `AI_109`'s wraps sit in the tail blocks (`:66224`/`:66256`, after the
+//! the Drakin 620 arm's (`:64463`/`:64498`, AFTER the 566/567 case), and
+//! `AI_109`'s wraps sit in the tail blocks (`:67084`/`:67116`, after the
 //! per-kind block). Neither 566/567 nor 564/565 wraps its cast.
 //!
 //! ## The walk (verbatim `Utils.PlotTileLine`, `Utils.cs:2337-2350`)
@@ -94,7 +94,7 @@ use crate::npc::{Npc, NpcKind};
 /// triple).
 pub(crate) type Light = (i32, i32, [f32; 3]);
 
-/// `DelegateMethods.v3_1` for both DD2 casts (`NPC.cs:63542`/`:65828`):
+/// `DelegateMethods.v3_1` for both DD2 casts (`NPC.cs:64348`/`:66685`):
 /// `new Vector3(0.3f, 0.05f, 0.45f) * 1.5f`. The XNA product is one
 /// float multiply per component — kept as the expression, not folded
 /// literals, so the f32 rounding order is the C#'s.
@@ -209,10 +209,10 @@ fn body_line_cast(world: &World, x: f32, y: f32, w: f32, h: f32, rgb: [f32; 3], 
     });
 }
 
-/// Sites R1/R2 — the DD2 body casts (`NPC.cs:63542-63543` AI_107's
-/// 566/567 case head, `:65828-65829` AI_109's 564/565 per-kind block).
+/// Sites R1/R2 — the DD2 body casts (`NPC.cs:64348-64349` AI_107's
+/// 566/567 case head, `:66685-66686` AI_109's 564/565 per-kind block).
 /// Unconditional for the four kinds: the skeleton casts every tick of
-/// the case (the `localAI[3] >= 120` materialize gate at `:63545` gates
+/// the case (the `localAI[3] >= 120` materialize gate at `:64351` gates
 /// the DAMAGE/velocity tail, not the cast), the mage casts every tick of
 /// the per-kind block (before the cast-cycle state machine). RAW
 /// position (module docs). No arm draws RNG.
@@ -238,7 +238,7 @@ mod tests {
         n
     }
 
-    /// The C# colour product, component by component (`NPC.cs:63542`).
+    /// The C# colour product, component by component (`NPC.cs:64348`).
     #[test]
     fn the_cast_colour_is_the_v3_1_product() {
         let w = World::new("t".into(), 64, 800);
@@ -250,7 +250,7 @@ mod tests {
         }
     }
 
-    /// The 18×40 skeleton (`NPC.cs:16348-16349`) at x=160: centre 169,
+    /// The 18×40 skeleton (`NPC.cs:16388-16389`) at x=160: centre 169,
     /// span [160, 178] → columns 10..11; the inner span walks right→left
     /// and `PlotLine` never plots its end point, so only column 11
     /// lights. Rows y=176..215 → tiles 11, 12, 13; the outer walk plots
@@ -266,7 +266,7 @@ mod tests {
         assert_eq!(dd2_body_cast_light(&t3, &w), lights);
     }
 
-    /// The 34×62 mage (`NPC.cs:16450-16451`) at x=160: centre 177, span
+    /// The 34×62 mage (`NPC.cs:16490-16491`) at x=160: centre 177, span
     /// [160, 194] → columns 10..12; the right→left inner walk plots 12
     /// then 11 and drops the end column 10. Rows y=176..237 → tiles
     /// 11..14, the end row 14 unploted. The list ORDER is right-first,

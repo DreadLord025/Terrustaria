@@ -1,5 +1,5 @@
 //! W4-d24 (aiStyle-22) — the ghost/hover family, `NPC.AI`'s
-//! `else if (this.aiStyle == 22)` block (`NPC.cs:24666-25234`), ported 1:1.
+//! `else if (this.aiStyle == 22)` block (`NPC.cs:24818-25402`), ported 1:1.
 //! WIRED: the seven `Style22Arm::Eight` kinds (75/82/122/169/182/253/268)
 //! run through [`ai_022_arm`] via `Npc::ai_022_eight` (npc.rs:26809), and
 //! the `#[cfg(test)]` witness tests below run under `cargo test`.
@@ -75,7 +75,7 @@
 //!
 //! 1. the flee drift `Next(-1, 2)` (`:24718`) — only flag31 && vx==0;
 //! 2. the 122 shot `RotatedByRandom(π/40)` = TWO `NextDouble`
-//!    (`:24818`, `Utils.cs:1697-1700`) — only the ai[3]==32 shot tick;
+//!    (`:24818`, `Utils.cs:1777-1780`) — only the ai[3]==32 shot tick;
 //! 3. the 75 sparkle `Next(6)` (`:24848`) then the chirp `Next(40)`
 //!    (`:24853`) — EVERY 75 tick, both drawn (the dust pool's internal
 //!    draws ride between them when the 6-gate passes);
@@ -166,7 +166,7 @@ fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandida
     players.get(i).unwrap_or(&NO_TARGET)
 }
 
-/// `Utils.RotatedByRandom(maxRadians)` (`Utils.cs:1697-1700`): TWO
+/// `Utils.RotatedByRandom(maxRadians)` (`Utils.cs:1777-1780`): TWO
 /// `NextDouble`, left operand first (the `bow_launch.rs` transcription).
 fn rotated_by_random(v: Vec2, max_radians: f64, rng: &mut UnifiedRandom) -> Vec2 {
     let angle = rng.next_double() * max_radians - rng.next_double() * max_radians;
@@ -179,7 +179,7 @@ fn to_direction_int(b: bool) -> i32 {
     if b { 1 } else { -1 }
 }
 
-/// The aiStyle-22 arm (`NPC.cs:24666-25234`) for one of the seven live
+/// The aiStyle-22 arm (`NPC.cs:24818-25402`) for one of the seven live
 /// `Style22Arm::Eight` kinds (Ghost 316 rides `npc_ai_ghost.rs`, so this
 /// module carries no 316 branch). `opacity` is the seam's caller-owned
 /// `&mut f32` — the seven kinds never touch it. The dust runs
@@ -588,7 +588,7 @@ pub fn ai_022_arm(
 #[cfg(test)]
 mod tests {
     //! Witness tests (run under `cargo test`). Each pins one
-    //! C# branch against its citation (`NPC.cs:24666-25234`).
+    //! C# branch against its citation (`NPC.cs:24818-25402`).
     use super::*;
     use crate::npc::NpcKind;
 

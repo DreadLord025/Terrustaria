@@ -750,7 +750,8 @@ mod tests {
     /// `NPC.cs:32203-32222` — the Expert volley: 17 px aim and 2/6 windows.
     #[test]
     fn c10191_plantera_expert_volley_uses_17px_and_2_6_windows() {
-        let w = world();
+        let mut w = world();
+        w.game_mode = 1; // Expert (`npc_expert_mode`)
         let mut pl = Npc::new(NpcKind::Plantera, 100.0 * 16.0, 150.0 * 16.0, 1, 0.0);
         pl.difficulty = 2.0;
         pl.local_ai[0] = 1.0;

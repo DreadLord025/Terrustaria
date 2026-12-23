@@ -531,8 +531,16 @@ impl Default for ChangeSettingsState {
 /// once per update; the pure state machine below never touches the App.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct CaptureInput {
+    /// `Main.mouseX/Y` in `PlayerInput.SetZoom_UI` space — the
+    /// `(int)(raw / Main.UIScale)` pointer the toolbar (`CaptureInterface.cs:996`,
+    /// `:1012`) and settings panel (`:821-822`) hit-test against.
     pub mouse_x: f32,
     pub mouse_y: f32,
+    /// `Main.mouseX/Y` after `PlayerInput.SetZoom_World` (`CaptureInterface.cs:350-351`,
+    /// `PlayerInput.cs:2563-2577`): `(int)(screen/2 + (raw - screen/2) / RenderZoom)`.
+    /// The DragBounds screen pointer (initial pin and hover boxes, `:394`, `:503-508`).
+    pub mouse_zoom_x: f32,
+    pub mouse_zoom_y: f32,
     pub mouse_left: bool,
     pub mouse_right: bool,
     pub mouse_left_release: bool,
@@ -780,8 +788,8 @@ impl CaptureInterface {
             if input.mouse_left {
                 if !input.map_fullscreen {
                     let point = Self::to_tile_coordinates(
-                        info.screen_position_x + input.mouse_x,
-                        info.screen_position_y + input.mouse_y,
+                        info.screen_position_x + input.mouse_zoom_x,
+                        info.screen_position_y + input.mouse_zoom_y,
                     );
                     if !self.edge_a_pinned {
                         self.edge_a_pinned = true;
@@ -865,8 +873,8 @@ impl CaptureInterface {
                 value2.width,
                 value2.height,
             );
-            let mx = input.mouse_x as i32;
-            let my = input.mouse_y as i32;
+            let mx = input.mouse_zoom_x as i32;
+            let my = input.mouse_zoom_y as i32;
             self.drag_bounds.in_map = drawbox.contains(mx, my);
             for i in 0..4 {
                 let bound = Self::get_bound(&drawbox, i);
@@ -2116,6 +2124,8 @@ mod tests {
         let mut input = CaptureInput {
             mouse_x: 100.0,
             mouse_y: 100.0,
+            mouse_zoom_x: 100.0,
+            mouse_zoom_y: 100.0,
             mouse_left: true,
             // The drag machine reads MouseWorld for the move; the pin
             // itself uses screenPosition + mouse (`:399`).
@@ -2140,8 +2150,8 @@ mod tests {
         // Release: the aim clears, the hover catches an edge. The top
         // edge strip sits at screen y = 260*16 - 4000 - 2 = 158.
         input.mouse_left = false;
-        input.mouse_x = (1050 * 16 - inf.screen_position_x as i32) as f32;
-        input.mouse_y = (260 * 16 - inf.screen_position_y as i32 - 2) as f32;
+        input.mouse_zoom_x = (1050 * 16 - inf.screen_position_x as i32) as f32;
+        input.mouse_zoom_y = (260 * 16 - inf.screen_position_y as i32 - 2) as f32;
         i.update(SelectionContext::World, &input, &inf);
         assert_eq!(i.drag_bounds.current_aim, 0, "the top edge caught");
         // A.Y < B.Y -> caughtEdge = num6 = 0 (normal gravity): edge A moves.
@@ -2610,6 +2620,8 @@ mod tests {
         let input = CaptureInput {
             mouse_x: 50.0,
             mouse_y: 724.0,
+            mouse_zoom_x: 50.0,
+            mouse_zoom_y: 724.0,
             gravity_reversed: true,
             ..Default::default()
         };

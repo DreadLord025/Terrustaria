@@ -1,5 +1,5 @@
 //! The Spazmatism's aiStyle-31 machine (S1-D-3 aiStyle-31) — `NPC.AI()`'s
-//! `else if (this.aiStyle == 31)` arm (`NPC.cs:27015-27625`). Type 126
+//! `else if (this.aiStyle == 31)` arm (`NPC.cs:27203-27822`). Type 126
 //! (Spazmatism) is the style's ONLY user (`SetDefaults` case 126,
 //! `NPC.cs:10539-10555`: 100x110, aiStyle 31, def 10, dmg 50, 23000 HP,
 //! kb 0, noGravity + noTileCollide, boss, value 120000).
@@ -38,9 +38,9 @@
 //!   the head's own style-32 arm) and the sim stamps the queen's
 //!   [`MechQueenAnchor`] at this NPC's slot turn (`world_sim/npcs.rs`), so
 //!   the orbit-anchor / 14-speed / 1200-tick branches are LIVE (a04-s092-1).
-//!   The `reflectsProjectiles` half still has no per-NPC reflect flag — the
-//!   port has no NPC projectile-reflect field, so that write stays inert (a
-//!   documented residual; no projectile hit path consumes it).
+//!   The `Npc::reflects_projectiles` field exists now (`NPC.cs:27291`
+//!   false / `:27524` true under the Mech Queen), but this arm does not
+//!   write it yet — a documented residual (the style-32 arm clears it).
 //! - The twin-alive loop (`:27082-27088`) scans the other active
 //!   125/126 slots; the pure fn takes their `timeLeft`s in slot order
 //!   ([`Style31Env::twin_time_lefts`]). `Npc::update_rng` cannot see
@@ -60,11 +60,11 @@
 //!   are consumed here in order. The spin hand-off's sounds are queued
 //!   (`NpcHit(1)` at `:27554`, `Roar(0)` at `:27565`) and so is the
 //!   phase-3 dash's `Roar(0)` (`:27761`); the flamethrower's Item34 loop
-//!   (`:27493`) queues its play (S1-E-21g).
-//! - `reflectsProjectiles = false` (`:27099`) / `= true` under the
-//!   Mech Queen (`:27330`): the port has no NPC projectile-reflect
-//!   flag; with no Mech Queen the C# value is constant-false, the
-//!   port's default — a no-op, dropped.
+//!   (`:27687`) queues its play (S1-E-21g).
+//! - `reflectsProjectiles = false` (`:27291`) / `= true` under the
+//!   Mech Queen (`:27524`): the port has `Npc::reflects_projectiles`,
+//!   but this arm does not write it yet (documented residual — the
+//!   style-32 arm clears it every tick).
 //! - `HitSound = SoundID.NPCHit4` (`:27581`, re-written every phase-3
 //!   tick): the static per-kind table has
 //!   `Spazmatism => "NPC_Hit_1"` (the `SetDefaults` row, `NPC.cs:10587`);
@@ -190,7 +190,7 @@ fn clamp_dead_band(v: &mut f32) {
 }
 
 /// One fixed step of the Spazmatism (type 126) through the aiStyle-31
-/// arm (`NPC.cs:27015-27625`), ending with the `noTileCollide`
+/// arm (`NPC.cs:27203-27822`), ending with the `noTileCollide`
 /// integration (`NPC.cs:90494-90498` — `position += velocity`, no tile
 /// interaction; the `oldVelocity` capture + collide-flag reset ride the
 /// `UpdateCollision` tail convention, `:92538-92540`/`:92605-92607`).
@@ -643,7 +643,7 @@ fn ai_body(
             clear_target(npc);
             npc.net_update = true;
         }
-        // `:27487-27541` — the flamethrower behind `Collision.CanHit`
+        // `:27681-27757` — the flamethrower behind `Collision.CanHit`
         // (`Collision.cs:381-479`, the port's box walk).
         if crate::projectile::can_hit(
             world,
@@ -656,7 +656,7 @@ fn ai_body(
             crate::player::WIDTH,
             player.height,
         ) {
-            // `:27489-27494` — the 23-tick flamethrower sound loop: the
+            // `:27683-27688` — the 23-tick flamethrower sound loop: the
             // counter wraps past 22 and the wrap plays Item34 (S1-E-21g
             // wires the cue; the queue rides the machine's stream).
             npc.local_ai[2] += 1.0;
@@ -669,7 +669,7 @@ fn ai_body(
                 });
             }
             // netMode != 1 is constant-true.
-            // `:27497-27513` — the shot timer with the hp ladder.
+            // `:27691-27707` — the shot timer with the hp ladder.
             npc.local_ai[1] += 1.0;
             if (npc.hp as f64) < (npc.max_hp as f64) * 0.75 {
                 npc.local_ai[1] += 1.0;
@@ -683,7 +683,7 @@ fn ai_body(
             if (npc.hp as f64) < (npc.max_hp as f64) * 0.1 {
                 npc.local_ai[1] += 2.0;
             }
-            // `:27514-27539` — the eye fire (101) past 8.
+            // `:27708-27733` — the eye fire (101) past 8.
             if npc.local_ai[1] > 8.0 {
                 npc.local_ai[1] = 0.0;
                 let num466 = 6.0f32;
@@ -695,19 +695,19 @@ fn ai_body(
                 num463 = pcy - cy;
                 num464 = num466 / (num462 * num462 + num463 * num463).sqrt();
                 num462 *= num464;
-                // `:27525-27526` — the jitter: Y draw FIRST (reversed
+                // `:27721-27722` — the jitter: Y draw FIRST (reversed
                 // vs the phase-0 shot), x0.01.
                 num463 = num463 * num464 + rng.next_range(-40, 41) as f32 * 0.01;
                 num462 += rng.next_range(-40, 41) as f32 * 0.01;
-                // `:27527-27528` — half the body's velocity rides along.
+                // `:27723-27724` — half the body's velocity rides along.
                 num463 += npc.vy * 0.5;
                 num462 += npc.vx * 0.5;
-                // `:27529-27530` — the spawn BEHIND the aim (center -
+                // `:27725-27726` — the spawn BEHIND the aim (center -
                 // vel * 1).
                 cx -= num462 * 1.0;
                 cy -= num463 * 1.0;
                 if env.mech_queen.is_some() {
-                    // `:27531-27537` — the queen fires along the
+                    // `:27727-27733` — the queen fires along the
                     // rotation: `(rotation + PI/2).ToRotationVector2()`
                     // (`Utils.cs:1665-1668`) x 6 + velocity * 0.5, the
                     // spawn at center - vel * 3.
@@ -730,10 +730,10 @@ fn ai_body(
             }
         }
         if env.mech_queen.is_some() {
-            // `:27542-27561` — the queen's 60:1 orbit blend toward
+            // `:27738-27757` — the queen's 60:1 orbit blend toward
             // `vector42` at the capped 14 speed (the first
-            // `num462`/`num463` pair at `:27545-27546` is overwritten
-            // at `:27547-27548` — dead stores, dropped). `vector46`
+            // `num462`/`num463` pair at `:27741-27742` is overwritten
+            // at `:27743-27744` — dead stores, dropped). `vector46`
             // here is the post-shot spawn point when the flamethrower
             // fired this tick, the centre otherwise (the C# reuses the
             // variable).
@@ -772,11 +772,11 @@ fn ai_body(
         npc.vy = num472 * num473;
         npc.ai[1] = 2.0;
     } else {
-        // `:27580-27585` — any other state leaves the machine.
+        // `:27777-27782` — any other state leaves the machine.
         if npc.ai[1] != 2.0 {
             return;
         }
-        // `:27586-27607` — the decay: the expert counts 1.5/tick, the
+        // `:27783-27804` — the decay: the expert counts 1.5/tick, the
         // 0.93 damp starts at 50; before that the rotation rides the
         // velocity.
         npc.ai[2] += 1.0;
@@ -791,7 +791,7 @@ fn ai_body(
         } else {
             npc.rotation = npc.vy.atan2(npc.vx) - 1.57;
         }
-        // `:27608-27623` — the 80-tick cycle: six dashes, then back to
+        // `:27805-27821` — the 80-tick cycle: six dashes, then back to
         // the approach.
         if npc.ai[2] >= 80.0 {
             npc.ai[3] += 1.0;
@@ -1195,7 +1195,7 @@ mod tests {
         assert_eq!(e.defense_override, Some(28), "defense is not scaled");
     }
 
-    /// RNG witness + laser shape (`:27514-27538`): the eye fire (101)
+    /// RNG witness + laser shape (`:27708-27733`): the eye fire (101)
     /// at speed 6 with the Y-FIRST jitter, half the body velocity, the
     /// spawn at center - vel; damage 30.
     #[test]
@@ -1230,7 +1230,7 @@ mod tests {
         assert!((sx - (cx - evx)).abs() < 1e-4 && (sy - (cy - evy)).abs() < 1e-4);
     }
 
-    /// The CanHit gate (`:27487`): a solid wall between the boxes stops
+    /// The CanHit gate (`:27681`): a solid wall between the boxes stops
     /// the flamethrower counters — no laser draws beyond the gate.
     #[test]
     fn s1_d_3_a31_the_wall_blocks_the_flamethrower() {
@@ -1253,7 +1253,7 @@ mod tests {
         assert!(n.wants_hostile_shot.is_empty());
     }
 
-    /// The phase-3 dash + decay (`:27563-27623`): the 14 speed (+2.5
+    /// The phase-3 dash + decay (`:27759-27821`): the 14 speed (+2.5
     /// expert), the 1.5/tick expert counter, the 0.93 damp from 50,
     /// the six-dash wrap at 80.
     #[test]

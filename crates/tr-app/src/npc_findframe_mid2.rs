@@ -650,7 +650,7 @@ mod tests {
         assert_eq!(&rows[..16], &[0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0]);
     }
 
-    /// `NPC.cs:74973-74993`: the Angry Trapper's 0/1/2/1 chomp over the
+    /// `NPC.cs:75923-75943`: the Angry Trapper's 0/1/2/1 chomp over the
     /// 23-tick counter, and the EXACT `== 23` reset — a fractional
     /// counter overshoots it and the row HOLDS 1 (the C# quirk).
     #[test]
@@ -658,7 +658,7 @@ mod tests {
         let rows = rows_over(FindFrameMid2Kind::AngryTrapper, input(0.0, 0.0), 24);
         assert_eq!(&rows[..6], &[0, 0, 0, 0, 0, 1]);
         // Index 11 is tick 12: counter 12 -> the 12..18 band's row 2
-        // (`NPC.cs:74973-74993`); tick 18 is the first row-1 tick.
+        // (`NPC.cs:75923-75943`); tick 18 is the first row-1 tick.
         assert_eq!(&rows[11..18], &[2, 2, 2, 2, 2, 2, 1]);
         assert_eq!(rows[22], 1, "tick 23 resets the counter");
         assert_eq!(rows[23], 0, "the cycle restarts");
@@ -671,7 +671,7 @@ mod tests {
         assert_eq!((s.row, s.counter), (1, 24.5), "past 24 no band writes — the row holds");
     }
 
-    /// `NPC.cs:74959-74968`: the Moss Hornet's >4 counter steps every
+    /// `NPC.cs:75909-75918`: the Moss Hornet's >4 counter steps every
     /// 5 ticks over 2 rows (the `> num` wrap, not the count wrap).
     #[test]
     fn w4_d47_the_moss_hornet_buzzes_two_rows() {
@@ -679,7 +679,7 @@ mod tests {
         assert_eq!(&rows[..10], &[0, 0, 0, 0, 1, 1, 1, 1, 1, 0]);
     }
 
-    /// `NPC.cs:68634-69655` (case 178): the Steampunker's town walk
+    /// `NPC.cs:69513-70571` (case 178): the Steampunker's town walk
     /// wraps at 23 - 9 = 14 (the ExtraFramesCount attack rows), the
     /// idle snaps to row 0 and the air holds row 1 (not the pin list).
     #[test]
@@ -696,7 +696,7 @@ mod tests {
         assert_eq!((s.row, s.counter), (1, 0.0), "the air row 1 — 178 is not pinned to 0");
     }
 
-    /// `NPC.cs:74625-74640`: the Crimson Axe's ai[0]==2 bonk pins row 0
+    /// `NPC.cs:75573-75588`: the Crimson Axe's ai[0]==2 bonk pins row 0
     /// and zeroes the counter; else the 4-tick spin wraps over 5 rows.
     #[test]
     fn w4_d47_the_crimson_axe_spins_and_bonks() {

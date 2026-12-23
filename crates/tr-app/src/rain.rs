@@ -455,11 +455,13 @@ impl Rain {
     /// `ModifyRainPower.UpdateInfoFromSliderValueCache`
     /// (`CreativePowers.cs:1320-1330`): cache 0 → `StopRain(instant: true)`,
     /// else `StartRain(instant: true, strengthOverride: cache)`. The full
-    /// `StartRain` ladder still rolls (`Main.cs:66496-66543`) — the override
-    /// only replaces `ChangeRain`'s strength draw; `instant` snaps
-    /// `cloudAlpha := maxRaining` (`:66572-66575`).
+    /// `StartRain` ladder still rolls (`Main.cs:66496-66543`) on the shared
+    /// `ev` stream (`Main.rand` — the Journey power slider passes the app's
+    /// global stream); the override only replaces `ChangeRain`'s strength
+    /// draw; `instant` snaps `cloudAlpha := maxRaining` (`:66572-66575`).
     pub(crate) fn set_rain_power(
         &mut self,
+        ev: &mut EventRng<'_>,
         cache: f32,
         world: &mut World,
         remix_world: bool,
@@ -468,7 +470,7 @@ impl Rain {
         if cache == 0.0 {
             self.stop_rain_instant(world); // `:1324`
         } else {
-            self.start_rain_power(world, remix_world, player_luck, true, Some(cache)); // `:1328`
+            self.start_rain_power(ev, world, remix_world, player_luck, true, Some(cache)); // `:1328`
         }
     }
 
@@ -841,39 +843,33 @@ impl Rain {
         audible: &dyn Fn(f32, f32) -> bool,
     ) -> Option<ThunderStrike> {
         let mut strike = None;
-        if self.thunder_delay > 0 {
-            self.thunder_delay -= 1;
-            if self.thunder_delay == 0 {
-                // `Main.cs:60379-60397`: the strike — the position
-                // (`thunderDistance * 15` off the scene centre, clamped to
-                // `worldSurface * 16 - 500`) behind the focus/skip gate, then
-                // the case-43 cue family (the re-roll loop + the pitch).
-                let flip_left = self.range(0, 2) == 0;
-                let (x, y) = crate::ambient_sound::thunder_strike_position(
-                    (weather.scene_center[0], weather.scene_center[1]),
-                    self.thunder_distance as f32,
-                    flip_left,
-                    weather.world_surface_px,
-                );
-                // `Main.cs:60375/60393`: `updateBackgroundThunder` is
-                // `FocusHelper.UpdateBackgroundThunder` — true while the window
-                // is the selected application, else `SettingPlayWhenUnfocused`.
-                if crate::ambient_sound::thunder_plays_when_focused(
-                    weather.update_background_thunder,
-                    weather.thunder_skip_sound,
-                ) && audible(x, y)
-                {
-                    let mut cue_roll = |lo: i32, hi: i32| self.range_signed(lo, hi);
-                    let (cue, slot, pitch) =
-                        crate::ambient_sound::thunder_cue_pick(&mut cue_roll, is_playing);
-                    strike = Some(ThunderStrike {
-                        cue,
-                        slot,
-                        x,
-                        y,
-                        pitch,
-                    });
-                }
+        // `Main.cs:60379-60397`: the strike step is ONE implementation —
+        // `ambient_sound::thunder_strike` owns the delay tick, the flip roll,
+        // the position and the focus/skip gate; this method adds only the
+        // audible prologue and the case-43 cue family (c0187).
+        let mut delay = self.thunder_delay;
+        let thunder_distance = self.thunder_distance;
+        let strike_pos = crate::ambient_sound::thunder_strike(
+            &mut delay,
+            thunder_distance,
+            (weather.scene_center[0], weather.scene_center[1]),
+            weather.world_surface_px,
+            &weather,
+            &mut |hi| self.range(0, hi),
+        );
+        self.thunder_delay = delay;
+        if let Some((x, y)) = strike_pos {
+            if audible(x, y) {
+                let mut cue_roll = |lo: i32, hi: i32| self.range_signed(lo, hi);
+                let (cue, slot, pitch) =
+                    crate::ambient_sound::thunder_cue_pick(&mut cue_roll, is_playing);
+                strike = Some(ThunderStrike {
+                    cue,
+                    slot,
+                    x,
+                    y,
+                    pitch,
+                });
             }
         }
         if self.lightning_speed > 0.0 {
@@ -1181,7 +1177,7 @@ impl Rain {
     /// is `GetPlayerWithHighestLuck().luck` (`Player.cs:18213-18229` — the
     /// port's single player; a fresh `Player()` with luck 0 when none).
     pub(crate) fn start_rain(&mut self, world: &mut World, remix_world: bool, player_luck: f32) {
-        self.start_rain_with(world, remix_world, player_luck, false, None);
+        self.start_rain_with(&mut None, world, remix_world, player_luck, false, None);
     }
 
     /// The weather scheduler's `StartRain` (`Main.cs:66749/:66753/:66757`):
@@ -1340,8 +1336,11 @@ impl Rain {
     /// `StartRain` (W4-f45 coin lane): the weather path owns a `&mut World`,
     /// so the coin-rain roll's value is stored into `World.coin_rain`
     /// (`:66488-66494`). The RNG draws are identical to the power path.
+    /// `ev` is the shared `Main.rand` stream (`Some`); `None` keeps Rain's
+    /// private splitmix for the legacy no-App test wrappers.
     pub(crate) fn start_rain_with(
         &mut self,
+        ev: &mut EventRng<'_>,
         world: &mut World,
         remix_world: bool,
         player_luck: f32,
@@ -1349,7 +1348,7 @@ impl Rain {
         strength_override: Option<f32>,
     ) {
         let coin = self.start_rain_impl(
-            None,
+            ev.as_deref_mut(),
             world,
             remix_world,
             player_luck,
@@ -1369,13 +1368,14 @@ impl Rain {
     /// land in `World.coin_rain` exactly as the weather path does.
     fn start_rain_power(
         &mut self,
+        ev: &mut EventRng<'_>,
         world: &mut World,
         remix_world: bool,
         player_luck: f32,
         instant: bool,
         strength_override: Option<f32>,
     ) {
-        self.start_rain_with(world, remix_world, player_luck, instant, strength_override);
+        self.start_rain_with(ev, world, remix_world, player_luck, instant, strength_override);
     }
 
     /// `Main.ChangeRain` (`Main.cs:66548-66576`) — the band ladder every
@@ -3403,7 +3403,7 @@ mod tests {
         let mut w = rain_world();
         let mut rain = Rain::with_forced(7, None, false);
         rain.rain_time = 5_184_000;
-        rain.set_rain_power(0.05, &mut w, false, 0.0);
+        rain.set_rain_power(&mut None, 0.05, &mut w, false, 0.0);
         assert_eq!(rain.max_raining(), 0.1, "forever: Math.Max(0.05, 0.1f)");
         assert_eq!(
             rain.intensity, 0.1,
@@ -3411,7 +3411,7 @@ mod tests {
         );
         // A non-forever world takes the override verbatim (`:66553`/`:66571`).
         let mut plain = Rain::with_forced(7, None, false);
-        plain.set_rain_power(0.05, &mut w, false, 0.0);
+        plain.set_rain_power(&mut None, 0.05, &mut w, false, 0.0);
         assert_eq!(plain.max_raining(), 0.05, "no floor outside IsRainingForever");
         assert_eq!(plain.intensity, 0.05);
     }

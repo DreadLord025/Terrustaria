@@ -2069,6 +2069,45 @@ pub fn balloon_draws_in_front(slot: i16) -> bool {
     slot == 18
 }
 
+/// `ArmorIDs.Body.Sets.IncludedCapeBack` / `IncludedCapeBackFemale`
+/// (`ArmorIDs.cs:649-651`): the body armor's built-in back cape slot, −1 = none.
+pub fn body_included_cape_back(body: i16, female: bool) -> i16 {
+    match (body, female) {
+        (207, _) => 13,
+        (206, _) => 12,
+        (205, _) => 11,
+        (185, _) => 17,
+        (96, _) => 18,
+        (94, _) => 19,
+        (80, _) => 21,
+        (217, false) => 22,
+        (217, true) => 23,
+        (24, _) => 29,
+        (238, _) => 32,
+        _ => -1,
+    }
+}
+
+/// `ArmorIDs.Body.Sets.IncludedCapeFront` (`ArmorIDs.cs:653`): −1 = none.
+pub fn body_included_cape_front(body: i16) -> i16 {
+    match body {
+        184 => 6,
+        248 => 13,
+        _ => -1,
+    }
+}
+
+/// `ArmorIDs.Body.Sets.IncludeCapeFrontAndBack` (`ArmorIDs.cs:655-671`):
+/// `(frontCape, backCape)` for 85/235/236, `None` for every other body.
+pub fn body_include_cape_front_and_back(body: i16) -> Option<(i16, i16)> {
+    match body {
+        85 => Some((7, 20)),
+        235 => Some((9, 30)),
+        236 => Some((10, 31)),
+        _ => None,
+    }
+}
+
 /// `ArmorIDs.Front.Sets.DontDrawIfWearingAScarfOrCape` (`ArmorIDs.cs:1919`):
 /// slot 13.
 pub fn front_dont_draw_if_scarf_or_cape(slot: i16) -> bool {

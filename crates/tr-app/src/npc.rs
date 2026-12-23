@@ -2021,73 +2021,73 @@ pub enum NpcKind {
     // W4-c3 merge-side E8 drop (329 s3): the CursedSkull/GiantCursedSkull
     // dup variants dropped - d34@267 / d38@289 own the canonical kinds
     // (the enum docs above); c3's machine wires them through the axis.
-    /// `NPCID.WaterBoltMimic` (694, `ID/NPCID.cs:12065`) — the
+    /// `NPCID.WaterBoltMimic` (694, `ID/NPCID.cs:12459`) — the
     /// dungeon's book mimic (`aiStyle 10`): 44x44, dmg 20, def 4,
     /// 60 HP, DD2_BookStaffCast/NPCDeath52, noGravity + noTileCollide,
-    /// value 150, kb 0.2 (`NPC.cs:17737-17751`). WIRED (W4-c3), the
+    /// value 150, kb 0.2 (`NPC.cs:17781-17795`). WIRED (W4-c3), the
     /// 34 seam; the book machine's dash tick 17 plays Item8 and
     /// summons the Water Sphere (33) at the truncated centre+10
-    /// (`NPC.cs:21896-21900`).
+    /// (`NPC.cs:22004-22007`).
     WaterBoltMimic,
     // W4-c4 merge-side E8 dedupe (d37 tables): the FlyingFish variant is
     // d37's above (same id 359); c4's style-44 wiring (the world-sim
     // pre-pass + FindFrame + draw) composes onto it.
-    /// `NPCID.GiantFlyingAntlion` (509, `NPCID.cs:11695`) — the
+    /// `NPCID.GiantFlyingAntlion` (509, `NPCID.cs:12089`) — the
     /// hardmode desert swarm's big flap (`aiStyle 44`): 40x31, dmg 34,
     /// def 12, 90 HP, kb 0.3, NPCHit32/NPCDeath35, value 195
-    /// (`NPC.cs:14841-14853`). WIRED (W4-c4), the 224 seam.
+    /// (`NPC.cs:14881-14893`). WIRED (W4-c4), the 224 seam.
     GiantFlyingAntlion,
-    /// `NPCID.FlyingAntlion` (581, `NPCID.cs:11839`) — the desert
+    /// `NPCID.FlyingAntlion` (581, `NPCID.cs:12233`) — the desert
     /// swarm's small flap (`aiStyle 44`): 30x22, dmg 29, def 8, 60 HP,
     /// kb 0.5, NPCHit32/NPCDeath35, value 90, npcSlots 0.8
-    /// (`NPC.cs:14868-14880`). WIRED (W4-c4), the 224 seam; the draw's
-    /// `num46 = -6` anchor row (`Main.cs:23011-23013`) rides
+    /// (`NPC.cs:14908-14921`). WIRED (W4-c4), the 224 seam; the draw's
+    /// `num46 = -6` anchor row (`Main.cs:23451-23454`) rides
     /// `npc_anchor_nudge`.
     FlyingAntlion,
-    /// `NPCID.EyeballFlyingFish` (587, `NPCID.cs:11851`) — the blood
+    /// `NPCID.EyeballFlyingFish` (587, `NPCID.cs:12245`) — the blood
     /// moon's materializing fish (`aiStyle 44`): 32x18, dmg 35, def 18,
     /// 300 HP, kb 0, NPCHit1/NPCDeath1, value 1000, alpha 255, rarity 1
-    /// (`NPC.cs:16623-16637`). WIRED (W4-c4), the 224 seam; the
+    /// (`NPC.cs:16663-16677`). WIRED (W4-c4), the 224 seam; the
     /// materialize burst is the family's only RNG consumer (the
     /// module's cited pool order on the `UpdateNPCs` stream).
     EyeballFlyingFish,
     // W4-c4 merge-side E8 drop: the CorruptGoldfish variant is d34's
     // above (@277); c4's style-16 machine + FindFrame compose onto it.
-    /// `NPCID.Arapaima` (157, `NPCID.cs:10991`) — the jungle's big fish
+    /// `NPCID.Arapaima` (157, `NPCID.cs:11385`) — the jungle's big fish
     /// (`aiStyle 16`): 74x20, dmg 75, def 30, 200 HP, kb 1 (no row),
-    /// NPCHit1/NPCDeath1, value 500, npcSlots 0.5 (`NPC.cs:10989-11002`).
+    /// NPCHit1/NPCDeath1, value 500, npcSlots 0.5 (`NPC.cs:11029-11042`).
     /// WIRED (W4-c4), the 57 seam; the module's 157 branches (the
-    /// asymmetric chase caps `:23774-23802`, the own bob `:23853-23902`,
-    /// the ±0.4 damp exemption `:23957`) ride the vanilla type. The
+    /// asymmetric chase caps `:23918-23989`, the own bob `:23997-24046`,
+    /// the ±0.4 damp exemption `:24101`) ride the vanilla type. The
     /// protocol id is port-local 406 — the free-port band (the original
     /// 237 squatted JungleCreeperWall's reserved cs hole; the vanilla
     /// 157 slot is the BoundWizard's).
     Arapaima,
     // W4-c4 merge-side E8 drop: the BloodFeeder variant is d37's above
     // (@373); c4's style-16 machine + FindFrame compose onto it.
-    /// `NPCID.CrimsonGoldfish` (465, `NPCID.cs:11603`) — the crimson's
+    /// `NPCID.CrimsonGoldfish` (465, `NPCID.cs:11997`) — the crimson's
     /// goldfish (`aiStyle 16`): 18x20, dmg 31, def 7, 110 HP, kb 1 (no
-    /// row), NPCHit1/NPCDeath1, value 500 (`NPC.cs:14483-14495`). The
+    /// row), NPCHit1/NPCDeath1, value 500 (`NPC.cs:14523-14535`). The
     /// bestiary display name is "Vicious Goldfish" (`en-US NPCs.json`).
     /// WIRED (W4-c4), the 57 seam. The protocol id keeps the vanilla 465
     /// (free).
     CrimsonGoldfish,
-    /// `NPCID.GoldGoldfish` (592, `NPCID.cs:11861`) — the golden critter
+    /// `NPCID.GoldGoldfish` (592, `NPCID.cs:12255`) — the golden critter
     /// (`aiStyle 16`): 20x18, dmg 0, def 0, 5 HP, kb 0.5, NPCHit1/
-    /// NPCDeath1, catchItem 4274, rarity 3 (`NPC.cs:16679-16693`). WIRED
-    /// (W4-c4), the 57 seam; the `:23701` critter exclusion keeps it from
+    /// NPCDeath1, catchItem 4274, rarity 3 (`NPC.cs:16719-16733`). WIRED
+    /// (W4-c4), the 57 seam; the `:23845` critter exclusion keeps it from
     /// chasing. The protocol id keeps the vanilla 592 (free).
     GoldGoldfish,
-    /// `NPCID.Pupfish` (607, `NPCID.cs:11891`) — the desert oasis critter
+    /// `NPCID.Pupfish` (607, `NPCID.cs:12285`) — the desert oasis critter
     /// (`aiStyle 16`): 20x18, dmg 0, def 0, 5 HP, kb 0.5, NPCHit1/
-    /// NPCDeath1, catchItem 4373 (`NPC.cs:16795-16808`). WIRED (W4-c4),
-    /// the 57 seam; the `:23701` critter exclusion. The protocol id keeps
+    /// NPCDeath1, catchItem 4373 (`NPC.cs:16837-16850`). WIRED (W4-c4),
+    /// the 57 seam; the `:23845` critter exclusion. The protocol id keeps
     /// the vanilla 607 (free).
     Pupfish,
-    /// `NPCID.Dolphin` (615, `NPCID.cs:11907`) — the ocean's leaper
+    /// `NPCID.Dolphin` (615, `NPCID.cs:12301`) — the ocean's leaper
     /// (`aiStyle 16`): 20x18, dmg 0, def 0, 5 HP, kb 0.5, NPCHit1/
-    /// NPCDeath1 (`NPC.cs:16892-16904`). WIRED (W4-c4), the 57 seam; the
-    /// module's 615 idle-timer/leap/float machine (`:23572-23697`) is the
+    /// NPCDeath1 (`NPC.cs:16935-16947`). WIRED (W4-c4), the 57 seam; the
+    /// module's 615 idle-timer/leap/float machine (`:23716-23841`) is the
     /// family's only RNG consumer besides the dry flop. The protocol id
     /// keeps the vanilla 615 (free).
     Dolphin,
@@ -2099,82 +2099,82 @@ pub enum NpcKind {
     // anchors (npc_anchor_nudge) + the NPC_692 sheet census
     // (research/144, atlas-deferred) all stay keyed on the vanilla ids;
     // d43's kind rows re-activate them at its merge.
-    /// `NPCID.Firefly` (355, `ID/NPCID.cs:11387`) — the night-surface
+    /// `NPCID.Firefly` (355, `ID/NPCID.cs:11781`) — the night-surface
     /// glow critter (`aiStyle 64`): 10x10, dmg 0, def 0, 5 HP, npcSlots
-    /// 0.2, noGravity, catchItem 1992 (`NPC.cs:13517-13530`). WIRED by
+    /// 0.2, noGravity, catchItem 1992 (`NPC.cs:13557-13570`). WIRED by
     /// W4-c7: the world-sim pool pass runs `npc_ai_style64::ai_064_step`
     /// (the threat scan reads the whole pool); the axis' 64 arm owns the
     /// `UpdateCollision` integration tail.
     Firefly,
-    /// `NPCID.LightningBug` (358, `ID/NPCID.cs:11393`) — the jungle/hallow
+    /// `NPCID.LightningBug` (358, `ID/NPCID.cs:11787`) — the jungle/hallow
     /// night glow critter (`aiStyle 64`): 12x12, the same zero-stat row,
-    /// catchItem 2004 (`NPC.cs:13559-13572`).
+    /// catchItem 2004 (`NPC.cs:13599-13612`).
     LightningBug,
-    /// `NPCID.Lavafly` (654, `ID/NPCID.cs:11985`) — the underworld glow
+    /// `NPCID.Lavafly` (654, `ID/NPCID.cs:12379`) — the underworld glow
     /// critter (`aiStyle 64`): 10x10, lavaImmune, catchItem 4847
-    /// (`NPC.cs:17265-17279`).
+    /// (`NPC.cs:17309-17323`).
     Lavafly,
-        /// `NPCID.Worm` (357, `ID/NPCID.cs:11391`) — the surface crawler
+    /// `NPCID.Worm` (357, `ID/NPCID.cs:11785`) — the surface crawler
     /// (`aiStyle 66`): 10x4, dmg 0, def 0, 5 HP, npcSlots 0.1, catchItem
-    /// 2002, friendly (`NPC.cs:13545-13558`). WIRED by W4-c8: the axis'
+    /// 2002, friendly (`NPC.cs:13585-13598`). WIRED by W4-c8: the axis'
     /// 66 arm rides `npc_ai_style66::ai_style66`.
     Worm,
-    /// `NPCID.TruffleWorm` (374, `ID/NPCID.cs:11425`) — the mushroom
+    /// `NPCID.TruffleWorm` (374, `ID/NPCID.cs:11819`) — the mushroom
     /// bait crawler (`aiStyle 66`): 20x10, npcSlots 0.15, catchItem
     /// 2673, rarity 4, dontTakeDamageFromHostiles, NOT friendly
-    /// (`NPC.cs:13762-13776`). The only kind with the 90-tick dig tail
-    /// → `Transform(375)` (`NPC.cs:34342-34346`).
+    /// (`NPC.cs:13802-13816`). The only kind with the 90-tick dig tail
+    /// → `Transform(375)` (`NPC.cs:34701-34705`).
     TruffleWorm,
-    /// `NPCID.TruffleWormDigger` (375, `ID/NPCID.cs:11427`) — the
+    /// `NPCID.TruffleWormDigger` (375, `ID/NPCID.cs:11821`) — the
     /// transformed TruffleWorm's fleeing digger (`aiStyle 6`, the worm
     /// pass): 10x10, noGravity/noTileCollide/behindTiles, kb 0,
-    /// npcSlots 0.15, catchItem 2673, rarity 4 (`NPC.cs:13777-13795`).
+    /// npcSlots 0.15, catchItem 2673, rarity 4 (`NPC.cs:13817-13835`).
     /// NOT a style-66 kind — only the dig request is that arm's.
     TruffleWormDigger,
-    /// `NPCID.GoldWorm` (448, `ID/NPCID.cs:11569`) — the gold crawler
+    /// `NPCID.GoldWorm` (448, `ID/NPCID.cs:11963`) — the gold crawler
     /// (`aiStyle 66`): 10x4, catchItem 2895, rarity 3, friendly
-    /// (`NPC.cs:14332-14346`). The family's only `IsGoldCritter` member
-    /// (`ID/NPCID.cs:10126` — the CastLights sparkle gate).
+    /// (`NPC.cs:14372-14386`). The family's only `IsGoldCritter` member
+    /// (`ID/NPCID.cs:4458` — the CastLights sparkle gate).
     GoldWorm,
-    /// `NPCID.EnchantedNightcrawler` (484, `ID/NPCID.cs:11641`) — the
+    /// `NPCID.EnchantedNightcrawler` (484, `ID/NPCID.cs:12035`) — the
     /// glowing crawler (`aiStyle 66`): 10x4, catchItem 3191, friendly
-    /// (the RANGE row `NPC.cs:14576-14589`). The only kind with the
-    /// essScale flicker (`NPC.cs:34255-34259`).
+    /// (the RANGE row `NPC.cs:14616-14629`). The only kind with the
+    /// essScale flicker (`NPC.cs:34613-34617`).
     EnchantedNightcrawler,
-    /// `NPCID.Grubby` (485, `ID/NPCID.cs:11643`) — the 0.25-speed grub
-    /// (`aiStyle 66`): the 484 row, catchItem 3192 (`NPC.cs:14587`).
+    /// `NPCID.Grubby` (485, `ID/NPCID.cs:12037`) — the 0.25-speed grub
+    /// (`aiStyle 66`): the 484 row, catchItem 3192 (`NPC.cs:14627`).
     Grubby,
-    /// `NPCID.Sluggy` (486, `ID/NPCID.cs:11645`) — the 0.325-speed grub
-    /// (`aiStyle 66`): the 484 row, catchItem 3193 (`NPC.cs:14587`).
+    /// `NPCID.Sluggy` (486, `ID/NPCID.cs:12039`) — the 0.325-speed grub
+    /// (`aiStyle 66`): the 484 row, catchItem 3193 (`NPC.cs:14627`).
     Sluggy,
-    /// `NPCID.Buggy` (487, `ID/NPCID.cs:11647`) — the 0.4-speed grub
-    /// (`aiStyle 66`): the 484 row, catchItem 3194 (`NPC.cs:14587`).
+    /// `NPCID.Buggy` (487, `ID/NPCID.cs:12041`) — the 0.4-speed grub
+    /// (`aiStyle 66`): the 484 row, catchItem 3194 (`NPC.cs:14627`).
     Buggy,
-    /// `NPCID.Maggot` (606, `ID/NPCID.cs:11889`) — the graveyard crawler
+    /// `NPCID.Maggot` (606, `ID/NPCID.cs:12283`) — the graveyard crawler
     /// (`aiStyle 66`): 10x4, catchItem 4363, friendly
-    /// (`NPC.cs:16781-16794`).
+    /// (`NPC.cs:16823-16836`).
     Maggot,
-    /// `NPCID.Snail` (359, `NPCID.cs:11395`) — the wall-crawler critter
-    /// (`NPC.cs:13573-13586`): 12x12, aiStyle 67, dmg 0, def 0, 5 HP,
+    /// `NPCID.Snail` (359, `NPCID.cs:11789`) — the wall-crawler critter
+    /// (`NPC.cs:13613-13626`): 12x12, aiStyle 67, dmg 0, def 0, 5 HP,
     /// kb 1 (the head default — the row writes none), npcSlots 0.5,
     /// noGravity, catchItem 2006. WIRED (W4-c9): the axis' 67 arm rides
     /// `npc_ai_style67::snail_ai_step` — the 359-only scale roll
     /// `Next(80,111)` + the integer-half `-2f` resize.
     Snail,
-    /// `NPCID.GlowingSnail` (360, `NPCID.cs:11397`) — the blue-light
-    /// snail (`NPC.cs:13587-13600`): 14x14, the 359 stats, catchItem
-    /// 2007; the AI's `AddLight(Center, 0.1, 0.2, 0.7)` (`:34387`) rides
+    /// `NPCID.GlowingSnail` (360, `NPCID.cs:11791`) — the blue-light
+    /// snail (`NPC.cs:13627-13640`): 14x14, the 359 stats, catchItem
+    /// 2007; the AI's `AddLight(Center, 0.1, 0.2, 0.7)` (`:34746`) rides
     /// the draw-side `EntityLights` feed.
     GlowingSnail,
-    /// `NPCID.MagmaSnail` (655, `NPCID.cs:11987`) — the orange-light,
-    /// lava-immune snail (`NPC.cs:17280-17294`): 14x14, the 359 stats +
+    /// `NPCID.MagmaSnail` (655, `NPCID.cs:12381`) — the orange-light,
+    /// lava-immune snail (`NPC.cs:17324-17338`): 14x14, the 359 stats +
     /// lavaImmune, catchItem 4849; the AI's `AddLight(Center, 0.6, 0.3,
-    /// 0.1)` (`:34391`) rides the same feed.
+    /// 0.1)` (`:34750`) rides the same feed.
     MagmaSnail,
-    /// `NPCID.Shimmerfly` (677, `NPCID.cs:12031`) — the shimmer
-    /// transform target of all three snails (`NPCID.cs:10470`'s
-    /// `ShimmerTransformToNPC` rows, `GetShimmered` `NPC.cs:91561-91565`
-    /// → `Transform(677)` `:81084`). `NPC.cs:17579-17593`: 10x10,
+    /// `NPCID.Shimmerfly` (677, `NPCID.cs:12425`) — the shimmer
+    /// transform target of all three snails (`NPCID.cs:4849`'s
+    /// `ShimmerTransformToNPC` rows, `GetShimmered` `NPC.cs:92821-92824`
+    /// → `Transform(677)` `:92823`). `NPC.cs:17623-17637`: 10x10,
     /// aiStyle 64, dmg 0, def 0, 5 HP, npcSlots 0.2, noGravity +
     /// noTileCollide, catchItem 5350. WIRED (W4-c9): the kind-gated 64
     /// axis arm rides `npc_ai_style64::ai_064_step`'s 677 branches (the
@@ -7999,10 +7999,11 @@ impl Npc {
     /// `Collision_DecideFallThroughPlatforms`'s aiStyle-7 arm
     /// (`NPC.cs:94307-94327`): a town NPC whose home sits more than 16 tiles
     /// below the feet (or, on a night/invasion/eclipse, whose feet are above
-    /// `homeTileY - 1`) drops through solid-top platforms. Only the aiStyle-7
-    /// arm is ported here: the earlier C# type rows (`NPC.cs:94203-94306`:
-    /// 620, 247/248, 50, 245, 657, 405/406, 490, 301, ...) belong to the
-    /// kinds' own integrators, not to this aiStyle 7/19/127 town path.
+    /// `homeTileY - 1`) drops through solid-top platforms. The aiStyle-26
+    /// arm (`NPC.cs:94267-94270`, Unicorn/Wolf) is ported too; the earlier
+    /// C# type rows (`NPC.cs:94203-94306`: 620, 247/248, 50, 245, 657,
+    /// 405/406, 490, 301, ...) belong to the kinds' own integrators, not to
+    /// this aiStyle 7/19/127 town path.
     /// A home-less town NPC keeps `false` (the C# `homeTileY` default has no
     /// meaningful value then).
     fn decide_fall_through_platforms_town(
@@ -8279,10 +8280,12 @@ impl Npc {
         self.local_ai[0] = s.local_ai0;
     }
 
-    /// `NPC.Collision_WaterCollision`'s wet stamp (`NPC.cs:94346-94358`,
-    /// `:93810-93815`): probe `Collision.WetCollision` at the current
-    /// position (`Collision.cs:1575-1655`), write `wet`, and latch the
-    /// honey/shimmer flags — they set on a hit and clear only once dry.
+    /// `NPC.Collision_WaterCollision`'s wet stamp (`NPC.cs:94338-94358`,
+    /// `:93810-93815`): the refusal list forces `wet = false; wetCount = 0;
+    /// lava = false` without probing; otherwise probe `Collision.WetCollision`
+    /// at the current position (`Collision.cs:1575-1655`), write `wet`, and
+    /// latch the honey/shimmer flags — they set on a hit and clear only once
+    /// dry.
     pub(crate) fn stamp_wet(&mut self, world: &World, w: f32, h: f32) {
         // Audit 4 c7474/c7475 — `Collision_WaterCollision`'s head gate
         // (`NPC.cs:94338-94343`): the listed kinds/styles (and the aiStyle-7
@@ -8468,8 +8471,15 @@ impl Npc {
         // `player[target].Bottom.Y - velocity.Y > Bottom.Y`). The shared
         // town tail is that port (the earlier hand-rolled `collides_rect`
         // probe skipped all of it).
-        let cand = crate::npc_target::session_candidate(player);
-        let player_bottom_y = Some(cand.y + cand.height as f32);
+        // `Main.player[target]` resolves through the module's `target_of`
+        // convention: the session player is slot 0, any other slot is the
+        // inactive `NO_TARGET` dummy (position 0,0, stock 20×42 box).
+        let target = if self.target == 0 {
+            crate::npc_target::session_candidate(player)
+        } else {
+            crate::npc_target::NO_TARGET
+        };
+        let player_bottom_y = Some(target.y + target.height as f32);
         self.integrate_town_collision(world, true, player_bottom_y);
     }
 
@@ -9362,8 +9372,8 @@ impl Npc {
                 }
                 if let Some(s) = out.stinger {
                     // `Projectile.NewProjectile(..., 719, 11, 0f)`
-                    // (`NPC.cs:30742`); the `timeLeft = 300` override
-                    // (`:30743`) rides the sim drain's timed list.
+                    // (`NPC.cs:30991-30994`); the `timeLeft = 300` override
+                    // (`:30994`) rides the sim drain's timed list.
                     self.wants_hostile_shot.push((
                         crate::projectile::QUEEN_BEE_STINGER,
                         s.x,
@@ -9375,7 +9385,7 @@ impl Npc {
                 }
                 self.integrate_no_tile_collide(world);
             }
-            // `else if (this.aiStyle == 46)` (`NPC.cs:31129-31346`) — the
+            // `else if (this.aiStyle == 46)` (`NPC.cs:31389-31611`) — the
             // Golem's ATTACHED head (246), the style's only user. W4-c5:
             // the faithful `npc_ai_style46::golem_head_step` claims the
             // axis (the aiStyle-42 `8ac80b4e` precedent); the stand-in
@@ -9384,7 +9394,7 @@ impl Npc {
             // style30/43 precedent), the temple/jungle zones = the
             // player's zone scan (the body arm's precedent). The beams'
             // `timeLeft = 300` rides the sim drain's timed list
-            // (`world_sim/npcs.rs`, `NPC.cs:31307`/`:31333`).
+            // (`world_sim/npcs.rs`, `NPC.cs:31571`/`:31598`).
             46 => crate::npc_ai_style46::golem_head_step(
                 self,
                 world,
@@ -9398,7 +9408,7 @@ impl Npc {
                 },
                 rng,
             ),
-                        // `else if (this.aiStyle == 44)` (`NPC.cs:30861-31124`) — the
+                        // `else if (this.aiStyle == 44)` (`NPC.cs:31115-31384`) — the
             // flying-fish / flying-antlion swimmers (224/509/581/587).
             // W4-c4: the steering machine (`npc_ai_style44::style44_step`)
             // runs in the world-sim pre-pass at the NPC's own slot turn
@@ -9406,18 +9416,20 @@ impl Npc {
             // stream through the shared `DustPool`, and the separation
             // loop reads the sibling slots — the style-56 seam); this arm
             // owns only the post-`AI()` movement: the family is noGravity
-            // (the `:30863` every-tick write) but NOT noTileCollide, so
-            // `UpdateNPC` runs `UpdateCollision` (`:90490-90492`) — the
-            // bat/fish flyer stand-in (`integrate_flyer_collision`, the
-            // `update_cave_bat` shape; the wet re-probe is
-            // `Collision_WaterCollision`'s, `:92526`).
+            // (the `:31117` every-tick write) but NOT noTileCollide, so
+            // `UpdateNPC` runs `UpdateCollision` (`:91729-91731`) — the
+            // bat/fish flyer stand-in (`integrate_flyer_collision_fall`,
+            // the `update_cave_bat` shape; the wet re-probe is
+            // `Collision_WaterCollision`'s, `:92526`). `fallThrough = true`:
+            // `Collision_DecideFallThroughPlatforms` returns true for
+            // aiStyle 44 (`NPC.cs:94219-94222`), so platforms are non-solid.
             44 => {
                 let (w, h) = self.size();
                 self.stamp_wet(world, w, h);
-                self.integrate_flyer_collision(world);
+                self.integrate_flyer_collision_fall(world, true);
             }
             // `else if (this.aiStyle == 47) { this.AI_047_GolemFist(); }`
-            // (`NPC.cs:31347-31350`) - the Golem's fists. The three-way
+            // (`NPC.cs:31612-31615`) - the Golem's fists. The three-way
             // reconcile (TR-D3s48 note) prefers golem-audit's faithful
             // fists arm (the full-velocity anchor, the balance ladders,
             // the real collideX/Y exit, the state-3 hover) over the
@@ -9465,7 +9477,7 @@ impl Npc {
             // noTileCollide integration (`NPC.cs:90490-90498`); the kind
             // arms below stay empty on purpose (the exhaustive match).
             52 | 53 => {}
-            // `else if (this.aiStyle == 54)` (`NPC.cs:32370-32656`) — the
+            // `else if (this.aiStyle == 54)` (`NPC.cs:32653-32943`) — the
             // Brain of Cthulhu (266), the style's only user. W4-d28
             // verify-only census: the landed S1-D-3e machine
             // (`update_brain`) is faithful (the 6000-px Manhattan despawn,
@@ -9475,14 +9487,14 @@ impl Npc {
             // Creeper count ride the sim's `update_brain_state` pre-pass.
             54 => self.update_brain(world, player, rng),
             // S1-F-13b2 slice B: the Pumpkin Moon bosses' named machines
-            // (`NPC.cs:32761-33043` / `:33044-33197`) - claimed for these
+            // (`NPC.cs:33053-33361` / `:33362-33520`) - claimed for these
             // two kinds only (the aiStyle-26/22 kinds ride another slice).
             57 if self.kind == NpcKind::MourningWood => {
                 crate::npc_ai_pumpkin_boss::mourning_wood_step(self, world, player, rng)
             }
             // S1-F-13c wiring: the Everscream (344) rides the SAME aiStyle-57
             // arm's type-344 branches (`npc_ai_frost_boss_b.rs`,
-            // `NPC.cs:32761-33043`) — the kind-gated claim mirrors the
+            // `NPC.cs:33053-33361`) — the kind-gated claim mirrors the
             // MourningWood's. Its per-tick dust arm rolls the live pool on
             // this stream (`NPC.cs:32821-32825`).
             57 if self.kind == NpcKind::Everscream => {
@@ -9491,7 +9503,7 @@ impl Npc {
             58 if self.kind == NpcKind::Pumpking => {
                 crate::npc_ai_pumpkin_boss::pumpking_step(self, world, player, rng)
             }
-            // `else if (this.aiStyle == 59)` (`NPC.cs:33198-33373`) — the
+            // `else if (this.aiStyle == 59)` (`NPC.cs:33521-33703`) — the
             // Pumpking's scythe blades (328), the style's only user.
             // W4-c6 style-59 wiring: the faithful pure core
             // (`npc_ai_style59::ai_style59`) claims the axis. The carrier
@@ -9499,7 +9511,7 @@ impl Npc {
             // resolved through `carrier_uid` ahead of the slot loop — the
             // ForceBubble precedent); the SOLO path (a test's bare
             // `update_rng`) has no pool, so the carrier is `None` and the
-            // arm damps + despawns (`:33203-33218`). RNG-free by
+            // arm damps + despawns (`:33526-33541`). RNG-free by
             // construction (the module's census — no `Next`/`NextFloat`).
             59 => {
                 let cand = crate::npc_target::session_candidate(player);
@@ -9513,7 +9525,7 @@ impl Npc {
                     0,
                 );
                 if let Some(s) = shot {
-                    // `:33230` — the Flaming Scythe (329) rides the ai0/ai1
+                    // `:33556` — the Flaming Scythe (329) rides the ai0/ai1
                     // seam (`rotation`/`spriteDirection`, the saucer
                     // deathray's shape); the sim's drain spawns it after
                     // the tick.
@@ -9529,15 +9541,14 @@ impl Npc {
                         scale: None,
                     });
                 }
-                // The carrier-gone despawn (`:33206-33216`) set hp 0 — the
-                // death retain owns the deactivation; the movement tail
-                // skips the dead slot (the C#'s `active = false` mid-AI).
-                if self.hp > 0 {
-                    // `NPC.UpdateNPC`'s movement tail (`NPC.cs:90490-90498`):
-                    // noGravity + noTileCollide (`NPC.cs:13168-13169`) — the
-                    // raw position add, no gravity term, no UpdateCollision.
-                    self.integrate_no_tile_collide(world);
-                }
+                // The carrier-gone despawn (`:33526-33541`) sets `life = -1`
+                // and `return`s from `AI()` only; `UpdateNPC` still runs its
+                // movement tail (`NPC.cs:91729-91742`) on that tick, so the
+                // damped velocity (`* 0.9f`) is integrated even when the
+                // carrier is gone. `noGravity` + `noTileCollide`
+                // (`NPC.cs:13168-13169`): the raw position add, no gravity
+                // term, no UpdateCollision.
+                self.integrate_no_tile_collide(world);
             }
             // S1-F-13c wiring: the IceQueen (345, aiStyle 60) and the SantaNK1
             // (346, aiStyle 61) — the whole arms (`NPC.cs:33374-33680` /
@@ -10204,14 +10215,10 @@ impl Npc {
     /// carried is the port's framework shape (`world_sim/npcs.rs:1852`'s
     /// worm-tail precedent), kept verbatim.
     fn ai_002_eye_family(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
-        let (w, h) = self.size();
-        // `Entity.wet` (`Collision.WetCollision`, `NPC.cs:90499` — the
-        // port latches it pre-AI, the `update_cave_bat` convention) — the
-        // wet tail (`:52718-52730`) reads it.
-        self.stamp_wet(world, w, h);
-        // The session player as slot 0 (the S1-D-3p convention); the
-        // per-kind `npcTypeNoAggro` flag rides `session_candidate_for`
-        // (the zombie wiring's seam).
+        // `Entity.wet` (`base.wet`, `NPC.cs:90499`) is the previous tick's
+        // `UpdateCollision` latch — the wet tail (`:52718-52730`) and the
+        // arm read that; the fresh probe (`Collision_WaterCollision`,
+        // `:93809`/`:94346-94358`) runs post-AI below, as in C#.
         let cand = crate::npc_target::session_candidate_for(player, self.kind);
         let players = [cand];
         // `ZoneGraveyard` — no player field yet; the module fold passes
@@ -10243,6 +10250,10 @@ impl Npc {
         if let Some((lx, ly, rgb)) = out.light {
             self.wants_ai_light.push((lx, ly, rgb));
         }
+        // `NPC.UpdateCollision`'s `Collision_WaterCollision` (`NPC.cs:93809`/
+        // `:94346-94358`) probes at the pre-move position AFTER `AI()`.
+        let (w, h) = self.size();
+        self.stamp_wet(world, w, h);
         // The generic `NPC.UpdateNPC` tail for a noGravity flyer
         // (`NPC.cs:92523-92608`): the collideX/Y latches feed the next
         // tick's bounce kicks, oldVelocity captured pre-integration.
@@ -10261,11 +10272,14 @@ impl Npc {
     /// `NPC.cs:13601-13648`), so the DEFAULT gravity 0.3 / maxFallSpeed 10
     /// applies (`NPC.UpdateNPC_UpdateGravity`, `NPC.cs:90878-90881`).
     fn ai_007_town_critter(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
-        // `NPC.UpdateNPC`'s wet stamp (`Collision_WaterCollision`,
-        // `NPC.cs:92526`) — the Frog's swim / the ducks' drown gates read
-        // it (the `update_cave_bat` precedent).
-        let (w, h) = self.size();
-        self.stamp_wet(world, w, h);
+        // `NPC.cs:91594-91597` — the aiStyle-7 underworld kill runs at the
+        // `UpdateNPC` head, before gravity/AI; the `life <= 0` abort
+        // (`:91619-91626`) skips the AI and UpdateCollision for the tick.
+        self.ai_style7_underworld_kill(world);
+        if self.hp <= 0 {
+            self.encourage_despawn(0);
+            return;
+        }
         let cand = crate::npc_target::session_candidate(player);
         let ctx = crate::npc_ai_town_critter::TownCritterCtx {
             players: &[cand],
@@ -10277,9 +10291,6 @@ impl Npc {
         // WalkDownSlopes and the dry/wet MoveNormal. The old
         // apply_depth_gravity + flyer-collision pair skipped the town move.
         self.integrate_town_collision(world, true, None);
-        // c0995 — `NPC.cs:91594-91597` applies to every aiStyle-7 NPC, not
-        // only the town-family arm: the critter subset takes the same kill.
-        self.ai_style7_underworld_kill(world);
     }
 
     /// `NPC.cs:91594-91597` — the aiStyle-7 underworld kill: any aiStyle-7
@@ -10426,10 +10437,10 @@ impl Npc {
     /// (the cadence is the ai[0] counter — the module's census); the
     /// gravity is the slime family's depth-scaled 0.3/10 (`slime_gravity`).
     fn ai_001_grasshopper(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
-        let (w, h) = self.size();
-        // `NPC.UpdateNPC`'s wet stamp (`NPC.cs:92526`) — the flee gate's
-        // `!base.wet` term + the wet tail read it.
-        self.stamp_wet(world, w, h);
+        // `base.wet` (`NPC.cs:92526`) is the previous tick's
+        // `Collision_WaterCollision` latch — the flee gate's `!base.wet`
+        // reads it; the fresh probe runs post-AI inside the grounded tail
+        // below (`integrate_town_collision`, `NPC.cs:93809`).
         let cand = crate::npc_target::session_candidate(player);
         let ctx = crate::npc_ai_slime::SlimeCtx {
             players: &[cand],
@@ -10453,26 +10464,16 @@ impl Npc {
         if fx.reset_frame_counter {
             self.frame_counter = 0.0;
         }
-        // `NPC.cs:62157-62167` — the 90-tick friendly latch (377/446):
-        // once `localAI[2]` saturates the 90-tick window the grasshopper
-        // stops being friendly (`CanBeChasedBy` reads `!friendly`).
-        if self.local_ai[2] < 90.0 {
-            self.local_ai[2] += 1.0;
-        } else {
-            self.friendly = false;
-        }
-        // `NPC.UpdateNPC_UpdateGravity` (`NPC.cs:90878-90955`) — the slime
-        // family's depth-scaled gravity (the 377 is a slime-family kind).
-        let (gravity, max_fall) = crate::npc_ai_slime::slime_gravity(
-            self.y,
-            world.width as i32,
-            world.world_surface,
-            self.wet,
-            self.honey_wet,
-            self.shimmer_wet,
-        );
-        self.vy = (self.vy + gravity).min(max_fall);
-        self.integrate_flyer_collision(world);
+        // `NPC.cs:62157-62167` — the 90-tick friendly latch lands once, in
+        // `ai_001_slimes`' `t == 377` block (`npc_ai_slime.rs`); the wrapper
+        // must not repeat it (C# runs it once).
+        // `NPC.UpdateNPC`'s grounded tail (`NPC.cs:91704-91732` +
+        // `UpdateCollision` `:93805-93863`): depth-scaled gravity (377 has
+        // no per-type row; dry 0.3/10, wet 0.2/7, honey 0.1/4, shimmer
+        // 0.15/5.5 — the same table as `slime_gravity`), the dead-band,
+        // WalkDownSlopes, the post-AI wet probe and the dry/wet
+        // MoveNormal + slope/stair fall.
+        self.integrate_town_collision(world, true, None);
     }
 
     /// W4-f42 — the Antlion (69, aiStyle 19): the pure core + the emergence
@@ -13461,54 +13462,62 @@ impl Npc {
     /// melee cooldown stand-in. The hit still arms `hurt_cd`, so melee is
     /// gated afterward, matching `StrikeNPC`'s 10-tick `NPC.immune` window.
     pub fn hurt_from_projectile(
-        &mut self,
+        npcs: &mut [Npc],
+        idx: usize,
         amount: i32,
         from_x: f32,
         knock_back: f32,
         crit: bool,
         expert: bool,
+        dir_override: Option<i32>,
+        rng: &mut UnifiedRandom,
     ) -> bool {
-        if self.hp <= 0 {
+        if npcs[idx].hp <= 0 {
             return false;
         }
         // A05/s005-11 — the `takenDamageMultiplier` clamp (`NPC.cs:82227-82229`),
         // the [`Self::strike_pooled`] twin's arm (the crawltipede's 10x).
-        let amount = (amount as f32 * self.taken_damage_multiplier) as i32;
-        if !self.immortal {
-            if self.has_carrier() {
-                self.pending_pool_damage += amount;
+        let amount = (amount as f32 * npcs[idx].taken_damage_multiplier) as i32;
+        if !npcs[idx].immortal {
+            if npcs[idx].has_carrier() {
+                npcs[idx].pending_pool_damage += amount;
             } else {
-                self.hp -= amount;
+                npcs[idx].hp -= amount;
             }
         }
-        self.hurt_cd = 0.18;
+        npcs[idx].hurt_cd = 0.18;
         // `StrikeNPC_Inner`'s one-tick flag (`NPC.cs:81274`).
-        self.just_hit = true;
-        let (w, _) = self.size();
-        let dir = if self.x + w * 0.5 >= from_x { 1 } else { -1 };
+        npcs[idx].just_hit = true;
+        let (w, _) = npcs[idx].size();
+        let dir = dir_override
+            .unwrap_or_else(|| if npcs[idx].x + w * 0.5 >= from_x { 1 } else { -1 });
+        // `NPC.cs:82267-82288` — the townNPC hit reaction (the `strike_pooled`
+        // twin's block), after `justHit` like the C#.
+        Self::town_npc_strike_reaction(npcs, idx, dir, rng);
+        let n = &mut npcs[idx];
         // W4-c12: the strike side for the death feed's HitEffect draws.
-        self.last_hit_dir = dir;
+        n.last_hit_dir = dir;
         let (vx, vy) = tr_core::damage::knock_back_npc(
             knock_back,
-            self.knock_back_resist(),
-            self.buffs.find_buff_index(39).is_some(),
+            n.knock_back_resist(),
+            n.buffs.find_buff_index(39).is_some(),
             crit,
             amount,
-            self.max_hp,
-            (self.vx, self.vy),
+            n.max_hp,
+            (n.vx, n.vy),
             dir,
-            self.kind.no_gravity(),
+            n.kind.no_gravity(),
             expert,
-            self.kind.cs_id(),
+            n.kind.cs_id(),
         );
-        self.vx = vx;
-        self.vy = vy;
+        n.vx = vx;
+        n.vy = vy;
         // `StrikeNPC` has no `onGround` write.
         // `StrikeNPC`'s hit-dust tail — the `hurt` twin's capture.
-        self.capture_hit_dust(amount, dir);
+        n.capture_hit_dust(amount, dir);
         // S1-D-3 W-9: the checkDead 371 re-arm (the `hurt` twin above).
-        if self.kind == NpcKind::DetonatingBubble && self.hp <= 0 {
-            crate::npc_ai_style70::bubble_check_dead(self);
+        if n.kind == NpcKind::DetonatingBubble && n.hp <= 0 {
+            crate::npc_ai_style70::bubble_check_dead(n);
         }
         true
     }
@@ -13526,6 +13535,7 @@ impl Npc {
         crit: bool,
         owner: Option<u8>,
         expert: bool,
+        rng: &mut UnifiedRandom,
     ) -> bool {
         // A14/g03-7 - `MessageBuffer.cs:1864`: the server's case-28 arm
         // calls `PlayerInteraction(whoAmI)` BEFORE `StrikeNPC`
@@ -13544,7 +13554,7 @@ impl Npc {
             }
         }
         Self::strike_pooled(
-            npcs, idx, amount, from_x, knock_back, crit, owner, expert, None,
+            npcs, idx, amount, from_x, knock_back, crit, owner, expert, None, rng,
         )
     }
 
@@ -13563,12 +13573,13 @@ impl Npc {
         crit: bool,
         owner: Option<u8>,
         expert: bool,
+        rng: &mut UnifiedRandom,
     ) -> bool {
         if npcs[idx].hp <= 0 {
             return false;
         }
         Self::strike_pooled(
-            npcs, idx, amount, from_x, knock_back, crit, owner, expert, None,
+            npcs, idx, amount, from_x, knock_back, crit, owner, expert, None, rng,
         )
     }
 
@@ -13585,6 +13596,7 @@ impl Npc {
         owner: Option<u8>,
         expert: bool,
         hit_direction: i32,
+        rng: &mut UnifiedRandom,
     ) -> bool {
         if npcs[idx].hp <= 0 {
             return false;
@@ -13599,6 +13611,7 @@ impl Npc {
             owner,
             expert,
             Some(hit_direction),
+            rng,
         )
     }
 
@@ -13618,6 +13631,7 @@ impl Npc {
         owner: Option<u8>,
         expert: bool,
         dir_override: Option<i32>,
+        rng: &mut UnifiedRandom,
     ) -> bool {
         // `NPC.takenDamageMultiplier` (`NPC.cs:81244-81246`): the solar
         // crawltipede's tail (414) takes ten times the damage
@@ -13655,11 +13669,7 @@ impl Npc {
             }
         }
         // The knockback half (`NPC.cs:81389-81458`).
-        let n = &mut npcs[idx];
-        n.hurt_cd = 0.18;
-        // `StrikeNPC_Inner`'s one-tick flag (`NPC.cs:81274`).
-        n.just_hit = true;
-        let (w, _) = n.size();
+        let (w, _) = npcs[idx].size();
         // `StrikeNPC_Inner`'s `hitDirection` (`:81235` param; used for the
         // knockback X sign `:81473` and HitEffect `:81488`). The port
         // spells it as the hit SOURCE's side of the struck centre; the
@@ -13669,7 +13679,15 @@ impl Npc {
         // ported single-player callers. A caller with an explicit
         // `hitDirection` (the Inferno aura's `0`, `Player.cs:10235`) passes
         // it in instead.
-        let dir = dir_override.unwrap_or_else(|| if n.x + w * 0.5 >= from_x { 1 } else { -1 });
+        let dir = dir_override
+            .unwrap_or_else(|| if npcs[idx].x + w * 0.5 >= from_x { 1 } else { -1 });
+        // `NPC.cs:82267-82288` — the townNPC hit reaction, between
+        // `justHit` (`:82258`) and the knockback half.
+        Self::town_npc_strike_reaction(npcs, idx, dir, rng);
+        let n = &mut npcs[idx];
+        n.hurt_cd = 0.18;
+        // `StrikeNPC_Inner`'s one-tick flag (`NPC.cs:81274`).
+        n.just_hit = true;
         // W4-c12: the strike side for the death feed's HitEffect draws.
         n.last_hit_dir = dir;
         let (vx, vy) = tr_core::damage::knock_back_npc(
@@ -13701,6 +13719,46 @@ impl Npc {
             crate::npc_ai_style70::bubble_check_dead(n);
         }
         true
+    }
+
+    /// `NPC.StrikeNPC_Inner`'s `townNPC` hit reaction (`NPC.cs:82267-82288`):
+    /// a struck town NPC panics (`ai[0] = 1`, `ai[1] = 300 + Next(300)`,
+    /// `ai[2] = 0`, `localAI[3] = 0`, `direction = hitDirection`, `netUpdate`)
+    /// and a talking aiStyle-7 partner (`ai[0]` in {3, 4, 16, 17}) is pulled
+    /// out of the conversation (same writes through its `ai[2]` slot). The
+    /// `Next(300)` draw runs once for the partner (only when its slot is
+    /// active, `hp > 0` / not despawn-expired) and once for the struck NPC,
+    /// in that order.
+    fn town_npc_strike_reaction(
+        npcs: &mut [Npc],
+        idx: usize,
+        hit_direction: i32,
+        rng: &mut UnifiedRandom,
+    ) {
+        if !npcs[idx].kind.is_town_npc_flag() {
+            return;
+        }
+        let n = &npcs[idx];
+        let (style, ai0, partner_slot) = (n.kind.ai_style(), n.ai[0], n.ai[2] as i32);
+        if style == 7 && matches!(ai0, 3.0 | 4.0 | 16.0 | 17.0) && partner_slot >= 0 {
+            if let Some(partner) = npcs.get_mut(partner_slot as usize) {
+                if partner.hp > 0 && !partner.despawn_expired() {
+                    partner.ai[0] = 1.0;
+                    partner.ai[1] = 300.0 + rng.next_max(300) as f32;
+                    partner.ai[2] = 0.0;
+                    partner.local_ai[3] = 0.0;
+                    partner.facing = hit_direction;
+                    partner.net_update = true;
+                }
+            }
+        }
+        let n = &mut npcs[idx];
+        n.ai[0] = 1.0;
+        n.ai[1] = 300.0 + rng.next_max(300) as f32;
+        n.ai[2] = 0.0;
+        n.local_ai[3] = 0.0;
+        n.facing = hit_direction;
+        n.net_update = true;
     }
 
     /// W4-c13 — `NPC.StrikeNPC`'s type-1 voice-override switch
@@ -17001,12 +17059,18 @@ impl Npc {
             };
             crate::npc_ai_style125::style125_step(self, &mut env)
         };
-        // `NPC.cs:44216-44221` — the pop is `life = -1; HitEffect();
+        // `NPC.cs:44216-44221` - the pop is `life = -1; HitEffect();
         // active = false;`: a SILENT removal (no checkDead / NPCLoot / the
         // second death cue), NOT `hp = 0` (the timer-0 retain drops it).
         if out.died {
             self.despawn_timer = 0;
             self.damage_override = Some(0);
+            // `active = false` bypass: the timer-0 retain drops the popped
+            // slot below the dead collection (no loot / bestiary / death
+            // cue) and `moon_despawn_kill` keeps it from arming
+            // `noSpawnCycle` or the revenge cache (the C# never reaches
+            // CheckActive there).
+            self.moon_despawn_kill = true;
         }
         // CRIT A04/s066 — the HitEffect release (`NPC.cs:82771-82774`:
         // `position = Bottom + (0,48); Transform(680);`) happens INLINE in
@@ -17870,11 +17934,17 @@ impl Npc {
             // so this `critter_ai` arm is unreachable through `update_rng`
             // (direct kind-dispatch fallback only).
             NpcKind::GoldBunny | NpcKind::GoldFrog | NpcKind::GoldMouse => {
+                // `NPC.cs:91594-91597` — the aiStyle-7 underworld kill runs
+                // before the AI; the `life <= 0` abort (`:91619-91626`) skips
+                // the tick.
+                self.ai_style7_underworld_kill(world);
+                if self.hp <= 0 {
+                    self.encourage_despawn(0);
+                    return;
+                }
                 let (w, h) = self.size();
                 self.stamp_wet(world, w, h);
                 crate::npc_ai_critter::critter_ai(self, world, player, rng);
-                // c0995 — the aiStyle-7 underworld kill (`NPC.cs:91594-91597`).
-                self.ai_style7_underworld_kill(world);
             }
             // W4-c10 roster tail — the GoldGrasshopper (446, aiStyle 1):
             // the port's aiStyle-1 hop stand-in (the d40 routing — the
@@ -24288,6 +24358,28 @@ impl Npc {
                     self.wet, self.vx, self.vy,
                 );
             }
+            // `FindFrame` case 628 (`NPC.cs:78055-78154`): the Dandelion's
+            // wind-based `spriteDirection` write and the ai[0]/localAI[0]
+            // sway / cycle / charge-strip rows. `Main.WindForVisuals` is
+            // `windSpeedCurrent` (`Main.cs:3033`); C# `frameCounter` is a
+            // double, so the accumulator rides `frame_counter_f64`.
+            NpcKind::Dandelion => {
+                if self.frame_counter_f64 as f32 != self.frame_counter {
+                    self.frame_counter_f64 = self.frame_counter as f64;
+                }
+                let (row, counter, sprite_dir) = crate::npc_ai_style119::dandelion_find_frame(
+                    self.frame,
+                    self.frame_counter_f64,
+                    self.ai[0],
+                    self.local_ai[0],
+                    self.wind_speed_current,
+                    false,
+                );
+                self.frame = row;
+                self.frame_counter_f64 = counter;
+                self.frame_counter = counter as f32;
+                self.sprite_dir = sprite_dir;
+            }
             _ => self.find_frame_unwired_waves(rng),
         }
     }
@@ -27401,7 +27493,7 @@ impl Npc {
     }
 
     /// W4-d37 — the Flying Fish (224, aiStyle 44): the faithful style-44
-    /// machine (`npc_ai_style44.rs`, the W4-c4 port — `NPC.cs:30861-31124`).
+    /// machine (`npc_ai_style44.rs`, the W4-c4 port — `NPC.cs:31115-31384`).
     /// The solo step feeds a one-slot sibling slice (the separation loop's
     /// `j != self_index` guard skips it — the empty-swarm body) + the session
     /// player; the scratch dust pool carries the 587-only sparkle (224 draws
@@ -27441,7 +27533,9 @@ impl Npc {
             wants_no_gravity: false,
         };
         crate::npc_ai_style44::style44_step(self, &mut env);
-        self.integrate_flyer_collision(world);
+        // aiStyle 44: `Collision_DecideFallThroughPlatforms` is true
+        // (`NPC.cs:94219-94222`), so platforms are non-solid.
+        self.integrate_flyer_collision_fall(world, true);
     }
 
     /// The no-gravity `UpdateCollision` stand-in for the pure flyer/fish
@@ -29164,9 +29258,14 @@ impl Npc {
     /// (the `AI_007_TownEntities` wander/hop subset, `NPC.cs:52965-55563`).
     /// The idle/walk durations draw on the caller stream (module docs).
     fn update_critter(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
-        crate::npc_ai_critter::critter_ai(self, world, player, rng);
-        // c0995 — the aiStyle-7 underworld kill (`NPC.cs:91594-91597`).
+        // `NPC.cs:91594-91597` — the aiStyle-7 underworld kill runs before
+        // the AI; the `life <= 0` abort (`:91619-91626`) skips the tick.
         self.ai_style7_underworld_kill(world);
+        if self.hp <= 0 {
+            self.encourage_despawn(0);
+            return;
+        }
+        crate::npc_ai_critter::critter_ai(self, world, player, rng);
     }
 
     /// W4-d38 — the Ghost (316) through `npc_ai_ghost::ghost_ai` (the
@@ -39954,6 +40053,14 @@ impl Npc {
     /// [`Npc::town_out`] (`I8-3`) for `world_sim/npcs.rs`'s post-tick
     /// drain; every DRAW already ran on the caller's stream.
     fn ai_007_town_family(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
+        // `NPC.cs:91594-91597` — the aiStyle-7 underworld kill runs at the
+        // `UpdateNPC` head, before gravity/AI; the `life <= 0` abort
+        // (`:91619-91626`) skips the AI and UpdateCollision for the tick.
+        self.ai_style7_underworld_kill(world);
+        if self.hp <= 0 {
+            self.encourage_despawn(0);
+            return;
+        }
         let (w, h) = self.size();
         // `Entity.wet` - the port latches it pre-AI (the eye convention);
         // the wet flee/drown tails read it (`:53644`/`:53725`).
@@ -40084,11 +40191,6 @@ impl Npc {
         self.town_views = views;
         self.town_blocked = blocked;
         self.integrate_town_collision(world, true, None);
-        // c0995 — `NPC.cs:91594-91597` — the aiStyle-7 underworld kill runs
-        // for every aiStyle-7 kind (the full tail, shared with the critter
-        // arm; the `:91594` gate is the shared `UpdateNPC` tail, not a
-        // town-family-only arm).
-        self.ai_style7_underworld_kill(world);
     }
 
     /// W4-d44 wire (f26 slice 5) — the bridge into
@@ -50856,9 +50958,10 @@ mod tests {
             crate::world_sim::npcs::shop_index_for_kind(NpcKind::Guide),
             None
         );
-        // `TinkererReforge` (`NPCInteractions.cs:407-423`): the Tinkerer's
-        // talk opens the reforge menu beside the shop; the other shop
-        // keepers do not.
+        // `Main.OpenShop` (`Main.cs:41539-41547`) opens the shop only; the
+        // reforge menu is the separate `NPCChatText_TinkererReforge` action
+        // (`Main.cs:41090-41097`) and `Main.Update` (`:42667-42671`) closes
+        // it whenever `npcShop != 0` — the two are never open together.
         let mut app_tinkerer = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
         let t = crate::npc::Npc::new(
             NpcKind::GoblinTinkerer,
@@ -50874,8 +50977,8 @@ mod tests {
             cursor
         ));
         assert!(
-            app_tinkerer.in_reforge_menu,
-            "the Tinkerer's talk opens the reforge menu"
+            !app_tinkerer.in_reforge_menu,
+            "the shop open must not set the reforge menu"
         );
         assert_eq!(app_tinkerer.shop_npc, Some(0));
         // The stock (`Chest.cs:1989-2003`): the 7 rows in order, no gating.

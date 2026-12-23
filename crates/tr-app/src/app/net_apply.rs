@@ -3,13 +3,14 @@
 //! order. Each fn is one case's apply half; the dispatchers in `netglue.rs`
 //! call them and own the relay sends (`NetMessage.TrySendData` sites).
 //!
-//! The message handler runs outside every `SwapRandom` (`Main.cs:16895`'s
-//! NpcStrike precedent — S1-E-21i), so most RNG draws here ride the bare
-//! global stream (`app.rngs.global()`). The `21` replace handler's
-//! `KillTile_PlaySounds`/`AttemptFossilShattering` and the client chest-place
-//! cue instead run on the canonical seams' `UpdatePlayers` stream (the
-//! `block_swap` `play_kill_sounds`/`attempt_fossil_shattering` pattern,
-//! ED-14/ED-15).
+//! The message handler runs outside every `SwapRandom` (`Main.cs:17170`'s
+//! `Netplay.UpdateInMainThread` precedes `DoUpdateInWorld` `:17555`; its
+//! `SwapRandom` scopes open at `:18012`/`:18034`), so every RNG draw here
+//! rides the bare global stream (`app.rngs.global()`) — the `21` replace
+//! handler's `KillTile_PlaySounds`/`AttemptFossilShattering` and the client
+//! chest-place cue included (C# `genRand` is `Main.rand`, `WorldGen.cs:4349`).
+//! `RngKey::UpdatePlayers` is only for callers that run inside the world
+//! tick's `UpdatePlayers` swap.
 
 use glam::Vec2;
 use tr_core::{edit, TILE_PX};
@@ -905,7 +906,20 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
             // and re-frames (`WorldGen.cs:63709-63736`) — a14-p01-4. The host
             // runs no dust (`Dust.cs:94-97`).
             if !fail {
-                crate::world_sim::editing::replicated_break(app, x, y, false, true);
+                let shattered =
+                    crate::world_sim::editing::replicated_break(app, x, y, false, true);
+                for (kx, ky) in shattered.0 {
+                    // `AttemptFossilShattering`'s `SendData(17, -1, -1, null,
+                    // 0, k, l)` (`WorldGen.cs:63507`) for each shattered fossil
+                    // neighbour.
+                    server.broadcast(&S2c::TileEdit(net::TileEdit {
+                        kind: 0,
+                        x: kx as i16,
+                        y: ky as i16,
+                        value: 0,
+                        style: 0,
+                    }));
+                }
             } else {
                 replicated_break_fail_checked(app, x, y, false);
             }
@@ -955,7 +969,19 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
             // cascade records still run). The fail tick still runs the cue +
             // conversions (`:63709-63736`, a14-p01-4); host dust is off.
             if !fail {
-                crate::world_sim::editing::replicated_break(app, x, y, true, true);
+                let shattered =
+                    crate::world_sim::editing::replicated_break(app, x, y, true, true);
+                for (kx, ky) in shattered.0 {
+                    // `AttemptFossilShattering`'s `SendData(17, -1, -1, null,
+                    // 0, k, l)` (`WorldGen.cs:63507`).
+                    server.broadcast(&S2c::TileEdit(net::TileEdit {
+                        kind: 0,
+                        x: kx as i16,
+                        y: ky as i16,
+                        value: 0,
+                        style: 0,
+                    }));
+                }
             } else {
                 replicated_break_fail_checked(app, x, y, false);
             }
@@ -1084,7 +1110,19 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
             if in_world(&app.world, x, y, 2) {
                 let kind = app.world.tile(x, y).map(|t| t.kind);
                 if !fail {
-                    crate::world_sim::editing::replicated_break(app, x, y, false, true);
+                    let shattered =
+                        crate::world_sim::editing::replicated_break(app, x, y, false, true);
+                    for (kx, ky) in shattered.0 {
+                        // `AttemptFossilShattering`'s `SendData(17, -1, -1,
+                        // null, 0, k, l)` (`WorldGen.cs:63507`).
+                        server.broadcast(&S2c::TileEdit(net::TileEdit {
+                            kind: 0,
+                            x: kx as i16,
+                            y: ky as i16,
+                            value: 0,
+                            style: 0,
+                        }));
+                    }
                 } else {
                     replicated_break_fail_checked(app, x, y, false);
                 }
@@ -1539,6 +1577,45 @@ pub(crate) fn team_color(team: i32) -> [u8; 3] {
     }
 }
 
+/// The cut / 165 / drip tiles `WorldGen.OpenDoor` kills in the door's target
+/// column (`WorldGen.cs:38125-38132`), read BEFORE `edit::open_door` clears or
+/// overwrites them: `num` is the door's top row (`frameY` mod 54 / 18) and
+/// `num7` the opening column (`:37698-37706`), mirroring the seam's decode.
+/// c2488 — the app replays each cell's `KillTile_PlaySounds` cue + dust on the
+/// snapshot tile ahead of the door sound.
+fn door_column_kills(
+    world: &tr_core::World,
+    i: i32,
+    j: i32,
+    direction: i32,
+) -> Vec<(i32, i32, tr_core::Tile)> {
+    let Some(tile) = world.tile(i, j) else {
+        return Vec::new();
+    };
+    if tile.kind != 10 {
+        return Vec::new();
+    }
+    let mut num3 = i32::from(tile.frame_y);
+    while num3 >= 54 {
+        num3 -= 54;
+    }
+    let num = j - num3 / 18;
+    let num7 = if direction == -1 { i - 1 } else { i + 1 };
+    let mut out = Vec::new();
+    for l in num..num + 3 {
+        if let Some(t) = world.tile(num7, l) {
+            if t.active()
+                && (tr_core::tileobject::tile_cut(t.kind)
+                    || t.kind == 165
+                    || tr_core::tileobject::is_drip_tile(t.kind))
+            {
+                out.push((num7, l, *t));
+            }
+        }
+    }
+    out
+}
+
 /// The `19 ToggleDoorState` reader (`MessageBuffer.cs:1299-1334`): the
 /// action byte maps 0/1 door open/close, 2/3 trapdoor, 4/5 tall gate; the
 /// direction normalises `!= 0` to 1 else -1 (`:1306`) and the host relays
@@ -1552,7 +1629,7 @@ pub(crate) fn host_door_toggle(app: &mut App, server: &net::Server, id: u32, d: 
         return; // `:1304`
     }
     let dir = if d.direction != 0 { 1 } else { -1 }; // `num47` (`:1306`)
-    apply_door_action(app, d.action, x, y, dir);
+    apply_door_action(app, d.action, x, y, dir, true);
     // `:1330` — the relay carries the NORMALISED direction byte.
     server.broadcast_except(
         &S2c::DoorToggle(net::DoorToggle {
@@ -1570,7 +1647,7 @@ pub(crate) fn client_door_toggle(app: &mut App, d: net::DoorToggle) {
         return;
     }
     let dir = if d.direction != 0 { 1 } else { -1 };
-    apply_door_action(app, d.action, x, y, dir);
+    apply_door_action(app, d.action, x, y, dir, false);
 }
 
 /// The `19` action switch (`MessageBuffer.cs:1307-1327`). The door open/close
@@ -1578,12 +1655,50 @@ pub(crate) fn client_door_toggle(app: &mut App, d: net::DoorToggle) {
 /// the interaction path uses); the close is `forced: true` (`:1313`). The
 /// sounds are the seams' own (`WorldGen.cs:37727`/:31908) — the message
 /// handler's bare-stream precedent (S1-E-21i).
-fn apply_door_action(app: &mut App, action: u8, x: i32, y: i32, dir: i32) {
+fn apply_door_action(app: &mut App, action: u8, x: i32, y: i32, dir: i32, host: bool) {
     match action {
         0 => {
-            // `WorldGen.OpenDoor(x, y, num47)` (`:1310`).
+            // `WorldGen.OpenDoor(x, y, num47)` (`MessageBuffer.cs:1361-1363`,
+            // `WorldGen.cs:37630-38200`). The cut / 165 / drip tiles in the
+            // opening column die with a full `KillTile(num7, l)` (`:38125-38132`)
+            // BEFORE the `PlaySound(8, i*16, j*16)` at `:38143`: snapshot the
+            // column cells ahead of `edit::open_door` (it clears/writes them) so
+            // their `KillTile_PlaySounds` cue (`:64186`) + dust loop
+            // (`:64328-64332`) replay ahead of the door sound (c2488). Client
+            // only: `Dust.NewDust` refuses at `netMode == 2` (`Dust.cs:94-97`)
+            // and the legacy player returns before any draw there
+            // (`LegacySoundPlayer.cs:386-389`).
+            let kills = door_column_kills(&app.world, x, y, dir);
             let mut drops = Vec::new();
             if edit::open_door(&mut app.world, x, y, dir, &mut drops, None, app.rngs.global()) {
+                if !host {
+                    for (kx, ky, tile) in &kills {
+                        let sounds = edit::kill_tile_sound(tile.kind, tile.frame_x, false);
+                        let (px, py) = (*kx as f32 * TILE_PX, *ky as f32 * TILE_PX);
+                        for cue in [sounds.primary, sounds.extra, sounds.shatter]
+                            .into_iter()
+                            .flatten()
+                        {
+                            app.audio.play_kill_cue(cue, px, py, app.rngs.global());
+                        }
+                        let ctx = app.spawn_ctx();
+                        let mut gen_rng = app.world.frame_rng.clone();
+                        let rng = app.rngs.global();
+                        crate::world_dust_tile::tile_break_burst(
+                            rng,
+                            &mut gen_rng,
+                            app.disco,
+                            &mut app.dust,
+                            &ctx,
+                            &app.world,
+                            *kx,
+                            *ky,
+                            tile,
+                            false,
+                        );
+                        app.world.frame_rng = gen_rng;
+                    }
+                }
                 app.audio.play_door_sound(
                     true,
                     x as f32 * TILE_PX,
@@ -1769,15 +1884,17 @@ pub(crate) fn client_chest_updates(app: &mut App, u: net::ChestUpdates) {
                 crate::world_sim::editing::replicated_break(app, x, y, true, false);
                 return;
             }
-            // `SoundEngine.PlaySound(0, x*16, y*16)` (`:2124-2157`) — a14-p02-2:
-            // the per-case dispatcher (case 0 = the Dig family's
-            // `Next(3)`+`Next(-10, 11)`) on the `UpdatePlayers` stream, not the
-            // pinned `play_at("Dig_1")`.
+            // `SoundEngine.PlaySound(0, x*16, y*16)` (`MessageBuffer.cs:2207`/
+            // `:2216`/`:2225`) — a14-p02-2: the per-case dispatcher (case 0 =
+            // the Dig family's `Next(3)`+`Next(-10, 11)`), not the pinned
+            // `play_at("Dig_1")`. c2494/c2495/c2496/c2497: the message handler
+            // runs outside every SwapRandom (`Netplay.UpdateInMainThread`,
+            // `Main.cs:17170`), so the draws ride the bare global stream.
             app.audio.play_kill_cue(
                 (0, 1),
                 x as f32 * TILE_PX,
                 y as f32 * TILE_PX,
-                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                app.rngs.global(),
             );
             let kind = if u.action == 0 { 21 } else { 467 };
             crate::chest::place_chest_direct(app, x, y, kind, style, id);
@@ -1788,15 +1905,17 @@ pub(crate) fn client_chest_updates(app: &mut App, u: net::ChestUpdates) {
                 crate::world_sim::editing::replicated_break(app, x, y, true, false);
                 return;
             }
-            // `SoundEngine.PlaySound(0, x*16, y*16)` (`:2124-2157`) — a14-p02-2:
-            // the per-case dispatcher (case 0 = the Dig family's
-            // `Next(3)`+`Next(-10, 11)`) on the `UpdatePlayers` stream, not the
-            // pinned `play_at("Dig_1")`.
+            // `SoundEngine.PlaySound(0, x*16, y*16)` (`MessageBuffer.cs:2207`/
+            // `:2216`/`:2225`) — a14-p02-2: the per-case dispatcher (case 0 =
+            // the Dig family's `Next(3)`+`Next(-10, 11)`), not the pinned
+            // `play_at("Dig_1")`. c2494/c2495/c2496/c2497: the message handler
+            // runs outside every SwapRandom (`Netplay.UpdateInMainThread`,
+            // `Main.cs:17170`), so the draws ride the bare global stream.
             app.audio.play_kill_cue(
                 (0, 1),
                 x as f32 * TILE_PX,
                 y as f32 * TILE_PX,
-                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                app.rngs.global(),
             );
             crate::chest::place_dresser_direct(app, x, y, 88, style, id);
             app.world_key = None;
@@ -1877,11 +1996,10 @@ pub(crate) fn host_player_zone(app: &mut App, server: &net::Server, id: u32, z: 
     let was_faeling = app
         .remote_players
         .get(&id)
-        .is_some_and(|p| p.zones[4] & 1 != 0);
+        .is_some_and(|p| p.zone.zone5.0 & 1 != 0);
     if let Some(p) = app.remote_players.get_mut(&id) {
-        p.zones = [z.zone1.0, z.zone2.0, z.zone3.0, z.zone4.0, z.zone5.0];
-        p.town_npcs = z.town_npcs;
-        // The c27 whole-struct mirror (the render/zone consumers' copy).
+        // The single `PlayerNet::zone` representation of the 36 state
+        // (`MessageBuffer.cs:2262-2267`); the c27 duplicate fields are gone.
         p.zone = net::PlayerZone { player_id: id as u8, ..z };
     }
     // `:2195-2198` — the faeling edge: `NPC.Spawner.SpawnFaelings(player16)`
@@ -1916,9 +2034,8 @@ pub(crate) fn host_player_zone(app: &mut App, server: &net::Server, id: u32, z: 
 /// The `36` client half: a peer's zone words land in the snapshot store.
 pub(crate) fn client_player_zone(app: &mut App, z: net::PlayerZone) {
     if let Some(p) = app.remote_players.get_mut(&(z.player_id as u32)) {
-        p.zones = [z.zone1.0, z.zone2.0, z.zone3.0, z.zone4.0, z.zone5.0];
-        p.town_npcs = z.town_npcs;
-        // The c27 whole-struct mirror (the wire id kept, `:2187-2192`).
+        // The single `PlayerNet::zone` representation (`MessageBuffer.cs:
+        // 2262-2267`), wire id kept.
         p.zone = z;
     }
 }
@@ -2026,9 +2143,11 @@ pub(crate) fn tile_square(app: &App, x: i32, y: i32, w: i32, h: i32) -> net::Sec
 /// `AttemptFossilShattering` → the rigged-chest switch → the replacement.
 /// `server: Some` is the host (the drops spawn, the fossil chain runs with
 /// its `17` relays, the rigged chest fires `HitSwitch` + `59`); `None` is
-/// the client (the `netMode == 1` gates skip all four — the loot arrives as
-/// `21` messages). Returns whether the replacement ran (the gates refused
-/// otherwise); the caller's relay runs either way (`:1277`).
+/// the client (the dust burst spawns and the drop table + `Item.NewItem`
+/// draws still run, but the persistent spawn, the fossil chain and the
+/// rigged chest are host-only — the loot arrives as `21` messages). Returns
+/// whether the replacement ran (the gates refused otherwise); the caller's
+/// relay runs either way (`:1277`).
 fn replace_tile_apply(
     app: &mut App,
     server: Option<&net::Server>,
@@ -3123,8 +3242,7 @@ mod tests {
         client_tile_edit(&mut app, edit_pos);
         let mut rep = flow_app(None, vec![], vec![]);
         rep.world.tiles[rep.world.index(4, 3)].wall = 144;
-        let old = edit::replace_wall_deferred(&mut rep.world, 4, 3, 2).expect("144 -> 2");
-        assert_eq!(old, 144);
+        let old = 144u16;
         let mut gen = rep.world.frame_rng.clone();
         let ctx = rep.spawn_ctx();
         {
@@ -3150,7 +3268,9 @@ mod tests {
                 let _ = rng.next_range(-40, -15);
             }
         }
-        edit::reframe_replaced_wall(&mut rep.world, 4, 3);
+        // `:63161-63163` — write/clear + `SquareWallFrame` last.
+        let _ = edit::replace_wall(&mut rep.world, 4, 3, 2);
+        assert_eq!(rep.world.tile(4, 3).map(|t| t.wall), Some(2));
         assert_eq!(
             app.world.frame_rng.peek(),
             rep.world.frame_rng.peek(),

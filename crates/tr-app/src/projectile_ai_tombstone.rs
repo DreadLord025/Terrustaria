@@ -124,8 +124,12 @@ pub(crate) fn tomb_style(kind: u16) -> i32 {
     }
 }
 
-/// One aiStyle-17 tick: the AI head + the local-owner placement + the
-/// blocked-move bounce + the integration + the direction flip.
+/// One aiStyle-17 tick (the fused test/tool entry): the AI half
+/// [`tombstone_ai`] followed by the movement half [`tombstone_move`].
+/// The LIVE pool dispatch splits them in the `Projectile.Update` order
+/// (`AI()` `:16785` -> wind -> wet machine `:16800-17022` -> `Shimmer()`
+/// `:17019-17022` -> `HandleMovement(wetVelocity)` `:17025`), so the
+/// movement runs after the same-tick wet/Shimmer state (c18764/c18765).
 /// `local_owner` is `Main.myPlayer`; `get_good` is `Main.getGoodWorld`
 /// (the FTW seed flag, the npc_ai_style30 precedent).
 pub(crate) fn tombstone_step(
@@ -135,10 +139,24 @@ pub(crate) fn tombstone_step(
     local_owner: u8,
     get_good: bool,
 ) {
-    // `Projectile.cs:16775` — `Vector2 wetVelocity = velocity` latched
-    // BEFORE `AI()`; the `!tileCollide` free move's `UpdatePosition` reads it.
-    let wet_velocity_capture = p.vel;
-    // `:25318-25321` — the grounded X friction.
+    tombstone_ai(p, world, local_owner, get_good);
+    tombstone_move(p, world, rng, local_owner);
+}
+
+/// The AI half of the aiStyle-17 tick — `AI()`'s `aiStyle == 17` arm
+/// (`Projectile.cs:25575-25625`): the grounded X friction, the spin, the
+/// gravity, the getGoodWorld dead-roll disarm, and the local-owner tile-85
+/// placement (`TileObject.CanPlace`/`Place`, the Sign epitaph, the Dig thud,
+/// `Kill()`). The `HandleMovement` half ([`tombstone_move`]) is NOT run here:
+/// the pool runs it after the wet machine and `Shimmer()` exactly as
+/// `Projectile.Update` does (`:16785` -> `:17019-17025`).
+pub(crate) fn tombstone_ai(
+    p: &mut Projectile,
+    world: &mut World,
+    local_owner: u8,
+    get_good: bool,
+) {
+    // `:25577-25580` — the grounded X friction.
     if p.vel.y == 0.0 {
         p.vel.x *= 0.98;
     }
@@ -236,7 +254,24 @@ pub(crate) fn tombstone_step(
             }
         }
     }
-    // The movement half — `HandleMovement` (`Projectile.cs:17483-19885`)
+}
+
+/// The movement half of the aiStyle-17 tick — `HandleMovement`
+/// (`Projectile.cs:17483-19885`) + `UpdatePosition` (`:20454-20467`) for
+/// aiStyle 17. The pool runs it AFTER the wet machine and `Shimmer()`
+/// (`:16785` -> `:17019-17025`), so the wet branch reads the same-tick
+/// `wet`/`honeyWet`/`shimmerWet` flags and the aiStyle-17 Shimmer buoyancy
+/// (`:22641-22652`) is already in `p.vel`. The pre-AI `wetVelocity` latch
+/// (`:16775`) only feeds the `!tileCollide` wet `UpdatePosition`; every
+/// aiStyle-17 row keeps `tileCollide = true` (`:1288-1300`/`:2906-2970`/
+/// `:6011-6023`) and the wet arm recomputes `wetVelocity` anyway.
+pub(crate) fn tombstone_move(
+    p: &mut Projectile,
+    world: &mut World,
+    rng: &mut dyn DropRng,
+    local_owner: u8,
+) {
+    // `HandleMovement` (`Projectile.cs:17483-19885`)
     // for aiStyle 17: `lastVelocity` + the default `GetCollisionParams`
     // box (`vector = position`, anchor 0.5/0.5), the wet arm
     // (`:17626-17713`), the dry `TileCollision`/`SlopeCollision` seam with
@@ -254,7 +289,7 @@ pub(crate) fn tombstone_step(
     let col_h = p.h;
     let mut vector = p.pos;
     let mut velocity = p.vel;
-    let mut wet_vel = wet_velocity_capture;
+    let mut wet_vel = velocity;
     let mut blocked = false;
     let mut flag2 = false;
     if p.tile_collide {

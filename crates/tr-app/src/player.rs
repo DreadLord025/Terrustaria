@@ -2465,7 +2465,7 @@ pub struct Player {
     /// `Player.bodyFrameCounter` (`Player.cs:1400`, `double`; `:36594`): only
     /// the `legs == 140` walk branch accumulates it (`|velocity.X| * 0.5f`);
     /// every other body arm either zeroes it or leaves it alone.
-    body_frame_counter: f64,
+    pub(crate) body_frame_counter: f64,
     /// `Player.swimTime` (`Player.cs:35756-35762`): the merman/flipper swim
     /// window; `PlayerFrame` decrements it and clears it out of water.
     pub swim_time: i32,
@@ -3293,6 +3293,17 @@ pub struct Player {
     /// (`Player.cs:19319-19334,19361-19384`) rides with the player until the
     /// death pipeline (world_sim) resolves the epitaph text and clears it.
     pub dot_death: Option<DotDeath>,
+    /// `PlayerDeathReason` latched at the killing `Hurt` (`Player.cs:38739`
+    /// `KillMe(damageSource, ..)`): the local death pipeline resolves the
+    /// death text family/variant from it (absent = the DoT `dot_death` path
+    /// or the legacy Slain row). Consumed by the npcs-pass death drain and
+    /// cleared on respawn.
+    pub death_reason: Option<crate::net::PlayerDeathReason>,
+    /// The `PlayerDeathReason` a caller hands the next `Hurt` (the C#
+    /// `damageSource` argument): taken once at the top of `hurt_inner_cooldown`
+    /// and latched into `death_reason` when the hit kills. `None` falls back to
+    /// `ByOther(4)` (Slain), the pre-latch behaviour.
+    pub(crate) next_hurt_reason: Option<crate::net::PlayerDeathReason>,
     /// The luck value + its decay timers (`Player.luck`/`coinLuck`/
     /// `ladyBugLuckTimeLeft`/`torchLuck`/`luckPotion`/`kiteLuckLevel`/…,
     /// `Player.cs:3084-3096` etc.) — `luck.rs`, rebuilt every tick by
@@ -6130,6 +6141,8 @@ impl Player {
             far_placement_range: false,
             regen: RegenState::default(),
             dot_death: None,
+            death_reason: None,
+            next_hurt_reason: None,
             luck_state: LuckState::default(),
             talk_npc_reset: false,
             zones: tr_core::scene::Zones::default(),
@@ -8025,6 +8038,8 @@ impl Player {
         self.breath_cd = 0;
         self.regen = RegenState::default();
         self.dot_death = None;
+        self.death_reason = None;
+        self.next_hurt_reason = None;
         // W4-f30 — the killing-blow source clears on the respawn (the next
         // death latches its own).
         self.death_source_projectile = None;
@@ -10295,6 +10310,14 @@ impl Player {
         cooldown_counter: i32,
         quiet: bool,
     ) -> bool {
+        // The caller's `PlayerDeathReason` (the C# `Hurt(damageSource, ..)`
+        // argument) is consumed once per call so a dodged/swallowed hit never
+        // leaks it into the next one. `None` keeps the legacy Slain row
+        // (`ByOther(4)`).
+        let hurt_reason = self
+            .next_hurt_reason
+            .take()
+            .unwrap_or_else(|| crate::net::PlayerDeathReason::by_other(4));
         // `Player.cs:38551-38554`: the shimmer dodge is the FIRST statement of
         // `Hurt` — before creative god-mode, before the cooldown gate, before
         // the dodge rolls and before the defense reduction. It returns 0.0
@@ -10618,6 +10641,9 @@ impl Player {
                 HurtSource::Projectile(kind) => Some(kind as u16),
                 _ => None,
             };
+            // `Player.cs:38799` — `KillMe(damageSource, ..)` gets the `Hurt`
+            // reason; the local death pipeline (`GetDeathText`) reads it.
+            self.death_reason = Some(hurt_reason);
             // `Player.KillMe`'s `hitDirection` (`:39186`, forwarded to
             // `DropTombstone` `:39326`): `Hurt` passes the same argument it
             // received (`:38938` `KillMe(damageSource, num2, hitDirection,
@@ -10762,6 +10788,8 @@ impl Player {
         // The landing hit keeps `Hurt`'s default `dodgeable = true` — a
         // black-belt dodge eats fall damage in the vanilla (research S1-C-1
         // §1.4). General counter (`Player.cs:25551`'s default).
+        // `PlayerDeathReason.ByOther(0)` — the fall family (`:25551`).
+        self.next_hurt_reason = Some(crate::net::PlayerDeathReason::by_other(0));
         self.hurt_inner(
             amount,
             cx,
@@ -17018,18 +17046,26 @@ impl Player {
                         self.jump -= 1;
                     }
                 }
-            } else if released && self.wet && self.acc_flipper {
+            } else if released
+                && self.wet
+                && self.acc_flipper
+                && (!self.mount.is_active()
+                    || !crate::mount::is_cart(self.mount.kind())
+                    || self.can_jump_again.iter().any(|&c| c)
+                    || self.down_dash_ready())
+            {
                 // W4-c46 — the swim ascent, `Player.cs:20797`/`:20830`/
                 // `:20840-20848`/`:20920-20927`: `flag2 = wet && accFlipper`
-                // arms `flag4` (and `swimTime = 30`) whenever the gate is
-                // entered, INDEPENDENT of `flag3 = !mount.Active || !mount.Cart`
-                // (`flag3` only gates the `(flag2 & flag3)` OR term at `:20830`);
-                // `flag4` makes the `(velocity.Y == 0 | flag4 | sliding | flag)`
-                // arm assign the FULL wet jump statics (`-jumpSpeed`, `jump =
-                // jumpHeight`), and the `!flag2` chain at `:20858` is skipped
-                // (c13249 — a cart mount with flippers still swim-jumps, never
-                // consuming a bottle). The old `vy = -2.0` stand-in had no C#
-                // counterpart (research/03 S9).
+                // enters the gate via `(flag2 & flag3)` (`flag3 = !mount.Active
+                // || !mount.Cart`) OR via any remaining OR term (a bottle /
+                // down-dash, c13249 — the ground/sliding/slime terms are the
+                // preceding arm). Inside the gate `flag4` arms `swimTime = 30`
+                // INDEPENDENT of flag3 and the `(velocity.Y == 0 | flag4 |
+                // sliding | flag)` arm assigns the FULL wet jump statics
+                // (`-jumpSpeed`, `jump = jumpHeight`), while the `!flag2` chain
+                // at `:20858` is skipped — a cart mount with flippers still
+                // swim-jumps and never consumes a bottle. The old `vy = -2.0`
+                // stand-in had no C# counterpart (research/03 S9).
                 if self.swim_time == 0 {
                     self.swim_time = 30;
                 }
@@ -17647,6 +17683,8 @@ impl Player {
                     0.0
                 };
                 let dmg = (20.0 * Self::enemy_damage_multiplier(difficulty)) as i32;
+                // `Player.cs:25403` — `Hurt(PlayerDeathReason.ByOther(5), ..)`.
+                self.next_hurt_reason = Some(crate::net::PlayerDeathReason::by_other(5));
                 self.hurt_inner(
                     dmg,
                     cx,
@@ -17735,6 +17773,8 @@ impl Player {
                 if dmg > 0 {
                     let cx = self.x + self.width * 0.5;
                     // `Player.cs:25533` — the default General counter.
+                    // `Hurt(PlayerDeathReason.ByOther(5), ..)`.
+                    self.next_hurt_reason = Some(crate::net::PlayerDeathReason::by_other(5));
                     self.hurt_inner(
                         dmg,
                         cx,
@@ -18726,6 +18766,16 @@ impl Player {
             && self.owned_projectile_counts.get(866).copied().unwrap_or(0) < 1
         {
             self.shield = 9;
+        }
+        // `Player.cs:36151-36155`: the `PlayerFrame` post-pass clears the
+        // shield of body 93.
+        let armor = crate::render::player_layers::visible_armor_kinds(
+            self,
+            [self.equipped[0], self.equipped[1], self.equipped[2]],
+        );
+        let body = crate::registry::get(armor[1]).map_or(-1, |d| d.body_slot);
+        if body == 93 {
+            self.shield = 0;
         }
     }
 
@@ -19781,34 +19831,57 @@ impl Player {
                 let ry = (self.y + self.vy * 0.5 - 4.0) as i32;
                 let rw = self.width as i32 + 8;
                 let rh = self.body_height() as i32 + 8;
+                let dont_hurt_critters = self.dont_hurt_critters;
                 for (i, npc) in npcs.iter().enumerate() {
-                    // `:21221` - active/dontTakeDamage/friendly gates,
-                    // the aiStyle-112 `ai[2] <= 1` exception, and the
-                    // `noTileCollide || CanHit` line-of-sight test.
+                    // `:21221` + `:20658-20674` — active/dontTakeDamage/
+                    // friendly gates, the aiStyle-112 `ai[2] <= 1` exception,
+                    // and `CanNPCBeHitByPlayerOrPlayerProjectile(npc, null)`:
+                    // `dontHurtCritters` refuses `CountsAsCritter` kinds
+                    // unless the critter can turn hostile.
+                    let hostile_critter = npc.ai_style_override.unwrap_or_else(|| npc.kind.ai_style())
+                        == 3
+                        && crate::npc_ai3_speeds::TURN_CRITTERS.contains(&npc.kind.cs_id());
                     if npc.hp <= 0
                         || npc.dont_take_damage
                         || npc.friendly
                         || (npc.kind.ai_style() == 112 && npc.ai[2] > 1.0)
+                        || (crate::projectile::COUNTS_AS_CRITTER.contains(&npc.kind.cs_id())
+                            && dont_hurt_critters
+                            && !hostile_critter)
                     {
                         continue;
                     }
                     let (nw, nh) = npc.size();
-                    let (nx, ny) = (npc.x as i32, npc.y as i32);
-                    if rx < nx + nw as i32
+                    let (mut nx, mut ny) = (npc.x as i32, npc.y as i32);
+                    let (mut nw_i, mut nh_i) = (nw as i32, nh as i32);
+                    // `:21226-21231` — the type-668 (Deerclops) melee rect:
+                    // `NPC.GetMeleeCollisionData(rectangle, i, ..., ref npcRect)`.
+                    if npc.kind.cs_id() == 668 {
+                        if let Some((r, _, _)) = crate::npc_ai_other::melee_rect(
+                            npc,
+                            (rx as f32, ry as f32, rw as f32, rh as f32),
+                        ) {
+                            nx = r.0 as i32;
+                            ny = r.1 as i32;
+                            nw_i = r.2 as i32;
+                            nh_i = r.3 as i32;
+                        }
+                    }
+                    // `:21232` — `nPC.noTileCollide || CanHit(nPC)`.
+                    if rx < nx + nw_i
                         && rx + rw > nx
-                        && ry < ny + nh as i32
+                        && ry < ny + nh_i
                         && ry + rh > ny
-                        && crate::projectile::can_hit(
-                            world,
-                            rx as f32,
-                            ry as f32,
-                            rw as f32,
-                            rh as f32,
-                            npc.x,
-                            npc.y,
-                            nw as f32,
-                            nh as f32,
-                        )
+                        && (npc.live_no_tile_collide
+                            || crate::world_sim::editing::player_can_hit(
+                                world,
+                                self.x,
+                                self.y,
+                                self.width,
+                                self.height,
+                                self.facing,
+                                npc,
+                            ))
                     {
                         // `:21255-21263` — the damage arm is F2; the state
                         // writes are the window's own:
@@ -26407,6 +26480,8 @@ impl Player {
                     // `Player.cs:27902` passes `hitDirection = 0`, so the lava
                     // hit takes NO knockback (the `hurt_fall`/petrify lane);
                     // `from_x` stays the centre for the dust/dir maths.
+                    // `Player.cs:27902` — `Hurt(PlayerDeathReason.ByOther(2), ..)`.
+                    self.next_hurt_reason = Some(crate::net::PlayerDeathReason::by_other(2));
                     let landed = self.hurt_inner(
                         num79,
                         cx,

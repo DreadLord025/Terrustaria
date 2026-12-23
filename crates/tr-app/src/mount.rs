@@ -4084,8 +4084,8 @@ impl MountState {
     /// `Mount.UseAbility`'s Drill (8) `_abilityActive` write
     /// (`Mount.cs:3330-3355`): `toggleOn: false` clears it (the local
     /// release / the remote 453 gate), `toggleOn: true` sets it (the
-    /// `ItemCheck_HandleMount` press, `Player.cs:52944` — the 453 spawn
-    /// itself is the mining layer's, M2-MOUNT-4).
+    /// `ItemCheck_HandleMount` press, `Player.cs:53608` — the 453 spawn is
+    /// wired in `world_sim/editing.rs`).
     pub(crate) fn set_ability_active(&mut self, value: bool) {
         if self.kind == 8 {
             self.ability_active = value;
@@ -4120,10 +4120,17 @@ impl MountState {
     }
 
     /// `Mount.AbilityCharge` (`Mount.cs:632`) — `charge / chargeMax` as f32;
-    /// the AimAbility eye-glow reads it (the light lane's, dropped here).
+    /// the AimAbility eye-glow reads it in `player_lights::mount_aim_lights`.
     pub(crate) fn ability_charge_ratio(&self) -> f32 {
         self.data()
             .map_or(0.0, |d| self.ability_charge as f32 / d.ability_charge_max as f32)
+    }
+
+    /// `Mount._aiming` (`Mount.cs:5403` sets it in `AimAbility`, `:5353`
+    /// clears it in `ResetHeadPosition`): the live-aim gate the AimAbility
+    /// eye-glow lights read (`player_lights::mount_aim_lights`).
+    pub(crate) fn aiming(&self) -> bool {
+        self.aiming
     }
 
     /// `Mount.ClampToDeadZone` (`Mount.cs:5362-5399`): an aim INSIDE the
@@ -4171,9 +4178,9 @@ impl MountState {
     /// at the ±22.5/±67.5/±112.5 degree thresholds), and set `_flipDraw`
     /// when the facing opposes the velocity. Returns the C#'s bool (the
     /// frame/facing changed). The eye-glow `Lighting.AddLight` heads
-    /// (`:5460-5481`/`:5515-5526`) are the LIGHT lane's — dropped (the
-    /// charge ratio accessor above keeps the seam discoverable). Case 8
-    /// (the Drill diode) is ported by [`Self::aim_ability_drill`].
+    /// (`:5460-5481`/`:5515-5526`) are emitted by
+    /// `player_lights::mount_aim_lights` from the `_aiming` + charge state.
+    /// Case 8 (the Drill diode) is ported by [`Self::aim_ability_drill`].
     /// `facing`/`vx` are the player's direction and X velocity; the caller
     /// writes the returned facing back.
     pub(crate) fn aim_ability(
@@ -4185,57 +4192,72 @@ impl MountState {
     ) -> (bool, i32) {
         self.aiming = true;
         match self.kind {
-            9 | 46 => {
-                let old_frame_extra = self.frame_extra;
-                let old_facing = facing;
-                // `:5410`/`:5492` — the clamped aim's angle in degrees
-                // (`MathHelper.ToDegrees`, a single f32 product — matches the
-                // sibling `aim_ability_scutlix`).
-                let rad = (self.clamp_to_dead_zone(center, target) - center).to_angle();
-                let mut deg = rad.to_degrees();
-                let new_facing;
-                if deg > 90.0 {
-                    new_facing = -1;
-                    deg = 180.0 - deg;
-                } else if deg < -90.0 {
-                    new_facing = -1;
-                    deg = -180.0 - deg;
-                } else {
-                    new_facing = 1;
-                }
-                // `:5425-5432`/`:5507-5514` — the draw flip when the facing
-                // opposes the run.
-                self.flip_draw = (new_facing > 0 && vx < 0.0) || (new_facing < 0 && vx > 0.0);
-                if self.kind == 9 {
-                    // `:5433-5459` — the five bands. `>= 0` folds the lower
-                    // half; the C# leaves the band UNCHANGED past ±112.5
-                    // (unreachable after the >90/<-90 fold, kept verbatim).
-                    if deg >= 0.0 {
-                        if (deg as f64) < 22.5 {
-                            self.frame_extra = 8;
-                        } else if (deg as f64) < 67.5 {
-                            self.frame_extra = 9;
-                        } else if (deg as f64) < 112.5 {
-                            self.frame_extra = 10;
-                        }
-                    } else if (deg as f64) > -22.5 {
-                        self.frame_extra = 8;
-                    } else if (deg as f64) > -67.5 {
-                        self.frame_extra = 7;
-                    } else if (deg as f64) > -112.5 {
-                        self.frame_extra = 6;
-                    }
-                }
-                // Case 46 keeps `_frameExtra` (`:5488-5532` — no band write).
-                let changed = if self.frame_extra == old_frame_extra {
-                    new_facing != old_facing
-                } else {
-                    true
-                };
-                (changed, new_facing)
-            }
+            9 | 46 => self.aim_ability_common(center, target, facing, vx),
             _ => (false, facing),
         }
+    }
+
+    /// Shared `Mount.AimAbility` cases 9/46 body (`Mount.cs:5406-5531`): the
+    /// dead-zone-clamped cursor angle (C# `ToRotation` =
+    /// `(float)Math.Atan2(Y, X)`, `Utils.cs:1721-1724`), the ±90° facing
+    /// fold, the flip-draw rule and the Scutlix 22.5/67.5/112.5° frame
+    /// buckets. Returns `(changed, new_facing)` with the C# change verdict
+    /// (`:5482-5486`/`:5527-5531`). `aim_ability` (9/46) and
+    /// `aim_ability_scutlix` (9) both delegate here.
+    fn aim_ability_common(
+        &mut self,
+        center: Vec2,
+        target: Vec2,
+        facing: i32,
+        vx: f32,
+    ) -> (bool, i32) {
+        let old_frame_extra = self.frame_extra;
+        let old_facing = facing;
+        let rel = self.clamp_to_dead_zone(center, target) - center;
+        // `:5410`/`:5492` — double `Math.Atan2` cast to f32, then
+        // `MathHelper.ToDegrees` (a single f32 product).
+        let rad = (rel.y as f64).atan2(rel.x as f64) as f32;
+        let mut deg = rad.to_degrees();
+        let new_facing;
+        if deg > 90.0 {
+            new_facing = -1;
+            deg = 180.0 - deg;
+        } else if deg < -90.0 {
+            new_facing = -1;
+            deg = -180.0 - deg;
+        } else {
+            new_facing = 1;
+        }
+        // `:5425-5432`/`:5507-5514` — the draw flip when the facing
+        // opposes the run.
+        self.flip_draw = (new_facing > 0 && vx < 0.0) || (new_facing < 0 && vx > 0.0);
+        if self.kind == 9 {
+            // `:5433-5459` — the five bands. `>= 0` folds the lower
+            // half; the C# leaves the band UNCHANGED past ±112.5
+            // (unreachable after the >90/<-90 fold, kept verbatim).
+            if deg >= 0.0 {
+                if (deg as f64) < 22.5 {
+                    self.frame_extra = 8;
+                } else if (deg as f64) < 67.5 {
+                    self.frame_extra = 9;
+                } else if (deg as f64) < 112.5 {
+                    self.frame_extra = 10;
+                }
+            } else if (deg as f64) > -22.5 {
+                self.frame_extra = 8;
+            } else if (deg as f64) > -67.5 {
+                self.frame_extra = 7;
+            } else if (deg as f64) > -112.5 {
+                self.frame_extra = 6;
+            }
+        }
+        // Case 46 keeps `_frameExtra` (`:5488-5532` — no band write).
+        let changed = if self.frame_extra == old_frame_extra {
+            new_facing != old_facing
+        } else {
+            true
+        };
+        (changed, new_facing)
     }
     /// `Mount.StopAbilityCharge` (`Mount.cs:2934-2943`): types 9/46 clear
     /// the charging flag and re-arm the row's cooldown + duration (the fire
@@ -4284,9 +4306,9 @@ impl MountState {
     /// the `_frameExtra` bucket (8 level / 9,10 up / 7,6 down, the 22.5° /
     /// 67.5° / 112.5° gates). Returns the C#'s `bool` — true when the
     /// frame or the facing changed (`:5482-5486`). The eye-glow light
-    /// (`:5460-5481`, `Lighting.AddLight` per eye while the charge > 0)
-    /// is the light layer's — skipped. W4-d8 DOC-SWEEP (4): the 441/453
-    /// crosshair's local + remote aim calls (`Projectile.cs:30648`/
+    /// (`:5460-5481`, `Lighting.AddLight` per eye while the charge > 0) is
+    /// emitted by `player_lights::mount_aim_lights`. W4-d8 DOC-SWEEP (4):
+    /// the 441/453 crosshair's local + remote aim calls (`Projectile.cs:30648`/
     /// `:30669`) reach this; the Drill (8) half writes the unported
     /// `DrillMountData` diode rotation (`:5533-5562`, M2-MOUNT-4) and
     /// folds out with it.
@@ -4302,45 +4324,9 @@ impl MountState {
         if self.kind != 9 {
             return false; // `:5563-5564` — the default arm
         }
-        let old_frame = self.frame_extra;
-        let old_facing = *facing;
-        // `:5410` — the clamped cursor's angle in DEGREES.
-        let clamped = self.clamp_to_dead_zone(center, mouse);
-        let mut deg = (clamped - center).y.atan2((clamped - center).x).to_degrees();
-        // `:5411-5424` — the ±90° facing fold.
-        if deg > 90.0 {
-            *facing = -1;
-            deg = 180.0 - deg;
-        } else if deg < -90.0 {
-            *facing = -1;
-            deg = -180.0 - deg;
-        } else {
-            *facing = 1;
-        }
-        // `:5425-5432` — the flip-draw: facing against the velocity sign.
-        self.flip_draw = (*facing > 0 && vx < 0.0) || (*facing < 0 && vx > 0.0);
-        // `:5433-5459` — the frame buckets. The C# compares the f32
-        // degree value against the widened doubles (22.5 / 67.5 / 112.5).
-        if deg >= 0.0 {
-            if (deg as f64) < 22.5 {
-                self.frame_extra = 8;
-            } else if (deg as f64) < 67.5 {
-                self.frame_extra = 9;
-            } else if (deg as f64) < 112.5 {
-                self.frame_extra = 10;
-            }
-        } else if (deg as f64) > -22.5 {
-            self.frame_extra = 8;
-        } else if (deg as f64) > -67.5 {
-            self.frame_extra = 7;
-        } else if (deg as f64) > -112.5 {
-            self.frame_extra = 6;
-        }
-        // `:5482-5486` — the change verdict.
-        if self.frame_extra == old_frame {
-            return *facing != old_facing;
-        }
-        true
+        let (changed, new_facing) = self.aim_ability_common(center, mouse, *facing, vx);
+        *facing = new_facing;
+        changed
     }
 
     /// `Mount.UseAbility`'s Scutlix (9) half (`Mount.cs:3271-3303`) — the
@@ -4440,13 +4426,13 @@ impl MountState {
     /// case always does, `:5561`). The `_aiming = true` head (`:5403`) is
     /// the switch's, shared with the Scutlix aim. Zero draws.
     pub(crate) fn aim_ability_drill(&mut self, center: Vec2, mouse: Vec2) -> bool {
-        self.aiming = true; // `:5337`
+        self.aiming = true; // `:5403`
         if self.kind != 8 {
-            return false; // `:5496-5497` — the default arm
+            return false; // `:5563-5564` — the default arm
         }
         // `:5535-5542` — the clamped cursor's angle, wrapped to [0, 2π).
         let v = self.clamp_to_dead_zone(center, mouse) - center;
-        let mut target = v.y.atan2(v.x);
+        let mut target = (v.y as f64).atan2(v.x as f64) as f32;
         if target < 0.0 {
             target += std::f32::consts::PI * 2.0;
         }
@@ -4882,7 +4868,7 @@ mod tests {
             .use_ability_drill(player_pos, mouse, true, true)
             .expect("the press spawns the crosshair");
         assert_eq!(spawn, (1200.0, 500.0, 220.0, 42.0), "x, y, ai0, ai1");
-        assert!(m.ability_active(), "the flag sets (`:3329`)");
+        assert!(m.ability_active(), "the flag sets (`:3347`)");
         // A second press while active spawns nothing (`:3337` gate).
         assert!(m.use_ability_drill(player_pos, mouse, true, true).is_none());
         // The release clears the flag, no spawn (`:3333-3336`).

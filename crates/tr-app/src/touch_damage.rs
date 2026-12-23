@@ -274,6 +274,8 @@ pub fn apply_touch_damage(
         // `hitDirection: 0` (`Player.cs:29223`) — `knock_back = false` kills
         // `Hurt`'s 4.5/-3.5 pop (`:38898-38903`) and the ±1 hurt-dust
         // direction (`:38909-38933`), keeping the tile hit in place.
+        // `Player.cs:29223`: `Hurt(PlayerDeathReason.ByOther(3), ..)`.
+        player.next_hurt_reason = Some(crate::net::PlayerDeathReason::by_other(3));
         outcome.damaged = player.hurt_inner(
             dmg,
             cx,

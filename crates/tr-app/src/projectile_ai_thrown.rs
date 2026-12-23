@@ -605,6 +605,7 @@ fn card_frame_machine(p: &mut Projectile) {
 /// instead (`HandleMovement`'s 1024 arm `:18303-18318`); the `Shimmer()`
 /// bounce arm (`:22424`, the card is in the type list) is the shimmer
 /// layer's documented skip.
+#[allow(dead_code)] // witness-test entry; the live dispatch calls target_sticker_step_dusted
 pub(crate) fn target_sticker_step(
     p: &mut Projectile,
     world: &World,
@@ -651,7 +652,7 @@ fn target_sticker_step_core(
         BLOOD_BUTCHERER,
     };
     let card = p.kind == DEAD_CELLS_KILLING_DECK_CARD;
-    // `:40564-40576` — the alpha fade: `num = 25`, the 614 reads 63.
+    // `:41240-41252` — the alpha fade: `num = 25`, the 614 reads 63.
     let num = if p.kind == STARDUST_CELL_MINION_SHOT { 63 } else { 25 };
     if p.alpha > 0 {
         p.alpha -= num;
@@ -661,7 +662,7 @@ fn target_sticker_step_core(
     }
     if p.ai[0] == 0.0 {
         if card {
-            // `:40579-40589` — the flight frame machine.
+            // `:41255-41267` — the flight frame machine.
             card_frame_machine(p);
         }
         if p.kind == STARDUST_CELL_MINION_SHOT {
@@ -1254,7 +1255,7 @@ pub(crate) fn bee_step(p: &mut Projectile, world: &World, npcs: &[Npc]) {
 /// `StatusNPC`'s thrown-consumable debuffs, called on a landed hit
 /// (`Projectile.cs:13580`). The explicit rolls stay in C# order on the pass's
 /// stream. The bone javelin's Daybroken is gated on `ai[1] == npc_idx` (the
-/// stick pin, `:11335`) — the pool sets the pin BEFORE this call (the
+/// stick pin, `:11272`) - the pool sets the pin BEFORE this call (the
 /// `:13210-13217` stick runs ahead of `StatusNPC`).
 pub(crate) fn thrown_on_hit(p: &Projectile, npc: &mut Npc, npc_idx: u16, rng: &mut dyn DropRng) {
     // `:11251-11253` - the Ale (669): 1/20 Confused (31) for `60 * Next(2,6)`
@@ -1263,25 +1264,25 @@ pub(crate) fn thrown_on_hit(p: &Projectile, npc: &mut Npc, npc_idx: u16, rng: &m
     if p.kind == ALE && rng.next_range(0, 20) == 0 {
         npc.buffs.add_buff(31, 60 * rng.next_range(2, 6));
     }
-    // `:11628-11634` — the poisoned knife (54): 1/2 Poisoned 600.
+    // `:11566-11572` - the poisoned knife (54): 1/2 Poisoned 600.
     if p.kind == POISONED_KNIFE && rng.next_range(0, 2) == 0 {
         npc.buffs.add_buff(20, 600);
     }
-    // `:11506-11509` — the molotov (399) + the greek fires (400-402):
+    // `:11444-11447` - the molotov (399) + the greek fires (400-402):
     // OnFire `60 * Next(3,7)`.
     if matches!(p.kind, MOLOTOV_COCKTAIL | MOLOTOV_FIRE_1 | MOLOTOV_FIRE_2 | MOLOTOV_FIRE_3) {
         npc.buffs.add_buff(24, 60 * rng.next_range(3, 7));
     }
-    // `:11335-11338` — the bone javelin (598): Daybroken 900 when pinned to
+    // `:11272-11275` - the bone javelin (598): Daybroken 900 when pinned to
     // this NPC (`ai[1] == i`).
     if p.kind == BONE_JAVELIN && p.ai[1] == npc_idx as f32 {
         npc.buffs.add_buff(169, 900);
     }
     // W4-d12 F1 — the rest of the 113 census' pin-gated debuffs, in the C#
-    // StatusNPC order: the Daybreak's Daybreak 300 (`:11339-11342`), the
-    // Tentacle Spike's TentacleSpike 540 (`:11343-11346`), the Blood
-    // Butcherer's BloodButcherer 540 (`:11347-11350`), the Stardust Cell's
-    // StardustMinionBleed 900 (`:11375-11378`). All unconditional (no roll).
+    // StatusNPC order: the Daybreak's Daybreak 300 (`:11276-11279`), the
+    // Tentacle Spike's TentacleSpike 540 (`:11280-11283`), the Blood
+    // Butcherer's BloodButcherer 540 (`:11284-11287`), the Stardust Cell's
+    // StardustMinionBleed 900 (`:11312-11315`). All unconditional (no roll).
     use crate::projectile::{
         BLOOD_BUTCHERER, DAYBREAK, STARDUST_CELL_MINION_SHOT, TENTACLE_SPIKE,
     };
@@ -1299,7 +1300,7 @@ pub(crate) fn thrown_on_hit(p: &Projectile, npc: &mut Npc, npc_idx: u16, rng: &m
     }
 }
 
-/// The water bottles' splash conversion — `Kill()`'s `:77629-77645` arm:
+/// The water bottles' splash conversion - `Kill()`'s `:79368-79384` arm:
 /// `WorldGen.Convert(centerTile, conversionType, 4)` (the size-4 overload
 /// `WorldGen.cs:55067-55083`, the Manhattan<6 diamond). The holy water
 /// hallow (type 2), the unholy water corruption (type 1), the blood water
@@ -1316,7 +1317,7 @@ pub(crate) fn water_death(
     world: &mut World,
     rng: &mut dyn tr_core::loot::DropRng,
 ) {
-    // `:77631-77632` — the centre tile (`(position + width/2) / 16`).
+    // `:79370-79371` - the centre tile (`(position + width/2) / 16`).
     let i = (p.pos.x + p.w * 0.5) as i32 / 16;
     let j = (p.pos.y + p.h * 0.5) as i32 / 16;
     // The live `UpdateProjectiles` stream IS `WorldGen.genRand`
@@ -1332,7 +1333,7 @@ pub(crate) fn water_death(
         }
     };
     if p.kind == HOLY_WATER {
-        // `:77635` — `WorldGen.Convert(i2, j, 2, 4)`: the C3 walk + cell.
+        // `:79374` - `WorldGen.Convert(i2, j, 2, 4)`: the C3 walk + cell.
         tr_core::spread::convert_sized_hallow_rng(world, i, j, 4, gen_rng);
         return;
     }

@@ -1,20 +1,20 @@
 //! The quick-stack-all engine — a 1:1 port of `Terraria/GameContent/QuickStacking.cs`
-//! (1.4.5.8) behind the inventory's quick-stack button (`Main.cs:41833-41868`,
-//! site `:41849`) and `Player.QuickStackAllChests` (`Player.cs:23183-23189`).
+//! (1.4.5.8) behind the inventory's quick-stack button (`Main.cs:42930-42966`,
+//! site `:42945`) and `Player.QuickStackAllChests` (`Player.cs:23353-23360`).
 //!
 //! W4-g50 RE-PROBE CONSTANTS-COPY of W4-g21 batch 3 (`c07c1eb95`,
 //! `origin/task/W4-g21-sounds-main-1` `crates/tr-app/src/quick_stack.rs`,
 //! tip lineage 7da02f439): the engine below is copied verbatim — KEEP-ONE at
 //! the union merge (g21's copy is the survivor). The net entry this lane
 //! adds is `quick_stack_net_source` (the `ReadNetInventory` scratch shape,
-//! `QuickStacking.cs:308-321`): the host's `85` arm reads the sender's slot
+//! `QuickStacking.cs:310-323`): the host's `85` arm reads the sender's slot
 //! list, snapshots those slots from the `5`-fed inventory copy and runs
 //! `transfer` + a slot-wise restore (`RestoreToPlayer`'s `netMode == 2`
-//! arm re-sends one `5` per slot, `:353-356`).
+//! arm re-sends one `5` per slot, `:356-359`).
 //!
 //! Structure mirrors the source: [`pack_quick_stackable_items`] is
-//! `PackQuickStackableItems` (`:377-402`), [`transfer`] is `Transfer`
-//! (`:404-459`) with the `DestinationHelper` metrics (`:14-98`) and the
+//! `PackQuickStackableItems` (`:379-404`), [`transfer`] is `Transfer`
+//! (`:406-461`) with the `DestinationHelper` metrics (`:14-98`) and the
 //! `MatchingItemTypeDestinationList` first-free-slot lookup (`:100-185`).
 //! The C# `QuickStackToNearbyInventories` (`:232-236`) is the banks-then-chests
 //! entry; the port keeps its two halves as [`quick_stack_to_nearby_banks`] and
@@ -24,13 +24,13 @@
 //! Faithfulness notes (W4-g21 batch 3):
 //! * The C# `SourceInventory` holds live `Item` references; the port snapshots
 //!   the source slots into a Vec and writes them back in `RestoreToPlayer`
-//!   (`:343-363`) — behaviour-identical because the transfer only mutates the
+//!   (`:345-365`) — behaviour-identical because the transfer only mutates the
 //!   snapshot and the destinations, never the source slots in place.
 //! * `Chest.VisualizeChestTransfer` / `IndicateBlockedChest` /
 //!   `ItemSlot.IndicateBlockedSlot` are the particle/pulse visuals
 //!   (`Chest.cs:318-339/:3582`, `ItemSlot.cs:555-558`) — the port has no
 //!   ItemTransfer particle system, so they are no-ops (docs/ANALYSIS.md).
-//! * The net arms (`SendQuickStackToNearbyChests` `:287-297`, `SyncSlot`
+//! * The net arms (`SendQuickStackToNearbyChests` `:289-299`, `SyncSlot`
 //!   `:91-97`, `RestoreToPlayer`'s `SendData(5)`) are single-player no-ops.
 //! * `GetBanksInRangeOf`'s projectile-bank half (`NearbyChests.cs:33-58`, the
 //!   Money Trough 525/960 + Void Lens 734) rides the unported interactive
@@ -44,7 +44,7 @@
 //! Verified by `git diff` g21-HEAD ↔ g50-tip: the engine body and all 6
 //! `w4_g21_*` witnesses are byte-identical; g50's ONLY deltas are the net
 //! extensions — the `pub(crate)` widenings (`SourceSlot`/`Dest`/`transfer`),
-//! the `Dest.changed` SyncSlot ledger + its two `push` sites (`:537`/`:565`)
+//! the `Dest.changed` SyncSlot ledger + its two `push` sites (`:540`/`:567`)
 //! + the `chest_index`/`changed_slots` accessors, and three
 //! `#[allow(dead_code)]` attrs. UNION RULE: keep THIS engine body + g21's
 //! witnesses (dedupe g50's identical copies), graft g50's net-extension
@@ -72,12 +72,17 @@ fn is_air(s: &ItemSlot) -> bool {
     s.kind == 0 || s.count == 0
 }
 
-/// One source slot: its vanilla inventory index (grid 0..50, coins 50..54,
-/// ammo 54..58, void vault 58+) and the item snapshot.
+/// `PlayerItemSlotID.Bank4_0` (`PlayerItemSlotID.cs:185` = 700, the sum of the
+/// preceding `AllocateSlots` rows): the first void-vault slot id.
+pub(crate) const BANK4_0: usize = 700;
+
+/// One source slot: its vanilla `PlayerItemSlotID` slot id (grid 0..50, coins
+/// 50..54, ammo 54..58, void vault `Bank4_0 + j` = 700 + j) and the item
+/// snapshot.
 #[derive(Clone, Copy)]
 pub(crate) struct SourceSlot {
-    /// The `PlayerItemSlotID.SlotReference.SlotId` — the port keeps the vanilla
-    /// grid/coin/ammo numbering; the void vault rows start at 58.
+    /// The `PlayerItemSlotID.SlotReference.SlotId` — the vanilla
+    /// grid/coin/ammo numbering; the void vault rows start at `Bank4_0` (700).
     pub(crate) slot_id: usize,
     pub(crate) item: ItemSlot,
     /// `SourceInventory.transferBlocked[i]` (`:195`).
@@ -100,14 +105,14 @@ pub(crate) struct Dest<'a> {
     /// `ChestIndex` (`:36-43`) — the world-chest store index (banks assert).
     chest_index: i32,
     /// W4-g50 net extension: the slots `FillStack`/`InsertIntoFreeSlot`
-    /// touched — the C# fires `SyncSlot(slot)` at each write (`:537`/`:565`,
+    /// touched — the C# fires `SyncSlot(slot)` at each write (`:540`/`:567`,
     /// the `SendData(32)` seam); the host arm replays them after the walk.
     changed: Vec<usize>,
 }
 
 impl<'a> Dest<'a> {
     /// `Reset` (`:49-64`) + the `BuildDestinationMetricsAndStackItems` free-slot
-    /// and category-score pre-pass (`:476-484`).
+    /// and category-score pre-pass (`:476-486`).
     pub(crate) fn new(slots: &'a mut [ItemSlot], locked: bool, position: (f32, f32), chest_index: i32) -> Self {
         let item_count = slots.len();
         let mut free_slots = Vec::new();
@@ -166,10 +171,13 @@ impl<'a> Dest<'a> {
     }
 }
 
-/// `QuickStacking.PackQuickStackableItems` (`:377-387`) +
-/// `AddQuickStackableItems` (`:389-402`): the storage rows 10..50 (the C#
+/// `QuickStacking.PackQuickStackableItems` (`:379-389`) +
+/// `AddQuickStackableItems` (`:391-404`): the storage rows 10..50 (the C#
 /// `Inventory0 + 10`, 40 slots), then the void vault when `includeVoidBag` and
-/// `useVoidBag`. Only non-air, non-favorited, non-coin stacks pack.
+/// `useVoidBag`. Only non-air, non-favorited, non-coin stacks pack. The vault
+/// rows carry the vanilla `PlayerItemSlotID.Bank4_0 + j` slot ids (700 + j,
+/// `:386`), so the favorite predicate sees the same id space as C#
+/// `item.favorited` (`:397`).
 fn pack_quick_stackable_items(
     grid: &[ItemSlot; crate::item::INV],
     vault: Option<&[ItemSlot]>,
@@ -184,8 +192,9 @@ fn pack_quick_stackable_items(
     }
     if let Some(v) = vault {
         for (j, &s) in v.iter().enumerate() {
-            if !is_air(&s) && !fav(58 + j) && !is_coin(s.kind) {
-                out.push(SourceSlot { slot_id: 58 + j, item: s, blocked: false });
+            let slot_id = BANK4_0 + j;
+            if !is_air(&s) && !fav(slot_id) && !is_coin(s.kind) {
+                out.push(SourceSlot { slot_id, item: s, blocked: false });
             }
         }
     }
@@ -196,7 +205,7 @@ fn is_coin(kind: u16) -> bool {
     matches!(kind, 71 | 72 | 73 | 74)
 }
 
-/// `QuickStacking.FillStack` (`:526-539`): merge the source into a partial
+/// `QuickStacking.FillStack` (`:528-541`): merge the source into a partial
 /// destination stack up to its maxStack; the source turns to air at 0.
 fn fill_stack(src: &mut ItemSlot, dest: &mut ItemSlot) {
     let max = crate::registry::max_stack(dest.kind);
@@ -208,7 +217,7 @@ fn fill_stack(src: &mut ItemSlot, dest: &mut ItemSlot) {
     }
 }
 
-/// `QuickStacking.Consolidate` (`:541-558`): fold every later same-type source
+/// `QuickStacking.Consolidate` (`:543-560`): fold every later same-type source
 /// stack into source `i` up to its maxStack.
 fn consolidate(source: &mut [SourceSlot], i: usize) {
     let max = crate::registry::max_stack(source[i].item.kind);
@@ -224,15 +233,15 @@ fn consolidate(source: &mut [SourceSlot], i: usize) {
     }
 }
 
-/// `QuickStacking.InsertIntoFreeSlot` (`:560-566`): swap the source whole into
+/// `QuickStacking.InsertIntoFreeSlot` (`:562-568`): swap the source whole into
 /// the destination's next free slot.
 fn insert_into_free_slot(src: &mut ItemSlot, dest: &mut Dest<'_>) {
     let n = dest.consume_free();
     std::mem::swap(src, &mut dest.slots[n]);
-    dest.changed.push(n); // `dest.SyncSlot(num)` (`:565`)
+    dest.changed.push(n); // `dest.SyncSlot(num)` (`:567`)
 }
 
-/// `QuickStacking.BuildDestinationMetricsAndStackItems` (`:474-509`): for each
+/// `QuickStacking.BuildDestinationMetricsAndStackItems` (`:476-511`): for each
 /// occupied destination slot, merge every same-type source stack into it (a
 /// locked destination blocks the source instead); the destination joins the
 /// type's matching list when it still has free slots.
@@ -259,12 +268,12 @@ fn build_metrics_and_stack(
             let max = crate::registry::max_stack(dest.slots[i].kind);
             if can_stack(&source[j].item, &dest.slots[i]) && dest.slots[i].count < max {
                 fill_stack(&mut source[j].item, &mut dest.slots[i]);
-                dest.changed.push(i); // `FillStack`'s `dest.SyncSlot(slotIndex)` (`:537`)
+                dest.changed.push(i); // `FillStack`'s `dest.SyncSlot(slotIndex)` (`:540`)
                 if is_air(&source[j].item) {
                     continue;
                 }
             }
-            // `destinationsForItemTypes.Add(item.type, dest)` (`:506`) — the
+            // `destinationsForItemTypes.Add(item.type, dest)` (`:508`) — the
             // list dedupes by destination (`MatchingItemTypeDestinationList.Add`,
             // `:141-152`); the port keeps `(type, dest_idx)` pairs unique.
             if !matching.iter().any(|&(t, d)| t == dest_kind && d == dest_idx) {
@@ -285,7 +294,7 @@ fn lookup_matching(matching: &[(u16, usize)], kind: u16, dests: &[Dest<'_>]) -> 
         .find(|&d| dests[d].has_free())
 }
 
-/// `QuickStacking.TryGetBestDestinationForCategory` (`:511-524`): the free-slot
+/// `QuickStacking.TryGetBestDestinationForCategory` (`:513-526`): the free-slot
 /// destination with the highest score for the category (strict `>` keeps the
 /// first on ties).
 fn best_for_category(c: usize, dests: &[Dest<'_>]) -> Option<usize> {
@@ -304,9 +313,9 @@ fn best_for_category(c: usize, dests: &[Dest<'_>]) -> Option<usize> {
     best
 }
 
-/// `QuickStacking.Transfer` (`:404-459`): the matching-type merge pass, then the
+/// `QuickStacking.Transfer` (`:406-461`): the matching-type merge pass, then the
 /// smart-stack category pass. Returns the blocked world-chest indices
-/// (`_blockedChests`, `:450-458`).
+/// (`_blockedChests`, `:452-460`).
 pub(crate) fn transfer(source: &mut [SourceSlot], dests: &mut [Dest<'_>], smart_stack: bool) -> Vec<i32> {
     let mut matching: Vec<(u16, usize)> = Vec::new();
     for (d, dest) in dests.iter_mut().enumerate() {
@@ -314,7 +323,7 @@ pub(crate) fn transfer(source: &mut [SourceSlot], dests: &mut [Dest<'_>], smart_
             build_metrics_and_stack(source, dest, &mut matching, d);
         }
     }
-    // The matching-type pass (`:421-429`).
+    // The matching-type pass (`:423-431`).
     for i in 0..source.len() {
         if !is_air(&source[i].item) {
             if let Some(d) = lookup_matching(&matching, source[i].item.kind, dests) {
@@ -323,7 +332,7 @@ pub(crate) fn transfer(source: &mut [SourceSlot], dests: &mut [Dest<'_>], smart_
             }
         }
     }
-    // The smart-stack pass (`:430-449`).
+    // The smart-stack pass (`:432-451`).
     if smart_stack {
         for j in 0..source.len() {
             if !is_air(&source[j].item) && !source[j].blocked {
@@ -346,9 +355,10 @@ pub(crate) fn transfer(source: &mut [SourceSlot], dests: &mut [Dest<'_>], smart_
         .collect()
 }
 
-/// `QuickStacking.RestoreToPlayer` (`:343-363`): write every source snapshot
+/// `QuickStacking.RestoreToPlayer` (`:345-365`): write every source snapshot
 /// back to its slot (the blocked ones too — the C# restores them and pulses
-/// the slot red, `ItemSlot.IndicateBlockedSlot`).
+/// the slot red, `ItemSlot.IndicateBlockedSlot`). Grid rows restore in place;
+/// void-vault rows carry the vanilla `Bank4_0 + j` id (`700 + j`).
 fn restore_to_player(
     source: &[SourceSlot],
     grid: &mut [ItemSlot; crate::item::INV],
@@ -357,11 +367,17 @@ fn restore_to_player(
     for s in source {
         if s.slot_id < 50 {
             grid[s.slot_id] = s.item;
-        } else if let Some(v) = vault.as_deref_mut() {
-            let j = s.slot_id - 58;
-            if j < v.len() {
-                v[j] = s.item;
+        } else if s.slot_id >= BANK4_0 {
+            if let Some(v) = vault.as_deref_mut() {
+                let j = s.slot_id - BANK4_0;
+                if j < v.len() {
+                    v[j] = s.item;
+                } else {
+                    debug_assert!(false, "void-vault slot id {} out of range", s.slot_id);
+                }
             }
+        } else {
+            debug_assert!(false, "unexpected source slot id {}", s.slot_id);
         }
     }
 }
@@ -371,8 +387,12 @@ fn restore_to_player(
 pub(crate) struct QuickStackInput<'a> {
     pub grid: &'a mut [ItemSlot; crate::item::INV],
     /// The void vault (`Player.bank4`) when `useVoidBag` — packed as source and
-    /// restored, never a destination.
+    /// restored, never a destination. Its rows carry the vanilla
+    /// `PlayerItemSlotID.Bank4_0 + j` ids (700 + j), so [`Self::fav`] must
+    /// answer them (the caller's vault favorites).
     pub vault: Option<&'a mut [ItemSlot]>,
+    /// The favorite predicate keyed by the vanilla slot id: grid 0..58, void
+    /// vault `Bank4_0 + j` (700 + j).
     pub fav: &'a dyn Fn(usize) -> bool,
     /// `(slots, locked, centre, store_index)` per in-range world chest, in
     /// `Main.chest[]` order (`NearbyChests.GetChestsInRangeOf`, `:10-31`).
@@ -380,7 +400,7 @@ pub(crate) struct QuickStackInput<'a> {
     pub smart_stack: bool,
 }
 
-/// `QuickStacking.QuickStackToNearbyChests` (`:251-266`, the single-player
+/// `QuickStacking.QuickStackToNearbyChests` (`:252-268`, the single-player
 /// `Transfer` + `RestoreToPlayer` arm): pack the storage rows (+ void vault),
 /// transfer into the in-range chests, restore the leftovers. Returns the
 /// blocked chest indices (the `IndicateBlockedChest` particle is a no-op).
@@ -397,7 +417,7 @@ pub(crate) fn quick_stack_to_nearby_chests(input: QuickStackInput<'_>) -> Vec<i3
     blocked
 }
 
-/// `QuickStacking.QuickStackToNearbyBanks` (`:238-249`): MoveCoins into each
+/// `QuickStacking.QuickStackToNearbyBanks` (`:238-250`): MoveCoins into each
 /// in-range bank, then pack the storage rows (NO void vault) and transfer into
 /// the banks (never smart-stacked, never locked). The `MoveCoins` pre-pass is
 /// the caller's (it owns the audio/rng); this fn runs the item transfer.
@@ -416,8 +436,8 @@ pub(crate) fn quick_stack_to_nearby_banks(
     restore_to_player(&source, grid, None);
 }
 
-/// `Player.Settings.CycleQuickStackMode` (`Player.cs:374-377`): the
-/// QuickStack ↔ SmartStack toggle (the right-click arm, `Main.cs:41854`).
+/// `Player.Settings.CycleQuickStackMode` (`Player.cs:370-373`): the
+/// QuickStack ↔ SmartStack toggle (the right-click arm, `Main.cs:42948-42954`).
 #[allow(dead_code)] // g21's button lane owns the caller
 pub(crate) fn cycle_quick_stack_mode(mode: i32) -> i32 {
     if mode == 0 { 1 } else { 0 }
@@ -493,7 +513,7 @@ mod tests {
     }
 
     /// A locked destination blocks the matching source (the C# sets
-    /// `transferBlocked` on both, `:492-497`).
+    /// `transferBlocked` on both, `:494-499`).
     #[test]
     fn w4_g21_locked_chest_blocks_the_matching_source() {
         let mut grid = [EMPTY_SLOT; crate::item::INV];
@@ -511,7 +531,7 @@ mod tests {
         assert_eq!(chest[0].count, 10, "nothing merged into the locked chest");
     }
 
-    /// Favorited and coin stacks never pack (`AddQuickStackableItems`, `:395`).
+    /// Favorited and coin stacks never pack (`AddQuickStackableItems`, `:397`).
     #[test]
     fn w4_g21_favorited_and_coin_stacks_never_pack() {
         let mut grid = [EMPTY_SLOT; crate::item::INV];
@@ -538,8 +558,8 @@ mod tests {
         assert_eq!(cycle_quick_stack_mode(1), 0);
     }
 
-    /// The overflow arm: a partial merge (`FillStack`, `:526-539`) leaves a
-    /// remainder, and `InsertIntoFreeSlot` (`:560-566`) puts the whole leftover
+    /// The overflow arm: a partial merge (`FillStack`, `:528-541`) leaves a
+    /// remainder, and `InsertIntoFreeSlot` (`:562-568`) puts the whole leftover
     /// stack into the destination's next free slot.
     #[test]
     fn w4_g21_transfer_overflow_takes_the_free_slot() {
@@ -562,7 +582,7 @@ mod tests {
     }
 
     /// The smart-stack pass alone: a type the chest does not hold reaches a free
-    /// slot through `TryGetBestDestinationForCategory` (`:511-524`). Dirt and
+    /// slot through `TryGetBestDestinationForCategory` (`:513-526`). Dirt and
     /// stone are both `Last - Tiles (Common), Walls`, so the stone score routes
     /// the source even though no stone stack exists to merge into.
     #[test]
@@ -583,7 +603,7 @@ mod tests {
         assert!(is_air(&grid[10]));
     }
 
-    /// `Consolidate` (`:541-558`) with a live item: two source wood stacks, the
+    /// `Consolidate` (`:543-560`) with a live item: two source wood stacks, the
     /// partial merge drains only one of them, and the later stack folds into the
     /// first before `InsertIntoFreeSlot` moves the combined count.
     #[test]
@@ -606,5 +626,43 @@ mod tests {
         assert_eq!(chest[1].count, 79, "both source stacks consolidated into one");
         assert!(is_air(&grid[10]), "the source drained");
         assert!(is_air(&grid[11]), "the second source drained");
+    }
+
+    /// `PackQuickStackableItems` (`QuickStacking.cs:386`) packs the void vault
+    /// under the vanilla `PlayerItemSlotID.Bank4_0` (700) ids, not 58.
+    #[test]
+    fn void_vault_rows_use_vanilla_bank4_slot_ids() {
+        let grid = [EMPTY_SLOT; crate::item::INV];
+        let mut vault = [EMPTY_SLOT; 3];
+        vault[1] = slot(9, 50);
+        let packed = pack_quick_stackable_items(&grid, Some(&vault[..]), &|_| false);
+        assert_eq!(packed.len(), 1);
+        assert_eq!(BANK4_0, 700, "PlayerItemSlotID.Bank4_0 (:185)");
+        assert_eq!(packed[0].slot_id, 701, "vault[1] is Bank4_0 + 1");
+    }
+
+    /// A starred void-bag item is skipped (`item.favorited`, `:397`) and the
+    /// un-favorited vault rows restore back into their own vault index.
+    #[test]
+    fn favorited_void_vault_item_is_not_packed_and_others_restore() {
+        let mut grid = [EMPTY_SLOT; crate::item::INV];
+        let mut vault = [EMPTY_SLOT; 3];
+        vault[0] = slot(9, 50); // starred vault wood
+        vault[1] = slot(2, 30); // vault stone (chest holds stone)
+        vault[2] = slot(3, 99); // vault stone block (no destination)
+        let mut chest = [slot(2, 10), EMPTY_SLOT, EMPTY_SLOT];
+        quick_stack_to_nearby_chests(QuickStackInput {
+            grid: &mut grid,
+            vault: Some(&mut vault[..]),
+            fav: &|i| i == BANK4_0, // the caller maps stars to Bank4_0 + j
+            chests: vec![(&mut chest[..], false, (0.0, 0.0), 0)],
+            smart_stack: false,
+        });
+        assert_eq!(vault[0].count, 50, "the starred vault wood stayed");
+        assert!(is_air(&vault[1]), "the vault stone transferred");
+        assert_eq!(chest[0].count, 40, "the stone merged into the chest stack");
+        assert_eq!(vault[2].kind, 3, "the unreachable block restored to vault[2]");
+        assert_eq!(vault[2].count, 99);
+        assert!(grid.iter().all(is_air), "the grid was untouched");
     }
 }

@@ -37,13 +37,13 @@
 //!
 //! Shape: the machines are pure functions over a small
 //! [`FrameState`]/[`FrameInput`] pair, dispatched by `NpcKind` in
-//! `npc.rs::find_frame_inner` (`npc.rs:23308-23320`) via
-//! `Npc::find_frame_wave_mid1` (`npc.rs:23713`);
+//! `npc.rs::find_frame_unwired_waves` (`npc.rs:24437-24447`) via
+//! `Npc::find_frame_wave_mid1` (`npc.rs:24855`);
 //! [`find_frame_kind_for_cs_id`] is a test-only helper with no production
 //! caller. All eleven kinds are in `NpcKind` and dispatched today, so the
 //! machines are LIVE — the old "stream-inert until the roster wave adds the
 //! kinds" note was false. The 157 Arapaima is dispatched earlier by the
-//! style-16 group (`npc.rs:20122-20143` →
+//! style-16 group (`npc.rs:21200` →
 //! `npc_ai_style16::style16_find_frame`, the same `NPC.cs:75082-75128`
 //! case) and is NOT duplicated here.
 //!
@@ -196,8 +196,10 @@ pub fn find_frame_kind_for_cs_id(cs_id: u16) -> Option<FindFrameMid1Kind> {
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter`.
-    pub counter: f32,
+    /// `NPC.frameCounter` — a C# `double` (`NPC.cs:6499`), so the
+    /// accumulator is exact f64: the float increments (`|vx| * 1.1f`,
+    /// `(|vx| + |vy|) * 0.5f`) are promoted before adding, as in C#.
+    pub counter: f64,
     /// `NPC.spriteDirection` (±1).
     pub sprite_dir: i32,
     /// `NPC.rotation` — only the bat group + RedDevil write it.
@@ -234,8 +236,8 @@ pub fn find_frame_mid1(kind: FindFrameMid1Kind, s: &mut FrameState, i: &FrameInp
         // The bat flap group (`case 150/151/152/158/226`,
         // `NPC.cs:75734-75770`): the velocity-sign flip (0 leaves it),
         // the `vx * 0.1` tilt, and the 6-tick strip over the full 4 rows.
-        // The Lavabat's unconditional dust (`:74791-74795`) and the
-        // IceBat's `Next(10)`-gated dust (`:74796-74802`) are NOT drawn
+        // The Lavabat's unconditional dust (`:75739-75743`) and the
+        // IceBat's `Next(10)`-gated dust (`:75744-75751`) are NOT drawn
         // here: the draws live in `npc.rs::Npc::find_frame_bat_dust` (the
         // dust seam, run at the live FindFrame tail), keeping this pure
         // machine RNG-free. 226 FlyingSnake is a later wave's kind, not
@@ -275,7 +277,7 @@ pub fn find_frame_mid1(kind: FindFrameMid1Kind, s: &mut FrameState, i: &FrameInp
         }
         // `case 157` (`NPC.cs:75082-75128`) — the Arapaima is NOT here:
         // `NpcKind::Arapaima` is intercepted earlier by the style-16 group
-        // (`npc.rs:20122-20143` → `npc_ai_style16::style16_find_frame`,
+        // (`npc.rs:21200` → `npc_ai_style16::style16_find_frame`,
         // which carries the same 8-band 5-tick cycle). This arm was dead
         // code (S12 c1183).
         // The humanoid-group case list (`NPC.cs:69448-69450` carries
@@ -283,7 +285,7 @@ pub fn find_frame_mid1(kind: FindFrameMid1Kind, s: &mut FrameState, i: &FrameInp
         // (`NPC.cs:69513-70570`). None is `IsTownSlime`, so `num108` = 6
         // and `num109` = row 2 for all three. `num57` =
         // `isLikeATownNPC ? ExtraFramesCount[type] : 0` (`:69514`): the
-        // Truffle (160) is `townNPC` (`SetDefaults` `:11005`) with
+        // Truffle (160) is `townNPC` (`SetDefaults` `:11043-11056`) with
         // `ExtraFramesCount[160]` = 7 (`NPCID.cs:4837`), so its walk
         // wraps at 23 - 7 = 16; the Vampire (159) and Frankenstein (162)
         // are not town-like, so `num57` = 0 and they wrap at the full 15.
@@ -330,7 +332,7 @@ pub fn find_frame_mid1(kind: FindFrameMid1Kind, s: &mut FrameState, i: &FrameInp
                 s.row = if i.vy < 0.0 { 5 } else { 6 };
             } else {
                 s.sprite_dir = i.direction;
-                s.counter += i.vx.abs() * 1.1;
+                s.counter += (i.vx.abs() * 1.1f32) as f64;
                 if s.counter < -6.0 {
                     s.row = 6;
                 } else if s.counter < 0.0 {
@@ -358,7 +360,7 @@ pub fn find_frame_mid1(kind: FindFrameMid1Kind, s: &mut FrameState, i: &FrameInp
                 s.row = if i.vy < 0.0 { 4 } else { 0 };
             } else {
                 s.sprite_dir = i.direction;
-                s.counter += i.vx.abs() * 1.1;
+                s.counter += (i.vx.abs() * 1.1f32) as f64;
                 while s.counter >= 6.0 {
                     s.counter -= 6.0;
                     s.row += 1;
@@ -376,7 +378,7 @@ pub fn find_frame_mid1(kind: FindFrameMid1Kind, s: &mut FrameState, i: &FrameInp
         // vanilla quirk). No sprite/rotation write.
         FindFrameMid1Kind::WallCreeperWall => {
             let num194 = 0.5f32;
-            s.counter += (i.vx.abs() + i.vy.abs()) * num194;
+            s.counter += ((i.vx.abs() + i.vy.abs()) * num194) as f64;
             if s.counter < 6.0 {
                 s.row = 0;
             } else if s.counter < 12.0 {
@@ -816,7 +818,7 @@ fn humanoid_frame_mid1(
             i.ai[1],
             i.ai[2],
             s.row,
-            s.counter,
+            s.counter as f32,
             count,
             attack,
             attack_time,
@@ -824,7 +826,7 @@ fn humanoid_frame_mid1(
             &FrameEnv::default(),
         ) {
             s.row = row;
-            s.counter = counter;
+            s.counter = counter as f64;
             return;
         }
         if i.vx == 0.0 {
@@ -833,7 +835,7 @@ fn humanoid_frame_mid1(
             s.counter = 0.0;
         } else {
             // `NPC.cs:70467-70468`: the accumulator.
-            s.counter += i.vx.abs() * 2.0;
+            s.counter += (i.vx.abs() * 2.0) as f64;
             s.counter += 1.0;
             // `:70487-70490`: the walk band's floor (row 2).
             if s.row < 2 {

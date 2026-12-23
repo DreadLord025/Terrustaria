@@ -10,21 +10,25 @@
 //! `:50651`/`:51176`). The walk's frame machines (`:51655-52030`) have no pet
 //! arm; the pets' frames come from the per-tick blocks (`:50338-50369`).
 //!
-//! **RNG proof (by construction).** The only arm-level draws on these three
-//! types are the dust-velocity `RotatedByRandom` pairs:
-//! * 500, every tick (`:50358`): `RotatedByRandom(0.7853981852531433)` — TWO
-//!   `NextDouble` draws (`Utils.cs:1697-1700`, left operand first). The draw
+//! **RNG proof (by construction).** The arm-level draws on these three types
+//! are the dust-velocity `RotatedByRandom` pairs, each preceded by its
+//! `Dust.NewDust` six-draw internal block (`Dust.cs:177-180,182,197`,
+//! [`dust_new_dust_draws`]):
+//! * 500, every tick (`:50356-50358`): `NewDust(..., 0, 0, 5, ...)` (6
+//!   integer draws) then `RotatedByRandom(0.7853981852531433)` — TWO
+//!   `NextDouble` draws (`Utils.cs:1777-1780`, left operand first). The draw
 //!   runs even when `NewDust` returns the 6000 sentinel (the velocity write
 //!   targets `Main.dust[6000]`), so it is unconditional.
 //! * 1018, state 1 only when `Main.LocalPlayer.miscCounter % 3 == 0`
-//!   (`:50824-50830`): one pair (0.2617993950843811).
-//! * 1018, the landing burst (`:51604-51614`): SIX pairs, once per landing
+//!   (`:50824-50830`): one `NewDust(..., 20, 20, 0, ...)` block (6 draws) then
+//!   one pair (0.2617993950843811).
+//! * 1018, the landing burst (`:51604-51614`): SIX
+//!   `NewDust(..., 16, 16, 0, ...)` blocks + pairs, once per landing
 //!   (`localAI[2]` 0→1 on the ground, →0 airborne `:51616-51618`).
-//! The `NewDust` internal rolls belong to the dust pool and are skipped (the
-//! S1-D-4b-7 precedent); the arm-level pairs stay on the stream as two
-//! `next_float` calls each — `UnifiedRandom.next_float` IS `next_double`
-//! (`unified_random.rs:209-211`), so the stream advances identically; the
-//! values are discarded with the dust pool, so the f32 cast is unobservable.
+//! The arm-level pairs stay on the stream as two `next_float` calls each —
+//! `UnifiedRandom.next_float` IS `next_double`
+//! (`unified_random.rs:209-211`); the values are discarded with the dust
+//! pool, so the f32 cast is unobservable.
 //! No other draw exists on these types: no scan, no bite, no burst, no blink.
 //! **W4-d7 F3** landed the two deferred pets: the 653 Companion Cube (the
 //! scream `Next(10)` + the darkness `Next(30,120)`/`Next(5)`/`Next(30)` chain
@@ -38,8 +42,9 @@
 //!
 //! Deviations (the standing S1-D-4b-7 precedents, ANALYSIS "The pirate family,
 //! first slice" + "slice B"): the dust spawns and the 500's
-//! `Lighting.AddLight` (`:50340`) have no port layer; `flag10` (petting) folds
-//! to false; `base.wet` folds to false; the blocked-move chain
+//! `Lighting.AddLight` (`:50340`) have no port layer (their `NewDust` draws are
+//! replayed on the stream); `flag10` (petting) is live via `Player.petting`;
+//! `base.wet` folds to false; the blocked-move chain
 //! (`:17904-19854`) has no 500/1018/1056 type arm, so a blocked move only
 //! stops them. The 500's `correctSlopeCollision` is FALSE
 //! (`Main.projPet[500]` is never set — `Main.cs:9014-9132` sets 492/499 but
@@ -105,6 +110,20 @@ pub(crate) fn pet_fall_through(kind: u16, player_bottom: f32, proj_bottom: f32) 
     }
 }
 
+/// `Dust.NewDust`'s six unconditional `Main.rand` internals
+/// (`Dust.cs:177-180,182,197`): two position, two velocity, `frame.Y` and the
+/// scale `Next` draws (width/height clamp to 5 first).
+fn dust_new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
+    let w = width.max(5);
+    let h = height.max(5);
+    let _ = rng.next_range(0, w - 4); // `:177` position.X
+    let _ = rng.next_range(0, h - 4); // `:178` position.Y
+    let _ = rng.next_range(-20, 21); // `:179` velocity.X
+    let _ = rng.next_range(-20, 21); // `:180` velocity.Y
+    let _ = rng.next_range(0, 3); // `:182` frame.Y
+    let _ = rng.next_range(-20, 21); // `:197` scale
+}
+
 impl Projectile {
     /// `AI_067_FreakingPirates` (`Projectile.cs:49997-52091`) for the three
     /// slice-B pets (500/1018/1056). The sibling's `ai_freaking_pirates`
@@ -117,6 +136,7 @@ impl Projectile {
         mut player: Option<&mut Player>,
         rng: &mut dyn DropRng,
         cube_light: Option<(f32, f32)>,
+        who_am_i: i32,
     ) {
         // `:50009` — the gravity base.
         let num = 0.4f32;
@@ -126,9 +146,8 @@ impl Projectile {
             self.active = false;
             return;
         }
-        // `:50032-50036` — the parameter ladder (`num3 = 500` default);
-        // `flag10` (petting) folds to false (the port has no petting system,
-        // the sibling precedent).
+        // `:50032-50036` — the parameter ladder (`num3 = 500` default) and
+        // `flag10` (`player.petting.isPetting && player.petting.proj == whoAmI`).
         let num4 = 300.0f32;
         // `:50204-50263` — the pets' keep-alive pins: `num3 = 200` for the
         // 500/1018/1056/1090, `num3 = 300` for the 653 (`:50218`, W4-d7 F3);
@@ -148,10 +167,18 @@ impl Projectile {
         // per-tick match — the Companion Cube's block re-borrows `player`
         // mutably for the darkness bite's Hurt, so no immutable `p` borrow
         // may be live across it).
-        let (p_misc_counter, p_vx, p_vy, player_center, player_bottom, p_facing) = {
+        let (p_misc_counter, p_vx, p_vy, player_center, player_bottom, p_facing, p_petting) = {
             let pl = player.as_deref().unwrap();
             let (pcx, pcy) = pl.center();
-            (pl.misc_counter, pl.vx, pl.vy, Vec2::new(pcx, pcy), pl.y + pl.height, pl.facing)
+            (
+                pl.misc_counter,
+                pl.vx,
+                pl.vy,
+                Vec2::new(pcx, pcy),
+                pl.y + pl.height,
+                pl.facing,
+                pl.petting.is_petting && pl.petting.proj == who_am_i,
+            )
         };
         // `:50281` + `:50317-50337` — the idle home spot.
         let mut vector = pet_home_spot(self.kind, player_center, p_facing);
@@ -173,8 +200,11 @@ impl Projectile {
                 // `:50354`
                 self.rot += self.vel.x / 20.0;
                 // `:50355-50360` — the dust spawn is skipped; the
-                // `RotatedByRandom(0.785…)` pair stays on the stream (TWO
-                // draws, `Utils.cs:1697-1700`; the module doc's RNG proof).
+                // `Dust.NewDust(..., 0, 0, 5, ...)` six internals then the
+                // `RotatedByRandom(0.785…)` pair stay on the stream (TWO
+                // `NextDouble` draws, `Utils.cs:1777-1780`; the module doc's
+                // RNG proof).
+                dust_new_dust_draws(rng, 0, 0);
                 let _ = (rng.next_float(), rng.next_float());
             }
             // `:50362-50364`
@@ -212,8 +242,8 @@ impl Projectile {
         if self.ai[0] == 1.0 {
             // `:50622-50630` — the 1090's shimmer particle (W4-d7 F3): the
             // miscCounter%2 gate, the NextVector2CircularEdge(w/2,h/2) draw
-            // (ONE NextFloat, Utils.cs:1261-1263/1271-1273) stays on the
-            // stream; the particle body is the render skip.
+            // (ONE NextFloat via NextVector2Unit, Utils.cs:1298-1301 /
+            // 1288-1291) stays on the stream; the particle body is the render skip.
             if self.kind == RAINBOW_BOULDER_PET && p_misc_counter % 2 == 0 {
                 let _ = rng.next_float();
             }
@@ -271,7 +301,7 @@ impl Projectile {
                 // `:50681-50733` — far: steer at the owner. The 1090's
                 // `RotatedByRandom(0.5236)` arm (`:50685-50697`, W4-d7 F3)
                 // replaces the per-axis accel: TWO NextDouble draws
-                // (Utils.cs:1697-1700), the bounce particle skipped.
+                // (Utils.cs:1777-1780), the bounce particle skipped.
                 if self.kind == RAINBOW_BOULDER_PET {
                     // `:50683-50684` `spinninpoint.Normalize() *
                     // num19` — the exact XNA sequence (F617 c1893;
@@ -324,8 +354,10 @@ impl Projectile {
             }
             // `:50824-50830` — the Dirtiest Block's flight dust: the
             // `miscCounter % 3` gate, the spawn skipped, the
+            // `Dust.NewDust(..., 20, 20, 0, ...)` six internals then the
             // `RotatedByRandom(0.2617…)` pair on the stream.
             if self.kind == DIRTIEST_BLOCK && p_misc_counter % 3 == 0 {
+                dust_new_dust_draws(rng, 20, 20);
                 let _ = (rng.next_float(), rng.next_float());
             }
         }
@@ -367,8 +399,13 @@ impl Projectile {
                 vector = player_center;
             }
             // `:51210-51219` — drop the home spot to the ground (20 rows).
+            // `Utils.CenteredRectangle` (`Utils.cs:961-964`) truncates the
+            // top-left to ints toward zero; the probe reads that TopLeft.
             let size = Vec2::new(self.w, self.h);
-            let mut r_top = vector - size * 0.5;
+            let mut r_top = Vec2::new(
+                ((vector.x - self.w * 0.5) as i32) as f32,
+                ((vector.y - self.h * 0.5) as i32) as f32,
+            );
             for _ in 0..20 {
                 if solid_collision(world, r_top, self.w, self.h) {
                     break;
@@ -398,7 +435,10 @@ impl Projectile {
             // steps and stop at the first solid box.
             let vector9 = player_center - vector;
             if vector9.length() > num3 || vector9.y.abs() > num4 {
-                let r2_top = player_center - size * 0.5;
+                let r2_top = Vec2::new(
+                    ((player_center.x - self.w * 0.5) as i32) as f32,
+                    ((player_center.y - self.h * 0.5) as i32) as f32,
+                );
                 let vector10 = vector - player_center;
                 let mut vector11 = r2_top;
                 let mut num44 = 0.0f32;

@@ -32,15 +32,12 @@
 //! it and `TryAllowingItemReuse` (`Player.cs:53568-53584`) reads it in the
 //! use path. No RNG rides these arms.
 //!
-//! Known LOW deviation (a05-012): `rangedDamage` is touched by BOTH the
-//! sky-stone bundle (+0.1f, `Player.cs:13082`) and the ammo cycler (+0.08f,
-//! `:13043`) — they are NOT disjoint. C# adds the cycler first
-//! (`:13041-13044`) and the sky-stone bundle later (`:13075-13089`); the port
-//! folds the sky-stone in `update_equips` (`player.rs`) and the cycler later
-//! at the `grant_ammo_mastery` tail (`world_sim/player.rs`), so with both
-//! active the f32 add order is reversed (up to 1 ULP at a damage rounding
-//! boundary). Fixing the order is a cross-file call-site move, not this
-//! module's.
+//! `rangedDamage` is touched by BOTH the sky-stone bundle (+0.1f,
+//! `Player.cs:13082`) and the ammo cycler (+0.08f, `:13043`). C# adds the
+//! cycler first (`:13041-13044`) and the sky-stone bundle later
+//! (`:13075-13089`); `update_equips` (`player.rs`) now runs the cycler and
+//! Sharp Barb folds before the sky-stone fold, so the f32 add order is
+//! C#-exact (a05-012 fixed).
 
 use crate::player::Player;
 
@@ -232,18 +229,13 @@ pub(crate) fn apply_sky_stone_effects(p: &mut Player) {
 /// cycler accessories 6168/6169/6193/6194 grant (`:14621-14636`, the
 /// ammo-mastery seam). ADDITIVE, like every other `rangedDamage` add: it
 /// rides `weapon_damage_multiplier`'s ranged arms, melee/magic/minion are
-/// untouched. A bool, so two cyclers fold once. Called at the tail of
-/// `grant_ammo_mastery` (the flags' home seam) after the grants, in the
-/// C#'s statement order — cycler damage BEFORE the Sharp Barb crit
-/// (`:13050-13054`). NOTE (a05-012): this add is NOT disjoint from the
-/// sky-stone bundle (`:13082` also does `rangedDamage += 0.1f`). C# runs
-/// the cycler first (`:13041-13044`) and the sky-stone fold later
-/// (`:13075-13089`); the port folds the sky-stone in `update_equips`
-/// (`player.rs`) BEFORE this `grant_ammo_mastery` tail runs, so with both
-/// flags active the f32 sum is `(base + 0.1) + 0.08` where C# computes
-/// `(base + 0.08) + 0.1` — up to 1 ULP at a damage rounding boundary. The
-/// `manaFlower` fold (`:13045-13049`) touches `manaCost` only and is truly
-/// disjoint. No RNG.
+/// untouched. A bool, so two cyclers fold once. Called from `update_equips`
+/// (`player.rs`) right after the 3..10 accessory loop and BEFORE the
+/// sky-stone bundle, in the C#'s statement order: cycler damage
+/// (`:13041-13044`) before the Sharp Barb crit (`:13050-13054`) and the
+/// sky-stone fold (`:13075-13089`), so the `rangedDamage` f32 sum is
+/// `(base + 0.08) + 0.1` when both are active. The `manaFlower` fold
+/// (`:13045-13049`) touches `manaCost` only. No RNG.
 pub(crate) fn apply_ammo_cycler_damage(p: &mut Player) {
     p.ranged_damage += 0.08;
 }
@@ -419,13 +411,12 @@ mod tests {
         // a05-012: BOTH folds add to `rangedDamage` (0.1f sky-stone,
         // 0.08f cycler) — the old "disjoint stats" comment was wrong. C#
         // order: cycler (`Player.cs:13041-13044`) then sky-stone
-        // (`:13075-13089`); the port applies sky-stone in `update_equips`
-        // before the `grant_ammo_mastery` tail (reversed f32 add order, up
-        // to 1 ULP). This pins the port's actual order.
+        // (`:13075-13089`); `update_equips` now folds the cycler before the
+        // sky-stone bundle, so the f32 sum is C#-exact. This pins that order.
         let mut p = fresh();
-        apply_sky_stone_effects(&mut p);
         apply_ammo_cycler_damage(&mut p);
-        assert_eq!(p.ranged_damage, (1.0f32 + 0.1) + 0.08);
+        apply_sky_stone_effects(&mut p);
+        assert_eq!(p.ranged_damage, (1.0f32 + 0.08) + 0.1);
         // The other stats stay on their own arms.
         assert!(near(p.melee_damage, 1.1));
         assert_eq!(p.ranged_crit, 6);

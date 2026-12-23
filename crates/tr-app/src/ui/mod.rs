@@ -1186,8 +1186,17 @@ pub fn draw_hud(
     let rainbow_cursor = has_rainbow_cursor(player, equip, hide_visible_accessory);
     // `DrawInterface`'s head (`Main.cs:63334-63339`): the player chat
     // overheads draw under `UIScaleMatrix` before the combat text — the
-    // port's local-player half (`ui::chat_overhead`, W4-d121).
-    chat_overhead::draw(r, lookups, player, camera, zoom, screen, ui_scale);
+    // local player and the remote peer snapshots (`ui::chat_overhead`).
+    chat_overhead::draw(
+        r,
+        lookups,
+        player,
+        emote_remote_players,
+        camera,
+        zoom,
+        screen,
+        ui_scale,
+    );
 
     if hide_ui {
         // The two layer-1_1 passes, then the layer-8 stop: nothing else of
@@ -4287,10 +4296,10 @@ pub fn draw_chat(
     screen: Vec2,
     chat: &mut crate::chat::ChatMonitor,
 ) {
-    // `textBlinkerCount`/`textBlinkerState` (`:40932-40946`) — 20-frame
-    // toggle, like the menu input screens. The counter advances in
-    // `ChatMonitor::update` (the 60 Hz game tick): the C# counts drawn frames
-    // at XNA's fixed 60 Hz, while this port's draw rate follows the monitor.
+    // `textBlinkerCount`/`textBlinkerState` (`Main.cs:42017-42031`) — 20-frame
+    // toggle, like the menu input screens. The counter advances once per
+    // rendered frame while the input is open (`ChatMonitor::blink_frame`,
+    // called below), exactly as `DrawPlayerChat` does.
     // `RemadeChatMonitor.DrawChat` (`:55-97`): the newest-first log, 22 px
     // rows, `_showCount = 10` (`:25`); closed, the walk breaks at the
     // first line whose 600-tick timer expired (`:79-82`) — see
@@ -4304,6 +4313,8 @@ pub fn draw_chat(
     // `screenWidth - 320`. When K10 lands, pass `settings.applied_ui_scale`.
     let width_limit = crate::chat::chat_line_width_limit(screen.x, 1.0);
     if chat.open {
+        // `Main.cs:42017-42031`: the blinker advances once per drawn frame.
+        chat.blink_frame();
         // `DoUpdate_HandleChat` only runs while `drawingPlayerChat`
         // (`Main.cs:18311-18317`); the input trim is part of that pass.
         chat.trim_input_width(width_limit, |t| {

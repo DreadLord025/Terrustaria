@@ -1465,7 +1465,7 @@ pub(crate) fn ai_display_doll(
                 _ => {}
             }
         }
-        // :22805-22818 — aiStyle 9: only the Flairon 491.
+        // `:22948-22961` — aiStyle 9: only the Flairon 491.
         9 => {
             if kind != 491 {
                 return None;
@@ -1475,7 +1475,7 @@ pub(crate) fn ai_display_doll(
             center = c;
             rotation = r + pi / 4.0;
         }
-        // :22819-22845 — aiStyle 13: the spear-thrust knives.
+        // `:22962-22988` — aiStyle 13: the spear-thrust knives.
         13 => {
             sprite_dir = env.direction;
             let (c, r, v) = item_display(env, pose, weapon_shoot_speed, weapon_scale, 0.0);
@@ -1494,7 +1494,7 @@ pub(crate) fn ai_display_doll(
             }
             alpha = 0;
         }
-        // :22846-22853 — aiStyle 15: the held-up item at the doll's side.
+        // `:22989-22996` — aiStyle 15: the held-up item at the doll's side.
         // The C# writes base.position = (Center.X + 9*dir, Bottom.Y - 12);
         // the returned centre adds half the box.
         15 => {
@@ -1504,7 +1504,7 @@ pub(crate) fn ai_display_doll(
                 env.bottom[1] - 12.0 + defaults.h / 2.0,
             ];
         }
-        // :22854-22877 — aiStyle 16: the grenade/launcher family.
+        // `:22997-23020` — aiStyle 16: the grenade/launcher family.
         16 => {
             if (134..=144).contains(&kind)
                 || (338..=341).contains(&kind)
@@ -1527,7 +1527,7 @@ pub(crate) fn ai_display_doll(
                 center = add(center, mul(safe_normalize(v), 2.0));
             }
         }
-        // :22878-22924 — aiStyle 19: the spears.
+        // `:23021-23067` — aiStyle 19: the spears.
         19 => {
             sprite_dir = -env.direction;
             let mut unit = [1.0f32, 0.0];
@@ -1540,10 +1540,10 @@ pub(crate) fn ai_display_doll(
             let mut item_animation = 25i32;
             match kind {
                 367 | 368 => item_animation = 20,
-                // :22901-22911 — the 130/877-879 `base.position +=` nudges
-                // are WIPED by the offset helper's `base.Center = center`
-                // write (`:46087`) before the final scalar nudge; only the
-                // itemAnimation/alpha writes survive.
+                // `:23044-23054` — the 130/877-879 `base.position +=` nudges
+                // are WIPED by `AI_019_Spears_GetSpearOffsetRelativeToPlayer`'s
+                // `Center = center` write (`:46908-46910`) before the final
+                // scalar nudge; only the itemAnimation/alpha writes survive.
                 130 => item_animation = 50,
                 877 | 878 | 879 => {
                     item_animation = 50;
@@ -1551,9 +1551,10 @@ pub(crate) fn ai_display_doll(
                 }
                 _ => {}
             }
-            // :22913 — the helper re-centres on
-            // RotatedRelativePoint(MountedCenter) (`:46085-46087`), then
-            // the scalar offset rides (`:46183`), itemAnimationMax 100.
+            // `:23056` — the helper (`AI_019_Spears_GetSpearOffsetRelativeToPlayer`,
+            // `:46898-46912`) re-centres on
+            // RotatedRelativePoint(MountedCenter) (`:46908-46910`), then
+            // the scalar offset rides (`:46911-46980`), itemAnimationMax 100.
             let mut position = rotated_relative_point(env, env.mounted_center);
             let off = spear_offset(kind, item_animation, 100);
             position = add(position, mul(unit, off));
@@ -1563,8 +1564,8 @@ pub(crate) fn ai_display_doll(
                 rotation -= pi / 2.0;
             }
         }
-        // :22925-22947 — aiStyle 20: the drill. The C# writes
-        // base.position += spin over the :22577 reset position
+        // `:23068-23090` — aiStyle 20: the drill. The C# writes
+        // base.position += spin over the `:22714` reset position
         // (MountedCenter - halfbox), so the centre keeps the halfbox.
         20 => {
             sprite_dir = env.direction;
@@ -1578,13 +1579,14 @@ pub(crate) fn ai_display_doll(
             center = add(env.mounted_center, spin);
             rotation = spin[1].atan2(spin[0]) + pi / 2.0;
         }
-        // :22948-22967 — aiStyle 26: only the Zenith components 1094/1113.
+        // `:23091-23110` — aiStyle 26: only the Zenith components 1094/1113.
         26 => {
             if kind != 1094 && kind != 1113 {
                 return None;
             }
             alpha = 0;
             draw_layer = 7;
+            ai[0] = 1000.0;
             let (_c, r, v) = item_display(env, pose, weapon_shoot_speed, weapon_scale, -pi / 2.0);
             rotation = r;
             center = sub(env.center, mul(safe_normalize(v), 12.0));
@@ -1592,15 +1594,15 @@ pub(crate) fn ai_display_doll(
                 rotation += pi / 2.0;
             }
         }
-        // :22968-23053 — aiStyle 75/161: the minion/summon previews. The
-        // C# writes base.position += spin over the :22577 reset position
+        // `:23111-23196` — aiStyle 75/161: the minion/summon previews. The
+        // C# writes base.position += spin over the `:22714` reset position
         // (MountedCenter - halfbox); the Centre nudges below add to it.
-        // The C# `if (type == 445) ai[2] = -1000f` (`:23114-23117`) writes
-        // the dummy projectile's persistent `ai[]`; this resolve is pure and
-        // no preview reader touches `ai[2]` (`Main.DrawProjDirect` for 445,
-        // `Main.cs:35011-35095`, reads position/rotation/scale/GetAlpha/
-        // localAI[0]) — listed in the module deferrals (a16-228).
+        // `:23114-23117` — `if (type == 445) ai[2] = -1000f` is written to
+        // the carried `ai` below.
         75 | 161 => {
+            if kind == 445 {
+                ai[2] = -1000.0;
+            }
             sprite_dir = env.direction;
             let mut spin = mul([1.0, 0.0], weapon_shoot_speed * defaults.scale);
             let aim = pose.item_aim_radians.unwrap_or(0.0);
@@ -1611,12 +1613,13 @@ pub(crate) fn ai_display_doll(
             velocity = spin;
             let halfbox = [defaults.w / 2.0, defaults.h / 2.0];
             let mut position = add(sub(env.mounted_center, halfbox), spin);
-            // :22990-23002 — the misc-counter frame machines. The maxFrame
-            // is Main.projFrames[type]; the port's table omits the 439/615/
-            // 714 rows, so the C# values (Main.cs:8535/:8496/:8503) ride.
+            // `:23114-23145` — the misc-counter frame machines. The maxFrame
+            // is Main.projFrames[type] (`Main.cs:8782/8784/8789/8821`, and the
+            // port's `proj_frames` table carries the same rows); the C#
+            // values are 439→6, 633→5, 615→7, 714→7.
             match kind {
                 439 => frame = calculate_frame_from_misc_counter(env.misc_counter, 4, 0, 6),
-                // `Main.projFrames[633] = 5` (`Main.cs:8498`); the port's
+                // `Main.projFrames[633] = 5` (`Main.cs:8784`); the port's
                 // `proj_frames` table carries the same row
                 // (`projectile/data.rs` LAST_PRISM => 5).
                 633 => {
@@ -1628,7 +1631,11 @@ pub(crate) fn ai_display_doll(
                     );
                 }
                 615 => frame = calculate_frame_from_misc_counter(env.misc_counter, 3, 0, 7),
-                714 => frame = calculate_frame_from_misc_counter(env.misc_counter, 5, 0, 7),
+                714 => {
+                    frame = calculate_frame_from_misc_counter(env.misc_counter, 5, 0, 7);
+                    // `:23143` — the spider's hue phase ai[0].
+                    ai[0] = calculate_frame_from_misc_counter(env.misc_counter, 90, 0, 90) as f32;
+                }
                 _ => {}
             }
             let mut num4 = pi / 2.0;
@@ -1656,7 +1663,7 @@ pub(crate) fn ai_display_doll(
                 rotation = r;
             }
         }
-        // :23054-23061 — aiStyle 99: the held item at the doll's side
+        // `:23197-23204` — aiStyle 99: the held item at the doll's side
         // (base.position write → centre + half the box).
         99 => {
             sprite_dir = env.direction;
@@ -1665,13 +1672,13 @@ pub(crate) fn ai_display_doll(
                 env.bottom[1] - 8.0 + defaults.h / 2.0,
             ];
         }
-        // :23062-23089 — aiStyle 100: the magic dagger on-hand. The C#
+        // `:23205-23232` — aiStyle 100: the magic dagger on-hand. The C#
         // sets base.Center directly (the floored RotatedRelativePoint).
         100 => {
             let zero = [env.direction as f32 * 6.0, env.grav_dir * -14.0];
             rotation = if env.grav_dir == 1.0 { 0.0 } else { pi };
             sprite_dir = env.direction;
-            // :23069-23078 — the on-hand offset, mirrored for direction.
+            // `:23212-23221` — the on-hand offset, mirrored for direction.
             let row = (env.body_frame_row as usize).min(19);
             let mut vector = mul(OFFSETS_PLAYER_ONHAND[row], 2.0);
             if env.direction != 1 {
@@ -1681,9 +1688,9 @@ pub(crate) fn ai_display_doll(
                 vector[1] = 56.0 - vector[1];
             }
             vector = sub(vector, [(40.0 - 20.0) / 2.0, (56.0 - 42.0) / 2.0]);
-            // :23079 — RotatedRelativePoint(MountedCenter - (20,42)/2 +
+            // `:23222` — RotatedRelativePoint(MountedCenter - (20,42)/2 +
             // vector + zero) - velocity, floored. RotatedRelativePoint
-            // rotates by fullRotation (`:4227`), which is 0 for the doll
+            // rotates by fullRotation (`Player.cs:4214`), which is 0 for the doll
             // (it never spins) — NOT this arm's `rotation` field — so the
             // rotation is the identity and the pivot terms cancel; the
             // gfxOffY/sitting terms are 0 for the stock (non-seated) doll.
@@ -1696,7 +1703,7 @@ pub(crate) fn ai_display_doll(
                 frame = calculate_frame_from_misc_counter(env.misc_counter, 6, 0, 8);
             }
         }
-        // :23090-23098 — aiStyle 113: the ice boomerang's held preview.
+        // `:23233-23245` — aiStyle 113: the ice boomerang's held preview.
         113 => {
             draw_layer = 7;
             let (c, r, _v) = item_display(env, pose, weapon_shoot_speed, weapon_scale, 0.0);
@@ -1708,8 +1715,8 @@ pub(crate) fn ai_display_doll(
             }
             alpha = 0;
         }
-        // :23099-23162 — aiStyle 140/142: the Meowmere/Star Wrath cats.
-        // The C# writes base.position (the :22577 reset left it at
+        // `:23246-23310` — aiStyle 140/142: the Meowmere/Star Wrath cats.
+        // The C# writes base.position (the `:22714` reset left it at
         // MountedCenter - halfbox), so every position write carries the
         // halfbox offset into the returned centre.
         140 | 142 => {
@@ -1717,7 +1724,7 @@ pub(crate) fn ai_display_doll(
                 scale = 1.0;
             }
             sprite_dir = env.direction;
-            // `:23107-23111`: `UnitX * 12` for the default (142) and
+            // `:23254-23258`: `UnitX * 12` for the default (142) and
             // `UnitX * 4` when `num == 140` — 140 is the short arm.
             let base_len = if defaults.ai_style == 140 { 4.0 } else { 12.0 };
             let mut spin = mul([1.0, 0.0], base_len);
@@ -1755,8 +1762,10 @@ pub(crate) fn ai_display_doll(
             }
             center = add(position, halfbox);
         }
-        // :23163-23186 — aiStyle 165: the flail.
+        // `:23311-23334` — aiStyle 165: the flail.
         165 => {
+            ai[0] = 12.0;
+            ai[1] = 0.4;
             let mut spin = [1.0f32, 0.0];
             let aim = pose.item_aim_radians.unwrap_or(0.0);
             spin = rotated(spin, aim);
@@ -1764,10 +1773,10 @@ pub(crate) fn ai_display_doll(
                 spin[0] *= -1.0;
             }
             velocity = spin;
-            center = add(env.arm_position, mul(spin, 12.0 - 1.0));
+            center = add(env.arm_position, mul(spin, ai[0] - 1.0));
             sprite_dir = if spin[0] < 0.0 { -1 } else { 1 };
         }
-        // :23187-23196 — aiStyle 182: the yoyo's held preview.
+        // `:23335-23343` — aiStyle 182: the yoyo's held preview.
         182 => {
             draw_layer = 7;
             let (c, r, _v) = item_display(env, pose, weapon_shoot_speed, weapon_scale, pi / 4.0);
@@ -1775,7 +1784,7 @@ pub(crate) fn ai_display_doll(
             rotation = r;
             alpha = 0;
         }
-        // :22592-22594 — no preview arm.
+        // `:22730-22732` — no preview arm.
         _ => return None,
     }
 
@@ -1785,7 +1794,7 @@ pub(crate) fn ai_display_doll(
     if !bother {
         return None;
     }
-    Some(DollProjDraw { center, rotation, scale, alpha, sprite_direction: sprite_dir, draw_layer, frame })
+    Some(DollProjDraw { center, rotation, scale, alpha, sprite_direction: sprite_dir, draw_layer, frame, ai })
 }
 
 // ---------------------------------------------------------------------------
@@ -1813,6 +1822,12 @@ pub(crate) struct TeDrawCtx<'a> {
     pub style: &'a LightStyle,
     /// `Main.GlobalTimeWrappedHourly` (the `LightStyle::shade` time term).
     pub anim_time: f32,
+    /// The persistent integer tick counter (`App::game_update_count`,
+    /// stepped once per 60 Hz world tick — the port's `Main.Update` tick,
+    /// `Main.cs:17004-17014`/`:17426`): the `Main.itemAnimations[*]`
+    /// `FrameCounter` the item-frame/weapons-rack icon frames read
+    /// (`ItemSlot.cs:2862-2871`).
+    pub item_anim_ticks: u32,
     pub camera: Vec2,
     pub zoom: f32,
     pub screen: Vec2,
@@ -1920,7 +1935,7 @@ pub(crate) struct TeFrame {
 }
 
 /// One `collect_te_points` scan shared by both draw halves (the C# caches the
-/// anchors once per tile pass, `TileDrawing.cs:4152-4247`).
+/// anchors once per tile pass, `TileDrawing.cs:4184-4270`).
 pub(crate) fn plan_frame(cx: &TeDrawCtx<'_>) -> TeFrame {
     plan_frame_with(None, cx)
 }
@@ -1940,7 +1955,7 @@ fn plan_frame_with(r: Option<&SpriteRenderer>, cx: &TeDrawCtx<'_>) -> TeFrame {
 
 /// The `DrawSpecialTilesLegacy` arms for the three item-holding furniture TEs:
 /// the item frame 395, the food platter 520 and the weapons rack TE 471
-/// (`TileDrawing.cs:7951-8000`), over the collected [`collect_te_points`].
+/// (`TileDrawing.cs:8106-8157`), over the collected [`collect_te_points`].
 pub(crate) fn plan_icons(cx: &TeDrawCtx<'_>) -> Vec<TeQuad> {
     let (x0, x1, y0, y1) = view_range(cx.camera, cx.zoom, cx.screen);
     plan_icons_at(cx, &collect_te_points(cx.world, x0, x1, y0, y1))
@@ -1970,34 +1985,35 @@ fn plan_icons_at(cx: &TeDrawCtx<'_>, points: &[(TeKind, i32, i32)]) -> Vec<TeQua
         let Some(whole) = cx.lookups.item_icon(item.kind) else {
             continue;
         };
-        // `ItemSlot.DrawItemIcon` (`ItemSlot.cs:2861-2871`): a registered
+        // `ItemSlot.DrawItemIcon` (`ItemSlot.cs:2862-2871`): a registered
         // `Main.itemAnimations[type]` replaces the whole sheet with ONE
         // vertical frame (`drawAnimation.GetFrame(value, -1)`) — and that
         // cropped frame then drives the `sizeLimit` clamp, the
         // `frame.Size()/2` origin and the drawn size (`:2870,2880,2886`).
         // `ui/slot.rs::item_icon_rect` is the port's `DrawItemIcon` source
-        // rect (K1-11); the clock is the 60 Hz frame clock
-        // (`Main.Update` steps every registered animation once per tick,
-        // `Main.cs:17006-17011`; the `render/tiles.rs:3529` convention).
+        // rect (K1-11); the clock is the persistent integer tick
+        // (`Main.Update` steps every registered animation's `FrameCounter`
+        // once per tick, `Main.cs:17004-17014`/`:17426`), carried as
+        // `cx.item_anim_ticks` — not the float `anim_time`.
         // The food platter is NOT animated this way — its arm frames
         // explicitly (`TileDrawing.cs:8123`).
         let (uv, sheet_w, sheet_h) = match kind {
             TeKind::ItemFrame | TeKind::WeaponsRack => {
-                let ticks = (cx.anim_time * 60.0) as u32;
-                crate::ui::slot::item_icon_rect(cx.lookups, item.kind, ticks).unwrap_or(whole)
+                crate::ui::slot::item_icon_rect(cx.lookups, item.kind, cx.item_anim_ticks)
+                    .unwrap_or(whole)
             }
             _ => whole,
         };
         // `item.scale` (`Item.SetDefaults`; the registry carries the 0.9/1.1
         // rows), prefix-multiplied on the instance (`Item.Prefix` does
-        // `this.scale *= size`, `Item.cs:582`).
+        // `this.scale *= size`, `Item.cs:577`).
         let item_scale = crate::prefix::prefixed_stats(item.kind as u16, item.prefix as u16)
             .map_or_else(
                 || crate::registry::get(item.kind).map_or(1.0, |d| d.scale),
                 |s| s.scale,
             );
         let env = tile_light_bytes(cx.style, cx.light, cx.anim_time, ax, ay);
-        // `Main.gFade` (`Main.cs:19571-19586`, the 1446/1506/1507/1543-1545
+        // `Main.gFade` (`Main.cs:19851-19866`, the 1446/1506/1507/1543-1545
         // ghost arm) from the app clock.
         let g_fade = crate::item::main_g_fade(cx.anim_time);
         // `Item.GetAlpha`'s default arm reads the instance `alpha`
@@ -3726,22 +3742,51 @@ mod tests {
         assert_eq!(p.equipped_prefix[0..8], [3u16, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(p.dye_slots[0..4], [12u16, 0, 0, 13]);
         assert_eq!(p.held_item_kind, 1, "inventory[0] = item");
-        // `TEDisplayDoll.cs:119-121`: hair 15, skinColor White, skinVariant 10
-        // (the port keeps 4 for the womannequin as the `Male = false` proxy).
+        // `TEDisplayDoll.cs:119-121`: hair 15, skinColor White, skinVariant 10.
         assert_eq!(p.hair, 15);
         assert_eq!(p.skin_color, [255, 255, 255]);
         assert_eq!(p.skin_variant, 10);
         // An air/absent misc slot leaves the held kind at 0.
         p_reset_doll(&mut p, &doll, None, &equip, &dye, &w);
         assert_eq!(p.held_item_kind, 0);
-        // The womannequin column (`frameX / 72 == 1`) keeps the same sheets
-        // (`doll_player_assets` is variant 10 unconditionally) and only the
-        // `male()` proxy flips (`TEDisplayDoll.cs:356-359`).
+        // The womannequin column (`frameX / 72 == 1`) sets `Male = false`,
+        // remapping `skinVariant` to 11 (`AltGenderReference[10]`,
+        // `TEDisplayDoll.cs:356-359`, `Player.cs:3411-3424`).
         let woman = display_doll_draw(0, 72, -1, None, 20.0, 42.0, 10, 20);
         assert!(!woman.male);
         p_reset_doll(&mut p, &woman, None, &equip, &dye, &w);
-        assert_eq!(p.skin_variant, 4);
+        assert_eq!(p.skin_variant, 11);
         assert!(!p.male());
+    }
+
+    #[test]
+    fn the_doll_runs_update_dyes_and_copies_the_mount_dye_slot() {
+        // `TEDisplayDoll.cs:363,390-391`: `UpdateDyes()` + `miscDyes[3] =
+        // miscDyes[2] = _dyes[8]`, so armour/mount dyes reach the draw cache.
+        let (w, _id) = te_world(470, TeKind::DisplayDoll, 0);
+        let doll = display_doll_draw(0, 0, -1, None, 20.0, 42.0, 10, 20);
+        let mut equip: [Option<TeItem>; 9] = Default::default();
+        equip[0] = Some(item(89));
+        equip[8] = Some(TeItem { kind: 2430, prefix: 0, stack: 1 }); // Slimy Saddle
+        let mut dye: [Option<TeItem>; 9] = Default::default();
+        dye[0] = Some(item(1007)); // Red Dye
+        dye[8] = Some(item(1018));
+        let mut p = Player::spawn(&w);
+        p_reset_doll(&mut p, &doll, None, &equip, &dye, &w);
+        assert_eq!(p.misc_dye_slots[2], 1018);
+        assert_eq!(p.misc_dye_slots[3], 1018);
+        assert_eq!(p.c_head, crate::dye::shader_id_for(1007));
+        assert_ne!(p.c_head, 0);
+        assert_eq!(p.c_mount, crate::dye::shader_id_for(1018));
+        assert_ne!(p.c_mount, 0);
+        assert_eq!(p.c_minecart, p.c_mount);
+        // The frame counters are zeroed on every draw (`TEDisplayDoll.cs:366-369`).
+        p.leg_frame_counter = 9.1;
+        p.body_frame_counter = 9.1;
+        p.wing_frame_counter = 3;
+        p_reset_doll(&mut p, &doll, None, &equip, &dye, &w);
+        assert!(p.leg_frame_counter < 2.0, "leg counter restarted from 0");
+        assert!(p.body_frame_counter < 2.0, "body counter restarted from 0");
     }
 
     #[test]
@@ -3804,7 +3849,7 @@ mod tests {
         };
         e.data = TeData::HatRack(
             [Some(TeItem { kind: 89, prefix: 0, stack: 1 }), None],
-            [None, None],
+            [Some(item(1007)), None],
         );
         let l = Lookups::default();
         let a = test_assets();
@@ -3816,6 +3861,14 @@ mod tests {
             layers.iter().all(|l| l.part == PlayerPart::Helmet),
             "only the hat layer (invis)"
         );
+        // `TEHatRack.cs:176-181`: `dye[0] = _dyes[0]` + `UpdateDyes()` — the
+        // helmet layer carries the hat's dye shader.
+        assert_eq!(
+            layers[0].dye,
+            crate::dye::shader_id_for(1007),
+            "the hat's dye reaches the Helmet layer"
+        );
+        assert_ne!(layers[0].dye, 0);
     }
 
     #[test]

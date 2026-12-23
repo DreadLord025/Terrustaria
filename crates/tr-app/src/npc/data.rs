@@ -3099,6 +3099,39 @@ impl NpcKind {
         // Shimmer Slime today) still speaks its vanilla id through
         // `cs_id` (the same fallback chain `cs_id` itself uses) rather
         // than panicking the whole tick.
+        // 1.4.6.2 `ContentSamples.ModifyNPCIds` folds the kill credit of the
+        // Hide variants below onto their visible twins (`try_entry_for_npc`),
+        // but their OWN vanilla `NPC.type` stays type-keyed: `npc_ai_style14`
+        // gates the VampireBat on 158, `texture_net_id` defaults to this id
+        // and the display names read it.
+        if matches!(
+            self,
+            NpcKind::VampireBat
+                | NpcKind::WallCreeper
+                | NpcKind::DesertScorpionWalk
+                | NpcKind::BlackDragonfly
+                | NpcKind::BlueDragonfly
+                | NpcKind::GreenDragonfly
+                | NpcKind::OrangeDragonfly
+                | NpcKind::YellowDragonfly
+                | NpcKind::DD2GoblinT1
+                | NpcKind::DD2GoblinT2
+                | NpcKind::DD2GoblinBomberT1
+                | NpcKind::DD2GoblinBomberT2
+                | NpcKind::DD2WyvernT1
+                | NpcKind::DD2WyvernT2
+                | NpcKind::DD2JavelinT1
+                | NpcKind::DD2JavelinT2
+                | NpcKind::DD2DarkMage
+                | NpcKind::DD2SkeletonT1
+                | NpcKind::DD2WitherBeast
+                | NpcKind::DD2DrakinT2
+                | NpcKind::DD2KoboldWalkerT2
+                | NpcKind::DD2KoboldFlyerT2
+                | NpcKind::DD2OgreT2
+        ) {
+            return self.cs_id() as i32;
+        }
         crate::bestiary::try_entry_for_npc(self, SlimeVariant::Blue)
             .map(|e| e.net_id)
             .unwrap_or_else(|| {
@@ -9038,6 +9071,25 @@ impl NpcKind {
             // keep their own - the AI arms read cs_id; the bestiary
             // folds in entry_for_npc only).
             NpcKind::DD2LightningBug => 578,
+            // 1.4.6.2 `ContentSamples.ModifyNPCIds` (`:1041-1055`) folds the
+            // Old One's Army T1/T2 rows' kill credit onto their T3 twins
+            // (`try_entry_for_npc`), but each keeps its OWN vanilla
+            // `NPC.type` here (the AI/type gates read cs_id).
+            NpcKind::DD2GoblinT1 => 552,
+            NpcKind::DD2GoblinT2 => 553,
+            NpcKind::DD2GoblinBomberT1 => 555,
+            NpcKind::DD2GoblinBomberT2 => 556,
+            NpcKind::DD2WyvernT1 => 558,
+            NpcKind::DD2WyvernT2 => 559,
+            NpcKind::DD2JavelinT1 => 561,
+            NpcKind::DD2JavelinT2 => 562,
+            NpcKind::DD2DarkMage => 564,
+            NpcKind::DD2SkeletonT1 => 566,
+            NpcKind::DD2WitherBeast => 568,
+            NpcKind::DD2DrakinT2 => 570,
+            NpcKind::DD2KoboldWalkerT2 => 572,
+            NpcKind::DD2KoboldFlyerT2 => 574,
+            NpcKind::DD2OgreT2 => 576,
             NpcKind::BartenderUnconscious => 579,
             NpcKind::WalkingAntlion => 580,
             NpcKind::LarvaeAntlion => 582,
@@ -9188,6 +9240,10 @@ impl NpcKind {
             // (`NPCID.cs:10883`/`:10921`/`:11005`/`:11007`/`:11015`/
             // `:11025`/`:11031`/`:11035`/`:11041`/`:11067`/`:11069`).
             NpcKind::WallCreeper => 164,
+            // 1.4.6.2 `ModifyNPCIds` (`:1039`) folds the VampireBat 158's
+            // kill credit onto the Vampire 159 (`try_entry_for_npc`), but
+            // its own `NPC.type` stays 158 (the AI type gates read cs_id).
+            NpcKind::VampireBat => 158,
             NpcKind::WallCreeperWall => 165,
             NpcKind::IceElemental => 169,
             NpcKind::Herpling => 174,
@@ -10412,7 +10468,7 @@ impl NpcKind {
             NpcKind::IceMimic => 500,
             // W4-d42 - the NPCID 630-630 SetDefaults rows.
             NpcKind::BloodMummy => 180,
-            // W4-c3: 694 60 (`NPC.cs:17744`); the 34/289 lifeMax rows
+            // W4-c3: 694 60 (`NPC.cs:17788`); the 34/289 lifeMax rows
             // are d34/d38's above (identical values, E8 keep-both).
             NpcKind::WaterBoltMimic => 60,
             // W4-c10 — the waterfowl family's `lifeMax = 5` rows
@@ -11405,13 +11461,13 @@ impl NpcKind {
             // 500 / value 100000 (`NPC.cs:17129-17142`); the !Main.hardMode
             // fold (`:17143-17149`) writes damage 30, defense 12, lifeMax 300,
             // value `Item.buyPrice(0, 2)` = 20000 copper. That spawn-time fold
-            // is a spawn-time world-state decision and is NOT in this table
-            // (the `world_sim/npcs.rs` pre-hardmode pass covers `Mimic` only;
-            // extending it to `IceMimic` is the F098 cross-file remainder).
+            // is a spawn-time world-state decision and is NOT in this table:
+            // the `world_sim/npcs.rs` pre-hardmode pass applies it to both
+            // `Mimic` and `IceMimic`.
             NpcKind::IceMimic => 80,
             // W4-d42 - the NPCID 630-630 SetDefaults rows.
             NpcKind::BloodMummy => 60,
-            // W4-c3: 694 20 (`NPC.cs:17742`); the 34/289 damage rows
+            // W4-c3: 694 20 (`NPC.cs:17786`); the 34/289 damage rows
             // are d34/d38's above (identical values, E8 keep-both).
             NpcKind::WaterBoltMimic => 20,
             // W4-c10 — the waterfowl family's `damage = 0` rows
@@ -11491,8 +11547,8 @@ impl NpcKind {
             NpcKind::VampireBat => 60,
             NpcKind::Vampire => 80,
             NpcKind::SporeBat => 13,
-            // W4-d25 STYLE-26 wiring: 86/155 dmg 65 (`NPC.cs:9931`/
-            // `:10966`), 546 dmg 30 (`:15977`). The Unicorn row mirrors
+            // W4-d25 STYLE-26 wiring: 86/155 dmg 65 (`NPC.cs:9971`/
+            // `:11006`), 546 dmg 30 (`:16017`). The Unicorn row mirrors
             // d35 (C).
             NpcKind::Wolf => 65,
             NpcKind::Tumbleweed => 30,
@@ -11502,21 +11558,21 @@ impl NpcKind {
             | NpcKind::Truffle
             | NpcKind::Steampunker
             | NpcKind::Cyborg => 10,
-            // W4-d125: 636 damage 80 (`NPC.cs:17194` — AI_120's tail
+            // W4-d125: 636 damage 80 (`NPC.cs:17238` — AI_120's tail
             // rewrites it per tick from defDamage, 9999 enraged), 661
-            // damage 0 (`:17355`).
+            // damage 0 (`:17400`).
             NpcKind::EmpressOfLight => 80,
             NpcKind::PrismaticLacewing => 0,
             // W4-g5 — the two casters' `damage` rows: 172 200
-            // (`NPC.cs:11159`), 693 18 (`:17727`).
+            // (`NPC.cs:11199`), 693 18 (`:17772`).
             NpcKind::RuneWizard => 200,
             NpcKind::LibrarianSkeleton => 18,
             // W4-g8 lane 1 batch 1 — the `damage` rows: 61 15
             // (`NPC.cs:9559`), 63 25 (`:9588`), 64 30 (`:9602`), 69 10
             // (`:9671`), 70 32 (`:9686`), 75 55 (`:9778`), 82 65
             // (`:9859`), 83/84 80 (`:9884`/`:9897`), 85 80 (`:9910`).
-            // The Mimic's pre-hardmode 30 fold (`:9920`) rides the spawn
-            // resolver (`world.hard_mode`).
+            // The Mimic's pre-hardmode 30 fold (`:9958-9964`) and the Ice
+            // Mimic's (`:17143-17149`) ride the spawn resolver.
             NpcKind::PinkJellyfish => 30,
             NpcKind::Antlion => 10,
             NpcKind::SpikeBall => 32,
@@ -11784,7 +11840,7 @@ impl NpcKind {
 ///
 /// A few port-local aliases cannot share the C# type with their canonical
 /// twin (`HallowBoss`/`EmpressOfLight`, `EmpressButterfly`/`PrismaticLacewing`,
-/// `VileSpitEaterOfWorlds`/`VileSpitEoW`). The alias rides the port-only band
+/// `VileSpitEoW`/`VileSpitEaterOfWorlds`). The alias rides the port-only band
 /// `PORT_WIRE_BASE + to_u16()` — deterministic, above every C# NPCID (max
 /// 696), and never -1 (which the client would drop).
 const WIRE_IDS: &[(NpcKind, i16)] = &[
@@ -12305,7 +12361,7 @@ const WIRE_IDS: &[(NpcKind, i16)] = &[
     (NpcKind::DuckWhite2, 365),
     (NpcKind::AngryTrapper, 175),
     (NpcKind::SolarFlare, 516),
-    (NpcKind::VileSpitEoW, 666),
+    (NpcKind::VileSpitEaterOfWorlds, 666),
     (NpcKind::IceBat, 150),
     (NpcKind::Lavabat, 151),
     (NpcKind::GiantFlyingFox, 152),
@@ -12431,7 +12487,7 @@ const WIRE_IDS: &[(NpcKind, i16)] = &[
     (NpcKind::PirateGhost, 662),
     (NpcKind::TorchGod, 664),
     (NpcKind::ChaosBallTim, 665),
-    (NpcKind::VileSpitEaterOfWorlds, 10666),
+    (NpcKind::VileSpitEoW, 10411),
     (NpcKind::GoldenSlime, 667),
     (NpcKind::QueenSlimeBoss, 657),
     (NpcKind::QueenSlimeMinionBlue, 658),
@@ -13267,6 +13323,30 @@ mod wire_id_tests {
         assert_eq!(kind_from_wire_id(636), Some(NpcKind::EmpressOfLight));
         assert_eq!(NpcKind::HallowBoss.net_id(), 636);
         assert_eq!(NpcKind::EmpressOfLight.net_id(), 636);
+        let mut ids: Vec<i16> = WIRE_IDS.iter().map(|&(_, id)| id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), WIRE_IDS.len(), "WIRE_IDS ids are unique");
+    }
+
+    /// c9606-c9608 — vanilla NPCID `VileSpitEaterOfWorlds` = 666
+    /// (`NPCID.cs:12403`, the only id the EoW spit spawns) stays on the
+    /// live kind; the never-spawned alias `VileSpitEoW` rides the port-only
+    /// band (`PORT_WIRE_BASE + to_u16()` = 10000 + 411 = 10411).
+    #[test]
+    fn vile_spit_alias_rides_the_port_band() {
+        assert_eq!(wire_net_id(NpcKind::VileSpitEaterOfWorlds), 666);
+        assert_eq!(kind_from_wire_id(666), Some(NpcKind::VileSpitEaterOfWorlds));
+        assert_eq!(
+            kind_from_net_id(666).map(|(k, _)| k),
+            Some(NpcKind::VileSpitEaterOfWorlds)
+        );
+        assert_eq!(wire_net_id(NpcKind::VileSpitEoW), 10_411);
+        assert_eq!(
+            wire_net_id(NpcKind::VileSpitEoW),
+            PORT_WIRE_BASE + NpcKind::VileSpitEoW.to_u16() as i16
+        );
+        assert_eq!(kind_from_wire_id(10_411), Some(NpcKind::VileSpitEoW));
         let mut ids: Vec<i16> = WIRE_IDS.iter().map(|&(_, id)| id).collect();
         ids.sort_unstable();
         ids.dedup();

@@ -637,27 +637,21 @@ pub fn is_bound_mouse(binds: &[String; BIND_COUNT], action: Action, button: Mous
 }
 
 /// The mouse buttons the port tracks as held state (`App::mouse_down`,
-/// `App::place_down`, `App::mouse_back_held` — the winit button feed in
-/// `app/loop.rs`).
+/// `App::place_down`, `App::mouse_back_held`, `App::mouse_middle_held`,
+/// `App::mouse_forward_held` - the winit button feed in `app/loop.rs`).
 ///
-/// c0663 PARTIAL: the C# `MouseInput` appends all five pressed buttons to
-/// `MouseKeys` (`PlayerInput.cs:1435-1459`: Left `Mouse1`, Right `Mouse2`,
-/// Middle `Mouse3`, XButton1 `Mouse4`, XButton2 `Mouse5`) and
-/// `KeyboardInput` runs them through the same `Processkey` /
-/// `CheckRebindingProcessKeyboard` pass (`:1521-1539`). Here the middle and
-/// forward buttons have no App field yet, so `Mouse3`/`Mouse5` rows resolve
-/// only through [`is_bound_mouse`] / the settings screen (`is_bind_name`
-/// accepts them), not gameplay. Completing it needs the new held fields here
-/// plus their construction sites (`App::update_map_input` `app/mod.rs:3044`,
-/// `world_sim/player.rs:432`, `:1568`) and the winit mouse handler
-/// (`app/loop.rs:1221-1537`: route all five buttons through
-/// `bind_key(mouse_key_name(button))` while listening and record
-/// middle/forward hold, cleared in `reset_held_input` `:2712`).
+/// `MouseInput` appends every pressed button to `MouseKeys`
+/// (`PlayerInput.cs:1435-1459`: Left `Mouse1`, Right `Mouse2`, Middle
+/// `Mouse3`, XButton1 `Mouse4`, XButton2 `Mouse5`) and `KeyboardInput` runs
+/// them through the same `Processkey` / `CheckRebindingProcessKeyboard` pass
+/// (`:1521-1539`), so all five are ordinary hold inputs here.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MouseHeld {
     pub left: bool,
     pub right: bool,
     pub back: bool,
+    pub middle: bool,
+    pub forward: bool,
 }
 
 /// The `Player.control*` hold test that sees BOTH halves of the vanilla's
@@ -665,8 +659,7 @@ pub struct MouseHeld {
 /// `action` is held when any pressed keyboard key is the row's bind OR the
 /// tracked mouse button named by the row is down. Replaces the raw
 /// `keys.iter().any(is_bound)` at the live hold sites (drain `a19-input-map-1`).
-/// Covers the three tracked buttons (Mouse1/Mouse2/Mouse4); Mouse3/Mouse5
-/// wait on the [`MouseHeld`] fields (c0663 PARTIAL).
+/// Covers all five tracked buttons (Mouse1-Mouse5).
 pub fn is_bound_hold<'a>(
     binds: &[String; BIND_COUNT],
     action: Action,
@@ -676,7 +669,9 @@ pub fn is_bound_hold<'a>(
     keys.into_iter().any(|k| is_bound(binds, action, *k))
         || (mouse.left && binds[action.index()].as_str() == "Mouse1")
         || (mouse.right && binds[action.index()].as_str() == "Mouse2")
+        || (mouse.middle && binds[action.index()].as_str() == "Mouse3")
         || (mouse.back && binds[action.index()].as_str() == "Mouse4")
+        || (mouse.forward && binds[action.index()].as_str() == "Mouse5")
 }
 
 #[cfg(test)]
@@ -832,9 +827,9 @@ mod tests {
         assert!(is_bound_mouse(&b, Action::Jump, MouseButton::Forward));
     }
 
-    /// c0662 — the tracked mouse half of `is_bound_hold` maps Mouse1/Mouse2/
-    /// Mouse4 only to the named button (`PlayerInput.cs:1435-1459` joined
-    /// list), and a keyboard key of another row never fires it.
+    /// c0662 — the tracked mouse half of `is_bound_hold` maps the mouse
+    /// buttons Mouse1-Mouse5 to the named button (`PlayerInput.cs:1435-1459`
+    /// joined list), and a keyboard key of another row never fires it.
     #[test]
     fn c0662_is_bound_hold_matches_the_tracked_mouse_buttons_by_name() {
         let mut b = default_binds();
@@ -857,6 +852,17 @@ mod tests {
         b[Action::Jump.index()] = "Mouse4".into();
         assert!(is_bound_hold(
             &b, Action::Jump, idle.iter(), MouseHeld { back: true, ..Default::default() }
+        ));
+        b[Action::Jump.index()] = "Mouse3".into();
+        assert!(is_bound_hold(
+            &b, Action::Jump, idle.iter(), MouseHeld { middle: true, ..Default::default() }
+        ));
+        assert!(!is_bound_hold(
+            &b, Action::Jump, idle.iter(), MouseHeld { forward: true, ..Default::default() }
+        ));
+        b[Action::Jump.index()] = "Mouse5".into();
+        assert!(is_bound_hold(
+            &b, Action::Jump, idle.iter(), MouseHeld { forward: true, ..Default::default() }
         ));
     }
 }

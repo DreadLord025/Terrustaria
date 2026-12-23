@@ -1094,7 +1094,7 @@ mod tests {
     /// DW-1.2: `shader_id_for` is 1:1 with the C# 1-based `BindShader` ids
     /// (`ArmorShaderDataSet.cs:14-19`) and returns 0 for non-dyes.
     #[test]
-    fn shader_ids_dedupe_and_default_to_zero() {
+    fn shader_ids_match_csharp_ids_and_default_to_zero() {
         assert_eq!(shader_id_for(89), 0, "Copper Helmet is not a dye");
         assert_eq!(shader_id_for(0), 0);
         for e in registry() {

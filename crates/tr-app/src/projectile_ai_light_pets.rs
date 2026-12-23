@@ -1,16 +1,16 @@
 //! W4-d2 — the aiStyle-11 light pets: the Shadow Orb (18) and the three
 //! fairies (72/86/87). `AI()`'s `else if (this.aiStyle == 11)`
-//! (`Projectile.cs:24371-24500`), the style's whole body.
+//! (`Projectile.cs:24589-24719`), the style's whole body.
 //!
 //! Census verdicts (the C# the port now matches):
 //!
-//! * **The fairy head** (`flag5 = type == 72 || 86 || 87`, `:24373-24410`):
+//! * **The fairy head** (`flag5 = type == 72 || 86 || 87`, `:24591-24601`):
 //!   the sprite flips AGAINST the X velocity (`> 0 → -1`, `< 0 → 1`),
 //!   `rotation = velocity.X * 0.1f` (a SET, not an add), the 4-tick frame
 //!   cycle (`frameCounter >= 4 → frame++`, `frame >= 4 → 0`) and the
 //!   1-in-6 dust (`Next(6) == 0`, types 56/73/74, alpha 200, scale 0.8).
-//!   The orb's else arm spins `rotation += 0.02f` (`:24413`).
-//! * **The keep-alive pin** (`:24415-24439`): the AFFIRMATIVE flag read —
+//!   The orb's else arm spins `rotation += 0.02f` (`:24632`).
+//! * **The keep-alive pin** (`:24634-24658`): the AFFIRMATIVE flag read —
 //!   `blueFairy`/`redFairy`/`greenFairy`/`lightOrb` true pins
 //!   `timeLeft = 2` (the `AI_026` keep-alive's exact shape,
 //!   `projectile_ai026_a::keep_alive`): the buff pass re-grants the flag
@@ -19,20 +19,20 @@
 //!   `Player.pet_flags[kind]` — the accessory pass's flag seam
 //!   (`buff_effects_accessory.rs:247`, `Player.cs:11286-11297` /
 //!   `:11008`).
-//! * **The follow block** (`:24440-24495`): owner dead → `Kill()`; else
+//! * **The follow block** (`:24659-24718`): owner dead → `Kill()`; else
 //!   the owner-center seek — speed 3 (fairies 6), the 800-px teleport,
 //!   the 70-px rest band (fairies 50; the orb's controlUp/controlDown
 //!   shifts the target ±40 Y / −6 X and narrows the band to 4), and the
 //!   fairy-only `velocity.Length() > num89` cap to the band overshoot
-//!   (`SafeNormalize(Zero) * num89`, `:24486-24489`). Inside the band the
-//!   velocity zeroes (`:24493`'s chained assign).
+//!   (`SafeNormalize(Zero) * num89`, `:24705-24708`). Inside the band the
+//!   velocity zeroes (`:24712`'s chained assign).
 //! * **The movement**: the rows keep `tileCollide = false`
-//!   (`:1002`/`:1530`/`:1682`/`:1696`), so `HandleMovement`'s collision
+//!   (`:1008-1022`/`:1552-1565`/`:1705-1718`/`:1719-1732`), so `HandleMovement`'s collision
 //!   half never runs and `UpdatePosition` integrates `position +=
-//!   velocity` (`:20445` — aiStyle 11 is not on the skip list `:20435`).
-//!   `AutomaticallyChangesDirection` (`:17283`) does NOT exclude 11: the
-//!   direction follows `velocity.X`'s sign after the move (`:17016-
-//!   17026`), ported at the arm's tail (the same-sub-step order).
+//!   velocity` (`:20454`/`:20466` — aiStyle 11 is not on the skip list `:20456`).
+//!   `AutomaticallyChangesDirection` (`:17292`) does NOT exclude 11: the
+//!   direction follows `velocity.X`'s sign after the move (`:17026-
+//!   17036`), ported at the arm's tail (the same-sub-step order).
 //!
 //! RNG by construction:
 //! - The fairy head consumes exactly ONE `Next(6)` per tick (`:24613`,
@@ -69,8 +69,8 @@ use tr_core::World;
 use crate::player::Player;
 use crate::projectile::{safe_normalize, Projectile, BLUE_FAIRY, GREEN_FAIRY, PINK_FAIRY, SHADOW_ORB};
 
-/// The aiStyle-11 kinds (`Projectile.cs:993-1007`/`:1522-1535`/
-/// `:1674-1701` — the style's whole SetDefaults census).
+/// The aiStyle-11 kinds (`Projectile.cs:1008-1022`/`:1552-1565`/
+/// `:1705-1718`/`:1719-1732` — the style's whole SetDefaults census).
 pub(crate) const LIGHT_PET_KINDS: [u16; 4] = [SHADOW_ORB, BLUE_FAIRY, PINK_FAIRY, GREEN_FAIRY];
 
 /// `Dust.NewDust`'s six default-block draws (`Dust.cs:177-182`, `:197`):
@@ -92,10 +92,10 @@ fn new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
     let _ = rng.next_range(-20, 21); // `:197` scale
 }
 
-/// One aiStyle-11 tick: the AI body (`Projectile.cs:24371-24500` — 1.4.6.2
-/// `:24589-24709`) plus the free-move integration and the direction flip.
+/// One aiStyle-11 tick: the AI body (`Projectile.cs:24589-24719`) plus the free-move integration and the direction flip.
 /// `player` is the owner snapshot (`Main.player[this.owner]` — the C# reads it
 /// unconditionally); `None` kills the orphan (the `ai_drill` guard).
+#[allow(dead_code)] // test-only legacy mirror: the live arm calls `light_pet_step_dust`
 pub(crate) fn light_pet_step(p: &mut Projectile, player: Option<&Player>, rng: &mut dyn DropRng) {
     light_pet_step_inner(p, player, rng, None);
 }
@@ -105,10 +105,9 @@ pub(crate) fn light_pet_step(p: &mut Projectile, player: Option<&Player>, rng: &
 /// 24624`). `DustPool::new_dust` ports the menu/paused/loading/invalid-type
 /// guards and the screen+cull early-out (`Dust.cs:78-108`), which return 6000
 /// with ZERO draws; the six default-block internals and the `velocity *=
-/// 0.3f` post-arm (`:24626`) only run on an accepted spawn. The caller owns
-/// the dispatch wiring (`projectile.rs`'s aiStyle-11 arm — cross-file for
-/// F457; the `glowstick_step_with_spot` landing-target pattern).
-#[allow(dead_code)] // STAGED: call-site swap in projectile.rs's aiStyle-11 arm (cross-file for F457)
+/// 0.3f` post-arm (`:24626`) only run on an accepted spawn. The live
+/// dispatch is `projectile.rs`'s aiStyle-11 arm (the
+/// `glowstick_step_with_spot` landing-target pattern).
 pub(crate) fn light_pet_step_dust(
     p: &mut Projectile,
     player: Option<&Player>,
@@ -134,18 +133,18 @@ fn light_pet_step_inner(
         p.time_left = 0;
         return;
     };
-    // `:24373` — `flag5 = type == 72 || type == 86 || type == 87`.
+    // `:24591` — `flag5 = type == 72 || type == 86 || type == 87`.
     let fairy = matches!(p.kind, BLUE_FAIRY | PINK_FAIRY | GREEN_FAIRY);
     if fairy {
-        // `:24376-24383` — the sprite flips AGAINST the velocity sign.
+        // `:24594-24601` — the sprite flips AGAINST the velocity sign.
         if p.vel.x > 0.0 {
             p.sprite_direction = -1;
         } else if p.vel.x < 0.0 {
             p.sprite_direction = 1;
         }
-        // `:24384` — `rotation = velocity.X * 0.1f` (a set).
+        // `:24602` — `rotation = velocity.X * 0.1f` (a set).
         p.rot = p.vel.x * 0.1;
-        // `:24385-24394` — the 4-tick frame cycle.
+        // `:24603-24612` — the 4-tick frame cycle.
         p.frame_counter += 1;
         if p.frame_counter >= 4 {
             p.frame += 1;
@@ -583,7 +582,7 @@ mod tests {
         pl.dead = true;
         light_pet_step(&mut p, Some(&pl), &mut rng);
         assert!(!p.active && p.time_left == 0);
-        assert_eq!(p.kill_time_left, 900, "Kill()'s num capture (:70649)");
+        assert_eq!(p.kill_time_left, 900, "Kill()'s num capture (:71798)");
     }
 
     #[test]

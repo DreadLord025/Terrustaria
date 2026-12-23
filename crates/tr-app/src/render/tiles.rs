@@ -807,7 +807,7 @@ pub(crate) fn draw_tiles(
     // gate (`!WorldUpdateStepper.DrawnThisUpdate`, `FocusHelper.cs:27`).
     emit_effects: bool,
     // `FocusHelper.AllowMiscDustEffects` (`FocusHelper.cs:39`) — the
-    // bone-arm tip puff gate (`Main.cs:22741`/`:23253`), a DIFFERENT flag
+    // bone-arm tip puff gate (`Main.cs:23170`/`:23253`), a DIFFERENT flag
     // from `emit_effects` (a18-mb1-1).
     allow_misc_dust: bool,
     // `TileDrawing._vineWindCounter` (`TileDrawing.cs:375`): the vine
@@ -1417,6 +1417,22 @@ pub(crate) fn draw_tiles(
             latest_filter_strength,
             Some(&*lookups),
         );
+    }
+    // The split `ScreenBehindNonSolid` direct-screen block owns ONLY the
+    // Moonlord drama + the behind-non-solid NPC pass above; it must stop
+    // here — falling through would run the entity tail (`spawn_bone_arm_dust`
+    // at :3848, `draw_npcs` Front, players, items) a second time in the same
+    // frame (the `Screen` pass at `app/layer_targets.rs:316` owns it). C#
+    // calls DrawNPCDirect once per matching NPC per frame (`Main.cs:22748-
+    // 22869`), so a double tail would double-spawn bone-arm dust and
+    // double-consume `Main.rand`.
+    if tile_filter == TileFilter::ScreenBehindNonSolid {
+        if scratch.leaf_rng_shared {
+            scratch.leaf_rng = Some(leaf_rng);
+        }
+        stats.instances = stats.quads;
+        stats.draw_ms = t_total.elapsed().as_secs_f32() * 1000.0;
+        return stats;
     }
 
     // S1-G-13 consumers: the direct-screen extras block (`ScreenExtras`)
@@ -3839,11 +3855,11 @@ pub(crate) fn draw_tiles(
         }
     }
     // Main.cs:22320,63305 — normal NPC pass (non-behind-tiles).
-    // PP4: the `DrawNPCDirect` bone-arm tip puffs (`Main.cs:22740-22745` /
-    // `:22816-22821`) are draw-path spawns. They ride the frame's
+    // PP4: the `DrawNPCDirect` bone-arm tip puffs (`Main.cs:23171-23176` /
+    // `:23254-23259`) are draw-path spawns. They ride the frame's
     // `main_rand` (the `Main.rand` stand-in) and the C#
     // `FocusHelper.AllowMiscDustEffects` gate (`!DrawnThisUpdate`,
-    // `FocusHelper.cs:39` — `Main.cs:22741`/`:23253`), NOT the
+    // `FocusHelper.cs:39` — `Main.cs:23170`/`:23253`), NOT the
     // `_isActiveAndNotPaused` `emit_effects` (a18-mb1-1).
     crate::main_dust_b::spawn_bone_arm_dust(
         npcs,

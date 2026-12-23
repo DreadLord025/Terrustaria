@@ -58,7 +58,7 @@ use tr_core::loot::DropRng;
 
 use crate::projectile::{
     Projectile, rotate, DAYBREAK_EXPLOSION, DEAD_CELLS_MUSHROOM_BOI_EXPLOSION,
-    SOLAR_COUNTER, SOLAR_WHIP_SWORD_EXPLOSION, STARDUST_GUARDIAN_EXPLOSION, proj_frames,
+    SOLAR_WHIP_SWORD_EXPLOSION, STARDUST_GUARDIAN_EXPLOSION, proj_frames,
 };
 
 /// `Utils.RotatedByRandom(maxRadians)` (`Utils.cs:1777-1780`):
@@ -255,18 +255,37 @@ pub(crate) fn explosion_tick1_draws(p: &Projectile, rng: &mut dyn DropRng) {
         }
     }
     if flag60 {
-        // `:34629-34636` — the ParticleOrchestrator request: SKIPPED (the
-        // particle layer). ZERO draws.
+        // `:35216-35223` — `RequestParticleSpawn(clientOnly: true,
+        // DeadCellsMushroomBoiExplosion, .., owner)`: `clientOnly` only skips
+        // the net send (`ParticleOrchestrator.cs:52-64`), `SpawnParticlesDirect`
+        // → `Spawn_DeadCellsMushroomBoiExplosion` (`:2426-2517`) still runs
+        // on the world stream. The particle bodies/sounds stay the documented
+        // skip; the draws stay in the C#'s order: `Next(2)` (`:2431`), on 0
+        // `Next(3)` (`:2433`, `_mushBoiExplosionSounds.Length == 3`), the
+        // `NextFloat` rotation (`:2462`), the `NextFloatDirection` spin
+        // (`:2463`), then the 6-iteration loop (`:2501`, `1f/6f` steps)
+        // with three `NextFloat` each (`:2506` twice, `:2514`).
+        if rng.next_range(0, 2) == 0 {
+            let _ = rng.next_range(0, 3);
+        }
+        let _ = rng.next_float(); // `:2462`
+        let _ = rng.next_float_direction(); // `:2463`
+        for _ in 0..6 {
+            let _ = rng.next_float(); // `:2506` velocity
+            let _ = rng.next_float(); // `:2506` local position
+            let _ = rng.next_float(); // `:2514` scale
+        }
     }
 }
 
-/// W4-d12 F1 — `StatusNPC`'s explosion debuffs (`Projectile.cs:11355-11366`):
-/// the 612 Solar Whip explosion and the 953 Daybreak explosion grant
-/// Daybroken (189) for 300 ticks, unconditional. The 978 Volcano term
-/// (OnFire 24/180, `:11359-11362`) stays verbatim — its row is aiStyle 189
-/// (d19's decade), so it never reaches the 117 walks on this branch.
+/// W4-d12 F1 — `StatusNPC`'s explosion debuffs (`Projectile.cs:11288-11303`):
+/// the 611 Solar Whip Sword, the 612 Solar Whip explosion and the 953 Daybreak
+/// explosion grant Daybroken (189) for 300 ticks, unconditional (all `if`s
+/// independent). The 978 Volcano term (OnFire 24/180, `:11296-11299`) stays
+/// verbatim — its row is aiStyle 189 (d19's decade), so it never reaches the
+/// 117 walks on this branch.
 pub(crate) fn explosion_status_npc(kind: u16, npc: &mut crate::npc::Npc) {
-    if kind == SOLAR_WHIP_SWORD_EXPLOSION || kind == DAYBREAK_EXPLOSION {
+    if kind == 611 || kind == SOLAR_WHIP_SWORD_EXPLOSION || kind == DAYBREAK_EXPLOSION {
         npc.buffs.add_buff(189, 300);
     }
     if kind == 978 {
@@ -274,83 +293,9 @@ pub(crate) fn explosion_status_npc(kind: u16, npc: &mut crate::npc::Npc) {
     }
 }
 
-/// `Kill()`'s type-608 arm (`Projectile.cs:72177-72225`) — the Solar
-/// Counter's death burst. The spawn sites `Kill()` the 608 immediately
-/// (`Player.cs:21171`/`:38318`), so this is the ONLY path the 608's
-/// damage takes. Returns `true` when the boxed `Damage()` should run
-/// (the dispatch resolves it through `damage_pve_boxed`); the resize
-/// lands here. The 160×160 box is the SetDefaults size (`:6556-6557`) —
-/// the C# does NOT resize the 608 in Kill (unlike the 661's 160 resize
-/// `:72228-72230`), it only re-pins `penetrate = maxPenetrate = -1`.
-pub(crate) fn solar_counter_kill_resize(p: &mut Projectile) -> bool {
-    if p.kind != SOLAR_COUNTER {
-        return false;
-    }
-    // `:72179-72180` — the penetrate re-pin (the box stays 160×160).
-    p.max_penetrate = -1;
-    p.penetrate = -1;
-    true
-}
-
-/// The 608 Kill arm's dust/gore census (`Projectile.cs:73468-73515`),
-/// run AFTER the dispatch's boxed `Damage()` walk (the C# order:
-/// `Damage()` `:73467` precedes the cue + dust).
-pub(crate) fn solar_counter_kill_draws(p: &Projectile, rng: &mut dyn DropRng) {
-    let vel_rot = p.vel.y.atan2(p.vel.x);
-    // The 608 box stays the SetDefaults 160×160 (`:6597-6598`); the
-    // `Dust.NewDust` internals use it as w/h (no clamp at 160).
-    let box_w = p.w as i32;
-    let box_h = p.h as i32;
-    // `:73469-73473` — 4× dust-31 (scale 1.5): the internals, then one
-    // RotatedByRandom pair + one NextDouble radius each.
-    for _ in 0..4 {
-        new_dust_draws(rng, box_w, box_h, 31);
-        let _ = rotated_by_random_draws(rng, std::f64::consts::PI);
-        let _ = rng.next_double();
-    }
-    // `:73474-73489` — 30× dust-6 pairs: each dust takes the internals
-    // (+ the type-6 redraw, `Dust.cs:221-226`) first, then the call-site
-    // draws; the first (scale 3.7) takes a RotatedByRandom pair + a
-    // NextDouble radius, the second (scale 1.5) the same.
-    for _ in 0..30 {
-        new_dust_draws(rng, box_w, box_h, 6);
-        let _ = rotated_by_random_draws(rng, std::f64::consts::PI);
-        let _ = rng.next_double();
-        new_dust_draws(rng, box_w, box_h, 6);
-        let _ = rotated_by_random_draws(rng, std::f64::consts::PI);
-        let _ = rng.next_double();
-    }
-    // `:73490-73498` — 10× dust-6 (scale 2.7): the UnitX form, the
-    // internals + one RotatedByRandom pair each.
-    for _ in 0..10 {
-        new_dust_draws(rng, box_w, box_h, 6);
-        let _ = rotated_by_random_draws(rng, std::f64::consts::PI);
-        let _ = rotate(Vec2::X, vel_rot);
-    }
-    // `:73499-73506` — 10× dust-31 (scale 1.5): the UnitX form again.
-    for _ in 0..10 {
-        new_dust_draws(rng, box_w, box_h, 31);
-        let _ = rotated_by_random_draws(rng, std::f64::consts::PI);
-    }
-    // `:73507-73515` — 2× gore: the position pair (`Next(100)` X +
-    // `Next(100)` Y, `:73509`), the type (`Next(61, 64)`), the
-    // RotatedByRandom pair + the NextDouble radius (`:73510`), then the
-    // two velocity kicks (`Next(-10, 11)` X + `Next(-10, 11)` Y,
-    // `:73513-73514`). The NewGore internal kicks (`Next(10, 31)` Y +
-    // `Next(-20, 21)` X, `Gore.cs:1401-1402`) stay too — the G3 standard.
-    for _ in 0..2 {
-        let _ = rng.next_range(0, 100); // position X (`:73509`)
-        let _ = rng.next_range(0, 100); // position Y
-        let _ = rng.next_range(61, 64); // the gore type
-        // The NewGore internal kicks (Gore.cs:1401-1402): Y first, then X.
-        let _ = rng.next_range(10, 31);
-        let _ = rng.next_range(-20, 21);
-        let _ = rotated_by_random_draws(rng, std::f64::consts::PI);
-        let _ = rng.next_double();
-        let _ = rng.next_range(-10, 11); // velocity.X kick (`:73513`)
-        let _ = rng.next_range(-10, 11); // velocity.Y kick (`:73514`)
-    }
-}
+// The 608 Kill arm (`Projectile.cs:73463-73516`) is implemented once on the
+// live path: `ProjectilePool::solar_flare_blast` (`projectile.rs`) →
+// `projectile_ai_misc::solar_flare_blast_bodies`.
 
 #[cfg(test)]
 mod tests {
@@ -359,7 +304,7 @@ mod tests {
     //! cited `Projectile.cs` lines; the RNG censuses pin the explicit
     //! draw order (the dust/gore bodies are the documented skip).
     use super::*;
-    use crate::projectile::ProjectilePool;
+    use crate::projectile::{ProjectilePool, SOLAR_COUNTER};
     use tr_core::World;
 
     /// The scripted stream: records every draw (the i56 `CensusRng`
@@ -543,66 +488,56 @@ mod tests {
         );
     }
 
-    /// The flag60 family draws NOTHING (`:35216-35223`, the
-    /// ParticleOrchestrator skip).
+    /// The flag60 family reproduces `Spawn_DeadCellsMushroomBoiExplosion`'s
+    /// draws (`:35216-35223` → `ParticleOrchestrator.cs:2426-2517`): the
+    /// `Next(2)` sound gate (`:2431`), on 0 the `Next(3)` sound pick
+    /// (`:2433`), `NextFloat` (`:2462`), `NextFloatDirection` (`:2463`),
+    /// then the 6-iteration loop's three `NextFloat` each (`:2506`/`:2514`).
     #[test]
-    fn w4_d12_the_flag60_family_draws_nothing() {
+    fn w4_d12_the_flag60_family_draws_mushroom_boi_explosion() {
+        // CensusRng's Next(2) returns 1 (max − 1): no Next(3) branch.
         let p = explosion(DEAD_CELLS_MUSHROOM_BOI_EXPLOSION);
         let mut rng = CensusRng { draws: Vec::new(), floats: 0, doubles: 0 };
         explosion_tick1_draws(&p, &mut rng);
-        assert_eq!(rng.doubles, 0);
-        assert_eq!(rng.floats, 0);
-        assert!(rng.draws.is_empty());
+        assert_eq!(rng.draws, vec![(0, 2)], "the Next(2) sound gate (:2431)");
+        // NextFloat (:2462) + 6 × 3 loop NextFloat (:2506/:2514) = 19;
+        // NextFloatDirection (:2463) rides next_double in CensusRng = 1.
+        assert_eq!(rng.floats, 1 + 18, ":2462/:2506/:2514");
+        assert_eq!(rng.doubles, 1, ":2463 NextFloatDirection");
+
+        // Next(2) == 0 takes the Next(3) sound pick too (`:2433`).
+        struct ZeroRng {
+            draws: Vec<(i32, i32)>,
+            floats: usize,
+            doubles: usize,
+        }
+        impl DropRng for ZeroRng {
+            fn next_range(&mut self, min: i32, max: i32) -> i32 {
+                self.draws.push((min, max));
+                min
+            }
+            fn next_float(&mut self) -> f32 {
+                self.floats += 1;
+                0.5
+            }
+            fn next_double(&mut self) -> f64 {
+                self.doubles += 1;
+                0.5
+            }
+        }
+        let mut zero = ZeroRng { draws: Vec::new(), floats: 0, doubles: 0 };
+        explosion_tick1_draws(&p, &mut zero);
+        assert_eq!(zero.draws, vec![(0, 2), (0, 3)], "Next(2) == 0 → Next(3) (:2433)");
+        assert_eq!(zero.floats, 1 + 18);
+        assert_eq!(zero.doubles, 1);
     }
 
-    /// The 608 Kill resize (`:73465-73466`): the penetrate re-pin, the
-    /// box stays 160×160.
-    #[test]
-    fn w4_d12_the_608_kill_resize() {
-        let mut p = explosion(SOLAR_COUNTER);
-        assert!(solar_counter_kill_resize(&mut p));
-        assert_eq!(p.penetrate, -1, ":73466");
-        assert_eq!(p.max_penetrate, -1, ":73465");
-        assert_eq!((p.w, p.h), (160.0, 160.0), "the box stays (no resize)");
-        // A non-608 kind is refused.
-        let mut other = explosion(SOLAR_WHIP_SWORD_EXPLOSION);
-        assert!(!solar_counter_kill_resize(&mut other));
-    }
-
-    /// The 608 Kill dust/gore census (`:73469-73515`): 4 + 60 + 10 + 10
-    /// dusts each burn the six `Dust.NewDust` internals (`Dust.cs:177-182`,
-    /// `:197`) plus the type-6 redraw (`Dust.cs:221-226`, 70 calls) before
-    /// the call-site `RotatedByRandom` pair + radius double; the 2 gores
-    /// carry 7 int draws each.
-    #[test]
-    fn w4_d12_the_608_kill_census() {
-        let p = explosion(SOLAR_COUNTER);
-        let mut rng = CensusRng { draws: Vec::new(), floats: 0, doubles: 0 };
-        solar_counter_kill_draws(&p, &mut rng);
-        // dust: 4 (loop1) + 60 (loop2 pairs) + 10 (loop3) + 10 (loop4) =
-        // 84 pairs = 168 doubles; radius: 4 + 60 = 64. gore: 2 pairs = 4
-        // doubles + 2 radius = 2. Total 168 + 64 + 4 + 2 = 238 doubles.
-        assert_eq!(rng.doubles, 168 + 64 + 4 + 2, ":73469-73515");
-        // 84 dusts x 6 internals = 504 ints + the type-6 redraw on
-        // 30+30+10 = 70 dust-6 calls = 574, + the 2 gores' 7 each = 588.
-        assert_eq!(rng.draws.len(), 574 + 14, "the internals + the 2 gores");
-        // The gores' int draws start after the 574 dust internals: 2 x
-        // [Next(100), Next(100), Next(61,64), Next(10,31), Next(-20,21),
-        // Next(-10,11), Next(-10,11)].
-        let g = &rng.draws[574..];
-        assert_eq!(g[0], (0, 100), ":73509 position X");
-        assert_eq!(g[2], (61, 64), "the gore type");
-        assert_eq!(g[3], (10, 31), "the NewGore Y kick (Gore.cs:1401)");
-        assert_eq!(g[4], (-20, 21), "the NewGore X kick (Gore.cs:1402)");
-        assert_eq!(rng.floats, 0);
-    }
-
-    /// W4-d12 F1 — the explosion StatusNPC terms (`:11292-11303`): the
-    /// 612/953 grant Daybroken 189/300 unconditionally; the 978 term stays
-    /// verbatim (OnFire 24/180) though its 189 row is d19's.
+    /// W4-d12 F1 — the explosion StatusNPC terms (`:11288-11303`): the
+    /// 611/612/953 grant Daybroken 189/300 unconditionally; the 978 term
+    /// stays verbatim (OnFire 24/180) though its 189 row is d19's.
     #[test]
     fn w4_d12_f1_explosion_daybroken_grants() {
-        for kind in [SOLAR_WHIP_SWORD_EXPLOSION, DAYBREAK_EXPLOSION] {
+        for kind in [611, SOLAR_WHIP_SWORD_EXPLOSION, DAYBREAK_EXPLOSION] {
             let mut n = crate::npc::Npc::new(crate::npc::NpcKind::Zombie, 0.0, 0.0, 0, 0.0);
             explosion_status_npc(kind, &mut n);
             assert!(n.buffs.find_buff_index(189).is_some(), "kind {kind}: Daybroken");

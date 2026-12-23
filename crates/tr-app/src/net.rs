@@ -984,7 +984,7 @@ pub mod slot_state {
 // ===========================================================================
 
 /// Packet invariants: `len < 3` is a protocol error (`CheckBytes`,
-/// `NetMessage.cs:2619`; its `Invalid packet` throw at `:2664-2666`) and
+/// `NetMessage.cs:2619`; its `Invalid packet` throw at `:2666`) and
 /// `len > ushort::MAX` cannot be framed at all (`SendData`'s backfill,
 /// `NetMessage.cs:1782-1789`, whose `Maximum packet length exceeded` throw is
 /// at `:1785`).
@@ -1036,7 +1036,7 @@ impl NetText {
     pub fn write_to(self, w: NetWriter) -> NetWriter {
         w.u8(0).str(&self.0)
     }
-    /// `NetworkText.Deserialize` (`NetworkText.cs:84-90` + `:103-113`):
+    /// `NetworkText.Deserialize` (`NetworkText.cs:84-90` + `:104-114`):
     /// mode, string, then — for every non-literal mode — a substitution
     /// count byte and that many recursively serialized substitutions. The
     /// list is consumed either way (the following field stays aligned,
@@ -1054,7 +1054,7 @@ impl NetText {
         }
         let text = match mode {
             // `Mode.LocalizationKey` → `Language.GetTextValue(_text, subs)`
-            // (`NetworkText.cs:158-166`).
+            // (`NetworkText.cs:146-165`).
             2 => crate::lang::text_args(&s, &subs),
             // `Mode.Formattable` → `string.Format(_text, subs)`
             // (`NetworkText.cs:140-145`).
@@ -1074,7 +1074,7 @@ fn format_mode_text(template: &str, subs: &[String]) -> String {
     tr_core::localization::format_net(template, subs)
 }
 
-/// `132 PlayLegacySound`'s `NetSoundInfo` (`NetMessage.cs:21-52`): the
+/// `132 PlayLegacySound`'s `NetSoundInfo` (`NetMessage.cs:23-54`): the
 /// position, the `SoundID.SoundByIndex` key, and the three optional
 /// overrides (`-1`/`-1f` on the writer = absent, so the local style/volume/
 /// pitch applies). L7-9.
@@ -1089,7 +1089,7 @@ pub struct PlayLegacySound {
 }
 
 impl PlayLegacySound {
-    /// `NetSoundInfo.WriteSelfTo` (`NetMessage.cs:33-51`).
+    /// `NetSoundInfo.WriteSelfTo` (`NetMessage.cs:35-53`).
     pub fn write_to(&self, w: NetWriter) -> NetWriter {
         let mut b = BitsByte::new();
         b.set(0, self.style.is_some());
@@ -1229,7 +1229,7 @@ impl NetWriter {
         self
     }
 
-    /// Closes the frame: backfills the length (`NetMessage.cs:1680-1684`).
+    /// Closes the frame: backfills the length (`NetMessage.cs:1782-1789`).
     /// The length covers the whole packet, header included.
     ///
     /// AUDIT a14-n02-4: an oversize body is a **logged drop**, never a panic.
@@ -1476,7 +1476,7 @@ pub fn covered_sections_y(world_h: i32) -> i32 {
 }
 
 /// The streaming grid: the C# `Main.maxSectionsX/Y` count (floor, `Main.cs:
-/// 66792-66793`) with a one-section floor so a sub-section test world still
+/// 1102-1104`) with a one-section floor so a sub-section test world still
 /// streams. R-L7-9: the port's streaming used the ceil [`covered_sections_x`]
 /// grid, which sends one extra trailing row/column for a non-vanilla world
 /// size and can push a C# client past `Main.tile`; the faithful stream walks
@@ -1537,12 +1537,12 @@ pub struct PlayerNet {
     /// (`MessageBuffer.cs:3216-3227`). `None` = closed (`-1`), the `Default`.
     pub chest: Option<i16>,
     /// W4-g10 FINAL — `petting.isPetting`/`isPetSmall`
-    /// (`NetMessage.cs:475-476`, bitsByte23[4]/[5]; the receive side
+    /// (`NetMessage.cs:481-482`, bitsByte23[4]/[5]; the receive side
     /// `MessageBuffer.cs:1043-1044`). The remote draw reads them for the
     /// pat-arm pose; the port's peer render keeps the flag pair only.
     pub petting: bool,
     pub pet_small: bool,
-    /// `Player.hostile` (`Player.cs:2570`) — fed by `30 TogglePVP`
+    /// `Player.hostile` (`Player.cs:2554`) — fed by `30 TogglePVP`
     /// (`MessageBuffer.cs:1859`, W4-g48); the `117` hurt gate's mutual-PvP
     /// term reads it (`MessageBuffer.cs:3870`; W4-g50).
     pub hostile: bool,
@@ -1564,17 +1564,12 @@ pub struct PlayerNet {
     /// (`MessageBuffer.cs:915-918`); the `16` reader derives it from
     /// `statLife <= 0` (`:1111`).
     pub dead: bool,
-    /// `Player.zone1..zone5` — fed by `36 SyncPlayerZone`
-    /// (`MessageBuffer.cs:2187-2191`); `zone5` bit 0 is the faeling edge.
-    pub zones: [u8; 5],
     /// `Player.difficulty` (0 softcore / 1 mediumcore / 2 hardcore /
     /// 3 creative) — fed by `4 PlayerInfo`'s bitsByte24 bits 0/1/3
     /// (`NetMessage.cs:168-182`, the same decode the host's accept gate
     /// runs). 0 until the info lands. The tombstone gate
     /// (`NPC.cs:79111-79119`) reads it for every active peer.
     pub difficulty: i32,
-    /// `Player.townNPCs` (`MessageBuffer.cs:2192`).
-    pub town_npcs: u8,
     /// `Player.talkNPC` — fed by `40 SyncTalkNPC`
     /// (`MessageBuffer.cs:2264`); `-1` = not talking, the C# field default.
     /// `None` is the port's `-1` (the `Default`).
@@ -1587,7 +1582,7 @@ pub struct PlayerNet {
     /// by `76 QuestsCountSync` (`MessageBuffer.cs:3174-3175`). W4-g49.
     pub angler_quests_finished: i32,
     pub golfer_score: i32,
-    /// `Main.player[id].stealth` (`Player.cs:1562`, default 1f), fed by
+    /// `Main.player[id].stealth` (`Player.cs:1546`, default 1f), fed by
     /// `84 PlayerStealth` (`MessageBuffer.cs:3246-3260`; W4-g50).
     pub stealth: f32,
     /// `Main.player[id].emoteTime` (`Player.cs:792`), fed by the `91`
@@ -1596,10 +1591,10 @@ pub struct PlayerNet {
     /// `Main.player[id].lastPortalColorIndex`, fed by the `96` reader
     /// (`MessageBuffer.cs:3549`; W4-g50).
     pub last_portal_color_index: i16,
-    /// `Main.player[id].MinionRestTargetPoint` (`Player.cs:3006`), fed by
+    /// `Main.player[id].MinionRestTargetPoint` (`Player.cs:2990`), fed by
     /// `99 MinionRestTargetUpdate` (`MessageBuffer.cs:3577`; W4-g50).
     pub minion_rest_target_point: (f32, f32),
-    /// `Main.player[id].MinionAttackTargetNPC` (`Player.cs:3008`, -1 none),
+    /// `Main.player[id].MinionAttackTargetNPC` (`Player.cs:2992`, -1 none),
     /// fed by `115 MinionAttackTargetUpdate` (`MessageBuffer.cs:3591`;
     /// W4-g50).
     pub minion_attack_target_npc: i32,
@@ -1635,7 +1630,8 @@ pub struct PlayerNet {
     /// W4-g51 f21 cross-check.
     pub counts_as_host: bool,
     /// `Main.player[id].zone1..5` + `townNPCs`, fed by `36 SyncPlayerZone`
-    /// (`MessageBuffer.cs:2187-2192`). W4-c27.
+    /// (`MessageBuffer.cs:2262-2267`). W4-c27. The sole representation of the
+    /// 36-zone state (the c27 duplicate `zones`/`town_npcs` pair is gone).
     pub zone: PlayerZone,
     /// `Player.itemRotation`/`itemAnimation`, fed by `41
     /// ItemRotationAndAnimation` (`MessageBuffer.cs:2281-2282`); `channel`
@@ -1691,11 +1687,17 @@ pub struct PlayerNet {
     pub used_gummy_worm: bool,
     /// `Player.usedAmbrosia` — bitsByte17 bit 5 (`MessageBuffer.cs:354`).
     pub used_ambrosia: bool,
+    /// `Main.player[id].chatOverhead` (`Player.cs:784`): `ChatHelper.DisplayMessage`
+    /// arms it for EVERY author byte < 255 (`ChatHelper.cs:86-87`), so a
+    /// remote-authored line puts a bubble over that peer. Not a wire field;
+    /// ticked per fixed step by `world_sim::player::update_player`
+    /// (`Player.cs:24732-24735`).
+    pub chat_overhead: crate::player::OverheadMessage,
 }
 
 impl Default for PlayerNet {
     /// The field defaults the C# player ctor carries for the synced subset
-    /// (`Player.cs:1562`'s `stealth = 1f`, `:3008`'s -1 attack target, the
+    /// (`Player.cs:1546`'s `stealth = 1f`, `:2992`'s -1 attack target, the
     /// ctor's `statLife = statLifeMax = 100`, `statManaMax = 20`,
     /// `direction = 1`, and `SpawnX = SpawnY = -1` at `Player.cs:2460-2462`);
     /// everything else stays zeroed (AUDIT a14-n04-2). AUDIT 18/a18-201:
@@ -1734,9 +1736,7 @@ impl Default for PlayerNet {
             deaths_pve: 0,
             deaths_pvp: 0,
             dead: false,
-            zones: [0; 5],
             difficulty: 0,
-            town_npcs: 0,
             talk_npc: None,
             mana: 0,
             max_mana: 20,
@@ -1779,6 +1779,7 @@ impl Default for PlayerNet {
             used_galaxy_pearl: false,
             used_gummy_worm: false,
             used_ambrosia: false,
+            chat_overhead: crate::player::OverheadMessage::default(),
         }
     }
 }
@@ -1791,10 +1792,20 @@ impl PlayerNet {
     /// the block's slots 3..10.
     const ARMOR_0: i16 = 59;
 
+    /// `PlayerItemSlotID.Loadout1_Armor_0` (`PlayerItemSlotID.cs:186-191`):
+    /// Loadout1/2/3 armour blocks start at 900/930/960 (20 armour + 10 dye
+    /// per loadout). The `GetEffectiveArmor` fallback reads them (`Player.cs:
+    /// 5687-5707`).
+    const LOADOUT_ARMOR_0: i16 = 900;
+    const LOADOUT_STRIDE: i16 = 30;
+
     /// `Player.hasPaladinShield` for a remote peer, derived from its synced
     /// inventory: a worn Paladin's/Frozen/Hero shield (938/3997/3998,
     /// `ApplyEquipFunctional` `Player.cs:15449-15454`) in a functional slot
-    /// (3..10, the `UpdateEquips` loop `:12946-12952`) while above 25% life.
+    /// (3..10, the `UpdateEquips` loop) while above 25% life. The `GetEffectiveArmor`
+    /// fallback (`Player.cs:5687-5707`) applies: when the worn armour slot is
+    /// air, the first non-air favourited loadout item for that slot is used
+    /// instead.
     /// Accepted deviation (AUDIT 18/a18-218): the C# gate is
     /// `if ((float)statLife > (float)statLifeMax2 * 0.25f)` (`Player.cs:15452`),
     /// where `statLifeMax2` includes equipment/buff bonuses, but only
@@ -1808,18 +1819,30 @@ impl PlayerNet {
         if !(self.hp as f32 > self.max_hp as f32 * 0.25) {
             return false;
         }
-        (3..10).any(|s| {
-            self.inventory
+        // `Item.IsAir` is `type <= 0 || stack <= 0` (`Item.cs:379-389`).
+        (3i16..10).any(|s| {
+            let worn = self
+                .inventory
                 .get(&(Self::ARMOR_0 + s))
-                .is_some_and(|it| matches!(it.kind, 938 | 3997 | 3998) && it.stack > 0)
+                .filter(|it| it.kind > 0 && it.stack > 0);
+            let effective = worn.or_else(|| {
+                // `GetEffectiveArmor`: the first favourited non-air loadout
+                // item for the slot, in Loadout1→3 order.
+                (0..3i16).find_map(|i| {
+                    self.inventory
+                        .get(&(Self::LOADOUT_ARMOR_0 + i * Self::LOADOUT_STRIDE + s))
+                        .filter(|it| it.favorited && it.kind > 0 && it.stack > 0)
+                })
+            });
+            effective.is_some_and(|it| matches!(it.kind, 938 | 3997 | 3998))
         })
     }
 }
 
-/// `msg 13 PlayerState`'s body (`NetMessage.cs:446-513`): the player id, four
+/// `msg 13 PlayerState`'s body (`NetMessage.cs:452-519`): the player id, four
 /// BitsByte groups, the selected item, the full-float position and the
 /// conditional velocity/mount/potion/camera bodies — all verbatim, in the C#
-/// gate order (`:492-508`: velocity b2, mount b7, potion c6, camera d5). The
+/// gate order (`:498-514`: velocity b2, mount b7, potion c6, camera d5). The
 /// port stores the mount/potion/camera values but simulates none of them
 /// (the reader's `SetMount`/potion/camera arms are S1-I-4); the trailing
 /// `on_ground` (1) + `leg_frame` (4) + `body_frame` (4) + `hp` (4) +
@@ -1829,7 +1852,8 @@ impl PlayerNet {
 /// `docs/ANALYSIS.md`). A vanilla 1.4.6.2 `13` ends at the camera tail
 /// (`NetMessage.cs:511-514`, `MessageBuffer.cs:1103-1111`); the extension
 /// is therefore optional on read and defaults when absent (AUDIT
-/// 18/a18-013).
+/// 18/a18-013). An absent extension leaves every extension field zero; use
+/// [`PlayerState::has_extension`] to tell "not sent" from the values (c6958).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PlayerState {
     pub player_id: u8,
@@ -1846,16 +1870,16 @@ pub struct PlayerState {
     pub y: f32,
     pub vx: f32,
     pub vy: f32,
-    /// `(ushort)mount.Type`, gated by flags_b bit 7 (`NetMessage.cs:496-499`;
-    /// the reader `SetMount`/`Dismount`, `MessageBuffer.cs:1021-1028`).
+    /// `(ushort)mount.Type`, gated by flags_b bit 7 (`NetMessage.cs:502-505`;
+    /// the reader `SetMount`/`Dismount`, `MessageBuffer.cs:1073-1080`).
     pub mount_type: u16,
     /// `PotionOfReturnOriginalUsePosition`, gated by flags_c bit 6
-    /// (`NetMessage.cs:500-504`; reader `MessageBuffer.cs:1029-1038`).
+    /// (`NetMessage.cs:506-510`; reader `MessageBuffer.cs:1081-1090`).
     pub potion_use: (f32, f32),
     /// `PotionOfReturnHomePosition`, the second Vector2 of the same gate.
     pub potion_home: (f32, f32),
-    /// `netCameraTarget`, gated by flags_d bit 5 (`NetMessage.cs:505-508`;
-    /// reader `MessageBuffer.cs:1051`).
+    /// `netCameraTarget`, gated by flags_d bit 5 (`NetMessage.cs:511-514`;
+    /// reader `MessageBuffer.cs:1103`).
     pub camera_target: (f32, f32),
     // ---- port extension: the render fields the C# derives locally ----
     pub on_ground: bool,
@@ -1874,6 +1898,24 @@ pub struct PlayerState {
 }
 
 impl PlayerState {
+    /// True when the port-only 22-byte render extension was present on the
+    /// wire (or carried by a locally built snapshot). An absent extension
+    /// (`read_from`'s `remaining() == 0` branch, vanilla 1.4.6.2 `13`) leaves
+    /// every extension field zero; a real extension always carries the
+    /// player's life (`max_hp >= 20`, `16 PlayerLife`'s floor), so any
+    /// non-zero extension field means the tail was present (c6958). Callers
+    /// must not copy `hp/max_hp/team/dead/on_ground/leg_frame/body_frame`
+    /// into an existing peer record when this is false.
+    pub fn has_extension(&self) -> bool {
+        self.hp > 0
+            || self.max_hp > 0
+            || self.team != 0
+            || self.dead
+            || self.on_ground
+            || self.leg_frame != 0
+            || self.body_frame != 0
+    }
+
     fn write_to(&self, w: NetWriter) -> NetWriter {
         let mut w = w
             .u8(self.player_id)
@@ -1884,16 +1926,16 @@ impl PlayerState {
             .u8(self.selected_item)
             .f32(self.x)
             .f32(self.y);
-        // `velocity != Vector2.Zero` gate (`NetMessage.cs:492-495`).
+        // `velocity != Vector2.Zero` gate (`NetMessage.cs:498-501`).
         if self.flags_b.get(2) {
             w = w.f32(self.vx).f32(self.vy);
         }
-        // `mount.Active` gate (`NetMessage.cs:496-499`): (ushort)mount.Type.
+        // `mount.Active` gate (`NetMessage.cs:502-505`): (ushort)mount.Type.
         if self.flags_b.get(7) {
             w = w.u16(self.mount_type);
         }
         // `PotionOfReturnOriginalUsePosition.HasValue` gate
-        // (`NetMessage.cs:500-504`): TWO Vector2s, use then home.
+        // (`NetMessage.cs:506-510`): TWO Vector2s, use then home.
         if self.flags_c.get(6) {
             w = w
                 .f32(self.potion_use.0)
@@ -1901,7 +1943,7 @@ impl PlayerState {
                 .f32(self.potion_home.0)
                 .f32(self.potion_home.1);
         }
-        // `netCameraTarget.HasValue` gate (`NetMessage.cs:505-508`).
+        // `netCameraTarget.HasValue` gate (`NetMessage.cs:511-514`).
         if self.flags_d.get(5) {
             w = w.f32(self.camera_target.0).f32(self.camera_target.1);
         }
@@ -1924,22 +1966,22 @@ impl PlayerState {
         let selected_item = r.u8()?;
         let x = r.f32()?;
         let y = r.f32()?;
-        // `MessageBuffer.cs:993-997`: the velocity stays Zero without bit 2.
+        // `MessageBuffer.cs:1046-1049`: the velocity stays Zero without bit 2.
         let (vx, vy) = if flags_b.get(2) {
             (r.f32()?, r.f32()?)
         } else {
             (0.0, 0.0)
         };
-        // `MessageBuffer.cs:1021-1028`: SetMount(type) or Dismount — the port
+        // `MessageBuffer.cs:1073-1080`: SetMount(type) or Dismount — the port
         // stores the type only (no mount sim yet), 0 = dismounted.
         let mount_type = if flags_b.get(7) { r.u16()? } else { 0 };
-        // `MessageBuffer.cs:1029-1038`: the two Vector2s or both null.
+        // `MessageBuffer.cs:1081-1090`: the two Vector2s or both null.
         let (potion_use, potion_home) = if flags_c.get(6) {
             ((r.f32()?, r.f32()?), (r.f32()?, r.f32()?))
         } else {
             ((0.0, 0.0), (0.0, 0.0))
         };
-        // `MessageBuffer.cs:1051`: netCameraTarget or null — read AFTER the
+        // `MessageBuffer.cs:1103`: netCameraTarget or null — read AFTER the
         // sleeping/autoreuse/... flag copies but at this wire position.
         let camera_target = if flags_d.get(5) {
             (r.f32()?, r.f32()?)
@@ -3440,6 +3482,33 @@ impl Default for PlayerDeathReason {
 }
 
 impl PlayerDeathReason {
+    /// `PlayerDeathReason.ByOther(type)` (`PlayerDeathReason.cs:105-111`).
+    pub fn by_other(kind: i16) -> Self {
+        Self { source_other_index: kind, ..Self::default() }
+    }
+
+    /// `PlayerDeathReason.ByNPC(index)` (`PlayerDeathReason.cs:79-85`).
+    pub fn by_npc(index: i16) -> Self {
+        Self { source_npc_index: index, ..Self::default() }
+    }
+
+    /// `PlayerDeathReason.ByPlayer(index)` (`PlayerDeathReason.cs:95-103`).
+    pub fn by_player(index: i16) -> Self {
+        Self { source_player_index: index, ..Self::default() }
+    }
+
+    /// `PlayerDeathReason.ByProjectile(playerIndex, projectileIndex)`
+    /// (`PlayerDeathReason.cs:113-127`): the local projectile index is the
+    /// port's slot stand-in (`>= 0` marks it present for `GetDeathText`).
+    pub fn by_projectile(player_index: i16, projectile_local: i16, projectile_type: i16) -> Self {
+        Self {
+            source_player_index: player_index,
+            source_projectile_local_index: projectile_local,
+            source_projectile_type: projectile_type,
+            ..Self::default()
+        }
+    }
+
     /// `WriteSelfTo` (`PlayerDeathReason.cs:138-182`): the flag byte then the
     /// present fields in bit order.
     pub fn write_to(&self, w: NetWriter) -> NetWriter {
@@ -4198,10 +4267,11 @@ pub struct EmoteBubble {
     pub id: i32,
     /// `255` = remove the bubble; else 0 NPC / 1 Player / 2 Projectile.
     pub anchor_kind: u8,
-    /// The anchor's entity index: `whoAmI` for kinds 0/1, the low 16 bits of
-    /// the `ProjectileKey` for kind 2 (the key is an `i32` — widening this
-    /// field is blocked on `netglue.rs`, which builds the struct).
-    pub anchor_index: u16,
+    /// The anchor's entity index: `whoAmI` for kinds 0/1, the full 32-bit
+    /// `ProjectileKey` (spawner bits 0-7 | index bits 8-17 | generation bits
+    /// 18-31) for kind 2 — written/read verbatim as `(int)key`
+    /// (`NetMessage.cs:1336`, `MessageBuffer.cs:3506-3508`).
+    pub anchor_index: u32,
     /// `lifeTime`/`lifeTimeStart` (`MessageBuffer.cs:3514`).
     pub life_time: u16,
     /// The emote id as the writer's `(byte)emote`; the wire byte widens
@@ -7197,7 +7267,7 @@ impl S2c {
                     w
                 } else {
                     let w = match b.anchor_kind {
-                        0 => w.u16(b.anchor_index),
+                        0 => w.u16(b.anchor_index as u16),
                         1 => w.u8(b.anchor_index as u8),
                         2 => w.i32(b.anchor_index as i32),
                         _ => w,
@@ -8021,12 +8091,11 @@ impl S2c {
                 if anchor_kind == 255 {
                     Self::EmoteBubble(EmoteBubble::removal(id))
                 } else {
-                    let anchor_index = match anchor_kind {
-                        0 => r.u16()?,
-                        1 => r.u8()? as u16,
-                        // The key is an i32 (`ProjectileKey`); only its low
-                        // half fits the field (see the struct doc).
-                        2 => r.i32()? as u16,
+                    let anchor_index: u32 = match anchor_kind {
+                        0 => r.u16()? as u32,
+                        1 => r.u8()? as u32,
+                        // The full 32-bit `ProjectileKey` (`MessageBuffer.cs:3506-3508`).
+                        2 => r.i32()? as u32,
                         _ => 0,
                     };
                     let life_time = r.u16()?;
@@ -9346,9 +9415,67 @@ pub enum ServerEvent {
 pub enum ClientEvent {
     Frame(S2c),
     // AUDIT a14-n17-10: unreachable `BadFrame` removed (same skip policy).
-    /// The peer went away (reader EOF, kick) **or** the background connect
-    /// attempt in [`Client::connect`] failed / timed out.
+    /// The peer went away (reader EOF, kick) **or** the established client
+    /// socket failed. A refused/timed-out connect attempt is retried
+    /// (`Netplay.cs:644-676`), so it does not surface here until cancelled.
     Closed,
+}
+
+/// The `NetworkText` on the wire for a `2 Disconnect` reason. C# sends kick
+/// reasons as `NetworkText.FromKey` / `Lang.mp[n].ToNetworkText()` (mode 2,
+/// `Localization/NetworkText.cs:57-63`, `LocalizedText.cs:136-139`,
+/// `Netplay.cs:261`, `:277-278`); a literal (mode 0) is kept for local
+/// round-trip tests and decompiled text frames.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DisconnectReason {
+    /// `NetworkText.FromLiteral`: mode 0 + the text.
+    Literal(String),
+    /// `NetworkText.FromKey(key, subs)`: mode 2 + key + count + literal subs.
+    Key { key: String, subs: Vec<String> },
+}
+
+impl DisconnectReason {
+    /// `NetworkText.FromKey(key)` with no substitutions.
+    pub fn key(key: &str) -> Self {
+        Self::Key {
+            key: key.to_string(),
+            subs: Vec::new(),
+        }
+    }
+
+    /// The reason text shown locally. Decoded keyed text is already resolved
+    /// through `Language.GetTextValue`, so only a locally built key still
+    /// carries its key here.
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Literal(s) => s,
+            Self::Key { key, .. } => key,
+        }
+    }
+}
+
+impl From<String> for DisconnectReason {
+    fn from(s: String) -> Self {
+        Self::Literal(s)
+    }
+}
+
+impl From<&str> for DisconnectReason {
+    fn from(s: &str) -> Self {
+        Self::Literal(s.to_string())
+    }
+}
+
+/// `NetworkText.Serialize` for `Mode.LocalizationKey`
+/// (`Localization/NetworkText.cs:65-82`): the mode byte 2, the key, the
+/// substitution-count byte, then each substitution as a literal `NetworkText`
+/// (mode 0 + text).
+fn write_keyed_text(w: NetWriter, key: &str, subs: &[String]) -> NetWriter {
+    let mut w = w.u8(2).str(key).u8(subs.len() as u8);
+    for s in subs {
+        w = w.u8(0).str(s);
+    }
+    w
 }
 
 /// One peer's outbound queue: frames plus a "close after this one" flag so a
@@ -9372,8 +9499,8 @@ struct Outbox {
 /// 18/a18-014).
 struct OutboxState {
     frames: VecDeque<(Vec<u8>, bool)>,
-    /// Set by [`Outbox::close`]; the writer shuts the socket down as soon as
-    /// the queue drains (AUDIT a14-n18-1).
+    /// Set by [`Outbox::close`] / [`Outbox::hard_close`]; the writer shuts the
+    /// socket down as soon as the queue drains (AUDIT a14-n18-1).
     closed: bool,
 }
 
@@ -9441,7 +9568,7 @@ pub struct Slot {
     /// the vanilla `PlayerItemSlotID.SlotId` (i16 — bank4 rides 699+;
     /// `MessageBuffer.cs:402` reads `ReadInt16`, W4-c28).
     pub inventory: HashMap<i16, NetItem>,
-    /// `RemoteClient.TileSections` (`RemoteClient.cs:31`): the flattened
+    /// `RemoteClient.TileSections` (`RemoteClient.cs:35`): the flattened
     /// `sections_w * sections_h` latch grid of the sections already streamed.
     pub sections: Vec<bool>,
     /// The grid width the latch is sized for (0 = not allocated yet).
@@ -9456,17 +9583,17 @@ pub struct Slot {
     /// (`MessageBuffer.cs:344`, W4-f33).
     pub happy_fun_torch_time: bool,
     /// The peer's remote IP (`Netplay.Clients[id].Socket.GetRemoteAddress()`,
-    /// `NetMessage.cs:2880`'s `DoesPlayerSlotCountAsAHost` input). `None`
+    /// the `DoesPlayerSlotCountAsAHost` input at `Netplay.cs:432-439`). `None`
     /// until the accept records it. W4-g51 FINAL id-139.
     pub peer_ip: Option<std::net::IpAddr>,
     /// `NetMessage.buffer[id].broadcast` (`MessageBuffer.cs:35`/`:81`, set
-    /// `:928` when the slot reaches State 10): the `SendData` fan-out gate —
+    /// `:980` when the slot reaches State 10): the `SendData` fan-out gate —
     /// only the default arm's `10 TileBlock` bypasses it for State >= 3
-    /// (`NetMessage.cs:1805`).
+    /// (`NetMessage.cs:1910`).
     pub broadcast: bool,
-    /// `RemoteClient.TileSectionsCheckTime` (`RemoteClient.cs:33`): the last
+    /// `RemoteClient.TileSectionsCheckTime` (`RemoteClient.cs:37`): the last
     /// `Main.GameUpdateCount` each section was checked at — `IsSectionActive`
-    /// (`:220-224`) reads it with the 60-tick `SectionInactiveTime` window
+    /// (`:231-235`) reads it with the 60-tick `SectionInactiveTime` window
     /// (`DataStructures/ActiveSections.cs:65`), NOT the streamed latch above.
     pub section_check_time: Vec<u32>,
     /// `Main.player[id].ateArtisanBread` — the server's copy, fed by
@@ -9567,11 +9694,11 @@ impl Server {
         let stop_accept = stop.clone();
         thread::spawn(move || {
             const FIRST_CLIENT_ID: u32 = 1;
-            // `Main.maxNetPlayers = 255` (`Main.cs:66795`) and the ids are
+            // `Main.maxNetPlayers = 255` (`Main.cs:1114`) and the ids are
             // byte-sized on the wire. The port reserves id 0 for the host and
             // 255 for the "no player" sentinel, so a client id must stay in
             // 1..=254 (L7-14). Reuse the lowest free slot like
-            // `Netplay.FindNextOpenClientSlot` (`Netplay.cs:599-607`) instead
+            // `Netplay.FindNextOpenClientSlot` (`Netplay.cs:852-862`) instead
             // of a monotonic counter that would exhaust the byte range after
             // a few hundred cumulative joins.
             const LAST_CLIENT_ID: u32 = MAX_CONNECTIONS as u32 - 2;
@@ -9601,17 +9728,18 @@ impl Server {
                 }
                 let _ = stream.set_nodelay(true);
                 // The peer's remote IP — `DoesPlayerSlotCountAsAHost`'s
-                // `IsLocalHost` input (`NetMessage.cs:2880`, W4-g51 id-139).
+                // `IsLocalHost` input (`Netplay.cs:432-439`, W4-g51 id-139).
                 let peer_ip = stream.peer_addr().ok().map(|a| a.ip());
                 let outbox = Arc::new(Outbox::new());
                 // The hard-close shutdown handle (`Outbox::hard_close`) — the
                 // timeout sweep and `Client::drop` shut the socket down from
                 // another thread to unblock a writer stuck in `write_frame`.
                 outbox.attach_socket(&stream);
-                // The accept-time server-full kick (`Netplay.cs:179-190`,
-                // `KickClient` `:193-215`) - pre-writing the disconnect
-                // before the slot exists. The reason is the localised
-                // `CLI.ServerIsFull` text (`Netplay.cs:261`), AUDIT a14-n17-9.
+                // The accept-time server-full kick (`Netplay.cs:246-263`,
+                // `KickClient` `:266-288`) - pre-writing the disconnect
+                // before the slot exists. The reason is the
+                // `NetworkText.FromKey("CLI.ServerIsFull")` key (`Netplay.cs:261`,
+                // c7071).
                 //
                 // An id is free only when BOTH maps are clear: the sweep
                 // removes the slot before the peer's reader has dropped
@@ -9652,8 +9780,10 @@ impl Server {
                     free
                 };
                 let Some(id) = id else {
-                    let frame =
-                        S2c::Disconnect(crate::lang::text("CLI.ServerIsFull")).encode();
+                    // `Netplay.cs:261`: `KickClient(result,
+                    // NetworkText.FromKey("CLI.ServerIsFull"))` — mode 2, not
+                    // the host-localized literal (c7071).
+                    let frame = S2c::Disconnect(DisconnectReason::key("CLI.ServerIsFull")).encode();
                     let mut w = stream;
                     let _ = write_frame(&mut w, &frame);
                     let _ = w.shutdown(std::net::Shutdown::Both);
@@ -9698,6 +9828,12 @@ impl Server {
                         break;
                     }
                 });
+                // `Netplay.cs:254-256` `ProcessPendingConnections`: the slot
+                // is activated and `SendData(163, num)` runs on accept, before
+                // any client frame. Tell the host loop now, before this
+                // reader can emit a `Frame`, so the host queues `163 ServerInfo`
+                // ahead of the `1 Connect` answer (c7068/c7069).
+                let _ = tx.send(ServerEvent::Accepted { id });
                 let tx = tx.clone();
                 let slots = slots_accept.clone();
                 let clients = clients_accept.clone();
@@ -9805,8 +9941,36 @@ impl Server {
         self.slots.lock().map(|s| s.len()).unwrap_or(0)
     }
 
+    /// Releases the `clients` tombstone for `id` once the host has handled its
+    /// `Closed` event (see [`release_client`]). Until this runs the accept
+    /// loop cannot reuse the id, so earlier `Frame` events for the old
+    /// connection can never be dispatched against a new peer (c7070).
+    pub fn ack_closed(&self, id: u32) {
+        finish_release(&self.clients, id);
+    }
+
+    /// Whether the accept-time `163 ServerInfo` was already queued for this
+    /// slot (`Netplay.cs:254-256`).
+    pub fn server_info_sent(&self, id: u32) -> bool {
+        self.slots
+            .lock()
+            .ok()
+            .and_then(|s| s.get(&id).map(|c| c.server_info_sent))
+            .unwrap_or(false)
+    }
+
+    /// Records that `163 ServerInfo` was queued for this slot so the first
+    /// `1 Connect` frame does not send it a second time.
+    pub fn mark_server_info_sent(&self, id: u32) {
+        if let Ok(mut s) = self.slots.lock() {
+            if let Some(c) = s.get_mut(&id) {
+                c.server_info_sent = true;
+            }
+        }
+    }
+
     /// W4-g52 — whether the slot's `NetMessage.buffer[id].broadcast` gate is
-    /// open (`MessageBuffer.cs:928`, State 10). The flag-motion callers
+    /// open (`MessageBuffer.cs:980`, State 10). The flag-motion callers
     /// (`ProjSync::note_broadcast`'s per-client legs, `NetMessage.cs:1784`)
     /// skip not-connected / not-broadcast slots before writing flags.
     pub fn broadcast_open(&self, id: u32) -> bool {
@@ -9830,7 +9994,7 @@ impl Server {
             if let Some(c) = s.get_mut(&id) {
                 c.state = state;
                 // `NetMessage.buffer[whoAmI].broadcast = true`
-                // (`MessageBuffer.cs:928`): the `12 PlayerSpawn` arm raises
+                // (`MessageBuffer.cs:980`): the `12 PlayerSpawn` arm raises
                 // State 3 -> 10 and opens the slot's `SendData` fan-out gate
                 // in the same step. The flag never lowers again (the slot
                 // dies instead — `Reset` `:81` clears it on reuse).
@@ -9883,7 +10047,7 @@ impl Server {
             .unwrap_or((false, false, false))
     }
 
-    /// `NetMessage.DoesPlayerSlotCountAsAHost` (`NetMessage.cs:2876-2883`):
+    /// `Netplay.DoesPlayerSlotCountAsAHost` (`Netplay.cs:432-439`):
     /// `State == 10 && Socket.GetRemoteAddress().IsLocalHost()`. The C#
     /// `TcpAddress.IsLocalHost` is `Address.Equals(IPAddress.Loopback)`
     /// (`Net/TcpAddress.cs:23-26`) — exactly IPv4 127.0.0.1 (NOT the IPv6
@@ -10003,32 +10167,32 @@ impl Server {
         }
     }
 
-    /// The `SendData` default-arm fan-out (`NetMessage.cs:1801-1811`): every
+    /// The `SendData` default-arm fan-out (`NetMessage.cs:1906-1915`): every
     /// connected slot whose `buffer.broadcast` is open, minus `ignore` — the
     /// `ignoreClient` parameter. The one bypass: a State >= 3 slot still
-    /// receives `10 TileBlock` while its sections stream (`:1805`'s
+    /// receives `10 TileBlock` while its sections stream (`:1910`'s
     /// `(broadcast || (State >= 3 && msgType == 10))`). The `34/69` and `13`
-    /// arms (`:1696-1707`/`:1763-1773`) are the same predicate without the
+    /// arms (`:1801-1812`/`:1868-1878`) are the same predicate without the
     /// bypass — which only ever fires for id 10, so this covers them too.
     fn fanout(&self, msg: &S2c, ignore: Option<u32>) {
         self.fanout_filtered(msg, ignore, None, 0);
     }
 
-    /// The per-message relay arms (`NetMessage.cs:1692-1812`): the `20`
-    /// SectionRange filter (`:1708-1718`), the `28` strike filter
-    /// (`:1751-1762`) and the `27` projectile filter (`:1774-1800`). `ctx`
+    /// The per-message relay arms (`NetMessage.cs:1801-1916`): the `20`
+    /// SectionRange filter (`:1813-1822`), the `28` strike filter
+    /// (`:1856-1866`) and the `27` projectile filter (`:1879-1904`). `ctx`
     /// carries the entity fields those arms read; `now` is
     /// `Main.GameUpdateCount` for the `IsSectionActive` window. The `23`
     /// arm's skipped-sync counters mutate per NPC and live in the decision
     /// layer (`net_npc_sync::send_state`), which emits targeted sends — a
     /// `23` reaching this fn is a priority one (the death/despawn pushes),
-    /// where the C# filter is the plain broadcast gate anyway (`:1722-1731`).
+    /// where the C# filter is the plain broadcast gate anyway (`:1824-1854`).
     fn fanout_filtered(&self, msg: &S2c, ignore: Option<u32>, ctx: Option<RelayCtx>, now: u32) {
         let frame = msg.encode();
         let msg_id = msg.msg_id();
         // The `20` arm's `SectionRange((int)Math.Max(number3, number4),
         // number, (int)number2)` — the square's size + first corner
-        // (`NetMessage.cs:1712`, the SendTileSquare writer `:2629`).
+        // (`NetMessage.cs:1817`, the SendTileSquare writer `:549-614`).
         let square = match msg {
             S2c::SectionRange(r) => Some((
                 (r.w as i32).max(r.h as i32),
@@ -10037,88 +10201,90 @@ impl Server {
             )),
             _ => None,
         };
-        // Snapshot the eligible ids under the slots lock, then push under the
-        // clients lock — never both at once (the accept/reader threads take
-        // them as slots -> clients, without nesting against this method).
-        let eligible: Vec<u32> = self
-            .slots
-            .lock()
-            .map(|s| {
-                s.iter()
-                    .filter(|(id, c)| {
-                        if Some(**id) == ignore {
-                            return false;
+        // Collect the target outboxes under the canonical `slots` -> `clients`
+        // lock order (the accept registration, reader teardown and
+        // `sweep_timeouts` all take them the same way): snapshotting ids alone
+        // and later re-looking them up in `clients` would let a broadcast
+        // meant for a released slot land in a new peer's outbox that reused
+        // the id (c7070).
+        let targets: Vec<Arc<Outbox>> = {
+            let Ok(s) = self.slots.lock() else {
+                return;
+            };
+            let Ok(c) = self.clients.lock() else {
+                return;
+            };
+            s.iter()
+                .filter(|(id, slot)| {
+                    if Some(**id) == ignore {
+                        return false;
+                    }
+                    match msg_id {
+                        // `:1813-1822` — the 20 arm: broadcast gate +
+                        // the four-corner latch test, NO State-3 bypass.
+                        // The `:1817` relay gate reads the RAW `SendData`
+                        // arguments (pre-clamp origin, full `max(w, h)`),
+                        // carried by [`RelayCtx::TileSquare`] when the
+                        // caller has them; a ctx-less `20` falls back to
+                        // the body's fields.
+                        id::SECTION_RANGE => {
+                            let square = match ctx {
+                                Some(RelayCtx::TileSquare {
+                                    size,
+                                    first_x,
+                                    first_y,
+                                }) => Some((size, first_x, first_y)),
+                                _ => square,
+                            };
+                            let Some((size, fx, fy)) = square else {
+                                return false;
+                            };
+                            slot.broadcast && slot_section_range(slot, size, fx, fy)
                         }
-                        match msg_id {
-                            // `:1708-1718` — the 20 arm: broadcast gate +
-                            // the four-corner latch test, NO State-3 bypass.
-                            // The `:1817` relay gate reads the RAW `SendData`
-                            // arguments (pre-clamp origin, full `max(w, h)`),
-                            // carried by [`RelayCtx::TileSquare`] when the
-                            // caller has them; a ctx-less `20` falls back to
-                            // the body's fields.
-                            id::SECTION_RANGE => {
-                                let square = match ctx {
-                                    Some(RelayCtx::TileSquare {
-                                        size,
-                                        first_x,
-                                        first_y,
-                                    }) => Some((size, first_x, first_y)),
-                                    _ => square,
-                                };
-                                let Some((size, fx, fy)) = square else {
-                                    return false;
-                                };
-                                c.broadcast && slot_section_range(c, size, fx, fy)
+                        // `:1856-1866` — the 28 arm: the dead NPC's
+                        // strike reaches everyone; a live one only the
+                        // section-active clients.
+                        id::NPC_STRIKE => match ctx {
+                            Some(RelayCtx::Strike { dead, section }) => {
+                                slot.broadcast
+                                    && (dead
+                                        || slot_section_active(slot, section.0, section.1, now))
                             }
-                            // `:1751-1762` — the 28 arm: the dead NPC's
-                            // strike reaches everyone; a live one only the
-                            // section-active clients.
-                            id::NPC_STRIKE => match ctx {
-                                Some(RelayCtx::Strike { dead, section }) => {
-                                    c.broadcast
-                                        && (dead || slot_section_active(c, section.0, section.1, now))
-                                }
-                                Some(_) => false,
-                                None => false,
-                            },
-                            // `:1774-1800` — the 27 arm: flag3 bypasses the
-                            // section filter; otherwise section-active only.
-                            id::PROJECTILE => match ctx {
-                                Some(RelayCtx::Projectile {
-                                    ignores_sections,
-                                    section,
-                                }) => {
-                                    c.broadcast
-                                        && (ignores_sections
-                                            || slot_section_active(c, section.0, section.1, now))
-                                }
-                                Some(_) => false,
-                                None => false,
-                            },
-                            // `:1906-1915` — the default arm (and 34/69/13),
-                            // plus the `|| msgType == 163` bypass: `ServerInfo`
-                            // reaches every connected slot regardless of the
-                            // broadcast latch / State-3 gate
-                            // (`NetMessage.cs:1910`, AUDIT a14-n17-5).
-                            _ => {
-                                c.broadcast
-                                    || (c.state >= slot_state::SPAWN_REQUESTED
-                                        && msg_id == id::TILE_BLOCK)
-                                    || msg_id == id::SERVER_INFO
+                            Some(_) => false,
+                            None => false,
+                        },
+                        // `:1879-1904` — the 27 arm: flag3 bypasses the
+                        // section filter; otherwise section-active only.
+                        id::PROJECTILE => match ctx {
+                            Some(RelayCtx::Projectile {
+                                ignores_sections,
+                                section,
+                            }) => {
+                                slot.broadcast
+                                    && (ignores_sections
+                                        || slot_section_active(slot, section.0, section.1, now))
                             }
+                            Some(_) => false,
+                            None => false,
+                        },
+                        // `:1906-1915` — the default arm (and 34/69/13),
+                        // plus the `|| msgType == 163` bypass: `ServerInfo`
+                        // reaches every connected slot regardless of the
+                        // broadcast latch / State-3 gate
+                        // (`NetMessage.cs:1910`, AUDIT a14-n17-5).
+                        _ => {
+                            slot.broadcast
+                                || (slot.state >= slot_state::SPAWN_REQUESTED
+                                    && msg_id == id::TILE_BLOCK)
+                                || msg_id == id::SERVER_INFO
                         }
-                    })
-                    .map(|(id, _)| *id)
-                    .collect()
-            })
-            .unwrap_or_default();
-        if let Ok(clients) = self.clients.lock() {
-            for id in eligible {
-                if let Some(o) = clients.get(&id) {
-                    o.push(frame.clone(), false);
-                }
-            }
+                    }
+                })
+                .filter_map(|(id, _)| c.get(id).cloned())
+                .collect()
+        };
+        for o in targets {
+            o.push(frame.clone(), false);
         }
     }
 
@@ -10190,22 +10356,35 @@ impl Server {
         );
     }
 
-    /// Kicks a slot with a reason: the `Disconnect` is queued with the
-    /// close-after flag so it is flushed before the socket shuts
-    /// (`Netplay.cs:193-215`'s `KickClient`).
-    pub fn kick(&self, id: u32, reason: &str) {
+    /// Kicks a slot with a `NetworkText.FromKey` reason: the `2 Disconnect`
+    /// frame encodes mode 2 with `key` and the literal `subs` (c7071), and is
+    /// queued with the close-after flag so it is flushed before the socket
+    /// shuts down (`Netplay.cs:266-288`'s `KickClient`: `Write((byte)2);
+    /// kickMessage.Serialize(writer);`). C# callers pass `Lang.mp[n]` keys
+    /// (`Lang.cs:524`, `LocalizedText.cs:136-139`).
+    pub fn kick(&self, id: u32, key: &str) {
+        self.kick_args(id, key, &[]);
+    }
+
+    /// [`Self::kick`] with `NetworkText.FromKey(key, substitutions)` literal
+    /// substitutions (the duplicate-name gate, `MessageBuffer.cs:398`).
+    pub fn kick_args(&self, id: u32, key: &str, subs: &[String]) {
         if let Some(o) = self.outbox(id) {
-            o.push(S2c::Disconnect(reason.to_string()).encode(), true);
+            let reason = DisconnectReason::Key {
+                key: key.to_string(),
+                subs: subs.to_vec(),
+            };
+            o.push(S2c::Disconnect(reason).encode(), true);
         }
     }
 
     /// Drops peers idle for longer than their state's deadline; returns their
-    /// ids so the caller can clean up game state (`Main.cs:64610-64618`'s
+    /// ids so the caller can clean up game state (`Main.cs:66425-66438`'s
     /// `TimeOutTimer` terminate, driven by the stamp the readers reset). A
     /// `FRESH` (State 0) slot uses the accelerated 30 s deadline
-    /// (`TimeOutTimer += 3` per update at `:64612-64615`); every authenticated
-    /// state uses the 120 s one. The C# only sets `PendingTermination` here and
-    /// sends no `2 Disconnect` (`:64616-64617`), so the port releases the
+    /// (`TimeOutTimer += 3` per update at `:66430-66433`); every authenticated
+    /// state uses the 120 s one. The C# only requests termination here and
+    /// sends no `2 Disconnect` (`:66434-66437`), so the port releases the
     /// socket through a close-only outbox flag instead of a packet
     /// (AUDIT a14-n17-8) — and the accept scan refuses an id whose previous
     /// outbox is still live, so the removed slot is never re-used under a
@@ -10257,7 +10436,7 @@ impl Server {
 
     /// Allocates (or resizes) a slot's section latch grid for a world of the
     /// given dimensions — the C#'s `Netplay.Clients[i].TileSections`
-    /// (`RemoteClient.cs:31`), the "which sections this peer already holds"
+    /// (`RemoteClient.cs:35`), the "which sections this peer already holds"
     /// bookkeeping.
     pub fn ensure_sections(&self, id: u32, world_w: i32, world_h: i32) {
         let want =
@@ -10281,10 +10460,10 @@ impl Server {
     }
 
     /// `RemoteClient.SectionRange(size, firstX, firstY)`
-    /// (`RemoteClient.cs:191-218`): true when ANY of the square's four corners
+    /// (`RemoteClient.cs:202-229`): true when ANY of the square's four corners
     /// lands in a section already streamed to this slot (`TileSections`, the
     /// latch — not the check-time grid). The `SendData(20)` relay filter
-    /// (`NetMessage.cs:1712`) passes the clamped `max(w, h)` as the size.
+    /// (`NetMessage.cs:1817`) passes the clamped `max(w, h)` as the size.
     pub fn section_range(&self, id: u32, size: i32, first_x: i32, first_y: i32) -> bool {
         let Ok(s) = self.slots.lock() else {
             return false;
@@ -10296,7 +10475,7 @@ impl Server {
     }
 
     /// `RemoteClient.IsSectionActive(sectionCoords)`
-    /// (`RemoteClient.cs:220-224`): the check-time grid + the 60-tick
+    /// (`RemoteClient.cs:231-235`): the check-time grid + the 60-tick
     /// `SectionInactiveTime` window — NOT the streamed latch. Coords clamp to
     /// `[0, maxSections]` (`ActiveSections.cs:53-56`); an unallocated or
     /// out-of-grid slot reads inactive.
@@ -17162,17 +17341,19 @@ mod tests {
             S2c::EmoteBubble(d) => assert_eq!(d, npc),
             other => panic!("expected 91, got {:?}", other.msg_id()),
         }
-        // A projectile anchor rides the 4-byte key (low half kept).
+        // A projectile anchor rides the full 4-byte ProjectileKey
+        // (`NetMessage.cs:1336` writes `(int)key`; the spawner/index/generation
+        // bits all survive — no u16 truncation).
         let proj = EmoteBubble {
             id: 44,
             anchor_kind: 2,
-            anchor_index: 0x1234,
+            anchor_index: 0x1234_5678,
             life_time: 200,
             emote: 9,
             metadata: 0,
         };
         let f = S2c::EmoteBubble(proj).encode();
-        assert_eq!(&f[3 + 5..], &[0x34, 0x12, 0, 0, 200, 0, 9]);
+        assert_eq!(&f[3 + 5..], &[0x78, 0x56, 0x34, 0x12, 200, 0, 9]);
         match S2c::decode(f[2], &mut NetReader::new(&f[3..])).expect("decode") {
             S2c::EmoteBubble(d) => assert_eq!(d, proj),
             other => panic!("expected 91, got {:?}", other.msg_id()),

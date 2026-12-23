@@ -8,14 +8,15 @@
 //! (:65374-65375) — with the draws on the UpdateTime stream (S1-A-10's
 //! contract entry: the stream = `UpdateWorld_Time`'s `Main.rand`).
 //!
-//! Deviations: the party's `OrderBy(Main.rand.Next())` celebrating-NPC pick
-//! indexes the port's compacted `Vec<Npc>` (the C# indexes the stable
-//! `Main.npc` slots — recorded); the party's `BroadcastText` rides the
-//! port's death-text broadcast with the C# colour
-//! (`new Color(255, 0, 160)`). `NPC.freeCake` (the party girl's cake
+//! Deviations: the party's `BroadcastText` rides the port's death-text
+//! broadcast with the C# colour (`new Color(255, 0, 160)`), and the
+//! celebrating roster stores the port's stable `Npc.uid` identity (the
+//! `NPC.whoAmI` stand-in, `npc.rs`) instead of a compacted-vec index, so the
+//! saved `party_celebrants` ids follow the NPC across roster compaction and
+//! round-trip verbatim (c3629/c3630). `NPC.freeCake` (the party girl's cake
 //! latch, `BirthdayParty.cs:106`) rides `WorldEvents.free_cake`; its
 //! consumer is the talk's FreeCakeDialogue arm (`world_sim/npcs.rs`).
-//! `Main.npc` slots — recorded). W4-f38: the `BroadcastText` rows are keyed
+//! W4-f38: the `BroadcastText` rows are keyed
 //! now — the start `Game.BirthdayParty_{n}` over `GetGivenOrTypeNetName`
 //! (`BirthdayParty.cs:127-139`) and the dusk `Lang.misc[99]` farewell
 //! (`:56`) — in the C# colour (`new Color(255, 0, 160)`); `NPC.freeCake`
@@ -52,8 +53,10 @@ pub(crate) struct WorldEvents {
     pub free_cake: bool,
     /// `BirthdayParty.PartyDaysOnCooldown`.
     pub party_days_on_cooldown: i32,
-    /// `BirthdayParty.CelebratingNPCs` — the compacted vec's indices (the
-    /// C#'s stable `Main.npc` slots; deviation recorded).
+    /// `BirthdayParty.CelebratingNPCs` — the celebrants' stable NPC ids
+    /// (`Npc.uid`, the `NPC.whoAmI` stand-in; `BirthdayParty.cs:125` stores
+    /// `whoAmI`). The port's `App::npcs` vec compacts, so the ids — not the
+    /// vec indices — carry the identity across compactions and saves.
     pub celebrating_npcs: Vec<usize>,
     /// `BirthdayParty._wasCelebrating`.
     was_celebrating: bool,
@@ -339,10 +342,11 @@ pub(crate) fn can_npc_party(n: &Npc) -> bool {
 /// the party girl must be present (`AnyNPCs(208)`), the cooldown's
 /// decrement, the `Next(10) == 0` roll (`Next(7)` on the tenth-anniversary
 /// world, `:84-88`), the >= 5 partyable NPCs gather, and the `Next(5, 11)`
-/// cooldown + the 1/2/3-celebrating roll on a hit. `partyable` folds
-/// [`can_npc_party`] over the port's compacted vec — the C#'s
-/// `OrderBy(Main.rand.Next())` pick indexes the port's vec slots (deviation
-/// recorded). A fresh party raises `NPC.freeCake` (`:106`).
+/// cooldown + the 1/2/3-celebrating roll on a hit. `partyable` is the list of
+/// partyable NPCs' stable ids (`Npc.uid`, the `NPC.whoAmI` stand-in) in roster
+/// order — the C# `list` of `Main.npc` slots; the `OrderBy(Main.rand.Next())`
+/// pick pushes the chosen ids (the C# pushes `whoAmI`, `:125`), not the
+/// compacted vec positions. A fresh party raises `NPC.freeCake` (`:106`).
 ///
 /// Returns the `CheckForAchievement()` call the C# makes at `:141` — the
 /// party just came up, so THROW_A_PARTY (25) credits (S1-E-18f). The
@@ -351,7 +355,7 @@ pub(crate) fn can_npc_party(n: &Npc) -> bool {
 pub(crate) fn check_morning_party(
     ev: &mut WorldEvents,
     party_girl_present: bool,
-    partyable: &[bool],
+    partyable: &[usize],
     tenth_anniversary: bool,
     rng: &mut dyn FnMut(i32, i32) -> i32,
 ) -> bool {
@@ -367,7 +371,7 @@ pub(crate) fn check_morning_party(
     if rng(0, max_value) != 0 {
         return false;
     }
-    let candidates: Vec<usize> = (0..partyable.len()).filter(|&i| partyable[i]).collect();
+    let candidates: Vec<usize> = partyable.to_vec();
     if candidates.len() < 5 {
         return false;
     }
@@ -390,7 +394,7 @@ pub(crate) fn check_morning_party(
     }
     // The `OrderBy(Main.rand.Next())` pick: one `Next()` per candidate, the
     // stable sort taking the first `num` (the port mirrors it as a
-    // shuffle-by-key over the compacted indices).
+    // shuffle-by-key over the candidates' stable ids).
     let mut order: Vec<(usize, i32)> =
         candidates.iter().map(|&i| (i, rng(0, i32::MAX))).collect();
     order.sort_by_key(|&(_, k)| k);
@@ -429,10 +433,13 @@ pub(crate) fn update_time_lanterns(
 ///
 /// The C#'s prune loop (`:200-206`) calls `RemoveAt(i)` WITHOUT decrementing
 /// `i` — the element after a removal is skipped that pass. The port keeps
-/// the quirk 1:1 (the index walk over the shifting vec).
+/// the quirk 1:1 (the index walk over the shifting vec). `partyable` is the
+/// list of stable ids (`Npc.uid`) of the NPCs that currently pass
+/// [`can_npc_party`] — the `CanNPCParty(Main.npc[CelebratingNPCs[i]])` lookup
+/// (`BirthdayParty.cs:202`) resolved by identity, not vec position.
 pub(crate) fn update_time_party(
     ev: &mut WorldEvents,
-    partyable: &[bool],
+    partyable: &[usize],
     chat: &mut ChatMonitor,
 ) -> Option<bool> {
     let mut edge = None;
@@ -445,7 +452,7 @@ pub(crate) fn update_time_party(
             let mut i = 0;
             while i < ev.celebrating_npcs.len() {
                 let slot = ev.celebrating_npcs[i];
-                if !partyable.get(slot).copied().unwrap_or(false) {
+                if !partyable.contains(&slot) {
                     ev.celebrating_npcs.remove(i);
                 }
                 i += 1;
@@ -871,7 +878,7 @@ mod tests {
         crate::lang::init(tr_core::localization::GameCulture::English);
         let mut ev = WorldEvents::default();
         let mut chat = ChatMonitor::default();
-        let partyable = [true; 5];
+        let partyable = [1usize, 2, 3, 4, 5];
         let mut draws = 0;
         let mut rng = |_lo: i32, _hi: i32| { draws += 1; 0 };
         check_morning_party(&mut ev, false, &partyable, false, &mut rng);
@@ -900,7 +907,7 @@ mod tests {
             "the keyed farewell broadcast, not a literal"
         );
         let mut ev2 = WorldEvents::default();
-        let partyable12 = [true; 13];
+        let partyable12: Vec<usize> = (1..=13).collect();
         let mut seq2 = [0i32, 6i32, 0i32].into_iter();
         check_morning_party(&mut ev2, true, &partyable12, false, &mut |lo, hi| seq2.next().unwrap_or(lo));
         assert_eq!(ev2.celebrating_npcs.len(), 3);
@@ -1015,7 +1022,7 @@ mod tests {
     /// the classic party hits the anniversary one.
     #[test]
     fn w4_c39_the_anniversary_party_roll_uses_seven() {
-        let partyable = [true; 5];
+        let partyable = [1usize, 2, 3, 4, 5];
         // A first draw of 7 misses the classic Next(10) != 0 gate... no: 7
         // is non-zero so BOTH miss. Use a draw of 0 for the hit and check
         // the maxValue the roll consumes via a recording rng.
@@ -1055,8 +1062,8 @@ mod tests {
         // the single-item fixture is the one that empties.
         ev.celebrating_npcs = vec![0];
         // The edge: was_celebrating false -> PartyIsUp true.
-        // The celebrant is gone (partyable false): the roster empties.
-        let partyable = [false];
+        // The celebrant is gone (no partyable NPC id matches): the roster empties.
+        let partyable = [];
         let edge = update_time_party(&mut ev, &partyable, &mut chat);
         assert_eq!(edge, Some(true), "the up-edge fires");
         assert!(ev.celebrating_npcs.is_empty());
@@ -1079,7 +1086,7 @@ mod tests {
         ev2.genuine_party = true;
         ev2.manual_party = true;
         ev2.celebrating_npcs = vec![0];
-        let _ = update_time_party(&mut ev2, &[false], &mut chat2);
+        let _ = update_time_party(&mut ev2, &[], &mut chat2);
         assert!(!ev2.genuine_party);
         assert!(
             !chat2.messages.iter().any(|m| m.text == crate::lang::misc(99)),
@@ -1097,7 +1104,7 @@ mod tests {
         let mut chat = ChatMonitor::default();
         ev.genuine_party = true;
         ev.celebrating_npcs = vec![0, 1, 2];
-        let _ = update_time_party(&mut ev, &[false, false, false], &mut chat);
+        let _ = update_time_party(&mut ev, &[], &mut chat);
         // i=0: remove slot 0 -> [1,2]; i=1: remove index 1 (slot 2) -> [1];
         // i=2: past len, stop. Slot 1 survives.
         assert_eq!(ev.celebrating_npcs, vec![1], "the C# RemoveAt stride skips slot 1");

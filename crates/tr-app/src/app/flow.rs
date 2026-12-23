@@ -4514,6 +4514,12 @@ impl App {
     /// else branch) and the legacy page goes live instead of hiding under the
     /// front screen.
     pub(crate) fn apply_front_flow(&mut self, front: FrontScreen, click: FlowClick) {
+        if matches!(click, FlowClick::CharBack) {
+            // `menuMode = 0` clears `_pendingCharacterSelect` every frame
+            // (`Main.cs:50245`), so a Back out of the multiplayer character
+            // select drops the parked join callback.
+            self.pending_mp_join = false;
+        }
         let delete_index = match click {
             FlowClick::CharDelete(i) | FlowClick::WorldDelete(i) => Some(i),
             _ => None,
@@ -4592,6 +4598,23 @@ impl App {
         // production entries since BUG-06) always carry a path.
         if let FlowClick::CharPlay(i) = click {
             self.play_player = self.players.get(i).and_then(|p| p.path.clone());
+            if self.pending_mp_join {
+                // `SelectPlayer` (`Main.cs:68058-68063`): a pending
+                // `_pendingCharacterSelect` runs INSTEAD of the menuMode 6
+                // single-player tail — sound 10, then
+                // `OpenMPLobbyUI_SetJoinPage` (`Main.cs:53754-53759`), which
+                // opens `_multiplayerLobby` on its Join page. The port's
+                // `Page::Multiplayer` is the lobby stand-in (DEVIATION c0753).
+                self.pending_mp_join = false;
+                self.audio.play_menu("Menu_Open"); // `:68060` sound 10
+                self.save_front_scroll();
+                self.front = None;
+                self.park_menu();
+                let mut m = menu::Menu::new(self.settings.clone(), self.player_name.clone());
+                m.page = menu::Page::Multiplayer;
+                self.menu = Some(m);
+                return;
+            }
         }
         // `UIWorldSelect.GoBackClick` (`:118-122`) and the Escape twin
         // (`UILinksInitializer.cs:2225-2228`) set
@@ -6901,6 +6924,7 @@ pub(crate) mod front_flow_tests {
             session_draft: None,
             play_player: None,
             menu_server: false,
+            pending_mp_join: false,
             host_pending: false,
             host_world: None,
             vk_grid: false,
@@ -7085,6 +7109,8 @@ pub(crate) mod front_flow_tests {
             game_paused: false,
             window_focused: true,
             mouse_back_held: false,
+            mouse_middle_held: false,
+            mouse_forward_held: false,
             game_update_count: 65536,
             stepper: crate::world_stepper::WorldUpdateStepper::new(),
             step_input_down: false,
@@ -7129,6 +7155,7 @@ pub(crate) mod front_flow_tests {
             disco_style: 0,
             light_rng_seed: 1,
             anim_time: 0.0,
+            time_for_visuals: 0.0,
             liquids,
             liquid_step: FixedStepper::new(1.0 / 60.0, 8),
             liquid_clock: tr_core::liquid_draw::LiquidAnimClock::default(),

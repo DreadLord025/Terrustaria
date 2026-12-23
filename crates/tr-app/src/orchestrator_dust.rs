@@ -785,10 +785,39 @@ pub(crate) mod orchestra_kind {
     pub const TRUE_EXCALIBUR: u8 = 14;
     pub const TERRA_BLADE: u8 = 15;
     pub const SHIMMER_ARROW: u8 = 25;
+    pub const SHIMMER_BLOCK: u8 = 28;
     pub const BLUE_LIGHTNING_SMALL: u8 = 37;
     pub const CLASSY_CANE: u8 = 55;
     pub const FORMAT_C: u8 = 72;
     pub const RED_LIGHTNING_SMALL: u8 = 77;
+}
+
+/// `ParticleOrchestrator.Spawn_ShimmerBlock` (`ParticleOrchestrator.cs:2358-2377`)
+/// — the `MakeFloorDust` 659/667 request (`Player.cs:23989-23993`, whoAmI) and
+/// the town shimmer (`NPC.cs:53855-53859`). The `FadingParticle` pool request
+/// (`:2365-2376`) is RNG-free and its renderer is the documented particle-system
+/// skip (research/15); the three `Main.rand.NextFloat` draws — the `hslToRgb`
+/// hue (`:2370`), the rotation (`:2374`) and the scale (`:2375`) — ride the
+/// caller's stream in source order, and the particle fields are derived here
+/// (star, lifetime 45, `AccelerationPerFrame = movement / 45`, tint A 30,
+/// fade in/out 0.5) for the future renderer seam.
+pub(crate) fn shimmer_block(s: &OrchestraSettings, rng: &mut UnifiedRandom) {
+    // `:2360-2364`: `num = (float)UniqueInfoPiece / 1000f; if (num <= 0f) num = 1f;`
+    let num = {
+        let n = s.info as f32 / 1000.0;
+        if n <= 0.0 { 1.0 } else { n }
+    };
+    // `:2365-2369`: FadingParticle (Star[0], `null`, movement, position),
+    // type time 45, acceleration per frame.
+    let _acceleration_per_frame = s.movement / 45.0;
+    // `:2370-2371`: `ColorTint = Main.hslToRgb(NextFloat(), 0.75f, 0.8f); A = 30`.
+    let [r, g, b, _] = hsl_to_rgb(rng.next_float() as f64, 0.75, 0.8, 255);
+    let _color_tint = Color::new(r, g, b, 30);
+    // `:2372-2373`: FadeIn/FadeOutNormalizedTime = 0.5f.
+    // `:2374`: `Rotation = NextFloat() * ((float)Math.PI * 2f)`.
+    let _rotation = rng.next_float() * (std::f32::consts::PI * 2.0);
+    // `:2375`: `Scale = Vector2.One * (0.5f + 0.5f * NextFloat()) * num`.
+    let _scale = (0.5 + 0.5 * rng.next_float()) * num;
 }
 
 /// `ParticleOrchestrator.SpawnParticlesDirect` (`ParticleOrchestrator.cs:162-
@@ -833,6 +862,7 @@ pub(crate) fn spawn_orchestra(
         TRUE_EXCALIBUR => true_excalibur(s, rng, dust, ctx, world),
         TERRA_BLADE => terra_blade(s, rng, dust, ctx, world),
         SHIMMER_ARROW => shimmer_arrow(s, rng, dust, ctx, world),
+        SHIMMER_BLOCK => shimmer_block(s, rng),
         BLUE_LIGHTNING_SMALL | RED_LIGHTNING_SMALL => lightning_small(s, rng, dust, ctx, world),
         CLASSY_CANE => classy_cane(s, rng, dust, ctx, world),
         FORMAT_C => format_c(s, rng, dust, ctx, world),

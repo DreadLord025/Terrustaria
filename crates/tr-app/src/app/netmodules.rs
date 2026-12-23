@@ -755,8 +755,17 @@ impl App {
                             let host_team =
                                 self.player.as_ref().map(|p| p.team as u8).unwrap_or(0);
                             if host_team == team {
+                                // `ChatHelper.DisplayMessage` (`ChatHelper.cs:86-88`):
+                                // the host's client is an ordinary receiver, so
+                                // the peer's overhead is armed and the name is
+                                // the escaped `[n:name]` tag (`NameTagHandler.cs:13-16`).
+                                if let Some(rp) = self.remote_players.get_mut(&from) {
+                                    crate::ui::chat_overhead::arm_remote_overhead(
+                                        rp, &sm.text, color,
+                                    );
+                                }
                                 self.chat.new_text_wire(
-                                    format!("<{name}> {}", sm.text),
+                                    format!("{} {}", crate::chat::name_tag(&name), sm.text),
                                     sm.text.clone(),
                                     color,
                                 );
@@ -777,7 +786,7 @@ impl App {
                     // runs it on the host with the sender's name
                     // (`ChatCommandProcessor.cs:99-111`); an UNKNOWN id falls
                     // back to `_defaultCommand`, `SayChatCommand`
-                    // (`ChatInitializer.cs:28`), which broadcasts as the
+                    // (`ChatInitializer.cs:29`), which broadcasts as the
                     // SENDER (author = clientId, not 255 — AUDIT a18-265).
                     other => {
                         if !REGISTERED_COMMANDS.contains(&other) {
@@ -805,6 +814,34 @@ impl App {
                             .get(&from)
                             .map(|p| (p.deaths_pve, p.deaths_pvp));
                         let mut scratch = crate::chat::ChatMonitor::default();
+                        // `ListPlayersCommand.cs:14-16`, `AllDeathCommand.cs:
+                        // 12-25`, `AllPVPDeathCommand.cs:12-25`: the command
+                        // walks every ACTIVE `Main.player` slot in slot order —
+                        // the host's own player at slot 0 (Host&Play) plus each
+                        // in-world server slot with its peer snapshot's death
+                        // counters (`Main.player[id].active` on a server is
+                        // the IN_WORLD state, `MessageBuffer.cs:1128`).
+                        if let Some(p) = self.player.as_ref() {
+                            scratch.command_roster.push((
+                                self.player_name.clone(),
+                                p.deaths_pve.min(i16::MAX as u32) as i16,
+                                p.deaths_pvp.min(i16::MAX as u32) as i16,
+                            ));
+                        }
+                        let mut roster_slots = server.slot_ids();
+                        roster_slots.sort_unstable();
+                        for slot in roster_slots {
+                            if server.state(slot) < net::slot_state::IN_WORLD {
+                                continue;
+                            }
+                            let (pve, pvp) = self
+                                .remote_players
+                                .get(&slot)
+                                .map_or((0, 0), |p| (p.deaths_pve, p.deaths_pvp));
+                            scratch
+                                .command_roster
+                                .push((server.slot_name(slot), pve, pvp));
+                        }
                         // The relayed commands draw the bare-`Main.rand`
                         // stand-in (outside every swap — `app/rng.rs`'s
                         // `global`).
@@ -896,7 +933,7 @@ impl App {
             }
             module_id::AMBIENCE => {
                 // The C# refuses ambience messages on a server
-                // (`NetAmbienceModule.cs:36-39`): the host is the only
+                // (`NetAmbienceModule.cs:23-26`): the host is the only
                 // spawner and broadcasts its own.
             }
             // The C# server handles the banner ClaimRequest
@@ -984,10 +1021,15 @@ impl App {
     /// player shows the prefixed line locally (`ChatHelper.DisplayMessage`).
     fn host_relay_say(&mut self, server: &net::Server, from: u32, name: &str, text: String) {
         let color = self.sender_chat_color(from);
-        // The host shows the prefixed line locally, exactly like
-        // `ChatHelper.DisplayMessage`'s main-player arm.
+        // `ChatHelper.DisplayMessage` (`ChatHelper.cs:86-88`) for the host's
+        // client: author `from` is a remote `Main.player[from]` slot, so its
+        // overhead is armed and the line carries the escaped `[n:name]` tag
+        // (`NameTagHandler.cs:13-16`), not a raw `<name>`.
+        if let Some(rp) = self.remote_players.get_mut(&from) {
+            crate::ui::chat_overhead::arm_remote_overhead(rp, &text, color);
+        }
         self.chat
-            .new_text_wire(format!("<{name}> {text}"), text.clone(), color);
+            .new_text_wire(format!("{} {text}", crate::chat::name_tag(name)), text.clone(), color);
         server.broadcast(&S2c::NetModule {
             module: module_id::TEXT,
             body: ServerMessage {
@@ -1029,6 +1071,11 @@ impl App {
                         if let Some(p) = self.player.as_mut() {
                             crate::ui::chat_overhead::arm_overhead(p, &sm.text, color);
                         }
+                    } else if let Some(rp) = self.remote_players.get_mut(&(sm.author as u32)) {
+                        // `ChatHelper.cs:84-87`: the bubble is armed on
+                        // `Main.player[messageAuthor]` for any author < 255,
+                        // remote slots included.
+                        crate::ui::chat_overhead::arm_remote_overhead(rp, &sm.text, color);
                     }
                     let name = self.author_name(sm.author);
                     format!("{} {}", crate::chat::name_tag(&name), sm.text)
@@ -1038,8 +1085,8 @@ impl App {
                 self.chat.new_text(text, color);
             }
             module_id::PING => {
-                // `NetPingModule.Deserialize` on a peer
-                // (`NetPingModule.cs:27-31`): `Main.Pings.Add(position)` - the
+                // `NetPingModule.Deserialize` on a peer (16-28;
+                // `NetPingModule.cs:25`): `Main.Pings.Add(position)` - the
                 // marker joins the world map's ping pool.
                 let Some(sp) = Ping::read_from(&mut r) else {
                     return;

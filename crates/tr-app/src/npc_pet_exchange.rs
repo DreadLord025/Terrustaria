@@ -1,13 +1,13 @@
 //! W4-g10 lane 3 FINAL — the pet-license EXCHANGE chain, NPC side, over the
-//! LIVE town-pet kinds (`NPC.RerollVariationForNPCType` `NPC.cs:80920-80931`,
-//! `NPC.RerollVariation` `:80933-80961`, the `TownNPCProfiles` rows
+//! LIVE town-pet kinds (`NPC.RerollVariationForNPCType` `NPC.cs:81899-81910`,
+//! `NPC.RerollVariation` `:81912-81941`, the `TownNPCProfiles` rows
 //! `GameContent/TownNPCProfiles.cs:138-180` + `Profiles.cs:83-86`/`:214-222`,
 //! the `Spawn_PetExchange` burst
-//! `GameContent/Drawing/ParticleOrchestrator.cs:2691-2700`).
+//! `GameContent/Drawing/ParticleOrchestrator.cs:2704-2713`).
 //!
 //! The a6/g87 use-arm machine (`Player.ItemCheck_UsePetLicenses` →
 //! `LicenseOrExchangePet` → `NPC.UnlockOrExchangePet`, `Player.cs:45352-45365`
-//! /`:45438-45445`, `NPC.cs:80894-80918`) owns the bought flags, the gate and
+//! /`:45438-45445`, `NPC.cs:81873-81897`) owns the bought flags, the gate and
 //! the chat; its else-arm posts `Misc.PetExchangeFail` unconditionally today
 //! because no kind carried 637/638/656 (research/138 §12.2's activation
 //! contract, step 1). This module IS step 1's consumer: the kinds now exist

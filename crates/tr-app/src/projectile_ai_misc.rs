@@ -1967,7 +1967,7 @@ pub(crate) fn ai_super_star_slash(p: &mut Projectile, world: &World, rng: &mut d
         }
     }
     // `:22349-22350` тАФ the shared tail.
-    p.rot = p.vel.y.atan2(p.vel.x) + num;
+    p.rot = to_rotation(p.vel) + num;
     p.tile_collide = false;
 }
 
@@ -2069,12 +2069,14 @@ pub(crate) fn ai_void_lens(p: &mut Projectile, rng: &mut dyn DropRng) {
             // `:46-53` тАФ the first branch.
             let _ = (rng.next_float(), rng.next_float()); // RotatedByRandom(2╧А)
             let _ = rng.next_range(0, 2); // SelectRandom(86, 88)
+            new_dust_draws(rng, 0, 0); // NewDustDirect(..., 0, 0, 86|88) internals
             let _ = rng.next_range(10, 21); // the position radius
             let _ = rng.next_float(); // the scale
         } else {
             // `:61-68` тАФ the second branch (the 5-10 radius).
             let _ = (rng.next_float(), rng.next_float()); // RotatedByRandom(2╧А)
             let _ = rng.next_range(0, 2); // SelectRandom(86, 88)
+            new_dust_draws(rng, 0, 0); // NewDustDirect(..., 0, 0, 86|88) internals
             let _ = rng.next_range(5, 10); // the position radius
             let _ = rng.next_float(); // the scale
         }
@@ -2701,26 +2703,26 @@ fn lava_collision(world: &World, pos: Vec2, w: f32, h: f32) -> bool {
     }
     false
 }
-/// `Projectile.Opacity`'s setter (`Projectile.cs:546-549`):
+/// `Projectile.Opacity`'s setter (`Projectile.cs:549-552`):
 /// `alpha = (int)Clamp((1 - value) * 255, 0, 255)` ╤В╨Р╨д the empress module's
 /// helper, re-stated here (that one is private to its file).
 fn set_opacity(p: &mut Projectile, opacity: f32) {
     p.alpha = ((1.0 - opacity) * 255.0).clamp(0.0, 255.0) as i32;
 }
 
-/// `AI_172_GetPelletStormsCount` (`Projectile.cs:45606-45609`) ╤В╨Р╨д a constant 6.
+/// `AI_172_GetPelletStormsCount` (`Projectile.cs:46422-46425`) ╤В╨Р╨д a constant 6.
 pub(crate) const PELLET_STORMS_COUNT: i32 = 6;
 
 /// `Utils.GetLerpValue(from, to, t)` with the 4-arg `clamped: false` shape
-/// the AI_172 sites use (`Utils.cs:315-342`): the raw `(t - from) /
+/// the AI_172 sites use (`Utils.cs:315-343`): the raw `(t - from) /
 /// (to - from)`, allowed outside `[0, 1]`.
 fn get_lerp_value_unclamped(from: f32, to: f32, t: f32) -> f32 {
     (t - from) / (to - from)
 }
 
-/// `HallowBossPelletStormInfo` (`Projectile.cs:197-237`) ╤В╨Р╨д one storm's
+/// `HallowBossPelletStormInfo` (`Projectile.cs:200-240`) ╤В╨Р╨д one storm's
 /// fan parameters. The port keeps the four fields the AI reads; the
-/// hitbox helper (`bullet_hitbox` = `GetBulletHitbox`, `:233-236`) feeds the
+/// hitbox helper (`bullet_hitbox` = `GetBulletHitbox`, `:236-239`) feeds the
 /// 871 player-collision arm in `projectile.rs` (`Colliding`,
 /// `Projectile.cs:15710-15724`, a07-misc-11-1).
 pub(crate) struct PelletStormInfo {
@@ -2734,31 +2736,31 @@ pub(crate) struct PelletStormInfo {
 }
 
 impl PelletStormInfo {
-    /// `GetBulletProgress` (`Projectile.cs:213-216`).
+    /// `GetBulletProgress` (`Projectile.cs:216-219`).
     fn bullet_progress(&self, bullet_index: i32) -> f32 {
         self.progress_start + self.progress_bonus_by_index * bullet_index as f32
     }
 
-    /// `IsValid` (`Projectile.cs:218-226`) ╤В╨Р╨д progress in [0, 1].
+    /// `IsValid` (`Projectile.cs:221-229`) ╤В╨Р╨д progress in [0, 1].
     pub(crate) fn is_valid(&self, bullet_index: i32) -> bool {
         let progress = self.bullet_progress(bullet_index);
         progress >= 0.0 && progress <= 1.0
     }
 
-    /// `GetBulletPosition` (`Projectile.cs:228-231`): the centre plus the
+    /// `GetBulletPosition` (`Projectile.cs:231-234`): the centre plus the
     /// UnitX fan ray scaled by the range and the progress. The C# computes
-    /// the position but the AI DISCARDS it (`:45600` ╤В╨Р╨д no assignment); the
+    /// the position but the AI DISCARDS it (`:46416` ╤В╨Р╨д no assignment); the
     /// hitbox consumer reads it later, so the port keeps the maths.
     fn bullet_position(&self, bullet_index: i32, center: Vec2) -> Vec2 {
         let angle = self.start_angle + self.angle_per_bullet * bullet_index as f32;
-        // `RotatedBy` (`Utils.cs:1675-1684`): the double cos/sin cast to
+        // `RotatedBy` (`Utils.cs:1744-1753`): the double cos/sin cast to
         // float, then the float multiply-add (the empress precedent).
         let c = (angle as f64).cos() as f32;
         let s = (angle as f64).sin() as f32;
         center + Vec2::new(c, s) * self.storm_total_range * self.bullet_progress(bullet_index)
     }
 
-    /// `GetBulletHitbox` (`Projectile.cs:233-236`) = `Utils.CenteredRectangle(
+    /// `GetBulletHitbox` (`Projectile.cs:236-239`) = `Utils.CenteredRectangle(
     /// GetBulletPosition(...), BulletSize)` (`Utils.cs:961-964`): the
     /// `(int)` truncation of `center - size/2` per axis (Rust `as i32`
     /// truncates toward zero too). The damage-side consumer of the fan
@@ -2778,7 +2780,7 @@ impl PelletStormInfo {
     }
 }
 
-/// `AI_172_GetPelletStormInfo` (`Projectile.cs:45611-45625`) ╤В╨Р╨д the storm
+/// `AI_172_GetPelletStormInfo` (`Projectile.cs:46427-46441`) ╤В╨Р╨д the storm
 /// fan for `storm_index`: the start angle
 /// `iтФмтХЦтХз╨Р/3 ╤В╨Ш╨в тХз╨Р/2 + iтФмтХЦтХз╨Р/5`, the 2тХз╨Р/3 per-bullet spread, 3 bullets, the
 /// progress ramp over `[10i, 90 + 10i]` of `localAI[0]`, the 500-px range
@@ -2792,10 +2794,10 @@ pub(crate) fn pellet_storm_info(storm_index: i32, age: f32) -> PelletStormInfo {
             + storm_index as f32 * (std::f32::consts::PI / 5.0),
         angle_per_bullet: std::f32::consts::PI * 2.0 / 3.0,
         bullets_in_storm: 3,
-        // `:45620` - `Utils.GetLerpValue(num, to, localAI[0])` with the
+        // `:46436` - `Utils.GetLerpValue(num, to, localAI[0])` with the
         // default `clamped: false`: the progress is < 0 before the window
         // and > 1 after it, so `is_valid` rejects the out-of-window
-        // bullets (`Projectile.cs:218-226`).
+        // bullets (`Projectile.cs:221-229`).
         progress_start: get_lerp_value_unclamped(num, to, age),
         progress_bonus_by_index: 0.0,
         storm_total_range: 500.0,
@@ -2803,7 +2805,7 @@ pub(crate) fn pellet_storm_info(storm_index: i32, age: f32) -> PelletStormInfo {
     }
 }
 
-/// `AI_172_HallowBossRainbowPelletStorm` (`Projectile.cs:45569-45604`) ╤В╨Р╨д
+/// `AI_172_HallowBossRainbowPelletStorm` (`Projectile.cs:46385-46420`) ╤В╨Р╨д
 /// the Split-Shot Core (871, the style's only kind). A 91-tick grow-in
 /// (`localAI[1]` 0╤В╨Ц╨в91, the scale 5╤В╨Ц╨в1 and the squared opacity ramp), then
 /// the storm phase: `localAI[0]` counts to `150 + 10тФмтХЦ6 = 210` and kills,
@@ -2812,16 +2814,16 @@ pub(crate) fn pellet_storm_info(storm_index: i32, age: f32) -> PelletStormInfo {
 /// the hitbox consumer is the damage-side slice). ZERO `Main.rand` draws
 /// by construction (the grow-in and the fan maths roll nothing).
 pub(crate) fn ai_pellet_storm(p: &mut Projectile) {
-    // `:45571-45580` ╤В╨Р╨д the grow-in: `localAI[1] <= 90` keeps ticking.
+    // `:46387-46396` ╤В╨Р╨д the grow-in: `localAI[1] <= 90` keeps ticking.
     if p.local_ai[1] <= 90.0 {
         p.local_ai[1] += 1.0;
         p.scale = 0.5;
         set_opacity(p, 0.5);
-        // `:45576` - `Utils.GetLerpValue(0, 90, localAI[1])` with the default
+        // `:46392` - `Utils.GetLerpValue(0, 90, localAI[1])` with the default
         // `clamped: false`: tick 91 gives 91/90 = 1.0111 and the scale
         // 0.9556 (not the clamped 1.0).
         let lerp_value = get_lerp_value_unclamped(0.0, 90.0, p.local_ai[1]);
-        // `:45577` ╤В╨Р╨д MathHelper.Lerp(5, 1, t) = 5 + (1 ╤В╨Ш╨в 5)тФмтХЦt.
+        // `:46393` ╤В╨Р╨д MathHelper.Lerp(5, 1, t) = 5 + (1 ╤В╨Ш╨в 5)тФмтХЦt.
         p.scale = 5.0 + (1.0 - 5.0) * lerp_value;
         // `:45578` ╤В╨Р╨д Opacity = 1 ╤В╨Ш╨в (1 ╤В╨Ш╨в tтФмтЦУ) = tтФмтЦУ.
         set_opacity(p, 1.0 - (1.0 - lerp_value * lerp_value));
@@ -8167,7 +8169,8 @@ pub(crate) fn ai_titanium_storm_shard(
     center = center.lerp(target, 0.3);
     p.pos = Vec2::new(center.x - p.w * 0.5, center.y - p.h * 0.5);
     // `:45342` ╤В╨Р╨д `drawLayer = localAI[0] <= 0 ? 3 : 4` ╤В╨Р╨д draw-only, the
-    // port carries no drawLayer field (the localAI[0] key survives).
+    // port now carries `draw_layer` (the localAI[0] key survives).
+    p.draw_layer = if p.local_ai[0] <= 0.0 { 3 } else { 4 };
 }
 
 /// `Projectile.FindTargetWithinRange` (`Projectile.cs:45097-45115`) ╤В╨Р╨д

@@ -1084,14 +1084,40 @@ pub(crate) fn drain_stoned_dust(app: &mut App, b: StonedDust) {
 
 // ---- W4-f3: the CheckDrowning bubble (`Player.cs:23454-23487`) --------------
 
-/// Drain the drowning bubble (`Player.cs:23454-23487`; `CheckDrowning` at
-/// `:23362-23488`): one type-34 puff,
-/// box `(width-8)×8` at the mouth position, speed `(0,0)`, alpha 0, scale 1.2.
-/// The `Next(20) != 0` gate (`:23454`) is drawn on the tick side (it gates the
-/// whole bubble, lava/honey-wet excluded); the type-34 wet-probe kill rides
-/// `DustPool::new_dust` verbatim (`Dust.cs:255-258`).
-pub(crate) fn drain_drown_bubble(app: &mut App, pos: Vec2, width: f32) {
-    nd(app, pos, width as i32 - 8, 8, 34, 0.0, 0.0, 0, Color::default(), 1.2);
+/// Drain one queued `StickyMovement` / `CheckDrowning` dust puff
+/// (`Player.cs:23079-23170`, `:23487`): the `NewDust` on `UpdatePlayers`, then
+/// — only for the honey-puff arm (`post_arms`) — the `Next(0,6)` scale,
+/// `velocity *= 0.1` and `noGravity` (`Player.cs:23080-23100`). The live sticky
+/// drain (`world_sim/player.rs`) calls this, so the `CheckDrowning` bubble
+/// (`kind: 34`, `(width-8)×8`, scale 1.2, `post_arms: false`) and the honey
+/// puffs share ONE implementation.
+pub(crate) fn drain_sticky_dust(app: &mut App, puff: crate::player::StickyDust) {
+    let idx = nd(
+        app,
+        puff.pos,
+        puff.w,
+        puff.h,
+        puff.kind,
+        0.0,
+        0.0,
+        if puff.post_arms { 50 } else { 0 },
+        Color::default(),
+        puff.scale,
+    );
+    if !puff.post_arms {
+        return;
+    }
+    // `Player.cs:23080-23100`: the `Next(0,6)` scale, the ×0.1 velocity and
+    // `noGravity`.
+    let roll = app
+        .rngs
+        .stream(crate::app::RngKey::UpdatePlayers)
+        .next_range(0, 6) as f32
+        * 0.1;
+    let slot = app.dust.slot_mut(idx);
+    slot.scale += roll;
+    slot.velocity *= 0.1;
+    slot.no_gravity = true;
 }
 
 // ---- W4-f3: MakeFloorDust (`Player.cs:23966-24219`) -------------------------
@@ -1141,7 +1167,11 @@ fn floor_dust_allowed(kind: i32, frame_y: i32) -> bool {
 fn shimmer_block_movement(app: &mut App) -> Vec2 {
     let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
     let angle = rng.next_float() * std::f32::consts::TAU;
-    let mut movement = Vec2::new(angle.cos(), angle.sin()) * 0.8 * rng.next_float();
+    // `Utils.cs:1733-1736` — `(float)Math.Cos(f)` / `(float)Math.Sin(f)`:
+    // double trig cast down to f32, not f32 trig.
+    let c = (angle as f64).cos() as f32;
+    let s = (angle as f64).sin() as f32;
+    let mut movement = Vec2::new(c, s) * 0.8 * rng.next_float();
     if movement.y > 0.0 {
         movement.y *= -1.0;
     }
@@ -1150,10 +1180,12 @@ fn shimmer_block_movement(app: &mut App) -> Vec2 {
 
 /// Drain the `MakeFloorDust` request (`Player.cs:23966-24219`). The shimmer-block
 /// orchestrator arm (`:23968-23994`, tiles 659/667) draws its gates here and
-/// the `ParticleOrchestraType.ShimmerBlock` request itself is the cited seam
-/// (the orchestrator is unported); the `Item177` landing cue (`:24006`) is an
-/// audio seam. The per-iteration gate rolls + the `Dust.NewDust` chain ride the
-/// `UpdatePlayers` stream in source order.
+/// dispatches `ParticleOrchestraType.ShimmerBlock` to
+/// `orchestrator_dust::shimmer_block` (`Spawn_ShimmerBlock`, `:2358-2377`); its
+/// `FadingParticle` is the documented particle-renderer skip, its three
+/// `NextFloat` draws are consumed here. The `Item177` landing cue (`:24006`) is
+/// an audio seam. The per-iteration gate rolls + the `Dust.NewDust` chain ride
+/// the `UpdatePlayers` stream in source order.
 pub(crate) fn drain_floor_dust(app: &mut App, b: FloorDust) {
     // a08-pd02-2 — `:23968-23994`: the 659/667 shimmer-block arm runs BEFORE
     // the allow-list (the C# order) and then falls into that allow-list, which
@@ -1179,9 +1211,23 @@ pub(crate) fn drain_floor_dust(app: &mut App, b: FloorDust) {
             // `NextFloat` (one) (`Utils.cs:1288-1296`), then the Y flip into
             // the upper half-plane.
             let _movement = shimmer_block_movement(app);
-            // `ParticleOrchestrator.RequestParticleSpawn(ShimmerBlock)` —
-            // the unported orchestrator seam; the draws above are the
-            // stream contract.
+            // `:23989-23993` -> `RequestParticleSpawn(clientOnly: true,
+            // ShimmerBlock, { PositionInWorld = _pos, MovementVector =
+            // _movement }, whoAmI)` -> `SpawnParticlesDirect` -> the ported
+            // `Spawn_ShimmerBlock` arm (`orchestrator_dust::shimmer_block`,
+            // `ParticleOrchestrator.cs:2358-2377`): its hue (`:2370`),
+            // rotation (`:2374`) and scale (`:2375`) `NextFloat` draws are the
+            // stream contract; the FadingParticle renderer is the skip.
+            let _settings = crate::orchestrator_dust::OrchestraSettings {
+                position: _pos,
+                movement: _movement,
+                info: 0,
+                invoker: app.local_id as u8,
+            };
+            crate::orchestrator_dust::shimmer_block(
+                &_settings,
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            );
         }
         return;
     }
@@ -2080,13 +2126,33 @@ mod tests {
             py += rng.next_range(-5, 6) as f32;
             assert_eq!(d.position, Vec2::new(px, py));
             let delta = Vec2::new(px, py) - center;
-            assert_eq!(d.velocity, delta.normalize() * 2.0);
+            if delta == Vec2::ZERO {
+                // `Vector2.Normalize(0)` = `0 * (1/0)` = NaN (`Entity.cs:205-208`).
+                assert!(d.velocity.x.is_nan() && d.velocity.y.is_nan());
+            } else {
+                assert_eq!(d.velocity, vector2_normalize(delta) * 2.0);
+            }
             assert_eq!(d.scale, scale * (1.0 + rng.next_max(20) as f32 * 0.01));
             assert_eq!(d.fade_in, 0.5 + rng.next_max(20) as f32 * 0.01);
             assert!(d.no_gravity);
         }
         assert_eq!(stream_of(&mut app), rng);
         assert_eq!(stream_of(&mut app), draws_after(0x5EED, 20 * 11));
+    }
+
+    /// c13826/c13827/c13828/c13829 — `Entity.DirectionTo` is `Vector2.Normalize`:
+    /// the zero vector yields NaN (not `Vec2::ZERO`), and the unit vector uses
+    /// the f32 sum + f64 sqrt + f32 reciprocal sequence.
+    #[test]
+    fn c13826_vector2_normalize_is_xna_exact_and_nan_on_zero() {
+        let z = vector2_normalize(Vec2::ZERO);
+        assert!(z.x.is_nan() && z.y.is_nan(), "Normalize(0) is NaN");
+        assert_eq!(vector2_normalize(Vec2::new(3.0, 4.0)), Vec2::new(0.6, 0.8));
+        // Same non-zero sequence as `bow_launch::safe_normalize`.
+        assert_eq!(
+            vector2_normalize(Vec2::new(1.0, 2.0)),
+            crate::bow_launch::safe_normalize(Vec2::new(1.0, 2.0), Vec2::ZERO)
+        );
     }
 
     // ---- the fast-run trail (`Player.cs:20348-20429`) ---------------------
@@ -2691,12 +2757,24 @@ mod tests {
     }
 
     /// `:23454-23487` — the drowning bubble: one type-34 puff, box `(width-8)×8`,
-    /// scale 1.2. The type-34 wet-probe kill rides the pool (the rig's world is
-    /// dry, so the slot deactivates but the 6 default draws still ride).
+    /// scale 1.2. The `CheckDrowning` tick queues this `StickyDust`
+    /// (`Player.cs:25683-25690`) and the live sticky drain replays it. The
+    /// type-34 wet-probe kill rides the pool (the rig's world is dry, so the
+    /// slot deactivates but the 6 default draws still ride).
     #[test]
     fn w4_f3_the_drowning_bubble_spends_six_draws() {
         let mut app = rig(0x5EED);
-        drain_drown_bubble(&mut app, Vec2::new(312.0, 604.0), 20.0);
+        drain_sticky_dust(
+            &mut app,
+            crate::player::StickyDust {
+                pos: Vec2::new(312.0, 604.0),
+                kind: 34,
+                w: 20 - 8,
+                h: 8,
+                post_arms: false,
+                scale: 1.2,
+            },
+        );
         let mut rng = UnifiedRandom::new(0x5EED);
         let _ = default_six(&mut rng, 20 - 8, 8, 0.0, 0.0, 1.2);
         // The dry world's type-34 wet probe deactivates the slot (`Dust.cs:255-258`).
@@ -2820,22 +2898,25 @@ mod tests {
 
     /// a08-pd02-2 — the 659/667 shimmer arm runs BEFORE the allow-list: a
     /// falling landing spends the two position `NextFloat`s + the two
-    /// `NextVector2Circular` floats (the `Next(100)` walking gate is skipped)
-    /// and never reaches the MakeFloorDust dust table.
+    /// `NextVector2Circular` floats + `Spawn_ShimmerBlock`'s hue/rotation/scale
+    /// `NextFloat`s (`ParticleOrchestrator.cs:2370,2374,2375`, 7 draws; the
+    /// `Next(100)` walking gate is skipped) and never reaches the MakeFloorDust
+    /// dust table.
     #[test]
     fn a08_pd02_the_shimmer_floor_requests_the_particle_first() {
         let mut app = rig(0x5EED);
         drain_floor_dust(&mut app, floor_burst(659, true, 3.0));
         assert!(live(&app).is_empty(), "659 never reaches the dust table");
-        assert_eq!(stream_of(&mut app), draws_after(0x5EED, 4));
+        assert_eq!(stream_of(&mut app), draws_after(0x5EED, 7));
         let mut app = rig(0x5EED);
         drain_floor_dust(&mut app, floor_burst(667, true, 3.0));
         assert!(live(&app).is_empty(), "667 never reaches the dust table");
-        assert_eq!(stream_of(&mut app), draws_after(0x5EED, 4));
+        assert_eq!(stream_of(&mut app), draws_after(0x5EED, 7));
     }
 
     /// a08-pd02-2 — the walked 667 draws its `Next(100)` gate first; on a pass
-    /// the four `NextFloat`s follow, on a refusal nothing else does.
+    /// the four `NextFloat`s + `Spawn_ShimmerBlock`'s three `NextFloat`s follow
+    /// (8 draws), on a refusal nothing else does.
     #[test]
     fn a08_pd02_the_shimmer_floor_walking_gate_draws_next_100() {
         let mut app = rig(0x5EED);
@@ -2849,6 +2930,9 @@ mod tests {
             let _ = rng.next_float(); // position Y
             let _ = rng.next_float(); // NextVector2Unit
             let _ = rng.next_float(); // the magnitude
+            let _ = rng.next_float(); // Spawn_ShimmerBlock hue (`:2370`)
+            let _ = rng.next_float(); // rotation (`:2374`)
+            let _ = rng.next_float(); // scale (`:2375`)
         }
         assert_eq!(stream_of(&mut app), rng);
     }
@@ -2856,6 +2940,8 @@ mod tests {
     /// c1434 — `Player.cs:23984-23988`: `Vector2 movementVector =
     /// Main.rand.NextVector2Circular(0.8f, 0.8f); if (movementVector.Y > 0f)
     /// movementVector.Y *= -1f;` — two `NextFloat` draws, Y always `<= 0`.
+    /// The unit direction is `(float)Math.Cos/Sin` (`Utils.cs:1733-1736`): double
+    /// trig cast to f32.
     #[test]
     fn c1434_the_shimmer_block_movement_flips_y_into_the_upper_half() {
         let mut saw_up = false;
@@ -2864,7 +2950,9 @@ mod tests {
             let movement = shimmer_block_movement(&mut app);
             let mut rng = UnifiedRandom::new(seed);
             let angle = rng.next_float() * std::f32::consts::TAU;
-            let mut expect = Vec2::new(angle.cos(), angle.sin()) * 0.8 * rng.next_float();
+            let c = (angle as f64).cos() as f32;
+            let s = (angle as f64).sin() as f32;
+            let mut expect = Vec2::new(c, s) * 0.8 * rng.next_float();
             if expect.y > 0.0 {
                 saw_up = true;
                 expect.y *= -1.0;
@@ -2953,11 +3041,15 @@ mod tests {
             let vx = rng.next_range(-20, 21) as f32 * 0.1;
             let _vy = rng.next_range(-20, 21) as f32 * 0.1;
             let _ = rng.next_max(3);
-            let _ = rng.next_range(-20, 21);
+            let scale_roll = rng.next_range(-20, 21) as f32;
             // The type-6 tweak (`Dust.cs:221-226`): velocity.y = Next(-10,6)*0.1,
             // velocity.x *= 0.3, scale *= 0.7 — then the glide post-arms.
             let tweak_vy = rng.next_range(-10, 6) as f32 * 0.1;
             assert_eq!(d.velocity, Vec2::new(vx * 0.3 * 0.3, tweak_vy + 10.0));
+            // `(1 + roll*0.01) * Scale(1.5) * 0.7` (`Dust.cs:177-198`, `:221-226`).
+            assert_eq!(d.scale, (1.0 + scale_roll * 0.01) * 1.5 * 0.7);
+            assert_eq!(d.fade_in, 0.0);
+            assert_eq!(d.alpha, 100);
             assert_eq!(stream_of(&mut app), rng);
         }
     }

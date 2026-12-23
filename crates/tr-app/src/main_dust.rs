@@ -908,23 +908,37 @@ fn retro_liquid_dust_pass(
 ) {
     // `Main.cs:59170-59202` — the C# water-pass tile range. `vector` is
     // `(offScreenRange, offScreenRange)` (`:59170`), zeroed when `drawToScreen`
-    // (`:59171-59174`), and `offScreenRange` is produced by `InitTargets`
-    // (`Main.cs:59794-59806`): `num = min(BackBufferWidth, 1920)` (the port's
-    // `SupportWideScreen = false`), seeded at 192 and shrunk by C# integer
-    // division only when `num + 384 > _renderTargetMaxSize` (4096 HiDef / 2048
-    // Reach). The window is the **unscaled** `Main.screenWidth`/`Height` box
-    // rooted at `Main.screenPosition` (`:64357-64358` — the `(int)`-truncated,
-    // pre-zoom camera box), padded by `off_screen_range` on all four sides.
-    // The sprite draw is not needed here, but the dust gates must walk this
-    // padded window: its tile count sets how many `Next(20000/700/350)` rolls
-    // the bare `Main.rand` stream spends.
-    let off_screen_range = tr_render::init_target_layout(
-        (screen.x as u32, screen.y as u32),
-        true,  // FNA always runs the HiDef profile (`Program.IsFna` -> SetGraphicsProfile(HiDef))
-        false, // `SupportWideScreen = false` (`Main.cs:1927`)
-        tr_render::RENDER_TARGET_MAX_HIDEF,
-    )
-    .offscreen_range as f32;
+    // (`:59171-59174`). When `drawToScreen` is false, the pass runs inside the
+    // `WorldSceneLayerTarget` (`WorldSceneLayerTarget.cs:49-51`): `screenWidth`
+    // / `screenHeight` = `_target.Width/Height - offScreenRange * 2` = the
+    // `InitTargets` `num`/`num2` (`Main.cs:59794-59808`) — the backbuffer
+    // clamped on BOTH axes by `val = MaxWorldViewSize.X = 1920` (the port's
+    // `SupportWideScreen = false`). `offScreenRange` itself is seeded at 192
+    // and shrunk by C# integer division only when `num + 384` exceeds
+    // `_renderTargetMaxSize` (4096 HiDef / 2048 Reach). The window is the
+    // **unscaled** `Main.screenWidth`/`Height` box rooted at
+    // `Main.screenPosition` (`:64357-64358` — the `(int)`-truncated, pre-zoom
+    // camera box), padded by `off_screen_range` on all four sides. The sprite
+    // draw is not needed here, but the dust gates must walk this padded
+    // window: its tile count sets how many `Next(20000/700/350)` rolls the
+    // bare `Main.rand` stream spends.
+    let (win_w, win_h) = if draw_to_screen {
+        (screen.x, screen.y)
+    } else {
+        let cap = tr_render::MAX_WORLD_VIEW_SIZE.0 as f32;
+        (screen.x.min(cap), screen.y.min(cap))
+    };
+    let off_screen_range = if draw_to_screen {
+        0.0
+    } else {
+        tr_render::init_target_layout(
+            (screen.x as u32, screen.y as u32),
+            true,  // FNA always runs the HiDef profile (`Program.IsFna` -> SetGraphicsProfile(HiDef))
+            false, // `SupportWideScreen = false` (`Main.cs:1927`)
+            tr_render::RENDER_TARGET_MAX_HIDEF,
+        )
+        .offscreen_range as f32
+    };
     // `Main.cs:59183-59186` divides `screenPosition` by 16f. The caller's
     // `camera` is `draw_cam_for(...)` = screenPosition + translation +
     // half/zoom = screenPosition + (round(a) - a) with `a = half - half/zoom`
@@ -933,9 +947,9 @@ fn retro_liquid_dust_pass(
     // carrying the sub-pixel zoom offset (up to 0.5 px) into the tile bounds.
     let top_left = (camera - screen * 0.5).round();
     let mut num7 = ((top_left.x - off_screen_range) / 16.0 - 1.0) as i32;
-    let mut num8 = ((top_left.x + screen.x + off_screen_range) / 16.0) as i32 + 2;
+    let mut num8 = ((top_left.x + win_w + off_screen_range) / 16.0) as i32 + 2;
     let mut num9 = ((top_left.y - off_screen_range) / 16.0 - 1.0) as i32;
-    let mut num10 = ((top_left.y + screen.y + off_screen_range) / 16.0) as i32 + 5;
+    let mut num10 = ((top_left.y + win_h + off_screen_range) / 16.0) as i32 + 5;
     num7 = num7.max(5);
     num8 = num8.min(world.width - 5);
     num9 = num9.max(5);
@@ -1036,6 +1050,7 @@ pub(crate) fn retro_liquid_dust_feed_styled(
     rng: &mut UnifiedRandom,
     pool: &mut DustPool,
     ctx: &SpawnCtx,
+    draw_to_screen: bool,
 ) {
     // `Main.DrawWaters` (`Main.cs:59076-59079`): hideWater returns before
     // `drewLava = false` and before any `DrawLiquid` pass.
@@ -1064,6 +1079,7 @@ pub(crate) fn retro_liquid_dust_feed_styled(
                 rng,
                 pool,
                 ctx,
+                draw_to_screen,
             );
         }
     }
@@ -1082,6 +1098,7 @@ pub(crate) fn retro_liquid_dust_feed_styled(
         rng,
         pool,
         ctx,
+        draw_to_screen,
     );
 }
 
@@ -2093,6 +2110,7 @@ mod tests {
             &mut rng,
             &mut pool,
             &ctx,
+            false,
         );
         assert!(drew_lava, ":57938 - the pass-end latch always sets");
         // The mirror: one gate draw + the six default draws of the single
@@ -2155,6 +2173,7 @@ mod tests {
             &mut rng,
             &mut pool,
             &ctx,
+            false,
         );
         assert_ne!(rng, UnifiedRandom::new(7749), "a stale latch is cleared at entry (:59081)");
         assert!(drew_lava, "the pass-end latch sets");
@@ -2176,6 +2195,7 @@ mod tests {
             &mut rng,
             &mut pool,
             &ctx,
+            false,
         );
         assert_ne!(rng, UnifiedRandom::new(7749), "the lava cell is live without the latch");
         assert!(drew_lava);
@@ -2234,6 +2254,7 @@ mod tests {
             &mut rng,
             &mut pool,
             &ctx,
+            false,
         );
         assert!(live(&pool).is_empty(), "hideWater suppresses every pass");
         assert_eq!(rng, UnifiedRandom::new(7749), "no gate roll under hideWater");
@@ -2253,6 +2274,7 @@ mod tests {
             &mut rng,
             &mut pool,
             &ctx,
+            false,
         );
         assert!(live(&pool).is_empty());
         assert_eq!(rng, UnifiedRandom::new(7749));
@@ -2297,6 +2319,7 @@ mod tests {
             &mut rng,
             &mut pool,
             &ctx,
+            false,
         );
         assert!(drew_lava, "the pass-end latch sets");
         let mut m = UnifiedRandom::new(7749);
@@ -2359,6 +2382,7 @@ mod tests {
             &mut rng,
             &mut pool,
             &ctx,
+            false,
         );
         let (mut one_pool, _, one_ctx) = rig();
         let mut one_rng = UnifiedRandom::new(7749);
@@ -2377,6 +2401,7 @@ mod tests {
             &mut one_rng,
             &mut one_pool,
             &one_ctx,
+            false,
         );
         assert!(drew_lava && one_drew);
         assert_eq!(

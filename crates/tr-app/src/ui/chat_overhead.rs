@@ -10,14 +10,13 @@
 //! timer (`Player.cs:24554-24557`).
 //!
 //! Deferred (docs/ANALYSIS.md "Overhead chat + text wrap (W4-d121)"):
-//! remote players' overheads (`Main.player[i]`, i != myPlayer — the C#
-//! `DrawPlayerChatBubbles` walks `for (int i = 0; i < 255; i++)`,
-//! `Main.cs:64967-64970`; the port's `net::PlayerNet` carries no
-//! `chatOverhead`), the `[c:...]` snippet markup (flat text like `chat.rs`),
-//! the gravity-flip anchor arm (`gravDir` stays 1) and the F11 gate: the
-//! caller (`ui/mod.rs:1182`) still draws this pass before its `if hide_ui`
-//! branch — moving the call behind that branch (c2452) is a cross-file
-//! `ui/mod.rs` edit, not owned by this file.
+//! the `[c:...]` snippet markup (flat text like `chat.rs`), the gravity-flip
+//! anchor arm (`gravDir` stays 1) and the F11 gate: the caller
+//! (`ui/mod.rs:1182`) still draws this pass before its `if hide_ui` branch —
+//! moving the call behind that branch (c2452) is a cross-file `ui/mod.rs`
+//! edit, not owned by this file. Remote players' overheads are carried by
+//! `net::PlayerNet.chat_overhead` and drawn here for every peer snapshot
+//! whose timer is live (`Main.player[i]`, i != myPlayer — `Main.cs:64967-64970`).
 
 use glam::Vec2;
 use tr_render::SpriteRenderer;
@@ -63,20 +62,50 @@ pub(crate) fn draw(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
     player: Option<&Player>,
+    remote_players: &std::collections::HashMap<u32, crate::net::PlayerNet>,
     camera: Vec2,
     zoom: f32,
     screen: Vec2,
     ui_scale: f32,
 ) {
-    let Some(p) = player else { return };
-    // `Main.cs:64970` — timer, life, or the hardcore ghost arm.
-    if !overhead_visible(p) {
-        return;
+    if let Some(p) = player {
+        // `Main.cs:64970` — timer, life, or the hardcore ghost arm.
+        if overhead_visible(p) {
+            draw_bubble(
+                r,
+                lookups,
+                &p.chat_overhead,
+                chat_draw_position(p, camera, zoom, screen),
+                ui_scale,
+            );
+        }
     }
-    let msg = &p.chat_overhead;
+    // `Main.DrawPlayerChatBubbles` (`Main.cs:64967-64970`): every other
+    // active slot with a running `chatOverhead` timer draws the same bubble
+    // over its peer snapshot (`GetChatDrawPosition` + `netOffset`).
+    for rp in remote_players.values() {
+        if remote_overhead_visible(rp) {
+            draw_bubble(
+                r,
+                lookups,
+                &rp.chat_overhead,
+                remote_chat_draw_position(rp, camera, zoom, screen),
+                ui_scale,
+            );
+        }
+    }
+}
+
+/// One bubble: `ChatManager.DrawColorCodedStringWithShadow` (`:64978`).
+fn draw_bubble(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    msg: &OverheadMessage,
+    anchor: Vec2,
+    ui_scale: f32,
+) {
     let (w, h) = text_wrap_size(lookups, &msg.text);
     let size = Vec2::new(w, h);
-    let anchor = chat_draw_position(p, camera, zoom, screen);
     // C# adds the `(0, -2)` lift BEFORE the `UIScaleMatrix` multiplies the
     // whole position (`Main.cs:63245`), so the on-screen lift is `-2 *
     // UIScale`; this pass rides the scaled ui batch and the local `-2` from
@@ -115,6 +144,31 @@ fn overhead_visible(p: &Player) -> bool {
     p.chat_overhead.time_left > 0 && (!p.dead || p.ghost)
 }
 
+/// `Main.cs:64970` for a remote slot: `net::PlayerNet` carries no synced
+/// `ghost` flag, so the peer arm gates on the timer and `dead` only.
+fn remote_overhead_visible(rp: &crate::net::PlayerNet) -> bool {
+    rp.chat_overhead.time_left > 0 && !rp.dead
+}
+
+/// `Main.GetChatDrawPosition` (`Main.cs:64960-64963`) for a peer:
+/// `Top + netOffset` through `ToScreenPosition`, then `(0, -2)`. `gfxOffY`
+/// is unported on `PlayerNet` (0).
+fn remote_chat_draw_position(
+    rp: &crate::net::PlayerNet,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+) -> Vec2 {
+    let top = Vec2::new(
+        rp.x + crate::player::WIDTH * 0.5 + rp.off_x,
+        rp.y + rp.off_y,
+    );
+    Vec2::new(
+        (top.x - camera.x) * zoom + screen.x * 0.5,
+        (top.y - camera.y) * zoom + screen.y * 0.5 - 2.0,
+    )
+}
+
 /// `OverheadMessage.messageSize` (`Player.cs:781`) re-derived at draw
 /// time — the port stores flat text, not the cached snippets.
 fn text_wrap_size(lookups: &Lookups, text: &str) -> (f32, f32) {
@@ -129,6 +183,15 @@ pub(crate) fn arm_overhead(p: &mut Player, text: &str, color: [u8; 3]) {
     p.chat_overhead
         .new_message(text, OverheadMessage::DISPLAY_TIME);
     p.chat_overhead.color = color;
+}
+
+/// [`arm_overhead`] for a remote peer slot: `ChatHelper.DisplayMessage`'s
+/// author arm (`ChatHelper.cs:86-87`) applies to every `messageAuthor < 255`,
+/// so the peer snapshot carries the same `NewMessage(text, 400)` + colour.
+pub(crate) fn arm_remote_overhead(rp: &mut crate::net::PlayerNet, text: &str, color: [u8; 3]) {
+    rp.chat_overhead
+        .new_message(text, OverheadMessage::DISPLAY_TIME);
+    rp.chat_overhead.color = color;
 }
 
 #[cfg(test)]

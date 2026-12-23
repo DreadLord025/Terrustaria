@@ -1651,27 +1651,54 @@ const PICKUP_REPLACEMENT_TIME: i32 = 1200;
 /// `400` is the emergency overflow slot (`Item.cs:49662`'s `return 400`).
 const MAX_WORLD_DROPS: usize = 400;
 
+/// `Item.SlotsRemainingBeforeEmergencyStackingInMultiplayer` (`Item.cs:329`):
+/// a server (`netMode == 2`) reserves the last 40 slots for emergency stacking
+/// in `PickAnItemSlotToSpawnItemOn` (`Item.cs:41985-42000`).
+const SLOTS_REMAINING_BEFORE_EMERGENCY_STACKING: usize = 40;
+
 /// The port's stand-in for `Item.PickAnItemSlotToSpawnItemOn`
-/// (`Item.cs:49774-49835`) over the compacted drop `Vec`. The C# has three
-/// reuse arms; the empty-slot arm (`:49782-49786`) and emergency stacking
-/// (`:49804-49807`) have no `Vec` analogue (every entry is an active drop and
-/// stacking is a no-op here), so the choice reduces to:
-/// 1. the oldest active `ItemID.Sets.IsAPickup` drop older than
-///    `PICKUP_REPLACEMENT_TIME` (`:49787-49791`), else
-/// 2. the drop with the greatest `timeSinceItemSpawned` (`:49813-49825`).
-/// The C# returns slot `400` if even that fallback finds nothing (all ages
-/// are 0); with a full `Vec` of age-0 drops the port reuses slot 0.
-fn pick_drop_slot_to_replace(items: &[ItemDrop]) -> usize {
-    let mut replace = None;
+/// (`Item.cs:41966-42027`) over the compacted drop `Vec`, parameterised by
+/// `Main.netMode`. The `Vec` has no holes and no
+/// `timeItemSlotCannotBeReusedFor` table (its only raiser,
+/// `WorldItem.MakeInstanced`, is unported — a14-g25-2), so the first free slot
+/// is `items.len()` and every cannot-reuse test reads 0. The C# arms in order:
+/// 1. the first scan also records `num2`: the oldest `ItemID.Sets.IsAPickup`
+///    drop older than `PICKUP_REPLACEMENT_TIME` (`:41979-41983`);
+/// 2. on the server (`num4 = 400 - 40`) a free slot at index >= 360 yields to
+///    that pickup candidate first (`:41990-41995`); the emergency-stacking arm
+///    (`:41996-41999`) is unported (docs/ANALYSIS.md), so it falls through;
+/// 3. the free slot (`:42001-42004`);
+/// 4. at capacity the drop with the greatest `timeSinceItemSpawned`
+///    (`:42005-42017`; the pass-3 `timeSince - cannotReuse` comparison
+///    `:42018-42026` coincides with it while cannotReuse is 0);
+/// 5. C# returns slot `400` (the overflow `Main.item[400]`) when every age is
+///    0; the port has no overflow slot and keeps its deliberate slot-0 reuse
+///    when neither age scan fires (docs/ANALYSIS.md).
+pub(crate) fn pick_drop_slot_to_spawn(items: &[ItemDrop], net_mode: u8) -> usize {
+    let mut num = MAX_WORLD_DROPS;
+    let mut num2 = None;
     let mut pickup_age = PICKUP_REPLACEMENT_TIME;
     for (i, d) in items.iter().enumerate() {
         if crate::item::is_a_pickup(d.kind) && d.age_ticks > pickup_age {
             pickup_age = d.age_ticks;
-            replace = Some(i);
+            num2 = Some(i);
         }
     }
-    if let Some(i) = replace {
-        return i;
+    if items.len() < MAX_WORLD_DROPS {
+        num = items.len();
+    }
+    let num4 = if net_mode == 2 {
+        MAX_WORLD_DROPS - SLOTS_REMAINING_BEFORE_EMERGENCY_STACKING
+    } else {
+        MAX_WORLD_DROPS
+    };
+    if num >= num4 {
+        if let Some(i) = num2 {
+            return i;
+        }
+    }
+    if num != MAX_WORLD_DROPS {
+        return num;
     }
     let mut oldest_age = 0;
     let mut slot = 0;
@@ -1682,6 +1709,13 @@ fn pick_drop_slot_to_replace(items: &[ItemDrop]) -> usize {
         }
     }
     slot
+}
+
+/// Single-player / pool-only entry: [`pick_drop_slot_to_spawn`] with
+/// `netMode == 0` (no 40-slot reserve). `push_world_drop` carries no `App` to
+/// read `Main.netMode` from; the host placement path passes mode 2 directly.
+fn pick_drop_slot_to_replace(items: &[ItemDrop]) -> usize {
+    pick_drop_slot_to_spawn(items, 0)
 }
 
 /// Push a new world drop into the 400-slot pool. At capacity the reused slot
@@ -1728,10 +1762,10 @@ fn spawn_item_drop_at(
 }
 
 /// The shared spawn body after the prefix is decided — the `Prefix` roll is
-/// either the natural `-1` draw ([`spawn_item_drop_at`]) or a carried value
-/// (the `Item.Prefix(prefix)` no-roll arm, `Item.cs:511-514`). Everything
-/// after the prefix — the velocity pair and `timeSinceItemSpawned` — is
-/// identical.
+/// either the natural `-1` draw ([`spawn_item_drop_at`]) or the carried-value
+/// entry points, which run the carried byte through `roll_prefix` like
+/// `Item.Prefix(prefix)` (`Item.cs:41922`). Everything after the prefix — the
+/// velocity pair and `timeSinceItemSpawned` — is identical.
 fn spawn_item_drop_at_with_prefix(
     items: &mut Vec<ItemDrop>,
     rng: &mut UnifiedRandom,
@@ -1741,6 +1775,21 @@ fn spawn_item_drop_at_with_prefix(
     x_bias: f32,
     prefix: u16,
 ) -> Option<usize> {
+    let drop = build_item_drop(rng, kind, count, pos, x_bias, prefix)?;
+    Some(push_world_drop(items, drop))
+}
+
+/// `Item.NewItem`'s `WorldItem` construction after `Item.Prefix`: `None` when
+/// `stack <= 0` (no draw), else the scatter (`Item.cs:49749-49750`) and
+/// `timeSinceItemSpawned = OverflowProtectionTimeOffset` (`:49752`).
+fn build_item_drop(
+    rng: &mut UnifiedRandom,
+    kind: u16,
+    count: u32,
+    pos: Vec2,
+    x_bias: f32,
+    prefix: u16,
+) -> Option<ItemDrop> {
     if count == 0 {
         return None;
     }
@@ -1770,15 +1819,16 @@ fn spawn_item_drop_at_with_prefix(
     // The `:49737` `wet` seed needs the world (not available in this spawn
     // seam); the first update's `wet_probe` re-derives it.
     drop.age_ticks = overflow_protection_offset(kind);
-    Some(push_world_drop(items, drop))
+    Some(drop)
 }
 
-/// The carried-prefix CENTRE variant — `Item.RequestNewItem` with an explicit
-/// prefix (`Item.cs:49730`): `Prefix(nonzero)` returns before any roll
-/// (`Item.cs:511-514`), so only the velocity pair is drawn. The
-/// closed-inventory cursor return (`Player.GetOrDropItem`,
-/// `Player.cs:7193-7199`) uses this with `base.Center`, `item2.prefix` and
-/// `ReserveForLocalPlayer` — no scratch prefix is rolled.
+/// The carried-prefix CENTRE variant — `Item.NewItem` with an explicit prefix
+/// (`Item.cs:41922`): `item.Prefix(prefix)` validates the carried byte
+/// (`Item.cs:498-613`): `0` and non-prefixable kinds draw nothing, a valid
+/// positive prefix is kept without a draw, a rejected one re-rolls on the
+/// passed `Main.rand` stream — BEFORE the velocity pair. The closed-inventory
+/// cursor return (`Player.GetOrDropItem`, `Player.cs:7193-7199`) uses this
+/// with `base.Center`, `item2.prefix` and `ReserveForLocalPlayer`.
 pub(crate) fn spawn_item_drop_centre_prefix(
     items: &mut Vec<ItemDrop>,
     rng: &mut UnifiedRandom,
@@ -1787,6 +1837,7 @@ pub(crate) fn spawn_item_drop_centre_prefix(
     centre: Vec2,
     prefix: u16,
 ) {
+    let prefix = crate::prefix::roll_prefix(kind, i32::from(prefix), rng);
     spawn_item_drop_at_with_prefix(
         items,
         rng,
@@ -1796,6 +1847,37 @@ pub(crate) fn spawn_item_drop_centre_prefix(
         0.0,
         prefix,
     );
+}
+
+/// Explicit-slot centre variant for the host's `Item.NewItem` path: the slot
+/// came from `PickAnItemSlotToSpawnItemOn` (`Item.cs:41912`), so the drop is
+/// written there instead of re-picking through `push_world_drop`, and the
+/// carried prefix goes through `Item.Prefix` (`Item.cs:41922`) first.
+pub(crate) fn spawn_item_drop_centre_prefix_at(
+    items: &mut Vec<ItemDrop>,
+    rng: &mut UnifiedRandom,
+    kind: u16,
+    count: u32,
+    centre: Vec2,
+    prefix: u16,
+    slot: usize,
+) {
+    let prefix = crate::prefix::roll_prefix(kind, i32::from(prefix), rng);
+    let Some(drop) = build_item_drop(
+        rng,
+        kind,
+        count,
+        centre - Vec2::splat(crate::item::SIZE * 0.5),
+        0.0,
+        prefix,
+    ) else {
+        return;
+    };
+    if slot < items.len() {
+        items[slot] = drop;
+    } else {
+        items.push(drop);
+    }
 }
 
 /// `Player.GetOrDropItem`'s inventory-overflow spawn (`Player.cs:7185`):

@@ -94,7 +94,7 @@ pub(crate) enum PlayerSend {
 
 /// The 12 fields `TrySyncingInput` compares (`Player.cs:6858-6905`) plus the
 /// `cloneSyncedControls` extras the `13` writer copies (`:54441-54459`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct ControlState {
     pub up: bool,
     pub down: bool,
@@ -112,6 +112,27 @@ pub(crate) struct ControlState {
     pub direction: i32,
     pub shield_raised: bool,
     pub snap_stone_light: bool,
+    // The rest of the `13` BitsByte words (`NetMessage.cs:466-495`).
+    pub pulley: bool,
+    pub pulley_dir2: bool,
+    pub vortex_stealth_active: bool,
+    pub ghost: bool,
+    pub mount_active: bool,
+    pub mount_type: u16,
+    pub try_keeping_hovering_up: bool,
+    pub void_vault_enabled: bool,
+    pub sitting: bool,
+    pub downed_dd2: bool,
+    pub petting: bool,
+    pub pet_small: bool,
+    pub potion_return: bool,
+    pub potion_use: (f32, f32),
+    pub potion_home: (f32, f32),
+    pub try_keeping_hovering_down: bool,
+    pub sleeping: bool,
+    pub control_use_tile: bool,
+    pub camera_target: bool,
+    pub camera_target_pos: (f32, f32),
 }
 
 /// `Player.TrySyncingInput` (`Player.cs:6852-6916`): netMode 1 only, the
@@ -601,12 +622,12 @@ pub(crate) struct ClientClone {
 }
 
 impl Default for ClientClone {
-    /// `Main.clientPlayer = new Player()` (`Main.cs:67158`): the clone starts
+    /// `Main.clientPlayer = new Player()` (`Main.cs:2131`): the clone starts
     /// at the C# ctor's values — `statLife = statLifeMax = 100`
-    /// (`Player.cs:1924-1928`), `statMana = 0` / `statManaMax = 20`
-    /// (`:1930` + the ctor), `direction = 1` (`Entity.cs:20`), `chest = -1`
-    /// (`Player.cs:2876`), `talkNPC = -1` (the ctor), `MinionAttackTargetNPC
-    /// = -1` (`:3008`) — NOT an all-zero struct: a zero-hp live player must
+    /// (`Player.cs:1908`/`:1912`), `statMana = 0` / `statManaMax = 20`
+    /// (`:1914` + the ctor `:56802`), `direction = 1` (`Entity.cs:20`), `chest = -1`
+    /// (`Player.cs:2860`), `talkNPC = -1` (the ctor `:56815`), `MinionAttackTargetNPC
+    /// = -1` (`:2992`) — NOT an all-zero struct: a zero-hp live player must
     /// compare DIFFERENT on the first tick (the C# sends its 16 then).
     fn default() -> Self {
         Self {
@@ -707,8 +728,16 @@ pub(crate) fn try_syncing_my_player_tail(
             max_mana: max_mana.clamp(0, i16::MAX as i32) as i16,
         });
     }
-    // `Main.cs:17944-17957` — the buff list → 50 then 13.
+    // `Main.cs:17944-17957` — the buff list → 50 then 13. On a client
+    // `SendData(13)` synchronously runs `OnControlsSynced(Main.clientPlayer)`
+    // (`NetMessage.cs:515-518` → `Player.cs:55158-55182`), which copies the
+    // live controls into the clone, so the tail's own compares below see the
+    // fresh clone and do not fire a second `13`.
+    let before_buffs = out.len();
     buff_list_changed(buffs, &clone.buff_type, out);
+    if out.len() > before_buffs {
+        clone.controls = *controls; // the buff pair's 13 ran OnControlsSynced
+    }
     // `Main.cs:17958-17965` — the minion targets (bodies unported, decisions kept).
     if minion_rest != clone.minion_rest {
         out.push(PlayerSend::MinionTarget { attack: false });
@@ -716,15 +745,15 @@ pub(crate) fn try_syncing_my_player_tail(
     if minion_attack != clone.minion_attack {
         out.push(PlayerSend::MinionTarget { attack: true });
     }
-    // `Main.cs:17966-17977` — direction / shieldRaised / accSnappingStoneLightUp,
-    // each its OWN 13 (three separate sends when all three changed).
-    if controls.direction != clone.controls.direction {
-        out.push(PlayerSend::Controls);
-    }
-    if controls.shield_raised != clone.controls.shield_raised {
-        out.push(PlayerSend::Controls);
-    }
-    if controls.snap_stone_light != clone.controls.snap_stone_light {
+    // `Main.cs:17966-17977` — direction / shieldRaised / accSnappingStoneLightUp:
+    // the FIRST differing field sends ONE `13`, whose writer's
+    // `OnControlsSynced` (`Player.cs:55158-55182`) copies direction,
+    // shieldRaised and accSnappingStoneLightUp into the clone, so the later
+    // compares are false (at most one `13` for the whole group).
+    if controls.direction != clone.controls.direction
+        || controls.shield_raised != clone.controls.shield_raised
+        || controls.snap_stone_light != clone.controls.snap_stone_light
+    {
         out.push(PlayerSend::Controls);
     }
     // `Main.cs:17978-17981` — the inventory-synced ping.
@@ -747,10 +776,10 @@ pub(crate) fn try_syncing_my_player_tail(
 }
 
 /// The `13` control-bit packing for `net::PlayerState.flags_a`/`flags_b`/
-/// `flags_d` (`NetMessage.cs:456-495`, `case 13`): the bits the port's control state
-/// reaches. The remaining unported bits (pulley/mount/…) ride false (the
-/// recorded two-client deviation).
+/// `flags_c`/`flags_d` and the gated mount/PotionOfReturn/netCameraTarget
+/// bodies (`NetMessage.cs:456-514`, `case 13`).
 pub(crate) fn apply_control_bits(ps: &mut net::PlayerState, c: &ControlState) {
+    // bitsByte26 (`NetMessage.cs:456-465`).
     ps.flags_a.set(0, c.up);
     ps.flags_a.set(1, c.down);
     ps.flags_a.set(2, c.left);
@@ -759,12 +788,47 @@ pub(crate) fn apply_control_bits(ps: &mut net::PlayerState, c: &ControlState) {
     ps.flags_a.set(5, c.use_item);
     ps.flags_a.set(6, c.direction == 1);
     ps.flags_a.set(7, c.dash);
+    // bitsByte27 (`NetMessage.cs:466-475`).
+    ps.flags_b.set(0, c.pulley);
+    ps.flags_b.set(1, c.pulley && c.pulley_dir2);
+    ps.flags_b.set(2, ps.vx != 0.0 || ps.vy != 0.0); // velocity != Vector2.Zero
+    ps.flags_b.set(3, c.vortex_stealth_active);
+    // The port has no flipped-gravity state: `gravDir` is the normal 1f
+    // (`world_sim/player.rs`), so `gravDir == 1f` holds.
+    ps.flags_b.set(4, true);
     ps.flags_b.set(5, c.shield_raised); // `NetMessage.cs:472`
+    ps.flags_b.set(6, c.ghost);
+    ps.flags_b.set(7, c.mount_active);
+    // bitsByte28 (`NetMessage.cs:476-485`).
+    ps.flags_c.set(0, c.try_keeping_hovering_up);
+    ps.flags_c.set(1, c.void_vault_enabled);
+    ps.flags_c.set(2, c.sitting);
+    ps.flags_c.set(3, c.downed_dd2);
+    ps.flags_c.set(4, c.petting);
+    ps.flags_c.set(5, c.pet_small);
+    ps.flags_c.set(6, c.potion_return);
+    ps.flags_c.set(7, c.try_keeping_hovering_down);
+    // bitsByte29 (`NetMessage.cs:486-495`).
+    ps.flags_d.set(0, c.sleeping);
     ps.flags_d.set(1, c.auto_reuse_all);
     ps.flags_d.set(2, c.down_hold);
     ps.flags_d.set(3, c.operating_entity);
+    ps.flags_d.set(4, c.control_use_tile);
+    ps.flags_d.set(5, c.camera_target);
     ps.flags_d.set(6, c.last_use_success);
     ps.flags_d.set(7, c.snap_stone_light); // `NetMessage.cs:494`
+    // The conditional bodies (`NetMessage.cs:498-514`): mount.Type,
+    // PotionOfReturn use+home, netCameraTarget.
+    if c.mount_active {
+        ps.mount_type = c.mount_type;
+    }
+    if c.potion_return {
+        ps.potion_use = c.potion_use;
+        ps.potion_home = c.potion_home;
+    }
+    if c.camera_target {
+        ps.camera_target = c.camera_target_pos;
+    }
 }
 
 #[cfg(test)]
@@ -1122,7 +1186,7 @@ mod tests {
     }
 
     #[test]
-    fn the_buff_change_sends_50_then_13_and_three_13s_are_three_sends() {
+    fn the_buff_change_sends_50_then_one_13_and_syncs_the_clone() {
         let mut clone = ClientClone {
             controls: ctl(),
             ..Default::default()
@@ -1143,14 +1207,116 @@ mod tests {
             || None, -1, (0.0, 0.0), -1, &c, true, ClientAnchorState::default(), 1,
             &mut out,
         );
-        // 50, 13 (buff pair), 13 (direction), 13 (shield), 13 (snapstone), 138.
-        assert!(matches!(&out[0], PlayerSend::Buffs { ids } if ids == &vec![20]));
-        assert!(matches!(out[1], PlayerSend::Controls));
-        assert!(matches!(out[2], PlayerSend::Controls));
-        assert!(matches!(out[3], PlayerSend::Controls));
-        assert!(matches!(out[4], PlayerSend::Controls));
-        assert!(matches!(out[5], PlayerSend::InventorySynced));
-        assert_eq!(out.len(), 6);
+        // `NetMessage.cs:515-518` → `Player.cs:55158-55182`: the buff pair's
+        // `13` runs `OnControlsSynced(Main.clientPlayer)` synchronously, so the
+        // direction/shield/snapstone compares read the fresh clone — ONE `13`.
+        assert_eq!(
+            out,
+            vec![
+                PlayerSend::Buffs { ids: vec![20] },
+                PlayerSend::Controls,
+                PlayerSend::InventorySynced,
+            ]
+        );
+        assert_eq!(clone.controls, c, "the 13 sync absorbed the controls");
+    }
+
+    #[test]
+    fn the_direction_shield_snapstone_arms_send_one_13_between_them() {
+        let mut clone = ClientClone::default();
+        clone.controls = ctl();
+        clone.life.time = 60;
+        clone.mana_throttle.time = 60;
+        let buffs = crate::buffs::BuffSlots::default();
+        let mut c = ctl();
+        c.direction = -1;
+        c.shield_raised = true;
+        c.snap_stone_light = true;
+        let mut out = Vec::new();
+        try_syncing_my_player_tail(
+            &mut clone, (0, 0, 0, 0, 0, 0), 0, 0, 0, 0, &buffs, -1, false,
+            || None, -1, (0.0, 0.0), -1, &c, false, ClientAnchorState::default(), 1,
+            &mut out,
+        );
+        // All three fields changed, yet the first `13`'s `OnControlsSynced`
+        // (`Player.cs:55180-55181`) copies them all: exactly ONE Controls.
+        assert_eq!(out, vec![PlayerSend::Controls]);
+        assert_eq!(clone.controls, c);
+        // Only shieldRaised differs now: one more 13.
+        out.clear();
+        c.shield_raised = false;
+        try_syncing_my_player_tail(
+            &mut clone, (0, 0, 0, 0, 0, 0), 0, 0, 0, 0, &buffs, -1, false,
+            || None, -1, (0.0, 0.0), -1, &c, false, ClientAnchorState::default(), 1,
+            &mut out,
+        );
+        assert_eq!(out, vec![PlayerSend::Controls]);
+    }
+
+    #[test]
+    fn the_tail_full_change_emits_every_arm_in_the_csharp_order() {
+        let mut clone = ClientClone::default();
+        clone.chest = 7; // the clone's chest was open; the live one is closed
+        clone.controls = ctl();
+        let mut buffs = crate::buffs::BuffSlots::default();
+        buffs.buff_type[0] = 20;
+        buffs.buff_time[0] = 300;
+        let mut c = ctl();
+        c.direction = -1;
+        c.shield_raised = true;
+        c.snap_stone_light = true;
+        let mut out = Vec::new();
+        let call = |clone: &mut ClientClone, out: &mut Vec<PlayerSend>| {
+            try_syncing_my_player_tail(
+                clone,
+                (1, 2, 3, 4, 5, 6),
+                80,
+                100,
+                5,
+                25,
+                &buffs,
+                -1,
+                true,
+                || Some("Loot".into()),
+                5,
+                (1.0, 2.0),
+                7,
+                &c,
+                true,
+                ClientAnchorState::default(),
+                1,
+                out,
+            );
+        };
+        call(&mut clone, &mut out);
+        // C# order (`Main.cs:17856-17982`): 33, 40, 36, 16, 42, 50+13, 99,
+        // 115, (no second 13: the buffs' 13 synced the clone), 138.
+        assert_eq!(
+            out,
+            vec![
+                PlayerSend::ChestClose { chest: -1, name: Some("Loot".into()) },
+                PlayerSend::TalkNpc { npc: 5 },
+                PlayerSend::Zone { zone1: 1, zone2: 2, zone3: 3, zone4: 4, zone5: 5, town_npcs: 6 },
+                PlayerSend::Life { hp: 80, max_hp: 100 },
+                PlayerSend::Mana { mana: 5, max_mana: 25 },
+                PlayerSend::Buffs { ids: vec![20] },
+                PlayerSend::Controls,
+                PlayerSend::MinionTarget { attack: false },
+                PlayerSend::MinionTarget { attack: true },
+                PlayerSend::InventorySynced,
+            ]
+        );
+        // Both throttles re-armed to 60, the clone fully absorbed.
+        assert_eq!((clone.life.time, clone.mana_throttle.time), (60, 60));
+        assert_eq!(clone.controls, c);
+        assert_eq!((clone.chest, clone.talk_npc), (-1, 5));
+        assert_eq!(clone.buff_type[0], 20);
+        assert_eq!((clone.minion_rest, clone.minion_attack), ((1.0, 2.0), 7));
+        // The next tick with the same state: only the throttle countdown.
+        out.clear();
+        call(&mut clone, &mut out);
+        assert!(out.is_empty(), "the clone absorbed every arm: {:?}", out);
+        assert_eq!((clone.life.time, clone.mana_throttle.time), (59, 59));
     }
 
     // --- the 142/122 anchor arms (Main.cs:17879-17886) ---
@@ -1302,17 +1468,64 @@ mod tests {
         let mut ps = net::PlayerState::default();
         let c = ControlState {
             up: true,
+            down: true,
+            left: true,
+            right: true,
             jump: true,
             use_item: true,
             direction: 1,
+            dash: true,
+            pulley: true,
+            pulley_dir2: true,
+            vortex_stealth_active: true,
+            ghost: true,
+            mount_active: true,
+            mount_type: 42,
+            try_keeping_hovering_up: true,
+            void_vault_enabled: true,
+            sitting: true,
+            downed_dd2: true,
+            petting: true,
+            pet_small: true,
+            potion_return: true,
+            potion_use: (1.5, 2.5),
+            potion_home: (3.5, 4.5),
+            try_keeping_hovering_down: true,
+            sleeping: true,
             auto_reuse_all: true,
+            down_hold: true,
+            operating_entity: true,
+            control_use_tile: true,
+            camera_target: true,
+            camera_target_pos: (5.5, 6.5),
             last_use_success: true,
+            snap_stone_light: true,
+            shield_raised: true,
             ..Default::default()
         };
+        ps.vx = 1.0; // velocity != Vector2.Zero (`NetMessage.cs:469`)
         apply_control_bits(&mut ps, &c);
-        assert!(ps.flags_a.get(0) && ps.flags_a.get(4) && ps.flags_a.get(5));
-        assert!(ps.flags_a.get(6), "direction == 1");
-        assert!(ps.flags_d.get(1) && ps.flags_d.get(6));
-        assert!(!ps.flags_a.get(1) && !ps.flags_d.get(2));
+        // All four BitsByte words (`NetMessage.cs:456-495`).
+        assert_eq!(ps.flags_a.0, 0xFF, "bitsByte26 controls");
+        assert_eq!(ps.flags_b.0, 0xFF, "bitsByte27 pulley..mount");
+        assert_eq!(ps.flags_c.0, 0xFF, "bitsByte28 hover..potion");
+        assert_eq!(ps.flags_d.0, 0xFF, "bitsByte29 sleep..snapStone");
+        // The gated bodies (`NetMessage.cs:498-514`).
+        assert_eq!(ps.mount_type, 42);
+        assert_eq!(ps.potion_use, (1.5, 2.5));
+        assert_eq!(ps.potion_home, (3.5, 4.5));
+        assert_eq!(ps.camera_target, (5.5, 6.5));
+        // Empty state: only the normal `gravDir == 1f` bit (`NetMessage.cs:471`)
+        // rides true; the conditional payloads stay off the wire.
+        let mut ps = net::PlayerState::default();
+        apply_control_bits(&mut ps, &ctl());
+        assert_eq!(ps.flags_a.0, 0b0100_0000, "direction == 1 only");
+        assert_eq!(ps.flags_b.0, 0b0001_0000, "gravDir == 1f");
+        assert_eq!(ps.flags_c.0, 0);
+        assert_eq!(ps.flags_d.0, 0);
+        assert_eq!(
+            (ps.mount_type, ps.potion_use, ps.camera_target),
+            (0, (0.0, 0.0), (0.0, 0.0))
+        );
     }
 }

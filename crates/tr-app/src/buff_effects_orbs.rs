@@ -53,16 +53,13 @@
 //!    (`+=`), `beetle_buff` ORs; the counters/levels already live in
 //!    `OrbScanState` (copy them onto the player fields тАФ they are the C#
 //!    fields, zeroed again next frame by step 2).
-//!    Known deviation (audit-05 a05-033/a05-047): C# adds these stats
-//!    INLINE at each orb slot (`:10506-10507` Might, `:10526` Life
-//!    regen, `:10532-10535` Nebula Damage), interleaved with the other
-//!    buff arms in the same slot pass; this module accumulates them in
-//!    `OrbEffects` and the caller folds ONE summed delta after the scan
-//!    (`buff_frame_wiring.rs::fold_orb`), so the f32 addition order can
-//!    differ when another buff arm also adds to the same stat in the
-//!    same tick. Applying each add at its slot would close the gap; the
-//!    caller wiring is out of this file's scope, so the deviation is
-//!    documented here for now.
+//!    c4477 (audit-05 a05-033/a05-047): C# adds these stats INLINE at each
+//!    orb slot (`:10506-10507` Might, `:10526` Life regen, `:10532-10535`
+//!    Nebula Damage), interleaved with the other buff arms in the same slot
+//!    pass. The wiring now calls `fold_orb` right after EACH orb arm (per
+//!    slot) and clears the accumulator, so the f32 addition order matches
+//!    the C# chain; this module still accumulates one arm's writes into
+//!    `OrbEffects` for that call.
 //!
 //! RNG census: ZERO draws in `:10417-10536` + `:12145-12155` тАФ arithmetic
 //! and slot bookkeeping only; the block is stream-neutral by construction.
@@ -126,9 +123,10 @@ impl OrbScanState {
 /// One tick's accumulated stat/flag writes of the orb block. Stats ADD per
 /// slot in slot order like the C# chain; `beetle_buff` ORs. Slot mutations
 /// (the time pins, the tier sweeps, the nebula step-down) run on `BuffSlots`
-/// directly тАФ they are NOT recorded here. The adds land in one fold after
-/// the scan, so the f32 addition order vs the C# inline adds differs (see
-/// the module header's known deviation).
+/// directly тАФ they are NOT recorded here. c4477: the adds land in the
+/// `fold_orb` call the wiring makes right after EACH orb arm (per slot),
+/// and it clears the accumulator afterwards, so the f32 addition order
+/// matches the C# inline adds.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct OrbEffects {
     /// `beetleBuff = true` (`:10449`/`:10516`) тАФ the set-gated flag; reset

@@ -529,7 +529,7 @@ mod tests {
     }
 
     /// W4-g12 sites 14/15/16: the dead flag8 gate spawns nothing and
-    /// draws nothing; the open gate (never live in 1.4.5.8) spawns the
+    /// draws nothing; the open gate (never live in 1.4.6.2) spawns the
     /// three type-6 noGravity puffs at the cited positions in order.
     #[test]
     fn w4_g12_ml_core_dead_gate_and_open_shape() {
@@ -608,12 +608,64 @@ mod tests {
         assert_eq!(act.len(), 1);
         // The C# advances the j==1 anchor by the leg hop for the sprite,
         // then advances by the SAME hop again before the -16/-6 puff
-        // (`Main.cs:22718-22745`), so the tip carries a second hop.
+        // (`Main.cs:23131-23176`), so the tip carries a second hop.
         let tip_base = sprites[1].0 + hop1 - Vec2::new(16.0, 6.0);
         // The pool's NewDust jitters the position by Next(30-4)+4 /
-        // Next(10-4)+4 (`Dust.cs:170-171`) — the tip is within the box.
+        // Next(10-4)+4 (`Dust.cs:177-178`) — the tip is within the box.
         let p = pool.slot(act[0]).position;
         assert!(p.x >= tip_base.x && p.x <= tip_base.x + 30.0, "tip x in the 30-box");
         assert!(p.y >= tip_base.y && p.y <= tip_base.y + 10.0, "tip y in the 10-box");
+    }
+
+    /// c6366/c6367/c6368 — the DrawNPCs cull (`Main.cs:22747,22752,22866`):
+    /// hidden or offscreen limbs spawn nothing and consume zero `main_rand`;
+    /// `net_offset` shifts the limb position (`:22754`), the head stays raw.
+    #[test]
+    fn bone_arm_dust_draw_npcs_cull_hide_and_net_offset() {
+        use crate::npc::{Npc, NpcKind};
+        let w = world();
+        let c = ctx();
+        let head = {
+            let mut h = Npc::new(NpcKind::SkeletronHead, 800.0, 400.0, 0, 0.0);
+            h.hp = 100;
+            h
+        };
+        let mut hidden = Npc::new(NpcKind::SkeletronHand, 600.0, 500.0, 1, 0.0);
+        hidden.hp = 100;
+        hidden.ai[0] = 1.0;
+        hidden.ai[1] = 0.0;
+        hidden.hide = true;
+        let mut off = Npc::new(NpcKind::SkeletronHand, 5000.0, 500.0, 2, 0.0);
+        off.hp = 100;
+        off.ai[0] = 1.0;
+        off.ai[1] = 0.0;
+        let list = [head.clone(), hidden, off];
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(23);
+        spawn_bone_arm_dust(&list, &mut rng, &mut pool, &c, &w, true);
+        assert!(active(&pool).is_empty(), "hidden/offscreen limbs spawn nothing");
+        assert_eq!(rng, UnifiedRandom::new(23), "the cull consumes no RNG");
+
+        let mut a = Npc::new(NpcKind::SkeletronHand, 600.0, 500.0, 3, 0.0);
+        a.hp = 100;
+        a.ai[0] = 1.0;
+        a.ai[1] = 0.0;
+        a.net_offset = Vec2::new(37.0, -11.0);
+        let mut b = a.clone();
+        b.net_offset = Vec2::ZERO;
+        b.x += 37.0;
+        b.y -= 11.0;
+        let mut pa = DustPool::new();
+        let mut ra = UnifiedRandom::new(23);
+        spawn_bone_arm_dust(&[head.clone(), a], &mut ra, &mut pa, &c, &w, true);
+        let mut pb = DustPool::new();
+        let mut rb = UnifiedRandom::new(23);
+        spawn_bone_arm_dust(&[head, b], &mut rb, &mut pb, &c, &w, true);
+        let (aa, ab) = (active(&pa), active(&pb));
+        assert_eq!(aa.len(), 1);
+        assert_eq!(ab.len(), 1);
+        assert_eq!(pa.slot(aa[0]).position, pb.slot(ab[0]).position);
+        assert_eq!(pa.slot(aa[0]).velocity, pb.slot(ab[0]).velocity);
+        assert_eq!(ra, rb);
     }
 }

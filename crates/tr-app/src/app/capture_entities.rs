@@ -236,7 +236,7 @@ pub(crate) fn draw_capture_waterfalls(
         // `TrySparkling` draws on the global `Main.rand`
         // (`WaterfallManager.cs:1048`/`:1061-1064`): the capture passes the
         // same `main_rand` stream the frame path uses.
-        cw.main_rand,
+        &mut *cw.main_rand,
         screen_info,
         false,
     );
@@ -292,6 +292,11 @@ pub(crate) fn draw_capture_entity_tail(
     // everyone else in `DrawPlayers_AfterProjectiles` (`:58615`). The port's
     // stand-in is sitting/sleeping (the tiles.rs a13-frame-02-4 precedent).
     let player_locked = ents.player.is_some_and(|p| p.sitting || p.sleeping);
+    // The dodge / shadow afterimage stream pin (`LegacyPlayerRenderer.cs:
+    // 286-475`, `draw_dodge_afterimages`): the live frame feeds the frame's
+    // sparkle pin (`tiles.rs:706`); the capture pins the chunk clock instead
+    // so two identical captures stay byte-equal.
+    let ghost_seed = (cw.counter as u64) ^ 0x2545_F491_4F0A_DDB7;
     // `DrawPlayers_BehindNPCs` (`:58604`) + `DrawNPCs()` (`:58607`) — the
     // pre-projectile world batch. (PARTIAL c0032: the C# interleaves
     // `DrawCachedProjs(DrawCacheProjsBehindNPCs)` at `:58605` and
@@ -300,6 +305,14 @@ pub(crate) fn draw_capture_entity_tail(
     world_batch(gpu, renderer, camera, fb, cw.anim_time, |r| {
         if player_locked {
             if let Some(p) = ents.player {
+                // `LegacyPlayerRenderer.DrawPlayerFull` (`:433-475`): the
+                // dodge/shadow afterimages draw BEFORE the body; the live
+                // frame rides `draw_local_player` (`tiles.rs:693-721`).
+                crate::render::entities::draw_dodge_afterimages(
+                    r, cw.player_assets, cw.lookups, p, ents.held, ents.armor,
+                    cw.light, cw.style, cw.anim_time, camera, 1.0, screen,
+                    ghost_seed,
+                );
                 crate::render::entities::draw_player(
                     r, cw.player_assets, cw.lookups, p, ents.held, ents.armor,
                     cw.light, cw.style, cw.anim_time, camera, 1.0, screen,
@@ -320,6 +333,19 @@ pub(crate) fn draw_capture_entity_tail(
             camera, 1.0, screen,
             crate::render::entities::NpcDrawPass::CaptureFront,
             // No empress/party/glow context exists for the chunk render.
+            None,
+            None,
+            0.0,
+            Some(&*cw.lookups),
+        );
+        // `DrawCachedNPCs(DrawCacheNPCProjectiles, behindTiles: false)`
+        // (`Main.cs:58610`, `CacheNPCDraws` `:39170-39173`): the Solar
+        // Pillar's flare (516) and goop (519) in the `Begin/End` right after
+        // `DrawNPCs()`; `npc_in_pass` owns the kind filter.
+        crate::render::entities::draw_npcs(
+            r, cw.npc_assets, ents.npcs, cw.light, cw.style, cw.anim_time,
+            camera, 1.0, screen,
+            crate::render::entities::NpcDrawPass::NPCProjectiles,
             None,
             None,
             0.0,
@@ -351,11 +377,16 @@ pub(crate) fn draw_capture_entity_tail(
         .player
         .map(|pl| crate::projectile::Projectile::player_string_color(&pl.equipped))
         .unwrap_or(0);
-    // c0032 PARTIAL: `CacheProjDraws` (`Main.cs:39189-39216`) buckets by
-    // `projectile.drawLayer` (`:58605` layer 2, `:58612-58613` FirstFractals
-    // + layer 3, `:58616` layer 4, `:58647` layer 5). The port has no
-    // drawLayer field on `Projectile`, so every active projectile draws in
-    // the layer-0 `DrawProjectiles` slot (`:58614`, body `:22609-22640`).
+    // `Main.CacheProjDraws` (`Main.cs:39181-39216`) + the capture slots:
+    // layer 1 `:58588`, 2 `:58605`, 6 (FirstFractals) `:58612`, 3 `:58613`,
+    // the layer-0 `DrawProjectiles` body (`:58614`/`:22609-22640`, which skips
+    // `type <= 0`, `hide` and `drawLayer != 0`, `:22618`), then 4 `:58616`;
+    // layer 5 (`:58647`) draws after the wire overlay
+    // (`draw_capture_proj_layer`, capture_render.rs). Layers 7/8 are drawn by
+    // neither C# path, so they are skipped everywhere. The buckets keep the
+    // C# order and the ascending slot walk (`CacheProjDraws` fills the caches
+    // 0..1000); layer 1 rides at the head because the waterfall seam that
+    // owns `:58588` carries no projectile context.
     // c0312/c0313: C# `DrawProjDirect` reads the live `Main.WindForVisuals`
     // (`Main.cs:3033`, `DrawKite(..., WindForVisuals)` `:28769`) and
     // `Main.DiscoR/G/B` (`:1042-1046`, e.g. `case 27: stringColor =
@@ -369,17 +400,21 @@ pub(crate) fn draw_capture_entity_tail(
     // into the fx range like the live frame (`frame/draw.rs:4044-4048`),
     // which rides the unscaled `bind_ui` globals.
     let projectile_ui_start = renderer.ui.len();
-    for p in ents.projectiles.slots().iter().filter(|p| p.active) {
-        p.draw_with_hand(
-            renderer, cw.lookups, cw.light, camera, 1.0, fx_screen, hand, hand_gfx,
-            cw.anim_time % 3600.0,
-            wind_speed,
-            (cw.anim_time as f64 * 60.0) % 216000.0,
-            string_color,
-            disco,
-            cw.style,
-            cw.anim_time,
-        );
+    for layer in [1u8, 2, 6, 3, 0, 4] {
+        for p in ents.projectiles.slots().iter().filter(|p| {
+            p.active && p.kind > 0 && !p.hide && p.draw_layer == layer
+        }) {
+            p.draw_with_hand(
+                renderer, cw.lookups, cw.light, camera, 1.0, fx_screen, hand, hand_gfx,
+                cw.anim_time % 3600.0,
+                wind_speed,
+                (cw.anim_time as f64 * 60.0) % 216000.0,
+                string_color,
+                disco,
+                cw.style,
+                cw.anim_time,
+            );
+        }
     }
     if renderer.ui.len() > projectile_ui_start {
         let moved: Vec<_> = renderer.ui.drain(projectile_ui_start..).collect();
@@ -392,12 +427,32 @@ pub(crate) fn draw_capture_entity_tail(
     world_batch(gpu, renderer, camera, fb, cw.anim_time, |r| {
         if !player_locked {
             if let Some(p) = ents.player {
+                // The dodge/shadow afterimages precede the body here too
+                // (`LegacyPlayerRenderer.cs:433-475`).
+                crate::render::entities::draw_dodge_afterimages(
+                    r, cw.player_assets, cw.lookups, p, ents.held, ents.armor,
+                    cw.light, cw.style, cw.anim_time, camera, 1.0, screen,
+                    ghost_seed,
+                );
                 crate::render::entities::draw_player(
                     r, cw.player_assets, cw.lookups, p, ents.held, ents.armor,
                     cw.light, cw.style, cw.anim_time, camera, 1.0, screen,
                 );
             }
         }
+        // `DrawCachedNPCs(DrawCacheNPCsOverPlayers, behindTiles: false)`
+        // (`Main.cs:58618`, `CacheNPCDraws` `:39166-39169`): the attached
+        // Nebula Brain Suckler (421, `ai[0] == 5`, `hide` set by its AI) draws
+        // after the players and before `DrawItems` (`:58621`).
+        crate::render::entities::draw_npcs(
+            r, cw.npc_assets, ents.npcs, cw.light, cw.style, cw.anim_time,
+            camera, 1.0, screen,
+            crate::render::entities::NpcDrawPass::OverPlayers,
+            None,
+            None,
+            0.0,
+            Some(&*cw.lookups),
+        );
         for it in ents.items {
             it.draw(
                 r, cw.lookups, cw.light, cw.style, cw.anim_time, cw.mouse_text_color,
@@ -494,6 +549,62 @@ fn render_screen_ranges(
     // range by the live `UIScale` (`Main.cs:58614`,`:22609-22618` draws only
     // projectiles).
     renderer.render_fx_only(gpu, fb, [FB_SIZE * 0.5, FB_SIZE * 0.5], 1.0, anim_time);
+}
+
+/// `DrawCachedProjs(DrawCacheProjsOverWiresUI)` (`Main.cs:58647`): the layer-5
+/// projectiles (`CacheProjDraws` `:39208-39210`, the 651 kite) draw after the
+/// foreground liquid composite (`:58635-58640`) and the `DrawWires` overlay
+/// (`:58641-58644`) and before the map overlay / lens flare. Same screen-space
+/// composite as the tail's projectile pass (the world range for the yoyo
+/// strings, the sprites re-tagged into the unscaled fx range).
+pub(crate) fn draw_capture_proj_layer(
+    gpu: &tr_render::Gpu,
+    renderer: &mut SpriteRenderer,
+    cw: &mut CaptureWorld<'_>,
+    ents: &mut CaptureEntities<'_>,
+    camera: Vec2,
+    fb: &wgpu::TextureView,
+    layer: u8,
+) {
+    let parked_back = renderer.take_back();
+    renderer.begin_world_batch();
+    renderer.fx.clear();
+    renderer.ui.clear();
+    let fx_screen = Vec2::splat(FB_SIZE);
+    let (hand, hand_gfx) = match ents.player {
+        Some(pl) => (Some(pl.mounted_center()), pl.gfx_off_y),
+        None => (None, 0.0),
+    };
+    let string_color = ents
+        .player
+        .map(|pl| crate::projectile::Projectile::player_string_color(&pl.equipped))
+        .unwrap_or(0);
+    let wind_speed = cw.wind.speed_current;
+    let disco = cw.params.disco.map(|c| c as f32 / 255.0);
+    let projectile_ui_start = renderer.ui.len();
+    for p in ents
+        .projectiles
+        .slots()
+        .iter()
+        .filter(|p| p.active && p.kind > 0 && !p.hide && p.draw_layer == layer)
+    {
+        p.draw_with_hand(
+            renderer, cw.lookups, cw.light, camera, 1.0, fx_screen, hand, hand_gfx,
+            cw.anim_time % 3600.0,
+            wind_speed,
+            (cw.anim_time as f64 * 60.0) % 216000.0,
+            string_color,
+            disco,
+            cw.style,
+            cw.anim_time,
+        );
+    }
+    if renderer.ui.len() > projectile_ui_start {
+        let moved: Vec<_> = renderer.ui.drain(projectile_ui_start..).collect();
+        renderer.fx.extend(moved);
+    }
+    render_screen_ranges(gpu, renderer, camera, fb, cw.anim_time);
+    renderer.restore_back(parked_back);
 }
 
 /// `CaptureCamera.FRAMEBUFFER_PIXEL_SIZE` (`CaptureCamera.cs:36`) — the

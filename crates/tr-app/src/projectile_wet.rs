@@ -686,7 +686,7 @@ pub(crate) fn wet_block(p: &mut Projectile, world: &World) -> bool {
         p.honey_wet = false;
         p.shimmer_wet = false;
     }
-    // `:17004-17007` — the cooldown tail.
+    // `:17014-17017` — the cooldown tail.
     if p.wet_count > 0 {
         p.wet_count -= 1;
     }
@@ -727,7 +727,7 @@ mod tests {
         p
     }
 
-    /// `:16843-16915` — the water ENTRY edge queues the splash and sets
+    /// `:16851-16925` — the water ENTRY edge queues the splash and sets
     /// wet, but arms NO cooldown (the entry-only asymmetry). A second wet
     /// tick queues nothing (the `!wet` gate).
     #[test]
@@ -742,9 +742,9 @@ mod tests {
         assert!(p.wants_wet_splash.is_none(), "no re-entry churn");
     }
 
-    /// `:16917-16997` — the EXIT edge arms wetCount = 10 and queues the
+    /// `:16927-17006` — the EXIT edge arms wetCount = 10 and queues the
     /// exit splash; the cooldown then counts down once per tick and blocks
-    /// a re-entry splash until it runs out (`:16843`'s wetCount gate).
+    /// a re-entry splash until it runs out (`:16851`'s wetCount gate).
     #[test]
     fn w4_d53_exit_edge_arms_the_ten_tick_cooldown() {
         let w = pond(LiquidKind::Water);
@@ -756,7 +756,7 @@ mod tests {
         assert!(!wet_block(&mut p, &dry));
         assert!(!p.wet);
         assert_eq!(p.wants_wet_splash.take(), Some((false, SplashKind::Water)));
-        assert_eq!(p.wet_count, 9, "10 set at :16926, the tail decrements");
+        assert_eq!(p.wet_count, 9, "10 set at :16936, the tail decrements");
         // Re-enter while the cooldown runs: wet latches, NO splash.
         for expected in (0..9).rev() {
             wet_block(&mut p, &w);
@@ -770,7 +770,7 @@ mod tests {
 
     /// The kind resolution: lava first (the entry reads the FRESH probe,
     /// the exit the OLD flag), then shimmer, then honey, else water
-    /// (`:16845-16913` / `:16927-16995`).
+    /// (`:16855-16925` / `:16937-17006`).
     #[test]
     fn w4_d53_the_liquid_kind_transitions_resolve() {
         for (liquid, expected) in [
@@ -789,7 +789,7 @@ mod tests {
         }
     }
 
-    /// `:16816-16827` — the IsDestroyedByWater kill (the 15 Starfury shot)
+    /// `:16826-16837` — the IsDestroyedByWater kill (the 15 Starfury shot)
     /// and the FireArrow 2→1 transform + light-0 (type-only, no row re-read).
     #[test]
     fn w4_d53_water_kill_and_fire_arrow_transform() {
@@ -811,7 +811,7 @@ mod tests {
         assert_eq!(g.kind, 2);
     }
 
-    /// `:16828-16840` — the 34 lava dry-out and the 80 sandgun arm (never
+    /// `:16838-16850` — the 34 lava dry-out and the 80 sandgun arm (never
     /// wet; the fresh lava probe + ai[0] >= 0 kills).
     #[test]
     fn w4_d53_the_34_dryout_and_80_lava_kill() {
@@ -829,8 +829,8 @@ mod tests {
         assert!(!wet_block(&mut t, &l), "ai0 < 0 refuses the kill");
     }
 
-    /// `:16920-16923` — the Beetle 155 exit halves velocity.Y, queues no
-    /// splash and arms no cooldown; its entry is suppressed too (`:16843`).
+    /// `:16930-16933` — the Beetle 155 exit halves velocity.Y, queues no
+    /// splash and arms no cooldown; its entry is suppressed too (`:16851`).
     #[test]
     fn w4_d53_the_155_carve_out() {
         let w = pond(LiquidKind::Water);
@@ -845,7 +845,7 @@ mod tests {
         assert!(p.wants_wet_splash.is_none());
     }
 
-    /// `:16786-16789` + `:16790` — the 242/302/638 preamble clears wet; the
+    /// `:16796-16799` + `:16800` — the 242/302/638 preamble clears wet; the
     /// ignoreWater gate skips the whole machine (no probe, no flags).
     #[test]
     fn w4_d53_the_preamble_and_ignore_water_gate() {
@@ -880,7 +880,7 @@ mod tests {
         assert!(p.wants_wet_splash.is_none());
     }
 
-    /// `:16998-17003` — the dry-clear tail drops the three kind flags once
+    /// `:17008-17013` — the dry-clear tail drops the three kind flags once
     /// the slot is dry (the exit tick itself keeps them for the kind
     /// resolution, the NEXT dry tick clears).
     #[test]
@@ -898,7 +898,7 @@ mod tests {
 
     // --- W4-d53 RETIRE: the shared wet_factor pick (WRITTEN NOT RUN) --------
 
-    /// `:17612-17655` — the factor pick reads the slot's wet flags: shimmer
+    /// `:17628-17669` — the factor pick reads the slot's wet flags: shimmer
     /// ×0.375, honey ×0.25, water/lava ×0.5, dry `None`. The pick is the ONE
     /// shared shape the generic tile-collision integrate adopts (the d3
     /// boulder arm inlines the same constants; keep-one at the movement merge).
@@ -907,13 +907,13 @@ mod tests {
         let mut p = shot(3);
         assert_eq!(wet_factor(&p), None, "dry: the :17612 gate never runs");
         p.wet = true;
-        assert_eq!(wet_factor(&p), Some(0.5), "water ×0.5 (:17646)");
+        assert_eq!(wet_factor(&p), Some(0.5), "water ×0.5 (:17660)");
         p.lava_wet = true;
         assert_eq!(wet_factor(&p), Some(0.5), "lava folds into the water factor");
         p.honey_wet = true;
-        assert_eq!(wet_factor(&p), Some(0.25), "honey ×0.25 (:17632)");
+        assert_eq!(wet_factor(&p), Some(0.25), "honey ×0.25 (:17646)");
         p.shimmer_wet = true;
-        assert_eq!(wet_factor(&p), Some(0.375), "shimmer ×0.375 (:17618) wins");
+        assert_eq!(wet_factor(&p), Some(0.375), "shimmer ×0.375 (:17632) wins");
     }
 
     /// The factor pick agrees with the d3 boulder arm's inline constants
@@ -925,7 +925,7 @@ mod tests {
             (true, false, 0.375f32),
             (false, true, 0.25),
             (false, false, 0.5),
-            (true, true, 0.375), // shimmer precedes honey (:17614 before :17628)
+            (true, true, 0.375), // shimmer precedes honey (:17628 before :17642)
         ] {
             let mut p = shot(3);
             p.wet = true;
@@ -954,7 +954,7 @@ mod tests {
         assert_eq!(p.vel, Vec2::new(8.0, 4.0), "the helper is pure (no writes)");
     }
 
-    /// `:17612-17655` wet arm — a WET tile-colliding slot in open water (no
+    /// `:17628-17669` wet arm — a WET tile-colliding slot in open water (no
     /// tile blocks the box) integrates `velocity × 0.5`. Same-seed A/B: the
     /// only difference from the dry witness is the ×0.5 factor, no draws.
     #[test]
@@ -971,7 +971,7 @@ mod tests {
     }
 
     /// The three liquid factors ride the same integrate: honey ×0.25,
-    /// shimmer ×0.375 (`:17632`/`:17618`). RNG-neutral (no draws).
+    /// shimmer ×0.375 (`:17646`/`:17632`). RNG-neutral (no draws).
     #[test]
     fn s1_p_i57_wet_honey_and_shimmer_scale() {
         let mut p = shot(3);
@@ -987,8 +987,8 @@ mod tests {
         assert_eq!(wet_velocity(&p, &shimmer), Vec2::new(3.0, 1.5), "shimmer ×0.375");
     }
 
-    /// `:17476` gate — a FREE move (`tileCollide = false`) never drags: the
-    /// `:17612` factor block is inside `if (tileCollide)`, so a non-colliding
+    /// `:17490` gate — a FREE move (`tileCollide = false`) never drags: the
+    /// `:17626` factor block is inside `if (tileCollide)`, so a non-colliding
     /// wet slot integrates the un-scaled capture (the Lead's RETIRE refine).
     #[test]
     fn s1_p_i57_the_free_move_never_drags() {
@@ -1045,7 +1045,7 @@ mod tests {
         assert_eq!(wet_velocity(&p, &w), Vec2::new(4.0, 2.0), "unlatched: the drag runs");
     }
 
-    /// `:17619-17626`/`:17633-17640`/`:17647-17654` BLOCKED-axis restore — the
+    /// `:17633-17640`/`:17647-17654`/`:17661-17668` BLOCKED-axis restore — the
     /// core wet-arm mechanic the d3 boulder arm ports verbatim: a CHANGED axis
     /// keeps its FULL post-collision value, an UNCHANGED axis scales by the
     /// factor. A shot parked flush against a solid wall flying +x: the

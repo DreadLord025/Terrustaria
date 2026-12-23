@@ -502,7 +502,7 @@ pub(crate) fn chillet_swing_light(
     // `Item.Prefix` scales `item.scale` (`Item.cs:577`); the C# reads that
     // prefixed value through `GetAdjustedItemScale` (`:42970-42978`).
     let item_scale = crate::prefix::prefixed_stats_of(def, prefix).scale;
-    let scale = crate::player::adjusted_item_scale(item_scale);
+    let scale = crate::player::adjusted_item_scale(item_scale, def.melee, p.melee_scale_glove);
     let mount_offset = p.mount.player_offset_hitbox() as f32;
     let rect = match style {
         1 => {

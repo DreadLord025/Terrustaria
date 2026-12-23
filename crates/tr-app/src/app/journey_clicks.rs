@@ -106,6 +106,8 @@ impl App {
             self.audio.play_menu("Menu_Tick");
         }
         self.journey.slider_lock = false;
+        self.journey.slider_hovered = false;
+        self.journey.slider_sounded_usage = false;
         self.journey.hovered_button = -1;
         self.journey.hovered_slider_label = -1;
         self.journey.confirm_hovered = false;
@@ -355,6 +357,7 @@ impl App {
         // drag lock alive into the next open.
         if !self.mine_down || self.ignoring_mouse_interface() {
             self.journey.slider_lock = false;
+            self.journey.slider_sounded_usage = false;
         }
         // `DrawInterface_27_Inventory` (`Main.cs:45643-45664`): a chest open
         // (any `chest != -1`, banks -2..-5 included, `Main.cs:46871-46873`) or
@@ -479,7 +482,7 @@ impl App {
         // `DifficultySliderPower.AddIndication` hooks `Button_OnMouseOver` AND
         // `Button_OnMouseOut` (`CreativePowers.cs:1083-1104`): sound 12 on both
         // edges, so a direct move between icons ticks twice. W6-UI-CRAFT.
-        if self.journey.category == 5 {
+        if self.journey.category == j::CATEGORY_DIFFICULTY {
             let rects = j::difficulty_icon_rects(
                 j::difficulty_slider_panel(&l),
                 j::difficulty_icon_size(&self.lookups),
@@ -591,135 +594,128 @@ impl App {
         // The vertical sliders are DrawSelf-driven (`UIVerticalSlider.cs:39-79`),
         // so the `!Blocked` draw gate (`:98-117`) suppresses their hover/drag.
         if drawn {
-            // The time slider's held drag (`UIVerticalSlider.cs:54-70`): while
-            // the left button holds, the value follows the pointer; the
-            // `CurrentLockedSlider` latch (`:42-45,71-74`) keeps the drag alive
-            // after the pointer leaves the 20px bar — the locked frame has
-            // `usageLevel == 1`, which forces `flag = true` (`:119-122`), so
-            // `sliderValueThatWasSet` is always the clamped mouse-Y lerp
-            // (`Utils.GetLerpValue(rectangle3.Bottom, rectangle3.Top,
-            // Main.mouseY, clamped: true)`, `:135-140`) even off the bar
-            // (above => 1.0, below => 0.0, beside => the clamped fraction).
-            if self.journey.category == j::CATEGORY_TIME
-                && self.journey.time_sub == 1
-                && self.mine_down
-            {
-                let bar = j::time_slider_bar(j::time_slider_panel(&l));
-                let on_bar = crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar));
-                let was_locked = self.journey.slider_lock;
-                self.journey.slider_lock |= on_bar && !self.ignoring_mouse_interface();
-                if self.journey.slider_lock {
-                    let v = j::slider_value_at(bar, self.hud_pointer().y);
-                    if v != self.journey.time_rate_cache {
-                        self.journey.time_rate_cache = v;
-                        self.creative_powers.set(
-                            PowerId::TimeRate,
-                            PowerState::Slider(j::time_rate_from_cache(v)),
-                        );
-                    }
-                    // `if (!_soundedUsage) SoundEngine.PlaySound(12);`
-                    // (`UIVerticalSlider.cs:60-63`) — once per held drag.
-                    if !was_locked {
-                        self.audio.play("Menu_Tick");
-                    }
-                }
-            }
-            // The weather sliders' held drags — the same `UIVerticalSlider`
-            // machine and the same lock: a locked frame keeps the clamped
-            // pointer lerp off the bar too. The wind slider writes the target
-            // directly
-            // (`ModifyWindDirectionAndStrength.UpdateInfoFromSliderValueCache`,
-            // `CreativePowers.cs:1188-1191`); the rain slider runs the full
-            // StartRain/StopRain ladder (`:1320-1330`).
-            if self.journey.category == j::CATEGORY_WEATHER
-                && self.mine_down
+            // The slider mounted on the current page: the time rate
+            // (`time_sub == 1`), wind/rain (`weather_sub` 1|2), spawn rate
+            // (`personal_sub == 1`), or the difficulty page (`:432-435`).
+            let bar = if self.journey.category == j::CATEGORY_TIME && self.journey.time_sub == 1 {
+                Some(j::time_slider_bar(j::time_slider_panel(&l)))
+            } else if self.journey.category == j::CATEGORY_WEATHER
                 && matches!(self.journey.weather_sub, 1 | 2)
             {
-                let panel = j::weather_slider_panel(&l);
-                let bar = j::slider_bar(panel);
-                let on_bar = crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar));
+                Some(j::slider_bar(j::weather_slider_panel(&l)))
+            } else if self.journey.category == j::CATEGORY_PERSONAL
+                && self.journey.personal_sub == 1
+            {
+                Some(j::slider_bar(j::spawn_slider_panel(&l)))
+            } else if self.journey.category == j::CATEGORY_DIFFICULTY {
+                Some(j::slider_bar(j::difficulty_slider_panel(&l)))
+            } else {
+                None
+            };
+            if let Some(bar) = bar {
+                // `UIVerticalSlider.DrawValueBarDynamicWidth`: `flag` = pointer
+                // on the bar hit-rect (inflated 4 px) and `!IgnoreMouseInterface`
+                // (`:107-109`); `usageLevel == 1` (this slider is the locked one,
+                // `UISliderBase.cs:17-29`) forces `flag = true` (`:119-122`).
+                // `:123-134`: the `_alreadyHovered` sound-12 edge.
+                let on_bar =
+                    crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar));
+                let armed = on_bar && !self.ignoring_mouse_interface();
                 let was_locked = self.journey.slider_lock;
-                self.journey.slider_lock |= on_bar && !self.ignoring_mouse_interface();
-                if self.journey.slider_lock {
+                let flag = armed || was_locked;
+                if flag {
+                    if !self.journey.slider_hovered {
+                        self.audio.play("Menu_Tick");
+                    }
+                    self.journey.slider_hovered = true;
+                } else {
+                    self.journey.slider_hovered = false;
+                }
+                // `:54-70`: only a slider ALREADY locked at the start of this
+                // frame (`CurrentLockedSlider == this` at `:57`) writes; while
+                // locked `flag` is forced true, so `sliderValueThatWasSet` is
+                // the clamped mouse-Y lerp (`Utils.GetLerpValue(rectangle3.Bottom,
+                // rectangle3.Top, Main.mouseY, clamped: true)`, `:135-140`) even
+                // off the bar (above => 1.0, below => 0.0, beside => the clamped
+                // fraction). `_soundedUsage` (`:60-64`) sounds once per drag; the
+                // unlocked arm clears it (`:66-69`).
+                if was_locked {
                     let v = j::slider_value_at(bar, self.hud_pointer().y);
-                    match self.journey.weather_sub {
-                        1 => {
-                            let target = crate::creative::wind_target_from_cache(v);
-                            if target != self.wind.speed_target {
-                                // `Main.windSpeedCurrent = Main.windSpeedTarget =
-                                // Lerp(-0.8, 0.8, cache)` — both at once.
-                                self.wind.speed_current = target;
-                                self.wind.speed_target = target;
-                                self.creative_powers
-                                    .set(PowerId::WindStrength, PowerState::Slider(target));
+                    match self.journey.category {
+                        j::CATEGORY_TIME => {
+                            if v != self.journey.time_rate_cache {
+                                self.journey.time_rate_cache = v;
+                                self.creative_powers.set(
+                                    PowerId::TimeRate,
+                                    PowerState::Slider(j::time_rate_from_cache(v)),
+                                );
                             }
                         }
-                        2 => {
-                            if v != self.creative_powers.slider(PowerId::RainStrength) {
+                        j::CATEGORY_WEATHER => {
+                            if self.journey.weather_sub == 1 {
+                                // `ModifyWindDirectionAndStrength.UpdateInfoFromSliderValueCache`
+                                // (`CreativePowers.cs:1188-1191`): `Main.windSpeedCurrent =
+                                // Main.windSpeedTarget = Lerp(-0.8, 0.8, cache)`.
+                                let target = crate::creative::wind_target_from_cache(v);
+                                if target != self.wind.speed_target {
+                                    self.wind.speed_current = target;
+                                    self.wind.speed_target = target;
+                                    self.creative_powers
+                                        .set(PowerId::WindStrength, PowerState::Slider(target));
+                                }
+                            } else if v != self.creative_powers.slider(PowerId::RainStrength) {
+                                // The rain slider runs the full StartRain/StopRain
+                                // ladder (`:1320-1330`) on the shared `Main.rand`
+                                // stream (`self.rngs.global()`).
                                 self.creative_powers
                                     .set(PowerId::RainStrength, PowerState::Slider(v));
                                 let luck = self.player.as_ref().map(|p| p.luck()).unwrap_or(0.0);
-                                self.rain
-                                    .set_rain_power(v, &mut self.world, self.wind.remix_world, luck);
+                                let rng = self.rngs.global();
+                                self.rain.set_rain_power(
+                                    &mut Some(rng),
+                                    v,
+                                    &mut self.world,
+                                    self.wind.remix_world,
+                                    luck,
+                                );
                             }
                         }
-                        _ => {}
+                        j::CATEGORY_PERSONAL => {
+                            if v != self.journey.spawn_rate_cache {
+                                self.journey.spawn_rate_cache = v;
+                                self.creative_powers
+                                    .set(PowerId::SpawnRate, PowerState::Slider(v));
+                            }
+                        }
+                        _ => {
+                            // `DifficultySliderPower.UpdateInfoFromSliderValueCache`
+                            // (`:1018-1028`).
+                            if v != self.journey.difficulty_cache {
+                                self.journey.difficulty_cache = v;
+                                self.creative_powers.set(
+                                    PowerId::Difficulty,
+                                    PowerState::Slider(crate::creative::difficulty_strength_from_cache(v)),
+                                );
+                            }
+                        }
                     }
                     // `if (!_soundedUsage) SoundEngine.PlaySound(12);`
                     // (`UIVerticalSlider.cs:60-63`) — once per held drag.
-                    if !was_locked {
+                    if !self.journey.slider_sounded_usage {
                         self.audio.play("Menu_Tick");
                     }
+                    self.journey.slider_sounded_usage = true;
+                } else {
+                    self.journey.slider_sounded_usage = false;
                 }
-            }
-            // The spawn-rate slider's held drag — the per-player cache
-            // (`APerPlayerSliderPower.PushChangeAndSetSlider`, `:300-309`,
-            // clamped [0,1]).
-            if self.journey.category == j::CATEGORY_PERSONAL
-                && self.journey.personal_sub == 1
-                && self.mine_down
-            {
-                let bar = j::slider_bar(j::spawn_slider_panel(&l));
-                let on_bar = crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar));
-                let was_locked = self.journey.slider_lock;
-                self.journey.slider_lock |= on_bar && !self.ignoring_mouse_interface();
-                if self.journey.slider_lock {
-                    let v = j::slider_value_at(bar, self.hud_pointer().y);
-                    if v != self.journey.spawn_rate_cache {
-                        self.journey.spawn_rate_cache = v;
-                        self.creative_powers
-                            .set(PowerId::SpawnRate, PowerState::Slider(v));
-                    }
-                    // `if (!_soundedUsage) SoundEngine.PlaySound(12);`
-                    // (`UIVerticalSlider.cs:60-63`) — once per held drag.
-                    if !was_locked {
-                        self.audio.play("Menu_Tick");
-                    }
+                // `:71-74`: the hovered bar becomes `CurrentLockedSlider` at the
+                // END of the frame (the press frame itself writes/sounds nothing).
+                if was_locked || (self.mine_down && armed) {
+                    self.journey.slider_lock = true;
                 }
-            }
-            // The difficulty slider's held drag — the cache + the derived
-            // strength (`DifficultySliderPower.UpdateInfoFromSliderValueCache`,
-            // `:1018-1028`).
-            if self.journey.category == 5 && self.mine_down {
-                let bar = j::slider_bar(j::difficulty_slider_panel(&l));
-                let on_bar = crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar));
-                let was_locked = self.journey.slider_lock;
-                self.journey.slider_lock |= on_bar && !self.ignoring_mouse_interface();
-                if self.journey.slider_lock {
-                    let v = j::slider_value_at(bar, self.hud_pointer().y);
-                    if v != self.journey.difficulty_cache {
-                        self.journey.difficulty_cache = v;
-                        self.creative_powers.set(
-                            PowerId::Difficulty,
-                            PowerState::Slider(crate::creative::difficulty_strength_from_cache(v)),
-                        );
-                    }
-                    // `if (!_soundedUsage) SoundEngine.PlaySound(12);`
-                    // (`UIVerticalSlider.cs:60-63`) — once per held drag.
-                    if !was_locked {
-                        self.audio.play("Menu_Tick");
-                    }
-                }
+            } else {
+                self.journey.slider_hovered = false;
+                self.journey.slider_sounded_usage = false;
             }
         }
     }
@@ -856,7 +852,7 @@ impl App {
                         // The difficulty slider's subcategory button
                         // (`CreateMainPowerStrip`, `UICreativePowersMenu.cs:
                         // 205`): the category opens the slider panel.
-                        self.journey.category = j::toggle_category(self.journey.category, 5);
+                        self.journey.category = j::toggle_category(self.journey.category, j::CATEGORY_DIFFICULTY);
                     }
                     _ => {
                         let option = j::MAIN_OPTIONS[i];
@@ -872,7 +868,7 @@ impl App {
             j::CATEGORY_TIME => self.journey_time_clicks(&l, left),
             j::CATEGORY_WEATHER => self.journey_weather_clicks(&l, left),
             j::CATEGORY_PERSONAL => self.journey_personal_clicks(&l, left),
-            5 => self.journey_difficulty_clicks(&l, left),
+            j::CATEGORY_DIFFICULTY => self.journey_difficulty_clicks(&l, left),
             _ => false,
         }
     }
@@ -1226,13 +1222,9 @@ impl App {
             let bar = j::time_slider_bar(panel);
             if crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar)) {
                 self.ui_left_press = false;
-                self.audio.play("Menu_Tick");
-                let v = j::slider_value_at(bar, self.hud_pointer().y);
-                self.journey.time_rate_cache = v;
-                self.creative_powers.set(
-                    PowerId::TimeRate,
-                    PowerState::Slider(j::time_rate_from_cache(v)),
-                );
+                // The press only arms `CurrentLockedSlider` (`UIVerticalSlider.cs:
+                // 71-74`); `journey_tick` writes the value and plays the usage
+                // tick from the next held frame (`:54-65`).
                 return true;
             }
         }
@@ -1309,9 +1301,8 @@ impl App {
             let bar = j::slider_bar(panel);
             if crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar)) {
                 self.ui_left_press = false;
-                self.audio.play("Menu_Tick");
-                let v = j::slider_value_at(bar, self.hud_pointer().y);
-                self.journey_set_weather_slider(wind, v);
+                // The press only arms `CurrentLockedSlider` (`UIVerticalSlider.cs:
+                // 71-74`); `journey_tick` drives the slider from the next frame.
                 return true;
             }
         }
@@ -1332,8 +1323,11 @@ impl App {
             self.creative_powers
                 .set(PowerId::RainStrength, PowerState::Slider(v));
             let luck = self.player.as_ref().map(|p| p.luck()).unwrap_or(0.0);
+            // `Main.StartRain` draws from the shared `Main.rand` stream
+            // (`self.rngs.global()`), not Rain's private splitmix.
+            let rng = self.rngs.global();
             self.rain
-                .set_rain_power(v, &mut self.world, self.wind.remix_world, luck);
+                .set_rain_power(&mut Some(rng), v, &mut self.world, self.wind.remix_world, luck);
         }
     }
 
@@ -1392,11 +1386,8 @@ impl App {
             let bar = j::slider_bar(panel);
             if crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar)) {
                 self.ui_left_press = false;
-                self.audio.play("Menu_Tick");
-                let v = j::slider_value_at(bar, self.hud_pointer().y);
-                self.journey.spawn_rate_cache = v;
-                self.creative_powers
-                    .set(PowerId::SpawnRate, PowerState::Slider(v));
+                // The press only arms `CurrentLockedSlider` (`UIVerticalSlider.cs:
+                // 71-74`); `journey_tick` drives the slider from the next frame.
                 return true;
             }
         }
@@ -1430,9 +1421,8 @@ impl App {
         let bar = j::slider_bar(panel);
         if crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar)) {
             self.ui_left_press = false;
-            self.audio.play("Menu_Tick");
-            let v = j::slider_value_at(bar, self.hud_pointer().y);
-            self.journey_set_difficulty(v);
+            // The press only arms `CurrentLockedSlider` (`UIVerticalSlider.cs:
+            // 71-74`); `journey_tick` writes the value from the next held frame.
             return true;
         }
         false
@@ -2104,7 +2094,7 @@ mod tests {
 
     /// `OpenMainSubCategory.EnemyStrengthSlider` is the raw discriminant 5
     /// (`ui/journey.rs` has no `CATEGORY_*` constant for it).
-    const CATEGORY_DIFFICULTY: u8 = 5;
+    const CATEGORY_DIFFICULTY: u8 = j::CATEGORY_DIFFICULTY;
 
     /// The difficulty slider's indication icons set the caches
     /// (`DifficultySliderPower.Click_Master/Expert/Normal/Journey`,

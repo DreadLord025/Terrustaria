@@ -1265,6 +1265,11 @@ pub struct SwitchOutcome {
     /// Every `Wiring.HitSwitch(i, j)` the scan issued, in scan order - the
     /// C#'s `NetMessage.SendData(59, ..., i, j)` sits on each of them.
     pub switches: Vec<(i32, i32)>,
+    /// `Collision.cs:3355-3358`: a plate tripped by the local player
+    /// (`objType == 5`) sends `NetMessage.SendData(13, -1, -1, null,
+    /// Main.myPlayer)` before its `HitSwitch`/`59`; the `Main.netMode == 1`
+    /// client gate stays at the sender.
+    pub send_player_sync: bool,
 }
 
 /// `Collision.SwitchTiles` (`Collision.cs:3240-3373`): the entity→switch
@@ -1277,8 +1282,11 @@ pub struct SwitchOutcome {
 /// test (`:3323`): the entity's box must reach the tile's `y + 12` line and
 /// its old box must not have been over it.
 ///
-/// `obj_type` is the C#'s: 1 = the NPC, 2 = the NPC's other call, 3 = the
-/// projectile, 4 = the projectile's pad call, 5 = the player.
+/// `obj_type` is the C#'s live call-site map: 2 = the NPC (`NPC.cs:91743`),
+/// 3 = the projectile (`Projectile.cs:17100`), 4 = the projectile/pad calls
+/// (`Projectile.cs:17805`/`:19883`/`:20388`), 5 = the player
+/// (`Player.cs:28485`). No C# caller passes 1 (`Collision.cs:3334`/`:3347`
+/// still test it).
 /// `rng` is the ACTIVE `genRand` stream of the calling pass (W4-g83 contract
 /// §2 — the player/NPC/projectile switch bridges run under their own swap,
 /// `Main.cs:17754`/`:17767`/`:17775`): the row-7 plate's `KillTile` framing
@@ -1366,8 +1374,9 @@ pub fn switch_tiles(
                     switches.push((i, j)); // `^:3331`
                     continue;
                 }
-                // The geyser trap only answers the player and the NPCs
-                // (`:3333-3339`).
+                // The geyser trap only answers `objType == 1 || objType == 5`
+                // (`:3333-3339`) — with the live call sites (the NPC call
+                // passes 2) that is the player (5) only.
                 443 => {
                     if obj_type == 1 || obj_type == 5 {
                         wiring.hit_switch(world, i, j);
@@ -1378,8 +1387,9 @@ pub fn switch_tiles(
                 _ => {}
             }
             // `:3341-3350`: the pressure plate's frame row picks who may
-            // trigger it — the rows 2/3/4/6/7 answer only the player, and row
-            // 5 answers nobody.
+            // trigger it — the rows 2/3/4/6/7 answer only the player
+            // (`objType == 5`); row 5 rejects only `objType` 1/4/5, so the
+            // NPC (2) and projectile (3) calls still trip it.
             let num5 = t.frame_y / 18;
             let mut flag2 = true;
             if matches!(num5, 4 | 2 | 3 | 6 | 7) && obj_type != 5 {
@@ -1396,6 +1406,10 @@ pub fn switch_tiles(
             let mut outcome = SwitchOutcome {
                 hit: true,
                 switches,
+                // `Collision.cs:3355-3358`: `objType == 5` resends the player's
+                // `13` before the plate's `HitSwitch`; the client-role gate is
+                // at the sender.
+                send_player_sync: obj_type == 5,
                 ..Default::default()
             };
             if num5 == 7 {
@@ -2577,9 +2591,8 @@ pub fn no_slope_collision(
 /// rule set — slope gates kept, `forcedIgnoredTiles` skipped (`:4480`), the
 /// neighbour-slope exemption on the side arms (`:4545-4549`, `:4565-4569`) and
 /// the `gravDir`-dependent `0.01` nudges (`:4538`, `:4588`).
-// ponytail: its only caller is `NPC.Collision_MoveSandshark`
-// (`NPC.cs:94015`), and the sandshark family is not ported yet.
-#[allow(dead_code)]
+// Caller: `sandshark_move_tail` (`npc.rs:15775`, the port of
+// `NPC.Collision_MoveSandshark`, `NPC.cs:94011`).
 pub fn advanced_tile_collision(
     world: &World,
     forced_ignored: &td::TileSet,
@@ -2892,11 +2905,38 @@ pub fn any_wall_of_type_on_line(
     y2: i32,
     wall_id: u16,
 ) -> bool {
-    // `:977-1012` — the endpoint clamps.
-    let mut num = x1.clamp(1, world.width - 1);
-    let mut num2 = y1.clamp(1, world.height - 40);
-    let num3 = x2.clamp(1, world.width - 1);
-    let num4 = y2.clamp(1, world.height - 40);
+    // `:977-1012` — the endpoint clamps are the C#'s sequential ifs (NOT a
+    // `clamp`: on a world shorter than 41 rows the y bound drops below 1 and
+    // the second `if` pushes the row to `height - 40`, as in the C#, where
+    // `clamp(1, height - 40)` would panic on `min > max`).
+    let mut num = x1;
+    if num <= 1 {
+        num = 1;
+    }
+    if num >= world.width {
+        num = world.width - 1;
+    }
+    let mut num3 = x2;
+    if num3 <= 1 {
+        num3 = 1;
+    }
+    if num3 >= world.width {
+        num3 = world.width - 1;
+    }
+    let mut num2 = y1;
+    if num2 <= 1 {
+        num2 = 1;
+    }
+    if num2 >= world.height - 40 {
+        num2 = world.height - 40;
+    }
+    let mut num4 = y2;
+    if num4 <= 1 {
+        num4 = 1;
+    }
+    if num4 >= world.height - 40 {
+        num4 = world.height - 40;
+    }
     // `:1013-1018` — the axis spans; a zero-length line never hits.
     let num5 = (num - num3).abs() as f32;
     let num6 = (num2 - num4).abs() as f32;
@@ -3040,6 +3080,11 @@ mod tests {
         let i = w.index(10, 24);
         w.tiles[i].wall = 350;
         assert!(any_wall_of_type_on_line(&w, 10, 5, 10, 60, 350), "the clamped endpoint walks");
+        // A world shorter than 41 rows: the C#'s sequential ifs (`:997-1012`)
+        // clamp the y row to `height - 40` (negative), the `tile` Option folds
+        // it to false — no panic, where a `clamp(1, height - 40)` would panic.
+        let short = World::new("short".into(), 32, 20);
+        assert!(!any_wall_of_type_on_line(&short, 5, 5, 20, 5, 350), "short world stays false");
     }
 
     /// The head probe's geometry (`Collision.cs:1385-1402`): the 10x12 box
@@ -3241,6 +3286,7 @@ mod tests {
         // at 20 * 16 + 12 = 332 and its old box was above it.
         let outcome = switch_tiles(&mut wiring, &mut w, 168.0, 300.0, 168.0, 280.0, 20, 42, 5, &mut tr_core::UnifiedRandom::new(0));
         assert!(outcome.hit, "the plate trips");
+        assert!(outcome.send_player_sync, "a player plate trip resends the 13 (Collision.cs:3355-3358)");
     }
 
     /// The player who already stands on the plate does not re-trip it
@@ -3254,11 +3300,12 @@ mod tests {
     }
 
     /// The pressure plate's frame row picks who may trigger it
-    /// (`Collision.cs:3341-3350`): the rows 2/3/4/6/7 answer only the
-    /// player, and row 5 answers nobody.
+    /// (`Collision.cs:3341-3350`): the rows 2/3/4/6/7 answer only the player
+    /// (`objType == 5`); row 5 rejects only `objType` 1/4/5, so the live NPC
+    /// call (2) and the projectile call (3) still trip it.
     #[test]
     fn the_plate_rows_pick_who_may_trigger_them() {
-        // Row 2: the player trips it, the NPC does not.
+        // Row 2: the player trips it, the NPC (objType 2, NPC.cs:91743) does not.
         let mut w = switch_world(135, 2 * 18);
         let mut wiring = tr_core::wiring::Wiring::new();
         assert!(
@@ -3268,15 +3315,34 @@ mod tests {
         let mut w = switch_world(135, 2 * 18);
         let mut wiring = tr_core::wiring::Wiring::new();
         assert!(
-            !switch_tiles(&mut wiring, &mut w, 168.0, 300.0, 168.0, 280.0, 20, 42, 1, &mut tr_core::UnifiedRandom::new(0)).hit,
+            !switch_tiles(&mut wiring, &mut w, 168.0, 300.0, 168.0, 280.0, 20, 42, 2, &mut tr_core::UnifiedRandom::new(0)).hit,
             "the NPC does not trip the row-2 plate"
         );
-        // Row 5: nobody answers it.
+        // Row 5: the player (5) and the pad/item arm (4) are rejected, the
+        // NPC (2) and the projectile (3) still trip it (`:3347-3350`).
         let mut w = switch_world(135, 5 * 18);
         let mut wiring = tr_core::wiring::Wiring::new();
         assert!(
             !switch_tiles(&mut wiring, &mut w, 168.0, 300.0, 168.0, 280.0, 20, 42, 5, &mut tr_core::UnifiedRandom::new(0)).hit,
-            "the row-5 plate answers nobody"
+            "the player does not trip the row-5 plate"
+        );
+        let mut w = switch_world(135, 5 * 18);
+        let mut wiring = tr_core::wiring::Wiring::new();
+        assert!(
+            switch_tiles(&mut wiring, &mut w, 168.0, 300.0, 168.0, 280.0, 20, 42, 2, &mut tr_core::UnifiedRandom::new(0)).hit,
+            "the NPC trips the row-5 plate"
+        );
+        let mut w = switch_world(135, 5 * 18);
+        let mut wiring = tr_core::wiring::Wiring::new();
+        assert!(
+            switch_tiles(&mut wiring, &mut w, 168.0, 300.0, 168.0, 280.0, 20, 42, 3, &mut tr_core::UnifiedRandom::new(0)).hit,
+            "the projectile trips the row-5 plate"
+        );
+        let mut w = switch_world(135, 5 * 18);
+        let mut wiring = tr_core::wiring::Wiring::new();
+        assert!(
+            !switch_tiles(&mut wiring, &mut w, 168.0, 300.0, 168.0, 280.0, 20, 42, 4, &mut tr_core::UnifiedRandom::new(0)).hit,
+            "the pad/item call (4) does not trip the row-5 plate"
         );
     }
 
@@ -3308,8 +3374,9 @@ mod tests {
         assert_eq!(shots[0].kind, 164, "the mine's explosion projectile");
     }
 
-    /// The geyser trap (443) answers the player and the NPCs only
-    /// (`Collision.cs:3333-3339`).
+    /// The geyser trap (443) triggers on `objType == 1 || objType == 5`
+    /// only (`Collision.cs:3333-3339`): the player (5) fires it, while the
+    /// NPC (2), the projectile (3) and the pad call (4) do not.
     #[test]
     fn the_geyser_trap_answers_the_player_only() {
         let mut w = switch_world(443, 0);
@@ -3318,14 +3385,18 @@ mod tests {
             !switch_tiles(&mut wiring, &mut w, 168.0, 300.0, 168.0, 280.0, 20, 42, 5, &mut tr_core::UnifiedRandom::new(0)).hit,
             "the geyser does not consume the scan"
         );
-        let mut w = switch_world(443, 0);
-        let mut wiring = tr_core::wiring::Wiring::new();
-        assert!(
-            !switch_tiles(&mut wiring, &mut w, 168.0, 300.0, 168.0, 280.0, 20, 42, 3, &mut tr_core::UnifiedRandom::new(0)).hit,
-            "the projectile does not trip the geyser"
-        );
-        // The projectile's call would also answer the geyser's shot; the
-        // player's call fires it.
+        for obj_type in [2, 3, 4] {
+            let mut w = switch_world(443, 0);
+            let mut wiring = tr_core::wiring::Wiring::new();
+            assert!(
+                !switch_tiles(&mut wiring, &mut w, 168.0, 300.0, 168.0, 280.0, 20, 42, obj_type, &mut tr_core::UnifiedRandom::new(0)).hit,
+                "objType {obj_type} does not consume the geyser's scan"
+            );
+            assert!(
+                wiring.take_device_shots().is_empty(),
+                "objType {obj_type} does not fire the geyser"
+            );
+        }
         let mut w = switch_world(443, 0);
         let mut wiring = tr_core::wiring::Wiring::new();
         switch_tiles(&mut wiring, &mut w, 168.0, 300.0, 168.0, 280.0, 20, 42, 5, &mut tr_core::UnifiedRandom::new(0));

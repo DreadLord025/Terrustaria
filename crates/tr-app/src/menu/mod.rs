@@ -54,19 +54,20 @@ pub enum Page {
     General,
     Interface,
     Video,
-    /// menuMode 12 — the pre-1.4.6.2 multiplayer screen.
+    /// The `UIMultiplayerLobby` Join-page stand-in (DEVIATION AUDIT 3 c0753).
     ///
-    /// DEVIATION (AUDIT 3 c0753): C# 1.4.6.2 has no `DrawMenu` arm for mode
-    /// 12. `else if (menuMode == 12) { LoadPlayers(); menuMultiplayer = true;
+    /// C# 1.4.6.2 has no `DrawMenu` arm for mode 12: the main-menu row
+    /// (`Lang.menu[13]`, `Main.cs:50268-50273`) sets `menuMode = 12`, whose
+    /// arm `LoadPlayers(); menuMultiplayer = true;
     /// ClearPendingPlayerSelectCallbacks(); _pendingCharacterSelect =
-    /// OpenMPLobbyUI_SetJoinPage; menuMode = 1; }` (`Main.cs:52047-52054`)
-    /// redirects straight into the character select (`menuMode = 1`); picking
-    /// a player then runs the pending callback (`SelectPlayer`,
-    /// `Main.cs:68058-68063`), i.e. `OpenMPLobbyUI_SetJoinPage`
-    /// (`Main.cs:53754-53759`). The port still renders the removed 4-row
-    /// `multiplayer_items()` screen (`pages.rs`); routing mode 12 into
-    /// `FrontScreen::CharSelect` with the pending join page needs
-    /// `actions.rs`/`pages.rs`/`app/clicks.rs` (not F015-assigned files).
+    /// OpenMPLobbyUI_SetJoinPage; menuMode = 1;` (`Main.cs:52047-52054`)
+    /// redirects into the character select; picking a player runs the pending
+    /// callback (`SelectPlayer`, `Main.cs:68058-68063`), i.e.
+    /// `OpenMPLobbyUI_SetJoinPage` (`Main.cs:53754-53759` →
+    /// `UIMultiplayerLobby` Join category). The port routes the row through
+    /// that transition (`Action::Multiplayer` → `begin_multiplayer` →
+    /// `FrontScreen::CharSelect` with `App.pending_mp_join`); this page is the
+    /// stand-in for the lobby's Join page, reached only from that callback.
     Multiplayer,
     // The P5 settings sub-screens, keyed by their vanilla `menuMode` (the tasks
     // fill their rows in; Task 1 registers the pages so `TR_PAGE=<menuMode>`
@@ -156,10 +157,10 @@ impl Page {
             Page::General => Layout { y0: 250.0, row: 52.0, scale: 0.78 },
             Page::Interface => Layout { y0: 210.0, row: 28.0, scale: 0.6 },
             Page::Video => Layout { y0: 186.0, row: 30.0, scale: 0.6 },
-            // DEVIATION (AUDIT 3 c0753): C# 1.4.6.2 has no menuMode 12
-            // DrawMenu arm — the mode redirects to the character select
-            // (`Main.cs:52047-52054`). The port's removed 4-row screen keeps
-            // the vanilla `num2`/`num4` defaults of 250/80 (`Main.cs:49765-49767`).
+            // DEVIATION (AUDIT 3 c0753): the `UIMultiplayerLobby` Join-page
+            // stand-in, not a menuMode 12 DrawMenu arm (mode 12 redirects to
+            // the character select, `Main.cs:52047-52054`). Keeps the vanilla
+            // `num2`/`num4` defaults of 250/80 (`Main.cs:49765-49767`).
             Page::Multiplayer => Layout { y0: 250.0, row: 80.0, scale: 1.0 },
             // menuMode 26 (`Main.cs:51732-51737`).
             Page::Volume => Layout { y0: 200.0, row: 10.0, scale: 1.0 },
@@ -434,10 +435,22 @@ pub struct Menu {
     pub backdrop_r: u8,
     /// `Main.dayTime` (`Main.cs:1276`; boot seed `true`, `Main.cs:66823`):
     /// the day arm of the logo crossfade (`Main.cs:49738`). C# flips it on the
-    /// fast menu clock (`Main.cs:20243-20273`); the host should mirror the
-    /// backdrop world's `world.day_time` here (wiring in `app/frame/draw.rs`
-    /// is a cross-file residual — AUDIT 3 c0756). `true` is the static default.
+    /// fast menu clock (`Main.cs:20243-20273`); `app/frame/draw.rs` mirrors the
+    /// backdrop world's `world.day_time` here before [`Menu::draw`]. `true` is
+    /// the static default.
     pub day_time: bool,
+    /// `WorldGen.remixWorldGen` (`Main.cs:49601`, `:49738`): the remix logo
+    /// spin and the disabled day arm of the crossfade. Wired from the world's
+    /// `REMIX` seed in `app/frame/draw.rs`.
+    pub remix_world: bool,
+    /// `WorldGen.drunkWorldGen` (`Main.cs:49646`, `:53264`): the drunk logo
+    /// shrink and the suppressed version label. Wired from the world's `DRUNK`
+    /// seed in `app/frame/draw.rs`.
+    pub drunk_world: bool,
+    /// `WorldGen.notTheBees` (`Main.cs:49646`): suppresses the drunk logo
+    /// branch. Wired from the world's `NOT_THE_BEES` seed in
+    /// `app/frame/draw.rs`.
+    pub not_the_bees: bool,
     /// True once the player used the mouse or the arrow keys: until then no row is
     /// focused, which is how `Main.DrawMenu` starts (every item at 0.8).
     focus_keyboard: bool,
@@ -614,6 +627,9 @@ pub struct Menu {
     /// (`Main.cs:49738-49764`).
     logo_a: u8,
     logo_b: u8,
+    /// `Main.LogoT` (`Main.cs:1252`, `:49762`): latched once `LogoA` hits the
+    /// night floor.
+    pub logo_t: bool,
 }
 
 impl Menu {
@@ -636,6 +652,9 @@ impl Menu {
             hover: None,
             backdrop_r: 255,
             day_time: true,
+            remix_world: false,
+            drunk_world: false,
+            not_the_bees: false,
             focus_keyboard: false,
             item_scale: [0.8; MAX_ITEMS],
             boxes: Vec::new(),
@@ -689,6 +708,7 @@ impl Menu {
             rot_speed: 1.0,
             logo_a: 255,
             logo_b: 0,
+            logo_t: false,
         };
         // `TR_PAGE=settings|general|interface|video|multiplayer` or the numeric
         // `menuMode` names: open a screen directly so the layout can be
@@ -728,10 +748,10 @@ impl Menu {
             "1127" => Page::Controls,
             "27" => Page::Keybindings,
             "272727" => Page::MapKeys,
-            // DEVIATION (AUDIT 3 c0753): C# 1.4.6.2 redirects mode 12 to
-            // menuMode 1 + `OpenMPLobbyUI_SetJoinPage` (`Main.cs:52047-52054`);
-            // the alias stays so the port's removed 4-row screen remains
-            // screenshot-able.
+            // DEVIATION (AUDIT 3 c0753): the alias names the lobby stand-in so
+            // the substituted Join page remains screenshot-able; the main-menu
+            // mode-12 click redirects to the character select
+            // (`Main.cs:52047-52054`, `actions.rs` `Act::Nav` intercept).
             "12" => Page::Multiplayer,
             "13" => Page::JoinIp,
             "131" => Page::JoinPort,
@@ -926,64 +946,113 @@ impl Menu {
         let f = (dt * 60.0).clamp(0.0, 3.0);
         self.time += dt;
 
-        // `Main.cs:49665-49669`: a logo (re)appearing from under 0.1 starts
-        // unrotated — the snap runs before the easing below.
-        if self.logo_scale < 0.1 {
-            self.logo_rot = 0.0;
-            self.rot_speed = 0.0;
-        }
-        // `Main.DrawMenu`: the logo scale eases between 1.0 and 1.35 and the rotation
-        // between ±0.08 rad; both speeds ramp by ±1 per frame up to ±50 / ±20.
-        if self.logo_scale < 0.98 {
-            self.logo_scale *= 1.05;
-        }
-        self.logo_scale += self.logo_speed * 9.0e-6 * f;
-        if self.logo_scale > 1.35 {
-            self.logo_dir = -1.0;
-        } else if self.logo_scale < 1.0 {
-            self.logo_dir = 1.0;
-        }
-        if self.logo_speed < 50.0 && self.logo_dir == 1.0 {
-            self.logo_speed += f;
-        } else if self.logo_speed > -50.0 && self.logo_dir == -1.0 {
-            self.logo_speed -= f;
-        }
-        // `Main.cs:49674-49681`: past 0.09 rad the rotation is pushed back by
-        // its own speed and a positive speed is cancelled, so the logo settles
-        // instead of winding past the limit.
-        if self.logo_rot > 0.09 {
-            self.logo_rot += self.rot_speed * 0.0016 * f;
+        if self.remix_world {
+            // `Main.cs:49601-49645`: the Remix world spins the logo around
+            // (rotation anchored near pi) and eases the scale 0.9..1.0.
+            self.logo_rot += self.rot_speed * 4.0e-5 * f;
+            if self.logo_rot < 3.04 {
+                self.logo_rot += self.rot_speed * 0.0016 * f;
+                if self.rot_speed < 0.0 {
+                    self.rot_speed = 0.0;
+                }
+            }
+            if self.logo_rot > 3.22 {
+                self.rot_dir = -1.0;
+            } else if self.logo_rot < 3.06 {
+                self.rot_dir = 1.0;
+            }
+            if self.rot_speed < 20.0 && self.rot_dir == 1.0 {
+                self.rot_speed += f;
+            } else if self.rot_speed > -20.0 && self.rot_dir == -1.0 {
+                self.rot_speed -= f;
+            }
+            self.logo_scale += self.logo_speed * 9.0e-5 * f;
+            if self.logo_scale > 1.0 {
+                self.logo_dir = -1.0;
+            } else if self.logo_scale < 0.9 {
+                self.logo_dir = 1.0;
+            }
+            if self.logo_speed < 50.0 && self.logo_dir == 1.0 {
+                self.logo_speed += f;
+            } else if self.logo_speed > -50.0 && self.logo_dir == -1.0 {
+                self.logo_speed -= f;
+            }
+        } else if self.drunk_world && !self.not_the_bees {
+            // `Main.cs:49646-49662`: the drunk world spins the logo up to a
+            // stop and shrinks it to zero.
+            self.logo_rot += self.rot_speed * 4.0e-6 * f;
             if self.rot_speed > 0.0 {
+                self.rot_speed += 1500.0 * f;
+            } else {
+                self.rot_speed -= 1500.0 * f;
+            }
+            self.logo_scale -= 0.05 * f;
+            if self.logo_scale < 0.0 {
+                self.logo_scale = 0.0;
+            }
+        } else {
+            // `Main.cs:49665-49669`: a logo (re)appearing from under 0.1 starts
+            // unrotated — the snap runs before the easing below.
+            if self.logo_scale < 0.1 {
+                self.logo_rot = 0.0;
                 self.rot_speed = 0.0;
             }
-        }
-        self.logo_rot += self.rot_speed * 4.0e-6 * f;
-        if self.logo_rot > 0.08 {
-            self.rot_dir = -1.0;
-        } else if self.logo_rot < -0.08 {
-            self.rot_dir = 1.0;
-        }
-        if self.rot_speed < 20.0 && self.rot_dir == 1.0 {
-            self.rot_speed += f;
-        } else if self.rot_speed > -20.0 && self.rot_dir == -1.0 {
-            self.rot_speed -= f;
+            // `Main.DrawMenu`: the logo scale eases between 1.0 and 1.35 and the rotation
+            // between ±0.08 rad; both speeds ramp by ±1 per frame up to ±50 / ±20.
+            if self.logo_scale < 0.98 {
+                self.logo_scale *= 1.05;
+            }
+            self.logo_scale += self.logo_speed * 9.0e-6 * f;
+            if self.logo_scale > 1.35 {
+                self.logo_dir = -1.0;
+            } else if self.logo_scale < 1.0 {
+                self.logo_dir = 1.0;
+            }
+            if self.logo_speed < 50.0 && self.logo_dir == 1.0 {
+                self.logo_speed += f;
+            } else if self.logo_speed > -50.0 && self.logo_dir == -1.0 {
+                self.logo_speed -= f;
+            }
+            // `Main.cs:49674-49681`: past 0.09 rad the rotation is pushed back by
+            // its own speed and a positive speed is cancelled, so the logo settles
+            // instead of winding past the limit.
+            if self.logo_rot > 0.09 {
+                self.logo_rot += self.rot_speed * 0.0016 * f;
+                if self.rot_speed > 0.0 {
+                    self.rot_speed = 0.0;
+                }
+            }
+            self.logo_rot += self.rot_speed * 4.0e-6 * f;
+            if self.logo_rot > 0.08 {
+                self.rot_dir = -1.0;
+            } else if self.logo_rot < -0.08 {
+                self.rot_dir = 1.0;
+            }
+            if self.rot_speed < 20.0 && self.rot_dir == 1.0 {
+                self.rot_speed += f;
+            } else if self.rot_speed > -20.0 && self.rot_dir == -1.0 {
+                self.rot_speed -= f;
+            }
         }
     }
 
     /// `Main.cs:49738-49764`: the logo day/night crossfade, stepped AFTER the
-    /// logo draws and ±2 per drawn frame (not dt-scaled). Day arms pull
-    /// `LogoA` up to 255 and `LogoB` down to 0; the else arm reverses. The C#
-    /// clamps at 255/0 are `saturating_*` on the u8 pair (which starts 255/0,
-    /// `Main.cs:1248-1250`). C# gates the day arm on
-    /// `dayTime && !WorldGen.remixWorldGen`; the menu has no world handle, so
-    /// only `day_time` is read here.
+    /// logo draws and once per drawn frame (not dt-scaled): the day arm adds
+    /// 2 to `LogoA` and subtracts 1 from `LogoB`; the else arm adds 2 to
+    /// `LogoB`, subtracts 1 from `LogoA` and latches `LogoT` when `LogoA` hits
+    /// its floor. The C# clamps at 255/0 are `saturating_*` on the u8 pair
+    /// (which starts 255/0, `Main.cs:1248-1250`). C# gates the day arm on
+    /// `dayTime && !WorldGen.remixWorldGen`.
     fn step_logo_crossfade(&mut self) {
-        if self.day_time {
+        if self.day_time && !self.remix_world {
             self.logo_a = self.logo_a.saturating_add(2);
-            self.logo_b = self.logo_b.saturating_sub(2);
+            self.logo_b = self.logo_b.saturating_sub(1);
         } else {
             self.logo_b = self.logo_b.saturating_add(2);
-            self.logo_a = self.logo_a.saturating_sub(2);
+            if self.logo_a == 0 {
+                self.logo_t = true;
+            }
+            self.logo_a = self.logo_a.saturating_sub(1);
         }
     }
 
@@ -1018,6 +1087,16 @@ impl Menu {
         // (`:50818-50823`). The C# builds the row label FIRST and advances
         // afterwards, so the tick runs below, after `items()`.
 
+        // menuMode 3000 (`Main.cs:49693-49704`): `DrawMenu` only draws the
+        // Back row here; the credits themselves are the `CreditsRoll`
+        // `SkyManager` layer, which `DrawBG` draws (`Main.cs:63812`) BEFORE
+        // `DrawMenu` (`:63827`). The port animates the composer's text list in
+        // this page's body, so it is pushed before the logo to sit behind it
+        // like the sky-layer roll (AUDIT 4 c6582).
+        if self.page == Page::Credits {
+            self.draw_credits(r, lookups, screen, dt);
+        }
+
         // `TextureAssets.Logo` at (screenWidth / 2, 100), centre origin. The
         // reference draws it for EVERY menuMode — the logo pass sits before the
         // per-mode row setup (`Main.cs:49723-49737`) and menuMode 3000 only adds
@@ -1030,40 +1109,38 @@ impl Menu {
         // `(b, b, b, 255)` (`Main.cs:49599-49600`); `:49735-49736` draws
         // `TextureAssets.Logo` with `color2` and `TextureAssets.Logo2` with
         // `color3`.
-        if let Some((uv, w, h)) = lookups.logo {
-            let scale = self.logo_scale;
+        let scale = self.logo_scale;
+        let (sn, cs) = self.logo_rot.sin_cos();
+        // `Main.cs:48389` passes the texture centre as the origin, so the
+        // rotation is in place. The shader rotates about the pushed top-left,
+        // so pull `pos` back by the rotated half-size.
+        let logo_place = |w: f32, h: f32| {
             let (dw, dh) = (w * scale, h * scale);
-            // `Main.cs:48389` passes the texture centre as the origin, so
-            // the rotation is in place. The shader rotates about the pushed
-            // top-left, so pull `pos` back by the rotated half-size.
             let (ox, oy) = (dw * 0.5, dh * 0.5);
-            let (sn, cs) = self.logo_rot.sin_cos();
-            let pos = [
-                screen.x * 0.5 - (ox * cs - oy * sn),
-                100.0 - (ox * sn + oy * cs),
-            ];
+            (
+                [
+                    screen.x * 0.5 - (ox * cs - oy * sn),
+                    100.0 - (ox * sn + oy * cs),
+                ],
+                [dw, dh],
+            )
+        };
+        if let Some((uv, w, h)) = lookups.logo {
+            let (pos, size) = logo_place(w, h);
             // `color2` (`Main.cs:49717`, `:49735`): `Logo` tinted by `LogoA`.
             let color2 = logo_layer_color(self.backdrop_r, self.logo_a);
-            r.push_ui_sprite_rot(pos, [dw, dh], uv, color2, self.logo_rot);
+            r.push_ui_sprite_rot(pos, size, uv, color2, self.logo_rot);
         }
-        // Cross-file residual (AUDIT 3 c0756): `TextureAssets.Logo2` with
-        // `color3 = logo_layer_color(self.backdrop_r, self.logo_b)`
-        // (`Main.cs:49718`, `:49736`) cannot draw from this file — the
-        // `Lookups` struct (`assets.rs`) carries only `logo`, with no `Logo2`
-        // sheet/UV yet.
-        //
-        // `Main.cs:49738-49764`: the crossfade ramps after the draws, ±2 per
-        // drawn frame. The `!WorldGen.remixWorldGen` gate is not visible from
-        // the menu (see `step_logo_crossfade`).
+        if let Some((uv, w, h)) = lookups.logo2 {
+            let (pos, size) = logo_place(w, h);
+            // `color3` (`Main.cs:49718`, `:49736`): `Logo2` tinted by `LogoB`,
+            // same anchor, origin, rotation and scale as `Logo`.
+            let color3 = logo_layer_color(self.backdrop_r, self.logo_b);
+            r.push_ui_sprite_rot(pos, size, uv, color3, self.logo_rot);
+        }
+        // `Main.cs:49738-49764`: the crossfade ramps after the draws, once per
+        // drawn frame, gated on `dayTime && !WorldGen.remixWorldGen`.
         self.step_logo_crossfade();
-
-        // menuMode 3000 (`Main.cs:49693-49704`): `DrawMenu` only draws the
-        // Back row here; the credits themselves are the `CreditsRoll`
-        // cinematic. The port animates the composer's text list in this
-        // page's body (below the logo, above the Back row).
-        if self.page == Page::Credits {
-            self.draw_credits(r, lookups, screen, dt);
-        }
 
         let items = self.items();
         // After the label is built, one drawn frame advances the blinker and
@@ -1172,7 +1249,10 @@ impl Menu {
         // (`:53487-53491`). `Main.cs:53258-53268` lifts the line by
         // `upBump = num114` (`:53511`), which is 32 on the title screen after
         // `DrawSocialMediaButtons` (`num114 += 32f`).
-        if let Some(ui) = lookups.ui_font.as_ref() {
+        // `if (!WorldGen.drunkWorldGen) { DrawVersionNumber(color, num114);
+        // num114 += 20f; }` (`Main.cs:53264-53268`): drunk worlds suppress the
+        // version label (and the social strip above it).
+        if let Some(ui) = lookups.ui_font.as_ref().filter(|_| !self.drunk_world) {
             let text = VERSION_NUMBER;
             let h = ui.line_spacing;
             // The social-media strip itself is unported, but the vanilla line
@@ -2280,27 +2360,27 @@ mod tests {
     #[test]
     fn volume_drag_sticks_and_releases() {
         let mut m = menu(Page::Volume);
-        // The music bar: right_x = 800 - 40 + 37 = 797 (`Main.cs:51479`), centre
-        // y 332 (`:51533`) — rect [619, 324, 178, 16], hit [624, 324, 168, 16].
-        // Press while hovering: the first frame takes the lock from the hover
-        // (`Main.cs:51536-51539`, `:51570-51572`); the store waits for the lock
-        // it checks (`:51540`).
+        // The music bar: right_x = 800 - 40 + 37 = 797 (`Main.cs:52866`), centre
+        // y 320 - 18 + 30 = 332 (`:52867`, `:52919`) — rect [619, 324, 178, 16],
+        // hit [624, 324, 168, 16]. Press while hovering: the first frame takes
+        // the lock from the hover (`Main.cs:52922-52925`, `:52955-52958`); the
+        // store waits for the lock it checks (`:52926-52928`).
         m.mouse_down = true;
         m.mouse = Vec2::new(708.0, 332.0); // 84 px into the hit box: value 0.5
         m.drag_volume_screen(1600.0);
         assert_eq!(m.bar_grab, Some(0));
-        // The store waits for the lock it checks (`Main.cs:51540`), so the first
-        // frame leaves the bar at the default — now vanilla's 1f
-        // (`Main.cs:66857`), not the port's old 0.75.
+        // The store waits for the lock it checks (`Main.cs:52926-52928`), so the
+        // first frame leaves the bar at the default — vanilla's 1f
+        // (`Main.cs:1456`), not the port's old 0.75.
         assert!((m.settings.music_volume - 1.0).abs() < 1e-6);
         m.drag_volume_screen(1600.0);
         assert!((m.settings.music_volume - 0.5).abs() < 1e-6);
         // Sticky: dragging out past the bar's right edge keeps following — 797
-        // reads 1.0 through the positional clamp (`IngameOptions.cs:1575-1579`).
+        // reads 1.0 through the positional clamp (`IngameOptions.cs:1595-1605`).
         m.mouse = Vec2::new(797.0, 332.0);
         m.drag_volume_screen(1600.0);
         assert_eq!(m.settings.music_volume, 1.0);
-        // Releasing clears the lock (`Main.cs:51529-51531`) — the pointer sits
+        // Releasing clears the lock (`Main.cs:52915-52918`) — the pointer sits
         // outside the hit box here (797 > 624 + 168), so no hover re-takes it.
         m.mouse_down = false;
         m.drag_volume_screen(1600.0);
@@ -2313,18 +2393,18 @@ mod tests {
         m.drag_volume_screen(1600.0);
         assert!((m.settings.sound_volume - 0.5).abs() < 1e-6);
         // The ambient bar stayed put throughout — at vanilla's 1f default
-        // (`Main.cs:66858`).
+        // (`Main.cs:1458`).
         assert!((m.settings.ambient_volume - 1.0).abs() < 1e-6);
     }
 
     #[test]
     fn parallax_drag_maps_value_to_the_scroll() {
-        // `(int)(num98 * 100f)` (`Main.cs:51642`): a 0.37 bar value stores
+        // `(int)(num101 * 100f)` (`Main.cs:53028`): a 0.37 bar value stores
         // bgScroll 37; the backdrop then scrolls by `cave_parallax(37) = 0.926`
         // (the mapping is pinned against `main.rs`'s own test).
         assert_eq!((0.37f32 * 100.0) as u8, 37);
         let mut m = menu(Page::Parallax);
-        // Mid-bar press: right_x = 800 - 40 = 760 (`Main.cs:51633`), centre y
+        // Mid-bar press: right_x = 800 - 40 = 760 (`Main.cs:53019`), centre y
         // 412 — the hit box starts 5 px in, so x = 587 + 84 reads 0.5.
         m.mouse_down = true;
         m.mouse = Vec2::new(671.0, 412.0);
@@ -2332,12 +2412,12 @@ mod tests {
         assert_eq!(m.bar_grab, Some(3));
         m.drag_parallax_screen(1600.0);
         assert_eq!(m.settings.parallax_scroll, 50);
-        // The bar shows `bgScroll / 100` back (`Main.cs:51635`).
+        // The bar shows `bgScroll / 100` back (`Main.cs:53021`).
         assert!((m.settings.parallax_scroll as f32 / 100.0 - 0.5).abs() < 1e-6);
         // Releasing the button does not drop the lock while the pointer still
         // rides the bar — the hover re-takes `rightLock` every frame
-        // (`Main.cs:51650-51652`); it clears once the pointer leaves
-        // (`:51601-51603`).
+        // (`Main.cs:53032-53034`); it clears once the pointer leaves
+        // (`:53015-53018`).
         m.mouse_down = false;
         m.drag_parallax_screen(1600.0);
         assert_eq!(m.bar_grab, Some(3), "hover keeps the lock");
@@ -2349,9 +2429,9 @@ mod tests {
     #[test]
     fn cursor_screen_matches_the_vanilla_rows() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // `Main.cs:50242-50317`: `num5 = 7`, `array4[6] = 18`, every `array7`
+        // `Main.cs:51612-51687`: `num5 = 7`, `array4[6] = 18`, every `array7`
         // 0.73. The defaults column: a fresh `Menu` shows Toggle [121] (the
-        // `:67178` default) and Disabled [216] (the `Player.cs:331` default).
+        // `:2191` default) and Disabled [216] (the `Player.cs:331` default).
         // The lock-on row reads "Clearest Line" [234], not the plan's Focus
         // Target: `LoadSettings` clamps the keyless -1 to 0 and remaps
         // FocusTarget to ThreeDS (`Main.cs:4496-4505`), so a fresh boot never
@@ -2372,7 +2452,7 @@ mod tests {
         assert_eq!(ys, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 18.0]);
         assert!(items.iter().all(|i| i.scale == 0.73));
         assert!(!items[0].header && !items[6].header);
-        // The toggled twins (`Main.cs:50271-50293`): `? 122 : 121` /
+        // The toggled twins (`Main.cs:51641-51660`): `? 122 : 121` /
         // `? 214 : 213` / `? 215 : 216`.
         let mut m = menu(Page::Cursor);
         m.settings.smart_cursor_toggle = false;
@@ -2389,7 +2469,7 @@ mod tests {
     #[test]
     fn colour_screens_match_the_vanilla_rows() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // `Main.cs:50318-50339` / `:50340-50361`: `num5 = 3`,
+        // `Main.cs:51688-51709` / `:51710-51731`: `num5 = 3`,
         // `array9 = ["", Lang.menu[64]/[217], Lang.menu[5]]`,
         // `array4 = [0, 10, 250]`, `array[1] = true`; Back opens 1125.
         for (page, header) in [
@@ -2416,7 +2496,7 @@ mod tests {
 
     #[test]
     fn colour_rows_seed_sel_color_and_navigate() {
-        // Rows 0-1 (`Main.cs:50253-50268`): `selColor = mouseColor` → 25,
+        // Rows 0-1 (`Main.cs:51622-51639`): `selColor = mouseColor` → 25,
         // `selColor = MouseBorderColor` → 252; the Settings "Cursor" row opens
         // 1125.
         let mut m = menu(Page::Cursor);
@@ -2468,7 +2548,7 @@ mod tests {
     #[test]
     fn smart_cursor_rows_flip_their_settings() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // `Main.cs:50273-50275` / `:50282-50284` / `:50287-50289`.
+        // `Main.cs:51642-51646` / `:51649-51653` / `:51656-51660`.
         let mut m = menu(Page::Cursor);
         m.activate(2);
         assert!(!m.settings.smart_cursor_toggle);

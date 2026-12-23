@@ -58,11 +58,13 @@
 //! C#-faithful [`update_harpy_charm_mut`] therefore consumes 37 (6166) /
 //! 72 (6180, 6181) draws on the `UpdatePlayers` stream in C# order:
 //! sound `:512` (the case-2 roll + the audio-only `GetRandomPitch`
-//! `NextFloat`) then the particles. The legacy [`update_harpy_charm`]
-//! entry (`&Audio`, kept for the two `world_sim/player.rs` `&app.audio`
-//! call sites — cross-file remainder, see F470 report) plays through
-//! `play_at` (draw-free, and its "Item39"/"Item20" cues are not in the
-//! bank; the real names are "Item_39"/"Item_20"). The PhoenixQuivered
+//! `NextFloat`) then the particles. Production callers
+//! (`world_sim/player.rs`, the `Main.myPlayer` block `Player.cs:24743`)
+//! go through [`update_harpy_charm_mut`] with `&mut app.audio`. The
+//! legacy [`update_harpy_charm`] (`&Audio`) entry is kept only as a
+//! compatibility/test sink: it plays through `play_at` with the bank
+//! names "Item_39"/"Item_20" and burns the `Next(-6, 7)` roll on `rng`
+//! unconditionally (no attenuation gate). The PhoenixQuivered
 //! dust gate
 //! (`Projectile.cs:54944-54951`, the `Next(3)` + the
 //! `NextVector2Circular(3,3)` pair + the `NextFloat` scale) is a
@@ -77,8 +79,9 @@
 //! and the darts step. The early-return paths (the 709 age kill, the
 //! 640 settle kill, the 442 arrival) skip it exactly as the C# `return`
 //! exits AI_001 before `:58735`. The producer rides `update_player`
-//! after `update_snake_band` (the C# `:24743` < `:24745` order — the
-//! port's split-frame fold, the `grant_ammo_mastery` precedent).
+//! beside `update_snapping_stone` and before `ammo_cycling.tick` /
+//! `update_snake_band` at both site folds (the C# `:24742` < `:24743` <
+//! `:24744` < `:24745` order; the `grant_ammo_mastery` precedent).
 
 use glam::Vec2;
 use tr_core::{UnifiedRandom, World};
@@ -123,9 +126,13 @@ enum CharmAudio<'a> {
 /// stream `Main.rand` (the landed charm's `Spawn_HarpyCharm` draws,
 /// `ParticleOrchestrator.cs:529-561`); `audio` plays its cue (`:512`).
 ///
-/// Legacy `&Audio` entry kept for the existing `world_sim/player.rs`
-/// callers (they pass `&app.audio`); its cue path is draw-free. Use
-/// [`update_harpy_charm_mut`] for the C#-faithful behaviour.
+/// Legacy `&Audio` entry: no production caller since the live
+/// `world_sim/player.rs` sites moved to [`update_harpy_charm_mut`]
+/// (`&mut app.audio`). Its `CharmAudio::Legacy` arm plays the bank cue
+/// via `play_at` and burns the case-2 `Next(-6, 7)` roll on `rng`; use
+/// [`update_harpy_charm_mut`] for the C#-faithful attenuation-gated
+/// behaviour.
+#[allow(dead_code)]
 pub(crate) fn update_harpy_charm(
     p: &mut Player,
     pool: &mut ProjectilePool,
@@ -152,10 +159,9 @@ pub(crate) fn update_harpy_charm(
 /// `Audio::play_use_sound` and burns the case-2 `Main.rand.Next(-6, 7)`
 /// pitch draw (`LegacySoundPlayer.cs:631-633`) on `rng` BEFORE the
 /// particle loops (`ParticleOrchestrator.cs:512` precedes `:514-561`).
-/// Cross-file remainder (F470 report): `world_sim/player.rs:1617` and
-/// `:2302` still pass `&app.audio` to the legacy entry and must pass
-/// `&mut app.audio` to this one.
-#[allow(dead_code)] // cross-file call sites in world_sim/player.rs pending (F470)
+/// Called from both `Main.myPlayer` block sites in `world_sim/player.rs`
+/// (`Player.cs:24743`, after `Update_SnappingStone` and before
+/// `Update_AmmoCycler`/`Update_SnakeBand`) with `&mut app.audio`.
 pub(crate) fn update_harpy_charm_mut(
     p: &mut Player,
     pool: &mut ProjectilePool,

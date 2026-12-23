@@ -909,10 +909,11 @@ fn apply_start_day(
             .npcs
             .iter()
             .any(|n| n.hp > 0 && n.kind == crate::npc::NpcKind::PartyGirl);
-        let partyable: Vec<bool> = app
+        let partyable: Vec<usize> = app
             .npcs
             .iter()
-            .map(crate::world_events::can_npc_party)
+            .filter(|n| crate::world_events::can_npc_party(n))
+            .map(|n| n.uid as usize)
             .collect();
         crate::world_events::check_morning_party(
             &mut app.world_events,
@@ -933,7 +934,7 @@ fn apply_start_day(
             .world_events
             .celebrating_npcs
             .iter()
-            .filter_map(|&i| app.npcs.get(i))
+            .filter_map(|&id| app.npcs.iter().find(|n| n.uid as usize == id))
             .map(crate::npc_names::given_or_type_name)
             .collect();
         if !names.is_empty() {

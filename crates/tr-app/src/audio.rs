@@ -6381,6 +6381,10 @@ pub struct MusicEnv {
     pub center_y: f32,
     pub surface_band_px: f32,
     pub rock_band_px: f32,
+    /// The RAW `rockLayer * 16` (no `+ screenHeight/2`): the remix eclipse
+    /// (`Main.cs:12915`), remix blood-moon (`:12923`) and remix underground
+    /// mood (`:13122`) arms compare `Center.Y` against this unshifted line.
+    pub rock_layer_px: f32,
     pub jungle_deep_band_px: f32,
     /// `Main.maxTilesY` in tiles — the remix underground mood override's
     /// depth cap (`Main.cs:13122`: `Center.Y / 16 < maxTilesY - 350`).
@@ -7053,8 +7057,8 @@ impl MusicSystem {
         }
         // `:12226-12233` — the two remix blood-moon 79 arms (depth compare
         // against `rockLayer*16`, then the `Center.X/16` 37 %..63 % band)
-        // need `rock_layer_px`/`center_x`/`max_tiles_x` inputs `MusicEnv`
-        // does not carry yet — cross-file (app/frame/world.rs), AUDIT-3
+        // need `center_x`/`max_tiles_x` inputs `MusicEnv` does not carry yet
+        // (the raw depth is now `rock_layer_px`) — cross-file (app/frame/world.rs), AUDIT-3
         // c0461.
         // `:12234-12237`.
         if env.shimmer {
@@ -7224,16 +7228,14 @@ impl MusicSystem {
         }
         // `:12911`/`:12915`: the TWO eclipse arms — the surface one
         // (`!remixWorld` && centre above `worldSurface*16 + screenHeight/2`)
-        // and the remix one (centre below `rockLayer*16`). AUDIT-19
-        // `a19-audio-music-env-10`: the producer hands the RAW flag, so both
-        // arms are representable (`rock_band_px` carries the port's +screen/2
-        // depth convention, like the other remix arms below).
+        // and the remix one (centre below the RAW `rockLayer*16`, no
+        // `+ screenHeight/2` — `rock_layer_px`).
         if env.eclipse {
             if !env.remix_world && env.center_y < env.surface_band_px {
                 self.new_music = 27;
                 return;
             }
-            if env.remix_world && env.center_y > env.rock_band_px {
+            if env.remix_world && env.center_y > env.rock_layer_px {
                 self.new_music = 27;
                 return;
             }
@@ -7252,6 +7254,7 @@ impl MusicSystem {
         }
         // `Main.cs:12923-12930` — the remix-world blood-moon arms, sited
         // between the slime-rain 48 arm above and the shimmer arm below.
+        // The depth compare is the RAW `rockLayer*16` (`rock_layer_px`).
         // AUDIT-19 `a19-audio-music-ladder-13` (PARTIAL): the C# pairs this
         // depth arm with a second centre-X band arm (`Center.X/16` inside
         // `maxTilesX*0.37+50 .. maxTilesX*0.63`, also → 2) that needs
@@ -7261,7 +7264,7 @@ impl MusicSystem {
             && env.blood_moon
             && !env.corrupt
             && !env.crimson
-            && env.center_y > env.rock_band_px
+            && env.center_y > env.rock_layer_px
             && !env.underworld
         {
             self.new_music = 2;
@@ -7434,11 +7437,11 @@ impl MusicSystem {
             }
             self.new_music = self.ug_music;
             // `:13122`: the remix-world underground MOOD override — inside
-            // `remixWorld && rockLayer < Center.Y/16 < maxTilesY-350` the
-            // plain Underground pair is replaced by the rain 19 / desert 21
-            // / windy 44 mood. AUDIT-19 `a19-audio-music-env-9`.
+            // `remixWorld && rockLayer < Center.Y/16 < maxTilesY-350` (RAW
+            // `rockLayer*16` = `rock_layer_px`) the plain Underground pair is
+            // replaced by the rain 19 / desert 21 / windy 44 mood.
             if env.remix_world
-                && env.center_y > env.rock_band_px
+                && env.center_y > env.rock_layer_px
                 && env.center_y / 16.0 < env.max_tiles_y - 350.0
             {
                 if env.rain {
@@ -7986,6 +7989,7 @@ fn env(day: bool) -> MusicEnv {
         center_y: 0.0,
         surface_band_px: 1000.0,
         rock_band_px: 2000.0,
+        rock_layer_px: 2000.0,
         jungle_deep_band_px: 1500.0,
         max_tiles_y: 1200.0,
         quiet_sky: true,

@@ -7,12 +7,15 @@
 //! `Main.spriteBatch.Draw(t, Vector2.Zero, value, Main.ColorOfTheSkies);`
 //! (`Graphics/Effects/FilterManager.cs:172`, and the last pass at `:194`; the
 //! same tint is re-applied after every intermediate filter). The port's post
-//! chain (`tr_render::PostPipeline`, driven from `app/frame/draw.rs`) ends in a
-//! fullscreen `post.wgsl::fs_main` pass that copies the scene untinted and has no
-//! sky slot in `FilterParams`, so the composed screen currently misses that
-//! multiply (sweep a16-rr5-2). The live value is
-//! `tr_core::sky_color::set_back_color(...).bg`; the multiply is per-pixel in
-//! gamma space, so it belongs in the WGSL pass, not on any draw call here.
+//! chain (`tr_render::PostPipeline`, driven from `app/frame/draw.rs`) performs
+//! that multiply through `FilterParams::tint` in `post.wgsl::fs_main` (one
+//! gamma-space product per pass); the no-filter passthrough keeps the white
+//! tint (`FilterManager.cs:198`). The live value is
+//! `tr_core::sky_color::set_back_color(...).bg`, atmo-dimmed by
+//! `tr_core::sky_color::atmo_dim_sky` (the same bytes `UpdateAtmosphere-
+//! TransparencyToSkyColor` stores back into `Main.ColorOfTheSkies`,
+//! `Main.cs:64918-64926`); the multiply is per-pixel in gamma space, so it
+//! belongs in the WGSL pass, not on any draw call here.
 use super::BgTex;
 use super::bg::{
     FrontLayer, bg_offsets, bg_scale_adjust, draw_background, draw_bg_layer, draw_bg_layer_shifted,
@@ -152,17 +155,6 @@ pub(crate) fn color_of_the_skies(
     }
 }
 
-/// `Main.ApplyColorOfTheSkiesToTiles`: surface sunlight is the sky colour pulled
-/// 70 % towards its own channel.
-pub(crate) fn tile_color(sky: [f32; 3]) -> [f32; 3] {
-    let sum = sky[0] + sky[1] + sky[2];
-    [
-        (sum + 7.0 * sky[0]) / 10.0,
-        (sum + 7.0 * sky[1]) / 10.0,
-        (sum + 7.0 * sky[2]) / 10.0,
-    ]
-}
-
 /// `SunGradients` (`GameContent/Drawing/SunGradients.cs:8-162`): the 15-entry
 /// gradient tables are hardcoded colours; only the middle entry
 /// (`gradient[gradient.Length / 2]`, `NextHorizonRenderer.cs:185`) feeds the
@@ -203,7 +195,7 @@ mod sun_gradients {
     ];
 }
 
-/// `Main.HorizonPhase` (`Main.cs:2792-2805`): the moon phase, decremented
+/// `Main.HorizonPhase` (`Main.cs:3002-3017`): the moon phase, decremented
 /// before mid-day so the morning half belongs to the previous phase's horizon.
 pub(crate) fn horizon_phase(moon_phase: u8, day: bool, time: f64) -> usize {
     let mut phase = moon_phase as i32;
@@ -220,7 +212,7 @@ pub(crate) fn horizon_phase(moon_phase: u8, day: bool, time: f64) -> usize {
 /// depth factor the horizon visibilities ride. `y` is the camera centre in
 /// world pixels (`Main.cs:61983`).
 pub(crate) fn atmosphere_factor(y: f32, world_surface: f64, max_tiles_x: i32) -> f32 {
-    // `Main.cs:63187-63188`: the numerator computes in f32, the division by
+    // `Main.cs:64903-64905`: the numerator computes in f32, the division by
     // `worldSurface / 5.0` in f64, the result casts back to f32 before the
     // clamps (the `tr_core::sky::atmosphere_transparency` shape).
     let n = max_tiles_x as f32 / 4200.0;
@@ -275,7 +267,8 @@ pub(crate) fn horizon_visibilities(
 }
 
 /// `NextHorizonRenderer.BlendColor` (`NextHorizonRenderer.cs:183-194`) +
-/// `Main.instance.HorizonRenderer.ModifyHorizonLight` (`Main.cs:63921`): the
+/// `Main.instance.HorizonRenderer.ModifyHorizonLight` (`Main.cs:65640`; body
+/// `NextHorizonRenderer.cs:156-169`): the
 /// mid gradient entries blend into the sky colour at the visibility strengths
 /// — the "HorizonClouds tint". Byte space: `Color.Lerp` truncates each channel
 /// (`(byte)(a + (b - a) * amount)`), and the max-lift target is per channel.
@@ -406,7 +399,7 @@ fn drawer_hits(ids: &[i32], check: &[i32]) -> bool {
     ids.iter().any(|id| check.contains(id))
 }
 
-/// `Main.DrawSurfaceBG_GetFogPower` (`Main.cs:59720-59723`).
+/// `Main.DrawSurfaceBG_GetFogPower` (`Main.cs:61399-61402`).
 fn fog_power(cloud_alpha: f32, graveyard: f32) -> f32 {
     cloud_alpha.max(graveyard * 0.92)
 }
@@ -676,7 +669,7 @@ fn draw_surface_layer(
     }
 }
 
-/// `Main.DrawUnderworldBackground` (`Main.cs:52665-52681`): the hell parallax
+/// `Main.DrawUnderworldBackground` (`Main.cs:54123-54140`): the hell parallax
 /// stack. `Main.DrawBG` calls it right after `DrawSurfaceBG` and before
 /// `DoDraw`'s `DrawBackground`, only while `Main.BackgroundEnabled`. The layers
 /// draw far→near (4..0); the geometry comes from
@@ -693,14 +686,14 @@ pub(crate) fn draw_underworld_background(
     sky: &SkyAssets,
     global_time: f32,
     // `WorldGen.BackgroundsCache.GetFlashPower(12)` — the underworld's style-change
-    // flash (`DrawSurfaceBG_DrawChangeOverlay(12)`, `Main.cs:52680`).
+    // flash (`DrawSurfaceBG_DrawChangeOverlay(12)`, `Main.cs:54138`).
     flash_power: f32,
     background_enabled: bool,
 ) {
     if !background_enabled {
         return; // `Main.cs:64050`
     }
-    // `Main.cs:52669`: `screenOffset = screenPosition + (screenWidth>>1,
+    // `Main.cs:54127`: `screenOffset = screenPosition + (screenWidth>>1,
     // screenHeight>>1)` in the BACKGROUND pass' space (screen / bgZoom).
     // `Main.screenPosition` in the background pass: `focus - screen/(2*bgZoom)`
     // (`Main.cs:62032`, `SpriteViewMatrix.Rebuild`), NOT the raw framebuffer
@@ -709,7 +702,7 @@ pub(crate) fn draw_underworld_background(
         camera.x - screen.x * 0.5 / zoom,
         camera.y - screen.y * 0.5 / zoom,
     ];
-    // `Main.cs:52667`: the stack runs only when the view bottom reaches
+    // `Main.cs:54125`: the stack runs only when the view bottom reaches
     // `(maxTilesY - 220) * 16`.
     if !super::underworld_bg::underworld_pass_visible(
         screen_pos[1],
@@ -718,9 +711,9 @@ pub(crate) fn draw_underworld_background(
     ) {
         return;
     }
-    // `Main.cs:52670`: `(GameZoomTarget - 1) * 0.5 * 200`.
+    // `Main.cs:54128`: `(GameZoomTarget - 1) * 0.5 * 200`.
     let push_up = super::underworld_bg::underworld_push_up(game_zoom);
-    // `Main.cs:52669`: `screenOffset = screenPosition + (screenWidth>>1,
+    // `Main.cs:54127`: `screenOffset = screenPosition + (screenWidth>>1,
     // screenHeight>>1)` with the BACKGROUND pass' `screenWidth = screen/bgZoom`
     // (`PlayerInput.SetZoom_Background`), so the two terms cancel to `focus`
     // (`screen_pos` above is already the zoom-corrected top-left).
@@ -728,11 +721,11 @@ pub(crate) fn draw_underworld_background(
         screen_pos[0] + ((screen.x / zoom) as i32 >> 1) as f32,
         screen_pos[1] + ((screen.y / zoom) as i32 >> 1) as f32,
     ];
-    // `Main.UnderworldLayer = maxTilesY - 200` (`Main.cs:2790`).
+    // `Main.UnderworldLayer = maxTilesY - 200` (`Main.cs:3000`).
     let underworld_layer = world.height - 200;
     let ids = super::underworld_bg::underworld_bg_set(world.underworld_bg_style as i32);
     let black_uv = sky.black_tile.map_or([0.0; 4], |t| t.uv);
-    // `Main.cs:52672-52676`: `for (num = 4; num >= 0; num--)` — far to near.
+    // `Main.cs:54130-54132`: `for (num = 4; num >= 0; num--)` — far to near.
     for layer in (0..5).rev() {
         let Some(tex) = sky.underworld[layer] else {
             continue; // the sheet for this style/id did not decode
@@ -761,7 +754,7 @@ pub(crate) fn draw_underworld_background(
             black_uv,
         );
     }
-    // `Main.cs:52680`: the underworld's style-change overlay is area 12, drawn
+    // `Main.cs:54138`: the underworld's style-change overlay is area 12, drawn
     // after the full far→near stack (J5-7).
     draw_change_overlay(r, camera, zoom, screen, flash_power);
 }

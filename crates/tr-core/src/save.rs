@@ -172,7 +172,11 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// a pre-v26 record keeps the port's original clamped byte.
 /// v27 appends the `homeless_despawn` byte to each town-NPC record
 /// (`WorldFile.cs:1760`); a pre-v27 record reads it as false.
-pub const VERSION: u32 = 27;
+/// v28 appends the shimmered town-NPC index list (`SaveNPCs` block A,
+/// `WorldFile.cs:1731-1739` `NPC.ShimmeredTownNPCs`; `LoadNPCs` `:2920-2927`)
+/// to the v23 world tail, before the seed text; a pre-v28 `.trwld` loads an
+/// empty list (the `.wld` path always carried it in `data.npcs.shimmered`).
+pub const VERSION: u32 = 28;
 
 /// The v7+ sections' payload — the world chests, the banner kill counts, the
 /// bestiary kill counts and the town NPCs. New sections grow this struct
@@ -197,6 +201,11 @@ pub struct WorldSide {
     /// here so a `.trwld` reload restores them (v20). The default empty bag
     /// is the pre-section/no-powers arm (`CreativePowers::new`).
     pub creative_powers: crate::wld::sections::creative_powers::WldCreativePowers,
+    /// `NPC.ShimmeredTownNPCs` truth indices (`SaveNPCs` block A,
+    /// `WorldFile.cs:1731-1739`, load `:2920-2927`), ascending — v28; the
+    /// `.wld` codec carries the same list in `data.npcs.shimmered`. Empty for
+    /// a pre-v28 file (no shimmered NPCs).
+    pub shimmered: Vec<i32>,
 }
 
 /// One town NPC — the C# `SaveNPCs` block-B record (`active`, `netID`,
@@ -1414,7 +1423,7 @@ fn write_world_at(
     // (T21-3/T21-4, F1). It rides after v22's fixed 13-byte tail, so the v22
     // layout is unchanged; a pre-v23 file ends there and is not asked for
     // these bytes.
-    write_flags_v23(w, world, version)?;
+    write_flags_v23(w, world, side, version)?;
     Ok(())
 }
 
@@ -1473,7 +1482,12 @@ const V23_MIN_LEN: usize = 153;
 /// so a native reload reset the event/wind progress and the tree-top
 /// variations. The block rides after v22's fixed 13-byte tail and is
 /// length-footered as described on [`V23_LEN_FOOTER`].
-fn write_flags_v23(w: &mut impl Write, world: &World, version: u32) -> Result<()> {
+fn write_flags_v23(
+    w: &mut impl Write,
+    world: &World,
+    side: &WorldSide,
+    version: u32,
+) -> Result<()> {
     // The reader hard-caps the three length-prefixed fields (`read_flags_v23`:
     // celebrants/extra spawn points <= 1<<16, manifest <= 1<<20). Enforce the
     // same domain here so a save can never emit a buffer the reader refuses.
@@ -1581,6 +1595,16 @@ fn write_flags_v23(w: &mut impl Write, world: &World, version: u32) -> Result<()
     let manifest = world.manifest_json.as_bytes();
     b.write_all(&(manifest.len() as u32).to_le_bytes())?;
     b.write_all(manifest)?;
+    // v28: the shimmered town-NPC list (`SaveNPCs` block A, `WorldFile.cs:1731-1739`:
+    // `writer.Write(array.Count(value: true))` then each true index). Rides
+    // after the manifest and before the seed text so a pre-v28 file parses
+    // unchanged.
+    if version >= 28 {
+        b.write_all(&(side.shimmered.len() as u32).to_le_bytes())?;
+        for &index in &side.shimmered {
+            b.write_all(&index.to_le_bytes())?;
+        }
+    }
     // The original seed text (`WorldFile.cs:1241` writes
     // `WorldFileData.SeedText` into the `.wld`). It rides before the length
     // footer; an older v23 file (written before this field) has only the
@@ -2199,7 +2223,7 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
     // pre-v23 file keeps the `World::new` defaults; the length footer after the
     // block is deliberately left unread (append-only trailing bytes).
     if version >= 23 {
-        read_flags_v23(&mut r, &mut world, version)?;
+        read_flags_v23(&mut r, &mut world, &mut side, version)?;
     }
     world.revision = 0;
     Ok((world, side))
@@ -2226,7 +2250,12 @@ fn read_flags_v22(r: &mut Reader<'_>, world: &mut World) -> Result<()> {
 
 /// The v23 reader — the exact inverse of [`write_flags_v23`]. The trailing
 /// length footer is not consumed (see the writer).
-fn read_flags_v23(r: &mut Reader<'_>, world: &mut World, version: u32) -> Result<()> {
+fn read_flags_v23(
+    r: &mut Reader<'_>,
+    world: &mut World,
+    side: &mut WorldSide,
+    version: u32,
+) -> Result<()> {
     world.saved_mech = r.u8()? != 0;
     world.downed_clown = r.u8()? != 0;
     world.after_party_of_doom = r.u8()? != 0;
@@ -2314,6 +2343,17 @@ fn read_flags_v23(r: &mut Reader<'_>, world: &mut World, version: u32) -> Result
     }
     world.manifest_json = String::from_utf8(r.take(manifest_len)?.to_vec())
         .map_err(|e| anyhow!("world manifest is not UTF-8: {e}"))?;
+    // v28: the shimmered town-NPC truth indices (`LoadNPCs` `WorldFile.cs:2920-2927`).
+    if version >= 28 {
+        let count = (r.u32()? as i32).max(0) as usize;
+        if count > 1 << 16 {
+            bail!("bad shimmered NPC count {count}");
+        }
+        side.shimmered.clear();
+        for _ in 0..count {
+            side.shimmered.push(r.i32()?);
+        }
+    }
     // The original seed text (`WorldFile.cs:1241`) rides the same
     // length-footered block after the manifest. An older v23 file ends at the
     // footer, which the parser leaves unread; the appended text is only
@@ -3123,6 +3163,26 @@ mod tests {
             ore_tiers: None,
             creative_powers: Default::default(),
         }
+        shimmered: Vec::new(),
+    {
+        WorldSide {
+            chests: chests.to_vec(),
+            banners: Vec::new(),
+            bestiary: Vec::new(),
+            npcs: Vec::new(),
+            banner_claimable: Vec::new(),
+            ore_tiers: None,
+            creative_powers: Default::default(),
+            shimmered: Vec::new(),
+        {
+            chests: chests.to_vec(),
+            banners: Vec::new(),
+            bestiary: Vec::new(),
+            npcs: Vec::new(),
+            banner_claimable: Vec::new(),
+            ore_tiers: None,
+            creative_powers: Default::default(),
+        }
     }
 
     /// The v6 block's u16 bitmask, read back out of the written buffer — the
@@ -3532,8 +3592,8 @@ mod tests {
         assert_eq!(w.unique_id[8] & 0xC0, 0x80, "the RFC-4122 variant bits");
         assert_ne!(w.creation_time & (0x4000_0000_0000_0000u64 as i64), 0, "Utc kind");
         assert!(w.creation_time > crate::clock::TICKS_AT_UNIX_EPOCH);
-        // The WorldId is NOT part of the stamp — the caller rolls it (the
-        // `WorldGen.cs:11337` stand-in), so the stamp leaves it untouched.
+        // The WorldId is NOT part of the stamp — the pipeline's Reset draw
+        // owns it (`WorldGen.cs:11364`), so the stamp leaves it untouched.
         assert_eq!(w.world_id, 0);
         // A different stream draws a different GUID (uniqueness per world).
         let mut w2 = World::new("Test2".into(), 32, 32);
@@ -3849,6 +3909,28 @@ mod tests {
             banner_claimable: Vec::new(),
             ore_tiers: None,
             creative_powers: Default::default(),
+            shimmered: Vec::new(),
+        {
+            chests: Vec::new(),
+            banners: vec![
+                BannerKill {
+                    banner: 3331,
+                    kills: 50,
+                },
+                BannerKill {
+                    banner: 71,
+                    kills: 0,
+                },
+                BannerKill {
+                    banner: 1569,
+                    kills: 999_999_999,
+                },
+            ],
+            bestiary: Vec::new(),
+            npcs: Vec::new(),
+            banner_claimable: Vec::new(),
+            ore_tiers: None,
+            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -3864,6 +3946,27 @@ mod tests {
         // back-compat contract as the earlier tails.
         let mut w = World::new("Test".into(), 32, 32);
         let side = WorldSide {
+            chests: vec![ChestRecord {
+                x: 4,
+                y: 5,
+                name: "Gold Chest".into(),
+                slots: vec![ChestItem {
+                    stack: 3,
+                    kind: 19,
+                    prefix: 0,
+                }],
+            }],
+            banners: vec![BannerKill {
+                banner: 3331,
+                kills: 7,
+            }],
+            bestiary: Vec::new(),
+            npcs: Vec::new(),
+            banner_claimable: Vec::new(),
+            ore_tiers: None,
+            creative_powers: Default::default(),
+            shimmered: Vec::new(),
+        {
             chests: vec![ChestRecord {
                 x: 4,
                 y: 5,
@@ -3908,6 +4011,18 @@ mod tests {
             banner_claimable: Vec::new(),
             ore_tiers: None,
             creative_powers: Default::default(),
+            shimmered: Vec::new(),
+        {
+            chests: Vec::new(),
+            banners: vec![BannerKill {
+                banner: 3331,
+                kills: 7,
+            }],
+            bestiary: Vec::new(),
+            npcs: Vec::new(),
+            banner_claimable: Vec::new(),
+            ore_tiers: None,
+            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -3923,6 +4038,28 @@ mod tests {
         // DW-2.3: the same records written twice are byte-equal.
         let mut w = World::new("Test".into(), 32, 32);
         let side = WorldSide {
+            chests: Vec::new(),
+            banners: vec![
+                BannerKill {
+                    banner: 3331,
+                    kills: 7,
+                },
+                BannerKill {
+                    banner: 71,
+                    kills: 0,
+                },
+                BannerKill {
+                    banner: 1569,
+                    kills: 12,
+                },
+            ],
+            bestiary: Vec::new(),
+            npcs: Vec::new(),
+            banner_claimable: Vec::new(),
+            ore_tiers: None,
+            creative_powers: Default::default(),
+            shimmered: Vec::new(),
+        {
             chests: Vec::new(),
             banners: vec![
                 BannerKill {
@@ -3982,6 +4119,28 @@ mod tests {
             banner_claimable: Vec::new(),
             ore_tiers: None,
             creative_powers: Default::default(),
+            shimmered: Vec::new(),
+        {
+            chests: Vec::new(),
+            banners: Vec::new(),
+            bestiary: vec![
+                BestiaryKill {
+                    credit_id: "BlueSlime".into(),
+                    kills: 137,
+                },
+                BestiaryKill {
+                    credit_id: "KingSlime".into(),
+                    kills: 0,
+                },
+                BestiaryKill {
+                    credit_id: " EyeofCthulhu".into(),
+                    kills: 1,
+                },
+            ],
+            npcs: Vec::new(),
+            banner_claimable: Vec::new(),
+            ore_tiers: None,
+            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -3996,6 +4155,21 @@ mod tests {
         // the load path's decision (app-side).
         let mut w = World::new("Test".into(), 32, 32);
         let side = WorldSide {
+            chests: Vec::new(),
+            banners: vec![BannerKill {
+                banner: 69,
+                kills: 50,
+            }],
+            bestiary: vec![BestiaryKill {
+                credit_id: "BlueSlime".into(),
+                kills: 3,
+            }],
+            npcs: Vec::new(),
+            banner_claimable: Vec::new(),
+            ore_tiers: None,
+            creative_powers: Default::default(),
+            shimmered: Vec::new(),
+        {
             chests: Vec::new(),
             banners: vec![BannerKill {
                 banner: 69,
@@ -4034,6 +4208,18 @@ mod tests {
             banner_claimable: Vec::new(),
             ore_tiers: None,
             creative_powers: Default::default(),
+            shimmered: Vec::new(),
+        {
+            chests: Vec::new(),
+            banners: Vec::new(),
+            bestiary: vec![BestiaryKill {
+                credit_id: "BlueSlime".into(),
+                kills: 3,
+            }],
+            npcs: Vec::new(),
+            banner_claimable: Vec::new(),
+            ore_tiers: None,
+            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -4049,6 +4235,24 @@ mod tests {
         // DW-2.4: the same records written twice are byte-equal.
         let mut w = World::new("Test".into(), 32, 32);
         let side = WorldSide {
+            chests: Vec::new(),
+            banners: Vec::new(),
+            bestiary: vec![
+                BestiaryKill {
+                    credit_id: "BlueSlime".into(),
+                    kills: 7,
+                },
+                BestiaryKill {
+                    credit_id: "KingSlime".into(),
+                    kills: 0,
+                },
+            ],
+            npcs: Vec::new(),
+            banner_claimable: Vec::new(),
+            ore_tiers: None,
+            creative_powers: Default::default(),
+            shimmered: Vec::new(),
+        {
             chests: Vec::new(),
             banners: Vec::new(),
             bestiary: vec![
@@ -4114,6 +4318,38 @@ mod tests {
             banner_claimable: Vec::new(),
             ore_tiers: None,
             creative_powers: Default::default(),
+            shimmered: Vec::new(),
+        {
+            chests: Vec::new(),
+            banners: Vec::new(),
+            bestiary: Vec::new(),
+            npcs: vec![
+                NpcRecord {
+                    kind: 5, // the Guide
+                    given_name: "Andrew".into(),
+                    x: 96.5,
+                    y: 128.25,
+                    homeless: false,
+                    home_x: 6,
+                    home_y: 7,
+                    variation_index: 7,
+                    homeless_despawn: false,
+                },
+                NpcRecord {
+                    kind: 17, // the Merchant
+                    given_name: String::new(),
+                    x: 320.0,
+                    y: 64.0,
+                    homeless: true,
+                    home_x: -1,
+                    home_y: -1,
+                    variation_index: 300,
+                    homeless_despawn: true,
+                },
+            ],
+            banner_claimable: Vec::new(),
+            ore_tiers: None,
+            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -4128,6 +4364,28 @@ mod tests {
         // spawn-the-Guide path for such a world.
         let mut w = World::new("Test".into(), 32, 32);
         let side = WorldSide {
+            chests: Vec::new(),
+            banners: Vec::new(),
+            bestiary: vec![BestiaryKill {
+                credit_id: "BlueSlime".into(),
+                kills: 2,
+            }],
+            npcs: vec![NpcRecord {
+                kind: 5,
+                given_name: "Andrew".into(),
+                x: 96.0,
+                y: 64.0,
+                homeless: false,
+                home_x: 1,
+                home_y: 1,
+                variation_index: 0,
+                homeless_despawn: false,
+            }],
+            banner_claimable: Vec::new(),
+            ore_tiers: None,
+            creative_powers: Default::default(),
+            shimmered: Vec::new(),
+        {
             chests: Vec::new(),
             banners: Vec::new(),
             bestiary: vec![BestiaryKill {
@@ -4183,6 +4441,25 @@ mod tests {
             banner_claimable: Vec::new(),
             ore_tiers: None,
             creative_powers: Default::default(),
+            shimmered: Vec::new(),
+        {
+            chests: Vec::new(),
+            banners: Vec::new(),
+            bestiary: Vec::new(),
+            npcs: vec![NpcRecord {
+                kind: 5,
+                given_name: "Andrew".into(),
+                x: 96.0,
+                y: 64.0,
+                homeless: false,
+                home_x: 1,
+                home_y: 1,
+                variation_index: 0,
+                homeless_despawn: false,
+            }],
+            banner_claimable: Vec::new(),
+            ore_tiers: None,
+            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -4198,6 +4475,38 @@ mod tests {
         // DW-2.5: the same records written twice are byte-equal.
         let mut w = World::new("Test".into(), 32, 32);
         let side = WorldSide {
+            chests: Vec::new(),
+            banners: Vec::new(),
+            bestiary: Vec::new(),
+            npcs: vec![
+                NpcRecord {
+                    kind: 5,
+                    given_name: "A".into(),
+                    x: 1.0,
+                    y: 2.0,
+                    homeless: true,
+                    home_x: -1,
+                    home_y: -1,
+                    variation_index: 0,
+                    homeless_despawn: false,
+                },
+                NpcRecord {
+                    kind: 17,
+                    given_name: "B".into(),
+                    x: 3.0,
+                    y: 4.0,
+                    homeless: false,
+                    home_x: 2,
+                    home_y: 3,
+                    variation_index: 0,
+                    homeless_despawn: false,
+                },
+            ],
+            banner_claimable: Vec::new(),
+            ore_tiers: None,
+            creative_powers: Default::default(),
+            shimmered: Vec::new(),
+        {
             chests: Vec::new(),
             banners: Vec::new(),
             bestiary: Vec::new(),
@@ -4295,6 +4604,15 @@ mod tests {
             banner_claimable: Vec::new(),
             ore_tiers: Some([166, 12, 169, 172, -1, -1, -1]),
             creative_powers: Default::default(),
+            shimmered: Vec::new(),
+        {
+            chests: Vec::new(),
+            banners: Vec::new(),
+            bestiary: Vec::new(),
+            npcs: Vec::new(),
+            banner_claimable: Vec::new(),
+            ore_tiers: Some([166, 12, 169, 172, -1, -1, -1]),
+            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -4328,6 +4646,15 @@ mod tests {
             banner_claimable: Vec::new(),
             ore_tiers: Some([166, 6, 9, 8, 107, -1, -1]),
             creative_powers: Default::default(),
+            shimmered: Vec::new(),
+        {
+            chests: Vec::new(),
+            banners: Vec::new(),
+            bestiary: Vec::new(),
+            npcs: Vec::new(),
+            banner_claimable: Vec::new(),
+            ore_tiers: Some([166, 6, 9, 8, 107, -1, -1]),
+            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -4350,6 +4677,15 @@ mod tests {
             banner_claimable: Vec::new(),
             ore_tiers: Some([7, 6, 9, 8, -1, -1, -1]),
             creative_powers: Default::default(),
+            shimmered: Vec::new(),
+        {
+            chests: Vec::new(),
+            banners: Vec::new(),
+            bestiary: Vec::new(),
+            npcs: Vec::new(),
+            banner_claimable: Vec::new(),
+            ore_tiers: Some([7, 6, 9, 8, -1, -1, -1]),
+            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -4364,6 +4700,15 @@ mod tests {
         // DW-2.6: the same tiers written twice are byte-equal.
         let mut w = World::new("Test".into(), 32, 32);
         let side = WorldSide {
+            chests: Vec::new(),
+            banners: Vec::new(),
+            bestiary: Vec::new(),
+            npcs: Vec::new(),
+            banner_claimable: Vec::new(),
+            ore_tiers: Some([13, 6, 9, 8, -1, -1, -1]),
+            creative_powers: Default::default(),
+            shimmered: Vec::new(),
+        {
             chests: Vec::new(),
             banners: Vec::new(),
             bestiary: Vec::new(),

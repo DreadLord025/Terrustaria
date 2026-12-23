@@ -1024,9 +1024,12 @@ mod tests {
     /// W4-f12 closeout item 4 — the FINAL keep-one re-sweep vs the landed
     /// tips (research/W4-f12-closeout.md): f50 (ff56e6e51) adds an INLINE
     /// Panic-63 `move_speed += 1.0` reader in `player.rs`' effect match
-    /// while OUR wiring dispatches 63 through DEBUFF_DISPATCH
-    /// (`buff_effects.rs:149`, the same `:10205-10208` write). Merged as-is
-    /// that is +2 moveSpeed per tick — a NEW dup-grant, the sweep's 321
+    /// while OUR wiring owns 63 through its per-slot `buff == 63` branch
+    /// (`buff_frame_wiring.rs`, the same `:10205-10208` write). The
+    /// `buff_effects.rs:162` arm (after the witness comment block at
+    /// 157-161) is WITNESS ONLY and is not in `DEBUFF_DISPATCH`; `buff_effects.rs:149`
+    /// is the 399 blue_lightning arm. Merged as-is
+    /// that would be +2 moveSpeed per tick — a NEW dup-grant, the sweep's 321
     /// pattern recurring. Keep-one ruling: the wiring's SLOT arm is canonical
     /// (this witness pins the single +1); f50's inline copy folds out at
     /// the merge (their hurt-head GRANT `AddBuff(63, 480)` stays theirs).
@@ -1184,7 +1187,27 @@ mod tests {
         let i = p.buffs.find_buff_index(84).unwrap();
         assert_eq!(p.buffs.buff_time[i], 18000, "the pet pin");
         assert!(p.pet_flags[319], "the blackCat flag");
-        assert!(pool.slots().iter().any(|s| s.active && s.kind == 319));
+        let s = pool
+            .slots()
+            .iter()
+            .find(|s| s.active && s.kind == 319)
+            .expect("Black Cat spawned");
+        // c4478/c4479/c4480 — the 319 `SetDefaults` row (`Projectile.cs:
+        // 4154-4163`): 36x30, aiStyle 26, penetrate -1, timeLeft *= 5,
+        // netImportant, and the box centred on the player centre
+        // (`Projectile.cs:10943-10944`), not the bare centre as top-left.
+        assert_eq!((s.w, s.h), (36.0, 30.0), "`:4156-4157`");
+        assert_eq!(s.time_left, 18000, "timeLeft *= 5 (`:4162`)");
+        assert_eq!(s.penetrate, -1, "`:4160`");
+        assert!(s.net_important, "`:4155`");
+        let cx = p.x + p.width * 0.5;
+        let cy = p.y + p.height * 0.5;
+        assert!(
+            (s.pos.x - (cx - 18.0)).abs() < 1e-3 && (s.pos.y - (cy - 15.0)).abs() < 1e-3,
+            "centred box: pos=({}, {}) centre=({cx}, {cy})",
+            s.pos.x,
+            s.pos.y
+        );
     }
 
     // ---- the DoT flags ----------------------------------------------------
@@ -1264,12 +1287,13 @@ mod tests {
 
     #[test]
     fn w4_f12_no_double_grant_on_inline_owned_ids() {
-        // F609 c0510 — Swiftness (3) is inline-owned for its non-moveSpeed
-        // effects, but its `moveSpeed += 0.25`/`0.25f` (`Player.cs:10029`) is
-        // replayed once in this slot-ordered pass: direct wiring gives +0.25
-        // (not +0.50); a pre-mutated `move_speed` (the inline wave-A value)
-        // is reset to the `ResetEffects` base (`:18449`) first, so production
-        // never doubles it either.
+        // c4483 — C# 1.4.6.2 Swiftness (3) has ONE UpdateBuffs arm
+        // (`Player.cs:10027-10030`): `moveSpeed += 0.25f` and nothing else
+        // (no non-moveSpeed effects). The slot-ordered pass applies that
+        // single +0.25 once; direct wiring gives +0.25 (not +0.50), and a
+        // pre-mutated `move_speed` (the inline wave-A value) is reset to the
+        // `ResetEffects` base (`:18449`) first, so production never doubles
+        // it either.
         let mut p = player();
         let mut pool = ProjectilePool::default();
         let base_move = p.move_speed;

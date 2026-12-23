@@ -46,7 +46,7 @@
 //!   (`:46297-46302`) is 3× `NewDustPerfect(Center, 267, …)`: each
 //!   `NextVector2CircularEdge(3,3)` = `NextVector2Unit`'s one `NextFloat`
 //!   (`Utils.cs:1288-1291`/`:1298-1301`) + the radius `NextFloat` (1) +
-//!   `Dust.NewDust`'s 6 internals (`Dust.cs:170-175`, `:190`) = 8 draws;
+//!   `Dust.NewDust`'s 6 internals (`Dust.cs:177-182`, `:197`) = 8 draws;
 //!   the colour helpers draw nothing for non-dev names (`:21665-22041`).
 //!   The acquire/homing/ramp roll nothing. The `Kill()` death burst
 //!   (`:71149-71191`) is the pool-wide kill-dust skip (the 873 precedent).
@@ -59,7 +59,7 @@
 //! * **873: ZERO draws in the AI.** The swirl/homing/opacity path
 //!   (`:46305-46370`) has no rand for the hostile kind. The 20-dust death
 //!   burst lives in `Kill()` (`:71490-71521`: per dust `NewDustPerfect` 6
-//!   (`Dust.cs:170-175`, `:190`) + the colour `NextFloat` (`:71502`) + the
+//!   (`Dust.cs:177-182`, `:197`) + the colour `NextFloat` (`:71502`) + the
 //!   velocity `NextFloat` (`:71519`) = 8 × 20 = 160 draws) — the port's kill
 //!   seam (`Projectile::kill` / the lifetime block) runs NO `Kill()` visuals
 //!   pool-wide (the ai001/ai026 precedent), so those draws are the documented
@@ -67,7 +67,7 @@
 //! * **919: the ONE rand site.** Every tick with `localAI[0] >= 60`
 //!   (`:45835`): `Next(3)` ALWAYS drawn (1); on a 0 the dust fires —
 //!   `NewDustPerfect(Center, 267)` → `Dust.NewDust(pos, 0, 0, …)`
-//!   (`Dust.cs:56`): w/h clamp to 5 (`:155-162`) → `Next(1)` ×2,
+//!   (`Dust.cs:56`): w/h clamp to 5 (`:162-169`) → `Next(1)` ×2,
 //!   `Next(-20,21)` ×2, `Next(3)`, `Next(-20,21)` = 6 draws; type 267 is in
 //!   NONE of the extra-draw lists (`Dust.cs:214-252`); then the colour
 //!   `Color.Lerp(AI_171_GetColor(), White, NextFloat() * 0.4f)` (`:45841`)
@@ -86,29 +86,17 @@
 //! * `Vector2.Normalize` of an exactly-zero vector yields NaN in XNA; the
 //!   port guards to zero (the Fishron/R7 precedent) — only differs on exact
 //!   overlap;
-//! * the damage-side slices: the telegraph invuln
-//!   (`Damage_CanDealDamage` `:12448` — 919/923 deal no damage while
-//!   `localAI[0] <= 60`) is CLOSED by W4-d18's full-switch census
-//!   (`projectile.rs::damage_kind_gate_refuses`); the BossNoCheese
-//!   immunity group (`Damage_EVP`
-//!   `:14788-14796`), 919's line hitbox (`Colliding` `:15625-15641`, ±40 px
-//!   along the rotation, width 8), 923's three-segment beam hitbox
-//!   (`:15642-15668`, 510/660/800 × scale at widths 100/60/10 × 0.7 scale),
-//!   872's oldPos-ring hitbox (`:15675-15694`, every 2nd of 50 entries —
-//!   needs the 120-entry `TrailCacheLength` ring, `ProjectileID.cs:387`,
-//!   vs the port's fixed 10);
-//!   `localAI[0] <= 60`) landed with W4-d125's wiring; the BossNoCheese
-//!   immunity group (`Damage_EVP` `:14788-14796`) is the W4-d125 remainder
-//!   4; 919's line hitbox (`Colliding` `:15625-15641`, ±40 px along the
-//!   rotation, width 8), 923's three-segment beam hitbox
-//!   (`:15642-15668`, 510/660/800 × scale at widths 100/60/10 × 0.7 scale)
-//!   and 872's oldPos-ring hitbox (`:15675-15694`, every 2nd of 50 entries)
-//!   landed with W4-d125's remainder 3 — the 872's 120-entry
-//!   `TrailCacheLength` ring (`ProjectileID.cs:387`) rides the pool's
-//!   `trail_extra` extension (the fixed 10-entry base + 110);
-//!   needs the 120-entry `TrailCacheLength` ring, `ProjectileID.cs:387`;
-//!   W4-d16's `trail_len`/`TRAIL_RING_CAP` seam now carries the depth —
-//!   the cap must rise to 120 when this kind rows, `trail_cache_length`);
+//! * the damage-side slices all landed (W4-d125): the telegraph invuln
+//!   (`Damage_CanDealDamage` `:12392-12394` — 919/923 deal no damage while
+//!   `localAI[0] <= 60`) rides `projectile.rs::damage_kind_gate_refuses`;
+//!   the BossNoCheese immunity group (`Damage_EVP` `:14788-14796`) rides
+//!   the pool's BossNoCheese lane; 919's line hitbox (`Colliding`
+//!   `:15639-15656`, ±40 px along the rotation, width 8), 923's
+//!   three-segment beam hitbox (`:15657-15683`, 510/660/800 × scale at
+//!   widths 100/60/10 × 0.7 scale) and 872's oldPos-ring hitbox
+//!   (`:15690-15709`, every 2nd of 50 entries) are ported, with the
+//!   120-entry `TrailCacheLength` ring (`ProjectileID.cs:387`) carried by
+//!   the pool's `trail_len`/`TRAIL_RING_CAP` seam (`trail_cache_length`);
 //! * the render-side slices stay with the draw work: 872/873's trail rings
 //!   (`TrailingMode` 2, cache 120/60, `ProjectileID.cs:385-387`), the
 //!   `GetAlpha`/`AI_173_GetColor` tints (`:46253-46261`, `:78999-79002`),
@@ -478,7 +466,7 @@ pub(crate) fn fairy_weapon_tick(
             let _ = rng.next_float();
             // `:46299` — the radius scale's NextFloat.
             let _ = rng.next_float();
-            // Dust.NewDust's 6 internals (Dust.cs:170-175, :190; w/h = 0 →
+            // Dust.NewDust's 6 internals (Dust.cs:177-182, :197; w/h = 0 →
             // clamped 5 → Next(1) ×2). The dust VISUALS are the pool-wide
             // skip; the draws are CONSUMED in C# order.
             let _ = rng.next_range(0, 1); // position.X
@@ -755,7 +743,7 @@ fn ai_179_lance(p: &mut Projectile, rng: &mut dyn DropRng) {
         // `:45835` — Next(3) ALWAYS drawn; the dust fires on a 0.
         if rng.next_range(0, 3) == 0 {
             // `:45837` — NewDustPerfect(Center, 267): Dust.NewDust's 6
-            // draws (w/h = 0 → clamp 5 → Next(1) ×2; Dust.cs:155-175, :190).
+            // draws (w/h = 0 → clamp 5 → Next(1) ×2; Dust.cs:162-169, 177-182, :197).
             let _ = rng.next_range(0, 1); // position.X jitter
             let _ = rng.next_range(0, 1); // position.Y jitter
             let _ = rng.next_range(-20, 21); // velocity.X
@@ -1155,12 +1143,12 @@ mod tests {
             rng.draws,
             vec![
                 "range(0,3)",     // :45835 the gate
-                "range(0,1)",     // Dust.cs:170 position.X (w clamped 5)
-                "range(0,1)",     // :171 position.Y
-                "range(-20,21)",  // :172 velocity.X
-                "range(-20,21)",  // :173 velocity.Y
-                "range(0,3)",     // :175 frame.Y
-                "range(-20,21)",  // :190 scale
+                "range(0,1)",     // Dust.cs:177 position.X (w clamped 5)
+                "range(0,1)",     // :178 position.Y
+                "range(-20,21)",  // :179 velocity.X
+                "range(-20,21)",  // :180 velocity.Y
+                "range(0,3)",     // :182 frame.Y
+                "range(-20,21)",  // :197 scale
                 "float",          // :45841 the colour lerp
             ]
         );

@@ -1,5 +1,5 @@
 //! W4-d25 (aiStyle-23) — the possessed-weapon family, `NPC.AI`'s
-//! `else if (this.aiStyle == 23)` block (`NPC.cs:25235-25312`), ported
+//! `else if (this.aiStyle == 23)` block (`NPC.cs:25403-25482`), ported
 //! 1:1 as a PURE velocity machine (code-only mode: no compiler/tests
 //! were run on this branch; the witness tests below are written, not
 //! executed).
@@ -54,7 +54,7 @@
 //!
 //! ## RNG by construction
 //!
-//! The arm draws NO `Main.rand` — `NPC.cs:25235-25312` contains no
+//! The arm draws NO `Main.rand` — `NPC.cs:25403-25482` contains no
 //! `Next`/`NextFloat`; neither does `TargetClosest` (`NPC.cs:77652-
 //! 77781`, the `npc_target.rs` port). So the fn takes no RNG parameter;
 //! the witness `the_style23_arm_draws_no_rng` pins a `UnifiedRandom`
@@ -142,7 +142,7 @@ fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandida
     &players[i]
 }
 
-/// The aiStyle-23 arm (`NPC.cs:25235-25312`), one fixed step, for one
+/// The aiStyle-23 arm (`NPC.cs:25403-25482`), one fixed step, for one
 /// of the THREE weapon types. Returns the tick's `Lighting.AddLight`
 /// payload `(tileX, tileY, [r, g, b])` (`:25239-25250`) for the
 /// wiring caller's light feed. `noGravity`/`noTileCollide` are
@@ -237,7 +237,7 @@ pub fn ai_style23(
 #[cfg(test)]
 mod tests {
     //! Witness tests — WRITTEN, NOT RUN (code-only mode). Each pins one
-    //! C# branch against its citation (`NPC.cs:25235-25312`).
+    //! C# branch against its citation (`NPC.cs:25403-25482`).
     use super::*;
     use crate::npc::NpcKind;
     use tr_core::UnifiedRandom;

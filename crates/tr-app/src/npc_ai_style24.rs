@@ -562,7 +562,7 @@ pub fn ai_style_24(
         }
     }
 
-    // :25523-25536 — the wet tail (always runs).
+    // :25693-25706 — the wet tail (always runs).
     if npc.wet {
         npc.ai[1] = 0.0;
         if npc.vy > 0.0 {
@@ -572,7 +572,7 @@ pub fn ai_style_24(
         if npc.vy < -4.0 {
             npc.vy = -4.0;
         }
-        select_target(npc, world, &cands, ctx.ticker); // :25535
+        select_target(npc, world, &cands, ctx.ticker); // :25705
     }
 
     out
@@ -948,7 +948,7 @@ mod tests {
         // fly probe (open air): 2.0 + 0.05 = 2.05 → cap 2; wet: ×0.95 =
         // 1.9, −0.5 = 1.4 (float rounding: 2f*0.95f = 1.9f).
         assert!((n.vy - 1.4).abs() < 1e-6, "vy {}", n.vy);
-        assert_eq!(n.target, 0, "the wet TargetClosest (:25535)");
+        assert_eq!(n.target, 0, "the wet TargetClosest (:25705)");
         assert_eq!(n.target_set_frame, 7, "the ticker stamp");
     }
 

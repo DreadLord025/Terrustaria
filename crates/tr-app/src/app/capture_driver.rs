@@ -85,10 +85,43 @@ impl App {
         let screen_position_x = self.camera.x - sw * 0.5;
         let screen_position_y = self.camera.y - sh * 0.5;
         let map_fullscreen = self.map.as_ref().is_some_and(|m| m.open);
+        // `PlayerInput.SetZoom_UI` (`PlayerInput.cs:2537-2540` ->
+        // `SetZoom_Scaled(1f / Main.UIScale)`, `:2579-2586`): the toolbar and
+        // settings-panel hit tests run on `(int)(raw / Main.UIScale)`
+        // (`CaptureInterface.cs:996`, `:1012`, `:821-822`).
+        let ui_mouse = self.hud_pointer();
+        // `PlayerInput.SetZoom_World` (`:2547-2551` -> `SetZoom_MouseInWorld`,
+        // `:2563-2577`): DragBounds' screen pointer is
+        // `(int)(screen/2 + (raw - screen/2) / RenderZoom)`, RenderZoom being
+        // `ForcedMinimumZoom * zoom` — the same truncation `App::mouse_world`
+        // applies before the camera add.
+        let half = screen * 0.5;
+        let zoom_scaled = half + (self.mouse_pos - half) / self.render_zoom(screen);
+        let zoom_mouse = Vec2::new(zoom_scaled.x as i32 as f32, zoom_scaled.y as i32 as f32);
+        // `PlayerInput.Triggers.Current.ToggleCameraMode` (default F4,
+        // `PlayerInput.cs:2126`) resolved through the rebindable profile row
+        // like `ViewZoomIn` (`app/mod.rs:3309-3324`).
+        let toggle_camera_mode = {
+            let binds = self
+                .ingame_options
+                .controls
+                .registry
+                .current()
+                .keys(crate::input_profiles::InputMode::Keyboard, "ToggleCameraMode")
+                .to_vec();
+            binds.iter().any(|name| {
+                crate::input_map::parse_key(name).is_some_and(|k| self.keys.contains(&k))
+            })
+        };
         let input = CaptureInput {
-            mouse_x: self.mouse_pos.x,
-            mouse_y: self.mouse_pos.y,
-            mouse_left: self.mine_down,
+            mouse_x: ui_mouse.x,
+            mouse_y: ui_mouse.y,
+            mouse_zoom_x: zoom_mouse.x,
+            mouse_zoom_y: zoom_mouse.y,
+            // `Main.mouseLeft` is the raw left trigger (`PlayerInput.cs:906`),
+            // not the controlUseItem-folded `mine_down`
+            // (`world_sim/player.rs:1345`).
+            mouse_left: self.mouse_down,
             mouse_right: self.place_down,
             // `Main.mouseLeftRelease` (`CaptureInterface.cs:984`): the C# sets
             // it to `!Main.mouseLeft` at the draw tail (`Main.cs:51905-51912`,
@@ -100,7 +133,7 @@ impl App {
             mouse_left_release: self.capture_left_release,
             mouse_world_x,
             mouse_world_y,
-            toggle_camera_mode: self.keys.contains(&winit::keyboard::KeyCode::F6),
+            toggle_camera_mode,
             map_fullscreen,
             mouse_item_empty: self.mouse_item.kind == 0,
             player_dead: self.player.as_ref().is_some_and(|p| p.dead),
@@ -422,6 +455,11 @@ impl App {
         // live powers, exactly like the frame path's `draw_sky` call.
         let flash_power: [f32; 13] =
             std::array::from_fn(|n| self.bg_flash.get_flash_power(n));
+        // `Main.caveParallax` (`Main.cs:1212`, the Parallax slider): the live
+        // value `DrawBackground` reads inside `DrawCapture` (never reset).
+        let capture_cave_parallax = crate::render::bg::cave_parallax(
+            self.settings.parallax_scroll.clamp(0, 255) as u8,
+        );
         let cw = crate::app::capture_render::CaptureWorld {
             world: &self.world,
             lookups: &mut self.lookups,
@@ -510,6 +548,8 @@ impl App {
             allow_sky_movement: self.window_focused && !self.game_paused,
             bg_style: self.bg_style,
             ug_back: &mut self.ug_back,
+            cave_parallax: capture_cave_parallax,
+            hell_black_box_bottom: &mut self.hell_black_box_bottom,
         };
         // The `captureEntities` arms' inputs (`Main.cs:56876-57017`): the
         // live entity state at the chunk render. The held item mirrors the

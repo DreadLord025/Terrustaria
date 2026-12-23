@@ -662,6 +662,7 @@ impl App {
         max_tiles_y: self.world.height as f32,
         surface_band_px: self.world.world_surface as f32 * TILE_PX + screen.y * 0.5,
         rock_band_px: self.world.rock_layer as f32 * TILE_PX + screen.y * 0.5,
+        rock_layer_px: self.world.rock_layer as f32 * TILE_PX,
         jungle_deep_band_px: (self.world.rock_layer as f32 - 50.0) * TILE_PX
             + screen.y * 0.5,
         // g67b IsItRaining fix: the town quiet-sky gate reads
@@ -877,15 +878,16 @@ impl App {
     // step: on a harness/bench `dt` far from 1/60 the old `step.tick(dt)`
     // skipped the whole `time` phase or ran it several times per traced
     // phase. One forced 1/60 step keeps exactly one `UpdateTime` per tick.
-    // `Main.UpdateTimeRate` (`Main.cs:64960`) computes `Main.dayRate` at the
-    // top of `UpdateTime`, BEFORE the day/night boundary clears a dial's
-    // fast-forward flag; the tax pump (`:64997`) reads that pre-boundary
-    // value. Capture the FULL rate here — the Journey `ModifyTimeRate`/
-    // `FreezeTime` fold included, exactly `Main.dayRate` (F3) — ahead of
-    // `advance_time_with_events`'s boundary cross, otherwise a fast-forward
-    // crossing tick clears the flag first and the pump would add 1 instead of
-    // 60 (B9).
+    // `Main.UpdateTimeRate` (`Main.cs:6482`, called from `UpdateTime` at
+    // `:66797`) computes `Main.dayRate` at the top of `UpdateTime`, BEFORE the
+    // day/night boundary clears a dial's fast-forward flag; the tax pump
+    // (`:66833-66841`) reads that pre-boundary value. Capture the FULL rate
+    // here — the Journey `ModifyTimeRate`/ `FreezeTime` fold included, exactly
+    // `Main.dayRate` (F3) — ahead of `advance_time_with_events`'s boundary
+    // cross, otherwise a fast-forward crossing tick clears the flag first and
+    // the pump would add 1 instead of 60 (B9).
     let tax_day_rate = crate::world_sim::weather::weather_day_rate(self);
+    let is_host = matches!(self.net, crate::app::NetRole::Host(_));
     // `FixedStepper::tick` borrows `self.time_step` for the call while the
     // tick body needs the whole `App`; move the accumulator out and restore
     // it below — the documented `player_step` pattern
@@ -896,7 +898,7 @@ impl App {
     );
     step.tick(1.0 / 60.0, |s| {
         crate::world_sim::weather::update_world_time(self, s);
-        // `CreditsRollEvent.UpdateTime` (`Main.cs:64968` →
+        // `CreditsRollEvent.UpdateTime` (called at `Main.cs:66805` →
         // `CreditsRollEvent.cs:35-38`): one decrement per UpdateTime call,
         // independent of the day rate — the C# runs UpdateTime even while
         // the creative freeze holds `Main.time` (dayRate 0), so the tick
@@ -905,52 +907,64 @@ impl App {
         // a20-s10-3 — `Main.cs:66825-66841`: `NPC.MoonLordCountdown--` (with
         // the 398 `SpawnOnPlayer` on the last tick) and the tax pump run
         // after the event block and BEFORE the `UpdateTime_StartDay` /
-        // `_StartNight` boundary functions (`:66980`/`:66992`). Neither reads
+        // `_StartNight` boundary functions (`:67206`/`:67051`). Neither reads
         // the clock (the countdown is its own counter; the pump takes the
         // pre-boundary `Main.dayRate` snapshot), so they sit here, ahead of
         // the time add and the boundary rolls, instead of after the whole
-        // advance.
+        // advance. The tax pump is `netMode != 2` (`:66833`), i.e. a
+        // multiplayer host never runs it.
         crate::world_sim::lunar::update_moon_lord_countdown(self);
-        crate::world_sim::clock::update_taxes(&mut self.world, tax_day_rate);
+        crate::world_sim::clock::update_taxes_for(
+            &mut self.world,
+            tax_day_rate,
+            is_host,
+            false,
+        );
         if !crate::env::day_pinned() {
             // `FreezeTime`/`ModifyTimeRate` (`CreativePowers.cs:861-1000`/
             // `:1441`): the powers' multiplier folds into the clock tick
             // (the freeze stops the advance entirely). `Main.UpdateTimeRate`
             // returns 60 for a dial fast-forward BEFORE it reads the powers
-            // (`Main.cs:6201-6206`), so the slider/FreezeTime must not multiply
+            // (`Main.cs:6484-6488`), so the slider/FreezeTime must not multiply
             // the fast-forward (`60 × rate`, F3): use a neutral 1.0 there.
             let rate = if self.world.is_fast_forwarding() {
                 1.0
             } else {
                 self.creative_powers.time_rate()
             };
-            if rate > 0.0 {
-                // The dawn/dusk event rolls ride the clock's own named
-                // stream (`Main.SwapRandom("UpdateTime")`, `Main.cs:17795`)
-                // inside `advance_time_with_events`, which also fires the
-                // phase-boundary achievements and flag clears
-                // (`Main.cs:65242-65246`, `:65383-65387`, `:65415`).
-                let any_over_120 = self.player.as_ref().is_some_and(|p| p.max_hp > 120);
-                let (blood_moon, eclipse, boss_events) =
-                    advance_time_with_events(self, s * rate, any_over_120);
-                // The `UpdateTime_StartNight` natural-roll lines land before the
-                // blood-moon row (`Main.cs:65282`/`:65303-65326`, `:65353`).
-                crate::world_sim::clock::broadcast_night_boss_events(self, boss_events);
-                crate::world_sim::clock::spawn_pending_night_bosses(self);
-                if blood_moon {
-                    crate::chat::broadcast_death_text(
-                        &mut self.chat,
-                        &crate::lang::text("LegacyMisc.8"),
-                        crate::chat::COLOR_WORLD,
-                    );
-                }
-                if eclipse {
-                    crate::world_sim::clock::broadcast_eclipse_start(self);
-                }
+            // `Main.UpdateTime` (`Main.cs:66658`) has no `dayRate == 0` early
+            // exit: with FreezeTime (`dayRate = 0`, `:6498-6502`) the add is a
+            // no-op (`s * rate == 0` quantizes to 0 ticks in `post_add_time`)
+            // but the post-add day/night statements still run every tick
+            // (`:66984-66995`: day clears `spawnHardBoss`/`spawnEye`/
+            // `bloodMoon` + `stopMoonEvent`; night spawns pending EoC/mechs
+            // at `:66903-66958`). Run the block for every rate.
+            // The dawn/dusk event rolls ride the clock's own named
+            // stream (`Main.SwapRandom("UpdateTime")`, `Main.cs:18075`)
+            // inside `advance_time_with_events`, which also fires the
+            // phase-boundary achievements and flag clears
+            // (`UpdateTime_StartNight` `:67051` / `UpdateTime_StartDay`
+            // `:67206`).
+            let any_over_120 = self.player.as_ref().is_some_and(|p| p.max_hp > 120);
+            let (blood_moon, eclipse, boss_events) =
+                advance_time_with_events(self, s * rate, any_over_120);
+            // The `UpdateTime_StartNight` natural-roll lines land before the
+            // blood-moon row (`Main.cs:65282`/`:65303-65326`, `:65353`).
+            crate::world_sim::clock::broadcast_night_boss_events(self, boss_events);
+            crate::world_sim::clock::spawn_pending_night_bosses(self);
+            if blood_moon {
+                crate::chat::broadcast_death_text(
+                    &mut self.chat,
+                    &crate::lang::text("LegacyMisc.8"),
+                    crate::chat::COLOR_WORLD,
+                );
+            }
+            if eclipse {
+                crate::world_sim::clock::broadcast_eclipse_start(self);
             }
         }
-        // F-07: `Main.UpdateTime`'s Moon-Lord countdown (`:64973-64994`, the
-        // boss spawn + shake) and tax pump (`:64995-65003`) run ABOVE the
+        // F-07: `Main.UpdateTime`'s Moon-Lord countdown (`:66825-66832`, the
+        // boss spawn + shake) and tax pump (`:66833-66841`) run ABOVE the
         // add at their C# slot relative to the boundary functions
         // (a20-s10-3) — neither reads clock state, the pump keeps the
         // pre-boundary `Main.dayRate` snapshot taken at the tick head.
@@ -1711,9 +1725,11 @@ impl App {
     /// branch's own, unchanged.
     pub(super) fn update_world_frame(&mut self, dt: f32, screen: Vec2) {
         // `DoUpdate_HandleChat` (`Main.cs:17159`) runs before the
-        // `CanPauseGame` return (`:17194-17199`): the scroll poll, the
-        // Backspace repeat machine and the blinker keep ticking under an
-        // auto-pause (F8). The container decay stays in `chat_phase`.
+        // `CanPauseGame` return (`:17194-17199`): the scroll poll and the
+        // Backspace repeat machine keep ticking under an auto-pause (F8).
+        // The chat blinker rides the draw (`DrawPlayerChat`, `Main.cs:
+        // 42017-42031`), not this update. The container decay stays in
+        // `chat_phase`.
         self.chat.input_tick();
         // `RemadeChatMonitor.DrawChat`'s hover/click tail (`:98-107`): the
         // chat snippet under the pointer sets mouseInterface / HoverItem and

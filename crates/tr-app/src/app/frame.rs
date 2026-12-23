@@ -344,8 +344,13 @@ impl App {
         // single-player with Autosave on world-saves every 600 s (the toon
         // rides along for single-player only); otherwise the stopwatch is
         // stopped (`:20047-20050`) and its elapsed time is PRESERVED, not
-        // reset. The capture gate (`:16886-16890`) sits before the call and
-        // the `gameMenu` check (`!gameMenu`, `:20019`/`:20031`) freezes it on
+        // reset. In C# Host & Play the human player's process is itself a
+        // `netMode == 1` client (`Main.HostAndPlay` → `StartTcpClient`,
+        // `Netplay.cs:707`), so it keeps the 300 s toon cadence while the
+        // separate server process world-saves every 600 s; `NetRole::Host`
+        // folds both roles, so it runs both cadences here (c3628). The
+        // capture gate (`:16886-16890`) sits before the call and the
+        // `gameMenu` check (`!gameMenu`, `:20019`/`:20031`) freezes it on
         // menu/front frames.
         // PARTIAL (c0113/a13-110): `autosave` still accumulates the accepted
         // fixed tick `dt` instead of a wall-clock `saveTime` Stopwatch, and
@@ -357,16 +362,31 @@ impl App {
             let host = matches!(self.net, crate::app::NetRole::Host(_));
             let interval: f32 = if client { 300.0 } else { 600.0 };
             if client || host || self.settings.auto_save {
+                let before = self.autosave;
                 self.autosave += dt;
-                if self.autosave >= interval {
+                if host {
+                    // Local client toon save every 300 s (`Main.cs:20019-20029`)
+                    // + in-process server world save every 600 s
+                    // (`:20031-20045`). The toon half only applies when a local
+                    // player is present (the dedicated server process skips it).
+                    let local = self.player.is_some();
+                    if self.autosave >= 600.0 {
+                        self.autosave = 0.0;
+                        if local {
+                            self.save_toon();
+                        }
+                        self.save_world();
+                    } else if local && self.autosave >= 300.0 && before < 300.0 {
+                        self.save_toon();
+                    }
+                } else if self.autosave >= interval {
                     self.autosave = 0.0;
                     if client {
                         self.save_toon();
                     } else {
-                        // `WorldGen.saveAndPlay` (`:20044`): the non-host arm
-                        // drains the toon trio inside `save_world`
-                        // (`saveglue.rs`, `:298-303`); the host saves the
-                        // world only (`netMode == 2` skips the toon save).
+                        // `WorldGen.saveAndPlay` (`:20044`): the single-player
+                        // arm drains the toon trio inside `save_world`
+                        // (`saveglue.rs`, `:298-303`).
                         self.save_world();
                     }
                 }
@@ -988,6 +1008,18 @@ impl App {
             self.cursor_item_icon_push = 0;
         }
         let focus_paused = self.frame_focus_pause();
+        // `Main.cs:17437-17440`: `if (++timeForVisualEffects >= 216000.0)
+        // timeForVisualEffects = 0.0;` sits after the capture gate
+        // (`Main.cs:17161-17165`) and the focus-pause return
+        // (`:17402-17413`), before the `gameMenu` return (`:17441`), so it
+        // advances once per accepted non-paused update (menus included) and
+        // freezes while focus-paused.
+        if !self.capture.is_capturing() && !focus_paused {
+            self.time_for_visuals += 1.0;
+            if self.time_for_visuals >= 216000.0 {
+                self.time_for_visuals = 0.0;
+            }
+        }
         // S1-B-8 — the in-world branch (`DoUpdateInWorld`'s port): one fn
         // per phase, in the C#'s order — see `frame/world.rs`.
         // a13-mod-05-2: the in-game chest/sign rename is a `Main.InGameUI`

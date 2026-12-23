@@ -623,13 +623,13 @@ fn death_bursts(
     disco: [u8; 3],
 ) {
     match s.kind {
-        // `:76170-76177` — the 17: 5 plain dust-0 (no explicit draw).
+        // `:77814-77821` — the 17: 5 plain dust-0 (no explicit draw).
         17 => plain_burst(s, dust, rng, ctx, world, 5, 0, 0.0, 0.0, 0, Color::default(), 1.0, None, false),
-        // `:76178-76186` — the 31/42: 5 dust-32, velocity ×0.6.
+        // `:77822-77831` — the 31/42: 5 dust-32, velocity ×0.6.
         31 | 42 => plain_burst(s, dust, rng, ctx, world, 5, 32, 0.0, 0.0, 0, Color::default(), 1.0, Some(0.6), false),
-        // `:76214-76222` — the 39: 5 dust-38, velocity ×0.6.
+        // `:77861-77870` — the 39: 5 dust-38, velocity ×0.6.
         39 => plain_burst(s, dust, rng, ctx, world, 5, 38, 0.0, 0.0, 0, Color::default(), 1.0, Some(0.6), false),
-        // `:76223-76231` — the 71: 5 dust-53, velocity ×0.6.
+        // `:77871-77880` — the 71: 5 dust-53, velocity ×0.6.
         71 => plain_burst(s, dust, rng, ctx, world, 5, 53, 0.0, 0.0, 0, Color::default(), 1.0, Some(0.6), false),
         // `:76232-76240` — the 179: 5 dust-149, velocity ×0.6.
         179 => plain_burst(s, dust, rng, ctx, world, 5, 149, 0.0, 0.0, 0, Color::default(), 1.0, Some(0.6), false),

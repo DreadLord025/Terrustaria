@@ -204,6 +204,9 @@
 use crate::npc::{HostileShotAi, Npc};
 use crate::npc_ai_style37::rotated_by;
 use crate::npc_target::{target_closest, TargetCandidate};
+use glam::Vec2;
+use tr_core::gore::GorePool;
+use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::unified_random::UnifiedRandom;
 use tr_core::World;
 
@@ -521,7 +524,11 @@ pub fn style83_step(
     type_of: &dyn Fn(&Npc) -> i32,
     just_hit: bool,
     ticker: u64,
+    net_mode: i32,
     rng: &mut UnifiedRandom,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    gore: &mut GorePool,
 ) -> Style83Out {
     let mut out = Style83Out::default();
     let (cx, cy) = npcs[me].center();
@@ -568,15 +575,18 @@ pub fn style83_step(
             }
         }
         // `:37192-37202` — the devotee release. WIRING GUARD (the d31
-        // wiring wave): a 0 link is an INACTIVE slot in the port (the
+        // wiring wave): a 0 link is an UNRESOLVED link in the port (the
         // vec culls the dead; the uid pre-pass writes 0 for a missing
-        // ritual NPC). The C#'s writes to an inactive slot are
-        // unobservable (`SetDefaults` resets on reuse, `NPC.cs:81747`)
-        // — skipping them is behaviour-identical; `TargetClosest` on
-        // an inactive NPC never runs in the C# either (the slot's
-        // `active` gate is the update loop's, the release writes land
-        // on a corpse). Valid links keep the verbatim body.
-        if npcs[me].local_ai[0] == 1.0 {
+        // ritual NPC). This skip is a PORT-ONLY guard for deferred/culled
+        // links, not C# parity: C# writes the links synchronously as
+        // `num1240 + 1` (`:37181`/`:37186`, always >= 1) and indexes
+        // `Main.npc[(int)link - 1]` with no active/bounds gate
+        // (`:37197`/`:37199`/`:37200`/`:37209`), so a 0 link there would
+        // throw IndexOutOfRangeException (`Main.npc[-1]`); the C# release
+        // block also calls `TargetClosest()` with no active gate
+        // (`:37200`). Valid links keep the verbatim body.
+        // `:37192` — `Main.netMode != 1`: the release is server/SP only.
+        if npcs[me].local_ai[0] == 1.0 && net_mode != 1 {
             npcs[me].local_ai[0] = 2.0;
             for k in 0..2 {
                 let d = npcs[me].local_ai[k + 1] as usize;
@@ -603,8 +613,8 @@ pub fn style83_step(
                 }
             }
         }
-        // `:37204-37244` — the boss summon.
-        if npcs[me].ai[0] != -1.0 && !spawned_this_tick {
+        // `:37204-37244` — the boss summon (`:37204` netMode != 1 gate).
+        if npcs[me].ai[0] != -1.0 && !spawned_this_tick && net_mode != 1 {
             let mut flag94 = true;
             for k in 0..2 {
                 // WIRING GUARD (the release block's note): a 0 link is
@@ -705,52 +715,53 @@ pub fn style83_step(
                 // — 4 draws × 6 = 24 draws — on this stream. Burn them
                 // here so the volley below starts where the C# stream does
                 // (the port's death pass replays the lane at the tick tail,
-                // long after the volley). The counter then drops to 300 so
-                // that replay's `dmg == 9999.0` gate (`death_hit_effect_dispatch`
-                // keys it off `ai[3] > 300`, `world_sim/npcs.rs:2931`) stays
-                // shut — no second draw pair, no double gores. The six
-                // 728-733 gore SPRITES are the documented cosmetic HitEffect
-                // skip (the style73 precedent). c1130 DEVIATION: the C# value
-                // here is 301, the port keeps 300 (module header; the gate
-                // above is load-bearing until `death_hit_effect_dispatch`
-                // grows a dedicated flag instead of reading `ai[3]`).
+                // long after the volley). The six 728-733 gore SPRITES are
+                // the documented cosmetic HitEffect skip (the style73
+                // precedent). c11400/c11401: the C# value `ai[3] == 301` is
+                // kept verbatim; the tick-tail replay is suppressed through
+                // the dedicated latch `hit_effect_inline_done` instead of the
+                // old `ai[3] = 300.0` counter hack (`death_hit_effect_dispatch`).
                 for _ in 0..6 {
                     let _ = rotated_by_random(0.0, 1.0, 6.2831854820251465, rng);
                     let _ = rng.next_range(10, 31);
                     let _ = rng.next_range(-20, 21);
                 }
-                // c1130 — deviation: C# `ai[3]` stays 301 (`:37248` ++ before
-                // the `:37249` test, never reset); the port drops it to 300 to
-                // keep the death-pass 9999 replay shut (see comment above).
-                npcs[me].ai[3] = 300.0;
-                // `:37256-37262` — the six ring particles.
-                for _ in 0..6 {
-                    ring_particle(&mut out, (cx, cy), 30.0, boss_center, rng);
-                }
-                // `:37264-37275` — the twenty gated launches.
-                for _ in 0..20 {
-                    if rng.next_max(2) != 0 {
-                        let speed = 3.0f32 + rng.next_float() * 6.0f32;
-                        let (sx, sy) =
-                            rotated_by_random(0.0, 1.0, 6.2831854820251465, rng);
-                        // `:37272` — the radius draw AFTER the spin.
-                        let radius = rng.next_float() * 45.0f32 + 45.0f32;
-                        let tx = cx + sx * radius;
-                        let ty = cy + sy * radius + 20.0;
-                        out.shots.push(HostileShotAi {
-                            kind: 526,
-                            x: cx + sx * 30.0,
-                            y: cy + sy * 30.0,
-                            vx: sx * speed,
-                            vy: -20.0,
-                            damage: 0,
-                            ai0: tx,
-                            ai1: ty,
-                            scale: None,
-                        });
+                npcs[me].hit_effect_inline_done = true;
+                // `:37254` — `if (Main.netMode != 1)`: the volley is
+                // server/single-player only (a client runs no volley draws).
+                if net_mode != 1 {
+                    // `:37256-37262` — the six ring particles.
+                    for _ in 0..6 {
+                        ring_particle(&mut out, (cx, cy), 30.0, boss_center, rng);
+                    }
+                    // `:37264-37275` — the twenty gated launches.
+                    for _ in 0..20 {
+                        if rng.next_max(2) != 0 {
+                            let speed = 3.0f32 + rng.next_float() * 6.0f32;
+                            let (sx, sy) =
+                                rotated_by_random(0.0, 1.0, 6.2831854820251465, rng);
+                            // `:37272` — the radius draw AFTER the spin.
+                            let radius = rng.next_float() * 45.0f32 + 45.0f32;
+                            let tx = cx + sx * radius;
+                            let ty = cy + sy * radius + 20.0;
+                            out.shots.push(HostileShotAi {
+                                kind: 526,
+                                x: cx + sx * 30.0,
+                                y: cy + sy * 30.0,
+                                vx: sx * speed,
+                                vy: -20.0,
+                                damage: 0,
+                                ai0: tx,
+                                ai1: ty,
+                                scale: None,
+                            });
+                        }
                     }
                 }
-            } else if npcs[me].ai[3] % 10.0 == 1.0 && npcs[me].ai[3] > 120.0 {
+            } else if npcs[me].ai[3] % 10.0 == 1.0
+                && npcs[me].ai[3] > 120.0
+                && net_mode != 1
+            {
                 // `:37278-37285` — the trickle.
                 ring_particle(&mut out, (cx, cy), 25.0, boss_center, rng);
             }

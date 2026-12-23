@@ -3,7 +3,7 @@
 //! aiStyle-21 round.
 //!
 //! The family has ONE vanilla member: type 72, `NPCID.BlazingWheel`
-//! (`ID/NPCID.cs:10821`, `SetDefaults` row `NPC.cs:9754-9771`). The sibling
+//! (`ID/NPCID.cs:11215`, `SetDefaults` row `NPC.cs:9754-9771`). The sibling
 //! arm `aiStyle == 22` (the Poltergeist family, `NPC.cs:24818+`) is NOT
 //! touched by this module.
 //!
@@ -39,7 +39,7 @@
 //! `Lighting.AddLight` funnel (`Lighting.cs:161-167`). The nearest wheel
 //! `Next` — `GetStackForSlimeItemDrop` case 72's `Next(20, 100)`
 //! (`NPC.cs:80754-80756`) — is keyed on **ItemID** 72 (SilverCoin,
-//! `ID/ItemID.cs:1827`), a loot-stack helper with no caller in the
+//! `ID/ItemID.cs:1688`), a loot-stack helper with no caller in the
 //! decompile, unreachable from this AI. So none of these functions takes an
 //! RNG parameter; the witness test
 //! `the_style21_arm_draws_no_rng` pins a `UnifiedRandom` state across the

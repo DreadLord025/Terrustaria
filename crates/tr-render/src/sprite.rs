@@ -390,6 +390,9 @@ pub struct SpriteRenderer {
     /// The minimap `map`/`map_back` ranges ride `ui_scale` too (its frame is
     /// UI); the fullscreen map does not.
     map_uses_ui_scale: bool,
+    /// c1710: while set, `push_ui_*` / `push_map_sprite` route the style-2
+    /// overlay pushes into the pre-`fx` `overlay_map` / `overlay_ui` ranges.
+    overlay_target: bool,
     /// `Main.drawToScreen` (`Main.cs:63436-63443` = `Lighting.UpdateEveryFrame`):
     /// selects [`default_sampler`] for the `world`/`fx` ranges — `LinearClamp`
     /// when true, the frozen `PointClamp` when false (the default). Set via
@@ -635,6 +638,8 @@ pub(crate) fn anisotropic_clamp_sampler_descriptor() -> wgpu::SamplerDescriptor<
 enum SpriteRange {
     Back,
     World,
+    OverlayMap,
+    OverlayUi,
     Fx,
     MapBack,
     Map,
@@ -642,9 +647,11 @@ enum SpriteRange {
 }
 
 /// `begin_frame` clears every range.
-const FRAME_CLEARED: [SpriteRange; 6] = [
+const FRAME_CLEARED: [SpriteRange; 8] = [
     SpriteRange::Back,
     SpriteRange::World,
+    SpriteRange::OverlayMap,
+    SpriteRange::OverlayUi,
     SpriteRange::Fx,
     SpriteRange::MapBack,
     SpriteRange::Map,
@@ -653,8 +660,10 @@ const FRAME_CLEARED: [SpriteRange; 6] = [
 
 /// `begin_frame_keep_world` clears everything but `world` (the G6 retained
 /// range). Per-frame content must therefore go to `fx`/`ui`, never `world`.
-const KEEP_WORLD_CLEARED: [SpriteRange; 5] = [
+const KEEP_WORLD_CLEARED: [SpriteRange; 7] = [
     SpriteRange::Back,
+    SpriteRange::OverlayMap,
+    SpriteRange::OverlayUi,
     SpriteRange::Fx,
     SpriteRange::MapBack,
     SpriteRange::Map,
@@ -1081,6 +1090,7 @@ impl SpriteRenderer {
             ui_scale: 1.0,
             clip_scale: 1.0,
             map_uses_ui_scale: false,
+            overlay_target: false,
             draw_to_screen: false,
             dye_table,
             screen_override: None,
@@ -1089,6 +1099,8 @@ impl SpriteRenderer {
             capacity,
             back: Vec::with_capacity(1024),
             world: Vec::with_capacity(64 * 1024),
+            overlay_map: Vec::with_capacity(8),
+            overlay_ui: Vec::with_capacity(512),
             fx: Vec::with_capacity(2048),
             map_back: Vec::with_capacity(64),
             map: Vec::with_capacity(8),
@@ -1718,7 +1730,7 @@ impl SpriteRenderer {
             pos[1] + origin[1] - (origin[0] * s + origin[1] * c),
         ];
         let (layer, uv0, uv1) = self.atlas_sample(uv);
-        self.ui.push(SpriteInstance {
+        let inst = SpriteInstance {
             pos: tl,
             size,
             uv0,
@@ -1732,7 +1744,8 @@ impl SpriteRenderer {
             blend: blend as u32,
             corners: [color; 4],
             sort: [0, 0],
-        });
+        };
+        self.push_ui_instance(inst);
     }
 
     /// Uploads the dye uniform table (`dye::dye_params()`'s rows on the
@@ -1832,7 +1845,7 @@ impl SpriteRenderer {
         rot: f32,
     ) {
         let (layer, uv0, uv1) = self.atlas_sample(uv);
-        self.ui.push(SpriteInstance {
+        let inst = SpriteInstance {
             pos,
             size,
             uv0,
@@ -1846,7 +1859,8 @@ impl SpriteRenderer {
             blend: 0,
             corners: [color; 4],
             sort: [0, 0],
-        });
+        };
+        self.push_ui_instance(inst);
     }
 
     /// Screen-space world-effect sprite (rain, snow, sand dust, leaf gores):
@@ -1869,6 +1883,36 @@ impl SpriteRenderer {
             rot,
             paint: 0.0,
             dye: 0,
+            layer,
+            clip: self.clip.current(),
+            blend: 0,
+            corners: [color; 4],
+            sort: [0, 0],
+        });
+    }
+
+    /// `push_fx_sprite_rot` with a dye slot: the fx-range analogue of
+    /// [`Self::push_sprite_dye`] (the TE display-doll / hat-rack layers draw
+    /// in the per-frame `fx` range but carry `DrawData.shader`).
+    pub fn push_fx_sprite_dye(
+        &mut self,
+        pos: [f32; 2],
+        size: [f32; 2],
+        uv: [f32; 4],
+        color: [f32; 4],
+        rot: f32,
+        dye: u32,
+    ) {
+        let (layer, uv0, uv1) = self.atlas_sample(uv);
+        self.fx.push(SpriteInstance {
+            pos,
+            size,
+            uv0,
+            uv1,
+            color,
+            rot,
+            paint: 0.0,
+            dye,
             layer,
             clip: self.clip.current(),
             blend: 0,
@@ -1928,7 +1972,7 @@ impl SpriteRenderer {
     /// Solid-colour rectangle in screen space (debug UI).
     pub fn push_ui_rect(&mut self, pos: [f32; 2], size: [f32; 2], color: [f32; 4]) {
         let (layer, uv0, uv1) = self.atlas_sample(self.white_uv);
-        self.ui.push(SpriteInstance {
+        let inst = SpriteInstance {
             pos,
             size,
             uv0,
@@ -1942,13 +1986,14 @@ impl SpriteRenderer {
             blend: 0,
             corners: [color; 4],
             sort: [0, 0],
-        });
+        };
+        self.push_ui_instance(inst);
     }
 
     /// Textured sprite in screen space (hotbar icons).
     pub fn push_ui_sprite(&mut self, pos: [f32; 2], size: [f32; 2], uv: [f32; 4], color: [f32; 4]) {
         let (layer, uv0, uv1) = self.atlas_sample(uv);
-        self.ui.push(SpriteInstance {
+        let inst = SpriteInstance {
             pos,
             size,
             uv0,
@@ -1962,7 +2007,8 @@ impl SpriteRenderer {
             blend: 0,
             corners: [color; 4],
             sort: [0, 0],
-        });
+        };
+        self.push_ui_instance(inst);
     }
 
     /// One `DynamicSpriteFont` glyph in screen space: `uv` addresses the packed
@@ -2031,7 +2077,7 @@ impl SpriteRenderer {
         uv: [f32; 4],
         color: [f32; 4],
     ) {
-        self.map.push(SpriteInstance {
+        let inst = SpriteInstance {
             pos,
             size,
             uv0: [uv[0], uv[1]],
@@ -2045,7 +2091,12 @@ impl SpriteRenderer {
             blend: 0,
             corners: [color; 4],
             sort: [0, 0],
-        });
+        };
+        if self.overlay_target {
+            self.overlay_map.push(inst);
+        } else {
+            self.map.push(inst);
+        }
     }
 
     /// Draws text in screen space (top-left origin, 8x8 glyphs scaled by `scale`).
@@ -2127,6 +2178,8 @@ impl SpriteRenderer {
             match range {
                 SpriteRange::Back => self.back.clear(),
                 SpriteRange::World => self.world.clear(),
+                SpriteRange::OverlayMap => self.overlay_map.clear(),
+                SpriteRange::OverlayUi => self.overlay_ui.clear(),
                 SpriteRange::Fx => self.fx.clear(),
                 SpriteRange::MapBack => self.map_back.clear(),
                 SpriteRange::Map => self.map.clear(),
@@ -2214,6 +2267,26 @@ impl SpriteRenderer {
     /// `UIScale` transform as its UI frame.
     pub fn set_map_ui_scale(&mut self, scaled: bool) {
         self.map_uses_ui_scale = scaled;
+    }
+
+    /// c1710: route the style-2 map overlay pushes (`draw_overlay`'s map
+    /// quad and the map-layer / revenge / misc / NPC / player icon sprites)
+    /// into the `overlay_map` / `overlay_ui` ranges drawn between `world`
+    /// and `fx` (C# `DrawMap` at `Main.cs:63940` runs before
+    /// `DrawProjectiles` :63956 and the other DoDraw fx passes). Turn it
+    /// off right after the style-2 arm.
+    pub fn set_overlay_target(&mut self, on: bool) {
+        self.overlay_target = on;
+    }
+
+    /// c1710: push a UI-range atlas instance to `overlay_ui` while the
+    /// style-2 overlay target is armed, else to `ui`.
+    fn push_ui_instance(&mut self, inst: SpriteInstance) {
+        if self.overlay_target {
+            self.overlay_ui.push(inst);
+        } else {
+            self.ui.push(inst);
+        }
     }
 
     /// F148 c3444: `Main.drawToScreen` (`Main.cs:63436-63443` =
@@ -2341,9 +2414,15 @@ impl SpriteRenderer {
     ) -> RenderStats {
         let back = std::mem::take(&mut self.back);
         let fx = std::mem::take(&mut self.fx);
+        // c1710: the style-2 overlay ranges belong to neither the sky target
+        // nor a world-layer target; parked here like back/fx.
+        let overlay_map = std::mem::take(&mut self.overlay_map);
+        let overlay_ui = std::mem::take(&mut self.overlay_ui);
         let stats = self.draw_ranges(gpu, view, camera, zoom, time, clear, true, false);
         self.back = back;
         self.fx = fx;
+        self.overlay_map = overlay_map;
+        self.overlay_ui = overlay_ui;
         stats
     }
 
@@ -2364,9 +2443,13 @@ impl SpriteRenderer {
     ) -> RenderStats {
         let world = std::mem::take(&mut self.world);
         let fx = std::mem::take(&mut self.fx);
+        let overlay_map = std::mem::take(&mut self.overlay_map);
+        let overlay_ui = std::mem::take(&mut self.overlay_ui);
         let stats = self.draw_ranges(gpu, view, camera, zoom, time, clear, true, false);
         self.world = world;
         self.fx = fx;
+        self.overlay_map = overlay_map;
+        self.overlay_ui = overlay_ui;
         stats
     }
 
@@ -2478,6 +2561,8 @@ impl SpriteRenderer {
 
         let total = self.back.len()
             + self.world.len()
+            + self.overlay_map.len()
+            + self.overlay_ui.len()
             + self.fx.len()
             + self.map_back.len()
             + self.map.len()
@@ -2490,6 +2575,8 @@ impl SpriteRenderer {
             [
                 self.back.len(),
                 self.world.len(),
+                self.overlay_map.len(),
+                self.overlay_ui.len(),
                 self.fx.len(),
                 self.map_back.len(),
                 self.map.len(),
@@ -2534,6 +2621,8 @@ impl SpriteRenderer {
         // world range is safe to re-run.
         reorder_layered(&mut self.back);
         reorder_layered(&mut self.world);
+        reorder_layered(&mut self.overlay_map);
+        reorder_layered(&mut self.overlay_ui);
         reorder_layered(&mut self.fx);
         reorder_layered(&mut self.map_back);
         reorder_layered(&mut self.map);
@@ -2551,6 +2640,8 @@ impl SpriteRenderer {
         let buffer = &self.instances[idx];
         let back_bytes = std::mem::size_of_val(self.back.as_slice());
         let world_bytes = std::mem::size_of_val(self.world.as_slice());
+        let overlay_map_bytes = std::mem::size_of_val(self.overlay_map.as_slice());
+        let overlay_ui_bytes = std::mem::size_of_val(self.overlay_ui.as_slice());
         let fx_bytes = std::mem::size_of_val(self.fx.as_slice());
         let map_back_bytes = std::mem::size_of_val(self.map_back.as_slice());
         let map_bytes = std::mem::size_of_val(self.map.as_slice());
@@ -2565,10 +2656,28 @@ impl SpriteRenderer {
                 .write_buffer(buffer, back_bytes as u64, bytemuck::cast_slice(&self.world));
             uploaded += world_bytes as u64;
         }
-        if world_half && !self.fx.is_empty() {
+        // c1710: the style-2 map overlay batch (map quad then its icons),
+        // laid out between `world` and `fx`.
+        if world_half && !self.overlay_map.is_empty() {
             gpu.queue.write_buffer(
                 buffer,
                 (back_bytes + world_bytes) as u64,
+                bytemuck::cast_slice(&self.overlay_map),
+            );
+            uploaded += overlay_map_bytes as u64;
+        }
+        if world_half && !self.overlay_ui.is_empty() {
+            gpu.queue.write_buffer(
+                buffer,
+                (back_bytes + world_bytes + overlay_map_bytes) as u64,
+                bytemuck::cast_slice(&self.overlay_ui),
+            );
+            uploaded += overlay_ui_bytes as u64;
+        }
+        if world_half && !self.fx.is_empty() {
+            gpu.queue.write_buffer(
+                buffer,
+                (back_bytes + world_bytes + overlay_map_bytes + overlay_ui_bytes) as u64,
                 bytemuck::cast_slice(&self.fx),
             );
             uploaded += fx_bytes as u64;
@@ -2576,7 +2685,11 @@ impl SpriteRenderer {
         if ui_half && !self.map_back.is_empty() {
             gpu.queue.write_buffer(
                 buffer,
-                (back_bytes + world_bytes + fx_bytes) as u64,
+                (back_bytes
+                    + world_bytes
+                    + overlay_map_bytes
+                    + overlay_ui_bytes
+                    + fx_bytes) as u64,
                 bytemuck::cast_slice(&self.map_back),
             );
             uploaded += map_back_bytes as u64;
@@ -2584,7 +2697,12 @@ impl SpriteRenderer {
         if ui_half && !self.map.is_empty() {
             gpu.queue.write_buffer(
                 buffer,
-                (back_bytes + world_bytes + fx_bytes + map_back_bytes) as u64,
+                (back_bytes
+                    + world_bytes
+                    + overlay_map_bytes
+                    + overlay_ui_bytes
+                    + fx_bytes
+                    + map_back_bytes) as u64,
                 bytemuck::cast_slice(&self.map),
             );
             uploaded += map_bytes as u64;
@@ -2592,7 +2710,13 @@ impl SpriteRenderer {
         if ui_half && !self.ui.is_empty() {
             gpu.queue.write_buffer(
                 buffer,
-                (back_bytes + world_bytes + fx_bytes + map_back_bytes + map_bytes) as u64,
+                (back_bytes
+                    + world_bytes
+                    + overlay_map_bytes
+                    + overlay_ui_bytes
+                    + fx_bytes
+                    + map_back_bytes
+                    + map_bytes) as u64,
                 bytemuck::cast_slice(&self.ui),
             );
             uploaded += std::mem::size_of_val(self.ui.as_slice()) as u64;
@@ -2643,15 +2767,47 @@ impl SpriteRenderer {
                 pass.set_bind_group(0, &self.bind_world[sampler_index], &[]);
                 stats.draw_calls += draw_blend_runs(&mut pass, &self.pipelines, &self.world, start);
             }
+            // c1710: the style-2 map overlay batch — the map-texture quad
+            // (`overlay_map`, C# `MapRenderer.DrawMap` at `Main.cs:57127`
+            // called from `DrawMap` :63940) then its icon sprites
+            // (`overlay_ui`), between `world` and `fx` so projectiles, rain,
+            // gore, dust, wires, inferno rings, shield, lens flare and screen
+            // darkness paint OVER it like the source.
+            if world_half && !self.overlay_map.is_empty() {
+                let start = (self.back.len() + self.world.len()) as u32;
+                let bind_map = if self.map_uses_ui_scale {
+                    self.bind_map_scaled.as_ref().or(self.bind_map.as_ref())
+                } else {
+                    self.bind_map.as_ref()
+                };
+                if let Some(bind_map) = bind_map {
+                    pass.set_bind_group(0, bind_map, &[]);
+                    stats.draw_calls +=
+                        draw_blend_runs(&mut pass, &self.pipelines, &self.overlay_map, start);
+                }
+            }
+            if world_half && !self.overlay_ui.is_empty() {
+                let start = (self.back.len() + self.world.len() + self.overlay_map.len()) as u32;
+                pass.set_bind_group(0, &self.bind_ui_scaled, &[]);
+                stats.draw_calls +=
+                    draw_blend_runs(&mut pass, &self.pipelines, &self.overlay_ui, start);
+            }
             // The world-effect range: the UI camera transform, the world draw
             // order — under the map batches and the interface.
             if world_half && !self.fx.is_empty() {
-                let start = (self.back.len() + self.world.len()) as u32;
+                let start = (self.back.len()
+                    + self.world.len()
+                    + self.overlay_map.len()
+                    + self.overlay_ui.len()) as u32;
                 pass.set_bind_group(0, &self.bind_ui[sampler_index], &[]);
                 stats.draw_calls += draw_blend_runs(&mut pass, &self.pipelines, &self.fx, start);
             }
             if ui_half && !self.map_back.is_empty() {
-                let start = (self.back.len() + self.world.len() + self.fx.len()) as u32;
+                let start = (self.back.len()
+                    + self.world.len()
+                    + self.overlay_map.len()
+                    + self.overlay_ui.len()
+                    + self.fx.len()) as u32;
                 let bind = if self.map_uses_ui_scale {
                     &self.bind_ui_scaled
                 } else {
@@ -2670,9 +2826,12 @@ impl SpriteRenderer {
                     self.bind_map.as_ref()
                 };
                 if let Some(bind_map) = bind_map {
-                    let start =
-                        (self.back.len() + self.world.len() + self.fx.len() + self.map_back.len())
-                            as u32;
+                    let start = (self.back.len()
+                        + self.world.len()
+                        + self.overlay_map.len()
+                        + self.overlay_ui.len()
+                        + self.fx.len()
+                        + self.map_back.len()) as u32;
                     pass.set_bind_group(0, bind_map, &[]);
                     stats.draw_calls +=
                         draw_blend_runs(&mut pass, &self.pipelines, &self.map, start);
@@ -2681,6 +2840,8 @@ impl SpriteRenderer {
             if ui_half && !self.ui.is_empty() {
                 let start = (self.back.len()
                     + self.world.len()
+                    + self.overlay_map.len()
+                    + self.overlay_ui.len()
                     + self.fx.len()
                     + self.map_back.len()
                     + self.map.len()) as u32;
@@ -2730,9 +2891,13 @@ fn scaled_clip_rect(rect: ClipRect, scale: f32) -> ClipRect {
 /// its queued sprites (`TileBatch.cs:538-555`), so a half render must not
 /// report parked ranges in [`RenderStats::instances`]. Pure so the accounting
 /// is unit-testable without a GPU.
-fn drawn_instance_count(counts: [usize; 6], world_half: bool, ui_half: bool) -> usize {
-    let [back, world, fx, map_back, map, ui] = counts;
-    let world_count = if world_half { back + world + fx } else { 0 };
+fn drawn_instance_count(counts: [usize; 8], world_half: bool, ui_half: bool) -> usize {
+    let [back, world, overlay_map, overlay_ui, fx, map_back, map, ui] = counts;
+    let world_count = if world_half {
+        back + world + overlay_map + overlay_ui + fx
+    } else {
+        0
+    };
     let ui_count = if ui_half { map_back + map + ui } else { 0 };
     world_count + ui_count
 }
@@ -3769,12 +3934,12 @@ mod tests {
     /// ranges, so `stats.instances` must not include the parked half.
     #[test]
     fn f148_instances_count_only_the_drawn_half() {
-        let counts = [3, 5, 2, 4, 6, 7]; // back, world, fx, map_back, map, ui
-        assert_eq!(drawn_instance_count(counts, true, true), 27);
+        let counts = [3, 5, 2, 1, 4, 6, 7, 8]; // back, world, overlay_map, overlay_ui, fx, map_back, map, ui
+        assert_eq!(drawn_instance_count(counts, true, true), 36);
         // render_world_fx / render_back / render_fx_only / render_world_only:
-        assert_eq!(drawn_instance_count(counts, true, false), 10);
+        assert_eq!(drawn_instance_count(counts, true, false), 15);
         // render_map_ui:
-        assert_eq!(drawn_instance_count(counts, false, true), 17);
+        assert_eq!(drawn_instance_count(counts, false, true), 21);
         assert_eq!(drawn_instance_count(counts, false, false), 0);
     }
 }

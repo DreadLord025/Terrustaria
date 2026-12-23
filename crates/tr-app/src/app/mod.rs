@@ -809,6 +809,16 @@ pub(crate) struct App {
     /// port's row (`Action::HostAndPlay` → `begin_host_and_play`) sets it, so
     /// `WorldPlay` opens the password page instead of launching directly.
     pub(crate) menu_server: bool,
+    /// `Main._pendingCharacterSelect` (`Main.cs:399`, set by mode 12
+    /// `Main.cs:52047-52054` and `UIMultiplayerLobby.GoBackClick`
+    /// `UIMultiplayerLobby.cs:1543-1551` to `OpenMPLobbyUI_SetJoinPage`): the
+    /// port parks the pending callback as a flag on the character select.
+    /// `CharPlay` consumes it (`SelectPlayer`, `Main.cs:68058-68063` — sound 10
+    /// then `OpenMPLobbyUI_SetJoinPage`, `Main.cs:53754-53759`) and opens the
+    /// lobby Join page's stand-in (`Page::Multiplayer`) instead of the world
+    /// select. Cleared by `CharBack` (mode 0 clears it, `Main.cs:50245`),
+    /// `begin_singleplayer` (`:50264`) and `begin_host_and_play`.
+    pub(crate) pending_mp_join: bool,
     /// Port-only selector for the Host-&-Play deferral: the world play parks
     /// the selected file on [`App::host_world`] and opens the vanilla
     /// `menuMode = 30` password page (`UIWorldListItem.cs:368-375`) WITHOUT
@@ -1486,6 +1496,14 @@ pub(crate) struct App {
     /// — the step key's mouse arm). Fed by winit's `MouseButton::Back`
     /// (`app/loop.rs`); consumed by the Phase-2 stepper.
     pub(crate) mouse_back_held: bool,
+    /// `PlayerInput.MouseInfo.MiddleButton`'s held state (`MouseKeys`
+    /// `"Mouse3"`, `PlayerInput.cs:1445-1449`). Fed by winit's
+    /// `MouseButton::Middle` (`app/loop.rs`); read by `input_map::MouseHeld`.
+    pub(crate) mouse_middle_held: bool,
+    /// `PlayerInput.MouseInfo.XButton2`'s held state (`MouseKeys` `"Mouse5"`,
+    /// `PlayerInput.cs:1455-1459`). Fed by winit's `MouseButton::Forward`
+    /// (`app/loop.rs`); read by `input_map::MouseHeld`.
+    pub(crate) mouse_forward_held: bool,
     /// `Main.GameUpdateCount` (`Main.cs:857`/`:2772`) — one increment per
     /// *executed* world step (`DoUpdateInWorld_Inner`'s head, `Main.cs:17746`),
     /// not per drawn frame (that is [`App::frame_count`]). Initialised 65536 by
@@ -1594,6 +1612,13 @@ pub(crate) struct App {
     /// `TileLightScanner._random` seed; advanced once per frame like `NextSeed()`.
     pub(crate) light_rng_seed: u64,
     pub(crate) anim_time: f32,
+    /// `Main.timeForVisualEffects` (`Main.cs:1280`, `:17437-17440`): the
+    /// per-Update tick counter (wrapped at 216000), incremented by 1 on each
+    /// accepted update after the capture gate (`Main.cs:17161-17165`) and the
+    /// focus-pause return (`:17402-17413`), before the `gameMenu` return
+    /// (`:17441`). Distinct from `anim_time`: frozen on focus pause and an
+    /// exact tick count, not seconds.
+    pub(crate) time_for_visuals: f64,
     /// Cellular liquid flow (`Liquid.UpdateLiquid`), ticked at 30 Hz via
     /// the engine's `skipCount` driver (`WorldGen.cs:71526-71534`) — the
     /// counter rides [`LiquidSystem`] itself, the C# static's home.
@@ -3070,6 +3095,8 @@ impl App {
             left: self.mouse_down,
             right: self.place_down,
             back: self.mouse_back_held,
+            middle: self.mouse_middle_held,
+            forward: self.mouse_forward_held,
         };
         let held = |action: crate::input_map::Action| {
             crate::input_map::is_bound_hold(&binds, action, self.keys.iter(), mouse)
@@ -4360,20 +4387,17 @@ impl App {
         }
         // `:42667-42671` — the force-close gate. The C# closes on
         // `chest != -1 || npcShop != 0 || talkNPC == -1 || InGuideCraftMenu`.
-        // The port collapses the Tinkerer's chat-button entry into the
-        // shop-open (the recorded #9 deviation — `world_sim/npcs.rs:971`
-        // auto-opens the menu beside the shop with `talk_npc = None`), so the
-        // `talkNPC == -1`/`npcShop != 0` pair maps to the port's shop-closed
-        // state (`shop_npc.is_none()`): the menu lives while its shop is open
-        // and closes when the shop closes. A container opening
-        // (`open_container`) also force-closes, the C#'s `chest != -1`.
+        // `Main.OpenShop` (`Main.cs:41539-41547`) never sets `InReforgeMenu`,
+        // so an open shop (`npcShop != 0` -> `shop_npc.is_some()`) closes the
+        // reforge menu and returns its item (`dropItemCheck`). A container
+        // opening (`open_container`) also force-closes, the C#'s `chest != -1`.
         // `Main.InGuideCraftMenu` is the Guide's reverse-craft menu, which is
         // unported (`ui/mod.rs:1737`: the guide slot cannot be opened yet) so
         // that arm is false; the modern crafting panel is NOT part of this
         // gate (`NewCraftingUI.Visible` is drawn independently, `Main.cs:42800`,
         // and the port's `crafting_open` is `NewCraftingUI.Visible`).
         let force_close = self.open_container() != crate::bank::CHEST_CLOSED
-            || self.shop_npc.is_none();
+            || self.shop_npc.is_some();
         if force_close {
             self.in_reforge_menu = false;
             self.mouse_reforge = false;
@@ -7768,6 +7792,7 @@ impl App {
             front: None,
             front_backup: None,
             menu_server: false,
+            pending_mp_join: false,
             host_pending: false,
             host_world: None,
             players: Vec::new(),
@@ -7991,6 +8016,8 @@ impl App {
             game_paused: false,
             window_focused: true,
             mouse_back_held: false,
+            mouse_middle_held: false,
+            mouse_forward_held: false,
             game_update_count: 65536,
             stepper: crate::world_stepper::WorldUpdateStepper::new(),
             step_input_down: false,
@@ -8046,6 +8073,7 @@ impl App {
             disco_style: 0,
             light_rng_seed: world_seed | 1,
             anim_time: 0.0,
+            time_for_visuals: 0.0,
             liquids: liquids_sim,
             liquid_step: FixedStepper::new(1.0 / 60.0, 8),
             liquid_clock: tr_core::liquid_draw::LiquidAnimClock::default(),

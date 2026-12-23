@@ -528,7 +528,7 @@ pub fn map_bg_index(
                 // `Main.cs:56385`: the nested ternary, in source priority:
                 // Glowshroom > Corrupt > Crimson > Hallow > Snow > Jungle >
                 // Desert > RockLayer(31) > cave default(1).
-                if metrics.enough_tiles_for_glowing_mushroom() {
+                if metrics.zone_glowshroom {
                     20
                 } else if metrics.zone_corrupt {
                     if desert {
@@ -567,7 +567,7 @@ pub fn map_bg_index(
                 }
             }
         };
-    } else if metrics.enough_tiles_for_glowing_mushroom() {
+    } else if metrics.zone_glowshroom {
         // `Main.cs:56389-56391`: `ZoneGlowshroom`.
         index = 19;
     } else {
@@ -1020,8 +1020,11 @@ impl WorldMap {
         // `:256`: `MapHelper.sceneArea` is the scene-metrics scan's
         // player-centred box — its C# static defaults to `Rectangle.Empty`,
         // so without a scan (no player) the intersect is empty and nothing
-        // reveals.
+        // reveals. `LightingEngine.cs:269` still assigns `Main.updateMap =
+        // area` (Rectangle.Empty) on that empty intersect, so the slot is
+        // armed here too (c6391).
         let Some(p) = player else {
+            self.update_map = Some([0, 0, 0, 0]);
             return;
         };
         // `LightingEngine.cs:252`: `Rectangle(_activeProcessedArea.X + 28,
@@ -3987,10 +3990,17 @@ mod tests {
         m.zone_jungle = true;
         assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 12);
 
-        // `ZoneGlowshroom` is the top biome arm -> 20.
+        // `ZoneGlowshroom` is the top biome arm -> 20. The map reads the
+        // scan's zone flag (`Player.ZoneGlowshroom`), not the raw mushroom
+        // counter (`Main.cs:56385`); the dual-dungeon override can clear it.
         let mut m = no_zone();
         m.mushroom_tile_count = 100; // `MushroomTileThreshold` (`SceneMetrics.cs:935`)
+        m.zone_glowshroom = true;
         assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 20);
+        // c6389: the raw count alone (zone flag cleared by the override) is
+        // NOT the C# gate — the cave default wins.
+        m.zone_glowshroom = false;
+        assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 1);
 
         // Corrupt: plain 22, snow 33, desert 39 (`Main.cs:56385`).
         let mut m = no_zone();
@@ -4102,8 +4112,12 @@ mod tests {
 
         // `ZoneGlowshroom` before the surface chain -> 19 (`Main.cs:56389-56391`).
         let mut m = no_zone();
-        m.mushroom_tile_count = 100;
+        m.zone_glowshroom = true;
         assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 19);
+        // c6389: the raw mushroom count does not arm the surface backdrop.
+        let mut m = no_zone();
+        m.mushroom_tile_count = 100;
+        assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 0);
 
         // `Main.bloodMoon` -> 25 with `color *= 2f` (`Main.cs:56429-56432`).
         let mut bm = map_world();

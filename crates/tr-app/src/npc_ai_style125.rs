@@ -78,13 +78,12 @@
 //!
 //! ## RNG order (by construction)
 //!
-//! [`style125_step`] draws NOTHING: TargetClosest is RNG-free and the
-//! HitEffect burst is not run here. The burst's argument order rides
-//! the single canonical arm in the death pass (the same
-//! `RngKey::UpdateNpcs` stream): per gore 5 argument draws
-//! (Circular(15,15)/(5,5) = 2 NextFloat, Circular(2,2) = 2, the type
-//! Next(3) for the three colour gores, the vy NextFloat) then the pool
-//! internals.
+//! [`style125_step`] draws NOTHING except on the pop: TargetClosest is
+//! RNG-free, and the pop pays the 686 HitEffect burst's argument order
+//! inline (the same `RngKey::UpdateNpcs` stream): per gore 5 argument
+//! draws (Circular(15,15)/(5,5) = 2 NextFloat, Circular(2,2) = 2, the
+//! type Next(3) for the three colour gores, the vy NextFloat) then the
+//! pool internals.
 //!
 //! ## FindFrame
 //!
@@ -158,24 +157,19 @@ pub struct Style125Env<'a> {
 /// The arm's per-tick side effects beyond the NPC state.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Style125Outcome {
-    /// The pop (`:44209-44222`): `life = -1` + `active = false`. The
-    /// HitEffect burst is NOT run here (the canonical
-    /// `npc_hit_effect_a` arm owns it, once per pop); the caller owes
-    /// the pool removal.
+    /// The pop (`:44209-44222`): `life = -1` + the inline 686 HitEffect
+    /// + `active = false`. The caller owes the silent pool removal and
+    /// the `Transform(680)` / unlock latch.
     pub died: bool,
     /// The pop's `SoundEngine.PlaySound(this.DeathSound, position)`
-    /// — `(type, style, x, y)` = NPCDeath63 `(4, 63)`.
+    /// — `(type, style, x, y)` = NPCDeath63 `(4, 63)` (re-anchored
+    /// position at non-client).
     pub sounds: Vec<(i32, i32, f32, f32)>,
     /// The HitEffect release (`:82774`): `Transform(680)` — the
-    /// TownSlimePurple. NOT produced by [`style125_step`] any more: the
-    /// canonical `npc_hit_effect_a` arm owns the release (the position
-    /// re-anchor `Bottom + (0,48)` + the transform request). Kept as
-    /// the declared seam the adapter still drains.
+    /// TownSlimePurple. Produced on the pop when `net_mode != 1`.
     pub transform: Option<i32>,
-    /// The `unlockedSlimePurpleSpawn` latch (`:82775-82782`) — NOT
-    /// produced by [`style125_step`]; the canonical `npc_hit_effect_a`
-    /// arm reports it and `death_hit_effect_dispatch` raises the world
-    /// flag. Kept as the declared seam the adapter still drains.
+    /// The `unlockedSlimePurpleSpawn` latch (`:82775-82782`) — produced
+    /// on the pop when `net_mode != 1` and the World flag is still down.
     pub unlock_purple_slime: bool,
     /// The X-rewind amount (`oldVx + direction*8`) applied on the pop.
     pub pop_rewind: Option<f32>,
@@ -467,10 +461,9 @@ mod tests {
     }
 
     /// `:44209-44222` — the pop: the rewind, the facing flip, life -1,
-    /// the death flag, the DeathSound. The HitEffect burst/Transform/
-    /// unlock latch are NOT this step's any more: they run once from the
-    /// canonical `npc_hit_effect_a::hit_effect` 686 arm (the death pass),
-    /// so the pop itself must draw NOTHING.
+    /// the INLINE 686 HitEffect (`:82751-82784`: 3+1 burst, re-anchor
+    /// `Bottom + (0,48)`, `Transform(680)`, the unlock latch), the death
+    /// flag, the DeathSound (at the re-anchored position).
     #[test]
     fn w4_d33_s125_the_pop_and_release() {
         let w = air();
@@ -496,14 +489,26 @@ mod tests {
         assert_eq!(n.facing, -1);
         assert_eq!(n.vx, -2.0);
         assert_eq!(out.pop_rewind, Some(9.0));
-        // The release rides the single canonical arm (`:82771-82783`).
-        assert_eq!(out.transform, None, "not produced here");
-        assert!(!out.unlock_purple_slime, "not produced here");
-        assert!(out.sounds.iter().any(|&(t, s, _, _)| (t, s) == (4, 63)));
-        // No HitEffect in the pop → the step draws NOTHING (`NPC.cs:44217`
-        // fires once, from the death pass); the untouched twin proves it.
-        assert_eq!(env.rng.peek(), oracle.peek(), "the pop draws nothing");
-        // The client pops the same way (this step never releases).
+        // The 686 HitEffect ran inline (`:82771-82783`): re-anchor to
+        // Bottom + (0,48) = (91+10, 100+20+48), Transform(680), unlock.
+        assert_eq!(out.transform, Some(680));
+        assert!(out.unlock_purple_slime, "the latch is still down");
+        assert_eq!((n.x, n.y), (101.0, 168.0), "Bottom + (0,48)");
+        assert_eq!(
+            out.sounds,
+            vec![(4, 63, 101.0, 168.0)],
+            "DeathSound at the re-anchored position"
+        );
+        // The 3 colour gores + the 1146 crystal (`:82753-82770`).
+        let active = gore.slots()[..4].iter().filter(|g| g.active).count();
+        assert_eq!(active, 4, "the 686 burst (3 colour + crystal)");
+        for g in &gore.slots()[..3] {
+            assert!((1143..=1145).contains(&g.gore_type), "type {}", g.gore_type);
+        }
+        assert_eq!(gore.slots()[3].gore_type, 1146);
+        assert_ne!(env.rng.peek(), oracle.peek(), "the pop paid the burst draws");
+        // The client mode skips the release (no re-anchor / Transform /
+        // latch) but still pays the burst at the pre-reanchor position.
         let mut n = balloon(100.0, 100.0);
         n.wet = true;
         env.net_mode = 1;
@@ -511,6 +516,10 @@ mod tests {
         assert!(out.died);
         assert_eq!(out.transform, None);
         assert!(!out.unlock_purple_slime);
+        assert_eq!((n.x, n.y), (92.0, 100.0), "client: no re-anchor");
+        assert_eq!(out.sounds, vec![(4, 63, 92.0, 100.0)]);
+        let active = gore.slots()[4..8].iter().filter(|g| g.active).count();
+        assert_eq!(active, 4, "client still runs HitEffect's burst");
     }
 
     /// `:44228-44247` — the wind cruise: the 3 + |wind|*2 cap, the

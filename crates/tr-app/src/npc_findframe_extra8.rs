@@ -1,32 +1,37 @@
 //! W4-f27 — FindFrame extra wave 8 (slice 8): the humanoid-group trio
 //! **453 (the Skeleton Merchant) / 460 (the Butcher) / 462 (Fritz)** of
 //! `NPC.FindFrame` (`NPC.cs:67548-78847`) — the only ids of this wave
-//! that `npc.rs::find_frame_wave_extra8` (`npc.rs:7591-7617`)
-//! dispatches.
+//! that `npc.rs::find_frame_wave_extra8` (the bridge at `npc.rs:8255`,
+//! called for 453/460/462 at `npc.rs:22904`/`:22927`/`:22984`)
+//! dispatches; it calls [`find_frame_extra8`] once per tick.
 //!
 //! a05-S05-053-1 — one owner per case. This module used to carry the
 //! whole 15-id wave (443-452/453/454/460/461/462); the other twelve ids
 //! — the six gold critters 443-448, the four bone-throwing skeletons
 //! 449-452, the Cultist Dragon Head 454 and the Creature From The Deep
 //! 461 — are owned INLINE by `npc.rs::find_frame` (the W4-c8/W4-c9
-//! arms, `npc.rs:20266-20951`), and no dispatcher routes them here:
-//! the `_ => find_frame_unwired_waves` fallthrough (`npc.rs:22348`)
-//! covers 657-662 only. Their duplicate machines were DELETED; the
-//! matching arms in [`find_frame_extra8`] are a documented no-op. The
-//! `FindFrameExtra8Kind` variants and [`find_frame_kind_extra8`]
-//! remain only because `npc.rs::find_frame_extra8_world` (zero call
-//! sites) still names `GoldWorm` — deleting them is a cross-file
-//! change (`npc.rs`, out of this file's scope).
+//! arms), and no dispatcher routes them here: the
+//! `_ => find_frame_unwired_waves` fallthrough (`npc.rs:24324`, fn at
+//! `:24332`) covers 657-662 only. Their duplicate machines were DELETED;
+//! the matching arms in [`find_frame_extra8`] are a documented no-op.
+//! The `FindFrameExtra8Kind` variants and [`find_frame_kind_extra8`]
+//! stay as the slice's type table (the mapper keyed on them; the tests
+//! sweep every variant's frame count against `NPC_FRAME_COUNT`).
 //!
 //! Shape: the machines are pure functions over a small
 //! [`FrameState`]/[`FrameInput`] pair; the wiring seam is
 //! `npc.rs::find_frame_wave_extra8`, which copies `row`/`counter`/
 //! `sprite_dir`/`rotation`/`localAI[0]` out, runs one tick and copies
-//! them back (the `Npc::find_frame_wave_a` bridge precedent). No arm
-//! here draws `Main.rand`: the humanoid group's town pose chain is a
-//! frame-only port (the `npc_findframe_extra3`/`extra11` precedent) — the
-//! `ai[0] == 6` dust burst and the `16/17` partner emote loop are
-//! skipped, so the wiring cannot move a stream.
+//! them back (the `Npc::find_frame_wave_a` bridge precedent). The 453
+//! arm reads the real `Main.netMode` (`FrameEnv::net_mode`, from the
+//! `NpcBuffs::net_mode` mirror) and the pre-resolved
+//! `Main.rand.Next(20) == 0` hold roll (`FrameEnv::rand_next20_zero`,
+//! drawn by the wiring on the `ai[0] == 11` hold ticks with
+//! `frameCounter + 1 >= 100`, `NPC.cs:69840`). The dust/gore/emote side
+//! effects of that chain (the `ai[0] == 11` counter-50 burst, the
+//! `ai[0] == 6` eight-dust burst, the emote bubbles and the `16/17`
+//! partner emote loop) stay skipped — the
+//! `npc_findframe_extra3`/`extra11` precedent (audit c12210/c12211).
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels —
 //! the C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
@@ -42,9 +47,9 @@
 //! * the 446/444/448 group skips (the grasshopper's bestiary-icon dummy
 //!   branch, the butterfly's type-356-only colour bank, the worm's
 //!   tile-slope probe) now belong to the inline `npc.rs::find_frame`
-//!   arms that own those cases; [`FrameInput::slope`] is still carried
-//!   because the dead `npc.rs::find_frame_extra8_world` bridge supplies
-//!   it;
+//!   arms that own those cases; [`FrameInput::slope`] is read by no
+//!   live arm (kept as the seam's input slot, the worm's probe belongs
+//!   to the inline 448 arm);
 //! * the humanoid group's town `ai[0]` pose chain (`NPC.cs:69541-70403`)
 //!   is carried for 453 (the Skeleton Merchant, c1180) through
 //!   `npc_findframe_mid1::humanoid_town_pose_full`; 460/462 are aiStyle-3
@@ -53,20 +58,21 @@
 //!   inert. 453 IS `isLikeATownNPC` (`NPC.cs:6887` — the hard-coded type
 //!   gate), so its walk wraps at count − `ExtraFramesCount[453]` =
 //!   26 − 9 = 17 (`NPCID.cs:4837`), the extra-3 Cyborg precedent. The
-//!   pose chain's RNG/dust/emote side effects stay skipped (the
-//!   `npc_findframe_extra3`/`extra11` precedent).
+//!   pose chain's RNG/dust/emote side effects (the `ai[0] == 6` dust
+//!   burst, the emote bubbles and the `16/17` partner emote loop) stay
+//!   skipped (the `npc_findframe_extra3`/`extra11` precedent; audit
+//!   c12210/c12211); the `Main.netMode` client arms and the
+//!   `ai[0] == 11` `Next(20)` roll arrive through [`FrameEnv`].
 
-// The dead-code gate covers the reserved variants + the seam that the
-// cross-file (zero-call-site) `npc.rs::find_frame_extra8_world` bridge
-// still names — a05-S05-053-1.
+// The dead-code gate covers the slice-table variants the inline-owned
+// cases keep (a05-S05-053-1).
 #![allow(dead_code)]
 
 /// The extra-wave-8 kinds, keyed by their VANILLA `NPC.type`
 /// (`ID/NPCID.cs`'s `public const short` rows).
 ///
 /// Only 453/460/462 have a live machine in [`find_frame_extra8`]; the
-/// other variants are keys for the cross-file-dead
-/// `npc.rs::find_frame_extra8_world` bridge and their arms are a
+/// other variants are the slice's type-table keys and their arms are a
 /// documented no-op (a05-S05-053-1 — `npc.rs::find_frame` owns those
 /// cases inline).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -199,10 +205,14 @@ pub fn find_frame_kind_extra8(vanilla_type: i16) -> Option<FindFrameExtra8Kind> 
 /// `Npc`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameState {
-    /// `frame.Y / num` — the sheet row.
+    /// `NPC.frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter`.
-    pub counter: f32,
+    /// `NPC.frameCounter` — C#'s `double frameCounter` (`NPC.cs:6499`).
+    /// Kept in f64 for the walk accumulator: `|vx| * 2` is an f32 term
+    /// added into the double (`NPC.cs:70467-70468`), so e.g. `vx = 0.1f`
+    /// reaches `6.0000000149… > 6` on tick 5 (f32 would sit at exactly
+    /// `6.0` and step on tick 6 — audit c12214).
+    pub counter: f64,
     /// `NPC.spriteDirection` (±1).
     pub sprite_dir: i32,
     /// `NPC.rotation` — no arm left here writes it (the tilt/spin arms
@@ -218,9 +228,10 @@ pub struct FrameState {
 }
 
 /// The per-tick inputs the arms read: `velocity`, `direction`, `wet`,
-/// the `ai` slots and the worm's resolved tile slope. `ai_action` is
-/// not carried — none of these arms reads the `num2` motion class
-/// (`NPC.cs:67560-67575`).
+/// the `ai` slots, the 453 `FrameEnv` (`Main.netMode` + the pre-resolved
+/// `Main.rand.Next(20) == 0` hold roll) and the seam's resolved tile
+/// slope. `ai_action` is not carried — none of these arms reads the
+/// `num2` motion class (`NPC.cs:67560-67575`).
 #[derive(Clone, Copy, Debug)]
 pub struct FrameInput {
     pub vx: f32,
@@ -231,14 +242,13 @@ pub struct FrameInput {
     pub direction: i32,
     pub wet: bool,
     pub ai: [f32; 4],
-    /// The worm arm's resolved tile slope (`NPC.cs:73753-73772`, the
-    /// d48 wave-C `npc_findframe_c.rs` precedent): the caller probes
-    /// `Framing.GetTileSafely((int)Center.X/16, (int)position.Y/16)`
-    /// and, when that tile's `slope() == 0`, the tile one row BELOW;
-    /// this is the resulting `slope()` (0 none, 1 → +0.785 rad,
-    /// 2 → −0.785, both lifting `localAI[0]` to 0). No arm left here
-    /// reads it — the field stays for the dead cross-file
-    /// `npc.rs::find_frame_extra8_world` bridge.
+    /// The 453 town pose chain's resolved `Main.netMode` and
+    /// `Main.rand.Next(20) == 0` roll (`NPC.cs:70130`/`:69840`).
+    pub env: crate::npc_findframe_extra3::FrameEnv,
+    /// The resolved tile slope (`NPC.cs:73753-73772`, the d48 wave-C
+    /// `npc_findframe_c.rs` precedent). No arm here reads it — the
+    /// worm's slope probe rides the inline `npc.rs::find_frame` case-448
+    /// arm; the field stays as the seam's input slot.
     pub slope: i32,
 }
 
@@ -250,6 +260,7 @@ impl Default for FrameInput {
             direction: 1,
             wet: false,
             ai: [0.0; 4],
+            env: crate::npc_findframe_extra3::FrameEnv::default(),
             slope: 0,
         }
     }
@@ -267,8 +278,8 @@ pub fn find_frame_extra8(kind: FindFrameExtra8Kind, s: &mut FrameState, i: &Fram
         // 461 (`:76267`) ship as the `npc.rs::find_frame` arms (the
         // W4-c8/W4-c9 waves); only 453/460/462 are routed here. The
         // duplicate machines that used to live here are deleted — one
-        // owner per case. The variants stay as keys for the dead
-        // `npc.rs::find_frame_extra8_world` bridge (`GoldWorm`).
+        // owner per case. The variants stay as the slice's type-table
+        // keys (the mapper + frame-count tests).
         FindFrameExtra8Kind::GoldBunny
         | FindFrameExtra8Kind::GoldButterfly
         | FindFrameExtra8Kind::GoldFrog

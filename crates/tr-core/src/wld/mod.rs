@@ -46,7 +46,7 @@ const FILE_METADATA_MAGIC: u64 = 27981915666277746;
 pub const WORLD_GENERATOR_VERSION: u64 = 1_413_044_240_385;
 
 /// The created world's identity stamp — `WorldFile.CreateMetadata`
-/// (`WorldFile.cs:600-604`): `CreationTime = DateTime.Now` (the port stamps
+/// (`WorldFile.cs:604-608`): `CreationTime = DateTime.Now` (`:604`, the port stamps
 /// Utc — ANALYSIS "The save files' wall clock"), `WorldGeneratorVersion =
 /// 1413044240385uL` (`:607`), `UniqueId = Guid.NewGuid()` (`:604`).
 ///
@@ -61,7 +61,7 @@ pub const WORLD_GENERATOR_VERSION: u64 = 1_413_044_240_385;
 /// deterministic port cannot reproduce; the shape and uniqueness-per-save
 /// contract are what the file format needs.
 pub fn stamp_created_identity(world: &mut World, rng: &mut crate::unified_random::UnifiedRandom) {
-    world.creation_time = crate::clock::utc_now_binary(); // `:600` (Utc stand-in)
+    world.creation_time = crate::clock::utc_now_binary(); // `:604` (Utc stand-in)
     world.generator_version = WORLD_GENERATOR_VERSION; // `:603`
     world.unique_id = new_identity_guid(rng); // `:604`
 }

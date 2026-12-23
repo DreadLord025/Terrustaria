@@ -1263,8 +1263,13 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Chain12",
         "Chain4",
         // `TextureAssets.Chain` (`Images/Chain`): the grappling hooks'
-        // aiStyle-7 chain link (`Main.DrawProj`, `Main.cs:29200-29229`).
+        // aiStyle-7 chain link (`Main.DrawProj`'s aiStyle-7 arm,
+        // `Main.cs:29941-29971`). The Dual Hook arms use `Chain8` (type 73,
+        // `Main.cs:29149-29179`) and `Chain9` cropped to the `Chain8` rect
+        // (type 74, `Main.cs:29191-29221`), so both sheets are packed too.
         "Chain",
+        "Chain8",
+        "Chain9",
         // fix12-boss-draw: the Plantera hook/tentacle chains
         // (`TextureAssets.Chain26`/`Chain27`, `Main.cs:22408`/`:22441`)
         // — 24x16 and 16x16 link strips.
@@ -1753,10 +1758,19 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // (`Main.DrawThickCursor`, `Main.cs:48087,48129`;
         // `AssetInitializer.cs:803-806`).
         "UI/Cursor_11",
+        // `TextureAssets.Cursors[12]` — the smart-cursor thick border ring
+        // (`num = 11 + smart.ToInt()`, `Main.cs:49425-49426`).
+        "UI/Cursor_12",
+        // `TextureAssets.Cursors[13]` — the gamepad smart-select ring
+        // (`Main.cs:49371-49373`, `:49454`).
+        "UI/Cursor_13",
         // `TextureAssets.Cursors[15]` - the gamepad link-point cursor the
         // world-load screen chases along the lemniscate (`UIWorldLoad.cs:122-127`,
         // drawn `Main.cs:48039-48041`).
         "UI/Cursor_15",
+        // `TextureAssets.Cursors[17]` — the gamepad smart-select pointer
+        // (`Main.cs:49364-49366`).
+        "UI/Cursor_17",
         "Mana",
         "Inventory_Back13",
         // P2 inventory panels: coins/ammo/misc/trash backgrounds, page tabs and
@@ -1932,6 +1946,9 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "UI/Bestiary/Button_Filtering",
         "UI/Bestiary/Button_Sorting",
         "UI/Bestiary/Button_Wide_Border",
+        // W4-f23: the worldgen-debug pass-list icons —
+        // `GenPassElement.PassIconEntry.FromBestiaryIcon` frames this 16×5
+        // sheet (`UIWorldGenDebug.cs:178-189`, `Icon_Tags_Shadow`).
         "UI/Bestiary/Icon_Tags_Shadow",
         "UI/Bestiary/Icon_Rank_Light",
         "UI/Bestiary/Icon_Rank_Dim",
@@ -2139,9 +2156,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "UI/WorldGen/Outer_Crimson",
         "UI/WorldGen/Outer_Random",
         "UI/WorldGen/Outer_Lower",
-        // W4-f23 closeout item 1: the worldgen-debug pass-list icons —
-        // `GenPassElement.PassIconEntry.FromBestiaryIcon` frames this 16×5
-        // sheet (`UIWorldGenDebug.cs:184-196`, `Icon_Tags_Shadow`).
+        // P6 front-end: the character-creation panel chrome (CharCreation).
         "UI/CharCreation/CategoryPanel",
         "UI/CharCreation/CategoryPanelBorder",
         "UI/CharCreation/CategoryPanelHighlight",
@@ -2302,8 +2317,9 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // for this sheet and it was never packed (a silent no-draw).
         "NPC_212",
         // fix15 H36 — the pirate family's own sheets (the v1 drew the
-        // Deckhand's NPC_212 art for all four non-captains): 213 the
-        // CaptainsMate, 214 the Archer, 215 the Corsair.
+        // Deckhand's NPC_212 art for all four non-captains; `NPCID.cs:11495-
+        // 11503`): 213 the PirateCorsair, 214 the PirateDeadeye, 215 the
+        // PirateCrossbower (216 the PirateCaptain keeps its own row below).
         "NPC_213",
         "NPC_214",
         "NPC_215",
@@ -3065,8 +3081,10 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
 /// the rest resolve through `CopyVariant` (`:35-41`). The C# then overwrites
 /// nine of variants 10/11's parts with piece 2 (`:115-124`, `:131-140`); the
 /// effective piece list below models that alias step for variant 10 by
-/// listing those parts as owned — the loader then packs `Player_10_{part}`
-/// with `Player_10_2`'s pixels ([`PLAYER_DISPLAY_DOLL_ALIAS_PARTS`]), and
+/// listing those parts as owned — only `Player_10_2` is packed, and the alias
+/// names resolve to its rect at lookup time
+/// ([`PLAYER_DISPLAY_DOLL_ALIAS_PARTS`],
+/// `ui::char_creation::player_part_sheet_name`) — and
 /// variant 11 resolves the same parts through its parent 10 (`CopyVariant(11,
 /// 10)`, `:129`), i.e. `Players[11, p] = Players[10, 2]` (`:132-140`), before
 /// its own `LoadVariant(11, {3,5,7,9,10})` (`:130`).
@@ -3091,8 +3109,10 @@ pub(crate) const PLAYER_VARIANT_PIECES: [&[u8]; 12] = [
 /// Parts overwritten with `TextureAssets.Players[10, 2]` for the display-doll
 /// variants (`Initializers/PlayerDataInitializer.cs:115-124` for variant 10
 /// and `:132-140` for variant 11, which reads the same `Players[10, 2]`
-/// asset). The loader packs `Player_10_{part}` with `Player_10_2`'s pixels;
-/// [2] is the target file itself.
+/// asset). C# aliases the ONE asset across those slots; the atlas therefore
+/// packs only `Player_10_2` ([2] is the target file itself) and the resolver
+/// maps the other alias names to its rect
+/// (`ui::char_creation::player_part_sheet_name`).
 pub(crate) const PLAYER_DISPLAY_DOLL_ALIAS_PARTS: [u8; 9] = [1, 2, 4, 6, 8, 11, 12, 13, 15];
 
 /// `PlayerDataInitializer.CopyVariant(to, from)`'s parent per variant
@@ -3154,26 +3174,10 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
     // `LoadDisplayDollMale`/`LoadDisplayDollFemale`'s alias step
     // (`Initializers/PlayerDataInitializer.cs:115-124`, `:131-140`):
     // `TextureAssets.Players[10, p] = Players[10, 2]` (and `[11, p]` uses the
-    // same `Players[10, 2]` asset). `PLAYER_VARIANT_PIECES[10]` owns those
-    // parts, so the resolver asks for `Player_10_{part}`; pack each alias
-    // name with `Player_10_2`'s decoded pixels (no own file exists for them).
-    if let Some(base) = images.iter().find(|img| img.name == "Player_10_2").cloned() {
-        for part in PLAYER_DISPLAY_DOLL_ALIAS_PARTS {
-            if part == 2 {
-                continue; // the file itself
-            }
-            let name = format!("Player_10_{part}");
-            let alias = AtlasImage {
-                name: name.clone(),
-                ..base.clone()
-            };
-            if let Some(slot) = images.iter_mut().find(|img| img.name == name) {
-                *slot = alias;
-            } else {
-                images.push(alias);
-            }
-        }
-    }
+    // same `Players[10, 2]` asset). C# shares ONE `Asset<Texture2D>` across
+    // those nine slots, so the atlas packs only the real file `Player_10_2`;
+    // the alias names resolve to its rect at lookup time
+    // (`ui::char_creation::player_part_sheet_name`, no pixel copies).
     // `TextureAssets.PlayerHair` (`GameContent/TextureAssets.cs:588`,
     // `Initializers/AssetInitializer.cs:458-461`): the 228 hairstyle strips,
     // file `index + 1`. The creation hair grid builds one
@@ -4668,6 +4672,10 @@ pub struct Lookups {
     pub combat_crit_font: Option<UiFont>,
     /// `Logo` (menu title) as UV plus native size.
     pub logo: Option<([f32; 4], f32, f32)>,
+    /// `Logo2` (`TextureAssets.Logo2`, `Main.cs:49736`): the night half of the
+    /// menu logo crossfade (`color3 = color * LogoB/255`, `:49718`), as UV
+    /// plus native size.
+    pub logo2: Option<([f32; 4], f32, f32)>,
     pub ui_heart: Option<tr_render::SheetRect>,
     /// `TextureAssets.Heart2` (`Images/Heart2`): the gold hearts drawn for
     /// every Life-Fruit heart (`ClassicPlayerResourcesDisplaySet.cs:112-119`).
@@ -5343,6 +5351,13 @@ impl Lookups {
             combat_text_font,
             combat_crit_font,
             logo: atlas.sheet("Logo").map(|r| {
+                (
+                    uv_rect(r, (atlas.width, atlas.height), 0, 0, r.width, r.height),
+                    r.width as f32,
+                    r.height as f32,
+                )
+            }),
+            logo2: atlas.sheet("Logo2").map(|r| {
                 (
                     uv_rect(r, (atlas.width, atlas.height), 0, 0, r.width, r.height),
                     r.width as f32,
@@ -7893,14 +7908,34 @@ mod tests {
         for name in WORLD_ICON_SHEETS {
             assert!(packed_names.contains(*name), "world-icon sheet {name} not packed");
         }
-        // c0436 (AUDIT a01-051) — the display-doll alias names ride the
-        // variant loop's alias pass (`Player_10_2`'s pixels).
+        // c0436 (AUDIT a01-051) — the display-doll alias step
+        // (`Players[10, p] = Players[10, 2]`, `PlayerDataInitializer.cs:115-124`)
+        // shares the ONE `Player_10_2` sheet: the atlas packs only that file
+        // (no 8 pixel copies per alias) and the resolver
+        // (`ui::char_creation::player_part_sheet_name`) maps the alias names to
+        // its rect.
+        assert!(
+            packed_names.contains("Player_10_2"),
+            "the display-doll alias target Player_10_2 not packed"
+        );
         for part in PLAYER_DISPLAY_DOLL_ALIAS_PARTS {
             let name = format!("Player_10_{part}");
-            assert!(
-                packed_names.contains(&name),
-                "display-doll alias sheet {name} not packed"
+            assert_eq!(
+                crate::ui::char_creation::player_part_sheet_name(10, part),
+                "Player_10_2",
+                "v10 part {part} resolves to the shared Player_10_2 sheet"
             );
+            assert_eq!(
+                crate::ui::char_creation::player_part_sheet_name(11, part),
+                "Player_10_2",
+                "v11 part {part} resolves to the shared Player_10_2 sheet"
+            );
+            if part != 2 {
+                assert!(
+                    !packed_names.contains(&name),
+                    "alias sheet {name} must not be packed as a pixel copy"
+                );
+            }
         }
     }
 

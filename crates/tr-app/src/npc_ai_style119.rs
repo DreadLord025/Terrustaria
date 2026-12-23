@@ -711,6 +711,24 @@ mod tests {
         assert_eq!(dandelion_find_frame(0, 0.0, 0.0, 0.0, 0.5, true), (0, 1.0, 1));
     }
 
+    /// The FindFrame dispatch: `Npc::find_frame` runs the case-628
+    /// machine for the kind (the wind-based `spriteDirection` + the
+    /// sway counter), `NPC.cs:78055-78107`.
+    #[test]
+    fn w4_d33_s119_the_find_frame_dispatch() {
+        let mut n = Npc::new(NpcKind::Dandelion, 100.0, 100.0, 1, 0.0);
+        n.wind_speed_current = 0.5;
+        n.frame = 0;
+        n.frame_counter = 0.0;
+        n.frame_counter_f64 = 0.0;
+        n.find_frame();
+        assert_eq!((n.frame, n.frame_counter, n.sprite_dir), (0, 1.25, -1));
+        n.wind_speed_current = -0.5;
+        n.find_frame();
+        assert_eq!(n.sprite_dir, 1, "wind < 0 flips the sprite");
+        assert_eq!(n.frame_counter, 2.5, "the sway adds 1 + 0.5*|wind|");
+    }
+
     /// The stream parity: 300 ticks match a cloned twin bit-for-bit.
     #[test]
     fn w4_d33_s119_the_run_is_twin_stable() {

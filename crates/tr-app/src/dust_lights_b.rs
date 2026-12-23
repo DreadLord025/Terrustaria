@@ -975,26 +975,29 @@ mod tests {
 
     #[test]
     fn the_35_no_gravity_lights_one_tile_lower() {
-        // `:1950-1971`: num99 = POST-grow scale*0.6 cap 1 (the +0.03 is a
-        // `type_chain` write), (1, 0.3, 0.1) at (x, y+1).
-        let mut d = dust(35, 1.0, Vec2::new(160.0, 176.0));
+        // `Dust.cs:1950-1971`: the +0.03 grow runs before AddLight, so the
+        // snapshot is entry+0.03; num99 = snapshot*0.6 cap 1, (1, 0.3, 0.1)
+        // at (x, y+1). Entry 1.0 -> snapshot 1.03.
+        let mut d = dust(35, 1.03, Vec2::new(160.0, 176.0));
+        d.light_scale_sample = 1.0f32 + 0.03;
         d.no_gravity = true;
         let got = light(&d).unwrap();
-        let n = 1.0f32 * 0.6;
+        let n = (1.0f32 + 0.03) * 0.6;
         assert_eq!(got.2, [n, n * 0.3, n * 0.1]);
         // x = 160/16 = 10; y = (176/16 + 1) = 12 (NOT 11).
         assert_eq!((got.0, got.1), (10, 12));
-        // The cap: scale 2 -> 2.0*0.6 = 1.2 -> 1.
+        // The cap: snapshot 2.0 -> 2.0*0.6 = 1.2 -> 1.
         d.scale = 2.0;
+        d.light_scale_sample = 2.0;
         assert_eq!(light(&d).unwrap().2, [1.0, 0.3, 0.1]);
     }
 
     #[test]
     fn the_35_gravity_wet_arm_replay() {
-        // Gravity 35, wet probe true, alpha 0: the type chain already ran
-        // `alpha++` / `scale -= 0.01` (`Dust.cs:2048-2049`), so the record
-        // holds the POST-wet scale and the light's `num73 =
-        // scale*0.3 + 0.4` (`:2069`) reads it verbatim.
+        // Gravity 35, wet probe true: the type chain already ran
+        // `alpha++` / `scale -= 0.01` (`Dust.cs:2048-2049`) and stamped the
+        // post-wet AddLight-time scale as the snapshot; the light's `num73 =
+        // snapshot*0.3 + 0.4` (`:2069`) reads it.
         let mut d = dust(35, 0.99, Vec2::ZERO);
         d.no_gravity = false;
         let n = 0.99f32 * 0.3 + 0.4;
@@ -1033,8 +1036,13 @@ mod tests {
             d.alpha = 256;
             type_chain(&mut d, &mut rng, &mut penv);
             let record = d.scale;
-            assert!(record < 0.0, "the kill zeroed the scale, got {record}");
-            let n = record * 0.3 + 0.4;
+            // Wet arm: alpha > 255 zeroes the scale (`:2037-2040`), then
+            // `scale -= 0.01` (`:2049`) -> AddLight-time snapshot -0.01; the
+            // generic burn-out tail (`:2204`) then takes another -0.01.
+            let snap = d.light_scale_sample;
+            assert!((snap - (-0.01)).abs() < 1e-6, "post-wet AddLight scale, got {snap}");
+            assert!(record <= snap - 0.0099 && record < 0.0, "fade tail after the snapshot, got {record}");
+            let n = snap * 0.3 + 0.4;
             assert_eq!(light(&d).unwrap().2, [n, n * 0.5, n * 0.3]);
         }
         // Dry probe: `:2030-2033` sets scale = 0 (the `-0.01` shrink only runs
@@ -1156,24 +1164,31 @@ mod tests {
         assert_eq!(light(&dust(68, 1.0, Vec2::ZERO)).unwrap().2, [n * 0.1, n * 0.2, n]);
         // 70 (`:2088`): (0.5, 0, 1).
         assert_eq!(light(&dust(70, 1.0, Vec2::ZERO)).unwrap().2, [n * 0.5, 0.0, n]);
-        // 41 (`:2116`): num106 = POST-grow scale*0.7 cap 1, (0.4, 0.9, 1).
-        // The +0.007 grow is a `type_chain` write.
-        let n = 1.0f32 * 0.7;
-        assert_eq!(light(&dust(41, 1.0, Vec2::ZERO)).unwrap().2, [n * 0.4, n * 0.9, n]);
-        // 44 (`:2144`): num107 = POST-grow scale*0.7 cap 1, (0.7, 1, 0.8).
-        let n = 1.0f32 * 0.7;
-        assert_eq!(light(&dust(44, 1.0, Vec2::ZERO)).unwrap().2, [n * 0.7, n, n * 0.8]);
+        // 41 (`Dust.cs:2110-2116`): the +0.007 grow precedes AddLight, so the
+        // snapshot is entry+0.007; num106 = (1.0+0.007)*0.7 cap 1, (0.4, 0.9, 1).
+        let n = (1.0f32 + 0.007) * 0.7;
+        let mut d = dust(41, 1.0, Vec2::ZERO);
+        d.light_scale_sample = 1.0f32 + 0.007;
+        assert_eq!(light(&d).unwrap().2, [n * 0.4, n * 0.9, n]);
+        // 44 (`:2138-2144`): snapshot is entry+0.0085; num107 = 1.0085*0.7
+        // cap 1, (0.7, 1, 0.8).
+        let n = (1.0f32 + 0.0085) * 0.7;
+        let mut d = dust(44, 1.0, Vec2::ZERO);
+        d.light_scale_sample = 1.0f32 + 0.0085;
+        assert_eq!(light(&d).unwrap().2, [n * 0.7, n, n * 0.8]);
     }
 
     #[test]
-    fn the_second_chain_reads_the_post_ramp_scale() {
-        // The generic fadeIn ramp is a `type_chain` write, so the record is
-        // already post-ramp; the collector reads it verbatim (a bare scale 1.0
-        // record stands in for the post-chain value). num = scale cap 1.
+    fn the_second_chain_reads_the_add_light_time_snapshot() {
+        // The second-ladder arms (`Dust.cs:2207-2410`) sample their `num`
+        // AFTER the generic fadeIn tail (`:2158-2206`) and BEFORE their own
+        // post-AddLight writes; `type_chain` stamps exactly that in
+        // `light_scale_sample`. A bare record passes the snapshot as `scale`.
         // 130 (`:2216`): (1, 0.5, 0.4).
         let n = 1.0f32;
         assert_eq!(light(&dust(130, 1.0, Vec2::ZERO)).unwrap().2, [n, n * 0.5, n * 0.4]);
-        // 131 (`:2220`): a bare record is read as-is.
+        // 131 (`:2220`): the snapshot is read as-is (fadeIn is not re-applied
+        // by the collector; `type_chain` already folded the tail into it).
         let mut d = dust(131, 1.0, Vec2::ZERO);
         d.fade_in = 50.0;
         assert_eq!(light(&d).unwrap().2, [0.4, 1.0, 0.6]);
@@ -1187,7 +1202,8 @@ mod tests {
 
     #[test]
     fn the_278_331_colour_arms_and_gates() {
-        // 278 (`:2259`): color/255 * num112 (POST-chain scale cap 1).
+        // 278 (`Dust.cs:2252-2259`): color/255 * num112 = AddLight-time
+        // snapshot cap 1 (taken BEFORE `-= 0.0025` and the solid `*= 0.9`).
         let mut d = dust(278, 1.0, Vec2::ZERO);
         d.color = Color::new(200, 100, 50, 255);
         let n = 1.0f32;
@@ -1201,7 +1217,8 @@ mod tests {
         d.no_light = false;
         d.no_light_emittance = true;
         assert!(light(&d).is_none());
-        // 331 (`:2376`): color/255 * num115, gate !noLightEmittance only.
+        // 331 (`Dust.cs:2359-2376`): color/255 * num115 (snapshot cap 1), gate
+        // !noLightEmittance only.
         let mut d = dust(331, 1.0, Vec2::ZERO);
         d.color = Color::new(255, 255, 255, 255);
         d.no_light = true; // noLight does NOT mute 331
@@ -1213,7 +1230,9 @@ mod tests {
 
     #[test]
     fn the_219_222_226_272_arms_and_the_dark_223() {
-        let n = 1.0f32; // POST-chain scale (ramp already folded in)
+        // AddLight-time snapshot (num113/num114/num116 taken BEFORE the arm's
+        // own post-AddLight `±0.0025`/`-0.01` writes).
+        let n = 1.0f32;
         // 219-222 (`:2291-2303`), gate !noLight.
         assert_eq!(light(&dust(219, 1.0, Vec2::ZERO)).unwrap().2, [n, n * 0.5, n * 0.4]);
         assert_eq!(light(&dust(220, 1.0, Vec2::ZERO)).unwrap().2, [n * 0.4, n, n * 0.6]);
@@ -1345,11 +1364,13 @@ mod tests {
 
     /// The live-wiring witness (a18-dlb2-1): run the REAL update hook
     /// (`tr_core::dust_physics::type_chain`) on a bare record, then the
-    /// collector. The light reads the POST-chain scale verbatim and does NOT
-    /// re-apply the grow `type_chain` already folded in (66's `+0.02`, 20's
-    /// `+0.005`). The unit witnesses above stay collector-mechanics tests.
+    /// collector. The light reads the AddLight-time snapshot `type_chain`
+    /// stamps at each C# `Lighting.AddLight` point (`Dust.cs:1135-2389`), NOT
+    /// the end-of-update record (post-AddLight writes + the generic fadeIn /
+    /// burn-out tail are excluded). The unit witnesses above stay collector-
+    /// mechanics tests.
     #[test]
-    fn the_light_reads_the_post_type_chain_scale_not_a_replay() {
+    fn the_light_reads_the_add_light_time_snapshot_not_the_end_of_chain_scale() {
         use tr_core::dust_physics::{type_chain, DustPhysicsEnv};
         use tr_core::world::World;
 
@@ -1376,28 +1397,94 @@ mod tests {
         };
         let mut rng = UnifiedRandom::new(42);
 
-        // 66: `type_chain` grows +0.02 (`:1653`); the generic burn-out (fadeIn
-        // 0) then takes −0.01, so the record is ~1.01. The light multiplies the
-        // RECORD by 0.8 — no +0.02 replay.
+        // 66 (`Dust.cs:1653-1663`): grow +0.02 precedes AddLight -> snapshot
+        // 1.02; the generic burn-out (fadeIn 0) then takes -0.01 -> record
+        // ~1.01. Light = 1.02 * 0.8 = 0.816 (NOT the post-chain 0.808).
         let mut d = dust(66, 1.0, Vec2::new(80.0, 80.0));
         d.color = Color::new(255, 255, 255, 255);
         type_chain(&mut d, &mut rng, &mut env);
-        let record = d.scale;
-        assert!(record > 1.0 && record < 1.02, "66's +0.02 grow is in the record");
-        let got = light(&d).unwrap().2;
-        let n = record * 0.8;
-        assert_eq!(got, [n, n, n]);
-        assert_ne!(n, (record + 0.02) * 0.8, "the +0.02 replay is gone");
+        assert_eq!(d.light_scale_sample, 1.0f32 + 0.02, "66 AddLight snapshot");
+        assert!(d.scale < d.light_scale_sample, "the -0.01 tail is after the snapshot");
+        let n = (1.0f32 + 0.02) * 0.8;
+        assert_eq!(light(&d).unwrap().2, [n, n, n]);
 
-        // 20: grow +0.005 then burn-out −0.01 -> record ~0.995; light 0.8×.
+        // 20 (`:1697-1719`): grow +0.005 precedes AddLight -> snapshot 1.005;
+        // record 0.995 after the -0.01 tail. Light = 1.005 * 0.8 = 0.804.
         let mut d = dust(20, 1.0, Vec2::new(80.0, 80.0));
         type_chain(&mut d, &mut rng, &mut env);
-        let record = d.scale;
-        assert!(record > 0.99 && record < 1.0, "20's +0.005 grow is in the record");
-        let got = light(&d).unwrap().2;
-        let n = record * 0.8;
-        assert_eq!(got, [n * 0.3, n * 0.6, n]);
-        assert_ne!(n, (record + 0.005) * 0.8, "the +0.005 replay is gone");
+        assert_eq!(d.light_scale_sample, 1.0f32 + 0.005, "20 AddLight snapshot");
+        assert!(d.scale < d.light_scale_sample, "20 record is post-tail");
+        let n = (1.0f32 + 0.005) * 0.8;
+        assert_eq!(light(&d).unwrap().2, [n * 0.3, n * 0.6, n]);
+
+        // 160 (`:1274-1298`): AddLight BEFORE `scale -= 0.1` (and the -0.01
+        // tail): entry 0.5 -> snapshot 0.5, record 0.39; num70 = 0.5*1.3 = 0.65.
+        let mut d = dust(160, 0.5, Vec2::new(80.0, 80.0));
+        type_chain(&mut d, &mut rng, &mut env);
+        assert_eq!(d.light_scale_sample, 0.5, "160 snapshot is the pre-shrink scale");
+        assert!(
+            (d.scale - 0.39).abs() < 1e-5,
+            "160 record is post-shrink/pre-tail: {}",
+            d.scale
+        );
+        let n = 0.5f32 * 1.3;
+        assert_eq!(light(&d).unwrap().2, [n * 0.1, n, n]);
+
+        // 168 (`:1309-1317`): AddLight BEFORE `scale += 0.03`: entry 0.5 ->
+        // snapshot 0.5, record 0.52 (0.5 + 0.03 - 0.01); num72 = 0.5*0.8 = 0.4.
+        let mut d = dust(168, 0.5, Vec2::new(80.0, 80.0));
+        type_chain(&mut d, &mut rng, &mut env);
+        assert_eq!(d.light_scale_sample, 0.5, "168 snapshot is pre-grow");
+        assert!((d.scale - 0.52).abs() < 1e-5, "168 record: {}", d.scale);
+        let n = 0.5f32 * 0.8;
+        assert_eq!(light(&d).unwrap().2, [n, 0.0, n * 0.8]);
+
+        // 244 (`:1409-1475`): the light terms use the PRE-ramp scale; alpha 0
+        // takes +0.09 then the -0.01 tail -> record 0.58, snapshot 0.5.
+        let mut d = dust(244, 0.5, Vec2::new(80.0, 80.0));
+        type_chain(&mut d, &mut rng, &mut env);
+        assert_eq!(d.light_scale_sample, 0.5, "244 snapshot is pre-ramp");
+        assert!((d.scale - 0.58).abs() < 1e-5, "244 record: {}", d.scale);
+        let base = (255.0f32 / 270.0 + 1.0) / 2.0 * 0.5 * 0.9;
+        assert_eq!(
+            light(&d).unwrap().2,
+            [
+                base * (226.0 / 255.0) * 0.9,
+                base * (118.0 / 255.0) * 0.9,
+                base * (76.0 / 255.0) * 0.9
+            ]
+        );
+
+        // 27 noLight (`:1722-1767`): num96 = entry + 0.002 = 1.002 is stamped
+        // BEFORE the ×0.1 dim and the two `-= 0.06` shrinks (record 0.872).
+        let mut d = dust(27, 1.0, Vec2::new(80.0, 80.0));
+        d.no_light = true;
+        type_chain(&mut d, &mut rng, &mut env);
+        assert_eq!(d.light_scale_sample, 1.0f32 + 0.002, "27 num96 snapshot");
+        assert!(d.scale < 1.0, "27 noLight record is post-shrink: {}", d.scale);
+        let n = (1.0f32 + 0.002) * 0.1;
+        assert_eq!(light(&d).unwrap().2, [n * 0.6, n * 0.2, n]);
+
+        // 130 (`:2207-2248`): the second-ladder arm samples AFTER the fade
+        // burn-out (-0.01 -> 0.99) and BEFORE `scale -= 0.0025` (record 0.9875).
+        let mut d = dust(130, 1.0, Vec2::new(80.0, 80.0));
+        type_chain(&mut d, &mut rng, &mut env);
+        assert_eq!(d.light_scale_sample, 1.0f32 - 0.01, "130 arm-entry snapshot");
+        assert!(d.scale < d.light_scale_sample, "130 record is post-0.0025");
+        let n = 1.0f32 - 0.01;
+        assert_eq!(light(&d).unwrap().2, [n, n * 0.5, n * 0.4]);
+
+        // 226 (`:2322-2355`): primary `:2331` and the customData-colour extra
+        // `:2352` share num114 (0.99); the record takes -0.01 afterwards.
+        let mut d = dust(226, 1.0, Vec2::new(80.0, 80.0));
+        d.color = Color::new(255, 255, 255, 255);
+        type_chain(&mut d, &mut rng, &mut env);
+        assert_eq!(d.light_scale_sample, 1.0f32 - 0.01, "226 num114 snapshot");
+        assert!(d.scale < d.light_scale_sample, "226 record is post-0.01");
+        let n = 1.0f32 - 0.01;
+        assert_eq!(light(&d).unwrap().2, [n * 0.2, n * 0.7, n]);
+        let extra = extra_light(&d).unwrap();
+        assert_eq!(extra.2, [n, n, n]);
     }
 
     /// SEAL census witness (research/308 §3, the 94/94 AddLight census):
@@ -1487,7 +1574,7 @@ mod tests {
         // the `:2352` second light needs the customData-colour proxy.
         let d = dust(226, 0.5, Vec2::new(32.0, 32.0));
         let got = light(&d).unwrap();
-        let n = 0.5f32; // the POST-chain scale read verbatim
+        let n = 0.5f32; // the AddLight-time snapshot (passed as `scale`)
         assert_eq!(got.2, [n * 0.2, n * 0.7, n], "the :2331 tint ONLY");
         assert!(extra_light(&d).is_none(), "no customData Colour -> no :2352");
         // A coloured 226 (SpawnLightningExplosionDust: `color = customColor`,

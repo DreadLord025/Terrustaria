@@ -183,6 +183,15 @@ pub(crate) struct CaptureWorld<'a> {
     /// live state (the C# `DrawCapture` re-runs `DrawBackground` with the
     /// live statics, delta 64d §2 — no fresh-local approximation needed).
     pub ug_back: &'a mut crate::render::bg_styles::UgBackState,
+    /// `Main.caveParallax` (`Main.cs:1212`, 0.88 default) — the live
+    /// `cave_parallax(settings.parallax_scroll)` the live frame threads
+    /// (`frame/draw.rs:3319`); `DrawCapture` calls `DrawBackground` with the
+    /// live static (it never resets it).
+    pub cave_parallax: f32,
+    /// `Main.hellBlackBoxBottom` (`Main.cs:2661`) — the App's persistent
+    /// floor line (`App::hell_black_box_bottom`): the capture reads it and
+    /// writes it back like the C# static (`DrawCapture` never resets it).
+    pub hell_black_box_bottom: &'a mut f32,
 }
 
 /// The GPU capture renderer — `Main.DrawCapture` through the family. Owns
@@ -297,12 +306,71 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         // `area.x + area.width - 1`.
         let x1 = (area.x + area.width - 1).min(self.cw.world.width - 1);
         let y1 = (area.y + area.height - 1).min(self.cw.world.height - 1);
-        self.cw.light.compute_into(self.cw.world, x0, y0, x1, y1, self.cw.params);
-
         // `Main.DrawCapture`'s `SetBackColor` + atmo chain (`Main.cs:58313-58327`),
         // shared by the direct `captureBackground` head below and the lens
-        // flare tail (`Main.atmo`).
+        // flare tail (`Main.atmo`). Runs BEFORE `Lighting.LightTiles`
+        // (`:58332-58337`): `ApplyColorOfTheSkiesToTiles` (`:58325`,
+        // `:64891-64899`) seeds `Main.tileColor`, which `TileLightScanner`
+        // reads as the surface light — the CAPTURE biome's sky, not the live
+        // frame's parked `cw.params.sky`.
+        fn capture_tile_sky(cw: &CaptureWorld<'_>, settings: &CaptureSettings, atmo: f32) -> [f32; 3] {
+            use crate::capture::TileColorStyle;
+            let biome = settings.biome;
+            let (corruption, crimson, jungle, mushroom) = match biome.tile_color {
+                TileColorStyle::Corrupt => (1.0, 0.0, 0.0, 0.0),
+                TileColorStyle::Crimson => (0.0, 1.0, 0.0, 0.0),
+                TileColorStyle::Jungle => (0.0, 0.0, 1.0, 0.0),
+                TileColorStyle::Mushroom => (0.0, 0.0, 0.0, 1.0),
+                TileColorStyle::Normal => (0.0, 0.0, 0.0, 0.0),
+            };
+            let back = tr_core::sky_color::set_back_color(&tr_core::sky_color::BackColorInputs {
+                time: cw.world.time,
+                day: cw.world.day_time,
+                moon_phase: cw.world.moon_phase,
+                blood_moon: biome.water_style == 9,
+                eclipse: cw.world.eclipse,
+                eclipse_light: cw.eclipse_light,
+                cloud_alpha: cw.rain_cloud_alpha,
+                atmo,
+                graveyard: cw.graveyard_visual_intensity,
+                corruption,
+                crimson,
+                jungle,
+                mushroom,
+                lightning: cw.rain_flash,
+                remix: cw.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
+                dont_starve: cw.world.seeds.contains(tr_core::seeds::SeedFlags::DONT_STARVE),
+                not_retro: true,
+                in_game_menu_or_server: false,
+            });
+            let mut sky_bytes = back.bg;
+            if !cw.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) {
+                crate::render::sky::modify_horizon_light(
+                    &mut sky_bytes,
+                    cw.world.moon_phase,
+                    cw.world.day_time,
+                    cw.world.time,
+                    atmo,
+                    cw.rain_cloud_alpha,
+                    cw.mushroom_influence,
+                    cw.world.eclipse,
+                );
+            }
+            tr_core::sky_color::apply_sky_to_tiles(sky_bytes).map(|c| c as f32 / 255.0)
+        }
         let sky_back = capture_sky_back(&self.cw, settings, area.height);
+        let mut light_params = *self.cw.params;
+        light_params.sky = capture_tile_sky(&self.cw, settings, sky_back.atmo);
+        self.cw.light.compute_into(self.cw.world, x0, y0, x1, y1, &light_params);
+        // `Main.cs:58340-58349`: unless the capture area lies strictly inside
+        // the saved live view with a 16-px margin, every live type-76 snow
+        // flake is culled before the chunk renders.
+        crate::main_dust::capture_snow_cull(
+            (settings.area.x, settings.area.y, settings.area.width, settings.area.height),
+            self.cw.spawn_ctx.screen_position,
+            self.cw.spawn_ctx.screen_size,
+            self.cw.dust,
+        );
         // `Main.player[Main.myPlayer].head` — the effective head-armour slot
         // (`Main.cs:64648`, the Sunglasses 237 -> 12 sun swap); the capture
         // reads the live player's slot through the entity snapshot.
@@ -310,11 +378,21 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
             .entities
             .as_ref()
             .map(|e| {
-                let kind = e.armor[0];
-                if kind != 0 {
-                    crate::registry::get(kind).map_or(-1, |d| d.head_slot)
+                // `Player.head` (`Player.cs:36103`; `Main.cs:17649-17657`):
+                // the vanity/social head slot (10, `GetEffectiveArmor(10)`)
+                // wins when its headSlot >= 0, else the functional slot 0.
+                let head_slot = |kind: u16| {
+                    if kind != 0 {
+                        crate::registry::get(kind).map_or(-1, |d| d.head_slot)
+                    } else {
+                        -1
+                    }
+                };
+                let vanity = e.player.map_or(-1, |p| head_slot(p.equipped[10]));
+                if vanity >= 0 {
+                    vanity
                 } else {
-                    -1
+                    head_slot(e.armor[0])
                 }
             })
             .unwrap_or(-1);
@@ -393,7 +471,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
             // or the live background-view `vector3` (CSE), then the min-screen
             // inflate + world-border clamp (`:58415-58421`). The gate and
             // `SceneArea.bgTopY` (`:58426-58431`) read that effective Y.
-            let capture_bg_head_y = {
+            let (capture_bg_head_y, capture_scene_width) = {
                 let world = self.cw.world;
                 let (view_y, view_w, view_h) = if settings.camera_space_effects {
                     // `:58364-58367`: num6/num7 = live screen / RenderZoom;
@@ -435,14 +513,18 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 let ry = view_y as i32 - iy;
                 let rh = view_h + iy * 2;
                 let max_y = world.height * 16 - 640 - rh;
-                let _ = view_w;
-                (if ry > max_y {
+                // X inflate (`:58416`): `Math.Max(0, minScreenW - screenWidth) / 2`
+                // on each side; `Utils.Clamp` keeps the width, which is
+                // `SceneArea.totalWidth` (`:58429`).
+                let width = view_w + ((800 - view_w).max(0) / 2) * 2;
+                let y = if ry > max_y {
                     max_y
                 } else if ry < 640 {
                     640
                 } else {
                     ry
-                }) as f32
+                };
+                (y as f32, width as f32)
             };
             // `Main.cs:58443-58446`: `if ((double)(screenPosition.Y / 16f) <
             // worldSurface + 2.0) DrawSunAndMoon(...)`.
@@ -457,9 +539,11 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                     self.cw.world.time,
                     self.cw.world.day_time,
                     tr_core::sky::sky_bg_top_y(capture_bg_head_y, self.cw.world.world_surface),
+                    capture_scene_width,
                     sky_back.atmo,
                     self.cw.rain_cloud_alpha,
                     sky_back.mushroom_biome,
+                    self.cw.mushroom_influence,
                     self.cw.world.eclipse,
                     sky_back.sun,
                     sky_back.moon,
@@ -963,10 +1047,16 @@ fn render_capture_layer(
             let _ = draw_capture_tiles(renderer, cw, TileFilter::Wall, layer_cam, layer_screen, liquid_alpha);
             let (x0, y0, x1, y1) = capture_view_rect(cw.world, layer_cam, layer_screen);
             let mut stats = TileDrawStats::default();
+            // `Main.ShouldShowInvisibleBlocksAndWalls` (`Main.cs:58023-58030`):
+            // `params.draw_invisible_walls` is the live frame's combined sight
+            // flag (`frame/draw.rs:1609` = env pin || should_show), and the
+            // `TR_SHOW_INVISIBLE` pin stays an OR so a headless capture (no
+            // parked light params yet) still honours it.
+            let show_invisible = cw.params.draw_invisible_walls || crate::env::show_invisible();
             crate::render::tiles::draw_wall_layer(
                 renderer, cw.world, cw.lookups, cw.atlas, cw.light,
                 cw.style, cw.anim_time, x0, y0, x1, y1,
-                crate::env::show_invisible(), cw.params.disco, &mut stats,
+                show_invisible, cw.params.disco, &mut stats,
             );
             renderer.render_world_only(gpu, view, layer_cam.to_array(), cam.zoom, cw.anim_time, None);
         }
@@ -1023,22 +1113,38 @@ fn render_capture_layer(
                 } else {
                     0
                 };
-                // `Main.hellBlackBoxBottom`: the capture threads the same
-                // live-ish floor line into the underground backdrop.
-                let mut hell_bottom = 0.0;
-                // W4-g72 closeout delta 64d §2: the 10→14-arg append —
-                // the `TR_SHOW_INVISIBLE` env pin (the bg wall gate reads
-                // the same pin as the tile flag), the frame's scene
-                // metrics, the App's live cavern-style latch, and the
-                // unwired shimmer ramp at 0.0 (draw.rs feeds 0.0 too).
+                // `Main.hellBlackBoxBottom` (`Main.cs:2661`): the persistent
+                // floor line (`App::hell_black_box_bottom`) — the capture
+                // reads the live static's value and `draw_background` writes
+                // the new line back, like C# (`DrawCapture` never resets it).
+                // `Lighting.NotRetro` (`Lighting.cs:63-73`): `DrawCapture` does
+                // not reset `Lighting.Mode`; the live frame's predicate is
+                // `!Retro && !Trippy` (`frame/draw.rs:1287`).
+                let not_retro = !matches!(
+                    cw.style.mode,
+                    tr_core::lighting::LightMode::Retro | tr_core::lighting::LightMode::Trippy
+                );
+                // `Lighting.GlobalBrightness` (`Lighting.cs:109-116`): the live
+                // `UpdateGlobalBrightness` — 1.0 while the live player is
+                // blind, else 1.2 (`frame/draw.rs:3392`).
+                let global_brightness = LightStyle::global_brightness(cw.params.blind);
+                // `Main.caveParallax` (`Main.cs:1212`): the live slider value,
+                // never reset by `DrawCapture` (`frame/draw.rs:3319`).
+                let cave_parallax_live = cw.cave_parallax;
+                // `Main.ShouldShowInvisibleBlocksAndWalls` (`Main.cs:58023-58030`):
+                // the live frame's combined sight flag (`draw.rs:1513`).
+                let show_invisible = cw.params.draw_invisible_walls || crate::env::show_invisible();
+                // W4-g72 closeout delta 64d §2: the 14-arg append — the live
+                // sight flag (bg wall gate), the frame's scene metrics, the
+                // App's live cavern-style latch, and the unwired shimmer ramp
+                // at 0.0 (draw.rs feeds 0.0 too).
                 crate::render::bg::draw_background(
                     renderer, layer_cam, 1.0, layer_screen, cw.world,
-                    cw.sky, cw.light, true, 0.0, cw.anim_time, &mut hell_bottom,
-                    crate::env::show_invisible(), &capture_metrics, cw.ug_back,
+                    cw.sky, cw.light, not_retro, cave_parallax_live, cw.anim_time,
+                    cw.hell_black_box_bottom,
+                    show_invisible, &capture_metrics, cw.ug_back,
                     cw.shimmer_alpha, cw.background_enabled,
-                    // `DrawCapture` runs player-less, so `player.blind` is
-                    // false: the un-blinded 1.2 field (`Lighting.cs:109-116`).
-                    1.2,
+                    global_brightness,
                 );
                 renderer.render_back(gpu, view, layer_cam.to_array(), 1.0, cw.anim_time, None);
                 renderer.restore_back(parked);
@@ -1406,8 +1512,10 @@ fn simple_surface_background_colors(
 /// minus the title-screen arms (the capture is never `gameMenu`;
 /// `menu_visibility_kill` only fires on menu + drunk). The capture passes the
 /// biome's `TileColor == Mushroom` 1/0 as `temp_mushroom_influence`
-/// (`Main.cs:58313,58445`) and the live player's head slot for the Sunglasses
-/// sun swap (`:64648`).
+/// (`Main.cs:58313,58445`), the live `SmoothedMushroomLightInfluence` for the
+/// flare visibility (`NextHorizonRenderer.cs:208`), the re-framed
+/// `sceneArea.totalWidth` (`Main.cs:58429`, `:64572`/`:64576`) and the live
+/// player's head slot for the Sunglasses sun swap (`:64648`).
 #[allow(clippy::too_many_arguments)]
 fn draw_sun_and_moon_capture(
     r: &mut SpriteRenderer,
@@ -1419,9 +1527,11 @@ fn draw_sun_and_moon_capture(
     clock_time: f64,
     is_day: bool,
     bg_top_y: i32,
+    scene_total_width: f32,
     atmo: f32,
     cloud_alpha: f32,
     temp_mushroom_influence: f32,
+    live_mushroom_influence: f32,
     eclipse: bool,
     sun_color: [u8; 3],
     moon_color: [u8; 3],
@@ -1437,12 +1547,12 @@ fn draw_sun_and_moon_capture(
                 tr_core::sky::DAY_LENGTH,
                 bg_top_y,
                 sun_tex.w,
-                screen.x,
+                scene_total_width,
             );
-            // `num5 *= 1.1f` in the day branch (`Main.cs:62914`).
+            // `num5 *= 1.1f` in the day branch (`Main.cs:64628`).
             body.scale *= 1.1;
             // `num12 = 1f - tempMushroomInfluence - cloudAlpha * 1.5f * atmo`
-            // (`:62915-62919`).
+            // (`:64629-64630`).
             let num12 = (1.0 - temp_mushroom_influence - cloud_alpha * 1.5 * atmo).max(0.0);
             let byte = |v: f32| (v as i32) as u8;
             let mut color = [
@@ -1492,7 +1602,7 @@ fn draw_sun_and_moon_capture(
             // `NextHorizonRenderer.cs:168-181`): five flare quads at the sun
             // position, additive (`alpha 0`) and scaled by the celestial power.
             let (mut sunset, mut sunrise) = horizon_visibilities(
-                clock_time, true, atmo, cloud_alpha, temp_mushroom_influence, eclipse,
+                clock_time, true, atmo, cloud_alpha, live_mushroom_influence, eclipse,
             );
             let celestial = celestial_effect_power(clock_time, true);
             sunset *= celestial;
@@ -1525,7 +1635,7 @@ fn draw_sun_and_moon_capture(
                     );
                 }
             }
-            // `:62948-62953`: the sunglasses overlay at alpha 100.
+            // `:64663-64668`: the sunglasses overlay at alpha 100.
             if sunglasses {
                 if let Some(ov) = sky.sunglasses_overlay {
                     push_screen_rot(
@@ -1544,8 +1654,8 @@ fn draw_sun_and_moon_capture(
         }
     }
     if !is_day {
-        // `num13 = 1f - cloudAlpha * 1.5f * atmo` (`:62957-62961`);
-        // `moonColor *= num13` is XNA's byte multiply (`:62962`), alpha included.
+        // `num13 = 1f - cloudAlpha * 1.5f * atmo` (`:64672-64676`);
+        // `moonColor *= num13` is XNA's byte multiply (`:64677`), alpha included.
         let num13 = (1.0 - cloud_alpha * 1.5 * atmo).max(0.0);
         let mc = moon_color.map(|c| ((c as f32 * num13) as i32) as u8);
         let mc4 = [
@@ -1555,18 +1665,18 @@ fn draw_sun_and_moon_capture(
             ((255.0 * num13) as i32) as f32 / 255.0,
         ];
         // The body geometry always uses `Moon[moonType]`'s width (`num6`,
-        // `:62862`) — the event sheets share the 50 px row.
+        // `:64576`) — the event sheets share the 50 px row.
         let moon_w = sky.moon[world.moon_type.min(8) as usize].map_or(50.0, |m| m.w);
         let body = tr_core::sky::celestial_body(
             clock_time,
             tr_core::sky::NIGHT_LENGTH,
             bg_top_y,
             moon_w,
-            screen.x,
+            scene_total_width,
         );
         // `new Rectangle(0, width * moonPhase, width, width)`: one phase row
-        // (`:62970-62978`); the Smiley is one whole frame rotated
-        // `num9/2 + π` (`:62964-62967`).
+        // (`:64685` PumpkinMoon, `:64689` SnowMoon, `:64693` Moon[num]); the
+        // Smiley is one whole frame rotated `num9/2 + π` (`:64681`).
         let phase_row = |m: crate::render::BgTex| moon_phase_row_uv(&m, world.moon_phase);
         let size = [moon_w * body.scale * zoom, moon_w * body.scale * zoom];
         if drunk {

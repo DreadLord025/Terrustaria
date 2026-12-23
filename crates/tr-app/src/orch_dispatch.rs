@@ -48,7 +48,7 @@ use crate::orch_dust::{self, InvokedPlayer};
 use crate::orch_dust_boulder::{self, spawn_in_line};
 use crate::orch_dust_lightning;
 use crate::orch_dust_town::{self, LoadOutPlayer};
-use crate::player::{Player, HEIGHT, WIDTH};
+use crate::player::Player;
 use glam::Vec2;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
@@ -94,12 +94,12 @@ pub(crate) mod d54_kind {
 }
 
 /// XNA `Color.LimeGreen` (50, 205, 50) / `Color.CornflowerBlue`
-/// (100, 149, 237) — the UFOLaser tint pair (`:1954-1955`). LimeGreen
+/// (100, 149, 237) — the UFOLaser tint pair (`:1960-1961`). LimeGreen
 /// matches the port's `ui::uistate::LEGENDARY_MODE_COLOR` bytes.
 const LIME_GREEN: Color = Color::new(50, 205, 50, 255);
 const CORNFLOWER_BLUE: Color = Color::new(100, 149, 237, 255);
 
-/// `Spawn_UFOLaser` (`:1950-1957`): per line step TWO type-160 singles
+/// `Spawn_UFOLaser` (`:1956-1963`): per line step TWO type-160 singles
 /// (the second at `dustPos − velocity·0.25`), each colour argument a
 /// `Next(2) == 0 ? LimeGreen : CornflowerBlue` draw BEFORE the pool.
 fn ufo_laser(s: &D54Settings, rng: &mut UnifiedRandom, dust: &mut DustPool, ctx: &SpawnCtx, world: &World) {
@@ -111,7 +111,7 @@ fn ufo_laser(s: &D54Settings, rng: &mut UnifiedRandom, dust: &mut DustPool, ctx:
     });
 }
 
-/// `Spawn_MagnetSphereBolt` (`:1959-1968`): FOUR type-160 singles per
+/// `Spawn_MagnetSphereBolt` (`:1965-1974`): FOUR type-160 singles per
 /// step (offsets 0/0.25/0.5/0.75), default colour — no Next(2) draws.
 fn magnet_sphere_bolt(s: &D54Settings, rng: &mut UnifiedRandom, dust: &mut DustPool, ctx: &SpawnCtx, world: &World) {
     spawn_in_line(s.position, s.movement, s.info, |dust_pos, velocity| {
@@ -122,7 +122,7 @@ fn magnet_sphere_bolt(s: &D54Settings, rng: &mut UnifiedRandom, dust: &mut DustP
     });
 }
 
-/// `Spawn_HeatRay` (`:1970-1979`): the Magnet shape with type 162.
+/// `Spawn_HeatRay` (`:1976-1985`): the Magnet shape with type 162.
 fn heat_ray(s: &D54Settings, rng: &mut UnifiedRandom, dust: &mut DustPool, ctx: &SpawnCtx, world: &World) {
     spawn_in_line(s.position, s.movement, s.info, |dust_pos, velocity| {
         orch_dust_boulder::single_line_dust(rng, dust, ctx, world, 162, dust_pos, Color::default());
@@ -132,9 +132,9 @@ fn heat_ray(s: &D54Settings, rng: &mut UnifiedRandom, dust: &mut DustPool, ctx: 
     });
 }
 
-/// `Spawn_Shadowbeam` (`:1981-1994`): THREE type-173 singles per step;
-/// `velocityScalar` 0.03334 hostile (`:1986`, offsets ×1/×2) vs 0.25
-/// friendly (`:1983`; the Friendly kind passes `hostile: false`, `:355`).
+/// `Spawn_Shadowbeam` (`:1987-2000`): THREE type-173 singles per step;
+/// `velocityScalar` 0.03334 hostile (`:1992`, offsets ×1/×2) vs 0.25
+/// friendly (`:1989`; the Friendly kind passes `hostile: false`, `:355`).
 fn shadowbeam(s: &D54Settings, hostile: bool, rng: &mut UnifiedRandom, dust: &mut DustPool, ctx: &SpawnCtx, world: &World) {
     let velocity_scalar = if hostile { 0.03334f32 } else { 0.25 };
     spawn_in_line(s.position, s.movement, s.info, |dust_pos, velocity| {
@@ -144,18 +144,19 @@ fn shadowbeam(s: &D54Settings, hostile: bool, rng: &mut UnifiedRandom, dust: &mu
     });
 }
 
-/// `Spawn_LoadOutChange`'s player reads (`:2372-2381`): the Hitbox
-/// (the port's `Entity.getRect` truncating box — `(int)x/(int)y`,
-/// `WIDTH`/`HEIGHT` as ints), `gravDir` and `velocity`. `gravDir` is always
-/// 1 in the port (no gravity flip — `player.rs` doc), so the C#
-/// `gravDir == 1f` gate on the `hitbox.Y += 6` shift (`:2378-2381`) is
-/// always taken by `orch_dust_town::load_out_change`.
+/// `Spawn_LoadOutChange`'s player reads (`:2381-2390`): the Hitbox
+/// (the port's `Entity.getRect` truncating box — `(int)x/(int)y`, the
+/// LIVE `player.width`/`player.height` as ints, `:2384-2386`), `gravDir`
+/// and `velocity`. `gravDir` is always 1 in the port (no gravity flip —
+/// `player.rs` doc), so the C# `gravDir == 1f` gate on the
+/// `hitbox.Y += 6` shift (`:2387-2390`) is always taken by
+/// `orch_dust_town::load_out_change`.
 fn load_out_player(p: &Player) -> LoadOutPlayer {
     LoadOutPlayer {
         hitbox_x: p.x as i32 as f32,
         hitbox_y: p.y as i32 as f32,
-        hitbox_w: WIDTH as i32 as f32,
-        hitbox_h: HEIGHT as i32 as f32,
+        hitbox_w: p.width as i32 as f32,
+        hitbox_h: p.height as i32 as f32,
         grav_dir: 1.0,
         velocity: Vec2::new(p.vx, p.vy),
     }
@@ -172,10 +173,13 @@ pub(crate) type D54Players<'a> = [Option<&'a Player>];
 /// `_ => {}` arm becomes this call at the merger. `gen` is
 /// `WorldGen.genRand`'s stand-in, `disco` the `Main.DiscoR/G/B` snapshot
 /// (the tile-sweep delegation), `players` the `Main.player` resolution
-/// slice. StormLightning reads the caller-pre-resolved
-/// `settings.position` (the `:1038` EndPosition seam, module doc).
-/// Every other byte is an e4-owned or unported `Spawn_*` body — no
-/// draws here (the lane boundary).
+/// slice. `flashy_effects_world`/`shimmer_alpha` are the
+/// `Main.FlashyEffectsWorld`/`Main.shimmerAlpha` pair `Main.NewLightning`
+/// reads (`Main.cs:60344`; StormLightning's `!weapon` arm). StormLightning
+/// runs the full C# body (`storm_lightning`: Prepare + EndPosition +
+/// camera/NewLightning draws + tile tail, module doc). Every other byte
+/// is an e4-owned or unported `Spawn_*` body — no draws here (the lane
+/// boundary).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_orchestra_d54(
     kind: u8,
@@ -187,6 +191,8 @@ pub(crate) fn spawn_orchestra_d54(
     ctx: &SpawnCtx,
     world: &World,
     players: &D54Players<'_>,
+    flashy_effects_world: bool,
+    shimmer_alpha: f32,
 ) {
     use d54_kind::*;
     match kind {
@@ -207,7 +213,7 @@ pub(crate) fn spawn_orchestra_d54(
         SNAPPING_STONE_SUMMON => orch_dust::snapping_stone_summon(rng, dust, ctx, world, settings.position),
         PALADINS_HAMMER_SHOCKWAVE => orch_dust::paladins_hammer_shockwave(rng, gen_rng, disco, dust, ctx, world, settings.position, settings.movement),
         PALADINS_SHIELD_HIT => {
-            // `:911-914`/`:940` — the two indices ride the position's
+            // `:911-913`/`:941` — the two indices ride the position's
             // truncated components; `Utils.IndexInRange` (Utils.cs:
             // 2441-2448) is `0 <= i < len` (SP: index 0 only).
             let num = settings.position.x as i32;
@@ -217,12 +223,14 @@ pub(crate) fn spawn_orchestra_d54(
             orch_dust_lightning::paladins_shield_hit(rng, dust, ctx, world, a.as_ref(), b.as_ref());
         }
         STORM_LIGHTNING => {
-            // `:1029-1033` — white = Color.White, PackedValue = info when
-            // info != 0 (XNA packed bytes: R low, A high). `:1034` —
-            // weapon = invoker != byte.MaxValue. `:1038`'s EndPosition
-            // write-back is caller-resolved into settings.position (the
-            // renderer seam); the `:1041`/NewLightning draws are the
-            // caller's ordered draws (module doc).
+            // `:1030-1035` — white = Color.White, PackedValue = info when
+            // info != 0 (XNA packed bytes: R low, A high). `:1035` —
+            // weapon = invoker != byte.MaxValue. `:1037` seed =
+            // (int)MovementVector.X. The full arm (`storm_lightning`):
+            // `:1040` Prepare (bolt + EmitSpawnDust), `:1042`
+            // PositionInWorld = EndPosition, `:1045`/`:1047` the !weapon
+            // camera NextFloat + Main.NewLightning draws, then the
+            // `:1052-1165` tile-sweep/explosion tail at EndPosition.
             let white = if settings.info != 0 {
                 let packed = settings.info as u32;
                 Color::new((packed & 0xFF) as u8, ((packed >> 8) & 0xFF) as u8, ((packed >> 16) & 0xFF) as u8, ((packed >> 24) & 0xFF) as u8)
@@ -230,7 +238,20 @@ pub(crate) fn spawn_orchestra_d54(
                 Color::WHITE
             };
             let weapon = settings.invoker != u8::MAX;
-            orch_dust_lightning::storm_lightning_dust(rng, gen_rng, disco, dust, ctx, world, settings.position, white, weapon);
+            orch_dust_lightning::storm_lightning(
+                rng,
+                gen_rng,
+                disco,
+                dust,
+                ctx,
+                world,
+                settings.position,
+                settings.movement.x as i32 as u32,
+                white,
+                weapon,
+                flashy_effects_world,
+                shimmer_alpha,
+            );
         }
         RAINBOW_BOULDER1 => orch_dust_boulder::rainbow_boulder1(rng, dust, ctx, world, settings.position),
         RAINBOW_BOULDER3 => orch_dust_boulder::rainbow_boulder3(rng, dust, ctx, world, settings.position, settings.movement),
@@ -249,13 +270,13 @@ pub(crate) fn spawn_orchestra_d54(
         SHIMMER_TOWN_NPC => orch_dust_town::shimmer_town_npc(rng, dust, ctx, world, settings.position),
         DIGESTION => orch_dust_town::digestion(rng, dust, ctx, world, settings.position, settings.movement.x),
         LOADOUT_CHANGE => {
-            // `:2372-2373` — the player must exist AND be active.
+            // `:2381-2382` — the player must exist AND be active.
             let Some(Some(p)) = players.get(settings.invoker as usize) else { return };
             orch_dust_town::load_out_change(rng, dust, ctx, world, &load_out_player(p));
         }
         DEAD_CELLS_BARNACLE_SHOT_FIRING => orch_dust_town::barnacle_shot_firing(rng, dust, ctx, world, settings.position, settings.movement),
         TOWN_SLIME_TRANSFORM => match settings.info {
-            // `Spawn_TownSlimeTransform` (`:2401-2415`): 0 Nerdy / 1
+            // `Spawn_TownSlimeTransform` (`:2410-2424`): 0 Nerdy / 1
             // Copper / 2 Elder; no default arm — other info draws nothing.
             0 => orch_dust_town::nerdy_slime_effect(rng, dust, ctx, world, settings.position, settings.movement),
             1 => orch_dust_town::copper_slime_effect(rng, dust, ctx, world, settings.position, settings.movement),
@@ -343,7 +364,7 @@ mod tests {
                 sk.position = Vec2::ZERO;
             }
             let mut rng = UnifiedRandom::new(54);
-            spawn_orchestra_d54(kind, &sk, &mut rng, &mut gen_rng, [255, 255, 255], &mut dust, &ctx, &w, &players);
+            spawn_orchestra_d54(kind, &sk, &mut rng, &mut gen_rng, [255, 255, 255], &mut dust, &ctx, &w, &players, true, 0.0);
             assert_ne!(rng.peek(), UnifiedRandom::new(54).peek(), "kind {kind} must draw");
             drain(&mut dust);
         }
@@ -353,7 +374,7 @@ mod tests {
         // (the head draws nothing; the scan's gates are tile reads).
         {
             let mut rng = UnifiedRandom::new(54);
-            spawn_orchestra_d54(d54_kind::DEAD_CELLS_FLINT, &s, &mut rng, &mut gen_rng, [255, 255, 255], &mut dust, &ctx, &w, &players);
+            spawn_orchestra_d54(d54_kind::DEAD_CELLS_FLINT, &s, &mut rng, &mut gen_rng, [255, 255, 255], &mut dust, &ctx, &w, &players, true, 0.0);
             assert_eq!(rng.peek(), UnifiedRandom::new(54).peek(), "flint empty-world early return");
         }
         // e4's lane-owned kinds + unported bodies + strays.
@@ -363,7 +384,7 @@ mod tests {
         ];
         for kind in unowned {
             let mut rng = UnifiedRandom::new(54);
-            spawn_orchestra_d54(kind, &s, &mut rng, &mut gen_rng, [255, 255, 255], &mut dust, &ctx, &w, &players);
+            spawn_orchestra_d54(kind, &s, &mut rng, &mut gen_rng, [255, 255, 255], &mut dust, &ctx, &w, &players, true, 0.0);
             assert_eq!(rng.peek(), UnifiedRandom::new(54).peek(), "kind {kind} must drop");
         }
     }
@@ -384,7 +405,7 @@ mod tests {
         let mut gen_rng = UnifiedRandom::new(7);
         let mut dust = DustPool::new();
         for i in 0..50 {
-            spawn_orchestra_d54(d54_kind::ARMLET_OF_RUIN_RECHARGE, &s, &mut rng, &mut gen_rng, [255, 255, 255], &mut dust, &ctx, &w, &players);
+            spawn_orchestra_d54(d54_kind::ARMLET_OF_RUIN_RECHARGE, &s, &mut rng, &mut gen_rng, [255, 255, 255], &mut dust, &ctx, &w, &players, true, 0.0);
             for _ in 0..10 {
                 block(&mut probe, 15, 20, 42);
             }
@@ -416,7 +437,7 @@ mod tests {
             let mut probe = UnifiedRandom::new(54);
             let mut gen_rng = UnifiedRandom::new(7);
             let mut dust = DustPool::new();
-            spawn_orchestra_d54(kind, &s, &mut rng, &mut gen_rng, [255, 255, 255], &mut dust, &ctx, &w, &[]);
+            spawn_orchestra_d54(kind, &s, &mut rng, &mut gen_rng, [255, 255, 255], &mut dust, &ctx, &w, &[], true, 0.0);
             for _ in 0..4 {
                 for _ in 0..singles {
                     if gates {
@@ -434,7 +455,7 @@ mod tests {
 
     /// WITNESS 4 — TownSlimeTransform routes info 0→Nerdy (sixty type-4
     /// blocks, NO colour draw), 1→Copper (40 type-43), 2→Elder (30
-    /// type-43, no clones); any other info draws NOTHING (`:2403-2414`'s
+    /// type-43, no clones); any other info draws NOTHING (`:2412-2423`'s
     /// switch has no default arm).
     #[test]
     fn w4_d54j_town_slime_transform_switches_on_info() {
@@ -446,7 +467,7 @@ mod tests {
         let mut probe = UnifiedRandom::new(54);
         let mut gen_rng = UnifiedRandom::new(7);
         let mut dust = DustPool::new();
-        spawn_orchestra_d54(d54_kind::TOWN_SLIME_TRANSFORM, &s, &mut rng, &mut gen_rng, [255, 255, 255], &mut dust, &ctx, &w, &[]);
+        spawn_orchestra_d54(d54_kind::TOWN_SLIME_TRANSFORM, &s, &mut rng, &mut gen_rng, [255, 255, 255], &mut dust, &ctx, &w, &[], true, 0.0);
         for _ in 0..60 {
             // circular(2) + velocity NextFloat + scale NextFloat + block.
             probe.next_float();
@@ -460,7 +481,7 @@ mod tests {
             s.info = info;
             let mut r2 = UnifiedRandom::new(54);
             let mut d2 = DustPool::new();
-            spawn_orchestra_d54(d54_kind::TOWN_SLIME_TRANSFORM, &s, &mut r2, &mut gen_rng, [255, 255, 255], &mut d2, &ctx, &w, &[]);
+            spawn_orchestra_d54(d54_kind::TOWN_SLIME_TRANSFORM, &s, &mut r2, &mut gen_rng, [255, 255, 255], &mut d2, &ctx, &w, &[], true, 0.0);
             let live: Vec<_> = d2.slots().iter().filter(|d| d.active).collect();
             assert_eq!(live.len(), if info == 1 { 40 } else { 30 }, "copper 40 / elder 30 perfects, no clones");
             assert!(live.iter().all(|d| d.dust_type == 43));
@@ -468,12 +489,12 @@ mod tests {
         s.info = 7;
         let mut r3 = UnifiedRandom::new(54);
         let mut d3 = DustPool::new();
-        spawn_orchestra_d54(d54_kind::TOWN_SLIME_TRANSFORM, &s, &mut r3, &mut gen_rng, [255, 255, 255], &mut d3, &ctx, &w, &[]);
+        spawn_orchestra_d54(d54_kind::TOWN_SLIME_TRANSFORM, &s, &mut r3, &mut gen_rng, [255, 255, 255], &mut d3, &ctx, &w, &[], true, 0.0);
         assert_eq!(r3.peek(), UnifiedRandom::new(54).peek(), "unknown info draws nothing");
     }
 
     /// WITNESS 5 — LoadoutChange: a missing/inactive player draws NOTHING
-    /// (`:2373`); the live player drains the 40+5 perfect ledger (the
+    /// (`:2382`); the live player drains the 40+5 perfect ledger (the
     /// orch_dust_town witness shape — from-rect 2 + scale 1 + block +
     /// up/direction/velocity 3 per type-16; +1 hsl float per type-43).
     #[test]
@@ -484,13 +505,13 @@ mod tests {
         let mut gen_rng = UnifiedRandom::new(7);
         let mut rng = UnifiedRandom::new(54);
         let mut dust = DustPool::new();
-        spawn_orchestra_d54(d54_kind::LOADOUT_CHANGE, &s, &mut rng, &mut gen_rng, [255, 255, 255], &mut dust, &ctx, &w, &[]);
-        spawn_orchestra_d54(d54_kind::LOADOUT_CHANGE, &s, &mut rng, &mut gen_rng, [255, 255, 255], &mut dust, &ctx, &w, &[None]);
+        spawn_orchestra_d54(d54_kind::LOADOUT_CHANGE, &s, &mut rng, &mut gen_rng, [255, 255, 255], &mut dust, &ctx, &w, &[], true, 0.0);
+        spawn_orchestra_d54(d54_kind::LOADOUT_CHANGE, &s, &mut rng, &mut gen_rng, [255, 255, 255], &mut dust, &ctx, &w, &[None], true, 0.0);
         assert_eq!(rng.peek(), UnifiedRandom::new(54).peek(), "no player, no draws");
         let p = player(&w);
         let players = [Some(&p)];
         let mut probe = UnifiedRandom::new(54);
-        spawn_orchestra_d54(d54_kind::LOADOUT_CHANGE, &s, &mut rng, &mut gen_rng, [255, 255, 255], &mut dust, &ctx, &w, &players);
+        spawn_orchestra_d54(d54_kind::LOADOUT_CHANGE, &s, &mut rng, &mut gen_rng, [255, 255, 255], &mut dust, &ctx, &w, &players, true, 0.0);
         for _ in 0..40 {
             probe.next_float();
             probe.next_float();
@@ -528,7 +549,7 @@ mod tests {
         let mut probe = UnifiedRandom::new(54);
         let mut gen_rng = UnifiedRandom::new(7);
         let mut dust = DustPool::new();
-        spawn_orchestra_d54(d54_kind::PALADINS_SHIELD_HIT, &s, &mut rng, &mut gen_rng, [255, 255, 255], &mut dust, &ctx, &w, &players);
+        spawn_orchestra_d54(d54_kind::PALADINS_SHIELD_HIT, &s, &mut rng, &mut gen_rng, [255, 255, 255], &mut dust, &ctx, &w, &players, true, 0.0);
         for _ in 0..8 {
             block(&mut probe, 57, 20, 42);
         }
@@ -536,23 +557,25 @@ mod tests {
         s.position = Vec2::new(1600.0, 1600.0);
         let mut r2 = UnifiedRandom::new(54);
         let mut d2 = DustPool::new();
-        spawn_orchestra_d54(d54_kind::PALADINS_SHIELD_HIT, &s, &mut r2, &mut gen_rng, [255, 255, 255], &mut d2, &ctx, &w, &players);
+        spawn_orchestra_d54(d54_kind::PALADINS_SHIELD_HIT, &s, &mut r2, &mut gen_rng, [255, 255, 255], &mut d2, &ctx, &w, &players, true, 0.0);
         assert_eq!(r2.peek(), UnifiedRandom::new(54).peek(), "out-of-range draws nothing");
     }
 
-    /// WITNESS 7 — StormLightning: the caller pre-resolves EndPosition
-    /// into settings.position (the `:1038` seam); on an EMPTY world the
-    /// tile sweep finds nothing, so the stream drains the explosion's
-    /// six-arm ledger head (the 12×226 arm: block + HackFrame Next(3) +
-    /// 2 NextFloat) + the 4 gore triples + the 12-step RandomizedFrame
-    /// loop — verified through the port's own body on a twin stream
-    /// (the delegation is the oracle, the orch_dust_lightning shape).
+    /// WITNESS 7 — StormLightning: the full C# arm (`Spawn_StormLightning`
+    /// `:1027-1166`) — `Prepare` bolt generation from
+    /// `seed = (int)settings.movement.x` (`:1037`/`:1040`), the `:1042`
+    /// `settings.PositionInWorld = EndPosition` write-back, the `!weapon`
+    /// camera `NextFloat` (`:1045`) + `Main.NewLightning` draws (`:1047`),
+    /// then the tile-sweep/explosion tail at the resolved EndPosition.
+    /// Verified through `orch_dust_lightning::storm_lightning` on a twin
+    /// stream (the delegation is the oracle, the orch_dust_lightning shape).
     #[test]
     fn w4_d54j_storm_lightning_routes_the_resolved_position() {
         let w = World::new("t".into(), 200, 200);
         let ctx = dust_ctx(&w);
         let mut s = settings();
-        s.position = Vec2::new(1600.0, 1600.0); // the caller's EndPosition
+        s.position = Vec2::new(1600.0, 1600.0);
+        s.movement = Vec2::new(31.0, -4.0); // seed = (int)MovementVector.X
         s.info = 0; // white stays Color.White
         s.invoker = u8::MAX; // storm (weapon = false → 12-step loop)
         let mut rng = UnifiedRandom::new(54);
@@ -561,13 +584,53 @@ mod tests {
         let mut gprobe = UnifiedRandom::new(7);
         let mut dust = DustPool::new();
         let mut mirror = DustPool::new();
-        spawn_orchestra_d54(d54_kind::STORM_LIGHTNING, &s, &mut rng, &mut gen_rng, [255, 255, 255], &mut dust, &ctx, &w, &[]);
-        orch_dust_lightning::storm_lightning_dust(&mut probe, &mut gprobe, [255, 255, 255], &mut mirror, &ctx, &w, s.position, Color::WHITE, false);
+        spawn_orchestra_d54(d54_kind::STORM_LIGHTNING, &s, &mut rng, &mut gen_rng, [255, 255, 255], &mut dust, &ctx, &w, &[], true, 0.0);
+        orch_dust_lightning::storm_lightning(
+            &mut probe,
+            &mut gprobe,
+            [255, 255, 255],
+            &mut mirror,
+            &ctx,
+            &w,
+            s.position,
+            s.movement.x as i32 as u32,
+            Color::WHITE,
+            false,
+            true,
+            0.0,
+        );
         assert_eq!(rng.peek(), probe.peek(), "storm body parity");
         assert_eq!(gen_rng.peek(), gprobe.peek(), "gen stream parity");
         let live = dust.slots().iter().filter(|d| d.active).count();
         let mlive = mirror.slots().iter().filter(|d| d.active).count();
         assert_eq!(live, mlive, "slot census parity");
         assert!(live > 0, "the explosion arms spawn on an empty world");
+        // The movement.x seed feeds Prepare (`:1037`): another seed walks a
+        // different bolt (different EndPosition → different dust snapshot).
+        let mut other = UnifiedRandom::new(54);
+        let mut other_gen = UnifiedRandom::new(7);
+        let mut other_dust = DustPool::new();
+        orch_dust_lightning::storm_lightning(
+            &mut other,
+            &mut other_gen,
+            [255, 255, 255],
+            &mut other_dust,
+            &ctx,
+            &w,
+            s.position,
+            s.movement.x as i32 as u32 + 1,
+            Color::WHITE,
+            false,
+            true,
+            0.0,
+        );
+        let snap = |pool: &DustPool| -> Vec<(f32, f32, i32)> {
+            pool.slots()
+                .iter()
+                .filter(|d| d.active)
+                .map(|d| (d.position.x, d.position.y, d.dust_type))
+                .collect()
+        };
+        assert_ne!(snap(&dust), snap(&other_dust), "the movement.x seed feeds Prepare");
     }
 }

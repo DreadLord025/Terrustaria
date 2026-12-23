@@ -1,5 +1,5 @@
 //! W4-d25 (aiStyle-25) — the chest/mimic family, `NPC.AI`'s
-//! `else if (this.aiStyle == 25)` block (`NPC.cs:25538-25630`), ported
+//! `else if (this.aiStyle == 25)` block (`NPC.cs:25708-25800`), ported
 //! 1:1 as a PURE machine for the TWO members (code-only mode:
 //! no compiler/tests were run on this branch; the witness tests below
 //! are written, not executed).
@@ -56,7 +56,7 @@
 //!
 //! ## RNG by construction
 //!
-//! The arm draws NO `Main.rand` — `NPC.cs:25538-25630` contains no
+//! The arm draws NO `Main.rand` — `NPC.cs:25708-25800` contains no
 //! `Next`/`NextFloat`; neither does `TargetClosest`. The fn takes no
 //! RNG parameter; `the_style25_arm_is_deterministic` drives two bodies
 //! from identical state and pins equal outputs across the idle, wake
@@ -148,7 +148,7 @@ fn rects_intersect(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
     b.0 < a.0 + a.2 && a.0 < b.0 + b.2 && b.1 < a.1 + a.3 && a.1 < b.1 + b.3
 }
 
-/// The aiStyle-25 arm (`NPC.cs:25538-25630`) for Mimic 85 / IceMimic
+/// The aiStyle-25 arm (`NPC.cs:25708-25800`) for Mimic 85 / IceMimic
 /// 629, one fixed step. `flag40` folds FALSE (neither type is 341), so
 /// both `TargetClosest()` sites (`:25566` the idle, `:25601` the hop
 /// launch) run, plus the layer pick's (`:25550`). The 629 override
@@ -247,7 +247,7 @@ pub fn ai_style25(
 #[cfg(test)]
 mod tests {
     //! Witness tests — WRITTEN, NOT RUN (code-only mode). Each pins
-    //! one C# branch against its citation (`NPC.cs:25538-25630`).
+    //! one C# branch against its citation (`NPC.cs:25708-25800`).
     use super::*;
     use crate::npc::NpcKind;
 
@@ -453,7 +453,7 @@ mod tests {
         assert_eq!(n.vx, -0.5f32 - 0.1);
     }
 
-    /// The RNG-free census: `NPC.cs:25538-25630` has no `Next`/`NextFloat`
+    /// The RNG-free census: `NPC.cs:25708-25800` has no `Next`/`NextFloat`
     /// and the arm threads no stream, so two bodies driven from identical
     /// state by identical steps must land bit-identical — an oracle that a
     /// hidden draw (e.g. a new global stream read) would break. (The old

@@ -24,11 +24,11 @@
 //!
 //! The sand swimmer: inside sand (or wet) it burrows and lunges;
 //! outside it falls like a fish. The sand gate (`:40994-40995`):
-//! `flag120 = (Center tile nactive && (Conversion.Sand || Sandstone ||
+//! `flag122 = (Center tile nactive && (Conversion.Sand || Sandstone ||
 //! HardenedSand)) | wet` — the NON-short-circuit `|` (both sides read).
 //! `TargetClosest(faceTarget: false)` (`:40997`) refreshes the target
-//! rect WITHOUT facing; `vector221` is that rect's centre (the XNA
-//! `Rectangle.Center` — INTEGER half-extents). `flag121` (the chase
+//! rect WITHOUT facing; `vector218` is that rect's centre (the XNA
+//! `Rectangle.Center` — INTEGER half-extents). `flag123` (the chase
 //! gate, `:40999-41002`): the target's `velocity.Y > -0.1`, not dead,
 //! and `Distance > 150`.
 //!
@@ -39,12 +39,12 @@
 //! In sand (`:41011-41138`): the swim cadence (`:41013-41026`) —
 //! `soundDelay == 0` sets it to `Clamp(Distance/40, 10, 20)` truncated
 //! and plays `PlaySound(15, Center, 4)` (the audio seam). The dead
-//! `num1409 = ai[1]` (`:41027`) is computed and never read — documented.
-//! `flag122` (`:41029-41034`): the tile at `(Center + (0,24))` shifted
-//! TWO rows up is sand-family; `ai[1] = flag122` (the render layer's
+//! `num1490 = ai[1]` (`:41027`) is computed and never read — documented.
+//! `flag124` (`:41029-41034`): the tile at `(Center + (0,24))` shifted
+//! TWO rows up is sand-family; `ai[1] = flag124` (the render layer's
 //! submerged flag). `ai[2] < 30` counts up (`:41036-41039`).
 //!
-//! The chase arm (`flag121`, `:41040-41085`): `TargetClosest()` (faces),
+//! The chase arm (`flag123`, `:41040-41085`): `TargetClosest()` (faces),
 //! `velocity += (direction, directionY) * 0.15`, caps ±5 X / ±3 Y. The
 //! lookahead tile (`:41061`): `Center + SafeNormalize(v) *
 //! Size.Length()/2 + v` — sand-family OR (wet AND liquid > 0) blocks
@@ -53,21 +53,21 @@
 //! `SeedFlags::REMIX`), and `ai[2] >= 30 || ai[2] < 0`. The
 //! lunge (`:41076-41083`): at `localAI[0] == 0` play `PlaySound(14,
 //! Center, 542)` and mark `localAI[0] = -1`; `ai[2] = -30`;
-//! `velocity = DirectionTo(vector221 + (0,-80)) * 12` — the 80-px-high
+//! `velocity = DirectionTo(vector218 + (0,-80)) * 12` — the 80-px-high
 //! leap aim, speed 12.
 //!
-//! The cruise arm (`!flag121`, `:41086-41137`): collideX flips vx AND
+//! The cruise arm (`!flag123`, `:41086-41137`): collideX flips vx AND
 //! direction (+netUpdate); collideY flips vy, `directionY =
-//! Sign(vy)`, `ai[0] = directionY` (+netUpdate) — then the bob OVERWRITES
-//! `ai[0]` from `flag122` (`:41107-41114`: -1 in sand above, +1 below;
-//! the collideY write survives only into the same tick's bob input —
-//! verbatim). `vx += direction * 0.1`, the ±6 band damps ×0.95. The Y
+//! Sign(vy)`, `ai[0] = directionY` (+netUpdate) — but `:41107-41114`
+//! then UNCONDITIONALLY overwrite `ai[0]` from `flag124` (-1 in sand
+//! above, +1 below) before the bob reads it (`:41117`), so the collideY
+//! write is dead (it never reaches the bob input). `vx += direction * 0.1`, the ±6 band damps ×0.95. The Y
 //! bob (`:41115-41136`): `ai[0] == -1` → `vy -= 0.01`, below -0.06
 //! flips `ai[0] = 1`; else `vy += 0.01`, above 0.06 flips `ai[0] = -1`;
 //! the ±0.4 band damps ×0.95.
 //!
 //! Off sand (`:41139-41160`): `vy == 0` (on ground) runs the ±1-band
-//! X crawl (`flag121` retargets first); then `vy += 0.3` capped 10 and
+//! X crawl (`flag123` retargets first); then `vy += 0.3` capped 10 and
 //! `ai[0] = 1` — the fall.
 //!
 //! The tilt tail (`:41161-41169`): `rotation = vy * direction * 0.1`
@@ -79,8 +79,8 @@
 //! (`NPC.cs:78605-78736`), the tile probes and the velocity maths draw
 //! nothing, and the two `PlaySound` cues ride the audio seam (the
 //! style75 `sounds` convention — the int overloads 15/4 and 14/542 are
-//! recorded, the pitch draws belong to the sound family). The witness
-//! below pins the untouched stream.
+//! recorded, the pitch draws belong to the sound family). Draw-freeness
+//! is structural: `style103_step` and every callee take no RNG handle.
 //!
 //! ## FindFrame cases 542-545
 //!
@@ -88,9 +88,10 @@
 //! increments, wraps at 16, and the row is `(int)(counter / 4)` over
 //! the 4-row sheet (`Main.npcFrameCount[542..545] = 4`, `Main.cs:2047`
 //! decl / `:2103` the 540-549 row `7, 13, 4, 4, 4, 4, …`). The live machine is
-//! `npc_findframe_extra10` (`FindFrameExtra10Kind::SandShark`);
-//! `shark_find_frame` only adapts that arm to the `(row, counter)` pair
-//! the in-file witness uses.
+//! `npc_findframe_extra10` (`FindFrameExtra10Kind::SandShark`), dispatched
+//! live from `npc.rs`'s `find_frame_extra_bridges`; `shark_find_frame`
+//! only adapts that arm to the `(row, counter)` pair the in-file witness
+//! uses.
 #![allow(dead_code)] // some helpers are exercised only by the inline witnesses
 
 use crate::bow_launch::safe_normalize;
@@ -288,7 +289,7 @@ pub fn style103_step(npc: &mut Npc, env: &Style103Env<'_>) -> Style103Outcome {
     // both sides are pure reads, so the port's `||` is equivalent.
     let (cx, cy) = (npc.x + w / 2.0, npc.y + h / 2.0);
     let (tx, ty) = tile_of(Vec2::new(cx, cy));
-    let in_sand = sand_at(env.world, tx, ty) || npc.wet; // flag120
+    let in_sand = sand_at(env.world, tx, ty) || npc.wet; // flag122
     // `:40997` — the no-face retarget (always runs).
     target_closest(npc, env.world, env.players, false, 103, env.ticker);
     // `:40998` — targetRect.Center: the XNA INTEGER half-extents.
@@ -302,7 +303,7 @@ pub fn style103_step(npc: &mut Npc, env: &Style103Env<'_>) -> Style103Outcome {
         env.players_vy.first().copied().unwrap_or(0.0)
     };
     let dist = distance(Vec2::new(cx, cy), aim);
-    let chase = pvy > -0.1 && !p.dead && dist > 150.0; // flag121
+    let chase = pvy > -0.1 && !p.dead && dist > 150.0; // flag123
                                                        // `:41003-41010` — the surfacing cooldown.
     if npc.local_ai[0] == -1.0 && !in_sand {
         npc.local_ai[0] = 20.0;
@@ -313,7 +314,7 @@ pub fn style103_step(npc: &mut Npc, env: &Style103Env<'_>) -> Style103Outcome {
     if in_sand {
         // `:41013-41026` — the swim cadence.
         if npc.sound_delay == 0 {
-            let mut cadence = dist / 40.0; // num1408
+            let mut cadence = dist / 40.0; // num1489
             if cadence < 10.0 {
                 cadence = 10.0;
             }
@@ -323,12 +324,12 @@ pub fn style103_step(npc: &mut Npc, env: &Style103Env<'_>) -> Style103Outcome {
             npc.sound_delay = cadence as i32;
             out.sounds.push((15, 4, cx, cy));
         }
-        // `:41027` — num1409 = ai[1] is computed and NEVER read (the
+        // `:41027` — num1490 = ai[1] is computed and NEVER read (the
         // documented dead local).
         // `:41029-41035` — the submerged flag: (Center + (0,24)) two
         // rows up.
         let (px, py) = tile_of(Vec2::new(cx, cy + 24.0));
-        let sand_above = sand_at(env.world, px, py - 2); // flag122
+        let sand_above = sand_at(env.world, px, py - 2); // flag124
         npc.ai[1] = if sand_above { 1.0 } else { 0.0 };
         // `:41036-41039` — the lunge charge.
         if npc.ai[2] < 30.0 {
@@ -358,7 +359,7 @@ pub fn style103_step(npc: &mut Npc, env: &Style103Env<'_>) -> Style103Outcome {
             let size_len = ((w * w + h * h) as f64).sqrt() as f32;
             let ahead = Vec2::new(cx, cy) + safe_normalize(v, Vec2::ZERO) * (size_len / 2.0) + v;
             let (ax, ay) = tile_of(ahead);
-            let mut blocked = sand_at(env.world, ax, ay); // flag123
+            let mut blocked = sand_at(env.world, ax, ay); // flag125
             if !blocked && npc.wet {
                 blocked = env.world.tile(ax, ay).is_some_and(|t| t.liquid > 0);
             }
@@ -399,7 +400,7 @@ pub fn style103_step(npc: &mut Npc, env: &Style103Env<'_>) -> Style103Outcome {
                 npc.ai[0] = npc.direction_y as f32;
             }
             // `:41101-41106` — the X cruise + the ±6 damp.
-            let cruise_cap = 6.0; // num1411
+            let cruise_cap = 6.0; // num1492
             npc.vx += npc.facing as f32 * 0.1;
             if npc.vx < 0.0 - cruise_cap || npc.vx > cruise_cap {
                 npc.vx *= 0.95;
@@ -411,8 +412,8 @@ pub fn style103_step(npc: &mut Npc, env: &Style103Env<'_>) -> Style103Outcome {
                 npc.ai[0] = 1.0;
             }
             // `:41115-41132` — the Y bob.
-            let bob_band = 0.06; // num1412
-            let bob_accel = 0.01; // num1413
+            let bob_band = 0.06; // num1493
+            let bob_accel = 0.01; // num1494
             if npc.ai[0] == -1.0 {
                 npc.vy -= bob_accel;
                 if npc.vy < 0.0 - bob_band {
@@ -435,7 +436,7 @@ pub fn style103_step(npc: &mut Npc, env: &Style103Env<'_>) -> Style103Outcome {
             if chase {
                 target_closest(npc, env.world, env.players, true, 103, env.ticker);
             }
-            let crawl_cap = 1.0; // num1414
+            let crawl_cap = 1.0; // num1495
             npc.vx += npc.facing as f32 * 0.1;
             if npc.vx < 0.0 - crawl_cap || npc.vx > crawl_cap {
                 npc.vx *= 0.95;
@@ -813,42 +814,45 @@ mod tests {
         assert_eq!(shark_find_frame(3, 15.0), (0, 0.0), "the 16 wrap");
     }
 
-    /// The whole arm is draw-free: 60 ticks through the desert chase,
-    /// the lunge pocket and the off-sand fall leave the stream
-    /// untouched (the TargetClosest scan is RNG-free, the sounds ride
-    /// the audio seam).
+    /// `NPC.cs:75629-75640` through the LIVE dispatcher
+    /// (`find_frame_with_rng` → `find_frame_extra_bridges`): type 542's
+    /// rows advance 0,0,0,0,1… (counter +1, row = counter/4, wrap at
+    /// 16) and `spriteDirection` copies `direction` every tick.
     #[test]
-    fn w4_d33_s103_the_arm_draws_nothing() {
-        let players = [cand(1000.0, 100.0)];
-        let vy = [0.0f32];
+    fn w4_d33_s103_the_live_find_frame_runs_for_542() {
         let mut rng = UnifiedRandom::new(103);
-        let w = desert();
-        let mut n = shark(100.0, 100.0);
-        let env = Style103Env {
-            world: &w,
-            players: &players,
-            players_vy: &vy,
-            remix_world: false,
-            ticker: 7,
-        };
-        for _ in 0..60 {
-            let _ = style103_step(&mut n, &env);
-        }
-        let w = air();
-        let env = Style103Env {
-            world: &w,
-            players: &players,
-            players_vy: &vy,
-            remix_world: false,
-            ticker: 7,
-        };
-        for _ in 0..60 {
-            let _ = style103_step(&mut n, &env);
+        let mut n = Npc::new(NpcKind::SandShark, 100.0, 100.0, 1, 0.0);
+        let mut rows = vec![n.frame];
+        for _ in 0..16 {
+            n.find_frame_with_rng(&mut rng);
+            rows.push(n.frame);
         }
         assert_eq!(
-            rng.peek(),
-            UnifiedRandom::new(103).peek(),
-            "the 103 arm is draw-free"
+            rows,
+            vec![0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 0],
+            "the 4-tick rows over the 4-row sheet, the 16-tick wrap"
         );
+        assert_eq!(n.sprite_dir, 1, "spriteDirection = direction");
+        n.facing = -1;
+        n.find_frame_with_rng(&mut rng);
+        assert_eq!(n.sprite_dir, -1, "spriteDirection follows direction");
+        // The 543-545 variants ride the same shared arm.
+        for kind in [
+            NpcKind::SandsharkCorrupt,
+            NpcKind::SandsharkCrimson,
+            NpcKind::SandsharkHallow,
+        ] {
+            let mut n = Npc::new(kind, 100.0, 100.0, 1, 0.0);
+            n.find_frame_with_rng(&mut rng);
+            assert_eq!((n.frame, n.frame_counter, n.sprite_dir), (0, 1.0, 1));
+            for _ in 0..3 {
+                n.find_frame_with_rng(&mut rng);
+            }
+            assert_eq!(
+                (n.frame, n.frame_counter),
+                (1, 4.0),
+                "{kind:?} row 1 at counter 4"
+            );
+        }
     }
 }

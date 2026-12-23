@@ -60,10 +60,10 @@
 //!   `AngleLerp` or the same spin, the `10 + d/100` speed clamped
 //!   8..32,
 //! * phase 3 (`:28098-28139`) — the queen's
-//!   `EncourageDespawn(5)` hand-off (its 125/126/134 sibling scan is the
-//!   documented stand-in below) or `EncourageDespawn(500)`, `vy += 0.1`,
-//!   the negative-vy ×0.95 and the vx ×0.95, plus the queen's `vy` 13
-//!   cap,
+//!   `EncourageDespawn(5)` hand-off (the 125/126/134 sibling scan rides
+//!   the sim-stamped carriers below) or `EncourageDespawn(500)`,
+//!   `vy += 0.1`, the negative-vy ×0.95 and the vx ×0.95, plus the
+//!   queen's `vy` 13 cap,
 //! * any other phase (`:28092-28097`) — the early `return`.
 //!
 //! RNG by construction: the C# block (`NPC.cs:27823-28141`) draws NO
@@ -75,14 +75,16 @@
 //! Deliberate stand-ins (two sibling reads the pure fn cannot make):
 //! * `NPC.npcsFoundForCheckActive[135]` (`:28039` — the charge speed's
 //!   ×0.6/0.75 pick): the step reads the `Npc::destroyer_body_active`
-//!   carrier (the style30 seam); false (the 0.75 row) outside the sim /
-//!   when the carrier is not stamped on the head.
-//! * the queen phase-3 hand-off (`:28100-28118`): the two
-//!   `FindFirstNPC(125/126)` `EncourageDespawn(5)` calls, the
-//!   `AnyNPCs(125/126)` gate and the `FindFirstNPC(134).Transform(136)`
-//!   need the NPC list; NOT implemented in the sim yet (F103 c1104 —
-//!   cross-file, `world_sim/npcs.rs` + a sibling seam). The step runs
-//!   the drift + the 13 cap only.
+//!   carrier; the sim stamps it from any live 135 body
+//!   (`TheDestroyerBody`) for the eyes AND the 127 head at the owner's
+//!   slot turn. False (the 0.75 row) outside the sim.
+//! * the queen phase-3 hand-off (`:28100-28118`): the step reads the
+//!   `Npc::queen_handoff_scan` carrier (first live 125/126/134 slots,
+//!   stamped at the 127's slot turn), runs the self `EncourageDespawn(5)`
+//!   when neither 125/126 lives and queues the sibling writes on
+//!   `Npc::wants_queen_handoff`; `world_sim/npcs.rs` applies the
+//!   125/126 `EncourageDespawn(5)` and the 134 `Transform(136)` at the
+//!   Prime's own slot turn (the C# position).
 //!
 //! The arm does NOT integrate: the head is noGravity/noTileCollide
 //! (`SetDefaults :10606-10607`), so `UpdateNPC` owns the raw

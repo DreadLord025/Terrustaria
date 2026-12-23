@@ -726,24 +726,17 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
         // roster sends `NetMessage.SendData(7)` (`:213`).
         let celebrating_before = app.world_events.celebrating_npcs.len();
         let manual_party = app.world_events.manual_party;
-        let partyable: Vec<bool> = if not_client {
+        let partyable: Vec<usize> = if not_client {
             app.npcs
                 .iter()
-                .map(crate::world_events::can_npc_party)
+                .filter(|n| crate::world_events::can_npc_party(n))
+                .map(|n| n.uid as usize)
                 .collect()
         } else {
-            // `:198`: a `netMode == 1` client skips the prune block. An
-            // all-true roster makes `update_time_party`'s prune a no-op while
-            // its `_wasCelebrating` edge/update still run.
-            let slots = app
-                .world_events
-                .celebrating_npcs
-                .iter()
-                .copied()
-                .max()
-                .map_or(0, |m| m + 1)
-                .max(app.npcs.len());
-            vec![true; slots]
+            // `:198`: a `netMode == 1` client skips the prune block. Passing
+            // the stored ids themselves as partyable makes `update_time_party`'s
+            // prune a no-op while its `_wasCelebrating` edge/update still run.
+            app.world_events.celebrating_npcs.clone()
         };
         let party_edge = crate::world_events::update_time_party(
             &mut app.world_events,

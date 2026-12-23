@@ -125,12 +125,18 @@ fn try_use_life_fruit(app: &mut App, held: ItemSlot) -> bool {
 /// (`:42824-42828`, the drink seam's convention `potions.rs:474-487`).
 /// Shared by the fruit and both crystals.
 pub(crate) fn consume_one(app: &mut App) {
-    let slot = &mut app.inventory[app.selected];
-    if slot.count > 0 {
-        slot.count -= 1; // `:43317-43320`
-    }
-    if slot.count == 0 {
-        *slot = crate::item::EMPTY_SLOT; // `:42824-42828`
+    let empty = {
+        let slot = &mut app.inventory[app.selected];
+        if slot.count > 0 {
+            slot.count -= 1; // `:43317-43320`
+        }
+        slot.count == 0
+    };
+    if empty {
+        // `:43732-43735`: the 0-stack type is kept through the swing with
+        // `itemTime = itemAnimation`; the `TurnToAir` runs at the
+        // `itemAnimation == 0` head (`:43234-43238`).
+        app.item_time = app.swing;
     }
 }
 
@@ -139,8 +145,18 @@ pub(crate) fn consume_one(app: &mut App) {
 /// `Player.cs:43595-43597` order). `press_edge` is the caller's true
 /// previous-frame pair (the `recall_item_check` convention). Returns true
 /// when it STARTED a use this tick (the caller consumes the tick).
-pub(crate) fn life_fruit_item_check(app: &mut App, press_edge: bool) -> bool {
-    permanent_upgrade_item_check(app, press_edge, LIFE_FRUIT, try_use_life_fruit)
+pub(crate) fn life_fruit_item_check(
+    app: &mut App,
+    press_edge: bool,
+    swing_running_at_head: bool,
+) -> bool {
+    permanent_upgrade_item_check(
+        app,
+        press_edge,
+        swing_running_at_head,
+        LIFE_FRUIT,
+        try_use_life_fruit,
+    )
 }
 
 /// The permanent-upgrade `ItemCheck` machine shared by the Life Fruit
@@ -156,11 +172,12 @@ pub(crate) fn life_fruit_item_check(app: &mut App, press_edge: bool) -> bool {
 pub(crate) fn permanent_upgrade_item_check(
     app: &mut App,
     press_edge: bool,
+    swing_running_at_head: bool,
     kind: u16,
     grant: fn(&mut App, ItemSlot) -> bool,
 ) -> bool {
     let held = app.inventory[app.selected];
-    if held.kind != kind || held.count == 0 {
+    if held.kind != kind {
         return false;
     }
     // `:42597-42603` CCed → ItemCheck zeroes the animation and returns
@@ -172,6 +189,15 @@ pub(crate) fn permanent_upgrade_item_check(
     if app.player.as_ref().is_some_and(|p| p.dead || p.cced()) {
         app.swing = 0.0;
         app.swing_max = 0.0;
+        return false;
+    }
+    if held.count == 0 {
+        // `Player.cs:43234-43238`: the 0-stack slot keeps its type through
+        // the swing and only TurnsToAir once the animation reaches 0.
+        if ticks_of(app.swing) == 0 {
+            app.inventory[app.selected] = crate::item::EMPTY_SLOT;
+            app.pending_item_reuse = false;
+        }
         return false;
     }
     // `Player.cs:43257` — the `ItemCheck_OwnerOnlyCode` head gate
@@ -191,8 +217,21 @@ pub(crate) fn permanent_upgrade_item_check(
         grant(app, held);
         return false;
     }
-    // The press edge (`:42733`): useStyle 4 (HoldUp) ≠ 0, autoReuse false.
-    if app.mine_down && !app.inventory_open && press_edge {
+    // The press edge (`:43143`): `controlUseItem && releaseUseItem &&
+    // itemAnimation == 0 && item.useStyle != 0 && !HasBufferedChange`;
+    // `!mouseInterface` is the TriggersSet `controlUseItem` leg
+    // (`TriggersSet.cs:837-842`, hotbar/chat/UI hover). C# reads
+    // `itemAnimation == 0` BEFORE the same-tick `itemAnimation--`
+    // (`:43224`); the port's head decay ran earlier this tick, so the
+    // caller passes whether a swing was live at the head
+    // (`swing_running_at_head`) — the last animation tick still refuses a
+    // new press, keeping the 30-tick cadence (autoReuse false for 1291).
+    if app.mine_down
+        && !app.mouse_interface_now()
+        && press_edge
+        && !swing_running_at_head
+        && !app.selection.has_buffered_change()
+    {
         // ItemCheck_StartActualUse → ApplyItemAnimation + the item's
         // UseSound (`:51680-51698`, the shared start_swing_extras seam).
         // `Player.cs:43194` arms `itemAnimation = itemAnimationMax`, then the
@@ -208,9 +247,13 @@ pub(crate) fn permanent_upgrade_item_check(
         // instance value (the stock 1291/29/109 rows all carry 0).
         app.reuse_delay = crate::prefix::prefixed_stats(held.kind, held.prefix)
             .map_or(0.0, |s| s.reuse_delay as f32 * ONE_TICK_SECS);
-        // StartActualUse leaves itemTime 0 → the grant fires THIS tick
-        // (the boss-spawner precedent, `editing.rs:2021-2028`).
-        app.item_time = 0.0;
+        // `StartActualUse` (`:52381-52404` → `ApplyItemAnimation`) never
+        // assigns `itemTime`; C# `:43244-43246` only decrements a residual
+        // timer and `ItemCheck_UseLifeFruit` (`:45764`, `:45292`) gates the
+        // grant on `ItemTimeIsZero`. Do NOT zero `item_time` here: with
+        // `itemTime` already 0 the grant fires this tick, with a residual
+        // (from a prior item) it waits for the per-tick arm until the timer
+        // drains.
         grant(app, held);
         app.mine_target = None;
         app.mine_timer = 0.0;
@@ -263,9 +306,10 @@ mod tests {
     }
 
     fn tick(app: &mut App) {
+        let was_running = app.swing > 0.0;
         app.swing = (app.swing - ONE_TICK_SECS).max(0.0);
         app.item_time = (app.item_time - ONE_TICK_SECS).max(0.0);
-        life_fruit_item_check(app, false);
+        life_fruit_item_check(app, false, was_running);
     }
 
     /// `:45292-45297`: at 400 the fruit grants +5 to BOTH maxima and life,
@@ -275,7 +319,7 @@ mod tests {
         let mut app = rig(3, 400);
         let hp0 = app.player.as_ref().unwrap().hp;
         press(&mut app);
-        assert!(life_fruit_item_check(&mut app, true), "the use started");
+        assert!(life_fruit_item_check(&mut app, true, false), "the use started");
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.life_max_base, 405, "statLifeMax += 5 (:45295)");
         assert_eq!(p.max_hp, 405, "statLifeMax2 += 5 (:45296)");
@@ -292,7 +336,7 @@ mod tests {
     fn w4_g88_below_four_hundred_the_fruit_is_refused() {
         let mut app = rig(3, 395);
         press(&mut app);
-        life_fruit_item_check(&mut app, true);
+        life_fruit_item_check(&mut app, true, false);
         for _ in 0..40 {
             tick(&mut app);
         }
@@ -306,7 +350,7 @@ mod tests {
     fn w4_g88_at_five_hundred_the_cap_holds() {
         let mut app = rig(3, 500);
         press(&mut app);
-        life_fruit_item_check(&mut app, true);
+        life_fruit_item_check(&mut app, true, false);
         for _ in 0..40 {
             tick(&mut app);
         }
@@ -325,7 +369,7 @@ mod tests {
     fn w4_g88_the_press_tick_consumes_one_swing_tick() {
         let mut app = rig(3, 400);
         press(&mut app);
-        assert!(life_fruit_item_check(&mut app, true));
+        assert!(life_fruit_item_check(&mut app, true, false));
         assert_eq!(
             ticks_of(app.swing),
             29,
@@ -347,7 +391,7 @@ mod tests {
         let mut app = rig(20, 400);
         for expected in (405..=500).step_by(5) {
             press(&mut app);
-            assert!(life_fruit_item_check(&mut app, true));
+            assert!(life_fruit_item_check(&mut app, true, false));
             // Run the animation out (30 ticks) so the next press edge is
             // clean — the swing gate `itemAnimation == 0` (:42733).
             app.mine_down = false;
@@ -360,7 +404,7 @@ mod tests {
         assert_eq!(app.inventory[app.selected].kind, 0, "TurnToAir on 0-stack");
         // A twenty-first press finds air — the machine refuses.
         press(&mut app);
-        assert!(!life_fruit_item_check(&mut app, true));
+        assert!(!life_fruit_item_check(&mut app, true, false));
     }
 
     /// `:45297` is RAW: the +5 life is not clamped at the use site (the
@@ -370,7 +414,7 @@ mod tests {
         let mut app = rig(1, 400);
         app.player.as_mut().unwrap().hp = 400;
         press(&mut app);
-        life_fruit_item_check(&mut app, true);
+        life_fruit_item_check(&mut app, true, false);
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.hp, 405, "RAW +5, no use-site clamp (:45297)");
         assert_eq!(p.max_hp, 405, "the new cap covers it anyway");
@@ -383,7 +427,7 @@ mod tests {
         let mut app = rig(20, 400);
         app.player.as_mut().unwrap().mana_max_base = 200;
         press(&mut app);
-        life_fruit_item_check(&mut app, true);
+        life_fruit_item_check(&mut app, true, false);
         let done = |app: &App, name: &str| {
             app.achievements.list.iter().any(|a| a.name == name && a.completed)
         };
@@ -397,7 +441,7 @@ mod tests {
         }
         for _ in 0..19 {
             press(&mut app);
-            life_fruit_item_check(&mut app, true);
+            life_fruit_item_check(&mut app, true, false);
             app.mine_down = false;
             for _ in 0..31 {
                 tick(&mut app);
@@ -414,7 +458,7 @@ mod tests {
     fn w4_g88_one_grant_per_use_cadence() {
         let mut app = rig(5, 400);
         press(&mut app);
-        life_fruit_item_check(&mut app, true);
+        life_fruit_item_check(&mut app, true, false);
         // Hold the button through the whole animation (no fresh edge).
         for _ in 0..29 {
             tick(&mut app);
@@ -437,7 +481,7 @@ mod tests {
             p.stoned = true;
         }
         press(&mut app);
-        assert!(!life_fruit_item_check(&mut app, true));
+        assert!(!life_fruit_item_check(&mut app, true, false));
         assert_eq!(app.swing, 0.0);
         assert_eq!(app.player.as_ref().unwrap().life_max_base, 400);
         assert_eq!(app.inventory[app.selected].count, 3);
@@ -456,7 +500,7 @@ mod tests {
         let mut app = rig(3, 400);
         app.player.as_mut().unwrap().just_dropped_an_item = true;
         press(&mut app);
-        assert!(!life_fruit_item_check(&mut app, true));
+        assert!(!life_fruit_item_check(&mut app, true, false));
         assert_eq!(app.swing, 0.0, "no swing on the drop tick");
         assert_eq!(app.player.as_ref().unwrap().life_max_base, 400);
         assert_eq!(app.inventory[app.selected].count, 3);
@@ -491,7 +535,7 @@ mod tests {
     fn w4_g88_the_upgrade_round_trips_through_the_sidecar() {
         let mut app = rig(2, 400);
         press(&mut app);
-        life_fruit_item_check(&mut app, true);
+        life_fruit_item_check(&mut app, true, false);
         let dir = crate::test_world_helpers::test_scratch("life-fruit-persist");
         let path = dir.join("fruit.trwld");
         let p = app.player.as_ref().unwrap();
@@ -522,7 +566,7 @@ mod tests {
             tick(&mut app);
         }
         press(&mut app);
-        assert!(life_fruit_item_check(&mut app, true));
+        assert!(life_fruit_item_check(&mut app, true, false));
         assert_eq!(app.player.as_ref().unwrap().life_max_base, 410);
         crate::test_world_helpers::remove_scratch(&dir);
     }

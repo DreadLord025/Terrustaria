@@ -167,6 +167,10 @@ pub(crate) struct SpearOwner {
     pub player_pos: Vec2,
     pub player_w: f32,
     pub player_h: f32,
+    /// `Main.myPlayer` (`App::local_id as u8`) — the C# `owner == Main.myPlayer`
+    /// gate on the five spear sub-shots (`Projectile.cs:46714`, `:46721`,
+    /// `:46729`, `:46739`, `:46746`) and the 343 flake (`:29252`).
+    pub local_owner: u8,
 }
 
 /// `AI_019_Spears_GetSpearOffsetRelativeToPlayer`
@@ -529,14 +533,14 @@ pub(crate) fn ai_spears(
             }
         }
         MUSHROOM_SPEAR => {
-            // `:45891-45895` — the spore cadence: localAI[0] in {0,4,8,12,16,
+            // `:46713-46719` — the spore cadence: localAI[0] in {0,4,8,12,16,
             // 20,24} and owner == myPlayer → spawn 131 at the centre with the
             // spear's velocity, damage/3, 0 knockback. Then localAI[0]++.
             let cadence = matches!(
                 p.local_ai[0] as i32,
                 0 | 4 | 8 | 12 | 16 | 20 | 24
             );
-            if cadence && p.owner == 0 {
+            if cadence && p.owner == owner.local_owner {
                 shots.push(SpearSubShot {
                     kind: 131,
                     x: pc.x,
@@ -552,9 +556,9 @@ pub(crate) fn ai_spears(
             p.local_ai[0] += 1.0;
         }
         THUNDER_SPEAR => {
-            // `:45898-45903` — the first-tick 732 shot: velocity * 4, damage
+            // `:46720-46727` — the first-tick 732 shot: velocity * 4, damage
             // * 1.6, knockback * 0.5.
-            if p.local_ai[0] == 0.0 && p.owner == 0 {
+            if p.local_ai[0] == 0.0 && p.owner == owner.local_owner {
                 p.local_ai[0] = 1.0;
                 let v = p.vel * 4.0;
                 shots.push(SpearSubShot {
@@ -571,10 +575,10 @@ pub(crate) fn ai_spears(
             }
         }
         NORTH_POLE => {
-            // `:45906-45913` — the retract-phase 343 snowflake, gated on
+            // `:46728-46737` — the retract-phase 343 snowflake, gated on
             // Collision.CanHit(owner box → spear box). velocity * 2.4,
             // knockback * 0.85.
-            if retract && p.local_ai[0] == 0.0 && p.owner == 0 {
+            if retract && p.local_ai[0] == 0.0 && p.owner == owner.local_owner {
                 p.local_ai[0] = 1.0;
                 if can_hit(
                     world,
@@ -603,9 +607,9 @@ pub(crate) fn ai_spears(
             }
         }
         222 => {
-            // `:45916-45920` — the retract-phase 228 spore cloud: the spear's
+            // `:46738-46744` — the retract-phase 228 spore cloud: the spear's
             // velocity, full damage/knockback.
-            if retract && p.local_ai[0] == 0.0 && p.owner == 0 {
+            if retract && p.local_ai[0] == 0.0 && p.owner == owner.local_owner {
                 p.local_ai[0] = 1.0;
                 shots.push(SpearSubShot {
                     kind: 228,
@@ -621,11 +625,11 @@ pub(crate) fn ai_spears(
             }
         }
         OBSIDIAN_SWORDFISH => {
-            // `:45923-45936` — the first-tick bone burst. `Next(1,4)` bones;
+            // `:46745-46760` — the first-tick bone burst. `Next(1,4)` bones;
             // per bone the velocity jitter (three NextFloat), the 1107-1109
             // kind `Next(3)`, damage * 0.5, 0 knockback, and the post-spawn
             // `timeLeft = Next(30,150)`. The draw order is the C#'s.
-            if p.local_ai[0] == 0.0 && p.owner == 0 {
+            if p.local_ai[0] == 0.0 && p.owner == owner.local_owner {
                 p.local_ai[0] = 1.0;
                 let count = rng.next_range(1, 4);
                 for _ in 0..count {
@@ -668,7 +672,7 @@ pub(crate) fn ai_spears(
     // 46/730/105/153/342/1103 blocks): gate rolls + `NewDust` internals in
     // C# order, bodies skipped (c1967).
     spear_trailing_dust(p, owner, rng);
-    // `:46063-46072` — the age counter and the kill.
+    // `:46886-46895` — the age counter and the kill.
     p.ai[0] += 1.0;
     let mut expired = p.ai[0] >= item_animation_max as f32;
     if lance {
@@ -710,7 +714,7 @@ pub(crate) fn ai_spore(p: &mut Projectile) {
 /// riders: the ChlorophytePartisan's spore cloud (228, `:27896-27904`), the
 /// ThunderSpear's bolt (732, `:27905-27921`) and — W4-g2 (d5 F6) — the
 /// Partisan's orb (229, `:27922-27940`). The shared frame machine
-/// (`:27941-27948`) advances `frame` every `num321` ticks (6 for 228/229,
+/// (`:28278-28285`) advances `frame` every `num321` ticks (6 for 228/229,
 /// 3 for 732), wrapping at `Main.projFrames`. The 732's `Next(5)` dust gate
 /// (`:27913`) is RE-ARMED on the live pool (`trail_732`, the gate draw every
 /// tick, the kill tick included — the C# spawns after `Kill()` on the same
@@ -808,7 +812,7 @@ pub(crate) fn ai_spear_subshot_44(
         }
         _ => 6,
     };
-    // `:27941-27948` — the frame machine.
+    // `:28278-28285` — the frame machine.
     p.frame_counter += 1;
     if p.frame_counter >= num321 {
         p.frame_counter = 0;
@@ -831,14 +835,18 @@ fn solid_tile_344(world: &World, x: i32, y: i32) -> bool {
     world.in_bounds(x, y) && crate::projectile::solid_tile(world, x, y)
 }
 
-/// `AI()`'s aiStyle-57 arm (`Projectile.cs:28867-28905`) — the NorthPole's
+/// `AI()`'s aiStyle-57 arm (`Projectile.cs:29233-29271`) — the NorthPole's
 /// snowflake (343): the 30-tick counter then the +0.25 gravity (cap 16) and
 /// the 0.995 X friction, the rotation, the alpha-50 fade-in, and the
 /// owner-gated 344 spawn cadence (`localAI[1]` = `Next(7)` first tick, then
 /// `localAI[0]` counts to `8 + localAI[1]`, spawning 344 with damage * 0.7,
 /// knockback * 0.55, `ai1 = Next(3)`). The two `Next` draws are
 /// behaviour-feeding (the cadence + the 344 frame) — KEPT, in order.
-pub(crate) fn ai_north_pole_flake(p: &mut Projectile, rng: &mut dyn DropRng) -> Vec<SpearSubShot> {
+pub(crate) fn ai_north_pole_flake(
+    p: &mut Projectile,
+    rng: &mut dyn DropRng,
+    local_owner: u8,
+) -> Vec<SpearSubShot> {
     let mut shots = Vec::new();
     p.ai[0] += 1.0;
     if p.ai[0] > 30.0 {
@@ -854,7 +862,7 @@ pub(crate) fn ai_north_pole_flake(p: &mut Projectile, rng: &mut dyn DropRng) -> 
     if p.alpha < 0 {
         p.alpha = 0;
     }
-    if p.owner == 0 {
+    if p.owner == local_owner {
         if p.local_ai[1] == 0.0 {
             p.local_ai[1] = rng.next_range(0, 7) as f32;
         }
@@ -867,7 +875,7 @@ pub(crate) fn ai_north_pole_flake(p: &mut Projectile, rng: &mut dyn DropRng) -> 
             p.local_ai[0] = 0.0;
             p.local_ai[1] = -1.0;
             let pc = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
-            // The 344's `ai1 = Next(3)` frame payload (`:28902`) — the C#'s
+            // The 344's `ai1 = Next(3)` frame payload (`:29268`) — the C#'s
             // trailing draw, kept in order (after the cadence's Next(7)).
             let frame = rng.next_range(0, 3) as f32;
             shots.push(SpearSubShot {
@@ -886,22 +894,22 @@ pub(crate) fn ai_north_pole_flake(p: &mut Projectile, rng: &mut dyn DropRng) -> 
     shots
 }
 
-/// `AI_001`'s type-344 hook (`Projectile.cs:57062-57114`) — the NorthPole's
-/// falling snowflake. The tile-kill probe (`:57064`), the localAI[1] counter
-/// (the >5 alpha-50 fade, the >=20 gravity/friction, the >=25 sibling-push
-/// reset to 20), `frame = (int)ai[1]`. The sibling separation (`:57090-57113`)
+/// `AI_001`'s type-344 hook (`Projectile.cs:58026-58079`) — the NorthPole's
+/// falling snowflake. The tile-kill probe (`:58028`), the localAI[1] counter
+/// (`:58033-58047`: the >5 alpha-50 fade, the >=20 gravity/friction, the >=25 sibling-push
+/// reset to 20), `frame = (int)ai[1]`. The sibling separation (`:58048-58078`)
 /// scans the pool for same-kind neighbours within 60 px and pushes away —
 /// `sibling_push` is that precomputed X push (the `minion_separation`
 /// pattern; the pool computes it before the arm). The 344 is NOT on the
-/// flag3 rest list (`:55947-56032`), so the flight counter runs; its rotation
-/// tail is the `type != 344 && type != 498` exclusion (`:57748`) — NO default
-/// rotation. The ±16 clamp (`:57753-57768`) applies.
+/// flag3 rest list (`:56908-57004`), so the flight counter runs; its rotation
+/// tail is the `type != 344 && type != 498` exclusion (`:58713-58716`) — NO default
+/// rotation. The ±16 clamp (`:58718-58734`) applies.
 pub(crate) fn ai_north_pole_snowflake(
     p: &mut Projectile,
     world: &World,
     sibling_push: f32,
 ) {
-    // The flight counter (`:56038-56041`, flag3 true for 344) runs BEFORE
+    // The flight counter (`:57001-57004`, flag3 true for 344) runs BEFORE
     // the type hook in the C#; the hook reads no ai[0], so the order is
     // kept for fidelity.
     p.ai[0] += 1.0;
@@ -918,7 +926,7 @@ pub(crate) fn ai_north_pole_snowflake(
         kill(p);
         return;
     }
-    // `:57069-57077` — the counter and the fade.
+    // `:58033-58041` — the counter and the fade.
     p.local_ai[1] += 1.0;
     if p.local_ai[1] > 5.0 {
         p.alpha -= 50;
@@ -926,17 +934,17 @@ pub(crate) fn ai_north_pole_snowflake(
             p.alpha = 0;
         }
     }
-    // `:57078` — frame = (int)ai[1].
+    // `:58042` — frame = (int)ai[1].
     p.frame = p.ai[1] as i32;
-    // `:57079-57083` — the gravity/friction from tick 20.
+    // `:58043-58047` — the gravity/friction from tick 20.
     if p.local_ai[1] >= 20.0 {
         p.vel.y += 0.15;
         p.vel.x *= 0.96;
     }
-    // `:57084-57113` — the sibling push at tick 25 (reset to 20). The pool
+    // `:58048-58078` — the sibling push at tick 25 (reset to 20). The pool
     // precomputed the X push (`sibling_push`); the C# adds `vector40 * 0.25`
     // where vector40.Y = 0 and vector40.X falls back to 1 when zero. The whole
-    // block is gated on `num212 > 0f` (`:57104`): at least one same-kind
+    // block is gated on `num212 > 0f` (`:58068`): at least one same-kind
     // sibling within 60 px. `snowflake_sibling_push` returns `f32::NAN` when
     // the scan found none, so the `0 -> 1` fallback only fires for a real
     // cancellation (C#), never for an isolated flake.
@@ -950,23 +958,23 @@ pub(crate) fn ai_north_pole_snowflake(
             p.vel.x += push_x * 0.25;
         }
     }
-    // The 344 has its OWN gravity-chain arm (`:57062`, the block above), so
+    // The 344 has its OWN gravity-chain arm (`:58026`, the block above), so
     // the generic `ai[0] >= 15` arm (`:57568`, nested in the `:57187` else)
     // does NOT apply — the counter (incremented at the head) adds no extra
     // gravity.
-    // `:57748` — the 344/498 rotation exclusion: NO default rotation.
-    // `:57753-57768` — the ±16 Y clamp (flag8 true, flag4 false).
+    // `:58713-58716` — the 344/498 rotation exclusion: NO default rotation.
+    // `:58718-58734` — the ±16 Y clamp (flag8 true, flag4 false).
     if p.vel.y > 16.0 {
         p.vel.y = 16.0;
     }
 }
 
-/// The 344 sibling-separation X push (`Projectile.cs:57090-57113`): for each
+/// The 344 sibling-separation X push (`Projectile.cs:58048-58078`): for each
 /// active same-kind projectile within 60 px, accumulate
 /// `-Sign(dx) * Remap(dist, 0, 60, 1, 0)`. The pool calls this with the slot
 /// array before the snowflake arm (the `minion_separation` borrow pattern).
 /// Returns `f32::NAN` when the scan found NO sibling (`num212 == 0`), which is
-/// the C# `if (num212 > 0f)` gate (`:57104`); the caller forwards that fact
+/// the C# `if (num212 > 0f)` gate (`:58068`); the caller forwards that fact
 /// through the single f32 slot.
 pub(crate) fn snowflake_sibling_push(all: &[Projectile], me: usize) -> f32 {
     let p = &all[me];
@@ -1148,7 +1156,7 @@ mod tests {
         }
     }
 
-    /// The offset curve (`:46183`) at the extension peak and the retract
+    /// The offset curve (`:47008`) at the extension peak and the retract
     /// floor for the Spear (49): num6=4, num7=0.85, num8=1.1.
     #[test]
     fn the_spear_offset_extends_then_retracts() {
@@ -1165,7 +1173,7 @@ mod tests {
         assert_eq!(spear_offset(877, 24, 24), 28.0);
     }
 
-    /// The extension hitbox (`:46186-46220`) exists only in the extension
+    /// The extension hitbox (`:47011-47050`) exists only in the extension
     /// phase and only for 46/105/153.
     #[test]
     fn the_extension_hitbox_gates_on_phase_and_kind() {
@@ -1188,7 +1196,7 @@ mod tests {
         assert_eq!((b3.w, b3.h), (25, 25));
     }
 
-    /// The age counter kills at itemAnimationMax (`:46063-46072`); the lance
+    /// The age counter kills at itemAnimationMax (`:46886-46895`); the lance
     /// holds while channelling.
     #[test]
     fn the_spear_dies_at_the_animation_end_unless_channelling() {
@@ -1358,7 +1366,7 @@ mod tests {
     }
 
     /// The ObsidianSwordfish bone burst draws `Next(1,4)` then per bone
-    /// float,float,float,`Next(3)`,`Next(30,150)` (`:45926-45934`).
+    /// float,float,float,`Next(3)`,`Next(30,150)` (`:46745-46760`).
     #[test]
     fn the_swordfish_burst_draws_in_order() {
         let mut p = spear(367, Vec2::new(4.0, 0.0));

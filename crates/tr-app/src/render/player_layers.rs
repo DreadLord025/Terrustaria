@@ -431,10 +431,89 @@ pub(crate) fn visible_accessory_slots(player: &crate::player::Player) -> Accesso
         out.shield = 9;
         out.c_shield = 0;
     }
-    // `Player.cs:37247-37250`: the sitting arm clears only `back`; the cBack
-    // cache comes from `UpdateDyes` (`:9674-9681`), not the visible pass.
+    // `Player.cs:37247-37250`: sitting clears `back` inside each
+    // `UpdateVisibleAccessory` call; the cBack cache comes from `UpdateDyes`
+    // (`:9674-9681`), not the visible pass.
     if player.sitting {
         out.back = -1;
+    }
+    // `Player.cs:37151-37172`: the mounts 57..=60 force their shoe layer and
+    // use the mount dye cache (`cShoe = cMount`).
+    if player.mount.is_active() {
+        let id = player.mount.kind();
+        if matches!(id, 57..=60) {
+            out.shoe = (27 + (id - 57)) as i16;
+            out.c_shoe = player.c_mount;
+        }
+    }
+    // `Player.cs:36151-36218`: the `PlayerFrame` post-pass after
+    // `UpdateVisibleAccessories` — the body-set gates and the included capes.
+    let armor = visible_armor_kinds(
+        player,
+        [player.equipped[0], player.equipped[1], player.equipped[2]],
+    );
+    let body = crate::registry::get(armor[1]).map_or(-1, |d| d.body_slot);
+    // `:36151-36155`.
+    if body == 93 {
+        out.shield = 0;
+        out.hand_off = 0;
+    }
+    // `:36156-36160`: `DisableHandOnAndOffAccDraw` (`ArmorIDs.cs:681` = {83}).
+    if body == 83 {
+        out.hand_on = 0;
+        out.hand_off = 0;
+    }
+    // `:36161-36164`: `DisableBeltAccDraw` (`ArmorIDs.cs:683` = {82, 83}) +
+    // `IsABelt` (`ArmorIDs.cs:1947` = {5, 10, 12, 17}, `waist_uses_torso_framing`).
+    if body > 0
+        && out.waist > 0
+        && matches!(body, 82 | 83)
+        && crate::id_tables::waist_uses_torso_framing(out.waist)
+    {
+        out.waist = 0;
+    }
+    if !player.dead && body >= 0 {
+        let c_body = player.c_body;
+        // `:36169-36187`: the body's included back cape (`IncludedCapeBack` /
+        // `IncludedCapeBackFemale`, `ArmorIDs.cs:649-651`).
+        let back_cape = crate::id_tables::body_included_cape_back(body, !player.male());
+        if back_cape != -1 {
+            if crate::id_tables::back_draw_in_backpack(back_cape) {
+                out.backpack = back_cape;
+                out.c_backpack = c_body;
+            } else if crate::id_tables::back_draw_in_tail(back_cape) {
+                out.tail = back_cape;
+                out.c_tail = c_body;
+            } else if out.back == -1 {
+                out.back = back_cape;
+                out.c_back = c_body;
+            }
+        }
+        // `:36188-36194`: `IncludedCapeFront` (`ArmorIDs.cs:653`).
+        let front_cape = crate::id_tables::body_included_cape_front(body);
+        if front_cape != -1 && out.front == -1 {
+            out.front = front_cape;
+            out.c_front = c_body;
+        }
+        // `:36195-36218`: `IncludeCapeFrontAndBack` (`ArmorIDs.cs:655-671`).
+        if let Some((front_cape, back_cape)) =
+            crate::id_tables::body_include_cape_front_and_back(body)
+        {
+            if out.back == -1 && out.front == -1 {
+                out.front = front_cape;
+                out.c_front = c_body;
+                if crate::id_tables::back_draw_in_backpack(back_cape) {
+                    out.backpack = back_cape;
+                    out.c_backpack = c_body;
+                } else if crate::id_tables::back_draw_in_tail(back_cape) {
+                    out.tail = back_cape;
+                    out.c_tail = c_body;
+                } else if !player.sitting {
+                    out.back = back_cape;
+                    out.c_back = c_body;
+                }
+            }
+        }
     }
     out
 }
@@ -2609,6 +2688,13 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         back_rotation,
         tint(s.light, s.under_shirt_color),
     );
+    // `PlayerDrawLayers.cs:1402`: `DrawPlayer_12_1_BalloonFronts` sits between
+    // the `Players[8]` under-shirt sleeve and the `Players[13]` shirt sleeve.
+    if !s.invis && s.body_armor <= 0 {
+        if let Some(balloon_front) = balloon_front_layer(s, a) {
+            out.push(balloon_front);
+        }
+    }
     push_part(
         &mut out,
         PlayerPart::BackSleeve,
@@ -2640,6 +2726,11 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 0.0,
                 tint(s.light, ARMOR_WHITE),
             );
+        }
+        // `PlayerDrawLayers.cs:1364`: `DrawPlayer_12_1_BalloonFronts` sits
+        // between the back shoulder and the back arm composite pieces.
+        if let Some(balloon_front) = balloon_front_layer(s, a) {
+            out.push(balloon_front);
         }
         push_part(
             &mut out,
@@ -5864,6 +5955,7 @@ fn apply_dye(layers: &mut [LayerSprite], s: &PlayerCompositeState) {
             PlayerPart::HandOnAcc => s.c_hand_on,
             PlayerPart::FrontAcc | PlayerPart::FrontAccFront => s.c_front,
             PlayerPart::Balloon => s.c_balloon,
+            PlayerPart::BalloonFront => s.c_balloon_front,
             PlayerPart::AccShoes => s.c_shoe,
             // `:320` back head (`cHead`), `:368` Safeman sun (`cHead`),
             // `:4076` Eyebrella (`cHead`); `:3038` the solar shield
@@ -5990,6 +6082,62 @@ fn balloon_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSpri
     let origin = [26.0 + 4.0 * if flip { -1.0 } else { 1.0 }, 34.0];
     Some(LayerSprite {
         part: PlayerPart::Balloon,
+        pos: [anchor[0] - origin[0], anchor[1] - origin[1]],
+        size: [tex.w, band],
+        uv: flip_uv(uv, flip),
+        color: [s.light[0], s.light[1], s.light[2], 1.0],
+        rotation: 0.0,
+        dye: 0,
+    })
+}
+
+/// `DrawPlayer_12_1_BalloonFronts` (`PlayerDrawLayers.cs:1107-1138`): the
+/// front-layer balloon (slot 18) with its own `cBalloonFront` dye. The torso
+/// framing arm draws at the body anchor; every other slot takes the 4-row
+/// offhand strip with origin `(26 + 4·direction, 28 + gravDir·6)`.
+fn balloon_front_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSprite> {
+    if s.balloon_front <= 0 || (s.balloon_front as i32) >= crate::id_tables::ARMOR_BALLOON_COUNT {
+        return None;
+    }
+    let tex = a.acc_balloon.get(s.balloon_front as usize).copied().flatten()?;
+    let flip = s.facing < 0.0;
+    if crate::id_tables::balloon_uses_torso_framing(s.balloon_front) {
+        return Some(LayerSprite {
+            part: PlayerPart::BalloonFront,
+            pos: part_pos(s, 0.0, [0.0, 0.0], 0.0),
+            size: [40.0, 56.0],
+            uv: flip_uv(player_frame_uv(&tex, s.body_frame), flip),
+            color: [s.light[0], s.light[1], s.light[2], 1.0],
+            rotation: 0.0,
+            dye: 0,
+        });
+    }
+    let dir = if s.facing < 0.0 { -1.0 } else { 1.0 };
+    let grav = if s.grav_dir < 0.0 { -1.0 } else { 1.0 };
+    let row = (s.body_frame as usize).min(19);
+    let mut v = OFFHAND_OFFSET[row];
+    if s.facing < 0.0 {
+        v[0] = 20.0 - v[0];
+    }
+    if s.grav_dir != 1.0 {
+        v[1] -= s.player_size[1];
+    }
+    let band = tex.h / 4.0;
+    let frame = ((s.global_time * 1000.0) as i64 % 800 / 200) as f32;
+    let dv = (tex.uv[3] - tex.uv[1]) / 4.0;
+    let uv = [
+        tex.uv[0],
+        tex.uv[1] + dv * frame,
+        tex.uv[2],
+        tex.uv[1] + dv * (frame + 1.0),
+    ];
+    let anchor = [
+        (s.position[0] + v[0]).floor(),
+        (s.position[1] + v[1] * grav + (s.player_size[1] - 42.0)).floor(),
+    ];
+    let origin = [26.0 + 4.0 * dir, 28.0 + grav * 6.0];
+    Some(LayerSprite {
+        part: PlayerPart::BalloonFront,
         pos: [anchor[0] - origin[0], anchor[1] - origin[1]],
         size: [tex.w, band],
         uv: flip_uv(uv, flip),
@@ -10376,7 +10524,7 @@ mod tests {
 
 /// player-draw audit (task/player-draw): pure-function tests pinning the C#
 /// draw rules (`LegacyPlayerRenderer.cs:163-259` layer order,
-/// `Main.cs:66638-66662` headgear offsets, `PlayerDrawLayers.cs:1217-1219`
+/// `Main.cs:534-556` headgear offsets, `PlayerDrawLayers.cs:1217-1219`
 /// composite shift). t1-t3 pin order/offsets; t4 pins the packed sheets the
 /// vanilla arms draw.
 #[cfg(test)]
@@ -10650,7 +10798,7 @@ mod player_draw_tests {
     /// (`PlayerDrawLayers.cs:2061-2068` — no headgear shift), the legs never
     /// shift, the torso and arms sit `OffsetsPlayerHeadgear.Y - 2` higher
     /// (`:1217-1219`: `vector2.Y -= 2` then `* -ToDirectionInt(false) = * 1`;
-    /// `Main.cs:66638-66662`: rows 7-9/14-16 are 0, else 2).
+    /// `Main.cs:534-556`: rows 7-9/14-16 are 0, else 2).
     #[test]
     fn t2_player_frame_offsets_match_csharp() {
         for row in 0..20u32 {
@@ -10673,7 +10821,7 @@ mod player_draw_tests {
             let want = if zero_headgear { 998.0 } else { 1000.0 };
             assert_eq!(
                 torso_y, want,
-                "C# Main.cs:66638-66662 + :1217-1219 torso shift row {}",
+                "C# Main.cs:534-556 + :1217-1219 torso shift row {}",
                 row
             );
             assert_eq!(back_y, want, "the back arm rides the torso's shift (row {})", row);
@@ -11805,6 +11953,26 @@ mod w5_player_visual_tests {
     }
 
     #[test]
+    fn c20152_balloon_front_layer_draws_slot_18_from_the_torso_frame() {
+        let mut a = base_assets();
+        a.acc_balloon[18] = tex(40.0, 1120.0);
+        let mut s = base();
+        s.balloon_front = 18;
+        s.body_frame = 0;
+        s.c_balloon_front = 23;
+        let out = assemble_layers(&s, &a);
+        let front = out
+            .iter()
+            .find(|l| l.part == PlayerPart::BalloonFront)
+            .expect("the front balloon layer");
+        // Slot 18 uses the torso framing: body anchor `(90, 190)`, 40x56,
+        // and the `cBalloonFront` dye.
+        assert_eq!(front.pos, [90.0, 190.0]);
+        assert_eq!(front.size, [40.0, 56.0]);
+        assert_eq!(front.dye, 23);
+    }
+
+    #[test]
     fn med_sitting_legs_use_the_per_leg_parameter_table() {
         // default: num3 = 2 → three strips.
         assert_eq!(sitting_leg_strips(0.0, 0, true, -1, 0).len(), 3);
@@ -12855,6 +13023,38 @@ mod w5_player_visual_tests {
         assert_eq!(hidden.c_hand_on, 0);
     }
 
+    /// c20152/c20153/c20156 — `Player.cs:9779-9789` (slot 18 folds
+    /// `cBalloonFront`) and `:36151-36218` (the `PlayerFrame` post-pass:
+    /// body-set gates + included capes).
+    #[test]
+    fn c20152_front_balloon_dye_and_body_post_pass() {
+        let w = tr_core::World::new("t".into(), 64, 800);
+        let mut p = crate::player::Player::spawn(&w);
+        // Royal Scepter (5076) has balloonSlot 18 → balloonFront.
+        assert_eq!(crate::registry::get(5076).unwrap().balloon_slot, 18);
+        p.equipped[3] = 5076;
+        p.dye_slots[3] = 1007; // Red Dye
+        let out = visible_accessory_slots(&p);
+        let want = crate::dye::shader_id_for(1007);
+        assert_eq!(out.balloon_front, 18);
+        assert_eq!(out.balloon, -1);
+        assert_eq!(out.c_balloon_front, want, "slot 18 folds cBalloonFront");
+        assert_eq!(out.c_balloon, 0, "the back-balloon cache stays untouched");
+        // Hallowed Plate Mail (551, body 24, `ArmorIDs.cs:649`) includes back
+        // cape 29 stamped with cBody.
+        p.equipped[1] = 551;
+        p.c_body = crate::dye::shader_id_for(1037);
+        let cape = visible_accessory_slots(&p);
+        assert_eq!(cape.back, 29);
+        assert_eq!(cape.c_back, crate::dye::shader_id_for(1037));
+        // Reaper Robe (1820, body 93, `Player.cs:36151-36155`) clears shield
+        // and handoff.
+        p.equipped[1] = 1820;
+        let d93 = visible_accessory_slots(&p);
+        assert_eq!(d93.shield, 0);
+        assert_eq!(d93.hand_off, 0);
+    }
+
     /// a16-131 (c2152) — `PlayerDrawLayers.cs:773-787`: Luna's anchor is
     /// `Position + (width/2, height - bodyFrame.Height/2) + (0, 8/6) - 4·dir`,
     /// and `Position` carries `gfxOffY` (`LegacyPlayerRenderer.cs:457/468`).
@@ -12878,6 +13078,31 @@ mod w5_player_visual_tests {
         s.grav_dir = -1.0;
         let grav = wing_layers(&s, &a);
         assert!((grav[0].pos[1] - (227.0 - 13.0)).abs() < 1e-4, "{:?}", grav[0].pos);
+    }
+
+    /// c20165/c20166 — `PlayerDrawLayers.cs:661/681`: every wing anchor
+    /// offset is multiplied by `Directions = (direction, gravDir)`, so its Y
+    /// flips under inverted gravity.
+    #[test]
+    fn c20165_wing_anchors_flip_y_under_inverted_gravity() {
+        let mut a = base_assets();
+        a.wings = vec![None; 52];
+        a.wings[22] = tex(360.0, 224.0);
+        let mut s = base();
+        s.wings = 22;
+        s.wing_animated = true;
+        s.gfx_off_y = 0.0;
+        let up = wing_layers(&s, &a);
+        s.grav_dir = -1.0;
+        let down = wing_layers(&s, &a);
+        // Style 22's offset (+26·grav) reverses: 52 px apart, same X.
+        assert!(
+            (up[0].pos[1] - down[0].pos[1] - 52.0).abs() < 1e-4,
+            "up {:?} down {:?}",
+            up[0].pos,
+            down[0].pos
+        );
+        assert!((up[0].pos[0] - down[0].pos[0]).abs() < 1e-4);
     }
 
     /// a16-132 (c2153) — `Player.cs:4643-4684`: GetHelmetDrawOffset adds

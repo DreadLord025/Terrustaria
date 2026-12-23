@@ -971,9 +971,9 @@ impl DustPool {
     /// `Dust.QuickDust(Vector2, Color)` (`Dust.cs:367-377`): a type-267 spawn
     /// overwritten into the debug-dust shape. Returns the slot for callers
     /// that tweak it (the C# returns the record reference).
-    pub fn quick_dust(
+    pub fn quick_dust<R: DustRng>(
         &mut self,
-        rng: &mut UnifiedRandom,
+        rng: &mut R,
         ctx: &SpawnCtx,
         world: &World,
         pos: Vec2,

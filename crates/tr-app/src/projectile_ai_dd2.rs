@@ -3,25 +3,25 @@
 //! 149/150 golf already ride `projectile_ai_golf` — the census of the
 //! `match data.ai_style` dispatch). Seven MISSING styles ported verbatim:
 //!
-//! - aiStyle 141: `AI_141_MonkStaffT1Explosion` `Projectile.cs:69602-69620`
-//!   + `CreateImpactExplosion_SleepyOctopod` `:69680-69731` +
-//!   `CreateImpactExplosion2_SleepyOctopod` `:69733-69772` (the 698 row
-//!   `:7385-7401`).
-//! - aiStyle 142: `AI_142_MonkStaffT2And3` `:69817-69968` (the 699 row
-//!   `:7402-7418`, the 708 row `:7491-7507`).
-//! - aiStyle 143: `AI_143_MonkStaffT2Ghast` `:69970-70036` (the 700 row
-//!   `:7419-7432`).
-//! - aiStyle 144: `AI_144_DD2Pet` `:70038-70324` (the 701/702/703 row
-//!   `:7433-7446`, the 764 row `:7866-7878`, the 1050 row `:9953-9966`).
+//! - aiStyle 141: `AI_141_MonkStaffT1Explosion` `Projectile.cs:70674-70692`
+//!   + `CreateImpactExplosion_SleepyOctopod` `:70752-70803` +
+//!   `CreateImpactExplosion2_SleepyOctopod` `:70805-70844` (the 698 row
+//!   `:7429-7445`).
+//! - aiStyle 142: `AI_142_MonkStaffT2And3` `:70889-71042` (the 699 row
+//!   `:7446-7462`, the 708 row `:7535-7551`).
+//! - aiStyle 143: `AI_143_MonkStaffT2Ghast` `:71044-71120` (the 700 row
+//!   `:7463-7476`).
+//! - aiStyle 144: `AI_144_DD2Pet` `:71122-71408` (the 701/702/703 row
+//!   `:7477-7490`, the 764 row `:7910-7922`, the 1050 row `:10006-10019`).
 //! - aiStyle 145: `AI_145_BookStaffStorm` `:71410-71562` (the 704 row
-//!   `:7447-7460`).
+//!   `:7491-7504`).
 //! - aiStyle 146: `AI_146_DD2Victory` `:54890-54892` — an EMPTY C# body
-//!   (the 713 row `:7560-7571`); the port keeps the arm a documented no-op.
+//!   (the 713 row `:7604-7615`); the port keeps the arm a documented no-op.
 //! - aiStyle 148: `AI_148_StarSpawner` `:54010-54044` (the 720 row
-//!   `:7617-7625`) + `Star.StarFall`/`Star.Fall` (`Star.cs`) + the spawned
+//!   `:7661-7669`) + `Star.StarFall`/`Star.Fall` (`Star.cs`) + the spawned
 //!   FallingStar 12's row (`Projectile.cs:939-953`).
 //!
-//! RNG contract (the `UpdateProjectiles` stream, `Main.cs:17775-17777`):
+//! RNG contract (the `UpdateProjectiles` stream, `Main.cs:18055-18058`):
 //! every EXPLICIT `Main.rand` draw at the call sites stays, in the C#'s
 //! order; the `Dust.NewDust*` internal rolls go with the dust pool (the
 //! `projectile_ai_misc` precedent). The `Gore.NewGoreDirect` internal kicks
@@ -33,23 +33,23 @@
 //!
 //! Recorded folds (docs/ANALYSIS.md "The W4-d15 DD2 slice"):
 //! - the tracked sounds (`AI_143`'s `DD2_GhastlyGlaiveImpactGhost`
-//!   `:69974`, `AI_145`'s `DD2_BookStaffTwisterLoop` `:70332` + the volume
-//!   ramp `:70338`) — the pool has no tracked-sound layer (S1-E-23); the
+//!   `:71055`, `AI_145`'s `DD2_BookStaffTwisterLoop` `:71423` + the volume
+//!   ramp `:71430`) — the pool has no tracked-sound layer (S1-E-23); the
 //!   `localAI[1]` slot latch is kept as inert state (`SlotId.Invalid` =
 //!   `f32::from_bits(65535)`, `ReLogic.Utilities/SlotId.cs:5`/`:75-78`),
 //!   zero draws.
 //! - `AI_144`'s four `Utils.PlotTileLine` light casts (`Projectile.cs:
-//!   71171-71175` in 1.4.6.2, the `:70087-70091` block) and the dead
-//!   `Hitbox.Intersects` read (`:70143-70144`, result discarded). The
-//!   764 `Opacity` write (`:70155`) and the 708 `Lighting.AddLight`
-//!   (`:69885`) ARE ported (alpha view / `wants_ai_light`).
+//!   71171-71175` in 1.4.6.2) and the dead
+//!   `Hitbox.Intersects` read (`:71228`, result discarded). The
+//!   764 `Opacity` write (`:71239`) and the 708 `Lighting.AddLight`
+//!   (`:70958`) ARE ported (alpha view / `wants_ai_light`).
 //!   BLOCKED cross-file (c1922): the 702 ghost's four walks need the
 //!   owner's velocity and Left/Right, which `Dd2Owner` does not carry;
 //!   its snapshot literal is built in `world_sim/projectiles.rs:510-536`
 //!   (outside this file's assignment). The batch seam itself exists
 //!   (`Projectile::wants_ai_lights`, drained at `projectile.rs:
-//!   49127-49130`; `cast_line_light` at `projectile_ai_pets124.rs:
-//!   106-125`).
+//!   52283-52286`; `cast_line_light` at `projectile_ai_pets124.rs:
+//!   106-137`).
 //! - `AI_144`'s 1050 tree-shake `KillTile_MakeTileDust`/`PlaySounds`
 //!   (`Projectile.cs:71301-71303` in 1.4.6.2) — the dust body is the
 //!   d54/g14 lane's (`worldgen_dust_tile::kill_tile_make_tile_dust`) and
@@ -61,16 +61,16 @@
 //!   conditional `Next(20)` `:71305`, the conditional `Next(5)` `:71309`).
 //!   `KillTile_MakeTileDust`'s own rolls for the shakeable kinds ride
 //!   the `frame_rng` mirror (C# aliases `WorldGen.genRand => Main.rand`,
-//!   `WorldGen.cs:4445`) or `Main.rand` (the pool).
-//!   ORDER DEVIATION (c1923, cross-file BLOCKED): the three inline draws
-//!   run in THIS arm BEFORE the drain's `KillTile_MakeTileDust`, while C#
-//!   runs dust (`:71302`) -> PlaySounds (`:71303`) -> Next(100) ->
+//!   `WorldGen.cs:4349`) or `Main.rand` (the pool).
+//!   The shake-tick draws run on the same `UpdateProjectiles` stream in
+//!   the pass drain, AFTER `KillTile_MakeTileDust` (`:71302`) and the
+//!   sound (`:71303`), in C# order: dust -> PlaySounds -> Next(100) ->
 //!   Next(20) -> Next(5) -> KillTile_DropItems (`:71312`) in this slot's
-//!   turn. Restoring it needs `world_sim/projectiles.rs` (the drain must
-//!   own the rolls) and/or the arm receiving the dust pool + ctx.
-//!   `TileID.Sets.IsShakeable` (`TileID.cs:488`) rides the generated
+//!   turn (`Dd2Shake` carries `ai2` + `slot`; `world_sim/projectiles.rs`
+//!   owns the rolls).
+//!   `TileID.Sets.IsShakeable` (`TileID.cs:163`) rides the generated
 //!   `tr_core::tiledata::SET_IS_SHAKEABLE`.
-//! - `AI_148`'s `Star.StarFall` (`Star.cs:63-84`) picks a BACKGROUND star
+//! - `AI_148`'s `Star.StarFall` (`Star.cs:62-84`) picks a BACKGROUND star
 //!   and `Star.Fall()` rolls `Next(700,1001)` then `Next(-400,401)`. The
 //!   machine IS ported (`star_field::StarField::star_fall` picks the
 //!   nearest star, sets `falling`, rolls both values; `render/sky.rs`
@@ -83,9 +83,9 @@
 //!   single-player true.
 //! - `AI_142`'s `player.heldProj` write rides the mutable player channel
 //!   (the `ai_stardust_guardian` shape); `player.reuseDelay = 2`
-//!   (`:69966`) rides [`Dd2Tick::reuse_delay`] back to the world-sim pass
+//!   (`:71040`) rides [`Dd2Tick::reuse_delay`] back to the world-sim pass
 //!   (the `FlailTick.facing` write-back precedent).
-//! - `manualDirectionChange = true` on the pet rows (`:7445`) — no port
+//! - `manualDirectionChange = true` on the pet rows (`:7489`/`:7921`) — no port
 //!   field; the arms pin `direction`/`spriteDirection` themselves and the
 //!   dispatch's free integrate never rewrites facing (the aiStyle-120
 //!   precedent).
@@ -112,39 +112,39 @@ use crate::projectile::{
 /// `Player` fields; the port snapshots them once per fixed step.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Dd2Owner {
-    /// `player.RotatedRelativePoint(player.MountedCenter)` (`:69820`) —
+    /// `player.RotatedRelativePoint(player.MountedCenter)` (`:70892`) —
     /// the T2/T3 swing anchor.
     pub anchor: Vec2,
-    /// `player.Center` (`:70250`'s teleport).
+    /// `player.Center` (`:71334`'s teleport).
     pub center: Vec2,
-    /// `player.MountedCenter` (`:70246`) — the pet hover anchor.
+    /// `player.MountedCenter` (`:71330`) — the pet hover anchor.
     pub mounted_center: Vec2,
-    /// `player.direction` (`:69821`/`:70049`).
+    /// `player.direction` (`:70893`/`:71133`).
     pub direction: i32,
-    /// `player.dead` (`:69824`/`:70050`).
+    /// `player.dead` (`:70896`/`:71134`).
     pub dead: bool,
-    /// `player.frozen` (`:69829`) — the frozen owner holds the swing pose.
+    /// `player.frozen` (`:70901`) — the frozen owner holds the swing pose.
     pub frozen: bool,
-    /// `player.itemAnimation` (`:69844`/`:69907`) — the C# INTEGER
+    /// `player.itemAnimation` (`:70916`/`:70965`) — the C# INTEGER
     /// countdown; the pass derives it from `app.swing` (the spear
     /// convention).
     pub item_animation: i32,
-    /// `player.itemAnimationMax` (`:69844`).
+    /// `player.itemAnimationMax` (`:70916`).
     pub item_animation_max: i32,
-    /// The `petFlag*` reads (`:70060`/`:70095`/`:70106`/`:70157`/
-    /// `:70164`) — the port's `Player.pet_flags[kind]` (the buff rows
+    /// The `petFlag*` reads (`:71144`/`:71179`/`:71190`/`:71241`/
+    /// `:71248`) — the port's `Player.pet_flags[kind]` (the buff rows
     /// `buff_effects_accessory.rs` index by PET PROJECTILE id). The
-    /// `:70241` hover-shift term reads `petFlagDD2Ghost` for EVERY 144
+    /// `:71325` hover-shift term reads `petFlagDD2Ghost` for EVERY 144
     /// kind; the `suspiciouslookingTentacle` half is buff 190's flag
-    /// (`Player.cs:11257`, `pet_flags[650]`).
+    /// (`Player.cs:11332`, `pet_flags[650]`).
     pub pet_flag_dd2_dragon: bool,
     pub pet_flag_dd2_ghost: bool,
     pub pet_flag_dd2_gato: bool,
     pub pet_flag_upbeat_star: bool,
     pub pet_flag_axe_fairy: bool,
-    /// `player.suspiciouslookingTentacle` (`:70241`, `Player.cs:11257`).
+    /// `player.suspiciouslookingTentacle` (`:71325`, `Player.cs:11332`).
     pub suspicious_looking_tentacle: bool,
-    /// `player.position` — the 148 surface gate (`:53105`).
+    /// `player.position` — the 148 surface gate (`:54021`).
     pub player_pos: Vec2,
     // c1922 (BLOCKED cross-file): the 702 ghost's four `PlotTileLine`
     // light casts (`Projectile.cs:71172-71175`) also need
@@ -166,7 +166,7 @@ pub(crate) struct Dd2Shot {
     pub damage: i32,
     pub knock_back: f32,
     /// `NewProjectile`'s `ai1` argument (default 0). The 148 passes only
-    /// nine args, so its trailing `10f` (`:53126`) is the `KnockBack`
+    /// nine args, so its trailing `10f` (`:54042`) is the `KnockBack`
     /// (already in `knock_back`) and `ai1` stays 0; `None` keeps 0.
     pub ai1: Option<f32>,
 }
@@ -176,12 +176,12 @@ pub(crate) struct Dd2Shot {
 /// writes.
 #[derive(Default)]
 pub(crate) struct Dd2Tick {
-    /// `NewProjectile(..., 709, this.damage, 0f, this.owner)` (`:69924`)
-    /// and the 148's FallingStar 12 (`:53126`).
+    /// `NewProjectile(..., 709, this.damage, 0f, this.owner)` (`:70998`)
+    /// and the 148's FallingStar 12 (`:54042`).
     pub shots: Vec<Dd2Shot>,
-    /// `player.reuseDelay = 2` (`:69966`) — the pass converts to seconds.
+    /// `player.reuseDelay = 2` (`:71040`) — the pass converts to seconds.
     pub reuse_delay: Option<i32>,
-    /// `player.heldProj = base.whoAmI` (`:69822`) - the slot index.
+    /// `player.heldProj = base.whoAmI` (`:70894`) - the slot index.
     pub held_proj: Option<i32>,
     /// `Star.StarFall(position.X)` (`:54023`) - the spawner parks the world X
     /// and the world-sim drain resolves it (`Projectiles::pending_starfall`),
@@ -210,12 +210,12 @@ pub(crate) struct Dd2Shake {
     pub slot: usize,
 }
 
-/// `Vector2.AngleTo` (`Utils.cs:1924-1927`) — `atan2(dy, dx)`.
+/// `Vector2.AngleTo` (`Utils.cs:2034-2037`) — `atan2(dy, dx)`.
 fn angle_to(origin: Vec2, target: Vec2) -> f32 {
     (target.y - origin.y).atan2(target.x - origin.x)
 }
 
-/// `Vector2.DirectionTo` (`Utils.cs:1955-1958`) — `Vector2.Normalize`
+/// `Vector2.DirectionTo` (`Utils.cs:2068-2071`) — `Vector2.Normalize`
 /// with NO safe fallback: a zero delta yields NaN in both engines (the
 /// `1/sqrt(0)` infinity times the zero components).
 fn direction_to(origin: Vec2, target: Vec2) -> Vec2 {
@@ -224,21 +224,21 @@ fn direction_to(origin: Vec2, target: Vec2) -> Vec2 {
     if len > 0.0 { d / len } else { Vec2::splat(f32::NAN) }
 }
 
-/// `AI_142_MonkStaffT2And3` (`Projectile.cs:69817-69968`) — the Monk
+/// `AI_142_MonkStaffT2And3` (`Projectile.cs:70889-71042`) — the Monk
 /// Staff T2 (699) / T3-alt (708) swing. The head block pins the facing,
 /// the owner's `heldProj` and the Centre on the rotated mount anchor
-/// (`:69820-69823`); a dead owner kills (`:69824-69828`); a frozen owner
-/// holds the pose (the type arms sit under `!player.frozen`, `:69829`).
+/// (`:70892-70895`); a dead owner kills (`:70896-70900`); a frozen owner
+/// holds the pose (the type arms sit under `!player.frozen`, `:70901`).
 ///
 /// RNG: the 699's two trail dusts roll ONE `NextFloat` each (the scale,
-/// `:69865`), then the `Next(3)` gate (`:69871`) and the taken branch's
-/// TWO floats (scale `:69876` + fadeIn `:69877`). The 708's sub-shot arm
-/// (`:69907-69925`) draws `NextVector2Square(-0.2, 0.2)` = 2 `NextDouble`
-/// (`Utils.cs:1278-1281`) THEN `Next(4)` (`:69923`) — the switch
-/// overwrite (`:69911-69922`) keeps the draws spent; the two dust gates
-/// (`k = 0, 2`, `:69926`) roll `Next(6)` each and the taken branch one
-/// `NextFloat` (`:69948`) + one `Next(3)` (`:69954`). The dust bodies
-/// themselves are the pool skip; `Lighting.AddLight` (`:69885`) queues
+/// `:70938`), then the `Next(3)` gate (`:70944`) and the taken branch's
+/// TWO floats (scale `:70949` + fadeIn `:70950`). The 708's sub-shot arm
+/// (`:70981-70999`) draws `NextVector2Square(-0.2, 0.2)` = 2 `NextDouble`
+/// (`Utils.cs:1278-1281`) THEN `Next(4)` (`:70997`) — the switch
+/// overwrite (`:70985-70996`) keeps the draws spent; the two dust gates
+/// (`k = 0, 2`, `:71000`) roll `Next(6)` each and the taken branch one
+/// `NextFloat` (`:71022`) + one `Next(3)` (`:71028`). The dust bodies
+/// themselves are the pool skip; `Lighting.AddLight` (`:70958`) queues
 /// through `Projectile::wants_ai_light`.
 pub(crate) fn ai_monk_staff_t2_and_3(
     p: &mut Projectile,
@@ -248,18 +248,18 @@ pub(crate) fn ai_monk_staff_t2_and_3(
     rng: &mut dyn DropRng,
 ) -> Dd2Tick {
     let mut tick = Dd2Tick::default();
-    // `:69819-69823` — the anchor, the facing, the heldProj claim and the
+    // `:70892-70895` — the anchor, the facing, the heldProj claim and the
     // Centre pin (all ahead of the dead gate).
     let vector = o.anchor;
     p.direction = o.direction;
     tick.held_proj = Some(who_am_i as i32);
     p.pos = vector - Vec2::new(p.w * 0.5, p.h * 0.5);
-    // `:69824-69828` — the dead owner kills and returns.
+    // `:70896-70900` — the dead owner kills and returns.
     if o.dead {
         kill(p);
         return tick;
     }
-    // `:69829-69962` — the frozen owner holds the swing pose.
+    // `:70901-71036` — the frozen owner holds the swing pose.
     if !o.frozen {
         if p.kind == MONK_STAFF_T2 {
             swing_t2(p, o, vector, rng);
@@ -267,7 +267,7 @@ pub(crate) fn ai_monk_staff_t2_and_3(
             swing_t3_alt(p, o, vector, local_owner, rng, &mut tick);
         }
     }
-    // `:69963-69967` — the local owner's animation end kills and arms the
+    // `:71037-71041` — the local owner's animation end kills and arms the
     // 2-tick reuse delay (the `player.whoAmI == Main.myPlayer` gate folds
     // to the slot-owner comparison — the pool simulates local slots).
     if p.owner == local_owner && o.item_animation <= 2 {
@@ -277,11 +277,11 @@ pub(crate) fn ai_monk_staff_t2_and_3(
     tick
 }
 
-/// The 699 arm (`Projectile.cs:69831-69882`): the alpha fade, the
+/// The 699 arm (`Projectile.cs:70903-70954`): the alpha fade, the
 /// `localAI[0]` countdown, the swing arc position/rotation and the two
 /// dust trails' draw census.
 fn swing_t2(p: &mut Projectile, o: &Dd2Owner, vector: Vec2, rng: &mut dyn DropRng) {
-    // `:69833-69843` — the facing pin, the −127 alpha fade (floor 0) and
+    // `:70905-70915` — the facing pin, the −127 alpha fade (floor 0) and
     // the localAI[0] countdown.
     p.sprite_direction = o.direction;
     p.direction = o.direction;
@@ -292,7 +292,7 @@ fn swing_t2(p: &mut Projectile, o: &Dd2Owner, vector: Vec2, rng: &mut dyn DropRn
     if p.local_ai[0] > 0.0 {
         p.local_ai[0] -= 1.0;
     }
-    // `:69844-69850` — the swing arc: the animation fraction, the
+    // `:70916-70922` — the swing arc: the animation fraction, the
     // velocity's rotation/length, the π + num·2π spin scaled by
     // (length, ai[0]), the position kick and the +40 aim point.
     let num = 1.0 - o.item_animation as f32 / o.item_animation_max as f32;
@@ -305,35 +305,35 @@ fn swing_t2(p: &mut Projectile, o: &Dd2Owner, vector: Vec2, rng: &mut dyn DropRn
     p.pos += sp_rot + rotated_by(Vec2::new(num3 + num4, 0.0), num2 as f64);
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
     let target = vector + sp_rot + rotated_by(Vec2::new(num3 + num4 + 40.0, 0.0), num2 as f64);
-    // `:69851-69855` — the aim rotation + the π/4 facing offset, the
+    // `:70923-70928` — the aim rotation + the π/4 facing offset, the
     // spriteDirection −1 π flip.
     p.rot = angle_to(vector, target) + std::f32::consts::FRAC_PI_4 * o.direction as f32;
     if p.sprite_direction == -1 {
         p.rot += std::f32::consts::PI;
     }
-    // `:69856-69858` — the dead `DirectionTo(Center)` discard stays dead;
+    // `:70929-70931` — the dead `DirectionTo(Center)` discard stays dead;
     // vector3 (the aim direction) and vector4 (the safe velocity
     // direction) feed dust only.
     let _vector3 = direction_to(vector, target);
     let _vector4 = safe_normalize_or(p.vel, Vec2::Y);
-    // `:69859-69868` — the two trail dusts: ONE NextFloat each (the
-    // scale `:69865`); the position/velocity writes are the dust skip.
+    // `:70932-70941` — the two trail dusts: ONE NextFloat each (the
+    // scale `:70938`); the position/velocity writes are the dust skip.
     let num5 = 2.0f32;
     let mut i = 0.0f32;
     while i < num5 {
-        let _ = rng.next_float(); // `:69865`
+        let _ = rng.next_float(); // `:70938`
         i += 1.0;
     }
-    // `:69869-69881` — the one-shot 1-in-3 sparkle: the gate draw, then
-    // TWO floats on the taken branch (scale `:69876` + fadeIn `:69877`).
+    // `:70942-70954` — the one-shot 1-in-3 sparkle: the gate draw, then
+    // TWO floats on the taken branch (scale `:70949` + fadeIn `:70950`).
     if rng.next_range(0, 3) == 0 {
-        let _ = rng.next_float(); // `:69876`
-        let _ = rng.next_float(); // `:69877`
+        let _ = rng.next_float(); // `:70949`
+        let _ = rng.next_float(); // `:70950`
     }
     let _ = center;
 }
 
-/// The 708 arm (`Projectile.cs:69883-69961`): the same swing arc with the
+/// The 708 arm (`Projectile.cs:70956-71035`): the same swing arc with the
 /// SafeNormalize(UnitX) rotation, the animation-2/6/10 sub-shot volley
 /// (709) and the two dust gates.
 fn swing_t3_alt(
@@ -344,7 +344,7 @@ fn swing_t3_alt(
     rng: &mut dyn DropRng,
     tick: &mut Dd2Tick,
 ) {
-    // `:69885` — `Lighting.AddLight(player.Center, 0.75f, 0.9f, 1.15f)`:
+    // `:70958` — `Lighting.AddLight(player.Center, 0.75f, 0.9f, 1.15f)`:
     // the truncated tile rides the pool's `wants_ai_light` queue (the
     // pass drains it into `EntityLights` after the step).
     p.wants_ai_light = Some((
@@ -352,14 +352,14 @@ fn swing_t3_alt(
         (o.center.y / 16.0) as i32,
         [0.75, 0.9, 1.15],
     ));
-    // `:69886-69891` — the facing pin and the −127 alpha fade.
+    // `:70959-70964` — the facing pin and the −127 alpha fade.
     p.sprite_direction = o.direction;
     p.direction = o.direction;
     p.alpha -= 127;
     if p.alpha < 0 {
         p.alpha = 0;
     }
-    // `:69892-69898` — the swing arc (the 699 shape, num6..num9).
+    // `:70965-70971` — the swing arc (the 699 shape, num6..num9).
     let num6 = 1.0 - o.item_animation as f32 / o.item_animation_max as f32;
     let num7 = p.vel.y.atan2(p.vel.x);
     let num8 = p.vel.length();
@@ -369,32 +369,32 @@ fn swing_t3_alt(
     let sp2_rot = rotated_by(sp2, num7 as f64);
     p.pos += sp2_rot + rotated_by(Vec2::new(num8 + num9, 0.0), num7 as f64);
     let vector5 = vector + sp2_rot + rotated_by(Vec2::new(num8 + num9 + 40.0, 0.0), num7 as f64);
-    // `:69899-69903` — the SafeNormalize(UnitX) aim rotation.
+    // `:70972-70977` — the SafeNormalize(UnitX) aim rotation.
     p.rot = safe_normalize_or(vector5 - vector, Vec2::X).to_angle()
         + std::f32::consts::FRAC_PI_4 * o.direction as f32;
     if p.sprite_direction == -1 {
         p.rot += std::f32::consts::PI;
     }
-    // `:69904-69905` — the two dead SafeNormalize discards stay dead.
-    // `:69906` — the safe velocity direction.
+    // `:70978-70979` — the two dead SafeNormalize discards stay dead.
+    // `:70980` — the safe velocity direction.
     let vector6 = safe_normalize_or(p.vel, Vec2::Y);
-    // `:69907-69925` — the animation-2/6/10 volley (local owner only).
+    // `:70981-70999` — the animation-2/6/10 volley (local owner only).
     if (o.item_animation == 2 || o.item_animation == 6 || o.item_animation == 10)
         && p.owner == local_owner
     {
-        // `:69909-69910` — the jitter draw pair + the ×12 (the switch
+        // `:70983-70984` — the jitter draw pair + the ×12 (the switch
         // below overwrites the value; the draws stay spent).
         let jx = (0.4 * rng.next_double() as f32) - 0.2;
         let jy = (0.4 * rng.next_double() as f32) - 0.2;
         let mut vector7 = (vector6 + Vec2::new(jx, jy)) * 12.0;
-        // `:69911-69922` — the per-animation heading overwrite.
+        // `:70985-70996` — the per-animation heading overwrite.
         match o.item_animation {
             2 => vector7 = rotated_by(vector6, 0.3839724659919739),
             6 => vector7 = rotated_by(vector6, -0.3839724659919739),
             10 => vector7 = rotated_by(vector6, 0.0),
             _ => {}
         }
-        // `:69923-69924` — the speed roll and the 709 spawn at Centre.
+        // `:70997-70998` — the speed roll and the 709 spawn at Centre.
         vector7 *= 10.0 + rng.next_range(0, 4) as f32;
         let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
         tick.shots.push(Dd2Shot {
@@ -408,18 +408,18 @@ fn swing_t3_alt(
             ai1: None,
         });
     }
-    // `:69926-69960` — the dust gates: k = 0, 2 (the `k += 2` loop); the
+    // `:71000-71034` — the dust gates: k = 0, 2 (the `k += 2` loop); the
     // k = 1/3 switch arms are unreachable (the C#'s own dead branches).
-    // Per gate: Next(6); the taken branch one NextFloat (`:69948`) +
-    // one Next(3) (`:69954`).
+    // Per gate: Next(6); the taken branch one NextFloat (`:71022`) +
+    // one Next(3) (`:71028`).
     for k in [0i32, 2] {
         let (num10, mut num11) = if k == 2 { (0.5f32, 1.25f32) } else { (1.0, 1.0) };
         if rng.next_range(0, 6) != 0 {
             num11 *= 1.2;
-            let _ = rng.next_float(); // `:69948` — the velocity scale
+            let _ = rng.next_float(); // `:71022` — the velocity scale
             let _ = num10 * num11; // the dust velocity write (the skip)
             if rng.next_range(0, 3) == 0 {
-                // `:69956-69957` — the noGravity/fadeIn flip: no draws.
+                // `:71030-71031` — the noGravity/fadeIn flip: no draws.
             }
         }
     }
@@ -433,29 +433,29 @@ fn kill(p: &mut Projectile) {
     p.time_left = 0;
 }
 
-/// `AI_141_MonkStaffT1Explosion` (`Projectile.cs:69602-69620`) — the
+/// `AI_141_MonkStaffT1Explosion` (`Projectile.cs:70674-70692`) — the
 /// Sleepy Octopod's ground blast 698. The scan box is the slot's
-/// TopLeft..BottomRight tile span with `scanAreaEnd.Y++` (`:69609`), the
-/// explosion range is the WIDTH (`:69608`); the counter kills past 20
+/// TopLeft..BottomRight tile span with `scanAreaEnd.Y++` (`:70681`), the
+/// explosion range is the WIDTH (`:70680`); the counter kills past 20
 /// and the tick-1 arm runs both impact helpers. The `scanAreaStart.X / 2`
-/// discards (`:69606-69607`) are C# dead reads — not carried.
+/// discards (`:70678-70679`) are C# dead reads — not carried.
 pub(crate) fn ai_monk_staff_t1_explosion(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
-    // `:69604-69609` — the tile span (`ToTileCoordinates` =
+    // `:70676-70681` — the tile span (`ToTileCoordinates` =
     // `(int)vec.X >> 4`, `Utils.cs:1807-1810`).
     let x0 = (p.pos.x as i32) >> 4;
     let y0 = (p.pos.y as i32) >> 4;
     let x1 = ((p.pos.x + p.w) as i32) >> 4;
     let y1 = (((p.pos.y + p.h) as i32) >> 4) + 1;
     let explosion_range = p.w;
-    // `:69610-69614` — the counter and the 20-tick kill.
+    // `:70682-70686` — the counter and the 20-tick kill.
     p.ai[0] += 1.0;
     if p.ai[0] > 20.0 {
         kill(p);
     } else if p.ai[0] == 1.0 {
-        // `:69617` — `base.Bottom` = (x + w/2, y + h) (`Entity.cs:122`).
+        // `:70689` — `base.Bottom` = (x + w/2, y + h) (`Entity.cs:122`).
         let bottom = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h);
         let shocked = impact_explosion_sleepy_octopod(p, world, rng, 8, bottom, x0, y0, x1, y1, explosion_range);
-        // `:69618` — the ring origin backs off 10× the velocity.
+        // `:70690` — the ring origin backs off 10× the velocity.
         impact_explosion2_sleepy_octopod(p, rng, bottom - p.vel * 10.0, shocked);
     }
 }
@@ -1687,9 +1687,10 @@ mod tests {
     }
 
     /// The 1050 tree scan: a shakeable tree 12 steps ahead re-aims the
-    /// hover point (tile*16+8 − dir*30) and the shake tick rolls
-    /// Next(100) + Next(20) + Next(5) in order; out of 320 range the
-    /// localAI[1] cooldown latches −300.
+    /// hover point (tile*16+8 − dir*30); the shake tick queues the
+    /// drain (the Next(100)/Next(20)/Next(5) rolls run in the drain
+    /// after KillTile_MakeTileDust, `:71302-71312`); out of 320 range
+    /// the localAI[1] cooldown latches −300.
     #[test]
     fn the_axe_fairy_tree_scan_and_cooldown() {
         let mut w = world();
@@ -1710,13 +1711,13 @@ mod tests {
         let mut rng = census();
         let mut shakes = Vec::new();
         ai_dd2_pet(&mut p, &o, &w, &mut rng, &mut shakes);
-        assert_eq!(rng.ranges, vec![(0, 100), (0, 20), (0, 5)], ":70220-70225");
-        assert_eq!(p.local_ai[2], 0.0, "the census min returns take the drop arm");
+        assert!(rng.ranges.is_empty(), "the arm draws nothing; the drain owns :71304-71309");
+        assert_eq!(p.local_ai[2], 101.0, "the arm leaves the counter reset to the drain");
         // W4-d15 seam — the shake tick queues the effect request: the
-        // scan's cell + the taken drop gate (`:70225-70228`).
+        // scan's cell + the localAI[2] snapshot (`:71304-71312`).
         assert_eq!(shakes.len(), 1, "one shake-tick request");
         assert_eq!((shakes[0].x, shakes[0].y), (105, 50), "the scanned cell");
-        assert!(shakes[0].drop, "the census min takes the DropItems arm");
+        assert_eq!(shakes[0].ai2, 101.0, "the drain's localAI[2] >= num10 gate (:71309)");
         // The hover re-aim: vector = tree(105*16+8, 50*16+8) + (−30, 0)
         // − mounted, THEN the π/30 bob adds cos(0)*2 = +2 Y (`:70238`).
         // The pet is far → the ×0.1 lerp toward it.
@@ -1796,8 +1797,19 @@ mod tests {
         assert_eq!(p.ai[0], 1.0, ":70348");
         assert_eq!(p.vel.y, 2.0, ":70393-70396");
         assert_eq!(p.local_ai[0], 2.0, ":70384-70388");
-        assert_eq!(p.sound_delay, -1, ":70331 — the one-shot latch");
-        assert_eq!(p.local_ai[1].to_bits(), 65535, "the sound fold");
+        assert_eq!(p.sound_delay, -1, ":71421 — the one-shot latch");
+        assert!(
+            matches!(
+                p.wants_tracked,
+                Some(crate::projectile::ProjTrackedCue::TrackedFollow {
+                    style: "DD2_BookStaffTwisterLoop",
+                    idx: 1,
+                    play: true,
+                    ..
+                })
+            ),
+            "the tracked twister loop cue (:71423)"
+        );
         assert_eq!(
             rng.floats,
             4 + 3 * 3,

@@ -740,8 +740,11 @@ fn light_bounce(p: &mut Projectile, last: Vec2) {
 fn fairy_glowstick_hover(p: &mut Projectile, world: &World) {
     let cx = p.pos.x + p.w * 0.5;
     let cy = p.pos.y + p.h * 0.5;
-    let px = (cx / 16.0) as i32;
-    let py = (cy / 16.0) as i32;
+    // `Center.ToTileCoordinates()` (`Projectile.cs:46480`; `Utils.cs:1891-
+    // 1894`) = `(int)vec.X >> 4` — truncate to int, then arithmetic shift
+    // (floor for negative coordinates), not a float divide.
+    let px = (cx as i32) >> 4;
+    let py = (cy as i32) >> 4;
     // `:46486-46491` — the one-shot: `ai[1] == 1` plays SoundID.Item28 at
     // base.position (S1-E-21h d76, `:46488` — BEFORE the X-zero/latch), then
     // zeroes X and latches 2.
@@ -751,7 +754,7 @@ fn fairy_glowstick_hover(p: &mut Projectile, world: &World) {
         p.ai[1] = 2.0;
     }
     // `:46492-46501` — the 4-frame animation (`Main.projFrames[870] = 4`,
-    // `Main.cs:8667`).
+    // `Main.cs:8953`).
     p.frame_counter += 1;
     if p.frame_counter > 4 {
         p.frame_counter = 0;
@@ -797,24 +800,59 @@ fn fairy_glowstick_hover(p: &mut Projectile, world: &World) {
     }
 }
 
-/// One flare tick (aiStyle 33, `Projectile.cs:27049-27135`): the alpha fade,
-/// the dust-trail vector (the dust itself skipped), the flight/stick state
-/// machine, the rotation, then the movement ([`flare_movement`]).
+/// One flare tick (aiStyle 33, `Projectile.cs:27364-27457`): the alpha fade,
+/// the `alpha < 70` dust trail (the empty-pool draw mirror on this legacy
+/// path; [`flare_step_dust`] carries the live DustPool seam), the
+/// flight/stick state machine, the rotation, then the movement
+/// ([`flare_movement`]).
 pub(crate) fn flare_step(p: &mut Projectile, world: &World, rng: &mut dyn tr_core::loot::DropRng) {
-    flare_step_with_spot(p, world, rng, None);
+    flare_step_inner(p, world, rng, None, None);
+}
+
+/// The live-dust form of the aiStyle-33 tick: the `alpha < 70` trail
+/// (`Projectile.cs:27385-27423`) emitted through `Dust.NewDust` on the pass's
+/// pool/ctx (`ProjDustRng3`, the light-pets `light_pet_step_dust` pattern).
+/// `global_time` is `Main.GlobalTimeWrappedHourly` (the 1010 rainbow hsl
+/// colour, `:27417`). The caller owns the dispatch wiring (`projectile.rs`'s
+/// aiStyle-33 arm, cross-file — `self.visual_scene.3` carries the wrapped
+/// hourly clock).
+#[allow(dead_code)] // STAGED: call-site swap in projectile.rs's aiStyle-33 arm (cross-file)
+pub(crate) fn flare_step_dust(
+    p: &mut Projectile,
+    world: &World,
+    rng: &mut dyn tr_core::loot::DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+    global_time: f32,
+) {
+    flare_step_inner(p, world, rng, None, Some((dust, dust_ctx, global_time)));
 }
 
 /// The W4-g78 attach form (research/77 §1.2): the 1008 Spelunker Flare's
 /// STUCK arm calls `AddSpotToCheck(base.Center)` EVERY stuck tick (no
-/// counter — `Projectile.cs:27124-27127`), gated `Main.netMode != 2` + the
+/// counter — `Projectile.cs:27442-27449`), gated `Main.netMode != 2` + the
 /// same `screenWidth + 480` distance gate as the 473 head.
 pub(crate) fn flare_step_with_spot(
     p: &mut Projectile,
     world: &World,
     rng: &mut dyn tr_core::loot::DropRng,
-    mut spot: Option<SpelunkerSpot<'_>>,
+    spot: Option<SpelunkerSpot<'_>>,
 ) {
-    // `:27051-27058` — the alpha −50 fade (the AI_001 head `:55592-55602`
+    flare_step_inner(p, world, rng, spot, None);
+}
+
+fn flare_step_inner(
+    p: &mut Projectile,
+    world: &World,
+    rng: &mut dyn tr_core::loot::DropRng,
+    mut spot: Option<SpelunkerSpot<'_>>,
+    dust_seam: Option<(
+        &mut tr_core::particles::DustPool,
+        &tr_core::particles::SpawnCtx,
+        f32,
+    )>,
+) {
+    // `:27366-27373` — the alpha −50 fade (the AI_001 head `:55592-55602`
     // also fades −25, but that is the aiStyle-1 path; the flare's own arm
     // here is −50).
     if p.alpha > 0 {
@@ -823,7 +861,7 @@ pub(crate) fn flare_step_with_spot(
             p.alpha = 0;
         }
     }
-    // `:27059-27068` — the aim vector normalized to 4 (the dust trail's
+    // `:27374-27384` — the aim vector normalized to 4 (the dust trail's
     // direction; `ai[0]/ai[1]` snapshot the launch velocity once stuck).
     let mut ax = p.ai[0];
     let mut ay = p.ai[1];
@@ -831,12 +869,70 @@ pub(crate) fn flare_step_with_spot(
         ax = 1.0;
     }
     let scale = 4.0 / (ax * ax + ay * ay).sqrt();
-    let _dust_dir = Vec2::new(ax * scale, ay * scale);
-    // `:27069-27105` — the `alpha < 70` dust trail: SKIPPED (no dust layer;
-    // the per-type ids 127/187/169/75/66/310 and the 1010 hsl colour go with
-    // it, module doc). The `Dust.NewDust` internal rolls are not consumed.
-    //
-    // `:27106-27129` — the flight/stick state machine.
+    let dust_dir = Vec2::new(ax * scale, ay * scale);
+    // `:27385-27423` — the `alpha < 70` dust trail. Per-type dust id
+    // (`:27387-27408`), `Dust.NewDust((pos.x, pos.y - 2), 6, 6, id, vel.x,
+    // vel.y, 100, default, 1.6)` (`:27409`), then noGravity + the aim-vector
+    // position/velocity subtract (`:27410-27414`); type 1010 recolours via
+    // `hslToRgb((GlobalTimeWrappedHourly * 0.6f) % 1f, 1f, 0.5f)` and scales
+    // `scale *= 0.5`, `velocity *= 0.75` (`:27415-27422`).
+    if p.alpha < 70 {
+        let dust_type: i32 = match p.kind {
+            BLUE_FLARE => 187,      // 310
+            SPELUNKER_FLARE => 169, // 1008
+            CURSED_FLARE => 75,     // 1009
+            RAINBOW_FLARE => 66,    // 1010
+            SHIMMER_FLARE => 310,   // 1011
+            _ => 127,               // 163 (and the default)
+        };
+        match dust_seam {
+            Some((dust, ctx, global_time)) => {
+                let mut proj_rng = crate::projectile_dust3::ProjDustRng3(rng);
+                let idx = dust.new_dust(
+                    &mut proj_rng,
+                    ctx,
+                    world,
+                    Vec2::new(p.pos.x, p.pos.y - 2.0),
+                    6,
+                    6,
+                    dust_type,
+                    p.vel.x,
+                    p.vel.y,
+                    100,
+                    tr_core::particles::Color::default(),
+                    1.6,
+                );
+                let d = dust.slot_mut(idx);
+                d.no_gravity = true;
+                d.position -= dust_dir;
+                d.velocity -= dust_dir;
+                if p.kind == RAINBOW_FLARE {
+                    let hue = ((global_time * 0.6) % 1.0) as f64;
+                    let rgb = crate::ui::color::hsl_to_rgb(hue, 1.0, 0.5, 255);
+                    d.color = tr_core::particles::Color::new(rgb[0], rgb[1], rgb[2], rgb[3]);
+                    d.scale *= 0.5;
+                    d.velocity *= 0.75;
+                }
+            }
+            // Unwired path (no DustPool): mirror the `NewDust` internal rolls
+            // so the shared UpdateProjectiles stream stays aligned (`Dust.cs:
+            // 177-182`, `:197`; the type tweak at `:221-226` for 75/169/310),
+            // assuming the empty-pool/low-pressure case (the light-pets
+            // `new_dust_draws` precedent).
+            None => {
+                let _ = rng.next_range(0, 2); // `Dust.cs:177` position.X (6 - 4)
+                let _ = rng.next_range(0, 2); // `:178` position.Y
+                let _ = rng.next_range(-20, 21); // `:179` velocity.X
+                let _ = rng.next_range(-20, 21); // `:180` velocity.Y
+                let _ = rng.next_range(0, 3); // `:182` frame.Y
+                let _ = rng.next_range(-20, 21); // `:197` scale
+                if matches!(dust_type, 75 | 169 | 310) {
+                    let _ = rng.next_range(-10, 6); // `:223`
+                }
+            }
+        }
+    }
+    // `:27424-27451` — the flight/stick state machine.
     if p.local_ai[0] == 0.0 {
         // In flight: snapshot the velocity into the aim, count to 30 then
         // add the +0.09 gravity.
@@ -848,7 +944,7 @@ pub(crate) fn flare_step_with_spot(
             p.local_ai[1] = 30.0;
         }
     } else {
-        // `:27119-27127` — Stuck: a SolidCollision miss un-sticks (back to
+        // `:27435-27450` — Stuck: a SolidCollision miss un-sticks (back to
         // flight); the 1008 spot check runs AFTER it and REGARDLESS of the
         // un-stick (the C# `if` is a sibling, not an else — a flare that
         // just un-stuck still checks its centre this tick); the damage
@@ -876,16 +972,16 @@ pub(crate) fn flare_step_with_spot(
         }
         p.damage = 0;
     }
-    // `:27130-27133` — the ±16 Y clamp.
+    // `:27452-27455` — the ±16 Y clamp.
     if p.vel.y > 16.0 {
         p.vel.y = 16.0;
     }
-    // `:27134` — `rotation = atan2(ai[1], ai[0]) + 1.57f`.
+    // `:27456` — `rotation = atan2(ai[1], ai[0]) + 1.57f`.
     p.rot = p.ai[1].atan2(p.ai[0]) + 1.57;
     flare_movement(p, world, rng);
 }
 
-/// `Collision.SolidCollision(pos, w, h)` (`Collision.cs:2700-2733`): the
+/// `Collision.SolidCollision(pos, w, h)` (`Collision.cs:2713-2746`): the
 /// box-vs-solid overlap the flare's un-stick test reads — active, not
 /// actuated, solid, NOT solidTop, the half-brick shrink. The scan window is
 /// the ±1/+2 cell box clamped to the world (the `maxTilesY - 40` cap).
@@ -923,10 +1019,10 @@ fn flare_solid_collision(world: &World, x: f32, y: f32, w: f32, h: f32) -> bool 
 }
 
 /// `HandleMovement`'s flare half: the `TileCollision`, then the aiStyle-33
-/// stick block (`Projectile.cs:18619-18634`) on a blocked move —
+/// stick block (`Projectile.cs:18636-18651`) on a blocked move —
 /// `position += lastVelocity` (`/2` when wet), `velocity *= 0`,
 /// `localAI[0] = 1`, then `UpdatePosition`'s `wetVelocity` add on a wet
-/// stick (`:20439-20445`). The `Next(3)` cut roll fires first (`:17948`,
+/// stick (`:20460-20467`). The `Next(3)` cut roll fires first (`:17964`,
 /// the flare is friendly + damage>0 + CanCutTiles).
 fn flare_movement(p: &mut Projectile, world: &World, rng: &mut dyn tr_core::loot::DropRng) {
     if !p.tile_collide {

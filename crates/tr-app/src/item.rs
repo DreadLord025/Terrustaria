@@ -176,27 +176,32 @@ impl ItemSlot {
         self.kind == 0 || self.count == 0
     }
 
-    /// `Item.Clone` (`Item.cs:49837-49840`, S1-F-10): a memberwise copy of the
+    /// `Item.Clone` (`Item.cs:42029-42032`, S1-F-10): a memberwise copy of the
     /// item instance snapshot.
     pub(crate) fn clone_item(self) -> Self {
         self
     }
 
-    /// `Item.Refresh` (`Item.cs:49945-49958`, S1-F-10, simplified): re-apply
+    /// `Item.Refresh` (`Item.cs:42137-42150`, S1-F-10, simplified): re-apply
     /// the kind's default name and keep the slot's own `prefix`. The stack is
     /// restored VERBATIM — C# snapshots `int num = this.stack` and writes it
-    /// back after `SetDefaults` (`:49950`, `:49955`), so an over-`maxStack`
+    /// back after `SetDefaults` (`:42142`, `:42147`), so an over-`maxStack`
     /// stack is NOT clamped. Air slots are skipped entirely (`!this.IsAir`,
-    /// `:49947`) and keep their fields. The port has no variant system, so
+    /// `:42139`) and keep their fields. The port has no variant system, so
     /// `onlyIfVariantChanged` is ignored and a live slot always refreshes.
     pub(crate) fn refresh(&mut self, _only_if_variant_changed: bool) {
-        // `if (!this.IsAir && ...)` (`:49947`): an air slot is untouched.
+        // `if (!this.IsAir && ...)` (`:42139`): an air slot is untouched.
         if self.is_air() {
             return;
         }
-        // `SetDefaults(type)` + `Prefix(prefixWeWant)` (`:49953-49954`): the
+        // `SetDefaults(type)` clamping `type >= ItemID.Count` (6196) to 0
+        // (`Item.cs:40861-40864`; `ItemID.cs:13936`): an unregistered kind
+        // becomes air 0 ("None"). `Prefix(prefixWeWant)` (`:42146`): the
         // port's `name` is the base name and `prefix` is the roll, so only
         // the name is re-derived; `count`/`prefix` stay as they were.
+        if self.kind >= 6196 || registry::get(self.kind).is_none() {
+            self.kind = 0;
+        }
         self.name = registry::name(self.kind);
     }
 

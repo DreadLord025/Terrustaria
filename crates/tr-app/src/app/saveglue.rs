@@ -318,11 +318,14 @@ impl App {
         }
         // a13-save-02-6 — `Main.cs:20040-20044`: the 600 s arm is
         // `if (netMode != 2) { WorldGen.saveToonWhilePlaying(); }
-        //  WorldGen.saveAndPlay();` — a host world-saves ONLY, so the
-        // achievements / `.map` / `.plr` trio that `saveToonWhilePlaying`
-        // carries (`Player.InternalSavePlayer`, `Player.cs:55419-55431`) is
-        // skipped for `NetRole::Host`. Single-player keeps it, and every quit
-        // route writes the trio through its own arm (`save_and_quit`).
+        //  WorldGen.saveAndPlay();` — the in-process server half world-saves
+        // ONLY, so the achievements / `.map` / `.plr` trio that
+        // `saveToonWhilePlaying` carries (`Player.InternalSavePlayer`,
+        // `Player.cs:55419-55431`) is skipped inside this funnel for
+        // `NetRole::Host`; `frame.rs` runs the local client's 300 s
+        // `save_toon()` cadence for the host player instead (c3628). Single-
+        // player keeps it, and every quit route writes the trio through its
+        // own arm (`save_and_quit`).
         let host = matches!(self.net, crate::app::NetRole::Host(_));
         if !host {
             // a20-001 — `Player.InternalSavePlayer` (`Player.cs:55423-55429`):
@@ -368,10 +371,10 @@ impl App {
         // quad + celebrant list (`:1064-1068`) and the lantern quad
         // (`:1076-1079`). The wind target (`Main.windSpeedTarget`, `:1345`)
         // snapshots from `App.wind`. The celebrant list carries the C#'s
-        // stable `Main.npc` slots; the port's live list indexes the compacted
-        // vec (the recorded `world_events.rs` deviation), so the slots are
-        // written as-is (the single-player roster's indices are stable enough
-        // for the round-trip; a compacted-list remap is the follow-up).
+        // stable `Main.npc` slots (`BirthdayParty.CelebratingNPCs` stores
+        // `whoAmI`, `BirthdayParty.cs:125`); the port's live list holds the
+        // matching stable `Npc.uid` identity (`world_events.rs`), so the ids
+        // go to the file as-is and come back verbatim on load (c3629/c3630).
         self.world.cultist_delay = self.world_events.cultist_delay;
         self.world.party_manual = self.world_events.manual_party;
         self.world.party_genuine = self.world_events.genuine_party;
@@ -463,12 +466,14 @@ impl App {
             // runs in `wld_sections`, so both formats agree.
             crate::chest::destroy_invalid_anchors(&mut self.world_chests, &self.world);
             let mut chests: Vec<ChestRecord> = Vec::with_capacity(self.world_chests.len());
-            for (idx, chest) in self.world_chests.iter().enumerate() {
+            for chest in self.world_chests.iter() {
                 // The C# walks the whole `Main.chest` array and skips the null
-                // slots; the port's tombstones keep a coordinate nothing can
-                // match, so the `FindChest` read is the null test
-                // (`Chest.cs:509-516`).
-                if chest::find_chest(&self.world_chests, chest.tile.0, chest.tile.1) != Some(idx) {
+                // slots (`WorldFile.cs:1637-1641`, `:1672-1676`); the port's
+                // removed-tile tombstone is the null slot (`chest::to_wld`
+                // filters on the same predicate). A live survivor whose
+                // `FindChest` key was deleted by a duplicate anchor is still a
+                // non-null `Main.chest[i]` in the C# and IS written.
+                if chest.tile == chest::removed_tile() {
                     continue;
                 }
                 chests.push(ChestRecord {
@@ -487,14 +492,15 @@ impl App {
                         .slots
                         .iter()
                         .map(|slot| {
-                            // a13-save-02-4 — `SaveChests` also writes air for
-                            // `ItemID.Sets.ItemsThatShouldNotBeInInventory`
-                            // (`WorldFile.cs:1684-1687`), the same predicate
-                            // `chest::to_wld` applies (`chest.rs:65`).
-                            if slot.kind == 0
-                                || slot.count == 0
-                                || crate::chest::banned_in_inventory(slot.kind)
-                            {
+                            // a13-save-02-4 — `SaveChests` writes air for a
+                            // null slot or `ItemID.Sets.
+                            // ItemsThatShouldNotBeInInventory` (`WorldFile.cs:
+                            // 1684-1687`); there is NO `kind == 0` term (the
+                            // banned set's index 0 is false, and a type-0 slot
+                            // with a positive stack writes `stack` + `(0,
+                            // prefix)`, `:1693-1698`; same as
+                            // `chest::slot_to_wld`).
+                            if slot.count == 0 || crate::chest::banned_in_inventory(slot.kind) {
                                 ChestItem {
                                     stack: 0,
                                     kind: 0,
@@ -2159,6 +2165,23 @@ mod tests {
             "InternalSaveMap writes <player folder>/<MapFileName>.map"
         );
         assert_eq!(expected.file_name().unwrap().to_string_lossy(), "4242.map");
+        // The player folder must hold exactly the vanilla per-player map plus
+        // the port's K5-7 world-stem carrier (`persist::map_path_for_player`,
+        // the `has_been_played` listing stand-in, documented deviation — the
+        // C# `InternalSaveMap` writes only `<MapFileName>.map`,
+        // `MapHelper.cs:3054-3064`). Enumerating the folder catches any extra
+        // non-vanilla map write.
+        let folder = player.with_extension("");
+        let mut files: Vec<String> = std::fs::read_dir(&folder)
+            .expect("the player folder exists")
+            .map(|e| e.expect("a dir entry").file_name().to_string_lossy().into_owned())
+            .collect();
+        files.sort();
+        assert_eq!(
+            files,
+            vec!["4242.map".to_string(), "World.map".to_string()],
+            "only the vanilla map and the K5-7 stem carrier are written"
+        );
         assert!(
             !crate::persist::map_path(&app.world_path).exists(),
             "the per-player write does not also drop the world-adjacent sidecar"
@@ -2204,6 +2227,8 @@ mod tests {
         crate::test_world_helpers::remove_scratch(&dir);
     }
 }
+
+#[cfg(test)]
 mod chest_save_tests {
     use super::*;
     use crate::app::WorldSections;
@@ -2292,10 +2317,12 @@ mod chest_save_tests {
     }
 
     /// W4-f44 SEAL — the character-load hydration through the real
-    /// `App::new` (research/132 §2c's precedence witness): the parked
-    /// `.plr` hydrates the live Player FIRST, the `.trplayer` sidecar
-    /// restore runs SECOND and wins on the fields both carry (hp).
-    /// A `None` park keeps the fresh session spawn untouched.
+    /// `App::new`: the parked `.plr` hydrates the live Player FIRST, then the
+    /// `.trplayer` sidecar restore supplies only the fields the `.plr` lacks
+    /// (position/session bits). The `.plr` stays authoritative for
+    /// `statLife`/`statLifeMax`/`statMana` (`Player.cs:55943-55950`: the C#
+    /// has no sidecar, the `.plr` is the only carrier). A `None` park keeps
+    /// the fresh session spawn untouched.
     #[test]
     fn w4_f44_the_played_character_hydrates_before_the_sidecar_restore() {
         let dir = scratch("seal-hydration-precedence");
@@ -2322,10 +2349,10 @@ mod chest_save_tests {
         // `MapHelper`'s `playerPath[..-4]` derivation); the real save tree has
         // that folder, so create it like the game's character create does.
         std::fs::create_dir_all(plr.with_extension("")).expect("the player folder");
-        // The sidecar: hp 250 (newer session state) + a position. c0221/F092:
-        // the sidecar is character-scoped (`Player.InternalSavePlayerFile`
-        // keys the whole player state on `playerFile.Path`, `Player.cs:55440-55471`),
-        // so the played-character witness writes/reads the per-player path.
+        // The sidecar: hp 250 (stale session state) + a position. The sidecar
+        // is port-only (C# keeps the whole player state in the `.plr`,
+        // `Player.cs:55943-55950`, written by `InternalSavePlayerFile`), so a
+        // played character's hp must come from the `.plr`, not this line.
         let p = Player::spawn(&chest_rig());
         crate::persist::save_for_player(
             &world_path,

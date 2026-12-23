@@ -371,7 +371,7 @@ fn dye_recolor(tex: vec4<f32>, dye: u32, grad_v: f32) -> vec4<f32> {
     if (p.mode == 17u) {
         return tex;
     }
-    // Remaining `LoadArmorDyes` passes (12, 14..18, 20..31, 33..41): no HLSL in
+    // Remaining `LoadArmorDyes` passes (12, 14..16, 18, 20..31, 33..41): no HLSL in
     // the decompile — wash with the binding's C# colors (`uSecondaryColor`
     // only when the binding sets one; the default is white, `ArmorShaderData
     // .cs:10-12`) so the sprite is tinted instead of plain.

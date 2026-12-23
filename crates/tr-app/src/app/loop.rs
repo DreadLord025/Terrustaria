@@ -1500,15 +1500,20 @@ impl ApplicationHandler for App {
                             self.ui_right_release = true;
                         }
                     }
-                    // `PlayerInput.cs:1445-1458`: middle = `Mouse3`,
-                    // XButton1 = `Mouse4`, XButton2 = `Mouse5`. c0663 PARTIAL:
-                    // the port still has no App held fields for Mouse3/Mouse5
-                    // (`input_map::MouseHeld` covers left/right/back only; the
-                    // cross-file remainder is `app/mod.rs`, `input_map.rs`,
-                    // `world_sim/player.rs`), so the middle/forward hold is
-                    // not fed yet — the listening rebind below still accepts
-                    // both names.
-                    MouseButton::Middle | MouseButton::Forward => {
+                    // `PlayerInput.cs:1445-1458`: middle = `Mouse3`
+                    // (`MiddleButton == ButtonState.Pressed` -> `MouseKeys`),
+                    // XButton1 = `Mouse4`, XButton2 = `Mouse5`
+                    // (`XButton2 == Pressed`). The held flags track the
+                    // physical buttons either way; the listening rebind below
+                    // still captures them as `Mouse3`/`Mouse5`.
+                    MouseButton::Middle => {
+                        self.mouse_middle_held = pressed;
+                        if pressed && self.bind_listening_mouse(button) {
+                            return;
+                        }
+                    }
+                    MouseButton::Forward => {
+                        self.mouse_forward_held = pressed;
                         if pressed && self.bind_listening_mouse(button) {
                             return;
                         }
@@ -2451,22 +2456,52 @@ impl App {
                                 // `ProcessOutgoingMessage`
                                 // (`RockPaperScissorsCommand.cs:12-30`,
                                 // `EmojiCommand.cs:46-89`); their incoming arm
-                                // is empty, so the sender runs the bubble
-                                // locally instead of relaying it (F4).
-                                let name = self.player_name.clone();
-                                self.chat.execute_command(
-                                    &command,
-                                    &command_text,
-                                    &name,
-                                    self.rngs.global(),
-                                    &mut self.emotes,
-                                    self.player.as_ref(),
-                                );
+                                // is empty. A client (netMode 1) does NOT
+                                // create a local bubble (`NewBubble` returns
+                                // -1 at netMode 1, `EmoteBubble.cs:82-85`): it
+                                // rolls/resolves, then sends message `120`
+                                // (`C2s::Emoji`) for the host to bubble and
+                                // fan out the `91` (`MessageBuffer.cs:4008-
+                                // 4022`). The dead gate silences (`netMode !=
+                                // 2 && LocalPlayer.dead`).
+                                let dead = self.player.as_ref().is_some_and(|p| p.dead);
+                                if !dead {
+                                    let emote_id = match command.as_str() {
+                                        // `Main.rand.NextFromList<int>(37, 38, 36)`
+                                        // (`RockPaperScissorsCommand.cs:19`).
+                                        "RPS" => Some(
+                                            self.rngs.global().next_from_slice(&[37i32, 38, 36]),
+                                        ),
+                                        // `EmojiCommand.cs:53-75`: int first,
+                                        // then the name table (raw remainder).
+                                        "Emoji" => {
+                                            crate::chat::resolve_emoji_argument(&command_text)
+                                        }
+                                        _ => None,
+                                    };
+                                    if let Some(id) = emote_id {
+                                        if let crate::app::NetRole::Client(client) = &self.net {
+                                            client.send(&crate::net::C2s::Emoji(crate::net::Emoji {
+                                                player_id: self.local_id as u8,
+                                                emote_id: id as u8,
+                                            }));
+                                        }
+                                    }
+                                }
                             } else {
                                 self.send_chat_message(&command, &command_text);
                             }
                         } else {
                             let name = self.player_name.clone();
+                            // `Main.netMode` for `PartyChatCommand`'s no-team
+                            // gate (`team == 0 || Main.netMode == 0`, `:15`):
+                            // Off → 0, Host → 2.
+                            self.chat.net_mode =
+                                if matches!(self.net, crate::app::NetRole::Host(_)) {
+                                    2
+                                } else {
+                                    0
+                                };
                             // The chat commands draw the bare `Main.rand`
                             // stand-in (the C# chat path runs outside every
                             // swap); they also read the player state
@@ -2486,6 +2521,36 @@ impl App {
                                     crate::ui::chat_overhead::arm_overhead(p, &msg, color);
                                 }
                             }
+                            // `RockPaperScissorsCommand`/`EmojiCommand`
+                            // (`:23`/`:81`):
+                            // `EmoteBubble.CheckForNPCsToReactToEmoteBubble`
+                            // runs right after the local bubble; the monitor
+                            // recorded the bubble's emote id for this drain.
+                            if let Some(emote_id) = self.chat.pending_npc_emote_react.take() {
+                                // Host (netMode 2): the `120` arm's `91`
+                                // fan-out of the new 360-tick bubble on the
+                                // sender's anchor (`MessageBuffer.cs:4016-
+                                // 4019`).
+                                if let crate::app::NetRole::Host(server) = &self.net {
+                                    let bubble_id = self
+                                        .emotes
+                                        .bubbles
+                                        .last()
+                                        .map(|b| b.id)
+                                        .unwrap_or(0) as i32;
+                                    server.broadcast(&crate::net::S2c::EmoteBubble(
+                                        crate::net::EmoteBubble {
+                                            id: bubble_id,
+                                            anchor_kind: 1,
+                                            anchor_index: self.local_id as u16,
+                                            life_time: 360,
+                                            emote: emote_id,
+                                            metadata: 0,
+                                        },
+                                    ));
+                                }
+                                self.check_npcs_react_to_emote(self.local_id as u8);
+                            }
                         }
                     }
                     // The host relays the lines its own submit produced
@@ -2493,11 +2558,18 @@ impl App {
                     // server handle borrows `self.net`, so the lines are
                     // collected first.
                     if !is_client && !debug_handled {
+                        let outgoing = crate::chat::outgoing_command(&text);
+                        // `PartyChatCommand.ProcessIncomingMessage` (`:25-31`):
+                        // the team fan-out is authored by the sender's own slot
+                        // (`SendChatMessageToClientAs(clientId, …)`) and goes
+                        // only to the teammates; the host's local player is
+                        // slot 0.
+                        let is_party = outgoing.0 == "Party";
                         // `SayChatCommand` broadcasts with the author byte = the
                         // host's own slot; command output (`Roll`, `Emote`, …)
                         // uses `BroadcastChatMessage`'s author 255
                         // (`ChatHelper.cs:46-49/:86-88`, F3).
-                        let host_author = if crate::chat::outgoing_command(&text).0 == "Say" {
+                        let host_author = if outgoing.0 == "Say" || is_party {
                             0u8
                         } else {
                             255u8
@@ -2518,16 +2590,36 @@ impl App {
                                 use crate::app::netmodules::{
                                     module_id, ModuleBody, ServerMessage,
                                 };
+                                let team = self.player.as_ref().map_or(0, |p| p.team as u8);
                                 for (text, color) in produced {
                                     let sm = ServerMessage {
                                         author: host_author,
                                         text,
                                         color: crate::net::Rgb(color[0], color[1], color[2]),
                                     };
-                                    server.broadcast(&crate::net::S2c::NetModule {
+                                    let frame = crate::net::S2c::NetModule {
                                         module: module_id::TEXT,
                                         body: sm.encode(),
-                                    });
+                                    };
+                                    if is_party {
+                                        // `for (i …) if (Main.player[i].team ==
+                                        // team) SendChatMessageToClientAs(…)`
+                                        // (`PartyChatCommand.cs:25-31`): only
+                                        // the peers on the host's team.
+                                        for peer in 1..255u32 {
+                                            let on_team = self
+                                                .remote_players
+                                                .get(&peer)
+                                                .map(|p| p.team as u8)
+                                                .unwrap_or(0)
+                                                == team;
+                                            if on_team {
+                                                server.send(peer, &frame);
+                                            }
+                                        }
+                                    } else {
+                                        server.broadcast(&frame);
+                                    }
                                 }
                             }
                         }
@@ -3011,6 +3103,8 @@ impl App {
         self.mine_down = false;
         self.place_down = false;
         self.mouse_back_held = false;
+        self.mouse_middle_held = false;
+        self.mouse_forward_held = false;
         // `TriggersSet.CopyInto`'s left-release arm (`TriggersSet.cs:844-847`).
         self.block_mouse = false;
         // `Main.inputText`/`oldInputText` (`PlayerInput.cs:515-516`) and the
@@ -3547,20 +3641,20 @@ mod tests {
         assert!(!app.hotbar_wheel_allowed(), "the open inventory routes to DoScrollingInInventory (`:25205-25207`)");
     }
 
-    /// W4-g53 doc-sweep — `Main.DoUpdate_F11_ToggleUI` (`Main.cs:18402-18424`):
+    /// W4-g53 doc-sweep — `Main.DoUpdate_F11_ToggleUI` (`Main.cs:18682-18704`):
     /// the press latch flips `hideUI` once per press (never on held repeats),
     /// plays sound 12, and re-arms on release. The static `releaseUI` starts
-    /// false (`Main.cs:2087`); the first released-frame pass arms it.
+    /// false (`Main.cs:2269`); the first released-frame pass arms it.
     #[test]
     fn g53_f11_flips_hide_ui_once_per_press_with_the_tick() {
         let mut app = flow_app(None, vec![], vec![]);
         assert!(!app.hide_ui);
         // The first update with the key released arms the latch
-        // (`:18420-18423`).
+        // (`:18700-18702`).
         app.toggle_hide_ui(false);
         assert!(app.release_ui);
         let played = app.audio.played_count();
-        // The press frame: flip + sound 12 (`:18408-18416`).
+        // The press frame: flip + sound 12 (`:18688-18696`).
         app.world_key(KeyCode::F11);
         assert!(app.hide_ui, "the press flips hideUI on");
         assert!(!app.release_ui, "the latch drops while held");
@@ -3568,7 +3662,7 @@ mod tests {
         // Held repeats (winit delivers them as presses): no second flip.
         app.world_key(KeyCode::F11);
         assert!(app.hide_ui, "held frames never re-flip");
-        // The release re-arms (`:18420-18423`); the next press flips back.
+        // The release re-arms (`:18700-18702`); the next press flips back.
         app.release_ui = true; // the window_event release arm's write
         app.world_key(KeyCode::F11);
         assert!(!app.hide_ui, "the next press flips hideUI off");
@@ -3675,7 +3769,7 @@ mod tests {
     }
 
     /// L3-11 remainder — F7/F8/F10 are gated on `Main.editSign` too
-    /// (`Main.cs:18428/18456/18494`); the sign editor is the port's
+    /// (`Main.cs:18708/18736/18774`); the sign editor is the port's
     /// `KeyboardTail::SignEdit` session.
     #[test]
     fn l3_11_the_sign_editor_gates_the_diagnostic_toggles() {
@@ -3689,9 +3783,9 @@ mod tests {
         assert_eq!(app.draw_diag, (before + 1) % 3);
     }
 
-    /// `Player.cs:25190-25197`: the fullscreen map's wheel arm scales by
+    /// `Player.cs:25369-25377`: the fullscreen map's wheel arm scales by
     /// `1 + (delta/120) * 0.3` per notch — up zooms in, down out — and the
-    /// draw clamp (`Main.cs:55387-55395`) holds the range.
+    /// draw clamp (`Main.cs:56894-56902`) holds the range.
     #[test]
     fn the_fullscreen_map_wheel_scales_per_notch() {
         let mut app = map_app();
@@ -3719,10 +3813,13 @@ mod tests {
     }
 
     #[test]
-    fn escape_closes_the_ingame_options_window_first() {
-        // BUG-11 + HUD #26: `IngameOptions.Close` (`IngameOptions.cs:89-101`)
-        // is the vanilla close chain's first arm — the options window shuts,
-        // sound 11 plays, and `Main.playerInventory = true` (`:98`) re-opens
+    fn escape_closes_the_ingame_options_window_in_the_close_chain() {
+        // BUG-11 + HUD #26: `IngameOptions.Close` (`IngameOptions.cs:99-111`,
+        // the `Close()` wrapper `:94-97`) is the THIRD arm of the vanilla
+        // close chain (`Player.ToggleInv`, `Player.cs:4967-4991`):
+        // mapFullscreen (`:4967`) → InBuildingMode (`:4977`) →
+        // ingameOptionsWindow (`:4981`). The options window shuts, sound 11
+        // plays (`:106`), and `Main.playerInventory = true` (`:108`) re-opens
         // the inventory instead of leaving the player with a blank HUD.
         let mut app = flow_app(None, vec![], vec![]);
         app.ingame_options.open = true;
@@ -3730,8 +3827,23 @@ mod tests {
         let before = app.audio.played_count();
         app.world_key(KeyCode::Escape);
         assert!(!app.ingame_options.open, "Escape closes the options window");
-        assert!(app.inventory_open, "`Main.playerInventory = true` (`:98`)");
+        assert!(app.inventory_open, "`Main.playerInventory = true` (`:108`)");
         assert_eq!(app.audio.played_count(), before + 1, "`Close()` plays 11");
+    }
+
+    #[test]
+    fn escape_closes_the_map_before_an_open_ingame_options_window() {
+        // `Player.ToggleInv` (`Player.cs:4967-4991`): the mapFullscreen arm
+        // (`:4967`) precedes the ingameOptionsWindow arm (`:4981`), so with
+        // both up the map closes and the options window is untouched.
+        let mut app = map_app();
+        app.ingame_options.open = true;
+        app.world_key(KeyCode::Escape);
+        assert!(
+            !app.map.as_ref().is_some_and(|m| m.open),
+            "the map closes first"
+        );
+        assert!(app.ingame_options.open, "the options window survives the press");
     }
 
     #[test]
@@ -3746,7 +3858,7 @@ mod tests {
 
     #[test]
     fn escape_closes_the_open_map_before_the_inventory() {
-        // `Player.ToggleInv` (`Player.cs:4973-4978`): with the fullscreen map
+        // `Player.ToggleInv` (`Player.cs:4967-4976`): with the fullscreen map
         // up, the inventory key (`cInv`, Escape) closes the map and returns —
         // the press must not also toggle the inventory open.
         let mut app = map_app();
@@ -3778,7 +3890,7 @@ mod tests {
 
     #[test]
     fn the_map_key_still_toggles_the_map() {
-        // `Player.cs:24968-24982` (`cMapFull`, `M`): the map key opens the
+        // `Player.cs:25145-25164` (`cMapFull`, `M`): the map key opens the
         // closed map — the extraction kept the arm.
         let mut app = map_app();
         if let Some(m) = app.map.as_mut() {
@@ -3791,11 +3903,11 @@ mod tests {
     }
 
     /// W4-e18 final sweep (written, not run - code-only):
-    /// `TryOpeningFullscreenMap` (`Player.cs:29103-29119`) — the open arm
-    /// closes the inventory (`:29107`), clears the talk-NPC latch (`:29109`,
+    /// `TryOpeningFullscreenMap` (`Player.cs:29346-29362`) — the open arm
+    /// closes the inventory (`:29350`), clears the talk-NPC latch (`:29352`,
     /// `SetTalkNPC(-1)`) and opens at scale 2.5 with the recentre armed
-    /// (`:29112-29115`, both ride `set_open(true)`); `Main.mapEnabled` off
-    /// refuses the whole block (`:29105`).
+    /// (`:29355-29358`, both ride `set_open(true)`); `Main.mapEnabled` off
+    /// refuses the whole block (`:29348`).
     #[test]
     fn w4_e18_the_map_open_arm_closes_the_inventory_and_dialog() {
         let mut app = map_app();
@@ -3809,12 +3921,12 @@ mod tests {
         assert!(app.map.as_ref().is_some_and(|m| m.open), "M opens the map");
         assert!(!app.inventory_open, "the open arm closes the inventory");
         assert_eq!(app.talk_npc, None, "SetTalkNPC(-1)");
-        // `:29110` only zeroes `Main.npcChatCornerItem`; the C# does NOT
+        // `:29353` only zeroes `Main.npcChatCornerItem`; the C# does NOT
         // touch `Main.npcChatText` here, so the dialog text stays.
         assert_eq!(app.npc_chat_text, "hello", "the dialog text stays");
         let m = app.map.as_ref().unwrap();
         assert_eq!(m.scale, crate::map::MAP_FULLSCREEN_SCALE_DEFAULT, "2.5");
-        // `mapEnabled` off: the key does nothing (`:29105`).
+        // `mapEnabled` off: the key does nothing (`:29348`).
         app.world_key(KeyCode::KeyM); // close first
         app.settings.map_enabled = false;
         app.world_key(KeyCode::KeyM);
@@ -3822,16 +3934,16 @@ mod tests {
     }
 
     /// W4-f46 closeout census (written, not run - code-only): `cMapStyle`
-    /// (`Main.cs:67195`, default `Tab`) cycles `Main.mapStyle` 0 → 1 → 2 → 0
-    /// on the press edge (`Player.cs:24949-24958`), from the default 1
-    /// (`Main.cs:66750`). The rebind row is the one the input reads.
+    /// (`Main.cs:2243`, default `Tab`) cycles `Main.mapStyle` 0 → 1 → 2 → 0
+    /// on the press edge (`Player.cs:25127-25143`), from the default 1
+    /// (`Main.cs:898`). The rebind row is the one the input reads.
     #[test]
     fn w4_f46_the_style_key_cycles_zero_one_two() {
         let mut app = map_app();
         if let Some(m) = app.map.as_mut() {
             m.set_open(false);
         }
-        // The cycle rides `releaseMapStyle` (`Player.cs:24949-24965`), not a
+        // The cycle rides `releaseMapStyle` (`Player.cs:25127-25143`), not a
         // key edge: hold the bound key for the tick, then release it.
         let press = |app: &mut App, key: KeyCode| {
             app.keys.insert(key);
@@ -3844,10 +3956,10 @@ mod tests {
         press(&mut app, KeyCode::Tab);
         assert_eq!(app.map_style, 2);
         press(&mut app, KeyCode::Tab);
-        assert_eq!(app.map_style, 0, "the >2 wrap (`Player.cs:24955-24958`)");
+        assert_eq!(app.map_style, 0, "the >2 wrap (`Player.cs:25133-25136`)");
         press(&mut app, KeyCode::Tab);
         assert_eq!(app.map_style, 1);
-        // A rebind moves the row (`Main.cs:4619`'s single-key profile).
+        // A rebind moves the row (`PlayerInput.cs:1673`'s single-key profile).
         app.settings.map_binds[crate::input_map::MapAction::Style.index()] = "G".into();
         app.apply_settings();
         press(&mut app, KeyCode::Tab);
@@ -3857,24 +3969,33 @@ mod tests {
     }
 
     /// W4-f46 closeout census: the style key is in the NOT-fullscreen arm
-    /// only — the `else` of `if (Main.mapFullscreen)` (`Player.cs:24898`/
-    /// `:24909`); while the fullscreen map is up the press does nothing.
+    /// only — the `else` of `if (Main.mapFullscreen)` (`Player.cs:25076`/
+    /// `:25087`, the cycle at `:25127-25143`); while the fullscreen map is up
+    /// `update_map_style_keys` returns before the cycle.
     #[test]
     fn w4_f46_the_style_key_is_dead_while_the_map_is_fullscreen() {
         let mut app = map_app(); // the fixture opens the map
         app.map_style = 1;
-        app.world_key(KeyCode::Tab);
+        app.release_map_style = true;
+        let before = app.audio.played_count();
+        // The cycle lives in `update_map_style_keys` (the per-tick poll), not
+        // in `world_key`: hold Tab for the tick, then release it.
+        app.keys.insert(KeyCode::Tab);
+        app.update_map_style_keys();
+        app.keys.remove(&KeyCode::Tab);
+        app.update_map_style_keys();
         assert_eq!(app.map_style, 1, "the fullscreen arm skips the cycle");
+        assert_eq!(app.audio.played_count(), before, "no tick under the map");
         assert!(app.map.as_ref().is_some_and(|m| m.open), "the map stays open");
     }
 
     #[test]
     fn the_smart_cursor_toggle_flips_the_runtime_flag() {
-        // `Player.TryToToggleSmartCursor` (`Player.cs:28814-28820`) reads
+        // `Player.TryToToggleSmartCursor` (`Player.cs:29053-29062`) reads
         // `Player.controlSmart`, i.e. `Main.cSmart` — **LeftControl**
-        // (`Main.cs:67175`), not `cTorch`'s LeftShift (`:67173`). The runtime
+        // (`Main.cs:2185`), not `cTorch`'s LeftShift (`:2181`). The runtime
         // `Main.SmartCursorWanted_Mouse` analogue starts off (the vanilla
-        // default, `Main.cs:67179`) and every press edge flips it.
+        // default, `Main.cs:2193`) and every press edge flips it.
         let mut app = flow_app(None, vec![], vec![]);
         assert!(!app.smart_cursor_used, "the default is off");
         app.world_key(KeyCode::ControlLeft);
@@ -3889,7 +4010,7 @@ mod tests {
 
     #[test]
     fn m7_ui_5_a_rebound_key_drives_the_action_and_frees_the_old_one() {
-        // `Main.cMapFull` (`Main.cs:67192`, default `M`): the row the
+        // `Main.cMapFull` (`Main.cs:2241`, default `M`): the row the
         // settings screen edits is the row the input pass reads, so a rebind
         // moves the action instead of adding a second key.
         let mut app = map_app();
@@ -3902,7 +4023,7 @@ mod tests {
         assert!(!app.map.as_ref().is_some_and(|m| m.open), "M is no longer the map key");
         app.world_key(KeyCode::KeyF);
         assert!(app.map.as_ref().is_some_and(|m| m.open), "F opens the map now");
-        // The inventory row (`Main.cInv`, `:67175`) works the same way.
+        // The inventory row (`Main.cInv`, `:2183`) works the same way.
         let mut app = flow_app(None, vec![], vec![]);
         app.settings.keybinds[crate::input_map::Action::Inventory.index()] = "I".into();
         app.apply_settings();
@@ -3913,7 +4034,8 @@ mod tests {
     }
 
     /// W4-d86 tail — a Manage Controls rebind writes the live
-    /// `CurrentProfile.KeyStatus` in C# (`PlayerInput.cs:1646-1652`); the
+    /// `CurrentProfile.KeyStatus` in C# (`PlayerInput.cs:1662-1674`, the
+    /// `Keyboard` write at `:1673`); the
     /// port's live table is `settings.keybinds`/`App.keybinds`.
     #[test]
     fn manage_controls_rebinds_reach_the_live_keybinds() {
@@ -4048,10 +4170,10 @@ mod tests {
     }
 
     /// W4-e10 — the ToggleInv/menu sound witnesses: the inventory open plays
-    /// 10 (`Player.OpenInventory`, `Player.cs:5087`), the close plays 11
-    /// (`ToggleInv`'s close arm, `:5056`); the fullscreen-map open rides
-    /// `TryOpeningFullscreenMap`'s 10 (`:29111`) and the closes play 11
-    /// (`ToggleInv`'s map arm `:4976`, the `cMapFull` close `:24973`).
+    /// 10 (`Player.OpenInventory`, `Player.cs:5082`), the close plays 11
+    /// (`ToggleInv`'s close arm, `:5051`); the fullscreen-map open rides
+    /// `TryOpeningFullscreenMap`'s 10 (`:29354`) and the closes play 11
+    /// (`ToggleInv`'s map arm `:4971`, the `cMapFull` close `:25151`).
     #[test]
     fn w4_e10_the_inventory_toggle_plays_open_and_close() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -4073,21 +4195,21 @@ mod tests {
     fn w4_e10_the_map_toggles_play_their_menu_cues() {
         let mut app = map_app(); // the map live and OPEN
         let before = app.audio.played_count();
-        app.world_key(KeyCode::Escape); // ToggleInv's map-close arm, `:4976`
+        app.world_key(KeyCode::Escape); // ToggleInv's map-close arm, `:4971`
         assert!(!app.map.as_ref().is_some_and(|m| m.open));
         assert_eq!(app.audio.played_count(), before + 1, "the map close chime");
-        app.world_key(KeyCode::KeyM); // TryOpeningFullscreenMap, `:29111`
+        app.world_key(KeyCode::KeyM); // TryOpeningFullscreenMap, `:29354`
         assert!(app.map.as_ref().is_some_and(|m| m.open));
         assert_eq!(app.audio.played_count(), before + 2, "the map open chime");
-        app.world_key(KeyCode::KeyM); // the cMapFull close, `:24973`
+        app.world_key(KeyCode::KeyM); // the cMapFull close, `:25151`
         assert_eq!(app.audio.played_count(), before + 3, "the cMapFull close chime");
     }
 
-    /// W4-e10 gap census — `ToggleInv`'s sign arm (`Player.cs:5017-5020`):
+    /// W4-e10 gap census — `ToggleInv`'s sign arm (`Player.cs:5012-5015`):
     /// with a live sign latch (and no map/talk ahead of it), Escape runs
-    /// `CloseSign()` — ONE Menu_Close (`:33537`), the latch clears, the
+    /// `CloseSign()` — ONE Menu_Close (`:33857`), the latch clears, the
     /// chat text empties, the inventory does NOT toggle. The map-open
-    /// prologue's `CloseSign(quiet: true)` (`:29108`) clears the latch
+    /// prologue's `CloseSign(quiet: true)` (`:29351`) clears the latch
     /// with NO extra cue (only the map's own 10 plays).
     #[test]
     fn w4_e10_the_escape_sign_arm_closes_with_one_menu_close() {
@@ -4101,24 +4223,24 @@ mod tests {
         crate::signs::open_sign(&mut app, 0);
         let before = app.audio.played_count();
         app.world_key(KeyCode::Escape);
-        assert_eq!(app.player.as_ref().unwrap().sign, -1, "`:5019`");
-        assert!(app.npc_chat_text.is_empty(), "`:33534`");
+        assert_eq!(app.player.as_ref().unwrap().sign, -1, "`:33852`");
+        assert!(app.npc_chat_text.is_empty(), "`:33854`");
         assert!(!app.inventory_open, "the press is consumed");
-        assert_eq!(app.audio.played_count(), before + 1, "`:33537` once");
+        assert_eq!(app.audio.played_count(), before + 1, "`:33857` once");
         // The map-open prologue: quiet sign close + the map's own 10.
         crate::signs::open_sign(&mut app, 0);
         app.map = Some(WorldMap::new(&app.world));
         let mid = app.audio.played_count();
         app.world_key(KeyCode::KeyM);
         assert!(app.map.as_ref().is_some_and(|m| m.open));
-        assert_eq!(app.player.as_ref().unwrap().sign, -1, "`:29108` quiet");
-        assert_eq!(app.audio.played_count(), mid + 1, "only the map's `:29111`");
+        assert_eq!(app.player.as_ref().unwrap().sign, -1, "`:29351` quiet");
+        assert_eq!(app.audio.played_count(), mid + 1, "only the map's `:29354`");
     }
 
     /// W4-e10 — the map-style cycle key (`Main.cMapStyle`, default Tab,
-    /// `Player.cs:24949-24965`): each press plays 12 and cycles
+    /// `Player.cs:25127-25143`): each press plays 12 and cycles
     /// `Main.mapStyle` 0→1→2→0; the fullscreen map parks the row (the C#
-    /// arm sits in the not-fullscreen branch, `:24909`'s else).
+    /// arm sits in the not-fullscreen branch, `:25087`'s else).
     #[test]
     fn w4_e10_the_map_style_key_cycles_with_the_tick() {
         let mut app = flow_app(None, vec![], vec![]);
