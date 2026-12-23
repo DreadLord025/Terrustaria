@@ -335,10 +335,11 @@ mod tests {
         for k in LIGHT_PET_KINDS {
             assert_eq!(proj_data(k).unwrap().ai_style, 11);
         }
-        // `Projectile.cs:993-1007` — the orb: 32x32, style 11, pen −1,
+        // `Projectile.cs:1008-1022` — the orb: 32x32 pre-scale, 25x25 post-scale
+        // (`:10727-10728`), style 11, pen −1,
         // life ×5, no tile collide, alpha 150, scale 0.8, light 0.9.
         let d = proj_data(SHADOW_ORB).unwrap();
-        assert_eq!((d.w, d.h), (32.0, 32.0));
+        assert_eq!((d.w, d.h), (25.0, 25.0));
         assert_eq!(d.ai_style, 11);
         assert_eq!(d.penetrate, -1);
         assert_eq!(d.time_left, 18000);

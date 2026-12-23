@@ -2670,7 +2670,7 @@ fn fallback_buried_chest(
     ) else {
         return false;
     };
-    super::chest_stock::stock_placed_chest_plain(
+    super::chest_stock::stock_placed_chest_plain_flag12(
         world,
         stock.as_deref_mut(),
         rng,
@@ -2682,6 +2682,7 @@ fn fallback_buried_chest(
         place.main_item,
         false,
         Some(place.plain_wood),
+        place.flag12,
     );
     true
 }
@@ -3109,7 +3110,7 @@ fn place_buried_chest_at(
     );
     match p {
         Some(p) => {
-            super::chest_stock::stock_placed_chest_plain(
+            super::chest_stock::stock_placed_chest_plain_flag12(
                 world,
                 stock.as_deref_mut(),
                 rng,
@@ -3121,6 +3122,7 @@ fn place_buried_chest_at(
                 0,
                 false,
                 Some(p.plain_wood),
+                p.flag12,
             );
             true
         }
@@ -3382,7 +3384,7 @@ pub(crate) fn pass_cave_houses(
 /// the `Slime`+`Blotches` body (sand 53 → sandstone 397, walls), the downward
 /// find and the tent/plant/campfire tail (the 3×2 `Place3x2` fire with the
 /// `rainbowStuff` style-5 sheet and the `frameY +36` variant). The pass-level
-/// origin loop is `WorldGen.cs:21032-21058`; the body below is the A4-14 port.
+/// origin loop is `WorldGen.cs:21199-21231`; the body below is the A4-14 port.
 pub(crate) fn pass_campsites(world: &mut World, rng: &mut super::Rng) -> u32 {
     let mut protected: Vec<(i32, i32, i32, i32)> = Vec::new();
     pass_campsites_protected(world, &mut protected, rng)
@@ -3391,21 +3393,21 @@ pub(crate) fn pass_campsites(world: &mut World, rng: &mut super::Rng) -> u32 {
 /// The same host block, taking the structure map's protected rect list
 /// (`GenVars.structures` = `gv.protected_structures`): `CampsiteBiome.Place`
 /// reads it at `structures.CanPlace` (`CampsiteBiome.cs:20`) and appends its
-/// own `AddProtectedStructure(rect, 4)` (`:114`). (`pipeline.rs::step_campsites`
-/// still calls the two-argument [`pass_campsites`] wrapper — re-wiring is a
-/// cross-file one-liner.)
+/// own `AddProtectedStructure(rect, 4)` (`:114`). `pipeline.rs::step_campsites`
+/// calls this with `gv.protected_structures`; the two-argument
+/// [`pass_campsites`] remains a test/back-compat wrapper.
 pub(crate) fn pass_campsites_protected(
     world: &mut World,
     protected: &mut Vec<(i32, i32, i32, i32)>,
     rng: &mut super::Rng,
 ) -> u32 {
-    // `WorldGen.cs:21032`: `CampsiteCount` is the pass's `WorldGenRange` roll,
+    // `WorldGen.cs:21203`: `CampsiteCount` is the pass's `WorldGenRange` roll,
     // drawn once before the loop (`WorldArea`-scaled).
     let pass_config = super::config::WorldGenConfig::parse().pass("Micro Biomes");
     let count = pass_config
         .get_range("CampsiteCount")
         .map_or(6, |range| range.get_random(rng, world.width, world.height));
-    // `:21033-21042`: the `num4 = 1000` candidate budget — `num4--` then
+    // `:21204-21214`: the `num4 = 1000` candidate budget — `num4--` then
     // `if (num4 <= 0) break;`, so at most 999 `Place` calls.
     let mut budget = 1000;
     let mut placed = 0u32;
@@ -3414,7 +3416,7 @@ pub(crate) fn pass_campsites_protected(
         if budget <= 0 {
             break;
         }
-        // `:21043-21048`: `RandomWorldPoint(top, beachDistance, 200,
+        // `:21215-21220`: `RandomWorldPoint(top, beachDistance, 200,
         // beachDistance)` — X then Y, `beachDistance = 380` (`:86914`).
         let top = if world
             .micro_seeds

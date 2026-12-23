@@ -1240,7 +1240,7 @@ mod tests {
 
     /// `:40877-40895` + `:40952-40966` — the :40965 clamp BUG: the
     /// upward Y clamp writes -num1466 (the X speed), not -num1468.
-    /// Ground under the feet (flag113), vy = -0.88, directionY = -1:
+    /// Ground under the feet (flag115), vy = -0.88, directionY = -1:
     /// lift → -0.98, accel → -1.02 < -1 → clamp to -2 (full life). The
     /// EMPTY slice exercises the inactive-dummy `TargetClosest` fallback
     /// (`NPC.cs:40809`); the dummy's centre still picks directionY = -1.
@@ -1334,6 +1334,24 @@ mod tests {
         );
         // len 10 → +2/tick (10*0.1 + 1).
         assert_eq!(elemental_find_frame(0, 6.0, -1.0, 10.0), (1, 0.0));
+    }
+
+    /// Audit 4 c10383 — a `target` outside `0..players.len()` (the 255
+    /// `ClearTarget`/spawn sentinel) reads the inactive dummy slot
+    /// [`NO_TARGET`] (C# `Main.player[255]`, centre `(10, 21)`), never the
+    /// live `players[0]`.
+    #[test]
+    fn s102_target_of_out_of_range_reads_no_target() {
+        let players = [cand(300.0, 1878.0)];
+        let mut n = elemental(0.0, 0.0);
+        assert_eq!(n.target, 255, "the Npc::new spawn sentinel");
+        assert_eq!(target_of(&n, &players).x, 0.0, "slot 255 dummy");
+        n.target = 0;
+        assert_eq!(target_of(&n, &players).x, 300.0, "the live slot");
+        n.target = -1;
+        assert_eq!(target_of(&n, &players).x, 0.0, "negative target");
+        n.target = 7;
+        assert_eq!(target_of(&n, &players).x, 0.0, "past the slice end");
     }
 
     /// The full-pool stream parity: 30 ticks on the REAL dust ctx must

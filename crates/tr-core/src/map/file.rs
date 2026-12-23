@@ -468,19 +468,23 @@ pub fn read_map_prefix(bytes: &[u8]) -> std::io::Result<Option<MapPrefix>> {
     };
     let compressed = raw & MAP_VERSION_COMPRESSED_FLAG != 0;
     let release = raw & MAP_VERSION_RELEASE_MASK;
-    if release > MAP_FORMAT_VERSION {
+    // `WorldMap.cs:194-197` compares the release as a SIGNED `int`
+    // (`num &= -32769; if (num <= 329)`): a word with bit 31 set is negative
+    // and passes the gate (it reaches a loader; only a positive release > 329
+    // is the silent-ignore arm).
+    if (release as i32) > MAP_FORMAT_VERSION as i32 {
         return Ok(None);
     }
     // C# `WorldMap.cs:194-201` dispatches on the compressed bit FIRST, so a
     // compressed file whose release word is 0 still loads (its metadata is the
     // synthesized pre-135 `(0, false)`); only the uncompressed legacy <= 91
-    // shape is routed away here.
-    if !compressed && release <= 91 {
+    // shape is routed away here (signed compare, like the C# `num <= 91`).
+    if !compressed && (release as i32) <= 91 {
         return Ok(None);
     }
     let mut revision = 0u32;
     let mut favourite = false;
-    if release >= MAP_METADATA_MIN_RELEASE {
+    if (release as i32) >= MAP_METADATA_MIN_RELEASE as i32 {
         // `MapHelper.cs:3382-3389`/`:3788-3795`: below 135 the metadata is
         // synthesized (`FromCurrentSettings`), not read from the file.
         let Some(metadata) = r.u64() else {
@@ -870,6 +874,10 @@ pub fn decode_tiles_v1(
     if name != world_name || id != world_id || w != width || h != height {
         return Ok(None);
     }
+    // `MapHelper.cs:3640,3643`: the C# `release` is a signed `int`, so a
+    // version word with bit 31 set is negative — `release <= 77` holds (byte
+    // type) and `release >= 50` does not (no `misc2`).
+    let release = release as i32;
     let table = color_table();
     let underworld = height - 200; // `Main.UnderworldLayer` (`Main.cs:3000`)
     let mut map = vec![MapTile::default(); width as usize * height as usize];

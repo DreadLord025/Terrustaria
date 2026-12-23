@@ -124,8 +124,9 @@ impl Color {
 /// One dust record — `Dust.cs:10-52` with the three statics moved to
 /// [`DustPool`]. `shader` (`ArmorShaderData`, `Dust.cs:48`) is dropped: the
 /// port has no draw-time shader chain. `customData` (`Dust.cs:50`) is carried
-/// only for the two tag kinds the follower arms read: a `Color`
-/// ([`Dust::custom_color`]) and an NPC slot ([`Dust::custom_npc`]).
+/// only for the tag kinds the follower arms read: a `Color`
+/// ([`Dust::custom_color`]), an NPC slot ([`Dust::custom_npc`]), a follower
+/// point ([`Dust::custom_vec`]) and an int tag ([`Dust::custom_int`]).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Dust {
     /// The slot's own index, written once at pool init (`Main.cs:6686-6689`).
@@ -157,6 +158,16 @@ pub struct Dust {
     /// (`Dust.cs:2405-2409`). `None` = no NPC customData. Cleared on spawn
     /// (`Dust.cs:184`) and copied by `CloneDust` (`:291`).
     pub custom_npc: Option<usize>,
+    /// C# `Dust.customData` when it holds a `Vector2` (`Dust.cs:50`) — the
+    /// follower point read by the 228/229/279 arm (`Dust.cs:913-920`) and the
+    /// type-269 arm (`Dust.cs:1122-1126`). Set by the spawners
+    /// (`customData = Center` / `Center + (2,10)`). Cleared on spawn
+    /// (`Dust.cs:184`) and copied by `CloneDust` (`:291`).
+    pub custom_vec: Option<Vec2>,
+    /// C# `Dust.customData` when it holds an `int` (`Dust.cs:50`) — the 0/1
+    /// tag read by the 259/6/158/135 solid-contact damp (`Dust.cs:609-628`).
+    /// Cleared on spawn (`Dust.cs:184`) and copied by `CloneDust` (`:291`).
+    pub custom_int: Option<i32>,
     pub alpha: i32,
     /// C# `Rectangle frame` (`Dust.cs:46`) — the 8×8 sheet cell
     /// (`frame.X = 10*Type`, per-100 shift, `Dust.cs:174-188`).
@@ -749,9 +760,11 @@ impl DustPool {
                 d.frame_x = 10 * dust_type;
                 d.frame_y = 10 * rng.next_max(3);
                 // `dust.shader = null; dust.customData = null;` (`:183-184`) —
-                // `shader` dropped; `customData` clears the Color and NPC tags.
+                // `shader` dropped; `customData` clears the tag fields.
                 d.custom_color = None;
                 d.custom_npc = None;
+                d.custom_vec = None;
+                d.custom_int = None;
                 d.no_light_emittance = false;
                 d.full_bright = false;
                 let mut num4 = dust_type;
@@ -986,6 +999,8 @@ impl DustPool {
                 obj.frame_h = rf.frame_h;
                 obj.custom_color = rf.custom_color; // `:291` `obj.customData = rf.customData`
                 obj.custom_npc = rf.custom_npc;
+                obj.custom_vec = rf.custom_vec;
+                obj.custom_int = rf.custom_int;
                 // `obj.shader = rf.shader;` (`:290`) — dropped field. `noLightEmittance`, `fullBright`
                 // and `firstFrame` are not in the C# copy list either.
             }

@@ -2582,6 +2582,9 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
         let mut player_owned = app.player.take().expect("the player borrow");
         let p = &mut player_owned;
         player_step.tick(dt, |_step| {
+            // c26681 — this is a full player tick: arm the ItemCheck Revolver
+            // block consumed by `update_editing` after the movement closure.
+            p.item_check_tick_armed = true;
             // a13-world-04-7 — `Main.LocalGolfState.Update()` (`Main.cs:17494`)
             // runs once per FRAME in `update_world_frame`, above the world
             // stepper; the in-tick call is gone (it ran once per stepped tick).
@@ -2917,6 +2920,8 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                         &spawn_ctx,
                         &app.world,
                         &players[..],
+                        app.settings.flashy_effects_world,
+                        app.scene_state.shimmer_alpha,
                     );
                 }
                 app.world.frame_rng = gen_rng;
@@ -3688,13 +3693,15 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             }
             // c12963 — `Player.cs:26162-26176`: the Chlorophyte Spore cloud
             // request (`boost` slot between UpdateLifeRegen `:26161` and
-            // UpdateManaRegen `:26179`) is queued in `update_survival_regen`
-            // (RNG draws already done there). `Spawn_Chlorophyte` is RNG-free
+            // UpdateManaRegen `:26179`) is snapshotted in `update_survival_regen`.
+            // audit-4 c13462 — the roll itself (`Next(60)`, then the two
+            // `NextVector2FromRectangle` floats on a hit) runs here, AFTER the
+            // shiny (`:19377`) and crimson (`:19400-19411`) draws of
+            // UpdateLifeRegen, as in the C#. `Spawn_Chlorophyte` is RNG-free
             // and adds a randomized-frame particle to
             // `ParticleSystem_World_OverPlayers` — the documented
-            // particle-renderer skip (research/15), so the drain consumes the
-            // request in the C# slot and drops it.
-            let _ = p.pending_spore_cloud.take();
+            // particle-renderer skip (research/15), so the position is dropped.
+            p.roll_pending_spore_cloud(app.rngs.stream(crate::app::RngKey::UpdatePlayers));
             // c26656 — `UpdateManaRegen` (`Player.cs:26179` → `:19664-19670`):
             // the full-bar mana trigger — the unpositioned case-25 chime (no
             // draws), then 5 type-45 dust over the player's box (alpha 255,
@@ -5287,11 +5294,8 @@ mod tests {
         }
         // The bleeding arm's duration roll — AFTER the inline Hurt draws.
         let expected_bleed = expect.next_range(600, 1200);
-        // S1-P-i14 — the Revolver per-tick `Next(3)` decay draw
-        // (`Player.cs:43105-43108`) runs in `ItemCheck` AFTER the hurt draws,
-        // for EVERY held item (the empty hand included). It was MISSING from
-        // the port (the i01 determinism P0); the stream now carries it.
-        let _expected_revolver_decay = expect.next_max(3);
+        // c26681 — the Revolver `Next(3)` decay now runs in `update_editing`
+        // (`ItemCheck`), not in this `update_player`-only drain.
         assert_eq!(
             app.player.as_ref().unwrap().hp,
             hp_0 - expected_dmg,
@@ -5874,8 +5878,7 @@ mod tests {
             let jitter = twin.next_range(-20, 21);
             want_scales.push((1.0 + jitter as f32 * 0.01) * s);
         }
-        // The tick tail's revolver-decay draw (`Player.cs:43105-43108`).
-        twin.next_max(3);
+        // c26681 — the Revolver decay moved into `update_editing` (`ItemCheck`).
         tick_ammo(&mut app);
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.mana, p.mana_max, "the last point landed");
@@ -5887,7 +5890,7 @@ mod tests {
         assert_eq!(
             *app.rngs.stream(RngKey::UpdatePlayers),
             twin,
-            "exactly the 5×(1+6) burst draws + the revolver decay"
+            "exactly the 5×(1+6) burst draws"
         );
         // The five dust-45 slots: alpha 255, noLight/noGravity, ×0.5
         // velocity, the rolled scale factor (`:19667-19670`).
@@ -5943,7 +5946,6 @@ mod tests {
         app.swing = 10.0 / 60.0;
         let played_before = app.audio.played_count();
         let mut twin = app.rngs.stream(RngKey::UpdatePlayers).clone();
-        twin.next_max(3); // only the revolver decay — no burst
         tick_ammo(&mut app);
         assert_eq!(
             app.player.as_ref().unwrap().mana,
@@ -5990,7 +5992,6 @@ mod tests {
             twin.next_max(3);
             twin.next_range(-20, 21);
         }
-        twin.next_max(3);
         tick_ammo(&mut app);
         assert_eq!(app.audio.played_count(), played_before, "the muted chime refused");
         assert_eq!(
@@ -7413,13 +7414,12 @@ mod tests {
                 no_gravity += 1;
             }
         }
-        // `ItemCheck`'s non-Revolver `Main.rand.Next(3)` decay (`Player.cs:
-        // 43105-43108`) follows the stone drain once `CCed` is clear.
-        let _ = twin.next_max(3);
+        // c26681 — `ItemCheck`'s non-Revolver `Main.rand.Next(3)` decay now
+        // runs in `update_editing`, not in the `update_player` drain.
         assert_eq!(
             *app.rngs.stream(RngKey::UpdatePlayers),
             twin,
-            "2 + 20x7 + revolver draws, exact order"
+            "2 + 20x7 draws, exact order"
         );
         let flagged = active
             .iter()
@@ -7513,13 +7513,11 @@ mod tests {
             let _ = twin.next_max(4); // `:24185`
             let _ = twin.next_max(3); // `:24201`
         }
-        // `ItemCheck`'s non-Revolver `Main.rand.Next(3)` decay (`:43105`)
-        // follows the floor drain in the same tick.
-        let _ = twin.next_max(3);
+        // c26681 — the non-Revolver `Next(3)` decay moved to `update_editing`.
         assert_eq!(
             *app.rngs.stream(RngKey::UpdatePlayers),
             twin,
-            "pitch + 20x(NewDust + Next(4) + Next(3)) + the item-decay roll"
+            "pitch + 20x(NewDust + Next(4) + Next(3)), exact order"
         );
         // The next tick stands still (falling false) — no re-fire.
         let before = app.audio.played_count();
@@ -8662,11 +8660,11 @@ mod tests {
         let pick = replay.next_range(0, 3);
         assert_eq!(granted, Some([27, 102, 101][pick as usize]), "the pick");
         let _pitch = replay.next_range(-6, 7); // style 25's default window
-        let _decay = replay.next_max(3); // the i14 tick-tail draw
+        // c26681 — the `Next(3)` decay moved to `update_editing`.
         assert_eq!(
             *app.rngs.stream(RngKey::UpdatePlayers),
             replay,
-            "pick → pitch → decay on UpdatePlayers, nothing else"
+            "pick → pitch on UpdatePlayers, nothing else"
         );
         // The muted twin: the gate refuses BEFORE the pitch draw.
         let mut muted = ammo_app();
@@ -8683,11 +8681,11 @@ mod tests {
         tick_ammo(&mut muted);
         let mut m = UnifiedRandom::new(0);
         let _ = m.next_range(0, 3); // the pick still runs (pre-façade)
-        let _ = m.next_max(3); // the decay; NO pitch
+        // c26681 — no `Next(3)` decay in `update_player`.
         assert_eq!(
             *muted.rngs.stream(RngKey::UpdatePlayers),
             m,
-            "the muted grant is pick + decay only (the wave-A gate order)"
+            "the muted grant is pick only (the wave-A gate order)"
         );
         // Isolation: every other stage stream stays pristine.
         for key in RngKey::ALL {

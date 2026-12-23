@@ -34,7 +34,7 @@ use crate::ui::text;
 
 /// `PopupText.maxItemText = 20` (`PopupText.cs:12`).
 pub const MAX_POPUPS: usize = 20;
-/// `PopupText.activeTime = 60` (the static ctor, `PopupText.cs:988`).
+/// `PopupText.activeTime = 60` (`PopupText.cs:42`, field initializer).
 pub const ACTIVE_TIME: i32 = 60;
 /// `popupText2.lifeTime = 60` (`PopupText.cs:326`).
 pub const LIFE_TICKS: i32 = 60;
@@ -97,10 +97,9 @@ pub struct PopupText {
     pub coin_value: i64,
     /// `expert` (`:54`) — `Item.expert` (`Item.cs:131`), copied by
     /// `PrepareEffects` (`PopupText.cs:401`). The port's `ItemDef.expert`
-    /// carries the flag (`itemdata.rs:172`; true for expert accessories such
-    /// as Worm Scarf), and pickups thread it through `ItemPopup.expert`. The
-    /// reforge caller in `app/mod.rs` still passes `false` (cross-file
-    /// follow-up recorded in the F219 report).
+    /// carries the flag (`itemdata.rs:184`; true for expert accessories such
+    /// as Worm Scarf); pickups thread it through `ItemPopup.expert` and the
+    /// reforge caller in `app/mod.rs` passes `registry::expert(kind)`.
     pub expert: bool,
     /// `master` (`:56`) — `newItem.rare == -13` (`PrepareEffects`, `:397-400`).
     pub master: bool,
@@ -143,7 +142,7 @@ impl Default for PopupText {
 }
 
 /// The 20-slot pool + `PopupText.numActive` (`PopupText.cs:44`) — the count
-/// is refreshed AFTER the update loop (`UpdateItemText`, `:752-764`), so an
+/// is refreshed AFTER the update loop (`UpdateItemText`, `:760-772`), so an
 /// `Update` reads the previous tick's count (`:689`).
 #[derive(Clone, Debug)]
 pub struct Pool {
@@ -283,7 +282,7 @@ pub fn value_to_name(mut num5: i64) -> String {
     text
 }
 
-/// `PopupText.FindNextItemTextSlot` (`PopupText.cs:501-525`): the first
+/// `PopupText.FindNextItemTextSlot` (`PopupText.cs:508-532`): the first
 /// inactive slot, else the topmost active one (the smallest `position.Y`
 /// under the `bottomWorld` ceiling).
 fn find_next_slot(pool: &Pool, bottom_world: f32) -> Option<usize> {
@@ -678,7 +677,7 @@ fn rects_intersect(a: [i32; 4], b: [i32; 4]) -> bool {
     b[0] < a[0] + a[2] && a[0] < b[0] + b[2] && b[1] < a[1] + a[3] && a[1] < b[1] + b[3]
 }
 
-/// `PopupText.Update(whoAmI)` (`PopupText.cs:644-741`). `target_scale` is
+/// `PopupText.Update(whoAmI)` (`PopupText.cs:651-749`). `target_scale` is
 /// `PopupText.TargetScale` (`:88`, `Main.UIScale / RenderZoom.X`);
 /// `sizes[i]` is the caller's `MeasureString(displayText)` per slot (the
 /// update runs renderer-free). The `AnyEffect` dust arm (`:674-676`) never
@@ -798,7 +797,7 @@ pub fn update(
     }
 }
 
-/// `PopupText.UpdateItemText` (`PopupText.cs:752-764`): tick every active
+/// `PopupText.UpdateItemText` (`PopupText.cs:760-772`): tick every active
 /// slot in index order, counting each active slot *before* it is updated, then
 /// store that pre-update count as `numActive`. A slot that deactivates inside
 /// `update` (shrink-out, `:717-729`) is therefore still counted for this tick,
@@ -882,7 +881,7 @@ fn screen_origin(
     [x, y]
 }
 
-/// `PopupText.DrawItemTextPopups(scaleTarget)` (`PopupText.cs:775-983`),
+/// `PopupText.DrawItemTextPopups(scaleTarget)` (`PopupText.cs:783-996`),
 /// non-effect path. The C# draws inside the world-zoom batch with
 /// `TargetScale = UIScale / RenderZoom` (`:88`), so the effective glyph
 /// size is `popup.scale * zoom` — a constant UI size at any world zoom;
@@ -1080,7 +1079,7 @@ mod tests {
         );
     }
 
-    /// `FindNextItemTextSlot` (`PopupText.cs:501-525`): first free slot,
+    /// `FindNextItemTextSlot` (`PopupText.cs:508-532`): first free slot,
     /// then the topmost active one when all 20 are live.
     #[test]
     fn a_full_pool_replaces_the_topmost_popup() {
@@ -1702,9 +1701,8 @@ mod tests {
 
     /// c1487 — `PrepareEffects` copies `newItem.expert` (`PopupText.cs:401`)
     /// and `Update` recolours an expert popup to the disco colour (`:663-670`).
-    /// `spawn_reforge` already threads the flag through `spawn_reforge(...,
-    /// expert, ...)`; the `app/mod.rs` caller still passes `false` (cross-file
-    /// follow-up recorded in the F219 report).
+    /// `spawn_reforge` threads the flag through `spawn_reforge(..., expert,
+    /// ...)` and the `app/mod.rs` reforge caller passes `registry::expert(kind)`.
     #[test]
     fn c1487_reforge_spawn_preserves_the_expert_flag() {
         let mut pool = Pool::default();

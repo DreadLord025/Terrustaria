@@ -136,9 +136,7 @@ fn gun_kill(
         pos: p.pos,
         w: p.w,
         h: p.h,
-        old_vel: base,
         vel: p.vel,
-        scale_dead: p.scale <= 0.0,
     };
     if let Some(ur) = rng.as_unified_random() {
         crate::projectile_gun_splash::drain_one(&snapshot, dust, ur, dust_ctx, world);
@@ -368,6 +366,7 @@ pub(crate) fn gun_stream_dust(
     // `oldVelocity * 0.2f` (the pre-AI `old_velocity`, `Kill_Inner`
     // `:75480`; `last` stays the C# `lastVelocity` for the snap/compare).
     let last = p.vel;
+    let old_position = p.pos;
     let mut position = p.pos;
     let mut velocity = p.vel;
     let mut vector = Vec2::new(position.x + p.w * 0.5 - 0.5, position.y + p.h * 0.5 - 0.5);
@@ -375,6 +374,7 @@ pub(crate) fn gun_stream_dust(
     let h = 1.0f32;
     let num2 = 3.0f32;
     let mut flag = false;
+    let mut flag2 = false;
     if velocity.length() > num2 {
         // `:17728-17735` — the full-velocity probe + sweep direction.
         let probe = crate::collision::tile_collision(
@@ -401,6 +401,9 @@ pub(crate) fn gun_stream_dust(
             if steps > 300 {
                 break;
             }
+            // `:17748` — `vector9` snapshots the box top-left for the step's
+            // SwitchTiles compare (`:17803`).
+            let vector9 = vector;
             let mut num6 = num3;
             if num6 > num4 {
                 num6 = num4;
@@ -440,6 +443,18 @@ pub(crate) fn gun_stream_dust(
             vector = new_vector;
             position = vector + offset;
             velocity = new_vel;
+            // `:17802` — `flag2`: the sweep loop ran.
+            flag2 = true;
+            // `:17803-17806` — the per-step `SwitchTiles` (objType 4): the
+            // box moved and the owner is local; `flag4` is false for
+            // 358/406/1042 (not in `ProjectileID.Sets.ForcePlateDetection`).
+            // Parked for the world-sim drain.
+            if p.owner == local_owner && vector != vector9 {
+                p.wants_boulder_switches.push((
+                    vector.x, vector.y, vector9.x, vector9.y,
+                    w as i32, h as i32, 4,
+                ));
+            }
             zero += velocity;
         }
         // `:17810-17818` — the accumulated velocity + the epsilon snap.
@@ -513,6 +528,10 @@ pub(crate) fn gun_stream_dust(
     // `oldVelocity` (`old_velocity`, captured before the AI/gravity at
     // `Projectile.cs:16776`), not the collision-resolved `velocity`.
     if flag {
+        // `:17964` — the cut roll is the FIRST `&&` operand of the flagged
+        // prologue, so it is consumed on every flagged move even though the
+        // gun items' damage is 0 (the cut body is skipped; `:17926`/`:17964`).
+        let _ = rng.next_range(0, 3);
         position += velocity;
         // `Kill_Inner` rewrites `velocity = oldVelocity * 0.2f` only when
         // the slot was still active; on an AI-time Kill the `!active` head
@@ -525,6 +544,19 @@ pub(crate) fn gun_stream_dust(
     // `UpdatePosition` (`:20445`) — `position += velocity` with the
     // post-Kill velocity (0.2×oldVelocity after a fresh Kill).
     p.pos = position + p.vel;
+    // `:19879-19884` — the tail `SwitchTiles` (objType 4): `!flag2` (the
+    // sweep loop did not run), `!flag4`, the local owner,
+    // `tileCollide | flag5` (flag5 false for the guns) and a moved box. The
+    // scan box is `position + Size/2 - (colW,colH) * anchor`
+    // (`:19881-19883`, anchor 0.5,0.5, 1×1 box). Parked for the drain.
+    if !flag2 && p.owner == local_owner && p.tile_collide && p.pos != old_position {
+        let off = Vec2::new(p.w * 0.5 - w * 0.5, p.h * 0.5 - h * 0.5);
+        p.wants_boulder_switches.push((
+            p.pos.x + off.x, p.pos.y + off.y,
+            old_position.x + off.x, old_position.y + off.y,
+            w as i32, h as i32, 4,
+        ));
+    }
     // The pool's post-step gun-splash hook (`projectile.rs`) skips slots
     // whose burst was emitted inline (`p.gun_splash_emitted`); a scripted
     // (test) stream still uses the hook: `base = if p.scale <= 0 { p.vel }
@@ -956,5 +988,58 @@ mod tests {
             }
         }
         assert_eq!(found, 50, "the 50×211 Kill burst");
+    }
+
+    /// c18205/c18206 — `HandleMovement` parks the objType-4 `SwitchTiles`
+    /// requests (`:17803-17806` per sweep step, `:19879-19884` tail) and the
+    /// flagged prologue consumes the `Main.rand.Next(3)` cut roll (`:17964`).
+    #[test]
+    fn w4_d6_movement_parks_switch_tiles_and_draws_the_blocked_cut_roll() {
+        // Short open-air move: no sweep (`flag2` false) → one tail switch
+        // (post-move box vs old box, 1×1, objType 4), no RNG draw.
+        let mut w = world();
+        let mut rng = CensusRng { ranges: Vec::new() };
+        let mut p = proj(WATER_GUN);
+        p.vel = Vec2::new(2.0, 0.0);
+        let _ = gun_stream(&mut p, &mut w, &mut [], None, 0, &mut rng);
+        assert!(rng.ranges.is_empty(), "an unblocked move draws nothing");
+        assert_eq!(p.wants_boulder_switches.len(), 1, "the tail switch");
+        assert_eq!(
+            p.wants_boulder_switches[0],
+            (1602.0 + 8.5, 800.0 + 8.5, 1600.0 + 8.5, 800.0 + 8.5, 1, 1, 4),
+            "box = position + Size/2 - 0.5 (`:19882-19883`)"
+        );
+        // Swept move (len 5 > 3): two 3-px/2-px steps → two per-step
+        // switches, no tail one.
+        let mut rng = CensusRng { ranges: Vec::new() };
+        let mut p = proj(WATER_GUN);
+        p.vel = Vec2::new(5.0, 0.0);
+        let _ = gun_stream(&mut p, &mut w, &mut [], None, 0, &mut rng);
+        assert_eq!(p.wants_boulder_switches.len(), 2, "one per sweep step");
+        assert_eq!(
+            p.wants_boulder_switches[0],
+            (1611.5, 808.5, 1608.5, 808.5, 1, 1, 4),
+            "step 1: box 1608.5 → 1611.5 (`:17803-17806`)"
+        );
+        assert_eq!(
+            p.wants_boulder_switches[1],
+            (1613.5, 808.5, 1611.5, 808.5, 1, 1, 4),
+            "step 2: box 1611.5 → 1613.5"
+        );
+        // Blocked move: the flagged prologue consumes the Next(3) cut roll
+        // before the fallback Kill (`:17964`), even with damage 0.
+        let mut w = world();
+        let mut rng = CensusRng { ranges: Vec::new() };
+        let mut p = proj(WATER_GUN);
+        p.vel = Vec2::new(2.0, 0.0);
+        p.pos = Vec2::new(1605.5, 800.0);
+        put(&mut w, 101, 50, 1, 0, 0);
+        let _ = gun_stream(&mut p, &mut w, &mut [], None, 0, &mut rng);
+        assert!(!p.active);
+        assert_eq!(
+            rng.ranges.iter().filter(|r| **r == (0, 3)).count(),
+            1,
+            "one Next(3) roll on the blocked move"
+        );
     }
 }

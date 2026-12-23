@@ -11,28 +11,28 @@
 //! * the two `Main.rand.Next` beam triggers (the v1 folded them to flat
 //!   averages — the RNG-by-construction discipline restores the draws).
 //!
-//! Ids (`ID/NPCID.cs:11167-11175`): Golem 245 (aiStyle 45,
-//! `AI_045_Golem` `NPC.cs:19505-19780`), GolemHead 246 (aiStyle 46,
-//! `NPC.cs:31129-31346`), GolemFistLeft 247 / GolemFistRight 248 (aiStyle 47,
-//! `AI_047_GolemFist` `NPC.cs:19231-19503`), GolemHeadFree 249 (aiStyle 48,
-//! `NPC.cs:31351-31586`). `SetDefaults` rows: `NPC.cs:12163-12220`.
+//! Ids (`ID/NPCID.cs:11561-11569`): Golem 245 (aiStyle 45,
+//! `AI_045_Golem` `NPC.cs:19556-19831`), GolemHead 246 (aiStyle 46,
+//! `NPC.cs:31389-31611`), GolemFistLeft 247 / GolemFistRight 248 (aiStyle 47,
+//! `AI_047_GolemFist` `NPC.cs:19280-19554`), GolemHeadFree 249 (aiStyle 48,
+//! `NPC.cs:31616-31857`). `SetDefaults` rows: `NPC.cs:12203-12260`.
 
 use tr_core::UnifiedRandom;
 use tr_core::World;
 
-/// `NPC.GetMyBalance` (`NPC.cs:18483-18491`): solo (<= 1 scaled player)
+/// `NPC.GetMyBalance` (`NPC.cs:18530-18538`): solo (<= 1 scaled player)
 /// returns 1f. The port is single-player, so the base is always 1.
 pub const SOLO_BALANCE: f32 = 1.0;
 
 /// The enrage gate, shared by all four arms: the body adds +2 on
-/// `getGoodWorld` (`NPC.cs:19509-19512`), the head/fists/free head +3
-/// (`:31132-31135`, `:19234-19237`, `:31355-31358`); then ALL FOUR double
+/// `getGoodWorld` (`NPC.cs:19560-19563`), the head/fists/free head +3
+/// (`:31392-31395`, `:19283-19286`, `:31620-31623`); then ALL FOUR double
 /// the balance when the target stands outside BOTH the Lihzahrd temple
 /// and the jungle, or above the world surface
-/// (`:19513-19516`, `:31136-31139`, `:19238-19241`, `:31359-31362`):
+/// (`:19564-19567`, `:31396-31399`, `:19287-19290`, `:31624-31627`):
 /// `(!ZoneLihzhardTemple && !ZoneJungle) || Center.Y < worldSurface * 16`.
-/// `get_good_world` has no port field yet — the callers pass false
-/// (the documented getGood skip, ANALYSIS "The Golem family (S1-D-3)").
+/// `get_good_world` is the real seed read (`world.seeds` FOR_THE_WORTHY in
+/// `npc.rs::update_golem_rng`), not a pinned false.
 pub fn enrage_balance(
     get_good_world: bool,
     good_world_bonus: f32,
@@ -51,10 +51,10 @@ pub fn enrage_balance(
     num
 }
 
-/// The body's grounded charge rate (`NPC.cs:19643-19676`): the base 1;
+/// The body's grounded charge rate (`NPC.cs:19694-19727`): the base 1;
 /// while `ai[1] > 0` the ladder adds +2 per DEAD part (the left fist 247
 /// `flag2`, the right fist 248 `flag3`, the head 246 `flag` — the scan
-/// `:19548-19566`), +1 damaged, +4 under half, +8 under a third (the int
+/// `:19595-19617`), +1 damaged, +4 under half, +8 under a third (the int
 /// divisions `lifeMax / 2`, `lifeMax / 3`), then `*= num` and the
 /// getGood +100. The v1 ran a flat +1 — the whole ladder was missing.
 pub fn body_charge_rate(
@@ -95,7 +95,7 @@ pub fn body_charge_rate(
     rate
 }
 
-/// The body's slam launch (`NPC.cs:19686-19698`): `velocity.X = 4 *
+/// The body's slam launch (`NPC.cs:19733-19752`): `velocity.X = 4 *
 /// direction`; the damaged body jumps at `-12.1 * (num + 9) / 10` floored
 /// at -19.1, the healthy body at the flat -12.1. The v1 hardcoded num = 1.
 pub fn body_slam_vy(hp: i32, max_hp: i32, num: f32) -> f32 {
@@ -106,14 +106,14 @@ pub fn body_slam_vy(hp: i32, max_hp: i32, num: f32) -> f32 {
     }
 }
 
-/// The body's flight numbers (`NPC.cs:19727-19763`): the over-player sink
+/// The body's flight numbers (`NPC.cs:19772-19817`, sink `:19780`): the over-player sink
 /// `0.2 * (num + 1) / 2` and the horizontal cap `num7 = 3 (+1 damaged,
 /// +1 half, +1 quarter) * (num + 1) / 2`. The v1 hardcoded num = 1.
 pub fn body_flight_sink(num: f32) -> f32 {
     0.2 * (num + 1.0) / 2.0
 }
 
-/// The flight's horizontal speed cap (`NPC.cs:19742-19755`).
+/// The flight's horizontal speed cap (`NPC.cs:19793-19806`).
 pub fn body_flight_cap(hp: i32, max_hp: i32, num: f32) -> f32 {
     let mut num7 = 3.0;
     if hp < max_hp {
@@ -128,7 +128,7 @@ pub fn body_flight_cap(hp: i32, max_hp: i32, num: f32) -> f32 {
     num7 * (num + 1.0) / 2.0
 }
 
-/// The attached head's tether (`NPC.cs:31146-31164`): the target is the
+/// The attached head's tether (`NPC.cs:31406-31425`): the target is the
 /// body's centre offset by `(-3 * scale, -57 * scale)`; inside 100 px the
 /// velocity is the RAW delta (a one-tick snap) with rotation 0; beyond it
 /// the velocity normalises to 100 and `rotation = velocity.X * 0.1`.
@@ -155,7 +155,7 @@ pub fn head_tether_velocity(
     }
 }
 
-/// The fists' tether anchor (`NPC.cs:19258-19259`): `body.Center +
+/// The fists' tether anchor (`NPC.cs:19307-19308`): `body.Center +
 /// body.velocity + (0, -9 * scale)`, then X += (-84 (type 247, the LEFT
 /// fist) / +78 (type 248)) * scale. The v1 folded only `velocity.X` — the
 /// Y term was missing (the World now carries `golem_vy`).
@@ -172,7 +172,7 @@ pub fn fist_anchor(
     (x, y)
 }
 
-/// The fist's follow speed (`NPC.cs:19265-19282`): the base 14, +3 under
+/// The fist's follow speed (`NPC.cs:19314-19331`): the base 14, +3 under
 /// the own half, +3 under the own quarter, +8 while the body is damaged,
 /// `*= (num + 3) / 4`, capped at 32.
 pub fn fist_follow_speed(hp: i32, max_hp: i32, body_damaged: bool, num: f32) -> f32 {
@@ -190,7 +190,7 @@ pub fn fist_follow_speed(hp: i32, max_hp: i32, body_damaged: bool, num: f32) -> 
     num3.min(32.0)
 }
 
-/// The fist's in-contact cadence step (`NPC.cs:19291-19304`): `num`, +num
+/// The fist's in-contact cadence step (`NPC.cs:19340-19353`): `num`, +num
 /// under the own half, +num under the own quarter, +10*num while the body
 /// is damaged. R23 G2: the C# adds each tier to `ai[1]` SEQUENTIALLY —
 /// the fn takes the cadence accumulator and returns it updated.
@@ -209,7 +209,7 @@ pub fn fist_contact_step(cadence: f32, hp: i32, max_hp: i32, body_damaged: bool,
     ai1
 }
 
-/// The fist's dash speed (`NPC.cs:19361-19378`): the base 12, +4 under the
+/// The fist's dash speed (`NPC.cs:19410-19427`): the base 12, +4 under the
 /// own half, +4 under the own quarter, +10 while the body is damaged,
 /// `*= (num + 3) / 4`, capped at 48.
 pub fn fist_dash_speed(hp: i32, max_hp: i32, body_damaged: bool, num: f32) -> f32 {
@@ -227,7 +227,7 @@ pub fn fist_dash_speed(hp: i32, max_hp: i32, body_damaged: bool, num: f32) -> f3
     num6.min(48.0)
 }
 
-/// The free head's hover approach (`NPC.cs:31378-31417`): the desired
+/// The free head's hover approach (`NPC.cs:31643-31683`): the desired
 /// velocity aims at `player.Center - (0, 300)` normalised to 7; each axis
 /// steps toward it by 0.05, with the DOUBLE add on a sign cross. The v1
 /// added `aim * 0.05` directly (a spring, not the C#'s converge) and
@@ -272,7 +272,7 @@ pub fn free_head_hover_velocity(
     (vx, vy)
 }
 
-/// The free head's fireball cadence step (`NPC.cs:31418-31435`):
+/// The free head's fireball cadence step (`NPC.cs:31684-31701`):
 /// `num716 = (num + 4) / 5`, extra adds while the BODY's life is under
 /// 80 %, 60 %, 20 % and 10 % (the double comparisons). The v1 carried
 /// only the 10 % tier. R23 G2: the C# adds each tier to `ai[1]`
@@ -283,7 +283,7 @@ pub fn free_head_fireball_step(cadence: f32, num: f32, body_hp: i32, body_max_hp
     let step = (num + 4.0) / 5.0;
     let mut ai1 = cadence;
     ai1 += step;
-    // W1-6: the C# compares in DOUBLE (`:31420-31434`,
+    // W1-6: the C# compares in DOUBLE (`:31686-31701`,
     // `(double)life < (double)lifeMax * 0.8` …) — f64 here, not f32.
     let (life, max) = (body_hp as f64, body_max_hp as f64);
     if life < max * 0.8 {
@@ -301,11 +301,11 @@ pub fn free_head_fireball_step(cadence: f32, num: f32, body_hp: i32, body_max_hp
     ai1
 }
 
-/// The free head's eye-beam cadence step (`NPC.cs:31467-31505`): `num`,
+/// The free head's eye-beam cadence step (`NPC.cs:31734-31772`): `num`,
 /// extra adds while the BODY's life is under `lifeMax / 1.25` and
 /// `/ 1.5` (DOUBLE divisions) then `/ 2`, `/ 3`, `/ 4`, `/ 5`, `/ 6`
 /// (INTEGER divisions), and `+= num * 10` while the BODY cannot hit the
-/// player (`flag54`, `:31497-31505`). The v1 ran a flat +1. R23 G2: the
+/// player (`flag55`, `:31764-31772`). The v1 ran a flat +1. R23 G2: the
 /// C# adds each tier to `ai[2]` SEQUENTIALLY (`this.ai[2] += num725`
 /// eight times + the flag54 `+= num725 * 10f`, each a rounded f32 add)
 /// — the fn takes the cadence accumulator and returns it updated, NOT
@@ -319,8 +319,8 @@ pub fn free_head_barrage_step(
 ) -> f32 {
     let mut ai2 = cadence;
     ai2 += num;
-    // W1-6: the /1.25 and /1.5 tiers compare in DOUBLE (`:31469-31475`);
-    // the /2../6 tiers below stay INTEGER (`:31477-31491`).
+    // W1-6: the /1.25 and /1.5 tiers compare in DOUBLE (`:31736-31743`);
+    // the /2../6 tiers below stay INTEGER (`:31744-31763`).
     let (life, max) = (body_hp as f64, body_max_hp as f64);
     if life < max / 1.25 {
         ai2 += num;
@@ -349,15 +349,15 @@ pub fn free_head_barrage_step(
     ai2
 }
 
-/// The free head's per-beam damage/speed tiers (`NPC.cs:31521-31548`):
+/// The free head's per-beam damage/speed tiers (`NPC.cs:31788-31824`):
 /// the base 24 dmg / 11 speed, +1 dmg / +0.25 speed at each of the BODY's
 /// 50/40/30/20/10 % thresholds; while the body's line is blocked
-/// (`flag54`) the damage truncates `(int)(dmg * 1.5)` and the speed
-/// `*= 2.5` (`:31551-31554`).
+/// (`flag55`) the damage truncates `(int)(dmg * 1.5)` and the speed
+/// `*= 2.5` (`:31818-31824`).
 pub fn free_head_beam_tier(body_hp: i32, body_max_hp: i32, body_line_blocked: bool) -> (i32, f32) {
     let mut dmg = 24;
     let mut speed = 11.0f32;
-    // W1-6: the C# tier compares are DOUBLE (`:31524-31547`,
+    // W1-6: the C# tier compares are DOUBLE (`:31791-31815`,
     // `(double)life < (double)lifeMax * 0.5` …) — f64 here, not f32.
     let (life, max) = (body_hp as f64, body_max_hp as f64);
     for threshold in [0.5, 0.4, 0.3, 0.2, 0.1] {
@@ -367,15 +367,15 @@ pub fn free_head_beam_tier(body_hp: i32, body_max_hp: i32, body_line_blocked: bo
         }
     }
     if body_line_blocked {
-        // `:31553`: `(int)((double)num728 * 1.5)` — the double multiply.
+        // `:31820`: `(int)((double)num773 * 1.5)` — the double multiply.
         dmg = (dmg as f64 * 1.5) as i32;
         speed *= 2.5;
     }
     (dmg, speed)
 }
 
-/// The attached head's fireball cadence step (`NPC.cs:31174-31187`
-/// phase 0 / `:31225-31234` phase 1): phase 0 is `1` base plus the
+/// The attached head's fireball cadence step (`NPC.cs:31437-31448`
+/// phase 0 / `:31487-31496` phase 1): phase 0 is `1` base plus the
 /// balance extras — `2 * (num - 1) / 3` inside the mouth window
 /// (`ai[1] < 20 || > 280`), `(num - 1) / 2` outside; phase 1 is
 /// `num688 = (num + 3) / 4` with the extra adds at the OWN 40 % / 20 %
@@ -414,7 +414,7 @@ pub fn head_fireball_step(
     }
 }
 
-/// The attached head's beam cadence step (`NPC.cs:31261-31277`):
+/// The attached head's beam cadence step (`NPC.cs:31524-31540`):
 /// `num688 = (num + 3) / 4` base with the extra adds at the OWN
 /// `lifeMax / 3`, `/ 4`, `/ 5` INTEGER tiers and the flat `+4` while
 /// the head cannot hit the player. The v1 hardcoded the base 1.
@@ -439,7 +439,7 @@ pub fn head_beam_step(cadence: f32, num: f32, hp: i32, max_hp: i32, head_line_bl
     ai2
 }
 
-/// The fist's state-3 free-flight hover (`NPC.cs:19451-19501`): the
+/// The fist's state-3 free-flight hover (`NPC.cs:19508-19553`): the
 /// desired velocity aims at the player's centre normalised to 12; each
 /// axis steps toward it by 0.4 with the TRIPLE add on a sign cross
 /// (`num10 * 2f` extra). No writer of `ai[0] = 3` exists in this
@@ -585,7 +585,7 @@ pub fn dead_part_smoke(
     }
 }
 
-/// W4-d52 — `Utils.NextVector2Circular` (`Utils.cs:1266-1269`): the unit
+/// W4-d52 — `Utils.NextVector2Circular` (`Utils.cs:1293-1296`): the unit
 /// draw (one `NextFloat`, `ToRotationVector2`'s double cos/sin) THEN a
 /// second `NextFloat` radius scale (the `npc_ai_empress` port's shape).
 fn next_vector2_circular(rng: &mut UnifiedRandom, half_w: f32, half_h: f32) -> (f32, f32) {
@@ -637,11 +637,11 @@ pub fn fist_windup_dust(
     d.no_gravity = true;
 }
 
-/// W4-d52 — the fist's dash trail (`NPC.cs:19417-19422`, site 19421):
+/// W4-d52 — the fist's dash trail (`NPC.cs:19467-19472`, site 19471):
 /// the `Next(2) == 0` gate EVERY dash tick (the draw runs even when the
 /// gate fails), then v7 = velocity * 0.5, v8 = Circular(20, 20),
 /// `NewDustPerfect(Center + v7 + v8, 306, v7, 0, Main.OurFavoriteColor)`
-/// with scale 2. `OurFavoriteColor = (255, 231, 69)` (`Main.cs:66748`).
+/// with scale 2. `OurFavoriteColor = (255, 231, 69)` (`Main.cs:892`).
 pub fn fist_dash_dust(
     center: (f32, f32),
     velocity: (f32, f32),
@@ -650,7 +650,7 @@ pub fn fist_dash_dust(
     ctx: &tr_core::particles::SpawnCtx,
     world: &World,
 ) {
-    // `:19417` — the gate draw, unconditional.
+    // `:19467` — the gate draw, unconditional.
     if rng.next_max(2) != 0 {
         return;
     }
@@ -668,19 +668,19 @@ pub fn fist_dash_dust(
         tr_core::particles::Color::new(255, 231, 69, 255),
         1.0,
     );
-    // `:19421` — `.scale = 2f` (sentinel included).
+    // `:19471` — `.scale = 2f` (sentinel included).
     dust.slot_mut(idx).scale = 2.0;
 }
 
-/// W4-d52 — the body's slam-landing dust + gore row (`NPC.cs:19710-19719`,
-/// site 19714): for `l` from `(int)x - 20` to `(int)x + width + 40` step
+/// W4-d52 — the body's slam-landing dust + gore row (`NPC.cs:19759-19770`,
+/// site 19765): for `l` from `(int)x - 20` to `(int)x + width + 40` step
 /// 20, four type-31 puffs at `(x - 20, y + height)`, box `(width + 20, 4)`,
-/// alpha 100 scale 1.5, each `velocity *= 0.2`; then one gore whose TYPE
-/// argument draws `Next(61, 64)` and whose `NewGore` body draws the
-/// velocity kicks (`Gore.cs:1327-1328`: Y `Next(10,31)` then X
-/// `Next(-20,21)`). The gore VISUAL is the d55 task's — only its three
-/// draws stay on the stream (the plantera gore-burst precedent). Types
-/// 61-63 are `SafeGore`, so the ChildSafety arm draws nothing.
+/// alpha 100 scale 1.5, each `velocity *= 0.2`; then one gore at
+/// `(l - 20, y + height - 8)` whose TYPE argument draws `Next(61, 64)` and
+/// whose `GorePool::new_gore` body draws the velocity kicks
+/// (`Gore.cs:1401-1402`: Y `Next(10,31)` then X `Next(-20,21)`), then
+/// `velocity *= 0.4f` (`:19769`). Types 61-63 are `SafeGore`, so the
+/// ChildSafety arm draws nothing.
 pub fn body_landing_burst(
     x: f32,
     y: f32,
@@ -689,24 +689,33 @@ pub fn body_landing_burst(
     rng: &mut UnifiedRandom,
     dust: &mut tr_core::particles::DustPool,
     ctx: &tr_core::particles::SpawnCtx,
+    gore: &mut tr_core::gore::GorePool,
     world: &World,
 ) {
     use tr_core::particles::Color;
     let pos = glam::Vec2::new(x - 20.0, y + height);
     let mut l = x as i32 - 20;
     while l < x as i32 + width + 40 {
-        // `:19712-19716` — the four type-31 puffs.
+        // `:19763-19767` — the four type-31 puffs.
         for _ in 0..4 {
             let idx = dust.new_dust(
                 rng, ctx, world, pos, width + 20, 4, 31, 0.0, 0.0, 100, Color::default(), 1.5,
             );
             dust.slot_mut(idx).velocity *= 0.2;
         }
-        // `:19717-19718` — the gore: the type-argument draw, then the
-        // NewGore-internal velocity kicks (stream-only, d55 owns the visual).
-        let _gore_type = rng.next_range(61, 64);
-        let _kick_y = rng.next_range(10, 31) as f32 * 0.1;
-        let _kick_x = rng.next_range(-20, 21) as f32 * 0.1;
+        // `:19768-19769` — the gore: the type argument draw, then
+        // `NewGore`'s two velocity kicks inside `new_gore` (`Gore.cs:1401-1402`),
+        // then the C# `Main.gore[num6].velocity *= 0.4f`.
+        let gore_type = rng.next_range(61, 64);
+        let idx = gore.new_gore(
+            rng,
+            world,
+            glam::Vec2::new(l as f32 - 20.0, y + height - 8.0),
+            glam::Vec2::ZERO,
+            gore_type,
+            1.0,
+        );
+        gore.slot_mut(idx).velocity *= 0.4;
         l += 20;
     }
 }
@@ -788,21 +797,21 @@ mod tests {
 
     #[test]
     fn s1_d_3_golem_the_enrage_gate_doubles_outside_the_temple() {
-        // `NPC.cs:19513-19516`: outside BOTH zones -> x2 even below the
+        // `NPC.cs:19564-19567`: outside BOTH zones -> x2 even below the
         // surface; inside the temple (or the jungle) below the surface
         // -> the solo 1; above the surface -> x2 even in the temple.
         assert_eq!(enrage_balance(false, 2.0, false, false, 1600.0, 800.0), 2.0);
         assert_eq!(enrage_balance(false, 2.0, true, false, 1600.0, 800.0), 1.0);
         assert_eq!(enrage_balance(false, 2.0, false, true, 1600.0, 800.0), 1.0);
         assert_eq!(enrage_balance(false, 2.0, true, true, 700.0, 800.0), 2.0);
-        // The getGood bonuses: +2 body (`:19511`), +3 parts (`:31134`).
+        // The getGood bonuses: +2 body (`:19562`), +3 parts (`:31394`).
         assert_eq!(enrage_balance(true, 2.0, true, false, 1600.0, 800.0), 3.0);
         assert_eq!(enrage_balance(true, 3.0, true, false, 1600.0, 800.0), 4.0);
     }
 
     #[test]
     fn s1_d_3_golem_the_charge_ladder_counts_the_dead_parts() {
-        // `NPC.cs:19643-19676`: full hp, all parts alive, windup positive
+        // `NPC.cs:19694-19726`: full hp, all parts alive, windup positive
         // -> the bare 1. All three parts dead -> 1 + 2 + 2 + 2 = 7.
         assert_eq!(body_charge_rate(true, true, true, true, 15000, 15000, 1.0, false), 1.0);
         assert_eq!(body_charge_rate(true, false, false, false, 15000, 15000, 1.0, false), 7.0);
@@ -810,13 +819,13 @@ mod tests {
         assert_eq!(body_charge_rate(true, false, false, false, 4000, 15000, 2.0, false), 40.0);
         // The windup at/below zero keeps the base 1 (`ai[1] > 0f` gate).
         assert_eq!(body_charge_rate(false, false, false, false, 4000, 15000, 2.0, false), 1.0);
-        // The getGood +100 lands AFTER the num multiply (`:19670-19674`).
+        // The getGood +100 lands AFTER the num multiply (`:19722-19725`).
         assert_eq!(body_charge_rate(true, true, true, true, 15000, 15000, 2.0, true), 102.0);
     }
 
     #[test]
     fn s1_d_3_golem_the_slam_launch_scales_with_the_balance() {
-        // `NPC.cs:19687-19698`: healthy -12.1; damaged solo
+        // `NPC.cs:19737-19749`: healthy -12.1; damaged solo
         // -12.1 * 10 / 10 = -12.1; enraged -12.1 * 11 / 10 = -13.31;
         // the -19.1 floor binds at num >= ~6.78.
         assert_eq!(body_slam_vy(15000, 15000, 2.0), -12.1);
@@ -827,7 +836,7 @@ mod tests {
 
     #[test]
     fn s1_d_3_golem_the_flight_caps_take_the_balance_factor() {
-        // `NPC.cs:19729` / `:19742-19755`: solo sink 0.2, enraged 0.3;
+        // `NPC.cs:19780` / `:19793-19806`: solo sink 0.2, enraged 0.3;
         // the healthy solo cap 3, the damaged-under-quarter enraged cap
         // (3+1+1+1) * 3 / 2 = 9.
         assert!((body_flight_sink(1.0) - 0.2).abs() < 1e-6);
@@ -838,7 +847,7 @@ mod tests {
 
     #[test]
     fn s1_d_3_golem_the_head_tether_snaps_inside_the_hundred() {
-        // `NPC.cs:31146-31164`: the target is body - (3, 57). A head 50 px
+        // `NPC.cs:31406-31425`: the target is body - (3, 57). A head 50 px
         // left of the target snaps with the raw delta and rotation 0.
         let (vx, vy, rot) = head_tether_velocity(1547.0, 1543.0, 1600.0, 1600.0, 1.0);
         assert!((vx - 50.0).abs() < 1e-4);
@@ -852,7 +861,7 @@ mod tests {
 
     #[test]
     fn s1_d_3_golem_the_fist_anchor_folds_the_full_body_velocity() {
-        // `NPC.cs:19258-19259`: Center + velocity + (0, -9), X -84 (247)
+        // `NPC.cs:19307-19308`: Center + velocity + (0, -9), X -84 (247)
         // or +78 (248). The v1 dropped the velocity.Y term.
         let (lx, ly) = fist_anchor(1600.0, 1600.0, 4.0, -12.1, true, 1.0);
         assert!((lx - (1600.0 + 4.0 - 84.0)).abs() < 1e-4);
@@ -863,7 +872,7 @@ mod tests {
 
     #[test]
     fn s1_d_3_golem_the_fist_speeds_take_the_balance_factor() {
-        // `NPC.cs:19265-19282` / `:19291-19304` / `:19361-19378`: solo
+        // `NPC.cs:19314-19331` / `:19340-19353` / `:19410-19427`: solo
         // (num 1) the factor (1+3)/4 = 1 keeps the v1 numbers; the
         // enraged num 2 scales by 5/4 and the caps still bind.
         assert_eq!(fist_follow_speed(10000, 10000, false, 1.0), 14.0);
@@ -879,7 +888,7 @@ mod tests {
 
     #[test]
     fn s1_d_3_golem_the_free_head_hover_converges_with_the_sign_double() {
-        // `NPC.cs:31378-31417`: the desired velocity is 7 toward
+        // `NPC.cs:31643-31683`: the desired velocity is 7 toward
         // (player - (0, 300)). Standing still directly under the target
         // column: dx 0, dy -7 -> vy steps -0.05; a sign cross doubles.
         let (vx, vy) = free_head_hover_velocity(0.0, 0.0, 1600.0, 1600.0, 1600.0, 1600.0);
@@ -887,7 +896,7 @@ mod tests {
         assert!((vy - -0.05).abs() < 1e-6);
         // Moving down (+0.02) while the aim is up: -0.05 once = -0.03 —
         // the sign-cross double fires only while vy is STILL positive
-        // after the step (`:31409`), and 0.02 - 0.05 already crossed.
+        // after the step (`:31676-31682`), and 0.02 - 0.05 already crossed.
         let (_, vy2) = free_head_hover_velocity(0.0, 0.02, 1600.0, 1600.0, 1600.0, 1600.0);
         assert!((vy2 - -0.03).abs() < 1e-6);
         // The true sign-cross double: +0.08 - 0.05 = +0.03 still > 0
@@ -1270,13 +1279,14 @@ mod tests {
         assert_eq!(d.color, tr_core::particles::Color::new(255, 231, 69, 255));
     }
 
-    /// `NPC.cs:19710-19718` — the landing row: for a 100-wide body the
-    /// column walk `(int)x-20 .. (int)x+width+40` step 20 runs 8 columns;
-    /// each draws 4 type-31 blocks (box width+20 x 4, the height clamps
-    /// to 5) + the gore's three rolls (`Next(61,64)` type, the
-    /// `Gore.cs:1327-1328` Y/X kicks — 61-63 are SafeGore, no ChildSafety
-    /// draws). The mirror replays the whole row; the puffs' velocity is
-    /// the block roll * 0.2.
+    /// `NPC.cs:19759-19770` — the landing row (`:19761-19770`): for a
+    /// 100-wide body the column walk `(int)x-20 .. (int)x+width+40` step 20
+    /// runs 8 columns; each draws 4 type-31 blocks (box width+20 x 4, the
+    /// height clamps to 5) + one gore at `(l - 20, y + height - 8)` whose
+    /// type draws `Next(61, 64)` and whose `GorePool::new_gore` body draws
+    /// the `Gore.cs:1401-1402` Y/X kicks (61-63 are SafeGore, no
+    /// ChildSafety draws), then `velocity *= 0.4f` (`:19769`). The mirror
+    /// replays the whole row; the puffs' velocity is the block roll * 0.2.
     #[test]
     fn w4_d52_body_landing_burst_draws_match_the_oracle() {
         let w = World::new("t".into(), 200, 200);
@@ -1284,7 +1294,8 @@ mod tests {
         let mut rng = UnifiedRandom::new(52);
         let mut probe = UnifiedRandom::new(52);
         let mut dust = tr_core::particles::DustPool::new();
-        body_landing_burst(1600.0, 1600.0, 100, 40.0, &mut rng, &mut dust, &ctx, &w);
+        let mut gore = tr_core::gore::GorePool::new();
+        body_landing_burst(1600.0, 1600.0, 100, 40.0, &mut rng, &mut dust, &ctx, &mut gore, &w);
         let mut cols = 0;
         let mut l = 1600 - 20;
         while l < 1600 + 100 + 40 {
@@ -1300,8 +1311,28 @@ mod tests {
         assert_eq!(cols, 8, "the 100-wide body's column count");
         assert_eq!(rng.peek(), probe.peek(), "landing stream");
         assert_eq!(dust.slots().iter().filter(|s| s.active).count(), 32);
+        // One gore per column (`:19768-19769`): 8 live gores, the first
+        // at `(l - 20 = 1580, y + height - 8 = 1632)` with the type draw
+        // and the NewGore kicks * 0.4.
+        assert_eq!(
+            gore.slots().iter().filter(|g| g.active).count(),
+            8,
+            "one gore per 20-px column"
+        );
+        let mut probe3 = UnifiedRandom::new(52);
+        for _ in 0..4 {
+            new_dust_draws(&mut probe3, 31, 120, 4);
+        }
+        let g_type = probe3.next_range(61, 64);
+        let g_ky = probe3.next_range(10, 31) as f32 * 0.1;
+        let g_kx = probe3.next_range(-20, 21) as f32 * 0.1;
+        let g = gore.slot(0);
+        assert_eq!(g.gore_type, g_type);
+        assert_eq!((g.position.x, g.position.y), (1580.0, 1600.0 + 40.0 - 8.0));
+        assert!((g.velocity.x - g_kx * 0.4).abs() < 1e-5);
+        assert!((g.velocity.y - (-g_ky * 0.4)).abs() < 1e-5);
         // The first puff's fields: the block rolls replayed, velocity
-        // scaled 0.2 (`:19715`), alpha 100, scale 1.5 x the block roll.
+        // scaled 0.2 (`:19766`), alpha 100, scale 1.5 x the block roll.
         let mut probe2 = UnifiedRandom::new(52);
         let px = 1600.0 - 20.0 + probe2.next_max(116) as f32 + 4.0;
         let py = 1600.0 + 40.0 + probe2.next_max(1) as f32 + 4.0;

@@ -257,7 +257,6 @@ pub(crate) fn danger_flee(
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     //! Witnesses for the shared `AI_007_TownEntities` danger scan / response

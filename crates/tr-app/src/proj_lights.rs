@@ -80,7 +80,8 @@
 //! * The per-tick `light` writers outside `ProjLight`: the aiStyle-24 shard
 //!   (`:25953`) is live (`projectile.rs::ai_crystal_storm`); the aiStyle-5
 //!   writer (`:24247-24257` — kind 92 `light = 0.9f`, live in
-//!   `special_arrows.rs`; 12/955 have no row) and the
+//!   `special_arrows.rs`; 12/955 ride their rowed `set_defaults_light`
+//!   arms) and the
 //!   FlameArrow's water transform (`:16822-16826` — `TransformType(1)` +
 //!   `light = 0f`, the projectile-water work) are dropped with their
 //!   systems. Until the transform lands, a wet FlameArrow keeps its light

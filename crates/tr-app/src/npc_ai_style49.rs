@@ -1,7 +1,7 @@
 //! S1-D-3 (aiStyle-49) — the Angry Nimbus' machine: `NPC.AI()`'s
-//! `else if (this.aiStyle == 49)` arm (`NPC.cs:31587-31650`), the ONLY
-//! user of the style in the C# (`SetDefaults` case 250, `NPC.cs:12225`;
-//! `NPCID.AngryNimbus = 250`, `NPCID.cs:11177`). The cloud hovers 200 px
+//! `else if (this.aiStyle == 49)` arm (`NPC.cs:31858-31922`), the ONLY
+//! user of the style in the C# (`SetDefaults` case 250, `NPC.cs:12261-12274`;
+//! `NPCID.AngryNimbus = 250`, `NPCID.cs:11571`). The cloud hovers 200 px
 //! ABOVE the player's centre (speed 4, accel 0.25 with the sign-reversal
 //! double-add), and while it horizontally spans the player, floats
 //! strictly above them and has a clear sight line, `ai[0]` counts up;
@@ -10,70 +10,69 @@
 //!
 //! **WIRED by S1-D-3-wire-smallkinds (2026-11-19).** `NpcKind::AngryNimbus`
 //! (protocol id 250, vanilla type 250) now carries `ai_style() == 49`
-//! (`NPC.cs:12225`) and the kind-table rows landed in `npc/data.rs`. Live
+//! (`NPC.cs:12261-12274`) and the kind-table rows landed in `npc/data.rs`. Live
 //! call sites:
 //! * [`nimbus_step`] — `update_rng`'s `match self.kind.ai_style()` axis
 //!   (`npc.rs`), the `49 =>` arm: the AI plus the generic movement tail
-//!   (`Collision_MoveNormal`, `NPC.cs:92723-92726` — type 250 is not in
-//!   `ApplyTileCollision`'s special list `:92612-92627` — +
-//!   `Collision_MoveWhileDry`, `:92591-92607`). The 250 defaults set
+//!   (`Collision_MoveNormal`, `NPC.cs:94006-94009` — type 250 is not in
+//!   `ApplyTileCollision`'s special list `:93895-93910` — +
+//!   `Collision_MoveWhileDry`, `:93874-93891`). The 250 defaults set
 //!   `noGravity` ONLY — `noTileCollide` stays false, so the cloud DOES
 //!   collide with tiles (it rests on ceilings; it never falls).
 //! * [`angry_nimbus_ai`] — called by `nimbus_step` (the pure AI half).
 //! * [`nimbus_find_frame`] — the kind's `find_frame` row (`npc.rs`):
-//!   `FindFrame`'s `case 250` (`NPC.cs:72884-72897`, shared with 264/268),
+//!   `FindFrame`'s `case 250` (`NPC.cs:73832-73846`, shared with 264/268),
 //!   the frame advances every 6 ticks over the 4-frame sheet
-//!   (`Main.npcFrameCount[250] = 4`, `Main.cs:67082`, row `:67109` index 250).
+//!   (`Main.npcFrameCount[250] = 4`, `Main.cs:2047`, row `:2074` index 250).
 //! The rain shot rides `Npc::wants_hostile_shot`, drained by
 //! `world_sim/npcs.rs` into the projectile pool.
 //!
 //! ## RNG order (by construction)
 //!
 //! The arm's ONLY `Main.rand` draw is the shot's x pick
-//! (`Main.rand.Next(base.width - 20)`, `NPC.cs:31646`) — ONE `Next(14)`
+//! (`Main.rand.Next(base.width - 20)`, `NPC.cs:31917`) — ONE `Next(14)`
 //! per 9th qualifying tick, drawn AFTER `ai[0]` resets to 0 and BEFORE
 //! the `Projectile.NewProjectile` call. `TargetClosest`
-//! (`NPC.cs:77652-77781`) is a deterministic scan with no `Next`. So the
+//! (`NPC.cs:78605-78737`) is a deterministic scan with no `Next`. So the
 //! machine takes the caller's stream and consumes exactly one `next_max`
 //! per shot — witnessed by
 //! `s1_d_3_s49_the_stream_advances_once_per_shot`.
 //!
 //! Deliberate stand-ins (recorded in docs/ANALYSIS.md "The Angry Nimbus'
 //! aiStyle-49 machine"):
-//! * `Main.netMode != 1` (`NPC.cs:31640`) folds to the host path (the
+//! * `Main.netMode != 1` (`NPC.cs:31911`) folds to the host path (the
 //!   port is single-player/host) — the rain gate always passes.
 //! * The shot rides the plain `Npc::wants_hostile_shot` request list
-//!   (the C# call passes no `ai0`/`ai1`, `NPC.cs:31647`); the drain
+//!   (the C# call passes no `ai0`/`ai1`, `NPC.cs:31919`); the drain
 //!   (`world_sim/npcs.rs`) spawns it with knockback 0. The 264
 //!   `SetDefaults` row (`Projectile.cs:3491-3502`: 4×40, aiStyle 45,
 //!   hostile, penetrate −1, timeLeft 120, scale 1.1, extraUpdates 1,
 //!   ignoreWater) and the projectile aiStyle-45 arm are M4-PROJ work.
-//! * The wet/slope/conveyor collision halves (`NPC.cs:92545-92562`,
-//!   `:92574-92578`) are unported engine layers; `nimbus_step` ports the
-//!   dry, no-slope path only. The platform fall-through decision
-//!   (`Collision_DecideFallThroughPlatforms`, `:92537`) DOES include the
-//!   aiStyle-49 row (`:92952-92955` — `fall = true`): the cloud drops
+//! * The wet/slope/conveyor collision halves (`NPC.cs:94068-94088`,
+//!   `:93851-93862`) are the shared collision layer; `nimbus_step` ports
+//!   the dry/wet move and the slope pass. The platform fall-through decision
+//!   (`Collision_DecideFallThroughPlatforms`, call `:93820`, method `:94200-94238`) DOES include the
+//!   aiStyle-49 row (`:94235-94238` — `fall = true`): the cloud drops
 //!   through platforms — `nimbus_step` passes it as BOTH `fallThrough`
-//!   and `fall2` (`:92725`) into the shared `TileCollision` port.
-//! * The thunder ambient roll (`NPC.cs:90111-90113`: `Next(700) == 0`
+//!   and `fall2` (`:93827`) into the shared `TileCollision` port.
+//! * The thunder ambient roll (`NPC.cs:91375-91378`: `Next(700) == 0`
 //!   then `Next(41, 44)`) is `UpdateNPC`'s sound layer — LANDED by W4-f2
-//!   (`ambient_sound::idle_sounds` arm 9, wired pre-machine at `:90422`);
+//!   (`ambient_sound::idle_sounds` arm 9, wired pre-machine at `:91656`);
 //!   it draws BEFORE the AI arm each tick (the wiring witness
 //!   `w4_f2_the_nimbus_idle_roll_rides_the_stream_before_the_ai`). The
 //!   `HitEffect` dust/gore rows (`:88959-88979`, cloud puff 54) are the
 //!   dust-layer skip (the S1-D-3e/f precedent).
 #![allow(dead_code)] // WIRED by S1-D-3-wire-smallkinds (axis 49 → nimbus_step); the defaults row + witnesses stay as the audit cross-check
 
-use crate::npc::Npc;
-use crate::npc_target::TargetCandidate;
+use crate::npc::{Npc, NpcKind};
 use crate::player::Player;
 use tr_core::{UnifiedRandom, World};
 
-/// `SetDefaults` case 250 (`NPC.cs:12221-12233`): 34×26, aiStyle 49,
+/// `SetDefaults` case 250 (`NPC.cs:12261-12274`): 34×26, aiStyle 49,
 /// dmg 50, def 24, 300 HP, kb 0.3, value 300 copper (3 silver —
-/// `this.value = 300f`, `:12232`); HitSound NPCHit30 / DeathSound
-/// NPCDeath33 (`:12229-12230`). `noGravity` is set by the AI arm every
-/// tick (`:31589`), NOT by the defaults row.
+/// `this.value = 300f`, `:12272`); HitSound NPCHit30 / DeathSound
+/// NPCDeath33 (`:12269-12270`). `noGravity` is set by the AI arm every
+/// tick (`:31860`), NOT by the defaults row.
 pub const ANGRY_NIMBUS: NimbusDefaults = NimbusDefaults {
     width: 34.0,
     height: 26.0,
@@ -97,66 +96,53 @@ pub struct NimbusDefaults {
     pub defense: i32,
     pub life_max: i32,
     pub knock_back_resist: f32,
-    /// `NPC.value` in copper — the literal `300f` (`NPC.cs:12232`).
+    /// `NPC.value` in copper — the literal `300f` (`NPC.cs:12272`).
     pub value: f32,
 }
 
-/// `Main.npcFrameCount[250] = 4` — the initializer `Main.cs:67082`:
-/// ten entries per row starting at `:67084` (ids 0-9), so `:67109`
+/// `Main.npcFrameCount[250] = 4` — the initializer `Main.cs:2047`:
+/// ten entries per row starting at `:2049` (ids 0-9), so `:2074`
 /// covers ids 250-259 (`4, 3, 5, 3, 3, 3, 4, 5, 6, 4`) — index 250 is
 /// its first entry, 4.
 pub const NIMBUS_FRAME_COUNT: u32 = 4;
 
-/// `NPC.TargetClosest()` (`NPC.cs:31590`) through the shared selection
-/// (`npc_target.rs`, `NPC.cs:77652-77781`) — the single session player
-/// as slot 0, the stock aggro/no-aggro/tank values (the S1-D-3p
-/// convention; the zombie's inline candidate, `npc.rs::update_zombie`).
-/// RNG-free (`:77652-77781` has no `Next`).
+/// `NPC.TargetClosest()` (`NPC.cs:31861`) through the shared selection
+/// (`npc_target.rs`, `NPC.cs:78605-78737`) — the single session player
+/// as slot 0, the live aggro/no-aggro/tank candidate (the S1-D-3p
+/// convention, `npc_target.rs::session_candidate_for`).
+/// RNG-free (`:78605-78737` has no `Next`).
 fn target_closest(npc: &mut Npc, world: &World, player: &Player) {
-    let cand = TargetCandidate {
-        active: true,
-        dead: player.dead,
-        // The port has no hardcore ghosts (`Player.ghost`).
-        ghost: false,
-        x: player.x,
-        y: player.y,
-        // A04/s107-2 — the live instance box (the C# `SetTargetTracking
-        // Values` reads `Main.player[target].width/height`, `NPC.cs:
-        // 78667-78678`); a mount resizes it, so the constants were wrong.
-        width: player.width as i32,
-        height: player.height as i32,
-        aggro: 0,
-        item_animation: player.frame_inputs.swing_anim as i32,
-        npc_type_no_aggro: false,
-        tank_pet: None,
-    };
+    // The shared wiring convention (`npc_target.rs::session_candidate_for`):
+    // live `Player.aggro`, `FrameInputs::swing_active` (`itemAnimation > 0`)
+    // and `npcTypeNoAggro[250]` (`NPC.cs:78694`, `:78703`).
+    let cand = crate::npc_target::session_candidate_for(player, NpcKind::AngryNimbus);
     // The `EverLastingTicker` stamp's only reader is the unported
     // target-line fade — 0 until the caller migration (S1-D-3p).
     crate::npc_target::target_closest(npc, world, &[cand], true, 49, 0);
 }
 
-/// One fixed step of the aiStyle-49 arm (`NPC.cs:31587-31650`). The
+/// One fixed step of the aiStyle-49 arm (`NPC.cs:31858-31922`). The
 /// caller's stream is `Main.rand`: exactly one `Next(width - 20)` draw
-/// per fired shot (`:31646`), zero otherwise. The shot is pushed onto
+/// per fired shot (`:31917`), zero otherwise. The shot is pushed onto
 /// `Npc::wants_hostile_shot` as `(264, x, y, 0f, 5f, 20)` — the C#'s
-/// `Projectile.NewProjectile` int-truncated spawn point (`:31646-31647`).
+/// `Projectile.NewProjectile` int-truncated spawn point (`:31917-31919`).
 pub fn angry_nimbus_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut UnifiedRandom) {
-    // `:31589` — noGravity is latched EVERY tick inside the arm. The
+    // `:31860` — noGravity is latched EVERY tick inside the arm. The
     // port carries no noGravity field (the integration choice is the
     // wiring's `nimbus_step`); nothing to write here.
-    // `:31590` — TargetClosest every tick, before the aim.
+    // `:31861` — TargetClosest every tick, before the aim.
     target_closest(npc, world, player);
-    // `:31591-31592` — num735 (the speed) 4f, num736 (the accel) 0.25f.
+    // `:31862-31863` — num735 (the speed) 4f, num736 (the accel) 0.25f.
     let num735 = 4.0f32;
     let num736 = 0.25f32;
-    // `:31593-31595` — the aim: the player's CENTRE x, the player's
+    // `:31864-31866` — the aim: the player's CENTRE x, the player's
     // centre y MINUS 200f (the cloud hovers above, `vector88` = own
     // centre).
     let (cx, cy) = npc.center();
     let (pcx, pcy) = player.center();
     let mut num737 = pcx - cx;
     let mut num738 = pcy - cy - 200.0;
-    // `:31596-31607` — normalize to the speed; a distance under 20f
+    // `:31867-31878` — normalize to the speed; a distance under 20f
     // keeps the CURRENT velocity as the aim (the strict `<`).
     let num739 = (num737 * num737 + num738 * num738).sqrt();
     if num739 < 20.0 {
@@ -167,7 +153,7 @@ pub fn angry_nimbus_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut 
         num737 *= scale;
         num738 *= scale;
     }
-    // `:31608-31623` — the x approach: ±0.25 toward the aim, plus the
+    // `:31879-31894` — the x approach: ±0.25 toward the aim, plus the
     // extra ±0.5 while the velocity still points the OTHER way (the
     // sign-reversal double-add — the comparisons are strict).
     if npc.vx < num737 {
@@ -181,7 +167,7 @@ pub fn angry_nimbus_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut 
             npc.vx -= num736 * 2.0;
         }
     }
-    // `:31624-31639` — the same approach on y.
+    // `:31895-31910` — the same approach on y.
     if npc.vy < num738 {
         npc.vy += num736;
         if npc.vy < 0.0 && num738 > 0.0 {
@@ -193,7 +179,7 @@ pub fn angry_nimbus_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut 
             npc.vy -= num736 * 2.0;
         }
     }
-    // `:31640-31649` — the rain window: the cloud's box horizontally
+    // `:31911-31921` — the rain window: the cloud's box horizontally
     // spans the player's box (`x + width > player.x && x < player.x +
     // player.width`), its BOTTOM edge is strictly ABOVE the player's
     // top (`y + height < player.y`), a clear sight line, and the host
@@ -215,16 +201,16 @@ pub fn angry_nimbus_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut 
         )
     {
         npc.ai[0] += 1.0;
-        // `:31643-31648` — every 9th qualifying tick (1..8 count, 9
+        // `:31914-31919` — every 9th qualifying tick (1..8 count, 9
         // fires: `> 8f` strict), reset then the ONE rand draw.
         if npc.ai[0] > 8.0 {
             npc.ai[0] = 0.0;
-            // `:31646` — `(int)(position.X + 10f + (float)Next(width - 20))`.
+            // `:31917` — `(int)(position.X + 10f + (float)Next(width - 20))`.
             // width 34 → Next(14), 0..=13. C# `(int)` truncates toward
             // zero; the port's positions are non-negative world pixels,
             // so `as i32` matches.
             let num740 = (npc.x + 10.0 + rng.next_max(w as i32 - 20) as f32) as i32;
-            // `:31647` — Y: `(int)(position.Y + height + 4f)`, SpeedX 0,
+            // `:31918-31919` — Y: `(int)(position.Y + height + 4f)`, SpeedX 0,
             // SpeedY 5, Type 264, Damage 20, KnockBack 0.
             let y = (npc.y + h + 4.0) as i32;
             npc.wants_hostile_shot.push((264, num740 as f32, y as f32, 0.0, 5.0, 20));
@@ -233,15 +219,15 @@ pub fn angry_nimbus_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut 
 }
 
 /// The generic movement tail the arm rides in `UpdateNPC` — the dry/wet
-/// move for type 250: `Collision_MoveNormal` (`NPC.cs:92723-92726` — plain
+/// move for type 250: `Collision_MoveNormal` (`NPC.cs:94006-94009` — plain
 /// `Collision.TileCollision`, 250 has no special arm in
-/// `ApplyTileCollision` `:92612-92627`) + `Collision_MoveWhileDry`
-/// (`:92591-92607`: the `Collision.up` 0.01f nudge, the
+/// `ApplyTileCollision` `:93895-93910`) + `Collision_MoveWhileDry`
+/// (`:93874-93891`: the `Collision.up` 0.01f nudge, the
 /// `collideX`/`collideY` latches off `oldVelocity`, the `oldPosition`
 /// stamp, `position += velocity`). The C#'s `fall` is the
 /// `Collision_DecideFallThroughPlatforms` result — TRUE for aiStyle 49
-/// (`:92952-92955`) and passed to `TileCollision` as BOTH `fallThrough`
-/// and `fall2` (`:92725`) — so the cloud drops through platforms; the
+/// (`:94235-94238`) and passed to `TileCollision` as BOTH `fallThrough`
+/// and `fall2` (`:93827`) — so the cloud drops through platforms; the
 /// shared [`crate::collision::tile_collision`] port models that here.
 ///
 /// The wet layer (`Collision_MoveWhileWet`, `:94068-94088`) and the
@@ -252,25 +238,30 @@ pub fn angry_nimbus_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut 
 pub fn nimbus_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut UnifiedRandom) {
     angry_nimbus_ai(npc, world, player, rng);
     let (w, h) = npc.size();
-    // `:90473-90476` — the shared post-AI X dead-band (double f64
+    // `:91712-91715` — the shared post-AI X dead-band (double f64
     // compare): a sub-0.005 vx snaps to an exact stop.
     if (npc.vx as f64) < 0.005 && (npc.vx as f64) > -0.005 {
         npc.vx = 0.0;
     }
     // `Collision_WalkDownSlopes` (`:93807`, `:94625-94633`) — the
-    // velocity-only slope snap BEFORE the clip. The 250's gravity is the
-    // stock `0.3f` (`NPC.cs:92137`; the default row sets none), and the
-    // helper's `vel.Y == gravity` gate matches `Collision.cs:1688`.
-    let v = crate::collision::walk_down_slope(world, [npc.x, npc.y], [npc.vx, npc.vy], w, h, 0.3);
+    // velocity-only slope snap BEFORE the clip. The gravity is the
+    // `UpdateNPC_UpdateGravity` field (`NPC.cs:92134-92212`: depth-scaled
+    // `0.3f`, wet-overridden to 0.2/0.1/0.15), NOT the bare stock `0.3f`;
+    // the helper's `vel.Y == gravity` gate matches `Collision.cs:1688`.
+    let gravity = npc.depth_gravity(world);
+    let v = crate::collision::walk_down_slope(world, [npc.x, npc.y], [npc.vx, npc.vy], w, h, gravity);
     npc.vx = v[0];
     npc.vy = v[1];
-    // `:92538` — oldVelocity, captured after the dead-band.
+    // `:93821` — oldVelocity, captured after the dead-band and the slope
+    // snap (persisted on the Npc like the C# field).
+    npc.old_vx = npc.vx;
+    npc.old_vy = npc.vy;
     let old_vx = npc.vx;
     let old_vy = npc.vy;
-    // `Collision_MoveNormal` (`:92723-92726`) — the shared
+    // `Collision_MoveNormal` (`:94006-94009`) — the shared
     // `Collision.TileCollision` port with `fall = true` (aiStyle 49,
-    // `:92952-92955`) passed as BOTH `fallThrough` and `fall2`
-    // (`:92725`): solid-top/platform tiles do not stop the descent, and
+    // `:94235-94238`) passed as BOTH `fallThrough` and `fall2`
+    // (`:93827`): solid-top/platform tiles do not stop the descent, and
     // `up` is set only when an UPWARD move is blocked.
     let tc =
         crate::collision::tile_collision(world, [npc.x, npc.y], [npc.vx, npc.vy], w, h, true, true);
@@ -330,12 +321,13 @@ pub fn nimbus_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unif
         mx = npc.vx;
         my = npc.vy;
     }
-    // `:92605-92607` — the stamps + the integration.
+    // `:93888-93890`/`:94085-94087` — the stamps + the integration.
     npc.old_x = npc.x;
     npc.old_y = npc.y;
+    npc.old_direction = npc.facing;
     npc.x += mx;
     npc.y += my;
-    // `:93855-93857` + `:93964-93984` — `Collision_MoveSlopesAndStairFall`
+    // `:93917-93985` — `Collision_MoveSlopesAndStairFall`
     // (`Collision_DecideFallThroughPlatforms` is TRUE for aiStyle 49,
     // `:94235-94238`, and `stairFall` is latched true before the call).
     // `GetTileCollisionParameters` is the identity box for the 250.
@@ -351,7 +343,7 @@ pub fn nimbus_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unif
     npc.vy = sc.vel[1];
 }
 
-/// `FindFrame`'s `case 250` (`NPC.cs:72884-72897`, shared with the Rain
+/// `FindFrame`'s `case 250` (`NPC.cs:73832-73846`, shared with the Rain
 /// 264 / Sharknado 268): `frameCounter++`, at `>= 6.0` advance the frame
 /// row and reset; wrap at `num * npcFrameCount[type]` (num = the frame
 /// height 26 px + the sheet padding). The port's `frame` is the frame
@@ -402,7 +394,7 @@ mod tests {
         p
     }
 
-    /// `NPC.cs:31591-31607` — the aim is the player's centre minus 200f
+    /// `NPC.cs:31862-31878` — the aim is the player's centre minus 200f
     /// on y, normalized to the 4f speed: a cloud far right of and level
     /// with the player accelerates LEFT and UP toward the hover point.
     #[test]
@@ -421,7 +413,7 @@ mod tests {
         assert_eq!(n.target, 0, "TargetClosest picked the session player");
     }
 
-    /// `NPC.cs:31596-31601` — a distance under 20f keeps the CURRENT
+    /// `NPC.cs:31867-31872` — a distance under 20f keeps the CURRENT
     /// velocity as the aim: at the hover point with velocity (1, -1),
     /// the approach drives both components toward themselves (no
     /// change); the bound is STRICT (`< 20f`).
@@ -452,7 +444,7 @@ mod tests {
         assert_eq!(n2.vy, -0.75, "the aim y is 0: +0.25 toward it");
     }
 
-    /// `NPC.cs:31608-31639` — the sign-reversal double-add: moving
+    /// `NPC.cs:31879-31910` — the sign-reversal double-add: moving
     /// RIGHT (+2) while the aim points LEFT adds 0.25 + 0.5 = 0.75 per
     /// tick; once the velocity crosses zero the extra add stops.
     #[test]
@@ -477,7 +469,7 @@ mod tests {
         assert_eq!(n2.vx, -0.35);
     }
 
-    /// `NPC.cs:31640-31648` — the rain window: spanning + strictly
+    /// `NPC.cs:31911-31919` — the rain window: spanning + strictly
     /// above + sight → ai[0] counts; the 9th tick fires ONE shot with
     /// the cited payload and resets the counter.
     #[test]
@@ -506,7 +498,7 @@ mod tests {
         assert_eq!(sy, (n.y + 26.0 + 4.0).trunc(), "the bottom + 4f");
     }
 
-    /// `NPC.cs:31640` — each window gate alone blocks the count: not
+    /// `NPC.cs:31911` — each window gate alone blocks the count: not
     /// spanning (left/right), NOT strictly above (bottom == player top
     /// is `<`-false), and a solid wall between the boxes (CanHit).
     #[test]
@@ -552,7 +544,7 @@ mod tests {
     }
 
     /// RNG witness (written, NOT run — code-only mode): the ONLY draw
-    /// is the shot's `Next(14)` (`NPC.cs:31646`). A run of 9 qualifying
+    /// is the shot's `Next(14)` (`NPC.cs:31917`). A run of 9 qualifying
     /// ticks consumes exactly ONE `next_max`; a control stream advanced
     /// once must match the carried stream draw-for-draw. The
     /// non-qualifying ticks consume ZERO.
@@ -586,7 +578,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:92723-92726` + `:92591-92607` — the movement tail: free
+    /// `NPC.cs:94006-94009` + `:93874-93891` — the movement tail: free
     /// air integrates the velocity and stamps oldPosition; a blocked
     /// axis zeroes its velocity and latches the collide flag; the
     /// ceiling nudge writes vy 0.01.
@@ -608,7 +600,7 @@ mod tests {
         // A ceiling directly above: the row above the head is solid →
         // the vy 0.01 nudge + the collideY latch (vy changed). The AI runs
         // FIRST and would re-aim a preset vy, so park the cloud ON the
-        // hover point (distance < 20 keeps the CURRENT velocity, `:31596`):
+        // hover point (distance < 20 keeps the CURRENT velocity, `:31868`):
         // player centre (1610, 981) → hover (1610, 781), cloud centre
         // (1610, 781) → top y = 768.
         let mut w2 = air();
@@ -622,10 +614,41 @@ mod tests {
         n2.vy = -0.5;
         nimbus_step(&mut n2, &w2, &p, &mut rng);
         assert!(n2.collide_y, "the ceiling changed vy");
-        assert_eq!(n2.vy, 0.01, "the Collision.up nudge (:92595)");
+        assert_eq!(n2.vy, 0.01, "the Collision.up nudge (:93878)");
     }
 
-    /// `NPC.cs:72884-72897` — the frame clock: 6 ticks per frame, the
+    /// `NPC.cs:78694`/`:78703` — the target candidate reads the live
+    /// `Player.aggro` and `itemAnimation > 0` (`swing_active`): a stealthed
+    /// (aggro < 0), idle player that was already the target keeps the NPC's
+    /// current facing; an active swing clears the gate and recomputes it.
+    #[test]
+    fn s1_d_3_s49_target_candidate_reads_live_aggro_and_swing() {
+        let w = air();
+        let px = 100.0 * TILE_PX;
+        let py = 60.0 * TILE_PX;
+        let mut p = player_at(px, py);
+        // npc LEFT of the player: a recomputed facing would be +1.
+        let mut n = nimbus(px - 400.0, py - 100.0);
+        n.target = 0;
+        n.old_target = 0;
+        n.facing = -1;
+        p.aggro = -400;
+        p.frame_inputs.swing_active = false;
+        let mut rng = UnifiedRandom::new(0);
+        angry_nimbus_ai(&mut n, &w, &p, &mut rng);
+        assert_eq!(n.target, 0);
+        assert_eq!(n.facing, -1, "idle + aggro < 0 inherits the old facing");
+        // A swing in progress (itemAnimation > 0) breaks the inheritance.
+        let mut n2 = nimbus(px - 400.0, py - 100.0);
+        n2.target = 0;
+        n2.old_target = 0;
+        n2.facing = -1;
+        p.frame_inputs.swing_active = true;
+        angry_nimbus_ai(&mut n2, &w, &p, &mut rng);
+        assert_eq!(n2.facing, 1, "an active swing recomputes the facing");
+    }
+
+    /// `NPC.cs:73832-73846` — the frame clock: 6 ticks per frame, the
     /// wrap at the frame count (the `Main.npcFrameCount[250]` row).
     #[test]
     fn s1_d_3_s49_the_frame_advances_every_six_ticks_and_wraps() {
@@ -643,7 +666,7 @@ mod tests {
         assert_eq!(frame, 0, "the full cycle wraps to row 0");
     }
 
-    /// The cited `SetDefaults` row (`NPC.cs:12221-12233`) — the wiring
+    /// The cited `SetDefaults` row (`NPC.cs:12261-12274`) — the wiring
     /// step's kind-table pin.
     #[test]
     fn s1_d_3_s49_the_defaults_row_matches_the_csharp_table() {
@@ -653,6 +676,6 @@ mod tests {
         assert_eq!(ANGRY_NIMBUS.defense, 24);
         assert_eq!(ANGRY_NIMBUS.life_max, 300);
         assert_eq!(ANGRY_NIMBUS.knock_back_resist, 0.3);
-        assert_eq!(ANGRY_NIMBUS.value, 300.0, "the literal 300f (:12232)");
+        assert_eq!(ANGRY_NIMBUS.value, 300.0, "the literal 300f (:12272)");
     }
 }

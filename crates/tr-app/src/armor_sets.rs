@@ -44,17 +44,19 @@
 //! `update_with_grapple` runs (the call site, `world_sim/player.rs:796`),
 //! so a grant here would be wiped the same tick.
 //!
-//! Deliberately deferred (cited, ANALYSIS): the `frostBurn` PROJECTILE
-//! on-hit consumers (`Projectile.cs:11456-11459`/`:11791-11794`/`:17334-17340`
-//! — the melee StatusToNPC half landed with S1-P-i10,
-//! `melee_on_hit.rs`; `magmaStone`'s melee half likewise), the
-//! `lavaRose` halves of the Ash Wood row (`Player.cs:27869`,
-//! `:27897-27901` — no `lavaRose` field), the remix-world lava variants
-//! (`:27883-27887`, `:27890-27893`), the crimson heal-chunk dust
-//! (`:19398-19412`, visual), the empressBrooch/Magiluminescence movement
-//! arms (`:26684-26694`, no fields) and the `BuildLookup` group-by
-//! overwrite quirk (`ArmorSetBonuses.cs:486-510` — the wave-D rows'
-//! piece ids are disjoint, so the Head-then-Body scan of
+//! Landed since the original wave: the `frostBurn` on-hit consumers
+//! (`Projectile.cs:11456-11459` StatusNPC arm in `special_arrows.rs`, wired
+//! from `projectile.rs`'s `PlayerHitFlags`; the `:17334-17340` dust half in
+//! `projectile_dust.rs`), the `lavaRose` halves of the Ash Wood row
+//! (`Player.cs:27869`, `:27897-27901`) and the remix-world lava variants
+//! (`:27883-27887`, `:27890-27893`) in `player.rs::update_lava_contact`, the
+//! crimson heal-chunk dust (`:19398-19412`, `regen.rs`) and the
+//! empressBrooch/Magiluminescence movement arms (`:26684-26694`, `player.rs`).
+//!
+//! Still deferred (cited, ANALYSIS): the `frostBurn` arm of `StatusPvP`
+//! (`Projectile.cs:11791-11794` — StatusPvP itself is unported) and the
+//! `BuildLookup` group-by overwrite quirk (`ArmorSetBonuses.cs:486-510` — the
+//! wave-D rows' piece ids are disjoint, so the Head-then-Body scan of
 //! `GetCompleteSet` `:512-531` collapses to a plain complete-row scan).
 
 use crate::inv::ARMOR;
@@ -137,11 +139,10 @@ pub enum SetFlag {
     Chlorophyte,
     /// `Benefits.Angler` (`ArmorSetBonuses.cs:149-152`):
     /// `player.anglerSetSpawnReduction = true` — the `NPC.GetSpawnRate`
-    /// rate ×1.3 / `maxSpawns` ×0.7 arm (`NPC.cs:718-722`). The registration
-    /// rows land here; the write itself is BLOCKED-CROSSFILE: the port has
-    /// no `Player` field (its declaration + `ResetEffects` clear, `:18830`,
-    /// live in `player.rs`) and the `SpawnFlags.angler_set` feed is
-    /// `world_sim/npcs.rs:14019`.
+    /// rate ×1.3 / `maxSpawns` ×0.7 arm (`NPC.cs:718-722`). The flag arm
+    /// writes `p.angler_set_spawn_reduction = true` (declared `player.rs`,
+    /// cleared in `ResetEffects`, fed into `SpawnFlags.angler_set` at
+    /// `world_sim/npcs.rs` and consumed by `spawner.rs`).
     Angler,
 }
 
@@ -406,12 +407,10 @@ pub const SETS: &[ArmorSetRow] = &[
     // `:445` — Benefits.Angler: {2367,5591}×{2368,5592}×{2369,5593}
     // (`Create(...).Set(new int[2]{2367,5591}, ...)`, `ArmorSetBonuses.cs:445`).
     // The benefit is `player.anglerSetSpawnReduction = true` (`:149-152`),
-    // which `NPC.GetSpawnRate` reads as rate ×1.3 / cap ×0.7 (`NPC.cs:718-722`);
-    // the spawner consumer already exists (`spawner.rs:1270-1272`).
-    // BLOCKED-CROSSFILE: arming it needs a `Player` field + its `ResetEffects`
-    // clear (`Player.cs:18830`, `crates/tr-app/src/player.rs`) and the
-    // `SpawnFlags.angler_set` feed (`world_sim/npcs.rs:14019`) — the rows below
-    // complete the registration/tooltip tables only.
+    // written by the `SetFlag::Angler` arm below, cleared in `ResetEffects`
+    // (`Player.cs:18830`, `crates/tr-app/src/player.rs`) and fed into
+    // `SpawnFlags.angler_set` (`world_sim/npcs.rs`, consumed by `spawner.rs`
+    // as `NPC.GetSpawnRate`'s rate ×1.3 / cap ×0.7, `NPC.cs:718-722`).
     ArmorSetRow { name: "Angler", text_key: "ArmorSetBonus.Angler", head: 2367, body: 2368, legs: 2369, primary: PrimaryPart::None, flags: &[SetFlag::Angler] },
     ArmorSetRow { name: "Angler", text_key: "ArmorSetBonus.Angler", head: 2367, body: 2368, legs: 5593, primary: PrimaryPart::None, flags: &[SetFlag::Angler] },
     ArmorSetRow { name: "Angler", text_key: "ArmorSetBonus.Angler", head: 2367, body: 5592, legs: 2369, primary: PrimaryPart::None, flags: &[SetFlag::Angler] },

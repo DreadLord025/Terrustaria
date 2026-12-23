@@ -1886,7 +1886,7 @@ fn grow_living_tree_passage_room(
                         &[],
                         rng,
                     ) {
-                        stock_placed_chest_plain(
+                        super::chest_stock::stock_placed_chest_plain_flag12(
                             world,
                             stock.as_deref_mut(),
                             rng,
@@ -1898,6 +1898,7 @@ fn grow_living_tree_passage_room(
                             p.main_item,
                             false,
                             Some(p.plain_wood),
+                            p.flag12,
                         );
                         placed = true;
                     }
@@ -1925,7 +1926,7 @@ fn grow_living_tree_passage_room(
             &[],
             rng,
         ) {
-            stock_placed_chest_plain(
+            super::chest_stock::stock_placed_chest_plain_flag12(
                 world,
                 stock.as_deref_mut(),
                 rng,
@@ -1937,6 +1938,7 @@ fn grow_living_tree_passage_room(
                 p.main_item,
                 false,
                 Some(p.plain_wood),
+                p.flag12,
             );
         }
     } else {
@@ -2158,7 +2160,7 @@ fn place_room_chest(
         rng,
     );
     if let Some(p) = placed {
-        stock_placed_chest_plain(
+        super::chest_stock::stock_placed_chest_plain_flag12(
             world,
             stock.as_deref_mut(),
             rng,
@@ -2170,6 +2172,7 @@ fn place_room_chest(
             p.main_item,
             false,
             Some(p.plain_wood),
+            p.flag12,
         );
     }
 }

@@ -349,7 +349,7 @@ pub mod id {
     /// `42 Unknown42` (`MessageID.cs:95`) — the mana sync
     /// (`NetMessage.cs:961-965`, `MessageBuffer.cs:2290-2306`).
     pub const PLAYER_MANA: u8 = 42;
-    pub const TEAM_CHANGE: u8 = 45; // MessageID.cs:102 / NetMessage.cs:970-974 / MessageBuffer.cs:2325-2364
+    pub const TEAM_CHANGE: u8 = 45; // MessageID.cs:102 / NetMessage.cs:979-983 / MessageBuffer.cs:2325-2364
     /// `60 Unknown60` (`MessageID.cs:133`) — the NPC household banner
     /// (`NetMessage.cs:1067-1072`, `MessageBuffer.cs:2695-2739`; sent by
     /// `SendNPCHousesAndTravelShop`, `NetMessage.cs:2845`).
@@ -1143,10 +1143,13 @@ impl Default for NetText {
 /// `Mode.Formattable` → `string.Format(_text, _substitutions)`
 /// (`Localization/NetworkText.cs:140-145`): the shared `string.Format` clone
 /// (`tr_core::localization::format_net`) — `{index[,alignment][:spec]}`
-/// placeholders and the `{{`/`}}` escapes (AUDIT 18/a18-202).
+/// placeholders and the `{{`/`}}` escapes (AUDIT 18/a18-202). A format error
+/// (out-of-range index, malformed placeholder) falls back to the empty
+/// literal, mirroring `string.Format`'s `FormatException` catch and
+/// `SetToEmptyLiteral()` (`NetworkText.cs:171-176`, AUDIT 4 c7111/c7112).
 #[allow(dead_code)]
 fn format_mode_text(template: &str, subs: &[String]) -> String {
-    tr_core::localization::format_net(template, subs)
+    tr_core::localization::format_net_strict(template, subs).unwrap_or_default()
 }
 
 /// `132 PlayLegacySound`'s `NetSoundInfo` (`NetMessage.cs:23-54`): the
@@ -1653,7 +1656,7 @@ pub struct PlayerNet {
     pub mount_type: u16,
     /// `Player.hostile` (`Player.cs:2554`) — fed by `30 TogglePVP`
     /// (`MessageBuffer.cs:1859`, W4-g48); the `117` hurt gate's mutual-PvP
-    /// term reads it (`MessageBuffer.cs:3870`; W4-g50).
+    /// term reads it (`MessageBuffer.cs:3972`; W4-g50).
     pub hostile: bool,
     /// `Player.team` (`Player.cs`) — fed by `12 PlayerSpawn`
     /// (`MessageBuffer.cs:914`) and `45 TeamChange` (`MessageBuffer.cs:2336`,
@@ -1783,8 +1786,8 @@ pub struct PlayerNet {
     /// 36-zone state (the c27 duplicate `zones`/`town_npcs` pair is gone).
     pub zone: PlayerZone,
     /// `Player.itemRotation`/`itemAnimation`, fed by `41
-    /// ItemRotationAndAnimation` (`MessageBuffer.cs:2281-2282`); `channel`
-    /// re-derived from the selected inventory item (`:2283`). W4-c27.
+    /// ItemRotationAndAnimation` (`MessageBuffer.cs:2352-2354`); `channel`
+    /// re-derived from the selected inventory item (`:2355`). W4-c27.
     pub item_rotation: f32,
     pub item_animation: i16,
     pub channel: bool,
@@ -2354,7 +2357,9 @@ pub struct NpcInfo {
     pub dir_y_down: bool,
     /// flags1 b6: `spriteDirection > 0`.
     pub sprite_right: bool,
-    /// flags1 b7: `life == lifeMax` → the life block is omitted.
+    /// flags1 b7: `life == lifeMax` → the life block is omitted. Decoded from
+    /// the wire; `write_to` derives the bit from `hp`/`life_max`
+    /// (`NetMessage.cs:700-704`, `:715`) instead of trusting this field.
     pub life_full: bool,
     pub hp: i32,
     /// `lifeMax` — the width byte's selector (`NetMessage.cs:743-750`:
@@ -2419,7 +2424,13 @@ impl NpcInfo {
             flags1.set(i + 2, self.ai[i] != 0.0);
         }
         flags1.set(6, self.sprite_right);
-        flags1.set(7, self.life_full);
+        // `NetMessage.cs:700-704`, `:715`: `num2 = nPC.life; if (!nPC.active)
+        // num2 = 0; bitsByte2[7] = num2 == nPC.lifeMax` — the full-health bit
+        // is derived from life == lifeMax, not an independent flag. A decoded
+        // full-health body carries `hp = -1` ("keep local lifeMax"), which
+        // counts as full so the re-encode stays byte-identical.
+        let life_full = self.hp < 0 || self.hp == self.life_max;
+        flags1.set(7, life_full);
         let mut flags2 = BitsByte::new();
         // b0 `statsAreScaledForThisManyPlayers > 1`: `NetMessage.cs:718`.
         flags2.set(0, self.stats_scaled_for_players > 1);
@@ -2459,7 +2470,7 @@ impl NpcInfo {
         }
         // The width-switched life block (`NetMessage.cs:740-764`): the width
         // byte is chosen by lifeMax, skipped when the NPC is at full health.
-        if !self.life_full {
+        if !life_full {
             let hp = self.hp.max(0);
             if self.life_max > 32767 {
                 w = w.u8(4).i32(hp);
@@ -2546,7 +2557,7 @@ impl NpcInfo {
     }
 }
 
-/// `msg 21 ItemDrop`'s body (`NetMessage.cs:646-669`): the slot, the
+/// `msg 21 ItemDrop`'s body (`NetMessage.cs:652-676`): the slot, the
 /// position/velocity, the stack, the prefix, the flag byte and the type, plus
 /// the conditional shimmer fields and the bit-3 enemy-grab tail byte
 /// (S1-I-1 wave I). C#'s `noBroadcast`/`instanced` split and
@@ -2653,7 +2664,7 @@ impl ItemState {
     }
 }
 
-/// `msg 22 ItemOwner`'s body (`NetMessage.cs:675-685`): the reservation.
+/// `msg 22 ItemOwner`'s body (`NetMessage.cs:681-691`): the reservation.
 /// Server→client only; the varints are the C# 7-bit encodings.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ItemOwner {
@@ -2699,7 +2710,7 @@ impl ItemOwner {
     }
 }
 
-/// `msg 5 PlayerInventory`'s item body (`NetMessage.cs:199-222`): the slot
+/// `msg 5 PlayerInventory`'s item body (`NetMessage.cs:201-225`): the slot
 /// index, the stack, the prefix, the type and a `BitsByte` whose bit 0 is
 /// `favorited` and bit 1 the server's "blocked slot" indicator
 /// (`RestoreToPlayer`'s `flag ? 1 : 0`, `QuickStacking.cs:355`; the client
@@ -2752,7 +2763,7 @@ fn write_synced_inventory(w: NetWriter, player_id: u8, slot: i16, item: &NetItem
         })
 }
 
-/// `msg 4 PlayerInfo`'s body (`NetMessage.cs:147-197`; the field order and the
+/// `msg 4 PlayerInfo`'s body (`NetMessage.cs:149-200`; the field order and the
 /// BitsByte groups are 1:1, including the write-side clamps). Appearance
 /// fields the port has no home for yet are carried and defaulted (see
 /// `docs/ANALYSIS.md`).
@@ -2776,7 +2787,7 @@ pub struct PlayerInfo {
     pub pants_color: Rgb,
     pub shoe_color: Rgb,
     /// Group 1: difficulty 1 → bit 0, 2 → bit 1, 3 → bit **3**; bit 2 is
-    /// `extraAccessory` (`NetMessage.cs:166-179`; the reader re-derives the
+    /// `extraAccessory` (`NetMessage.cs:168-181`; the reader re-derives the
     /// same mapping, `MessageBuffer.cs:323-341`).
     pub flags1: BitsByte,
     pub flags2: BitsByte,
@@ -2900,14 +2911,14 @@ impl PlayerInfo {
 /// (`TreeTopsInfo.cs:45`, `AreaId.Count = 13` at `:34`).
 pub const TREE_TOPS_BYTES: usize = 13;
 
-/// `msg 7 WorldInfo`'s body (`NetMessage.cs:224-412`; the read side is
-/// `MessageBuffer.cs:473-658`). The field order is 1:1. The background
+/// `msg 7 WorldInfo`'s body (`NetMessage.cs:226-415`; the read side is
+/// `MessageBuffer.cs:498-709`). The field order is 1:1. The background
 /// styles, cave backups, tree tops, seed flags and ore tiers all have port
 /// homes now; the fields with no home keep vanilla defaults and are listed in
 /// `docs/ANALYSIS.md`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorldInfo {
-    /// `Main.time` in day ticks (`NetMessage.cs:226`'s `(int)Main.time`).
+    /// `Main.time` in day ticks (`NetMessage.cs:228`'s `(int)Main.time`).
     pub time: i32,
     pub day_time: bool,
     pub blood_moon: bool,
@@ -2926,7 +2937,7 @@ pub struct WorldInfo {
     pub generator_version: u64,
     pub moon_type: u8,
     /// treeBG1..4, corrupt, jungle, snow, hallow, crimson, desert, ocean,
-    /// mushroom, underworld — 13 bytes (`NetMessage.cs:245-257`; the reader
+    /// mushroom, underworld — 13 bytes (`NetMessage.cs:247-259`; the reader
     /// applies them as `setBG(0,10,11,12,1..9)`, `MessageBuffer.cs:493-505`).
     pub backgrounds: [u8; 13],
     pub ice_back_style: u8,
@@ -2946,10 +2957,10 @@ pub struct WorldInfo {
     pub sundial_cooldown: u8,
     pub moondial_cooldown: u8,
     /// Copper, Iron, Silver, Gold, Cobalt, Mythril, Adamantite
-    /// (`NetMessage.cs:390-402`).
+    /// (`NetMessage.cs:395-402`).
     pub saved_ore_tiers: [i16; 7],
     pub invasion_type: i8,
-    /// 0 without a social API (`NetMessage.cs:405-410`).
+    /// 0 without a social API (`NetMessage.cs:403-410`).
     pub lobby_id: u64,
     pub sandstorm_severity: f32,
     /// `ExtraSpawnPointManager.Write(writer, networking: true)`
@@ -3139,7 +3150,7 @@ impl WorldInfo {
     }
 }
 
-/// `msg 8 SpawnRequest`'s body (`NetMessage.cs:414-418`): the requested spawn
+/// `msg 8 SpawnRequest`'s body (`NetMessage.cs:417-421`): the requested spawn
 /// tile and the team.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpawnRequest {
@@ -3148,7 +3159,7 @@ pub struct SpawnRequest {
     pub team: u8,
 }
 
-/// `msg 12 PlayerSpawn`'s body (`NetMessage.cs:433-445`; the read side is
+/// `msg 12 PlayerSpawn`'s body (`NetMessage.cs:439-451`; the read side is
 /// `MessageBuffer.cs:901-951`): the player id first, then where the player
 /// spawned, the respawn timer, the death counters, the team and the spawn
 /// context. The server forces the id to the sender (`MessageBuffer.cs:903-907`).
@@ -3166,7 +3177,7 @@ pub struct PlayerSpawn {
     pub spawn_context: u8,
 }
 
-/// `msg 11 TileFrameSection`'s body (`NetMessage.cs:427-432`): the section
+/// `msg 11 TileFrameSection`'s body (`NetMessage.cs:433-438`): the section
 /// rectangle as four `(short)`s — `WorldGen.SectionTileFrame(sectionStartX,
 /// sectionStartY, sectionEndXInclusive, sectionEndYInclusive)`
 /// (`MessageBuffer.cs:942-947`, `WorldGen.cs:80343`). Deprecated on the wire
@@ -3179,7 +3190,7 @@ pub struct TileFrameSection {
     pub end_y: i16,
 }
 
-/// `msg 31 RequestChestOpen`'s body (`NetMessage.cs:860-863`): the chest
+/// `msg 31 RequestChestOpen`'s body (`NetMessage.cs:868-871`): the chest
 /// tile's top-left. The server answers `33` + the whole `32`/`155` contents
 /// (`MessageBuffer.cs:1868-1895`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3188,7 +3199,7 @@ pub struct ChestOpenRequest {
     pub y: i16,
 }
 
-/// `msg 32 SyncChestItem`'s body (`NetMessage.cs:864-877`): one chest slot's
+/// `msg 32 SyncChestItem`'s body (`NetMessage.cs:872-886`): one chest slot's
 /// item. `stack`/`prefix`/`kind` are the C#'s written order (`short stack`,
 /// `byte prefix`, `short type` - the type is zeroed when the item has no
 /// name, `:870-873`).
@@ -3203,7 +3214,7 @@ pub struct ChestItem {
     pub kind: i16,
 }
 
-/// `msg 34 ChestUpdates`'s body (`NetMessage.cs:913-927`, S1-I-1 wave I):
+/// `msg 34 ChestUpdates`'s body (`NetMessage.cs:921-936`, S1-I-1 wave I):
 /// the action byte (0/2/4 place chest/dresser/piggy-bank, 1/3/5 destroy —
 /// the client send sites `Player.cs:53785-53796`), the tile, the style, and
 /// the resulting chest index. The writer's last short is `number5` on the
@@ -3248,14 +3259,14 @@ pub struct PlayerChest {
     pub name: String,
 }
 
-/// `msg 46 OpenSignRequest`'s body (`NetMessage.cs:975-978`): the sign tile.
+/// `msg 46 OpenSignRequest`'s body (`NetMessage.cs:984-987`): the sign tile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SignRequest {
     pub x: i16,
     pub y: i16,
 }
 
-/// `msg 47 OpenSignResponse`'s body (`NetMessage.cs:979-986`): the sign index,
+/// `msg 47 OpenSignResponse`'s body (`NetMessage.cs:988-995`): the sign index,
 /// its tile position, the text and the two flag bytes (`number2` = the
 /// sender's `whoAmI`, `number3` = a `BitsByte` whose bit 0 suppresses the
 /// client's `OpenSign`, `MessageBuffer.cs:2400-2403`).
@@ -3269,7 +3280,7 @@ pub struct SignData {
     pub flags: u8,
 }
 
-/// `msg 50 PlayerBuffs`'s body (`NetMessage.cs:996-1008`): the player id then
+/// `msg 50 PlayerBuffs`'s body (`NetMessage.cs:1005-1018`): the player id then
 /// the live buff ids as `ushort`s, terminated by a zero. The reader gives
 /// every listed buff a time of 60 ticks (`MessageBuffer.cs:2470-2471`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3278,7 +3289,7 @@ pub struct PlayerBuffs {
     pub buffs: Vec<u16>,
 }
 
-/// `msg 53 AddNPCBuff`'s body (`NetMessage.cs:1019-1022`): the NPC slot, the
+/// `msg 53 AddNPCBuff`'s body (`NetMessage.cs:1028-1032`): the NPC slot, the
 /// buff id and its duration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AddNpcBuff {
@@ -3287,7 +3298,7 @@ pub struct AddNpcBuff {
     pub time: i16,
 }
 
-/// `msg 54 NPCBuffs`'s body (`NetMessage.cs:1024-1039`): the NPC slot then the
+/// `msg 54 NPCBuffs`'s body (`NetMessage.cs:1033-1049`): the NPC slot then the
 /// `(buff, time)` pairs as `ushort`s, terminated by a zero buff id
 /// (`MessageBuffer.cs:2659-2674`). The C# writes into `NPC.buffType[20]`
 /// (`NPC.cs:6205-6209`), so at most `NPC_MAX_BUFFS` pairs decode; a longer
@@ -3298,7 +3309,7 @@ pub struct NpcBuffs {
     pub buffs: Vec<(u16, u16)>,
 }
 
-/// `msg 59 HitSwitch`'s body (`NetMessage.cs:1063-1066`): the switch tile. The
+/// `msg 59 HitSwitch`'s body (`NetMessage.cs:1073-1076`): the switch tile. The
 /// receiver replays `Wiring.HitSwitch` on it (`MessageBuffer.cs:2682-2693`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HitSwitch {
@@ -3306,7 +3317,7 @@ pub struct HitSwitch {
     pub y: i16,
 }
 
-/// `msg 19 ToggleDoorState`'s body (`NetMessage.cs:537-542` — W4-f11 seam
+/// `msg 19 ToggleDoorState`'s body (`NetMessage.cs:543-548` — W4-f11 seam
 /// 8.2): the action byte, the tile and `number4 == 1f` → a direction byte
 /// (1 = right/down). The reader maps 0/1 open/close door, 2/3 trapdoor
 /// up/down, 4/5 tall gate open/close and relays with the normalised
@@ -3325,7 +3336,7 @@ pub struct DoorToggle {
 // structs below — keep-one dedupe at the g48 merge; d96's zone words are
 // `BitsByte`, d98's plain `u8` form encodes the identical seven bytes.)
 
-/// `msg 80 SyncPlayerChestIndex`'s body (`NetMessage.cs:1175-1178`): which
+/// `msg 80 SyncPlayerChestIndex`'s body (`NetMessage.cs:1188-1191`): which
 /// chest a player has open (`-3..8000`, `MessageBuffer.cs:3216-3227`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlayerChestIndex {
@@ -3333,7 +3344,7 @@ pub struct PlayerChestIndex {
     pub chest: i16,
 }
 
-/// `msg 155 SyncChestSize`'s body (`NetMessage.cs:1650-1653`): the chest index
+/// `msg 155 SyncChestSize`'s body (`NetMessage.cs:1686-1689`): the chest index
 /// and its `maxItems` (`MessageBuffer.cs:4429-4438`'s `Chest.Resize`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChestSize {
@@ -3341,7 +3352,7 @@ pub struct ChestSize {
     pub size: i16,
 }
 
-/// `msg 69 ChestName`'s body (`NetMessage.cs:1334-1341`): the chest index, its
+/// `msg 69 ChestName`'s body (`NetMessage.cs:1127-1134`): the chest index, its
 /// tile and the new name - the `33` rename's relay
 /// (`MessageBuffer.cs:3059-3078`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3354,7 +3365,7 @@ pub struct ChestName {
 
 // ---- S1-I-1 wave A: the join bundle's payload bodies ----
 
-/// `msg 30 TogglePVP`'s body (`NetMessage.cs:856-859`): the player id then
+/// `msg 30 TogglePVP`'s body (`NetMessage.cs:864-867`): the player id then
 /// `Player.hostile`. The server overrides the id to the sender
 /// (`MessageBuffer.cs:1853-1857`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3363,7 +3374,7 @@ pub struct TogglePvp {
     pub hostile: bool,
 }
 
-/// `msg 128 LandGolfBallInCup`'s body (`NetMessage.cs:1521-1527`, S1-I-1
+/// `msg 128 LandGolfBallInCup`'s body (`NetMessage.cs:1551-1557`, S1-I-1
 /// W4-d93): `(byte)number` (the owner), `(ushort)number5`/`(ushort)number6`
 /// (the cup's tile coords), `(ushort)number2` (the hit count, the ball's
 /// `ai[1]`) and `(ushort)number3` (the ball's projectile type). The writer's
@@ -3378,7 +3389,7 @@ pub struct GolfBallInCup {
     pub ball_type: u16,
 }
 
-/// `msg 109 MassWireOperation`'s body (`NetMessage.cs:1412-1418`, S1-I-1
+/// `msg 109 MassWireOperation`'s body (`NetMessage.cs:1442-1448`, S1-I-1
 /// W4-d93): the drag's start/end tile points as four `(short)`s, then the
 /// `(byte)` tool mode — the `WiresUI.Settings.MultiToolMode` flags
 /// (`WiresUI.cs:13-21`: Red 1 / Green 2 / Blue 4 / Yellow 8 / Actuator 0x10 /
@@ -3426,9 +3437,9 @@ pub struct TeamChange {
     pub team: u8,
 }
 
-/// `msg 60 Unknown60`'s body (`NetMessage.cs:1067-1072`): the NPC slot, its
+/// `msg 60 Unknown60`'s body (`NetMessage.cs:1077-1082`): the NPC slot, its
 /// `homeTileX`/`homeTileY` (`short`s) and the household status byte —
-/// `WorldGen.TownManager.GetHouseholdStatus` (`NetMessage.cs:2845`; the
+/// `WorldGen.TownManager.GetHouseholdStatus` (`NetMessage.cs:3004`; the
 /// reader's arms: 1 = homeless/kick-out, 2 = room set,
 /// `MessageBuffer.cs:2708-2737`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3439,7 +3450,7 @@ pub struct NpcHouse {
     pub status: u8,
 }
 
-/// `msg 56 UniqueTownNPCInfoSyncRequest`'s body (`NetMessage.cs:1046-1053`):
+/// `msg 56 UniqueTownNPCInfoSyncRequest`'s body (`NetMessage.cs:1055-1063`):
 /// `(short)` npc slot, then — ONLY in the host's answer (`netMode == 2`) —
 /// `GivenName` (`BinaryWriter.Write(string)`: 7-bit length + UTF-8) and
 /// `(int)` townNpcVariationIndex. The client's request is the bare slot
@@ -3449,11 +3460,11 @@ pub struct NpcHouse {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UniqueTownNpcInfo {
     pub npc: i16,
-    /// Present only in the host's answer (`NetMessage.cs:1048` netMode gate).
+    /// Present only in the host's answer (`NetMessage.cs:1057` netMode gate).
     pub info: Option<(String, i32)>,
 }
 
-/// `msg 61 SpawnBossInvader`'s body (`NetMessage.cs:1073-1076`): two shorts —
+/// `msg 61 SpawnBossInvader`'s body (`NetMessage.cs:1083-1086`): two shorts -
 /// the player to spawn on and the event selector. Positive selectors are
 /// `NPCID` boss types gated by `NPCID.Sets.MPAllowedEnemies`
 /// (`MessageBuffer.cs:2748-2753`); negatives are the event ladder. Client→
@@ -3466,7 +3477,7 @@ pub struct SpawnBossEvent {
 }
 
 /// `msg 63/64 SyncTilePaintOrCoating / SyncWallPaintOrCoating`'s shared body
-/// (`NetMessage.cs:1081-1087`): the tile, the paint id byte and the coat flag
+/// (`NetMessage.cs:1091-1097`): the tile, the paint id byte and the coat flag
 /// byte — `coat == 0` paints (`WorldGen.paintTile`/`paintWall`), anything
 /// else coats (`paintCoatTile`/`paintCoatWall`,
 /// `MessageBuffer.cs:2909-2948`), then the host relays. W4-g49 (from W4-d90).
@@ -3526,7 +3537,7 @@ pub struct HealPlayer {
 
 /// `msg 68 Unknown68`'s body (`NetMessage.cs:1124-1126`): one
 /// `BinaryWriter.Write(string)` — `Main.clientUUID`, the client's
-/// `Guid.NewGuid().ToString()` (`Main.cs:10618`). Sent in the `3 PlayerId`
+/// `Guid.NewGuid().ToString()` (`Main.cs:10906`). Sent in the `3 PlayerId`
 /// join push right after `4 SyncPlayer` (`MessageBuffer.cs:248-249`); the
 /// host's arm reads the string and drops it (`:3056-3058`). The id is
 /// gate-whitelisted pre-spawn (`MessageBuffer.cs:165`). W4-g49 (from W4-d95).
@@ -3535,7 +3546,7 @@ pub struct ClientUuid {
     pub uuid: String,
 }
 
-/// `msg 73 RequestTeleport`'s body (`NetMessage.cs:1142-1144`): one byte —
+/// `msg 73 RequestTeleport`'s body (`NetMessage.cs:1152-1154`): one byte —
 /// the teleport item kind: 0 teleportation potion, 1 magic conch
 /// (`Player.cs:43029`), 2 demon conch (`:43062`), 3 shellphone home
 /// (`:43103`), 4 no-space fallback (`:6069`). The host runs the matching
@@ -3550,7 +3561,7 @@ pub struct RequestTeleport {
 /// `(short)` animationType, `(ushort)` tileType, `(short)` x, `(short)` y —
 /// `Animation.NewTemporaryAnimation`'s four args verbatim
 /// (`MessageBuffer.cs:3183-3185`). Sent only by the host's
-/// `SendTemporaryAnimation` (`NetMessage.cs:2590-2596`, `netMode == 2`) to
+/// `SendTemporaryAnimation` (`NetMessage.cs:2738-2744`, `netMode == 2`) to
 /// one client; server→client only. W4-g49 (from W4-d99).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TemporaryAnimation {
@@ -3560,7 +3571,7 @@ pub struct TemporaryAnimation {
     pub y: i16,
 }
 
-/// `msg 78 ReportInvasionProgress`'s body (`NetMessage.cs:1160-1165`):
+/// `msg 78 ReportInvasionProgress`'s body (`NetMessage.cs:1173-1178`):
 /// `(int)` progress, `(int)` progressMax, `(sbyte)` icon, `(sbyte)` wave —
 /// `Main.ReportInvasionProgress`'s four args verbatim
 /// (`MessageBuffer.cs:3186-3191`, client-only read). Server→client only.
@@ -3576,7 +3587,7 @@ pub struct InvasionProgress {
 // ---- W4-g49 F21-TAIL: the transplanted bodies (byte-verbatim from
 // origin/task/W4-f21-net-ids-verify-tail 5274a097) ----
 
-/// `msg 48 LiquidUpdate`'s body (`NetMessage.cs:987-995`): the tile as two
+/// `msg 48 LiquidUpdate`'s body (`NetMessage.cs:996-1004`): the tile as two
 /// `(short)`s, `tile.liquid` byte and `tile.liquidType()` byte. The reader
 /// (`MessageBuffer.cs:2407-2446`) applies both, runs the host spam check
 /// (`:2413-2427`, the ±10-tile window around the sender's centre) and
@@ -3591,7 +3602,7 @@ pub struct LiquidUpdate {
     pub liquid_type: u8,
 }
 
-/// `msg 52 LockAndUnlock`'s body (`NetMessage.cs:1014-1018`): the action
+/// `msg 52 LockAndUnlock`'s body (`NetMessage.cs:1023-1027`): the action
 /// byte (`number2`), the tile as two `(short)`s (`number3`/`number4`). The
 /// reader (`MessageBuffer.cs:2531-2564`) maps 1 chest-unlock, 2 door-unlock,
 /// 3 chest-lock; any other kind is a silent no-op. The host relays with
@@ -3604,7 +3615,7 @@ pub struct LockAndUnlock {
     pub y: i16,
 }
 
-/// `msg 57 Unknown57`'s body (`NetMessage.cs:1054-1058`): the three
+/// `msg 57 Unknown57`'s body (`NetMessage.cs:1064-1068`): the three
 /// world-evil bytes `WorldGen.tGood`, `tEvil`, `tBlood` in that order
 /// (writer order good→evil→blood; the reader assigns the same order,
 /// `MessageBuffer.cs:2634-2636`).
@@ -3615,7 +3626,7 @@ pub struct WorldEvilBytes {
     pub blood: u8,
 }
 
-/// `msg 58 InstrumentSound`'s body (`NetMessage.cs:1059-1062`): the player
+/// `msg 58 InstrumentSound`'s body (`NetMessage.cs:1069-1072`): the player
 /// id byte then the pitch float (`number2`, the raw `writer.Write(number2)`
 /// — no cast). The reader (`MessageBuffer.cs:2639-2681`) forces the id to
 /// the sender on the host and relays; the client's switch plays the guitar
@@ -3627,7 +3638,7 @@ pub struct InstrumentSound {
     pub pitch: f32,
 }
 
-/// `msg 76 QuestsCountSync`'s body (`NetMessage.cs:1149-1153`): the player
+/// `msg 76 QuestsCountSync`'s body (`NetMessage.cs:1162-1166`): the player
 /// id byte, `anglerQuestsFinished` int, `golferScoreAccumulated` int. The
 /// reader (`MessageBuffer.cs:3164-3182`) skips its own echo unless
 /// `ServerSideCharacter`, forces the id to the sender on the host and
@@ -3639,7 +3650,7 @@ pub struct QuestsCountSync {
     pub golfer_score: i32,
 }
 
-/// `msg 79 PlaceObject`'s body (`NetMessage.cs:1166-1174`): the tile as two
+/// `msg 79 PlaceObject`'s body (`NetMessage.cs:1179-1187`): the tile as two
 /// `(short)`s, the object `(short)` type, the `(short)` style, the
 /// `(byte)` alternative, the `(sbyte)` random and `number7 == 1` as a bool
 /// (the reader maps it back to `direction = 1 : -1`,
@@ -3658,7 +3669,7 @@ pub struct PlaceObject {
     pub direction: bool,
 }
 
-/// `msg 72 TravelMerchantItems`'s body (`NetMessage.cs:1134-1141`): the
+/// `msg 72 TravelMerchantItems`'s body (`NetMessage.cs:1144-1151`): the
 /// `Main.travelShop` array — `Main.TravelShopMaxSlots = 40` (`Main.cs:67029`)
 /// `short` item types (`MessageBuffer.cs:3118-3126`). The wire is a fixed
 /// 40-entry array: the encoder writes exactly `TRAVEL_SHOP_MAX_SLOTS`
@@ -3874,7 +3885,7 @@ pub struct ProjectileTrackers {
 /// the `CurrentLoadoutIndex` byte, then `hideVisibleAccessory` packed into one
 /// `ushort` by `WriteAccessoryVisibility` (`NetMessage.cs:1987-1998` — bit `i`
 /// per slot, `Player.cs:1708`'s `bool[10]`); the reader unpacks it
-/// (`MessageBuffer.cs:4494-4501`) after `TrySwitchingLoadout` (`:4336`).
+/// (`MessageBuffer.cs:4654-4661`) after `TrySwitchingLoadout` (`:4442`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SyncLoadout {
     pub player_id: u8,
@@ -4137,7 +4148,7 @@ impl UpdatePlayerLuckFactors {
     }
 }
 
-/// `msg 150 SpectatePlayer`'s body (`NetMessage.cs:1639-1642`):
+/// `msg 150 SpectatePlayer`'s body (`NetMessage.cs:1675-1678`):
 /// `(byte)number` the spectating player, `(short)number2` the target —
 /// -1 stops spectating (`MessageBuffer.cs:4372-4378`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -4148,7 +4159,7 @@ pub struct SpectatePlayer {
 
 // ---- S1-I-1 wave B (W4-d92): the NPC family's second half ----
 
-/// `msg 130 FishOutNPC`'s body (`NetMessage.cs:1528-1532`): `(ushort)` tile
+/// `msg 130 FishOutNPC`'s body (`NetMessage.cs:1558-1562`): `(ushort)` tile
 /// x, `(ushort)` tile y, `(short)` npc type. The host multiplies both
 /// coordinates by 16 and `NPC.NewNPC`s the type (`MessageBuffer.cs:4104-4110`);
 /// type 682 (Red Slime) also flips `NPC.unlockedSlimeRedSpawn` once and
@@ -4161,7 +4172,7 @@ pub struct FishOutNpc {
     pub npc_type: i16,
 }
 
-/// `msg 131 TamperWithNPC`'s body (`NetMessage.cs:1533-1541`): `(ushort)` npc
+/// `msg 131 TamperWithNPC`'s body (`NetMessage.cs:1563-1574`): `(ushort)` npc
 /// slot, `(byte)` kind; kind 1 appends `(int)` immune time + `(short)`
 /// fromWho. The client's kind-1 arm calls `GetImmuneTime(time, fromWho)`
 /// (`MessageBuffer.cs:4128-4131`); a slot ≥ `Main.maxNPCs` tames a throwaway
@@ -4175,7 +4186,7 @@ pub struct TamperWithNpc {
     pub immune: Option<(i32, i16)>,
 }
 
-/// `msg 136 SyncCavernMonsterType`'s body (`NetMessage.cs:1572-1582`): the
+/// `msg 136 SyncCavernMonsterType`'s body (`NetMessage.cs:1605-1615`): the
 /// 2×3 `NPC.cavernMonsterType` grid (`NPC.cs:6585`, allocated `new int[2, 3]`
 /// at `:95268`) written row-major as six `(ushort)`s — outer loop `i < 2`,
 /// inner `j < 3`. The client stores them verbatim (`MessageBuffer.cs:4210-4216`);
@@ -4197,7 +4208,7 @@ pub struct TalkNpc {
     pub npc: i16,
 }
 
-/// `msg 101 UpdateTowerShieldStrengths`'s body (`NetMessage.cs:1371-1376`):
+/// `msg 101 UpdateTowerShieldStrengths`'s body (`NetMessage.cs:1401-1406`):
 /// the four `NPC.ShieldStrengthTower*` statics as `ushort`s in the written
 /// order Solar, Vortex, Nebula, Stardust. Sent by the 629 bolt's shield chip
 /// (`Projectile.cs:72944-72978`), the apocalypse start (`WorldGen.cs:86689`)
@@ -4310,7 +4321,7 @@ pub struct PoofOfSmoke {
     pub packed: u32,
 }
 
-/// `msg 100 TeleportNPCThroughPortal`'s body (`NetMessage.cs:1361-1369`):
+/// `msg 100 TeleportNPCThroughPortal`'s body (`NetMessage.cs:1391-1400`):
 /// `(ushort)number` (the NPC slot), `(short)number4` (the portal color index
 /// `owner * 2 + ai[1]`, `PortalHelper.cs:181`), `number2`/`number3` (the
 /// destination floats) then `WriteVector2(nPC2.velocity)` — the NPC's
@@ -4331,7 +4342,7 @@ pub struct NpcPortalTeleport {
     pub velocity_y: f32,
 }
 
-/// `msg 103 WorldFightMode`'s body (`NetMessage.cs:1383-1386`): the two
+/// `msg 103 WorldFightMode`'s body (`NetMessage.cs:1413-1416`): the two
 /// `NPC` statics as raw ints — `MaxMoonLordCountdown` then `MoonLordCountdown`
 /// (`NPC.cs:6031-6033`). Sent by the apocalypse start (`WorldGen.cs:86755`)
 /// and the join push (`MessageBuffer.cs:868`); the client stores both
@@ -4361,7 +4372,7 @@ pub struct SpecialFx {
     pub b6: u8,
 }
 
-/// `msg 113 DD2EventSummonCrystal`'s body (`NetMessage.cs:1432-1435`):
+/// `msg 113 DD2EventSummonCrystal`'s body (`NetMessage.cs:1462-1465`):
 /// `(short)` x, `(short)` y — the crystal's tile coords. The client sends
 /// it when placing the eternia crystal (`DD2Event.SummonCrystal`,
 /// `DD2Event.cs:574-577`); the host checks `WouldFailSpawningHere` and
@@ -4411,7 +4422,7 @@ pub struct RemoveRevengeMarker {
     pub unique_id: i32,
 }
 
-/// `msg 141 LucyTheAxeMessage`'s body (`NetMessage.cs:1595-1602`):
+/// `msg 141 LucyTheAxeMessage`'s body (`NetMessage.cs:1631-1638`):
 /// `(byte)` message source, `(byte)` variation, the velocity floats, then
 /// `(int)` x, `(int)` y — the position ints come AFTER the velocity on the
 /// wire (`LucyAxeMessage.cs:133`'s send order). The client creates the
@@ -4439,7 +4450,7 @@ pub struct ManaEffect {
 
 
 
-/// `msg 137 RequestNPCBuffRemoval`'s body (`NetMessage.cs:1583-1586`):
+/// `msg 137 RequestNPCBuffRemoval`'s body (`NetMessage.cs:1616-1619`):
 /// `(short)` npc slot + `(ushort)` buff type. The host gates the slot to
 /// `0..Main.maxNPCs` then runs `RequestBuffRemoval` (`MessageBuffer.cs:4222-4227`);
 /// the client sends it from `NPC.RequestBuffRemoval` behind the
@@ -4464,7 +4475,7 @@ pub struct NpcDebuffDamage {
 }
 
 
-/// `msg 92 SyncExtraValue`'s body (`NetMessage.cs:1321-1326`): `(short)` npc
+/// `msg 92 SyncExtraValue`'s body (`NetMessage.cs:1351-1356`): `(short)` npc
 /// slot, `(int)` value, `(float)` x, `(float)` y (the writer's `number3` /
 /// `number4` are floats — the reader `ReadSingle`s them,
 /// `MessageBuffer.cs:3446-3447`). The value is a DELTA on the client→host
@@ -4495,7 +4506,7 @@ pub struct NpcExtraValue {
 
 
 
-/// `msg 108 WiredCannonShot`'s body (`NetMessage.cs:1403-1411`):
+/// `msg 108 WiredCannonShot`'s body (`NetMessage.cs:1433-1441`):
 /// `(short)number` (damage), `number2` (knockback float), `(short)number3`
 /// (tile x), `(short)number4` (tile y), `(short)number5` (the cannon angle
 /// 0..8), `(short)number6` (the ammo id) then `(byte)number7` (the owner
@@ -4519,7 +4530,7 @@ pub struct WiredCannonShot {
 // ---- S1-I-1 wave d95: the UUID / emote bodies ----
 
 
-/// `msg 91 SyncEmoteBubble`'s body (`NetMessage.cs:1312-1349`): the bubble
+/// `msg 91 SyncEmoteBubble`'s body (`NetMessage.cs:1312-1350`): the bubble
 /// id (`int`), the anchor kind byte, then — unless the kind is `255` (the
 /// removal marker, `MessageBuffer.cs:3486-3495`) — the **per-kind** anchor
 /// payload, the lifetime (`ushort`) and the emote byte. The anchor widths are
@@ -12780,12 +12791,23 @@ mod tests {
 
     /// `Mode.Formattable` uses the shared `string.Format` clone
     /// (`Localization/NetworkText.cs:140-145`): alignment `{0,5}` and numeric
-    /// specs `{0:N0}` (AUDIT 18/a18-202).
+    /// specs `{0:N0}` (AUDIT 18/a18-202). An out-of-range placeholder `{9}`
+    /// makes `string.Format` throw `FormatException`, the catch calls
+    /// `SetToEmptyLiteral()` and `ToString()` returns `""`
+    /// (`NetworkText.cs:171-176`, AUDIT 4 c7111/c7112).
     #[test]
     fn formattable_network_text_handles_alignment_and_specs() {
         let subs = vec!["42".to_string(), "1234".to_string()];
         assert_eq!(format_mode_text("[{0,5}] {1:N0}", &subs), "[   42] 1,234");
-        assert_eq!(format_mode_text("{{0}} {9}", &subs), "{0} {9}");
+        assert_eq!(format_mode_text("{{0}} {9}", &subs), "");
+        // The production NetText path resolves Formattable through the same
+        // strict arm (`chat::WireText::resolve`).
+        use crate::chat::WireText;
+        let t = NetText::from_formattable(
+            "{{0}} {9}",
+            vec![WireText::literal("42"), WireText::literal("1234")],
+        );
+        assert_eq!(t.resolve(), "");
     }
 
     /// `Outbox::close` sets the closed flag under the queue's own mutex and
@@ -13039,7 +13061,7 @@ mod tests {
         }
     }
 
-    /// `97`/`98` (`MessageBuffer.cs:3558-3569`): both bodies are one
+    /// `97`/`98` (`MessageBuffer.cs:3652-3662`): both bodies are one
     /// `(short)number`, and the ids land at the right bytes.
     #[test]
     fn the_achievement_messages_round_trip() {
@@ -13065,7 +13087,7 @@ mod tests {
 
     #[test]
     fn s1_i_1_toggle_pvp_round_trips() {
-        // `NetMessage.cs:856-859`: (byte)number + Player.hostile.
+        // `NetMessage.cs:864-866`: (byte)number + Player.hostile.
         let t = TogglePvp {
             player_id: 7,
             hostile: true,
@@ -13087,7 +13109,7 @@ mod tests {
 
     #[test]
     fn s1_i_1_player_mana_round_trips() {
-        // `NetMessage.cs:961-965`: (byte)number + (short)statMana + (short)statManaMax.
+        // `NetMessage.cs:970-974`: (byte)number + (short)statMana + (short)statManaMax.
         let m = PlayerMana {
             player_id: 3,
             mana: 180,
@@ -13113,7 +13135,7 @@ mod tests {
 
     #[test]
     fn s1_i_1_team_change_round_trips() {
-        // `NetMessage.cs:970-974`: (byte)number + (byte)Player.team.
+        // `NetMessage.cs:979-983`: (byte)number + (byte)Player.team.
         let t = TeamChange {
             player_id: 2,
             team: 4,
@@ -13135,7 +13157,7 @@ mod tests {
 
     #[test]
     fn s1_i_1_npc_house_round_trips() {
-        // `NetMessage.cs:1067-1072`: (short)npc + (short)homeTileX +
+        // `NetMessage.cs:1077-1082`: (short)npc + (short)homeTileX +
         // (short)homeTileY + (byte)householdStatus.
         let h = NpcHouse {
             npc: 17,
@@ -13159,8 +13181,8 @@ mod tests {
 
     #[test]
     fn s1_i_1_travel_shop_round_trips() {
-        // `NetMessage.cs:1134-1141`: TravelShopMaxSlots = 40 shorts
-        // (`Main.cs:67029`), no count prefix (`MessageBuffer.cs:3121-3124`).
+        // `NetMessage.cs:1144-1151`: TravelShopMaxSlots = 40 shorts
+        // (`Main.cs:1878`), no count prefix (`MessageBuffer.cs:3204-3211`).
         let s = TravelShop {
             items: (0..TRAVEL_SHOP_MAX_SLOTS as i16).map(|i| i * 7).collect(),
         };
@@ -13192,7 +13214,7 @@ mod tests {
 
     #[test]
     fn s1_i_1_angler_quest_round_trips() {
-        // `NetMessage.cs:1145-1148`: (byte)Main.anglerQuest +
+        // `NetMessage.cs:1155-1160`: (byte)Main.anglerQuest +
         // anglerWhoFinishedToday.Contains(name).
         let q = AnglerQuest {
             quest: 13,
@@ -13210,7 +13232,7 @@ mod tests {
 
     #[test]
     fn s1_i_1_dead_player_round_trips() {
-        // `NetMessage.cs:1569-1571`: (byte)number, nothing else.
+        // `NetMessage.cs:1602-1604`: (byte)number, nothing else.
         let f = S2c::DeadPlayer { player_id: 5 }.encode();
         assert_eq!(f[2], 135);
         assert_eq!(&f[3..], &[5]);
@@ -13222,7 +13244,7 @@ mod tests {
 
     #[test]
     fn s1_i_1_misc_event_value_round_trips() {
-        // `NetMessage.cs:1591-1594`: (byte)number + (int)number2; the join
+        // `NetMessage.cs:1627-1630`: (byte)number + (int)number2; the join
         // bundle's kind 0 is the credits roll (`CreditsRollEvent.cs:27-33`).
         let v = MiscEventValue {
             kind: 0,
@@ -13242,9 +13264,9 @@ mod tests {
 
     #[test]
     fn s1_i_1_sync_loadout_round_trips() {
-        // `NetMessage.cs:1624-1628`: (byte)number + (byte)CurrentLoadoutIndex
+        // `NetMessage.cs:1660-1664`: (byte)number + (byte)CurrentLoadoutIndex
         // + the hideVisibleAccessory ushort (`WriteAccessoryVisibility`,
-        // `:1882-1893`: bit i per bool[10] slot).
+        // `:1987-1998`: bit i per bool[10] slot).
         let hide: u16 = (1 << 0) | (1 << 3) | (1 << 9);
         let l = SyncLoadout {
             player_id: 4,
@@ -13285,11 +13307,11 @@ mod tests {
 
     #[test]
     fn w4_d99_misc_data_sync_round_trips() {
-        // `NetMessage.cs:1010-1013` (case 51), verbatim: (byte)number
+        // `NetMessage.cs:1019-1022` (case 51), verbatim: (byte)number
         // (subject) then (byte)number2 (kind). Kind 3 = the sundial ask
         // (`Main.cs:6175`, subject Main.myPlayer); the host forces the
-        // subject to the sender (`MessageBuffer.cs:2485-2488`) and only
-        // kind 2 echoes (`:2498`) — both directions carry the same layout.
+        // subject to the sender (`MessageBuffer.cs:2557-2563`) and only
+        // kind 2 echoes (`:2570-2573`) — both directions carry the same layout.
         let m = MiscDataSync { player_id: 2, kind: 3 };
         let f = C2s::MiscDataSync(m).encode();
         assert_eq!(f[2], 51);
@@ -13298,7 +13320,7 @@ mod tests {
             C2s::MiscDataSync(d) => assert_eq!(d, m),
             other => panic!("expected 51, got {:?}", other.msg_id()),
         }
-        // The host's kind-2 rod-sound echo (`MessageBuffer.cs:2498`).
+        // The host's kind-2 rod-sound echo (`MessageBuffer.cs:2570-2573`).
         let echo = MiscDataSync { player_id: 2, kind: 2 };
         let s = S2c::MiscDataSync(echo).encode();
         assert_eq!(s[2], 51);
@@ -13316,7 +13338,7 @@ mod tests {
 
     #[test]
     fn w4_d99_spawn_boss_event_round_trips() {
-        // `NetMessage.cs:1073-1076` (case 61), verbatim: (short)number (the
+        // `NetMessage.cs:1083-1086` (case 61), verbatim: (short)number (the
         // player to spawn on) + (short)number2 (the selector). Positive =
         // an NPCID boss (Eye of Cthulhu 4, `Player.cs:43782`); negative =
         // the event ladder — pin -19 (slime rain, `Main.cs:64752`) so the
@@ -13343,7 +13365,7 @@ mod tests {
 
     #[test]
     fn s1_i_1_npc_info_verbatim_body() {
-        // `NetMessage.cs:692-769` — slot, generation, position, velocity,
+        // `NetMessage.cs:692-770` — slot, generation, position, velocity,
         // (ushort)target, flags1, flags2, the flag-gated ai floats, the
         // (short)netID, the width-switched life, the catchable releaseOwner.
         // Kind 1 = Slime (wire `NPCID.BlueSlime`): max_hp 25 → width byte 1; not
@@ -13399,7 +13421,7 @@ mod tests {
 
     #[test]
     fn s1_i_1_npc_info_width_switch_and_optional_fields() {
-        // The width byte keys on lifeMax, NOT life (`NetMessage.cs:743-750`):
+        // The width byte keys on lifeMax, NOT life (`NetMessage.cs:742-751`):
         // a 250-max Guide (cs id 22) at hp 200 rides width 2 + a short.
         let guide = NpcInfo {
             slot: 0,
@@ -13433,12 +13455,15 @@ mod tests {
         assert_eq!(tail[6], 2); // lifeMax 250 > 127 → short width
         assert_eq!(&tail[7..9], &200i16.to_le_bytes());
         assert_eq!(tail.len(), 9); // Guide is not catchable
-        // > 32767 → width 4 + int (`NetMessage.cs:751-753`).
-        let big = NpcInfo { kind: -1, hp: 40000, life_max: 40000, ..guide };
+        // > 32767 → width 4 + int (`NetMessage.cs:742-763`). The life
+        // block is emitted only when life != lifeMax (`NetMessage.cs:715`,
+        // `:740`), so hp 39999 / life_max 40000 (not 40000/40000, which C#
+        // would encode with flags1 b7 set and NO life block).
+        let big = NpcInfo { kind: -1, hp: 39999, life_max: 40000, ..guide };
         let bf = S2c::NpcInfo(Box::new(big)).encode();
         let bt = &bf[3 + 22..];
         assert_eq!(bt[6], 4);
-        assert_eq!(&bt[7..11], &40000i32.to_le_bytes());
+        assert_eq!(&bt[7..11], &39999i32.to_le_bytes());
         // The catchable trailing byte: cs id 55 = Goldfish
         // (`Main.npcCatchable[55]`, `Main.cs:9331`).
         let fish = NpcInfo { kind: 55, hp: 3, life_max: 5, release_owner: 4, ..guide };
@@ -13462,7 +13487,7 @@ mod tests {
 
     #[test]
     fn s1_i_1_npc_info_sync_anchor_king_slime() {
-        // `NPCID.cs:10457`: SyncAnchor[50] = (0.5, 1) — King Slime (cs id
+        // `NPCID.cs:4823`: SyncAnchor[50] = (0.5, 1) — King Slime (cs id
         // 50) is the ONLY anchored kind. The codec carries the RAW wire vector
         // (`NetMessage.cs:697`); the anchor is `Size * SyncAnchor` over the
         // live box (`NetMessage.cs:697` / `MessageBuffer.cs:1687`). The base
@@ -13578,7 +13603,7 @@ mod tests {
 
     #[test]
     fn s1_i_1_projectile_verbatim_body() {
-        // `NetMessage.cs:776-841` — key, position, velocity, (short)type,
+        // `NetMessage.cs:782-850` — key, position, velocity, (short)type,
         // flags1, the optional flags2 (ai[2]), then the flag-gated fields in
         // C# order: ai0, ai1, banner, damage, knockBack, originalDamage, ai2.
         let key = projectile_key(2, 5, 3);
@@ -13659,7 +13684,7 @@ mod tests {
 
     #[test]
     fn s1_i_1_npc_strike_verbatim_body() {
-        // `NetMessage.cs:844-850` — (byte)slot, generation, (short)damage,
+        // `NetMessage.cs:852-859` — (byte)slot, generation, (short)damage,
         // knockback float, (byte)(hitDirection + 1), (byte)crit.
         let st = NpcStrike {
             npc: 9,
@@ -13703,7 +13728,7 @@ mod tests {
 
     #[test]
     fn s1_i_1_projectile_dead_verbatim_body() {
-        // `NetMessage.cs:852-855` — (int)key + Vector2(number2, number3).
+        // `NetMessage.cs:860-863` — (int)key + Vector2(number2, number3).
         // The Kill tail sends the entry position (`Projectile.cs:77256`);
         // the owner-lost despawn sends NaN/NaN (`Projectile.cs:16697`).
         let key = projectile_key(1, 4, 3);
@@ -13737,7 +13762,7 @@ mod tests {
 
     #[test]
     fn w4_d97_nebula_levelup_request_byte_pin() {
-        // `NetMessage.cs:1377-1382`: (byte)number, (ushort)number2, then the
+        // `NetMessage.cs:1407-1412`: (byte)number, (ushort)number2, then the
         // two raw floats (`Utils.cs:1376-1380`'s WriteVector2 order X, Y).
         let n = NebulaLevelupRequest {
             player_id: 6,
@@ -13768,7 +13793,7 @@ mod tests {
 
     #[test]
     fn w4_d99_teleport_entity_round_trips() {
-        // `NetMessage.cs:1088-1103` (case 65), verbatim: BitsByte27 (bit0/1
+        // `NetMessage.cs:1098-1118` (case 65), verbatim: BitsByte27 (bit0/1
         // = kind low bits, bit2 = getPosFromPlayer, bit3 = extraInfo gate),
         // (short)entity, float x, float y, (byte)style, gated (int)extra.
         // Kind 0 with extraInfo 0 writes NO tail (`number7 != 0` gate) —
@@ -13840,7 +13865,7 @@ mod tests {
     }
     #[test]
     fn w4_d97_player_hurt_v2_byte_pin() {
-        // `MessageBuffer.cs:1439-1446`: (byte)number, the reason block,
+        // `MessageBuffer.cs:3969-3989`: (byte)number, the reason block,
         // (short)damage, (byte)(direction + 1), the crit/pvp/dodgeable
         // BitsByte (`SendPlayerHurt`, `:2749-2753`), (sbyte)cooldownCounter.
         let h = PlayerHurtV2 {
@@ -13908,7 +13933,7 @@ mod tests {
         }
     }
 
-    /// W4-g49 `56 UniqueTownNPCInfoSyncRequest` (`NetMessage.cs:1046-1053`):
+    /// W4-g49 `56 UniqueTownNPCInfoSyncRequest` (`NetMessage.cs:1055-1063`):
     /// (short)npc; the netMode == 2 answer appends GivenName (7-bit length +
     /// UTF-8) + (int)variation. The client request is the bare slot
     /// (`NPC.cs:90564`). Byte-verbatim from W4-d92.
@@ -13970,7 +13995,7 @@ mod tests {
         }
     }
 
-    /// W4-g49 `61 SpawnBossInvader` (`NetMessage.cs:1073-1076`): (short)player
+    /// W4-g49 `61 SpawnBossInvader` (`NetMessage.cs:1083-1086`): (short)player
     /// + (short)selector. Positive = an NPCID boss; negative = the event
     /// ladder — pin -19 (slime rain) so the sign bit survives the i16 round
     /// trip. Client→server only. Byte-verbatim from W4-d99.
@@ -13993,7 +14018,7 @@ mod tests {
 
     #[test]
     fn w4_d99_request_teleport_round_trips() {
-        // `NetMessage.cs:1142-1144` (case 73), verbatim: one (byte)kind —
+        // `NetMessage.cs:1152-1154` (case 73), verbatim: one (byte)kind —
         // the reader's ladder 0..4 (`MessageBuffer.cs:3128-3145`:
         // potion/magic conch/demon conch/shellphone/no-space).
         for kind in 0u8..=4 {
@@ -14024,7 +14049,7 @@ mod tests {
     }
 
     /// W4-g49 `63/64 SyncTilePaintOrCoating / SyncWallPaintOrCoating`
-    /// (`NetMessage.cs:1081-1087`): 63 and 64 share the case — (short)x +
+    /// (`NetMessage.cs:1091-1097`): 63 and 64 share the case — (short)x +
     /// (short)y + (byte)paint + (byte)coat. Byte-verbatim from W4-d90.
     #[test]
     fn w4_g49_tile_and_wall_paint_round_trip() {
@@ -14098,7 +14123,7 @@ mod tests {
     }
     }
 
-    /// W4-g49 `65 TeleportEntity` (`NetMessage.cs:1088-1103`): BitsByte27
+    /// W4-g49 `65 TeleportEntity` (`NetMessage.cs:1098-1118`): BitsByte27
     /// (bit0/1 = kind low bits, bit2 = getPosFromPlayer, bit3 = extraInfo
     /// gate), (short)entity, float x, float y, (byte)style, gated (int)extra.
     /// Byte-verbatim from W4-d99.
@@ -14200,7 +14225,7 @@ mod tests {
 
     #[test]
     fn w4_d99_invasion_progress_round_trips() {
-        // `NetMessage.cs:1160-1165` (case 78), verbatim: (int)number
+        // `NetMessage.cs:1173-1178` (case 78), verbatim: (int)number
         // (progress), (int)number2 (max), (sbyte)number3 (icon),
         // (sbyte)number4 (wave). Pin the DD2 shape (icon 3, wave 5,
         // `DD2Event.cs:191`) and a negative sbyte so the sign survives.
@@ -14235,7 +14260,7 @@ mod tests {
 
     #[test]
     fn w4_d99_player_portal_teleport_round_trips() {
-        // `NetMessage.cs:1391-1400` (case 96), verbatim field order:
+        // `NetMessage.cs:1367-1376` (case 96), verbatim field order:
         // (byte)number (player), (short)number4 (color index), number2 (x),
         // number3 (y), WriteVector2(player.velocity) — the velocity is the
         // player's live one, deliberately different from the destination
@@ -14339,7 +14364,7 @@ mod tests {
         assert!(C2s::decode(68, &mut NetReader::new(&[36, b'a'])).is_none());
     }
 
-    /// W4-g49 `73 RequestTeleport` (`NetMessage.cs:1142-1144`): one (byte)kind
+    /// W4-g49 `73 RequestTeleport` (`NetMessage.cs:1152-1154`): one (byte)kind
     /// — the reader's ladder 0..4 (`MessageBuffer.cs:3128-3145`:
     /// potion/magic conch/demon conch/shellphone/no-space). Byte-verbatim
     /// from W4-d99.
@@ -14400,7 +14425,7 @@ mod tests {
         }
     }
 
-    /// W4-g49 `78 ReportInvasionProgress` (`NetMessage.cs:1160-1165`):
+    /// W4-g49 `78 ReportInvasionProgress` (`NetMessage.cs:1173-1178`):
     /// (int)progress, (int)max, (sbyte)icon, (sbyte)wave. Pin the DD2 shape
     /// (icon 3, wave 5, `DD2Event.cs:191`) and a negative sbyte so the sign
     /// survives. Byte-verbatim from W4-d99.
@@ -16929,8 +16954,8 @@ mod tests {
         }
     }
 
-    /// W4-f33 — the `4 PlayerInfo` bitsByte16 biome-torch trio
-    /// (`NetMessage.cs:182-184` / `MessageBuffer.cs:343-345`): bit 0
+    /// W4-f33 — the `4 PlayerInfo` bitsByte21 biome-torch trio
+    /// (`NetMessage.cs:183-189` / `MessageBuffer.cs:367-372`): bit 0
     /// UsingBiomeTorches, bit 1 happyFunTorchTime, bit 2
     /// unlockedBiomeTorches ride the identity push's flags2.
     #[test]

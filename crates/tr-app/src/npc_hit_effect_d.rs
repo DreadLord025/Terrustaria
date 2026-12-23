@@ -10423,7 +10423,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:88058-88073` вЂ” the town-pet smoke: FOUR Next(61,64) gores
+    /// `NPC.cs:89192-89222` вЂ” the town-pet smoke: FOUR Next(61,64) gores
     /// at Center-(24,24), zero velocity base + the pool kicks + the В±1
     /// quadrant nudges, scale pinned to 1; the 25x dust-31 census first.
     #[test]
@@ -10463,7 +10463,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:88092-88097`/`:88113-88117` вЂ” the Painter ladder
+    /// `NPC.cs:89223-89245`/`:89246-89265` вЂ” the Painter ladder
     /// 320/321/322/323x2 (shimmer 1331/1334/1333/1332x2) and the Witch
     /// Doctor ladder 324/325/326/327x2 (shimmer 1369/1370/1372/1371x2) вЂ”
     /// both split the two +20 slots.
@@ -10497,7 +10497,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:88129-88151` вЂ” the Pirate split: the shimmer branch is
+    /// `NPC.cs:89266-89300` вЂ” the Pirate split: the shimmer branch is
     /// dust-180-only (no gores, the velocity args = base.velocity), the
     /// normal branch 328/329x2/330x2.
     #[test]
@@ -10541,7 +10541,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the normal pirate mirrors the C# draws");
     }
 
-    /// `NPC.cs:88169-88174` вЂ” the Santa ladder 157/158x2/159x2 (shimmer
+    /// `NPC.cs:89301-89323` вЂ” the Santa ladder 157/158x2/159x2 (shimmer
     /// 1338/1340x2/1341x2).
     #[test]
     fn w4_f5d_the_santa_ladder() {
@@ -10571,8 +10571,8 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:88192-88196` вЂ” the Steampunker FOUR (single legs slot);
-    /// `:88214-88220` вЂ” the Stylist SIX with the two head slots (normal
+    /// `NPC.cs:89324-89345` вЂ” the Steampunker FOUR (single legs slot);
+    /// `:89346-89369` вЂ” the Stylist SIX with the two head slots (normal
     /// 544/543 NOT a ladder).
     #[test]
     fn w4_f5d_the_steampunker_four_and_the_stylist_six() {
@@ -10615,7 +10615,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:88236-88240`/`:88256-88260` вЂ” the Old Man and Clothier
+    /// `NPC.cs:89370-89389`/`:89390-89409` вЂ” the Old Man and Clothier
     /// share the normal 58/59x2/60x2 row but split the shimmer
     /// (1328/1329x2/1330x2 vs 1291/1292x2/1293x2).
     #[test]
@@ -10648,8 +10648,8 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:88276-88280` вЂ” the Truffle ladder (dust-26 spores);
-    /// `:88298-88303` вЂ” the Nurse ladder (altTexture head gate).
+    /// `NPC.cs:89410-89429` вЂ” the Truffle ladder (dust-26 spores);
+    /// `:89430-89452` вЂ” the Nurse ladder (altTexture head gate).
     #[test]
     fn w4_f5d_the_truffle_and_nurse_ladders() {
         let w = air();
@@ -10716,7 +10716,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:88362-88366`/`:88384-88389` вЂ” the Dryad ladder
+    /// `NPC.cs:89496-89515`/`:89516-89538` вЂ” the Dryad ladder
     /// 39/40x2/41x2 (shimmer 1301/1302x2/1303x2) and the Dye Trader
     /// ladder 283/284x2/285x2 (shimmer 1304/1306x2/1307x2).
     #[test]
@@ -10749,7 +10749,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:88405-88409`/`:88442-88446` вЂ” the Party Girl ladder
+    /// `NPC.cs:89539-89558`/`:89576-89595` вЂ” the Party Girl ladder
     /// 286/287x2/288x2 (shimmer 1335/1336x2/1337x2) and the Cyborg
     /// ladder 289/290x2/291x2 (shimmer 1294/1295x2/1296x2).
     #[test]
@@ -10782,7 +10782,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:88464-88476` вЂ” the pirate crew ladders: 212 Deckhand
+    /// `NPC.cs:89596-89650` вЂ” the pirate crew ladders: 212 Deckhand
     /// 336/337x2/338x2, 213 Corsair 339/340x2/341x2 (no shimmer).
     #[test]
     fn w4_f5d_the_pirate_crew_ladders() {
@@ -10811,7 +10811,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:88480-88492` вЂ” the pirate crew tails: 214 Deadeye
+    /// `NPC.cs:89626-89640` вЂ” the pirate crew tails: 214 Deadeye
     /// 342/343x2/344x2, 215 Crossbower 345/346x2/347x2.
     #[test]
     fn w4_f5d_the_pirate_crew_tails() {
@@ -10840,8 +10840,8 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:88496-88500` вЂ” the 216 Captain ladder 348/349x2/350x2;
-    /// `:88519-88524` вЂ” the Squid pair 298/299 vs the Sea Snail single
+    /// `NPC.cs:89642-89650` вЂ” the 216 Captain ladder 348/349x2/350x2;
+    /// `:89665-89672` вЂ” the Squid pair 298/299 vs the Sea Snail single
     /// 297 (20x dust-151 scale-0.7 ink census, this.scale carried).
     #[test]
     fn w4_f5d_the_captain_ladder_and_the_squid_snail_split() {
@@ -10899,7 +10899,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:88543-88548` вЂ” the Undead Viking six: 213/214 at position
+    /// `NPC.cs:89689-89698` вЂ” the Undead Viking six: 213/214 at position
     /// + 43x2 at +20 Y + 212x2 at +34 Y, this.scale carried, after the
     /// 20x dust-26 burst.
     #[test]
@@ -10928,7 +10928,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the undead viking mirrors the C# draws");
     }
 
-    /// `NPC.cs:88553-88566` вЂ” the Armored Viking five 257/43x2/212x2 and
+    /// `NPC.cs:89699-89716` вЂ” the Armored Viking five 257/43x2/212x2 and
     /// the Greek Skeleton five 695/696x2/697x2.
     #[test]
     fn w4_f5d_the_armored_viking_and_greek_skeleton_fives() {
@@ -10957,7 +10957,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:88571-88576` вЂ” the Headache Skeleton six: 265/267 at
+    /// `NPC.cs:89717-89726` вЂ” the Headache Skeleton six: 265/267 at
     /// position + 43x2 at +20 Y + 44x2 at +34 Y.
     #[test]
     fn w4_f5d_the_headache_skeleton_six() {
@@ -10981,7 +10981,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the headache skeleton mirrors the C# draws");
     }
 
-    /// `NPC.cs:88581-88594` вЂ” the Misassembled five 268/43x2/44x2 and
+    /// `NPC.cs:89727-89744` вЂ” the Misassembled five 268/43x2/44x2 and
     /// the Pantless five 269/43x2/266x2 (legs 266 NOT 44).
     #[test]
     fn w4_f5d_the_misassembled_and_pantless_skeleton_fives() {
@@ -11010,7 +11010,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:88599-88611` вЂ” the Top Hat five with the interleaved
+    /// `NPC.cs:89745-89761` вЂ” the Top Hat five with the interleaved
     /// 461/462 pattern and the Astronaut FOUR 463/465/464x2.
     #[test]
     fn w4_f5d_the_top_hat_interleave_and_the_astronaut_four() {
@@ -11047,8 +11047,8 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:88616-88620` вЂ” the Alien Skeleton five 466/467x2/468x2;
-    /// `:88623-88639` вЂ” the generic base tail 42/43x2/44x2 (the 21
+    /// `NPC.cs:89762-89771` вЂ” the Alien Skeleton five 466/467x2/468x2;
+    /// `:89772-89788` вЂ” the generic base tail 42/43x2/44x2 (the 21
     /// Skeleton kind; the 77/110 extras land next batch).
     #[test]
     fn w4_f5d_the_alien_skeleton_and_the_generic_tail() {
@@ -11082,7 +11082,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:88626-88636` вЂ” the generic tail's extras: the 77 Armored
+    /// `NPC.cs:89772-89788` вЂ” the generic tail's extras: the 77 Armored
     /// Skeleton inserts 106 after the head (42/106/43x2/44x2), the 110
     /// Skeleton Archer inserts 130 after the head AND 131 before the
     /// legs (42/130/43x2/131/44x2) вЂ” the SOURCE-order interleave.
@@ -11384,12 +11384,24 @@ mod tests {
         let count = twin.next_range(1, 4);
         let active = gore.slots().iter().take_while(|g| g.active).count();
         assert_eq!(active, count as usize, "the wyvern count");
-        for _ in 0..count {
+        for i in 0..count {
             let t = twin.next_range(11, 14);
             let ky = twin.next_range(10, 31) as f32 * 0.1;
             let kx = twin.next_range(-20, 21) as f32 * 0.1;
-            let i = 0; // checked below via the stream position only
-            let _ = (t, ky, kx, i);
+            assert_eq!(gore.slot(i as usize).gore_type, t, "wyvern gore {i} type");
+            // `NPC.cs:90105` — anchor `pos.y + height/2 - 10`, velocity
+            // `(hitDirection + kx, -ky)` × 0.8 (this box is 40 tall).
+            assert_eq!(
+                gore.slot(i as usize).position,
+                Vec2::new(100.0, 100.0 + 40.0 / 2.0 - 10.0),
+                "wyvern gore {i} anchor"
+            );
+            assert_eq!(
+                gore.slot(i as usize).velocity.x,
+                (1.0 + kx) * 0.8,
+                "wyvern gore {i} vx"
+            );
+            assert_eq!(gore.slot(i as usize).velocity.y, -ky * 0.8, "wyvern gore {i} vy");
         }
         assert_eq!(rng.peek(), twin.peek(), "the wyvern mirrors the C# draws");
         // The mummy + the 82-arm: three gores each, Г—0.3 post.
@@ -11474,8 +11486,8 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:89113` вЂ” the Bone Serpent segment single 67/68/69;
-    /// `:89185-89207` вЂ” the Skeletron RedHat split (35 head ai[3]==1 в†’
+    /// `NPC.cs:90302-90317` вЂ” the Bone Serpent segment single 67/68/69;
+    /// `:90376-90418` вЂ” the Skeletron RedHat split (35 head ai[3]==1 в†’
     /// 1398/1399/1400, else 54/55; 36 hand localAI[3]==1 в†’
     /// 1401/1402x3, else 56/57x3; the 68 never RedHats).
     #[test]
@@ -11614,37 +11626,49 @@ mod tests {
     fn w4_f5d_the_destroyer_gates_the_smoke_on_one_in_two() {
         let w = air();
         let n = mob(100.0, 100.0, 40.0, 40.0);
-        let mut gore = GorePool::new();
-        let mut dust = DustPool::new();
-        let mut rng = UnifiedRandom::new(811);
-        let _ = hit_effect_d(&n, 134, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
-        assert_eq!(gore.slot(0).gore_type, 156);
-        let mut twin = UnifiedRandom::new(811);
-        let _ky = twin.next_range(10, 31);
-        let _kx = twin.next_range(-20, 21);
-        let gate = twin.next_max(2);
-        let active = gore.slots().iter().take_while(|g| g.active).count();
-        if gate == 0 {
-            assert_eq!(active, 5, "the gate taken spawns the quadrants");
-            for _ in 0..10 {
-                twin_dust(&mut twin, 40, 40);
+        // Seed 811's gate draw is Next(2)==1 (refused); seed 812's is 0
+        // (taken), so the loop pins BOTH sides of the `NPC.cs:90510` gate.
+        for (seed, want_taken) in [(811, false), (812, true)] {
+            let mut gore = GorePool::new();
+            let mut dust = DustPool::new();
+            let mut rng = UnifiedRandom::new(seed);
+            let _ = hit_effect_d(&n, 134, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
+            assert_eq!(gore.slot(0).gore_type, 156);
+            let mut twin = UnifiedRandom::new(seed);
+            let _ky = twin.next_range(10, 31);
+            let _kx = twin.next_range(-20, 21);
+            let gate = twin.next_max(2);
+            assert_eq!(gate == 0, want_taken, "seed {seed} pins the intended gate path");
+            let active = gore.slots().iter().take_while(|g| g.active).count();
+            if gate == 0 {
+                assert_eq!(active, 5, "the gate taken spawns the quadrants");
+                for i in 1..5 {
+                    assert!(
+                        (61..64).contains(&gore.slot(i).gore_type),
+                        "seed {seed} quadrant gore {i}: {}",
+                        gore.slot(i).gore_type
+                    );
+                }
+                for _ in 0..10 {
+                    twin_dust(&mut twin, 40, 40);
+                }
+                for _ in 0..5 {
+                    twin_dust6(&mut twin, 40, 40);
+                    twin_dust6(&mut twin, 40, 40);
+                }
+                for _ in 0..4 {
+                    let _t = twin.next_range(61, 64);
+                    let _ky = twin.next_range(10, 31);
+                    let _kx = twin.next_range(-20, 21);
+                }
+            } else {
+                assert_eq!(active, 1, "the gate refused spawns only the 156");
             }
-            for _ in 0..5 {
-                twin_dust6(&mut twin, 40, 40);
-                twin_dust6(&mut twin, 40, 40);
-            }
-            for _ in 0..4 {
-                let _t = twin.next_range(61, 64);
-                let _ky = twin.next_range(10, 31);
-                let _kx = twin.next_range(-20, 21);
-            }
-        } else {
-            assert_eq!(active, 1, "the gate refused spawns only the 156");
+            assert_eq!(rng.peek(), twin.peek(), "the destroyer seed {seed} mirrors the C# draws");
         }
-        assert_eq!(rng.peek(), twin.peek(), "the destroyer mirrors the C# draws");
     }
 
-    /// `NPC.cs:89328-89352` вЂ” the Elf Copter: the four 524-527 BEFORE
+    /// `NPC.cs:90550-90585` вЂ” the Elf Copter: the four 524-527 BEFORE
     /// the 7x/4x census, then only TWO quadrants (+/+ and -/-).
     #[test]
     fn w4_f5d_the_elf_copter_four_then_two_quadrants() {
@@ -11683,7 +11707,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the elf copter mirrors the C# draws");
     }
 
-    /// `NPC.cs:89359-89393` вЂ” the Santa-NK1: six 518-523 BEFORE the
+    /// `NPC.cs:90586-90633` вЂ” the Santa-NK1: six 518-523 BEFORE the
     /// 10x/5x census, then the four quadrants.
     #[test]
     fn w4_f5d_the_santa_nk1_six_then_four_quadrants() {
@@ -11719,7 +11743,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the santa nk1 mirrors the C# draws");
     }
 
-    /// `NPC.cs:89400-89430` вЂ” the Skeletron Prime: two 149/150 BEFORE
+    /// `NPC.cs:90634-90677` вЂ” the Skeletron Prime: two 149/150 BEFORE
     /// the 10x/5x census, then the four quadrants.
     #[test]
     fn w4_f5d_the_skeletron_prime_two_then_four_quadrants() {
@@ -11755,7 +11779,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the skeletron prime mirrors the C# draws");
     }
 
-    /// `NPC.cs:89437-89467` вЂ” the 128-131 limbs: two 147/148 BEFORE
+    /// `NPC.cs:90678-90721` вЂ” the 128-131 limbs: two 147/148 BEFORE
     /// the 10x/5x census, then the four quadrants (one witness per limb).
     #[test]
     fn w4_f5d_the_skeletron_prime_limbs_two_then_four_quadrants() {
@@ -11793,7 +11817,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:89514-89524` вЂ” the Fire Imp: the 50x dust-6 census (7 draws
+    /// `NPC.cs:90756-90779` вЂ” the Fire Imp: the 50x dust-6 census (7 draws
     /// each), then 45 / 46+46 at Y+20 / 47+47 at Y+34, scale 1f.
     #[test]
     fn w4_f5d_the_fire_imp_ladder_rides_the_offsets() {
@@ -11874,7 +11898,7 @@ mod tests {
     }
 
     /// `NPC.cs:90879-90883` вЂ” the Goblin Summoner ladder 675/676/677/678+678;
-    /// `:90900-90910` вЂ” the Shadowflame Apparition's gated dust census (a
+    /// `:90885-90910` вЂ” the Shadowflame Apparition's gated dust census (a
     /// Next(3) AFTER each dust) then 679/680 at position.
     #[test]
     fn w4_f5d_the_summoner_ladder_and_the_apparition_gate() {
@@ -11974,7 +11998,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the flinx mirrors the C# draws");
     }
 
-    /// `NPC.cs:89718-89740` вЂ” the hornet/moth family: the 205 quartet
+    /// `NPC.cs:90962-91001` вЂ” the hornet/moth family: the 205 quartet
     /// 270/271/271/272, the 176 pair 229/230, the hornet head pick
     /// (232в†’1384, 234в†’1385, else 70) + 71; the 50x dust-18 dye census
     /// (this.alpha) first.
@@ -12108,14 +12132,15 @@ mod tests {
             }
             assert_eq!(rng.peek(), twin.peek(), "tail {kind} mirrors the C# draws");
         }
-        // The else-arm's `type != 156` early-return: an unmatched type
-        // draws nothing at all.
+        // The else-arm's `type != 156` early-return: a type absent from EVERY
+        // C# HitEffect arm (999 is not a vanilla NPC type; 1 is the Blue
+        // Slime family arm at `NPC.cs:85832`) draws nothing at all.
         let w = air();
         let n = mob(100.0, 100.0, 30.0, 44.0);
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(883);
-        let _ = hit_effect_d(&n, 1, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
+        let _ = hit_effect_d(&n, 999, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
         assert!(!gore.slot(0).active, "no gore for the unmatched type");
         assert!(!dust.slots()[0].active, "no dust for the unmatched type");
         let twin = UnifiedRandom::new(883);

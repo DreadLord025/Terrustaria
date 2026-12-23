@@ -39,18 +39,18 @@
 //! | 66 | `:62171` | LavaSlime 59 | sim-side (`npc_ai_slime::ai_001_slimes` -> `wants_ai_light`); not draw-fed here |
 //! | 67 | `:63168` | HeadlessHorseman gallop | landed W-10 (`npc_ai_unicorn_b::horseman_light`) — no double-feed |
 //! | 68 | `:92097` | trail mode 4 (120/137/138) | [`trail_light`] (draw feed; `Npc::update_trails` queues no light) |
-//! | 69 | `:92507` | OnFire! 24 | sim-side (`Npc::buff_apply_vfx` -> `wants_ai_light`, pre-AI flags) |
-//! | 70 | `:92524` | Hellfire 323 | sim-side (`Npc::buff_apply_vfx` -> `wants_ai_light`) |
-//! | 71 | `:92540` | Daybreak 189 | sim-side (`Npc::buff_apply_vfx` -> `wants_ai_light`) |
-//! | 72 | `:92555` | Betsy's Curse 203 | sim-side (`Npc::buff_apply_vfx` -> `wants_ai_light`) |
-//! | 73 | `:92740` | Frostburn 44 | sim-side (`Npc::buff_apply_vfx` -> `wants_ai_light`) |
-//! | 74 | `:92756` | Frostfire 324 | sim-side (`Npc::buff_apply_vfx` -> `wants_ai_light`) |
-//! | 75 | `:92772` | Cursed Inferno 39 | sim-side (`Npc::buff_apply_vfx` -> `wants_ai_light`) |
+//! | 69 | `:92507` | OnFire! 24 | [`buff_vfx_lights`] (`Npc::last_buff_flags`, pre-AI snapshot) |
+//! | 70 | `:92524` | Hellfire 323 | [`buff_vfx_lights`] (`Npc::last_buff_flags`) |
+//! | 71 | `:92540` | Daybreak 189 | [`buff_vfx_lights`] (`Npc::last_buff_flags`) |
+//! | 72 | `:92555` | Betsy's Curse 203 | [`buff_vfx_lights`] (`Npc::last_buff_flags`) |
+//! | 73 | `:92740` | Frostburn 44 | [`buff_vfx_lights`] (`Npc::last_buff_flags`) |
+//! | 74 | `:92756` | Frostfire 324 | [`buff_vfx_lights`] (`Npc::last_buff_flags`) |
+//! | 75 | `:92772` | Cursed Inferno 39 | [`buff_vfx_lights`] (`Npc::last_buff_flags`) |
 //! | 76 | `:93653` | Truffle 160 cast light | [`cast_flicker_light`] via `Npc::cast_flicker_lights` (sim-side) |
 //! | 77 | `:93670` | mushroom towns 254-261/634/635 | [`cast_flicker_light`] (254-261 routed via key 635 in `Npc::cast_flicker_lights`, sim-side) |
 //! | 78 | `:93683` | Cyborg 209 cast light | [`cast_flicker_light`] via `Npc::cast_flicker_lights` (sim-side) |
-//! | 79 | `:93686` | Cyborg 209 rocket pose | [`cast_lights`] via `Npc::cast_flicker_lights` (sim-side, pre-AI) |
-//! | 80 | `:93691` | UndeadMiner 44 helmet lamp | [`cast_lights`] via `Npc::cast_flicker_lights` (sim-side, pre-AI) |
+//! | 79 | `:93686` | Cyborg 209 rocket pose | [`cast_lights`] (`Npc::pre_ai_ai0`, pre-AI snapshot) |
+//! | 80 | `:93691` | UndeadMiner 44 helmet lamp | [`cast_lights`] (raw position, pre-AI) |
 //!
 //! ## RNG census — why the feed is draw-side
 //!
@@ -145,10 +145,10 @@
 //! * `canDisplayBuffs` (`NPC.cs:6213`) is cleared ONLY by the Golem
 //!   245/246/247/248 rows inside `getGoodAdjustments` (`:18052`/`:18057`/
 //!   `:18062`, `canDisplayBuffs = false` at `:18054`/`:18059`/`:18064`),
-//!   which runs only under `Main.getGoodWorld` (`:17887`). The
-//!   port's machines run stock (`get_good_world: false`), so the flag
-//!   folds to TRUE — but it IS read at `:92405` (the BuffApplyVFX gate),
-//!   kept explicit in [`can_display_buffs`] for the future FTW wiring.
+//!   which runs only under `Main.getGoodWorld` (`:17887`). The shared
+//!   `Npc::can_display_buffs(get_good_world)` helper applies that gate at
+//!   `:92405` (the BuffApplyVFX early return) in `buff_apply_vfx`,
+//!   [`buff_vfx_lights_world`] and the hunter-tint fold (audit 4 c12652).
 //! * TrailingMode 4's nine duplicate lights per tick (`:92094-92098`
 //!   loops `oldPos.Length - 1 = 9` times over the SAME raw-position
 //!   tile) are kept verbatim — the list is max-merged, but the count is
@@ -616,15 +616,28 @@ pub(crate) fn trail_light(n: &Npc) -> Vec<Light> {
 /// `NPC.canDisplayBuffs` (`NPC.cs:6213`, default true; reset true at
 /// `:8531`): the ONLY clears are the Golem 245/246/247/248 rows inside
 /// `getGoodAdjustments` (`:18052`/`:18057`/`:18062`, `canDisplayBuffs =
-/// false` at `:18054`/`:18059`/`:18064`), which `SetDefaults`
-/// runs only under `Main.getGoodWorld` (`:17887-17889`). The port's NPC
-/// machines run the stock config (`get_good_world: false` — the
-/// `npc_ai_golem.rs`/`npc_ai_style37.rs` convention), so the flag folds
-/// to TRUE for every kind here. The `:92405` gate below is kept explicit
-/// so the FTW wiring has its seam (the flag IS read there — the draft's
-/// "no other reader" claim was wrong).
-fn can_display_buffs(_n: &Npc) -> bool {
-    true
+/// false` at `:18054`/`:18059`/`:18064`), which `SetDefaults` runs only
+/// under `Main.getGoodWorld` (`:17887-17889`). The shared
+/// `Npc::can_display_buffs` helper carries the world-dependent gate (audit 4
+/// c12652). This one-argument form is the stock fold; the aggregate feed
+/// uses [`buff_vfx_lights_world`], which applies the world's FTW flag.
+fn can_display_buffs(n: &Npc) -> bool {
+    n.can_display_buffs(false)
+}
+
+/// [`buff_vfx_lights`] with the world's `Main.getGoodWorld`
+/// (`SeedFlags::FOR_THE_WORTHY`) applied to the `canDisplayBuffs` gate
+/// (`NPC.cs:92405` — returns before every light/dust arm for the FTW Golem
+/// 245-248 parts, audit 4 c12652).
+pub(crate) fn buff_vfx_lights_world(n: &Npc, world: &World) -> Vec<Light> {
+    if !n.can_display_buffs(
+        world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
+    ) {
+        return Vec::new();
+    }
+    buff_vfx_lights(n)
 }
 
 /// Sites 69-75 — `UpdateNPC_BuffApplyVFX`'s seven fire lights
@@ -780,7 +793,7 @@ pub(crate) fn cast_flicker_light(
 pub(crate) fn npc_lights_b(n: &Npc, world: &World, p: &LightParams) -> Vec<Light> {
     let mut out = Vec::new();
     out.extend(cast_lights(n));
-    out.extend(buff_vfx_lights(n));
+    out.extend(buff_vfx_lights_world(n, world));
     if let Some(l) = destroyer_light(n, world) {
         out.push(l);
     }
@@ -1217,7 +1230,11 @@ mod tests {
         let blue = Npc::new(NpcKind::Slime, 160.0, 160.0, 1, 0.0);
         assert!(slime_lights(&blue, &p).is_empty());
         // The shimmer torch-id overload truncates BEFORE dividing
-        // (`Lighting.cs:155-159`) — pinned through the shared anchor.
+        // (`Lighting.cs:155-159`). These assertions pin the expected tile
+        // VALUES only: for any integer divisor >= 1 truncation toward zero
+        // makes `(int)v / 16` identical to `(int)(v / 16f)` for every finite
+        // v, so `CenterTruncated` and `Center` agree on all inputs and this
+        // test cannot discriminate the two formulas (audit 4 c12674).
         let pos = glam::Vec2::new(175.9, 175.9);
         assert_eq!(tile_x(pos, 0.0, XAnchor::CenterTruncated), 10);
         assert_eq!(tile_x(pos, 0.0, XAnchor::Center), 10);
@@ -1244,17 +1261,55 @@ mod tests {
     fn buff_vfx_lights_the_offset_tile_plus_one_row() {
         // `:92507` — OnFire! 24 at ((int)(x/16), (int)(y/16 + 1)). The
         // zombie at (160, 160) + offset (0, 16): x = 10, y = (176/16+1)
-        // = 12. The +1 rides INSIDE the truncation.
+        // = 12. The +1 rides INSIDE the truncation. The lights read the
+        // tick's `UpdateNPC_BuffSetFlags` snapshot (`Npc::last_buff_flags`).
         let mut n = Npc::new(NpcKind::Zombie, 160.0, 160.0, 1, 0.0);
         n.net_offset = glam::Vec2::new(0.0, 16.0);
-        assert!(buff_vfx_lights(&n).is_empty(), "no buff, no light");
-        n.buffs.add_buff(24, 600);
+        assert!(buff_vfx_lights(&n).is_empty(), "no flag, no light");
+        n.last_buff_flags.on_fire = true;
         let ls = buff_vfx_lights(&n);
         assert_eq!(ls, vec![(10, 12, [1.0, 0.3, 0.1])]);
         // Betsy's Curse 203 is the purple one.
         let mut m = Npc::new(NpcKind::Zombie, 160.0, 160.0, 1, 0.0);
-        m.buffs.add_buff(203, 600);
+        m.last_buff_flags.betsys_curse = true;
         assert_eq!(buff_vfx_lights(&m)[0].2, [0.6, 0.1, 0.9]);
+    }
+
+    #[test]
+    fn buff_vfx_lights_survives_the_expiry_tick() {
+        // Audit 4 c12658 — on the tick `buff_time` goes 1 -> 0 C#
+        // `UpdateNPC_BuffSetFlags` still sets `onFire` (`:93277`) before
+        // `BuffClearExpiredBuffs` (`:91610`) drops the slot, and
+        // `BuffApplyVFX` (`:91612`) adds the light from the flag. The
+        // preamble's flag snapshot keeps that final-tick light.
+        let mut n = Npc::new(NpcKind::Zombie, 160.0, 160.0, 1, 0.0);
+        n.buffs.add_buff(24, 1);
+        n.update_preamble(1.0 / 60.0);
+        assert!(!n.buffs.has_buff(24), "the expired slot is cleared");
+        assert_eq!(buff_vfx_lights(&n), vec![(10, 11, [1.0, 0.3, 0.1])]);
+        // The next tick (flag no longer set) goes dark.
+        n.update_preamble(1.0 / 60.0);
+        assert!(buff_vfx_lights(&n).is_empty());
+    }
+
+    #[test]
+    fn cast_lights_cyborg_209_uses_the_pre_ai_ai0_snapshot() {
+        // Audit 4 c12662 — C# `:93684` `if (ai[0] == 12f)` runs in
+        // `UpdateNPC_CastLights` (`:91585`) BEFORE `AI()` (`:91657`), whose
+        // town ladder writes `ai[0] = 12f` (`:56122`). The light follows the
+        // PRE-tick snapshot (`Npc::pre_ai_ai0`), not the post-AI value.
+        let mut n = Npc::new(NpcKind::Cyborg, 160.0, 160.0, 1, 0.0);
+        assert_eq!(cs_type(&n), 209);
+        // Pre-tick 12, post-tick reset to 0: this frame still lights.
+        n.ai[0] = 0.0;
+        n.pre_ai_ai0 = 12.0;
+        let ls = cast_lights(&n);
+        assert_eq!(ls.len(), 1);
+        assert_eq!(ls[0].2, [0.3, 0.1, 0.1]);
+        // Pre-tick 0, AI wrote 12: no light until the next tick.
+        n.ai[0] = 12.0;
+        n.pre_ai_ai0 = 0.0;
+        assert!(cast_lights(&n).is_empty());
     }
 
     #[test]
@@ -1280,6 +1335,7 @@ mod tests {
         // (10,10)) precedes OnFire! 24's buff light (`:92507`, (10,11)).
         let mut miner = Npc::new(NpcKind::UndeadMiner, 160.0, 160.0, 1, 0.0);
         miner.buffs.add_buff(24, 600);
+        miner.last_buff_flags.on_fire = true;
         assert!(miner.buffs.has_buff(24), "UndeadMiner is immune only to 20");
         let ls = npc_lights_b(&miner, &w, &p);
         assert_eq!(ls.len(), 2);
@@ -1293,6 +1349,7 @@ mod tests {
         // (`NPCID.cs:751-757`).
         let mut lava = Npc::new(NpcKind::LavaSlime, 160.0, 160.0, 1, 0.0);
         lava.buffs.add_buff(203, 600);
+        lava.last_buff_flags.betsys_curse = true;
         assert!(lava.buffs.has_buff(203));
         let ls = npc_lights_b(&lava, &w, &p);
         assert_eq!(ls.len(), 1);
@@ -1300,40 +1357,48 @@ mod tests {
         // Buff before trail: an IlluminantSlime on fire emits the buff
         // light then the trail's nine duplicates; no AI arm matches 138.
         let mut n = Npc::new(NpcKind::IlluminantSlime, 160.0, 160.0, 1, 0.0);
-        n.buffs.add_buff(24, 600);
+        n.last_buff_flags.on_fire = true;
         let ls = npc_lights_b(&n, &w, &p);
         assert_eq!(ls.len(), 10);
         assert_eq!(ls[0], (10, 11, [1.0, 0.3, 0.1]), "buff first");
         assert_eq!(ls[1], (10, 10, [0.3, 0.0, 0.2]), "trail after");
     }
 
-    /// F191 c1206 — 1.4.6.2 `NPC.cs:93655-93670`: the mushroom band
-    /// 254-260 (like 634/635) draws one `Next(28, 42)` and adds
-    /// `(0.1, 0.3+n/2, 0.6+n)` at scale 0.35 (634: 0.65). 261 is the
-    /// separate `fungi_spore_light` path and is not consumed here.
+    /// F191 c1206 / audit 4 c12668-c12671 — `NPC.cs:93655-93670`: the
+    /// mushroom band 254-261 (like 634/635) draws one `Next(28, 42)` and
+    /// adds `(0.1, 0.3+n/2, 0.6+n)` at scale 0.35 (634: 0.65). The
+    /// FungiSpore 261 is inside the band and spends its `Next(28, 42)`
+    /// here at the UpdateNPC CastLights slot (routed through key 635).
     #[test]
-    fn cast_flicker_light_covers_the_254_to_260_mushroom_band() {
-        for t in 254..=260 {
-            let mut rng = tr_core::UnifiedRandom::new(431);
-            let mut twin = tr_core::UnifiedRandom::new(431);
-            let num = twin.next_range(28, 42) as f32 * 0.005 + (270 - 255) as f32 / 500.0;
-            let l = cast_flicker_light(t, 160.0, 160.0, (24.0, 24.0), 0, 255, &mut rng)
-                .unwrap_or_else(|| panic!("type {t} must add the flicker light"));
-            assert_eq!((l.0, l.1), (10, 10), "type {t} anchor");
-            let want = [
-                0.1f32 * 0.35,
-                (0.3f32 + num / 2.0) * 0.35,
-                (0.6f32 + num) * 0.35,
-            ];
-            assert_eq!(l.2, want, "type {t} colour");
-            assert_eq!(rng.peek(), twin.peek(), "type {t}: exactly one Next(28,42)");
+    fn cast_flicker_light_covers_the_254_to_261_mushroom_band() {
+        for t in 254..=261 {
+            for mtc in [255u8, 200u8] {
+                let mut rng = tr_core::UnifiedRandom::new(431);
+                let mut twin = tr_core::UnifiedRandom::new(431);
+                let num =
+                    twin.next_range(28, 42) as f32 * 0.005 + (270 - mtc as i32) as f32 / 500.0;
+                let l = cast_flicker_light(t, 160.0, 160.0, (24.0, 24.0), 0, mtc, &mut rng)
+                    .unwrap_or_else(|| panic!("type {t} must add the flicker light"));
+                assert_eq!((l.0, l.1), (10, 10), "type {t} anchor");
+                let want = [
+                    0.1f32 * 0.35,
+                    (0.3f32 + num / 2.0) * 0.35,
+                    (0.6f32 + num) * 0.35,
+                ];
+                assert_eq!(l.2, want, "type {t} colour (mtc {mtc})");
+                assert_eq!(rng.peek(), twin.peek(), "type {t}: exactly one Next(28,42)");
+            }
         }
-        // 261 is not consumed here (it keeps fungi_spore_light), and a
-        // refusal draws nothing.
+        // Audit 4 c12663-c12671 — the live `Main.mouseTextColor` changes
+        // the colour (255 vs 190: additive term 0.03 vs 0.16).
+        let mut r_a = tr_core::UnifiedRandom::new(431);
+        let mut r_b = tr_core::UnifiedRandom::new(431);
+        let a = cast_flicker_light(254, 160.0, 160.0, (24.0, 24.0), 0, 255, &mut r_a).unwrap();
+        let b = cast_flicker_light(254, 160.0, 160.0, (24.0, 24.0), 0, 190, &mut r_b).unwrap();
+        assert!(b.2[1] > a.2[1] && b.2[2] > a.2[2], "mtc 190 must be brighter than 255");
+        // A refusal (a type outside every band) draws nothing.
         let mut rng = tr_core::UnifiedRandom::new(431);
-        assert!(
-            cast_flicker_light(261, 160.0, 160.0, (24.0, 24.0), 0, 255, &mut rng).is_none()
-        );
+        assert!(cast_flicker_light(265, 160.0, 160.0, (24.0, 24.0), 0, 255, &mut rng).is_none());
         assert_eq!(rng.peek(), tr_core::UnifiedRandom::new(431).peek());
     }
 }

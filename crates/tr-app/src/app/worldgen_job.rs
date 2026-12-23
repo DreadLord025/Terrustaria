@@ -460,8 +460,10 @@ impl WorldGenJob {
                                     // Every starter spawn is homeless
                                     // (`NPC.homeless = true` on each worldgen
                                     // write; `home_x`/`home_y` are the independent
-                                    // fallback, not a housed anchor).
-                                    homeless: true,
+                                    // fallback, not a housed anchor), except the
+                                    // Old Man (37) spawned housed at dungeonX/Y
+                                    // (`DungeonUtils.cs:1677`).
+                                    homeless: rec.kind != 37,
                                     home_x: rec.home_x,
                                     home_y: rec.home_y,
                                     // -1 is the "untouched" sentinel; the C#

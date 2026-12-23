@@ -919,7 +919,6 @@ fn stardust_mark_tree(
     roster: PillarRoster,
     fx: &mut PillarEffects,
 ) {
-    use std::f32::consts::PI;
     let mut list: Vec<u16> = Vec::new();
     if roster.stardust_cells < 2 {
         list.push(405);
@@ -940,12 +939,32 @@ fn stardust_mark_tree(
     // `:43839-43841`.
     npc.ai[1] = (30 * rng.next_range(5, 16)) as f32;
     let num2 = rng.next_range(3, 6);
-    let mut num3 = rng.next_range(0, 4);
+    let num3 = rng.next_range(0, 4);
     // `list2.Add(Tuple.Create(base.Top - Vector2.UnitY * 120f, num2, 0))`:
     // `Entity.Top.X` = `position.X + width/2` (`Entity.cs:86-90`).
     let half_w = npc.size().0 * 0.5;
-    let mut list2: Vec<(Vec2, i32, i32)> =
-        vec![(Vec2::new(npc.x + half_w, npc.y) + Vec2::new(0.0, -120.0), num2, 0)];
+    let root = Vec2::new(npc.x + half_w, npc.y) + Vec2::new(0.0, -120.0);
+    let spawns = stardust_mark_bfs(root, num2, num3, rng);
+    fx.stardust_mark = Some(StardustMarkRequest {
+        spawns,
+        carrier,
+        rearm: npc.ai[1] as i32,
+    });
+}
+
+/// The shared BFS of `SpawnStardustMark_StardustTower` (`NPC.cs:43850-43903`)
+/// and `SpawnStardustMark_StardustWorm` (`NPC.cs:44430-44483`): `root` is the
+/// first `list2` row, `num2`/`num3` the already-drawn depth/jitter values.
+/// Returns the 540 spawns in `NewProjectile` order (the LAST is the `num4`
+/// carrier whose `localAI[0]` gets the picked kind).
+fn stardust_mark_bfs(
+    root: Vec2,
+    num2: i32,
+    mut num3: i32,
+    rng: &mut UnifiedRandom,
+) -> Vec<StardustMarkSpawn> {
+    use std::f32::consts::PI;
+    let mut list2: Vec<(Vec2, i32, i32)> = vec![(root, num2, 0)];
     let mut num5 = 0i32;
     let mut num6 = list2.len() as i32;
     let mut spawns: Vec<StardustMarkSpawn> = Vec::new();
@@ -1012,11 +1031,46 @@ fn stardust_mark_tree(
             num5 += 1;
         }
     }
-    fx.stardust_mark = Some(StardustMarkRequest {
+    spawns
+}
+
+/// `NPC.SpawnStardustMark_StardustWorm` (`NPC.cs:44403-44485`): the worm's
+/// own count gates (`:44406-44417`: 405+406 < 2, 402 < 3, 407 < 1), the
+/// `Center` root (`:44428`) and the shared BFS; the LAST 540 carries the
+/// picked kind in `localAI[0]` (`:44484`). `None` on the empty list
+/// (`:44418-44421` — no `localAI[0]` write). No `ai[1]` rearm (unlike the
+/// tower's `:43839-43841`).
+pub fn stardust_mark_worm(
+    npc: &Npc,
+    rng: &mut UnifiedRandom,
+    roster: PillarRoster,
+) -> Option<StardustMarkRequest> {
+    let mut list: Vec<u16> = Vec::new();
+    if roster.stardust_cells < 2 {
+        list.push(405);
+    }
+    if roster.stardust_worm < 3 {
+        list.push(402);
+    }
+    if roster.stardust_jellyfish < 1 {
+        list.push(407);
+    }
+    if list.is_empty() {
+        return None;
+    }
+    // `:44422` — `Utils.SelectRandom(Main.rand, list.ToArray())`.
+    let carrier = list[rng.next_max(list.len() as i32) as usize];
+    // `:44423-44424`.
+    let num2 = rng.next_range(3, 6);
+    let num3 = rng.next_range(0, 4);
+    // `:44428` — `list2.Add(Tuple.Create(Center, num2, 0))`.
+    let (cx, cy) = npc.center();
+    let spawns = stardust_mark_bfs(Vec2::new(cx, cy), num2, num3, rng);
+    Some(StardustMarkRequest {
         spawns,
         carrier,
-        rearm: npc.ai[1] as i32,
-    });
+        rearm: 0,
+    })
 }
 
 /// `NPC.AI`'s aiStyle-94 type-422 arms (`NPC.cs:39275-39345`): the 3240-px

@@ -1,9 +1,9 @@
 //! W4-d13 — `AI()`'s `else if (this.aiStyle == 126)` arm
-//! (`Projectile.cs:35834-35997`): the vertical steam/shock column — the
-//! Geyser Trap (654, `ProjectileID.GeyserTrap`, `ProjectileID.cs:1862`; the
+//! (`Projectile.cs:36428-36602`): the vertical steam/shock column — the
+//! Geyser Trap (654, `ProjectileID.GeyserTrap`, `ID/ProjectileID.cs:1760`; the
 //! wiring device shot, `tr-core/wiring.rs` `geyser_trap`) and the DD2 Ogre
-//! Stomp (670, `ProjectileID.DD2OgreStomp`, `:1894`). The `SetDefaults` rows
-//! are `:7024-7037` (654: friendly + hostile + trap) and `:7174-7185` (670:
+//! Stomp (670, `ProjectileID.DD2OgreStomp`, `:1792`). The `SetDefaults` rows
+//! are `:7066-7079` (654: friendly + hostile + trap) and `:7216-7227` (670:
 //! hostile only). Both: 30x30, alpha 255, tileCollide false, ignoreWater,
 //! timeLeft 120, penetrate -1.
 //!
@@ -17,24 +17,24 @@
 //! pressure bands (`Dust.cs:114-152`) and the `ChildSafety` re-type
 //! (`:194-213`) stay with the dust layer (`ChildSafety.Disabled == true`,
 //! `GameContent/ChildSafety.cs:33`). Per tick:
-//! * state 0 (`ai[0] == 0`, `:35852-35859`): 3 dust, each the six-draw block
-//!   (type 31, no redraw) then TWO `Next(5)` (scale `:35855`, fadeIn `:35856`).
-//! * the first-solid burst (`localAI[0] == 0`, `:35912-35925`): 60 dust,
+//! * state 0 (`ai[0] == 0`, `:36446-36453`): 3 dust, each the six-draw block
+//!   (type 31, no redraw) then TWO `Next(5)` (scale `:36449`, fadeIn `:36450`).
+//! * the first-solid burst (`localAI[0] == 0`, `:36506-36523`): 60 dust,
 //!   each `SelectRandom(6,259,158)` = ONE `Next(3)` (`Utils.cs:2459-2462`),
 //!   the six-draw block, the type-6/158 redraw, ONE `NextFloat` (scale
-//!   `:35918`), and — only when `num938 == -1` — ONE `Next(4)` (`:35921`).
-//! * the `num938 == 1` plume (`:35930-35943`): 9 dust, same per-dust shape.
-//! * the column dust (`:35952-35980`): 6 iterations, each a `Next(3) < 2`
+//!   `:36515`), and — only when `num938 == -1` — ONE `Next(4)` (`:36518`).
+//! * the `num938 == 1` plume (`:36527-36542`): 9 dust, same per-dust shape.
+//! * the column dust (`:36552-36583`): 6 iterations, each a `Next(3) < 2`
 //!   gate; on a pass the six-draw block (type 6, always the redraw) then a
 //!   `Next(6) < 3` branch pick (the else arm's velocity math draws nothing).
-//! * the top dust (`:35982-35995`): 6 iterations, each a `NextFloat < 0.5`
+//! * the top dust (`:36584-36600`): 6 iterations, each a `NextFloat < 0.5`
 //!   gate; on a pass `SelectRandom` = ONE `Next(3)`, the six-draw block, the
 //!   type-6/158 redraw, ONE `NextFloat` (scale), and — only when
 //!   `num938 == -1` — ONE `Next(4)`.
-//! The stomp's child spawns (`:35889-35904`) draw NOTHING.
+//! The stomp's child spawns (`:36483-36498`) draw NOTHING.
 //!
 //! Deviations (the standing pool precedents, ANALYSIS): the dust bodies and
-//! the `SoundID.Item34` cue (`:35926`) — the cue rides `wants_sound` (the
+//! the `SoundID.Item34` cue (`:36523`) — the cue rides `wants_sound` (the
 //! pool drains it); the `Collision.SolidCollision`/`WetCollision` probes
 //! ride the port's `Player::solid_collision` / `player::wet_collision`
 //! (the same `-1/+2` sample expansion). The row shape carries neither
@@ -47,7 +47,7 @@ use tr_core::loot::DropRng;
 
 use crate::projectile::{OGRE_STOMP, Projectile, csign};
 
-/// `Kill()` (`Projectile.cs:70644-70648`) — the sibling-module deactivation
+/// `Kill()` (`Projectile.cs:71767-71780`) — the sibling-module deactivation
 /// (the `projectile_ai_spear` precedent; `Projectile::kill` is private).
 fn kill(p: &mut Projectile) {
     p.kill_time_left = p.time_left;
@@ -93,7 +93,7 @@ fn geyser_dust_type(rng: &mut dyn DropRng) -> i32 {
     }
 }
 
-/// One stomp child spawn (`Projectile.cs:35893-35902`): the spawn pixel
+/// One stomp child spawn (`Projectile.cs:36487-36496`): the spawn pixel
 /// anchor (the C# `base.Bottom + offset`, `NewProjectile` centres the box)
 /// and the child's `localAI[1]` payload. The child is the SAME kind, damage,
 /// knockback and owner, velocity `-Vector2.UnitY`.
@@ -105,11 +105,11 @@ pub(crate) struct StompChild {
 }
 
 impl Projectile {
-    /// `AI()`'s aiStyle-126 arm (`Projectile.cs:35834-35997`). Returns the
+    /// `AI()`'s aiStyle-126 arm (`Projectile.cs:36428-36602`). Returns the
     /// stomp's child spawns (the 654 geyser returns none — its `type == 670`
     /// gates are false). The movement is the dispatch's free integrate
-    /// (`tileCollide = false`, `UpdatePosition` `:20445` — 126 is not in the
-    /// `:20435` skip list); the arm pins velocity to ±0.001.
+    /// (`tileCollide = false`, `UpdatePosition` `:20454` — 126 is not in the
+    /// `:20456` skip list); the arm pins velocity to ±0.001.
     pub(crate) fn ai_geyser_stomp(
         &mut self,
         world: &World,
@@ -117,10 +117,10 @@ impl Projectile {
         local_owner: u8,
     ) -> Vec<StompChild> {
         let mut children = Vec::new();
-        // `:35836-35837` — the column direction and the dust customData tag.
+        // `:36430-36431` — the column direction and the dust customData tag.
         let num938 = csign(self.vel.y) as i32;
         let num939 = if num938 != -1 { 1 } else { 0 };
-        // `:35838-35860` — state 0: the free-fall until the column anchors.
+        // `:36432-36454` — state 0: the free-fall until the column anchors.
         if self.ai[0] == 0.0 {
             let off_solid = if num938 == -1 { self.h - 48.0 } else { 0.0 };
             let off_wet = if num938 == -1 { self.h - 20.0 } else { 0.0 };
@@ -148,21 +148,21 @@ impl Projectile {
             if self.ai[1] >= 60.0 {
                 kill(self);
             }
-            // `:35852-35859` — 3 dust 31: the NewDust six-draw block (type 31
+            // `:36446-36453` — 3 dust 31: the NewDust six-draw block (type 31
             // takes no redraw), then two Next(5) (scale + fadeIn).
             for _ in 0..3 {
                 new_dust_draws(rng, self.w as i32, self.h as i32);
-                let _ = rng.next_range(0, 5); // scale `:35855`
-                let _ = rng.next_range(0, 5); // fadeIn `:35856`
+                let _ = rng.next_range(0, 5); // scale `:36449`
+                let _ = rng.next_range(0, 5); // fadeIn `:36450`
             }
         }
-        // `:35861-35864` — only state 1 continues.
+        // `:36455-36458` — only state 1 continues.
         if self.ai[0] != 1.0 {
             return children;
         }
-        // `:35865` — the velocity pin.
+        // `:36459` — the velocity pin.
         self.vel = Vec2::new(0.0, csign(self.vel.y) * 0.001);
-        // `:35866-35887` — the column-height scan.
+        // `:36460-36481` — the column-height scan.
         if num938 != 0 {
             let mut num942 = 16i32;
             let mut num943 = 320i32;
@@ -194,9 +194,9 @@ impl Projectile {
                 self.h = num942 as f32;
             }
         }
-        // `:35888` — the age tick.
+        // `:36482` — the age tick.
         self.ai[1] += 1.0;
-        // `:35889-35904` — the stomp's tick-12 child split (local-owner only).
+        // `:36483-36498` — the stomp's tick-12 child split (local-owner only).
         if self.kind == OGRE_STOMP
             && self.owner == local_owner
             && self.ai[1] == 12.0
@@ -205,7 +205,7 @@ impl Projectile {
         {
             let bottom = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h);
             if self.local_ai[1] == 0.0 {
-                // `:35893-35896` — the two ±50 children.
+                // `:36487-36490` — the two ±50 children.
                 children.push(StompChild {
                     x: bottom.x - 50.0,
                     y: bottom.y - 10.0,
@@ -217,7 +217,7 @@ impl Projectile {
                     local_ai1: self.local_ai[1] + 1.0,
                 });
             } else {
-                // `:35900-35902` — the single sign-side child.
+                // `:36494-36497` — the single sign-side child.
                 let num945 = csign(self.local_ai[1]);
                 children.push(StompChild {
                     x: bottom.x + 50.0 * num945,
@@ -226,39 +226,39 @@ impl Projectile {
                 });
             }
         }
-        // `:35905-35908` — the 60-tick life.
+        // `:36499-36502` — the 60-tick life.
         if self.ai[1] >= 60.0 {
             kill(self);
         }
-        // `:35909-35927` — the first-solid burst (once) + the Item34 cue.
+        // `:36503-36523` — the first-solid burst (once) + the Item34 cue.
         if self.local_ai[0] == 0.0 {
             self.local_ai[0] = 1.0;
             for _ in 0..60 {
-                let dust_type = geyser_dust_type(rng); // SelectRandom(6,259,158) `:35914`
+                let dust_type = geyser_dust_type(rng); // SelectRandom(6,259,158) `:36508`
                 new_dust_draws(rng, self.w as i32, self.h as i32);
                 new_dust_type_redraw(rng, dust_type);
-                let _ = rng.next_float(); // scale `:35918`
+                let _ = rng.next_float(); // scale `:36515`
                 if num938 == -1 {
-                    let _ = rng.next_range(0, 4); // `:35921`
+                    let _ = rng.next_range(0, 4); // `:36518`
                 }
             }
-            // `SoundID.Item34` (`:35926`) at base.position — the pool's cue.
+            // `SoundID.Item34` (`:36523`) at base.position — the pool's cue.
             let (x, y) = (self.pos.x, self.pos.y);
             self.wants_sound = Some((2, 34, x, y, 0.0, 1.0));
         }
-        // `:35928-35944` — the downward plume (num938 == 1), 9 dust.
+        // `:36525-36542` — the downward plume (num938 == 1), 9 dust.
         if num938 == 1 {
             for _ in 0..9 {
-                let dust_type = geyser_dust_type(rng); // SelectRandom `:35932`
+                let dust_type = geyser_dust_type(rng); // SelectRandom `:36529`
                 new_dust_draws(rng, self.w as i32, self.h as i32);
                 new_dust_type_redraw(rng, dust_type);
-                let _ = rng.next_float(); // scale `:35936`
+                let _ = rng.next_float(); // scale `:36536`
                 if num938 == -1 {
-                    let _ = rng.next_range(0, 4); // `:35939` (dead: num938 == 1)
+                    let _ = rng.next_range(0, 4); // `:36539` (dead: num938 == 1)
                 }
             }
         }
-        // `:35945-35951` — the column dust span.
+        // `:36545-36551` — the column dust span.
         let mut num951 = ((self.ai[1] / 60.0 * self.h) as i32) * 3;
         if num951 > self.h as i32 {
             num951 = self.h as i32;
@@ -275,29 +275,29 @@ impl Projectile {
             } else {
                 Vec2::ZERO
             };
-        // `:35952-35981` — the column dust, 6 iterations.
+        // `:36552-36583` — the column dust, 6 iterations.
         for _ in 0..6 {
             if rng.next_range(0, 3) < 2 {
-                // `:35956` — the type-6 NewDust six-draw block + redraw, then
+                // `:36556` — the type-6 NewDust six-draw block + redraw, then
                 // the branch pick:
                 new_dust_draws(rng, self.w as i32, num951);
                 new_dust_type_redraw(rng, 6);
                 if rng.next_range(0, 6) < 3 {
-                    // `:35963-35973` — the lerp/velocity arm draws nothing.
+                    // `:36563-36573` — the lerp/velocity arm draws nothing.
                 } else {
-                    // `:35976` — the DirectionFrom velocity arm draws nothing.
+                    // `:36578` — the DirectionFrom velocity arm draws nothing.
                 }
             }
         }
-        // `:35982-35996` — the top dust, 6 iterations.
+        // `:36584-36600` — the top dust, 6 iterations.
         for _ in 0..6 {
             if !(rng.next_float() < 0.5) {
-                let dust_type = geyser_dust_type(rng); // SelectRandom `:35986`
+                let dust_type = geyser_dust_type(rng); // SelectRandom `:36588`
                 new_dust_draws(rng, self.w as i32, num951);
                 new_dust_type_redraw(rng, dust_type);
-                let _ = rng.next_float(); // scale `:35989`
+                let _ = rng.next_float(); // scale `:36594`
                 if num938 == -1 {
-                    let _ = rng.next_range(0, 4); // `:35990`
+                    let _ = rng.next_range(0, 4); // `:36595`
                 }
             }
         }
@@ -345,8 +345,8 @@ mod w4_d13_style126_tests {
         }
     }
 
-    /// The two rows' `SetDefaults` slice (`Projectile.cs:7024-7037`,
-    /// `:7174-7185`).
+    /// The two rows' `SetDefaults` slice (`Projectile.cs:7066-7079`,
+    /// `:7216-7227`).
     #[test]
     fn w4_d13_the_two_rows_carry_the_csharp_set_defaults() {
         for kind in [GEYSER_TRAP, OGRE_STOMP] {
@@ -363,7 +363,7 @@ mod w4_d13_style126_tests {
         assert!(!proj_data(OGRE_STOMP).unwrap().trap, "the stomp is not");
     }
 
-    /// `:35838-35846` — state 0 in free air anchors the column: ai[0] → 1,
+    /// `:36432-36440` — state 0 in free air anchors the column: ai[0] → 1,
     /// ai[1] reset then ticked to 1, timeLeft 60, the velocity pin.
     #[test]
     fn w4_d13_state0_anchors_in_free_air() {
@@ -383,11 +383,11 @@ mod w4_d13_style126_tests {
         assert_eq!(rng.ranges[3], (-20, 21)); // velocity.Y
         assert_eq!(rng.ranges[4], (0, 3)); // frame.Y
         assert_eq!(rng.ranges[5], (-20, 21)); // scale
-        assert_eq!(rng.ranges[6], (0, 5)); // dust scale `:35855`
-        assert_eq!(rng.ranges[7], (0, 5)); // fadeIn `:35856`
+        assert_eq!(rng.ranges[6], (0, 5)); // dust scale `:36449`
+        assert_eq!(rng.ranges[7], (0, 5)); // fadeIn `:36450`
     }
 
-    /// `:35889-35904` — the stomp's tick-12 split: localAI[1] == 0 spawns
+    /// `:36483-36498` - the stomp's tick-12 split: localAI[1] == 0 spawns
     /// the two ±50 children with localAI[1] ∓1.
     #[test]
     fn w4_d13_the_stomp_splits_at_tick_12() {
@@ -408,7 +408,7 @@ mod w4_d13_style126_tests {
         assert_eq!(kids[0].y, bottom.y - 10.0);
     }
 
-    /// `:35870-35873` — the stomp's column cap shrinks by |localAI[1]|·64;
+    /// `:36464-36467` — the stomp's column cap shrinks by |localAI[1]|·64;
     /// a ±2 child caps at 320 − 128 = 192.
     #[test]
     fn w4_d13_the_stomp_child_cap_shrinks() {

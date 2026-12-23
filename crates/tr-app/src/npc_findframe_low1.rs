@@ -1,10 +1,10 @@
-//! W4-d44 — FindFrame low-band slice 1: the FIRST 12 missing case ids
-//! of `NPC.FindFrame` (`NPC.cs:66684-77370`) in the low band, counted
-//! off the wave census (`ff_missing` — every C# top-level case id whose
-//! port has no arm: the `npc.rs::find_frame` match kinds mapped through
-//! the bestiary net ids + the wave-A/wave-B module rosters, diffed
-//! against the 602 top-level `case` labels of the C# switch). Slice 2
-//! (`task/W4-d45-findframe-low-2`) owns the SECOND 12 (69/73/74/83/84/
+//! W4-d44 — FindFrame low-band slice 1: the low-band kinds
+//! 37/43/46/47/48/56/57/61/62/63/64/67 of `NPC.FindFrame`
+//! (`NPC.cs:67548-78323`), counted off the wave census (`ff_missing` —
+//! the C# top-level `case` labels of the switch diffed against the
+//! `npc.rs::find_frame` match kinds + the wave-A/wave-B module rosters;
+//! the roster wave has since landed all twelve in `NpcKind`). Slice 2
+//! (`task/W4-d45-findframe-low-2`) owns the next 12 (69/73/74/83/84/
 //! 93/94/101/102/103/116/120); THIS module owns **37/43/46/47/48/56/57/
 //! 61/62/63/64/67** — the Old Man, the Man Eater, the Bunny pair, the
 //! Harpy, the Snatcher, the Corrupt Goldfish, the Vulture, the Demon,
@@ -19,16 +19,22 @@
 //! [`find_frame_low1`]: a kind's `find_frame` arm copies
 //! `row`/`counter`/`sprite_dir`/`rotation` out, runs one tick and copies
 //! them back (the `Npc::find_frame_wave_a` bridge precedent) —
-//! `Npc::find_frame_wave_low1` is live for the PinkJellyfish (64).
-//! No RNG is touched (none of these arms draws `Main.rand` — the
-//! floater group's dust spawns are types 60/634's, not the Harpy's), so
-//! the wiring cannot move a stream.
+//! `Npc::find_frame_wave_low1` is live for the OldMan (37), the
+//! BlueJellyfish (63) and the PinkJellyfish (64); the other nine arms
+//! (43/46/47/48/56/57/61/62/67) duplicate live `npc.rs` / `bunny_frame` /
+//! `style16_find_frame` arms and are reached only from this module's
+//! tests. The Old Man's `ai[0] == 11` `Main.rand.Next(20) == 0` roll
+//! (`NPC.cs:69840`) and `Main.netMode` (`NPC.cs:70130`/`:70142`/`:70154`/
+//! `:70232`/`:70260`/`:70288`) arrive pre-resolved through [`FrameEnv`];
+//! the dust/gore/emote side effects stay skipped (the `extra8`
+//! precedent), so the floating group's dust spawns (types 60/634) cannot
+//! be moved by this module's wiring.
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels — the
 //! C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
-//! `NPC.cs:66694`) cancels out of every comparison, exactly as in
+//! `NPC.cs:67558`) cancels out of every comparison, exactly as in
 //! `npc.rs::find_frame`'s existing arms. The per-kind row counts are
-//! `Main.npcFrameCount` (`Main.cs:67082`'s 697-entry initializer), counted
+//! `Main.npcFrameCount` (`Main.cs:2047-2119`'s 697-entry initializer), counted
 //! entry-by-entry in [`FindFrameLow1Kind::frame_count`] and cross-checked
 //! against the port's own `render/entities.rs::NPC_FRAME_COUNT` table.
 //!
@@ -43,21 +49,27 @@
 //!   arm's dust/gore/`Next(20)` RNG sub-block stay skipped; the Old Man's
 //!   walk band's `ExtraFramesCount[37]` = 5 wrap (`NPCID.cs:4837`) IS
 //!   carried (37 is town-like: `townNPC = true`, `NPC.cs:9239`);
-//! * the floater group's type-60 flame dust (`:74839-74843`) and the
-//!   type-634 `Main.rand.Next(10)` dust (`:74844-74849`) — neither is
+//! * the floater group's type-60 flame dust (`:75788-75792`) and the
+//!   type-634 `Main.rand.Next(10)` dust (`:75793-75799`) — neither is
 //!   the Harpy's; the 210/211 double-increment + 0.2 tilt
-//!   (`:74859-74863`) and the 49/51/60/634 `num292--` list
-//!   (`:74867-74870`) are other members' too;
+//!   (`:75809-75813`) and the 49/51/60/634 `num297--` list
+//!   (`:75817-75820`) are other members' too;
 //! * the jellyfish group's 103/242/256 members (`:74866-74868`) — the
 //!   `ai[1] == 1` attack gate (`:74869`) DOES carry 63/64 and is ported;
-//! * the disabled profile-texture block (`NPC.cs:68637`, `if (false &&
+//! * the disabled profile-texture block (`NPC.cs:69516`, `if (false &&
 //!   …)`) — dead in the C# itself.
 
-// No `cs_id` hook exists at the `find_frame` head: `find_frame_inner`
-// dispatches by `NpcKind` and routes the PinkJellyfish through
-// `Npc::find_frame_wave_low1`. The allow stays for the eleven arms reached
-// only from the module's own tests (the `npc_findframe_mid1.rs` precedent).
+// `find_frame_inner` dispatches by `NpcKind`: the OldMan (37), the
+// BlueJellyfish (63) and the PinkJellyfish (64) route through
+// `Npc::find_frame_wave_low1`; the other nine arms (43/46/47/48/56/57/
+// 61/62/67) are shadowed by live `npc.rs` arms (ManEater / Snatcher /
+// Harpy / Vulture / Demon / Crab inline, Bunny / CorruptBunny via
+// `bunny_frame`, CorruptGoldfish via `style16_find_frame`) and are
+// reached only from the module's own tests (the `npc_findframe_mid1.rs`
+// precedent). The allow stays for them.
 #![allow(dead_code)]
+
+use crate::npc_findframe_extra3::FrameEnv;
 
 /// The slice-1 kinds, keyed by their VANILLA `NPC.type`
 /// (`ID/NPCID.cs`'s `public const short` rows).
@@ -119,22 +131,22 @@ impl FindFrameLow1Kind {
     }
 
     /// `Main.npcFrameCount[type]` — the row counts counted entry-by-entry
-    /// out of the 697-entry initializer (`Main.cs:67082-67153`; entry
-    /// `type` sits on line `67084 + type / 10`, slot `type % 10`),
+    /// out of the 697-entry initializer (`Main.cs:2047-2119`; entry
+    /// `type` sits on line `2049 + type / 10`, slot `type % 10`),
     /// cross-checked against `render/entities.rs::NPC_FRAME_COUNT`.
     pub fn frame_count(self) -> u32 {
         match self {
-            // Main.cs:67087 (entries 30-39): 37 = 21.
+            // Main.cs:2052 (entries 30-39): 37 = 21.
             Self::OldMan => 21,
-            // Main.cs:67088 (entries 40-49): 43 = 3, 46/47 = 7, 48 = 6.
+            // Main.cs:2053 (entries 40-49): 43 = 3, 46/47 = 7, 48 = 6.
             Self::ManEater => 3,
             Self::Bunny => 7,
             Self::CorruptBunny => 7,
             Self::Harpy => 6,
-            // Main.cs:67089 (entries 50-59): 56 = 3, 57 = 6.
+            // Main.cs:2054 (entries 50-59): 56 = 3, 57 = 6.
             Self::Snatcher => 3,
             Self::CorruptGoldfish => 6,
-            // Main.cs:67090 (entries 60-69): 61 = 6, 62 = 5, 63/64 = 7,
+            // Main.cs:2055 (entries 60-69): 61 = 6, 62 = 5, 63/64 = 7,
             // 67 = 8.
             Self::Vulture => 6,
             Self::Demon => 5,
@@ -176,8 +188,10 @@ pub fn find_frame_kind_for_cs_id(cs_id: u16) -> Option<FindFrameLow1Kind> {
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter`.
-    pub counter: f32,
+    /// `NPC.frameCounter` — a C# `double` (`NPC.cs:6499`), so the
+    /// accumulator is exact f64: the float increments (`|vx| * 2f`,
+    /// `|vx| * 1f`) are promoted before adding, as in C#.
+    pub counter: f64,
     /// `NPC.spriteDirection` (±1).
     pub sprite_dir: i32,
     /// `NPC.rotation` — only the tilt arms (48/61/62) write it.
@@ -198,11 +212,21 @@ pub struct FrameInput {
     pub direction: i32,
     pub wet: bool,
     pub ai: [f32; 4],
+    /// `Main.netMode` and the Old Man `ai[0] == 11` hold's pre-resolved
+    /// `Main.rand.Next(20) == 0` roll (`NPC.cs:69840`).
+    pub env: FrameEnv,
 }
 
 impl Default for FrameInput {
     fn default() -> Self {
-        Self { vx: 0.0, vy: 0.0, direction: 1, wet: false, ai: [0.0; 4] }
+        Self {
+            vx: 0.0,
+            vy: 0.0,
+            direction: 1,
+            wet: false,
+            ai: [0.0; 4],
+            env: FrameEnv::default(),
+        }
     }
 }
 
@@ -211,20 +235,23 @@ pub fn find_frame_low1(kind: FindFrameLow1Kind, s: &mut FrameState, i: &FrameInp
     let count = kind.frame_count();
     match kind {
         // `case 37` (`NPC.cs:69432` in the humanoid town case list,
-        // `:69513-70570`): the Old Man is town-like (`townNPC = true`,
+        // `:69513-70571`): the Old Man is town-like (`townNPC = true`,
         // `:9239`), so `num57 = ExtraFramesCount[37]` = 5
         // (`NPCID.cs:4837`) — the walk band wraps at row 21 - 5 = 16
         // (rows 2..15). Not a town slime (`IsTownSlime` is 670/678-684),
         // so `num108` = 6 and `num109` = row 2; the idle snaps to row 0
         // (37 is not the 140/489 idle-row-1 pair nor the 638 idle
         // cycle); the air holds row 1 (37 is NOT in the `:70562` pin
-        // list). The town `ai[0]` pose chain (`:69541-70398`) runs through
-        // `humanoid_town_pose` with `num60` =
-        // npcFrameCount[37] - AttackFrameCount[37] = 21 (`NPCID.cs:4839`).
+        // list). The town `ai[0]` pose chain (`:69541-70403`) runs through
+        // `humanoid_town_pose_full` with `num60` =
+        // npcFrameCount[37] - AttackFrameCount[37] = 21 (`NPCID.cs:4839`),
+        // `AttackTime[37]` = -1 (`NPCID.cs:4851`) and `CanTalk` true; an
+        // `ai[0]` outside the chain (e.g. 0/1) falls into the C# `else if
+        // (velocity.X == 0f)` / `else` tail below, exactly as here.
         FindFrameLow1Kind::OldMan => {
             let num57 = 5;
             if i.vy == 0.0 {
-                // `:69526-69535` — only direction ±1 writes (37 is not a
+                // `:69528-69535` — only direction ±1 writes (37 is not a
                 // town slime, so the `:69536-69539` inversion is off).
                 if i.direction == 1 {
                     s.sprite_dir = 1;
@@ -232,31 +259,40 @@ pub fn find_frame_low1(kind: FindFrameLow1Kind, s: &mut FrameState, i: &FrameInp
                 if i.direction == -1 {
                     s.sprite_dir = -1;
                 }
-                // `:69541-70398` — the humanoid-group `ai[0]` pose chain
-                // (sit/talk rows 16..20; the generic walk below is only
-                // reached on the ai[0] == 0 path).
-                if let Some((row, counter)) = crate::npc_findframe_mid1::humanoid_town_pose(
-                    i.ai[0],
-                    i.ai[1],
-                    s.row,
-                    s.counter,
-                    count,
-                ) {
+                // `:69541-70403` — the humanoid-group `ai[0]` pose chain
+                // (sit/talk/attack rows; the generic walk below is only
+                // reached for the unhandled `ai[0]` states).
+                if let Some((row, counter)) =
+                    crate::npc_findframe_mid1::humanoid_town_pose_full(
+                        i.ai[0],
+                        i.ai[1],
+                        i.ai[2],
+                        s.row,
+                        s.counter as f32,
+                        count,
+                        0,
+                        -1,
+                        true,
+                        &i.env,
+                    )
+                {
                     s.row = row;
-                    s.counter = counter;
+                    s.counter = counter as f64;
                     return;
                 }
                 if i.vx == 0.0 {
-                    // `:70404-70434` — idle row 0.
+                    // `:70404-70435` — idle row 0.
                     s.row = 0;
                     s.counter = 0.0;
                 } else {
-                    // `:70436-70499` — num108 = 6, num109 = row 2, the
+                    // `:70436-70500` — num108 = 6, num109 = row 2, the
                     // |vx| * 2 add THEN the ++; the wrap subtracts num57.
+                    // C# `frameCounter` is a double: the f32 product is
+                    // promoted before adding.
                     if s.row < 2 {
                         s.row = 2;
                     }
-                    s.counter += i.vx.abs() * 2.0;
+                    s.counter += (i.vx.abs() * 2.0f32) as f64;
                     s.counter += 1.0;
                     if s.counter > 6.0 {
                         s.row += 1;
@@ -273,9 +309,9 @@ pub fn find_frame_low1(kind: FindFrameLow1Kind, s: &mut FrameState, i: &FrameInp
                 s.row = 1;
             }
         }
-        // `case 43 : case 56 : case 175` (`NPC.cs:74970-74994`): the
+        // `case 43 : case 56 : case 175` (`NPC.cs:75920-75944`): the
         // man-eater chomp — the 0/1/2/1 bands over the 1..23 counter
-        // (six ticks a phase). The reset is EXACT `== 23` (`:74990`) —
+        // (six ticks a phase). The reset is EXACT `== 23` (`:75940`) —
         // a fractional counter overshoots it, no band writes past 24
         // and the row HOLDS 1 forever; the quirk is kept verbatim (the
         // W4-d47 AngryTrapper sibling arm's identical shape).
@@ -294,15 +330,15 @@ pub fn find_frame_low1(kind: FindFrameLow1Kind, s: &mut FrameState, i: &FrameInp
                 s.counter = 0.0;
             }
         }
-        // `case 46 : case 47 : …` (`NPC.cs:76851-76904`, the critter hop
+        // `case 46 : case 47 : …` (`NPC.cs:77803-77856`, the critter hop
         // group): the grounded flip writes only on direction ±1; the
         // idle snaps to row 0 + zero counter; the walk accumulates
-        // `|vx| * 1` THEN `++` (`:76882-76883`), steps at > 6 and wraps
+        // `|vx| * 1` THEN `++` (`:77834-77835`), steps at > 6 and wraps
         // at the FULL `npcFrameCount` (7); the rise pins row 4 and the
         // fall row 6, both zeroing the counter.
         FindFrameLow1Kind::Bunny | FindFrameLow1Kind::CorruptBunny => {
             if i.vy == 0.0 {
-                // `:76868-76875`.
+                // `:77820-77827`.
                 if i.direction == 1 {
                     s.sprite_dir = 1;
                 }
@@ -310,12 +346,13 @@ pub fn find_frame_low1(kind: FindFrameLow1Kind, s: &mut FrameState, i: &FrameInp
                     s.sprite_dir = -1;
                 }
                 if i.vx == 0.0 {
-                    // `:76876-76881`.
+                    // `:77828-77833`.
                     s.row = 0;
                     s.counter = 0.0;
                 } else {
-                    // `:76882-76892`.
-                    s.counter += i.vx.abs();
+                    // `:77834-77844` — C# `frameCounter` is a double: the
+                    // f32 `|vx| * 1f` product is promoted before adding.
+                    s.counter += (i.vx.abs() * 1.0f32) as f64;
                     s.counter += 1.0;
                     if s.counter > 6.0 {
                         s.row += 1;
@@ -326,34 +363,35 @@ pub fn find_frame_low1(kind: FindFrameLow1Kind, s: &mut FrameState, i: &FrameInp
                     }
                 }
             } else if i.vy < 0.0 {
-                // `:76894-76898`.
+                // `:77846-77849`.
                 s.counter = 0.0;
                 s.row = 4;
             } else {
-                // `:76899-76903` (vy > 0).
+                // `:77851-77855` (vy > 0).
                 s.counter = 0.0;
                 s.row = 6;
             }
         }
-        // `case 48` in the floater group (`NPC.cs:74823-74885`, shared
+        // `case 48` in the floater group (`NPC.cs:75772-75835`, shared
         // with 49/51/60/82/93/137/182/210/211/253/316/634/662/664): the
         // Harpy faces by velocity sign (0 leaves the flip alone), tilts
-        // `vx * 0.1`, and steps every 5 ticks (`num291` = 5 — the
-        // type-48 override at `:74871-74874`) over the FULL 6 rows
-        // (`num292` — the `--` list 49/51/60/634 does not carry 48).
+        // `vx * 0.1`, and steps every 5 ticks (`num296` = 5 — the
+        // type-48 override at `:75821-75824`) over the FULL 6 rows
+        // (`num297` — the `--` list 49/51/60/634 at `:75817-75820`
+        // does not carry 48).
         // The group's dust spawns (60/634) and the 210/211
         // double-increment are other kinds'.
         FindFrameLow1Kind::Harpy => {
-            // `:74850-74857`.
+            // `:75800-75807`.
             if i.vx > 0.0 {
                 s.sprite_dir = 1;
             }
             if i.vx < 0.0 {
                 s.sprite_dir = -1;
             }
-            // `:74858`.
+            // `:75808`.
             s.rotation = i.vx * 0.1;
-            // `:74864-74883`.
+            // `:75814-75833`.
             s.counter += 1.0;
             if s.counter >= 5.0 {
                 s.row += 1;
@@ -363,7 +401,7 @@ pub fn find_frame_low1(kind: FindFrameLow1Kind, s: &mut FrameState, i: &FrameInp
                 s.row = 0;
             }
         }
-        // `case 57` in the fish group (`NPC.cs:74181-74226`, shared with
+        // `case 57` in the fish group (`NPC.cs:75129-75174`, shared with
         // 55/58/102/241/465/592/607): `spriteDirection = direction`
         // UNCONDITIONALLY (no ground gate), then the wet/dry split —
         // wet walks the <6/<12/<18/<24 bands over rows 0/1/2/3 and the
@@ -371,11 +409,11 @@ pub fn find_frame_low1(kind: FindFrameLow1Kind, s: &mut FrameState, i: &FrameInp
         // over rows 4/5 and the tail zeroes the counter (the row HOLDS
         // 5). The hold-then-restart shape is verbatim.
         FindFrameLow1Kind::CorruptGoldfish => {
-            // `:74189`.
+            // `:75137`.
             s.sprite_dir = i.direction;
             s.counter += 1.0;
             if i.wet {
-                // `:74193-74212`.
+                // `:75139-75160`.
                 if s.counter < 6.0 {
                     s.row = 0;
                 } else if s.counter < 12.0 {
@@ -388,49 +426,49 @@ pub fn find_frame_low1(kind: FindFrameLow1Kind, s: &mut FrameState, i: &FrameInp
                     s.counter = 0.0;
                 }
             } else if s.counter < 6.0 {
-                // `:74214-74217`.
+                // `:75162-75165`.
                 s.row = 4;
             } else if s.counter < 12.0 {
-                // `:74218-74221`.
+                // `:75166-75169`.
                 s.row = 5;
             } else {
-                // `:74222-74225`.
+                // `:75170-75173`.
                 s.counter = 0.0;
             }
         }
-        // `case 61` (`NPC.cs:73537-73557`): the Vulture faces by
+        // `case 61` (`NPC.cs:74485-74505`): the Vulture faces by
         // `direction` unconditionally, tilts `vx * 0.1`, and the FULL
         // still snap (`vx == 0 && vy == 0`) pins row 0 + zero counter;
-        // otherwise the 25-tick cycle (`num147 * num148` = 5 * 5) walks
+        // otherwise the 25-tick cycle (`num149 * num150` = 5 * 5) walks
         // rows 1..5 (`(counter / 5) + 1` — the +1 lifts the whole strip
         // off row 0, which belongs to the still pose).
         FindFrameLow1Kind::Vulture => {
-            // `:73539-73540`.
+            // `:74487-74488`.
             s.sprite_dir = i.direction;
             s.rotation = i.vx * 0.1;
             if i.vx == 0.0 && i.vy == 0.0 {
-                // `:73541-73546`.
+                // `:74489-74494`.
                 s.row = 0;
                 s.counter = 0.0;
                 return;
             }
-            // `:73547-73555` — num147 = 5, num148 = 5.
+            // `:74495-74503` — num149 = 5, num150 = 5.
             s.counter += 1.0;
             if s.counter >= 25.0 {
                 s.counter = 0.0;
             }
             s.row = (s.counter / 5.0) as u32 + 1;
         }
-        // `case 62 : case 66` (`NPC.cs:73887-73902`): the Demon faces by
+        // `case 62 : case 66` (`NPC.cs:74835-74850`): the Demon faces by
         // `direction` unconditionally and tilts `vx * 0.1`; the same
         // 25-tick cycle as the Vulture but WITHOUT the still snap and
         // WITHOUT the +1 — rows 0..4 (`counter / 5`). 66 (the Voodoo
         // Demon) is already in `npc.rs`; this arm owns 62.
         FindFrameLow1Kind::Demon => {
-            // `:73890-73891`.
+            // `:74838-74839`.
             s.sprite_dir = i.direction;
             s.rotation = i.vx * 0.1;
-            // `:73892-73900` — num6 = 5, num7 = 5.
+            // `:74840-74848` — num6 = 5, num7 = 5.
             s.counter += 1.0;
             if s.counter >= 25.0 {
                 s.counter = 0.0;
@@ -479,16 +517,16 @@ pub fn find_frame_low1(kind: FindFrameLow1Kind, s: &mut FrameState, i: &FrameInp
             }
         }
         // `case 67 : case 217 : case 218 : case 219`
-        // (`NPC.cs:74571-74589`): the Crab's plain 6-tick strip over
+        // (`NPC.cs:75519-75537`): the Crab's plain 6-tick strip over
         // its 8 rows; the flip rides the ground ONLY (`vy == 0` →
         // `spriteDirection = direction` unconditionally, 0 included) —
         // the air keeps animating but never flips.
         FindFrameLow1Kind::Crab => {
-            // `:74575-74578`.
+            // `:75523-75526`.
             if i.vy == 0.0 {
                 s.sprite_dir = i.direction;
             }
-            // `:74579-74588`.
+            // `:75527-75536`.
             s.counter += 1.0;
             if s.counter >= 6.0 {
                 s.counter = 0.0;
@@ -520,7 +558,7 @@ mod tests {
     }
 
     /// The `Main.npcFrameCount` rows, counted entry-by-entry out
-    /// of the `Main.cs:67082` initializer (the line/slot arithmetic in
+    /// of the `Main.cs:2047` initializer (the line/slot arithmetic in
     /// `frame_count`'s doc).
     #[test]
     fn the_slice_1_frame_counts_match_the_main_initializer() {
@@ -544,7 +582,7 @@ mod tests {
         }
     }
 
-    /// The Old Man's walk (`NPC.cs:70436-70499`): `|vx| * 2 + 1` = 3 a
+    /// The Old Man's walk (`NPC.cs:70436-70500`): `|vx| * 2 + 1` = 3 a
     /// tick at vx 1, the row steps at > 6 (every 3rd tick), the band
     /// floor is row 2 and the wrap at 21 - 5 = 16 returns to 2.
     #[test]
@@ -566,13 +604,13 @@ mod tests {
         assert_eq!(s.row, 2);
     }
 
-    /// The Old Man's idle row 0 + air row 1 (`NPC.cs:70404-70434`,
+    /// The Old Man's idle row 0 + air row 1 (`NPC.cs:70404-70435`,
     /// `:70557-70565` — 37 is not in the pin list), and the direction-0
-    /// no-flip gate (`:69526-69535`).
+    /// no-flip gate (`:69528-69535`).
     #[test]
     fn the_old_man_idle_air_and_direction_zero() {
         let mut s = FrameState { row: 9, counter: 4.0, sprite_dir: -1, rotation: 0.0 };
-        // direction 0 writes nothing (`:69526-69535`).
+        // direction 0 writes nothing (`:69528-69535`).
         let i = FrameInput { direction: 0, ..input(0.0, 0.0) };
         find_frame_low1(FindFrameLow1Kind::OldMan, &mut s, &i);
         assert_eq!((s.row, s.counter), (0, 0.0));
@@ -588,7 +626,7 @@ mod tests {
     }
 
     /// S12 c1182 — the Old Man's town `ai[0]` pose chain
-    /// (`NPC.cs:69541-70398`, `num60` = 21 - AttackFrameCount[37] = 21):
+    /// (`NPC.cs:69541-70403`, `num60` = 21 - AttackFrameCount[37] = 21):
     /// 23 walks the num60-5 / num60-4 rows (16/17), 20-22 hold the row,
     /// 2 flickers 0 <-> 20, 5 seats on 18, 7/19 blinks on 19.
     #[test]
@@ -597,7 +635,7 @@ mod tests {
             ai: [ai0, ai1, 0.0, 0.0],
             ..input(1.0, 0.0)
         };
-        // ai[0] == 23 (`:69541-69558`): `frameCounter++` then
+        // ai[0] == 23 (`:69541-69557`): `frameCounter++` then
         // `counter < 6 ? num60-5 : num60-4`.
         let mut s = FrameState::default();
         let i = pose(23.0, 6.0);
@@ -650,7 +688,7 @@ mod tests {
         assert_eq!((s.row, s.counter), (19, 17.0), "the on-phase row");
     }
 
-    /// The man-eater chomp (`NPC.cs:74973-74993`): the 0/1/2/1 bands at
+    /// The man-eater chomp (`NPC.cs:75923-75943`): the 0/1/2/1 bands at
     /// the 6/12/18/24 counter marks, the EXACT == 23 reset — the 24th
     /// tick restarts at row 0. The Snatcher rides the identical arm.
     #[test]
@@ -664,7 +702,7 @@ mod tests {
         }
     }
 
-    /// The == 23 reset quirk (`NPC.cs:74990`): a fractional counter
+    /// The == 23 reset quirk (`NPC.cs:75940`): a fractional counter
     /// overshoots the exact reset, no band writes past 24 and the row
     /// HOLDS 1 forever — kept verbatim (the W4-d47 trapper precedent).
     #[test]
@@ -679,9 +717,9 @@ mod tests {
         assert_eq!(s.row, 1);
     }
 
-    /// The bunny hop (`NPC.cs:76876-76892`): idle row 0, the |vx| + 1
+    /// The bunny hop (`NPC.cs:77828-77844`): idle row 0, the |vx| + 1
     /// walk (2 a tick at vx 1, steps every 4th tick), the wrap at the
-    /// FULL 7 rows, and the rise/fall pins 4/6 (`:76894-76903`).
+    /// FULL 7 rows, and the rise/fall pins 4/6 (`:77846-77855`).
     #[test]
     fn the_bunny_hop_walks_wraps_at_seven_and_pins_the_air_rows() {
         for kind in [FindFrameLow1Kind::Bunny, FindFrameLow1Kind::CorruptBunny] {
@@ -709,7 +747,7 @@ mod tests {
         }
     }
 
-    /// The Harpy's floater strip (`NPC.cs:74850-74883`): the velocity
+    /// The Harpy's floater strip (`NPC.cs:75800-75833`): the velocity
     /// flip (0 leaves it alone), the vx * 0.1 tilt, the 5-tick step over
     /// the FULL 6 rows (48 is not in the num292-- list).
     #[test]
@@ -736,7 +774,7 @@ mod tests {
         assert_eq!(s.rotation, 0.0);
     }
 
-    /// The Corrupt Goldfish's fish strip (`NPC.cs:74189-74225`): the
+    /// The Corrupt Goldfish's fish strip (`NPC.cs:75137-75173`): the
     /// unconditional flip (direction 0 included), the wet 0/1/2/3 bands
     /// with the row-3 hold at the >= 24 tail, the dry 4/5 bands with the
     /// row-5 hold at the >= 12 tail.
@@ -770,7 +808,7 @@ mod tests {
         assert_eq!(s.sprite_dir, 0);
     }
 
-    /// The Vulture (`NPC.cs:73539-73555`): the still snap pins row 0;
+    /// The Vulture (`NPC.cs:74487-74503`): the still snap pins row 0;
     /// the moving 25-tick cycle walks rows 1..5 (the +1 offset), the
     /// tilt rides vx * 0.1 and the flip copies direction verbatim.
     #[test]
@@ -793,7 +831,7 @@ mod tests {
         assert_eq!(s.rotation, -0.2);
     }
 
-    /// The Demon (`NPC.cs:73890-73900`): the same 25-tick cycle WITHOUT
+    /// The Demon (`NPC.cs:74838-74848`): the same 25-tick cycle WITHOUT
     /// the still snap and WITHOUT the +1 — rows 0..4; the still tick
     /// keeps cycling (row 1 on the first tick).
     #[test]
@@ -838,7 +876,7 @@ mod tests {
         assert!(s.counter <= 4.0);
     }
 
-    /// The Crab (`NPC.cs:74575-74588`): the plain 6-tick strip over 8
+    /// The Crab (`NPC.cs:75523-75536`): the plain 6-tick strip over 8
     /// rows; the flip rides the ground only — the air keeps stepping
     /// but leaves spriteDirection alone (direction 0 on the ground IS
     /// written).

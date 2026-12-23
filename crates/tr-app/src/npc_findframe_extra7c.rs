@@ -51,15 +51,15 @@
 //! LunarTowerStardust / 507 LunarTowerNebula have NO case labels in
 //! the switch — never in the census. Landed 5 kinds per commit.
 //!
-//! Shape: the kinds are NOT in `NpcKind` yet (the d41 roster wave owns
-//! them), so — the `npc_findframe_extra7b.rs` precedent — the frame
-//! machines land first as pure functions over a small
-//! [`FrameState`]/[`FrameInput`] pair. The wiring seam is
-//! [`find_frame_kind_extra7c`]: when a kind joins `NpcKind`, its
-//! `find_frame` arm copies the state fields out, runs one tick and
-//! copies them back (the `Npc::find_frame_wave_a` bridge precedent).
-//! No arm draws `Main.rand` (mechanical grep over all five cited body
-//! ranges = ZERO), so the wiring cannot move a stream.
+//! Shape: the 15 kinds are in `NpcKind` and wired —
+//! `npc.rs::find_frame_unwired_waves` dispatches each one to
+//! `Npc::find_frame_wave_extra7c` (the four-field bridge). The frame
+//! machines stay pure functions over a small [`FrameState`]/[`FrameInput`]
+//! pair; the bridge copies the state fields out, runs one tick and copies
+//! them back. [`find_frame_kind_extra7c`] is the vanilla-id seam with no
+//! production caller (test-only). No arm draws `Main.rand` (mechanical
+//! grep over all five cited body ranges = ZERO), so the wiring cannot
+//! move a stream.
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels —
 //! the C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
@@ -74,8 +74,9 @@
 //! `Framing`/`Main.tile` — the `FrameInput` needs only vx/vy/
 //! direction/ai (the 7b slope/frame_x36 seams are NOT carried).
 
-// The wiring is a later round (the kinds are not in `NpcKind` yet) —
-// the `npc_findframe_extra7b.rs` precedent.
+// The 15 kinds are in `NpcKind` and wired via
+// `npc.rs::find_frame_unwired_waves` -> `find_frame_wave_extra7c`;
+// `find_frame_kind_extra7c` has only test callers, so keep the allow.
 #![allow(dead_code)]
 
 /// The extra-wave-7c kinds, keyed by their VANILLA `NPC.type`
@@ -210,8 +211,8 @@ pub fn find_frame_kind_extra7c(vanilla_type: i16) -> Option<FindFrameExtra7cKind
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter`.
-    pub counter: f32,
+    /// `NPC.frameCounter` (C# `double`, `NPC.cs:6499`).
+    pub counter: f64,
     /// `NPC.spriteDirection` (±1).
     pub sprite_dir: i32,
     /// `NPC.rotation` — the shelly state-0 arm zeroes it every tick.
@@ -292,7 +293,7 @@ pub fn find_frame_extra7c(kind: FindFrameExtra7cKind, s: &mut FrameState, i: &Fr
                 return;
             }
             // `:70620-70648`.
-            s.counter += i.vx.abs();
+            s.counter += f64::from(i.vx.abs());
             if s.counter < 8.0 {
                 s.row = 0;
             } else if s.counter < 16.0 {
@@ -332,7 +333,7 @@ pub fn find_frame_extra7c(kind: FindFrameExtra7cKind, s: &mut FrameState, i: &Fr
                 } else if i.vy < 0.0 {
                     s.counter = 0.0;
                 }
-                s.counter += i.vx.abs() * 1.1;
+                s.counter += f64::from(i.vx.abs() * 1.1_f32);
                 if s.counter < 6.0 {
                     s.row = 0;
                 } else if s.counter < 12.0 {
@@ -414,7 +415,7 @@ pub fn find_frame_extra7c(kind: FindFrameExtra7cKind, s: &mut FrameState, i: &Fr
                     s.row = 0;
                 } else {
                     // `:70806-70815`.
-                    s.counter += i.vx.abs() * 1.0;
+                    s.counter += f64::from(i.vx.abs() * 1.0_f32);
                     if s.counter > 4.0 {
                         s.row += 1;
                         s.counter = 0.0;
@@ -462,7 +463,7 @@ pub fn find_frame_extra7c(kind: FindFrameExtra7cKind, s: &mut FrameState, i: &Fr
             if s.row < 2 {
                 s.row = 2;
             }
-            s.counter += 1.0 + i.vx.abs() / 2.0;
+            s.counter += f64::from(1.0_f32 + i.vx.abs() / 2.0);
             if s.counter > 6.0 {
                 s.row += 1;
                 s.counter = 0.0;
@@ -614,9 +615,12 @@ mod tests {
             let mut s = FrameState { row: 3, counter: 20.0, sprite_dir: 1, rotation: 0.3 };
             let i = FrameInput { direction: 0, ..input(2.0, 0.0) };
             find_frame_extra7c(k, &mut s, &i);
-            // `NPC.cs:70922`: `counter += |vx| * 1.1f` -- the exact f32
-            // product (20 + 2 * 1.1f), NOT 22.0.
-            assert_eq!((s.row, s.counter, s.sprite_dir, s.rotation), (3, 20.0 + 2.0 * 1.1, 0, 0.0));
+            // `NPC.cs:70922`: `frameCounter += |vx| * 1.1f` -- the f32
+            // product widened into the C# `double` accumulator, NOT 22.0.
+            assert_eq!(
+                (s.row, s.counter, s.sprite_dir, s.rotation),
+                (3, 20.0 + f64::from(2.0_f32 * 1.1_f32), 0, 0.0)
+            );
         }
     }
 

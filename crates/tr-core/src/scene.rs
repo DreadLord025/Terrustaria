@@ -1904,17 +1904,16 @@ impl MoonlordPiece {
     }
 
     /// `MoonlordPiece.InDrawRange` (`:60-63`) against
-    /// `Utils.CenteredRectangle(screenPosition + screen/2, (screenW + 1000,
-    /// screenH + 1000))` (`:197`): the view rect grown by 500 px per side.
-    /// `centre` is the port's view centre in world pixels and the half extents
-    /// convert the screen size through the zoom. `Rectangle.Contains(Point)`
-    /// truncates `position` toward zero and is left/top-inclusive but
-    /// right/bottom-exclusive (`Utils.cs:952`, XNA `Rectangle.Contains`).
-    pub fn in_draw_range(&self, centre: [f32; 2], screen: [f32; 2], zoom: f32) -> bool {
-        let half = [
-            screen[0] * 0.5 / zoom + 500.0,
-            screen[1] * 0.5 / zoom + 500.0,
-        ];
+    /// `Utils.CenteredRectangle(Main.screenPosition + screen/2, (screenW + 1000,
+    /// screenH + 1000))` (`:200`): `Main.screenWidth`/`Height` are the restored
+    /// device size (`PlayerInput.SetZoom_World`/`SetZoom_Unscaled`) and the
+    /// rect is NOT divided by the world zoom (it lives in world pixels, like
+    /// `screenPosition`). `centre` is the port's view centre in world pixels.
+    /// `Rectangle.Contains(Point)` truncates `position` toward zero and is
+    /// left/top-inclusive but right/bottom-exclusive (`Utils.cs:952`, XNA
+    /// `Rectangle.Contains`).
+    pub fn in_draw_range(&self, centre: [f32; 2], screen: [f32; 2], _zoom: f32) -> bool {
+        let half = [screen[0] * 0.5 + 500.0, screen[1] * 0.5 + 500.0];
         in_centred_rect(
             centre,
             half,
@@ -1951,12 +1950,10 @@ impl MoonlordExplosion {
         self.frame_counter += 1;
     }
 
-    /// `MoonlordExplosion.InDrawRange` (`:134-137`), same rect as the piece.
-    pub fn in_draw_range(&self, centre: [f32; 2], screen: [f32; 2], zoom: f32) -> bool {
-        let half = [
-            screen[0] * 0.5 / zoom + 500.0,
-            screen[1] * 0.5 / zoom + 500.0,
-        ];
+    /// `MoonlordExplosion.InDrawRange` (`:137-140`), same rect as the piece
+    /// (`MoonlordDeathDrama.cs:212`, no `/ zoom` on `Main.screenWidth/Height`).
+    pub fn in_draw_range(&self, centre: [f32; 2], screen: [f32; 2], _zoom: f32) -> bool {
+        let half = [screen[0] * 0.5 + 500.0, screen[1] * 0.5 + 500.0];
         in_centred_rect(
             centre,
             half,

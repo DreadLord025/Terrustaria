@@ -4,18 +4,18 @@
 //! (the player grid, contexts 0/2) and `inventoryGlowTimeChest`/
 //! `inventoryGlowHueChest` (the open container, contexts 3/4/32). The pieces
 //! ported here:
-//! * `ItemSlot.SetGlowForChest` (`ItemSlot.cs:480-492`) — the open-time CLEAR:
+//! * `ItemSlot.SetGlowForChest` (`ItemSlot.cs:452-464`) — the open-time CLEAR:
 //!   `PrepareForChest` resizes the chest arrays to `maxItems`, then
 //!   `SetGlow(i, -1f, chest: true)` zeroes every slot's time/hue. The
 //!   `CoinSlot.ForceSlotState(j, 3, ...)` half rides `coin_slot.rs` (the
 //!   caller threads it).
-//! * `ItemSlot.SetGlow` (`:494-514`) — the writer: a negative hue clears the
+//! * `ItemSlot.SetGlow` (`:466-486`) — the writer: a negative hue clears the
 //!   slot, a non-negative hue arms `time = 300` + the hue. The chest flag
 //!   selects the array pair.
 //! * `ItemSorting.Sort`'s feedback (`ItemSorting.cs:1584-1587`) — the only
 //!   non-clear writer: `SetGlow(num5, num4, Main.player[myPlayer].chest !=
 //!   -1)` per written-back slot, `num4` the layer-band hue ramp.
-//! * `ItemSlot.UpdateInterface`'s decay (`:494-525`) — per frame `time--`,
+//! * `ItemSlot.UpdateInterface`'s decay (`:488-525`) — per frame `time--`,
 //!   the hue zeroes at 0 (the chest pair also on `forceClearGlowsOnChest`,
 //!   set by `Player.ChestChangeEvents:28771` when the open chest changes to a
 //!   world chest `>= 0`); the blocked-pulse loop (`:517-524`) also clears on
@@ -29,7 +29,7 @@
 //! (`:1695`, `SetGlow(i, 0.31f, chest: false)`) — the ammo-sort producer is
 //! unported; the grid glow array exists for when it lands. The
 //! `forceClearGlowsOnChest` flag is modelled on the chest pair only (the C#
-//! reads it solely there, `:538`).
+//! reads it solely there, `:510`).
 
 use crate::ui::color;
 use std::collections::HashMap;
@@ -57,14 +57,14 @@ fn blocked_key(context: i32, slot: i32) -> i32 {
     context * KEY_STRIDE + slot
 }
 
-/// `ItemSlot.inventoryGlowTime`'s arm value (`ItemSlot.cs:505`/`:511`).
+/// `ItemSlot.inventoryGlowTime`'s arm value (`ItemSlot.cs:477`/`:483`).
 const GLOW_TIME: i32 = 300;
 /// The player grid's glow-array length (`ItemSlot.cs:360-361`, `new int[58]`).
 const GRID_LEN: usize = 58;
 
 /// The four glow arrays (`ItemSlot.cs:302-304` + the static ctor `:360-361`).
 /// The chest pair starts at the 58-slot default and grows to the open
-/// container's `maxItems` (`PrepareForChest`, `:467-478`); the port keeps a
+/// container's `maxItems` (`PrepareForChest`, `:439-450`); the port keeps a
 /// `Vec` so a 40-slot bank/vault and a resized world chest both fit.
 #[derive(Clone, Debug)]
 pub(crate) struct GlowState {
@@ -99,7 +99,7 @@ impl Default for GlowState {
 }
 
 impl GlowState {
-    /// `ItemSlot.PrepareForChest` (`ItemSlot.cs:467-478`): grow the chest
+    /// `ItemSlot.PrepareForChest` (`ItemSlot.cs:439-450`): grow the chest
     /// arrays to `maxItems` (never shrink — the C# `Array.Resize` only fires
     /// when `Length < maxItems`).
     pub(crate) fn prepare_for_chest(&mut self, max_items: usize) {
@@ -109,7 +109,7 @@ impl GlowState {
         }
     }
 
-    /// `ItemSlot.SetGlowForChest` (`ItemSlot.cs:480-492`): the open-time clear
+    /// `ItemSlot.SetGlowForChest` (`ItemSlot.cs:452-464`): the open-time clear
     /// — `PrepareForChest` then `SetGlow(i, -1f, chest: true)` for every slot.
     /// The `CoinSlot.ForceSlotState` half is the caller's (it owns the coin
     /// state). `max_items` is the open container's slot count.
@@ -120,7 +120,7 @@ impl GlowState {
         }
     }
 
-    /// `ItemSlot.SetGlow` (`ItemSlot.cs:494-514`): a negative hue clears the
+    /// `ItemSlot.SetGlow` (`ItemSlot.cs:466-486`): a negative hue clears the
     /// slot (`time = 0`, `hue = 0`), a non-negative hue arms `time = 300` +
     /// the hue. `chest` selects the array pair. Out-of-range indices are
     /// ignored (the C# would throw; the port's callers stay in bounds).
@@ -137,14 +137,14 @@ impl GlowState {
                 self.chest_hue[index] = hue;
             }
         } else if index < GRID_LEN {
-            // `:509-513` — the grid arm always arms 300 (no negative-hue
+            // `:481-485` — the grid arm always arms 300 (no negative-hue
             // clear; the C# grid branch has no `hue < 0` test).
             self.grid_time[index] = GLOW_TIME;
             self.grid_hue[index] = hue;
         }
     }
 
-    /// `ItemSlot.UpdateInterface`'s glow decay (`ItemSlot.cs:494-516`): per
+    /// `ItemSlot.UpdateInterface`'s glow decay (`ItemSlot.cs:488-516`): per
     /// frame `time--` on every positive entry; the hue zeroes when the time
     /// hits 0 (the chest pair also on `forceClearGlowsOnChest`, which then
     /// clears). Runs once per game update (`Main.cs:17046`).
@@ -285,10 +285,10 @@ pub(crate) fn chest_glow_tint_scaled(
     Some(color::tint(color::lerp(value4, value5, amount)))
 }
 
-/// The unscaled `(invAlpha = 255)` entry point. `ui/slot.rs` now calls
-/// [`chest_glow_tint_scaled`] with `pulse.inventory_back[0]` directly
-/// (`ItemSlot.cs:2299-2308`, c23266); with `inv_alpha = 1.0` the byte output
-/// is identical to the unscaled single Lerp.
+/// The unscaled `(invAlpha = 255)` entry point. `ui/slot.rs` calls
+/// [`chest_glow_tint_scaled`] with the raw `pulse.inv_alpha`
+/// (`Main.invAlpha / 255f`, `ItemSlot.cs:2299-2308`, c23266); with
+/// `inv_alpha = 1.0` the byte output is identical to the unscaled single Lerp.
 pub(crate) fn chest_glow_tint(context: i32, time: i32, hue: f32) -> Option<[f32; 4]> {
     chest_glow_tint_scaled(context, time, hue, 1.0)
 }
@@ -297,7 +297,7 @@ pub(crate) fn chest_glow_tint(context: i32, time: i32, hue: f32) -> Option<[f32;
 mod tests {
     use super::*;
 
-    /// `SetGlowForChest` (`ItemSlot.cs:480-492`) clears every chest slot and
+    /// `SetGlowForChest` (`ItemSlot.cs:452-464`) clears every chest slot and
     /// grows the arrays to `maxItems`; a subsequent `SetGlow` arms 300 + hue.
     #[test]
     fn w4_g56_set_glow_for_chest_clears_and_arms() {
@@ -315,7 +315,7 @@ mod tests {
         assert_eq!(g.chest_hue_at(5), 0.25);
     }
 
-    /// `UpdateInterface`'s decay (`ItemSlot.cs:533-544`): time counts down,
+    /// `UpdateInterface`'s decay (`ItemSlot.cs:488-525`): time counts down,
     /// the hue zeroes at 0; `forceClearGlowsOnChest` zeroes the hue early.
     #[test]
     fn w4_g56_the_glow_decays_and_force_clears() {
@@ -337,7 +337,7 @@ mod tests {
         assert_eq!(g.chest_hue_at(0), 0.0);
     }
 
-    /// `ItemSlot.Draw`'s chest-glow tint (`:2314-2326`): only contexts 3/4/32
+    /// `ItemSlot.Draw`'s chest-glow tint (`:2297-2310`): only contexts 3/4/32
     /// with a positive time glow; the base differs (world chest vs bank/vault)
     /// and the lerp amount is `t²/2`.
     #[test]

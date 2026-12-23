@@ -201,10 +201,15 @@ impl Flags {
 /// row whose condition failed clears immediately. The `netMode != 2` gate
 /// is the port's single-player constant-on.
 ///
-/// `who` is the port's stable `Npc::uid` standing in for `whoAmI` (the
-/// compaction deviation — the cadence is identical, the phase rides the
-/// stable id instead of the shifting slot index).
+/// `who` is the caller's NPC slot index — `whoAmI` (`Main.npc` index), fed
+/// by the `update_npcs` loop (`world_sim/npcs.rs`).
 pub fn check_dialogue(npc: &mut Npc, update_count: u32, who: u32, free_cake: bool) {
+    // `NPC.CheckDialogue` is called from `UpdateNPC` (`NPC.cs:91749`), which
+    // only runs for active NPCs: the port's liveness is `hp > 0`, so a dead
+    // slot never polls or latches.
+    if npc.hp <= 0 {
+        return;
+    }
     if update_count.wrapping_add(who) % 10 == 0 {
         npc.next_dialogue = pending_dialogue(npc.kind, free_cake);
     } else if npc.next_dialogue && !conditions_met(npc.kind, free_cake) {
@@ -900,9 +905,9 @@ fn dye_trader(ctx: &mut ChatContext, f: &Flags) -> String {
     crate::lang::dialog(257 + num10)
 }
 
-/// 227 — the Painter (`NPC.cs:94502-94538`).
+/// 227 — the Painter (`NPC.cs:96005-96041`).
 fn painter(ctx: &mut ChatContext, f: &Flags) -> String {
-    let num13 = ctx.next(5); // `:94504` — the draw precedes the gates
+    let num13 = ctx.next(5); // `:96007` — the draw precedes the gates
     if let Some(text) = special_event_text(ctx, "Painter", 227) {
         return text;
     }
@@ -921,9 +926,9 @@ fn painter(ctx: &mut ChatContext, f: &Flags) -> String {
     }
 }
 
-/// 228 — the Witch Doctor (`NPC.cs:94539-94568`).
+/// 228 — the Witch Doctor (`NPC.cs:96042-96071`).
 fn witch_doctor(ctx: &mut ChatContext, f: &Flags) -> String {
-    let num14 = ctx.next(4); // `:94541` — the draw precedes the gates
+    let num14 = ctx.next(4); // `:96044` — the draw precedes the gates
     if let Some(text) = special_event_text(ctx, "WitchDoctor", 228) {
         return text;
     }
@@ -1012,7 +1017,7 @@ fn stylist(ctx: &mut ChatContext, f: &Flags) -> String {
     }
 }
 
-/// 368 — the Travelling Merchant (`NPC.cs:94750-94753`).
+/// 368 — the Travelling Merchant (`NPC.cs:96253-96271`).
 fn travelling_merchant(ctx: &mut ChatContext, f: &Flags) -> String {
     if let Some(text) = special_event_text(ctx, "TravellingMerchant", 368) {
         return text;
@@ -1030,7 +1035,7 @@ fn travelling_merchant(ctx: &mut ChatContext, f: &Flags) -> String {
     crate::lang::dialog(321)
 }
 
-/// 369 — the Angler (`NPC.cs:94758-94761`).
+/// 369 — the Angler (`NPC.cs:96276-96305`).
 fn angler(ctx: &mut ChatContext, f: &Flags) -> String {
     if ctx.next(5) == 0 && ctx.angler_quests_finished > 1 {
         return chatter(ctx, "AnglerQuestChatter");
@@ -1040,7 +1045,7 @@ fn angler(ctx: &mut ChatContext, f: &Flags) -> String {
     }
     if ctx.blood_moon {
         if ctx.next(3) == 0 {
-            // `:94760` — the filter is "AnglerSpecialText.BloodMoonFishing"
+            // `:96278` — the filter is "AnglerSpecialText.BloodMoonFishing"
             // WITHOUT a trailing dot: the rows are `BloodMoonFishing1/2`.
             let prefix = "AnglerSpecialText.BloodMoonFishing";
             let count = crate::lang::dialog_count(prefix);
@@ -1064,7 +1069,7 @@ fn angler(ctx: &mut ChatContext, f: &Flags) -> String {
     crate::lang::dialog(347)
 }
 
-/// 441 — the Tax Collector (`NPC.cs:94776-94779`). Each `(roll == 0) &
+/// 441 — the Tax Collector (`NPC.cs:96320-96342`). Each `(roll == 0) &
 /// flag` uses the NON-short-circuit `&` — the `Next(6)` draw fires even
 /// when its flag is false. The ternary chain still evaluates the
 /// conditions one at a time: an early true arm skips the later rolls.
@@ -1088,8 +1093,8 @@ fn tax_collector(ctx: &mut ChatContext, f: &Flags) -> String {
     crate::lang::dialog(374)
 }
 
-/// 550 — the Tavernkeep (`NPC.cs:94784-94787` → `Lang.BartenderChat`,
-/// `Lang.cs:331-338`): the 1/5 DD2-tier line, else the BartenderChatter.
+/// 550 — the Tavernkeep (`NPC.cs:96347-96350` → `Lang.BartenderChat`,
+/// `Lang.cs:348-368`): the 1/5 DD2-tier line, else the BartenderChatter.
 fn bartender(ctx: &mut ChatContext, ty: u16) -> String {
     if let Some(text) = special_event_text(ctx, "Bartender", ty) {
         return text;
@@ -1109,7 +1114,7 @@ fn bartender(ctx: &mut ChatContext, ty: u16) -> String {
     chatter(ctx, "BartenderChatter")
 }
 
-/// 588 — the Golfer (`NPC.cs:94792-94795`).
+/// 588 — the Golfer (`NPC.cs:96355-96382`).
 fn golfer(ctx: &mut ChatContext) -> String {
     if ctx.next(3) != 0 {
         if let Some(text) = special_event_text(ctx, "Golfer", 588) {
@@ -1119,7 +1124,7 @@ fn golfer(ctx: &mut ChatContext) -> String {
     if ctx.next(3) != 0 {
         return chatter(ctx, "GolferChatter");
     }
-    // `:94794` — the score band picks the quest chatter category.
+    // `:96364-96375` — the score band picks the quest chatter category.
     let category = if ctx.golfer_score >= 2000 {
         "GolferQuestsChatterMaster"
     } else if ctx.golfer_score >= 1000 {
@@ -1132,11 +1137,11 @@ fn golfer(ctx: &mut ChatContext) -> String {
     chatter(ctx, category)
 }
 
-/// 633 — the Zoologist (`NPC.cs:94796-94799`): the lycantrope check is
-/// PURE (`:93753-93764`, no draws) and short-circuits the event text —
+/// 633 — the Zoologist (`NPC.cs:96383-96386`): the lycantrope check is
+/// PURE (`:95039-95050`, no draws) and short-circuits the event text —
 /// `HasSpecialEventText` fires at most ONCE per chat.
 fn zoologist(ctx: &mut ChatContext) -> String {
-    // `NPC.ShouldBestiaryGirlBeLycantrope` (`NPC.cs:93753-93764`) - the
+    // `NPC.ShouldBestiaryGirlBeLycantrope` (`NPC.cs:95039-95050`) - the
     // shared derivation the happiness report's `Transformed` suffix reads
     // (`happiness.rs`, `ShopHelper.cs:191-194`); g58's shared-fn form is
     // the batch-L keep-one (d120's inline twin, identical predicate).
@@ -1152,7 +1157,7 @@ fn zoologist(ctx: &mut ChatContext) -> String {
             return text;
         }
     }
-    // `Lang.BestiaryGirlChat` (`Lang.cs:345-353`) re-checks the (pure)
+    // `Lang.BestiaryGirlChat` (`Lang.cs:375-383`) re-checks the (pure)
     // lycantrope flag to pick the category.
     if lycantrope {
         chatter(ctx, "BestiaryGirlLycantropeChatter")
@@ -1161,7 +1166,7 @@ fn zoologist(ctx: &mut ChatContext) -> String {
     }
 }
 
-/// 663 — the Princess (`NPC.cs:94800-94803`).
+/// 663 — the Princess (`NPC.cs:96387-96390`).
 fn princess(ctx: &mut ChatContext) -> String {
     match special_event_text(ctx, "Princess", 663) {
         Some(text) => text,
@@ -1175,7 +1180,7 @@ fn princess(ctx: &mut ChatContext) -> String {
 // research/360 §5 + d120's retire item 2 — identical words; the g10
 // witness re-pins ride `kind.cs_id()`, the bridge both bibles name).
 
-/// 37 — the Old Man (`NPC.cs:94017-94037`). NO event text — the arm has
+/// 37 — the Old Man (`NPC.cs:95410-95437`). NO event text — the arm has
 /// no `HasSpecialEventText` call. Night OR remix answers the stat band
 /// (`statLifeMax < 300 || statDefense < 10` → the 85-88 quartet, else
 /// 89-92); the plain day the 82-84 trio. The kind rides the d34 lane;
@@ -1192,22 +1197,22 @@ fn old_man(ctx: &mut ChatContext) -> String {
     crate::lang::dialog(82 + n)
 }
 
-/// 142 — Santa (`NPC.cs:94279-94301`): `Next(3)` UP FRONT (`:94280`),
+/// 142 — Santa (`NPC.cs:95782-95804`): `Next(3)` UP FRONT (`:95784`),
 /// then the event text, then the three fixed lines 224/225/226.
 fn santa(ctx: &mut ChatContext) -> String {
-    let num7 = ctx.next(3); // `:94280` — the draw precedes the event text
+    let num7 = ctx.next(3); // `:95784` — the draw precedes the event text
     if let Some(text) = special_event_text(ctx, "Santa", 142) {
         return text;
     }
     crate::lang::dialog(224 + num7)
 }
 
-/// 160 — the Truffle (`NPC.cs:94302-94341`): `Next(6)` UP FRONT
-/// (`:94304`), the event text, the Dryad/Clothier neighbour gates, then
+/// 160 — the Truffle (`NPC.cs:95805-95844`): `Next(6)` UP FRONT
+/// (`:95807`), the event text, the Dryad/Clothier neighbour gates, then
 /// the six fixed lines 231/233/234/235/240/241 (232/236 are the
 /// neighbour lines, NOT switch arms).
 fn truffle(ctx: &mut ChatContext, f: &Flags) -> String {
-    let num8 = ctx.next(6); // `:94304` — the draw precedes every gate
+    let num8 = ctx.next(6); // `:95807` — the draw precedes every gate
     if let Some(text) = special_event_text(ctx, "Truffle", 160) {
         return text;
     }
@@ -1227,12 +1232,12 @@ fn truffle(ctx: &mut ChatContext, f: &Flags) -> String {
     }
 }
 
-/// 178 — the Steampunker (`NPC.cs:94342-94382`): `Next(5)` UP FRONT
-/// (`:94344`), the event text, the blood-moon `Next(3)` gate, the
+/// 178 — the Steampunker (`NPC.cs:95845-95885`): `Next(5)` UP FRONT
+/// (`:95847`), the event text, the blood-moon `Next(3)` gate, the
 /// Cyborg/Pirate neighbour gates (each `Next(6)`), then the five fixed
 /// lines 242/243/244/248/249 (245/246/247 are the gate lines).
 fn steampunker(ctx: &mut ChatContext, f: &Flags) -> String {
-    let num9 = ctx.next(5); // `:94344` — the draw precedes every gate
+    let num9 = ctx.next(5); // `:95847` — the draw precedes every gate
     if let Some(text) = special_event_text(ctx, "Steampunker", 178) {
         return text;
     }
@@ -1254,7 +1259,7 @@ fn steampunker(ctx: &mut ChatContext, f: &Flags) -> String {
     }
 }
 
-/// 209 — the Cyborg (`NPC.cs:94457-94501`): the event text FIRST (no
+/// 209 — the Cyborg (`NPC.cs:95960-96004`): the event text FIRST (no
 /// up-front draw), the Pirate/Steampunker neighbour gates (each
 /// `Next(6)`), then the mixed arm — `Next(5 + FindAll length)`, indices
 /// >= 5 answer the FORWARD `CyborgChatter` row, the low five the fixed
@@ -1269,7 +1274,7 @@ fn cyborg(ctx: &mut ChatContext, f: &Flags) -> String {
     if f.steampunker && ctx.next(6) == 0 {
         return crate::lang::dialog(283);
     }
-    // `:94473-94500` — the FindAll FORWARD row (`array4[num12 - 5]`).
+    // `:95976-96003` — the FindAll FORWARD row (`array4[num12 - 5]`).
     let (n, row) = mixed_chatter(ctx, "CyborgChatter", 5);
     if let Some(text) = row {
         return text;
@@ -1283,8 +1288,8 @@ fn cyborg(ctx: &mut ChatContext, f: &Flags) -> String {
     }
 }
 
-/// 229 — the Pirate (`NPC.cs:94569-94609`): the mixed draw fires FIRST
-/// (`:94571-94573` — `Next(6 + FindAll length)` BEFORE the event text),
+/// 229 — the Pirate (`NPC.cs:96072-96112`): the mixed draw fires FIRST
+/// (`:96074-96076` — `Next(6 + FindAll length)` BEFORE the event text),
 /// indices >= 6 answer the FORWARD `PirateChatter` row; below 6 the
 /// event text, then the `!Player.Male` `Next(5)` gate (dialog 276), then
 /// the six fixed lines 273/274/275/277/278/279 (276 is the male-gate
@@ -1311,11 +1316,11 @@ fn pirate(ctx: &mut ChatContext) -> String {
     }
 }
 
-/// 453 — the Skeleton Merchant (`NPC.cs:94762-94775`): the event text
+/// 453 — the Skeleton Merchant (`NPC.cs:96306-96319`): the event text
 /// first, then the mixed arm — `Next(8 + GetCategorySize)`; indices >= 8
 /// answer `Language.RandomFromCategory("SkeletonMerchantChatter")` — a
 /// SECOND draw, the FORWARD `keys[Next(count)]` index over the JSON's
-/// category order (`LanguageManager.cs:413-419`), NOT the reverse
+/// category order (`LanguageManager.cs:425-432`), NOT the reverse
 /// SelectRandom the plain chatter arms use. The low eight answer
 /// `Lang.dialog(356 + index)`. The kind rides the d40 lane (protocol 453
 /// vanilla); this arm keys on the vanilla type until it merges.
@@ -1369,7 +1374,7 @@ pub fn chat_box_height(text_lines: usize, interaction_lines: usize) -> i32 {
 
 /// The panel's inner text width — the `+ (20f, 20f)` text origin
 /// (`NPCChatPanel.cs:217`) inside the 500-wide box leaves 460 px, the same
-/// number the IME overflow guard uses (`:246`).
+/// number the IME overflow guard uses (`:248`).
 pub const CHAT_TEXT_WRAP_WIDTH: i32 = 460;
 
 /// The C# `Utils.WordwrapString(…, 460, 10, …)` row ceiling
@@ -1506,7 +1511,7 @@ mod tests {
     }
 
     /// W4-g69 doc-sweep — the Dryad's `WorldGen.crimson` lines
-    /// (`NPC.cs:94038-94080`): pre-boss2 the 1/3 roll picks 332 (crimson)
+    /// (`NPC.cs:95358-95409`): pre-boss2 the 1/3 roll picks 332 (crimson)
     /// over 69 (corruption); the idle ladder's slot 0 picks 333 over 77.
     /// The live `ctx.crimson` feed (`world_sim/npcs.rs`) drives both.
     #[test]
@@ -1536,7 +1541,7 @@ mod tests {
         assert_eq!(get_chat(&npcs[0], &mut ctx), crate::lang::dialog(77));
     }
 
-    /// S1-E-10a — the Merchant's first arm (`NPC.cs:93870-93876`): the
+    /// S1-E-10a — the Merchant's first arm (`NPC.cs:95159-95169`): the
     /// King Slime gate, the 1/3 roll and the life-max band.
     #[test]
     fn the_merchant_answers_the_c_sharp_line() {
@@ -1552,25 +1557,34 @@ mod tests {
         );
     }
 
-    /// S1-E-10a — the presence flags (`NPC.cs:93788-93864`): the Arms
+    /// S1-E-10a — the presence flags (`NPC.cs:95077-95150`): the Arms
     /// Dealer's guide line needs the Guide to live next door.
     #[test]
     fn the_presence_flags_pick_the_neighbour_line() {
-        init_lang();
-        let arms = npc(NpcKind::ArmsDealer);
-        let guide = npc(NpcKind::Guide);
-        let npcs = [arms, guide];
+        // Hold the manager guard for the whole test: the `{Guide}` token is
+        // resolved through the registered global substitution (`Lang.cs:108`
+        // `Guide => NPC.GetFirstNPCNameOrNull(22)`), which the frame refreshes
+        // from live app state (`lang::refresh_global_substitutions`).
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.npcs.push(npc(NpcKind::ArmsDealer));
+        let mut guide = npc(NpcKind::Guide);
+        guide.given_name = "Andrew".into();
+        app.npcs.push(guide);
+        crate::lang::refresh_global_substitutions(&app);
         let mut rng = draws(&[0]);
-        let mut ctx = context(&npcs, &mut rng);
+        let mut ctx = context(&app.npcs, &mut rng);
         ctx.downed_boss3 = true;
-        let chat = get_chat(&npcs[0], &mut ctx);
+        let chat = get_chat(&app.npcs[0], &mut ctx);
         assert_eq!(
             chat,
-            "I heard there is a doll that looks very similar to {Guide} somewhere in the underworld.  I'd like to put a few rounds in it."
+            "I heard there is a doll that looks very similar to Andrew somewhere in the underworld.  I'd like to put a few rounds in it."
         );
+        assert!(!chat.contains("{Guide}"), "the token resolves like C#");
     }
 
-    /// S1-E-10a — the Guide's night line (`NPC.cs:94207`).
+    /// S1-E-10a — the Guide's night line (`NPC.cs:95777-95780`).
     #[test]
     fn the_guide_answers_the_night_line() {
         init_lang();
@@ -1651,10 +1665,10 @@ mod tests {
 
     // ---- W4-f38: the conditional dialogue (S1-E-10's remaining half) ----
 
-    /// `NPC.CheckDialogue` (`NPC.cs:90519-90532`): the 10th-tick probe
+    /// `NPC.CheckDialogue` (`NPC.cs:91758-91771`): the 10th-tick probe
     /// REPLACES the pending row; the other nine ticks clear a failed
     /// condition immediately. Only the Party Girl carries a registry row
-    /// (`ConditionalDialogue.Init`, `:122-125`).
+    /// (`ConditionalDialogue.Init`, `ConditionalDialogue.cs:113-116`).
     #[test]
     fn the_dialogue_probe_walks_the_ten_tick_cadence() {
         let mut girl = npc(NpcKind::PartyGirl);
@@ -1665,7 +1679,7 @@ mod tests {
         check_dialogue(&mut girl, 101, 0, true);
         assert!(girl.next_dialogue);
         // A non-probe tick with the condition DOWN clears it at once
-        // (`:90527-90530` — the dusk clear needs no probe tick).
+        // (`NPC.cs:91766-91769` — the dusk clear needs no probe tick).
         check_dialogue(&mut girl, 102, 0, false);
         assert!(
             !girl.next_dialogue,
@@ -1675,7 +1689,7 @@ mod tests {
         check_dialogue(&mut girl, 110, 0, true);
         assert!(girl.next_dialogue);
         // The probe tick with the cake down clears a pending row too
-        // (`TryGetPendingDialogue` answers null, `:90525`).
+        // (`TryGetPendingDialogue` answers null, `NPC.cs:91764`).
         check_dialogue(&mut girl, 120, 0, false);
         assert!(!girl.next_dialogue);
         // Another kind never arms — the registry has no row for it.
@@ -1684,9 +1698,9 @@ mod tests {
         assert!(!guide.next_dialogue, "only type 208 registers a dialogue");
     }
 
-    /// `NPC.GetChat`'s head (`NPC.cs:93768-93771`): the pending row wins
+    /// `NPC.GetChat`'s head (`NPC.cs:95054-95057`): the pending row wins
     /// BEFORE the ladder — `PartyGirlSpecialText.Cake{Next(1, 4)}`
-    /// (`ConditionalDialogue.cs:65`), the draw on the caller's stream.
+    /// (`ConditionalDialogue.cs:56`), the draw on the caller's stream.
     #[test]
     fn the_pending_cake_dialogue_wins_over_the_ladder() {
         init_lang();
@@ -1719,8 +1733,8 @@ mod tests {
         assert!(!chat.contains("take the cake"), "the ladder, not the cake");
     }
 
-    /// W4-f41 — the party girl's cake gift (`ConditionalDialogue.cs:51-67`
-    /// via `GetChat`'s head `NPC.cs:93768-93771`): a latched
+    /// W4-f41 — the party girl's cake gift (`ConditionalDialogue.cs:49-57`
+    /// via `GetChat`'s head `NPC.cs:95054-95057`): a latched
     /// `nextDialogue` fires BEFORE the chatter ladder — the talk clears
     /// `NPC.freeCake`, gifts ONE Slice Of Cake 3750 into the inventory and
     /// answers `PartyGirlSpecialText.Cake<Next(1,4)>`; the gift is
@@ -1777,7 +1791,7 @@ mod tests {
         assert_eq!(total, 1);
     }
 
-    /// The talk seam's gift half (`ConditionalDialogue.cs:58-66` →
+    /// The talk seam's gift half (`ConditionalDialogue.cs:49-57` →
     /// `Player.QuickSpawnItem`, `Player.cs:7187-7200`): the cake text, the
     /// condition + pending-row clears, and the Slice Of Cake (3750) in the
     /// inventory.
@@ -1814,7 +1828,7 @@ mod tests {
         );
     }
 
-    /// `ConditionalDialogue.cs:51-66` — the FreeCakeDialogue talk arm: the
+    /// `ConditionalDialogue.cs:49-57` — the FreeCakeDialogue talk arm: the
     /// latch clears, the cake (3750) rides `QuickSpawnItem` → the inventory
     /// slot walk (useStyle 1 → the hotbar forward pass), and the text's
     /// `Next(1, 4)` draw fires AFTER the gift. The draw rides the bare
@@ -1832,7 +1846,7 @@ mod tests {
         let mut pg = npc(NpcKind::PartyGirl);
         pg.x = p.x + 16.0;
         pg.y = p.y;
-        pg.next_dialogue = true; // the latched row (`NPC.cs:90519-90532`'s product)
+        pg.next_dialogue = true; // the latched row (`NPC.cs:91758-91771`'s product)
         app.npcs.push(pg);
         app.world_events.free_cake = true;
         app.place_down = true;
@@ -1903,7 +1917,7 @@ mod tests {
         let mut pg = npc(NpcKind::PartyGirl);
         pg.x = cx + 16.0;
         pg.y = cy;
-        pg.next_dialogue = true; // the latched row (`NPC.cs:90519-90532`'s product)
+        pg.next_dialogue = true; // the latched row (`NPC.cs:91758-91771`'s product)
         app.npcs.push(pg);
         app.world_events.free_cake = true;
         app.place_down = true;
@@ -1934,20 +1948,20 @@ mod tests {
         assert_eq!(app.items[0].pos, glam::Vec2::new(cx - 8.0, cy - 8.0));
     }
 
-    /// W4-f41 — `NPC.CheckDialogue` (`NPC.cs:90519-90532`): the 10-tick
-    /// poll latches the gift only for a live party girl while
-    /// `NPC.freeCake` is up; a condition fall between polls clears the
-    /// latch. (The dead-girl gate rides the caller's `hp > 0` check —
-    /// the poll never latches for a corpse, research/70 §1c.)
+    /// W4-f41 — `NPC.CheckDialogue` (`NPC.cs:91758-91771`, called from
+    /// `UpdateNPC` `:91749`): the 10-tick poll phases on `whoAmI` (the NPC
+    /// slot index — `(GameUpdateCount + whoAmI) % 10 == 0`) and latches the
+    /// gift only for a live party girl while `NPC.freeCake` is up; a
+    /// condition fall between polls clears the latch. The `UpdateNPC` active
+    /// guard means a corpse (`hp <= 0`) never polls or latches.
     #[test]
     fn w4_f41_the_dialogue_poll_latches_and_clears() {
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
-        let mut girl = npc(NpcKind::PartyGirl);
-        girl.uid = 7;
-        app.npcs.push(girl);
+        let girl = npc(NpcKind::PartyGirl);
+        app.npcs.push(girl); // slot 0 → whoAmI = 0
         app.world_events.free_cake = true;
-        // The poll tick: (count + uid) % 10 == 0 → count = 3.
-        app.game_update_count = 3;
+        // The poll tick: (count + slot 0) % 10 == 0 → count = 10.
+        app.game_update_count = 10;
         crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
         let latched = app
             .npcs
@@ -1958,7 +1972,7 @@ mod tests {
         assert!(latched, "the poll latched");
         // A non-poll tick with the flag fallen clears the latch.
         app.world_events.free_cake = false;
-        app.game_update_count = 4;
+        app.game_update_count = 11;
         crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
         let latched = app
             .npcs
@@ -1969,7 +1983,7 @@ mod tests {
         assert!(!latched, "the fall cleared it");
         // The flag back up on a poll tick re-latches.
         app.world_events.free_cake = true;
-        app.game_update_count = 13; // (13 + 7) % 10 == 0
+        app.game_update_count = 20; // (20 + 0) % 10 == 0
         crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
         let latched = app
             .npcs
@@ -1978,12 +1992,18 @@ mod tests {
             .map(|n| n.next_dialogue)
             .unwrap_or(false);
         assert!(latched, "the re-poll latched again");
+        // The dead-girl gate: a corpse (`hp <= 0`) never latches even on a
+        // poll tick with the cake up (`UpdateNPC` only runs for active NPCs).
+        let mut corpse = npc(NpcKind::PartyGirl);
+        corpse.hp = 0;
+        crate::npc_chat::check_dialogue(&mut corpse, 30, 0, true);
+        assert!(!corpse.next_dialogue, "a dead party girl never latches");
     }
 
     /// `NPCChatPanel.cs:65-68` — the panel's box: x = `screenWidth / 2 - 250`,
     /// y = 100, w = 500, h = 30 + 30·textLines + 30·interactionLines +
     /// max(0, 2·(interactionLines − 1)); the text origin is `+ (20, 20)`
-    /// (`:217`) and the text area is the 460 px the IME guard uses (`:246`).
+    /// (`:219`) and the text area is the 460 px the IME guard uses (`:248`).
     #[test]
     fn the_chat_box_rect_matches_the_csharp_geometry() {
         let r = crate::npc_chat::chat_box_rect(1920, 1080);
@@ -2015,7 +2035,7 @@ mod tests {
         );
     }
 
-    /// W4-g10 lane 3 FINAL — `Lang.GetSlimeType` (`Lang.cs:375-406`): the
+    /// W4-g10 lane 3 FINAL — `Lang.GetSlimeType` (`Lang.cs:405-436`): the
     /// colour-per-kind mapping over the LANDED town-slime kinds. Each kind
     /// answers its C# switch word, the composed `Slime{colour}Chatter`
     /// category ships its chatter rows, and the kind's `cs_id` (the vanilla
@@ -2062,7 +2082,7 @@ mod tests {
             assert_ne!(first, format!("{category}.Chatter_1"), "not the bare key");
         }
         // The default arm: a non-town-slime kind answers Blue (the switch's
-        // `result = "Blue"` initializer, Lang.cs:377).
+        // `result = "Blue"` initializer, Lang.cs:407).
         assert_eq!(slime_chat_colour(NpcKind::Slime.cs_id()), "Blue", "the wild slime default");
         assert_eq!(slime_chat_colour(NpcKind::Guide.cs_id()), "Blue", "the switch default");
         // The eight first lines are pairwise distinct (each colour owns its
@@ -2113,10 +2133,10 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:94863-94882` + `:94886-94895` — the event census: the 1/3
+    /// `NPC.cs:96475-96499` + `:96501-96510` — the event census: the 1/3
     /// roll fires only while the event is active, a passed roll ALWAYS pays
     /// the `Next(count)` category draw, and the pick is the REVERSE index
-    /// (`LanguageManager.cs:403-409`: index 0 answers the LAST row). The
+    /// (`LanguageManager.cs:404-423`: index 0 answers the LAST row). The
     /// Guide's party category is one row (`GuideSpecialText.Party`).
     #[test]
     fn the_event_text_pays_the_count_draw_and_picks_in_reverse() {
@@ -2408,7 +2428,7 @@ mod tests {
         assert_eq!(normalized_luck(-1.4), -1.0, "the -1 clamp");
     }
 
-    /// `ConditionalDialogue.cs:51-66` — the FreeCakeDialogue talk arm: the
+    /// `ConditionalDialogue.cs:49-57` — the FreeCakeDialogue talk arm: the
     /// latch clears, the cake (3750) rides `QuickSpawnItem` → the inventory
     /// slot walk (useStyle 1 → the hotbar forward pass), and the text's
     /// `Next(1, 4)` draw fires AFTER the gift. The draw rides the bare
@@ -2422,6 +2442,7 @@ mod tests {
         let mut pg = npc(NpcKind::PartyGirl);
         pg.x = p.x + 16.0;
         pg.y = p.y;
+        pg.next_dialogue = true; // the latched row (`NPC.cs:91758-91771`'s product)
         app.npcs.push(pg);
         app.world_events.free_cake = true;
         app.place_down = true;
@@ -2461,6 +2482,7 @@ mod tests {
         let mut pg = npc(NpcKind::PartyGirl);
         pg.x = cx + 16.0;
         pg.y = cy;
+        pg.next_dialogue = true; // the latched row (`NPC.cs:91758-91771`'s product)
         app.npcs.push(pg);
         app.world_events.free_cake = true;
         app.place_down = true;

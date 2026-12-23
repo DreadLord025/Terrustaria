@@ -2375,8 +2375,13 @@ fn square_tile_frame_ordered(
                     before.push((row, world.tile(cx, row).copied()));
                 }
                 crate::worldgen::spider_gem_moss::check_stalactite(world, rng, cx, cy);
-                // The C# `destroyObject` guard wraps the whole kill pair.
-                let mut destroy_object = true;
+                // c27572-c27575 — `WorldGen.CheckStalactite` has no entry
+                // guard and mutates the SINGLE static `destroyObject`: each
+                // kill branch wraps its `KillTile` pair in
+                // `destroyObject = true; ... destroyObject = false;`
+                // (`WorldGen.cs:39463-39468`, `:39501-39507`, `:39551-39560`,
+                // `:39599-39608`), i.e. it always leaves the flag false. Drive
+                // the caller's flag through the parameter instead of a shadow.
                 for (row, pre) in before {
                     let Some(pre) = pre else { continue };
                     if !pre.active() || pre.kind != 165 {
@@ -2387,16 +2392,19 @@ fn square_tile_frame_ordered(
                         let idx = world.index(cx, row);
                         world.tiles[idx] = pre;
                         touch(world, cx, row);
-                        if let Some(inner) = kill_tile_cascading(
+                        *destroy_object = true;
+                        let replayed = kill_tile_cascading(
                             world,
                             cx,
                             row,
                             false,
-                            &mut destroy_object,
+                            destroy_object,
                             rng,
                             &|_, _| false,
                             None,
-                        ) {
+                        );
+                        *destroy_object = false;
+                        if let Some(inner) = replayed {
                             if !inner.survived {
                                 kill.cell_kills.push(CellKillEvent {
                                     x: cx,
@@ -2584,6 +2592,21 @@ fn square_tile_frame_ordered(
                 if let Some(drop) = check_drop {
                     kill.object_drops.push(drop);
                 }
+                // `Check3x3Wall` 440 (`WorldGen.cs:44992-44999`): after the kill
+                // loop + num7, a style-row-1 painting spawns the second item
+                // num8 (`1526/1524/1525/1523/1522/1527/3643`) at the same cell.
+                if cell_kind == 440 {
+                    if let Some((item, style)) = painting_3x3_440_second_item(cell) {
+                        kill.object_drops.push(ObjectDrop {
+                            prefix: None,
+                            style,
+                            tile_kind: cell_kind,
+                            x: cx,
+                            y: cy,
+                            item: Some(item),
+                        });
+                    }
+                }
             }
             // `CheckOrb`'s case-31 flags (`WorldGen.cs:54846-54847`): set
             // AFTER the drop switch; the summon-half selector (`:54296-54318`)
@@ -2624,6 +2647,28 @@ fn square_tile_frame_ordered(
                 if num13 > 0 && rng.next_range(0, num13) == 0 {
                     kill.ghost_summons.push((cx, cy));
                 }
+            }
+            if let Some(pile) = check_pile {
+                kill.pile_events.push(pile);
+            }
+        } else if matches!(cell_kind, 693 | 694) {
+            // c27576 — `CheckStalactiteEcho` (`WorldGen.cs:39309-39354`) has
+            // no `destroyObject` entry guard (it is in the unguarded list),
+            // but its own kill loop runs inside `destroyObject = true` /
+            // `false` (`:39340-39348`) and the style drop follows that loop
+            // (`:39349-39353`).
+            *destroy_object = true;
+            kill_plan_cells(
+                world,
+                &plan.cells,
+                destroy_object,
+                kill,
+                rng,
+                chest_holds_items,
+            );
+            *destroy_object = false;
+            if let Some(drop) = check_drop {
+                kill.object_drops.push(drop);
             }
             if let Some(pile) = check_pile {
                 kill.pile_events.push(pile);
@@ -4476,7 +4521,11 @@ fn check_te_framing(world: &mut World, x: i32, y: i32, kind: u16) -> Option<Chec
     Some(simple_plan(
         None,
         killable_cells(world, &region, kind),
-        Some(region_ring(&region)),
+        // No `region_ring`: C# `Framing_CheckTile` ends at `destroyObject = false`
+        // (`TEDisplayDoll.cs:325-337`, `TEHatRack.cs:151-163`,
+        // `TETeleportationPylon.cs:97-109`); neighbour framing comes only from
+        // each inner `KillTile`'s `SquareTileFrame` while the flag is set.
+        None,
     ))
 }
 
@@ -4507,7 +4556,9 @@ fn check_weapons_rack_471(world: &mut World, x: i32, y: i32) -> Option<CheckPlan
     Some(simple_plan(
         None,
         killable_cells(world, &region, 471),
-        Some(region_ring(&region)),
+        // No `region_ring`: `TEWeaponsRack.Framing_CheckTile` ends at
+        // `destroyObject = false` (`TEWeaponsRack.cs:111-125`) with no TileFrame tail.
+        None,
     ))
 }
 
@@ -4629,8 +4680,8 @@ fn check_oasis_plant(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
 
 /// `WorldGen.Check3x3Wall` (`WorldGen.cs:44732-45004`) for the 240/440 3x3
 /// wall paintings: wall-backed 3x3 frame grid, whole-body kill and the style
-/// item table (440 style row 1 spawns a second item; the plan record carries
-/// the first only).
+/// item table. The 440 style-row-1 second item (num8) is emitted after this
+/// plan's drop by `square_tile_frame_ordered` via [`painting_3x3_440_second_item`].
 fn check_painting_3x3(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> {
     let t = *world.tile(x, y)?;
     let mut col = i32::from(t.frame_x) / 18;
@@ -4702,6 +4753,39 @@ fn check_painting_3x3(world: &mut World, x: i32, y: i32, kind: u16) -> Option<Ch
         sound: None,
         cues: Vec::new(),
     })
+}
+
+/// `Check3x3Wall`'s 440 second (`num8`) item (`WorldGen.cs:44959-44999`):
+/// when the style row `num2 == 1`, the painting spawns a second item after
+/// num7 from the style-column gem table. Returns `(item, style)` with the
+/// plan's `style_col + style_row * 36` style convention.
+fn painting_3x3_440_second_item(cell: Tile) -> Option<(i32, i32)> {
+    let mut col = i32::from(cell.frame_x) / 18;
+    let mut style_col = 0i32;
+    while col >= 3 {
+        col -= 3;
+        style_col += 1;
+    }
+    let mut row = i32::from(cell.frame_y) / 18;
+    let mut style_row = 0i32;
+    while row >= 3 {
+        row -= 3;
+        style_row += 1;
+    }
+    if style_row != 1 {
+        return None;
+    }
+    let num8 = match style_col {
+        0 => 1526,
+        1 => 1524,
+        2 => 1525,
+        3 => 1523,
+        4 => 1522,
+        5 => 1527,
+        6 => 3643,
+        _ => return None,
+    };
+    Some((num8, style_col + style_row * 36))
 }
 
 /// `Check3x3Wall`'s 240 item table (`WorldGen.cs:44792-44956`).
@@ -17842,5 +17926,55 @@ mod tests {
         assert!(solid_tile_allow_top_slope(&w, 10, 18));
         assert!(solid_tile_allow_left_slope(&w, 10, 18));
         assert!(solid_tile_allow_right_slope(&w, 10, 18));
+    }
+
+    /// Audit-4 p02260 (c27589-c27591): `WorldGen.CheckStalactiteEcho`
+    /// (`WorldGen.cs:39309-39348`) has NO `destroyObject` entry gate — a 693/694
+    /// cell reached inside another object's destroy loop is still killed, and
+    /// the routine resets `destroyObject = false` after its own kill loop.
+    #[test]
+    fn audit4_p02260_echo_stalactite_runs_inside_foreign_destroy_loop() {
+        let mut w = object_world();
+        w.frame_important[693] = true;
+        set_object_cell(&mut w, 10, 18, 693, 0, 0); // no solid support above -> breaks
+        let mut destroy_object = true;
+        let mut kill = TileKill::default();
+        square_tile_frame(
+            &mut w,
+            10,
+            18,
+            &mut destroy_object,
+            &mut kill,
+            &mut rng(),
+            &|_, _| false,
+            true,
+        );
+        assert!(
+            !w.tile(10, 18).unwrap().active(),
+            "echo 693 dies inside a foreign destroy loop"
+        );
+        assert!(!destroy_object, "CheckStalactiteEcho resets destroyObject (:39348)");
+        assert!(
+            kill.object_drops.iter().any(|d| d.item == Some(664)),
+            "style 0 drops 664"
+        );
+    }
+
+    /// Audit-4 p02260 (c27594-c27599): `CheckTrapDoor`'s C# kill loop
+    /// (`WorldGen.cs:52166-52171`) has no type guard — every active cell of the
+    /// 2x1/2x2 footprint is killed, including a foreign tile.
+    #[test]
+    fn audit4_p02260_trapdoor_kills_foreign_active_footprint_cell() {
+        let mut w = object_world();
+        set_object_cell(&mut w, 10, 19, 387, 0, 0);
+        set_active(&mut w, 11, 19, 3);
+        set_active(&mut w, 9, 19, 1);
+        set_active(&mut w, 12, 19, 1);
+        let plan = check_trapdoor(&mut w, 10, 19, 387).expect("broken frame kills");
+        assert!(plan.cells.contains(&(10, 19)));
+        assert!(
+            plan.cells.contains(&(11, 19)),
+            "a foreign active cell in the footprint is in the kill set"
+        );
     }
 }

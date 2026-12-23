@@ -41,12 +41,10 @@
 //!    1326→5335) SKIPS the whole chaos-state block. No self-damage, no
 //!    Chaos State buff. That is the item's entire reason to exist.
 //! 9. The 1326 chaos-state block (`:45992-46007`): while buff 88 is up,
-//!    `statLife -= statLifeMax2 / 7` (INTEGER division); the death reason
-//!    is `ByOther(13)` or — on `Main.rand.Next(2) == 0` — `ByOther(14/15)`
-//!    (the Male/Female rows; the port has no player Male flag, the render
-//!    draws the base male frame, so the roll's 1-arm books the gendered
-//!    row and the 0-arm the plain one — the en-US text is identical,
-//!    ANALYSIS W4-g89f). At `statLife <= 0` → `KillMe(reason, 1.0, 0)`
+//!    `statLife -= statLifeMax2 / 7` (INTEGER division on the effective
+//!    `stat_life_max2`); the death reason is `ByOther(13)` or — on
+//!    `Main.rand.Next(2) == 0` — `ByOther(Male ? 14 : 15)` (`p.male()`,
+//!    the Male/Female rows). At `statLife <= 0` → `KillMe(reason, 1.0, 0)`
 //!    (the port's `dot_death` booking + the npcs-pass death drain, the
 //!    DoT convention). Then `lifeRegenCount = 0; lifeRegenTime = 0`
 //!    (`:46004-46005` — runs even when the damage did not kill).
@@ -187,21 +185,30 @@ fn chaos_state_tax(app: &mut App) {
     };
     // `this.chaosState` — the buff-88 latch (`Player.cs:10165-10168`).
     if p.buffs.find_buff_index(88).is_some() {
-        // `:45994`: `statLife -= statLifeMax2 / 7` — INTEGER division; the
-        // port's single `max_hp` is the effective max (the statLifeMax2
-        // standing-in, `player.rs:3612`). The C# statLife can go negative;
-        // the port's collapsed hp lane floors at 0 (the `hurt_inner`
-        // convention) — the `<= 0` death test below reads the same outcome.
-        p.hp = (p.hp - p.max_hp / 7).max(0);
+        // `:45994`: `statLife -= statLifeMax2 / 7` — INTEGER division on the
+        // EFFECTIVE max `stat_life_max2` (rebased to `max_hp` in ResetEffects,
+        // raised by Lifeforce etc.), not the base `max_hp`. The C# statLife
+        // can go negative; the port's collapsed hp lane floors at 0 (the
+        // `hurt_inner` convention) — the `<= 0` death test below reads the
+        // same outcome.
+        p.hp = (p.hp - p.stat_life_max2 / 7).max(0);
         // `:45995-45999`: the reason is ByOther(13), or on Next(2)==0 the
-        // gendered ByOther(14/15) — the draw runs UNCONDITIONALLY inside
-        // the chaos block (before the death test). It rides UpdatePlayers
-        // (the module doc).
+        // gendered ByOther(Male ? 14 : 15) — the draw runs UNCONDITIONALLY
+        // inside the chaos block (before the death test). It rides
+        // UpdatePlayers (the module doc).
         let gendered = {
             let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
             rng.next_max(2) == 0
         };
-        let reason = if gendered { DotDeath::TeleportGendered } else { DotDeath::Teleport };
+        let reason = if gendered {
+            if p.male() {
+                DotDeath::TeleportGendered
+            } else {
+                DotDeath::TeleportGenderedFemale
+            }
+        } else {
+            DotDeath::Teleport
+        };
         // `:46000-46003`: `statLife <= 0` → KillMe. The port books the
         // reason; the npcs-pass drain (`world_sim/npcs.rs:6464`) runs the
         // drops + start_death when hp <= 0 (the DoT convention).
@@ -241,7 +248,10 @@ fn run_rod_arm(app: &mut App, held: crate::item::ItemSlot) {
     // X -= width/2 (`:45967`).
     let (sw, sh) = app.screen_size();
     let mouse_world = app.mouse_world(Vec2::new(sw, sh));
-    let mut point = Vec2::new(mouse_world.x - p.width / 2.0, mouse_world.y - p.height);
+    let mut point = Vec2::new(
+        mouse_world.x - (p.width as i32 / 2) as f32,
+        mouse_world.y - p.height,
+    );
     // `:45968` LimitPointToPlayerReachableArea — the shared clamp.
     let center = Vec2::from(p.center());
     point = crate::world_sim::editing::limit_point_to_player_reachable_area(
@@ -256,8 +266,8 @@ fn run_rod_arm(app: &mut App, held: crate::item::ItemSlot) {
     let (pcx, pcy) = p.center();
     let from = ((pcx / TILE_PX) as i32, (pcy / TILE_PX) as i32);
     let to = (
-        ((point.x + p.width / 2.0) / TILE_PX) as i32,
-        ((point.y + p.height / 2.0) / TILE_PX) as i32,
+        ((point.x + (p.width as i32 / 2) as f32) / TILE_PX) as i32,
+        ((point.y + (p.height as i32 / 2) as f32) / TILE_PX) as i32,
     );
     if crate::collision::any_wall_of_type_on_line(&app.world, from.0, from.1, to.0, to.1, 350) {
         flag = false;
@@ -441,7 +451,7 @@ mod tests {
         // The second teleport inside the window: the life tax.
         app.swing = 0.0;
         app.item_time = 0.0;
-        let max_hp = app.player.as_ref().unwrap().max_hp;
+        let max_hp = app.player.as_ref().unwrap().stat_life_max2;
         press(&mut app);
         assert!(rod_item_check(&mut app, true));
         let p = app.player.as_ref().unwrap();
@@ -497,7 +507,9 @@ mod tests {
         assert!(p.dot_death.is_some(), "the death reason booked (`:46000-46003`)");
         assert!(matches!(
             p.dot_death,
-            Some(DotDeath::Teleport) | Some(DotDeath::TeleportGendered)
+            Some(DotDeath::Teleport)
+                | Some(DotDeath::TeleportGendered)
+                | Some(DotDeath::TeleportGenderedFemale)
         ));
         assert_eq!(p.regen.life_regen_count, 0, "the reset still lands");
         // The fresh start plays the rod's `UseSound` first (`Item8`'s case-2
@@ -520,7 +532,11 @@ mod tests {
         }
         let roll = witness.next_max(2);
         let expected = if roll == 0 {
-            DotDeath::TeleportGendered
+            if p.male() {
+                DotDeath::TeleportGendered
+            } else {
+                DotDeath::TeleportGenderedFemale
+            }
         } else {
             DotDeath::Teleport
         };
@@ -533,6 +549,82 @@ mod tests {
             *app.rngs.stream(crate::app::RngKey::UpdatePlayers),
             witness,
             "Entry dust + Exit dust AHEAD of the one Next(2) — GAP-7 closed"
+        );
+    }
+
+    /// c21108 — the chaos tax is `statLifeMax2 / 7` (`Player.cs:45994`), the
+    /// EFFECTIVE max (`stat_life_max2`, Lifeforce etc.), not the base `max_hp`.
+    #[test]
+    fn chaos_state_tax_uses_effective_stat_life_max2() {
+        let mut app = rig(ROD_OF_DISCORD);
+        {
+            let p = app.player.as_mut().unwrap();
+            p.buffs.add_buff(88, 360);
+            p.max_hp = 500;
+            p.stat_life_max2 = 600; // e.g. Lifeforce +100
+            p.hp = 600;
+        }
+        chaos_state_tax(&mut app);
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(
+            p.hp,
+            600 - 600 / 7,
+            "the INTEGER tax is stat_life_max2 / 7, not max_hp / 7"
+        );
+    }
+
+    /// c21109 — on `Next(2) == 0` the reason is `ByOther(Male ? 14 : 15)`
+    /// (`Player.cs:45998`): the female skin variants book
+    /// `DeathText.Teleport_2_Female`.
+    #[test]
+    fn chaos_state_death_reason_follows_player_gender() {
+        for (variant, male) in [(0u8, true), (6u8, false)] {
+            let mut app = rig(ROD_OF_DISCORD);
+            {
+                let p = app.player.as_mut().unwrap();
+                p.skin_variant = variant;
+                p.buffs.add_buff(88, 360);
+                p.hp = 1; // one tax (100 / 7 = 14) kills
+            }
+            let mut witness = app.rngs.stream(crate::app::RngKey::UpdatePlayers).clone();
+            chaos_state_tax(&mut app);
+            let roll = witness.next_max(2);
+            let p = app.player.as_ref().unwrap();
+            assert_eq!(p.male(), male, "skin variant {variant}");
+            let expected = if roll == 0 {
+                if male {
+                    DotDeath::TeleportGendered
+                } else {
+                    DotDeath::TeleportGenderedFemale
+                }
+            } else {
+                DotDeath::Teleport
+            };
+            assert_eq!(p.dot_death, Some(expected), "skin variant {variant}");
+        }
+        assert_eq!(
+            crate::death::death_text_key(DotDeath::TeleportGenderedFemale),
+            ("DeathText.Teleport_2_Female", 1),
+            "ByOther(15)"
+        );
+    }
+
+    /// c21110 — `width / 2` and `height / 2` are INTEGER halves in C#
+    /// (`Player.cs:45967`, `:45971`): an odd width truncates before the
+    /// float math.
+    #[test]
+    fn rod_aim_uses_integer_half_width() {
+        let mut app = rig(ROD_OF_HARMONY);
+        let (sw, sh) = app.screen_size();
+        let mouse_world = app.mouse_world(Vec2::new(sw, sh));
+        app.player.as_mut().unwrap().width = 21.0;
+        press(&mut app);
+        assert!(rod_item_check(&mut app, true));
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(
+            p.x,
+            mouse_world.x - 10.0,
+            "width / 2 is int division (`:45967`)"
         );
     }
 

@@ -2138,7 +2138,7 @@ pub(crate) fn storm_lightning_kill(
 /// `Lighting.AddLight` bodies are the skip — no ported layers; the
 /// explicit draw stays on the `UpdateProjectiles` stream). The plot
 /// returns false on a dry/out-of-world cell, aborting that walk.
-fn spawn_lightning_liquid_electrification_draws(p: &Projectile, world: &World, rng: &mut dyn DropRng) {
+fn spawn_lightning_liquid_electrification_draws(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
     // `Utils.cs:1807-1810` — `ToTileCoordinates` = `(int)v >> 4`
     // (arithmetic shift, floors negatives), not `/ 16` (truncates toward 0).
@@ -2159,8 +2159,11 @@ fn spawn_lightning_liquid_electrification_draws(p: &Projectile, world: &World, r
             if t.liquid == 0 {
                 return false;
             }
-            // `:80299` — the Next(4) gate (the bodies are the skip).
-            let _ = rng.next_range(0, 4);
+            // `:80299-80306` — the Next(4) gate; on 0 the C# requests the
+            // particle (no port) and calls `Lighting.AddLight(x, y, 1, 1, 1)`.
+            if rng.next_range(0, 4) == 0 {
+                p.wants_ai_lights.push((x, y, [1.0, 1.0, 1.0]));
+            }
             true
         });
     }

@@ -431,7 +431,7 @@ mod tests {
     }
 
     /// The 10-tick scan consumes one Next(4) per cell of the ±17 window
-    /// (35×35 = 1225 draws), in row-major order (`:32420-32424`).
+    /// (35×35 = 1225 draws), in row-major order (`:32943-32947`).
     #[test]
     fn w4_d9_the_lantern_scan_consumes_every_cell_roll() {
         let mut p = proj();
@@ -448,7 +448,7 @@ mod tests {
     }
 
     /// A qualifying cell's dust 204 then consumes its six `Dust.NewDust`
-    /// default-block draws (`Projectile.cs:32426`; `Dust.cs:170-175`, `:190`)
+    /// default-block draws (`Projectile.cs:32949`; `Dust.cs:177-180`, `:182`, `:197`)
     /// for the 16×16 box — `Next(16-4)` twice, the `Next(-20, 21)` velocity
     /// pair, `Next(3)`, then the scale `Next(-20, 21)`. The block is emitted
     /// immediately after that cell's `Next(4)`, so it sits MID-STREAM in the
@@ -492,8 +492,8 @@ mod tests {
     }
 
     /// The tileCollide flip: a solid wall between the lantern and the
-    /// owner fails CanHit (`:32399-32402`); open air keeps it true
-    /// (`:32403-32406`).
+    /// owner fails CanHit (`:32922-32925`); open air keeps it true
+    /// (`:32926-32929`).
     #[test]
     fn w4_d9_the_lantern_tile_collide_flips_on_the_wall() {
         let mut w = empty_world();
@@ -520,7 +520,7 @@ mod tests {
     }
 
     /// The idle rotation decay: the ±0.01 zero-snap and the ×0.9 decay
-    /// (`:32492-32503`), plus the 0..3 frame cycle (`:32504-32513`).
+    /// (`:33016-33027`), plus the 0..3 frame cycle (`:33028-33037`).
     #[test]
     fn w4_d9_the_lantern_idle_rotation_and_frames() {
         let mut p = proj();

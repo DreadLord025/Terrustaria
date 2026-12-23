@@ -757,10 +757,6 @@ pub(crate) struct App {
     /// `Main.instance.textBlinkerCount/State` (`Main.cs:2287-2289`) — the
     /// chest-panel name editor's caret blinker (`ui::chest::TextBlinker`).
     pub(crate) text_blinker: ui::chest::TextBlinker,
-    /// The crafting RNG stream — the alchemy discount rolls
-    /// (`Recipe.cs:221`'s `Main.rand.Next(3)`; the exact C# `UnifiedRandom`
-    /// generator seeded per world like the wiring RNG, S1-L-6c).
-    pub(crate) craft_rng: tr_core::unified_random::UnifiedRandom,
     /// The coin cells' display-state machine (`CoinSlot.cs`, S1-H-9): the
     /// entry arrays the vanilla carries as statics, owned by the App.
     pub(crate) coin_slot: crate::ui::coin_slot::CoinSlotState,
@@ -848,8 +844,8 @@ pub(crate) struct App {
     /// draft feeds the implicit session entry's name/difficulty
     /// (`UICharacterCreation.cs:1704-1711`; no `.plr` writer — documented).
     pub(crate) session_draft: Option<ui::char_creation::NewPlayerDraft>,
-    /// W4-f44 SEAL — `Main.ActivePlayerFileData` (`Main.cs:66216`
-    /// `data.SetAsActive()` at `SelectPlayer`): the played card's `.plr`
+    /// W4-f44 SEAL — `Main.ActivePlayerFileData` (`Main.cs:68057`
+    /// `data.SetAsActive()` at `SelectPlayer` → `IO/PlayerFileData.cs:62-66`): the played card's `.plr`
     /// path, parked by `CharPlay` and re-read by the world swap's fresh
     /// `App::new` (the character-load hydration, research/132 §2c/§4).
     /// `None` keeps the implicit session character (the boot default).
@@ -1450,13 +1446,13 @@ pub(crate) struct App {
     /// (determinism rule, ANALYSIS "The tile-crack overlay").
     pub(crate) mine_crack_rng: tr_core::UnifiedRandom,
     /// `TileDrawing._rand` (`TileDrawing.cs:104`, seeded `:191`): the
-    /// renderer-lifetime gate stream. W4-g68 wiring: the per-frame drip
-    /// emission (`foliage::emit_liquid_drops_area`) rolls its `Next(num*2)`
-    /// gates here — PERSISTENT across frames, unlike the per-frame
-    /// `FastRandom` pin the cached leaf arm still uses (the documented
-    /// determinism stand-in until the d60 wiring reconciles it). The C#
-    /// parameterless ctor is clock-seeded (`UnifiedRandom.cs:18-21`); the
-    /// port seeds the world seed (the `mine_crack_rng` deviation class).
+    /// renderer-lifetime `_rand` stand-in. The per-frame drip emission
+    /// (`foliage::emit_liquid_drops_area`) rolls its `Next(num*2)` gates here
+    /// and the foliage leaf/light gates (`foliage::draw_tree_foliage` via
+    /// `draw_tiles`) step the same stream — PERSISTENT across frames, the
+    /// unified C# `_rand` shape (c20045-c20057). The C# parameterless ctor is
+    /// clock-seeded (`UnifiedRandom.cs:18-21`); the port seeds the world seed
+    /// (the `mine_crack_rng` deviation class).
     pub(crate) tile_draw_rand: tr_core::UnifiedRandom,
     /// W4-f6 wiring — `LiquidRenderer._random` (`LiquidRenderer.cs:132`):
     /// the lava-bubble PRIVATE stream (`InternalPrepareDraw` :558/:562).
@@ -3632,9 +3628,13 @@ impl App {
     /// `screen/2 + (mouse - screen/2) / RenderZoom` (`:2571-2573`), and
     /// `MouseWorld` adds `screenPosition` (`camera - screen/2`, `:2950`), so
     /// the zoomed offset is truncated to whole pixels before the camera add.
+    /// `_originalMouseX/Y` are ints (`CacheOriginalInput`, `PlayerInput.cs:938-939`;
+    /// `MouseX = (int)(MouseInfo.X * RawMouseScale.X)`, `:1426-1427`), so the
+    /// pointer is truncated to whole pixels BEFORE the zoom divide (`:2566-2573`).
     pub(crate) fn mouse_world(&self, screen: Vec2) -> Vec2 {
+        let mouse = Vec2::new((self.mouse_pos.x as i32) as f32, (self.mouse_pos.y as i32) as f32);
         let half = screen * 0.5;
-        let scaled = half + (self.mouse_pos - half) / self.render_zoom(screen);
+        let scaled = half + (mouse - half) / self.render_zoom(screen);
         let truncated = Vec2::new((scaled.x as i32) as f32, (scaled.y as i32) as f32);
         self.camera - half + truncated
     }
@@ -4285,11 +4285,13 @@ impl App {
         // (`Main.LocalPlayer.Center`), `noStack: true`. VISUAL only: the
         // spawn draws no `Main.rand` (`PopupText.cs:194-412`), so the i45
         // tail below keeps its exact draw order. The `showItemText` gate
-        // (`PopupText.cs:196-199`) rides `settings.pickup_text`, and the
-        // server arm returns -1 (`if (Main.netMode == 2) return -1;`,
-        // `PopupText.cs:204-207`): the listen-server `NetRole::Host` is
-        // netMode 2, so it never spawns the popup (c0209).
-        if self.settings.pickup_text && !matches!(self.net, NetRole::Host(_)) {
+        // (`PopupText.cs:196-199`) rides `settings.pickup_text`; the
+        // `Main.netMode == 2` early return (`PopupText.cs:204-207`) belongs
+        // to the dedicated server only (`Main.cs:6734-6737`, `dedServ`),
+        // which the port never runs — the Host & Play game process is a
+        // netMode 1 client (`Main.cs:53415` StartTcpClient -> `Netplay.cs:707`),
+        // so the listen-server Host spawns the reveal popup too (c0209).
+        if self.settings.pickup_text {
             let name = crate::lang::prefixed_item_name(kind, prefix);
             let stack = self.reforge_slot.count.max(1) as i32;
             let display = crate::popup_text::display_text(&name, stack);
@@ -4925,8 +4927,8 @@ impl App {
     }
 
     /// `WorldGen.RangeFrame`'s map half — the net-`20` tail
-    /// (`MessageBuffer.cs:1438`): the (vanilla-inverted) area add plus the
-    /// border-gated per-tile walk (`WorldGen.cs:80402-80411`).
+    /// (`MessageBuffer.cs:1438`, `WorldGen.cs:81909-81922`): the (vanilla-inverted)
+    /// area add plus the border-gated per-tile walk (`WorldGen.cs:82839-82843`).
     pub(crate) fn queue_map_range_frame(
         &mut self,
         start_x: i32,
@@ -7161,9 +7163,19 @@ impl App {
                 // `home == None`, so the starter spawns materialise
                 // homeless; the look-for-home tick re-homes them
                 // (`npcs.rs`'s 2 s scan). The ledger's home_x/y stays the
-                // C# fallback but is not a housed anchor.
-                npc.home = None;
-                npc.homeless = true;
+                // C# fallback but is not a housed anchor. The Old Man (37)
+                // is the one housed worldgen spawn
+                // (`SetOldManSpawnAndSpawnOldManIfDefaultDungeon`,
+                // `DungeonUtils.cs:1676-1679`: `homeless = false`,
+                // homeTile = dungeonX/Y). ponytail: a kind-number special
+                // case; add a per-record flag when a second housed spawn lands.
+                if rec.kind == 37 {
+                    npc.home = Some((rec.home_x, rec.home_y));
+                    npc.homeless = false;
+                } else {
+                    npc.home = None;
+                    npc.homeless = true;
+                }
                 npc.given_name = if !rec.given_name_key.is_empty() {
                     crate::lang::text(rec.given_name_key)
                 } else {
@@ -8402,11 +8414,6 @@ impl App {
             cursor_override: -1,
             chest_default_name: String::new(),
             text_blinker: ui::chest::TextBlinker::default(),
-            // The craft RNG (`Main.rand` in the C#, `Recipe.cs:221`) seeds
-            // from the world; vanilla seeds `Main.rand` from the clock
-            // (`Main.cs:6744-6747`) — the same deterministic stand-in as the
-            // wiring RNG (S1-L-6c).
-            craft_rng: tr_core::unified_random::UnifiedRandom::new(world_seed as i32 | 1),
             coin_slot: crate::ui::coin_slot::CoinSlotState::new(),
         custom_currency_for_savings: crate::custom_currency::CURRENCY_NONE,
             revenge_markers: Vec::new(),
@@ -9054,6 +9061,10 @@ impl App {
         app.world_events.manual_lanterns = app.world.lantern_night_manual;
         app.world_events.next_night_is_lantern_night =
             app.world.lantern_night_next_night_is_genuine;
+        // `WorldGen.cs:3259` — `OnWorldLoad += mysticLogsEvent.StartWorld`:
+        // the overworld 488-log scan fills the stump list and
+        // `NPC.Spawner.fairyLog` (the port's `mystic_fairy_log`, c27673).
+        crate::world_events::start_world_mystic_log(&app.world, &mut app.world_events);
         // `LoadWorldFlags:2172-2173`: the wind target restores BOTH the
         // target and the current (`Main.windSpeedCurrent = windSpeedTarget`).
         // The C# write is unconditional for both formats; every native
@@ -9276,8 +9287,11 @@ fn seeded_banner_claimable(world: &World, sections: &WorldSections) -> Vec<(i32,
 /// App-owned sections ride [`WorldSections`] to `App::new`. The native
 /// `.trwld`'s records ride `sections.native` (`save::WorldSide`).
 pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
-    // BUG-05/07: the front end boots with no world (`Main.ActiveWorldFileData`
-    // is null until `PlayGame`, `UIWorldListItem.cs:360-384`). The sentinel
+    // BUG-05/07: the front end boots with no world — vanilla starts in the
+    // main menu and loads a world only on `UIWorldListItem.PlayGame`
+    // (`:361-377` -> `WorldFile.LoadWorld`, `WorldFile.cs:647`;
+    // `Main.ActiveWorldFileData` is constructed non-null at `Main.cs:1991`).
+    // The sentinel
     // mirrors the C# title-screen static defaults (`Main.cs:1088-1096`:
     // `rightWorld = 134400f`, `bottomWorld = 38400f`, so
     // `maxTilesX = rightWorld / 16 + 1 = 8401`, `maxTilesY = 2401`) — the
@@ -9836,7 +9850,8 @@ impl App {
     /// except for kinds still used in the world with no sheet (the negative
     /// cache), so a type that was absent at repack time and is re-placed later
     /// gets another attempt. The new type appears a frame later than in C#
-    /// (documented deviation, ANALYSIS "The lazy tile/wall sheet repack").
+    /// (documented deviation, ANALYSIS "Deliberate deviation — the lazy
+    /// tile/wall sheet repack lags one frame").
     pub(crate) fn ensure_world_sheets(&mut self) {
         let mut needed = false;
         for &kind in &self.lookups.missing_tiles {
@@ -10425,32 +10440,6 @@ pub(crate) fn log_atlas_diagnostics(atlas: &Atlas, lookups: &assets::Lookups) {
     }
 }
 
-/// The newest own world, when one exists (the BUG-05 lobby shortcut). The
-/// production front-end boots [`terrstaria_world`]'s no-world sentinel when
-/// this answers `None`; the vanilla has no boot world at all
-/// (`Main.ActiveWorldFileData` is null until `PlayGame`, `Main.cs:1883` /
-/// `UIWorldListItem.PlayGame` `:360-384`), so a fresh install must NOT
-/// auto-generate a stand-in — see [`terrstaria_world`].
-pub(crate) fn latest_own_world() -> Option<PathBuf> {
-    let dir = save::default_world_dir()?;
-    let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
-    let entries = std::fs::read_dir(dir).ok()?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let is_trwld = is_native_trwld(&path) && path.is_file();
-        if !is_trwld {
-            continue;
-        }
-        let Ok(when) = entry.metadata().and_then(|m| m.modified()) else {
-            continue;
-        };
-        if newest.as_ref().is_none_or(|(best, _)| when > *best) {
-            newest = Some((when, path));
-        }
-    }
-    newest.map(|(_, path)| path)
-}
-
 /// The no-world boot sentinel: an empty path [`load_world`] turns into the
 /// front-end's backdrop world. Empty is deliberate: every save route joins it
 /// with `with_extension`, which is a no-op for an empty path, so a title-screen
@@ -10465,9 +10454,11 @@ pub(crate) fn is_front_end_world_path(path: &Path) -> bool {
     path.as_os_str().is_empty()
 }
 
-/// The first-run/debug stand-in world. Vanilla boots with **no** world
-/// (`Main.ActiveWorldFileData` is null until `PlayGame`, `Main.cs:1883`), so
-/// the production path returns [`front_end_world_path`]: the front end draws
+/// The first-run/debug stand-in world. Vanilla boots to the main menu with
+/// **no** world loaded until the player presses Play
+/// (`UIWorldListItem.PlayGame`, `:361-377` → `WorldFile.LoadWorld`,
+/// `WorldFile.cs:647`; `Main.ActiveWorldFileData` is constructed non-null at
+/// `Main.cs:1991`), so the production path returns [`front_end_world_path`]: the front end draws
 /// over the animated backdrop and `Main.LoadWorlds`' list (the saves dir) is
 /// whatever the player actually has. Only the explicit debug/demo pins
 /// (`TR_SEED`, `TR_REGEN`) still generate the pre-baked `Terrustaria` world;
@@ -10534,8 +10525,11 @@ pub(crate) fn terrstaria_world() -> Result<PathBuf> {
                         y: rec.y - h,
                         // Every starter spawn is homeless (`NPC.homeless =
                         // true` on each worldgen write; `home_x`/`home_y` are
-                        // the independent fallback, not a housed anchor).
-                        homeless: true,
+                        // the independent fallback, not a housed anchor),
+                        // except the Old Man (37) the default dungeon's
+                        // `SetOldManSpawnAndSpawnOldManIfDefaultDungeon`
+                        // spawns housed at dungeonX/Y (`DungeonUtils.cs:1677`).
+                        homeless: rec.kind != 37,
                         home_x: rec.home_x,
                         home_y: rec.home_y,
                         // -1 is the "untouched" sentinel; the C# `SaveNPCs`
@@ -10642,7 +10636,7 @@ pub(crate) mod tr_hooks {
     }
 
     /// The played `.plr` IS the character: `App::new` hydrates its look
-    /// (`Player.cs:55158`/`:55213`/`:55279-55285`) and inventory
+    /// (`Player.cs:55882` hair / `:55937` skinVariant / `:56003-56009` colours) and inventory
     /// (`:55340-55362`) onto the spawned player, instead of keeping the fresh
     /// spawn's default look and the boot kit (dirt/stone/torch/shuriken). A
     /// created character's file carries only the three copper tools.
@@ -10660,7 +10654,7 @@ pub(crate) mod tr_hooks {
             undershirt_color: [77, 88, 99],
             ..Default::default()
         };
-        // `Player.cs:54356-54361`: the fresh ctor's only starter items.
+        // `Player.cs:55079-55083`: the fresh ctor's only starter items.
         file.inventory[0] = (3507, 1, 0); // Copper Shortsword
         file.inventory[1] = (3509, 1, 0); // Copper Pickaxe
         file.inventory[2] = (3506, 1, 0); // Copper Axe
@@ -10686,14 +10680,14 @@ pub(crate) mod tr_hooks {
         );
         let p = app.player.as_ref().expect("the player spawns");
         // The look (the four fields the live struct models).
-        assert_eq!(p.hair, 42, "`Player.hair` (`:55158`)");
-        assert_eq!(p.hair_color, [11, 22, 33], "`hairColor` (`:55279`)");
-        assert_eq!(p.skin_variant, 4, "`skinVariant` (`:55213`)");
-        assert_eq!(p.eye_color, [44, 55, 66, 255], "`eyeColor` (`:55281`)");
+        assert_eq!(p.hair, 42, "`Player.hair` (`:55882`)");
+        assert_eq!(p.hair_color, [11, 22, 33], "`hairColor` (`:56003`)");
+        assert_eq!(p.skin_variant, 4, "`skinVariant` (`:55937`)");
+        assert_eq!(p.eye_color, [44, 55, 66, 255], "`eyeColor` (`:56005`)");
         assert_eq!(
             p.under_shirt_color,
             [77, 88, 99, 255],
-            "`underShirtColor` (`:55283`)"
+            "`underShirtColor` (`:56007`)"
         );
         // The inventory is the `.plr`'s three tools, not the boot kit.
         assert_eq!(app.inventory[0].kind, 3507);
@@ -10757,7 +10751,7 @@ pub(crate) mod tr_hooks {
     }
 
     /// a13-217 — the sidecar's `statMana` token is restored for a file-less
-    /// session, clamped to the effective max (`persist.rs:528-531`,
+    /// session, clamped to the effective max (`persist.rs:939-945`,
     /// `Player.cs:55949`, `:55955-55958`).
     #[test]
     fn the_sidecar_mana_token_restores_the_live_pool() {
@@ -10910,7 +10904,8 @@ pub(crate) mod tr_hooks {
     }
 
     /// W4-c24 seal — `Main.ActivePlayerFileData` survives `Main.LoadWorld`
-    /// (`Main.cs:66208-66216`): the CharPlay-hydrated per-character Journey
+    /// (`Main.SelectPlayer`'s `data.SetAsActive()`, `Main.cs:68049-68057` →
+    /// `IO/PlayerFileData.cs:62-66`; `LoadWorld` itself never touches it): the CharPlay-hydrated per-character Journey
     /// state (the research counts, the three per-player powers, the
     /// spawn-rate cache, the session difficulty + name) rides `swap_world`'s
     /// `App::new` reset; the per-WORLD powers come from the new world's
@@ -11005,42 +11000,15 @@ pub(crate) mod tr_hooks {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The production boot path (BUG-05): the player's own newest `.trwld`,
-    /// not the pre-baked `Terrustaria` stand-in. The mtime read is the vanilla
-    /// `UIWorldSelect`'s list shape — the lobby opens what `WorldPlay` picks.
-    #[test]
-    fn the_boot_world_is_the_players_newest_save() {
-        let dir = std::env::temp_dir().join(format!("tr-boot-world-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let worlds = dir.join("Documents/My Games/Terrustaria/Worlds");
-        std::fs::create_dir_all(&worlds).unwrap();
-        // Two saves; the second is written last so its mtime is the newest.
-        for name in ["Alpha", "Beta"] {
-            let path = worlds.join(format!("{name}.trwld"));
-            std::fs::write(&path, &[b'T', b'R', b'W', b'L', b'D', b'0', b'1', 0]).unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        let picked = with_pin("USERPROFILE", dir.to_str().unwrap(), latest_own_world);
-        assert_eq!(
-            picked.as_deref(),
-            Some(worlds.join("Beta.trwld").as_path()),
-            "the newest own world boots"
-        );
-        // An empty saves dir has no own world: the port's stand-in takes over
-        // (the documented debug/demo path).
-        let empty = std::env::temp_dir().join(format!("tr-boot-empty-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&empty);
-        std::fs::create_dir_all(&empty).unwrap();
-        assert!(with_pin("USERPROFILE", empty.to_str().unwrap(), latest_own_world).is_none());
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(&empty);
-    }
-
-    /// BUG-05/07: the no-world front end. The production fallback is the empty
-    /// path (vanilla boots with `Main.ActiveWorldFileData == null`,
-    /// `UIWorldListItem.cs:360-384`), and `load_world` turns it into the all-air
-    /// backdrop world without reading or writing any file. The sentinel uses
-    /// the C# title-screen static defaults (`Main.cs:1088-1096`: 8401x2401).
+    /// BUG-05/07: the no-world front end. The production boot is the empty
+    /// sentinel path: vanilla boots to the main menu and loads no world until
+    /// the player presses Play (`UIWorldListItem.PlayGame`, `:361-377` →
+    /// `WorldFile.LoadWorld`, `WorldFile.cs:647`); `Main.ActiveWorldFileData`
+    /// is constructed non-null at static init (`Main.cs:1991`), so the
+    /// no-world state is the menu, not a null field. `load_world` turns the
+    /// sentinel into the all-air backdrop world without reading or writing
+    /// any file. The sentinel uses the C# title-screen static defaults
+    /// (`Main.cs:1088-1096`: 8401x2401).
     #[test]
     fn the_front_end_boot_has_no_world_and_no_generated_save() {
         assert_eq!(front_end_world_path(), PathBuf::new());
@@ -12151,14 +12119,16 @@ mod s1_p_i44_tests {
 
     #[test]
     fn the_sell_prices_the_prefixed_instance() {
-        // `Item.cs:614-615`'s ×value²: the Large Mining Helmet (prefix 1)
-        // is worth 50176, selling 10035 (`shop.rs`'s seed vector).
+        // `Item.Prefix(1)` only applies on a prefixable kind (`Item.cs:509-512`,
+        // CanHavePrefixes) and scales the value by the squared multiplier
+        // (`Item.cs:609-610`). The Keen Copper Shortsword 3507 (value 350) is
+        // worth 350 × 1.12² = 439 (`shop.rs`'s seed vector), selling 439 / 5 = 87.
         let mut app = shop_app();
         let item = ItemSlot {
             prefix: 1,
-            ..held(88, 1)
+            ..held(3507, 1)
         };
-        assert_eq!(app.sell_item(&item), 10035);
+        assert_eq!(app.sell_item(&item), 87);
     }
 
     #[test]
@@ -12446,7 +12416,7 @@ mod w4_f46_minimap_zoom_key_tests {
     use crate::app::flow::front_flow_tests::flow_app;
 
     /// W4-f46 closeout census (written, not run - code-only): the held
-    /// `MapZoomIn` row (`Player.cs:24913-24916`) scales `Main.mapMinimapScale`
+    /// `MapZoomIn` row (`Player.cs:25089-25098`) scales `Main.mapMinimapScale`
     /// by 1.025 once per update while `mapStyle == 1` and the map is NOT
     /// fullscreen; the row is the rebindable `cMapZoomIn` (default `Add`,
     /// `Main.cs:2233`), not a fixed key.
@@ -12476,8 +12446,8 @@ mod w4_f46_minimap_zoom_key_tests {
     }
 
     /// W4-f46 closeout census: the style/fullscreen gates — the C# block is
-    /// the `else` of `if (Main.mapFullscreen)` (`Player.cs:24898`/`:24909`)
-    /// and its `Main.mapStyle == 1` arm (`:24911`, no `mapEnabled` check —
+    /// the `else` of `if (Main.mapFullscreen)` (`Player.cs:25076-25087`)
+    /// and its `Main.mapStyle == 1` arm (`:25089`, no `mapEnabled` check —
     /// the scale moves even with the map system dark; the draw is what goes
     /// off). Style 0/2 and the open fullscreen map leave the minimap scale
     /// alone (the fullscreen zoom keys ride `update_map_input` on
@@ -12499,7 +12469,7 @@ mod w4_f46_minimap_zoom_key_tests {
         app.map.as_mut().unwrap().open = true;
         app.update_minimap_zoom_keys();
         assert_eq!(app.map.as_ref().unwrap().minimap_scale, before);
-        // mapEnabled off does NOT gate the C# arm (`:24911` checks only the
+        // mapEnabled off does NOT gate the C# arm (`:25089` checks only the
         // style) — the scale still moves.
         app.map.as_mut().unwrap().open = false;
         app.settings.map_enabled = false;
@@ -12511,10 +12481,10 @@ mod w4_f46_minimap_zoom_key_tests {
     }
 
     /// W4-f46 dup fold (written, not run - code-only): the style-1 alpha
-    /// rows (`Player.cs:24921-24928`) step `Main.mapMinimapAlpha` ±0.015 per
+    /// rows (`Player.cs:25099-25106`) step `Main.mapMinimapAlpha` ±0.015 per
     /// update while held (`cMapAlphaUp`/`cMapAlphaDown`, defaults
-    /// `PageUp`/`PageDown`, `Main.cs:67192-67193`), clamped 0.01..1
-    /// (`Main.cs:55523-55530`). The g53 `a9774d2a` / e18 `249a0c1b` arms
+    /// `PageUp`/`PageDown`, `Main.cs:2237-2239`), clamped 0.01..1
+    /// (`Main.cs:57039-57046`). The g53 `a9774d2a` / e18 `249a0c1b` arms
     /// folded onto the union's `update_minimap_zoom_keys`; D17 closed.
     #[test]
     fn w4_f46_alpha_keys_step_the_minimap_alpha_with_the_clamp() {
@@ -12523,17 +12493,17 @@ mod w4_f46_minimap_zoom_key_tests {
         app.map = Some(map::WorldMap::new(&app.world));
         app.settings.map_enabled = true;
         app.map_style = 1;
-        assert_eq!(app.map.as_ref().unwrap().minimap_alpha, 1.0, "`Main.cs:66753`");
+        assert_eq!(app.map.as_ref().unwrap().minimap_alpha, 1.0, "`Main.cs:916`");
         // AlphaDown held: −0.015 per update.
         app.keys.insert(KeyCode::PageDown);
         app.update_minimap_zoom_keys();
         assert!((app.map.as_ref().unwrap().minimap_alpha - (1.0 - 0.015)).abs() < 1e-6);
-        // Held to the floor: 0.01 (`Main.cs:55523-55526`).
+        // Held to the floor: 0.01 (`Main.cs:57039-57042`).
         for _ in 0..200 {
             app.update_minimap_zoom_keys();
         }
         assert_eq!(app.map.as_ref().unwrap().minimap_alpha, 0.01);
-        // AlphaUp: back up, capped at 1 (`:55527-55530`).
+        // AlphaUp: back up, capped at 1 (`:57043-57046`).
         app.keys.clear();
         app.keys.insert(KeyCode::PageUp);
         for _ in 0..200 {
@@ -12577,12 +12547,12 @@ mod w4_f46_minimap_zoom_key_tests {
         );
     }
 
-    /// W4-f46 dup fold: the style-2 arm (`Player.cs:24930-24947`) — held
+    /// W4-f46 dup fold: the style-2 arm (`Player.cs:25108-25126`) — held
     /// zoom rows scale `Main.mapOverlayScale` ×1.05/×0.95 (the FULLSCREEN
     /// pair, not the minimap's 1.025/0.975) and the alpha rows step
-    /// `Main.mapOverlayAlpha` ±0.015 from the 0.35 seed (`Main.cs:66755`),
+    /// `Main.mapOverlayAlpha` ±0.015 from the 0.35 seed (`Main.cs:920`),
     /// clamped `screen_w/world_w .. 16*RenderZoom` / 0.01..1
-    /// (`Main.cs:55550-55566`). The overlay draw stays D18; the state rides.
+    /// (`Main.cs:57068-57084`). The overlay draw stays D18; the state rides.
     #[test]
     fn w4_f46_style_two_keys_step_the_overlay_scale_and_alpha() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -12590,11 +12560,11 @@ mod w4_f46_minimap_zoom_key_tests {
         app.map = Some(map::WorldMap::new(&app.world));
         app.settings.map_enabled = true;
         app.map_style = 2;
-        assert_eq!(app.map.as_ref().unwrap().overlay_scale, 2.5, "`Main.cs:66754`");
-        assert_eq!(app.map.as_ref().unwrap().overlay_alpha, 0.35, "`:66755`");
+        assert_eq!(app.map.as_ref().unwrap().overlay_scale, 2.5, "`Main.cs:918`");
+        assert_eq!(app.map.as_ref().unwrap().overlay_alpha, 0.35, "`:920`");
         // Park above the 1280/260 floor (~4.92) so the ×1.05/×0.95 steps
         // are observable (the draw-side floor clamp would eat the 2.5 seed
-        // on this small fixture — `Main.cs:55551-55554`).
+        // on this small fixture — `Main.cs:57068-57072`).
         app.map.as_mut().unwrap().overlay_scale = 8.0;
         app.keys.insert(KeyCode::NumpadAdd);
         app.update_minimap_zoom_keys();
@@ -12605,13 +12575,13 @@ mod w4_f46_minimap_zoom_key_tests {
         app.keys.insert(KeyCode::NumpadSubtract);
         app.update_minimap_zoom_keys();
         assert!((app.map.as_ref().unwrap().overlay_scale - 8.0 * 1.05 * 0.95).abs() < 1e-6);
-        // Alpha up from 0.35 (`:24940-24943`).
+        // Alpha up from 0.35 (`:25118-25121`).
         app.keys.clear();
         app.keys.insert(KeyCode::PageUp);
         app.update_minimap_zoom_keys();
         assert!((app.map.as_ref().unwrap().overlay_alpha - (0.35 + 0.015)).abs() < 1e-6);
         // The scale ceiling: 16 * RenderZoom = 16 * quantized(ForcedMinimumZoom
-        // * zoom) (`Main.cs:57073-57075` + `:55555-55557` + `:61999`; the
+        // * zoom) (`Main.cs:57073-57075` + `:63696-63700`; the
         // `SpriteViewMatrix.cs:98`, `:149-154` 1/128 quantization). Use a
         // non-grid zoom so the quantization is observable: 1.02 * 128 = 130.56
         // -> 131/128 -> cap 16.375 (not 16.32).
@@ -12627,7 +12597,7 @@ mod w4_f46_minimap_zoom_key_tests {
             app.update_minimap_zoom_keys();
         }
         assert_eq!(app.map.as_ref().unwrap().overlay_scale, cap);
-        // Alpha down to the 0.01 floor (`:55559-55562`).
+        // Alpha down to the 0.01 floor (`:57077-57080`).
         app.keys.clear();
         app.keys.insert(KeyCode::PageDown);
         for _ in 0..300 {
@@ -12637,8 +12607,9 @@ mod w4_f46_minimap_zoom_key_tests {
     }
 }
 
-/// W4-g70: `GetPreferredBGStyleForPlayer`'s forest arm (`Main.cs:64247-64254`)
-/// resolves the screen-centre column against `Main.treeX`. Written, not run.
+/// W4-g70: `GetPreferredBGStyleForPlayer`'s forest arm (`Main.cs:65940-66018`;
+/// treeX arm `:66005-66016`) resolves the screen-centre column against
+/// `Main.treeX`. Written, not run.
 #[cfg(test)]
 mod w4_g70_forest_style_tests {
     use super::*;
@@ -12658,7 +12629,7 @@ mod w4_g70_forest_style_tests {
 
     #[test]
     fn the_reset_dividers_keep_every_column_on_set_zero() {
-        // `WorldGen.Reset` (`WorldGen.cs:7125-7127`): all three at maxTilesX.
+        // `WorldGen.ClearWorld` (`WorldGen.cs:7073-7075`): all three at maxTilesX.
         let mut app = flow_app(None, vec![], vec![]);
         let width = app.world.width;
         assert_eq!(app.world.tree_x, [width, width, width]);
@@ -12668,7 +12639,7 @@ mod w4_g70_forest_style_tests {
 
     #[test]
     fn a_biome_zone_wins_over_the_forest_dividers() {
-        // The zone ladder runs first (`Main.cs:64215-64246`): a snow column
+        // The zone ladder runs first (`Main.cs:65944-66001`): a snow column
         // past treeX[2] still resolves 7, not 12.
         let mut app = flow_app(None, vec![], vec![]);
         app.world.tree_x = [100, 200, 300];
@@ -12792,31 +12763,87 @@ mod f092_audit3_tests {
         );
     }
 
-    /// c0207: the menu-music seed word carries REMIX/ZENITH
-    /// (`WorldGen.cs:11141-11149`, `Main.cs:12723-12756`).
+    /// c0207: the `gameMenu` music ladder reads the running job's resolved
+    /// seed word (`WorldGen.cs:11141-11149`, `Main.cs:12719-12757`): a
+    /// `WorldLoad` front over a REMIX|ZENITH|DRUNK job plays 70, the other
+    /// ladder arms follow the job's flags (8/60/72), and the no-job loading
+    /// screen's display booleans are the fallback.
     #[test]
     fn c0207_menu_music_carries_remix_and_zenith() {
         use tr_core::seeds::SeedFlags;
-        let flags = ui::world_load::WorldLoadFlags::default();
-        let job = SeedFlags::from(SeedFlags::REMIX | SeedFlags::ZENITH | SeedFlags::DRUNK);
-        let got = super::menu_seed_flags(&flags, Some(job));
-        assert!(got.contains(SeedFlags::REMIX));
-        assert!(got.contains(SeedFlags::ZENITH));
-        assert!(got.contains(SeedFlags::DRUNK));
-        // No job: the loading screen's display booleans are the fallback.
-        let state = ui::world_load::WorldLoadFlags {
-            drunk_world_gen: true,
-            not_the_bees: true,
-            tenth_anniversary_world_gen: true,
-            zenith_world: true,
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut app = flow_app(None, vec![], vec![]);
+        let dir = std::env::temp_dir().join(format!("tr-f092-c0207-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let opts = tr_core::worldgen::GenOptions {
+            name: "music".into(),
+            width: 128,
+            height: 128,
+            seed: 7,
+            flags: SeedFlags::from(SeedFlags::REMIX | SeedFlags::ZENITH | SeedFlags::DRUNK),
             ..Default::default()
         };
-        let fallback = super::menu_seed_flags(&state, None);
-        assert!(fallback.contains(SeedFlags::DRUNK));
-        assert!(fallback.contains(SeedFlags::NOT_THE_BEES));
-        assert!(fallback.contains(SeedFlags::TENTH_ANNIVERSARY));
-        assert!(fallback.contains(SeedFlags::ZENITH));
-        assert!(!fallback.contains(SeedFlags::REMIX));
+        let seed_text = opts.seed.to_string();
+        let job = crate::app::worldgen_job::WorldGenJob::spawn(
+            opts,
+            dir.join("music.trwld"),
+            ui::world_load::WorldLoadFlags::default(),
+            false,
+            false,
+            seed_text,
+        );
+        app.world_gen_job = Some(job);
+        app.enter_front(FrontScreen::WorldLoad(Box::new(
+            ui::world_load::WorldLoadState::new(),
+        )));
+        app.update_menu_music();
+        assert_eq!(
+            app.music.cur_music, 70,
+            "drunk + remix job -> 70 (Main.cs:12723-12727)"
+        );
+        app.world_gen_job.as_mut().unwrap().seed_flags = SeedFlags::from(SeedFlags::REMIX);
+        app.update_menu_music();
+        assert_eq!(app.music.cur_music, 8, "remix job -> 8 (Main.cs:12746-12748)");
+        app.world_gen_job.as_mut().unwrap().seed_flags = SeedFlags::from(SeedFlags::DRUNK);
+        app.update_menu_music();
+        assert_eq!(
+            app.music.cur_music, 60,
+            "plain drunk job -> 60 (Main.cs:12741-12743)"
+        );
+        app.world_gen_job.as_mut().unwrap().seed_flags =
+            SeedFlags::from(SeedFlags::DRUNK | SeedFlags::TENTH_ANNIVERSARY);
+        app.update_menu_music();
+        assert_eq!(
+            app.music.cur_music, 72,
+            "drunk + anniversary job -> 72 (Main.cs:12729-12731)"
+        );
+        app.world_gen_job.as_mut().unwrap().seed_flags = SeedFlags::from(SeedFlags::ZENITH);
+        app.update_menu_music();
+        assert_eq!(app.music.cur_music, 51, "plain zenith job -> title 51");
+        // Drain the worker so the test leaves no thread running.
+        app.world_gen_job.as_ref().unwrap().queue_abort();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            app.update_world_load();
+            if app.world_gen_job.is_none() {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "the worker must finish");
+            std::thread::yield_now();
+        }
+        // No job: the loading screen's display booleans are the fallback.
+        let mut state = ui::world_load::WorldLoadState::new();
+        state.flags.drunk_world_gen = true;
+        state.flags.not_the_bees = true;
+        app.enter_front(FrontScreen::WorldLoad(Box::new(state)));
+        app.update_menu_music();
+        assert_eq!(
+            app.music.cur_music, 86,
+            "drunk + bees fallback -> 86 (Main.cs:12737-12739)"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// c0208: `Main.cs:65727-65762` — the `gameMenu` background-style override
@@ -13116,24 +13143,6 @@ mod f092_audit3_tests {
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
-    /// c0221: `latest_own_world` accepts an uppercase `.TRWLD` too.
-    #[test]
-    fn c0221_latest_own_world_accepts_uppercase_trwld() {
-        let dir = std::env::temp_dir().join(format!("tr-latest-upper-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let worlds = dir.join("Documents/My Games/Terrustaria/Worlds");
-        std::fs::create_dir_all(&worlds).unwrap();
-        let path = worlds.join("Upper.TRWLD");
-        std::fs::write(&path, b"x").unwrap();
-        let picked = crate::app::tr_hooks::with_pin(
-            "USERPROFILE",
-            dir.to_str().unwrap(),
-            latest_own_world,
-        );
-        assert_eq!(picked.as_deref(), Some(path.as_path()));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     fn slime_load_app(dir: &std::path::Path, name: &str, seeds: tr_core::seeds::SeedFlags) -> App {
         let mut world = World::new("slime".into(), 32, 300);
         world.world_surface = 200.0;
@@ -13240,8 +13249,10 @@ mod f212_audit3_tests {
     }
 
     /// c0206: `PlayerInput.SetZoom_MouseInWorld` stores `Main.mouseX/Y` as
-    /// `(int)(screen/2 + offset / RenderZoom)` (`PlayerInput.cs:2571-2573`)
-    /// and `Main.MouseWorld` adds `screenPosition` (`Main.cs:2950`).
+    /// `(int)(screen/2 + (int(_originalMouse) - screen/2) / RenderZoom)`
+    /// (`PlayerInput.cs:2566-2573`); `_originalMouse` is already an int
+    /// (`:938-939`, `:1426-1427`), and `Main.MouseWorld` adds `screenPosition`
+    /// (`Main.cs:2950`).
     #[test]
     fn c0206_mouse_world_truncates_the_zoomed_offset_to_int() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -13249,15 +13260,24 @@ mod f212_audit3_tests {
         app.zoom = 1.0;
         let screen = Vec2::new(1280.0, 720.0); // ForcedMinimumZoom stays 1.0
         app.mouse_pos = Vec2::new(640.0 + 10.7, 360.0 + 5.4);
-        // vector6 = (640, 360) + (10.7, 5.4) = (650.7, 365.4) -> int (650, 365);
+        // The pointer truncates first: (650.7, 365.4) -> (650, 365); at zoom 1
+        // vector6 = (640, 360) + (10, 5) = (650, 365);
         // screenPosition + that = (100 - 640 + 650, 200 - 360 + 365).
         assert_eq!(app.mouse_world(screen), Vec2::new(110.0, 205.0));
+        // zoom 1.5 (RenderZoom 1.5): (650, 365) - (640, 360) = (10, 5);
+        // / 1.5 = (6.67, 3.33) -> (646.67, 363.33) -> int (646, 363).
+        // Dividing the fractional pointer first would give 647.
+        app.zoom = 1.5;
+        assert_eq!(app.mouse_world(screen), Vec2::new(106.0, 203.0));
     }
 
-    /// c0209: `PopupText.NewText` returns -1 when `Main.netMode == 2`
-    /// (`PopupText.cs:204-207`); the listen-server Host is netMode 2.
+    /// c0209: `PopupText.NewText` returns -1 only for `Main.netMode == 2`
+    /// (`PopupText.cs:204-207`), which in C# is the dedicated server
+    /// (`Main.cs:6734-6737` `dedServ`); the Host & Play game process is a
+    /// netMode 1 client (`Main.cs:53415` StartTcpClient -> `Netplay.cs:707`),
+    /// so the listen-server Host spawns the reveal popup like single-player.
     #[test]
-    fn c0209_reforge_reveal_popup_is_suppressed_on_the_host() {
+    fn c0209_reforge_reveal_popup_spawns_on_the_host() {
         let mut sp = reforge_ready_app();
         sp.reforge_click();
         assert!(
@@ -13271,17 +13291,18 @@ mod f212_audit3_tests {
         host.reforge_click();
         assert_ne!(host.reforge_slot.prefix, 0, "the roll still ran");
         assert!(
-            host.popup_texts.texts.iter().all(|t| !t.active),
-            "netMode == 2 returns -1 (PopupText.cs:204-207)"
+            host.popup_texts.texts.iter().any(|t| t.active),
+            "the Host & Play game is netMode 1, not the dedicated server"
         );
     }
 
     /// c0210: `Main.cs:42652-42666` runs the reforge scale/cooldown step from
     /// the PREVIOUS frame's `mouseReforge`, before the force-close gate and
     /// regardless of `reforgeItem.type > 0`; the hover latch updates later
-    /// (`:42735-42760`). NOTE: the flow.rs witness
-    /// `the_reforge_hover_scale_and_unhovered_cooldown_clear` pins the old
-    /// same-frame order and needs the two-frame update (cross-file).
+    /// (`:42735-42760`). The flow.rs witness
+    /// `the_reforge_hover_scale_and_unhovered_cooldown_clear` already pins the
+    /// same two-frame order (the latch-arm frame does not ramp; the next frame
+    /// `+0.02`).
     #[test]
     fn c0210_reforge_scale_and_cooldown_use_the_previous_frame_hover() {
         let mut app = reforge_ready_app();
@@ -13568,7 +13589,7 @@ mod f212_audit3_tests {
 
     /// c0219: `UIVirtualKeyboard.DrawSelf:834-838` sends the chest rename's
     /// Enter straight to `ChestUI.RenameChestSubmit` + `IngameFancyUI.Close`,
-    /// bypassing `InternalSubmit` (`:975`'s sound 10).
+    /// bypassing `InternalSubmit` (`:1074-1079`'s sound 10).
     #[test]
     fn c0219_chest_rename_enter_skips_the_internal_submit_cue() {
         let request = ui::keyboard::Request {

@@ -818,6 +818,37 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                 &mut app.world_events,
                 lantern_can_persist,
             );
+        // `Main.cs:66806` — `WorldGen.mysticLogsEvent.UpdateTime()`: the
+        // 60-tick attempt delay decay and the `TrySpawningFairies` rolls on
+        // the `UpdateTime` stream (`MysticLogFairiesEvent.cs:44-125`; the
+        // C# `netMode != 1` head is the `not_client` gate).
+        if not_client {
+            let mystic_gates = crate::world_events::MysticFairiesGates {
+                max_raining: rain.max_raining(),
+                blood_moon: world.blood_moon,
+                moon_lord_countdown: world.moon_lord_countdown,
+                snow_moon: world.snow_moon,
+                pumpkin_moon: world.pumpkin_moon,
+                invasion_type: world.invasion_type,
+            };
+            let players: Vec<(bool, f32, f32, f32, f32)> = app
+                .player
+                .as_ref()
+                .map(|p| vec![(true, p.x, p.y, crate::player::WIDTH, crate::player::HEIGHT)])
+                .unwrap_or_default();
+            let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
+            let spawned_fairies = crate::world_events::update_time_mystic_log(
+                world,
+                &mut app.world_events,
+                &mystic_gates,
+                &players,
+                day_rate,
+                rng,
+            );
+            for fairy in spawned_fairies {
+                app.npcs.push(fairy);
+            }
+        }
         // W4-c39 — the `SkyManager.Activate/Deactivate` edge for the party
         // sky (`BirthdayParty.cs:185-197`): the party-up flip regenerates
         // (or starts leaving) the balloon field. The lantern half is f40's

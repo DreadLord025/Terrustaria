@@ -1039,13 +1039,13 @@ fn fancy_keyboard_continues_layers(screen_w: f32, using_gamepad: bool) -> bool {
 
 impl App {
     /// The buff bar's cancel gate — `Main.mouseRight && Main.mouseRightRelease`
-    /// (`Main.cs:43333`) with the vanilla's end-of-draw latch recompute
-    /// (`:62458-62465`: `mouseRightRelease = !mouseRight`). Called once per
+    /// (`Main.cs:44478`) with the vanilla's end-of-draw latch recompute
+    /// (`:64169-64176`: `mouseRightRelease = !mouseRight`). Called once per
     /// interface draw; the conjunction is true only on the press frame
     /// after a released frame, never while held.
     pub(crate) fn buff_cancel_gate(&mut self) -> bool {
         let gate = self.place_down && self.ui_right_release_latch;
-        self.ui_right_release_latch = !self.place_down; // `:62458-62465`
+        self.ui_right_release_latch = !self.place_down; // `:64169-64176`
         gate
     }
 
@@ -2391,6 +2391,7 @@ impl App {
                             p.zones,
                             world,
                             &params,
+                            &self.player_name,
                         ) {
                             self.entity_lights.add(x, y, rgb);
                         }
@@ -2477,21 +2478,28 @@ impl App {
                     // The projectile AI-arm lights, second wave (S1-E-5,
                     // W4-e6, `proj_ai_lights.rs`): the `AddLight` sites
                     // OUTSIDE `ProjLight` — `AI_001`'s per-type arms
-                    // (`Projectile.cs:54173`…`:55171`), `AI_026`'s foxsparks
-                    // pair (`:58213`/`:58226`), `AI_062`'s StardustCell
-                    // (`:65120`), `AI_075`'s LaserDrill (`:66272`),
-                    // `AI_130`'s FlameBurst tower pairs (`:68124-68225`) and
-                    // `AI_138`'s ExplosiveTrap tail (`:69332`). Like the
+                    // (`Projectile.cs:55113`…`:56120`), `AI_026`'s foxsparks
+                    // pair (`:59188`/`:59201`), `AI_062`'s StardustCell
+                    // (`:66141`), `AI_075`'s LaserDrill (`:67306`),
+                    // `AI_130`'s FlameBurst tower pairs (`:69172-69273`) and
+                    // `AI_138`'s ExplosiveTrap tail (`:70398`). Like the
                     // `ProjLight` feed above, the port collects the sources
                     // here after the step in `Main.projectile` slot order;
                     // an arm whose kind has no `proj_data` row is absent
                     // wholesale. No ported arm draws `Main.rand`, so the
                     // placement leaves the UpdateProjectiles stream
-                    // untouched.
+                    // untouched. The anchor box is the slot's pre-integration
+                    // `old_position` (the C# `AI()` box, latched before
+                    // `UpdatePosition`'s `position += velocity`); a freshly
+                    // spawned slot (old_position still ZERO, no AI tick yet)
+                    // emits nothing, matching the C# spawn tick.
                     for p in projectiles.slots().iter().filter(|p| p.active) {
+                        if p.old_position == Vec2::ZERO {
+                            continue;
+                        }
                         // The 445 LaserDrill's distance gate reads the
                         // owner's `RotatedRelativePoint(MountedCenter)`
-                        // (`AI_075`'s `vector`, `Projectile.cs:66135`).
+                        // (`AI_075`'s `vector`, `Projectile.cs:67165`).
                         // The port is single-player: `owner == 0` resolves
                         // the local player (the `map_layers.rs` /
                         // `ai_drill` precedent); every other owner has no
@@ -2504,7 +2512,7 @@ impl App {
                         });
                         for (x, y, rgb) in crate::proj_ai_lights::proj_ai_lights(
                             p.kind,
-                            p.pos,
+                            p.old_position,
                             p.w,
                             p.h,
                             p.alpha,
@@ -5183,8 +5191,10 @@ impl App {
                             [
                                 sx,
                                 (target_y + bias - translation_y) * world_zoom,
-                                crate::player::WIDTH * world_zoom,
-                                crate::player::HEIGHT * world_zoom,
+                                // `getRect()` uses the live `Player.width/height`
+                                // (`Player.cs:42518-42521`), which mounts shrink/grow.
+                                p.width * world_zoom,
+                                p.height * world_zoom,
                             ]
                         })
                         .unwrap_or([0.0, 0.0, 0.0, 0.0]);
@@ -5667,8 +5677,11 @@ impl App {
                             ];
                             let mm_raw_panel =
                                 [mm_origin_raw[0], mm_origin_raw[1], 240.0, 240.0];
-                            let digtoise =
-                                crate::map_layers::digtoise_marker(player.as_ref(), projectiles);
+                            let digtoise = crate::map_layers::digtoise_marker(
+                                player.as_ref(),
+                                projectiles,
+                                self.local_id as u8,
+                            );
                             let near_pylon = player.as_ref().is_some_and(|p| {
                                 tr_core::pylons::is_player_near_a_pylon(
                                     world,
@@ -6127,8 +6140,11 @@ impl App {
                             // renderer's, so the base uses `m.overlay_scale`
                             // (review confirm P3: `num5` is already `/S`).
                             let num37 = map::overlay_icon_scale(m.overlay_scale);
-                            let digtoise =
-                                crate::map_layers::digtoise_marker(player.as_ref(), projectiles);
+                            let digtoise = crate::map_layers::digtoise_marker(
+                                player.as_ref(),
+                                projectiles,
+                                self.local_id as u8,
+                            );
                             let near_pylon = player.as_ref().is_some_and(|p| {
                                 tr_core::pylons::is_player_near_a_pylon(
                                     world,
@@ -6892,19 +6908,11 @@ impl App {
                         // `Main.cs:41715`) stays unported — the modern grid
                         // replaces it (ANALYSIS "Crafting panel").
                         let craft_available = craft_raw_pre;
-                        if self.inventory_open {
-                            let old_recipe = self
-                                .craft_last_available
-                                .get(self.focus_recipe.max(0) as usize)
-                                .copied()
-                                .unwrap_or(0);
-                            self.focus_recipe = craft::try_refocusing_recipe(
-                                &craft_available,
-                                old_recipe,
-                                self.focus_recipe,
-                            );
-                            self.craft_last_available = craft_available.clone();
-                        }
+                        // `Recipe.UpdateRecipeList`'s refocus tail: the helper
+                        // captures the old `availableRecipe[focusRecipe]`,
+                        // follows it into the rebuilt list and replaces the
+                        // snapshot (c0981).
+                        self.craft_refocus_tail(&craft_available);
                         // `NewCraftingUI.UpdateContents` (`:596-617`): the
                         // persistent `_filteredRecipes` list (synced before the
                         // field destructure, includes lapsed unavailable rows);
@@ -7779,7 +7787,7 @@ impl App {
                         // K10-11: the invasion bar draws at layer 15, before the
                         // minimap and the HUD (moved above, next to the boss bar).
                     } else if let Some(menu) = menu.as_mut() {
-                        menu.draw(renderer, lookups, ui_screen, dt);
+                        menu.draw(renderer, lookups, ui_screen, dt, ui_scale, bg_zoom);
                         // W4-g23 — the chrome-pass cue drain: `DrawMenu`'s
                         // draw-time slider-block `PlaySound`s (the colour-
                         // focus tick `Main.cs:51276`, the volume-bar hover
@@ -8232,6 +8240,7 @@ impl App {
                                 let digtoise = crate::map_layers::digtoise_marker(
                                     player.as_ref(),
                                     projectiles,
+                                    self.local_id as u8,
                                 );
                                 let near_pylon = player.as_ref().is_some_and(|p| {
                                     tr_core::pylons::is_player_near_a_pylon(
@@ -9255,6 +9264,27 @@ impl App {
     /// grid (`:585`) and the classic pip-list arm (`Main.cs:42806`).
     pub(super) fn craft_raw_list(&self) -> Vec<usize> {
         self.craft_raw_and_owned().0
+    }
+
+    /// `Recipe.UpdateRecipeList`'s refocus tail (`Recipe.cs:232-233`,
+    /// `:238`/`:257`, `TryRefocusingRecipe` `:477-495`): capture
+    /// `oldRecipe` from the previous `availableRecipe` snapshot at
+    /// `focusRecipe`, rebuild/follow it into the new list, then store the
+    /// new snapshot. Extracted from the draw region so the headless test
+    /// drives the real wiring instead of scanning `draw.rs` source text
+    /// (audit-4 c0981).
+    pub(crate) fn craft_refocus_tail(&mut self, craft_available: &[usize]) {
+        if !self.inventory_open {
+            return;
+        }
+        let old_recipe = self
+            .craft_last_available
+            .get(self.focus_recipe.max(0) as usize)
+            .copied()
+            .unwrap_or(0);
+        self.focus_recipe =
+            craft::try_refocusing_recipe(craft_available, old_recipe, self.focus_recipe);
+        self.craft_last_available = craft_available.to_vec();
     }
 
     /// [`Self::craft_raw_list`] plus the folded `Recipe._ownedItems` map

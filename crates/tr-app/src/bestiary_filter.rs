@@ -381,12 +381,12 @@ impl Default for SortScaling {
 /// (`:18215-18522`), the player-count scale (`:18200-18203`, one active
 /// player here) and the populator's `OnRefreshStats` adjustments
 /// (`BestiaryDatabaseNPCsPopulator.cs:669-683`: EoW segments, Pirate ship).
-fn sort_stats(entry: &BestiaryEntryDef, scaling: SortScaling) -> crate::npc::EntryStats {
+fn sort_stats(entry: &BestiaryEntryDef, scaling: SortScaling, live_npcs: &[i32]) -> crate::npc::EntryStats {
     let raw = crate::npc::entry_stats(
         entry.kind,
         entry.variant.unwrap_or(crate::npc::SlimeVariant::Blue),
     );
-    let any_npcs = |_t: i32| false;
+    let any_npcs = |t: i32| live_npcs.contains(&t);
     let env = crate::npc_scaling::ScalingEnv {
         difficulty: scaling.difficulty,
         hard_mode: scaling.hard_mode,
@@ -457,6 +457,7 @@ pub fn sort_key_with_scaling<'a>(
     entry: &'a BestiaryEntryDef,
     tracker: &WorldBestiary,
     scaling: SortScaling,
+    live_npcs: &[i32],
 ) -> SortKey<'a> {
     let unlock = crate::bestiary::unlock_state_gate(entry, tracker);
     // `NPC.ScaleStats` (`NPC.cs:18190-18213`) keys on `Main.Difficulty`
@@ -464,7 +465,7 @@ pub fn sort_key_with_scaling<'a>(
     // applies the per-type `ScaleStats_ByDifficulty_Tweaks`
     // (`:18227-18522`), so Master (3.0) and the boss tweaks reorder the
     // `ByStat` steps exactly like the C#.
-    let stats = sort_stats(entry, scaling);
+    let stats = sort_stats(entry, scaling, live_npcs);
     SortKey {
         entry,
         known: unlock > UnlockState::NotKnownAtAll,
@@ -506,7 +507,7 @@ pub fn sort_key<'a>(
         },
         ..Default::default()
     };
-    sort_key_with_scaling(entry, tracker, scaling)
+    sort_key_with_scaling(entry, tracker, scaling, &[])
 }
 
 /// One step's `Compare` (`SortingSteps.cs`). Every roster entry carries the
@@ -525,7 +526,7 @@ pub fn compare_step(step: SortStep, x: &SortKey, y: &SortKey) -> Ordering {
         // `y.GetUnlockState().CompareTo(x...)` — known first (`:48`).
         SortStep::UnlockState => y.known.cmp(&x.known),
         SortStep::BestiarySortingId => x.sorting_id.cmp(&y.sorting_id), // `:77`
-        SortStep::Alphabetical => x.name.cmp(&y.name),                  // `:136`
+        SortStep::Alphabetical => compare_culture(&x.name, &y.name),    // `:136`
         SortStep::NetId => x.entry.net_id.cmp(&y.entry.net_id),         // `:31`
         SortStep::Attack => by_stat(|x, y| y.damage.cmp(&x.damage)),    // `:186`
         SortStep::Defense => by_stat(|x, y| y.defense.cmp(&x.defense)), // `:199`
@@ -533,6 +534,24 @@ pub fn compare_step(step: SortStep, x: &SortKey, y: &SortKey) -> Ordering {
         SortStep::Hp => by_stat(|x, y| y.hp.cmp(&x.hp)),                // `:225`
         SortStep::BestiaryRarity => y.stars.cmp(&x.stars),              // `:107`
     }
+}
+
+/// `string.CompareTo`'s culture-sensitive collation (`SortingSteps.cs:140`,
+/// `CompareOptions.None`), approximated without an ICU dependency like
+/// `ui::journey::compare_culture`: primary key = case-folded name with the
+/// apostrophe/hyphen dropped (a linguistic collation gives them near-zero
+/// primary weight; this is what orders "Brain of Cthulhu" before
+/// "Brain Scrambler" in en-US, where ordinal puts 'S' (83) < 'o' (111));
+/// secondary key = the raw names (case/raw tie-break). Accented letters fall
+/// back to code-point order.
+fn compare_culture(a: &str, b: &str) -> Ordering {
+    let key = |s: &str| -> String {
+        s.chars()
+            .filter(|&c| c != '\'' && c != '-')
+            .flat_map(|c| c.to_lowercase())
+            .collect()
+    };
+    key(a).cmp(&key(b)).then_with(|| a.cmp(b))
 }
 
 // --- EntrySorter (EntrySorter.cs) -------------------------------------------------
@@ -601,7 +620,7 @@ pub fn working_set(
         },
         ..Default::default()
     };
-    working_set_with_scaling(tracker, filterer, sorter, scaling)
+    working_set_with_scaling(tracker, filterer, sorter, scaling, &[])
 }
 
 /// [`working_set`] with the full `Main.Difficulty` + world flags (`ByStat`
@@ -611,13 +630,14 @@ pub fn working_set_with_scaling(
     filterer: &EntryFilterer,
     sorter: &EntrySorter,
     scaling: SortScaling,
+    live_npcs: &[i32],
 ) -> Vec<usize> {
     let mut keys: Vec<(usize, SortKey)> = ENTRIES
         .iter()
         .enumerate()
         .filter(|(_, e)| filterer.fits(e, crate::bestiary::unlock_state_gate(e, tracker)))
         .map(|(i, e)| {
-            let mut key = sort_key_with_scaling(e, tracker, scaling);
+            let mut key = sort_key_with_scaling(e, tracker, scaling, live_npcs);
             // `ContentSamples.NpcBestiarySortingId` has no key for the
             // Hide-folded rows (`CreateBestiarySortingIds` numbers the
             // surviving DB entries only, `ContentSamples.cs:1083-1092`);
@@ -787,6 +807,7 @@ mod tests {
             eoc,
             &tracker,
             SortScaling { difficulty: crate::npc_scaling::MASTER, ..Default::default() },
+            &[],
         );
         // Classic: the raw SetDefaults row.
         assert_eq!((classic.hp, classic.damage), (2800, 15));

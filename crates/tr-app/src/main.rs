@@ -1236,7 +1236,8 @@ fn run() -> Result<()> {
     // positional argument still loads a `.wld` from the original game or a saved `.trwld`.
     // The production path always boots the LOBBY: the player's worlds are
     // listed from disk and chosen in the UI, never pre-loaded at launch
-    // (vanilla `Main.ActiveWorldFileData` is null until `PlayGame`). The
+    // (vanilla `Main.ActiveWorldFileData` is non-null from static init,
+    // `Main.cs:1991`; no world loads until `UIWorldListItem.PlayGame`). The
     // no-world sentinel makes `load_world("")` build the in-memory backdrop
     // the front end draws over; a saved world is entered only by the player.
     let world_path = if let Some(p) = crate::env::world_path() {

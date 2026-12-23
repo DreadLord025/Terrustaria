@@ -228,6 +228,7 @@ impl BestiaryUi {
                 downed_plant_boss: self.downed_plant_boss,
                 net_mode: 0,
             },
+            &self.live_npcs,
         );
         let capacity = grid_capacity(screen);
         self.at = layout::fix_grid_range(self.at, 0, capacity, self.working.len());

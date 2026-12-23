@@ -1223,7 +1223,7 @@ fn write_world_at(
     // `SaveChests`.
     write_flags_v6(w, world)?;
     let mut sec = crate::binio::Writer::new();
-    world.wires.write(&mut sec);
+    world.wires.write_in_bounds(&mut sec, world.width, world.height);
     w.write_all(&sec.into_inner())?;
     let mut sec = crate::binio::Writer::new();
     world.tile_entities.write_all(&mut sec);
@@ -2184,7 +2184,7 @@ pub fn parse_with_version(data: &[u8]) -> Result<(World, WorldSide, u32)> {
     let mut side = WorldSide::default();
     if version >= 7 {
         read_flags_v6(&mut r, &mut world)?;
-        world.wires = WireState::read(&mut r.0)
+        world.wires = WireState::read_in_bounds(&mut r.0, world.width, world.height)
             .ok_or_else(|| eof(r.0.pos()))?;
         let tes = TileEntities::read_all(&mut r.0, &world).ok_or_else(|| eof(r.0.pos()))?;
         world.tile_entities = tes;
@@ -5089,11 +5089,13 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The player-path half of the documented Windows device-name deviation
-    /// (ANALYSIS "World path naming"), applied uniformly with the world path:
-    /// the C# `GetPlayerPathFromName` guard (`Main.cs:5091-5094`) is equally
-    /// dead for an absolute `<PlayerPath>\<name>.plr`, so vanilla would use
-    /// `CON.plr`; the port appends `_` to keep the console device untouched.
+    /// The player-path half of the documented **Windows-only** device-name
+    /// deviation (ANALYSIS "World path naming"), applied uniformly with the
+    /// world path: the C# `GetPlayerPathFromName` guard (`Main.cs:5091-5094`)
+    /// is equally dead for an absolute `<PlayerPath>\<name>.plr`, so vanilla
+    /// would use `CON.plr`; the port appends `_` to keep the console device
+    /// untouched. Deviation contract, not C# parity (c28794).
+    #[cfg(windows)]
     #[test]
     fn get_player_path_escapes_reserved_device_names() {
         let dir = player_path_scratch("player-device");
@@ -5111,6 +5113,23 @@ mod tests {
         }
         touch(&dir, "CON_.plr");
         assert_eq!(file_name(&player_path_in_dir(&dir, "CON")), "CON_2.plr");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Unix/Mono C# parity: there are no `\\.\` device paths, so the
+    /// reserved Windows stems keep the verbatim vanilla file name (`CON.plr`,
+    /// not the Windows-only `CON_.plr` safety deviation; c28707/c28794).
+    #[cfg(not(windows))]
+    #[test]
+    fn get_player_path_keeps_reserved_device_names_verbatim_on_unix() {
+        let dir = player_path_scratch("player-device-unix");
+        for name in ["CON", "nul", "AUX", "PRN", "COM1", "lpt9", "COM0", "Console"] {
+            assert_eq!(
+                file_name(&player_path_in_dir(&dir, name)),
+                format!("{name}.plr"),
+                "{name}"
+            );
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -5264,30 +5283,46 @@ mod tests {
     // --- K5-2 / D1-1: `Main.GetWorldPathFromName` (`Main.cs:5107-5131`) ------
 
     /// The world-name sanitizer: invalid filename chars → `-`, spaces → `_`,
-    /// then `.` → `_` (`Main.cs:5111-5115`). On Windows `*` is in
-    /// `Path.GetInvalidFileNameChars()`, so it takes the `-` arm (the C#
-    /// `Replace("*","_")` only fires on Unix); `A:B*C` → `A-B-C`.
+    /// then `.` → `_` and `*` → `_` (`Main.cs:5111-5116`). The invalid set is
+    /// the platform's `Path.GetInvalidFileNameChars()` (`world_file_stem`):
+    /// Windows includes `*` and `:`, so they take the `-` arm (the C#
+    /// `Replace("*","_")` is dead there); Unix/Mono only has `\0` and `/`, so
+    /// `:`/`*` survive the loop and `*` becomes `_` in the final replace
+    /// (c28793).
     #[test]
     fn get_world_path_sanitizes_illegal_characters() {
         let dir = player_path_scratch("world-sanitize");
         assert_eq!(world_path_in_dir(&dir, "My World"), dir.join("My_World.trwld"));
-        assert_eq!(world_path_in_dir(&dir, "A:B*C. D"), dir.join("A-B-C__D.trwld"));
-        assert_eq!(world_path_in_dir(&dir, "a*b/c:d"), dir.join("a-b-c-d.trwld"));
-        // A name made entirely of illegal characters still yields a path.
-        assert_eq!(world_path_in_dir(&dir, "::"), dir.join("--.trwld"));
         // A dot is a legal filename char, then the C# `Replace` runs.
         assert_eq!(world_path_in_dir(&dir, "A.B"), dir.join("A_B.trwld"));
+        #[cfg(windows)]
+        {
+            assert_eq!(world_path_in_dir(&dir, "A:B*C. D"), dir.join("A-B-C__D.trwld"));
+            assert_eq!(world_path_in_dir(&dir, "a*b/c:d"), dir.join("a-b-c-d.trwld"));
+            // A name made entirely of illegal characters still yields a path.
+            assert_eq!(world_path_in_dir(&dir, "::"), dir.join("--.trwld"));
+        }
+        #[cfg(not(windows))]
+        {
+            // Unix `Path.GetInvalidFileNameChars()` is only `\0` and `/`:
+            // `:`/`*` survive the loop and `*` becomes `_` in `Replace("*","_")`.
+            assert_eq!(world_path_in_dir(&dir, "A:B*C. D"), dir.join("A:B_C__D.trwld"));
+            assert_eq!(world_path_in_dir(&dir, "a*b/c:d"), dir.join("a_b-c:d.trwld"));
+            assert_eq!(world_path_in_dir(&dir, "::"), dir.join("::.trwld"));
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Windows reserved-device safety deviation (the port's documented
-    /// departure from `Main.GetWorldPathFromName`, `Main.cs:5107-5132`): the
-    /// C# `\\.\` guard (`:5118-5121`) never fires for an absolute
-    /// `<WorldPath>\<stem>.wld` (only a bare `CON`/`NUL` becomes `\\.\`), so
-    /// 1.4.6.2 itself would return `CON.wld`. The port instead appends `_` via
-    /// [`is_reserved_device_name`] so a reserved stem is not the console
-    /// device on Windows; the same rule is applied to player stems
-    /// (`player_path_in_dir`). Case-insensitive; `CON.txt` already lost its dot.
+    /// Windows reserved-device safety deviation (the port's documented,
+    /// Windows-only departure from `Main.GetWorldPathFromName`,
+    /// `Main.cs:5107-5132`): the C# `\\.\` guard (`:5118-5121`) never fires
+    /// for an absolute `<WorldPath>\<stem>.wld` (only a bare `CON`/`NUL`
+    /// becomes `\\.\`), so 1.4.6.2 itself would return `CON.wld`. The port
+    /// instead appends `_` via [`is_reserved_device_name`] so a reserved stem
+    /// is not the console device on Windows; the same rule is applied to
+    /// player stems (`player_path_in_dir`). Case-insensitive; `CON.txt`
+    /// already lost its dot. Deviation contract, not C# parity (c28794).
+    #[cfg(windows)]
     #[test]
     fn get_world_path_escapes_reserved_device_names() {
         let dir = player_path_scratch("world-device");
@@ -5308,6 +5343,23 @@ mod tests {
         // The suffix walk still applies after the guard.
         touch(&dir, "CON_.trwld");
         assert_eq!(file_name(&world_path_in_dir(&dir, "CON")), "CON_2.trwld");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Unix/Mono C# parity: no `\\.\` device guard fires, so a reserved
+    /// Windows stem keeps the verbatim vanilla file name (`CON.trwld`, not the
+    /// Windows-only `CON_.trwld` safety deviation; c28707/c28794).
+    #[cfg(not(windows))]
+    #[test]
+    fn get_world_path_keeps_reserved_device_names_verbatim_on_unix() {
+        let dir = player_path_scratch("world-device-unix");
+        for name in ["CON", "nul", "AUX", "PRN", "COM1", "lpt9", "COM0", "COM10", "Console"] {
+            assert_eq!(
+                file_name(&world_path_in_dir(&dir, name)),
+                format!("{name}.trwld"),
+                "{name}"
+            );
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -5634,14 +5686,14 @@ mod tests {
         assert!(old.manifest_json.is_empty());
     }
 
-    /// c3124/c3127 — the v23 tail's port-native shape and C#-style clamping:
-    /// out-of-range tree-top values clamp to 0..=255 instead of aborting the
-    /// whole world parse (the C# `TreeTopsInfo.Load` reads any int,
-    /// `TreeTopsInfo.cs:58-62`), and a payload with more than the 255 extra
-    /// spawn points the C# byte counter can carry (`ExtraSpawnPointManager.cs:
-    /// 451`) is refused by the writer.
+    /// c3124/c3127 — the v23 tail's port-native shape: tree-top values are
+    /// full `int32`s like `TreeTopsInfo` (`_variations` is `int[13]`, `Load`/
+    /// `Save` read/write any int unclamped, `TreeTopsInfo.cs:40-62`), so 300
+    /// and -5 round-trip unchanged (c28798-c28806), and a payload with more
+    /// than the 255 extra spawn points the C# byte counter can carry
+    /// (`ExtraSpawnPointManager.cs:451`) is refused by the writer.
     #[test]
-    fn c3124_c3127_tree_tops_clamp_and_extra_spawn_points_cap() {
+    fn c3124_c3127_tree_tops_round_trip_and_extra_spawn_points_cap() {
         let mut w = World::new("TreeTops".into(), 16, 12);
         w.tree_tops = [101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113];
         let mut buf = Vec::new();
@@ -5649,19 +5701,19 @@ mod tests {
         let pattern: Vec<u8> = w
             .tree_tops
             .iter()
-            .flat_map(|&v| (v as i32).to_le_bytes())
+            .flat_map(|&v| v.to_le_bytes())
             .collect();
         let at = buf
             .windows(pattern.len())
             .position(|b| b == pattern.as_slice())
             .expect("the port-native tree-top block");
-        // The C# accepts any int; the port stores u8, so 300 clamps to 255
-        // and -5 clamps to 0 (the old `u8::try_from` bailed the whole load).
+        // The C# accepts any int (`TreeTopsInfo.cs:58-62`); the field is
+        // `[i32; 13]`, so 300 and -5 come back unchanged.
         buf[at..at + 4].copy_from_slice(&300i32.to_le_bytes());
         buf[at + 4..at + 8].copy_from_slice(&(-5i32).to_le_bytes());
         let (back, _) = parse(&buf).unwrap();
-        assert_eq!(back.tree_tops[0], 255, "300 clamps to the u8 ceiling");
-        assert_eq!(back.tree_tops[1], 0, "-5 clamps to 0");
+        assert_eq!(back.tree_tops[0], 300, "C# keeps the full int32");
+        assert_eq!(back.tree_tops[1], -5, "negative int32 is preserved");
         assert_eq!(&back.tree_tops[2..], &w.tree_tops[2..]);
 
         let mut over = World::new("TooMany".into(), 16, 12);

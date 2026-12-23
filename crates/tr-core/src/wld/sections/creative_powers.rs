@@ -41,8 +41,9 @@
 //! quantity on load through `UpdateInfoFromSliderValueCache`
 //! (`ModifyTimeRate.UpdateInfoFromSliderValueCache:882-885` =
 //! `(int)Math.Round(Utils.Remap(cache, 0, 1, 1, 24))`, so cache 0.5 is **x12**
-//! and cache 1 is **x24**; the difficulty slider's is at `:1023-1035`). This
-//! codec writes and reads that f32 **verbatim**, exactly like the C#'s
+//! and cache 1 is **x24**; the difficulty slider's is at `:1023-1035`; the
+//! loaders are `ModifyTimeRate.Load:977-981` / `DifficultySliderPower.Load:1186-1190`).
+//! This codec writes and reads that f32 **verbatim**, exactly like the C#'s
 //! `Save`/`Load`: the state owner (`tr_app::creative::persistent_powers` /
 //! `apply_persistent`) emits the raw `_sliderCurrentValueCache` and derives
 //! the rate/strength on load, so the on-disk cache byte round-trips (the x12
@@ -139,14 +140,11 @@ fn difficulty_cache_from_strength(strength: f32) -> f32 {
     }
 }
 
-/// The wire cache → the ported value for the id's slider payload
-/// (`ModifyTimeRate.Load:977-981` / `DifficultySliderPower.Load:1186-1190`'s
-/// `UpdateInfoFromSliderValueCache` calls). The state owner applies it on
-/// load; the codec keeps the raw cache verbatim.
-
 /// The ported value → the wire cache (`ModifyTimeRate.Save:972` /
 /// `DifficultySliderPower.Save:1181`'s inverse: the cache whose
-/// `UpdateInfoFromSliderValueCache` reads back as the ported value).
+/// `UpdateInfoFromSliderValueCache` reads back as the ported value). Used by
+/// the state owner when a slider is written with a derived value only
+/// (`tr_app::creative::CreativePowers::set`) and by the join-sync fallback.
 pub fn slider_to_wire(id: u16, value: f32) -> f32 {
     match id {
         8 => remap(value, TIME_RATE_MIN, TIME_RATE_MAX, 0.0, 1.0),

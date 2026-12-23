@@ -20,7 +20,7 @@
 //! g65 lane/merger (this lane cannot touch other branches). The g65
 //! copy reads `DeathSnapshot::of`'s `old_vel: p.vel` STAND-IN (its own
 //! doc defers "the true last-sub-step velocity"), so its burst base is
-//! `live_vel × 0.2` — WRONG on the scale death (the C# `:28999-29000`
+//! `live_vel × 0.2` — WRONG on the scale death (the C# `:29370-29372`
 //! latches `oldVelocity = velocity` AFTER the ×5 kick; this module's
 //! hook reads the kicked value through the `scale <= 0` marker) and on
 //! every non-scale death with a stale sub-step capture. The d53
@@ -43,10 +43,10 @@
 //!
 //! Each arm first writes `velocity = oldVelocity * 0.2f`. On the SCALE
 //! death the C# latched `oldVelocity = velocity` AFTER the ×5 kick
-//! (`:28999-29000`), so the kicked velocity is the base; the
+//! (`:29370-29372`), so the kicked velocity is the base; the
 //! `scale <= 0` marker distinguishes it (only the style-60 arm decays
 //! the scale). Every other death path reads the sub-step-start capture
-//! (`:16766`). The 1042's dust velocity adds `base.velocity * 0.8f`
+//! (`:16776`). The 1042's dust velocity adds `base.velocity * 0.8f`
 //! (`:75595`) where the 358/406 add the full `base.velocity`
 //! (`:75511`/`:75554`).
 //!
@@ -72,20 +72,18 @@ use tr_core::particles::{Color, DustPool, SpawnCtx};
 use crate::projectile::{SHIMMER_GUN_STREAM, SLIME_GUN, WATER_GUN};
 
 /// The dying gun slot's snapshot — the fields the three Kill arms read.
-/// `scale_dead` marks the ×5-kick death (`:28999-29000`): the velocity
-/// base is the LIVE (kicked) velocity then, else `old_vel`.
+/// The caller has already selected the velocity base (`scale <= 0` → the
+/// ×5-kicked live velocity at `:29370-29372`, else the sub-step
+/// `oldVelocity` at `:16776`) and written the arm's
+/// `velocity = oldVelocity * 0.2f` result into `vel`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GunSplash {
     pub kind: u16,
     pub pos: Vec2,
     pub w: f32,
     pub h: f32,
-    /// The sub-step-start velocity capture (`Projectile.cs:16766`).
-    pub old_vel: Vec2,
-    /// The live velocity at death (the scale death's kicked value).
+    /// The live velocity at death, already `base * 0.2`.
     pub vel: Vec2,
-    /// `scale <= 0` — the style-60 scale decay's death marker.
-    pub scale_dead: bool,
 }
 
 /// The 1042's `Next(6)` palette (`:75601-75615`): 0 → (255,255,220),
@@ -206,10 +204,8 @@ mod tests {
             pos: Vec2::new(320.0, 384.0),
             w: 18.0,
             h: 18.0,
-            old_vel: Vec2::new(4.0, 0.0),
             // The hook's `velocity = oldVelocity * 0.2` result.
             vel: Vec2::new(0.8, 0.0),
-            scale_dead: false,
         }
     }
 
@@ -360,7 +356,6 @@ mod tests {
         let mut s = splash(SLIME_GUN);
         s.w = 14.0;
         s.h = 14.0;
-        s.scale_dead = true;
         // The ×5 kick on (2,0) → (10,0), then the arm's ×0.2 → (2,0).
         s.vel = Vec2::new(2.0, 0.0);
         drain_one(&s, &mut dust, &mut rng, &c, &world);

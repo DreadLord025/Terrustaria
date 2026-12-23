@@ -2200,14 +2200,14 @@ pub(crate) fn npc_add_height(n: &Npc) -> f32 {
     shift * n.scale
 }
 
-/// `Main.cs:23048-23090`'s `halfSize` overrides. The C# starts from
+/// `Main.cs:23489-23539`'s `halfSize` overrides. The C# starts from
 /// `halfSize = (Width/2, Height/frameCount/2)` and only the Y is
 /// overridden here (the Eye/Twins arm additionally sets X=55, which equals
 /// this sheet's frame centre); the returned value is in SOURCE pixels (the
 /// draw's `origin`), or `None` when the C# keeps the frame-centre default.
 fn boss_half_size(kind: NpcKind, frame_h: f32) -> Option<f32> {
     match kind {
-        // `:23052-23059` - the Eye of the Cthulhu / the Twins halfSize = (55, 107).
+        // `:23491-23499` - the Eye of the Cthulhu / the Twins halfSize = (55, 107).
         NpcKind::EyeOfCthulhu | NpcKind::Retinazer | NpcKind::Spazmatism => Some(107.0),
         // `:23083-23086` - the Plantera head's absolute 77.
         NpcKind::Plantera => Some(77.0),
@@ -2284,18 +2284,14 @@ fn npc_rotation_origin(n: &Npc, frame_h: f32, size: [f32; 2]) -> [f32; 2] {
     [size[0] * 0.5, half_y]
 }
 
-/// `Main.cs:22991-23115`'s `num45` / `num46` / `num47` terms for the
-/// generic NPC draw. `num47` starts at [`npc_add_height`], the `:22997`
+/// `Main.cs:23431-23560`'s `num45` / `num46` / `num47` terms for the
+/// generic NPC draw. `num47` starts at [`npc_add_height`], the `:23433`
 /// chain overwrites it or adds `num46` for a dozen ids, and the
-/// `:23048` switch adds the last few. Only the ids the port models are
+/// `:23489` switch adds the last few. Only the ids the port models are
 /// listed; the rest of the switch (the DD2 support ring effects, the
 /// `469`/`357`/`467` ids) has no port kind. The Water Bolt Mimic's
-/// `case 694` Y terms ride here (W4-c3); its `num45` X term rides
-/// [`npc_anchor_nudge_x`] (the `:25511` X anchor).
-/// `694`-only offsets, the `469`/`467` ids) has no port kind.
-/// `469`/`357`/`467` ids) has no port kind. The `694` Water Bolt Mimic's
-/// `num45`/`num46` terms (`:23096-23113`) ride the c3 keeper at merge
-/// (research/343 §1 — d43's 694 variant retires onto c3's).
+/// `case 694` Y terms ride here (`:23540-23556`, W4-c3); its `num45` X term
+/// rides [`npc_anchor_nudge_x`] (the `:26088` X anchor).
 pub(crate) fn npc_anchor_nudge(n: &Npc) -> f32 {
     use NpcKind::*;
     let mut num46 = 0.0;
@@ -5136,19 +5132,19 @@ fn player_draw_layers_with_shadow(
     let rgb4 = |c: [u8; 4]| [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0];
     // `PlayerDrawSet.cs:342/428-429`: `Position += (MountXOffset*direction, 0)`
     // then `Position.Y -= HeightOffsetVisual` (= `Mount.PlayerOffset`). The
-    // body top-left absorbs both, plus the `heightBoost` the boosted hitbox
-    // adds (`Position.Y + height − bodyFrame.Height + 4`).
-    let (mount_boost, mount_player_offset, mount_visual_x) = if player.mount.is_active() {
+    // body top-left uses the live hitbox height (`Position.Y + height −
+    // bodyFrame.Height + 4`, `PlayerDrawHeadLayers.cs:353`), not the mount's
+    // `heightBoost` (the transformation mounts shrink the hitbox).
+    let (mount_player_offset, mount_visual_x) = if player.mount.is_active() {
         let d = player.mount.data();
         (
-            d.map_or(0, |d| d.height_boost) as f32,
             player.mount.player_offset() as f32,
             d.map_or(0.0, |d| {
                 super::player_layers::mount_visual_offset_x(d.id, player.facing as f32)
             }),
         )
     } else {
-        (0.0, 0.0, 0.0)
+        (0.0, 0.0)
     };
     // F-2 — `PlayerDrawSet.cs:441-453`: the light samples are taken at
     // `Position.Y + Size.Y * (0.25/0.5/0.75)`. `Position` is the hitbox
@@ -5227,14 +5223,19 @@ fn player_draw_layers_with_shadow(
     let state = PlayerCompositeState {
         origin: [
             player.x - 10.0 + seat_pos_offset[0] + sleep_pos_offset[0] + mount_visual_x,
-            player.y - 10.0 + seat_pos_offset[1] + sleep_pos_offset[1] + mount_boost
-                - mount_player_offset,
+            // `PlayerDrawHeadLayers.cs:353`: `Position.Y + drawPlayer.height -
+            // bodyFrame.Height + 4` = `Position.Y + player.height - 52` with
+            // the LIVE hitbox height (the mount's `heightBoost` is already
+            // folded into `player.height`; transformation mounts shrink it).
+            player.y + seat_pos_offset[1] + sleep_pos_offset[1] - mount_player_offset
+                + (player.height - 52.0),
         ],
         leg_frame: player.leg_frame,
         body_frame: player.body_frame,
         facing: player.facing as f32,
-        // The port does not model the Gravitation Flips' `gravDir`.
-        grav_dir: 1.0,
+        // `Player.gravDir` (`Player.cs:1940`): threaded from the sim like
+        // `PlayerDrawLayers.cs:4196` (`gravDir == -1` flips vertically).
+        grav_dir: player.grav_dir,
         // `LegacyPlayerRenderer` receives the player at
         // `position + (0, gfxOffY)` (`LegacyPlayerRenderer.cs:457,468`).
         gfx_off_y: player.gfx_off_y,
@@ -5298,12 +5299,11 @@ fn player_draw_layers_with_shadow(
         light_head_bright,
         light_eyebrella,
         female: !player.male(),
-        // `PlayerDrawSet.cs:1759`: `(merman || forceMerman) && !hideMerman`
-        // tilts the head.
-        head_rotation: if (player.merman || player.force_merman)
-            && !player.hide_merman
-            && !player.dead
-        {
+        // `PlayerDrawSet.cs:1759-1774`: `(merman || forceMerman) && !hideMerman`
+        // tilts the head; `!dead` only guards the else-clear, so a dead merman
+        // keeps the velocity tilt (the port has no persistent `headRotation`
+        // field, so the stateless fallback for the else arm is 0.0).
+        head_rotation: if (player.merman || player.force_merman) && !player.hide_merman {
             (player.vy * player.facing as f32 * 0.1).clamp(-0.3, 0.3)
         } else {
             0.0
@@ -5315,6 +5315,10 @@ fn player_draw_layers_with_shadow(
             .map_or(false, |d| d.no_wet),
         just_dropped_an_item: player.just_dropped_an_item,
         can_visually_hold: player.frame_inputs.can_visually_hold,
+        // `PlayerDrawSet.cs:386-391`: `PackShader(drawPlayer.hairDye,
+        // HairShader)` — the LOCAL hair-shader index (0 = none). The
+        // `head == 0` routing to the armor head dye `cHead`
+        // (`PlayerDrawHelper.cs:38-42`) happens in `apply_dye`.
         hair_dye: player.hair_dye as u32,
         // `Player.skinDyePacked` is never assigned in the decompile.
         skin_dye: 0,
@@ -6932,7 +6936,7 @@ pub(crate) fn draw_npc_health_bars(
         // smooths its position 49:50 in `Main.destroyerHB`; this pass carries
         // both (the player centre and the `Cell` anchor) from the draw
         // driver.
-        if matches!(n.kind.cs_id(), 134..=136) {
+        if matches!(crate::npc::wire_net_id(n.kind), 134..=136) {
             if destroyer_bar_done {
                 continue;
             }
@@ -6944,7 +6948,7 @@ pub(crate) fn draw_npc_health_bars(
             let mut num4 = 999_999.0f32;
             let mut best: Option<Vec2> = None;
             for c in npcs.iter().filter(|c| {
-                c.hp > 0 && matches!(c.kind.cs_id(), 134..=136)
+                c.hp > 0 && matches!(crate::npc::wire_net_id(c.kind), 134..=136)
             }) {
                 let (cw, ch) = c.size();
                 let ccx = c.x + cw * 0.5;
@@ -6979,7 +6983,7 @@ pub(crate) fn draw_npc_health_bars(
             // the port resolves the 134 head slot directly.
             let head = npcs
                 .iter()
-                .find(|c| c.kind.cs_id() == 134 && c.hp > 0);
+                .find(|c| crate::npc::wire_net_id(c.kind) == 134 && c.hp > 0);
             let life = head.map_or(n.hp, |c| c.hp);
             let max_life = head.map_or(n.max_hp, |c| c.max_hp);
             let scale = 1.5;
@@ -7034,7 +7038,7 @@ pub(crate) fn draw_npc_health_bars(
             }
             continue;
         }
-        let (wx, wy) = if let Some(tail_id) = worm_health_bar_tail(n.kind.cs_id()) {
+        let (wx, wy) = if let Some(tail_id) = worm_health_bar_tail(crate::npc::wire_net_id(n.kind) as u16) {
             let (vx, vy) = worm_health_bar_anchor(n, npcs, idx, tail_id);
             // `Main.cs:47372-47373`: `vector = (head.position + tail.position)
             // / 2f`, then `DrawHealthBar(vector.X + head.width/2, vector.Y +
@@ -7147,7 +7151,7 @@ fn worm_health_bar_anchor(head: &Npc, npcs: &[Npc], from: usize, tail_id: u16) -
     let tail = npcs
         .iter()
         .skip(from + 1)
-        .find(|c| c.hp > 0 && c.kind.cs_id() == tail_id)
+        .find(|c| c.hp > 0 && crate::npc::wire_net_id(c.kind) as u16 == tail_id)
         .unwrap_or(head);
     ((head.x + tail.x) * 0.5, (head.y + tail.y) * 0.5)
 }
@@ -7192,7 +7196,7 @@ fn npc_shows_health_bar_expert(n: &Npc, expert: bool) -> bool {
     // `Main.cs:46032-46068`: the worm/wyvern segment skip list (the segment
     // would otherwise carry a floating bar over the body).
     if matches!(
-        n.kind.cs_id(),
+        crate::npc::wire_net_id(n.kind),
         8 | 9
             | 11
             | 12
@@ -7302,6 +7306,9 @@ fn npc_health_bar_scale(kind: NpcKind) -> f32 {
 pub(crate) struct EmpressDrawCtx {
     pub day_time: bool,
     pub remix_world: bool,
+    /// `Main.getGoodWorld` (`SeedFlags::FOR_THE_WORTHY`): the Slime (1)
+    /// `GetAlpha` `ai[1] == 8` self-colour arm (`NPC.cs:94719-94722`).
+    pub good_world: bool,
     pub empress_rage_mode: bool,
     /// `Main.worldSurface` in TILES (the gate multiplies by 16).
     pub world_surface: f64,
@@ -8485,30 +8492,32 @@ fn draw_npc_slime_item(
 
 /// F533 c2112 (a16-202) — `Main.cs:25832-25835` (`case 662`): the Pirate
 /// Ghost's pulsing `num221 = 4 + 2cos(2π*GlobalTimeWrappedHourly)` and the
-/// cyan glow `Color.Cyan * (num221 / 12) * 0.4` with `A /= 4`. The port
-/// keeps the channels as floats (`g` on G/B, `g / 4` on A) instead of the
-/// C# byte truncations.
+/// cyan glow `Color.Cyan * (num221 / 12) * 0.4` with `A /= 4`. XNA's
+/// `Color * float` truncates each channel to a byte on EVERY multiply and
+/// `A /= 4` is byte integer division: `g1 = (byte)(255 * num221/12)`,
+/// `gb = (byte)(g1 * 0.4)`, `A = gb / 4` (t=0 -> 50, 12; t=0.5 -> 16, 4).
 fn pirate_ghost_glow(anim_time: f32) -> (f32, [f32; 4]) {
     let global = anim_time % 3600.0;
     let num221 = 4.0 + 2.0 * (std::f32::consts::TAU * global).cos();
-    let g = (num221 / 12.0) * 0.4;
-    (num221, [0.0, g, g, g * 0.25])
+    let g1 = (255.0 * (num221 / 12.0)) as u8;
+    let gb = (g1 as f32 * 0.4) as u8;
+    let gf = gb as f32 / 255.0;
+    (num221, [0.0, gf, gf, (gb / 4) as f32 / 255.0])
 }
 
-/// F533 c2114 (a16-105) — `NPC.cs:94714-94717`: the Slime (type 1)
+/// F533 c2114 (a16-105) — `NPC.cs:94714-94722`: the Slime (type 1)
 /// `GetAlpha` self-colour arms: `ai[1]` in {364, 1104, 365, 1105, 366,
-/// 1106} return `this.color` unfaded/unlit. The `ai[1] == 8 &&
-/// Main.getGoodWorld` arm (`:94718-94721`) needs the world flag, which is
-/// not threaded into the NPC draw (`EmpressDrawCtx` carries only the
-/// empress/expert inputs) — cross-file follow-up.
-fn slime_returns_own_color(n: &Npc) -> bool {
+/// 1106} return `this.color` unfaded/unlit, and `ai[1] == 8` does the same
+/// on a `Main.getGoodWorld` (For the Worthy) world.
+fn slime_returns_own_color(n: &Npc, good_world: bool) -> bool {
     n.kind == NpcKind::Slime
         && (n.ai[1] == 364.0
             || n.ai[1] == 1104.0
             || n.ai[1] == 365.0
             || n.ai[1] == 1105.0
             || n.ai[1] == 366.0
-            || n.ai[1] == 1106.0)
+            || n.ai[1] == 1106.0
+            || (n.ai[1] == 8.0 && good_world))
 }
 
 /// F533 c2114 (a16-105) — `NPC.cs:94714-94717` (`return this.color`)
@@ -12094,7 +12103,7 @@ pub(crate) fn draw_npcs(
             } else {
                 n.color
             };
-            if slime_returns_own_color(n) {
+            if slime_returns_own_color(n, empress_ctx.map_or(false, |e| e.good_world)) {
                 // F533 c2114 (a16-105) - `NPC.cs:94714-94717`: `GetAlpha`
                 // returns `this.color` unfaded/unlit; the generic
                 // `GetColor` overlay pass still composes on top.
@@ -12427,7 +12436,7 @@ pub(crate) fn draw_npcs(
         // (`:94700-94930`) and draws that bypass `GetAlpha` are exempt.
         let shimmer_fade = (1.0 - n.shimmer_transparency).max(0.0);
         let shimmer_exempt = if n.kind == NpcKind::Slime {
-            slime_returns_own_color(n)
+            slime_returns_own_color(n, empress_ctx.map_or(false, |e| e.good_world))
         } else if matches!(n.kind, NpcKind::IceSlime | NpcKind::SpikedIceSlime) {
             n.ai[1] == 1103.0 || n.ai[1] == 593.0
         } else {
@@ -18051,13 +18060,14 @@ mod f533_tests {
 
         let (n0, col0) = pirate_ghost_glow(0.0);
         assert!((n0 - 6.0).abs() < 1e-6);
-        assert!((col0[1] - 0.2).abs() < 1e-6);
-        assert!((col0[3] - 0.05).abs() < 1e-6);
+        assert!((col0[1] - 50.0 / 255.0).abs() < 1e-6);
+        assert!((col0[3] - 12.0 / 255.0).abs() < 1e-6);
         // `GlobalTimeWrappedHourly` is in seconds (`% 3600`), so the cosine
         // period is one second: 0.5 s is the trough (`4 + 2*cos(pi) = 2`).
         let (n_half, col_half) = pirate_ghost_glow(0.5);
         assert!((n_half - 2.0).abs() < 1e-4);
-        assert!((col_half[1] - (2.0 / 12.0 * 0.4)).abs() < 1e-5);
+        assert!((col_half[1] - 16.0 / 255.0).abs() < 1e-5);
+        assert!((col_half[3] - 4.0 / 255.0).abs() < 1e-5);
         let (n_wrap, _) = pirate_ghost_glow(3600.0);
         assert!((n_wrap - 6.0).abs() < 1e-4, "GlobalTimeWrappedHourly wrap");
 
@@ -18071,26 +18081,31 @@ mod f533_tests {
         }
     }
 
-    /// F533 c2114 (a16-105): `NPC.cs:94714-94721` — the Slime (type 1)
-    /// GetAlpha self-colour `ai[1]` arms (the good-world `ai[1] == 8` arm is
-    /// partial) and the two-pass tint composition.
+    /// F533 c2114 (a16-105): `NPC.cs:94714-94722` — the Slime (type 1)
+    /// GetAlpha self-colour `ai[1]` arms (including the `ai[1] == 8` +
+    /// `Main.getGoodWorld` arm) and the two-pass tint composition.
     #[test]
     fn c2114_slime_self_color_arms() {
         let mut n = Npc::new(NpcKind::Slime, 100.0, 100.0, 1, 0.0);
         for v in [364.0f32, 1104.0, 365.0, 1105.0, 366.0, 1106.0] {
             n.ai[1] = v;
-            assert!(slime_returns_own_color(&n), "ai[1] {v}");
+            assert!(slime_returns_own_color(&n, false), "ai[1] {v}");
+            assert!(slime_returns_own_color(&n, true), "ai[1] {v} good world");
         }
         n.ai[1] = 8.0;
         assert!(
-            !slime_returns_own_color(&n),
-            "the ai[1] == 8 arm needs Main.getGoodWorld (cross-file partial)"
+            slime_returns_own_color(&n, true),
+            "ai[1] == 8 + Main.getGoodWorld returns this.color"
+        );
+        assert!(
+            !slime_returns_own_color(&n, false),
+            "ai[1] == 8 without getGoodWorld"
         );
         n.ai[1] = 0.0;
-        assert!(!slime_returns_own_color(&n));
+        assert!(!slime_returns_own_color(&n, true));
         let mut m = Npc::new(NpcKind::MagmaSnail, 100.0, 100.0, 1, 0.0);
         m.ai[1] = 364.0;
-        assert!(!slime_returns_own_color(&m), "type 1 only");
+        assert!(!slime_returns_own_color(&m, true), "type 1 only");
 
         let k = [0u8, 80, 255, 100];
         let light = [0.5f32, 0.25, 1.0];

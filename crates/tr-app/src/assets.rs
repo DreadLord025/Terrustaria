@@ -1834,6 +1834,8 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Inventory_Back4",
         "Inventory_Back6",
         "Inventory_Back7",
+        // `ItemSlot.cs:2174-2180`: equipment / display-doll frame (23/24/26/38/39).
+        "Inventory_Back8",
         "Inventory_Back12",
         "Trash",
         // `TextureAssets.Cd` (`Images/CoolDown`) already rides the K1-13 row

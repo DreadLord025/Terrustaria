@@ -15,8 +15,8 @@
 //! (leaf + mushroom-light gates) and `emit_liquid_drops_area` (drip gate) both
 //! take that one stream (c20045-c20057). The per-frame `FastRandom leaf_rng`
 //! stays only for the other tile-draw rolls in `render/tiles.rs`. Separately,
-//! the `Main.rand`
-//! draws (`EmitTreeLeaves`' hallowed `Next(0, 28)` at `TileDrawing.cs:8038` and
+//! the `Main.rand` draws (`EmitTreeLeaves`' hallowed `Next(0, 28)` at
+//! `TileDrawing.cs:8038` and
 //! every `NewGore` internal roll) ride the injected `UnifiedRandom main_rand` —
 //! two streams, kept separate (the W4-d60 census precedent).
 use crate::assets;

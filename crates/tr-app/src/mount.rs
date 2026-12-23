@@ -2847,23 +2847,13 @@ impl MountState {
             }
             17 => {
                 // `Mount.cs:4622-4673` — `UpdateFrame_GolfCart`: the idle
-                // exhaust `_frameExtra` ramp (`:4624-4666`). F016 c0791
-                // PARTIAL: the tail (`:4667-4672`) — two
-                // `EmitGolfCartWheelDust` calls while `state` is not
-                // 2/0/3/4 (each gated `Main.rand.Next(5) == 0`, then
-                // `WorldGen.InWorld(p, 10)`, solid-tile probe,
-                // `KillTile_GetTileDustAmount` capped at 1 and
-                // `KillTile_MakeTileDust` with the `(-direction,
-                // -gravDir)` kick + 0.2/0.8/0.8 scaling, `:4718-4748`) and
-                // `EmitGolfCartlight` every tick (`:4672`; 5 rays of
-                // `PlotTileLine(..., CastLightOpen_StopForSolids_ScaleWithDistance)`
-                // from `Bottom + (direction*40, -20)`, v3_1 = (0.7,0.7,0.7),
-                // f_1 = 12.5, `:4693-4711`) — is BLOCKED cross-file: needs
-                // the World/dust/RNG (a new `mount_dust.rs`
-                // `MountDustRequest` variant + drain arm, queued from
-                // `frame_extras`' kind-17 arm) and the light sink. The
-                // delegate half already exists:
-                // `tile_lights::cast_light_open_stop_scale`.
+                // exhaust `_frameExtra` ramp (`:4624-4666`). The tail
+                // (`:4667-4672`) — two `EmitGolfCartWheelDust` calls while
+                // `state` is not 2/0/3/4 (`:4718-4748`; queued as
+                // `MountDustRequest::GolfCartWheelDust` from `frame_extras`'
+                // kind-17 arm) and the every-tick `EmitGolfCartlight`
+                // (`:4672`/`:4693-4711`, `player_lights::golf_cart_lights`) —
+                // is wired.
                 if state != FRAME_IN_AIR {
                     if self.frame_extra_counter != 0.0 || self.frame_extra != 0 {
                         if self.frame_extra_counter == -1.0 {
@@ -2905,10 +2895,9 @@ impl MountState {
                 }
                 // `Mount.cs:3738-3745` also writes
                 // `fullRotation = velocity.Y * 0.05 * sign(direction)` and
-                // `fullRotationOrigin = (width/2, height/2)` — needs
-                // `Player.direction`/`width`/`height`/`fullRotation`, so it
-                // stays cross-file (player.rs `mount_update_frame`),
-                // F177 c0792 PARTIAL.
+                // `fullRotationOrigin = (width/2, height/2)` — applied in
+                // player.rs `mount_update_frame` (needs
+                // `Player.direction`/`width`/`height`/`fullRotation`).
             }
             9 => {
                 // `:3763-3778` — the Scutlix idle turret band.

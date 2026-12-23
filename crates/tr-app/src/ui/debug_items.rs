@@ -111,16 +111,27 @@ pub fn command_compare(a_order: i32, b_order: i32) -> std::cmp::Ordering {
 
 /// `UIDebugLoadoutItem.CompareTo` (`:26-29`): `this.Name.CompareTo(other.Name)`.
 /// `string.CompareTo` uses `CultureInfo.CurrentCulture.CompareInfo.Compare`
-/// (`CompareOptions.None`) — culture-sensitive collation, case- and
-/// accent-aware, so e.g. `"alpha"` sorts before `"Beta"` where a byte order
-/// puts `"Beta"` first. The port compares ordinal (byte) order instead: std has
-/// no locale collation and the port carries no ICU/collation dependency, so
-/// this is a deliberate deviation. The names are loadout JSON file stems from
-/// the user's `Loadouts` directory (`new FileInfo(path).Name.Replace(".json", "")`,
-/// `UIDebugLoadoutsList.cs:140`), so mixed-case or accented names can order
-/// differently; the `/loadouts` debug screen is developer-only.
+/// (`CompareOptions.None`) — case-insensitive primary collation with case as the
+/// tertiary tie-break (`"alpha"` before `"Beta"`, `"arena"` before `"BossArena"`,
+/// and lowercase before uppercase on an otherwise equal name:
+/// `"bossarena"` before `"BossArena"`). The port approximates that with a
+/// Unicode lowercase primary key and a lowercase-first case tie-break (no
+/// accent-weight table / ICU dependency); the `/loadouts` debug screen is
+/// developer-only.
 pub fn loadout_compare(a_name: &str, b_name: &str) -> std::cmp::Ordering {
-    a_name.cmp(b_name)
+    a_name
+        .to_lowercase()
+        .cmp(&b_name.to_lowercase())
+        .then_with(|| {
+            a_name
+                .chars()
+                .zip(b_name.chars())
+                .find(|(ca, cb)| ca != cb && ca.to_lowercase().eq(cb.to_lowercase()))
+                .map_or(std::cmp::Ordering::Equal, |(ca, cb)| {
+                    ca.is_uppercase().cmp(&cb.is_uppercase())
+                })
+        })
+        .then_with(|| a_name.cmp(b_name))
 }
 
 /// `UIDebugLoadoutItem.LeftClick`'s chat line (`:147`): `"Loadout " + Name +
@@ -197,6 +208,13 @@ mod tests {
         assert_eq!(LOADOUT_CHAT_COLOR, [250, 250, 0, 255]);
         assert_eq!(command_compare(1, 2), std::cmp::Ordering::Less);
         assert_eq!(loadout_compare("a", "b"), std::cmp::Ordering::Less);
+        // `string.CompareTo` (CurrentCulture): case-insensitive primary, then
+        // lowercase-before-uppercase case tie-break.
+        assert_eq!(loadout_compare("arena", "BossArena"), std::cmp::Ordering::Less);
+        assert_eq!(loadout_compare("alpha", "Beta"), std::cmp::Ordering::Less);
+        assert_eq!(loadout_compare("bossarena", "BossArena"), std::cmp::Ordering::Less);
+        assert_eq!(loadout_compare("BossArena", "bossarena"), std::cmp::Ordering::Greater);
+        assert_eq!(loadout_compare("Same", "Same"), std::cmp::Ordering::Equal);
     }
 
     /// The hover/rest swap (`:87-104` / `:126-141`), incl. the ×0.2 rest pair.

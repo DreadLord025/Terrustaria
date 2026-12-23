@@ -1044,10 +1044,11 @@ impl WireText {
     pub fn resolve(&self) -> String {
         match self {
             Self::Literal(s) => s.clone(),
-            Self::Formattable { template, subs } => tr_core::localization::format_net(
+            Self::Formattable { template, subs } => tr_core::localization::format_net_strict(
                 template,
                 &subs.iter().map(WireText::resolve).collect::<Vec<_>>(),
-            ),
+            )
+            .unwrap_or_default(),
             Self::Key { key, subs } => crate::lang::text_args(
                 key,
                 &subs.iter().map(WireText::resolve).collect::<Vec<_>>(),

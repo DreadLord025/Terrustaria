@@ -273,6 +273,9 @@ class Gen:
             return None
         parsed = []
         for kind, sub in chains:
+            sub, hidden = split_hide(sub)
+            if hidden:
+                kind += "_hidden"
             sub_rust = self.parse_rule(sub, where, locals_)
             if sub_rust is None:
                 # the chain fires a skipped rule: the base stays alone
@@ -620,6 +623,9 @@ class Gen:
         root-returning `chain_on_*` builders."""
         parsed = []
         for kind, sub in chains:
+            sub, hidden = split_hide(sub)
+            if hidden:
+                kind += "_hidden"
             sub_rust = self.parse_rule(sub, where, locals_)
             if sub_rust is None:
                 self.warn(f"{where}: chain {kind} skipped ({sub[:60]})")
@@ -693,6 +699,9 @@ class Gen:
     def _apply_boss_chains(self, root, chains, where, locals_):
         cur = root
         for kind, sub in chains:
+            sub, hidden = split_hide(sub)
+            if hidden:
+                kind += "_hidden"
             sub_r = build_rule(self, sub, where, locals_)
             if sub_r is None:
                 self.warn(f"{where}: chain {kind} skipped ({sub[:60]})")
@@ -821,6 +830,9 @@ CHAIN_FN = {
     "success": "chain_on_success",
     "failed_roll": "chain_on_failed_roll",
     "failed_conditions": "chain_on_failed_conditions",
+    "success_hidden": "chain_on_success_hidden",
+    "failed_roll_hidden": "chain_on_failed_roll_hidden",
+    "failed_conditions_hidden": "chain_on_failed_conditions_hidden",
 }
 
 # The C# `DropOneByOne.Parameters` field -> the port's `DropOneByOneParams`
@@ -903,7 +915,10 @@ def build_rule(g, expr, where, locals_):
         base = Rule(rust)
         cur = base
     for kind, sub in chains:
-        sub_r = build_rule(g, strip_hide(sub), where, locals_)
+        sub, hidden = split_hide(sub)
+        if hidden:
+            kind += "_hidden"
+        sub_r = build_rule(g, sub, where, locals_)
         if sub_r is None:
             g.warn(f"{where}: chain {kind} skipped ({sub[:60]})")
             continue
@@ -912,11 +927,14 @@ def build_rule(g, expr, where, locals_):
     return base
 
 
-def strip_hide(sub_args):
-    """Drop the `hideLootReport: true` named arg (the port's ChainRule does
-    not model it — ANALYSIS 'drop-rate report'); keep the rule expression."""
-    parts = [p for p in split_args(sub_args) if not p.startswith("hideLootReport")]
-    return ", ".join(parts)
+def split_hide(sub_args):
+    """Split the `hideLootReport: true` named arg off a chain sub-rule:
+    returns (rule_expr, hidden). The port's ChainRule models it
+    (`Chains.cs:26,52,78` skip hidden chains in `ReportDroprates`)."""
+    parts = split_args(sub_args)
+    hidden = any(p.replace(" ", "").startswith("hideLootReport:true") for p in parts)
+    parts = [p for p in parts if not p.startswith("hideLootReport")]
+    return ", ".join(parts), hidden
 
 
 def process_stream(g, statements, gen, locals_, src=None, boss_scope=False):
@@ -1058,7 +1076,10 @@ def handle_boss_local(g, st, gen, locals_, src):
             return False
         cur = locals_[m.group(1)]
         for kind, sub in chains:
-            sub_r = build_rule(g, strip_hide(sub), st[:70], locals_)
+            sub, hidden = split_hide(sub)
+            if hidden:
+                kind += "_hidden"
+            sub_r = build_rule(g, sub, st[:70], locals_)
             if sub_r is None:
                 g.warn(f"{st[:70]}: chain {kind} skipped")
                 continue
@@ -1098,7 +1119,8 @@ def main():
         "    normalvs_expert_one_from_options, normalvs_expert_one_from_options_not_scaling_with_luck,",
         "    not_scaling_with_luck, one_from_options, one_from_options_not_scaling_with_luck,",
         "    scaling_with_only_bad_luck, status_immunity_item, with_rerolls, Cond,",
-        "    chain_on_failed_conditions, chain_on_failed_roll, chain_on_success, CommonDrop,",
+        "    chain_on_failed_conditions, chain_on_failed_conditions_hidden, chain_on_failed_roll,",
+        "    chain_on_failed_roll_hidden, chain_on_success, chain_on_success_hidden, CommonDrop,",
         "    DropBasedOnExpertMode, DropBasedOnMasterMode, DropOneByOne, DropOneByOneParams,",
         "    FromOptionsWithoutRepeatsDropRule,",
         "    ItemDropDatabase, ItemDropWithCondition, MechBossSpawnersDropRule, NamedNPC,",

@@ -1,35 +1,35 @@
 //! W4-d30 (aiStyle-65) — the butterfly family, `NPC.AI`'s
 //! `else if (this.aiStyle == 65) { this.AI_065_Butterflies(); }` dispatch
-//! (`NPC.cs:34249-34252`) + the whole `AI_065_Butterflies` method
-//! (`NPC.cs:44896-45119`), ported 1:1 as a PURE velocity machine
+//! (`NPC.cs:34607-34610`) + the whole `AI_065_Butterflies` method
+//! (`NPC.cs:45416-45673`), ported 1:1 as a PURE velocity machine
 //! (code-only mode: no compiler/tests were run on this branch; the
 //! witness tests below are written, not executed).
 //!
 //! ## Census (every `this.aiStyle = 65;` row in `NPC.cs`)
 //!
 //! Four kinds, all `SetDefaults`-verified:
-//! * **Butterfly 356** (`NPCID.Butterfly`, `ID/NPCID.cs:11389`; row
-//!   `NPC.cs:13531-13544`) — 10×10, damage 0, defense 0, lifeMax 5,
+//! * **Butterfly 356** (`NPCID.Butterfly`, `ID/NPCID.cs:11783`; row
+//!   `NPC.cs:13571-13584`) — 10×10, damage 0, defense 0, lifeMax 5,
 //!   npcSlots 0.25, `noGravity`, catchItem 1994 (the per-tick colour
 //!   re-derive below shifts it 1994..2001).
-//! * **GoldButterfly 444** (`ID/NPCID.cs:11561`; row `:14275-14289`) —
+//! * **GoldButterfly 444** (`ID/NPCID.cs:11955`; row `:14315-14329`) —
 //!   the same zero-stat 10×10 row, catchItem 2891, rarity 3.
-//! * **HellButterfly 653** (`ID/NPCID.cs:11983`; row `:17250-17264`) —
+//! * **HellButterfly 653** (`ID/NPCID.cs:12377`; row `:17294-17308`) —
 //!   10×10, `lavaImmune`, catchItem 4845 (lava bait). The ember glow +
 //!   the 1/60 dust tail are 653-only.
-//! * **EmpressButterfly 661** (`ID/NPCID.cs:11999`; row `:17351-17366`)
+//! * **EmpressButterfly 661** (`ID/NPCID.cs:12393`; row `:17395-17410`)
 //!   — 10×10, `lavaImmune`, catchItem 4961, rarity 4. The Prismatic
 //!   Lacewing: the rainbow glow + the fade/despawn machine are 661-only;
 //!   its death spawns the Empress of Light (the `DoDeathEvents` case 661,
-//!   `NPC.cs:79493-79503` — the boss-spawn seam, NOT this arm).
+//!   `NPC.cs:80450-80460` — the boss-spawn seam, NOT this arm).
 //!
 //! NOT the projectile aiStyle 65 — that is the Sharknado Bolt 385
-//! (`Projectile.cs:29535+`, ported as `projectile.rs::ai_sharknado_bolt`,
+//! (`Projectile.cs:29947+`, ported as `projectile.rs::ai_sharknado_bolt`,
 //! W-9), a different dispatch.
 //!
 //! ## The machine (C# order)
 //!
-//! 1. `:44900-44955` — type 661 ONLY: the rainbow `AddLight(Center, …)`,
+//! 1. `:45420-45476` — type 661 ONLY: the rainbow `AddLight(Center, …)`,
 //!    the fade counter `ai[2]` (clamped 0..num4, num4 = 50, or 60 when
 //!    the target is a live player OUTSIDE the Hallow on a non-remix
 //!    world — that case also forces the rise), the `ai[2] >= 60`
@@ -38,29 +38,29 @@
 //!    ai2 <= num4/2, falling to 0 at ai2 = 60), the 1/5-gated type-267
 //!    shimmer dust + its half-scale clone, and
 //!    `dontTakeDamage = ai[2] >= num4/2`.
-//! 2. `:44956-45014` — `Main.netMode != 1` folds true (single-player):
+//! 2. `:45477-45566` — `Main.netMode != 1` folds true (single-player):
 //!    the one-time colour roll `ai[2]` (non-661, `Next(100)` ladder),
 //!    the one-time scale latch `ai[3]` (`Next(75,111)*0.01f`), the
 //!    `localAI[0]--` rearm timer; on expiry `Next(90,240)` +
 //!    `TargetClosest()` + the FAR (>700 px, `localAI[3]` unset) speed
 //!    ladder / NEAR wander quad, `netUpdate = true`.
-//! 3. `:45015-45018` — `scale = ai[3]`; the 1/60 blend toward the aim.
-//! 4. `:45019-45057` — the tile bounces: falling → the 3-tile down-scan
+//! 3. `:45567-45570` — `scale = ai[3]`; the 1/60 blend toward the aim.
+//! 4. `:45571-45609` — the tile bounces: falling → the 3-tile down-scan
 //!    (solid OR liquid flips the aim and damps ×0.9 INSIDE the loop,
 //!    once per blocking tile); rising → the 30-tile down-scan for ANY
 //!    solid, and only when none is found the single flip + damp.
-//! 5. `:45058-45088` — the threat flee on a 15-tick cooldown (661: 10):
+//! 5. `:45610-45642` — the threat flee on a 15-tick cooldown (661: 10):
 //!    the slot-order scan of hostile NPCs within 100 px of the centre
 //!    (`Hitbox.Distance`), the averaged `DirectionFrom` push ×2, the
 //!    16-speed `SafeNormalize` cap.
-//! 6. `:45089-45103` — the `collideX` bounce (aim away from the
+//! 6. `:45643-45657` — the `collideX` bounce (aim away from the
 //!    velocity sign, velocity ×-0.2), the two facing ifs, the aim
 //!    write-back LAST.
-//! 7. `:45104-45107` — type 356: `catchItem = (short)(1994f + ai[2] -
+//! 7. `:45658-45661` — type 356: `catchItem = (short)(1994f + ai[2] -
 //!    1f)`. The port's `bug_net.rs::catch_item(356, ai2)` already
-//!    re-derives this every catch (`bug_net.rs:139`), so the module
+//!    re-derives this every catch (`bug_net.rs:146-161`), so the module
 //!    writes no item field — the wiring reads `ai[2]` through that seam.
-//! 8. `:45108-45118` — type 653: the `netOffset` add, the ember
+//! 8. `:45662-45672` — type 653: the `netOffset` add, the ember
 //!    `AddLight((int)Center.X/16, (int)Center.Y/16, 0.6, 0.3, 0.1)`,
 //!    the 1/60-gated type-6 dust (alpha 254, velocity zeroed), the
 //!    `netOffset` subtract.
@@ -68,30 +68,30 @@
 //! ## RNG order (by construction)
 //!
 //! The arm's `Main.rand` draws, in per-tick C# order:
-//! 1. 661, `ai[2] > 0` after the clamp (`:44929-44953`): `Next(5)`
-//!    (`:44934`); on 0: the `Dust.NewDust` internals (`:44937`, the
+//! 1. 661, `ai[2] > 0` after the clamp (`:45449-45474`): `Next(5)`
+//!    (`:45454`); on 0: the `Dust.NewDust` internals (`:45458`, the
 //!    real `DustPool::new_dust` — pressure bands + the default block),
-//!    `NextVector2Circular(width, height)` (`:44938` — the angle
-//!    `NextFloat` then the radial `NextFloat`, `Utils.cs:1266-1269`;
+//!    `NextVector2Circular(width, height)` (`:45459` — the angle
+//!    `NextFloat` then the radial `NextFloat`, `Utils.cs:1293-1296`;
 //!    the C# passes the FULL box as the half-extents, kept),
-//!    `NextFloat()` (`:44939`, the velocity scale), `NextFloat()`
-//!    (`:44942`, the fadeIn), then — only when the slot is not the
+//!    `NextFloat()` (`:45460`, the velocity scale), `NextFloat()`
+//!    (`:45463`, the fadeIn), then — only when the slot is not the
 //!    6000 sentinel — `Dust.CloneDust`'s own `NewDust` internals
-//!    (`:44946`, `Dust.cs:263-286`).
-//! 2. non-661, `ai[2] == 0` (`:44958-44970`): ONE `Next(100)` — the
+//!    (`:45467`, `Dust.cs:265-293`).
+//! 2. non-661, `ai[2] == 0` (`:45479-45522`): ONE `Next(100)` — the
 //!    colour ladder (roll 0 → ai2 6, 1-2 → 2, 3-8 → 3, 9-18 → 8,
 //!    19-33 → 4, 34-52 → 7, 53-74 → 5, 75-99 → 1).
-//! 3. `ai[3] == 0` (`:44971-44974`): ONE `Next(75, 111)` — the scale
+//! 3. `ai[3] == 0` (`:45523-45526`): ONE `Next(75, 111)` — the scale
 //!    latch, drawn every tick until latched.
-//! 4. rearm expiry (`:44976-45013`): `Next(90, 240)` (the timer,
-//!    BEFORE the RNG-free `TargetClosest()`; C# draws `:44978` then
-//!    calls it `:44979`), then the FAR branch:
+//! 4. rearm expiry (`:45528-45565`): `Next(90, 240)` (the timer,
+//!    BEFORE the RNG-free `TargetClosest()`; C# draws `:45530` then
+//!    calls it `:45531`), then the FAR branch:
 //!    `Next(50, 151)` / `Next(150, 201)` (>1000) / `Next(100, 151)`
 //!    (>850), `Next(100, 251)` (direction-scaled X), `Next(-50, 51)`,
 //!    the CONDITIONAL `Next(100, 251)` Y-bias (only when
 //!    `position.Y > player.Y - 100`); or the NEAR branch:
 //!    `Next(26, 301)`, `Next(-100, 101)` ×2.
-//! 5. 653 tail (`:45112-45116`): ONE `Next(60)`; on 0 the
+//! 5. 653 tail (`:45666-45670`): ONE `Next(60)`; on 0 the
 //!    `Dust.NewDust` internals (type 6, alpha 254 — the type-6 tweak
 //!    chain adds its own `Next(-10, 6)`).
 //! The 661 despawn tick (`ai[2] >= 60`) returns BEFORE 2-5 — zero
@@ -104,25 +104,25 @@
 //! ## Documented folds (all cited)
 //!
 //! * `Main.netMode != 1` → true (single-player): the rearm block
-//!   always runs; the despawn's `NetMessage.SendData(23)` (`:44924`)
+//!   always runs; the despawn's `NetMessage.SendData(23)` (`:45444`)
 //!   is the net seam — returned as [`Ai65Effects::despawn`].
-//! * `GetTargetData()` (`:44908`, `NPC.cs:6901-6912`): 661 is NOT in
-//!   `NPCID.Sets.UsesNewTargeting` (`ID/NPCID.cs:10434`), so the data
-//!   is the player target when `HasValidTarget` (`:6657-6671` —
+//! * `GetTargetData()` (`:45428`, `NPC.cs:6932-6943`): 661 is NOT in
+//!   `NPCID.Sets.UsesNewTargeting` (`ID/NPCID.cs:4777`), so the data
+//!   is the player target when `HasValidTarget` (`NPC.cs:6688-6702` —
 //!   target in 0..255, player active, !dead, !ghost) and `Invalid`
 //!   otherwise; `Type == Player` always holds on the valid path. The
 //!   caller resolves `Main.player[target].ZoneHallow` into
 //!   [`Ai65Ctx::target_zone_hallow`] (the port's live zone scan).
 //! * `Lighting.AddLight` → the [`Ai65Effects::light`] request (the
 //!   `npc_lights.rs`/style64 seam). The 661 head light rides the
-//!   `Vector2` overload (`Lighting.cs:140-143` — `(int)(v/16f)` per
+//!   `Vector2` overload (`Lighting.cs:139-142` — `(int)(v/16f)` per
 //!   axis, the quotient truncation); the 653 tail truncates the
 //!   centre BEFORE the divide (`(int)Center.X/16`). Both computed
 //!   here; the two are mutually exclusive (different types).
-//! * `this.Opacity` (`:44928`) — `Npc` has no opacity field; the value
+//! * `this.Opacity` (`:45448`) — `Npc` has no opacity field; the value
 //!   is RETURNED ([`Ai65Effects::opacity`]) for the wiring's draw
 //!   fade. `dontTakeDamage` IS a live field, written in place.
-//! * `active = false` (`:44921`) — the port's death resolution is the
+//! * `active = false` (`:45441`) — the port's death resolution is the
 //!   sim's retain; the module returns `despawn` and writes nothing
 //!   else on that tick (the C# returns before every later block).
 //! * The dust chains run the REAL `DustPool::new_dust`/`clone_dust`
@@ -137,17 +137,17 @@
 //!   pass restores them (`WorldGen.cs:19609`, `Main.tileSolid[192] = true`)
 //!   and `Main.cs:10544` sets it too, so 192 IS solid at runtime.
 //!   Platforms (`tileSolidTop`) do not bounce; liquid does, down-scan
-//!   only (`:45026`).
+//!   only (`:45578`).
 //! * The normalize divides are f64 `Math.Sqrt` over an INT sum cast
-//!   to f32 BEFORE the divide (`:44998`/`:45008`); NO zero guard —
+//!   to f32 BEFORE the divide (`:45550`/`:45560`); NO zero guard —
 //!   the C# NaN/Inf pass-through is kept (the style64 trap).
 //! * `Entity.DirectionFrom` (`Entity.cs:210-213`) is XNA
 //!   `Vector2.Normalize(Center - Source)` — the zero-vector NaN is
 //!   kept; the 16-cap uses `SafeNormalize(Vector2.Zero)`
-//!   (`Utils.cs:1837-1844` — zero/NaN falls back to (0,0)).
+//!   (`Utils.cs:1928-1935` — zero/NaN falls back to (0,0)).
 //! * The threat scan reuses `npc_ai_style64::Ai64NpcView` +
 //!   `rect_distance` UNMODIFIED (the same `Main.npc` slot view and
-//!   `Utils.cs:1507-1542` rect-to-point distance; the butterfly's own
+//!   `Utils.cs:1548-1583` rect-to-point distance; the butterfly's own
 //!   `damage == 0` excludes it, so the caller may include or drop its
 //!   own view — byte-identical).
 //!
@@ -155,7 +155,7 @@
 //! `65 =>` claim (`npc.rs::ai_065_butterfly`) runs this module, the sim
 //! pre-stamps the slot-ordered threat views (`butterfly_threat_views`,
 //! the c9 Shimmerfly convention) and the FindFrame case 444
-//! (`NPC.cs:72739-72772` — the 7-tick flap cycle, `rotation = vx*0.3`;
+//! (`NPC.cs:73685-73719` — the 7-tick flap cycle, `rotation = vx*0.3`;
 //! the 356-only `ai[2]-1` colour-row offset never fires for 444) landed
 //! in `npc.rs::find_frame`. The 356/653/661 trio stays the d39/d43
 //! roster lanes (the 661 fade/despawn + dust arms keep their seams).
@@ -174,33 +174,33 @@ use tr_core::tiledata::TILE_SOLID;
 use tr_core::unified_random::UnifiedRandom;
 use tr_core::World;
 
-/// `NPCID.Butterfly` (`ID/NPCID.cs:11389`; `SetDefaults` `NPC.cs:13531-13544`).
+/// `NPCID.Butterfly` (`ID/NPCID.cs:11783`; `SetDefaults` `NPC.cs:13571-13584`).
 pub const BUTTERFLY: i32 = 356;
-/// `NPCID.GoldButterfly` (`ID/NPCID.cs:11561`; `NPC.cs:14275-14289`).
+/// `NPCID.GoldButterfly` (`ID/NPCID.cs:11955`; `NPC.cs:14315-14329`).
 pub const GOLD_BUTTERFLY: i32 = 444;
-/// `NPCID.HellButterfly` (`ID/NPCID.cs:11983`; `NPC.cs:17250-17264`).
+/// `NPCID.HellButterfly` (`ID/NPCID.cs:12377`; `NPC.cs:17294-17308`).
 pub const HELL_BUTTERFLY: i32 = 653;
-/// `NPCID.EmpressButterfly` (`ID/NPCID.cs:11999`; `NPC.cs:17351-17366`).
+/// `NPCID.EmpressButterfly` (`ID/NPCID.cs:12393`; `NPC.cs:17395-17410`).
 pub const EMPRESS_BUTTERFLY: i32 = 661;
 
 /// The per-tick context the arm reads besides the NPC and the world.
 pub struct Ai65Ctx<'a> {
-    /// The `Main.player` slots — feeds `TargetClosest` (`:44979`) and
-    /// the 661 target-data read (`:44908`). Non-empty (the C# always
+    /// The `Main.player` slots — feeds `TargetClosest` (`:45531`) and
+    /// the 661 target-data read (`:45428`). Non-empty (the C# always
     /// holds the 255 slots).
     pub players: &'a [TargetCandidate],
     /// `Main.npc[0..maxNPCs]` in slot order (the threat scan,
-    /// `:45071-45079`) — the f32 sum accumulates in it.
+    /// `:45623-45631`) — the f32 sum accumulates in it.
     pub npcs: &'a [Ai64NpcView],
     /// `Main.EverLastingTicker` for the `targetSetFrame` stamp
-    /// (`NPC.cs:77780`) — 0 until the ticker is plumbed.
+    /// (`NPC.cs:78736`) — 0 until the ticker is plumbed.
     pub ticker: u64,
     /// `Main.GlobalTimeWrappedHourly` — the 661 rainbow hue
-    /// (`:44902`/`:44937`).
+    /// (`:45422`/`:45458`).
     pub global_time_wrapped_hourly: f32,
-    /// `Main.remixWorld` (`:44913`) — the world's REMIX seed flag.
+    /// `Main.remixWorld` (`:45433`) — the world's REMIX seed flag.
     pub remix_world: bool,
-    /// `Main.player[this.target].ZoneHallow` (`:44913`), resolved by
+    /// `Main.player[this.target].ZoneHallow` (`:45433`), resolved by
     /// the caller for the CURRENT target slot (the port's live zone
     /// scan; false when the target is invalid — the gate short-circuits
     /// on `Invalid` first, so the value is unread there).
@@ -211,15 +211,17 @@ pub struct Ai65Ctx<'a> {
 #[derive(Default, Debug, PartialEq)]
 pub struct Ai65Effects {
     /// The tick's `Lighting.AddLight` — `(tile_x, tile_y, [r, g, b])`.
-    /// The 661 head light (`:44904`, the rainbow ×0.3 + 0.1) or the
-    /// 653 tail light (`:45111`, the constant ember); never both (the
-    /// types are disjoint). `None` for 356/444 and on the despawn tick.
+    /// The 661 head light (`:45424`, the rainbow ×0.3 + 0.1) or the
+    /// 653 tail light (`:45665`, the constant ember); never both (the
+    /// types are disjoint). `None` only for 356/444: 661 still carries
+    /// `Some` on its despawn tick (the head light runs BEFORE the
+    /// despawn return at `:45439-45446`).
     pub light: Option<(i32, i32, [f32; 3])>,
-    /// The 661 despawn (`:44919-44927`): `ai[2] >= 60` — the C#
+    /// The 661 despawn (`:45439-45446`): `ai[2] >= 60` — the C#
     /// `active = false` + `SendData(23)` + RETURN. The caller
     /// deactivates the slot; nothing else ran this tick.
     pub despawn: bool,
-    /// `this.Opacity` (`:44928`) — the 661 draw fade: 1 while
+    /// `this.Opacity` (`:45448`) — the 661 draw fade: 1 while
     /// ai2 <= num4/2, then linear to 0 at ai2 = 60 (`num3`).
     /// `Npc` has no opacity field; 0.0 for non-661
     /// (the C# never writes it there — the stock 1 is the draw-side
@@ -250,7 +252,7 @@ fn xna_normalize(x: f32, y: f32) -> (f32, f32) {
     (x * num, y * num)
 }
 
-/// `Utils.SafeNormalize(Vector2.Zero)` (`Utils.cs:1837-1844`): the
+/// `Utils.SafeNormalize(Vector2.Zero)` (`Utils.cs:1928-1935`): the
 /// zero/NaN fallback to (0,0), else the XNA normalize.
 fn safe_normalize_zero(x: f32, y: f32) -> (f32, f32) {
     if (x == 0.0 && y == 0.0) || x.is_nan() || y.is_nan() {
@@ -268,11 +270,13 @@ fn vector_distance(ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
 }
 
 /// `Utils.NextVector2Circular(halfWidth, halfHeight)`
-/// (`Utils.cs:1266-1269`): `NextVector2Unit() * (hw, hh) * NextFloat()`
-/// — the angle draw then the radial draw (the editing.rs twin).
+/// (`Utils.cs:1293-1296`): `NextVector2Unit() * (hw, hh) * NextFloat()`
+/// — the angle draw then the radial draw (the editing.rs twin; the
+/// `ToRotationVector2` trig is C# `(float)Math.Cos/Sin` = f64 math
+/// cast back to f32).
 fn next_vector2_circular(rng: &mut UnifiedRandom, hw: f32, hh: f32) -> (f32, f32) {
     let angle = rng.next_float() * std::f32::consts::TAU;
-    let (ux, uy) = (angle.cos(), angle.sin());
+    let (ux, uy) = ((angle as f64).cos() as f32, (angle as f64).sin() as f32);
     let radial = rng.next_float();
     (ux * hw * radial, uy * hh * radial)
 }
@@ -293,7 +297,7 @@ fn hsl_color_scaled(hue: f32, mul: f32) -> Color {
     )
 }
 
-/// The family entry — `AI_065_Butterflies` (`NPC.cs:44896-45119`).
+/// The family entry — `AI_065_Butterflies` (`NPC.cs:45416-45673`).
 /// Keep-one receipt (docs/research/338-band-65-72-retire.md §3b/§4 and
 /// docs/research/350-c7-critter-family-final.md): the f18/d39
 /// `pub fn ai_065_step` rewrite was a strict SUBSET of this arm (no 661
@@ -319,14 +323,14 @@ pub fn ai_065_butterflies(
         "aiStyle 65 has four members (356/444/653/661)"
     );
     let mut fx = Ai65Effects::default();
-    // `:44898-44899` — the aim locals ride ai[0]/ai[1].
+    // `:45418-45419` — the aim locals ride ai[0]/ai[1].
     let mut num = npc.ai[0];
     let mut num2 = npc.ai[1];
 
     if ty == EMPRESS_BUTTERFLY {
-        // `:44902-44904` — the rainbow glow: hsl(time*0.33 % 1) ×0.3
+        // `:45422-45424` — the rainbow glow: hsl(time*0.33 % 1) ×0.3
         // + 0.1 per channel, at the Centre (the Vector2 overload's
-        // `(int)(v/16f)` quotient truncation, Lighting.cs:140-143).
+        // `(int)(v/16f)` quotient truncation, Lighting.cs:139-142).
         let hue = (ctx.global_time_wrapped_hourly * 0.33) % 1.0;
         let [r, g, b] = tr_core::tile_light::hsl_to_rgb(hue, 1.0, 0.5);
         let (cx, cy) = npc.center();
@@ -335,16 +339,16 @@ pub fn ai_065_butterflies(
             (cy / 16.0) as i32,
             [r * 0.3 + 0.1, g * 0.3 + 0.1, b * 0.3 + 0.1],
         ));
-        // `:44905-44917` — the fade gate. num3 = 60 (the despawn
+        // `:45425-45437` — the fade gate. num3 = 60 (the despawn
         // threshold), num4 = 50 (the clamp ceiling); a live player
         // target OUTSIDE the Hallow on a non-remix world raises the
         // ceiling to 60 AND forces the rise.
         let num3 = 60;
         let mut flag = false;
         let mut num4 = 50;
-        // `GetTargetData()` (`:44908`): 661 is not in UsesNewTargeting,
+        // `GetTargetData()` (`:45428`): 661 is not in UsesNewTargeting,
         // so the data is the player target iff HasValidTarget
-        // (`NPC.cs:6657-6671`).
+        // (`NPC.cs:6688-6702`).
         let valid = npc.target >= 0
             && npc.target < 255
             && (npc.target as usize) < ctx.players.len()
@@ -353,7 +357,7 @@ pub fn ai_065_butterflies(
                 p.active && !p.dead && !p.ghost
             };
         if !valid {
-            flag = true; // `targetData.Invalid` (`:44909`).
+            flag = true; // `targetData.Invalid` (`:45429`).
         } else {
             let p = &ctx.players[npc.target as usize];
             let (pcx, pcy) = (
@@ -361,31 +365,31 @@ pub fn ai_065_butterflies(
                 p.y + p.height as f32 / 2.0,
             );
             if vector_distance(pcx, pcy, cx, cy) >= 300.0 {
-                flag = true; // `:44909` — the 300-px distance gate.
+                flag = true; // `:45429` — the 300-px distance gate.
             }
-            // `:44913-44917` — Type == Player always holds here.
+            // `:45433-45437` — Type == Player always holds here.
             if !ctx.remix_world && !ctx.target_zone_hallow {
                 num4 = num3;
                 flag = true;
             }
         }
-        // `:44918` — Clamp(ai[2] + (flag ? 1 : -1), 0, num4).
+        // `:45438` — Clamp(ai[2] + (flag ? 1 : -1), 0, num4).
         npc.ai[2] = (npc.ai[2] + if flag { 1.0 } else { -1.0 }).clamp(0.0, num4 as f32);
-        // `:44919-44927` — the despawn EARLY RETURN (SendData(23) is
+        // `:45439-45446` — the despawn EARLY RETURN (SendData(23) is
         // the net seam; nothing below runs on this tick).
         if npc.ai[2] >= num3 as f32 {
             fx.despawn = true;
             return fx;
         }
-        // `:44928` — Opacity = GetLerpValue(60, num4/2, ai[2], true).
+        // `:45448` — Opacity = GetLerpValue(60, num4/2, ai[2], true).
         fx.opacity = get_lerp_value(num3 as f32, num4 as f32 / 2.0, npc.ai[2], true);
-        // `:44929-44953` — the shimmer dust while fading.
+        // `:45449-45474` — the shimmer dust while fading.
         if npc.ai[2] > 0.0 {
-            // `:44931-44932` — the flat 1-iteration loop.
+            // `:45451-45452` — the flat 1-iteration loop.
             if rng.next_max(5) == 0 {
-                // `:44936` — num6 = Lerp(0.9, 0.6, Opacity).
+                // `:45456` — num6 = Lerp(0.9, 0.6, Opacity).
                 let num6 = 0.9 + (0.6 - 0.9) * fx.opacity;
-                // `:44937` — the type-267 dust, hue time*0.3 % 1, ×0.5.
+                // `:45458` — the type-267 dust, hue time*0.3 % 1, ×0.5.
                 let dust_hue = (ctx.global_time_wrapped_hourly * 0.3) % 1.0;
                 let (w, h) = npc.size();
                 let num7 = dust.new_dust(
@@ -402,7 +406,7 @@ pub fn ai_065_butterflies(
                     hsl_color_scaled(dust_hue, 0.5),
                     1.0,
                 );
-                // `:44938-44943` — the post-writes (the sentinel slot
+                // `:45459-45464` — the post-writes (the sentinel slot
                 // included — the C# writes Main.dust[6000] too).
                 {
                     let d = dust.slot_mut(num7);
@@ -415,7 +419,7 @@ pub fn ai_065_butterflies(
                     d.fade_in = 0.6 + rng.next_float() * 0.7 * num6;
                     d.scale = 0.35;
                 }
-                // `:44944-44950` — the half-scale white clone.
+                // `:45465-45471` — the half-scale white clone.
                 if num7 != DUST_SENTINEL {
                     let clone = dust.clone_dust(rng, dust_ctx, world, num7);
                     let d = dust.slot_mut(clone);
@@ -427,15 +431,15 @@ pub fn ai_065_butterflies(
                 }
             }
         }
-        // `:44954` — dontTakeDamage = ai[2] >= num4/2 (INT division).
+        // `:45475` — dontTakeDamage = ai[2] >= num4/2 (INT division).
         npc.dont_take_damage = npc.ai[2] >= (num4 / 2) as f32;
     }
 
-    // `:44956-45014` — the rearm block (netMode != 1 folds true).
-    // `:44958-44970` — the one-time colour roll (non-661).
+    // `:45477-45566` — the rearm block (netMode != 1 folds true).
+    // `:45479-45522` — the one-time colour roll (non-661).
     if npc.ai[2] == 0.0 && ty != EMPRESS_BUTTERFLY {
         let num16 = rng.next_max(100);
-        // `:44969` — the nested-ternary ladder, verbatim.
+        // `:45521` — the nested-ternary ladder, verbatim.
         let pick = if num16 == 0 {
             5
         } else if num16 < 3 {
@@ -455,25 +459,25 @@ pub fn ai_065_butterflies(
         };
         npc.ai[2] = (1 + pick) as f32;
     }
-    // `:44971-44974` — the one-time scale latch.
+    // `:45523-45526` — the one-time scale latch.
     if npc.ai[3] == 0.0 {
         npc.ai[3] = rng.next_range(75, 111) as f32 * 0.01;
     }
-    // `:44975-44976` — the decrement runs EVERY tick.
+    // `:45527-45528` — the decrement runs EVERY tick.
     npc.local_ai[0] -= 1.0;
     if npc.local_ai[0] <= 0.0 {
-        // `:44978` — the timer draw, BEFORE TargetClosest (`:44979`,
+        // `:45530` — the timer draw, BEFORE TargetClosest (`:45531`,
         // RNG-free — the npc_target.rs port, unmodified).
         npc.local_ai[0] = rng.next_range(90, 240) as f32;
         target_closest(npc, world, ctx.players, true, 65, ctx.ticker);
-        // `:44980` — the horizontal gap to the (possibly new) target. A
+        // `:45532` — the horizontal gap to the (possibly new) target. A
         // sentinel/stale `target` (255) or an empty player slice reads the
         // C# inactive dummy slot instead of panicking (`Main.player` is a
-        // fixed 256 slots, `Main.cs:67021`).
+        // fixed 256 slots, `Main.cs:1834`).
         let p = ctx.players.get(npc.target as usize).unwrap_or(&NO_TARGET);
         let (cx, _cy) = npc.center();
         let num17 = (cx - (p.x + p.width as f32 / 2.0)).abs();
-        // `:44981-45001` — the FAR wander (>700, near-latch unset).
+        // `:45533-45553` — the FAR wander (>700, near-latch unset).
         if num17 > 700.0 && npc.local_ai[3] == 0.0 {
             let mut num18 = rng.next_range(50, 151) as f32 * 0.01;
             if num17 > 1000.0 {
@@ -483,17 +487,17 @@ pub fn ai_065_butterflies(
             }
             let num19 = npc.facing * rng.next_range(100, 251);
             let mut num20 = rng.next_range(-50, 51);
-            // `:44994-44997` — the CONDITIONAL Y-bias draw.
+            // `:45546-45549` — the CONDITIONAL Y-bias draw.
             if npc.y > p.y - 100.0 {
                 num20 -= rng.next_range(100, 251);
             }
-            // `:44998-45000` — the int-sum f64 sqrt, cast BEFORE the
+            // `:45550-45552` — the int-sum f64 sqrt, cast BEFORE the
             // divide; NO zero guard (the C# NaN/Inf pass-through).
             let num21 = num18 / ((num19 * num19 + num20 * num20) as f64).sqrt() as f32;
             num = num19 as f32 * num21;
             num2 = num20 as f32 * num21;
         } else {
-            // `:45002-45011` — the NEAR wander; the latch sticks at 1.
+            // `:45554-45563` — the NEAR wander; the latch sticks at 1.
             npc.local_ai[3] = 1.0;
             let num22 = rng.next_range(26, 301) as f32 * 0.01;
             let num23 = rng.next_range(-100, 101);
@@ -502,18 +506,18 @@ pub fn ai_065_butterflies(
             num = num23 as f32 * num25;
             num2 = num24 as f32 * num25;
         }
-        // `:45012`.
+        // `:45564`.
         npc.net_update = true;
     }
 
-    // `:45015` — scale rides the latched ai[3] every tick.
+    // `:45567` — scale rides the latched ai[3] every tick.
     npc.scale = npc.ai[3];
-    // `:45016-45018` — the 1/60 blend, f32 in the C#'s order.
+    // `:45568-45570` — the 1/60 blend, f32 in the C#'s order.
     let num26 = 60.0f32;
     npc.vx = (npc.vx * (num26 - 1.0) + num) / num26;
     npc.vy = (npc.vy * (num26 - 1.0) + num2) / num26;
 
-    // `:45019-45035` — falling: the 3-tile down-scan. A blocking tile
+    // `:45571-45587` — falling: the 3-tile down-scan. A blocking tile
     // (solid OR liquid) flips the aim AND damps ×0.9 INSIDE the loop
     // (up to three damps in one tick). `(int)Center.X / 16` truncates
     // BEFORE the divide; the null-tile check is the C#'s own.
@@ -533,7 +537,7 @@ pub fn ai_065_butterflies(
             }
         }
     }
-    // `:45036-45057` — rising: the 30-tile down-scan for ANY solid;
+    // `:45588-45609` — rising: the 30-tile down-scan for ANY solid;
     // only when none is found, the single flip + damp (liquid does
     // not count here).
     if npc.vy < 0.0 {
@@ -557,16 +561,16 @@ pub fn ai_065_butterflies(
         }
     }
 
-    // `:45058-45088` — the threat flee.
+    // `:45610-45642` — the threat flee.
     if npc.local_ai[1] > 0.0 {
         npc.local_ai[1] -= 1.0;
     } else {
-        // `:45064-45068` — the cooldown: 15, or 10 for the Empress.
+        // `:45616-45620` — the cooldown: 15, or 10 for the Empress.
         npc.local_ai[1] = if ty == EMPRESS_BUTTERFLY { 10.0 } else { 15.0 };
         let mut num33 = 0.0f32;
         let mut zero = (0.0f32, 0.0f32);
         let (cx, cy) = npc.center();
-        // `:45071-45079` — the slot-order scan: active, damage > 0,
+        // `:45623-45631` — the slot-order scan: active, damage > 0,
         // not friendly, Hitbox.Distance(Center) <= 100.
         for view in ctx.npcs {
             if view.active && view.damage > 0 && !view.friendly {
@@ -591,7 +595,7 @@ pub fn ai_065_butterflies(
                 }
             }
         }
-        // `:45080-45087` — the averaged ×2 push + the 16-cap via
+        // `:45632-45639` — the averaged ×2 push + the 16-cap via
         // SafeNormalize(Zero) (a NaN velocity zeroes).
         if num33 > 0.0 {
             npc.vx += zero.0 / num33 * 2.0;
@@ -605,14 +609,14 @@ pub fn ai_065_butterflies(
         }
     }
 
-    // `:45089-45093` — the wall bounce: the aim turns AWAY from the
+    // `:45643-45647` — the wall bounce: the aim turns AWAY from the
     // velocity's sign (>= 0 → -|aim|, the NaN compare folds to the
     // first arm), the velocity kicks back ×-0.2.
     if npc.collide_x {
         num = if !(npc.vx < 0.0) { 0.0 - num.abs() } else { num.abs() };
         npc.vx *= -0.2;
     }
-    // `:45094-45101` — the facing: two separate ifs; at vx == 0 (or
+    // `:45648-45655` — the facing: two separate ifs; at vx == 0 (or
     // NaN) neither fires.
     if npc.vx < 0.0 {
         npc.facing = -1;
@@ -620,21 +624,21 @@ pub fn ai_065_butterflies(
     if npc.vx > 0.0 {
         npc.facing = 1;
     }
-    // `:45102-45103` — the aim write-back, LAST.
+    // `:45656-45657` — the aim write-back, LAST.
     npc.ai[0] = num;
     npc.ai[1] = num2;
-    // `:45104-45107` — the 356 catchItem re-derive is the
+    // `:45658-45661` — the 356 catchItem re-derive is the
     // `bug_net.rs::catch_item(356, ai2)` seam (module docs) — no item
     // field write here.
     if ty == HELL_BUTTERFLY {
-        // `:45110` — position += netOffset (the net-smoothing offset).
+        // `:45664` — position += netOffset (the net-smoothing offset).
         npc.x += npc.net_offset.x;
         npc.y += npc.net_offset.y;
-        // `:45111` — the ember light, `(int)Center.X / 16` (truncate
+        // `:45665` — the ember light, `(int)Center.X / 16` (truncate
         // BEFORE the divide — NOT the 661 head's quotient form).
         let (cx, cy) = npc.center();
         fx.light = Some(((cx as i32) / 16, (cy as i32) / 16, [0.6, 0.3, 0.1]));
-        // `:45112-45116` — the 1/60-gated type-6 dust, alpha 254.
+        // `:45666-45670` — the 1/60-gated type-6 dust, alpha 254.
         if rng.next_max(60) == 0 {
             let (w, h) = npc.size();
             let num34 = dust.new_dust(
@@ -653,7 +657,7 @@ pub fn ai_065_butterflies(
             );
             dust.slot_mut(num34).velocity *= 0.0;
         }
-        // `:45117` — position -= netOffset.
+        // `:45671` — position -= netOffset.
         npc.x -= npc.net_offset.x;
         npc.y -= npc.net_offset.y;
     }

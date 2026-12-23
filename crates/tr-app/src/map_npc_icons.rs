@@ -345,6 +345,26 @@ fn push_centered(
     }
 }
 
+/// `AnOutlinedDrawRenderTargetContent.HandleUseRequest`'s ring copies
+/// (`:38-60`) in the port's draw order as `(dx, dy, silhouette)`: the 8 black
+/// Manhattan-radius-4 copies first (textured, `Color.Black` × alpha = rgb 0),
+/// then the 4 radius-2 border copies under the `ColorOnly` pass
+/// (`_borderColor = Color.White`, `:13/:57`) — the flat white silhouette.
+const OUTLINE_RINGS: [([f32; 2], bool); 12] = [
+    ([-4.0, 0.0], false),
+    ([4.0, 0.0], false),
+    ([0.0, -4.0], false),
+    ([0.0, 4.0], false),
+    ([-2.0, -2.0], false),
+    ([-2.0, 2.0], false),
+    ([2.0, -2.0], false),
+    ([2.0, 2.0], false),
+    ([-2.0, 0.0], true),
+    ([2.0, 0.0], true),
+    ([0.0, -2.0], true),
+    ([0.0, 2.0], true),
+];
+
 /// `OutlinedTextureRenderer.DrawWithOutlines` over the baked
 /// `AnOutlinedDrawRenderTargetContent` rings: 8 black copies at Manhattan
 /// radius 4 (`:38-49`), 4 border copies at radius 2 (`:50-60`), then the
@@ -353,12 +373,13 @@ fn push_centered(
 /// `:58169`), so every pass rides the single alpha multiply — the black ring
 /// keeps rgb 0.
 ///
-/// PORT DEVIATION (audit `a05-S05-091-1`, BLOCKED-CROSSFILE): vanilla
-/// switches the target to the `ColorOnly` pass (`:37`, never reset until
-/// `:61`), so the radius-2 border copy is a FLAT WHITE head silhouette.
-/// tr-render has no colour-only path (`push_ui_sprite` multiplies the baked
-/// head bytes by the tint), so the port's ring is a head-coloured fringe;
-/// fixing it needs a silhouette flag in `tr-render`.
+/// `:25/:37` applies the pixel shader's `ColorOnly` pass for both ring loops
+/// and `:61` restores pass 0 only for the body (`:62`): the radius-2 border
+/// copies are drawn with `_borderColor = Color.White` (`:13`), a FLAT WHITE
+/// silhouette of the head (white × the head alpha), not the textured head.
+/// Those four copies ride [`SpriteRenderer::push_ui_sprite_silhouette`]; the
+/// 8 black copies and the body keep the textured path (black × any texture is
+/// already rgb 0).
 /// `pos` is the head centre; the ring offsets are target pixels scaled by
 /// `head_scale` and rotated with the blit.
 #[allow(clippy::too_many_arguments)]
@@ -379,7 +400,7 @@ fn draw_head_outlined(
     let body = [alpha, alpha, alpha, alpha];
     let black = [0.0, 0.0, 0.0, alpha];
     let (s, c) = rotation.sin_cos();
-    let mut ring = |dx: f32, dy: f32, tint: [f32; 4]| {
+    let mut ring = |dx: f32, dy: f32, tint: [f32; 4], silhouette: bool| {
         let off = [
             (dx * c - dy * s) * head_scale,
             (dx * s + dy * c) * head_scale,
@@ -392,37 +413,35 @@ fn draw_head_outlined(
             tint,
             rotation,
             flip,
+            silhouette,
         );
     };
-    for [dx, dy] in [
-        [-4.0, 0.0],
-        [4.0, 0.0],
-        [0.0, -4.0],
-        [0.0, 4.0],
-        [-2.0, -2.0],
-        [-2.0, 2.0],
-        [2.0, -2.0],
-        [2.0, 2.0],
-    ] {
-        ring(dx, dy, black);
+    for ([dx, dy], silhouette) in OUTLINE_RINGS {
+        let tint = if silhouette { body } else { black };
+        ring(dx, dy, tint, silhouette);
     }
-    for [dx, dy] in [[-2.0, 0.0], [2.0, 0.0], [0.0, -2.0], [0.0, 2.0]] {
-        ring(dx, dy, body);
-    }
-    push_centered(r, pos, size, uv, body, rotation, flip);
+    push_centered(r, pos, size, uv, body, rotation, flip, false);
 }
 
-/// `Utils.DrawNotificationIcon` (`Utils.cs:442-461`) at the head's
+/// `Utils.DrawNotificationIcon` (`Utils.cs:442-465`) at the head's
 /// `(x, y - 20)` (`Main.cs:58163`): the quickicon bubble sways
 /// `sin(t % 2 / 2 * 2π) * 2π * 0.035` and its alpha lerps White ↔ White/2
 /// by `sin(2π * (t % 1)) * 0.5 + 0.5`; origin `(w/2, h - 4)`, scale 1.
 /// Gated by `nextDialogue != null && nextDialogue.ShowIndicator`
 /// (`Main.cs:58161`) — see [`friendly_show_indicator`].
+///
+/// `fold` is the enclosing batch's `Main.MapScale` transform: on the minimap
+/// `DrawNPCMapIcons2` runs inside `transformMatrix2 = UIScale *
+/// CreateScale(MapScale)` (`Main.cs:56836`, `:57228`), so the icon's size, its
+/// `(w/2, h - 4)` origin and the `-20` offset are all multiplied by `MapScale`
+/// (`DrawNPCMapIcons2`'s batch, unlike the fullscreen/overlay ones which run
+/// under `transformMatrix = Identity`, `:56829-56832`).
 fn draw_notification_icon(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     pos: [f32; 2],
     global_time: f32,
+    fold: f32,
 ) {
     let Some(sheet) = lookups.ui_quickicon1 else {
         return;
@@ -441,13 +460,17 @@ fn draw_notification_icon(
     let tint = [1.0, 1.0, 1.0, a];
     // Origin `(w/2, h - 4)` — the pivot the rotation keeps in place.
     let (s, c) = rot.sin_cos();
-    let (ox, oy) = (w * 0.5, h - 4.0);
+    let (ox, oy) = (w * 0.5 * fold, (h - 4.0) * fold);
     let tl = [pos[0] - (ox * c - oy * s), pos[1] - (ox * s + oy * c)];
-    r.push_ui_sprite_rot(tl, [w, h], uv, tint, rot);
+    r.push_ui_sprite_rot(tl, [w * fold, h * fold], uv, tint, rot);
 }
 
 /// `Main.DrawNPCHeadFriendly` (`Main.cs:58158-58165`): the outlined town
 /// head plus the notification bubble when the NPC has a pending dialogue.
+/// `fold` is the enclosing batch's `Main.MapScale` transform (1 on the
+/// fullscreen/overlay passes, `mw / 240` on the minimap — `Main.cs:57228`):
+/// the bubble's size, origin and `-20` offset ride it, the head is already
+/// folded through `head_scale`.
 #[allow(clippy::too_many_arguments)]
 fn draw_head_friendly(
     r: &mut SpriteRenderer,
@@ -459,12 +482,19 @@ fn draw_head_friendly(
     flip: bool,
     show_indicator: bool,
     global_time: f32,
+    fold: f32,
 ) {
     if let Some(sheet) = lookups.npc_heads.get(head as usize).copied().flatten() {
         draw_head_outlined(r, lookups, &sheet, pos, alpha, head_scale, 0.0, flip);
     }
     if show_indicator {
-        draw_notification_icon(r, lookups, [pos[0], pos[1] - 20.0], global_time);
+        draw_notification_icon(
+            r,
+            lookups,
+            [pos[0], pos[1] - 20.0 * fold],
+            global_time,
+            fold,
+        );
     }
 }
 
@@ -582,6 +612,7 @@ pub(crate) fn draw_npc_map_icons_fullscreen(
                     flip,
                     friendly_show_indicator(n),
                     view.global_time,
+                    1.0,
                 );
             }
         }
@@ -614,11 +645,26 @@ pub(crate) fn draw_npc_map_icons_fullscreen(
     text
 }
 
+/// `Main.cs:57709`/`:57752`: the minimap NPC-head clip
+/// `num > miniMapX + 12 && num < miniMapX + miniMapWidth - 16 &&
+/// num2 > miniMapY + 10 && num2 < miniMapY + miniMapHeight - 14` — strict
+/// edges, compared in the C# pre-`MapScale` transform space. `rect` is the
+/// panel already folded into the port's screen space
+/// (`ui::minimap::scale_rect`), so the raw 12/16/10/14 insets ride the same
+/// `Main.MapScale` (`map_scale = rect[2] / 240`, the 240 px raw panel).
+fn minimap_head_in_clip(rect: [f32; 4], map_scale: f32, px: f32, py: f32) -> bool {
+    let (mx, my, mw, mh) = (rect[0], rect[1], rect[2], rect[3]);
+    px > mx + 12.0 * map_scale
+        && px < mx + mw - 16.0 * map_scale
+        && py > my + 10.0 * map_scale
+        && py < my + mh - 14.0 * map_scale
+}
+
 /// `Main.DrawNPCMapIcons2` (`Main.cs:57687-57766`) — the minimap's head
 /// pass: `(v/16 - left)*scale + X2 + xOff`, the y rides `- 2*scale/5`, and
 /// both halves clip to `(miniMapX+12, miniMapY+10, W-16, H-14)` with the
-/// C#'s strict `>`/`<` edges (`:57709`/`:57752`). Hover runs BEFORE the
-/// draw on both halves here.
+/// C#'s strict `>`/`<` edges (`:57709`/`:57752`, [`minimap_head_in_clip`]).
+/// Hover runs BEFORE the draw on both halves here.
 pub(crate) fn draw_npc_map_icons_minimap(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -630,7 +676,7 @@ pub(crate) fn draw_npc_map_icons_minimap(
     let Some(rect) = view.minimap_rect else {
         return None;
     };
-    let (mx, my, mw, mh) = (rect[0], rect[1], rect[2], rect[3]);
+    let mw = rect[2];
     let (left, top) = (view.map_position[0], view.map_position[1]);
     let (x2, y2) = (panel_origin[0], panel_origin[1]);
     let (xoff, yoff) = (view.sub_offset[0], view.sub_offset[1]);
@@ -640,12 +686,7 @@ pub(crate) fn draw_npc_map_icons_minimap(
     // `Main.MapScale` as the already-`scale_rect`-multiplied panel. The panel
     // is the 240 px minimap rect, so `MapScale == mw / 240`.
     let map_scale = mw / 240.0;
-    let in_clip = |px: f32, py: f32| {
-        px > mx + 12.0 * map_scale
-            && px < mx + mw - 16.0 * map_scale
-            && py > my + 10.0 * map_scale
-            && py < my + mh - 14.0 * map_scale
-    };
+    let in_clip = |px: f32, py: f32| minimap_head_in_clip(rect, map_scale, px, py);
     // `Main.cs:57028-57029`: the minimap branch compares the raw-truncated
     // mouse with the raw hover boxes (`:57715`/`:57758`); the port's boxes are
     // folded by `MapScale`, so the logical mouse comes back through the raw
@@ -681,6 +722,7 @@ pub(crate) fn draw_npc_map_icons_minimap(
                         flip,
                         friendly_show_indicator(n),
                         view.global_time,
+                        map_scale,
                     );
                 }
             }
@@ -748,6 +790,7 @@ pub(crate) fn draw_npc_map_icons_overlay(
                     flip,
                     friendly_show_indicator(n),
                     view.global_time,
+                    1.0,
                 );
             }
         }
@@ -771,7 +814,6 @@ pub(crate) fn draw_npc_map_icons_overlay(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tr_core::World;
 
     fn npc(kind: NpcKind) -> Npc {
         let mut n = Npc::new(kind, 100.0, 200.0, 1, 0.0);
@@ -1016,19 +1058,61 @@ mod tests {
 
     /// W4-e17 — the minimap clip is the C#'s strict-edged
     /// `(miniMapX+12, miniMapY+10, W-16, H-14)` window
-    /// (`Main.cs:57709`/`:57752`): the edges themselves are OUT.
+    /// (`Main.cs:57709`/`:57752`), compared in the raw pre-`MapScale` space.
+    /// It drives the production predicate [`minimap_head_in_clip`], whose
+    /// raw insets ride the panel's `map_scale = mw / 240`, so the scaled
+    /// cases fail if that fold is dropped: the edges themselves are OUT.
     #[test]
     fn w4_e17_the_minimap_clip_edges_are_strict() {
+        // MapScale 1 (`mw = 240`): the raw edges at +12/+10 and -16/-14.
         let (mx, my, mw, mh) = (100.0f32, 50.0f32, 240.0f32, 240.0f32);
         let in_clip = |px: f32, py: f32| {
-            px > mx + 12.0 && px < mx + mw - 16.0 && py > my + 10.0 && py < my + mh - 14.0
+            minimap_head_in_clip([mx, my, mw, mh], mw / 240.0, px, py)
         };
         assert!(in_clip(113.0, 61.0));
         assert!(!in_clip(112.0, 61.0), "the left edge is out");
         assert!(!in_clip(324.0, 61.0), "the right edge is out");
         assert!(!in_clip(113.0, 60.0), "the top edge is out");
         assert!(!in_clip(113.0, 276.0), "the bottom edge is out");
-        let _ = World::new("t".into(), 64, 64);
+        // MapScale 0.5 (`mw = 120`, the same 240 raw px panel): the insets
+        // halve to +6/+5 and -8/-7 screen px from the panel corners.
+        let (mx, my, mw, mh) = (100.0f32, 50.0f32, 120.0f32, 120.0f32);
+        let in_clip = |px: f32, py: f32| {
+            minimap_head_in_clip([mx, my, mw, mh], mw / 240.0, px, py)
+        };
+        assert!(in_clip(107.0, 56.0));
+        assert!(!in_clip(106.0, 56.0), "left: 100 + 12 * 0.5");
+        assert!(!in_clip(212.0, 56.0), "right: 100 + 120 - 16 * 0.5");
+        assert!(!in_clip(107.0, 55.0), "top: 50 + 10 * 0.5");
+        assert!(!in_clip(107.0, 163.0), "bottom: 50 + 120 - 14 * 0.5");
+        // MapScale 1.5 (`mw = 360`): the insets grow to 18/24/15/21 px.
+        let (mx, my, mw, mh) = (100.0f32, 50.0f32, 360.0f32, 360.0f32);
+        let in_clip = |px: f32, py: f32| {
+            minimap_head_in_clip([mx, my, mw, mh], mw / 240.0, px, py)
+        };
+        assert!(in_clip(119.0, 66.0));
+        assert!(!in_clip(118.0, 66.0), "left: 100 + 12 * 1.5");
+        assert!(!in_clip(436.0, 66.0), "right: 100 + 360 - 16 * 1.5");
+        assert!(!in_clip(119.0, 65.0), "top: 50 + 10 * 1.5");
+        assert!(!in_clip(119.0, 389.0), "bottom: 50 + 360 - 14 * 1.5");
+    }
+
+    /// c6490-c6496 — `AnOutlinedDrawRenderTargetContent.cs:25/:37/:50-60`:
+    /// the 4 radius-2 border copies are the ones drawn under the `ColorOnly`
+    /// pass (`_borderColor = Color.White`, the flat white silhouette), the 8
+    /// Manhattan-radius-4 copies stay on the textured (black) path.
+    #[test]
+    fn c6490_the_radius2_border_ring_is_the_coloronly_silhouette() {
+        let (black, border) = OUTLINE_RINGS.split_at(8);
+        for &([dx, dy], silhouette) in black {
+            assert!(!silhouette, "the radius-4 ring is textured black: ({dx}, {dy})");
+            assert_eq!(dx.abs() + dy.abs(), 4.0);
+        }
+        assert_eq!(border.len(), 4);
+        for &([dx, dy], silhouette) in border {
+            assert!(silhouette, "the radius-2 ring is the white silhouette: ({dx}, {dy})");
+            assert_eq!(dx.abs() + dy.abs(), 2.0);
+        }
     }
 
     /// c0738 — `Main.cs:58161` + `ConditionalDialogue.cs:97`: the town head's

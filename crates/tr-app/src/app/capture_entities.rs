@@ -220,6 +220,9 @@ pub(crate) fn capture_npc_ctx<'a>(
     let empress_ctx = Some(crate::render::entities::EmpressDrawCtx {
         day_time: world.day_time,
         remix_world: world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
+        good_world: world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
         empress_rage_mode: world.empress_rage_mode,
         world_surface: world.world_surface,
         expert: player.is_some_and(|p| p.buffs.expert_mode),

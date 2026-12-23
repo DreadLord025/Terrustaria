@@ -30,19 +30,19 @@ pub(crate) fn font_width(font: &assets::UiFont, text: &str, scale: f32) -> f32 {
     let mut max_w = 0.0f32;
     let mut max_z = 0.0f32;
     let mut first = true;
-    for c in text.chars() {
-        match c {
-            '\n' => {
+    for u in text.encode_utf16() {
+        match u {
+            LF => {
                 max_w = max_w.max(w + max_z.max(0.0) * scale);
                 w = 0.0;
                 max_z = 0.0;
                 first = true;
                 continue;
             }
-            '\r' => continue,
+            CR => continue,
             _ => {}
         }
-        let Some(g) = font.glyph(c) else { continue };
+        let Some(g) = glyph_for_unit(font, u) else { continue };
         let mut bearing = g.kerning[0];
         if first {
             bearing = bearing.max(0.0);
@@ -69,18 +69,18 @@ pub(crate) fn push_font_text(
 ) {
     let mut pen = Vec2::new(x, y);
     let mut first = true;
-    for c in text.chars() {
-        match c {
-            '\n' => {
+    for u in text.encode_utf16() {
+        match u {
+            LF => {
                 pen.x = x;
                 pen.y += font.line_spacing * scale;
                 first = true;
                 continue;
             }
-            '\r' => continue,
+            CR => continue,
             _ => {}
         }
-        let Some(g) = font.glyph(c) else { continue };
+        let Some(g) = glyph_for_unit(font, u) else { continue };
         let mut bearing = g.kerning[0];
         if first {
             bearing = bearing.max(0.0);
@@ -118,18 +118,18 @@ pub(super) fn push_font_text_xy(
 ) {
     let mut pen = Vec2::new(x, y);
     let mut first = true;
-    for c in text.chars() {
-        match c {
-            '\n' => {
+    for u in text.encode_utf16() {
+        match u {
+            LF => {
                 pen.x = x;
                 pen.y += font.line_spacing * scale_y;
                 first = true;
                 continue;
             }
-            '\r' => continue,
+            CR => continue,
             _ => {}
         }
-        let Some(g) = font.glyph(c) else { continue };
+        let Some(g) = glyph_for_unit(font, u) else { continue };
         let mut bearing = g.kerning[0];
         if first {
             bearing = bearing.max(0.0);
@@ -210,14 +210,10 @@ pub(crate) fn hud_text_run(
 /// Width of a [`hud_text`] run: the `Mouse_Text` sheet's metrics, or the
 /// built-in bitmap fallback's 8 px stand-in when the retail font is missing.
 ///
-/// The bitmap fallback's metrics do **not** match [`text_wrap`]'s
-/// `measure_string`: `SpriteRenderer::text_width` counts every char (including
-/// `\n`) and sums all lines, while `measure_string` returns the widest line and
-/// `lines * 8` of height. Multi-line text therefore measures `'ab\nab'` as 40 px
-/// here but 16 px wide / 2 rows there. Both are the documented 8 px stand-in
-/// (docs/ANALYSIS.md:10958); making them agree needs `\n` handling in
-/// `push_text`/`text_width` (`crates/tr-render/src/sprite.rs:1777`, `:1816`) —
-/// blocked cross-file.
+/// The bitmap fallback matches [`text_wrap`]'s `measure_string`:
+/// `SpriteRenderer::text_width` returns the widest line (8 px per glyph, `\n`
+/// starts a new row, `\r` skipped), like `SpriteRenderer::push_text`'s newline
+/// commit (crates/tr-render/src/sprite.rs:2174, :2227).
 pub(crate) fn hud_text_width(r: &SpriteRenderer, lookups: &assets::Lookups, text: &str, scale: f32) -> f32 {
     match &lookups.ui_font {
         Some(f) => font_width(f, text, scale),
@@ -226,7 +222,7 @@ pub(crate) fn hud_text_width(r: &SpriteRenderer, lookups: &assets::Lookups, text
 }
 
 /// Item-font twin of [`hud_text_width`] (`Item_Stack` sheet); the bitmap
-/// fallback shares that same multi-line divergence note.
+/// fallback is the same `SpriteRenderer::text_width`.
 pub(super) fn hud_item_text_width(
     r: &SpriteRenderer,
     lookups: &assets::Lookups,
@@ -257,10 +253,10 @@ pub(crate) enum BorderFont {
 }
 
 /// `Color.Black` — the **opaque** border of the four-way and big bordered-string
-/// styles: `Utils.DrawBorderStringFourWay` passes `Color.Black`
-/// (`Utils.cs:2466`) and `Utils.DrawBorderStringBig` draws its 3×3 ring in
-/// `Color.Black` (`Utils.cs:2531`). The *generic* `Utils.DrawBorderString`
-/// instead fades its shadow with the text alpha — see
+/// styles: `Utils.DrawBorderStringFourWay` (Utils.cs:2625-2657) passes
+/// `Color.Black` and `Utils.DrawBorderStringBig` (Utils.cs:2682-2698) draws its
+/// 3×3 ring in `Color.Black`. The *generic* `Utils.DrawBorderString`
+/// (Utils.cs:2671-2680) instead fades its shadow with the text alpha — see
 /// [`draw_border_string_faded`].
 const BORDER_BLACK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
@@ -293,10 +289,10 @@ fn push_border_pass(
     }
 }
 
-/// `Utils.DrawBorderString*`'s shared shape (`Utils.cs:2464-2535`): the `ring`'s
+/// `Utils.DrawBorderString*`'s shared shape (`Utils.cs:2625-2698`): the `ring`'s
 /// black border passes around `(x, y)`, then the colour pass on top. The ring
 /// picks the style — the four ±1.5 px shadow passes of `DrawBorderString`
-/// (`ChatManager.cs:333-344`, spread 1.5), the four ±2 px side passes of
+/// (`ChatManager.cs:335-345`, spread 1.5), the four ±2 px side passes of
 /// `DrawBorderStringFourWay`, the 3x3 ring of `DrawBorderStringBig` — and
 /// `ChatManager`'s shadow is the same shape at its own spread.
 pub(crate) fn draw_border_string(
@@ -325,12 +321,12 @@ pub(crate) fn draw_border_string(
 }
 
 /// [`draw_border_string`] for the **generic** `Utils.DrawBorderString`
-/// (`Utils.cs:2510-2518`, reached through
-/// `ChatManager.DrawColorCodedStringWithShadow`, `ChatManager.cs:333-344`):
-/// its shadow is `color.MultiplyRGBA(Color.Black)` (`:335`), i.e.
+/// (`Utils.cs:2671-2680`, reached through
+/// `ChatManager.DrawColorCodedStringWithShadow`, `ChatManager.cs:335-345`):
+/// its shadow is `color.MultiplyRGBA(Color.Black)` (`:337`), i.e.
 /// `(0, 0, 0, color.A)`, so the border fades with the text's alpha. The
-/// four-way / big styles keep the opaque [`BORDER_BLACK`] (`Utils.cs:2466`,
-/// `:2531`).
+/// four-way / big styles keep the opaque [`BORDER_BLACK`] (`Utils.cs:2625-2657`,
+/// `:2682-2698`).
 pub(crate) fn draw_border_string_faded(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -378,9 +374,9 @@ pub(crate) fn draw_border_string_shadow(
     push_border_pass(font, r, lookups, x, y, scale, color, text);
 }
 
-/// `Utils.DrawBorderString` (`Utils.cs:2510-2518`) shadow directions at its
-/// `spread = 1.5f`: `ChatManager.ShadowDirections` (`ChatManager.cs:376-382`)
-/// is `-X, +X, -Y, +Y`, each scaled by the spread (`:341`). The generic
+/// `Utils.DrawBorderString` (`Utils.cs:2671-2680`) shadow directions at its
+/// `spread = 1.5f`: `ChatManager.ShadowDirections` (`ChatManager.cs:30-36`)
+/// is `-X, +X, -Y, +Y`, each scaled by the spread (`:343`). The generic
 /// `DrawBorderString` arm therefore draws four ±1.5 px black passes, not a
 /// single `(+1, +1)` corner (K8-15).
 pub(crate) const BORDER_STRING_SHADOW: [[f32; 2]; 4] = [
@@ -390,9 +386,9 @@ pub(crate) const BORDER_STRING_SHADOW: [[f32; 2]; 4] = [
     [0.0, 1.5],
 ];
 
-/// `Utils.DrawBorderString` (`Utils.cs:2510-2518`) at scale 1 through the ui
+/// `Utils.DrawBorderString` (`Utils.cs:2671-2680`) at scale 1 through the ui
 /// font: the four `ChatManager.DrawColorCodedStringWithShadow` passes at
-/// `spread = 1.5` ([`BORDER_STRING_SHADOW`], `ChatManager.cs:333-344`), then
+/// `spread = 1.5` ([`BORDER_STRING_SHADOW`], `ChatManager.cs:335-345`), then
 /// the colour — the same convention as `uistate::draw_text_panel`.
 pub(crate) fn border_string(
     r: &mut SpriteRenderer,
@@ -430,7 +426,7 @@ pub(crate) fn ui_font_height(lookups: &assets::Lookups, scale: f32) -> Option<f3
 }
 
 /// `FontAssets.DeathText.MeasureString(text).X` (`Main.DrawSettingButton`'s
-/// `vector3.X`, `Main.cs:45536`) when the retail sheet is loaded.
+/// `vector3.X`, `Main.cs::DrawSettingButton`) when the retail sheet is loaded.
 pub(crate) fn death_font_width(lookups: &assets::Lookups, text: &str) -> Option<f32> {
     lookups.death_font.as_ref().map(|f| font_width(f, text, 1.0))
 }
@@ -444,16 +440,17 @@ pub(crate) fn large_text_width(r: &SpriteRenderer, lookups: &assets::Lookups, te
     }
 }
 
-/// `(float)(Main.screenWidth / 2) - width / 2f` (`Main.cs:45332`, `:45337`,
-/// `:45384`): `Main.screenWidth` is an `int`, so the midpoint is an integer
-/// division; only the measured half-width is a float subtraction.
+/// `(float)(Main.screenWidth / 2) - width / 2f`
+/// (`Main.cs::DrawInterface_35_YouDied`): `Main.screenWidth` is an `int`, so the
+/// midpoint is an integer division; only the measured half-width is a float
+/// subtraction.
 fn death_center_x(screen_x: f32, w: f32) -> f32 {
     (screen_x as i32 / 2) as f32 - w / 2.0
 }
 
 /// The death screen's centered line through the Death font —
 /// `Main.DrawDeathText`'s `DrawString(DeathText, ...)` shape
-/// (`Main.cs:45330-45341`): the text centered at the screen's midpoint X at
+/// (`Main.cs::DrawInterface_35_YouDied`, 46498): the text centered at the screen's midpoint X at
 /// the given Y, the death-tint alpha applied by the caller. This is a single
 /// glyph pass — the source's `SpriteBatch.DrawString` draws no border/shadow
 /// (`DynamicSpriteFontExtensionMethods.DrawString` → `InternalDraw`).
@@ -475,13 +472,14 @@ pub(crate) fn draw_death_string(
 
 /// The death font's line height (`FontAssets.DeathText.MeasureString(...).Y`)
 /// — the unscaled box the skip prompt's baseline math reads
-/// (`Main.cs:45366`).
+/// (`Main.cs::DrawInterface_35_YouDied`, 46532).
 pub(crate) fn death_line_height(lookups: &assets::Lookups) -> f32 {
     lookups.death_font.as_ref().map_or(26.0, |f| f.line_spacing)
 }
 
 /// The death screen's scaled line — `ChatManager.DrawColorCodedString` at the
-/// skip prompt's `(1 + num5) * num2` scale (`Main.cs:45363-45366`), centred
+/// skip prompt's `(1 + num5) * num2` scale
+/// (`Main.cs::DrawInterface_35_YouDied`, 46533-46536), centred
 /// like [`draw_death_string`]. `DrawColorCodedString` is a single
 /// `SpriteBatch.DrawString` per snippet — no shadow (`ChatManager.cs:218-237`).
 pub(crate) fn draw_death_string_scaled(
@@ -502,7 +500,7 @@ pub(crate) fn draw_death_string_scaled(
 }
 
 /// The death screen's small "Dropped coins" line — the `MouseText` font
-/// (`Main.cs:45336-45338`), centered like the big line above and also a single
+/// (`Main.cs::DrawInterface_35_YouDied`, 46502-46503), centered like the big line above and also a single
 /// `SpriteBatch.DrawString` pass (no four-way border shadow).
 pub(crate) fn draw_dropped_coins(
     r: &mut SpriteRenderer,
@@ -544,8 +542,9 @@ pub struct TextElement {
     pub color: [u8; 4],
     /// `_shadowColor = Color.Black` (`:25`) / `ShadowColor` (`:68-78`).
     pub shadow_color: [u8; 4],
-    /// `_isWrapped` (`:27`) — the setter re-runs InternalSetText (`:49-53`).
-    pub is_wrapped: bool,
+    /// `_isWrapped` (`:27`) — set through [`Self::set_is_wrapped`], which
+    /// re-runs InternalSetText (`:43-53`).
+    is_wrapped: bool,
     /// `DynamicallyScaleDownToWidth` (`:29`).
     pub dynamically_scale_down_to_width: bool,
     /// `TextOriginX = 0.5f` (`:37`, ctor `:84`).
@@ -556,7 +555,7 @@ pub struct TextElement {
     pub wrapped_text_bottom_padding: f32,
     /// `_textSize` (`:19`) — the InternalSetText result.
     pub text_size: [f32; 2],
-    /// `MinWidth`/`MinHeight` pixels (`:188-189`).
+    /// `MinWidth`/`MinHeight` pixels (`:189-190`).
     pub min_size: [f32; 2],
 }
 
@@ -584,12 +583,12 @@ impl TextElement {
         t
     }
 
-    /// `InternalSetText`'s metrics half (`:170-194`): `_textSize` keeps the
+    /// `InternalSetText`'s metrics half (`:170-195`): `_textSize` keeps the
     /// measured width; the height is the wrapped block's height **+
-    /// WrappedTextBottomPadding * scale** (`:180-183`) or the fixed
-    /// `(large ? 32 : 16) * scale` (`:186`). `MinWidth` is 0 when wrapped or
+    /// WrappedTextBottomPadding * scale** (`:181-183`) or the fixed
+    /// `(large ? 32 : 16) * scale` (`:187`). `MinWidth` is 0 when wrapped or
     /// dynamically scaled, else `_textSize.X + padding L+R`; `MinHeight` is
-    /// always `_textSize.Y + padding T+B` (`:188-189`). `padding` is
+    /// always `_textSize.Y + padding T+B` (`:189-190`). `padding` is
     /// `[left, right, top, bottom]`.
     pub fn internal_set_text(
         &mut self,
@@ -604,18 +603,18 @@ impl TextElement {
         self.large = large;
         let mut size = measured;
         if self.is_wrapped {
-            size[1] += self.wrapped_text_bottom_padding * text_scale; // `:182`
+            size[1] += self.wrapped_text_bottom_padding * text_scale; // `:183`
         } else {
-            size[1] = (if large { 32.0 } else { 16.0 }) * text_scale; // `:186`
+            size[1] = (if large { 32.0 } else { 16.0 }) * text_scale; // `:187`
         }
         self.text_size = size;
         self.min_size = [
             if self.is_wrapped || self.dynamically_scale_down_to_width {
                 0.0
             } else {
-                size[0] + padding[0] + padding[1] // `:188`
+                size[0] + padding[0] + padding[1] // `:189`
             },
-            size[1] + padding[2] + padding[3], // `:189`
+            size[1] + padding[2] + padding[3], // `:190`
         ];
     }
 
@@ -623,6 +622,15 @@ impl TextElement {
     /// caller re-measures.
     pub fn set_text(&mut self, text: &str, measured: [f32; 2], padding: [f32; 4]) {
         self.internal_set_text(text, self.text_scale, self.large, measured, padding);
+    }
+
+    /// `IsWrapped` setter (`:43-54`): assigns the flag and re-runs
+    /// `InternalSetText` (`:52`), mirroring the C# property setter so the
+    /// wrapped metrics can never go stale.
+    pub fn set_is_wrapped(&mut self, value: bool, measured: [f32; 2], padding: [f32; 4]) {
+        self.is_wrapped = value;
+        let text = self.text.clone();
+        self.internal_set_text(&text, self.text_scale, self.large, measured, padding);
     }
 
     /// `DrawSelf`'s geometry (`:126-160`). `inner` is
@@ -658,7 +666,7 @@ impl TextElement {
 mod element_tests {
     use super::*;
 
-    /// `InternalSetText` (`UIText.cs:180-189`): unwrapped height is the
+    /// `InternalSetText` (`UIText.cs:181-190`): unwrapped height is the
     /// fixed (16/32)*scale, wrapped adds 20*scale to the measured block;
     /// MinWidth zeroes for wrapped/dynamic, MinHeight always adds padding.
     #[test]
@@ -669,17 +677,16 @@ mod element_tests {
         let big = TextElement::new("Hi", 0.8, true, [20.0, 99.0]);
         assert_eq!(big.text_size, [20.0, 25.6]); // 32 * 0.8
         let mut w = TextElement::new("a b c", 1.0, false, [40.0, 32.0]);
-        w.is_wrapped = true;
-        w.internal_set_text("a b c", 1.0, false, [40.0, 32.0], [2.0, 2.0, 1.0, 1.0]);
-        assert_eq!(w.text_size, [40.0, 52.0], "32 + 20*1 (`:182`)");
-        assert_eq!(w.min_size, [0.0, 54.0], "wrapped MinWidth 0 (`:188`)");
+        w.set_is_wrapped(true, [40.0, 32.0], [2.0, 2.0, 1.0, 1.0]);
+        assert_eq!(w.text_size, [40.0, 52.0], "32 + 20*1 (`:183`)");
+        assert_eq!(w.min_size, [0.0, 54.0], "wrapped MinWidth 0 (`:189`)");
         let mut d = TextElement::new("long", 1.0, false, [80.0, 16.0]);
         d.dynamically_scale_down_to_width = true;
         d.internal_set_text("long", 1.0, false, [80.0, 16.0], [0.0; 4]);
         assert_eq!(d.min_size, [0.0, 16.0], "dynamic MinWidth 0 too");
     }
 
-    /// `DrawSelf` (`UIText.cs:130-156`): the -2*scale shift, the 0.5
+    /// `DrawSelf` (`UIText.cs:131-156`): the -2*scale shift, the 0.5
     /// horizontal centre, the dynamic shrink when the text overflows, and
     /// the shadow riding the text alpha (Black * 128/255 truncates to
     /// alpha 128).
@@ -703,9 +710,9 @@ mod element_tests {
         assert_eq!(big.draw_geometry([0.0, 20.0, 20.0, 32.0]).0, [0.0, 10.0]);
     }
 
-    /// `Utils.DrawBorderString` (`Utils.cs:2510-2518`) rides
+    /// `Utils.DrawBorderString` (`Utils.cs:2671-2680`) rides
     /// `ChatManager.DrawColorCodedStringWithShadow` with `spread = 1.5f`
-    /// over the four `ShadowDirections` (`ChatManager.cs:376-382`). The
+    /// over the four `ShadowDirections` (`ChatManager.cs:30-36`). The
     /// generic label is not a single (+1,+1) corner shadow (K8-15).
     #[test]
     fn the_border_string_shadow_is_four_way_at_one_and_a_half() {
@@ -713,5 +720,35 @@ mod element_tests {
             BORDER_STRING_SHADOW,
             [[-1.5, 0.0], [1.5, 0.0], [0.0, -1.5], [0.0, 1.5]]
         );
+    }
+
+    /// c23320/c23321 — the font walkers iterate UTF-16 code units like
+    /// `DynamicSpriteFont.MeasureString`/`InternalDrawFast` (`foreach (char c)`),
+    /// so U+1F600 is its surrogate pair D83D DE00 and each unit takes the `'?'`
+    /// fallback: 2 x 8 = 16 px, not one 8 px glyph.
+    #[test]
+    fn non_bmp_scalars_measure_as_two_utf16_units() {
+        let mut f = assets::UiFont {
+            line_spacing: 16.0,
+            spacing: 0.0,
+            fallback: '?',
+            glyphs: Default::default(),
+        };
+        for c in ' '..='~' {
+            f.glyphs.insert(
+                c,
+                assets::FontGlyph {
+                    uv: [0.0; 4],
+                    w: 8.0,
+                    h: 12.0,
+                    pad: [0.0; 4],
+                    kerning: [0.0, 8.0, 0.0],
+                    layer: 1,
+                },
+            );
+        }
+        assert_eq!(font_width(&f, "?", 1.0), 8.0);
+        assert_eq!(font_width(&f, "😀", 1.0), 16.0);
+        assert_eq!(font_width(&f, "a😀b", 1.0), 32.0);
     }
 }

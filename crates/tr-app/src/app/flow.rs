@@ -942,13 +942,18 @@ pub(crate) trait FrontScreenBehaviours {
     /// `double_click` is the pointer machine's `DoubleClick` for this press
     /// (`UserInterface.cs:236-240`) — the same element hit twice inside 500 ms —
     /// which is what the card tables turn into `PlayGame`
-    /// (`UICharacterListItem.cs:68-69`).
+    /// (`UICharacterListItem.cs:68-69`). `pressed` is the element id the
+    /// pointer machine recorded for the press when this call came from a
+    /// pointer edge: the C# `ClickEvent` targets `lastDown`
+    /// (`UserInterface.cs:249-253`), never a re-hit at the release pointer.
+    /// `None` keeps the `mouse` hit-test for direct callers/tests.
     fn click(
         &self,
         app: &mut App,
         screen: Vec2,
         mouse: Vec2,
         double_click: bool,
+        pressed: Option<u32>,
     ) -> Option<FlowClick>;
 
     /// The physical-key path while the screen is live (`Main.GetInputText`
@@ -1509,12 +1514,19 @@ impl FrontScreenBehaviours for FrontScreen {
         screen: Vec2,
         mouse: Vec2,
         double_click: bool,
+        pressed: Option<u32>,
     ) -> Option<FlowClick> {
         match self {
             FrontScreen::CharSelect => {
                 let l = app.select_layout(screen, &self.header(), app.players.len());
                 let favorites: Vec<bool> = app.players.iter().map(|p| p.is_favorite).collect();
-                let action = ui::char_select::card_hit(&l, &favorites, mouse, double_click).1;
+                // `UserInterface.cs:249-253`: the `ClickEvent` targets the
+                // pressed `lastDown`, so a release over a child button after a
+                // press on the card body still resolves the body.
+                let action = match pressed {
+                    Some(id) => ui::char_select::card_hit_id(&l, &favorites, id, double_click).1,
+                    None => ui::char_select::card_hit(&l, &favorites, mouse, double_click).1,
+                };
                 // A `DoubleClick` press raises only `OnLeftDoubleClick`
                 // (`UICharacterListItem.cs:68-69`) — the card body/preview's
                 // `PlayGame`, never a button's `OnLeftClick` action, so a
@@ -2123,8 +2135,16 @@ impl FrontScreenBehaviours for FrontScreen {
                 // played-before / newly-generated status icons, so a double
                 // click on either bubbles to the card without launching
                 // (`UIWorldListItem.cs:183-200`, `PlayGame :363`).
-                let action =
-                    ui::world_select::card_hit_worlds(&l, &app.worlds, mouse, double_click).1;
+                // `UserInterface.cs:249-253`: dispatch on the pressed
+                // `lastDown` id, not the release pointer.
+                let action = match pressed {
+                    Some(id) => {
+                        ui::world_select::card_hit_id_worlds(&l, &app.worlds, id, double_click).1
+                    }
+                    None => {
+                        ui::world_select::card_hit_worlds(&l, &app.worlds, mouse, double_click).1
+                    }
+                };
                 // A `DoubleClick` press raises only `OnLeftDoubleClick`
                 // (`UIWorldListItem.cs:68-69`) — the card body/preview's
                 // `PlayGame`, never a button's `OnLeftClick` action (c1151).
@@ -4795,8 +4815,24 @@ impl App {
         }
         // The machine's `DoubleClick` for this press (`:236-240`), consumed
         // here like the C#'s delegate fires once.
-        let double_click = self.pointer_event == Some(ui::pointer::PointerEvent::DoubleClick);
+        let event = self.pointer_event;
+        let double_click = event == Some(ui::pointer::PointerEvent::DoubleClick);
         self.pointer_event = None;
+        // The C# `ClickEvent(lastDown)` dispatches to the element that took the
+        // press (`UserInterface.cs:249-253`), never a re-hit at the release
+        // pointer: a release `Click` carries the pressed id through
+        // `LastClicked` (`:253`), a press `Down`/`DoubleClick` through
+        // `LastDown` (`:238`). Direct calls with no pointer edge (`_`) keep the
+        // live-pointer fallback.
+        let pressed = match event {
+            Some(ui::pointer::PointerEvent::Click) => {
+                self.pointer.last_clicked(ui::pointer::PointerButton::Left)
+            }
+            Some(
+                ui::pointer::PointerEvent::Down | ui::pointer::PointerEvent::DoubleClick,
+            ) => self.pointer.last_down(ui::pointer::PointerButton::Left),
+            _ => None,
+        };
         // `FrontScreen` stopped being `Copy` when the keyboard variant grew a
         // payload — the snapshot clones instead of moving out of `self`.
         let Some(front) = self.front.clone() else {
@@ -4819,7 +4855,7 @@ impl App {
         {
             None
         } else {
-            front.click(self, screen, mouse, double_click)
+            front.click(self, screen, mouse, double_click, pressed)
         };
         if let Some(click) = click {
             // A real flow hop is a state change, so the port's overlay (the
@@ -5269,10 +5305,10 @@ pub(crate) mod front_flow_tests {
         let mut app = flow_app(Some(front.clone()), vec![], vec![]);
         let screen = Vec2::new(1600.0, 900.0);
         assert_eq!(
-            front.click(&mut app, screen, Vec2::new(800.0, 820.0), false),
+            front.click(&mut app, screen, Vec2::new(800.0, 820.0), false, None),
             Some(FlowClick::ReportsBack)
         );
-        assert_eq!(front.click(&mut app, screen, Vec2::new(800.0, 400.0), false), None);
+        assert_eq!(front.click(&mut app, screen, Vec2::new(800.0, 400.0), false, None), None);
     }
 
     /// W4-d85 FINAL — the indicator's notify → click → open chain
@@ -5438,6 +5474,7 @@ pub(crate) mod front_flow_tests {
                 screen,
                 centre(ui::world_creation_advanced::random_rect(&info)),
                 false,
+                None,
             ),
             None
         );
@@ -5454,6 +5491,7 @@ pub(crate) mod front_flow_tests {
                 screen,
                 centre(ui::world_creation_advanced::seed_plate_rect(&info)),
                 false,
+                None,
             ),
             None
         );
@@ -5490,7 +5528,7 @@ pub(crate) mod front_flow_tests {
         );
         let before = app.audio.played_count();
         assert_eq!(
-            front.click(&mut app, screen, centre(rect), false),
+            front.click(&mut app, screen, centre(rect), false, None),
             Some(FlowClick::SecretSeedsOpen)
         );
         assert_eq!(
@@ -5723,9 +5761,9 @@ pub(crate) mod front_flow_tests {
         // Option 0 (Normal) centre (454, 287): toggling Normal off leaves
         // every option off (the subscriber re-derives Normal = all-off →
         // true, so the flip is a no-op — the C#'s own behaviour).
-        let _ = front.click(&mut app, screen, Vec2::new(454.0, 287.0), false);
+        let _ = front.click(&mut app, screen, Vec2::new(454.0, 287.0), false, None);
         // Option 2 (Drunk) centre: x = 424 + 372*2/5 + 30 = 602.8.
-        let _ = front.click(&mut app, screen, Vec2::new(602.0, 287.0), false);
+        let _ = front.click(&mut app, screen, Vec2::new(602.0, 287.0), false, None);
         let Some(FrontScreen::WorldCreationAdvanced(d)) = app.front.as_ref() else {
             panic!("the tab stays live");
         };
@@ -5733,11 +5771,11 @@ pub(crate) mod front_flow_tests {
         assert!(!d.options_enabled[0], "Normal cleared");
         // Apply routes back (y = 202 + 400 - 93 = 509..559).
         assert_eq!(
-            front.click(&mut app, screen, Vec2::new(640.0, 520.0), false),
+            front.click(&mut app, screen, Vec2::new(640.0, 520.0), false, None),
             Some(FlowClick::WorldAdvancedBack)
         );
         // The seed plate opens the keyboard returning to the tab.
-        let _ = front.click(&mut app, screen, Vec2::new(700.0, 220.0), false);
+        let _ = front.click(&mut app, screen, Vec2::new(700.0, 220.0), false, None);
         let Some(FrontScreen::Keyboard(session)) = app.front.as_ref() else {
             panic!("the keyboard opened");
         };
@@ -6948,6 +6986,66 @@ pub(crate) mod front_flow_tests {
         );
     }
 
+    /// c22170 — the C# `ClickEvent` targets `lastDown` (`UserInterface.cs:
+    /// 249-253`), so pressing the card body and releasing over its Play button
+    /// resolves the body (no `OnLeftClick`, `UICharacterListItem.cs:50-139`),
+    /// never the child button under the release pointer.
+    #[test]
+    fn c22170_a_body_press_released_over_play_does_not_play() {
+        let players = vec![entry("Alpha", true)];
+        let mut app = flow_app(Some(FrontScreen::CharSelect), players, Vec::new());
+        app.pointer.tick(300.0);
+        let (sw, sh) = app.screen_size();
+        let screen = Vec2::new(sw, sh);
+        let l = ui::char_select::resolved_layout(
+            screen,
+            app.front_header_w("Select Player"),
+            1,
+        );
+        let c0 = ui::char_select::card_layout(l.list, 0);
+        let body = Vec2::new(c0.name_pos[0] + 30.0, c0.card[1] + 8.0);
+        app.mouse_pos = body;
+        let hit = app.front_hit();
+        assert_eq!(
+            hit,
+            Some(ui::select_hit::card_part(0, ui::select_hit::PART_BODY)),
+            "the press lands on the card body, not a child button"
+        );
+        let now = app.anim_time as f64 * 1000.0;
+        let rect = app.front_press_rect(hit);
+        app.pointer_event = app.pointer.press_at(
+            now,
+            ui::pointer::PointerButton::Left,
+            hit,
+            rect,
+        );
+        // The pointer moves onto the Play button before the release; the
+        // pressed body's live rect still contains it.
+        app.mouse_pos = centre(c0.play);
+        let release_hit = app.front_hit();
+        assert_eq!(
+            release_hit,
+            Some(ui::select_hit::card_part(0, ui::select_hit::PART_PLAY))
+        );
+        let pressed_id = app.pointer.last_down(ui::pointer::PointerButton::Left);
+        assert_eq!(pressed_id, hit);
+        let live_rect = app.front_press_rect(pressed_id);
+        app.pointer_event = app.pointer.release_at_live(
+            now + 50.0,
+            ui::pointer::PointerButton::Left,
+            app.front_pointer(),
+            release_hit,
+            live_rect,
+        );
+        assert_eq!(app.pointer_event, Some(ui::pointer::PointerEvent::Click));
+        app.handle_front_click();
+        assert_eq!(
+            app.front,
+            Some(FrontScreen::CharSelect),
+            "the body press resolves to no action, not the Play button"
+        );
+    }
+
     #[test]
     fn world_select_play_gates_validity_and_the_journey_mismatch() {
         // `UIWorldListItem.PlayGame` (`:361-377`): `base._data.IsValid` then
@@ -7486,10 +7584,6 @@ pub(crate) mod front_flow_tests {
             cursor_override: -1,
             chest_default_name: String::new(),
             text_blinker: ui::chest::TextBlinker::default(),
-            // The pre-world bootstrap stream; crafting needs a loaded world —
-            // `enter_loaded_world` re-seeds it from the world seed
-            // (`app/mod.rs`).
-            craft_rng: tr_core::unified_random::UnifiedRandom::new(world_seed as i32 | 1),
             coin_slot: crate::ui::coin_slot::CoinSlotState::new(),
             menu: None,
             front,

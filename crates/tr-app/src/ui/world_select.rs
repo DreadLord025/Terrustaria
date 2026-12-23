@@ -1198,6 +1198,34 @@ fn card_hit_impl(
     let Some(id) = super::framework::get_element_at(&table, mouse) else {
         return (None, None);
     };
+    card_action_at_impl(&table, favorites, id, double_click)
+}
+
+/// [`card_hit_impl`] for the element `id` that took the press: the C#
+/// `ClickEvent(lastDown)` target (`UserInterface.cs:249-253`), never a re-hit
+/// at the release pointer. A stale id not in the live table resolves to
+/// `(None, None)`.
+pub fn card_hit_id_worlds(
+    l: &Layout,
+    worlds: &[save_list::WorldEntry],
+    id: u32,
+    double_click: bool,
+) -> (Option<usize>, Option<CardAction>) {
+    let (favorites, mixed, played, newly, seed) = world_card_flags(worlds);
+    let table = elements_with(l, &favorites, &mixed, &played, &newly, &seed);
+    if !table.iter().any(|e| e.id == id) {
+        return (None, None);
+    }
+    card_action_at_impl(&table, &favorites, id, double_click)
+}
+
+/// The hit-table walk shared by [`card_hit_impl`] and [`card_hit_id_worlds`].
+fn card_action_at_impl(
+    table: &[super::framework::Element],
+    favorites: &[bool],
+    id: u32,
+    double_click: bool,
+) -> (Option<usize>, Option<CardAction>) {
     // The header has no subscribed handler (`:62-67`); its append position
     // makes it topmost over the list's top strip, so the click is dead.
     if id == select_hit::HEADER {
@@ -1237,7 +1265,7 @@ fn card_hit_impl(
     // The child→parent bubble (`UIElement.cs:444-447`): a click on one of the
     // card's buttons is raised on the button and then on its `UIWorldListItem`
     // panel, so the chain's last id is the card that owns the part.
-    let chain = super::framework::bubble_chain(&table, id);
+    let chain = super::framework::bubble_chain(table, id);
     let panel = *chain.last().expect("the chain starts at the hit id");
     let card = ((panel - select_hit::CARD_BASE) / select_hit::PARTS) as usize;
     let part = (id - select_hit::CARD_BASE) % select_hit::PARTS;

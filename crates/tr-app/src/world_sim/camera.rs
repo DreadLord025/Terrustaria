@@ -227,12 +227,14 @@ fn get_player_controlled_camera_pan(
     }
     // `:64510-64514`: the Click-mode toggle (`CanTogglePanControlModeWithInteract`
     // && the just-pressed edge), with `SoundEngine.PlaySound(12)` (`:64512`).
-    if mode == crate::input_profiles::ButtonControlMode::Click
-        && can_toggle_pan_control_mode(player)
-        && just_became_true
-    {
+    if let Some(new_state) = crate::main_sounds_batch3::click_pan_toggle(
+        mode == crate::input_profiles::ButtonControlMode::Click,
+        can_toggle_pan_control_mode(player),
+        just_became_true,
+        state.has_click_pan_on,
+    ) {
         app.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`Main.cs:64512`)
-        state.has_click_pan_on = !state.has_click_pan_on;
+        state.has_click_pan_on = new_state;
     }
     if state.has_click_pan_on {
         needs_mouse_right = false;

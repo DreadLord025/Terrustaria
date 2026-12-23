@@ -2371,7 +2371,9 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
         out.push(center);
     }
     // The glow-mask overlays (`:983-1067`), same band/geometry. The 43 glow
-    // copies are gated on `shadow == 0` (`:997`).
+    // copies are gated on `shadow == 0` (`:997`); 47 reuses the 2-px cropped
+    // `rectangle4` (`:805-811`); 36 adds the 1.06 base plus the four orbiting
+    // copies (`:1070-1081`).
     if let Some(glow_id) = wing_glow_id(s.wings) {
         if let Some(glow) = a
             .wing_glow
@@ -2385,27 +2387,75 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
                 _ => 4,
             };
             let g_band = (glow.h as i32 / glow_rows) as f32;
-            let g_uv = flip_uv(wing_uv(&glow, glow_rows, frame), dir < 0.0);
-            let g_origin = wing_origin(&glow, glow_rows);
+            let mut g_uv = wing_uv(&glow, glow_rows, frame);
+            let mut g_size = [glow.w, g_band];
+            let mut g_origin = wing_origin(&glow, glow_rows);
+            if s.wings == 47 {
+                // `:805-811`: `rectangle4.Width -= 2; Height -= 2; origin =
+                // rectangle4.Size() / 2f` — the glow reuses the base band's
+                // 2-px crop and recentred origin.
+                let du = g_uv[2] - g_uv[0];
+                let dv = g_uv[3] - g_uv[1];
+                g_uv[2] = g_uv[0] + du * ((glow.w - 2.0) / glow.w);
+                g_uv[3] = g_uv[1] + dv * ((g_band - 2.0) / g_band);
+                g_size = [glow.w - 2.0, g_band - 2.0];
+                g_origin = [g_size[0] / 2.0, g_size[1] / 2.0];
+            }
+            let g_uv = flip_uv(g_uv, dir < 0.0);
             let g_color = wing_glow_color(s);
-            // 43 draws two jittered copies (`:997-1008`, `shadow == 0` only);
-            // the port draws them at the same anchor (RNG jitter omitted,
-            // ANALYSIS).
-            let copies = if s.wings == 43 {
-                if s.shadow == 0.0 { 2 } else { 0 }
-            } else {
-                1
-            };
-            for _ in 0..copies {
+            if s.wings == 36 {
+                // `:1070-1081`: the alpha-0 base copy at scale 1.06, then four
+                // copies of `GlowMask[213]` rotated by `m*PI/2` around
+                // `(0, 2 - 2*shadow)`, tinted `(127,127,127,127) * stealth`
+                // (`apply_shadow` supplies the `(1-shadow)`).
+                let scaled = [g_size[0] * 1.06, g_size[1] * 1.06];
                 out.push(LayerSprite {
                     part: PlayerPart::Wings,
-                    pos: [anchor[0] - g_origin[0], anchor[1] - g_origin[1]],
-                    size: [glow.w, g_band],
+                    pos: [anchor[0] - scaled[0] / 2.0, anchor[1] - scaled[1] / 2.0],
+                    size: scaled,
                     uv: g_uv,
                     color: g_color,
                     rotation: 0.0,
                     dye: 0,
                 });
+                let spin_y = 2.0 - s.shadow * 2.0;
+                let c = 127.0 / 255.0 * s.stealth;
+                for m in 0..4i32 {
+                    let ang = std::f32::consts::PI / 2.0 * m as f32;
+                    let (sn, cs) = ang.sin_cos();
+                    out.push(LayerSprite {
+                        part: PlayerPart::Wings,
+                        pos: [
+                            anchor[0] - spin_y * sn - g_origin[0],
+                            anchor[1] + spin_y * cs - g_origin[1],
+                        ],
+                        size: g_size,
+                        uv: g_uv,
+                        color: [c, c, c, c],
+                        rotation: 0.0,
+                        dye: 0,
+                    });
+                }
+            } else {
+                // 43 draws two jittered copies (`:997-1008`, `shadow == 0`
+                // only); the port draws them at the same anchor (RNG jitter
+                // omitted, ANALYSIS).
+                let copies = if s.wings == 43 {
+                    if s.shadow == 0.0 { 2 } else { 0 }
+                } else {
+                    1
+                };
+                for _ in 0..copies {
+                    out.push(LayerSprite {
+                        part: PlayerPart::Wings,
+                        pos: [anchor[0] - g_origin[0], anchor[1] - g_origin[1]],
+                        size: g_size,
+                        uv: g_uv,
+                        color: g_color,
+                        rotation: 0.0,
+                        dye: 0,
+                    });
+                }
             }
         }
     }
@@ -2430,10 +2480,12 @@ fn luna_glow_scale(s: &PlayerCompositeState) -> f32 {
 }
 
 /// The glow overlay's tint per style (`PlayerDrawLayers.cs:985/1002/1008/1035/
-/// 1064/970/782`). 32/36 multiply a zero-alpha colour, 38 uses `ArkhalisColor`
-/// and stays an approximation recorded in `docs/ANALYSIS.md`. The explicit
-/// `(1−shadow)` factor of each arm rides the whole-set `apply_shadow` pass
-/// (like `GetImmuneAlphaPure`), except 43 which is drawn only at shadow 0.
+/// 1064/970/782`). 32/36 multiply a zero-alpha colour; 38 is `ArkhalisColor`
+/// (`underShirtColor` with `A = 180`, `PlayerDrawSet.cs:519-520`) — its
+/// alpha-0 `shadowPos` trail is omitted (invisible under the normal shader,
+/// recorded in `docs/ANALYSIS.md`). The explicit `(1−shadow)` factor of each
+/// arm rides the whole-set `apply_shadow` pass (like `GetImmuneAlphaPure`),
+/// except 43 which is drawn only at shadow 0.
 fn wing_glow_color(s: &PlayerCompositeState) -> [f32; 4] {
     let stealth2 = s.stealth * s.stealth;
     match s.wings {
@@ -2446,7 +2498,16 @@ fn wing_glow_color(s: &PlayerCompositeState) -> [f32; 4] {
         ],
         // `:1072/1101`: zero-alpha colour scaled by `stealth`.
         32 | 36 => [s.stealth, s.stealth, s.stealth, 0.0],
-        38 => [0.8, 0.8, 0.8, 1.0],
+        // `:1044`: `ArkhalisColor * stealth * (1−shadow)`.
+        38 => {
+            let u = s.under_shirt_color;
+            [
+                u[0] * s.stealth,
+                u[1] * s.stealth,
+                u[2] * s.stealth,
+                180.0 / 255.0 * s.stealth,
+            ]
+        }
         // `:999-1005`: `Color.Multiply(new Color(230,230,230,60), scale2)`
         // with `scale2 = stealth²` under `shadow == 0` (caller-gated).
         43 => [
@@ -6617,13 +6678,21 @@ pub(crate) fn get_item_light(
 fn held_item_anchor(s: &PlayerCompositeState) -> (f32, [f32; 2], f32) {
     let dir = if s.facing < 0.0 { -1.0 } else { 1.0 };
     let (w, h) = (s.item_size[0], s.item_size[1]);
-    let (loc, rotation) = if s.swing <= 0.0 {
+    let (mut loc, rotation) = if s.swing <= 0.0 {
         hold_item_placement(s, dir, w, h)
     } else {
         // The per-style held-item placement — `Player.ItemDraw`'s
         // useStyle branches (`Player.cs:50686-51243`).
         use_item_placement(s, dir, w, h)
     };
+    // `Player.cs:50668` — `ItemCheck_EmitHeldItemLight` mutates the
+    // `Player.itemLocation` field: `itemLocation.X -= direction * 4` for the
+    // held Peace Candle 3117 (`:50666` `sItem.type == 3117 && !wet && !pulley`),
+    // after the frame anchor was computed and before `DoDraw` reads it. The
+    // drawn sprite carries the same -4*dir X nudge.
+    if s.item_type == 3117 && !s.wet && !s.pulley {
+        loc[0] -= 4.0 * dir;
+    }
     let mut anchor = [loc[0], loc[1] + s.gfx_off_y];
     // `PlayerDrawSet.cs:368` + `:392-412`: `ItemLocation` is built BEFORE the
     // mount `VisualPositionOffset` and the wolf/velociraptor adjustments.
@@ -7933,9 +8002,20 @@ fn apply_dye(layers: &mut [LayerSprite], s: &PlayerCompositeState) {
             // `DrawPlayer_09_Wings`' `shader = drawinfo.cWings`
             // (`PlayerDrawLayers.cs:672` and the whole wing band).
             PlayerPart::Wings => s.c_wings,
-            // `PlayerDrawSet.cs:386-391/2100`: the hair shader
-            // (`GameShaders.Hair.GetColor`, `Player.cs:55888-55892`).
-            PlayerPart::Hair | PlayerPart::BackHair => s.hair_dye,
+            // `PlayerDrawSet.cs:386-391/2100` + `PlayerDrawHelper.cs:38-48`:
+            // the hair shader (`hairDyePacked`); with no head armor
+            // (`drawPlayer.head == 0`) the HairShader case applies
+            // `Armor.Apply(cHead)` instead of the hair shader, and with a
+            // helmet `GameShaders.Hair.Apply(localShaderIndex)`. (The port has
+            // no hair-shader pass yet, so a nonzero `hair_dye` with a helmet
+            // still rides the armor dye channel.)
+            PlayerPart::Hair | PlayerPart::BackHair => {
+                if s.head_armor > 0 {
+                    s.hair_dye
+                } else {
+                    s.c_head
+                }
+            }
             PlayerPart::Beard => s.c_beard,
             PlayerPart::FaceAcc => s.c_face,
             PlayerPart::FaceFlower => s.c_face_flower,
@@ -12037,12 +12117,14 @@ mod tests {
     }
 
     /// F6-17 — `PlayerDrawSet.cs:386-391`/`:2100`: the hair layer carries the
-    /// `hairDye` shader (`PackShader`).
+    /// `hairDye` shader (`PackShader`), and with no head armor
+    /// (`PlayerDrawHelper.cs:38-42`) the `cHead` armor dye.
     #[test]
     fn f6_17_hair_dye_reaches_the_hair_layer() {
         let a = fixture();
         let s = PlayerCompositeState {
             hair_dye: 7,
+            head_armor: 2,
             ..state()
         };
         let hair = assemble_layers(&s, &a)
@@ -12050,6 +12132,17 @@ mod tests {
             .find(|l| l.part == PlayerPart::Hair)
             .expect("hair layer");
         assert_eq!(hair.dye, 7);
+        let s = PlayerCompositeState {
+            hair_dye: 7,
+            head_armor: -1,
+            c_head: 5,
+            ..state()
+        };
+        let hair = assemble_layers(&s, &a)
+            .into_iter()
+            .find(|l| l.part == PlayerPart::Hair)
+            .expect("hair layer");
+        assert_eq!(hair.dye, 5);
     }
 
     /// F6-23 — the slot-driven accessory layers and their dyes
@@ -13620,6 +13713,78 @@ mod player_draw_tests {
         let w51 = wing_layers(&s, &a);
         assert!((w51[0].color[0] - 1.0).abs() < 1e-6, "{:?}", w51[0].color);
         assert!((w51[0].color[3] - 100.0 / 255.0).abs() < 1e-6);
+    }
+
+    /// Audit 4 (p01941) — wing glow overlays: 47 reuses the 2-px cropped
+    /// `rectangle4` (`:805-811`), 36 draws the 1.06 base + four orbiting
+    /// `GlowMask[213]` copies (`:1070-1081`), 38 uses `ArkhalisColor * stealth`
+    /// (`:1044`).
+    #[test]
+    fn p01941_wing_glow_47_crop_36_orbit_38_arkhalis() {
+        let mut a = assets_all();
+        a.wings = vec![None; 52];
+        for id in [36, 38, 47] {
+            a.wings[id] = dummy(360.0, 224.0);
+        }
+        a.wing_glow = vec![
+            (213, dummy(360.0, 224.0)),
+            (251, dummy(360.0, 224.0)),
+            (366, dummy(360.0, 224.0)),
+        ];
+        let mut s = state(0, 1.0);
+        s.origin = [1000.0, 2000.0];
+        s.light = [0.4, 0.4, 0.4];
+        s.stealth = 0.5;
+        s.shadow = 0.0;
+        // 47: the glow reuses the 2-px cropped rectangle and origin
+        // `((W-2)/2, (band-2)/2)` (360x224 / 11 rows = 20 px band).
+        s.wings = 47;
+        let w47 = wing_layers(&s, &a);
+        assert_eq!(w47.len(), 2);
+        let g47 = *w47.last().unwrap();
+        assert_eq!(g47.size, [358.0, 18.0]);
+        assert_eq!(w47[0].size, g47.size, "base and glow share rectangle4");
+        assert!((g47.uv[2] - 358.0 / 360.0).abs() < 1e-6, "{:?}", g47.uv);
+        assert!((g47.uv[3] - 18.0 / 224.0).abs() < 1e-6, "{:?}", g47.uv);
+        assert_eq!(g47.pos, w47[0].pos, "origin ((W-2)/2, (band-2)/2)");
+        // 38: ArkhalisColor (underShirtColor, A = 180) * stealth.
+        s.wings = 38;
+        s.under_shirt_color = [0.2, 0.4, 0.6];
+        let w38 = wing_layers(&s, &a);
+        assert_eq!(w38.len(), 2);
+        let g38 = w38[1].color;
+        assert!((g38[0] - 0.1).abs() < 1e-6, "{:?}", g38);
+        assert!((g38[1] - 0.2).abs() < 1e-6, "{:?}", g38);
+        assert!((g38[2] - 0.3).abs() < 1e-6, "{:?}", g38);
+        assert!((g38[3] - 180.0 / 255.0 * 0.5).abs() < 1e-6, "{:?}", g38);
+        // 36: alpha-0 base at scale 1.06 + four orbit copies at
+        // `(0, 2 - 2*shadow).RotatedBy(m*PI/2)` around the anchor, tinted
+        // `(127,127,127,127) * stealth`.
+        s.wings = 36;
+        let w36 = wing_layers(&s, &a);
+        assert_eq!(w36.len(), 6, "band + 1.06 base glow + 4 orbit copies");
+        assert!(
+            (w36[1].size[0] - 360.0 * 1.06).abs() < 1e-3,
+            "{:?}",
+            w36[1].size
+        );
+        assert_eq!(w36[1].color[3], 0.0);
+        let cx = w36[0].pos[0] + w36[0].size[0] / 2.0;
+        let cy = w36[0].pos[1] + w36[0].size[1] / 2.0;
+        let c = 127.0 / 255.0 * 0.5;
+        let offsets = [[0.0, 2.0], [-2.0, 0.0], [0.0, -2.0], [2.0, 0.0]];
+        for (i, off) in offsets.iter().enumerate() {
+            let l = w36[2 + i];
+            assert_eq!(l.color, [c, c, c, c]);
+            let lcx = l.pos[0] + 180.0;
+            let lcy = l.pos[1] + 28.0;
+            assert!((lcx - (cx + off[0])).abs() < 1e-5, "{i}: {lcx} vs {}", cx + off[0]);
+            assert!((lcy - (cy + off[1])).abs() < 1e-5, "{i}: {lcy} vs {}", cy + off[1]);
+        }
+        // At shadow 0.5 the orbit collapses to `(0, 1)`.
+        s.shadow = 0.5;
+        let w36s = wing_layers(&s, &a);
+        assert!((w36s[3].pos[0] + 180.0 - (cx - 1.0)).abs() < 1e-5);
     }
 
     /// c2150 (a16-224) — `PlayerDrawLayers.cs:923`: `new Vector2(Width() / 2,

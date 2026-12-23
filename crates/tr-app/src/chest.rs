@@ -736,10 +736,13 @@ fn slots_from_wld(records: &[WldChestSlot], max_items: usize) -> Vec<ItemSlot> {
 /// type-range guard of `SetDefaults` (`Item.cs:40861-40864`: a type at or past
 /// `ItemID.Count` turns to air) runs here, as does `netDefaults`'s negative-id
 /// switch (`Item.cs:1208-1361`: the legacy ids −1..−48 map to their real items
-/// via [`registry::net_default`]; any other negative has no switch arm and
-/// stays the fresh air item). The stack is written AFTER `netDefaults`
-/// (`WorldFile.cs:2794`/`:2801`), so a type-0 slot KEEPS the loaded stack and
-/// re-saves as `(stack, type 0, prefix)` (`SaveChests:1693-1698`;
+/// via [`registry::net_default`]). A negative id with no switch arm never
+/// calls `SetDefaults`, so the fresh `new Item()` keeps `maxStack == 0`
+/// (`Item.cs:156`); the stack written afterwards (`WorldFile.cs:2794`/`:2801`)
+/// is clamped to 0 by `FixAgainstExploit:41687-41690` — the slot ends as air
+/// (c4666). A non-negative type-0 slot went through `SetDefaults(0)` instead
+/// (`maxStack` 9999), so it KEEPS the loaded stack and re-saves as
+/// `(stack, type 0, prefix)` (`SaveChests:1693-1698`;
 /// `FixAgainstExploit:41687-41690` clamps it to maxStack 9999, never to air);
 /// `Item.Prefix` refuses prefixes on type 0 (`Item.cs:509-512`), so the prefix
 /// stays 0 (a20-104). A record with `stack <= 0` is the bare air record.
@@ -760,8 +763,14 @@ fn slot_from_wld(rec: &WldChestSlot) -> ItemSlot {
     }
     let kind = if rec.kind < 0 {
         // `Item.netDefaults` negative switch (`Item.cs:1208-1361`): any
-        // negative without a case leaves the fresh `new Item()` type 0.
-        i16::try_from(rec.kind).map_or(0, registry::net_default)
+        // negative without a case leaves the fresh `new Item()` (type 0,
+        // `maxStack == 0` — no `SetDefaults` ran), so `FixAgainstExploit`
+        // (`Item.cs:41687-41690`) clamps the written stack to 0: air (c4666).
+        let mapped = i16::try_from(rec.kind).map_or(0, registry::net_default);
+        if mapped == 0 {
+            return EMPTY_SLOT;
+        }
+        mapped
     } else {
         // `SetDefaults` folds `type >= ItemID.Count` to 0 (`Item.cs:40861-
         // 40864`); the generated registry is contiguous 0..ITEMS.len(), so a
@@ -1138,11 +1147,12 @@ fn chest_type_name(style: i32, kind: u16) -> String {
 
 // --- Open/close + locking interaction (M3-CHEST-UI phase 2) ----------------
 //
-// The `Player.cs` chest branch: the right-click open path
-// (`TileInteractionsUse`, `Player.cs:33056-33260`), `Player.OpenChest`
-// (`:33505-33526`) and the per-tick range close
-// (`HandleBeingInChestRange`, `:31015-31097` + the hitbox table
-// `:31099-31124`), plus `Chest.Lock`/`Chest.Unlock` (`Chest.cs:346-496`).
+// The `Player.cs` chest branch (1.4.6.2 line numbers; the older citations in
+// the S1-P-i43 notes below are 1.4.5.8 offsets): the right-click open path
+// (`TileInteractionsUse`, `Player.cs:33370-33575`), `Player.OpenChest`
+// (`:33825-33846`) and the per-tick range close
+// (`HandleBeingInChestRange`, `:31303-31385` + the hitbox table
+// `:31387-31412`), plus `Chest.Lock`/`Chest.Unlock` (`Chest.cs:342-492`).
 // S1-P-i43 landed the rigged-chest wire trip (`:33233`/:33253-33258),
 // `Main.stackSplit = 600` (`:33117`/:33232), the void-bag key fallback
 // (`:33200-33221`) and the `editedChestName` client flush
@@ -1150,11 +1160,12 @@ fn chest_type_name(style: i32, kind: u16) -> String {
 // editing.rs's `BankOpen` arm (M3-STORE-1). The net `52 LockAndUnlock`
 // key-walk sends (`:33195-33198`/:33216-33219) ride
 // [`try_open_chest_at_cursor`] under the Client role. Also landed here: the
-// `:33257` 600-tick dead-man's-chest death window (the client ask and the
+// `:33557` 600-tick dead-man's-chest death window (the client ask and the
 // SP/rigged arms both arm it) and the `HandleSpecialEvent(16)` band, which
-// [`toggle_open`] fires kind-gated on the basic-chest styles (`Player.cs:
-// 33561` sits in the basic-chest block; the C# dresser path has no such
-// band); `NotifyProgressionEvent(19/20)` rides `unlock_progression`.
+// [`toggle_open`] fires for every container kind that reaches the shared
+// `num77 != -1` open arm (`Player.cs:33557-33564`, the basic chests 21/467
+// and the banks 29/97/463/491; the C# dresser arm at `:33176-33251` has no
+// such band); `NotifyProgressionEvent(19/20)` rides `unlock_progression`.
 
 /// `TileID.Sets.BasicChest` (`TileID.cs:570`) — the world-chest tiles the
 /// open/lock paths serve. The bank families (29/97/463/491) ride the
@@ -1180,7 +1191,7 @@ fn chest_origin(world: &World, x: i32, y: i32) -> Option<(i32, i32)> {
     Some((x - col as i32, y - (t.frame_y / 18) as i32))
 }
 
-/// The locked chest's key item id (`Player.cs:33145-33172`) — frame-derived,
+/// The locked chest's key item id (`Player.cs:33457-33493`) — frame-derived,
 /// not style-table-derived: 327 (golden key) default, 329 (shadow key) for
 /// `frameX` 144-178, `1533 + (style - 23)` (the biome keys) for 828-1006 and
 /// 4714 (temple key) for tile 467 style 13.
@@ -1192,10 +1203,10 @@ fn locked_key_id(world: &World, x: i32, y: i32) -> u16 {
     let mut key = 327u16;
     if t.kind == 21 {
         if (144..=178).contains(&fx) {
-            key = 329; // `:33150-33153`
+            key = 329; // `:33464-33467`
         }
         if (828..=1006).contains(&fx) {
-            // `:33154-33164` — the style column: `frameX / 18` halved down
+            // `:33468-33479` — the style column: `frameX / 18` halved down
             // (`num78`/`num79`), the key ids 1533-1537.
             let mut col = fx / 18;
             let mut style = 0i16;
@@ -1206,24 +1217,24 @@ fn locked_key_id(world: &World, x: i32, y: i32) -> u16 {
             key = (1533 + (style - 23)) as u16;
         }
     } else if t.kind == 467 && fx / 36 == 13 {
-        key = 4714; // `:33166-33171`
+        key = 4714; // `:33481-33489`
     }
     key
 }
 
-/// `Chest.Unlock` (`Chest.cs:346-426`): shift the locked frames off the 2×2
+/// `Chest.Unlock` (`Chest.cs:342-421`): shift the locked frames off the 2×2
 /// (`-36`, or `-180` for the Plantera-gated styles 23-27; `-36` for tile 467
-/// style 13, also gated — `Chest.cs:376`/:397). Any missing tile of the 2×2
-/// refuses (`:348-351`); an unsupported style refuses (`default`/`else`).
+/// style 13, also gated — `Chest.cs:372`/:393). Any missing tile of the 2×2
+/// refuses (`:344-347`); an unsupported style refuses (`default`/`else`).
 /// `plant_boss` is `NPC.downedPlantBoss` — the open path passes
 /// `World.downed_plant_boss` (tr-core/world.rs:207, S1-P-i43 retired the
-/// recorded `true` fallback). The sound (22,
-/// `Chest.cs:409`) and the achievement (`:366`/:383/:404) are the caller's:
-/// the click path fires them itself, and the bare net callers use
-/// [`unlock_chest_and_notify`]; the 4-per-tile dust (`:419-422`) stays out
-/// (the tile-edit dust path, no spawn context on this route). Returns
-/// whether the unlock happened — an unknown tile kind shifts by 0 and
-/// answers true (the C# outer switch has no `default`).
+/// recorded `true` fallback). The frames only: the sound (22,
+/// `Chest.cs:404`), the progression (`:361`/:378/:399) and the 4-per-tile
+/// dust (`:414-417`) are the caller's — the click path fires them itself and
+/// the net callers use [`unlock_chest_and_notify`], which plays both under
+/// the message-time bare `Main.rand` stream. Returns whether the unlock
+/// happened — an unknown tile kind shifts by 0 and answers true (the C#
+/// outer switch has no `default`).
 pub(crate) fn unlock_chest(world: &mut World, x: i32, y: i32, plant_boss: bool) -> bool {
     for &(dx, dy) in &[(0, 0), (1, 0), (0, 1), (1, 1)] {
         if world.tile(x + dx, y + dy).is_none() {
@@ -1527,15 +1538,15 @@ pub(crate) fn toggle_open(app: &mut App, x: i32, y: i32, new_chest: i32) -> u32 
     let was_closed = current == -1; // `:33239`
     open_chest(app, x, y, new_chest);
     if was_closed {
-        // `Player.cs:33243-33246`: the gold-chest style-1 frame band (36 <=
-        // frameX < 72) fires `AchievementsHelper.HandleSpecialEvent(16)`,
-        // which completes I_AM_LOOT's `Peek` flag
-        // (`AchievementsHelper.cs:346-348`). The band lives in the
-        // basic-chest block only — the dresser (`:33228-33232`) and bank
-        // arms play 10 with no event, and tile 88's frame pitch (54) puts a
-        // style-1 dresser inside 36..72, so the kind gate is load-bearing.
+        // `Player.cs:33557-33564`: the shared `num77 != -1` open arm reaches
+        // every container kind (basic chests 21/467 and the banks
+        // 29/97/463/491, `:33370-33400`) and fires
+        // `AchievementsHelper.HandleSpecialEvent(16)` when the origin's
+        // frameX is in 36..72, which completes I_AM_LOOT's `Peek` flag
+        // (`AchievementsHelper.cs:346-348`). The dresser (tile 88) is the
+        // prior arm (`:33176-33251`), never this block (c4677).
         if app.world.tile(x, y).is_some_and(|t| {
-            is_basic_chest(t.kind) && (36..72).contains(&i32::from(t.frame_x))
+            t.kind != 88 && (36..72).contains(&i32::from(t.frame_x))
         }) {
             // W4-c36: the row-targeted `GetCondition("I_AM_LOOT", "Peek")
             // .Complete()` (`AchievementsHelper.cs:346-348`) — the broadcast
@@ -6251,11 +6262,11 @@ mod tests {
         );
     }
 
-    /// c0542 / a20-104 — `Item.netDefaults` maps legacy negative ids −1..−48 to
-    /// their real items (`Item.cs:1208-1361`); anything else has no switch arm
-    /// and stays the fresh type-0 item, and `LoadChests:2794`/`:2801` writes
-    /// the loaded stack onto it, so the slot keeps `kind == 0` with the stack
-    /// (air by `Item.IsAir`, re-saved as `(stack, 0, 0)` by `SaveChests:1693-1698`).
+    /// c0542 / a20-104, c4666 — `Item.netDefaults` maps legacy negative ids
+    /// −1..−48 to their real items (`Item.cs:1208-1361`); anything else has no
+    /// switch arm, never runs `SetDefaults`, and stays the fresh `new Item()`
+    /// whose `maxStack` is 0, so `FixAgainstExploit` (`Item.cs:41687-41690`)
+    /// clamps the written stack to 0 — the slot is air, stack 0.
     #[test]
     fn f029_negative_wld_kinds_map_through_net_defaults() {
         let records = vec![wld_chest(
@@ -6275,8 +6286,11 @@ mod tests {
         assert_eq!(slots[0].count, 5);
         assert_eq!(slots[1].kind, 3480);
         assert_eq!(slots[1].count, 2);
-        assert_eq!(slots[2].kind, 0);
-        assert_eq!(slots[2].count, 2, "the loaded stack survives on the type-0 item");
+        assert_eq!(slots[2], EMPTY_SLOT);
+        assert_eq!(
+            slots[2].count, 0,
+            "a fresh un-SetDefaults'd Item has maxStack 0 (c4666)"
+        );
         assert!(slots[2].is_air(), "type 0 is air (`Item.IsAir`)");
     }
 

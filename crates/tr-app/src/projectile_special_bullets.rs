@@ -247,15 +247,18 @@ pub(crate) fn step_dust(
     }
 
     // ---- 3. The hook group below the counter ------------------------------
-    // W4-d1 SEAL — `:57709-57715`: the 981 SilverBullet drip. The gate
+    // WIRED — `:57709-57715`: the 981 SilverBullet drip. The gate
     // `type == 981 && Main.rand.Next(6) == 0` sits in the fade chain
-    // BETWEEN the 265/355 arms (`:57673`, `:57691`) and the 357 trail (`:57716`) —
-    // the e3 `ai001_silver_bullet_drip_981` emitter's STAGED slot. The
-    // dust-279 body (noLightEmittance + noGravity ×0.2) SKIPS with the
-    // dust layer; the `Next(6)` draw STAYS (one per sub-step, on the pass
-    // stream — the falling/powder explicit-draw convention).
+    // BETWEEN the 265/355 arms (`:57673`, `:57691`) and the 357 trail (`:57716`);
+    // the emitter re-draws the `Next(6)` gate and spawns the dust-279 body
+    // (noLightEmittance + noGravity ×0.2) on the live pool.
     if p.kind == SILVER_BULLET {
-        let _ = rng.next_range(0, 6);
+        let mut d = crate::projectile_dust::ProjDust {
+            pool: &mut *dust,
+            ctx: dust_ctx,
+            rng: &mut *rng,
+        };
+        crate::projectile_dust::ai001_silver_bullet_drip_981(p, world, &mut d);
     }
     // `:57741-57851` — the 207 Chlorophyte homing block (the 837 Book of
     // Skulls sibling is `ai_book_of_skulls`' kind). It sits in the C#'s

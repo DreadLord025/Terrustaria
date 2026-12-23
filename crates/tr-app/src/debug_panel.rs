@@ -553,7 +553,7 @@ pub fn draw(
                 let Some((id, name)) = items.as_ref().and_then(|v| v.get(idx)) else {
                     continue;
                 };
-                icon(r, &format!("Item_{}", id), l.list[0] + 4.0, y, ICON);
+                icon(r, lookups, &format!("Item_{}", id), l.list[0] + 4.0, y, ICON);
                 let text = fit(
                     r,
                     lookups,
@@ -567,7 +567,7 @@ pub fn draw(
                 let Some((kind, name, tex)) = entries.get(idx) else {
                     continue;
                 };
-                icon(r, tex, l.list[0] + 4.0, y, ICON);
+                icon(r, lookups, tex, l.list[0] + 4.0, y, ICON);
                 let alive = npcs.iter().any(|n| n.kind == *kind && n.hp > 0);
                 let count = npcs.iter().filter(|n| n.kind == *kind && n.hp > 0).count();
                 let boss = panel.tab == Tab::Bosses;
@@ -599,11 +599,11 @@ pub fn draw(
                 txt(r, lookups, l.list[0] + 4.0, y + 2.0, 0.75, *c, &text);
             }
             Tab::Recipes => {
-                let Some(recipe) = crate::craft::RECIPES.get(idx) else {
+                let Some(recipe) = recipes.as_ref().and_then(|v| v.get(idx)) else {
                     continue;
                 };
                 let (id, count) = recipe.create;
-                icon(r, &format!("Item_{}", id), l.list[0] + 4.0, y, ICON);
+                icon(r, lookups, &format!("Item_{}", id), l.list[0] + 4.0, y, ICON);
                 let name = crate::itemdata::ITEMS
                     .get(id as usize)
                     .map(|d| d.name)
@@ -700,7 +700,7 @@ fn world_rows(
         // S1-E-34 — the debug god-mode toggle. It rides a *separate* field
         // (`Player.debug_god_mode`); the player tick ORs it into
         // `creative_god_mode`, so the Journey power's own flag is never
-        // clobbered and `hurt_inner`'s first gate (`Player.cs:38203-38206`)
+        // clobbered and `Player.Hurt`'s god-mode gate (`Player.cs:38555-38558`)
         // still swallows every hit.
         (
             format!("God Mode: {}", if god_mode { "ON" } else { "OFF" }),
@@ -723,12 +723,12 @@ fn world_rows(
             format!("Sandstorm: {}", if sandstorm { "ON" } else { "OFF" }),
             if sandstorm { R } else { G },
         ),
-        // The `/quit` debug chat command (`ToolkitDebugCommands.cs:232-237`:
+        // The `/quit` debug chat command (`Testing/ChatCommands/ToolkitDebugCommands.cs:232-237`:
         // `WorldGen.JustQuit()`), the panel being the chat dispatcher's
         // stand-in (the S1-E-29 recorded deviation, the `pauseworld` row's
         // precedent) — the W4-g24/g73 quit-stop keep-one's F3 consumer.
         // W4-g24 doc-sweep — the `/quit` debug chat command
-        // (`ToolkitDebugCommands.cs:232-237`: `WorldGen.JustQuit()`), the
+        // (`Testing/ChatCommands/ToolkitDebugCommands.cs:232-237`: `WorldGen.JustQuit()`), the
         // panel being the chat dispatcher's stand-in (the S1-E-29 recorded
         // deviation, the `pauseworld` row's precedent).
         ("Quit (no save)".to_string(), R),
@@ -826,7 +826,7 @@ pub(crate) fn apply(app: &mut App, event: Event) {
             }
             Tab::World => world_click(app, row),
             Tab::Recipes => {
-                if let Some(recipe) = crate::craft::RECIPES.get(row) {
+                if let Some(recipe) = filtered_recipes(&app.debug_panel.filter).get(row) {
                     let (id, count) = recipe.create;
                     give_item(app, id, count);
                 }
@@ -1086,8 +1086,8 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
         .unwrap_or(60);
     let x_px = x as f32 * TILE_PX;
     let y_px = y as f32 * TILE_PX;
-    // `NPC.SpawnOnPlayer`'s uniqueness gates (`NPC.cs:80477-80487`,
-    // `:80556-80557`): 245 refuses while a Golem lives, 262 while a Plantera
+    // `NPC.SpawnOnPlayer`'s uniqueness gates (`NPC.cs:81453-81463`,
+    // `:81534`): 245 refuses while a Golem lives, 262 while a Plantera
     // lives, and 398 spawns only when no Moon Lord core exists.
     let npc_type = kind.cs_id() as i32;
     if matches!(npc_type, 245 | 262 | 398) && app.npcs.iter().any(|n| n.kind == kind && n.hp > 0) {
@@ -1096,7 +1096,7 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
     let mut spawned: Vec<Npc> = Vec::new();
     match kind {
         NpcKind::KingSlime => {
-            // `NPC.SpawnOnPlayer(plr, NPCID.KingSlime)` (`NPC.cs:80475-80633`)
+            // `NPC.SpawnOnPlayer(plr, NPCID.KingSlime)` (`NPC.cs:81451-81612`)
             // — the faithful 500x50 player-area scan. That scan (rightly)
             // refuses an all-air/indoor spot, so the debug row falls back to
             // the same bottom-centre placement the generic arm uses; the row
@@ -1132,7 +1132,7 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
         NpcKind::TheDestroyer => {
             // S1-D-3-wire-destroyer: the head alone — the sim's
             // `update_destroyers` pass spawns the 81-link chain on its first
-            // tick (`AI_037`, `NPC.cs:49833-49855`).
+            // tick (`AI_037_Destroyer`, `NPC.cs:50430-50435`).
             let mut h = Npc::spawn_worm_head(&app.world, x, y, kind);
             h.hp = h.max_hp;
             spawned.push(h);
@@ -1140,11 +1140,11 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
         NpcKind::Golem => {
             // `SpawnOnPlayer(plr, 245)` creates only the BODY; `AI_045_Golem`
             // spawns the head and both fists itself on its first tick
-            // (`NPC.cs:19517-19525`; the port's `wants_sphere` pushes in
+            // (`NPC.cs:19573-19575`; the port's `wants_sphere` pushes in
             // `npc.rs`). Hand-building the parts here duplicated every one of
             // them — two heads and four fists after one tick.
             //
-            // `NPC.SpawnOnPlayer` case 245 (`NPC.cs:81466-81504`): the altar
+            // `NPC.SpawnOnPlayer` case 245 (`NPC.cs:81459-81513`): the altar
             // scan — an active tile 237 with frameX 18 / frameY 0 within ±20
             // tiles of the player's centre — then the ±50-tile solid-row scan
             // averages into the bottom-centre spawn `(altar*16+8,
@@ -1206,7 +1206,7 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
             spawned.push(body);
         }
         NpcKind::DukeFishron => {
-            // `NPC.SpawnOnPlayer` case 370 (`NPC.cs:81516-81531`): a live
+            // `NPC.SpawnOnPlayer` case 370 (`NPC.cs:81514-81532`): a live
             // bobber owned by the local player anchors the spawn at
             // `((int)projectile.Center.X, (int)projectile.Center.Y + 100)`
             // (`NewNPC`'s `Bottom = (X, Y)`, `:81749`). With no bobber the C#
@@ -1231,7 +1231,7 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
             spawned.push(b);
         }
         NpcKind::MoonLordCore => {
-            // `NPC.SpawnOnPlayer`'s case 398 (`NPC.cs:81533-81540`):
+            // `NPC.SpawnOnPlayer`'s case 398 (`NPC.cs:81533-81541`):
             // `NewNPC(GetBossSpawnSource(plr), (int)Center.X,
             // (int)Center.Y - 150, 398)` lays the core's bottom-centre at the
             // player's centre minus 150 px (`:81749`), then broadcasts
@@ -1259,7 +1259,7 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
             // bosses, the Blood Moon boss) is a single NPC of its own kind;
             // `Npc::new` carries the `SetDefaults` row (`boss` flag, HP,
             // box) and the AI spawns any parts itself (Moon Lord core →
-            // head/hands, Moon Lord = `Main.cs:64992`'s type-398 spawn).
+            // head/hands, Moon Lord = `Main.cs:66830`'s type-398 spawn).
             // `NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:81749`): the tile anchor
             // `(x*16+8, y*16)` is the bottom-centre, so the top-left is
             // `(x*16+8 - w/2, y*16 - h)` (the `spawn_on_player` convention).
@@ -1269,7 +1269,7 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
             spawned.push(b);
         }
     }
-    // `NPC.SpawnBoss`'s stamp (`NPC.cs:80661-80714`): `timeLeft *= 20` plus
+    // `NPC.SpawnBoss`'s stamp (`NPC.cs:81640-81693`): `timeLeft *= 20` plus
     // the `Announcement.HasAwoken` broadcast (the type-50 King Slime arm
     // included). The root is `spawned[0]`; AI-spawned parts inherit nothing.
     if let Some(root) = spawned.first_mut() {
@@ -1311,13 +1311,13 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
 fn world_click(app: &mut App, row: usize) {
     match row {
         0 => {
-            // `WorldGen.StartHardmode` (`WorldGen.cs:31701-31719`): the real
+            // `WorldGen.StartHardmode` (`WorldGen.cs:32011-32029`): the real
             // entry — the strip walk plus the broadcast and ITS_HARD. The
             // panel cannot switch hardmode back off (vanilla can't either).
             crate::world_sim::growth::start_hardmode(app);
         }
         1 => {
-            // `Main.SkipToTime` (`Main.cs:65178-65199`): flipping the day flag
+            // `Main.SkipToTime` (`Main.cs:67019-67040`): flipping the day flag
             // must run the boundary half (`UpdateTime_StartDay`/
             // `UpdateTime_StartNight`) — the event rolls, dawn clears and
             // broadcasts — so the toggle rides the same entry point the
@@ -1363,7 +1363,7 @@ fn world_click(app: &mut App, row: usize) {
             crate::world_sim::clock::skip_to_time(app, false, 16200.0);
         }
         7 => {
-            // `Main.StartInvasion(1)` (`Main.cs:64435-64486`) through the
+            // `Main.StartInvasion(1)` (`Main.cs:66254-66305`) through the
             // item path's gates (`Player.cs:43923-43932`): `CanStartInvasion`
             // then the delay clear + the start. No hand-written size — the
             // C# derives `80 + 40 x players` from the live roster.
@@ -1384,7 +1384,7 @@ fn world_click(app: &mut App, row: usize) {
         }
         8 => {
             // `Main.StartSlimeRain` / `Main.StopSlimeRain`
-            // (`Main.cs:64742-64820`) with their own gates — the duration is
+            // (`Main.cs:66578-66656`) with their own gates — the duration is
             // the C# `Next(32400, 54000)` draw, never a hardcoded midpoint.
             if app.world.slime_rain {
                 crate::world_sim::weather::stop_slime_rain(&mut app.world, app.rngs.global());
@@ -1432,11 +1432,11 @@ fn world_click(app: &mut App, row: usize) {
             // the row routes through the verbatim flag-path `unlock_map`
             // (the option is `App.debug_unlock_map`, the C# static's home).
             // The reveal itself rides the section sweep
-            // (`Main.cs:61871-61879`): the `refreshMap` consume resets the
-            // sweep (`:61890-61891`), and the 5 ms-budget walk unlocks
+            // (`Main.cs:63575-63583`): the `refreshMap` consume resets the
+            // sweep (`:63592-63595`), and the 5 ms-budget walk unlocks
             // every loaded section over the following frames
-            // (`:61873-61876`), zeroing the option once exhausted
-            // (`:61880-61883`). The old direct bulk walk skipped the queue
+            // (`:63575-63583`), zeroing the option once exhausted
+            // (`:63584-63587`). The old direct bulk walk skipped the queue
             // entirely.
             if let Some(m) = app.map.as_mut() {
                 m.unlock_map(&mut app.debug_unlock_map, true);
@@ -1633,6 +1633,21 @@ mod tests {
         app.debug_panel.filter = "zzz".to_string();
         assert_eq!(row_count(&app.debug_panel, Tab::Npcs), 0);
         assert_eq!(row_count(&app.debug_panel, Tab::Bosses), 0);
+    }
+
+    #[test]
+    fn s1_e_29_the_filter_narrows_the_recipes_tab() {
+        let mut app = flow_app();
+        app.debug_panel.tab = Tab::Recipes;
+        let all = row_count(&app.debug_panel, Tab::Recipes);
+        app.debug_panel.filter = "torch".to_string();
+        let narrowed = row_count(&app.debug_panel, Tab::Recipes);
+        assert!(
+            narrowed > 0 && narrowed < all,
+            "the recipe filter narrows the list ({narrowed} of {all})"
+        );
+        app.debug_panel.filter = "zzz".to_string();
+        assert_eq!(row_count(&app.debug_panel, Tab::Recipes), 0);
     }
 
     #[test]
@@ -2274,10 +2289,10 @@ mod tests {
             .expect("the cultist row");
         assert_eq!(row.2, "NPC_439");
         assert!(crate::assets::STATIC_SHEET_NAMES.contains(&"NPC_439"));
-        assert_eq!(icon_frame("NPC_439"), (46.0, 64.0));
-        // The legacy rows keep the 100x100 thumbnail; the special case is
-        // scoped to the narrow cultist strip.
-        assert_eq!(icon_frame("NPC_422"), (100.0, 100.0));
+        assert_eq!(icon_frame("NPC_439", 46.0, 1024.0), (46.0, 64.0));
+        // Every other sheet samples its own packed size, never the old fixed
+        // 100x100 square that overran narrower sheets into atlas neighbours.
+        assert_eq!(icon_frame("NPC_422", 40.0, 56.0), (40.0, 56.0));
     }
 
     /// S1-E-37: the goblin row's label names whichever army is live — the C#

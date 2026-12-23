@@ -72,17 +72,14 @@ pub fn tint_flags_from_buffs(n: &Npc) -> NpcTintFlags {
     tint_flags_from_buffs_with(n, false, false)
 }
 
-/// `NPC.canDisplayBuffs` — the Golem body/head/fists (245-248) clear it
-/// (`NPC.cs:18052-18066`); every other kind keeps the `SetDefaults` reset
-/// (`NPC.cs:8531`, the stock `true` at `:6213`).
-fn can_display_buffs(kind: crate::npc::NpcKind) -> bool {
-    !matches!(
-        kind,
-        crate::npc::NpcKind::Golem
-            | crate::npc::NpcKind::GolemHead
-            | crate::npc::NpcKind::GolemFistLeft
-            | crate::npc::NpcKind::GolemFistRight
-    )
+/// `NPC.canDisplayBuffs` (`NPC.cs:6213`, cleared for the Golem 245-248
+/// parts only under `Main.getGoodWorld`, `:18052-18066`). The shared
+/// `Npc::can_display_buffs` helper gates the same way here and in the
+/// light/BuffApplyVFX folds (audit 4 c12652). The draw-side caller has no
+/// world, so it passes the stock `false`; the sim-side folds pass the real
+/// `SeedFlags::FOR_THE_WORTHY` flag.
+fn can_display_buffs(n: &Npc, get_good_world: bool) -> bool {
+    n.can_display_buffs(get_good_world)
 }
 
 /// `NPC.AppearsFriendlyToHunterPotion` (`NPC.cs:92266-92275`) over the port's
@@ -128,8 +125,9 @@ pub fn tint_flags_from_buffs_with(
 ) -> NpcTintFlags {
     let b = &n.buffs;
     NpcTintFlags {
-        // `NPC.cs:18052-18070` — 245/246/247/248 clear canDisplayBuffs.
-        can_display_buffs: can_display_buffs(n.kind),
+        // `NPC.cs:18052-18070` — 245/246/247/248 clear canDisplayBuffs only
+        // under Main.getGoodWorld; draw has no world, so stock `false`.
+        can_display_buffs: can_display_buffs(n, false),
         broken_armor: b.has_buff(36),          // `:93287-93290`
         poisoned: b.has_buff(20),              // `:93243-93246`
         venom: b.has_buff(70),                 // `:93259-93262`
@@ -198,7 +196,7 @@ pub fn tint_key(n: &Npc) -> u32 {
 /// world range while a potion-free frame keeps its pre-wiring key bit-for-bit.
 /// ZERO RNG.
 pub fn hunter_key(n: &Npc) -> u32 {
-    if !can_display_buffs(n.kind) || n.max_hp <= 1 {
+    if !can_display_buffs(n, false) || n.max_hp <= 1 {
         return 0;
     }
     0x4800_0000 | (appears_friendly_to_hunter_potion(n) as u32)
@@ -468,22 +466,30 @@ mod tests {
         assert!(!tint_flags_from_buffs(&s).poisoned);
     }
 
-    /// `NPC.cs:18052-18066`: the Golem body/head/fists (245-248) clear
-    /// `canDisplayBuffs`; the FREE head (249, `:18067-18070`) keeps it true.
+    /// `NPC.cs:18052-18066`: under `Main.getGoodWorld` the Golem
+    /// body/head/fists (245-248) clear `canDisplayBuffs`; in a stock world
+    /// (the draw-side default) it stays true, and the FREE head (249,
+    /// `:18067-18070`) keeps it true either way.
     #[test]
     fn w4_g78_the_golem_parts_refuse_the_display() {
         use crate::npc::NpcKind::*;
         for k in [Golem, GolemHead, GolemFistLeft, GolemFistRight] {
             let n = Npc::new(k, 0.0, 0.0, 1, 0.0);
-            assert!(!tint_flags_from_buffs(&n).can_display_buffs, "{k:?}");
-            // The refusal returns the colour untouched even with ichor.
+            assert!(tint_flags_from_buffs(&n).can_display_buffs, "{k:?} stock");
+            assert!(!can_display_buffs(&n, true), "{k:?} FTW clears it");
+            // The FTW refusal returns the colour untouched even with ichor.
             let mut n = n;
             n.buffs.add_buff(69, 600);
-            let f = tint_flags_from_buffs(&n);
+            let f = NpcTintFlags {
+                can_display_buffs: can_display_buffs(&n, true),
+                ..tint_flags_from_buffs(&n)
+            };
+            assert!(!f.can_display_buffs, "{k:?} FTW gate");
             assert_eq!(npc_color_tinted_by_buffs([10, 20, 30, 255], &f), [10, 20, 30, 255]);
         }
         let n = Npc::new(GolemHeadFree, 0.0, 0.0, 1, 0.0);
         assert!(tint_flags_from_buffs(&n).can_display_buffs, "249 keeps true");
+        assert!(can_display_buffs(&n, true), "249 keeps true under FTW");
     }
 
     /// The G6 `npc_key` widening: an ichor gain changes the tint key, an
@@ -648,9 +654,11 @@ mod tests {
         let off = crate::npc::render_key(std::slice::from_ref(&n), false);
         let on = crate::npc::render_key(std::slice::from_ref(&n), true);
         assert_ne!(on, off, "a potion gain must rebuild the cached range");
+        // Stock world: canDisplayBuffs is true for the Golem too (it clears
+        // only under Main.getGoodWorld, `NPC.cs:17887`/`:18052-18066`).
         let mut g = Npc::new(crate::npc::NpcKind::Golem, 0.0, 0.0, 1, 0.0);
         g.max_hp = 100;
-        assert_eq!(hunter_key(&g), 0, "Golem clears canDisplayBuffs");
+        assert_ne!(hunter_key(&g), 0, "stock Golem keeps canDisplayBuffs");
         let mut dummy = n;
         dummy.max_hp = 1;
         assert_eq!(hunter_key(&dummy), 0, "lifeMax > 1 gate");

@@ -300,8 +300,9 @@ pub fn fullscreen_map_close_cue(hovered: bool, click_edge: bool) -> Option<u32> 
 /// **W4-g23 wiring census: WIRED (E6-9).** The port's
 /// `world_sim/camera.rs::get_player_controlled_camera_pan` reads the
 /// `PlayerInput.CurrentProfile.PanControl_Keyboard` mode, `GetPanControlValues`
-/// (the held-item pan factors) and the `_panControlKeyAvailable` latch; this
-/// helper stays the pure toggle predicate (cue 12 is left to the audio lane).
+/// (the held-item pan factors) and the `_panControlKeyAvailable` latch, then
+/// calls this helper and, on `Some(new_state)`, plays `Menu_Tick`
+/// (`app.audio.play_menu`, `:64512`) and stores `has_click_pan_on = new_state`.
 pub fn click_pan_toggle(
     mode_is_click: bool,
     can_toggle: bool,
@@ -373,14 +374,15 @@ pub fn star_hit_case37(rng: &mut dyn FnMut(i32, i32) -> i32) -> (i32, f32, f32) 
 /// and plays the case-38 then case-37 pair (`:64884-64885`). `within_70` is
 /// the `Vector2.Distance(mouse, starPos) < 70f` gate (`:64874`).
 ///
-/// **W4-g23 wiring census: DEFERRED — no live consumer.** `Main.starGame`
-/// is set only by `WorldGen.Reset`'s everything-seed arm
+/// **W4-g23 wiring census: DEFERRED — hit branch not yet in the sky draw.**
+/// `Main.starGame` is set only by `WorldGen.Reset`'s everything-seed arm
 /// (`WorldGen.cs:11238-11241`) and cleared outside worldgen
-/// (`Main.cs:64615`); the port's sky pass (`render/sky.rs`) draws
-/// static twinkling stars with no `Star.falling`/`fallSpeed`/`Update`
-/// (`Star.cs:165-176`) and no `starsHit`. The hit pair's exact RNG slots
-/// (case 38 then 37, audibility-gated, bare `Main.rand`) are pinned by the
-/// witnesses below; the wiring lands with the falling-star machine.
+/// (`Main.cs:64615`); the falling-star machine HAS landed (`star_field.rs`'s
+/// `Star.falling`/`fall_speed_*`/`update_star`, `world_sim/weather.rs`'s
+/// ZENITH launch and `render/sky.rs`'s falling trail), but the draw loop
+/// still takes `stars: &[Star]` with no mouse, `star_game`, RNG stream or
+/// audio handle, so this hit/reflect branch is not called there yet. The
+/// exact RNG slots (case 38 then 37) are pinned by the witnesses below.
 pub fn star_hit_reflect(
     star_pos: [f32; 2],
     mouse: [f32; 2],
@@ -393,11 +395,13 @@ pub fn star_hit_reflect(
     }
     let dx = star_pos[0] - mouse[0]; // `:64877`
     let dy = star_pos[1] - mouse[1];
-    let len = (dx * dx + dy * dy).sqrt(); // `:64878` Normalize
-    // XNA's `Vector2.Normalize` on a zero-length vector yields NaN (0 * inf), not
-    // zero. Returning (0,0) is a deliberate divergence: the port keeps the NaN out
-    // of `fallSpeed` (C# would leave the star with a NaN velocity).
-    let (mut nx, mut ny) = if len > 0.0 { (dx / len, dy / len) } else { (0.0, 0.0) };
+    // `:64878` Normalize — XNA's `Vector2.Normalize` is `v * (1 / sqrt(x*x + y*y))`,
+    // so a zero-length delta (a star exactly on the mouse, allowed by the `< 70`
+    // gate) gives `0 * inf = NaN`, exactly as C#; `NaN > 0` is false, so `:64880`
+    // does not flip it.
+    let inv_len = 1.0 / (dx * dx + dy * dy).sqrt();
+    let mut nx = dx * inv_len;
+    let mut ny = dy * inv_len;
     nx *= 10.0; // `:64879`
     ny *= 10.0;
     if ny > 0.0 {
@@ -638,5 +642,14 @@ mod tests {
         assert!(star_hit_reflect([0.0, 0.0], [0.0, 0.0], 1.0, true, false).is_none());
         assert!(star_hit_reflect([0.0, 0.0], [0.0, 0.0], -1.0, true, true).is_none());
         assert!(star_hit_reflect([0.0, 0.0], [0.0, 0.0], 1.0, false, true).is_none());
+    }
+
+    #[test]
+    fn g23_the_star_reflect_on_a_zero_delta_yields_nan_like_xna() {
+        // Star exactly on the mouse (`< 70` admits 0): XNA Normalize is
+        // `v * (1 / sqrt(x*x + y*y))` -> 0 * inf = NaN, and `NaN > 0` is false
+        // so `:64880` does not flip it.
+        let v = star_hit_reflect([50.0, 50.0], [50.0, 50.0], 1.0, true, true).unwrap();
+        assert!(v[0].is_nan() && v[1].is_nan(), "XNA Normalize NaN: {v:?}");
     }
 }

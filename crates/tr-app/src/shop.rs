@@ -467,7 +467,7 @@ pub enum StockWhen {
     /// 2886/2171/4508; the powder row's remix exclusion is constants-on like
     /// the corruption twin's).
     BloodMoonCrimson,
-    /// M5-SEED-2: `Chest.cs:3403-3406`'s Bestiary Girl tail — `Main.vampireSeed
+    /// M5-SEED-2: `Chest.cs:3406-3409`'s Bestiary Girl tail — `Main.vampireSeed
     /// && !Main.infectedSeed` adds one Torch (8) after the moon-phase rows.
     VampirismNotInfected,
     /// M5-SEED-2: `Chest.cs:1733-1742`'s Dryad tail — `!Main.hardMode &&
@@ -491,9 +491,6 @@ pub enum StockWhen {
     /// switches): the row appears when `moon_phase / 2 == n`; pair 3 is
     /// the C#'s `default:` arm (phases 6/7).
     MoonPhasePair(u8),
-    /// W4-d123: `Main.moonPhase == n` EXACTLY (`Chest.cs:2260`'s Dye Trader
-    /// pair) — unlike [`StockWhen::MoonPhasePair`], phase 1 does not match 0.
-    MoonPhaseIs(u8),
     /// W4-d123: `Main.player[Main.myPlayer].ZoneGraveyard` (`Chest.cs:2269`
     /// and the second-half shops' graveyard tails).
     ZoneGraveyard,
@@ -526,7 +523,7 @@ pub enum StockWhen {
     /// the Merchant's Rainbow Glowstick 5643 and the Party Girl's
     /// eleven-item gift block (the present/pigronata/streamers/balloons/
     /// tied balloons), W4-f41 final sweep.
-    PartyUp,
+    PartyIsUp,
     /// `LanternNight.LanternsUp` (`Chest.cs:2309-2312`) — the Party Girl's
     /// Release Lantern 4702 row.
     LanternsUp,
@@ -539,9 +536,6 @@ pub enum StockWhen {
     /// W4-d123: `NPC.downedGolemBoss` (`Chest.cs:2322`'s Party Girl 3546
     /// row) — the world's `downed_golem` latch.
     DownedGolem,
-    /// W4-d123: `BirthdayParty.PartyIsUp` (`Chest.cs:2345`'s Party Girl
-    /// party block) — the world-events scheduler's genuine/manual party.
-    PartyIsUp,
     /// W4-d123: `Main.eclipse` (`Chest.cs:2373`'s Cyborg 774 row).
     Eclipse,
     /// W4-d123: `Main.hardMode && NPC.downedPlantBoss` (`Chest.cs:2630`'s
@@ -564,60 +558,21 @@ pub enum StockWhen {
     /// W4-d123: `NPC.AnyNPCs(108)` (`Chest.cs:2618`'s Witch Doctor 2999
     /// row) — the Wizard's presence.
     WizardPresent,
-    /// W4-d123: `Main.moonPhase == 2 && !Main.remixWorld` (`Chest.cs:2822`'s
-    /// Skeleton Merchant 3069 row).
-    MoonPhase2NotRemix,
-    /// W4-d123: `Main.moonPhase == 2 && Main.remixWorld` (`Chest.cs:2827`'s
-    /// Skeleton Merchant 517 row).
-    MoonPhase2Remix,
     /// W4-d123: `Main.moonPhase % 2 == 0` (`Chest.cs:2857`'s Skeleton
     /// Merchant 3001 row).
     MoonPhaseEven,
-    /// W4-d123: `Main.moonPhase % 2 != 0 && Main.hardMode`
-    /// (`Chest.cs:2867`'s Skeleton Merchant 188 row).
-    MoonPhaseOddHardMode,
-    /// W4-d123: `!Main.dayTime || Main.moonPhase == 0` (`Chest.cs:2872`'s
-    /// Skeleton Merchant 3002 arm — the 5377 restock rides the same gate
-    /// PLUS the carried Flower Boots).
-    NightOrMoonPhase0,
-    /// W4-d123: the `:2872` arm PLUS `HasItem(930)` (`Chest.cs:2876`'s
-    /// Skeleton Merchant 5377 restock — the Flower Boots scan).
-    NightOrMoonPhase0HasBoots,
-    /// W4-d123: `Main.dayTime && Main.moonPhase != 0` (`Chest.cs:2882`'s
-    /// Skeleton Merchant 282 else-arm — the exact complement of
-    /// [`StockWhen::NightOrMoonPhase0`]).
-    DayNotMoonPhase0,
-    /// W4-d123: `Main.time % 60.0 * 60.0 * 6.0 <= 10800.0`
-    /// (`Chest.cs:2887`'s Skeleton Merchant 3004 arm; the else stamps 8).
-    TimeEarly,
-    /// W4-d123: the `:2887` else — the SAME row slot stamps the Torch 8.
-    TimeLate,
     /// W4-d123: `Main.moonPhase == 0 || 1 || 4 || 5` (`Chest.cs:2896`'s
     /// Skeleton Merchant 3003 arm; the else stamps 40).
     MoonPhase0145,
-    /// W4-d123: the `:2896` else — the SAME row slot stamps the Rope 40.
-    MoonPhaseNot0145,
     /// W4-d123: `Main.moonPhase % 4 == n` (`Chest.cs:2905-2920`'s Skeleton
     /// Merchant 3310/3313/3312/3311 ladder — exactly one of four).
     MoonPhaseMod4(u8),
-    /// W4-d123: `Main.moonPhase == 1 || Main.moonPhase == 2`
-    /// (`Chest.cs:2921`'s Skeleton Merchant 5640 row).
-    MoonPhase1Or2,
-    /// W4-d123: `Main.moonPhase == 3 || Main.moonPhase == 5`
-    /// (`Chest.cs:2925`'s Skeleton Merchant 5641 row).
-    MoonPhase3Or5,
-    /// W4-d123: `Main.moonPhase == 6 || Main.moonPhase == 7`
-    /// (`Chest.cs:2929`'s Skeleton Merchant 5642 row).
-    MoonPhase6Or7,
     /// W4-d123: `Main.hardMode && NPC.downedGolemBoss` (`Chest.cs:2966`'s
     /// Tavernkeep tier-3 gate — the num7 flag).
     HardModeGolem,
     /// W4-d123: `Main.hardMode && Main.bloodMoon` (`Chest.cs:2947`'s
     /// Skeleton Merchant 3258 row — inside the hardmode block).
     HardModeBloodMoon,
-    /// W4-d123: `!ateArtisanBread && Main.moonPhase >= 3 && Main.moonPhase
-    /// <= 5` (`Chest.cs:2958`'s Skeleton Merchant 5326 row).
-    ArtisanBreadPhases345,
     /// W4-d123: `!ZoneGraveyard` (`Chest.cs:2509`'s Decor 1490 + moon
     /// ladder block and `:2576`'s sky block).
     NotGraveyard,
@@ -689,15 +644,15 @@ pub enum StockWhen {
     /// the Santa arm rides the same gate) and the Decor shop's Christmas
     /// rows.
     Xmas,
-    /// W4-f39: `Main.tenthAnniversaryWorld && !Main.getGoodWorld` — the
-    /// Princess's anniversary block head (`Chest.cs:3436`).
+    /// W4-f39: `Main.tenthAnniversaryWorld` — the Princess's anniversary
+    /// block head (`Chest.cs:3439`; bare, no `!getGoodWorld` conjunct).
     Anniversary,
-    /// The anniversary block's `ZoneDesert` row (`Chest.cs:3441`).
+    /// The anniversary block's `ZoneDesert` row (`Chest.cs:3444`).
     AnniversaryDesert,
-    /// The anniversary block's `Main.bloodMoon` row (`Chest.cs:3445`).
+    /// The anniversary block's `Main.bloodMoon` row (`Chest.cs:3448`).
     AnniversaryBloodMoon,
     /// The anniversary block's `hardMode && downedPirates && moonPhase pair`
-    /// rows (`Chest.cs:3449-3466`) — the pair index is `moonPhase / 2`.
+    /// rows (`Chest.cs:3452-3469`) — the pair index is `moonPhase / 2`.
     AnniversaryPiratePair(u8),
     /// Exactly one moon phase (`Chest.cs:2812-2856`'s Skeleton Merchant
     /// per-phase rows).
@@ -714,7 +669,7 @@ pub enum StockWhen {
     NightOrMoon0,
     /// `Main.dayTime && Main.moonPhase != 0` (`Chest.cs:2882`).
     DayNotMoon0,
-    /// `Main.time % 60.0 * 60.0 * 6.0 <= 10800.0` (`Chest.cs:2887`) —
+    /// `Main.time % 60.0 * 60.0 * 6.0 <= 10800.0` (`Chest.cs:2883`) —
     /// verbatim `((time % 60) * 60) * 6`: the first 30 ticks of every
     /// minute sell the Ale 3004, the rest the Torch 8.
     EarlyHours,
@@ -726,7 +681,7 @@ pub enum StockWhen {
     /// 5640/5641/5642 trio — the parameter names the row: 0/1/2).
     MoonPhaseTrio(u8),
     /// `!ateArtisanBread && moonPhase >= 3 && moonPhase <= 5`
-    /// (`Chest.cs:2958`, W4-g90) — the Artisan Loaf 5326 hides once eaten.
+    /// (`Chest.cs:2954`, W4-g90) — the Artisan Loaf 5326 hides once eaten.
     ArtisanLoafWindow,
     /// `NPC.downedMechBossAny` ALONE (`Chest.cs:2113` — the Truffle's
     /// Mushroom Spear/Hammush pair; no hardmode conjunct in the C#).
@@ -775,7 +730,7 @@ pub enum StockWhen {
     /// !Main.remixWorld)` (`Chest.cs:1417`) — the Jungle Rose 33.
     JungleOrBeesAnniversary,
     /// W4-d122 shop 1: `Main.dayTime && Main.IsItAHappyWindyDay`
-    /// (`Chest.cs:1422`) — the Pin Wheel 4074.
+    /// (`Chest.cs:1418`) — the Pin Wheel 4074.
     DayHappyWindyDay,
     /// W4-d122 shop 2: `WorldGen.SavedOreTiers.Silver == 168`
     /// (`Chest.cs:1489`) — the Tungsten Bullet 4915 over the Silver
@@ -827,7 +782,7 @@ pub enum StockWhen {
     /// (`Chest.cs:3304`) — the Solar Monolith 4677.
     DownedTowerSolar,
     /// W4-d122 remainder census, shop 24: `Main.tenthAnniversaryWorld`
-    /// ALONE (`Chest.cs:3436`) — the anniversary block's outer gate (the
+    /// ALONE (`Chest.cs:3439`) — the anniversary block's outer gate (the
     /// 1309/1859/1358 heads; the inner rows AND their own gates onto it).
     AnniversaryWorld,
     /// `Main.netMode == 1` (`Chest.cs:2252-2255`) — the Dye Trader's Team
@@ -839,7 +794,7 @@ pub enum StockWhen {
 }
 
 /// `Chest.SetupShop`'s stock list for one shop index. The first half
-/// (cases 1-11/14, `Chest.cs:1371-2442`) is complete with verbatim gates
+/// (cases 1-11/14, `Chest.cs:1367-2438`) is complete with verbatim gates
 /// (W4-d122); the second-half indexes ride their lanes (d123 owns
 /// 12/13/15/16/17, the OOA/medal co-lanes 20/21). The order is the
 /// vanilla's `num` order (the UI fills the slots left to right) EXCEPT
@@ -893,7 +848,7 @@ fn setup_shop_with_any(
         return setup_tavernkeep_shop(flags);
     }
     let raw: Vec<ShopEntry> = match shop_index {
-        // The Merchant (`Chest.cs:1371-1483`, the registry
+        // The Merchant (`Chest.cs:1367-1479`, the registry
         // `NPCInteractions.Shop(17, 1)`, `NPCInteractions.cs:488`): every
         // row in the C#'s num order, every gate verbatim.
         1 => vec![
@@ -941,7 +896,7 @@ fn setup_shop_with_any(
             // `:1477-1481`: `HasItem(3107)` — the Combat Wrench 3108.
             row(3108, StockWhen::PlayerHasItem(3107)),
         ],
-        // The Arms Dealer (`Chest.cs:1484-1567`, the registry
+        // The Arms Dealer (`Chest.cs:1480-1563`, the registry
         // `NPCInteractions.Shop(19, 2)`, `NPCInteractions.cs:489` —
         // `NPCID.ArmsDealer = 19`): the silver/tungsten bullet split, the
         // Minishark night-or-hardmode gate, the graveyard Quad-Barrel and
@@ -978,7 +933,7 @@ fn setup_shop_with_any(
         ],
             // (W4-d123 Cyborg shop deduped into the W4-d122 superset below —
             // same rows/order plus the Halloween trio and the CYBORG_* combinators.)
-        // The Goblin Tinkerer (`Chest.cs:1989-2003`): the 7 rows, no
+        // The Goblin Tinkerer (`Chest.cs:1985-1999`): the 7 rows, no
         // gating — the Rocket Boots 128, the Ruler 486, the Tinkerer's
         // Workshop 398, the Grappling Hook 84, the Toolbelt 407, the
         // Spiky Balls 161, the Rubblemaker (small) 5324.
@@ -991,7 +946,7 @@ fn setup_shop_with_any(
             row(161, StockWhen::Always),
             row(5324, StockWhen::Always),
         ],
-        // The Painter's shop (index 15, `Chest.cs:2443-2481`, W4-d123): the
+        // The Painter's shop (index 15, `Chest.cs:2439-2478`, W4-d123): the
         // rollers, the 1073-1084 paint loop (`:2451-2455`), the three
         // paintings + 1966, the hardmode pair 1967/1968 (`:2464-2470`) and
         // the graveyard arm — 4668 always inside it, 5344 behind
@@ -1018,7 +973,7 @@ fn setup_shop_with_any(
             rows.push(row(5344, StockWhen::GraveyardPlantBossOrMechanic));
             rows
         }
-        // The Demolitionist (`Chest.cs:1746-1813`, the registry
+        // The Demolitionist (`Chest.cs:1742-1809`, the registry
         // `NPCInteractions.Shop(38, 4)`, `NPCInteractions.cs:491` —
         // `NPCID.Demolitionist = 38`): the night-gated Freeze Bomb BETWEEN
         // the Bomb and the Dynamite, the always-on Portable Kiln/Mitey
@@ -1044,7 +999,7 @@ fn setup_shop_with_any(
             row(4825, StockWhen::PlayerHasItem(4825)),
             row(4826, StockWhen::PlayerHasItem(4826)),
         ],
-        // The Witch Doctor's shop (index 16, `Chest.cs:2615-2671`,
+        // The Witch Doctor's shop (index 16, `Chest.cs:2611-2667`,
         // W4-d123): the Blowgun/Flask head, the Wizard-presence 2999, the
         // jungle 6147, the night 1158, the hardmode+Plantera imbuing block
         // (1159/1160/1161 + the jungle 1167 + 1339), the hardmode+jungle
@@ -1183,7 +1138,7 @@ fn setup_shop_with_any(
             // `:1984-1987`: `num < 38` — the Pretty Mirror 5630.
             row(5630, StockWhen::NumBelow(38, &StockWhen::Always)),
         ],
-        // The Dryad (`Chest.cs:1568-1745`, the registry
+        // The Dryad (`Chest.cs:1564-1741`, the registry
         // `NPCInteractions.Shop(20, 3)`, `NPCInteractions.cs:490` —
         // `NPCID.Dryad = 20`): the blood-moon evil-seed split, the
         // NOT-blood-moon powder else branch, the graveyard hardmode seed,
@@ -1268,7 +1223,7 @@ fn setup_shop_with_any(
             row(4386, StockWhen::VampirismInfectedCrimson),
             row(4385, StockWhen::VampirismInfectedCorrupt),
         ],
-        // The Pirate's shop (index 17, `Chest.cs:2672-2697`, W4-d123): the
+        // The Pirate's shop (index 17, `Chest.cs:2668-2693`, W4-d123): the
         // six always rows (the vanity set + the Bunny Cannon 2434), the
         // graveyard 5926 (`:2684`), the beach 1180 (`:2688`) and the
         // hardmode+mech+Party-Girl 1337 (`:2692`).
@@ -1283,7 +1238,7 @@ fn setup_shop_with_any(
             row(1180, StockWhen::ZoneBeach),
             row(1337, StockWhen::HardModeMechAnyPartyGirl),
         ],
-        // The Stylist's shop (index 18, `Chest.cs:2698-2790`): the
+        // The Stylist's shop (index 18, `Chest.cs:2694-2786`): the
         // hair-dye family — the two always-on rows, the life/mana/money
         // gates, the moon-phase parity, the multiplayer-client Team Hair Dye
         // 1982 (`:2748-2752`, gated on `ShopNetState`), the hardmode + Party
@@ -1330,7 +1285,7 @@ fn setup_shop_with_any(
             // no season system).
             row(1739, StockWhen::Halloween),
         ],
-        // The Mechanic's shop (index 8, `Chest.cs:2033-2090`, the registry
+        // The Mechanic's shop (index 8, `Chest.cs:2029-2086`, the registry
         // `NPCInteractions.Shop(124, 8)`, `NPCInteractions.cs:495` —
         // `NPCID.Mechanic = 124`): the 30 wire-family rows, the graveyard
         // goggles and the Angler-present odd-moon-phase Rod.
@@ -1373,7 +1328,7 @@ fn setup_shop_with_any(
             // disjunction collapses to `% 2 == 1` over the 0..7 range).
             row(2295, MECHANIC_ROD),
         ],
-        // Santa Claus's shop (index 9, `Chest.cs:2091-2111`, the registry
+        // Santa Claus's shop (index 9, `Chest.cs:2087-2107`, the registry
         // `NPCInteractions.Shop(142, 9)`, `NPCInteractions.cs:496` —
         // `NPCID.SantaClaus = 142`, `NPCID.cs:10961`): the six always rows
         // — the Santa set 588/589/590 + the coloured lights 597/598/596
@@ -1395,7 +1350,7 @@ fn setup_shop_with_any(
             }
             rows
         }
-        // The Truffle's shop (index 10, `Chest.cs:2112-2134`, the registry
+        // The Truffle's shop (index 10, `Chest.cs:2108-2130`, the registry
         // `NPCInteractions.Shop(160, 10)`, `NPCInteractions.cs:497` —
         // `NPCID.Truffle = 160`, `NPCID.cs:10997`): the mech-any pair, the
         // Mushroom Cap, the Plantera Autohammer, the Strange Glowing
@@ -1414,7 +1369,7 @@ fn setup_shop_with_any(
             // && !Main.getGoodWorld)` — the Dark Blue Solution 783.
             row(783, StockWhen::NotRemixOrAnniversary),
         ],
-        // The Steampunker's shop (index 11, `Chest.cs:2135-2245`, the
+        // The Steampunker's shop (index 11, `Chest.cs:2131-2241`, the
         // registry `NPCInteractions.Shop(178, 11)`, `NPCInteractions.cs:498`
         // — `NPCID.Steampunker = 178`, `NPCID.cs:11033`): the Clentaminator,
         // the Jetpack/outfit split, the logic gates, the crafting-station
@@ -1487,7 +1442,7 @@ fn setup_shop_with_any(
             // (constants-off, no season system).
             row(1742, StockWhen::Halloween),
         ],
-        // The Cyborg's shop (index 14, `Chest.cs:2360-2442`, the registry
+        // The Cyborg's shop (index 14, `Chest.cs:2356-2438`, the registry
         // `NPCInteractions.Shop(209, 14)`, `NPCInteractions.cs:501` —
         // `NPCID.Cyborg = 209`, `NPCID.cs:11095`): the rocket tiers, the
         // martian rows, the hardmode set, the graveyard pair, the halloween
@@ -1527,7 +1482,7 @@ fn setup_shop_with_any(
             row(3664, CYBORG_PORTAL_STATION),
             row(5928, StockWhen::Always), // `:2440` Toy Breaker Block
         ],
-        // The Dye Trader's shop (index 12, `Chest.cs:2246-2273`, W4-d123):
+        // The Dye Trader's shop (index 12, `Chest.cs:2242-2269`, W4-d123):
         // the four always rows, the halloween pair (`:2249-2253`), the
         // EXACT moon-phase-0 pair (`:2260`), the blood-moon-night row
         // (`:2265`) and the graveyard goggles (`:2269`); the multiplayer-
@@ -1545,13 +1500,13 @@ fn setup_shop_with_any(
             // (multiplayer client only), ahead of the moonPhase == 0 pair.
             row(1969, StockWhen::NetClient),
             // `:2260` — `Main.moonPhase == 0`, NOT the /2 pair.
-            row(2871, StockWhen::MoonPhaseIs(0)),
-            row(2872, StockWhen::MoonPhaseIs(0)),
+            row(2871, StockWhen::MoonPhaseExact(0)),
+            row(2872, StockWhen::MoonPhaseExact(0)),
             row(4663, StockWhen::BloodMoonNight),
             // `:2269-2272` — the graveyard goggles.
             row(4662, StockWhen::ZoneGraveyard),
         ],
-        // The Party Girl's shop (index 13, `Chest.cs:2274-2358`, W4-d123):
+        // The Party Girl's shop (index 13, `Chest.cs:2270-2355`, W4-d123):
         // the party set in the vanilla's `num` order — the golfer-score row
         // after 859, the day/night 1449/4552 split, the graveyard/lantern/
         // HasItem(3548)/Golem rows, the hardmode dye set and the
@@ -1606,26 +1561,26 @@ fn setup_shop_with_any(
             // Party Present 3749, the Pigronata 3746, the three Silly
             // Streamers 3739/3740/3741, the three Silly Balloons
             // 3737/3738/3736, the three Tied Balloons 3745/3744/3743.
-            row(3749, StockWhen::PartyUp),
-            row(3746, StockWhen::PartyUp),
-            row(3739, StockWhen::PartyUp),
-            row(3740, StockWhen::PartyUp),
-            row(3741, StockWhen::PartyUp),
-            row(3737, StockWhen::PartyUp),
-            row(3738, StockWhen::PartyUp),
-            row(3736, StockWhen::PartyUp),
-            row(3745, StockWhen::PartyUp),
-            row(3744, StockWhen::PartyUp),
-            row(3743, StockWhen::PartyUp),
+            row(3749, StockWhen::PartyIsUp),
+            row(3746, StockWhen::PartyIsUp),
+            row(3739, StockWhen::PartyIsUp),
+            row(3740, StockWhen::PartyIsUp),
+            row(3741, StockWhen::PartyIsUp),
+            row(3737, StockWhen::PartyIsUp),
+            row(3738, StockWhen::PartyIsUp),
+            row(3736, StockWhen::PartyIsUp),
+            row(3745, StockWhen::PartyIsUp),
+            row(3744, StockWhen::PartyIsUp),
+            row(3743, StockWhen::PartyIsUp),
         ],
-        // The Zoologist's shop (index 23, `Chest.cs:3263-3407`, the registry
+        // The Zoologist's shop (index 23, `Chest.cs:3266-3410`, the registry
         // `NPCInteractions.Shop(633, 23)`, `NPCInteractions.cs:510`): every
         // row in the C#'s num order — the fairy-torch head, the bestiary
         // completion tiers (the C# compares floats directly), the Solar
         // Monolith, the hardmode blood-moon/Plantera rows, the party
         // critter, the four moon-phase license pairs and the vampirism
         // tail (`Main.vampireSeed && !Main.infectedSeed` → one Torch 8,
-        // `Chest.cs:3403-3406` — the M5-SEED-2 arm, folded into this one
+        // `Chest.cs:3406-3409` — the M5-SEED-2 arm, folded into this one
         // arm so the match keeps one entry). W4-d122 remainder census:
         // the full case replaces the M4-TOWN-19 classic subset.
         23 => vec![
@@ -1669,7 +1624,7 @@ fn setup_shop_with_any(
             row(4773, StockWhen::MoonPhasePair(2)),
             row(4560, StockWhen::MoonPhasePair(3)),
             row(4775, StockWhen::MoonPhasePair(3)),
-            // The vampirism tail (`Chest.cs:3403-3406`).
+            // The vampirism tail (`Chest.cs:3406-3409`).
             row(8, StockWhen::VampirismNotInfected),
         ],
         // The Princess's shop (index 24, `Chest.cs:3412-3473`, the registry
@@ -1715,7 +1670,7 @@ fn setup_shop_with_any(
             row(905, PRINCESS_ANN_PET_PAIR3),
             row(5088, StockWhen::Always),            // `:3472` the tail
         ],
-        // The Golfer's shop (index 22, `Chest.cs:3156-3262`): the golf
+        // The Golfer's shop (index 22, `Chest.cs:3159-3265`): the golf
         // gear — the clubs, the cup flags, the tees/balls, the signs, the
         // clothes and the mower are always on; every better club, the
         // chest, the trophies, the cart and the paintings ride
@@ -1771,7 +1726,7 @@ fn setup_shop_with_any(
             row(4660, StockWhen::GolfPainting(2)),
             row(4661, StockWhen::GolfPainting(3)),
         ],
-        // The Skeleton Merchant (`Chest.cs:2811-2962`, shop index 20 —
+        // The Skeleton Merchant (`Chest.cs:2807-2958`, shop index 20 —
         // `NPCInteractions.cs:507`'s `Shop(453, 20)`): the per-moon-phase
         // rows, the time-of-day pair and the progression tail, in the
         // C#'s `num` order. The remix phase-2 swap and the artisan-loaf
@@ -1821,7 +1776,7 @@ fn setup_shop_with_any(
             ]);
             rows
         }
-        // The Travelling Merchant (`Chest.cs:2791-2810`): the stock is
+        // The Travelling Merchant (`Chest.cs:2787-2806`): the stock is
         // NOT a fixed row list — it rides the 40 `Main.travelShop` slots
         // the visit roll generated (`Chest.SetupTravelShop`).
         19 => {
@@ -1849,7 +1804,7 @@ fn setup_shop_with_any(
             }
             rows
         }
-        // The Painter's Decor shop (index 25, `Chest.cs:2483-2614`,
+        // The Painter's Decor shop (index 25, `Chest.cs:2479-2610`,
         // W4-d123 — `Shop(227, 25, "GameUI.PainterDecor")`,
         // `NPCInteractions.cs:512`): the `Main.xMas` walk 1948..1957
         // (`:2485-2494`, W4-f39: the live `World.xmas`), the 2158..2160 and
@@ -1919,7 +1874,7 @@ fn setup_shop_with_any(
     rows
 }
 
-/// `Chest.SetupShop`'s `case 21` (`Chest.cs:2963-3154`) — the one shop that
+/// `Chest.SetupShop`'s `case 21` (`Chest.cs:2959-3158`) — the one shop that
 /// writes at FIXED `num` slots instead of `num++` from the start: the C#
 /// jumps to 10/20/30 (the three sentry tiers), then 4/14/24/34 (the tier-2
 /// armour blocks) and 7/17/27/37 (the tier-3 armour blocks). The 10x4 grid
@@ -2022,7 +1977,7 @@ fn setup_tavernkeep_shop(flags: &ShopFlags) -> Vec<ShopEntry> {
     slots
 }
 
-/// `Chest.SetupShop`'s shared tail (`Chest.cs:3472-3541`) — runs AFTER the
+/// `Chest.SetupShop`'s shared tail (`Chest.cs:3475-3546`) — runs AFTER the
 /// switch for EVERY shop index (case 21 returns its own slot-indexed stock
 /// and never reaches here): the pylon rows (gated on the two-housed-NPC scan
 /// + the !corrupt/!crimson zones, skipped for indexes 19/20/21) and the
@@ -2114,7 +2069,7 @@ fn setup_shop_tail(shop_index: u32, flags: &ShopFlags, rows: &mut Vec<ShopEntry>
 /// Pal Metal armor (5735/5736) into the merchant's stock.
 const TRAVEL_ARMOR_GATES: [u16; 10] = [5667, 5663, 5664, 5665, 5666, 6174, 6148, 6149, 6150, 6151];
 
-// — W4-d122: the Steampunker's compound gates (`Chest.cs:2135-2245`),
+// — W4-d122: the Steampunker's compound gates (`Chest.cs:2131-2241`),
 // named once so the if/else arms share ONE condition object (the `Not`
 // arms negate the exact same expression the C# `else` negates). —
 
@@ -2155,7 +2110,7 @@ const STEAM_SOLUTION_GREEN: StockWhen = StockWhen::All(&[
 const STEAM_MOONLORD_SOLUTIONS: StockWhen =
     StockWhen::All(&[StockWhen::NotRemixOrAnniversary, StockWhen::DownedMoonlord]);
 
-// — W4-d122: the Cyborg's compound gates (`Chest.cs:2360-2442`). —
+// — W4-d122: the Cyborg's compound gates (`Chest.cs:2356-2438`). —
 
 /// `Chest.cs:2368`: `!Main.dayTime || Main.eclipse` — the Rocket III 773
 /// (`Night` is `!dayTime` on the flags).
@@ -2173,7 +2128,7 @@ const CYBORG_PORTAL_STATION: StockWhen = StockWhen::Any(&[
     StockWhen::PlayerHasItem(3664),
 ]);
 
-// — W4-d122: the Arms Dealer's compound gates (`Chest.cs:1484-1567`). —
+// — W4-d122: the Arms Dealer's compound gates (`Chest.cs:1480-1563`). —
 
 /// `Chest.cs:1487-1493`: `(bloodMoon || hardMode) && Silver == 168` —
 /// the Tungsten Bullet 4915.
@@ -2198,7 +2153,7 @@ const ARMS_MINISHARK: StockWhen = StockWhen::Any(&[
 const ARMS_GRAVEYARD_QUAD: StockWhen =
     StockWhen::All(&[StockWhen::ZoneGraveyard, StockWhen::DownedBoss3]);
 
-// — W4-d122: the Dryad's compound gates (`Chest.cs:1568-1745`), named once
+// — W4-d122: the Dryad's compound gates (`Chest.cs:1564-1741`), named once
 // so the if/else arms share ONE condition object. —
 
 /// `Chest.cs:1571-1577`: `bloodMoon && crimson` + the remix gate — the
@@ -2342,15 +2297,15 @@ const ZOO_HARD_BLOOD: StockWhen =
     StockWhen::All(&[StockWhen::HardMode, StockWhen::BloodMoon]);
 
 // — W4-d122 (remainder census): the Princess's anniversary block
-// (`Chest.cs:3436-3468`) — every row ANDs onto `tenthAnniversaryWorld`. —
+// (`Chest.cs:3439-3471`) — every row ANDs onto `tenthAnniversaryWorld`. —
 
-/// `Chest.cs:3441`: anniversary + `ZoneDesert` — the Magic Carpet 857.
+/// `Chest.cs:3444`: anniversary + `ZoneDesert` — the Magic Carpet 857.
 const PRINCESS_ANN_DESERT: StockWhen =
     StockWhen::All(&[StockWhen::AnniversaryWorld, StockWhen::ZoneDesert]);
-/// `Chest.cs:3445`: anniversary + `bloodMoon` — the 4144 row.
+/// `Chest.cs:3448`: anniversary + `bloodMoon` — the 4144 row.
 const PRINCESS_ANN_BLOOD: StockWhen =
     StockWhen::All(&[StockWhen::AnniversaryWorld, StockWhen::BloodMoon]);
-/// `Chest.cs:3449-3451`: anniversary + hardmode + `downedPirates` — the
+/// `Chest.cs:3452-3454`: anniversary + hardmode + `downedPirates` — the
 /// pet block's outer conjunct (the moon pair ANDs onto it per row).
 const PRINCESS_ANN_PET: StockWhen = StockWhen::All(&[
     StockWhen::AnniversaryWorld,
@@ -2366,11 +2321,11 @@ const PRINCESS_ANN_PET_PAIR2: StockWhen =
 const PRINCESS_ANN_PET_PAIR3: StockWhen =
     StockWhen::All(&[PRINCESS_ANN_PET, StockWhen::MoonPhasePair(3)]);
 
-/// `Player.RollLuck` -> `Luck.RollLuck` (`Player.cs:18188-18191`,
-/// `Luck.cs:5-16`): a hit is the returned roll landing on 0, so the base
+/// `Player.RollLuck` -> `Luck.RollLuck` (`Player.cs:18289-18292`,
+/// `GameContent/Luck.cs:5-16`): a hit is the returned roll landing on 0, so the base
 /// chance is `1 / range` with the luck narrowing/widening the range.
 fn roll_luck(luck: f32, range: i32, rng: &mut UnifiedRandom) -> i32 {
-    // `Luck.RollLuck` (`Luck.cs:5-16`): the luck hit narrows (or widens) the
+    // `Luck.RollLuck` (`GameContent/Luck.cs:5-16`): the luck hit narrows (or widens) the
     // range, then the OUTER roll happens inside it -- `Next(Next(range/2,
     // range))`, two draws, the hit being the outer 0.
     if luck > 0.0 && rng.next_float() < luck {
@@ -2408,7 +2363,7 @@ fn world_difficulty_without_override(world: &World) -> f32 {
     }
 }
 
-/// `Chest.SetupTravelShop` (`Chest.cs:1275-1358`) — the travelling merchant's
+/// `Chest.SetupTravelShop` (`Chest.cs:1271-1354`) — the travelling merchant's
 /// per-visit stock roll, using the `World`-only difficulty fallback.
 ///
 /// The shape: a `Next(4, 7)` slot count grown by the four luck rolls
@@ -2416,7 +2371,7 @@ fn world_difficulty_without_override(world: &World) -> f32 {
 /// (`:1320-1334`), the `num` main items (`:1335-1343`) and the closing
 /// painting (`:1347-1357`) — each through a 5000-attempt loop whose rarity
 /// denominators ramp to a certainty as the attempts climb
-/// (`SetupTravelShop_AdjustSlotRarities`, `Chest.cs:956-982`).
+/// (`SetupTravelShop_AdjustSlotRarities`, `Chest.cs:952-978`).
 ///
 /// `luck` is `Player.GetPlayerWithHighestLuck().luck` (`:1281`) — the port's
 /// single player. Callers that hold the live app pass `App::world_difficulty()`
@@ -2430,7 +2385,7 @@ pub fn setup_travel_shop(world: &World, luck: f32, rng: &mut UnifiedRandom) -> [
     setup_travel_shop_with_difficulty(world, difficulty, luck, rng)
 }
 
-/// The full `Chest.SetupTravelShop` (`Chest.cs:1275-1358`) body with
+/// The full `Chest.SetupTravelShop` (`Chest.cs:1271-1354`) body with
 /// `Main.Difficulty` (`Main.cs:2901-2926`, `App::world_difficulty`) passed in
 /// — the value the `Main.expertMode` gate (`Chest.cs:1295`) reads.
 pub fn setup_travel_shop_with_difficulty(
@@ -2531,7 +2486,7 @@ pub fn setup_travel_shop_with_difficulty(
     shop
 }
 
-/// `Chest.SetupTravelShop_AdjustSlotRarities` (`Chest.cs:956-982`): each rarity
+/// `Chest.SetupTravelShop_AdjustSlotRarities` (`Chest.cs:952-978`): each rarity
 /// denominator drops to 1 — a guaranteed hit — once the attempts pass its
 /// threshold, so the loop always resolves within the 5000-attempt cap.
 fn adjust_slot_rarities(attempts: i32, rarity: &mut [u16; 6]) {
@@ -2555,7 +2510,7 @@ fn adjust_slot_rarities(attempts: i32, rarity: &mut [u16; 6]) {
     }
 }
 
-/// `Chest.SetupTravelShop_CanAddItemToShop` (`Chest.cs:797-819`): the
+/// `Chest.SetupTravelShop_CanAddItemToShop` (`Chest.cs:793-815`): the
 /// duplicate suppression — a candidate already in any slot (or one of the
 /// other slime-staff families, when the candidate is 3637) is rejected.
 fn can_add_item_to_shop(shop: &[u16; 40], it: u16) -> bool {
@@ -2578,7 +2533,7 @@ fn can_add_item_to_shop(shop: &[u16; 40], it: u16) -> bool {
     true
 }
 
-/// `Chest.SetupTravelShop_AddToShop` (`Chest.cs:708-795`): the row lands in
+/// `Chest.SetupTravelShop_AddToShop` (`Chest.cs:704-791`): the row lands in
 /// the next slot, and the bundle families write their tails right behind it
 /// (the Dynasty Wood 2260 writes 2261/2262; the 3637 staff family rolls one
 /// of six pairs instead).
@@ -2632,7 +2587,7 @@ fn add_to_shop(
     }
 }
 
-/// `Chest.SetupTravelShop_GetItem` (`Chest.cs:984-1273`): the main item pool —
+/// `Chest.SetupTravelShop_GetItem` (`Chest.cs:980-1269`): the main item pool —
 /// one `RollLuck` row per candidate, walking the rarity tiers from the
 /// rarest down, each hit overwriting `it` (so the LAST hit in the tier order
 /// wins, not a weighted table). The `minimumRarity` early-returns cut the
@@ -2889,7 +2844,7 @@ fn get_travel_item(
     }
 }
 
-/// `Chest.SetupTravelShop_GetPainting` (`Chest.cs:821-954`): the painting arm —
+/// `Chest.SetupTravelShop_GetPainting` (`Chest.cs:817-950`): the painting arm —
 /// the same last-hit-wins roll ladder, its `minimumRarity` early-returns
 /// cutting the lower tiers.
 fn get_travel_painting(
@@ -3017,7 +2972,7 @@ fn row(item: u16, when: StockWhen) -> ShopEntry {
     }
 }
 
-/// One Tavernkeep row (`Chest.cs:2963-3154`): the `shopCustomPrice` is a
+/// One Tavernkeep row (`Chest.cs:2959-3158`): the `shopCustomPrice` is a
 /// MEDAL count and `shopSpecialCurrency` is the Defender Medals id (0 —
 /// `CustomCurrencyManager.cs:17` registers it first). The price math
 /// early-returns on it (`Player.cs:35361-35365`) and the buy spends the
@@ -3177,7 +3132,6 @@ fn stock_gate(
             StockWhen::Night => flags.night,
             StockWhen::Day => !flags.night,
             StockWhen::BloodMoon => flags.blood_moon,
-            StockWhen::LanternNight => flags.lanterns_up,
             StockWhen::DownedBoss3 => flags.downed_boss3,
             StockWhen::DownedBoss2Or3OrHard => {
                 flags.downed_boss2 || flags.downed_boss3 || flags.hard_mode
@@ -3204,8 +3158,6 @@ fn stock_gate(
             StockWhen::ZoneUnderworld => flags.zone_underworld_height,
             StockWhen::ZoneGlowshroom => flags.zone_glowshroom,
             StockWhen::MoonPhasePair(n) => moon_phase / 2 == n as u32,
-            // W4-d123: `Chest.cs:2260`'s exact-phase compare.
-            StockWhen::MoonPhaseIs(n) => moon_phase == n as u32,
             StockWhen::ZoneGraveyard => flags.zone_graveyard,
             StockWhen::ZoneBeach => flags.zone_beach,
             StockWhen::HardModeMechAnyPartyGirl => {
@@ -3217,16 +3169,11 @@ fn stock_gate(
             StockWhen::CoinsOverGold => flags.coins_over_gold,
             StockWhen::MoonPhaseDayParity => (moon_phase % 2 == 0) == !flags.night,
             StockWhen::PartyGirlPresent => flags.party_girl_present,
-            // `BirthdayParty.PartyIsUp` is ONE C# boolean; the two port
-            // fields are the same predicate from different lanes
-            // (`world_sim/npcs.rs:1670`/`:1744` both feed
-            // `world_events::party_is_up`), so either opens the row.
-            StockWhen::PartyUp => flags.party_up || flags.party_is_up,
+            StockWhen::PartyIsUp => flags.party_is_up,
             StockWhen::LanternsUp => flags.lanterns_up,
             // W4-d123: the Party Girl's second-half gates (`Chest.cs:2285-2358`).
             StockWhen::PiratePresent => flags.pirate_present,
             StockWhen::DownedGolem => flags.downed_golem,
-            StockWhen::PartyIsUp => flags.party_is_up || flags.party_up,
             // W4-d123: the Cyborg's event/martians gates (`Chest.cs:2363-2435`).
             StockWhen::Eclipse => flags.eclipse,
             // (d123 NightOrEclipse arm deduped — the d122 Cyborg shop uses CYBORG_ROCKET_III.)
@@ -3249,32 +3196,13 @@ fn stock_gate(
                 flags.zone_graveyard && (flags.downed_plant_boss || flags.mechanic_present)
             }
             StockWhen::WizardPresent => flags.wizard_present,
-            // W4-d123: the Skeleton Merchant's gates (`Chest.cs:2811-2962`).
-            StockWhen::MoonPhase2NotRemix => moon_phase == 2 && !flags.remix_world,
-            StockWhen::MoonPhase2Remix => moon_phase == 2 && flags.remix_world,
+            // W4-d123: the Skeleton Merchant's gates (`Chest.cs:2807-2958`).
             StockWhen::MoonPhaseEven => moon_phase % 2 == 0,
-            StockWhen::MoonPhaseOddHardMode => moon_phase % 2 != 0 && flags.hard_mode,
-            StockWhen::NightOrMoonPhase0 => flags.night || moon_phase == 0,
-            StockWhen::NightOrMoonPhase0HasBoots => {
-                (flags.night || moon_phase == 0) && inventory_ids.contains(&930)
-            }
-            StockWhen::DayNotMoonPhase0 => !flags.night && moon_phase != 0,
-            // `:2887` — `(Main.time % 60.0) * 60.0 * 6.0 <= 10800.0` (the
-            // mod binds tighter than the multiplies; f64 like `Main.time`).
-            StockWhen::TimeEarly => (flags.world_time % 60.0) * 60.0 * 6.0 <= 10800.0,
-            StockWhen::TimeLate => (flags.world_time % 60.0) * 60.0 * 6.0 > 10800.0,
             StockWhen::MoonPhase0145 => matches!(moon_phase, 0 | 1 | 4 | 5),
-            StockWhen::MoonPhaseNot0145 => !matches!(moon_phase, 0 | 1 | 4 | 5),
             StockWhen::MoonPhaseMod4(n) => moon_phase % 4 == n as u32,
-            StockWhen::MoonPhase1Or2 => matches!(moon_phase, 1 | 2),
-            StockWhen::MoonPhase3Or5 => matches!(moon_phase, 3 | 5),
-            StockWhen::MoonPhase6Or7 => matches!(moon_phase, 6 | 7),
             StockWhen::HardModeGolem => flags.hard_mode && flags.downed_golem,
             StockWhen::HardModeBloodMoon => flags.hard_mode && flags.blood_moon,
-            StockWhen::ArtisanBreadPhases345 => {
-                !flags.ate_artisan_bread && (3..=5).contains(&moon_phase)
-            }
-            // W4-d123: the Decor shop's gates (`Chest.cs:2483-2614`).
+            // W4-d123: the Decor shop's gates (`Chest.cs:2479-2610`).
             StockWhen::NotGraveyard => !flags.zone_graveyard,
             StockWhen::NotGraveyardMoon01 => !flags.zone_graveyard && moon_phase <= 1,
             StockWhen::NotGraveyardMoon23 => {
@@ -3318,9 +3246,9 @@ fn stock_gate(
             StockWhen::MoonPhaseNight0 => moon_phase == 0 && flags.night,
             StockWhen::BloodMoonNight => flags.night && flags.blood_moon,
             StockWhen::BestiaryCompletion(min) => flags.bestiary_completion >= min,
-            // `Chest.cs:3432-3434` (`Main.hardMode && NPC.downedMoonlord`).
+            // `Chest.cs:3435-3438` (`Main.hardMode && NPC.downedMoonlord`).
             StockWhen::HardModeMoonlord => flags.hard_mode && flags.downed_moon_lord,
-            // `Chest.cs:3428-3430` (`NPC.downedSlimeKing && downedQueenSlime`).
+            // `Chest.cs:3431-3434` (`NPC.downedSlimeKing && downedQueenSlime`).
             StockWhen::DownedBothSlimes => flags.downed_slime_king && flags.downed_queen_slime,
             StockWhen::GolfScore(min, inclusive) => {
                 if inclusive {
@@ -3329,19 +3257,21 @@ fn stock_gate(
                     flags.golfer_score > min
                 }
             }
-            // W4-f39: the season + anniversary gates.
+            // W4-f39: the season + anniversary gates. `Chest.cs:3439` gates
+            // the Princess's anniversary block on the bare
+            // `Main.tenthAnniversaryWorld` (no `!getGoodWorld` conjunct).
             StockWhen::Halloween => flags.halloween,
             StockWhen::Xmas => flags.xmas,
-            StockWhen::Anniversary => flags.anniversary_not_ftw,
-            StockWhen::AnniversaryDesert => flags.anniversary_not_ftw && flags.zone_desert,
-            StockWhen::AnniversaryBloodMoon => flags.anniversary_not_ftw && flags.blood_moon,
+            StockWhen::Anniversary => flags.anniversary_world,
+            StockWhen::AnniversaryDesert => flags.anniversary_world && flags.zone_desert,
+            StockWhen::AnniversaryBloodMoon => flags.anniversary_world && flags.blood_moon,
             StockWhen::AnniversaryPiratePair(pair) => {
-                flags.anniversary_not_ftw
+                flags.anniversary_world
                     && flags.hard_mode
                     && flags.downed_pirates
                     && moon_phase / 2 == pair as u32
             }
-            // The Skeleton Merchant's gates (`Chest.cs:2811-2962`, W4-g90).
+            // The Skeleton Merchant's gates (`Chest.cs:2807-2958`, W4-g90).
             StockWhen::MoonPhaseEq(n) => moon_phase == n as u32,
             StockWhen::MoonPhaseEqNotRemix(n) => moon_phase == n as u32 && !flags.remix_world,
             StockWhen::MoonPhaseEqRemix(n) => moon_phase == n as u32 && flags.remix_world,
@@ -3351,7 +3281,7 @@ fn stock_gate(
                 (flags.night || moon_phase == 0) && inventory_ids.contains(&930)
             }
             StockWhen::DayNotMoon0 => !flags.night && moon_phase != 0,
-            // `Main.time % 60.0 * 60.0 * 6.0 <= 10800.0` (`:2887`) —
+            // `Main.time % 60.0 * 60.0 * 6.0 <= 10800.0` (`:2883`) —
             // VERBATIM: `%` binds tighter than `*`, so the expression is
             // `((time % 60.0) * 60.0) * 6.0`, NOT `time % 21600`. The
             // first 30 ticks of every minute sell the Ale, the rest the
@@ -3416,13 +3346,10 @@ fn stock_gate(
             // W4-d122 remainder census, shop 23 (`Chest.cs:3266`/:3304).
             StockWhen::FairyTorchAvailable => flags.fairy_torch_available,
             StockWhen::DownedTowerSolar => flags.downed_tower_solar,
-            // W4-d122 remainder census, shop 24 (`Chest.cs:3436`/:3441).
-            // `Main.tenthAnniversaryWorld` is bare in `Chest.cs:3436`; the
-            // `not_ftw` field is the SAME seed flag AND-ed with
-            // `!getGoodWorld`, so it is a subset — either answers.
-            StockWhen::AnniversaryWorld => {
-                flags.anniversary_world || flags.anniversary_not_ftw
-            }
+            // W4-d122 remainder census, shop 24 (`Chest.cs:3439`/:3444).
+            // `Main.tenthAnniversaryWorld` is bare in `Chest.cs:3439` — no
+            // `!getGoodWorld` conjunct (unlike `:1569`), so the bare seed bit.
+            StockWhen::AnniversaryWorld => flags.anniversary_world,
             // `Chest.cs:2252-2255` / `:2748-2752` — the multiplayer-client
             // Team Dye rows.
             StockWhen::NetClient => net.net_client,
@@ -4198,11 +4125,15 @@ mod s1_f_16_tests {
 
     #[test]
     fn w4_f39_the_princess_anniversary_block_rides_the_seed() {
-        // `Chest.cs:3436-3468`: the block needs `tenthAnniversaryWorld &&
-        // !getGoodWorld`; the desert/blood-moon/pirate rows nest inside it.
+        // `Chest.cs:3439-3471`: the block needs the bare
+        // `tenthAnniversaryWorld` (no `!getGoodWorld` conjunct); the
+        // desert/blood-moon/pirate rows nest inside it.
         let mut f = ShopFlags::default();
         assert!(!resolve_stock(24, &f, &[]).contains(&1309));
-        f.anniversary_not_ftw = true;
+        f.anniversary_world = true;
+        // For-the-Worthy does not cancel the anniversary block (`Chest.cs:3439`).
+        f.get_good_world = true;
+        f.anniversary_not_ftw = false;
         let stock = resolve_stock(24, &f, &[]);
         assert!(stock.contains(&1309) && stock.contains(&1859) && stock.contains(&1358));
         assert!(!stock.contains(&857), "the desert row needs ZoneDesert");
@@ -4229,10 +4160,13 @@ mod s1_f_16_tests {
         w.xmas = true;
         w.seeds.insert(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
         let f = ShopFlags::from_world(&w);
-        assert!(f.halloween && f.xmas && f.anniversary_not_ftw);
-        // getGood cancels the anniversary term.
+        assert!(f.halloween && f.xmas && f.anniversary_not_ftw && f.anniversary_world);
+        // getGood cancels the anniversary_not_ftw term, NOT tenthAnniversaryWorld.
         w.seeds.insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
-        assert!(!ShopFlags::from_world(&w).anniversary_not_ftw);
+        let f2 = ShopFlags::from_world(&w);
+        assert!(!f2.anniversary_not_ftw);
+        assert!(f2.anniversary_world);
+        assert!(resolve_stock(24, &f2, &[]).contains(&1309));
     }
 }
 #[cfg(test)]
@@ -4376,7 +4310,7 @@ mod tests {
         }
     }
 
-    /// W4-g90 — the Skeleton Merchant's phase rows (`Chest.cs:2811-2962`):
+    /// W4-g90 — the Skeleton Merchant's phase rows (`Chest.cs:2807-2958`):
     /// the per-phase head row, the remix phase-2 swap, the parity pair, the
     /// hardmode tail and the always-on 166/965, in the C#'s order.
     #[test]
@@ -4503,7 +4437,7 @@ mod tests {
         assert_eq!(hair_restyle_cost(false, true, 1.0, true), 20000);
     }
 
-    /// `Chest.SetupTravelShop` (`Chest.cs:1275-1358`): the visit's stock —
+    /// `Chest.SetupTravelShop` (`Chest.cs:1271-1354`): the visit's stock —
     /// the seed-7 roll pins the whole ladder (the `Next(4, 7)` count, the
     /// luck rolls, the main loop, the painting tail) and the output proves
     /// the bundle rows travel with their heads (`_AddToShop`'s tails) and the
@@ -4678,7 +4612,7 @@ mod tests {
         assert_eq!(base, twin2, "exactly one draw on the base path");
     }
 
-    /// W4-d122 shop 2 — the Arms Dealer (`Chest.cs:1484-1567`, the registry
+    /// W4-d122 shop 2 — the Arms Dealer (`Chest.cs:1480-1563`, the registry
     /// `NPCInteractions.Shop(19, 2)`, `NPCInteractions.cs:489`): the
     /// silver/tungsten bullet split under the event gate, the Minishark's
     /// `(downedBoss2 && night) || hardMode` disjunction, the graveyard
@@ -4762,7 +4696,7 @@ mod tests {
         );
     }
 
-    /// W4-d122 shop 3 — the Dryad (`Chest.cs:1568-1745`, the registry
+    /// W4-d122 shop 3 — the Dryad (`Chest.cs:1564-1741`, the registry
     /// `NPCInteractions.Shop(20, 3)`, `NPCInteractions.cs:490`): the
     /// blood-moon evil split with the remix-gated powder heads, the
     /// NOT-blood-moon else branch, the flipped graveyard seed split, the
@@ -5133,7 +5067,7 @@ mod tests {
         ), "the golf child gate still gates at num 0");
     }
 
-    /// `Chest.SetupTravelShop` (`Chest.cs:1275-1358`): the visit's stock —
+    /// `Chest.SetupTravelShop` (`Chest.cs:1271-1354`): the visit's stock —
     /// the seed-7 roll pins the whole ladder (the `Next(4, 7)` count, the
     /// luck rolls, the main loop, the painting tail) and the output proves
     /// the bundle rows travel with their heads (`_AddToShop`'s tails) and the
@@ -5424,7 +5358,7 @@ mod tests {
         assert_eq!(buy_price_row(&custom, false, 1.0), 7);
     }
 
-    /// The Tavernkeep's shop (`case 21`, W4-d123, `Chest.cs:2963-3154`):
+    /// The Tavernkeep's shop (`case 21`, W4-d123, `Chest.cs:2959-3158`):
     /// the two-tier gates, the mug's price ladder and the medal rows'
     /// raw pricing (`Player.cs:35361-35365`'s early return).
     #[test]
@@ -5485,7 +5419,7 @@ mod tests {
         assert_eq!(buy_price_row(&base[1], false, 0.75), 1875);
     }
 
-    /// The Decor shop (`case 25`, W4-d123, `Chest.cs:2483-2614`): the
+    /// The Decor shop (`case 25`, W4-d123, `Chest.cs:2479-2610`): the
     /// unconditioned walks, the !graveyard moon ladder, the biome rows,
     /// the sky block, the storm row and the graveyard octet.
     #[test]
@@ -5618,7 +5552,7 @@ mod tests {
     // (`WorldGen.cs:555-562`) arm two shops — the Dryad's
     // `!hardMode && vampireSeed && infectedSeed` tail (`Chest.cs:1733-1742`)
     // and the Bestiary Girl's `vampireSeed && !infectedSeed` torch
-    // (`Chest.cs:3403-3406`). Both gates read the world, so a classic world
+    // (`Chest.cs:3406-3409`). Both gates read the world, so a classic world
     // resolves neither shop's extra rows.
     #[test]
     fn the_vampirism_arms_add_the_torch_rows_under_the_flag() {
@@ -5726,7 +5660,7 @@ mod town5_tests {
     }
     #[test]
     fn the_dryad_stock_rides_the_moon_and_the_blood_moon() {
-        // `Chest.cs:1568-1745`: the base rows always; the corruption seeds
+        // `Chest.cs:1564-1741`: the base rows always; the corruption seeds
         // only under the blood moon; the flower-seed pairs by `moonPhase/2`.
         let base = resolve_stock_moon(3, &ShopFlags::default(), &[], 0);
         for id in [66, 62, 63, 745, 27, 5309, 114, 1828, 747, 3215, 4047] {
@@ -5872,7 +5806,7 @@ mod town5_tests {
         assert!(!resolve_stock(10, &good, &[]).contains(&783));
     }
 
-    /// W4-d122 shop 11 — the Steampunker (`Chest.cs:2135-2245`,
+    /// W4-d122 shop 11 — the Steampunker (`Chest.cs:2131-2241`,
     /// `NPCInteractions.Shop(178, 11)`): the Jetpack/outfit moon-phase
     /// split, the solution if/else chain and the crafting-station biome
     /// rows, verbatim. Written, not run (code-only).
@@ -5981,7 +5915,7 @@ mod town5_tests {
         assert!(!resolve_stock_moon(11, &ftw, &[], 0).contains(&995));
     }
 
-    /// W4-d122 shop 14 — the Cyborg (`Chest.cs:2360-2442`,
+    /// W4-d122 shop 14 — the Cyborg (`Chest.cs:2356-2438`,
     /// `NPCInteractions.Shop(209, 14)`): the rocket-tier ladder, the bare
     /// martian gates, the graveyard pair and the Portal-Gun-station scan
     /// (`Player.HasItem` — the port's inventory-ids view, the same seam

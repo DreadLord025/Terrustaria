@@ -794,8 +794,8 @@ pub enum CardAction {
     DoubleClickPlay(usize),
 }
 
-/// The card buttons' snap points (`UICharacterListItem.cs:135-138`): every
-/// present button calls `SetSnapPoint("Play"|"Favorite"|"Rename"|"Delete",
+/// The screen's snap points: every card button (`UICharacterListItem.cs:135-138`):
+/// each present button calls `SetSnapPoint("Play"|"Favorite"|"Rename"|"Delete",
 /// orderInList)` (the cloud `:99` exists only when `SocialAPI.Cloud != null`,
 /// absent in the port) with the default centre anchor and zero offset
 /// (`UIElement.cs:128-139`, `SnapPoint.cs:19-25`). `orderInList` is the card's
@@ -806,11 +806,19 @@ pub enum CardAction {
 /// Delete), so `ui::snap::get_snap_points_all` reproduces the C#
 /// `GetSnapPoints()` pre-order.
 ///
+/// Screen level (`UICharacterSelect.cs:73`/`:83`): the Back panel registers
+/// `SetSnapPoint("Back", 0)` and then the SAME panel overwrites it with
+/// `SetSnapPoint("New", 0)` (`:83` names `uITextPanel2`, the Back panel, not
+/// the New panel; `UIElement.SetSnapPoint` assigns the single `_snapPoint`
+/// field, `UIElement.cs:128-139`). The live C# table therefore carries one
+/// screen-level point — `"New"` id 0, anchored at the Back panel's centre —
+/// appended after every card's points (the root's child order, `:48-85`).
+///
 /// The link lattice (`UICharacterSelect.SetupGamepadPoints`, `:219-310`)
 /// still waits on the unported `UILinkPointNavigator`
 /// (`ui/snap.rs` module note).
 pub fn card_snap_points(cards: usize) -> Vec<(u32, super::snap::SnapPoint)> {
-    let mut out = Vec::with_capacity(cards * 4);
+    let mut out = Vec::with_capacity(cards * 4 + 1);
     for i in 0..cards {
         let order = i as i32;
         out.push((
@@ -830,6 +838,14 @@ pub fn card_snap_points(cards: usize) -> Vec<(u32, super::snap::SnapPoint)> {
             super::snap::SnapPoint::set("Delete", order, None, None),
         ));
     }
+    // `UICharacterSelect.cs:73`/`:83`: "Back" is overwritten by "New" on the
+    // same Back panel (`UIElement.cs:128-139`). Keyed by the BACK element so
+    // the point calculates against the Back panel's rect, exactly as the C#
+    // `SnapPoint.Calculate(uITextPanel2)` does.
+    out.push((
+        select_hit::BACK,
+        super::snap::SnapPoint::set("New", 0, None, None),
+    ));
     out
 }
 
@@ -863,6 +879,36 @@ pub fn card_hit(
     let Some(id) = super::framework::get_element_at(&table, mouse) else {
         return (None, None);
     };
+    card_action_at(&table, favorites, id, double_click)
+}
+
+/// The C# `ClickEvent(lastDown)` target (`UserInterface.cs:249-253`): the action
+/// for the element `id` that took the press, without re-hitting the release
+/// pointer. A press on the card body and a release over a child button stays
+/// the body's `(Some(card), None)` — the panel has no `OnLeftClick`
+/// (`UICharacterListItem.cs:50-139`). A stale `id` not in the live table
+/// resolves to `(None, None)`.
+pub fn card_hit_id(
+    l: &Layout,
+    favorites: &[bool],
+    id: u32,
+    double_click: bool,
+) -> (Option<usize>, Option<CardAction>) {
+    let table = elements(l, favorites);
+    if !table.iter().any(|e| e.id == id) {
+        return (None, None);
+    }
+    card_action_at(&table, favorites, id, double_click)
+}
+
+/// The hit-table walk shared by [`card_hit`] and [`card_hit_id`]: the clicked
+/// element `id` in the screen's append-ordered table.
+fn card_action_at(
+    table: &[super::framework::Element],
+    favorites: &[bool],
+    id: u32,
+    double_click: bool,
+) -> (Option<usize>, Option<CardAction>) {
     // The header has no subscribed handler (`UICharacterSelect.cs:59-64`); its
     // append position makes it topmost over the list's top strip, so the click
     // is dead.
@@ -902,7 +948,7 @@ pub fn card_hit(
     // The child→parent bubble (`UIElement.cs:444-447`): a click on one of the
     // card's buttons is raised on the button and then on its `UICharacterListItem`
     // panel, so the chain's last id is the card that owns the part.
-    let chain = super::framework::bubble_chain(&table, id);
+    let chain = super::framework::bubble_chain(table, id);
     let panel = *chain.last().expect("the chain starts at the hit id");
     let card = ((panel - select_hit::CARD_BASE) / select_hit::PARTS) as usize;
     let part = (id - select_hit::CARD_BASE) % select_hit::PARTS;
@@ -1663,23 +1709,33 @@ mod tests {
 
     #[test]
     fn difficulty_plate_widens_for_russian_and_pushes_the_play_time_plate() {
-        // `:346-351`, `:378`: RU `num3` = 180 (40 px wider) and the play-time
-        // plate starts `num3 + 5` after the difficulty plate, so its x follows.
+        // `:346-351`, `:378`: `GameCulture...Russian.IsActive` sets `num3` =
+        // 180 (40 px wider), and `vector.X += num3 + 5f` moves the play-time
+        // plate 40 px right.
         let _lang = crate::lang::test_lock().lock().unwrap();
         crate::lang::init(tr_core::localization::GameCulture::English);
         assert_eq!(difficulty_width(false), 140.0);
         assert_eq!(difficulty_width(true), 180.0);
         assert_eq!(difficulty_width(true) - difficulty_width(false), 40.0);
-        let c = card_layout([487.0, 232.0, 626.0, 96.0], 0);
-        assert_eq!(c.difficulty_panel[2], difficulty_width(false));
+        let en = card_layout([487.0, 232.0, 626.0, 96.0], 0);
+        assert_eq!(en.difficulty_panel[2], 140.0);
         assert_eq!(
-            c.playtime_panel[0],
-            c.difficulty_panel[0] + c.difficulty_panel[2] + 5.0
+            en.playtime_panel[0],
+            en.difficulty_panel[0] + en.difficulty_panel[2] + 5.0
         );
-        // Under RU the same anchors put the play-time x 185 px after the
-        // difficulty plate (180 + 5) — 40 px further right than English.
-        let ru_x = c.difficulty_panel[0] + difficulty_width(true) + 5.0;
-        assert_eq!(ru_x - c.playtime_panel[0], 40.0);
+        // `card_layout` reads the live culture (`:348`), so switch to Russian
+        // and call it again — not just the pure `difficulty_width` helper.
+        crate::lang::init(tr_core::localization::GameCulture::Russian);
+        let ru = card_layout([487.0, 232.0, 626.0, 96.0], 0);
+        assert_eq!(ru.difficulty_panel[2], 180.0);
+        assert_eq!(
+            ru.playtime_panel[0],
+            ru.difficulty_panel[0] + ru.difficulty_panel[2] + 5.0
+        );
+        assert_eq!(ru.playtime_panel[2], en.playtime_panel[2] - 40.0);
+        assert_eq!(ru.playtime_panel[0] - en.playtime_panel[0], 40.0);
+        // Leave the process-wide culture as the English default.
+        crate::lang::init(tr_core::localization::GameCulture::English);
     }
 
     #[test]
@@ -1803,7 +1859,7 @@ mod tests {
 
     #[test]
     fn difficulty_texts_follow_the_switch() {
-        // `:353-370` + `Main.cs:66765-66768`.
+        // `:353-370` + `Main.cs:984-988` (`mcColor`/`hcColor`/`creativeModeColor`).
         assert_eq!(difficulty_text(0), (crate::lang::text("UI.Softcore"), [255, 255, 255, 255]));
         assert_eq!(difficulty_text(1), (crate::lang::text("UI.Mediumcore"), uistate::MC_COLOR));
         assert_eq!(difficulty_text(2), (crate::lang::text("UI.Hardcore"), uistate::HC_COLOR));
@@ -2295,7 +2351,7 @@ mod tests {
 
     // --- W4-d81 batch 7: UICharacterListItem (census row 17) --------------------
     // Written in code-only mode — NOT RUN here. Hand-derived from
-    // `UICharacterListItem.cs:208-214`, `:285-292`, `:324-330`, `:376-378`,
+    // `UICharacterListItem.cs:208-214`, `:285-292`, `:324-330`, `:382-384`,
     // `ID/StatusID.cs:25-32`.
 
     #[test]
@@ -2332,7 +2388,7 @@ mod tests {
 
     #[test]
     fn the_playtime_formatter_rides_days_into_hours() {
-        // `:376-378`: num5 = Days*24 + Hours, "0"-padded under 10, then
+        // `:382-384`: num7 = Days*24 + Hours, "0"-padded under 10, then
         // ToString("\:mm\:ss").
         assert_eq!(playtime_text(0), "00:00:00");
         assert_eq!(playtime_text(3_661), "01:01:01");
@@ -2480,5 +2536,47 @@ mod tests {
         let pet = crate::ui::char_creation::preview_anchor_with_pet(preview, true);
         assert_eq!(no_pet[0] - pet[0], 10.0);
         assert_eq!(no_pet[1], pet[1]);
+    }
+
+    #[test]
+    fn c22170_card_hit_id_resolves_the_pressed_element_not_the_release_pointer() {
+        // `UserInterface.cs:249-253`: `ClickEvent` targets `lastDown`, so a
+        // press on the card body and a release over a child button stays the
+        // body's `(Some(card), None)` — the panel has no `OnLeftClick`
+        // (`UICharacterListItem.cs:50-139`).
+        let l = resolved_layout(SCREEN, 100.0, 2);
+        let favorites = [false; 2];
+        let c0 = card_layout(l.list, 0);
+        let body_id = select_hit::card_part(0, select_hit::PART_BODY);
+        assert_eq!(card_hit_id(&l, &favorites, body_id, false), (Some(0), None));
+        // The release point is the Play centre; the live table resolves Play...
+        assert_eq!(
+            card_hit(&l, &favorites, center(c0.play), false),
+            (Some(0), Some(CardAction::Play(0)))
+        );
+        // ...but the pressed body id does not.
+        assert_ne!(
+            card_hit_id(&l, &favorites, body_id, false).1,
+            Some(CardAction::Play(0))
+        );
+        // The preview press owns only the double-click arm (`:68`).
+        let preview_id = select_hit::card_extra(0, 2, select_hit::EXTRA_PREVIEW);
+        assert_eq!(card_hit_id(&l, &favorites, preview_id, false), (Some(0), None));
+        assert_eq!(
+            card_hit_id(&l, &favorites, preview_id, true),
+            (Some(0), Some(CardAction::DoubleClickPlay(0)))
+        );
+        // A pressed child button still resolves its own action, and an id not
+        // in this table is dropped.
+        assert_eq!(
+            card_hit_id(
+                &l,
+                &favorites,
+                select_hit::card_part(0, select_hit::PART_PLAY),
+                false
+            ),
+            (Some(0), Some(CardAction::Play(0)))
+        );
+        assert_eq!(card_hit_id(&l, &favorites, 99_999, false), (None, None));
     }
 }

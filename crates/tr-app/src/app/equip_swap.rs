@@ -65,7 +65,7 @@ fn has_same_item_in_slot(new_item: &ItemSlot, items: &[ItemSlot]) -> bool {
 
 /// `ItemSlot.HasIncompatibleAccessory` (`UI/ItemSlot.cs:3499-3511`): the FIRST
 /// slot whose worn accessory refuses `new_acc`, or `None`.
-fn has_incompatible_accessory(
+pub(crate) fn has_incompatible_accessory(
     new_acc: &ItemSlot,
     vanity: bool,
     accessories: &[ItemSlot],

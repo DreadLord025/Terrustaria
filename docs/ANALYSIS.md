@@ -2625,9 +2625,27 @@ lands, `build_atlas_inner` runs `assets::fit_bg_styles_to_atlas`: on overflow it
 reverts the offending biome styles to slot-0 (the classic look) in fixed `setBG` order
 1..8 until the set fits (measured via the cheap `Atlas::packed_height`), then rebuilds.
 Deterministic, greedy, no RNG; the forest tree sets + underworld are not reverted
-(g70/g72 own their draw sides). This trades the rolled look for an in-bounds atlas on
+(g70/g72 own their draw sides). The revert is a RUNTIME RENDER-ONLY mask
+(`World::revert_surface_bg_for_atlas` → `bg_atlas_revert`; `World::surface_bg_style`
+and the `*_bg()` getters read slot-0 for masked slots): the persisted `*_bg_style`
+bytes stay untouched, so saves (`.trwld`/`.wld`/net info) keep the world's real
+styles — the C# never resets `WorldGen.corruptBG`/etc. for rendering
+(`IO/WorldFile.cs:1336-1342`). This trades the rolled look for an in-bounds atlas on
 overflowing worlds — recorded here as the interim fix pending S1-G-13. See
 `docs/research/218-doc-sweep-bg.md` §2.
+
+**Deliberate deviation — the lazy tile/wall sheet repack lags one frame.** C# loads a
+tile/wall sheet INLINE at the first draw that needs it (`TileDrawing.cs:535-538`
+`if (!TextureAssets.Tile[type].IsLoaded) Main.instance.LoadTiles(type);`,
+`WallDrawing.cs:116` `Main.instance.LoadWall(wall);`) and never unloads it, so a new
+type draws in the same frame. The port packs every world tile/wall into one atlas at
+load; the draw pass records an untextured type in `Lookups::missing_tiles` /
+`missing_walls` and `App::ensure_world_sheets` repacks the world half, re-uploads the
+atlas and rebuilds `Lookups` before the NEXT frame's draw (`draw.rs`), so a newly
+placed tile/wall type appears one frame late. A successful repack keeps the
+`requested_*` negative cache only for kinds still used in the world with no sheet, so
+a type absent at repack time and re-placed later is retried (C# reloads on every
+draw). Visual-only, LOW.
 
 Every row goes through `FrontLayer` + `front_layers`, which is a literal port of each
 `DrawSurfaceBG_*` row: the caller's `(scale, parallax, magicВ·k + top)` magic numbers,
@@ -4252,17 +4270,25 @@ pins), no `worldID` validation on load (seed + size are checked), the heat/snow
 `sceneSnowiness` input is still fixed at 0 (E4-3; the Echo/Glow coating gates
 are live via `World.extras`, E4-1/E4-2). `MapBG`'s branches read the player's
 `SceneMetrics` zone flags (snow/desert from the scan counts; E6-5's Snow Brick
-148 is included). The encoder closes a light run
-that reaches a row's end with a full run (`num6 = 0`, `MapHelper.cs:3214-3225`,
-is written as the run's length), so the port's own decoder round-trips it; a
-byte-level vanilla `LoadMapVersion2` would misread that one case.
+148 is included). The encoder writes one light byte per run tile even when a variable-light
+run reaches a row's end (`run_end = run_start + run`, the documented c3098
+deviation in `file.rs:341-353`): the C# writer leaves `num6 = 0`
+(`MapHelper.cs:3171`; it is set only on a mismatch, `:3251`), so its light
+flush loop (`:3330-3334`) writes ZERO light bytes there, while the C# reader
+unconditionally reads one light byte per run tile (`MapHelper.cs:4054-4060`).
+The port emits the compensating bytes so its C#-faithful reader stays in sync
+and save→load round-trips; the port's row-end bytes are therefore not what
+vanilla's `InternalSaveMap` writes for that row.
 
 ### The `.map` deflate stream (S1-L-5)
 
-The uncompressed prefix (header + option tables, `MapHelper.cs:3050-3123`) and
-the pre-deflate row body (`:3125-3318`, `file.rs::encode_tiles`) are 1:1 and
-pinned byte-for-byte by the `s1_l_5_body_matches_vanilla_and_the_wrapper_is_faithful`
-test: the encoder output equals the frozen `tools/MapDeflateHarness/map-body.bin`
+The uncompressed prefix (header + option tables, `MapHelper.cs:3050-3123`) is
+1:1 with vanilla. The pre-deflate row body (`MapHelper.cs:3054-3356`,
+`file.rs::encode_tiles`) is a PORT snapshot — line-by-line against
+`InternalSaveMap` except the documented c3098 row-end light-run compensation
+above, so it is NOT vanilla byte parity — pinned byte-for-byte by the
+`s1_l_5_body_pins_the_port_snapshot_and_the_wrapper_is_faithful` test: the
+encoder output equals the frozen `tools/MapDeflateHarness/map-body.bin`
 fixture, and the vanilla reference stream
 (`tools/MapDeflateHarness/fw48-reference.deflate`, produced by a real
 `DeflateStream` on this machine's .NET FW 4.8.1 via `tools/MapDeflateHarness/fw48`,
@@ -5593,11 +5619,13 @@ geometry; the screens, coordinates and flow are in `docs/UI.md` в†’
   `Player.difficulty` (`App::active_player_difficulty`), the
   `Main.ActivePlayerFileData.Player.difficulty` stand-in
   (`UIWorldSelect.cs:179`).
-* **The front-end boot has no world (BUG-05/07).** Vanilla's
-  `Main.ActiveWorldFileData` is null until `PlayGame`
-  (`Main.cs:1883`, `UIWorldListItem.cs:360-384`), so a fresh install must
-  not auto-generate `Terrustaria`. `terrstaria_world()` now returns
-  `front_end_world_path()` (the empty path) unless the explicit debug pins
+* **The front-end boot has no world (BUG-05/07).** Vanilla boots to the main
+  menu and loads no world until `UIWorldListItem.PlayGame`
+  (`UIWorldListItem.cs:361-377` → `WorldFile.LoadWorld`, `WorldFile.cs:647`);
+  `Main.ActiveWorldFileData` is constructed non-null at static init
+  (`Main.cs:1991`), never nulled — the no-world state is the menu, not a null
+  field. A fresh install must not auto-generate `Terrustaria`. `terrstaria_world()`
+  returns `front_end_world_path()` (the empty path) unless the explicit debug pins
   `TR_SEED`/`TR_REGEN` are set, and `load_world("")` builds the in-memory
   all-air title-screen backdrop (the C# static defaults 8401x2401,
   `Main.cs:1088-1096`; the 4200x1200 Small dims are only the world-creation
@@ -5605,10 +5633,10 @@ geometry; the screens, coordinates and flow are in `docs/UI.md` в†’
   screen draws over: sky/clouds/parallax, no tiles, no file. Every save
   route's `with_extension` on the empty path stays empty, so a title-screen
   Quit cannot write a world or a `.map`. `TR_WORLD=<path>`/a positional
-  path remain the explicit world loads. Deviation: when the saves dir DOES
-  hold a `.trwld`, `main.rs` still boots the newest one as the backdrop
-  (the BUG-05 lobby shortcut); vanilla always starts on the world-less
-  title screen.
+  path remain the explicit world loads. The production boot never scans the
+  saves dir (`latest_own_world` was test-only dead code and is removed; the
+  lobby lists worlds with `Main.LoadWorlds`, `Main.cs:4172-4212`, sorted by
+  Name), so the port matches vanilla's menu-first start.
 * **Host & Play's page chain (BUG-07).** Vanilla is character select ->
   world select -> `UIWorldListItem.PlayGame` (`UIWorldListItem.cs:361-377`)
   -> `Main.OpenMPHost()` (`Main.cs:53767-53773`: `menuMode = 888`,
@@ -22593,12 +22621,18 @@ The chest section rides the store's data as neutral records (`tr_core::save::Che
 kind` + `u8 prefix`. The C# shape is `SaveChests` (`WorldFile.cs:1606-1676`) / `LoadChests`
 (`:2723-2805`).
 
-- **The deviations.** The vanilla always writes `maxItems` slots (40) and a 7-bit
+- **The deviations (port-native `.trwld` layout, not a `SaveChests` byte
+  contract; the vanilla-shaped codec is `wld/sections/chests.rs`).** The
+  count is `u32` vs the C# `short` (`WorldFile.cs:1669`), the vanilla always writes `maxItems` slots (40) and a 7-bit
   length string, and its load re-assigns ids; the port keeps its implicit-air
   compressed vec (a `stack == 0` entry is an empty slot, trailing airs dropped вЂ” the
   store materializes the 40 on open), its own string encoding, and the record's
   anchor is the identity. The stack is `i32` where the C# writes `int16` (the vanilla
-  9999 cap fits, the port's `u32` counts saturate on write). The 8000 cap is not
+  9999 cap fits, the port's `u32` counts saturate on write), the item kind is
+  `u16` vs `int32` (`:1696`), the prefix `u8` (`:1697`), the slot count is the
+  compressed list vs `maxItems` slots (`:1681`), and an empty slot is a 4-byte
+  `i32` zero vs `(short)0` (`:1686`); v28 persists `max_items` as a `u32`
+  (`:1680`). The 8000 cap is not
   written: the port's store already refuses past `MAX_CHESTS` (`chest.rs:40`).
 - **The app wiring.** `save_world` serializes `App.world_chests` вЂ” removed entries
   skipped, the effective name from `chest::chest_name` (the rename or the derived
@@ -29418,11 +29452,16 @@ death loadout sweep, and the angler loadout scan.
 formats carry: ticks are 100 ns units since 0001-01-01 (the Unix epoch sits
 at tick 621355968000000000), and `ToBinary` packs a 2-bit kind into bits
 62-63 (`Utc` = bit 62). Deliberate deviations:
-- **Every stamp the port writes is Utc-kind.** `CreationTime`'s C# source
-  is `DateTime.Now` (`WorldFile.CreateMetadata:600`, kind Local); the port
-  owns no time-zone database, so it stamps `UtcNow` instead. Reads mask
-  the kind bits off (`from_binary_ticks`); a foreign Local-kind stamp is
-  read as its stored ticks without the offset round-trip.
+- **`CreationTime` is Local-kind, `LastPlayed` Utc-kind** — matching C#.
+  `CreationTime`'s C# source is `DateTime.Now` (`WorldFile.CreateMetadata:604`,
+  kind Local → `ToBinary` bit 63) and `DateTime.Now.ToBinary()` stores the UTC
+  ticks (`Ticks - offset`) under that bit, so the port writes the same UTC
+  ticks with the Local kind bit (`clock::local_now_binary`,
+  `stamp_created_identity`); the pre-141 `File.GetCreationTime` fallback is
+  Local-kind too (`file_created_binary`). `LastPlayed` stays `UtcNow` (bit 62,
+  `WorldFile.cs:1268`). Reads mask the kind bits off (`from_binary_ticks`): a
+  stamp is read as its stored UTC ticks without the local-offset round-trip
+  (the UI shifts to the host's local calendar).
 - **`Guid.NewGuid` is a clock-seeded `UnifiedRandom` draw** shaped to v4
   (version nibble 4, RFC-4122 variant bits) — .NET's GUID is cryptographic,
   which a deterministic port cannot reproduce; the shape and
@@ -29947,9 +29986,10 @@ more than the doubled save surface they would save.
 - **`.trwld` is the canonical save route.** Every new piece of persisted state
   lands here first as a versioned tail block (v13 signs/plates, v14 the rain
   triple, v15 `downedQueenSlime`), the loader version-gates each block and a
-  pre-N file loads with that block's reset defaults. The production boot world
-  (`app::latest_own_world`) and the save routing (`is_native_trwld`) already
-  make it the live surface.
+  pre-N file loads with that block's reset defaults. The production boot
+  loads no world (`terrstaria_world` → empty `front_end_world_path()`); a
+  world enters through the lobby (`Main.LoadWorlds`) and the save routing
+  (`is_native_trwld`) makes it the live surface.
 - **`.wld` is the vanilla-interchange route.** Loading vanilla worlds
   (field-by-field codecs, the C# version gates) and writing them back at the
   byte SHAPE the vanilla expects. Its value coverage is a documented subset
@@ -35843,7 +35883,7 @@ dark WaterBolt and the stream-neutrality witness.
 
 `crates/tr-app/src/proj_ai_lights.rs::proj_ai_lights` ports the **second 40**
 of `Projectile.cs`'s 107 `Lighting.AddLight` call sites (sites 68-107 in line
-order, `:54173`…`:78556`) — the AI-arm lights OUTSIDE `ProjLight`
+order, `:55113`…`:80306`) — the AI-arm lights OUTSIDE `ProjLight`
 (`:16153-16661`, the first wave's chain tail; the first 67 sites are W4-c19's
 slice). The feed is ONE loop in `app/frame/draw.rs` beside the `proj_light`
 feed, after the step, in `Main.projectile` slot order, into the **same**
@@ -35877,16 +35917,17 @@ draws `Main.rand` — the feed is pure, so its placement cannot move any stream.
 * `AI_138`'s ExplosiveTrap shared tail (`:69332`): 691/692/693 all light
   `Center` (0.6, 0.5, 0.3).
 
-**The LaserDrill deviation (recorded).** The 445 arm is ported but **dark in
-the current port**, the WaterBolt dead-arm precedent (`proj_lights.rs`): the
-port's `ai_drill` stand-in pins the slot's centre to the hand every tick
-(`projectile.rs::ai_drill`), so the `>= 5f` distance gate reads 0, and the
-`localAI[0]++`/wrap-60 cycle (`:66251-66255`) is an AI-side writer that lands
-with the full `AI_075` 445 arm — until then the colour reads the stock 0. The
-C# pins the drill to the hand at `AI_075`'s TAIL (`:67329`), AFTER this light,
-so the vanilla gate reads the pre-pin (moved) centre and the light is live
-there. The `>= 30f` `PlotTileLine` flood half (`:66264-66271`) is the
-light-map write with no port — skipped, the 870 `FloodFillTile` precedent.
+**The LaserDrill note (updated).** The 445 arm is ported and **LIVE**
+(`Projectile.cs:67276-67393`, light `:67306`): the kind runs
+`projectile.rs::ai_laser_drill`, which advances the `localAI[0]++`/wrap-60
+cycle (`:67283-67287`) and integrates `pos += vel` with no hand pin, so the
+`>= 5f` hand-distance gate (`:67288`) reads a real distance and the colour
+reads the live cycle (the old `ai_drill` stand-in "dark in the port" note is
+obsolete). The C# pins the drill to the hand at `AI_075`'s TAIL (`:68372`),
+AFTER this light and before `UpdatePosition`; the port omits that tail pin —
+the live recorded deviation (the light itself is live in both). The `>= 30f`
+`PlotTileLine` flood half (`:67298-67305`) is the light-map write with no
+port — skipped, the 870 `FloodFillTile` precedent.
 
 **Absent (20 sites), exactly:**
 
@@ -35899,15 +35940,19 @@ light-map write with no port — skipped, the 870 `FloodFillTile` precedent.
   rides `NPCID.Sets.MagicAuraColor[54]` = (100, 4, 227)/255,
   `NPCID.cs:10475`), 577 VortexLaser (`:56294`), 576 NebulaLaser (`:56298`),
   312 JackOLantern (`:57185`), 324 CursedSapling (`:61228`), 595 Arkhalis
-  (`:66683`) + 735 Terragrim (`:66736`) (the `Center + velocity*3` lead
-  anchor), 707 MonkStaffT3 (`:69507`) + 708 MonkStaffT3_Alt (`:69885`) (the
-  OWNER-centre anchor, 708 behind `!player.frozen`). Each lands with its
-  kind's `proj_data` row.
-* The lightning-liquid electrification scan (`:78556`,
+  (`:67721`) + 735 Terragrim (`:67774`) (the `Center + velocity*3` lead
+  anchor). Each lands with its kind's `proj_data` row.
+* The 707/708 owner-centre lights (`Projectile.cs:70577`/`:70958`,
+  `player.Center`): NOT in this pure feed — 707 is queued by the AI_140 arm
+  (`projectile.rs::ai_monk_staff` via `wants_ai_light`) and 708 by
+  `projectile_ai_dd2.rs::swing_t3_alt` (behind `!player.frozen`) — both
+  LIVE.
+* The lightning-liquid electrification scan (`:80306`,
   `SpawnLightningLiquidElectrificationParticles(int, int)`): the
-  `Main.rand.Next(4) == 0` gate (`:78549`) draws on the projectile stream and
-  the `ParticleOrchestrator` request has no port — absent wholesale (the
-  S1-E-5 RNG rule).
+  `Main.rand.Next(4) == 0` gate (`:80299`) draws on the projectile stream;
+  the `ParticleOrchestrator` request has no port, the
+  `Lighting.AddLight(x, y, 1, 1, 1)` body now rides the scan's slot
+  `wants_ai_lights` batch (forwarded in `storm_lightning_death`).
 
 **The anchor vocabulary.** `(int)Center.X / 16` (the 436/459/442/449/438/
 350/325/445 arms) truncates the centre coordinate BEFORE the divide
@@ -35957,8 +36002,8 @@ its `SetDefaults` C# window):
 | 576 NebulaLaser | d11 `7820a9466` | `data.rs:2517` | `:6258-6269` (4×4, style 1, pen −1, alpha 255, extraUpdates 2, scale 1.2, life 600) | `:56298` | **ACTIVATED** — `AddLight(Center, 0.4, 0.2, 0.4)`, quotient truncation; the 5-dust trail below is the dust lane's |
 | 606 ScutlixLaser | d8 `c3edc9771` / c14 `ea25492cc` | `data.rs:1772` / `:1987` | `:6530-6541` (5×5, style 1, friendly, alpha 255, extraUpdates 2, life 600) | `:54792` | **ACTIVATED** — the shared 440/449/606 arm's 606 sub-if, `AddLight(Center, 0.7, 0.3, 0.3)`, QUOTIENT truncation (the d8 research/226 §5 contract verbatim; the 449's coordinate-first form stays distinct) |
 | 709 MonkStaffT3_AltShot | d15 `869ac7edd` | `data.rs:4081` | `:7508-7520` (12×12, style 1, melee, alpha 255, extraUpdates 1, scale 0.6) | `:54714` | **ACTIVATED** — `(int)Center/16`, (0.4, 0.85, 0.9), the 459 twin colour, unconditional |
-| 707 MonkStaffT3 | d14 `1b9c6b930` / d15 | `data.rs:2664` / `:4066` | `:7474-7490` (16×16, style 140, pen −1) | `:69507` | **ABSENT — owner-centre task seed**: the light rides `player.Center` (`Main.player[this.owner]`, AI_140), NOT the projectile centre; the feed carries no player slice beyond the 445 hand |
-| 708 MonkStaffT3_Alt | d15 | `data.rs:4072` | `:7491-7507` (24×24, style 142, pen −1) | `:69885` | **ABSENT — same seed**, behind `!player.frozen` (`:69829`); the frozen flag rides the owner snapshot when the seam lands |
+| 707 MonkStaffT3 | d14 `1b9c6b930` / d15 | `data.rs:2664` / `:4066` | `:7474-7490` (16×16, style 140, pen −1) | `:70577` | **LIVE** — rides `player.Center` (`AI_140`); queued by `projectile.rs::ai_monk_staff` via `wants_ai_light` at the truncated owner centre |
+| 708 MonkStaffT3_Alt | d15 | `data.rs:4072` | `:7491-7507` (24×24, style 142, pen −1) | `:70958` | **LIVE** — `projectile_ai_dd2.rs::swing_t3_alt` via `wants_ai_light`, behind `!player.frozen` (`:70901`) |
 
 The four activations are new sub-ifs in the `proj_ai_lights` if-chain (e6's
 chain does NOT auto-activate like c19's row-gated collector — the g18 §4
@@ -64597,9 +64642,12 @@ tracker `LastEditId` rebuild gate, page switch).
   must not perturb the shared `Main.rand` stream before the particle seam
   exists. The velocity shaping (Y-negate + `-2f`) rides the future seam.
 * **The loadout sort's culture order** (`UIDebugLoadoutItem.cs:26-29`):
-  `string.CompareTo` is culture-aware; the port uses Rust byte order. The
-  names are ASCII identifiers, so the orders agree for the shipped loadout
-  names; a non-ASCII name could sort differently.
+  `string.CompareTo` is culture-aware (`CurrentCulture`, case- and
+  accent-aware). `debug_items::loadout_compare` approximates it with a Unicode
+  lowercase primary key and a lowercase-before-uppercase case tie-break
+  (`"arena"` < `"BossArena"`, `"alpha"` < `"Beta"`, `"bossarena"` <
+  `"BossArena"`); there is no accent-weight table, so accented letters sort by
+  code point rather than after their unaccented base (developer-only screen).
 * **C# int-division throws the port absorbs**: `UpdateSize` under one
   column (`UIDynamicItemCollection.cs:160-165` divides by `itemsPerLine`)
   and the `CyclingImage` empty-list ctor (`_textureAssets[0]`) throw in
@@ -74865,9 +74913,12 @@ tracker `LastEditId` rebuild gate, page switch).
   must not perturb the shared `Main.rand` stream before the particle seam
   exists. The velocity shaping (Y-negate + `-2f`) rides the future seam.
 * **The loadout sort's culture order** (`UIDebugLoadoutItem.cs:26-29`):
-  `string.CompareTo` is culture-aware; the port uses Rust byte order. The
-  names are ASCII identifiers, so the orders agree for the shipped loadout
-  names; a non-ASCII name could sort differently.
+  `string.CompareTo` is culture-aware (`CurrentCulture`, case- and
+  accent-aware). `debug_items::loadout_compare` approximates it with a Unicode
+  lowercase primary key and a lowercase-before-uppercase case tie-break
+  (`"arena"` < `"BossArena"`, `"alpha"` < `"Beta"`, `"bossarena"` <
+  `"BossArena"`); there is no accent-weight table, so accented letters sort by
+  code point rather than after their unaccented base (developer-only screen).
 * **C# int-division throws the port absorbs**: `UpdateSize` under one
   column (`UIDynamicItemCollection.cs:160-165` divides by `itemsPerLine`)
   and the `CyclingImage` empty-list ctor (`_textureAssets[0]`) throw in
@@ -95875,9 +95926,9 @@ passes 0). Three C# arms are deliberately NOT modelled:
   `new Item()` — maxStack 0 — from a `SetDefaults(0)` air slot — maxStack
   9999). Recorded here per the audit fix plan; visible behaviour matches.
 
-## Audit 4 net-death/peer-copy conventions (c2801, c2802, c2803, c2797, c2798)
+## Audit 4 net-death/peer-copy conventions (c2801, c2802, c2803, c2797, c2798; reconfirmed c3409-c3413)
 
-- **117/118 on the host's copy of a peer (c2801 / c2802 / c2803).** C#
+- **117/118 on the host's copy of a peer (c2801 / c2802 / c2803; audit 4 c3409-c3413).** C#
   `MessageBuffer.cs:3969-3988` (117, `Hurt` `:3982`) and `:3990-4007` (118,
   `KillMe` `:4001`) run the full `Player.Hurt` / `Player.KillMe` on the
   server's `Main.player[remote]` copy (defense, dodge, i-frames, drops,
@@ -95888,7 +95939,16 @@ passes 0). Three C# arms are deliberately NOT modelled:
   defense/dodge/i-frame state (`net.rs::PlayerNet`), so the authoritative
   values ride the owning client's `13`/`16` sync; the death text line on
   this path is now generated and broadcast (`death::death_text_for_peer`,
-  `NetModule{TEXT}` author 255, color `(225,25,25)`).
+  `NetModule{TEXT}` author 255, color `(225,25,25)`). c3409-c3413 re-flag the
+  same gap (peer defense/endurance/dodge/i-frames not applied on the host's
+  peer copy): deriving `statDefense` from the `5`-synced armour would need
+  the full `UpdateEquips` item/buff/set-bonus pipeline on the peer snapshot;
+  the deliberate deviation stays (raw hp subtraction, clamped at 0) until a
+  peer-equip derivation lands. The 117 witnesses use a defense-0 peer
+  (`w4_g50_the_117_self_hurt_drops_the_local_hp`,
+  `w4_g50_the_117_hostile_gate_and_defense_reduction`), so their pinned
+  hp values coincide with C# only for that fixture and are NOT a contract
+  for armoured peers.
 - **156 `RespawnLeashedEntity` (c2797 / c2798).** `TELeashedEntityAnchorWithItem.InsertItem`
   (`TELeashedEntityAnchorWithItem.cs:32-36`) stores `itemType` then calls
   `RespawnLeashedEntity`; the LeashedEntity lifecycle (despawn/create
@@ -95963,3 +96023,19 @@ passes 0). Three C# arms are deliberately NOT modelled:
   branch for a resolved leader; a missing leader takes the head-flight
   branch. Accepted deviation (the head-at-pool-slot-0 quirk is not
   reproduced; recorded in the module's pool-index note).
+
+## Audit 4 persist sidecar save-side fail-closed guard (p02703: c12906, c12907)
+
+- **Save-side refusal to overwrite a newer `.trplayer` sidecar (c1223).**
+  Deliberate port-side safeguard, not C# behaviour. C# `InternalSavePlayerFile`
+  (`Player.cs:55453-55461`) copies the existing file to `.bak` and overwrites
+  it via `FileMode.Create` without probing its version/header. The cited
+  `Player.cs:55803-55818` (`int num = binaryReader.ReadInt32(); if (num > 329)
+  { loadStatus = StatusID.LaterVersion; ... }`) is `LoadPlayer`'s load path: it
+  sets the status and returns the file without truncating. The port's
+  `existing_sidecar_version` (`crates/tr-app/src/persist.rs`) reads only the
+  first 64 bytes/line 1 and `write_player_state` fails closed (returns an
+  error, leaving the newer file intact) when a recognised version exceeds
+  `SIDECAR_VERSION`; a damaged/foreign/non-UTF-8 header is treated as corrupt
+  and overwritten after the `.bak` copy. The guard is safe and retained;
+  only the C# attribution in the comments/tests was wrong and is reworded.

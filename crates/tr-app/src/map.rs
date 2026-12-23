@@ -198,10 +198,10 @@ pub struct MapQuad {
     pub uv: [f32; 4],
 }
 
-/// The fullscreen map origin (`num`/`num2`, `Main.cs:55425-55430`): `pos` in tiles,
+/// The fullscreen map origin (`num`/`num2`, `Main.cs:56793-56937`): `pos` in tiles,
 /// `scale` in px/tile, `screen` in px. The half-screen terms are the C#
 /// **integer** `Main.screenWidth / 2` / `screenHeight / 2` division
-/// (`:55427-55428`; the overlay repeats it at `:55575-55576`), not `screen * 0.5`.
+/// (`:56934-56935`; the overlay repeats it at `:57093-57094`), not `screen * 0.5`.
 pub fn map_origin(pos: [f32; 2], scale: f32, screen: Vec2) -> [f32; 2] {
     [
         ((screen.x as i32) / 2) as f32 - pos[0] * scale + 10.0 * scale,
@@ -209,23 +209,23 @@ pub fn map_origin(pos: [f32; 2], scale: f32, screen: Vec2) -> [f32; 2] {
     ]
 }
 
-/// `Main.DrawMap`'s fullscreen head-icon position (`Main.cs:55937-55944`).
+/// `Main.DrawMap`'s fullscreen head-icon position (`Main.cs:57467-57475`).
 /// `center_px` is `Main.player[k].Center` (world px; `gfxOffY` already added to Y).
 /// `pos`/`scale` are `Main.mapFullscreenPos`/`Main.mapFullscreenScale`; `screen` is
 /// the screen size in px. `num12`/`num13` are 0 on the fullscreen map
-/// (`Main.cs:55302-55303`).
+/// (`Main.cs:56802-56803`).
 /// Returns the icon centre in screen px (the 84x84 head target is drawn centred here).
 pub fn head_icon_pos(center_px: [f32; 2], pos: [f32; 2], scale: f32, screen: Vec2) -> [f32; 2] {
-    // `Main.cs:55425-55430`: `num`/`num2`.
+    // `Main.cs:56793-56937`: `num`/`num2`.
     let origin = map_origin(pos, scale, screen);
-    // `Main.cs:55937-55944`, keeping the C# left-to-right order (`a/16*scale`).
+    // `Main.cs:57467-57475`, keeping the C# left-to-right order (`a/16*scale`).
     let x = center_px[0] / TILE_PX * scale + origin[0] - 6.0 - 10.0 * scale;
     let y = center_px[1] / TILE_PX * scale + origin[1] - 2.0 - (2.0 - scale / 5.0 * 2.0)
         - 10.0 * scale;
     [x, y]
 }
 
-/// `Main.DrawMap` fullscreen geometry (`Main.cs:55425-55430` + `55591-55607`): the
+/// `Main.DrawMap` fullscreen geometry (`Main.cs:56793-56937`): the
 /// drawn tile window is `[10, 10] ..= [maxTilesX-11, maxTilesY-20]`.
 ///
 /// Documented single-quad simplification (AUDIT 3 c0728): the C# draws the
@@ -463,7 +463,7 @@ pub struct MapBg {
 /// `is_desert_biome`) are gone — the scan counts decide, exactly like the C#.
 ///
 /// Returns `None` for the vanilla early return
-/// (`!WorldGen.InWorld(playerTile, 10)`, `Main.cs:56347-56350`).
+/// (`!WorldGen.InWorld(playerTile, 10)`, `Main.cs:57894-57897`).
 pub fn map_bg_index(
     world: &World,
     metrics: &tr_core::scene::SceneMetrics,
@@ -477,7 +477,7 @@ pub fn map_bg_index(
     if !(tx >= 10 && tx < world.width - 10 && ty >= 10 && ty < world.height - 10) {
         return None;
     }
-    // `Main.cs:56347`: a null tile also returns. `InWorld` already implies
+    // `Main.cs:57894`: a null tile also returns. `InWorld` already implies
     // in-bounds, but keep the explicit check for fidelity.
     let t = world.tile(tx, ty)?;
     let wall = t.wall;
@@ -850,20 +850,20 @@ pub struct WorldMap {
     /// `Main.updateMap` (`Main.cs:799`, `Rectangle?`) — the area the last
     /// `ExportToMiniMap` revealed (`LightingEngine.cs:269`; the legacy
     /// engine's `:432` rect through the `MapLightExport` seam). The
-    /// `Main.cs:61886-61894` consume arm reads it: `Some` + unpaused draws
+    /// `Main.cs:63590-63598` consume arm reads it: `Some` + unpaused draws
     /// the area and nulls the slot; the `refreshMap` → `ClearMapDraw`
-    /// consume rides INSIDE that arm (`:61888-61892`).
+    /// consume rides INSIDE that arm (`:63592-63595`).
     pub update_map: Option<[i32; 4]>,
     /// `Main.refreshMap` (`Main.cs:789`): a full map redraw is requested —
-    /// `MapRenderer.QueueChange`'s 2048-per-target threshold (`:295-298`)
+    /// `MapRenderer.QueueChange`'s 2048-per-target threshold (`:307-311`)
     /// and the `/map` command (`ToolkitDebugCommands.cs:487`) arm it; the
-    /// consume clears it and resets the section sweep (`:61890-61891`).
+    /// consume clears it and resets the section sweep (`:63594-63595`).
     pub refresh_map: bool,
     /// `MapRenderer.changeQueues` (`MapRenderer.cs:33`, `:70-77`): the
     /// per-target pending-change lists, `[x / 2000, y / 1800]` over the
-    /// 5x2 target grid (`:62-65`). `QueueChange` (`:288-304`) appends
+    /// 5x2 target grid (`:62-65`). `QueueChange` (`:300-316`) appends
     /// while under the threshold; at `ChangeRefreshThreshold = 2048`
-    /// (`:71`) it arms `refreshMap` instead (`:295-298`). The port's
+    /// (`:71`) it arms `refreshMap` instead (`:307-311`). The port's
     /// single world-sized texture uploads the tiles directly (the dirty
     /// list), so the lists' only live semantics are the threshold counter
     /// and the `DrawToMap` refresh-clear (`:148-160`).
@@ -871,8 +871,8 @@ pub struct WorldMap {
     /// `Main.loadMap` (`Main.cs:795`): the `.map` load's staged-upload gate
     /// (`WorldMap.cs:212`). The port's load uploads in one bulk write, so
     /// the flag is armed for the record and the `!Main.loadMap` gate
-    /// (`Main.cs:61863`) reads it — cleared by the `DrawToMap` consume
-    /// (`MapRenderer.cs:198`).
+    /// (`Main.cs:63567`) reads it — cleared by the `DrawToMap` consume
+    /// (`MapRenderer.cs:199`).
     pub load_map: bool,
     /// `Main.clearMap` (`Main.cs:805`): wipe the map targets on the next
     /// `DrawToMap` (`MapRenderer.cs:161-173`). Armed by the `.map` load
@@ -884,7 +884,7 @@ pub struct WorldMap {
     /// `Main.mapReady` (`Main.cs:797`): a `DrawToMap` has completed —
     /// `Main.DrawMap`'s second gate (`Main.cs:55283`,
     /// `!mapEnabled || !mapReady`). Set by the draw tail
-    /// (`MapRenderer.cs:196`); the world clear drops it
+    /// (`MapRenderer.cs:197`); the world clear drops it
     /// (`WorldGen.cs:6985`).
     pub map_ready: bool,
     /// `Main.loadMapLock` (`Main.cs:793`) + `Main.loadMapLastX`
@@ -892,26 +892,26 @@ pub struct WorldMap {
     /// load (`WorldMap.cs:213`), read by the world-load wait loop
     /// (`WorldGen.cs:6823-6825`) and the netplay connect status
     /// (`Netplay.cs:506-508`), cleared by the draw tail
-    /// (`MapRenderer.cs:197-199`). The port's bulk write completes in one
+    /// (`MapRenderer.cs:198-200`). The port's bulk write completes in one
     /// frame, so `load_map_last_x` stays 0 (the tail's reset value).
     pub load_map_lock: bool,
     pub load_map_last_x: i32,
     /// `Main.MapPylonTile` (`Main.cs`, default `Point16(-1, -1)`): the pylon
     /// whose network lines the fullscreen map draws — set by the pylon tile
     /// right-click (`Player.cs:32479-32488`), cleared by `TryOpeningFullscreenMap`
-    /// (`:29356`) and the inventory map icon (`Main.cs:41102`).
+    /// (`:29356`) and the inventory map icon (`Main.cs:42179-42190`).
     pub pylon_tile: (i32, i32),
-    /// `Main.mouseLeft && Main.mouseLeftRelease` (`Main.cs:55363`): the press
+    /// `Main.mouseLeft && Main.mouseLeftRelease` (`Main.cs:56870`): the press
     /// edge that cancels an in-progress pan, sampled by the frame before
     /// `prepare` (the C# reads the live input inside `DrawMap`). The pan
     /// state itself is the union's `pan_target: Option<[f32; 2]>` above
     /// (`None` = the C# flag false, `Some(end)` = armed + destination —
     /// research/84 §10.3 step 2's representation keep-one).
     pub pan_cancel_press: bool,
-    /// `Main.cancelWormHole` (`Main.cs`): the pylon marker hover sets it
+    /// `Main.cancelWormHole` (`Main.cs:2679`): the pylon marker hover sets it
     /// (`TeleportPylonsMapLayer.cs:81`) so a same-frame unity-potion hover
     /// cannot also claim the click; the fullscreen tail clears it
-    /// (`Main.cs:56006`).
+    /// (`Main.cs:57538`).
     pub cancel_wormhole: bool,
 }
 
@@ -1005,7 +1005,7 @@ impl WorldMap {
     /// the engine's processed area shrunk 28 tiles on every side, intersected
     /// with the world bounds inset 40 and the scene area
     /// (`MapHelper.sceneArea`, `MapHelper.CaptureSceneState`,
-    /// `MapHelper.cs:1819` = `Utils.CenteredRectangle(TileCenter,
+    /// `MapHelper.cs:1818-1822`, the call at `:1820` = `Utils.CenteredRectangle(TileCenter,
     /// ZoneScanSize)` — the 169x124 box, `SceneMetrics.cs:917-919`'s
     /// 1920x1200 / 16 + the 25 px padding - 1). All three rects are
     /// HALF-OPEN (`Rectangle.Intersect`, XNA): the old inclusive walk
@@ -1040,7 +1040,7 @@ impl WorldMap {
         // `ExportToMiniMap` only on the `MinimapUpdate` state — once per 4
         // draws. The modern engine never reads the legacy `mapTime` budget
         // (its only reader is `LegacyLighting.cs:349`). The old gate re-armed
-        // `mapTime` from the gfx-quality budget (`Main.cs:16995-17000`), so it
+        // `mapTime` from the gfx-quality budget (`Main.cs:17270-17277`), so it
         // stalled the reveal up to `mapTimeMax + 1` frames at quality < 0.8 and
         // ran 4× too often when `mapTimeMax == 0` (`Main.cs:63522-63525`).
         if self.minimap_state != 0 {
@@ -1096,8 +1096,8 @@ impl WorldMap {
         y0 = y0.max(40);
         x1 = x1.min(world.width - 40);
         y1 = y1.min(world.height - 40);
-        // `MapHelper.cs:1819`: `CenteredRectangle(metrics.TileCenter,
-        // ZoneScanSize)` (`Utils.cs:952-955`, the Point overload — integer
+        // `MapHelper.cs:1820`: `CenteredRectangle(metrics.TileCenter,
+        // ZoneScanSize)` (`Utils.cs:966-969`, the Point overload — integer
         // halves, size kept whole). `TileCenter` is the scan centre's
         // `ToTileCoordinates().ClampedInWorld()` (`SceneMetrics.cs:333`):
         // `(int)v >> 4` (`Utils.cs:1807-1810`) of the player CENTRE
@@ -1121,7 +1121,7 @@ impl WorldMap {
         // returns `Rectangle.Empty` (0, 0, 0, 0), not the inverted rect
         // (W4-f46 salvage, research/84 §6.5). `LightingEngine.cs:269` arms
         // `Main.updateMap = area` even when the intersect came back empty —
-        // the driver still runs its consumer (`Main.cs:61886-61894`).
+        // the driver still runs its consumer (`Main.cs:63590-63598`).
         if x0 >= x1 || y0 >= y1 {
             self.update_map = Some([0, 0, 0, 0]);
             return;
@@ -1129,7 +1129,7 @@ impl WorldMap {
         let changed = reveal_rect_with_scene(world, &mut self.tiles, light, x0, y0, x1, y1, scene);
         self.dirty.extend(changed);
         // `LightingEngine.cs:269`: `Main.updateMap = area` — the revealed
-        // rect rides the `Main.cs:61886-61894` consume arm (the port's
+        // rect rides the `Main.cs:63590-63598` consume arm (the port's
         // texture sync already ran through `dirty`; the slot drives the
         // `refreshMap` → `ClearMapDraw` consume and the null-out).
         self.update_map = Some([x0, y0, x1 - x0, y1 - y0]);
@@ -1218,8 +1218,8 @@ impl WorldMap {
     /// `DebugOptions.unlockMap = 1` (flat) or `2` (pretty) plus
     /// `Main.refreshMap = true` when off, or `unlockMap = 0` when already
     /// on. The reveal itself rides the section sweep
-    /// (`App::map_reveal_sweep_core`, `Main.cs:61871-61883`): the `refreshMap`
-    /// re-walk (`:61888-61892`) clears the drawn bits and the spiral
+    /// (`App::map_reveal_sweep_core`, `Main.cs:63569-63589`): the `refreshMap`
+    /// re-walk (`:63592-63595`) clears the drawn bits and the spiral
     /// re-visits every section, unlocking each as it draws.
     /// W4-f46 salvage (research/84 §4) replaces the old dead bulk ceil-loop
     /// sweep; the option is `App.debug_unlock_map` in the union (the C#
@@ -1236,9 +1236,9 @@ impl WorldMap {
         }
     }
 
-    /// `MapRenderer.DrawToMap_Section` (`MapRenderer.cs:306-355`): paint
+    /// `MapRenderer.DrawToMap_Section` (`MapRenderer.cs:318-368`): paint
     /// one 200x150 section into the map texture. The C# walks the section
-    /// row-major (`i` = y outer, `j` = x inner, `:328-335`) through
+    /// row-major (`i` = y outer, `j` = x inner, `:340-348`) through
     /// `GetMapTileXnaColor` and blits the 200x150 cache at the target
     /// offset; the port writes the same pixels as one region upload. The
     /// section rect is NOT inset-clamped here (that clamp is
@@ -1261,7 +1261,7 @@ impl WorldMap {
     }
 
     /// The GPU-free pixel half of [`Self::draw_to_map_section`]
-    /// (`MapRenderer.cs:314-335`): the section's clamped rect and its
+    /// (`MapRenderer.cs:318-348`): the section's clamped rect and its
     /// row-major colour cache. Returns `None` for an off-world section.
     /// The witnesses exercise this directly (no renderer needed).
     pub fn section_pixels(
@@ -1300,30 +1300,30 @@ impl WorldMap {
         Some((x0, y0, w, h, rgba))
     }
 
-    /// `MapRenderer.QueueChange` (`MapRenderer.cs:288-304`): the changed
+    /// `MapRenderer.QueueChange` (`MapRenderer.cs:300-316`): the changed
     /// tile queues into its target's list (`[x / 2000, y / 1800]`,
     /// `textureMaxWidth/Height` `:62-63`); at `ChangeRefreshThreshold =
     /// 2048` (`:71`) the entry is NOT added and `Main.refreshMap` arms
-    /// instead (`:295-298`). While `refreshMap` is already armed the whole
-    /// call is a no-op (`:290`). The port's single texture uploads the
+    /// instead (`:307-311`). While `refreshMap` is already armed the whole
+    /// call is a no-op (`:302`). The port's single texture uploads the
     /// changed tiles directly through the dirty list; the queues keep the
     /// threshold semantics — the only producer of `refreshMap` besides
     /// the `/map` command. Out-of-grid coords drop: the C# indexes
-    /// `changeQueues[num, num2]` unguarded (`:294`) but every producer
+    /// `changeQueues[num, num2]` unguarded (`:306`) but every producer
     /// walks world-clamped rects, so the arm is unreachable there.
     pub fn queue_change(&mut self, x: i32, y: i32) {
         if self.refresh_map {
-            return; // `:290`
+            return; // `:302`
         }
-        let (tx, ty) = (x / 2000, y / 1800); // `:292-293`
+        let (tx, ty) = (x / 2000, y / 1800); // `:304-305`
         if !(0..5).contains(&tx) || !(0..2).contains(&ty) {
             return; // the 5x2 target grid (`:64-65`)
         }
         let q = &mut self.change_queues[(ty * 5 + tx) as usize];
         if q.len() >= 2048 {
-            self.refresh_map = true; // `:295-298`
+            self.refresh_map = true; // `:307-311`
         } else {
-            q.push((x, y)); // `:301`
+            q.push((x, y)); // `:313`
         }
     }
 
@@ -1334,23 +1334,23 @@ impl WorldMap {
     }
 
     /// `MapRenderer.DrawToMap`'s queue half (`MapRenderer.cs:148-160`,
-    /// `:229-245`): the `clearMap || refreshMap` head clears every change
+    /// `:230-246`): the `clearMap || refreshMap` head clears every change
     /// list (`:148-160`); otherwise each target's list drains through the
-    /// draw and clears at its tail (`:245`). The port's texture writes
+    /// draw and clears at its tail (`:246`). The port's texture writes
     /// already ran through the dirty list (`prepare`), so both paths end
     /// with empty lists. The `refreshMap` flag itself is consumed by the
-    /// `Main.cs:61888-61892` arm, not here — the C# never clears it inside
-    /// `DrawToMap`. The tail (`MapRenderer.cs:196-199`) sets `mapReady`,
+    /// `Main.cs:63592-63595` arm, not here — the C# never clears it inside
+    /// `DrawToMap`. The tail (`MapRenderer.cs:197-200`) sets `mapReady`,
     /// zeroes `loadMapLastX` and lifts `loadMap`/`loadMapLock`.
     pub fn draw_to_map_queues(&mut self) {
         for q in self.change_queues.iter_mut() {
             q.clear();
         }
-        // `:196-199`: the draw completes the staged `.map` upload.
-        self.map_ready = true; // `:196`
-        self.load_map_last_x = 0; // `:197`
-        self.load_map = false; // `:198`
-        self.load_map_lock = false; // `:199`
+        // `:197-200`: the draw completes the staged `.map` upload.
+        self.map_ready = true; // `:197`
+        self.load_map_last_x = 0; // `:198`
+        self.load_map = false; // `:199`
+        self.load_map_lock = false; // `:200`
     }
 
     /// The edit-queue drain's push (the `MapRenderer.QueueChange` analog —
@@ -1460,7 +1460,7 @@ impl WorldMap {
         }
     }
 
-    /// `WorldGen.SectionTileFrame`'s head (`WorldGen.cs:80345`):
+    /// `WorldGen.SectionTileFrame`'s head (`WorldGen.cs:81854`):
     /// `Main.mapTime = Main.mapTimeMax + 10` — the re-frame burst delays the
     /// next legacy minimap export by the quality budget plus 10 frames (the
     /// modern engine ignores `mapTime`).
@@ -1565,8 +1565,8 @@ impl WorldMap {
         self.needs_full_upload = true;
         // `WorldMap.cs:211-214`: `clearMap = true; loadMap = true;
         // loadMapLock = true; refreshMap = false`. The staged-upload gate
-        // (`Main.cs:61863`'s `!Main.loadMap`) holds the reveal sweep until
-        // the bulk upload completes (`MapRenderer.cs:198` clears it).
+        // (`Main.cs:63567`'s `!Main.loadMap`) holds the reveal sweep until
+        // the bulk upload completes (`MapRenderer.cs:199` clears it).
         self.clear_map = true; // `:211`
         self.load_map = true; // `:212`
         self.load_map_lock = true; // `:213`
@@ -1575,7 +1575,7 @@ impl WorldMap {
     }
 
     /// `KeyM`: opening also arms the recentre (`Main.resetMapFull = true`) and
-    /// resets the scale (`Main.mapFullscreenScale = 2.5`, `Main.cs:41101`).
+    /// resets the scale (`Main.mapFullscreenScale = 2.5`, `Main.cs:42187-42190`).
     /// `TryOpeningFullscreenMap` (`Player.cs:29346-29361`) also clears
     /// `Main.MapPylonTile` — the pylon network lines reset on every open.
     pub fn set_open(&mut self, open: bool) {
@@ -1587,15 +1587,15 @@ impl WorldMap {
         }
     }
 
-    /// `Main.cs:55416-55424`: the `resetMapFull` consume — clear the pan
-    /// target FIRST (`:55418` `PanTargetMapFullscreen = false`, the gap
+    /// `Main.cs:56923-56931`: the `resetMapFull` consume — clear the pan
+    /// target FIRST (`:56925` `PanTargetMapFullscreen = false`, the gap
     /// f29's arm lacked — W4-f46 shared-gap close), then override the
     /// clamp with the unclamped view centre
-    /// `(screenPosition + screenSize/2)/16f` and disarm the flag (`:55419`).
+    /// `(screenPosition + screenSize/2)/16f` and disarm the flag (`:56926`).
     pub fn recentre(&mut self, center_tile: [f32; 2]) {
-        self.pan_target = None; // `:55418`
-        self.pos = center_tile; // `:55422-55423`
-        self.reset_pos = false; // `:55419`
+        self.pan_target = None; // `:56925`
+        self.pos = center_tile; // `:56927-56930`
+        self.reset_pos = false; // `:56926`
     }
 
     /// Per-frame prep: clamp `scale`/`pos`, recentre on the view centre if armed,
@@ -1605,7 +1605,7 @@ impl WorldMap {
     /// camera.y / TILE_PX]`, i.e. `(screenPosition + screenSize/2)/16`); it is only
     /// read when a recentre is armed. `map_enabled` is `Main.mapEnabled` — the
     /// `DrawToMap` gate (`MapRenderer.cs:130-133`) the staged `.map` upload's
-    /// consume rides (`Main.cs:61746-61750`).
+    /// consume rides (`Main.cs:63431-63435`).
     pub fn prepare(
         &mut self,
         r: &mut SpriteRenderer,
@@ -1629,13 +1629,13 @@ impl WorldMap {
                 self.pan_target = None;
             }
         }
-        // `Main.cs:55387-55395`.
+        // `Main.cs:56894-56902`.
         self.scale = map_scale_clamp(screen.x, world.width, self.scale);
-        // `Main.cs:55398-55413`.
+        // `Main.cs:56905-56920`.
         self.pos = map_clamp_pos(self.pos, world);
-        // `Main.cs:55416-55424`: `resetMapFull` overrides the clamp with the unclamped
+        // `Main.cs:56923-56931`: `resetMapFull` overrides the clamp with the unclamped
         // view centre `(screenPosition + screenSize/2)/16f` — and clears the pan
-        // target first (`:55418`, the `recentre` seam; the f29 tip's inline
+        // target first (`:56925`, the `recentre` seam; the f29 tip's inline
         // pan-clear + pos/reset writes dedupe into `recentre`, research/84
         // §10.3 step 2).
         if self.reset_pos {
@@ -1869,11 +1869,11 @@ impl Drop for WorldMap {
 // the file IO, since `flate2` is a `tr-app`-only dependency.
 // ---------------------------------------------------------------------------
 
-/// `WorldMap.cs:197`: the C# reader accepts any `.map` release `num <= 329`
-/// (`if (num <= 329)`, also `MapHelper.cs:3078` writes 329 in 1.4.6.2). The
-/// `tr-core` writer constant [`tr_core::map::MAP_FORMAT_VERSION`] is still 326
-/// (its own follow-up cluster); the app-side loader gate matches the C# bound.
-const MAX_SUPPORTED_MAP_RELEASE: u32 = 329;
+// `WorldMap.cs:196-197`: the C# reader accepts any `.map` release
+// `num <= 329` (`if (num <= 329)`, read as a signed `int` at `:194`).
+// `Map/MapHelper.cs:3078` writes 329 in 1.4.6.2 and
+// [`tr_core::map::MAP_FORMAT_VERSION`] is that same 329 — the app-side loader
+// gate is the writer constant itself (no duplicate bound).
 
 /// Writes header + option tables + deflated body (`MapHelper.InternalSaveMap`).
 ///
@@ -1882,10 +1882,10 @@ const MAX_SUPPORTED_MAP_RELEASE: u32 = 329;
 /// the next save upgrades it in place (the C# never rewrites on load itself —
 /// it marks `loadMap` and the normal world save does the same upgrade).
 ///
-/// `MapHelper.SaveMap`'s `!Main.mapEnabled` gate (`MapHelper.cs:3009`) is
-/// enforced by the live caller (`saveglue::save_map`, `saveglue.rs:1028-1030`);
-/// moving it behind this seam would need a new `map_enabled` parameter (a
-/// public signature change).
+/// `MapHelper.SaveMap`'s `!Main.mapEnabled` gate (`Map/MapHelper.cs:3033`) is
+/// enforced by the live caller (`saveglue::save_map`, its
+/// `!self.settings.map_enabled` gate); moving it behind this seam would need a
+/// new `map_enabled` parameter (a public signature change).
 pub fn save_map_file(
     world: &World,
     map: &[MapTile],
@@ -1911,7 +1911,7 @@ pub fn save_map_file(
     let body = tr_core::map::encode_tiles(map, world.width as usize, world.height as usize);
     // The C# `DeflateStream` is raw deflate (no zlib/gzip wrapper); its
     // `CompressionMode.Compress` ctor default is `CompressionLevel.Optimal`
-    // (zlib level 6) (`MapHelper.cs:3047`).
+    // (zlib level 6) (`Map/MapHelper.cs:3073`).
     let mut encoder = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::new(6));
     encoder.write_all(&body)?;
     let deflated = encoder.finish()?;
@@ -1968,14 +1968,17 @@ fn load_map_file_outcome(
     let Some(first) = bytes.get(0..4) else {
         return Ok(MapLoadOutcome::Rejected);
     };
-    let raw = u32::from_le_bytes(first.try_into().unwrap());
-    let compressed = raw & tr_core::map::MAP_VERSION_COMPRESSED_FLAG != 0;
-    let release = raw & tr_core::map::MAP_VERSION_RELEASE_MASK;
-    // `WorldMap.cs:197`: `if (num <= 329)` guards the whole load block. A newer
-    // release throws nothing, so the C# neither copies `.bad` nor calls
-    // `Clear`; a release 0 is `num <= 91` and falls into `LoadMapVersion1`
-    // (`:203`), it is not "corrupt".
-    if release > MAX_SUPPORTED_MAP_RELEASE {
+    // `WorldMap.cs:194-197`: the C# reads a SIGNED `int` (`ReadInt32`), masks
+    // the compressed bit (`num &= -32769`) and gates on `num <= 329`. A version
+    // word with bit 31 set is negative, so it passes the gate and reaches a
+    // loader (a garbage body throws -> `.bad` + `Clear`); only a POSITIVE
+    // release above 329 is the silent-ignore `UnsupportedVersion` arm. A
+    // release 0 is `num <= 91` and falls into `LoadMapVersion1` (`:203`), it is
+    // not "corrupt".
+    let num = i32::from_le_bytes(first.try_into().unwrap());
+    let compressed = (num & tr_core::map::MAP_VERSION_COMPRESSED_FLAG as i32) != 0;
+    let release = num & !(tr_core::map::MAP_VERSION_COMPRESSED_FLAG as i32);
+    if release > tr_core::map::MAP_FORMAT_VERSION as i32 {
         return Ok(MapLoadOutcome::UnsupportedVersion);
     }
 
@@ -2003,7 +2006,7 @@ fn load_map_file_outcome(
             world.height as usize,
         ) {
             Ok(tiles) => tiles,
-            // `MapHelper.cs:3588`: `ptr2[n].Type = array7[ptr2[n].Type]` is
+            // `Map/MapHelper.cs:3588`: `ptr2[n].Type = array7[ptr2[n].Type]` is
             // unguarded, so an out-of-table `Type` throws
             // `IndexOutOfRangeException` and `WorldMap.Load` takes the
             // `.bad` + `Clear` catch arm (`WorldMap.cs:218-231`). tr-core's
@@ -2015,11 +2018,13 @@ fn load_map_file_outcome(
     }
 
     if release <= 91 {
-        // `LoadMapVersion1`: no metadata/option tables; the body reads its own
-        // name/id/size and rejects a mismatch (`MapHelper.cs:3593`).
+        // `LoadMapVersion1` (`Map/MapHelper.cs:3621-3630`): no metadata/option
+        // tables; the body reads its own name/id/size and rejects a mismatch
+        // (`:3627`). The release is passed as its raw bits; `decode_tiles_v1`
+        // compares it signed like the C# (`:3640`, `:3643`).
         let tiles = match tr_core::map::decode_tiles_v1(
             &bytes[4..],
-            release,
+            release as u32,
             &world.name,
             world.world_id,
             world.width,
@@ -2114,20 +2119,22 @@ fn finish_load(map: &mut [MapTile], tiles: &[MapTile]) -> std::io::Result<bool> 
 /// body past `width*height*8` cannot be produced by the row encoding.
 const MAX_MAP_BODY_BYTES_PER_TILE: usize = 8;
 
-/// `MapHelper.LoadMapVersionCompressed:3524-3584`: the body is one row-major
-/// `i32` chunk size per 64×64 chunk, each positive size followed by a
-/// zlib-compressed (`ZlibCodec`) 64×64 `MapTile` array; size 0 is an all-default
-/// chunk. `DecompressChunk` zero-fills the tail below the inflated length and
-/// bounds the inflate by `AvailableBytesOut = dstData.Length` (`:3368`), so the
-/// decoder here is capped at `chunk_bytes` for the same reason; its failed
-/// inflate is swallowed (`:3369-3377`) rather than propagated.
+/// `Map/MapHelper.cs:3380-3619` (`LoadMapVersionCompressed`): the body is one
+/// row-major `i32` chunk size per 64×64 chunk, each positive size followed by
+/// a zlib-compressed (`ZlibCodec`) 64×64 `MapTile` array; size 0 is an
+/// all-default chunk (`:3608-3617`). `DecompressChunk` (`:3358-3378`) inflates
+/// into the fixed `sizeof(MapTile) * 64 * 64` buffer (`:3406`) and keeps the
+/// output only on `Z_OK`/`Z_STREAM_END` with `TotalBytesOut > 0` (`:3370`);
+/// otherwise the WHOLE chunk is zero-filled (`:3374-3377`). The chunk loop
+/// keeps loading the remaining chunks (`:3561-3618`), so ONE corrupt chunk
+/// must not reject the whole map — only a structurally truncated chunk stream
+/// (the bounds checks below) is a load failure.
 fn inflate_compressed_chunks(
     body: &[u8],
     width: usize,
     height: usize,
 ) -> std::io::Result<Vec<Vec<u8>>> {
-    use std::io::Read;
-    let chunk_bytes = 64 * 64 * 4; // `sizeof(MapTile) * 64 * 64` (`:3373`)
+    let chunk_bytes = 64 * 64 * 4; // `sizeof(MapTile) * 64 * 64` (`Map/MapHelper.cs:3406`)
     let chunks_x = width.div_ceil(64);
     let chunks_y = height.div_ceil(64);
     let total = chunks_x * chunks_y;
@@ -2154,23 +2161,24 @@ fn inflate_compressed_chunks(
             ));
         };
         pos += size;
+        // `DecompressChunk` (`Map/MapHelper.cs:3358-3378`): one
+        // `ZlibCodec.Inflate(FlushType.Finish)` into the fixed 16384-byte
+        // `dstData` (`AvailableBytesOut = dstData.Length`, `:3368`), output kept
+        // only on `Z_OK`/`Z_STREAM_END` with `TotalBytesOut > 0` (`:3370`,
+        // `:3372`). A stream that overflows the buffer (`Z_BUF_ERROR`), stops
+        // short, or fails its adler/header (`Z_DATA_ERROR`) leaves
+        // `resultLength` 0 and the WHOLE 64×64 chunk is zero-filled
+        // (`:3374-3377`) — any partial output is discarded. A clean stream
+        // that ends early keeps its `TotalBytesOut` bytes and zero-fills the
+        // tail (`:3374-3377`).
         let mut out = vec![0u8; chunk_bytes];
-        // `MapHelper.cs:3368`: `AvailableBytesOut = dstData.Length` bounds the
-        // inflate; a zlib bomb per chunk stops at the 64×64 buffer instead of
-        // growing without bound.
-        let mut decoder = flate2::read::ZlibDecoder::new(src).take(chunk_bytes as u64);
-        let mut inflated = Vec::new();
-        // `DecompressChunk` (`MapHelper.cs:3369-3377`) IGNORES the inflate
-        // result: `resultLength` only advances on `num == 0 || num == 1` with
-        // `TotalBytesOut > 0` (`:3370`), so on a zlib error it stays 0 and the
-        // loop zero-fills the WHOLE 64×64 buffer (`:3374-3377`) — any partial
-        // output the codec produced before failing is discarded. The chunk
-        // loop keeps loading the remaining chunks (`:3568-3617`), so ONE
-        // corrupt chunk must not reject the whole map — only a structurally
-        // truncated chunk stream (the bounds checks above) is a load failure.
-        if decoder.read_to_end(&mut inflated).is_ok() {
-            let n = inflated.len().min(out.len());
-            out[..n].copy_from_slice(&inflated[..n]);
+        let mut decoder = flate2::Decompress::new(true); // zlib wrapper (`ZlibCodec`)
+        let ended = matches!(
+            decoder.decompress(src, &mut out, flate2::FlushDecompress::Finish),
+            Ok(flate2::Status::Ok | flate2::Status::StreamEnd)
+        );
+        if !ended || decoder.total_out() == 0 {
+            out.fill(0); // `:3374-3377` — the whole chunk is default tiles
         }
         chunks.push(out);
     }
@@ -2280,6 +2288,28 @@ mod tests {
         std::fs::write(&path, 330u32.to_le_bytes()).unwrap();
         let outcome = load_map_file_outcome(&world, &mut map, &path).unwrap();
         assert!(matches!(outcome, MapLoadOutcome::UnsupportedVersion));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// c6414-c6418: `WorldMap.cs:194-197` reads the version word as a SIGNED
+    /// `int` — a word with bit 31 set is negative, so `num <= 329` holds and
+    /// it reaches a loader (a corrupt body is `Rejected` -> `.bad` + `Clear`),
+    /// never the silent-ignore `UnsupportedVersion` arm.
+    #[test]
+    fn negative_version_words_are_rejected_not_unsupported() {
+        let world = test_world();
+        let dir = unique_dir("negativeword");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut map = vec![MapTile::default(); 40 * 40];
+        for word in [0x8000_0000u32, 0xFFFF_FFFE] {
+            let path = dir.join(format!("n{word:x}.map"));
+            std::fs::write(&path, word.to_le_bytes()).unwrap();
+            let outcome = load_map_file_outcome(&world, &mut map, &path).unwrap();
+            assert!(
+                matches!(outcome, MapLoadOutcome::Rejected),
+                "word {word:#x}: C# num <= 329 routes a negative word to a loader (catch -> .bad + Clear)"
+            );
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -2419,6 +2449,63 @@ mod tests {
             "the failed chunk stays the C# zero fill"
         );
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// c6421-c6423: `DecompressChunk` (`Map/MapHelper.cs:3369-3377`) keeps the
+    /// inflate output only on `Z_OK`/`Z_STREAM_END` with `TotalBytesOut > 0` —
+    /// a stream that overflows the 16384-byte chunk buffer (`Z_BUF_ERROR`),
+    /// is truncated, or fails its adler (`Z_DATA_ERROR`) zero-fills the WHOLE
+    /// chunk; only a clean stream that ends early keeps its prefix.
+    #[test]
+    fn c6421_oversized_truncated_and_clean_compressed_chunks() {
+        use std::io::Write;
+        let chunk_bytes = 64 * 64 * 4;
+        let z = |data: &[u8]| {
+            let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(6));
+            enc.write_all(data).unwrap();
+            enc.finish().unwrap()
+        };
+        let with_chunk = |z: &[u8]| {
+            let mut body = (z.len() as i32).to_le_bytes().to_vec();
+            body.extend_from_slice(z);
+            body
+        };
+        let nonzero = vec![0xABu8; chunk_bytes];
+
+        // Overflow: 16384 bytes with more still to come -> Z_BUF_ERROR, the
+        // whole chunk is zero-filled (the old `.take(16384)` kept the prefix).
+        let mut oversized = nonzero.clone();
+        oversized.push(0xCD);
+        let chunks = inflate_compressed_chunks(&with_chunk(&z(&oversized)), 64, 64).unwrap();
+        assert!(
+            chunks[0].iter().all(|&b| b == 0),
+            "an oversized stream zero-fills the chunk"
+        );
+
+        // Exactly 16384 bytes that end cleanly -> kept whole.
+        let chunks = inflate_compressed_chunks(&with_chunk(&z(&nonzero)), 64, 64).unwrap();
+        assert!(chunks[0] == nonzero, "a clean full chunk is kept");
+
+        // Truncated at the cap (the adler trailer is missing): the old
+        // `.take(chunk_bytes)` stopped at the cap and accepted the prefix; the
+        // C# `Inflate(Z_FINISH)` reports Z_BUF_ERROR and zero-fills.
+        let zfull = z(&nonzero);
+        let cut = &zfull[..zfull.len() - 4];
+        let chunks = inflate_compressed_chunks(&with_chunk(cut), 64, 64).unwrap();
+        assert!(
+            chunks[0].iter().all(|&b| b == 0),
+            "a stream cut at the cap zero-fills the chunk"
+        );
+
+        // A clean stream that ends early keeps its `TotalBytesOut` bytes and
+        // zero-fills the tail (`:3372`, `:3374-3377`).
+        let short = [1u8, 2, 3, 4, 5, 6, 7];
+        let chunks = inflate_compressed_chunks(&with_chunk(&z(&short)), 64, 64).unwrap();
+        assert_eq!(&chunks[0][..7], &short);
+        assert!(
+            chunks[0][7..].iter().all(|&b| b == 0),
+            "the tail past TotalBytesOut is zero-filled"
+        );
     }
 
     /// c0731 — `MapHelper.LoadMapVersionCompressed` (`MapHelper.cs:3588`):
@@ -4129,8 +4216,8 @@ mod tests {
     }
 
     /// DW-4.2's "full map unchanged": the fullscreen map is drawn at
-    /// `Main.mapFullscreenScale` (default 4f, `Main.cs:66756`, read at
-    /// `Main.cs:55390`) — a different axis from `Main.MapScale` (`:4494`), which
+    /// `Main.mapFullscreenScale` (default 4f, `Main.cs:928`, read at
+    /// `Main.cs:56808`) — a different axis from `Main.MapScale` (`Main.cs:2673`), which
     /// only enters the minimap branch (`:55309-55329`). The full-map geometry at
     /// the vanilla default therefore keeps the source oracle and is untouched by
     /// the minimap anchor change.
@@ -4160,7 +4247,7 @@ mod tests {
         SceneMetrics::new()
     }
 
-    /// `Main.DrawMapFullscreenBackground` (`Main.cs:56347-56350`): the early return.
+    /// `Main.DrawMapFullscreenBackground` (`Main.cs:57894-57897`): the early return.
     #[test]
     fn bg_none_out_of_world() {
         // 4200x1200 -> `InWorld(..., 10)` needs 10 <= x < 4190, 10 <= y < 1190.
@@ -4439,12 +4526,12 @@ mod tests {
         assert_eq!(at(&m, surface_cam), 0);
     }
 
-    // ---- Task 8: fullscreen player head icon (`Main.cs:55931-55954`) ----
+    // ---- Task 8: fullscreen player head icon (`Main.cs:57467-57475`) ----
 
-    /// `Main.DrawMap`'s fullscreen head-icon position (`Main.cs:55937-55944`).
+    /// `Main.DrawMap`'s fullscreen head-icon position (`Main.cs:57467-57475`).
     #[test]
     fn head_icon_pos_matches_vanilla() {
-        // Hand-computed from `Main.cs:55425-55430` (origin) + `55937-55944`.
+        // Hand-computed from `Main.cs:56793-56937` (origin) + `57467-57475`.
         //
         // origin = [800 - 2100*scale + 10*scale, 450 - 355*scale + 10*scale]
         // scale 2.5 -> origin = [800 - 5250 + 25, 450 - 887.5 + 25] = [-4425, -412.5]
@@ -4476,14 +4563,23 @@ mod tests {
     // wrapper semantics (raw deflate at the `CompressionMode.Compress` ctor
     // default = `CompressionLevel.Optimal`). The pre-deflate row body is the
     // PORT's encoder snapshot, verified line-by-line against
-    // `MapHelper.InternalSaveMap` (`MapHelper.cs:3125-3318`) — not a body
-    // recovered from a vanilla `.map` (see the fixture's provenance note).
+    // `MapHelper.InternalSaveMap` (`MapHelper.cs:3054-3356`) EXCEPT the
+    // documented row-end light-run deviation (c3098, `file.rs:341-353`): a
+    // variable-light run that reaches the last column carries `run` extra
+    // light bytes so the C#-faithful reader (`MapHelper.cs:4054-4060`) stays in
+    // sync, while the C# writer leaves `num6 = 0` (`MapHelper.cs:3171`) and
+    // emits none (`:3330-3334`). So the fixture proves port stability and
+    // DeflateStream interoperability, NOT vanilla byte parity (see the
+    // fixture's provenance note).
 
     /// The frozen pre-deflate row body for the synthetic map below — the
     /// PORT's own encoder snapshot (`S1_L5_DUMP_BODY=<path>` regenerates it),
     /// verified line-by-line against `MapHelper.InternalSaveMap`
-    /// (`MapHelper.cs:3125-3318`). PROVENANCE (a15-map02-3): no C# producer
-    /// emits these bytes — `tools/MapDeflateHarness` takes the body as INPUT
+    /// (`MapHelper.cs:3054-3356`) except the documented row-end light-run
+    /// compensation (c3098: `file.rs:341-353`). It is a port regression pin,
+    /// NOT vanilla `InternalSaveMap` bytes. PROVENANCE (a15-map02-3): no C#
+    /// producer emits these bytes — `tools/MapDeflateHarness` takes the body
+    /// as INPUT
     /// (`Program.cs:31`) and only compresses it, so neither this fixture nor
     /// `fw48-reference.deflate` proves what vanilla writes into a `.map`; the
     /// pair only proves a real .NET-FW `DeflateStream` compresses THESE bytes.
@@ -4506,8 +4602,8 @@ mod tests {
     /// 16-bit tile and wall types, all four liquid slots (the shimmer rides
     /// slot 0's `0x40` bit), the sky-gradient band, the dirt/rock depth bands
     /// and the hell band. The reader resolves the depth-bound slots by row:
-    /// a dirt/rock colour is picked by `l < rockLayer` (`LoadMapVersion2:4002`)
-    /// and the sky/hell slot by `l < worldSurface` (`:3999`), so sky rows sit
+    /// a dirt/rock colour is picked by `l < rockLayer` (`LoadMapVersion2:4039`)
+    /// and the sky/hell slot by `l < worldSurface` (`:4036`), so sky rows sit
     /// above the surface, hell below it, dirt above `rock_layer`, rock below.
     fn s1_l5_synthetic_map() -> (Vec<MapTile>, usize, usize, f64, f64) {
         let t = color_table();
@@ -4577,7 +4673,7 @@ mod tests {
             put(&mut map, x, 7, MapTile::create(t.liquid_position + (x % 4) as u16, 45 + (nxt() % 50) as u8, 0));
         }
         // l=8..12: sky rows (above the surface): no type or light is stored;
-        // the reader rebuilds the gradient from the row (`:3999`).
+        // the reader rebuilds the gradient from the row (`:4036`).
         for l in 8..13usize {
             let gradient = ((255.0 * (l as f64 / surface)) as u8) as u16;
             for x in 0..w {
@@ -4649,17 +4745,19 @@ mod tests {
     }
 
     #[test]
-    fn s1_l_5_body_matches_vanilla_and_the_wrapper_is_faithful() {
+    fn s1_l_5_body_pins_the_port_snapshot_and_the_wrapper_is_faithful() {
         let (map, w, h, surface, rock) = s1_l5_synthetic_map();
         let body = tr_core::map::encode_tiles(&map, w, h);
 
         // The encoder is pinned byte-for-byte to the regression fixture — the
-        // PORT's snapshot of the row encoding (`MapHelper.cs:3125-3318`), not
-        // a body recovered from a vanilla `.map` (see the fixture note).
+        // PORT's snapshot of the row encoding (`MapHelper.cs:3054-3356` plus
+        // the documented c3098 row-end light-run compensation), NOT vanilla
+        // `InternalSaveMap` bytes and not a body recovered from a vanilla
+        // `.map` (see the fixture note).
         assert_eq!(
             body,
             S1_L5_BODY.to_vec(),
-            "encode_tiles drifted from the frozen body fixture"
+            "encode_tiles drifted from the frozen port body fixture"
         );
 
         // The vanilla FW 4.8.1 `DeflateStream` bytes inflate back onto exactly
@@ -4716,6 +4814,35 @@ mod tests {
         assert_eq!(decoded, map);
     }
 
+    /// WITNESS for the deliberate row-end variable-light deviation (c3098,
+    /// `file.rs:341-353`; c6463/c6466). A full-row `EqualsWithoutLight` run
+    /// encodes as `run = 319` plus one light byte per run tile so the
+    /// C#-faithful reader (`MapHelper.cs:4054-4060`) stays in sync. The C#
+    /// writer leaves `num6 = 0` (`MapHelper.cs:3171`) when a run reaches the
+    /// last column (`:3236-3253`), so its light flush (`:3330-3334`) writes
+    /// ZERO light bytes there. `S1_L5_BODY` therefore carries 319 bytes no C#
+    /// writer emits — this pins that difference as intentional.
+    #[test]
+    fn s1_l_5_row_end_variable_light_run_documents_the_port_deviation() {
+        let t = color_table();
+        let w = 320usize;
+        let map: Vec<MapTile> = (0..w)
+            .map(|x| MapTile::create(t.tile_position + 5, 20 + (x % 9) as u8, 0))
+            .collect();
+        let body = tr_core::map::encode_tiles(&map, w, 1);
+        // b3 = category 1 (`0x02`) | light byte (`0x20`) | two-byte run
+        // (`0x80`); no colour means no second header byte (`b4 == 0`).
+        assert_eq!(body[0], 0xA2);
+        assert_eq!(body[1], 5, "relative tile type");
+        assert_eq!(body[2], 20, "the first tile's light");
+        assert_eq!(&body[3..5], &[0x3F, 0x01], "run length 319 (> 255)");
+        // The 319 compensating light bytes (C# writer: `num6 = 0`, none).
+        assert_eq!(body.len(), 5 + 319);
+        for k in 1..w {
+            assert_eq!(body[5 + k - 1], 20 + (k % 9) as u8, "light byte {k}");
+        }
+    }
+
     #[test]
     fn s1_l_5_dump_body() {
         let Ok(path) = std::env::var("S1_L5_DUMP_BODY") else {
@@ -4743,7 +4870,9 @@ mod tests {
 /// map refresh queues — the per-tile queue (`MapUpdateQueue.Add(int, int)`,
 /// the `Main.Map.QueueUpdate` dedupe) and the area queue
 /// (`MapUpdateQueue.Add(Rectangle)`). The `Main.dedServ`/`generatingWorld`/
-/// `!mapEnabled` gates ride the callers. `Update()` (`Main.cs:61862`) drains
+/// `!mapEnabled` gates ride the callers (every caller in `app/mod.rs`,
+/// `world_sim/editing.rs`, and the net-11 `TileFrameSection` arm in
+/// `app/netglue.rs` gates on `settings.map_enabled`, c6469). `Update()` (`Main.cs:61862`) drains
 /// both through `WorldMap.UpdateType` and reports the changed tiles (the
 /// C# feeds `MapRenderer.QueueChange`; the port re-uploads via `dirty`).
 #[derive(Default)]

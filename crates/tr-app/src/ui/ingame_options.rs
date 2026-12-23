@@ -3816,11 +3816,13 @@ pub fn draw_options(
 /// saturation/luminosity bars sweep their channel at the stored hue; the
 /// alpha bar lerps White→the colour.
 fn color_bar_lerp(settings: &Settings, bar: ColorBar) -> impl Fn(f32) -> [u8; 4] {
-    let rgb = match bar {
-        ColorBar::MouseHue | ColorBar::MouseSat | ColorBar::MouseLum => settings.mouse_color,
-        _ => settings.mouse_border_color,
-    };
-    let (h, s, l) = crate::ui::color::rgb_to_hsl(rgb);
+    // `Vector3 hSLVector = Main.mouseColorSlider.GetHSLVector()` (`:1100`) /
+    // `Main.mouseBorderColorSlider.GetHSLVector()` (`:1225`): the gradient
+    // base is the unquantised float slider set, not the persisted bytes.
+    let (border, _) = color_bar_channel(bar);
+    let h = f64::from(settings.color_slider_value(border, ColorSliderChannel::Hue));
+    let s = f64::from(settings.color_slider_value(border, ColorSliderChannel::Saturation));
+    let l = f64::from(settings.color_slider_value(border, ColorSliderChannel::Luminance));
     move |t| match bar {
         // `Main.hslToRgb(percent, 1f, 0.5f)` (`:440`).
         ColorBar::MouseHue | ColorBar::BorderHue => {
@@ -3867,12 +3869,22 @@ mod tests {
     /// `Main.cs:45516-45521`: when `posY - 28 <= num2` the label is pushed left
     /// of the accessory column and up onto its last row.
     ///
-    /// At 1600x1024 with the minimap up (`m_h = 424`) `num = 598` and
+    /// At 1600x1080 with the minimap up (`m_h = 424`) `num = 598` and
     /// `num2 = 978`, so `1060 - 28 = 1032 > 978` — still no push. At 1600x800
     /// with `m_h = 200`: `num = 374`, `num2 = 754`, `780 - 28 = 752 <= 754`,
     /// which pushes.
     #[test]
     fn the_button_is_pushed_beside_the_accessory_column_when_it_would_collide() {
+        let (pos, pushed) =
+            settings_button_pos(Vec2::new(1600.0, 1080.0), 424.0, false, false, 0, false);
+        assert!(!pushed);
+        assert_eq!(pos, [1490.0, 1060.0]);
+        // At 1600x1024 the guard `1004 - 28 = 976 <= 978` fires: pushed to
+        // `posX = 1350`, `posY = 978 - 47 + 30 = 961`.
+        let (pos, pushed) =
+            settings_button_pos(Vec2::new(1600.0, 1024.0), 424.0, false, false, 0, false);
+        assert!(pushed);
+        assert_eq!(pos, [1350.0, 961.0]);
         let (pos, pushed) =
             settings_button_pos(Vec2::new(1600.0, 800.0), 200.0, false, false, 0, false);
         assert!(pushed, "`_settingsButtonIsPushedToSide` (`:45520`)");
@@ -3996,7 +4008,8 @@ mod tests {
         let mut st = IngameOptions::new();
         let screen = Vec2::new(1600.0, 900.0);
         // Frame 1: the cursor is on the label; the scale steps from the *old*
-        // hover (false), so it stays at 0.8 and the latch turns on.
+        // hover (false), so the `> 0.8` double guard fires on `0.8f`
+        // (`0.80000001 > 0.8`) and drops it to ~0.78; the latch turns on.
         let l = refresh_button(
             &mut st,
             &lookups,
@@ -4008,9 +4021,10 @@ mod tests {
             false,
             false,
         );
-        assert_eq!(
-            st.button_scale, BUTTON_SCALE_MIN,
-            "`mouseExit` was false on entry"
+        assert!(
+            (st.button_scale - 0.78).abs() < 0.001,
+            "`mouseExit` was false on entry: 0.8f > 0.8 as a double (got {})",
+            st.button_scale
         );
         assert!(st.button_mouse_over);
         assert_eq!(st.button_layout, l, "the click reads the draw's geometry");
@@ -4026,7 +4040,7 @@ mod tests {
             false,
             false,
         );
-        assert_eq!(st.button_scale, 0.82);
+        assert_eq!(st.button_scale, 0.8);
         // Off the label the scale steps *up* one more frame (the latch still
         // read `true` on entry — the C# has the same one-frame lag) and then
         // ramps back down.
@@ -4042,7 +4056,7 @@ mod tests {
             false,
         );
         assert_eq!(
-            st.button_scale, 0.84,
+            st.button_scale, 0.82,
             "one frame of lag, like `Main.exitScale`"
         );
         for _ in 0..10 {

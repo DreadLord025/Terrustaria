@@ -2009,7 +2009,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         else {
             continue;
         };
-        // `NPC.NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:80770`): the mark passes
+        // `NPC.NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:81749`): the mark passes
         // `Center.X, Bottom.Y`, so the top-left is `(x - w/2, y - h)`.
         let (w, h) = k.size();
         let mut n = crate::npc::Npc::new(k, x - w * 0.5, y - h, 1, 0.0);
@@ -2026,13 +2026,18 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // `spawn_shimmer_release` precedent — NOT `from_u16`'s CS ids). The
     // dragon head (454, the d40 rows) and the squidhead (521, ported from
     // `NPC.cs:15768-15779`) now have port kinds. `NPC.NewNPC`'s Bottom =
-    // (X, Y) (`NPC.cs:80770`) — the spawn site subtracts the half-width +
+    // (X, Y) (`NPC.cs:81749`) — the spawn site subtracts the half-width +
     // the full height (the shark-spawn precedent). The C# stores the
     // returned NPC index into the marker's `ai[1]` (`:32873`/`:32877`);
     // the port's compacted NPC vec re-derives indices each tick, so the
     // write-back rides the current push index (the saucer host-link
     // convention, `world_sim/npcs.rs`'s carrier pre-pass).
     for (slot, npc_type, x, y) in app.projectiles.drain_ritual_npc_spawns() {
+        // c18677 — the C# `Main.netMode != 1` guard (`Projectile.cs:32869`):
+        // a client skips the 300-tick spawn (and its Next(3) draw).
+        if app.is_client() {
+            continue;
+        }
         // `NPC.NewNPC`'s For-the-Worthy `Next(3)` gate (`NPC.cs:81731`):
         // one draw per call on the `UpdateProjectiles` stream
         // (`Projectile.cs:32873`/`:32877`).

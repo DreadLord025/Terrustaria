@@ -422,7 +422,7 @@ fn finish_flight(
     } else {
         p.pos += p.vel;
     }
-    // `:17016-17026` — `AutomaticallyChangesDirection()` is true for
+    // `:17025-17036` — `AutomaticallyChangesDirection()` is true for
     // aiStyle 1, so `direction` takes `velocity.X`'s sign AFTER the
     // movement (zero maps to +1, the C# `else`). The NEXT tick's AI reads
     // it: `Update` runs `AI()` before `HandleMovement` (a06-x113-6).
@@ -431,7 +431,7 @@ fn finish_flight(
 
 /// `AI_001`'s slice-B body for one slot, in the C#'s own block order.
 /// `owner` is the slot's owner centre (`Main.player[owner].Center`) — the
-/// 270's `Player.FindClosest` (`:56059`) resolves to it in the single-player
+/// 270's `Player.FindClosest` (`:57022`) resolves to it in the single-player
 /// port (the same stand-in the other owner-aware arms use); `None` means no
 /// player resolved and the steering is skipped. Every early `Kill(); return`
 /// is the port's death convention (`active = false`, `time_left = 0`).
@@ -1151,7 +1151,7 @@ mod tests {
         }
     }
 
-    /// The flag3 membership (`Projectile.cs:55947-56032`): the resting
+    /// The flag3 membership (`Projectile.cs:56908-57004`): the resting
     /// kinds hold ai[0]; the counting kinds increment once per tick.
     #[test]
     fn flag3_holds_the_listed_counters() {
@@ -1186,7 +1186,7 @@ mod tests {
         }
     }
 
-    /// 259 (`:55239-55243` + `:56699-56709`): the ai[1] latch on tick 1,
+    /// 259 (`:56188-56192` + `:57662-57672`): the ai[1] latch on tick 1,
     /// the alpha fade 10/tick from a 255 spawn, the resting counter.
     #[test]
     fn the_eye_beam_latches_and_fades_ten() {
@@ -1203,7 +1203,7 @@ mod tests {
         assert_eq!(p.ai[0], 0.0); // flag3 rest
     }
 
-    /// 325 (`:55164-55196` + `:57744-57747`): alpha 255 → 155 → 55 → 0
+    /// 325 (`:56113-56145` + `:58709-58712`): alpha 255 → 155 → 55 → 0
     /// (the fade 100 clamps), the ai[1] latch, the rotation = angle − π/2.
     #[test]
     fn the_flaming_wood_fades_hundred_and_faces_minus_pi2() {
@@ -1220,7 +1220,7 @@ mod tests {
         assert!((p.rot + std::f32::consts::FRAC_PI_2).abs() < 1e-6);
     }
 
-    /// 436 (`:54150-54174` + `:57662-57670`): the 4-frame cycle at 3
+    /// 436 (`:55090-55114` + `:58627-58635`): the 4-frame cycle at 3
     /// ticks/frame, the alpha fade 40, the rotation + π (a leftward shot
     /// adds the second π).
     #[test]
@@ -1238,7 +1238,7 @@ mod tests {
         assert!((p.rot - std::f32::consts::PI).abs() < 1e-5);
         let mut left = shot(BRAIN_SCRAMBLER);
         left.vel = Vec2::new(-10.0, 0.0);
-        // `:17016-17026`: the AI reads the direction written by the
+        // `:17025-17036`: the AI reads the direction written by the
         // PREVIOUS tick's `HandleMovement` — a leftward-flying shot has
         // been flipped for at least one tick by the time AI_001 runs.
         left.direction = -1;
@@ -1248,7 +1248,7 @@ mod tests {
         assert_eq!(left.sprite_direction, -1);
     }
 
-    /// 438/462 (`:55660-55671`): the byte-truncated speed fade — speed 10
+    /// 438/462 (`:56609-56620`): the byte-truncated speed fade — speed 10
     /// → `(byte)(10 × 0.9) = 9` per tick; speed 5 → `(byte)4.5 = 4`.
     #[test]
     fn the_speed_fade_truncates_like_the_byte_cast() {
@@ -1257,7 +1257,7 @@ mod tests {
         p.alpha = 255;
         step(&mut p, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
         assert_eq!(p.alpha, 246); // 255 − 9
-        assert_eq!(p.ai[1], 1.0); // the `:55254` latch
+        assert_eq!(p.ai[1], 1.0); // the `:56203` latch
         let mut b = shot(PHANTASMAL_BOLT);
         b.alpha = 100;
         b.vel = Vec2::new(3.0, 4.0); // speed 5
@@ -1265,7 +1265,7 @@ mod tests {
         assert_eq!(b.alpha, 96);
     }
 
-    /// 462 (`:54860-54876`): the 5-frame cycle at 9 ticks/frame.
+    /// 462 (`:55808-55824`): the 5-frame cycle at 9 ticks/frame.
     #[test]
     fn the_phantasmal_bolt_cycles_five_frames_at_nine() {
         let w = air();
@@ -1274,10 +1274,10 @@ mod tests {
             step(&mut p, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
             assert_eq!(p.frame, (t / 9) % 5, "tick {t}");
         }
-        assert_eq!(p.ai[1], 1.0); // the `:55269` latch
+        assert_eq!(p.ai[1], 1.0); // the `:56218` latch
     }
 
-    /// 449 (`:54772-54828`): the +3 ramp caps at 100 (tick 34: 3×34 =
+    /// 449 (`:55720-55776`): the +3 ramp caps at 100 (tick 34: 3×34 =
     /// 102 → 100); the ai[1] != 0 countdown kills at ≤ 0.
     #[test]
     fn the_saucer_laser_ramps_and_counts_down() {
@@ -1300,22 +1300,22 @@ mod tests {
         assert_eq!(p.time_left, 0);
     }
 
-    /// W4-d8 DOC-SWEEP (3) — 606 (`:54772-54828` + `:6530-6541`): the
+    /// W4-d8 DOC-SWEEP (3) — 606 (`:55720-55776` + `:6571-6582`): the
     /// Scutlix beam's +5 ramp caps at 150 (tick 30: 5×30 = 150), the fade
-    /// 25, the resting counter (`:56014`), and the ai[1] != 0 countdown
+    /// 25, the resting counter (`:56977`), and the ai[1] != 0 countdown
     /// kills at ≤ 0 (tick 30 of the countdown: 150 − 30×5 = 0).
     #[test]
     fn the_scutlix_beam_ramps_five_to_150_and_counts_down() {
         let w = air();
         let mut p = shot(SCUTLIX_LASER);
-        assert_eq!(p.extra_updates, 2, "the row (`:6537`)");
-        assert_eq!(p.time_left, 600, "the row (`:6539`)");
+        assert_eq!(p.extra_updates, 2, "the row (`:6578`)");
+        assert_eq!(p.time_left, 600, "the row (`:6580`)");
         p.alpha = 255;
         for _ in 0..30 {
             step(&mut p, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
         }
-        assert_eq!(p.local_ai[0], 150.0, "5×30 = 150, the cap (`:54798`)");
-        assert_eq!(p.ai[0], 0.0, "the resting counter (`:56014`)");
+        assert_eq!(p.local_ai[0], 150.0, "5×30 = 150, the cap (`:55746`)");
+        assert_eq!(p.ai[0], 0.0, "the resting counter (`:56977`)");
         assert_eq!(p.alpha, 0); // 255 − 30×25 clamps
         // The countdown: ai[1] = 1 (the blocked-move latch), −5/tick
         // (`Projectile.cs:55767-55775`: `localAI[0] -= num57; if <= 0 Kill`).
@@ -1329,13 +1329,13 @@ mod tests {
         assert!(!p.active);
         assert_eq!(p.time_left, 0);
     }
-    /// M2-MOUNT-4 — 606 (`:54772-54828`): the Scutlix laser rides the same
-    /// group with the 150/5 constants (`:54796-54800`): the +5 ramp caps at
+    /// M2-MOUNT-4 — 606 (`:55720-55776`): the Scutlix laser rides the same
+    /// group with the 150/5 constants (`:55744-55748`): the +5 ramp caps at
     /// 150 (tick 30: 5×30 = 150), the ai[1] != 0 countdown kills at ≤ 0.
-    /// The resting counter (`:56014`) keeps the gravity off. The tile
+    /// The resting counter (`:56977`) keeps the gravity off. The tile
     /// contact keeps the port's kill-on-tile stand-in (the 449 sibling's
-    /// convention — the C# `:18278` bounce latch + `:20435` UpdatePosition
-    /// skip are the documented slice-B deviation, ANALYSIS).
+    /// convention — the C# `:18294-18301` bounce latch + `:20456`
+    /// UpdatePosition skip are the documented slice-B deviation, ANALYSIS).
     #[test]
     fn m4_the_scutlix_laser_ramps_150_by_5_and_counts_down() {
         let w = air();
@@ -1404,7 +1404,7 @@ mod tests {
         assert_eq!(t, 5, "the tile is 3 tiles out");
     }
 
-    /// 622 (`:56165-56183`): the kill at ai[1] > 23 × MaxUpdates — the
+    /// 622 (`:57128-57146`): the kill at ai[1] > 23 × MaxUpdates — the
     /// row's extraUpdates 2 → MaxUpdates 3 → the 70th tick kills (69 =
     /// 23×3 survives, 70 > 69 dies).
     #[test]
@@ -1422,7 +1422,7 @@ mod tests {
         assert_eq!(p.time_left, 0);
     }
 
-    /// 601 (`:54066-54120` + `:57597-57608`): the alpha fade 15, the
+    /// 601 (`:55006-55060` + `:58562-58573`): the alpha fade 15, the
     /// 2-frame cycle at 4 ticks/frame, the resting counter, the
     /// direction-facing rotation (no +1.57 offset).
     #[test]
@@ -1445,7 +1445,8 @@ mod tests {
     /// (`HandleMovement` `:18100-18119`): on the blocked tick, `alpha > 0`
     /// plays Item114 (`ai[1] != 0`, the blue portal) or Item115 (orange)
     /// at the PRE-move position; the bolt then takes the collision-clipped
-    /// `position += velocity` step and parks `TryPlacingPortal(this,
+    /// `position += velocity` step (`:18117`, added again by the trailing
+    /// `UpdatePosition` `:20466`) and parks `TryPlacingPortal(this,
     /// lastVelocity, velocity)`; a fully faded bolt (`alpha == 0`) dies
     /// cue-less.
     #[test]
@@ -1486,7 +1487,7 @@ mod tests {
         }
     }
 
-    /// 270 (`:56056-56089` + `:56657-56698` + `:57597-57608`): the ai[1]
+    /// 270 (`:57019-57052` + `:57620-57661` + `:58562-58573`): the ai[1]
     /// age, the < 18 speed-up ×1.02, the forced alpha 0, the 3-frame
     /// cycle, the localAI[0] one-shot, the homing blend.
     #[test]
@@ -1518,9 +1519,9 @@ mod tests {
         assert!((len - 18.0).abs() < 1e-3 || (len - 18.36).abs() < 1e-2);
     }
 
-    /// 686 (`:56504-56532` + `:57522-57541` + `:57658-57661`): the alpha
+    /// 686 (`:57467-57495` + `:58487-58506` + `:58623-58626`): the alpha
     /// fade 25 opens on the tick the hook sees ai[0] >= 2 (tick 2 — the
-    /// counter at `:56038` rides BEFORE the hook at `:56504`), the
+    /// counter at `:57001` rides BEFORE the hook at `:57467`), the
     /// +0.1/+0.1 gravity ladder, the ai[0] pin at 20, the X drag 0.99,
     /// the rotation + π/2.
     #[test]
@@ -1564,7 +1565,7 @@ mod tests {
         assert!((r.rot - std::f32::consts::PI).abs() < 1e-5);
     }
 
-    /// 680 (`:57471-57478` + `:57658-57661`): from ai[0] > 60 the X drag
+    /// 680 (`:58436-58442` + `:58623-58626`): from ai[0] > 60 the X drag
     /// 0.98 and the +0.3 gravity; NO counter pin; the rotation + π/2.
     #[test]
     fn the_ballista_shot_drags_and_drops_after_sixty() {
@@ -1585,7 +1586,7 @@ mod tests {
 
     /// 962 (`:57876-57901`): the frame = ai[1] pick, the one-shot marker,
     /// the +0.15 gravity from ai[0] >= 5 with NO counter pin. The one-shot
-    /// rotation pin is overwritten by the default rotation (`:57750`) in
+    /// rotation pin is overwritten by the default rotation (`:58715`) in
     /// the same C# tick — the port matches.
     #[test]
     fn the_ice_chunk_falls_at_015_without_a_pin() {
@@ -1619,15 +1620,16 @@ mod tests {
         let w = air();
         let mut d = shot(VORTEX_DART);
         step(&mut d, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
-        assert_eq!(d.local_ai[0], 1.0); // the `:56311` latch
+        assert_eq!(d.local_ai[0], 1.0); // the `:57274` latch
         assert_eq!(d.ai[0], 1.0); // 581 counts
         let mut v = shot(TRAP_VENOM_DART);
         step(&mut v, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
-        assert_eq!(v.ai[1], 1.0); // the `:55326` latch
+        assert_eq!(v.ai[1], 1.0); // the `:56275` latch
         assert_eq!(v.ai[0], 0.0); // 980 rests (flag3)
         let mut m = shot(MINI_RETINA_LASER);
         step(&mut m, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
-        assert_eq!(m.ai[1], 1.0); // the `:55296` latch
+        assert_eq!(m.ai[1], 1.0); // the `:56245` latch
+        assert_eq!(m.alpha, 240); // 255 − 15 (the 389 fade, `:56574-56583`)
         assert_eq!(m.ai[0], 0.0);
         // The default rotation for all three: atan2(vy, vx) + 1.57.
         for p in [&d, &v, &m] {
@@ -1651,7 +1653,7 @@ mod tests {
         assert!((p.rot - 1.57).abs() < 1e-5);
     }
 
-    /// The generic gravity arm's C# pin (`:57568-57579`): a counting kind
+    /// The generic gravity arm's C# pin (`:58533-58544`): a counting kind
     /// at ai[0] = 14 increments to 15, pins and takes the +0.1; the next
     /// tick stays pinned at 15.
     #[test]
@@ -1670,16 +1672,16 @@ mod tests {
 
     // ---- S1-E-21h d76: the slice-B cue witnesses (WRITTEN, NOT RUN) --------
 
-    /// The ai[1] latch chain (`:55209-55330`): 259→Item33, 438→Item12,
+    /// The ai[1] latch chain (`:56158-56279`): 259→Item33, 438→Item12,
     /// 389→Item12, 980→Item17, each once per life at the play-time position.
     #[test]
     fn s1_e_21h_d76_the_slice_b_latches_carry_their_cues() {
         let w = air();
         for (kind, style) in [
-            (GOLEM_EYE_BEAM, 33), // :55242
-            (RAY_GUNNER, 12),     // :55257
-            (MINI_RETINA_LASER, 12), // :55299
-            (TRAP_VENOM_DART, 17),   // :55329
+            (GOLEM_EYE_BEAM, 33), // :56191
+            (RAY_GUNNER, 12),     // :56206
+            (MINI_RETINA_LASER, 12), // :56248
+            (TRAP_VENOM_DART, 17),   // :56278
         ] {
             let mut p = shot(kind);
             step(&mut p, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
@@ -1695,16 +1697,17 @@ mod tests {
         }
     }
 
-    /// 462 (`:54862` + `:55272-55289`): the per-tick dust 229 six, then the
+    /// 462 (`:55810` + `:56221-56238`): the per-tick dust 229 NewDust, then the
     /// `Next(2)` cue pick — 0 → Item124, else Item125 — then the
-    /// `Next(5, 10)` dust count and each body's six internal draws, all
+    /// `Next(5, 10)` dust count and each body's NewDust, all
     /// riding UpdateProjectiles.
     #[test]
     fn s1_e_21h_d76_the_phantasmal_bolt_picks_its_cue_on_one_draw() {
         let w = air();
-        // The dust body's six draws ride first (`:54862`); draw #7 is the
-        // cue roll and answers `first`. Every other draw returns its `min`
-        // (so the count roll `Next(5, 10)` yields 5 bodies).
+        // The dust body's NewDust draws ride first (`:55810`); the cue roll
+        // is the seventh `next_range` call and answers `first`. Every other
+        // draw returns its `min` (so the count roll `Next(5, 10)` yields 5
+        // bodies).
         struct Seq {
             first: i32,
             n: usize,
@@ -1723,8 +1726,8 @@ mod tests {
         let mut seq = Seq { first: 0, n: 0 };
         step(&mut p, &w, None, &mut seq);
         assert_eq!(p.wants_sound, Some((2, 124, 1600.0, 800.0, 0.0, 1.0)));
-        // The per-tick dust 229 six (`:54862`), 1 cue, 1 count and 5 bodies
-        // x 6 (`:55281-55289`).
+        // The per-tick dust 229 NewDust (`:55810`), 1 cue, 1 count and 5
+        // bodies x 6 draws (`:56230-56238`).
         assert_eq!(
             seq.n, 38,
             "the per-tick dust, the cue, the count and five bodies"
@@ -1742,7 +1745,7 @@ mod tests {
         assert_eq!(seq2.n, 44, "the latch gates the cue, not the dust");
     }
 
-    /// 601 (`:54072-54095`): the alpha-1..15 portal window plays Item115
+    /// 601 (`:55012-55035`): the alpha-1..15 portal window plays Item115
     /// (ai[0] == 0) / Item114 (ai[0] != 0) once per tick while it holds.
     #[test]
     fn s1_e_21h_d76_the_cannon_portal_cue_tracks_ai0() {
@@ -1764,9 +1767,9 @@ mod tests {
         assert_eq!(q.wants_sound, Some((2, 114, 1600.0, 800.0, 0.0, 1.0)));
     }
 
-    /// 581 (`:56314`): the vortex dart's Item17 at base.Center; 686
-    /// (`:56506-56510`): Betsy's tracked `DD2_BetsyFireballShot` one-shot
-    /// (no Item20 — that block is 1097's, `:56533-56543`).
+    /// 581 (`:57277`): the vortex dart's Item17 at base.Center; 686
+    /// (`:57467-57473`): Betsy's tracked `DD2_BetsyFireballShot` one-shot
+    /// (no Item20 — that block is 1097's, `:57503-57504`).
     #[test]
     fn s1_e_21h_d76_the_vortex_dart_and_betsy_cues() {
         let w = air();
@@ -1775,14 +1778,14 @@ mod tests {
         let (cx, cy) = (1600.0 + d.w * 0.5, 800.0 + d.h * 0.5);
         assert_eq!(d.wants_sound, Some((2, 17, cx, cy, 0.0, 1.0)), "Item17 at Center");
         // Betsy: the Item20 seam belongs to 1097, not 686; the 686 cues the
-        // tracked `DD2_BetsyFireballShot` one-shot instead (`:56509`).
+        // tracked `DD2_BetsyFireballShot` one-shot instead (`:57472`).
         let mut b = shot(BETSY_FIREBALL);
         step(&mut b, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
         assert_eq!(b.wants_sound, None, "no Item20 on 686");
         assert_eq!(
             b.wants_tracked,
             Some(crate::projectile::ProjTrackedCue::OneShot("DD2_BetsyFireballShot")),
-            ":56509 tracked cue"
+            ":57472 tracked cue"
         );
         // The latch is one-shot: a second tick queues nothing new.
         b.wants_tracked = None;
@@ -1790,5 +1793,98 @@ mod tests {
         assert_eq!(b.local_ai[0], 1.0);
         assert_eq!(b.wants_tracked, None, "the localAI[0] latch holds");
         assert_eq!(b.wants_sound, None, "still no Item20");
+    }
+
+    // ---- audit 4 c17546 / c17549-c17552: charmed tail + live dust ----------
+
+    /// Counts every stream step (the `DropRng` defaults forward to
+    /// `next_range`).
+    struct Counter {
+        n: usize,
+    }
+    impl DropRng for Counter {
+        fn next_range(&mut self, min: i32, _max: i32) -> i32 {
+            self.n += 1;
+            min
+        }
+        fn next_float(&mut self) -> f32 {
+            0.5
+        }
+    }
+
+    /// c17549/c17550/c17551: `Dust.NewDust`'s off-screen early-out
+    /// (`Dust.cs:97-101`) spends ZERO draws; on-screen the same tick spends
+    /// the default block's six per body. c17552: the 462 dust-229 bodies are
+    /// live pool slots.
+    #[test]
+    fn c17549_dust_cull_is_zero_draws_and_on_screen_bodies_spawn() {
+        let w = air();
+        let mut off = shot(PHANTASMAL_BOLT);
+        let mut cnt = Counter { n: 0 };
+        let mut pool = DustPool::new();
+        let off_ctx = SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::new(100000.0, 100000.0),
+            screen_size: Vec2::new(1280.0, 720.0),
+            max_dust_to_draw: 6000,
+        };
+        step_dust(&mut off, &w, None, &mut cnt, &[], &[], &mut pool, &off_ctx);
+        // Off-screen: the per-tick dust 229 and the 5 latch bodies are culled;
+        // only the cue Next(2) and the Next(5, 10) count roll draw.
+        assert_eq!(cnt.n, 2, "off-screen NewDust spends zero draws (Dust.cs:105-108)");
+        assert!(!pool.slots().iter().any(|d| d.active), "culled: no bodies");
+        let mut on = shot(PHANTASMAL_BOLT);
+        let mut cnt2 = Counter { n: 0 };
+        let on_ctx = SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(1280.0, 720.0),
+            max_dust_to_draw: 6000,
+        };
+        step_dust(&mut on, &w, None, &mut cnt2, &[], &[], &mut pool, &on_ctx);
+        assert_eq!(cnt2.n, 38, "6 per-tick dust, 1 cue, 1 count, 5x6 bodies");
+        assert_eq!(
+            pool.slots()
+                .iter()
+                .filter(|d| d.active && d.dust_type == 229)
+                .count(),
+            6,
+            "the per-tick dust 229 + five latch bodies are spawned (c17552)"
+        );
+    }
+
+    /// c17546: the Harpy-charm tail (`:58735-58759`) runs for a slice-B kind:
+    /// a charmed shot with no LOS target spends the charm (`ai[2]` bit 1,
+    /// `net_update`); an uncharmed one is left untouched.
+    #[test]
+    fn c17546_the_harpy_charm_tail_runs_for_slice_b_kinds() {
+        let w = air();
+        let mut pool = DustPool::new();
+        let ctx = SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(1280.0, 720.0),
+            max_dust_to_draw: 6000,
+        };
+        let mut rng = tr_core::unified_random::UnifiedRandom::new(0);
+        let mut p = shot(VORTEX_DART);
+        p.ai[2] = f32::from_bits(crate::projectile_harpy_charm::HARPY_CHARMED);
+        step_dust(&mut p, &w, None, &mut rng, &[], &[], &mut pool, &ctx);
+        assert!(
+            crate::projectile_harpy_charm::bits(&p)
+                & crate::projectile_harpy_charm::HARPY_CHARM_CONSUMED
+                != 0,
+            "no target -> the charm latches Consumed (Projectile.cs:58754-58759)"
+        );
+        assert!(p.net_update);
+        let mut q = shot(VORTEX_DART);
+        step_dust(&mut q, &w, None, &mut rng, &[], &[], &mut pool, &ctx);
+        assert_eq!(q.ai[2], 0.0, "uncharmed: the tail is a no-op");
     }
 }

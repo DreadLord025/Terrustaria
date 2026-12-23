@@ -1,5 +1,5 @@
 //! The aiStyle-75 family — the mount/rider machine (`NPC.AI()`'s
-//! `else if (this.aiStyle == 75)` arm, `NPC.cs:35501-36070`). S1-D-3,
+//! `else if (this.aiStyle == 75)` arm, `NPC.cs:35877-36460`). S1-D-3,
 //! aiStyle-75 round, CODE-ONLY MODE (no compiler invoked; the witness
 //! tests below are written, not run).
 //!
@@ -7,22 +7,22 @@
 //!
 //! `this.aiStyle = 75;` across `NPC.cs` returns exactly SIX hits — the
 //! family is:
-//! * ScutlixRider **390** (`SetDefaults` `NPC.cs:13966-13977`: 18×40,
+//! * ScutlixRider **390** (`SetDefaults` `NPC.cs:14006-14018`: 18×40,
 //!   dmg 65, def 30, 350 HP, value 1200, npcSlots 0.5),
-//! * MartianSaucer **392**, the shell (`:13993-14010`: 150×80, dmg 50,
+//! * MartianSaucer **392**, the shell (`:14033-14050`: 150×80, dmg 50,
 //!   def 100, 100 HP, kb 0, noGravity/noTileCollide, dontTakeDamage,
 //!   netAlways),
-//! * MartianSaucerTurret **393** (`:14011-14027`: 40×16, dmg 60, def 20,
+//! * MartianSaucerTurret **393** (`:14051-14067`: 40×16, dmg 60, def 20,
 //!   5000 HP, npcSlots 1),
-//! * MartianSaucerCannon **394** (`:14028-14044`: 46×36, dmg 60, def 20,
+//! * MartianSaucerCannon **394** (`:14068-14084`: 46×36, dmg 60, def 20,
 //!   3500 HP),
-//! * FlyingDutchmanCannon **492** (`:14648-14665`: 30×30, dmg 30, def 20,
+//! * FlyingDutchmanCannon **492** (`:14688-14705`: 30×30, dmg 30, def 20,
 //!   2000 HP, `hide = true`),
-//! * DrakomireRider **416** (`:15331-15342`: 18×40, dmg 80, def 28,
+//! * DrakomireRider **416** (`:15371-15382`: 18×40, dmg 80, def 28,
 //!   800 HP, kb 0.2).
 //!
-//! The saucer CORE 395 rides aiStyle **76** (`:14045+`, dispatch
-//! `:36071`) — out of this arm's scope (the port's `update_saucer_core`).
+//! The saucer CORE 395 rides aiStyle **76** (`:14085-14103`, dispatch
+//! `:36461`) — out of this arm's scope (the port's `update_saucer_core`).
 //! The `Projectile.cs` `aiStyle = 75` rows are the projectile space
 //! (S1-D-4's territory), not NPC kinds. `npc/data.rs:1994-1995` already
 //! claims style 75 for exactly these six port kinds.
@@ -37,37 +37,37 @@
 //! `height / 2` stays INTEGER — `width`/`height` are `int`), mirrors
 //! `gfxOffY`/`direction`/`spriteDirection`, and runs
 //! its own weapon block off the host's state. The 390/416 riders spawn
-//! their own carrier on the first tick (`localAI[0]` latch, `:35508-
-//! 35514`/`:35525-35531`); when the carrier is gone they `Transform`
-//! (390 → 382 RayGunner, 416 → 518 SolarSpearman, `:36056-36063`); any
+//! their own carrier on the first tick (`localAI[0]` latch, `:35884-
+//! 35890`/`:35901-35907`); when the carrier is gone they `Transform`
+//! (390 → 382 RayGunner, 416 → 518 SolarSpearman, `:36446-36453`); any
 //! other member with a dead host dies (`life = 0` + `HitEffect` +
-//! deactivate, `:36064-36069`).
+//! deactivate, `:36454-36459`).
 //!
 //! Per-kind weapon blocks (all inside the `num1055 != -1` ride):
-//! * **390** (`:35677-35753`): the `timeLeft`/`velocity`/`target`
+//! * **390** (`:36053-36131`): the `timeLeft`/`velocity`/`target`
 //!   mirrors, the 60/−60 fire cycle (`justHit` → −30), the CanHit +
 //!   700-px + direction-match fire gate — the 438 ray (30 dmg, 7 speed)
 //!   from `Center − UnitY·4` with the ±50 / ×(0.8..1.2) aim jitters —
 //!   else the idle octant (`ai[2]` 1..5) with the ×0.5 X damp.
-//! * **492** (`:35754-35822`): the 240-tick reload (`ai[3]`), the
+//! * **492** (`:36132-36201`): the 240-tick reload (`ai[3]`), the
 //!   `ai[3] == 2` one-shot `TargetClosest(faceTarget: false)`, the
 //!   CanHit-gated 240 shell (×14 aim, −5 Y) and the eight-ray closest-
 //!   probe aim (`ai[2]` 1..8, the `spriteDirection == 1` → `9 − x`
 //!   flip), no-sight → `ai[2] = 0`.
-//! * **394** (`:35823-35850`): the core's `ai[3]` mirror, the 440..580
+//! * **394** (`:36202-36230`): the core's `ai[3]` mirror, the 440..580
 //!   window every 20 ticks → the 448 missile (8 speed, ±π/8 jitter,
 //!   `side·36 + 8Y` muzzle, `ai1 = 20` arming delay) + Item39.
-//! * **393** (`:35851-35894`): the 280..420 window every 6 ticks → the
+//! * **393** (`:36231-36276`): the 280..420 window every 6 ticks → the
 //!   449 ray (16 speed, ±π/24 jitter around `ai[2]`) + Item12; outside
 //!   the window a per-tick `TargetClosest(false)` + the Y-clamped aim
 //!   rotation.
-//! * **392** (`:35895-36054`): the phase-0 20..260 window's entry-tick
+//! * **392** (`:36277-36444`): the phase-0 20..260 window's entry-tick
 //!   447 deathray (`ai0 = whoAmI + 1`) + Item12; the missile battery —
 //!   four emitters gated by the crew slots' aliveness (`localAI[0..3]`),
 //!   each rolling `Next(maxValue4/5)` with the phase/window table
 //!   (phase 2 → 120/120, 280..400 → 60/90, 440..580 → 90/60, else
 //!   1000/1000); the four dead-crew dust emitters (`Next(8)` gates,
-//!   dust 31/228). The mount half (`:35540-35614`) also runs the PHASE
+//!   dust 31/228). The mount half (`:35916-35990`) also runs the PHASE
 //!   BRIDGE: crew all dead + the core in `[0, 1)` → the core's `ai[0]`
 //!   = 3 (classic) / 1 (expert), and the `ai[3] % 200 == 0` crew
 //!   netUpdate marks.
@@ -76,23 +76,23 @@
 //!
 //! Every `Main.rand` draw the arm makes is consumed here, in C# textual
 //! order, on the caller's stream:
-//! 1. 390 fire (`:35705-35708`): `Next(-50,51)` ×2 then
+//! 1. 390 fire (`:36083-36086`): `Next(-50,51)` ×2 then
 //!    `Next(80,121)` ×2 — four draws, only on the fire tick.
-//! 2. 394 shot (`:35842`): ONE `NextDouble` (the ±π/8 jitter).
-//! 3. 393 shot (`:35886`): ONE `NextDouble` (the ±π/24 jitter).
-//! 4. 392 battery (`:35978/:35989/:36004/:36015`): one
+//! 2. 394 shot (`:36222`): ONE `NextDouble` (the ±π/8 jitter).
+//! 3. 393 shot (`:36268`): ONE `NextDouble` (the ±π/24 jitter).
+//! 4. 392 battery (`:36360/:36372/:36388/:36400`): one
 //!    `Next(maxValue4/5)` per LIVE-flag emitter, in the order
 //!    turret-left, turret-right, cannon-left, cannon-right; a hit then
 //!    draws `NextDouble` (velocity X), `NextDouble` (rotation),
 //!    `Next(50,70)`/`Next(30,60)` (muzzle X), `Next(30,45)`/
-//!    `Next(-30,-10)` (muzzle Y) — `:35982-35984` etc.
-//! 5. 392 dust (`:36027-36054`): one `Next(8)` per dead-crew flag; a
+//!    `Next(-30,-10)` (muzzle Y) — `:36364-36367` etc.
+//! 5. 392 dust (`:36413-36444`): one `Next(8)` per dead-crew flag; a
 //!    hit draws `Next(50,70)`/`Next(30,60)` + `Next(15,30)`/
 //!    `Next(-30,-10)` (position), `Next(4)` (the 31-vs-228 pick), the
 //!    `Dust.NewDust` internals (consumed by the REAL
 //!    `DustPool::new_dust`, `Dust.cs:75-256` — including the type-228
 //!    `Next(-10,6)` tweak), then the velocity `NextDouble` pair
-//!    (`:36030` etc). The velocity writes land on the returned slot
+//!    (`:36416` etc). The velocity writes land on the returned slot
 //!    EVEN when it is the 6000 sentinel (`Main.dust[6000]` — the C#
 //!    writes it and the draws happen regardless).
 //!
@@ -130,17 +130,16 @@
 //!   [`Style75Out::spawn_carrier`] (the `wants_scutlix` shape): the C#
 //!   writes `ai[0] = NewNPC(...)` synchronously and falls through to the
 //!   `num1120 != -1` ride block the SAME tick — spawn tick snaps, mirrors
-//!   and increments `ai[1]` (`NPC.cs:35884-35914`, ride `:36035-36065`).
+//!   and increments `ai[1]` (`NPC.cs:35884-35907`, ride `:36035-36052`).
 //!   The port's caller allocates after the tick, so the spawn tick returns
 //!   early (no ride, NO Transform fallback) — a documented, accepted
 //!   one-tick fold (a04-s126-3 / a09-091; pinned by the module witnesses).
-//!   `NewNPC` places by `Bottom = (X, Y)` (`NPC.cs:80770` / 1.4.6.2
-//!   `:81749`).
+//!   `NewNPC` places by `Bottom = (X, Y)` (`NPC.cs:81749`).
 //! * `Transform(382/518)` rides [`Style75Out::transform`]: the caller
-//!   runs `NPC.Transform` (`NPC.cs:81084-81114` — the bottom-anchored
+//!   runs `NPC.Transform` (`NPC.cs:82064-82125` — the bottom-anchored
 //!   reposition, `SetDefaults`, `TargetClosest`, the
 //!   `life·lifeMax/oldLifeMax` rescale floored at 1, the ai clears).
-//! * `DiscourageDespawn(60)` (`NPC.cs:7258-7265`) maps to
+//! * `DiscourageDespawn(60)` (`NPC.cs:7292-7299`) maps to
 //!   `despawn_timer < 60 → 60`; the `despawnEncouraged = false` half
 //!   has no port field (the port's `despawn_timer` is the only
 //!   despawn state). The `timeLeft = host.timeLeft` mirrors copy
@@ -157,18 +156,18 @@ use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 
 use crate::npc::{HostileShotAi, Npc, NpcKind};
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 
 /// The arm's per-tick inputs the port's `Npc` does not carry.
 #[derive(Clone, Copy, Debug)]
 pub struct Style75Ctx {
-    /// `NPC.difficulty` (`NPC.cs:6535`, 1 = Classic, 2 = Expert,
-    /// 3 = Master; `GameDifficultyLevel.cs:17-21`).
+    /// `NPC.difficulty` (`NPC.cs:6549`, 1 = Classic, 2 = Expert,
+    /// 3 = Master; `GameDifficultyLevel.cs:7-11`).
     pub difficulty: f32,
     /// `Main.expertMode` — the 392 phase bridge's expert arm
-    /// (`NPC.cs:35596-35611`).
+    /// (`NPC.cs:35972-35987`).
     pub expert: bool,
-    /// `this.justHit` — the 390 fire-cycle interrupt (`:35686-35689`).
+    /// `this.justHit` — the 390 fire-cycle interrupt (`:36062-36065`).
     pub just_hit: bool,
     /// `Main.EverLastingTicker` for the `TargetClosest` stamp.
     pub ticker: u64,
@@ -181,9 +180,9 @@ pub struct Style75Out {
     /// `HostileShotAi` shape carries the trailing `ai0`/`ai1`).
     pub shots: Vec<HostileShotAi>,
     /// `SoundEngine.PlaySound(SoundID.Item12/Item39, pos)` —
-    /// `(style, x, y)`; the audio seam owns the pitch draw (module
-    /// docs). `SoundID.Item12 = (2, 12)` (`ID/SoundID.cs:1395`),
-    /// `Item39 = (2, 39)` (`:1422`).
+    /// `(style, x, y)`; the pitch roll rides [`Style75Out::sound_pitches`].
+    /// `SoundID.Item12 = (2, 12)` (`ID/SoundID.cs:438`),
+    /// `Item39 = (2, 39)` (`:492`).
     pub sounds: Vec<(i32, f32, f32)>,
     /// The case-2 `Main.rand.Next(-6, 7)` pitch roll consumed IN-STEP at
     /// each `PlaySound` site (aligned with [`Style75Out::sounds`]; audit 4
@@ -196,7 +195,7 @@ pub struct Style75Out {
     pub spawn_carrier: Option<(i32, f32, f32)>,
     /// The carrier-gone `Transform(newType)` request (382 / 518).
     pub transform: Option<i32>,
-    /// The orphan death (`:36066-36068`): `hp` is already 0; the caller
+    /// The orphan death (`:36456-36458`): `hp` is already 0; the caller
     /// owes `HitEffect()` + deactivation.
     pub died: bool,
 }
@@ -249,10 +248,16 @@ fn player_center(p: &TargetCandidate) -> Vec2 {
     Vec2::new(p.x + p.width as f32 * 0.5, p.y + p.height as f32 * 0.5)
 }
 
-/// The `Main.player[this.target]` read (the style37 convention: an
-/// absent slot falls back to slot 0, `NPC.cs:77731-77734`).
+/// The inactive `Main.player[255]` dummy (`npc_target::NO_TARGET`) an
+/// absent slot reads as — the C# `Main.player` is a fixed 256-slot array
+/// (`Main.cs:1834`), never empty.
+static STYLE75_NO_TARGET: TargetCandidate = NO_TARGET;
+
+/// The `Main.player[this.target]` read. An absent slot (or an empty
+/// `players` slice) falls back to the inactive dummy (`npc_target.rs:63-69`),
+/// matching the C# fixed-array read; it never indexes `players[0]`.
 fn target_player<'a>(players: &'a [TargetCandidate], target: i32) -> &'a TargetCandidate {
-    players.get(target as usize).unwrap_or(&players[0])
+    players.get(target as usize).unwrap_or(&STYLE75_NO_TARGET)
 }
 
 /// XNA `Vector2.Length()` — `(float)Math.Sqrt((double)(X·X + Y·Y))`.

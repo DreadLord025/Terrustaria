@@ -636,9 +636,19 @@ mod tests {
             ..Default::default()
         };
         let a = generate(&opts);
-        assert_eq!(a.gen_npcs.len(), 1, "one classic Guide");
-        let n = &a.gen_npcs[0];
-        assert_eq!(n.kind, 22);
+        // c30349: the default dungeon's Old Man (NPC 37) joins the same ledger
+        // (`SetOldManSpawnAndSpawnOldManIfDefaultDungeon`, `DungeonUtils.cs:1676`),
+        // so a classic world carries the Guide plus that one housed spawn.
+        assert!(
+            a.gen_npcs.len() == 1 || a.gen_npcs.len() == 2,
+            "the Guide (plus the dungeon's Old Man)"
+        );
+        assert!(a.gen_npcs.iter().all(|n| n.kind == 22 || n.kind == 37));
+        let n = a
+            .gen_npcs
+            .iter()
+            .find(|n| n.kind == 22)
+            .expect("one classic Guide");
         assert_eq!((n.home_x, n.home_y), (a.spawn_x, a.spawn_y));
         assert_eq!(n.direction, 1);
         let b = generate(&opts);

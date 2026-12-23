@@ -104,8 +104,8 @@
 //!   `npc_target::target_closest` unmodified (faceTarget = true
 //!   default, ai_style 44 — no aiStyle-3 bottom-edge arm).
 //! * `player.wet` has no `TargetCandidate` field; the Env carries a
-//!   parallel per-slot slice (stock false until the wiring round
-//!   feeds `Player.wet`).
+//!   parallel per-slot slice fed live from `session_player.wet` by the
+//!   caller (`world_sim/npcs.rs`).
 //! * The num663/num664 latch (`:30930-30931`) is taken AFTER the 587
 //!   block and BEFORE the retarget; the `netUpdate` clear
 //!   (`:30942-30945`) fires when the flag is set but neither target
@@ -182,10 +182,10 @@ pub struct Style44Sibling {
 }
 
 /// The per-tick environment the arm reads through `Main`'s statics.
-/// The caller (the future style-axis arm) fills it from the App's
-/// session player slice, the live NPC roster, the shared dust pool
-/// (S1-E-1) and the pool's `Main.rand` analogue stream — the same
-/// seam shape as the style-56 round's `Style56Env` (c7fa4513).
+/// The caller (`world_sim/npcs.rs`, the NPC's own slot turn) fills it
+/// from the App's session player slice, the live NPC roster, the shared
+/// dust pool (S1-E-1) and the pool's `Main.rand` analogue stream — the
+/// same seam shape as the style-56 round's `Style56Env` (c7fa4513).
 pub struct Style44Env<'a> {
     /// `this.type` — one of the four census ids above.
     pub npc_type: u16,
@@ -199,9 +199,9 @@ pub struct Style44Env<'a> {
     /// The `Main.player` slots as the target scan sees them (the
     /// port's session player is slot 0).
     pub players: &'a [TargetCandidate],
-    /// `Main.player[j].wet` per slot (`:30932`) — no
-    /// `TargetCandidate` field; stock false until the wiring feeds
-    /// `Player.wet`. Indexed like `players`.
+    /// `Main.player[j].wet` per slot (`:31192`) — no
+    /// `TargetCandidate` field; filled live from `session_player.wet`
+    /// by the caller (`world_sim/npcs.rs`). Indexed like `players`.
     pub player_wet: &'a [bool],
     /// `Main.EverLastingTicker` for the `targetSetFrame` stamp
     /// (`NPC.cs:77780`) — the same stand-in as `update_zombie`.
@@ -213,9 +213,10 @@ pub struct Style44Env<'a> {
     /// The pool's draw stream (`Main.rand`'s per-consumer analogue,
     /// the S1-E-1 convention).
     pub rng: &'a mut UnifiedRandom,
-    /// `NPC.noGravity = true` (`:30863`): the port's `Npc` has no
-    /// noGravity field; the wiring round consumes this latch (the
-    /// four kinds are gravity-free flyers, like the port's bats).
+    /// `NPC.noGravity = true` (`:31117`): the port's `Npc` has no
+    /// noGravity field; the four kinds are gravity-free flyers via
+    /// `NpcKind::no_gravity` (`npc/data.rs`), so callers pass this as a
+    /// no-op latch (kept as an Env seam).
     pub wants_no_gravity: bool,
 }
 

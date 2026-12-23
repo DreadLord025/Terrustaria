@@ -249,7 +249,7 @@ impl Menu {
         // `Main.cs:49951-49958`).
         if self.connecting {
             if index == 1 {
-                self.pending_cue = Some("Menu_Close"); // `:49967`/`:48822`
+                self.pending_cue = Some("Menu_Close"); // `:49967`
                 return Action::CancelConnect;
             }
             return Action::None;
@@ -377,9 +377,9 @@ impl Menu {
                 Action::None => Action::None,
                 // The confirm pages' rows: the App resolves the page against
                 // its front state (the erase and the reopen, `Main.cs
-                // :49431-49439`, `:49681-49692`, `:49454-49467`).
-                // W4-g22 — Yes plays 10 (`:49430`/`:49457`/`:49684`), No
-                // plays 11 (`:49436`/`:49463`/`:49689`); the gamepad-Back
+                // :50773-50784`, `:50820-50832`, `:51046-51056`).
+                // W4-g22 — Yes plays 10 (`:50776`/`:50823`/`:51049`), No
+                // plays 11 (`:50782`/`:50829`/`:51054`); the gamepad-Back
                 // `flag5` OR rides the No branch, so Escape queues 11 too.
                 Action::ConfirmYes => {
                     self.pending_cue = Some("Menu_Open");
@@ -664,7 +664,7 @@ impl Menu {
             Toggle::MinersWobble => s.miners_wobble = !s.miners_wobble,
             Toggle::TilesSway => s.tiles_sway = !s.tiles_sway,
             // The menuMode 1125 rows (`Main.cs:51612-51687`).
-            // `Main.cSmartCursorModeIsToggleAndNotHold = !...` (`:50273-50275`).
+            // `Main.cSmartCursorModeIsToggleAndNotHold = !...` (`:51641-51646`).
             Toggle::SmartCursorToggle => s.smart_cursor_toggle = !s.smart_cursor_toggle,
             // `Player.SmartCursorSettings.SmartAxeAfterPickaxe = !...`
             // (`Main.cs:51648-51653`).
@@ -696,9 +696,9 @@ impl Menu {
             // `Main.FlashyEffectsWorld = !...` (`:51526-51527`).
             Toggle::FlashyEffectsWorld => s.flashy_effects_world = !s.flashy_effects_world,
             // The menuMode 1127 rows (`Main.cs:51986-52046`).
-            // `Main.ReversedUpDownArmorSetBonuses = !...` (`:50652-50654`).
+            // `Main.ReversedUpDownArmorSetBonuses = !...` (`:51998-52002`).
             Toggle::ReversedArmorBonuses => s.reversed_armor_bonuses = !s.reversed_armor_bonuses,
-            // The three-state quick-trash cycle (`:50665-50684`): Left Control
+            // The three-state quick-trash cycle (`:52012-52029`): Left Control
             // -> Left Shift -> Disabled -> Left Control.
             Toggle::QuickTrash => {
                 if s.quick_trash {
@@ -730,7 +730,7 @@ impl Menu {
             // (`BigProgressBarSystem.cs:239-242`). Stored only — consumed by
             // the boss bar in P4.
             Toggle::BossBarText => s.boss_bar_text = !s.boss_bar_text,
-            // `Main.FlashyEffectsInterface = !...` (`:49977-49978`).
+            // `Main.FlashyEffectsInterface = !...` (`:51344-51345`).
             Toggle::FlashyEffectsInterface => {
                 s.flashy_effects_interface = !s.flashy_effects_interface
             }

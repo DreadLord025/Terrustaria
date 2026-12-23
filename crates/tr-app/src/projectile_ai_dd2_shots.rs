@@ -32,6 +32,7 @@
 //! CODE-ONLY MODE (W4-d80): the witness tests at the bottom are WRITTEN NOT
 //! RUN (no compiler invoked); verified by re-reading the cited C# blocks.
 
+use glam::Vec2;
 use tr_core::World;
 use tr_core::loot::DropRng;
 
@@ -71,7 +72,7 @@ pub(crate) fn step(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
     if p.vel.y > 16.0 {
         p.vel.y = 16.0;
     }
-    move_only(p, world);
+    move_only(p, world, rng);
 }
 
 /// The Phantom Phoenix shot (706, `Projectile.cs:56722-56826`): the wet
@@ -167,9 +168,9 @@ fn phoenix(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
     let dir = p.direction;
     p.sprite_direction = dir;
     p.rot = if dir < 0 {
-        (0.0 - p.vel.y).atan2(0.0 - p.vel.x)
+        ((0.0 - p.vel.y) as f64).atan2((0.0 - p.vel.x) as f64) as f32
     } else {
-        p.vel.y.atan2(p.vel.x)
+        (p.vel.y as f64).atan2(p.vel.x as f64) as f32
     };
 }
 
@@ -214,39 +215,190 @@ fn sky_dragons_fury(p: &mut Projectile) {
     // `:58607-58614` — the rotation tail: the velocity angle, + π when
     // `direction == -1` (D4-#9: the pool's live `direction`, not the
     // velocity sign).
-    p.rot = p.vel.y.atan2(p.vel.x);
+    p.rot = (p.vel.y as f64).atan2(p.vel.x as f64) as f32;
     if p.direction == -1 {
         p.rot += std::f32::consts::PI;
     }
 }
 
-/// The movement stand-in — a verbatim replication of `ai_style1_flight`'s
-/// integration (the `HandleMovement` default arm `Projectile.cs:19869-
-/// 19873`, the slice-B/C `move_only`). Both kinds keep `tileCollide = true`.
-fn move_only(p: &mut Projectile, world: &World) {
-    if p.tile_collide {
-        // `:19967-19971` — `GetCollisionParams` narrows 706 to 10x10 (the
-        // 66x66 sprite box would die on almost any nearby wall).
-        let (cw, ch) = if p.kind == 706 { (10.0, 10.0) } else { (p.w, p.h) };
-        // `:17602-17603` — the narrowed box is centred: its top-left is
-        // `Center − (cw,ch) * resizeAnchor` with `resizeAnchor = (0.5,0.5)`
-        // (`:19887-19890`), i.e. the sprite top-left (`p.pos`) plus
-        // `((p.w−cw)/2, (p.h−ch)/2)` — 28 px for 706's 66x66 → 10x10.
-        let off_x = (p.w - cw) * 0.5;
-        let off_y = (p.h - ch) * 0.5;
-        let nx = p.pos.x + p.vel.x;
-        let ny = p.pos.y + p.vel.y;
-        let hit_x = crate::player::collides_rect(world, nx + off_x, p.pos.y + off_y, cw, ch);
-        let hit_y = crate::player::collides_rect(world, p.pos.x + off_x, ny + off_y, cw, ch);
-        if hit_x || hit_y {
-            p.active = false;
-            p.time_left = 0;
-        } else {
-            p.pos.x = nx;
-            p.pos.y = ny;
-        }
-    } else {
+/// The tile-collide movement — the `HandleMovement` port for the two
+/// aiStyle-1 shots (`Projectile.cs:17602-17915` dry `TileCollision` sweep /
+/// short arm + `SlopeCollision`, then the default arm `:19869-19873`
+/// `position += velocity; Kill();` and the trailing `UpdatePosition`
+/// `:19878`/`:20460-20467`). Both kinds keep `tileCollide = true` and
+/// `correctSlopeCollision = false`; 706 narrows to the 10×10 collision box
+/// (`:19967-19971`), 709 (7×7) keeps its row box.
+fn move_only(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
+    if !p.tile_collide {
         p.pos += p.vel;
+        return;
+    }
+    // `:19887-19971` — `GetCollisionParams`: 706 narrows to 10x10 (the
+    // 66x66 sprite box would die on almost any nearby wall). `resizeAnchor`
+    // is (0.5, 0.5) (`:19889`), so the probe top-left is `pos + ((w - cw) *
+    // 0.5, (h - ch) * 0.5)` (`:17602-17603`) — 28 px for 706's 66x66 -> 10x10.
+    let (cw, ch) = if p.kind == 706 { (10.0, 10.0) } else { (p.w, p.h) };
+    let off_x = (p.w - cw) * 0.5;
+    let off_y = (p.h - ch) * 0.5;
+    let last = p.vel;
+    let mut position = p.pos;
+    let mut vector = Vec2::new(position.x + off_x, position.y + off_y);
+    let mut velocity = p.vel;
+    // `:17716-17724` — `num2 = Clamp(Min(colWidth, colHeight), 3, 16)`.
+    let num2 = cw.min(ch).clamp(3.0, 16.0);
+    let mut flag = false;
+    if velocity.length() > num2 {
+        // `:17725-17861` — the hoik sub-step sweep (<= num2 px steps), each
+        // step followed by `SlopeCollision` (`:17759-17801`), then the
+        // accumulated velocity with the epsilon snap (`:17810-17818`) and
+        // the final `SlopeCollision` (`:17819-17861`).
+        let probe = crate::collision::tile_collision(
+            world,
+            [vector.x, vector.y],
+            [velocity.x, velocity.y],
+            cw,
+            ch,
+            true,
+            true,
+        );
+        let len = velocity.length();
+        let mut dir = velocity / len;
+        if probe.vel[1] == 0.0 {
+            dir.y = 0.0;
+        }
+        let mut num3 = len;
+        let mut zero = Vec2::ZERO;
+        let mut steps = 0;
+        while num3 > 0.0 {
+            steps += 1;
+            if steps > 300 {
+                break;
+            }
+            let num6 = num3.min(num2);
+            num3 -= num6;
+            let step = dir * num6;
+            let tc = crate::collision::tile_collision(
+                world,
+                [vector.x, vector.y],
+                [step.x, step.y],
+                cw,
+                ch,
+                true,
+                true,
+            );
+            let resolved = Vec2::new(tc.vel[0], tc.vel[1]);
+            vector += resolved;
+            velocity = resolved;
+            let sc = crate::collision::slope_collision(
+                world,
+                [vector.x, vector.y],
+                [velocity.x, velocity.y],
+                cw,
+                ch,
+                true,
+            );
+            let offset = position - vector;
+            let new_vector = Vec2::new(sc.pos[0], sc.pos[1]);
+            let new_vel = Vec2::new(sc.vel[0], sc.vel[1]);
+            if new_vector.x != vector.x
+                || new_vector.y != vector.y
+                || new_vel.x != velocity.x
+                || new_vel.y != velocity.y
+            {
+                flag = true;
+            }
+            vector = new_vector;
+            position = vector + offset;
+            velocity = new_vel;
+            zero += velocity;
+        }
+        velocity = zero;
+        if (velocity.x - last.x).abs() < 0.0001 {
+            velocity.x = last.x;
+        }
+        if (velocity.y - last.y).abs() < 0.0001 {
+            velocity.y = last.y;
+        }
+        let sc = crate::collision::slope_collision(
+            world,
+            [vector.x, vector.y],
+            [velocity.x, velocity.y],
+            cw,
+            ch,
+            true,
+        );
+        let offset = position - vector;
+        let new_vector = Vec2::new(sc.pos[0], sc.pos[1]);
+        let new_vel = Vec2::new(sc.vel[0], sc.vel[1]);
+        if new_vector.x != vector.x
+            || new_vector.y != vector.y
+            || new_vel.x != velocity.x
+            || new_vel.y != velocity.y
+        {
+            flag = true;
+        }
+        position = new_vector + offset;
+        velocity = new_vel;
+    } else {
+        // `:17862-17908` — the short-velocity arm: `TileCollision` then the
+        // `SlopeCollision` pass on the probe box.
+        let tc = crate::collision::tile_collision(
+            world,
+            [vector.x, vector.y],
+            [velocity.x, velocity.y],
+            cw,
+            ch,
+            true,
+            true,
+        );
+        velocity = Vec2::new(tc.vel[0], tc.vel[1]);
+        let sc = crate::collision::slope_collision(
+            world,
+            [vector.x, vector.y],
+            [velocity.x, velocity.y],
+            cw,
+            ch,
+            true,
+        );
+        let offset = position - vector;
+        let new_vector = Vec2::new(sc.pos[0], sc.pos[1]);
+        let new_vel = Vec2::new(sc.vel[0], sc.vel[1]);
+        if new_vector.x != vector.x
+            || new_vector.y != vector.y
+            || new_vel.x != velocity.x
+            || new_vel.y != velocity.y
+        {
+            flag = true;
+        }
+        position = new_vector + offset;
+        velocity = new_vel;
+    }
+    // `:17912-17915` — the post-collision velocity mismatch flag.
+    if velocity != last {
+        flag = true;
+    }
+    p.vel = velocity;
+    if flag {
+        // `:17964` — the blocked-move cut roll (`Main.rand.Next(3)` is the
+        // leftmost `&&` operand, consumed on every blocked move).
+        let _ = rng.next_range(0, 3);
+        // `:19869-19873` — the default aiStyle-1 arm `position += velocity;
+        // Kill();` with the clipped residual (Kill does not zero velocity),
+        // then the trailing `UpdatePosition` (`:19878`/`:20460-20467`) adds
+        // the residual once more (dry: `velocity`, wet: `wetVelocity`).
+        position += velocity;
+        p.pos = position;
+        p.kill_time_left = p.time_left;
+        p.active = false;
+        p.time_left = 0;
+        let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+        p.pos += wet_disp;
+    } else {
+        p.pos = position;
+        // `:20460-20467` — `UpdatePosition`: `wet ? position += wetVelocity :
+        // position += velocity`.
+        let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+        p.pos += wet_disp;
     }
 }
 

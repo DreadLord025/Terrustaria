@@ -686,7 +686,7 @@ impl HitDustSnapshot {
 /// morph rows (`:61285-61385`) lerp it in place (`npc_ai_slime.rs`), and the
 /// hit arm reads it (`:85862`, `Dust.NewDust(..., this.color)`), so a
 /// painted/morphed blue slime tints its gel dust with the live colour.
-fn hit_color(n: &Npc) -> Color {
+pub(crate) fn hit_color(n: &Npc) -> Color {
     match n.kind {
         NpcKind::Slime => {
             // `render/entities.rs:8912-8915`'s resolve: the live tint when a

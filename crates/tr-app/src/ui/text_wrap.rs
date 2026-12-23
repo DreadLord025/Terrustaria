@@ -2,7 +2,7 @@
 //! (`WrappedTextBuilder.cs:1-171`) + `StringReaderWrapExtension`
 //! (`StringReaderWrapExtension.cs:1-132`), reached through
 //! `DynamicSpriteFont.CreateWrappedText` (`DynamicSpriteFont.cs:329-341`)
-//! and `Utils.WordwrapString` (`Utils.cs:860-867`). The research/37 gap:
+//! and `Utils.WordwrapString` (`Utils.cs:874-881`). The research/37 gap:
 //! before this module no `wrap` helper existed in `crates/`, so long
 //! labels/tooltips could not wrap like the original.
 //!
@@ -385,7 +385,7 @@ pub(crate) fn create_wrapped_text_offset(
     WrappedTextBuilder::new(font, culture, max_width, first_line_offset).build(text)
 }
 
-/// `Utils.WordwrapString(text, font, maxWidth, maxLines)` (`Utils.cs:860-867`):
+/// `Utils.WordwrapString(text, font, maxWidth, maxLines)` (`Utils.cs:874-881`):
 /// `CreateWrappedText` split on '\n', the first `min(len, maxLines)` rows
 /// copied into a `maxLines`-slot array — the tail slots stay null in the C#;
 /// the port returns only the filled rows.
@@ -558,7 +558,7 @@ mod tests {
         );
     }
 
-    /// `Utils.WordwrapString` (`Utils.cs:860-867`): the maxLines cap.
+    /// `Utils.WordwrapString` (`Utils.cs:874-881`): the maxLines cap.
     #[test]
     fn wordwrap_caps_the_line_count() {
         let f = flat_font();

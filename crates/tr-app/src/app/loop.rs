@@ -39,7 +39,7 @@ fn fallback_window_title() -> String {
 /// `Language.RandomFromCategory("GameTitle").Value` — one entry of the hidden
 /// title table (`decompiled/Terraria.Localization.Content.<culture>.json`,
 /// `"GameTitle"`), picked with `LanguageManager.RandomFromCategory`'s
-/// `random.Next(value.Count)` (`LanguageManager.cs:425-431`). A missing
+/// `random.Next(value.Count)` (`Localization/LanguageManager.cs:425-431`). A missing
 /// category yields the `LocalizedText` key `"GameTitle.RANDOM"` (`:427-430`).
 ///
 /// The C# stream is the bare `Main.rand`; when it is null the engine seeds it
@@ -65,7 +65,7 @@ fn window_title() -> String {
     let mut rng = tr_core::UnifiedRandom::new(ticks);
     let count = crate::lang::category_size(CATEGORY);
     let title = if count == 0 {
-        // `LanguageManager.cs:427-430`: `LocalizedText(category + ".RANDOM")`.
+        // `Localization/LanguageManager.cs:427-430`: `LocalizedText(category + ".RANDOM")`.
         format!("{CATEGORY}.RANDOM")
     } else {
         let index = rng.next_max(count as i32) as usize;
@@ -269,31 +269,28 @@ fn surface_size_for(
 }
 
 /// The boot window's client size for the decorated `Windowed`/`Maximized`
-/// arms: `Main.ClientInitialize` clamps the `LoadSettings` pair to
-/// `GraphicsAdapter.DefaultAdapter.CurrentDisplayMode` (`Main.cs:10923-10929`)
-/// after `SetDisplayMode`'s `maxScreenW/H` cap, even mask and 800x600 floor
-/// (`:68160-68171` proportional on the borderless/maximized/fullscreen arm,
-/// `:68200-68201` per-axis `Math.Min` on the plain window, `:68219-68222`).
+/// arms: `SetDisplayMode`'s `maxScreenW/H` cap, even mask and 800x600 floor
+/// (`:68160-68171` proportional on the maximized arm, `:68200-68201` per-axis
+/// `Math.Min` on the plain window, `:68219-68222`). The later
+/// `Main.ClientInitialize` `CurrentDisplayMode` clamp (`Main.cs:10923-10929`)
+/// rewrites only the logical `screenWidth/Height`, not the window/backbuffer
+/// this sizes (c2151).
 fn boot_window_size(
     width: u32,
     height: u32,
-    monitor: PhysicalSize<u32>,
     max_screen: (i32, i32),
     proportional: bool,
 ) -> (u32, u32) {
     let w = width.min(i32::MAX as u32) as i32;
     let h = height.min(i32::MAX as u32) as i32;
-    let (w, h) = if proportional {
+    if proportional {
         clamped_display_size(w, h, max_screen)
     } else {
         (
             backbuffer_width(w, max_screen),
             backbuffer_height(h, max_screen),
         )
-    };
-    // `Main.cs:10923-10929`: `if (screenWidth > CurrentDisplayMode.Width)
-    // screenWidth = ...` (each axis independently).
-    (w.min(monitor.width.max(1)), h.min(monitor.height.max(1)))
+    }
 }
 
 /// `TR_SHOT`/`TR_BENCH` (and the `TR_WINDOWED=1` dev escape hatch) keep the
@@ -399,14 +396,13 @@ fn boot_window_mode(
     } else if maximized {
         // The borderless/maximized/fullscreen arm of `SetDisplayMode`
         // (`Main.cs:68139-68186`): proportional over-cap clamp, even mask,
-        // 800x600 floor, then the adapter's `CurrentDisplayMode` clamp.
-        let (width, height) = boot_window_size(width, height, monitor, max_screen, true);
+        // 800x600 floor.
+        let (width, height) = boot_window_size(width, height, max_screen, true);
         BootWindowMode::MaximizedWindow { width, height }
     } else {
         // Plain resizable window (`Main.cs:68190-68222`): per-axis `Math.Min`
-        // to `maxScreenW/H`, even mask, 800x600 floor, then the
-        // `CurrentDisplayMode` clamp (`:10923-10929`).
-        let (width, height) = boot_window_size(width, height, monitor, max_screen, false);
+        // to `maxScreenW/H`, even mask, 800x600 floor.
+        let (width, height) = boot_window_size(width, height, max_screen, false);
         BootWindowMode::Windowed { width, height }
     }
 }
@@ -420,8 +416,9 @@ fn boot_window_mode(
 /// controls-profile registry (`input_profiles`) like
 /// `world_load_movement_key` in `app/flow.rs`. Called only on the front
 /// screens (the loading screen is `gameMenu == true`, `Main.cs:1969`), so the
-/// Menu* branch applies. It exists here because the release seam lives in this
-/// file. c2034.
+/// Menu* branch applies. c2034. The key-up seam no longer reads it (the latch
+/// is sticky, c2152/c2154), so the predicate is test-only.
+#[cfg(test)]
 fn front_movement_key(app: &App, code: KeyCode) -> bool {
     use crate::input_map::Action;
     let registry_bound = |trigger: &str| {
@@ -500,21 +497,16 @@ fn scaled_front_pointer(src: Vec2, ui_scale: f32) -> Vec2 {
     Vec2::new((src.x * inv).trunc(), (src.y * inv).trunc())
 }
 
-/// The front path's release click dispatch (`UserInterface.cs:247-254`): a
-/// release inside `lastDown` raises `ClickEvent` even when the press was a
-/// `DoubleClick` (`:236-245` leaves `LastDown` set and the `:247` arm does not
-/// test `LastClicked`). The port resolves the click against the LIVE screen's
-/// table (`App::handle_front_click`), so after a double press that already
-/// hopped screens a replay would hit the NEW screen's element instead of the
-/// old `lastDown` — only a release still on the pressed element (`hit` == the
-/// pressed id) replays it (c0189).
-fn front_release_should_click(
-    event: Option<PointerEvent>,
-    double_press: bool,
-    hit: Option<u32>,
-    pressed_id: Option<u32>,
-) -> bool {
-    event == Some(PointerEvent::Click) && (!double_press || hit == pressed_id)
+/// The front path's release click dispatch (`UserInterface.cs:247-255`): a
+/// release inside `lastDown` raises `ClickEvent(lastDown)` even when the press
+/// was a `DoubleClick` (`:236-245` leaves `LastDown` set and the `:247` arm
+/// tests only `lastDown.ContainsPoint(MousePosition)` — never the element
+/// currently under the pointer or the pressed id; c2157). The `Click` event
+/// from [`crate::ui::pointer::PointerState::release_at_live`] already carries
+/// that old-element point test (`live_rect` of the pressed id, falling back to
+/// the press-time capture).
+fn front_release_should_click(event: Option<PointerEvent>) -> bool {
+    event == Some(PointerEvent::Click)
 }
 
 /// The front screens whose C# controls subscribe `OnLeftMouseDown`, i.e. the
@@ -910,7 +902,7 @@ impl ApplicationHandler for App {
                 // `ScaleFactorChanged`/missed-event paths.
                 self.sync_surface_size();
                 // `UIVirtualKeyboard` runs `Main.GetInputText` every frame
-                // (`:750-788`); the held-Backspace repeat machine counts
+                // (`UIVirtualKeyboard.cs:827-850`); the held-Backspace repeat machine counts
                 // drawn frames here (K8-21). The pressed keys feed the same
                 // pass on the event path.
                 self.front_keyboard_tick();
@@ -961,7 +953,7 @@ impl ApplicationHandler for App {
                         // L3-11 — the F-key diagnostic pass runs BEFORE the
                         // `gameMenu`/fancy returns in the C# (`Main.cs:17152-
                         // 17156` before `:17166`); F11 also ignores the chat
-                        // (`:18402-18424`), while F7/F8/F9/F10 are gated on
+                        // (`:18682-18704`), while F7/F8/F9/F10 are gated on
                         // chat/sign/chest inside `diag_key`. The old call sat
                         // after the menu/front/chat returns, so all F-keys
                         // were dead on those surfaces.
@@ -1186,7 +1178,7 @@ impl ApplicationHandler for App {
                         }
                         if let Some(front) = self.front.clone() {
                             // `UIVirtualKeyboard`'s physical input is
-                            // `Main.GetInputText` (`:750-788`): the
+                            // `Main.GetInputText` (`UIVirtualKeyboard.cs:827-850`): the
                             // clipboard/Ctrl/Shift pass and the held-Backspace
                             // machine are wired here (K8-21), then the screen
                             // behaviour keeps Enter/Escape and the non-text
@@ -1266,34 +1258,20 @@ impl ApplicationHandler for App {
                         // The Alt+Enter latch re-arms on any key-up (the C#
                         // else-arm runs on every frame without the chord).
                         self.alt_enter_key(code, false);
-                        // The key-up half of the vanilla input pass:
-                        // `PlayerInput.Update` rebuilds `TriggersSet` from the
-                        // keyboard state every frame (`PlayerInput.cs:915-916`
-                        // copies `MouseX/Y`), so held front-end state clears on
-                        // release. Only the loading screen carries such state —
-                        // `UsedMovementKey` (`KeyConfiguration.cs:41-44`)
-                        // gates the link-point cursor chase
-                        // (`UILinkPointNavigator.cs:423-446`) — so forward
-                        // movement-key releases through the screen seam and
-                        // clear the hold once none remains down. The text and
-                        // Escape front screens are press edges; forwarding
-                        // their releases would re-run the press arms.
-                        if front_movement_key(self, code)
-                            && matches!(
-                                self.front.as_ref(),
-                                Some(crate::app::flow::FrontScreen::WorldLoad(_))
-                            )
-                        {
-                            if let Some(front) = self.front.clone() {
-                                front.key(self, &event);
-                            }
-                        }
+                        // `UsedMovementKey` (`TriggersSet.cs:13`,
+                        // `KeyConfiguration.cs:41-44`) is a sticky latch in the
+                        // C#: `TriggersSet.Reset` (`:741-748`) clears only
+                        // `KeyStatus`, and the flag is cleared only by mouse
+                        // input (`PlayerInput.cs:1460-1464`), the revert-to-
+                        // mouse mode (`:124-133`) or the rebind lock
+                        // (`:886-889`) — never by a movement-key release, so
+                        // the key-up seam touches nothing (c2152/c2154).
                         self.front_release_key(code);
                         // The F-key diagnostic toggles' release latches
                         // (`DoUpdate_F7/F8/F10/F11`, `Main.cs:18402-18514`):
                         // the else-arm re-arms the release flag on key-up.
                         self.diag_key(code, false);
-                        // `DoUpdate_F11_ToggleUI`'s else arm (`Main.cs:18420-18423`):
+                        // `DoUpdate_F11_ToggleUI`'s else arm (`Main.cs:18700-18703`):
                         // the released key re-arms the press latch.
                         if code == KeyCode::F11 {
                             self.release_ui = true;
@@ -1648,6 +1626,12 @@ impl ApplicationHandler for App {
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let pressed = state == ElementState::Pressed;
+                if pressed {
+                    // `PlayerInput.MouseInput` (`PlayerInput.cs:1435-1464`):
+                    // any pressed mouse button sets `flag`, clearing the sticky
+                    // `UsedMovementKey` latch (c2152/c2154).
+                    self.clear_world_load_movement_latch();
+                }
                 match button {
                     // `Main.mouseLeft` (`Main.cs:51101`): the app-side left
                     // hold the UI drags and `controlUseItem` read. The vanilla
@@ -1859,6 +1843,10 @@ impl ApplicationHandler for App {
                 {
                     self.mouse_pos = p;
                 }
+                // `PlayerInput.MouseInput` (`PlayerInput.cs:1424-1431`,
+                // `:1460-1464`): mouse motion clears the sticky
+                // `UsedMovementKey` latch (c2152/c2154).
+                self.clear_world_load_movement_latch();
                 // `UIScrollbar.DrawSelf`'s drag (`UIScrollbar.cs:109-112`) and
                 // the slider row's held-bar write (`UIKeybindingSliderItem.cs:84-90`):
                 // while the manage-controls panel holds a latch, the value
@@ -2193,23 +2181,20 @@ impl App {
         self.map_binds[action.index()].as_str() == crate::input_map::key_name(code)
     }
 
-    /// The front-end key-up half (`PlayerInput.Update`'s per-frame trigger
-    /// rebuild, `PlayerInput.cs:915-916`): a movement-key release clears the
-    /// loading screen's held cursor chase once no movement key remains down.
-    /// `self.keys` has already dropped the released code, so the remaining
-    /// entries are the still-held keys. Only the `WorldLoad` screen carries
-    /// this state (`UsedMovementKey`, `KeyConfiguration.cs:41-44` →
-    /// `UILinkPointNavigator.cs:423-446`); the other front screens are
-    /// press-edge mouse/text screens.
-    pub(crate) fn front_release_key(&mut self, code: KeyCode) {
-        if !front_movement_key(self, code) {
-            return;
-        }
-        if self.keys.iter().any(|&held| front_movement_key(self, held)) {
-            return; // another movement key is still down
-        }
+    /// The front-end key-up half: the C# `UsedMovementKey` latch
+    /// (`TriggersSet.cs:13`, `KeyConfiguration.cs:41-44`;
+    /// `UILinkPointNavigator.cs:394-417`) is sticky — `TriggersSet.Reset`
+    /// (`:741-748`) clears only `KeyStatus`, so a movement-key release clears
+    /// nothing and the loading screen's cursor chase stays armed (c2152/c2154).
+    pub(crate) fn front_release_key(&mut self, _code: KeyCode) {}
+
+    /// `PlayerInput.MouseInput`'s clear (`PlayerInput.cs:1424-1431`,
+    /// `:1435-1464`): mouse motion or any pressed mouse button sets `flag`,
+    /// which sets `InputMode.Mouse` and clears the sticky
+    /// `Triggers.Current.UsedMovementKey` latch (c2152/c2154).
+    pub(crate) fn clear_world_load_movement_latch(&mut self) {
         if let Some(crate::app::flow::FrontScreen::WorldLoad(state)) = self.front.as_mut() {
-            state.cursor_active = false;
+            state.clear_used_movement_key();
         }
     }
 
@@ -2514,17 +2499,13 @@ impl App {
                 }
             } else {
                 // `lastDown.ContainsPoint(this.MousePosition)`
-                // (`:246`) against the pressed element's
-                // stored rect; `hit` is the legacy fallback.
-                // C# still raises `ClickEvent(lastDown)` on the release
-                // after a `DoubleClick` press (`:236-255`: the press keeps
-                // `LastDown` set and the release `:247-254` arm runs either
-                // way), so the trailing click is not dropped. The port's
-                // `handle_front_click` dispatches on the LIVE screen table,
-                // so to keep the C# old-element target when the double press
-                // already hopped screens, only a release still on the pressed
-                // element replays it (c0189).
-                let double_press = self.pointer.last_press_also_down();
+                // (`UserInterface.cs:246-255`) against the pressed element's
+                // live rect; `hit` is the legacy fallback for a press that
+                // carried no rect. C# raises `ClickEvent(lastDown)` on the
+                // release after a `DoubleClick` press too (`:236-255`: the
+                // press keeps `LastDown` set and the `:247` arm runs either
+                // way) — there is no comparison against the element currently
+                // under the cursor or the pressed id (c0189/c2157).
                 let mouse = self.front_pointer();
                 // `lastDown.ContainsPoint(this.MousePosition)`
                 // (`UserInterface.cs:246`) reads the LIVE
@@ -2546,12 +2527,7 @@ impl App {
                 // C# (`OnLeftMouseDown` only): the release never activates
                 // them a second time (c1153).
                 if !front_activates_on_press(self.front.as_ref())
-                    && front_release_should_click(
-                        self.pointer_event,
-                        double_press,
-                        hit,
-                        pressed_id,
-                    )
+                    && front_release_should_click(self.pointer_event)
                 {
                     self.handle_front_click();
                 }
@@ -5675,15 +5651,19 @@ mod tests {
             "Mouse3 has no C# consumer - no middle-button camera pan"
         );
         let diag = src.find("self.diag_key(code, true);").expect("the pre-route pass");
-        let window_event = &src[diag..];
-        assert!(
-            window_event.find("if self.chat.open {").is_some(),
-            "the chat return comes after the diagnostic pass"
-        );
-        assert!(
-            window_event.find("if self.menu.is_some() {").is_some(),
-            "the menu return comes after the diagnostic pass"
-        );
+        // Compare offsets, not membership: the first `if self.chat.open {` /
+        // `if self.menu.is_some() {` in the file are the real post-`diag_key`
+        // returns in `window_event` (`Main.cs:17427-17434`). A tail slice
+        // (`&src[diag..]`) also matches later unrelated functions and the test
+        // literals, so it would stay green with `diag_key` moved after them.
+        let chat = src
+            .find("if self.chat.open {")
+            .expect("the chat return exists");
+        let menu = src
+            .find("if self.menu.is_some() {")
+            .expect("the menu return exists");
+        assert!(diag < chat, "the chat return comes after the diagnostic pass");
+        assert!(diag < menu, "the menu return comes after the diagnostic pass");
     }
 
     /// a13-227: the host relay counts the rows a submit produced even after
@@ -5741,9 +5721,9 @@ mod tests {
         assert_eq!(near.messages[2].text, "a");
     }
 
-    /// `DoUpdate_HandleChat` (`Main.cs:18355`): an empty `chatText` skips the
+    /// `DoUpdate_HandleChat` (`Main.cs:18579-18651`): an empty `chatText` skips the
     /// command processor entirely — no name-only "Belsin " line, no send —
-    /// and still closes the input.
+    /// and still closes the input (`:18635-18650`).
     #[test]
     fn w4_g21_an_empty_chat_submit_sends_nothing() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -5756,7 +5736,8 @@ mod tests {
         assert_eq!(app.chat.messages.len(), before, "no message appended");
     }
 
-    /// `DoUpdate_HandleChat` (`Main.cs:18324-18334`): while the chat is open
+    /// `DoUpdate_HandleChat` (`Main.cs:18579-18651`; the arrows at
+    /// `:18601-18610`): while the chat is open
     /// the arrows move the scrollback instead of reaching the world.
     #[test]
     fn w4_g21_the_chat_arrows_scroll_the_log() {
@@ -5781,8 +5762,9 @@ mod tests {
         assert!(app.chat.open, "the arrows do not close the input");
     }
 
-    /// `DoUpdate_HandleChat` (`Main.cs:18370`): the submit tail plays sound
-    /// 11 (`Menu_Close`) AFTER the close; the Escape close (`:18332-18335`)
+    /// `DoUpdate_HandleChat` (`Main.cs:18579-18651`; submit cue at `:18650`):
+    /// the submit tail plays sound
+    /// 11 (`Menu_Close`) AFTER the close; the Escape close (`:18612-18615`)
     /// plays nothing.
     #[test]
     fn w4_g21_the_chat_submit_plays_menu_close_but_escape_is_silent() {
@@ -5845,8 +5827,8 @@ mod tests {
     }
 
     /// K8-21 — the front keyboard's held-Backspace poll wires
-    /// `GetInputText`'s repeat machine (`Main.cs:20089-20107`) into the live
-    /// `UIVirtualKeyboard` session (`:750-788`).
+    /// `GetInputText`'s repeat machine (`Main.cs:20369-20392`) into the live
+    /// `UIVirtualKeyboard` session (`UIVirtualKeyboard.cs:827-850`).
     #[test]
     fn front_keyboard_tick_polls_the_backspace_machine() {
         let request = crate::ui::keyboard::Request {
@@ -6010,8 +5992,9 @@ mod tests {
         assert!(!app.show_frame_rate);
     }
 
-    /// The chat/edit gate (`:18708/:18736/:18774`): while the chat is open the
-    /// F7/F8/F10 toggles stand down (and re-arm their latches); F11 has no gate.
+    /// The chat/edit gate (`:18708/:18736/:18757/:18774`): while the chat is
+    /// open the F7/F8/F10 and Shift+F9 toggles stand down (and re-arm their
+    /// latches); F11 has no gate.
     #[test]
     fn w4_g21_the_chat_gate_shuts_f7_f8_f10_but_not_f11() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -6031,6 +6014,26 @@ mod tests {
         app.diag_key(KeyCode::F11, true);
         assert!(app.hide_ui, "F11 has no chat gate");
         assert_eq!(app.audio.played_count(), before + 1);
+        // Shift+F9 carries the same `!drawingPlayerChat && !editSign &&
+        // !editChest` gate (`Main.cs:18757`): the mode stands down while the
+        // chat is open, and the else arm re-arms `RGBRelease`.
+        app.physical_keys.insert(KeyCode::ShiftLeft);
+        app.physical_keys.insert(KeyCode::F9);
+        let mode_before = app.light_mode;
+        app.diag_key(KeyCode::F9, true);
+        assert_eq!(app.light_mode, mode_before, "chat gates Shift+F9");
+        assert_eq!(
+            app.audio.played_count(),
+            before + 1,
+            "no cue for the gated chord"
+        );
+        // Closing the chat lets the held chord fire exactly once.
+        app.chat.open = false;
+        app.diag_key(KeyCode::F9, true);
+        assert_eq!(app.light_mode, mode_before.next(), "the chord cycles once");
+        assert_eq!(app.audio.played_count(), before + 2, "one Menu_Tick cue");
+        app.diag_key(KeyCode::F9, true);
+        assert_eq!(app.light_mode, mode_before.next(), "held chord does not repeat");
     }
 
     /// Item A2 / AUDIT 4 c2118-c2119 — F4 must leave the legacy `debug_overlay`
@@ -6124,7 +6127,7 @@ mod tests {
     }
 
     /// Item A3 — `Lang.GetRandomGameTitle` (`Lang.cs:312-315`) →
-    /// `Language.RandomFromCategory("GameTitle")` (`LanguageManager.cs:425-431`):
+    /// `Language.RandomFromCategory("GameTitle")` (`Localization/LanguageManager.cs:425-431`):
     /// the title is one of the shipped rows; a missing category yields the
     /// `LocalizedText` key `"GameTitle.RANDOM"` (`:427-430`).
     #[test]
@@ -6220,12 +6223,14 @@ mod tests {
     }
 
     /// a13-152/a13-153 — the boot windowed/maximized arms clamp the saved
-    /// `DisplayWidth/Height` like the C#: `SetDisplayMode`'s profile ceiling
+    /// `DisplayWidth/Height` like `SetDisplayMode`: the profile ceiling
     /// (plain window per-axis `Math.Min`, `Main.cs:68200-68201`; the
     /// borderless/maximized arm proportional, `:68160-68171`), the even mask
-    /// and 800x600 floor (`:68219-68222`), then the adapter's
-    /// `CurrentDisplayMode` clamp (`:10923-10929`). The Reach profile caps at
-    /// 1920x1200 (`:3927-3929`), HiDef at 4096 (`:3921-3923`).
+    /// and 800x600 floor (`:68219-68222`). The later `ClientInitialize`
+    /// `CurrentDisplayMode` clamp (`:10923-10929`) rewrites only the logical
+    /// `screenWidth/Height`, so the window keeps the maxScreen-capped size
+    /// (c2151). Reach caps at 1920x1200 (`:3927-3929`), HiDef at 4096
+    /// (`:3921-3923`).
     #[test]
     fn a13_152_boot_windowed_sizes_clamp_to_monitor_and_profile() {
         let mut d = crate::ui::ingame_options::DisplayState::default();
@@ -6233,34 +6238,32 @@ mod tests {
         d.borderless = false;
         d.width = 5000;
         d.height = 3000;
-        // 1920x1080 monitor: Reach cap 1920x1200, then the CurrentDisplayMode
-        // clamp (1920x1080).
+        // 1920x1080 monitor: Reach cap 1920x1200; the logical
+        // `CurrentDisplayMode` clamp does not shrink the window (c2151).
         assert_eq!(
             boot_window_mode(&d, false, false, PhysicalSize::new(1920, 1080)),
             BootWindowMode::Windowed {
                 width: 1920,
-                height: 1080
+                height: 1200
             },
-            "windowed clamps to monitor + Reach ceiling"
+            "windowed clamps to the Reach ceiling, not the monitor"
         );
-        // 2560x1440 monitor: HiDef (4096) ceiling, monitor clamp 2560x1440.
+        // 2560x1440 monitor: HiDef (4096) ceiling -> 4096x3000.
         assert_eq!(
             boot_window_mode(&d, false, false, PhysicalSize::new(2560, 1440)),
             BootWindowMode::Windowed {
-                width: 2560,
-                height: 1440
+                width: 4096,
+                height: 3000
             }
         );
         // 5120x2880 monitor (HiDef): the plain window hard-clamps each axis
-        // (`Math.Min`, :68200-68201) -> 4096x3000, then the adapter's
-        // `CurrentDisplayMode` clamp (`:10927-10929`) caps the height at the
-        // monitor's 2880; the maximized arm proportionally scales 5000x3000
-        // -> 4096x2456 (:68160-68171).
+        // (`Math.Min`, :68200-68201) -> 4096x3000; the maximized arm
+        // proportionally scales 5000x3000 -> 4096x2456 (:68160-68171).
         assert_eq!(
             boot_window_mode(&d, false, false, PhysicalSize::new(5120, 2880)),
             BootWindowMode::Windowed {
                 width: 4096,
-                height: 2880
+                height: 3000
             }
         );
         assert_eq!(
@@ -6293,67 +6296,95 @@ mod tests {
         let reach = GraphicsProfile::Reach.max_screen();
         let hidef = GraphicsProfile::HiDef.max_screen();
         assert_eq!(
-            boot_window_size(5000, 3000, PhysicalSize::new(5120, 2880), reach, false),
+            boot_window_size(5000, 3000, reach, false),
             (1920, 1200),
             "plain Math.Min on Reach"
         );
         assert_eq!(
-            boot_window_size(5000, 3000, PhysicalSize::new(5120, 2880), reach, true),
+            boot_window_size(5000, 3000, reach, true),
             (1920, 1152),
             "proportional on Reach (:68160-68171)"
         );
         assert_eq!(
-            boot_window_size(5000, 3000, PhysicalSize::new(2560, 1440), hidef, false),
-            (2560, 1440),
-            "CurrentDisplayMode clamp (:10923-10929)"
+            boot_window_size(5000, 3000, hidef, false),
+            (4096, 3000),
+            "no CurrentDisplayMode cap on the window (:10923-10929, c2151)"
         );
     }
 
-    /// The front-end key-up half: `UsedMovementKey`
-    /// (`KeyConfiguration.cs:41-44`) is a per-frame poll in the C#, so the
-    /// loading screen's cursor chase must stop when the last movement key is
-    /// released — and only then.
+    /// c2152/c2154 — `UsedMovementKey` (`TriggersSet.cs:13`;
+    /// `KeyConfiguration.cs:41-44`) is a sticky latch in the C#:
+    /// `TriggersSet.Reset` (`:741-748`) clears only `KeyStatus`, and the flag
+    /// is cleared only by mouse input (`PlayerInput.cs:1424-1464`), the
+    /// revert-to-mouse mode (`:124-133`) or the rebind lock (`:886-889`) —
+    /// never by a movement-key release, so the loading screen's cursor chase
+    /// survives the last key-up.
     #[test]
-    fn front_movement_release_clears_the_world_load_cursor_hold() {
+    fn front_movement_release_keeps_the_world_load_cursor_latch() {
         let mut app = flow_app(None, vec![], vec![]);
         app.enter_front(crate::app::flow::FrontScreen::WorldLoad(Box::new(
             crate::ui::world_load::WorldLoadState::new(),
         )));
-        let set_active = |app: &mut App, active: bool| {
-            if let Some(crate::app::flow::FrontScreen::WorldLoad(state)) = app.front.as_mut() {
-                state.cursor_active = active;
-            }
-        };
-        let active = |app: &App| {
-            matches!(
-                app.front.as_ref(),
-                Some(crate::app::flow::FrontScreen::WorldLoad(state)) if state.cursor_active
-            )
-        };
-        // Two movement keys held: releasing one keeps the chase armed.
+        // A movement key arms the sticky latch and seeds the chase
+        // (`KeyConfiguration.cs:41-44`).
         app.keys.insert(KeyCode::ArrowUp);
         app.keys.insert(KeyCode::ArrowDown);
-        set_active(&mut app, true);
+        let Some(crate::app::flow::FrontScreen::WorldLoad(s)) = app.front.as_mut() else {
+            panic!("the loading screen is live");
+        };
+        s.activate_cursor([400.0, 300.0], 1.0, [64, 64, 64, 64]);
+        assert!(s.used_movement_key, "a movement key sets UsedMovementKey");
+        let seeded = s.cursor;
+        s.tick_cursor_chase();
+        assert_ne!(s.cursor, seeded, "the chase runs while the latch is set");
+        // Releasing a key — even the last movement key — clears nothing.
         app.keys.remove(&KeyCode::ArrowUp);
         app.front_release_key(KeyCode::ArrowUp);
-        assert!(active(&app), "ArrowDown is still held");
-        // Releasing the last movement key clears it.
         app.keys.remove(&KeyCode::ArrowDown);
         app.front_release_key(KeyCode::ArrowDown);
-        assert!(!active(&app), "no movement key left: the chase stops");
-        // The live `W/S/A/D` binds are movement keys too; an unrelated key
-        // neither is nor clears the hold.
+        let Some(crate::app::flow::FrontScreen::WorldLoad(s)) = app.front.as_mut() else {
+            panic!("the loading screen is live");
+        };
+        assert!(s.used_movement_key, "no movement key left: the latch stays");
+        assert!(s.cursor_active, "the chase stays armed on key-up");
+        let before = s.cursor;
+        s.tick_cursor_chase();
+        assert_ne!(s.cursor, before, "the chase keeps running after key-up");
+        // Only mouse input / revert-to-mouse clears the latch
+        // (`PlayerInput.cs:1460-1464`) via `clear_used_movement_key`.
+        s.clear_used_movement_key();
+        assert!(!s.used_movement_key);
+        let frozen = s.cursor;
+        s.tick_cursor_chase();
+        assert_eq!(s.cursor, frozen, "cleared: the chase stops");
+        // c2153 — `KeyConfiguration.cs:41-44` is broader than arrows +
+        // `Up`/`Down`/`Left`/`Right`: `HotbarPlus`, `HotbarMinus` and the
+        // `MenuUp`/`MenuDown`/`MenuLeft`/`MenuRight` rows (the loading screen
+        // is `Main.gameMenu == true`, `Main.cs:1969`) count too. The default
+        // keyboard preset binds none of them, so rebind them in the
+        // controls-profile registry.
+        app.ingame_options.controls.listening =
+            Some(("HotbarPlus", crate::input_profiles::InputMode::Keyboard));
+        assert!(app.ingame_options.controls.bind_key("P"));
+        assert!(front_movement_key(&app, KeyCode::KeyP), "rebound HotbarPlus");
+        app.ingame_options.controls.listening =
+            Some(("HotbarMinus", crate::input_profiles::InputMode::Keyboard));
+        assert!(app.ingame_options.controls.bind_key("F6"));
+        assert!(front_movement_key(&app, KeyCode::KeyF6), "rebound HotbarMinus");
+        app.ingame_options.controls.listening =
+            Some(("MenuUp", crate::input_profiles::InputMode::Keyboard));
+        assert!(app.ingame_options.controls.bind_key("F7"));
+        assert!(front_movement_key(&app, KeyCode::KeyF7), "rebound MenuUp");
+        app.ingame_options.controls.listening =
+            Some(("MenuLeft", crate::input_profiles::InputMode::Keyboard));
+        assert!(app.ingame_options.controls.bind_key("F8"));
+        assert!(front_movement_key(&app, KeyCode::KeyF8), "rebound MenuLeft");
+        // The live `W/S/A/D` binds and arrows stay movement keys; an
+        // unrelated key is not one.
         assert!(front_movement_key(&app, KeyCode::KeyW));
         assert!(front_movement_key(&app, KeyCode::KeyA));
-        assert!(!front_movement_key(&app, KeyCode::KeyP));
-        app.keys.insert(KeyCode::KeyW);
-        set_active(&mut app, true);
-        app.keys.remove(&KeyCode::KeyW);
-        app.front_release_key(KeyCode::KeyW);
-        assert!(!active(&app));
-        set_active(&mut app, true);
-        app.front_release_key(KeyCode::KeyP);
-        assert!(active(&app), "a non-movement release leaves the hold alone");
+        assert!(front_movement_key(&app, KeyCode::ArrowLeft));
+        assert!(!front_movement_key(&app, KeyCode::KeyQ));
     }
 
     /// c0185 — `PlayerInput.ResetInputsOnActiveStateChange`
@@ -6432,29 +6463,66 @@ mod tests {
         assert!(app.emote_wheel_target().is_none(), "the closed wheel has no target");
     }
 
-    /// c0189 — `UserInterface.HandleClick` (`UserInterface.cs:236-255`): a
-    /// `DoubleClick` press leaves `LastDown` set, so the release still raises
-    /// `ClickEvent(lastDown)` (`:247-254`). The port's live-screen dispatch
-    /// replays it only while the release is still on the pressed element.
+    /// c0189/c2157 — `UserInterface.HandleClick` (`UserInterface.cs:236-255`):
+    /// a `DoubleClick` press leaves `LastDown` set, so the release still raises
+    /// `ClickEvent(lastDown)` whenever `lastDown.ContainsPoint(MousePosition)`
+    /// (`:250`) — there is no comparison against the element currently under
+    /// the cursor or the pressed id. `release_at_live` carries that old-element
+    /// point test into the `Click` event (`ui/pointer.rs:434-437`).
     #[test]
     fn c0189_release_after_double_press_still_clicks_the_pressed_element() {
-        use crate::ui::pointer::PointerEvent::{Click, Down, Up};
-        assert!(front_release_should_click(
-            Some(Click),
-            false,
+        use crate::ui::pointer::{PointerButton, PointerEvent, PointerState};
+        let rect = [10.0f32, 10.0, 20.0, 20.0];
+        // Press → release inside element 4 sets `LastClicked = 4`; a second
+        // press of element 4 within 500 ms raises `DoubleClick` and keeps
+        // `LastDown = 4` (`UserInterface.cs:240-245`).
+        let mut pointer = PointerState::default();
+        assert_eq!(
+            pointer.press_at(1000.0, PointerButton::Left, Some(4), Some(rect)),
+            Some(PointerEvent::Down)
+        );
+        assert_eq!(
+            pointer.release_at_live(
+                1050.0,
+                PointerButton::Left,
+                Vec2::new(15.0, 15.0),
+                Some(4),
+                Some(rect),
+            ),
+            Some(PointerEvent::Click)
+        );
+        assert_eq!(
+            pointer.press_at(1100.0, PointerButton::Left, Some(4), Some(rect)),
+            Some(PointerEvent::DoubleClick)
+        );
+        // The trailing release lands inside the pressed element's live rect
+        // even though the current hit id is another element (9): C# still
+        // raises `ClickEvent(lastDown)` on element 4 (c2157).
+        let event = pointer.release_at_live(
+            1150.0,
+            PointerButton::Left,
+            Vec2::new(15.0, 15.0),
+            Some(9),
+            Some(rect),
+        );
+        assert_eq!(event, Some(PointerEvent::Click));
+        assert!(front_release_should_click(event));
+        assert_eq!(pointer.last_clicked(PointerButton::Left), Some(4));
+        // Outside the pressed element's rect the release is `MouseUp` only,
+        // even when the live hit id equals the pressed id.
+        let mut pointer = PointerState::default();
+        pointer.press_at(1000.0, PointerButton::Left, Some(4), Some(rect));
+        let event = pointer.release_at_live(
+            1050.0,
+            PointerButton::Left,
+            Vec2::new(50.0, 50.0),
             Some(4),
-            Some(4)
-        ));
-        assert!(
-            front_release_should_click(Some(Click), true, Some(4), Some(4)),
-            "the trailing ClickEvent after a DoubleClick press is kept"
+            Some(rect),
         );
-        assert!(
-            !front_release_should_click(Some(Click), true, Some(9), Some(4)),
-            "a double press that hopped screens must not replay on the new element"
-        );
-        assert!(!front_release_should_click(Some(Up), false, Some(4), Some(4)));
-        assert!(!front_release_should_click(Some(Down), false, Some(4), Some(4)));
+        assert_eq!(event, Some(PointerEvent::Up));
+        assert!(!front_release_should_click(event));
+        assert!(!front_release_should_click(Some(PointerEvent::Down)));
+        assert!(!front_release_should_click(None));
     }
 
     /// c1151/c1153 — the press/release screen classification: the
@@ -6617,23 +6685,12 @@ mod tests {
     }
 }
 
-/// The EoW presence check for the debug spawn (any active segment).
-fn app_has_eow(app: &App) -> bool {
-    app.npcs
-        .iter()
-        .any(|n| n.kind.is_worm() && n.worm_id != 0 && n.hp > 0)
-        && app
-            .npcs
-            .iter()
-            .any(|n| n.kind == NpcKind::EaterOfWorldsHead && n.hp > 0)
-}
-
 #[cfg(test)]
 mod display_surface_tests {
     use super::*;
     use crate::ui::ingame_options::DisplayState;
 
-    /// `Main.SetDisplayMode` (`Main.cs:66374-66392`): fullscreen keeps the
+    /// `Main.SetDisplayMode` (`Main.cs:68117-68281`): fullscreen keeps the
     /// chosen internal backbuffer; windowed follows the client rect.
     #[test]
     fn fullscreen_uses_the_chosen_internal_resolution() {
@@ -6798,5 +6855,91 @@ mod display_surface_tests {
             before + 3,
             "other hits stay at one tick"
         );
+    }
+
+    /// c2107 — the release latches start armed (the C# per-update else-arm
+    /// arms them on the first key-up frame, `Main.cs:18678`/`:18702`/`:18730`/
+    /// `:18751`/`:18792`), so the first F7/F8/F10/F11 press after launch
+    /// toggles instead of being swallowed.
+    #[test]
+    fn c2107_f_key_latches_start_armed() {
+        let mut app = flow_app(None, vec![], vec![]);
+        assert!(app.release_ui && app.draw_release && app.net_release && app.frame_release);
+        app.diag_key(KeyCode::F11, true);
+        assert!(app.hide_ui, "the first F11 press after launch toggles");
+    }
+
+    /// c2108/c2109 — F7's Alt test reads the live `physical_keys`
+    /// (`Main.cs:18713` `keyState`), not the chat-pruned `keys`.
+    #[test]
+    fn c2108_f7_alt_reads_live_physical_keys() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.physical_keys.insert(KeyCode::AltLeft);
+        app.diag_key(KeyCode::F7, true);
+        assert_eq!(app.draw_diag, 0, "Alt branch leaves drawDiag alone");
+        app.physical_keys.remove(&KeyCode::AltLeft);
+        app.diag_key(KeyCode::F7, false);
+        app.diag_key(KeyCode::F7, true);
+        assert_eq!(app.draw_diag, 1, "plain F7 cycles drawDiag");
+    }
+
+    /// c2101 — a focus loss clears the legacy-menu `mouseLeft` mirror and the
+    /// UI drag latches (C# releases `MouseInfo` while unfocused,
+    /// `PlayerInput.cs:507-529`).
+    #[test]
+    fn c2101_focus_loss_clears_menu_and_ui_drag_latches() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut m = crate::menu::Menu::new(crate::settings::Settings::default(), String::new());
+        m.mouse_down = true;
+        app.menu = Some(m);
+        app.front_scroll_drag = Some(4.0);
+        app.achievements_scroll_drag = Some(4.0);
+        app.emote_scroll_drag = Some(4.0);
+        app.bestiary_ui.info_scroll_drag = Some(4.0);
+        app.ui_left_press = true;
+        app.ui_left_release = false;
+        app.focus_changed(false);
+        assert!(!app.menu.as_ref().unwrap().mouse_down);
+        assert_eq!(app.front_scroll_drag, None);
+        assert_eq!(app.achievements_scroll_drag, None);
+        assert_eq!(app.emote_scroll_drag, None);
+        assert_eq!(app.bestiary_ui.info_scroll_drag, None);
+        assert!(!app.ui_left_press && app.ui_left_release);
+    }
+
+    /// c2099/c2100 — the per-frame `GetInputText` held-Backspace machine
+    /// (`Main.cs:20369-20387`) repeats into the crafting search bar and the
+    /// legacy menu input pages (15-frame delay, then the trim).
+    #[test]
+    fn c2100_text_field_tick_repeats_held_backspace() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.window_focused = true;
+        crate::ui::crafting::set_search_text("abcdefghij");
+        crate::ui::crafting::set_search_focused(true);
+        app.physical_keys.insert(KeyCode::Backspace);
+        app.text_field_tick(); // press frame: the machine resets (count 15)
+        assert_eq!(crate::ui::crafting::search_text(), "abcdefghij");
+        for _ in 0..15 {
+            app.text_field_tick();
+        }
+        assert_eq!(crate::ui::crafting::search_text(), "abcdefghij");
+        app.text_field_tick();
+        assert_eq!(crate::ui::crafting::search_text(), "abcdefghi");
+        crate::ui::crafting::set_search_focused(false);
+        crate::ui::crafting::set_search_text("");
+
+        let mut m = crate::menu::Menu::new(crate::settings::Settings::default(), String::new());
+        m.page = crate::menu::Page::HostPassword;
+        m.server_password = "secret".into();
+        app.menu = Some(m);
+        app.text_backspace_repeat = Default::default();
+        app.text_backspace_old = false;
+        app.text_field_tick();
+        for _ in 0..15 {
+            app.text_field_tick();
+        }
+        assert_eq!(app.menu.as_ref().unwrap().server_password, "secret");
+        app.text_field_tick();
+        assert_eq!(app.menu.as_ref().unwrap().server_password, "secre");
     }
 }

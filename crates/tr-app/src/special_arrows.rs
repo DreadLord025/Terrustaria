@@ -664,11 +664,10 @@ fn phoenix_quivered(p: &Projectile) -> bool {
 /// `Player.frostBurn` (`ArmorSetBonuses.cs:271`), `Player.catalystBand`
 /// (`Player.cs:14711`) and `Player.accPoisonBarb` (`Player.cs:1226`, the
 /// Poison Barb 6165) are all ported fields; the live damage path fills
-/// `acc_poison_barb` + `catalyst_band` (a07-arrows-02-3); `frost_burn` is
-/// still passed as false by the live callers (`projectile.rs:34214-34225`
-/// spreads `..NONE`; the boxed walk at `:35502` calls the all-NONE wrapper)
-/// — F486 c2342 tracks that cross-file wiring against C# `:11456-11459`
-/// here so the arm below is ready.
+/// `acc_poison_barb` + `catalyst_band` + `frost_burn` are all wired by the
+/// live callers (`projectile.rs::damage_pve` and the boxed walk build the
+/// snapshot from `Main.player[owner]`; the 283 spread walk too) — the arm
+/// below is live against C# `:11456-11459`.
 /// `Projectile.noEnchantments` (`Projectile.cs:445`) has no port field, so
 /// the C#'s `!noEnchantments` gate stays open.
 #[derive(Clone, Copy, Default)]

@@ -1047,7 +1047,7 @@ mod tests {
         (0..6000).filter(|&i| pool.slot(i).active).count()
     }
 
-    /// `:24522-24540` - the Golden Shower trail: 3x dust-170 (inset 14,
+    /// `:24738-24763` - the Golden Shower trail: 3x dust-170 (inset 14,
     /// noGravity, x0.1 vel + 0.5xvel, position backed off vel/3*i), then the
     /// 1-in-8 sparkle (inset 16, scale 0.5, x0.25 vel + 0.5xvel). The gate
     /// returns 0 (taken): 3 NewDust (6 draws each) + 1 gate + 1 NewDust.
@@ -1079,7 +1079,7 @@ mod tests {
         assert_eq!(s.log[18], "range(0,8)");
     }
 
-    /// `:24575-24580` - the lava bounce: 4x dust-31 (scale 1.5, x0.6 vel,
+    /// `:24798-24804` - the lava bounce: 4x dust-31 (scale 1.5, x0.6 vel,
     /// Y -2). No gate draws.
     #[test]
     fn w4_f5_style12_lava_burst_spawns_four() {
@@ -1098,7 +1098,7 @@ mod tests {
         assert!((t.velocity.y - (0.0 * 0.6 - 2.0)).abs() < 1e-5);
     }
 
-    /// `:24601-24602` - the bounced puff: one dust-31 at centre, scale 0.8,
+    /// `:24824-24829` - the bounced puff: one dust-31 at centre, scale 0.8,
     /// x0.1 velocity.
     #[test]
     fn w4_f5_style12_bounced_puff_is_one_centre_dust() {
@@ -1119,7 +1119,7 @@ mod tests {
         assert!((t.position.y - cy).abs() < 5.0);
     }
 
-    /// `:25230-25244` - the 480 flame: first dust-75 unconditional (scale
+    /// `:25478-25498` - the 480 flame: first dust-75 unconditional (scale
     /// +Next(50)*0.01, Y -2), second 1-in-2 (scale +0.3+Next(50)*0.01, x0.1
     /// vel). Gate returns 0 (taken). Type 75 carries the NewDust per-type
     /// tweak (a 7th draw: velocity.y override, x0.3 vel.x, x0.7 scale).
@@ -1144,7 +1144,7 @@ mod tests {
         assert!(pool.slot(1).no_gravity);
     }
 
-    /// `:25257-25264` - the Greek Fire: 2-in-3 dust-6 Direct (gate != 0),
+    /// `:25511-25520` - the Greek Fire: 2-in-3 dust-6 Direct (gate != 0),
     /// scale +NextFloat*0.8+0.3, velocity +1xvel, Y -2. Type 6 carries the
     /// NewDust per-type tweak (a 7th draw).
     #[test]
@@ -1171,7 +1171,7 @@ mod tests {
         assert_eq!(s.log[0], "range(0,3)");
     }
 
-    /// `:25257` - the Greek Fire gate miss (Next(3) == 0) spawns nothing.
+    /// `:25511` - the Greek Fire gate miss (Next(3) == 0) spawns nothing.
     #[test]
     fn w4_f5_style14_greek_fire_misses_on_zero() {
         let w = world();
@@ -1185,7 +1185,7 @@ mod tests {
         assert_eq!(s.log.len(), 1, "only the gate draws");
     }
 
-    /// `:25471-25475` - the Demon Sickle trail: 2x dust-27 (noGravity).
+    /// `:25732-25736` - the Demon Sickle trail: 2x dust-27 (noGravity).
     /// Type 27 has no per-type tweak (6 draws each).
     #[test]
     fn w4_f5_style18_scythe_trail_spawns_two() {
@@ -1202,7 +1202,7 @@ mod tests {
         assert!(pool.slot(1).no_gravity);
     }
 
-    /// `:25576-25583` - the drill spark: 1-in-6 gate, the position offset
+    /// `:25838-25846` - the drill spark: 1-in-6 gate, the position offset
     /// Next(6,10) draws BEFORE NewDust, then the post-arms (X -4, noGravity,
     /// x0.2 vel, Y = -Next(7,13)*0.15). Type 31 has no tweak.
     #[test]
@@ -1227,7 +1227,7 @@ mod tests {
         assert_eq!(s.log[8], "range(7,13)");
     }
 
-    /// `:25576` - the drill spark gate miss (Next(6) != 0) spawns nothing.
+    /// `:25838` - the drill spark gate miss (Next(6) != 0) spawns nothing.
     #[test]
     fn w4_f5_style20_drill_spark_misses() {
         let w = world();
@@ -1241,7 +1241,7 @@ mod tests {
         assert_eq!(s.log.len(), 1);
     }
 
-    /// `:25594-25599` - the music note puff: 1-in-3 dust-27 (alpha 80,
+    /// `:25857-25863` - the music note puff: 1-in-3 dust-27 (alpha 80,
     /// noGravity, x0.2 vel).
     #[test]
     fn w4_f5_style21_note_puff_on_taken_gate() {
@@ -1262,7 +1262,7 @@ mod tests {
         assert!((t.velocity.x - 0.1).abs() < 1e-5);
     }
 
-    /// `:25665-25667` - the Ice Rod standing dust-67 (noGravity, x0.3 vel).
+    /// `:25930-25933` - the Ice Rod standing dust-67 (noGravity, x0.3 vel).
     #[test]
     fn w4_f5_style22_standing_is_one_dust67() {
         let w = world();
@@ -1281,7 +1281,7 @@ mod tests {
         assert!((t.velocity.x - 0.15).abs() < 1e-5);
     }
 
-    /// `:25672-25679` - the Ice Rod placement tick (ai[0] == -1): 10x dust-67
+    /// `:25940-25946` - the Ice Rod placement tick (ai[0] == -1): 10x dust-67
     /// burst (alpha 0, scale 1.1, noGravity, x1.3 vel).
     #[test]
     fn w4_f5_style22_placed_bursts_ten_on_minus_one() {
@@ -1300,7 +1300,7 @@ mod tests {
         assert!(t.no_gravity);
     }
 
-    /// `:25681-25685` - the Ice Rod placed puff (ai[0] != -1): 1-in-30
+    /// `:25948-25953` - the Ice Rod placed puff (ai[0] != -1): 1-in-30
     /// dust-67 (alpha 100, x0.2 vel). Gate returns 0 (taken).
     #[test]
     fn w4_f5_style22_placed_puff_on_thirtieth() {
@@ -1367,7 +1367,7 @@ mod tests {
         assert_eq!(s.log[0], "range(0,4)");
     }
 
-    /// `:25896-25928` - the Eye Fire (101 -> dust-75, 1-in-2 gate) launch
+    /// `:26165-26205` - the Eye Fire (101 -> dust-75, 1-in-2 gate) launch
     /// dust at num191 = 1.0. The Next(2) gate=0 (taken), NewDust (6+1 tweak),
     /// the Next(3) post-gate=1 (!= 0, taken: noGravity, x3 scale, x2 vel),
     /// the x1.5 scale (non-188), x1.2 vel, x1.0 ramp, +vel (75).
@@ -1392,7 +1392,7 @@ mod tests {
         assert_eq!(s.log[8], "range(0,3)");
     }
 
-    /// `:25896` - the Flames Trap (188 -> dust-6) always fires (num192 == 6,
+    /// `:26165` - the Flames Trap (188 -> dust-6) always fires (num192 == 6,
     /// no Next(2) gate). The post-gate Next(3)=0 with num192 != 75 means the
     /// noGravity branch is NOT taken (0 != 0 is false, and the 75 clause is
     /// false), so the dust keeps gravity.

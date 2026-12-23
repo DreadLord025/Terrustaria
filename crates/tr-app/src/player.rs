@@ -14,6 +14,7 @@ use tr_core::{TILE_PX, World};
 
 use crate::buffs::{BuffSlots, MAX_BUFFS};
 use crate::collision;
+use crate::recall_teleport::spawn_is_area_valid_spawn;
 use crate::dye;
 use crate::item::{INV, ItemSlot};
 use crate::luck::LuckState;
@@ -522,7 +523,9 @@ pub fn item_rotation_for_aim_xy(
     full_rotation: f32,
 ) -> f32 {
     let dir = if facing < 0 { -1.0 } else { 1.0 };
-    (aim_y * dir).atan2(aim_x * dir) - full_rotation
+    // `(float)Math.Atan2(aimY * direction, aimX * direction) - fullRotation`:
+    // the f32 products widened to double, the atan2 rounded once to f32.
+    ((aim_y * dir) as f64).atan2((aim_x * dir) as f64) as f32 - full_rotation
 }
 
 /// `Player.cs:47869/47876`: the shooting styles' `itemRotation` from the
@@ -2334,6 +2337,10 @@ pub struct Player {
     /// tile interaction (`:33607`), cleared while `releaseUseTile` holds
     /// (`:32241`). Read by the ShieldRaise `theGeneralCheck` (`:31822`).
     pub tile_interaction_happened: bool,
+    /// Tick seam: `update_player` arms this before the ItemCheck port runs;
+    /// `update_editing` consumes it for the Revolver block. Direct-call edit
+    /// rigs that do not run a player tick keep their edit-only contract.
+    pub(crate) item_check_tick_armed: bool,
     /// `Player.scope` (`Player.cs:2246`): the scoped-gun zoom latch —
     /// `ApplyEquipFunctional`'s `1300/1858/4005` arm sets it when the HELD
     /// item's `useAmmo` is the bullet family (`:14989-14999`:
@@ -4325,12 +4332,15 @@ pub struct Player {
     /// `UpdateLifeRegen` and `UpdateManaRegen`: when `chlorophyte_spore` is set
     /// and `Main.rand.Next(60) == 0`, a SporeCloud particle request at a point
     /// in the inflated `getRect()` (two `NextFloat` draws) with movement
-    /// `velocity * 0.5` clamped to length 5. `(position, movement)` queued here;
-    /// the render particle pool (`ParticleSystem_World_OverPlayers` /
-    /// `Spawn_Chlorophyte`, `ParticleOrchestrator.cs:3798-3813`, RNG-free) is
-    /// the documented particle-renderer skip (research/15); the world-sim
-    /// pass drains the request. c12963.
-    pub pending_spore_cloud: Option<(Vec2, Vec2)>,
+    /// `velocity * 0.5` clamped to length 5. audit-4 c13462: the C# rolls this
+    /// AFTER the UpdateLifeRegen shiny/crimson draws (`:19377`/`:19400-19411`),
+    /// so `update_survival_regen` queues the snapshot `(rect_x, rect_y,
+    /// rect_w, rect_h, movement)` and `roll_pending_spore_cloud` draws on the
+    /// `UpdatePlayers` stream in the world-sim drain. The render particle pool
+    /// (`ParticleSystem_World_OverPlayers` / `Spawn_Chlorophyte`,
+    /// `ParticleOrchestrator.cs:3798-3813`, RNG-free) is the documented
+    /// particle-renderer skip (research/15). c12963.
+    pub pending_spore_cloud: Option<(f32, f32, f32, f32, Vec2)>,
     /// W4-f32 — `PlayerSittingHelper.GetSittingTargetInfo`'s `IsAToilet`
     /// extra info (`GameContent/PlayerSittingHelper.cs:166-180`): the seat is a toilet
     /// (tile 497, or chair 15's frameY/40 == 1/20 styles). `sit_down`'s
@@ -6458,6 +6468,7 @@ impl Player {
             // true per tick (`Player.cs:18692-18693`).
             cursor_item_icon_enabled: false,
             tile_interaction_happened: false,
+            item_check_tick_armed: false,
             scope: false,
             // `Player.cs:814`'s all-zero field init + the reset's `[0] = 1`
             // (`:56092`): the ruler-line toggle starts off, the rest on.
@@ -8255,6 +8266,26 @@ impl Player {
     /// 38400`) — the caller owns `&World` (`try_dismount`).
     pub(crate) fn take_dismount_request(&mut self) -> bool {
         std::mem::take(&mut self.pending_dismount)
+    }
+
+    /// audit-4 c13462 — `Player.cs:26162-26177`: the deferred Chlorophyte
+    /// Spore roll (`Next(60) == 0`, then the two `NextVector2FromRectangle`
+    /// floats on a hit). Runs on the `UpdatePlayers` stream at the drain slot
+    /// AFTER the shiny (`:19377`) and crimson (`:19400-19411`) draws, as in
+    /// the C#. The spawned position is unused (RNG-free particle skip).
+    pub fn roll_pending_spore_cloud(&mut self, rng: &mut dyn tr_core::loot::DropRng) {
+        if let Some((rect_x, rect_y, rect_w, rect_h, _movement)) =
+            self.pending_spore_cloud.take()
+        {
+            if rng.next_range(0, 60) == 0 {
+                // Utils.NextVector2FromRectangle (`Utils.cs:1283-1286`):
+                // X + NextFloat() * Width, Y + NextFloat() * Height.
+                let _position = Vec2::new(
+                    rect_x + rng.next_float() * rect_w,
+                    rect_y + rng.next_float() * rect_h,
+                );
+            }
+        }
     }
 
     /// W4-f32: takes the TryToPoop drop request (`Player.cs:18938`) —
@@ -16043,17 +16074,17 @@ impl Player {
         // it (`:18839`), re-armed by the buff-164 arm (`:11906-11909`).
         self.wind_pushed = false;
         self.vortex_debuff = false;
-        // `Player.cs:18489` (`inferno = false`) and `:18776`
+        // `Player.cs:18590` (`inferno = false`) and `:18877`
         // (`defendedByPaladin = false`): the buff-116 / buff-43 arms below
         // re-grant per tick. `flameRingScale`/`flameRingRot` are NOT reset
         // (no ResetEffects writer exists — the halo animation persists).
         self.inferno = false;
         self.defended_by_paladin = false;
         // S1-P-i41 — the water-mount / Cursed flag clears of `ResetEffects`:
-        // `canFloatInWater = false` (`Player.cs:18332`), `accFlipper = false`
-        // (`:18361`), `noItems = false` / `cursed = false` (`:18687-18688`),
-        // `spikedBoots = 0` (`:18660`), `ignoreWater = false` /
-        // `lavaVision = false` (`:18756-18757`). The mount buff arm
+        // `canFloatInWater = false` (`Player.cs:18433`), `accFlipper = false`
+        // (`:18462`), `noItems = false` / `cursed = false` (`:18788-18789`),
+        // `spikedBoots = 0` (`:18761`), `ignoreWater = false` /
+        // `lavaVision = false` (`:18857-18858`). The mount buff arm
         // (`:9881-9913`) and the Cursed (23) debuff arm (`:11733-11734`)
         // re-grant them per tick.
         self.can_float_in_water = false;
@@ -16063,7 +16094,7 @@ impl Player {
         self.acc_diving_helm = false;
         self.no_items = false;
         self.cursed = false;
-        // `Player.cs:18557`: `empressBrooch = false`.
+        // `Player.cs:18556`: `empressBrooch = false`.
         self.empress_brooch = false;
         // `Player.cs:18533`: `selectedKite = -1` — the UpdateEquips scan
         // (`RefreshAutoKitingFromItemTypeAndSlot`, `:12843-12849`) re-pins
@@ -16084,15 +16115,15 @@ impl Player {
         // `Player.cs:18607` — `ResetEffects` clears `GoingDownWithGrapple` per
         // tick; `GrappleMovement` (`:22655-22658`) re-sets it only on a down pull.
         self.going_down_with_grapple = false;
-        // `Player.cs:18786`: justJumped clears at the tick head; the auto-jump
+        // `Player.cs:18887`: justJumped clears at the tick head; the auto-jump
         // flag re-derives per tick from the mount head-set (`Mount.cs:4797`).
         self.just_jumped = false;
         self.auto_jump = false;
-        // `Player.cs:18787-18788`: the jump-boost add and the safe-fall tiles
+        // `Player.cs:18888-18889`: the jump-boost add and the safe-fall tiles
         // clear per tick; the Amphibian Boots re-grant them below.
         self.jump_speed_boost = 0.0;
         self.extra_fall = 0;
-        // `Player.cs:18802-18804`: `ResetEffects` clears the Actuation Rod's
+        // `Player.cs:18903-18905`: `ResetEffects` clears the Actuation Rod's
         // lock ONLY while `releaseUseItem` rides. The port runs the clear at
         // the fixed-step seam (`world_sim/player.rs`, the `mine_released`
         // latch = the use button's release state), NOT unconditionally here:
@@ -16133,11 +16164,11 @@ impl Player {
         }
         self.blind = false;
         // The S1-E-7 wave-A potion flags' `ResetEffects` clears
-        // (`Player.cs:18457` fireWalk, `:18469-18476` lavaImmune/gills/
+        // (`Player.cs:18456` fireWalk, `:18468-18475` lavaImmune/gills/
         // slowFall/findTreasure/biomeSight/invis/nightVision/enemySpawns,
-        // `:18480` waterWalk, `:18482-18483` detectCreature/gravControl,
-        // `:18496` manaRegenBuff, `:18752` dazed, `:18795` bleed, `:18796`
-        // confused, `:18807` silence) — the buff arms below re-set them per tick.
+        // `:18479` waterWalk, `:18481-18482` detectCreature/gravControl,
+        // `:18495` manaRegenBuff, `:18751` dazed, `:18795` bleed, `:18796`
+        // confused, `:18806` silence) — the buff arms below re-set them per tick.
         self.lava_immune = false;
         self.fire_walk = false;
         // `:18713` — `lavaRose = false` in ResetEffects; the accessory
@@ -16149,21 +16180,21 @@ impl Player {
         // webbed immunity (a08-p32-1).
         self.no_knockback = false;
         // S1-C-12 wave D — the armor-set flag clears of `ResetEffects`
-        // (`Player.cs:18325` ashWoodBonus, `:18364` spaceGun, `:18458`
-        // shadowArmor, `:18686` frostBurn, `:18722` crimsonRegen, `:18730`
+        // (`Player.cs:18426` ashWoodBonus, `:18465` spaceGun, `:18559`
+        // shadowArmor, `:18787` frostBurn, `:18823` crimsonRegen, `:18831`
         // vampireBurningInSunlight): the `armor_sets.rs` seam re-grants
         // them per tick at the `UpdateArmorSets` position (`:25685`).
-        // `noKnockback`'s `:18356` clear rides the accessory-flag block
+        // `noKnockback`'s `:18457` clear rides the accessory-flag block
         // below (the shields share it).
         self.ash_wood_bonus = false;
         self.space_gun = false;
         self.shadow_armor = false;
         self.frost_burn = false;
-        // W4-f3 — `Player.cs:18428`: `shroomiteStealth = false`; the Shroomite
+        // W4-f3 — `Player.cs:18427`: `shroomiteStealth = false`; the Shroomite
         // triples re-grant it in the set-bonus match below.
         self.shroomite_stealth = false;
         // W4-e10 — `ResetEffects`' voice/armor/boot clears (`Player.cs:18451`
-        // boneArmor, `:18453` frostArmor, `:18456` vanityRocketBoots,
+        // boneArmor, `:18453` frostArmor, `:18455` vanityRocketBoots,
         // `:18792` wereWolf): the `ApplyArmorSoundAndDustChanges` seam and
         // the buff-28 / boot-visual arms re-grant them per tick. The
         // `voiceOverride` clear is `ResetVisibleAccessories` (`:31434`),
@@ -16195,16 +16226,16 @@ impl Player {
         // `Player.cs:18415`: `shimmering = false` — the absorbed state clears
         // every tick; the buff-353 arm (`buff_frame_wiring.rs`) re-arms it.
         self.shimmering = false;
-        // `Player.cs:18419` moonLordLegs / `:18460` frogLegJumpBoost.
+        // `Player.cs:18418` moonLordLegs / `:18459` frogLegJumpBoost.
         self.moon_lord_legs = false;
         self.frog_leg_jump_boost = false;
         self.voice_override = 0;
-        // `:18563`: `eyebrellaCloud = false` — the `UpdateEquips` Eyebrella arm
+        // `:18562`: `eyebrellaCloud = false` — the `UpdateEquips` Eyebrella arm
         // (`:13083-13087`) re-arms it per tick from the head/vanity-head slots
         // (g67 `356a1ac0` fold, research/134 R6).
         self.eyebrella_cloud = false;
         // S1-P-i10 — `ResetEffects`' on-hit accessory flag clears
-        // (`Player.cs:18710` catalystBand, `:18712` magmaStone): the
+        // (`Player.cs:18709` catalystBand, `:18711` magmaStone): the
         // `apply_equip_functional` arms (1322/1343/6178/6185) re-grant
         // them per tick from the worn slots.
         self.magma_stone = false;
@@ -16263,10 +16294,11 @@ impl Player {
         self.ranged_damage = 1.0;
         self.magic_damage = 1.0;
         self.minion_damage = 1.0;
-        // `ResetEffects`' Mana Sickness pair (`Player.cs:18592-18593`):
+        // `ResetEffects`' Mana Sickness pair (`Player.cs:18693-18694`):
         // `manaSick = false` (the buff-94 arm below re-arms per tick);
-        // `manaHeat = 1f` (no use-path writer exists — the star-pickup lane
-        // is unported, `potions.rs`'s tail note).
+        // `manaHeat = 1f` — live writers: `try_apply_mana_heat` on the star
+        // pickup (`world_sim/items.rs`) and the buff-396 arm
+        // (`buff_frame_wiring.rs:608` `p.mana_heat += e.mana_heat`; c13182).
         // c13210 — `Player.cs:24808-24840` reads the PREVIOUS tick's
         // `manaHeat` (ResetEffects clears it to 1f at `:18694` right below;
         // UpdateBuffs `:25747` re-adds the buff-396 bonus afterwards), so the
@@ -16337,7 +16369,7 @@ impl Player {
         self.scope = false;
         self.shimmer_immune = false;
         self.buff_life_regen = 0;
-        // `:18338`/`:18396-18399` — the ranged effective-damage components.
+        // `:18439`/`:18497-18500` — the ranged effective-damage components.
         self.ranged_mult_damage = 1.0;
         self.arrow_damage = 1.0;
         self.arrow_damage_additive_stack = 0.0;
@@ -16349,10 +16381,10 @@ impl Player {
         // `grant_summon_caps`) re-add per tick.
         self.max_minions = 1;
         self.max_turrets = 1;
-        // `ResetEffects`' whip rows (`Player.cs:18498-18499` whipRange/
-        // whipUseTime = 1f, `:18341` summonerWeaponSpeedBonus = 0f,
-        // `:18400-18401` cool/cobWhipBuff = false, `:18517-18518`
-        // maxTagEffects = 1 / tagEffectDuration = 1f, `:18519-18522` the four
+        // `ResetEffects`' whip rows (`Player.cs:18599-18600` whipRange/
+        // whipUseTime = 1f, `:18443` summonerWeaponSpeedBonus = 0f,
+        // `:18501-18502` cool/cobWhipBuff = false, `:18618-18619`
+        // maxTagEffects = 1 / tagEffectDuration = 1f, `:18620-18623` the four
         // whip accessory flags = false): the buff arms, the armor rows and
         // the accessory match below re-derive them per tick. The Snake Band
         // counters (`repeatWhipSwings`/`repeatWhipsResetCooldown`) are NOT
@@ -16370,7 +16402,7 @@ impl Player {
         // The 28 summon keep-alive flags (`:18620-18646`+`:18741`) — the
         // arms table is the single source of the flag set.
         self.clear_summon_flags();
-        // `ResetProjectileCaches` (`:18810`): the recount inputs zeroed;
+        // `ResetProjectileCaches` (`:18911`): the recount inputs zeroed;
         // `UpdateProjectileCaches` recounts them at the `:25565` seam (the
         // summon arms pass in `world_sim/player.rs`).
         self.reset_projectile_caches();
@@ -16387,12 +16419,12 @@ impl Player {
         // accessory rows below re-arm it from the live items each tick.
         self.magic_cuffs = false;
         // `ResetEffects`' `manaMagnet = false` / `lifeMagnet = false` /
-        // `treasureMagnet = false` (`Player.cs:18491-18493`): the magnet
+        // `treasureMagnet = false` (`Player.cs:18592-18594`): the magnet
         // accessories and buff 105 re-arm them per tick (S1-P-i52; the
         // treasure half lands with W4-f49).
         self.mana_magnet = false;
         self.life_magnet = false;
-        // `ResetEffects`' `treasureMagnet = false` (`Player.cs:18493`): the
+        // `ResetEffects`' `treasureMagnet = false` (`Player.cs:18594`): the
         // 5010/5126 grants re-arm it per tick (W4-g15 lane 5).
         self.treasure_magnet = false;
         // `ResetEffects`' `sporeSac = false` (`Player.cs:18554`): the Spore
@@ -16402,9 +16434,9 @@ impl Player {
         // is NOT reset here (`:42905-42910` owns it).
         self.volatile_gelatin = false;
         // `ResetEffects`' retaliate-family clears (S1-C-7 wave B):
-        // `strongBees = false` (`Player.cs:18322`), `honeyCombItem = null`
-        // (`:18386`), `starCloakItem` + the four overrides = null
-        // (`:18714-18718`). The accessory rows below re-arm per tick.
+        // `strongBees = false` (`Player.cs:18423`), `honeyCombItem = null`
+        // (`:18487`), `starCloakItem` + the four overrides = null
+        // (`:18815-18819`). The accessory rows below re-arm per tick.
         self.star_cloak = false;
         self.star_veil_override = false;
         self.bee_cloak_override = false;
@@ -16415,7 +16447,7 @@ impl Player {
         self.acc_poison_barb = false;
         self.acc_honeyed_barb = false;
         self.strong_bees = false;
-        // W4-f50 — `ResetEffects`' `panic = false` (`Player.cs:18616`): the
+        // W4-f50 — `ResetEffects`' `panic = false` (`Player.cs:18717`): the
         // Panic Necklace rows (1290/1578/6187) re-arm it per tick.
         self.panic = false;
         // W4-f50 — `ResetEffects`' Beetle/Solar orb clears (`Player.cs:18602-
@@ -16444,7 +16476,7 @@ impl Player {
         self.chisel_speed = false;
         self.melee_speed_bonus = 0.0;
         // W4-f34 — `ResetEffects`' `deadCellsPotionStation = false`
-        // (`Player.cs:18362`): the buff-366 arm below re-arms it per tick;
+        // (`Player.cs:18463`): the buff-366 arm below re-arms it per tick;
         // the `AddBuff` chain's 1.2× extension rule (`:5430-5433`) reads it.
         self.buffs.dead_cells_potion_station = false;
         // `ResetEffects`' `resistCold = false` (`Player.cs:18835`): the Warmth
@@ -16454,33 +16486,33 @@ impl Player {
         self.buffs.resist_cold = false;
         // (Resync keep-one: the summoner/whip attack-speed clears live in
         // the i24/i27 ResetEffects block above — `:18341`/`:18499`.)
-        // `ResetEffects`' attack-speed clears (`Player.cs:18531-18532`
-        // wallSpeed/tileSpeed = 1f, `:18710` autoReuseGlove = false,
-        // `:18431` stressBall = false) — the buff/equipment grants
+        // `ResetEffects`' attack-speed clears (`Player.cs:18632-18633`
+        // wallSpeed/tileSpeed = 1f, `:18811` autoReuseGlove = false,
+        // `:18532` stressBall = false) — the buff/equipment grants
         // below re-add them per tick, like the melee speed sum.
         self.tile_speed_bonus = 0.0;
         self.wall_speed_bonus = 0.0;
         self.auto_reuse_glove = false;
         self.stress_ball = false;
-        // `ResetEffects`' `statDefense = 0` (`Player.cs:18327`): the buff arms
+        // `ResetEffects`' `statDefense = 0` (`Player.cs:18428`): the buff arms
         // below and `GrantArmorBenefits` (`:13121`, the equipment pass at the
         // bottom of this block) re-add per tick. Before M3-EQUIP-5 the field
         // was assigned *outside* the tick (from `world_sim`), which silently
         // dropped every buff and prefix defense arm.
         self.stat_defense = 0;
-        // `:18334`: `manaCost = 1f` — the reductions re-apply below.
+        // `:18435`: `manaCost = 1f` — the reductions re-apply below.
         self.mana_cost = 1.0;
-        // `:18389`: `statManaMax2 = statManaMax` — the effective cap rebases
+        // `:18490`: `statManaMax2 = statManaMax` — the effective cap rebases
         // to the permanent one every tick, then the per-tick grants re-add —
         // the Arcane prefix 66's +20 (`GrantPrefixBenefits` `:13971-13974`),
         // the Magic Power buff's +20 (`:11890`) and the caster sets' rows.
         // Without the rebase the grants compound every tick and stick after
         // the item comes off. (ONE rebase — both sides carried it.)
         self.mana_max = self.mana_max_base;
-        // `:18720`: `pStone = false` — the Stone family's accessory rows
+        // `:18821`: `pStone = false` — the Stone family's accessory rows
         // (535/860/6185) re-arm below (`:15576`/`:15152`/`:14617`).
         self.p_stone = false;
-        // `:18721`: `manaFlower = false` — the flower accessories re-arm it
+        // `:18822`: `manaFlower = false` — the flower accessories re-arm it
         // in the equip pass; the ONE -0.08 row applies after the loop.
         // (`manaSick = false` `:18693` already ran at the damage-reset head
         // above — the i37 form, take-one.)
@@ -16502,8 +16534,8 @@ impl Player {
         // `:18323-18324`: the penetration reset.
         self.armor_penetration = 0;
         self.melee_armor_penetration = 0;
-        // `ResetEffects`' sentry-backpack clears (`Player.cs:18481`,
-        // `:18740`, `:18746-18752`): the accessory flag and the six DD2
+        // `ResetEffects`' sentry-backpack clears (`Player.cs:18582`,
+        // `:18841`, `:18746-18752`): the accessory flag and the six DD2
         // armor-set flags re-derive below (the accessory match and the
         // armor-set block); `ballistaPanic` re-derives in the buff loop.
         // The grab cooldown is NOT cleared here — it is a countdown
@@ -16514,7 +16546,7 @@ impl Player {
         // S1-P-i35 — `ResetEffects`' fishing clears (`Player.cs:18608-18614`):
         // the skill and the six accessory/potion flags re-derive in the buff
         // loop (121/122/123) and the equip grants below. The bobber override
-        // resets to -1 (`:18410`); `usedGummyWorm` is permanent (NOT cleared).
+        // resets to -1 (`:18511`); `usedGummyWorm` is permanent (NOT cleared).
         self.fishing_skill = 0;
         self.crate_potion = false;
         self.sonar_potion = false;
@@ -16522,10 +16554,10 @@ impl Player {
         self.acc_fishing_bobber = false;
         self.acc_fishing_line = false;
         self.acc_lava_fishing = false;
-        // W4-d10 — `ResetEffects`' yoyo clears (`Player.cs:18434-18439`):
+        // W4-d10 — `ResetEffects`' yoyo clears (`Player.cs:18535-18539`):
         // the equip grants below re-derive all five per tick (the bags'
         // kind roll re-rolls every tick the counterweight is unset). The
-        // `stringColor` sibling (`:18438`) is the item-table read, no
+        // `stringColor` sibling (`:18539`) is the item-table read, no
         // player field (the `yoyo_string` module's table).
         self.yoyo_glove = false;
         self.magic_string = false;
@@ -16534,7 +16566,7 @@ impl Player {
         self.yoyo_string = false;
         self.override_fishing_bobber = -1;
         // (Gate merge i35 ⨉ i41: the `canFloatInWater`/`noItems` clears run
-        // ONCE, in the i41 mount-flag block above — `Player.cs:18332`/`:18687`.)
+        // ONCE, in the i41 mount-flag block above — `Player.cs:18433`/`:18788`.)
         self.set_squire_t2 = false;
         self.set_squire_t3 = false;
         self.set_huntress_t2 = false;
@@ -16543,28 +16575,28 @@ impl Player {
         self.set_monk_t3 = false;
         self.set_apprentice_t2 = false;
         self.set_apprentice_t3 = false;
-        // S1-P-i27 — `ResetEffects`' `setStardust = false` (`Player.cs:18743`)
-        // and `setForbidden = false` (`:18745`): the armor-set block above
+        // S1-P-i27 — `ResetEffects`' `setStardust = false` (`Player.cs:18844`)
+        // and `setForbidden = false` (`:18846`): the armor-set block above
         // re-derives both per tick. W4-f3: the SAME line clears `setVortex`
         // (`setVortex = (setNebula = (setStardust = false))`); the Vortex
         // triple re-grants it in the set-bonus match. `vortexStealthActive`
         // is NOT cleared here — `UpdateArmorSets_Always_Vortex` (`:16317`)
         // owns that clear, gated on the freshly-derived `setVortex`.
         self.set_stardust = false;
-        // `:18743` — the SAME `setVortex = (setNebula = (setStardust = false))`
+        // `:18844` — the SAME `setVortex = (setNebula = (setStardust = false))`
         // chain: the clear MUST land before the armor-set match re-derives
         // `setVortex` (and before `UpdateArmorSets_Always_Vortex` reads it).
         self.set_vortex = false;
         self.set_forbidden = false;
         // C# `:17078` / `:18855`: `setForbiddenCooldownLocked = false`.
         self.set_forbidden_cooldown_locked = false;
-        // F4-16 — `ResetEffects`' `setChlorophyte = false` (`Player.cs:18744`);
+        // F4-16 — `ResetEffects`' `setChlorophyte = false` (`Player.cs:18845`);
         // the Chlorophyte set pass re-grants it (and buff 60) per tick.
         self.set_chlorophyte = false;
         // `ResetEffects`' `anglerSetSpawnReduction = false` (`Player.cs:18830`);
         // the Angler set pass re-grants it (`ArmorSetBonuses.cs:151`).
         self.angler_set_spawn_reduction = false;
-        // F4-13 — `ResetEffects`' `deadMansSweater = false` (`Player.cs:18318`);
+        // F4-13 — `ResetEffects`' `deadMansSweater = false` (`Player.cs:18419`);
         // the equip fold re-arms it from a worn Dead Man's Sweater (5007).
         self.dead_mans_sweater = false;
         // W4-d11 DOC-SWEEP — C# `:18844`: `setNebula = false` (the nebula tier
@@ -16582,20 +16614,20 @@ impl Player {
         // `apply_armor_set_bonuses`.
         // `:18764`: `lavaMax = 0` — the charm rows below re-add it.
         self.lava_max = 0;
-        // `:18659`: `dashType = 0` - the armor-set rows and the accessory
+        // `:18760`: `dashType = 0` - the armor-set rows and the accessory
         // granters (Tabi/EoC Shield/Master Ninja Gear) below re-arm it per
         // tick (ResetEffects runs before UpdateEquips, `:25672` < `:25814`).
         self.dash_type = 0;
-        // `:18376` + `:18726-18727`: the thorns flag clear.
+        // `:18477` + `:18827-18828`: the thorns flag clear.
         self.thorns = 0.0;
         self.cactus_thorns = false;
         self.turtle_thorns = false;
         // The dodge-family clears (`ResetEffects`): `shadowDodge = false`
-        // (`:18440`), `brainOfConfusionItem = null` (`:18617`),
-        // `blackBelt = false` / `mysticSashDodge = false` (`:18661-18662`),
-        // `longInvince = false` (`:18719`) — the fold's equipped/buff arms
+        // (`:18541`), `brainOfConfusionItem = null` (`:18718`),
+        // `blackBelt = false` / `mysticSashDodge = false` (`:18762-18763`),
+        // `longInvince = false` (`:18820`) — the fold's equipped/buff arms
         // below re-arm from the live sources. The brain's animation counter
-        // decays here like the C# (`:18794-18797`).
+        // decays here like the C# (`:18895-18898`).
         self.shadow_dodge = false;
         self.brain_of_confusion = false;
         self.black_belt = false;
@@ -16611,19 +16643,19 @@ impl Player {
         self.face_mask = -1;
         self.coat = -1;
         self.c_neck = 0;
-        // W4-d115 — `ResetEffects`' `onHitDodge = false` (`Player.cs:18443`):
+        // W4-d115 — `ResetEffects`' `onHitDodge = false` (`Player.cs:18544`):
         // the Hallowed set rows re-arm it in `apply_armor_set_bonuses`.
         self.on_hit_dodge = false;
-        // H6-5 — `ResetEffects`' `onHitPetal = false` (`Player.cs:18445`):
+        // H6-5 — `ResetEffects`' `onHitPetal = false` (`Player.cs:18546`):
         // the Orichalcum set rows re-arm it in `apply_armor_set_bonuses`.
-        // `petalTimer` is NOT reset (a cooldown, `:25457-25459` decays it).
+        // `petalTimer` is NOT reset (a cooldown, `:25638-25640` decays it).
         self.on_hit_petal = false;
-        // F4-S1 — `ResetEffects`' `onHitRegen = false` (`:18444`) and
-        // `onHitTitaniumStorm = false` (`:18447`): the Palladium/Titanium set
+        // F4-S1 — `ResetEffects`' `onHitRegen = false` (`:18545`) and
+        // `onHitTitaniumStorm = false` (`:18548`): the Palladium/Titanium set
         // rows re-arm them in `apply_armor_set_bonuses` (UpdateArmorSets).
         self.on_hit_regen = false;
         self.on_hit_titanium_storm = false;
-        // `:18616`: `panic = false` is f50-canonical (SHIELDS RETIRE
+        // `:18717`: `panic = false` is f50-canonical (SHIELDS RETIRE
         // keep-one, receipt 51eefdf84) — the clear rides f50's field.
         // `ResetEffects`' shield-slot clear: `hasRaisableShield = false`
         // (`:18712`) — the shield-slot rows and the held-4760 arm re-derive
@@ -16636,14 +16668,14 @@ impl Player {
             self.brain_of_confusion_dodge_animation_counter -= 1;
         }
         // W4-f20 F7 — the Harpy-charm family's ResetEffects clears
-        // (`Player.cs:18471-18472` accHarpyCharm/accSeraphNecklace,
-        // `:18609` hasPhoenixQuiver). The COOLDOWN persists (the C# does
+        // (`Player.cs:18572-18573` accHarpyCharm/accSeraphNecklace,
+        // `:18710` hasPhoenixQuiver). The COOLDOWN persists (the C# does
         // not reset it — `:28438` decrements it across ticks).
         self.acc_harpy_charm = false;
         self.acc_seraph_necklace = false;
         self.has_phoenix_quiver = false;
-        // The luck inputs ResetEffects owns (`Player.cs:18732` stinky,
-        // `:18812` equipmentBasedLuckBonus, `:18814` luckPotion): zeroed here,
+        // The luck inputs ResetEffects owns (`Player.cs:18833` stinky,
+        // `:18914` equipmentBasedLuckBonus, `:18915` luckPotion): zeroed here,
         // re-derived in the buff scan below (the potion/kite/stinky arms).
         self.luck_state.stinky = false;
         self.luck_state.equipment_based_luck_bonus = 0.0;
@@ -16651,7 +16683,7 @@ impl Player {
         // The `talkNPC = -1` raise is per-tick (`Player.cs:10353`); the
         // world-sim consumer clears the App latch after the tick.
         self.talk_npc_reset = false;
-        // `ResetEffects`' crit bases (`Player.cs:18640+`): the per-slot adds
+        // `ResetEffects`' crit bases (`Player.cs:18443-18445`): the per-slot adds
         // (the fed tiers, the accessory states) stack on top per tick.
         self.melee_crit = 4;
         self.ranged_crit = 4;
@@ -21390,6 +21422,133 @@ impl Player {
         }
     }
 
+    /// `Player.JumpMovement`'s three NPC stomp pre-blocks (`Player.cs:20678-20789`,
+    /// c13243): slime-mount wet contact (`40 * minionDamage`, hitSource 2430,
+    /// `immune[whoAmI] = 10`, collision immune 6, bounce `vy = -10`), Dead Cells
+    /// down-dash contact (`40 * minionDamage`, 5465, immune 10, collision immune
+    /// 6) and Golf Cart mount 17 contact (`40`, 4264, immune 12, collision immune
+    /// 12). Each scan hits the first eligible NPC overlapping the
+    /// `(0, height - 1)` 2px box inflated (12, 6); the hits ride
+    /// `pending_dash_strikes` to the world-sim drain (which applies the strike,
+    /// `nPC.immune[whoAmI]` and `GiveImmuneTimeForCollisionAttack`).
+    fn jump_movement_npc_stomps(&mut self, world: &World, npcs: &[Npc]) {
+        let rx = self.x as i32 - 12;
+        let ry = (self.y as i32 + self.height as i32 - 1) - 6;
+        let rw = self.width as i32 + 24;
+        let rh = 2 + 12;
+        let dont_hurt_critters = self.dont_hurt_critters;
+        let mut already: Vec<usize> = Vec::new();
+        for arm in 0..3u8 {
+            // Each arm re-tests `velocity.Y > 0` at its own C# position (the
+            // slime arm's `vy = -10` bounce skips the later scans).
+            let active = match arm {
+                0 => {
+                    self.mount.is_active()
+                        && self.mount.is_considered_a_slime_mount()
+                        && self.wet_slime == 0
+                        && self.vy > 0.0
+                }
+                1 => self.is_performing_jump_down_dash && self.vy > 0.0,
+                _ => {
+                    self.mount.is_active()
+                        && self.mount.kind() == 17
+                        && self.vy > 0.0
+                }
+            };
+            if !active {
+                continue;
+            }
+            for (i, npc) in npcs.iter().enumerate() {
+                if already.contains(&i) {
+                    continue;
+                }
+                let hostile_critter = npc
+                    .ai_style_override
+                    .unwrap_or_else(|| npc.kind.ai_style())
+                    == 3
+                    && crate::npc_ai3_speeds::TURN_CRITTERS.contains(&npc.kind.cs_id());
+                if npc.hp <= 0
+                    || npc.dont_take_damage
+                    || npc.friendly
+                    || npc.immune[0] > 0
+                    || (crate::projectile::COUNTS_AS_CRITTER.contains(&npc.kind.cs_id())
+                        && dont_hurt_critters
+                        && !hostile_critter)
+                {
+                    continue;
+                }
+                let (nw, nh) = npc.size();
+                let (nx, ny) = (npc.x as i32, npc.y as i32);
+                let (nw_i, nh_i) = (nw as i32, nh as i32);
+                if !(rx < nx + nw_i
+                    && rx + rw > nx
+                    && ry < ny + nh_i
+                    && ry + rh > ny
+                    && (npc.live_no_tile_collide
+                        || crate::projectile::can_hit(
+                            world,
+                            self.x,
+                            self.y,
+                            self.width,
+                            self.height,
+                            npc.x,
+                            npc.y,
+                            nw,
+                            nh,
+                        )))
+                {
+                    continue;
+                }
+                let base = if arm == 2 {
+                    40
+                } else {
+                    (40.0 * self.minion_damage) as i32
+                };
+                let mut dir = self.facing;
+                if self.vx < 0.0 {
+                    dir = -1;
+                }
+                if self.vx > 0.0 {
+                    dir = 1;
+                }
+                // `ApplyDamageToNPC` (`:20584-20592`): banner DamageDealt,
+                // armor penetration, defence fold (`crit: false`).
+                let banner_net = crate::banners::npc_banner_net_id(npc);
+                let dealt = match self.banner_buff_for_npc(banner_net) {
+                    Some((d, _)) => (base as f32 * d) as i32,
+                    None => base,
+                };
+                let n_def = npc.defense();
+                let pen = tr_core::damage::check_armor_penetration(
+                    self.get_armor_penetration(false),
+                    0.0,
+                    n_def,
+                    npc.buffs.has_buff(69),
+                    npc.buffs.has_buff(36),
+                    npc.buffs.has_buff(203),
+                );
+                let amount = tr_core::damage::strike_npc_damage(dealt + pen, n_def, false);
+                let (immune, collision_immune) = if arm == 2 { (12, 12) } else { (10, 6) };
+                self.pending_dash_strikes.push(DashNpcStrike {
+                    npc: i,
+                    amount,
+                    knockback: 5.0,
+                    crit: false,
+                    direction: dir,
+                    immune,
+                    collision_immune,
+                    solar_blast: None,
+                });
+                if arm == 0 {
+                    // `:20710`: the slime-mount stomp bounces the player up.
+                    self.vy = -10.0;
+                }
+                already.push(i);
+                break;
+            }
+        }
+    }
+
     /// `Player.cs:26229-26283`: the per-tick extra-jump maintenance. W4-f3:
     /// the `:26241-26244` rest arm covers the wall-cling too (`velocity.Y ==
     /// 0f || this.sliding` → `RefreshDoubleJumps`) — the C# reads the PREVIOUS
@@ -24675,8 +24834,12 @@ impl Player {
     /// force-clear rewrites tiles + rolls drops, so it queues as a pending
     /// request (`pending_force_clear`) — the drain runs it the same tick.
     pub fn shellphone_spawn(&mut self, world: &World) {
-        let (floor_x, floor_y) =
-            spawn_get_position_at_world_spawn(world, world.spawn_x, world.spawn_y);
+        // `:56895`: the C# ignores the `Spawn_GetPositionAtWorldSpawn` bool here.
+        let (floor_x, floor_y, _moved) = crate::recall_teleport::spawn_get_position_at_spawn(
+            world,
+            world.spawn_x,
+            world.spawn_y,
+        );
         // `:56895-56899` — the invalid area force-clears BEFORE the teleport.
         if !spawn_is_area_valid_spawn(world, floor_x, floor_y) {
             self.pending_force_clear = Some((floor_x, floor_y));
@@ -28940,11 +29103,11 @@ impl Player {
             if let Some(death) = update_life_regen(&mut self.regen, &in_, &mut self.hp) {
                 self.dot_death = Some(death);
             }
-            // W4-f32 — `UpdateLifeRegen`'s toilet arm (`Player.cs:19237-
-            // 19240`): `sitting.isSitting && details.IsAToilet` fires
-            // `TryToPoop` (`:18896-18940`). The tier ladder 207→206→26
-            // (`:18911-18922`), the `DelBuff` (`:18926`) and the
-            // `RollOnlyBadLuckExtreme(10)` stack boost all run here; the
+            // W4-f32 — `UpdateLifeRegen`'s toilet arm (`Player.cs:19341-
+            // 19344`): `sitting.isSitting && details.IsAToilet` fires
+            // `TryToPoop` (`:18997-19041`). The tier ladder 207→206→26
+            // (`:19012-19023`), the `DelBuff` (`:19027`) and the
+            // `RollOnlyBadLuckExtreme(10)` stack boost (`:19029`) all run here; the
             // 5395 spawn drains through `pending_poop` (the item pool is
             // the caller's). The `whoAmI == Main.myPlayer` gate always
             // holds (single player).
@@ -28961,7 +29124,7 @@ impl Player {
                     tipsy,
                     fed_tier,
                 ) {
-                    // `DelBuff(num3)` (`:18926`) — the C# removes the tier
+                    // `DelBuff(num3)` (`:19027`) — the C# removes the tier
                     // BEFORE the clamp/roll; the slot clear draws nothing,
                     // so the port folds it after the roll (same stream).
                     if let Some((_, slot)) = tier {
@@ -28983,27 +29146,31 @@ impl Player {
             // rect.Inflate(-2, -2); Main.rand.NextVector2FromRectangle(rect)`;
             // `velocity * 0.5` clamped by `SafeNormalize * 5` when longer than
             // 5; `RequestParticleSpawn(clientOnly: true, SporeCloud, ...)`.
+            // audit-4 c13462 — the C# rolls this AFTER the UpdateLifeRegen
+            // shiny/crimson draws (`:19377`/`:19400-19411`), so only the
+            // snapshot is queued here; `roll_pending_spore_cloud` draws on the
+            // `UpdatePlayers` stream in the world-sim drain at the C# slot.
             self.pending_spore_cloud = None;
-            if self.chlorophyte_spore && rng.next_range(0, 60) == 0 {
+            if self.chlorophyte_spore {
                 // getRect() = (int)position.X/Y, width, height; Inflate(-2,-2)
                 // moves the origin by +2 and shrinks each side by 4.
                 let rect_x = self.x as i32 + 2;
                 let rect_y = self.y as i32 + 2;
                 let rect_w = self.width as i32 - 4;
                 let rect_h = self.height as i32 - 4;
-                // Utils.NextVector2FromRectangle (`Utils.cs:1283-1286`):
-                // X + NextFloat() * Width, Y + NextFloat() * Height.
-                let position = Vec2::new(
-                    rect_x as f32 + rng.next_float() * rect_w as f32,
-                    rect_y as f32 + rng.next_float() * rect_h as f32,
-                );
                 let mut movement = Vec2::new(self.vx, self.vy) * 0.5;
                 if movement.length() > 5.0 {
                     let inv_len = 1.0 / movement.length();
                     movement *= inv_len;
                     movement *= 5.0;
                 }
-                self.pending_spore_cloud = Some((position, movement));
+                self.pending_spore_cloud = Some((
+                    rect_x as f32,
+                    rect_y as f32,
+                    rect_w as f32,
+                    rect_h as f32,
+                    movement,
+                ));
             }
             // `Player.cs:26178` — `soulDrain = 0` between `UpdateLifeRegen`
             // (`:26161`) and `UpdateManaRegen` (`:26179`): the Spirit Flame
@@ -31168,196 +31335,6 @@ pub fn find_closest_teleport_spot_no_space(world: &World, player: &mut Player) -
     best
 }
 
-/// `Player.Spawn_IsAreaValidSpawn` (`Player.cs:38289-38337`): the 3×3 area
-/// above the floor cell free of solids / liquid / pressure plates / hurting
-/// tiles. The `generatingSpawn` dual-dungeons arm (`:38330`) is unported.
-fn spawn_is_area_valid_spawn(world: &World, floor_x: i32, floor_y: i32) -> bool {
-    let good_world = world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
-    let dont_starve = world.seeds.contains(tr_core::seeds::SeedFlags::DONT_STARVE);
-    for i in floor_x - 1..floor_x + 2 {
-        for j in floor_y - 3..floor_y {
-            if !in_world(world, i, j, 5) {
-                continue;
-            }
-            let Some(tile) = world.tile(i, j) else { continue };
-            if j == floor_y - 1 {
-                if let Some(tile2) = world.tile(i, j + 1) {
-                    if tile2.active() {
-                        if tile2.kind == 135 {
-                            return false;
-                        }
-                        // `CanTileHurt(..., null)` — fire_walk = false.
-                        if crate::touch_damage::can_tile_hurt(tile2.kind, good_world, dont_starve, false)
-                        {
-                            return false;
-                        }
-                    }
-                }
-            }
-            if tile.active() && !tile.inactive() {
-                if tile.kind == 135 {
-                    return false;
-                }
-                if td::TILE_SOLID.has(tile.kind) && !td::TILE_SOLID_TOP.has(tile.kind) {
-                    return false;
-                }
-            }
-            if tile.liquid > 0 {
-                return false;
-            }
-        }
-    }
-    true
-}
-
-/// `Player.Spawn_ValidSpawnFloor` (`Player.cs:38244-38264`): a solid
-/// non-solid-top tile, a platform, or tile 380 — but never 379 or a plate.
-/// The C# reads `tile.nactive()` (active && !inActive, `Tile.cs:240-247`).
-fn spawn_valid_spawn_floor(world: &World, tx: i32, ty: i32) -> bool {
-    let Some(tile) = world.tile(tx, ty) else {
-        return false;
-    };
-    if tile.active() && tile.kind == 135 {
-        return false;
-    }
-    let nactive = tile.active() && !tile.inactive();
-    if nactive
-        && ((td::TILE_SOLID.has(tile.kind) && !td::TILE_SOLID_TOP.has(tile.kind))
-            || td::SET_PLATFORMS.has(tile.kind)
-            || tile.kind == 380)
-    {
-        return tile.kind != 379;
-    }
-    false
-}
-
-/// `Player.Spawn_DescendFromDefaultSpace_Inner` (`Player.cs:38179-38242`):
-/// the 50-row descent for a valid 3-wide floor, with the single-block
-/// fallback. Returns `(point, valid_space)`.
-fn spawn_descend_inner(world: &World, x: i32, y: i32, single_block_allowed: bool) -> ((i32, i32), bool) {
-    let mut x = x;
-    for i in 0..50 {
-        let mut flag = false;
-        let mut flag2 = false;
-        let mut flag3 = false;
-        let num = y + i;
-        let mut num2 = 0;
-        for j in -1..=1 {
-            let num3 = x + j + num2;
-            if !in_world(world, num3, num, 5) || world.tile(num3, num - 1).is_none() {
-                continue;
-            }
-            if let Some(tile) = world.tile(num3, num) {
-                if tile.active() && !tile.inactive() && tile.kind == 135 {
-                    return ((x, y), false);
-                }
-            }
-            if spawn_valid_spawn_floor(world, num3, num) && spawn_is_area_valid_spawn(world, num3, num) {
-                match j {
-                    -1 => flag = true,
-                    1 => flag3 = true,
-                    _ => flag2 = true,
-                }
-            }
-        }
-        if !flag2
-            && (single_block_allowed || flag)
-            && spawn_valid_spawn_floor(world, x - 2, num)
-            && spawn_is_area_valid_spawn(world, x - 1, num)
-        {
-            flag = true;
-            flag2 = true;
-            flag3 = false;
-            num2 -= 1;
-        } else if !flag2
-            && (single_block_allowed || flag3)
-            && spawn_valid_spawn_floor(world, x + 2, num)
-            && spawn_is_area_valid_spawn(world, x + 1, num)
-        {
-            flag = false;
-            flag2 = true;
-            flag3 = true;
-            num2 += 1;
-        }
-        if flag2 && (single_block_allowed || flag || flag3) {
-            x += num2;
-            return ((x, y + i), true);
-        }
-    }
-    ((x, y), false)
-}
-
-/// `Player.Spawn_DescendFromDefaultSpace` (`Player.cs:38166-38177`).
-fn spawn_descend_from_default_space(world: &World, x: i32, y: i32) -> (i32, i32) {
-    let (point, valid) = spawn_descend_inner(world, x, y, false);
-    if !valid {
-        let (point, _) = spawn_descend_inner(world, x, y, true);
-        return point;
-    }
-    point
-}
-
-/// `Player.Spawn_GetPositionAtSpawn` (`Player.cs:38071-38152`): the spawn
-/// floor search — the ±30-row up/down scan when the area is invalid, then
-/// the descent. Returns the floor cell.
-fn spawn_get_position_at_spawn(world: &World, spawn_x: i32, spawn_y: i32) -> (i32, i32) {
-    let mut num = spawn_x;
-    let mut num2 = spawn_y;
-    if !spawn_is_area_valid_spawn(world, num, num2) {
-        let mut flag2 = false;
-        for i in 0..30 {
-            if spawn_is_area_valid_spawn(world, num, num2 - i) {
-                num2 -= i;
-                flag2 = true;
-                break;
-            }
-            if spawn_is_area_valid_spawn(world, num - 1, num2 - i) {
-                num -= 1;
-                num2 -= i;
-                flag2 = true;
-                break;
-            }
-            if spawn_is_area_valid_spawn(world, num + 1, num2 - i) {
-                num += 1;
-                num2 -= i;
-                flag2 = true;
-                break;
-            }
-        }
-        if !flag2 {
-            for j in 0..30 {
-                if spawn_is_area_valid_spawn(world, num, num2 + j) {
-                    num2 += j;
-                    flag2 = true;
-                    break;
-                }
-                if spawn_is_area_valid_spawn(world, num - 1, num2 + j) {
-                    num -= 1;
-                    num2 += j;
-                    flag2 = true;
-                    break;
-                }
-                if spawn_is_area_valid_spawn(world, num + 1, num2 + j) {
-                    num += 1;
-                    num2 += j;
-                    flag2 = true;
-                    break;
-                }
-            }
-        }
-        if flag2 {
-            return spawn_descend_from_default_space(world, num, num2);
-        }
-        return (num, num2);
-    }
-    spawn_descend_from_default_space(world, num, num2)
-}
-
-/// `Player.Spawn_GetPositionAtWorldSpawn` (`Player.cs:38066-38069`).
-fn spawn_get_position_at_world_spawn(world: &World, spawn_x: i32, spawn_y: i32) -> (i32, i32) {
-    spawn_get_position_at_spawn(world, spawn_x, spawn_y)
-}
-
 /// `WorldGen.PlatformProperTopFrame` (`WorldGen.cs:70914-70926`): the
 /// `frameX / 18` column in the 0-7 / 12-16 ranges (or 25-26) is a proper
 /// platform top. App-side copy of the tr-core twin (`torch.rs`).
@@ -31379,10 +31356,22 @@ fn collides_filtered(
     solid_collision: bool,
     accept_platforms: bool,
 ) -> bool {
-    let x0 = (x / TILE_PX).floor() as i32;
-    let x1 = ((x + w - 0.01) / TILE_PX).floor() as i32;
-    let y0 = (y / TILE_PX).floor() as i32;
-    let y1 = ((y + h - 0.01) / TILE_PX).floor() as i32;
+    let mut x0 = (x / TILE_PX).floor() as i32;
+    let mut x1 = ((x + w - 0.01) / TILE_PX).floor() as i32;
+    let mut y0 = (y / TILE_PX).floor() as i32;
+    let mut y1 = ((y + h - 0.01) / TILE_PX).floor() as i32;
+    if solid_collision {
+        // `Collision.cs:2719-2722`: SolidCollision clamps the scan to
+        // `0..maxTilesX-1` / `0..maxTilesY-40` (exclusive), so the last tile
+        // column and the bottom 40 rows are never probed.
+        x0 = x0.max(0);
+        x1 = x1.min(world.width - 2);
+        y0 = y0.max(0);
+        y1 = y1.min(world.height - 41);
+    }
+    if x0 > x1 || y0 > y1 {
+        return false;
+    }
     for ty in y0..=y1 {
         for tx in x0..=x1 {
             let Some(t) = world.tile(tx, ty) else {
@@ -31656,18 +31645,28 @@ mod tests {
         assert_eq!(p.afk_counter, 0, "controlTorch zeroes");
         p.control_torch = false;
         // Movement zeroes even with no keys (`IsConsideredStandingStill`).
+        // Preset a non-zero counter and run a tick so the gate is exercised.
+        p.afk_counter = 5;
         p.vx = 1.0;
+        p.update(&w, PlayerInput::default());
         assert_eq!(p.afk_counter, 0, "|vx| >= 0.05 zeroes");
         // A swing zeroes (`itemAnimation != 0`) — unless a kite is held.
+        // Clear the velocity so the item term is the only zeroing cause.
         let mut swing = PlayerInput::default();
         swing.item_in_use = true;
+        p.vx = 0.0;
+        p.vy = 0.0;
+        p.afk_counter = 5;
         p.update(&w, swing);
         assert_eq!(p.afk_counter, 0, "the swing zeroes");
         p.held_item_kind = 4367; // a kite (`ItemID.cs:155`)
         p.vx = 0.0;
         p.vy = 0.0;
+        p.afk_counter = 0;
         for i in 1..=6 {
-            p.update(&w, PlayerInput::default());
+            // Swing input (`item_in_use`) so the kite exemption keeps the
+            // climb, not the `!item_in_use` arm.
+            p.update(&w, swing);
             assert_eq!(p.afk_counter, i, "the kite keeps the climb");
         }
     }
@@ -31680,6 +31679,7 @@ mod tests {
     /// still climbs on the zero pre-move velocity — a post-movement site
     /// would zero it), the 24-id kite set's identity with d16's
     /// `KITE_ITEMS` literal, and the two lanes' disjoint constants.
+    #[test]
     fn w4_d15_the_d16_afk_keep_one_pins() {
         let w = ground_world();
         let mut p = Player::spawn(&w);
@@ -33773,9 +33773,13 @@ mod tests {
 
     #[test]
     fn dot_death_survival_drain_records_the_reason() {
-        // DW-1.3 — Player.cs:19463-19491: a drain kill carries its reason out
+        // DW-1.3 - Player.cs:19463-19491: a drain kill carries its reason out
         // of UpdateLifeRegen; update_survival parks it on the player for the
         // death pipeline (the default generic attribution here = Burned, 8).
+        // Documented DELIBERATE DEVIATION (regen.rs, docs/ANALYSIS.md Phase 4):
+        // the C# loop keeps chunking 4+4+2 for hp=8 / lifeRegenCount=-1200 and
+        // ends with statLife == -2; the port clamps hp to 0 on the first
+        // crossing, so hp == 0 is NOT a C# parity assertion.
         let w = World::new("t".into(), 64, 800);
         let mut p = Player::spawn(&w);
         p.update_survival(&w, &mut tr_core::UnifiedRandom::default());
@@ -33903,8 +33907,8 @@ mod tests {
         assert!(!p.well_fed);
     }
 
-    /// W4-f12 gap 1 — Tipsy (25) completes in the inline arm (`Player.cs:
-    /// 11918-11930`): the flag, −4 defense, +2 melee crit, +10% melee
+    /// W4-f12 gap 1 - Tipsy (25) completes in the inline arm (`Player.cs:
+    /// 11993-12005`): the flag, -4 defense, +2 melee crit, +10% melee
     /// damage/speed; the Ale (3821) held adds +10% ranged damage +5 ranged
     /// crit. ONE application — the wiring's misc dispatch excludes 25.
     #[test]
@@ -34333,8 +34337,23 @@ mod tests {
         }
         assert!(p.confused);
         assert!(p.control_left && !p.control_right, "the swap");
-        assert!(!p.control_down, "the pre-swap up (unported) is false");
+        assert!(
+            !p.control_down,
+            "old controlUp (false) maps to controlDown (player.rs:15604-15607)"
+        );
         assert!(p.vx < 0.0, "runs left, vx {}", p.vx);
+        // `Player.cs:25176-25181` also remaps up/down: with right + up held,
+        // controlDown = old up (true) and controlUp = old left (false).
+        let mut q = Player::spawn(&w);
+        q.buffs.add_buff(31, 600);
+        let up_input = PlayerInput { right: true, up: true, ..PlayerInput::default() };
+        for _ in 0..30 {
+            q.update(&w, up_input);
+        }
+        assert!(q.confused);
+        assert!(q.control_left && !q.control_right, "the swap");
+        assert!(!q.control_up, "controlUp = old controlLeft (false)");
+        assert!(q.control_down, "controlDown = old controlUp (true)");
     }
 
     #[test]
@@ -34500,7 +34519,7 @@ mod tests {
         assert!((p.pick_speed_bonus - (pick0 + 0.2)).abs() < 1e-5);
         assert!((p.move_speed - (move0 + 0.2)).abs() < 1e-5);
         // The grant expires normally (192 is NOT in
-        // `TimeLeftDoesNotDecrease`, `BuffID.cs:47`).
+        // `TimeLeftDoesNotDecrease`, BuffID.cs:22).
         let slot = p.buffs.find_buff_index(192).unwrap();
         assert_eq!(p.buffs.buff_time[slot], 7199, "one tick decremented");
     }
@@ -34575,7 +34594,7 @@ mod tests {
     #[test]
     fn the_wet_statics_rebase_feeds_the_tick() {
         // The wiring: a water tick rebase-assigns the jump statics (the C#
-        // `Player.jumpHeight = 30` / `jumpSpeed = 6.01f`, `:24418-24424`) —
+        // `Player.jumpHeight = 30` / `jumpSpeed = 6.01f`, wet rebase `:24543-24616`) -
         // the values the jump section consumes.
         let mut w = ground_world();
         for y in 58..60 {
@@ -34599,7 +34618,7 @@ mod tests {
 
     #[test]
     fn the_wet_statics_rebase_assigns_the_per_liquid_arms() {
-        // `Player.cs:24418-24424` (water): 0.2/5 + the jump statics 30/6.01.
+        // `Player.cs:24543-24616` (water): 0.2/5 + the jump statics 30/6.01.
         let water = WetStaticsFlags {
             wet: true,
             ..Default::default()
@@ -35037,8 +35056,8 @@ mod tests {
     fn the_nurse_skips_protected_debuffs_in_both_gates() {
         // `BuffID.Sets.NurseCannotRemoveDebuff` (`BuffID.cs:52`): the
         // protected Potion Sickness 21 neither counts in the price
-        // (`Main.cs:40061-40064`, the `> 60` time gate too) nor clears at
-        // the heal (`:40147`); the unprotected Poisoned 20 does both.
+        // `Main.cs:41125-41132`, the `> 60` time gate too) nor clears at
+        // the heal (`:41202`); the unprotected Poisoned 20 does both.
         let w = World::new("t".into(), 64, 128);
         let mut p = Player::spawn(&w);
         p.buffs.add_buff(21, 3600); // protected
@@ -35058,8 +35077,8 @@ mod tests {
 
     #[test]
     fn the_nurse_price_ignores_young_debuffs() {
-        // `Main.cs:40062`: the cost counts only `buffTime > 60` slots; the
-        // removal (`:40147`) takes any `buffTime > 0`.
+        // `Main.cs:41128`: the cost counts only `buffTime > 60` slots; the
+        // removal (`:41202`) takes any `buffTime > 0`.
         let w = World::new("t".into(), 64, 128);
         let mut p = Player::spawn(&w);
         p.buffs.add_buff(20, 50); // under the 60-tick price gate
@@ -35090,9 +35109,9 @@ mod tests {
 
     #[test]
     fn w4_f12_final_cancel_every_debuff_refuses_and_the_60_151_guards() {
-        // The W4-f12 final debuff-refusal census (`Main.cs:43373`):
+        // The W4-f12 final debuff-refusal census (`Main.cs:44518`):
         // `!Main.debuff[b] && b != 60 && b != 151` gates the whole removal
-        // arm. The 76-id `Main.debuff` set (`Main.cs:8865-8940`,
+        // arm. The 76-id `Main.debuff` set (`Main.cs:9151-9226`,
         // script-diffed against `buffs.rs::DEBUFF_IDS` — zero missing,
         // zero extra) ALL refuse the right-click cancel, and the two
         // non-debuff guards 60 (Petrified) / 151 (Webbed) refuse too.
@@ -35149,7 +35168,7 @@ mod tests {
     }
 
     /// W4-g21 batch 2 host 58 — `Player.TogglePet`/`ToggleLight`
-    /// (`Player.cs:17342-17363`): the misc-page ticks flip `hideMisc` and clear
+    /// (`Player.cs:17443-17464`): the misc-page ticks flip `hideMisc` and clear
     /// the equipped buff on hide; the Fairy Bell's legacy 27 also clears 102/101.
     #[test]
     fn w4_g21_toggle_pet_and_light_flip_hide_and_clear_the_buff() {
@@ -37699,13 +37718,15 @@ mod tests {
         assert!((p.move_speed - 1.1).abs() < 1e-4, "master mode unlocks slot 9");
         p.buffs.master_mode = false;
         // A non-accessory kind in an accessory slot grants nothing (88 =
-        // the Mining Helmet, `headSlot` only). The generic defense loop
-        // still reads it - the slot-typed GrantArmorBenefits gate is a
-        // separate deviation, untouched here.
+        // the Mining Helmet, `headSlot` only, defense 2). `grant_armor_benefits`
+        // applies the slot-typed `UpdateEquips_CanItemGrantBenefits` gate
+        // (`Player.cs:12952-12973`/`:13005-13012`) at its loop head: slots
+        // 3..9 require `def.accessory`, so the defense loop skips it.
         p.equipped[9] = 0;
         p.equipped[3] = 88;
         p.update(&w, PlayerInput::default());
         assert!((p.move_speed - 1.0).abs() < 1e-4);
+        assert_eq!(p.stat_defense, 0, "the non-accessory grants no defense (`:13005`)");
     }
 
     #[test]
@@ -37774,9 +37795,9 @@ mod tests {
         p.voice_override = 5;
         assert_eq!(p.hurt_voice(false, false), Some(HurtVoice::Style("BellHurt", 0.0)));
         p.voice_override = 0;
-        // The mount arms (`:39030-39057`): Unicorn 52 → NPC_Hit_6,
-        // Velociraptor 54 → NPC_Hit_47, Goat 55 → NPC_Killed_4, Basilisk 61
-        // → NPC_Hit_5.
+        // The mount arms (`:39030-39057`): Wolf 52 → NPC_Hit_6,
+        // Velociraptor 54 → NPC_Hit_47, Rat 55 (Bat 56) → NPC_Killed_4,
+        // Pixie 61 → NPC_Hit_5.
         p.mount.set_mount(52, false);
         assert_eq!(p.hurt_voice(false, false), Some(HurtVoice::Npc(3, 6)));
         p.mount.set_mount(54, false);
@@ -38217,7 +38238,7 @@ mod tests {
         // must be in {877, 878, 879} AND `mount.Active`.
         let w = ground_world();
         let mut p = Player::spawn(&w);
-        assert!(p.set_mount(2, false), "the slime mount equips");
+        assert!(p.set_mount(2, false), "the pigron mount equips");
         for kind in [877u16, 878, 879] {
             p.hurt_cd = 0.0;
             p.immune = false;
@@ -43441,8 +43462,32 @@ mod tests {
                 left: true,
                 ..Default::default()
             };
-            a.update_with_grapple(&w, input, &[], false, false, false, None, &mut rng_a, &[], None, true);
-            b.update_with_grapple(&w, input, &[], false, false, false, None, &mut rng_b, &[], None, true);
+            a.update_with_grapple(
+                &w,
+                input,
+                &[],
+                false,
+                false,
+                false,
+                None,
+                &mut rng_a,
+                &[],
+                None,
+                true,
+            );
+            b.update_with_grapple(
+                &w,
+                input,
+                &[],
+                false,
+                false,
+                false,
+                None,
+                &mut rng_b,
+                &[],
+                None,
+                true,
+            );
             assert_eq!(a.pending_sparks, b.pending_sparks, "byte-equal queues");
             assert_eq!(a.pending_cart_sounds, b.pending_cart_sounds);
             assert_eq!(rng_a, rng_b, "identical stream positions");
@@ -52785,7 +52830,6 @@ mod audit3_f085_tests {
         p.vy = 3.0;
         p.on_ground = false;
         p.jump = 0;
-        p.jump_held = false;
         p.release_jump = true;
         p.update(
             &w,
@@ -53327,17 +53371,22 @@ mod audit3_f155_tests {
             calls: Vec::new(),
         };
         p.update_survival(&w, &mut rng);
-        assert_eq!(rng.calls, vec![(0, 60)], "Main.rand.Next(60)");
-        assert!(rng.floats.is_empty(), "NextVector2FromRectangle = two NextFloat");
-        let (pos, mv) = p.pending_spore_cloud.expect("the SporeCloud request");
+        assert!(
+            rng.calls.is_empty(),
+            "audit-4 c13462: the roll is deferred to the drain after shiny/crimson"
+        );
+        let (rx, ry, rw, rh, mv) = p.pending_spore_cloud.expect("the SporeCloud snapshot");
         // getRect() = (100, 200, 20, 42); Inflate(-2,-2) = (102, 202, 16, 38).
-        assert!((pos.x - 106.0).abs() < 1e-4, "pos.x = {}", pos.x);
-        assert!((pos.y - 230.5).abs() < 1e-4, "pos.y = {}", pos.y);
+        assert_eq!((rx, ry, rw, rh), (102.0, 202.0, 16.0, 38.0));
         assert!(
             (mv.x - 5.0).abs() < 1e-5 && mv.y.abs() < 1e-5,
             "velocity * 0.5 clamped to length 5: {mv:?}"
         );
-        // A non-zero roll draws no floats and queues nothing.
+        p.roll_pending_spore_cloud(&mut rng);
+        assert_eq!(rng.calls, vec![(0, 60)], "Main.rand.Next(60)");
+        assert!(rng.floats.is_empty(), "NextVector2FromRectangle = two NextFloat");
+        assert!(p.pending_spore_cloud.is_none(), "the roll consumes the snapshot");
+        // A non-zero roll draws no floats and keeps no request.
         let mut q = Player::spawn(&w);
         q.chlorophyte_spore = true;
         let mut rng2 = SporeRng {
@@ -53346,9 +53395,10 @@ mod audit3_f155_tests {
             calls: Vec::new(),
         };
         q.update_survival(&w, &mut rng2);
+        q.roll_pending_spore_cloud(&mut rng2);
         assert_eq!(rng2.calls, vec![(0, 60)]);
         assert!(q.pending_spore_cloud.is_none());
-        // The flag off short-circuits `&&`: no Next(60) draw.
+        // The flag off short-circuits `&&`: no snapshot and no Next(60) draw.
         let mut r = Player::spawn(&w);
         let mut rng3 = SporeRng {
             rolls: Vec::new(),
@@ -53356,7 +53406,9 @@ mod audit3_f155_tests {
             calls: Vec::new(),
         };
         r.update_survival(&w, &mut rng3);
+        r.roll_pending_spore_cloud(&mut rng3);
         assert!(rng3.calls.is_empty(), "chlorophyteSpore false draws nothing");
+        assert!(r.pending_spore_cloud.is_none());
     }
 
     /// c1367 — `Player.cs:23860-23867`: the `stairFall` reset tests the
@@ -54902,5 +54954,121 @@ mod audit3_f431_tests {
         let mut g4 = 0.4f32;
         assert!(r.flight_section(&mut g4, 10.0));
         assert_eq!(r.fall_start, 20, "Bat frame 3 is an active hover frame");
+    }
+}
+
+#[cfg(test)]
+mod audit4_p01707_tests {
+    use super::tests::ground_world;
+    use super::*;
+
+    /// c13245 — `Player.cs:20841-20848`: the wet && accFlipper `swimTime = 30`
+    /// (`flag4`) runs for EVERY entry to the unified jump gate, including a
+    /// grounded flipper jump (not only the airborne swim arm).
+    #[test]
+    fn audit4_p01707_grounded_wet_flipper_jump_arms_swim_time() {
+        let mut w = ground_world();
+        for x in 0..64 {
+            for y in 40..60 {
+                let i = w.index(x, y);
+                w.tiles[i].liquid = 255;
+            }
+        }
+        w.spawn_y = 44;
+        let mut p = Player::spawn(&w);
+        p.equipped[3] = 187; // the Flipper
+        for _ in 0..300 {
+            p.update(&w, PlayerInput::default());
+        }
+        assert!(p.wet && p.acc_flipper && p.vy == 0.0, "settled wet on the floor");
+        p.update(&w, PlayerInput { jump: true, ..Default::default() });
+        assert_eq!(p.swim_time, 29, "flag4 arms swimTime=30, then the frame tick");
+        assert_eq!(p.jump, 30, "the wet jump statics");
+    }
+
+    /// c13246-c13248 — `Player.cs:20808-20813`: `if (jump > 0)` is tested FIRST;
+    /// a grounded tick with a lingering boost only clears `jump` and does not
+    /// launch until the next tick.
+    #[test]
+    fn audit4_p01707_grounded_jump_boost_clears_without_jumping() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        for _ in 0..120 {
+            p.update(&w, PlayerInput::default());
+        }
+        assert!(p.vy == 0.0 && p.jump == 0);
+        p.jump = 5;
+        p.update(&w, PlayerInput { jump: true, ..Default::default() });
+        assert_eq!(p.jump, 0, "jump > 0 on a grounded tick only clears the counter");
+        assert!(p.on_ground, "no launch this tick");
+    }
+
+    /// c13242 — `releaseJump` (the jump gate's edge) is frozen on ticks where
+    /// `JumpMovement` is skipped (tongued / pulley / grapple): a key held
+    /// across the skip fires the ground jump on the first normal tick.
+    #[test]
+    fn audit4_p01707_jump_edge_frozen_on_skipped_ticks() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        for _ in 0..120 {
+            p.update(&w, PlayerInput::default());
+        }
+        let held = PlayerInput { jump: true, ..Default::default() };
+        p.tongued = true;
+        p.update(&w, held);
+        assert!(p.release_jump, "the release latch is frozen on a tongued tick");
+        p.tongued = false;
+        p.update(&w, held);
+        assert!(p.jump > 0, "the held key jumps on the first normal tick: {}", p.jump);
+    }
+
+    /// c13243 — `Player.cs:20678-20789`: the slime-mount wet-contact stomp
+    /// queues a `DashNpcStrike` (immune 10 / collision 6, kb 5) and bounces
+    /// `vy = -10`; Golf Cart mount 17 queues 40 damage with immune 12 /
+    /// collision 12.
+    #[test]
+    fn audit4_p01707_jump_movement_npc_stomps_queue_strikes() {
+        fn at_feet(p: &Player) -> Npc {
+            let mut n = Npc::new(crate::npc::NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
+            n.max_hp = 40;
+            n.hp = 40;
+            let (nw, nh) = n.size();
+            n.x = p.x + p.width * 0.5 - nw * 0.5;
+            n.y = p.y + p.height - 1.0 - nh * 0.5;
+            n
+        }
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        assert!(p.set_mount(3, false), "the slime mount row");
+        p.x = 100.0;
+        p.y = 100.0;
+        p.vy = 4.0;
+        p.wet_slime = 0;
+        let n = at_feet(&p);
+        p.jump_movement_npc_stomps(&w, &[n]);
+        let strikes = p.take_dash_strikes();
+        assert_eq!(strikes.len(), 1, "the slime wet-contact stomp queues one strike");
+        assert_eq!(strikes[0].immune, 10, "nPC.immune[whoAmI] = 10");
+        assert_eq!(
+            strikes[0].collision_immune, 6,
+            "GiveImmuneTimeForCollisionAttack(6)"
+        );
+        assert_eq!(strikes[0].knockback, 5.0);
+        assert!(
+            (p.vy + 10.0).abs() < 1e-6,
+            "the slime stomp bounces vy = -10: {}",
+            p.vy
+        );
+        assert!(p.set_mount(17, false), "the Golf Cart mount row");
+        p.vy = 4.0;
+        let n = at_feet(&p);
+        p.jump_movement_npc_stomps(&w, &[n]);
+        let strikes = p.take_dash_strikes();
+        assert_eq!(strikes.len(), 1, "the mount 17 contact stomp queues one strike");
+        assert_eq!(strikes[0].immune, 12, "nPC.immune[whoAmI] = 12");
+        assert_eq!(
+            strikes[0].collision_immune, 12,
+            "GiveImmuneTimeForCollisionAttack(12)"
+        );
     }
 }

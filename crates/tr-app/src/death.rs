@@ -739,10 +739,11 @@ pub fn death_text_key(death: DotDeath) -> (&'static str, u32) {
         // `"DeathText.Starved_" + (Main.rand.Next(3) + 1)`).
         DotDeath::Starved => ("DeathText.Starved", 3),
         // W4-g89f — the rod's chaos-state death (`Lang.cs:1126-1134`):
-        // ByOther(13) Teleport_1, ByOther(14/15) the gendered rows (the
-        // SAME en-US text; the port has no Male flag — ANALYSIS W4-g89f).
+        // ByOther(13) Teleport_1, ByOther(14/15) the gendered rows
+        // (`Male ? 14 : 15` — Player.cs:45998; ce21109).
         DotDeath::Teleport => ("DeathText.Teleport_1", 1),
         DotDeath::TeleportGendered => ("DeathText.Teleport_2_Male", 1),
+        DotDeath::TeleportGenderedFemale => ("DeathText.Teleport_2_Female", 1),
     }
 }
 

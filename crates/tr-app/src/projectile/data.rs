@@ -181,7 +181,7 @@ pub const JAVELIN: u16 = 507;
 /// sword's bouncing star: aiStyle 8 with its OWN kind-first bounce arm
 /// (`Projectile.cs:18206-18254`, the five-bounce chime ladder the d75
 /// part-4 owed gate serves), `penetrate = 5`, melee, local immunity 10
-/// (`:5732-5742`). S1-E-21h d75 part 5 — the row that arms the gate.
+/// (`:5769-5779`). S1-E-21h d75 part 5 — the row that arms the gate.
 pub const MEOWMERE: u16 = 502;
 /// `ProjectileID.Glowstick` (50) — the thrown light, aiStyle 14
 /// (`Projectile.cs:1326-1336`). S1-P-i42.
@@ -216,7 +216,7 @@ pub const RAINBOW_FLARE: u16 = 1010;
 pub const SHIMMER_FLARE: u16 = 1011;
 // W4-d2 — the aiStyle-11 light pets (`ProjectileID.cs:590/698/726/728`).
 /// `ProjectileID.ShadowOrb` (18) — the Shadow Orb light pet, aiStyle 11
-/// (`Projectile.cs:993-1007`).
+/// (`Projectile.cs:1008-1022`).
 pub const SHADOW_ORB: u16 = 18;
 /// `ProjectileID.BlueFairy` (72) — aiStyle 11 (`Projectile.cs:1522-1535`).
 pub const BLUE_FAIRY: u16 = 72;
@@ -229,7 +229,7 @@ pub const GREEN_FAIRY: u16 = 87;
 // 1100/1516`).
 /// `ProjectileID.Harpoon` (23) — aiStyle 13 (`Projectile.cs:1057-1068`).
 pub const HARPOON: u16 = 23;
-/// `ProjectileID.GolemFist` (262) — aiStyle 13 (`Projectile.cs:3463-3473`).
+/// `ProjectileID.GolemFist` (262) — aiStyle 13 (`Projectile.cs:3497-3507`).
 pub const GOLEM_FIST: u16 = 262;
 /// `ProjectileID.BoxingGlove` (271) — aiStyle 13 (`Projectile.cs:3567-3577`).
 pub const BOXING_GLOVE: u16 = 271;
@@ -2067,7 +2067,7 @@ pub const TENTACLE_SPIKE: u16 = 971;
 /// blade, aiStyle 113 (`Projectile.cs:9287-9296`, `hide = true`). W4-d12 F1.
 pub const BLOOD_BUTCHERER: u16 = 975;
 /// `ProjectileID.DeadCellsKillingDeckCard` (1024) — the Killing Deck's
-/// thrown card, aiStyle 113's three-state machine (`Projectile.cs:9693-9706`).
+/// thrown card, aiStyle 113's three-state machine (`Projectile.cs:9747-9760`).
 /// W4-d12 F1.
 pub const DEAD_CELLS_KILLING_DECK_CARD: u16 = 1024;
 /// `ProjectileID.NebulaArcanum` (617) — the Arcanum's homing bolt (aiStyle
@@ -2650,7 +2650,7 @@ pub struct ProjData {
     /// fireworks (`:2568`, S1-P-i16) and the 286 Exploding Bullet (`:3754`,
     /// S1-P-i18).
     pub applies_immunity_time_on_single_hits: bool,
-    /// `Projectile.glowMask` (`:332`, reset −1 `:780`) — the
+    /// `Projectile.glowMask` (`:332`, reset −1 `:795`) — the
     /// `TextureAssets.GlowMask` sheet the draw pass overlays
     /// (`Main.cs:34855-34942`); −1 = none. W4-g35: the `SetDefaults` slice
     /// [`set_defaults_glow_mask`] rides the data-carrying spawn.
@@ -2884,9 +2884,10 @@ pub fn flail_params(kind: u16) -> FlailParams {
         )
 }
 
-/// The per-kind `scale` ladder — `DefaultToYoyo` (`Projectile.cs:6028-6067`)
-/// plus the flail `SetDefaults` rows (`:1079`/`:1087`/`:1174`/`:2418`). Every
-/// other kind (and the unlisted yoyos/flails) keeps the stock 1f.
+/// The per-kind `scale` ladder — `DefaultToYoyo` (`Projectile.cs:10820-10827`;
+/// the `SetDefaults` yoyo arms `:6061-6110`) plus the flail `SetDefaults` rows
+/// (`:1094-1101`/`:1102-1109`/`:1203-1210`/`:2452-2459`). Every other kind
+/// (and the unlisted yoyos/flails) keeps the stock 1f.
 fn set_defaults_scale(kind: u16) -> f32 {
     match kind {
         547 => 1.1,
@@ -2947,7 +2948,7 @@ pub(crate) fn set_defaults_light(kind: u16) -> f32 {
         DUAL_HOOK_BLUE | DUAL_HOOK_RED => 0.4, // `:1546`
         RAINBOW_ROD_BULLET => 0.8,             // `:1600`
         ICE_BLOCK => 0.5,                      // `:1615`
-        EYE_LASER | PROBE_LASER => 0.75,       // `:1639` / `:1684`
+        EYE_LASER | PROBE_LASER => 0.75,       // `:1670` / `:1684`
         PURPLE_LASER => 0.75,                  // `:1709`
         CRYSTAL_STORM => 0.5,                  // `:1784`
         CURSED_FLAME_FRIENDLY => 0.8,          // `:1798`
@@ -3115,19 +3116,19 @@ pub(crate) fn set_defaults_no_enchantment_visuals(kind: u16) -> bool {
 }
 /// `TextureAssets.GlowMask` sheet index the projectile draw pass overlays
 /// (`Main.cs:34855-34942` — the `proj.glowMask != -1` gate). The C# has
-/// exactly 10 assignment sites (`Projectile.cs:4055`, `:4988-5035`,
-/// `:9432`, `:10019`/`:10035`); the stock is −1 (`:780`). The 986 plain
-/// bobber keeps −1 (the `:9430` gate starts at 987).
+/// exactly 10 assignment sites (`Projectile.cs:4089`, `:5024-5071`,
+/// `:9486`, `:10072`/`:10088`); the stock is −1 (`:795`). The 986 plain
+/// bobber keeps −1 (the `:9484` gate starts at 987).
 pub(crate) fn set_defaults_glow_mask(kind: u16) -> i16 {
     match kind {
-        312 => 257, // JackOLantern `:4055`
-        CHAINSAW_VORTEX => 2,      // `:4988`
-        DRILL_VORTEX => 3,         // `:4995`
-        CHAINSAW_NEBULA => 7,      // `:5002`
-        DRILL_NEBULA => 8,         // `:5009`
-        CHAINSAW_STARDUST => 179,  // `:5028`
-        DRILL_STARDUST => 180,     // `:5035`
-        // The glow bobbers `:9430-9434`: 318 + (type − 987).
+        312 => 257, // JackOLantern `:4089`
+        CHAINSAW_VORTEX => 2,      // `:5024`
+        DRILL_VORTEX => 3,         // `:5031`
+        CHAINSAW_NEBULA => 7,      // `:5038`
+        DRILL_NEBULA => 8,         // `:5045`
+        CHAINSAW_STARDUST => 179,  // `:5064`
+        DRILL_STARDUST => 180,     // `:5071`
+        // The glow bobbers `:9484-9488`: 318 + (type − 987).
         987 => 318,
         988 => 319,
         989 => 320,
@@ -3135,10 +3136,10 @@ pub(crate) fn set_defaults_glow_mask(kind: u16) -> i16 {
         991 => 322,
         992 => 323,
         993 => 324,
-        // The phaseblade/phasersaber boomerangs (`:10017-10020`/`:10033-36`).
+        // The phaseblade/phasersaber boomerangs (`:10070-10073`/`:10086-10089`).
         1101 => 372,
         1102 => 373,
-        _ => -1, // the `:780` reset stock
+        _ => -1, // the `:795` reset stock
     }
 }
 
@@ -3269,15 +3270,16 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // `Projectile.cs:828-836` — the shuriken (3): the 22x22 box, aiStyle 2,
             // `penetrate = 4`, the stock 3600 life and the stock `tileCollide`.
             SHURIKEN => (22.0, 22.0, 2, 4, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE),
-            // W4-d2 — the aiStyle-11 light pets. `Projectile.cs:993-1007` (the
-            // Shadow Orb 18): 32x32, aiStyle 11, friendly, `light = 0.9f`,
+            // W4-d2 — the aiStyle-11 light pets. `Projectile.cs:1008-1022` (the
+            // Shadow Orb 18): 32x32 pre-scale, aiStyle 11, friendly, `light = 0.9f`,
             // `alpha = 150`, `tileCollide = false`, `penetrate = -1`,
             // `timeLeft *= 5` (3600 → 18000), `ignoreWater`, `scale = 0.8f`,
-            // `netImportant`. The fairies below share everything but the box
-            // (18x18) and the alpha (the stock 0).
+            // `netImportant`. The post-scale tail (`:10727-10728`) stores
+            // `(int)(32 * 0.8f)` = 25x25. The fairies below share everything
+            // but the box (18x18 pre-scale) and the alpha (the stock 0).
             SHADOW_ORB => (
-                32.0,
-                32.0,
+                25.0,
+                25.0,
                 11,
                 -1,
                 TIME_LEFT_DEFAULT * 5,
@@ -3320,7 +3322,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 (true, 12, false, -1, 255, 1.0),
             ),
-            // `:3463-3473` — the Golem Fist (262): 30x30, penetrate −1,
+            // `:3497-3507` — the Golem Fist (262): 30x30, penetrate −1,
             // alpha 255, melee, extraUpdates 1.
             GOLEM_FIST => (
                 30.0,
@@ -3815,7 +3817,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 (false, -2, false, -1, 255, 1.0),
             ),
-            // `Projectile.cs:5732-5742` — the Meowmere star (502): 16x16,
+            // `Projectile.cs:5769-5779` — the Meowmere star (502): 16x16,
             // aiStyle 8, friendly (the pool's stock true), melee,
             // `penetrate = 5`, `usesLocalNPCImmunity = true` +
             // `localNPCHitCooldown = 10`. The stock `timeLeft = 3600`
@@ -3878,7 +3880,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             BLOOD_BUTCHERER => {
                 (16.0, 16.0, 113, -1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE)
             }
-            // W4-d12 F1 — `Projectile.cs:9693-9706` DeadCellsKillingDeckCard
+            // W4-d12 F1 — `Projectile.cs:9747-9760` DeadCellsKillingDeckCard
             // (1024): 16x16, aiStyle 113, friendly, magic, `penetrate = -1`,
             // `alpha = 255`, `drawLayer = 3` (draw-only — the F3 skip), the
             // local-immunity pair with cooldown −1 (one hit per NPC per
@@ -3934,7 +3936,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // `(int)(4 * 1.8f)` = 7x7 (`:10727-10728`).
             DESTROYER_LASER => (7.0, 7.0, 1, 3, 2700, 2, true, false, false,
                 (false, -2, false, -1, 255, 1.8)),
-            // `Projectile.cs:1966-1977` — the SnowBallHostile (109): 10x10
+            // `Projectile.cs:1997-2008` — the SnowBallHostile (109): 10x10
             // pre-scale, aiStyle 10, hostile, `penetrate = -1`, `scale = 0.9f`
             // (post-scale box `(int)(10 * 0.9f)` = 9x9, `:10727-10728`), the
             // stock 3600 life (the Balla's throw overrides it to 300,
@@ -3953,7 +3955,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 (false, -2, false, -1, 0, 0.9),
             ),
-            // `Projectile.cs:1978-1991` — the BulletSnowman (110): 4x4,
+            // `Projectile.cs:2009-2022` — the BulletSnowman (110): 4x4,
             // aiStyle 1, hostile, `penetrate = -1`, `alpha = 255`,
             // `scale = 1.2f`, `timeLeft = 600`, `extraUpdates = 1` (the
             // Gangsta's throw overrides the life to 300, `NPC.cs:29026`).
@@ -7588,9 +7590,9 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // `Projectile.cs:8173-8181` — the Release Doves (851): 4x4,
             // aiStyle 166, `penetrate = -1`, `timeLeft = 300`, netImportant.
             RELEASE_DOVES => (4.0, 4.0, 166, -1, 300, 0, true, false, false, RESET_STATE),
-            // `Projectile.cs:9013-9023` — the Star Cannon star (955): 18x18,
+            // `Projectile.cs:9067-9077` — the Star Cannon star (955): 18x18,
             // aiStyle 5, `penetrate = -1`, `alpha = 50`, ranged (`light = 1f`
-            // dropped).
+            // rides `set_defaults_light`).
             STAR_CANNON_STAR => (18.0, 18.0, 5, -1, TIME_LEFT_DEFAULT, 0, true, false, false, (false, -2, false, -1, 50, 1.0)),
             // W4-f48 — `Projectile.cs:7646-7658`: the five cloak stars
             // (723/724/725/726/1133) share ONE arm: 24x24, aiStyle 5,
@@ -7732,9 +7734,9 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             SLIME_SPEAR => (21.0, 21.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 90, 1.2)),
             // ---- The spear family's sub-shots (S1-P-i06). They ride their
             // own aiStyles (the `AI_019_Spears` spawns, `:45891-45936`).
-            // `:2198-2208` — the Mushroom Spear's spore (131): 22x22,
+            // `:2229-2239` — the Mushroom Spear's spore (131): 22x22,
             // aiStyle 30, `penetrate = 1`, `tileCollide = false`, melee,
-            // `light = 0.5f` (the light has no port consumer here). The
+            // `light = 0.5f` (rides `set_defaults_light`). The
             // aiStyle-30 default arm fades it (alpha += 4, kill at 255).
             MUSHROOM_SPORE => (22.0, 22.0, 30, 1, TIME_LEFT_DEFAULT, 0, false, false, false, RESET_STATE),
             // `Projectile.cs:3171-3184` — the Chlorophyte Partisan's spore
@@ -8439,7 +8441,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
         // keep the stock 0f and stay dark.
         light: set_defaults_light(kind),
         // The `SetDefaults` `glowMask` slice (W4-g35): the glow-sheet id the
-        // draw pass overlays (`Main.cs:34855-34942`); −1 = none (`:780`).
+        // draw pass overlays (`Main.cs:34855-34942`); −1 = none (`:795`).
         glow_mask: set_defaults_glow_mask(kind),
         // H1-3/H1-4 — the two melee-sword SetDefaults flags (`:406`/`:428`,
         // reset `:711`/`:716`). Per-kind constants: the port's fixed rows
@@ -9637,7 +9639,7 @@ pub const PROJ_PET: &[u16] = &[
 /// (`Player.cs:42778`, `LightPet[shoot] || projPet[shoot]`).
 pub const LIGHT_PET_PROJ: &[u16] = &[18, 500, 72, 87, 86, 211, 492, 650, 702, 891, 896, 895];
 
-/// `Player.ItemCheck_ApplyPetBuffs`' summon-staff rows (`Player.cs:53190-53281`):
+/// `Player.ItemCheck_ApplyPetBuffs`' summon-staff rows (`Player.cs:53755-54008`):
 /// the item types whose use grants `AddBuff(sItem.buffType, 3600)` at the
 /// use-start (`:42766`), the minion-buff PERSISTENCE mechanism — the 3600-tick
 /// grant is what the keep-alive arm's 18000 refresh then pins while the minion
@@ -9666,11 +9668,10 @@ pub const MINION_STAFF_PET_BUFF_ITEMS: &[u16] = &[
 /// `:53198-53233`, `:53242-53249`) — carry the SAME buffTime=0 ghost and
 /// their keep-alives are ALL ported (`buff_effects_misc.rs`'s pet table +
 /// `buff_effects_accessory.rs`), so they join the grant verbatim. TWO
-/// exclusions: 603 (the Carrot — the `:53093` arm gates on
-/// `Main.runningCollectorsEdition`, a flag the port does not carry; the
-/// non-CE default false keeps the arm dead) and 425 (the Fairy Bell —
-/// the `:53121-53145` `Next(3)` 27/101/102 buff pick is d2's light-pets
-/// lane, a different arm shape). The g10 town pets do NOT consume this
+/// exclusions: 603 (the Carrot — the `:53757-53760` CE-gated arm lives in the
+/// editing.rs use path behind `TR_CE`) and 425 (the Fairy Bell — the use
+/// path's dedicated `:53785-53809` `Next(3)` 27/101/102 arm). The g10 town
+/// pets do NOT consume this
 /// table: the licenses 4829/4830/4910 ride `ItemCheck_UsePetLicenses`
 /// (`Player.cs:45352-45366` → `NPC.UnlockOrExchangePet` `NPC.cs:80894-
 /// 80918`), no buff, no projectile. The d43 pal reward staves 5663/5664/
@@ -10466,8 +10467,8 @@ mod tests {
 
     #[test]
     fn w4_g35_the_glow_mask_slice_matches_the_set_defaults_census() {
-        // The 10 C# assignment sites (Projectile.cs:4055, :4988-5035,
-        // :9432, :10019/:10035) + the −1 reset stock (:780).
+        // The 10 C# assignment sites (Projectile.cs:4089, :5024-5071,
+        // :9486, :10072/:10088) + the −1 reset stock (:795).
         assert_eq!(set_defaults_glow_mask(312), 257); // JackOLantern
         assert_eq!(set_defaults_glow_mask(CHAINSAW_VORTEX), 2);
         assert_eq!(set_defaults_glow_mask(DRILL_VORTEX), 3);
@@ -10709,7 +10710,7 @@ mod tests {
         let summon = proj_data(SNAPPING_STONE_SUMMON_EFFECT).unwrap();
         assert!(!summon.melee && !summon.ranged && !summon.magic, "(:10624-10635) sets none");
     }
-    /// S1-E-21h d75 part 5 — the 502 Meowmere row (`Projectile.cs:5732-5742`):
+    /// S1-E-21h d75 part 5 — the 502 Meowmere row (`Projectile.cs:5769-5779`):
     /// the verbatim `SetDefaults` arm — 16x16, aiStyle 8, `penetrate = 5`,
     /// melee, local immunity 10; everything else keeps the stock reset.
     #[test]
@@ -11610,6 +11611,8 @@ mod tests {
             // c17354 — the fairy light pets 72/86/87 (`:1552-1565`/`:1705-1732`,
             // 18x18, scale 0.8) and c17355 — the Boxing Glove 271
             // (`:3601-3611`, 20x20, scale 1.2).
+            // c17350-c17353 — the Shadow Orb 18 (`:1008-1022`, 32x32, 0.8).
+            (SHADOW_ORB, 32.0, 32.0, 0.8, 25.0),
             (BLUE_FAIRY, 18.0, 18.0, 0.8, 14.0),
             (PINK_FAIRY, 18.0, 18.0, 0.8, 14.0),
             (GREEN_FAIRY, 18.0, 18.0, 0.8, 14.0),

@@ -1,20 +1,20 @@
 //! S1-D-3 (aiStyle-53) — Plantera's Tentacle, `NPC.AI`'s
-//! `else if (this.aiStyle == 53)` block (`NPC.cs:32241-32369`), ported 1:1
+//! `else if (this.aiStyle == 53)` block (`NPC.cs:32522-32652`), ported 1:1
 //! as a PURE velocity machine (code-only mode: no compiler/tests were run
 //! on this branch; the witness tests below are written, not executed).
 //!
 //! Family identity, verified from the C# (NOT the projectile sentries —
 //! `Projectile.cs`'s aiStyle 53 `AI_053_FrostHydra` is a different family,
 //! landed with S1-D-4b-2): NPC aiStyle 53 has exactly ONE member,
-//! `NPCID.PlanterasTentacle` (264) (`ID/NPCID.cs:11205`), the only
-//! `this.aiStyle = 53;` row in `SetDefaults` (`NPC.cs:12410-12422`: 24×24,
+//! `NPCID.PlanterasTentacle` (264) (`ID/NPCID.cs:11599`), the only
+//! `this.aiStyle = 53;` row in `SetDefaults` (`NPC.cs:12450-12462`: 24×24,
 //! damage 60, defense 20, lifeMax 1000, `noGravity` + `noTileCollide`,
 //! HitSound NPCHit1 / DeathSound NPCDeath1, stock knockBackResist).
 //! There is no `AI_053_*` method in `NPC.cs` — the arm is inline in `AI()`.
 //! The tentacles spawn from Plantera's own aiStyle-51 arm
-//! (`NPC.NewNPC(..., 264, base.whoAmI)`, `NPC.cs:31993`/`:32003`/`:32022`);
+//! (`NPC.NewNPC(..., 264, base.whoAmI)`, `NPC.cs:32270`/`:32280`/`:32299`);
 //! the expert hook-linked batch writes `ai[3] = hookSlot + 1`
-//! (`:32004`), which this arm reads at `:32261-32264`.
+//! (`:32281`), which this arm reads at `:32541-32545`.
 //!
 //! The port has no `NpcKind::PlanterasTentacle` yet (Plantera herself runs
 //! the aiStyle-51 v1 stand-in, `npc.rs::update_plantera`), so this module
@@ -38,16 +38,16 @@
 //! folds below).
 //! It does NOT integrate position: the C# arm ends before
 //! `UpdateCollision`; with `noGravity` + `noTileCollide` the generic pass
-//! integrates straight through everything. `TargetClosest()` (`:32276`)
-//! rides `npc_target::target_closest` UNMODIFIED: the `:77756-77760`
+//! integrates straight through everything. `TargetClosest()` (`:32557`)
+//! rides `npc_target::target_closest` UNMODIFIED: the `:78712-78716`
 //! `directionY` centre compare also runs for style 53; only the
-//! `:77761-77768` fighter override (bottom edges) is style-3-only.
+//! `:78717-78724` fighter override (bottom edges) is style-3-only.
 //!
 //! Documented folds (all cited):
 //! * `Main.netMode != 1` → true (the port is single-player) — the rearm
-//!   timer block (`:32265-32275`) always runs; the ftw reflect draw's
+//!   timer block (`:32546-32556`) always runs; the ftw reflect draw's
 //!   `netMode` is absent (the draw is unconditional under `getGoodWorld`).
-//! * `StrikeNPCNoInteraction(9999, 0f, 0)` (`:32256`, the orphan strike)
+//! * `StrikeNPCNoInteraction(9999, 0f, 0)` (`:32537`, the orphan strike)
 //!   → an [`Ai53Effects::orphan_strike`] request. The C# path is
 //!   `StrikeNPC(9999, 0, 0, crit: false, fromNet: false, owner: 255)`
 //!   (`NPC.cs:81184-81187`): `flag = Damage >= 9999 && owner == 255`
@@ -76,7 +76,7 @@
 //!   is `getGoodWorld` alone) and [`Ai53Effects::reflects_projectiles`]
 //!   mirrors the write for the pure-seam tests. A non-ftw tick leaves the
 //!   field untouched, matching the C# `if (Main.getGoodWorld)` outer gate.
-//! * `this.active = false` (`:32296-32300`, the anchor-lost deactivation) →
+//! * `this.active = false` (`:32578-32582`, the anchor-lost deactivation) →
 //!   `Npc::encourage_despawn(0)` — `despawn_timer = 0`, the silent
 //!   `despawn_expired` retain cull (`world_sim/npcs.rs:11217-11242`: no
 //!   DeathSound, gore, loot or banner), the `npc.rs:13177-13180`
@@ -91,11 +91,11 @@
 //!    return (`:32535-32540`): an orphan tentacle on a getGood world
 //!    still consumes one draw on its death tick. The draw happens on both
 //!    branches of `== 0` (the roll then writes `npc.reflects_projectiles`).
-//! 2. the rearm triple (`:32270-32272`), only when `localAI[0]` counts
+//! 2. the rearm triple (`:32551-32553`), only when `localAI[0]` counts
 //!    down to `<= 0`: `Next(120, 480)` (the timer), then
 //!    `Next(-100, 101)` (ai[0]), then `Next(-100, 101)` (ai[1]) — in
 //!    that order, and drawn BEFORE the anchor-active check
-//!    (`:32296-32300`): a tentacle whose anchor died still re-arms (and
+//!    (`:32578-32582`): a tentacle whose anchor died still re-arms (and
 //!    draws) on the tick it deactivates.
 //! Nothing else draws: the steering, the caps and the rotation tail are
 //! pure maths. `UnifiedRandom` (`tr_core::unified_random`) is the exact
@@ -110,8 +110,8 @@ use crate::npc_target::{target_closest, TargetCandidate};
 use tr_core::unified_random::UnifiedRandom;
 use tr_core::World;
 
-/// `NPCID.PlanterasTentacle` (`ID/NPCID.cs:11205`) — the family's one
-/// member (`SetDefaults`, `NPC.cs:12410-12422`).
+/// `NPCID.PlanterasTentacle` (`ID/NPCID.cs:11599`) — the family's one
+/// member (`SetDefaults`, `NPC.cs:12450-12462`).
 pub const PLANTERAS_TENTACLE: i32 = 264;
 
 /// One `Main.npc[slot]` as the arm reads it. The C# reads two slots:
@@ -120,18 +120,18 @@ pub const PLANTERAS_TENTACLE: i32 = 264;
 /// resolves both slots and hands the arm their live state.
 #[derive(Clone, Copy, Debug)]
 pub struct Ai53NpcView {
-    /// `Main.npc[slot].active` (`:32296`). The port's liveness is
+    /// `Main.npc[slot].active` (`:32578`). The port's liveness is
     /// `hp > 0` (`npc.rs::can_be_chased_by`'s convention).
     pub active: bool,
-    /// `position` (`:32301-32302`).
+    /// `position` (`:32583-32584`).
     pub x: f32,
     pub y: f32,
     /// `width`/`height` — the anchor centre is `position + (width / 2)`
-    /// with the C#'s INTEGER division (`:32301-32302`, `(float)(... / 2)`
+    /// with the C#'s INTEGER division (`:32583-32584`, `(float)(... / 2)`
     /// casts an int quotient; odd widths lose the half pixel).
     pub width: i32,
     pub height: i32,
-    /// `life`/`lifeMax` — read on `NPC.plantBoss` ONLY (`:32279-32289`),
+    /// `life`/`lifeMax` — read on `NPC.plantBoss` ONLY (`:32560-32573`),
     /// never on the hook anchor.
     pub life: i32,
     pub life_max: i32,
@@ -154,28 +154,28 @@ pub struct Ai53Ctx<'a> {
     /// retained dead slot's inactive view — clearing only when the slot is
     /// released.
     pub plant_boss: i32,
-    /// `Main.npc[NPC.plantBoss]` — the hp-band reads (`:32279-32289`).
+    /// `Main.npc[NPC.plantBoss]` — the hp-band reads (`:32560-32573`).
     /// `None` when `plant_boss < 0` (the arm returns before reading it);
     /// a `None` with `plant_boss >= 0` is treated as the C# inactive
     /// stock slot (life 0 / lifeMax 0), never a panic.
     pub boss: Option<Ai53NpcView>,
-    /// `Main.npc[num790]` (`:32260-32264`, `:32296-32302`) — the anchor:
+    /// `Main.npc[num790]` (`:32541-32545`, `:32578-32584`) — the anchor:
     /// the boss, or `ai[3] - 1` when `ai[3] > 0` (the expert hook link,
-    /// written by Plantera's spawn batch `:32004`). `None` models a slot
+    /// written by Plantera's spawn batch `:32281`). `None` models a slot
     /// the port does not hold; the C# array always has 200 slots, so an
     /// out-of-range `ai[3]` reads an INACTIVE stock NPC — the caller
     /// passes `Some(inactive view)` for that, not `None`, when the slot
     /// exists but is empty. `None` is treated as inactive (the same
     /// `!active` death).
     pub anchor: Option<Ai53NpcView>,
-    /// `Main.expertMode` (`:32287-32291`).
+    /// `Main.expertMode` (`:32568-32573`).
     pub expert_mode: bool,
-    /// `Main.getGoodWorld` (`:32243-32253`, `:32292-32295`) — ORed with the
+    /// `Main.getGoodWorld` (`:32524-32534`, `:32574-32577`) — ORed with the
     /// world's `FOR_THE_WORTHY` seed by [`good_world_flag`], so a caller that
     /// leaves it false on an FTW world still matches the C#.
     pub get_good_world: bool,
     /// `Main.EverLastingTicker` for the `targetSetFrame` stamp
-    /// (`NPC.cs:77780`) — 0 until the ticker is plumbed (the S1-D-3p
+    /// (`NPC.cs:78736`) — 0 until the ticker is plumbed (the S1-D-3p
     /// precedent).
     pub ticker: u64,
 }
@@ -184,7 +184,7 @@ pub struct Ai53Ctx<'a> {
 #[derive(Default, Debug, PartialEq)]
 pub struct Ai53Effects {
     /// The orphan strike `StrikeNPCNoInteraction(9999, 0f, 0)`
-    /// (`:32256`): `(damage, knockBack, hitDirection)`, verbatim. The
+    /// (`:32537`): `(damage, knockBack, hitDirection)`, verbatim. The
     /// arm also sets `npc.hp = 0` (the 9999 instant kill — a REAL death,
     /// unlike the anchor-lost deactivation) so the pure step is
     /// self-contained; the wiring may route the strike through the real
@@ -200,7 +200,7 @@ pub struct Ai53Effects {
 }
 
 /// The anchor centre — `Main.npc[num790].position + (width / 2, height / 2)`
-/// (`NPC.cs:32301-32303`). The halves are INTEGER divisions cast to
+/// (`NPC.cs:32583-32585`). The halves are INTEGER divisions cast to
 /// float, exactly like the C# (`(float)(Main.npc[num790].width / 2)` —
 /// `width` is `int`, so `width / 2` truncates BEFORE the cast).
 fn anchor_center(anchor: &Ai53NpcView) -> (f32, f32) {
@@ -220,8 +220,8 @@ fn good_world_flag(world: &World, ctx: &Ai53Ctx<'_>) -> bool {
 }
 
 /// The family entry — `NPC.AI`'s `else if (this.aiStyle == 53)`
-/// (`NPC.cs:32241-32369`). `npc` must carry the tentacle's 24×24 box
-/// (the `SetDefaults` row `:12412-12413`); until the kind lands, the
+/// (`NPC.cs:32522-32652`). `npc` must carry the tentacle's 24×24 box
+/// (the `SetDefaults` row `:12452-12453`); until the kind lands, the
 /// caller sets `size_override = Some((24.0, 24.0))` (the King Slime
 /// precedent, `npc.rs:1051`).
 pub fn ai_053_step(
@@ -266,7 +266,7 @@ pub fn ai_053_arm(
         fx.reflects_projectiles = Some(reflects);
     }
 
-    // `:32254-32259` — no Plantera: the instant-kill strike + netUpdate,
+    // `:32535-32540` — no Plantera: the instant-kill strike + netUpdate,
     // then RETURN (the rearm timer and TargetClosest never run).
     if ctx.plant_boss < 0 {
         fx.orphan_strike = Some((9999, 0.0, 0));
@@ -278,14 +278,14 @@ pub fn ai_053_arm(
         return fx;
     }
 
-    // `:32260-32264` — the anchor slot `num790`: the boss, or the expert
+    // `:32541-32545` — the anchor slot `num840`: the boss, or the expert
     // hook (`ai[3]` carries hookSlot + 1, `:32004`; the cast truncates).
     // The arm cannot index `Main.npc`, so the pool pass resolves the slot
     // (`world_sim/npcs.rs::update_plantera_minions`, `ai[3] > 0 ?
     // ai[3] as usize - 1 : plant_boss`) and hands it in as `ctx.anchor`;
-    // the C# reads that same slot live at `:32296`/`:32301`.
+    // the C# reads that same slot live at `:32578`/`:32583`.
 
-    // `:32265-32275` — the rearm timer (`Main.netMode != 1` folds to
+    // `:32546-32556` — the rearm timer (`Main.netMode != 1` folds to
     // true). The decrement runs EVERY tick; at `<= 0` the triple draw
     // fires IN ORDER (timer, ai[0], ai[1]) — BEFORE the anchor-active
     // check below, so a tentacle whose anchor just died still draws.
@@ -297,17 +297,17 @@ pub fn ai_053_arm(
         npc.net_update = true;
     }
 
-    // `:32276` — `this.TargetClosest()` (faceTarget defaults true). The
+    // `:32557` — `this.TargetClosest()` (faceTarget defaults true). The
     // arm never reads `this.target` afterwards — the call only writes
     // the tracking fields (direction/directionY/targetRect/netUpdate).
     target_closest(npc, world, ctx.players, true, 53, ctx.ticker);
 
-    // `:32277-32295` — the accel `num791` and the orbit radius `num792`.
+    // `:32558-32577` — the accel `num841` and the orbit radius `num842`.
     // The hp bands read `NPC.plantBoss` (NOT the hook anchor), as DOUBLE
     // comparisons (`(double)life < (double)lifeMax * 0.25`).
     let mut num791 = 0.2f32;
     let mut num792 = 200.0f32;
-    // `:32279-32289` — `Main.npc[NPC.plantBoss]`'s life pair. A missing
+    // `:32560-32567` — `Main.npc[NPC.plantBoss]`'s life pair. A missing
     // view models the C# inactive stock slot (life 0 / lifeMax 0), where
     // both strict compares are false; the C# array read cannot panic, so
     // neither does this path.
@@ -322,7 +322,7 @@ pub fn ai_053_arm(
         num792 += 100.0;
     }
     if ctx.expert_mode {
-        // `:32289` — the expert radius rides the TENTACLE's own hp, in
+        // `:32568-32573` — the expert radius rides the TENTACLE's own hp, in
         // f32 (`(1f - (float)this.life / (float)this.lifeMax) * 300f`).
         num792 += (1.0 - npc.hp as f32 / npc.max_hp as f32) * 300.0;
         num791 += 0.3;
@@ -331,14 +331,16 @@ pub fn ai_053_arm(
         num791 += 4.0;
     }
 
-    // `:32296-32300` — the anchor lost: `active = false`, RETURN. (The
+    // `:32578-32582` — the anchor lost: `active = false`, RETURN. (The
     // `NPC.plantBoss < 0` half of the gate is already covered above;
     // `plantBoss` cannot change between the two reads in one tick.)
     // The port's canonical silent deactivation is `encourage_despawn(0)`
     // (the aiStyle-55 precedent, `npc.rs:13177-13180`): `timeLeft = 0`
-    // is culled by `update_npcs`'s `despawn_expired` retain
-    // (`world_sim/npcs.rs:11217-11242`) with NO DeathSound, gore, loot or
-    // banner. `hp = 0` would fire the death pass instead.
+    // marks it `despawn_expired`, and the caller
+    // `update_plantera_minions` drops the marked tentacle at the end of
+    // its pool pass (C# `active = false` is immediate), silent — NO
+    // DeathSound, gore, loot or banner. `hp = 0` would fire the death
+    // pass instead.
     let anchor_alive = ctx.anchor.is_some_and(|a| a.active);
     if !anchor_alive {
         npc.encourage_despawn(0);
@@ -346,17 +348,18 @@ pub fn ai_053_arm(
     }
     let anchor = ctx.anchor.unwrap();
 
-    // `:32301-32310` — the orbit target: the anchor centre + the
+    // `:32583-32593` — the orbit target: the anchor centre + the
     // (ai[0], ai[1]) offset, normalized to the radius. The C# builds
-    // `num797 = (centre.X + ai[0]) - centre.X` — the add-then-subtract
-    // is KEPT (f32 rounding: for a large centre and a small offset the
-    // round-trip can lose low bits; simplifying to `ai[0]` would drift).
+    // `num848 = num846 - vector96.X` (num846 = num844 + ai[0]) — the
+    // add-then-subtract is KEPT (f32 rounding: for a large centre and a
+    // small offset the round-trip can lose low bits; simplifying to
+    // `ai[0]` would drift).
     let (num793, num794) = anchor_center(&anchor);
     let num795 = num793 + npc.ai[0];
     let num796 = num794 + npc.ai[1];
     let mut num797 = num795 - num793;
     let mut num798 = num796 - num794;
-    // `:32308` — `num792 / (float)Math.Sqrt(num797*num797 + num798*num798)`:
+    // `:32590-32593` — `num850 = (float)Math.Sqrt(num848*num848 + num849*num849); num850 = num842 / num850`:
     // the sum is f32, `Math.Sqrt` is DOUBLE, the result casts back to
     // f32 BEFORE the divide. NO zero guard: at ai == (0, 0) the C#
     // produces Infinity/NaN and the steering compares all fail (NaN
@@ -366,7 +369,7 @@ pub fn ai_053_arm(
     num797 *= num799;
     num798 *= num799;
 
-    // `:32311-32342` — the four steering blocks. The compares ride
+    // `:32594-32625` — the four steering blocks. The compares ride
     // `base.position` (NOT Center); the sign-reversal damp `*= 0.9`
     // fires only when the velocity still points AGAINST the pull after
     // the accel add. The X pair is if/else-if; the Y pair is a SEPARATE
@@ -394,7 +397,7 @@ pub fn ai_053_arm(
         }
     }
 
-    // `:32343-32358` — the four hard caps, in the C#'s order (X > 8,
+    // `:32626-32641` — the four hard caps, in the C#'s order (X > 8,
     // X < −8, Y > 8, Y < −8). NaN fails every compare and passes through.
     if npc.vx > 8.0 {
         npc.vx = 8.0;
@@ -409,7 +412,7 @@ pub fn ai_053_arm(
         npc.vy = -8.0;
     }
 
-    // `:32359-32368` — the aim rotation: TWO separate ifs (not
+    // `:32642-32651` — the aim rotation: TWO separate ifs (not
     // if/else-if); at num797 == 0 neither fires and spriteDirection /
     // rotation keep their old values. The left-facing fold adds the
     // LITERAL `3.14f`, not PI (the npc.rs rotation precedent).
@@ -497,7 +500,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:32254-32259` — no Plantera: the 9999 strike + netUpdate
+    /// `NPC.cs:32535-32540` — no Plantera: the 9999 strike + netUpdate
     /// + return. The rearm timer never runs (localAI[0] untouched) and
     /// NO rand is drawn on a classic world.
     #[test]

@@ -81,12 +81,12 @@ pub enum DotDeath {
     /// books it directly; the `Next(2)` male/female variant roll
     /// (`:45996-45999`) picks between this and `TeleportFemale`.
     Teleport,
-    /// `ByOther(14)`/`ByOther(15)` - the same death's gendered rows
-    /// (`Lang.cs:1127-1133`; both keys carry the SAME text in en-US).
-    /// The port has no player `Male` flag (the render draws the base male
-    /// frame), so the roll's 1-arm books this row and the 0-arm `Teleport`
-    /// - the text is identical either way (ANALYSIS W4-g89f).
+    /// `ByOther(14)` - the same death's male row (`DeathText.Teleport_2_Male`,
+    /// `Player.cs:45998` `Male ? 14 : 15`; ce21109).
     TeleportGendered,
+    /// `ByOther(15)` - the female row (`DeathText.Teleport_2_Female`,
+    /// `Player.cs:45998`, ce21109).
+    TeleportGenderedFemale,
 }
 
 /// Per-tick inputs gathered by the caller (one 60 Hz tick of player state).

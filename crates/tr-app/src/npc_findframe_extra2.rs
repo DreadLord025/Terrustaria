@@ -331,30 +331,30 @@ pub fn find_frame_extra2(kind: FindFrameExtra2Kind, s: &mut FrameState, i: &Fram
                 s.row = 0;
             }
         }
-        // `case 94` (`NPC.cs:76943-76965`): the Corruptor's four-band
+        // `case 94` (`NPC.cs:77895-77917`): the Corruptor's four-band
         // float — <6 row 0, <12 row 1, <18 row 2, else row 1 (the tail
         // writes `num`, NOT `num * 3` — the 3-row sheet's middle row
         // rides the long tail) with the counter resetting at >= 23.
         FindFrameExtra2Kind::Corruptor => {
             s.counter += 1.0;
             if s.counter < 6.0 {
-                // `:76945-76949`.
+                // `:77897-77901`.
                 s.row = 0;
             } else if s.counter < 12.0 {
-                // `:76950-76954`.
+                // `:77902-77906`.
                 s.row = 1;
             } else if s.counter < 18.0 {
-                // `:76955-76959`.
+                // `:77907-77911`.
                 s.row = 2;
             } else {
-                // `:76960-76964` — the tail holds row 1.
+                // `:77912-77916` — the tail holds row 1.
                 s.row = 1;
                 if s.counter >= 23.0 {
                     s.counter = 0.0;
                 }
             }
         }
-        // `case 101` (`NPC.cs:75018-75029`): the Clinger's +2 stride —
+        // `case 101` (`NPC.cs:75968-75979`): the Clinger's +2 stride —
         // the >6 counter steps TWO rows, and the `> num * 2` wrap
         // fires on row 4 (4 > 2), so the 5-row sheet only ever shows
         // rows 0 and 2 (row 4 is written then immediately wrapped —

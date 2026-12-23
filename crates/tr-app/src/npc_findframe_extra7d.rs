@@ -76,7 +76,7 @@ pub enum FindFrameExtra7dKind {
     /// lone `case 521` (`NPC.cs:72103`).
     AncientCultistSquidhead,
     /// `NPCID.AncientDoom` = 523 (`NPCID.cs:11723`) — the lone
-    /// `case 523` (`NPC.cs:72127`).
+    /// `case 523` (`NPC.cs:73073`).
     AncientDoom,
     /// `NPCID.DesertGhoul` = 524 (`NPCID.cs:11725`) — the 524..527
     /// group (`NPC.cs:69908`); only 524/525 are this wave's (526/527
@@ -234,12 +234,12 @@ pub fn find_frame_extra7d(kind: FindFrameExtra7dKind, s: &mut FrameState, i: &Fr
                 }
             }
         }
-        // `case 523` (`NPC.cs:72127-72137`): the Ancient Doom. The
+        // `case 523` (`NPC.cs:73073-73083`): the Ancient Doom. The
         // bare `++frameCounter >= 6` stepper over the FULL 5-row
         // sheet, wrapping at row >= the count back to 0. NOTHING
         // else — no velocity/sprite/rotation/direction touch.
         FindFrameExtra7dKind::AncientDoom => {
-            // `:72128-72136`.
+            // `:73074-73082`.
             s.counter += 1.0;
             if s.counter >= 6.0 {
                 s.row += 1;

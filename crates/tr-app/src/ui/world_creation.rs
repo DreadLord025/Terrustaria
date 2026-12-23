@@ -1508,8 +1508,11 @@ fn starter_npc_records(
                 y: rec.y - h,
                 // `SpawnStarterNPCs` sets `homeless = true` on every starter
                 // record (`WorldGen.cs:19712/19736/.../19895`); `home_x/y` is
-                // the independent fallback, not a housed anchor.
-                homeless: true,
+                // the independent fallback, not a housed anchor. The Old Man
+                // (37) from the default dungeon's
+                // `SetOldManSpawnAndSpawnOldManIfDefaultDungeon` is the one
+                // housed spawn (`homeless = false`, `DungeonUtils.cs:1677`).
+                homeless: rec.kind != 37,
                 home_x: rec.home_x,
                 home_y: rec.home_y,
                 // -1 is the ledger's untouched sentinel; `SaveNPCs` writes 0 (the
@@ -3240,11 +3243,15 @@ mod tests {
         tr_core::save::save(&p2, &expert, &tr_core::save::WorldSide::default()).unwrap();
         assert!(p1.exists() && p2.exists(), "the first world is not overwritten");
 
-        // Illegal filename chars (`:`/`*`) sanitize (`*` is in Windows'
-        // `Path.GetInvalidFileNameChars`, so it takes `-`); the header keeps
-        // the display name.
+        // Illegal filename chars (`:`/`*`) sanitize per the platform's
+        // `Path.GetInvalidFileNameChars()`: on Windows both are invalid and
+        // take `-`; on Unix/Mono `:` survives and `*` becomes `_` (c28793).
+        // The header keeps the display name.
         let p3 = tr_core::save::world_path_in_dir(&dir, "A:B*C");
+        #[cfg(windows)]
         assert_eq!(p3, dir.join("A-B-C.trwld"), "invalid chars sanitized");
+        #[cfg(not(windows))]
+        assert_eq!(p3, dir.join("A:B_C.trwld"), "Unix keeps `:`, `*` -> `_`");
         let mut illegal = tr_core::World::new("A:B*C".into(), 64, 48);
         illegal.game_mode = 1;
         tr_core::save::save(&p3, &illegal, &tr_core::save::WorldSide::default()).unwrap();

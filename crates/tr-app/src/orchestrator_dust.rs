@@ -131,7 +131,7 @@ fn color_f(r: f32, g: f32, b: f32, a: f32) -> Color {
 }
 
 /// `Main.hslToRgb(Hue, 1f, Luminosity)` with the default `a = 255`
-/// (`Main.cs:49226-49262`) — the port's byte-exact banker's-rounding walk
+/// (`Main.cs:49226-49253`) — the port's byte-exact banker's-rounding walk
 /// (`ui::color::hsl_to_rgb`), the float args widened on the way in.
 fn hsl(h: f32, l: f32) -> Color {
     let [r, g, b, a] = hsl_to_rgb(h as f64, 1.0, l as f64, 255);
@@ -177,9 +177,9 @@ fn blade_dust_pair(
     }
 }
 
-/// Sites 2653/2658 — `Spawn_ShimmerArrow` (`ParticleOrchestrator.cs:
-/// 2592-2667`). Per outer iteration: the spin `num2` draw + the hue draw
-/// (`:2597-2598`), `color.A /= 2` is INTEGER division (255 → 127), the
+/// Sites 2666/2671 — `Spawn_ShimmerArrow` (`ParticleOrchestrator.cs:
+/// 2605-2680`). Per outer iteration: the spin `num2` draw + the hue draw
+/// (`:2610-2611`), `color.A /= 2` is INTEGER division (255 → 127), the
 /// `value` copy keeps A=255 and lerps to White 0.5. The two 4-iteration
 /// PrettySparkle loops are RNG-free (the visuals are the renderer skip);
 /// ONLY the i==0 pass spawns dust — one 306 pair per second-loop
@@ -192,29 +192,29 @@ pub(crate) fn shimmer_arrow(
     world: &World,
 ) {
     for i in 0..2 {
-        // `:2597` — num2 = 2π * NextFloatDirection() * 0.05f (f32 chain).
+        // `:2610` — num2 = 2π * NextFloatDirection() * 0.05f (f32 chain).
         let num2 = std::f32::consts::PI * 2.0 * rng.next_float_direction() * 0.05;
-        // `:2598-2602` — the hue draw, then the byte surgery.
+        // `:2611-2615` — the hue draw, then the byte surgery.
         let mut color = hsl(rng.next_float(), 0.5);
-        color.a /= 2; // `:2599` — integer division.
+        color.a /= 2; // `:2612` — integer division.
         let mut value = color;
         value.a = 255;
         let _value = lerp_color(value, Color::WHITE, 0.5); // sparkle tint only
-        // `:2603-2626` — the first sparkle loop: zero draws (skip cited).
+        // `:2616-2639` — the first sparkle loop: zero draws (skip cited).
         for num4 in 0..4 {
-            // `:2627-2648` — the second sparkle loop's vector feeds the
+            // `:2640-2661` — the second sparkle loop's vector feeds the
             // dust; the sparkle fields themselves draw nothing.
             let vector2 = to_rotation_vector2(std::f32::consts::PI / 2.0 * num4 as f32 + num2) * 4.0;
             if i == 0 {
-                // `:2651-2663` — the j<1 loop: one pair per iteration.
+                // `:2664-2676` — the j<1 loop: one pair per iteration.
                 blade_dust_pair(vector2, 306, 1.4, 1.4, Some(1.2), Some(color), rng, dust, ctx, world, s.position);
             }
         }
     }
 }
 
-/// Sites 2775/2778 — `Spawn_TerraBlade` (`:2702-2783`). `num2` = the
-/// movement's rotation + π/2 (`:2705`, NO draw); the three sparkle loops
+/// Sites 2788/2791 — `Spawn_TerraBlade` (`:2715-2796`). `num2` = the
+/// movement's rotation + π/2 (`:2718`, NO draw); the three sparkle loops
 /// (4 + 2 + 4 iterations) are RNG-free; the final 4-iteration loop spawns
 /// one 107 pair each — scales 0.8 then 1.4, no fadeIn write, no colour.
 pub(crate) fn terra_blade(
@@ -224,18 +224,18 @@ pub(crate) fn terra_blade(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    let num2 = to_rotation(s.movement) + std::f32::consts::PI / 2.0; // `:2705`
-    // `:2707-2750` — the 4 + 2 sparkle loops: zero draws (skip cited).
+    let num2 = to_rotation(s.movement) + std::f32::consts::PI / 2.0; // `:2718`
+    // `:2720-2763` — the 4 + 2 sparkle loops: zero draws (skip cited).
     for num5 in 0..4 {
-        // `:2751-2772` — the third sparkle loop: zero draws.
+        // `:2764-2785` — the third sparkle loop: zero draws.
         let vector3 = to_rotation_vector2(std::f32::consts::PI / 2.0 * num5 as f32 + num2) * 4.0;
-        // `:2773-2781` — the i<1 loop: one pair per iteration.
+        // `:2786-2794` — the i<1 loop: one pair per iteration.
         blade_dust_pair(vector3, 107, 0.8, 1.4, None, None, rng, dust, ctx, world, s.position);
     }
 }
 
-/// Sites 2837/2840 — `Spawn_Excalibur` (`:2785-2845`). `num2 = 0f`
-/// (`:2788`); the first 4-iteration sparkle loop is RNG-free; the second
+/// Sites 2850/2853 — `Spawn_Excalibur` (`:2798-2858`). `num2 = 0f`
+/// (`:2801`); the first 4-iteration sparkle loop is RNG-free; the second
 /// spawns one 169 pair per iteration, both scales 1.4.
 pub(crate) fn excalibur(
     s: &OrchestraSettings,
@@ -244,55 +244,66 @@ pub(crate) fn excalibur(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    let num2 = 0.0f32; // `:2788`
-    // `:2789-2812` — the first sparkle loop: zero draws (skip cited).
+    let num2 = 0.0f32; // `:2801`
+    // `:2802-2825` — the first sparkle loop: zero draws (skip cited).
     for num4 in 0..4 {
         let vector2 = to_rotation_vector2(std::f32::consts::PI / 2.0 * num4 as f32 + num2) * 4.0;
-        // `:2835-2843` — the i<1 loop: one pair per iteration.
+        // `:2848-2856` — the i<1 loop: one pair per iteration.
         blade_dust_pair(vector2, 169, 1.4, 1.4, None, None, rng, dust, ctx, world, s.position);
     }
 }
 
-/// Site 2893 — `Spawn_ClassyCane` (`:2874-2899`). The box recentres by
-/// INTEGER halves (`num2 / 2`, `num3 / 2`, `:2883-2884`); `num4 =
-/// Next(0, 2)` gates the gore loop. Gore sibling :2888's argument draws
-/// (X `Next(num2)`, Y `Next(num3)`), then `Gore.NewGore`'s two body kicks
-/// (`Gore.cs:1327-1328`: `Next(10, 31)` on Y, `Next(-20, 21)` on X),
-/// then the velocity overwrite's `Next(-10, 11)` + `Next(6)` are consumed
-/// HERE in C# order (type 1218 has SpecialAI 0 and is not DangerousGore,
-/// so no extra rolls). The body itself has no spawn owner yet — only the
-/// draws are mirrored. Then 7 type-10 dusts, alpha 80, scale 1.1,
-/// speedY -1, each with a `Next(3) != 0` noGravity gate.
+/// Site 2906 — `Spawn_ClassyCane` (`:2887-2912`). The box recentres by
+/// INTEGER halves (`num2 / 2`, `num3 / 2`, `:2896-2897`); `num4 =
+/// Next(0, 2)` (`:2898`) gates the gore loop. Gore sibling :2901's argument
+/// draws (X `Next(num2)`, Y `Next(num3)`), then `Gore.NewGore`'s two body
+/// kicks (`Gore.cs:1401-1402`: `Next(10, 31)` on Y, `Next(-20, 21)` on X;
+/// skipped on the paused/generating early returns `Gore.cs:1366-1373`),
+/// then the `:2902` velocity overwrite's `Next(-10, 11)` + `Next(6)` are
+/// consumed HERE in C# order (type 1218 has SpecialAI 0 and is not
+/// DangerousGore, so no extra rolls). The gore body itself is spawned into
+/// the gore pool (type 1218), with the velocity overwrite landing on its
+/// slot (or the sentinel slot on a refused spawn, `Main.gore[600]`). Then 7
+/// type-10 dusts, alpha 80, scale 1.1, speedY -1, each with a `Next(3) != 0`
+/// noGravity gate.
 pub(crate) fn classy_cane(
     s: &OrchestraSettings,
     rng: &mut UnifiedRandom,
     dust: &mut DustPool,
+    gore: &mut tr_core::gore::GorePool,
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    let num2 = 20; // `:2881`
-    let num3 = 20; // `:2882`
+    let num2 = 20; // `:2894`
+    let num3 = 20; // `:2895`
     let pos = Vec2::new(s.position.x - (num2 / 2) as f32, s.position.y - (num3 / 2) as f32);
-    let num4 = rng.next_range(0, 2); // `:2885`
+    let num4 = rng.next_range(0, 2); // `:2898`
     for _ in 0..num4 {
-        // `:2888` — the gore ARGUMENT draws.
-        let _gx = rng.next_max(num2);
-        let _gy = rng.next_max(num3);
-        // `Gore.NewGore`'s body kicks (`Gore.cs:1327-1328`), rolled BEFORE the
-        // velocity overwrite: `Next(10, 31)` on Y, then `Next(-20, 21)` on X.
-        // The body itself has no spawn owner yet, but the two draws must stay
-        // on the shared `Main.rand` stream in C# order.
-        let _gy_kick = rng.next_range(10, 31);
-        let _gx_kick = rng.next_range(-20, 21);
-        // `:2889` — the velocity overwrite's argument draws.
-        let _vx = rng.next_range(-10, 11) as f32 * 0.4;
-        let _vy = 0.0 - (3.0 + rng.next_max(6) as f32 * 0.3);
+        // `:2901` — the gore ARGUMENT draws.
+        let gx = rng.next_max(num2);
+        let gy = rng.next_max(num3);
+        let gpos = Vec2::new(pos.x + gx as f32, pos.y + gy as f32);
+        // `Gore.NewGore(gpos, Vector2.Zero, 1218)` (`Gore.cs:1360-1402`):
+        // the paused/generating guards return 600 BEFORE the two body kicks
+        // (`Gore.cs:1366-1373`/`:1401-1402`), so the live pool is bypassed
+        // there; otherwise the pool allocates the slot and rolls the kicks
+        // (`Next(10, 31)` then `Next(-20, 21)`, `Gore.cs:1401-1402`).
+        let idx = if ctx.game_paused || ctx.generating {
+            tr_core::gore::GORE_SENTINEL
+        } else {
+            gore.new_gore(rng, world, gpos, Vec2::ZERO, 1218, 1.0)
+        };
+        // `:2902` — the velocity overwrite's argument draws (unconditional
+        // in C#; a refused spawn writes the sentinel slot `Main.gore[600]`).
+        let vx = rng.next_range(-10, 11) as f32 * 0.4;
+        let vy = 0.0 - (3.0 + rng.next_max(6) as f32 * 0.3);
+        gore.slot_mut(idx).velocity = Vec2::new(vx, vy);
     }
     for _ in 0..7 {
-        // `:2893` — NewDust(pos, 20, 20, 10, 0, -1, 80, default, 1.1).
+        // `:2906` — NewDust(pos, 20, 20, 10, 0, -1, 80, default, 1.1).
         let idx = dust.new_dust(rng, ctx, world, pos, num2, num3, 10, 0.0, -1.0, 80, Color::default(), 1.1);
         if rng.next_max(3) != 0 {
-            // `:2894-2897`
+            // `:2907-2910`
             dust.slot_mut(idx).no_gravity = true;
         }
     }
@@ -355,13 +366,13 @@ pub(crate) fn keybrand(s: &OrchestraSettings, rng: &mut dyn tr_core::loot::DropR
     let _ = (s.position, num10, color_tint, vector6, vector7);
 }
 
-/// Sites 2997/3000/3058/3061 — `Spawn_TrueExcalibur` (`:2955-3067`),
-/// ported WHOLE. `num2 = π/4` (`:2958`); the first two sparkle loops
+/// Sites 3012/3015/3073/3076 — `Spawn_TrueExcalibur` (`:2970-3081`),
+/// ported WHOLE. `num2 = π/4` (`:2973`); the first two sparkle loops
 /// (2 + 2 iterations) are RNG-free, but the SECOND loop's dust pair is
-/// gated per iteration by `Next(2) != 0` (`:2995`) — type 242, both
-/// scales 1.4. Then `num = 30f; num2 = 0f` (`:3006-3007`); the third
+/// gated per iteration by `Next(2) != 0` (`:3010`) — type 242, both
+/// scales 1.4. Then `num = 30f; num2 = 0f` (`:3021-3022`); the third
 /// sparkle loop (4 iterations) is RNG-free; the fourth gates its 169
-/// pair the same way (`:3056`). A FAILED gate still spends its draw.
+/// pair the same way (`:3071`). A FAILED gate still spends its draw.
 pub(crate) fn true_excalibur(
     s: &OrchestraSettings,
     rng: &mut UnifiedRandom,
@@ -369,32 +380,32 @@ pub(crate) fn true_excalibur(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    let num2 = std::f32::consts::PI / 4.0; // `:2958`
-    // `:2959-2976` — the first sparkle loop: zero draws (skip cited).
+    let num2 = std::f32::consts::PI / 4.0; // `:2973`
+    // `:2974-2991` — the first sparkle loop: zero draws (skip cited).
     for num4 in 0..2 {
-        // `:2977-2992` — the second sparkle loop: zero draws.
+        // `:2992-3007` — the second sparkle loop: zero draws.
         let vector = to_rotation_vector2(std::f32::consts::PI / 2.0 * num4 as f32 + num2) * 4.0;
         if rng.next_max(2) != 0 {
-            // `:2995-3003`
+            // `:3010-3018`
             blade_dust_pair(vector, 242, 1.4, 1.4, None, None, rng, dust, ctx, world, s.position);
         }
     }
-    let num2 = 0.0f32; // `:3007`
-    // `:3008-3031` — the third sparkle loop: zero draws (skip cited).
+    let num2 = 0.0f32; // `:3022`
+    // `:3023-3046` — the third sparkle loop: zero draws (skip cited).
     for num6 in 0..4 {
         let vector3 = to_rotation_vector2(std::f32::consts::PI / 2.0 * num6 as f32 + num2) * 4.0;
         if rng.next_max(2) != 0 {
-            // `:3056-3064`
+            // `:3071-3079`
             blade_dust_pair(vector3, 169, 1.4, 1.4, None, None, rng, dust, ctx, world, s.position);
         }
     }
 }
 
-/// Sites 3195/3198 — `Spawn_TrueNightsEdge` (`ParticleOrchestrator.cs:
-/// 3139-3203`). `num2 = 0f`; both sparkle loops step `num += 2f` over
+/// Sites 3211/3214 — `Spawn_TrueNightsEdge` (`ParticleOrchestrator.cs:
+/// 3155-3219`). `num2 = 0f`; both sparkle loops step `num += 2f` over
 /// `< 3f` (iterations 0 and 2 — the `num == 1f` scale arms are DEAD,
 /// cited); the second loop spawns TWO 75 pairs per iteration (the inner
-/// `i < 2` loop, `:3193`), both scales 1.4, no fadeIn/colour writes.
+/// `i < 2` loop, `:3209`), both scales 1.4, no fadeIn/colour writes.
 pub(crate) fn true_nights_edge(
     s: &OrchestraSettings,
     rng: &mut UnifiedRandom,
@@ -402,23 +413,23 @@ pub(crate) fn true_nights_edge(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    let num2 = 0.0f32; // `:3142`
-    // `:3143-3168` — the first sparkle loop (0, 2): zero draws.
+    let num2 = 0.0f32; // `:3158`
+    // `:3159-3184` — the first sparkle loop (0, 2): zero draws.
     let mut num4 = 0.0f32;
     while num4 < 3.0 {
-        // `:3169-3192` — the second sparkle loop: zero draws; the vector
+        // `:3185-3208` — the second sparkle loop: zero draws; the vector
         // feeds the dust pairs.
         let vector2 =
             to_rotation_vector2(std::f32::consts::PI / 4.0 + std::f32::consts::PI / 4.0 * num4 + num2) * 4.0;
         for _ in 0..2 {
-            // `:3193-3201`
+            // `:3209-3217`
             blade_dust_pair(vector2, 75, 1.4, 1.4, None, None, rng, dust, ctx, world, s.position);
         }
         num4 += 2.0;
     }
 }
 
-/// `Spawn_NightsEdge` (`ParticleOrchestrator.cs:3205-3260`) — the plain
+/// `Spawn_NightsEdge` (`ParticleOrchestrator.cs:3221-3276`) — the plain
 /// Night's Edge hit emitter. Both loops (`num3`/`num4` step `+1f` over
 /// `< 3f` → iterations 0/1/2, so the `== 1f` scale/velocity boosts are
 /// LIVE, unlike `Spawn_TrueNightsEdge`) are `_poolPrettySparkle`
@@ -436,7 +447,7 @@ pub(crate) fn nights_edge(
 }
 
 /// The 267-sparkle dust tail shared by PaladinsHammer / PrincessWeapon /
-/// StardustPunch / RainbowRodHit (`:3322-3338` et al.): per dust the
+/// StardustPunch / RainbowRodHit (`:3338-3354` et al.): per dust the
 /// colour argument draws first (the caller supplies them), then the
 /// `NewDust` internals, then velocity = Circular(2,2), += movement *
 /// (0.5 + 0.5*NextFloat) * 1.4, noGravity, the scale write, position +=
@@ -465,7 +476,7 @@ fn sparkle_267_tail(
         d.velocity += s.movement * f * 1.4;
         d.no_gravity = true;
         if scale_roll {
-            // StardustPunch: scale = 0.6 + NextFloat * 2 (`:3432`).
+            // StardustPunch: scale = 0.6 + NextFloat * 2 (`:3450`).
             d.scale = 0.6 + rng.next_float() * 2.0;
         } else {
             d.scale = scale_write.unwrap_or(0.1);
@@ -484,9 +495,9 @@ fn sparkle_267_tail(
     }
 }
 
-/// Site 3324 — `Spawn_PaladinsHammer` (`:3286-3339`). The head phase
+/// Site 3340 — `Spawn_PaladinsHammer` (`:3302-3355`). The head phase
 /// draw + the single-iteration sparkle block's 6 draws (scale, size,
-/// angle, Circular(12,12)×2 — `:3288-3298`) are consumed though the
+/// angle, Circular(12,12)×2 — `:3304-3314`) are consumed though the
 /// sparkles are the renderer skip; then 2 iterations of the 267 tail
 /// with the fixed colour (1, 0.7, 0.3, 0), scale 0.1 and the final
 /// velocity = movement overwrite.
@@ -497,21 +508,21 @@ pub(crate) fn paladins_hammer(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    let _num = rng.next_float() * (std::f32::consts::PI * 2.0); // `:3288`
-    // `:3290-3321` — the num3 < 1f sparkle block (one iteration):
-    let _num4 = 0.6 + rng.next_float() * 0.35; // `:3292`
-    let _size = rng.next_float() * 0.4 + 0.2; // `:3294`
-    let _f = rng.next_float() * (std::f32::consts::PI * 2.0); // `:3295`
-    let _circ = next_vector2_circular(rng, 12.0, 12.0); // `:3298`
+    let _num = rng.next_float() * (std::f32::consts::PI * 2.0); // `:3304`
+    // `:3306-3337` — the num3 < 1f sparkle block (one iteration):
+    let _num4 = 0.6 + rng.next_float() * 0.35; // `:3308`
+    let _size = rng.next_float() * 0.4 + 0.2; // `:3310`
+    let _f = rng.next_float() * (std::f32::consts::PI * 2.0); // `:3311`
+    let _circ = next_vector2_circular(rng, 12.0, 12.0); // `:3314`
     for _ in 0..2 {
-        // `:3324` — newColor = new Color(1f, 0.7f, 0.3f, 0f).
+        // `:3340` — newColor = new Color(1f, 0.7f, 0.3f, 0f).
         sparkle_267_tail(color_f(1.0, 0.7, 0.3, 0.0), Some(0.1), false, Some(s.movement), s, rng, dust, ctx, world);
     }
 }
 
-/// Site 3378 — `Spawn_PrincessWeapon` (`:3341-3393`). Same head shape as
+/// Site 3395 — `Spawn_PrincessWeapon` (`:3357-3410`). Same head shape as
 /// the hammer but the sparkle block draws Circular(8,8) and TWO colour
-/// floats (`:3347-3359`); the dust colour is the hsl roll
+/// floats (`:3363-3375`); the dust colour is the hsl roll
 /// `(0.92 + NextFloat*0.02) % 1, 1, 0.4 + NextFloat*0.25` drawn as the
 /// NewDust ARGUMENT (before the internals), scale 0.1, final velocity =
 /// movement.
@@ -522,23 +533,23 @@ pub(crate) fn princess_weapon(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    let _num = rng.next_float() * (std::f32::consts::PI * 2.0); // `:3343`
-    // `:3345-3375` — the one-iteration sparkle block:
-    let _scale = rng.next_float() * 0.35; // `:3347` (0.6 + … factor)
-    let _size = rng.next_float() * 0.4 + 0.2; // `:3348`
-    let _f = rng.next_float() * (std::f32::consts::PI * 2.0); // `:3349`
-    let _circ = next_vector2_circular(rng, 8.0, 8.0); // `:3353`
-    let _hue = rng.next_float(); // `:3359` — the sparkle tint's hue
-    let _lum = rng.next_float(); // `:3359` — the sparkle tint's luminosity
+    let _num = rng.next_float() * (std::f32::consts::PI * 2.0); // `:3359`
+    // `:3361-3391` — the one-iteration sparkle block:
+    let _scale = rng.next_float() * 0.35; // `:3363` (0.6 + … factor)
+    let _size = rng.next_float() * 0.4 + 0.2; // `:3364`
+    let _f = rng.next_float() * (std::f32::consts::PI * 2.0); // `:3365`
+    let _circ = next_vector2_circular(rng, 8.0, 8.0); // `:3369`
+    let _hue = rng.next_float(); // `:3375` — the sparkle tint's hue
+    let _lum = rng.next_float(); // `:3375` — the sparkle tint's luminosity
     for _ in 0..2 {
-        // `:3378` — the dust colour argument: two floats, then hsl.
+        // `:3395` — the dust colour argument: two floats, then hsl.
         let h = (0.92 + rng.next_float() * 0.02) % 1.0;
         let l = 0.4 + rng.next_float() * 0.25;
         sparkle_267_tail(hsl(h, l), Some(0.1), false, Some(s.movement), s, rng, dust, ctx, world);
     }
 }
 
-/// Site 3428 — `Spawn_StardustPunch` (`:3395-3442`). The sparkle block's
+/// Site 3446 — `Spawn_StardustPunch` (`:3412-3460`). The sparkle block's
 /// scale factor is `0.3 + NextFloat*0.35`, size `NextFloat*0.4 + 0.4`,
 /// Circular(8,8), two colour floats; the dust colour hue base is 0.59
 /// (NOT the sparkle's 0.6), scale = 0.6 + NextFloat*2 (a POST-spawn roll),
@@ -550,36 +561,36 @@ pub(crate) fn stardust_punch(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    let _num = rng.next_float() * (std::f32::consts::PI * 2.0); // `:3397`
-    // `:3399-3425` — the one-iteration sparkle block:
-    let _scale = rng.next_float() * 0.35; // `:3401`
-    let _size = rng.next_float() * 0.4 + 0.4; // `:3402`
-    let _f = rng.next_float() * (std::f32::consts::PI * 2.0); // `:3403`
-    let _circ = next_vector2_circular(rng, 8.0, 8.0); // `:3407`
-    let _hue = rng.next_float(); // `:3411`
-    let _lum = rng.next_float(); // `:3411`
+    let _num = rng.next_float() * (std::f32::consts::PI * 2.0); // `:3414`
+    // `:3416-3442` — the one-iteration sparkle block:
+    let _scale = rng.next_float() * 0.35; // `:3418`
+    let _size = rng.next_float() * 0.4 + 0.4; // `:3419`
+    let _f = rng.next_float() * (std::f32::consts::PI * 2.0); // `:3420`
+    let _circ = next_vector2_circular(rng, 8.0, 8.0); // `:3424`
+    let _hue = rng.next_float(); // `:3428`
+    let _lum = rng.next_float(); // `:3428`
     for _ in 0..2 {
-        // `:3428` — the dust colour argument: hue base 0.59, span 0.05.
+        // `:3446` — the dust colour argument: hue base 0.59, span 0.05.
         let h = (0.59 + rng.next_float() * 0.05) % 1.0;
         let l = 0.4 + rng.next_float() * 0.25;
         sparkle_267_tail(hsl(h, l), None, true, None, s, rng, dust, ctx, world);
     }
 }
 
-/// Site 3478 — `Spawn_RainbowRodHit` (`:3444-3492`). Two head floats
-/// (`:3446`/`:3448` — num, num3), then SIX sparkle iterations each
+/// Site 3497 — `Spawn_RainbowRodHit` (`:3462-3511`). Two head floats
+/// (`:3464`/`:3466` — num, num3), then SIX sparkle iterations each
 /// drawing dir + scale + angle + Circular(8,8)×2 + two colour floats
-/// (`:3451-3461`); then 12 dust iterations: colour argument
+/// (`:3469-3479`); then 12 dust iterations: colour argument
 /// `(num3 + NextFloat*0.12) % 1, 1, 0.4 + NextFloat*0.25`, internals,
 /// velocity = Circular(1,1) += movement * NextFloatDirection * 0.5,
 /// noGravity, scale = 0.6 + NextFloat*0.9, fadeIn = 0.7 + NextFloat*0.8,
 /// clone (scale/2, fadeIn*0.75, White). NOTE (the wiring-wave fold,
 /// research/66): this FULL emitter owns every IN-WORLD RainbowRodHit site
-/// (the 79 projectile hit `Projectile.cs:14234` + death `:71316`, the
+/// (the 79 projectile hit `Projectile.cs:14226` + death `:72437`/`:72515`, the
 /// Kaleidoscope tag `WhipTagEffect_Kaleidoscope.cs:9`; the 1047
 /// RainbowBoulder's `:71244` loop is deferred with its unported machine).
 /// The REFORGE tail
-/// (`Main.cs:41911-41920`) keeps `prefix.rs`'s count-only 272-draw drain
+/// (`Main.cs:43009-43014`) keeps `prefix.rs`'s count-only 272-draw drain
 /// (S1-P-i45) as its ONE draw path — the two are disjoint by call site, so
 /// no site double-draws. The count-only form is exact under the documented
 /// empty-pool / on-screen assumption (`Dust.cs:97-152` cull + pressure bands
@@ -593,33 +604,33 @@ pub(crate) fn rainbow_rod_hit(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    let _num = rng.next_float() * (std::f32::consts::PI * 2.0); // `:3446`
-    let num3 = rng.next_float(); // `:3448`
+    let _num = rng.next_float() * (std::f32::consts::PI * 2.0); // `:3464`
+    let num3 = rng.next_float(); // `:3466`
     for _ in 0..6 {
-        // `:3449-3475` — the sparkle block (num4 < 1f, step 1/6):
-        let _dir = rng.next_float_direction(); // `:3451`
-        let _size = rng.next_float() * 0.4 + 0.4; // `:3452`
-        let _f = rng.next_float() * (std::f32::consts::PI * 2.0); // `:3453`
-        let _circ = next_vector2_circular(rng, 8.0, 8.0); // `:3457`
-        let _hue = rng.next_float(); // `:3461`
-        let _lum = rng.next_float(); // `:3461`
+        // `:3467-3493` — the sparkle block (num4 < 1f, step 1/6):
+        let _dir = rng.next_float_direction(); // `:3469`
+        let _size = rng.next_float() * 0.4 + 0.4; // `:3470`
+        let _f = rng.next_float() * (std::f32::consts::PI * 2.0); // `:3471`
+        let _circ = next_vector2_circular(rng, 8.0, 8.0); // `:3475`
+        let _hue = rng.next_float(); // `:3479`
+        let _lum = rng.next_float(); // `:3479`
     }
     for _ in 0..12 {
-        // `:3478` — the colour argument draws BEFORE the internals.
+        // `:3497` — the colour argument draws BEFORE the internals.
         let h = (num3 + rng.next_float() * 0.12) % 1.0;
         let l = 0.4 + rng.next_float() * 0.25;
         let idx = dust.new_dust(rng, ctx, world, s.position, 0, 0, 267, 0.0, 0.0, 0, hsl(h, l), 1.0);
         {
             let d = dust.slot_mut(idx);
-            d.velocity = next_vector2_circular(rng, 1.0, 1.0); // `:3479`
-            let dir = rng.next_float_direction(); // `:3480`
+            d.velocity = next_vector2_circular(rng, 1.0, 1.0); // `:3498`
+            let dir = rng.next_float_direction(); // `:3499`
             d.velocity += s.movement * dir * 0.5;
-            d.no_gravity = true; // `:3481`
-            d.scale = 0.6 + rng.next_float() * 0.9; // `:3482`
-            d.fade_in = 0.7 + rng.next_float() * 0.8; // `:3483`
+            d.no_gravity = true; // `:3500`
+            d.scale = 0.6 + rng.next_float() * 0.9; // `:3501`
+            d.fade_in = 0.7 + rng.next_float() * 0.8; // `:3502`
         }
         if idx != tr_core::particles::DUST_SENTINEL {
-            // `:3484-3490`
+            // `:3503-3509`
             let cidx = dust.clone_dust(rng, ctx, world, idx);
             let cd = dust.slot_mut(cidx);
             cd.scale /= 2.0;
@@ -629,8 +640,8 @@ pub(crate) fn rainbow_rod_hit(
     }
 }
 
-/// Site 3641 — `Spawn_LightningSmall` (`:3599-3653`). Head: phase float,
-/// `Next(1,3)` count, a DISCARDED `Next(1,3)` (`:3603`); the
+/// Site 3661 — `Spawn_LightningSmall` (`:3619-3673`). Head: phase float,
+/// `Next(1,3)` count, a DISCARDED `Next(1,3)` (`:3623`); the
 /// `UniqueInfoPiece != 0` arm re-packs the colour (no draws) and the
 /// AddLight is the lights lane's. Per iteration (count = 1 or 2): angle
 /// dir, speed float, Circular(6,6)×2, colour-lerp float (the
@@ -645,14 +656,14 @@ pub(crate) fn lightning_small(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    let num = rng.next_float() * (std::f32::consts::PI * 2.0); // `:3601`
-    let num2 = rng.next_range(1, 3); // `:3602`
-    let _discarded = rng.next_range(1, 3); // `:3603`
-    let num3 = 0.7f32; // `:3604`
-    let mut color = Color::new(133, 255, 255, 0); // `:3607`
-    let mut value = Color::new(15, 100, 155, 0); // `:3608`
+    let num = rng.next_float() * (std::f32::consts::PI * 2.0); // `:3621`
+    let num2 = rng.next_range(1, 3); // `:3622`
+    let _discarded = rng.next_range(1, 3); // `:3623`
+    let num3 = 0.7f32; // `:3624`
+    let mut color = Color::new(133, 255, 255, 0); // `:3627`
+    let mut value = Color::new(15, 100, 155, 0); // `:3628`
     if s.info != 0 {
-        // `:3609-3614` — PackedValue = (uint)info, A = 0, value = color*0.75.
+        // `:3629-3634` — PackedValue = (uint)info, A = 0, value = color*0.75.
         let packed = s.info as u32;
         color = Color::new(
             (packed & 0xFF) as u8,
@@ -667,30 +678,30 @@ pub(crate) fn lightning_small(
             0,
         );
     }
-    // `:3615` — Lighting.AddLight: the lights lane's (W4-c19/g18-g19).
+    // `:3635` — Lighting.AddLight: the lights lane's (W4-c19/g18-g19).
     let mut num5 = 0.0f32;
     while num5 < 1.0 {
-        // `:3618-3621` — the particle argument draws.
+        // `:3638-3641` — the particle argument draws.
         let f = std::f32::consts::PI * 2.0 * num5 + num + rng.next_float_direction() * 0.25;
         let num6 = rng.next_float() * 4.0 + 0.1;
         let vector = next_vector2_circular(rng, 6.0, 6.0) * num3;
         let color2 = lerp_color(color, value, rng.next_float());
-        // `:3622-3633` — the RandomizedFrame particle: renderer skip.
+        // `:3642-3653` — the RandomizedFrame particle: renderer skip.
         // Its LocalPosition/Velocity feed the dust:
         let local = s.position + vector;
         let vel = to_rotation_vector2(f) * num6 * Vec2::new(1.0, 0.5) * 0.2 + s.movement;
         if rng.next_max(2) == 0 {
-            // `:3634-3651`
+            // `:3654-3671`
             let dtype = if s.info != 0 { 331 } else { 226 };
             let idx = dust.new_dust_perfect(rng, ctx, world, local, dtype, Some(vel), 0, Color::default(), 1.0);
             let d = dust.slot_mut(idx);
-            d.scale = 0.8; // `:3642`
-            d.no_gravity = true; // `:3643`
-            d.velocity = next_vector2_circular(rng, 4.0, 4.0); // `:3644`
-            d.scale *= 1.25; // `:3645`
-            d.no_light = true; // `:3646`
+            d.scale = 0.8; // `:3662`
+            d.no_gravity = true; // `:3663`
+            d.velocity = next_vector2_circular(rng, 4.0, 4.0); // `:3664`
+            d.scale *= 1.25; // `:3665`
+            d.no_light = true; // `:3666`
             if s.info != 0 {
-                d.color = color2; // `:3647-3650`
+                d.color = color2; // `:3667-3670`
             }
         }
         num5 += 1.0 / num2 as f32;
@@ -700,7 +711,7 @@ pub(crate) fn lightning_small(
 /// `ParticleOrchestrator.Spawn_BlueLightningSmallLong`
 /// (`ParticleOrchestrator.cs:3595-3617`): `vector =
 /// MovementVector.SafeNormalize(Vector2.Zero)`, `num = MovementVector.Length()`;
-/// when `num >= 40` it steps `Spawn_LightningSmall` (`:3619-3653`) every 25 px
+/// when `num >= 40` it steps `Spawn_LightningSmall` (`:3619-3673`) every 25 px
 /// up the movement vector, each inner call with `MovementVector = vector * 2f`
 /// and the same `UniqueInfoPiece`. The C# `Spawn_LightningSmall` body (and its
 /// draws) is [`lightning_small`].
@@ -735,9 +746,9 @@ pub(crate) fn blue_lightning_small_long(
     }
 }
 
-/// Site 3723 — `Spawn_FormatC` (`:3683-3743`). Head: `num` = movement
-/// rotation + π/2 + 0.9424779 * dir (`:3685`); the one-iteration Fading
-/// block draws dir + dir + Circular(8,8)×2 (`:3690-3695`, the particles
+/// Site 3743 — `Spawn_FormatC` (`:3703-3763`). Head: `num` = movement
+/// rotation + π/2 + 0.9424779 * dir (`:3705`); the one-iteration Fading
+/// block draws dir + dir + Circular(8,8)×2 (`:3710-3715`, the particles
 /// are the renderer skip); then 12 type-213 dusts: the velocity ARGUMENTS
 /// are `Next(-2,3)` X then Y (drawn before the internals), noGravity,
 /// fadeIn = scale + 1 + 0.01*Next(0,51), noGravity again, velocity *=
@@ -753,38 +764,38 @@ pub(crate) fn format_c(
     world: &World,
 ) {
     let num = to_rotation(s.movement) + std::f32::consts::PI / 2.0
-        + 0.9424779 * rng.next_float_direction(); // `:3685`
-    // `:3688-3720` — the one-iteration Fading block:
-    let _dir1 = rng.next_float_direction(); // `:3690`
-    let _dir2 = rng.next_float_direction(); // `:3691`
-    let _circ = next_vector2_circular(rng, 8.0, 8.0); // `:3695`
+        + 0.9424779 * rng.next_float_direction(); // `:3705`
+    // `:3708-3740` — the one-iteration Fading block:
+    let _dir1 = rng.next_float_direction(); // `:3710`
+    let _dir2 = rng.next_float_direction(); // `:3711`
+    let _circ = next_vector2_circular(rng, 8.0, 8.0); // `:3715`
     for _ in 0..12 {
-        // `:3723` — the speed arguments draw X then Y.
+        // `:3743` — the speed arguments draw X then Y.
         let sx = rng.next_range(-2, 3) as f32;
         let sy = rng.next_range(-2, 3) as f32;
         let idx = dust.new_dust(rng, ctx, world, s.position, 1, 1, 213, sx, sy, 0, Color::default(), 1.0);
         let d = dust.slot_mut(idx);
-        d.no_gravity = true; // `:3724`
-        d.fade_in = d.scale + 1.0 + 0.01 * rng.next_range(0, 51) as f32; // `:3725`
-        d.no_gravity = true; // `:3726`
-        d.velocity *= rng.next_range(15, 51) as f32 * 0.01; // `:3727`
-        d.velocity.x *= rng.next_range(25, 101) as f32 * 0.01; // `:3728`
-        d.velocity.y -= rng.next_range(15, 31) as f32 * 0.1; // `:3729`
-        d.position.y -= 4.0; // `:3730`
-        // `:3731` — the spin angle picks ±π/2 by the velocity's X sign.
+        d.no_gravity = true; // `:3744`
+        d.fade_in = d.scale + 1.0 + 0.01 * rng.next_range(0, 51) as f32; // `:3745`
+        d.no_gravity = true; // `:3746`
+        d.velocity *= rng.next_range(15, 51) as f32 * 0.01; // `:3747`
+        d.velocity.x *= rng.next_range(25, 101) as f32 * 0.01; // `:3748`
+        d.velocity.y -= rng.next_range(15, 31) as f32 * 0.1; // `:3749`
+        d.position.y -= 4.0; // `:3750`
+        // `:3751` — the spin angle picks ±π/2 by the velocity's X sign.
         let half = if d.velocity.x > 0.0 { std::f32::consts::PI / 2.0 } else { -(std::f32::consts::PI / 2.0) };
         d.velocity = rotated_by(d.velocity, (num + half) as f64);
-        d.position -= d.velocity * 5.0; // `:3732`
+        d.position -= d.velocity * 5.0; // `:3752`
         if rng.next_max(3) != 0 {
-            d.no_gravity = false; // `:3733-3736`
+            d.no_gravity = false; // `:3753-3756`
         } else {
-            d.scale *= 0.6; // `:3737-3740`
+            d.scale *= 0.6; // `:3757-3760`
         }
     }
 }
 
 /// The FlameWaders / WoFGoatMountFlames shared shape
-/// (`:3863-3899` / `:3901-3937`): three iterations i = -1..1, each draws
+/// (`:3885-3921` / `:3923-3959`): three iterations i = -1..1, each draws
 /// `NextFromList([326,327,328])` (one Next(3)), a scale float, then a
 /// `Next(16)` / `Next(8)` gate; a passed gate spawns a 4×4 type-6
 /// NewDustDirect alpha 100 at position + (i*5.3333335, 0), then
@@ -800,12 +811,12 @@ fn flame_mount_arm(
     world: &World,
 ) {
     for i in -1..=1 {
-        let _proj = rng.next_max(3); // `:3868`/`:3906` — NextFromList
-        let _scale = rng.next_float() * 0.9 + 0.1; // `:3871`/`:3909`
+        let _proj = rng.next_max(3); // `:3890`/`:3928` — NextFromList
+        let _scale = rng.next_float() * 0.9 + 0.1; // `:3893`/`:3931`
         let vector = s.position + Vec2::new(i as f32 * 5.3333335, 0.0);
-        // `:3873-3879`/`:3911-3917` — the FlameParticle: renderer skip.
+        // `:3895-3901`/`:3933-3939` — the FlameParticle: renderer skip.
         if rng.next_max(gate_max) == 0 {
-            // `:3880`/`:3918`
+            // `:3902`/`:3940`
             let idx = dust.new_dust_direct(rng, ctx, world, vector, 4, 4, 6, 0.0, 0.0, 100, Color::default(), 1.0);
             let d = dust.slot_mut(idx);
             if rng.next_max(2) == 0 {
@@ -818,12 +829,12 @@ fn flame_mount_arm(
             d.velocity.y -= 1.2;
             d.no_light = true;
             d.position.y -= 4.0;
-            // `dust.shader = …` (`:3896`/`:3934`): dropped field, cited.
+            // `dust.shader = …` (`:3918`/`:3956`): dropped field, cited.
         }
     }
 }
 
-/// Site 3882 — `Spawn_FlameWaders` (`:3863-3899`): the Next(16) gate.
+/// Site 3904 — `Spawn_FlameWaders` (`:3885-3921`): the Next(16) gate.
 pub(crate) fn flame_waders(
     s: &OrchestraSettings,
     rng: &mut UnifiedRandom,
@@ -834,7 +845,7 @@ pub(crate) fn flame_waders(
     flame_mount_arm(16, s, rng, dust, ctx, world);
 }
 
-/// Site 3920 — `Spawn_WallOfFleshGoatMountFlames` (`:3901-3937`): the
+/// Site 3942 — `Spawn_WallOfFleshGoatMountFlames` (`:3923-3959`): the
 /// Next(8) gate; the body is otherwise identical (the shader source is
 /// cMount vs cFlameWaker — a dropped field either way).
 pub(crate) fn wof_goat_mount_flames(
@@ -847,7 +858,7 @@ pub(crate) fn wof_goat_mount_flames(
     flame_mount_arm(8, s, rng, dust, ctx, world);
 }
 
-/// `Utils.NextVector2FromRectangle` (`Utils.cs:1256-1259`): TWO `NextFloat`
+/// `Utils.NextVector2FromRectangle` (`Utils.cs:1283-1286`): TWO `NextFloat`
 /// draws, X FIRST — `(float)rect.X + NextFloat() * (float)rect.Width`, then
 /// Y. The rect is the C#'s integer `Rectangle` (the NPC `Hitbox` / the
 /// whip-tag `npcHit.Hitbox`); the caller truncates the entity box to ints
@@ -895,7 +906,50 @@ pub(crate) mod orchestra_kind {
     pub const SLAP_HAND: u8 = 20;
     pub const FLY_MEAL: u8 = 21;
     pub const WAFFLE_IRON: u8 = 30;
+    /// `ParticleOrchestraType.SporeCloud` (`ParticleOrchestraType.cs:78`,
+    /// byte 73): `Spawn_Chlorophyte` (`:3798-3814`) — RNG-free.
+    pub const SPORE_CLOUD: u8 = 73;
+    /// `HarpyCharm` / `PhoenixQuiver` / `SeraphNecklace`
+    /// (`ParticleOrchestraType.cs:75`/`:81`/`:83`, bytes 70/76/78):
+    /// `Spawn_HarpyCharm(settings, 6166 | 6181 | 6180)` (`:472-591`).
+    pub const HARPY_CHARM: u8 = 70;
+    pub const PHOENIX_QUIVER: u8 = 76;
+    pub const SERAPH_NECKLACE: u8 = 78;
+    /// The enum bytes whose `Spawn_*` bodies are STILL UNPORTED (c12829).
+    /// `spawn_orchestra` logs each of these once through
+    /// `report_unported_kind` instead of dropping it silently, and
+    /// `router_kind_sets_partition_the_enum` pins e4 + d54 + this list
+    /// against the 82-value `ParticleOrchestraType`.
+    pub const UNPORTED: &[u8] = &[
+        2, 4, 6, 11, 16, 17, 18, 19, 22, 23, 24, 33, 34, 40, 43, 45, 46, 51, 52, 54, 62, 64, 66, 67, 71,
+    ];
 }
+
+/// Once-per-kind log gate for the unported `Spawn_*` bodies (`c12829`).
+static UNPORTED_LOGGED: [std::sync::atomic::AtomicBool; 82] =
+    [const { std::sync::atomic::AtomicBool::new(false) }; 82];
+
+/// `SpawnParticlesDirect` handles every `ParticleOrchestraType` value
+/// (`ParticleOrchestrator.cs:166-414`); the port has no body for
+/// `orchestra_kind::UNPORTED` yet, so its request is recorded once per kind
+/// instead of silently vanishing (and any future kind-coverage census sees
+/// it in the log).
+#[cold]
+fn report_unported_kind(kind: u8) {
+    if (kind as usize) < UNPORTED_LOGGED.len()
+        && !UNPORTED_LOGGED[kind as usize].swap(true, std::sync::atomic::Ordering::Relaxed)
+    {
+        log::warn!("ParticleOrchestraType {kind} is unported; Spawn_* body dropped");
+    }
+}
+
+/// `ParticleOrchestrator.Spawn_Chlorophyte` (`:3798-3814`): the
+/// `ParticleOrchestraType.SporeCloud` (byte 73) body — ONE RNG-free
+/// `RandomizedFrameParticle` (projectile 228 frames, TTL 100, velocity =
+/// `MovementVector`, tint `White * 0.75`, scale 1.1). Zero `Main.rand`
+/// draws; the world particle pool is the documented renderer skip
+/// (research/15), so the RNG-faithful router arm is a no-op.
+fn spore_cloud() {}
 
 /// `ParticleOrchestrator.Spawn_ShimmerBlock` (`ParticleOrchestrator.cs:2358-2377`)
 /// — the `MakeFloorDust` 659/667 request (`Player.cs:23989-23993`, whoAmI) and
@@ -926,13 +980,16 @@ pub(crate) fn shimmer_block(s: &OrchestraSettings, rng: &mut UnifiedRandom) {
 }
 
 /// `ParticleOrchestrator.SpawnParticlesDirect` (`ParticleOrchestrator.cs:162-
-/// 420`) — the synchronous dispatch the `RequestParticleSpawn` head (`:52-59`)
+/// 416`) — the synchronous dispatch the `RequestParticleSpawn` head (`:52-59`)
 /// calls. ONE composed router (research/131 §8.5, the d54j declaration):
-/// this match owns e4's 16 lane kinds (sites 41-61 plus the draw-free
-/// Night's Edge, 10); the `_` arm delegates
-/// to `orch_dispatch::spawn_orchestra_d54` (d54's 24 arms / 28 kind bytes,
+/// this match owns e4's lane kinds (sites 41-61 plus the draw-free Night's
+/// Edge 10, BlueLightningSmallLong 65, SporeCloud 73, the HarpyCharm trio
+/// 70/76/78 and the sound-only 20/21/30); still-unported enum values are
+/// logged once (`orchestra_kind::UNPORTED`, c12829); the `_` arm delegates
+/// to `orch_dispatch::spawn_orchestra_d54` (d54's 24 arms / 31 kind bytes,
 /// sites 1-40, research/370) — never both for one kind (the kind sets are
-/// DISJOINT, verified byte-for-byte). `BlueLightningSmall` (37) and
+/// DISJOINT, verified byte-for-byte and pinned by
+/// `router_kind_sets_partition_the_enum`). `BlueLightningSmall` (37) and
 /// `RedLightningSmall` (77) BOTH route to `Spawn_LightningSmall`
 /// (`:291-292`/`:399-400`); the red caller packs
 /// `GetLightningColor(1122).PackedValue` into `settings.info` (the emitter's
@@ -952,6 +1009,7 @@ pub(crate) fn spawn_orchestra(
     gen_rng: &mut UnifiedRandom,
     disco: [u8; 3],
     dust: &mut DustPool,
+    gore: &mut tr_core::gore::GorePool,
     ctx: &SpawnCtx,
     world: &World,
     players: &crate::orch_dispatch::D54Players<'_>,
@@ -976,11 +1034,23 @@ pub(crate) fn spawn_orchestra(
         SHIMMER_BLOCK => shimmer_block(s, rng),
         BLUE_LIGHTNING_SMALL | RED_LIGHTNING_SMALL => lightning_small(s, rng, dust, ctx, world),
         BLUE_LIGHTNING_SMALL_LONG => blue_lightning_small_long(s, rng, dust, ctx, world),
-        CLASSY_CANE => classy_cane(s, rng, dust, ctx, world),
+        CLASSY_CANE => classy_cane(s, rng, dust, gore, ctx, world),
         FORMAT_C => format_c(s, rng, dust, ctx, world),
+        // `Spawn_Chlorophyte` (`:3798-3814`): RNG-free particle-only body.
+        SPORE_CLOUD => spore_cloud(),
+        // `Spawn_HarpyCharm` (`:472-591`) for the three item ids: sound is
+        // the audio lane's, the draws are `harpy_charm_particle_draws`.
+        HARPY_CHARM => crate::projectile_harpy_charm::harpy_charm_particle_draws(rng, 6166),
+        PHOENIX_QUIVER => crate::projectile_harpy_charm::harpy_charm_particle_draws(rng, 6181),
+        SERAPH_NECKLACE => crate::projectile_harpy_charm::harpy_charm_particle_draws(rng, 6180),
+        // The three sound-only hit orchestras live in the audio lane (the
+        // call sites play Item175/Item178/Item16); no draws here.
+        SLAP_HAND | FLY_MEAL | WAFFLE_IRON => {}
+        // Still-unported `Spawn_*` bodies (`orchestra_kind::UNPORTED`):
+        // log once per kind instead of dropping silently (c12829).
+        _ if orchestra_kind::UNPORTED.contains(&kind) => report_unported_kind(kind),
         // The d54 half of the ONE composed router (research/131 §8.5):
-        // its 24 arms own the first-40 kind bytes; every remaining enum
-        // value is an unported Spawn_* body and drops there (no draws).
+        // its 31 kind bytes (24 arms) own the remaining ported bodies.
         _ => crate::orch_dispatch::spawn_orchestra_d54(kind, s, rng, gen_rng, disco, dust, ctx, world, players, flashy_effects_world, shimmer_alpha),
     }
 }
@@ -1045,14 +1115,40 @@ mod tests {
             assert_eq!(d.color.a, 127);
             assert_eq!(d.position, s.position);
         }
-        // Twin-pool parity: a second identical run reproduces every slot.
-        let mut rng2 = UnifiedRandom::new(17);
-        let mut pool2 = DustPool::new();
-        shimmer_arrow(&s, &mut rng2, &mut pool2, &c, &w);
-        for &i in &slots {
-            assert_eq!(pool.slot(i).velocity, pool2.slot(i).velocity);
-            assert_eq!(pool.slot(i).color, pool2.slot(i).color);
+        // c12831 — an explicit C#-derived velocity oracle (`:2666` / `:2671`):
+        // per i==0 num4 iteration the two type-306 dusts take
+        // `vector2.RotatedBy(NextFloatDirection() * 2π * 0.025f) * NextFloat()`
+        // and the NEGATED base for dust2 (`vector2 = (π/2 * num4 + num2)
+        // .ToRotationVector2() * 4`). Replay the draws from the same seed and
+        // assert every velocity and colour against the formula (not itself).
+        let mut mirror = UnifiedRandom::new(17);
+        let mut mpool = DustPool::new();
+        let mut k = 0usize;
+        for i in 0..2 {
+            let num2 = std::f32::consts::PI * 2.0 * mirror.next_float_direction() * 0.05;
+            let mut color = hsl(mirror.next_float(), 0.5);
+            color.a /= 2;
+            for num4 in 0..4 {
+                let vector2 = to_rotation_vector2(std::f32::consts::PI / 2.0 * num4 as f32 + num2) * 4.0;
+                if i == 0 {
+                    for sign in [1.0f32, -1.0f32] {
+                        let dir = mirror.next_float_direction();
+                        let mag = mirror.next_float();
+                        let expected_vel = rotated_by(
+                            vector2 * sign,
+                            (dir * (std::f32::consts::PI * 2.0) * 0.025) as f64,
+                        ) * mag;
+                        let _ = mpool.new_dust_perfect(&mut mirror, &c, &w, s.position, 306, Some(expected_vel), 0, Color::default(), 1.0);
+                        let d = pool.slot(slots[k]);
+                        assert_eq!(d.velocity, expected_vel, "shimmer-arrow dust {k} velocity");
+                        assert_eq!(d.color, color, "shimmer-arrow dust {k} colour");
+                        k += 1;
+                    }
+                }
+            }
         }
+        assert_eq!(k, 8);
+        assert_eq!(rng.peek(), mirror.peek(), "shimmer-arrow draw ledger (68 draws)");
         // The draw-count contract against a bare stream: 2 head draws per
         // outer iteration (2×2) + i==0's 4 pairs × 2 dusts × (2 argument +
         // 6 internals; 306 is outside the tweak chain) = 4 + 64 = 68.
@@ -1281,6 +1377,11 @@ mod tests {
     /// W4-e4 — site 3723: 5 head draws (1 num dir + 2 block dirs + 2
     /// circular) + 12 × 13 (2 speed args + 6 internals + 5 post rolls) =
     /// 161; 12 type-213 dusts, the Next(3) tail splits noGravity/scale.
+    /// c12832: the mirror replays every post-spawn write (fadeIn, the three
+    /// velocity multipliers, Y -= 4, the sign-dependent
+    /// `RotatedBy(num ± π/2)` spin, `position -= velocity * 5` and the
+    /// Next(3) tail), so the spin and the tail split are actually pinned
+    /// (`ParticleOrchestrator.cs:3743-3760`).
     #[test]
     fn w4_e4_format_c_spins_the_minecart_sparks() {
         let w = world();
@@ -1291,9 +1392,62 @@ mod tests {
         format_c(&s, &mut rng, &mut pool, &c, &w);
         let slots = active(&pool);
         assert_eq!(slots.len(), 12);
-        for &i in &slots {
-            assert_eq!(pool.slot(i).dust_type, 213);
+        // Independent C# oracle from the same seed.
+        let mut mirror = UnifiedRandom::new(61);
+        let mut mpool = DustPool::new();
+        let num = to_rotation(s.movement) + std::f32::consts::PI / 2.0
+            + 0.9424779 * mirror.next_float_direction(); // `:3705`
+        // `:3710-3715` — the one-iteration Fading block arguments: two
+        // direction floats + the Circular(8,8) pair, no dust.
+        let _dir1 = mirror.next_float_direction();
+        let _dir2 = mirror.next_float_direction();
+        let _circ = next_vector2_circular(&mut mirror, 8.0, 8.0);
+        let mut tail_zero = 0usize;
+        let mut tail_nonzero = 0usize;
+        let mut spin_plus = 0usize;
+        let mut spin_minus = 0usize;
+        for (n, &slot) in slots.iter().enumerate() {
+            // `:3743` — the two speed arguments draw X then Y.
+            let sx = mirror.next_range(-2, 3) as f32;
+            let sy = mirror.next_range(-2, 3) as f32;
+            let idx = mpool.new_dust(&mut mirror, &c, &w, s.position, 1, 1, 213, sx, sy, 0, Color::default(), 1.0);
+            let base_scale = mpool.slot(idx).scale;
+            let base_pos = mpool.slot(idx).position;
+            // `:3745-3749` — the five post-spawn rolls in source order.
+            let fade = base_scale + 1.0 + 0.01 * mirror.next_range(0, 51) as f32;
+            let mut vel = mpool.slot(idx).velocity;
+            vel *= mirror.next_range(15, 51) as f32 * 0.01;
+            vel.x *= mirror.next_range(25, 101) as f32 * 0.01;
+            vel.y -= mirror.next_range(15, 31) as f32 * 0.1;
+            // `:3751` — the spin picks +π/2 when the post-multiplier
+            // velocity X is positive, -π/2 otherwise; RNG-free.
+            let half = if vel.x > 0.0 {
+                spin_plus += 1;
+                std::f32::consts::PI / 2.0
+            } else {
+                spin_minus += 1;
+                -(std::f32::consts::PI / 2.0)
+            };
+            let expect_vel = rotated_by(vel, (num + half) as f64);
+            let tail = mirror.next_max(3);
+            let d = pool.slot(slot);
+            assert_eq!(d.dust_type, 213, "dust {n}");
+            assert_eq!(d.fade_in, fade, "dust {n} fadeIn");
+            assert_eq!(d.velocity, expect_vel, "dust {n} spin velocity");
+            assert_eq!(d.position, base_pos - Vec2::new(0.0, 4.0) - expect_vel * 5.0, "dust {n} position");
+            if tail != 0 {
+                assert!(!d.no_gravity, "dust {n} Next(3)={tail} clears noGravity");
+                assert_eq!(d.scale, base_scale, "dust {n} scale");
+                tail_nonzero += 1;
+            } else {
+                assert!(d.no_gravity, "dust {n} Next(3)=0 keeps noGravity");
+                assert_eq!(d.scale, base_scale * 0.6, "dust {n} scale *= 0.6");
+                tail_zero += 1;
+            }
         }
+        assert!(tail_zero > 0 && tail_nonzero > 0, "seed 61 must exercise both Next(3) outcomes");
+        assert!(spin_plus > 0 && spin_minus > 0, "seed 61 must exercise both ±π/2 spin signs");
+        assert_eq!(rng.peek(), mirror.peek(), "format_c draw ledger (161 draws)");
         let mut bare = UnifiedRandom::new(61);
         for _ in 0..161 {
             bare.next();
@@ -1303,8 +1457,13 @@ mod tests {
 
     /// W4-e4 — sites 3882/3920: three iterations each draw Next(3) + a
     /// scale float + the gate; a passed gate spawns one 4×4 type-6
-    /// NewDustDirect (alpha 100) with the Next(2) noGravity/scale split.
-    /// Twin-pool parity over both gate widths.
+    /// NewDustDirect (alpha 100), then `Next(2) == 0` → noGravity + fadeIn
+    /// 1.15, else scale 0.6; velocity *= 0.6, Y -= 1.2, noLight,
+    /// position.Y -= 4 (`ParticleOrchestrator.cs:3902-3918` / `:3940-3956`).
+    /// c12833/c12834: seed 155 trips the Next(16) gate (iterations 1 and 2)
+    /// and the Next(8) gate (iterations 0 and 1) TWICE each, with BOTH
+    /// Next(2) outcomes, so the spawn body and its fadeIn/scale/velocity
+    /// writes into the `Next(2)` split are actually executed and asserted.
     #[test]
     fn w4_e4_flame_arms_gate_per_iteration() {
         let w = world();
@@ -1312,15 +1471,17 @@ mod tests {
         let s = settings();
         for gate in [16i32, 8i32] {
             let mut pool = DustPool::new();
-            let mut rng = UnifiedRandom::new(71);
+            let mut rng = UnifiedRandom::new(155);
             let mut mpool = DustPool::new();
-            let mut mirror = UnifiedRandom::new(71);
+            let mut mirror = UnifiedRandom::new(155);
             if gate == 16 {
                 flame_waders(&s, &mut rng, &mut pool, &c, &w);
             } else {
                 wof_goat_mount_flames(&s, &mut rng, &mut pool, &c, &w);
             }
             let mut expect = 0usize;
+            let mut gate2_pass = 0usize;
+            let mut gate2_fail = 0usize;
             for i in -1..=1 {
                 let _proj = mirror.next_max(3);
                 let _scale = mirror.next_float() * 0.9 + 0.1;
@@ -1328,18 +1489,86 @@ mod tests {
                 if mirror.next_max(gate) == 0 {
                     let idx = mpool.new_dust_direct(&mut mirror, &c, &w, vector, 4, 4, 6, 0.0, 0.0, 100, Color::default(), 1.0);
                     let gate2 = mirror.next_max(2) == 0;
+                    let md_position = mpool.slot(idx).position;
+                    let md_scale = mpool.slot(idx).scale;
+                    let md_velocity = mpool.slot(idx).velocity;
                     let d = pool.slot(expect);
                     assert_eq!(d.dust_type, 6);
                     assert_eq!(d.alpha, 100);
-                    assert_eq!(d.no_gravity, gate2);
+                    assert_eq!(d.no_gravity, gate2, "gate {gate} iter {i} Next(2) split");
                     assert!(d.no_light);
                     // The emitter nudges position.Y -= 4 after the spawn.
-                    assert_eq!(d.position, mpool.slot(idx).position - Vec2::new(0.0, 4.0));
+                    assert_eq!(d.position, md_position - Vec2::new(0.0, 4.0));
+                    if gate2 {
+                        assert_eq!(d.fade_in, 1.15, "gate {gate} iter {i} fadeIn");
+                        assert_eq!(d.scale, md_scale, "gate {gate} iter {i} scale untouched");
+                        gate2_pass += 1;
+                    } else {
+                        assert_eq!(d.fade_in, 0.0, "gate {gate} iter {i} fadeIn untouched");
+                        assert_eq!(d.scale, 0.6, "gate {gate} iter {i} scale overwritten");
+                        gate2_fail += 1;
+                    }
+                    let mut expect_velocity = md_velocity * 0.6;
+                    expect_velocity.y -= 1.2;
+                    assert_eq!(d.velocity, expect_velocity, "gate {gate} iter {i} velocity post-write");
                     expect += 1;
                 }
             }
+            assert!(expect >= 1, "seed 155 must trip the Next({gate}) gate");
+            assert!(gate2_pass > 0 && gate2_fail > 0, "both Next(2) arms fire for gate {gate}");
             assert_eq!(active(&pool).len(), expect);
             assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
         }
+    }
+
+    /// c12829 — the three router sets partition the 82-value
+    /// `ParticleOrchestraType` (`ParticleOrchestraType.cs:5-86`): e4's
+    /// match arms (26 bytes), d54's 31 kind bytes, and `UNPORTED` (the
+    /// still-unported `Spawn_*` bodies `spawn_orchestra` logs once).
+    /// Disjoint, and every enum value sits in exactly one set.
+    #[test]
+    fn router_kind_sets_partition_the_enum() {
+        use crate::orch_dispatch::d54_kind;
+        let e4 = [
+            orchestra_kind::KEYBRAND, orchestra_kind::FLAME_WADERS,
+            orchestra_kind::WOF_GOAT_MOUNT_FLAMES, orchestra_kind::RAINBOW_ROD_HIT,
+            orchestra_kind::STARDUST_PUNCH, orchestra_kind::PRINCESS_WEAPON,
+            orchestra_kind::PALADINS_HAMMER, orchestra_kind::NIGHTS_EDGE,
+            orchestra_kind::TRUE_NIGHTS_EDGE, orchestra_kind::EXCALIBUR,
+            orchestra_kind::TRUE_EXCALIBUR, orchestra_kind::TERRA_BLADE,
+            orchestra_kind::SHIMMER_ARROW, orchestra_kind::SHIMMER_BLOCK,
+            orchestra_kind::BLUE_LIGHTNING_SMALL, orchestra_kind::CLASSY_CANE,
+            orchestra_kind::BLUE_LIGHTNING_SMALL_LONG, orchestra_kind::FORMAT_C,
+            orchestra_kind::RED_LIGHTNING_SMALL, orchestra_kind::SPORE_CLOUD,
+            orchestra_kind::HARPY_CHARM, orchestra_kind::PHOENIX_QUIVER,
+            orchestra_kind::SERAPH_NECKLACE, orchestra_kind::SLAP_HAND,
+            orchestra_kind::FLY_MEAL, orchestra_kind::WAFFLE_IRON,
+        ];
+        let d54 = [
+            d54_kind::TOWN_SLIME_TRANSFORM, d54_kind::LOADOUT_CHANGE, d54_kind::DIGESTION,
+            d54_kind::POO_FLY, d54_kind::SHIMMER_TOWN_NPC,
+            d54_kind::DEAD_CELLS_DOWN_DASH_EXPLOSION, d54_kind::DEAD_CELLS_BARNACLE_SHOT_FIRING,
+            d54_kind::SHADOW_ORB_EXPLOSION, d54_kind::UFO_LASER, d54_kind::DEAD_CELLS_FLINT,
+            d54_kind::DEAD_CELLS_BARREL_EXPLOSION, d54_kind::MOON_LORD_WHIP_HIT,
+            d54_kind::RAINBOW_BOULDER1, d54_kind::RAINBOW_BOULDER2, d54_kind::RAINBOW_BOULDER3,
+            d54_kind::RAINBOW_BOULDER4, d54_kind::NATURE_FLY, d54_kind::MAGNET_SPHERE_BOLT,
+            d54_kind::HEAT_RAY, d54_kind::SHADOWBEAM_HOSTILE, d54_kind::SHADOWBEAM_FRIENDLY,
+            d54_kind::RAINBOW_BOULDER_PET_BOUNCE, d54_kind::STORM_LIGHTNING,
+            d54_kind::PALADINS_SHIELD_HIT, d54_kind::PALADINS_HAMMER_SHOCKWAVE,
+            d54_kind::SNAPPING_STONE, d54_kind::SNAPPING_STONE_MELEE, d54_kind::SNAPPING_STONE_SUMMON,
+            d54_kind::SNAPPING_STONE_RECHARGE, d54_kind::PYROCLASTIC_STONE_RECHARGE,
+            d54_kind::ARMLET_OF_RUIN_RECHARGE,
+        ];
+        let sets: [&[u8]; 3] = [&e4[..], &d54[..], orchestra_kind::UNPORTED];
+        for kind in 0u8..82 {
+            let hits = sets.iter().filter(|set| set.contains(&kind)).count();
+            assert_eq!(hits, 1, "kind {kind} must be in exactly one router set");
+        }
+        for set in sets {
+            for (i, a) in set.iter().enumerate() {
+                assert!(!set[i + 1..].contains(a), "duplicate kind {a}");
+            }
+        }
+        assert_eq!(e4.len() + d54.len() + orchestra_kind::UNPORTED.len(), 82);
     }
 }

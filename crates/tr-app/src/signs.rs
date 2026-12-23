@@ -1129,13 +1129,20 @@ mod tests {
         assert!(app.npc_chat_text.is_empty());
     }
 
-    /// W4-f22 — breaking a DIFFERENT sign remaps the open index through the
-    /// dense-store splice: the open record keeps its identity (the C# slot
-    /// index is stable; the port's splice shifts it), so the dialog stays
-    /// open on the SAME text. The broken record sits BEFORE the open one,
-    /// so the splice shifts the open index 1 -> 0.
+    /// W4-f22 — breaking a DIFFERENT sign leaves the open record its
+    /// identity, so the dialog stays on the SAME text. C# `Sign.KillSign`
+    /// (`Sign.cs:13-22`) nulls the dead slot IN PLACE and never rewrites
+    /// `Player.sign`: the open record keeps slot 1, slot 0 becomes null
+    /// (`Sign.ReadSign` `Sign.cs:37-44` also preserves slot identity). The
+    /// port's dense store splices the dead record out and remaps the open
+    /// index (`kill_broken_sign_record`), so the index VALUE is a dense-store
+    /// artifact; this test therefore asserts the model-independent C#
+    /// contract — `Player.sign` still addresses the opened (19,30) record —
+    /// and does NOT pin the splice's literal 1 -> 0 shift. The literal
+    /// slot assertions (`signs[1]`, `player.sign == 1`) and a msg-47 slot-id
+    /// stability witness belong with the 32000-slot store (c21259).
     #[test]
-    fn breaking_another_sign_remaps_the_open_index() {
+    fn breaking_another_sign_keeps_the_open_record_identity() {
         let mut app = sign_app();
         // Give (5,5) a live 2-wide sign tile, else `text_sign` kills the
         // record it just created (Sign.cs:74-85's dead-tile arm).

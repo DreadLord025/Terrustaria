@@ -4030,6 +4030,320 @@ impl App {
         self.bestiary_ui.info_scroll_drag = None;
     }
 
+    /// The bestiary screen's left-click target under the pointer — the
+    /// `UIElement` `UserInterface.HandleClick` resolves through
+    /// `GetElementAt` (`UserInterface.cs:247-256`) and latches as
+    /// `LastDown`; the release fires its `OnLeftClick` only while the pointer
+    /// is still on it (c0597/c0598).
+    fn bestiary_left_element_at(
+        &self,
+        screen: Vec2,
+        mouse: Vec2,
+    ) -> Option<ui::bestiary_screen::BestiaryClick> {
+        use ui::bestiary_screen::{BestiaryClick, OptionsGrid};
+        // Top strip (`uIElement2`, `UIBestiaryTest.cs:88-113`): the wrapped
+        // search bar's cancel button is a child of the box panel and wins
+        // over it; the magnifier and the box both carry `Click_SearchArea`
+        // (`UIWrappedSearchBar.cs:107,136`).
+        let bar = ui::bestiary_screen::search_bar_rect(screen);
+        let (button, box_rect, cancel) = ui::bestiary_screen::search_pieces(bar);
+        if crate::ui::in_rect(mouse, cancel) {
+            return Some(BestiaryClick::SearchCancel);
+        }
+        if crate::ui::in_rect(mouse, box_rect) || crate::ui::in_rect(mouse, button) {
+            return Some(BestiaryClick::SearchArea);
+        }
+        let (sort, filter) = ui::bestiary_screen::sort_filter_buttons_rects(screen);
+        if crate::ui::in_rect(mouse, filter) {
+            return Some(BestiaryClick::FilterButton);
+        }
+        if crate::ui::in_rect(mouse, sort) {
+            return Some(BestiaryClick::SortButton);
+        }
+        // `AddBackAndForwardButtons` (`UIBestiaryTest.cs:222-239`): both page
+        // buttons carry `MakeButtonGoByOffset`'s `OnLeftClick` (release).
+        let (page_back, page_forward) = ui::bestiary_screen::page_buttons_rects(screen);
+        if crate::ui::in_rect(mouse, page_back) {
+            return Some(BestiaryClick::PageBack);
+        }
+        if crate::ui::in_rect(mouse, page_forward) {
+            return Some(BestiaryClick::PageForward);
+        }
+        // The attached option grid is appended last to the bestiary space, so
+        // it rides on top of the entry grid (`UIBestiaryTest.cs:405-419`).
+        let options = self.bestiary_ui.options;
+        if options != OptionsGrid::None {
+            match options {
+                OptionsGrid::Sorting => {
+                    if let Some(step) = ui::bestiary_screen::sort_step_at(screen, mouse) {
+                        return Some(BestiaryClick::SortOption(step));
+                    }
+                }
+                OptionsGrid::Filtering => {
+                    if let Some(i) = ui::bestiary_screen::filter_button_at(screen, mouse) {
+                        return Some(if self.bestiary_ui.filter_available(i) {
+                            BestiaryClick::FilterOption(i)
+                        } else {
+                            BestiaryClick::UnavailableFilter
+                        });
+                    }
+                }
+                OptionsGrid::None => {}
+            }
+            // Outside the container the target is the full-space grid panel
+            // (`Click_CloseSortingGrid`/`Click_CloseFilteringGrid`,
+            // `UIBestiaryTest.cs:422-456`); the container's own padding targets
+            // the container, which carries no handler.
+            if ui::bestiary_screen::options_panel_hit(screen, mouse, options) {
+                return Some(BestiaryClick::CloseOptionsPanel);
+            }
+            return None;
+        }
+        // `UIBestiaryEntryGrid.FillBestiarySpaceWithEntries` (`:50-66`): the
+        // card under the cursor, mapped through the page start + working set.
+        if let Some(slot) = ui::bestiary::grid_slot_at(screen, mouse) {
+            if let Some(entry) = self.bestiary_ui.entry_at_slot(slot) {
+                return Some(BestiaryClick::Card(entry));
+            }
+        }
+        None
+    }
+
+    /// The bestiary screen's right-click target: only the search box panel
+    /// carries an `OnRightClick` handler (`SearchBox_OnRightClick`,
+    /// `UIWrappedSearchBar.cs:137,231-238`); the inner bar ignores the mouse
+    /// and the cancel button has no right handler, so its right click bubbles
+    /// to the box panel (`UIElement.cs:492-502`).
+    fn bestiary_right_element_at(
+        &self,
+        screen: Vec2,
+        mouse: Vec2,
+    ) -> Option<ui::bestiary_screen::BestiaryClick> {
+        let bar = ui::bestiary_screen::search_bar_rect(screen);
+        let (_button, box_rect, _cancel) = ui::bestiary_screen::search_pieces(bar);
+        if crate::ui::in_rect(mouse, box_rect) {
+            Some(ui::bestiary_screen::BestiaryClick::SearchBox)
+        } else {
+            None
+        }
+    }
+
+    /// One `UserInterface.HandleClick` pass over the open bestiary's controls
+    /// (`UserInterface.cs:234-259`, c0597/c0598): the press latches the
+    /// element under the pointer (`LastDown` -> `click_left`/`click_right`);
+    /// `OnLeftMouseDown` handlers (the Back panel `UIBestiaryTest.cs:380`,
+    /// the option buttons' `GroupOptionButton.LeftMouseDown:253-257` sound 12,
+    /// the info scrollbar's `UIScrollbar.LeftMouseDown`) run on the press; the
+    /// `OnLeftClick`/`OnRightClick` arms run on the RELEASE and only while the
+    /// pointer still rides the latched element (`lastDown.ContainsPoint`).
+    fn bestiary_buttons_click_pass(&mut self, screen: Vec2, mouse: Vec2, left: bool, right: bool) {
+        use ui::bestiary_screen::BestiaryClick;
+        // `UserInterface.Update` (`:200-222`): with
+        // `PlayerInput.IgnoreMouseInterface` there is no hovered element and
+        // HandleClick sees the masked button — the captured LastDown drops.
+        if self.ignoring_mouse_interface() {
+            self.bestiary_ui.click_left = None;
+            self.bestiary_ui.click_right = None;
+            return;
+        }
+        // Press edges (`isDown && !WasDown`, `:236-246`).
+        if left {
+            if self.bestiary_info_scrollbar_press(screen, mouse) {
+                // `UIScrollbar.LeftMouseDown` (`UIScrollbar.cs:126-143`): the
+                // info-page bar grabs/jumps; no click target.
+                self.bestiary_ui.click_left = None;
+                self.ui_left_press = false;
+            } else if ui::bestiary::back_hit(screen, mouse) {
+                // `MakeExitButton`'s `OnLeftMouseDown += Click_GoBack`
+                // (`UIBestiaryTest.cs:380,385-396`): sound 11, then
+                // `IngameFancyUI.Close(quiet: true)` — the non-quiet state
+                // flag (`:169-184`) re-opens the inventory in world.
+                self.audio.play_menu("Menu_Close");
+                self.bestiary_open = false;
+                if self.menu.is_none() && self.front.is_none() {
+                    self.inventory_open = true; // `IngameFancyUI.cs:181-184`
+                }
+                self.bestiary_ui.click_left = None;
+                self.ui_left_press = false;
+            } else {
+                let hit = self.bestiary_left_element_at(screen, mouse);
+                self.bestiary_ui.click_left = hit;
+                // A hit on the option grid's container padding is still the
+                // grid's press (swallowed, no handler) — consume it so the
+                // closed-screen arms never see it.
+                if hit.is_some()
+                    || ui::bestiary_screen::options_container_hit(
+                        screen,
+                        mouse,
+                        self.bestiary_ui.options,
+                    )
+                {
+                    self.ui_left_press = false;
+                }
+                // `GroupOptionButton.LeftMouseDown` (`:253-257`) plays sound
+                // 12 on every option-button press — the unavailable `-2`
+                // filters included (c0600/c0601); they carry no `OnLeftClick`.
+                if matches!(
+                    hit,
+                    Some(
+                        BestiaryClick::SortOption(_)
+                            | BestiaryClick::FilterOption(_)
+                            | BestiaryClick::UnavailableFilter
+                    )
+                ) {
+                    self.audio.play_menu("Menu_Tick");
+                }
+            }
+        }
+        if right {
+            let hit = self.bestiary_right_element_at(screen, mouse);
+            self.bestiary_ui.click_right = hit;
+            if hit.is_some() {
+                self.ui_right_press = false;
+            }
+        }
+        // Release edges (`!isDown && WasDown && LastDown != null`, `:247-257`):
+        // `ClickEvent` only while the pointer is still over the latched
+        // element (`lastDown.ContainsPoint`); `LastDown` clears either way.
+        if self.ui_left_release {
+            if let Some(el) = self.bestiary_ui.click_left.take() {
+                if self.bestiary_left_element_at(screen, mouse) == Some(el) {
+                    self.bestiary_left_click(screen, el);
+                }
+            }
+        }
+        if self.ui_right_release {
+            if let Some(el) = self.bestiary_ui.click_right.take() {
+                if self.bestiary_right_element_at(screen, mouse) == Some(el) {
+                    self.bestiary_right_click(screen, el);
+                }
+            }
+        }
+    }
+
+    /// The bestiary's `OnLeftClick` arms (released over the latched element).
+    fn bestiary_left_click(&mut self, screen: Vec2, el: ui::bestiary_screen::BestiaryClick) {
+        use ui::bestiary_screen::BestiaryClick;
+        match el {
+            // `Click_SearchArea` (`UIWrappedSearchBar.cs:223-229`): the
+            // magnifier and the box panel (target parent != the box) toggle
+            // text input; no sound.
+            BestiaryClick::SearchArea => {
+                let _ = self.bestiary_ui.search.search_area_click(false);
+            }
+            // `searchCancelButton_OnClick` (`:154-165`): contents -> forced
+            // clear + sound 11 (+ `OnContentsChanged` rebuild), empty ->
+            // sound 12.
+            BestiaryClick::SearchCancel => {
+                let (elem_rect, text_x) = self.bestiary_search_geom();
+                let sound = {
+                    let renderer = self.renderer.as_ref();
+                    let lookups = &self.lookups;
+                    let bar = &mut self.bestiary_ui.search;
+                    bar.cancel_click_trimmed(elem_rect, text_x, 0, |t| {
+                        Self::bestiary_search_measure(renderer, lookups, t)
+                    })
+                };
+                self.audio.play_menu(if sound == 11 {
+                    "Menu_Close"
+                } else {
+                    "Menu_Tick"
+                });
+                if sound == 11 {
+                    let contents = self.bestiary_ui.search.search_string.clone();
+                    self.bestiary_ui
+                        .on_search_changed(&contents, &self.bestiary, screen);
+                    self.deselect_bestiary_entry();
+                }
+            }
+            // `OpenOrCloseSortingOptions` (`UIBestiaryTest.cs:398-408`): the
+            // closing arm runs `UpdateBestiaryContents` -> FillBestiarySpace
+            // -> DeselectEntryButton.
+            BestiaryClick::SortButton => {
+                let closing =
+                    self.bestiary_ui.options == ui::bestiary_screen::OptionsGrid::Sorting;
+                self.bestiary_ui.toggle_sorting(&self.bestiary, screen);
+                if closing {
+                    self.deselect_bestiary_entry();
+                }
+            }
+            // `OpenOrCloseFilteringGrid` (`:410-416`), same close arm.
+            BestiaryClick::FilterButton => {
+                let closing =
+                    self.bestiary_ui.options == ui::bestiary_screen::OptionsGrid::Filtering;
+                self.bestiary_ui.toggle_filtering(&self.bestiary, screen);
+                if closing {
+                    self.deselect_bestiary_entry();
+                }
+            }
+            // `OffsetLibraryByPages` -> `OffsetLibrary` -> the GRID's
+            // `FillBestiarySpaceWithEntries` (`UIBestiaryEntryGrid.cs:97-116`,
+            // `:37-71`): it only rebuilds the card buttons and never calls
+            // `DeselectEntryButton` (that lives in
+            // `UIBestiaryTest.FillBestiarySpaceWithEntries`, `UIBestiaryTest.cs:338-346`),
+            // so a page turn keeps the selected entry and the info-page scroll.
+            BestiaryClick::PageBack => {
+                self.bestiary_ui.page(-1, screen);
+            }
+            BestiaryClick::PageForward => {
+                self.bestiary_ui.page(1, screen);
+            }
+            // `Click_CloseSortingGrid`/`Click_CloseFilteringGrid`
+            // (`UIBestiaryTest.cs:422-456`): the grid's own panel closes it.
+            BestiaryClick::CloseOptionsPanel => {
+                self.bestiary_ui
+                    .close_options_on_panel_click(&self.bestiary, screen);
+                self.deselect_bestiary_entry();
+            }
+            // `Click_SelectEntryButton`/`SelectEntryButton` (`:477-494`):
+            // `DeselectEntryButton` (empty list -> the clamped scroll 0) then
+            // the clicked card's info page.
+            BestiaryClick::Card(entry) => {
+                self.deselect_bestiary_entry();
+                self.bestiary_selected = Some(entry);
+            }
+            // `UIBestiarySortingOptionsGrid.ClickOption` (`:89-115`).
+            BestiaryClick::SortOption(step) => {
+                self.bestiary_ui
+                    .click_sort_option(step as i32, &self.bestiary, screen);
+                self.deselect_bestiary_entry();
+            }
+            // `UIBestiaryFilteringOptionsGrid.ClickOption` (`:226-235`).
+            BestiaryClick::FilterOption(i) => {
+                self.bestiary_ui
+                    .click_filter_option(i, &self.bestiary, screen);
+                self.deselect_bestiary_entry();
+            }
+            // The `-2` cell ticked on the press and carries no `OnLeftClick`
+            // (`UIBestiaryFilteringOptionsGrid.cs:119-147`).
+            BestiaryClick::UnavailableFilter => {}
+            // The box's right-click id never arrives on a left click.
+            BestiaryClick::SearchBox => {}
+        }
+    }
+
+    /// The bestiary's `OnRightClick` arm: `SearchBox_OnRightClick`
+    /// (`UIWrappedSearchBar.cs:231-238`) — forced clear then start input if
+    /// idle. Returns nothing; the clear re-runs `UpdateBestiaryContents`.
+    fn bestiary_right_click(&mut self, screen: Vec2, el: ui::bestiary_screen::BestiaryClick) {
+        if el != ui::bestiary_screen::BestiaryClick::SearchBox {
+            return;
+        }
+        let (elem_rect, text_x) = self.bestiary_search_geom();
+        let _ = {
+            let renderer = self.renderer.as_ref();
+            let lookups = &self.lookups;
+            let bar = &mut self.bestiary_ui.search;
+            bar.right_click_trimmed(elem_rect, text_x, 0, |t| {
+                Self::bestiary_search_measure(renderer, lookups, t)
+            })
+        };
+        let contents = self.bestiary_ui.search.search_string.clone();
+        self.bestiary_ui
+            .on_search_changed(&contents, &self.bestiary, screen);
+        self.deselect_bestiary_entry();
+    }
+
     /// Any in-game fancy overlay (`IngameFancyUI`: bestiary, achievements,
     /// emote wheel, debug commands/loadouts) is open. C#
     /// `DrawInterface_12_IngameFancyUI` returns false for every such state
@@ -8370,7 +8684,7 @@ impl App {
         //
         // `:659`'s `!Options.DisableQuickTrash && !flag` gate — the Shift
         // tail only exists while quick trash is on and the left-shift trash
-        // option is off; with the defaults (`:36-37`) it is dead and the
+        // option is off; with the defaults (`:28-30`) it is dead and the
         // click falls through to the ordinary movement.
         if self.settings.quick_trash || self.settings.disable_left_shift_trash {
             return;
@@ -9372,7 +9686,7 @@ impl App {
         }
     }
 
-    /// `ItemSlot.PickupItemIntoMouse` (`ItemSlot.cs:1717-1747`): move exactly
+    /// `ItemSlot.PickupItemIntoMouse` (`ItemSlot.cs:1695-1750`): move exactly
     /// one item from `slot` onto the cursor. An air cursor clones the slot at
     /// stack 0 — name and prefix included (`:1721`'s `inv[slot].Clone()`) —
     /// then `mouseItem.stack++` / `slot--` (`:1738-1742`); the emptied slot
@@ -9577,7 +9891,8 @@ impl App {
     /// The front-end `menuMode 111` rows read the same
     /// `ui::ingame_options::DisplayState` as the in-game Video page
     /// (`Main.PendingResolutionWidth/Height`, `PendingBorderlessState`,
-    /// `graphics.IsFullScreen`, `Main.cs:1901-1905`). Seed the menu's snapshot
+    /// `graphics.IsFullScreen`, `Main.cs:2009-2013`, `:4552`, `:51603-51605`).
+    /// Seed the menu's snapshot
     /// from the live window on entering `Page::Resolution`
     /// (`sync_display`) and leave it alone between the rows, so a pending
     /// edit survives until Apply; leaving the page (Back, `:51598-51608`)
@@ -10620,7 +10935,7 @@ mod tests {
         // Bug 20: `GetAlternateClickAction`'s Control arm
         // (`ItemSlot.cs:608-615`) + `OverrideLeftClick`'s cursor-6 arm
         // (`:731-748`) — with the default options (`DisableLeftShiftTrashCan =
-        // true`, `DisableQuickTrash = false`, `:36-37`) Ctrl-clicking an
+        // true`, `DisableQuickTrash = false`, `:28-30`) Ctrl-clicking an
         // inventory slot REPLACES the trash with the stack and leaves the slot
         // empty; the cues fire.
         let mut app = inv_app();
@@ -10645,17 +10960,23 @@ mod tests {
         app.keys.remove(&KeyCode::ShiftLeft);
         // Control lights it (the `:609-615` arm).
         app.keys.insert(KeyCode::ControlLeft);
-        let before = app.audio.played_count();
         app.ui_left_press = true;
         assert!(!app.handle_chest_clicks(), "no chest surface takes it");
         // The click pass evaluates the cursor then runs the arms.
         app.evaluate_cursor_override();
         assert_eq!(app.cursor_override, CURSOR_TRASH, "the trash cursor lights");
+        let before = app.audio.played_cues().len();
         app.handle_inventory_clicks();
         assert_eq!(app.equip.trash.kind, 3, "the trash takes the stack");
         assert_eq!(app.equip.trash.count, 7);
         assert_eq!(app.inventory[0].count, 0, "the slot is emptied");
-        assert!(app.audio.played_count() > before, "the cues fired");
+        let cues = app.audio.played_cues();
+        let fired: Vec<&str> = cues[before..].iter().map(String::as_str).collect();
+        assert_eq!(
+            fired,
+            ["TrashItem", "Grab"],
+            "`SoundID.TrashItem` then `PlaySound(7)` (`ItemSlot.cs:736`/`:738`)"
+        );
 
         // With `DisableLeftShiftTrashCan` OFF and `DisableQuickTrash` OFF
         // (quick trash on — `settings.quick_trash` stores the C# *disable*
@@ -10726,8 +11047,8 @@ mod tests {
 
     #[test]
     fn bug20_death_clears_the_trash() {
-        // `Player.DropItems`'s first line (`Player.cs:54304`): the trash is
-        // emptied on death.
+        // `Player.DropItems`'s first line (`Player.cs:55025-55027`
+        // `trashItem.TurnToAir()`): the trash is emptied on death.
         let mut app = inv_app();
         app.equip.trash = crate::item::ItemSlot {
             kind: 3,
@@ -10742,7 +11063,8 @@ mod tests {
     #[test]
     fn bug20_the_trash_shifts_with_the_chest_open() {
         // `Main.DrawTrashItemSlot`'s `ChestOrShopUIVisible` arm
-        // (`Main.cs:42351-42356`): the slot moves to (453, 426) at 0.755.
+        // (`Main.cs:43482-43500`, arm `:43487-43492`): the slot moves to
+        // (453, 426) at 0.755.
         let (rect, scale) = crate::ui::inventory::trash_rect(true);
         assert_eq!(rect[0], 453.0, "the chest-open x");
         assert_eq!(rect[1], 426.0, "the chest-open y");
@@ -10764,14 +11086,17 @@ mod tests {
     use tr_core::World;
 
     #[test]
-    fn the_bestiary_page_buttons_reset_the_info_scroll() {
-        // `FillBestiarySpaceWithEntries` deselects on a page turn
-        // (`UIBestiaryTest.cs:335-343`); `FillInfoForEntry(null)` only clears
-        // the list (`UIBestiaryEntryInfoPage.cs:111-119`), and `UIList.DrawSelf`
-        // re-runs `Recalculate → UpdateScrollbar → SetView` every frame
-        // (`UIList.cs:177-184`, `:130-137`), so the empty list clamps
-        // `_viewPosition` to 0 (`UIScrollbar.cs:72-78`) on the first draw. The
-        // click handler mirrors that immediately (K6-7).
+    fn the_bestiary_page_buttons_keep_the_selection_and_info_scroll() {
+        // `UIBestiaryTest.AddBackAndForwardButtons` wires the page buttons to
+        // the GRID (`UIBestiaryTest.cs:229`, `:238` `_entryGrid.MakeButtonGoByOffset`)
+        // -> `OffsetLibraryByPages` -> `OffsetLibrary` ->
+        // `UIBestiaryEntryGrid.FillBestiarySpaceWithEntries`
+        // (`UIBestiaryEntryGrid.cs:97-116`, `:37-71`), which only rebuilds the
+        // card buttons and never calls `DeselectEntryButton`. That call lives in
+        // `UIBestiaryTest.FillBestiarySpaceWithEntries` (`UIBestiaryTest.cs:338-346`,
+        // `:342`), reached only from `UpdateBestiaryContents` (`:436-443`) /
+        // `Recalculate` (`:353-357`), so a page turn keeps the selected entry
+        // and the info-page scroll.
         let mut app = flow_app(None, vec![], vec![]);
         let screen = Vec2::new(1280.0, 720.0); // headless `screen_size()` fallback
         app.bestiary_open = true;
@@ -10783,23 +11108,32 @@ mod tests {
         app.mouse_pos = Vec2::new(forward[0] + 4.0, forward[1] + 4.0);
         app.ui_left_press = true;
         app.handle_bestiary_clicks();
-        assert_eq!(app.bestiary_ui.info_scroll, 0.0, "the empty list draws at 0");
-        assert_eq!(app.bestiary_ui.info_scroll_drag, None);
-        assert_eq!(app.bestiary_selected, None, "FillBestiarySpace deselects");
+        app.ui_left_press = false;
+        app.ui_left_release = true;
+        app.handle_bestiary_clicks();
+        app.ui_left_release = false;
+        assert_eq!(
+            app.bestiary_selected,
+            Some(0),
+            "OffsetLibraryByPages keeps the selection"
+        );
+        assert_eq!(app.bestiary_ui.info_scroll, 123.0, "Forward keeps the info scroll");
+        assert_eq!(app.bestiary_ui.info_scroll_drag, Some(4.0));
         // The Back button does the same.
-        app.bestiary_ui.info_scroll = 77.0;
-        app.bestiary_ui.info_scroll_drag = Some(2.0);
-        app.bestiary_selected = Some(0);
         let (back, _forward) = ui::bestiary_screen::page_buttons_rects(screen);
         app.mouse_pos = Vec2::new(back[0] + 4.0, back[1] + 4.0);
         app.ui_left_press = true;
         app.handle_bestiary_clicks();
-        assert_eq!(app.bestiary_ui.info_scroll, 0.0);
-        assert_eq!(app.bestiary_ui.info_scroll_drag, None);
-        assert_eq!(app.bestiary_selected, None);
+        app.ui_left_press = false;
+        app.ui_left_release = true;
+        app.handle_bestiary_clicks();
+        app.ui_left_release = false;
+        assert_eq!(app.bestiary_selected, Some(0), "Back keeps the selection");
+        assert_eq!(app.bestiary_ui.info_scroll, 123.0, "Back keeps the info scroll");
+        assert_eq!(app.bestiary_ui.info_scroll_drag, Some(4.0));
         // c0054 — the search-box right-click deselects through
         // `on_search_changed`; `FillInfoForEntry(null)` empties the list and
-        // the retained view clamps to 0 like the page arms.
+        // the retained view clamps to 0 (UpdateBestiaryContents path).
         app.bestiary_ui.info_scroll = 55.0;
         app.bestiary_ui.info_scroll_drag = Some(1.0);
         app.bestiary_selected = Some(0);
@@ -10811,6 +11145,14 @@ mod tests {
         );
         app.ui_right_press = true;
         app.handle_bestiary_clicks();
+        assert_eq!(
+            app.bestiary_ui.click_right,
+            Some(ui::bestiary_screen::BestiaryClick::SearchBox)
+        );
+        app.ui_right_press = false;
+        app.ui_right_release = true;
+        app.handle_bestiary_clicks();
+        app.ui_right_release = false;
         assert_eq!(app.bestiary_selected, None, "search right-click deselects");
         assert_eq!(app.bestiary_ui.info_scroll, 0.0);
         assert_eq!(app.bestiary_ui.info_scroll_drag, None);
@@ -10842,7 +11184,7 @@ mod tests {
 
     /// menuMode 111 reads the shared in-game `DisplayState`
     /// (`Main.PendingResolution*`/`PendingBorderlessState`, `Main.cs:
-    /// 1901-1905`): the page's snapshot is seeded from
+    /// 2009-2013`, `:4552`, `:51603-51605`): the page's snapshot is seeded from
     /// `ingame_options.display` on entry and the latch drops when the page
     /// changes (Back discards the pending edit, `:51598-51608`).
     #[test]
@@ -11263,7 +11605,7 @@ mod tests {
     }
 
     /// DW-4.1 — the ctx-3 left-click movements (`PickItemMovementAction`
-    /// ctx 3 → action 0, `ItemSlot.cs:1505-1507`) match the inventory grid's
+    /// ctx 3 → action 0, `ItemSlot.cs:1480-1482`) match the inventory grid's
     /// semantics: both drive the shared [`left_click_movement`].
     #[test]
     fn dw_4_1_take_place_swap_stack_on_chest_slots() {
@@ -11496,7 +11838,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// DW-4.3 — the accelerator ladder (`Main.cs:61781-61807`): the first
+    /// DW-4.3 — the accelerator ladder (`Main.cs:63466-63512`): the first
     /// step consumes 30 frames (delay 7 → 6), the ladder bottoms at 2, and
     /// `superFastStack` starts accumulating on the 11th decay (~2 s in).
     #[test]
@@ -11522,7 +11864,7 @@ mod tests {
             app.tick_stack_split();
         }
         assert_eq!(app.super_fast_stack, 2, "one more per 5 frames");
-        // The idle reset re-installs the constants (`:61782-61787`).
+        // The idle reset re-installs the constants (`:63466-63472`).
         app.stack_split = 0;
         app.tick_stack_split();
         assert_eq!(app.stack_delay, 7);
@@ -11531,7 +11873,7 @@ mod tests {
     }
 
     /// DW-4.3 — a stack of 1 right-clicks whole into the cursor and arms the
-    /// first 30-frame cooldown (`PickupItemIntoMouse` `:1717-1747`).
+    /// first 30-frame cooldown (`PickupItemIntoMouse` `:1695-1750`).
     #[test]
     fn dw_4_3_right_click_stack_one_takes_one() {
         let mut app = chest_app(vec![slot(9, 1)]);
@@ -11552,7 +11894,7 @@ mod tests {
     fn dw_4_3_right_click_repeat_paced_by_stack_split() {
         let mut app = chest_app(vec![slot(9, 5)]);
         // The accelerator's idle arm has installed `stackDelay` 7 by the time
-        // any repeat runs (`Main.cs:61782-61787`).
+        // any repeat runs (`Main.cs:63466-63472`).
         app.stack_delay = 7;
         app.mouse_pos = CHEST_SLOT_0;
         app.place_down = true;
@@ -15861,32 +16203,88 @@ mod s1_h_7_tests {
         Vec2::new(b[0] + 20.0, b[1] + 20.0)
     }
 
-    /// c0084 (`13/a13-013`) — the refocus-on-craft wiring lives in the draw
-    /// rebuild (`Recipe.UpdateRecipeList`, `Recipe.cs:230-259`): the frame
-    /// captures `oldRecipe` from the previous `availableRecipe` snapshot
-    /// (`:232-233`), rebuilds the list and calls `TryRefocusingRecipe(oldRecipe)`
-    /// (`:238`/`:257`, helper `:477-495`). The port's draw region runs that
-    /// wiring inside its GPU/renderer block (`frame/draw.rs`), which a headless
-    /// test cannot enter, and the pure refocus helper is already unit-tested
-    /// in `craft.rs`. The former witness hand-copied `craft_last_available`
-    /// and called the helper directly (tautological, c0084); this pin keeps
-    /// the real draw wiring in place by shape instead.
+    /// c0981 — the refocus-on-craft tail (`Recipe.UpdateRecipeList`,
+    /// `Recipe.cs:230-259`) is extracted from the draw region into
+    /// `App::craft_refocus_tail` (`frame/draw.rs`), which the draw calls
+    /// every inventory-open frame: the old recipe is read from the previous
+    /// snapshot (`:232-233`), `TryRefocusingRecipe` (`:238`/`:257`, helper
+    /// `:477-495`) follows it into the rebuilt list, and the snapshot is
+    /// replaced. This drives the REAL helper headlessly instead of scanning
+    /// `draw.rs` source text (the old include_str pin, c0084/c0981).
     #[test]
     fn the_draw_rebuild_wires_the_refocus_tail() {
-        let draw = include_str!("frame/draw.rs");
-        let old = draw
-            .find(".craft_last_available")
-            .expect("the draw captures oldRecipe from the craft snapshot");
-        let focus = draw
-            .find("self.focus_recipe = craft::try_refocusing_recipe(")
-            .expect("the draw refocuses with TryRefocusingRecipe");
-        let snapshot = draw
-            .find("self.craft_last_available = craft_available.clone();")
-            .expect("the draw stores the rebuilt availableRecipe snapshot");
-        assert!(
-            old < focus && focus < snapshot,
-            "Recipe.cs:232-233 -> :238/:257 -> the snapshot update"
+        let mut app = craft_app();
+        app.inventory[0] = crate::item::ItemSlot {
+            kind: 9,
+            name: "Wood",
+            count: 30,
+            prefix: 0,
+        };
+        app.inventory[1] = crate::item::ItemSlot {
+            kind: 23,
+            name: "Gel",
+            count: 30,
+            prefix: 0,
+        };
+        let first = raw_available_now(&app);
+        let torch_pos = first
+            .iter()
+            .position(|&r| craft::RECIPES[r].create.0 == 8)
+            .expect("the torch is available");
+        let bench_pos = first
+            .iter()
+            .position(|&r| craft::RECIPES[r].create.0 == 36)
+            .expect("the Work Bench is available");
+        assert!(torch_pos < bench_pos, "the Work Bench is below the torch");
+        app.focus_recipe = bench_pos as i32;
+        app.craft_last_available = first;
+        // Drain the gel: the Torch row leaves the raw list and the Work
+        // Bench moves up; the refocus tail follows the Work Bench RECIPE.
+        app.inventory[1].count = 0;
+        let second = raw_available_now(&app);
+        let bench_now = second
+            .iter()
+            .position(|&r| craft::RECIPES[r].create.0 == 36)
+            .expect("the Work Bench stays craftable");
+        assert!(bench_now < bench_pos, "the Work Bench moved up one row");
+        app.craft_refocus_tail(&second);
+        assert_eq!(
+            app.focus_recipe as usize, bench_now,
+            "the focus follows the old recipe, not the stale row"
         );
+        assert_eq!(app.craft_last_available, second, "the snapshot is replaced");
+        // The focused recipe leaves too: a stale focus pins to the last row
+        // (`Recipe.cs:487-490`).
+        app.inventory[0].count = 5;
+        app.inventory[1].count = 30;
+        let third = raw_available_now(&app);
+        assert!(
+            !third.iter().any(|&r| craft::RECIPES[r].create.0 == 36),
+            "5 wood: the Work Bench is gone"
+        );
+        app.craft_refocus_tail(&third);
+        assert_eq!(
+            app.focus_recipe as usize,
+            third.len().saturating_sub(1),
+            "the stale row pins to the last row of the rebuilt list"
+        );
+        assert_eq!(app.craft_last_available, third);
+        // Nothing craftable: the focus pins to 0.
+        app.inventory[0].count = 0;
+        app.inventory[1].count = 0;
+        let empty = raw_available_now(&app);
+        assert!(empty.is_empty(), "no materials, no recipes");
+        app.craft_refocus_tail(&empty);
+        assert_eq!(app.focus_recipe, 0, "an emptied list pins the focus to 0");
+        assert!(app.craft_last_available.is_empty(), "the snapshot is empty");
+        // A closed inventory skips the tail (no refocus, snapshot untouched).
+        app.inventory_open = false;
+        app.inventory[0].count = 30;
+        app.inventory[1].count = 30;
+        let reopened = raw_available_now(&app);
+        app.craft_refocus_tail(&reopened);
+        assert_eq!(app.focus_recipe, 0, "closed inventory does not refocus");
+        assert!(app.craft_last_available.is_empty(), "and keeps the snapshot");
     }
 
     /// The shown grid — the same call `handle_crafting_clicks` makes.
@@ -15975,7 +16373,12 @@ mod s1_h_7_tests {
     #[test]
     fn a_filter_click_does_not_change_the_focused_recipe() {
         // `Main.focusRecipe` is an `availableRecipe` index (`NewCraftingUI.cs:610`,
-        // `:622`), so narrowing the shown grid must leave it alone.
+        // `:622`), so narrowing the shown grid must leave it alone. The
+        // selection (`_selectedRecipeIndex` / `SelectedEntry`) also survives
+        // a tab filter that hides the recipe: the lookup is rebuilt for EVERY
+        // raw available recipe (`:602-617`), only `_filteredRecipes` narrows,
+        // and the clear (`:618-625`) needs `SelectedEntry == null` or the
+        // station `_filter` rejecting it (c0983).
         let mut app = craft_app();
         app.inventory[0] = crate::item::ItemSlot {
             kind: 9,
@@ -15989,7 +16392,14 @@ mod s1_h_7_tests {
             count: 30,
             prefix: 0,
         };
-        app.focus_recipe = 0;
+        let raw = raw_available_now(&app);
+        let torch_pos = raw
+            .iter()
+            .position(|&r| craft::RECIPES[r].create.0 == 8)
+            .expect("the torch recipe is available");
+        let torch = raw[torch_pos];
+        app.selected_recipe = Some(torch);
+        app.focus_recipe = torch_pos as i32;
         app.mouse_pos = filter_mouse(&app, 3); // BuildingBlock
         app.ui_left_press = true;
         app.mine_down = true;
@@ -15999,7 +16409,15 @@ mod s1_h_7_tests {
         app.ui_left_release = true;
         app.handle_crafting_clicks();
         assert_eq!(app.craft_filters.active, Some(3));
-        assert_eq!(app.focus_recipe, 0, "the focus index space is preserved");
+        assert_eq!(
+            app.focus_recipe, torch_pos as i32,
+            "the focus index space is preserved"
+        );
+        assert_eq!(
+            app.selected_recipe,
+            Some(torch),
+            "the tab hides the torch but SelectedEntry survives (`:602-625`)"
+        );
     }
 
     /// W4-f23 deviation fix: with a filter active the shown position and
@@ -16114,10 +16532,10 @@ mod s1_h_7_tests {
         let idx = app.world.index(bx, by);
         app.world.tiles[idx].kind = 16;
         app.world.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
-        // 10 copper bars (22) + 3 wood for the pickaxe (1).
+        // 10 iron bars (22) + 3 wood for the Iron Pickaxe (1).
         app.inventory[0] = crate::item::ItemSlot {
             kind: 22,
-            name: "Copper Bar",
+            name: "Iron Bar",
             count: 10,
             prefix: 0,
         };
@@ -16753,11 +17171,13 @@ mod s1_h_7_tests {
         ui::crafting::set_search_focused(false);
     }
 
-    /// c0053 — `HandleCraftSlot` compares `_selectedRecipeIndex` against
-    /// `entry.index` (`NewCraftingUI.cs:506-507`), not raw available positions.
-    /// After the selected recipe leaves `availableRecipe`, the next recipe
-    /// shifts onto the old `focusRecipe` position; a press must SELECT it,
-    /// never craft it.
+    /// c0053 / c0996 — `UpdateContents` (`NewCraftingUI.cs:589-617`) keeps the
+    /// persistent `_recipes` / `_filteredRecipes` cache until `ResetRecipes`:
+    /// after the selected torch leaves `availableRecipe`, its entry stays at
+    /// the old grid cell as unavailable (`availableIndex == -1`) and `b` stays
+    /// at its own old cell. `HandleCraftSlot` (`:503-523`) sees that stale cell
+    /// already selected (`flag == false`) and unavailable: a no-op (no select,
+    /// no stackSplit/prevent/sound). `b`'s own cell still selects `b`.
     #[test]
     fn the_craft_slot_focus_test_uses_the_selected_recipe_index() {
         let mut app = craft_app();
@@ -16789,13 +17209,21 @@ mod s1_h_7_tests {
         let a = raw_before[torch];
         app.selected_recipe = Some(a);
         app.focus_recipe = torch as i32;
-        // Drain the gel: the torch leaves the raw list and the next recipe
-        // slides onto its position.
+        // Drain the gel: the torch leaves raw_available, but no ResetRecipes
+        // runs, so the grid cache keeps `a` in its old cell (now unavailable)
+        // and `b` in its own old cell.
         app.inventory[1] = EMPTY_SLOT;
         let raw_after = raw_available_now(&app);
         assert!(!raw_after.contains(&a), "torch left raw_available");
         let b = raw_after[torch];
         assert_ne!(b, a);
+        let grid_after = app.craft_grid_shown.clone();
+        assert_eq!(grid_after[torch], a, "stale cell still holds a");
+        let b_grid = grid_after
+            .iter()
+            .position(|&r| r == b)
+            .expect("b stays in the shown grid");
+        assert!(b_grid > torch, "b stays at its own old cell");
         let b_kind = craft::RECIPES[b].create.0;
         let before_b: u32 = app
             .inventory
@@ -16818,8 +17246,36 @@ mod s1_h_7_tests {
             .filter(|s| s.kind == b_kind)
             .map(|s| s.count)
             .sum();
-        assert_eq!(after_b, before_b, "the press selects b, never crafts it");
+        assert_eq!(after_b, before_b, "the stale cell never crafts");
+        assert_eq!(
+            app.selected_recipe,
+            Some(a),
+            "old cell holds the already-selected a: no-op"
+        );
+        assert_eq!(app.stack_split, 0, "no-op: stackSplit untouched");
+        assert!(!app.prevent_craft_click, "no-op: no prevent-craft lock");
+        // Release, then press b's own cell (unfocused + available): the
+        // select arm stores b and its raw availableIndex.
+        app.mouse_pos = Vec2::new(-100.0, -100.0);
+        app.mine_down = false;
+        app.ui_left_press = false;
+        app.handle_crafting_clicks();
+        let [bx, by, _, _] = ui::crafting::recipe_cell(&l, b_grid, 0.0);
+        app.mouse_pos = Vec2::new(bx + 22.0, by + 22.0);
+        app.mine_down = true;
+        app.ui_left_press = true;
+        app.stack_split = 0;
+        app.prevent_craft_click = false;
+        assert!(app.handle_crafting_clicks());
+        let after_b2: u32 = app
+            .inventory
+            .iter()
+            .filter(|s| s.kind == b_kind)
+            .map(|s| s.count)
+            .sum();
+        assert_eq!(after_b2, before_b, "the press selects b, never crafts it");
         assert_eq!(app.selected_recipe, Some(b), "select arm stored b's index");
+        assert_eq!(app.focus_recipe, torch as i32, "b's raw availableIndex");
         assert_eq!(app.stack_split, 15);
         assert!(app.prevent_craft_click);
     }
@@ -16936,10 +17392,13 @@ mod s1_h_7_tests {
         ui::crafting::clear_search();
     }
 
-    /// c0049 — after `ResetRecipes` (`OnSearchContentsChanged`, `:649-653`)
-    /// `UpdateContents`'s `SelectedEntry` lookup only holds entries that fit
-    /// the filters (`:604-607`, `:618-621`): a selected recipe still in the
-    /// raw available list but filtered out by the query clears the selection.
+    /// c0049 / c0997-c1013 — after `ResetRecipes` (`OnSearchContentsChanged`,
+    /// `:649-653`) `UpdateContents` fills `_recipeListLookup` for EVERY raw
+    /// `availableRecipe[i]` BEFORE `FitsFilter` (`:604-616`), so a selected
+    /// recipe still in the raw list keeps `SelectedEntry != null` and
+    /// `_selectedRecipeIndex` even when the query hides it from
+    /// `_filteredRecipes`; `Main.focusRecipe` is re-pointed at its raw
+    /// `availableIndex` (`:626-629`).
     #[test]
     fn a_search_change_clears_a_selection_the_query_filters_out() {
         ui::crafting::clear_search();
@@ -16970,11 +17429,20 @@ mod s1_h_7_tests {
         app.ui_left_press = false;
         app.handle_crafting_clicks();
         assert_eq!(app.selected_recipe, Some(a));
-        // The torch stays available in the raw list, but the query narrows
-        // the rebuilt lookup to nothing matching it.
+        // The torch stays available in the raw list, but the query hides it
+        // from the shown grid (_filteredRecipes); the lookup still holds it.
         ui::crafting::set_search_text("zzzz-no-such-recipe");
         app.handle_crafting_clicks();
-        assert_eq!(app.selected_recipe, None, "the filtered lookup has no entry");
+        assert!(
+            app.craft_grid_shown.is_empty(),
+            "the query hides every recipe from the grid"
+        );
+        assert_eq!(
+            app.selected_recipe,
+            Some(a),
+            "search only narrows _filteredRecipes; _selectedRecipeIndex survives"
+        );
+        assert_eq!(app.focus_recipe, torch as i32, "focusRecipe = availableIndex");
         ui::crafting::clear_search();
     }
 }
@@ -17168,7 +17636,7 @@ mod housing_query_tests {
 
 /// S1-P-i44 — the shop CLICK witnesses: the ctx-15 grid dispatch
 /// (`Main.cs:41811-41814` → `ItemSlot.HandleShopSlot`), the cursor-10
-/// Shift-sell (`ItemSlot.cs:851-869` + `GetSellOrTrash` `:186-197`) and
+/// Control-sell (`ItemSlot.cs:608-613` + `GetSellOrTrash` `:186-197`) and
 /// the shop grid's geometry (`Main.cs:41807-41811`). Written, not run.
 #[cfg(test)]
 mod s1_p_i44_shop_click_tests {
@@ -17217,18 +17685,18 @@ mod s1_p_i44_shop_click_tests {
 
     #[test]
     fn the_left_click_buys_one_unit_onto_the_cursor() {
-        // `ItemSlot.HandleShopSlot` (`:2053-2095`): one unit per press at
+        // `ItemSlot.HandleShopSlot` (`:2013-2074`): one unit per press at
         // superFastStack 0; the charge is the row's buying value; the
-        // stack-split cooldown arms (`RefreshStackSplitCooldown`, `:2089`).
+        // stack-split cooldown arms (`RefreshStackSplitCooldown`, `:2067`).
         let mut app = shop_app();
         app.mouse_pos = SHOP_SLOT_0;
         app.ui_left_press = true;
         app.handle_inventory_clicks();
         assert_eq!((app.mouse_item.kind, app.mouse_item.count), (88, 1));
         assert_eq!(app.coins, 1_000_000 - 40000);
-        assert_eq!(app.stack_split, 30, "the 0 → 30 arm (`:1776-1778`)");
+        assert_eq!(app.stack_split, 30, "the 0 → 30 arm (`:1754-1757`)");
         assert_eq!(app.shop_sellback.get_amount(88, 0), 1);
-        // The cooldown gates the next press (`:2043`'s stackSplit <= 1).
+        // The cooldown gates the next press (`:2021`'s stackSplit <= 1).
         app.ui_left_press = true;
         app.handle_inventory_clicks();
         assert_eq!(app.mouse_item.count, 1, "the split gate holds the repeat");
@@ -17242,7 +17710,7 @@ mod s1_p_i44_shop_click_tests {
 
     #[test]
     fn the_right_click_buys_paced() {
-        // `RightClick`'s ctx-15 arm (`ItemSlot.cs:1648-1651`): the held
+        // `RightClick`'s ctx-15 arm (`ItemSlot.cs:1626-1628`): the held
         // right button buys through the same HandleShopSlot gate.
         let mut app = shop_app();
         app.mouse_pos = SHOP_SLOT_0;
@@ -17257,7 +17725,7 @@ mod s1_p_i44_shop_click_tests {
         // `ItemSlot.Handle` runs every frame for the hovered shop cell
         // (`Main.cs:42911`); `LeftClick`'s `num != 3 && !flag` refusal
         // (`ItemSlot.cs:900`) lets a held LMB into `HandleShopSlot`
-        // (`:2020`), paced by `stackSplit` (`:2043`).
+        // (`:2020`), paced by `stackSplit` (`:2021`).
         let mut app = shop_app();
         app.mouse_pos = SHOP_SLOT_0;
         app.mine_down = true; // LMB held, no fresh press edge
@@ -17270,7 +17738,7 @@ mod s1_p_i44_shop_click_tests {
 
     #[test]
     fn the_full_cursor_refuses_the_buy() {
-        // `:2055-2058`: a cursor at its maxStack skips the unit — the
+        // `:2033-2036`: a cursor at its maxStack skips the unit — the
         // purse and the memo stay untouched.
         let mut app = shop_app();
         app.mouse_item = ItemSlot {
@@ -17288,7 +17756,7 @@ mod s1_p_i44_shop_click_tests {
 
     #[test]
     fn the_alien_cursor_refuses_the_buy() {
-        // `:2043`: a non-air cursor that cannot stack with the row refuses
+        // `:2021`: a non-air cursor that cannot stack with the row refuses
         // (`Item.CanStack`, `Item.cs:42057-42064`).
         let mut app = shop_app();
         app.mouse_item = ItemSlot {
@@ -17306,10 +17774,10 @@ mod s1_p_i44_shop_click_tests {
 
     #[test]
     fn the_held_stack_sells_into_an_empty_shop_cell() {
-        // `PickItemMovementAction` ctx 15 action 4 (`:1575-1578`) →
-        // `LeftClick`'s case 4 (`:1222-1241`): SellItem pays out,
+        // `PickItemMovementAction` ctx 15 action 4 (`:1553-1556`) →
+        // `LeftClick`'s case 4 (`:1194-1213`): SellItem pays out,
         // AddItemToShop re-stocks, the cursor turns to air, stackSplit
-        // locks at 9999 (`:1239`).
+        // locks at 9999 (`:1211`).
         let mut app = shop_app();
         // Cell 39 is past the Merchant's stock — an air cell.
         app.mouse_pos = Vec2::new(460.0, 390.0);
@@ -17442,17 +17910,17 @@ mod s1_p_i44_shop_click_tests {
     }
 
     /// W4-e19 round 3 — the quicksell COIN math end-to-end
-    /// (`Player.SellItem`, `Player.cs:35184-35195`): a BOUGHT unit re-sold
+    /// (`Player.SellItem`, `Player.cs:35505-35532`): a BOUGHT unit re-sold
     /// while the sellback memo covers it refunds at the BUY price — the
-    /// purse nets zero across buy→shift-sell. The C# spawns the payout as
+    /// purse nets zero across buy→Control-sell. The C# spawns the payout as
     /// coin stacks through the four denomination loops (74/73/72/71,
     /// slots 53→0, `DoCoins` carrying at 100, the clone-restore refusal
-    /// `:35321-35328`); the port's aggregate purse folds that half out
+    /// `Player.cs:35658-35665`); the port's aggregate purse folds that half out
     /// (the recorded coin-model deviation) — the COPPER total is the same.
     #[test]
     fn w4_e19_the_bought_unit_quicksells_at_the_buy_price() {
         let mut app = shop_app();
-        // Buy one Gel (88, value 40000 → 40000 copper at mood 1).
+        // Buy one Mining Helmet (88, value 40000 → 40000 copper at mood 1).
         app.mouse_pos = SHOP_SLOT_0;
         app.ui_left_press = true;
         app.handle_inventory_clicks();

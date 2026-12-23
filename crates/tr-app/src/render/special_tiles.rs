@@ -1,50 +1,47 @@
 //! S1-G-1e — the special-tile slice: `DrawSpecialTilesLegacy`
-//! (`TileDrawing.cs:7893-8024`), the chest frame offsets
-//! (`CacheSpecialDraws_Part2`, `TileDrawing.cs:4287-4330`, +0/38/76) and the
+//! (`TileDrawing.cs:8047-8183`), the chest frame offsets
+//! (`CacheSpecialDraws_Part2`, `TileDrawing.cs:4319-4392`, +0/38/76) and the
 //! platform slope side-fills (`DrawBasicTile`, `TileDrawing.cs:1535-1564`,
 //! glow arm `:1385-1418`).
 //!
-//! **Partially wired (W4-d59, 2026-11-20).** The platform slope side-fills
-//! are WIRED: `render/tiles.rs`'s cell dispatch calls [`platform_side_fill`]
-//! + [`push_platform_side_fill`] in the `TileID.Sets.Platforms && slope > 0`
-//! arm of `DrawBasicTile`, BEFORE the generic `push_slope` column path (the
-//! C# returns early, `:1564`). The remaining slices stay UNWIRED (the
-//! `drawdata_anim.rs` S1-F-9b pattern). Intended call sites:
-//! * The chest frame offsets MOVED to `tr_render::chest_frames` and were
-//!   WIRED by W4-d58 — `render/tiles.rs::draw_tiles` applies them after the
-//!   drawdata dispatch, keyed on `chest::find_chest` over the anchor with
-//!   the per-draw `_chestPositions` cache (`TileDrawing.cs:4300-4303`).
-//! * [`draw_sun_orb`] / [`draw_butterfly_cage`] / [`push_weapon_rack_item`] —
-//!   the non-solid-layer special pass (`TileDrawing.cs:736`), fed by the
-//!   `CacheSpecialDraws_Part1` legacy-point collection (`:4152-4255`).
+//! **WIRED.** The platform slope side-fills are WIRED: `render/tiles.rs`'s
+//! cell dispatch calls [`platform_side_fill`] + [`push_platform_side_fill`]
+//! in the `TileID.Sets.Platforms && slope > 0` arm of `DrawBasicTile`, BEFORE
+//! the generic `push_slope` column path (the C# returns early, `:1564`); the
+//! glow-arm twin fill (`:1385-1418`) lives in `render/tile_glow.rs`. The
+//! chest frame offsets MOVED to `tr_render::chest_frames` and were WIRED —
+//! `render/tiles.rs::draw_tiles` applies them after the drawdata dispatch,
+//! keyed on `chest::find_chest` over the anchor with the per-draw
+//! `_chestPositions` cache (`TileDrawing.cs:4319-4354`). The legacy special
+//! pass [`draw_legacy_specials`] is called from `render/tiles.rs::draw_tiles`
+//! at the tail of every `Draw(solidLayer)` (`TileDrawing.cs:741`) and draws
+//! the 237 sun orb ([`draw_sun_orb`]) / 620 butterfly cage
+//! ([`draw_butterfly_cage_uv`]) from the `CacheSpecialDraws_Part1`
+//! legacy-point collection (`:4280-4287`, `render/special_points.rs`).
 //!
 //! Deferrals (recorded in docs/ANALYSIS.md "S1-G-1e special tiles"):
 //! * The tile-entity arms (395 item frame, 520 food platter, 471 weapons
-//!   rack entity lookup) need the `TileEntity` store the port does not have
-//!   yet — only the 334 weapon-rack DISPLAY decode maths is ported here.
-//!   The legacy 334 arm in [`draw_legacy_specials`] is UNREACHABLE /
-//!   TEST-ONLY parity code: no registration path (C# `AddSpecialLegacyPoint`
-//!   in `CacheSpecialDraws_Part1`, `TileDrawing.cs:4280-4287`, or the port's
-//!   `special_points::legacy_point`) ever registers a 334 point. Its item
-//!   draw is also a PARTIAL port and must not be mistaken for a complete
-//!   one: it omits the `Main.itemAnimations[type]` animated source rect
-//!   (`:8085`), the `Item.Prefix(frameX2)` stat/colour effects (`:8082`) and
-//!   the `item.color != default(Color)` second pass with
-//!   `item.GetColor(color)` (`:8101-8104`).
+//!   rack TE lookup) live in `render/te_furniture.rs` (wired from
+//!   `app/frame/draw.rs`) — only the 334 weapon-rack DISPLAY decode maths is
+//!   ported here. The legacy 334 arm in [`draw_legacy_specials`] is
+//!   UNREACHABLE / TEST-ONLY parity code: no registration path (C#
+//!   `AddSpecialLegacyPoint` in `CacheSpecialDraws_Part1`,
+//!   `TileDrawing.cs:4280-4287`, or the port's `special_points::legacy_point`)
+//!   ever registers a 334 point. Its item draw is also a PARTIAL port and must
+//!   not be mistaken for a complete one: it omits the
+//!   `Main.itemAnimations[type]` animated source rect (`:8085`), the
+//!   `Item.Prefix(frameX2)` stat/colour effects (`:8082`) and the
+//!   `item.color != default(Color)` second pass with `item.GetColor(color)`
+//!   (`:8101-8104`).
 //! * The butterfly cage frame input rides `Main.butterflyCageFrame[8, f]`,
 //!   animated by `AnimateTiles_CritterCages` — the S1-F-9b deferred animator
 //!   half; the caller passes the frame row until that lands.
-//! * `Main.tileBatch.SetLayer(Layer_BehindTiles, 0)` (`TileDrawing.cs:1546`
-//!   slope 1 / `:1556` slope 2; glow arm stack 1 `:1402`/`:1416`) and
-//!   `SetLayer(0u, 0)` per legacy special point (`:8062`) have no
-//!   pass-level caller yet: `tr_render` carries the `TileBatch` layered sort
-//!   (`SpriteRenderer::set_tile_layer`, `tr_render::batch::LAYER_BEHIND_TILES`),
-//!   but `render/tiles.rs` never arms it and arming mid-pass panics
-//!   (`TileBatchState::set_layer`'s first-layer-after-sprites assert). The
-//!   side-fill push draws into the world range; [`PlatformSideFill`] and
-//!   [`platform_side_fill_layer`] carry the layer decision for the wiring
-//!   step (S1-G-13 deferral, kept).
-#![allow(dead_code)] // the legacy/chest arms stay UNWIRED — see the module doc.
+//! * The `TileBatch.SetLayer(Layer_BehindTiles, 0)` (`TileDrawing.cs:1546`
+//!   slope 1 / `:1556` slope 2; glow arm stack 1 `:1402`/`:1416`) is armed by
+//!   [`push_platform_side_fill`] through [`platform_side_fill_layer`], and
+//!   `render/tile_glow.rs` arms the glow twin's stack 1. [`draw_legacy_specials`]
+//!   arms `SetLayer(0u, 0)` per legacy point (`:8062`) on the restarted batch
+//!   (`RestartLayeredBatch`, `:8053` = `r.end_tile_batch()` in `render/tiles.rs`).
 
 use tr_core::tiledata::{SET_BLOCKS_STAIRS, SET_PLATFORMS, TILE_SOLID};
 use tr_render::SpriteRenderer;
@@ -73,7 +70,7 @@ pub(crate) fn xna_scale_color(c: [u8; 4], scale: f32) -> [u8; 4] {
 }
 
 // ---------------------------------------------------------------------------
-// Chest frames — CacheSpecialDraws_Part2 (TileDrawing.cs:4287-4330)
+// Chest frames — CacheSpecialDraws_Part2 (TileDrawing.cs:4319-4392)
 // ---------------------------------------------------------------------------
 //
 // W4-d58 (R2 chest slice): the frame-selection maths MOVED to
@@ -88,7 +85,7 @@ pub(crate) fn xna_scale_color(c: [u8; 4], scale: f32) -> [u8; 4] {
 // `WorldChest.frame`; the draw side reads it without RNG.
 
 // ---------------------------------------------------------------------------
-// Platform slope side-fills — DrawBasicTile (TileDrawing.cs:1515-1545)
+// Platform slope side-fills — DrawBasicTile (TileDrawing.cs:1527-1564)
 // ---------------------------------------------------------------------------
 
 /// The neighbour-cell facts the side-fill gates read. `invisible` is
@@ -155,10 +152,9 @@ pub(crate) struct PlatformSideFill {
     /// rect, keeping the glow rect's Y/size.
     pub src: [i32; 4],
     /// `SetLayer(Layer_BehindTiles, 0)` (`:1546`/`:1556`; glow arm stack 1,
-    /// `:1402`/`:1416`) — `tr_render` has the `TileBatch` layer sort, but
-    /// the `render/tiles.rs` pass does not arm it yet;
-    /// [`platform_side_fill_layer`] turns this decision into the
-    /// `(layer, stack)` pair for the wiring step.
+    /// `:1402`/`:1416`) — [`platform_side_fill_layer`] turns this decision
+    /// into the `(layer, stack)` pair that [`push_platform_side_fill`] arms
+    /// before its push.
     pub behind_tiles: bool,
 }
 
@@ -234,8 +230,11 @@ pub(crate) fn platform_side_fill(
 /// `drawTexture`, so the flip and the paint byte ride the push too.
 ///
 /// The C# arms `Main.tileBatch.SetLayer(Layer_BehindTiles, 0)` right before
-/// this draw (`:1546`/`:1556`); see [`platform_side_fill_layer`] for why the
-/// push cannot arm it itself (the pass-level layer wiring is S1-G-13).
+/// this draw (`:1546`/`:1556`); [`push_platform_side_fill`] arms it through
+/// [`platform_side_fill_layer`] (stack 0; the glow twin uses stack 1 in
+/// `render/tile_glow.rs`). The first layer of the pass must already be armed
+/// (`TileBatchState::set_layer`'s first-layer-after-sprites assert,
+/// `TileBatch.cs:246-250`), as `render/tiles.rs` does per active cell.
 pub(crate) fn push_platform_side_fill(
     r: &mut SpriteRenderer,
     sheet_uv: impl Fn(f32, f32, f32, f32) -> Option<[f32; 4]>,
@@ -273,27 +272,27 @@ pub(crate) fn push_platform_side_fill(
 /// stack))` when [`PlatformSideFill::behind_tiles`] is set — `None` leaves
 /// the quad on the current layer.
 ///
-/// The layer must be armed BEFORE the first world push of the pass:
-/// `SpriteRenderer::set_tile_layer` → `TileBatchState::set_layer` asserts no
-/// sprites are queued when the first layer is armed (`TileBatch.cs:246-250`),
-/// and the side-fill draws mid-pass, so [`push_platform_side_fill`] cannot
-/// call it. This pure decision is consumed by the pass-level wiring
-/// (`render/tiles.rs`, S1-G-13) when the layered pass lands.
+/// The layer is one-shot: `SpriteRenderer::set_tile_layer` →
+/// `TileBatchState::set_layer` arms the next world push, and the
+/// first-layer-after-sprites guard (`TileBatch.cs:246-250`) is satisfied
+/// because `render/tiles.rs` arms every active cell's layer before its
+/// draws. Consumed by [`push_platform_side_fill`] (stack 0); the glow twin
+/// uses stack 1 directly in `render/tile_glow.rs`.
 pub(crate) fn platform_side_fill_layer(fill: &PlatformSideFill, stack: u8) -> Option<(u32, u8)> {
     fill.behind_tiles
         .then_some((tr_render::batch::LAYER_BEHIND_TILES, stack))
 }
 
 // ---------------------------------------------------------------------------
-// DrawSpecialTilesLegacy (TileDrawing.cs:7893-8024)
+// DrawSpecialTilesLegacy (TileDrawing.cs:8047-8183)
 // ---------------------------------------------------------------------------
 
-/// The 237 arm (`TileDrawing.cs:7909-7912`): the Lihzahrd sun orb, drawn
+/// The 237 arm (`TileDrawing.cs:8063-8066`): the Lihzahrd sun orb, drawn
 /// from the tile at `(x*16 + 8, y*16 - 36)` rotating about the texture
 /// centre with `Main.sunCircle`, tinted
 /// `Color(mouseTextColor, mouseTextColor, mouseTextColor, 0)`.
 /// `uv`/`size` are the full `TextureAssets.SunOrb` texture (the caller's
-/// decode); the origin is the INTEGER `Width()/2, Height()/2` (`:7911`).
+/// decode); the origin is the INTEGER `Width()/2, Height()/2` (`:8065`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_sun_orb(
     r: &mut SpriteRenderer,
@@ -306,7 +305,7 @@ pub(crate) fn draw_sun_orb(
     mouse_text_color: u8,
     sun_circle: f32,
 ) {
-    // TileDrawing.cs:7911 — the anchor position and centre origin. The camera
+    // TileDrawing.cs:8065 — the anchor position and centre origin. The camera
     // enters as `(int)screenPosition.X/Y` (`:8065`), truncation toward zero —
     // the raw float would shift the orb by up to 1 px at fractional scroll.
     let pos = [
@@ -327,7 +326,7 @@ pub(crate) fn draw_sun_orb(
     );
 }
 
-/// `GetWaterAnimalCageFrame` (`TileDrawing.cs:6528-6533`):
+/// `GetWaterAnimalCageFrame` (`TileDrawing.cs:6651-6656`):
 /// `(x - frameX/18)/2 * ((y - frameY/18)/3) % Main.cageFrames` — C# integer
 /// division truncates toward zero, `Main.cageFrames = 25`
 /// (`Main.cs:66901`, the port's `tile_light::CAGE_FRAMES`).
@@ -337,9 +336,9 @@ pub(crate) fn water_animal_cage_frame(x: i32, y: i32, frame_x: i16, frame_y: i16
     (num / 2 * (num2 / 3)) % tr_core::tile_light::CAGE_FRAMES as i32
 }
 
-/// The 620 arm's halo tint (`TileDrawing.cs:8013-8017`):
+/// The 620 arm's halo tint (`TileDrawing.cs:8173-8175`):
 /// `new Color(127,127,127,0).MultiplyRGBA(hslToRgb((t + j/6) % 1, 1, 0.5))`,
-/// then `*= 1f - num10 * 0.5f` with `num10 = 1` (`:8009`) → `* 0.5`, then
+/// then `*= 1f - num12 * 0.5f` with `num12 = 1` (`:8167`) → `* 0.5`, then
 /// `A = 0`. TWO truncation steps: the `/255` byte multiply
 /// ([`xna_multiply_rgba`]), then the `(int)(byte * 0.5)` float scale.
 pub(crate) fn cage_halo_color(j: u32, global_time_wrapped_hourly: f32) -> [f32; 4] {
@@ -359,7 +358,7 @@ pub(crate) fn cage_halo_color(j: u32, global_time_wrapped_hourly: f32) -> [f32; 
     ];
     let multiplied = xna_multiply_rgba([127, 127, 127, 0], hsl_bytes);
     let mut scaled = xna_scale_color(multiplied, 0.5);
-    scaled[3] = 0; // `color4.A = 0` (TileDrawing.cs:8017)
+    scaled[3] = 0; // `color5.A = 0` (TileDrawing.cs:8175)
     [
         scaled[0] as f32 / 255.0,
         scaled[1] as f32 / 255.0,
@@ -368,7 +367,7 @@ pub(crate) fn cage_halo_color(j: u32, global_time_wrapped_hourly: f32) -> [f32; 
     ]
 }
 
-/// The 620 arm (`TileDrawing.cs:8001-8022`): the butterfly critter cage.
+/// The 620 arm (`TileDrawing.cs:8158-8181`): the butterfly critter cage.
 /// `Extra[202]` sheet, source `(0, 34 * butterflyCageFrame[8, f], 32, 32)`,
 /// base position `(x*16, y*16 + 2) + off`; a white base draw, six HSL halo
 /// copies on a radius-4 ring (`(2*num10 + 2)`, `num10 = 1`), then a
@@ -376,9 +375,10 @@ pub(crate) fn cage_halo_color(j: u32, global_time_wrapped_hourly: f32) -> [f32; 
 /// `Main.butterflyCageFrame[8, waterAnimalCageFrame]` row — the
 /// `AnimateTiles_CritterCages` half deferred by S1-F-9b; the caller passes
 /// it. `sheet_uv` maps `Extra[202]` pixels to atlas UVs. The C#'s
-/// `Main.critterCage = true` proximity flag (`:8005`) gates the deferred
+/// `Main.critterCage = true` proximity flag (`:8162`) gates the deferred
 /// cage animator — it rides the wiring step with the animator itself.
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)] // frame-resolving convenience form; the wired path calls draw_butterfly_cage_uv.
 pub(crate) fn draw_butterfly_cage(
     r: &mut SpriteRenderer,
     sheet_uv: impl Fn(f32, f32, f32, f32) -> Option<[f32; 4]>,
@@ -389,14 +389,14 @@ pub(crate) fn draw_butterfly_cage(
     cage_frame: i32,
     global_time_wrapped_hourly: f32,
 ) {
-    // TileDrawing.cs:8010-8012 — the base draw's source quad.
+    // TileDrawing.cs:8168-8170 — the base draw's source quad.
     let Some(uv) = sheet_uv(0.0, 34.0 * cage_frame as f32, 32.0, 32.0) else {
         return;
     };
     draw_butterfly_cage_uv(r, uv, screen_pos, off, tx, ty, global_time_wrapped_hourly);
 }
 
-/// The 334 weapon-rack display decode (`TileDrawing.cs:8067-8098`):
+/// The 334 weapon-rack display decode (`TileDrawing.cs:8067-8079, :8094-8098`):
 /// `frameX >= 5000` packs the item — `type = frameX % 5000 - 100`, the
 /// style count is the number of 5000 chunks (`num4`, flip at `>= 3`), and
 /// the prefix rides the RIGHT neighbour's `frameX`

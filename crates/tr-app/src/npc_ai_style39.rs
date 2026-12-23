@@ -380,7 +380,7 @@ pub fn style39_step_live(
     // applies the paused/generating/type/full-pool guards itself; the
     // pool-less route replays the pair only when these gates allow it.
     let gore_body_draws = net_mode != 2 && !dust_ctx.game_paused && !dust_ctx.generating;
-    // `:29147-29150` — retarget when untargeted / the target died / the
+    // `:29363-29366` — retarget when untargeted / the target died / the
     // facing is zero. The C# indexes `Main.player[this.target]` (the 256
     // slots); a slot absent from the port's slice stands for the inactive
     // 255 slot (dead) — the same convention `npc_target` uses.
@@ -390,22 +390,22 @@ pub fn style39_step_live(
     if npc.target < 0 || target_dead || npc.facing == 0 {
         target_closest(npc, world, players, true, 39, ctx.ticker);
     }
-    // `:29151-29202` — the step-up probe.
+    // `:29367-29418` — the step-up probe.
     step_up_probe(npc, world, ctx);
-    // `:29203-29208` — a hit resets the machine (417 is exempt).
+    // `:29419-29424` — a hit resets the machine (417 is exempt).
     if ctx.just_hit && ty != Style39Type::SolarSroller {
         npc.ai[0] = 0.0;
         npc.ai[1] = 0.0;
         target_closest(npc, world, players, true, 39, ctx.ticker);
     }
-    // `:29209-29219` — the 154 frost dust. The ±netOffset pair WRAPS the
-    // gate (`:29211` add before, `:29218` restore after), so it runs every
+    // `:29425-29436` — the 154 frost dust. The ±netOffset pair WRAPS the
+    // gate (`:29427` add before, `:29435` restore after), so it runs every
     // tick and cancels exactly in single-player. The gate draw IS consumed
-    // (`Main.rand.Next(10) == 0`); W4-e2 (site 29214) the spawn rides the
+    // (`Main.rand.Next(10) == 0`); W4-e2 (site 29430) the spawn rides the
     // live pool: type 67, speeds (vx·0.5, vy·0.5), alpha 90, scale 1.5;
     // post-writes noGravity + velocity ×0.2.
     if ty == Style39Type::IceTortoise {
-        npc.x += npc.net_offset.x; // `:29211` — before the gate
+        npc.x += npc.net_offset.x; // `:29427` — before the gate
         npc.y += npc.net_offset.y;
         if rng.next_max(10) == 0 {
             let (w, h) = npc.size();
@@ -414,14 +414,14 @@ pub fn style39_step_live(
                 67, npc.vx * 0.5, npc.vy * 0.5, 90, Color::default(), 1.5,
             );
             let d = dust.slot_mut(idx);
-            d.no_gravity = true; // `:29215`
-            d.velocity *= 0.2; // `:29216`
+            d.no_gravity = true; // `:29431`
+            d.velocity *= 0.2; // `:29433`
         }
-        npc.x -= npc.net_offset.x; // `:29218` — after the gate
+        npc.x -= npc.net_offset.x; // `:29435` — after the gate
         npc.y -= npc.net_offset.y;
     }
     if npc.ai[0] == 0.0 {
-        // `:29222-29230` — the facing follows the velocity sign; the
+        // `:29439-29447` — the facing follows the velocity sign; the
         // sprite mirrors it.
         if npc.vx < 0.0 {
             npc.facing = -1;
@@ -430,7 +430,7 @@ pub fn style39_step_live(
         }
         npc.sprite_dir = npc.facing;
         let (w, h) = npc.size();
-        // `:29231-29235` — the distance reads the player's FLOAT-half
+        // `:29448-29452` — the distance reads the player's FLOAT-half
         // centre X but the RAW position.Y (not the centre).
         let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
         let cx = npc.x + w * 0.5;
@@ -441,7 +441,7 @@ pub fn style39_step_live(
         let flag45 = crate::projectile::can_hit(
             world, npc.x, npc.y, w, h, p.x, p.y, p.width as f32, p.height as f32,
         );
-        // `:29236-29261` — the aggro counter. The shelly pair adds 2/4,
+        // `:29453-29478` — the aggro counter. The shelly pair adds 2/4,
         // the rest 4/10; only the non-shelly arm has the wet shortcut.
         // The `&` in `(num568 > 200f) & flag45` is the non-short-circuit
         // bitwise and — both sides always evaluate (no side effects
@@ -464,25 +464,25 @@ pub fn style39_step_live(
                 npc.ai[1] = 1000.0;
             }
         }
-        // `:29262-29271` — the stat resets + the difficulty-scaled kb.
+        // `:29479-29488` — the stat resets + the difficulty-scaled kb.
         npc.defense_override = Some(ty.def_defense());
         npc.damage_override = Some(ty.def_damage());
         ctx.knockback_resist = if ty.is_shelly() { 0.75 } else { 0.3 }
             * knockback_multiplier(ctx.difficulty);
-        // `:29272-29277` — the wind-up trigger.
+        // `:29489-29494` — the wind-up trigger.
         npc.ai[1] += 1.0;
         if npc.ai[1] >= 400.0 {
             npc.ai[1] = 0.0;
             npc.ai[0] = 1.0;
         }
-        // `:29278-29281` — a blocked move flips the facing (not on a hit).
+        // `:29495-29498` — a blocked move flips the facing (not on a hit).
         if !ctx.just_hit && npc.vx != npc.old_vx {
             npc.facing *= -1;
         }
-        // `:29282-29314` — the cliff probe: grounded and the player above
+        // `:29499-29531` — the cliff probe: grounded and the player above
         // the feet → scan the 4×5 tile window 3 ahead; no solid → flip.
         if npc.vy == 0.0 && p.y < npc.y + h {
-            // `:29288/:29293` — the centre uses the FLOAT half-width in
+            // `:29505/:29510` — the centre uses the FLOAT half-width in
             // f64 (`(double)position.X + (double)width * 0.5`).
             let centre_tile = ((npc.x as f64 + w as f64 * 0.5) / 16.0) as i32;
             let (num569, num570) = if npc.facing > 0 {
@@ -495,7 +495,7 @@ pub fn style39_step_live(
             let mut flag46 = false;
             for tx in num569..=num570 {
                 for ty2 in num571..=num572 {
-                    // `:29303` — null tiles (out of world) are skipped;
+                    // `:29520` — null tiles (out of world) are skipped;
                     // the test is nactive + tileSolid (no solidTop arm).
                     if let Some(t) = world.tile(tx, ty2) {
                         if nactive(t) && tile_solid(t.kind) {
@@ -509,7 +509,7 @@ pub fn style39_step_live(
                 npc.vx = 0.1 * npc.facing as f32;
             }
         }
-        // `:29315-29342` — the shelly walk: cap 0.5, accel 0.07, the
+        // `:29532-29558` — the shelly walk: cap 0.5, accel 0.07, the
         // grounded ×0.8 drag on BOTH components, then RETURN (the shelly
         // state-0 arm ends here — no shared tail).
         if ty.is_shelly() {
@@ -532,7 +532,7 @@ pub fn style39_step_live(
             }
             return;
         }
-        // `:29343-29392` — the tortoise/sroller walk: cap 1 within 400 px
+        // `:29559-29609` — the tortoise/sroller walk: cap 1 within 400 px
         // of the player, 1.5 beyond; same accel/drag shape.
         let num576 = 1.0f32;
         if num568 < 400.0 {
@@ -569,15 +569,15 @@ pub fn style39_step_live(
             }
         }
     } else if npc.ai[0] == 1.0 {
-        // `:29396` — the wind-up halves the horizontal speed each tick.
+        // `:29613` — the wind-up halves the horizontal speed each tick.
         npc.vx *= 0.5;
-        // `:29397-29404` — the shelly counts half-ticks, the rest whole.
+        // `:29614-29621` — the shelly counts half-ticks, the rest whole.
         if ty.is_shelly() {
             npc.ai[1] += 0.5;
         } else {
             npc.ai[1] += 1.0;
         }
-        // `:29405-29420` — at 30 the lunge arms; 417 collapses instead.
+        // `:29622-29638` — at 30 the lunge arms; 417 collapses instead.
         if npc.ai[1] >= 30.0 {
             npc.net_update = true;
             target_closest(npc, world, players, true, 39, ctx.ticker);
@@ -585,7 +585,7 @@ pub fn style39_step_live(
             npc.ai[2] = 0.0;
             npc.ai[0] = 3.0;
             if ty == Style39Type::SolarSroller {
-                // `:29414-29418` — keep the feet planted across the
+                // `:29631-29635` — keep the feet planted across the
                 // 52 → 32 collapse, then roll the revolution count.
                 let (w, h) = npc.size();
                 npc.y += h;
@@ -597,7 +597,7 @@ pub fn style39_step_live(
         }
     }
     else if npc.ai[0] == 3.0 {
-        // `:29424-29431` — the 154 lunge dust gate. W4-e2 (site 29427):
+        // `:29641-29649` — the 154 lunge dust gate. W4-e2 (site 29644):
         // the same 67 body as the head drip — alpha 90, scale 1.5,
         // noGravity + velocity ×0.2; the ±netOffset pair kept verbatim.
         if ty == Style39Type::IceTortoise && rng.next_max(3) < 2 {
@@ -609,12 +609,12 @@ pub fn style39_step_live(
                 67, npc.vx * 0.5, npc.vy * 0.5, 90, Color::default(), 1.5,
             );
             let d = dust.slot_mut(idx);
-            d.no_gravity = true; // `:29428`
-            d.velocity *= 0.2; // `:29429`
+            d.no_gravity = true; // `:29645`
+            d.velocity *= 0.2; // `:29647`
             npc.x -= npc.net_offset.x;
             npc.y -= npc.net_offset.y;
         }
-        // `:29432-29438` — the lunge stats: damage lerps 2× → 2×·0.9
+        // `:29650-29656` — the lunge stats: damage lerps 2× → 2×·0.9
         // (the shelly 1.5×), defense doubles.
         let mut num578 = 2.0f32;
         if ty.is_shelly() {
@@ -624,14 +624,14 @@ pub fn style39_step_live(
         npc.damage_override =
             Some(attack_damage_lerp(ctx.difficulty, normal, normal * 0.9));
         npc.defense_override = Some(ty.def_defense() * 2);
-        // `:29439-29477` — the launch tick. NOTE the counter reaches 1
-        // here (the wind-up zeroed it), then the arm ++s AGAIN (:29446),
+        // `:29657-29695` — the launch tick. NOTE the counter reaches 1
+        // here (the wind-up zeroed it), then the arm ++s AGAIN (:29664),
         // so the first flight tick sees ai[1] == 2.
         npc.ai[1] += 1.0;
         if npc.ai[1] == 1.0 {
             npc.net_update = true;
             target_closest(npc, world, players, true, 39, ctx.ticker);
-            // `:29444-29445` — the spin seed (0.3) applied once here...
+            // `:29662-29663` — the spin seed (0.3) applied once here...
             npc.ai[2] += 0.3;
             npc.rotation += npc.ai[2] * npc.facing as f32;
             npc.ai[1] += 1.0;
@@ -640,12 +640,12 @@ pub fn style39_step_live(
             let flag47 = crate::projectile::can_hit(
                 world, npc.x, npc.y, w, h, p.x, p.y, p.width as f32, p.height as f32,
             );
-            // `:29448-29456` — the speed: 10 (6 without sight), ×0.75 shelly.
+            // `:29665-29674` — the speed: 10 (6 without sight), ×0.75 shelly.
             let mut num579 = if flag47 { 10.0 } else { 6.0 };
             if ty.is_shelly() {
                 num579 *= 0.75;
             }
-            // `:29457-29465` — the aim: the player's FLOAT-half centre X,
+            // `:29675-29682` — the aim: the player's FLOAT-half centre X,
             // the raw position.Y, minus the |dx|·0.2 arc offset UNLESS
             // directionY > 0 (the player below the centre).
             let cx = npc.x + w * 0.5;
@@ -658,11 +658,11 @@ pub fn style39_step_live(
             let mut num582 = p.y - cy - num581;
             let mut num583 = (num580 * num580 + num582 * num582).sqrt();
             npc.net_update = true;
-            // `:29467-29469` — normalise to the launch speed.
+            // `:29685-29687` — normalise to the launch speed.
             num583 = num579 / num583;
             num580 *= num583;
             num582 *= num583;
-            // `:29470-29476` — no sight → the flat −10 lob; ai[3] latches
+            // `:29688-29694` — no sight → the flat −10 lob; ai[3] latches
             // the launch vx (the flight's horizontal lock).
             if !flag47 {
                 num582 = -10.0;
@@ -671,7 +671,7 @@ pub fn style39_step_live(
             npc.vy = num582;
             npc.ai[3] = npc.vx;
         } else {
-            // `:29480-29488` — over the player (x-overlap, above the
+            // `:29698-29706` — over the player (x-overlap, above the
             // player's bottom): damp vx ×0.8, release the lock, ease the
             // rise (+0.2 while vy < 0).
             let (w, _h) = npc.size();
@@ -683,31 +683,31 @@ pub fn style39_step_live(
                     npc.vy += 0.2;
                 }
             }
-            // `:29489-29493` — the lock holds vx and fights gravity −0.22.
+            // `:29707-29711` — the lock holds vx and fights gravity −0.22.
             if npc.ai[3] != 0.0 {
                 npc.vx = npc.ai[3];
                 npc.vy -= 0.22;
             }
-            // `:29494-29499` — 90 ticks → the settle state. The
+            // `:29712-29717` — 90 ticks → the settle state. The
             // `noGravity = false` write is the cited no-op (module doc).
             if npc.ai[1] >= 90.0 {
                 npc.ai[1] = 0.0;
                 npc.ai[0] = 4.0;
             }
         }
-        // `:29501-29505` — the wet rise + the per-tick spin (runs on the
+        // `:29719-29723` — the wet rise + the per-tick spin (runs on the
         // launch tick TOO — the spin lands twice there, verbatim).
         if npc.wet && npc.direction_y < 0 {
             npc.vy -= 0.3;
         }
         npc.rotation += npc.ai[2] * npc.facing as f32;
     } else if npc.ai[0] == 4.0 {
-        // `:29509-29513` — the settle: wet rise, ×0.96 vx drag.
+        // `:29727-29731` — the settle: wet rise, ×0.96 vx drag.
         if npc.wet && npc.direction_y < 0 {
             npc.vy -= 0.3;
         }
         npc.vx *= 0.96;
-        // `:29514-29522` — the spin decays 0.01/tick; once spent, a
+        // `:29732-29740` — the spin decays 0.01/tick; once spent, a
         // grounded (vy >= 0) tick zeroes the rotation.
         if npc.ai[2] > 0.0 {
             npc.ai[2] -= 0.01;
@@ -715,7 +715,7 @@ pub fn style39_step_live(
         } else if npc.vy >= 0.0 {
             npc.rotation = 0.0;
         }
-        // `:29523-29530` — spent AND (grounded OR wet) → the rest state.
+        // `:29741-29748` — spent AND (grounded OR wet) → the rest state.
         if npc.ai[2] <= 0.0 && (npc.vy == 0.0 || npc.wet) {
             npc.net_update = true;
             npc.rotation = 0.0;
@@ -724,7 +724,7 @@ pub fn style39_step_live(
             npc.ai[0] = 5.0;
         }
     } else if npc.ai[0] == 6.0 {
-        // `:29534-29536` — the ball stats: damage lerps 1.8× → 1.4×,
+        // `:29752-29754` — the ball stats: damage lerps 1.8× → 1.4×,
         // defense doubles, kb 0.
         npc.damage_override = Some(attack_damage_lerp(
             ctx.difficulty,
@@ -733,7 +733,7 @@ pub fn style39_step_live(
         ));
         npc.defense_override = Some(ty.def_defense() * 2);
         ctx.knockback_resist = 0.0;
-        // `:29537-29545` — the ball dust gate. W4-e2 (site 29540): the
+        // `:29755-29763` — the ball dust gate. W4-e2 (site 29758): the
         // type-6 body at Center − (30, 30), box 60×60, speeds (vx·0.5,
         // vy·0.5), alpha 90, scale 1.5; post-writes noGravity, velocity
         // ×0.2, fadeIn 1. The type-6 pool tweak ADDS the Next(-10, 6) vy
@@ -747,22 +747,22 @@ pub fn style39_step_live(
                 6, npc.vx * 0.5, npc.vy * 0.5, 90, Color::default(), 1.5,
             );
             let d = dust.slot_mut(idx);
-            d.no_gravity = true; // `:29541`
-            d.velocity *= 0.2; // `:29542`
-            d.fade_in = 1.0; // `:29543`
+            d.no_gravity = true; // `:29759`
+            d.velocity *= 0.2; // `:29761`
+            d.fade_in = 1.0; // `:29762`
             npc.x -= npc.net_offset.x;
             npc.y -= npc.net_offset.y;
         }
         npc.ai[1] += 1.0;
-        // `:29547-29581` — the bounce FX layer: ai[3] is armed to 1 by
+        // `:29766-29802` — the bounce FX layer: ai[3] is armed to 1 by
         // the collision bounce pass (`Collision_MoveSolarSroller`,
-        // :92744 — the wiring round ports it) and counts to 10 here.
+        // `:94019-94040`, `:94026-94027`) and counts to 10 here.
         if npc.ai[3] > 0.0 {
-            // `:29549` — the netOffset add wraps the whole FX block.
+            // `:29768` — the netOffset add wraps the whole FX block.
             npc.x += npc.net_offset.x;
             npc.y += npc.net_offset.y;
             if npc.ai[3] == 1.0 {
-                // W4-e2 (sites 29555/29558) — `:29552-29561`: the 32 dust
+                // W4-e2 (sites 29774/29778) — `:29771-29781`: the 32 dust
                 // PAIRS at Center − (50, 50), box 100×100, type 6, speeds
                 // zero, alpha 100: first scale 2.5 (noGravity, velocity
                 // ×3), then scale 1.5 (velocity ×2, noGravity). The
@@ -775,15 +775,15 @@ pub fn style39_step_live(
                         0.0, 0.0, 100, Color::default(), 2.5,
                     );
                     let d = dust.slot_mut(idx);
-                    d.no_gravity = true; // `:29556`
-                    d.velocity *= 3.0; // `:29557`
+                    d.no_gravity = true; // `:29775`
+                    d.velocity *= 3.0; // `:29777`
                     let idx = dust.new_dust(
                         rng, dust_ctx, world, vector68, 100, 100, 6,
                         0.0, 0.0, 100, Color::default(), 1.5,
                     );
                     let d = dust.slot_mut(idx);
-                    d.velocity *= 2.0; // `:29559`
-                    d.no_gravity = true; // `:29560`
+                    d.velocity *= 2.0; // `:29780`
+                    d.no_gravity = true; // `:29781`
                 }
                 // `:29783-29790` — the 4 gores: per gore, in C# order:
                 // Next(100) ×2 (the offset), Next(61, 64) (the type), then
@@ -823,7 +823,7 @@ pub fn style39_step_live(
                     }
                 }
             }
-            // W4-e2 (site 29572) — `:29570-29574`: the 5 trailing type-31
+            // W4-e2 (site 29794) — `:29792-29796`: the 5 trailing type-31
             // dusts at position, box (width, height), speeds zero, alpha
             // 100, scale 1.5; the post-write velocity × NextFloat runs
             // even when NewDust refuses (the C# reads Main.dust[num590]
@@ -834,19 +834,19 @@ pub fn style39_step_live(
                     rng, dust_ctx, world, Vec2::new(npc.x, npc.y),
                     w as i32, h as i32, 31, 0.0, 0.0, 100, Color::default(), 1.5,
                 );
-                let scale = rng.next_float(); // `:29573`
+                let scale = rng.next_float(); // `:29795`
                 dust.slot_mut(idx).velocity *= scale;
             }
-            // `:29575-29579` — the FX layer wraps at 10.
+            // `:29797-29801` — the FX layer wraps at 10.
             npc.ai[3] += 1.0;
             if npc.ai[3] >= 10.0 {
                 npc.ai[3] = 0.0;
             }
-            // `:29580` — the netOffset restore closes the FX block.
+            // `:29802` — the netOffset restore closes the FX block.
             npc.x -= npc.net_offset.x;
             npc.y -= npc.net_offset.y;
         }
-        // `:29582-29611` — the launch tick: same aim shape as the lunge,
+        // `:29804-29833` — the launch tick: same aim shape as the lunge,
         // speed 16 (10 without sight), no-sight lob −12, NO ai[3] latch.
         if npc.ai[1] == 1.0 {
             npc.net_update = true;
@@ -876,7 +876,7 @@ pub fn style39_step_live(
             npc.vx = num592;
             npc.vy = num594;
         } else {
-            // `:29614-29621` — over the player: ×0.9 vx, +0.2 rise ease
+            // `:29836-29843` — over the player: ×0.9 vx, +0.2 rise ease
             // (NO ai[3] release here — the ball keeps no vx lock).
             let (w, _h) = npc.size();
             let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
@@ -886,14 +886,14 @@ pub fn style39_step_live(
                     npc.vy += 0.2;
                 }
             }
-            // `:29622-29626` — the exit: revolutions spent (the bounce
-            // pass decrements ai[2], :92743) or the 1200-tick timeout.
+            // `:29844-29848` — the exit: revolutions spent (the bounce
+            // pass decrements ai[2], `:94026`) or the 1200-tick timeout.
             if npc.ai[2] == 0.0 || npc.ai[1] >= 1200.0 {
                 npc.ai[1] = 0.0;
                 npc.ai[0] = 5.0;
             }
         }
-        // `:29628-29632` — the wet rise + the roll spin: the vx-derived
+        // `:29850-29854` — the wet rise + the roll spin: the vx-derived
         // angle clamped to ±π/10, per tick.
         if npc.wet && npc.direction_y < 0 {
             npc.vy -= 0.3;
@@ -902,7 +902,7 @@ pub fn style39_step_live(
             .clamp(-std::f32::consts::PI / 10.0, std::f32::consts::PI / 10.0);
         npc.rotation += spin;
     } else if npc.ai[0] == 5.0 {
-        // `:29636-29641` — 417 unrolls: keep the feet planted across the
+        // `:29856-29863` — 417 unrolls: keep the feet planted across the
         // 32 → 52 restore.
         if ty == Style39Type::SolarSroller {
             let (w, h) = npc.size();
@@ -910,7 +910,7 @@ pub fn style39_step_live(
             npc.size_override = Some((w, 52.0));
             npc.y -= 52.0;
         }
-        // `:29642-29651` — the rest: zero spin/vx, the half-tick counter
+        // `:29864-29873` — the rest: zero spin/vx, the half-tick counter
         // for the shelly pair.
         npc.rotation = 0.0;
         npc.vx = 0.0;
@@ -919,14 +919,14 @@ pub fn style39_step_live(
         } else {
             npc.ai[1] += 1.0;
         }
-        // `:29652-29658` — 30 ticks → back to the walk.
+        // `:29874-29880` — 30 ticks → back to the walk.
         if npc.ai[1] >= 30.0 {
             target_closest(npc, world, players, true, 39, ctx.ticker);
             npc.net_update = true;
             npc.ai[1] = 0.0;
             npc.ai[0] = 0.0;
         }
-        // `:29659-29663` — wet overrides the exit: straight back to the
+        // `:29881-29885` — wet overrides the exit: straight back to the
         // lunge (runs AFTER the 30-tick arm, so it wins the same tick).
         if npc.wet {
             npc.ai[0] = 3.0;
@@ -1749,6 +1749,45 @@ mod tests {
         }
         assert_eq!(rng, probe, "5 draws per gore while paused");
         assert_eq!(n.ai[3], 2.0, "the FX counter still advances");
+    }
+
+    /// `NPC.cs:29783-29790` + `Gore.cs:1362-1402` — with the live gore pool
+    /// the bounce burst spawns four gores (types 61-63) and keeps the exact
+    /// pool-less draw stream; `Main.netMode == 2` skips the spawn and the two
+    /// NewGore body draws.
+    #[test]
+    fn the_bounce_burst_spawns_four_gores_into_the_pool() {
+        let w = air();
+        let dc = permissive_ctx(&w);
+        let p = [cand(5000.0, 2000.0)];
+        let setup = || {
+            let mut n = npc39(1087.0, 984.0, (46.0, 32.0));
+            n.ai[0] = 6.0;
+            n.ai[1] = 5.0;
+            n.ai[2] = 3.0;
+            n.ai[3] = 1.0;
+            n
+        };
+        let mut c = ctx(Style39Type::SolarSroller);
+        let mut rng_live = UnifiedRandom::new(12345);
+        let mut rng_solo = rng_live.clone();
+        let mut pool = tr_core::gore::GorePool::new();
+        let mut n = setup();
+        let mut n0 = setup();
+        style39_step_live(&mut n, &w, &mut c, &p, &mut rng_live, &mut DustPool::new(), &dc, Some(&mut pool), 0);
+        style39_step(&mut n0, &w, &mut c, &p, &mut rng_solo, &mut DustPool::new(), &dc);
+        assert_eq!(rng_live, rng_solo, "the pool route keeps the C# draw order");
+        let active: Vec<_> = pool.slots().iter().filter(|g| g.active).collect();
+        assert_eq!(active.len(), 4, "four gores (:29783)");
+        assert!(active.iter().all(|g| (61..=63).contains(&g.gore_type)), "Next(61, 64)");
+        assert!(active.iter().all(|g| !g.sticky), "61-63 are non-sticky (Gore.cs:1415)");
+        // netMode == 2: NewGore returns 600 before the body pair (:1362-1364).
+        let mut rng_net = UnifiedRandom::new(12345);
+        let mut pool_net = tr_core::gore::GorePool::new();
+        let mut n2 = setup();
+        style39_step_live(&mut n2, &w, &mut c, &p, &mut rng_net, &mut DustPool::new(), &dc, Some(&mut pool_net), 2);
+        assert!(pool_net.slots().iter().all(|g| !g.active), "no gore on the pure server");
+        assert_ne!(rng_net, rng_live, "the 4×2 body draws are skipped on netMode 2");
     }
 }
 

@@ -1137,6 +1137,9 @@ pub(crate) fn draw_post_projectile_players_and_npcs(
     let empress_ctx = Some(crate::render::entities::EmpressDrawCtx {
         day_time: world.day_time,
         remix_world: world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
+        good_world: world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
         empress_rage_mode: world.empress_rage_mode,
         world_surface: world.world_surface,
         expert: player.is_some_and(|p| p.buffs.expert_mode),
@@ -1858,6 +1861,9 @@ pub(crate) fn draw_tiles(
     let empress_ctx = Some(crate::render::entities::EmpressDrawCtx {
         day_time: world.day_time,
         remix_world: world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
+        good_world: world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
         empress_rage_mode: world.empress_rage_mode,
         world_surface: world.world_surface,
         expert: player.map_or(false, |p| p.buffs.expert_mode),

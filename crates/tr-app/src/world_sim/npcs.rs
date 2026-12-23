@@ -3098,6 +3098,7 @@ pub(crate) fn update_worms(app: &mut App) {
         // Crawler's underground-desert gate (`NPC.cs:52318`/`:51722`).
         zone_sandstorm: app.scene_metrics.zone_sandstorm,
         zone_underground_desert: app.scene_metrics.zone_underground_desert,
+        expert_mode: app.expert_mode(),
     });
     // W4-f4: the worm pass's dust sites (the Crawltipede head's twin
     // type-6 trail `NPC.cs:51656/51662`, the EoW fade burst `:52870`) roll
@@ -3164,6 +3165,11 @@ pub(crate) struct WormHeadCtx {
     /// W4-d41 — `Main.player[target].ZoneUndergroundDesert`
     /// (`NPC.cs:51115`): the Tomb Crawler head's surface-gate flag.
     pub zone_underground_desert: bool,
+    /// `App::expert_mode()` / `Main.expertMode` (`Main.cs:2899-2923`): the
+    /// Eater of Worlds head's 12/0.15 ladder arm (`NPC.cs:52307`) reads
+    /// `Main.expertMode`, which honours the Journey difficulty override
+    /// (`Main.Difficulty`), not the raw `world.game_mode`.
+    pub expert_mode: bool,
 }
 
 /// S1-E-21g — one drained [`crate::npc::NpcSoundRequest`]: the queue's
@@ -3320,17 +3326,18 @@ pub(crate) fn play_npc_sound_request(
 }
 
 /// W4-c12 — the aiStyle-74 death feed: `NPC.HitEffect`'s 388 death arm
-/// (`NPC.cs:84470-84501`) and 418 death arm (`:82959-82993`), drawn in C#
-/// order when the death retain picks the corpse up. The 388: the flat 10
-/// dust 226 (`-2.5×hitDirection, -2.5`, scale 0.5 — the count rides
-/// `npc_ai_style74::drone_hit_dust_plan`), then the two gores 605/606 at
-/// `Center - (10, 10)` with `this.scale`; the `ai[0] == 3` implosion death
-/// rides `rotation.ToRotationVector2()` (X flipped at `spriteDirection ==
-/// 1`) ×5 instead of the velocity (`:84489-84497`). The 418: 20 × (dust
-/// 241 at `hitDirection, -1` + dust 6 with noGravity/scale 1.5/fadeIn 1/
-/// velocity ×3, `:82987-82991` — the count rides `corite_hit_dust_plan`),
-/// then the five gores at `Center`: 841 + 842×2 at velocity ×0.8, 843×2
-/// at ×0.9, all Scale-default 1f (the C# calls omit the argument).
+/// (`NPC.cs:85581-85612`, 1.4.6.2) and 418 death arm (`:84010-84046`), drawn
+/// in C# order when the death retain picks the corpse up. The 388: the flat
+/// 10 dust 226 (`-2.5×hitDirection, -2.5`, scale 0.5 — the count rides
+/// `npc_ai_style74::drone_hit_dust_plan`, `:85594-85598`), then the two
+/// gores 605/606 at `Center - (10, 10)` with `this.scale`; the `ai[0] == 3`
+/// implosion death rides `rotation.ToRotationVector2()` (X flipped at
+/// `spriteDirection == 1`) ×5 instead of the velocity (`:85599-85608`,
+/// gores `:85609-85610`). The 418: 20 × (dust 241 at `hitDirection, -1` +
+/// dust 6 with noGravity/scale 1.5/fadeIn 1/velocity ×3, `:84030-84039` —
+/// the count rides `corite_hit_dust_plan`), then the five gores at `Center`:
+/// 841 + 842×2 at velocity ×0.8, 843×2 at ×0.9 (`:84040-84044`), all
+/// Scale-default 1f (the C# calls omit the argument).
 /// The dust/gore internals roll inside `DustPool::new_dust`/
 /// `GorePool::new_gore` (the S1-E-1/S1-E-4 contracts). RNG placement: the
 /// C# runs HitEffect inside StrikeNPC / the AI fuse (the striking stage's
@@ -3348,7 +3355,7 @@ pub(crate) fn style74_death_feed(app: &mut App, npc: &Npc) {
     let rng = app.rngs.stream(RngKey::UpdateNpcs);
     match npc.kind {
         NpcKind::MartianDrone => {
-            // `:84483-84487` — the flat 10 dust 226, scale 0.5.
+            // `:85594-85598` — the flat 10 dust 226, scale 0.5.
             let count = crate::npc_ai_style74::drone_hit_dust_plan(npc.hp, 0.0, npc.max_hp);
             for _ in 0..count {
                 let idx = app.dust.new_dust(
@@ -3357,7 +3364,7 @@ pub(crate) fn style74_death_feed(app: &mut App, npc: &Npc) {
                 );
                 app.dust.slot_mut(idx).scale = 0.5;
             }
-            // `:84488-84497` — the gore velocity: the implosion death's
+            // `:85599-85608` — the gore velocity: the implosion death's
             // rotation vector ×5 (the f64 trig over the f32 angle, the
             // `Utils.ToRotationVector2` shape) or the raw velocity.
             let mut vel = Vec2::new(npc.vx, npc.vy);
@@ -3376,7 +3383,7 @@ pub(crate) fn style74_death_feed(app: &mut App, npc: &Npc) {
             app.gore.new_gore(rng, &app.world, gpos, vel, 606, npc.scale);
         }
         NpcKind::SolarCorite => {
-            // `:82985-82992` — the 20 (241 + 6) pairs.
+            // `:84028-84039` — the 20 (241 + 6) pairs.
             let count = crate::npc_ai_style74::corite_hit_dust_plan(npc.hp, 0.0, npc.max_hp);
             for _ in 0..count {
                 app.dust.new_dust(
@@ -3393,7 +3400,7 @@ pub(crate) fn style74_death_feed(app: &mut App, npc: &Npc) {
                 d.fade_in = 1.0;
                 d.velocity *= 3.0;
             }
-            // `:82987-82991` — the five gores, Scale-default 1f.
+            // `:84040-84044` — the five gores, Scale-default 1f.
             let c = Vec2::new(cx, cy);
             let v8 = Vec2::new(npc.vx, npc.vy) * 0.8;
             let v9 = Vec2::new(npc.vx, npc.vy) * 0.9;
@@ -3455,9 +3462,11 @@ fn hit_effect_inputs(app: &App, npc: &Npc) -> crate::npc_hit_effect_a::HitEffect
         } else {
             npc.given_name.clone()
         },
-        // `whoAmI` is the SLOT index `i` of `UpdateNPC(int i)`
-        // (`NPC.cs:91540`), not the spawn `uid`.
-        who_am_i: npc.slot as i32,
+        // `whoAmI` is the stable NPC-array slot id assigned once at allocation
+        // (`NPC.cs:81723`), not the dense Vec index: `npc.slot` is restamped
+        // every tick (`n.slot = i`) and shifts when the roster compacts, so
+        // use the stable spawn id `npc.uid` (Audit 4 c25436).
+        who_am_i: npc.uid as i32,
         moon_phase: app.world.moon_phase as i32,
         day_time: app.world.day_time,
         // `NPC.daybreak` (`NPC.cs:6275`) — buff 189 (the Daybreak debuff).
@@ -3580,33 +3589,36 @@ fn death_hit_effect_dispatch(
     if out.unlock_slime_purple {
         app.world.unlocked_slime_purple_spawn = true;
     }
-    // `:81740-81750` — the daybreak death's proximity sweep: every ACTIVE
+    // `:82739-82749` — the daybreak death's proximity sweep: every ACTIVE
     // NPC within 100 px of the dead NPC's centre that is not immune to
     // buff 189 and passes the `!dontTakeDamage && lifeMax > 5 && !friendly
     // && !townNPC` gate gets `AddBuff(189, 300)`. The dead clone is no
     // longer in `app.npcs` (the retain above dropped it), so this walks
     // the surviving roster — the C# `Main.npc` loop excludes nothing else.
+    // `if (Main.netMode != 1)` (`:82739`) — clients skip the sweep.
     if let Some((cx, cy)) = out.daybreak_add_buff {
-        for m in app.npcs.iter_mut() {
-            // `nPC.active` — the port's `hp > 0` (the retained roster).
-            if m.hp <= 0 || m.buffs.buff_immune[189] {
-                continue;
+        if !app.is_client() {
+            for m in app.npcs.iter_mut() {
+                // `nPC.active` — the port's `hp > 0` (the retained roster).
+                if m.hp <= 0 || m.buffs.buff_immune[189] {
+                    continue;
+                }
+                let (mw, mh) = m.size();
+                let dx = cx - (m.x + mw * 0.5);
+                let dy = cy - (m.y + mh * 0.5);
+                // `base.Distance(nPC.Center) < 100f` — strict.
+                if (dx * dx + dy * dy).sqrt() >= 100.0 {
+                    continue;
+                }
+                if m.dont_take_damage
+                    || m.max_hp <= 5
+                    || m.friendly
+                    || m.kind.is_town_npc_like()
+                {
+                    continue;
+                }
+                m.buffs.add_buff(189, 300);
             }
-            let (mw, mh) = m.size();
-            let dx = cx - (m.x + mw * 0.5);
-            let dy = cy - (m.y + mh * 0.5);
-            // `base.Distance(nPC.Center) < 100f` — strict.
-            if (dx * dx + dy * dy).sqrt() >= 100.0 {
-                continue;
-            }
-            if m.dont_take_damage
-                || m.max_hp <= 5
-                || m.friendly
-                || m.kind.is_town_npc_like()
-            {
-                continue;
-            }
-            m.buffs.add_buff(189, 300);
         }
     }
     // `:81805-81811` — the popped Windy Balloon's slave release. The AI pop
@@ -3661,8 +3673,8 @@ fn death_hit_effect_dispatch(
         &app.world,
         party_hat,
     );
-    // W7-c0857 — the roster/world seams the arm computed (`NPC.cs:85689-
-    // 85702`, `:86996-87006`, `:87384-87408`, `:87420-87422`). The C# runs
+    // W7-c0857 — the roster/world seams the arm computed (`NPC.cs:86802-
+    // 86837`, `:88124-88142`, `:88504-88554`, `:88566-88580`). The C# runs
     // them inline inside `HitEffect`; the port's batched-death order
     // (S1-E-21c) puts the same draws right here on `UpdateNPCs`.
     apply_hit_effect_outcome_d(app, npc, &out_d);
@@ -3682,87 +3694,122 @@ fn apply_hit_effect_outcome_d(
         .world
         .seeds
         .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
-    // `:85689-85702` — King Slime: `num445 = Next(4) + 4` NPC-1 blue
+    // `Main.netMode != 1` gates (`C#` netMode checks in the arms below).
+    let is_client = app.is_client();
+    // `:86802-86837` — King Slime: `num445 = Next(4) + 4` NPC-1 blue
     // slimes, each `Next(width-32)`/`Next(height-32)` position, velocity
     // `Next(-15,16)*0.1, Next(-30,1)*0.1`, `ai[0] = -1000*Next(3)`,
     // `ai[1] = -1` (X then Y then velocity then ai[0]).
     {
         let rng = app.rngs.stream(RngKey::UpdateNpcs);
         if let Some((ax, ay)) = out.king_slime_spawns {
-            let count = rng.next_max(4) + 4;
-            for _ in 0..count {
-                let sx = (ax + rng.next_max(w as i32 - 32) as f32) as i32;
-                let sy = (ay + rng.next_max(h as i32 - 32) as f32) as i32;
-                // `NewNPC` (`NPC.cs:86826`) sits between the position draws
-                // and the velocity draws; its `getGoodWorld` roll (`:81731`)
-                // pays one `Next(3)` here.
-                ftw_new_npc_draw(rng, get_good_world);
-                let vx = rng.next_range(-15, 16) as f32 * 0.1;
-                let vy = rng.next_range(-30, 1) as f32 * 0.1;
-                let ai0 = -1000.0 * rng.next_max(3) as f32;
-                spawn_hit_effect_child(
-                    &mut app.npcs,
-                    NpcKind::Slime,
-                    sx as f32,
-                    sy as f32,
-                    vx,
-                    vy,
-                    ai0,
-                    -1.0,
-                    // `SetDefaults(1)` (`NPC.cs:86827`) resets
-                    // `timeLeft = activeTime` = 750 (`:8582`, `:6195`).
-                    Npc::ACTIVE_TIME,
-                );
+            // `:86817-86820` — `if (Main.netMode == 1) return;` before the
+            // count/spawn loop (the 200 dust + gore 734 already ran).
+            if !is_client {
+                let count = rng.next_max(4) + 4;
+                for _ in 0..count {
+                    let sx = (ax + rng.next_max(w as i32 - 32) as f32) as i32;
+                    let sy = (ay + rng.next_max(h as i32 - 32) as f32) as i32;
+                    // `NewNPC` (`NPC.cs:86826`) sits between the position
+                    // draws and the velocity draws; its `getGoodWorld` roll
+                    // (`:81731`) pays one `Next(3)` here.
+                    ftw_new_npc_draw(rng, get_good_world);
+                    let vx = rng.next_range(-15, 16) as f32 * 0.1;
+                    let vy = rng.next_range(-30, 1) as f32 * 0.1;
+                    let ai0 = -1000.0 * rng.next_max(3) as f32;
+                    spawn_hit_effect_child(
+                        &mut app.npcs,
+                        NpcKind::Slime,
+                        sx as f32,
+                        sy as f32,
+                        vx,
+                        vy,
+                        ai0,
+                        -1.0,
+                        // `SetDefaults(1)` (`NPC.cs:86827`) resets
+                        // `timeLeft = activeTime` = 750 (`:8582`, `:6195`).
+                        Npc::ACTIVE_TIME,
+                    );
+                }
             }
         }
-        // `:86996-87006` — Maggot Zombie: `Next(2) + 2` NPC-606 maggots.
+        // `:88124-88142` — Maggot Zombie: `Next(2) + 2` NPC-606 maggots.
         // Per spawn the C# draws velocity X, velocity Y, THEN the
         // `Next(height/2)` Y offset; X is `pos.X + width/2` (int half).
         if let Some((ax, ay)) = out.maggot_zombie_spawns {
-            let count = rng.next_max(2) + 2;
-            for i in 0..count {
-                let vx = rng.next_range(-10, 10) as f32 * 0.2;
-                let vy = -3.5 - rng.next_range(5, 10) as f32 * 0.3 - i as f32 * 0.5;
-                let sy = ay as i32 + rng.next_max(h as i32 / 2) + 10;
-                let sx = (ax + (w as i32 / 2) as f32) as i32;
-                // `NewNPC(..., 606)` (`NPC.cs:88137`): the `Next(3)` roll
-                // sits after the `Next(height/2)` argument draw.
-                ftw_new_npc_draw(rng, get_good_world);
-                spawn_hit_effect_child(
-                    &mut app.npcs,
-                    NpcKind::Maggot,
-                    sx as f32,
-                    sy as f32,
-                    vx,
-                    vy,
-                    0.0,
-                    0.0,
-                    Npc::NEW_NPC_TIME_LEFT,
-                );
+            // `:88131-88141` — `if (Main.netMode != 1)` wraps the whole
+            // count + spawn loop.
+            if !is_client {
+                let count = rng.next_max(2) + 2;
+                for i in 0..count {
+                    let vx = rng.next_range(-10, 10) as f32 * 0.2;
+                    let vy = -3.5 - rng.next_range(5, 10) as f32 * 0.3 - i as f32 * 0.5;
+                    let sy = ay as i32 + rng.next_max(h as i32 / 2) + 10;
+                    let sx = (ax + (w as i32 / 2) as f32) as i32;
+                    // `NewNPC(..., 606)` (`NPC.cs:88137`): the `Next(3)` roll
+                    // sits after the `Next(height/2)` argument draw.
+                    ftw_new_npc_draw(rng, get_good_world);
+                    spawn_hit_effect_child(
+                        &mut app.npcs,
+                        NpcKind::Maggot,
+                        sx as f32,
+                        sy as f32,
+                        vx,
+                        vy,
+                        0.0,
+                        0.0,
+                        Npc::NEW_NPC_TIME_LEFT,
+                    );
+                }
             }
         }
     }
-    // `:87384-87408` — the WoF 113 underworld screen sweep (no NPCs).
+    // `:88504-88554` — the WoF 113 underworld screen sweep (no NPCs).
     if out.wof_screen_sweep.is_some() {
         wof_screen_sweep(app, npc);
     }
-    // `:87420-87422` — Hungry 115: ONE NPC-116 at
-    // `(pos.X + width/2, pos.Y + height)` (no draws).
+    // `:88566-88580` — Hungry 115: ONE NPC-116 at
+    // `(pos.X + width/2, pos.Y + height)` (no draws). `Main.netMode != 1`
+    // gates the spawn + its 10-dust return (`:88566`): on a client the C#
+    // falls through to 20 dust-5 + gores 132/133 (`:88575-88580`).
     if let Some((sx, sy)) = out.hungry_spawn {
-        let rng = app.rngs.stream(RngKey::UpdateNpcs);
-        // `NewNPC(..., 116)` (`NPC.cs:88568`) pays `getGoodWorld`'s Next(3).
-        ftw_new_npc_draw(rng, get_good_world);
-        spawn_hit_effect_child(
-            &mut app.npcs,
-            NpcKind::TheHungryII,
-            sx,
-            sy,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            Npc::NEW_NPC_TIME_LEFT,
-        );
+        // `:88568` — both anchors are truncated to `(int)` before NewNPC's
+        // `Bottom` placement (`Entity.cs:130` subtracts the float halves).
+        let sx = sx as i32 as f32;
+        let sy = sy as i32 as f32;
+        if is_client {
+            let ctx = app.spawn_ctx();
+            let rng = app.rngs.stream(RngKey::UpdateNpcs);
+            // `:88575-88578` — `hungry_death` already paid the first 10 of
+            // the 20 dust-5 draws; pay the rest, then the 132/133 gores.
+            let pos = Vec2::new(npc.x, npc.y);
+            let hit_dir = npc.last_hit_dir as f32;
+            for _ in 0..10 {
+                app.dust.new_dust(
+                    rng, &ctx, &app.world, pos, w as i32, h as i32, 5, hit_dir, -1.0, 0,
+                    Color::default(), 1.0,
+                );
+            }
+            let vel = Vec2::new(npc.vx, npc.vy);
+            let s = npc.scale;
+            app.gore.new_gore(rng, &app.world, pos, vel, 132, s);
+            app.gore.new_gore(rng, &app.world, pos, vel, 133, s);
+        } else {
+            let rng = app.rngs.stream(RngKey::UpdateNpcs);
+            // `NewNPC(..., 116)` (`NPC.cs:88568`) pays `getGoodWorld`'s Next(3).
+            ftw_new_npc_draw(rng, get_good_world);
+            spawn_hit_effect_child(
+                &mut app.npcs,
+                NpcKind::TheHungryII,
+                sx,
+                sy,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                Npc::NEW_NPC_TIME_LEFT,
+            );
+        }
     }
 }
 
@@ -3876,6 +3923,18 @@ fn apply_hit_effect_outcome_c(
     npc: &Npc,
     out: &crate::npc_hit_effect_c::HitEffectOutcomeC,
 ) {
+    // `NPC.cs:83256-83257` (572/573: `localAI[0]`/`localAI[1]`) and `:83281`
+    // (574/575: `localAI[2]`) — the DD2 Kobold death stops the tracked loop
+    // handles (`SoundEngine.GetActiveSound(SlotId.FromFloat(...))?.Stop()`).
+    // The stops draw nothing; the dead clone carries the handles.
+    for (i, stop) in out.stop_local_ai_sounds.iter().enumerate() {
+        if *stop {
+            let id = tr_core::slot::SlotId::from_float(npc.local_ai[i]);
+            if let Some(s) = app.audio.get_active_sound_mut(id) {
+                s.stop();
+            }
+        }
+    }
     let get_good_world = app
         .world
         .seeds
@@ -4134,6 +4193,43 @@ fn apply_hit_effect_outcome_c(
             child.stamp_new_npc_window();
             // `SetDefaults(-1)` reset `timeLeft = activeTime` = 750
             // (`NPC.cs:8582`, `:6195`).
+            child.encourage_despawn(Npc::ACTIVE_TIME);
+            app.npcs.push(child);
+        }
+    }
+    // `NPC.cs:85871-85888` - the 16 slime's `Next(2) + 2` Baby Slimes
+    // (`SetDefaults(-5)` -> SlimeVariant::Baby, base type 1). The count draw
+    // comes first; per child `NewNPC(..., 1)` (its `getGoodWorld` roll),
+    // then `Next(-20,20)` + `Next(0,10)` + the `ai[0] = -1000*Next(3)` draw.
+    if let Some((ax, ay)) = out.slime_child_spawn {
+        let rng = app.rngs.stream(RngKey::UpdateNpcs);
+        let count = rng.next_max(2) + 2;
+        let stats = SlimeVariant::Baby.stats();
+        let (bw, bh) = SlimeVariant::Baby.hitbox_for(get_good_world);
+        for i in 0..count {
+            // `NewNPC(..., 1)` (`NPC.cs:85876`) precedes the velocity writes;
+            // its `getGoodWorld` roll (`NPC.cs:81731`) pays one `Next(3)`.
+            ftw_new_npc_draw(rng, get_good_world);
+            // `SetDefaults(-5)`'s spawnparams re-anchor (`NPC.cs:17836-17850`)
+            // leaves the type-1 top-left at `(ax - width/2, ay - height)`.
+            let vx = npc.vx * 2.0
+                + rng.next_range(-20, 20) as f32 * 0.1
+                + (i * npc.facing) as f32 * 0.3;
+            let vy = npc.vy - (rng.next_range(0, 10) as f32 * 0.1 + i as f32);
+            let ai0 = -1000.0 * rng.next_max(3) as f32;
+            let mut child = Npc::new(NpcKind::Slime, ax - (bw / 2) as f32, ay - bh as f32, 1, 0.0);
+            child.set_slime_variant(SlimeVariant::Baby);
+            child.size_override = Some((bw as f32, bh as f32));
+            child.scale = SlimeVariant::Baby.effective_scale(get_good_world);
+            child.max_hp = stats.life;
+            child.hp = stats.life;
+            child.vx = vx;
+            child.vy = vy;
+            child.ai[0] = ai0;
+            child.net_update = true;
+            child.stamp_new_npc_window();
+            // `SetDefaults(-5)` reset `timeLeft = activeTime` (`NPC.cs:8582`,
+            // `:6195`).
             child.encourage_despawn(Npc::ACTIVE_TIME);
             app.npcs.push(child);
         }
@@ -4439,6 +4535,9 @@ pub(crate) fn update_worms_in_dust(
         zone_crimson: false,
         zone_sandstorm: false,
         zone_underground_desert: false,
+        // The test seam has no App (Journey slider): the world-only
+        // difficulty fold matches the pre-Journey `Main.expertMode`.
+        expert_mode: crate::npc::npc_expert_mode(world),
     });
     update_worms_ctx(world, ctx, npcs, rng, next_worm_id, Some(dust), dust_ctx, false);
     // W4-f4: the pass runs ONCE. The old tail repeated
@@ -5564,6 +5663,23 @@ fn worm_head_step(
         npc.encourage_despawn_post_tick(60);
         npc.vy += 1.0;
     }
+    // `NPC.cs:51744-51747` — `TargetClosest()` at the top of `AI_006`: it
+    // fires on the spawn tick (`target` starts at the 255 sentinel), a dead
+    // target, or a surface-gate head while the player is above the surface.
+    // Single-player: the one player is the candidate; `SetTargetTrackingValues`
+    // (`:78707-78716`) writes `direction` from the player's centre X (a dead
+    // target suppresses the facing write, `:78690-78693`), and `target` is
+    // clamped to slot 0 (`:78685-78688`).
+    if npc.target < 0
+        || npc.target == 255
+        || ctx.dead
+        || (surface_flag && (ctx.py as f64) < world.world_surface * 16.0)
+    {
+        npc.target = 0;
+        if !ctx.dead {
+            npc.facing = if ctx.pcx < npc.x + w * 0.5 { -1 } else { 1 };
+        }
+    }
     // `flag3`: the dig-mode scan (`NPC.cs:52180-52203`). The always-fly
     // presets (`:52155-52179`) set flag3 BEFORE the scan and skip it
     // entirely (the `!flag3 | flag2` gate `:52180` is false) — the ported
@@ -5716,7 +5832,10 @@ fn worm_head_step(
         let get_good_world = world
             .seeds
             .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
-        if matches!(world.game_mode, 1 | 2) || get_good_world {
+        // `Main.expertMode` (`Main.cs:2899-2923`) honours the Journey
+        // difficulty slider override — carried by `ctx.expert_mode`
+        // (`App::expert_mode()`), not the raw `world.game_mode`.
+        if ctx.expert_mode || get_good_world {
             num45 = 12.0;
             num46 = 0.15;
         }
@@ -5832,6 +5951,7 @@ fn worm_head_step(
                             && (t.half_brick() || t.top_slope()))
                             || t.slope() == 0)
                         && !t.half_brick()
+                        && !t.inactive()
                 });
                 if solid {
                     ground_row = ty;
@@ -5907,8 +6027,11 @@ fn worm_head_step(
     }
     if !flag3 {
         // `:52538` — `TargetClosest()` faces the target (the solo fold: the
-        // one player; the retarget itself has no seam, documented).
-        npc.facing = if ctx.pcx >= npc.x + w * 0.5 { 1 } else { -1 };
+        // one player; the retarget itself has no seam, documented). A dead
+        // target leaves the facing unchanged (`:78690-78693`).
+        if !ctx.dead {
+            npc.facing = if ctx.pcx >= npc.x + w * 0.5 { 1 } else { -1 };
+        }
         // The air stumble (`NPC.cs:52536-52584`): the gravity +0.11 capped
         // at num45, then the three-arm steer keyed on the VELOCITY sign
         // (not the facing) and the snapped aim num48 (not the raw centre
@@ -5960,16 +6083,22 @@ fn worm_head_step(
         // scaled to num45, then the three-arm accel steer — NOT a velocity
         // snap (W4-d22: the pre-fix stand-in set vx/vy = the scaled aim
         // directly; the C# approaches it by num46 per tick, audit T1b).
-        let len = (num48 * num48 + num49 * num49).sqrt().max(0.001);
+        // `NPC.cs:52608-52613` — the UNGUARDED `Math.Sqrt` on the snapped
+        // aim (`num63`): a zero aim divides to Infinity and 0*Inf = NaN,
+        // exactly the C# path (no `.max(0.001)` clamp).
+        let len = (num48 * num48 + num49 * num49).sqrt();
         // S1-E-21g — `NPC.cs:52587-52607`: the dig rumble on the
         // `soundDelay == 0` cadence — the distance/40 clamp (10..20)
         // re-arms the delay BEFORE the play (`:52598`), then the EoW
         // heads (13..15) play the `EOWDiggin` trackable (`:52601`) and
         // every other head the case-15 roar at the DEFAULT Style 1
         // (`:52605` — the int overload's `Style = 1`, `SoundEngine.cs:102`).
-        // The type exclusions (621/87/117/454/412) map to the leech and
-        // the crawltipede; the Skyblock `lowTiles` term is constant-false
-        // in the port (no skyblock), so the 13..15 arm always passes.
+        // The type exclusions (621/87/117/454/412) are the Blood Eel head
+        // (621), the wyvern (87 — its own `update_wyverns` pass, never this
+        // step), the leech head (117), the Phantasm/Cultist Dragon head
+        // (454) and the crawltipede head (412); the Skyblock `lowTiles`
+        // term is constant-false in the port (no skyblock), so the 13..15
+        // arm always passes.
         // `num64` is the C#'s `num62` — the pre-scale tile-snapped
         // distance (`:52477`), NOT the aim length after the `(d-w)/d`
         // rescale (`:52516` overwrites num62 for the followers only).
@@ -5977,7 +6106,10 @@ fn worm_head_step(
         // shape — the port's worm pass stands for it (ANALYSIS, wave G).
         let silent_kind = matches!(
             npc.kind,
-            NpcKind::LeechHead | NpcKind::SolarCrawltipedeHead
+            NpcKind::LeechHead
+                | NpcKind::SolarCrawltipedeHead
+                | NpcKind::CultistDragonHead
+                | NpcKind::BloodEelHead
         );
         if !silent_kind && npc.sound_delay == 0 {
             npc.sound_delay = (len / 40.0).clamp(10.0, 20.0) as i32;
@@ -6155,6 +6287,43 @@ fn worm_head_step(
     // PI/2, NOT the followers' `1.57f` literal (`:51878`) — keep the two
     // constants distinct.
     npc.rotation = npc.vy.atan2(npc.vx) + std::f32::consts::FRAC_PI_2;
+    // `NPC.cs:52836-52860` — the Phantasm/Cultist Dragon head (454): the
+    // attack-animation counter steps +1 toward 4 when the player is inside
+    // the forward ±PI/2 half-angle (the unreduced `MathHelper.WrapAngle`
+    // comparison) and within 350 px, else -1 toward 0, clamped to [0, 4].
+    // `FindFrame` reads it (`frameCounter / 2` = the row).
+    if npc.kind == NpcKind::CultistDragonHead {
+        let (cx, cy) = npc.center();
+        let (dx, dy) = (ctx.pcx - cx, ctx.pcy - cy);
+        let num73 = (dx * dx + dy * dy).sqrt();
+        // `Vector2.Normalize(player.Center - Center).ToRotation()` — the
+        // unguarded normalize (0/0 = NaN when the centres coincide).
+        let aim_rot = (dy / num73).atan2(dx / num73);
+        let vel_rot = npc.vy.atan2(npc.vx);
+        let num74: f32 = if crate::projectile::angle_towards(
+            aim_rot,
+            vel_rot,
+            std::f32::consts::FRAC_PI_2,
+        ) == vel_rot
+            && num73 < 350.0
+        {
+            4.0
+        } else {
+            0.0
+        };
+        if num74 > npc.frame_counter {
+            npc.frame_counter += 1.0;
+        }
+        if num74 < npc.frame_counter {
+            npc.frame_counter -= 1.0;
+        }
+        if npc.frame_counter < 0.0 {
+            npc.frame_counter = 0.0;
+        }
+        if npc.frame_counter > 4.0 {
+            npc.frame_counter = 4.0;
+        }
+    }
     // `:52813-52835` — the dig-mode latch (the ported heads 7/10/13/117
     // are on the type list; the digger 375 is NOT — the C# list is
     // 7/10/13/39/95/98/117/510/513/621): `localAI[0]` tracks flag3 (1
@@ -6844,7 +7013,7 @@ pub(crate) fn voodoo_doll_lava_death(app: &mut App, pos: Vec2, stack: u32) {
 }
 
 /// `NPC.SpawnOnPlayer`'s generic arm (`NPC.cs:81542-81611`) scan for the
-/// item-use paths (`editing::use_boss_summon_item`): the minimal
+/// boss-item-use paths (`editing::use_boss_summon_item`): the minimal
 /// `SpawnContext` over the local player and the caller's `Main.rand` stream
 /// (the ItemCheck use runs under `UpdatePlayers`). Returns the ground tile
 /// `(num10, num11)` the scan settled on, or `None` when every candidate
@@ -6871,6 +7040,65 @@ pub(crate) fn spawn_on_player_tile_on_stream(
         player_life_max: life_max,
         luck,
         underworld_for_bats: false,
+        flags: spawner::SpawnFlags::default(),
+        bound_goblin_ok: false,
+        bound_wizard_ok: false,
+        bound_mech_ok: false,
+        below_deep_dungeon: false,
+        invaders: false,
+        downed_golem: false,
+        downed_martians: false,
+        invasion_type: 0,
+        invasion_summoner_alive: false,
+        invasion_captain_alive: false,
+        invasion_walker_alive: false,
+        invasion_saucer_alive: false,
+        invasion_progress_30: false,
+        invasion_size: 0,
+        invasion_size_start: 0,
+        any_danger: false,
+        probe_exists: false,
+        wyvern_exists: false,
+        sky_behind_player: false,
+        moon_boss_cap_count: 0.0,
+        moon_npc_counts: &[],
+        downed_boss1: app.world.downed_eoc,
+        sandstorm_happening: app.sandstorm.happening,
+        chum_rects: &[],
+        spike_ball_rects: &[],
+    };
+    let rng = app.rngs.stream(key);
+    spawner::spawn_on_player_tile(&ctx, rng, npc_type)
+}
+
+/// `NPC.SpawnOnPlayer`'s generic arm (`NPC.cs:81542-81611`) scan for the
+/// item-use paths (`editing::use_boss_summon_item`): the minimal
+/// `SpawnContext` over the local player and the caller's `Main.rand` stream
+/// (the ItemCheck use runs under `UpdatePlayers`). Returns the ground tile
+/// `(num10, num11)` the scan settled on, or `None` when every candidate
+/// refused.
+pub(crate) fn spawn_on_player_tile_on_stream(
+    app: &mut App,
+    npc_type: i32,
+    key: crate::app::RngKey,
+) -> Option<(i32, i32)> {
+    let (pcx, pcy, px, py, life_max, luck) = {
+        let p = app.player.as_ref()?;
+        let (pcx, pcy) = p.center();
+        (pcx, pcy, p.x, p.y, p.max_hp, p.luck())
+    };
+    let ctx = spawner::SpawnContext {
+        world: &app.world,
+        player_center: (pcx, pcy),
+        player_pos: (px, py),
+        nearby_active_npcs: 0.0,
+        town_npcs: 0,
+        active_players: 1,
+        screen_players: &[],
+        day_time: app.world.day_time,
+        player_life_max: life_max,
+        luck,
+        underwater_for_bats: false,
         flags: spawner::SpawnFlags::default(),
         bound_goblin_ok: false,
         bound_wizard_ok: false,
@@ -8867,162 +9095,6 @@ pub(crate) fn should_spawn_invasion_enemies(
         }
     }
     false
-}
-
-/// The invasion spawn table (`NPC.cs:1428-1448`, `invasionType == 1`):
-/// hardmode's Summoner `Next(30) == 0` (no living 471), then the sequential
-/// chain — Sorcerer `Next(9)`, Peon `Next(5)`, Archer `Next(3)`, Thief
-/// `Next(3)`, else Warrior.
-fn invasion_spawn_pick(
-    rng: &mut UnifiedRandom,
-    hard_mode: bool,
-    summoner_alive: bool,
-    invasion_type: i32,
-    // The type-4 table's roster gates (`NPC.cs:1517`'s `!AnyNPCs(520)`,
-    // `:1509`'s `!AnyNPCs(395)` + the 30% progress window).
-    walker_alive: bool,
-    saucer_alive: bool,
-    progress_30: bool,
-    // The type-3 table's Dutchman window (`NPC.cs:1460-1468`): the
-    // invasion's drained fraction `(sizeStart - size) / sizeStart`.
-    progress_frac: f32,
-) -> NpcKind {
-    // `invasionType == 2`'s table (`NPC.cs:1453-1466`): the gates are the
-    // vanilla's sequential `Next(n) == 0` chain — `Next(7)` → net 145
-    // (the port's `MysterySnowman`), `Next(3)` → net 143 (the Gangsta),
-    // else net 144 (the port's `SnowBalla`).
-    if invasion_type == 2 {
-        if rng.next_max(7) == 0 {
-            return NpcKind::MysterySnowman; // 145
-        }
-        if rng.next_max(3) == 0 {
-            return NpcKind::SnowmanGangsta; // 143
-        }
-        return NpcKind::SnowBalla; // 144
-    }
-    // `invasionType == 4`'s table (`NPC.cs:1487-1540`): the roll ORDER is
-    // vanilla — num6 (`Next(7)`), the Saucer gate (`Next(45)` + the 30%
-    // progress + `!AnyNPCs(395)`), the num6 >= 6 rider arm (`Next(20)` +
-    // the gate → 390 unported; else `Next(2)` → the Engineer 386), the
-    // num6 >= 4 ray arm (`num8` `Next(5)`: <2 → the RayGunner 382 and
-    // ==2 → the Scrambler 381 both unported, >=4 → the Drone 388), and
-    // the else arm's ground chain (`num9` `Next(4)`, the 3 → the Walker
-    // 520's walk-in gate, the `Next(3)` fallback). The Saucer 395 (the
-    // boss), the Scutlix Rider 390, the RayGunner 382 and the Scrambler
-    // 381 land with their AI families — their rolls consume the stream
-    // exactly here.
-    if invasion_type == 4 {
-        // The vanilla chain (`NPC.cs:1495-1548`): `Next(7)` first, then
-        // `Next(45)` (the Saucer gate), the num6 >= 6 rider arm
-        // (`Next(20)` + the gate, else `Next(2)`), the num6 >= 4 ray arm
-        // (`Next(5)`: <2 the RayGunner 382, 2-3 the Scrambler 381, 4 the
-        // Drone 388), and the ground chain (`Next(4)`, the 3 → the Walker
-        // 520's walk-in gate, else `Next(3)` → 385/389/383).
-        let num6 = rng.next_max(7) as u32;
-        let flag6 = progress_30 && !saucer_alive;
-        if rng.next_max(45) == 0 && flag6 {
-            // The Saucer 395: the core spawns its crew (the machine's
-            // init arm).
-            return NpcKind::MartianSaucerCore;
-        }
-        if num6 >= 6 {
-            if rng.next_max(20) == 0 && flag6 {
-                // `NPC.cs:1512-1517`: the second Saucer (395) arm.
-                return NpcKind::MartianSaucerCore;
-            }
-            // `Next(2)`: 0 → the Rider 390, 1 → the Engineer 386.
-            return if rng.next_max(2) == 0 {
-                NpcKind::ScutlixRider
-            } else {
-                NpcKind::MartianEngineer
-            };
-        }
-        if num6 >= 4 {
-            // num8 < 2 → the RayGunner 382, 2-3 → the BrainScrambler 381,
-            // 4 → the Drone 388.
-            return match rng.next_max(5) {
-                0 | 1 => NpcKind::RayGunner,
-                2 | 3 => NpcKind::BrainScrambler,
-                _ => NpcKind::MartianDrone,
-            };
-        }
-        let mut num9 = rng.next_max(4) as u32;
-        if num9 == 3 {
-            if !walker_alive {
-                return NpcKind::MartianWalker;
-            }
-            num9 = rng.next_max(3) as u32;
-        }
-        return match num9 {
-            0 => NpcKind::GrayGrunt,
-            1 => NpcKind::GigaZapper,
-            _ => NpcKind::MartianOfficer,
-        };
-    }
-    // `invasionType == 3`'s table (`NPC.cs:1460-1484`): the Flying Dutchman
-    // 491 (the half-points window) is the boss-minion follow-up; the
-    // Captain 216 1/30 while none alive; the Crossbower 215 1/11, the
-    // Parrot 252 1/9, the Deadeye 214 1/7, the Corsair 213 1/3, else the
-    // Deckhand 212.
-    if invasion_type == 3 {
-        // The Dutchman (`NPC.cs:1460-1468`): the half-points window
-        // (`Main.invasionSize < Main.invasionSizeStart / 2`, an INTEGER
-        // divide — this test-mirror takes the drained fraction, so it reads
-        // the equivalent `> 0.5`) spawns the ship — its four cannons fight
-        // for it. The `!AnyNPCs(491)`/`!SolidTiles` gates still need the
-        // caller's roster/tile context (recorded; the production table is
-        // `spawner.rs::invasion_spawn_pick`).
-        // C#: `Main.invasionSize < Main.invasionSizeStart / 2` (`NPC.cs:1472`,
-        // an INTEGER divide with no upper bound). This test mirror only
-        // carries the drained fraction — the old `< 1.0` term was a
-        // non-vanilla guard (it suppressed the size-0 kill) and is dropped;
-        // the production table (`spawner.rs::invasion_spawn_pick`) still
-        // needs the integer pair.
-        if progress_frac > 0.5 && rng.next_max(20) == 0 {
-            return NpcKind::FlyingDutchman;
-        }
-        // The sequential chain (`NPC.cs:1469-1484`): `Next(30)` (the
-        // Captain 216, `!AnyNPCs(216)` folds), `Next(11)` (the Crossbower
-        // 215), `Next(9)` (the Parrot 252), `Next(7)` (the Deadeye 214),
-        // `Next(3)` (the Corsair 213), else the Deckhand 212.
-        if rng.next_max(30) == 0 {
-            return NpcKind::PirateCaptain;
-        }
-        if rng.next_max(11) == 0 {
-            return NpcKind::PirateCorsair; // 215
-        }
-        if rng.next_max(9) == 0 {
-            return NpcKind::Parrot; // 252
-        }
-        if rng.next_max(7) == 0 {
-            return NpcKind::PirateArcher; // 214
-        }
-        if rng.next_max(3) == 0 {
-            return NpcKind::PirateCaptainsMate;
-        }
-        return NpcKind::PirateDeckhand;
-    }
-    // `invasionType == 1`'s table (`NPC.cs:1428-1448`): the hardmode
-    // Summoner gate (`Next(30) == 0` + `!AnyNPCs(471)`), then the
-    // sequential chain — `Next(9)` (the Sorcerer 29), `Next(5)` (the Peon
-    // 26), `Next(3)` (the Archer 111), `Next(3)` (the Thief 27), else the
-    // Warrior 28.
-    if hard_mode && !summoner_alive && rng.next_max(30) == 0 {
-        return NpcKind::GoblinSummoner;
-    }
-    if rng.next_max(9) == 0 {
-        return NpcKind::GoblinSorcerer;
-    }
-    if rng.next_max(5) == 0 {
-        return NpcKind::GoblinPeon;
-    }
-    if rng.next_max(3) == 0 {
-        return NpcKind::GoblinArcher;
-    }
-    if rng.next_max(3) == 0 {
-        return NpcKind::GoblinThief;
-    }
-    NpcKind::GoblinWarrior
 }
 
 /// `NPC.ReleaseNPC` as the shimmer release uses it (`WorldItem.GetShimmered`'s
@@ -11790,6 +11862,26 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     {
         app.world.empress_rage_mode = false;
     }
+    // Audit-4 p01566 c9925/c9926 — `ShouldEmpressBeEnraged`'s remix scan
+    // (`NPC.cs:46494-46502`): the FIRST `Main.npc` slot whose `type == 636`
+    // (no active/life filter — a stale corpse slot still decides) and its
+    // `Center`. The adapter's `&World`/`&Player` borrow cannot see the pool,
+    // so the tick-start pre-pass stamps it on every Empress (the
+    // `ladybug_wind`/`sandnado_marks` convention); `None` = no 636 slot
+    // (`num < 0`, the gate returns false). RNG-free.
+    {
+        let first = app
+            .npcs
+            .iter()
+            .position(|n| n.kind == NpcKind::EmpressOfLight);
+        let scan = first.map(|j| app.npcs[j].center());
+        for (i, n) in app.npcs.iter_mut().enumerate() {
+            if n.kind == NpcKind::EmpressOfLight {
+                n.empress_scan_center = scan;
+                n.empress_scan_is_self = first == Some(i);
+            }
+        }
+    }
     // W4-d127 — the aiStyle-24 birds' ambient pre-stamps: `Main.cloudAlpha`
     // (the owl's day/rain perch flush + the night-roost gate,
     // `NPC.cs:25343`/`:25373` — the port's Rain.visual_alpha clamp keeps
@@ -12374,6 +12466,12 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         .iter()
         .any(|n| n.hp > 0 && crate::npc_ai_other::hurting_bees(n.kind.cs_id() as i32));
     let app_time_for_visuals = app.time_for_visuals;
+    // Audit 4 c12663/c12664/c12666/c12667/c12670/c12671 — the live
+    // `Main.mouseTextColor` pulse (`App::mouse_text_color`, oscillated
+    // 190..255 like `Main.DoUpdate_AnimateCursorColors`, `Main.cs:18496-18503`):
+    // stamped onto each NPC at its slot head for `cast_flicker_lights`
+    // (`NPC.cs:93639`/`:93658`/`:93675`).
+    let npc_mouse_text_color = app.mouse_text_color;
     // `Main.GlobalTimeWrappedHourly` (`Main.cs:17111`/`:17120`): the anim
     // clock in seconds mod 3600 — feeds the 661 Prismatic Lacewing's rainbow
     // light (Audit 4 c7683).
@@ -12935,6 +13033,10 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         // `:91587` / CritterSounds `:91588` and the IdleSounds
                         // draws. The live sim runs it here at the slot head
                         // (the axis keeps its copy for direct callers).
+                        // Audit 4 c12663-c12671 — stamp the live
+                        // `Main.mouseTextColor` snapshot for the flicker
+                        // light (`cast_flicker_lights`).
+                        n.mouse_text_color = npc_mouse_text_color;
                         n.cast_flicker_lights(npcs_rng);
                         for (lx, ly, rgb) in n.wants_ai_light.drain(..) {
                             entity_lights.add(lx, ly, rgb);
@@ -13733,7 +13835,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                     app.talk_npc,
                                 );
                             }
-                            if crate::npc_ai_pillar::pillar_vanilla_id(npcs[i].kind).is_some() {
+                            if crate::npc_ai_pillar::pillar_vanilla_id(npcs[i].kind).is_some()
+                                || npcs[i].kind == NpcKind::StardustWormHead
+                            {
                                 let roster = pillar_roster(npcs);
                                 npcs[i].pillar_roster = roster;
                             }
@@ -14946,8 +15050,17 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             None
                         };
                     }
+                    // Audit 4 p01663 c12273-c12278/c12280 — the row before
+                    // this tick's FindFrame (the `ai[0] == 6` wave-edge and
+                    // `ai[0] == 11` emote gates read it).
+                    let town_prev_row = npcs[i].frame;
+                    let mut town_fx = crate::npc_findframe_mid1::TownPoseFx::default();
                     if frame_tail == 2 {
                         npcs[i].find_frame_dust(world, npcs_rng, dust, &dust_spawn_ctx, gore);
+                        town_fx = crate::npc_findframe_mid1::town_pose_fx_tail(
+                            &npcs[i], i as u32, town_prev_row, npcs_rng, dust, &dust_ctx,
+                            world, &npcs[..],
+                        );
                         npcs[i].update_trails();
                         npcs[i].contact(&mut *session_player, npcs_rng);
                     } else if frame_tail == 3 {
@@ -14959,10 +15072,28 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             &dust_ctx,
                             Some(gore),
                         );
+                        town_fx = crate::npc_findframe_mid1::town_pose_fx_tail(
+                            &npcs[i], i as u32, town_prev_row, npcs_rng, dust, &dust_ctx,
+                            world, &npcs[..],
+                        );
                     } else if frame_tail == 1 {
                         npcs[i].find_frame_with_rng(npcs_rng);
+                        town_fx = crate::npc_findframe_mid1::town_pose_fx_tail(
+                            &npcs[i], i as u32, town_prev_row, npcs_rng, dust, &dust_ctx,
+                            world, &npcs[..],
+                        );
                         npcs[i].update_trails();
                         npcs[i].contact(&mut *session_player, npcs_rng);
+                    }
+                    if frame_tail != 0 {
+                        if let Some((partner, slot)) = town_fx.partner_inc {
+                            if let Some(p) = npcs.get_mut(partner as usize) {
+                                p.local_ai[slot] += 1.0;
+                            }
+                        }
+                        for (emote, anchor, life_time) in town_fx.bubbles {
+                            app.emotes.new_bubble_npc(emote, anchor, life_time);
+                        }
                     }
                     // `EmoteBubble.NewBubble(3, new WorldUIAnchor(this), 60)`
                     // (`NPC.cs:68383`): an NPC-anchored bubble queued by the
@@ -16269,20 +16400,6 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         // `:78856` call order. The invasion/moon reports follow the heals
         // there too (`:78230-78232`); the frost/pumpkin walks below carry
         // only their wave-15 progression hooks.
-        // W4-c12 — the aiStyle-74 death feed: the 388/418 `HitEffect`
-        // death arms' dust/gore draws (`NPC.cs:84470-84501`/`:82959-
-        // 82993`), on the UpdateNPCs stream (the death-cue deviation
-        // below). BEFORE the death cue: the C# runs HitEffect at
-        // `:81488`, ahead of checkDead's DeathSound (`:81559` →
-        // `:78186`). a04-s121-4 extends it with the Sharkron/Sharkron2
-        // death arm (`NPC.cs:85326-85337`); the other kinds' HitEffect stays
-        // the documented visual skip.
-        if matches!(
-            npc.kind,
-            NpcKind::MartianDrone | NpcKind::SolarCorite | NpcKind::Sharkron | NpcKind::Sharkron2
-        ) {
-            style74_death_feed(app, npc);
-        }
         // W4-e26 — `NPC.checkDead`'s town-NPC luck arm (`NPC.cs:79094-
         // 79099`): `townNPC && type != 37 && type != 453` runs `NPCLuck`
         // (`:82621-82645`) — the Guide's death grants +43200/3 ladybug
@@ -16362,6 +16479,18 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         // lane (head, dust, dust feed, gore table / `town_pet_smoke_death`).
         if !npc.suppress_death_hit_effect {
             let hit_head = death_hit_effect_head(app, npc);
+            // W4-c12 — the aiStyle-74 death feed: `NPC.HitEffect`'s
+            // 388/418/Sharkron death arms (`NPC.cs:85581-85612`,
+            // `:84010-84046`, `:85317-85339`). Audit 4 c25434: the C#
+            // `HitEffect` runs the daybreak arm (in the head just above)
+            // first, then these type arms — the feed must follow the head
+            // (its daybreak dust draws), not precede it.
+            if matches!(
+                npc.kind,
+                NpcKind::MartianDrone | NpcKind::SolarCorite | NpcKind::Sharkron | NpcKind::Sharkron2
+            ) {
+                style74_death_feed(app, npc);
+            }
             // W4-g59 — the death DUST feed: the kind's `HitEffect` death-half
         // burst (`npc_death_dust.rs`, batches 1-16: every dust-first clean
         // kind the port's kind set carries + the 24 d35 row-gated
@@ -19840,6 +19969,9 @@ pub(crate) fn spawn_npcs(app: &mut App) -> bool {
                         .contains(tr_core::seeds::SeedFlags::DONT_STARVE),
                     zone_glowshroom: app.scene_metrics.zone_glowshroom,
                     calmed: player.calmed,
+                    // `NPC.Spawner.fairyLog` (`NPC.cs:150`/`:5829`), fed by the
+                    // `MysticLogFairiesEvent` overworld scan (`c27673`).
+                    fairy_log: app.world_events.mystic_fairy_log,
                     ..spawner::SpawnFlags::default()
                 },
                 world: &app.world,
@@ -20970,7 +21102,8 @@ pub(crate) fn death_draws_before_event(app: &mut App, npc: &Npc) {
 /// split. Coin velocities ride the death path's `UpdateNPCs` stream like
 /// the C# scatter. `value_zeroed` carries the loot pass's `resets_money`
 /// (the boss bag / master pet `CommonCode` tails): the C# `NPCLoot_DropItems`
-/// (`NPC.cs:79882`) zeroes `npc.value` BEFORE `NPCLoot_DropMoney` (`:79853`)
+/// (`NPC.cs:79882`, called at `:79809`) zeroes `npc.value` BEFORE
+/// `NPCLoot_DropMoney` (`NPC.cs:80591`, called at `:79853`)
 /// reads it — an expert boss death drops NO coins (the bag carries them).
 /// The Twins' first death also zeroes it (`DoDeathEvents_BeforeLoot`,
 /// `NPC.cs:79877` — the first eye drops no coins either).
@@ -21002,12 +21135,13 @@ pub(crate) fn spawn_coins(app: &mut App, npc: &Npc, value_zeroed: bool) {
     // draws to a trailing loop. `Item.NewItem`'s gravity velocity
     // (`Item.cs:41941-41942`): two integer draws; the port's phase stand-in
     // draws nothing, and coins take no prefix/seasonal draws.
+    let items = &mut app.items;
     let mut sink = tr_core::loot::EmitSink(
         |req: tr_core::loot::DropRequest, r: &mut dyn tr_core::loot::DropRng| {
             use tr_core::loot::DropRng as _;
             let vx = r.next_range(-30, 31) as f32 * 0.1;
             let vy = r.next_range(-40, -15) as f32 * 0.1;
-            app.items.push(ItemDrop::new(
+            items.push(ItemDrop::new(
                 req.item as u16,
                 req.stack as u32,
                 0,
@@ -21289,12 +21423,12 @@ fn spawn_boss_potions_tail(app: &mut App, npc: &Npc) {
             xmas,
         );
     }
-    // `DoDeathEvents_CelebrateBossDeath` (`NPC.cs:79018-79034`, the
-    // `:79508` call right after the potion tail): the boss-defeated
+    // `DoDeathEvents_CelebrateBossDeath` (`NPC.cs:79975-79991`, the
+    // `:80465` call right after the potion tail): the boss-defeated
     // announcement in the BossOrEvent color. The Twins share the
     // plural "TheTwins" name, the Moon Lord core the "MoonLord" name,
     // every other boss its own `GetTypeNetName` (`NPCName.<const>`).
-    // `NPCDamageTracker.BossKilled` (`:79020`) is the damage-summary
+    // `NPCDamageTracker.BossKilled` (`:79977`) is the damage-summary
     // tracker — unported (the combat-text lane), no RNG.
     let name = match net_id {
         125 | 126 => crate::lang::text("Enemies.TheTwins"),
@@ -21603,38 +21737,38 @@ fn npc_loot_drop_hearts(
     life_max_player: i32,
 ) -> i32 {
     match net_id {
-        // `:79103-79119`: the scarecrow family + Hellhound/Poltergeist.
+        // `:80072`: the scarecrow family + Hellhound/Poltergeist.
         305..=314 | 329 | 330 => {
             if tr_core::loot::roll_luck(rng, luck, 4) == 0 { 1 } else { 0 }
         }
         326 => {
             if tr_core::loot::roll_luck(rng, luck, 6) == 0 { 1 } else { 0 }
         }
-        315 => 1, // `:79126-79128` — the Horseman's guaranteed heart
-        341 => rng.next_range(5, 11), // `:79129-79137` — the Present Mimic
+        315 => 1, // `:80083-80085` — the Horseman's guaranteed heart
+        341 => rng.next_range(5, 11), // `:80086-80094` — the Present Mimic
         338..=340 => {
             if tr_core::loot::roll_luck(rng, luck, 5) == 0 { 1 } else { 0 }
         }
-        // `:79146-79151`: the Gingerbread Man's 2/3 heart.
+        // `:80103-80108`: the Gingerbread Man's 2/3 heart.
         342 => {
             if rng.next_max(3) != 0 { 1 } else { 0 }
         }
-        // `:79152-79163`: the moon bosses' 6..11 hearts.
+        // `:80109-80121`: the moon bosses' 6..11 hearts.
         325 | 327 | 344 | 345 | 346 => rng.next_max(6) + 6,
-        // `:79165-79170`: the Creeper's 1/2 gated on the player's life.
+        // `:80122-80127`: the Creeper's 1/2 gated on the player's life.
         267 => {
             if rng.next_max(2) == 0 && life < life_max_player { 1 } else { 0 }
         }
-        // `:79171-79178`: the EoW segments' 1/4, life-gated.
+        // `:80128-80135`: the EoW segments' 1/4, life-gated.
         13 | 14 | 15 => {
             if rng.next_max(4) == 0 && life < life_max_player { 1 } else { 0 }
         }
-        // `:79179-79187`: the WoF's Hungry — guaranteed outside expert,
+        // `:80136-80144`: the WoF's Hungry — guaranteed outside expert,
         // 1/5 inside (`!Main.expertMode || Next(5) == 0`).
         116..=119 => {
             if !expert || rng.next_max(5) == 0 { 1 } else { 0 }
         }
-        // `:79188-79193`: the Probe's 1/2.
+        // `:80145-80149`: the Probe's 1/2.
         139 => {
             if rng.next_max(2) == 0 { 1 } else { 0 }
         }
@@ -21802,13 +21936,13 @@ pub(crate) fn advance_slime_rain(app: &mut App, npc: &Npc) {
         app.world.slime_rain_kills = -threshold / 2;
     }
 }
-/// `NPC.DoDeathEvents_DropBossPotionsAndHearts` (`NPC.cs:78945-79016`),
-/// the boss tail of `DoDeathEvents` (`:79507`, gated `this.boss`): one
+/// `NPC.DoDeathEvents_DropBossPotionsAndHearts` (`NPC.cs:79902-79973`),
+/// the boss tail of `DoDeathEvents` (`:80464`, gated `this.boss`): one
 /// potion stack `Next(5,16)` of the per-boss id, then `Next(5)+5` hearts
 /// (each its own `Item.NewItem`), then the Badger's Hat 5004 when BOTH
 /// the EoC and the WoF died today (`EoCKilledToday && WoFKilledToday`,
-/// reset at dusk — `Main.cs:65221`). All draws ride `UpdateNPCs`.
-/// `NPC.DoDeathEvents_DropBossPotionsAndHearts` (`NPC.cs:78945-79016`).
+/// reset at dusk — `Main.cs:67062`). All draws ride `UpdateNPCs`.
+/// `NPC.DoDeathEvents_DropBossPotionsAndHearts` (`NPC.cs:79902-79973`).
 /// Audit 4 c26006/c26008/c26015: the stale test-copy (micro-seed holidays,
 /// NPC top-left drops, raw zero-velocity 5004) now delegates to the LIVE
 /// [`spawn_boss_potions_tail`] (resolved `world.halloween`/`world.xmas`,
@@ -21838,7 +21972,7 @@ fn moon_despawn_parts_clear(app: &mut App) {
     app.world.lunar_apocalypse_is_up = false;
 }
 
-/// `WorldGen.UpdateLunarApocalypse` (`WorldGen.cs:86693-86748`) at the dying
+/// `WorldGen.UpdateLunarApocalypse` (`WorldGen.cs:88289`) at the dying
 /// tower's own slot turn. The C# re-derives the four flags from the
 /// still-active `Main.npc` slots, so a tower whose death arm has not run yet
 /// this tick still reads active; the port's pool has already dropped every
@@ -23821,8 +23955,8 @@ mod tests {
         let mut player = crate::player::Player::spawn(&world);
         // Beside the room: the arrival's scan is `quick_find_home`'s ±10
         // (`WorldGen.cs:5759-5805`).
-        player.x = 66.0 * 16.0;
-        player.y = 112.0 * 16.0;
+        player.x = 33.0 * 16.0;
+        player.y = 100.0;
         app.player = Some(player);
         app.world = world;
         let mut g = Npc::new(NpcKind::SleepingGolfer, 32.0 * 16.0, 100.0, 1, 0.0);
@@ -23905,6 +24039,7 @@ mod tests {
         world.compute_column_surface();
         let mut player = crate::player::Player::spawn(&world);
         player.x = 32.0 * 16.0;
+        player.y = 100.0;
         app.player = Some(player);
         app.world = world;
         let mut w = Npc::new(NpcKind::WebbedStylist, 32.0 * 16.0, 100.0, 1, 0.0);
@@ -24175,6 +24310,7 @@ mod tests {
         let world = app.world.clone();
         let mut player = crate::player::Player::spawn(&world);
         player.x = 32.0;
+        player.y = 100.0;
         app.player = Some(player);
         app.world.hard_mode = true;
         let mut w = Npc::new(NpcKind::BoundWizard, 32.0, 100.0, 1, 0.0);
@@ -24360,6 +24496,7 @@ mod tests {
         let mut world = World::new("t".into(), 64, 800);
         let mut saved = crate::player::Player::spawn(&world);
         saved.x = 32.0;
+        saved.y = 100.0;
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
         app.player = Some(saved);
         let mut n = Npc::new(NpcKind::SleepingAngler, 32.0, 100.0, 1, 0.0);
@@ -24623,6 +24760,80 @@ mod tests {
         assert_eq!(drop.count, 1);
         assert_eq!(drop.prefix, 0, "RequestNewItem keeps the carried prefix 0");
         assert_eq!(drop.pos, Vec2::new(px - 8.0, py - 8.0));
+    }
+
+    #[test]
+    fn p02173_free_cake_talk_plays_the_chat_cue() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        let world = app.world.clone();
+        let mut player = crate::player::Player::spawn(&world);
+        player.x = 32.0;
+        player.y = 100.0;
+        app.player = Some(player);
+        app.world = world;
+        let mut girl = Npc::new(NpcKind::PartyGirl, 32.0, 100.0, 1, 0.0);
+        girl.hp = girl.max_hp;
+        app.npcs.push(girl);
+        app.world_events.free_cake = true;
+        app.place_down = true;
+        let played = app.audio.played_count();
+        assert!(talk_to_npc(&mut app, false).is_some(), "the cake talk");
+        assert_eq!(
+            app.audio.played_count(),
+            played + 1,
+            "Main.cs:44222 — the Chat cue plays once on the free-cake talk"
+        );
+    }
+
+    #[test]
+    fn p02173_town_right_click_needs_a_live_player_in_reach() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        let world = app.world.clone();
+        let mut player = crate::player::Player::spawn(&world);
+        player.x = 40.0 * 16.0;
+        player.y = 100.0;
+        app.player = Some(player);
+        app.world = world;
+        let mut g = Npc::new(NpcKind::SleepingGolfer, 32.0, 100.0, 1, 0.0);
+        g.home = Some((2, 6));
+        app.npcs.push(g);
+        // Out of the reach region (`Main.cs:44184-44190`): no rescue.
+        assert!(!try_open_shop_at_cursor(&mut app, Vec2::new(34.0, 100.0)));
+        assert!(!app.world.saved_golfer);
+        assert!(!app.npcs.iter().any(|n| n.kind == NpcKind::Golfer));
+        // A dead player never acts (`Main.cs:44204`): even in reach.
+        app.player.as_mut().unwrap().x = 33.0 * 16.0;
+        app.player.as_mut().unwrap().hp = 0;
+        assert!(!try_open_shop_at_cursor(&mut app, Vec2::new(34.0, 100.0)));
+        assert!(!app.world.saved_golfer);
+    }
+
+    #[test]
+    fn p02173_dye_trader_turn_in_needs_hard_mode() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        let world = app.world.clone();
+        let mut player = crate::player::Player::spawn(&world);
+        player.x = 32.0;
+        player.y = 100.0;
+        app.player = Some(player);
+        app.world = world;
+        app.world.hard_mode = false;
+        let mut d = Npc::new(NpcKind::DyeTrader, 32.0, 100.0, 1, 0.0);
+        d.hp = d.max_hp;
+        app.npcs.push(d);
+        app.inventory[0] = crate::item::ItemSlot {
+            kind: 3385,
+            name: "Strange Plant",
+            count: 1,
+            prefix: 0,
+        };
+        let before = app.npc_chat_text.clone();
+        let _ = try_open_shop_at_cursor(&mut app, Vec2::new(34.0, 100.0));
+        assert_eq!(
+            app.inventory[0].kind, 3385,
+            "NPCInteractions.cs:446-453 — no rare-plant turn-in pre-hardmode"
+        );
+        assert_eq!(app.npc_chat_text, before, "no DyeTrader rare-plant line");
     }
 
     /// W4-d79 — the DyeTrader Strange Plants turn-in (`Main.cs:41070-41088`):
@@ -28046,7 +28257,7 @@ mod drone_tests {
         player.x = 150.0 * TILE_PX;
         player.y = 118.0 * TILE_PX;
         n.update_rng_dust(&world, &mut player, 1.0 / 60.0, &mut rng, &mut dust, &ctx);
-        assert_eq!(n.target, 0, "TargetClosest scanned (`:35220`)");
+        assert_eq!(n.target, 0, "TargetClosest scanned (`:35586`)");
         assert_eq!(n.kb_resist_override, Some(0.4), "the state-0 kb write (`:35310`)");
         assert_eq!(n.ai[0], 1.0, "the in-line sight latches the charge (`:35350`)");
         assert!(
@@ -28090,7 +28301,7 @@ mod drone_tests {
         assert_eq!(n.ai[1], 27.0, "the state-4 cooldown ran (`:35432-35442`)");
     }
 
-    /// W4-c12 — the 388 DEATH-FEED draw census (`NPC.cs:84483-84499`):
+    /// W4-c12 — the 388 DEATH-FEED draw census (`NPC.cs:85581-85611`):
     /// exactly 10 dust 226 spawns (scale 0.5, SpeedX = -2.5×hitDirection)
     /// then the two gores 605/606 at `Center - (10,10)` — the ai[0] == 3
     /// implosion death rides the rotation vector (X flipped at
@@ -28119,7 +28330,7 @@ mod drone_tests {
         let mut twin_dust = tr_core::particles::DustPool::new();
         let mut twin_gore = tr_core::gore::GorePool::new();
         style74_death_feed(&mut app, &n);
-        // The C# order replayed on the twins (`:84483-84499`).
+        // The C# order replayed on the twins (`:85581-85611`).
         let (w, h) = n.size();
         for _ in 0..10 {
             let idx = twin_dust.new_dust(
@@ -28152,7 +28363,7 @@ mod drone_tests {
         assert_eq!(gores[0].velocity, twin_gore.slot(0).velocity);
     }
 
-    /// W4-c12 — the 418 DEATH-FEED draw census (`NPC.cs:82985-82991`):
+    /// W4-c12 — the 418 DEATH-FEED draw census (`NPC.cs:84010-84046`):
     /// exactly 20 × (dust 241 + dust 6) pairs — the 6s carry noGravity /
     /// scale 1.5 / fadeIn 1 / velocity ×3 — then the five gores 841,
     /// 842×2 (velocity ×0.8) and 843×2 (×0.9) at `Center`, Scale-default
@@ -33251,7 +33462,7 @@ mod worm_tests {
 
     #[test]
     fn the_crawltipede_assembles_its_thirty_segments() {
-        // `:51369-51392`'s chain assembly: the head spawns the 30-segment
+        // `:51976-51999`'s chain assembly: the head spawns the 30-segment
         // chain through the port's worm pass (`num34 = 30`).
         let (_app, mut player) = {
             let mut a = flow_app(None, vec![], vec![]);
@@ -33403,7 +33614,7 @@ mod worm_tests {
 
     #[test]
     fn the_stardust_worm_fires_the_mark_on_the_570th_tick() {
-        // `AI_006`'s 402 arm (`NPC.cs:51030-51073`): the 600-tick cycle
+        // `AI_006`'s 402 arm (`NPC.cs:51636-51679`): the 600-tick cycle
         // decelerates over [285, 570] and fires the mark request at 570,
         // re-normalising the velocity to 6.
         let (_app, mut player) = {
@@ -33425,7 +33636,16 @@ mod worm_tests {
         player.y = 118.0 * TILE_PX;
         let mut rng = UnifiedRandom::new(7);
         n.update_rng(&world, &mut player, 1.0 / 60.0, &mut rng);
-        assert!(n.wants_stardust_mark, "the mark fires at the 570th tick");
+        let mark = n
+            .wants_stardust_mark_tree
+            .as_ref()
+            .expect("the mark fires at the 570th tick");
+        assert!(
+            matches!(mark.carrier, 405 | 402 | 407),
+            "the SpawnStardustMark_StardustWorm pick (:44422): {}",
+            mark.carrier
+        );
+        assert!(!mark.spawns.is_empty(), "the 540 mark tree (:44430-44483)");
         // F031 c0950 (+ C# NPC.cs:51636-51679 before :52466-52471 /
         // :52608-52812): the cycle runs first — `SafeNormalize(Zero) * 6`
         // keeps zero from rest, then the quantized steering gives 0.33/-0.3.
@@ -33437,15 +33657,15 @@ mod worm_tests {
         assert_eq!(n.ai[2], 0.0, "the counter resets");
     }
 
-    /// W4-f4 — sites 51046/51054 (`NPC.cs:51039-51060`): the 570th-tick
+    /// W4-f4 — sites 51647/51652/51660 (`NPC.cs:51645-51666`): the 570th-tick
     /// burst is 50 iterations; each draws the shared NextVector2Circular
     /// (one NextFloat angle + one NextFloat radial), then the type-180
     /// gate Next(2) and the type-176 gate Next(2). A passed gate rolls
     /// new_dust (type 180/176, alpha 100) then the scale add (Next(50)),
     /// noGravity, velocity = vector, fadeIn NextFloat*1.5. A mirrored
-    /// stream re-derives every draw in order. WRITTEN NOT RUN.
+    /// stream re-derives every draw in order, then the mark tree
+    /// (`NPC.cs:44403-44485`) draws the C# `:51669` position.
     #[test]
-    #[ignore = "dust rings are a deferred production deviation (npc.rs ANALYSIS); the mirror oracle stays pinned until the arm lands"]
     fn w4_f4_the_stardust_worm_burst_mirrors_the_fifty_iterations() {
         let world = fixture();
         let mut player = Player::spawn(&world);
@@ -33454,6 +33674,7 @@ mod worm_tests {
         let mut n = Npc::new(NpcKind::StardustWormHead, 150.0 * TILE_PX, 108.0 * TILE_PX, 1, 0.0);
         n.hp = n.max_hp;
         n.ai[2] = 569.0; // -> 570: the burst tick
+        let mirror_n = n.clone();
         let ctx = crate::npc::permissive_dust_ctx(&world);
         let mut pool = tr_core::particles::DustPool::new();
         let mut rng = UnifiedRandom::new(23);
@@ -33495,7 +33716,15 @@ mod worm_tests {
                 expected += 1;
             }
         }
-        n.update_rng(&world, &mut player, 1.0 / 60.0, &mut rng);
+        // The SAME `:51669` mark tree drawn from the mirror stream (the
+        // default roster: 405 + 402 + 407 all eligible, `:44406-44417`).
+        let mirror_mark = crate::npc_ai_pillar::stardust_mark_worm(
+            &mirror_n,
+            &mut mirror,
+            crate::npc_ai_pillar::PillarRoster::default(),
+        )
+        .expect("the mirror mark request");
+        n.update_rng_dust(&world, &mut player, 1.0 / 60.0, &mut rng, &mut pool, &ctx);
         let act: Vec<usize> = (0..6000).filter(|&i| pool.slot(i).active).collect();
         assert_eq!(act.len(), expected, "the 50-iteration burst count");
         for (k, &i) in act.iter().enumerate() {
@@ -33504,6 +33733,18 @@ mod worm_tests {
             assert_eq!(pool.slot(i).velocity, mpool.slot(k).velocity);
             assert_eq!(pool.slot(i).scale, mpool.slot(k).scale);
             assert_eq!(pool.slot(i).fade_in, mpool.slot(k).fade_in);
+        }
+        let mark = n
+            .wants_stardust_mark_tree
+            .as_ref()
+            .expect("the 570 mark request");
+        assert_eq!(mark.carrier, mirror_mark.carrier);
+        assert_eq!(mark.spawns.len(), mirror_mark.spawns.len());
+        for (a, b) in mark.spawns.iter().zip(mirror_mark.spawns.iter()) {
+            assert_eq!(
+                (a.x, a.y, a.vx, a.vy, a.ai0, a.ai1),
+                (b.x, b.y, b.vx, b.vy, b.ai0, b.ai1)
+            );
         }
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
@@ -33533,7 +33774,7 @@ mod worm_tests {
             let mut npcs = vec![head];
             let mut rng = UnifiedRandom::new(11);
             let mut oracle = UnifiedRandom::new(11);
-            // W4-f4 b7: the Leech head's entry burst (site 50976) fires
+            // W4-f4 b7: the Leech head's entry burst (site 51582) fires
             // at the latch BEFORE the budget roll — 20× type-5, 6 pool
             // internals each (50/50 box jitters, the velocity pair, the
             // frame row, the scale jitter), ZERO explicit draws.
@@ -44626,6 +44867,7 @@ mod f062_audit3_tests {
             zone_crimson: false,
             zone_sandstorm: false,
             zone_underground_desert: false,
+            expert_mode: false,
         };
         // Head (13): num10 = 90 + (int)(life / lifeMax * 60 * 5) = 390 at full life.
         let mut head = Npc::new(NpcKind::EaterOfWorldsHead, 100.0, 100.0, 1, 0.0);
@@ -44707,6 +44949,7 @@ mod f062_audit3_tests {
             zone_crimson: false,
             zone_sandstorm: false,
             zone_underground_desert: false,
+            expert_mode: false,
         };
         // A seed whose first Next(390) is 0, but whose Next(390) after a
         // budget-first Next(8, 13) is not: only the C# draw order spawns.
@@ -45497,6 +45740,7 @@ mod f197_audit3_tests {
             zone_crimson: false,
             zone_sandstorm: false,
             zone_underground_desert: false,
+            expert_mode: false,
         }
     }
 
@@ -45544,10 +45788,14 @@ mod f197_audit3_tests {
         // aims straight down (0, num45); the unscaled aim is horizontal
         // (num65 > num66), so from rest the X-dominant arm leaves vx at 0
         // and the slow-speed nudge subtracts num47 (= accel) from vy.
-        for (game_mode, ftw, accel) in [
-            (0, false, 0.07f32),
-            (1, false, 0.15),
-            (0, true, 0.20),
+        for (game_mode, ftw, expert_override, accel) in [
+            (0, false, false, 0.07f32),
+            (1, false, false, 0.15),
+            (0, true, false, 0.20),
+            // Journey game_mode 3 with the difficulty slider at Expert+
+            // (`App::expert_mode()` true, `world.game_mode` 3): C#
+            // `Main.expertMode` still selects the 12/0.15 ladder.
+            (3, false, true, 0.15),
         ] {
             let mut world = flat_world(400, 400, 0.0);
             world.game_mode = game_mode;
@@ -45558,7 +45806,10 @@ mod f197_audit3_tests {
             }
             let mut n = Npc::new(NpcKind::EaterOfWorldsHead, 1500.0, 1600.0, 1, 0.0);
             n.hp = n.max_hp;
-            let ctx = worm_ctx(5000.0, 1500.0, 5000.0, 1500.0, false);
+            let ctx = WormHeadCtx {
+                expert_mode: crate::npc::npc_expert_mode(&world) || expert_override,
+                ..worm_ctx(5000.0, 1500.0, 5000.0, 1500.0, false)
+            };
             run_head_step(&mut n, &world, &ctx);
             assert_eq!(
                 n.vx, 0.0,

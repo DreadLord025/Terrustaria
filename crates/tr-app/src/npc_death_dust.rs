@@ -1086,35 +1086,35 @@ pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
                 d.no_gravity = true;
             }
         }
-        // `NPC.cs:84290-84300` — Brain Scrambler: 30×227 at
+        // `NPC.cs:85392-85412` — Brain Scrambler: 30×227 at
         // `(2.5×hd, -2.5)`; four constant gores (587/590/588/589).
         381 => fx.burst(30, 227, 2.5 * hd, -2.5),
-        // `NPC.cs:84311-84320` — Ray Gunner / Scutlix Rider (382/390):
+        // `NPC.cs:85413-85432` — Ray Gunner / Scutlix Rider (382/390):
         // 30×227; three constant gores (591-593).
         382 | 390 => fx.burst(30, 227, 2.5 * hd, -2.5),
-        // `NPC.cs:84331-84340` — Martian Officer: 30×227; three
+        // `NPC.cs:85433-85452` — Martian Officer: 30×227; three
         // constant gores (594-596).
         383 => fx.burst(30, 227, 2.5 * hd, -2.5),
-        // `NPC.cs:84353-84360` — Force Bubble: 70×226 at
+        // `NPC.cs:85453-85472` — Force Bubble: 70×226 at
         // `(-2.5×hd, -2.5)`, scale = 0.5 OVERWRITE; no gores.
         384 => fx.burst226(70, 2.5),
-        // `NPC.cs:84371-84380` — Gray Grunt: 30×227; three constant
+        // `NPC.cs:85473-85492` — Gray Grunt: 30×227; three constant
         // gores (597-599).
         385 => fx.burst(30, 227, 2.5 * hd, -2.5),
-        // `NPC.cs:84391-84400` — Martian Engineer: 30×227; three
+        // `NPC.cs:85493-85512` — Martian Engineer: 30×227; three
         // constant gores (600-602).
         386 => fx.burst(30, 227, 2.5 * hd, -2.5),
-        // `NPC.cs:84413-84423` — Martian Turret (Tesla): 30×226 at
+        // `NPC.cs:85513-85535` — Martian Turret (Tesla): 30×226 at
         // `(-1.5×hd, -1.5)`, scale = 0.5; three constant gores
         // (603×2/604).
         387 => fx.burst226(30, 1.5),
-        // `NPC.cs:84459-84468` — Giga Zapper: 30×227; three constant
+        // `NPC.cs:85561-85580` — Giga Zapper: 30×227; three constant
         // gores (904-906).
         389 => fx.burst(30, 227, 2.5 * hd, -2.5),
-        // `NPC.cs:84543-84552` — Scutlix: 30×227; three constant gores
+        // `NPC.cs:85645-85664` — Scutlix: 30×227; three constant gores
         // (607/608 at position + width/2, 609).
         391 => fx.burst(30, 227, 2.5 * hd, -2.5),
-        // `NPC.cs:84565-84590` — the Martian Saucer family (392/393/
+        // `NPC.cs:85665-85702` — the Martian Saucer family (392/393/
         // 394/395): 30×228 at `(-1.5×hd, -1.5)`, scale = 0.5 OVERWRITE
         // (228's NewDust tweak — vy re-roll, vx ×0.3, scale ×0.7 —
         // rolls INSIDE new_dust BEFORE the overwrite). The 395's six
@@ -1127,24 +1127,24 @@ pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
                 fx.dust.slot_mut(i).scale = 0.5;
             }
         }
-        // `NPC.cs:84513-84532` — the Martian Probe: 10×226 at
+        // `NPC.cs:85613-85644` — the Martian Probe: 10×226 at
         // `(-2.5×hd, -2.5)`, scale = 0.5; the two gores (898/899) ride
         // the ai[0]==3 implosion velocity (argument-free — the gore
         // lane reads `Npc.ai[0]`/`rotation`/`sprite_dir` itself).
         399 => fx.burst226(10, 2.5),
-        // `NPC.cs:84436-84448` — the Martian Walker: 30×226 at
+        // `NPC.cs:85536-85560` — the Martian Walker: 30×226 at
         // `(-1.5×hd, -1.5)`, scale = 0.5; five constant gores
         // (851/852/848/849/850).
         520 => fx.burst226(30, 1.5),
-        // `NPC.cs:88755-88764` — the Present Mimic: 20×196 (the
-        // `num706 = 196` constant, `:88746`) at (0,0); the three gores
+        // `NPC.cs:89896-89920` — the Present Mimic: 20×196 (the
+        // `num718 = 196` constant, `:89898`) at (0,0); the three gores
         // (61/62/63) carry `(hitDirection, 0)` velocities — data, no
         // draws; the ×0.3 writes are gore-side.
         341 => fx.burst(20, 196, 0.0, 0.0),
-        // `NPC.cs:89617-89625` — the Goblin Summoner: 50×5 at
+        // `NPC.cs:90865-90884` — the Goblin Summoner: 50×5 at
         // `(2.5×hd, -2.5)`; five constant gores (675-678).
         471 => fx.burst(50, 5, 2.5 * hd, -2.5),
-        // `NPC.cs:83878-83887` — the Desert Djinn: 40×27 at (0,0),
+        // `NPC.cs:84967-84990` — the Desert Djinn: 40×27 at (0,0),
         // alpha 50, scale 1.5, then velocity ×2 + noGravity + fadeIn 1.
         533 => {
             for _ in 0..40 {
@@ -1155,14 +1155,14 @@ pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
                 d.fade_in = 1.0;
             }
         }
-        // `NPC.cs:82802-82821` — Solar Spearman / Drakomire Rider
+        // `NPC.cs:83828-83867` — Solar Spearman / Drakomire Rider
         // (518/416): 20 × (241 + `Next(3)==0`-gated 6 full-write);
         // five constant gores (844/845/847/835/836).
         518 | 416 => fx.pair_loop(20, 3, 241, 6),
-        // `NPC.cs:82840-82860` — Solar Selenian: the same 20×(241+6)
+        // `NPC.cs:83868-83908` — Solar Selenian: the same 20×(241+6)
         // gated pair; six constant gores (844/845/846×2/847×2).
         419 => fx.pair_loop(20, 3, 241, 6),
-        // `NPC.cs:82871-82882` — the Solar Crawltipede family (412/
+        // `NPC.cs:83909-83930` — the Solar Crawltipede family (412/
         // 413/414): 6×241 at `(2.5×hd, -2.5)` then 2×6 at the same
         // speeds, alpha 100, Color.Transparent, scale 2 (NO post
         // writes — the C# passes the full arguments). One gore
@@ -1174,15 +1174,15 @@ pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
                 fx.d_full(fx.pos, fx.w, fx.h, 6, hd25, -2.5, 100, Color::TRANSPARENT, 2.0);
             }
         }
-        // `NPC.cs:82901-82916` — Solar Drakomire: 40 × (241 + 6
+        // `NPC.cs:83931-83966` — Solar Drakomire: 40 × (241 + 6
         // UNCONDITIONAL full-write pair); four constant gores at
         // Center (831/832 ×0.8, 833/834 ×0.9).
         415 => fx.pair_loop(40, 0, 241, 6),
-        // `NPC.cs:82935-82957` — Solar Sroller: 30 × (241 +
+        // `NPC.cs:83967-84009` — Solar Sroller: 30 × (241 +
         // `Next(2)==0`-gated 6); eight constant gores (837/838×3/
         // 839×2/840×2).
         417 => fx.pair_loop(30, 2, 241, 6),
-        // `NPC.cs:83103-83123` — Vortex Alien: 10×241 at `(hd, -1)`,
+        // `NPC.cs:84152-84192` — Vortex Alien: 10×241 at `(hd, -1)`,
         // then 20 × (`SelectRandom(229,229,240)` — ONE `Next(3)` pick
         // BEFORE the spawn, `Utils.cs:2459-2462` — then noGravity,
         // scale = 1.25 + NextFloat, fadeIn 0.25, velocity ×3, noLight).
@@ -1203,11 +1203,11 @@ pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
                 d.no_light = true;
             }
         }
-        // `NPC.cs:83224-83245` — Vortex Rifleman: 20 × (241 +
+        // `NPC.cs:84277-84318` — Vortex Rifleman: 20 × (241 +
         // `Next(3)==0`-gated 229 full-write); seven constant gores
         // (796/797/798/809×2/810×2).
         425 => fx.pair_loop(20, 3, 241, 229),
-        // `NPC.cs:83256-83272` — Vortex Headcrab: 10 × (241 + a
+        // `NPC.cs:84319-84345` — Vortex Headcrab: 10 × (241 + a
         // `Next(2)`-gated EITHER 229 OR 240 — the gate draws, then the
         // branch picks the type, NO post writes); two constant gores
         // (806/807, velocity ×0.8).
@@ -1222,32 +1222,32 @@ pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
                 }
             }
         }
-        // `NPC.cs:83291-83310` — Predictor: 20 × (249 +
+        // `NPC.cs:84346-84385` — Predictor: 20 × (249 +
         // `Next(3)==0`-gated 242 full-write); five constant gores
         // (793/794×2/795×2).
         424 => fx.pair_loop(20, 3, 249, 242),
-        // `NPC.cs:83329-83343` — Nebula Beast: 20 × (249 + 242
+        // `NPC.cs:84386-84420` — Nebula Beast: 20 × (249 + 242
         // UNCONDITIONAL full-write); three constant Center gores
         // (790/791 ×0.8, 792 ×0.9).
         423 => fx.pair_loop(20, 0, 249, 242),
-        // `NPC.cs:83362-83376` — Brain Suckler: 10 × (249 + 242
+        // `NPC.cs:84421-84455` — Brain Suckler: 10 × (249 + 242
         // unconditional); three constant Center gores (785-787).
         421 => fx.pair_loop(10, 0, 249, 242),
-        // `NPC.cs:83395-83409` — Nebula Floater: 10 × (249 + 242
+        // `NPC.cs:84456-84490` — Nebula Floater: 10 × (249 + 242
         // unconditional); three constant Center gores (782-784).
         420 => fx.pair_loop(10, 0, 249, 242),
-        // `NPC.cs:83494-83506` — Stardust Spider (big): 20 × (17 +
+        // `NPC.cs:84561-84589` — Stardust Spider (big): 20 × (17 +
         // 229 noGravity/×3 — the LIGHT stardust shape); three constant
         // Center gores (775/776 ×0.8, 777 ×0.9).
         409 => fx.stardust_loop(20, 0, false),
-        // `NPC.cs:83521-83530` — Stardust Spider (small): 5 × (17 +
+        // `NPC.cs:84590-84615` — Stardust Spider (small): 5 × (17 +
         // 229); no gores.
         410 => fx.stardust_loop(5, 0, false),
-        // `NPC.cs:83545-83563` — Stardust Jellyfish: 20 × (`Next(3)
+        // `NPC.cs:84616-84650` — Stardust Jellyfish: 20 × (`Next(3)
         // != 0`-gated 17 + ALWAYS 229); six constant gores (778/779
         // Top ×0.8, 780/781/780/781 Center ×0.9).
         407 => fx.stardust_loop(20, 3, true),
-        // `NPC.cs:83647-83662` — Stardust Soldier: 20 × (17 + a
+        // `NPC.cs:84724-84755` — Stardust Soldier: 20 × (17 + a
         // `Next(2)==0`-gated 229 with noGravity ONLY — no ×3); five
         // constant gores (772/773×2/774×2).
         411 => {
@@ -1260,38 +1260,38 @@ pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
                 }
             }
         }
-        // `NPC.cs:83599-83632` — the Stardust Worm Head: 5 ×
+        // `NPC.cs:84651-84723` — the Stardust Worm Head: 5 ×
         // (`Next(3)==0`-gated 17 + ALWAYS 229 noGravity/×3), then the
         // oldPos trail loop over the LIVE ring (`Npc.old_pos`,
         // `Npc::update_trails`'s mode-7 shift — the W4-g60 wiring wave):
-        // TRAILCACHE WIDENING — the bound is `num179 < this.oldPos.Length`
-        // (`:83611`, NO min), the RESIZED length: 402 walks up to 36
-        // slots (`trail_len`, `NPCID.cs:10450`), NOT the 60-slot storage.
-        // Each slot draws `Next(4)` FIRST (`:83613`), `!= 0` continues;
-        // on `== 0` a zero slot breaks (`:83617-83620`), else TWO gated
-        // pairs spawn at `oldPos[i]` (`:83621-83630`, the same 17/229
+        // TRAILCACHE WIDENING — the bound is `num185 < this.oldPos.Length`
+        // (`:84700`, NO min), the RESIZED length: 402 walks up to 36
+        // slots (`trail_len`, `ID/NPCID.cs:4809`), NOT the 60-slot storage.
+        // Each slot draws `Next(4)` FIRST (`:84702`), `!= 0` continues;
+        // on `== 0` a zero slot breaks (`:84706-84709`), else TWO gated
+        // pairs spawn at `oldPos[i]` (`:84710-84720`, the same 17/229
         // shape as the head burst).
         402 => {
             fx.stardust_loop(5, 3, false);
             for i in 0..fx.trail_len {
                 let slot = fx.old_pos[i];
                 if fx.rng.next_max(4) != 0 {
-                    continue; // `:83613-83616`
+                    continue; // `:84702-84705`
                 }
                 if slot == Vec2::ZERO {
-                    break; // `:83617-83620` — an unfilled ring slot
+                    break; // `:84706-84709` — an unfilled ring slot
                 }
                 for _ in 0..2 {
                     if fx.rng.next_max(3) == 0 {
                         fx.dust.new_dust(
                             fx.rng, fx.ctx, fx.world, slot, fx.w, fx.h, 17, hd, -1.0,
                             0, Color::default(), 1.0,
-                        ); // `:83625`
+                        ); // `:84714`
                     }
                     let i = fx.dust.new_dust(
                         fx.rng, fx.ctx, fx.world, slot, fx.w, fx.h, 229, 0.0, 0.0,
                         0, Color::default(), 1.0,
-                    ); // `:83627`
+                    ); // `:84716`
                     let d = fx.dust.slot_mut(i);
                     d.no_gravity = true;
                     d.velocity *= 3.0;
@@ -1374,7 +1374,7 @@ mod tests {
         ]
     }
 
-    /// `NPC.cs:82090-82093` — the DD2 Goblin trio's death half: exactly
+    /// `NPC.cs:83103-83133` — the DD2 Goblin trio's death half: exactly
     /// 20 type-5 dusts at `(hitDirection, -1)`, six internals each, no
     /// other draws (the five gores are constant-argument). The stream
     /// replay pins the count AND the order.
@@ -1401,7 +1401,8 @@ mod tests {
         };
         death_dust_draws(&mut fx);
         let mut r = peek;
-        for _ in 0..20 {
+        let rolls0 = replay_spawn(&mut r, 18, 38);
+        for _ in 1..20 {
             replay_spawn(&mut r, 18, 38);
         }
         assert_eq!(rng, r, "20 spawns × 6 internals, nothing else");
@@ -1411,12 +1412,13 @@ mod tests {
             assert_eq!(d.dust_type, 5);
         }
         assert!(!pool.slot(20).active, "exactly 20");
-        // The velocity carries the recorded side: roll ×0.1 + hit_dir.
+        // The velocity carries the recorded side: roll ×0.1 + hit_dir
+        // (the roll is Next(-20,21), so the sum can be <= 0 in general).
         let d0 = pool.slot(0);
-        assert!(d0.velocity.x > 0.0, "hit_dir 1 rides SpeedX");
+        assert_eq!(d0.velocity.x, rolls0[2] as f32 * 0.1 + 1.0, "hit_dir 1 rides SpeedX");
     }
 
-    /// `NPC.cs:81894-81900` — Deerclops: 120 spawns from
+    /// `NPC.cs:82899-82926` — Deerclops: 120 spawns from
     /// `position - (15,15)` with the +30 box, scale 1.5, then the
     /// Circular(4,4) velocity OVERWRITE (two NextFloat draws AFTER the
     /// six internals). The witness replays the first two iterations
@@ -1471,12 +1473,12 @@ mod tests {
         assert_eq!(rng, r2, "120 × (6 internals + 2 circular), nothing else");
     }
 
-    /// `NPC.cs:82358-82386` — the DD2 Skeleton pair's death-dust feed: 20×236
+    /// `NPC.cs:83373-83414` — the DD2 Skeleton pair's death-dust feed: 20×236
     /// (six internals each — 236 hits no tweak arm). The gore lane owns the
     /// six `Next(2)` gates, so the feed must NOT advance the stream past the
     /// dust (the wave-D keep-one gate).
     #[test]
-    fn w4_g60_the_dd2_skeleton_consumes_the_six_gore_gates() {
+    fn w4_g60_the_dd2_skeleton_leaves_the_six_gore_gates_to_the_gore_lane() {
         let w = air();
         let c = ctx();
         let mut pool = DustPool::new();
@@ -1507,12 +1509,12 @@ mod tests {
         assert!(!pool.slot(20).active);
     }
 
-    /// `NPC.cs:82400-82423` — the DD2 Ogre pair's death-dust feed: 20×273.
+    /// `NPC.cs:83415-83451` — the DD2 Ogre pair's death-dust feed: 20×273.
     /// 273 is a DangerousDust id but ChildSafety defaults DISABLED
-    /// (`ChildSafety.cs:33`) — no re-type draws in the default pool. The
+    /// (`GameContent/ChildSafety.cs:15`) — no re-type draws in the default pool. The
     /// Next(5) head-gore pick is the gore lane's (the wave-D keep-one gate).
     #[test]
-    fn w4_g60_the_dd2_ogre_consumes_the_head_gore_pick() {
+    fn w4_g60_the_dd2_ogre_leaves_the_head_gore_pick_to_the_gore_lane() {
         let w = air();
         let c = ctx();
         let mut pool = DustPool::new();
@@ -1541,12 +1543,12 @@ mod tests {
         assert_eq!(pool.slot(0).dust_type, 273, "no ChildSafety re-type by default");
     }
 
-    /// `NPC.cs:88050-88073` — the town smoke arm: 25 type-31 dusts
+    /// `NPC.cs:89192-89222` — the town smoke arm: 25 type-31 dusts
     /// (alpha 100, scale 2, velocity ×1.4, noLight, noGravity). The FOUR
     /// `Next(61,64)` tombstone picks are the gore lane's now that it runs
     /// (each C# draw once). The 663 Princess rides THIS arm.
     #[test]
-    fn w4_g60_the_town_smoke_consumes_the_four_tombstone_picks() {
+    fn w4_g60_the_town_smoke_leaves_the_four_tombstone_picks_to_the_gore_lane() {
         let w = air();
         let c = ctx();
         let mut pool = DustPool::new();
@@ -1585,10 +1587,10 @@ mod tests {
         assert!(!pool.slot(25).active);
     }
 
-    /// `NPC.cs:86720-86728` — the Drippler: 50×5 dust. The TWO `Next(3)`
+    /// `NPC.cs:87845-87864` — the Drippler: 50×5 dust. The TWO `Next(3)`
     /// wing-gore picks (725+roll) are the gore lane's now.
     #[test]
-    fn w4_g60_the_drippler_consumes_the_two_wing_picks() {
+    fn w4_g60_the_drippler_leaves_the_two_wing_picks_to_the_gore_lane() {
         let w = air();
         let c = ctx();
         let mut pool = DustPool::new();
@@ -1618,7 +1620,7 @@ mod tests {
         assert!(!pool.slot(50).active);
     }
 
-    /// `NPC.cs:84806-84809` — the Scarecrow decade: 60×194, scale 1.1
+    /// `NPC.cs:85910-85931` — the Scarecrow decade: 60×194, scale 1.1
     /// (the rolled scale ×1.1, NOT an overwrite), speeds (2×hd, -2).
     #[test]
     fn w4_g60_the_scarecrow_burst_scales_the_roll() {
@@ -1657,7 +1659,7 @@ mod tests {
         assert!(!pool.slot(60).active);
     }
 
-    /// `NPC.cs:85002-85008` — the Dungeon Spirit death burst: 50×180
+    /// `NPC.cs:86117-86123` — the Dungeon Spirit death burst: 50×180
     /// at the NPC velocity, then velocity ×2 + noGravity + scale = 1.4
     /// OVERWRITE (the rolled scale is consumed but replaced). The
     /// style56 cited skip, now drawn.

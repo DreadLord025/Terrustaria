@@ -351,12 +351,13 @@ pub(crate) fn draw(
     let Some(p) = player else {
         return;
     };
-    // W4-g35 clock fallback: `Main.itemAnimations[*].Frame` advances once per
-    // tick, the same rate as `Player.miscCounter` — the clock every other slot
-    // draw's `UiPulse` carries. The essScale/disco/gFade feeds stay the recorded
-    // deviation (default pulse), so only the frame rides in here.
+    // Compat wrapper only: the item-icon frame reads `UiPulse::item_anim_ticks`
+    // (`Main.DoUpdate_AnimateItemIcons`, `Main.cs:17004-17014`), so feed the
+    // monotonic item-animation tick. The essScale/disco/gFade feeds stay the
+    // recorded deviation (default pulse).
     let pulse = super::UiPulse {
         misc_counter: p.misc_counter,
+        item_anim_ticks: crate::ui::slot::item_animation_tick(),
         ..super::UiPulse::default()
     };
     draw_with_pulse(

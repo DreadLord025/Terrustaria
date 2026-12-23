@@ -20,7 +20,8 @@ use tr_core::loot::{
     normalvs_expert_one_from_options, normalvs_expert_one_from_options_not_scaling_with_luck,
     not_scaling_with_luck, one_from_options, one_from_options_not_scaling_with_luck,
     scaling_with_only_bad_luck, status_immunity_item, with_rerolls, Cond,
-    chain_on_failed_conditions, chain_on_failed_roll, chain_on_success, CommonDrop,
+    chain_on_failed_conditions, chain_on_failed_conditions_hidden, chain_on_failed_roll,
+    chain_on_failed_roll_hidden, chain_on_success, chain_on_success_hidden, CommonDrop,
     DropBasedOnExpertMode, DropBasedOnMasterMode, DropOneByOne, DropOneByOneParams,
     FromOptionsWithoutRepeatsDropRule,
     ItemDropDatabase, ItemDropWithCondition, MechBossSpawnersDropRule, NamedNPC,
@@ -1422,7 +1423,7 @@ pub fn populate(db: &mut ItemDropDatabase) {
     db.register_to_npc(245, by_condition(Cond::NotExpert, 2110, 7, 1, 1, 1));
     db.register_to_npc(245, by_condition(Cond::NotExpert, 1294, 4, 1, 1, 1));
     db.register_to_npc(245, by_condition(Cond::NotExpert, 6158, 6, 1, 1, 1));
-    db.register_to_npc(245, chain_on_success(leading_condition(Cond::NotExpert), OneFromRulesRule::new(1, vec![chain_on_success(common(1258, 1, 1, 1), common(1261, 1, 60, 180)), common(1122, 1, 1, 1), common(899, 1, 1, 1), common(1248, 1, 1, 1), common(1295, 1, 1, 1), common(1296, 1, 1, 1), common(1297, 1, 1, 1)])));
+    db.register_to_npc(245, chain_on_success(leading_condition(Cond::NotExpert), OneFromRulesRule::new(1, vec![chain_on_success_hidden(common(1258, 1, 1, 1), common(1261, 1, 60, 180)), common(1122, 1, 1, 1), common(899, 1, 1, 1), common(1248, 1, 1, 1), common(1295, 1, 1, 1), common(1296, 1, 1, 1), common(1297, 1, 1, 1)])));
     db.register_to_npc(245, by_condition(Cond::NotExpert, 2218, 1, 4, 8, 1));
     db.register_to_npc(370, boss_bag(3330));
     db.register_to_npc(370, master_mode_common_drop(4936));
@@ -1452,7 +1453,7 @@ pub fn populate(db: &mut ItemDropDatabase) {
     db.register_to_npc(262, boss_bag(3328));
     db.register_to_npc(262, master_mode_common_drop(4934));
     db.register_to_npc(262, master_mode_drop_on_all_players(4806, 4));
-    db.register_to_npc(262, chain_on_success(chain_on_success(chain_on_success(chain_on_success(chain_on_success(chain_on_success(chain_on_success(leading_condition(Cond::NotExpert), chain_on_failed_conditions(chain_on_success(leading_condition(Cond::FirstTimeKillingPlantera), chain_on_success(common(758, 1, 1, 1), common(771, 1, 50, 150))), OneFromRulesRule::new(1, vec![chain_on_success(common(758, 1, 1, 1), common(771, 1, 50, 150)), common(1255, 1, 1, 1), common(788, 1, 1, 1), common(1178, 1, 1, 1), common(1259, 1, 1, 1), common(1155, 1, 1, 1), common(3018, 1, 1, 1), common(5477, 1, 1, 1)]))), common(2109, 7, 1, 1)), common(1141, 1, 1, 1)), common(1182, 20, 1, 1)), common(1305, 50, 1, 1)), common(1157, 4, 1, 1)), common(3021, 10, 1, 1)));
+    db.register_to_npc(262, chain_on_success(chain_on_success(chain_on_success(chain_on_success(chain_on_success(chain_on_success(chain_on_success(leading_condition(Cond::NotExpert), chain_on_failed_conditions(chain_on_success_hidden(leading_condition(Cond::FirstTimeKillingPlantera), chain_on_success_hidden(common(758, 1, 1, 1), common(771, 1, 50, 150))), OneFromRulesRule::new(1, vec![chain_on_success_hidden(common(758, 1, 1, 1), common(771, 1, 50, 150)), common(1255, 1, 1, 1), common(788, 1, 1, 1), common(1178, 1, 1, 1), common(1259, 1, 1, 1), common(1155, 1, 1, 1), common(3018, 1, 1, 1), common(5477, 1, 1, 1)]))), common(2109, 7, 1, 1)), common(1141, 1, 1, 1)), common(1182, 20, 1, 1)), common(1305, 50, 1, 1)), common(1157, 4, 1, 1)), common(3021, 10, 1, 1)));
     db.register_to_npc(50, boss_bag(3318));
     db.register_to_npc(50, master_mode_common_drop(4929));
     db.register_to_npc(50, master_mode_drop_on_all_players(4797, 4));
@@ -1475,8 +1476,8 @@ pub fn populate(db: &mut ItemDropDatabase) {
     db.register_to_npc(312, chain_on_success(leading_condition(Cond::PumpkinMoonDropGatingChance), one_from_options(10, &[1788, 1789, 1790])));
     db.register_to_npc(313, chain_on_success(leading_condition(Cond::PumpkinMoonDropGatingChance), one_from_options(10, &[1788, 1789, 1790])));
     db.register_to_npc(314, chain_on_success(leading_condition(Cond::PumpkinMoonDropGatingChance), one_from_options(10, &[1788, 1789, 1790])));
-    db.register_to_npc(325, chain_on_success(chain_on_success(chain_on_success(chain_on_success(chain_on_success(leading_condition(Cond::PumpkinMoonDropGatingChance), OneFromRulesRule::new(1, vec![common(1829, 1, 1, 1), common(1831, 1, 1, 1), chain_on_success(common(1835, 1, 1, 1), common(1836, 1, 30, 60)), common(1837, 1, 1, 1), common(1845, 1, 1, 1)])), by_condition(Cond::PumpkinMoonDropGateForTrophies, 1855, 1, 1, 1, 1)), by_condition(Cond::IsExpert, 4444, 5, 1, 1, 1)), master_mode_common_drop(4941)), master_mode_drop_on_all_players(4793, 4)));
-    db.register_to_npc(327, chain_on_success(chain_on_success(chain_on_success(chain_on_success(leading_condition(Cond::PumpkinMoonDropGatingChance), OneFromRulesRule::new(1, vec![chain_on_success(common(1782, 1, 1, 1), common(1783, 1, 50, 100)), chain_on_success(common(1784, 1, 1, 1), common(1785, 1, 25, 50)), common(1811, 1, 1, 1), common(1826, 1, 1, 1), common(1801, 1, 1, 1), common(1802, 1, 1, 1), common(4680, 1, 1, 1), common(1798, 1, 1, 1)])), by_condition(Cond::PumpkinMoonDropGateForTrophies, 1856, 1, 1, 1, 1)), master_mode_common_drop(4942)), master_mode_drop_on_all_players(4812, 4)));
+    db.register_to_npc(325, chain_on_success(chain_on_success(chain_on_success(chain_on_success(chain_on_success(leading_condition(Cond::PumpkinMoonDropGatingChance), OneFromRulesRule::new(1, vec![common(1829, 1, 1, 1), common(1831, 1, 1, 1), chain_on_success_hidden(common(1835, 1, 1, 1), common(1836, 1, 30, 60)), common(1837, 1, 1, 1), common(1845, 1, 1, 1)])), by_condition(Cond::PumpkinMoonDropGateForTrophies, 1855, 1, 1, 1, 1)), by_condition(Cond::IsExpert, 4444, 5, 1, 1, 1)), master_mode_common_drop(4941)), master_mode_drop_on_all_players(4793, 4)));
+    db.register_to_npc(327, chain_on_success(chain_on_success(chain_on_success(chain_on_success(leading_condition(Cond::PumpkinMoonDropGatingChance), OneFromRulesRule::new(1, vec![chain_on_success_hidden(common(1782, 1, 1, 1), common(1783, 1, 50, 100)), chain_on_success_hidden(common(1784, 1, 1, 1), common(1785, 1, 25, 50)), common(1811, 1, 1, 1), common(1826, 1, 1, 1), common(1801, 1, 1, 1), common(1802, 1, 1, 1), common(4680, 1, 1, 1), common(1798, 1, 1, 1)])), by_condition(Cond::PumpkinMoonDropGateForTrophies, 1856, 1, 1, 1, 1)), master_mode_common_drop(4942)), master_mode_drop_on_all_players(4812, 4)));
     db.register_to_npc(326, DropBasedOnMasterMode::new(DropBasedOnExpertMode::new(common(1729, 1, 1, 3), common(1729, 1, 1, 4)), common(1729, 1, 2, 4)));
     db.register_to_npc(325, DropBasedOnMasterMode::new(DropBasedOnExpertMode::new(common(1729, 1, 15, 30), common(1729, 1, 25, 40)), common(1729, 1, 30, 50)));
     db.register_to_npc(636, boss_bag(4782));
@@ -1644,15 +1645,15 @@ pub fn populate(db: &mut ItemDropDatabase) {
     db.register_to_npc(466, chain_on_success(leading_condition(Cond::DownedPlantera), expert_gets_rerolls(3106, 40, 1)));
     db.register_to_npc(467, chain_on_success(leading_condition(Cond::DownedPlantera), expert_gets_rerolls(3249, 30, 1)));
     // manual: `RegisterEclipse`'s 463 `DropBasedOnExpertMode` subtree
-    // (`ItemDropDatabase.cs:216-220`); `hideLootReport: true` is droprate-report
-    // only and stays unmodelled, as in the rest of this table.
+    // (`ItemDropDatabase.cs:216-220`); both 3107->3108 chains carry
+    // `hideLootReport: true` (`:218-219`), so 3108 stays out of the report.
     db.register_to_npc(
         463,
         chain_on_success(
             leading_condition(Cond::DownedPlantera),
             DropBasedOnExpertMode::new(
-                chain_on_success(common(3107, 25, 1, 1), common(3108, 1, 100, 200)),
-                chain_on_success(with_rerolls(3107, 1, 25, 1, 1), common(3108, 1, 100, 200)),
+                chain_on_success_hidden(common(3107, 25, 1, 1), common(3108, 1, 100, 200)),
+                chain_on_success_hidden(with_rerolls(3107, 1, 25, 1, 1), common(3108, 1, 100, 200)),
             ),
         ),
     );

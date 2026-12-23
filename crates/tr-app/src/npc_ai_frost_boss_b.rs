@@ -1059,7 +1059,7 @@ mod tests {
         }
     }
 
-    /// `:32840-32844` / `:32869-32892` — the phase boundaries: the
+    /// `:33138-33142` / `:33169-33192` — the phase boundaries: the
     /// phase-1 180-tick reset fires its needle FIRST (180 % 5 == 0) and
     /// only then zeroes both ai, and the ornament lob's upper bound is
     /// the STRICT `< 240` (240 also satisfies `% 15`, so a `<=` would
@@ -1100,7 +1100,7 @@ mod tests {
         assert_eq!((s3.ai[0], s3.ai[1]), (0.0, 0.0));
     }
 
-    /// `:32821-32838` — the pine-needle spray: the per-tick Next(5)
+    /// `:33113-33136` — the pine-needle spray: the per-tick Next(5)
     /// dust gate (drawn even when the shot cadence does not fire), the
     /// origin draws, the aim jitters (Y-jitter BEFORE the slope roll),
     /// the 12.5f normalisation, the ×0.02 speed jitters, ai0 LAST.
@@ -1655,7 +1655,7 @@ mod tests {
         santa_tick_witness(&mut s2, &w, &far, 11, None);
     }
 
-    /// `:33691-33692` — the flag64 radius bound: a target whose centre
+    /// `:34028-34029` — the flag64 radius bound: a target whose centre
     /// sits at exactly 2000px still fires (`<=`); at 2001px nothing in
     /// the volley/Missile arms draws. Santa's centre is (1056, 670) and
     /// the target's is `(x + 10, y + 21)`, so the boxes below place the
@@ -1676,7 +1676,7 @@ mod tests {
         santa_tick_witness(&mut s2, &w, &t_far, 21, None);
     }
 
-    /// `:33792-33798` — the Spike: on Next(600)==0 the behind-origin
+    /// `:34133-34143` — the Spike: on Next(600)==0 the behind-origin
     /// (−direction*24, −64), the Next(1,100)*direction X speed against
     /// the 1f Y, normalised; Type 352, Damage 80. A seed whose first
     /// roll hits pins the payload through the full-block witness.
@@ -1716,7 +1716,7 @@ mod tests {
         assert_eq!(shots.first(), Some(&spike));
     }
 
-    /// `:33800-33824` — the Missile window: the trigger sets
+    /// `:34145-34173` — the Missile window: the trigger sets
     /// localAI[1]=1 and it increments on the SAME tick (→2), fires at
     /// %12, the ±50 aim jitters + ×0.015 speed jitters, resets at
     /// >=100. A re-trigger mid-window overwrites to 1 then increments
@@ -1739,7 +1739,7 @@ mod tests {
         santa_tick_witness(&mut s3, &w, &t, 78, None);
     }
 
-    /// `:33825-33846` — the Present window: the trigger sets
+    /// `:34174-34200` — the Present window: the trigger sets
     /// localAI[2]=2 and increments the same tick (→3), fires at %9,
     /// the Next(-100,101) X aim against −300f, the 11f normalisation,
     /// the ×0.01 jitters; NOT flag64-gated (a dead target still gets
@@ -1758,7 +1758,7 @@ mod tests {
         santa_tick_witness(&mut s2, &w, &t, 556, None);
     }
 
-    /// `:33711-33719` — the day flee: EncourageDespawn(10), speed 8,
+    /// `:34048-34056` — the day flee: EncourageDespawn(10), speed 8,
     /// the 0.1f X nudge when vx==0 — and the three attack rolls STILL
     /// fire by day (the block sits OUTSIDE the day/phase chain), while
     /// the day arm PRE-EMPTS the `ai[0] == 1` volley chain.
@@ -1787,7 +1787,7 @@ mod tests {
         assert_eq!((s2.ai[0], s2.ai[1]), (1.0, 15.0), "day arm skips the volley state");
     }
 
-    /// `:33774-33791` — the hp-scaled denominators: <25% halves
+    /// `:34112-34132` — the hp-scaled denominators: <25% halves
     /// (300/600/1350), <50% ×0.75 (450/900/2025), <75% ×0.9
     /// (540/1080/2430). The witness replays the scaled maxima, so a
     /// wrong tier desynchronises the streams on the first roll.
@@ -1829,9 +1829,9 @@ mod tests {
         }
     }
 
-    /// The AI defaults match the SetDefaults rows (`NPC.cs:13357-13362`
-    /// / `:13388-13393`) — the defaults workers' agreement points — and
-    /// the aiStyle constants match `:13359`/`:13390`.
+    /// The AI defaults match the SetDefaults rows (`NPC.cs:13395-13408`
+    /// / `:13426-13439`) — the defaults workers' agreement points — and
+    /// the aiStyle constants match `:13399`/`:13430`.
     #[test]
     fn the_defaults_match_set_defaults() {
         assert_eq!(EVERSCREAM_TYPE, 344);
@@ -1856,7 +1856,8 @@ mod tests {
     /// `TargetClosest`), `:34050` + `:33081` (the day `EncourageDespawn(10)`
     /// write-back) and `NPC.cs:91733-91742` (the noTileCollide UpdateNPC
     /// tail: `oldPosition`/`oldDirection`, `position += velocity`,
-    /// `WetCollision` buff strip). `:33854-33863` — the shot-lane split.
+    /// `WetCollision` buff strip). `Projectile.cs:10859`/`:10929` — the
+    /// shot-lane split (`ai0`/`ai1` overloads).
     #[test]
     fn frost_boss_b_step_wires_target_flip_despawn_and_integration() {
         let w = air();
@@ -1898,7 +1899,7 @@ mod tests {
             assert_eq!(s.5, 43);
         }
         // The ai0 payload split: a needle whose `Next(0, 31)` draw is 0 rides
-        // the plain lane, a non-zero one the ai lane (`Projectile.cs:10862-10863`).
+        // the plain lane, a non-zero one the ai lane (`Projectile.cs:10859`/`:10929`).
         let mut saw_ai_lane = false;
         let mut saw_plain_lane = false;
         for seed in 0..512 {
@@ -1956,5 +1957,29 @@ mod tests {
         frost_boss_b_step(&mut n, &day, &p, &mut rng5, &mut dust, &ctx);
         assert_eq!(n.despawn_timer, 10, "the day EncourageDespawn(10)");
         assert_eq!(n.target, 255, "day never retargets");
+    }
+
+    /// `NPC.cs:78689` + `:78707-78716` — the Everscream/SantaNK1
+    /// `TargetClosest` seam uses the live player box (`player.width`/
+    /// `height`, not the stock 20×42) and live `aggro`/`itemAnimation`:
+    /// a narrow box's centre (1080 + 4 = 1084) falls left of the
+    /// Everscream centre (1086) → facing −1 (the stock 20 box gives 1090).
+    #[test]
+    fn frost_boss_b_target_closest_uses_live_player_box() {
+        let w = air();
+        let mut p = Player::spawn(&w);
+        p.x = 1080.0;
+        p.y = 600.0;
+        p.width = 8.0;
+        p.height = 14.0;
+        p.aggro = -1;
+        p.frame_inputs.swing_active = true;
+        let mut e = Npc::new(NpcKind::Everscream, 1000.0, 600.0, 1, 0.0);
+        e.hp = e.max_hp;
+        let mut rng = UnifiedRandom::new(1);
+        let mut dust = DustPool::new();
+        frost_boss_b_step(&mut e, &w, &p, &mut rng, &mut dust, &dust_ctx());
+        assert_eq!(e.target_rect, (1080, 600, 8, 14), "live player.width/height");
+        assert_eq!(e.facing, -1, "the live 8px box shifts the facing centre");
     }
 }

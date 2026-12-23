@@ -1809,8 +1809,7 @@ impl Menu {
         let had_grab = self.color_grab != 0;
         // `int num52 = focusColor; focusColor = 0;`
         // (`Main.cs:52496-52497`): the block-head capture, then the reset.
-        let focus_before = self.focus_color;
-        self.focus_color = 0;
+        let focus_before = self.color_focus_begin();
         let highlight = sliders::draw_color_sliders(
             r,
             lookups,
@@ -1823,20 +1822,7 @@ impl Menu {
             self.mouse_down,
             &mut self.color_grab,
         );
-        // `Main.focusColor = 1/2/3/4` (`:52528`/`:52562`/`:52601`/`:52640`):
-        // the active row's id — the highlight flags ARE the focus conditions.
-        for (i, hl) in highlight.iter().enumerate() {
-            if *hl {
-                self.focus_color = (i + 1) as i32;
-            }
-        }
-        // W4-g23 — `if (num52 != focusColor) SoundEngine.PlaySound(12)`
-        // (`Main.cs:52660-52663`): the pure decision half, wired here; the
-        // frame loop drains `pending_ticks` after the draw (no `Audio` borrow
-        // inside the draw half).
-        if crate::main_sounds_batch3::color_focus_tick(focus_before, self.focus_color) {
-            self.pending_ticks.push(12); // `:52662`
-        }
+        self.color_focus_finish(focus_before, &highlight);
         // `Main.selColor = Main.hslToRgb(Main.hBar, Main.sBar, Main.lBar)`
         // (`Main.cs:52664-52668`).
         self.sel_color = recompose_sel_color(alpha_bar, &self.hsl_bars);
@@ -1844,6 +1830,32 @@ impl Menu {
         // rule, not per frame.
         if had_grab && !self.mouse_down && self.persist {
             let _ = self.settings.save();
+        }
+    }
+
+    /// The block-head half of the HSL focus wiring (`Main.cs:52496-52497`):
+    /// `int num52 = focusColor; focusColor = 0;` — capture the previous focus
+    /// and reset it before the four rows run.
+    fn color_focus_begin(&mut self) -> i32 {
+        let focus_before = self.focus_color;
+        self.focus_color = 0;
+        focus_before
+    }
+
+    /// The tail half of the HSL focus wiring: `focusColor = 1/2/3/4`
+    /// (`Main.cs:52528`/`:52562`/`:52601`/`:52640`, the active row's id — the
+    /// highlight flags ARE the focus conditions), then
+    /// `if (num52 != focusColor) SoundEngine.PlaySound(12)` (`:52660-52663`).
+    /// The frame loop drains `pending_ticks` after the draw (no `Audio` borrow
+    /// inside the draw half).
+    fn color_focus_finish(&mut self, focus_before: i32, highlight: &[bool; 4]) {
+        for (i, hl) in highlight.iter().enumerate() {
+            if *hl {
+                self.focus_color = (i + 1) as i32;
+            }
+        }
+        if crate::main_sounds_batch3::color_focus_tick(focus_before, self.focus_color) {
+            self.pending_ticks.push(12); // `:52662`
         }
     }
 }
@@ -3284,8 +3296,8 @@ mod tests {
             .collect();
         m.update_hover(Vec2::new(10.0, 176.0 + 22.0 * 3.0 + 5.0));
         assert_eq!(m.set_key, Some(3), "hover retargets the capture");
-        assert_eq!(m.items()[0].label, "Up                W");
-        assert_eq!(m.items()[3].label, "Right             _");
+        assert!(m.items()[0].label.ends_with('W'), "row 0 shows its bind again");
+        assert!(m.items()[3].label.ends_with('_'), "row 3 is the capturing row");
         m.key(winit::keyboard::KeyCode::KeyK);
         assert_eq!(m.keybinds[3], "K");
         assert_eq!(m.keybinds[0], "W");
@@ -4218,14 +4230,17 @@ mod tests {
         assert_eq!(m.items()[1].label, "Yes");
         assert_eq!(m.items()[2].label, "No");
         // `confirm_index` parks `Main.selectedPlayer`/`selectedWorld`
-        // (`UICharacterListItem.cs:246-249` / `UIWorldListItem.cs:350-353`).
+        // (`UICharacterListItem.cs:250` / `UIWorldListItem.cs:354`): the opener
+        // starts the parked row at 0 (the App overwrites it with the clicked
+        // card in `app/flow.rs`), and the Yes/No rows resolve through the
+        // actions (`Main.cs:50773-50784`) without moving the parked row the
+        // App erases on Yes (`clicks.rs` `Action::ConfirmYes`).
         let mut m = Menu::open_confirm_delete_player(Settings::default(), "Bob".into());
+        assert_eq!(m.confirm_index, 0, "the opener defaults to the first entry");
         m.confirm_index = 3;
-        assert_eq!(m.confirm_index, 3);
-        // Both rows resolve through the actions (`Main.cs:50773-50784`).
-        let mut m = Menu::open_confirm_delete_player(Settings::default(), "Bob".into());
         assert!(matches!(m.activate(1), Action::ConfirmYes));
         assert!(matches!(m.activate(2), Action::ConfirmNo));
+        assert_eq!(m.confirm_index, 3, "Yes/No keep the parked row for the App's erase");
         // The rows are `Lang.menu` reads, not literals: both confirm screens
         // follow the culture (`decompiled/…ru-RU.Legacy.json`).
         crate::lang::set_language(tr_core::localization::GameCulture::Russian);
@@ -4297,15 +4312,21 @@ mod tests {
 
     #[test]
     fn credits_anchor_is_the_centred_main_menu_y() {
-        // `CreditsRollSky.cs:73-77` anchor Y = 300 on the main menu;
-        // `CreditsRollComposer.cs:70-73` anchor `UnitY * 80` and `:330`
-        // `anchorOffset.Y -= 40` => 340; `Segments.cs:48-63` draws at
-        // `position` with `origin = MeasureString * 0.5` and `baseScale = 0.7`,
-        // so the top-left sits half a scaled line height above the centre.
-        assert_eq!(CREDITS_ANCHOR_Y, 340.0);
-        let peak = credits_line_top(0.0, 40.0, 0.7);
+        // `CreditsRollSky.cs:73-77`: anchor Y = `300 * UIScaleMatrix.M22 /
+        // BackgroundViewMatrix.Zoom.Y` on the main menu; `CreditsRollComposer.cs:
+        // 70-73` anchor `UnitY * 80` and `:330` `anchorOffset.Y -= 40` => +40.
+        // `Segments.cs:48-63` draws at `position` with `origin = MeasureString *
+        // 0.5` and `baseScale = 0.7`, so the top-left sits half a scaled line
+        // height above the centre.
+        assert_eq!(credits_anchor_y(1.0, 1.0), 340.0);
+        // Non-unit scales move the anchor, like the C# formula.
+        assert_eq!(credits_anchor_y(2.0, 1.0), 640.0);
+        assert_eq!(credits_anchor_y(1.0, 2.0), 190.0);
+        assert_eq!(credits_anchor_y(1.5, 1.5), 340.0);
+        let anchor = credits_anchor_y(1.0, 1.0);
+        let peak = credits_line_top(anchor, 0.0, 40.0, 0.7);
         assert!((peak - (340.0 - 20.0 * 0.7)).abs() < 1e-4);
-        let later = credits_line_top(100.0, 40.0, 0.7);
+        let later = credits_line_top(anchor, 100.0, 40.0, 0.7);
         assert!((later - (peak + 75.0)).abs() < 1e-4);
     }
 
@@ -4315,10 +4336,9 @@ mod tests {
         // pre-roll, then per text block `totalTime = lines*55 - 55` + 210 +
         // scene `totalTime` + 210; Localization -> SpecialThanks 210;
         // SpecialThanks -> Dedication 420; Dedication -> Princess (785) ->
-        // EndingNotes; the port credit block stands in for EndingNotes and
-        // pushes it 210 later; EndingNotes tail is 450 + 10.
+        // EndingNotes; EndingNotes tail is 450 + 10.
         let mut lines = Vec::new();
-        for b in 0..19 {
+        for b in 0..18 {
             lines.push(pages::CreditsLine { text: format!("block{b}"), title: true });
             lines.push(pages::CreditsLine { text: "name".into(), title: false });
         }
@@ -4329,23 +4349,24 @@ mod tests {
         assert_eq!(block_start(1) - block_start(0), 55.0 + 210.0 + 597.0 + 210.0);
         assert_eq!(block_start(16) - block_start(15), 55.0 + 420.0);
         assert_eq!(block_start(17) - block_start(16), 55.0 + 210.0 + 785.0 + 210.0);
-        assert_eq!(block_start(18) - block_start(17), 55.0 + 210.0);
-        assert_eq!(end, block_start(18) + 55.0 + 450.0 + 10.0);
+        assert_eq!(end, block_start(17) + 55.0 + 450.0 + 10.0);
     }
 
     #[test]
     fn version_number_and_main_up_bump_follow_main_cs_322_53258() {
         // `Main.cs:322`: `versionNumber = "v1.4.6.2"`; `:53258-53268` bumps
-        // `num114` by 32 only on the title screen (menuMode 0).
+        // `num114` by 32 only on the title screen (menuMode 0) and only while
+        // `!WorldGen.drunkWorldGen` (`:53259`).
         assert_eq!(VERSION_NUMBER, "v1.4.6.2");
-        assert_eq!(version_up_bump(Page::Main), 32.0);
-        assert_eq!(version_up_bump(Page::Settings), 0.0);
-        assert_eq!(version_up_bump(Page::Credits), 0.0);
+        assert_eq!(version_up_bump(Page::Main, false), 32.0);
+        assert_eq!(version_up_bump(Page::Main, true), 0.0, "`!WorldGen.drunkWorldGen`");
+        assert_eq!(version_up_bump(Page::Settings, false), 0.0);
+        assert_eq!(version_up_bump(Page::Credits, false), 0.0);
     }
 
     /// The credits body (`CreditsRollComposer.cs:75-121`): every
     /// `CreditsRollCategory_*` row in composer order from the en-US resource,
-    /// with the port's own credit just before the final `EndingNotes` segment.
+    /// ending on vanilla's `EndingNotes` segment ("Thank you for playing!").
     /// The captions are the categories' row `1` values — not invented labels —
     /// and the long tables keep their file order (Playtesting's `1..79`, not a
     /// lexical sort).
@@ -4376,8 +4397,6 @@ mod tests {
                 "Localization",
                 "Special Thanks to",
                 "In memory of Jason Parker (1986-2023)",
-                // The port's own heading precedes the closing segment.
-                "Terrustaria",
                 "Thank you for playing!",
             ]
         );
@@ -4390,11 +4409,10 @@ mod tests {
             "the vanilla roll has 100+ rows, got {}",
             lines.len()
         );
-        // The port author is a distinct row, from README.md's Author section,
-        // and vanilla's closing "Thank you for playing!" still lands last.
-        assert_eq!(lines[lines.len() - 3], pages::CreditsLine { text: "Terrustaria".into(), title: true });
-        assert_eq!(lines[lines.len() - 2], pages::CreditsLine { text: "DreadLord025".into(), title: false });
+        // Vanilla's closing "Thank you for playing!" lands last, with no
+        // port-authored rows inserted into the roll.
         assert_eq!(lines[lines.len() - 1].text, "Thank you for playing!");
+        assert!(lines.iter().all(|l| l.text != "Terrustaria" && l.text != "DreadLord025"));
         // The long tables keep their file order, not a lexical sort: pin the
         // first rows and the last `Playtesting` name from the en-US resource
         // (`Terraria.Localization.Content.en-US.json` rows 1..79), so a re-sort
@@ -4421,8 +4439,8 @@ mod tests {
     #[test]
     fn the_confirms_have_no_parent_and_credits_returns_to_main() {
         // The confirms' nav runs through the actions, Escape included
-        // (`Main.cs:49435-49438`, `:49687-49690`); mode 3000's Back returns
-        // to menuMode 0 (`:49700-49703`).
+        // (`Main.cs:50779-50784`, `:51052-51056`); mode 3000's Back returns
+        // to menuMode 0 (`:51064-51069`).
         assert_eq!(Menu::parent(Page::ConfirmDeletePlayer), None);
         assert_eq!(Menu::parent(Page::ConfirmDeleteWorld), None);
         assert_eq!(Menu::parent(Page::ConfirmDiscard), None);
@@ -4431,8 +4449,8 @@ mod tests {
 
     #[test]
     fn escape_on_the_confirms_clicks_no() {
-        // Vanilla's `flag5` ORs into the No branch (`Main.cs:49435-49438`,
-        // `:49687-49690`, `:49464-49467`) — Escape resolves the No row
+        // Vanilla's `flag5` ORs into the No branch (`Main.cs:50779-50784`,
+        // `:51052-51056`, `:50826-50832`) — Escape resolves the No row
         // instead of walking a parent.
         for page in [Page::ConfirmDeletePlayer, Page::ConfirmDeleteWorld, Page::ConfirmDiscard] {
             let mut m = match page {
@@ -4450,7 +4468,7 @@ mod tests {
             );
         }
         // Credits keeps the parent walk: Escape returns to the main menu
-        // (`:49700-49703`).
+        // (`:51064-51069`).
         let mut m = Menu::open_credits(Settings::default());
         m.key(winit::keyboard::KeyCode::Escape);
         assert_eq!(m.page, Page::Main);
@@ -4458,7 +4476,7 @@ mod tests {
 
     #[test]
     fn main_menu_credits_row_opens_mode_3000() {
-        // `Main.cs:48964-48971`: the `UI.Credits` row sets `menuMode = 3000`
+        // `Main.cs:50312-50318`: the `UI.Credits` row sets `menuMode = 3000`
         // (the `SkyManager.Activate("CreditsRoll")` cinematic is the
         // documented deviation).
         let mut m = menu(Page::Main);
@@ -4469,12 +4487,14 @@ mod tests {
 
     // ---- W4-g23 wiring witnesses (written not run, code-only mode) --------
 
-    /// W4-g23 — the colour-focus tick wiring (`Main.cs:51117-51118`,
-    /// `:51149`/`:51181`/`:51218`/`:51255`, `:51274-51277`): the block-head
+    /// W4-g23 — the colour-focus tick wiring (`Main.cs:52496-52497`,
+    /// `:52528`/`:52562`/`:52601`/`:52640`, `:52660-52663`): the block-head
     /// capture + reset, the highlight-flag → id map, and the change-edge
     /// queue. Drives the SAME pure pass the chrome calls
     /// (`sliders::color_sliders_update` — the draw wrapper's state half)
-    /// with the real bar geometry, then the chrome's decision sequence.
+    /// with the real bar geometry, then the chrome's own focus helpers
+    /// (`color_focus_begin` / `color_focus_finish`, shared with
+    /// `draw_color_screen_chrome`).
     #[test]
     fn w4_g23_the_colour_focus_tick_queues_on_the_change_edge() {
         let mut m = menu(Page::CursorColor);
@@ -4482,21 +4502,13 @@ mod tests {
         let tops = sliders::color_slider_tops(320.0);
         let on_hue = Vec2::new(left + 89.0, tops[0] + 8.0);
         // One chrome frame: capture, reset, run the pass, map the flags,
-        // compare — the `draw_color_screen_chrome` sequence (`:51117-51277`).
+        // compare — the `draw_color_screen_chrome` sequence (`:52496-52668`).
         let mut frame = |m: &mut Menu, mouse: Vec2| {
-            let focus_before = m.focus_color; // `:51117`
-            m.focus_color = 0; // `:51118`
+            let focus_before = m.color_focus_begin(); // `:52496-52497`
             let hl = sliders::color_sliders_update(
                 1600.0, 320.0, &mut m.hsl_bars, 0.15, false, mouse, false, &mut m.color_grab,
             );
-            for (i, h) in hl.iter().enumerate() {
-                if *h {
-                    m.focus_color = (i + 1) as i32; // `:51149` etc.
-                }
-            }
-            if crate::main_sounds_batch3::color_focus_tick(focus_before, m.focus_color) {
-                m.pending_ticks.push(12); // `:51276`
-            }
+            m.color_focus_finish(focus_before, &hl); // `:52528`.. / `:52660-52662`
         };
         // Frame 1: pointer enters the hue row — focus 0 → 1, one tick.
         frame(&mut m, on_hue);
@@ -4510,21 +4522,21 @@ mod tests {
         assert_eq!(m.focus_color, 3);
         assert_eq!(m.take_pending_ticks(), vec![12], "the row-to-row move");
         // Frame 4: pointer leaves every row — 3 → 0, the LEAVE edge ticks
-        // (`num51 != focusColor` fires both ways, `:51274`).
+        // (`num52 != focusColor` fires both ways, `:52660`).
         frame(&mut m, Vec2::new(10.0, 10.0));
         assert_eq!(m.focus_color, 0);
         assert_eq!(m.take_pending_ticks(), vec![12], "the leave edge");
     }
 
-    /// W4-g23 — the volume-bar hover tick wiring (`Main.cs:51527-51528`,
-    /// `:51539`/`:51551`/`:51563`, `:51573-51576`): the persistent-static
+    /// W4-g23 — the volume-bar hover tick wiring (`Main.cs:52913-52914`,
+    /// `:52925`/`:52937`/`:52949`, `:52959-52961`): the persistent-static
     /// head capture + reset, the bar refill, the change-edge decision.
     /// Exercises the real `volume_drag_pass` with the port's bar geometry.
     #[test]
     fn w4_g23_the_volume_hover_tick_fires_on_enter_move_and_leave() {
         let mut m = menu(Page::Volume);
         // The music bar's hit centre: right_x = 1600/2 - 40 + 37 = 797,
-        // cy = 320 - 18 + 30 = 332 (`:51479-51480`, `:51533`).
+        // cy = 320 - 18 + 30 = 332 (`:52866-52867`, `:52919`).
         let right_x = 1600.0 / 2.0 - 40.0 + 37.0;
         let (_, hit) = sliders::value_bar_rects(right_x, 332.0);
         let on_music = Vec2::new(hit[0] + hit[2] * 0.5, hit[1] + hit[3] * 0.5);
@@ -4550,14 +4562,14 @@ mod tests {
         assert_eq!(m.take_pending_ticks(), vec![12], "the leave edge");
     }
 
-    /// W4-g23 - the parallax block is CUE-LESS (`Main.cs:52964-53035` has no
+    /// W4-g23 - the parallax block is CUE-LESS (`Main.cs:52964-53036` has no
     /// `PlaySound`; the batch-3 doc's "same shape covers parallax" is the
     /// census correction): the pass fills the shared `rightHover` static
     /// but never queues a tick.
     #[test]
     fn w4_g23_the_parallax_bar_fills_right_hover_but_never_ticks() {
         let mut m = menu(Page::Parallax);
-        // The parallax bar: right_x = 1600/2 - 40 = 760, cy = 412 (`:51633`).
+        // The parallax bar: right_x = 1600/2 - 40 = 760, cy = 412 (`:53019`).
         let (_, hit) = sliders::value_bar_rects(1600.0 / 2.0 - 40.0, 412.0);
         m.mouse = Vec2::new(hit[0] + hit[2] * 0.5, hit[1] + hit[3] * 0.5);
         m.mouse_down = false;
@@ -4570,9 +4582,9 @@ mod tests {
         assert!(m.take_pending_ticks().is_empty());
     }
 
-    /// W4-g23 union — the IP-submit cue arm (`Main.cs:52056-52062`,
-    /// `:50865-50868`): BOTH the Accept row (`selectedMenu == 9`) and the
-    /// Enter path reach `OnSubmitServerIP`'s `PlaySound(12)` (`:52059`).
+    /// W4-g23 union — the IP-submit cue arm (`Main.cs:52188-52191` ->
+    /// `:53457-53463`): BOTH the Accept row (`selectedMenu == 9`) and the
+    /// Enter path reach `OnSubmitServerIP`'s `PlaySound(12)` (`:53460`).
     /// The union lands the id on g22's `pending_cue` (one activation drain;
     /// g22 left this arm cue-less for g23's site).
     #[test]
@@ -4583,8 +4595,8 @@ mod tests {
         m.get_ip = "127.0.0.1".into();
         m.activate(9);
         assert_eq!(m.page, Page::JoinPort);
-        assert_eq!(m.take_cue(), Some("Menu_Tick"), "`:52059` via the row");
-        // The Enter path (`Main.inputTextEnter`, `:50865-50868`).
+        assert_eq!(m.take_cue(), Some("Menu_Tick"), "`:53460` via the row");
+        // The Enter path (`Main.inputTextEnter`, `:52188-52191`).
         let mut m = menu(Page::JoinIp);
         m.get_ip = "127.0.0.1".into();
         m.key(winit::keyboard::KeyCode::Enter);

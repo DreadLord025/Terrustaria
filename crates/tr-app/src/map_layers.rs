@@ -97,10 +97,11 @@ impl MapOverlayContext<'_> {
     ///
     /// The black copies are exact: `ColorOnly` with `Color.Black` is rgb 0
     /// with the texture alpha, the same product as the `[0, 0, 0, opacity]`
-    /// tint. The radius-2 `_borderColor = Color.White` copies need the
-    /// `ColorOnly` pass (`:25/:37/:57`); without a silhouette path in
-    /// `tr-render` they keep the icon's own rgb (PORT DEVIATION), so the
-    /// white ring reads as a coloured fringe.
+    /// tint. The radius-2 `_borderColor = Color.White` copies ride the same
+    /// `ColorOnly` pass (`:25/:37/:57`) — a flat white silhouette from the
+    /// icon alpha only, so they go through
+    /// [`SpriteRenderer::push_ui_sprite_silhouette`] with `[opacity; 4]`
+    /// (white premultiplied by the map alpha).
     pub fn draw_outlined_icon(
         &mut self,
         uv: [f32; 4],
@@ -145,13 +146,16 @@ impl MapOverlayContext<'_> {
                 [0.0, 0.0, 0.0, a],
             );
         }
-        // `:50-60`: the border ring — `num2 = 2`, `_borderColor = White`.
+        // `:50-60`: the border ring — `num2 = 2`, `_borderColor = White`
+        // under the still-active `ColorOnly` pass (`:37`): flat white from
+        // the icon alpha only (the icon's rgb is ignored).
         for [dx, dy] in OUTLINE_BORDER_OFFSETS {
-            self.r.push_ui_sprite(
+            self.r.push_ui_sprite_silhouette(
                 [content_tl[0] + dx * scale, content_tl[1] + dy * scale],
                 content_sz,
                 uv,
-                [1.0, 1.0, 1.0, a],
+                [a, a, a, a],
+                0.0,
             );
         }
         // `:62`: the body.
@@ -572,7 +576,7 @@ pub(crate) fn pylon_line(
     }
 }
 
-/// `ItemID.Sets.BossBag` (`ItemID.cs:1383`) — the map layer's boss-bag drops.
+/// `ItemID.Sets.BossBag` (`ItemID.cs:1213`) — the map layer's boss-bag drops.
 const BOSS_BAGS: [u16; 21] = [
     3318, 3319, 3320, 3321, 3322, 3323, 3324, 3325, 3326, 3327, 3328, 3329,
     3330, 3331, 3332, 3860, 3861, 3862, 4782, 4957, 5111,
@@ -792,8 +796,8 @@ pub(crate) fn map_layers_draw(
 
     // `SpawnMapLayer` (`SpawnMapLayer.cs:9-27`): the world spawn and the bed
     // spawn markers, bottom-aligned.
-    // `SpawnMapLayer.cs:18`: the ordinary spawn marker is drawn only when
-    // `!Main.teamBasedSpawnsSeed`; the bed marker (`:21-24`) is ungated.
+    // `SpawnMapLayer.cs:15`: the ordinary spawn marker is drawn only when
+    // `!Main.teamBasedSpawnsSeed`; the bed marker (`:19`) is ungated.
     if !inputs.team_based_spawns {
         if let Some(tex) = lookups.map_spawn {
             if let Some(uv) = lookups.hud_uv(Some(&tex)) {
@@ -874,10 +878,23 @@ pub(crate) fn map_layers_draw(
             let step = (tex.width / 11) as f32;
             let du = (base_uv[2] - base_uv[0]) / tex.width as f32;
             let frame_uv = |col: u8| {
+                // `SpriteFrame.GetSourceRectangle` (`SpriteFrame.cs:72-77`) is
+                // unclamped: a column past the sheet (e.g. `Unknown(raw)` with
+                // `col >= 11`, `col * step >= tex.width`) gives a source rect
+                // outside the per-sheet `PointClamp` texture, where XNA
+                // repeats the last texel column. The port's shared atlas would
+                // read the neighbouring sprite instead, so clamp to the last
+                // texel column of `Extra_182`.
+                let sx = col as f32 * step;
+                if sx >= tex.width as f32 {
+                    let last = base_uv[0] + (tex.width as f32 - 1.0) * du;
+                    return [last, base_uv[1], base_uv[2], base_uv[3]];
+                }
+                let w = cell_w.min(tex.width as f32 - sx);
                 [
-                    base_uv[0] + col as f32 * step * du,
+                    base_uv[0] + sx * du,
                     base_uv[1],
-                    base_uv[0] + (col as f32 * step + cell_w) * du,
+                    base_uv[0] + (sx + w) * du,
                     base_uv[3],
                 ]
             };
@@ -916,12 +933,12 @@ pub(crate) fn map_layers_draw(
                 // `TeleportPylonsMapLayer.cs:73-79`: `new SpriteFrame(11, 1,
                 // (byte)info2.TypeOfPylon, 0)` — the column is the raw tile
                 // style byte (`(TeleportPylonType)pylonStyle` is an unchecked
-                // byte cast, `TETeleportationPylon.cs:177-180`). `PylonInfo`
-                // carries only `PylonType`, so an out-of-range style collapses
-                // to `Unknown` (discriminant 11) instead of its raw column
-                // (styles 12, 256->0, …). The fix needs the raw style byte on
-                // `PylonInfo` (`crates/tr-core/src/pylons.rs`) — cross-file,
-                // F504 c0736 BLOCKED.
+                // byte cast, `TETeleportationPylon.cs:177-180`).
+                // `PylonType::Unknown(u8)` keeps that byte-truncated style
+                // (`crates/tr-core/src/pylons.rs:55,92-95`) and `style()`
+                // returns it (`:100-115`), matching the C# unchecked cast;
+                // `item_id()` falls to 4876 like `GetPylonItemTypeFromTileStyle`.
+                // The frame UV is clamped to the sheet for columns >= 11.
                 let uv = frame_uv(p.pylon_type.style());
                 let pos = [p.x as f32 + 1.5, p.y as f32 + 2.0];
                 let (hover, on_screen) = if inputs.map_fullscreen {
@@ -1086,18 +1103,20 @@ pub(crate) fn map_pings(map: &WorldMap) -> &[([f32; 2], f32)] {
     &map.pings
 }
 
-/// `DigtoiseMapLayer`'s scan (`DigtoiseMapLayer.cs:14-26`): the first active
-/// projectile of kind 1098/1123 owned by the local player (`Main.myPlayer` is
-/// the port's `owner == 0`). Returns `(Bottom / 16 px, spriteDirection)`; the
-/// C# `break`s on the first match, so the scan stops there too.
+/// `DigtoiseMapLayer`'s scan (`DigtoiseMapLayer.cs:13-25`): the first active
+/// projectile of kind 1098/1123 owned by the local player (`projectile.owner ==
+/// localPlayer.whoAmI`, the port's `local_id` from the server's PlayerId).
+/// Returns `(Bottom / 16 px, spriteDirection)`; the C# `break`s on the first
+/// match, so the scan stops there too.
 pub(crate) fn digtoise_marker(
     player: Option<&Player>,
     pool: &crate::projectile::ProjectilePool,
+    local_id: u8,
 ) -> Option<([f32; 2], i32)> {
     player?;
     pool.slots()
         .iter()
-        .find(|p| p.active && p.owner == 0 && (p.kind == 1098 || p.kind == 1123))
+        .find(|p| p.active && p.owner == local_id && (p.kind == 1098 || p.kind == 1123))
         .map(|p| ([p.pos.x + p.w * 0.5, p.pos.y + p.h], p.sprite_direction))
 }
 
@@ -1164,7 +1183,7 @@ mod tests {
 
     #[test]
     fn boss_bag_set_matches_itemid_1383() {
-        // `ItemID.cs:1383`: the 21 boss-bag kinds.
+        // `ItemID.cs:1213`: the 21 boss-bag kinds.
         for kind in [3318, 3325, 3332, 3860, 4782, 4957, 5111] {
             assert!(is_boss_bag(kind));
         }
@@ -1234,35 +1253,38 @@ mod tests {
         assert!(!m.tile_revealed(&world, 5000, 5000), "and never panics");
     }
 
-    /// S1-L-4 — `DigtoiseMapLayer.cs:14-25`: the scan takes the first active
-    /// 1098/1123 owned by the local player (`owner == 0`, vanilla's
-    /// `Main.myPlayer`), yields `Bottom` and the `spriteDirection`.
+    /// S1-L-4 — `DigtoiseMapLayer.cs:13-25`: the scan takes the first active
+    /// 1098/1123 owned by the local player (`owner == localPlayer.whoAmI`,
+    /// the port's `local_id`), yields `Bottom` and the `spriteDirection`.
     #[test]
     fn s1_l_4_the_digtoise_marker_is_the_local_players_first_tracker() {
         let world = World::new("t".into(), 200, 200);
         let player = Player::spawn(&world);
+        let local_id = 2u8;
         let mut pool = crate::projectile::ProjectilePool::new();
-        assert!(digtoise_marker(Some(&player), &pool).is_none(), "none spawned");
-        // A foreign-owned Digtoise stays invisible to the local map.
+        assert!(digtoise_marker(Some(&player), &pool, local_id).is_none(), "none spawned");
+        // Foreign-owned Digtoise stay invisible to the local map — including
+        // slot 0, which is not the local player's whoAmI here (c6487/c6489).
         pool.spawn(1098, 3, Vec2::ZERO, Vec2::ZERO, 0, 0.0, false);
+        pool.spawn(1098, 0, Vec2::ZERO, Vec2::ZERO, 0, 0.0, false);
         // A non-Digtoise local projectile does not qualify either.
-        pool.spawn(1, 0, Vec2::ZERO, Vec2::ZERO, 0, 0.0, false);
-        assert!(digtoise_marker(Some(&player), &pool).is_none());
+        pool.spawn(1, local_id, Vec2::ZERO, Vec2::ZERO, 0, 0.0, false);
+        assert!(digtoise_marker(Some(&player), &pool, local_id).is_none());
         // The local Digtoise does: `Bottom = pos + (w/2, h)`. Its width and
         // direction come from the spawn's data defaults, so the test pins the
         // formula rather than the projectile's own fields.
         let idx = pool
-            .spawn(1098, 0, Vec2::new(160.0, 320.0), Vec2::ZERO, 0, 0.0, false)
+            .spawn(1098, local_id, Vec2::new(160.0, 320.0), Vec2::ZERO, 0, 0.0, false)
             .unwrap();
         let p = &pool.slots()[idx];
-        let (bottom, _dir) = digtoise_marker(Some(&player), &pool).unwrap();
+        let (bottom, _dir) = digtoise_marker(Some(&player), &pool, local_id).unwrap();
         assert_eq!(
             bottom,
             [p.pos.x + p.w * 0.5, p.pos.y + p.h],
             "Bottom = pos + (w/2, h)"
         );
         // No local player, no marker (`Main.LocalPlayer` gates the scan).
-        assert!(digtoise_marker(None, &pool).is_none());
+        assert!(digtoise_marker(None, &pool, local_id).is_none());
     }
 
     /// W4-e17 — `TeleportPylonsMapLayer.DrawLine` (`:18-28`): the segment

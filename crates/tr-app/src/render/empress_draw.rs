@@ -512,21 +512,23 @@ pub(crate) fn empress_half_size(frame_w: f32, frame_h: f32, scale: f32) -> [f32;
     [frame_w * 0.5 * scale, frame_h * 0.5 * scale]
 }
 
-/// The wing-strip frame (`Main.cs:26478`/`:26625`):
+/// The wing-strip frame (`Main.cs:27090`/`:27193`/`:27240`):
 /// `(int)(localAI[0] / 4) % 11` for Extra_159, `% 8` for Extra_187.
 pub(crate) fn hallow_boss_wing_frame(local_ai0: f32, rows: i32) -> i32 {
     (local_ai0 / 4.0) as i32 % rows
 }
 
-/// The 661 Lacewing's afterimage ring (`Main.cs:23270-23275` +
-/// `:23429-23440`): six hue-cycled ghosts on a radius
+/// The 661 Lacewing's afterimage ring (`Main.cs:23713-23719` +
+/// `:23894-23909`): six hue-cycled ghosts on a radius
 /// `(2 + ai[2]) * num56 + 2` ring, the ring angle offset
 /// `lerp(0, 3, GetLerpValue(0, 60, ai[2]))`, each ghost's colour
 /// `GetAlpha(Color(127-alpha, .., 0).MultiplyRGBA(hslToRgb(
 /// (GlobalTimeWrappedHourly + j/6) % 1, 1, 0.5))) * (1 - num56*0.5)`,
 /// A=0. `num56 = max(cos(t % 2.4 / 2.4 * 2π)/2 + 0.5,
 /// GetLerpValue(0, 60, ai[2]))`. Returns (colour, ring_angle, radius, num56)
-/// for j in 0..6 (the return order at the end of the fn).
+/// for j in 0..6 (the return order at the end of the fn); `ring_angle`
+/// excludes `rCurrentNPC.rotation` (the caller adds it, `Main.cs:23904`),
+/// and `light` is unused (the mask shape does not read the light).
 pub(crate) fn lacewing_afterimage(
     global_time_wrapped_hourly: f32,
     ai2: f32,
@@ -538,7 +540,7 @@ pub(crate) fn lacewing_afterimage(
         + 0.5)
         .max(get_lerp_value(0.0, 60.0, ai2, true));
     let num58 = lerp_f(0.0, 3.0, get_lerp_value(0.0, 60.0, ai2, true));
-    // `new Color(127 - alpha, .., .., 0)` (`:23434`): the int argument is
+    // `new Color(127 - alpha, .., .., 0)` (`:23899`): the int argument is
     // truncated to a byte by the XNA ctor, so alpha > 127 wraps to a bright
     // grey instead of flooring at 0 (the `gore.rs` `byte` convention).
     // `(127 - alpha) as u8` is that same modulo-256 subtraction (e.g. alpha
@@ -547,10 +549,10 @@ pub(crate) fn lacewing_afterimage(
     let base = [base_ch, base_ch, base_ch, 0];
     let hue = hsl_bytes((global_time_wrapped_hourly + j as f32 / 6.0) % 1.0, 1.0, 0.5);
     // `Color.MultiplyRGBA` is the `Utils` extension, `(a*b)/255f`
-    // (`Utils.cs:1995-1998`) — not the `>>8` cage-halo approximation.
+    // (`Utils.cs:2108-2111`) — not the `>>8` cage-halo approximation.
     let multiplied = multiply_rgba(base, hue);
     // `GetAlpha` over the multiplied colour: the generic arm's
-    // `(255 - alpha)/255` scale on RGB + `A - alpha` (NPC.cs:93412-93416).
+    // `(255 - alpha)/255` scale on RGB + `A - alpha` (NPC.cs:94695-94699).
     let fade = (255 - alpha as i32) as f32 / 255.0;
     let mut alpha3 = [
         (multiplied[0] as f32 * fade) as u8,
@@ -559,7 +561,7 @@ pub(crate) fn lacewing_afterimage(
         (multiplied[3] as i32 - alpha as i32).max(0) as u8,
     ];
     alpha3 = xna_scale_color(alpha3, 1.0 - num56 * 0.5);
-    alpha3[3] = 0; // `alpha3.A = 0` (`:23436`).
+    alpha3[3] = 0; // `alpha3.A = 0` (`:23902`).
     let _ = light; // the ring colour does not read the light (the mask shape).
     let angle = j as f32 / 6.0 * std::f32::consts::TAU + num58;
     let radius = (2.0 + ai2) * num56 + 2.0;
@@ -571,14 +573,14 @@ mod tests {
     use super::*;
 
     /// The OurFavoriteColor static is the UI gold, NOT a hue cycle
-    /// (`Main.cs:66748` — the only write in the decompile).
+    /// (`Main.cs:892` — the only write in the decompile).
     #[test]
     fn the_favorite_color_is_the_static_gold() {
         assert_eq!(OUR_FAVORITE_COLOR, [255, 231, 69, 255]);
     }
 
     /// The 636 GetAlpha arm: Lerp(light, White, 0.25) * Opacity
-    /// (`NPC.cs:93501-93505`), the two-step truncation.
+    /// (`NPC.cs:94787-94791`), the two-step truncation.
     #[test]
     fn the_636_get_alpha_lerps_a_quarter_white_then_scales() {
         // Light (100, 100, 100): lerp 0.25 toward 255 → 138.75 → 138.
@@ -593,7 +595,7 @@ mod tests {
     }
 
     /// The enrage glow swaps the hue cycle for OurFavoriteColor ×0.3
-    /// (`Main.cs:26615-26620`); A stays 0 through both scales.
+    /// (`Main.cs:27230-27235`); A stays 0 through both scales.
     #[test]
     fn the_enraged_glow_is_the_favorite_color_at_three_tenths() {
         let c = empress_glow_color(0.0, true, 1.0, 1.0);
@@ -605,7 +607,7 @@ mod tests {
     }
 
     /// The non-enraged glow hue-cycles in the 0.6..0.68 band
-    /// (`Main.cs:26611-26614`): num14 ∈ [0,1] → hue ∈ [0.6, 0.68].
+    /// (`Main.cs:27226-27229`): num14 ∈ [0,1] → hue ∈ [0.6, 0.68].
     #[test]
     fn the_calm_glow_hue_stays_in_the_blue_band() {
         for t in [0.0f32, 0.25, 0.5, 1.0, 1.7, 3.0] {
@@ -623,7 +625,7 @@ mod tests {
         assert!((empress_glow_pulse(1.5) - 0.0).abs() < 1e-6);
     }
 
-    /// The arm-frame picker's state ladders (`Main.cs:26668-26806`).
+    /// The arm-frame picker's state ladders (`Main.cs:27271-27494`).
     #[test]
     fn the_arm_frames_walk_the_vanilla_ladders() {
         // case 6: <6 → 2/2, <174 → 3/3, <180 → 2/2, else 0/0.
@@ -648,12 +650,12 @@ mod tests {
         assert_eq!(hallow_boss_arm_frame(3.0, 50.0, 0.0, false), (7, 0, 0));
     }
 
-    /// The dash arms' ai[3]-sign swap (`:26690-26717`): ai3=1 swaps the
+    /// The dash arms' ai[3]-sign swap (`:27366-27405`): ai3=1 swaps the
     /// LEFT frame to 1 (and 5→6), ai3=-1 the RIGHT.
     #[test]
     fn the_dash_arms_swap_on_the_ai3_sign() {
         // ai1=25 → num9=2 (neither <10 nor <20, and `!(num8<30)` is false,
-        // so the else = num3 = 2; `Main.cs:26690-26696`); ai3=1 → left 1.
+        // so the else = num3 = 2; `Main.cs:27366-27377`); ai3=1 → left 1.
         assert_eq!(hallow_boss_arm_frame(8.0, 25.0, 1.0, false), (7, 1, 2));
         // ai3=-1 → left 2, right 1.
         assert_eq!(hallow_boss_arm_frame(9.0, 25.0, -1.0, false), (7, 2, 1));
@@ -661,13 +663,13 @@ mod tests {
         assert_eq!(hallow_boss_arm_frame(8.0, 25.0, 0.0, false), (7, 2, 2));
         // ai1 ≥ 30 → num9=5 (`!(num8 < 30)` true), so the <30 SWAP gate is
         // off; the 5→6 promotion is NOT gated, so ai3=1 still lifts the right
-        // arm (num13==5 → 6, `Main.cs:26705-26714`).
+        // arm (num13==5 → 6, `Main.cs:27393-27404`).
         assert_eq!(hallow_boss_arm_frame(8.0, 30.0, 1.0, false), (7, 5, 6));
         // ai1=5 → num9=2; ai3=1 → left 1 (not 5, so no 5→6 promotion).
         assert_eq!(hallow_boss_arm_frame(8.0, 5.0, 1.0, false), (7, 1, 2));
     }
 
-    /// The sun-dance ladder (`:26720-26802`): classic num10=60, expert 40.
+    /// The sun-dance ladder (`:27407-27489`): classic num10=60, expert 40.
     #[test]
     fn the_sun_dance_ladder_matches_both_difficulties() {
         // Classic: <5 → (2,0); <60 → (3,0); <65 → (3,2); <120 → (3,3);
@@ -739,7 +741,7 @@ mod tests {
         assert_eq!(d, vec![(true, 6), (false, 5)]);
     }
 
-    /// The state factors (`:26504-26522`): the dash's num5=4/num6=3, the
+    /// The state factors (`:27116-27134`): the dash's num5=4/num6=3, the
     /// transform's num6=4, the fades multiply.
     #[test]
     fn the_state_factors_carry_the_ghost_counts() {
@@ -755,7 +757,7 @@ mod tests {
         assert_eq!(hallow_boss_state_factors(2.0, 30.0), (1.0, 0.0, 0.0, 0.0, 0, 0));
     }
 
-    /// The halo ring's four offsets (`:26627-26629`): radius lerp 2..8,
+    /// The halo ring's four offsets (`:27242-27246`/`:27252-27256`): radius lerp 2..8,
     /// the π/4 phase, the rotation carry.
     #[test]
     fn the_halo_ring_walks_four_quarters() {
@@ -774,7 +776,7 @@ mod tests {
     }
 
     /// The `Extra_188` halo origin (J4-4): `halfSize` is the NPC frame half
-    /// (`Main.cs:22994`) — for `NPC_636` that is `(83, 88) * npc.scale`,
+    /// (`Main.cs:23434`) — for `NPC_636` that is `(83, 88) * npc.scale`,
     /// NOT the halo sheet's own `(83, 87)`. The frame height comes from the
     /// live `npc_rows(636)` so a frame-count change is caught here too.
     #[test]
@@ -782,7 +784,7 @@ mod tests {
         use crate::npc::NpcKind;
         use crate::render::entities::{npc_rows, texture_net_id};
         // NPC_636 is 166x352 with `Main.npcFrameCount[636] = 2`
-        // (`Main.cs:67147`).
+        // (`Main.cs:2112`).
         let net = texture_net_id(NpcKind::EmpressOfLight);
         assert_eq!(net, 636);
         let rows = npc_rows(net);
@@ -800,7 +802,7 @@ mod tests {
         );
     }
 
-    /// The wing frame counters (`:26478`/`:26625`): /4 then %11 / %8.
+    /// The wing frame counters (`:27090`/`:27193`/`:27240`): /4 then %11 / %8.
     #[test]
     fn the_wing_frames_divide_by_four_then_wrap() {
         assert_eq!(hallow_boss_wing_frame(0.0, 11), 0);
@@ -810,7 +812,7 @@ mod tests {
         assert_eq!(hallow_boss_wing_frame(32.0, 8), 0);
     }
 
-    /// The dash ghost's colour truncations (`:26541-26542`): ×0.8×num8
+    /// The dash ghost's colour truncations (`:27154-27155`): ×0.8×num8
     /// then A/=3 (the byte divide).
     #[test]
     fn the_dash_ghost_colour_truncates_twice() {

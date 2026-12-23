@@ -54,23 +54,73 @@ impl PackVersion {
     }
 }
 
+/// .NET `Convert.ToString(double, CultureInfo.InvariantCulture)` (`"G"`,
+/// shortest round-trip): fixed notation inside `[1e-4, 1e15)` with no trailing
+/// `.0` for integral values (`2.0` -> `"2"`, `123.0` -> `"123"`), otherwise
+/// the `E` form with a sign and at least two exponent digits (`1e30` ->
+/// `"1E+30"`, `1e-5` -> `"1E-05"`). Rust's `Display`/`LowerExp` already print
+/// the shortest round-trip digits.
+fn dotnet_double_text(f: f64) -> String {
+    if !f.is_finite() {
+        return if f.is_nan() {
+            "NaN".to_string()
+        } else if f < 0.0 {
+            "-Infinity".to_string()
+        } else {
+            "Infinity".to_string()
+        };
+    }
+    if f == 0.0 {
+        return if f.is_sign_negative() { "-0".into() } else { "0".into() };
+    }
+    let abs = f.abs();
+    if (1e-4..1e15).contains(&abs) {
+        return format!("{f}");
+    }
+    let raw = format!("{f:e}");
+    let Some((mantissa, exp)) = raw.split_once('e') else {
+        return raw;
+    };
+    let Ok(exp) = exp.parse::<i32>() else {
+        return raw;
+    };
+    let sign = if exp < 0 { '-' } else { '+' };
+    format!("{mantissa}E{sign}{:02}", exp.abs())
+}
+
+/// Json.NET `Convert.ChangeType` number target -> text: integers as-is,
+/// floats through [`dotnet_double_text`] (AUDIT 4 c21081 / c21082).
+fn number_text(n: &serde_json::Number) -> String {
+    if let Some(i) = n.as_i64() {
+        return i.to_string();
+    }
+    if let Some(u) = n.as_u64() {
+        return u.to_string();
+    }
+    match n.as_f64() {
+        Some(f) => dotnet_double_text(f),
+        None => n.to_string(),
+    }
+}
+
 /// Json.NET `JToken.Value<string>()` (`ResourcePack.cs:130-132`): a string is
 /// returned as-is; a number or boolean is its Json.NET text form (`123` ->
-/// `"123"`, `true` -> `"True"`). A non-primitive token yields `None` (the C#
-/// cast raises, so the caller skips the pack).
+/// `"123"`, `2.0` -> `"2"`, `true` -> `"True"`). A non-primitive token yields
+/// `None` (the C# cast raises, so the caller skips the pack).
 fn json_text(v: &serde_json::Value) -> Option<String> {
     match v {
         serde_json::Value::String(s) => Some(s.clone()),
         serde_json::Value::Bool(b) => Some(if *b { "True" } else { "False" }.to_string()),
-        serde_json::Value::Number(n) => Some(n.to_string()),
+        serde_json::Value::Number(n) => Some(number_text(n)),
         _ => None,
     }
 }
 
 /// Json.NET `ConvertUtils.TryConvertInternal` -> `Convert.ChangeType` / `int.TryParse`:
 /// a JSON number (an integral float such as `2.0`, or a fractional float that
-/// `Convert.ToInt32` rounds to nearest even) that fits `i32`, or a numeric
-/// string (`NumberStyles.Integer`: surrounding whitespace and a leading sign).
+/// `Convert.ToInt32` rounds to nearest even) that fits `i32`, a JSON bool
+/// (`Convert.ToInt32(bool)` -> `0`/`1`), or a numeric string
+/// (`NumberStyles.Integer`: surrounding whitespace and a leading sign).
 /// Anything else makes the C# `ToObject` raise (skipping the pack / voiding the
 /// saved list), so it maps to `None` here instead of wrapping like a bare `as`.
 fn json_integer(v: &serde_json::Value) -> Option<i32> {
@@ -90,6 +140,7 @@ fn json_integer(v: &serde_json::Value) -> Option<i32> {
                 None
             }
         }
+        serde_json::Value::Bool(b) => Some(if *b { 1 } else { 0 }),
         serde_json::Value::String(s) => s.trim().parse::<i32>().ok(),
         _ => None,
     }
@@ -128,27 +179,44 @@ struct SavedPackEntry {
     sorting_order: i32,
 }
 
+/// Json.NET `JsonPropertyCollection.GetClosestMatchProperty`: an exact member
+/// name wins, otherwise the first case-insensitive (`OrdinalIgnoreCase`) match.
+/// Shared by [`saved_pack_entry`] and [`version_member`] (AUDIT 4 c21083-c21088).
+fn closest_member<'a>(
+    map: &'a serde_json::Map<String, serde_json::Value>,
+    name: &str,
+) -> Option<&'a serde_json::Value> {
+    if let Some(v) = map.get(name) {
+        return Some(v);
+    }
+    map.iter()
+        .find(|(k, _)| k.as_str().eq_ignore_ascii_case(name))
+        .map(|(_, v)| v)
+}
+
 /// Json.NET deserialisation of one saved entry (`ResourcePackList.cs:14-21`,
-/// `:190`). Missing members keep the field defaults (`FileName = null`,
-/// `Enabled = false`, `SortingOrder = 0`). `None` mirrors the
+/// `:190`). Members are looked up through [`closest_member`] (Json.NET
+/// `ToObject` matches fields exact-first, then case-insensitively). Missing
+/// members keep the field defaults (`FileName = null`, `Enabled = false`,
+/// `SortingOrder = 0`). `None` mirrors the
 /// `JsonSerializationException` raised by a non-object element, an explicit
 /// `null` in the non-nullable `Enabled`/`SortingOrder`, or a non-convertible
 /// value; the C# propagates it out of `FromJson`, the port voids the saved
 /// list instead (module-header robustness deviation).
 fn saved_pack_entry(e: &serde_json::Value) -> Option<SavedPackEntry> {
     let obj = e.as_object()?;
-    let file_name = match obj.get("FileName") {
+    let file_name = match closest_member(obj, "FileName") {
         None | Some(serde_json::Value::Null) => None,
         // `string` target: Json.NET converts a primitive with
         // `Convert.ChangeType` (`123` -> `"123"`, `true` -> `"True"`); an
         // object/array raises.
         Some(v) => Some(json_text(v)?),
     };
-    let enabled = match obj.get("Enabled") {
+    let enabled = match closest_member(obj, "Enabled") {
         None => false,
         Some(v) => json_bool(v)?,
     };
-    let sorting_order = match obj.get("SortingOrder") {
+    let sorting_order = match closest_member(obj, "SortingOrder") {
         None => 0,
         Some(v) => json_integer(v)?,
     };
@@ -161,16 +229,16 @@ fn saved_pack_entry(e: &serde_json::Value) -> Option<SavedPackEntry> {
 
 /// One `ResourcePackVersion` member (`ResourcePackVersion.cs:10-14`).
 /// Json.NET deserialises with `GetClosestMatchProperty`, which tries the exact
-/// name and then case-insensitively, and leaves a missing member at the
-/// field's default `0` (`ResourcePack.cs:133`). An explicit `null` or a
-/// non-convertible value in the non-nullable `int` member makes
+/// name and then case-insensitively ([`closest_member`]), and leaves a missing
+/// member at the field's default `0` (`ResourcePack.cs:133`). An explicit
+/// `null` or a non-convertible value in the non-nullable `int` member makes
 /// `ToObject<ResourcePackVersion>` throw (`JsonSerializationException`), so
 /// the caller skips the pack (`None`).
 fn version_member(ver: &serde_json::Value, name: &str) -> Option<i32> {
     let map = ver.as_object()?;
-    match map.iter().find(|(k, _)| k.as_str().eq_ignore_ascii_case(name)) {
+    match closest_member(map, name) {
         None => Some(0),
-        Some((_, value)) => json_integer(value),
+        Some(value) => json_integer(value),
     }
 }
 
@@ -927,6 +995,31 @@ mod tests {
         )
         .unwrap();
         assert!(ResourcePack::from_dir(&root.join("object")).is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// AUDIT 4 c21081-c21088: Json.NET member/coercion witnesses — lowercase
+    /// saved-entry keys bind, `SortingOrder: true` -> 1, float text loses the
+    /// `.0` (`2.0` -> `"2"`), and an exact `major` key beats a case variant.
+    #[test]
+    fn json_net_member_matching_and_number_text_witnesses() {
+        let root = temp_root("audit4");
+        write_pack(&root, "2", "Num");
+        write_pack(&root, "plain", "Plain");
+        let saved = serde_json::json!([
+            {"filename": "2", "enabled": true, "sortingorder": true},
+        ]);
+        let list = ResourcePackList::from_config(&saved, &root);
+        let num = list.packs.iter().find(|p| p.file_name == "2").unwrap();
+        assert!(num.is_enabled, "lowercase keys bind");
+        assert_eq!(num.sorting_order, 1, "JSON bool SortingOrder -> 1");
+        assert!(list.packs.iter().any(|p| p.file_name == "plain"));
+        assert_eq!(json_text(&serde_json::json!(2.0)), Some("2".to_string()));
+        assert_eq!(json_text(&serde_json::json!(123.0)), Some("123".to_string()));
+        assert_eq!(json_text(&serde_json::json!(1e30)), Some("1E+30".to_string()));
+        assert_eq!(json_integer(&serde_json::json!(true)), Some(1));
+        let v = serde_json::json!({"Major": 1, "major": 2});
+        assert_eq!(version_member(&v, "major"), Some(2), "exact key wins");
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -65,6 +65,18 @@ pub(crate) struct WorldEvents {
     pub cultist_delay: i32,
     /// `CultistRitual.recheck`.
     pub cultist_recheck: i32,
+    // --- MysticLogFairiesEvent (`MysticLogFairiesEvent.cs`) ---
+    /// `MysticLogFairiesEvent._canSpawnFairies`.
+    pub mystic_can_spawn_fairies: bool,
+    /// `MysticLogFairiesEvent._delayUntilNextAttempt` (60 between attempts).
+    pub mystic_delay_until_next_attempt: i32,
+    /// `MysticLogFairiesEvent._stumpCoords` — the 488 logs' top-left tile
+    /// coords (`ScanWholeOverworldForLogs`, `:135-166`).
+    pub mystic_stump_coords: Vec<(i32, i32)>,
+    /// `NPC.Spawner.fairyLog` (`NPC.cs:150`): at least one active 488 log with
+    /// no liquid exists — the spawner's `CheckToSpawnUndergroundFairy` gate
+    /// (`NPC.cs:5829`) reads this through `SpawnFlags.fairy_log`.
+    pub mystic_fairy_log: bool,
 }
 
 impl Default for WorldEvents {
@@ -88,6 +100,10 @@ impl Default for WorldEvents {
             was_celebrating: false,
             cultist_delay: 86400,
             cultist_recheck: 0,
+            mystic_can_spawn_fairies: false,
+            mystic_delay_until_next_attempt: 0,
+            mystic_stump_coords: Vec::new(),
+            mystic_fairy_log: false,
         }
     }
 }
@@ -648,6 +664,196 @@ pub(crate) fn tablet_destroyed(ev: &mut WorldEvents) {
     ev.cultist_delay = 43200;
 }
 
+/// The `Main.*` gate snapshot `MysticLogFairiesEvent.TrySpawningFairies`
+/// (`MysticLogFairiesEvent.cs:79`) reads.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MysticFairiesGates {
+    /// `Main.maxRaining`.
+    pub max_raining: f32,
+    /// `Main.bloodMoon`.
+    pub blood_moon: bool,
+    /// `NPC.MoonLordCountdown`.
+    pub moon_lord_countdown: i32,
+    /// `Main.snowMoon`.
+    pub snow_moon: bool,
+    /// `Main.pumpkinMoon`.
+    pub pumpkin_moon: bool,
+    /// `Main.invasionType`.
+    pub invasion_type: i32,
+}
+
+/// `MysticLogFairiesEvent.ScanWholeOverworldForLogs`
+/// (`MysticLogFairiesEvent.cs:135-166`): every 3rd column from 100 to
+/// `maxTilesX - 100`, every 2nd row from `worldSurface - 10` down to 100
+/// (remix: `maxTilesY - 350` down to `rockLayer`), active type-488 logs with
+/// `liquid == 0` are collected, `NPC.Spawner.fairyLog` is set, and each
+/// stump's top-left (`frameX/18`, `frameY/18` back from the hit cell) is
+/// stored in `_stumpCoords`.
+fn mystic_scan_overworld(world: &tr_core::World, ev: &mut WorldEvents) {
+    ev.mystic_stump_coords.clear();
+    ev.mystic_fairy_log = false;
+    let remix = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+    let (top, bottom) = if remix {
+        (world.height - 350, world.rock_layer as i32)
+    } else {
+        (world.world_surface as i32 - 10, 100)
+    };
+    let right = world.width - 100;
+    let mut found = Vec::new();
+    let mut i = 100;
+    while i < right {
+        let mut y = top;
+        while y >= bottom {
+            if let Some(t) = world.tile(i, y) {
+                if t.active() && t.kind == 488 && t.liquid == 0 {
+                    found.push((i, y));
+                    ev.mystic_fairy_log = true;
+                }
+            }
+            y -= 2;
+        }
+        i += 3;
+    }
+    for (x, y) in found {
+        if let Some(t) = world.tile(x, y) {
+            ev.mystic_stump_coords.push((
+                x - i32::from(t.frame_x) / 18,
+                y - i32::from(t.frame_y) / 18,
+            ));
+        }
+    }
+}
+
+/// `MysticLogFairiesEvent.StartWorld` (`:26-32`, `WorldGen.cs:3259`'s
+/// `OnWorldLoad` hook): the load-time overworld scan (`netMode != 1`).
+pub(crate) fn start_world_mystic_log(world: &tr_core::World, ev: &mut WorldEvents) {
+    mystic_scan_overworld(world, ev);
+}
+
+/// `MysticLogFairiesEvent.StartNight` (`:34-42`, `Main.cs:67068`): arm the
+/// night's fairy spawns, reset the delay and rescan the logs.
+pub(crate) fn start_night_mystic_log(world: &tr_core::World, ev: &mut WorldEvents) {
+    ev.mystic_can_spawn_fairies = true;
+    ev.mystic_delay_until_next_attempt = 0;
+    mystic_scan_overworld(world, ev);
+}
+
+/// `MysticLogFairiesEvent.FallenLogDestroyed` (`:127-133`,
+/// `WorldGen.cs:50370-50373`): a broken 488 triggers the overworld rescan.
+pub(crate) fn fallen_log_destroyed(world: &tr_core::World, ev: &mut WorldEvents) {
+    mystic_scan_overworld(world, ev);
+}
+
+/// `MysticLogFairiesEvent.IsAGoodTime` (`:57-75`).
+fn mystic_is_a_good_time(world: &tr_core::World) -> bool {
+    if world.day_time {
+        return false;
+    }
+    if !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) {
+        if world.time < 6480.0000965595245 {
+            return false;
+        }
+        if world.time > 25920.000386238098 {
+            return false;
+        }
+    }
+    true
+}
+
+/// `MysticLogFairiesEvent.UpdateTime` → `TrySpawningFairies`
+/// (`MysticLogFairiesEvent.cs:44-125`, `Main.cs:66806`): the 60-tick attempt
+/// delay decays by `dayRate`; on zero, `TrySpawningFairies` consumes the
+/// `Main.rand` draws in C# order (the success rolls, 1/7 extra fairy, the
+/// initial `SelectRandom`, then per-fairy `SelectRandom` + the
+/// tenth-anniversary `Next(4)`) and returns the spawned 583/584/585 fairies.
+/// One successful attempt disarms the night (`_canSpawnFairies = false`).
+pub(crate) fn update_time_mystic_log(
+    world: &tr_core::World,
+    ev: &mut WorldEvents,
+    gates: &MysticFairiesGates,
+    players: &[(bool, f32, f32, f32, f32)],
+    day_rate: i32,
+    rng: &mut tr_core::UnifiedRandom,
+) -> Vec<Npc> {
+    let mut spawned = Vec::new();
+    if !ev.mystic_can_spawn_fairies || !mystic_is_a_good_time(world) {
+        return spawned;
+    }
+    ev.mystic_delay_until_next_attempt = (ev.mystic_delay_until_next_attempt - day_rate).max(0);
+    if ev.mystic_delay_until_next_attempt != 0 {
+        return spawned;
+    }
+    ev.mystic_delay_until_next_attempt = 60;
+    if gates.max_raining > 0.0
+        || gates.blood_moon
+        || gates.moon_lord_countdown > 0
+        || gates.snow_moon
+        || gates.pumpkin_moon
+        || gates.invasion_type > 0
+        || ev.mystic_stump_coords.is_empty()
+    {
+        return spawned;
+    }
+    // `GetOneOverSpawnChance` (`:177-183`): Full (0) / Empty (4) → 3600/60,
+    // otherwise 10800/60.
+    let one_over = match world.moon_phase {
+        0 | 4 => 60,
+        _ => 180,
+    };
+    let mut flag = false;
+    for _ in 0..day_rate {
+        if rng.next_max(one_over) == 0 {
+            flag = true;
+            break;
+        }
+    }
+    if !flag {
+        return spawned;
+    }
+    let index = rng.next_max(ev.mystic_stump_coords.len() as i32);
+    let (px, py) = ev.mystic_stump_coords[index as usize];
+    // `p.ToWorldCoordinates(24f)` then `vector.Y -= 50f` (`:99-100`).
+    let vector_x = px as f32 * 16.0 + 24.0;
+    let vector_y = py as f32 * 16.0 + 24.0 - 50.0;
+    if tr_core::tree::player_los(px, py, players) {
+        return spawned;
+    }
+    let mut count = rng.next_range(1, 4);
+    if rng.next_max(7) == 0 {
+        count += 1;
+    }
+    // `Utils.SelectRandom(Main.rand, new short[3] { 585, 584, 583 })`: the
+    // first draw precedes the loop (`:110`), one per fairy inside (`:113`).
+    let select = |rng: &mut tr_core::UnifiedRandom| match rng.next_max(3) {
+        0 => 585u16,
+        1 => 584,
+        _ => 583,
+    };
+    let tenth = world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
+    let _ = select(rng);
+    for _ in 0..count {
+        let mut net_id = select(rng);
+        if tenth && rng.next_max(4) != 0 {
+            net_id = 583;
+        }
+        let kind = match net_id {
+            583 => NpcKind::FairyCritterPink,
+            584 => NpcKind::FairyCritterGreen,
+            _ => NpcKind::FairyCritterBlue,
+        };
+        // `NPC.NewNPC(source, (int)vector.X, (int)vector.Y, net_id)`: the
+        // X/Y pair is the bottom-centre anchor (`NPC.cs:81749`).
+        let (w, h) = kind.size();
+        let x = (vector_x as i32) as f32 - w * 0.5;
+        let y = (vector_y as i32) as f32 - h;
+        spawned.push(Npc::new(kind, x, y, 0, 0.0));
+    }
+    ev.mystic_can_spawn_fairies = false;
+    spawned
+}
+
 /// `WorldClear`'s family (`Main.cs:52245-52247`'s per-event clears —
 /// `LanternNight.WorldClear`/`BirthdayParty.WorldClear`; the ritual's
 /// `delay`/`recheck` ride the world's load reset, `WorldFile.cs:163`).
@@ -671,6 +877,11 @@ pub(crate) fn world_clear(ev: &mut WorldEvents) {
     // (`WorldGen.cs:6945`, beside `Main.cs:52245-52247`'s event clears).
     // `WorldGen.clearWorld:6945`: `NPC.freeCake = false`.
     ev.free_cake = false;
+    // `WorldGen.cs:6945` — `mysticLogsEvent.WorldClear()`.
+    ev.mystic_can_spawn_fairies = false;
+    ev.mystic_delay_until_next_attempt = 0;
+    ev.mystic_stump_coords.clear();
+    ev.mystic_fairy_log = false;
     // The ritual's `delay`/`recheck` are NOT in the WorldClear family — they
     // ride the world-file load (`WorldFile.cs:163`'s `_tempCultistDelay`
     // restore), so this fn leaves them alone (the C#'s own scope).
@@ -1018,8 +1229,16 @@ mod tests {
             was_celebrating: true,
             cultist_delay: 86400,
             cultist_recheck: 600,
+            mystic_can_spawn_fairies: true,
+            mystic_delay_until_next_attempt: 30,
+            mystic_stump_coords: vec![(10, 20)],
+            mystic_fairy_log: true,
         };
         world_clear(&mut ev);
+        assert!(!ev.mystic_can_spawn_fairies);
+        assert_eq!(ev.mystic_delay_until_next_attempt, 0);
+        assert!(ev.mystic_stump_coords.is_empty());
+        assert!(!ev.mystic_fairy_log, "`WorldGen.cs:6945`");
         assert!(!ev.manual_lanterns && !ev.genuine_lanterns);
         assert_eq!(ev.lantern_nights_on_cooldown, 0);
         assert!(!ev.manual_party && !ev.genuine_party);
@@ -1198,5 +1417,76 @@ mod tests {
         let mut dead = Npc::new(NpcKind::Merchant, 0.0, 0.0, 1, 0.0);
         dead.hp = 0;
         assert!(!can_npc_party(&dead));
+    }
+
+    /// c27673 - `MysticLogFairiesEvent`: the overworld scan collects active
+    /// 488 logs with `liquid == 0`, sets `fairy_log` and stores each stump's
+    /// top-left coord; `StartNight` arms the spawn state and a good-time
+    /// `UpdateTime` attempt spawns 583/584/585.
+    #[test]
+    fn c27673_mystic_log_fairies_scan_and_spawn() {
+        use tr_core::tile::FLAG_ACTIVE;
+        let mut w = tr_core::World::new("t".into(), 400, 300);
+        w.world_surface = 200.0;
+        w.rock_layer = 250.0;
+        let mut put = |x: i32, y: i32, liquid: u8| {
+            let t = w.tile_mut(x, y).unwrap();
+            t.kind = 488;
+            t.flags |= FLAG_ACTIVE;
+            t.frame_y = 18; // second row → stump top-left is y - 1
+            t.liquid = liquid;
+        };
+        put(103, 180, 0);
+        put(106, 182, 0);
+        put(109, 184, 0);
+        put(112, 186, 128); // liquid: ignored
+        let mut ev = WorldEvents::default();
+        start_night_mystic_log(&w, &mut ev);
+        assert!(ev.mystic_fairy_log);
+        assert!(ev.mystic_can_spawn_fairies);
+        assert_eq!(ev.mystic_delay_until_next_attempt, 0);
+        assert_eq!(
+            ev.mystic_stump_coords,
+            vec![(103, 179), (106, 181), (109, 183)]
+        );
+        // A broken log's FallenLogDestroyed rescan drops it from the list.
+        w.tile_mut(106, 182).unwrap().flags &= !FLAG_ACTIVE;
+        fallen_log_destroyed(&w, &mut ev);
+        assert_eq!(ev.mystic_stump_coords, vec![(103, 179), (109, 183)]);
+        let gates = MysticFairiesGates {
+            max_raining: 0.0,
+            blood_moon: false,
+            moon_lord_countdown: 0,
+            snow_moon: false,
+            pumpkin_moon: false,
+            invasion_type: 0,
+        };
+        // Daytime: no timer decay / no draws.
+        w.day_time = true;
+        let mut rng = tr_core::UnifiedRandom::new(1);
+        let spawned = update_time_mystic_log(&w, &mut ev, &gates, &[], 60, &mut rng);
+        assert!(spawned.is_empty());
+        assert_eq!(ev.mystic_delay_until_next_attempt, 0, "day: no decay");
+        // Night in the good window: the attempt delay decays from 60 and a
+        // dayRate of 60 triggers TrySpawningFairies.
+        w.day_time = false;
+        w.time = 10000.0;
+        ev.mystic_delay_until_next_attempt = 60;
+        let seed = (1..2000)
+            .find(|&s| tr_core::UnifiedRandom::new(s).next_max(60) == 0)
+            .expect("a seed with Next(60) == 0");
+        let mut rng = tr_core::UnifiedRandom::new(seed);
+        let spawned = update_time_mystic_log(&w, &mut ev, &gates, &[], 60, &mut rng);
+        assert!(!spawned.is_empty(), "a hit spawns fairies");
+        assert!(
+            spawned.iter().all(|n| matches!(
+                n.kind,
+                NpcKind::FairyCritterPink
+                    | NpcKind::FairyCritterGreen
+                    | NpcKind::FairyCritterBlue
+            )),
+            "only 583/584/585 fairies"
+        );
+        assert!(!ev.mystic_can_spawn_fairies, "one attempt disarms the night");
     }
 }

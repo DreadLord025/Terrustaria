@@ -22,8 +22,8 @@
 //!   `Utils.cs:1777-1780`) + the first two loops' radius `NextDouble`
 //!   (`:73796`/`:73801`; the third loop `:73809` has NO radius draw) —
 //!   each loop iteration's `Dust.NewDust(…, 60, 60, …)` internals come
-//!   FIRST (`Dust.cs:177-197`, six draws, the projection-arm
-//!   `new_dust_60_box`).
+//!   FIRST (`Dust.cs:177-197`, six draws), routed through the pool's
+//!   `new_dust` (below).
 //!
 //! `curse_kill_draws` routes each loop iteration through
 //! `DustPool::new_dust` (called by `projectile.rs::djinn_curse_kill` with
@@ -163,7 +163,7 @@ pub fn curse_kill_draws(
     }
 }
 
-/// The Kill arm's resize + damage (`Projectile.cs:72472-72480`): the
+/// The Kill arm's resize + damage (`Projectile.cs:73782-73790`): the
 /// 60×60 recentre keeps the old centre, damage 30 (expert 22). The
 /// caller runs the boxed `Damage()` hit afterwards.
 pub fn curse_kill_resize(p: &mut Projectile, expert: bool) {
@@ -185,7 +185,7 @@ mod tests {
     }
 
     fn curse(pool: &mut ProjectilePool, x: f32, y: f32, target: f32) -> usize {
-        // The Djinn's call site (`NPC.cs:21155`): damage 0, knockback 1,
+        // The Djinn's call site (`NPC.cs:21241`): damage 0, knockback 1,
         // ai0 = the NPC's target; the hostile seam folds the owner to 255.
         pool.spawn_hostile_ai(
             DESERT_DJINN_CURSE,
@@ -251,7 +251,7 @@ mod tests {
 
     #[test]
     fn the_curse_row_is_the_csharp_setdefaults() {
-        // `Projectile.cs:6450-6460`.
+        // `Projectile.cs:6491-6501`.
         let d = crate::projectile::proj_data(DESERT_DJINN_CURSE).unwrap();
         assert_eq!((d.w, d.h), (8.0, 8.0));
         assert_eq!(d.ai_style, 107);
@@ -304,7 +304,7 @@ mod tests {
 
     #[test]
     fn the_homing_blends_nine_parts_inertia_one_part_thrust() {
-        // `:33656-33664` — outside 40 px the velocity lerps 9/10 + 1/10.
+        // `:34218-34226` — outside 40 px the velocity lerps 9/10 + 1/10.
         let w = air();
         let mut pool = ProjectilePool::new();
         let i = curse(&mut pool, 1600.0, 800.0, 0.0);
@@ -336,7 +336,7 @@ mod tests {
 
     #[test]
     fn the_last_ticks_arm_the_60_box_and_the_expert_damage() {
-        // `:33631-33641` — timeLeft < 4: the recentred 60×60 box, damage
+        // `:34193-34213` — timeLeft < 4: the recentred 60×60 box, damage
         // 30 classic / 22 expert, ten Next(2) picks.
         let w = air();
         let mut pool = ProjectilePool::new();
@@ -360,17 +360,66 @@ mod tests {
 
     #[test]
     fn the_kill_census_is_296_double_draws() {
-        // `:73793-73813` — 4×9 + 20×9 + 10×8 = 296 draws: each iteration's
-        // six `Dust.NewDust` internals (`Dust.cs:177-197`) + its two
-        // `RotatedByRandom` rolls (+ the first two loops' radius roll).
+        // `:73793-73813` — 4×9 + 20×9 + 10×8 = 296 draws on an on-screen,
+        // low-pool kill: each iteration's six `Dust.NewDust` internals
+        // (`Dust.cs:177-197`) + its two `RotatedByRandom` rolls (+ the first
+        // two loops' radius roll).
+        let w = air();
+        let mut p = Projectile::default();
+        p.kind = DESERT_DJINN_CURSE;
+        p.pos = Vec2::new(1570.0, 770.0);
+        p.w = 60.0;
+        p.h = 60.0;
+        let mut dust = tr_core::particles::DustPool::with_slots(64);
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * 16.0, w.height as f32 * 16.0),
+            max_dust_to_draw: 6000,
+        };
         let mut a = UnifiedRandom::new(7);
         let mut b = UnifiedRandom::new(7);
-        curse_kill_draws(&mut a);
+        curse_kill_draws(&p, &mut a, &mut dust, &ctx, &w);
         for _ in 0..296 {
             let _ = b.next_double();
         }
         // The streams agree iff the census consumed exactly 296 draws.
         assert_eq!(a.next_double(), b.next_double());
+        // The 4 + 20 + 10 dust bodies spawned through the pool.
+        assert_eq!(dust.slots().iter().filter(|d| d.active).count(), 34);
+    }
+
+    #[test]
+    fn a_culled_new_dust_spends_only_the_rotated_by_random_doubles() {
+        // `Dust.cs:102-108`: the off-screen cull returns 6000 before the six
+        // internals, but the C# `Main.dust[num]` write still evaluates the
+        // position expression (`:73796`/`:73801`/`:73809`), so only
+        // 4×3 + 20×3 + 10×2 = 92 `NextDouble`s draw.
+        let w = air();
+        let mut p = Projectile::default();
+        p.kind = DESERT_DJINN_CURSE;
+        p.pos = Vec2::new(-10_000.0, -10_000.0);
+        p.w = 60.0;
+        p.h = 60.0;
+        let mut dust = tr_core::particles::DustPool::with_slots(64);
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * 16.0, w.height as f32 * 16.0),
+            max_dust_to_draw: 6000,
+        };
+        let mut a = UnifiedRandom::new(7);
+        let mut b = UnifiedRandom::new(7);
+        curse_kill_draws(&p, &mut a, &mut dust, &ctx, &w);
+        for _ in 0..92 {
+            let _ = b.next_double();
+        }
+        assert_eq!(a.next_double(), b.next_double());
+        assert_eq!(dust.slots().iter().filter(|d| d.active).count(), 0);
     }
 
     #[test]

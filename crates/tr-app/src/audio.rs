@@ -5359,10 +5359,305 @@ impl Audio {
             // Case 37 (`:1337-1347`): gate, `Next(57, 59)` slot,
             // `Style * 0.05` and `Next(-40, 41)` pitch.
             37 => return self.case37_play(style, x, y, volume, pitch, rng),
+            // AUDIT-4 c3952/c3953 — the rest of the `LegacySoundPlayer`
+            // switch routed through the landed per-case bodies. Each arm
+            // gates with the attenuation walk first (`:369-436`), then runs
+            // the case's draws/guards and applies the shared tail's
+            // `pitchOffset` (`:1421`) and `volumeScale` (`:1422`).
+            // Case 5 (`:696-705`): Player_Killed, no draws, Stop + re-create.
+            5 => {
+                if sound::play_sound(5, x, y, self.listener, 1.0).is_none() {
+                    return None;
+                }
+                self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let sink = self.emit("Player_Killed", x, y, volume, pitch.clamp(-1.0, 1.0));
+                self.replace_single("Player_Killed", sink);
+                return Some("Player_Killed");
+            }
+            // Case 7 (`:717-727`): Next(-10,11) pitch, Grab Stop + re-create.
+            7 => {
+                if sound::play_sound(7, x, y, self.listener, 1.0).is_none() {
+                    return None;
+                }
+                let cp = rng.next_range(-10, 11) as f32 * 0.01;
+                self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let sink = self.emit("Grab", x, y, volume, (cp + pitch).clamp(-1.0, 1.0));
+                self.replace_single("Grab", sink);
+                return Some("Grab");
+            }
+            // Cases 8/9 (`:728-749`): Next(-20,21) pitch, door slot.
+            8 | 9 => {
+                if sound::play_sound(u32::from(def.sound_id), x, y, self.listener, 1.0).is_none() {
+                    return None;
+                }
+                let cp = rng.next_range(-20, 21) as f32 * 0.01;
+                let cue = if def.sound_id == 8 { "Door_Opened" } else { "Door_Closed" };
+                self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let sink = self.emit(cue, x, y, volume, (cp + pitch).clamp(-1.0, 1.0));
+                self.replace_single(cue, sink);
+                return Some(cue);
+            }
+            // Cases 10/11/12/18/22/23/24/25/40 (`:750-782`, `:865-870`,
+            // `:937-968`, `:1370-1379`): draw-free single-voice slots; case 12
+            // keeps its focus gate (`:771`).
+            id @ (10 | 11 | 12 | 18 | 22 | 23 | 24 | 25 | 40) => {
+                let cue = match id {
+                    10 => "Menu_Open",
+                    11 => "Menu_Close",
+                    12 => "Menu_Tick",
+                    18 => "Coins",
+                    22 => "Unlock",
+                    23 => "Drown",
+                    24 => "Chat",
+                    25 => "MaxMana",
+                    _ => "Camera",
+                };
+                if id == 12 && self.listener.quiet_ambient_sounds {
+                    return None;
+                }
+                if sound::play_sound(u32::from(id), x, y, self.listener, 1.0).is_none() {
+                    return None;
+                }
+                self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let sink = self.emit(cue, x, y, volume, pitch.clamp(-1.0, 1.0));
+                self.replace_single(cue, sink);
+                return Some(cue);
+            }
+            // Case 15 (`:826-842`): the shared roar façade (no draws).
+            15 => return self.play_roar_scaled(style, x, y, volume, pitch),
+            // Case 16 (`:843-853`): Next(-10,11) pitch, Double_Jump slot.
+            16 => {
+                if sound::play_sound(16, x, y, self.listener, 1.0).is_none() {
+                    return None;
+                }
+                let cp = rng.next_range(-10, 11) as f32 * 0.01;
+                self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let sink =
+                    self.emit("Double_Jump", x, y, volume, (cp + pitch).clamp(-1.0, 1.0));
+                self.replace_single("Double_Jump", sink);
+                return Some("Double_Jump");
+            }
+            // Case 17 (`:854-864`): Next(-10,11) pitch, Run slot.
+            17 => {
+                if sound::play_sound(17, x, y, self.listener, 1.0).is_none() {
+                    return None;
+                }
+                let cp = rng.next_range(-10, 11) as f32 * 0.01;
+                self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let sink = self.emit("Run", x, y, volume, (cp + pitch).clamp(-1.0, 1.0));
+                self.replace_single("Run", sink);
+                return Some("Run");
+            }
+            // Case 19 (`:871-910`): the style-keyed Splash pool.
+            19 => {
+                if !(0..6).contains(&style) {
+                    return None;
+                }
+                if sound::play_sound(19, x, y, self.listener, 1.0).is_none() {
+                    return None;
+                }
+                let playing = self.splash_slots[style as usize]
+                    .as_ref()
+                    .is_some_and(|s| !s.empty());
+                let (tweak, cp) =
+                    sound::splash_case19(style, playing, &mut |lo, hi| rng.next_range(lo, hi))?;
+                if (style == 4 || style == 5)
+                    && self.splash_slots[(9 - style) as usize]
+                        .as_ref()
+                        .is_some_and(|s| !s.empty())
+                {
+                    return None;
+                }
+                let cue = match style {
+                    0 => "Splash_0",
+                    1 => "Splash_1",
+                    2 => "Splash_2",
+                    3 => "Splash_3",
+                    4 => "Splash_4",
+                    _ => "Splash_5",
+                };
+                self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let sink =
+                    self.emit(cue, x, y, tweak * volume, (cp + pitch).clamp(-1.0, 1.0));
+                if let Some(old) = self.splash_slots[style as usize].take() {
+                    old.detach();
+                }
+                self.splash_slots[style as usize] = sink;
+                return Some(cue);
+            }
+            // Case 27 (`:979-996`): Pixie live-instance redraw vs fresh slot.
+            27 => {
+                let playback = sound::play_sound(27, x, y, self.listener, 1.0)?;
+                let cp = (rng.next_range(-10, 11) as f32 * 0.01).clamp(-1.0, 1.0);
+                if let Some(sink) = self.pixie_slot.as_ref().filter(|s| !s.empty()) {
+                    sink.set_volume(playback.volume);
+                    if let Some(gains) = &self.pixie_pans {
+                        let (left, right) = sound::pan_gains(playback.pan);
+                        gains.store_left(left);
+                        gains.store_right(right);
+                    }
+                    sink.set_speed(2.0f32.powf(cp));
+                    return None;
+                }
+                self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if let Some(old) = self.pixie_slot.take() {
+                    old.stop();
+                }
+                let final_pitch = (cp + pitch).clamp(-1.0, 1.0);
+                let emitted = self.emit_custom_volume("Pixie", 1.0, playback.pan, 0.0);
+                if let Some((sink, gains)) = &emitted {
+                    sink.set_volume((playback.volume * volume).clamp(0.0, 1.0));
+                    sink.set_speed(2.0f32.powf(final_pitch));
+                    self.pixie_pans = Some(gains.clone());
+                } else {
+                    self.pixie_pans = None;
+                }
+                self.pixie_slot = emitted.map(|(sink, _)| sink);
+                return Some("Pixie");
+            }
+            // Case 28 (`:997-1007`): SoundMech[style] (Style 0 is the only
+            // entry in the 1-slot bank), live guard, Next(-10,11) pitch.
+            28 => {
+                if style != 0 {
+                    return None;
+                }
+                if sound::play_sound(28, x, y, self.listener, 1.0).is_none() {
+                    return None;
+                }
+                let playing_0 = self.mech_slots[0].as_ref().is_some_and(|s| !s.empty());
+                let cp = sound::mech_case28(playing_0, &mut |lo, hi| rng.next_range(lo, hi))?;
+                self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let old = self.mech_slots[0].take();
+                self.mech_slots[0] =
+                    self.emit("Mech_0", x, y, volume, (cp + pitch).clamp(-1.0, 1.0));
+                if let Some(old) = old {
+                    old.detach();
+                }
+                return Some("Mech_0");
+            }
+            // Cases 14/26/29/30/31/32/33/44/45/46/65/67/68/69
+            // (`:793-824`, `:969-978`, `:1008-1229`, `:1393-1413`): the
+            // zombie-bank critter voices.
+            id @ (14 | 26 | 29 | 30 | 31 | 32 | 33 | 44 | 45 | 46 | 65 | 67 | 68 | 69) => {
+                if sound::play_sound(u32::from(id), x, y, self.listener, 1.0).is_none() {
+                    return None;
+                }
+                let voice = crate::ambient_sound::critter_legacy_voice(
+                    u32::from(id),
+                    style as u32,
+                    &mut |lo, hi| rng.next_range(lo, hi),
+                    &|slot| self.zombie_playing(slot),
+                )?;
+                return self.net_critter_voice(voice, x, y, volume, pitch);
+            }
+            // Case 36 (`:1320-1335`): the dash roar (Style is the slot).
+            36 => return self.play_dash_roar_scaled(style, x, y, volume, pitch),
+            // Case 38 (`:1348-1361`): slot Next(5), pitch Next(-40,41)*0.002,
+            // starGame x0.15, overwrite without a Stop.
+            38 => {
+                if sound::play_sound(38, x, y, self.listener, 1.0).is_none() {
+                    return None;
+                }
+                let (slot, tweak, cp) =
+                    sound::coin_pickup_case38(self.star_game, &mut |lo, hi| rng.next_range(lo, hi));
+                let cue = match slot {
+                    0 => "Coin_0",
+                    1 => "Coin_1",
+                    2 => "Coin_2",
+                    3 => "Coin_3",
+                    _ => "Coin_4",
+                };
+                self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let sink =
+                    self.emit(cue, x, y, tweak * volume, (cp + pitch).clamp(-1.0, 1.0));
+                let idx = slot as usize % 5;
+                if let Some(old) = self.coin_slots[idx].take() {
+                    old.detach();
+                }
+                self.coin_slots[idx] = sink;
+                return Some(cue);
+            }
+            // Case 39 (`:1362-1369`): Drip[style], x0.5, Next(-30,31) pitch.
+            39 => {
+                if sound::play_sound(39, x, y, self.listener, 1.0).is_none() {
+                    return None;
+                }
+                if !(0..3).contains(&style) {
+                    return None;
+                }
+                let cp = rng.next_range(-30, 31) as f32 * 0.01;
+                let cue = match style {
+                    0 => "Drip_0",
+                    1 => "Drip_1",
+                    _ => "Drip_2",
+                };
+                self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let sink =
+                    self.emit(cue, x, y, 0.5 * volume, (cp + pitch).clamp(-1.0, 1.0));
+                let idx = style as usize;
+                if let Some(old) = self.drip_slots[idx].take() {
+                    old.detach();
+                }
+                self.drip_slots[idx] = sink;
+                return Some(cue);
+            }
+            // Cases 63/64 (`:480-502`): Research[Next(1,4)] / Research_0.
+            63 | 64 => {
+                if sound::play_sound(u32::from(def.sound_id), x, y, self.listener, 1.0).is_none() {
+                    return None;
+                }
+                let slot = if def.sound_id == 63 {
+                    rng.next_range(1, 4) as usize
+                } else {
+                    0
+                };
+                let cue = match slot {
+                    0 => "Research_0",
+                    1 => "Research_1",
+                    2 => "Research_2",
+                    _ => "Research_3",
+                };
+                self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let sink = self.emit(cue, x, y, volume, pitch.clamp(-1.0, 1.0));
+                if let Some(old) = self.research_slots[slot].take() {
+                    old.stop();
+                }
+                self.research_slots[slot] = sink;
+                return Some(cue);
+            }
+            // Case 66 (`:1187-1206`): the three-slot zombie moan pool.
+            66 => {
+                if sound::play_sound(66, x, y, self.listener, 1.0).is_none() {
+                    return None;
+                }
+                let slot = rng.next_range(121, 124) as usize;
+                if self.zombie_playing(121)
+                    || self.zombie_playing(122)
+                    || self.zombie_playing(123)
+                {
+                    return None;
+                }
+                let cue = match slot {
+                    121 => "Zombie_121",
+                    122 => "Zombie_122",
+                    _ => "Zombie_123",
+                };
+                let cp = rng.next_range(-15, 16) as f32 * 0.01;
+                self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if let Some(sink) = self.emit(cue, x, y, 0.45 * volume, (cp + pitch).clamp(-1.0, 1.0))
+                {
+                    if let Some(old) = self.zombie_slots.insert(slot, sink) {
+                        old.detach();
+                    }
+                }
+                return Some(cue);
+            }
             _ => {}
         }
-        // The remaining families (the 0/13/21/… one-shots, the 42 trackables):
-        // the structural resolve, unchanged from the draw-free peer.
+        // The remaining families (43, 34/35, 41, 42's trackable resolve and
+        // the unported item-bank ids): the structural resolve, unchanged from
+        // the draw-free peer. Case 42 itself has no case draws/tweak, so the
+        // style-resolved trackable cue is exact.
         let cue = net_sound_cue(def, style)?;
         if sound::play_sound(u32::from(def.sound_id), x, y, self.listener, volume).is_none() {
             return None;
@@ -5370,6 +5665,56 @@ impl Audio {
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.emit_once(cue, x, y, volume, pitch);
         Some(cue)
+    }
+
+    /// AUDIT-4 c3952/c3953 — the scaled/pitched peer of [`Audio::play_critter`]
+    /// for the 132 `PlayLegacySound` path: the case multiplier rides
+    /// `volume_scale` and the case pitch rides `pitch_offset`
+    /// (`LegacySoundPlayer.cs:1421-1422`).
+    fn net_critter_voice(
+        &mut self,
+        voice: crate::ambient_sound::CritterVoice,
+        x: f32,
+        y: f32,
+        volume_scale: f32,
+        pitch_offset: f32,
+    ) -> Option<&'static str> {
+        self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let Some(prepared) = self.prepare_typed(
+            voice.asset,
+            voice.legacy_type,
+            x,
+            y,
+            voice.volume_mult * volume_scale,
+            (voice.pitch + pitch_offset).clamp(-1.0, 1.0),
+        ) else {
+            return Some(voice.asset);
+        };
+        let Some(handle) = &self.handle else {
+            return Some(voice.asset);
+        };
+        let Ok(sink) = rodio::Sink::try_new(handle) else {
+            return Some(voice.asset);
+        };
+        let (left, right) = sound::pan_gains(prepared.pan);
+        let buf = rodio::buffer::SamplesBuffer::new(
+            prepared.channels,
+            prepared.rate,
+            prepared.samples,
+        )
+        .convert_samples::<f32>();
+        sink.append(Panned {
+            inner: buf,
+            channels: prepared.channels,
+            left: prepared.volume * left,
+            right: prepared.volume * right,
+            channel: 0,
+            pending: None,
+        });
+        if let Some(old) = self.zombie_slots.insert(voice.slot, sink) {
+            old.detach();
+        }
+        Some(voice.asset)
     }
 
     /// S1-E-21h d77 — the `volumeScale`-carrying peer of
@@ -5549,6 +5894,10 @@ impl Audio {
         y: f32,
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
+        // AUDIT-4 c3959-c3965 — `Projectile.cs:18225` casts `(int)X, (int)Y`
+        // before the int overload, so the gate and emit read truncated pixels.
+        let x = x.trunc();
+        let y = y.trunc();
         if sound::play_sound(37, x, y, self.listener, 1.0).is_none() {
             return None;
         }
@@ -5556,7 +5905,15 @@ impl Audio {
             sound::star_chime_case37(style, self.star_game, &mut |lo, hi| rng.next_range(lo, hi));
         let cue = if slot == 57 { "Item_57" } else { "Item_58" };
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.emit_once(cue, x, y, tweak, pitch.clamp(-1.0, 1.0));
+        // AUDIT-4 c3966 — `LegacySoundPlayer.cs:1341` stores the fresh instance
+        // in the shared `SoundInstanceItem[57/58]` slot without a Stop.
+        let sink = self.emit(cue, x, y, tweak, pitch.clamp(-1.0, 1.0));
+        if let Some(old) = self.item_slots.remove(&(slot as usize)) {
+            old.detach();
+        }
+        if let Some(sink) = sink {
+            self.item_slots.insert(slot as usize, sink);
+        }
         Some(cue)
     }
 
@@ -5613,6 +5970,10 @@ impl Audio {
         volume_scale: f32,
         pitch_offset: f32,
     ) -> Option<&'static str> {
+        // AUDIT-4 c3960/c3962 — `Projectile.cs:26219` casts `(int)position.X/Y`
+        // before the int overload; truncate before the gate.
+        let x = x.trunc();
+        let y = y.trunc();
         if sound::play_sound(13, x, y, self.listener, volume_scale).is_none() {
             return None;
         }
@@ -5644,6 +6005,10 @@ impl Audio {
         pitch_offset: f32,
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
+        // AUDIT-4 c3960 — C# truncates the Vector2 at the call sites; the
+        // gate reads the truncated pixels.
+        let x = x.trunc();
+        let y = y.trunc();
         if sound::play_sound(6, x, y, self.listener, volume_scale).is_none() {
             return None;
         }
@@ -5675,6 +6040,9 @@ impl Audio {
         y: f32,
         pitch_roll: i32,
     ) -> Option<&'static str> {
+        // AUDIT-4 c3968 — the int overload receives `(int)position.X/Y`.
+        let x = x.trunc();
+        let y = y.trunc();
         if sound::play_sound(6, x, y, self.listener, 1.0).is_none() {
             return None;
         }
@@ -5714,6 +6082,10 @@ impl Audio {
         y: f32,
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
+        // AUDIT-4 c3960 — the C# overloads cast `(int)position.X/Y`; truncate
+        // before the routed case gates.
+        let x = x.trunc();
+        let y = y.trunc();
         match id {
             // Case 13 (`:783-792`): gate first, no draws, the scaled peer.
             13 => self.shatter_play(x, y, 1.0, 0.0),
@@ -5746,6 +6118,10 @@ impl Audio {
         y: f32,
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
+        // AUDIT-4 c3960 — the mount C# sites pass ints; truncate anyway so the
+        // gate reads integer pixels.
+        let x = x.trunc();
+        let y = y.trunc();
         if sound::play_sound(37, x, y, self.listener, 1.0).is_none() {
             return None;
         }
@@ -5753,7 +6129,15 @@ impl Audio {
             sound::meowcart_case37(style, self.star_game, &mut |lo, hi| rng.next_range(lo, hi));
         let cue = if slot == 57 { "Item_57" } else { "Item_58" };
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.emit_once(cue, x, y, volume, pitch.clamp(-1.0, 1.0));
+        // AUDIT-4 c3966 — the shared `SoundInstanceItem[57/58]` slot write
+        // (`LegacySoundPlayer.cs:1341`, no Stop: the old occupant plays out).
+        let sink = self.emit(cue, x, y, volume, pitch.clamp(-1.0, 1.0));
+        if let Some(old) = self.item_slots.remove(&(slot as usize)) {
+            old.detach();
+        }
+        if let Some(sink) = sink {
+            self.item_slots.insert(slot as usize, sink);
+        }
         Some(cue)
     }
 
@@ -5779,6 +6163,9 @@ impl Audio {
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
         let id = if open { 8 } else { 9 };
+        // AUDIT-4 c3960 — truncate before the attenuation gate.
+        let x = x.trunc();
+        let y = y.trunc();
         // The attenuation gate first — the int overload draws nothing
         // before the switch (`LegacySoundPlayer.cs:369-436`).
         if sound::play_sound(id, x, y, self.listener, 1.0).is_none() {
@@ -5821,6 +6208,9 @@ impl Audio {
         y: f32,
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
+        // AUDIT-4 c3968 — `PlaySound(28, x, y, 0)` takes ints; truncate.
+        let x = x.trunc();
+        let y = y.trunc();
         // The attenuation gate first (`LegacySoundPlayer.cs:369-436`).
         if sound::play_sound(28, x, y, self.listener, 1.0).is_none() {
             return None;
@@ -5881,6 +6271,8 @@ impl Audio {
         }
         // The attenuation gate (`LegacySoundPlayer.cs:369-436`) — the
         // positioned Unlock rides the distance walk, the rest are 2D.
+        let x = x.trunc();
+        let y = y.trunc();
         if sound::play_sound(sound_type(name), x, y, self.listener, 1.0).is_none() {
             return None;
         }
@@ -5924,6 +6316,9 @@ impl Audio {
         y: f32,
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
+        // AUDIT-4 c3968 — the int overload receives ints; truncate.
+        let x = x.trunc();
+        let y = y.trunc();
         if sound::play_sound(7, x, y, self.listener, 1.0).is_none() {
             return None;
         }
@@ -5966,6 +6361,9 @@ impl Audio {
         pitch_offset: f32,
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
+        // AUDIT-4 c3968 — the int overload receives ints; truncate.
+        let x = x.trunc();
+        let y = y.trunc();
         if sound::play_sound(21, x, y, self.listener, volume_scale).is_none() {
             return None;
         }
@@ -12955,6 +13353,15 @@ mod tests_module_scope {
         assert_eq!(rng.peek(), peek, "play_proj_sound (id 4) truncates");
         assert_eq!(audio.play_zombie_case66(-1500.4, 0.0, &mut rng), None);
         assert_eq!(rng.peek(), peek, "play_zombie_case66 truncates");
+        // AUDIT-4 c3959-c3965 — the star chime / shatter / mount / door
+        // façades truncate their f32 coordinates before the gate.
+        assert_eq!(audio.play_star_chime(6, -1500.4, 0.0, &mut rng), None);
+        assert_eq!(rng.peek(), peek, "play_star_chime truncates");
+        assert_eq!(audio.play_shatter_sound(-1500.4, 0.0, 35.0), None);
+        assert_eq!(audio.play_meowcart_sound(3, -1500.4, 0.0, &mut rng), None);
+        assert_eq!(rng.peek(), peek, "play_meowcart_sound truncates");
+        assert_eq!(audio.play_door_sound(true, -1500.4, 0.0, &mut rng), None);
+        assert_eq!(rng.peek(), peek, "play_door_sound truncates");
         // AUDIT-4 c3912-c3920 — the case-41 cry and case-39 drip truncate too.
         assert_eq!(
             audio.play_moonlord_cry(-1500.4, 0.0, (0.0, 0.0), &mut rng),
@@ -13468,6 +13875,107 @@ mod tests_module_scope {
             None
         );
         assert_eq!(rng.peek(), peek, "the muted case-37 play is draw-free");
+    }
+
+    /// AUDIT-4 c3952/c3953 — the 132 `PlayLegacySound` path routes the rest of
+    /// the `LegacySoundPlayer` switch through the per-case bodies: case 7
+    /// (`:717-727`) Next(-10,11), case 14 (`:793-824`) Next(3), case 38
+    /// (`:1348-1361`) Next(5) + Next(-40,41) with the grade volume/pitch.
+    #[test]
+    fn a4_net_legacy_sound_routes_remaining_zombie_grab_coin_cases() {
+        use tr_core::unified_random::UnifiedRandom;
+        let def = |sound_id: u8, style: i32| crate::soundid::SoundStyleDef {
+            name: "net132_test",
+            sound_id,
+            style,
+            variations: 1,
+            volume: 1.0,
+            pitch_variance: 0.0,
+            sound_type: 0,
+            trackable: None,
+            max_instances: 0,
+        };
+        // Case 7: one Next(-10,11) pitch, Grab at volumeScale + pitchOffset.
+        {
+            let mut audio = Audio::new(None);
+            let mut rng = UnifiedRandom::new(7);
+            let mut witness = UnifiedRandom::new(7);
+            let p = witness.next_range(-10, 11) as f32 * 0.01;
+            assert_eq!(
+                audio.play_net_legacy_sound_with_rng(
+                    &def(7, 1),
+                    0.0,
+                    0.0,
+                    Some(1),
+                    Some(0.5),
+                    Some(0.1),
+                    &mut rng
+                ),
+                Some("Grab")
+            );
+            assert_eq!(rng.peek(), witness.peek(), "case 7: one Next(-10,11)");
+            let (name, volume, pitch) = last_emit().expect("case 7 emits");
+            assert_eq!(name, "Grab");
+            assert!((volume - 0.5).abs() < 1e-6, "volumeScale 0.5");
+            assert!((pitch - (p + 0.1).clamp(-1.0, 1.0)).abs() < 1e-6);
+        }
+        // Case 14: default arm Next(3) slot draw, no pitch draw, x0.4.
+        {
+            let mut audio = Audio::new(None);
+            let mut rng = UnifiedRandom::new(7);
+            let mut witness = UnifiedRandom::new(7);
+            let slot = witness.next_range(0, 3) as usize;
+            let want = crate::ambient_sound::CritterVoice {
+                slot,
+                asset: match slot {
+                    0 => "Zombie_0",
+                    1 => "Zombie_1",
+                    _ => "Zombie_2",
+                },
+                volume_mult: 0.4,
+                pitch: 0.0,
+                legacy_type: 14,
+            };
+            assert_eq!(
+                audio.play_net_legacy_sound_with_rng(
+                    &def(14, 1),
+                    0.0,
+                    0.0,
+                    Some(1),
+                    Some(0.5),
+                    Some(0.1),
+                    &mut rng
+                ),
+                Some(want.asset)
+            );
+            assert_eq!(rng.peek(), witness.peek(), "case 14: one Next(3) slot draw");
+        }
+        // Case 38: Next(5) slot then Next(-40,41) pitch, no starGame cut.
+        {
+            let mut audio = Audio::new(None);
+            let mut rng = UnifiedRandom::new(7);
+            let mut witness = UnifiedRandom::new(7);
+            let slot = witness.next_range(0, 5);
+            let p = witness.next_range(-40, 41) as f32 * 0.002;
+            let want = format!("Coin_{slot}");
+            assert_eq!(
+                audio.play_net_legacy_sound_with_rng(
+                    &def(38, 1),
+                    0.0,
+                    0.0,
+                    Some(1),
+                    Some(0.5),
+                    Some(0.1),
+                    &mut rng
+                ),
+                Some(want.as_str())
+            );
+            assert_eq!(rng.peek(), witness.peek(), "case 38: slot then pitch");
+            let (name, volume, pitch) = last_emit().expect("case 38 emits");
+            assert_eq!(name, want);
+            assert!((volume - 0.5).abs() < 1e-6, "volumeScale 0.5");
+            assert!((pitch - (p + 0.1).clamp(-1.0, 1.0)).abs() < 1e-6);
+        }
     }
 
     /// AUDIT-3 c0455 — case 12 (`Menu_Tick`, `LegacySoundPlayer.cs:770-782`)

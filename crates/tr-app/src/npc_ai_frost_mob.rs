@@ -782,14 +782,14 @@ fn retarget_state(
 /// when the kind is claimed (the caller routes only the wired kinds).
 ///
 /// RNG census (preserved from the module witnesses): Flocko draws
-/// NOTHING (`NPC.cs:33971-34018` has no `Main.rand`); the mimic draws
-/// NOTHING (`:25538-25630`); the walkers draw NOTHING (`:57403-57740`);
-/// the copter draws exactly SIX on the firing tick (`:33960-33967`,
+/// NOTHING (`NPC.cs:34329-34376` has no `Main.rand`); the mimic draws
+/// NOTHING (`:25708-25800`); the walkers draw NOTHING (`:56496-58418`);
+/// the copter draws exactly SIX on the firing tick (`:34312-34325`,
 /// `Next(-35,36)` ×2 → `Next(-20,21)` ×2 → `Next(-20,21)` ×2) and zero
 /// otherwise; the archer draws exactly TWO per fire/entry site
 /// (`npc_ai_frost_mob_b.rs`'s header census). The transform
-/// (`:57031-57034` → `Transform(349)`) draws NOTHING: `TransformVisuals`
-/// (`NPC.cs:80963-81033`) has no 348→349 arm, `SetDefaults` is rand-free
+/// (`:57707-57710` → `Transform(349)`) draws NOTHING: `TransformVisuals`
+/// (`NPC.cs:81943-82013`) has no 348→349 arm, `SetDefaults` is rand-free
 /// and `TargetClosest` is the deterministic Manhattan scan.
 pub(crate) fn frost_mob_step(
     npc: &mut Npc,
@@ -809,15 +809,16 @@ pub(crate) fn frost_mob_step(
     let mut s = state_from_npc(npc);
     let target = frost_target(player);
     match kind {
-        // aiStyle 63 (`NPC.cs:33971-34018`): TargetClosest at `:33973`,
+        // aiStyle 63 (`NPC.cs:34329-34376`): TargetClosest at `:34331`,
         // then the pure machine; noGravity + noTileCollide
-        // (`SetDefaults :13483-13484`) → the raw integration.
+        // (`SetDefaults :13523-13524`) → the `NPC.UpdateNPC` noTileCollide
+        // tail (`:91712-91715` X dead-band, `:91735-91742` oldPosition latch
+        // + `position += velocity` + WetCollision strip).
         FrostMobKind::Flocko => {
             retarget_state(npc, world, player, &mut s, 63);
             flocko_ai(&mut s, &target, world.day_time);
             state_to_npc(npc, &s);
-            npc.x += npc.vx;
-            npc.y += npc.vy;
+            npc.integrate_no_tile_collide(world);
         }
         // aiStyle 62 (`NPC.cs:33922-33969`): TargetClosest at `:33924`;
         // the six shot draws ride `rng` in the C# order; the shot request
@@ -838,8 +839,9 @@ pub(crate) fn frost_mob_step(
                     shot.damage,
                 ));
             }
-            npc.x += npc.vx;
-            npc.y += npc.vy;
+            // 347 has noTileCollide + noGravity (`:13452-13453`) → the shared
+            // noTileCollide tail (`NPC.cs:91712-91715`, `:91735-91742`).
+            npc.integrate_no_tile_collide(world);
         }
         // aiStyle 25 (`NPC.cs:25538-25630`): the retarget sites ride the
         // callback at their C# positions; the mimic is a grounded walker
@@ -873,33 +875,68 @@ pub(crate) fn frost_mob_step(
             );
         }
         // aiStyle 3 (the Nutcracker twins): the transform gate FIRST
-        // (`NPC.cs:57031-57034`, ahead of the velocity ladder), then
-        // TargetClosest under the discouraged gate (`:57336`/`:57369`,
+        // (`NPC.cs:57707-57710`, ahead of the velocity ladder), then
+        // TargetClosest under the discouraged gate (`:58014`/`:58047`,
         // `DespawnEncouragement_AIStyle3_Fighters_NotDiscouraged`
-        // `:60300-60330` — the frost terms: day-above-surface discourages
+        // `:60995-61025` — the frost terms: day-above-surface discourages
         // every type except the snowMoon-gated 343/350, neither of which
-        // is here), then the per-type velocity arm, then the movement
-        // tail. The shared stuck/jump core stays S1-D-3p's scope — the
-        // port's collision jump (-6.0) is its documented stand-in.
+        // is here), then the per-type velocity arm (`:58081-58118` 349,
+        // `:58232+` the cap-2 group), then the movement tail. The shared
+        // stuck/jump core stays S1-D-3p's scope — the port's collision
+        // jump (-6.0) is its documented stand-in; the stuck counter
+        // `ai[3]` block (`:57797-57827`) is ported below.
         FrostMobKind::Nutcracker | FrostMobKind::NutcrackerSpinning => {
-            // `:57031-57034` — the 55% transform (netMode != 1 always).
+            // `:57707-57710` — the 55% transform (netMode != 1 always).
             if let Some(new_type) = nutcracker_transform(kind, npc.hp, npc.max_hp) {
                 transform_nutcracker(npc, world, player, new_type);
                 // Transform re-rolled the kind; re-read the kind + state.
                 kind = wired_kind(npc.kind).expect("the transform stays in the wired set");
                 s = state_from_npc(npc);
             }
+            // `:57797-57827` — the AI_003 stuck counter (`num58` = 60 for
+            // 348/349, `:57711`; flag8=false but not read in the block,
+            // flag9=false (not 425/471), flag10=true (348/349 not in the
+            // `:57760-57796` switch)). It reads the pre-velocity-arm
+            // velocity and the previous tick's `oldPosition`.
+            {
+                let flag7 = s.vy == 0.0
+                    && ((s.vx > 0.0 && s.direction < 0) || (s.vx < 0.0 && s.direction > 0));
+                if s.x == npc.old_x || s.ai[3] >= 60.0 || flag7 {
+                    s.ai[3] += 1.0;
+                } else if (s.vx.abs() as f64) > 0.9 && s.ai[3] > 0.0 {
+                    s.ai[3] -= 1.0;
+                }
+                if s.ai[3] > 600.0 {
+                    s.ai[3] = 0.0; // `num58 * 10` (`:57811-57814`)
+                }
+                if npc.just_hit {
+                    s.ai[3] = 0.0;
+                }
+                if s.ai[3] == 60.0 {
+                    npc.net_update = true; // `:57819-57822`
+                }
+                // `Main.player[target].Hitbox.Intersects(Hitbox)` — the
+                // int-truncated rects (`Entity.cs:171-176`).
+                let (nw, nh) = npc.size();
+                let (ix, iy, iw, ih) = (s.x as i32, s.y as i32, nw as i32, nh as i32);
+                let (px, py, pw, ph) = (
+                    player.x as i32,
+                    player.y as i32,
+                    player.width as i32,
+                    player.height as i32,
+                );
+                if ix < px + pw && px < ix + iw && iy < py + ph && py < iy + ih {
+                    s.ai[3] = 0.0; // `:57823-57826`
+                }
+            }
             let discouraged = ai3_discouraged(npc, world);
-            // `:57336` — the stuck gate wraps the re-target: the condition
-            // is `ai[3] < num57` (60 for 348/349, `:57035`) AND the
-            // NotDiscouraged chain. The stuck-counter increment core stays
-            // S1-D-3p's scope, so `ai[3]` is 0 here today and the term
-            // passes; the term is carried so a later core wiring cannot
-            // silently re-target while stuck.
+            // `:58014` — the stuck gate wraps the re-target: the condition
+            // is `ai[3] < num58` (60 for 348/349, `:57711`) AND the
+            // NotDiscouraged chain.
             if s.ai[3] < 60.0 && !discouraged {
                 retarget_state(npc, world, player, &mut s, 3);
             } else {
-                // `:57375-57379` — the day-above-surface despawn nudge,
+                // `:58055-58058` — the day-above-surface despawn nudge,
                 // gated on `Main.IsItDay()` (false on a remix world,
                 // `Main.cs:64539-64546`).
                 if world.day_time
@@ -956,7 +993,7 @@ pub(crate) fn frost_mob_step(
 }
 
 /// `DespawnEncouragement_AIStyle3_Fighters_NotDiscouraged`
-/// (`NPC.cs:60300-60330`) resolved to the frost walker terms: the gate
+/// (`NPC.cs:60995-61025`) resolved to the frost walker terms: the gate
 /// is FALSE (discouraged) only on a non-eclipse, non-remix day above the
 /// surface for a non-statue NPC whose target is outside the graveyard;
 /// the snowMoon exemption covers 343/350 only (neither rides this arm),
@@ -979,39 +1016,50 @@ fn ai3_discouraged(npc: &Npc, world: &World) -> bool {
         && !npc.target_zone_graveyard
 }
 
-/// The Nutcracker's `Transform(349)` (`NPC.cs:57031-57034` →
-/// `Transform` `:81084-81145`): the stats re-roll to the spinning twin
-/// (the same 28×76 box / 1800 lifeMax, `SetDefaults :13430-13443`), the
+/// The Nutcracker's `Transform(349)` (`NPC.cs:57707-57710` →
+/// `Transform` `:82064-82125`): the stats re-roll to the spinning twin
+/// (the same 28×76 box / 1800 lifeMax, `SetDefaults :13456-13482`), the
 /// hp fraction preserved (`life = num * lifeMax / num2`, floored at 1),
-/// the ai[] slots zeroed (the call's default ai0..ai3 = 0), and the
-/// `TargetClosest()` re-pick. `Transform`/`SetDefaults` reset
-/// `frameCounter` (`:8529`) but never the `frame` source rect (the C#
-/// `frame` is a `Rectangle`; `:81084-81145` has no frame write). The C#'s
-/// `position.Y += height` / `-= height` reposition pair is a no-op for
-/// the equal-height twins; `TransformVisuals` has no 348→349 arm
-/// (`:80963-81033`) so it draws NOTHING. `value == 0` stays 0 (the
-/// `flag` guard) — both twins carry value 1500, so the guard never
-/// fires here.
+/// the SetDefaults state resets (`justHit` `:8546`, rotation `:8563`,
+/// alpha `:8565`, collide flags `:8567-8568`, `frameCounter` `:8569`,
+/// `timeLeft = activeTime` `:8582`), the ai[] slots zeroed (the call's
+/// default ai0..ai3 = 0), and the `TargetClosest()` re-pick.
+/// `SetDefaults` never rewrites the `frame` source rect (the C# `frame`
+/// is a `Rectangle`; `:82064-82125` has no frame write) and never clears
+/// the buff slots (only the flag booleans `:8530-8546`, which the port
+/// derives from the slots). The C#'s `position.Y += height` / `-= height`
+/// reposition pair is a no-op for the equal-height twins; `TransformVisuals`
+/// (`:81943-82030`) has no 348→349 arm so it draws NOTHING. `value == 0`
+/// stays 0 (the `flag` guard) — both twins carry value 1500, so the guard
+/// never fires here.
 fn transform_nutcracker(npc: &mut Npc, world: &World, player: &Player, new_type: u16) {
     debug_assert_eq!(new_type, 349);
     let old_life = npc.hp;
     let old_max = npc.max_hp;
     npc.kind = NpcKind::NutcrackerSpinning;
     npc.max_hp = NpcKind::NutcrackerSpinning.max_hp();
-    // `:81105-81109` — the hp fraction, floored at 1.
+    // `:82086-82090` — the hp fraction, floored at 1.
     let mut life = old_life * npc.max_hp / old_max.max(1);
     if life <= 0 {
         life = 1;
     }
     npc.hp = life;
-    // `:81110-81113` — the ai[] slots reset to the call's defaults (0).
+    // `:82091-82094` — the ai[] slots reset to the call's defaults (0).
     npc.ai = [0.0; 4];
-    // `SetDefaults`' `frameCounter` reset (`:8529`) plus the ai[]/localAI[]
-    // zeroing (`:8564-8571`); the knockBackResist row changes 0.4 → 0.1
-    // (`:13426`/`:13440`) — the kind table reads it live.
+    // `SetDefaults`' resets: `justHit` (`:8546`), `rotation` (`:8563`),
+    // `alpha` (`:8565`), collide flags (`:8567-8568`), `frameCounter`
+    // (`:8569`), ai[]/localAI[] (`:8604-8611`), and `timeLeft = activeTime`
+    // (`:8582`, 750). The knockBackResist row changes 0.4 → 0.1
+    // (`:13466`/`:13480`) — the kind table reads it live.
     npc.local_ai = [0.0; 4];
     npc.frame_counter = 0.0;
-    // `:81101` — TargetClosest() after the re-roll.
+    npc.just_hit = false;
+    npc.rotation = 0.0;
+    npc.alpha = 0;
+    npc.collide_x = false;
+    npc.collide_y = false;
+    npc.despawn_timer = Npc::ACTIVE_TIME;
+    // `:82081` — TargetClosest() after the re-roll.
     let cand = session_candidate(player);
     target_closest(npc, world, &[cand], true, 3, 0);
 }
@@ -1048,15 +1096,13 @@ fn archer_step(npc: &mut Npc, world: &World, player: &mut Player, rng: &mut Unif
     };
     // The target seam: the C# `TargetClosest()` at `:59897` runs every
     // stopped tick (the callback below); the entry gates read the
-    // resolved slot's dead/stealth/itemAnimation. `Player.stealth`
-    // defaults 1f in C# (`Player.cs:1562`) and only the shroomite armour
-    // drives it toward 0; the port's field is unwritten (starts 0, the
-    // shroomite system unported), so the seam maps the C# default 1f
-    // while `shroomite_stealth` is off — otherwise the `:59641` refusal
-    // (`stealth == 0 && itemAnimation == 0`) would refuse a stationary
-    // port player forever. The gate itself is carried verbatim, not
-    // folded (ANALYSIS "The Frost Moon MOB wiring").
-    let stealth = if player.shroomite_stealth { player.stealth } else { 1.0 };
+    // resolved slot's dead/stealth/itemAnimation. `Player.stealth` is the
+    // live ported field (defaults 1f, `player.rs:6454`; `update_stealth`
+    // drives it to 0 for the Shroomite set, the Vortex set and the Psycho
+    // Knife), so it is read directly as in C# (`:60333-60336`: the
+    // `stealth == 0 && itemAnimation == 0` refusal). The gate itself is
+    // carried verbatim, not folded (ANALYSIS "The Frost Moon MOB wiring").
+    let stealth = player.stealth;
     let target = FrostArcherTarget {
         x: player.x,
         y: player.y,
@@ -1066,9 +1112,10 @@ fn archer_step(npc: &mut Npc, world: &World, player: &mut Player, rng: &mut Unif
         stealth,
         // `Player.itemAnimation` is a TICK count; `swing_anim` holds the
         // same raw counter in seconds (`player.rs`'s field doc), so scale
-        // back to ticks. The raw seconds cast read 0 for every swing
-        // shorter than a second, i.e. most of them.
-        item_animation: (player.frame_inputs.swing_anim * 60.0) as i32,
+        // back to ticks with the same `.round()` the other conversions use
+        // (`player.rs:19672-19673`); the truncating cast read one tick low
+        // (or 0 while still swinging).
+        item_animation: (player.frame_inputs.swing_anim * 60.0).round() as i32,
     };
     let tick = ArcherTick {
         // `NPC.justHit` (`:59091`) is the ONE-TICK strike flag; `hurt_cd`
@@ -1498,7 +1545,7 @@ mod tests {
         assert_eq!(ax, -1.0 + 0.07);
     }
 
-    /// `:57031-57034` — the 55% transform gate (the `(double)` compare).
+    /// `:57707-57710` — the 55% transform gate (the `(double)` compare).
     #[test]
     fn nutcracker_transforms_at_55_percent() {
         assert_eq!(
@@ -1822,9 +1869,10 @@ mod tests {
         }
     }
 
-    /// The Nutcracker's 55% transform through the seam (`NPC.cs:57031-57034`
-    /// → `Transform(349)` `:81084-81141`): the kind swaps, the hp fraction
-    /// is preserved, the ai[] slots zero, and the transform draws NOTHING.
+    /// The Nutcracker's 55% transform through the seam (`NPC.cs:57707-57710`
+    /// → `Transform(349)` `:82064-82086`): the kind swaps, the hp fraction
+    /// is preserved, the SetDefaults resets apply (`:8546`/`:8563`/`:8565`/
+    /// `:8582`), ai[] zeroes, and the transform draws NOTHING.
     #[test]
     fn s1_d_3_w6_nutcracker_transforms_at_55_percent_through_the_seam() {
         let w = wired_world();
@@ -1832,12 +1880,24 @@ mod tests {
         let mut n = wired_npc(NpcKind::Nutcracker, 60.0, 90.0);
         n.hp = 990; // 990 <= 1800 * 0.55 = 990 → the gate fires
         n.ai = [7.0, 7.0, 7.0, 7.0];
+        n.just_hit = true;
+        n.rotation = 1.25;
+        n.alpha = 40;
+        n.despawn_timer = 5;
         let mut rng = UnifiedRandom::new(3);
         let mut probe = UnifiedRandom::new(3);
         frost_mob_step(&mut n, &w, &mut p, &mut rng);
         assert_eq!(n.kind, NpcKind::NutcrackerSpinning, "Transform(349)");
         assert_eq!(n.hp, 990, "the hp fraction preserves (1800/1800)");
-        assert_eq!(n.ai, [0.0; 4], "the ai[] slots reset (`:81110-81113`)");
+        // `SetDefaults` resets inside Transform (`:8546`/`:8563`/`:8565`/`:8582`)
+        assert!(!n.just_hit);
+        assert_eq!(n.rotation, 0.0);
+        assert_eq!(n.alpha, 0);
+        assert_eq!(n.despawn_timer, Npc::ACTIVE_TIME, "timeLeft = activeTime (`:8582`)");
+        // ai[0..3] zeroed by Transform (`:82091-82094`); ai[3] then takes one
+        // stuck-counter tick (`:57803-57805`: position.X == oldPosition.X) and
+        // `justHit` was already cleared by SetDefaults.
+        assert_eq!(n.ai, [0.0, 0.0, 0.0, 1.0], "ai[] reset + stuck counter (`:57797-57827`)");
         for _ in 0..8 {
             assert_eq!(rng.next(), probe.next(), "the transform draws nothing");
         }

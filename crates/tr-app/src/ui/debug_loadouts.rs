@@ -84,8 +84,8 @@ pub fn visible_loadouts(entries: &[LoadoutEntry], search: &str) -> Vec<usize> {
         .collect();
     // `UIList.UpdateOrder` sorts `_items` with `UIDebugLoadoutItem.CompareTo`
     // (`Name.CompareTo`, `UIList.cs:147-163`, `UIDebugLoadoutItem.cs:26-29`);
-    // the shared element-port comparator carries the port's documented
-    // ordinal-collation deviation (`ui::debug_items::loadout_compare`).
+    // `ui::debug_items::loadout_compare` matches its culture order
+    // (case-insensitive primary, lowercase-first case tie-break).
     rows.sort_by(|&a, &b| {
         super::debug_items::loadout_compare(&entries[a].name, &entries[b].name)
     });
@@ -116,6 +116,27 @@ pub fn content_height(rows: usize) -> f32 {
         1 => ROW_H,
         n => n as f32 * ROW_PITCH,
     }
+}
+
+/// The row indices whose shifted rects intersect the list rect
+/// (`UIInnerList.DrawChildren`, `UIList.cs:21-34`: every row whose AABB
+/// collides with the list is drawn and clipped by `OverflowHidden`). A fixed
+/// slot count skipped the partially visible bottom row whenever
+/// `scroll % 75 > 39`.
+pub fn visible_row_slots(list: &[f32; 4], scroll: f32, rows: usize) -> std::ops::Range<usize> {
+    let first = (scroll / ROW_PITCH).floor().max(0.0) as usize;
+    let mut end = first;
+    let bottom = list[1] + list[3];
+    while end < rows && list[1] + end as f32 * ROW_PITCH - scroll < bottom {
+        end += 1;
+    }
+    first..end
+}
+
+/// `UIElement.GetElementAt` (`UIElement.cs:333-348,360-363`) descends into a
+/// row only when every ancestor (the `UIList` included) contains the pointer.
+pub fn row_hovered(list: &[f32; 4], shifted: &[f32; 4], mouse: Vec2) -> bool {
+    in_rect(mouse, *list) && in_rect(mouse, *shifted)
 }
 
 /// The four `PositionItems` groups (`UIDebugLoadoutItem.cs:88-91`):
@@ -359,13 +380,18 @@ pub fn draw_screen(
     let rows = visible_loadouts(entries, search);
     let list = list_rect(&panel);
     r.push_clip(list);
-    let first = (scroll / ROW_PITCH).floor().max(0.0) as usize;
-    let count = ((list[3] + LIST_PADDING) / ROW_PITCH).floor().max(1.0) as usize;
-    for slot in 0..=count {
-        let Some(&row) = rows.get(first + slot) else { break };
-        let rect = row_rect(&list, first + slot);
+    for index in visible_row_slots(&list, scroll, rows.len()) {
+        let row = rows[index];
+        let rect = row_rect(&list, index);
         let shifted = [rect[0], rect[1] - scroll, rect[2], rect[3]];
-        draw_row(r, lookups, shifted, &entries[row], in_rect(mouse, shifted), pulse);
+        draw_row(
+            r,
+            lookups,
+            shifted,
+            &entries[row],
+            row_hovered(&list, &shifted, mouse),
+            pulse,
+        );
     }
     r.pop_clip();
 
@@ -566,14 +592,14 @@ mod tests {
     /// `UIDebugLoadoutsList.cs:107-114`) — unlike the commands list — and the
     /// rows come back in `UIDebugLoadoutItem.CompareTo` order
     /// (`UIDebugLoadoutItem.cs:26-29`, `UIList.UpdateOrder` `UIList.cs:147-163`):
-    /// the port's `loadout_compare` is ordinal, so `BossArena` (2) <
-    /// `BossTest` (0) < `arena` (1).
+    /// `Name.CompareTo` is culture-sensitive (case-insensitive primary), so
+    /// `arena` (1) < `BossArena` (2) < `BossTest` (0).
     #[test]
     fn the_search_filter_matches_the_name_only() {
         let entries = vec![entry("BossTest"), entry("arena"), entry("BossArena")];
-        assert_eq!(visible_loadouts(&entries, ""), vec![2, 0, 1]);
+        assert_eq!(visible_loadouts(&entries, ""), vec![1, 2, 0]);
         assert_eq!(visible_loadouts(&entries, "BOSS"), vec![2, 0]);
-        assert_eq!(visible_loadouts(&entries, "  "), vec![2, 0, 1]);
+        assert_eq!(visible_loadouts(&entries, "  "), vec![1, 2, 0]);
         assert!(visible_loadouts(&entries, "zzz").is_empty());
     }
 
@@ -583,10 +609,10 @@ mod tests {
     #[test]
     fn the_rows_are_sorted_by_name_like_ui_list_update_order() {
         let entries = vec![entry("zeta"), entry("Beta"), entry("alpha")];
-        // Ordinal: Beta (1) < alpha (2) < zeta (0).
-        assert_eq!(visible_loadouts(&entries, ""), vec![1, 2, 0]);
+        // CurrentCulture order: alpha (2) < Beta (1) < zeta (0).
+        assert_eq!(visible_loadouts(&entries, ""), vec![2, 1, 0]);
         // The filter keeps the same sorted order.
-        assert_eq!(visible_loadouts(&entries, "a"), vec![1, 2, 0]);
+        assert_eq!(visible_loadouts(&entries, "a"), vec![2, 1, 0]);
     }
 
     /// The 70 px row lattice and the shared container geometry.
@@ -675,6 +701,38 @@ mod tests {
         // Scrolled 75: row 2 lands at 367..437.
         assert_eq!(click_at(screen, Vec2::new(500.0, 400.0), 75.0, &rows), Click::Row(2));
         assert_eq!(click_at(screen, Vec2::new(700.0, 820.0), 0.0, &rows), Click::Back);
+    }
+
+    /// `UIInnerList.DrawChildren` (`UIList.cs:21-34`) draws every row whose
+    /// AABB intersects the 486 px list rect (clipped by `OverflowHidden`), so
+    /// the 8th row draws partially once `scroll % 75 > 39` (e.g. 74.9 → 35.9 px).
+    #[test]
+    fn the_row_culling_keeps_the_partial_bottom_row() {
+        let screen = Vec2::new(1600.0, 900.0);
+        let pnl = panel_rect(&container_rect(screen));
+        let list = list_rect(&pnl);
+        assert_eq!(list[3], 486.0);
+        assert_eq!(visible_row_slots(&list, 0.0, 8), 0..7);
+        assert_eq!(visible_row_slots(&list, 74.9, 8), 0..8);
+        assert_eq!(visible_row_slots(&list, 114.0, 8), 1..8);
+        assert_eq!(visible_row_slots(&list, 120.0, 8), 1..8);
+        // Short lists draw every row; an empty list draws none.
+        assert_eq!(visible_row_slots(&list, 0.0, 3), 0..3);
+        assert_eq!(visible_row_slots(&list, 0.0, 0), 0..0);
+    }
+
+    /// `UIElement.GetElementAt` (`UIElement.cs:333-348,360-363`): a row
+    /// scrolled partly outside the `UIList` only hovers inside the list rect.
+    #[test]
+    fn the_row_hover_is_gated_by_the_list_rect() {
+        let screen = Vec2::new(1600.0, 900.0);
+        let pnl = panel_rect(&container_rect(screen));
+        let list = list_rect(&pnl);
+        let rect = row_rect(&list, 0);
+        let shifted = [rect[0], rect[1] - 40.0, rect[2], rect[3]];
+        assert!(in_rect(Vec2::new(500.0, 280.0), shifted));
+        assert!(!row_hovered(&list, &shifted, Vec2::new(500.0, 280.0)));
+        assert!(row_hovered(&list, &shifted, Vec2::new(500.0, 320.0)));
     }
 
     /// c2475: `UserInterface.Update` dispatches the wheel to `GetElementAt`

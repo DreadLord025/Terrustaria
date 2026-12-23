@@ -176,6 +176,13 @@ fn xna_normalize(v: Vec2) -> Vec2 {
     v / v.length()
 }
 
+/// XNA `Vector2.Length`: `X*X + Y*Y` in f32, `Math.Sqrt` in double, cast to
+/// f32 (`Vector2.cs`).
+#[inline]
+fn xna_length(v: Vec2) -> f32 {
+    ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32
+}
+
 /// The pre-move per-type statements (`Dust.cs:468-472`), which the C# runs
 /// BEFORE `position += velocity` (`:477`). The generic loop runs this inside
 /// `update_dust` ahead of the move (the W4-d50 wiring). The `:473-476`
@@ -227,7 +234,31 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
     if ty == 329 && (env.solid_collision)(d.position, 4.0, 4.0) {
         d.scale *= 0.8;
     }
-    // `:591-611` — 259/6/158/135's `customData is int` arm — dropped (field gone).
+    // `:591-611` — 259/6/158/135's `customData is int` arm (0/1 solid-contact
+    // damp: 0 → solid && fadeIn == 0 → scale*=0.9, velocity*=0.25; 1 → the
+    // unconditional scale*=0.98 + velocity.Y*=0.98 first, then the same
+    // solid damp).
+    if matches!(ty, 259 | 6 | 158 | 135) {
+        if let Some(cv) = d.custom_int {
+            if cv == 0 {
+                if (env.solid_collision)(d.position - Vec2::ONE * 5.0, 10.0, 10.0)
+                    && d.fade_in == 0.0
+                {
+                    d.scale *= 0.9;
+                    d.velocity *= 0.25;
+                }
+            } else if cv == 1 {
+                d.scale *= 0.98;
+                d.velocity.y *= 0.98;
+                if (env.solid_collision)(d.position - Vec2::ONE * 5.0, 10.0, 10.0)
+                    && d.fade_in == 0.0
+                {
+                    d.scale *= 0.9;
+                    d.velocity *= 0.25;
+                }
+            }
+        }
+    }
     // `:612-629` — PortalBolt/Trail 263/264: AddLight (`:616`) + the
     // Player/Projectile customData follower (`:618-628`) — dropped.
     // `:630-650` — type 230: AddLight (`:640`) reads the PRE-increment scale,
@@ -336,8 +367,22 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
         if !d.no_gravity {
             d.velocity.y += 0.05;
         }
-        // `:828-849` — the 229/228/279 NPC/Player/Vector2 customData follower —
-        // dropped (field gone).
+        // `:828-849` — the 229/228/279 Vector2 customData follower:
+        // `vector4 = customData - position`; if non-zero XNA-normalize; then
+        // `velocity = (velocity * 4 + vector4 * velocity.Length()) / 5`.
+        // (The NPC/Player halves stay dropped: the port's player/npc tags are
+        // not wired into this arm.)
+        if matches!(ty, 229 | 228 | 279) {
+            if let Some(cd) = d.custom_vec {
+                let mut v = cd - d.position;
+                if v != Vec2::ZERO {
+                    let inv = 1.0 / xna_length(v);
+                    v = Vec2::new(v.x * inv, v.y * inv);
+                }
+                let len = xna_length(d.velocity);
+                d.velocity = (d.velocity * 4.0 + v * len) / 5.0;
+            }
+        }
         // `:850-1022` — the family AddLight chain (the per-type caps + torch
         // ids) — S1-E-5 (`dust_lights::torch_family_light`).
     } else if ty == 306 {
@@ -352,7 +397,20 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
         }
     } else if ty == 269 {
         // `:1037-1053` — Sandnado: AddLight (`:1046`, S1-E-5) + the Vector2
-        // customData velocity half (`:1048-1052`) — dropped.
+        // customData velocity half (`:1048-1052`):
+        // `velocity.X += 1f * Sign(customData.X - position.X) * scale`
+        // (`Math.Sign` returns 0 at zero).
+        if let Some(cd) = d.custom_vec {
+            let dx = cd.x - d.position.x;
+            let sign = if dx > 0.0 {
+                1.0
+            } else if dx < 0.0 {
+                -1.0
+            } else {
+                0.0
+            };
+            d.velocity.x += 1.0 * sign * d.scale;
+        }
     } else if ty == 159 {
         // `:1054-1091` — AddLight (`:1061`, S1-E-5) then the motion split.
         if d.no_gravity {

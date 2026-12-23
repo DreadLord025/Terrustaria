@@ -1285,7 +1285,9 @@ fn try_put_item_in_chest(
 /// in-use gates, then every ground item inside the 192×192 grab box centred on
 /// the chest is pulled into the chest (`TryToPutItemInChest`); a successful
 /// pull sorts the chest (`ItemSorting.SortInventory`, withSync/withFeedback
-/// false). The C#'s `VisualizeChestTransfer` is a draw-only effect (no port).
+/// false). The C#'s `VisualizeChestTransfer` → `Spawn_ItemTransfer` visuals
+/// are unported, but its `Main.rand` draws (`ParticleOrchestrator.cs:2695-2697`)
+/// and the `AskForChestToEatItem` timer (`Chest.cs:3571-3580`) are kept.
 fn hopper_pull(app: &mut App, i: i32, j: i32, kind: u16) {
     let Some(tile) = app.world.tile(i, j).copied() else {
         return;
@@ -1293,7 +1295,7 @@ fn hopper_pull(app: &mut App, i: i32, j: i32, kind: u16) {
     if tile.kind != kind {
         return;
     }
-    // `:2643-2650`: the anchor — `frameX % 36 != 0` steps left, `frameY % 36
+    // `:2723-2730`: the anchor — `frameX % 36 != 0` steps left, `frameY % 36
     // != 0` steps up.
     let mut ax = i;
     let mut ay = j;
@@ -1303,7 +1305,7 @@ fn hopper_pull(app: &mut App, i: i32, j: i32, kind: u16) {
     if tile.frame_y % 36 != 0 {
         ay -= 1;
     }
-    // `:2651-2659`: CheckMech(60), the locked tile, the chest's existence and
+    // `:2731-2739`: CheckMech(60), the locked tile, the chest's existence and
     // the in-use gate.
     if !app.wiring.check_mech(ax, ay, 60) || crate::chest::is_locked(&app.world, ax, ay) {
         return;
@@ -1315,15 +1317,15 @@ fn hopper_pull(app: &mut App, i: i32, j: i32, kind: u16) {
     if crate::chest::using_chest(&app.world_chests, idx, open) {
         return;
     }
-    // `:2660`: the 192×192 grab box centred on `(ax*16+16, ay*16+16)`
+    // `:2741`: the 192×192 grab box centred on `(ax*16+16, ay*16+16)`
     // (`HopperGrabHitboxSize`, `Wiring.cs:75`; `Utils.CenteredRectangle`
-    // floors the top-left, `Utils.cs:947-950`).
+    // floors the top-left, `Utils.cs:961-964`).
     let cx = ax as f32 * 16.0 + 16.0;
     let cy = ay as f32 * 16.0 + 16.0;
     let (gx, gy) = ((cx - 96.0) as i32 as f32, (cy - 96.0) as i32 as f32);
     let max_items = app.world_chests[idx].max_items;
     let mut pulled = false;
-    // `:2663-2673`: the 400-slot item scan — active, local-reserved, not banned,
+    // `:2744-2754`: the 400-slot item scan — active, local-reserved, not banned,
     // box-intersecting, and placeable. The port's single player folds the
     // `playerIndexTheItemIsReservedFor == Main.myPlayer` gate to "all drops".
     for drop in app.items.iter_mut() {
@@ -1342,7 +1344,7 @@ fn hopper_pull(app: &mut App, i: i32, j: i32, kind: u16) {
         let slots = &mut app.world_chests[idx].slots;
         let (placed, remaining, via_empty_slot) = try_put_item_in_chest(drop, slots, max_items);
         if placed {
-            // `:2765` — `TryAddingToEmptySlot`'s `SoundEngine.PlaySound(7)`:
+            // `:2848` — `TryAddingToEmptySlot`'s `SoundEngine.PlaySound(7)`:
             // the case-7 pitch draw (`Next(-10, 11) * 0.01`,
             // `LegacySoundPlayer.cs:725`) rides the wiring stream (the
             // `HitWireSingle` site's `Main.rand`, the S1-L-6c contract) —
@@ -1375,7 +1377,7 @@ fn hopper_pull(app: &mut App, i: i32, j: i32, kind: u16) {
                 -1.0,
                 1.0,
             );
-            // `:2669-2671`: the drop's stack carries the leftover (a partial
+            // `:2866-2871`: the drop's stack carries the leftover (a partial
             // merge); `TurnToAir` only when it emptied. `SyncItem` is a net
             // effect (no port).
             drop.count = remaining;
@@ -1385,7 +1387,7 @@ fn hopper_pull(app: &mut App, i: i32, j: i32, kind: u16) {
             pulled = true;
         }
     }
-    // `:2674-2677`: a successful pull sorts the chest (no sync, no feedback).
+    // `:2755-2758`: a successful pull sorts the chest (no sync, no feedback).
     if pulled {
         let mult = app.player.as_ref().map_or([1.0; 4], |p| {
             [p.melee_damage, p.ranged_damage, p.magic_damage, p.minion_damage]
@@ -2970,7 +2972,7 @@ mod tests {
                     && (p.pos.y + half_h).abs() < 0.01
             })
             .expect("the blocked-cap artifact centred on the untouched vector3 (0,0)");
-        assert_eq!(artifact.damage, 0, "damage4 stayed 0 (`:1766`)");
+        assert_eq!(artifact.damage, 0, "damage4 stayed 0 (`:1771`)");
         assert!(
             artifact.vel.x.abs() < 0.01 && artifact.vel.y.abs() < 0.01,
             "speedX/speedY stayed 0"
@@ -2998,8 +3000,7 @@ mod tests {
     /// frameY 36): the jet 187 now SPAWNS through the drain (the W4-g43
     /// row + the W4-d4 machine, keep-one union) with the C#'s stock
     /// friendly/hostile FALSE — the spawn site flips the pool's
-    /// friendly-true default off (`Projectile.cs:2741-2751` sets neither
-    /// `Projectile.cs:2741-2751` sets neither
+    /// friendly-true default off (`Projectile.cs:2775-2785` sets neither
     /// flag; the jet's damage rides its 188 children). frameX 18 → +1 X:
     /// the jet CENTRE is `(10*16+8+10, 20*16+8)` = (178, 328); the 6x6 box
     /// lands at (175, 325) (`Projectile.cs:10876-10877`) with velocity (5, 0),
@@ -3297,9 +3298,12 @@ mod tests {
     }
 
     /// W4-f11 fidelity port (research-71 §3b.1): `TryAddingToEmptySlot`'s
-    /// `PlaySound(7)` (`Wiring.cs:2765`) — the empty-slot hopper fill draws
-    /// exactly ONE `Next(-10, 11)` pitch (`LegacySoundPlayer.cs:725`) on the
-    /// wiring stream; the stack-merge and coin arms draw nothing (no cue).
+    /// `PlaySound(7)` (`Wiring.cs:2848`) — the empty-slot hopper fill draws
+    /// `Next(-10, 11)` (`LegacySoundPlayer.cs:725`), and every successful
+    /// `TryToPutItemInChest` then runs `VisualizeChestTransfer` →
+    /// `Spawn_ItemTransfer` (`ParticleOrchestrator.cs:2695-2697`:
+    /// `Next(60, 80)` + two `NextDouble`s) on the UpdateWorldGen stream:
+    /// 4 draws on the empty-slot fill, 3 on the stack-merge and coin arms.
     #[test]
     fn w4_f11_the_hopper_empty_slot_fill_draws_the_case7_pitch() {
         use tr_core::unified_random::UnifiedRandom;
@@ -3314,17 +3318,27 @@ mod tests {
         ));
         let mut witness = UnifiedRandom::new(7);
         let _ = witness.next_range(-10, 11);
+        let _ = witness.next_range(60, 80);
+        let _ = witness.next_double();
+        let _ = witness.next_double();
         trip_and_tick(&mut app);
         let slots = crate::chest::chest_slots(&app.world_chests, idx).unwrap();
         assert!(slots.iter().any(|s| s.kind == 2 && s.count == 5), "the dirt landed");
         assert_eq!(
             app.rngs.stream(key).peek(),
             witness.peek(),
-            "exactly one case-7 pitch draw on the UpdateWorldGen stream"
+            "the case-7 pitch + 3 VisualizeChestTransfer draws (empty-slot fill)"
         );
-        // The stack-merge arm plays no cue: a second same-kind drop merges
-        // into the landed stack without touching the stream.
-        let peek = app.rngs.stream(key).peek();
+        assert!(
+            app.world_chests[idx].eating_animation_time >= 70,
+            "AskForChestToEatItem sets the eat timer to Next(60, 80) + 10"
+        );
+        // The stack-merge arm plays no cue, but still runs the transfer
+        // particle's 3 draws (`Next(60, 80)` + two `NextDouble`s).
+        let before = app.rngs.stream(key).peek();
+        let _ = witness.next_range(60, 80);
+        let _ = witness.next_double();
+        let _ = witness.next_double();
         app.items.push(crate::item::ItemDrop::new(
             2, 3, 0, 10.0 * 16.0 + 16.0, 20.0 * 16.0 + 16.0, 0.0, 0.0, 0.0,
         ));
@@ -3335,9 +3349,17 @@ mod tests {
         trip_and_tick(&mut app);
         let slots = crate::chest::chest_slots(&app.world_chests, idx).unwrap();
         assert!(slots.iter().any(|s| s.kind == 2 && s.count == 8), "the merge ran");
-        assert_eq!(app.rngs.stream(key).peek(), peek, "the stack merge is draw-free");
-        // The coin arm plays no cue either (the coin merge is draw-free).
-        let peek = app.rngs.stream(key).peek();
+        assert_ne!(app.rngs.stream(key).peek(), before, "the merge advanced the stream");
+        assert_eq!(
+            app.rngs.stream(key).peek(),
+            witness.peek(),
+            "the stack merge draws the 3 transfer-particle draws"
+        );
+        // The coin arm also runs the 3 transfer draws (no cue).
+        let before = app.rngs.stream(key).peek();
+        let _ = witness.next_range(60, 80);
+        let _ = witness.next_double();
+        let _ = witness.next_double();
         app.items.push(crate::item::ItemDrop::new(
             71, 4, 0, 10.0 * 16.0 + 16.0, 20.0 * 16.0 + 16.0, 0.0, 0.0, 0.0,
         ));
@@ -3347,11 +3369,16 @@ mod tests {
         trip_and_tick(&mut app);
         let slots = crate::chest::chest_slots(&app.world_chests, idx).unwrap();
         assert!(slots.iter().any(|s| s.kind == 71 && s.count == 4), "the coins landed");
-        assert_eq!(app.rngs.stream(key).peek(), peek, "the coin arm is draw-free");
+        assert_ne!(app.rngs.stream(key).peek(), before, "the coin arm advanced the stream");
+        assert_eq!(
+            app.rngs.stream(key).peek(),
+            witness.peek(),
+            "the coin arm draws the 3 transfer-particle draws"
+        );
     }
 
     /// W4-f11 port (research-71 §3b.3): `Utils.CoinsSplit`
-    /// (`Utils.cs:1048-1060`) — 1234567 copper → [67, 45, 23, 1]
+    /// (`Utils.cs:1081-1093`) — 1234567 copper → [67, 45, 23, 1]
     /// (platinum 1, gold 23, silver 45, copper 67).
     #[test]
     fn w4_f11_coins_split_matches_the_csharp_denominations() {
@@ -3363,14 +3390,28 @@ mod tests {
 
     /// W4-f11 port (research-71 §3b.3), re-pointed at the kept `hopper_pull`
     /// body: the grab rect is 192×192 centred on `(ax*16+16, ay*16+16)`
-    /// (`Wiring.cs:2660`, `HopperGrabHitboxSize`; `Utils.CenteredRectangle`
-    /// floors the top-left). Anchor (10, 20) → centre (176, 336), box
+    /// (`Wiring.cs:2741`, `HopperGrabHitboxSize` at `:75`; `Utils.CenteredRectangle`
+    /// at `Utils.cs:961-964` floors the top-left). Anchor (10, 20) → centre (176, 336), box
     /// [80, 272) × [240, 432); the strict-`<` test excludes the touching edge.
     #[test]
     fn w4_f11_the_hopper_grab_rect_is_192_centred() {
         let (cx, cy) = (10.0 * 16.0 + 16.0, 20.0 * 16.0 + 16.0);
         assert_eq!((cx - 96.0, cy - 96.0), (80.0, 240.0), "the floored top-left");
-        // A 14×14 drop at x 258 reaches 272 — the last intersecting column.
+        // The WorldItem hitbox is 16×16 (`WorldItem.cs:138`; `item::SIZE`), so
+        // a drop at x 258 spans [258, 274) inside the [80, 272) box; the last
+        // intersecting top-left x is 271.
+        // Width-sensitive probe at the box's left edge: a 16×16 drop at x 66
+        // spans [66, 82) and intersects [80, 272) — a 14-wide drop would end
+        // at 80 and miss the strict-`<` test.
+        let mut app = app_with(21, 0, 0);
+        let idx = chest_at(&mut app, 10, 20, vec![]);
+        app.items.push(crate::item::ItemDrop::new(
+            2, 5, 0, 66.0, 330.0, 0.0, 0.0, 0.0,
+        ));
+        trip_and_tick(&mut app);
+        assert_eq!(app.items[0].count, 0, "the 16-px drop at x 66 intersects [80, 272)");
+        let slots = crate::chest::chest_slots(&app.world_chests, idx).unwrap();
+        assert!(slots.iter().any(|s| s.kind == 2 && s.count == 5));
         let mut app = app_with(21, 0, 0);
         let idx = chest_at(&mut app, 10, 20, vec![]);
         app.items.push(crate::item::ItemDrop::new(
@@ -3394,7 +3435,7 @@ mod tests {
     }
 
     /// W4-f11 port (research-71 §3b.3), re-pointed at `hopper_pull`: the
-    /// locked gate (`Wiring.cs:2651`, `Chest.IsLocked`) — a golden chest
+    /// locked gate (`Wiring.cs:2732`, `Chest.IsLocked`) — a golden chest
     /// (frameX 72, `Chest.cs:301-313`) refuses the grab; the drop stays.
     #[test]
     fn w4_f11_a_locked_chest_refuses_the_hopper() {
@@ -3446,9 +3487,13 @@ mod tests {
     }
 
     /// W4-f11 port (research-71 §3b.3), re-pointed at `extractinator_roll`:
-    /// the 3×3 anchor (`Wiring.cs:2557-2560`) — hitting the centre cell
+    /// the 3×3 anchor (`Wiring.cs:2636-2639`) — hitting the centre cell
     /// (11, 21) with frameX/Y 18 resolves (10, 20) (`18 % 54 / 18 == 1`);
-    /// the kind rides the request (the 642 chlorophyte variant runs too).
+    /// the kind rides the request (the 642 chlorophyte variant runs too):
+    /// the 642 sub-case feeds a mode-3 moss input (4354) so it reaches the
+    /// `ExtractinatorHelper.cs:194-244` `num6 != -1 && block == 642` branch —
+    /// seed 18 rolls Next(0,10)==1 then Next(0,5)==0 → 4354 (Lava Moss),
+    /// whereas kind 219 can only roll the common set 4349-4353 (`:245-268`).
     /// Poop Block (5395, mode 4) always yields (the seed roll or the dirt
     /// fallback, `ExtractinatorHelper.cs:269-288`), so the consume is
     /// draw-independent.
@@ -3467,12 +3512,21 @@ mod tests {
         let slots = crate::chest::chest_slots(&app.world_chests, idx).unwrap();
         assert_eq!(slots[0].count, 2, "the non-anchor hit consumed one input");
         assert!(!app.items.is_empty(), "the roll spawned a drop");
-        // The chlorophyte variant (642) rides its own kind through the seam.
+        // The chlorophyte variant (642) rides its own kind through the seam:
+        // a mode-3 moss input (4354) reaches the 642-only branch
+        // (`ExtractinatorHelper.cs:194-244`); seed 18 rolls Next(0,10)==1 →
+        // Next(0,5)==0 → 4354 Lava Moss (kind 219 only rolls 4349-4353).
         let mut app = app_with(642, 0, 0);
-        let idx = chest_at(&mut app, 12, 20, vec![slot(5395, 3)]);
+        *app.rngs.stream(crate::app::RngKey::UpdateWorldGen) =
+            tr_core::UnifiedRandom::new(18);
+        let idx = chest_at(&mut app, 12, 20, vec![slot(4354, 3)]);
         trip_and_tick(&mut app);
         let slots = crate::chest::chest_slots(&app.world_chests, idx).unwrap();
         assert_eq!(slots[0].count, 2, "the 642 arm ran");
+        assert!(
+            app.items.iter().any(|d| d.kind == 4354),
+            "the 642-only rare moss branch yielded 4354 (Lava Moss)"
+        );
     }
 
     /// W4-f11 port (research-71 §3b.3), re-pointed at the e20 request seam:
@@ -3498,7 +3552,7 @@ mod tests {
     }
 
     /// W4-f11 port (research-71 §3b.3), re-pointed at `hopper_pull`'s drain
-    /// gate: `CheckMech(60)` (`Wiring.cs:2651`) refuses an immediate re-hit;
+    /// gate: `CheckMech(60)` (`Wiring.cs:2732`) refuses an immediate re-hit;
     /// after 60 ticks the pull runs again.
     #[test]
     fn w4_f11_the_hopper_cooldown_gates_the_rehit() {
@@ -3529,11 +3583,11 @@ mod tests {
     /// W4-e20 research-71 §6 census — the hopper INPUT side is COMPLETE as
     /// the ground-item scan: C# `Wiring.Hopper` (`Wiring.cs:2718-2759`) has
     /// NO chest-above / container-input arm — its only input is the
-    /// `Main.item[400]` walk inside the 192×192 grab box (`:2663-2673`),
+    /// `Main.item[400]` walk inside the 192×192 grab box (`:2744-2754`),
     /// which `hopper_pull` ports verbatim. A drop resting ABOVE the chest
     /// (outside the tile, inside the box) is pulled exactly like one at the
     /// centre — the input is the box, not chest adjacency. The
-    /// `IsHopperInRangeOf` helper (`:2610-2636`, the `WireState::any`
+    /// `IsHopperInRangeOf` helper (`:2690-2716`, the `WireState::any`
     /// consumer) is the MP-only reservation gate (`WorldItem.cs:237-247`:
     /// `Main.netMode != 0` guards the whole arm) — SP-discarded, recorded.
     #[test]
@@ -3586,8 +3640,8 @@ mod tests {
         assert_eq!(slots[0].count, 1, "after the cooldown the roll runs again");
     }
 
-    /// W4-d13 — the geyser device-shot chain end to end (`Wiring.cs:3084-
-    /// 3120` → the 654 row `Projectile.cs:7066-7079`): the trip fires the
+    /// W4-d13 — the geyser device-shot chain end to end (`Wiring.cs:3167-3201`
+    /// → the 654 row `Projectile.cs:7066-7079`): the trip fires the
     /// column with the C#'s 20 dmg / 2 knockback / ±8 velocity, the spawn
     /// carries the aiStyle-126 row (30x30, penetrate -1, trap, alpha 255),
     /// and the stock `friendly = true; hostile = true;` pair (`:7075-7076`)
@@ -3633,9 +3687,9 @@ mod tests {
             "the C# friendly+hostile pair holds for the down variant"
         );
     }
-}
+
     /// W4-f11 (4) (fold-133) — `ConsumeItem`'s forward scan
-    /// (`Player.cs:9280-9291`): the FIRST matching carry cell drains one; a
+    /// (`Player.cs:9338-9360`): the FIRST matching carry cell drains one; a
     /// zeroed cell turns to air. The coin/ammo slots ride after the 50 carry
     /// slots.
     #[test]
@@ -3761,8 +3815,8 @@ mod tests {
 
     /// W4-f11 — the d13 activation contract's composition (research/235):
     /// the Grand Design's kite Kill passes the RAW ToolMode (the Actuator
-    /// bit NOT stripped — `Wiring.cs:3241`; only the 3625 click arm masks,
-    /// `Player.cs:46908`) and the `UpdateProjectiles` stage stream (the
+    /// bit NOT stripped — `Projectile.cs:73343`; only the 3625 click arm masks,
+    /// `Player.cs:47400-47410`) and the `UpdateProjectiles` stage stream (the
     /// Kill runs inside that swap, `Main.cs:17775`). The apply places the
     /// actuator alongside the wire and bills both stocks. WRITTEN NOT RUN.
     #[test]
@@ -3787,3 +3841,4 @@ mod tests {
         assert_eq!(app.inventory[0].count, 9, "one wire billed");
         assert_eq!(app.inventory[1].count, 9, "one actuator billed");
     }
+}

@@ -1,5 +1,5 @@
 //! The text-box element — W4-d83 (research/18b row 54): `UITextBox`
-//! (`GameContent/UI/Elements/UITextBox.cs:9-102`, an *internal*
+//! (`GameContent/UI/Elements/UITextBox.cs:9-116`, an *internal*
 //! `UITextPanel<string>` subclass). The on-screen keyboard's write/backspace
 //! halves are landed (`keyboard.rs:282-284`/`:324-329`, the caret draw
 //! `:1335-1341` with `tick_caret` at `:334-337`);
@@ -10,7 +10,7 @@
 
 use super::search_bar::{trim_last_character, trim_user_string};
 
-/// `UITextBox` (`UITextBox.cs:9-102`), research/18b row 54 (W4-d83).
+/// `UITextBox` (`UITextBox.cs:9-116`), research/18b row 54 (W4-d83).
 /// Lengths and the cursor count **UTF-16 code units** like C# `string.Length`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextBox {
@@ -119,7 +119,7 @@ impl TextBox {
         }
     }
 
-    /// `DrawSelf`'s state half (`:80-109`): `HideSelf` skips everything;
+    /// `DrawSelf`'s state half (`:80-115`): `HideSelf` skips everything;
     /// otherwise the cursor **pins to the text end** every draw (`:86`),
     /// then the ticker advances: `++_frameCount %= 40`, caret visible while
     /// `<= 20` (`:99-100`) — 21 of every 40 frames. Returns `None` when
@@ -137,11 +137,11 @@ impl TextBox {
         Some(self.frame_count <= 20)
     }
 
-    /// The caret's draw offsets (`:102-107`), added to the panel's
+    /// The caret's draw offsets (`:107-112`), added to the panel's
     /// `TextDrawPosition`: x rides the measured prefix width (`prefix_w` =
     /// `Font.MeasureString(Text.Substring(0, _cursor)).X * TextScale`) plus
     /// `6 - (large ? 8 : 4) * scale`; the large font also shifts y by
-    /// `2 * scale`. The caret draws `"|"` in `TextColor` (`:108`).
+    /// `2 * scale`. The caret draws `"|"` in `TextColor` (`:113`).
     pub fn caret_offset(&self, prefix_w: f32) -> [f32; 2] {
         [
             prefix_w + 6.0 - (if self.large { 8.0 } else { 4.0 }) * self.text_scale,

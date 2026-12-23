@@ -550,10 +550,16 @@ pub fn save_for_player(
 const SIDECAR_VERSION: u32 = 13;
 
 /// c1223 (a13-213): bounded probe of an existing sidecar's first line before
-/// the writer overwrites it. The C# `GetFileData` reads ONE fixed-width `int`
-/// release (`Player.cs:55803`) and returns `StatusID.LaterVersion` above the
-/// supported release (`:55812-55818`) — it never reads the whole file to
-/// learn the version. `Ok(None)` = no file yet (first save) OR a damaged /
+/// the writer overwrites it. This is a **deliberate port-side fail-closed
+/// safeguard** (recorded in `docs/ANALYSIS.md`), not a C# save rule: the C#
+/// `InternalSavePlayerFile` copies the old file to `.bak` and overwrites it
+/// with `FileMode.Create` without inspecting its version
+/// (`Player.cs:55453-55461`). The C# load path (`Player.GetFileData`) reads
+/// ONE fixed-width `int` release (`Player.cs:55803`) and returns
+/// `StatusID.LaterVersion` above the supported release (`:55812-55818`) — it
+/// never reads the whole file to learn the version and never truncates it; the
+/// port's writer refuses the same newer sidecar so a save cannot destroy it.
+/// `Ok(None)` = no file yet (first save) OR a damaged /
 /// foreign header (non-UTF-8, empty, unparseable): c12857 — a corrupt header
 /// is not a later version, the C# writer never inspects the old content, it
 /// copies it to `.bak` and rewrites (`Player.cs:55453-55458`), so the save
@@ -598,10 +604,12 @@ fn write_player_state(
     // a NEWER port. `read_player_state` returns `None` for an unknown version,
     // so the caller treats such a file as absent — this version-blind writer
     // would then truncate it on the next exit-save. Refuse instead and keep
-    // the newer file intact (the C# keeps it and reports
-    // `StatusID.LaterVersion`, `Player.cs:55812-55818`). The probe reads only
-    // line 1, bounded, and fails closed on a read error or an unrecognised
-    // header (`existing_sidecar_version`).
+    // the newer file intact. This refusal is a deliberate port-side safeguard
+    // (docs/ANALYSIS.md), not C# save-path behaviour: C# only reads the
+    // release on load and returns `StatusID.LaterVersion` (`Player.cs:55803`,
+    // `:55812-55818`), while its writer copies to `.bak` and overwrites
+    // (`:55453-55461`). The probe reads only line 1, bounded, and fails closed
+    // on a read error or an unrecognised header (`existing_sidecar_version`).
     if let Some(v) = existing_sidecar_version(file)? {
         if v > SIDECAR_VERSION {
             return Err(std::io::Error::new(
@@ -3129,7 +3137,10 @@ mod tests {
         std::fs::write(player_path(&path), "TRPLAYER 99\n1.0 2.0 100\n").unwrap();
         assert!(load(&path).is_none(), "an unknown version is rejected");
         // a15-persist02-2: the writer must not truncate that newer file — it
-        // refuses instead (`StatusID.LaterVersion`'s C# intent, `Player.cs:55812-55818`).
+        // refuses instead. Port-side safeguard (docs/ANALYSIS.md), not C#
+        // save logic: C# reads the release on load and returns
+        // `StatusID.LaterVersion` (`Player.cs:55803-55818`) but its writer
+        // overwrites after copying to `.bak` (`Player.cs:55453-55461`).
         let newer = "TRPLAYER 99\n1.0 2.0 100\n".to_string();
         let refused = save(&path, &p, [(0, 0); 50], 0, [0, 0, 0], &[0; 10], &[], 0);
         assert!(refused.is_err(), "a newer sidecar is not overwritten");
@@ -3369,9 +3380,12 @@ mod tests {
 
     /// c1223 (a13-213) / c12857: the newer-version guard reads only line 1
     /// (bounded) and refuses only a RECOGNISED version above `SIDECAR_VERSION`
-    /// — the C# reads a fixed int release and returns `LaterVersion` without
-    /// truncating (`Player.cs:55803-55818`); a damaged/foreign header is
-    /// corrupt and gets overwritten after the `.bak` copy.
+    /// — a deliberate port-side fail-closed safeguard (docs/ANALYSIS.md): the
+    /// C# save path has no version/header probe (`Player.cs:55453-55461`
+    /// copies to `.bak` and overwrites); only its load path reads the fixed
+    /// release and returns `LaterVersion` (`Player.cs:55803-55818`) without
+    /// truncating. A damaged/foreign header is corrupt and gets overwritten
+    /// after the `.bak` copy.
     #[test]
     fn c1223_the_newer_version_guard_is_bounded_and_fails_closed() {
         let world = World::new("t".into(), 32, 32);

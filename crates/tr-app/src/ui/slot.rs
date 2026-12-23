@@ -44,8 +44,8 @@ fn context_texture_index(context: i32, index: i32) -> u8 {
         22 => 2,
         // `ItemSlot.cs:2206-2208`: trash (6) is `Inventory_Back7`.
         6 => 3,
-        // `ItemSlot.cs:2156-2160`: context 28 is `Inventory_Back7` (and the C#
-        // forces `color2 = Color.White` at the draw site).
+        // `ItemSlot.cs:2156-2160`: context 28 is `Inventory_Back7`; the C# also
+        // forces `color2 = Color.White` there (draw-site tint, unported here).
         28 => 3,
         // `ItemSlot.cs:2169-2173`, `:2181-2185`, `:2191-2194`: armour (8/10),
         // vanity (9/11) and dye (12) are `Inventory_Back13`.
@@ -57,8 +57,8 @@ fn context_texture_index(context: i32, index: i32) -> u8 {
         // `ItemSlot.cs:2174-2180`: equipment / display-doll contexts 23/24/26/
         // 38/39 are `Inventory_Back8`.
         23 | 24 | 26 | 38 | 39 => 12,
-        // `ItemSlot.cs:2268-2278`: context 35 (the shop buyback / gold-BG
-        // crafting cell) is `Inventory_Back2`.
+        // `ItemSlot.cs:2268-2278`: context 35 (`DrawGoldBGForCraftingMaterial`)
+        // is `Inventory_Back2`.
         35 => 11,
         // `ItemSlot.cs:2244-2258` / `:2279-2284`: crafting contexts 41/42/43 end
         // up on `Inventory_Back18` (42/43 start on `_4` and are then overridden).
@@ -712,7 +712,7 @@ fn draw_item_icon_pulse_ctx(
     );
     // `:2881`: `item.GetAlpha(itemLight).MultiplyRGBA(White) * itemFade`.
     // `Item.alpha` is the `SetDefaults` value (`itemdata.rs`, e.g. Gel 23 =
-    // 175, Gem 177 = 50); `item_get_alpha`'s default arm (`Item.cs:49324-49340`)
+    // 175, Gem 177 = 50); `item_get_alpha`'s default arm (`Item.cs:41515-41531`)
     // scales RGB by `(255-alpha)/255` and subtracts alpha from A.
     let item_alpha = crate::registry::get(item.kind).map(|d| d.alpha).unwrap_or(0);
     let alpha = crate::render::te_furniture::item_get_alpha(
@@ -941,6 +941,15 @@ pub(super) fn item_color(kind: u16, pc: super::PlayerColors) -> [u8; 4] {
     }
 }
 
+/// `ItemSlot.cs:2921-2925` (case 3858, the Monk Staff T3): the `Glow_233`
+/// overlay is `Frame(1, 3, 0, LocalPlayer.miscCounter % 15 / 5)` with
+/// `Height -= 2`. Returns the `(sx, sy, w, h)` cell of the 1x3 `sheet`.
+fn monk_staff_glow_cell(sheet_w: u32, sheet_h: u32, misc_counter: u32) -> (i32, i32, u32, u32) {
+    let row_h = sheet_h / 3;
+    let row = (misc_counter % 15 / 5) as i32;
+    (0, row * row_h as i32, sheet_w, row_h.saturating_sub(2))
+}
+
 /// `ItemSlot.cs:2898-2939` (1.4.6.2, W4-g35): the item's glowMask overlay, drawn
 /// at the icon's own centre/scale with `origin = rectangle.Size() / 2`. The
 /// rect is the icon frame — the `Main.itemAnimations` frame when the kind is
@@ -999,13 +1008,11 @@ fn draw_item_glow(
         let Some(rect) = lookups.glow_sheets.get("Glow_233") else {
             return 0;
         };
-        let row_h = rect.height / 3;
-        let row = (pulse.misc_counter % 15 / 5) as i32;
-        let h = row_h.saturating_sub(2);
-        let Some(uv) = lookups.glow_uv("Glow_233", 0, row * row_h as i32, rect.width, h) else {
+        let (sx, sy, sw, sh) = monk_staff_glow_cell(rect.width, rect.height, pulse.misc_counter);
+        let Some(uv) = lookups.glow_uv("Glow_233", sx, sy, sw, sh) else {
             return 0;
         };
-        let (w, h) = (rect.width as f32 * s, h as f32 * s);
+        let (w, h) = (sw as f32 * s, sh as f32 * s);
         r.push_ui_sprite([center.0 - w * 0.5, center.1 - h * 0.5], [w, h], uv, f(tint));
         return 1;
     }
@@ -1088,8 +1095,8 @@ const PHASE_COLORS: [[u8; 4]; 9] = [
 /// `Utils.MultiLerp` (`Utils.cs:292-303`) over [`PHASE_COLORS`]: the segment
 /// walk stops at index 7, so a `percent > 1` extrapolates past the last pair.
 /// The caller passes [`Item.GetPhaseColor`]'s wrapped
-/// `miscCounterNormalized = miscCounter / 300f` (`Player.cs:3389`, the
-/// `miscCounter` resets at 300 — `:29295-29301`), so `percent` stays in
+/// `miscCounterNormalized = miscCounter / 300f` (`Player.cs:3376`, the
+/// `miscCounter` resets at 300 — `Player.cs:29538-29544`), so `percent` stays in
 /// `[0, 1)`.
 fn phase_multi_lerp(percent: f32) -> [u8; 4] {
     let num = 1.0 / (PHASE_COLORS.len() as f32 - 1.0);
@@ -1121,7 +1128,7 @@ pub(crate) fn phase_color(shoot: u16, misc_counter: u32, draw_color: bool) -> [u
         1071 | 1072 => PHASE_COLORS[6],
         1075 | 1076 => PHASE_COLORS[7],
         1101 | 1102 => {
-            // `Player.miscCounter` resets at 300 (`:29295-29301`); the port's
+            // `Player.miscCounter` resets at 300 (`Player.cs:29538-29544`); the port's
             // counter keeps incrementing, so `% 300` recovers the C# normaliser.
             let mut c = phase_multi_lerp((misc_counter % 300) as f32 / 300.0);
             if draw_color {
@@ -1164,11 +1171,12 @@ pub(crate) fn trusty_pal_glow_color(global_time: f32) -> [u8; 4] {
     crate::render::special_tiles::xna_scale_color(half, num2)
 }
 
-/// `ItemSlot.cs:2894-2923`'s per-type glow tint (W4-g35). `shoot` is the
+/// `ItemSlot.cs:2898-2933`'s per-type glow tint (W4-g35). `shoot` is the
 /// item's `Item.shoot` (the 5670/5671 phase pair reads it); the 5462 arm is
 /// dead code in the C# (the `:2898` gate excludes 5462) — kept verbatim.
 /// The 5669 arm's `color.A = (byte)item.alpha` reads the `SetDefaults` alpha
-/// row (`itemdata.rs`; 0 for 5669, `Item.cs:49006`).
+/// row (`itemdata.rs`; 0 for 5669 — `SetDefaults` leaves it unset,
+/// `Item.cs:37628-37646`).
 pub(crate) fn item_glow_tint(
     kind: u16,
     shoot: u16,
@@ -1246,9 +1254,9 @@ fn draw_equip_glyph(
 /// `lightColor` parameter is derived here: every caller omits it (`Color.White`,
 /// `ItemSlot.cs:2109-2112`) except `GUIHotbarDrawInner`, whose context-13
 /// `lightColor` is `Color(255, 255, 255, (int)(75 + 150 * inventoryScale))`
-/// (`Main.cs:43615,43637`) — a pure function of the `inventoryScale` this port
-/// already receives, with no other context-13 call site (`Main.cs:43648` is the
-/// override slot, not ported). The item, its stack text and the closed-hotbar
+/// (`Main.cs:44760,44791`) — a pure function of the `inventoryScale` this port
+/// already receives, with no other context-13 call site (`Main.cs:44787-44796`
+/// is the context-36 override slot, not ported). The item, its stack text and the closed-hotbar
 /// digit are tinted by it.
 ///
 /// `coin_slot` is the `CoinSlot` machine (`ui/coin_slot.rs`): the C# calls
@@ -1855,9 +1863,9 @@ fn dim_slot_item_fade(context: i32, mouse_air: bool, mouse_is_dye: bool) -> f32 
 /// `Player::is_item_slot_unlocked_and_usable`). Contexts 8/9/10/11 need the
 /// worn `armor`; 12 needs the unlock + a dye; 23/25/26/27/33 the dye/armour
 /// slot; 16-20 the mount/hook/pet tables (`sortdata::MOUNT_CART`/
-/// `PROJ_HOOK`, `buffs::is_vanity_pet`/`is_light_pet`); 38 the display-doll
-/// weapon gate. Context 24 (doll accessory slot) has no ported doll slot
-/// table: the port only enforces the `accessory` gate (recorded arm).
+/// `PROJ_HOOK`, `buffs::is_vanity_pet`/`is_light_pet`); 24 the display-doll
+/// accessory slots (`CanEquipAccessoryInSlot` over `TEDisplayDoll.AccSlots`,
+/// via [`get_dim_item_fade_with_doll`]); 38 the display-doll weapon gate.
 /// `0.5` when the held item cannot go there.
 pub(crate) fn get_dim_item_fade(
     context: i32,
@@ -1865,6 +1873,24 @@ pub(crate) fn get_dim_item_fade(
     mouse: &ItemSlot,
     player: &crate::player::Player,
     armor: &[ItemSlot; crate::inv::ARMOR],
+) -> f32 {
+    get_dim_item_fade_with_doll(context, index, mouse, player, armor, None)
+}
+
+/// [`get_dim_item_fade`] with the open display doll's `AccSlots`
+/// (`_equip[3..8]`, `TEDisplayDoll.cs:48`) for context 24
+/// (`ItemSlot.cs:1382-1386`: `!checkItem.accessory ||
+/// !CanEquipAccessoryInSlot(checkItem, vanity: true, tEDisplayDoll.AccSlots,
+/// slot)`). `None` = no active doll (the C# reads the doll from
+/// `Main.LocalPlayer.tileEntityAnchor`): with no worn accessories the
+/// collision test is vacuous, leaving the `accessory` gate.
+pub(crate) fn get_dim_item_fade_with_doll(
+    context: i32,
+    index: i32,
+    mouse: &ItemSlot,
+    player: &crate::player::Player,
+    armor: &[ItemSlot; crate::inv::ARMOR],
+    doll_acc: Option<&[ItemSlot]>,
 ) -> f32 {
     if mouse.count == 0 {
         return 1.0;
@@ -1903,10 +1929,16 @@ pub(crate) fn get_dim_item_fade(
                 || crate::buffs::is_light_pet(d.buff_type)
         }
         20 => d.buff_type <= 0 || !crate::buffs::is_light_pet(d.buff_type),
-        // `:1407-1412` — the doll's accessory / weapon slots. The accessory
-        // table (`tEDisplayDoll.AccSlots`) has no ported consumer; the
-        // weapon gate is `TEDisplayDoll.AcceptedInWeaponSlot`.
-        24 => !d.accessory,
+        // `:1407-1412` — the doll's accessory / weapon slots. Context 24:
+        // `!checkItem.accessory || !CanEquipAccessoryInSlot(checkItem,
+        // vanity: true, tEDisplayDoll.AccSlots, slot)`; context 38:
+        // `TEDisplayDoll.AcceptedInWeaponSlot`.
+        24 => {
+            !d.accessory
+                || !doll_acc.map_or(true, |acc| {
+                    doll_can_equip_accessory_in_slot(mouse, acc, index)
+                })
+        }
         38 => !doll_accepted_in_weapon_slot(mouse.kind),
         _ => false,
     };
@@ -1917,14 +1949,34 @@ pub(crate) fn get_dim_item_fade(
     }
 }
 
-/// `TEDisplayDoll.AcceptedInWeaponSlot` (`TEDisplayDoll.cs`): a weaponless/
-/// mount item needs a `holdStyle`, everything else is accepted.
+/// `TEDisplayDoll.AcceptedInWeaponSlot` (`TEDisplayDoll.cs:687-694`): a
+/// weaponless/mount item needs a `holdStyle`, everything else is accepted.
 fn doll_accepted_in_weapon_slot(kind: u16) -> bool {
     let d = &crate::itemdata::ITEMS[kind as usize];
     if d.use_style == 0 || d.mount_type != -1 {
         d.hold_style != 0
     } else {
         true
+    }
+}
+
+/// `TEDisplayDoll.AccSlots` (`TEDisplayDoll.cs:48`):
+/// `new ArraySegment<Item>(_equip, 3, 5)` — the doll's five accessory slots
+/// are `_equip[3..8]`, and the C# context-24 slot index is the absolute
+/// `_equip` index 3..7 (`TEDisplayDoll.cs:578` `DrawSlotPairSet(..., 3, ..., 24)`).
+pub(crate) const DOLL_ACC_SLOTS_OFFSET: i32 = 3;
+
+/// `ItemSlot.CanEquipAccessoryInSlot(checkItem, vanity: true,
+/// tEDisplayDoll.AccSlots, slot)` (`ItemSlot.cs:3556-3563`, used at
+/// `:1325` and `:1385`): `HasIncompatibleAccessory` returns the first
+/// colliding accessory's absolute `_equip` index (`3 + i`); only that slot
+/// itself may take the item, otherwise any slot may. `doll_acc` is the
+/// doll's `_equip[3..8]` slice (clamped to 5 entries).
+fn doll_can_equip_accessory_in_slot(mouse: &ItemSlot, doll_acc: &[ItemSlot], slot: i32) -> bool {
+    let acc = &doll_acc[..doll_acc.len().min(5)];
+    match crate::app::equip_swap::has_incompatible_accessory(mouse, true, acc) {
+        Some(rel) => slot == rel as i32 + DOLL_ACC_SLOTS_OFFSET,
+        None => true,
     }
 }
 
@@ -1987,15 +2039,32 @@ fn draw_cd_ring(
 /// K1-5 — `ShouldHighlightSlotForMouseItem` (`ItemSlot.cs:1274-1334`): the
 /// turquoise/green/blue `Inventory_Back22` frame a slot shows when the carried
 /// item could be dropped into it. Covers every C# context: 8-12, 16-20, 23,
-/// 25/27/33, 26, 39, and the TEDisplayDoll 24 (the accessory gate; the doll's
-/// `AccSlots` collision table is unmodelled — the same recorded arm as
-/// `get_dim_item_fade`) / 38 (`AcceptedInWeaponSlot`).
+/// 25/27/33, 26, 39, and the TEDisplayDoll 24 (`accessory &&
+/// CanEquipAccessoryInSlot(..., true, AccSlots, slot)`, via
+/// [`should_highlight_slot_for_mouse_item_with_doll`]) / 38
+/// (`AcceptedInWeaponSlot`).
 pub(crate) fn should_highlight_slot_for_mouse_item(
     context: i32,
     index: i32,
     mouse: &ItemSlot,
     player: &crate::player::Player,
     armor: &[ItemSlot; crate::inv::ARMOR],
+) -> bool {
+    should_highlight_slot_for_mouse_item_with_doll(context, index, mouse, player, armor, None)
+}
+
+/// [`should_highlight_slot_for_mouse_item`] with the open display doll's
+/// `AccSlots` (`_equip[3..8]`) for context 24 (`ItemSlot.cs:1322-1327`:
+/// `checkItem.accessory && CanEquipAccessoryInSlot(checkItem, vanity: true,
+/// tEDisplayDoll.AccSlots, slot)`). `None` = no active doll: no worn
+/// accessories, so the collision test passes and only `accessory` remains.
+pub(crate) fn should_highlight_slot_for_mouse_item_with_doll(
+    context: i32,
+    index: i32,
+    mouse: &ItemSlot,
+    player: &crate::player::Player,
+    armor: &[ItemSlot; crate::inv::ARMOR],
+    doll_acc: Option<&[ItemSlot]>,
 ) -> bool {
     if mouse.count == 0 {
         return false;
@@ -2031,9 +2100,13 @@ pub(crate) fn should_highlight_slot_for_mouse_item(
         26 => def.head_slot > -1,
         // `ItemSlot.cs:1322-1327`: doll accessory slot — `checkItem.accessory
         // && CanEquipAccessoryInSlot(checkItem, true, tEDisplayDoll.AccSlots,
-        // slot)`; the doll's AccSlots table is unmodelled (recorded arm): the
-        // accessory gate only, matching `get_dim_item_fade`'s context 24.
-        24 => def.accessory,
+        // slot)`; slot is the absolute `_equip` index 3..7.
+        24 => {
+            def.accessory
+                && doll_acc.map_or(true, |acc| {
+                    doll_can_equip_accessory_in_slot(mouse, acc, index)
+                })
+        }
         // `:1328-1330`: `TEDisplayDoll.AcceptedInWeaponSlot(checkItem)`.
         38 => doll_accepted_in_weapon_slot(mouse.kind),
         _ => false,
@@ -2181,7 +2254,7 @@ fn draw_slot_flagged(
     // `None` (`TryGetSlotColor` false) gives C#'s default `(0,0,0)` RGB.
     back13_rgb: Option<[u8; 3]>,
 ) {
-    // `ItemSlot.cs:2109-2112` + `Main.cs:43615`: the derived `lightColor`.
+    // `ItemSlot.cs:2109-2112` + `Main.cs:44760`: the derived `lightColor`.
     let light_color = if context == 13 {
         closed_hotbar_light_color(scale)
     } else {
@@ -2282,11 +2355,10 @@ fn draw_slot_flagged(
         if matches!(context, 0 | 2) {
             // `ItemSlot.cs:2289-2294`: the grid arm pre-scales BOTH endpoints
             // by `num6 = Main.invAlpha / 255f` and byte-Lerps them — no
-            // post-multiply. `pulse.inventory_back[0]` is the port's
-            // `(byte)invAlpha / 255` (the float `Main.invAlpha` is not on
-            // `UiPulse` yet).
+            // post-multiply. `pulse.inv_alpha` is the RAW float
+            // `Main.invAlpha / 255f` (not the byte-truncated inventory_back).
             match glow.and_then(|(time, hue)| {
-                grid_glow_tint(context, time, hue, pulse.inventory_back[0])
+                grid_glow_tint(context, time, hue, pulse.inv_alpha)
             }) {
                 Some(glow_tint) => (lookups.ui_inv_bg13, glow_tint),
                 None => (back, tint),
@@ -2295,11 +2367,10 @@ fn draw_slot_flagged(
             // `ItemSlot.cs:2297-2310`: the chest arm pre-scales BOTH endpoints
             // by `num8 = Main.invAlpha / 255f` (byte-truncating `Color * float`)
             // BEFORE the byte-space `Color.Lerp` — `chest_glow_tint_scaled`
-            // takes the live `pulse.inventory_back[0]` (`Main.invAlpha`, the
-            // chest panel hardcodes `(220,)*4` as its stand-in, `ui/chest.rs:71`,
-            // K1-22/B17); no post-multiply.
+            // takes the raw `pulse.inv_alpha` (`Main.invAlpha / 255f`); no
+            // post-multiply.
             let chest = glow.and_then(|(time, hue)| {
-                super::glow::chest_glow_tint_scaled(context, time, hue, pulse.inventory_back[0])
+                super::glow::chest_glow_tint_scaled(context, time, hue, pulse.inv_alpha)
             });
             match chest {
                 Some(glow_tint) => (lookups.ui_inv_bg13, glow_tint),
@@ -3083,6 +3154,52 @@ mod tests {
         assert_eq!(dim_slot_item_fade(0, false, false), 1.0, "the grid is unported-dim");
     }
 
+    /// c23245-c23252 — `ItemSlot.cs:1322-1327, 1382-1386`: context 24 is the
+    /// display doll's accessory slot (absolute slot 3..7 = `_equip[3..8]`,
+    /// `TEDisplayDoll.AccSlots`): an accessory colliding with a worn doll
+    /// accessory (two wings) only fits the collision slot; elsewhere it dims
+    /// and never highlights. Context 38 is `AcceptedInWeaponSlot`.
+    #[test]
+    fn c23245_the_doll_contexts_check_the_acc_slots_and_weapon_gate() {
+        let slot = |kind: u16, count: u32| ItemSlot { kind, name: "", count, prefix: 0 };
+        let w = tr_core::world::World::new("t".into(), 64, 800);
+        let p = crate::player::Player::spawn(&w);
+        let armor = [crate::item::EMPTY_SLOT; crate::inv::ARMOR];
+        // `_equip[3..8]`: slot 3 wears Demon Wings (492).
+        let mut equip = [crate::item::EMPTY_SLOT; 9];
+        equip[3] = slot(492, 1);
+        let doll = &equip[3..8];
+        // Angel Wings (493) collide with the worn wings at `_equip[3]`:
+        // CanEquipAccessoryInSlot admits only slot == collisionSlot (3).
+        let angel = slot(493, 1);
+        assert!(doll_can_equip_accessory_in_slot(&angel, doll, 3), "the collision slot itself takes it");
+        assert!(!doll_can_equip_accessory_in_slot(&angel, doll, 4), "another doll slot refuses");
+        assert!(!doll_can_equip_accessory_in_slot(&angel, doll, 8), "outside AccSlots refuses");
+        // A non-colliding accessory (Copper Watch 15) fits any doll slot.
+        assert!(doll_can_equip_accessory_in_slot(&slot(15, 1), doll, 4));
+        // An empty doll accepts any accessory.
+        let empty_arr = [crate::item::EMPTY_SLOT; 5];
+        let empty = &empty_arr[..];
+        assert!(doll_can_equip_accessory_in_slot(&angel, empty, 6));
+
+        // Context 24: colliding accessory dims at slot 4 (0.5) and stays
+        // highlighted at slot 3; non-accessories always dim.
+        assert_eq!(get_dim_item_fade_with_doll(24, 4, &angel, &p, &armor, Some(doll)), 0.5);
+        assert_eq!(get_dim_item_fade_with_doll(24, 3, &angel, &p, &armor, Some(doll)), 1.0);
+        assert_eq!(get_dim_item_fade_with_doll(24, 4, &slot(4, 1), &p, &armor, Some(doll)), 0.5);
+        assert!(!should_highlight_slot_for_mouse_item_with_doll(24, 4, &angel, &p, &armor, Some(doll)));
+        assert!(should_highlight_slot_for_mouse_item_with_doll(24, 3, &angel, &p, &armor, Some(doll)));
+        // No active doll (`None`): the collision test is vacuous (accessory gate).
+        assert_eq!(get_dim_item_fade_with_doll(24, 4, &angel, &p, &armor, None), 1.0);
+        assert!(should_highlight_slot_for_mouse_item_with_doll(24, 4, &angel, &p, &armor, None));
+        // Context 38: `TEDisplayDoll.AcceptedInWeaponSlot` (Iron Broadsword 4
+        // has useStyle 1 → accepted; Dirt Block 2 has useStyle 1 too; a
+        // useStyle-0, holdStyle-0 item such as 0... Iron Pickaxe has holdStyle 0
+        // and useStyle 1 → accepted; Torch 8 holdStyle 1).
+        assert_eq!(get_dim_item_fade_with_doll(38, 0, &slot(4, 1), &p, &armor, None), 1.0);
+        assert!(should_highlight_slot_for_mouse_item_with_doll(38, 0, &slot(4, 1), &p, &armor, None));
+    }
+
     /// The neutral state matches `CoinSlot.UpdateDrawState`'s tail
     /// (`CoinSlot.cs:324-329`): no jump, no pulse, no fade, scale 1.
     #[test]
@@ -3372,21 +3489,21 @@ mod tests {
             global_time: 0.0,
             ..Default::default()
         };
-        // `:2902`: the rainbow bobber reads Main.DiscoR/G/B, A 255.
+        // `:2909`: the rainbow bobber reads Main.DiscoR/G/B, A 255.
         assert_eq!(item_glow_tint(5146, 0, pulse), [10, 20, 30, 255]);
-        // `:2905`: the dead 5462 arm (the gate excludes it) — verbatim.
+        // `:2912`: the dead 5462 arm (the gate excludes it) — verbatim.
         assert_eq!(item_glow_tint(5462, 0, pulse), [255, 140, 0, 5]);
-        // `:2912`: `(255,255,255,63) * 0.75` truncates per byte.
+        // `:2922-2924` (case 3858): `(255,255,255,63) * 0.75` truncates per byte.
         assert_eq!(item_glow_tint(3858, 0, pulse), [191, 191, 191, 47]);
-        // `:2908`: miscCounter 0 → WrappedLerp(0.5, 1, 0) = 0.5 → the
+        // `:2916-2918`: miscCounter 0 → WrappedLerp(0.5, 1, 0) = 0.5 → the
         // White→(180,85,30) midpoint, A = item.alpha (stock 0).
         assert_eq!(item_glow_tint(5669, 0, pulse), [217, 170, 142, 0]);
         // miscCounter 50 → percent 0.5 → WrappedLerp folds to 1 → the end.
         let p50 = crate::ui::UiPulse { misc_counter: 50, ..pulse };
         assert_eq!(item_glow_tint(5669, 0, p50), [180, 85, 30, 0]);
-        // The default arm keeps White (`:2894`).
+        // The default arm keeps White (`:2901`).
         assert_eq!(item_glow_tint(2757, 0, pulse), [255, 255, 255, 255]);
-        // `:2899`: the phase pair reads the item's shoot through the ramp.
+        // `:2906`: the phase pair reads the item's shoot through the ramp.
         assert_eq!(item_glow_tint(5670, 1101, pulse), PHASE_COLORS[0]);
     }
 
@@ -3414,15 +3531,17 @@ mod tests {
 
     #[test]
     fn w4_g35_the_monk_staff_rect_is_the_three_row_strip() {
-        // `:2913-2914`: `Glow_233.Frame(1, 3, 0, miscCounter % 15 / 5)`,
-        // `Height -= 2`. The row pick cycles 0/1/2 every 5 ticks.
-        let row = |c: u32| (c % 15 / 5) as i32;
-        assert_eq!(row(0), 0);
-        assert_eq!(row(4), 0);
-        assert_eq!(row(5), 1);
-        assert_eq!(row(10), 2);
-        assert_eq!(row(14), 2);
-        assert_eq!(row(15), 0);
+        // `ItemSlot.cs:2921-2925` (case 3858): `(255,255,255,63) * 0.75`,
+        // `Glow_233.Frame(1, 3, 0, miscCounter % 15 / 5)`, `Height -= 2`.
+        // The row pick cycles 0/1/2 every 5 ticks; each cell loses 2 px.
+        for (c, want_row) in [(0, 0), (4, 0), (5, 1), (10, 2), (14, 2), (15, 0)] {
+            let (sx, sy, sw, sh) = monk_staff_glow_cell(30, 90, c);
+            assert_eq!((sx, sy), (0, want_row * 30), "miscCounter {c}");
+            assert_eq!((sw, sh), (30, 28), "Height -= 2 (miscCounter {c})");
+        }
+        // The strip's tint is the byte-truncated `(255,255,255,63) * 0.75`.
+        let pulse = crate::ui::UiPulse { misc_counter: 0, ..Default::default() };
+        assert_eq!(item_glow_tint(3858, 0, pulse), [191, 191, 191, 47]);
     }
 
     /// W4-g56 - `ItemSlot.cs:2133-2136`: the context-32 favorite swaps to

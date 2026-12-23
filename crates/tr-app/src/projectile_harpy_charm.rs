@@ -396,7 +396,7 @@ fn play_harpy_charm_sound(
 /// pretty sparkle's `Next(20, 40)` (`:561`): **36 draws (6166) / 71
 /// draws (6180, 6181)**. The two loops draw identically, so one
 /// `num2 + num3` pass preserves the count and order.
-fn harpy_charm_particle_draws(rng: &mut UnifiedRandom, item_id: u16) {
+pub(crate) fn harpy_charm_particle_draws(rng: &mut UnifiedRandom, item_id: u16) {
     let doubled = item_id == 6180 || item_id == 6181;
     let (num2, num3): (i32, i32) = if doubled { (8, 6) } else { (4, 3) };
     for _ in 0..(num2 + num3) {

@@ -973,21 +973,21 @@ impl SpawnArea {
     }
 }
 
-/// `NPC.SpawnOnPlayer(plr, 50)` (`NPC.cs:80475-80633`, the generic scan
+/// `NPC.SpawnOnPlayer(plr, 50)` (`NPC.cs:81451-81612`, the generic scan
 /// arm the King Slime takes): `GetSpawnArea`'s 500×50 attempts, each
 /// drawing a candidate tile (`Next(spawnArea.Left, Right)` +
 /// `Next(Top, Bottom)`), refusing solid/house-wall cells (the King's own
 /// `m < 250` wall quirk reads `tile[num16, num16]` — the C# typo, kept),
 /// walking down to the first solid row, then the King-only
 /// `Collision.CanHit` 20-tile headroom + player line-of-sight pair
-/// (`:80604-80614`, `m < 400`), the `HasTileSpawnSpace` clear-rect
-/// (`:80615`) and the `CheckNotSpawningOnScreen` off-screen gate
-/// (`:80624`). The last attempt (`m == 499`) relaxes the safe-area and
+/// (`:81581-81591`, `m < 400`), the `HasTileSpawnSpace` clear-rect
+/// (`:81592`) and the `CheckNotSpawningOnScreen` off-screen gate
+/// (`:81601`). The last attempt (`m == 499`) relaxes the safe-area and
 /// spawn-space gates (`flag2`). On a hit `SpawnBoss` lands the King at
-/// `(x*16+8, y*16)` bottom-centre (`NewNPC`'s anchor, `:80770`), targets
-/// the player, arms `timeLeft *= 20` (`:80686`, 937*20) and broadcasts
-/// `Announcement.HasAwoken` (`NewNPC`'s type-50 arm, `:80787-80790` —
-/// the `SpawnBoss` switch's case-50 silence `:80705` is redundant).
+/// `(x*16+8, y*16)` bottom-centre (`NewNPC`'s anchor, `:81749`), targets
+/// the player, arms `timeLeft *= 20` (`:81665`, 937*20) and broadcasts
+/// `Announcement.HasAwoken` (`NewNPC`'s type-50 arm, `:81766-81769` —
+/// the `SpawnBoss` switch's case-50 silence `:81684` is redundant).
 /// Returns the King, or `None` when all 500×50 attempts refuse.
 /// W4-f39 closeout: the kill-150 threshold arm calls THIS (the pre-fix
 /// port's `spawn_king_slime` surface scan could silently refuse, leaving
@@ -1033,10 +1033,10 @@ pub(crate) fn spawn_king_slime_on_player(
             .tile(x, y)
             .is_some_and(|t| t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind))
     };
-    let num12 = 500; // `:80568` (the 316/82 200-attempt arm is not the King)
-    let num13 = 50; // `:80569`
+    let num12 = 500; // `:81545` (the 316/82 200-attempt arm is not the King)
+    let num13 = 50; // `:81546`
     let num14 = num12 / 2;
-    // `flag`/`num10`/`num11` (`:80565-80567`) live OUTSIDE the m-loop: a
+    // `flag`/`num10`/`num11` (`:81542-81544`) live OUTSIDE the m-loop: a
     // found-but-on-screen candidate survives into later attempts, gets
     // re-validated by their headroom/spawn-space checks (the down-walk
     // only ever SETS flag, never clears it), and the m == 499 `flag2`
@@ -1046,12 +1046,12 @@ pub(crate) fn spawn_king_slime_on_player(
     let mut num11 = 0;
     for m in 0..num12 {
         let flag2 = m == num12 - 1;
-        // `WorldGen.Skyblock.lowTiles` midair arm (`:80581`) folds —
+        // `WorldGen.Skyblock.lowTiles` midair arm (`:81558`) folds —
         // skyblock-only, the port's stand-in stays false.
         for _n in 0..num13 {
             let num15 = rng.next_range(spawn_area.left, spawn_area.right);
             let num16 = rng.next_range(spawn_area.top, spawn_area.bottom);
-            // `:80589`: the solid refusal, the house-wall refusal
+            // `:81566`: the solid refusal, the house-wall refusal
             // (`m < 499`) and the King's `m < 250` wall quirk — the C#
             // reads `Main.tile[num16, num16]` (both indices the Y roll),
             // kept verbatim.
@@ -1064,7 +1064,7 @@ pub(crate) fn spawn_king_slime_on_player(
             if solid(num15, num16) || (house_wall && m < num12 - 1) || (m < num14 && king_wall) {
                 continue;
             }
-            // `:80593-80603`: walk down to the first solid row; the
+            // `:81570-81580`: walk down to the first solid row; the
             // safe-area refusal applies until the last attempt. A miss
             // leaves flag/num10/num11 as they were (the stale-candidate
             // re-validation below reads them).
@@ -1076,7 +1076,7 @@ pub(crate) fn spawn_king_slime_on_player(
                     break;
                 }
             }
-            // `:80604-80614`: the King-only (`m < 400`) headroom pair —
+            // `:81581-81591`: the King-only (`m < 400`) headroom pair —
             // CanHit from the tile above the ground 20 tiles up, then
             // from there to the player's centre. Runs whenever flag is
             // up (INCLUDING a stale candidate from an earlier m). A
@@ -1103,7 +1103,7 @@ pub(crate) fn spawn_king_slime_on_player(
                     continue;
                 }
             }
-            // `:80615-80618`: the 2×3 clear rect (relaxed on the last m).
+            // `:81592-81595`: the 2×3 clear rect (relaxed on the last m).
             // A refusal clears flag only — the candidate coords survive.
             if flag && !flag2 && !has_tile_spawn_space(world, num10, num11) {
                 flag = false;
@@ -1112,7 +1112,7 @@ pub(crate) fn spawn_king_slime_on_player(
                 break;
             }
         }
-        // `:80624-80627`: `(!flag || flag2 || CheckNotSpawningOnScreen)
+        // `:81601-81604`: `(!flag || flag2 || CheckNotSpawningOnScreen)
         // && flag` — with a candidate up, break when the last attempt OR
         // the tile is off-screen. The rect test reads the player's
         // centre + the safe ranges directly (the full `SpawnContext`
@@ -1139,10 +1139,10 @@ pub(crate) fn spawn_king_slime_on_player(
         return None;
     }
     let (x, y) = (num10, num11);
-    // `SpawnBoss` (`:80631`, `:80661-80703`): `NewNPC` at the bottom-centre
-    // anchor (`:80770` — position = (X - width/2, Y - height)), Start 1,
-    // target the player, `timeLeft *= 20` (`:80686` — activeTime 750 *
-    // 1.25 = 937, `:80772`/`:95186`).
+    // `SpawnBoss` (`:81655`, `:81661-81693`): `NewNPC` at the bottom-centre
+    // anchor (`:81749` — position = (X - width/2, Y - height)), Start 1,
+    // target the player, `timeLeft *= 20` (`:81665` — activeTime 750 *
+    // 1.25 = 937, `:81751`/`:6195`).
     let (w, h) = NpcKind::KingSlime.size();
     let mut king = Npc::new(
         NpcKind::KingSlime,
@@ -7903,6 +7903,65 @@ pub fn spawn_faelings(
         }
     }
     spawned
+}
+
+/// Test-only bridge for the `npcs.rs` invasion-table tests: the production
+/// [`invasion_spawn_pick`] on a minimal `SpawnContext` (the real integer
+/// `invasion_size`/`invasion_size_start`, the roster gates and `hard_mode`).
+#[cfg(test)]
+pub(crate) fn test_invasion_pick(
+    world: &World,
+    rng: &mut UnifiedRandom,
+    hard_mode: bool,
+    summoner_alive: bool,
+    invasion_type: i32,
+    walker_alive: bool,
+    saucer_alive: bool,
+    progress_30: bool,
+    invasion_size: i32,
+    invasion_size_start: i32,
+) -> Option<NpcKind> {
+    let ctx = SpawnContext {
+        world,
+        player_center: (0.0, 25.0 * 16.0),
+        player_pos: (0.0, 25.0 * 16.0),
+        nearby_active_npcs: 100.0,
+        town_npcs: 0,
+        active_players: 1,
+        screen_players: &[],
+        day_time: false,
+        player_life_max: 100,
+        luck: 0.0,
+        flags: SpawnFlags {
+            hard_mode,
+            ..SpawnFlags::default()
+        },
+        bound_goblin_ok: false,
+        bound_wizard_ok: false,
+        bound_mech_ok: false,
+        invaders: true,
+        downed_golem: false,
+        downed_martians: false,
+        invasion_type,
+        invasion_summoner_alive: summoner_alive,
+        invasion_captain_alive: false,
+        invasion_walker_alive: walker_alive,
+        invasion_saucer_alive: saucer_alive,
+        invasion_progress_30: progress_30,
+        invasion_size,
+        invasion_size_start,
+        any_danger: false,
+        probe_exists: false,
+        wyvern_exists: false,
+        sky_behind_player: false,
+        moon_boss_cap_count: 0.0,
+        moon_npc_counts: &[],
+        downed_boss1: false,
+        sandstorm_happening: false,
+        chum_rects: &[],
+        spike_ball_rects: &[],
+    };
+    invasion_spawn_pick(&ctx, rng, 32, 100)
 }
 
 #[cfg(test)]

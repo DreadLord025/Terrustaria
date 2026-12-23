@@ -1442,7 +1442,16 @@ fn celestial_body_device(
     // body's logical Y before the background matrix scales it to device px.
     mod_y: f32,
 ) -> tr_core::sky::CelestialBody {
-    let mut body = tr_core::sky::celestial_body(time, period, bg_top_y, tex_w, screen.x / zoom);
+    // `Main.cs:63754` `SceneArea.totalWidth = Main.screenWidth`, which
+    // `PlayerInput.SetZoom_Scaled` (`PlayerInput.cs:2585`) already truncated
+    // to `(int)(screen * (1 / RenderZoom))` — use the same `logical_screen`.
+    let mut body = tr_core::sky::celestial_body(
+        time,
+        period,
+        bg_top_y,
+        tex_w,
+        logical_screen(screen, zoom).x,
+    );
     body.x *= zoom;
     body.y = (body.y + mod_y) * zoom;
     body
@@ -2968,7 +2977,7 @@ pub(crate) fn draw_surface_bg(
                 );
             }
         }
-        if hills_visible && bg_alpha_far[6] > 0.0 && world.hallow_bg_style == 3 {
+        if hills_visible && bg_alpha_far[6] > 0.0 && world.surface_bg_style(4) == 3 {
             if let Some(far) = sky.hallow3_far {
                 draw_bg_layer(
                     r,
@@ -3265,7 +3274,7 @@ pub(crate) fn draw_surface_bg(
                 );
             }
         }
-        if hills_visible && bg_alpha_far[6] > 0.0 && world.hallow_bg_style == 3 {
+        if hills_visible && bg_alpha_far[6] > 0.0 && world.surface_bg_style(4) == 3 {
             if let Some(near) = sky.hallow3_near {
                 draw_bg_layer_x(
                     r,
@@ -5220,5 +5229,18 @@ mod j5_sky_fix_tests {
             celestial_body_device(27000.0, tr_core::sky::DAY_LENGTH, 0, 114.0, screen, zoom, 0.0);
         assert!((noon.x - 1280.0).abs() < 1e-2, "noon x {}", noon.x);
         assert!((noon.y - 180.0 * zoom).abs() < 1e-2, "noon y {}", noon.y);
+        // bg_zoom 1.5 truncates 2560/1.5 = 1706.667 to 1706 (`SetZoom_Scaled`,
+        // `PlayerInput.cs:2585`): at 40505.4 (t = 0.7501) 1706 → 1450.69 →
+        // 1450 → (1450 - 114) * 1.5 = 2004, vs 1451.19 → 1451 → 2005.5 raw.
+        let dusk = celestial_body_device(
+            40505.4,
+            tr_core::sky::DAY_LENGTH,
+            0,
+            114.0,
+            screen,
+            1.5,
+            0.0,
+        );
+        assert!((dusk.x - 2004.0).abs() < 1e-2, "dusk x {}", dusk.x);
     }
 }

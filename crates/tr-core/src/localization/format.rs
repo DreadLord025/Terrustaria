@@ -232,8 +232,23 @@ fn parse_substitution(chars: &[char], start: usize) -> Option<(&'static str, Str
 /// An out-of-range index keeps the original token instead of throwing
 /// `FormatException`, so a malformed language file cannot crash the renderer.
 pub fn format_net(format: &str, args: &[String]) -> String {
+    format_net_scan(format, args).0
+}
+
+/// Strict twin for `NetworkText.ToString()`'s `Mode.Formattable` arm
+/// (`Localization/NetworkText.cs:140-145`): `string.Format` throws
+/// `FormatException` on an out-of-range index or malformed placeholder, the
+/// catch calls `SetToEmptyLiteral()` (`:171-176`), so the resolved text is
+/// `""`. Returns `None` when `format_net` would have kept a malformed token.
+pub fn format_net_strict(format: &str, args: &[String]) -> Option<String> {
+    let (out, malformed) = format_net_scan(format, args);
+    if malformed { None } else { Some(out) }
+}
+
+fn format_net_scan(format: &str, args: &[String]) -> (String, bool) {
     let chars: Vec<char> = format.chars().collect();
     let mut out = String::with_capacity(format.len());
+    let mut malformed = false;
     let mut i = 0;
     while i < chars.len() {
         match chars[i] {
@@ -253,6 +268,7 @@ pub fn format_net(format: &str, args: &[String]) -> String {
                     }
                 }
                 if digits.is_empty() {
+                    malformed = true;
                     out.push('{');
                     i += 1;
                     continue;
@@ -297,6 +313,7 @@ pub fn format_net(format: &str, args: &[String]) -> String {
                     j += 1;
                 }
                 if chars.get(j) != Some(&'}') {
+                    malformed = true;
                     out.push('{');
                     i += 1;
                     continue;
@@ -318,7 +335,10 @@ pub fn format_net(format: &str, args: &[String]) -> String {
                             out.extend(std::iter::repeat(' ').take(pad));
                         }
                     }
-                    None => out.extend(chars[i..=j].iter()),
+                    None => {
+                        malformed = true;
+                        out.extend(chars[i..=j].iter());
+                    }
                 }
                 i = j + 1;
             }
@@ -326,13 +346,19 @@ pub fn format_net(format: &str, args: &[String]) -> String {
                 out.push('}');
                 i += 2;
             }
+            '}' => {
+                // A lone `}` throws FormatException in `string.Format`.
+                malformed = true;
+                out.push('}');
+                i += 1;
+            }
             c => {
                 out.push(c);
                 i += 1;
             }
         }
     }
-    out
+    (out, malformed)
 }
 
 /// .NET Core `double.ToString()`: the shortest round-trippable decimal

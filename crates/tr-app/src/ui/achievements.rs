@@ -1472,6 +1472,21 @@ fn draw_description(
         // (no kerning metrics — the 8 px stand-in, docs/ANALYSIS.md).
         None => {
             let step = 8.0 * scale_y;
+            // The same four ±2 px black shadow passes as the font arm
+            // (`ChatManager.cs:337-345`), then the centre pass last.
+            for [dx, dy] in [[-2.0, 0.0], [2.0, 0.0], [0.0, -2.0], [0.0, 2.0]] {
+                for (i, line) in wrapped.split('\n').enumerate() {
+                    text::hud_item_text(
+                        r,
+                        lookups,
+                        x + dx,
+                        y + dy + i as f32 * step,
+                        0.92,
+                        [0.0, 0.0, 0.0, 1.0],
+                        line,
+                    );
+                }
+            }
             for (i, line) in wrapped.split('\n').enumerate() {
                 text::hud_item_text(r, lookups, x, y + i as f32 * step, 0.92, color, line);
             }
@@ -1938,9 +1953,11 @@ mod tests {
         assert_eq!(max_scroll(1, &list), 0.0);
         assert_eq!(list_content_height(0), 0.0);
         assert_eq!(max_scroll(0, &list), 0.0);
-        // Five rows total 535 px > the 520 px view, so the range is 15;
+        // For this 1600x900 game-menu geometry the list view is 508 px
+        // (680 - 110 - 12 - 50), so five rows (535 px) leave a range of 27;
         // four rows (428 px) clamp to zero.
-        assert_eq!(max_scroll(5, &list), 5.0 * 107.0 - list[3]);
+        assert_eq!(list[3], 508.0);
+        assert_eq!(max_scroll(5, &list), 27.0);
         assert_eq!(max_scroll(4, &list), 0.0);
     }
 

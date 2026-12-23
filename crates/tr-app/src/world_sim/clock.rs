@@ -750,6 +750,12 @@ fn start_night_prelude(app: &mut App, is_client: bool) {
             &mut |lo, hi| rng.next_range(lo, hi),
         );
     }
+    // `Main.cs:67068` — `WorldGen.mysticLogsEvent.StartNight()` (netMode != 1):
+    // arms the night's fairy spawns and rescans the overworld for 488 logs
+    // (`MysticLogFairiesEvent.cs:34-42`).
+    if !is_client {
+        crate::world_events::start_night_mystic_log(&app.world, &mut app.world_events);
+    }
     // `WorldGen.prioritizedTownNPCType = 0` / `Main.checkForSpawns = 0`
     // (`Main.cs:65228-65229`): the daily town-spawn scheduler restarts.
     app.town_arrival.prioritized = None;

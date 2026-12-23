@@ -260,6 +260,16 @@ pub struct HitEffectOutcomeC {
     /// draw, the per-child Next draws, the `SetDefaults(-1)` Slimeling
     /// spawns and the netUpdate. No gore (unlike the 121).
     pub corrupt_slime_spawn: Option<(f32, f32)>,
+    /// The 16 slime's `Next(2)+2` Baby Slime spawn seam (`NPC.cs:85871-85888`):
+    /// on death (`life <= 0`; single-player `netMode != 1`), `Next(2)+2`
+    /// type-1 children with `SetDefaults(-5)` (`SlimeVariant::Baby`, base
+    /// type 1) spawn at `((int)(pos.X + width/2), (int)(pos.Y + height))` with
+    /// velocity `(vx*2 + Next(-20,20)*0.1 + i*direction*0.3,
+    /// vy - (Next(0,10)*0.1 + i))` and `ai[0] = -1000*Next(3)`. `Some((x,y))`
+    /// = the truncated bottom-centre anchor; the consumer
+    /// (`world_sim/npcs.rs`, `apply_hit_effect_outcome_c`) runs the count
+    /// draw, the per-child NewNPC roll + velocity/ai draws and the spawns.
+    pub slime_child_spawn: Option<(f32, f32)>,
     /// The 405 Stardust Cell Big's 406 split seam (`NPC.cs:84536-84558`): on
     /// death (`life <= 0`), when `netMode != 1` (single-player runs), the
     /// count `CountNPCS(406) + CountNPCS(405)` picks 4/3/2/1 spawns of NPC
@@ -270,6 +280,12 @@ pub struct HitEffectOutcomeC {
     /// per-spawn draws and the spawns are the consumer's
     /// (`world_sim/npcs.rs`, `apply_hit_effect_outcome_c`).
     pub stardust_cell_split: Option<(f32, f32)>,
+    /// The DD2 Kobold death tracked-loop stops (`NPC.cs:83256-83257` for
+    /// 572/573: `localAI[0]`/`localAI[1]`; `:83281` for 574/575:
+    /// `localAI[2]`). Each set slot is a
+    /// `SlotId::from_float(npc.local_ai[i])` the consumer stops
+    /// (`SoundEngine.GetActiveSound(...)?.Stop()`; draws nothing).
+    pub stop_local_ai_sounds: [bool; 3],
 }
 
 /// `Utils.RotatedBy` (`Utils.cs:1675-1684`), centre default (0,0): the
@@ -962,7 +978,7 @@ fn dune_splicer_death(
 /// ONE gore of type `this.type - 621 + 1187` with the alpha copy. The three
 /// segments (621/622/623) map to gores 1187/1188/1189. Same shape as the
 /// other worm arms, but the dust is type 5 (not 250). The 621-623 family
-/// sets `alpha = 255` in SetDefaults (`NPC.cs:16985`), carried by `npc.alpha`.
+/// sets `alpha = 255` in SetDefaults (`NPC.cs:17012`), carried by `npc.alpha`.
 fn blood_eel_death(
     npc: &Npc,
     npc_type: i32,
@@ -1168,7 +1184,7 @@ fn solar_sroller_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:82937-82948` — 30 iterations: type-241 + the Next(2)-gated type-6.
+    // `:83987-83999` — 30 iterations: type-241 + the Next(2)-gated type-6.
     for _ in 0..crate::npc_death_dust::death_dust_count(npc, 30) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 241, hit_direction, -1.0, 0,
@@ -1188,17 +1204,17 @@ fn solar_sroller_death(
     }
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, 837, s); // :82949
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 838, s); // :82950
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 838, s); // :82951
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 838, s); // :82952
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 839, s); // :82953
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 839, s); // :82954
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 38.0), vel, 840, s); // :82955
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 38.0), vel, 840, s); // :82956
+    gore.new_gore(rng, world, pos, vel, 837, s); // :84000
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 838, s); // :84001
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 838, s); // :84002
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 838, s); // :84003
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 839, s); // :84004
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 839, s); // :84005
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 38.0), vel, 840, s); // :84006
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 38.0), vel, 840, s); // :84007
 }
 
-/// The 418 Solar Corite death (`NPC.cs:82978-82991`, sites 210-214): the
+/// The 418 Solar Corite death (`NPC.cs:84030-84044`, sites 210-214): the
 /// 20-iteration burst (type-241 dust + UNGATED type-6 dust, noGravity,
 /// scale 1.5, fadeIn 1, velocity ×3), then the 5 gores 841/842/842/843/843
 /// at Center with velocity ×0.8 (841/842/842) and ×0.9 (843/843). Scale
@@ -1216,7 +1232,7 @@ fn solar_corite_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:82978-82986` — 20 iterations: type-241 + ungated type-6.
+    // `:84030-84039` — 20 iterations: type-241 + ungated type-6.
     for _ in 0..20 {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 241, hit_direction, -1.0, 0,
@@ -1234,19 +1250,19 @@ fn solar_corite_death(
     }
     let c = center(npc);
     let vel = Vec2::new(npc.vx, npc.vy);
-    gore.new_gore(rng, world, c, vel * 0.8, 841, 1.0); // :82987
-    gore.new_gore(rng, world, c, vel * 0.8, 842, 1.0); // :82988
-    gore.new_gore(rng, world, c, vel * 0.8, 842, 1.0); // :82989
-    gore.new_gore(rng, world, c, vel * 0.9, 843, 1.0); // :82990
-    gore.new_gore(rng, world, c, vel * 0.9, 843, 1.0); // :82991
+    gore.new_gore(rng, world, c, vel * 0.8, 841, 1.0); // :84040
+    gore.new_gore(rng, world, c, vel * 0.8, 842, 1.0); // :84041
+    gore.new_gore(rng, world, c, vel * 0.8, 842, 1.0); // :84042
+    gore.new_gore(rng, world, c, vel * 0.9, 843, 1.0); // :84043
+    gore.new_gore(rng, world, c, vel * 0.9, 843, 1.0); // :84044
 }
 
-/// The 426 Nebula Floater death (`NPC.cs:83058-83083`, sites 215-217): the
+/// The 426 Nebula Floater death (`NPC.cs:84118-84151`, sites 215-217): the
 /// 20-dust type-241 burst, then the 30-dust `SelectRandom(229,240,161)`
 /// burst (noGravity, scale `1.25 + NextFloat`, fadeIn 0.25, velocity ×2,
 /// noLight), then the 3 gores 799/800/801 at Top/Center/Center with
 /// velocity ×0.7/×0.8/×0.9. The NPC-428 brain-spawn seam
-/// (`:83075-83083`) is RETURNED ([`HitEffectOutcomeC::nebula_brain_spawn`])
+/// (`:84136-84150`) is RETURNED ([`HitEffectOutcomeC::nebula_brain_spawn`])
 /// — the roster count gate + the per-spawn draws are the wiring wave's.
 fn nebula_floater_death(
     npc: &Npc,
@@ -1260,9 +1276,9 @@ fn nebula_floater_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:83058-83061` — the 20-dust type-241 burst.
+    // `:84118-84121` — the 20-dust type-241 burst.
     death_dust_loop(npc, dust, dust_ctx, rng, world, 241, hit_direction, 20);
-    // `:83062-83071` — the 30-dust SelectRandom(229,240,161) burst.
+    // `:84122-84132` — the 30-dust SelectRandom(229,240,161) burst.
     for _ in 0..30 {
         let ty = select_random(rng, &[229, 240, 161]);
         let idx = dust.new_dust(
@@ -1277,16 +1293,16 @@ fn nebula_floater_death(
         d.no_light = true;
     }
     let vel = Vec2::new(npc.vx, npc.vy);
-    gore.new_gore(rng, world, top(npc), vel * 0.7, 799, 1.0); // :83072
-    gore.new_gore(rng, world, center(npc), vel * 0.8, 800, 1.0); // :83073
-    gore.new_gore(rng, world, center(npc), vel * 0.9, 801, 1.0); // :83074
-    // `:83075-83083` — the brain-spawn seam (netMode != 1, single-player
+    gore.new_gore(rng, world, top(npc), vel * 0.7, 799, 1.0); // :84133
+    gore.new_gore(rng, world, center(npc), vel * 0.8, 800, 1.0); // :84134
+    gore.new_gore(rng, world, center(npc), vel * 0.9, 801, 1.0); // :84135
+    // `:84136-84150` — the brain-spawn seam (netMode != 1, single-player
     // runs); the count gate + the spawns are the caller's.
     let c = center(npc);
     outcome.nebula_brain_spawn = Some((c.x, c.y));
 }
 
-/// The 427 Nebula Soldier death (`NPC.cs:83105-83122`, sites 218-221): the
+/// The 427 Nebula Soldier death (`NPC.cs:84172-84190`, sites 218-221): the
 /// 10-dust type-241 burst, then the 20-dust `SelectRandom(229,229,240)`
 /// burst (noGravity, scale `1.25 + NextFloat`, fadeIn 0.25, velocity ×3,
 /// noLight), then the 4 gores 802/803/804/805 at Center with velocity
@@ -1302,9 +1318,9 @@ fn nebula_soldier_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:83105-83108` — the 10-dust type-241 burst.
+    // `:84172-84175` — the 10-dust type-241 burst.
     death_dust_loop(npc, dust, dust_ctx, rng, world, 241, hit_direction, 10);
-    // `:83109-83118` — the 20-dust SelectRandom(229,229,240) burst.
+    // `:84176-84186` — the 20-dust SelectRandom(229,229,240) burst.
     for _ in 0..crate::npc_death_dust::death_dust_count(npc, 20) {
         let ty = select_random(rng, &[229, 229, 240]);
         let idx = dust.new_dust(
@@ -1320,17 +1336,17 @@ fn nebula_soldier_death(
     }
     let c = center(npc);
     let vel = Vec2::new(npc.vx, npc.vy);
-    gore.new_gore(rng, world, c, vel * 0.8, 802, 1.0); // :83119
-    gore.new_gore(rng, world, c, vel * 0.9, 803, 1.0); // :83120
-    gore.new_gore(rng, world, c, vel * 0.9, 804, 1.0); // :83121
-    gore.new_gore(rng, world, c, vel * 0.8, 805, 1.0); // :83122
+    gore.new_gore(rng, world, c, vel * 0.8, 802, 1.0); // :84187
+    gore.new_gore(rng, world, c, vel * 0.9, 803, 1.0); // :84188
+    gore.new_gore(rng, world, c, vel * 0.9, 804, 1.0); // :84189
+    gore.new_gore(rng, world, c, vel * 0.8, 805, 1.0); // :84190
 }
 
-/// The 429 Nebula Predictor death (`NPC.cs:83144-83204`, sites 222-226):
+/// The 429 Nebula Predictor death (`NPC.cs:84213-84276`, sites 222-226):
 /// the 20-iteration burst (type-241 dust + `Next(3) == 0`-gated type-229
 /// dust, noGravity, scale 1.5, fadeIn 1, velocity ×3), then the 5 gores
 /// 808/809/809/810/810 at the +0/+20/+20/+34/+34 Y ladder. The
-/// projectile-578 tile-scan spawn seam (`:83161-83204`) is RETURNED
+/// projectile-578 tile-scan spawn seam (`:84231-84276`) is RETURNED
 /// ([`HitEffectOutcomeC::nebula_predictor_shot`]) — the target-player read,
 /// the tile probes and the per-try `Next` draws are the wiring wave's.
 fn nebula_predictor_death(
@@ -1345,7 +1361,7 @@ fn nebula_predictor_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:83144-83155` — 20 iterations: type-241 + the Next(3)-gated type-229.
+    // `:84213-84225` — 20 iterations: type-241 + the Next(3)-gated type-229.
     for _ in 0..20 {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 241, hit_direction, -1.0, 0,
@@ -1365,18 +1381,18 @@ fn nebula_predictor_death(
     }
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, 808, s); // :83156
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 809, s); // :83157
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 809, s); // :83158
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 810, s); // :83159
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 810, s); // :83160
-    // `:83161-83204` — the projectile-spawn seam (netMode != 1, single-player
+    gore.new_gore(rng, world, pos, vel, 808, s); // :84226
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 809, s); // :84227
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 809, s); // :84228
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 810, s); // :84229
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 810, s); // :84230
+    // `:84231-84276` — the projectile-spawn seam (netMode != 1, single-player
     // runs); the scan + the spawn are the caller's.
     let c = center(npc);
     outcome.nebula_predictor_shot = Some((c.x, c.y));
 }
 
-/// The 425 Nebula Beast death (`NPC.cs:83226-83244`, sites 227-233): the
+/// The 425 Nebula Beast death (`NPC.cs:84297-84316`, sites 227-233): the
 /// 20-iteration burst (type-241 dust + `Next(3) == 0`-gated type-229 dust,
 /// noGravity, scale 1.5, fadeIn 1, velocity ×3), then the 7 gores
 /// 796/797/798/809/809/810/810 — 796 at position, 797 at Center, 798/809/809
@@ -1392,7 +1408,7 @@ fn nebula_beast_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:83226-83237` — 20 iterations: type-241 + the Next(3)-gated type-229.
+    // `:84297-84309` — 20 iterations: type-241 + the Next(3)-gated type-229.
     for _ in 0..crate::npc_death_dust::death_dust_count(npc, 20) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 241, hit_direction, -1.0, 0,
@@ -1412,16 +1428,16 @@ fn nebula_beast_death(
     }
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, 796, s); // :83238
-    gore.new_gore(rng, world, center(npc), vel, 797, s); // :83239
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 798, s); // :83240
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 809, s); // :83241
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 809, s); // :83242
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 810, s); // :83243
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 810, s); // :83244
+    gore.new_gore(rng, world, pos, vel, 796, s); // :84310
+    gore.new_gore(rng, world, center(npc), vel, 797, s); // :84311
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 798, s); // :84312
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 809, s); // :84313
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 809, s); // :84314
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 810, s); // :84315
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 810, s); // :84316
 }
 
-/// The 428 Nebula Brain death (`NPC.cs:83258-83271`, sites 234-235): the
+/// The 428 Nebula Brain death (`NPC.cs:84330-84343`, sites 234-235): the
 /// 10-iteration burst, each a type-241 dust then a `Next(2) == 0` ? type-229
 /// : type-240 dust (the gate picks the type, both branches spawn), then the
 /// 2 gores 806/807 at position with velocity ×0.8. Scale defaults to 1.
@@ -1436,13 +1452,13 @@ fn nebula_brain_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:83258-83269` — 10 iterations: type-241 + the Next(2)-picked 229/240.
+    // `:84330-84341` — 10 iterations: type-241 + the Next(2)-picked 229/240.
     for _ in 0..crate::npc_death_dust::death_dust_count(npc, 10) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 241, hit_direction, -1.0, 0,
             Color::default(), 1.0,
         );
-        // `:83261-83268` — the gate picks the type; both branches spawn.
+        // `:84333-84340` — the gate picks the type; both branches spawn.
         let ty = if rng.next_max(2) == 0 { 229 } else { 240 };
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, ty, 0.0, 0.0, 0,
@@ -1450,12 +1466,12 @@ fn nebula_brain_death(
         );
     }
     let vel = Vec2::new(npc.vx, npc.vy) * 0.8;
-    gore.new_gore(rng, world, pos, vel, 806, 1.0); // :83270
-    gore.new_gore(rng, world, pos, vel, 807, 1.0); // :83271
+    gore.new_gore(rng, world, pos, vel, 806, 1.0); // :84342
+    gore.new_gore(rng, world, pos, vel, 807, 1.0); // :84343
 }
 
 /// The Vortex death dust burst shared by the 424/423/421/420 arms
-/// (`NPC.cs:83293-83304` et al.): `count` iterations, each a type-249 dust
+/// (`NPC.cs:84366-84377` et al.): `count` iterations, each a type-249 dust
 /// then a type-242 dust (noGravity, scale 1.5, fadeIn 1, velocity ×3). When
 /// `gate` is `Some(n)` the type-242 spawn is `Next(n) == 0`-gated (the draw
 /// still fires); when `None` it is ungated. The 424 arm gates `Next(3)`;
@@ -1500,7 +1516,7 @@ fn vortex_death_dust(
     }
 }
 
-/// The 424 Vortex Soldier death (`NPC.cs:83293-83309`, sites 236-240): the
+/// The 424 Vortex Soldier death (`NPC.cs:84366-84383`, sites 236-240): the
 /// 20-iteration type-249 + `Next(3) == 0`-gated type-242 burst, then the 5
 /// gores 793/794/794/795/795 at the +0/+20/+20/+34/+34 Y ladder.
 fn vortex_soldier_death(
@@ -1516,14 +1532,14 @@ fn vortex_soldier_death(
     let pos = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, 793, s); // :83305
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 794, s); // :83306
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 794, s); // :83307
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 795, s); // :83308
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 795, s); // :83309
+    gore.new_gore(rng, world, pos, vel, 793, s); // :84379
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 794, s); // :84380
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 794, s); // :84381
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 795, s); // :84382
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 795, s); // :84383
 }
 
-/// The 423 Vortex Hornet death (`NPC.cs:83331-83342`, sites 241-243): the
+/// The 423 Vortex Hornet death (`NPC.cs:84406-84418`, sites 241-243): the
 /// 20-iteration UNGATED type-249 + type-242 burst, then the 3 gores
 /// 790/791/792 at Center with velocity ×0.8/×0.8/×0.9. Scale defaults to 1.
 fn vortex_hornet_death(
@@ -1538,12 +1554,12 @@ fn vortex_hornet_death(
     vortex_death_dust(npc, dust, dust_ctx, rng, world, hit_direction, 20, None);
     let c = center(npc);
     let vel = Vec2::new(npc.vx, npc.vy);
-    gore.new_gore(rng, world, c, vel * 0.8, 790, 1.0); // :83340
-    gore.new_gore(rng, world, c, vel * 0.8, 791, 1.0); // :83341
-    gore.new_gore(rng, world, c, vel * 0.9, 792, 1.0); // :83342
+    gore.new_gore(rng, world, c, vel * 0.8, 790, 1.0); // :84416
+    gore.new_gore(rng, world, c, vel * 0.8, 791, 1.0); // :84417
+    gore.new_gore(rng, world, c, vel * 0.9, 792, 1.0); // :84418
 }
 
-/// The 421 Vortex Larva death (`NPC.cs:83364-83375`, sites 244-246): the
+/// The 421 Vortex Larva death (`NPC.cs:84441-84453`, sites 244-246): the
 /// 10-iteration UNGATED type-249 + type-242 burst, then the 3 gores
 /// 785/786/787 at Center with velocity ×0.8/×0.8/×0.9. Same shape as the
 /// Hornet, 10 iterations and different types.
@@ -1559,12 +1575,12 @@ fn vortex_larva_death(
     vortex_death_dust(npc, dust, dust_ctx, rng, world, hit_direction, 10, None);
     let c = center(npc);
     let vel = Vec2::new(npc.vx, npc.vy);
-    gore.new_gore(rng, world, c, vel * 0.8, 785, 1.0); // :83373
-    gore.new_gore(rng, world, c, vel * 0.8, 786, 1.0); // :83374
-    gore.new_gore(rng, world, c, vel * 0.9, 787, 1.0); // :83375
+    gore.new_gore(rng, world, c, vel * 0.8, 785, 1.0); // :84451
+    gore.new_gore(rng, world, c, vel * 0.8, 786, 1.0); // :84452
+    gore.new_gore(rng, world, c, vel * 0.9, 787, 1.0); // :84453
 }
 
-/// The 420 Vortex Rider death (`NPC.cs:83397-83408`, sites 247-249): the
+/// The 420 Vortex Rider death (`NPC.cs:84476-84488`, sites 247-249): the
 /// 10-iteration UNGATED type-249 + type-242 burst, then the 3 gores
 /// 782/783/784 at Center with velocity ×0.8/×0.8/×0.9. Same shape as the
 /// Larva, different types.
@@ -1580,9 +1596,9 @@ fn vortex_rider_death(
     vortex_death_dust(npc, dust, dust_ctx, rng, world, hit_direction, 10, None);
     let c = center(npc);
     let vel = Vec2::new(npc.vx, npc.vy);
-    gore.new_gore(rng, world, c, vel * 0.8, 782, 1.0); // :83406
-    gore.new_gore(rng, world, c, vel * 0.8, 783, 1.0); // :83407
-    gore.new_gore(rng, world, c, vel * 0.9, 784, 1.0); // :83408
+    gore.new_gore(rng, world, c, vel * 0.8, 782, 1.0); // :84486
+    gore.new_gore(rng, world, c, vel * 0.8, 783, 1.0); // :84487
+    gore.new_gore(rng, world, c, vel * 0.9, 784, 1.0); // :84488
 }
 
 /// The 409 Stardust Spider death (`NPC.cs:83496-83505`, sites 250-252): the
@@ -3209,6 +3225,44 @@ fn party_slime_confetti(
     }
 }
 
+/// The 1/16/71/244/535 slime family death (`NPC.cs:85858-85890`): 50x
+/// `Dust.NewDust(position, width, height, 4, 2*hitDirection, -2f, alpha,
+/// this.color)`; the 16 also spawns `Next(2)+2` Baby Slimes
+/// (`SetDefaults(-5)` -> `SlimeVariant::Baby`, base type 1) through
+/// [`HitEffectOutcomeC::slime_child_spawn`]. The `life > 0` half
+/// (`dmg/lifeMax*100` dust-4) is `npc_hit_dust`'s live `1 | 16 | 71 | 244 |
+/// 535` arm.
+fn slime_family_death(
+    npc: &Npc,
+    npc_type: i32,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    rng: &mut UnifiedRandom,
+    world: &World,
+    hit_direction: f32,
+    outcome: &mut HitEffectOutcomeC,
+) {
+    let (w, h) = npc.size();
+    let pos = Vec2::new(npc.x, npc.y);
+    let alpha = npc.alpha as i32;
+    let color = crate::npc_hit_dust::hit_color(npc);
+    // `:85867-85870` — the 50x type-4 gel burst.
+    for _ in 0..50 {
+        dust.new_dust(
+            rng, dust_ctx, world, pos, w as i32, h as i32, 4, 2.0 * hit_direction, -2.0,
+            alpha, color, 1.0,
+        );
+    }
+    if npc_type == 16 {
+        // `:85871-85888` — the spawn seam anchor: `(int)(position.X +
+        // width/2), (int)(position.Y + height)` (integer width/2, both
+        // truncate — the `slimer_spawn` rule).
+        let anchor_x = (npc.x + (w as i32 / 2) as f32) as i32 as f32;
+        let anchor_y = (npc.y + h) as i32 as f32;
+        outcome.slime_child_spawn = Some((anchor_x, anchor_y));
+    }
+}
+
 /// The 305-314 Scarecrow death (`NPC.cs:84806-84814`, sites 490-494): the
 /// 60-dust type-194 burst (SpeedX `2*hitDirection`, SpeedY -2, scale 1.1),
 /// then the 5 gores 441/442/443/444/445 at the +0/+20/+20/+34/+34 Y ladder.
@@ -3840,10 +3894,15 @@ pub fn hit_effect_c(
     }
     // `:83245-83268` — the 572/573 DD2 Kobold Walker arm (sites 81-85).
     if (npc_type == 572 || npc_type == 573) && npc.hp <= 0 {
+        // `:83256-83257` — the death stops the tracked localAI[0]/[1] loops.
+        outcome.stop_local_ai_sounds[0] = true;
+        outcome.stop_local_ai_sounds[1] = true;
         kobold_walker_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
     // `:83270-83293` — the 574/575 DD2 Kobold Flyer arm (sites 86-90).
     if (npc_type == 574 || npc_type == 575) && npc.hp <= 0 {
+        // `:83281` — the death stops the tracked localAI[2] loop.
+        outcome.stop_local_ai_sounds[2] = true;
         kobold_flyer_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
     // `:83295-83316` — the 570/571 DD2 Drakin arm (sites 91-95).
@@ -4180,6 +4239,13 @@ pub fn hit_effect_c(
     if npc_type == 1 && npc.ai[1] == 1345.0 {
         party_slime_confetti(npc, dust, dust_ctx, gore, rng, world);
     }
+    // `:85858-85890` — the slime family (1/16/71/244/535) DEATH half: the
+    // 50x dust-4 burst (`2*hitDirection, -2f, alpha, this.color`) plus the
+    // 16's `Next(2)+2` Baby Slime seam. The `life > 0` half (`dmg/lifeMax
+    // *100` dust-4) is npc_hit_dust's `1 | 16 | 71 | 244 | 535` arm.
+    if matches!(npc_type, 1 | 16 | 71 | 244 | 535) && npc.hp <= 0 {
+        slime_family_death(npc, npc_type, dust, dust_ctx, rng, world, hit_direction, &mut outcome);
+    }
     // `:85910-85930` — the 305-314 Scarecrow arm (sites 490-494).
     if (305..=314).contains(&npc_type) && npc.hp <= 0 {
         scarecrow_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
@@ -4420,6 +4486,28 @@ mod tests {
             let _kx = twin.next_range(-20, 21);
         }
         assert_eq!(rng.peek(), twin.peek(), "the walker death mirrors the C# draws");
+    }
+
+    /// `NPC.cs:83256-83257` (572/573: `localAI[0]`/`localAI[1]`) and `:83281`
+    /// (574/575: `localAI[2]`): the death returns the tracked-sound stop slots.
+    #[test]
+    fn w4_f10_the_kobold_deaths_request_the_localai_sound_stops() {
+        let w = air();
+        for (ty, want) in [
+            (572, [true, true, false]),
+            (573, [true, true, false]),
+            (574, [false, false, true]),
+            (575, [false, false, true]),
+        ] {
+            let mut n = boss(100.0, 100.0, 40.0, 46.0);
+            let mut gore = GorePool::new();
+            let mut dust = DustPool::new();
+            let mut rng = UnifiedRandom::new(5);
+            let out = hit_effect_c(
+                &mut n, ty, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w,
+            );
+            assert_eq!(out.stop_local_ai_sounds, want, "type {ty}");
+        }
     }
 
     /// `NPC.cs:83310-83315` — the Drakin death's per-tier base: 570 rides
@@ -6285,6 +6373,43 @@ mod tests {
             let _xj = twin.next_range(-50, 51);
         }
         assert_eq!(rng.peek(), twin.peek(), "the confetti mirrors the C# draws");
+    }
+
+    /// `NPC.cs:85858-85890` — the slime family (1/16/71/244/535) death
+    /// half: 50x dust-4 at `(2*hitDirection, -2f, alpha, this.color)`; the
+    /// 16 returns the `Next(2)+2` Baby Slime spawn seam, the 1 does not.
+    #[test]
+    fn w4_f10_the_slime_family_death_bursts_fifty_and_seams_the_16() {
+        let w = air();
+        let mut n = boss(100.0, 100.0, 30.0, 44.0);
+        n.alpha = 120;
+        let mut dust = DustPool::new();
+        let mut rng = UnifiedRandom::new(433);
+        let mut out = HitEffectOutcomeC::default();
+        slime_family_death(&n, 16, &mut dust, &ctx(), &mut rng, &w, 1.0, &mut out);
+        let live: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(live.len(), 50, "fifty type-4 puffs");
+        assert!(live.iter().all(|d| d.dust_type == 4));
+        assert!(live.iter().all(|d| d.alpha == 120), "this.alpha carried");
+        // Anchor: `(int)(100 + 30/2), (int)(100 + 44)` = (115, 144).
+        assert_eq!(out.slime_child_spawn, Some((115.0, 144.0)));
+        // The twin: 50 default dust-4 draws (6 each), nothing else.
+        let mut twin = UnifiedRandom::new(433);
+        for _ in 0..50 {
+            let _px = twin.next_max(26);
+            let _py = twin.next_max(40);
+            let _vx = twin.next_range(-20, 21);
+            let _vy = twin.next_range(-20, 21);
+            let _row = twin.next_max(3);
+            let _scale = twin.next_range(-20, 21);
+        }
+        assert_eq!(rng.peek(), twin.peek(), "the slime family death mirrors the C# draws");
+        // A non-16 member (1) draws the same burst but spawns no children.
+        let mut dust2 = DustPool::new();
+        let mut rng2 = UnifiedRandom::new(433);
+        let mut out2 = HitEffectOutcomeC::default();
+        slime_family_death(&n, 1, &mut dust2, &ctx(), &mut rng2, &w, 1.0, &mut out2);
+        assert_eq!(out2.slime_child_spawn, None, "only the 16 spawns");
     }
 
     /// `NPC.cs:85925-85929` — the Scarecrow death: the 5 gores

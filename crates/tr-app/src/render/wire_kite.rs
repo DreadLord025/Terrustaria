@@ -1,8 +1,9 @@
 //! The Wire Kite's placement-ghost DRAW (S1-W4-g81 residuals) —
-//! `Main.DrawProj`'s `proj.type == 651` arm (`Main.cs:31620-31907`), the
-//! over-wire cached projectile (`drawLayer = 5`, `Projectile.cs:6999` →
-//! `Main.CacheProjDraws` `:38177-38178` → `DrawCachedProjs` `:62315`,
-//! right after `DrawWires` `:62303`).
+//! `Main.DrawProj`'s `proj.type == 651` arm (`Main.cs:32417-32706`), the
+//! over-wire cached projectile (`drawLayer = 5`, `Projectile.cs:7032-7041` →
+//! `Main.CacheProjDraws` `:39181-39210` (`case 5` `:39208-39209`) →
+//! `DrawCachedProjs` `:39239`, right after `DrawWires` `:59845` (call
+//! sites `:58643`/`:64008`)).
 //!
 //! The ghost previews the mass-wire operation's L-path from the anchor
 //! tile `(ai[0], ai[1])` to the kite's cell: every path cell draws the
@@ -11,14 +12,13 @@
 //! stamps `WireUi[11]` UNDER the pair. The cutter channel swaps the grey
 //! to (50,50,50,255).
 //!
-//! The colour mix (`:31629-31658`) is XNA byte arithmetic: `num246`
-//! starts at 0 (`Main.cs:31632` `float num246 = 0f;`) and increments
-//! BEFORE each enabled channel in the order Red, Blue, Green, each
-//! `Lerp(color47, channelColor, 1f / num246)`; the
-//! Yellow lerp uses `1f / (num246 + 1f)` WITHOUT incrementing (verbatim
-//! quirk). `color47.A = 0` at the end (`:31657`) — the C# batch is
+//! The colour mix (`:32426-32456`) is XNA byte arithmetic: `num249`
+//! starts at 0 (`Main.cs:32429` `float num249 = 0f;`) and increments
+//! BEFORE each enabled channel in the order Red, Blue, Green, Yellow,
+//! each `Lerp(color70, channelColor, 1f / num249)`; `color70.A = 0` at
+//! the end (`:32456`) — the C# batch is
 //! `BlendState.AlphaBlend` (premultiplied `One, OneMinusSrcAlpha`,
-//! `Main.cs:38213`/`:62294`), so an alpha-0 tint with non-zero RGB is an
+//! `Main.cs:39244`/`:63999`), so an alpha-0 tint with non-zero RGB is an
 //! ADDITIVE term (`src + dst`): the ghost glows over the world. The
 //! port's pipeline is the same equation (`sprite.wgsl` keeps the rgb
 //! un-premultiplied, alpha = `tex.a * color.a`), so the C# alpha values
@@ -29,15 +29,16 @@
 //! Deviations (ANALYSIS "The Wire Kite ghost (S1-W4-g81)"):
 //! * the ghost pushes to the port's UI range (pre-transformed screen
 //!   pixels) rather than a world batch — the C# draws it in the world
-//!   pass (`DrawCachedProjsOverWiresUI`, `Main.cs:57034`, right after
-//!   `DrawWires` `:57030`, before the projectile/player passes). The
-//!   port's push order matches (after `draw_wires`, before the generic
-//!   projectile walk), but the UI range draws OVER the scene filter
-//!   where the C# ghost draws UNDER it — the recorded filter-order
-//!   deviation;
+//!   pass (`DrawCachedProjs(DrawCacheProjsOverWiresUI)`, `Main.cs:58647`/
+//!   `:64020`, right after `DrawWires` `:59845` — calls at `:58643`/
+//!   `:64008` — and before `DrawLensFlare`/`ScreenDarkness.DrawFront`/
+//!   `Overlays.Scene.Draw(..., RenderLayers.All)` at `:64025-64031`). The
+//!   port's push order matches (after `draw_wires`), but the UI range
+//!   draws OVER the scene filter where the C# ghost draws UNDER it — the
+//!   recorded filter-order deviation;
 //! * the L-path's corner/middle mask picks are ported verbatim including
-//!   the `num245 = 1` sign multipliers (the `* num245` terms are
-//!   identity — kept for the citation).
+//!   the `num248 = 1` sign multipliers (`:32428`; the `* num248` terms
+//!   are identity — kept for the citation).
 
 use glam::Vec2;
 use tr_core::smart_cursor::multi_tool_mode as mode;
@@ -46,11 +47,11 @@ use tr_render::SpriteRenderer;
 use crate::assets;
 use crate::projectile::Projectile;
 
-/// The ghost's channel-mix colour (`Main.cs:31629-31658`): the grey base
+/// The ghost's channel-mix colour (`Main.cs:32426-32456`): the grey base
 /// (127,127,127), the per-channel byte lerps in the C#'s order, and the
 /// cutter's grey swap. Returns `(color47, color46)` — the mask tint and
 /// the grey/cutter tint. `color47` alpha 0 (the additive ghost), `color46`
-/// alpha 0 normally / 255 with the cutter (the C# values, `:31657`).
+/// alpha 0 normally / 255 with the cutter (the C# values, `:32456`).
 pub fn ghost_colors(tool_mode: u8) -> ([u8; 4], [u8; 4]) {
     let mut color46 = [255u8, 255, 255, 0];
     let mut color47 = [127u8, 127, 127, 0];
@@ -68,16 +69,18 @@ pub fn ghost_colors(tool_mode: u8) -> ([u8; 4], [u8; 4]) {
         color47 = lerp_bytes(color47, [0, 255, 0, 255], 1.0 / num246);
     }
     if tool_mode & mode::YELLOW != 0 {
-        // `:31652` — the Yellow lerp does NOT increment num246.
-        color47 = lerp_bytes(color47, [255, 255, 0, 255], 1.0 / (num246 + 1.0));
+        // `:32447-32451` — Yellow increments num249 before its lerp like
+        // Red/Blue/Green (`num249++; Lerp(..., 1f / num249)`).
+        num246 += 1.0;
+        color47 = lerp_bytes(color47, [255, 255, 0, 255], 1.0 / num246);
     }
     if tool_mode & mode::CUTTER != 0 {
         color46 = [50, 50, 50, 255];
     }
-    // `:31657` — `color47.A = 0` ALWAYS (the channel lerps raise the alpha
+    // `:32456` — `color70.A = 0` ALWAYS (the channel lerps raise the alpha
     // toward the targets' 255, this resets it). `color46` keeps its alpha:
     // 0 normally, 255 with the cutter. The C# batch is `BlendState.AlphaBlend`
-    // (`Main.cs:38213`/`:62294`, premultiplied `One, OneMinusSrcAlpha`): an
+    // (`Main.cs:39244`/`:63999`, premultiplied `One, OneMinusSrcAlpha`): an
     // alpha-0 tint with NON-zero RGB is an ADDITIVE term (`src + dst`), the
     // visible ghost glow. The port's pipeline is the same equation
     // (`sprite.wgsl`'s fragment keeps rgb un-premultiplied, alpha =
@@ -98,24 +101,24 @@ fn lerp_bytes(a: [u8; 4], b: [u8; 4], t: f32) -> [u8; 4] {
     ]
 }
 
-/// One path cell's mask X (`Main.cs:31662-31899`): the source-rect column
+/// One path cell's mask X (`Main.cs:32457-32705`): the source-rect column
 /// the C# picks for the cell's role. `role` is (start, middle, end) ×
 /// (vertical, horizontal, corner); the corner forms ADD the two sides.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mask {
-    /// `(0,0,16,16)` — the same-cell case (`:31662`).
+    /// `(0,0,16,16)` — the same-cell case (`:32460`).
     Same,
-    /// `(18,y)` / `(72,y)` — the vertical start/end caps (`:31677`/`:31699`).
+    /// `(18,y)` / `(72,y)` — the vertical start/end caps (`:32475`/`:32497`).
     CapUp,
     CapDown,
-    /// `(36,y)` / `(144,y)` — the horizontal caps (`:31714`/`:31736`).
+    /// `(36,y)` / `(144,y)` — the horizontal caps (`:32512`/`:32534`).
     CapRight,
     CapLeft,
-    /// `(90,y)` — the vertical middle (`:31689`).
+    /// `(90,y)` — the vertical middle (`:32487`).
     MidV,
-    /// `(180,y)` — the horizontal middle (`:31726`).
+    /// `(180,y)` — the horizontal middle (`:32524`).
     MidH,
-    /// The L-corner's combined column (`:31838-31847`): the C# ADDS the
+    /// The L-corner's combined column (`:32636-32645`): the C# ADDS the
     /// two side columns onto `value56.X` — the sum addresses a combined
     /// mask on the 651 sheet.
     Corner(f32),
@@ -139,7 +142,7 @@ impl Mask {
 }
 
 /// One ghost quad: the tile cell, the mask, and whether it is the grey
-/// row (the colour row draws first, then the grey — `:31667-31669`).
+/// row (the colour row draws first, then the grey — `:32465-32467`).
 #[derive(Clone, Copy, Debug)]
 pub struct GhostQuad {
     pub tx: i32,
@@ -147,7 +150,7 @@ pub struct GhostQuad {
     pub mask: Mask,
 }
 
-/// The L-path walk (`Main.cs:31659-31907`): the same-cell case, the
+/// The L-path walk (`Main.cs:32457-32706`): the same-cell case, the
 /// straight vertical/horizontal runs, and the two-segment L (the
 /// player's facing picks the axis order — facing right walks Y first,
 /// facing left walks X first). The middle-cell scans gate on
@@ -162,12 +165,12 @@ pub fn ghost_path(
     let mut out = Vec::new();
     let mut push = |tx, ty, mask| out.push(GhostQuad { tx, ty, mask });
     if ps == pe {
-        // `:31659-31670` — the same-cell case.
+        // `:32457-32469` — the same-cell case.
         push(pe.0, pe.1, Mask::Same);
         return out;
     }
     if ps.0 == pe.0 {
-        // `:31672-31707` — the straight vertical run.
+        // `:32470-32506` — the straight vertical run.
         let d = pe.1 - ps.1;
         let step = d.signum();
         push(ps.0, ps.1, if d > 0 { Mask::CapDown } else { Mask::CapUp });
@@ -180,7 +183,7 @@ pub fn ghost_path(
         return out;
     }
     if ps.1 == pe.1 {
-        // `:31709-31744` — the straight horizontal run.
+        // `:32507-32543` — the straight horizontal run.
         let d = pe.0 - ps.0;
         let step = d.signum();
         push(ps.0, ps.1, if d > 0 { Mask::CapRight } else { Mask::CapLeft });
@@ -192,12 +195,12 @@ pub fn ghost_path(
         push(pe.0, pe.1, if d > 0 { Mask::CapLeft } else { Mask::CapRight });
         return out;
     }
-    // `:31746-31907` — the L. The first segment walks the facing axis;
-    // the corner cell's mask ADDS the two sides (`:31838-31847`).
+    // `:32544-32706` — the L. The first segment walks the facing axis;
+    // the corner cell's mask ADDS the two sides (`:32636-32645`).
     let sx = (pe.0 - ps.0).signum();
     let sy = (pe.1 - ps.1).signum();
     if facing_right {
-        // `:31756-31762` — Y first from the anchor.
+        // `:32554-32560` — Y first from the anchor.
         push(ps.0, ps.1, if sy > 0 { Mask::CapDown } else { Mask::CapUp });
         let mut y = ps.1 + sy;
         while y != pe.1 {
@@ -206,7 +209,7 @@ pub fn ghost_path(
             }
             y += sy;
         }
-        // The corner (`:31836-31847`): X-side + Y-side.
+        // The corner (`:32635-32652`): X-side + Y-side.
         let corner = corner_mask(sx, sy, true);
         push(ps.0, pe.1, corner);
         let mut x = ps.0 + sx;
@@ -216,10 +219,10 @@ pub fn ghost_path(
             }
             x += sx;
         }
-        // The end cap (`:31890-31899`): the X-side only.
+        // The end cap (`:32688-32705`): the X-side only.
         push(pe.0, pe.1, if sx > 0 { Mask::CapLeft } else { Mask::CapRight });
     } else {
-        // `:31763-31769` — X first from the anchor.
+        // `:32561-32567` — X first from the anchor.
         push(ps.0, ps.1, if sx > 0 { Mask::CapRight } else { Mask::CapLeft });
         let mut x = ps.0 + sx;
         while x != pe.0 {
@@ -237,18 +240,18 @@ pub fn ghost_path(
             }
             y += sy;
         }
-        // The end cap (`:31893-31895`): the Y-side only.
+        // The end cap (`:32690-32693`): the Y-side only.
         push(pe.0, pe.1, if sy > 0 { Mask::CapUp } else { Mask::CapDown });
     }
     out
 }
 
-/// The corner cell's combined mask (`Main.cs:31838-31847`): the C# ADDS
-/// the two source columns (`value56.X += ...`). The sum lands on a
+/// The corner cell's combined mask (`Main.cs:32636-32645`): the C# ADDS
+/// the two source columns (`value57.X += ...`). The sum lands on a
 /// combined-mask column of the 651 sheet — [`Mask::Corner`] carries it.
 fn corner_mask(sx: i32, sy: i32, y_first: bool) -> Mask {
-    // facing right (`:31843-31847`): X += (sx>0 ? 36 : 144) + (sy>0 ? 18 : 72)
-    // facing left  (`:31838-31842`): X += (sx>0 ? 144 : 36) + (sy>0 ? 72 : 18)
+    // facing right (`:32642-32644`): X += (sx>0 ? 36 : 144) + (sy>0 ? 18 : 72)
+    // facing left  (`:32636-32639`): X += (sx>0 ? 144 : 36) + (sy>0 ? 72 : 18)
     let a = if y_first {
         if sx > 0 { 36.0 } else { 144.0 }
     } else {
@@ -311,12 +314,12 @@ pub fn draw_wire_kite(
         // twin site).
         if actuator {
             if let Some(uv) = stamp {
-                r.push_ui_sprite(pos, size, uv, t46);
+                r.push_fx_sprite_rot(pos, size, uv, t46, 0.0);
             }
         }
         // The colour row then the grey row (`:31667-31669`).
-        r.push_ui_sprite(pos, size, uv_col(q.mask.x(), 0.0), t47);
-        r.push_ui_sprite(pos, size, uv_col(q.mask.x(), 18.0), t46);
+        r.push_fx_sprite_rot(pos, size, uv_col(q.mask.x(), 0.0), t47, 0.0);
+        r.push_fx_sprite_rot(pos, size, uv_col(q.mask.x(), 18.0), t46, 0.0);
     }
 }
 
@@ -335,9 +338,9 @@ mod tests {
 
     #[test]
     fn the_single_channel_mix_is_a_full_lerp() {
-        // `:31635-31639`: Red only - num246 starts at 0 then ++ before the
+        // `:32432-32436`: Red only - num246 starts at 0 then ++ before the
         // lerp, so t = 1/1: 127 + (255-127)*1 = 255, 127 + (0-127)*1 = 0.
-        // `:31657` resets color47.A to 0 (the additive ghost); color46
+        // `:32456` resets color47.A to 0 (the additive ghost); color46
         // keeps alpha 0 without the cutter.
         let (c47, c46) = ghost_colors(mode::RED);
         assert_eq!(c47, [255, 0, 0, 0]);
@@ -354,21 +357,20 @@ mod tests {
     }
 
     #[test]
-    fn the_yellow_lerp_does_not_increment_the_count() {
-        // `:31650-31653`: Yellow alone - num246 stays 0, the lerp is
-        // 1/(0+1) = 1: the grey goes all the way to (255,255,0).
+    fn the_yellow_lerp_increments_like_the_other_channels() {
+        // `:32447-32451`: Yellow alone - num246 0->1, the lerp is
+        // 1/1 = 1: the grey goes all the way to (255,255,0).
         let (c47, _) = ghost_colors(mode::YELLOW);
         assert_eq!(c47, [255, 255, 0, 0]);
-        // Red+Yellow: num246 = 1 after Red (pure red), Yellow at 1/2:
-        // 255 + (255-255)/2 = 255; 0 + (255-0)/2 = 127; 0.
-        //
+        // Red+Yellow: num246 = 1 after Red (pure red), Yellow increments it
+        // to 2 and lerps at 1/2: 255 + (255-255)/2 = 255; 0 + (255-0)/2 = 127; 0.
         let (c47, _) = ghost_colors(mode::RED | mode::YELLOW);
         assert_eq!(c47, [255, 127, 0, 0]);
     }
 
     #[test]
     fn the_cutter_swaps_the_grey() {
-        // `:31654-31657`: the cutter's grey is (50,50,50,255) — alpha 255
+        // `:32452-32456`: the cutter's grey is (50,50,50,255) — alpha 255
         // (a REPLACE quad, unlike the additive alpha-0 normal grey).
         let (_, c46) = ghost_colors(mode::CUTTER);
         assert_eq!(c46, [50, 50, 50, 255]);
@@ -376,7 +378,7 @@ mod tests {
 
     #[test]
     fn the_same_cell_path_is_one_quad() {
-        // `:31659-31670`.
+        // `:32457-32469`.
         let path = ghost_path((10, 20), (10, 20), true, |_, _| true);
         assert_eq!(path.len(), 1);
         assert_eq!(path[0].mask, Mask::Same);
@@ -384,7 +386,7 @@ mod tests {
 
     #[test]
     fn the_vertical_run_caps_and_middles() {
-        // `:31672-31707`: down-run (10,20)→(10,23): start CapDown (72),
+        // `:32470-32506`: down-run (10,20)→(10,23): start CapDown (72),
         // two MidV (90), end CapUp (18).
         let path = ghost_path((10, 20), (10, 23), true, |_, _| true);
         assert_eq!(path.len(), 4);
@@ -401,7 +403,7 @@ mod tests {
 
     #[test]
     fn the_horizontal_run_caps_and_middles() {
-        // `:31709-31744`: right-run (10,20)→(13,20).
+        // `:32507-32543`: right-run (10,20)→(13,20).
         let path = ghost_path((10, 20), (13, 20), true, |_, _| true);
         assert_eq!(path.len(), 4);
         assert_eq!(path[0].mask, Mask::CapRight);
@@ -411,7 +413,7 @@ mod tests {
 
     #[test]
     fn the_l_path_facing_right_walks_y_first() {
-        // `:31756-31762` + `:31843-31847`: (10,20)→(13,23), facing right:
+        // `:32554-32560` + `:32642-32644`: (10,20)→(13,23), facing right:
         // start CapDown, MidV at 21/22, corner at (10,23) with
         // 36 + 18 = 54, MidH at 11/12, end CapLeft.
         let path = ghost_path((10, 20), (13, 23), true, |_, _| true);
@@ -425,7 +427,7 @@ mod tests {
 
     #[test]
     fn the_l_path_facing_left_walks_x_first() {
-        // `:31763-31769` + `:31838-31842`: (10,20)→(13,23), facing left:
+        // `:32561-32567` + `:32636-32639`: (10,20)→(13,23), facing left:
         // start CapRight, MidH at 11/12, corner at (13,20) with
         // 144 + 72 = 216, MidV at 21/22, end CapUp.
         let path = ghost_path((10, 20), (13, 23), false, |_, _| true);
@@ -439,7 +441,7 @@ mod tests {
 
     #[test]
     fn the_middle_scan_skips_out_of_world_cells() {
-        // `:31801`/`:31869`: the InWorld(x,y,1) gate — the corner and
+        // `:32599`/`:32667`: the InWorld(x,y,1) gate — the corner and
         // the caps draw regardless, the middles skip.
         let path = ghost_path((10, 20), (13, 23), true, |x, y| x > 10 || y > 22);
         // start + corner + end always; MidV 21/22 skipped (x=10, y<=22),

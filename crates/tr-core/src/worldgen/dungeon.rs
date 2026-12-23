@@ -2559,7 +2559,7 @@ fn generate_regular_chest(
     if let Some(p) = placed {
         let inner = r.take_inner();
         let mut pr = super::noise::PassRng(inner);
-        super::chest_stock::stock_placed_chest_plain(
+        super::chest_stock::stock_placed_chest_plain_flag12(
             world,
             stock.as_deref_mut(),
             &mut pr,
@@ -2571,6 +2571,7 @@ fn generate_regular_chest(
             p.main_item,
             false,
             Some(p.plain_wood),
+            p.flag12,
         );
         r.restore_inner(pr.0);
         return true;
@@ -2723,7 +2724,7 @@ fn place_biome_chests(
             if let Some(p) = placed {
                 let inner = r.take_inner();
                 let mut pr = super::noise::PassRng(inner);
-                super::chest_stock::stock_placed_chest_plain(
+                super::chest_stock::stock_placed_chest_plain_flag12(
                     world,
                     stock.as_deref_mut(),
                     &mut pr,
@@ -2735,6 +2736,7 @@ fn place_biome_chests(
                     p.main_item,
                     false,
                     Some(p.plain_wood),
+                    p.flag12,
                 );
                 r.restore_inner(pr.0);
             }
@@ -2896,7 +2898,7 @@ fn try_generate_biome_chest_in_room(
     if let Some(p) = placed {
         let inner = r.take_inner();
         let mut pr = super::noise::PassRng(inner);
-        super::chest_stock::stock_placed_chest_plain(
+        super::chest_stock::stock_placed_chest_plain_flag12(
             world,
             stock.as_deref_mut(),
             &mut pr,
@@ -2908,6 +2910,7 @@ fn try_generate_biome_chest_in_room(
             p.main_item,
             false,
             Some(p.plain_wood),
+            p.flag12,
         );
         r.restore_inner(pr.0);
         return true;
@@ -3512,14 +3515,21 @@ pub fn generate_dungeon_with_data_variables(
         entrance_shared_rect = Some(res.shared_rect);
         entrance_platform = res.platform;
         dungeon_y = res.old_man_y;
+        // `:581` → `DungeonUtils.SetOldManSpawnAndSpawnOldManIfDefaultDungeon`
+        // (`DungeonUtils.cs:1667-1687`), gated on `GenVars.CurrentDungeon == 0`.
+        if current_dungeon == 0 {
+            set_old_man_spawn(world, res.old_man_x, res.old_man_y);
+        }
         Some(res.hitbox)
     } else {
         // The Dome/Tower bodies call `SetOldManSpawnAndSpawnOldManIfDefaultDungeon(
         // i, num7, generating)` (`DomeDungeonEntrance.cs:472`,
         // `TowerDungeonEntrance.cs:492`) with `num7 = j - 30` (`:84`/`:83`) and
-        // `j` the `:474` generating position — only that `Main.dungeonY` row is
-        // carried here.
+        // `j` the `:474` generating position.
         dungeon_y = gen_pos.1 - 30;
+        if current_dungeon == 0 {
+            set_old_man_spawn(world, gen_pos.0, gen_pos.1 - 30);
+        }
         // The Dome/Tower entrances are precalculated; their `GenerateEntrance`
         // bodies are still unported, so the fixed carve stays as the stand-in
         // (drawn AFTER the hall walk so it overwrites the path).
@@ -4655,6 +4665,11 @@ struct LegacyEntranceResult {
     /// EarlyDual pit-trap tail as `Main.dungeonY + 25`
     /// (`DungeonGlobalEarlyDualDungeonFeatures.cs:628`).
     old_man_y: i32,
+    /// The `(int)zero.X` passed to
+    /// `SetOldManSpawnAndSpawnOldManIfDefaultDungeon` at `:581` — the column
+    /// the C# writes to `Main.dungeonX` and the Old Man's `homeTileX`
+    /// (`DungeonUtils.cs:1672,1678`).
+    old_man_x: i32,
 }
 
 /// `DungeonBounds.UpdateBounds(int, int, int, int)` (`DungeonBounds.cs:306-324`):
@@ -4681,6 +4696,45 @@ fn bounds_union(
     }
 }
 
+/// `DungeonUtils.SetOldManSpawnAndSpawnOldManIfDefaultDungeon`
+/// (`DungeonUtils.cs:1667-1687`) on the worldgen `generating` arm
+/// (`GenVars.CurrentDungeon == 0` is the caller's gate): writes
+/// `Main.dungeonX/Y` (`:1672-1673`) and spawns NPC 37 (`:1676`) with
+/// `homeless = false`, `homeTileX/Y = dungeonX/Y` (`:1677-1679`) and the
+/// shimmer-ocean given name (`:1680-1683`). The port's worldgen entity seam is
+/// the gen-NPC ledger (`World.gen_npcs`); the App materialises kind 37 as the
+/// one housed starter record.
+fn set_old_man_spawn(world: &mut World, x: i32, y: i32) {
+    // `Main.onlyShimmerOceanWorldsGeneration` (`Main.cs:2873-2883`): same
+    // gate as `search_entrance_position`.
+    let only_shimmer_ocean = world.seeds.contains(crate::seeds::SeedFlags::DRUNK)
+        && world
+            .seeds
+            .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
+        && !world.seeds.contains(crate::seeds::SeedFlags::REMIX)
+        && !world.seeds.contains(crate::seeds::SeedFlags::ZENITH)
+        && !world.seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES);
+    world.dungeon_x = x;
+    world.dungeon_y = y;
+    world
+        .gen_npcs
+        .push(crate::worldgen::starter_npcs::StarterNpc {
+            kind: 37,
+            x: (x * 16 + 8) as f32,
+            y: (y * 16) as f32,
+            home_x: x,
+            home_y: y,
+            direction: 1,
+            given_name_key: if only_shimmer_ocean {
+                "Old Man James"
+            } else {
+                ""
+            },
+            variation: -1,
+            name_roll: 0,
+        });
+}
+
 /// `LegacyDungeonEntrance.LegacyEntrance`'s generating arm
 /// (`Entrances/LegacyDungeonEntrance.cs:31-708`): the un-precalculated
 /// entrance `DungeonCrawler.cs:474` runs when the pregen settings are
@@ -4702,14 +4756,15 @@ fn bounds_union(
 /// strip (`:635-667`) and the 15x3 doorway carve (`:668-707`).
 ///
 /// Deviations (the port carries neither `outerPotentialDungeonBounds` nor
-/// the entity store): the `InAnyPotentialDungeonBounds` skip (`:254`/`:410`)
-/// and the dual-dungeon support cutoff (`:247`/`:403`, `worldSurface` is
-/// used instead), the Old Man entity spawn of
-/// `SetOldManSpawnAndSpawnOldManIfDefaultDungeon` (`:581`; only its
-/// `Main.dungeonY = num6` row is carried, see [`LegacyEntranceResult::old_man_y`]),
-/// `GenerateDungeonTree`/`GenerateDungeonStairs` (`:582-591`, special
-/// seeds) and the paint writes (`TilePaintColor`/`WallPaintColor` are `null`
-/// on the style-0 wrapper, `DungeonGenerationStyles.cs:682-719`).
+/// the entity store beyond the gen-NPC ledger): the
+/// `InAnyPotentialDungeonBounds` skip (`:254`/`:410`) and the dual-dungeon
+/// support cutoff (`:247`/`:403`, `worldSurface` is used instead),
+/// `GenerateDungeonTree`/`GenerateDungeonStairs` (`:582-591`, special seeds)
+/// and the paint writes (`TilePaintColor`/`WallPaintColor` are `null` on the
+/// style-0 wrapper, `DungeonGenerationStyles.cs:682-719`). The `:581`
+/// `SetOldManSpawnAndSpawnOldManIfDefaultDungeon` rows `(old_man_x,
+/// old_man_y)` are returned to the caller, which runs the entity spawn
+/// ([`set_old_man_spawn`]).
 fn legacy_entrance(
     world: &mut World,
     i: i32,
@@ -5073,13 +5128,13 @@ fn legacy_entrance(
         }
     }
     // `:581` — `SetOldManSpawnAndSpawnOldManIfDefaultDungeon((int)zero.X,
-    // num6, generating)` writes `Main.dungeonY = num6` when
-    // `GenVars.CurrentDungeon == 0` (`DungeonUtils.cs:1670-1673`); the entity
-    // spawn is not carried, only the row the EarlyDual tail reads.
+    // num6, generating)` carries the pair the caller writes to
+    // `Main.dungeonX/Y` and spawns the Old Man at (`DungeonUtils.cs:1667-1687`);
+    // `old_man_y` is also the row the EarlyDual tail reads.
+    let old_man_x = zero_x as i32;
     let old_man_y = num6;
-    // `:582-591` — `GenerateDungeonTree` and `GenerateDungeonStairs` need the
-    // entity store and the special-seed features the port does not carry (see
-    // the header).
+    // `:582-591` — `GenerateDungeonTree` and `GenerateDungeonStairs` remain
+    // unported (see the header; tracked by c30351/c30352).
     // `:592-634` — the wall columns (PlaceWall writes only into wall-0 cells).
     num16 = 1 + er.range(0, 2) as i32;
     num15 = 2 + er.range(0, 4) as i32;
@@ -5181,6 +5236,7 @@ fn legacy_entrance(
         shared_rect,
         platform,
         old_man_y,
+        old_man_x,
     }
 }
 
@@ -7094,5 +7150,31 @@ mod tests {
         assert!(legacy_walls > 0, "the legacy hall wrote dungeon walls");
         assert_eq!(w2.tile(150, 200).unwrap().wall, 1, "outside the legacy hall");
         assert_eq!(w2.wall_paint(150, 200), 7, "outside paint survives");
+    }
+
+    /// c30349/c30350: `LegacyDungeonEntrance.cs:581` →
+    /// `DungeonUtils.SetOldManSpawnAndSpawnOldManIfDefaultDungeon`
+    /// (`DungeonUtils.cs:1667-1687`): the default dungeon's entrance writes
+    /// `Main.dungeonX/Y` and spawns NPC 37 into the gen-NPC ledger at
+    /// `(dungeonX * 16 + 8, dungeonY * 16)` with home tile = dungeon tile.
+    #[test]
+    fn c30349_legacy_entrance_spawns_the_old_man() {
+        let mut w = flat_world(4200, 600, 60);
+        let mut rng = HallSeed::new(0x0D1D_0001);
+        generate_with_setup(&mut w, 2100, 60, &mut rng);
+        let old = w
+            .gen_npcs
+            .iter()
+            .find(|n| n.kind == 37)
+            .expect("the default dungeon spawned the Old Man (NPC 37)");
+        assert_eq!(
+            (old.home_x, old.home_y),
+            (w.dungeon_x, w.dungeon_y),
+            "the Old Man homes at the dungeon anchor"
+        );
+        assert_eq!(old.x, (w.dungeon_x * 16 + 8) as f32);
+        assert_eq!(old.y, (w.dungeon_y * 16) as f32);
+        assert_eq!(old.given_name_key, "");
+        assert_eq!(old.direction, 1);
     }
 }

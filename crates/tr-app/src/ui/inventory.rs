@@ -1004,7 +1004,7 @@ pub fn draw(
         for j in 0..GRID_ROWS {
             let slot_idx = i + j * GRID_COLS;
             let p = grid_pos(i, j, INVENTORY_SCALE);
-            // `ItemSlot.cs:2149-2156`: the favorited arm swaps the slot's
+            // `ItemSlot.cs:2130-2137`: the favorited arm swaps the slot's
             // background to the gold `Inventory_Back10` (`slot::draw_slot_favorited`)
             // and keeps `Main.inventoryBack` as the tint.
             if slot::favorited_background_active(
@@ -1031,7 +1031,7 @@ pub fn draw(
                     glow.and_then(|g| g.blocked_pulse(0, slot_idx as i32)),
                 );
             } else {
-                // K1-21: the player-grid glow arm (`ItemSlot.cs:2305-2313`).
+                // K1-21: the player-grid glow arm (`ItemSlot.cs:2287-2296`).
                 let grid_glow = glow.map(|g| (g.grid_time[slot_idx], g.grid_hue[slot_idx]));
                 slot::draw_slot_grid_glow(
                     r,
@@ -1069,7 +1069,7 @@ pub fn draw(
     // `Main.cs:41752-41764`: coins at x 497, context 1, scale 0.6, index -1.
     for k in 0..crate::inv::COINS {
         let y = coin_ammo_y(k, COIN_SCALE);
-        // `ItemSlot.cs:2149-2156`: a favorited stack draws the gold sheet; the
+        // `ItemSlot.cs:2130-2137`: a favorited stack draws the gold sheet; the
         // row's key is its vanilla inventory index (`inv::coin_slot_index`).
         let favored = slot::favorited_background_active(
             1,

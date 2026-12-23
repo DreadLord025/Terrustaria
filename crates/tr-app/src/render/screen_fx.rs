@@ -27,7 +27,6 @@ use glam::Vec2;
 
 use tr_core::lighting::LightMap;
 use tr_core::scene::SceneState;
-use tr_core::TILE_PX;
 use tr_render::sprite::SpriteRenderer;
 
 use crate::assets::{self, Lookups};
@@ -163,10 +162,10 @@ pub(crate) fn draw_black_fade(r: &mut SpriteRenderer, screen: Vec2, black_fade_i
 /// screen/2/zoom)` (`SpriteViewMatrix.cs:151`); undoing `fb = (rel -
 /// translation) * zoom` with that same rounded translation recovers
 /// `p - screenPosition`, so the truncation lands on `(int)p -
-/// (int)screenPosition` exactly for x. The caller still fuses `gfxOffY` into
-/// `player_rect[1]` with `p.y`, so the C# separate `(int)p.y` +
-/// `(int)gfxOffY` truncation of y needs the raw player Y + `gfxOffY` from the
-/// caller (cross-file, `app/frame/draw.rs`).
+/// (int)screenPosition` exactly for x. The caller (`app/frame/draw.rs`)
+/// encodes the C# separate `(int)p.y - (int)screenPosition.y + (int)gfxOffY`
+/// truncation into `player_rect[1]` (with a 0.5 bias toward zero that this
+/// `as i32` absorbs), so the y truncation lands on the C# value too.
 fn obstruction_rect_from_fb(
     player_rect: [f32; 4],
     screen: Vec2,
@@ -198,12 +197,38 @@ fn obstruction_rect_from_fb(
     ([x, y, w, h], translation)
 }
 
+/// `ScreenObstruction.cs:58-61` — the four `Rectangle.Union` border bars in
+/// the screen-position-relative integer pixel space (`rect = [x, y, w, h]`):
+/// each unions a 1×1 screen-corner anchor (`(0, 0)`, `(screenWidth - 1, 0)`,
+/// `(screenWidth - 1, screenHeight - 1)`, `(0, screenHeight - 1)`) with a 1×1
+/// rect on the obstruction frame's edge (`rect.Right - 1 / rect.Top - 1`, …).
+/// `Rectangle.Union` takes the min left/top and the max right/bottom
+/// (`Right = X + 1`), so the bars are one pixel LONGER than the naive
+/// `right - 1`/`top - 1` span (J6-6).
+fn obstruction_bar_rects(rect: [i32; 4], sw: i32, sh: i32) -> [[i32; 4]; 4] {
+    let [x, y, w, h] = rect;
+    let union_1x1 = |a: [i32; 2], b: [i32; 2]| -> [i32; 4] {
+        let x1 = a[0].min(b[0]);
+        let y1 = a[1].min(b[1]);
+        let x2 = (a[0] + 1).max(b[0] + 1);
+        let y2 = (a[1] + 1).max(b[1] + 1);
+        [x1, y1, x2 - x1, y2 - y1]
+    };
+    [
+        union_1x1([0, 0], [x + w - 1, y - 1]),
+        union_1x1([sw - 1, 0], [x + w, y + h - 1]),
+        union_1x1([sw - 1, sh - 1], [x, y + h]),
+        union_1x1([0, sh - 1], [x - 1, y]),
+    ]
+}
+
 /// `ScreenObstruction.Draw` (`ScreenObstruction.cs:48-68`): the `Extra[49]`
 /// diamond around the player plus four `Rectangle.Union` border bars, all
 /// tinted `Color.Black * screenObstruction`.
 ///
 /// `player_rect` is `Main.SceneMetrics.PerspectivePlayer.getRect()` in
-/// framebuffer pixels (`x, y, w, h`) — the caller converts from world space.
+/// framebuffer pixels (`x, y, w, h`) — the caller converts from world space,
+/// with the live `p.width`/`p.height` and the C#-truncated y already encoded.
 pub(crate) fn draw_obstruction(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
@@ -232,44 +257,44 @@ pub(crate) fn draw_obstruction(
     // (`Main.Transform` maps `x` to `(x - translation) * zoom`).
     let num = sheet.width as i32;
     let ([x, y, w, h], translation) = obstruction_rect_from_fb(player_rect, screen, zoom, num);
+    // `:58-61`: the four `Rectangle.Union` operands are built in the same
+    // untransformed screen-position-relative integer space as `rect`, then the
+    // whole batch is drawn under `Main.Transform` (`Main.cs:64026-64029`,
+    // `SpriteViewMatrix.cs:154`), so each union rect is mapped to framebuffer
+    // pixels only after the union.
+    for b in obstruction_bar_rects([x, y, w, h], screen.x as i32, screen.y as i32) {
+        r.push_fx_rect(
+            [
+                (b[0] as f32 - translation[0]) * zoom,
+                (b[1] as f32 - translation[1]) * zoom,
+            ],
+            [b[2] as f32 * zoom, b[3] as f32 * zoom],
+            color,
+        );
+    }
+    // `:66` — `spriteBatch.Draw(Extra[49], rect, color)`.
+    let uv = assets::uv_rect(&sheet, r.atlas_size, 0, 0, sheet.width, sheet.height);
     let (left, top) = (
         (x as f32 - translation[0]) * zoom,
         (y as f32 - translation[1]) * zoom,
     );
-    let (right, bottom) = (
-        ((x + w) as f32 - translation[0]) * zoom,
-        ((y + h) as f32 - translation[1]) * zoom,
-    );
-    let (w, h) = (right - left, bottom - top);
-    // `:58-61` — `Rectangle.Union` of two 1×1 rects. The union's right/bottom is
-    // `max(corner + 1, edge + 1)`, so the bars are one pixel LONGER than the
-    // naive `right-1`/`top-1` span (J6-6).
-    let union_1x1 = |a: [f32; 2], b: [f32; 2]| {
-        let x1 = a[0].min(b[0]);
-        let y1 = a[1].min(b[1]);
-        let x2 = (a[0] + 1.0).max(b[0] + 1.0);
-        let y2 = (a[1] + 1.0).max(b[1] + 1.0);
-        [x1, y1, x2 - x1, y2 - y1]
-    };
-    for b in [
-        union_1x1([0.0, 0.0], [right - 1.0, top - 1.0]),
-        union_1x1([screen.x - 1.0, 0.0], [right, bottom - 1.0]),
-        union_1x1([screen.x - 1.0, screen.y - 1.0], [left, bottom]),
-        union_1x1([0.0, screen.y - 1.0], [left - 1.0, top]),
-    ] {
-        r.push_fx_rect([b[0], b[1]], [b[2], b[3]], color);
-    }
-    // `:66` — `spriteBatch.Draw(Extra[49], rect, color)`.
-    let uv = assets::uv_rect(&sheet, r.atlas_size, 0, 0, sheet.width, sheet.height);
-    r.push_fx_sprite_rot([left, top], [w, h], uv, color, 0.0);
+    r.push_fx_sprite_rot([left, top], [w as f32 * zoom, h as f32 * zoom], uv, color, 0.0);
 }
 
 /// `MoonlordPiece.GetLight` (`MoonlordDeathDrama.cs:67-86`): the mean of the
 /// `Lighting.GetColor` samples over the ±5-tile box, white when it is empty.
 /// The C# returns `new Color(zero / num)`, whose `Vector3` ctor truncates every
 /// channel to a byte (`(byte)(v * 255)`), so the mean is quantised here too.
+/// `Utils.ToTileCoordinates(Vector2)` (`Utils.cs:1891-1894`):
+/// `new Point((int)vec.X >> 4, (int)vec.Y >> 4)` — truncate to int, then
+/// arithmetic shift right (= floor division by 16 for negatives; a plain
+/// float `/ 16.0` truncation differs at negative coordinates).
+fn tile_coord(v: f32) -> i32 {
+    (v as i32) >> 4
+}
+
 fn piece_light(light: &LightMap, p: [f32; 2]) -> [f32; 3] {
-    let (tx, ty) = ((p[0] / TILE_PX) as i32, (p[1] / TILE_PX) as i32);
+    let (tx, ty) = (tile_coord(p[0]), tile_coord(p[1]));
     let mut sum = [0.0f32; 3];
     let mut num = 0.0f32;
     for i in tx - 5..=tx + 5 {
@@ -1082,7 +1107,11 @@ fn flare_sun(
     bg_top_y: i32,
     tex_w: f32,
 ) -> [f32; 2] {
-    let body = tr_core::sky::celestial_body(time, period, bg_top_y, tex_w, screen.x / bg_zoom);
+    // `PlayerInput.SetZoom_Background` → `SetZoom_Scaled` (`PlayerInput.cs:2585`):
+    // `Main.screenWidth = (int)((float)_originalScreenWidth * (1 / RenderZoom.X))`
+    // — an int-truncated logical width feeds `SceneArea.totalWidth` (`Main.cs:63754`).
+    let logical_w = (screen.x * (1.0 / bg_zoom)) as i32 as f32;
+    let body = tr_core::sky::celestial_body(time, period, bg_top_y, tex_w, logical_w);
     [body.x * bg_zoom, body.y * bg_zoom]
 }
 
@@ -1276,6 +1305,38 @@ mod tests {
         let inv = 1.0 / zoom;
         let pivot = [half.x * (1.0 - inv), half.y * (1.0 - inv)];
         assert_eq!((sx * inv + pivot[0]) as i32, 9);
+    }
+
+    /// `ScreenObstruction.cs:58-61`: the four `Rectangle.Union` border bars are
+    /// built in the screen-position-relative integer space (1×1 screen-corner
+    /// anchors against the frame edges), then mapped by `Main.Transform`. The
+    /// pre-fix code unioned raw framebuffer anchors with fb 1-px offsets
+    /// against an already-zoomed rect.
+    #[test]
+    fn the_obstruction_bars_union_in_screen_relative_space() {
+        let bars = obstruction_bar_rects([-80, -84, 200, 210], 1920, 1080);
+        assert_eq!(
+            bars,
+            [
+                [0, -85, 120, 86],
+                [120, 0, 1800, 126],
+                [-80, 126, 2000, 954],
+                [-81, -84, 82, 1164],
+            ]
+        );
+        // Under `Main.Transform`: `(p - translation) * zoom`, size `w/h * zoom`
+        // (zoom != 1 scales the bar thickness, not just the rect edge).
+        let (tx, ty, zoom) = (427.0f32, 240.0f32, 1.5f32);
+        let b = bars[0];
+        assert_eq!(
+            [
+                (b[0] as f32 - tx) * zoom,
+                (b[1] as f32 - ty) * zoom,
+                b[2] as f32 * zoom,
+                b[3] as f32 * zoom,
+            ],
+            [-640.5, -487.5, 180.0, 129.0]
+        );
     }
 
     /// `MoonlordDeathDrama.cs:59,134`: `_position - Main.screenPosition` under
@@ -1529,15 +1590,32 @@ mod w4_d70_screen_effect_tests {
         let screen = glam::Vec2::new(2560.0, 1440.0);
         let bg_zoom = 1.5f32;
         let sun = flare_sun(screen, bg_zoom, 27000.0, tr_core::sky::DAY_LENGTH, 0, 114.0);
-        // logical total_width = 2560/1.5 = 1706.667; noon x = (0.5 *
-        // (1706.667 + 228)) as i32 - 114 = 853 → device 853 * 1.5 = 1279.5;
-        // y = 180 logical → 270 device.
+        // logical total_width = (int)(2560 * (1/1.5)) = 1706 (truncated like
+        // C# `PlayerInput.SetZoom_Scaled`); noon x = (0.5 * (1706 + 228)) as
+        // i32 - 114 = 853 → device 853 * 1.5 = 1279.5; y = 180 logical → 270 device.
         assert!((sun[0] - 1279.5).abs() < 1e-3, "{sun:?}");
         assert!((sun[1] - 270.0).abs() < 1e-3, "{sun:?}");
+        // At 40505.4 (t = 0.7501) the truncation is visible: 1706 gives
+        // 1450.69 → 1450 → (1450 - 114) * 1.5 = 2004, while the old raw
+        // 1706.667 gave 1451.19 → 1451 → 2005.5 (1 logical px off).
+        let dusk = flare_sun(screen, bg_zoom, 40505.4, tr_core::sky::DAY_LENGTH, 0, 114.0);
+        assert!((dusk[0] - 2004.0).abs() < 1e-3, "{dusk:?}");
         // The old physical-width call returned 1280 logical px unscaled.
         let raw =
             tr_core::sky::celestial_body(27000.0, tr_core::sky::DAY_LENGTH, 0, 114.0, screen.x);
         assert_eq!(raw.x, 1280.0);
+    }
+
+    /// `Utils.ToTileCoordinates` (`Utils.cs:1891-1894`): `(int)v >> 4` is floor
+    /// division by 16 for negatives (`-1` → `-1`, `-17` → `-2`), unlike the
+    /// old float `/ 16.0` truncation (`-1` → `0`, `-17` → `-1`).
+    #[test]
+    fn the_tile_coord_truncates_then_shifts_arithmetically() {
+        assert_eq!(tile_coord(15.9), 0);
+        assert_eq!(tile_coord(16.0), 1);
+        assert_eq!(tile_coord(-1.0), -1);
+        assert_eq!(tile_coord(-17.0), -2);
+        assert_eq!(tile_coord(-16.0), -1);
     }
 
     /// `HorizonHelper.cs:21-27,57-75`: the white-cleared 1×1 `_pixelTarget`

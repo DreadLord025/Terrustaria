@@ -60,9 +60,10 @@
 //!   `AddLight` half is [`held_item_lights`] (RNG-free). (The glowstick
 //!   `if` arms, `:50727-50846`, and 4776's `FloodFillTile`, `:50826`, draw
 //!   nothing, so those kinds are parity-safe.)
-//! * **4776's `Utils.FloodFillTile` spread** (`:50826`) is not ported —
-//!   only the `AddLight(pos2, rgb)` line (`:50827`) lands. FloodFill
-//!   writes the light map directly, not the entity list.
+//! * **4776's `Utils.FloodFillTile` spread** (`:50826`) rides the same
+//!   entity list through `tile_lights::flood_fill_light_open_stop`
+//!   (`SpreadLightOpen_StopForSolids`, radius 4.5) before the centre
+//!   `AddLight(pos16, rgb)` line (`:50827`).
 //! * **5643's Rainbow Glowstick** reads `Main.DiscoR/G/B` (`:50831-50833`);
 //!   the port's `LightParams.disco` carries them.
 //! * **The light pets** (Fairy Bell / Wisp in a Bottle / Magic Lantern /
@@ -954,6 +955,25 @@ pub(crate) fn held_item_lights(
     // `pos` — `ApplyItemPositionOffsetFromMount` (`:50435`): the mount-54
     // table (zero on every other mount).
     let pos = item_position_offset_from_mount(p, kind);
+    // `:50814-50828` — Fairy Glowstick 4776: `Utils.FloodFillTile(point, 4.5f,
+    // DelegateMethods.SpreadLightOpen_StopForSolids)` (origin `v2_1 = point`,
+    // colour `v3_1 = rgb`) before the centre `AddLight(pos16, rgb)`. Runs
+    // before `emit` is created so it can push straight into `out`; the
+    // 4776 arm below emits the centre line.
+    if kind == 4776 {
+        let off = if dir < 0.0 { -16.0 } else { 6.0 };
+        let rgb = [0.9, 0.35, 1.0];
+        let (px, py) = light_tile(p.rotated_relative_point(
+            Vec2::new(loc.x + off + p.vx, loc.y - 14.0) + pos,
+            0,
+        ));
+        let env = crate::tile_lights::CastLightEnv {
+            rgb,
+            origin: Vec2::new(px as f32, py as f32),
+            range: 4.5,
+        };
+        crate::tile_lights::flood_fill_light_open_stop(world, px, py, &env, &mut out);
+    }
     let mut emit = |v: Vec2, rgb: [f32; 3]| {
         let (x, y) = light_tile(p.rotated_relative_point(v, 0));
         out.push((x, y, rgb));
@@ -1055,8 +1075,8 @@ pub(crate) fn held_item_lights(
     }
     if kind == 4776 {
         // `:50814-50828` — the Fairy Glowstick: (.9, .35, 1). The
-        // `FloodFillTile` spread (`:50826`) is dropped (module docs);
-        // the `AddLight` line lands at the same rotated point.
+        // `FloodFillTile` spread (`:50826`) ran above; this is the
+        // `AddLight(pos16, rgb)` line (`:50827`).
         let off = if dir < 0.0 { -16.0 } else { 6.0 };
         emit(
             Vec2::new(loc.x + off + p.vx, loc.y - 14.0) + pos,
@@ -1105,14 +1125,22 @@ pub(crate) fn player_lights(
     zones: Zones,
     world: &tr_core::world::World,
     params: &LightParams,
+    player_name: &str,
 ) -> Vec<(i32, i32, [f32; 3])> {
     let mut out = player_buff_lights(p);
     out.extend(player_accessory_lights(p));
+    if p.set_forbidden {
+        // `ArmorSetBonuses.Forbidden` (`ArmorSetBonuses.cs:65`):
+        // `Lighting.AddLight(player.Center, 0.8f, 0.7f, 0.2f)` — the Vector2
+        // overload truncates `(int)(Center.X / 16f)` per axis (`Lighting.cs:144-147`).
+        let (cx, cy) = p.center();
+        out.push(((cx / 16.0) as i32, (cy / 16.0) as i32, [0.8, 0.7, 0.2]));
+    }
     // `ApplyEquipFunctional` case 5107 (`Player.cs:14650-14656`): the
     // Magiluminescence's two `CastLightOpen` tile-line casts.
     out.extend(magiluminescence_lights(p, world));
     out.extend(held_item_lights(p, held_kind, held_frame_w, zones, world, params));
-    out.extend(mount_light(p, world));
+    out.extend(mount_light(p, world, player_name));
     out.extend(golf_cart_lights(p, world));
     out.extend(mount_aim_lights(p));
     if let Some((x, y, rgb)) = p.hover_light {
@@ -1130,11 +1158,14 @@ pub(crate) fn player_lights(
 /// The per-type switch below it (`:3667-3673`) — case 61 (Pixie) — adds an
 /// UNCONDITIONAL light the row's `emitsLight` does not cover:
 /// `GetFairyQueenWeaponsColorFull(whoAmI, Center, 0.41f, 1f, 0.1f).ToVector3()
-/// * 0.55f` (opacity 1, luminance the 0.5 default). The helper's
-/// `player_name` half is the local character's name (`App.player_name`),
-/// which this feed does not carry, so the non-dev default path is used; the
-/// dev-name easter-egg tints would need the name plumbed in.
-fn mount_light(p: &Player, world: &tr_core::world::World) -> Option<(i32, i32, [f32; 3])> {
+/// * 0.55f` (opacity 1, luminance the 0.5 default). `player_name` is the
+/// local character's name (`Main.player[whoAmI].name`, `App.player_name`),
+/// read by the helper's dev-name switch (`Projectile.cs:21704-21958`).
+fn mount_light(
+    p: &Player,
+    world: &tr_core::world::World,
+    player_name: &str,
+) -> Option<(i32, i32, [f32; 3])> {
     if !p.mount.is_active() {
         return None;
     }
@@ -1168,7 +1199,7 @@ fn mount_light(p: &Player, world: &tr_core::world::World) -> Option<(i32, i32, [
     if kind == 61 {
         // `:3669-3673` — the Pixie's fairy light: the weapon colour × 0.55.
         let c = crate::mount_dust::fairy_queen_weapons_color_full(
-            "Player",
+            player_name,
             true,
             Vec2::new(cx, cy),
             Vec2::new(cx, cy),
@@ -1454,34 +1485,56 @@ mod tests {
         let w = World::new("t".into(), 64, 800);
         p.x = 160.0;
         p.y = 176.0;
-        assert!(mount_light(&p, &w).is_none(), "no mount → no light");
-        p.mount.set_mount(61, false);
-        let light = mount_light(&p, &w).expect("the Pixie lights");
-        assert_eq!((light.0, light.1), (10, 12), "the Center tile");
+        assert!(mount_light(&p, &w, "Player").is_none(), "no mount → no light");
+        // Production `Player::set_mount` applies the bottom-anchored hitbox
+        // resize (`Mount.cs:6317-6350`) BEFORE `UpdateFrame` reads Center:
+        // Pixie 8x14 -> Center (170, 211) -> tile (10, 13).
+        p.set_mount(61, false);
+        let light = mount_light(&p, &w, "Player").expect("the Pixie lights");
+        assert_eq!((light.0, light.1), (10, 13), "the Center tile after the 8x14 resize");
         assert!(light.2.iter().all(|c| *c > 0.0 && *c <= 0.55));
         // A row without `emitsLight` and not the Pixie stays dark.
-        p.mount.set_mount(52, false);
-        assert!(mount_light(&p, &w).is_none());
-        // The Drill (8) keeps its row colour.
-        p.mount.set_mount(8, false);
-        assert_eq!(mount_light(&p, &w), Some((10, 12, [0.3, 0.3, 0.4])));
+        p.set_mount(52, false);
+        assert!(mount_light(&p, &w, "Player").is_none());
+        // The Drill (8) keeps its row colour: 42 + 16 = 58 high -> Center
+        // (170, 189) -> tile (10, 11).
+        p.set_mount(8, false);
+        assert_eq!(mount_light(&p, &w, "Player"), Some((10, 11, [0.3, 0.3, 0.4])));
         // `Mount.cs:3664`/`:3671` -> `Center.ToTileCoordinates()`
         // (`Utils.cs:1891-1894`): `(int)v >> 4`. A negative non-multiple of
         // 16 floors on the high bits: Center (-15, -4) -> tile (-1, -1);
-        // truncating `(v / 16) as i32` would have given (0, 0).
-        p.x = -25.0; // Center.X = -25 + 10 = -15
-        p.y = -25.0; // Center.Y = -25 + 21 = -4
-        assert_eq!(mount_light(&p, &w), Some((-1, -1, [0.3, 0.3, 0.4])));
+        // truncating `(v / 16) as i32` would have given (0, 0). The Drill's
+        // resized box is 8 wide x 58 high (the Pixie's 8 width persists), so
+        // position (-19, -33) gives Center (-19 + 4, -33 + 29) = (-15, -4).
+        p.x = -19.0;
+        p.y = -33.0;
+        assert_eq!(mount_light(&p, &w, "Player"), Some((-1, -1, [0.3, 0.3, 0.4])));
         // `Mount.cs:4125-4128` — the Basilisk (14) deep-underground red light
         // is gated on `position.Y > worldSurface * 16 + 160`.
         let mut w = World::new("t".into(), 64, 800);
         w.world_surface = 100.0;
-        p.mount.set_mount(14, false);
+        p.set_mount(14, false);
         p.x = 160.0;
         p.y = 1760.0; // 1760 == 100 * 16 + 160 -> not below
-        assert!(mount_light(&p, &w).is_none());
+        assert!(mount_light(&p, &w, "Player").is_none());
         p.y = 1761.0;
-        assert_eq!(mount_light(&p, &w), Some((10, 111, [0.5, 0.1, 0.1])));
+        assert_eq!(mount_light(&p, &w, "Player"), Some((10, 111, [0.5, 0.1, 0.1])));
+    }
+
+    /// c13999-c14002 — `Mount.cs:3672` passes `mountedPlayer.whoAmI`, so the
+    /// light colour switches on the local character's name
+    /// (`Projectile.cs:21704-21958`): the dev-name "Cenx" arm must be reachable.
+    #[test]
+    fn the_pixie_mount_light_reads_the_player_name() {
+        let mut p = player();
+        let w = World::new("t".into(), 64, 800);
+        p.x = 160.0;
+        p.y = 176.0;
+        p.set_mount(61, false);
+        let plain = mount_light(&p, &w, "Player").expect("the Pixie lights");
+        let cenx = mount_light(&p, &w, "Cenx").expect("the Pixie lights");
+        assert_eq!((cenx.0, cenx.1), (plain.0, plain.1));
+        assert_ne!(cenx.2, plain.2, "the Cenx dev-name tint reaches the Pixie light");
     }
 
     #[test]

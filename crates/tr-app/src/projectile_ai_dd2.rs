@@ -2283,8 +2283,11 @@ mod tests {
         assert!(tick.shots.is_empty());
         assert!(tick.starfall.is_none());
         assert!(rng.ranges.is_empty(), "the kill precedes the latch");
-        // Night: the latch fires once and parks the world X for the
-        // Star.Fall drains; the two rolls moved to `StarField::star_fall`.
+        // Night: the latch fires once and parks the world X; the dispatch
+        // resolves `Star.StarFall(position.X)` (`:54023`) INLINE in this
+        // slot's turn (c18068: the aiStyle-148 arm runs `star_fall` on the
+        // star field handed in via `set_star_field`), so `Star.Fall`'s two
+        // rolls land right here on the stream (not deferred to the drain).
         w.day_time = false;
         let mut p = proj(FALLING_STAR_SPAWNER);
         let tick = ai_star_spawner(&mut p, &o, &w, 0, &mut rng);
@@ -2292,7 +2295,22 @@ mod tests {
         assert_eq!(p.local_ai[0], 1.0, ":54020");
         assert_eq!(p.ai[0], w.day_rate() as f32, ":54017");
         assert_eq!(tick.starfall, Some(p.pos.x), ":54023 - Star.StarFall");
-        assert!(rng.ranges.is_empty(), "the Fall rolls live in the drain");
+        assert!(rng.ranges.is_empty(), "the arm draws nothing; the dispatch runs Star.Fall inline");
+        // The dispatch's inline resolution (projectile.rs aiStyle-148 arm):
+        // pick the nearest background star and roll `Fall` on the same rng.
+        let mut field = crate::star_field::StarField::new(w.seed);
+        field.star_fall(
+            tick.starfall.unwrap(),
+            w.width as f32 * 16.0,
+            &mut rng,
+            false,
+        );
+        assert!(field.stars.iter().any(|s| s.falling), ":54023 - a star starts falling");
+        assert_eq!(
+            rng.ranges,
+            vec![(700, 1001), (-400, 401)],
+            "Star.Fall (Star.cs:166-167) rolls inline at :54023, not in the drain"
+        );
         assert!(tick.shots.is_empty(), "under 180");
         // The second tick: the latch holds, no new request.
         let tick = ai_star_spawner(&mut p, &o, &w, 0, &mut rng);

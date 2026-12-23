@@ -64,8 +64,8 @@ use tr_core::{UnifiedRandom, World};
 use crate::app::App;
 use crate::projectile::{can_hit, can_hit_line};
 
-/// `AmmoID.Arrow` / `AmmoID.Stake` (`ID/AmmoID.cs:161`, `:174`) — the two
-/// categories `AmmoID.Sets.IsArrow` covers (`:115`). The launch arms key on
+/// `AmmoID.Arrow` / `AmmoID.Stake` (`ID/AmmoID.cs:116`, `:142`) — the two
+/// categories `AmmoID.Sets.IsArrow` covers (`:105`). The launch arms key on
 /// the weapon's `useAmmo`, so the Stake Launcher rides the same generic
 /// tail as the bows.
 const AMMO_ARROW: i32 = 40;
@@ -252,7 +252,9 @@ pub(crate) fn launch_frame(
     p.facing = new_dir;
     let direction = p.facing;
     let pos = Vec2::new(p.x, p.y);
-    let width = crate::player::WIDTH;
+    // `Player.width` is the LIVE field (`:47941`/`:47976` read it after
+    // `ResizeHitbox` applied a mount's PlayerSize override).
+    let width = p.width;
     let misc_counter = p.misc_counter;
     // The player borrow ends here — the arms below re-borrow only the RNG,
     // the world and the pool through `app`.
@@ -264,7 +266,7 @@ pub(crate) fn launch_frame(
     // else `num6 = speed / num6`; `num4 *= num6; num5 *= num6` (`:47804-47805`).
     let mut num4 = world_pos.x - spawn.x;
     let mut num5 = world_pos.y - spawn.y;
-    let mut num6 = (num4 * num4 + num5 * num5).sqrt();
+    let mut num6 = ((num4 * num4 + num5 * num5) as f64).sqrt() as f32;
     if (num4.is_nan() && num5.is_nan()) || (num4 == 0.0 && num5 == 0.0) {
         num4 = direction as f32;
         num5 = 0.0;
@@ -311,7 +313,9 @@ fn item_rotation_for_shot(kind: u16, frame: &Frame, full_rotation: f32) -> f32 {
         3029 | 4381 => {
             let vector6_x = frame.cursor.x - frame.spawn.x;
             let vector6_y = frame.cursor.y - frame.spawn.y - 1000.0;
-            (vector6_y * dir).atan2(vector6_x * dir)
+            // `(float)Math.Atan2(vector6.Y * direction, vector6.X * direction)`:
+            // the f32 products widened to double, rounded once to f32.
+            ((vector6_y * dir) as f64).atan2((vector6_x * dir) as f64) as f32
         }
         3779 => 0.0,
         _ => crate::player::item_rotation_for_aim_xy(
@@ -502,7 +506,7 @@ fn stormbow(frame: &Frame, proj: u16, speed: f32, rng: &mut UnifiedRandom) -> Ve
             n5 = 20.0;
         }
         // `:47954-47957`: num6 = speed/len; num4 *= num6; num5 *= num6.
-        let n6 = speed / (n4 * n4 + n5 * n5).sqrt();
+        let n6 = speed / ((n4 * n4 + n5 * n5) as f64).sqrt() as f32;
         n4 *= n6;
         n5 *= n6;
         // `:47958-47960`: vx = num4 + Next(-40,41)*0.03, vy = num5 +
@@ -555,7 +559,7 @@ fn blood_rain(frame: &Frame, proj: u16, speed: f32, rng: &mut UnifiedRandom) -> 
         if n5 < 20.0 {
             n5 = 20.0;
         }
-        let n6 = speed / (n4 * n4 + n5 * n5).sqrt();
+        let n6 = speed / ((n4 * n4 + n5 * n5) as f64).sqrt() as f32;
         n4 *= n6;
         n5 *= n6;
         // `:47993-47995`: vx = num4 + Next(-20,21)*0.03, vy = num5 +
@@ -704,16 +708,38 @@ fn fairy_queen(
     ) {
         v29 -= v30 * 15.0;
     }
-    // `vector31 = vector29.DirectionTo(MouseWorld).SafeNormalize(-UnitY)`.
+    // `vector29 = vector27.DirectionTo(mouseWorld).SafeNormalize(-UnitY)`:
+    // `DirectionTo` already returns `Normalize(target - origin)` and
+    // `SafeNormalize` normalizes a second time (`Utils.cs:2068-2071`,
+    // `:1928-1935`), zero/NaN -> -UnitY.
     let mouse_world = frame.cursor;
-    let mut v31 = safe_normalize(mouse_world - v29, -Vec2::Y);
-    // `value2 = Center.DirectionTo(Center + (num4,num5)).SafeNormalize(-UnitY)`.
-    let value2 = safe_normalize(frame.vel, -Vec2::Y);
-    let dist = (mouse_world - frame.center).length();
+    let mut v31 = safe_normalize(
+        safe_normalize(mouse_world - v29, Vec2::ZERO),
+        -Vec2::Y,
+    );
+    // `value2 = Center.DirectionTo(Center + (num4,num5)).SafeNormalize(-UnitY)`:
+    // the f32 `(Center + v) - Center` rounding, then the same double normalize.
+    let value2 = safe_normalize(
+        safe_normalize((frame.center + frame.vel) - frame.center, Vec2::ZERO),
+        -Vec2::Y,
+    );
+    // `mouseWorld.Distance(Center)` (`Vector2.Distance`): f32 deltas and sum,
+    // the double `Math.Sqrt` rounded once to f32.
+    let (dx, dy) = (
+        mouse_world.x - frame.center.x,
+        mouse_world.y - frame.center.y,
+    );
+    let dist = ((dx * dx + dy * dy) as f64).sqrt() as f32;
     let lerp = get_lerp_value_clamped(100.0, 40.0, dist);
     if lerp > 0.0 {
         let fallback = safe_normalize(frame.vel, -Vec2::Y);
-        v31 = safe_normalize(v31.lerp(value2, lerp), fallback);
+        // `Vector2.Lerp(a, b, s)` = `a + (b - a) * s` (XNA), not glam's
+        // `a * (1 - s) + b * s`.
+        let lerped = Vec2::new(
+            v31.x + (value2.x - v31.x) * lerp,
+            v31.y + (value2.y - v31.y) * lerp,
+        );
+        v31 = safe_normalize(lerped, fallback);
     }
     let v3 = v31 * speed;
     let mut proj = proj;

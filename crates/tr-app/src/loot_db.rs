@@ -186,17 +186,73 @@ mod tests {
 
     #[test]
     fn the_zombie_row_resolves_the_statue_gate() {
-        // Zombie 3: `RegisterToNPC(3, ItemDropRule.Common(59, 150))`-style
-        // rows; a seeded resolve yields at most the registered items and
-        // never an unregistered one.
+        // Zombie 3: `npcNetIds15` (`ItemDropDatabase.cs:1105-1114`) carries
+        // Common(216, 50), Common(1304, 250), Common(5332, 1500) and the
+        // SkyblockIsUpNoSickle-gated 1786 (1/15); there is no Common(59, 150).
         let db = database();
-        let mut rng = tr_core::tile_light::FastRandom::new(7);
-        let mut out = Vec::new();
-        tr_core::loot::try_dropping(db, 3, &mut info(&mut rng), &mut out);
-        for req in &out {
-            assert!(req.item > 0);
-            assert!(req.stack > 0);
+        let r = db.report_droprates(3);
+        let rate = |item: i32| {
+            r.iter()
+                .find(|x| x.item_id == item)
+                .unwrap_or_else(|| panic!("no zombie row for {item}"))
+                .drop_rate
+        };
+        assert!((rate(216) - 1.0 / 50.0).abs() < 1e-6, "216: {}", rate(216));
+        assert!((rate(1304) - 1.0 / 250.0).abs() < 1e-6, "1304: {}", rate(1304));
+        assert!((rate(5332) - 1.0 / 1500.0).abs() < 1e-6, "5332: {}", rate(5332));
+        assert!((rate(1786) - 1.0 / 15.0).abs() < 1e-6, "1786: {}", rate(1786));
+        assert!(!r.iter().any(|x| x.item_id == 59), "no Common(59, 150) row");
+
+        // A range-minimum rng hits every chance roll: the three commons drop,
+        // 1786 stays out because the skyblock condition is false.
+        struct ZeroRng;
+        impl tr_core::loot::DropRng for ZeroRng {
+            fn next_range(&mut self, min: i32, _max: i32) -> i32 {
+                min
+            }
+            fn next_float(&mut self) -> f32 {
+                0.0
+            }
         }
+        let mut rng = ZeroRng;
+        let mut info = DropAttemptInfo {
+            rng: &mut rng,
+            luck: 0.0,
+            is_expert: false,
+            is_master: false,
+            active_players: 1,
+            extra_gel: false,
+            is_in_simulation: false,
+            get_text_value: None,
+            flags: LootFlags::default(),
+            npc: LootNpc { kind: 3, ..Default::default() },
+        };
+        let mut out = Vec::new();
+        tr_core::loot::try_dropping(db, 3, &mut info, &mut out);
+        for item in [216, 1304, 5332] {
+            assert!(
+                out.iter().any(|d| d.item == item && d.stack == 1),
+                "zombie drop {item}: {out:?}"
+            );
+        }
+        assert!(!out.iter().any(|d| d.item == 1786), "skyblock off: {out:?}");
+
+        // The statue gate (`NPC.cs:79803-79806`): zombie 3's
+        // `StatueSpawnedDropRarity` is 0.2 (`ID/NPCID.cs:4799`); a statue kill
+        // refuses when the float draw misses or nobody interacted.
+        struct FloatRng(f32);
+        impl tr_core::loot::DropRng for FloatRng {
+            fn next_range(&mut self, min: i32, _max: i32) -> i32 {
+                min
+            }
+            fn next_float(&mut self) -> f32 {
+                self.0
+            }
+        }
+        assert!(tr_core::loot::statue_loot_refused(&mut FloatRng(0.9), true, 3, true, true));
+        assert!(tr_core::loot::statue_loot_refused(&mut FloatRng(0.1), true, 3, true, false));
+        assert!(!tr_core::loot::statue_loot_refused(&mut FloatRng(0.1), true, 3, true, true));
+        assert!(!tr_core::loot::statue_loot_refused(&mut FloatRng(0.9), false, 3, false, false));
     }
 
     #[test]
@@ -225,8 +281,14 @@ mod tests {
             tr_core::loot::resolve_rule(rule.as_ref(), &mut i, &mut out);
         }
         for req in &out {
-            assert_eq!(req.item, 23, "gel only from the remix chain");
+            assert!(
+                req.item == 23 || req.item == 1309,
+                "only the remix chain's gel (23) or bladed glove (1309): {req:?}"
+            );
         }
+        // `ItemDropDatabase.cs:945-946`: the gel always drops; the 1/8000
+        // normalvs_expert 1309 roll may hit depending on the seed.
+        assert!(out.iter().any(|req| req.item == 23), "remix gel: {out:?}");
     }
 
     #[test]

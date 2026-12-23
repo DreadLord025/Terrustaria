@@ -3,26 +3,26 @@
 //! `task/W4-g12-dust-main-sites-2`; g11 owns 1-8, g12 owns 9-16).
 //!
 //! Batch ledger (C# `Dust.NewDust*` line = site id):
-//! - 24756 — the Moon Lord core's tentacle-tip puff (`DrawNPCDirect`
-//!   `:22513`, the type-398 arm `:24701-24764`). DEAD ARM: the enclosing
-//!   `if (flag8)` reads `bool flag8 = false` (`:24703`) which the arm never
-//!   sets — the four-site cluster `:24736/24748/24752/24756` never fires.
+//! - 25322 — the Moon Lord core's tentacle-tip puff (`DrawNPCDirect`
+//!   `:22936`, the type-398 arm `:25267-25330`). DEAD ARM: the enclosing
+//!   `if (flag8)` reads `bool flag8 = false` (`:25269`) which the arm never
+//!   sets — the four-site cluster `:25302/25314/25318/25322` never fires.
 //!   g12 owns the first three; this batch ports the fourth verbatim behind
 //!   the same dead flag, with the tip-position maths witnessable on its own.
-//! - 27381/27384 — the Tavernkeep's ale-toss sparkle pair (`DrawNPCExtras`
-//!   `:26912`, the type-550 `ai[0] == 18` arm `:27353-27397`): 30 iterations
+//! - 28069/28072 — the Tavernkeep's ale-toss sparkle pair (`DrawNPCExtras`
+//!   `:27599`, the type-550 `ai[0] == 18` arm `:28041-28085`): 30 iterations
 //!   of two `NewDustDirect` type-4 gold specks when the talked-to player
 //!   holds Ale (353) facing the NPC within 46 px and `localAI[3]` edges to 1.
-//! - 38664 — the world-item coin/heart/mana sparkle (`DrawItem` `:38602`,
-//!   the `FocusHelper.AllowWorldItemsToEmitEffects` gate `:38637-38666`).
-//! - 57766 — the retro liquid-surface sparkle (`oldDrawWater` `:57553`,
-//!   the lit-surface gate `:57747-57769`).
-//! - 57789/57793 — the retro lava-bubble pair (`oldDrawWater`, the
+//! - 39704 — the world-item coin/heart/mana sparkle (`DrawItem` `:39642`,
+//!   the `FocusHelper.AllowWorldItemsToEmitEffects` gate `:39677-39706`).
+//! - 59379 — the retro liquid-surface sparkle (`oldDrawWater` `:59163`,
+//!   the lit-surface gate `:59360-59382`).
+//! - 59402/59406 — the retro lava-bubble pair (`oldDrawWater`, the
 //!   `FocusHelper.AllowMiscDustEffects && Dust.lavaBubbles < 200` gate
-//!   `:57785-57803`).
+//!   `:59398-59416`).
 //!
 //! Sweep addition (`docs/research/202-dust-main-residual-sweep.md`): the
-//! `DrawCapture` snow cull (`Main.cs:56735-56744`) — the one unclaimed
+//! `DrawCapture` snow cull (`Main.cs:58340-58349`) — the one unclaimed
 //! Main.cs dust window outside the 23 spawn sites; `capture_snow_cull`,
 //! staged behind the S1-G-13 capture-render seam.
 //!
@@ -30,7 +30,7 @@
 //!
 //! Every site here executes on the DRAW path (`DrawNPCDirect` /
 //! `DrawNPCExtras` / `DrawItem` / `oldDrawWater`), outside every
-//! `Main.SwapRandom` block (`Main.cs:17732-17809` wraps only the update
+//! `Main.SwapRandom` block (`Main.cs:18012` wraps only the update
 //! stages) — so in the C# they all roll the BARE `Main.rand`. The port's
 //! bare-stream slot is `NamedRngs::global()` (`app/rng.rs`, the documented
 //! world-seed deviation): the wiring wave passes `app.rngs.global()` as
@@ -42,7 +42,7 @@
 //!
 //! Per site, in C# statement order: the explicit `Main.rand` gate/argument
 //! draws FIRST (C# evaluates the `if` condition before the call), then the
-//! `NewDust` internals roll inside `DustPool::new_dust` (`Dust.cs:75-256`,
+//! `NewDust` internals roll inside `DustPool::new_dust` (`Dust.cs:76-263`,
 //! d50's verbatim pool), then the post-spawn slot writes (which read
 //! `Main.dust[6000]` when the pool refuses — the sentinel slot takes the
 //! writes exactly like the C#).
@@ -52,8 +52,8 @@
 //! Pool: `tr_core::particles::DustPool` (d50, `origin/task/W4-d50-dust-type-table`
 //! merged to main) — guards, cull, pressure bands, default block, ChildSafety
 //! and the per-type tweaks all ride `new_dust`/`new_dust_direct` verbatim.
-//! `Dust.lavaBubbles` (`Dust.cs:14`) is read here as `pool.lava_bubbles`;
-//! its per-tick reset (`Dust.cs:427`) and increment (`:475`, every live
+//! `Dust.lavaBubbles` (`Dust.cs:15`) is read here as `pool.lava_bubbles`;
+//! its per-tick reset (`Dust.cs:435`) and increment (`:483`, every live
 //! type-35 slot) now ride `DustPool::update_dust` (the wiring wave landed
 //! the increment — it was the d50 phase-2 lane's remainder).
 //!
@@ -65,11 +65,11 @@
 //! C# relative order: the retro bg pass → the Moon Lord core arm → the
 //! Tavernkeep ale arm → the item sparkle → the retro fg pass. Each rolls
 //! the bare `Main.rand` slot (`rngs.global()`). The retro sites gate on
-//! `LightMode::Retro | Trippy` (`!Lighting.NotRetro`, `Main.cs:57519`); the
+//! `LightMode::Retro | Trippy` (`!Lighting.NotRetro`, `Main.cs:59128`); the
 //! port's liquid SPRITE draw stays on the `LiquidRenderer` record path
 //! (`render/liquids.rs`) — the retro feed walks the same tile range and
 //! runs ONLY the dust gates. `FocusHelper.Allow*` is `!DrawnThisUpdate`;
-//! the mark sets AFTER `draw_region` (`Main.cs:62478`, the end-of-Draw
+//! the mark sets AFTER `draw_region` (`Main.cs:64189`, the end-of-Draw
 //! position), so it reads clear through the draw on a stepping frame.
 //! CODE-ONLY MODE: no compiler invoked in this pass. The fixtures are
 //! statically checked against the current APIs (`Player::spawn`, `Npc::new`,
@@ -79,8 +79,8 @@
 //! thirds split of `docs/research/64-dust-main-sites-claims.md`, W4-g12's
 //! claim doc: g11 owns sites 1-8, lines 13088-13358; g12 sites 9-16; g13
 //! sites 17-23). This batch: `Main.snowing()` (`Main.cs:13297-13385`, the
-//! one type-76 site `:13088`) and the `Main.TeleportEffect` SEAMS
-//! (`:13502-13660`).
+//! one type-76 site `:13357`) and the `Main.TeleportEffect` SEAMS
+//! (`:13502-13737`).
 //!
 //! UNION-EXEC (research/116 keep-one, this round): the surviving
 //! `TeleportEffect` BODY is g61's widest-11 (`teleport_dust.rs`, adapted
@@ -105,30 +105,30 @@
 //! Contract (the S1-E-1 pool, d50's `DustPool`): every draw rides the
 //! caller's stream in C# statement order — the explicit `Main.rand`
 //! argument draws FIRST (C# evaluates arguments before the call), then the
-//! `NewDust` internals roll inside `DustPool::new_dust` (`Dust.cs:75-256`),
+//! `NewDust` internals roll inside `DustPool::new_dust` (`Dust.cs:76-263`),
 //! then the post-spawn writes (which read `Main.dust[6000]` when the pool
 //! refuses — the sentinel slot exists and takes the writes exactly like
 //! the C#). One draw = one stream step; no new streams (S1-A-10).
 //!
-//! RNG slots (one per C# pass): `snowing` runs at `Main.cs:17238`, BEFORE
-//! the `DoUpdateInWorld` swap (`:17732`) — the bare `Main.rand`, the port's
+//! RNG slots (one per C# pass): `snowing` runs at `Main.cs:17513`, BEFORE
+//! the `DoUpdateInWorld` swap (`:18012`) — the bare `Main.rand`, the port's
 //! `NamedRngs::global()` stand-in. **d130 adjudication (research/83
-//! §-adjudication): the pre-swap claim STANDS** — `DoUpdate` (`:16828`)
-//! runs `:17238` with no enclosing `SwapRandom` (`Update` `:16774` →
-//! `DoUpdate` `:16788`, the first swap is `:17732` inside the LATER
+//! §-adjudication): the pre-swap claim STANDS** — `DoUpdate` (`:17103`)
+//! runs `:17513` with no enclosing `SwapRandom` (`Update` `:17049` →
+//! `DoUpdate` `:17103`, the first swap is `:18012` inside the LATER
 //! `DoUpdateInWorld`), so the C# draws land on the bare `Main.rand` that
-//! `RandomSwap.Swap` (`:3204-3215`) restores after every pass. **d130e
+//! `RandomSwap.Swap` (`:108-117`) restores after every pass. **d130e
 //! retire receipt (research/83 §-receipt): the F1 fold is APPLIED on
 //! d130's branch — `099df89e2` (local tip `16a792d56`) retired the `Snow`
 //! splitmix (struct + `App.snow` field + both init sites), `snowing` is
 //! a free fn on `&mut UnifiedRandom` fed `app.rngs.global()` at the
-//! `scene_scan` `:17238` slot, the pool draws ride `DustRng for
+//! `scene_scan` `:17513` slot, the pool draws ride `DustRng for
 //! UnifiedRandom`, and F5's int loop landed with it. The earlier
 //! REFUTED-AS-APPLIED flag (`560a02ea` splitmix-kept) is RETIRED.**
 //! `TeleportEffect` is called from
-//! `Player.Teleport` (`Player.cs:37444`/`:37489`, the `UpdatePlayers`
-//! swap), `NPC.Teleport` (`NPC.cs:81044`/`:81051`, the caller's NPC pass)
-//! and `Wiring.Teleport` (`Wiring.cs:3154`/`:3170`, the `UpdateWorldGen`
+//! `Player.Teleport` (`Player.cs:37791`/`:37836`, the `UpdatePlayers`
+//! swap), `NPC.Teleport` (`NPC.cs:82024`/`:82031`, the caller's NPC pass)
+//! and `Wiring.Teleport` (`Wiring.cs:3203`, the `UpdateWorldGen`
 //! swap) — the caller passes its pass's stream key.
 //!
 //! Wiring status (W4-g11 wiring round — BOTH seams WIRED): the snow site —
@@ -144,7 +144,7 @@
 //! c21305-c21309); `snow.rs` keeps only the live draw pass. This note was
 //! previously inverted (it named `snow.rs` the keeper while the wiring was
 //! never switched).
-//! The type-76 physics arm (`snowDust++`, the scale lerp — `Dust.cs:1745-1763`)
+//! The type-76 physics arm (`snowDust++`, the scale lerp — `Dust.cs:1820-1838`)
 //! is d50's `dust_physics.rs` lane; until it lands the flakes ride the
 //! generic `UpdateDust` move/kills, and the pool's generic draw pass is the
 //! draw lane's. The `TeleportEffect` styles — `Player.Teleport`
@@ -156,7 +156,7 @@
 //! per-tick `Player.UpdateTeleportVisuals` decay stays the W4-e1 dust
 //! lane's; the NPC per-tick fade (`NPC.UpdateNPC_TeleportVisuals`) is
 //! WIRED PRE-AI in the `UpdateNPC` preamble (`world_sim/npcs.rs`,
-//! `NPC.cs:90322` — before `AI()` `:90423`; the g61b seam-4 position
+//! `NPC.cs:91587` — before `AI()` `:91657`; the g61b seam-4 position
 //! fold, research/116 §5), fed `Main.timeForVisualEffects` as the
 //! `anim_time*60 % 216000` stand-in (g61b's shape).
 //! `recall_teleport` runs its own recall dust, NOT `TeleportEffect` (the
@@ -178,7 +178,7 @@ use crate::bow_launch::rotated_by;
 use crate::npc::{Npc, NpcKind};
 use crate::npc_ai_style64::rect_distance;
 
-/// `Utils.ToRotation` (`Utils.cs:1655-1658`) — `Atan2` in double, cast to
+/// `Utils.ToRotation` (`Utils.cs:1721-1724`) — `Atan2` in double, cast to
 /// float (the `npc_ai_empress.rs` precedent).
 fn to_rotation(v: Vec2) -> f32 {
     (v.y as f64).atan2(v.x as f64) as f32
@@ -197,40 +197,40 @@ fn math_sign(v: f32) -> i32 {
     }
 }
 
-// ------------------------------------------------------ site 17 (24756) --
+// ------------------------------------------------------ site 17 (25322) --
 
 /// The tentacle-tip spawn position of the Moon Lord core's type-398 arm
-/// (`Main.cs:24732-24756`): `vector32 + (0, 340).RotatedBy(vector33.ToRotation()
+/// (`Main.cs:25298-25322`): `vector32 + (0, 340).RotatedBy(vector33.ToRotation()
 /// - num139 - PI/2)` where `vector32 = core.Center + (220, -60) * side`,
 /// `vector33 = (hand.Center + (0, 76) - vector32) * 0.5` and
 /// `num139 = Acos(|vector33| / 340) * (0 - side.X)`. `side_x` is the arm's
 /// `vector31.X`: `-1` for the `ai[2] == 0` hand (`flag9`), `+1` for the
 /// other. The float maths is the C#'s verbatim (the `Acos` NaN past unit
 /// length is kept — no clamp); `RotatedBy` takes the float angle widened to
-/// double (`Utils.cs:1675-1684`).
+/// double (`Utils.cs:1744-1753`).
 pub(crate) fn tentacle_tip_position(core_center: Vec2, hand_center: Vec2, side_x: f32) -> Vec2 {
     let vector31 = Vec2::new(side_x, 1.0);
-    // `:24732` — the shoulder anchor.
+    // `:25298` — the shoulder anchor.
     let vector32 = core_center + Vec2::new(220.0, -60.0) * vector31;
-    // `:24733` — the half-length link towards the hand's `(0, 76)` offset.
+    // `:25299` — the half-length link towards the hand's `(0, 76)` offset.
     let vector33 = (hand_center + Vec2::new(0.0, 76.0) - vector32) * 0.5;
-    // `:24738` — the acos bend, sign-flipped per side. `Math.Acos` runs in
+    // `:25304` — the acos bend, sign-flipped per side. `Math.Acos` runs in
     // double and casts to float before the multiply (the C#'s `(float)`).
     let num139 = ((vector33.length() / 340.0) as f64).acos() as f32 * (0.0 - vector31.x);
-    // `:24756` — the tip: 340 px down the link's draw rotation.
+    // `:25322` — the tip: 340 px down the link's draw rotation.
     let angle = to_rotation(vector33) - num139 - std::f32::consts::PI / 2.0;
     vector32 + rotated_by(Vec2::new(0.0, 340.0), angle as f64)
 }
 
-/// Site 24756 — the fourth `noGravity` type-6 puff of the core's tentacle
-/// cluster (`Main.cs:24754-24757`). `flag8` is the arm's dead latch
-/// (`bool flag8 = false`, `:24703`, never set true anywhere in the arm):
+/// Site 25322 — the fourth `noGravity` type-6 puff of the core's tentacle
+/// cluster (`Main.cs:25320-25323`). `flag8` is the arm's dead latch
+/// (`bool flag8 = false`, `:25269`, never set true anywhere in the arm):
 /// the wiring wave passes the arm's flag verbatim, so this never fires —
 /// the emitter exists so the cluster's fourth site is ported whole (the
 /// g12/g13 boundary splits the cluster by line order, each batch citing
 /// the shared arm). When enabled: one `NewDust(pos, 0, 0, 6)` (defaults:
 /// speeds 0, alpha 0, `default(Color)`, scale 1) then `noGravity = true`.
-/// The type-6 tweak (`Dust.cs:216-221`: `velocity.Y = Next(-10,6)*0.1`,
+/// The type-6 tweak (`Dust.cs:221-226`: `velocity.Y = Next(-10,6)*0.1`,
 /// `velocity.X *= 0.3`, `scale *= 0.7`) rides the pool internals.
 pub(crate) fn moon_lord_tentacle_tip_puff(
     flag8: bool,
@@ -244,12 +244,12 @@ pub(crate) fn moon_lord_tentacle_tip_puff(
         return;
     }
     let idx = pool.new_dust(rng, ctx, world, pos, 0, 0, 6, 0.0, 0.0, 0, Color::default(), 1.0);
-    pool.slot_mut(idx).no_gravity = true; // `:24756`
+    pool.slot_mut(idx).no_gravity = true; // `:25322`
 }
 
-// -------------------------------------------------- sites 18/19 (27381/4) --
+// -------------------------------------------------- sites 18/19 (28069/72) --
 
-/// The talked-to player's view of the ale gate (`Main.cs:27368-27370`):
+/// The talked-to player's view of the ale gate (`Main.cs:28056-28058`):
 /// `HeldItem.type`, `direction`, the hitbox and the centre.
 pub(crate) struct AlePlayerView {
     pub held_item: i32,
@@ -259,8 +259,8 @@ pub(crate) struct AlePlayerView {
     pub center: Vec2,
 }
 
-/// Sites 27381/27384 — the Tavernkeep's ale-toss sparkle
-/// (`Main.cs:27353-27392`, the `n.type == 550 && n.ai[0] == 18f` arm of
+/// Sites 28069/28072 — the Tavernkeep's ale-toss sparkle
+/// (`Main.cs:28041-28080`, the `n.type == 550 && n.ai[0] == 18f` arm of
 /// `DrawNPCExtras`, `!beforeDraw` only — the caller owns that gate).
 /// Returns the new `localAI[3]`.
 ///
@@ -292,11 +292,16 @@ pub(crate) fn tavernkeep_ale_sparkle(
     ctx: &SpawnCtx,
     world: &World,
 ) -> f32 {
-    // `:27365-27366` — the player-index window.
-    let Some(player) = player.filter(|_| (0..255).contains(&player_idx)) else {
+    // `:28053-28055` — the player-index window. An in-range slot without a
+    // local view (only slot 0 is modelled) behaves like an inactive
+    // `Main.player` entry: the gate fails and the `1 -> 2` decay below runs.
+    if !(0..255).contains(&player_idx) {
         return local_ai3;
+    }
+    let Some(player) = player else {
+        return if local_ai3 == 1.0 { 2.0 } else { local_ai3 };
     };
-    // `:27369-27371` — both reads run before the `&` gate (no draws).
+    // `:28057-28058` — both reads run before the `&` gate (no draws).
     let flag = player.held_item == 353
         && player.direction == math_sign(npc_center.x - player.center.x);
     let (hx, hy, hw, hh) = player.hitbox;
@@ -305,21 +310,21 @@ pub(crate) fn tavernkeep_ale_sparkle(
     // The C#'s `&` is non-short-circuiting, but both operands are already
     // evaluated above (neither rolls), so `&&` here is value-identical.
     if (num19 < 46.0) && flag {
-        // `:27374-27386` — the latch write, then the edge-gated burst.
+        // `:28060-28074` — the latch write, then the edge-gated burst.
         let local_ai3 = 1.0;
         if local_ai3 != num20 {
             let vector7 = npc_center + Vec2::new(sprite_direction as f32 * 30.0, -6.0);
             let pos = vector7 - Vec2::new(10.0, 10.0) / 2.0;
             let color = Color::new(245, 200, 30, 155);
             for _ in 0..30 {
-                // `:27381-27383`.
+                // `:28069-28071`.
                 let idx = pool.new_dust_direct(
                     rng, ctx, world, pos, 10, 10, 4, 0.0, 0.0, 50, color, 0.7,
                 );
                 let d = pool.slot_mut(idx);
                 d.no_gravity = true;
                 d.velocity *= 1.0;
-                // `:27384` — the second speck at 0.6 scale, doubled velocity.
+                // `:28072` — the second speck at 0.6 scale, doubled velocity.
                 let idx = pool.new_dust_direct(
                     rng, ctx, world, pos, 10, 10, 4, 0.0, 0.0, 50, color, 0.6,
                 );
@@ -328,7 +333,7 @@ pub(crate) fn tavernkeep_ale_sparkle(
         }
         local_ai3
     } else if local_ai3 == 1.0 {
-        // `:27388-27391` — the failed gate decays the latch.
+        // `:28076-28079` — the failed gate decays the latch.
         2.0
     } else {
         local_ai3
@@ -1054,9 +1059,49 @@ pub(crate) fn retro_liquid_dust_feed_styled(
     ctx: &SpawnCtx,
     draw_to_screen: bool,
 ) {
+    retro_liquid_dust_feed_styled_with(
+        world,
+        light,
+        brightness,
+        camera,
+        screen,
+        bg,
+        allow_misc,
+        water_style,
+        liquid_alpha,
+        drew_lava,
+        rng,
+        pool,
+        ctx,
+        draw_to_screen,
+        crate::debug_options::hide_water(),
+    );
+}
+
+/// The styled feed with the `DebugOptions.hideWater` gate passed in, so the
+/// witness can exercise the guard without mutating the process-global flag
+/// (audit 4 c6325).
+#[allow(clippy::too_many_arguments)]
+fn retro_liquid_dust_feed_styled_with(
+    world: &World,
+    light: &tr_core::lighting::LightMap,
+    brightness: f32,
+    camera: Vec2,
+    screen: Vec2,
+    bg: bool,
+    allow_misc: bool,
+    water_style: usize,
+    liquid_alpha: &[f32; 15],
+    drew_lava: &mut bool,
+    rng: &mut UnifiedRandom,
+    pool: &mut DustPool,
+    ctx: &SpawnCtx,
+    draw_to_screen: bool,
+    hide_water: bool,
+) {
     // `Main.DrawWaters` (`Main.cs:59076-59079`): hideWater returns before
     // `drewLava = false` and before any `DrawLiquid` pass.
-    if crate::debug_options::hide_water() {
+    if hide_water {
         return;
     }
     // `:59081` — `drewLava = false` right after the hideWater guard.
@@ -1104,7 +1149,7 @@ pub(crate) fn retro_liquid_dust_feed_styled(
     );
 }
 
-/// The capture-mode snow cull (`Main.DrawCapture`, `Main.cs:56735-56744`):
+/// The capture-mode snow cull (`Main.DrawCapture`, `Main.cs:58340-58349`):
 /// unless the capture area sits STRICTLY inside the current view with a
 /// 16-px margin on every side, every live type-76 flake dies before the
 /// chunk renders (the snow would otherwise smear across the capture). The
@@ -1112,17 +1157,15 @@ pub(crate) fn retro_liquid_dust_feed_styled(
 /// fails the strict containment, i.e. also for an area wholly OFF-screen;
 /// only a strictly-inside area keeps its snow. `area` is the capture
 /// `settings.Area` tile rect `(x, y, w, h)` (the `* 16` products are INTEGER
-/// before the float cast, `:56735`); `view_pos`/`view_size` are the saved
+/// before the float cast, `:58340`); `view_pos`/`view_size` are the saved
 /// `Main.screenPosition`/`screenWidth`/`screenHeight` (`vector`/`num2`/
-/// `num3`, `:56694-56696`) — the PRE-capture view, not the area's camera.
+/// `num3`, `:58299-58301`) — the PRE-capture view, not the area's camera.
 /// The walk spans `Main.dust.Length` = 6001 slots INCLUDING the sentinel
-/// (`:56737`, the pool's full slice — the sentinel is inactive, so the
+/// (`:58342`, the pool's full slice — the sentinel is inactive, so the
 /// extra slot is a no-op, kept for the verbatim range). No RNG draw, no
 /// other type touched. Returns the cull count (witness convenience; the
-/// C# is void). STAGED: `DrawCapture`'s GPU half is the S1-G-13
-/// render-target seam (`CaptureRenderer` stub, ANALYSIS "The render-target
-/// family"); the wiring calls this at `:56735`'s position when that lands.
-#[allow(dead_code)]
+/// C# is void). Wired into the capture renderer (`app/capture_render.rs`,
+/// `:58340`'s position right after the light compute / RenderWater).
 pub(crate) fn capture_snow_cull(
     area: (i32, i32, i32, i32),
     view_pos: Vec2,
@@ -1134,7 +1177,7 @@ pub(crate) fn capture_snow_cull(
     let top = (ay * 16) as f32;
     let right = ((ax + aw) * 16) as f32;
     let bottom = ((ay + ah) * 16) as f32;
-    // `:56735` — the containment gate, the C#'s negation shape kept.
+    // `:58340` — the containment gate, the C#'s negation shape kept.
     if !(!(left > view_pos.x - 16.0)
         || !(top > view_pos.y - 16.0)
         || !(right < view_pos.x + view_size.x + 16.0)
@@ -1142,7 +1185,7 @@ pub(crate) fn capture_snow_cull(
     {
         return 0;
     }
-    // `:56737-56743` — the full-array walk, active type-76 only.
+    // `:58342-58348` — the full-array walk, active type-76 only.
     let mut culled = 0;
     for d in pool.slots_mut() {
         if d.active && d.dust_type == 76 {
@@ -2203,18 +2246,11 @@ mod tests {
         assert!(drew_lava);
     }
 
-    struct RestoreHideWater(bool);
-    impl Drop for RestoreHideWater {
-        fn drop(&mut self) {
-            if crate::debug_options::hide_water() != self.0 {
-                crate::debug_options::toggle_hide_water();
-            }
-        }
-    }
-
     /// `Main.DrawWaters` (`Main.cs:59076-59079`): `DebugOptions.hideWater`
     /// returns before any `oldDrawWater` pass, so the dust feed spends no
     /// `Main.rand` draws, spawns nothing and leaves `drewLava` untouched.
+    /// The gate is passed in (not the process-global) so parallel tests
+    /// cannot observe a hidden-water toggle (audit 4 c6325).
     #[test]
     fn w4_g13_the_retro_feed_honors_debug_options_hide_water() {
         let mut world = World::new("g13".into(), 64, 64);
@@ -2236,13 +2272,7 @@ mod tests {
         let mut alpha = [0.0f32; 15];
         alpha[2] = 1.0;
 
-        let was_hidden = crate::debug_options::hide_water();
-        if !was_hidden {
-            crate::debug_options::toggle_hide_water();
-        }
-        let _restore = RestoreHideWater(was_hidden);
-        assert!(crate::debug_options::hide_water(), "hideWater armed for the test");
-        retro_liquid_dust_feed_styled(
+        retro_liquid_dust_feed_styled_with(
             &world,
             &light,
             brightness,
@@ -2257,12 +2287,13 @@ mod tests {
             &mut pool,
             &ctx,
             false,
+            true,
         );
         assert!(live(&pool).is_empty(), "hideWater suppresses every pass");
         assert_eq!(rng, UnifiedRandom::new(7749), "no gate roll under hideWater");
         assert!(!drew_lava, "returns before the pass-end latch write");
-        // The legacy one-pass entry honours the same gate.
-        retro_liquid_dust_feed_styled(
+        // The all-zero liquid_alpha entry honours the same gate.
+        retro_liquid_dust_feed_styled_with(
             &world,
             &light,
             brightness,
@@ -2277,6 +2308,7 @@ mod tests {
             &mut pool,
             &ctx,
             false,
+            true,
         );
         assert!(live(&pool).is_empty());
         assert_eq!(rng, UnifiedRandom::new(7749));

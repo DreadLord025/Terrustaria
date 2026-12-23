@@ -1,29 +1,30 @@
 //! W4-d57 — the tile-entity furniture draw arms: the item frame (395), the
 //! food platter (520) and the weapons rack (471) `DrawSpecialTilesLegacy`
-//! arms (`TileDrawing.cs:7951-8000`), their `CacheSpecialDraws_Part1` anchor
-//! collection (`TileDrawing.cs:4154-4247`, the display doll 470 and the hat
+//! arms (`GameContent/Drawing/TileDrawing.cs:8047-8183`; 395 `:8106-8115`,
+//! 520 `:8116-8142`, 471 `:8143-8157`), their `CacheSpecialDraws_Part1` anchor
+//! collection (`GameContent/Drawing/TileDrawing.cs:4184-4318`, the display doll 470 and the hat
 //! rack 475 included), and the `ItemSlot.DrawItemIcon` /
 //! `DrawItem_GetColorAndScale` / `GetItemLight` colour-and-scale chain
-//! (`ItemSlot.cs:2848-2890`, `:2961-2976`, `:3760-3801`) with `Item.GetAlpha`
-//! / `Item.GetColor` (`Item.cs:49170-49383`).
+//! (`UI/ItemSlot.cs:2854-2963`, `:2972-2987`, `:3785-3826`) with `Item.GetAlpha`
+//! / `Item.GetColor` (`Item.cs:41361-41533` / `:41535-41574`).
 //!
 //! **WIRED (J9-2).** [`draw`] is the live seam: `app/frame/draw.rs` calls it
 //! right after `draw_tiles` every frame, so the module's decision ports now
 //! feed real quads:
 //! * [`collect_te_points`] — the `CacheSpecialDraws_Part1` legacy-point
-//!   collection over the view rect (`TileDrawing.cs:4152-4247`); the C#
+//!   collection over the view rect (`GameContent/Drawing/TileDrawing.cs:4184-4318`); the C#
 //!   caches the `TileEntityType<T>.Find` result per anchor point in six
 //!   dictionaries (`:82-94`), the port dedupes per kind in first-seen order.
 //! * [`plan_icons`] - the `DrawSpecialTilesLegacy` arms for the item frame
 //!   (395), the food platter (520) and the weapons rack TE (471)
-//!   (`TileDrawing.cs:7951-8000`), fed by the collected points and the
+//!   (`TileDrawing.cs:8047-8183`), fed by the collected points and the
 //!   `TileEntity` store's `TeData::Item`. The 334 weapon-rack DISPLAY decode
 //!   stays in `special_tiles.rs` (S1-G-1e) - this module's 471 arm is the TE
 //!   lookup.
 //! * [`doll_layers`] - the display-doll / hat-rack player draws
 //!   (`DrawEntities_DisplayDolls` / `DrawEntities_HatRacks`,
-//!   `TileDrawing.cs:8026-8050`, the `PostDrawTiles(solidLayer: true)` half
-//!   `:435-441`): the pose/placement decisions below feed
+//!   `TileDrawing.cs:8185-8209`, the `PostDrawTiles(solidLayer: true)` half
+//!   `:440-446`): the pose/placement decisions below feed
 //!   `entities::player_draw_layers`, the port's `LegacyPlayerRenderer`.
 //!
 //! Deferrals (recorded in docs/ANALYSIS.md "The TE furniture draw (W4-d57)"):
@@ -44,7 +45,7 @@
 //!   time (`Item.cs:4008/4014/4020`, `:34619/34843/35638`) through
 //!   `TeDrawCtx::player_colors` (live `Main.player[Main.myPlayer]`). The icon
 //!   scale resolves the prefix multiplier through `prefix::prefixed_stats`
-//!   (`Item.cs:582`).
+//!   (`Item.cs:577`).
 //! * The `DrawItemIcon` glowmask / TrapSigned / DrawUnsafeIndicator tails
 //!   (`ItemSlot.cs:2898-2954`) are wired for the 395/471 arms through
 //!   [`push_icon_tails`] (GlowMask sheets, `Wire`, `Extra[258]`).
@@ -58,16 +59,16 @@
 //!   [`plan_frame`] carries its `drawLayer <= 3` quads in `proj`
 //!   (`TEDisplayDoll.cs:462-493`). The hat rack's
 //!   `invis = true` is exempt from `Player.ShouldNotDraw`
-//!   (`Player.cs:4006-4015`, `isDisplayDollOrInanimate`), so the caller
+//!   (`Player.cs:3989-4003`, `isDisplayDollOrInanimate`), so the caller
 //!   reproduces the transparent body/head by keeping only the helmet layer.
-//! * The anchor tile's paint/fullbright set (`TEDisplayDoll.cs:491-492`) has
+//! * The anchor tile's paint/fullbright set (`TEDisplayDoll.cs:495-496`) has
 //!   no port paint shader or `Player.isFullbright` field (ANALYSIS).
 //! * The dummy projectile `ai[]` writes inside `AI_DisplayDoll` (the 301
 //!   `ai[0] = -1000f`, `Projectile.cs:22869-22872`; the Zenith `ai[0] =
 //!   1000f`, `:23097-23099`; the Laser Drill 445 `ai[2] = -1000f`,
 //!   `:23114-23117`) have no reader on the preview path — `Main.DrawProjDirect`
 //!   for type 445 reads only `position`/`rotation`/`scale`/`GetAlpha`/
-//!   `localAI[0]` (`Main.cs:35011-35095`) — and the pure [`ai_display_doll`]
+//!   `localAI[0]` (`Main.cs:28615`) — and the pure [`ai_display_doll`]
 //!   keep no dummy `ai` state (a16-228).
 
 #![allow(dead_code)] // the doll dye chain keeps its decision ports.
@@ -89,14 +90,18 @@ use crate::render::player_layers::{LayerSprite, PlayerPart};
 use crate::render::special_tiles::xna_scale_color;
 
 // ---------------------------------------------------------------------------
-// CacheSpecialDraws_Part1 — the TE anchor points (TileDrawing.cs:4154-4247)
+// CacheSpecialDraws_Part1 — the TE anchor points (GameContent/Drawing/TileDrawing.cs:4184-4318)
 // ---------------------------------------------------------------------------
 
-/// The Part1 anchor decode for the six furniture TE tiles: the special point
+/// The Part1 anchor decode for the five furniture TE tiles: the special point
 /// is the entity's top-left cell, stepped back off the frame grid. `None` for
 /// every other tile type. The frame inputs are the DRAW DATA's
-/// `tileFrameX/Y` (`TileDrawing.cs:4152`); none of these kinds animates its
-/// frame, so the tile's own `frame_x/frame_y` feed it.
+/// `tileFrameX/Y` (`GameContent/Drawing/TileDrawing.cs:4184`); none of these
+/// kinds animates its frame, so the tile's own `frame_x/frame_y` feed it.
+/// The dead-cells display jar (698) is NOT here: `Draw()`'s `case 698`
+/// (`:560-565`) does `continue`, so `DrawSingleTile` and its
+/// `CacheSpecialDraws_Part1` call (`:1001`) never run for 698 — the jar is
+/// drawn solely by `DrawMultiTileVines` (`:9639`, `render/multi_tile_vines.rs`).
 pub(crate) fn te_anchor(
     tile_kind: u16,
     x: i32,
@@ -106,26 +111,19 @@ pub(crate) fn te_anchor(
 ) -> Option<(TeKind, i32, i32)> {
     let (fx, fy) = (frame_x as i32, frame_y as i32);
     match tile_kind {
-        // TileDrawing.cs:4154-4173 — the 2x2 item frame, 36 px grid.
+        // GameContent/Drawing/TileDrawing.cs:4186-4205 — the 2x2 item frame, 36 px grid.
         395 => Some((
             TeKind::ItemFrame,
             x - i32::from(fx % 36 != 0),
             y - i32::from(fy % 36 != 0),
         )),
-        // TileDrawing.cs:4174-4193 — the 1x2 dead-cells display jar, 18x36
-        // grid (J9-17: the jar joins the Part1 collection).
-        698 => Some((
-            TeKind::DeadCellsDisplayJar,
-            x - i32::from(fx % 18 != 0),
-            y - i32::from(fy % 36 != 0),
-        )),
-        // TileDrawing.cs:4194-4205 — the 1x1 food platter, no step.
+        // :4226-4237 — the 1x1 food platter, no step.
         520 => Some((TeKind::FoodPlatter, x, y)),
-        // TileDrawing.cs:4206-4219 — the 3x3 weapons rack, 54 px grid.
+        // :4238-4251 — the 3x3 weapons rack, 54 px grid.
         471 => Some((TeKind::WeaponsRack, x - fx % 54 / 18, y - fy % 54 / 18)),
-        // TileDrawing.cs:4220-4233 — the 2x3 display doll, 36x54 grid.
+        // :4252-4265 — the 2x3 display doll, 36x54 grid.
         470 => Some((TeKind::DisplayDoll, x - fx % 36 / 18, y - fy % 54 / 18)),
-        // TileDrawing.cs:4234-4247 — the 3x4 hat rack, 54x72 grid.
+        // :4266-4279 — the 3x4 hat rack, 54x72 grid.
         475 => Some((TeKind::HatRack, x - fx % 54 / 18, y - fy % 72 / 18)),
         _ => None,
     }
@@ -133,11 +131,11 @@ pub(crate) fn te_anchor(
 
 /// The Part1 collection over the view rect: every furniture cell resolves
 /// its anchor, the per-kind dictionary dedupes (`ContainsKey`,
-/// `TileDrawing.cs:4165` — a MISS is cached too), and only a
+/// `GameContent/Drawing/TileDrawing.cs:4197` — a MISS is cached too), and only a
 /// `TileEntityType<T>.Find != -1` hit adds the special legacy point
-/// (`AddSpecialLegacyPoint`, `:4170`). First-seen row-major order is the
+/// (`AddSpecialLegacyPoint`, `:4202`). First-seen row-major order is the
 /// dictionary insertion order the `DrawEntities_*` walks iterate. One set per
-/// `te_anchor` kind (the six: item frame, platter, rack, doll, hat rack, jar).
+/// `te_anchor` kind (the five: item frame, platter, rack, doll, hat rack).
 pub(crate) fn collect_te_points(
     world: &World,
     x0: i32,
@@ -145,7 +143,7 @@ pub(crate) fn collect_te_points(
     y0: i32,
     y1: i32,
 ) -> Vec<(TeKind, i32, i32)> {
-    let mut seen: [HashSet<(i32, i32)>; 6] = Default::default();
+    let mut seen: [HashSet<(i32, i32)>; 5] = Default::default();
     let mut out = Vec::new();
     for ty in y0..=y1 {
         for tx in x0..=x1 {
@@ -162,7 +160,6 @@ pub(crate) fn collect_te_points(
                 TeKind::WeaponsRack => 2,
                 TeKind::DisplayDoll => 3,
                 TeKind::HatRack => 4,
-                TeKind::DeadCellsDisplayJar => 5,
                 _ => unreachable!(),
             };
             if !seen[slot].insert((ax, ay)) {
@@ -182,13 +179,13 @@ pub(crate) fn collect_te_points(
 }
 
 // ---------------------------------------------------------------------------
-// ItemSlot.GetItemLight (ItemSlot.cs:3760-3801)
+// ItemSlot.GetItemLight (UI/ItemSlot.cs:3785-3826)
 // ---------------------------------------------------------------------------
 
-/// `ItemID.Sets.ItemIconPulse` (`ID/ItemID.cs:1319`).
+/// `ItemID.Sets.ItemIconPulse` (`ID/ItemID.cs:1104`).
 const ITEM_ICON_PULSE: [u16; 12] = [520, 521, 575, 549, 548, 547, 3456, 3457, 3458, 3459, 3580, 3581];
 
-/// `GetItemLight`'s disco arms (`ItemSlot.cs:3766-3781`): the rainbow
+/// `GetItemLight`'s disco arms (`UI/ItemSlot.cs:3791-3806`): the rainbow
 /// glowsticks 662/663/5444/5450/5643 and the Rainbow Cursor 5128 overwrite
 /// RGB with `Main.DiscoR/G/B` and force alpha 255.
 fn is_disco_item(kind: u16) -> bool {
@@ -196,11 +193,11 @@ fn is_disco_item(kind: u16) -> bool {
 }
 
 /// `ItemSlot.GetItemLight(ref Color, ref float, int, bool, float)`
-/// (`ItemSlot.cs:3760-3801`), `outInTheWorld = false`, `lightScalar = 1`
+/// (`ItemSlot.cs:3785-3826`), `outInTheWorld = false`, `lightScalar = 1`
 /// (every furniture call site). Returns the tinted colour and the pulse
 /// scale; the per-channel `(byte)(channel * scale)` truncation is the XNA
 /// float multiply ([`xna_scale_color`]). The `type > ItemID.Count` guard
-/// (`:3762`, Count = 6196, `ID/ItemID.cs:14861`) passes the colour through.
+/// (`:3787`, Count = 6196, `ID/ItemID.cs:13936`) passes the colour through.
 pub(crate) fn get_item_light(
     color: [u8; 4],
     kind: u16,
@@ -211,15 +208,15 @@ pub(crate) fn get_item_light(
         return (color, 1.0);
     }
     if is_disco_item(kind) {
-        // `:3766-3781`: RGB = disco, A = 255, then `*= lightScalar` (1).
+        // `:3791-3806`: RGB = disco, A = 255, then `*= lightScalar` (1).
         return ([disco[0], disco[1], disco[2], 255], 1.0);
     }
     if ITEM_ICON_PULSE.contains(&kind) {
-        // `:3782-3790`: scale = Main.essScale, every channel truncated.
+        // `:3807-3815`: scale = Main.essScale, every channel truncated.
         return (xna_scale_color(color, ess_scale), ess_scale);
     }
     if matches!(kind, 58 | 184 | 4143) {
-        // `:3791-3799`: the heart/star/mana pulse — essScale*0.25 + 0.75.
+        // `:3816-3824`: the heart/star/mana pulse — essScale*0.25 + 0.75.
         let scale = ess_scale * 0.25 + 0.75;
         return (xna_scale_color(color, scale), scale);
     }
@@ -227,14 +224,14 @@ pub(crate) fn get_item_light(
 }
 
 // ---------------------------------------------------------------------------
-// ItemSlot.DrawItem_GetColorAndScale (ItemSlot.cs:2961-2976)
+// ItemSlot.DrawItem_GetColorAndScale (UI/ItemSlot.cs:2972-2987)
 // ---------------------------------------------------------------------------
 
 /// The icon colour-and-scale resolve: `itemLight = currentWhite` tinted by
 /// [`get_item_light`], the `sizeLimit` clamp (`width <= height` tie picks
-/// the HEIGHT divisor, `:2969`), the Terraspark Boots 5669 override at the
-/// 20 px limit (`:2971-2974`), and `finalDrawScale = scale * num * scale2`
-/// (`:2975`). `scale2` starts at 1 and only `GetItemLight` writes it.
+/// the HEIGHT divisor, `:2980`), the Terraspark Boots 5669 override at the
+/// 20 px limit (`:2982-2985`), and `finalDrawScale = scale * num * scale2`
+/// (`:2986`). `scale2` starts at 1 and only `GetItemLight` writes it.
 pub(crate) fn draw_item_color_and_scale(
     kind: u16,
     scale: f32,
@@ -261,7 +258,7 @@ pub(crate) fn draw_item_color_and_scale(
 }
 
 // ---------------------------------------------------------------------------
-// Item.GetAlpha / Item.GetColor (Item.cs:49170-49383)
+// Item.GetAlpha / Item.GetColor (Item.cs:41361-41574)
 // ---------------------------------------------------------------------------
 
 /// `ItemID.Sets.BossBag` (`ID/ItemID.cs:1383`).
@@ -277,7 +274,7 @@ fn lerp_rgba(a: [u8; 4], b: [u8; 4], amount: f32) -> [u8; 4] {
     [l(a[0], b[0]), l(a[1], b[1]), l(a[2], b[2]), l(a[3], b[3])]
 }
 
-/// `Item.GetAlpha(Color)` (`Item.cs:49170-49342`): the per-type self-lit /
+/// `Item.GetAlpha(Color)` (`Item.cs:41361-41533`): the per-type self-lit /
 /// ghost tint over the environment light. `alpha` is `item.alpha`,
 /// `g_fade` is `Main.gFade` (the 1446/1506/1507/1543-1545 ghost arm) and
 /// `disco` is `Main.DiscoR/G/B` (the 5128 shimmer-bait floor) — the callers
@@ -290,15 +287,15 @@ pub(crate) fn item_get_alpha(
     new_color: [u8; 4],
 ) -> [u8; 4] {
     if BOSS_BAG.contains(&kind) {
-        // `:49172-49175`: Lerp(newColor, White, 0.4).
+        // `:41363-41366`: Lerp(newColor, White, 0.4).
         return lerp_rgba(new_color, [255; 4], 0.4);
     }
     match kind {
-        // `:49178-49180`: the Rod of Discord / Shellphone lerp.
+        // `:41369-41371`: the Rod of Discord / Shellphone lerp.
         1326 | 5335 => lerp_rgba(new_color, [255; 4], 0.75),
-        // `:49181-49186`: white RGB, alpha minus item.alpha (byte wrap).
+        // `:41372-41377`: white RGB, alpha minus item.alpha (byte wrap).
         5043 | 3065 | 4956 | 5669 => [255, 255, 255, (new_color[3] as i32 - alpha) as u8],
-        // `:49187-49201`: full white (the star/gel/mana self-lits).
+        // `:41378-41392`: full white (the star/gel/mana self-lits).
         75 | 671 | 3858 | 6155 | 6173 | 119 | 120 | 121 | 122 | 217 | 218 | 219 | 220 => [255; 4],
         501 => [200, 200, 200, 50],
         757 | 1306 | 3456 | 3457 | 3458 | 3459 => [255, 255, 255, 200],
@@ -1925,9 +1922,11 @@ fn push_centered(
 pub(crate) struct TeFrame {
     pub icons: Vec<TeQuad>,
     /// The display dolls' held-projectile previews (`TEDisplayDoll.cs:462-493`)
-    /// — pushed after the icons and BEFORE the doll layers (`DrawProjDirect`
-    /// runs before `DrawPlayer` in the C#).
-    pub proj: Vec<TeQuad>,
+    /// as `(layer index, quad)`: each quad is pushed after `dolls[..index]` and
+    /// immediately BEFORE the owning doll's own layers (`DrawProjDirect` at
+    /// :491 runs right before that doll's `DrawPlayer` at :498; the hat-rack
+    /// layers come first, `TileDrawing.cs:443-444`).
+    pub proj: Vec<(usize, TeQuad)>,
     pub dolls: Vec<LayerSprite>,
 }
 
@@ -2771,7 +2770,7 @@ fn doll_layers_at(
     r: Option<&SpriteRenderer>,
     cx: &TeDrawCtx<'_>,
     points: &[(TeKind, i32, i32)],
-) -> (Vec<LayerSprite>, Vec<TeQuad>) {
+) -> (Vec<LayerSprite>, Vec<(usize, TeQuad)>) {
     let to_screen = |p: Vec2| {
         [
             (p.x - cx.camera.x) * cx.zoom + cx.screen.x * 0.5,
@@ -2779,7 +2778,7 @@ fn doll_layers_at(
         ]
     };
     let mut out = Vec::with_capacity(points.len() * 4);
-    let mut quads = Vec::new();
+    let mut quads: Vec<(usize, TeQuad)> = Vec::new();
     let mut base: Option<Player> = None;
     // `TEDisplayDoll.cs:118-121`: the doll's synthetic player is `skinVariant
     // = 10` (mannequin) / 11 (womannequin, `Male = false` -> AltGenderReference),
@@ -2969,8 +2968,9 @@ fn doll_layers_at(
                             // centre for `usesOwnerLight`), `GetAlpha`'s
                             // `(255 - alpha) / 255` rgb fade and alpha byte.
                             let color = doll_preview_color(shoot, &d, &env, cx);
+                            let mut qv = Vec::new();
                             push_centered(
-                                &mut quads,
+                                &mut qv,
                                 &to_screen,
                                 d.center,
                                 [fw / 2.0, fh / 2.0],
@@ -2987,7 +2987,7 @@ fn doll_layers_at(
                             // `-R(rot) * origin` (the
                             // `push_fx_sprite_origin_rot`
                             // convention).
-                            if let Some(q) = quads.last_mut() {
+                            if let Some(q) = qv.last_mut() {
                                 if d.rotation != 0.0 {
                                     let anchor = to_screen(Vec2::new(
                                         d.center[0],
@@ -3003,6 +3003,13 @@ fn doll_layers_at(
                                     ];
                                     q.rotation = d.rotation;
                                 }
+                            }
+                            // `TEDisplayDoll.cs:491`: the preview draws right
+                            // before THIS doll's `DrawPlayer` (`:498`), so it is
+                            // anchored at the current `out.len()` layer
+                            // boundary (hat racks + earlier dolls already in).
+                            if let Some(q) = qv.pop() {
+                                quads.push((out.len(), q));
                             }
                         }
                     } else if matches!(d.draw_layer, 7 | 8) {
@@ -3086,12 +3093,23 @@ pub(crate) fn draw(r: &mut SpriteRenderer, cx: &TeDrawCtx<'_>) {
     for q in frame.icons {
         r.push_fx_sprite_rot(q.pos, q.size, q.uv, q.color, q.rotation);
     }
-    // The dolls' held-projectile previews draw before the doll sprites
-    // (`TEDisplayDoll.cs:491` precedes `DrawPlayer` at `:498`).
-    for q in frame.proj {
+    // `TileDrawing.cs:443-444`: every hat rack first, then each display doll
+    // on its own. For one doll the C# emits its held-projectile preview
+    // (`TEDisplayDoll.cs:491` `DrawProjDirect`) right before that doll's own
+    // `DrawPlayer` layers (`:498`) — never all previews before all bodies:
+    // the `fx` stream is hats, A.proj, A.body, B.proj, B.body.
+    let mut start = 0usize;
+    for (at, q) in frame.proj {
+        let at = at.min(frame.dolls.len());
+        if at > start {
+            push_layers_fx(r, &frame.dolls[start..at], cx.camera, cx.zoom, cx.screen);
+            start = at;
+        }
         r.push_fx_sprite_rot(q.pos, q.size, q.uv, q.color, q.rotation);
     }
-    push_layers_fx(r, &frame.dolls, cx.camera, cx.zoom, cx.screen);
+    if start < frame.dolls.len() {
+        push_layers_fx(r, &frame.dolls[start..], cx.camera, cx.zoom, cx.screen);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -3147,24 +3165,21 @@ mod tests {
     }
 
     #[test]
-    fn dead_cells_jar_anchor_is_the_1x2_grid() {
-        // TileDrawing.cs:4174-4183: the `frameY % 36` cell (18) steps up, the
-        // top-left stays; `frameX % 18` never fires for a 0/18 column.
-        assert_eq!(
-            te_anchor(698, 10, 20, 0, 0),
-            Some((TeKind::DeadCellsDisplayJar, 10, 20))
-        );
-        assert_eq!(
-            te_anchor(698, 10, 21, 0, 18),
-            Some((TeKind::DeadCellsDisplayJar, 10, 20))
-        );
+    fn dead_cells_jar_has_no_part1_anchor() {
+        // `TileDrawing.cs:560-565`: `case 698` in `Draw()` adds the
+        // `MultiTileVine` special point and `continue`s, so `DrawSingleTile`
+        // (and its `CacheSpecialDraws_Part1` call at `:1001`) never runs for
+        // 698; the `tileType == 698` arm at `:4206-4225` is unreachable. The
+        // jar draws solely through `DrawMultiTileVines` (`:9639`).
+        assert_eq!(te_anchor(698, 10, 20, 0, 0), None);
+        assert_eq!(te_anchor(698, 10, 21, 0, 18), None);
     }
 
     #[test]
-    fn collect_te_points_includes_the_dead_cells_jar() {
-        // The collector must carry a set slot for every `te_anchor` kind: the
-        // 698 arm used to hit `unreachable!()` (five sets, six kinds). Build
-        // a 1x2 jar at (10, 18) with its entity and collect over it.
+    fn collect_te_points_skips_the_dead_cells_jar() {
+        // Unreachable in C# (see `dead_cells_jar_has_no_part1_anchor`): build
+        // a 1x2 jar at (10, 18) with its entity and collect over it — the
+        // Part1 set carries no jar point, so `plan_icons` never double-draws it.
         use tr_core::tile::{Tile, FLAG_ACTIVE};
         let mut w = World::new("te-jar".into(), 30, 30);
         for x in 0..30 {
@@ -3188,8 +3203,8 @@ mod tests {
             .place_unchecked(TeKind::DeadCellsDisplayJar, 10, 18);
         assert_eq!(
             collect_te_points(&w, 9, 11, 17, 20),
-            vec![(TeKind::DeadCellsDisplayJar, 10, 18)],
-            "the jar's two cells dedupe to one anchor point"
+            Vec::new(),
+            "698 is excluded from the Part1 collection (C# :560-565 continue)"
         );
     }
 
@@ -3883,25 +3898,13 @@ mod tests {
     }
 
     #[test]
-    fn the_display_jar_anchor_steps_off_the_18_by_36_grid() {
-        // TileDrawing.cs:4174-4193 (J9-17): frameX % 18, frameY % 36.
-        assert_eq!(
-            te_anchor(698, 11, 21, 0, 18),
-            Some((TeKind::DeadCellsDisplayJar, 11, 20))
-        );
-        assert_eq!(
-            te_anchor(698, 11, 21, 19, 0),
-            Some((TeKind::DeadCellsDisplayJar, 10, 21))
-        );
-        assert_eq!(
-            te_anchor(698, 10, 20, 0, 0),
-            Some((TeKind::DeadCellsDisplayJar, 10, 20))
-        );
-        // A full 18/36 frame multiple is the top-left cell itself.
-        assert_eq!(
-            te_anchor(698, 10, 20, 18, 36),
-            Some((TeKind::DeadCellsDisplayJar, 10, 20))
-        );
+    fn the_display_jar_has_no_part1_anchor() {
+        // TileDrawing.cs:560-565: `case 698` continues before DrawSingleTile,
+        // so `CacheSpecialDraws_Part1`'s 698 arm (:4206-4225) never runs.
+        assert_eq!(te_anchor(698, 11, 21, 0, 18), None);
+        assert_eq!(te_anchor(698, 11, 21, 19, 0), None);
+        assert_eq!(te_anchor(698, 10, 20, 0, 0), None);
+        assert_eq!(te_anchor(698, 10, 20, 18, 36), None);
     }
 
     #[test]

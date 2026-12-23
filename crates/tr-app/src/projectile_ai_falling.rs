@@ -74,21 +74,21 @@
 //! the pool but reads that same one-step `pos` (the `death_place` call at
 //! `projectile.rs:43563-43569`), so the landing cell, the placed tile and
 //! the item drop are exact. The post-death second step is unobservable
-//! here (a dead slot is not drawn, and the `SwitchTiles` `:19859-19864`,
+//! here (a dead slot is not drawn, and the `SwitchTiles` `:19883-19884`,
 //! the `netUpdate` sends and the slope pass are the documented skips);
 //! stepping twice before the hook would instead sink the placement one
 //! tick's correction into the tile.
 //!
-//! Death (`Kill_ExplodeTiles`'s aiStyle-10 arm, `:77387-77570`): the
+//! Death (`Kill_ExplodeTiles`'s aiStyle-10 arm, `:79126-79310`): the
 //! centre-cell tile place map (proj → (tile, item)), the 1081 side-slide
-//! probe (`:77492-77502`), the half-brick up-shift (`:77512`), the
+//! probe (`:79231-79241`), the half-brick up-shift (`:79251-79254`), the
 //! below-tile 314/421/422 + `BlockBelowMakesSandFall` refusal
-//! (`:77520-77542`), the forced `PlaceTile` (`:77545` — W4-d1 retire: the
+//! (`:79259-79281`), the forced `PlaceTile` (`:79284` — W4-d1 retire: the
 //! forced flag's exact bypass set is censused + ported,
 //! `tr_core::edit::place_tile_forced`; the `mute: false` tail's Dig/Coins
 //! cue rides the pool's sound intent) + the below-slope flatten
-//! (`:77549-77556`; 1.4.6.2 `Projectile.cs:79288-79295`), else the
-//! `Item.RequestNewItem` drop (`:77562-77569`). The flatten's
+//! (`:79288-79295`; 1.4.6.2 `Projectile.cs:79288-79295`), else the
+//! `Item.RequestNewItem` drop (`:79301-79308`). The flatten's
 //! `WorldGen.SlopeTile` Dig 0 cue at `(tx*16, (ty+1)*16)`
 //! (`WorldGen.cs:82291`) is omitted — c1932, BLOCKED cross-file:
 //! `death_place` returns ONE `place_cue` slot consumed at
@@ -100,7 +100,7 @@
 //! (ANALYSIS "The projectile data-row deviations"). The arm holds the C#
 //! `friendly` state (the coin piles' stock false, every other kind true —
 //! the `ai_dungeon_debris` precedent); the pool's PVE walk refuses the
-//! coin piles (`Damage_PVE_Inner`'s `!friendly` refusal `:12611`) and the
+//! coin piles (`Damage_PVE_Inner`'s `!friendly` refusal `:12562`) and the
 //! `!friendly` player-damage proxy reads [`FALLING_HOSTILE_KINDS`] for the
 //! friendly+hostile natural falls (`Damage_EVP` runs for them in the C#).
 //!
@@ -137,34 +137,39 @@ fn kill(p: &mut Projectile) {
     p.time_left = 0;
 }
 
-/// `AI_010`'s owner tile walk (`Projectile.cs:58038-58072`), shared with
+/// `AI_010`'s owner tile walk (`Projectile.cs:59013-59047`), shared with
 /// `ai_dungeon_debris` (the S1-D-5 body, extracted verbatim — the
 /// second-copy helper rule): the box's overlapping cells, the breakable
 /// set dies (`WorldGen.KillTile`), a non-platform top slope flattens
 /// (`WorldGen.SlopeTile`) and lifts the block one tile.
 pub(crate) fn ai010_owner_tile_walk(p: &mut Projectile, world: &mut World, local_owner: u8) {
-    // `:58038` — the owner + tileCollide gate.
+    // `:59013` — the owner + tileCollide gate.
     if p.owner != local_owner || !p.tile_collide {
         return;
     }
     let x0 = (p.pos.x / 16.0) as i32;
     let x1 = ((p.pos.x + p.w) / 16.0) as i32;
-    let y0 = (p.pos.y / 16.0) as i32;
-    let y1 = ((p.pos.y + p.h) / 16.0) as i32;
     for tx in x0..=x1 {
-        for ty in y0..=y1 {
-            // `WorldGen.InWorld(i, j)` (`WorldGen.cs:9688`, fluff 0) + the
-            // null/active guard (`:58044-58052`).
+        // `:59017` — the inner `for` initializer and bound re-read the live
+        // `position.Y`: the in-body `position.Y -= 16f` (`:59043`) shifts the
+        // remaining scan up one row (the C# does not precompute the box).
+        let mut ty = (p.pos.y / 16.0) as i32;
+        while ty <= ((p.pos.y + p.h) / 16.0) as i32 {
+            // `WorldGen.InWorld(i, j)` (`WorldGen.cs:9640`, fluff 0) + the
+            // null/active guard (`:59019-59027`).
             if !world.in_bounds(tx, ty) {
+                ty += 1;
                 continue;
             }
             let Some(tile) = world.tile(tx, ty) else {
+                ty += 1;
                 continue;
             };
             if !tile.active() {
+                ty += 1;
                 continue;
             }
-            // `:58053-58060` — the breakable set: the small/large piles
+            // `:59028` — the breakable set: the small/large piles
             // 185-187, the stalactite 165, the heart 12, the life-crystal
             // boulder 665, the mana crystal 639, the statues 105, the
             // exposed gems 178.
@@ -179,15 +184,16 @@ pub(crate) fn ai010_owner_tile_walk(p: &mut Projectile, world: &mut World, local
             {
                 let _ = tr_core::edit::kill_tile_legacy(world, tx, ty, false);
             } else if tile.top_slope() && !tr_core::tiledata::SET_PLATFORMS.has(kind) {
-                // `:58061-58068` — `WorldGen.SlopeTile(i, j)` (and the
+                // `:59036-59043` — `WorldGen.SlopeTile(i, j)` (and the
                 // death-place flatten `:79290`): the `CanPoundTile` gate is
                 // FIRST (`WorldGen.cs:82279-82282`; the mechanism/container
                 // 10/48/137/232/380/387/388/476/484, `TileID.Sets.Boulders`,
                 // the furniture-above `ForbidsSloping` and the `CanKillTile`
                 // refusals — the port's `tr_core::edit::can_pound_tile`).
                 // Only a passing cell clears the half brick and the slope
-                // (the `slope_tile_flatten` shape) and plays the Dig 0 cue at
-                // `(i*16, j*16)` (`:82293`). The 16 px lift below runs
+                // (the `slope_tile_flatten` shape), plays the Dig 0 cue at
+                // `(i*16, j*16)` (`:82291`) and lifts every live player out of
+                // the cell (`WorldGen.cs:82294-82305`). The 16 px lift below runs
                 // regardless of the gate (the C# `position.Y -= 16f` is
                 // outside the return value, `:82279` vs `:59043`). The
                 // `effectOnly` fail-dust (`:82289`) and the `SquareTileFrame`
@@ -201,19 +207,27 @@ pub(crate) fn ai010_owner_tile_walk(p: &mut Projectile, world: &mut World, local
                         t.set_slope(0);
                     }
                     // `:82291` — `SoundEngine.PlaySound(0, i * 16, j * 16)`
-                    // (the `wants_sound` intent; the pool drains it on this
-                    // tick's `UpdateProjectiles` pass, the grapple.rs:702
-                    // precedent). One cue slot per slot: the last flattened
-                    // cell of a multi-cell box wins, as in the drain.
-                    p.wants_sound = Some((0, 0, tx as f32 * 16.0, ty as f32 * 16.0, 0.0, 1.0));
+                    // per flattened cell (the C# `SlopeTile` call is per
+                    // cell): the multi-cue `wants_sounds` queue keeps every
+                    // cue of a multi-cell box, drained in order before the
+                    // single `wants_sound` slot (`forward_wants_sound`).
+                    p.wants_sounds.push((0, 0, tx as f32 * 16.0, ty as f32 * 16.0, 0.0, 1.0));
+                    // `WorldGen.cs:82294-82305` — resulting slope 0: the
+                    // intersecting player is lifted to the cell top
+                    // (`gfxOffY += pos.Y + height - rect.Y; position.Y =
+                    // rect.Y - height`), drained by the pool via
+                    // `wants_flatten_lift_cells` (`update_dust`, the local
+                    // player has no borrow here).
+                    p.wants_flatten_lift_cells.push((tx, ty));
                 }
                 p.pos.y -= 16.0;
             }
+            ty += 1;
         }
     }
 }
 
-/// `AI_010` (`Projectile.cs:57826-58100`) + `HandleMovement`'s aiStyle-10
+/// `AI_010` (`Projectile.cs:58801-59075`) + `HandleMovement`'s aiStyle-10
 /// block for one falling-block slot, in the C#'s own order. `world` is
 /// mutably reborrowed at the dispatch call site (the tile-writing
 /// carve-out); `rng` is the pass's `UpdateProjectiles` stream;
