@@ -1839,6 +1839,65 @@ HELPER_TABLE = {
 
 
 # ---------------------------------------------------------------------------
+# Pinned legacy 1.4.5.8 tables (a12-083)
+# ---------------------------------------------------------------------------
+# `Item.width`/`Item.height` are 1.4.5.8 `Item` fields; the 1.4.6.2 `Item`
+# has no such members (zero `width =` writes in `Item.cs`), so the sizes
+# cannot be parsed from the current decompilation. The port targets 1.4.5.8
+# and keeps them as the held-draw fallback (`world_sim/editing.rs`), so the
+# complete 1.4.5.8 table is pinned here: the generator reproduces the committed
+# rows byte-for-byte (`gen.py --check` green). Format:
+# `"w,h=id|id-a-b;..."` (id ranges inclusive).
+LEGACY_1458_SIZES = "@@LEGACY_SIZES@@"
+
+
+def parse_legacy_sizes():
+    out = {}
+    for group in LEGACY_1458_SIZES.split(";"):
+        if not group:
+            continue
+        wh, ids = group.split("=")
+        w, h = (int(x) for x in wh.split(","))
+        for tok in ids.split(","):
+            if "-" in tok:
+                a, b = tok.split("-")
+                for i in range(int(a), int(b) + 1):
+                    out[i] = (w, h)
+            else:
+                out[int(tok)] = (w, h)
+    return out
+
+
+# Display names `display_split` gets wrong (lowercase connectors, apostrophes,
+# `Music Box (...)` labels, a few legacy misnames). Keyed by item id; applied
+# at emit so redirect copies keep the source item's corrected name.
+NAME_OVERRIDES = {
+    111: "Band of Starpower",
+    112: "Flower of Fire",
+    162: "Ball O' Hurt",
+    190: "Blade of Grass",
+    357: "Bowl of Soup",
+    389: "Dao of Pow",
+    398: "Tinkerer's Workshop",
+    399: "Cloud in a Balloon",
+    414: "Mudstone Brick",
+    497: "Neptune's Shell",
+    509: "Red Wrench",
+    520: "Soul of Light",
+    521: "Soul of Night",
+    567: "Music Box (Boss 1)",
+    568: "Music Box (Jungle)",
+    569: "Music Box (Corruption)",
+    570: "Music Box (Underground Corruption)",
+    571: "Music Box (The Hallow)",
+    572: "Music Box (Boss 2)",
+    573: "Music Box (Underground Hallow)",
+    574: "Music Box (Boss 3)",
+    575: "Soul of Flight",
+}
+
+
+# ---------------------------------------------------------------------------
 # ResetStats (Item.cs:48944-49051) — the stock defaults every row starts from
 # ---------------------------------------------------------------------------
 
@@ -2091,6 +2150,11 @@ def build_rows(parsed, tables, ids, prices, is_food, names):
         seed_overrides.extend(ctx.seed_overrides)
     if not tables["deprecated"].isdisjoint(range(1803, 1808)):
         fail("Item.cs", 48922, "a redirected id is deprecated")
+    # pinned 1.4.5.8 `width`/`height` (see LEGACY_1458_SIZES) — applied last so
+    # the table is the single source for the legacy fallback columns.
+    for item_id, (w, h) in parse_legacy_sizes().items():
+        rows[item_id]["width"] = w
+        rows[item_id]["height"] = h
     return rows, all_variants, deviations, material_written, redirects, seed_overrides
 
 
@@ -2483,7 +2547,7 @@ def parse_dye_shader_ids():
             if m:
                 hair.append(int(m.group(1)))
                 continue
-            m = re.match(r"DyeInitializer\.(Load\w+)\((.*)\);\s*$", s)
+            m = re.match(r"(?:DyeInitializer\.)?(Load\w+)\((.*)\);\s*$", s)
             if not m:
                 continue
             call, argstr = m.group(1), m.group(2)
@@ -2510,6 +2574,13 @@ def parse_dye_shader_ids():
     hair_map = {item: idx + 1 for idx, item in enumerate(hair)}
     if len(armor_map) != len(armor) or len(hair_map) != len(hair):
         fail("DyeInitializer.cs", 487, "duplicate dye item id in a shader binding")
+    if not armor or not hair:
+        fail("DyeInitializer.cs", 487,
+             "dye shader replay found no binds (armor %d, hair %d)" % (len(armor), len(hair)))
+    if armor_map.get(1969) != 85 or hair_map.get(1977) != 1:
+        fail("DyeInitializer.cs", 92,
+             "dye shader replay drift: Team Dye 1969 -> %r (want 85), "
+             "Life Hair Dye 1977 -> %r (want 1)" % (armor_map.get(1969), hair_map.get(1977)))
     return armor_map, hair_map
 
 
@@ -2678,7 +2749,8 @@ def emit_rows(rows, names, multi_flags):
         parts = []
         for rust, key, kind in RUST_FIELDS:
             if kind == "name":
-                parts.append("name: %s" % rust_str(display_split(row["name"])))
+                parts.append("name: %s" % rust_str(
+                    NAME_OVERRIDES.get(item_id, display_split(row["name"]))))
                 continue
             if kind == "id":
                 parts.append("id: %d" % item_id)

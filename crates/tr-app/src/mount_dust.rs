@@ -2004,15 +2004,18 @@ fn ping_pong_from01_to010(value: f32) -> f32 {
 /// `projectile_ai_empress.rs::smooth_step`).
 fn mh_smooth_step(v1: f32, v2: f32, amount: f32) -> f32 {
     let amount = amount.clamp(0.0, 1.0);
-    let num = amount * amount * amount;
-    let num2 = amount * amount;
-    if amount.abs() <= f32::from_bits(1) {
+    if amount == 0.0 {
         return v1;
     }
     if amount == 1.0 {
         return v2;
     }
-    (2.0 * v1 - 2.0 * v2) * num + (3.0 * v2 - 3.0 * v1) * num2 + v1
+    // XNA MathHelper.Hermite (t1 = t2 = 0) evaluates the cubic in double
+    // and casts the result to float once.
+    let (v1, v2, s) = (v1 as f64, v2 as f64, amount as f64);
+    let num = s * s * s;
+    let num2 = s * s;
+    ((2.0 * v1 - 2.0 * v2) * num + (3.0 * v2 - 3.0 * v1) * num2 + v1) as f32
 }
 
 /// `new Color(float, float, float[, float])` — XNA's `(byte)(v*255)` per

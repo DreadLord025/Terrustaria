@@ -2236,6 +2236,7 @@ mod tests {
             room_refuses_spikes: false,
             feature_bounds: &[],
             cracked_bricks: CRACKED_BRICKS,
+            dungeon_walls: DUNGEON_WALLS,
         };
         let placed =
             place_spikes_scoped(&mut w, &fp, 40.0, 1.0, false, false, false, 40, gate, &mut r);
@@ -2256,6 +2257,7 @@ mod tests {
             room_refuses_spikes: false,
             feature_bounds: &[],
             cracked_bricks: CRACKED_BRICKS,
+            dungeon_walls: DUNGEON_WALLS,
         };
         let placed =
             place_spikes_scoped(&mut w, &fp, 40.0, 1.0, false, false, false, 40, gate, &mut r);
@@ -2278,6 +2280,56 @@ mod tests {
             place_spikes_scoped(&mut w, &fp, 40.0, 1.0, false, false, false, 40, gate, &mut r);
         assert_eq!(placed, 84, "the runs are still counted");
         assert_eq!(spike_count(&w), 0, "but a LivingWood/Beehive room vetoes every arm cell");
+    }
+
+    /// `DungeonData.cs:145-156`: a generated `DungeonFeature.Bounds` refuses
+    /// `DungeonGlobalSpikes` (the classic EarlyDual pit traps are generated
+    /// before Spikes, `DungeonCrawler.cs:497-499`), so every arm cell inside
+    /// the bounds is vetoed even though the run is still counted.
+    #[test]
+    fn generated_feature_bounds_refuse_the_spike_arms() {
+        let (mut w, fp) = room(4200, 80);
+        let mut r = HallSeed::new(0x5EED);
+        let gate = SpikeGate {
+            feature_bounds: &[(0, 0, 4200, 120)],
+            ..SpikeGate::default()
+        };
+        let placed =
+            place_spikes_scoped(&mut w, &fp, 40.0, 1.0, false, false, false, 40, gate, &mut r);
+        assert_eq!(placed, 84, "the runs are still counted");
+        assert_eq!(spike_count(&w), 0, "a generated pit-trap bounds vetoes every arm cell");
+    }
+
+    /// `DungeonGlobalSpikes.cs:50-58`: under DualDungeon the wall test is
+    /// `DungeonUtils.IsConsideredDungeonWall` (the style-walled set from
+    /// `DungeonTileSets::build`) and Temple wall 87 yields wooden spikes 232
+    /// with the third-row tail suppressed (`flag = false`).
+    #[test]
+    fn dual_style_wall_87_gives_wooden_spikes() {
+        let (mut w, fp) = room(4200, 80);
+        for t in w.tiles.iter_mut() {
+            if t.wall == 7 {
+                t.wall = 87;
+            }
+        }
+        let mut r = HallSeed::new(0x5EED);
+        let gate = SpikeGate {
+            dungeon_walls: &[87],
+            ..SpikeGate::default()
+        };
+        let placed = spikes_floor(&mut w, &fp, 40.0, 42, false, 40, true, gate, &mut r);
+        assert!(placed > 0, "the dual floor pass counts its runs");
+        assert!(
+            w.tiles
+                .iter()
+                .any(|t| t.kind == WOODEN_SPIKE && t.active()),
+            "wall 87 is a considered dungeon wall under dualDungeons and places tile 232"
+        );
+        assert_eq!(
+            spike_count(&w),
+            0,
+            "the wall-87 arm never places the classic spike 48"
+        );
     }
 
     /// `DungeonGlobalSpikes.Spikes`: the ceiling half (`:133-244`) walks the

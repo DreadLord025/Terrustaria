@@ -171,6 +171,7 @@ impl Default for AccessorySlots {
             shoe: -1,
             balloon: -1,
             balloon_front: -1,
+            has_floating_tube: false,
             hand_on: -1,
             hand_off: -1,
             face: -1,
@@ -187,6 +188,7 @@ impl Default for AccessorySlots {
             c_shoe: 0,
             c_balloon: 0,
             c_balloon_front: 0,
+            c_floating_tube: 0,
             c_hand_on: 0,
             c_hand_off: 0,
             c_face: 0,
@@ -739,6 +741,11 @@ pub(crate) enum PlayerPart {
     /// sprite and the parry echo all share the part tag.
     Shield,
     HeldItem,
+    /// The display doll's held-projectile preview slot (`TEDisplayDoll.cs:
+    /// 485-493` `OverrideHeldProjectile` -> `PlayerDrawSet.cs:274-277`
+    /// `SelectedDrawnProjectile`, drawn at `DrawPlayer_27_HeldItem` /
+    /// `DrawPlayer_31_ProjectileOverArm`, `PlayerDrawLayers.cs:3154/3891`).
+    HeldProj,
     /// `DrawPlayer_37_BeetleBuff` (`PlayerDrawLayers.cs:4007-4031`): the
     /// Beetle orb sprites — 5 trail ghosts + 1 body per live orb.
     BeetleOrb,
@@ -2089,17 +2096,58 @@ fn body_color(s: &PlayerCompositeState) -> [f32; 4] {
     [s.light[0], s.light[1], s.light[2], 1.0]
 }
 
+/// `GetLunaGlowColor`'s `miscCounter` remap (`PlayerDrawLayers.cs:189-191`):
+/// `Remap(WrappedLerp(0, 1, (miscCounter % 100) / 100), 0, 1, 0.85, 1)`.
+fn luna_glow_scale(s: &PlayerCompositeState) -> f32 {
+    let t = (s.misc_counter % 100) as f32 / 100.0;
+    // `Utils.WrappedLerp(0, 1, t)` (`Utils.cs:305-313`).
+    let mut num = t * 2.0;
+    if num > 1.0 {
+        num = 2.0 - num;
+    }
+    0.85 + 0.15 * num
+}
+
 /// The glow overlay's tint per style (`PlayerDrawLayers.cs:985/1002/1008/1035/
 /// 1064/970/782`). 32/36 multiply a zero-alpha colour, 38 uses `ArkhalisColor`
-/// and 47 the chicken-bones glow — the latter two are approximations recorded
-/// in `docs/ANALYSIS.md`.
-fn wing_glow_color(wings: i32) -> [f32; 4] {
-    match wings {
-        27 | 30 => [1.0, 1.0, 1.0, 127.0 / 255.0],
-        32 | 36 => [1.0, 1.0, 1.0, 0.0],
+/// and stays an approximation recorded in `docs/ANALYSIS.md`. The explicit
+/// `(1−shadow)` factor of each arm rides the whole-set `apply_shadow` pass
+/// (like `GetImmuneAlphaPure`), except 43 which is drawn only at shadow 0.
+fn wing_glow_color(s: &PlayerCompositeState) -> [f32; 4] {
+    let stealth2 = s.stealth * s.stealth;
+    match s.wings {
+        // `:1020/1038`: `(255,255,255,127) * stealth * (1−shadow)`.
+        27 | 30 => [
+            s.stealth,
+            s.stealth,
+            s.stealth,
+            127.0 / 255.0 * s.stealth,
+        ],
+        // `:1072/1101`: zero-alpha colour scaled by `stealth`.
+        32 | 36 => [s.stealth, s.stealth, s.stealth, 0.0],
         38 => [0.8, 0.8, 0.8, 1.0],
-        43 => [230.0 / 255.0, 230.0 / 255.0, 230.0 / 255.0, 60.0 / 255.0],
-        47 => [0.7, 0.7, 0.7, 180.0 / 255.0],
+        // `:999-1005`: `Color.Multiply(new Color(230,230,230,60), scale2)`
+        // with `scale2 = stealth²` under `shadow == 0` (caller-gated).
+        43 => [
+            230.0 / 255.0 * stealth2,
+            230.0 / 255.0 * stealth2,
+            230.0 / 255.0 * stealth2,
+            60.0 / 255.0 * stealth2,
+        ],
+        // `:792-799`: `GetChickenBonesGlowColor(wings: true)` is white with
+        // `(1−shadow)` via `GetImmuneAlphaPure`; `A = 180` only when the
+        // squared/scaled stealth equals 1 (`s == 1 && shadow == 0`); then the
+        // whole colour is multiplied by `stealth²·(1−shadow)`. `apply_shadow`
+        // supplies the `GetImmuneAlphaPure` `(1−shadow)`.
+        47 => {
+            let f = stealth2 * (1.0 - s.shadow.clamp(0.0, 1.0));
+            let a = if s.stealth == 1.0 && s.shadow == 0.0 {
+                180.0 / 255.0
+            } else {
+                0.0
+            };
+            [f, f, f, a]
+        }
         _ => [1.0, 1.0, 1.0, 1.0],
     }
 }
@@ -3185,13 +3233,14 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     }
     // `DrawPlayer_14_Shoes` (`PlayerDrawLayers.cs:1709-1727`): the accessory
     // shoe layer, gated `shoe > 0 && < Count && !ShouldOverrideLegs_CheckPants`;
-    // `GetShoeDrawOffset` lifts shoes 27-30 by 2 y.
+    // `GetShoeDrawOffset` (`Player.cs:4917-4925`) lifts shoes 27-30 by
+    // `(0, 2) * Directions` = `(0, 2 * gravDir)`.
     if s.shoe_acc > 0
         && (s.shoe_acc as i32) < crate::id_tables::ARMOR_SHOE_COUNT
         && !crate::id_tables::legs_override_pants(s.leg_armor, s.shoe_acc)
     {
         let shoe_off = if matches!(s.shoe_acc, 27 | 28 | 29 | 30) {
-            2.0
+            2.0 * if s.grav_dir < 0.0 { -1.0 } else { 1.0 }
         } else {
             0.0
         };
@@ -7968,7 +8017,7 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
     if hide != 0 {
         for l in out.iter_mut() {
             let keep = match l.part {
-                PlayerPart::Mount | PlayerPart::HeldItem => true,
+                PlayerPart::Mount | PlayerPart::HeldItem | PlayerPart::HeldProj => true,
                 PlayerPart::Ctg
                 | PlayerPart::SolarShield
                 | PlayerPart::ElectrifiedFront
@@ -8697,6 +8746,11 @@ mod tests {
             player_glow: Vec::new(),
             extra_73: None,
             extra_278: None,
+            extra_38: None,
+            flame_8: None,
+            extra_105: None,
+            extra_277: None,
+            extra_275: None,
             armor_head: Vec::new(),
             armor_body: Vec::new(),
             armor_legs: Vec::new(),
@@ -8784,6 +8838,7 @@ mod tests {
             shoe_acc: -1,
             balloon: -1,
             balloon_front: -1,
+            has_floating_tube: false,
             hand_on: -1,
             hand_off: -1,
             c_back: 0,
@@ -8794,6 +8849,7 @@ mod tests {
             c_shoe: 0,
             c_balloon: 0,
             c_balloon_front: 0,
+            c_floating_tube: 0,
             c_hand_on: 0,
             c_hand_off: 0,
             c_face: 0,
@@ -10730,6 +10786,11 @@ mod player_draw_tests {
             player_glow: Vec::new(),
             extra_73: None,
             extra_278: None,
+            extra_38: None,
+            flame_8: None,
+            extra_105: None,
+            extra_277: None,
+            extra_275: None,
             armor_head: Vec::new(),
             armor_body: Vec::new(),
             armor_legs: Vec::new(),
@@ -10815,6 +10876,7 @@ mod player_draw_tests {
             shoe_acc: -1,
             balloon: -1,
             balloon_front: -1,
+            has_floating_tube: false,
             hand_on: -1,
             hand_off: -1,
             c_back: 0,
@@ -10825,6 +10887,7 @@ mod player_draw_tests {
             c_shoe: 0,
             c_balloon: 0,
             c_balloon_front: 0,
+            c_floating_tube: 0,
             c_hand_on: 0,
             c_hand_off: 0,
             c_face: 0,
@@ -11922,6 +11985,7 @@ mod w5_player_visual_tests {
             shoe_acc: -1,
             balloon: -1,
             balloon_front: -1,
+            has_floating_tube: false,
             hand_on: -1,
             hand_off: -1,
             c_back: 0,
@@ -11932,6 +11996,7 @@ mod w5_player_visual_tests {
             c_shoe: 0,
             c_balloon: 0,
             c_balloon_front: 0,
+            c_floating_tube: 0,
             c_hand_on: 0,
             c_hand_off: 0,
             c_face: 0,

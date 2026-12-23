@@ -105,28 +105,54 @@ fn rects_intersect(ax: f32, ay: f32, aw: f32, ah: f32, bx: f32, by: f32, bw: f32
 }
 
 /// `Kill()`'s `!active` head + `Kill_Inner`'s 358/406/1042 arm
-/// (`Projectile.cs:71769-71772`, `:75480`/`:75523`/`:75564`):
-/// `if (!active) return; ... velocity = oldVelocity * 0.2f; timeLeft = 0;
+/// (`Projectile.cs:71769-71772`, `:75478-75617`): `if (!active) return; ...
+/// velocity = oldVelocity * 0.2f; timeLeft = 0; <50/40/50 dust burst>;
 /// active = false;`. `base` is the C# `oldVelocity` for this Kill (the
 /// style-60 arm never rewrites `velocity` before a non-scale Kill, so the
-/// incoming `p.vel` is the sub-step-start capture; the scale death passes
-/// its own ×5 latch). Applied INLINE (F444 c1938) so the rest of the arm —
-/// gravity (`:29539-29543`), the dust bodies (`:29544-29716`) and the
-/// movement — reads the 0.2× velocity, as the C# does after `Kill()`.
-fn gun_kill(p: &mut Projectile, base: Vec2) {
+/// sub-step-start capture is the incoming `p.vel`; the scale death passes
+/// its own ×5 latch). Applied INLINE (F444 c1938/c1939): the burst draws at
+/// the death-time `position` BEFORE the rest of the arm (gravity
+/// `:29539-29543`, the dust bodies `:29544-29716`, the movement), as the C#
+/// `Kill()` does, and the arm then reads the 0.2× velocity.
+fn gun_kill(
+    p: &mut Projectile,
+    base: Vec2,
+    dust: &mut tr_core::particles::DustPool,
+    rng: &mut dyn DropRng,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+    world: &World,
+) {
     if !p.active {
         return;
     }
     p.vel = base * 0.2;
     p.time_left = 0;
+    // `:75478-75617` — the 50×211 / 40×4 / 50×324 burst, emitted inline at
+    // the death-time `position` (the C# `Kill()` position) on the live
+    // `UpdateProjectiles` stream; the pool's post-step hook skips the slot
+    // through `gun_splash_emitted` (a scripted test stream keeps the hook).
+    let snapshot = crate::projectile_gun_splash::GunSplash {
+        kind: p.kind,
+        pos: p.pos,
+        w: p.w,
+        h: p.h,
+        old_vel: base,
+        vel: p.vel,
+        scale_dead: p.scale <= 0.0,
+    };
+    if let Some(ur) = rng.as_unified_random() {
+        crate::projectile_gun_splash::drain_one(&snapshot, dust, ur, dust_ctx, world);
+        p.gun_splash_emitted = true;
+    }
     p.active = false;
 }
 
 /// `AI()`'s aiStyle-60 arm (`Projectile.cs:29365-29722`). Returns the
 /// campfire-validate mismatch kills the slime walk produced (the pool
-/// drains them into item spawns). `old_velocity` is NOT read here — the
-/// death kick writes `velocity` itself and the death hook distinguishes
-/// the scale death by `scale <= 0` (see `projectile_gun_splash.rs`).
+/// drains them into item spawns). `old_velocity` is the sub-step-start
+/// velocity (`Projectile.cs:16776`), captured before the scale decay/AI
+/// and passed as the Kill base in the movement fallback (`Kill_Inner`'
+/// `velocity = oldVelocity * 0.2f`).
 pub(crate) fn gun_stream_dust(
     p: &mut Projectile,
     world: &mut World,
@@ -138,37 +164,37 @@ pub(crate) fn gun_stream_dust(
     dust_ctx: &tr_core::particles::SpawnCtx,
 ) -> Vec<tr_core::edit::ObjectDrop> {
     let mut drops = Vec::new();
+    // `Projectile.cs:16776` — `oldVelocity = velocity` before `AI()`.
+    let old_velocity = p.vel;
     // `:29367-29373` — the scale decay; at <= 0 the ×5 kick, the
-    // oldVelocity latch (the pool's post-step death hook reads the kicked
-    // value through the `scale <= 0` marker) and the Kill. NO return — the
-    // armed block below still runs on the dead slot.
+    // oldVelocity latch (restored at exit for the scripted-stream hook)
+    // and the Kill. NO return — the armed block below still runs on the
+    // dead slot.
     let mut scale_kick: Option<Vec2> = None;
     p.scale -= 0.015;
     if p.scale <= 0.0 {
         // `:29370-29372` — `velocity *= 5; oldVelocity = velocity; Kill();`.
-        // F444 c1938: `Kill_Inner`'s type arm (`:75480`/`:75523`/`:75564`)
-        // writes `velocity = oldVelocity * 0.2f` IMMEDIATELY, so the arm's
-        // gravity/dust/movement read `(5·v)·0.2` (the pre-kick velocity),
-        // not the 5× kick. The kicked latch is kept for the pool hook's
-        // `scale <= 0` marker and restored at exit.
+        // F444 c1938/c1939: `Kill_Inner`'s type arm (`:75480-75617`) writes
+        // `velocity = oldVelocity * 0.2f` and emits the 50/40/50 burst
+        // immediately, so the arm's gravity/dust/movement read `(5·v)·0.2`
+        // (the pre-kick velocity), not the 5× kick. The kicked latch is kept
+        // for the pool hook's `scale <= 0` marker and restored at exit.
         let kicked = p.vel * 5.0;
         scale_kick = Some(kicked);
-        p.vel = kicked * 0.2;
-        p.active = false;
-        p.time_left = 0;
+        gun_kill(p, kicked, dust, rng, dust_ctx, &*world);
     }
-    // `:29003-29308` — the arming gate.
+    // `:29374-29721` — the arming gate.
     if p.ai[0] > 3.0 {
-        // `:29005-29023` — the per-kind constants.
+        // `:29376-29394` — the per-kind constants.
         let (buff, duration, players_too) = match p.kind {
             WATER_GUN => (103, 1500, true),
             SLIME_GUN => (137, 180, true),
             SHIMMER_GUN_STREAM => (353, 100, false),
             _ => (103, 1500, true),
         };
-        // `:29024-29152` — the owner-gated contact + tile block.
+        // `:29395-29537` — the owner-gated contact + tile block.
         if p.owner == local_owner {
-            // `:29027-29043` — the NPC scan: EVERY intersecting NPC gets
+            // `:29398-29419` — the NPC scan: EVERY intersecting NPC gets
             // the buff (the Kill repeats are no-ops through the !active
             // head). `active` folds to hp > 0 (the port convention).
             for n in npcs.iter_mut() {
@@ -178,24 +204,25 @@ pub(crate) fn gun_stream_dust(
                     && rects_intersect(p.pos.x, p.pos.y, p.w, p.h, n.x, n.y, n.size().0, n.size().1)
                 {
                     // flag24 is false for all three kinds — the
-                    // ShimmerTownTransform gate (`:29033` in the older
-                    // numbering; `:29409-29412` here) is dead.
+                    // ShimmerTownTransform gate (`:29409-29412`) is dead.
                     n.buffs.add_buff(buff, duration);
                     // `:29417` — `Kill()` runs inside the loop for EVERY
                     // intersecting NPC; the `!active` head makes the
                     // repeats no-ops.
                     let base = p.vel;
-                    gun_kill(p, base);
+                    gun_kill(p, base, dust, rng, dust_ctx, &*world);
                 }
             }
-            // `:29044-29054` — the player scan (the 358/406 only): the
-            // single local player is index 0; `num442 != this.owner`
-            // keeps the owner unbuffed. `ApplyBuffTo`'s trap halving is
-            // dead (trap = false). The `&mut` reborrow is scoped so the
-            // Shimmer tile walk below can read the player immutably.
+            // `:29420-29434` — the player scan (the 358/406 only): C# loops
+            // every slot and skips `num454 == owner`; the local player's
+            // slot IS the owner under the outer gate, so the local player is
+            // never buffed (remote players are not threaded here).
+            // `ApplyBuffTo`'s trap halving is dead (trap = false). The `&mut`
+            // reborrow is scoped so the Shimmer tile walk below can read the
+            // player immutably.
             if players_too {
                 if let Some(pl) = player.as_deref_mut() {
-                    if p.owner != 0
+                    if p.owner != local_owner
                         && !pl.dead
                         && rects_intersect(
                             p.pos.x, p.pos.y, p.w, p.h,
@@ -205,11 +232,11 @@ pub(crate) fn gun_stream_dust(
                         pl.buffs.add_buff(buff, duration);
                         // `:29430` — `ApplyBuffTo` then `Kill()`.
                         let base = p.vel;
-                        gun_kill(p, base);
+                        gun_kill(p, base, dust, rng, dust_ctx, &*world);
                     }
                 }
             }
-            // `:29055-29151` — the tile walks. The three share the box
+            // `:29435-29537` — the tile walks. The three share the box
             // decode: `(int)Left.X / 16 ..= (int)Right.X / 16`,
             // `(int)(Top.Y / 16) ..= (int)(Bottom.Y / 16)`; the liquid
             // kill compares `Bottom.Y > y*16 + (256 - liquid)/32*2` (the
@@ -233,23 +260,23 @@ pub(crate) fn gun_stream_dust(
                         if bottom > (ty * 16 + (256 - liquid as i32) / 32 * 2) as f32 {
                             // `:29457`/`:29489`/`:29521` — the liquid Kill.
                             let base = p.vel;
-                            gun_kill(p, base);
+                            gun_kill(p, base, dust, rng, dust_ctx, &*world);
                         }
                     } else if active {
                         match buff {
-                            // `:29078-29081` — the Water Gun turns lights OFF.
+                            // `:29462` — the Water Gun turns lights OFF.
                             103 => {
                                 let _ = tr_core::wiring::try_toggle_light(
                                     world, tx, ty, Some(false), false, &mut drops,
                                 );
                             }
-                            // `:29108-29111` — the Slime Gun turns them ON.
+                            // `:29494` — the Slime Gun turns them ON.
                             137 => {
                                 let _ = tr_core::wiring::try_toggle_light(
                                     world, tx, ty, Some(true), false, &mut drops,
                                 );
                             }
-                            // `:29138-29148` — the Shimmer Gun converts
+                            // `:29520-29535` — the Shimmer Gun converts
                             // biome torches to the owner's biome style.
                             353 => {
                                 if kind == 4 && is_a_biome_torch(frame_y as i32 / 22) {
@@ -273,15 +300,15 @@ pub(crate) fn gun_stream_dust(
                 }
             }
         }
-        // `:29153-29157` — the accumulator and the >30 gravity.
+        // `:29539-29543` — the accumulator and the >30 gravity.
         p.ai[0] += p.ai[1];
         if p.ai[0] > 30.0 {
             p.vel.y += 0.1;
         }
-        // `:29158-29303` — the per-kind dust bodies (emitted on the pool).
+        // `:29544-29716` — the per-kind dust bodies (emitted on the pool).
         match p.kind {
             WATER_GUN => {
-                // `:29158-29196` — the 358's six-dust body (dust 211, scale
+                // `:29544-29591` — the 358's six-dust body (dust 211, scale
                 // 1.2, the three `Next(2)` alpha gates, the `Center − v/6·i`
                 // position) + the `Next(4)` seventh-dust gate (scale 0.65).
                 // Wired to the g63 lane's real pool emitter so the six
@@ -295,7 +322,7 @@ pub(crate) fn gun_stream_dust(
                 );
             }
             SLIME_GUN => {
-                // `:29197-29233` — the 406's six-dust body + the `Next(4)`
+                // `:29592-29641` — the 406's six-dust body + the `Next(4)`
                 // seventh-dust gate, re-armed on the live pool (F8-1).
                 crate::proj_trail_dust::trail_406(
                     p.pos,
@@ -309,7 +336,7 @@ pub(crate) fn gun_stream_dust(
                 );
             }
             SHIMMER_GUN_STREAM => {
-                // `:29238-29303` — the 1042's six-point dust-324 body: three
+                // `:29642-29716` — the 1042's six-point dust-324 body: three
                 // `Next(2)` alpha gates + the `Next(6)` colour per dust, then
                 // the `Next(4)` seventh gate (scale 0.6, its own `Next(6)`).
                 // Wired to the staged real-pool emitter so the six `NewDust`
@@ -324,7 +351,7 @@ pub(crate) fn gun_stream_dust(
             _ => {}
         }
     } else {
-        // `:29305-29308` — the pre-arm counter.
+        // `:29718-29721` — the pre-arm counter.
         p.ai[0] += 1.0;
     }
     // `HandleMovement` (`Projectile.cs:17483-19885`) — the aiStyle-60
@@ -338,7 +365,8 @@ pub(crate) fn gun_stream_dust(
     // F444 c1939: the fallback previously added the RAW velocity and never
     // zeroed the blocked axis; the TileCollision resolution now clamps the
     // move before `position += velocity` and the Kill writes
-    // `oldVelocity * 0.2f` (`last * 0.2`, `Kill_Inner` `:75480`).
+    // `oldVelocity * 0.2f` (the pre-AI `old_velocity`, `Kill_Inner`
+    // `:75480`; `last` stays the C# `lastVelocity` for the snap/compare).
     let last = p.vel;
     let mut position = p.pos;
     let mut velocity = p.vel;

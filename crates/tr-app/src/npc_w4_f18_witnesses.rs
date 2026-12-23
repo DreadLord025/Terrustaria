@@ -272,7 +272,9 @@ fn w4_f18_cultist_archer_blue_379_full_row() {
     archer.hp = archer.max_hp;
     let mut rng = tr_core::UnifiedRandom::new(0);
     archer.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
-    assert_eq!(archer.vx, 1.0, "the walk tick caps at ±1f");
+    // `NPC.cs:60467-60474` — the first walk tick from rest accelerates by
+    // num182 = 0.07 toward ±num181 = 1f (not an instant snap to 1.0).
+    assert!((archer.vx - 0.07).abs() < 1e-6, "the first walk tick accelerates by 0.07: {}", archer.vx);
 }
 
 #[test]

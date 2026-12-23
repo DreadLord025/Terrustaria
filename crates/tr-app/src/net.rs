@@ -1712,6 +1712,11 @@ pub struct PlayerNet {
     /// ticked per fixed step by `world_sim::player::update_player`
     /// (`Player.cs:24732-24735`).
     pub chat_overhead: crate::player::OverheadMessage,
+    /// The peer's last accepted `4 PlayerInfo` (`MessageBuffer.cs:320-380`
+    /// stores the whole identity on `Main.player[id]`): `SyncOnePlayer`
+    /// replays it to a joiner (`NetMessage.cs:3020`). `None` = nothing
+    /// received yet (the render/broadcast code falls back to the defaults).
+    pub info: Option<PlayerInfo>,
 }
 
 impl Default for PlayerNet {
@@ -1802,6 +1807,7 @@ impl Default for PlayerNet {
             used_galaxy_pearl: false,
             used_gummy_worm: false,
             used_ambrosia: false,
+            info: None,
             chat_overhead: crate::player::OverheadMessage::default(),
         }
     }
@@ -1895,7 +1901,8 @@ impl PlayerNet {
 /// port stores the mount/potion/camera values but simulates none of them
 /// (the reader's `SetMount`/potion/camera arms are S1-I-4); the trailing
 /// `on_ground` (1) + `leg_frame` (4) + `body_frame` (4) + `hp` (4) +
-/// `max_hp` (4) + `team` (4) + `dead` (1) = 22 port-only bytes are the
+/// `max_hp` (4) + `team` (4) + `dead` (1) + `stat_life_max2` (4) = 26
+/// port-only bytes are the
 /// two-client extension — the C# derives them from each peer's local
 /// simulation, which the port does not run for remote players (deviation in
 /// `docs/ANALYSIS.md`). A vanilla 1.4.6.2 `13` ends at the camera tail
@@ -2090,6 +2097,7 @@ impl PlayerState {
             max_hp,
             team,
             dead,
+            stat_life_max2,
         })
     }
 }
@@ -17696,12 +17704,12 @@ mod tests {
         }
     }
 
-    /// `104 ShopOverride` — the **reader** shape (`MessageBuffer.cs:3811-3830`):
-    /// byte slot, short type, short stack (`ReadInt16`, `:3817`), byte prefix,
-    /// int value, the buyOnce BitsByte; the port encoder emits this 11-byte
-    /// body (the C# writer's 13-byte float form is a documented deviation, see
-    /// `w4_g50_shop_override_csharp_writer_shape_is_thirteen_bytes`).
-    /// Host→client only (`MessageBuffer.cs:3715-3735`).
+    /// `104 ShopOverride` — the C# **writer** shape (`NetMessage.cs:1417-1424`):
+    /// byte slot, short type, float stack (`:1420`, `(short)stack < 0 -> 0f`),
+    /// byte prefix, int value, the buyOnce BitsByte = 13 body bytes. The C#
+    /// reader reads a short stack (`MessageBuffer.cs:3817`, 11 body bytes);
+    /// the decoder accepts both shapes by remaining length.
+    /// Host→client only (`MessageBuffer.cs:3811-3831`).
     #[test]
     fn w4_g50_shop_override_round_trips() {
         let s = ShopOverride {
@@ -17716,11 +17724,12 @@ mod tests {
         assert_eq!(f[2], 104);
         let mut body = vec![3u8];
         body.extend_from_slice(&88i16.to_le_bytes());
-        body.extend_from_slice(&5i16.to_le_bytes());
+        body.extend_from_slice(&5.0f32.to_le_bytes());
         body.push(81);
         body.extend_from_slice(&40000i32.to_le_bytes());
         body.push(1); // buyOnce bit 0
         assert_eq!(&f[3..], &body);
+        assert_eq!(f.len(), 3 + 13);
         match S2c::decode(f[2], &mut NetReader::new(&f[3..])).expect("decode") {
             S2c::ShopOverride(d) => assert_eq!(d, s),
             other => panic!("expected 104, got {:?}", other.msg_id()),
@@ -17728,17 +17737,34 @@ mod tests {
         // The writer floors a negative stack at 0 (`(short)number3 < 0 -> 0f`).
         let neg = ShopOverride { stack: -3, ..s };
         let f = S2c::ShopOverride(neg).encode();
-        // slot @3, kind @4..6, stack @6..8.
-        assert_eq!(&f[6..8], &0i16.to_le_bytes());
+        // slot @3, kind @4..6, float stack @6..10.
+        assert_eq!(&f[6..10], &0.0f32.to_le_bytes());
+        // A vanilla reader-shape frame (11 body bytes, short stack) still
+        // decodes (and maps onto the writer shape).
+        let reader_body = {
+            let mut b = vec![3u8];
+            b.extend_from_slice(&88i16.to_le_bytes());
+            b.extend_from_slice(&5i16.to_le_bytes());
+            b.push(81);
+            b.extend_from_slice(&40000i32.to_le_bytes());
+            b.push(1);
+            b
+        };
+        assert_eq!(reader_body.len(), 11);
+        let mut r = NetReader::new(&reader_body);
+        match S2c::decode(104, &mut r).expect("reader-shape decode") {
+            S2c::ShopOverride(d) => assert_eq!(d, s),
+            other => panic!("expected 104, got {:?}", other.msg_id()),
+        }
+        assert_eq!(r.remaining(), 0);
     }
 
     /// The C# **writer** writes `104` as 13 body bytes: the stack is a float —
     /// `writer.Write(((short)number3 < 0) ? 0f : number3);` (`NetMessage.cs:1420`)
     /// — while the C# **reader** reads `reader.ReadInt16()`
     /// (`MessageBuffer.cs:3817`), 11 body bytes. The two arms disagree in
-    /// 1.4.6.2; the port's codec follows the reader. This witness pins the
-    /// writer's 13-byte form literally and proves the 11-byte port encoder is
-    /// not it (AUDIT 18/a18-086 / a18-223).
+    /// 1.4.6.2; the port encoder emits the writer's 13-byte form (AUDIT
+    /// 18/a18-086 / a18-223) and the decoder accepts both shapes.
     #[test]
     fn w4_g50_shop_override_csharp_writer_shape_is_thirteen_bytes() {
         // The writer arm, byte for byte: slot, short type, FLOAT stack,
@@ -17753,7 +17779,7 @@ mod tests {
         // Negative stack: `(short)number3 < 0 ? 0f : number3` writes float 0.
         let neg = if (-3i16) < 0 { 0.0f32 } else { -3.0 };
         assert_eq!(neg.to_bits(), 0f32.to_bits());
-        // The port encoder emits the reader's 11-byte shape, not the writer's.
+        // The port encoder emits the writer's 13-byte shape, byte for byte.
         let s = ShopOverride {
             slot: 3,
             kind: 88,
@@ -17763,24 +17789,15 @@ mod tests {
             buy_once: true,
         };
         let f = S2c::ShopOverride(s).encode();
-        assert_eq!(f.len(), 3 + 11);
-        assert_ne!(&f[3..], &writer_body[..]);
-        assert_eq!(&f[6..8], &5i16.to_le_bytes());
-        // Parsing the writer's 13 bytes as the reader shape mis-reads the
-        // fields (stack = low half of 5.0f32 = 0, prefix = 0xA0) and leaves a
-        // 2-byte tail — the proof the C# writer/reader pair is inconsistent.
+        assert_eq!(f.len(), 3 + 13);
+        assert_eq!(&f[3..], &writer_body[..]);
+        // Decoding the writer's 13 bytes recovers the fields with no tail.
         let mut r = NetReader::new(&writer_body);
-        match S2c::decode(104, &mut r).expect("the 11-byte reader still consumes") {
-            S2c::ShopOverride(d) => {
-                assert_eq!(d.slot, 3);
-                assert_eq!(d.kind, 88);
-                assert_eq!(d.stack, 0);
-                assert_eq!(d.prefix, 0xA0);
-                assert!(!d.buy_once);
-            }
+        match S2c::decode(104, &mut r).expect("the writer shape decodes") {
+            S2c::ShopOverride(d) => assert_eq!(d, s),
             other => panic!("expected 104, got {:?}", other.msg_id()),
         }
-        assert_eq!(r.remaining(), 2, "the writer's 13 bytes leave a float tail");
+        assert_eq!(r.remaining(), 0, "the writer shape consumes all 13 bytes");
     }
 
     /// `105 GemLockToggle` (`NetMessage.cs:1395-1399`): short x, short y,
@@ -19999,13 +20016,12 @@ mod tests {
     }
 
     #[test]
-    fn w4_f21_shop_override_keeps_the_writer_reader_mismatch_verbatim() {
-        // The port's body follows the C# reader (`MessageBuffer.cs:3815-3820`):
-        // byte slot + short type + short stack (`ReadInt16`, `:3817`, negative
-        // floored at 0) + byte prefix + int value + byte buyOnce = 11 body
-        // bytes. The 1.4.6.2 writer (`NetMessage.cs:1420`) writes the stack as
-        // a float (13 bytes) — see
-        // `w4_g50_shop_override_csharp_writer_shape_is_thirteen_bytes`.
+    fn w4_f21_shop_override_writer_shape_and_reader_shape_round_trip() {
+        // The port's encoder follows the C# 1.4.6.2 writer
+        // (`NetMessage.cs:1417-1424`): byte slot + short type + FLOAT stack
+        // (`:1420`, negative (short) floored to 0f) + byte prefix + int value
+        // + byte buyOnce = 13 body bytes. The C# reader (`MessageBuffer.cs:3815-3820`)
+        // reads a short stack (11 body bytes); the decoder accepts both shapes.
         let s = ShopOverride {
             slot: 3,
             kind: 757,
@@ -20018,13 +20034,13 @@ mod tests {
         assert_eq!(f[2], 104);
         let mut body = vec![3u8];
         body.extend_from_slice(&757i16.to_le_bytes());
-        body.extend_from_slice(&5i16.to_le_bytes());
+        body.extend_from_slice(&5.0f32.to_le_bytes());
         body.push(81);
         body.extend_from_slice(&10000i32.to_le_bytes());
         body.push(1);
         assert_eq!(&f[3..], &body);
-        assert_eq!(f.len(), 3 + 11);
-        // The reader (`MessageBuffer.cs:3719-3724`) reads the same shapes.
+        assert_eq!(f.len(), 3 + 13);
+        // The decoder reads the writer shape back.
         let mut r = NetReader::new(&f[3..]);
         match S2c::decode(104, &mut r).expect("decode") {
             S2c::ShopOverride(d) => {
@@ -20038,10 +20054,22 @@ mod tests {
             other => panic!("expected 104, got {:?}", other.msg_id()),
         }
         assert_eq!(r.remaining(), 0);
-        // The negative-stack clamp: -3 < 0 -> the writer sends 0.
+        // The negative-stack clamp: (short)-3 < 0 -> the writer sends 0f.
         let neg = ShopOverride { stack: -3, ..s };
         let f = S2c::ShopOverride(neg).encode();
-        assert_eq!(&f[6..8], &0i16.to_le_bytes());
+        assert_eq!(&f[6..10], &0.0f32.to_le_bytes());
+        // The reader's 11-byte shape (short stack) still decodes to the same body.
+        let mut reader_body = vec![3u8];
+        reader_body.extend_from_slice(&757i16.to_le_bytes());
+        reader_body.extend_from_slice(&5i16.to_le_bytes());
+        reader_body.push(81);
+        reader_body.extend_from_slice(&10000i32.to_le_bytes());
+        reader_body.push(1);
+        assert_eq!(reader_body.len(), 11);
+        match S2c::decode(104, &mut NetReader::new(&reader_body)).expect("reader decode") {
+            S2c::ShopOverride(d) if d == s => {}
+            other => panic!("expected 104, got {:?}", other.msg_id()),
+        }
         // S2c-only: no C2s arm.
         assert!(C2s::decode(104, &mut NetReader::new(&body)).is_none());
     }

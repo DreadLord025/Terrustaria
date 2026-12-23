@@ -7163,6 +7163,7 @@ pub(crate) mod front_flow_tests {
             waterfall_step: FixedStepper::new(1.0 / 60.0, 8),
             tile_anim: tr_core::drawdata_anim::TileAnimator::new(),
             tile_anim_step: FixedStepper::new(1.0 / 60.0, 8),
+            temporary_animations: crate::drawdata_cases_b::TemporaryAnimations::new(),
             cage_anim: tr_core::critter_cage_anim::CritterCageAnimator::new(),
             cages: tr_core::drawdata_cages::CritterCageAnimator::new(1),
             critter_cage: false,

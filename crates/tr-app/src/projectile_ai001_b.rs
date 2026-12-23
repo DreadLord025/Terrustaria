@@ -178,7 +178,7 @@ pub(crate) fn consume_new_dust_draws(rng: &mut dyn DropRng) {
 /// `+16` bound applies (`-16` is 1006-only). The per-kind rotation tails
 /// overwrite `rot` AFTER this call, exactly as `ai_style1_rider` does
 /// (projectile.rs:5154-5157); they must read the pre-clamp velocity.
-fn finish_flight(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
+fn finish_flight(p: &mut Projectile, world: &World, _rng: &mut dyn DropRng) {
     // `:57582-57750` — the rotation tail runs first, before the clamp.
     p.rot = p.vel.y.atan2(p.vel.x) + 1.57;
     // `:57753-57768` — `flag8` is true and `flag4` false for every
@@ -206,13 +206,10 @@ fn finish_flight(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
         let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
         if hit_x || hit_y {
             // S1-E-21h d75 part 2 — `HandleMovement`'s 601 arm
-            // (`Projectile.cs:18084-18103`): the portal bolt's impact cue,
+            // (`Projectile.cs:18100-18119`): the portal bolt's impact cue,
             // gated on `alpha > 0` (the `netMode != 2` guard is the port's
             // single-player fold): `ai[1] != 0` → Item114 (the blue portal),
-            // else Item115 (orange), at the PRE-move `base.position` (the
-            // C# plays before its `position += velocity` + Kill; the port's
-            // kill-without-step shape is the pre-existing flight deviation).
-            // `PortalHelper.TryPlacingPortal` stays unported.
+            // else Item115 (orange), at the PRE-move `base.position`.
             if p.kind == CANNON_EXPLOSIVE && p.alpha > 0 {
                 let style = if p.ai[1] != 0.0 { 114 } else { 115 };
                 p.wants_sound = Some((2, style, p.pos.x, p.pos.y, 0.0, 1.0));
@@ -236,8 +233,8 @@ fn finish_flight(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
                     [p.vel.x, p.vel.y],
                     p.w,
                     p.h,
-                    false,
-                    false,
+                    true,
+                    true,
                 );
                 let sc = crate::collision::slope_collision(
                     world,
@@ -250,19 +247,38 @@ fn finish_flight(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
                 p.pos += Vec2::new(sc.vel[0], sc.vel[1]);
                 // velocity = lastVelocity: p.vel is unchanged (the C# restore).
             } else {
-                // `:73763-73779` — the 601 `Kill()` census (a06-x113-5):
-                // six dust-263 at `Center`, each spending the
-                // `UnitY.RotatedByRandom(2π)` NextFloat, the
-                // `3f * NextFloat()` radius and the `NewDust` six = 8
-                // draws (48 per death). The bodies stay unspawned (the
-                // port's kill-without-draws convention; the 449/606
-                // `Kill()` censuses ride the same documented skip).
+                // `:17865`/`:17904-17906` + `:18113-18119` — the 601 portal
+                // bolt's impact: C# takes the collision-clipped last step
+                // (`TileCollision(flag6=true, flag6=true)` then
+                // `SlopeCollision(..., fall: true)`), calls
+                // `PortalHelper.TryPlacingPortal(this, lastVelocity, velocity)`
+                // for the local owner (`owner == Main.myPlayer`), then
+                // `position += velocity; Kill();`. The placement intent is
+                // parked for the pool (this arm has no slot pool; the pool
+                // runs `portal_try_place` + `AddPortal` on the same sub-step).
+                // The 601 `Kill()` dust census (`:72454-72469`) is owned by
+                // the deferred death-dust lane (`projectile_death_dust.rs`),
+                // which replays it once per death — no draws here.
                 if p.kind == CANNON_EXPLOSIVE {
-                    for _ in 0..6 {
-                        let _ = rng.next_float();
-                        let _ = rng.next_float();
-                        consume_new_dust_draws(rng);
-                    }
+                    let tc = crate::collision::tile_collision(
+                        world,
+                        [p.pos.x, p.pos.y],
+                        [p.vel.x, p.vel.y],
+                        p.w,
+                        p.h,
+                        true,
+                        true,
+                    );
+                    let sc = crate::collision::slope_collision(
+                        world,
+                        [p.pos.x, p.pos.y],
+                        tc.vel,
+                        p.w,
+                        p.h,
+                        true,
+                    );
+                    p.wants_portal_place = Some(([p.pos.x, p.pos.y], [p.vel.x, p.vel.y]));
+                    p.pos += Vec2::new(sc.vel[0], sc.vel[1]);
                 }
                 p.active = false;
                 p.time_left = 0;

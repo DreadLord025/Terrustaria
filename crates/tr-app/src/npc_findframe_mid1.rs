@@ -1315,4 +1315,20 @@ mod tests {
         );
         assert_eq!((s.row, s.counter), (0, 0.0), "CanTalk false skips the nod table");
     }
+
+    /// c12267 — `NPC.frameCounter` is a C# `double` (`NPC.cs:6499`): the
+    /// WallCreeperWall float increment `(|vx| + |vy|) * 0.5f` (0.2f at
+    /// vx = 0.4) promotes to f64 before adding, so 30 ticks reach
+    /// 6.0000000894 >= 6.0 (row 1); an f32 sum stalls at ~5.9999986.
+    #[test]
+    fn the_wall_creeper_wall_counter_accumulates_in_double() {
+        let mut s = FrameState::default();
+        let i = input(0.4, 0.0);
+        for _ in 0..29 {
+            find_frame_mid1(FindFrameMid1Kind::WallCreeperWall, &mut s, &i);
+        }
+        assert_eq!(s.row, 0, "29 ticks: counter still < 6.0");
+        find_frame_mid1(FindFrameMid1Kind::WallCreeperWall, &mut s, &i);
+        assert_eq!(s.row, 1, "30 ticks: double counter 6.0000000894 >= 6.0");
+    }
 }

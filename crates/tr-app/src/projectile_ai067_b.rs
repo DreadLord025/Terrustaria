@@ -36,7 +36,7 @@
 //! the 1090 Rainbow Boulder Pet (the `NextVector2CircularEdge` shimmer +
 //! `RotatedByRandom` steering, `:50622-50697`). Their draws feed observable
 //! state, so each stays verbatim on the stream. The 1036 Cob Whip spider's
-//! `Kill()` dust census (`:71068-71076`) rides
+//! `Kill()` dust census (`:72245-72253`) rides
 //! [`cob_whip_spider_kill_draws`]; the spider's AI is the sibling
 //! `ai_freaking_pirates`' `flag7` arm.
 //!
@@ -870,16 +870,20 @@ impl Projectile {
     }
 }
 
-/// `Kill()`'s 1036 dust census (`Projectile.cs:71068-71076`, W4-d7 F3):
+/// `Kill()`'s 1036 dust census (`Projectile.cs:72245-72253`, W4-d7 F3):
 /// 3× dust 5 (`NewDustPerfect`), each with ONE `NextVector2Circular(4,4)`
-/// position roll — TWO `NextFloat` draws (`Utils.cs:1266-1268`: the
-/// `NextVector2Unit` angle + the radius scale). The dust BODIES are the
-/// documented skip (no draw layer); the six float draws stay on the stream.
+/// position roll — TWO `NextFloat` draws (`Utils.cs:1288-1296`: the
+/// `NextVector2Unit` angle at `:1290` + the radius scale at `:1295`), then
+/// the `NewDust` six-draw internal block (`Dust.cs:177-180,182,197`,
+/// [`dust_new_dust_draws`] with the 0×0 → 5×5 clamp). The dust BODIES are the
+/// documented skip (no draw layer); the six float + eighteen integer draws
+/// stay on the stream, interleaved per dust in C# order.
 /// The wiring caller gates the kind.
 pub(crate) fn cob_whip_spider_kill_draws(rng: &mut dyn DropRng) {
     for _ in 0..3 {
-        let _ = rng.next_float(); // the unit angle (`:1263`)
-        let _ = rng.next_float(); // the radius scale (`:1268`)
+        let _ = rng.next_float(); // the unit angle (`Utils.cs:1290`)
+        let _ = rng.next_float(); // the radius scale (`Utils.cs:1295`)
+        dust_new_dust_draws(rng, 0, 0); // `NewDustPerfect` → `NewDust(..., 5, 0, 0)`
     }
 }
 
@@ -912,8 +916,9 @@ mod s1_d_4b_12_tests {
     }
 
     /// A draw-recording `Main.rand` stand-in (the sibling's `CensusRng`
-    /// shape): the census proves count AND order. The pets draw no integer
-    /// ranges at all — any `next_range` call is a port bug.
+    /// shape): the census proves count AND order. The 500/1018 draw the six
+    /// `Dust.NewDust` internals per spawn (`Dust.cs:177-180,182,197`); the
+    /// 1056/1090 draw no integer ranges at all.
     struct CensusRng {
         ranges: Vec<(i32, i32)>,
         floats: usize,
@@ -1385,15 +1390,21 @@ mod s1_d_4b_12_tests {
         assert!(census.ranges.is_empty());
     }
 
-    /// W4-d7 F3 — the 1036's `Kill()` dust census (`:71068-71076`): 3× dust 5,
-    /// each ONE `NextVector2Circular(4,4)` = TWO NextFloat draws — six floats,
-    /// no integer ranges.
+    /// W4-d7 F3 — the 1036's `Kill()` dust census (`Projectile.cs:72245-72253`):
+    /// 3× dust 5, each ONE `NextVector2Circular(4,4)` = TWO NextFloat draws
+    /// then the `Dust.NewDustPerfect` → `NewDust(..., 0, 0)` six internals
+    /// (`Dust.cs:177-180,182,197`) — six floats + eighteen ranges.
     #[test]
     fn w4_d7_f3_the_cob_whip_spider_kill_census() {
         let mut census = CensusRng { ranges: Vec::new(), floats: 0 };
         cob_whip_spider_kill_draws(&mut census);
         assert_eq!(census.floats, 6, "two draws per dust, three dusts");
-        assert!(census.ranges.is_empty());
+        let one = [(0, 1), (0, 1), (-20, 21), (-20, 21), (0, 3), (-20, 21)];
+        let want: Vec<(i32, i32)> = (0..3).flat_map(|_| one).collect();
+        assert_eq!(
+            census.ranges, want,
+            "NewDust internals per dust, 3 dusts (width/height 0 clamp to 5)"
+        );
     }
 
     /// c1894 (`Projectile.cs:51462-51468`, `:51504-51515`): the wall probe
@@ -1423,5 +1434,34 @@ mod s1_d_4b_12_tests {
             !worldgen_solid_tile(&w, 10, w.height as i32),
             "OOB y >= height reads false"
         );
+    }
+
+    /// `:50036` + `:51321-51327` — `flag10 = player.petting.isPetting &&
+    /// player.petting.proj == whoAmI`: while the owner pets the slot the
+    /// horizontal home error (`num56`) is zero (dead band, no steer); a
+    /// different slot is unaffected.
+    #[test]
+    fn s1_d_4b_12_petting_zeroes_the_horizontal_home_error() {
+        let w = world();
+        let mut p = player(&w);
+        let (cx, cy) = p.center();
+        let pet_at = || pet(CRIMSON_HEART, 20.0, 20.0, Vec2::new(cx - 45.0, cy - 10.0));
+        let mut census = CensusRng { ranges: Vec::new(), floats: 0 };
+        // Not petted: the home spot is 65 px left, the pet's centre sits 30 px
+        // right of it → steer left (vel.x = -0.5).
+        let mut free = pet_at();
+        free.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None, 0);
+        assert_eq!(free.vel.x, -0.5, "no petting: the 0.5 steer");
+        // Petted (this slot): num51 = 0 → the dead band, no steer.
+        p.petting.is_petting = true;
+        p.petting.proj = 0;
+        let mut petted = pet_at();
+        petted.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None, 0);
+        assert_eq!(petted.vel.x, 0.0, "petting: num51 = 0, no steer");
+        // Another slot being petted leaves this one steering.
+        p.petting.proj = 5;
+        let mut other = pet_at();
+        other.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None, 0);
+        assert_eq!(other.vel.x, -0.5, "petting.proj mismatch");
     }
 }

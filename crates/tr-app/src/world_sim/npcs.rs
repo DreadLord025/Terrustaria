@@ -1715,7 +1715,7 @@ pub(crate) fn angler_turn_in(app: &mut App, angler_idx: usize) -> bool {
     true
 }
 
-/// `Lang.AnglerQuestChat(bool turnIn)` (`Lang.cs:427-439`): the turn-in's
+/// `Lang.AnglerQuestChat(bool turnIn)` (`Lang.cs:458-470`): the turn-in's
 /// random `AnglerQuestText.TurnIn_` line, else the finished-day
 /// `NoQuest_` line, else the `Quest_<ItemName>` line for the current quest.
 /// The first two branches are `Language.SelectRandom` (`LanguageManager.
@@ -1728,7 +1728,7 @@ fn angler_quest_chat(app: &mut App, turn_in: bool) -> String {
     } else if app.world.angler_quest_finished {
         "AnglerQuestText.NoQuest_"
     } else {
-        // `:437-438` — `GetTextValue("AnglerQuestText.Quest_" +
+        // `:468-469` — `GetTextValue("AnglerQuestText.Quest_" +
         // ItemID.Search.GetName(id))`, no draw.
         let quest_item = crate::angler::QUEST_POOL
             .get(app.world.angler_quest as usize)
@@ -2904,6 +2904,12 @@ pub(crate) fn play_npc_sound_request(
         }
         NpcSoundCue::Item8 => {
             audio.play_npc_item_cue(8, req.x, req.y, rng);
+        }
+        NpcSoundCue::Item8Pitched(pitch) => {
+            // aiStyle-86 drew the style-8 pitch roll at the `PlaySound` site
+            // (`NPC.cs:37671`/`:37731`, `LegacySoundPlayer.cs:632`): play the
+            // cue with that value, drawing nothing more on `rng`.
+            audio.play_npc_item_cue_prepitched(8, req.x, req.y, pitch, rng);
         }
         NpcSoundCue::Item5 => {
             audio.play_npc_item_cue(5, req.x, req.y, rng);
@@ -4183,8 +4189,8 @@ fn update_worms_ctx(
     npcs: &mut Vec<Npc>,
     mut rng: &mut UnifiedRandom,
     next_worm_id: &mut u32,
-    // W4-d127 — the leech entry burst's pool + spawn ctx (`NPC.cs:50969-
-    // 50977`). Production threads the real `Main.dust` + the frame's
+    // W4-d127 — the leech entry burst's pool + spawn ctx (`NPC.cs:51571-
+    // 51584`). Production threads the real `Main.dust` + the frame's
     // `Dust.NewDust` ctx; `None` keeps the chain-init ledger dust-free for
     // the budget witnesses (the W-A2-1 stream pins).
     mut dust: Option<&mut tr_core::particles::DustPool>,
@@ -4231,11 +4237,11 @@ fn update_worms_ctx(
                 eow_head_spit_done.push(i);
             }
         }
-        // S1-E-21g — `NPC.cs:50965-50978`: the leech head's (117)
+        // S1-E-21g — `NPC.cs:51571-51584`: the leech head's (117)
         // tunnel-entry burst — `localAI[1]` 0 → 1 latched at the chain
         // init, `SoundID.NPCDeath13` at base.position (the style façade,
         // the play drains after the pass). W4-f4 batch 7: the 20-dust
-        // burst (site 50976) now rolls the live pool — the C# latches,
+        // burst (site 51582) now rolls the live pool — the C# latches,
         // plays, then spawns; the queued play drains after the pass's
         // draws (the attenuation-gated audio convention), so the burst
         // rides here in the latch block.
@@ -4249,19 +4255,19 @@ fn update_worms_ctx(
                 x: sx,
                 y: sy,
             });
-            // `:50969-50977` — `num = velocity.X < 0 ? -1 : 1`, then
+            // `:51575-51584` — `num = velocity.X < 0 ? -1 : 1`, then
             // 20× type-5 NewDust((x−20, y−20), width+40, height+40,
             // num*8, −1) at the 7-arg defaults (alpha 0, default
             // colour, scale 1f). ZERO explicit draws — type 5 hits no
             // per-type tweak; no posts. The burst reads the PRE-move
             // box (the C# runs it at AI_006's head, before `:90498`).
-            // `num = 1` (or -1 when velocity.X < 0, `:50970-50973`); each
+            // `num = 1` (or -1 when velocity.X < 0, `:51576-51579`); each
             // `Dust.NewDust((pos.X - 20, pos.Y - 20), width + 40,
-            // height + 40, 5, num * 8, -1f)` (`:50976`) rolls the shared
+            // height + 40, 5, num * 8, -1f)` (`:51582`) rolls the shared
             // `UpdateNPCs` stream through the verbatim allocator (the
             // Everscream/saucer precedent — the dust draws ride the SAME
             // stream the AI draws do, `Main.cs:18047-18049`). C# order:
-            // the burst draws FIRST (`:50965` opens `AI_006_Worms`), the
+            // the burst draws FIRST (`:51571` opens `AI_006_Worms`), the
             // budget roll (`:51917`) follows in the same first tick — the
             // port keeps that order (burst here, roll below). The old
             // "SKIPPED (wave G)" deviation is retired: production threads
@@ -4480,7 +4486,7 @@ fn update_worms_ctx(
         // a LONE AI_006 worm (the StardustWormHead precedent — `is_worm`
         // true, `is_worm_head` false so the init grows no chain, the
         // follower trail skips seg_index 0). Its 6/0.15 tunables
-        // (`NPC.cs:51730-51734`), the 1000-px dig override (`:52205`) and
+        // (`NPC.cs:52341-52345`), the 1000-px dig override (`:52205`) and
         // the aim inversion (`:51861-51865`) ride `worm_head_step`.
         if (!npcs[i].kind.is_worm_head() && npcs[i].kind != NpcKind::TruffleWormDigger)
             || npcs[i].hp <= 0
@@ -4581,10 +4587,11 @@ fn update_worms_ctx(
             // `NPC.cs:49820-49828`).
             if npcs[i].kind == NpcKind::EaterOfWorldsBody {
                 // W-A2-3 (T3b): the FULL `Transform(13, ai[0])` semantics
-                // (`NPC.cs:81084-81145`), not a bare kind swap: the
-                // bottom-anchored reposition (`:81092-81100`:
+                // (`NPC.cs:82064-82125`; the EoW checkActive split calls at
+                // `:52118-52125`), not a bare kind swap: the
+                // bottom-anchored reposition (`:82072-82080`:
                 // `position.Y += height` before `SetDefaults`, `-= height`
-                // after) and the life rescale (`:81106-81110`:
+                // after) and the life rescale (`:82086-82090`:
                 // `life = oldLife * newLifeMax / oldLifeMax`, min 1, the
                 // integer multiply-then-divide order). The kind-keyed
                 // tables refresh defense/damage/size; the chain links
@@ -4619,7 +4626,7 @@ fn update_worms_ctx(
         let dx = leader.x + leader.size().0 * 0.5 - (npcs[i].x + lw * 0.5);
         let dy = leader.y + leader.size().1 * 0.5 - (npcs[i].y + lh * 0.5);
         let len = (dx * dx + dy * dy).sqrt().max(0.001);
-        // `NPC.cs:51884-51896`: `num63` is the body width with the family
+        // `NPC.cs:52491-52516`: `num63` is the body width with the family
         // overrides — Wyverns 42, Cultist Dragons 36, Blood Eels 24, Tomb
         // Crawlers −6, Solar Crawltipedes +6. The `getGoodWorld` 62 arm
         // (13-15) is constants-off (the port has no getGoodWorld).
@@ -4673,7 +4680,7 @@ fn update_worms_ctx(
             if npcs[i].kind == NpcKind::EaterOfWorldsBody {
                 // W-A2-3 (T3b): `Transform(15, 0f, ai[1])` — the same
                 // reposition + life rescale as the head split above
-                // (`NPC.cs:81092-81110`); the new tail keeps its leader
+                // (`NPC.cs:82072-82090`); the new tail keeps its leader
                 // link (`ai[1]` = the port's `seg_index - 1`).
                 let old_h = npcs[i].size().1;
                 let (old_life, old_max) = (npcs[i].hp, npcs[i].max_hp);
@@ -10877,6 +10884,10 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         .iter()
         .any(|n| n.hp > 0 && crate::npc_ai_other::hurting_bees(n.kind.cs_id() as i32));
     let app_time_for_visuals = app.time_for_visuals;
+    // `Main.EverLastingTicker` equivalent (`Main.cs:17452`): the game-update
+    // counter, the `NPC.targetSetFrame` stamp (`NPC.cs:78736`; the netglue
+    // `self.game_update_count` precedent). Captured before the field borrows.
+    let ever_lasting_ticker = u64::from(app.game_update_count);
     let mut shimmer_progression43 = false;
     // W4-d31 style83 wiring — the cultist tablet's 526 death-volley side
     // channel (the d10 activation contract). The tablet fires its death
@@ -12325,6 +12336,8 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                 dust,
                                 &dust_spawn_ctx,
                                 gore,
+                                ever_lasting_ticker,
+                                Some(&mut *audio),
                             );
                             // a04-... — the Mech Queen phase-3 hand-off
                             // (`NPC.cs:28100-28118`): `style32_step` queued the
@@ -29910,11 +29923,11 @@ mod worm_tests {
 
     #[test]
     fn the_budget_roll_draws_then_overrides_per_head_kind() {
-        // `NPC.cs:51303-51342`: EVERY head in the list rolls
-        // `Next(8, 13)` first (`:51310`); type 10 rolls AGAIN `Next(4, 7)`
-        // (`:51313`), type 117 AGAIN `Next(3, 6)` (`:51341`), type 13
+        // `NPC.cs:51908-51975`: EVERY head in the list rolls
+        // `Next(8, 13)` first (`:51917`); type 10 rolls AGAIN `Next(4, 7)`
+        // (`:51920`), type 117 AGAIN `Next(3, 6)` (`:51948`), type 13
         // overrides with the constant count but CONSUMED the first draw
-        // (`:51317`), type 7 keeps it. The pre-fix port dropped the
+        // (`:51924`), type 7 keeps it. The pre-fix port dropped the
         // discarded draw for GiantWorm/Leech/EoW — a stream shift for
         // every later `UpdateNpcs` consumer.
         let world = World::new("t".into(), 64, 800); // air only: no scan draws
@@ -30004,6 +30017,62 @@ mod worm_tests {
                 "{kind:?} post-spawn stream position"
             );
         }
+    }
+
+    /// `NPC.cs:51926-51953` + `:51533-51540`: the type-39 getGoodWorld `+3`
+    /// with the nested remixWorld `+4`, the type-7 remix `*= 2`, and the EoW
+    /// segment count read from `Main.expertMode` (a Classic For-the-Worthy
+    /// world bumps Difficulty by `+1` → 70 segments).
+    #[test]
+    fn the_budget_roll_applies_the_special_world_modifiers() {
+        let run = |kind: NpcKind, game_mode: i32, ftw: bool, remix: bool| -> u32 {
+            let mut world = World::new("t".into(), 64, 800);
+            world.game_mode = game_mode;
+            if ftw {
+                world.seeds.insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+            }
+            if remix {
+                world.seeds.insert(tr_core::seeds::SeedFlags::REMIX);
+            }
+            let mut head = Npc::new(kind, 160.0, 160.0, 1, 0.0);
+            head.hp = head.max_hp;
+            let mut npcs = vec![head];
+            let mut rng = UnifiedRandom::new(7);
+            let mut next_id = 1u32;
+            update_worms_in(&world, None, &mut npcs, &mut rng, &mut next_id);
+            npcs[0].worm_left
+        };
+        let base_bone = run(NpcKind::BoneSerpentHead, 0, false, false);
+        assert!((14..=22).contains(&base_bone), "type 39 Next(14,23): {base_bone}");
+        assert_eq!(
+            run(NpcKind::BoneSerpentHead, 0, true, false),
+            base_bone + 3,
+            "getGoodWorld +3"
+        );
+        assert_eq!(
+            run(NpcKind::BoneSerpentHead, 0, true, true),
+            base_bone + 7,
+            "getGoodWorld +3 then remixWorld +4"
+        );
+        assert_eq!(
+            run(NpcKind::BoneSerpentHead, 0, false, true),
+            base_bone,
+            "the remix +4 is nested under getGoodWorld"
+        );
+        let base_dev = run(NpcKind::DevourerHead, 0, false, false);
+        assert!((8..=12).contains(&base_dev), "type 7 Next(8,13): {base_dev}");
+        assert_eq!(
+            run(NpcKind::DevourerHead, 0, false, true),
+            base_dev * 2,
+            "remixWorld doubles the type-7 ai[2]"
+        );
+        assert_eq!(run(NpcKind::EaterOfWorldsHead, 0, false, false), 65, "classic EoW");
+        assert_eq!(run(NpcKind::EaterOfWorldsHead, 1, false, false), 70, "expert EoW");
+        assert_eq!(
+            run(NpcKind::EaterOfWorldsHead, 0, true, false),
+            70,
+            "Classic For-the-Worthy counts as expert (Main.cs:2901-2925)"
+        );
     }
 
     /// W4-f41 (c2807) — `NPC.cs:51585-51635`: the Phantasm Dragon (454-459)
@@ -39857,9 +39926,10 @@ mod w4_e24_banner_wiring_tests {
     #[test]
     fn w4_e24_excluded_kinds_never_tally_but_the_folded_entry_would() {
         let _g = lang_guard();
-        // The fold: the bubble's bestiary credit rides the Officer (383).
-        let folded = crate::bestiary::entry_for_npc(NpcKind::ForceBubble, SlimeVariant::Blue);
-        assert_eq!(folded.net_id, 383, "the bubble folds onto the Officer");
+        // `ModifyNPCIds` never remaps 384: the bubble's bestiary credit id is
+        // its own name (no entry provider reads it), so the death resolver
+        // returns None (inert) and only the own-id exclusion gate is read.
+        assert!(crate::bestiary::try_entry_for_npc(NpcKind::ForceBubble, SlimeVariant::Blue).is_none());
         assert!(!crate::banners::excluded_from_death_tally(383), "the Officer is not excluded");
         assert!(crate::banners::excluded_from_death_tally(384), "the bubble IS excluded");
         // A struck Force Bubble death: the gate reads 384 → excluded → no tally.

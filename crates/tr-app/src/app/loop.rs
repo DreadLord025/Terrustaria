@@ -2497,7 +2497,7 @@ impl App {
                             // gate (`team == 0 || Main.netMode == 0`, `:15`):
                             // Off → 0, Host → 2.
                             self.chat.net_mode =
-                                if matches!(self.net, crate::app::NetRole::Host(_)) {
+                                if matches!(&self.net, crate::app::NetRole::Host(_)) {
                                     2
                                 } else {
                                     0
@@ -2542,7 +2542,7 @@ impl App {
                                         crate::net::EmoteBubble {
                                             id: bubble_id,
                                             anchor_kind: 1,
-                                            anchor_index: self.local_id as u16,
+                                            anchor_index: self.local_id,
                                             life_time: 360,
                                             emote: emote_id,
                                             metadata: 0,
@@ -3638,7 +3638,39 @@ mod tests {
         assert!(!app.hotbar_wheel_allowed(), "the options window");
         app.ingame_options.open = false;
         app.inventory_open = true;
-        assert!(!app.hotbar_wheel_allowed(), "the open inventory routes to DoScrollingInInventory (`:25205-25207`)");
+        assert!(!app.hotbar_wheel_allowed(), "the open inventory routes to DoScrollingInInventory (`Player.cs:25386`)");
+    }
+
+    /// S1-P-i54b — a Manage Controls rebind of a Hotbar row moves the
+    /// selection key: `PlayerInput.Triggers.Current.HotbarN` reads
+    /// `KeyStatus["HotbarN"]` (`PlayerInput.cs:2110-2119`, rewritten at
+    /// `:1673`; `TriggersSet.cs:367-485`), not the literal `D1`..`D0`.
+    #[test]
+    fn hotbar_rows_follow_the_manage_controls_profile() {
+        let mut app = flow_app(None, vec![], vec![]);
+        // Default profile: `Digit2` picks slot 1 (the `D2` seed).
+        app.world_key(KeyCode::Digit2);
+        assert_eq!(app.selected, 1, "the default Hotbar2 row is D2");
+        // Rebind `Hotbar2` to `G` through the live profile row.
+        app.ingame_options.controls.listening = Some((
+            "Hotbar2",
+            crate::input_profiles::InputMode::Keyboard,
+        ));
+        app.ingame_options.controls.bind_key("G");
+        let row = app
+            .ingame_options
+            .controls
+            .registry
+            .current()
+            .keys(crate::input_profiles::InputMode::Keyboard, "Hotbar2")
+            .to_vec();
+        assert_eq!(row, ["G".to_string()], "the live row took G");
+        app.world_key(KeyCode::Digit1);
+        assert_eq!(app.selected, 0, "Digit1 still picks slot 0");
+        app.world_key(KeyCode::Digit2);
+        assert_eq!(app.selected, 0, "D2 is free after the rebind");
+        app.world_key(KeyCode::KeyG);
+        assert_eq!(app.selected, 1, "G picks slot 1 now");
     }
 
     /// W4-g53 doc-sweep — `Main.DoUpdate_F11_ToggleUI` (`Main.cs:18682-18704`):

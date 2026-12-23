@@ -1081,7 +1081,7 @@ pub(crate) fn draw_tiles(
         .clamp(0, world.width - 1);
     let light_y1 = ((((scaled_pos[1] + scaled_size[1]) / 16.0).floor() as i32) + 1)
         .clamp(0, world.height - 1);
-    if style.mode == tr_core::lighting::LightMode::Color {
+    if style.mode == tr_core::lighting::LightMode::Color && compute_light {
         light.compute_into_with_lights(
             world,
             light_x0,
@@ -4082,6 +4082,15 @@ pub(crate) fn draw_tiles(
         latest_filter_strength,
         Some(&*lookups),
     );
+    // `Main.cs:63969-63982`: the `essScale` drift runs after
+    // `DrawCachedNPCs(DrawCacheNPCsOverPlayers, ...)` and BEFORE `DrawItems`
+    // (`:63983`), behind `!Main.gamePaused` — everything above (tiles, NPCs,
+    // players) read the previous draw's value, the items below the new one.
+    // Only the fused `All` walk (one per DoDraw) steps the shared field; the
+    // split layer callbacks and the capture passes carry local copies.
+    if !game_paused && matches!(tile_filter, TileFilter::All) {
+        crate::item_lights::update_ess_scale(ess_scale, ess_dir);
+    }
     // `Main.DrawItems` (`Main.cs:62278`) — the dropped items are drawn
     // AFTER the players and the NPCs (the C#'s entity section: the
     // projectiles → the players → the NPCs over the players → the items).
@@ -4097,7 +4106,7 @@ pub(crate) fn draw_tiles(
             style,
             anim_time,
             params.mouse_text_color,
-            ess_scale,
+            *ess_scale,
             params.disco,
         );
     }

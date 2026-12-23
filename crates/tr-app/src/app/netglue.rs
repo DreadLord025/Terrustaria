@@ -2012,11 +2012,11 @@ impl App {
                 peer.mana = pm.mana as i32; // `:2303`
                 peer.max_mana = pm.max_mana as i32; // `:2304`
             }
-            // `case 45` тАФ a peer changed team (`MessageBuffer.cs:2325-2364`):
-            // the host forces the subject to the sender (`:2329-2332`), stores
-            // the team, relays to the others (`:2342`) and announces the change
-            // to the sender + the old/new team members (`:2343-2354`). The
-            // `157` team-spawn tail (`:2355-2363`) is a different id (out of
+            // `case 45` тАФ a peer changed team (`MessageBuffer.cs:2398-2438`):
+            // the host forces the subject to the sender (`:2402-2405`), stores
+            // the team, relays to the others (`:2415`) and announces the change
+            // to the sender + the old/new team members (`:2416-2427`). The
+            // `157` team-spawn tail (`:2428-2436`) is a different id (out of
             // this lane) and the port has no team-based-spawn seed.
             C2s::TeamChange(tc) => {
                 let old_team = self.remote_players.get(&id).map(|p| p.team).unwrap_or(0);
@@ -3833,11 +3833,11 @@ impl App {
                     }
                 }
             }
-            // `case 157` тАФ the team UI click (`MessageBuffer.cs:2325-2364`,
+            // `case 157` тАФ the team UI click (`MessageBuffer.cs:2398-2437`,
             // the shared `case 45: case 157:` arm): force the subject to the
             // sender, set the team, relay as `45`, then the team-chat fan-out
             // to the sender + the old/new team members. The 157-only
-            // team-based-spawns tail (`:2355-2363`, `158`) needs the unported
+            // team-based-spawns tail (`:2428-2436`, `158`) needs the unported
             // `teamBasedSpawnsSeed` + `ExtraSpawnPointManager` тАФ parked.
             C2s::TeamChangeFromUi(t) => {
                 self.apply_team_change_net(server, id, t.team);
@@ -4154,6 +4154,9 @@ impl App {
                 };
                 // `MessageBuffer.cs:3879` passes `quiet: true` (the replayed
                 // 117 hurt queues no 13/16 — `Player.cs:38724-38732`).
+                // The wire reason rides into the killing `Hurt` so a death
+                // latches the same `PlayerDeathReason` (`GetDeathText`).
+                pl.next_hurt_reason = Some(h.reason.clone());
                 let prior_cooldown = if counter == crate::player::COOLDOWN_GENERAL {
                     0
                 } else {
@@ -4870,6 +4873,9 @@ impl App {
             }
             "/setserverping" => {
                 self.debug_shared.server_ping = num; // `:3574-3575`
+                // `:3576`: `DebugNetworkStream.Latency = (uint)(num228 / 2)`
+                // (int division truncates toward zero, then the uint cast).
+                self.debug_shared.latency = (num / 2) as u32;
             }
             _ => {} // the `/quickload-*` harness arms stay parked
         }
@@ -5358,11 +5364,12 @@ impl App {
                 pl.vx = p.velocity_x;
                 pl.vy = p.velocity_y;
             }
-        } else if let Some((old_x, old_y, old_tt)) = self
-            .remote_players
-            .get(&(player as u32))
-            .map(|e| (e.x, e.y, e.teleport_time_at(self.game_update_count)))
-        {
+        } else if self.remote_players.contains_key(&(player as u32)) {
+            let now_tick = self.game_update_count;
+            let (old_x, old_y, old_tt) = {
+                let e = &self.remote_players[&(player as u32)];
+                (e.x, e.y, e.teleport_time_at(now_tick))
+            };
             // `MessageBuffer.cs:3638-3645`: `obj7.Teleport(newPos, 4, num208)`
             // runs for ANY slot, and `Player.Teleport` spawns the Entry/Exit
             // TeleportEffect unconditionally (`Player.cs:37444`/`:37489`; only
@@ -5372,13 +5379,20 @@ impl App {
             // the peer's OLD box (parity-flipped colour) and NEW box (a14-g09-5).
             let c = p.color_index as i32;
             let entry_color = c + if c % 2 == 0 { 1 } else { -1 };
+            // `Player.cs:37789`: `float num = MathHelper.Clamp(1f -
+            // teleportTime * 0.99f, 0.01f, 1f)` — the Entry and Exit effects
+            // share the multiplier from the peer's PRIOR `teleportTime`
+            // (decayed by `UpdateTeleportVisuals`); `teleportTime = 1f` /
+            // `teleportStyle = Style` latch at the Teleport tail (`:37837-
+            // 37838`), AFTER both effects.
+            let mult = (1.0 - old_tt * 0.99).clamp(0.01, 1.0);
             let (w, h) = (player::WIDTH as i32, player::HEIGHT as i32);
             teleport_effect_global(
                 self,
                 crate::main_dust::EffectRect { x: old_x as i32, y: old_y as i32, width: w, height: h },
                 4,
                 entry_color,
-                1.0,
+                mult,
                 Vec2::new(p.x, p.y),
             );
             teleport_effect_global(
@@ -5386,7 +5400,7 @@ impl App {
                 crate::main_dust::EffectRect { x: p.x as i32, y: p.y as i32, width: w, height: h },
                 4,
                 c,
-                1.0,
+                mult,
                 Vec2::new(old_x, old_y),
             );
             if let Some(entry) = self.remote_players.get_mut(&(player as u32)) {
@@ -5398,6 +5412,9 @@ impl App {
                 entry.off_x = 0.0;
                 entry.off_y = 0.0;
                 entry.last_portal_color_index = p.color_index;
+                entry.teleport_time = 1.0;
+                entry.teleport_style_id = 4;
+                entry.teleport_tick = now_tick;
             }
         }
     }
@@ -6639,8 +6656,8 @@ impl App {
             server.ensure_sections(*id, w, h);
             let psx = net::section_x(p.x as i32 / TILE_PX as i32);
             let psy = net::section_y(p.y as i32 / TILE_PX as i32);
-            for sy in (psy - 1).max(0)..=(psy + 1).min(gy - 1) {
-                for sx in (psx - 1).max(0)..=(psx + 1).min(gx - 1) {
+            for sx in (psx - 1).max(0)..=(psx + 1).min(gx - 1) {
+                for sy in (psy - 1).max(0)..=(psy + 1).min(gy - 1) {
                     server.mark_section_checked(*id, sx, sy, now);
                 }
             }
@@ -6662,8 +6679,8 @@ impl App {
         let psy = net::section_y(y as i32 / TILE_PX as i32).clamp(0, gy - 1);
         let now = self.game_update_count;
         let mut missing = 0;
-        for sy in (psy - 1).max(0)..=(psy + 1).min(gy - 1) {
-            for sx in (psx - 1).max(0)..=(psx + 1).min(gx - 1) {
+        for sx in (psx - 1).max(0)..=(psx + 1).min(gx - 1) {
+            for sy in (psy - 1).max(0)..=(psy + 1).min(gy - 1) {
                 server.mark_section_checked(id, sx, sy, now);
                 if !server.is_section_sent(id, sx, sy) {
                     missing += 1;
@@ -6680,8 +6697,8 @@ impl App {
                 max: missing,
             },
         );
-        for sy in (psy - 1).max(0)..=(psy + 1).min(gy - 1) {
-            for sx in (psx - 1).max(0)..=(psx + 1).min(gx - 1) {
+        for sx in (psx - 1).max(0)..=(psx + 1).min(gx - 1) {
+            for sy in (psy - 1).max(0)..=(psy + 1).min(gy - 1) {
                 self.host_send_section(server, id, sx, sy);
             }
         }
@@ -6707,8 +6724,8 @@ impl App {
             // `CheckSection_ForClient`'s fluff box (`RemoteClient.cs:158-176`):
             // count the missing sections first тАФ the `9` announces the count.
             let mut missing = 0;
-            for sy in (psy - 1).max(0)..=(psy + 1).min(gy - 1) {
-                for sx in (psx - 1).max(0)..=(psx + 1).min(gx - 1) {
+            for sx in (psx - 1).max(0)..=(psx + 1).min(gx - 1) {
+                for sy in (psy - 1).max(0)..=(psy + 1).min(gy - 1) {
                     if !server.is_section_sent(*id, sx, sy) {
                         missing += 1;
                     }
@@ -6718,8 +6735,8 @@ impl App {
                 continue; // `RemoteClient.cs:177-180` тАФ nothing to stream
             }
             let mut announced = false;
-            for sy in (psy - 1).max(0)..=(psy + 1).min(gy - 1) {
-                for sx in (psx - 1).max(0)..=(psx + 1).min(gx - 1) {
+            for sx in (psx - 1).max(0)..=(psx + 1).min(gx - 1) {
+                for sy in (psy - 1).max(0)..=(psy + 1).min(gy - 1) {
                     if !server.is_section_sent(*id, sx, sy) {
                         out.push((*id, sx, sy, if announced { 0 } else { missing }));
                         announced = true;
@@ -6751,48 +6768,92 @@ impl App {
                 records.push(Self::tile_record_in(world, tx, ty));
             }
         }
-        let in_section = |x: i32, y: i32| {
-            x >= x0 && x < x0 + bw && y >= y0 && y < y0 + bh
-        };
-        // `NetMessage.cs:2208-2230`: the chest names, sign texts and tile
-        // entities anchored inside this section (L7-3).
-        let chests = world_chests
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| {
-                c.tile != crate::chest::removed_tile()
-                    && c.tile != crate::chest::unplaced_tile()
-                    && in_section(c.tile.0, c.tile.1)
-            })
-            .map(|(idx, c)| net::BlockChest {
-                index: idx as i16,
-                x: c.tile.0 as i16,
-                y: c.tile.1 as i16,
-                name: c.name.clone(),
-            })
-            .collect();
-        let signs = world
-            .signs
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| in_section(s.x, s.y))
-            .map(|(idx, s)| net::BlockSign {
-                index: idx as i16,
-                x: s.x as i16,
-                y: s.y as i16,
-                text: s.text.clone(),
-            })
-            .collect();
-        // Only entities still anchored in `ByPosition` ride the trailer
-        // (`TileEntityType<T>.Find` is `ByPosition`, `NetMessage.cs:2014-
-        // 2076`); a removed slot is a tombstone in `by_id` and must not be
-        // resurrected on the client by `add_net`.
-        let tile_entities = world
-            .tile_entities
-            .live_entities()
-            .filter(|e| in_section(e.x as i32, e.y as i32))
-            .cloned()
-            .collect();
+        // `CompressTileBlock_Inner` (`NetMessage.cs:2078-2230`) selects the
+        // trailer by scanning the section's cells: a chest/sign/entity entry
+        // rides only when the cell holds the matching ACTIVE anchor tile and
+        // frame alignment and the live lookup resolves (`Chest.FindChest` /
+        // `Sign.ReadSign` / `TileEntityType<T>.Find`), matching C# 1.4.6.2
+        // (L7-3, c2886).
+        use tr_core::tile_entities::TeKind;
+        let mut chests: Vec<net::BlockChest> = Vec::new();
+        let mut signs: Vec<net::BlockSign> = Vec::new();
+        let mut tile_entities = Vec::new();
+        for ty in y0..y0 + bh {
+            for tx in x0..x0 + bw {
+                let Some(t) = world.tile(tx, ty) else {
+                    continue;
+                };
+                if !t.active() {
+                    continue;
+                }
+                let (fx, fy) = (i32::from(t.frame_x), i32::from(t.frame_y));
+                // `:2078-2095`: `BasicChest` {21,467} (`frameX%36==0 &&
+                // frameY%36==0`) or the 88 dresser (`frameX%54==0 &&
+                // frameY%36==0`), gated on `Chest.FindChest(j,i) != -1`
+                // (an `unfindable` duplicate slot is skipped like C#).
+                if (tr_core::tiledata::SET_BASIC_CHEST.has(t.kind)
+                    && fx % 36 == 0
+                    && fy % 36 == 0)
+                    || (t.kind == 88 && fx % 54 == 0 && fy % 36 == 0)
+                {
+                    if let Some(idx) = crate::chest::find_chest(world_chests, tx, ty) {
+                        let c = &world_chests[idx];
+                        chests.push(net::BlockChest {
+                            index: idx as i16,
+                            x: c.tile.0 as i16,
+                            y: c.tile.1 as i16,
+                            name: c.name.clone(),
+                        });
+                    }
+                }
+                // `:2096-2127`: sign tiles 85/55/425/573 with
+                // `frameX%36==0 && frameY%36==0`; `Sign.ReadSign(j,i)` decodes
+                // the anchor origin from the frame and returns the record at
+                // it (only an existing record can be read here — `world` is
+                // shared with the section view, so no create-if-missing).
+                if matches!(t.kind, 85 | 55 | 425 | 573)
+                    && fx % 36 == 0
+                    && fy % 36 == 0
+                {
+                    if let Some((ox, oy)) = crate::signs::origin(world, tx, ty) {
+                        if let Some(idx) = world
+                            .signs
+                            .iter()
+                            .position(|s| s.x == ox && s.y == oy)
+                        {
+                            signs.push(net::BlockSign {
+                                index: idx as i16,
+                                x: ox as i16,
+                                y: oy as i16,
+                                text: world.signs[idx].text.clone(),
+                            });
+                        }
+                    }
+                }
+                // `:2128-2191`: the tile-entity type+frame table, then
+                // `TileEntityType<T>.Find(j,i)` (`ByPosition`, kind-checked).
+                let te_kind = match (t.kind, fx, fy) {
+                    (378, _, 0) if fx % 36 == 0 => Some(TeKind::TrainingDummy),
+                    (395, _, 0) if fx % 36 == 0 => Some(TeKind::ItemFrame),
+                    (698, _, 0) if fx % 18 == 0 => Some(TeKind::DeadCellsDisplayJar),
+                    (520, _, 0) if fx % 18 == 0 => Some(TeKind::FoodPlatter),
+                    (471, _, 0) if fx % 54 == 0 => Some(TeKind::WeaponsRack),
+                    (470, _, 0) if fx % 36 == 0 => Some(TeKind::DisplayDoll),
+                    (475, _, 0) if fx % 54 == 0 => Some(TeKind::HatRack),
+                    (597, _, _) if fx % 54 == 0 && fy % 72 == 0 => {
+                        Some(TeKind::TeleportationPylon)
+                    }
+                    _ => None,
+                };
+                if let Some(kind) = te_kind {
+                    if let Some(e) = world.tile_entities.get_at(tx as i16, ty as i16) {
+                        if e.kind == kind {
+                            tile_entities.push(e.clone());
+                        }
+                    }
+                }
+            }
+        }
         net::TileBlock {
             x: x0,
             y: y0,
@@ -7553,7 +7614,14 @@ impl App {
     /// players' names joined by ", ", both in (255,240,20).
     fn host_greet_player(&self, server: &net::Server, id: u32) {
         let color = [255u8, 240u8, 20u8];
-        let motd_line = format!("{} {}!", crate::lang::mp(18), self.world.name);
+        // `NetMessage.cs:2908-2915`: an empty `Main.motd` sends the
+        // formattable default (`"{0} {1}!"`, Lang.mp[18], worldName); a
+        // configured MOTD goes verbatim (`NetworkText.FromLiteral`).
+        let motd_line = if server.motd().is_empty() {
+            format!("{} {}!", crate::lang::mp(18), self.world.name)
+        } else {
+            server.motd().to_string()
+        };
         self.send_chat_to_client(server, id, motd_line, color);
         let mut names: Vec<String> = Vec::new();
         if self.player.is_some() {
@@ -7592,7 +7660,28 @@ impl App {
         // arm with the full appearance, so it is not repeated here).
         if let Some(snap) = self.remote_players.get(&id).cloned() {
             for frame in self.sync_one_player_frames(&snap, None) {
-                server.broadcast_except(&frame, id);
+                if let S2c::Projectile(ps) = &frame {
+                    // `NetMessage.cs:1879-1904`: the `case 27` arm of the
+                    // broadcast `SendData(27, -1, plr)` is the section-filtered
+                    // relay with ignoreClient = plr (flag3 bypasses the
+                    // filter), not the ctx-less default fan-out that drops it.
+                    let slot = net::projectile_key_parts(ps.key).1;
+                    let ctx = self.proj_relay_ctx(slot);
+                    let section = match ctx {
+                        net::RelayCtx::Projectile { section, .. } => section,
+                        _ => (0, 0),
+                    };
+                    let now = self.game_update_count;
+                    self.proj_sync.note_broadcast_clients(
+                        &self.projectiles,
+                        slot,
+                        |i| i as u32 != id && server.broadcast_open(i as u32),
+                        |i| server.is_section_active(i as u32, section.0, section.1, now),
+                    );
+                    server.relay_projectile(&frame, Some(id), ctx, now);
+                } else {
+                    server.broadcast_except(&frame, id);
+                }
             }
         }
         // `NetMessage.cs:2963-2968` - the join announcement `Lang.mp[19]`
@@ -7621,27 +7710,8 @@ impl App {
         // `NetMessage.cs:2969-2975` - for every other active player
         // (`plr != i && Main.player[i].active`), `SyncOnePlayer(i, plr, -1)`
         // in slot order (14, 4, 164, 13, 135?, 16, 30, 45, 42, 50, 80, 142,
-        // 147, the 5 blocks, 27).
-        let mut peers: Vec<u32> = self
-            .remote_players
-            .keys()
-            .copied()
-            .filter(|&pid| pid != id && server.state(pid) == slot_state::IN_WORLD)
-            .collect();
-        peers.sort_unstable();
-        for pid in peers {
-            let Some(snap) = self.remote_players.get(&pid).cloned() else {
-                continue;
-            };
-            let info = if snap.name.is_empty() {
-                None
-            } else {
-                Some(net::PlayerInfo::with_name(pid as u8, &snap.name))
-            };
-            for frame in self.sync_one_player_frames(&snap, info) {
-                server.send(id, &frame);
-            }
-        }
+        // 147, the 5 blocks, 27): slot 0 (the host) is `i == 0` and comes
+        // FIRST, then the remote peers in ascending slot order.
         // Host slot 0 is an active player too (`i == 0` in the C# loop): the
         // same SyncOnePlayer burst when the host's player body exists; a
         // player-less fixture still relays the host's `4 PlayerInfo`.
@@ -7656,6 +7726,33 @@ impl App {
             }
         } else if !self.player_name.is_empty() {
             server.send(id, &S2c::PlayerInfo(self.own_player_info(0)));
+        }
+        let mut peers: Vec<u32> = self
+            .remote_players
+            .keys()
+            .copied()
+            .filter(|&pid| pid != id && server.state(pid) == slot_state::IN_WORLD)
+            .collect();
+        peers.sort_unstable();
+        for pid in peers {
+            let Some(snap) = self.remote_players.get(&pid).cloned() else {
+                continue;
+            };
+            // `NetMessage.cs:3020`: `SyncOnePlayer` replays the peer's stored
+            // `4 PlayerInfo` (the accepted identity `MessageBuffer.cs:320-380`
+            // kept on `Main.player[pid]`); `with_name` is only the fallback
+            // when no identity was stored.
+            let info = if let Some(mut stored) = snap.info.clone() {
+                stored.player_id = pid as u8;
+                Some(stored)
+            } else if snap.name.is_empty() {
+                None
+            } else {
+                Some(net::PlayerInfo::with_name(pid as u8, &snap.name))
+            };
+            for frame in self.sync_one_player_frames(&snap, info) {
+                server.send(id, &frame);
+            }
         }
         // `NetMessage.cs:2976` - `SendNPCHousesAndTravelShop(plr)`
         // (`NetMessage.cs:2983-3012`): one `60` per housed town NPC + the
@@ -9563,9 +9660,9 @@ impl App {
                 peer.mana = pm.mana as i32; // `:2303`
                 peer.max_mana = pm.max_mana as i32; // `:2304`
             }
-            // `case 45` тАФ a peer's team (`MessageBuffer.cs:2325-2340`): the
+            // `case 45` тАФ a peer's team (`MessageBuffer.cs:2398-2414`): the
             // client stores the team byte and breaks before the host-only
-            // relay/chat (`:2338-2340`).
+            // relay/chat (`:2411-2414`).
             S2c::TeamChange(tc) => {
                 let peer = self.remote_players.entry(tc.player_id as u32).or_default();
                 peer.team = tc.team as i32; // `:2336`
@@ -9700,11 +9797,17 @@ impl App {
             // `case 77` - a temporary tile animation (`MessageBuffer.cs:3269-3277`,
             // 1.4.6.2): the reader forwards (short type, ushort tileType, short x,
             // short y) to `Animation.NewTemporaryAnimation` (`Animation.cs:102-118`).
-            // The registry is ported (`drawdata_cases_b::TemporaryAnimations`), but
-            // App does not host/thread it into the tile draw yet (the App field in
-            // app/mod.rs + the render/tiles.rs call are cross-file), so the apply is
-            // parked as a no-op.
-            S2c::TemporaryAnimation(_) => {}
+            // The client is `netMode == 1` (no relay); the entry queues for the
+            // next `update_all` (`Main.cs:17328`).
+            S2c::TemporaryAnimation(a) => {
+                self.temporary_animations.new_temporary_animation(
+                    a.animation_type as i32,
+                    a.tile_type,
+                    a.x as i32,
+                    a.y as i32,
+                    &self.world,
+                );
+            }
             // `case 78` тАФ the invasion/moon/DD2 progress bar
             // (`MessageBuffer.cs:3186-3191`): `Main.ReportInvasionProgress`
             // (`Main.cs:47687-47694`) stores the four fields and arms the
@@ -14828,10 +14931,10 @@ impl App {
         net::Rgb(r, g, b)
     }
 
-    /// The shared `case 45: case 157:` host arm (`MessageBuffer.cs:2325-
-    /// 2364`): force the subject to the sender (`:2329-2332`), set the team
-    /// (`:2336`), relay as `45` with `ignoreClient = sender` (`:2342`), then
-    /// the team-chat fan-out (`:2343-2354`): `Lang.mp[13 + team]` (team 5 тЖТ
+    /// The shared `case 45: case 157:` host arm (`MessageBuffer.cs:2398-
+    /// 2438`): force the subject to the sender (`:2402-2405`), set the team
+    /// (`:2409`), relay as `45` with `ignoreClient = sender` (`:2415`), then
+    /// the team-chat fan-out (`:2416-2427`): `Lang.mp[13 + team]` (team 5 тЖТ
     /// `mp[22]`) formatted with the player name, sent to the sender + every
     /// old-team / new-team member. The 157-only team-based-spawns tail
     /// (`:2355-2363`) is the caller's (parked тАФ no `teamBasedSpawnsSeed`).
@@ -20124,6 +20227,40 @@ mod handshake_tests {
         assert_eq!(peer.off_x, 0.0, "the zero-position gate skips the accrual");
     }
 
+    /// c6957: `GetEffectiveArmor` (`Player.cs:5687-5707`) falls back to the
+    /// first non-air favourited loadout item when the worn armour slot is
+    /// air; `paladin_shield` must read the relayed loadout armour slots
+    /// (Loadout1/2/3_Armor_0 = 900/930/960 + slot 3..10).
+    #[test]
+    fn paladin_shield_reads_favorited_loadout_armor_only() {
+        let item = |kind: i16, favorited: bool| net::NetItem {
+            kind,
+            stack: 1,
+            prefix: 0,
+            favorited,
+            blocked: false,
+        };
+        let mut p = net::PlayerNet {
+            hp: 200,
+            max_hp: 400,
+            ..Default::default()
+        };
+        assert!(!p.paladin_shield(), "no shield anywhere");
+        // Slot 62 (ARMOR_0 + 3) empty; Loadout1 slot 3 (900 + 3) holds the
+        // shield but is NOT favourited -> GetEffectiveArmor ignores it.
+        p.inventory.insert(900 + 3, item(938, false));
+        assert!(!p.paladin_shield(), "unfavourited loadout item is not shared");
+        p.inventory.insert(900 + 3, item(938, true));
+        assert!(p.paladin_shield(), "favourited loadout shield applies");
+        // A worn non-shield item wins over the loadout fallback (the slot is
+        // not air), and a favourited non-shield in Loadout1 blocks Loadout2.
+        p.inventory.insert(900 + 3, item(54, true));
+        p.inventory.insert(930 + 3, item(938, true));
+        assert!(!p.paladin_shield(), "first favourited loadout item decides");
+        p.inventory.insert(59 + 3, item(938, true));
+        assert!(p.paladin_shield(), "worn shield wins");
+    }
+
     /// W4-d70 DOC-SWEEP тАФ the paladin peer loops' wire fields: the host's
     /// team/dead ride the `13` extension, and the shield flag re-derives
     /// from the synced armour slots (`PlayerNet::paladin_shield`).
@@ -25231,6 +25368,7 @@ mod message_family_tests {
             true,
         );
         assert_eq!(app.debug_shared.server_ping, 121, "`(int)ReadSingle` truncates 121.9 -> 121 (`:3560`/`:3575`)");
+        assert_eq!(app.debug_shared.latency, 60, "`Latency = (uint)(121 / 2)` (`:3576`)");
         // The disabled gate stores nothing even for a valid command.
         app.apply_dev_commands_gated(
             &net::DevCommands {

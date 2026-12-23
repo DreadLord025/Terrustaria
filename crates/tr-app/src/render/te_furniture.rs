@@ -1177,7 +1177,7 @@ fn add(a: [f32; 2], b: [f32; 2]) -> [f32; 2] { [a[0] + b[0], a[1] + b[1]] }
 fn sub(a: [f32; 2], b: [f32; 2]) -> [f32; 2] { [a[0] - b[0], a[1] - b[1]] }
 fn mul(v: [f32; 2], s: f32) -> [f32; 2] { [v[0] * s, v[1] * s] }
 
-/// `Player.CalculateFrameFromMiscCounter` (`Player.cs:4253-4274`): the
+/// `Player.CalculateFrameFromMiscCounter` (`Player.cs:4241-4262`): the
 /// 300-tick misc-counter cycle remapped onto `[minFrame, maxFrame]`.
 pub(crate) fn calculate_frame_from_misc_counter(
     misc_counter: u32,
@@ -1215,7 +1215,7 @@ const OFFSETS_PLAYER_ONHAND: [[f32; 2]; 20] = [
     [9.0, 16.0], [9.0, 12.0], [8.0, 17.0], [7.0, 17.0], [7.0, 17.0],
 ];
 
-/// `Player.HandPosition` (`Player.cs:4189-4216`) for the doll: the on-hand
+/// `Player.HandPosition` (`Player.cs:4176-4203`) for the doll: the on-hand
 /// offset for the body row, mirrored for direction, centred on
 /// `MountedCenter` and rotated about the mount pivot
 /// (`RotatedRelativePoint`, `:4225-4251`). `fullRotation` is 0 for the doll
@@ -2507,7 +2507,7 @@ fn crop_doll_sheet(
 }
 
 /// The display-doll / hat-rack player draws (`DrawEntities_DisplayDolls` /
-/// `DrawEntities_HatRacks`, `TileDrawing.cs:8026-8050`): each entity builds a
+/// `DrawEntities_HatRacks`, `TileDrawing.cs:8185-8209`): each entity builds a
 /// synthetic [`Player`] from its TE payload + the pose decision, and the
 /// shared `LegacyPlayerRenderer` port (`entities::player_draw_layers`)
 /// produces the layer list. `Player::spawn` is the port's cheap stock ctor;

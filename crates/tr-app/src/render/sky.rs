@@ -2122,6 +2122,7 @@ pub(crate) fn draw_sky(
         day_rate,
         allow_sky_movement,
         game_menu,
+        None,
     );
 
     // `Main.cs:61302` `DrawRemainingDepth`: the shallowest entities (below the
@@ -2320,6 +2321,21 @@ fn good_evil_desert_layers(
     d
 }
 
+/// `Main.DrawCapture`'s `captureBackground` head re-frame (`Main.cs:58384-58421`):
+/// the surface background renders in the capture's LOGICAL space (`view_top` =
+/// final `screenPosition.Y`, `screen_logical` = worldRect size) under a
+/// framebuffer mapping `fb = origin + scale * local`, with the non-CSE
+/// `verticalParallaxOverride` (`:58403`) and the capture `scAdj` (`:58411`).
+#[derive(Clone, Copy)]
+pub(crate) struct CaptureBgOverride {
+    pub view_top: f32,
+    pub screen_logical: Vec2,
+    pub scale: f32,
+    pub origin: Vec2,
+    pub vertical_parallax_override: Option<f32>,
+    pub sc_adj: Option<f32>,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_surface_bg(
     r: &mut SpriteRenderer,
@@ -2386,15 +2402,44 @@ pub(crate) fn draw_surface_bg(
     allow_sky_movement: bool,
     // B09: `Main.gameMenu` — the front-end surface-bg layout.
     game_menu: bool,
+    // `Main.DrawCapture`'s captureBackground head re-frame (`None` = live frame).
+    capture: Option<CaptureBgOverride>,
 ) {
+    // `Main.DrawCapture` (`Main.cs:58384-58421`): under the capture transform
+    // the pushes map `local` to `origin + scale * local` (the logical layout
+    // stays in `view_top` / `screen_logical`), so the push triple is derived
+    // from the override; the live frame keeps the passed camera/zoom/screen.
+    let (camera, zoom, screen, view_top, origin, screen_logical, vpo, sc_adj_ov) =
+        match capture {
+            Some(ov) => {
+                let logical = ov.screen_logical;
+                (
+                    ov.origin + logical * (ov.scale * 0.5),
+                    1.0 / ov.scale,
+                    logical,
+                    ov.view_top,
+                    ov.origin,
+                    logical,
+                    ov.vertical_parallax_override,
+                    ov.sc_adj,
+                )
+            }
+            None => (
+                camera,
+                zoom,
+                screen,
+                camera.y - screen.y * 0.5 / zoom,
+                camera - screen * 0.5 / zoom,
+                logical_screen(screen, zoom),
+                None,
+                None,
+            ),
+        };
     let world_surface_px = (world.world_surface as f32 * TILE_PX).max(1.0);
-    let view_top = camera.y - screen.y * 0.5 / zoom;
-    let origin = camera - screen * 0.5 / zoom;
     // `PlayerInput.SetZoom_Background`'s logical `screenWidth/screenHeight`
     // (`Main.cs:63736`; `PlayerInput.cs:2542-2545`, `:2579-2587`): the ints
     // `ComputeScAdj`, the cloud `screenHeight / 600` scale and the fog
     // `bgLoops` read — not the physical `screen`.
-    let screen_logical = logical_screen(screen, zoom);
     // `Main.bgAlphaFrontLayer`/`bgAlphaFarBackLayer`: each biome layer is drawn with
     // `ColorOfSurfaceBackgroundsBase * alpha`, so two biomes blend while the style
     // cross-fades (`backgroundLayerTransitionSpeed = 0.05`). Index tables:
@@ -2412,14 +2457,18 @@ pub(crate) fn draw_surface_bg(
     // — C# clamps the DIVISOR's tile count to 1 (`num2 = 1f`), i.e. 16 px, not
     // the `world_surface_px.max(1.0)` 1 px the gates use (`a17-sky-06-4`).
     let magic_denom = (world.world_surface as f32).max(1.0) * TILE_PX;
-    let magic = (300.0 - view_top) / magic_denom;
+    // `Main.cs:60995-60996`: `num3 = verticalParallaxOverride ?? ((0 - (screenPosition.Y - 300)) / (num2 * 16))`
+    // — the capture's non-CSE arm always passes the override (`:58403`/`:58447`).
+    let magic = vpo.unwrap_or((300.0 - view_top) / magic_denom);
     // `Main.ComputeScAdj` is forced to 0 in the front end (`Main.cs:63976-63979`).
     let sc_adj = if game_menu {
         0.0
     } else {
         // `Main.cs:65699`: `ComputeScAdj(screenPosition.Y, screenHeight)` with
-        // the logical (zoom-scaled, int-truncated) `screenHeight`.
-        bg_scale_adjust(world, view_top, screen_logical.y)
+        // the logical (zoom-scaled, int-truncated) `screenHeight`; the capture
+        // non-CSE arm overrides it with `Utils.Remap(Area.Height*16,
+        // MaxWorldViewSize.Y, 2048, toMin, toMax)` (`:58404-58411`).
+        sc_adj_ov.unwrap_or_else(|| bg_scale_adjust(world, view_top, screen_logical.y))
     };
     // `Main.DrawSurfaceBG`'s `pushBGTopHack` (`Main.cs:60970-61022`,
     // `:61014`, `:61194`, `:61280`): start 30, then the drunk-family seed
@@ -2916,7 +2965,7 @@ pub(crate) fn draw_surface_bg(
     if mountains_block && metrics.holy_tile_count > 0 {
         // `Main.screenWidth` (logical) / `bgWidthScaled` (2048) + 2
         // (`Main.cs:59509`); `screen.x` is the backbuffer width.
-        let step1_loops = ((screen.x / zoom) as i32 / 2048) + 2;
+        let step1_loops = ((screen_logical.x as i32) / 2048) + 2;
         draw_hallow_holy_pair(
             r,
             camera,

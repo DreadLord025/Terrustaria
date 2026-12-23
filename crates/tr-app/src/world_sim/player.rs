@@ -3366,6 +3366,23 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // (`:27849`) and the splash (`:27977`). The wings-4 wingFrame
             // machine + Item13 cadence stay g66's cited seams (the wing lane's).
             if let Some(burst) = p.take_wing_glide_dust() {
+                // c13841 — `Player.cs:27335-27361`: the glide's own wings-4
+                // Item13 cue (`:27340`, case-2 pitch draw on `UpdatePlayers`)
+                // plays BEFORE its `Next(2)` position pick and `Dust.NewDust`
+                // (`:27352`/`:27361`). The tick queued that cue on
+                // `pending_rocket_sound`; drain it here for this arm only so
+                // the flag19 / rocket-boot (`:27075`) order is untouched.
+                if burst.wings == 4 {
+                    if let Some((idx, sx, sy)) = p.take_rocket_sound() {
+                        app.audio.play_use_sound(
+                            idx,
+                            sx,
+                            sy,
+                            0.0,
+                            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                        );
+                    }
+                }
                 crate::player_dust::drain_wing_glide(app, burst);
             }
             // W4-e10 — the `WingFrame` rocket cue (`Player.cs:27340`/

@@ -1023,6 +1023,21 @@ pub fn probe_step_with_difficulty(
     probe_step_with_net_mode(n, world, players, just_hit, ticker, difficulty, 0)
 }
 
+/// The Destroyer head (type 134) an `ai[3] != 0` Mech Queen probe mounts on
+/// (`NPC.cs:51093-51120`), resolved by the caller against the live pool:
+/// `(int)ai[2]` when inside `0..Main.maxNPCs` (200), else `FindFirstNPC(134)`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProbeHead {
+    /// `(int)ai[2]` was out of range: C# ran `FindFirstNPC(134)`, wrote
+    /// `ai[2] = num9` and set `netUpdate = true` (`:51094-51099`).
+    pub rescanned: bool,
+    /// The resolved `num9` (`-1` = `FindFirstNPC` found no head).
+    pub index: i32,
+    /// `Some((Center.X, Center.Y, rotation))` when `index` holds an active
+    /// type-134 head; `None` takes the C# clear arm (`:51103-51110`).
+    pub pose: Option<(f32, f32, f32)>,
+}
+
 /// The Probe's per-tick env — the style32/39 convention: the inputs the
 /// pure machine cannot read off `Npc` itself. The classic wrappers
 /// ([`probe_step`], [`probe_step_with_difficulty`],
@@ -1051,6 +1066,12 @@ pub struct ProbeEnv {
     /// `DataStructures/NPCAimedTarget.cs:43`, built at `NPC.cs:6942`) —
     /// read only by the queen's lead-homing arm (`:51219`).
     pub target_velocity: (f32, f32),
+    /// The Mech Queen's `velocity` (`NPC.cs:51117` — the `ai[3] != 0`
+    /// mounted probe copies it verbatim).
+    pub mech_queen_velocity: (f32, f32),
+    /// The Destroyer head (134) for the `ai[3] != 0` mount
+    /// (`NPC.cs:51093-51120`); `None` = no head (the clear arm).
+    pub mount_head: Option<ProbeHead>,
 }
 
 impl Default for ProbeEnv {
@@ -1062,6 +1083,8 @@ impl Default for ProbeEnv {
             net_mode: 0,
             mech_queen_up: false,
             target_velocity: (0.0, 0.0),
+            mech_queen_velocity: (0.0, 0.0),
+            mount_head: None,
         }
     }
 }
@@ -1119,8 +1142,12 @@ pub fn probe_step_with_env(
     } else {
         (0.0f32, 0.0f32, 0i32, 0i32)
     };
-    // `:50899-50900` — the default speed pair.
-    let num = 6.0f32;
+    // `:50899-50900` — the default speed pair; `:51012-51015` — type 139 in
+    // `Main.zenithWorld` drops the aim speed to 3 (`SeedFlags::ZENITH`).
+    let mut num = 6.0f32;
+    if world.seeds.contains(tr_core::seeds::SeedFlags::ZENITH) {
+        num = 3.0;
+    }
     let num2 = 0.05f32;
     let (w, h) = n.size();
     // `:51016-51024` — the 8-px snap on both centres (the target's halves
@@ -1169,18 +1196,67 @@ pub fn probe_step_with_env(
     // `:51078-51082` — the `flag` flee vector is unreachable (a dead player
     // fails `GetTargetData`'s `HasValidTarget`); the aim above already used
     // the default (origin) target centre.
-    // `:51087-51178` — the Mech Queen ride is constants-off; the else arm
-    // clears the shield (`:51143-51145`) and approaches (`flag5` false).
-    n.dont_take_damage = false;
-    if n.vx < num4 {
-        n.vx += num2;
-    } else if n.vx > num4 {
-        n.vx -= num2;
-    }
-    if n.vy < num5 {
-        n.vy += num2;
-    } else if n.vy > num5 {
-        n.vy -= num2;
+    // `:51087-51179` — type 139 with `ai[3] != 0` (the Mechdusa-spawned
+    // probes) takes the mount/clear arm INSTEAD of the approach: with the
+    // Mech Queen up and a live type-134 Destroyer head it rides the head at
+    // `(26 * ai[3], 0)` rotated by the head's rotation, copies the Queen's
+    // velocity and is invulnerable; otherwise it clears `ai[3]` (flagging
+    // `netUpdate` when `ai[3] > 0`). The else arm clears the shield
+    // (`:51143-51145`) and approaches (`flag5` false for 139).
+    if n.ai[3] != 0.0 {
+        let mut mounted = false;
+        if env.mech_queen_up {
+            let head = env.mount_head.unwrap_or(ProbeHead {
+                rescanned: false,
+                index: -1,
+                pose: None,
+            });
+            let num9 = head.index;
+            // `:51094-51099` — out-of-range slot re-scans for a 134 head.
+            if head.rescanned {
+                n.ai[2] = num9 as f32;
+                n.net_update = true;
+            }
+            // `:51100-51120` — a live type-134 head mounts the probe.
+            if num9 > -1 {
+                if let Some((hcx, hcy, hrotation)) = head.pose {
+                    let (rx, ry) = rotated_by(
+                        hcx + 26.0 * n.ai[3],
+                        hcy,
+                        hrotation as f64,
+                        hcx,
+                        hcy,
+                    );
+                    let (w, h) = n.size();
+                    n.x = rx - w * 0.5;
+                    n.y = ry - h * 0.5;
+                    n.vx = env.mech_queen_velocity.0;
+                    n.vy = env.mech_queen_velocity.1;
+                    n.dont_take_damage = true;
+                    mounted = true;
+                }
+            }
+        }
+        if !mounted {
+            // `:51105-51110`, `:51121-51129`, `:51131-51139` — the clear arm.
+            n.dont_take_damage = false;
+            if n.ai[3] > 0.0 {
+                n.net_update = true;
+            }
+            n.ai[3] = 0.0;
+        }
+    } else {
+        n.dont_take_damage = false;
+        if n.vx < num4 {
+            n.vx += num2;
+        } else if n.vx > num4 {
+            n.vx -= num2;
+        }
+        if n.vy < num5 {
+            n.vy += num2;
+        } else if n.vy > num5 {
+            n.vy -= num2;
+        }
     }
     // `:51193-51243` — the laser cadence + the sprite-aim rotation.
     let mut shot = None;

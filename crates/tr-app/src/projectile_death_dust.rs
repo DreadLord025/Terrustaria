@@ -250,14 +250,14 @@ fn queen_slime_dust_color(rng: &mut UnifiedRandom) -> Color {
     lerp_color(Color::new(0, 160, 255, 255), inner, outer_t)
 }
 
-/// `Kill()`'s 664/666/668/706 DD2 explosion dust (`:71844-71900`). The
+/// `Kill()`'s 664/666/668/706 DD2 explosion dust (`:73074-73143`). The
 /// caller computes the resized box first: `position = Center` with the OLD
 /// box, then width = height = 16×num129, then `Center = position` — so the
 /// new top-left = oldCentre − (16×num129)/2 and the centre stays the old
 /// centre (`Entity.cs:50-59`). The T3 variant doubles the counts/radii and
-/// swaps the mid dust to 270 (`:71832-71843`); the flag rides the snapshot
+/// swaps the mid dust to 270 (`:73085-73096`); the flag rides the snapshot
 /// from the owner. Five dust loops; the trailing gore loop
-/// (`:71888-71900`) is g16's — `gore_death_arms` rows all four kinds onto
+/// (`:73145-73159`) is g16's — `gore_death_arms` rows all four kinds onto
 /// `dd2_explosion_gores` (bodies AND draws).
 fn dd2_explosion_dust(
     s: &DeathSnapshot,
@@ -328,7 +328,7 @@ fn dd2_explosion_dust(
         d.no_gravity = true;
         d.velocity *= 3.0;
     }
-    // `:71888-71900` — the trailing gore loop (scatter + lift variant).
+    // `:73145-73159` — the trailing gore loop (scatter + lift variant).
     // g16 owns the bodies AND the draws for ALL FOUR kinds: `gore_death_arms`
     // rows `FLAME_BURST_SHOT_1|2|3 | PHANTOM_PHOENIX` (706) onto
     // `dd2_explosion_gores`, so no census may run here (a 706-only census
@@ -527,7 +527,7 @@ pub(crate) struct DeathSnapshot {
     /// (`localAI[1] != 1f` suppresses the fan).
     pub local_ai1: f32,
     /// `Main.player[owner].setApprenticeT3` — the 664/666/668/706 DD2
-    /// explosion's big-burst variant (`:71832-71843`). Populated at the
+    /// explosion's big-burst variant (`:73085-73096`). Populated at the
     /// death hook from the local player (the pool only dispatches
     /// locally-owned slots, so owner == myPlayer folds — the beenade
     /// precedent); no player → false.
@@ -1063,12 +1063,12 @@ fn death_bursts(
                 d.no_gravity = true;
             }
         }
-        // `:73467-73478` — the 435: Next(5,10) dust-226 at Center 0×0 alpha 100
+        // `:74866-74878` — the 435: Next(5,10) dust-226 at Center 0×0 alpha 100
         // scale 0.5, vel×1.6 + Y−− + position Lerp→Center 0.5 + noGravity.
         435 => center_lerp_burst(s, dust, rng, ctx, world, 5, 10, 226, 0.5, 1.6, false),
-        // `:73503-73514` — the 436: the 435 shape, dust-220.
+        // `:74905-74917` — the 436: the 435 shape, dust-220.
         436 => center_lerp_burst(s, dust, rng, ctx, world, 5, 10, 220, 0.5, 1.6, false),
-        // `:73515-73527` — the 462: the 435 shape, dust-229, position −= One×4
+        // `:74918-74932` — the 462: the 435 shape, dust-229, position −= One×4
         // before the Lerp.
         462 => center_lerp_burst(s, dust, rng, ctx, world, 5, 10, 229, 0.5, 1.6, true),
         // `:73479-73491` — the 732: Next(5,10) dust-226 at Center, vel×1.6 + Y−−
@@ -2029,7 +2029,7 @@ fn death_bursts(
             let idx = dust.new_dust_direct(rng, ctx, world, s.pos, s.w, s.h, 11, 0.0, 0.0, 0, Color::new(255, 0, 0, 255), 1.6);
             dust.slot_mut(idx).no_gravity = true;
         }
-        // `:71821-71901` — the 664/666/668/706 DD2 apprentice explosion:
+        // `:73074-73160` — the 664/666/668/706 DD2 apprentice explosion:
         // the T3 flag doubles the burst (see `dd2_explosion_dust`); the
         // resize + Damage stay unported state, the trailing gore loop is
         // g16's (`dd2_explosion_gores`, all four kinds — no census here).

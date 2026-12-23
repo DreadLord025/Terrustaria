@@ -606,6 +606,11 @@ pub(crate) fn fairy_queen_death_census(rng: &mut dyn DropRng) {
 /// per step a `RotatedByRandom(π)` pair only (the `UnitX` spin's
 /// `.RotatedBy(velocity.ToRotation())` is draw-free). The `NewDust`
 /// internals go with the dust pool (the module's RNG contract).
+///
+/// RETIRED (c18311): the live `710` death-dust arm (`projectile_death_dust.rs`)
+/// owns the single roll; this census is unreferenced dead code kept for
+/// historical reference only.
+#[allow(dead_code)] // retired duplicate (c18311)
 pub(crate) fn betsy_arrow_death_draws(rng: &mut dyn DropRng) {
     for _ in 0..2 {
         let _ = (rng.next_float(), rng.next_float()); // RotatedByRandom
@@ -675,6 +680,10 @@ pub(crate) fn nebula_arcanum_death_draws(rng: &mut dyn DropRng) {
 /// `Next(-10, 11)` scale draw (`:72411`). The dust TYPE is `(int)ai[0]`
 /// (the 618's `Kill()` latches it to 86 at `:72398` — a state write the
 /// caller owns); the colour/scale bodies skip. No other draws.
+///
+/// RETIRED (c18311): the live `618|620` death-dust arm
+/// (`projectile_death_dust.rs`) owns the single roll; unreferenced dead code.
+#[allow(dead_code)] // retired duplicate (c18311)
 pub(crate) fn nebula_shard_kill_draws(rng: &mut dyn DropRng) {
     for _ in 0..10 {
         if rng.next_range(0, 3) == 0 {
@@ -826,9 +835,9 @@ pub(crate) fn flamelash_death_census(p: &Projectile, rng: &mut dyn DropRng) {
 /// `Kill()`'s Rainbow Rod trail-death dust census
 /// (`Projectile.cs:71268-71327`): one lead `NextFloat` (`:71268`), the 10-step
 /// ring — `Next(1, 4)` count (`:71275`) with the 0.3/0.65/0.85 decrements
-/// (`:71278-71289`), then per spawned dust FOUR floats (velocity scale
-/// `:71295`, scale `:71297`, fadeIn `:71298`, and the clone's colour is fixed)
-/// — no `Next(3)` gate here (every dust is the 267 branch). Then the 14-dust
+/// (`:71278-71289`), then per spawned dust THREE floats (velocity scale
+/// `:71295`, scale `:71297`, fadeIn `:71298`; the clone's colour is fixed
+/// with no draw) — no `Next(3)` gate here (every dust is the 267 branch). Then the 14-dust
 /// tail (`:71320-71326`): one colour `NextFloat` each. The `CloneDust`/
 /// `NewDust` internals go with the dust pool.
 ///
@@ -886,6 +895,10 @@ pub(crate) fn rainbow_rod_death_census(p: &Projectile, rng: &mut dyn DropRng) {
 /// dust's `RotatedByRandom` pair + `NextDouble` + `NextFloat` (`:72034-72040`).
 /// Then the 20-iteration tail (`:72042-72049`): per step a `RotatedByRandom`
 /// pair + one `NextFloat` velocity. The `NewDust` internals go with the pool.
+///
+/// RETIRED (c18311): the live `634|635` death-dust arm
+/// (`projectile_death_dust.rs`) owns the single roll; unreferenced dead code.
+#[allow(dead_code)] // retired duplicate (c18311)
 pub(crate) fn nebula_blaze_death_draws(kind: u16, rng: &mut dyn DropRng) {
     // `:71997`/`:72008` — the leading SelectRandom (5 choices for 634, 3 for
     // 635). The 635 rolls the 5-set FIRST, then re-rolls the 3-set.
@@ -947,10 +960,11 @@ pub(crate) fn nebula_blaze_lead_pick(kind: u16, rng: &mut dyn DropRng) {
 /// RETIRED from the live draw stream (a07-077 / c1953): C# rolls the
 /// `Projectile.cs:73815-73856` block ONCE per death (the `ai[0] >= 0`
 /// gate) and the `projectile_death_dust.rs` `659` arm is now the single
-/// live drawer (explicit draws + `NewDust` internals + dust bodies). The
-/// `nebula_spirit_onyx_kill` call (`projectile.rs:39729-39732`) still calls
-/// this function, so it is a no-op stub until that call is dropped; the
-/// historical draw-only census is kept in `spirit_flame_death_census`.
+/// live drawer (explicit draws + `NewDust` internals + dust bodies). There
+/// is NO live caller (the former `nebula_spirit_onyx_kill` call is gone and
+/// `projectile.rs` states the stub is not called); the only reference is the
+/// witness test below. The historical draw-only census is kept in
+/// `spirit_flame_death_census`.
 pub(crate) fn spirit_flame_death_draws(_rng: &mut dyn DropRng) {}
 
 /// Historical draw-only witness for the retired Spirit Flame hook-side
@@ -985,6 +999,10 @@ pub(crate) fn spirit_flame_death_census(rng: &mut dyn DropRng) {
 /// `UnitX` `RotatedByRandom` pair ONLY: `Vector2.UnitX.RotatedByRandom(π)`
 /// `.RotatedBy(...)` carries no radius `NextDouble` (`:72263`/`:72272`; the
 /// velocity boosts are fixed). The `NewDust` internals go with the pool.
+///
+/// RETIRED (c18311): the live `661` death-dust arm
+/// (`projectile_death_dust.rs`) owns the single roll; unreferenced dead code.
+#[allow(dead_code)] // retired duplicate (c18311)
 pub(crate) fn onyx_bolt_death_draws(rng: &mut dyn DropRng) {
     for _ in 0..4 {
         let _ = (rng.next_float(), rng.next_float()); // RotatedByRandom
@@ -1252,35 +1270,39 @@ pub(crate) fn solar_flare_blast_draws(rng: &mut dyn DropRng) {
     }
 }
 
-/// `AI_147_Explosion` (`Projectile.cs:53130-53399`) — the per-state
-/// `AI_147_Explosion` (`Projectile.cs:53130-53399`) тАФ the per-state
-/// firework burst, as the DRAW CENSUS: every explicit `Main.rand` draw
-/// stays on the stream in the C#'s order, the dust/gore bodies are
-/// skipped. Per state (the gore rows are 7 range draws each: the position
-/// `Next(100)` pair, the `Next(61, 64)` type, the `NewGore` kicks
-/// `Next(10, 31)`/`Next(-20, 21)` тАФ `Gore.cs:1327-1328` тАФ and the two
-/// `Next(-10, 11)` velocity kicks):
-/// - 0 (`:53134-53156`): 4+40 dust (no explicit draws) + 1 gore = 7 ranges.
-/// - 1 (`:53158-53183`): one DISCARDED `NextFloat` (`:53162`), the 0.0125
-///   ring's 2 floats per particle (colour + velocity scale), 3 gores,
-///   then [`create_ground_explosion`]'s tile walk.
-/// - 2 (`:53185-53271`): `Next(4)` (the big-burst pick), one
-///   `NextFloatDirection` (the star rotation), the 5-spoke dust web rolls
-///   nothing, then BOTH branches' 1 gore (the dust counts differ, the
-///   draws do not).
-/// - 3 (`:53273-53306`): one `NextFloat` (the ring rotation), 40 colour
-///   `NextFloat`s, 1 gore.
-/// - 4 (`:53308-53332`): one DISCARDED `NextFloat`, the 0.025 ring's 1
-///   float per particle, 3 gores.
-/// - 5 (`:53334-53348`): 20 colour `NextFloat`s (the second dust's colour
-///   is fixed).
-/// - 6 (`:53350-53396`): the three rings' `NextFloatDirection` per
+/// `AI_147_Explosion` (`Projectile.cs:54046-54320`) — the per-state
+/// firework burst: every explicit `Main.rand` draw stays on the stream in
+/// the C#'s order and the `Dust.NewDust*` internal rolls (6 draws, +1 for
+/// the type-228/6/135 tweak, `Dust.cs:177-197`, `:221-226`) are replayed
+/// via [`new_dust_draws_typed`]; the dust/gore bodies are skipped. Per
+/// state (the gore rows are 7 range draws each: the position `Next(100)`
+/// pair, the `Next(61, 64)` type, the `NewGore` kicks `Next(10, 31)` /
+/// `Next(-20, 21)` — `Gore.cs:1327-1328` — and the two `Next(-10, 11)`
+/// velocity kicks):
+/// - 0 (`:54052-54071`): 4 dust-31 + 20×2 dust-130 internals, then 1 gore.
+/// - 1 (`:54078-54103`): one DISCARDED `NextFloat` (`:54078`), the 0.0125
+///   ring's colour float + NewDustPerfect(278) internals + velocity float
+///   per particle, 3 gores, then [`create_ground_explosion`]'s tile walk.
+/// - 2 (`:54112-54191`): `Next(4)` (the big-burst pick), one
+///   `NextFloatDirection` (the star rotation), the 5-spoke web's
+///   NewDustPerfect(267) internals (0.1 or 0.13 f32 step), then the
+///   branch's 4 dust-31 + 60×2 (big) / 40×2 dust-228 internals and 1 gore.
+/// - 3 (`:54198-54226`): 4 dust-31 internals, one `NextFloat` (the ring
+///   rotation), 40× (colour `NextFloat` + NewDustPerfect(278) internals),
+///   1 gore.
+/// - 4 (`:54233-54252`): one DISCARDED `NextFloat`, the 0.025 ring's
+///   NewDustPerfect(132) internals + velocity-scale float per particle,
+///   3 gores.
+/// - 5 (`:54259-54268`): 20× (colour `NextFloat` + dust-278 internals +
+///   dust-27 internals).
+/// - 6 (`:54275-54316`): 4 dust-31 internals, the three rings'
+///   `NextFloatDirection` + NewDustPerfect(134 / 267 / 267) internals per
 ///   particle (0.015 / 0.025 / 0.07 steps), 1 gore.
 ///
 /// The float-step loops keep the C#'s f32 accumulation (`num += 0.0125f`)
-/// тАФ the iteration count is the source's own, drift included.
+/// — the iteration count is the source's own, drift included.
 pub(crate) fn celeb2_explosion(p: &Projectile, world: &World, rng: &mut dyn DropRng) {
-    // One gore's draw row (the `:53151-53154` shape, shared by every
+    // One gore's draw row (the `:54067-54070` shape, shared by every
     // state): position pair, type, the NewGore kicks, the velocity kicks.
     fn gore(rng: &mut dyn DropRng) {
         let _ = rng.next_range(0, 100);
@@ -1291,85 +1313,132 @@ pub(crate) fn celeb2_explosion(p: &Projectile, world: &World, rng: &mut dyn Drop
         let _ = rng.next_range(-10, 11);
         let _ = rng.next_range(-10, 11);
     }
+    let wi = p.w as i32;
+    let hi = p.h as i32;
     match p.ai[0] as i32 {
         0 => {
-            // `:53136-53155` тАФ the dust rolls nothing; one gore.
+            // `:54052-54064` — 4× dust 31 and 20× two dust-130 internals.
+            for _ in 0..4 {
+                new_dust_draws_typed(rng, wi, hi, 31);
+            }
+            for _ in 0..20 {
+                new_dust_draws_typed(rng, wi, hi, 130);
+                new_dust_draws_typed(rng, wi, hi, 130);
+            }
+            // `:54065-54071` — one gore.
             gore(rng);
         }
         1 => {
-            // `:53162` тАФ the discarded draw (the C# keeps it on the stream).
+            // `:54078` — the discarded draw (the C# keeps it on the stream).
             let _ = rng.next_float();
-            // `:53163-53174` тАФ the 0.0125 ring: colour + velocity scale.
+            // `:54079-54090` — the 0.0125 ring: colour float, NewDustPerfect
+            // (center2, 278) internals, velocity-scale float.
             let mut t = 0.0f32;
             while t < 1.0 {
                 let _ = rng.next_float();
+                new_dust_draws_typed(rng, 0, 0, 278);
                 let _ = rng.next_float();
                 t += 0.0125;
             }
-            // `:53175-53181` тАФ three gores.
+            // `:54091-54097` — three gores.
             for _ in 0..3 {
                 gore(rng);
             }
-            // `:53182` тАФ the ground explosion.
+            // `:54098-54103` — the ground explosion.
             create_ground_explosion(p, world, rng, 40.0, 20, 100, 2, 10, 2);
         }
         2 => {
-            // `:53191-53197` тАФ the big-burst pick and the star rotation.
+            // `:54112-54118` — the big-burst pick and the star rotation.
             let big = rng.next_range(0, 4) == 0;
             let _ = rng.next_float(); // NextFloatDirection (`Utils.cs:1203-1206`)
-            // `:53198-53224` тАФ the 5-spoke web: no explicit draws.
-            // `:53225-53270` тАФ both branches end in one gore.
-            let _ = big;
+            // `:54119-54145` — the 5-spoke web: 5 spokes × 2 segments ×
+            // the 0.1 / 0.13 f32 step, each a NewDustPerfect(267).
+            let step = if big { 0.1f32 } else { 0.13f32 };
+            for _ in 0..5 {
+                for _ in 0..2 {
+                    let mut t = 0.0f32;
+                    while t < 1.0 {
+                        new_dust_draws_typed(rng, 0, 0, 267);
+                        t += step;
+                    }
+                }
+            }
+            // `:54146-54190` — both branches: 4 dust-31 + dust-228 pairs
+            // (60 pairs big / 40 pairs small) + one gore.
+            for _ in 0..4 {
+                new_dust_draws_typed(rng, wi, hi, 31);
+            }
+            let pairs = if big { 60 } else { 40 };
+            for _ in 0..pairs {
+                new_dust_draws_typed(rng, wi, hi, 228);
+                new_dust_draws_typed(rng, wi, hi, 228);
+            }
             gore(rng);
         }
         3 => {
-            // `:53281` тАФ the ring rotation.
+            // `:54198-54201` — 4× dust 31 internals.
+            for _ in 0..4 {
+                new_dust_draws_typed(rng, wi, hi, 31);
+            }
+            // `:54202` — the ring rotation.
             let _ = rng.next_float();
-            // `:53282-53298` тАФ 40 colour draws.
+            // `:54203-54219` — 40× colour float + NewDustPerfect(278).
             for _ in 0..40 {
                 let _ = rng.next_float();
+                new_dust_draws_typed(rng, 0, 0, 278);
             }
-            // `:53299-53305` тАФ one gore.
+            // `:54220-54226` — one gore.
             gore(rng);
         }
         4 => {
-            // `:53312` тАФ the discarded draw.
+            // `:54233` — the discarded draw.
             let _ = rng.next_float();
-            // `:53313-53324` тАФ the 0.025 ring: one velocity-scale float each.
+            // `:54234-54245` — the 0.025 ring: NewDustPerfect(132) internals
+            // then one velocity-scale float each.
             let mut t = 0.0f32;
             while t < 1.0 {
+                new_dust_draws_typed(rng, 0, 0, 132);
                 let _ = rng.next_float();
                 t += 0.025;
             }
-            // `:53325-53331` тАФ three gores.
+            // `:54246-54252` — three gores.
             for _ in 0..3 {
                 gore(rng);
             }
         }
         5 => {
-            // `:53338-53347` тАФ 20 colour draws (the 27 dust is fixed-colour).
+            // `:54259-54268` — 20× (colour float, dust-278, dust-27).
             for _ in 0..20 {
                 let _ = rng.next_float();
+                new_dust_draws_typed(rng, wi, hi, 278);
+                new_dust_draws_typed(rng, wi, hi, 27);
             }
         }
         6 => {
-            // `:53358-53388` тАФ the three radius-wobble rings.
+            // `:54275-54278` — 4× dust 31 internals.
+            for _ in 0..4 {
+                new_dust_draws_typed(rng, wi, hi, 31);
+            }
+            // `:54279-54309` — the three radius-wobble rings.
             let mut t = 0.0f32;
             while t < 1.0 {
                 let _ = rng.next_float(); // NextFloatDirection
+                new_dust_draws_typed(rng, 0, 0, 134);
                 t += 0.015;
             }
             let mut t = 0.0f32;
             while t < 1.0 {
                 let _ = rng.next_float();
+                new_dust_draws_typed(rng, 0, 0, 267);
                 t += 0.025;
             }
             let mut t = 0.0f32;
             while t < 1.0 {
                 let _ = rng.next_float();
+                new_dust_draws_typed(rng, 0, 0, 267);
                 t += 0.07;
             }
-            // `:53389-53395` тАФ one gore.
+            // `:54310-54316` — one gore.
             gore(rng);
         }
         _ => {}
@@ -1377,7 +1446,7 @@ pub(crate) fn celeb2_explosion(p: &Projectile, world: &World, rng: &mut dyn Drop
 }
 
 /// `WorldGen.KillTile_GetTileDustAmount(fail: true, tile)`
-/// (`WorldGen.cs:66597-66685`) тАФ the per-kind dust count the ground
+/// (`WorldGen.cs:67235-67323`) — the per-kind dust count the ground
 /// explosion's tile walk reads. The `fail: true` arms only (the sole
 /// caller passes true).
 pub(crate) fn kill_tile_dust_amount_fail(kind: u16, frame_x: i16) -> i32 {
@@ -3186,21 +3255,29 @@ pub(crate) fn jumino_fall(ai0: f32) -> (f32, f32) {
 /// advance at `num4` = 4, or 60 while frame == 1), the opacity ramp, the
 /// five dust windows and the completion gift (`Item.NewItem` 5276).
 ///
-/// RNG (the explicit call-site draws stay in order; the dust bodies skip):
-/// - the 60..130 window (`:41561-41581`): one `NextFloat` gate; on the taken
-///   branch the `NextVector2Circular(2,2)` pair; then TWO iterations each a
+/// RNG (explicit call-site draws plus each `Dust.NewDust*` internals in C# order; the dust bodies skip):
+/// - the 60..130 window (`:42262-42282`): one `NextFloat` gate; on the taken
+///   branch the `NewDustDirect` (r2 70*num6 square) six internals, then the
+///   `NextVector2Circular(2,2)` pair; then TWO iterations each a
 ///   `NextFloat` gate, on the taken branch a `NextFloatDirection` + two
-///   `NextFloat` (the speed `2 + NextFloat + NextFloat*3*num6`).
-/// - the <=60 window (`:41582-41603`): TWO iterations each a `NextFloat`
-///   gate, on the taken branch a `NextFloatDirection` + one `NextFloat`; at
+///   `NextFloat` (the speed `2 + NextFloat + NextFloat*3*num6`) then the
+///   `NewDustPerfect(Center,263)` six internals (`Next(1)`x2, `Next(-20,21)`x2,
+///   `Next(3)`, `Next(-20,21)`).
+/// - the <=60 window (`:42283-42304`): TWO iterations each a `NextFloat`
+///   gate, on the taken branch a `NextFloatDirection` + one `NextFloat` then
+///   the six `NewDustPerfect(0,0)` internals; at
 ///   ai[0]==58 a 12-iteration ring each a `NextFloatDirection` + one
-///   `NextFloat`.
-/// - the >=num5-20 window (`:41604-41623`): FIVE dust each a `NextFloat`
-///   fadeIn; then ONE dust (no draw).
-/// - the 1-in-6 sparkle (`:41624-41631`): `Next(6)` while 90 <= ai[0] < num.
+///   `NextFloat` then the six internals.
+/// - the >=num5-20 window (`:42305-42324`): FIVE `NewDustDirect` (r3
+///   82*num14 x 72*num14) each followed by its `NextFloat`
+///   fadeIn; then ONE `NewDustDirect` (r4 32x32).
+/// - the 1-in-6 sparkle (`:42325-42332`): `Next(6)` while 90 <= ai[0] < num;
+///   the taken body is a 104x104 `NewDustDirect`.
+/// - the partial-opacity dust (`:42219-42229`): at entry `0 < Opacity < 1`
+///   runs one 32x32 `NewDustDirect`.
 /// `Lighting.AddLight` is absent here; the dust colour is a constant.
 ///
-/// The completion (`:41632-41637`) queues the gift item and kills. The row
+/// The completion (`:42333-42338`) queues the gift item and kills. The row
 /// keeps `tileCollide = false` (`:9454`) тАФ the free integrate.
 pub(crate) fn ai_jumino(
     p: &mut Projectile,
@@ -3254,10 +3331,29 @@ pub(crate) fn ai_jumino(
         * remap(p.ai[0], num5 - 5.0, num5, 1.0, 0.5);
     p.alpha = alpha_of(op);
     p.ai[0] += 1.0;
-    // `:41561-41581` тАФ the 60..130 gather window.
+    // `:41557` тАФ the sprite faces the owner (>= 0 тЖТ 1). The port's single
+    // player rides slot 0; no player keeps the own centre comparison.
+    let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+    let owner_x = player.map(|pl| pl.center().0).unwrap_or(center.x);
+    let dir = if owner_x - center.x >= 0.0 { 1 } else { -1 };
+    p.direction = dir;
+    p.sprite_direction = dir;
+    // `:42258-42260` тАФ the opacity ramp and the age counter. num5 = num +
+    // num3*num4 + 30 (num4 is the frame==1 ? 60 : 4 read above).
+    let num5 = num + (num3 * num4) as f32 + 30.0;
+    let op = remap(p.ai[0], num2, num2 + 20.0, 0.0, 1.0)
+        * remap(p.ai[0], num5 - 5.0, num5, 1.0, 0.5);
+    p.alpha = alpha_of(op);
+    p.ai[0] += 1.0;
+    // `:42262-42282` тАФ the 60..130 gather window.
     if p.ai[0] <= 130.0 && p.ai[0] >= 60.0 {
         let num6 = remap(p.ai[0], 60.0, 130.0, 0.0, 1.0);
         if rng.next_float() < num6 * 0.5 {
+            // r2 = CenteredRectangle(Center, (70,70) * num6): w = h =
+            // (int)(70 * num6); the NewDustDirect(263) internals run BEFORE
+            // the explicit NextVector2Circular(2, 2) pair.
+            let r2 = (70.0 * num6) as i32;
+            new_dust_draws(rng, r2, r2);
             let _ = (rng.next_float(), rng.next_float()); // NextVector2Circular(2,2)
         }
         let mut num7 = 0.0f32;
@@ -3266,11 +3362,12 @@ pub(crate) fn ai_jumino(
                 let _ = rng.next_float(); // NextFloatDirection
                 let _ = rng.next_float(); // speed: 2 + NextFloat + ...
                 let _ = rng.next_float(); // ... + NextFloat * 3 * num6
+                new_dust_draws(rng, 0, 0); // NewDustPerfect(Center, 263) internals
             }
             num7 += 0.5;
         }
     }
-    // `:41582-41603` тАФ the <=60 spawn window.
+    // `:42283-42304` тАФ the <=60 spawn window.
     if p.ai[0] <= 60.0 {
         let num8 = remap(p.ai[0], 0.0, 60.0, 0.0, 1.0);
         let mut num9 = 0.0f32;
@@ -3278,6 +3375,7 @@ pub(crate) fn ai_jumino(
             if rng.next_float() < 0.5 {
                 let _ = rng.next_float(); // NextFloatDirection
                 let _ = rng.next_float(); // speed: 2*num8 + NextFloat*num8
+                new_dust_draws(rng, 0, 0); // NewDustPerfect(Center, 263) internals
             }
             num9 += 0.5;
         }
@@ -3286,20 +3384,27 @@ pub(crate) fn ai_jumino(
             while num10 < 1.0 {
                 let _ = rng.next_float(); // NextFloatDirection
                 let _ = rng.next_float(); // speed: 1*num8 + NextFloat*num8*2
+                new_dust_draws(rng, 0, 0); // NewDustPerfect(Center, 263) internals
                 num10 += 1.0 / 12.0;
             }
         }
     }
-    // `:41604-41623` тАФ the >=num5-20 landing window: five fadeIn draws then
-    // one no-draw dust.
+    // `:42305-42324` тАФ the >=num5-20 landing window: five NewDustDirect(r3)
+    // each followed by its fadeIn NextFloat, then one NewDustDirect(r4 32x32).
     if p.ai[0] >= num5 - 20.0 {
+        let num14 = remap(p.ai[0], num5 - 20.0, num5, 0.25, 1.0);
+        let r3w = (82.0 * num14) as i32;
+        let r3h = (72.0 * num14) as i32;
         for _ in 0..5 {
+            new_dust_draws(rng, r3w, r3h);
             let _ = rng.next_float(); // fadeIn = 0.6 + NextFloat * 0.3
         }
+        new_dust_draws(rng, 32, 32);
     }
-    // `:41624-41631` тАФ the 1-in-6 sparkle gate.
+    // `:42325-42332` тАФ the 1-in-6 sparkle gate (Next(6) is the first operand
+    // so it always draws); the taken body is a 104x104 NewDustDirect.
     if rng.next_range(0, 6) == 0 && p.ai[0] >= 90.0 && p.ai[0] < num {
-        // The dust body тАФ SKIPPED (no draws beyond the gate).
+        new_dust_draws(rng, 104, 104);
     }
     // `:41632-41637` тАФ the completion gift and kill.
     if p.ai[0] >= num5 {
@@ -3422,7 +3527,7 @@ pub(crate) fn ai_jims_drone_legacy(
         p.rot = wrap_angle(p.rot) * 0.7;
         p.vel.x *= 0.97;
         if flag5 {
-            p.vel += rotation_vector(p.rot - std::f32::consts::FRAC_PI_2) * 0.5;
+            p.vel += to_rotation_vector2(p.rot - std::f32::consts::FRAC_PI_2) * 0.5;
             num5 = 0.05;
         }
     } else {
@@ -3431,7 +3536,7 @@ pub(crate) fn ai_jims_drone_legacy(
         num6 = remap(p.local_ai[0], 0.0, 10.0, num6 * 0.1, num6);
         p.rot += (flag4 as i32 - flag3 as i32) as f32 * num6;
         if flag5 {
-            let vector = rotation_vector(p.rot - std::f32::consts::FRAC_PI_2);
+            let vector = to_rotation_vector2(p.rot - std::f32::consts::FRAC_PI_2);
             p.vel.x *= 0.97;
             p.vel += vector * 0.5;
         }
@@ -3479,6 +3584,10 @@ pub(crate) fn ai_jims_drone_legacy(
                 if !(rng.next_float() < 0.66) {
                     let _ = rng.next_float(); // NextVector2CircularEdge(2.5, 1)
                     let _ = rng.next_range(0, 2); // the dust-type pick (31 / 16)
+                    // `Dust.NewDustPerfect -> Dust.NewDust(0, 0, type)` six
+                    // internals (`Dust.cs:177-182`, `:197`); 31 and 16 have no
+                    // type tweak (`:221`).
+                    new_dust_draws(rng, 0, 0);
                 }
             }
         }
@@ -3487,41 +3596,45 @@ pub(crate) fn ai_jims_drone_legacy(
 }
 
 /// The 1020 drone's blocked-move arm (`HandleMovement`
-/// `Projectile.cs:17888`, `:18057-18067`). The swept `TileCollision` has
-/// already zeroed a blocked axis and resolved `position` before the type
-/// arm reads `velocity`; the arm only rewrites the velocity for the NEXT
-/// tick (reversed at ├Ч0.25, but ONLY when |last axis| > 1). The port's
-/// per-axis destination-box probe stands in for the sweep: a hit axis
-/// contributes nothing to the step, and keeps the resolved zero when the
-/// speed gate does not fire.
+/// `Projectile.cs:17888`, `:17964`, `:18073-18083`). The swept
+/// `TileCollision` resolves the velocity (0 on a blocked axis), the type arm
+/// reflects a blocked axis at ├Ч0.25 when |last axis| > 1, and the trailing
+/// `UpdatePosition` (`:20466`) advances `position += velocity` with that
+/// post-bounce velocity IN THE SAME TICK; a flagged move always spends
+/// `Main.rand.Next(3)` (`:17964`). Dead code — the live copy is
+/// [`drone_move`] (`projectile_ai_rc_drone::drone_move_rng`).
 #[allow(dead_code)]
-pub(crate) fn drone_move_legacy(p: &mut Projectile, world: &World) {
+pub(crate) fn drone_move_legacy(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
     let last = p.vel;
     let nx = p.pos.x + p.vel.x;
     let ny = p.pos.y + p.vel.y;
     let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
     let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
-    // `:17888` — position advances by the collision-RESOLVED velocity
-    // (0 on a blocked axis), not by the pre-collision `last`.
-    let mut step = last;
-    if hit_x {
-        step.x = 0.0;
+    let changed_x = hit_x && last.x != 0.0;
+    let changed_y = hit_y && last.y != 0.0;
+    // `:17888` — the collision-RESOLVED velocity (0 on a blocked axis).
+    let mut velocity = last;
+    if changed_x {
+        velocity.x = 0.0;
     }
-    if hit_y {
-        step.y = 0.0;
+    if changed_y {
+        velocity.y = 0.0;
     }
-    p.pos += step;
-    if hit_x && last.x.abs() > 1.0 {
-        p.vel.x = -last.x * 0.25;
-    } else if hit_x {
-        // `:18059` — the arm is skipped, so the resolved 0 survives.
-        p.vel.x = 0.0;
+    if changed_x || changed_y {
+        // `:17964` — `Main.rand.Next(3)` is the first cut-gate operand, so a
+        // flagged move always spends it (1020's damage is 0).
+        let _ = rng.next_range(0, 3);
+        // `:18073-18083` — the type-1020 arm: reflect at ×0.25 when |last| > 1.
+        if changed_x && last.x.abs() > 1.0 {
+            velocity.x = -last.x * 0.25;
+        }
+        if changed_y && last.y.abs() > 1.0 {
+            velocity.y = -last.y * 0.25;
+        }
     }
-    if hit_y && last.y.abs() > 1.0 {
-        p.vel.y = -last.y * 0.25;
-    } else if hit_y {
-        p.vel.y = 0.0;
-    }
+    // `UpdatePosition` (`:20466`) — `position += velocity`, same tick.
+    p.pos += velocity;
+    p.vel = velocity;
 }
 
 /// `WorldGen.SolidTile` (`WorldGen.cs:70111-70132`) тАФ the full solid block
@@ -3640,10 +3753,10 @@ fn dead_cells_flint_particles(
     let x = 32.0f32;
     // `:1791-1799` тАФ the fluffed tile box and the radius (`num2 = 3`,
     // `num4 = (int)x/2 + 8*num2 = 40`).
-    let mut px0 = ((position.x - x) / 16.0) as i32;
-    let mut py0 = ((position.y - 160.0) / 16.0) as i32;
-    let mut px1 = ((position.x + x) / 16.0) as i32;
-    let mut py1 = ((position.y + 160.0) / 16.0) as i32;
+    let mut px0 = to_tile_coord(position.x - x);
+    let mut py0 = to_tile_coord(position.y - 160.0);
+    let mut px1 = to_tile_coord(position.x + x);
+    let mut py1 = to_tile_coord(position.y + 160.0);
     px0 -= 3;
     py0 -= 3;
     px1 += 3;
@@ -3714,11 +3827,14 @@ fn dead_cells_flint_particles(
         return;
     }
     // `:1879-1887` тАФ the 30-dust release ring: `NextVector2Circular(5,3)`,
-    // the position `NextVector2Circular(7,0)` and the scale float.
+    // the position `NextVector2Circular(7,0)`, the scale float, then the
+    // `Dust.NewDustPerfect(..., 228, ...)` internals (6 NewDust defaults +
+    // the type-228 redraw `Next(-10, 6)`, `Dust.cs:221-226`).
     for _ in 0..30 {
         let _ = (rng.next_float(), rng.next_float()); // NextVector2Circular(5, 3)
         let _ = (rng.next_float(), rng.next_float()); // NextVector2Circular(7, 0)
         let _ = rng.next_float(); // `:1886` the scale
+        new_dust_draws_typed(rng, 0, 0, 228);
     }
 }
 
@@ -3744,8 +3860,8 @@ fn flint_emit_spikes(
     let start = start + Vec2::new(direction as f32 * 30.0, 0.0);
     // `:52322` тАФ the synchronous particle request, BEFORE the surface walk.
     dead_cells_flint_particles(world, start, direction, rng);
-    let mut tx = (start.x / 16.0) as i32;
-    let mut ty = (start.y / 16.0) as i32;
+    let mut tx = to_tile_coord(start.x);
+    let mut ty = to_tile_coord(start.y);
     // gravDir = 1 тЖТ flag false (the surface walk).
     let num = 12;
     let num2 = 2;
@@ -6812,7 +6928,7 @@ mod w4_d16_152_tests {
         let c = 1.0f64.cos() as f32;
         let s = 1.0f64.sin() as f32;
         assert!((p.vel.x - 10.0 * c).abs() < 1e-4 && (p.vel.y - 10.0 * s).abs() < 1e-4);
-        assert!((p.rot - (p.vel.y.atan2(p.vel.x) + std::f32::consts::FRAC_PI_2)).abs() < 1e-6);
+        assert!((p.rot - (to_rotation(p.vel) + std::f32::consts::FRAC_PI_2)).abs() < 1e-6);
         assert!(!p.tile_collide, ":22350");
         // The alpha floor.
         p.alpha = 105;
@@ -6887,7 +7003,7 @@ mod w4_d16_152_tests {
         assert_eq!(p.local_ai[1], 1.0, "the burst latch");
         assert_eq!(rng.ranges, vec![(0, 3)], "the trail gate only ╤В╨Р╨д no cue draw");
         assert_eq!(rng.floats, 20, "10 dust тФЬ╨з (angle + speed)");
-        assert!((p.rot - p.vel.y.atan2(p.vel.x)).abs() < 1e-6, "num = 0");
+        assert!((p.rot - to_rotation(p.vel)).abs() < 1e-6, "num = 0");
         // Second tick: the frame advances, the burst does NOT re-fire.
         let mut rng2 = census();
         ai_super_star_slash(&mut p, &w, &mut rng2);
@@ -7014,7 +7130,7 @@ mod w4_d16_153_tests {
         assert_eq!(d.alpha, 255);
     }
 
-    /// The first tick (`:52204-52208`, `:52231-52235`): NO Next(5) gate ╤В╨Р╨д
+    /// The first tick (`:53103-53107`, `:53130-53134`): NO Next(5) gate ╤В╨Р╨д
     /// the gore is unconditional: the circular pair + the type roll +
     /// the kicks. The counter advances to 1.
     #[test]
@@ -7023,11 +7139,17 @@ mod w4_d16_153_tests {
         let mut rng = census();
         ai_toilet_pop(&mut p, &mut rng);
         assert_eq!(p.ai[0], 1.0);
-        assert_eq!(rng.ranges, vec![(580, 583), (10, 31), (-20, 21)], "no gate on tick 0");
+        let dust = [(0, 1), (0, 2), (-20, 21), (-20, 21), (0, 3), (-20, 21)];
+        let mut want = Vec::new();
+        for _ in 0..6 {
+            want.extend_from_slice(&dust); // `:53124` 6 x NewDustDirect(216) internals
+        }
+        want.extend_from_slice(&[(580, 583), (10, 31), (-20, 21)]);
+        assert_eq!(rng.ranges, want, "no gate on tick 0");
         assert_eq!(rng.floats, 2, "the circular velocity pair");
     }
 
-    /// The gate ticks (`:52216-52220`): the Next(5) draws; on the taken
+    /// The gate ticks (`:53115-53119`): the Next(5) draws; on the taken
     /// branch (census min 0) the gore row follows. The counter advances.
     #[test]
     fn w4_d16_153_the_gate_ticks_census() {
@@ -7036,11 +7158,17 @@ mod w4_d16_153_tests {
         let mut rng = census();
         ai_toilet_pop(&mut p, &mut rng);
         assert_eq!(p.ai[0], 6.0);
-        assert_eq!(rng.ranges, vec![(0, 5), (580, 583), (10, 31), (-20, 21)]);
+        let dust = [(0, 1), (0, 2), (-20, 21), (-20, 21), (0, 3), (-20, 21)];
+        let mut want = vec![(0, 5)];
+        for _ in 0..2 {
+            want.extend_from_slice(&dust); // `:53124` 2 x NewDustDirect(216) internals
+        }
+        want.extend_from_slice(&[(580, 583), (10, 31), (-20, 21)]);
+        assert_eq!(rng.ranges, want);
         assert_eq!(rng.floats, 2);
     }
 
-    /// The past-10 kill (`:52211-52215`): ai[0] = 11 dies BEFORE the gate
+    /// The past-10 kill (`:53110-53114`): ai[0] = 11 dies BEFORE the gate
     /// ╤В╨Р╨д zero draws, the counter does NOT advance.
     #[test]
     fn w4_d16_153_the_past_ten_kill_spends_nothing() {
@@ -7086,7 +7214,13 @@ mod w4_d16_153_tests {
         let p = &pool.slots()[slot];
         assert!(p.active);
         assert_eq!(p.ai[0], 1.0);
-        assert_eq!(rng.ranges, vec![(580, 583), (10, 31), (-20, 21)]);
+        let dust = [(0, 1), (0, 2), (-20, 21), (-20, 21), (0, 3), (-20, 21)];
+        let mut want = Vec::new();
+        for _ in 0..6 {
+            want.extend_from_slice(&dust);
+        }
+        want.extend_from_slice(&[(580, 583), (10, 31), (-20, 21)]);
+        assert_eq!(rng.ranges, want);
         assert_eq!(rng.floats, 2);
     }
 }

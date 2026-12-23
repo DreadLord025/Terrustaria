@@ -25,8 +25,6 @@
 //!
 //! WRITTEN NOT RUN (code-only mode).
 
-#![allow(dead_code)] // c1218: the bolt helpers stay test-only where no live caller uses them
-
 use crate::lightning_generator::{Lcg32Random, LightningGenerator};
 use crate::orch_dust::{next_vector2_circular, tile_coords, InvokedPlayer};
 use glam::Vec2;

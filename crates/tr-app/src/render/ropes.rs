@@ -797,4 +797,14 @@ mod tests {
             assert!(!wants_back_rope(kind), "kind {kind}");
         }
     }
+
+    #[test]
+    fn the_hook_chain_sheet_follows_the_main_drawproj_type_arms() {
+        // Main.cs:29149-29179 (73 -> Chain8), :29191-29221 (74 -> Chain9
+        // sized by Chain8), :29941-29971 (other aiStyle-7 hooks -> Chain).
+        assert_eq!(hook_chain_sheets(73), ("Chain8", "Chain8"));
+        assert_eq!(hook_chain_sheets(74), ("Chain9", "Chain8"));
+        assert_eq!(hook_chain_sheets(13), ("Chain", "Chain"));
+        assert_eq!(hook_chain_sheets(85), ("Chain", "Chain"));
+    }
 }

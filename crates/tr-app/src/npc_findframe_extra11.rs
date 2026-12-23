@@ -72,10 +72,13 @@
 //!   attack gate, rows 10-13, the ai[1] == 89 reset.
 //!
 //! Shape: the 13 DD2 kinds ARE our kinds — their npc.rs find_frame arms
-//! delegate here in the wiring commits (the 549-fix bridge shape).
-//! 435/436 are NOT in this branch's NpcKind — their machines land pure
-//! (the extra-8 precedent); the wiring seam is
-//! [`find_frame_kind_extra11`]. No arm draws `Main.rand`: the only
+//! delegate here through the `find_frame_extra11` bridge, which supplies
+//! the real `Main.netMode` (`NpcBuffs::net_mode`) and the `ai[0] == 11`
+//! `Next(20)` roll in [`FrameEnv`]. 435/436 exist as
+//! `NpcKind::ArmedZombieTwiggy/Cenx` and route live to
+//! `find_frame_wave_extra7g` (the same armed-zombie machine); this
+//! module's 435/436 arm is a pure duplicate kept for the test-only seam
+//! [`find_frame_kind_extra11`] (no production caller). The only
 //! humanoid roll (`ai[0] == 11`'s `Next(20) == 0`, `NPC.cs:69840`) and
 //! the `Main.netMode` reads arrive pre-resolved in [`FrameEnv`] (the
 //! 574/575 RNG dust and the 572/573 emote are the DEFERRED kinds, not
@@ -83,14 +86,14 @@
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels — the
 //! C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
-//! `NPC.cs:66694`) cancels out of every comparison. The per-kind row
+//! `NPC.cs:67558`) cancels out of every comparison. The per-kind row
 //! counts are `Main.npcFrameCount` (`Main.cs:2047`'s 697-entry
 //! initializer), counted entry-by-entry in
 //! [`FindFrameExtra11Kind::frame_count`] and cross-checked against the
 //! port's own `render/entities.rs::NPC_FRAME_COUNT` table.
 
-// 435/436's wiring is a later round (the roster wave owns the kinds) —
-// the `npc_findframe_extra8.rs` precedent.
+// 435/436 are wired in NpcKind to `find_frame_wave_extra7g` (the same
+// machine); this module's pure seam stays test-only.
 #![allow(dead_code)]
 
 /// The humanoid-group non-[`FrameInput`] reads (`Main.netMode` and the
@@ -223,12 +226,11 @@ pub fn find_frame_kind_extra11(vanilla_type: i16) -> Option<FindFrameExtra11Kind
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter` (the C# field is a `double`, `NPC.cs:6485`;
-    /// the port's f32 is the existing `npc.rs` convention). The
-    /// `++counter` arms are exact in both, but the `|vx|`
-    /// accumulators (550/552-557/561-563) can cross a band one tick
-    /// either side of the C# double sum.
-    pub counter: f32,
+    /// `NPC.frameCounter` — `double` in the C# (`NPC.cs:6499`): the
+    /// `|vx|` accumulators (550/552-557/561-563) widen the f32 term
+    /// into the f64 sum, matching the C# double rounding at the band
+    /// edges and the `>= 64.0` reset.
+    pub counter: f64,
     /// `NPC.spriteDirection` (±1).
     pub sprite_dir: i32,
     /// `NPC.rotation` — only the wyvern arms (558-560) write it (the
@@ -302,15 +304,16 @@ fn bartender_shooting_frame(circle_y: f32) -> i32 {
     num
 }
 
-/// `NPC.FindFrame` (`NPC.cs:66684`) for the extra-wave-11 kinds — one
-/// tick at the single-player / no-roll defaults of [`FrameEnv`] (the
-/// existing `npc.rs` bridge shape). Use [`find_frame_extra11_with_env`]
-/// when the `Main.netMode` client arms or the `ai[0] == 11` roll matter.
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the extra-wave-11 kinds — one
+/// tick at the single-player / no-roll defaults of [`FrameEnv`] (test
+/// wrapper; the live `npc.rs` bridge calls
+/// [`find_frame_extra11_with_env`] with the real `Main.netMode` and the
+/// pre-resolved `ai[0] == 11` `Next(20)` roll).
 pub fn find_frame_extra11(kind: FindFrameExtra11Kind, s: &mut FrameState, i: &FrameInput) {
     find_frame_extra11_with_env(kind, s, i, &FrameEnv::default());
 }
 
-/// `NPC.FindFrame` (`NPC.cs:66684`) for the extra-wave-11 kinds — one
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the extra-wave-11 kinds — one
 /// tick with the humanoid-group `Main.netMode` / pre-resolved
 /// `Main.rand.Next(20) == 0` roll supplied by `env`.
 pub fn find_frame_extra11_with_env(
@@ -371,7 +374,7 @@ pub fn find_frame_extra11_with_env(
                 return;
             }
             // `:71845-71865`.
-            s.counter += i.vx.abs();
+            s.counter += f64::from(i.vx.abs());
             if s.counter < 8.0 {
                 s.row = 0;
             } else if s.counter < 16.0 {
@@ -472,7 +475,10 @@ pub fn find_frame_extra11_with_env(
                     // at `:69879-69893` is a side effect not taken.
                     s.counter += 1.0;
                     bartender_pose_guard(s, num60);
-                    s.row = crate::npc_findframe_extra3::humanoid_wave_row(s.counter, num60);
+                    s.row = crate::npc_findframe_extra3::humanoid_wave_row(
+                        s.counter as f32,
+                        num60,
+                    );
                     if s.counter >= 300.0 {
                         s.counter = 0.0;
                     }
@@ -630,7 +636,7 @@ pub fn find_frame_extra11_with_env(
                     s.counter += 1.0;
                     bartender_pose_guard(s, num60);
                     s.row = crate::npc_findframe_extra3::humanoid_talk_row(
-                        s.counter,
+                        s.counter as f32,
                         num60,
                         i.ai0 == 3.0,
                         env.net_mode == 1,
@@ -645,7 +651,7 @@ pub fn find_frame_extra11_with_env(
                     s.counter += 1.0;
                     bartender_pose_guard(s, num60);
                     s.row = crate::npc_findframe_extra3::humanoid_nod_row(
-                        s.counter,
+                        s.counter as f32,
                         num60,
                         env.net_mode == 1,
                     );
@@ -663,7 +669,7 @@ pub fn find_frame_extra11_with_env(
                         s.row = 2;
                     }
                     // `:70467-70468`.
-                    s.counter += i.vx.abs() * 2.0;
+                    s.counter += f64::from(i.vx.abs() * 2.0);
                     s.counter += 1.0;
                     // `:70491-70495`.
                     if s.counter > 6.0 {
@@ -730,7 +736,7 @@ pub fn find_frame_extra11_with_env(
                 return;
             }
             // `:68363-68368`.
-            s.counter += i.vx.abs();
+            s.counter += f64::from(i.vx.abs());
             if s.counter >= 64.0 || s.counter < 0.0 {
                 s.counter = 0.0;
             }
@@ -784,7 +790,7 @@ pub fn find_frame_extra11_with_env(
                 return;
             }
             // `:68709-68714`.
-            s.counter += i.vx.abs();
+            s.counter += f64::from(i.vx.abs());
             if s.counter >= 64.0 || s.counter < 0.0 {
                 s.counter = 0.0;
             }
@@ -884,7 +890,7 @@ pub fn find_frame_extra11_with_env(
                 return;
             }
             // `:68668-68673`.
-            s.counter += i.vx.abs();
+            s.counter += f64::from(i.vx.abs());
             if s.counter >= 64.0 || s.counter < 0.0 {
                 s.counter = 0.0;
             }

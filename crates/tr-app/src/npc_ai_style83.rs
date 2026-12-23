@@ -1213,16 +1213,18 @@ mod tests {
     }
 
     /// `:37288-37319` — the devotee: the ×0.93 decay + snap, the
-    /// orphan kill, the facing flip, the 300-tick cycle. ZERO draws.
+    /// orphan kill (with the inline 438 `HitEffect()` census: 30 dust-5 +
+    /// gores 900/901/901), the facing flip, the 300-tick cycle.
     #[test]
     fn the_devotee_decays_faces_and_cycles() {
         let w = arena();
+        let (mut dust, dust_ctx, mut gore) = fx();
         let mut pool = [tablet(1600.0, 480.0), devotee(1500.0, 480.0)];
         pool[1].ai[3] = -1.0; // owner = (0 - (-1) - 1) = 0
         pool[1].vx = 2.0;
         pool[1].facing = -1; // facing away from the owner at 1627
         let mut rng = UnifiedRandom::new(83);
-        let out = style83_step(&mut pool, 1, &w, &[cand(1600.0, 480.0)], 438, &tagged_type, false, 0, &mut rng);
+        let out = style83_step(&mut pool, 1, &w, &[cand(1600.0, 480.0)], 438, &tagged_type, false, 0, 0, &mut rng, &mut dust, &dust_ctx, &mut gore);
         // The decay ran, then the flip zeroed it (:37306).
         assert_eq!(pool[1].vx, 0.0);
         assert_eq!(pool[1].facing, 1, "faces the owner (:37303-37307)");
@@ -1232,18 +1234,49 @@ mod tests {
         assert!(out.light.is_none(), "the 438 has no light tail");
         // The snap: a small velocity zeroes without a flip.
         pool[1].vx = 0.05;
-        style83_step(&mut pool, 1, &w, &[cand(1600.0, 480.0)], 438, &tagged_type, false, 0, &mut rng);
+        style83_step(&mut pool, 1, &w, &[cand(1600.0, 480.0)], 438, &tagged_type, false, 0, 0, &mut rng, &mut dust, &dust_ctx, &mut gore);
         assert_eq!(pool[1].vx, 0.0, "the ±0.1 snap (:37291-37294)");
         // The 300-wrap.
         pool[1].ai[0] = 299.0;
-        style83_step(&mut pool, 1, &w, &[cand(1600.0, 480.0)], 438, &tagged_type, false, 0, &mut rng);
+        style83_step(&mut pool, 1, &w, &[cand(1600.0, 480.0)], 438, &tagged_type, false, 0, 0, &mut rng, &mut dust, &dust_ctx, &mut gore);
         assert_eq!(pool[1].ai[0], 0.0, "the 300-tick wrap (:37314-37317)");
-        // The orphan: ai[3] = 0 → owner -1 → death + early return.
+        assert_eq!(
+            rng.peek(),
+            UnifiedRandom::new(83).peek(),
+            "the non-orphan devotee ticks draw nothing"
+        );
+        // The orphan: ai[3] = 0 → owner -1 → death + early return with
+        // HitEffect()'s 438 life<=0 lane burned inline (:37298-37300,
+        // NPC.cs:85218-85227): 30 dust-5 (SpeedX 0, SpeedY -2.5) then
+        // gores 900/901/901.
         pool[1].ai[3] = 0.0;
-        let out2 = style83_step(&mut pool, 1, &w, &[cand(1600.0, 480.0)], 438, &tagged_type, false, 0, &mut rng);
+        let out2 = style83_step(&mut pool, 1, &w, &[cand(1600.0, 480.0)], 438, &tagged_type, false, 0, 0, &mut rng, &mut dust, &dust_ctx, &mut gore);
         assert!(out2.died);
         assert_eq!(pool[1].hp, 0);
-        assert_eq!(rng.peek(), UnifiedRandom::new(83).peek(), "the 438 draws nothing");
+        assert!(pool[1].hit_effect_inline_done, "the orphan HitEffect ran inline");
+        let mut mirror = UnifiedRandom::new(83);
+        for _ in 0..30 {
+            // Dust.NewDust: position x/y (w-4, h-4), velocity x/y, frame_y,
+            // scale (§Dust.cs default block).
+            let _ = mirror.next_max(18);
+            let _ = mirror.next_max(36);
+            let _ = mirror.next_range(-20, 21);
+            let _ = mirror.next_range(-20, 21);
+            let _ = mirror.next_max(3);
+            let _ = mirror.next_range(-20, 21);
+        }
+        for _ in 0..3 {
+            // Gore.NewGore: the two velocity kicks (Gore.cs:1327-1328).
+            let _ = mirror.next_range(10, 31);
+            let _ = mirror.next_range(-20, 21);
+        }
+        assert_eq!(
+            rng.peek(),
+            mirror.peek(),
+            "the 438 orphan HitEffect census: 30 dust-5 + gores 900/901/901"
+        );
+        assert_eq!(dust.slots().iter().filter(|d| d.active).count(), 30);
+        assert_eq!(gore.slots().iter().filter(|g| g.active).count(), 3);
     }
 
     /// W4-d31 wiring wave — the 0-link WIRING GUARDS (the d10 activation

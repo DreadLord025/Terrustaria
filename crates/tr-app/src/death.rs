@@ -736,6 +736,9 @@ pub fn slain_message(player_name: &str) -> String {
 enum PendingDeath<'a> {
     Dot(DotDeath),
     Reason(&'a crate::net::PlayerDeathReason),
+    /// A local `Hurt`'s reason (latched from `Player.death_reason`): same text
+    /// family as the wire reason, but the local `UpdatePlayers` stream.
+    LocalReason(&'a crate::net::PlayerDeathReason),
 }
 
 /// The `PlayerDeathReason.GetDeathText` inputs resolved BEFORE the call's RNG
@@ -897,7 +900,20 @@ pub fn on_player_death_reason(
     y: f32,
     reason: &crate::net::PlayerDeathReason,
 ) -> String {
-    death_pipeline(app, x, y, None, Some(PendingDeath::Reason(reason)))
+    death_pipeline(app, x, y, None, Some(PendingDeath::Reason(reason)), false)
+}
+
+/// PvP-aware net-death entry: `KillMe(reason, dmg, hitDir, pvp)`
+/// (`Player.cs:39186`). `pvp` gates `DropCoins` (`:39308-39315`): a PvP death
+/// books `lostCoins = 0` and draws no DropCoins RNG.
+pub fn on_player_death_reason_pvp(
+    app: &mut App,
+    x: f32,
+    y: f32,
+    reason: &crate::net::PlayerDeathReason,
+    pvp: bool,
+) -> String {
+    death_pipeline(app, x, y, None, Some(PendingDeath::Reason(reason)), pvp)
 }
 
 /// The death entry point for a caller that has already resolved the message
@@ -911,7 +927,7 @@ pub fn on_player_death_reason(
 /// (`Player.cs:55096` → `Item.cs:41843`). The npcs-pass caller hands the
 /// pre-death position, not the centre.
 pub fn on_player_death(app: &mut App, x: f32, y: f32, death_text: &str) {
-    death_pipeline(app, x, y, Some(death_text.to_string()), None);
+    death_pipeline(app, x, y, Some(death_text.to_string()), None, false);
 }
 
 /// The C#-ordered death entry point for a caller that has NOT resolved the
@@ -927,7 +943,28 @@ pub fn on_player_death_attributed(
     y: f32,
     pending: Option<DotDeath>,
 ) -> String {
-    death_pipeline(app, x, y, None, pending.map(PendingDeath::Dot))
+    death_pipeline(app, x, y, None, pending.map(PendingDeath::Dot), false)
+}
+
+/// The local `KillMe` entry with both the DoT attribution and the killing
+/// `Hurt`'s latched `PlayerDeathReason` (the C# `KillMe(damageSource, ..)`
+/// reason, `Player.cs:39186`). A present reason wins and resolves the same
+/// `PlayerDeathReason.GetDeathText` family as the wire path, on the local
+/// `UpdatePlayers` stream.
+pub fn on_player_death_local(
+    app: &mut App,
+    x: f32,
+    y: f32,
+    pending: Option<DotDeath>,
+    reason: Option<&crate::net::PlayerDeathReason>,
+    pvp: bool,
+) -> String {
+    let pending = match (reason, pending) {
+        (Some(r), _) => Some(PendingDeath::LocalReason(r)),
+        (None, Some(d)) => Some(PendingDeath::Dot(d)),
+        (None, None) => None,
+    };
+    death_pipeline(app, x, y, None, pending, pvp)
 }
 
 /// `KillMe`'s post-DropItems particle block: the six head/body/leg velocity
@@ -1017,10 +1054,11 @@ fn killme_velocity_and_dust(app: &mut App, x: f32, y: f32, stream: DeathRng) {
 /// (`:39318-39325`) and the tombstone (`:39326`).
 fn death_pipeline(
     app: &mut App,
-    x: f32,
-    y: f32,
+    mut x: f32,
+    mut y: f32,
     premade: Option<String>,
     pending: Option<PendingDeath<'_>>,
+    pvp: bool,
 ) -> String {
     // W4-c36 — `KillMe`'s achievement head (`Player.cs:39201-39208`): a trap
     // debuff source fires WATCH_YOUR_STEP ("Hit"), and a death inside the
@@ -1108,6 +1146,44 @@ fn death_pipeline(
         }
     }
     killme_velocity_and_dust(app, x, y, stream);
+    // `Player.cs:39288` — `mount.Dismount(this)` runs right AFTER
+    // `KillMe_DustExplosion` and BEFORE `GetDeathText`/`DropCoins`/
+    // `DropTombstone`. The dismount's `DoSpawnDust` draws on the SAME KillMe
+    // stream synchronously (only the request(s) this dismount queued, not
+    // earlier tick requests); the restored 20x42 hitbox and position feed
+    // DropCoins and the tombstone. `start_death`'s later dismount is then a
+    // no-op because the mount is already inactive.
+    let dust_mark = app.player.as_ref().map_or(0, |p| p.pending_mount_dust_len());
+    let dismounted = match app.player.as_mut() {
+        Some(p) => p.dismount(&app.world, false),
+        None => false,
+    };
+    if dismounted {
+        let reqs = app
+            .player
+            .as_mut()
+            .map_or_else(Vec::new, |p| p.take_mount_dust_since(dust_mark));
+        if !reqs.is_empty() {
+            let ctx = app.spawn_ctx();
+            let pname = app.player_name.clone();
+            if let Some(p) = app.player.as_ref() {
+                crate::mount_dust::drain_mount_dust(
+                    reqs,
+                    &pname,
+                    p,
+                    &mut app.gore,
+                    stream.rngs(&mut app.rngs),
+                    &mut app.dust,
+                    &ctx,
+                    &app.world,
+                );
+            }
+        }
+        if let Some(p) = app.player.as_ref() {
+            x = p.x;
+            y = p.y;
+        }
+    }
     // `:39300` — `GetDeathText`: the variant roll happens AFTER the drops
     // (`DropItems`, `PlayDeathSound`, the anniversary dust, ...) and on the
     // SAME `stream` (`global` for the net `118`→`KillMe` path, `UpdatePlayers`
@@ -1115,7 +1191,9 @@ fn death_pipeline(
     // tests) draws nothing. The wire-reason names are resolved before the RNG
     // borrow; only the generic/variant picks draw.
     let reason_names = match pending {
-        Some(PendingDeath::Reason(reason)) => Some(resolve_reason_names(app, reason)),
+        Some(PendingDeath::Reason(reason)) | Some(PendingDeath::LocalReason(reason)) => {
+            Some(resolve_reason_names(app, reason))
+        }
         _ => None,
     };
     let death_text = match premade {
@@ -1146,11 +1224,16 @@ fn death_pipeline(
         }
     };
     app.death_text = death_text.clone();
-    // `:39306-39317` — `DropCoins` for difficulty 0/3; the dropped value
-    // overwrites `lostCoins`/`lostCoinString`. Mediumcore/hardcore keep the
-    // `coinsOwned` booking above (their purse is swept with the rows).
+    // `:39306-39317` — `DropCoins` for difficulty 0/3; a PvP death
+    // (`if (pvp) lostCoins = 0L;` `:39308-39311`) keeps the coins and draws no
+    // DropCoins RNG. Mediumcore/hardcore keep the `coinsOwned` booking above
+    // (their purse is swept with the rows).
     if gems_only {
-        app.lost_coins = drop_coins_on(app, x, y, stream);
+        if pvp {
+            app.lost_coins = 0;
+        } else {
+            app.lost_coins = drop_coins_on(app, x, y, stream);
+        }
         app.lost_coin_string = value_to_coins(app.lost_coins);
     }
     // `KillMe` `:39318-39325` — the cursor return: `inventory[58]` goes back

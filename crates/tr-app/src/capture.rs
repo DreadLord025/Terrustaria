@@ -910,7 +910,7 @@ impl CaptureInterface {
         self.constraint_points(info);
     }
 
-    /// `ModeDragBounds.GetBound` (`CaptureInterface.cs:567-577`): the four
+    /// `ModeDragBounds.GetBound` (`CaptureInterface.cs:562-572`): the four
     /// 2-px edge strips of the marked area.
     pub(crate) fn get_bound(drawbox: &CaptureRect, bound_index: i32) -> CaptureRect {
         match bound_index {
@@ -922,7 +922,7 @@ impl CaptureInterface {
         }
     }
 
-    /// `ModeChangeSettings.GetRect` (`CaptureInterface.cs:670-679`): the
+    /// `ModeChangeSettings.GetRect` (`CaptureInterface.cs:665-674`): the
     /// 224x170 panel at (227 - 112, 80) for ScreenAnchor 0.
     pub(crate) fn settings_panel_rect(&self) -> CaptureRect {
         let mut result = CaptureRect::new(0, 0, 224, 170);
@@ -933,19 +933,44 @@ impl CaptureInterface {
         result
     }
 
-    /// `ModeChangeSettings.Update` (`CaptureInterface.cs:820-847`): the
-    /// panel hover + the seven 16-px button rows at 20-px pitch, the
-    /// left-release press. Returns the pressed button (the caller runs
-    /// `PressButton`'s toggle + the sound-12 cue).
-    fn change_settings_update(&mut self, input: &CaptureInput) -> Option<i32> {
-        if self.just_activated {
-            return None;
-        }
+    /// `ModeChangeSettings.Update` (`CaptureInterface.cs:815-842`) + the
+    /// `DrawWaterChoices` hit-test (`:734-783`): the panel hover + the seven
+    /// 16-px button rows at 20-px pitch, the left-release press, and the 2x7
+    /// water-choice grid. Returns `(pressed_button, biome_clicked)` — the
+    /// caller runs `PressButton`'s toggle and the sound-12 cue(s).
+    fn change_settings_update(&mut self, input: &CaptureInput) -> (Option<i32>, bool) {
         let value = (input.mouse_x as i32, input.mouse_y as i32);
-        self.change_settings.hovered_button = -1;
         let rect = self.settings_panel_rect();
+        // `DrawWaterChoices` (`:734-783`, called from `Draw`, `:884`): a 2x7
+        // grid of 20x20 cells at `start = rect.TopLeft() + (rect.Width / 2 -
+        // 84, 90)`, `x = start.X + 24*j + 12*i`, `y = start.Y + 24*i`;
+        // `i == 1 && j == 6` is skipped and the cell index is `j + i*7`.
+        // The click is pure input gating (sound 12 + `Settings.BiomeChoiceIndex
+        // = num2`, `:752-756`), so it rides the update pass here.
+        let start = (rect.x + rect.width / 2 - 84, rect.y + 90);
+        let mut biome_clicked = false;
+        'grid: for i in 0..2 {
+            for j in 0..7 {
+                if i == 1 && j == 6 {
+                    continue;
+                }
+                let cell =
+                    CaptureRect::new(start.0 + 24 * j + 12 * i, start.1 + 24 * i, 20, 20);
+                if cell.contains(value.0, value.1) {
+                    if input.mouse_left && input.mouse_left_release {
+                        self.settings.biome_choice_index = j + i * 7;
+                        biome_clicked = true;
+                    }
+                    break 'grid;
+                }
+            }
+        }
+        if self.just_activated {
+            return (None, biome_clicked);
+        }
+        self.change_settings.hovered_button = -1;
         self.change_settings.in_ui = rect.contains(value.0, value.1);
-        // `rect.Inflate(-20, -20); rect.Height = 16` (`:831-832`).
+        // `rect.Inflate(-20, -20); rect.Height = 16` (`:826-827`).
         let row_x = rect.x + 20;
         let row_w = rect.width - 40;
         let y = rect.y + 20;
@@ -958,12 +983,12 @@ impl CaptureInterface {
         }
         if input.mouse_left && input.mouse_left_release && self.change_settings.hovered_button != -1
         {
-            return Some(self.change_settings.hovered_button);
+            return (Some(self.change_settings.hovered_button), biome_clicked);
         }
-        None
+        (None, biome_clicked)
     }
 
-    /// `ModeChangeSettings.PressButton` (`CaptureInterface.cs:708-737`):
+    /// `ModeChangeSettings.PressButton` (`CaptureInterface.cs:703-732`):
     /// the three toggles + the reset row; returns whether a change fired
     /// (the caller plays sound 12 — `Menu_Tick`).
     pub(crate) fn press_settings_button(&mut self, button: i32) -> bool {
@@ -993,11 +1018,11 @@ impl CaptureInterface {
         flag
     }
 
-    /// `UpdateButtons` (`CaptureInterface.cs:1061-1138`): the nine 42x42
+    /// `UpdateButtons` (`CaptureInterface.cs:1076-1153`): the nine 42x42
     /// toolbar buttons at (24 + 46*i, 24). Returns `(hover_consumed,
     /// action)` — the C# returns true when the pointer is over a button
     /// (the mode update is skipped while the left button is held,
-    /// `:998-1001`); the action is the pressed button's effect.
+    /// `:1013-1016`); the action is the pressed button's effect.
     fn update_buttons(&mut self, input: &CaptureInput) -> (bool, Option<ToolbarAction>) {
         self.hovered_mode = -1;
         let flag = !input.is_fullscreen;
@@ -1029,10 +1054,10 @@ impl CaptureInterface {
         (false, None)
     }
 
-    /// `Update` (`CaptureInterface.cs:975-1008`): the context latch, the
-    /// CameraLock early return, the F4 toggle edge (`:983-988`), the
-    /// JustActivated release latch (`:994-997`), the toolbar gate
-    /// (`:998-1001`) and the selected mode's update. Returns the cues and
+    /// `Update` (`CaptureInterface.cs:989-1023`): the context latch, the
+    /// CameraLock early return, the F4 toggle edge (`:997-1002`), the
+    /// JustActivated release latch (`:1008-1011`), the toolbar gate
+    /// (`:1013-1016`) and the selected mode's update. Returns the cues and
     /// toolbar actions for the App to run (the sound plays and the
     /// camera start are side effects the pure machine reports).
     pub(crate) fn update(
@@ -1063,7 +1088,7 @@ impl CaptureInterface {
         if !self.active {
             return effects;
         }
-        // `Main.blockMouse = true` (`:993`) — the App's pointer gate reads
+        // `Main.blockMouse = true` (`:1007`) — the App's pointer gate reads
         // `active` directly; no field needed here.
         if self.just_activated && input.mouse_left_release && !input.mouse_left {
             self.just_activated = false;
@@ -1075,7 +1100,7 @@ impl CaptureInterface {
         if over_button && input.mouse_left {
             return effects;
         }
-        // The selected mode's Update (`:1002-1006`).
+        // The selected mode's Update (`:1017-1021`).
         match self.selected_mode {
             0 => self.edge_placement(input, info),
             1 => {
@@ -1084,10 +1109,14 @@ impl CaptureInterface {
                 }
             }
             2 => {
-                if let Some(button) = self.change_settings_update(input) {
+                let (button, biome_clicked) = self.change_settings_update(input);
+                if let Some(button) = button {
                     if self.press_settings_button(button) {
-                        effects.cues.push("Menu_Tick"); // sound 12 (`:735`)
+                        effects.cues.push("Menu_Tick"); // sound 12 (`:730`)
                     }
+                }
+                if biome_clicked {
+                    effects.cues.push("Menu_Tick"); // sound 12 (`:754`)
                 }
             }
             _ => {}
@@ -1095,10 +1124,10 @@ impl CaptureInterface {
         effects
     }
 
-    /// `UsingMap` (`CaptureInterface.cs:1493-1500`): CameraLock forces
+    /// `UsingMap` (`CaptureInterface.cs:1521-1528`): CameraLock forces
     /// true, else the selected mode's answer — EdgeSelection always true
-    /// (`:100-103`), DragBounds while an edge is caught (`:379-382`),
-    /// ChangeSettings while the pointer is in the panel (`:885-888`).
+    /// (`:92-95`), DragBounds while an edge is caught (`:374-377`),
+    /// ChangeSettings while the pointer is in the panel (`:895-898`).
     pub(crate) fn using_map(&self) -> bool {
         if self.camera_lock {
             return true;
@@ -1111,7 +1140,7 @@ impl CaptureInterface {
         }
     }
 
-    /// `Scrolling` (`CaptureInterface.cs:1510-1531`): the wheel cycles the
+    /// `Scrolling` (`CaptureInterface.cs:1538-1560`): the wheel cycles the
     /// three modes; returns whether the mode changed (the caller plays
     /// sound 12).
     pub(crate) fn scrolling(&mut self, scroll_wheel_delta: i32) -> bool {
@@ -1130,7 +1159,7 @@ impl CaptureInterface {
         self.selected_mode != selected
     }
 
-    /// `UpdateCameraCountdown` (`CaptureInterface.cs:1533-1556`): at frame
+    /// `UpdateCameraCountdown` (`CaptureInterface.cs:1562-1585`): at frame
     /// 4 the capture starts (returned as the settings to hand
     /// `CaptureManager.Capture`), the frame counts up while locked (clamped
     /// 0..5), the wait counter runs at frame 5 (clamped 60).
@@ -1155,7 +1184,7 @@ impl CaptureInterface {
         start
     }
 
-    /// `StartCamera` (`CaptureInterface.cs:1589-1596`): the
+    /// `StartCamera` (`CaptureInterface.cs:1618-1625`): the
     /// CameraSpaceEffects containment flag, sound 40 (returned), the
     /// settings park, the lock and the wait reset. `full_screen_area` is
     /// the caller's `FullScreenArea()` result.
@@ -1171,12 +1200,12 @@ impl CaptureInterface {
         "Camera" // SoundEngine.PlaySound(40) — the camera shutter cue
     }
 
-    /// `EndCamera` (`CaptureInterface.cs:1598-1601`).
+    /// `EndCamera` (`CaptureInterface.cs:1627-1630`).
     pub(crate) fn end_camera(&mut self) {
         self.camera_lock = false;
     }
 
-    /// `FullScreenArea` (`CaptureInterface.cs:1140-1159`): the camera's
+    /// `FullScreenArea` (`CaptureInterface.cs:1155-1174`): the camera's
     /// scaled view rect in tiles — ceil on the min corner, floor on the
     /// max, width/height the difference (no +1). The port passes the
     /// scaled position/size in (the App's camera + screen/zoom).
@@ -1191,7 +1220,7 @@ impl CaptureInterface {
         CaptureRect::new(min_x, min_y, max_x - min_x, max_y - min_y)
     }
 
-    /// `DrawCameraLock`'s math (`CaptureInterface.cs:1558-1587`): the
+    /// `DrawCameraLock`'s math (`CaptureInterface.cs:1587-1616`): the
     /// black-fade alpha (frame/5) and the progress readout's fade-in
     /// (`waiting - 60 + 5`, /5, only when > 0) + the clamped percent.
     /// Returns `(fade_alpha, Option<(percent_text, alpha)>)`.
@@ -1212,7 +1241,7 @@ impl CaptureInterface {
         if percent > 100.0 {
             percent = 100.0;
         }
-        // `num2.ToString("##")` (`CaptureInterface.cs:1578`) — rounds half
+        // `num2.ToString("##")` (`CaptureInterface.cs:1607`) — rounds half
         // away from zero, renders a 0 integer part as the empty string (so
         // a progress below 0.5 is just the trailing space) and passes NaN
         // through.
@@ -1228,7 +1257,7 @@ impl CaptureInterface {
     }
 
     /// The marked-area draw rect both selection modes share
-    /// (`ModeEdgeSelection.DrawMarkedArea`, `CaptureInterface.cs:133-176`;
+    /// (`ModeEdgeSelection.DrawMarkedArea`, `CaptureInterface.cs:133-175`;
     /// `ModeDragBounds.DrawMarkedArea`, `:574-634`): the tile span ×16,
     /// intersected with the screen, offset into screen space. Both rects go
     /// through `Main.ReverseGravitySupport` (`Main.cs:3378-3386`). `None`
@@ -1273,7 +1302,7 @@ impl CaptureInterface {
 
 impl CaptureRect {
     /// `Rectangle.Contains(Rectangle)` — full containment
-    /// (`StartCamera`'s CameraSpaceEffects gate, `:1591`).
+    /// (`StartCamera`'s CameraSpaceEffects gate, `:1620`).
     pub(crate) fn contains_rect(&self, other: &CaptureRect) -> bool {
         self.x <= other.x
             && self.y <= other.y

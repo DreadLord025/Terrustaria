@@ -1,8 +1,8 @@
 //! The tile-draw particle layer — `TileDrawing.DrawTiles_EmitParticles`
-//! (`TileDrawing.cs:6688-7547`) plus its private helpers
-//! `EmitLivingTreeLeaf`/`_Below`/`_Sideways` (`:7549-7592`),
-//! `EmitAlchemyHerbParticles` (`:9605-9655`) and `IsVisible`
-//! (`:1411-1432`). W4-d60, CODE-ONLY MODE (no compiler invoked; the
+//! (`TileDrawing.cs:6814-7694`) plus its private helpers
+//! `EmitLivingTreeLeaf`/`_Below`/`_Sideways` (`:7696-7739`),
+//! `EmitAlchemyHerbParticles` (`:9809-9859`) and `IsVisible`
+//! (`:1431-1452`). W4-d60, CODE-ONLY MODE (no compiler invoked; the
 //! witness tests below are written, not run).
 //!
 //! ## What this is
@@ -15,7 +15,7 @@
 //! emitters (42 case 51 / 93 case 45 / 100 case 45 / 34 case 51 / 372 —
 //! dust 242), torch smoke (4), herb bloom sparkles (83), ore/gem shine
 //! (the `Main.tileShine` chain) and the shimmer sparkle on lit solids.
-//! The call site is `DrawSingleTile` (`:965-968`): only when
+//! The call site is `DrawSingleTile` (`:974-977`): only when
 //! `_isActiveAndNotPaused` and (`!Lighting.UpdateEveryFrame` or the
 //! per-tile `FastRandom(TileFrameSeed).WithModifier(x, y).Next(4) == 0`
 //! quarter-roll) — the caller owns that gate; this module is the body.
@@ -34,12 +34,12 @@
 //!   nature-fly `NextFloat`/`Next(600)`/`Next(48)`, the rubble
 //!   `Next(1200)`/`Next(10)`/`Next(2)`, the shine `Next(tileShine)` and
 //!   shimmer `Next(500)`, the leaf `Next(2)`, the 711
-//!   `NextVector2Circular` pairs (`:6876-6877`), and the DISCARDED
-//!   `Next(2)` of type 646 (`:7256-7259` — a draw with no consumer).
+//!   `NextVector2Circular` pairs (`:7009-7010`), and the DISCARDED
+//!   `Next(2)` of type 646 (`:7399-7402` — a draw with no consumer).
 //! * `Main.rand` — the `Dust.NewDust`/`Gore.NewGore` pool internals
-//!   (`Dust.cs:75-256`, `Gore.cs:1286-1462`), `Player.RollLuck`
+//!   (`Dust.cs:76-262`, `Gore.cs:1360-1462`), `Player.RollLuck`
 //!   (`Luck.cs:5-16` rolls `Main.rand`, NOT `_rand`) and the 565
-//!   `NewGorePerfect` arguments (`:6778`).
+//!   `NewGorePerfect` arguments (`:6908`).
 //!
 //! [`draw_tiles_emit_particles`] takes both (`rand` = `_rand`,
 //! `main_rand` = `Main.rand`) and draws in C# order. TILE-DRAW-3 folded
@@ -51,9 +51,9 @@
 //! eligible draw — the below-spawn then the unconditional sideways
 //! `Next(2)`, with no `sway_enabled` gate on the roll.
 //!
-//! `WorldGen.genRand` appears only inside `KillTile_MakeTileDust`
-//! (`WorldGen.cs:67032` passim) — the rubble arm calls it from a
-//! `world.frame_rng` clone (the `render/tiles.rs` orb-pass mirror).
+//! `WorldGen.genRand` is `Main.rand` (`WorldGen.cs:4349`) and appears
+//! only inside `KillTile_MakeTileDust` (`WorldGen.cs:67670` passim) —
+//! the rubble arm draws it on the same `main_rand` stream.
 //!
 //! ## Deferred seams (dependency notes)
 //!
@@ -62,20 +62,21 @@
 //!   per-type colour table (`tr_core::dust_table`, S1-E-2 landed), so
 //!   the two lanes do not collide.
 //! * **d54 (dust-sites-world)** — `WorldGen.KillTile_MakeTileDust`
-//!   (`WorldGen.cs:66687-69169`) is a ~2000-line type table with its own
+//!   (`WorldGen.cs:67325-69925`) is a ~2600-line type table with its own
 //!   `Main.rand`/`genRand` draws; it is ported at
 //!   `tr_core::worldgen_dust_tile::kill_tile_make_tile_dust`. The rubble
 //!   gate (`TileDrawing.cs:7035-7085`) runs its `count` calls INLINE
 //!   (`:7071-7084`, before the `if (!flag) return` at `:7086`) with the
 //!   post-spawn `position.Y += 8` / `velocity *= 0.1` / (`small`)
-//!   `scale -= 0.3` writes; `Main.rand` is the `main_rand` parameter and
-//!   `WorldGen.genRand` is a `world.frame_rng` clone local to the gate.
+//!   `scale -= 0.3` writes; `Main.rand` and `WorldGen.genRand` are the
+//!   one `main_rand` stream (`genRand => Main.rand`, `WorldGen.cs:4349`)
+//!   via `kill_tile_make_tile_dust_shared`.
 //! * **d56/d57 (tile-draw animated / TE furniture)** —
-//!   `EmitLiquidDrops` (`:7594-7674`, the drip gores under stalactites)
-//!   is called from `CacheSpecialDraws` (`:693`), NOT from
+//!   `EmitLiquidDrops` (`:7741-7826`, the drip gores under stalactites)
+//!   is called from `Draw` (`:698`), NOT from
 //!   `DrawTiles_EmitParticles`; it rides the special-tile cache lane.
 //!   The danger-sense / spelunker / biome-sight dust arms
-//!   (`:911-962`) are `DrawSingleTile` prologue arms, also out of this
+//!   (`:905-971`) are `DrawSingleTile` prologue arms, also out of this
 //!   body's scope.
 //! * **ParticleOrchestrator** — unported; the four request sites
 //!   (PooFly 31, RainbowBoulder3 49, RainbowBoulder2 48, NatureFly 53,
@@ -87,32 +88,33 @@
 //!   tile takes the post-gate early return like the C#; the 19-row-48 /
 //!   541 / 631 arms force the flag on regardless.
 //! * **`Main.tileFrame[type]`** (the 452 balloon colour row) — the
-//!   animator is unported (`drawdata.rs` convention: 0 until then);
-//!   the caller passes the live row as `EmitCtx::tile_frame_anim`.
+//!   animator is live: `TileAnimator` steps `tileFrame[452]`/5/15 each
+//!   tick (`Main.cs:19357-19362`, `tr_core::drawdata_anim`), and the
+//!   caller passes the live row as `EmitCtx::tile_frame_anim`.
 //!
 //! ## Faithfulness notes
 //!
-//! * The 215 gate (`:6780`) draws `Next(3)` even when `frameY != 0`
+//! * The 215 gate (`:6912`) draws `Next(3)` even when `frameY != 0`
 //!   (the `frameY < 36 && Next(3) == 0 && frameY == 0` order) — kept.
-//! * The torch gate (`:7105`) draws `Next(40)` BEFORE the `frameX < 66`
-//!   test — kept; same for 93/100/34 (`:7128/:7171/:7260`).
-//! * The 592/406/452 arms are one `if/else-if` chain (`:6796-6847`),
-//!   and the 22→shimmer tail (`:7319-7546`) is one long else-if chain:
+//! * The torch gate (`:7239`) draws `Next(40)` BEFORE the `frameX < 66`
+//!   test — kept; same for 93/100/34 (`:7262/:7305/:7403`).
+//! * The 592/406/452 arms are one `if/else-if` chain (`:6928-6980`),
+//!   and the 22→shimmer tail (`:7462-7693`) is one long else-if chain:
 //!   a FAILED gate falls through to the later arms (a type-22 tile
 //!   whose `Next(400)` misses still rolls the shine `Next(1150)`).
 //!   Both chains are kept as chains.
-//! * The 71/72 paint gate (`:7362`) reads `tileCache.color() == 0`
+//! * The 71/72 paint gate (`:7505`) reads `tileCache.color() == 0`
 //!   BEFORE its `Next(500)` — kept.
-//! * The shine arm's `Next(tileShine)` (`:7429`) is drawn BEFORE the
+//! * The shine arm's `Next(tileShine)` (`:7572`) is drawn BEFORE the
 //!   frame-window `||` terms — kept; the light `<= 20` early return
-//!   (`:7415-7418`) precedes it.
-//! * `MathHelper.Clamp(frameY / 22, 0, 23)` (torch, `:7107`) is an
+//!   (`:7558-7561`) precedes it.
+//! * `MathHelper.Clamp(frameY / 22, 0, 23)` (torch, `:7241`) is an
 //!   INTEGER divide then a float clamp — `(frame_y / 22).clamp(0, 23)`.
 //! * The 139/497 arms read the RAW `tileCache.frameX/frameY`, not the
 //!   `GetTileDrawData`-resolved `tileFrameX/Y` the other arms use —
 //!   both are parameters here.
 //! * `Vector2` ctor arguments evaluate left to right (the 565 velocity
-//!   sum draws Circular-then-CircularEdge, `:6778`).
+//!   sum draws Circular-then-CircularEdge, `:6908`).
 //! * The leaf gores' `Frame.CurrentColumn = tile.color()` writes ride
 //!   the returned slot — the sentinel included (the C#
 //!   `NewGorePerfect(...).Frame` writes `Main.gore[600]` on a refusal).
@@ -137,9 +139,9 @@ pub trait EmitRand {
     fn next_max(&mut self, max: i32) -> i32;
     /// `Next(min, max)` — `[min, max)`.
     fn next_range(&mut self, min: i32, max: i32) -> i32;
-    /// `Utils.NextFloat` (`Utils.cs:1198-1201`).
+    /// `Utils.NextFloat` (`Utils.cs:1225-1228`).
     fn next_float(&mut self) -> f32;
-    /// `Utils.NextFloatDirection` (`Utils.cs:1203-1206`).
+    /// `Utils.NextFloatDirection` (`Utils.cs:1230-1233`).
     fn next_float_direction(&mut self) -> f32;
 }
 

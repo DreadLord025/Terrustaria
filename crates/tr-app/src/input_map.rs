@@ -678,13 +678,13 @@ mod tests {
     use super::*;
 
     /// The default table is the vanilla's own seed, in the vanilla's own
-    /// declaration order (`Main.cs:67163-67176`) — `cUp = "W"`, `cLeft = "A"`,
+    /// declaration order (`Main.cs:1979-2005`) — `cUp = "W"`, `cLeft = "A"`,
     /// `cDown = "S"`, `cRight = "D"`, and `cSmart` is **LeftControl** while
     /// `cTorch` is **LeftShift** (the port had them swapped).
     #[test]
     fn the_default_binds_are_the_c_sharp_seed() {
         let b = default_binds();
-        // The menuMode 27 row order (`Main.cs:50505-50520`): Up, Down, Left,
+        // The menuMode 27 row order (`Main.cs:51866-51870`): Up, Down, Left,
         // Right — so the table reads `W, S, A, D`.
         assert_eq!(b[0], "W");
         assert_eq!(b[1], "S");
@@ -695,11 +695,10 @@ mod tests {
         assert_eq!(b[Action::Down.index()], "S");
         assert_eq!(b[Action::Right.index()], "D");
         assert_eq!(b[Action::Jump.index()], "Space");
-        // F609 c0661 — `PlayerInput.Reset(Redigit, Keyboard)`
-        // (`PlayerInput.cs:2089-2126`) never adds "Throw"; the legacy
-        // `KeyStatus["Throw"] = { cThrowItem }` write only runs for config
-        // `currentValue <= 162` (`Main.cs:4838-4865`).
-        assert_eq!(b[Action::Throw.index()], "", "Throw is unbound by default");
+        // `cThrowItem = "T"` (`Main.cs:2171`; `ResetKeyBindings` :53916). The
+        // fresh-config legacy block binds `KeyStatus["Throw"] = { cThrowItem }`
+        // (`Main.cs:4838-4865`).
+        assert_eq!(b[Action::Throw.index()], "T", "cThrowItem defaults to T");
         assert_eq!(b[Action::QuickHeal.index()], "H");
         assert_eq!(b[Action::QuickMana.index()], "J");
         assert_eq!(b[Action::QuickBuff.index()], "B");
@@ -732,22 +731,24 @@ mod tests {
         }
     }
 
-    /// F609 c0661 — the 1.4.6.2 default keyboard profile (Redigit preset copied
-    /// into the active "Custom" profile) leaves `"Throw"` unbound
-    /// (`PlayerInput.cs:2089-2126`: no `KeyStatus["Throw"].Add`; only the
-    /// legacy `currentValue <= 162` block writes it from `cThrowItem`,
-    /// `Main.cs:4838-4865`). The port's gameplay default, its `Settings::default`
-    /// seed, and the Manage Controls preset table must all agree: T does not
-    /// throw, and the `Throw` row is empty in both sources.
+    /// The 1.4.6.2 default keyboard profile binds `"Throw"` to `T`:
+    /// `cThrowItem = "T"` (`Main.cs:2171`) and on a fresh config
+    /// `LastLaunchedVersion` is absent (currentValue stays 0 <= 162), so the
+    /// legacy `LoadSettings` block writes `KeyStatus["Throw"] = { cThrowItem }`
+    /// (`Main.cs:4838-4865`), even though `PlayerInput.Reset(Redigit, Keyboard)`
+    /// (`PlayerInput.cs:2089-2126`) has no `KeyStatus["Throw"].Add`. The port's
+    /// gameplay default, its `Settings::default` seed, and the menuMode 27 row
+    /// (`Main.cs:51868`, `:51880`) must all agree: T throws, and the `Throw`
+    /// row shows `T`.
     #[test]
-    fn c0661_throw_is_unbound_in_the_default_keyboard_profile() {
+    fn c0661_throw_binds_t_in_the_default_keyboard_profile() {
         let b = default_binds();
-        assert_eq!(b[Action::Throw.index()], "");
-        assert!(!is_bound(&b, Action::Throw, KeyCode::KeyT), "T does not throw");
-        assert_eq!(action_for(&b, KeyCode::KeyT), None, "T is not a gameplay row");
+        assert_eq!(b[Action::Throw.index()], "T");
+        assert!(is_bound(&b, Action::Throw, KeyCode::KeyT), "T throws");
+        assert_eq!(action_for(&b, KeyCode::KeyT), Some(Action::Throw), "T is the Throw row");
         // Settings::default seeds from this one table (`settings.rs`).
         let s = crate::settings::Settings::default();
-        assert_eq!(s.keybinds[Action::Throw.index()], "");
+        assert_eq!(s.keybinds[Action::Throw.index()], "T");
         // The Manage Controls preset table omits "Throw" as the C# preset does.
         use crate::input_profiles::{preset_adds, InputMode, PresetProfiles};
         for style in [

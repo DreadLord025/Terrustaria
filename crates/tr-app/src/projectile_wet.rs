@@ -1,13 +1,13 @@
-//! The generic `Projectile.Update` wet machine — `Projectile.cs:16786-17007`
+//! The generic `Projectile.Update` wet machine — `Projectile.cs:16796-17017`
 //! (W4-d53 batch 3, the batch-1 census's one real host-gap: the 8 entry/exit
-//! splash sites `:16851-16987`). Ported VERBATIM: the `wetCount` cooldown,
+//! splash sites `:16859-17005`). Ported VERBATIM: the `wetCount` cooldown,
 //! the lava/honey/shimmer flag latching, the `IsDestroyedByWater` kill, the
 //! FireArrow 2→1 transform, the type-34 lava dry-out, the type-80 sandgun
 //! arm, the entry/exit edge machine with the 155 carve-out, the dry-clear
 //! tail and the `wetCount--`. The g15 WorldItem precedent
 //! (`ItemDrop::wet_edges` / `SplashKind`) is the shape mirror; the projectile
 //! constants differ (10 dust per arm, the ENTRY arm sets NO cooldown —
-//! `:16843-16915` — only the EXIT arm sets `wetCount = 10`, `:16926`).
+//! `:16851-16925` — only the EXIT arm sets `wetCount = 10`, `:16936`).
 //!
 //! The splash DUST rides the queue→drain contract: the edge parks
 //! `wants_wet_splash = Some((entry, kind))` on the slot (the `wants_sound`
@@ -18,12 +18,12 @@
 //! other arm the int overload's DEFAULT style 1 (`SoundEngine.cs:102`).
 //! The shimmer loops play TEN times in C# (`:16859-16882` entry /
 //! `:16941-16964` exit: the `PlaySound(19, ..., 4|5)` sits INSIDE the
-//! 10-dust loop), so the dispatch (`projectile.rs:40984-40998`) queues TEN
+//! 10-dust loop), so the dispatch (the `wet_block` splice in `projectile.rs`) queues TEN
 //! plays for a shimmer edge and one for every other liquid family.
 //!
-//! Probes: `Collision.LavaCollision` (`Collision.cs:1653-1684`, the FULL
+//! Probes: `Collision.LavaCollision` (`Collision.cs:1657-1689`, the FULL
 //! box) → `crate::player::lava_collision`; `Collision.WetCollision`
-//! (`Collision.cs:1572-1651`, the inset probe + the `Collision.honey`/
+//! (`Collision.cs:1575-1655`, the inset probe + the `Collision.honey`/
 //! `shimmer` out-params + the sloped-tile arm, FIRST overlapping cell wins)
 //! → `crate::npc_ai_slime::wet_collision`. Both are the existing verbatim
 //! ports (the house keep-one rule). The C# `Utils.Clamp(v, 0, maxTilesY-40)`
@@ -32,43 +32,45 @@
 //! slime probe (whose `.clamp(0, h-40)` would panic) with the same dry fold.
 //!
 //! Folds / cited skips (each at its site):
-//! * The `try/catch` (`:16794-16815`) — the port's probes are infallible
+//! * The `try/catch` (`:16804-16825`) — the port's probes are infallible
 //!   (the tile grid is bounds-checked); the catch's `active = false` arm is
 //!   unreachable, dropped.
-//! * `Shimmer()` (`:17009-17012`) — SUPERSEDED (W4-d53 FINAL): g2's STAGED
+//! * `Shimmer()` (`:17019-17022`) — SUPERSEDED (W4-d53 FINAL): g2's STAGED
 //!   helper (`63a6db269`, `Projectile::shimmer`) is now ACTIVATED — the
-//!   dispatch runs the `:17011` caller-gate right after this machine (the
+//!   dispatch runs the `:17021` caller-gate right after this machine (the
 //!   authoritative `shimmer_wet` writer), the g2d-active probe found no
 //!   pushed activation branch so the wiring lands here. The item-side
 //!   shimmer transforms stay e19/f47's lane.
-//! * `HandleMovement(wetVelocity)`'s wet velocity scaling (`:17612-17655`:
+//! * `HandleMovement(wetVelocity)`'s wet velocity scaling (`:17626-17669`:
 //!   ×0.5 water / ×0.25 honey / ×0.375 shimmer) — the movement lane, outside
 //!   the window; the port's arms integrate movement inside the AI dispatch
-//!   (the `kill_step`-in-arm convention), and the pool dispatch runs the wet
-//!   block BEFORE this sub-step's AI/move (`projectile.rs:40956-41011`, the
-//!   C# order AI -> wet machine -> Shimmer -> oldPosition -> HandleMovement
-//!   folded to wet -> Shimmer -> AI/move): the splash box reads the pre-AI
-//!   position (a one-tick lead in the other direction, the recorded
+//!   (the `kill_step`-in-arm convention). F044 c1724 landed the C# order:
+//!   `AI()` (`:16785`) → the wet machine (`:16796-17018`) → `Shimmer()`
+//!   (`:17019-17022`) → `oldPosition` (`:17023`) → `HandleMovement`
+//!   (`:17025`), the wet block running right after the AI dispatch in
+//!   `projectile.rs`. The `wetVelocity` it passes on is the `:16775` pre-AI
+//!   capture (`Projectile::wet_capture`, stamped by the pool sub-step loop);
+//!   the wet machine's splash box still reads the pre-AI position (a
 //!   queue→drain deviation family, ANALYSIS). W4-d53 FINAL census: the
 //!   item-side wetVelocity blend landed (e19 `a849b310d`/`939e45dc8`, f47
 //!   `8d11597b4` — WorldItem's ApplyMovement); the PROJECTILE side is
 //!   PORTED for the flail (`flail_wet_factor`, S1-P-i07) and the d3 boulder
 //!   family (`boulder_movement`'s wet arm, `2d01693ca`).
 //!   W4-d53 RETIRE refine (ANALYSIS "The wetVelocity R-seed refine"): the
-//!   factor block is gated INSIDE `if (tileCollide)` (`:17476`) → the `:17590`
-//!   gate → `else if (base.wet)` (`:17612`), so the FREE move (`tileCollide =
-//!   false`) NEVER drags — `UpdatePosition` (`:20439-20446`) integrates the
-//!   un-scaled `:16765` capture while wet. The port's `kill_step` free-move
-//!   branch (`pos += vel`) is therefore ALREADY faithful for the ~42 free-move
-//!   sites (the capture-lag deviation aside); the REAL gap is the tile-collision
+//!   factor block is gated INSIDE `if (tileCollide)` (`:17490`) → the `:17604`
+//!   gate → `else if (base.wet)` (`:17626`), so the FREE move (`tileCollide =
+//!   false`) NEVER drags — `UpdatePosition` (`:20460-20467`) integrates the
+//!   un-scaled `:16775` pre-AI capture while wet. The port's [`wet_velocity`]
+//!   free-move arm (`!tileCollide`) returns that stamped capture; the REAL
+//!   gap is the tile-collision
 //!   path's blocked/bounce integrate, which the port's `kill_step` blocked
 //!   branch approximates as kill-on-contact. [`wet_factor`] below is the ONE
 //!   shared factor pick that path adopts (keep-one with the d3 boulder inline).
 //!   W4-d53 S1-P-i57 (R-244-1) ACTIVATED: [`wet_velocity`] is the integrate-swap
-//!   helper — the `:17612-17655` factor + blocked-axis restore on the
-//!   full-velocity `TileCollision` result, gated by [`update_position_skips`]
-//!   (the `:20456` skip list) + the `:17476` free-move gate + the `:17590` latch
-//!   / aiStyle-10 exemptions. [`wet_velocity`] is PURE (returns the
+//!   helper — the `:17626-17669` factor + blocked-axis restore on the
+//!   full-velocity `TileCollision` result, with the `:20456` skip list
+//!   (UpdatePosition only — `HandleMovement`'s wet arm still runs) + the `:17490`
+//!   free-move gate + the `:17604` latch / aiStyle-10 exemptions. [`wet_velocity`] is PURE (returns the
 //!   displacement, no slot writes, no draws - RNG-neutral physics, not stream)
 //!   and kept for the existing call sites; the a06-x109-5 write-back twin
 //!   [`wet_velocity_mut`] takes `&mut Projectile` and also stores the
@@ -84,8 +86,8 @@
 //! * The two pre-AI wet substitutes stay as documented read-lag feeds: the
 //!   bobber's head `probe_wet` (the i35 one-tick-lag deviation) and the
 //!   aiStyle-16 dispatch's centre-cell `wet` write (the i16 stand-in). This
-//!   machine is the authoritative writer at the dispatch's pre-AI/pre-move
-//!   slot (projectile.rs:40956-41012); the substitutes feed only their arms'
+//!   machine is the authoritative writer right after the AI dispatch (the
+//!   `wet_block` splice in `projectile.rs`); the substitutes feed only their arms'
 //!   pre-AI reads, the lagged state the C# AI reads (the previous tick's
 //!   wet block).
 
@@ -93,9 +95,9 @@ use crate::projectile::Projectile;
 use tr_core::world::World;
 
 /// The liquid drag factor the generic `HandleMovement` wet arm applies to the
-/// velocity before `UpdatePosition` integrates it (`Projectile.cs:17612-17655`):
-/// shimmer ×0.375 (`:17618`), honey ×0.25 (`:17632`), else (water/lava) ×0.5
-/// (`:17646`). `None` when dry — the C# `else if (base.wet)` gate (`:17612`)
+/// velocity before `UpdatePosition` integrates it (`Projectile.cs:17626-17669`):
+/// shimmer ×0.375 (`:17632`), honey ×0.25 (`:17646`), else (water/lava) ×0.5
+/// (`:17660`). `None` when dry — the C# `else if (base.wet)` gate (`:17626`)
 /// never runs the factor on a dry slot. The factor pick reads the slot's wet
 /// flags (the batch-4 machine's authoritative writes), NOT a fresh world probe
 /// — the C# reads `base.shimmerWet`/`base.honeyWet`/`base.wet` the same way.
@@ -120,11 +122,11 @@ pub(crate) fn wet_factor(p: &Projectile) -> Option<f32> {
     })
 }
 
-/// `HandleMovement`'s wet drag (`Projectile.cs:17612-17655`) given the
+/// `HandleMovement`'s wet drag (`Projectile.cs:17626-17669`) given the
 /// FULL-velocity `TileCollision` result: scale the post-collision velocity by
 /// the liquid factor, then restore each CHANGED axis to its full
-/// post-collision value (the blocked-axis restore — `:17619-17626` shimmer /
-/// `:17633-17640` honey / `:17647-17654` water, the three byte-identical
+/// post-collision value (the blocked-axis restore — `:17633-17640` shimmer /
+/// `:17647-17654` honey / `:17661-17668` water, the three byte-identical
 /// arms). `before` is the C# `vector2/3/4` — the PRE-collision velocity;
 /// `post` the resolved `base.velocity`. RNG-neutral: no draws.
 fn wet_drag(post: glam::Vec2, before: glam::Vec2, f: f32) -> glam::Vec2 {
@@ -147,7 +149,7 @@ fn correct_slope_collision(kind: u16) -> bool {
     crate::projectile::proj_pet(kind) || matches!(kind, 1098 | 1105 | 1123)
 }
 
-/// `ProjectileID.Sets.IsAPhaseblade` (`ProjectileID.cs:33`) — the 15
+/// `ProjectileID.Sets.IsAPhaseblade` (`ProjectileID.cs:33`) — the 19
 /// phaseblade/phaser kinds (`projectile.rs::is_a_phaseblade`'s set).
 fn is_phaseblade(kind: u16) -> bool {
     matches!(kind, 1059..=1072 | 1074 | 1075 | 1076 | 1101 | 1102)
@@ -347,7 +349,7 @@ fn handle_movement_flag6(p: &Projectile, style: u8) -> bool {
         }
         759 => flag6 = true,
         1020 => {
-            // `:17590-17594` — `WrapAngle(rotation) >= PI/2 || < -PI/2`.
+            // `:17590-17595` — `WrapAngle(rotation) >= PI/2 || < -PI/2`.
             let num = crate::projectile::wrap_angle(p.rot);
             flag6 = num >= std::f32::consts::FRAC_PI_2 || num < -std::f32::consts::FRAC_PI_2;
         }

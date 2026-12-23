@@ -7218,7 +7218,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:85813-85828` вЂ” the bat family's per-kind gores: 51в†’83,
+    /// `NPC.cs:86944-86973` вЂ” the bat family's per-kind gores: 51в†’83,
     /// 93в†’107, 150в†’164/165, 152в†’175/176/176, all at position scale 1f.
     #[test]
     fn w4_f5d_the_bat_family_deaths_spawn_the_kind_gores() {
@@ -7247,7 +7247,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:85807-85828` вЂ” the bat deaths draw the 15x6 dust census
+    /// `NPC.cs:86930-86974` вЂ” the bat deaths draw the 15x6 dust census
     /// then only their gores' two kicks each; the twin replay pins the
     /// stream for every live sub-branch.
     #[test]
@@ -7272,7 +7272,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:85832-85839` вЂ” the bat tail: 226 Flying Snake
+    /// `NPC.cs:86963-86973` вЂ” the bat tail: 226 Flying Snake
     /// 317/318/318/319, the 49 Cave Bat fallthrough 82.
     #[test]
     fn w4_f5d_the_bat_tail_spawns_the_snake_and_cave_gores() {
@@ -7303,7 +7303,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:85856-85858` вЂ” the Owl/Owl Mimic death: 1164/1164/1165
+    /// `NPC.cs:86989-86991` вЂ” the Owl/Owl Mimic death: 1164/1164/1165
     /// after the 15x dust-5 burst; both kinds share the row.
     #[test]
     fn w4_f5d_the_owl_deaths_spawn_the_triple() {
@@ -7329,7 +7329,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:85874-85877` вЂ” the Gnome death: the count drops to 10 dust
+    /// `NPC.cs:87007-87010` вЂ” the Gnome death: the count drops to 10 dust
     /// (not 15), then 1190/1191/1192/1193.
     #[test]
     fn w4_f5d_the_gnome_death_drops_the_dust_count_to_ten() {
@@ -7353,7 +7353,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the gnome death mirrors the C# draws");
     }
 
-    /// `NPC.cs:85893-85896` вЂ” the Dandelion death: 10x dust-3 (the leaf
+    /// `NPC.cs:87026-87029` вЂ” the Dandelion death: 10x dust-3 (the leaf
     /// puff, NOT dust-5), then 1205/1206/1206/1207.
     #[test]
     fn w4_f5d_the_dandelion_death_puffs_dust_three() {
@@ -7378,7 +7378,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the dandelion death mirrors the C# draws");
     }
 
-    /// `NPC.cs:85918-85919` вЂ” the Gem Bunny pair: per-variant offset
+    /// `NPC.cs:87031-87053` вЂ” the Gem Bunny pair: per-variant offset
     /// (type-646)*2, the 652 variant's dust type is 138 (not 92).
     #[test]
     fn w4_f5d_the_gem_bunny_deaths_pick_the_variant_pair() {
@@ -7409,7 +7409,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:85940` вЂ” the Gem Squirrel single gore: 1227+(type-639),
+    /// `NPC.cs:87054-87074` вЂ” the Gem Squirrel single gore: 1227+(type-639),
     /// the 645 variant's dust type is 138.
     #[test]
     fn w4_f5d_the_gem_squirrel_deaths_spawn_one_gore() {
@@ -7434,7 +7434,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:85958-85969` вЂ” the critter arm's first branch: 46/337 в†’
+    /// `NPC.cs:87089-87104` вЂ” the critter arm's first branch: 46/337 в†’
     /// 76/77; the 303 Bunny adds the 10x dust-193 burst AFTER the gores
     /// (the stream order: 10 dust-5, 2 gores' kicks, 10 dust-193); the
     /// 540 adds the extra gore 926.
@@ -7483,7 +7483,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:85974-85976` вЂ” the 67 Goldfish branch: 95/95/96 after the
+    /// `NPC.cs:87105-87109` вЂ” the 67 Goldfish branch: 95/95/96 after the
     /// 10x dust-5 burst.
     #[test]
     fn w4_f5d_the_goldfish_branch_spawns_the_triple() {
@@ -7507,7 +7507,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the goldfish branch mirrors the C# draws");
     }
 
-    /// `NPC.cs:85980-86000` вЂ” the critter singles/pairs: 55/230 в†’ 553/554,
+    /// `NPC.cs:87111-87133` вЂ” the critter singles/pairs: 55/230 в†’ 553/554,
     /// 615 в†’ 1198/1199/1200/1200, 74 в†’ 100, 297 в†’ 431, 298 в†’ 432; all
     /// after the shared 10x dust-5 burst, draw census pinned per kind.
     #[test]
@@ -7545,7 +7545,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:86004-86018` вЂ” the macaw/toucan triples: head at position,
+    /// `NPC.cs:87135-87152` вЂ” the macaw/toucan triples: head at position,
     /// the wing pair at Center В±(4,0); Center = pos + size/2.
     #[test]
     fn w4_f5d_the_macaw_triples_anchor_the_wings_at_center() {
@@ -7575,7 +7575,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:86022-86046` вЂ” the cockatiel triples (674в†’1284+1285x2,
+    /// `NPC.cs:87153-87180` вЂ” the cockatiel triples (674в†’1284+1285x2,
     /// 675в†’1286+1287x2) and the critter singles (299в†’433, 538в†’897,
     /// 300в†’434, 610в†’1163); the draw census pinned per kind.
     #[test]
@@ -7617,7 +7617,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:86050-86075` вЂ” the water critters: 626 Seahorse 1197,
+    /// `NPC.cs:87181-87209` вЂ” the water critters: 626 Seahorse 1197,
     /// 102 Angler Fish 116, 224 Flying Fish 312/313, 616 Turtle
     /// 1166/1167/1168/1168; the draw census pinned per kind.
     #[test]
@@ -7653,7 +7653,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:86061-86068` вЂ” the 587 Eyeball Flying Fish: the extra 50x
+    /// `NPC.cs:87194-87202` вЂ” the 587 Eyeball Flying Fish: the extra 50x
     /// dust-5 burst runs BETWEEN the shared 10x burst and the two gores
     /// (the stream order: 10 dust, 50 dust, 2 gores' kicks).
     #[test]
@@ -7680,7 +7680,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the eyeball fish mirrors the C# draws");
     }
 
-    /// `NPC.cs:86079-86089` вЂ” the turtle quartets: 617 Jungle Turtle
+    /// `NPC.cs:87210-87223` вЂ” the turtle quartets: 617 Jungle Turtle
     /// 1169/1170/1171/1171, 625 Sea Turtle 1194/1195/1196/1196; the 614/627
     /// kinds have NO gore sub-branch (dust burst only).
     #[test]
@@ -7716,7 +7716,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:86108-86119` вЂ” the penguin/frog pairs: 148в†’160/161,
+    /// `NPC.cs:87239-87253` вЂ” the penguin/frog pairs: 148в†’160/161,
     /// 149в†’162/163, 168в†’215/216, after the 10x dust-5 burst.
     #[test]
     fn w4_f5d_the_penguin_frog_pairs_spawn_the_kind_gores() {
@@ -7742,7 +7742,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:86123-86125` вЂ” the 470 Crimson Penguin triple: 673/672/674
+    /// `NPC.cs:87254-87259` вЂ” the 470 Crimson Penguin triple: 673/672/674
     /// (NOT a ladder вЂ” 673 precedes 672).
     #[test]
     fn w4_f5d_the_crimson_penguin_triple_is_not_a_ladder() {
@@ -7766,7 +7766,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the crimson penguin mirrors the C# draws");
     }
 
-    /// `NPC.cs:86142-86143`/`:86187-86188` вЂ” the 361 Frog pair 551/552 and
+    /// `NPC.cs:87275-87276`/`:87322-87323` вЂ” the 361 Frog pair 551/552 and
     /// the 607 Pupfish pair 1152/1153, both after the 10x dust-5 burst.
     #[test]
     fn w4_f5d_the_frog_and_pupfish_pairs_spawn_the_kind_gores() {
@@ -7792,7 +7792,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:86204-86214` вЂ” the Pufferfish split: ai[2]==1 puffs
+    /// `NPC.cs:87339-87350` вЂ” the Pufferfish split: ai[2]==1 puffs
     /// 1388/1388/1389/1390, else the deflated pair 1386/1387; the draw
     /// census pinned for both branches.
     #[test]
@@ -7824,7 +7824,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:86233-86235` вЂ” the 366 Black Scorpion triple 561/562/563
+    /// `NPC.cs:87366-87371` вЂ” the 366 Black Scorpion triple 561/562/563
     /// after the 10x dust-203 burst (the golden dust, NOT 5).
     #[test]
     fn w4_f5d_the_black_scorpion_puffs_golden_dust() {
@@ -7849,7 +7849,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the black scorpion mirrors the C# draws");
     }
 
-    /// `NPC.cs:86239-86241` вЂ” the 367 Scorpion triple 564/565/566, same
+    /// `NPC.cs:87372-87377` вЂ” the 367 Scorpion triple 564/565/566, same
     /// dust-203 census.
     #[test]
     fn w4_f5d_the_scorpion_tail_spawns_the_second_triple() {
@@ -7872,7 +7872,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the scorpion tail mirrors the C# draws");
     }
 
-    /// `NPC.cs:86260-86268` вЂ” the duck pair split: 362/363 в†’ 555/556/557,
+    /// `NPC.cs:87393-87404` вЂ” the duck pair split: 362/363 в†’ 555/556/557,
     /// 364/365 white в†’ 558/559/560; the draw census pinned per kind.
     #[test]
     fn w4_f5d_the_duck_deaths_split_on_the_white_pair() {

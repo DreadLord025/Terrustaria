@@ -90,6 +90,12 @@ pub(crate) struct PlayerAssets {
     /// `TextureAssets.Extra[278]` (`Images/Extra_278`): the second legs-60
     /// sprite (`PlayerDrawLayers.cs:1549-1555`, `:1473-1477`).
     pub(crate) extra_278: Option<BgTex>,
+    /// `TextureAssets.Extra[38]` (`Images/Extra_38`): the Ghost Wings (28)
+    /// second overlay (`PlayerDrawLayers.cs:719-722`).
+    pub(crate) extra_38: Option<BgTex>,
+    /// `TextureAssets.Flames[8]` (`Images/Flame_8`): the style-23 wing overlay
+    /// (`PlayerDrawLayers.cs:1010-1017`).
+    pub(crate) flame_8: Option<BgTex>,
     /// `TextureAssets.Extra[105]` (`Images/Extra_105`): the Floating Tube
     /// overlay's two 40x56 cells (`PlayerDrawLayers.cs:1273-1279`,
     /// `:2037-2043`).
@@ -217,6 +223,8 @@ impl Default for PlayerAssets {
             player_glow: Vec::new(),
             extra_73: None,
             extra_278: None,
+            extra_38: None,
+            flame_8: None,
             extra_105: None,
             extra_277: None,
             extra_275: None,
@@ -341,6 +349,8 @@ pub(crate) fn make_player_assets(atlas: &Atlas) -> PlayerAssets {
             .collect(),
         extra_73: sky_tex(atlas, "Extra_73", None),
         extra_278: sky_tex(atlas, "Extra_278", None),
+        extra_38: sky_tex(atlas, "Extra_38", None),
+        flame_8: sky_tex(atlas, "Flame_8", None),
         extra_105: sky_tex(atlas, "Extra_105", None),
         extra_277: sky_tex(atlas, "Extra_277", None),
         extra_275: sky_tex(atlas, "Extra_275", None),

@@ -88,6 +88,35 @@ pub struct NpcBuffFlags {
     accelerate_poisons: bool,
     /// buff 137 `drippingSlime` (`NPC.cs:93311-93314`).
     dripping_slime: bool,
+    /// buff 25 `Tipsy` (`NPC.cs:93247-93250`).
+    pub tipsy: bool,
+    /// buff 31 `Confused` (`NPC.cs:93291-93294`) — latched on [`crate::npc::Npc::confused`].
+    pub confused: bool,
+    /// buff 36 `BrokenArmor` (`NPC.cs:93287-93290`).
+    pub broken_armor: bool,
+    /// buff 69 `Ichor` (`NPC.cs:93283-93286`).
+    pub ichor: bool,
+    /// buff 72 `Midas` (`NPC.cs:93279-93282`).
+    pub midas: bool,
+    /// buff 103 `Wet` (`NPC.cs:93307-93310`) — arms the
+    /// `TryRemovingWaterPerishableEffects(false)` tail (`:93407-93410`).
+    pub dripping: bool,
+    /// buff 119 `LoveStruck` (`NPC.cs:93319-93322`).
+    pub love_struck: bool,
+    /// buff 120 `Stinky` (`NPC.cs:93323-93326`).
+    pub stinky: bool,
+    /// buff 165 `DryadWard` (`NPC.cs:93335-93338`).
+    pub dryad_ward: bool,
+    /// buff 203 `BetsysCurse` (`NPC.cs:93363-93366`).
+    pub betsys_curse: bool,
+    /// buff 310 `markedByScytheWhip` (`NPC.cs:93371-93374`).
+    pub marked_by_scythe_whip: bool,
+    /// buff 320 `drippingSparkleSlime` (`NPC.cs:93315-93318`).
+    pub dripping_sparkle_slime: bool,
+    /// buff 399 `blueLightning` (`NPC.cs:93379-93382`).
+    pub blue_lightning: bool,
+    /// buff 400 `redLightning` (`NPC.cs:93383-93386`).
+    pub red_lightning: bool,
     /// buff 353 `Shimmering` (`NPC.cs:93395-93405`) - the immune-353 branch
     /// DELETES the buff mid-scan instead of setting this flag (verbatim
     /// `DelBuff(i)`, the shift-left skips the shifted-in slot this tick).
@@ -1099,18 +1128,9 @@ fn shimmer_immune(cs_id: u16) -> bool {
 /// `:10034`/`:10042`): DungeonGuardian 68, BlazingWheel 72, MartianSaucer 392,
 /// CultistBossClone 440, FlyingDutchman 491, DD2LanePortal 549, the fairy
 /// critters 583/584/585, the bound town slimes 686/687. The saucer, the
-/// pirate ship and the Dungeon Guardian (W4-d34) are on the ported roster —
-/// the whip tag gate
+/// pirate ship, the lane portal, the Dungeon Guardian and the three fairy
+/// critters are on the ported roster — the whip tag gate
 /// (`WhipTagEffect.CanApplyTagToNPC`) reads this.
-    // MERGE-SIDE (367 s1): the union keeps d34's DungeonGuardian row and
-    // W4-g4/d22's BlazingWheel + DD2LanePortal rows; d42's fairy critters
-    // 583-585 drop with the d33-owned dups (d33 re-adds their
-    // `ImmuneToWhips` rows at the small-lanes splice, `NPCID.cs:9420+`).
-/// pirate ship and (W4-d33 wiring) the three fairy critters are on the
-/// ported roster — the whip tag gate
-/// (`WhipTagEffect.CanApplyTagToNPC`) reads this.
-/// pirate ship and the lane portal (W4-d41) are on the ported roster — the
-/// whip tag gate (`WhipTagEffect.CanApplyTagToNPC`) reads this.
 pub fn whip_immune(kind: NpcKind) -> bool {
     // W4-d43: the bound town slimes (686/687) carry `ImmuneToWhips = true`
     // (`NPCID.cs:10029-10043`).
@@ -1505,14 +1525,16 @@ impl NpcBuffs {
 
     /// `UpdateNPC_BuffSetFlags` (`NPC.cs:93227-93411`): per non-empty slot
     /// with time left — decrement `buffTime`, then map the id to its flag
-    /// (the port maps only the ids with ported effects; tipsy 25, midas 72,
-    /// ichor 69, confused 31 and the scythe-whip mark 310 have none yet). The
+    /// (the full C# 93247-93405 id→flag table, including tipsy 25, midas 72,
+    /// ichor 69, confused 31, brokenArmor 36, dripping 103, loveStruck 119,
+    /// stinky 120, dryadWard 165, betsysCurse 203, markedByScytheWhip 310,
+    /// drippingSparkleSlime 320, blue/redLightning 399/400). The
     /// vampire-slime `buffTime = 60` clamps (buffs 24/44 when `type == 1 &&
     /// ai[1] == 9`, `NPC.cs:93273-93276`/`:93301-93304`) read the
     /// [`NpcBuffContext`] snapshot; the port's spawner writes that `ai[1]`
     /// under vampirism (`npc_ai_slime.rs:626-632`). The `dripping` tail
-    /// (`TryRemovingWaterPerishableEffects`, `:93407-93410`) needs the
-    /// unported NPC Wet source.
+    /// (`TryRemovingWaterPerishableEffects(false)`, `:93407-93410`,
+    /// `:94560-94584`) strips 24/323 and 120 after the slot loop.
     fn set_flags_tick(&mut self, ctx: &NpcBuffContext) -> NpcBuffFlags {
         let mut flags = NpcBuffFlags::default();
         for i in 0..NPC_MAX_BUFFS {
@@ -1526,11 +1548,25 @@ impl NpcBuffs {
             self.buff_time[i] -= 1; // NPC.cs:93239-93242
             match t {
                 20 => flags.poisoned = true,
+                25 => flags.tipsy = true,
+                31 => flags.confused = true, // NPC.cs:93291-93294
                 30 => flags.bleeding = true,
                 375 => flags.hemorrhage = true,
                 70 => flags.venom = true,
                 395 => flags.potent_acid = true,
                 397 => flags.chlorophyte_spore = true,
+                36 => flags.broken_armor = true,
+                69 => flags.ichor = true,
+                72 => flags.midas = true,
+                103 => flags.dripping = true,
+                119 => flags.love_struck = true,
+                120 => flags.stinky = true,
+                165 => flags.dryad_ward = true,
+                203 => flags.betsys_curse = true,
+                310 => flags.marked_by_scythe_whip = true,
+                320 => flags.dripping_sparkle_slime = true,
+                399 => flags.blue_lightning = true,
+                400 => flags.red_lightning = true,
                 24 => {
                     if ctx.is_vampire_slime() {
                         self.buff_time[i] = 60; // NPC.cs:93273-93276
@@ -1584,6 +1620,12 @@ impl NpcBuffs {
                 151 => flags.soul_drain = true,
                 _ => {}
             }
+        }
+        if flags.dripping && (flags.on_fire || flags.on_fire3 || flags.stinky) {
+            // `NPC.cs:93407-93410`: `if (dripping) TryRemovingWaterPerishableEffects(isInLava: false)`
+            // (`:94560-94584`): strips 24/323 (not in lava) and 120 (stinky).
+            let net_mode = self.net_mode as i32;
+            crate::ambient_sound::try_removing_water_perishable_effects(self, false, net_mode);
         }
         flags
     }

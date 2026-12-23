@@ -26,8 +26,9 @@
 //! W4-f3 scope (third batch, `Player.cs:21770-28134`): the `DoubleJumpVisuals`
 //! per-tick trail (`:22057-22186`), the petrify-transition burst (`:25406-25413`)
 //! and the `CheckDrowning` bubble (`:23454-23487`). The `Gore.NewGore` body of
-//! the Sandstorm visual arm (`:22087`) is the gore lane's (W4-d55); its RNG
-//! argument draws are replayed here like the other gore siblings.
+//! the Sandstorm visual arm (`:22087`) is spawned in `dj_sandstorm` through
+//! `GorePool::new_gore` (a08-pd02-1); its RNG argument draws are replayed here
+//! like the other gore siblings.
 
 use crate::app::App;
 use crate::player::{DashDust, DoubleJumpDust, ExtraJump, FastRunArm, FastRunDust, FloorDust, JumpDust, SplashArm, SplashDust, StonedDust, VortexStealthDust, WallDust, WingGlideDust};
@@ -1370,8 +1371,10 @@ pub(crate) fn drain_floor_dust(app: &mut App, b: FloorDust) {
 /// the dust by the 34/51/9/29/6/5/4 arms (`:27251`, `:27266`, `:27288`, `:27301`,
 /// `:27318`, `:27332`, `:27365`); the 10/26/37 arms leave the `Dust.NewDust`
 /// default `false`. The `cWings` shader is a dropped field.
-/// The wings-4 arm's `wingFrame` machine + `Item13` cadence (`:27335-27377`) are
-/// cited seams (the port's `WingFrame` owns the frame machine).
+/// The wings-4 arm's `wingFrame` machine (`:27335-27377`) runs in the tick
+/// (`wing_glide_frames`); its `Item13` cue is queued on `pending_rocket_sound`
+/// and played by the world-sim drain BEFORE this drain (c13841) so its case-2
+/// pitch draw precedes the `Next(2)`/`Dust.NewDust` draws.
 pub(crate) fn drain_wing_glide(app: &mut App, b: WingGlideDust) {
     // `:27226`: wings 10 — `Next(3) == 0`, one type-76 puff.
     if b.wings == 10 && glide_draw(app, 3) == 0 {
@@ -1423,8 +1426,10 @@ pub(crate) fn drain_wing_glide(app: &mut App, b: WingGlideDust) {
         d.velocity *= 0.3;
         d.no_light_emittance = b.no_light_emittance;
     }
-    // `:27335`: wings 4 — the rocket-boots glide puff (the wingFrame machine +
-    // Item13 cadence are cited seams). The `Next(2)` position pick draws always.
+    // `:27335`: wings 4 — the rocket-boots glide puff (the tick queued the
+    // `rocketDelay2` Item13 cue on `pending_rocket_sound`; the world-sim drain
+    // plays it BEFORE this drain — c13841). The `Next(2)` position pick draws
+    // always.
     if b.wings == 4 {
         let mut x3 = b.x + int_half(b.width) + 16.0;
         if b.facing > 0 {
@@ -2049,13 +2054,21 @@ mod tests {
 
     /// `DelegateMethods.cs:151-189` — the Bat/Pixie delegate: even iterations
     /// deactivate (no draws), odd ones re-roll the hitbox position (two
-    /// NextFloat draws) and shrink ×0.75.
+    /// NextFloat draws) and shrink ×0.75. The live `PlayerSize` delegates
+    /// (`:165-175`: Bat 20×18, Pixie 8×14) make `height/42` 0, so the
+    /// `NewDust` height box clamps to 5 (`Next(1)`) and the width box is
+    /// `Next(16)` (Bat) / `Next(4)` (Pixie); the fractional fixture pins the
+    /// `Entity.Hitbox` origin truncation (`(int)position.X/Y`).
     #[test]
     fn w4_d51_the_bat_delegate_halves_the_trail() {
-        for mount in [56, 61] {
+        for (mount, w, h) in [(56, 20.0f32, 18.0f32), (61, 8.0, 14.0)] {
             let mut app = rig(0x5EED);
             let mut b = dash_burst(1, true);
             b.mount = mount;
+            b.width = w;
+            b.height = h;
+            b.x = 300.75;
+            b.y = 600.25;
             drain_dash_dust(&mut app, b);
             let slots = live(&app);
             assert_eq!(slots.len(), 1, "the even puff deactivates");
@@ -2071,16 +2084,17 @@ mod tests {
             let _ = rng.next_max(20);
             // Puff 1: six default + scale roll + the two hitbox floats.
             let d = slots[0];
-            let _ = rng.next_max(16);
-            let _ = rng.next_max(4);
+            let _ = rng.next_max((b.width as i32).max(5) - 4);
+            let _ = rng.next_max(5 - 4); // the height box clamps to 5 → Next(1)
             let vx = rng.next_range(-20, 21) as f32 * 0.1;
             let vyy = rng.next_range(-20, 21) as f32 * 0.1;
             let _ = rng.next_max(3);
             let scale = (1.0 + rng.next_range(-20, 21) as f32 * 0.01) * 1.4;
             assert_eq!(d.velocity, Vec2::new(vx, vyy) * 0.1);
             let scale = scale * (1.0 + rng.next_max(20) as f32 * 0.01);
-            let px = b.x + rng.next_float() * b.width;
-            let py = b.y + rng.next_float() * b.height;
+            // `Entity.Hitbox` (`Entity.cs:175`) truncates the origin per axis.
+            let px = (b.x as i32) as f32 + rng.next_float() * b.width;
+            let py = (b.y as i32) as f32 + rng.next_float() * b.height;
             assert_eq!(d.position, Vec2::new(px, py));
             assert_eq!(d.scale, scale * 0.75);
             assert_eq!(stream_of(&mut app), rng);
@@ -2545,9 +2559,18 @@ mod tests {
         let d = slots[0];
         assert_eq!(d.dust_type, 16);
         assert_eq!(d.alpha, 100);
-        let (v, _) = default_six(&mut rng, b.width as i32 + 8, 4, -b.vx * 0.5, b.vy * 0.5, 1.5);
-        assert_eq!(d.velocity.x, v.x * 0.5 - b.vx * 0.1);
-        assert_eq!(d.velocity.y, v.y * 0.5 - b.vy * 0.3);
+        let px = b.x - 4.0 + rng.next_max((b.width as i32 + 8).max(5) - 4) as f32 + 4.0;
+        let py = b.y + b.height + rng.next_max(5 - 4) as f32 + 4.0;
+        let vx = rng.next_range(-20, 21) as f32 * 0.1 - b.vx * 0.5;
+        let vyy = rng.next_range(-20, 21) as f32 * 0.1 + b.vy * 0.5;
+        let _ = rng.next_max(3);
+        let scale = (1.0 + rng.next_range(-20, 21) as f32 * 0.01) * 1.5;
+        assert_eq!(d.position, Vec2::new(px, py));
+        assert_eq!(d.velocity.x, vx * 0.5 - b.vx * 0.1);
+        assert_eq!(d.velocity.y, vyy * 0.5 - b.vy * 0.3);
+        assert_eq!(d.scale, scale);
+        assert_eq!(d.fade_in, 0.0);
+        assert!(!d.no_gravity);
         assert_eq!(stream_of(&mut app), rng);
         assert_eq!(stream_of(&mut app), draws_after(0x5EED, 6));
     }
@@ -2576,11 +2599,11 @@ mod tests {
 
     /// W4-f3 seal (KEEP-E1) — `:22085-22087`: when the `miscCounter % 3 == 0`
     /// gate fires, the Sandstorm gore sibling's type ARGUMENT `Next(220,223)`
-    /// draws on `UpdatePlayers` AFTER the three puffs' 18 default draws (the
-    /// gore body is d55's, unported; the argument + the two `NewGore`
-    /// velocity draws are NOT — they must ride the stream). The dust records
-    /// are unchanged; the stream advances three extra steps
-    /// (`Next(220,223)` + `Next(10,31)` + `Next(-20,21)`).
+    /// draws on `UpdatePlayers` AFTER the three puffs' 18 default draws. The
+    /// gore body itself IS spawned (`dj_sandstorm` → `GorePool::new_gore`,
+    /// a08-pd02-1); the type roll + the two `NewGore` velocity draws still
+    /// ride the stream. The dust records are unchanged; the stream advances
+    /// three extra steps (`Next(220,223)` + `Next(10,31)` + `Next(-20,21)`).
     #[test]
     fn w4_f3_the_sandstorm_gore_gate_draws_the_argument() {
         let mut app = rig(0x5EED);
@@ -2598,7 +2621,8 @@ mod tests {
         }
         // The gore type argument `Next(220,223)` rides after the 18 default
         // draws, followed by `Gore.NewGore`'s two velocity kicks
-        // (`Gore.cs:1401-1402`) — the body is d55's, the three draws are not.
+        // (`Gore.cs:1401-1402`) — the body is spawned in `dj_sandstorm`
+        // (a08-pd02-1); this witness pins the three draws.
         let _ = rng.next_range(220, 223);
         let _ = rng.next_range(10, 31);
         let _ = rng.next_range(-20, 21);
@@ -2675,9 +2699,20 @@ mod tests {
         let mut rng = UnifiedRandom::new(0x5EED);
         let d = slots[0];
         assert_eq!(d.dust_type, 188);
-        let (v, _) = default_six(&mut rng, b.width as i32 + 8, 4, -b.vx * 0.5, b.vy * 0.5, 1.5);
-        let post = Vec2::new(v.x * 0.5 - b.vx * 0.1, v.y * 0.5 - b.vy * 0.3) * 0.5;
+        assert_eq!(d.alpha, 100);
+        let px = b.x - 4.0 + rng.next_max((b.width as i32 + 8).max(5) - 4) as f32 + 4.0;
+        let py = b.y + b.height + rng.next_max(5 - 4) as f32 + 4.0;
+        let vx = rng.next_range(-20, 21) as f32 * 0.1 - b.vx * 0.5;
+        let vyy = rng.next_range(-20, 21) as f32 * 0.1 + b.vy * 0.5;
+        let _ = rng.next_max(3);
+        let scale = (1.0 + rng.next_range(-20, 21) as f32 * 0.01) * 1.5;
+        let post = Vec2::new(vx * 0.5 - b.vx * 0.1, vyy * 0.5 - b.vy * 0.3) * 0.5;
+        assert_eq!(d.position, Vec2::new(px, py));
         assert_eq!(d.velocity, post);
+        assert_eq!(d.scale, scale);
+        assert_eq!(d.fade_in, 0.0);
+        assert!(!d.no_gravity);
+        assert_eq!(stream_of(&mut app), rng);
         assert_eq!(stream_of(&mut app), draws_after(0x5EED, 6));
     }
 
@@ -2800,6 +2835,8 @@ mod tests {
                 h: 8,
                 post_arms: false,
                 scale: 1.2,
+                draws: None,
+                post_roll: 0,
             },
         );
         let mut rng = UnifiedRandom::new(0x5EED);

@@ -1398,7 +1398,8 @@ mod tests {
     /// `docs/ANALYSIS.md`): C# `Rain.MakeRain` (`Main.cs:17497`) is update-side
     /// but the drop simulation `rain.Update()` lives in `DrawRain` inside
     /// `DoDraw` (`Main.cs:63984` -> `:39870`); the port runs both in the
-    /// update branch between `weather` and `players`.
+    /// update branch between `ambience` and `weather` (c1861: `Rain.MakeRain`
+    /// runs before `updateCloudLayer`/`UpdateWeather` in the C#), before `players`.
     ///
     /// Every phase name is emitted once per in-world frame.
     const WORLD_PHASES: [&str; 27] = [
@@ -1421,8 +1422,11 @@ mod tests {
         // c1438: the port runs the rain drop sim (`rain.Update()`) in this
         // update-branch phase on its own 60 Hz accumulator (deliberate
         // deviation W4-d130; the C# drop sim sits in `DrawRain`, `:63984`).
-        "weather",
+        // c1861: `Rain.MakeRain` (`:17495-17498`) precedes `updateCloudLayer`
+        // (`:17499-17502`) and `UpdateWeather` (`:17503-17506`) in the C#, so
+        // `rain` now precedes `weather` (the old order inverted the two).
         "rain",
+        "weather",
         // --- the `DoUpdateInWorld` step body (`Main.cs:17553`) ---
         "players",
         // F-01: `Player.ItemCheck` (`Player.cs:43000`, called at `:32122`) is
@@ -2474,8 +2478,8 @@ mod tests {
                 "animate_tiles",
                 "windy_day",
                 "ambience",
-                "weather",
                 "rain",
+                "weather",
                 // `Main.chatMonitor.Update()` (`Main.cs:17557`) sits after
                 // the `DoUpdateInWorld` gate - it ticks on blocked frames,
                 // BEFORE the `DoDraw` map block.

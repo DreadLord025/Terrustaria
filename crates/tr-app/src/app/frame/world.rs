@@ -1046,9 +1046,14 @@ impl App {
         // `Main.cs:17425`); the outer world gate already selects those ticks,
         // so feed the accumulator its own fixed 1/60 step (the c0164 contract
         // of `dust_phase`/`time_phase`) instead of the raw frame `dt`.
+        // `Animation.UpdateAll` (`Main.cs:17328`): flush/tick the temporary
+        // tile-animation registry on the same 60 Hz step.
+        let temporary_animations = &mut self.temporary_animations;
+        let world = &self.world;
         step.tick(1.0 / 60.0, |_| {
             animator.animate_tiles(wind, rng, false);
             cages.animate_critter_cages(rng);
+            temporary_animations.update_all(world);
         });
         step.cap_backlog();
     }
@@ -1121,13 +1126,14 @@ impl App {
                     // no port counterpart. `SkyManager.Instance.Update`
                     // (`:17414`) has no netMode gate, so the slime sky below
                     // stays outside this arm.
-                    if !self.is_client() {
+                    // c1863: the entity walk (`AmbientSky.Update`, inside
+                    // `SkyManager.Update` `Main.cs:17414`, no netMode gate)
+                    // runs for EVERY netMode; only the scheduler
+                    // (`AmbienceServer.Update`, `:17489`) is the
+                    // `netMode != 1` arm, so a client still ticks its
+                    // relayed sky entities.
+                    let is_client = self.is_client();
     let ambience = &mut self.ambience;
-    // The scheduler's draws ride the bare-`Main.rand` stand-in
-    // (`Main.cs:17214-17216` runs `AmbienceServer.Update` outside
-    // every swap) — the shared `NamedRngs::global()` stream, which
-    // chat commands and menu rolls also draw between frames.
-    let ambience_rng = self.rngs.global();
     let ctx = crate::ambience::AmbienceCtx {
         world: &self.world,
         day_time: self.world.day_time,
@@ -1158,12 +1164,20 @@ impl App {
         player_y: self.player.as_ref().map_or(self.camera.y, |p| p.y),
         // `SkyManager.Update`'s `max(1, dayRate)` loop
         // (`SkyManager.cs:24-46`) rides `Main.dayRate`
-        // (`Main.cs:6199-6206`): 60 while a dial fast-forwards, the
+        // (`Main.cs:6482-6509`): 60 while a dial fast-forwards, the
         // folded Journey rate otherwise.
         day_rate,
     };
-    ambience.update(dt, &ctx, ambience_rng);
-                    }
+    if is_client {
+        ambience.update_entities(dt, &ctx);
+    } else {
+        // The scheduler's draws ride the bare-`Main.rand` stand-in
+        // (`Main.cs:17214-17216` runs `AmbienceServer.Update` outside
+        // every swap) — the shared `NamedRngs::global()` stream, which
+        // chat commands and menu rolls also draw between frames.
+        let ambience_rng = self.rngs.global();
+        ambience.update(dt, &ctx, ambience_rng);
+    }
     // W4-f39 closeout: `SkyManager.Update` (`Main.cs:17139`) also walks
     // the SlimeSky — the event's activation edges ride `World.slime_rain`
     // (the port's stand-in for the `Activate`/`Deactivate` calls inside

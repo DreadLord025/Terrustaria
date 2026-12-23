@@ -3050,9 +3050,8 @@ pub fn generate_dungeon_with_setup(
     } else {
         vec![pit_style]
     };
-    let spike_cracked_bricks: Vec<u16> =
-        super::dungeon_room_content::DungeonTileSets::build(&spike_style_list, dual)
-            .is_cracked_brick;
+    let spike_sets =
+        super::dungeon_room_content::DungeonTileSets::build(&spike_style_list, dual);
     // `:479` — Spikes. a02-DF1-2: the `DungeonData.CanGenerateFeatureAt`
     // entrance term (`DungeonData.cs:134-137`, Dome/Tower refuse
     // `DungeonGlobalSpikes` inside their box) is live; the LivingWood/Beehive
@@ -3074,7 +3073,8 @@ pub fn generate_dungeon_with_setup(
                 entrance_type,
                 room_refuses_spikes: false,
                 feature_bounds: &trap_bounds,
-                cracked_bricks: &spike_cracked_bricks,
+                cracked_bricks: &spike_sets.is_cracked_brick,
+                dungeon_walls: &spike_sets.is_dungeon_wall,
             },
             r,
         );

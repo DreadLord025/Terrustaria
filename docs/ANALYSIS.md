@@ -31721,8 +31721,13 @@ honey puffs on the hit row plus the two rows below (`:23030-23081`) with their
 `&World`, so the tile kill (`WorldGen.KillTile`, `:22949`) and the puffs are
 queued and drained in `world_sim/player.rs` вЂ” the same `pending_sparks`
 pattern the minecart uses; the drain runs `DustPool::new_dust` on the
-`UpdatePlayers` stream, so the pool's own rolls stay interleaved exactly as the
-C# interleaves `Main.rand`.
+`UpdatePlayers` stream. c4946: the six `Dust.NewDust` default-block draws for
+the type-30 web puff and the type-153 honey puffs (plus the honey `Next(0,6)`
+post-arm roll) are taken **inline** in `sticky_movement` at the C# call site
+(`Collision.cs:3414-3416`, `Player.cs:23115`/`:23205-23213`), queued on the
+`StickyDust`, and replayed by `player_dust::drain_sticky_dust` through
+`ReplayDustRng`, so the stream order matches the C# (the `Next(20,100)` break
+roll follows the web puff's six draws).
 
 Call site: `Player::update_with_grapple` invokes it between the grapple block
 and `check_drowning`, matching `Player.cs:27653-27655`
@@ -31792,18 +31797,36 @@ Deliberate deviations:
    `world_sim/editing.rs:1350`) and no `SoundEngine` handle in
    `collision.rs`. `tile_dust_amount` is the seam a dust layer would call;
    until it exists the scan is a pure geometry query.
-3. **`advanced_tile_collision` and `no_slope_collision` are unexercised.**
-   Their only callers are `NPC.Collision_MoveSandshark` (`NPC.cs:92732`) and
-   `NPC.Collision_MoveSnailOnSlopes` (`:92782`); the sandshark and snail NPC
-   families are unported, so both are marked `#[allow(dead_code)]` with the
-   missing caller named in place rather than inventing one. They are covered
-   by unit tests, not by gameplay. `build_tile_contacts` is not among them: it
-   landed with its caller in S1-E-13e (`ApplyConveyorBeltMovementToVelocity`),
+3. **`no_slope_collision` is unexercised; `advanced_tile_collision` has a live caller.**
+   `no_slope_collision`'s only C# caller is `NPC.Collision_MoveSnailOnSlopes`
+   (`NPC.cs:92782`); the snail family is unported, so it is marked
+   `#[allow(dead_code)]` with the missing caller named in place rather than
+   inventing one. `advanced_tile_collision` (`Collision.cs:4453-4597`) is called
+   from `npc.rs:15775` (`sandshark_move_tail`, the port of
+   `NPC.Collision_MoveSandshark`, `NPC.cs:94011`) and is not dead-code marked
+   (the earlier "sandshark family is not ported" note was stale). It is covered
+   by unit tests as well as gameplay. `build_tile_contacts` is not among them:
+   it landed with its caller in S1-E-13e (`ApplyConveyorBeltMovementToVelocity`),
    and that branch's copy is the one in the tree.
 4. **The `Main.tile[i В± 1, j] == null в†’ new Tile()` allocations**
    (`:4514-4517`, `:4534-4537`, `:63533-63536`) fold out: the port's tile array
    is dense, so a missing neighbour reads as an empty tile through
    `world.tile()`'s `Option`, which is what the allocation would have produced.
+5. **`scan_bottom` heuristic (c4947/c4950/c4951).** `Collision.cs:2151-2152`,
+   `:2317-2318`, `:3048-3051`, `:3095-3098` and `:4471-4472` clamp both scan
+   rows unconditionally to `maxTilesY - 40`; `collision.rs::scan_bottom`
+   (`collision.rs:54-66`) applies that margin only when `world.height > 400`
+   and scans a <=400-row world to its full height. Real worlds are >=1200 rows
+   (small is 4200x1200), so every vanilla world takes the C# clamp; the branch
+   exists only for the 64-row synthetic collision fixtures, whose floors sit in
+   the bottom 40 rows the vanilla clamp would skip. Also recorded in
+   `docs/research/13-collision.md` deviation 6.
+6. **`AnyWallOfTypeOnLine` clamps are the C#'s sequential ifs (c4955).**
+   `collision.rs::any_wall_of_type_on_line` mirrors `Collision.cs:977-1012`
+   with sequential `if`s rather than `clamp(1, maxTilesY - 40)`, so a world
+   shorter than 41 rows pushes the row to `height - 40` (the `tile` Option
+   folds it to `false`) instead of panicking on `min > max` вЂ” the same rule
+   the smart-cursor wall walk records above.
 
 ## The Brain of Cthulhu's machine (S1-D-3e, 2026-11-14)
 
@@ -77529,13 +77552,14 @@ Deliberate verdicts (no behaviour change, code-only):
   (`C2s::QuickStackRequest` int+shorts+smart-byte vs
   `S2c::QuickStackBlockedChests` int+ushorts): one ambiguous body would
   be unfaithful to `NetMessage.cs:1205-1215`.
-- **104 ShopOverride — the writer/reader stack-width MISMATCH kept
-  verbatim**: the writer sends a 4-byte float stack
-  (`NetMessage.cs:1390`, negative `(short)` clamp to 0f), the reader
-  reads a 2-byte short (`MessageBuffer.cs:3721`) and misaligns the
-  rest. Zero `SendData(104)` sites — dead vanilla code; encode keeps
-  the writer shape, decode the reader shape, the witness pins the exact
-  misaligned read.
+- **104 ShopOverride — writer/reader stack-width MISMATCH (1.4.6.2)**:
+  the writer sends a 4-byte float stack (`NetMessage.cs:1417-1424`,
+  `:1420` negative `(short)` clamp to 0f, 13 body bytes), its own
+  reader reads a 2-byte short (`MessageBuffer.cs:3811-3831`, `:3817`,
+  11 body bytes). Zero `SendData(104)` sites — dead vanilla code. The
+  port encoder emits the writer's 13-byte shape verbatim; the decoder
+  accepts BOTH (13-byte writer form and 11-byte reader form) by
+  remaining length, pinned by the `w4_g50`/`w4_f21` tests.
 - **86 TileEntitySharing — the full 11-kind networkSend serializer**
   (`TileEntitiesManager.cs:26-39` registration order = the type byte):
   the doll's 3-BitsByte+pose form with the bits3[1]/[2] slot-8 fold
@@ -77554,7 +77578,7 @@ Deliberate verdicts (no behaviour change, code-only):
   wave-I bit-3 enemyGrabDelay extension of that struct merges with the
   new variant; f21 did not touch the contested fields.
 Witnesses: `net.rs::tests::w4_f21_*` — byte-pinned round trips per
-id/shape family, the 104 misalignment pin, the 90-vs-21 and
+id/shape family, the 104 writer/reader shape pins, the 90-vs-21 and
 TryPlacing-quadruplet (89/123/133/149) byte-equality pins, and the 43-id
 census witness. WRITTEN NOT RUN — no cargo/rustc/rustfmt/tests/graphify
 invoked (code-only lane).
@@ -95402,3 +95426,29 @@ passes 0). Three C# arms are deliberately NOT modelled:
   C# returns slot 400 (a fresh spawn broadcast) and leaves slot 0 intact; the
   port keeps its deliberate slot-0 in-place reuse (`pick_drop_slot_to_spawn`
   and `push_world_drop`).
+- **Sub-3 packet length closes the connection** (a18-268; c6951/c6952).
+  C# `NetMessage.CheckBytes` (`NetMessage.cs:2619-2705`) throws on
+  `num3 < 3` (`:2666`), catches it (`:2688-2693`), logs through
+  `Invariant.Assert(false, ...)` and zeroes the receive buffer
+  (`num2 = 0; num = 0;` -> `totalData = 0`, `:2694-2701`) without calling
+  `Disconnect`/`BootPlayer`, so the socket survives and later bytes start a
+  fresh header. The port's `net.rs::read_frame` (`crates/tr-app/src/net.rs`)
+  returns an `InvalidData` I/O error on `len < 3`, which both reader loops
+  (`net.rs` server reader and client reader) treat as end-of-connection. This
+  is a deliberate divergence: with `read_exact` over a stream there is no
+  received-chunk buffer to discard (the C# drops the whole `totalData`
+  chunk; the port only consumed the 2-byte header, so a resync would read
+  the leftover bytes as a fresh header anyway), and a malformed length on a
+  TCP stream means the framing boundary is lost. The close is kept; the
+  vanilla `Invariant.Assert` log is not on dedServ-equivalent client runs.
+- **Peer paladin shield uses synced `max_hp` (`statLifeMax`) not
+  `statLifeMax2`** (a18-218; c6956). `PlayerNet::paladin_shield` gates the
+  peer's `hasPaladinShield` on `hp > max_hp * 0.25`; the C#
+  `ApplyEquipFunctional` gate is
+  `(float)statLife > (float)statLifeMax2 * 0.25f` (`Player.cs:15452`),
+  where `statLifeMax2` includes equipment/buff bonuses. Only `statLifeMax`
+  is on the wire (`16 PlayerLife`, `NetMessage.cs:525-529`), and the port
+  does not simulate remote equips/buffs, so `max_hp` is the closest synced
+  value. `GetEffectiveArmor`'s favourited-loadout fallback
+  (`Player.cs:5687-5707`) is mirrored from the relayed loadout armour slots
+  (900/930/960 + slot); `IsItemSlotUnlockedAndUsable` remains unmodelled.

@@ -1804,6 +1804,11 @@ impl App {
     /// `RightClick` ladder's vanity swap (`:1678-1684`) or the shared paced
     /// pickup split.
     fn equip_slot_click(&mut self, context: i32, idx: usize, left: bool, right_edge: bool) {
+        // `ItemSlot.LeftClick`/`RightClick` head (`ItemSlot.cs:888-891`,
+        // `:1616-1619`): pending inventory actions refuse the slot click.
+        if local_player_has_pending_inventory_actions(self) {
+            return;
+        }
         // `OverrideLeftClick`'s cursor-2 arm (`ItemSlot.cs:737-743`) — the
         // chat share — consumes the press before the loadout-share arm.
         if left && self.cursor_override == CURSOR_CHAT {
@@ -4995,7 +5000,6 @@ impl App {
             .seeds
             .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
         let mut rng = std::mem::replace(self.rngs.global(), tr_core::UnifiedRandom::default());
-        let mut grants = Vec::new();
         if crate::fishing_crates::is_fishing_crate(kind) {
             // `:1812-1815` — the crate trees read `WorldGen.Skyblock.lowTiles`
             // (`Player.cs:9153-9156`); the world's load-time census
@@ -5010,15 +5014,20 @@ impl App {
             let mut sink = BagFillSink { app: &mut *self };
             crate::fishing_crates::open_fishing_crate(kind, &env, &mut rng, &mut sink);
         } else if kind == 3093 {
-            crate::misc_bags::open_herb_bag(&mut rng, &mut grants); // `:1816-1819`
+            let mut sink = BagFillSink { app: &mut *self };
+            crate::misc_bags::open_herb_bag(&mut rng, &mut sink); // `:1816-1819`
         } else if kind == 4345 {
-            crate::misc_bags::open_can_of_worms(&mut rng, &mut grants); // `:1820-1823`
+            let mut sink = BagFillSink { app: &mut *self };
+            crate::misc_bags::open_can_of_worms(&mut rng, &mut sink); // `:1820-1823`
         } else if kind == 4410 {
-            crate::misc_bags::open_oyster(&mut rng, &mut grants); // `:1824-1827`
+            let mut sink = BagFillSink { app: &mut *self };
+            crate::misc_bags::open_oyster(&mut rng, &mut sink); // `:1824-1827`
         } else if kind == crate::presents::GOODIE_BAG {
-            crate::presents::open_goodie_bag(&mut rng, &mut grants); // `:1828-1831`
+            let mut sink = BagFillSink { app: &mut *self };
+            crate::presents::open_goodie_bag(&mut rng, &mut sink); // `:1828-1831`
         } else if kind == 6142 {
-            crate::misc_bags::open_chillet_egg(&mut rng, &mut grants); // `:1832-1835`
+            let mut sink = BagFillSink { app: &mut *self };
+            crate::misc_bags::open_chillet_egg(&mut rng, &mut sink); // `:1832-1835`
         } else if kind == 3085 {
             // `:1836-1843` — the Golden Key CONSUME gate
             // (`ConsumeItem(327, reverseOrder: false, includeVoidBag:
@@ -5075,7 +5084,8 @@ impl App {
                     }
                 }
             }
-            crate::misc_bags::open_lock_box(remix, ftw, &mut rng, &mut grants);
+            let mut sink = BagFillSink { app: &mut *self };
+            crate::misc_bags::open_lock_box(remix, ftw, &mut rng, &mut sink);
         } else if kind == 4879 {
             // `:1844-1851` — the Shadow Key PRESENCE gate
             // (`HasItemInInventoryOrOpenVoidBag(329)`, `Player.cs:55918-
@@ -5097,23 +5107,46 @@ impl App {
                 *self.rngs.global() = rng;
                 return;
             }
-            crate::misc_bags::open_shadow_lockbox(remix, &mut rng, &mut grants);
+            let mut sink = BagFillSink { app: &mut *self };
+            crate::misc_bags::open_shadow_lockbox(remix, &mut rng, &mut sink);
         } else if kind == crate::presents::PRESENT {
-            crate::presents::open_present(self.world.hard_mode, &mut rng, &mut grants);
+            let hard_mode = self.world.hard_mode;
+            let mut sink = BagFillSink { app: &mut *self };
+            crate::presents::open_present(hard_mode, &mut rng, &mut sink);
         // `:1852-1855`
         } else if crate::presents::is_legacy_present(kind) {
-            crate::presents::open_legacy_present(self.world.hard_mode, &mut rng, &mut grants);
+            let hard_mode = self.world.hard_mode;
+            let mut sink = BagFillSink { app: &mut *self };
+            crate::presents::open_legacy_present(hard_mode, &mut rng, &mut sink);
         // `:1856-1863`
         } else {
             *self.rngs.global() = rng;
             return; // `:1858-1861` — not an openable kind
         }
-        // The `misc_bags`/`presents` openers still hand their grants back
-        // through a `Vec` and drain them here (their chime pitch draws trail
-        // the rolls — the recorded a13/a13-102 residual).
-        self.fill_quick_spawn_grants(&mut grants, &mut rng);
+        // Every opener hands each grant to the inline `BagFillSink`
+        // (`QuickSpawnItem`'s `GetOrDropItem` fill + chime pitch draw run at
+        // the C# call point, between the bag's own `Main.rand` rolls).
         self.finish_container_open(slot, &mut rng);
         *self.rngs.global() = rng;
+    }
+
+    /// `DrawInterface_38_MouseCarriedObject`'s click tail (`Main.cs:46347-
+    /// 46414`), run AFTER the `DrawInventory` arms: layer 27 (Inventory,
+    /// `Main.cs:46003-46007`) precedes layer 38 (Mouse Item / NPC Head,
+    /// `:46063-46067`). A non-air carried item drops the housing head silently
+    /// (`:46349-46352`); otherwise the head's right-drop / left world click
+    /// runs (`:46383-46412`).
+    fn finish_carried_housing_head_click(&mut self, left: bool, right_edge: bool) {
+        if self.mouse_npc_type <= -1 {
+            return;
+        }
+        if self.mouse_item.count > 0 {
+            // `SetMouseNPC(-1, -1)` (`Main.cs:46352`).
+            self.mouse_npc_index = -1;
+            self.mouse_npc_type = -1;
+            return;
+        }
+        self.handle_carried_housing_head(left, right_edge);
     }
 
     pub(crate) fn handle_inventory_clicks(&mut self) {
@@ -5127,6 +5160,22 @@ impl App {
         let right = right_edge || self.place_down;
         self.ui_left_press = false;
         self.ui_right_press = false;
+        // `ItemSlot.LeftClick`/`RightClick` refuse every slot interaction while
+        // `Main.LocalPlayerHasPendingInventoryActions()` (`ItemSlot.cs:888-891`,
+        // `:1616-1619`; `Main.cs:43731-43738` — an armed banner-claim
+        // `FakeCursorItem`).
+        if local_player_has_pending_inventory_actions(self) {
+            return;
+        }
+        // `PlayerInput.IgnoreMouseInterface` (`PlayerInput.cs:406-421`): every
+        // `DrawInventory` slot/widget hit test is gated on it (`Main.cs:42104`,
+        // `:42116`, `:42173`, ...) — while the local player is using/reusing/
+        // channelling an item and the game is not paused the interface ignores
+        // the pointer (and `ItemSlot.Handle` is never reached, so the
+        // `newAndShiny` clear below is skipped too).
+        if self.ignore_mouse_interface() {
+            return;
+        }
         // `ItemSlot.LeftClick`/`RightClick` clear `newAndShiny` on every
         // handled slot (`ItemSlot.cs:893`/`:1621`), which only runs while the
         // inventory is open (`ItemSlot.Handle` at `Main.cs:42123` for the
@@ -5187,22 +5236,11 @@ impl App {
                 return;
             }
         }
-        // `DrawInterface_38_MouseCarriedObject` (`Main.cs:45182-45247`): the
-        // carried housing head. A carried item drops it (`:45185-45187`);
-        // otherwise the head rides the cursor and the world click runs the
-        // housing query / relocation. Checked before every inventory arm —
-        // the C# runs it after `DrawInventory`, so a carried head consumes
-        // the click instead of the slots (`Player.mouseInterface`, `:45221`).
-        if self.mouse_npc_type > -1 {
-            if self.mouse_item.count > 0 {
-                // `SetMouseNPC(-1, -1)` (`:45187`).
-                self.mouse_npc_index = -1;
-                self.mouse_npc_type = -1;
-            } else {
-                self.handle_carried_housing_head(left, right_edge);
-                return;
-            }
-        }
+        // `DrawInterface_38_MouseCarriedObject` (`Main.cs:46347-46414`) runs
+        // AFTER `DrawInventory` (layer 27 `Main.cs:46003-46007` precedes layer
+        // 38 `:46063-46067`): the inventory arms below consume the press
+        // first, and the carried housing head is resolved by
+        // `finish_carried_housing_head_click` at the unconsumed tails.
         // `Main.DrawPVPIcons`'s click handling (`Main.cs:42678-42694`, `:42724-42767`):
         // the PVP toggle and the six team cells. Both sit inside the open
         // inventory (`DrawInventory`'s tail, `:41003`) and consume the press
@@ -5423,7 +5461,10 @@ impl App {
                 .unwrap_or(52.0);
             let (mx, my) = (self.hud_pointer().x, self.hud_pointer().y);
             let mouse = Vec2::new(mx, my);
-            if left && ui::inventory::reforge_slot_hit(mouse, cell) {
+            if left
+                && !local_player_has_pending_inventory_actions(self)
+                && ui::inventory::reforge_slot_hit(mouse, cell)
+            {
                 if self.cursor_override == CURSOR_UNEQUIP {
                     // `OverrideLeftClick`'s cursor-7 arm (`ItemSlot.cs:749-771`)
                     // over the ctx-5 reforge slot (`Main.cs:42771`, F499 c0075):
@@ -5594,7 +5635,27 @@ impl App {
                                     p.magic_damage,
                                     p.minion_damage,
                                 ];
-                                sort_glow = crate::item_sorting::sort_chest(&mut p.banks[bi], mult);
+                                // The void vault (bi == 3, chest -5) can hold
+                                // favorited stacks (`canFavoriteAt[32]`);
+                                // C# `ItemSorting.Sort` excludes
+                                // `!item.favorited` slots from items_to_sort
+                                // and the write-back slots
+                                // (`ItemSorting.cs:1449`), leaving the stars
+                                // on their slots. The other banks' slots are
+                                // never favorited.
+                                if bi == 3 {
+                                    let vault_fav = p.vault_favorites;
+                                    sort_glow = crate::item_sorting::sort_fav(
+                                        &mut p.banks[bi],
+                                        &[],
+                                        true,
+                                        mult,
+                                        &|i| vault_fav[i],
+                                    );
+                                } else {
+                                    sort_glow =
+                                        crate::item_sorting::sort_chest(&mut p.banks[bi], mult);
+                                }
                             }
                             _ => {
                                 let _ = crate::bank::restock(
@@ -5622,8 +5683,13 @@ impl App {
         // The bank panel's slots (M3-STORE-1, `ChestUI.Draw`'s context-4
         // grid): the same held/target merge as the grid rows below —
         // `ItemSlot.Handle`'s swap/stack/split semantics. `ChestUI.cs:81`
-        // hides the grid while `NewCraftingUI.Visible` (a10-s03-1).
-        if self.inventory_open && !self.crafting_open {
+        // hides the grid while `NewCraftingUI.Visible` (a10-s03-1). The
+        // `ItemSlot.LeftClick`/`RightClick` head gate (`ItemSlot.cs:888-891`,
+        // `:1616-1619`) refuses the clicks while pending actions are armed.
+        if self.inventory_open
+            && !self.crafting_open
+            && !local_player_has_pending_inventory_actions(self)
+        {
             let chest_open = self
                 .player
                 .as_ref()
@@ -5633,6 +5699,13 @@ impl App {
                 ui::inventory::bank_slot_at(self.hud_pointer())
             }) {
                 let bi = crate::bank::bank_for_chest(chest_open).unwrap();
+                // `ItemSlot.LeftClick`/`RightClick` return on
+                // `Main.LocalPlayerHasPendingInventoryActions()` (an armed
+                // banner-claim `FakeCursorItem`, `ItemSlot.cs:888-891`/
+                // `:1616-1619`): every bank/vault arm stands down while pending.
+                if local_player_has_pending_inventory_actions(self) {
+                    return;
+                }
                 // `OverrideLeftClick`'s cursor-2 arm (`ItemSlot.cs:737-743`).
                 // The `canShareAt` gate already ran in `evaluate_cursor_override`
                 // (`chest.rs:2230` lists context 4 too), so a ctx-4 bank cell
@@ -5793,8 +5866,15 @@ impl App {
                                 if let Some(p) = self.player.as_mut() {
                                     p.banks[bi][bank_idx] = target;
                                 }
-                                self.audio
-                                    .play(crate::app::equip_swap::after_item_swap_cue(new_kind));
+                                match crate::app::equip_swap::after_item_swap_cue(new_kind) {
+                                    "Unlock" => {
+                                        self.audio.play_single_voice("Unlock", -1.0, -1.0);
+                                    }
+                                    _ => {
+                                        self.audio
+                                            .play_grab_sound(-1.0, -1.0, self.rngs.global());
+                                    }
+                                }
                                 self.stack_split = 30; // `:2007`
                                 self.ui_right_press = false; // `:2008`
                             }
@@ -6166,6 +6246,10 @@ impl App {
             }
         }
         let Some(slot) = self.slot_at_mouse() else {
+            // No inventory slot under the pointer: the press is unconsumed by
+            // layer 27, so `DrawInterface_38`'s carried-head tail runs
+            // (`Main.cs:46383-46412`).
+            self.finish_carried_housing_head_click(left, right_edge);
             return;
         };
         if !self.inventory_open {
@@ -6606,7 +6690,9 @@ impl App {
         // `OverrideHover` → `GetAlternateClickAction` (`ItemSlot.cs:599-627`,
         // `:629-728`): the favorite and shift arms evaluate for the hovered
         // slot with or without a click.
-        self.evaluate_cursor_override();
+        if !self.ignore_mouse_interface() {
+            self.evaluate_cursor_override();
+        }
         let left = self.ui_left_press;
         let right_held = self.place_down; // `Main.mouseRight` (`ItemSlot.cs:1654`)
         let right_edge = self.ui_right_press;
@@ -6616,8 +6702,14 @@ impl App {
         // The cursor-9 shift-click — `OverrideLeftClick` (`ItemSlot.cs:785-822`)
         // → `ChestUI.TryPlacingInChest(justCheck: false)` (`:818`). Every arm
         // ends with `CoinSlot.ForceSlotState(slot, context, inv[slot])`
-        // (`:820`, F499 c0073).
-        if left && self.cursor_override == CURSOR_TO_CHEST {
+        // (`:820`, F499 c0073). `ItemSlot.LeftClick`'s head gate
+        // (`ItemSlot.cs:888-891`) refuses it while pending inventory actions
+        // are armed (the chest buttons and world-open below are not ItemSlot
+        // clicks and stay ungated).
+        if !local_player_has_pending_inventory_actions(self)
+            && left
+            && self.cursor_override == CURSOR_TO_CHEST
+        {
             // The Journey research arm (`ItemSlot.cs:787-792`): swap into
             // the sacrifice slot, sound 7, sacrifice what fits.
             if self.journey_research_shift_active() {
@@ -11820,19 +11912,32 @@ mod tests {
         app.place_down = true;
         app.handle_inventory_clicks();
         assert_eq!(app.mouse_item, slot(9, 1), "the right pickup still splits one");
-        // `OverrideLeftClick`'s cursor-3 arm runs before the busy gate.
+        // `PlayerInput.IgnoreMouseInterface` (swinging, not paused) skips the
+        // chest cell's `ItemSlot.Handle` (`ChestUI.cs:378`): OverrideHover
+        // never runs, `cursorOverride` stays -1 and no favourite toggle fires.
         let mut app = vault_app();
         app.player.as_mut().unwrap().banks[3][0] = slot(9, 6);
         app.keys.insert(KeyCode::AltLeft);
         app.swing = 0.5;
         app.mouse_pos = Vec2::new(83.0, 278.0);
         app.handle_chest_clicks();
-        assert_eq!(app.cursor_override, CURSOR_FAVORITE);
+        assert_eq!(app.cursor_override, -1, "no override while swinging");
         app.ui_left_press = true;
         app.handle_inventory_clicks();
         assert!(
+            !app.player.as_ref().unwrap().vault_favorites[0],
+            "no favorite toggle while swinging"
+        );
+        // With the game paused `IgnoreMouseInterface` is false, so the
+        // override-before-busy-gate order (`ItemSlot.cs:895`) is reachable.
+        app.game_paused = true;
+        app.ui_left_press = true;
+        app.handle_chest_clicks();
+        assert_eq!(app.cursor_override, CURSOR_FAVORITE);
+        app.handle_inventory_clicks();
+        assert!(
             app.player.as_ref().unwrap().vault_favorites[0],
-            "the favorite toggle fires while swinging"
+            "the favorite toggle fires while swinging with the game paused"
         );
     }
 
@@ -11996,6 +12101,50 @@ mod tests {
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.banks[3][0].kind, 24, "the sword sorts before the dirt");
         assert_eq!(p.banks[3][1].kind, 2);
+    }
+
+    /// c0707/c0709 — the void vault's `Sort` (id 4) keeps favorited slots
+    /// fixed (`ItemSorting.cs:1449`'s `!item.favorited` exclusion): the
+    /// starred stack is neither merged nor moved, and its
+    /// `Player.vault_favorites` bit stays on the same slot.
+    #[test]
+    fn w4_g56_the_vault_sort_keeps_favorited_slots_fixed() {
+        let mut app = vault_app();
+        {
+            let p = app.player.as_mut().unwrap();
+            p.banks[3][0] = slot(2, 10); // dirt, starred
+            p.banks[3][1] = slot(2, 5); // plain dirt (must not merge into slot 0)
+            p.banks[3][2] = slot(24, 1); // the melee sword
+            p.vault_favorites[0] = true;
+        }
+        ready_buttons(&mut app);
+        app.mouse_pos = Vec2::new(510.0, 410.0); // the Sort button (506, 402)
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(p.banks[3][0], slot(2, 10), "the favorited dirt stayed put");
+        assert_eq!(p.banks[3][1].kind, 24, "the sword sorts into slot 1");
+        assert_eq!(p.banks[3][2], slot(2, 5), "the plain dirt moved to slot 2");
+        assert!(p.vault_favorites[0], "the star stays with its slot");
+        assert!(!p.vault_favorites[1] && !p.vault_favorites[2]);
+    }
+
+    /// c0710-c0713 — a bank/vault cell click is a no-op while a banner-claim
+    /// `FakeCursorItem` is armed (`ItemSlot.LeftClick`/`RightClick` return on
+    /// `Main.LocalPlayerHasPendingInventoryActions()`, `ItemSlot.cs:888-891`/
+    /// `:1616-1619`).
+    #[test]
+    fn the_bank_slot_click_stands_down_while_pending_inventory_actions() {
+        let mut app = bank_app();
+        app.player.as_mut().unwrap().banks[0][0] = slot(9, 5);
+        app.mouse_item = EMPTY_SLOT;
+        app.mouse_pos = Vec2::new(83.0, 278.0);
+        app.fake_cursor.add(99, 1, 0);
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.mouse_item, EMPTY_SLOT, "the pending gate blocks the bank cell");
+        assert_eq!(app.player.as_ref().unwrap().banks[0][0], slot(9, 5));
+        assert!(app.player.as_ref().unwrap().vault_favorites.iter().all(|&f| !f));
     }
 
     /// W4-g56 — `RightClick`'s ctx-32 `HasItemSwap` cycle
@@ -15420,8 +15569,23 @@ mod s1_p_i44_shop_click_tests {
         app.keys.insert(KeyCode::AltLeft);
         app.handle_chest_clicks();
         assert_eq!(app.cursor_override, CURSOR_CHAT, "ctx 15 lights chat share");
-        app.swing = 0.5; // OverrideLeftClick runs before the busy gate (:895)
+        // While swinging (unpaused) `PlayerInput.IgnoreMouseInterface` skips
+        // `ItemSlot.Handle` (`Main.cs:42908-42912`): no OverrideHover, no
+        // cursor override, no chat share and no buy.
+        app.swing = 0.5;
+        app.handle_chest_clicks();
+        assert_eq!(app.cursor_override, -1, "no override while swinging");
         app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.coins, 1_000_000, "no purchase while swinging");
+        assert_eq!(app.mouse_item.count, 0, "nothing bought onto the cursor");
+        assert!(app.chat.text.is_empty(), "no tag share while swinging");
+        // Paused: `IgnoreMouseInterface` is false, so OverrideLeftClick's
+        // cursor-2 arm runs before the busy gate (`ItemSlot.cs:895`).
+        app.game_paused = true;
+        app.ui_left_press = true;
+        app.handle_chest_clicks();
+        assert_eq!(app.cursor_override, CURSOR_CHAT, "paused: ctx 15 lights chat share");
         app.handle_inventory_clicks();
         assert_eq!(app.coins, 1_000_000, "no purchase on the share click");
         assert_eq!(app.mouse_item.count, 0, "nothing bought onto the cursor");
@@ -15430,6 +15594,7 @@ mod s1_p_i44_shop_click_tests {
             "the row's tag was appended: {:?}",
             app.chat.text
         );
+        app.game_paused = false;
         // The right-click buy is refused by `HandleShopSlot`'s cursor-2 guard
         // (`:2015-2018`), with no swing active.
         app.swing = 0.0;

@@ -2573,6 +2573,7 @@ impl Audio {
             y,
             pitch_offset,
             style.volume * call_volume_scale,
+            None,
             rng,
         )
     }
@@ -2600,7 +2601,7 @@ impl Audio {
         let idx = crate::soundid::SOUND_STYLES
             .iter()
             .position(|s| s.sound_id == 2 && s.style == style_num)?;
-        self.play_item_style(idx as u16, x, y, 0.0, 0.2, rng)
+        self.play_item_style(idx as u16, x, y, 0.0, 0.2, None, rng)
     }
 
     /// The shared `LegacySoundPlayer.PlaySound` case-2/case-42 body
@@ -2617,6 +2618,7 @@ impl Audio {
         y: f32,
         pitch_offset: f32,
         volume_scale: f32,
+        prepitched: Option<i32>,
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
         // `SoundEngine.cs:88-91` — the Vector2 style façade truncates the
@@ -2690,6 +2692,12 @@ impl Audio {
                 // `pitch_offset` here) and draws NOTHING; the `Next(-6, 7)`
                 // roll is the `_` arm (`:631-633`).
                 (192, 1.0, 0.0)
+            } else if let Some(pre) = prepitched {
+                // `LegacySoundPlayer.cs:631-633` — the default arm's
+                // `Next(-6, 7) * 0.01` pitch roll was already consumed at
+                // the call site (aiStyle-86's `PlaySound(SoundID.Item8)`):
+                // replay the rolled value without a second draw.
+                (style.style, 1.0, pre as f32 * 0.01)
             } else {
                 sound::item_use_case2(style.style, self.music_pitch, &mut roll)
             };
@@ -3846,6 +3854,41 @@ impl Audio {
         self.play_use_sound(idx as u16, x, y, 0.0, rng)
     }
 
+    /// The aiStyle-86 Item8 cue (`NPC.cs:37671` 472 / `:37731` 521): the
+    /// machine already consumed the style-8 pitch roll `Main.rand.Next(-6, 7)`
+    /// (`LegacySoundPlayer.cs:632`) at the `SoundEngine.PlaySound` site
+    /// (`npc_ai_style86.rs::style86_step`). This façade runs the style's
+    /// audio-only `GetRandomPitch` NextFloat and the attenuation gate exactly
+    /// like [`Audio::play_npc_item_cue`], then plays the item style with the
+    /// pre-rolled pitch — no second `Next(-6, 7)` on the caller's stream.
+    pub fn play_npc_item_cue_prepitched(
+        &mut self,
+        style_num: i32,
+        x: f32,
+        y: f32,
+        pitch_roll: i32,
+        rng: &mut tr_core::unified_random::UnifiedRandom,
+    ) -> Option<&'static str> {
+        // `SoundEngine.cs:88-91` — the Vector2 façade truncates.
+        let (x, y) = (x.trunc(), y.trunc());
+        let idx = crate::soundid::SOUND_STYLES
+            .iter()
+            .position(|s| s.sound_id == 2 && s.style == style_num)?;
+        let style = crate::soundid::SOUND_STYLES.get(idx)?;
+        // `SoundEngine.cs:99` — the audio-only GetRandomPitch NextFloat.
+        let draw = self.sound_style_random.next_float();
+        let pitch_offset = sound::get_random_pitch(style.pitch_variance, draw);
+        self.play_item_style(
+            idx as u16,
+            x,
+            y,
+            pitch_offset,
+            style.volume,
+            Some(pitch_roll),
+            rng,
+        )
+    }
+
     /// W4-g61 wiring — one `Main.TeleportEffect` cue play. The C# sites pass
     /// `SoundID.ItemN` (a `LegacySoundStyle`, `SoundID.cs:426`/`:430`), so
     /// `SoundEngine.PlaySound` resolves the façade (`SoundEngine.cs:93-99`):
@@ -4115,7 +4158,7 @@ impl Audio {
             let idx = crate::soundid::SOUND_STYLES
                 .iter()
                 .position(|s| s.sound_id == 2 && s.style == i32::from(style))?;
-            return self.play_item_style(idx as u16, x, y, 0.0, 1.0, rng);
+            return self.play_item_style(idx as u16, x, y, 0.0, 1.0, None, rng);
         }
         if sound_type != 17 {
             return None;
@@ -4965,7 +5008,7 @@ impl Audio {
                     .iter()
                     .position(|s| s.sound_id == 2 && s.style == style)
                 {
-                    return self.play_item_style(idx as u16, x, y, pitch, volume, rng);
+                    return self.play_item_style(idx as u16, x, y, pitch, volume, None, rng);
                 }
             }
             // Case 3 — the shared hit tail (`:646-672`). `npc_hit_play` bakes

@@ -3168,6 +3168,39 @@ fn trying_to_use_can_use(app: &App, held: ItemSlot, _tx: i32, _ty: i32, world_po
     true
 }
 
+/// c23973 — the Princess Weapon (5065) use-time sparkle, the tail of
+/// `ItemCheck_ApplyUseStyle`'s useStyle-5 arm (`Player.cs:51856-51887`): the
+/// `itemAnimation % 2 == 0` dust pair and the `% 4 == 0` PrincessWeapon
+/// particle. `item_animation` is the post-decrement counter (`:43224` runs
+/// before `AnimatePlayerAndGetItemFrame` `:43256` → `ItemCheck_ApplyUseStyle`
+/// `:43791`); the useStyle-5 staff grip is `MountedCenter + (itemRotation
+/// .ToRotationVector2() * 6f * direction).Floor()` (`:51841-51849`).
+fn princess_weapon_sparkle(app: &mut App, item_animation: i32) {
+    let Some(p) = app.player.as_ref() else {
+        return;
+    };
+    let facing = p.facing;
+    let (mcx, mcy) = p.mounted_center();
+    let full_rotation = p.full_rotation;
+    let velocity = Vec2::new(p.vx, p.vy);
+    let item_rotation = crate::player::item_rotation_for_aim(app.swing_aim, facing, full_rotation);
+    let rot_vec = crate::orchestrator_dust::to_rotation_vector2(item_rotation);
+    let direction = facing as f32;
+    let item_location = Vec2::new(mcx, mcy) + (rot_vec * 6.0 * direction).floor();
+    let spawn_ctx = app.spawn_ctx();
+    crate::player::princess_weapon_use_fx(
+        item_animation,
+        item_location,
+        item_rotation,
+        direction,
+        velocity,
+        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+        &mut app.dust,
+        &spawn_ctx,
+        &app.world,
+    );
+}
+
 pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // Rebuild the `Chest.CanDestroyChest` snapshot (the fixed-step head built
     // one before the world phases; this covers the direct-call test rigs and
@@ -3412,42 +3445,20 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // bow/gun launches and the drill channel start now write `swing_aim`
     // (and the aiStyle-20 projectile refresh below), and the 5065 sparkle
     // arm reads that stored value.
-    // `Player.cs:51137-51172` - the Princess Weapon (5065) use-time sparkle,
-    // the tail of `ItemCheck_ApplyUseStyle`'s useStyle-5 arm (F3-9). The
-    // caller already ran the `:42814` itemAnimation decay, so `ticks_of
-    // (app.swing)` is the post-decrement counter the `%2`/`%4` gates read.
-    // The useStyle-5 staff grip is `MountedCenter + (itemRotation
-    // .ToRotationVector2() * 6f * direction).Floor()` (`:51127-51136`).
+    // c23973 — the Princess Weapon (5065) use-time sparkle, the tail of
+    // `ItemCheck_ApplyUseStyle`'s useStyle-5 arm (`Player.cs:51856-51887`;
+    // F3-9). The caller already ran the `:43224` itemAnimation decay, so
+    // `ticks_of(app.swing)` is the post-decrement counter the `%2`/`%4` gates
+    // read. The press tick runs it from the use-start path (`princess_weapon_sparkle`
+    // before the shot, `:43194` → `:43256` → `:43982`).
     if app.swing > 0.0 {
         let held = app.inventory[app.selected];
         if held.count > 0
             && held.kind == 5065
             && registry::get(held.kind).is_some_and(|d| d.use_style == 5)
         {
-            if let Some(p) = app.player.as_ref() {
-                let facing = p.facing;
-                let (mcx, mcy) = p.mounted_center();
-                let full_rotation = p.full_rotation;
-                let velocity = Vec2::new(p.vx, p.vy);
-                let item_rotation =
-                    crate::player::item_rotation_for_aim(app.swing_aim, facing, full_rotation);
-                let rot_vec = crate::orchestrator_dust::to_rotation_vector2(item_rotation);
-                let direction = facing as f32;
-                let item_location = Vec2::new(mcx, mcy) + (rot_vec * 6.0 * direction).floor();
-                let item_animation = ticks_of(app.swing) as i32;
-                let spawn_ctx = app.spawn_ctx();
-                crate::player::princess_weapon_use_fx(
-                    item_animation,
-                    item_location,
-                    item_rotation,
-                    direction,
-                    velocity,
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    &mut app.dust,
-                    &spawn_ctx,
-                    &app.world,
-                );
-            }
+            let item_animation = ticks_of(app.swing) as i32;
+            princess_weapon_sparkle(app, item_animation);
         }
     }
     // `Player.releaseUseItem = !controlUseItem` runs every tick

@@ -186,10 +186,9 @@ impl TemporaryAnimations {
 
     /// `Animation.NewTemporaryAnimation` (`Animation.cs:102-118`): the bounds
     /// check `x >= 0 && x < Main.maxTilesX && y >= 0 && y < Main.maxTilesY`
-    /// reads the loaded [`World`]'s `width`/`height`; the entry is queued in
-    /// `_awaitingAddition` until the next [`Self::update_all`]. The C#
-    /// `netMode == 2` `NetMessage.SendTemporaryAnimation` belongs to the net
-    /// layer (`MessageBuffer.cs:3269-3276`, `net.rs` msg 77).
+    /// wraps both the local queue and the host relay (`netMode == 2`), so an
+    /// out-of-world call is a no-op. `new_temporary_animation` is the
+    /// app-side composition.
     pub fn new_temporary_animation(
         &mut self,
         anim_type: i32,

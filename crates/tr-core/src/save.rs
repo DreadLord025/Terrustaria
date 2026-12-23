@@ -287,19 +287,24 @@ pub struct ChestItem {
     pub prefix: u8,
 }
 
-/// One chest record — the anchor tile, the effective name and the slots.
+/// One chest record — the anchor tile, the effective name, the slots and the
+/// slot capacity (`Chest.maxItems`).
 ///
 /// The slots keep the port's implicit-air compression: a `stack == 0` entry
 /// is an empty slot and trailing airs are dropped, where the C# always
-/// writes `maxItems` slots (40) — the port's store materializes them on
-/// open (`chest::open_chest`'s `resize`), so the compressed vec round-trips
-/// exactly. `maxItems` itself is the port's frozen `DEFAULT_MAX_ITEMS` (40).
+/// writes `maxItems` slots — the port's store materializes them on open
+/// (`chest::open_chest`'s `resize`), so the compressed vec round-trips
+/// exactly. `max_items` carries the live `Chest.maxItems` (`WorldFile.cs:1680-
+/// 1681`); a v28 `.trwld` writes it per chest (a pre-v28 chest record keeps
+/// the frozen `DEFAULT_MAX_ITEMS` 40).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChestRecord {
     pub x: i32,
     pub y: i32,
     pub name: String,
     pub slots: Vec<ChestItem>,
+    /// `Chest.maxItems` (`WorldFile.cs:1680`); v28 persists it.
+    pub max_items: u32,
 }
 
 pub fn default_world_dir() -> Option<PathBuf> {
@@ -1120,6 +1125,11 @@ fn write_world_at(
         let name = chest.name.as_bytes();
         w.write_all(&(name.len() as u32).to_le_bytes())?;
         w.write_all(name)?;
+        // v28: `SaveChests` writes the live `chest.maxItems` (`WorldFile.cs:
+        // 1680-1681`); the pre-v28 record left it frozen at 40.
+        if version >= 28 {
+            w.write_all(&chest.max_items.to_le_bytes())?;
+        }
         w.write_all(&(chest.slots.len() as u32).to_le_bytes())?;
         for slot in &chest.slots {
             // `WorldFile.cs:1689-1693`: the C# clamps a negative stack to 1 on
@@ -2005,7 +2015,7 @@ pub fn parse_with_version(data: &[u8]) -> Result<(World, WorldSide, u32)> {
         // (`WorldFile.cs:1877-1904`, `Chest.cs:3698-3705`, `Item.cs:41680-41686`)
         // runs inside `read_chests_v7`; the maxStack clamp and prefix reset need
         // the tr-app item tables and stay the app-side follow-up.
-        side.chests = read_chests_v7(&mut r)?;
+        side.chests = read_chests_v7(&mut r, version)?;
     }
     // v8: the banner kill counts (`BannerSystem.Save`'s `int32` per banner id,
     // `BannerSystem.cs:172-186` — the vanilla rides the world-flags block; the
@@ -2497,7 +2507,7 @@ fn read_npcs_v10(r: &mut Reader<'_>, version: u32) -> Result<Vec<NpcRecord>> {
 }
 
 /// The v7 chests reader — the exact inverse of the v7 write.
-fn read_chests_v7(r: &mut Reader<'_>) -> Result<Vec<ChestRecord>> {
+fn read_chests_v7(r: &mut Reader<'_>, version: u32) -> Result<Vec<ChestRecord>> {
     let count = (r.u32()? as i32).max(0) as usize;
     let mut out = Vec::with_capacity(count.min(8192));
     // `LoadChests` (`WorldFile.cs:2815-2830`) drops a later chest whose anchor
@@ -2512,6 +2522,9 @@ fn read_chests_v7(r: &mut Reader<'_>) -> Result<Vec<ChestRecord>> {
         let name_len = r.u32()? as usize;
         let name = String::from_utf8(r.take(name_len)?.to_vec())
             .map_err(|e| anyhow!("chest name is not UTF-8: {e}"))?;
+        // v28: the live `chest.maxItems` (`WorldFile.cs:1680`); a pre-v28
+        // record keeps the port's frozen 40.
+        let max_items = if version >= 28 { r.u32()? } else { 40 };
         let slots = r.u32()? as usize;
         let mut items = Vec::with_capacity(slots.min(64));
         for _ in 0..slots {
@@ -2558,6 +2571,7 @@ fn read_chests_v7(r: &mut Reader<'_>) -> Result<Vec<ChestRecord>> {
                 y,
                 name,
                 slots: items,
+                max_items,
             });
         }
     }
@@ -5341,7 +5355,7 @@ mod tests {
         let mut r = Reader::new(&neg);
         assert!(read_npcs_v10(&mut r, VERSION).unwrap().is_empty());
         let mut r = Reader::new(&neg);
-        assert!(read_chests_v7(&mut r).unwrap().is_empty());
+        assert!(read_chests_v7(&mut r, VERSION).unwrap().is_empty());
         let mut r = Reader::new(&neg);
         assert!(read_angler_v21(&mut r).unwrap().is_empty());
         let mut r = Reader::new(&neg);

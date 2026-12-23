@@ -195,6 +195,20 @@ pub(crate) struct CaptureWorld<'a> {
     /// floor line (`App::hell_black_box_bottom`): the capture reads it and
     /// writes it back like the C# static (`DrawCapture` never resets it).
     pub hell_black_box_bottom: &'a mut f32,
+    /// `Main.mapEnabled` (`Main.cs:896`, restored at `:58338` before the body):
+    /// the `DrawCapture` unrevealed-tile black overlay gate (`:58648-58662`).
+    pub map_enabled: bool,
+    /// `Map._tiles` — the reveal state `Map.IsRevealed` reads
+    /// (`_tiles[x, y].Light > 0`, `WorldMap.cs:44-47`). `None` = no map yet.
+    pub map_tiles: Option<&'a [tr_core::map::MapTile]>,
+    /// `Main.ForegroundSunlightEffects` (the live user setting): the C#
+    /// `HorizonHelper.SunVisibilityEnabled` cache the capture lens flare reads
+    /// (`HorizonHelper.cs:42`) is refreshed only by the live `DoDraw`, never by
+    /// `DrawCapture`'s temporary `:58290` override.
+    pub foreground_sunlight: bool,
+    /// `Main.mapFullscreen` (`settings.map_enabled && map.open`): the live
+    /// term in `Main.ShouldDrawSurfaceBackground` (`Main.cs:61313-61316`).
+    pub map_fullscreen: bool,
 }
 
 /// The GPU capture renderer — `Main.DrawCapture` through the family. Owns

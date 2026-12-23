@@ -1669,16 +1669,11 @@ impl App {
                     // `Main.cs:56727-56732` — the capture tick runs at the
                     // next frame's head, before this region recomputes them).
                     self.capture_light_params = Some(params);
-                    // `Main.essScale`'s drift (`Main.cs:62264-62277`), which
-                    // the C# runs once per draw pass just before `DrawItems`
-                    // (`:62278`), behind `!Main.gamePaused`. The step-time
-                    // flicker arms above read the value the last draw left.
-                    if !self.game_paused {
-                        crate::item_lights::update_ess_scale(
-                            &mut self.ess_scale,
-                            &mut self.ess_dir,
-                        );
-                    }
+                    // `Main.essScale`'s drift now runs at the C# position
+                    // (`Main.cs:63969-63982`, after `DrawCachedNPCs` and
+                    // before `DrawItems`): inside the fused `draw_tiles` pass
+                    // (render/tiles.rs) between the over-player NPC pass and
+                    // the items loop; the cached/layer fallbacks live below.
                     // `WorldItem.Update`'s `UpdateItem_VisualEffects` lights (S1-E-5)
                     // (`WorldItem.cs:1295-1648`). The C# runs them once per live
                     // drop per tick, in `Main.item` slot order, at the end of
@@ -2597,9 +2592,15 @@ impl App {
                         // `Main.mapEnabled` (`Main.cs:813`). The changed tiles
                         // come back through the seam and queue for re-upload
                         // (`MapRenderer.QueueChange`'s analog).
-                        let mut export = map
-                            .as_mut()
-                            .map(|m| m.legacy_light_export(settings.map_enabled));
+                        // c6395/c6396: the legacy export's `CreateMapTile` reads
+                        // the live `Main.SceneMetrics` (`MapHelper.cs:2045-2123`)
+                        // — attach the frame snapshot instead of `scene = None`.
+                        let mut export = map.as_mut().map(|m| {
+                            m.legacy_light_export_with_scene(
+                                settings.map_enabled,
+                                Some(&self.scene_metrics),
+                            )
+                        });
                         engine.process_area(
                             world,
                             [draw_cam.x - screen.x * 0.5, draw_cam.y - screen.y * 0.5],
@@ -7004,6 +7005,7 @@ impl App {
                             player_pos,
                             settings.map_enabled,
                             self.game_paused,
+                            Some(&self.scene_metrics),
                             renderer,
                             gpu,
                         );
@@ -7756,10 +7758,22 @@ impl App {
                         let mut chain = filter_driver.chain(water_in_view);
                         if chain.is_empty() {
                             // No filter: the NEUTRAL passthrough (DW-2.1 identity).
+                            // `FilterManager.cs:198` draws this branch with `Color.White`.
                             chain.push(tr_render::FilterPass {
                                 params: tr_render::FilterParams::NEUTRAL,
                                 pass: tr_render::PassId::PASSTHROUGH,
                             });
+                        } else {
+                            // `FilterManager.EndCapture` multiplies every filtered
+                            // composite by `Main.ColorOfTheSkies` (`FilterManager.cs:172`
+                            // intermediate, `:194` final) — the atmo-dimmed sky bytes
+                            // (`sky_tint`, from `UpdateAtmosphereTransparencyToSkyColor`,
+                            // `Main.cs:64918-64926`). NEUTRAL's white tint stays the
+                            // no-filter `Color.White` draw (`:198`).
+                            let tint = [sky_tint[0], sky_tint[1], sky_tint[2], 1.0];
+                            for pass in chain.iter_mut() {
+                                pass.params.tint = tint;
+                            }
                         }
                         post.apply_filters(
                             gpu,

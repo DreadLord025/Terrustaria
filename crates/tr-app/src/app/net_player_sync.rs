@@ -633,6 +633,9 @@ impl Default for ClientClone {
         Self {
             controls: ControlState {
                 direction: 1,
+                // `accSnappingStoneLightUp` = cooldown == 0 (`Player.cs:3378`),
+                // true for a fresh `new Player()`.
+                snap_stone_light: true,
                 ..Default::default()
             },
             zones: (0, 0, 0, 0, 0, 0),
@@ -838,6 +841,7 @@ mod tests {
     fn ctl() -> ControlState {
         ControlState {
             direction: 1,
+            snap_stone_light: true, // fresh player: cooldown == 0 (`Player.cs:3378`)
             ..Default::default()
         }
     }
@@ -1518,7 +1522,11 @@ mod tests {
         // Empty state: only the normal `gravDir == 1f` bit (`NetMessage.cs:471`)
         // rides true; the conditional payloads stay off the wire.
         let mut ps = net::PlayerState::default();
-        apply_control_bits(&mut ps, &ctl());
+        let empty = ControlState {
+            direction: 1,
+            ..Default::default()
+        };
+        apply_control_bits(&mut ps, &empty);
         assert_eq!(ps.flags_a.0, 0b0100_0000, "direction == 1 only");
         assert_eq!(ps.flags_b.0, 0b0001_0000, "gravDir == 1f");
         assert_eq!(ps.flags_c.0, 0);

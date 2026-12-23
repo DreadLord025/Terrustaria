@@ -566,6 +566,20 @@ impl Ambience {
     /// `Main.rand` stand-in (`Main.cs:17214-17216` runs `AmbienceServer.Update`
     /// outside every `SwapRandom` block — `NamedRngs::global()`).
     pub(crate) fn update(&mut self, dt: f32, ctx: &AmbienceCtx, rng: &mut UnifiedRandom) {
+        self.advance(dt, ctx, Some(rng));
+    }
+
+    /// c1863: the entity-only half. `AmbientSky.Update` runs inside
+    /// `SkyManager.Instance.Update` (`Main.cs:17414`) for EVERY netMode; only
+    /// `AmbienceServer.Update` (`Main.cs:17489`) is gated on `netMode != 1`.
+    /// A multiplayer client (`netMode == 1`) still ticks its relayed sky
+    /// entities (`NetAmbienceModule.cs:34-37` -> `AmbientSky.Spawn`), so the
+    /// entity walk must not sit behind the scheduler gate.
+    pub(crate) fn update_entities(&mut self, dt: f32, ctx: &AmbienceCtx) {
+        self.advance(dt, ctx, None);
+    }
+
+    fn advance(&mut self, dt: f32, ctx: &AmbienceCtx, mut rng: Option<&mut UnifiedRandom>) {
         // The `AmbienceServer` ctor's `ResetSpawnTime()` (`AmbienceServer.cs:57-59`):
         // the port cannot draw from `new()` (no RNG there), so the owed
         // constructor draw is paid on the first update, before any entity or
@@ -574,23 +588,27 @@ impl Ambience {
         // constructs via [`Self::new_at_world_load`] at world load).
         // Only the exact `i32::MIN` sentinel means "owed": a negative countdown
         // from `-= day_rate` (`AmbienceServer.cs:99-103`) must fall through to
-        // `update_scheduler`'s `ResetSpawnTime()` + attempt like C#.
+        // `update_scheduler`'s `ResetSpawnTime()` + attempt like C#. The
+        // entity-only path carries no scheduler RNG, so it pays nothing.
         if self.updates_until_next_attempt == i32::MIN {
-            self.reset_spawn_time(ctx, rng);
+            if let Some(r) = rng.as_mut() {
+                self.reset_spawn_time(ctx, &mut **r);
+            }
         }
         self.accumulator += dt;
         const STEP: f32 = 1.0 / 60.0;
         while self.accumulator >= STEP {
             self.accumulator -= STEP;
-            self.step_once(ctx, rng);
+            self.step_once(ctx, rng.as_mut().map(|r| &mut **r));
         }
     }
 
     /// One 60 Hz tick: `AmbientSky.Update` (`:1343-1367`) ×`max(1, dayRate)`
-    /// then `Main.AmbienceServer.Update()` (`Main.cs:17214-17216`). The
-    /// entities are walked FIRST, so a spawn created this tick gets its first
-    /// update on the following tick, as in `Main.Update`.
-    fn step_once(&mut self, ctx: &AmbienceCtx, rng: &mut UnifiedRandom) {
+    /// then (when the scheduler RNG is present) `Main.AmbienceServer.Update()`
+    /// (`Main.cs:17214-17216`). The entities are walked FIRST, so a spawn
+    /// created this tick gets its first update on the following tick, as in
+    /// `Main.Update`.
+    fn step_once(&mut self, ctx: &AmbienceCtx, rng: Option<&mut UnifiedRandom>) {
         // The `MoonLord`/`MonolithMoonLord` conflict (`:1350-1353`) has no
         // ported counterpart sky yet — those skies cannot run in M1.
         for _ in 0..ctx.day_rate.max(1) {
@@ -619,7 +637,9 @@ impl Ambience {
             // `:1361-1364`: an empty entity list deactivates the sky — the
             // port's update/draw simply sees no entities.
         }
-        self.update_scheduler(ctx, rng);
+        if let Some(rng) = rng {
+            self.update_scheduler(ctx, rng);
+        }
     }
 
     /// `AmbienceServer.Update` (`:96-128`). Draw census (re-read 2026-11-14):

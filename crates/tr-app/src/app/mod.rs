@@ -1661,6 +1661,13 @@ pub(crate) struct App {
     /// `WorldFrameKey::tile_anim` covers every value it feeds the draw.
     pub(crate) tile_anim: tr_core::drawdata_anim::TileAnimator,
     pub(crate) tile_anim_step: FixedStepper,
+    /// `Animation._temporaryAnimations` (`Animation.cs:10-12`, `:102-196`):
+    /// the live temporary tile-animation registry (349/441/468/593/594).
+    /// Registrations: `world_sim/wiring.rs` (349/593/594), the 441/468 tile
+    /// use (`world_sim/editing/doors.rs`) and the `77 TemporaryAnimation`
+    /// handler (`app/netglue.rs`); ticked by `animate_tiles_phase`
+    /// (`Main.cs:17328`); read by the tile/outline draws.
+    pub(crate) temporary_animations: crate::drawdata_cases_b::TemporaryAnimations,
     /// `Main.*CageFrame`/`*CageFrameCounter` + the mode bytes
     /// (`Main.cs:66902-66972`) — the historical critter-cage animator
     /// (`Main.AnimateTiles_CritterCages`, `Main.cs:13511-16596`). The draw
@@ -4105,7 +4112,8 @@ impl App {
     /// `Main.PendingPlayer`'s favourites on the front end
     /// (`UICharacterSelect.cs:110`): a card's `.plr` bitfield hydrates the
     /// live slots when the character is played (BUG-03). The bits are the
-    /// `Item.favorited` flags (`Player.cs:54820-54824`) in slot order.
+    /// `Item.favorited` flags (`Player.cs:55549-55552` write /
+    /// `:56082-56087` read) in slot order.
     pub(crate) fn hydrate_favorites(&mut self, bits: u64) {
         let mut slots = Vec::new();
         for i in 0..crate::inv::INV_SLOTS {
@@ -4118,7 +4126,7 @@ impl App {
 
     /// The save-side mirror of [`Self::hydrate_favorites`]: the live
     /// `favorite_slots` flattened into the `.plr` bitfield
-    /// (`Player.cs:54820-54824`).
+    /// (`Player.cs:55549-55552`).
     pub(crate) fn favorite_bits(&self) -> u64 {
         let mut bits = 0u64;
         for &i in &self.favorite_slots {
@@ -5955,6 +5963,11 @@ impl App {
         );
         let carried_tile_step =
             std::mem::replace(&mut self.tile_anim_step, FixedStepper::new(1.0 / 60.0, 8));
+        // `Animation.Initialize` (`Main.cs:6836` in `Initialize_AlmostEverything`)
+        // is process state — never re-initialised on a world load, so the
+        // temporary-animation registry rides the swap like `tile_anim` (its
+        // `Update` tile-type check drops stale entries on the new world).
+        let carried_temporary_animations = std::mem::take(&mut self.temporary_animations);
         // c2280 — the critter-cage animators (`Main.*CageFrame`/
         // `*CageFrameCounter`) and `Main.critterCage` are PROCESS state too:
         // warmed up once at boot in `Initialize_TileAndNPCData2`
@@ -6019,6 +6032,7 @@ impl App {
         self.research = carried_research;
         self.tile_anim = carried_tile_anim;
         self.tile_anim_step = carried_tile_step;
+        self.temporary_animations = carried_temporary_animations;
         self.cage_anim = carried_cage_anim;
         self.cages = carried_cages;
         self.critter_cage = carried_critter_cage;
@@ -6421,7 +6435,7 @@ impl App {
                     coins = saved.coins;
                     // A played `.plr` owns the armour/dye rows: `Deserialize`
                     // reads the whole 20-slot armour array + 10 dyes
-                    // (`Player.cs:55308-55339`), while this sidecar mirror
+                    // (`Player.cs:56032-56062`), while this sidecar mirror
                     // carries the full v12 `type prefix favorited` triples
                     // (`Player.cs:55535-55546`). Applying it over the hydrated
                     // file would drop the file's prefixes/favorited rows, so
@@ -7388,7 +7402,9 @@ impl App {
             // (forest visible from the start).
             bg_style: 0,
             bg_delay: 0,
-            // `Main.instantBGTransitionCounter = 2` on world load.
+            // `Main.instantBGTransitionCounter = 2` is the static initializer
+            // (`Main.cs:816`); world entry's `Player.Spawn` sets 10
+            // (`Player.cs:37917`, applied in `Player::spawn`).
             bg_instant: 2,
             bg_alpha_front: {
                 let mut a = [0.0; 16];
@@ -7472,7 +7488,8 @@ impl App {
             #[cfg(feature = "debug")]
             debug_panel: tr_debug::Panel::new(),
             // The played character's `.plr` favourite bitfield hydrates
-            // the live slots (BUG-03's play-side half, `Player.cs:54820-54824`).
+            // the live slots (BUG-03's play-side half, `Player.cs:55547-55553`
+            // write / `:56067-56090` read).
             favorite_slots: loaded_character.as_ref().map_or_else(Vec::new, |f| {
                 (0..crate::inv::INV_SLOTS)
                     .filter(|&i| f.inv_favorites & (1 << i) != 0)
@@ -7489,11 +7506,12 @@ impl App {
             inventory,
             equip: {
                 let mut equip = inv::EquipSlots::empty();
-                // `Player.cs:55308-55339`: `Deserialize` reads the WHOLE
-                // 20-slot armour array and the 10 dyes from the `.plr`
-                // (`Serialize:54812-54823` writes them back), plus the five
-                // `miscEquips`/`miscDyes` pairs (`:55420-55446`) and the
-                // coin/ammo slots of the 58-entry inventory (`:55343-55362`).
+                // `Player.cs:56032-56062` (`Deserialize` at `:55858`): reads
+                // the WHOLE 20-slot armour array and the 10 dyes from the
+                // `.plr` (`Serialize` at `:55473`, writes `:55535-55546`),
+                // plus the five `miscEquips`/`miscDyes` pairs
+                // (`:56146-56170`) and the coin/ammo slots of the 58-entry
+                // inventory (`:56067-56090`).
                 // The `.trplayer` sidecar mirrors only the three armour pieces
                 // and the dyes for a file-less session; its overrides follow.
                 // Without this block a world with no sidecar loaded an empty
@@ -8120,6 +8138,7 @@ impl App {
             waterfall_step: FixedStepper::new(1.0 / 60.0, 8),
             tile_anim: tr_core::drawdata_anim::TileAnimator::new(),
             tile_anim_step: FixedStepper::new(1.0 / 60.0, 8),
+            temporary_animations: crate::drawdata_cases_b::TemporaryAnimations::new(),
             cage_anim: tr_core::critter_cage_anim::CritterCageAnimator::new(),
             critter_cage: false,
             // W4-f14: the cage animator is PROCESS state — constructed

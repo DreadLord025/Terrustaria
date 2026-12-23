@@ -393,15 +393,6 @@ fn tile_cell_entity_free(
     true
 }
 
-/// The kinds whose `NPC.friendly` the runtime rewrites per tick: the
-/// catchable 90-tick window (`NPC.cs:91785-91790`, `tick_catchable_immunity`)
-/// and the 377/446 latch (`NPC.cs:62165`). `NPC.friendly` is only trusted for
-/// these; every other kind keeps its static seed.
-fn npc_friendly_is_live(kind: NpcKind) -> bool {
-    crate::bug_net::npc_catchable(kind.cs_id() as i32)
-        || matches!(kind, NpcKind::Grasshopper | NpcKind::GoldGrasshopper)
-}
-
 /// `Damage_PVE_Inner`'s friendly refusal (`Projectile.cs:12601-12608`):
 /// `flag = !targetNPC.friendly | (this.type == 318) |
 /// (targetNPC.type == 22 && killGuide) | (targetNPC.type == 54 &&
@@ -477,6 +468,16 @@ fn refuses_friendly_gated(
         return false;
     }
     true
+}
+
+/// The kinds whose `NPC.friendly` the runtime rewrites per tick: the
+/// catchable 90-tick window (`NPC.cs:91785-91790`, `tick_catchable_immunity`)
+/// and the 377/446 latch (`NPC.cs:62165`). `NPC.friendly` is only trusted for
+/// these; every other kind keeps its static seed (npc.rs `Npc::new` omits the
+/// bound/rescue rows, `NPC.cs:13531`/`:13544`).
+fn npc_friendly_is_live(kind: NpcKind) -> bool {
+    crate::bug_net::npc_catchable(kind.cs_id() as i32)
+        || matches!(kind, NpcKind::Grasshopper | NpcKind::GoldGrasshopper)
 }
 
 /// `Damage_PVE`'s outer NPC gate (`Projectile.cs:12524-12531`):
@@ -1772,6 +1773,14 @@ pub struct Projectile {
     /// supersedes the i16 centre-cell stand-in; the i16 bomb kill arm
     /// `AI_016_Bombs` `Projectile.cs:46906-46911` reads it).
     pub wet: bool,
+    /// p00472 — the previous-tick pre-move `Collision.WetCollision` latch the
+    /// 385 Sharknado bolt's AI reads (`Projectile.cs:30014 if (wet)`): the C#
+    /// `wet` field is written by `Update`'s wet machine AFTER `AI()`
+    /// (`:16807`/`:16925`) on the pre-`HandleMovement` box (`:17025`). The port
+    /// fuses movement into each AI arm, so `wet_block` probes the post-move
+    /// box; `ai_sharknado_bolt` latches its own pre-move probe here for the
+    /// next tick (spawn default false = `NewProjectile`).
+    pub wet_latch: bool,
     /// `Projectile.lavaWet` вЂ” the FULL box overlaps lava (`LavaCollision`).
     pub lava_wet: bool,
     /// `Projectile.honeyWet` вЂ” the wet probe hit honey.
@@ -6584,11 +6593,11 @@ impl Projectile {
     /// `AI()`'s aiStyle-27 block (`Projectile.cs:26420-26548`) вЂ” the Unholy
     /// Trident (114) with its riders (116 the Sword Beam, 132 the Terra Beam,
     /// 156 the Light Beam, 157 the Night Beam, 173 the Enchanted Beam) and the
-    /// hostile twin (115). The family's dust (114's trail `:26459-26467`, the
-    /// 19-step 115 trail `:26471-26485`, the 173/132 riders `:26486-26506`, the
-    /// post-15 pulse dust `:26512-26524`) and the one-shot sound latch
-    /// `:26526-26535` have no layer in the pool вЂ” documented skips whose state
-    /// markers (`ai[1]`) are kept so the first tick stays a silent no-op.
+    /// hostile twin (115). The family's dust (114's trail `:26736-26747`, the
+    /// 20-step 115 trail `:26749-26764`, the 173/132 riders `:26765-26787`, the
+    /// post-15 pulse dust `:26794-26806`) is emitted into the live dust pool
+    /// (`trident_trail` / `trident_hostile_latch_trail` / `enchanted_beam_sparkle`
+    /// / `terra_beam_pulse` / `trident_pulse_dust`); the cue latch rides `wants_sound`.
     ///
     /// The AI body carries no movement of its own вЂ” `HandleMovement`
     /// (`:17469`) integrates the position, so the per-kind collision arms of
@@ -6630,40 +6639,49 @@ impl Projectile {
             }
             let cached_speed = remap(self.local_ai[0], 2.0, 0.0, 1.0, 0.0);
             self.alpha = (cached_speed * 255.0) as i32;
-            // `:26736` — the trail gate: `Next(2) == 0` then the conditional
-            // `NextFloat() + 0.2f < num214`; on a taken gate the body draws
-            // the scale `NextFloat` and the `NextVector2Circular(16,16)` pair
-            // (two more) — the dust itself stays skipped.
-            if rng.next_range(0, 2) == 0 {
-                let roll = rng.next_float();
-                if roll + 0.2 < cached_speed {
-                    let _ = rng.next_float(); // the `1f + 0.6f * NextFloat` scale
-                    // `:26738` — the type-27 NewDust internals (`Dust.cs:177-197`).
-                    Self::dust_new_dust_draws(rng, 8, 8);
-                    let _ = rng.next_float(); // NextVector2Circular(16, 16)
-                    let _ = rng.next_float();
-                }
-            }
+            // `:26736-26747` — the trail gate + type-27 dust body (`trident_trail`).
+            crate::projectile_trail_dust::trident_trail(
+                &crate::projectile_trail_dust::TrailSlot::of(self),
+                cached_speed,
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
         }
-        // `:26486-26506`: the 173 Enchanted Beam draws `Main.rand.Next(3)`
-        // every tick from localAI[1] > 7 until death; the dust body stays the
-        // recorded skip, the gate draw does not.
+        // `:26765-26776` — the 173 Enchanted Beam's post-7 type-15/57/58 sparkle.
         if self.local_ai[1] > 7.0 && self.kind == 173 {
-            let _ = rng.next_range(0, 3);
-            // `:26768` — the type-15/57/58 NewDust internals (`Dust.cs:177-197`).
-            Self::dust_new_dust_draws(rng, 8, 8);
+            crate::projectile_trail_dust::enchanted_beam_sparkle(
+                &crate::projectile_trail_dust::TrailSlot::of(self),
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
         }
-        // `:26777-26787` — the 132 Terra Beam's two type-107 NewDust calls
-        // (the oldVelocity arguments draw nothing, the 8x8 internals do).
+        // `:26777-26787` — the 132 Terra Beam's two type-107 dusts (`terra_beam_pulse`).
         if self.local_ai[1] > 7.0 && self.kind == TERRA_BEAM {
-            Self::dust_new_dust_draws(rng, 8, 8);
-            Self::dust_new_dust_draws(rng, 8, 8);
+            crate::projectile_trail_dust::terra_beam_pulse(
+                &crate::projectile_trail_dust::TrailSlot::of(self),
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
         }
-        // `:26468-26470` вЂ” the hostile twin's first-hit trail latch: the pulse
-        // counter is pinned to 5 on the first sub-step (the 19-step dust
-        // skipped), so the shared pulse starts a full 15 away from the cap.
+        // `:26749-26764` — the hostile twin's first-hit 20-step trail latch:
+        // the pulse counter is pinned to 5 on the first sub-step, then the
+        // i = 5..25 loop (`for (num216 = 5; num216 < 25; num216++)`) emits
+        // 20 type-27 dusts (each 8x8 `Dust.NewDust` spends its six draws).
         if self.kind == UNHOLY_TRIDENT_HOSTILE && self.local_ai[1] < 5.0 {
             self.local_ai[1] = 5.0;
+            crate::projectile_trail_dust::trident_hostile_latch_trail(
+                &crate::projectile_trail_dust::TrailSlot::of(self),
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
         }
         // `:26507-26525` вЂ” the shared pulse: `localAI[1]` counts up to 15 and
         // holds there; past it every non-114 kind oscillates its scale В±0.02
@@ -6673,15 +6691,16 @@ impl Projectile {
         if self.local_ai[1] < 15.0 {
             self.local_ai[1] += 1.0;
         } else {
-            // `:26796`/`:26802` — the pulse dust: the 114/115 pair draws a
-            // type-27 NewDust, the 116 a type-64 one (the 64 carries the
-            // `Dust.cs:221-225` type tweak `Next(-10, 6)` after the internals).
-            if matches!(self.kind, UNHOLY_TRIDENT | UNHOLY_TRIDENT_HOSTILE) {
-                Self::dust_new_dust_draws(rng, 8, 8);
-            } else if self.kind == SWORD_BEAM {
-                Self::dust_new_dust_draws(rng, 8, 8);
-                let _ = rng.next_range(-10, 6);
-            }
+            // `:26794-26806` — the pulse dust: 114/115 emit type-27, 116 a
+            // type-64 (its `Dust.cs:221-225` tweak `Next(-10, 6)` rides `new_dust`).
+            crate::projectile_trail_dust::trident_pulse_dust(
+                &crate::projectile_trail_dust::TrailSlot::of(self),
+                self.kind,
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
             if self.kind != UNHOLY_TRIDENT {
                 if self.local_ai[0] == 0.0 {
                     self.scale -= 0.02;
@@ -6716,7 +6735,7 @@ impl Projectile {
             self.rot += self.direction as f32 * 0.4;
             self.sprite_direction = self.direction;
         } else {
-            self.rot = self.vel.y.atan2(self.vel.x) + std::f32::consts::FRAC_PI_4;
+            self.rot = (self.vel.y as f64).atan2(self.vel.x as f64) as f32 + 0.785_f32;
         }
         // `:26545-26548` вЂ” the fall clamp at 16 px per sub-step.
         if self.vel.y > 16.0 {
@@ -6762,7 +6781,11 @@ impl Projectile {
                 // 0.99-scaled step into the tile, then the flight falls to the
                 // normalised pre-collision direction at 0.0001 px per tick.
                 UNHOLY_TRIDENT => {
-                    self.pos += self.vel * 0.99;
+                    // `:18095-18099` — `position += velocity * 0.99f` on the
+                    // TileCollision-resolved velocity (blocked axis only to
+                    // the tile face), then the flight falls to the normalised
+                    // pre-collision direction at 0.0001 px per tick.
+                    self.pos += resolved * 0.99;
                     self.vel = safe_normalize(last) * 0.0001;
                     return;
                 }
@@ -6775,24 +6798,32 @@ impl Projectile {
                         // S1-E-21h d75 - `:19808`: the Item10 bounce cue.
                         self.wants_sound =
                             Some((2, 10, self.pos.x, self.pos.y, 0.0, 1.0));
-                        // `:19809-19814` — the 30-puff type-64 impact burst
-                        // (each puff's `Next(1,7)` speed kick rides the
-                        // dust drain).
-                        self.wants_sword_beam_burst =
-                            Some((self.pos, self.w as i32, self.h as i32));
-                        if hit_x {
+                        // `:19829-19834` — the 30-puff type-64 impact burst
+                        // runs INLINE at the bounce: 30 × (6 NewDust internals
+                        // + the type-64 Next(-10,6) tweak + Next(1,7) kick).
+                        crate::projectile_dust::sword_beam_burst_live(
+                            rng,
+                            dust,
+                            dust_ctx,
+                            world,
+                            self.pos,
+                            self.w as i32,
+                            self.h as i32,
+                        );
+                        if resolved.x != last.x {
                             self.vel.x = -last.x;
                         }
-                        if hit_y {
+                        if resolved.y != last.y {
                             self.vel.y = -last.y;
                         }
                         self.pos += self.vel;
                         return;
                     }
-                    // `:19844-19847` — the fourth impact (`ai[2] >= 4f`) takes
-                    // the `else` arm: `Kill()` directly (no blocked-move
-                    // fall-through — the pre-move probe box already overlaps
-                    // the wall cell, so the tile probe would not clip).
+                    // `:19844-19847` + `:19878` + `:20466` — the fourth impact
+                    // (`ai[2] >= 4f`) takes `Kill()`, then UpdatePosition still
+                    // adds the TileCollision-resolved velocity (free axis
+                    // slides, blocked axis stops at the tile face).
+                    self.pos += resolved;
                     self.kill();
                     return;
                 }
@@ -6908,10 +6939,18 @@ impl Projectile {
             ) {
                 continue;
             }
-            let manhattan = (center.x - n_center.x).abs() + (center.y - n_center.y).abs();
+            // `Projectile.cs:28803-28805` — integer `width / 2` / `height / 2`
+            // halves on both boxes (not `.Center`).
+            let (nw, nh) = n.size();
+            let n_int = Vec2::new(
+                n.x + ((nw as i32) / 2) as f32,
+                n.y + ((nh as i32) / 2) as f32,
+            );
+            let manhattan = (self.pos.x + ((self.w as i32) / 2) as f32 - n_int.x).abs()
+                + (self.pos.y + ((self.h as i32) / 2) as f32 - n_int.y).abs();
             if manhattan < scan {
                 scan = manhattan;
-                target = n_center;
+                target = n_int;
                 found = true;
             }
         }
@@ -7279,7 +7318,13 @@ impl Projectile {
                 valid = n.hp > 0 && !n.dont_take_damage && n.immune[self.owner as usize] == 0;
                 if valid {
                     let n_center = npc_center(n);
-                    let manhattan = (center.x - n_center.x).abs() + (center.y - n_center.y).abs();
+                    // `:30858-30860` — integer `width / 2` / `height / 2`
+                    // halves for both boxes (`:30864` still steers at `.Center`).
+                    let (nw, nh) = n.size();
+                    let ncx = n.x + ((nw as i32) / 2) as f32;
+                    let ncy = n.y + ((nh as i32) / 2) as f32;
+                    let manhattan = (self.pos.x + ((self.w as i32) / 2) as f32 - ncx).abs()
+                        + (self.pos.y + ((self.h as i32) / 2) as f32 - ncy).abs();
                     if manhattan < 1000.0 {
                         locked = true;
                         target = n_center;
@@ -7396,7 +7441,13 @@ impl Projectile {
                     if !chaseable(n) {
                         continue;
                     }
-                    let c = npc_center(n);
+                    // `:29320`: the NPC term is `position + (width / 2)` in
+                    // integer halves, not the fractional `.Center`.
+                    let (nw, nh) = n.size();
+                    let c = Vec2::new(
+                        n.x + ((nw as i32) / 2) as f32,
+                        n.y + ((nh as i32) / 2) as f32,
+                    );
                     let manhattan = (c.x - self.pos.x + half_w).abs()
                         + (c.y - self.pos.y + half_h).abs();
                     if manhattan < 800.0 {

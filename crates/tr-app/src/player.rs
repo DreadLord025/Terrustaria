@@ -4291,6 +4291,11 @@ pub struct Player {
     /// W4-g66 — the tick's queued `RocketBootVisuals` pair
     /// (`Player.cs:26918`): snapshotted before the thrust velocity writes.
     pending_rocket_flame_dust: Option<RocketFlameDust>,
+    /// `Mount.Hover`'s type 7 tile light (`Mount.cs:3516-3531`,
+    /// `Lighting.AddLight(tileX, tileY, 0.4, 0.2 * |2 - frame/2| / 2, 0)`):
+    /// `(tileX, tileY, rgb)` written by the live `flight_section` hover branch
+    /// and collected by `player_lights::player_lights`. Cleared each tick.
+    pub(crate) hover_light: Option<(i32, i32, [f32; 3])>,
     /// W4-g66 — `Player.rocketFrame` (`Player.cs:26488`/`:26913`/`:26917`):
     /// true on a thrust tick; the Molten/Ninja walking-fire arms gate on it
     /// (`:36405`/`:36425`).
@@ -6442,6 +6447,7 @@ impl Player {
             wind_in_place: false,
             pending_wing_air_dust: None,
             pending_rocket_flame_dust: None,
+            hover_light: None,
             rocket_frame: false,
             social_shadow_rocket_boots: false,
             pending_walk_effect_dust: None,
@@ -8177,6 +8183,7 @@ impl Player {
         self.pending_basilisk_floor_split = false;
         self.pending_wing_air_dust = None;
         self.pending_rocket_flame_dust = None;
+        self.hover_light = None;
         self.pending_walk_effect_dust = None;
         self.pending_rudolph_trail = None;
         self.pending_wing_frame_dust = None;
@@ -14003,6 +14010,7 @@ impl Player {
         self.pending_pet_sounds.clear();
         self.pending_progression_events.clear();
         self.pending_flower_placements.clear();
+        self.hover_light = None;
         // `Player.grappling[0] != -1` is rebuilt per tick by the attached
         // hook's AI (`Player.cs:28300` + `Projectile.cs:52860-52864`) — the
         // caller passes the registered set, so derive it here.
@@ -21302,6 +21310,27 @@ impl Player {
     /// `take_sticky_dust` convention).
     pub(crate) fn take_mount_dust(&mut self) -> Vec<crate::mount_dust::MountDustRequest> {
         std::mem::take(&mut self.pending_mount_dust)
+    }
+
+    /// The queued mount-dust count: `KillMe`'s dismount (`Player.cs:39288`)
+    /// marks it before `dismount` and drains only the fresh request(s) on the
+    /// KillMe stream (`take_mount_dust_since`), leaving earlier tick requests
+    /// to the `UpdatePlayers` drain.
+    pub(crate) fn pending_mount_dust_len(&self) -> usize {
+        self.pending_mount_dust.len()
+    }
+
+    /// Takes only the requests queued after `start` (`split_off`), leaving the
+    /// earlier requests in place.
+    pub(crate) fn take_mount_dust_since(
+        &mut self,
+        start: usize,
+    ) -> Vec<crate::mount_dust::MountDustRequest> {
+        if start >= self.pending_mount_dust.len() {
+            Vec::new()
+        } else {
+            self.pending_mount_dust.split_off(start)
+        }
     }
 
     /// W4-f6 wiring (wave 7, c0648 B4) — takes the basilisk `FloorVisuals`
@@ -45526,6 +45555,51 @@ mod s1_player_composite_tests {
         p.sticky_break = 40;
         p.sticky_movement(&World::new("t".into(), 64, 64), false, false, &mut rng);
         assert_eq!(p.sticky_break, 0);
+    }
+
+    /// c4946 — `Collision.cs:3414-3416`: the cobweb puff's `Dust.NewDust` runs
+    /// inline at the `Next(30)` hit (six default-block draws, `Dust.cs:177-197`)
+    /// BEFORE `StickyMovement`'s `Next(20,100)` break roll (`Player.cs:23115`).
+    #[test]
+    fn the_web_puff_takes_its_six_new_dust_draws_before_the_break_roll() {
+        struct ScriptRng {
+            calls: Vec<(i32, i32)>,
+        }
+        impl tr_core::loot::DropRng for ScriptRng {
+            fn next_range(&mut self, min: i32, max: i32) -> i32 {
+                self.calls.push((min, max));
+                if (min, max) == (0, 30) {
+                    0 // the Next(30) puff fires
+                } else {
+                    99 // the Next(20,100) break roll: counter 1 never beats it
+                }
+            }
+            fn next_float(&mut self) -> f32 {
+                0.0
+            }
+        }
+        let w = sticky_world(51);
+        let mut p = sticky_player(&w);
+        p.vx = 1.0; // |vx| + |vy| > 0.7
+        let mut rng = ScriptRng { calls: Vec::new() };
+        p.sticky_movement(&w, false, false, &mut rng);
+        // Next(30), then NewDust's six (`Next(12)`, `Next(12)`,
+        // `Next(-20,21)` x2, `Next(3)`, `Next(-20,21)`), then `Next(20,100)`.
+        let expect = vec![
+            (0, 30),
+            (0, 12),
+            (0, 12),
+            (-20, 21),
+            (-20, 21),
+            (0, 3),
+            (-20, 21),
+            (20, 100),
+        ];
+        assert_eq!(rng.calls, expect, "the NewDust draws precede the break roll");
+        let puffs = p.take_sticky_dust();
+        assert_eq!(puffs.len(), 1, "one web puff queued");
+        assert_eq!(puffs[0].kind, 30);
+        assert_eq!(puffs[0].draws, Some([99; 6]), "the inline six values ride the puff");
     }
 
     /// `:23087-23090` + `:23125-23128`: a cart above 5 px/tick skips the drag

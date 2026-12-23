@@ -1543,6 +1543,7 @@ mod tests {
             "the tail SwitchTiles (objType 4, short branch)"
         );
         // The sweep branch parks one request per moved step instead.
+        let mut w3 = open_world();
         let mut p2 = weapon(CONSTELLATION_STAR);
         p2.owner = 0;
         p2.friendly = true;
@@ -1550,9 +1551,12 @@ mod tests {
         p2.pos = Vec2::new(480.0, 320.0);
         p2.vel = Vec2::new(5.0, 0.0);
         let mut rng2 = RecordRng::default();
-        fairy_weapon_bounce(&mut p2, &mut w, 0, &mut rng2);
-        assert_eq!(p2.wants_boulder_switches.len(), 2, "two sweep steps (4 + 1 px)");
-        assert_eq!(p2.wants_boulder_switches[0], (493.0, 333.0, 493.0, 333.0 + 0.0, 4, 4, 4).into());
+        fairy_weapon_bounce(&mut p2, &mut w3, 0, &mut rng2);
+        assert_eq!(
+            p2.wants_boulder_switches,
+            vec![(497.0, 333.0, 493.0, 333.0, 4, 4, 4), (498.0, 333.0, 497.0, 333.0, 4, 4, 4)],
+            "per-step SwitchTiles (4 + 1 px steps)"
+        );
     }
 
     /// F444 c1930 finding 3 — `Main.npc.IndexInRange` (`:46322`/`:46347`) is

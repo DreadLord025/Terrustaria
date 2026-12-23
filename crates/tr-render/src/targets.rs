@@ -423,6 +423,63 @@ pub fn render_to_targets(
     render_count: i32,
     camera_center: [f32; 2],
     camera_scaled_size: [f32; 2],
+    render_layer: impl FnMut(SceneLayer, &wgpu::TextureView, LayerCamera),
+) {
+    render_to_targets_ordered(
+        family,
+        device,
+        queue,
+        render,
+        render_now,
+        render_count,
+        camera_center,
+        camera_scaled_size,
+        false,
+        render_layer,
+    );
+}
+
+/// `Main.DrawCapture` (`Main.cs:58574`/`:58599`) runs the tile halves
+/// non-solid (`Tile2`) before solid (`Tile`) on the single `TileDrawing._rand`
+/// stream; the live `RenderToTargets` offscreen order (`:58908-58935`) is
+/// tile then tile2. Used only by the capture family so the shared leaf RNG
+/// keeps C#'s consumption order.
+pub fn render_to_targets_tile2_first(
+    family: &mut RenderTargetFamily,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    render: bool,
+    render_now: bool,
+    render_count: i32,
+    camera_center: [f32; 2],
+    camera_scaled_size: [f32; 2],
+    render_layer: impl FnMut(SceneLayer, &wgpu::TextureView, LayerCamera),
+) {
+    render_to_targets_ordered(
+        family,
+        device,
+        queue,
+        render,
+        render_now,
+        render_count,
+        camera_center,
+        camera_scaled_size,
+        true,
+        render_layer,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_to_targets_ordered(
+    family: &mut RenderTargetFamily,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    render: bool,
+    render_now: bool,
+    render_count: i32,
+    camera_center: [f32; 2],
+    camera_scaled_size: [f32; 2],
+    tile2_first: bool,
     mut render_layer: impl FnMut(SceneLayer, &wgpu::TextureView, LayerCamera),
 ) {
     // Main.cs:58888-58891
@@ -455,15 +512,29 @@ pub fn render_to_targets(
         // Main.cs:59685 — RenderWallsAndBlacks applies the pending swap first.
         family.apply_pending_background_target_swap();
         update(family, SceneLayer::Wall);
-        update(family, SceneLayer::Tile);
-        update(family, SceneLayer::Tile2);
+        if tile2_first {
+            update(family, SceneLayer::Tile2);
+            update(family, SceneLayer::Tile);
+        } else {
+            update(family, SceneLayer::Tile);
+            update(family, SceneLayer::Tile2);
+        }
     }
     // Main.cs:58908-58935 — the partial-offscreen re-render order.
-    if offscreen(family, SceneLayer::Tile) {
-        update(family, SceneLayer::Tile);
-    }
-    if offscreen(family, SceneLayer::Tile2) {
-        update(family, SceneLayer::Tile2);
+    if tile2_first {
+        if offscreen(family, SceneLayer::Tile2) {
+            update(family, SceneLayer::Tile2);
+        }
+        if offscreen(family, SceneLayer::Tile) {
+            update(family, SceneLayer::Tile);
+        }
+    } else {
+        if offscreen(family, SceneLayer::Tile) {
+            update(family, SceneLayer::Tile);
+        }
+        if offscreen(family, SceneLayer::Tile2) {
+            update(family, SceneLayer::Tile2);
+        }
     }
     if offscreen(family, SceneLayer::BackWater) {
         update(family, SceneLayer::BackWater);

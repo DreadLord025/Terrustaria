@@ -54,6 +54,11 @@ pub(crate) struct DebugOptionsShared {
     pub randomize_projectile_slots: bool,
     /// `DebugOptions.Shared_ServerPing` (`:14`, default 0).
     pub server_ping: i32,
+    /// `DebugNetworkStream.Latency` = `(uint)(ping / 2)` written by the
+    /// `/setserverping` arm (`MessageBuffer.cs:3576`). The test-harness
+    /// latency stream itself is unported; the value stores for parity.
+    #[allow(dead_code)]
+    pub latency: u32,
 }
 
 impl Default for DebugOptionsShared {
@@ -62,6 +67,7 @@ impl Default for DebugOptionsShared {
             report_command_usage: true,
             randomize_projectile_slots: false,
             server_ping: 0,
+            latency: 0,
         }
     }
 }

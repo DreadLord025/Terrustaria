@@ -297,11 +297,12 @@ pub(crate) fn draw_capture_entity_tail(
     // sparkle pin (`tiles.rs:706`); the capture pins the chunk clock instead
     // so two identical captures stay byte-equal.
     let ghost_seed = (cw.counter as u64) ^ 0x2545_F491_4F0A_DDB7;
-    // `DrawPlayers_BehindNPCs` (`:58604`) + `DrawNPCs()` (`:58607`) — the
-    // pre-projectile world batch. (PARTIAL c0032: the C# interleaves
-    // `DrawCachedProjs(DrawCacheProjsBehindNPCs)` at `:58605` and
-    // `DrawCachedNPCs(DrawCacheNPCProjectiles)` at `:58610`; the port's
-    // Projectile has no `drawLayer` field yet — projectile.rs.)
+    // `DrawPlayers_BehindNPCs` (`:58604`) + `DrawNPCs()` (`:58607`) - the
+    // pre-projectile world batch. The C# also interleaves
+    // `DrawCachedProjs(DrawCacheProjsBehindNPCs)` (`:58605`, layer 2) here;
+    // the port draws it in the tail's projectile pass (buckets 1/2/6/3/0/4)
+    // and `DrawCachedNPCs(DrawCacheNPCProjectiles)` (`:58610`) right after the
+    // front NPCs below.
     world_batch(gpu, renderer, camera, fb, cw.anim_time, |r| {
         if player_locked {
             if let Some(p) = ents.player {
@@ -360,6 +361,9 @@ pub(crate) fn draw_capture_entity_tail(
     renderer.begin_world_batch();
     renderer.fx.clear();
     renderer.ui.clear();
+    // c1710: the style-2 overlay ranges are per-frame too.
+    renderer.overlay_map.clear();
+    renderer.overlay_ui.clear();
     // a13-cap-01-5: the fx/ui ranges draw through the identity camera at
     // `FB_SIZE * 0.5` (`render_screen_ranges`), so every screen-space
     // conversion below must use the 2048² framebuffer size, not the chunk's
@@ -466,6 +470,9 @@ pub(crate) fn draw_capture_entity_tail(
     renderer.begin_world_batch();
     renderer.fx.clear();
     renderer.ui.clear();
+    // c1710: the style-2 overlay ranges are per-frame too.
+    renderer.overlay_map.clear();
+    renderer.overlay_ui.clear();
     // c0314/c0315/c0317: C# `DrawRain` fades each drop by the live
     // `Main.shimmerAlpha` (`Main.cs:39863-39866`), which `DrawCapture` does
     // not reset; the capture carries the live value as `cw.shimmer_alpha`.
@@ -570,6 +577,9 @@ pub(crate) fn draw_capture_proj_layer(
     renderer.begin_world_batch();
     renderer.fx.clear();
     renderer.ui.clear();
+    // c1710: the style-2 overlay ranges are per-frame too.
+    renderer.overlay_map.clear();
+    renderer.overlay_ui.clear();
     let fx_screen = Vec2::splat(FB_SIZE);
     let (hand, hand_gfx) = match ents.player {
         Some(pl) => (Some(pl.mounted_center()), pl.gfx_off_y),

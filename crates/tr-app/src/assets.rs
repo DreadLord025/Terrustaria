@@ -3255,9 +3255,11 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
     // `TextureAssets.Extra[73]`/`[278]` — the Moon Lord legs and the legs-60
     // second sprite (`PlayerDrawLayers.cs:1504`/`:1549`), plus the Floating
     // Tube `Extra[105]` and body-71 `Extra[277]`/`Extra[275]` companions
-    // (`:1273`, `:1355`, `:3754`).
+    // (`:1273`, `:1355`, `:3754`). `Extra[38]` is the Ghost Wings overlay
+    // (`:719-722`) and `Flames[8]` (`Images/Flame_8`) the style-23 wing
+    // overlay (`:1010-1017`).
     for name in [
-        "Extra_73", "Extra_278", "Extra_105", "Extra_277", "Extra_275",
+        "Extra_73", "Extra_278", "Extra_105", "Extra_277", "Extra_275", "Extra_38", "Flame_8",
     ] {
         if let Ok(img) = load_png(dir, name, SheetLayout::Raw) {
             images.push(img);
@@ -3606,8 +3608,11 @@ pub struct FontGlyph {
     pub uv: [f32; 4],
     pub w: f32,
     pub h: f32,
-    /// `SpriteCharacterData.Padding`: draw offset inside the line box.
-    pub pad: [f32; 2],
+    /// `SpriteCharacterData.Padding`: the full `Rectangle` (x, y, width,
+    /// height) in screen pixels — [0..2] is the draw offset inside the line
+    /// box, `pad[3]` the `Padding.Height` floor `MeasureString` takes
+    /// (`DynamicSpriteFont.cs:311`, `zero.Y = Math.Max(zero.Y, Padding.Height)`).
+    pub pad: [f32; 4],
     /// `Kerning`: (left bearing, advance - z, z).
     pub kerning: [f32; 3],
     /// 1-based layer into the font texture array (`FontAtlas::rects`); the
@@ -3805,7 +3810,12 @@ pub fn build_ui_font(
                     ],
                     w: w as f32,
                     h: h as f32,
-                    pad: [g.pad[0] as f32, g.pad[1] as f32],
+                    pad: [
+                        g.pad[0] as f32,
+                        g.pad[1] as f32,
+                        g.pad[2] as f32,
+                        g.pad[3] as f32,
+                    ],
                     kerning: g.kerning,
                     layer: rect.layer,
                 },
@@ -8186,7 +8196,7 @@ mod tests {
             assert_eq!((g.w, g.h), (w as f32, h as f32), "glyph {ch}: pixel size");
             assert_eq!(g.layer, rect.layer, "glyph {ch}: page layer");
         }
-        assert_eq!(ui.glyph('A').unwrap().pad, [1.0, 2.0]);
+        assert_eq!(ui.glyph('A').unwrap().pad, [1.0, 2.0, 5.0, 6.0]);
 
         // Two pages keep distinct 1-based instance layers (0 is the main atlas;
         // `push_font_glyph` maps them with `FONT_LAYER | layer - 1`).

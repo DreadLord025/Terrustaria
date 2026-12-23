@@ -3795,6 +3795,12 @@ pub enum NpcSoundCue {
     /// (`NPC.cs:20862`/`:20931`/`:21232`, the Brain's blinks
     /// `:32505`/`:32622`); the style façade + case 2's one pitch draw.
     Item8,
+    /// `PlaySound(SoundID.Item8, pos)` whose style-8 pitch draw
+    /// `Main.rand.Next(-6, 7)` (`LegacySoundPlayer.cs:632`) was already
+    /// consumed at the call site (aiStyle-86's `npc_ai_style86.rs` draws it
+    /// at `NPC.cs:37671`/`:37731`): the drain replays that roll and draws
+    /// no second `Main.rand` value.
+    Item8Pitched(i32),
 
     /// W4-f42 — `PlaySound(SoundID.Item5, pos)` — the Antlion's spit
     /// (`NPC.cs:24449`, the ai[0] == 200 cooldown tick); case 2's one
@@ -9884,7 +9890,7 @@ impl Npc {
         // W4-d44 wire — the world-read entry: the worm's slope probe
         // resolves against the live world (`NPC.cs:72807-72815`); every
         // other kind rides the world-free hook unchanged.
-        // `NPC.cs:74786-74802` — the bat group's `FindFrame` dust spawns
+        // `NPC.cs:75734-75751` — the bat group's `FindFrame` dust spawns
         // (IceBat/Lavabat; a no-op for every other kind) and the Meteor
         // Head's case-23 dust (`:74955-74961`) ride the same `UpdateNPCs`
         // stream and pool as the frame machine. This is the LIVE tail;
@@ -10332,7 +10338,9 @@ impl Npc {
     /// `Main.bottomWorld - 640f + height` takes
     /// `StrikeNPCNoInteraction(9999, 0f, 0)` (`Main.netMode != 1` folds to the
     /// host constant; the port's `hp = 0` is the `:81237` 9999-owner-255
-    /// fold the town-family arm already used).
+    /// fold the town-family arm already used). Runs at the `UpdateNPC` head,
+    /// before gravity/AI (`:91614`/`:91657`); the caller aborts the tick on
+    /// the resulting `life <= 0` (`:91619-91626`).
     fn ai_style7_underworld_kill(&mut self, world: &World) {
         if self.kind.ai_style() != 7 {
             return;
@@ -15992,9 +16000,10 @@ impl Npc {
             dust_ctx,
             rng,
         };
-        // The machine scans the sibling slots for the repulsion; the axis
-        // hands it the one-slot pool (the style-75 SOLO convention — the
-        // live sibling repulsion is the pool-pass follow-up).
+        // The machine scans the sibling slots for the repulsion; the live
+        // sim runs the pooled arm (`world_sim/npcs.rs`, style == 86) over the
+        // whole `App::npcs` slice, so this axis is the solo fallback (bare
+        // `update_rng` tests / non-sim callers): one-slot pool, ticker 0.
         let out = crate::npc_ai_style86::style86_step(
             std::slice::from_mut(self),
             0,
@@ -16007,13 +16016,15 @@ impl Npc {
         if out.sound_item8 {
             // `NPC.cs:37671` (472) / `:37731` (521): the cue plays at `Center`,
             // not the box corner. `Center` is `position + size/2`
-            // (`:37223`'s 40x24 / 60x60 sheets), i.e. `Npc::center`.
+            // (`:37223`'s 40x24 / 60x60 sheets), i.e. `Npc::center`. The
+            // machine already drew the style-8 pitch roll (`:37671`/`:37731`
+            // -> `LegacySoundPlayer.cs:632`), so the cue carries it.
             let (cx, cy) = self.center();
-            self.wants_sound.push(NpcSoundRequest {
-                cue: NpcSoundCue::Item8,
-                x: cx,
-                y: cy,
-            });
+            let cue = match out.sound_item8_pitch {
+                Some(pitch) => NpcSoundCue::Item8Pitched(pitch),
+                None => NpcSoundCue::Item8,
+            };
+            self.wants_sound.push(NpcSoundRequest { cue, x: cx, y: cy });
         }
         // `:37223-37233`: noGravity + noTileCollide on both kinds.
         self.axis_band_integrate(world, true, true);
@@ -44768,7 +44779,7 @@ mod tests {
         // A strike on a body link: the head's life takes the damage, the
         // body mirrors it.
         let body_x = npcs[1].x;
-        assert!(Npc::strike_melee(&mut npcs, 1, 25, body_x, 5.0, false, None, false));
+        assert!(Npc::strike_melee(&mut npcs, 1, 25, body_x, 5.0, false, None, false, &mut rng));
         assert_eq!(npcs[0].hp, pool - 25, "the carrier's life took the hit");
         assert_eq!(npcs[1].hp, pool - 25, "the segment mirrors the carrier");
         assert_eq!(npcs[1].max_hp, pool, "the segment's lifeMax is the carrier's");
@@ -44804,7 +44815,7 @@ mod tests {
         crate::world_sim::npcs::update_worms_in(&w, None, &mut npcs, &mut rng, &mut next_id);
         assert!(npcs.len() >= 10, "the EoW assembled ({})", npcs.len());
         let body_x = npcs[1].x;
-        assert!(Npc::strike_melee(&mut npcs, 1, 25, body_x, 5.0, false, None, false));
+        assert!(Npc::strike_melee(&mut npcs, 1, 25, body_x, 5.0, false, None, false, &mut rng));
         assert_eq!(npcs[1].hp, npcs[1].max_hp - 25, "the segment owns its life");
         assert_eq!(npcs[0].hp, npcs[0].max_hp, "the head's pool is untouched");
     }
@@ -67851,8 +67862,12 @@ mod f041_tests {
         struck.hp = 1000;
         struck.max_hp = 1000;
         struck.taken_damage_multiplier = 3.0;
-        assert!(struck.hurt_from_projectile(10, 0.0, 0.0, false, false));
-        assert_eq!(struck.hp, 970, "3x live takenDamageMultiplier");
+        let mut npcs = [struck];
+        let mut rng = UnifiedRandom::new(1);
+        assert!(Npc::hurt_from_projectile(
+            &mut npcs, 0, 10, 0.0, 0.0, false, false, None, &mut rng
+        ));
+        assert_eq!(npcs[0].hp, 970, "3x live takenDamageMultiplier");
     }
 
     /// F041 c0958 — `NPC.cs:59995-60035`/`:60065-60069`/`:60218-60235`: the
