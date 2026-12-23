@@ -1806,8 +1806,15 @@ fn write_tile(w: &mut impl Write, t: &Tile) -> Result<()> {
 }
 
 pub fn load(path: &Path) -> Result<(World, WorldSide)> {
+    let (world, side, _version) = load_with_version(path)?;
+    Ok((world, side))
+}
+
+/// [`load`] plus the `.trwld` header format version (gates the pre-v9
+/// sidecar fallbacks, e.g. `App::new`'s bestiary arm).
+pub fn load_with_version(path: &Path) -> Result<(World, WorldSide, u32)> {
     let data = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    parse(&data).with_context(|| format!("parsing {}", path.display()))
+    parse_with_version(&data).with_context(|| format!("parsing {}", path.display()))
 }
 
 /// The engine's largest selectable world (`Main.maxTilesX`/`Main.maxTilesY`);
@@ -1817,6 +1824,12 @@ const MAX_TILES_X: i32 = 8400;
 const MAX_TILES_Y: i32 = 2400;
 
 pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
+    let (world, side, _version) = parse_with_version(data)?;
+    Ok((world, side))
+}
+
+/// [`parse`] plus the `.trwld` header format version.
+pub fn parse_with_version(data: &[u8]) -> Result<(World, WorldSide, u32)> {
     let mut r = Reader::new(data);
     if r.take(8)? != MAGIC {
         bail!("not a TRWLD save");
@@ -2226,7 +2239,7 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
         read_flags_v23(&mut r, &mut world, &mut side, version)?;
     }
     world.revision = 0;
-    Ok((world, side))
+    Ok((world, side, version))
 }
 
 /// The v22 reader — the exact inverse of [`write_flags_v22`].
@@ -3162,26 +3175,7 @@ mod tests {
             banner_claimable: Vec::new(),
             ore_tiers: None,
             creative_powers: Default::default(),
-        }
-        shimmered: Vec::new(),
-    {
-        WorldSide {
-            chests: chests.to_vec(),
-            banners: Vec::new(),
-            bestiary: Vec::new(),
-            npcs: Vec::new(),
-            banner_claimable: Vec::new(),
-            ore_tiers: None,
-            creative_powers: Default::default(),
             shimmered: Vec::new(),
-        {
-            chests: chests.to_vec(),
-            banners: Vec::new(),
-            bestiary: Vec::new(),
-            npcs: Vec::new(),
-            banner_claimable: Vec::new(),
-            ore_tiers: None,
-            creative_powers: Default::default(),
         }
     }
 
@@ -3910,27 +3904,6 @@ mod tests {
             ore_tiers: None,
             creative_powers: Default::default(),
             shimmered: Vec::new(),
-        {
-            chests: Vec::new(),
-            banners: vec![
-                BannerKill {
-                    banner: 3331,
-                    kills: 50,
-                },
-                BannerKill {
-                    banner: 71,
-                    kills: 0,
-                },
-                BannerKill {
-                    banner: 1569,
-                    kills: 999_999_999,
-                },
-            ],
-            bestiary: Vec::new(),
-            npcs: Vec::new(),
-            banner_claimable: Vec::new(),
-            ore_tiers: None,
-            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -3966,26 +3939,6 @@ mod tests {
             ore_tiers: None,
             creative_powers: Default::default(),
             shimmered: Vec::new(),
-        {
-            chests: vec![ChestRecord {
-                x: 4,
-                y: 5,
-                name: "Gold Chest".into(),
-                slots: vec![ChestItem {
-                    stack: 3,
-                    kind: 19,
-                    prefix: 0,
-                }],
-            }],
-            banners: vec![BannerKill {
-                banner: 3331,
-                kills: 7,
-            }],
-            bestiary: Vec::new(),
-            npcs: Vec::new(),
-            banner_claimable: Vec::new(),
-            ore_tiers: None,
-            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -4012,17 +3965,6 @@ mod tests {
             ore_tiers: None,
             creative_powers: Default::default(),
             shimmered: Vec::new(),
-        {
-            chests: Vec::new(),
-            banners: vec![BannerKill {
-                banner: 3331,
-                kills: 7,
-            }],
-            bestiary: Vec::new(),
-            npcs: Vec::new(),
-            banner_claimable: Vec::new(),
-            ore_tiers: None,
-            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -4059,27 +4001,6 @@ mod tests {
             ore_tiers: None,
             creative_powers: Default::default(),
             shimmered: Vec::new(),
-        {
-            chests: Vec::new(),
-            banners: vec![
-                BannerKill {
-                    banner: 3331,
-                    kills: 7,
-                },
-                BannerKill {
-                    banner: 71,
-                    kills: 0,
-                },
-                BannerKill {
-                    banner: 1569,
-                    kills: 12,
-                },
-            ],
-            bestiary: Vec::new(),
-            npcs: Vec::new(),
-            banner_claimable: Vec::new(),
-            ore_tiers: None,
-            creative_powers: Default::default(),
         };
         let mut a = Vec::new();
         let mut b = Vec::new();
@@ -4120,27 +4041,6 @@ mod tests {
             ore_tiers: None,
             creative_powers: Default::default(),
             shimmered: Vec::new(),
-        {
-            chests: Vec::new(),
-            banners: Vec::new(),
-            bestiary: vec![
-                BestiaryKill {
-                    credit_id: "BlueSlime".into(),
-                    kills: 137,
-                },
-                BestiaryKill {
-                    credit_id: "KingSlime".into(),
-                    kills: 0,
-                },
-                BestiaryKill {
-                    credit_id: " EyeofCthulhu".into(),
-                    kills: 1,
-                },
-            ],
-            npcs: Vec::new(),
-            banner_claimable: Vec::new(),
-            ore_tiers: None,
-            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -4169,20 +4069,6 @@ mod tests {
             ore_tiers: None,
             creative_powers: Default::default(),
             shimmered: Vec::new(),
-        {
-            chests: Vec::new(),
-            banners: vec![BannerKill {
-                banner: 69,
-                kills: 50,
-            }],
-            bestiary: vec![BestiaryKill {
-                credit_id: "BlueSlime".into(),
-                kills: 3,
-            }],
-            npcs: Vec::new(),
-            banner_claimable: Vec::new(),
-            ore_tiers: None,
-            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -4209,17 +4095,6 @@ mod tests {
             ore_tiers: None,
             creative_powers: Default::default(),
             shimmered: Vec::new(),
-        {
-            chests: Vec::new(),
-            banners: Vec::new(),
-            bestiary: vec![BestiaryKill {
-                credit_id: "BlueSlime".into(),
-                kills: 3,
-            }],
-            npcs: Vec::new(),
-            banner_claimable: Vec::new(),
-            ore_tiers: None,
-            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -4252,23 +4127,6 @@ mod tests {
             ore_tiers: None,
             creative_powers: Default::default(),
             shimmered: Vec::new(),
-        {
-            chests: Vec::new(),
-            banners: Vec::new(),
-            bestiary: vec![
-                BestiaryKill {
-                    credit_id: "BlueSlime".into(),
-                    kills: 7,
-                },
-                BestiaryKill {
-                    credit_id: "KingSlime".into(),
-                    kills: 0,
-                },
-            ],
-            npcs: Vec::new(),
-            banner_claimable: Vec::new(),
-            ore_tiers: None,
-            creative_powers: Default::default(),
         };
         let mut a = Vec::new();
         let mut b = Vec::new();
@@ -4319,37 +4177,6 @@ mod tests {
             ore_tiers: None,
             creative_powers: Default::default(),
             shimmered: Vec::new(),
-        {
-            chests: Vec::new(),
-            banners: Vec::new(),
-            bestiary: Vec::new(),
-            npcs: vec![
-                NpcRecord {
-                    kind: 5, // the Guide
-                    given_name: "Andrew".into(),
-                    x: 96.5,
-                    y: 128.25,
-                    homeless: false,
-                    home_x: 6,
-                    home_y: 7,
-                    variation_index: 7,
-                    homeless_despawn: false,
-                },
-                NpcRecord {
-                    kind: 17, // the Merchant
-                    given_name: String::new(),
-                    x: 320.0,
-                    y: 64.0,
-                    homeless: true,
-                    home_x: -1,
-                    home_y: -1,
-                    variation_index: 300,
-                    homeless_despawn: true,
-                },
-            ],
-            banner_claimable: Vec::new(),
-            ore_tiers: None,
-            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -4385,27 +4212,6 @@ mod tests {
             ore_tiers: None,
             creative_powers: Default::default(),
             shimmered: Vec::new(),
-        {
-            chests: Vec::new(),
-            banners: Vec::new(),
-            bestiary: vec![BestiaryKill {
-                credit_id: "BlueSlime".into(),
-                kills: 2,
-            }],
-            npcs: vec![NpcRecord {
-                kind: 5,
-                given_name: "Andrew".into(),
-                x: 96.0,
-                y: 64.0,
-                homeless: false,
-                home_x: 1,
-                home_y: 1,
-                variation_index: 0,
-                homeless_despawn: false,
-            }],
-            banner_claimable: Vec::new(),
-            ore_tiers: None,
-            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -4442,24 +4248,6 @@ mod tests {
             ore_tiers: None,
             creative_powers: Default::default(),
             shimmered: Vec::new(),
-        {
-            chests: Vec::new(),
-            banners: Vec::new(),
-            bestiary: Vec::new(),
-            npcs: vec![NpcRecord {
-                kind: 5,
-                given_name: "Andrew".into(),
-                x: 96.0,
-                y: 64.0,
-                homeless: false,
-                home_x: 1,
-                home_y: 1,
-                variation_index: 0,
-                homeless_despawn: false,
-            }],
-            banner_claimable: Vec::new(),
-            ore_tiers: None,
-            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -4506,37 +4294,6 @@ mod tests {
             ore_tiers: None,
             creative_powers: Default::default(),
             shimmered: Vec::new(),
-        {
-            chests: Vec::new(),
-            banners: Vec::new(),
-            bestiary: Vec::new(),
-            npcs: vec![
-                NpcRecord {
-                    kind: 5,
-                    given_name: "A".into(),
-                    x: 1.0,
-                    y: 2.0,
-                    homeless: true,
-                    home_x: -1,
-                    home_y: -1,
-                    variation_index: 0,
-                    homeless_despawn: false,
-                },
-                NpcRecord {
-                    kind: 17,
-                    given_name: "B".into(),
-                    x: 3.0,
-                    y: 4.0,
-                    homeless: false,
-                    home_x: 2,
-                    home_y: 3,
-                    variation_index: 0,
-                    homeless_despawn: false,
-                },
-            ],
-            banner_claimable: Vec::new(),
-            ore_tiers: None,
-            creative_powers: Default::default(),
         };
         let mut a = Vec::new();
         let mut b = Vec::new();
@@ -4605,14 +4362,6 @@ mod tests {
             ore_tiers: Some([166, 12, 169, 172, -1, -1, -1]),
             creative_powers: Default::default(),
             shimmered: Vec::new(),
-        {
-            chests: Vec::new(),
-            banners: Vec::new(),
-            bestiary: Vec::new(),
-            npcs: Vec::new(),
-            banner_claimable: Vec::new(),
-            ore_tiers: Some([166, 12, 169, 172, -1, -1, -1]),
-            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -4647,14 +4396,6 @@ mod tests {
             ore_tiers: Some([166, 6, 9, 8, 107, -1, -1]),
             creative_powers: Default::default(),
             shimmered: Vec::new(),
-        {
-            chests: Vec::new(),
-            banners: Vec::new(),
-            bestiary: Vec::new(),
-            npcs: Vec::new(),
-            banner_claimable: Vec::new(),
-            ore_tiers: Some([166, 6, 9, 8, 107, -1, -1]),
-            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -4678,14 +4419,6 @@ mod tests {
             ore_tiers: Some([7, 6, 9, 8, -1, -1, -1]),
             creative_powers: Default::default(),
             shimmered: Vec::new(),
-        {
-            chests: Vec::new(),
-            banners: Vec::new(),
-            bestiary: Vec::new(),
-            npcs: Vec::new(),
-            banner_claimable: Vec::new(),
-            ore_tiers: Some([7, 6, 9, 8, -1, -1, -1]),
-            creative_powers: Default::default(),
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
@@ -4708,14 +4441,6 @@ mod tests {
             ore_tiers: Some([13, 6, 9, 8, -1, -1, -1]),
             creative_powers: Default::default(),
             shimmered: Vec::new(),
-        {
-            chests: Vec::new(),
-            banners: Vec::new(),
-            bestiary: Vec::new(),
-            npcs: Vec::new(),
-            banner_claimable: Vec::new(),
-            ore_tiers: Some([13, 6, 9, 8, -1, -1, -1]),
-            creative_powers: Default::default(),
         };
         let mut a = Vec::new();
         let mut b = Vec::new();

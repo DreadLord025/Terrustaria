@@ -979,6 +979,13 @@ pub fn fighter_walker_kind(kind: crate::npc::NpcKind) -> bool {
             | SkeletonSniper
             | TacticalSkeleton
             | SkeletonCommando
+            // The CultistArcher 379/380 pair: the AI_003 idle counter
+            // (`NPC.cs:57797-57827`) ticks its `ai[3]` for the `:58014`
+            // chase gate (`flag10` freezes it while `ai[2] > 0`); neither id
+            // sits in the `:58018-58042` moan lists, so the moan emitter
+            // stays draw-free for them.
+            | CultistArcherBlue
+            | CultistArcherWhite
     )
 }
 

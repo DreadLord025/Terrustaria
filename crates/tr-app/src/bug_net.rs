@@ -769,6 +769,8 @@ pub(crate) fn update_bug_net(app: &mut App) -> bool {
                 let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
                 let npc_boss = app.npcs[i].boss;
                 let landed = if let Some(p) = app.player.as_mut() {
+                    // `Player.cs:45186` — `Hurt(PlayerDeathReason.ByNPC(i), 1, ..)`.
+                    p.next_hurt_reason = Some(crate::net::PlayerDeathReason::by_npc(i as i16));
                     p.hurt_cooldown_from_npc(
                         1,
                         from_x,

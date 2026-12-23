@@ -109,13 +109,10 @@ pub(crate) fn fullscreen_pin_pos(center_px: [f32; 2], origin: [f32; 2], scale: f
 /// The fullscreen head hover rect (`Main.cs:57476-57479`; the earlier
 /// `:55945-55948` block): the 28×28 box at `(pos + (4, 2)) - 14 * headScale`.
 ///
-/// KNOWN GAP (F504 c0742, PARTIAL cross-file `app/frame/draw.rs`): the
-/// minimap remote-peer call passes the `MapScale`-folded `pin`/`mm_hs` but
-/// still adds the unscaled `4`/`2` constants and the logical mouse; the C#
-/// minimap box is raw (`num49 + 4f - 14f*num48`, `Main.cs:57253-57257`)
-/// compared with the raw-truncated mouse (`Main.cs:57028-57029`), so the
-/// minimap caller must fold `MapScale` into these constants (or compute in
-/// raw space). The fullscreen callers are exact.
+/// The minimap remote-peer caller (`app/frame/draw.rs`) passes the RAW
+/// `pin`/`num46` and compares the raw-truncated mouse
+/// (`Main.cs:57253-57257` / `:57028-57029`, c1704) — this helper's
+/// unscaled constants are exact there. The fullscreen callers are exact too.
 pub(crate) fn head_hover_rect(pos: [f32; 2], head_scale: f32) -> [f32; 4] {
     [
         pos[0] + 4.0 - 14.0 * head_scale,
@@ -275,11 +272,10 @@ pub(crate) fn draw_death_marker(
 /// (`:57277-57280`); the overlay's inline copy passes `minimap = true` too
 /// (`:57193-57204`, identity transform). W4-f29 fix F5.
 ///
-/// KNOWN GAP (F504 c0742, PARTIAL cross-file `app/frame/draw.rs`): the
-/// minimap call folds `MapScale` into `pos`/`head_scale` but still uses the
-/// unscaled `4`/`2`/`-4` constants and the logical mouse, while the C# box
-/// is raw (`Main.cs:57277-57282`) compared with the raw-truncated mouse
-/// (`:57028-57029`); the overlay/fullscreen callers are exact.
+/// The minimap caller (`app/frame/draw.rs`) passes the RAW `pos`/`num46`
+/// and compares the raw-truncated mouse (`Main.cs:57277-57282` /
+/// `:57028-57029`, c1705/c1706); the overlay/fullscreen callers pass the
+/// transformed coordinates and the logical mouse, which are exact.
 pub(crate) fn death_hover_rect(pos: [f32; 2], head_scale: f32, minimap: bool) -> [f32; 4] {
     let shift = if minimap { 4.0 } else { 0.0 };
     [

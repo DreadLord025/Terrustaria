@@ -629,8 +629,8 @@ mod tests {
 
     #[test]
     fn the_tombstone_rows_match_set_defaults() {
-        // `Projectile.cs:1258-1270` (43) / `:2872-2936` (201-205) /
-        // `:5971-5983` (527-531): 24x24, aiStyle 17, penetrate −1,
+        // `Projectile.cs:1288-1300` (43) / `:2906-2970` (201-205) /
+        // `:6011-6023` (527-531): 24x24, aiStyle 17, penetrate −1,
         // knockBack 12 (the spawner's input — the row carries the
         // stock), the stock tileCollide/timeLeft; the classic-world
         // row sets NO friendly (the stock false — the getGoodWorld
@@ -647,7 +647,7 @@ mod tests {
 
     #[test]
     fn the_style_ladder_matches_the_type_ranges() {
-        // `:25339-25347`.
+        // `:25598-25606`.
         assert_eq!(tomb_style(43), 0);
         for k in 201..=205u16 {
             assert_eq!(tomb_style(k), (k - 200) as i32);
@@ -659,7 +659,7 @@ mod tests {
 
     #[test]
     fn the_head_friction_spin_and_gravity() {
-        // `:25318-25323` — grounded X ×0.98, rotation += vx·0.1 (the
+        // `:25577-25582` — grounded X ×0.98, rotation += vx·0.1 (the
         // POST-friction X), vy += 0.2.
         let mut p = tomb(43);
         let mut w = air_world();
@@ -679,7 +679,7 @@ mod tests {
 
     #[test]
     fn the_ftw_dead_roll_disarms() {
-        // `:25324-25328` — getGoodWorld && |vx|+|vy| < 1 → damage 0,
+        // `:25583-25587` — getGoodWorld && |vx|+|vy| < 1 → damage 0,
         // knockBack 0.
         let mut p = tomb(43);
         let mut w = air_world();
@@ -700,12 +700,12 @@ mod tests {
 
     #[test]
     fn the_blocked_move_bounces_and_draws_one_next3() {
-        // `:19310-19320` + `:17948` — the changed X ×−0.75, the
+        // `:19329-19339` + `:17948` — the changed X ×−0.75, the
         // changed Y ×−0.7 only when last.Y > 1.5; ONE Next(3) per
         // blocked move.
         let mut w = floor_world();
         let mut p = tomb(43);
-        // A foreign owner skips the placement arm (`:25329-25332`), so the
+        // A foreign owner skips the placement arm (`:25588-25591`), so the
         // movement/bounce half is reachable (a local owner would place the
         // tombstone on the empty cell above the floor and Kill instead).
         p.owner = 1;
@@ -895,9 +895,11 @@ mod tests {
         // `:17926-17963` + `:17964-18001` — the shared cut walk in the
         // C#'s own order: the 484 pass on EVERY blocked move, the
         // `TileID.Sets.CrackedBricks` (481-483) pass on the `Next(3) == 0`
-        // roll. The gate folds to `owner == Main.myPlayer && damage > 0`
-        // (`Player.cs:39510-39513`), so a classic-world tombstone
-        // (damage 0) cuts nothing.
+        // roll. The C# gate is `owner == Main.myPlayer && CanCutTiles() &&
+        // (friendly || hostile) && damage > 0` (`:17926`/`:17964`); the
+        // DropTombstone FTW arm sets friendly/hostile + damage 70
+        // (`:1295-1299`, `Player.cs:39510-39513`), so the classic-world
+        // tombstone (damage 0, both flags false) cuts nothing.
         fn wall_world() -> World {
             let mut w = air_world();
             for y in 18..24 {
@@ -924,17 +926,34 @@ mod tests {
         assert!(w.tile(21, 19).is_some_and(|t| t.active()), "damage 0 cuts nothing");
         assert_eq!(rng.draws, vec![(0, 3)], "still exactly one Next(3)");
 
-        // The FTW world: damage 70 → the 484 pass cuts; the roll is 1,
-        // so the cracked-brick pass never runs.
+        // The C# gate also requires `(friendly || hostile)` (`:17926`):
+        // damage 70 with neither flag set (a state DropTombstone never
+        // produces) cuts nothing.
         let mut w = wall_world();
         put(&mut w, 21, 19, 484);
-        put(&mut w, 20, 20, 481);
         let mut p = tomb(43);
         p.damage = 70;
         p.pos = Vec2::new(326.0, 320.0);
         p.vel = Vec2::new(8.0, 0.5);
         let mut rng = Recorder { draws: Vec::new(), next: 1 };
         tombstone_step(&mut p, &mut w, &mut rng, 0, false);
+        assert!(w.tile(21, 19).is_some_and(|t| t.active()),
+            "damage 70 without friendly||hostile cuts nothing");
+
+        // The FTW world: friendly + hostile + damage 70 (`:1295-1299`) →
+        // the 484 pass cuts; the roll is 1, so the cracked-brick pass
+        // never runs.
+        let mut w = wall_world();
+        put(&mut w, 21, 19, 484);
+        put(&mut w, 20, 20, 481);
+        let mut p = tomb(43);
+        p.damage = 70;
+        p.friendly = true;
+        p.hostile = true;
+        p.pos = Vec2::new(326.0, 320.0);
+        p.vel = Vec2::new(8.0, 0.5);
+        let mut rng = Recorder { draws: Vec::new(), next: 1 };
+        tombstone_step(&mut p, &mut w, &mut rng, 0, true);
         assert!(w.tile(21, 19).is_some_and(|t| !t.active()), "the 484 cut lands");
         assert!(w.tile(20, 20).is_some_and(|t| t.active()), "roll 1 keeps the cracked brick");
 
@@ -944,17 +963,19 @@ mod tests {
         put(&mut w, 20, 20, 481);
         let mut p = tomb(43);
         p.damage = 70;
+        p.friendly = true;
+        p.hostile = true;
         p.pos = Vec2::new(326.0, 320.0);
         p.vel = Vec2::new(8.0, 0.5);
         let mut rng = Recorder { draws: Vec::new(), next: 0 };
-        tombstone_step(&mut p, &mut w, &mut rng, 0, false);
+        tombstone_step(&mut p, &mut w, &mut rng, 0, true);
         assert!(w.tile(21, 19).is_some_and(|t| !t.active()));
         assert!(w.tile(20, 20).is_some_and(|t| !t.active()), "roll 0 cuts the cracked brick");
     }
 
     #[test]
     fn the_placement_lands_the_tile_the_sign_and_the_kill() {
-        // `:25333-25365` — the probe cell resolves, CanPlace/Place
+        // `:25592-25625` — the probe cell resolves, CanPlace/Place
         // write tile 85, the epitaph lands as a sign record, the Dig
         // thud queues at the TILE corner, Kill() ends the slot.
         let mut w = floor_world();
@@ -1010,7 +1031,7 @@ mod tests {
 
     #[test]
     fn the_foreign_owner_skips_the_placement() {
-        // `:25329-25332` — owner != myPlayer → the placement never
+        // `:25588-25591` — owner != myPlayer → the placement never
         // runs (the flight continues).
         let mut w = floor_world();
         let mut p = tomb(43);
@@ -1040,13 +1061,19 @@ mod tests {
 
     #[test]
     fn the_bounce_next3_mirrors_the_unified_stream() {
-        // The blocked-move Next(3) consumes the identical stream as a
-        // same-seeded mirror (the rabid-roll pattern).
+        // `:17948` — the blocked-move Next(3) is the ONLY draw of the tick:
+        // driving tombstone_step on the floor fixture with a fixed-seed
+        // UnifiedRandom leaves the stream exactly one next_range(0, 3) ahead
+        // of an untouched same-seed mirror.
+        let mut w = floor_world();
+        let mut p = tomb(43);
+        p.owner = 1; // foreign owner: skip placement, reach the movement half
+        p.pos = Vec2::new(320.0, 450.0);
+        p.vel = Vec2::new(4.0, 8.0);
         let mut rng = UnifiedRandom::new(99);
+        tombstone_step(&mut p, &mut w, &mut rng, 0, false);
         let mut mirror = UnifiedRandom::new(99);
-        for _ in 0..30 {
-            assert_eq!(rng.next_range(0, 3), mirror.next_range(0, 3));
-        }
-        assert_eq!(rng.peek(), mirror.peek(), "RNG streams stay aligned");
+        let _ = mirror.next_range(0, 3);
+        assert_eq!(rng.peek(), mirror.peek(), "one Next(3), no other draws");
     }
 }

@@ -979,14 +979,15 @@ impl App {
     self.time_step = step;
     }
 
-    /// `WorldGen.UpdateWorld`'s walk (`WorldGen.cs:71495-71630`):
+    /// `WorldGen.UpdateWorld`'s walk (`WorldGen.cs:72263-72299`):
     /// `Wiring.UpdateMech` → `TileEntity.PerformUpdates` →
     /// `Liquid.UpdateLiquid` → the growth loops, in that order.
     fn wiring_phase(&mut self, dt: f32) {
-    // `WorldGen.UpdateWorld` (`WorldGen.cs:71495-71630`): the
-    // `UpdateWorld_WorldGenAndInvasion` wrapper (`Main.cs:18099`) runs
-    // *after* the time pass and walks `Wiring.UpdateMech` →
-    // `TileEntity.PerformUpdates` → `Liquid.UpdateLiquid` → the growth
+    // `WorldGen.UpdateWorld` (`WorldGen.cs:72263-72299`): the
+    // `UpdateWorld_WorldGenAndInvasion` wrapper (`Main.cs:18084`) runs
+    // *after* the time pass and walks `Wiring.UpdateMech` (`:72277`) →
+    // `TileEntity.PerformUpdates` (`:72278`) → `UpdateLunarApocalypse`
+    // (`:72279`) → `Liquid.UpdateLiquid` (`:72299`) → the growth
     // loops, in that order.
     self.phase("wiring");
     self.update_wiring(dt);
@@ -1021,7 +1022,7 @@ impl App {
     /// the same stream the ambience scheduler draws; the
     /// `WorldGen.isGeneratingOrLoadingWorld` gate is false in the frame
     /// loop (the port's worldgen completes before it starts).
-    pub(super) fn animate_tiles_phase(&mut self, dt: f32) {
+    pub(super) fn animate_tiles_phase(&mut self, _dt: f32) {
         self.phase("animate_tiles");
         let wind = self.wind.speed_current;
         let rng = self.rngs.global();
@@ -1041,7 +1042,11 @@ impl App {
         // feeds the light scanner, so the second cloned-stream
         // `critter_cage_anim` walk is gone (it could gate on a DIFFERENT
         // proximity bool, `App::critter_cage`).
-        step.tick(dt, |_| {
+        // c1860: `Main.AnimateTiles` runs once per `Main.Update` (60 Hz tick,
+        // `Main.cs:17425`); the outer world gate already selects those ticks,
+        // so feed the accumulator its own fixed 1/60 step (the c0164 contract
+        // of `dust_phase`/`time_phase`) instead of the raw frame `dt`.
+        step.tick(1.0 / 60.0, |_| {
             animator.animate_tiles(wind, rng, false);
             cages.animate_critter_cages(rng);
         });
@@ -1063,13 +1068,18 @@ impl App {
                     // accepted tick (not one per display refresh), so an
                     // unconditional call here is once per update like the C#.
                     self.update_bg_flash_values();
-                    self.phase("weather");
+                    self.phase("rain");
                     // F-06a: only the pre-gate weather half (MakeRain /
                     // updateCloudLayer / UpdateWeather / clouds / stars). The
                     // `Main.UpdateTime` half moved to `time_phase` (F-06b).
+                    // c1861: the C# order is `Rain.MakeRain` (`Main.cs:17495-
+                    // 17498`) BEFORE `updateCloudLayer` (`:17499-17502`) and
+                    // the `UpdateWeather` dayRate walk (`:17503-17506`), so
+                    // the spawn reads the PRE-update `windSpeedCurrent` /
+                    // `cloudAlpha` — run the rain half first.
+                    crate::world_sim::weather::update_rain(self, dt, screen);
+                    self.phase("weather");
                     crate::world_sim::weather::update_world_weather(self, dt);
-                    self.phase("rain");
-                    self.update_rain(dt, screen);
                     // S1-B-3 Phase 2 (decision #5): `scene_state` moved out of
                     // this pause-gated block — `Main.SceneState.Update` sits in
                     // `DoUpdateInWorld_Inner`'s step-gated tail (`Main.cs:17816`),
@@ -1228,6 +1238,16 @@ impl App {
         // `in_world_pause_gates` (F-04), so the gate must be explicit here;
         // skipping the accumulator too keeps the pause from banking ticks that
         // would burst on resume.
+        // W4-c40: `SkyManager.Update` (`Main.cs:17414`, `SkyManager.cs:24-46`)
+        // runs the active skies `max(1, dayRate)` times per update — the
+        // SandstormSky tint fade (`SandstormSky.cs:24-47`) rides the same loop
+        // the ambience entities use (`AmbienceCtx::day_rate`). The manager's
+        // `!IsActive()` removal (`:39-42`) is the sky's own below-zero
+        // deactivate. `FocusHelper.PauseSkies` (`SandstormSky.cs:26-29`) returns
+        // early while the window is unfocused or the game is paused; the phase
+        // itself runs before the frame's pause gate (F-04), so the fold is
+        // explicit here. c1860: it rides the same 60 Hz accumulator as the
+        // party sky (`event_skies_accumulator`) instead of the raw frame `dt`.
         if self.window_focused && !self.game_paused {
             // The 60 Hz accumulator (the ambience precedent): the sky update is
             // a per-tick walk, not a per-frame one.
@@ -1237,24 +1257,10 @@ impl App {
                 self.event_skies_accumulator -= STEP;
                 for _ in 0..day_rate.max(1) {
                     self.event_skies.update_party(day_rate, wind, &ctx);
+                    self.sandstorm_sky.update(STEP);
                 }
             }
         }
-    // W4-c40: `SkyManager.Update` (`Main.cs:17414`, `SkyManager.cs:24-46`)
-    // runs the active skies `max(1, dayRate)` times per update — the
-    // SandstormSky tint fade (`SandstormSky.cs:24-47`) rides the same loop
-    // the ambience entities use (`AmbienceCtx::day_rate`). The manager's
-    // `!IsActive()` removal (`:39-42`) is the sky's own below-zero
-    // deactivate. `FocusHelper.PauseSkies` (`SandstormSky.cs:26-29`) returns
-    // early while the window is unfocused or the game is paused; the phase
-    // itself runs before the frame's pause gate (F-04), so the fold is
-    // explicit here.
-    if self.window_focused && !self.game_paused {
-        let sky_iters = day_rate.max(1);
-        for _ in 0..sky_iters {
-            self.sandstorm_sky.update(dt);
-        }
-    }
     // W4-f40: `SkyManager.Update`'s `LanternSky` iteration (`SkyManager.cs:
     // 24-46`, `max(1, dayRate)` per 60 Hz tick). The sky's private RNG draws
     // on no named stream; the opacity walk + lantern drift ride the same
@@ -1301,15 +1307,16 @@ impl App {
         }
     }
 
-    /// `Main.UpdateWorld_FloatingText` (`Main.cs:17791-17793`): the combat
-    /// text + popup text walks, between `UpdateWorld_Dust` (`:17783`) and
-    /// `UpdateWorld_Time` (`:17797`). F-02: they used to run in the late
+    /// `Main.UpdateWorld_FloatingText` (`Main.cs:18073` -> body `:18352-18361`):
+    /// the combat
+    /// text + popup text walks, between `UpdateWorld_Dust` (`:18065`) and
+    /// `UpdateWorld_Time` (`:18077`). F-02: they used to run in the late
     /// editing/net pass after worldgen; now they sit at the C# slot.
     fn floating_text_phase(&mut self, screen: Vec2) {
         self.phase("floating_text");
-        // `:17791` — `CombatText.UpdateCombatText()`.
+        // `:18357` — `CombatText.UpdateCombatText()`.
         crate::combat_text::update_all(&mut self.combat_texts);
-        // `:17793` — `PopupText.UpdateItemText()` right after the combat-text
+        // `:18358` — `PopupText.UpdateItemText()` right after the combat-text
         // walk (W4-g57): the reforge popups' rise/fade clock. Visual only.
         self.update_popup_texts(screen);
     }
@@ -1322,8 +1329,9 @@ impl App {
         self.net_tick(dt);
     }
 
-    /// `WorldGen.UpdateLunarApocalypse` (`WorldGen.cs:71511`), between
-    /// `TileEntity.PerformUpdates` (`:71510`) and the liquid pass (`:71526`).
+    /// `WorldGen.UpdateLunarApocalypse` (`WorldGen.cs:72279` call,
+    /// `:88289` definition), between
+    /// `TileEntity.PerformUpdates` (`:72278`) and the liquid pass (`:72299`).
     /// F-15: the tower-flag resync / all-four-down `StartImpendingDoom` check
     /// now runs every fixed world tick, not only on a tower kill.
     fn lunar_apocalypse_phase(&mut self) {
@@ -1455,6 +1463,7 @@ impl App {
         player_pos: [f32; 2],
         map_enabled: bool,
         paused: bool,
+        scene: Option<&tr_core::scene::SceneMetrics>,
         r: &mut tr_render::SpriteRenderer,
         gpu: &tr_render::Gpu,
     ) {
@@ -1486,6 +1495,7 @@ impl App {
                 world,
                 player_pos,
                 5.0, // `:63575`'s 5 ms `Stopwatch`
+                scene,
                 Some(paint_ref),
             );
         }
@@ -1587,6 +1597,7 @@ impl App {
             &self.world,
             pos,
             budget_ms,
+            Some(&self.scene_metrics),
             None,
         )
     }
@@ -1603,6 +1614,7 @@ impl App {
         world: &tr_core::World,
         player_pos: [f32; 2],
         budget_ms: f64,
+        scene: Option<&tr_core::scene::SceneMetrics>,
         mut paint: Option<&mut dyn FnMut(&mut crate::map::WorldMap, i32, i32)>,
     ) -> Vec<(i32, i32)> {
         let start = std::time::Instant::now();
@@ -1616,7 +1628,10 @@ impl App {
             // Main.sectionManager.SectionLoaded(x, y)`.
             if *debug_unlock_map != 0 && section_manager.section_loaded(x, y) {
                 if let Some(m) = map.as_mut() {
-                    m.unlock_section(world, x, y, *debug_unlock_map == 2);
+                    // c6395/c6396: `UpdateLighting` -> `CreateMapTile` reads
+                    // the live `Main.SceneMetrics` (`MapHelper.cs:2045-2123`)
+                    // — thread the frame snapshot, not `scene = None`.
+                    m.unlock_section_with_scene(world, x, y, *debug_unlock_map == 2, scene);
                 }
             }
             // `:63581`: `MapRenderer.DrawToMap_Section(x, y)` inside the
@@ -1811,8 +1826,8 @@ impl App {
             self.projectiles_phase(dt);
             self.items_phase(dt);
             self.dust_phase(dt);
-            // F-02: `UpdateWorld_FloatingText` (`Main.cs:17791`) after Dust,
-            // before `UpdateWorld_Time` (`:17797`).
+            // F-02: `UpdateWorld_FloatingText` (`Main.cs:18073`) after Dust,
+            // before `UpdateWorld_Time` (`:18077`).
             self.floating_text_phase(screen);
             self.time_phase(dt);
             // `Main.cs:18079`: `tileSolid[379] = true` after `UpdateWorld_Time`
@@ -1829,7 +1844,7 @@ impl App {
             if !self.is_client() {
                 self.wiring_phase(dt);
                 self.tile_entities_phase(dt);
-                // F-15: `WorldGen.UpdateLunarApocalypse` (`WorldGen.cs:71511`).
+                // F-15: `WorldGen.UpdateLunarApocalypse` (`WorldGen.cs:72279`).
                 self.lunar_apocalypse_phase();
                 self.liquids_phase(dt);
                 self.growth_phase(dt);

@@ -155,20 +155,19 @@ impl MapAction {
     }
 }
 
-/// `Main.cUp`..`Main.cMount`'s static seed (`Main.cs:67163-67176`), arranged in
-/// the menuMode 27 row order (`array11`, `Main.cs:50505-50520`): `W, S, A, D`
+/// `Main.cUp`..`Main.cMount`'s static seed (`Main.cs:1979-2005`), arranged in
+/// the menuMode 27 row order (`array11`, `Main.cs:51866-51870`): `W, S, A, D`
 /// — the source assigns `cUp = "W"`, `cLeft = "A"`, `cDown = "S"`,
 /// `cRight = "D"`, and the screen lists Up, Down, Left, Right.
 ///
-/// F609 c0661 — the ONE row the static seeds do not carry is Throw: the live
-/// 1.4.6.2 keyboard profile is built by `PlayerInput.Reset(Redigit, Keyboard)`
-/// (`PlayerInput.cs:2089-2126`), which adds every other trigger but never
-/// `"Throw"`; the active "Custom" profile is initialized from that preset
-/// (`PlayerInput.cs:742-744`, `:757`). `Main.cThrowItem = "T"` reaches
-/// `KeyStatus["Throw"]` only in the legacy `currentValue <= 162` load block
-/// (`Main.cs:4838-4865`). Seed Throw empty like the preset (the Manage
-/// Controls preset table `input_profiles::KB` also omits it), so gameplay and
-/// the controls screen agree.
+/// `cThrowItem = "T"` (`Main.cs:2171`; `ResetKeyBindings` restores it at
+/// `Main.cs:53910-53924`). A fresh config has no `LastLaunchedVersion`
+/// (currentValue stays 0 <= 162), so `LoadSettings` runs the legacy block
+/// (`Main.cs:4838-4865`): `KeyThrowItem` is absent, `cThrowItem` keeps `"T"`,
+/// and `KeyStatus["Throw"] = new List<string> { cThrowItem }` (`:4865`) binds
+/// the throw key to `T` (the later `PlayerInput.Reset` omission is overwritten
+/// by that load path, and `SaveSettings` persists it). The legacy menuMode 27
+/// row reads `cThrowItem` directly (`Main.cs:51868`, `:51880`).
 pub fn default_binds() -> [String; BIND_COUNT] {
     [
         "W",           // cUp
@@ -176,7 +175,7 @@ pub fn default_binds() -> [String; BIND_COUNT] {
         "A",           // cLeft
         "D",           // cRight
         "Space",       // cJump
-        "",            // cThrowItem: unbound in the 1.4.6.2 default profile
+        "T",           // cThrowItem (`Main.cs:2171`, `:53916`)
         "Escape",      // cInv
         "H",           // cHeal
         "J",           // cMana

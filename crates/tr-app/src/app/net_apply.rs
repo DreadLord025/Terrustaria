@@ -3361,7 +3361,7 @@ mod tests {
         assert_eq!(
             app.rngs.global().peek(),
             rep.rngs.global().peek(),
-            "KillWall fail: cue after the dust, no drop draws"
+            "KillWall fail: cue then the three dust draws on the global stream, no drop draws"
         );
     }
 }

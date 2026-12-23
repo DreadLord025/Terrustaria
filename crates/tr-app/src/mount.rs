@@ -149,6 +149,7 @@ pub(crate) struct HoverTail {
     pub light: Option<(i32, i32, f32, f32, f32)>,
 }
 
+
 /// The static per-type row — `Mount.MountData` (`Mount.cs:129-266`). Fields the
 /// framework does not consume yet (ability charges, minecart rails) are carried
 /// so later tasks fill behaviour without reshaping the table. Texture sheets
@@ -2273,10 +2274,9 @@ pub(crate) struct MountFrameContext {
 /// The mount instance state — `Mount` (`Mount.cs:325-383`). Plain data so the
 /// per-tick `Player` clone (the draw's raw fixed-step copy) stays cheap; the
 /// per-type payload `_mountSpecificData` is mirrored by `drill` (Drill 8,
-/// `Mount.cs:6361-6364`), `selective_allowed_to_fly` (Velociraptor 54,
-/// `:6369-6372`) and `dash_latch` (Pirate Ship 44 / Spooky Wood 45, `:6285`);
-/// only the ExtraFrame (35) payload (`:6365-6368`) is still unported
-/// (M2-MOUNT-4).
+/// `Mount.cs:6361-6364`), `extra_frame`/`extra_frame_counter` (ExtraFrame 35,
+/// `:6365-6368`), `selective_allowed_to_fly` (Velociraptor 54,
+/// `:6369-6372`) and `dash_latch` (Pirate Ship 44 / Spooky Wood 45, `:6285`).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MountState {
     active: bool,
@@ -2322,6 +2322,13 @@ pub(crate) struct MountState {
     /// it on a Drill mount. The `UseDrill` mining write that consumes the
     /// beams is M2-MOUNT-4.
     drill: DrillMountData,
+    /// `ExtraFrameMountData` (`Mount.cs:83-94`) — the Pirate Minecart's (35)
+    /// `_mountSpecificData` payload, newed fresh by `SetMount`
+    /// (`:6365-6368`): the 8-frame `Extra[142]` overlay animation
+    /// (`Draw` case 35, `:5935-5965`). `Reset` never touches it; `Dismount`
+    /// (`:6223`) and the `SetMount` swap (`:6285`) null the payload.
+    extra_frame: i32,
+    extra_frame_counter: f32,
     /// W4-f6 wiring — the Pirate Ship (44) / Spooky Wood (45) dash-start
     /// latch: the bool half of `_mountSpecificData` (`Mount.cs:3956-3963`
     /// / `:4017-4024`). The rising edge fires the 20-dust ring; `Dismount`
@@ -2370,6 +2377,8 @@ impl Default for MountState {
             walking_grace_time_left: 0,
             selective_allowed_to_fly: false,
             drill: DrillMountData::default(),
+            extra_frame: 0,
+            extra_frame_counter: 0.0,
             dash_latch: false,
             #[cfg(test)]
             test_can_use_wings: None,
@@ -2425,14 +2434,44 @@ impl MountState {
         self.should_super_cart = false;
         self.walking_grace_time_left = 0;
         // `Mount.Reset` (`Mount.cs:680-699`) never touches `_mountSpecificData`
-        // or its mirrors: the payload survives a dismount (only `SetMount`
-        // news it).
+        // or its mirrors: `Dismount` (`:6223`) and the `SetMount` swap
+        // (`:6285`) null the payload themselves, `Reset` does not.
     }
 
     /// W4-f6 wiring — `Mount._frameExtra` read for the dash-ring emitters
     /// (the POST-increment value, `Mount.cs:3890` runs before the ring).
     pub(crate) fn frame_extra(&self) -> i32 {
         self.frame_extra
+    }
+
+    /// `Mount.Draw` case 35 (`Mount.cs:5935-5963`) — the Pirate Minecart
+    /// overlay's 8-frame `Extra[142]` animation (`_mountSpecificData` frame
+    /// and frameCounter). The C# mutates the payload inside Draw while
+    /// `shadow == 0`; the port runs the same step once per tick with the
+    /// tick's velocity.
+    pub(crate) fn update_extra_frame(&mut self, vx: f32) {
+        if self.kind != 35 {
+            return;
+        }
+        if vx.abs() > 1.0 {
+            self.extra_frame_counter += (vx * 0.4).abs().min(2.0);
+            while self.extra_frame_counter > 6.0 {
+                self.extra_frame_counter -= 6.0;
+                self.extra_frame += 1;
+                if (self.extra_frame > 2 && self.extra_frame < 5) || self.extra_frame > 7 {
+                    self.extra_frame = 0;
+                }
+            }
+        } else {
+            self.extra_frame_counter += 1.0;
+            while self.extra_frame_counter > 6.0 {
+                self.extra_frame_counter -= 6.0;
+                self.extra_frame += 1;
+                if self.extra_frame > 5 {
+                    self.extra_frame = 5;
+                }
+            }
+        }
     }
 
     /// W4-f6 wiring — `Mount.UpdateFrame`'s per-type extras head
@@ -3382,7 +3421,7 @@ impl MountState {
     /// mount except the Scutlix (9), whose ability cooldown must be under
     /// half the row's (`_abilityCooldown < _data.abilityCooldown / 2`).
     /// An inactive mount allows the change (`_type == -1` never equals 9).
-    /// S1-P-i05: the run-key direction lock (`Player.cs:19837`) reads it.
+    /// S1-P-i05: the run-key direction lock (`Player.cs:19950`) reads it.
     pub(crate) fn allow_direction_change(&self) -> bool {
         if self.kind == 9 {
             return self
@@ -3422,6 +3461,9 @@ impl MountState {
         // first-mount branch already has the `Default` false values).
         self.dash_latch = false;
         self.selective_allowed_to_fly = false;
+        self.drill = DrillMountData::default();
+        self.extra_frame = 0;
+        self.extra_frame_counter = 0.0;
         // :6309-6316 — the Scutlix/Santank ability-cooldown floors.
         if self.kind == 9 && self.ability_cooldown < 20 {
             self.ability_cooldown = 20;
@@ -3437,6 +3479,12 @@ impl MountState {
         // player, so the seed never fires (the fresh 0 stands).
         if self.kind == 8 {
             self.drill = DrillMountData::default();
+        }
+        // `:6365-6368` — the Pirate Minecart (35) news an `ExtraFrameMountData`
+        // (frame 0, frameCounter 0).
+        if self.kind == 35 {
+            self.extra_frame = 0;
+            self.extra_frame_counter = 0.0;
         }
         Some(Equip {
             clear_buff: old_buff,
@@ -3460,10 +3508,14 @@ impl MountState {
         let buff = self.data().map(|d| d.buff);
         self.active = false; // :6221
         // `:6223` — `_mountSpecificData = null`: the Pirate Ship / Spooky Wood
-        // dash latches and the Velociraptor's fly permission die with the
-        // payload (Reset itself never touches them).
+        // dash latches, the Velociraptor's fly permission, the Drill's
+        // `DrillMountData` and the Pirate Minecart's `ExtraFrameMountData`
+        // all die with the payload (Reset itself never touches them).
         self.dash_latch = false;
         self.selective_allowed_to_fly = false;
+        self.drill = DrillMountData::default();
+        self.extra_frame = 0;
+        self.extra_frame_counter = 0.0;
         self.reset(); // :6244
         buff
     }
@@ -3471,8 +3523,9 @@ impl MountState {
     /// `Mount.CheckMountBuff` (`Mount.cs:5341-5347`): the buff expiring is a
     /// dismount request — `true` when the caller must run the dismount path
     /// (the `TryDismount` gates live on the Player side, `Mount.cs:6685-6703`).
-    /// NOTE: the C# runs this every tick from `ResetEffects` (`Player.cs:18933`);
-    /// the port has no call site yet (BLOCKED-CROSSFILE: player.rs).
+    /// The C# runs this every tick from `ResetEffects` (`Player.cs:18933`);
+    /// the port calls it from `player.rs::update_with_grapple_pooled`
+    /// (`player.rs:14395`).
     pub(crate) fn check_mount_buff(&self, has_mount_buff: bool) -> bool {
         self.kind != -1 && !has_mount_buff
     }

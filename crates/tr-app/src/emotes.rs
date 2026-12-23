@@ -422,8 +422,9 @@ pub struct EmoteBubble {
     /// 1 Player, 2 Projectile. The local wheel bubbles are kind 1.
     pub anchor_kind: u8,
     /// The anchor entity's `whoAmI` (the local player's slot for the wheel
-    /// bubbles, the host's slot index for the `91`-synced ones).
-    pub anchor_index: u16,
+    /// bubbles, the host's slot index for the `91`-synced ones) or, for a
+    /// kind-2 projectile anchor, the full 32-bit `ProjectileKey`.
+    pub anchor_index: u32,
     pub life_time: i32,
     pub life_time_start: i32,
     pub frame: i32,
@@ -573,7 +574,7 @@ impl EmoteSystem {
         &mut self,
         emote: i32,
         anchor_kind: u8,
-        anchor_index: u16,
+        anchor_index: u32,
         local_id: u16,
     ) {
         // `EmoteBubble.AssignNewID` (`:111-114`): `NextID++` with the default 0,
@@ -583,7 +584,7 @@ impl EmoteSystem {
         self.bubbles.push(EmoteBubble {
             id,
             emote,
-            anchored_to_player: anchor_kind == 1 && anchor_index == local_id,
+            anchored_to_player: anchor_kind == 1 && anchor_index == local_id as u32,
             anchor_kind,
             anchor_index,
             life_time: 360,
@@ -628,7 +629,7 @@ impl EmoteSystem {
     /// player (`DeserializeNetAnchor`, `EmoteBubble.cs:100-109`).
     pub fn upsert_net(&mut self, b: &crate::net::EmoteBubble, local_id: u16) {
         let id = b.id.max(0) as u32;
-        let anchored = b.anchor_kind == 1 && b.anchor_index == local_id;
+        let anchored = b.anchor_kind == 1 && b.anchor_index == local_id as u32;
         if let Some(existing) = self.bubbles.iter_mut().find(|x| x.id == id) {
             existing.life_time = b.life_time as i32;
             existing.life_time_start = b.life_time as i32;

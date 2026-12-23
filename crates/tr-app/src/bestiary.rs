@@ -914,37 +914,6 @@ pub fn entry_for_npc(kind: NpcKind, variant: SlimeVariant) -> &'static BestiaryE
         | NpcKind::GolemFistLeft
         | NpcKind::GolemFistRight
         | NpcKind::GolemHeadFree => NpcKind::Golem,
-        // The Sleeping Angler rides the Angler's row — the vanilla's
-        // bestiary draw modifiers hide it (`NPCID.cs:3721-3725`), so it
-        // never has an entry of its own.
-        NpcKind::SleepingAngler => NpcKind::Angler,
-        // The bound Wizard/Mechanic ride their freed rows (the C#'s
-        // bestiary ids 106/123 have no entries of their own — the bound
-        // Goblin 105 has none either).
-        NpcKind::BoundWizard => NpcKind::Wizard,
-        NpcKind::BoundMechanic => NpcKind::Mechanic,
-        // The webbed Stylist rides the Stylist's row — the vanilla's
-        // bestiary draw modifiers hide it (`NPCID.cs:3557-3561`), so it
-        // never has an entry of its own.
-        NpcKind::WebbedStylist => NpcKind::Stylist,
-        // The sleeping Golfer rides the Golfer's row — the vanilla's
-        // bestiary draw modifiers hide it (`NPCID.cs:6072-6075`), so it
-        // never has an entry of its own.
-        NpcKind::SleepingGolfer => NpcKind::Golfer,
-        NpcKind::BoundGoblin => NpcKind::GoblinTinkerer,
-        // S1-D-3 W-9 fishron wiring — the Hide=true exclusions (371 the
-        // Detonating Bubble, 373 the Sharkron2 — `NPCID.cs`'s
-        // NPCBestiaryDrawOffset rows) have no entries of their own; they
-        // fold onto the boss / the plain Sharkron row (the Golem parts'
-        // one-credit precedent). The DRAW sheet ids stay 371/373 through
-        // `texture_net_id`'s own rows.
-        NpcKind::DetonatingBubble => NpcKind::DukeFishron,
-        NpcKind::Sharkron2 => NpcKind::Sharkron,
-        // The Force Bubble rides the Officer's row — the vanilla's bestiary
-        // draw modifiers hide it (`NPCID.cs:3766-3770`'s `Hide = true`), so
-        // it never has an entry of its own (the Sleeping Angler precedent;
-        // the banner fold agrees — `BannerSystem.cs:777-779` shares 141).
-        NpcKind::ForceBubble => NpcKind::MartianOfficer,
         // W4-d37 — the NPCID 211-280 band's Hide=true exclusions (the
         // `try_entry_for_npc` folds above): 230 → Goldfish, 236 →
         // JungleCreeperWall, 239 → BloodCrawlerWall.

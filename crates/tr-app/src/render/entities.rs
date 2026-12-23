@@ -90,6 +90,17 @@ pub(crate) struct PlayerAssets {
     /// `TextureAssets.Extra[278]` (`Images/Extra_278`): the second legs-60
     /// sprite (`PlayerDrawLayers.cs:1549-1555`, `:1473-1477`).
     pub(crate) extra_278: Option<BgTex>,
+    /// `TextureAssets.Extra[105]` (`Images/Extra_105`): the Floating Tube
+    /// overlay's two 40x56 cells (`PlayerDrawLayers.cs:1273-1279`,
+    /// `:2037-2043`).
+    pub(crate) extra_105: Option<BgTex>,
+    /// `TextureAssets.Extra[277]` (`Images/Extra_277`): body 71's companion
+    /// composite piece (`PlayerDrawLayers.cs:1355-1362`, `:1369-1376`,
+    /// `:2012-2019`, `:3747-3762`).
+    pub(crate) extra_277: Option<BgTex>,
+    /// `TextureAssets.Extra[275]` (`Images/Extra_275`): the legs-60 companion
+    /// on body 71's front shoulder (`PlayerDrawLayers.cs:3754-3761`).
+    pub(crate) extra_275: Option<BgTex>,
     /// Armor sheets by vanilla armor slot (`TextureAssets.ArmorHead[n]` etc.,
     /// `AssetInitializer.cs:163-186`): index == the `ArmorIDs.Head/Body/Legs`
     /// slot, the full `Head.Count` / `Body.Count` / `Legs.Count` arrays. The
@@ -206,6 +217,9 @@ impl Default for PlayerAssets {
             player_glow: Vec::new(),
             extra_73: None,
             extra_278: None,
+            extra_105: None,
+            extra_277: None,
+            extra_275: None,
             armor_head: Vec::new(),
             armor_body: Vec::new(),
             armor_legs: Vec::new(),
@@ -327,6 +341,9 @@ pub(crate) fn make_player_assets(atlas: &Atlas) -> PlayerAssets {
             .collect(),
         extra_73: sky_tex(atlas, "Extra_73", None),
         extra_278: sky_tex(atlas, "Extra_278", None),
+        extra_105: sky_tex(atlas, "Extra_105", None),
+        extra_277: sky_tex(atlas, "Extra_277", None),
+        extra_275: sky_tex(atlas, "Extra_275", None),
         armor_head: armor_sheets("Armor_Head", crate::id_tables::ARMOR_HEAD_COUNT),
         // W4-d6 residual 6 — the Spectre head pair (`AssetInitializer.cs:
         // 163-186` indexes by the armor slot: file number == slot).
@@ -4500,15 +4517,35 @@ fn snap_to_screen(pos: [f32; 2], camera: Vec2, zoom: f32, screen: Vec2) -> [f32;
     ]
 }
 
-/// The held item's atlas quad and frame size — the `GetItemDrawFrame` stand-in:
-/// the hotbar icon quad and its atlas dimensions while `Item.cs` textures stay
-/// unframed (`ItemSlot.DrawItemIcon`'s clamp applies to the HUD slot, not the
-/// world sprite).
-fn held_item_quad(lookups: &assets::Lookups, kind: u16) -> Option<([f32; 4], [f32; 2])> {
+/// The held item's atlas quad and frame size — `Player.GetItemDrawFrame`
+/// (`Player.cs:42946-42965`): food items are the middle row of a 3-row sheet
+/// (`Frame(1, 3, 0, 1)`, no trim), `Main.itemAnimations[type]` items are their
+/// live `DrawAnimationVertical` frame (`Height -= 2`), everything else the
+/// full `Item_<id>` rect.
+fn held_item_quad(
+    lookups: &assets::Lookups,
+    kind: u16,
+    ticks: u32,
+) -> Option<([f32; 4], [f32; 2])> {
     // `PlayerDrawLayers.cs:3072-3076`: the Acorn Slingshot swaps the item
     // sheet for `TextureAssets.Extra[285]` and its full frame.
     if kind == 5629 {
         if let Some((uv, w, h)) = lookups.glow_frame_uv("Extra_285") {
+            return Some((uv, [w, h]));
+        }
+    }
+    // `Player.cs:42951-42956`: `if (ItemID.Sets.IsFood[type]) return
+    // TextureAssets.Item[type].Frame(1, 3, 0, 1);` — row 1 of 3, no trim.
+    if crate::sortdata::IS_FOOD.get(kind) {
+        if let Some((uv, w, h)) = lookups.item_icon_frame(kind, 1, 3, 0) {
+            return Some((uv, [w, h]));
+        }
+    } else if let Some((frame_y, rows, trim)) = crate::item::item_anim_frame(kind, ticks as i32)
+    {
+        // `Player.cs:42957-42965`: `Main.itemAnimations[type].GetFrame(...)`
+        // (5644's local-player override 0 is already pinned by
+        // `item_anim_frame`, the port's scrying-orb state machine unported).
+        if let Some((uv, w, h)) = lookups.item_icon_frame(kind, frame_y, rows, trim) {
             return Some((uv, [w, h]));
         }
     }
@@ -4661,6 +4698,11 @@ pub(crate) fn draw_player(
         m.arm = v.arm.or(m.arm);
         m.under_arm = v.under_arm.or(m.under_arm);
         m.arm_shirt = v.arm_shirt.or(m.arm_shirt);
+        // `Players[skinVar, 9]` (ArmHand) and `[skinVar, 15]` (eyelid) are
+        // copied by `PlayerDataInitializer.CopyVariant` (`:35-41`); omitting
+        // them drew the default `Player_0_9/15` under female/doll bodies.
+        m.arm_hand = v.arm_hand.or(m.arm_hand);
+        m.eyelid = v.eyelid.or(m.eyelid);
         m.legs = v.legs.or(m.legs);
         m.pants = v.pants.or(m.pants);
         m.shoes = v.shoes.or(m.shoes);
@@ -4959,7 +5001,9 @@ fn player_draw_layers_with_shadow(
         // body rows and the held-item draw both read it).
         use_style: held.map_or(1, |(kind, _, _)| crate::item::use_style(kind)),
         item_uv: held
-            .and_then(|(kind, _, _)| held_item_quad(lookups, kind))
+            .and_then(|(kind, _, _)| {
+                held_item_quad(lookups, kind, (anim_time.max(0.0) * 60.0) as u32)
+            })
             .map(|(uv, _)| uv),
         // `Player.itemRotation` — the shooting styles' aim rotation
         // (`Player.cs:47371-47378`), computed by the sim.
@@ -4975,7 +5019,9 @@ fn player_draw_layers_with_shadow(
         // `Player.cs:51054-51057`).
         item_type: player.frame_inputs.item_type,
         item_size: held
-            .and_then(|(kind, _, _)| held_item_quad(lookups, kind))
+            .and_then(|(kind, _, _)| {
+                held_item_quad(lookups, kind, (anim_time.max(0.0) * 60.0) as u32)
+            })
             .map(|(_, size)| size)
             .unwrap_or([0.0, 0.0]),
         // S1-P-i05: `GetAdjustedItemScale` (`:42566-42574`, the PREFIXED
@@ -5019,6 +5065,7 @@ fn player_draw_layers_with_shadow(
         shoe_acc: acc.shoe,
         balloon: acc.balloon,
         balloon_front: acc.balloon_front,
+        has_floating_tube: acc.has_floating_tube,
         hand_on: acc.hand_on,
         hand_off: acc.hand_off,
         c_back: acc.c_back,
@@ -5029,6 +5076,7 @@ fn player_draw_layers_with_shadow(
         c_shoe: acc.c_shoe,
         c_balloon: acc.c_balloon,
         c_balloon_front: acc.c_balloon_front,
+        c_floating_tube: acc.c_floating_tube,
         c_hand_on: acc.c_hand_on,
         c_hand_off: acc.c_hand_off,
         c_face: acc.c_face,

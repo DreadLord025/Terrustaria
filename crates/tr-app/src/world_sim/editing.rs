@@ -3184,12 +3184,12 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     if std::env::var("AMMO_TRACE").is_ok() {
         eprintln!("[trace-top] entered, screen={}x{}", screen.x, screen.y);
     }
-    // `Player.ItemCheck`'s FIRST statement (`Player.cs:42597`): the
+    // `Player.ItemCheck`'s FIRST statement (`Player.cs:43000-43002`): the
     // `pendingItemReuse` latch clears at the top of every tick — BEFORE the
     // CCed early-return, so a CCed tick clears it too. The arm below re-sets
     // it only on the animation-zero tick of a held non-autoReuse swing.
     app.pending_item_reuse = false;
-    // `Player.ItemCheck`'s `CCed` gate (`Player.cs:42598-42603` → `:3377-3387`:
+    // `Player.ItemCheck`'s `CCed` gate (`Player.cs:43003-43008` → `:3364-3374`:
     // frozen || webbed || stoned): the FIRST thing ItemCheck does — the early
     // return runs BEFORE the auto-reuse logic and every countdown, so a CCed
     // tick neither decays `itemTime` nor consumes the reuse lock. The CC
@@ -3217,9 +3217,9 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         app.mine_timer = 0.0;
         return;
     }
-    // `Player.ItemCheck`'s countdown order (`Player.cs:42656-42671`,
-    // `:42808-42845`): the negative clamps, the `itemAnimation == 0 →
-    // itemAnimationMax = 0` reset and the `ApplyReuseDelay` conversion run at
+    // `Player.ItemCheck`'s countdown order (`Player.cs:43059-43081`,
+    // `:43218-43255`): the negative clamps (`:43061-43068`), the `itemAnimation == 0 →
+    // itemAnimationMax = 0` reset (`:43069-43072`) and the `ApplyReuseDelay` conversion (`:43073-43076`) run at
     // the TOP of the tick. The animation decrement (`:43224`) and `itemTime`
     // decrement (`:43246`) both run AFTER the use-start gate (`:43143-43196`)
     // and BEFORE `ItemCheck_OwnerOnlyCode` (`:43264`), which reads the
@@ -3229,27 +3229,27 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // state and folds the start tick's `-1` into the use start itself
     // (`start_use_timers` / the shooter start blocks arm `swing = max - 1`
     // and `item_time = 0`), so the gates below read the same tick the C#
-    // gates see. The start gate (`:42733`) sits between the two
+    // gates see. The start gate (`:43143`) sits between the two
     // decrements in the C#, but a fresh start arms `itemAnimation`/`itemTime`
     // to their full values, so the head-decay of the prior (zero) state is a
     // no-op on the start tick — the alignment is identical.
-    // `ItemCheck_AutoReuseLogic`'s end-of-swing early-out (`Player.cs:52886-
-    // 52899`): an `autoReuse` item at `itemAnimation == 1` with a live stack
+    // `ItemCheck_AutoReuseLogic`'s end-of-swing early-out (`Player.cs:53540-
+    // 53566`): an `autoReuse` item at `itemAnimation == 1` with a live stack
     // zeroes the animation BEFORE the countdown and `ApplyReuseDelay` — the
-    // C# runs `ItemCheck_AutoReuseLogic` (`:42654`) ahead of the `itemAnimation
-    // == 0` reset (`:42664`) and the reuse conversion (`:42668`). For a
+    // C# runs `ItemCheck_AutoReuseLogic` (`:43059`) ahead of the `itemAnimation
+    // == 0` reset (`:43069-43072`) and the reuse conversion (`:43073-43076`). For a
     // `reuseDelay == 0` item the head decay below already folds the `1 -> 0`
     // tick into the same-frame restart; for `reuseDelay > 0` (the Clockwork's
     // 14) the early-out additionally lets the conversion run on the tick the
     // last animation tick would otherwise have consumed, matching the source's
-    // `useAnimation + reuseDelay` cadence. The local-player arm (`:52894`) is
+    // `useAnimation + reuseDelay` cadence. The local-player arm (`:53555-53562`) is
     // the one the port models; the net-sync `ApplyItemAnimation` re-arm
-    // (`:52888-52891`) and `ShootsOnUseRelease` (`:52895-52898`) have no port.
+    // (`:53551-53554`) and `ShootsOnUseRelease` (`:53558-53561`) have no port.
     // The animation-only zeroing (not `itemTime`) is deliberate: the source
     // zeroes just `itemAnimation`, so a running volley's `itemTime` re-arm
     // survives into the reuse hold exactly like the C#.
     // `ItemCheck_AutoReuseLogic` re-arms `releaseUseItem = true` on the
-    // auto-reuse end tick (`Player.cs:52885`), so the C# attempt block runs
+    // auto-reuse end tick (`Player.cs:53546-53548`), so the C# attempt block runs
     // once more that tick even though the button is held. Mirror that for
     // the `lastItemUseAttemptSuccess` recompute below.
     let mut auto_reuse_attempt = false;
@@ -3262,18 +3262,18 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             auto_reuse_attempt = true;
         }
     }
-    // `Player.itemAnimationMax = 0` when the animation ends (`:42664-42667`).
+    // `Player.itemAnimationMax = 0` when the animation ends (`:43069-43072`).
     if app.swing <= 0.0 {
         app.swing_max = 0.0;
     }
-    // `ApplyReuseDelay` (`Player.cs:42668-42671` → `:52835-52840`): the
+    // `ApplyReuseDelay` (`Player.cs:43073-43076` → `:53498-53503`): the
     // animation-zero tick with a pending lock converts it into a silent
     // `itemAnimation = itemTime = reuseDelay` hold — the lock itself clears.
     // The hold counts down through the head decays; while it runs the start
     // gates stay shut (`itemAnimation > 0`), and the shot gate reads
     // `itemTime > 0` so nothing fires inside the hold. `swing_max` stays 0
     // through the hold — the C# never re-arms `itemAnimationMax` here
-    // (`:52837` writes only `itemAnimation`), so the volley windows
+    // (`:53498-53503` writes only `itemAnimation`/`itemTime`), so the volley windows
     // (`anim_max_ticks`) read the ended swing, exactly like the source.
     // The port's `attack_cd` start lock extends over the hold too: the C#
     // start gate reads `itemAnimation == 0`, which is false for every hold
@@ -3285,7 +3285,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         app.attack_cd = app.attack_cd.max(app.reuse_delay);
         app.reuse_delay = 0.0;
     }
-    // W4-d15 — `Player.cs:42673-42676`: `itemAnimation == 0 && altFunctionUse
+    // W4-d15 — `Player.cs:43078-43081`: `itemAnimation == 0 && altFunctionUse
     // == 2` clears the alt latch at the animation-zero head (the 3858's alt
     // swing ends → the next right-held tick re-arms 1, the repeated-right-
     // click cadence). Runs AFTER `ApplyReuseDelay` like the source, so a
@@ -3308,7 +3308,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // different gate). It runs while `itemAnimation > 0` — which includes
     // the `ApplyReuseDelay` hold above (the hold sets `itemAnimation =
     // reuseDelay`). The value is recomputed from the CURRENT mana each tick
-    // (`ApplyManaRegenerationDelay` `:19396-19416`), so it stays pinned
+    // (`ApplyManaRegenerationDelay` `:19502-19524`), so it stays pinned
     // until the swing/hold ends. The start tick's delay is installed by the
     // pay path below (the C# countdown runs after the mid-tick start; the
     // port's head decay runs before it, so the pay-time apply covers that
@@ -3790,7 +3790,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // `Player.cs:45290-45304`, the `:43596` slot between the Life Crystal
     // and the Mana Crystal). Press edge starts the HoldUp swing, the grant
     // fires at ItemTimeIsZero inside it, one fruit per press.
-    if crate::life_fruit::life_fruit_item_check(app, press_edge_ok) {
+    if crate::life_fruit::life_fruit_item_check(app, press_edge_ok, swing_was_running) {
         return;
     }
     // W4-g88 — the Mana Crystal permanent upgrade (`ItemCheck_UseManaCrystal`,
@@ -4027,7 +4027,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // `ItemCheck_Shoot(..., withAudioVisualFeedback: false)`. It sits inside
     // ItemCheck BEFORE the map/minimap/HUD/cursor/reach early returns and
     // BEFORE the `:43224` `itemAnimation--`, reading the PRE-decrement
-    // animation. The port's head decay ran at `:3326`, so the pre-decrement
+    // animation. The port's head decay ran at `:3330-3331`, so the pre-decrement
     // ticks are `ticks_of(app.swing + dt)` while `swing_was_running`.
     {
         let held = app.inventory[app.selected];
@@ -4523,6 +4523,73 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             p.cursor_item_icon_enabled = true;
         }
     }
+    // `Player.ItemCheck_HandleMount` (`Player.cs:53586-53614`, called from
+    // `ItemCheck` at `:43057`): the active Drill mount (8) locks the item
+    // slots (`noItems = true`) and turns the use/tile buttons into its
+    // mining channel; the press edge spawns the 453 crosshair through
+    // `Mount.UseAbility` (`Mount.cs:3330-3348`). `gravDir` folds to +1, so
+    // the early-dismount arm (`:53592`) never fires.
+    if app
+        .player
+        .as_ref()
+        .is_some_and(|p| p.mount.is_active() && p.mount.kind() == 8)
+    {
+        let ui_gate = app.mouse_interface_now()
+            || app.map.as_ref().is_some_and(|m| m.open)
+            || app.minimap_hover.is_some();
+        let control_use_item = app.mine_down && !ui_gate;
+        let control_use_tile = app.place_down && !ui_gate;
+        if control_use_item || control_use_tile {
+            let mouse_world = app.mouse_world(screen);
+            let owner = app.local_id as u8;
+            // `:53606` — `releaseUseItem && releaseUseTile`: the left
+            // press latch (`mine_released`) or the right press edge.
+            let press = (control_use_item && app.mine_released)
+                || (control_use_tile && !prev_place_down);
+            let mut press_spawn = None;
+            if let Some(p) = app.player.as_mut() {
+                // `:53602` — `noItems = true`.
+                p.no_items = true;
+                // `:53605` — `StartChanneling()` (`channel = true`,
+                // `_channelShotCache = default`).
+                p.channel = true;
+                p.channel_shoot = 0;
+                if press {
+                    // `:53608` — `mount.UseAbility(this, Vector2.Zero,
+                    // toggleOn: true)`.
+                    let player_pos = Vec2::new(p.x, p.y);
+                    press_spawn =
+                        p.mount.use_ability_drill(player_pos, mouse_world, true, true);
+                }
+            }
+            // `:53610-53611` — `releaseUseItem = false; releaseUseTile = false`.
+            app.mine_released = false;
+            app.place_released = false;
+            if let Some((x, y, ai0, ai1)) = press_spawn {
+                // `:3345` — `NewProjectile(num, num2, 0f, 0f, 453, 0, 0f,
+                // whoAmI, ai, ai2)`; `NewProjectile` centres the box.
+                let (w, h) =
+                    crate::projectile::proj_data(crate::projectile::DRILL_MOUNT_CROSSHAIR)
+                        .map_or((0.0, 0.0), |d| (d.w, d.h));
+                let _ = app.projectiles.spawn_with_data_ai_owned(
+                    crate::projectile::DRILL_MOUNT_CROSSHAIR,
+                    owner,
+                    x - w * 0.5,
+                    y - h * 0.5,
+                    0.0,
+                    0.0,
+                    0,
+                    0.0,
+                    ai0,
+                    ai1,
+                );
+            }
+        } else if let Some(p) = app.player.as_mut() {
+            // `:53602` — the `noItems` lock is set even while the buttons
+            // are up.
+            p.no_items = true;
+        }
+    }
     // `Player.Update`'s early-dismount head (`Player.cs:24992-24995`) +
     // `ItemCheck_ManageRightClickFeatures` (`:31695-31702`): using an item
     // dismounts the mounts that say so — the held item being the very same
@@ -4597,8 +4664,8 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             p.last_item_use_attempt_success = false;
         }
     }
-    // `Player.ItemCheck_CheckCanUse_Inner`'s noItems gate (`Player.cs:52140-
-    // 52148`) inside `ItemCheck_TryStartUse` (`:52023`): a Cursed (23) or
+    // `Player.ItemCheck_CheckCanUse_Inner`'s noItems gate (`Player.cs:52801-
+    // 52809`) inside `ItemCheck_TryStartUse` (`:52681-52700`): a Cursed (23) or
     // transformation-mount item lock refuses EVERY use start — weapons,
     // potions, saddles and mining alike — unless a dismounts-on-item-use
     // mount can dismount (`can_use_item_past_no_items`). The early-dismount
@@ -4609,7 +4676,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         return;
     }
     // `Player.ItemCheck_CheckCanUse_Inner`'s chlorophyte-extractinator gate
-    // (`Player.cs:52285-52292`, W4-f47): a `chlorophyteExtractinatorConsumable`
+    // (`Player.cs:52946-52953`, W4-f47): a `chlorophyteExtractinatorConsumable`
     // item (Shadow Scale 86 / Tissue Sample 1329 / the junk trio 2337-2339)
     // only uses over an ACTIVE extractinator tile (219/642) — the cursor cell
     // (`screenTargetTileX/Y`) is the gate. Anywhere else the use refuses.
@@ -5934,11 +6001,11 @@ fn fishing_use(app: &mut App, held: ItemSlot, world_pos: Vec2, press_edge: bool)
         proj, owner, spawn.x, spawn.y, vel.x, vel.y, damage, kb, 0.0, 0.0,
     );
     let _ = slot;
-    // The swing (`ApplyItemAnimation` `:4451-4486`).
-    app.swing_max = crate::item::use_animation_secs_of(held.kind, held.prefix);
-    app.swing = app.swing_max;
-    start_swing_extras(app, held.kind);
-    app.attack_cd = app.swing_max;
+    // The swing (`ApplyItemAnimation` `:4451-4486`): the shared use-start
+    // pair folds the same-tick `itemAnimation--` (`Player.cs:43194`/`:43224`,
+    // `swing = max - 1`) and arms the `ApplyItemAnimation` tail's
+    // `reuseDelay` (`:4496`).
+    start_use_timers(app, held);
     // `Player.cs:4404-4407` / `:47680-47690`: the cast is `ItemCheck_Shoot`
     // with `withAudioVisualFeedback: true`, whose `ApplyItemTime(sItem)`
     // arms `itemTime = useTime` (`SetItemTime`) — the prefixed instance
@@ -5981,10 +6048,54 @@ fn fire_non_ammo_shot(
         return false;
     };
     let (pcx, pcy) = p.center();
-    let dir = (world_pos - Vec2::new(pcx, pcy)).normalize_or_zero();
+    // `Player.cs:47692-47693` — `pointPosition = RotatedRelativePoint(
+    // MountedCenter)` (the gfxOffY / fullRotation / mount-offset anchor).
+    let (mcx, mcy) = p.mounted_center();
+    let anchor = p.rotated_relative_point(Vec2::new(mcx, mcy), 0);
+    // `:47700-47722` — the facing flip: `Dot(UnitX.RotatedBy(fullRotation),
+    // normalize(MouseWorld - pointPosition))`; the zero aim's dot is 0 -> -1.
+    let aim_pre = world_pos - anchor;
+    let aim_pre_unit = if aim_pre != Vec2::ZERO {
+        aim_pre.normalize()
+    } else {
+        aim_pre
+    };
+    let unit_x = Vec2::new(p.full_rotation.cos(), p.full_rotation.sin());
+    let boomerang_facing = if unit_x.dot(aim_pre_unit) > 0.0 { 1 } else { -1 };
+    // `direction` after the `ChangeDir` flip (`:47714-47722`; the Wire Kite
+    // 3611 skips the flip, `flag = false`), read by the per-item offsets.
+    let dir_after = if held.kind != 3611 { boomerang_facing } else { p.facing };
+    // `:47723-47776` — the per-item `pointPosition` offsets applied BEFORE
+    // the aim vector `num4/num5 = MouseWorld - pointPosition` is built.
+    let mut point_position = anchor;
+    if matches!(held.kind, 3094 | 3378 | 3543 | 5117) {
+        point_position.y = p.y + (p.height as i32 / 3) as f32;
+    }
+    if held.kind == 517 {
+        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+        point_position.x += rng.next_range(-3, 4) as f32 * 3.5;
+        point_position.y += rng.next_range(-3, 4) as f32 * 3.5;
+    }
+    if held.kind == 2611 || held.kind == 5526 {
+        point_position += aim_pre_unit;
+    }
+    if held.kind == 3827 {
+        point_position += aim_pre_unit.rotate(Vec2::from_angle(
+            dir_after as f32 * -(std::f32::consts::PI / 2.0),
+        )) * 24.0;
+    }
+    if held.kind == 986 || held.kind == 281 {
+        point_position.x += 6.0 * dir_after as f32;
+        point_position.y -= 6.0;
+    }
+    if held.kind == 3007 {
+        point_position.x -= 4.0 * dir_after as f32;
+        point_position.y -= 2.0;
+    }
+    let dir = (world_pos - point_position).normalize_or_zero();
     // S1-P-i08 — the useStyle-1 aiStyle-3 boomerang variant (the ported kinds
-    // 6/52/113/106): the zero-aim case still fires in the C# (`:47291-47296`),
-    // so it escapes the `dir != ZERO` gate (the facing fallback below).
+    // 6/52/113/106): the zero-aim case still fires in the C# (`:47291-47296`)
+    // at the facing fallback below (every item takes it now).
     let boomerang_use = def.use_style == 1
         && crate::projectile::proj_data(proj).is_some_and(|d| d.ai_style == 3);
     // W4-d17 SEAL (f40 RETIRE keep-one, 85a9253c, research/105 §9.1) —
@@ -6006,21 +6117,16 @@ fn fire_non_ammo_shot(
     // the per-item chain below; the lantern's exact-centre spawn rides a
     // `release_spawn` override on the generic tail; `release_use` keeps
     // only the shared zero-aim escape + facing flip.
-    let release_use = matches!(held.kind, 4682 | 4702);
-    if dir == Vec2::ZERO && !boomerang_use && !release_use {
-        return false;
-    }
     let class = def.class;
     // The turret cap is snapshotted here — the whip arm below re-borrows the
     // player mutably (S1-P-i24's repeat-counter write), so the tail's sentry
     // sweep must not hold the shared read borrow across it.
     let max_turrets = p.max_turrets;
-    // The i08 facing flip (`Player.cs:47202-47224`): `num = Dot(UnitX, aim)`;
-    // `num > 0` → `ChangeDir(1)` else `ChangeDir(-1)` (the zero-aim case takes
-    // the −1 arm too). The snapshot is read-only — the write rides the mutable
+    // The i08 facing flip (`Player.cs:47202-47224`): `num = Dot(UnitX.RotatedBy
+    // (fullRotation), aim)` was computed at the head (`boomerang_facing`, the
+    // zero-aim case takes the −1 arm too); the write rides the mutable
     // re-borrow at the boomerang arm below (the shared `p` borrow stays alive
     // for the whole chain).
-    let boomerang_facing = if dir.x > 0.0 { 1 } else { -1 };
     let (fx_dmg, fx_spd, fx_kb) = held_fx
         .map_or((def.damage, def.shoot_speed, def.knock_back), |s| {
             (s.damage, s.shoot_speed, s.knock_back)
@@ -6061,11 +6167,9 @@ fn fire_non_ammo_shot(
     // d17-kept volley arm + the generic tail's `release_spawn` override,
     // W4-f40 RETIRE) — the shared `spawn` keeps d17's generic shape.
     let mut spawn = if boomerang_use {
-        Vec2::new(pcx, pcy)
-    } else if held.kind == 2611 || held.kind == 5526 {
-        Vec2::new(pcx, pcy) + dir * 10.0 + dir
+        anchor
     } else {
-        Vec2::new(pcx, pcy) + dir * 10.0
+        point_position + dir * 10.0
     };
     // `Player.ItemCheck_Shoot`'s grappling-hook arm spawns at
     // `RotatedRelativePoint(MountedCenter)` — the exact centre, with NO +10
@@ -6073,7 +6177,7 @@ fn fire_non_ammo_shot(
     // is the recorded boomerang-family deviation; the hook claw must not
     // inherit it (the reported wrong-place spawn).
     if crate::projectile::proj_data(proj).is_some_and(|d| d.ai_style == 7) {
-        spawn = Vec2::new(pcx, pcy);
+        spawn = point_position;
     }
     // S1-P-i28 — `if (sItem.type == 3094 || sItem.type == 3378 ||
     // sItem.type == 3543) pointPosition.Y = position.Y + height / 3`
@@ -6084,7 +6188,7 @@ fn fire_non_ammo_shot(
         // (`Projectile.cs:10876-10877`); the port's spawn seam takes the
         // top-left, so subtract half the projectile height.
         let half_h = crate::projectile::proj_data(proj).map_or(0.0, |d| d.h * 0.5);
-        spawn.y = p.y + (p.height as i32 / 3) as f32 - half_h;
+        spawn.y = point_position.y - half_h;
     }
     // W4-d17 DOC-SWEEP — `Player.cs:47143-47146`: the Chlorophyte Saber
     // 1227's `Damage = (int)((double)Damage * 0.7)` pre-pass runs BEFORE
@@ -6131,7 +6235,7 @@ fn fire_non_ammo_shot(
     // generic `+dir*10` tail); the velocity is `(target − MountedCenter)/2`,
     // ai0 = Next(-100,101), ai1 = the profile index. The C# `return`s.
     if held.kind == 4956 || held.kind == 5669 {
-        let zenith_anchor = Vec2::new(pcx, pcy);
+        let zenith_anchor = anchor;
         // `:48693` — the shot ordinal: `(itemAnimationMax − itemAnimation)
         // / itemTime`. The port derives the integer counts off the 60 Hz
         // timers (the volley-window convention). `ApplyItemTime` re-armed
@@ -6241,8 +6345,8 @@ fn fire_non_ammo_shot(
     // `num4 *= num6` scale — the shot flies at the facing
     // × the shootSpeed (the NaN arm is unreachable through
     // `normalize_or_zero`).
-    let shot = if dir == Vec2::ZERO && (boomerang_use || release_use) {
-        Vec2::new(boomerang_facing as f32 * shot_speed, 0.0)
+    let shot = if dir == Vec2::ZERO {
+        Vec2::new(dir_after as f32 * shot_speed, 0.0)
     } else {
         Vec2::new(dir.x * shot_speed, dir.y * shot_speed)
     };
@@ -6395,8 +6499,8 @@ fn fire_non_ammo_shot(
             .map_or((0.0, 0.0), |d| (d.w, d.h));
         let slot = app.projectiles.spawn_with_data_ai(
             proj,
-            pcx - sw2 * 0.5,
-            pcy - sh2 * 0.5,
+            anchor.x - sw2 * 0.5,
+            anchor.y - sh2 * 0.5,
             stab_vel.x,
             stab_vel.y,
             raw as i32,
@@ -6852,7 +6956,7 @@ fn fire_non_ammo_shot(
                     }
                     // `:49126-49127` — the function-level `pointPosition`
                     // (RotatedRelativePoint(MountedCenter), not the raw mouse).
-                    let point = Vec2::new(pcx, pcy);
+                    let point = anchor;
                     let parent_key = f32::from_bits(app.projectiles.key_of(parent) as u32);
                     let Some(s154) =
                         spawn_dragon(&mut app.projectiles, proj + 1, point, parent_key)
@@ -8078,7 +8182,7 @@ fn fire_non_ammo_shot(
             let vx = shot.x + loot_rng.next_range(-20, 21) as f32 * 0.1;
             let vy = shot.y + loot_rng.next_range(-20, 21) as f32 * 0.1;
             let slot = app.projectiles.spawn_with_data_ai(
-                proj, pcx - bw * 0.5, pcy - bh * 0.5, vx, vy, raw as i32, fx_kb, 0.0, 0.0,
+                proj, anchor.x - bw * 0.5, anchor.y - bh * 0.5, vx, vy, raw as i32, fx_kb, 0.0, 0.0,
             );
             if let Some(slot) = slot {
                 app.projectiles.set_armor_penetration(slot, arpen);
@@ -8134,9 +8238,9 @@ fn fire_non_ammo_shot(
         // caps at 15 tiles and its top rides `ai0`, the height `ai1`
         // (the aiStyle-87 arm pins them, `Projectile.cs:31903-31904`).
         // No solid ceiling/floor → no spawn (`flag8`). The C# `return`s.
-        let mut point = Vec2::new(pcx, pcy);
+        let mut point = anchor;
         let target = limit_point_to_player_reachable_area(
-            Vec2::new(pcx, pcy),
+            anchor,
             world_pos,
             &app.world,
         );
@@ -8286,8 +8390,7 @@ fn fire_non_ammo_shot(
         // `ai0 = 0f`, `ai1 = altFunctionUse == 2 ? 1 : 0` at the exact
         // `pointPosition` (the rotated mount anchor, no `+dir * 10` lead).
         let alt_ai1 = if app.alt_function_use == 2 { 1.0 } else { 0.0 };
-        let (mcx, mcy) = p.mounted_center();
-        let (sxp, syp) = spawn_center(proj, mcx, mcy);
+        let (sxp, syp) = spawn_center(proj, anchor.x, anchor.y);
         let slot = app.projectiles.spawn_with_data_ai(
             proj, sxp, syp, shot.x, shot.y, raw as i32, fx_kb, 0.0, alt_ai1,
         );
@@ -8362,7 +8465,7 @@ fn fire_non_ammo_shot(
         // new Vector2(num4, num5)`. `Utils.cs:1266-1269`: one angle draw then
         // one radial draw, in that order.
         let mut leaf_spawn = if proj == crate::projectile::LEAF {
-            Vec2::new(pcx, pcy)
+            anchor
         } else {
             spawn
         };
@@ -8461,7 +8564,7 @@ fn fire_non_ammo_shot(
         let release_spawn = if held.kind == 4702 {
             let (bw, bh) = crate::projectile::proj_data(proj)
                 .map_or((0.0, 0.0), |d| (d.w, d.h));
-            Vec2::new(pcx - bw * 0.5, pcy - bh * 0.5)
+            Vec2::new(anchor.x - bw * 0.5, anchor.y - bh * 0.5)
         } else {
             leaf_spawn
         };
@@ -24749,8 +24852,10 @@ mod tests {
             app.projectiles.slots().iter().any(|q| q.active && q.kind == 841),
             "the held whip fired on the press"
         );
-        // 14 more ticks: swing 29 -> 15 = itemAnimationMax(30) * 0.5 (:43124).
-        mine_frames(&mut app, 14);
+        // 15 more ticks: C# reads itemAnimation PRE-decrement at `:43124`
+        // (before `:43224`), so the 15 tick comes on the 15th frame
+        // (29 -> 28 ... -> 15).
+        mine_frames(&mut app, 15);
         let refire = app
             .projectiles
             .slots()
@@ -24784,7 +24889,7 @@ mod tests {
         mine_frames(&mut ctrl, 1);
         ctrl.mine_down = true;
         mine_frames(&mut ctrl, 1);
-        mine_frames(&mut ctrl, 14);
+        mine_frames(&mut ctrl, 15);
         assert!(
             ctrl.projectiles
                 .slots()

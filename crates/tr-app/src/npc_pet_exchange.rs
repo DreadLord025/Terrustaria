@@ -41,7 +41,7 @@
 //!   `LanguageManager.RandomFromCategory` `LanguageManager.cs:419`) — the
 //!   SAME active `Main.rand` (the alias above), carried in its own slot only
 //!   for the unit witnesses;
-//! * the `PetExchange` burst (`NPC.cs:80951-80958`, SP arm) draws 8 per gore
+//! * the `PetExchange` burst (`NPC.cs:81930-81937`, SP arm) draws 8 per gore
 //!   × 13 gores = 104 on `Main.rand`: the position's
 //!   `NextVector2Circular(20, 20)` (`Utils.cs:1266-1269` = `NextFloat` angle
 //!   + `NextFloat` radius), the type `Next(61, 64)`, the scale
@@ -60,8 +60,8 @@ use crate::npc::{Npc, NpcKind};
 
 /// The outcome of the exchange dispatch — the merged `use_pet_license`
 /// else-arm maps Success/Fail to the `Misc.PetExchangeSuccess`/`Fail` chat
-/// (`NPC.cs:80910-80917`); `NoResident` is `RerollVariationForNPCType`'s
-/// no-match false (`:80930`), which the C# ALSO chats Fail for (the a6 gate
+/// (`NPC.cs:81889-81896`); `NoResident` is `RerollVariationForNPCType`'s
+/// no-match false (`:81909`), which the C# ALSO chats Fail for (the a6 gate
 /// `AnyNPCs` already refused that path, so the merged arm never sees it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ExchangeOutcome {
@@ -71,7 +71,7 @@ pub(crate) enum ExchangeOutcome {
 }
 
 impl ExchangeOutcome {
-    /// `NPC.UnlockOrExchangePet`'s chat key (`NPC.cs:80912`/`:80916`).
+    /// `NPC.UnlockOrExchangePet`'s chat key (`NPC.cs:81891`/`:81895`).
     pub(crate) fn chat_key(self) -> &'static str {
         match self {
             ExchangeOutcome::Success => "Misc.PetExchangeSuccess",
@@ -88,10 +88,10 @@ impl ExchangeOutcome {
 // (the shape owner, keyed on the vanilla net id — `kind.net_id()` bridges).
 
 /// `ParticleOrchestrator.Spawn_PetExchange`
-/// (`ParticleOrchestrator.cs:2691-2700`): 13 smoke gores (type `Next(61, 64)`
+/// (`ParticleOrchestrator.cs:2704-2713`): 13 smoke gores (type `Next(61, 64)`
 /// = `GoreID.Smoke1..3`, `GoreID.cs:45-49`), alpha 100, the velocity
 /// overwrite after the spawn. Every draw rides the caller's `Main.rand`
-/// (the burst runs inside `RerollVariation`, `NPC.cs:80953`, under no
+/// (the burst runs inside `RerollVariation`, `NPC.cs:81937`, under no
 /// `SwapRandom` block — the bare stream). 8 draws per gore, 104 total.
 pub(crate) fn spawn_pet_exchange_burst(
     gore: &mut GorePool,
@@ -131,7 +131,7 @@ pub(crate) fn spawn_pet_exchange_burst(
 }
 
 /// `NPC.RerollVariationForNPCType` + `NPC.RerollVariation`
-/// (`NPC.cs:80920-80961`) over the LIVE roster: the FIRST active NPC of the
+/// (`NPC.cs:81899-81941`) over the LIVE roster: the FIRST active NPC of the
 /// kind rerolls (`:80922-80928` — slot order, one resident only), the
 /// ≤100-draw loop keeps drawing while the index is unchanged (`:80941-80944`),
 /// success writes the new index + `GivenName` + `life = lifeMax`
@@ -241,7 +241,7 @@ mod tests {
         World::new("t".into(), 64, 64)
     }
 
-    /// `NPC.cs:80922-80930` — no resident of the type: false, no draws.
+    /// `NPC.cs:81901-81909` — no resident of the type: false, no draws.
     #[test]
     fn w4_g10_no_resident_answers_no_resident_and_draws_nothing() {
         let mut npcs = [pet(NpcKind::TownDog, 0)];
@@ -278,7 +278,7 @@ mod tests {
         assert_eq!(out, ExchangeOutcome::NoResident);
     }
 
-    /// `NPC.cs:80941-80950` — the cat at variation 0 rerolls to a NEW index
+    /// `NPC.cs:81920-81929` — the cat at variation 0 rerolls to a NEW index
     /// on `Main.rand`, heals to full, names from the NEW variation's
     /// category on `genRand` (a different stream). The roll mirror: keep
     /// drawing `Next(6)` while the index is unchanged.
@@ -326,7 +326,7 @@ mod tests {
         assert_eq!(name.peek(), name_witness.peek(), "one genRand draw");
     }
 
-    /// `NPC.cs:80941-80948` — 100 unchanged draws = Fail: no heal, no name,
+    /// `NPC.cs:81920-81927` — 100 unchanged draws = Fail: no heal, no name,
     /// no index write. A `Next(6)` stream pinned to 0 by a mirrored oracle
     /// is impossible with UnifiedRandom, so the FAIL path is witnessed on
     /// the LEGACY profile instead (the constant-0 roll) plus a cat whose
@@ -355,7 +355,7 @@ mod tests {
         assert!(npcs[0].given_name.is_empty(), "no name on failure");
     }
 
-    /// `NPC.cs:80949-80950` — a legacy slime at a NON-zero index succeeds
+    /// `NPC.cs:81928-81929` — a legacy slime at a NON-zero index succeeds
     /// (the constant-0 roll changes it), names from its FIXED colour
     /// category, heals — still zero Main.rand draws before the burst.
     #[test]
@@ -385,7 +385,7 @@ mod tests {
         assert_eq!(roll.peek(), UnifiedRandom::new(7).peek(), "zero roll draws (no burst)");
     }
 
-    /// `NPC.cs:80922-80928` — the FIRST active resident rerolls, the second
+    /// `NPC.cs:81901-81907` — the FIRST active resident rerolls, the second
     /// stays untouched (the C# returns after one).
     #[test]
     fn w4_g10_only_the_first_resident_rerolls() {
@@ -414,7 +414,7 @@ mod tests {
         assert_eq!(npcs[1].hp, 10, "the second resident is not healed");
     }
 
-    /// `ParticleOrchestrator.cs:2691-2700` — the burst's 104-draw census
+    /// `ParticleOrchestrator.cs:2704-2713` — the burst's 104-draw census
     /// (8 per gore × 13) against a mirrored oracle, plus the alpha-100 /
     /// velocity-overwrite writes. The roll draws ONE Next(6) first (the
     /// seed forces a non-zero first draw), then the burst's 104.

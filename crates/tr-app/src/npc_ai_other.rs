@@ -3,17 +3,17 @@
 //! * `GetHurtByOtherNPCs` / `BeHurtByOtherNPC` (`NPC.cs:92416-92478`) —
 //!   hostile NPCs damage each other, including the Dryad's ward reflect
 //!   (`:92465-92472`) and the bee retaliation (`:92473-92477`).
-//! * `CheckLifeRegen` (`NPC.cs:92480-92506`) — friendly/town NPCs slowly
+//! * `CheckLifeRegen` (`NPC.cs:93762-93788`) — friendly/town NPCs slowly
 //!   heal (1 point per 180 accumulated, +10 with the Dryad's ward, +5
 //!   for the Guide 22, +9 for the 209).
-//! * `CheckDrowning` (`NPC.cs:94897-94942`) — town NPCs lose breath in
+//! * `CheckDrowning` (`NPC.cs:96512-96557`) — town NPCs lose breath in
 //!   water and drown.
 //!
 //! The C# calls run inside each NPC's `UpdateNPC` after `AI()` and the
 //! gravity/dead-band block, gated on
 //! `Main.netMode != 1 && this.type != 37 && (this.friendly ||
 //! NPCID.Sets.TakesDamageFromHostilesWithoutBeingFriendly[this.type])`
-//! (`:90477-90489`). a04-s033-8: the port runs the block at each NPC's own
+//! (`:91716-91728`). a04-s033-8: the port runs the block at each NPC's own
 //! slot turn from the fixed-step slot loop
 //! ([`hostile_regen_drown_slot`], `world_sim/npcs.rs`), so the block's
 //! `UpdateNPCs` draws land before the next slot's `AI()`. Residual: the
@@ -499,60 +499,66 @@ pub fn check_life_regen(n: &mut Npc) {
 
 /// `NPC.CheckDrowning` (`NPC.cs:96512-96557`).
 pub fn check_drowning(
-    n: &mut Npc,
+    npcs: &mut [Npc],
+    i: usize,
     world: &World,
     dust: &mut DustPool,
     ctx: &SpawnCtx,
     rng: &mut UnifiedRandom,
 ) {
-    let (w, h) = n.size();
+    let (w, h) = npcs[i].size();
     // `NPC.cs:96514` calls `Collision.DrownCollision(..., 1f)` — the shared
     // port passes `grav_dir = 1` (probe at the body TOP, the solid-floor
     // exclusion on the FIRST scanned row). Do not duplicate the formula.
     let flag = crate::collision::drown_collision(
         world,
-        n.x,
-        n.y,
+        npcs[i].x,
+        npcs[i].y,
         w as i32,
         h as i32,
         1.0,
         false,
     );
     if flag {
-        n.breath_counter += 1;
-        if n.breath_counter >= 7 {
-            n.breath_counter = 0;
-            n.breath -= 1;
-            if n.breath <= 0 {
-                n.friendly_regen = 0;
-                n.breath = 0;
-                n.hp -= 2;
+        npcs[i].breath_counter += 1;
+        if npcs[i].breath_counter >= 7 {
+            npcs[i].breath_counter = 0;
+            npcs[i].breath -= 1;
+            if npcs[i].breath <= 0 {
+                npcs[i].friendly_regen = 0;
+                npcs[i].breath = 0;
+                npcs[i].hp -= 2;
                 // `NetUpdateLowPriority()` (`NPC.cs:96528`) — the low lane
                 // (a04-s033-7), not the full-priority `netUpdate`.
-                n.net_update_low = true;
-                if n.hp <= 0 {
-                    n.hp = 1;
+                npcs[i].net_update_low = true;
+                if npcs[i].hp <= 0 {
+                    npcs[i].hp = 1;
                     // `StrikeNPCNoInteraction(2, 0f, 0)` (`:96532`) — the
                     // drowning kill is i-frame free (no `hurt_cd` gate) and
                     // applies the defense + `takenDamageMultiplier` line
                     // (`:81239-81249`) ONCE inside `hurt_from_projectile`
                     // (the LIVE instance field, not the kind default).
                     // `hurt_from_projectile` is the port's gate-free strike
-                    // twin. C# passes `hitDirection = 0`; the port derives
-                    // the hit side from `from_x` (dir 1 here), a cosmetic
-                    // `last_hit_dir` residual.
+                    // twin and carries the C# `townNPC` reaction
+                    // (`:82267-82288`). C# passes `hitDirection = 0`
+                    // (`StrikeNPCNoInteraction(2, 0f, 0)`), passed explicitly
+                    // (`Some(0)`) so `last_hit_dir`/hit-dust/hit-direction
+                    // consumers see the C# 0, not a from-side +1.
                     let dmg =
-                        tr_core::damage::strike_npc_damage(2, n.defense(), false).max(1);
-                    let _ = n.hurt_from_projectile(dmg, n.x, 0.0, false, false);
+                        tr_core::damage::strike_npc_damage(2, npcs[i].defense(), false).max(1);
+                    let from_x = npcs[i].x;
+                    let _ = Npc::hurt_from_projectile(
+                        npcs, i, dmg, from_x, 0.0, false, false, Some(0), rng,
+                    );
                 }
             }
         }
     } else {
-        n.breath += 3;
-        if n.breath > 200 {
-            n.breath = 200;
+        npcs[i].breath += 3;
+        if npcs[i].breath > 200 {
+            npcs[i].breath = 200;
         }
-        n.breath_counter = 0;
+        npcs[i].breath_counter = 0;
     }
     // `:96547-96556` — the bubble-dust gate. Past the `Next(20)` roll the
     // C# calls the real `Dust.NewDust(position + ((10+num)*direction,
@@ -563,18 +569,21 @@ pub fn check_drowning(
     // longer burns six draws (a04-s033-5).
     if flag
         && rng.next_max(20) == 0
-        && !n.lava_wet
-        && !n.honey_wet
-        && !n.shimmer_wet
+        && !npcs[i].lava_wet
+        && !npcs[i].honey_wet
+        && !npcs[i].shimmer_wet
     {
         // `:96551-96554` — the 369/663 (Princess/Zoologist) lift the spawn
         // 8 px up (`num2 = 8`); every other town NPC keeps 0.
-        let num2 = if matches!(n.kind.cs_id(), 369 | 663) {
+        let num2 = if matches!(npcs[i].kind.cs_id(), 369 | 663) {
             8.0
         } else {
             0.0
         };
-        let pos = Vec2::new(n.x + 10.0 * n.facing as f32, n.y + num2 + 4.0);
+        let pos = Vec2::new(
+            npcs[i].x + 10.0 * npcs[i].facing as f32,
+            npcs[i].y + num2 + 4.0,
+        );
         dust.new_dust(
             rng,
             ctx,
@@ -637,16 +646,16 @@ pub fn hostile_regen_drown_slot(
     // being the documented fold); `StrikeNPC_Inner`'s strong-hit knockback
     // gate reads it (`NPC.cs:82410-82415`).
     let expert = crate::npc::npc_expert_mode(world);
-    // `:90477-90485` — the friendly / takes-damage gate (netMode 0,
+    // `:91716-91724` — the friendly / takes-damage gate (netMode 0,
     // type != 37 Old Man).
     if ty != 37 && (npcs[i].friendly || takes_damage_from_hostiles(ty)) {
         if is_town_npc_flag(npcs[i].kind) {
-            check_drowning(&mut npcs[i], world, &mut *dust, ctx, &mut *rng);
+            check_drowning(npcs, i, world, &mut *dust, ctx, &mut *rng);
         }
         check_life_regen(&mut npcs[i]);
         get_hurt_by_other_npcs(&mut *npcs, i, |_| true, &mut *rng, expert);
     }
-    // `:90486-90489` — the bee lane.
+    // `:91725-91728` — the bee lane.
     if bees_active
         && can_be_hurt_by_bees(ty)
         && (ty != 1 || (npcs[i].ai[1] != 1124.0 && npcs[i].ai[1] != 1125.0))
@@ -667,7 +676,7 @@ mod tests {
         n
     }
 
-    /// `NPC.CheckLifeRegen` (`NPC.cs:92480-92506`): the Guide (22) adds
+    /// `NPC.CheckLifeRegen` (`NPC.cs:93762-93788`): the Guide (22) adds
     /// 1 + 5 = 6 per tick; the accumulator heals at >180, i.e. on the
     /// 31st tick (180 is not > 180).
     #[test]
@@ -714,7 +723,7 @@ mod tests {
         w
     }
 
-    /// `NPC.CheckDrowning` (`NPC.cs:94897-94942`): one breath per 7 wet
+    /// `NPC.CheckDrowning` (`NPC.cs:96512-96557`): one breath per 7 wet
     /// ticks, then a 2-life loss; leaving the water recovers 3/tick.
     #[test]
     fn i1_2_check_drowning_drains_breath_every_seven_ticks() {
@@ -723,16 +732,17 @@ mod tests {
         n.x = 40.0 * 16.0;
         n.y = 40.0 * 16.0;
         n.breath = 1;
+        let mut npcs = [n];
         let mut rng = UnifiedRandom::new(1);
         let mut dust = DustPool::new();
         let ctx = dust_ctx(&w);
         for _ in 0..6 {
-            check_drowning(&mut n, &w, &mut dust, &ctx, &mut rng);
+            check_drowning(&mut npcs, 0, &w, &mut dust, &ctx, &mut rng);
         }
-        assert_eq!(n.breath, 1, "the 7th tick hasn't landed");
-        check_drowning(&mut n, &w, &mut dust, &ctx, &mut rng);
-        assert_eq!(n.breath, 0, "one breath lost");
-        assert_eq!(n.hp, n.max_hp - 2, "the drowning 2-life loss");
+        assert_eq!(npcs[0].breath, 1, "the 7th tick hasn't landed");
+        check_drowning(&mut npcs, 0, &w, &mut dust, &ctx, &mut rng);
+        assert_eq!(npcs[0].breath, 0, "one breath lost");
+        assert_eq!(npcs[0].hp, npcs[0].max_hp - 2, "the drowning 2-life loss");
     }
 
     #[test]
@@ -741,12 +751,13 @@ mod tests {
         let mut n = npc(NpcKind::Guide);
         n.breath = 10;
         n.breath_counter = 5;
+        let mut npcs = [n];
         let mut rng = UnifiedRandom::new(1);
         let mut dust = DustPool::new();
         let ctx = dust_ctx(&w);
-        check_drowning(&mut n, &w, &mut dust, &ctx, &mut rng);
-        assert_eq!(n.breath, 13);
-        assert_eq!(n.breath_counter, 0);
+        check_drowning(&mut npcs, 0, &w, &mut dust, &ctx, &mut rng);
+        assert_eq!(npcs[0].breath, 13);
+        assert_eq!(npcs[0].breath_counter, 0);
     }
 
     /// `NPC.GetHurtByOtherNPCs`/`BeHurtByOtherNPC` (`NPC.cs:92416-92478`):
@@ -775,7 +786,7 @@ mod tests {
         assert_eq!(npcs[0].hp, after, "immune[255] suppresses the next hit");
     }
 
-    /// The bee lane (`NPC.cs:90486-90489`): with a live bee, a non-bee
+    /// The bee lane (`NPC.cs:91725-91728`): with a live bee, a non-bee
     /// victim is stung and the bee takes the victim's contact damage back
     /// (`:92473-92477`).
     #[test]

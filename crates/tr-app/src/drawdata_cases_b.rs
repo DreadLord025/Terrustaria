@@ -54,11 +54,13 @@
 //!   [`TemporaryAnimations`] (`Animation.cs` `SetDefaults`/`NewTemporaryAnimation`/
 //!   `UpdateAll`/`GetTemporaryFrame`) and the 349/593/594 and 441/468 arms
 //!   apply the C# `36 * f`, `38 * f`, `18 * f` and `36 * f` rewrites whenever
-//!   the registry is passed. The live wiring is still a cross-file follow-up:
-//!   `Wiring.cs:1707/1741/2444/2583` + `Player.cs:32524` registrations, the
-//!   `Main.cs:17328` tick, and the `render/tiles.rs` + `render/tile_outlines.rs`
-//!   callers passing the live registry (they pass `None` today — the empty
-//!   registry `false` path). Slice A owns 441/468's second-switch glow rows.
+//!   the registry is passed. The registry is WIRED: `App.temporary_animations`
+//!   (`app/mod.rs`), registrations from the wiring flood
+//!   (`Wiring.cs:1707/1741/2444/2583`) and the 441/468 tile use
+//!   (`Player.cs:32524`), the `Main.cs:17328` tick in
+//!   `App::animate_tiles_phase`, and the `render/tiles.rs` +
+//!   `render/tile_outlines.rs` callers passing the live registry.
+//!   Slice A owns 441/468's second-switch glow rows.
 //! - `579` with no local player (`player_center_x = None`, menu frames)
 //!   takes `flag2 = false`; in-game the caller always passes the player's
 //!   center (`Main.LocalPlayer` always exists in C#).
@@ -176,7 +178,6 @@ pub struct TemporaryAnimations {
     awaiting_removal: Vec<(i32, i32)>,
 }
 
-#[allow(dead_code)] // the live Wiring/Player/app hook is a cross-file follow-up
 impl TemporaryAnimations {
     /// `Animation.Initialize` (`Animation.cs:32-38`).
     pub fn new() -> Self {
@@ -270,9 +271,11 @@ pub struct CaseEnv<'a> {
 ///
 /// `tile_frame` is `Main.tileFrame[kind]`, `counter` is
 /// `Main.tileFrameCounter[kind]` (fed from the wired `TileAnimator` since
-/// S1-G-1f; zero state = the vanilla t=0 draw). The temporary-animation
-/// registry is not threaded in — this wrapper is the empty-registry `false`
-/// path ([`case_draw_data_with_temporary_animations`] with `None`).
+/// S1-G-1f; zero state = the vanilla t=0 draw). This wrapper is the
+/// empty-registry `false` path ([`case_draw_data_with_temporary_animations`]
+/// with `None`); the live callers (`render/tiles.rs`, `render/tile_outlines.rs`)
+/// pass `Some(&app.temporary_animations)` through
+/// [`case_draw_data_with_temporary_animations`].
 pub fn case_draw_data(
     kind: u16,
     x: i32,
@@ -291,10 +294,9 @@ pub fn case_draw_data(
 
 /// [`case_draw_data`] with the `Animation._temporaryAnimations` registry
 /// threaded in (`Animation.cs:186-196`). `None` is the C# empty-registry
-/// `GetTemporaryFrame == false` path; once the Wiring/Player registrations
-/// and the `Main.cs:17328` tick are wired, the live caller
-/// (`render/tiles.rs`, `render/tile_outlines.rs`) must pass the shared
-/// [`TemporaryAnimations`] here.
+/// `GetTemporaryFrame == false` path; the live callers
+/// (`render/tiles.rs`, `render/tile_outlines.rs`) pass the shared
+/// [`TemporaryAnimations`] (`App.temporary_animations`) here.
 #[allow(clippy::too_many_arguments)]
 pub fn case_draw_data_with_temporary_animations(
     kind: u16,

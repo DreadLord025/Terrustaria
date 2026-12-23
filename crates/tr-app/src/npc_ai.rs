@@ -342,7 +342,7 @@ fn fighter_can_be_busy_with_action(id: u16) -> bool {
 /// `EncourageDespawn(10)` (`:58055-58058`), then runs the stationary
 /// `ai[0]` two-tick facing flip (`:58059-58075`) and the
 /// `direction == 0 → 1` fixup (`:58076-58079`).
-fn fighter_discouraged_wander(npc: &mut Npc, world: &World) {
+pub(crate) fn fighter_discouraged_wander(npc: &mut Npc, world: &World) {
     let id = npc.kind.cs_id();
     // `:58055` — `Main.IsItDay() && position.Y / 16f < worldSurface &&
     // type != 624 && type != 631`. `Main.IsItDay()` (`Main.cs:64539-64546`)

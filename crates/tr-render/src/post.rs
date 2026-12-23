@@ -76,6 +76,11 @@ pub struct FilterParams {
     /// WGSL uniform layout needs scalar tail padding (an `array<f32,3>` would take
     /// a 16-byte stride in the uniform address space).
     pub _pad1: [u32; 3],
+    /// `Main.ColorOfTheSkies` atmo-dimmed bytes/255 — the `SpriteBatch.Draw`
+    /// multiply `FilterManager.EndCapture` applies to every filtered composite
+    /// (`FilterManager.cs:172` intermediate, `:194` final). `NEUTRAL` is white:
+    /// the no-filter draw (`FilterManager.cs:198`) stays untinted.
+    pub tint: [f32; 4],
 }
 
 impl FilterParams {
@@ -99,6 +104,7 @@ impl FilterParams {
         time: 0.0,
         pass_index: 0,
         _pad1: [0, 0, 0],
+        tint: [1.0, 1.0, 1.0, 1.0],
     };
 }
 
@@ -881,12 +887,49 @@ mod tests {
         assert_eq!(p.pass_index, 0, "neutral uniform selects the passthrough");
     }
 
-    /// The uniform must stay 128 bytes / Pod so `bytes_of` matches the WGSL struct
+    /// The uniform must stay 144 bytes / Pod so `bytes_of` matches the WGSL struct
     /// (a layout drift would silently scramble pass parameters).
     #[test]
-    fn test_params_layout_is_pod_128_bytes() {
-        assert_eq!(std::mem::size_of::<FilterParams>(), 128);
+    fn test_params_layout_is_pod_144_bytes() {
+        assert_eq!(std::mem::size_of::<FilterParams>(), 144);
         assert_eq!(std::mem::size_of::<FilterParams>() % 16, 0);
+    }
+
+    /// `Main.ColorOfTheSkies` multiply (`FilterManager.cs:172/194`): every
+    /// post pass output — passthrough included — is multiplied by `tint` in
+    /// gamma space; `NEUTRAL` is white (the no-filter draw, `:198`).
+    #[test]
+    fn test_sky_tint_multiplies_passthrough_in_gamma_space() {
+        let Some(mut fx) = fixture() else {
+            return;
+        };
+        let tinted = FilterParams {
+            tint: [0.0, 1.0, 1.0, 1.0],
+            ..FilterParams::NEUTRAL
+        };
+        let out = fx.run(&[pass(PassId::PASSTHROUGH, tinted)], None);
+        for i in 0..(W * H) as usize {
+            assert_eq!(out[i * 4], 0, "pixel {i} R multiplied by a zero tint");
+            assert_eq!(out[i * 4 + 1], fx.scene_bytes[i * 4 + 1], "pixel {i} G");
+            assert_eq!(out[i * 4 + 2], fx.scene_bytes[i * 4 + 2], "pixel {i} B");
+            assert_eq!(out[i * 4 + 3], fx.scene_bytes[i * 4 + 3], "pixel {i} A");
+        }
+        // One multiply per pass: chaining the same tint halves twice (gamma space).
+        let half = FilterParams {
+            tint: [0.5, 0.5, 0.5, 1.0],
+            ..FilterParams::NEUTRAL
+        };
+        let one = fx.run(&[pass(PassId::PASSTHROUGH, half)], None);
+        let two = fx.run(
+            &[
+                pass(PassId::PASSTHROUGH, half),
+                pass(PassId::PASSTHROUGH, half),
+            ],
+            None,
+        );
+        for i in 0..(W * H) as usize {
+            assert!(two[i * 4] <= one[i * 4], "pixel {i}: a second pass darkens again");
+        }
     }
 
     /// DW-2.2: the target is recreated exactly when it is missing or resized away

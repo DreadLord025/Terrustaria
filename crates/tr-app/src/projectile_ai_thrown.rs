@@ -357,8 +357,8 @@ pub(crate) fn molotov_step(
 }
 
 /// W4-d12 F1 — the aiStyle-113 census: the six `SetDefaults` kinds that ride
-/// `AI_113_TargetSticker` (`Projectile.cs:6474`/`:6615`/`:6842`/`:9201`/
-/// `:9291`/`:9697`). The shadowflame family is NOT on the style (495 is
+/// `AI_113_TargetSticker` (`Projectile.cs:6511`/`:6652`/`:6879`/`:9251`/
+/// `:9341`/`:9747`). The shadowflame family is NOT on the style (495 is
 /// aiStyle 1, 496 is 91, 659 is 129).
 pub(crate) const TARGET_STICKERS: [u16; 6] = [
     BONE_JAVELIN,
@@ -370,7 +370,7 @@ pub(crate) const TARGET_STICKERS: [u16; 6] = [
 ];
 
 /// The 1024 return-state's owner snapshot (`Main.player[this.owner]`,
-/// `Projectile.cs:40856-40862`): the centre, the dead flag and the hitbox.
+/// `Projectile.cs:41543-41547`): the centre, the dead flag and the hitbox.
 /// `None` = an inactive player (a foreign owner reads the inactive zeros —
 /// the 116 arm's precedent), which kills the returning card.
 #[derive(Clone, Copy)]

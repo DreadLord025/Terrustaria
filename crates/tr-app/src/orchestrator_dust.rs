@@ -836,6 +836,9 @@ pub(crate) fn shimmer_block(s: &OrchestraSettings, rng: &mut UnifiedRandom) {
 /// `gen` is `WorldGen.genRand`'s runtime stand-in (`World::frame_rng`),
 /// `disco` the `Main.DiscoR/G/B` snapshot, `players` the `Main.player`
 /// resolution slice — the d54 arms' inputs (the e4 arms ignore them).
+/// `flashy_effects_world`/`shimmer_alpha` are the
+/// `Main.FlashyEffectsWorld`/`Main.shimmerAlpha` pair `Main.NewLightning`
+/// reads (`Main.cs:60344`; the d54 StormLightning arm's `!weapon` gate).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_orchestra(
     kind: u8,
@@ -847,6 +850,8 @@ pub(crate) fn spawn_orchestra(
     ctx: &SpawnCtx,
     world: &World,
     players: &crate::orch_dispatch::D54Players<'_>,
+    flashy_effects_world: bool,
+    shimmer_alpha: f32,
 ) {
     use orchestra_kind::*;
     match kind {
@@ -869,7 +874,7 @@ pub(crate) fn spawn_orchestra(
         // The d54 half of the ONE composed router (research/131 §8.5):
         // its 24 arms own the first-40 kind bytes; every remaining enum
         // value is an unported Spawn_* body and drops there (no draws).
-        _ => crate::orch_dispatch::spawn_orchestra_d54(kind, s, rng, gen_rng, disco, dust, ctx, world, players),
+        _ => crate::orch_dispatch::spawn_orchestra_d54(kind, s, rng, gen_rng, disco, dust, ctx, world, players, flashy_effects_world, shimmer_alpha),
     }
 }
 

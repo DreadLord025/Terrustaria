@@ -217,12 +217,11 @@ impl Projectile {
             }
             // `:50370-50431` — the Companion Cube (W4-d7 F3): the /20 spin,
             // the lava scream and the darkness bite. The scream cooldown is
-            // a per-owner static (`_CompanionCubeScreamCooldown`, `:50376`);
-            // the port folds it to the slot's `local_ai[2]` (one cube per
-            // owner, the pet-flag convention — recorded in ANALYSIS). The
-            // darkness read needs the light map (the pool's `cube_light`
-            // snapshot, the `set_disco` precedent); `None` folds the bite
-            // inert (the pool-only tests).
+            // the per-owner static `_CompanionCubeScreamCooldown` (`:50376`),
+            // mirrored on `Player.companion_cube_scream_cooldown` (persists
+            // across the slot). The darkness read needs the light map (the
+            // pool's `cube_light` snapshot, the `set_disco` precedent); `None`
+            // folds the bite inert (the pool-only tests).
             COMPANION_CUBE => {
                 self.rot += self.vel.x / 20.0;
                 self.companion_cube_tick(world, player.as_deref_mut(), rng, cube_light);
@@ -475,12 +474,11 @@ impl Projectile {
                     num47 = num49;
                 }
             }
-            // `:51319-51327` — the horizontal steer (`flag20 = flag10` is
-            // false).
+            // `:51319-51327` — the horizontal steer (`flag20 = flag10`).
             let mut num50 = 0i32;
             let mut flag19 = false;
             let my_center = self.pos + Vec2::new(self.w * 0.5, self.h * 0.5);
-            let num51 = vector.x - my_center.x;
+            let num51 = if p_petting { 0.0 } else { vector.x - my_center.x };
             let vector13 = vector - my_center;
             if (self.kind == BOULDER_PET || self.kind == RAINBOW_BOULDER_PET) && num51.abs() < 50.0 {
                 // `:51328-51348` — the boulder's near-home settle (the
@@ -630,7 +628,7 @@ impl Projectile {
                         }
                         // `:51518-51547` — the try/catch emulation:
                         // `WorldGen.SolidTile` *itself* catches an out-of-range
-                        // index and returns false (`WorldGen.cs:70113-70131`),
+                        // index and returns false (`WorldGen.cs:70872-70893`),
                         // so an out-of-world probe reads not-solid and falls to
                         // the -5.1 arm; the catch's -9.1 covers the other reads
                         // in the body (none can throw here). In-world cells are
@@ -686,11 +684,13 @@ impl Projectile {
                 }
                 // `:51604-51614` — the Dirtiest Block's landing burst: once
                 // per landing (`localAI[2]` 0→1), six dusts — the spawns
-                // skipped, the six `RotatedByRandom(0.2617…)` pairs (TWELVE
-                // draws) stay on the stream.
+                // skipped; each iteration replays the `Dust.NewDust(..., 16,
+                // 16, 0, ...)` six internals and the `RotatedByRandom(0.2617…)`
+                // pair = 8 draws × 6 = 48.
                 if self.kind == DIRTIEST_BLOCK && self.local_ai[2] == 0.0 {
                     self.local_ai[2] = 1.0;
                     for _ in 0..6 {
+                        dust_new_dust_draws(rng, 16, 16);
                         let _ = (rng.next_float(), rng.next_float());
                     }
                 }
@@ -762,22 +762,28 @@ impl Projectile {
     /// the owner-gated scream cue on a 1/10 roll) and the darkness bite
     /// (`localAI[1]` ramps in the dark, the 1/5 fake-scream vs the 3-damage
     /// bite). The scream cooldown is the per-owner static
-    /// `_CompanionCubeScreamCooldown` (`:50376`); the port folds it to the
-    /// slot's `local_ai[2]` (one cube per owner, the pet-flag convention —
-    /// ANALYSIS). The darkness read rides the pool's `cube_light` snapshot
-    /// (the `set_disco` precedent); the caller passes it. `flag12` (the
-    /// owner-slot gate) folds true (the pool simulates local-owned slots).
+    /// `_CompanionCubeScreamCooldown` (`:50376`), mirrored on
+    /// `Player.companion_cube_scream_cooldown` (persists across the slot and
+    /// freezes while no cube exists). The darkness read rides the pool's
+    /// `cube_light` snapshot (the `set_disco` precedent); the caller passes
+    /// it. `flag12` (the owner-slot gate) folds true (the pool simulates
+    /// local-owned slots).
     fn companion_cube_tick(
         &mut self,
         world: &World,
-        player: Option<&mut Player>,
+        mut player: Option<&mut Player>,
         rng: &mut dyn DropRng,
         cube_light: Option<(f32, f32)>,
     ) {
-        // `:50376-50380` — the scream cooldown decays (the slot fold).
-        self.local_ai[2] -= 1.0;
-        if self.local_ai[2] < 0.0 {
-            self.local_ai[2] = 0.0;
+        // `:50376-50380` — the scream cooldown decays on the owner
+        // (`_CompanionCubeScreamCooldown[owner]--`, floor 0).
+        let mut scream_cooldown = 0.0f32;
+        if let Some(pl) = player.as_deref_mut() {
+            pl.companion_cube_scream_cooldown -= 1.0;
+            if pl.companion_cube_scream_cooldown < 0.0 {
+                pl.companion_cube_scream_cooldown = 0.0;
+            }
+            scream_cooldown = pl.companion_cube_scream_cooldown;
         }
         // `:50382-50391` — the lava ramp: the centre tile's lava raises
         // localAI[0], else it falls; clamp [0, 20].
@@ -796,8 +802,10 @@ impl Projectile {
         // `:50392-50400` — the scream + kill at 20. The C# does NOT return
         // here — the darkness block (`:50401`) still runs on the kill tick.
         if self.local_ai[0] >= 20.0 {
-            if self.local_ai[2] == 0.0 {
-                self.local_ai[2] = 3600.0;
+            if scream_cooldown == 0.0 {
+                if let Some(pl) = player.as_deref_mut() {
+                    pl.companion_cube_scream_cooldown = 3600.0;
+                }
                 // `:50397` — Next(10)==0 → NPCDeath61 (4,61) else NPCDeath59
                 // (4,59). The draw stays on the stream.
                 let style = if rng.next_range(0, 10) == 0 { 61 } else { 59 };
@@ -838,6 +846,8 @@ impl Projectile {
                 // `hurt_inner` with knock_back false (the fall lane's precedent).
                 self.wants_sound = Some((2, 1, self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5, 0.0, 1.0));
                 let cx = self.pos.x + self.w * 0.5;
+                // `Projectile.cs:50427`: `Hurt(PlayerDeathReason.ByOther(6), 3, 0)`.
+                p.next_hurt_reason = Some(crate::net::PlayerDeathReason::by_other(6));
                 p.hurt_inner(
                     3,
                     cx,
@@ -984,18 +994,19 @@ mod s1_d_4b_12_tests {
             let mut proj = pet(kind, 16.0, 16.0, Vec2::new(100.0, 100.0));
             proj.time_left = 500;
             let mut census = CensusRng { ranges: Vec::new(), floats: 0 };
-            proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None);
+            proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None, 0);
             assert_eq!(proj.time_left, 2, "kind {kind}: the pin");
             p.dead = true;
             proj.time_left = 500;
-            proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None);
+            proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None, 0);
             assert!(!p.pet_flags[kind as usize], "kind {kind}: death clears");
             assert_eq!(proj.time_left, 500, "kind {kind}: no pin when dead");
         }
     }
 
-    /// RNG census, the 500 (`:50338-50361`): exactly TWO float draws per
-    /// tick (the dust's `RotatedByRandom` pair), no integer draws, and the
+    /// RNG census, the 500 (`:50338-50361`): per tick the `Dust.NewDust`
+    /// six internals (`Dust.cs:177-180,182,197`) then the dust's
+    /// `RotatedByRandom` pair = SIX integer ranges + TWO floats, and the
     /// 6/12-tick frame pulse wraps at `projFrames = 4`.
     #[test]
     fn s1_d_4b_12_the_crimson_heart_draws_one_dust_pair_per_tick() {
@@ -1007,10 +1018,15 @@ mod s1_d_4b_12_tests {
         let mut census = CensusRng { ranges: Vec::new(), floats: 0 };
         for _ in 0..5 {
             proj.vel = Vec2::ZERO;
-            proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None);
+            proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None, 0);
         }
         assert_eq!(census.floats, 10, "two draws per tick, five ticks");
-        assert!(census.ranges.is_empty(), "the pets draw no integer ranges");
+        assert_eq!(census.ranges.len(), 30, "six NewDust internals per tick, five ticks");
+        assert_eq!(
+            &census.ranges[..6],
+            &[(0, 1), (0, 1), (-20, 21), (-20, 21), (0, 3), (-20, 21)],
+            "width/height 0 clamp to 5 (Dust.cs:177-197)"
+        );
         // The frame pulse: frame 0 holds 12 ticks — after 5 ticks the frame
         // is still 0 and the counter reads 5.
         assert_eq!(proj.frame, 0);
@@ -1018,12 +1034,12 @@ mod s1_d_4b_12_tests {
         // The rotation accumulates vel.x / 20 (`:50354`).
         proj.vel.x = 2.0;
         let rot = proj.rot;
-        proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None);
+        proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None, 0);
         assert!((proj.rot - rot - 0.1).abs() < 1e-6, "`rotation += velocity.X / 20`");
     }
 
-    /// RNG census, the 1018 in state 1 (`:50824-50830`): the dust pair draws
-    /// ONLY when `miscCounter % 3 == 0`.
+    /// RNG census, the 1018 in state 1 (`:50824-50830`): the `NewDust`
+    /// six internals + the dust pair draw ONLY when `miscCounter % 3 == 0`.
     #[test]
     fn s1_d_4b_12_the_dirtiest_block_flight_dust_rides_misc_counter() {
         let w = world();
@@ -1036,15 +1052,27 @@ mod s1_d_4b_12_tests {
             p.misc_counter = tick;
             proj.ai[0] = 1.0;
             let before = census.floats;
-            proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None);
+            let before_ranges = census.ranges.len();
+            proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None, 0);
             let drawn = census.floats - before;
             assert_eq!(drawn, if tick % 3 == 0 { 2 } else { 0 }, "tick {tick}");
+            assert_eq!(
+                census.ranges.len() - before_ranges,
+                if tick % 3 == 0 { 6 } else { 0 },
+                "tick {tick}: six NewDust internals"
+            );
         }
-        assert!(census.ranges.is_empty());
+        assert_eq!(census.ranges.len(), 12, "two gated ticks of six ranges");
+        assert_eq!(
+            &census.ranges[..6],
+            &[(0, 16), (0, 16), (-20, 21), (-20, 21), (0, 3), (-20, 21)],
+            "width/height 20 (Dust.cs:177-197)"
+        );
     }
 
     /// RNG census + state, the 1018's landing burst (`:51604-51618`): the
-    /// first grounded tick draws TWELVE floats and sets `localAI[2] = 1`;
+    /// first grounded tick draws six × (six NewDust internals + a
+    /// RotatedByRandom pair) = 36 ranges + 12 floats and sets `localAI[2] = 1`;
     /// the next grounded tick is silent; airborne re-arms.
     #[test]
     fn s1_d_4b_12_the_dirtiest_block_landing_burst_draws_six_pairs_once() {
@@ -1056,18 +1084,25 @@ mod s1_d_4b_12_tests {
         let mut proj = pet(DIRTIEST_BLOCK, 16.0, 16.0, Vec2::new(cx - 8.0, cy - 8.0));
         let mut census = CensusRng { ranges: Vec::new(), floats: 0 };
         proj.vel = Vec2::ZERO;
-        proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None);
+        proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None, 0);
         assert_eq!(census.floats, 12, "six RotatedByRandom pairs");
+        assert_eq!(census.ranges.len(), 36, "six dusts × six NewDust internals");
+        assert_eq!(
+            &census.ranges[..6],
+            &[(0, 12), (0, 12), (-20, 21), (-20, 21), (0, 3), (-20, 21)],
+            "width/height 16 (Dust.cs:177-197)"
+        );
         assert_eq!(proj.local_ai[2], 1.0, "the burst latch");
         proj.vel = Vec2::ZERO;
-        proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None);
+        proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None, 0);
         assert_eq!(census.floats, 12, "the latch holds — no second burst");
+        assert_eq!(census.ranges.len(), 36, "the latch holds — no second burst");
         // Airborne: the latch re-arms (`:51616-51618`), no draws.
         proj.vel.y = 2.0;
-        proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None);
+        proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None, 0);
         assert_eq!(proj.local_ai[2], 0.0, "airborne re-arms");
         assert_eq!(census.floats, 12);
-        assert!(census.ranges.is_empty());
+        assert_eq!(census.ranges.len(), 36);
     }
 
     /// RNG census, the 1056: ZERO draws on any tick, and the near-home
@@ -1081,7 +1116,7 @@ mod s1_d_4b_12_tests {
         let mut proj = pet(BOULDER_PET, 32.0, 32.0, Vec2::new(cx - 41.0, cy - 16.0));
         let mut census = CensusRng { ranges: Vec::new(), floats: 0 };
         proj.vel = Vec2::new(0.5, 0.0);
-        proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None);
+        proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None, 0);
         assert_eq!(census.floats, 0, "the boulder draws nothing");
         assert!(census.ranges.is_empty());
         // 0.5 * 0.9 = 0.45 — above the 0.1 snap, below the 0.3 spin gate.
@@ -1090,7 +1125,7 @@ mod s1_d_4b_12_tests {
         assert!((proj.rot - 0.5 / 16.0).abs() < 1e-6, "`rotation += velocity.X / 16`");
         // A second tick: 0.45 * 0.9 = 0.405, still above the snap.
         proj.vel.y = 0.0;
-        proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None);
+        proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None, 0);
         assert!((proj.vel.x - 0.405).abs() < 1e-6);
         assert_eq!(census.floats, 0);
     }
@@ -1105,10 +1140,10 @@ mod s1_d_4b_12_tests {
             let (cx, cy) = p.center();
             let mut proj = pet(kind, 16.0, 16.0, Vec2::new(cx + 201.0 - 8.0, cy - 8.0));
             let mut census = CensusRng { ranges: Vec::new(), floats: 0 };
-            proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None);
+            proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None, 0);
             assert_eq!(proj.ai[0], 1.0, "kind {kind}: 201 px flies home");
             let mut proj = pet(kind, 16.0, 16.0, Vec2::new(cx + 199.0 - 8.0, cy - 8.0));
-            proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None);
+            proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None, 0);
             assert_eq!(proj.ai[0], 0.0, "kind {kind}: 199 px keeps walking");
         }
     }
@@ -1125,7 +1160,7 @@ mod s1_d_4b_12_tests {
         proj.ai[0] = 1.0;
         proj.vel = Vec2::new(0.0, -9.0);
         let mut census = CensusRng { ranges: Vec::new(), floats: 0 };
-        proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None);
+        proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None, 0);
         assert_eq!(proj.ai[0], 0.0, "the landing");
         // The clamp (`:50653-50656`) then the SAME tick's walk gravity
         // (`:52033`, the landing flips `ai[0]` to 0 before the walk block):
@@ -1140,10 +1175,12 @@ mod s1_d_4b_12_tests {
 
     /// W4-d7 F3 — the Companion Cube's lava scream (`:50382-50400`): the
     /// localAI[0] ramps in lava, kills at 20, the scream cue on the cooldown
-    /// reset (the Next(10) pick). The centre tile's lava drives the ramp.
+    /// reset (the Next(10) pick) with the cooldown on the owner
+    /// (`_CompanionCubeScreamCooldown[owner]`, persists across the slot).
     #[test]
     fn w4_d7_f3_the_companion_cube_lava_scream() {
         let mut w = world();
+        let mut p = player(&w);
         // A lava tile at the cube's centre (tile 20, 20 → px 320, 320).
         let i = w.index(20, 20);
         w.tiles[i].liquid = 255;
@@ -1151,11 +1188,20 @@ mod s1_d_4b_12_tests {
         let mut proj = pet(COMPANION_CUBE, 30.0, 30.0, Vec2::new(305.0, 305.0));
         proj.local_ai[0] = 19.0; // one tick from the scream
         let mut census = CensusRng { ranges: Vec::new(), floats: 0 };
-        proj.companion_cube_tick(&w, None, &mut census, None);
+        proj.companion_cube_tick(&w, Some(&mut p), &mut census, None);
         assert!(!proj.active, "the 20th lava tick kills");
-        assert_eq!(proj.local_ai[2], 3600.0, "the scream cooldown reset");
+        assert_eq!(p.companion_cube_scream_cooldown, 3600.0, "the scream cooldown reset");
         assert_eq!(census.ranges, vec![(0, 10)], "the Next(10) scream pick");
         assert!(proj.wants_sound.is_some(), "the scream cue");
+        // A fresh slot inside the cooldown inherits it: no scream, no draw.
+        let mut fresh = pet(COMPANION_CUBE, 30.0, 30.0, Vec2::new(305.0, 305.0));
+        fresh.local_ai[0] = 19.0;
+        let mut census2 = CensusRng { ranges: Vec::new(), floats: 0 };
+        fresh.companion_cube_tick(&w, Some(&mut p), &mut census2, None);
+        assert!(!fresh.active, "still kills");
+        assert_eq!(p.companion_cube_scream_cooldown, 3599.0, "the per-owner decay");
+        assert_eq!(fresh.wants_sound, None, "no scream inside the cooldown");
+        assert!(census2.ranges.is_empty(), "no Next(10) draw inside the cooldown");
     }
 
     /// W4-d7 F3 — the Companion Cube's darkness bite (`:50401-50430`): the
@@ -1204,7 +1250,7 @@ mod s1_d_4b_12_tests {
         p.misc_counter = 1; // odd → no shimmer draw
         let mut rng = tr_core::UnifiedRandom::new(1090);
         let mut oracle = tr_core::UnifiedRandom::new(1090);
-        proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut rng, None);
+        proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut rng, None, 0);
         // The two RotatedByRandom draws (the f64 seam).
         let _ = oracle.next_double();
         let _ = oracle.next_double();
@@ -1237,7 +1283,7 @@ mod s1_d_4b_12_tests {
         proj.ai[0] = 1.0;
         let mut rng = tr_core::UnifiedRandom::new(1090);
         let mut oracle = tr_core::UnifiedRandom::new(1090);
-        proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut rng, None);
+        proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut rng, None, 0);
         let a = oracle.next_double() * 0.5235987901687622
             - oracle.next_double() * 0.5235987901687622;
         let inv = 1.0 / ((spin.x * spin.x + spin.y * spin.y) as f64).sqrt() as f32;
@@ -1255,7 +1301,7 @@ mod s1_d_4b_12_tests {
         close.ai[0] = 1.0;
         close.vel = Vec2::new(3.0, 4.0); // length 5 < 18
         let mut rng2 = tr_core::UnifiedRandom::new(7);
-        close.ai_freaking_pirates_pets(&w, Some(&mut p), &mut rng2, None);
+        close.ai_freaking_pirates_pets(&w, Some(&mut p), &mut rng2, None, 0);
         let inv = 1.0 / ((3.0f32 * 3.0 + 4.0f32 * 4.0) as f64).sqrt() as f32;
         assert_eq!(
             (close.vel.x.to_bits(), close.vel.y.to_bits()),
@@ -1328,10 +1374,10 @@ mod s1_d_4b_12_tests {
         proj.local_ai[2] = 0.5;
         p.misc_counter = 1; // odd → no shimmer draw
         let mut census = CensusRng { ranges: Vec::new(), floats: 0 };
-        proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None);
+        proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None, 0);
         assert_eq!(proj.frame_counter, 1, "tick 1: the counter climbs");
         assert_eq!(proj.frame, 0);
-        proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None);
+        proj.ai_freaking_pirates_pets(&w, Some(&mut p), &mut census, None, 0);
         assert_eq!(proj.frame_counter, 0, "tick 2: the 2-tick wrap");
         assert_eq!(proj.frame, 1);
         assert!((proj.local_ai[2] - 0.55).abs() < 1e-6, "the +0.025 flight ramp");

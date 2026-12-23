@@ -1351,6 +1351,17 @@ impl App {
                     // world, so hand the byte over before `Menu::draw`.
                     if let Some(m) = menu.as_mut() {
                         m.backdrop_r = tile_bytes[0];
+                        // `Main.dayTime` + the seed flags `DrawMenu` reads:
+                        // the logo crossfade day arm (`Main.cs:49738`), the
+                        // remix/drunk logo motion (`:49601-49662`) and the
+                        // drunk-world version suppression (`:53264-53268`).
+                        m.day_time = world.day_time;
+                        m.remix_world =
+                            world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+                        m.drunk_world =
+                            world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK);
+                        m.not_the_bees =
+                            world.seeds.contains(tr_core::seeds::SeedFlags::NOT_THE_BEES);
                     }
                     // `Main.UpdateAtmosphereTransparencyToSkyColor`
                     // (`Main.cs:63687`, `:64901-64926`): input
@@ -1492,11 +1503,29 @@ impl App {
                         0.0
                     };
                     self.cursor.tick(cursor_dt);
-                    // `TileLightScanner.Update()`: one `NextSeed()` per frame, then
-                    // `WithModifier(x, y)` per tile (done inside the scanner).
-                    let mut light_rng = tr_core::tile_light::FastRandom::new(self.light_rng_seed);
-                    light_rng.next_seed_in_place();
-                    self.light_rng_seed = light_rng.seed;
+                    // `Lighting.LightTiles(GetAreaToLight())` (`Main.cs:63850`)
+                    // -> `LightingEngine.ProcessArea` (`LightingEngine.cs:79-111`)
+                    // steps a 4-state cycle per call: MinimapUpdate ->
+                    // ExportMetrics -> Scan -> Blur. `TileLightScanner.Update()`
+                    // (NextSeed, `LightingEngine.cs:124`) runs only in Scan and
+                    // the blur/present only in Blur, so the scanner's FastRandom
+                    // advances once per 4 LightTiles calls (normally every 4
+                    // draw frames), not on every drawn frame. The `gameMenu`
+                    // return (`Main.cs:63822-63835`) precedes `LightTiles`
+                    // (`:63850`), so the front end never steps the cycle.
+                    let light_phase = light.engine_state;
+                    let light_present = !is_front && light_phase == 3;
+                    if !is_front {
+                        if light_phase == 2 {
+                            // Scan: `_tileScanner.Update()` -> `_random.NextSeed()`.
+                            let mut light_rng =
+                                tr_core::tile_light::FastRandom::new(self.light_rng_seed);
+                            light_rng.next_seed_in_place();
+                            self.light_rng_seed = light_rng.seed;
+                        }
+                        // `IncrementState` (`LightingEngine.cs:110`): wraps mod 4.
+                        light.engine_state = (light_phase + 1) % 4;
+                    }
                     // W4-g78 — `Main.ShouldShowInvisibleBlocksAndWalls`
                     // (`Main.cs:58023-58030`) via the landed scene scan
                     // (`SceneMetrics.EchoMonolith`, tile 657 `frameY >= 54`)
@@ -1968,7 +1997,7 @@ impl App {
                         &mut self.entity_lights,
                         // `Main.timeForVisualEffects` (the tile scanner /
                         // liquid form, `WorldGen.cs`'s anim convention).
-                        ((anim_time as f64 * 60.0) % 216000.0) as f32,
+                        self.time_for_visuals as f32,
                     );
                     // `Projectile.ProjLight` (S1-E-5, `Projectile.cs:
                     // 16153-16661`): `Update` calls it once per movement
@@ -3639,6 +3668,12 @@ impl App {
                             // destructured field is `&mut`; the emit only
                             // reads, so hand the walk a shared reborrow.
                             Some(&*scene_state),
+                            // `Main.DrawTiles` default args: no
+                            // `waterStyleOverride` (-1), the player's own
+                            // `lavaOpacity`, the live `offScreenRange = 192`.
+                            None,
+                            None,
+                            192,
                         );
                         world.frame_rng = orb_rand;
                         *world_key = Some(key);
@@ -3685,6 +3720,7 @@ impl App {
                             light,
                             style: &style,
                             anim_time,
+                            item_anim_ticks: self.game_update_count,
                             camera: draw_cam,
                             zoom: world_zoom,
                             screen,
@@ -4012,7 +4048,27 @@ impl App {
                     // so a persistent sentry (Lunar Portal) can no longer paint
                     // over the fullscreen map / HUD.
                     let projectile_ui_start = renderer.ui.len();
-                    for (pi, p) in projectiles.slots().iter().enumerate().filter(|(_, p)| p.active) {
+                    let local_owner = self.local_id as u8;
+                    for (pi, p) in projectiles.slots().iter().enumerate().filter(|(_, p)| {
+                        // `Main.cs:22618` — `DrawProjectiles` skips
+                        // `type <= 0`, `hide` and `drawLayer != 0`. The
+                        // hidden kinds are the `SetDefaults` `hide = true`
+                        // rows (`Projectile.cs` 227/441/453/461/608/722/
+                        // 819/831/970/975/1007/1044/1121/1125/1131/1132);
+                        // the Wire Kite 651 (`drawLayer 5`) is drawn by the
+                        // over-wire cached pass below, never here. (The
+                        // remaining drawLayer != 0 kinds need the projectile
+                        // `drawLayer` field + the cached/player-layer slots —
+                        // cross-file follow-up.)
+                        p.active
+                            && p.kind != 0
+                            && p.kind != crate::projectile::WIRE_KITE
+                            && !matches!(
+                                p.kind,
+                                227 | 441 | 453 | 461 | 608 | 722 | 819 | 831 | 970 | 975
+                                    | 1007 | 1044 | 1121 | 1125 | 1131 | 1132
+                            )
+                    }) {
                         // W4-g56 — `Main.DrawProjDirect`'s type-734 arm
                         // (`Main.cs:27920-27931`): the Void Lens draws via
                         // `VoidLensHelper.DrawToDrawData` (the projectile
@@ -4053,17 +4109,44 @@ impl App {
                         // separate draw half; the shared hand stays
                         // MountedCenter so the hook AI's own
                         // `p.mounted_center()` read and the chain agree.)
-                        let (hand, hand_gfx) = match render_player.as_ref() {
-                            Some(pl) => (Some(pl.mounted_center()), pl.gfx_off_y),
-                            None => (None, 0.0),
+                        // c1654/c1655 — `Main.cs:28617-28622`: the anchor is
+                        // `Main.player[proj.owner]`'s, resolved per slot
+                        // (local render snapshot or the remote peer), not the
+                        // local player for every projectile; `:28646-28649`
+                        // adds the mount-52 `(direction * 14, -10)` nudge and
+                        // `:28752`/`:28039` take the owner's stringColor.
+                        let owner_data = if p.owner == local_owner {
+                            render_player.as_ref().map(|pl| {
+                                let (mut hx, mut hy) = pl.mounted_center();
+                                if !crate::projectile_ai_kites::KITE_KINDS.contains(&p.kind)
+                                    && pl.mount.is_active()
+                                    && pl.mount.kind() == 52
+                                {
+                                    hx += pl.facing as f32 * 14.0;
+                                    hy -= 10.0;
+                                }
+                                (
+                                    Some((hx, hy)),
+                                    pl.gfx_off_y,
+                                    crate::projectile::Projectile::player_string_color(&pl.equipped),
+                                )
+                            })
+                        } else {
+                            remote_players.get(&(p.owner as u32)).map(|rp| {
+                                (
+                                    Some((
+                                        rp.x + rp.off_x + crate::player::WIDTH * 0.5,
+                                        rp.y + rp.off_y + crate::player::HEIGHT * 0.5,
+                                    )),
+                                    0.0,
+                                    0,
+                                )
+                            })
                         };
-                        // `Main.cs:28039` -- the yoyo string's colour rides the
-                        // owner's `player.stringColor`; the equipped string
-                        // accessory supplies it.
-                        let string_color = render_player
-                            .as_ref()
-                            .map(|pl| crate::projectile::Projectile::player_string_color(&pl.equipped))
-                            .unwrap_or(0);
+                        let (hand, hand_gfx, string_color) = match owner_data {
+                            Some(v) => v,
+                            None => (None, 0.0, 0),
+                        };
                         let disco = [
                             self.disco[0] as f32 / 255.0,
                             self.disco[1] as f32 / 255.0,
@@ -4087,7 +4170,7 @@ impl App {
                             hand_gfx,
                             anim_time % 3600.0,
                             wind.speed_current,
-                            (anim_time as f64 * 60.0) % 216000.0,
+                            self.time_for_visuals,
                             string_color,
                             disco,
                             &style,
@@ -4859,10 +4942,10 @@ impl App {
                     // branch (`Main.cs:55503-55547`): the three vanilla passes in
                     // draw order — the `DrawTo` black backdrop (`:55546`, via
                     // `map_back` so it lands under the tiles), the tile pass
-                    // (`MapRenderer.DrawMap`, `:55609`) and the frame foreground
+                    // (`MapRenderer.DrawMap`, `:57127`) and the frame foreground
                     // batch (`:55768-55769`). `mapStyle == 2` (the overlay)
                     // draws its tile pass + layer walk below (D18's draw arm,
-                    // `Main.cs:55548-55578`/`:55609`/`:55615-55627`).
+                    // `Main.cs:57069-57086`/`:57127`/`:57135-57159`).
                     let view_center = [camera.x / TILE_PX, camera.y / TILE_PX];
                     // `Main.MapScale` (`Main.cs:67297`, clamp `Main.cs:4494`): the
                     // minimap anchor and the whole panel's render scale, through the
@@ -5121,16 +5204,14 @@ impl App {
                                 }
                                 if p.show_last_death {
                                     if let Some(d) = p.last_death_position {
-                                        let dp = minimap_scaled_pos(
-                                            crate::map_player_icons::death_marker_pos(
-                                                [d.0, d.1],
-                                                [left, top],
-                                                mm_origin,
-                                                mm_scale,
-                                                [-sub[0], -sub[1]],
-                                            ),
-                                            map_scale,
+                                        let dp_raw = crate::map_player_icons::death_marker_pos(
+                                            [d.0, d.1],
+                                            [left, top],
+                                            mm_origin,
+                                            mm_scale,
+                                            [-sub[0], -sub[1]],
                                         );
+                                        let dp = minimap_scaled_pos(dp_raw, map_scale);
                                         // `:55746-55751`: the minimap death
                                         // position adds `num10/num11` (the
                                         // sub-offset) — the inset pair is
@@ -5145,13 +5226,27 @@ impl App {
                                                 true,
                                             )
                                         {
-                                            death_hovered = true;
-                                            if let Some(t) = p.last_death_time {
-                                                death_hover = Some(
-                                                    crate::map_player_icons::death_hover_text(
-                                                        &self.player_name, t,
-                                                    ),
-                                                );
+                                            // `Main.cs:57277-57286`: the minimap
+                                            // death hover box is raw (`num49/num50`
+                                            // + (4,2) - 14*num48 - 4), compared with
+                                            // the raw-truncated mouse (`:57028-57029`);
+                                            // evaluate both in raw space (c1705/c1706).
+                                            let hr = crate::map_player_icons::death_hover_rect(
+                                                dp_raw, num46, true,
+                                            );
+                                            let raw_mouse = Vec2::new(
+                                                ((ui_mouse.x * (1.0 / map_scale)) as i32) as f32,
+                                                ((ui_mouse.y * (1.0 / map_scale)) as i32) as f32,
+                                            );
+                                            if crate::map_player_icons::hover_inclusive(hr, raw_mouse) {
+                                                death_hovered = true;
+                                                if let Some(t) = p.last_death_time {
+                                                    death_hover = Some(
+                                                        crate::map_player_icons::death_hover_text(
+                                                            &self.player_name, t,
+                                                        ),
+                                                    );
+                                                }
                                             }
                                         }
                                     }
@@ -5289,10 +5384,11 @@ impl App {
                     // draws under the HUD/bestiary like the source; the
                     // menu/front/no_hud gates mirror the minimap branch
                     // (the in-world path does not run on the front screens).
-                    // KNOWN GAP (c1710, cross-file): the overlay quad goes into
-                    // the `map` range (drawn AFTER `fx`), so it paints over the
-                    // projectiles/rain/gore/dust/wires/inferno/shield/lens
-                    // flare/darkness passes; C# draws it before all of them.
+                    // c1710: the style-2 overlay batch (map quad + overlay
+                    // icons) is routed by `set_overlay_target` into the
+                    // renderer's `overlay_map`/`overlay_ui` ranges, which are
+                    // drawn between `world` and `fx` (`Main.cs:63940` before
+                    // `DrawProjectiles` :63956 etc.).
                     if settings.map_enabled
                         && menu.is_none()
                         && front.is_none()
@@ -5301,12 +5397,13 @@ impl App {
                         && self.map_style == 2
                     {
                         if let Some(m) = map.as_ref().filter(|m| m.map_ready) {
+                            renderer.set_overlay_target(true);
                             // `Main.cs:57069-57086` + `:57127`: the clamps ran
                             // in the prepare block above; the tile pass tints
                             // `(byte)(255*mapOverlayAlpha)` (`:57086`).
                             let (overlay_offset, num5, alpha) =
                                 m.draw_overlay(renderer, world, screen, view_center, ui_scale);
-                            // `Main.cs:55619-55624`: `num37` is computed from
+                            // `Main.cs:57137-57142`: `num37` is computed from
                             // the PHYSICAL `mapOverlayScale` then `*= UIScale`.
                             // In this logical/scaled batch the `*S` is the
                             // renderer's, so the base uses `m.overlay_scale`
@@ -5358,7 +5455,7 @@ impl App {
                                 alpha,
                             );
                             pylon_click = pylon_click.or(layer_click);
-                            // `Main.cs:55626-55627`: the revenge markers +
+                            // `Main.cs:57144-57145`: the revenge markers +
                             // the misc icons at the overlay transform —
                             // `Vector2.Zero` / `(num - 10*num5, num2 -
                             // 10*num5)` (the inset-free origin draw_overlay
@@ -5406,7 +5503,7 @@ impl App {
                                 num5,
                                 num37,
                             );
-                            // `Main.cs:55629-55641`: the revenge marker's
+                            // `Main.cs:57147-57159`: the revenge marker's
                             // UseMouseOver runs BETWEEN the misc icons and
                             // the NPC heads in this arm (no death gate —
                             // the loop's num19 hover only feeds the shared
@@ -5420,7 +5517,7 @@ impl App {
                                     num37,
                                 );
                             }
-                            // `Main.cs:55645`: `DrawNPCMapIcons3` — the
+                            // `Main.cs:57163`: `DrawNPCMapIcons3` — the
                             // overlay head pass (fullscreen geometry, no
                             // hover text), now WIRED (research/140 §11.1).
                             crate::map_npc_icons::draw_npc_map_icons_overlay(
@@ -5439,11 +5536,11 @@ impl App {
                                     global_time: anim_time % 3600.0,
                                 },
                             );
-                            // `Main.cs:55653-55692`: the 255-player loop —
+                            // `Main.cs:57171-57215`: the 255-player loop —
                             // the overlay arm SKIPS the local head
-                            // (`i != Main.myPlayer`, `:55659`) but draws
-                            // EVERY player's death marker (`:55672`), at
-                            // the `:55661-55668` offsets (position.Y only,
+                            // (`i != Main.myPlayer`, `:57177`) but draws
+                            // EVERY player's death marker (`:57200`), at
+                            // the `:57179-57187` offsets (position.Y only,
                             // no gfxOffY/height half on the head). The
                             // remote peers stand in for the 255 slots.
                             let ov_net_mode = match self.net {
@@ -5466,7 +5563,7 @@ impl App {
                                     continue;
                                 }
                                 let pp = crate::map_player_icons::remote_pin_player(world, rp);
-                                // `:55661-55668`: `(position + (width/2, 0))
+                                // `:57179-57187`: `(position + (width/2, 0))
                                 // /16*num5 + origin - (6, 2 + (2 - num5/5*2))
                                 // - 10*num5` — the head Y has NO gfxOffY /
                                 // height-half (unlike fullscreen `:55938`).
@@ -5486,7 +5583,7 @@ impl App {
                                 // player's death marker draws below.
                             }
                             // The local player's death marker (`i ==
-                            // myPlayer` still runs `:55672`). c0146 — the
+                            // myPlayer` still runs `:57200`). c0146 — the
                             // style-2 arm's loop only stores `num19 = i` on
                             // hover (`Main.cs:57207-57210`) and never converts
                             // `num19` to `text` before the arm ends (`:57215`);
@@ -5538,6 +5635,7 @@ impl App {
                                     &t,
                                 );
                             }
+                            renderer.set_overlay_target(false);
                         }
                     }
                     // The in-world virtual keyboard (`Main.InGameUI`'s
@@ -6545,7 +6643,7 @@ impl App {
                             player.as_ref().map_or(0, |p| p.current_loadout_index),
                             ui::inventory::loadout_flash(
                                 self.loadout_change_time,
-                                (self.anim_time * 60.0) % 216000.0,
+                                self.time_for_visuals,
                                 settings.flashy_effects_interface,
                             ),
                             &mut self.loadout_mouse_over,
@@ -8668,7 +8766,7 @@ mod fix15_order_tests {
     }
 
     /// Final-confirm P3: the style-2 icon scale must be computed from the
-    /// PHYSICAL `mapOverlayScale` (C# `Main.cs:55619-55624`), not from the
+    /// PHYSICAL `mapOverlayScale` (C# `Main.cs:57137-57142`), not from the
     /// divided `num5`.
     #[test]
     fn the_style2_icon_scale_reads_the_physical_overlay_scale() {

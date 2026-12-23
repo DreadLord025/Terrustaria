@@ -310,8 +310,12 @@ pub fn find_frame_extra8(kind: FindFrameExtra8Kind, s: &mut FrameState, i: &Fram
         // (`NPCID.cs:4839`), AttackTime[453] = 34 (`NPCID.cs:4851`)
         // and `CanTalk` true (`isLikeATownNPC && aiStyle == 7 &&
         // velocity.Y == 0 && !IsTownPet[453]`, `NPC.cs:6664-6674`).
-        // The RNG/dust/emote side effects are the frame-only skip
-        // (the `npc_findframe_extra3`/`extra11` precedent).
+        // The dust/gore/emote side effects stay the frame-only skip
+        // (the `npc_findframe_extra3`/`extra11` precedent); the
+        // `Main.netMode` client arms and the `ai[0] == 11` `Next(20)`
+        // roll ride the live `i.env`. The walk accumulator runs in f64
+        // (`NPC.cs:70467-70468` adds the f32 `|vx| * 2` term into the
+        // double `frameCounter`).
         FindFrameExtra8Kind::SkeletonMerchant => {
             if i.vy == 0.0 {
                 // `:69528-69535` — only direction ±1 writes.
@@ -327,16 +331,16 @@ pub fn find_frame_extra8(kind: FindFrameExtra8Kind, s: &mut FrameState, i: &Fram
                         i.ai[1],
                         i.ai[2],
                         s.row,
-                        s.counter,
+                        s.counter as f32,
                         kind.frame_count(),
                         4,
                         34,
                         true,
-                        &crate::npc_findframe_extra3::FrameEnv::default(),
+                        &i.env,
                     )
                 {
                     s.row = row;
-                    s.counter = counter;
+                    s.counter = counter as f64;
                 } else if i.vx == 0.0 {
                     // `:70430-70434`.
                     s.row = 0;
@@ -346,7 +350,7 @@ pub fn find_frame_extra8(kind: FindFrameExtra8Kind, s: &mut FrameState, i: &Fram
                     if s.row < 2 {
                         s.row = 2;
                     }
-                    s.counter += i.vx.abs() * 2.0;
+                    s.counter += (i.vx.abs() * 2.0) as f64;
                     s.counter += 1.0;
                     if s.counter > 6.0 {
                         s.row += 1;
@@ -375,30 +379,41 @@ pub fn find_frame_extra8(kind: FindFrameExtra8Kind, s: &mut FrameState, i: &Fram
         // idle-row-1 pair, NOT in the `:70562` air pin list (the air
         // holds row 1). The town pose zones are the documented skip.
         FindFrameExtra8Kind::Butcher => {
-            let bi = crate::npc_findframe_b::FrameInput {
-                vx: i.vx,
-                vy: i.vy,
-                direction: i.direction,
-                wet: i.wet,
-                ai: i.ai,
-            };
-            let mut bs = crate::npc_findframe_b::FrameState {
-                row: s.row,
-                counter: s.counter,
-                sprite_dir: s.sprite_dir,
-                rotation: s.rotation,
-            };
-            crate::npc_findframe_b::humanoid_fighter_frame(
-                &mut bs,
-                &bi,
-                kind.frame_count(),
-                false,
-                false,
-            );
-            s.row = bs.row;
-            s.counter = bs.counter;
-            s.sprite_dir = bs.sprite_dir;
-            s.rotation = bs.rotation;
+            // The same humanoid fighter body as `humanoid_fighter_frame`
+            // (air_row0 = false, idle_row1 = false), kept inline so the
+            // accumulator runs in f64 (`NPC.cs:70467-70468` adds the f32
+            // `|vx| * 2` term into the double `frameCounter`; audit
+            // c12214).
+            if i.vy == 0.0 {
+                if i.direction == 1 {
+                    s.sprite_dir = 1;
+                }
+                if i.direction == -1 {
+                    s.sprite_dir = -1;
+                }
+                if i.vx == 0.0 {
+                    // `:70425-70429`.
+                    s.row = 0;
+                    s.counter = 0.0;
+                } else {
+                    if s.row < 2 {
+                        s.row = 2;
+                    }
+                    s.counter += (i.vx.abs() * 2.0) as f64;
+                    s.counter += 1.0;
+                    if s.counter > 6.0 {
+                        s.row += 1;
+                        s.counter = 0.0;
+                    }
+                    if s.row >= kind.frame_count() {
+                        s.row = 2;
+                    }
+                }
+            } else {
+                // `:70557-70561` — the group's air row 1.
+                s.counter = 0.0;
+                s.row = 1;
+            }
         }
         // `case 462` in the humanoid-group case list
         // (`NPC.cs:69491`) → the shared fighter walk with Fritz's
@@ -427,11 +442,11 @@ pub fn find_frame_extra8(kind: FindFrameExtra8Kind, s: &mut FrameState, i: &Fram
                     s.counter = 0.0;
                 } else {
                     // `:70462-70499` — num111 = 9 (the 462 override),
-                    // num112 = row 2.
+                    // num112 = row 2; f64 accumulator as in the 453 arm.
                     if s.row < 2 {
                         s.row = 2;
                     }
-                    s.counter += i.vx.abs() * 2.0;
+                    s.counter += (i.vx.abs() * 2.0) as f64;
                     s.counter += 1.0;
                     if s.counter > 9.0 {
                         s.row += 1;
@@ -746,5 +761,53 @@ mod tests {
                 assert_eq!(k.vanilla_type(), t);
             }
         }
+    }
+
+    /// Audit c12214 — the walk accumulator is the C# double: the f32
+    /// `|vx| * 2` term added into f64 crosses the strict gate on tick 5
+    /// for 453/460 (`0.1f`) and 462 (`0.4f`), where an f32 accumulator
+    /// sits exactly on the gate and steps a tick late.
+    #[test]
+    fn f27s8_walk_counter_is_double_like_the_csharp() {
+        assert_eq!(rows_over(FindFrameExtra8Kind::SkeletonMerchant, input(0.1, 0.0), 5)[4], 3);
+        assert_eq!(rows_over(FindFrameExtra8Kind::Butcher, input(0.1, 0.0), 5)[4], 3);
+        assert_eq!(rows_over(FindFrameExtra8Kind::Fritz, input(0.4, 0.0), 5)[4], 3);
+    }
+
+    /// Audit c12212/c12213 — the 453 `FrameEnv`: the `ai[0] == 11` hold
+    /// reset (`NPC.cs:69840`) only fires with `env.rand_next20_zero`, and
+    /// the `Main.netMode == 1` talk ladder differs from the host at the
+    /// exact counters (`NPC.cs:70130`: 216 -> talk row 0 on a client, the
+    /// `% 12` strip otherwise).
+    #[test]
+    fn f27s8_merchant_reads_the_frame_env() {
+        let pose = |ai0: f32, counter: f32, net_mode: i32, roll: bool| {
+            (
+                FrameInput {
+                    ai: [ai0, 0.0, 0.0, 0.0],
+                    env: crate::npc_findframe_extra3::FrameEnv {
+                        net_mode,
+                        rand_next20_zero: roll,
+                    },
+                    ..input(0.0, 0.0)
+                },
+                FrameState { row: 21, counter: counter as f64, ..Default::default() },
+            )
+        };
+        // ai[0] == 11 hold: counter 99 -> 100, roll true resets the row.
+        let (i, mut s) = pose(11.0, 99.0, 0, true);
+        find_frame_extra8(FindFrameExtra8Kind::SkeletonMerchant, &mut s, &i);
+        assert_eq!((s.row, s.counter), (0, 0.0));
+        let (i, mut s) = pose(11.0, 99.0, 0, false);
+        find_frame_extra8(FindFrameExtra8Kind::SkeletonMerchant, &mut s, &i);
+        assert_eq!((s.row, s.counter), (21, 100.0));
+        // Talk at frameCounter == 216: host -> 70 (row 0), client -> the
+        // `< 286` %12 strip (216 % 12 = 0 -> num60 - 2 = 20).
+        let (i, mut s) = pose(3.0, 215.0, 0, false);
+        find_frame_extra8(FindFrameExtra8Kind::SkeletonMerchant, &mut s, &i);
+        assert_eq!((s.row, s.counter), (0, 216.0));
+        let (i, mut s) = pose(3.0, 215.0, 1, false);
+        find_frame_extra8(FindFrameExtra8Kind::SkeletonMerchant, &mut s, &i);
+        assert_eq!((s.row, s.counter), (20, 216.0));
     }
 }

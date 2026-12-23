@@ -750,11 +750,20 @@ pub(crate) fn draw_tiles(
     camera: Vec2,
     zoom: f32,
     screen: Vec2,
+    // `LightingEngine.ProcessArea`'s Blur/Present state (`LightingEngine.cs:
+    // 103-107`, `:131-142`): the visible map is only recomputed/presented on
+    // the Blur call, once per 4 `LightTiles` calls. `false` keeps the previous
+    // (active) map, matching the C# `_activeLightMap` between presents.
+    compute_light: bool,
     params: &LightParams,
     // `Main.essScale` (`ItemSlot.GetItemWorldLight`/`GetItemLight` pulse arms,
     // `ItemSlot.cs:3782-3799`): read by the world-drop draw (G1-5), NOT part
     // of the light cache key (it changes every frame).
-    ess_scale: f32,
+    ess_scale: &mut f32,
+    // `Main.essDir` (`Main.cs:545`): the `essScale` drift direction, stepped
+    // at the `Main.cs:63969-63982` position (between the cached over-player
+    // NPC pass and `DrawItems`).
+    ess_dir: &mut i32,
     light: &mut LightMap,
     scratch: &mut DrawScratch,
     style: &LightStyle,
@@ -895,6 +904,17 @@ pub(crate) fn draw_tiles(
     // composite). `None` = this caller owns that seam elsewhere (the capture
     // path draws the drama in `capture_entities`, `Main.cs:56944-56945`).
     scene_state: Option<&tr_core::scene::SceneState>,
+    // `DrawTiles(..., waterStyleOverride)` (`Main.cs:58567`, `TileDrawing.cs:
+    // 4048-4051`): `DrawTile_LiquidBehindTile` overwrites `Main.waterStyle`
+    // before picking the liquid sheet. `None` = the C# `-1` (no override).
+    water_style_override: Option<usize>,
+    // `Main.player[Main.myPlayer].lavaOpacity` (`TileDrawing.cs:4118-4120`)
+    // for a caller with no `Player` reference (the capture); `None` reads it
+    // from the passed `player` (or 1.0).
+    lava_opacity_override: Option<f32>,
+    // `Main.offScreenRange` (`TileDrawing.cs:6676`): 192 for the live frame,
+    // 0 when the caller zeroes it (`DrawCapture`, `Main.cs:58291-58292`).
+    off_screen_range: i32,
 ) -> TileDrawStats {
     let t_total = Instant::now();
     // `Main.wofDrawFrameIndex` is read from the PRE-increment value and the
@@ -940,7 +960,7 @@ pub(crate) fn draw_tiles(
             [screen.x, screen.y],
         ),
         [screen.x / zoom, screen.y / zoom],
-        192,
+        off_screen_range,
         world.width as i32,
         world.height as i32,
         false,
@@ -1002,6 +1022,11 @@ pub(crate) fn draw_tiles(
     if let Some(n) = crate::env::water_style() {
         water_style = n.min(14);
     }
+    // `DrawTile_LiquidBehindTile`'s `waterStyleOverride` (`TileDrawing.cs:
+    // 4048-4051`; the capture's `bloodMoon ? 9 : biome.WaterStyle`).
+    if let Some(n) = water_style_override {
+        water_style = n.min(14);
+    }
     let t_light = Instant::now();
     // The `AddLight` list is filled before the light pass and swapped/cleared at
     // `EntityLights::end_frame` (the C# `_perFrameLights` normal case,
@@ -1017,13 +1042,52 @@ pub(crate) fn draw_tiles(
     // engine's `ProcessArea` and published its presented colours into this
     // map (`Lighting.LightTiles`, `Main.cs:62145`); the modern blur compute
     // stays untouched and is skipped — the legacy engine owns the light.
+    // c6392: `Lighting.LightTiles(GetAreaToLight())` (`Main.cs:63549-63550`,
+    // `Lighting.cs:100-107`) — the light engine's area is `Main.GetAreaToLight`
+    // (`Main.cs:65645-65658`): `Camera.ScaledPosition`/`Camera.ScaledSize` in
+    // tiles, floored, one tile of leading slack and +2 on the trailing edge.
+    // `ProcessScan` inflates it by 28 (`LightingEngine.cs:115-117`) and
+    // `ExportToMiniMap` shrinks it by 28 (`:252`), so the minimap export window
+    // is exactly this rect. The port's `LightMap::visible_*` reports the rect
+    // handed to `compute_into_with_lights`, so it must NOT be the tile-draw
+    // loop bounds (which carry the 192 px offscreen pad + Draw-loop margins
+    // and exported a ~1.7x oversized minimap window). `Camera.ScaledSize` is
+    // `screen - translation * 2` (`Graphics/Camera.cs:12-14`) and
+    // `ScaledPosition` is `draw_cam - (screen/2) / zoom` (the integer
+    // `screenPosition + translation`; c0127's `draw_cam_for` inverted).
+    let half = [screen.x * 0.5, screen.y * 0.5];
+    let view_translation = [
+        (half[0] - half[0] / zoom).round_ties_even(),
+        (half[1] - half[1] / zoom).round_ties_even(),
+    ];
+    let scaled_pos = crate::render::tile_pass::screen_draw_origin(
+        [camera.x, camera.y],
+        zoom,
+        [screen.x, screen.y],
+    );
+    let scaled_pos = [
+        scaled_pos[0].round_ties_even(),
+        scaled_pos[1].round_ties_even(),
+    ];
+    let scaled_size = [
+        screen.x - view_translation[0] * 2.0,
+        screen.y - view_translation[1] * 2.0,
+    ];
+    let light_x0 = (((scaled_pos[0] / 16.0).floor() as i32) - 1).clamp(0, world.width - 1);
+    let light_y0 = (((scaled_pos[1] / 16.0).floor() as i32) - 1).clamp(0, world.height - 1);
+    // `num2 = floor((pos + size) / 16) + 2` is the exclusive `Rectangle.Right`;
+    // `compute_into_with_lights` takes the INCLUSIVE last tile (`Right - 1`).
+    let light_x1 = ((((scaled_pos[0] + scaled_size[0]) / 16.0).floor() as i32) + 1)
+        .clamp(0, world.width - 1);
+    let light_y1 = ((((scaled_pos[1] + scaled_size[1]) / 16.0).floor() as i32) + 1)
+        .clamp(0, world.height - 1);
     if style.mode == tr_core::lighting::LightMode::Color {
         light.compute_into_with_lights(
             world,
-            x0,
-            y0,
-            x1,
-            y1,
+            light_x0,
+            light_y0,
+            light_x1,
+            light_y1,
             params,
             &scratch.all_lights,
             waterfall.lights_key()
@@ -1190,7 +1254,8 @@ pub(crate) fn draw_tiles(
     // `DrawWaters(isBackground: true)`), and the direct-screen block draws
     // no liquids at all (the composites carry them).
     // `Main.player[Main.myPlayer].lavaOpacity` (`LiquidRenderer.cs:651-653`).
-    let lava_opacity = player.map(|p| p.frame_state.lava_opacity).unwrap_or(1.0);
+    let lava_opacity = lava_opacity_override
+        .unwrap_or_else(|| player.map(|p| p.frame_state.lava_opacity).unwrap_or(1.0));
     if tile_filter == TileFilter::All && !crate::env::no_liqback() {
         stats.liquids += draw_waters(
             r,
@@ -2236,6 +2301,13 @@ pub(crate) fn draw_tiles(
                             orb_ctx,
                             world,
                             &players[..],
+                            // The draw path emits only PooFly 31 / RainbowBoulder2
+                            // 48 / RainbowBoulder3 49 / NatureFly 53 — never
+                            // StormLightning (61), the sole `Main.NewLightning`
+                            // consumer; `Main.FlashyEffectsWorld` defaults true
+                            // (`Main.cs:66576`).
+                            true,
+                            params.shimmer_alpha,
                         );
                     }
                     // `emit_out.rubble_dust` is the deferred
@@ -2545,20 +2617,20 @@ pub(crate) fn draw_tiles(
                     }
                     continue;
                 }
-                // S1-G-1f: `DrawTile_BackRope` (`TileDrawing.cs:3766-3784`),
+                // S1-G-1f: `DrawTile_BackRope` (`TileDrawing.cs:3798-3816`),
                 // wired at the two C# dispatch sites: `DrawBasicTile`'s
-                // planter/platform gate (`:1511-1514`, BEFORE the cell's own
-                // sprite) and `DrawTile_MinecartTrack` (`:3792`, before the
+                // planter/platform gate (`:1531-1534`, BEFORE the cell's own
+                // sprite) and `DrawTile_MinecartTrack` (`:3824`, before the
                 // track sprites). Both run after `DrawSingleTile`'s `!flag`
                 // return (`:1014-1017`) and the switch's early-return arms —
                 // the dark-cell merge, `skip_draw`, unframed and echo-hidden
                 // `continue`s above are those gates. The sheet/paint come from
-                // the rope tile at the column's top end (`:3776-3780`).
+                // the rope tile at the column's top end (`:3808-3812`).
                 //
                 // F7-4 — the TINT differs by site. `DrawSingleTile` assigns
                 // `drawData.tileLight = DrawTiles_GetLightOverride(...)`
                 // (`TileDrawing.cs:978`) BEFORE the `DrawBasicTile` gate
-                // (`:1511-1514`), and `DrawTile_BackRope` tints with that
+                // (`:1531-1534`), and `DrawTile_BackRope` tints with that
                 // overridden `tileLight` (`:3813`) — the pre-`GetFinalLight`
                 // override bytes (`raw_light_bytes`, brightness applied once
                 // by `style.shade`), never the pre-override `raw_l` (c2241).
@@ -4345,7 +4417,7 @@ pub(crate) fn draw_wall_layer_with_sight(
                     32,
                     32,
                 ) {
-                    let tve = ((anim_time as f64 * 60.0) % 216000.0) as f32;
+                    let tve = params.time_for_visuals as f32;
                     let pos = [tx as f32 * TILE_PX - 8.0, ty as f32 * TILE_PX - 8.0];
                     if flat {
                         let col = wall_shimmer_glitter_rgba(tx, ty, tve);
@@ -5961,7 +6033,7 @@ mod tests {
         // The hook call: `DrawSingleTile` sets
         // `tileDrawInfo.tileLight = DrawTiles_GetLightOverride(...)`
         // (`TileDrawing.cs:978`) BEFORE the `DrawBasicTile` platform/planter
-        // gate (`:1511-1514`), so `DrawTile_BackRope` (`:3813`) tints with the
+        // gate (`:1531-1534`), so `DrawTile_BackRope` (`:3813`) tints with the
         // overridden pre-`GetFinalLight` bytes (`raw_light_bytes`). The
         // minecart track (314) replaces `tileLight` with `GetFinalLight`
         // (`:3820`) before its back-rope call (`:3824`), so it keeps `l`.

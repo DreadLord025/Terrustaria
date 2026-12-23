@@ -1535,14 +1535,91 @@ pub fn kill_tile_make_tile_dust(
     ctx: &SpawnCtx,
     world: &World,
 ) -> usize {
+    kill_tile_make_tile_dust_inner(i, j, t, disco, rng, Some(gen_rng), dust, ctx, world)
+}
+
+/// Single-stream entry: C# `WorldGen.genRand` is `Main.rand`
+/// (`WorldGen.cs:4349`), so a caller that already holds the `Main.rand`
+/// stream passes it once and both the `genRand` ladder draws and the
+/// spawn draws advance that one stream in source order.
+#[allow(clippy::too_many_arguments)]
+pub fn kill_tile_make_tile_dust_shared(
+    i: i32,
+    j: i32,
+    t: &Tile,
+    disco: (u8, u8, u8),
+    rng: &mut UnifiedRandom,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+) -> usize {
+    kill_tile_make_tile_dust_inner(i, j, t, disco, rng, None, dust, ctx, world)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn kill_tile_make_tile_dust_inner(
+    i: i32,
+    j: i32,
+    t: &Tile,
+    disco: (u8, u8, u8),
+    rng: &mut UnifiedRandom,
+    mut gen_rng: Option<&mut UnifiedRandom>,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+) -> usize {
     let mut num = tile_ladder_head(t);
-    num = tile_ladder_switch1(t, num, gen_rng);
-    num = tile_ladder_middle(t, i, j, num, world, gen_rng);
+    num = tile_ladder_switch1(
+        t,
+        num,
+        match gen_rng.as_mut() {
+            Some(g) => &mut **g,
+            None => &mut *rng,
+        },
+    );
+    num = tile_ladder_middle(
+        t,
+        i,
+        j,
+        num,
+        world,
+        match gen_rng.as_mut() {
+            Some(g) => &mut **g,
+            None => &mut *rng,
+        },
+    );
     num = tile_ladder_frames1(t, num, rng);
     num = tile_ladder_frames2(t, num);
-    num = tile_ladder_walks_ores(t, i, j, num, world, gen_rng);
-    num = tile_ladder_furniture_herbs(t, i, j, num, world, gen_rng);
-    let (num, flag2) = tile_ladder_tail(t, num, gen_rng);
+    num = tile_ladder_walks_ores(
+        t,
+        i,
+        j,
+        num,
+        world,
+        match gen_rng.as_mut() {
+            Some(g) => &mut **g,
+            None => &mut *rng,
+        },
+    );
+    num = tile_ladder_furniture_herbs(
+        t,
+        i,
+        j,
+        num,
+        world,
+        match gen_rng.as_mut() {
+            Some(g) => &mut **g,
+            None => &mut *rng,
+        },
+    );
+    let (num, flag2) = tile_ladder_tail(
+        t,
+        num,
+        match gen_rng.as_mut() {
+            Some(g) => &mut **g,
+            None => &mut *rng,
+        },
+    );
     if num < 0 {
         return DUST_SENTINEL; // `:69168`.
     }
@@ -1644,14 +1721,29 @@ pub fn kill_tile_make_tile_dust(
     // arguments BEFORE the internals, the fadeIn draw AFTER (it reads
     // the post-spawn scale), the duplicated noGravity write kept.
     if kind == 314 {
-        let sx = gen_rng.next_range(-2, 3) as f32;
-        let sy = gen_rng.next_range(-2, 3) as f32;
+        let sx = match gen_rng.as_mut() {
+            Some(g) => &mut **g,
+            None => &mut *rng,
+        }
+        .next_range(-2, 3) as f32;
+        let sy = match gen_rng.as_mut() {
+            Some(g) => &mut **g,
+            None => &mut *rng,
+        }
+        .next_range(-2, 3) as f32;
         let idx = dust.new_dust(
             rng, ctx, world, pos, 16, 16, 213, sx, sy, 0, Color::default(), 1.0,
         );
         let d = dust.slot_mut(idx);
         d.no_gravity = true;
-        d.fade_in = d.scale + 1.0 + 0.01 * gen_rng.next_range(0, 51) as f32;
+        d.fade_in = d.scale
+            + 1.0
+            + 0.01
+                * match gen_rng.as_mut() {
+                    Some(g) => &mut **g,
+                    None => &mut *rng,
+                }
+                .next_range(0, 51) as f32;
         d.no_gravity = true;
         return idx;
     }

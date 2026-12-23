@@ -19,12 +19,13 @@
 //! the resolved `EndPosition` (`:1038`). The renderer-side particle
 //! (`StormLightningParticles`/`StormLightningDrawer`), the
 //! `PunchCameraModifier`, the sound and the `AddLight` stay outside this
-//! dust lane. `orch_dispatch.rs`'s `STORM_LIGHTNING` arm still calls the
-//! tail with a caller-resolved position (cross-file wiring follow-up).
+//! dust lane. `orch_dispatch.rs`'s `STORM_LIGHTNING` arm calls the full
+//! [`storm_lightning`] with `settings.position`, the
+//! `settings.movement.x as i32 as u32` seed and the weather fields.
 //!
 //! WRITTEN NOT RUN (code-only mode).
 
-#![allow(dead_code)] // c1218: storm_lightning(_prepare) awaits the orch_dispatch.rs wiring
+#![allow(dead_code)] // c1218: the bolt helpers stay test-only where no live caller uses them
 
 use crate::lightning_generator::{Lcg32Random, LightningGenerator};
 use crate::orch_dust::{next_vector2_circular, tile_coords, InvokedPlayer};
@@ -427,15 +428,12 @@ fn storm_lightning_prepare(
     end_position
 }
 
-/// The full `Spawn_StormLightning` arm (`ParticleOrchestrator.cs:1026-1162`,
+/// The full `Spawn_StormLightning` arm (`ParticleOrchestrator.cs:1027-1166`,
 /// c1218): [`storm_lightning_prepare`] (bolt + `EmitSpawnDust` + the
 /// `!weapon` draws) then the tile-sweep/explosion tail [`storm_lightning_dust`]
-/// at the resolved `EndPosition` (`:1038`).
-///
-/// Cross-file follow-up: `orch_dispatch.rs`'s `STORM_LIGHTNING` arm still
-/// calls [`storm_lightning_dust`] with the caller's pre-resolved
-/// `settings.position`; it should call this function with `settings.position`,
-/// `settings.movement.x as i32 as u32` as the seed and the weather fields
+/// at the resolved `EndPosition` (`:1042`). Wired from `orch_dispatch.rs`'s
+/// `STORM_LIGHTNING` arm with `settings.position`, the
+/// `settings.movement.x as i32 as u32` seed and the weather fields
 /// (`flashy_effects_world`, `shimmer_alpha`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn storm_lightning(

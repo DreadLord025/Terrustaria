@@ -1062,8 +1062,12 @@ impl WorldMap {
         // vanilla Y clamp reads `maxTilesX` too (`Utils.cs:1855-1858`,
         // latent bug pinned in `scene_scan.rs`'s `scan_scene_full`).
         let (zw, zh) = tr_core::scene::ZONE_SCAN_SIZE;
-        let cx = ((p.x + crate::player::WIDTH * 0.5) as i32) >> 4;
-        let cy = ((p.y + crate::player::HEIGHT * 0.5) as i32) >> 4;
+        // `SceneMetrics.TileCenter` is `Center.ToTileCoordinates()` — the LIVE
+        // hitbox centre (`Entity.cs:50-55`, mounts resize width/height;
+        // `Player::center()`), not the fixed 20x42 constants (c6393).
+        let (pcx, pcy) = p.center();
+        let cx = (pcx as i32) >> 4;
+        let cy = (pcy as i32) >> 4;
         let cx = cx.clamp(0, world.width - 1);
         let cy = cy.clamp(0, world.width - 1);
         x0 = x0.max(cx - zw / 2);
@@ -3260,8 +3264,12 @@ mod tests {
         // engine inflated only its own compute rect by 28), so no second
         // `+28/-28` applies here.
         let (zw, zh) = tr_core::scene::ZONE_SCAN_SIZE;
-        let cx = ((p.x + crate::player::WIDTH * 0.5) as i32) >> 4;
-        let cy = ((p.y + crate::player::HEIGHT * 0.5) as i32) >> 4;
+        // `SceneMetrics.TileCenter` is `Center.ToTileCoordinates()` — the LIVE
+        // hitbox centre (`Entity.cs:50-55`, mounts resize width/height;
+        // `Player::center()`), not the fixed 20x42 constants (c6393).
+        let (pcx, pcy) = p.center();
+        let cx = (pcx as i32) >> 4;
+        let cy = (pcy as i32) >> 4;
         let cx = cx.clamp(0, world.width - 1);
         let cy = cy.clamp(0, world.width - 1);
         let x0 = (px - 40).max(40).max(cx - zw / 2);

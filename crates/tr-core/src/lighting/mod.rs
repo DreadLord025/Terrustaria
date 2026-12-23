@@ -120,6 +120,13 @@ pub struct LightMap {
     /// Incremented whenever the map is recomputed (not on cache hits); the world
     /// instance cache keys on it so reused tile colours are never stale.
     generation: u64,
+    /// `LightingEngine._state` (`LightingEngine.cs:13-20`, `:49`): the 4-state
+    /// `ProcessArea` cycle `0` MinimapUpdate, `1` ExportMetrics, `2` Scan,
+    /// `3` Blur (`:82-110`; `IncrementState` wraps mod 4). The draw path steps
+    /// it once per `Lighting.LightTiles` call: the tile scanner's `NextSeed`
+    /// runs only in Scan (`:124`) and the visible map is recomputed/presented
+    /// only on Blur, as in C#.
+    pub engine_state: u8,
     /// `LightMap._random` (`LightMap.cs:13`): the blur's own stream, advanced
     /// once per `Blur()` (after its two passes) and sampled per water cell via
     /// `WithModifier(index).Next(98,100)`.
@@ -182,6 +189,9 @@ impl LightMap {
             valid_x1: 0,
             valid_y1: 0,
             generation: 0,
+            // `LightingEngine` construction (`LightingEngine.cs:49`): the state
+            // field defaults to `MinimapUpdate` (0).
+            engine_state: 0,
             // `FastRandom.CreateWithRandomSeed()` (`LightMap.cs:13`): seeded at
             // construction; S1-A-6 pins the `WithModifier(i).Next(98,100)`
             // water jitter. Deterministic seed keeps the stream stable.

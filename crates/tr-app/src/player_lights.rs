@@ -704,6 +704,7 @@ pub(crate) fn player_lights(
     out.extend(player_accessory_lights(p));
     out.extend(held_item_lights(p, held_kind, held_frame_w, zones, world, params));
     out.extend(mount_light(p));
+    out.extend(mount_aim_lights(p));
     out
 }
 
@@ -761,6 +762,70 @@ fn mount_light(p: &Player) -> Option<(i32, i32, [f32; 3])> {
         ));
     }
     None
+}
+
+/// `Mount.AimAbility`'s eye-glow / muzzle lights (`Mount.cs:5460-5481`
+/// Scutlix, `:5515-5526` Santank): while `AbilityCharge > 0` the Scutlix
+/// adds two red eye lights `(1 * charge, 0, 0)` at the `scutlixEyePositions`
+/// anchors and the Santank adds two `(0.7, 0.4, 0.4)` lights at its muzzle.
+/// The aim is live while `_aiming` (`:5403`, cleared by `ResetHeadPosition`
+/// `:5353`) is set. RNG-free.
+fn mount_aim_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
+    let mut out = Vec::new();
+    if !p.mount.is_active() || !p.mount.aiming() {
+        return out;
+    }
+    let charge = p.mount.ability_charge_ratio();
+    if charge <= 0.0 {
+        return out;
+    }
+    // `:5464-5465`/`:5519-5520` — the head anchor (`width / 2` is the C#
+    // int division).
+    let anchor = Vec2::new(p.x + (p.width as i32 / 2) as f32, p.y + p.height);
+    let dir = p.facing;
+    match p.mount.kind() {
+        9 => {
+            let Some(row) = crate::mount::mount_data(9) else {
+                return out;
+            };
+            let fe = p.mount.frame_extra();
+            // `:5466` — `(_frameExtra - 6) * 2`; guard the index for an
+            // unarmed band (`frame_extra` is 6..=10 once AimAbility ran).
+            if !(6..=10).contains(&fe) {
+                return out;
+            }
+            let eyes = crate::mount::MountState::scutlix_eye_positions();
+            let base = ((fe - 6) * 2) as usize;
+            for i in 0..2 {
+                let (ex, ey) = eyes[base + i];
+                // `:5470-5478` — Y without yOffset; X mirrored by the facing
+                // with ± xOffset.
+                let x = if dir == -1 {
+                    anchor.x - ex - row.x_offset as f32
+                } else {
+                    anchor.x + ex + row.x_offset as f32
+                };
+                let y = anchor.y + ey;
+                // `:5479` — `(int)(X / 16f)` per axis, colour `(charge, 0, 0)`.
+                out.push((
+                    (x / TILE_PX) as i32,
+                    (y / TILE_PX) as i32,
+                    [charge, 0.0, 0.0],
+                ));
+            }
+        }
+        46 => {
+            // `:5521-5525` — two `(0.7, 0.4, 0.4)` lights at the muzzle
+            // `(anchor.X + width * direction, anchor.Y - 12)`.
+            let x = anchor.x + (p.width as i32 * dir) as f32;
+            let y = anchor.y - 12.0;
+            for _ in 0..2 {
+                out.push(((x / TILE_PX) as i32, (y / TILE_PX) as i32, [0.7, 0.4, 0.4]));
+            }
+        }
+        _ => {}
+    }
+    out
 }
 
 #[cfg(test)]

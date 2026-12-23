@@ -617,6 +617,10 @@ impl App {
                 // v20: the per-world Journey powers (the `.wld` section 11
                 // equivalent; the `.trwld` used to drop them — L1-6).
                 creative_powers: crate::creative::persistent_powers(&self.creative_powers),
+                // v28: `SaveNPCs` block A (`WorldFile.cs:1731-1739`) — the
+                // shimmered town-NPC truth indices, the same list the `.wld`
+                // path carries in `data.npcs.shimmered`.
+                shimmered: self.shimmered_npcs.to_wld_indices(),
             };
             match save::save(&self.world_path, &self.world, &side) {
                 Ok(()) => {
@@ -2407,9 +2411,10 @@ mod chest_save_tests {
         assert_eq!(live.voice_pitch_offset, -0.25);
         assert_eq!(app.player_name, "Hydra", "the file's name is active");
         assert!(app.is_favorite(4), "the .plr bitfield hydrates the stars");
-        // The sidecar wins on hp (the newer state, §2c) — clamped to the
-        // hydrated max, not the fresh spawn's 100.
-        assert_eq!(live.hp, 250, "sidecar hp wins over the .plr life");
+        // The `.plr` wins on hp: `Player.Deserialize` restores statLife from
+        // the character file (`Player.cs:55943-55950`); the stale sidecar hp
+        // does not override it.
+        assert_eq!(live.hp, 300, "the .plr life wins over the sidecar hp");
         assert_eq!(app.play_player.as_deref(), Some(plr.as_path()));
         // The None park: the fresh session character stands.
         let plain = app_for(
@@ -2587,20 +2592,18 @@ mod chest_save_tests {
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
-    /// DW-2.2: the anchor cull — a deliberate port defensive deviation, NOT a
-    /// vanilla check. C# 1.4.6.2 `LoadChests` (`WorldFile.cs:2754-2839`) only
-    /// reads x/y/name/maxItems and the slots and drops duplicate `(x, y)`
-    /// records (`:2815-2830`) — it never reads the tile under the anchor;
+    /// DW-2.2: C# 1.4.6.2 `LoadChests` (`WorldFile.cs:2754-2839`) reads
+    /// x/y/name/maxItems and the slots and drops only duplicate `(x, y)`
+    /// records (`:2815-2830`) — it never reads the tile under the anchor, and
     /// `FixAgainstExploits` (`WorldFile.cs:1890-1926`) runs only
     /// `Chest.FixLoadedData` (`Chest.cs:3698-3705`, `Item.FixAgainstExploit`
-    /// per slot) and the NPC room checks. The port's
-    /// `chest_gen::store_from_records` (F9, see its fn doc) drops a record
-    /// whose `(x, y)` is not an active `Main.tileContainer` tile
-    /// (`Main.cs:10362-10366`: kinds 21/467/88/470/475; `TileID.Sets.BasicChest`
-    /// is only {21, 467}, `TileID.cs:315`) in the loaded world, name and slots
-    /// with it. This test pins that deliberate deviation.
+    /// per slot) and the NPC room checks. `chest_gen::store_from_records`
+    /// mirrors that (no anchor cull on load): a record whose anchor tile is
+    /// gone survives with its name and slots; only the save-side `SaveChests`
+    /// pre-pass (`WorldFile.cs:1642-1663` -> `chest::destroy_invalid_anchors`)
+    /// removes the dead anchor.
     #[test]
-    fn dw_2_2_a_record_with_a_missing_anchor_is_dropped() {
+    fn dw_2_2_a_record_with_a_missing_anchor_survives_load() {
         let (ax, ay) = (55, 197);
         let (bx, by) = (120, 197);
         let mut world = chest_rig();
@@ -2633,7 +2636,7 @@ mod chest_save_tests {
                 }],
             },
         ];
-        let app = app_for(
+        let mut app = app_for(
             world,
             WorldSections::native(save::WorldSide {
                 chests: records,
@@ -2659,22 +2662,39 @@ mod chest_save_tests {
             })
         );
         assert_eq!(chest::chest_name(&app, idx as i32), "Vault");
-        // The culled record leaves no entry and no name behind.
-        assert!(
-            chest::find_chest(&app.world_chests, bx, by).is_none(),
-            "an anchor over plain air carries no chest"
-        );
-        assert!(
-            !app.world_chests.iter().any(|c| c.name == "Ghost"),
-            "the culled record's name lands nowhere"
+        // `LoadChests` reads no tile: the record over the dead anchor keeps
+        // its entity, name and slots.
+        let ghost = chest::find_chest(&app.world_chests, bx, by)
+            .expect("LoadChests keeps a record whose anchor tile is gone");
+        assert_eq!(chest::chest_name(&app, ghost as i32), "Ghost");
+        assert_eq!(
+            chest::chest_slot(&app.world_chests, ghost, 0),
+            Some(ItemSlot {
+                kind: 9,
+                name: registry::name(9),
+                count: 5,
+                prefix: 0
+            })
         );
         assert_eq!(
             app.world_chests
                 .iter()
                 .filter(|c| !c.name.is_empty())
                 .count(),
-            1,
-            "only the surviving record's name rides an entity"
+            2,
+            "both records' names ride their entities"
+        );
+        // The dead anchor is removed by the SAVE-side pre-pass
+        // (`SaveChests` `WorldFile.cs:1642-1663` ->
+        // `chest::destroy_invalid_anchors`), not at load.
+        chest::destroy_invalid_anchors(&mut app.world_chests, &app.world);
+        assert!(
+            chest::find_chest(&app.world_chests, bx, by).is_none(),
+            "the save-time pre-pass removes the dead anchor"
+        );
+        assert!(
+            chest::find_chest(&app.world_chests, ax, ay).is_some(),
+            "the valid anchor survives the save-time pre-pass"
         );
     }
 

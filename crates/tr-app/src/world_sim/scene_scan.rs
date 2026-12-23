@@ -527,7 +527,10 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
     // local player's center; headless shots (TR_NOPLAYER) stand in the camera.
     let center = player
         .as_ref()
-        .map(|p| [p.x + player::WIDTH * 0.5, p.y + player::HEIGHT * 0.5])
+        .map(|p| {
+            let (cx, cy) = p.center();
+            [cx, cy]
+        })
         .unwrap_or([camera.x, camera.y]);
     // `Main.GetAreaToLight()` (`Main.cs:65645-65658`) then `.Inflate(28, 28)`
     // (`:62537`): the view rect in tiles, one tile of slack on the leading

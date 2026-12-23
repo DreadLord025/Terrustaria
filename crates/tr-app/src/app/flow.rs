@@ -6847,7 +6847,7 @@ pub(crate) mod front_flow_tests {
             hair_start: 0,
             hair_h_bar: -1.0,
             hair_s_bar: -1.0,
-            hair_l_bar: -1.0,
+            hair_l_bar: 1.0,
             hair_buy_hover: false,
             hair_cancel_hover: false,
             hair_grab_slider: 0,
@@ -7224,7 +7224,7 @@ pub(crate) mod front_flow_tests {
             death_text: String::new(),
             respawn_skip_frames: 0,
             respawn_skip_available: false,
-            invasion_progress: -1,
+            invasion_progress: 0,
             invasion_progress_max: 0,
             invasion_progress_icon: 0,
             invasion_progress_wave: 0,
@@ -8918,12 +8918,12 @@ pub(crate) mod front_flow_tests {
     fn reforge_app() -> App {
         let mut app = flow_app(None, vec![], vec![]);
         app.coins = 100_000;
-        // The reforge menu rides beside the open Tinkerer shop
-        // (`world_sim/npcs.rs:971`) inside the open inventory (the C# block
-        // sits in `DrawInventory`, which runs whenever `playerInventory`);
-        // the force-close gate reads `shop_npc`, so the fixture models the
-        // open shop + inventory (the menu's live state).
-        app.shop_npc = Some(0);
+        // The reforge menu is its own chat action (`NPCChatText_TinkererReforge`,
+        // `Main.cs:41090-41097`), not tied to the shop: with a shop open
+        // (`shop_npc != 0`) the C# force-close (`Main.cs:42667-42671`) closes
+        // it and returns the item. The fixture keeps the inventory open and no
+        // shop (the menu's live state).
+        app.shop_npc = None;
         app.inventory_open = true;
         app.in_reforge_menu = true;
         app.reforge_slot = crate::item::ItemSlot {
@@ -9359,12 +9359,12 @@ pub(crate) mod front_flow_tests {
     }
 
     #[test]
-    fn the_reforge_menu_closes_with_the_shop() {
-        // The port's collapsed entry (#9): the menu rides beside the shop,
-        // so the shop closing (`shop_npc = None`) force-closes it (the C#'s
-        // `talkNPC == -1`/`npcShop != 0` pair, `Main.cs:41574`).
+    fn the_reforge_menu_closes_with_an_open_shop() {
+        // C# `Main.Update` (`Main.cs:42667-42671`): `npcShop != 0` force-closes
+        // `InReforgeMenu` and `dropItemCheck` returns the slot item; `OpenShop`
+        // never sets the reforge menu.
         let mut app = reforge_app();
-        app.shop_npc = None;
+        app.shop_npc = Some(0);
         app.update_reforge_menu();
         assert!(!app.in_reforge_menu);
         assert_eq!(app.reforge_slot.count, 0);

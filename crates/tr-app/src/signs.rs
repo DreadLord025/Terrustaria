@@ -1,10 +1,10 @@
-//! The `Sign` model — `Sign.ReadSign` (`Sign.cs:27-58`), `Sign.TextSign`
-//! (`Sign.cs:74-85`), the tile-origin decode the `46`/`47` messages need
-//! (`MessageBuffer.cs:2366-2405`) and the local editor half (W4-f22):
-//! `Player.OpenSign`/`CloseSign` (`Player.cs:33542-33551`/`:33528-33540`),
-//! the `tileSign` right-click arm (`Player.cs:32693-32724`),
-//! `Main.SubmitSignText`/`InputTextSignCancel` (`Main.cs:40694-40704`/
-//! `:19817-19826`) and `IngameFancyUI.OpenVirtualKeyboard(1)`
+//! The `Sign` model — `Sign.ReadSign` (`Sign.cs:24-61`), `Sign.TextSign`
+//! (`Sign.cs:63-73`), the tile-origin decode the `46`/`47` messages need
+//! (`MessageBuffer.cs:2439-2481`) and the local editor half (W4-f22):
+//! `Player.OpenSign`/`CloseSign` (`Player.cs:33862-33871`/`:33848-33860`),
+//! the `tileSign` right-click arm (`Player.cs:33003-33034`),
+//! `Main.SubmitSignText`/`InputTextSignCancel` (`Main.cs:41774-41784`/
+//! `:20097-20106`) and `IngameFancyUI.OpenVirtualKeyboard(1)`
 //! (`IngameFancyUI.cs:86-145` — the ctx-1 keyboard, `UI.EnterMessage`,
 //! `allowEmpty: false`, **maxLength 1200**).
 //!
@@ -14,7 +14,7 @@
 //! index is the store index. The sign editor UI is not ported yet (S1-E-26)
 //! — `Main.editSign`/`InputTextSign` stay absent — but the open/close latch
 //! and its menu cues ARE ported (W4-e10 gap census: `OpenSign`/`CloseSign`
-//! `Player.cs:33528-33551`, the `:33547`/`:33537` sites): the message layer,
+//! `Player.cs:33848-33871`, the `:33867`/`:33857` sites): the message layer,
 //! the Escape chain and the per-tick range close all ride them.
 //! index is the store index. `Main.editSign` is exactly "the sign keyboard
 //! session is open" (`App::sign_editing`, the chest twin's shape).
@@ -26,11 +26,11 @@ use tr_core::World;
 use crate::app::flow::KeyboardTail;
 use crate::ui::keyboard::{Context, Request};
 
-/// `Main.sign[0..31999]` (`Sign.cs:8`, `Main.cs:10081-10084`): the array size
-/// the `47` range check uses (`MessageBuffer.cs:2384`).
+/// `Main.sign[0..31999]` (`Sign.cs:5`, `Main.cs:1736`): the array size
+/// the `47` range check uses (`MessageBuffer.cs:2459`).
 pub(crate) const MAX_SIGNS: i16 = 32_000;
 
-/// `Main.tileSign` (`Main.cs:10081-10084`): the tile kinds a sign text may sit
+/// `Main.tileSign` (`Main.cs:10367-10370`): the tile kinds a sign text may sit
 /// on — 55 Sign, 85 Tombstones, 425 Announcement Box, 573 Tattered Wood Sign
 /// (the same set as `wld/sections/signs.rs`'s private copy). The arrow signs
 /// 510/511 are NOT in the set (the C# never flags them) — they place through
@@ -39,7 +39,7 @@ fn is_sign_tile(kind: u16) -> bool {
     matches!(kind, 55 | 85 | 425 | 573)
 }
 
-/// `Sign.ReadSign`'s origin decode (`Sign.cs:29-33`): the tile's frame picks
+/// `Sign.ReadSign`'s origin decode (`Sign.cs:26-35`): the tile's frame picks
 /// the top-left the record is stored at. `None` when the tile is not a sign
 /// (the C#'s `!Main.tileSign[...] → KillSign, -1`).
 pub(crate) fn origin(world: &World, i: i32, j: i32) -> Option<(i32, i32)> {
@@ -49,13 +49,13 @@ pub(crate) fn origin(world: &World, i: i32, j: i32) -> Option<(i32, i32)> {
     let x = i - (fx % 2) as i32;
     let y = j - fy as i32;
     let origin = world.tile(x, y)?;
-    // `Sign.cs:30` tests only `Main.tileSign[type]` — there is no
+    // `Sign.cs:31` tests only `Main.tileSign[type]` — there is no
     // `active()` here (an inactive-but-typed cell still counts).
     is_sign_tile(origin.kind).then_some((x, y))
 }
 
 /// `Sign.ReadSign`'s slot lookup plus its create-if-missing arm
-/// (`Sign.cs:41-58`): the index of the record at the coords, creating one with
+/// (`Sign.cs:36-58`): the index of the record at the coords, creating one with
 /// an empty text when absent. `None` when the store is full (`l < 32000`
 /// failing).
 pub(crate) fn find_or_create(signs: &mut Vec<WldSign>, x: i32, y: i32) -> Option<usize> {
@@ -73,7 +73,7 @@ pub(crate) fn find_or_create(signs: &mut Vec<WldSign>, x: i32, y: i32) -> Option
     Some(signs.len() - 1)
 }
 
-/// `Sign.TextSign` (`Sign.cs:74-85`): a dead or non-sign tile kills the record
+/// `Sign.TextSign` (`Sign.cs:63-73`): a dead or non-sign tile kills the record
 /// (`Main.sign[i] = null` — the store splice); otherwise the text lands.
 /// Returns `true` when the text landed and `false` when the dead-tile arm
 /// nulled the record (`Main.sign[i] = null`), so the caller can give its
@@ -101,19 +101,28 @@ pub(crate) fn text_sign(world: &mut World, idx: usize, x: i32, y: i32, text: Str
 /// the port's live windows, ALL quiet (no cue): the fullscreen map
 /// (`:12-19`), the fancy-UI bestiary (`:28-31`), the talk latch + the chat
 /// text (`:33-41`), the sign close (`:43` — `Main.LocalPlayer.CloseSign
-/// (quiet)`), the chest (`:50-57`), the inventory (`:58-65`), the shop
-/// index + the crafting panel (`:66-68`). The hair/clothes/building/
-/// capture/tile-entity windows have no port state.
+/// (quiet)`), the hair window (`:44` — `Main.CancelHairWindow(quiet)`), the
+/// chest (`:50-57`), the inventory (`:58-65`), the shop index (`:66` —
+/// `Main.SetNPCShopIndex(0)`) + the crafting panel (`:68`). The clothes/
+/// building/capture/tile-entity windows have no port state.
 pub(crate) fn close_all_windows_quiet(app: &mut App) {
     if let Some(m) = app.map.as_mut() {
         m.set_open(false);
     }
     app.bestiary_open = false;
-    app.talk_npc = None;
-    app.npc_chat_text.clear();
+    // `:33-42` — `if (talkNPC >= 0) SetTalkNPC(-1)`: the seam resets the
+    // `NotInShop` shopping settings (`Player.cs:4371-4374`), not a bare latch.
+    if app.talk_npc.is_some() {
+        app.set_talk_npc(None);
+    }
+    app.npc_chat_text.clear(); // `:37`
     // `:43` — `Main.LocalPlayer.CloseSign(quiet)`: the open sign clears
     // (index, editor latch, chat text) with NO sound 11 under quiet.
     close_sign(app, true);
+    // `:44` — `Main.CancelHairWindow(quiet)`: STRICTLY quiet, and BEFORE the
+    // shop reset (`:66`), so `close_shop`'s non-quiet hair cancel is a no-op
+    // (the window is already closed, the C# `npcShop != 0` gate).
+    crate::hair_window::cancel(app, true);
     // The chest arm (`:50-57`): the C# sets `chest = -1` BARE (no
     // stackSplit, no cue under quiet) — the sync snapshot catches up on
     // the next `tick_open`.
@@ -121,7 +130,7 @@ pub(crate) fn close_all_windows_quiet(app: &mut App) {
         p.chest = -1;
     }
     app.inventory_open = false;
-    app.close_shop(); // `Main.SetNPCShopIndex(0)`'s port mapping
+    app.close_shop(); // `:66` — `Main.SetNPCShopIndex(0)`'s port mapping
     app.crafting_open = false;
 }
 

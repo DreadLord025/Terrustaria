@@ -99,8 +99,8 @@ fn lerp_color(a: Color, b: Color, t: f32) -> Color {
     Color::new(l(a.r, b.r), l(a.g, b.g), l(a.b, b.b), l(a.a, b.a))
 }
 
-/// `Vector2.Normalize` with a zero guard for the walking arms. The C# sites it
-/// covers (507/508, 385, 417) call XNA's `Normalize` unguarded, which
+/// `Vector2.Normalize` with a zero guard for the walking arms. The C# site it
+/// covers (507/508) calls XNA's `Normalize` unguarded, which
 /// divides by the length and yields `NaN` for an exactly-zero vector — NOT
 /// zero. The port's `normalize_or_zero` maps that single case to `(0, 0)`, a
 /// deliberate divergence: the C# NaN would instead cull the dust on the
@@ -631,7 +631,7 @@ fn death_bursts(
         39 => plain_burst(s, dust, rng, ctx, world, 5, 38, 0.0, 0.0, 0, Color::default(), 1.0, Some(0.6), false),
         // `:77871-77880` — the 71: 5 dust-53, velocity ×0.6.
         71 => plain_burst(s, dust, rng, ctx, world, 5, 53, 0.0, 0.0, 0, Color::default(), 1.0, Some(0.6), false),
-        // `:76232-76240` — the 179: 5 dust-149, velocity ×0.6.
+        // `:77881-77890` — the 179: 5 dust-149, velocity ×0.6.
         179 => plain_burst(s, dust, rng, ctx, world, 5, 149, 0.0, 0.0, 0, Color::default(), 1.0, Some(0.6), false),
         // `:78098-78106` — the 183 Beenade: 20× dust-31 at the corpse box,
         // alpha 100, scale 1.5 (`Dust.NewDust`, velocity ×1 no-op). The 4
@@ -640,23 +640,23 @@ fn death_bursts(
         // bee swarm (`:78127-78136`) to its spawn lane; this arm owns the
         // 20-dust prefix only (a08-071).
         183 => plain_burst(s, dust, rng, ctx, world, 20, 31, 0.0, 0.0, 100, Color::default(), 1.5, None, false),
-        // `:76241-76249` — the 40: 5 dust-36, velocity ×0.6.
+        // `:77891-77900` — the 40: 5 dust-36, velocity ×0.6.
         40 => plain_burst(s, dust, rng, ctx, world, 5, 36, 0.0, 0.0, 0, Color::default(), 1.0, Some(0.6), false),
-        // `:76205-76213` — the 109: 5 dust-51 scale 0.6, velocity ×0.6.
+        // `:77851-77860` — the 109: 5 dust-51 scale 0.6, velocity ×0.6.
         109 => plain_burst(s, dust, rng, ctx, world, 5, 51, 0.0, 0.0, 0, Color::default(), 0.6, Some(0.6), false),
-        // `:76250-76257` — the 21/471/532/1111: 10 dust-26 scale 0.8.
+        // `:77901-77908` — the 21/471/532/1111: 10 dust-26 scale 0.8.
         21 | 471 | 532 | 1111 => plain_burst(s, dust, rng, ctx, world, 10, 26, 0.0, 0.0, 0, Color::default(), 0.8, None, false),
-        // `:76274-76280` — the 24: 10 dust-1, speed = vel×0.1, scale 0.75.
+        // `:77925-77931` — the 24: 10 dust-1, speed = vel×0.1, scale 0.75.
         24 => plain_burst(s, dust, rng, ctx, world, 10, 1, s.vel.x * 0.1, s.vel.y * 0.1, 0, Color::default(), 0.75, None, false),
-        // `:76291-76297` — the 38: 10 dust-42, speed = vel×0.1.
+        // `:77942-77948` — the 38: 10 dust-42, speed = vel×0.1.
         38 => plain_burst(s, dust, rng, ctx, world, 10, 42, s.vel.x * 0.1, s.vel.y * 0.1, 0, Color::default(), 1.0, None, false),
-        // `:75616-75629` — the 103 CursedArrow: 20 dust-75 alpha 100; per dust
+        // `:77203-77218` — the 103 CursedArrow: 20 dust-75 alpha 100; per dust
         // a `Next(2)` gate → scale ×2.5 + noGravity + velocity ×5.
         103 => gated_burst(s, dust, rng, ctx, world, 20, 75, 0.0, 0.0, 100, Color::default(), 1.0, 2, 2.5, 5.0),
-        // `:75630-75643` — the 278 IchorArrow: 20 dust-169 alpha 100; per dust
+        // `:77219-77234` — the 278 IchorArrow: 20 dust-169 alpha 100; per dust
         // a `Next(2)` gate → scale ×1.5 + noGravity + velocity ×5.
         278 => gated_burst(s, dust, rng, ctx, world, 20, 169, 0.0, 0.0, 100, Color::default(), 1.0, 2, 1.5, 5.0),
-        // `:75668-75680` — the 5 JestersArrow: 60 dust, type = `Next(3)` switch
+        // `:77259-77272` — the 5 JestersArrow: 60 dust, type = `Next(3)` switch
         // {0→15, 1→57, _→58}, speed = vel×0.5, alpha 150, scale 1.5.
         5 => {
             for _ in 0..60 {
@@ -668,7 +668,7 @@ fn death_bursts(
                 dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, dust_type, s.vel.x * 0.5, s.vel.y * 0.5, 150, Color::default(), 1.5);
             }
         }
-        // `:74828-74840` — the 93: 10 dust-57 alpha 100, noGravity + fadeIn 1 +
+        // `:76356-76368` — the 93: 10 dust-57 alpha 100, noGravity + fadeIn 1 +
         // velocity ×2 (both axes) then `velocity.Y -= NextFloat()*1.5`.
         93 => {
             for _ in 0..10 {
@@ -680,19 +680,19 @@ fn death_bursts(
                 d.velocity.y -= rng.next_float() * 1.5;
             }
         }
-        // `:74260-74271` — the 318 RottenEgg: 10 dust-30; per dust a `Next(2)`
+        // `:75740-75751` — the 318 RottenEgg: 10 dust-30; per dust a `Next(2)`
         // gate → noGravity.
         318 => no_gravity_gate_burst(s, dust, rng, ctx, world, 10, 30),
-        // `:74272-74282` — the 378: 10 dust-30; per dust a `Next(2)` gate →
+        // `:75752-75762` — the 378: 10 dust-30; per dust a `Next(2)` gate →
         // noGravity (the same shape as the 318).
         378 => no_gravity_gate_burst(s, dust, rng, ctx, world, 10, 30),
-        // `:74236-74249` — the 346: 20 dust, type = 10 (4 when ai[1]==1),
+        // `:75715-75728` — the 346: 20 dust, type = 10 (4 when ai[1]==1),
         // noGravity. No explicit draw.
         346 => {
             let dust_type = if s.ai1 == 1.0 { 4 } else { 10 };
             plain_burst(s, dust, rng, ctx, world, 20, dust_type, 0.0, 0.0, 0, Color::default(), 1.0, None, true);
         }
-        // `:74250-74259` — the 335: 20 dust, type = 90 - (int)ai[1], noLight +
+        // `:75729-75739` — the 335: 20 dust, type = 90 - (int)ai[1], noLight +
         // scale 0.8. No explicit draw.
         335 => {
             let dust_type = 90 - s.ai1 as i32;
@@ -723,23 +723,23 @@ fn death_bursts(
         2 | 82 => plain_burst(s, dust, rng, ctx, world, 10, 6, 0.0, 0.0, 100, Color::default(), 1.0, None, false),
         // `:75570-75577` — the 51/267: 5 dust-0 scale 0.7 (no post write).
         51 | 267 => plain_burst(s, dust, rng, ctx, world, 5, 0, 0.0, 0.0, 0, Color::default(), 0.7, None, false),
-        // `:75644-75651` — the 3/48/54/599/909: 10 dust-1, speed = vel×0.1,
+        // `:75644-75653` — the 3/48/54/599/909: 10 dust-1, speed = vel×0.1,
         // scale 0.75 (no post write).
         3 | 48 | 54 | 599 | 909 => plain_burst(s, dust, rng, ctx, world, 10, 1, s.vel.x * 0.1, s.vel.y * 0.1, 0, Color::default(), 0.75, None, false),
-        // `:75652-75659` — the 330: 10 dust-0, speed = vel×0.4, scale 0.75.
+        // `:77243-77250` — the 330: 10 dust-0, speed = vel×0.4, scale 0.75.
         330 => plain_burst(s, dust, rng, ctx, world, 10, 0, s.vel.x * 0.4, s.vel.y * 0.4, 0, Color::default(), 0.75, None, false),
-        // `:75660-75667` — the 4 UnholyArrow: 10 dust-14 alpha 150 scale 1.1.
+        // `:77251-77258` — the 4 UnholyArrow: 10 dust-14 alpha 150 scale 1.1.
         4 => plain_burst(s, dust, rng, ctx, world, 10, 14, 0.0, 0.0, 150, Color::default(), 1.1, None, false),
-        // `:76134-76145` — the 15/321: 20 iterations, each a dust-6 scale 2
+        // `:77772-77785` — the 15/321: 20 iterations, each a dust-6 scale 2
         // (noGravity, vel×2) THEN a dust-6 scale 1 (vel×2), speed = −vel×0.2,
         // alpha 100. No explicit draw.
         15 | 321 => reverse_vel_pair(s, dust, rng, ctx, world, 20, 6, 2.0, 1.0),
-        // `:76146-76157` — the 253: the same pair shape, dust-135.
+        // `:77786-77799` — the 253: the same pair shape, dust-135.
         253 => reverse_vel_pair(s, dust, rng, ctx, world, 20, 135, 2.0, 1.0),
-        // `:76158-76169` — the 95/96: the pair shape, dust-75, scales 2×scale
+        // `:77800-77813` — the 95/96: the pair shape, dust-75, scales 2×scale
         // and 1×scale (the projectile's own scale rides the dust scale).
         95 | 96 => reverse_vel_pair(s, dust, rng, ctx, world, 20, 75, 2.0 * s.scale, 1.0 * s.scale),
-        // `:76281-76290` — the 27: 30 iterations, each a dust-172 (noGravity,
+        // `:77932-77941` — the 27: 30 iterations, each a dust-172 (noGravity,
         // scale 1) THEN a dust-172 scale 0.5, speed = vel×0.1, alpha 100.
         27 => {
             for _ in 0..30 {
@@ -748,7 +748,7 @@ fn death_bursts(
                 dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 172, s.vel.x * 0.1, s.vel.y * 0.1, 100, Color::default(), 0.5);
             }
         }
-        // `:76298-76307` — the 44/45: 30 iterations, each a dust-27 scale 1.7
+        // `:77949-77958` — the 44/45: 30 iterations, each a dust-27 scale 1.7
         // (noGravity) THEN a dust-27 scale 1, speed = vel (full), alpha 100.
         44 | 45 => {
             for _ in 0..30 {
@@ -757,7 +757,7 @@ fn death_bursts(
                 dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 27, s.vel.x, s.vel.y, 100, Color::default(), 1.0);
             }
         }
-        // `:73583-73591` — the 495 ShadowflameArrow: 15 dust-27 at Center 10×10,
+        // `:74992-75001` — the 495 ShadowflameArrow: 15 dust-27 at Center 10×10,
         // noGravity + velocity −= oldVel×0.3. No explicit draw.
         495 => {
             let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
@@ -768,7 +768,7 @@ fn death_bursts(
                 d.velocity -= s.old_vel * 0.3;
             }
         }
-        // `:73592-73602` — the 497: 15 dust-27 at Center 10×10, noGravity +
+        // `:75002-75015` — the 497: 15 dust-27 at Center 10×10, noGravity +
         // vel×2 −= oldVel×0.3 + scale += Next(150)*0.001.
         497 => {
             let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
@@ -781,7 +781,7 @@ fn death_bursts(
                 d.scale += rng.next_max(150) as f32 * 0.001;
             }
         }
-        // `:75149-75158` — the 729: 10 dust-279 (NewDustDirect), speed = vel×0.1,
+        // `:76696-76705` — the 729: 10 dust-279 (NewDustDirect), speed = vel×0.1,
         // alpha 150 scale 1.2, noGravity + velocity.X ×= 2. No explicit draw.
         729 => {
             for _ in 0..10 {
@@ -791,7 +791,7 @@ fn death_bursts(
                 d.velocity.x *= 2.0;
             }
         }
-        // `:75486-75499` — the 731: 15 dust-226 (NewDustDirect), speed =
+        // `:77068-77083` — the 731: 15 dust-226 (NewDustDirect), speed =
         // oldVel×0.5, alpha 50 scale 0.5; per dust a Next(3) gate → noGravity +
         // scale×1.5 + vel×0.5.
         731 => {
@@ -805,15 +805,15 @@ fn death_bursts(
                 }
             }
         }
-        // `:75513-75521` — the 337: 10 dust-197, noGravity. No explicit draw.
+        // `:77099-77107` — the 337: 10 dust-197, noGravity. No explicit draw.
         337 => plain_burst(s, dust, rng, ctx, world, 10, 197, 0.0, 0.0, 0, Color::default(), 1.0, None, true),
-        // `:72679-72691` — the 581: 30 dust, type = SelectRandom{229,229,161},
+        // `:74009-74022` — the 581: 30 dust, type = SelectRandom{229,229,161},
         // noGravity + scale 1.25+NextFloat + fadeIn 0.25 + vel×2 + noLight.
         581 => select_random_burst(s, dust, rng, ctx, world, 30, &[229, 229, 161], 1.25, 1.0, 0.25, 2.0, true),
-        // `:72692-72704` — the 671: 30 dust, type = SelectRandom{27,27,62},
+        // `:74023-74036` — the 671: 30 dust, type = SelectRandom{27,27,62},
         // the same writes as the 581.
         671 => select_random_burst(s, dust, rng, ctx, world, 30, &[27, 27, 62], 1.25, 1.0, 0.25, 2.0, true),
-        // `:72705-72713` — the 811/814: 30 dust-5, scale 1.25+NextFloat + vel×2
+        // `:74037-74046` — the 811/814: 30 dust-5, scale 1.25+NextFloat + vel×2
         // (no noGravity/fadeIn/noLight).
         811 | 814 => {
             for _ in 0..30 {
@@ -823,7 +823,7 @@ fn death_bursts(
                 d.velocity *= 2.0;
             }
         }
-        // `:72714-72723` — the 819: 20 dust-5, scale 1+NextFloat×0.5 + vel×1.5.
+        // `:74047-74057` — the 819: 20 dust-5, scale 1+NextFloat×0.5 + vel×1.5.
         819 => {
             for _ in 0..20 {
                 let idx = dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 5, 0.0, 0.0, 0, Color::default(), 1.0);
@@ -832,11 +832,11 @@ fn death_bursts(
                 d.velocity *= 1.5;
             }
         }
-        // `:72724-72736` — the 675: 40 dust, type = SelectRandom{27,242,73,72,
+        // `:74058-74071` — the 675: 40 dust, type = SelectRandom{27,242,73,72,
         // 71,255,255,255}, noGravity + scale 1.25+NextFloat + fadeIn 0.25 +
         // vel×3 + noLight.
         675 => select_random_burst(s, dust, rng, ctx, world, 40, &[27, 242, 73, 72, 71, 255, 255, 255], 1.25, 1.0, 0.25, 3.0, true),
-        // `:72668-72678` — the 572: 15 dust-40 alpha 100 speed vel×0.1, vel×3 +
+        // `:73997-74008` — the 572: 15 dust-40 alpha 100 speed vel×0.1, vel×3 +
         // noGravity + scale 1.25 + position = (Center+position)/2. No draw.
         572 => {
             let mid = (Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5) + s.pos) / 2.0;
@@ -849,16 +849,16 @@ fn death_bursts(
                 d.position = mid;
             }
         }
-        // `:72374-72393` — the 658: 10 dust-269 speed vel×0.1 scale 0.5; per
+        // `:73678-73698` — the 658: 10 dust-269 speed vel×0.1 scale 0.5; per
         // dust a Next(3) gate → fadeIn 0.75+Next(-10,11)*0.01 + scale
         // 0.25+Next(-10,11)*0.005; else scale 1+Next(-10,11)*0.01 (the C# 658
         // arm writes NO type — `:73683-73691`). Then noGravity + vel×1.25
         // −= oldVel/10.
         658 => crystal_spark_burst(s, dust, rng, ctx, world, 10, 269, 0.75, 0.25, 0.005, 1.0, 0.01, 1.25, false),
-        // `:73271-73291` — the 522: the 658 shape, dust-254; its gate-0 branch
+        // `:74655-74677` — the 522: the 658 shape, dust-254; its gate-0 branch
         // writes `type = 255` (`:74665`).
         522 => crystal_spark_burst(s, dust, rng, ctx, world, 10, 254, 0.75, 0.25, 0.005, 1.0, 0.01, 1.25, true),
-        // `:73328-73337` — the 520: 10 dust-252 speed vel×0.1 scale 0.75,
+        // `:74716-74726` — the 520: 10 dust-252 speed vel×0.1 scale 0.75,
         // noGravity + velocity −= oldVel/3. No explicit draw.
         520 => {
             for _ in 0..10 {
@@ -868,7 +868,7 @@ fn death_bursts(
                 d.velocity -= s.old_vel / 3.0;
             }
         }
-        // `:73952-73962` — the 384/386: 20 dust-212, speed = direction×2, alpha
+        // `:75395-75405` — the 384/386: 20 dust-212, speed = direction×2, alpha
         // 100 scale 1.4, color = Lerp(CornflowerBlue, White, 0.3), noGravity.
         384 | 386 => {
             let color = lerp_color(Color::new(100, 149, 237, 255), Color::WHITE, 0.3);
@@ -879,7 +879,7 @@ fn death_bursts(
                 d.no_gravity = true;
             }
         }
-        // `:73963-73979` — the 507/508: 20 dust-81 walking from pos+norm(oldVel)
+        // `:75406-75424` — the 507/508: 20 dust-81 walking from pos+norm(oldVel)
         // ×16 back by ×8 each; position = (dustPos+Center)/2, velocity +=
         // oldVel×0.4 then ×0.5, noGravity. No explicit draw.
         507 | 508 => {
@@ -1340,14 +1340,14 @@ fn death_bursts(
                 dust.slot_mut(idx).velocity /= 2.0;
             }
         }
-        // `:73761-73773` — the 385: 36 dust-172 ring at Center + rotated
+        // `:75186-75199` — the 385: 36 dust-172 ring at Center + rotated
         // (norm(vel)×(w/2,h)×0.75), speed = offset×2 alpha 100 scale 1.4,
         // noGravity + noLight + velocity = offset. No explicit draw. (The
         // owner-gated 384/386 cloud spawn is the sharknado lane's, not here.)
         385 => {
             let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
             let num437 = 36;
-            let base_vec = safe_normalize(s.vel) * Vec2::new(s.w as f32 / 2.0, s.h as f32) * 0.75;
+            let base_vec = xna_normalize(s.vel) * Vec2::new(s.w as f32 / 2.0, s.h as f32) * 0.75;
             for i in 0..num437 {
                 let angle = (i - (num437 / 2 - 1)) as f32 * (std::f32::consts::PI * 2.0) / num437 as f32;
                 let v49 = rotated_by(base_vec, angle) + center;
@@ -1526,7 +1526,7 @@ fn death_bursts(
                 d.no_gravity = true;
             }
         }
-        // `:76750-76802` — the 417 Blue Firework: TWO NextDouble angles +
+        // `:78449-78504` — the 417 Blue Firework: TWO NextDouble angles +
         // TWO NextDouble radii (4+NextDouble×3 each); 150× dust, type/speed
         // by the >50/>100 bands (132/max, 133/r2, 132/r1); the dust's own
         // velocity Normalize()×speed, >100 squashes X×0.5 + rotates by
@@ -1549,7 +1549,7 @@ fn death_bursts(
                 };
                 let idx = dust.new_dust(rng, ctx, world, s.pos, 6, 6, dust_type, 0.0, 0.0, 100, Color::default(), 1.0);
                 let d = dust.slot_mut(idx);
-                let mut kick = safe_normalize(d.velocity) * speed;
+                let mut kick = xna_normalize(d.velocity) * speed;
                 if i > 100 {
                     kick.x *= 0.5;
                     kick = rotated_by(kick, angle1);

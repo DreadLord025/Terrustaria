@@ -4273,7 +4273,7 @@ mod tests {
 
     #[test]
     fn m7_ui_5_a_movement_rebind_steers_the_player() {
-        // `Main.cRight` (`Main.cs:67166`, default `D`): the movement rows are
+        // `Main.cRight` (`Main.cs:2167`, default `D`): the movement rows are
         // the same table, so rebinding Right to `L` walks the player right and
         // leaves `D` free.
         let mut app = flow_app(None, vec![], vec![]);
@@ -4289,11 +4289,11 @@ mod tests {
         assert!(!input.right, "D is free after the rebind");
     }
 
-    // -- W4-g21: the chat chain's sound cues (`Main.cs:18270/:18349/:18370`) --
+    // -- W4-g21: the chat chain's sound cues (`Main.cs:18544/:18579/:18627`) --
 
-    /// `DoUpdate_Enter_ToggleChat` (`Main.cs:18270`): the closed chat's Enter
-    /// plays sound 10 (`Menu_Open`) BEFORE `OpenPlayerChat`, and resets
-    /// `chatText` (`:18272`).
+    /// `DoUpdate_Enter_ToggleChat` (`Main.cs:18544-18560`): the closed chat's
+    /// Enter plays sound 10 (`Menu_Open`, `:18550`) BEFORE `OpenPlayerChat`,
+    /// and resets `chatText` (`:18552`).
     #[test]
     fn w4_g21_the_chat_open_plays_menu_open() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -4301,12 +4301,13 @@ mod tests {
         let before = app.audio.played_count();
         assert!(app.chat_key(KeyCode::Enter, None), "Enter opens the chat");
         assert!(app.chat.open);
-        assert!(app.chat.text.is_empty(), "`chatText = \"\"` (`:18272`)");
+        assert!(app.chat.text.is_empty(), "`chatText = \"\"` (`:18552`)");
         assert_eq!(app.audio.played_count(), before + 1, "one Menu_Open cue");
     }
 
-    /// `DoUpdate_HandleChat` (`Main.cs:18347-18350`): a text change (append
-    /// or trim) plays sound 12; an unchanged line plays nothing.
+    /// `DoUpdate_HandleChat` (`Main.cs:18579-18651`; the change tick at
+    /// `:18627-18630`): a text change (append or trim) plays sound 12; an
+    /// unchanged line plays nothing.
     #[test]
     fn w4_g21_the_chat_edit_ticks_only_on_a_change() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -4329,7 +4330,7 @@ mod tests {
     }
 
     /// L3-20 — the live chat editor honours `Main.GetInputText`'s Ctrl+Z
-    /// clear (`Main.cs:20029-20033`). The change tick is the same 12.
+    /// clear (`Main.cs:20309-20314`). The change tick is the same 12.
     #[test]
     fn l3_20_the_chat_ctrl_z_clears_the_line() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -4343,8 +4344,9 @@ mod tests {
     }
 
     /// L3-9 — the open chat does NOT swallow the wheel: `Player.
-    /// HandleHotbarControls` (`Player.cs:31788-31790`) is not gated on
-    /// `drawingPlayerChat`, so the hotbar gate stays open while typing.
+    /// HandleHotbarControls` (`Player.cs:32061-32091`, the wheel gate at
+    /// `:32083`) is not gated on `drawingPlayerChat`, so the hotbar gate stays
+    /// open while typing.
     #[test]
     fn l3_9_the_chat_leaves_the_hotbar_wheel_live() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -4352,8 +4354,9 @@ mod tests {
         assert!(app.hotbar_wheel_allowed());
     }
 
-    /// L3-13 — the AFK resets belong to `SetSelectedItem` (`Player.cs:515-
-    /// 516`), not the F7/F8/F10/F11 debug pass.
+    /// L3-13 — the AFK resets belong to `SelectedItemState.Select` /
+    /// `SetSelectedItem` (`Player.cs:499-500`), not the F7/F8/F10/F11 debug
+    /// pass.
     #[test]
     fn l3_13_the_debug_keys_do_not_reset_the_afk_counters() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -4362,15 +4365,21 @@ mod tests {
             p.afk_counter = 7;
             p.afk_counter_for_kiting = 9;
         }
+        // `frameRelease` starts false (`Main.cs:1072`); arm it with a released
+        // frame first so the F10 press actually fires the toggle
+        // (`DoUpdate_F10_ToggleFPS`, `Main.cs:18772-18794`).
+        app.frame_release = true;
+        let before = app.show_frame_rate;
         app.diag_key(KeyCode::F10, true);
+        assert_ne!(app.show_frame_rate, before, "the F10 toggle fired");
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.afk_counter, 7);
         assert_eq!(p.afk_counter_for_kiting, 9);
     }
 
     /// L3-14 — `Player.ToggleInv`'s `NewCraftingUI.Visible` arm
-    /// (`Player.cs:5025-5028`): Escape closes the modern panel AND the
-    /// inventory (`NewCraftingUI.cs:860-875`), playing 11.
+    /// (`Player.cs:5020-5023`): Escape closes the modern panel AND the
+    /// inventory (`NewCraftingUI.cs:866-881`), playing 11 (`:878`).
     #[test]
     fn l3_14_escape_closes_the_modern_crafting_panel_with_the_inventory() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -4390,7 +4399,7 @@ mod tests {
     }
 
     /// L3-14 remainder — the rebound `cInv` key runs the same
-    /// `NewCraftingUI.Visible` close (`Player.cs:5025-5028`).
+    /// `NewCraftingUI.Visible` close (`Player.cs:5020-5023`).
     #[test]
     fn l3_14_the_rebound_inventory_key_closes_the_modern_crafting_panel() {
         let mut app = flow_app(None, vec![], vec![]);

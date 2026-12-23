@@ -1,6 +1,6 @@
 //! The bucket / sponge liquid family (W4-g45 doc-sweep) —
-//! `Player.ItemCheck_UseBuckets` (`Player.cs:46318-46504`), called from
-//! `ItemCheck_OwnerOnlyCode` (`Player.cs:43575`) every tick the item-use tick
+//! `Player.ItemCheck_UseBuckets` (`Player.cs:46795-46981`), called from
+//! `ItemCheck_OwnerOnlyCode` (`Player.cs:43987`) every tick the item-use tick
 //! runs. The twelve kinds: Empty Bucket 205, Water Bucket 206, Lava Bucket
 //! 207, Honey Bucket 1128, Bottomless Bucket 3031, Super Absorbant Sponge
 //! 3032, Bottomless Lava Bucket 4820, Lava Absorbant Sponge 4872, Bottomless
@@ -9,10 +9,10 @@
 //! :7745-7747/:11323/:11427/:12287-12291/:12411`).
 //!
 //! The action is NOT a use-start arm: the generic use-start
-//! (`Player.cs:42733` → `ItemCheck_StartActualUse`) swings the item, and the
+//! (`Player.cs:43143` → `ItemCheck_StartActualUse`) swings the item, and the
 //! bucket action fires mid-swing whenever `ItemTimeIsZero && itemAnimation > 0
-//! && controlUseItem` (`:46329`) and the cursor is in the Simple reach rect
-//! (`:46320`). A refusal leaves `itemTime` at zero, so the action retries every
+//! && controlUseItem` (`:46806`) and the cursor is in the Simple reach rect
+//! (`:46797`). A refusal leaves `itemTime` at zero, so the action retries every
 //! tick while held; a success re-arms `ApplyItemTime` (`useTime`). All twelve
 //! kinds are `autoReuse` (`Item.cs:3958-3985/:13878-13885/:28072-28084`), so
 //! the swing restarts the moment it ends and the cadence is continuous.
@@ -22,8 +22,8 @@
 //! the sponges draw without consuming, and the placement arm pours a full 255
 //! cell and hands back an Empty Bucket (the bottomless kinds keep their
 //! stack). The item hand-back rides `PutItemInInventoryFromItemUsage`
-//! (`Player.cs:42141-42160`). The five `PlaySound(19, position)` splashes
-//! (`:46374/:46435/:46455/:46475/:46493`, the S1-E-21f deferred bucket family)
+//! (`Player.cs:42544-42563`). The five `PlaySound(19, position)` splashes
+//! (`:46851/:46912/:46932/:46952/:46970`, the S1-E-21f deferred bucket family)
 //! land here on the `UpdatePlayers` stream through `Audio::play_splash_sound`.
 //!
 //! W4-g46 SEAL carry: the g45 doc-sweep module (`fa96cf32a`) taken verbatim
@@ -31,7 +31,8 @@
 //! signatures it calls are the union's g45b-guarded forms (research/69
 //! ADDENDUM A1/A4; research/252 step 5).
 //!
-//! Documented deviation (AUDIT 3 c2763): the C# `ItemCheck_UseBuckets`
+//! Documented deviation (AUDIT 3 c2763; recorded in `docs/ANALYSIS.md`
+//! "Deliberate stand-ins (the bucket port)"): the C# `ItemCheck_UseBuckets`
 //! (`Player.cs:46795-46808`) has no stack guard. After the last bucket
 //! empties (`sItem.stack--` → 0, `Player.cs:46833`/`:46838`/`:46847`/
 //! `:46918`/`:46938`/`:46958`) and `PutItemInInventoryFromItemUsage(205)`
@@ -75,14 +76,14 @@ fn lq_kind(c: u8) -> LiquidKind {
 }
 
 /// The four sponge kinds — the pickup arm's `num2 <= 100` box-sum exemption
-/// (`Player.cs:46347/:46352`: `sItem.type != 3032 && != 4872 && != 5303 &&
+/// (`Player.cs:46824/:46829`: `sItem.type != 3032 && != 4872 && != 5303 &&
 /// != 5304`). They draw a single cell without the 100-unit neighbourhood min.
 fn is_sponge(kind: u16) -> bool {
     matches!(kind, 3032 | 4872 | 5303 | 5304)
 }
 
 /// Whether the held kind is one of the twelve bucket/sponge kinds
-/// (`Player.cs:46320`'s type gate).
+/// (`Player.cs:46797`'s type gate).
 fn is_bucket(kind: u16) -> bool {
     matches!(
         kind,
@@ -90,7 +91,7 @@ fn is_bucket(kind: u16) -> bool {
     )
 }
 
-/// `Player.ItemCheck_UseBuckets` (`Player.cs:46318-46504`). Returns `true`
+/// `Player.ItemCheck_UseBuckets` (`Player.cs:46795-46981`). Returns `true`
 /// when the held item is a bucket/sponge (the caller consumes the tick — the
 /// C# bucket has `damage = -1`, no pick/axe/hammer and no `createTile`, so it
 /// never mines, melees or places; the bug-net precedent). The swing start is
@@ -101,7 +102,7 @@ pub(crate) fn use_buckets(app: &mut App, tx: i32, ty: i32) -> bool {
         return false;
     }
     if held.count == 0 {
-        // `Player.cs:42824-42828` — `itemAnimation == 0 && item.IsAir &&
+        // `Player.cs:43234-43238` — `itemAnimation == 0 && item.IsAir &&
         // type != 0` → `TurnToAir`: the emptied bucket clears at the swing
         // end (the port keeps the kind through the swing, like the C#).
         //
@@ -126,18 +127,26 @@ pub(crate) fn use_buckets(app: &mut App, tx: i32, ty: i32) -> bool {
         }
         return true;
     }
-    // The generic use-start (`Player.cs:42733` → `ItemCheck_StartActualUse`
-    // `:51657-51698` → `ApplyItemAnimation`): all twelve kinds are autoReuse,
-    // so the swing restarts the moment it ends (the frame-head auto-reuse
-    // block forces `mine_released`). `start_use_timers` is the port's
+    // The generic use-start (`Player.cs:43143` gate →
+    // `ItemCheck_StartActualUse` `:52381-52404` → `ApplyItemAnimation`): all
+    // twelve kinds are autoReuse, so the swing restarts the moment it ends
+    // (the frame-head auto-reuse block forces `mine_released`). The start
+    // gate carries NO `attackCD` term (c24907): `StartActualUse` zeroes
+    // `attackCD` (`:52402`) and `Player.Update` resets it at
+    // `itemAnimation == 0` (`:24892-24895`), so an extra `attack_cd` gate
+    // delayed the auto-reuse by one tick (15 vs 14 tick cycle). The same
+    // gate vetoes a buffered selection change (`:43143`
+    // `HasBufferedChange`) and pending inventory actions (`:52704-52707`).
+    // `start_use_timers` is the port's
     // ApplyItemAnimation + reuse-lock + UseSound seam (buckets carry no
     // UseSound, so the start is silent). `item_time` is left alone — the C#
     // cadence is purely itemTime-driven across swing boundaries.
     if app.mine_down
         && !app.mouse_interface_now()
         && app.swing <= 0.0
-        && app.attack_cd <= 0.0
         && app.reuse_delay <= 0.0
+        && app.mouse_item.is_air()
+        && !app.selection.has_buffered_change()
     {
         super::start_use_timers(app, held);
     }

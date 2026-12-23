@@ -3228,6 +3228,8 @@ mod tests {
         // is released on `!Main.mouseLeft` (`:42-45`).
         let m = JourneyMenu::default();
         assert!(!m.slider_lock);
+        assert!(!m.slider_hovered, "UIVerticalSlider._alreadyHovered starts false");
+        assert!(!m.slider_sounded_usage, "UIVerticalSlider._soundedUsage starts false");
     }
 
     #[test]

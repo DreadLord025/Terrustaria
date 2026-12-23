@@ -117,6 +117,10 @@ pub(crate) struct AccessorySlots {
     pub shoe: i16,
     pub balloon: i16,
     pub balloon_front: i16,
+    /// `Player.hasFloatingTube` (`Player.cs:2714`, `:37320-37326`): a visible
+    /// Floating Tube (item 4404) arms the `Extra[105]` overlay
+    /// (`PlayerDrawSet.cs:1797`).
+    pub has_floating_tube: bool,
     pub hand_on: i16,
     pub hand_off: i16,
     pub face: i16,
@@ -142,6 +146,9 @@ pub(crate) struct AccessorySlots {
     /// `Player.cBalloonFront` (`Player.cs:9779-9789`): the slot-18 front
     /// balloon's dye cache.
     pub c_balloon_front: u32,
+    /// `Player.cFloatingTube` (`Player.cs:2940`, `:9800-9803`): the Floating
+    /// Tube overlay's dye cache.
+    pub c_floating_tube: u32,
     pub c_hand_on: u32,
     pub c_hand_off: u32,
     pub c_face: u32,
@@ -252,6 +259,10 @@ pub(crate) fn visible_accessory_slots(player: &crate::player::Player) -> Accesso
         if kind == 5587 {
             out.c_coat = c;
         }
+        // `Player.cs:9800-9803`: item 4404 folds `cFloatingTube`.
+        if kind == 4404 {
+            out.c_floating_tube = c;
+        }
         if item.balloon_slot > 0 {
             // `Player.cs:9779-9789`: the front-layer slot (18,
             // `DrawInFrontOfBackArmLayer`) folds into its own `cBalloonFront`.
@@ -346,6 +357,11 @@ pub(crate) fn visible_accessory_slots(player: &crate::player::Player) -> Accesso
         // `:37337-37340`: item 5587 arms the carried coat 251.
         if kind == 5587 {
             out.coat = 251;
+        }
+        // `Player.cs:37320-37326`: a visible Floating Tube arms
+        // `hasFloatingTube` (`PlayerDrawSet.cs:1797`).
+        if kind == 4404 {
+            out.has_floating_tube = true;
         }
         if item.shield_slot > 0 {
             out.shield = item.shield_slot;
@@ -900,8 +916,9 @@ pub(crate) struct PlayerCompositeState {
     pub(crate) leg_frame: u32,
     pub(crate) body_frame: u32,
     pub(crate) facing: f32,
-    /// `Player.gravDir`: 1 normally, −1 under the Gravitation Flips. Only the
-    /// wing anchor's Luna offset reads it so far (`PlayerDrawLayers.cs:749`).
+    /// `Player.gravDir`: 1 normally, −1 under the Gravitation Flips. The wing
+    /// anchors (`PlayerDrawLayers.cs:661`), the composite pivots (`:4208-4216`)
+    /// and the balloon-front origin (`:1135`) read it.
     pub(crate) grav_dir: f32,
     /// `Player.itemAnimation / itemAnimationMax` — the remaining use fraction
     /// (1 at the swing start, 0 at rest); 0 = idle.
@@ -1746,8 +1763,10 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
             ],
         ),
         // `:773-787` — Luna: 8 rows at `(0, 8/6)` with the -4 x pull,
-        // `GetLunaGlowColor` ≈ (255,255,255,100)·[0.85..1] (no miscCounter
-        // in the port — see ANALYSIS). `:780` anchors on `Position` (which
+        // `GetLunaGlowColor(scaleByShadow: true) * stealth²·(1−shadow)`:
+        // `(1,1,1,100/255)·[0.85..1]` from `miscCounter`, two `(1−shadow)`
+        // factors (the `GetImmuneAlphaPure` one rides `apply_shadow`).
+        // `:780` anchors on `Position` (which
         // includes `gfxOffY`, `LegacyPlayerRenderer.cs:457/468`):
         // `base[1]` is `Position.Y + 21`, so the C#'
         // `Position.Y + height - bodyFrame.Height/2 + vector7` is
@@ -1759,7 +1778,10 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
                 base[1] - 7.0 + if s.grav_dir < 0.0 { 8.0 } else { 6.0 },
             ],
             true,
-            [0.9, 0.9, 0.9, 100.0 / 255.0 * 0.9],
+            {
+                let v = luna_glow_scale(s) * stealth2 * (1.0 - s.shadow.clamp(0.0, 1.0));
+                [v, v, v, 100.0 / 255.0 * v]
+            },
         ),
         // `:760-786` / `:787-802` — 11 rows at (1,1)+headgear(-2), -4 x pull.
         47 | 49 => (
@@ -1812,7 +1834,10 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
     };
     // `:929-957`: the translucent/fading styles override the alpha. Styles
     // 9/29/10 scale the WHOLE colour by `stealth²·(1−shadow)` in the C#
-    // (`:964-974`); 31/32 scale only the alpha by `stealth` (`:980-987`).
+    // (`:964-974`); the `(1−shadow)` factor rides the whole-set
+    // [`apply_shadow`] pass exactly like `GetImmuneAlphaPure`, so only the
+    // `stealth²` is baked here. 31/32 scale only the alpha by `stealth`
+    // (`:980-987`). 11 clamps its alpha to `Main.gFade` (`:976-979`).
     match s.wings {
         9 | 29 => {
             color = [
@@ -1840,6 +1865,19 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
         }
         31 => color[3] = 220.0 / 255.0 * s.stealth,
         32 => color[3] = 127.0 / 255.0 * s.stealth,
+        // `:976-979`: `if (wings == 11 && color9.A > Main.gFade) color9.A =
+        // Main.gFade`. `color9.A` already carries `(1−shadow)` through
+        // `GetImmuneAlphaPure`, i.e. `apply_shadow`; pre-divide so the pass
+        // lands on `min(1−shadow, gFade/255)`.
+        11 => {
+            let keep = 1.0 - s.shadow.clamp(0.0, 1.0);
+            let gf = crate::item::main_g_fade(s.global_time) as f32 / 255.0;
+            color[3] = if keep <= 0.0 {
+                0.0
+            } else {
+                keep.min(gf).min(1.0) / keep
+            };
+        }
         _ => {}
     }
     let rows = match s.wings {
@@ -1847,7 +1885,16 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
         _ => rows,
     };
     let band = (tex.h as i32 / rows) as f32;
-    let mut uv = wing_uv(&tex, rows, s.wing_frame);
+    // `:713`: Ghost Wings (28) sample `miscCounter / 5 % 4` (the always-
+    // animated `ShouldDrawWingsThatAreAlwaysAnimated` path returns before
+    // `UpdateWings` ever writes `wingFrame`); every other style uses the
+    // wing machine's `wingFrame`.
+    let frame = if s.wings == 28 {
+        (s.misc_counter / 5 % 4) as i32
+    } else {
+        s.wing_frame
+    };
+    let mut uv = wing_uv(&tex, rows, frame);
     let mut size = [tex.w, band];
     let mut origin = wing_origin(&tex, rows);
     if crop2 {
@@ -1861,15 +1908,17 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
         size = [tex.w - 2.0, band - 2.0];
         origin = [(tex.w - 2.0) / 2.0, (band - 2.0) / 2.0];
     }
-    out.push(LayerSprite {
+    let main_pos = [anchor[0] - origin[0], anchor[1] - origin[1]];
+    let base_layer = LayerSprite {
         part: PlayerPart::Wings,
-        pos: [anchor[0] - origin[0], anchor[1] - origin[1]],
+        pos: main_pos,
         size,
         uv: flip_uv(uv, dir < 0.0),
         color,
         rotation: 0.0,
         dye: 0,
-    });
+    };
+    out.push(base_layer);
     if s.wings == 50 {
         // `:926-929`: the white immune second band over the armored one —
         // `GetImmuneAlphaPure(White, shadow) * stealth² * (1−shadow)`.
@@ -1878,7 +1927,123 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
         band2.color = [f, f, f, f];
         out.push(band2);
     }
-    // The glow-mask overlays (`:983-1067`), same band/geometry.
+    let tau = std::f32::consts::TAU;
+    if s.wings == 45 && s.shadow == 0.0 {
+        // `:741-751`: four orbit copies around the base band at the
+        // `num5 = cos(2π·miscCounter/75)·4` radius, tinted
+        // `(70,70,70,0) * (num5/8 + 0.5) * 0.4` (alpha stays 0); gated on
+        // `shadow == 0`. `DrawStarboardRainbowTrail` (`:732/2903`) still needs
+        // the advanced-shadow history + Projectile[250] and stays a
+        // documented approximation (ANALYSIS "Wing sub-effects").
+        let num5 = (tau * s.misc_counter as f32 / 75.0).cos() * 4.0;
+        let f = (num5 / 8.0 + 0.5) * 0.4;
+        let c = 70.0 / 255.0 * f;
+        for n in 0..4 {
+            let ang = n as f32 * (std::f32::consts::PI / 2.0);
+            let (sn, cs) = ang.sin_cos();
+            let mut copy = base_layer;
+            copy.pos = [main_pos[0] + num5 * cs, main_pos[1] + num5 * sn];
+            copy.color = [c, c, c, 0.0];
+            out.push(copy);
+        }
+    }
+    if s.wings == 23 {
+        // `:1010-1017`: the `Flames[8]` sheet over the base band, tinted
+        // `200·stealth²·(1−shadow)` on all four channels (`apply_shadow`
+        // supplies the `(1−shadow)`).
+        if let Some(fl) = a.flame_8 {
+            let f_band = (fl.h as i32 / 4) as f32;
+            let f_uv = flip_uv(wing_uv(&fl, 4, frame), dir < 0.0);
+            let f_origin = wing_origin(&fl, 4);
+            let dim = 200.0 / 255.0 * stealth2;
+            out.push(LayerSprite {
+                part: PlayerPart::Wings,
+                pos: [anchor[0] - f_origin[0], anchor[1] - f_origin[1]],
+                size: [fl.w, f_band],
+                uv: f_uv,
+                color: [dim, dim, dim, dim],
+                rotation: 0.0,
+                dye: 0,
+            });
+        }
+    }
+    if s.wings == 28 {
+        // `:719-722`: `TextureAssets.Extra[38]` over the same cropped
+        // rectangle/frame, tinted `Lerp(colorArmorBody, White, 0.5)`.
+        if let Some(ex) = a.extra_38 {
+            let e_band = (ex.h as i32 / 4) as f32;
+            let mut e_uv = wing_uv(&ex, 4, frame);
+            let du = e_uv[2] - e_uv[0];
+            let dv = e_uv[3] - e_uv[1];
+            e_uv[2] = e_uv[0] + du * ((ex.w - 2.0) / ex.w);
+            e_uv[3] = e_uv[1] + dv * ((e_band - 2.0) / e_band);
+            let e_size = [ex.w - 2.0, e_band - 2.0];
+            let e_origin = [e_size[0] / 2.0, e_size[1] / 2.0];
+            out.push(LayerSprite {
+                part: PlayerPart::Wings,
+                pos: [anchor[0] - e_origin[0], anchor[1] - e_origin[1]],
+                size: e_size,
+                uv: flip_uv(e_uv, dir < 0.0),
+                color: [
+                    (s.light[0] + 1.0) * 0.5,
+                    (s.light[1] + 1.0) * 0.5,
+                    (s.light[2] + 1.0) * 0.5,
+                    1.0,
+                ],
+                rotation: 0.0,
+                dye: 0,
+            });
+        }
+    }
+    if s.wings == 29 {
+        // `:1064-1068`: a second base band at scale 1.06, tinted
+        // `(255,255,255,0) * stealth²·(1−shadow) * 0.5` — alpha stays 0.
+        let mut dup = base_layer;
+        dup.size = [size[0] * 1.06, size[1] * 1.06];
+        dup.pos = [anchor[0] - dup.size[0] / 2.0, anchor[1] - dup.size[1] / 2.0];
+        dup.color = [1.0, 1.0, 1.0, 0.0];
+        out.push(dup);
+    }
+    if s.wings == 31 {
+        // `:1083-1098`: four orbit copies (×0.5) at
+        // `(cos(2π·misc/60)·0.5 + 0.5, 0).RotatedBy(n·π/2)` plus one central
+        // copy (×1.0), tinted `Lerp(HotPink, Crimson,
+        // cos(2π·misc/100)·0.4 + 0.5)` with A = 0 and scaled by `stealth`
+        // (`apply_shadow` supplies `(1−shadow)`).
+        let misc = s.misc_counter as f32;
+        let t = (tau * misc / 100.0).cos() * 0.4 + 0.5;
+        let hot = [1.0, 105.0 / 255.0, 180.0 / 255.0];
+        let crimson = [220.0 / 255.0, 20.0 / 255.0, 60.0 / 255.0];
+        let rgb = [
+            hot[0] + (crimson[0] - hot[0]) * t,
+            hot[1] + (crimson[1] - hot[1]) * t,
+            hot[2] + (crimson[2] - hot[2]) * t,
+        ];
+        let orbit = (tau * misc / 60.0).cos() * 0.5 + 0.5;
+        for n in 0..4 {
+            let ang = n as f32 * (std::f32::consts::PI / 2.0);
+            let (sn, cs) = ang.sin_cos();
+            let mut copy = base_layer;
+            copy.pos = [main_pos[0] + orbit * cs, main_pos[1] + orbit * sn];
+            copy.color = [
+                rgb[0] * s.stealth * 0.5,
+                rgb[1] * s.stealth * 0.5,
+                rgb[2] * s.stealth * 0.5,
+                0.0,
+            ];
+            out.push(copy);
+        }
+        let mut center = base_layer;
+        center.color = [
+            rgb[0] * s.stealth,
+            rgb[1] * s.stealth,
+            rgb[2] * s.stealth,
+            0.0,
+        ];
+        out.push(center);
+    }
+    // The glow-mask overlays (`:983-1067`), same band/geometry. The 43 glow
+    // copies are gated on `shadow == 0` (`:997`).
     if let Some(glow_id) = wing_glow_id(s.wings) {
         if let Some(glow) = a
             .wing_glow
@@ -1892,12 +2057,17 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
                 _ => 4,
             };
             let g_band = (glow.h as i32 / glow_rows) as f32;
-            let g_uv = flip_uv(wing_uv(&glow, glow_rows, s.wing_frame), dir < 0.0);
+            let g_uv = flip_uv(wing_uv(&glow, glow_rows, frame), dir < 0.0);
             let g_origin = wing_origin(&glow, glow_rows);
-            let g_color = wing_glow_color(s.wings);
-            // 43 draws two jittered copies (`:968-973`); the port draws them
-            // at the same anchor (the RNG jitter is omitted, ANALYSIS).
-            let copies = if s.wings == 43 { 2 } else { 1 };
+            let g_color = wing_glow_color(s);
+            // 43 draws two jittered copies (`:997-1008`, `shadow == 0` only);
+            // the port draws them at the same anchor (RNG jitter omitted,
+            // ANALYSIS).
+            let copies = if s.wings == 43 {
+                if s.shadow == 0.0 { 2 } else { 0 }
+            } else {
+                1
+            };
             for _ in 0..copies {
                 out.push(LayerSprite {
                     part: PlayerPart::Wings,

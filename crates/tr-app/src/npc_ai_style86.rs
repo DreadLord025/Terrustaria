@@ -93,7 +93,10 @@
 //!   literal rows). `active` ≈ `hp > 0` (the style75 `host_is`
 //!   stand-in).
 //! * `SoundID.Item8` is returned as [`Style86Outcome::sound_item8`]
-//!   — the audio pass owns its draws.
+//!   together with its pre-rolled pitch draw
+//!   ([`Style86Outcome::sound_item8_pitch`], `Main.rand.Next(-6, 7)` at the
+//!   `PlaySound` site, `LegacySoundPlayer.cs:632`) — the drain plays the
+//!   cue with that pitch and draws nothing more.
 //! * The `netOffset` round trips are verbatim (`npc.net_offset`).
 //!
 //! See docs/ANALYSIS.md "The shadow-flame apparitions (W4-d32
@@ -183,6 +186,11 @@ pub struct Style86Outcome {
     /// request (`:37671` 472 / `:37731` 521) — (2, 8),
     /// `ID/SoundID.cs:430`.
     pub sound_item8: bool,
+    /// The style-8 pitch roll `Main.rand.Next(-6, 7)`
+    /// (`LegacySoundPlayer.cs:632`) drawn at that `PlaySound` site — the
+    /// sound drain replays it (`NpcSoundCue::Item8Pitched`) instead of
+    /// drawing `Main.rand` a second time.
+    pub sound_item8_pitch: Option<i32>,
 }
 
 /// `(float)Math.Sqrt(x*x + y*y)` — XNA `Vector2.Length()` (the f32
@@ -280,7 +288,8 @@ pub fn style86_step(
                 // runs the style-8 case-2 default pitch draw
                 // (`LegacySoundPlayer.cs:632`, `Main.rand.Next(-6, 7)`)
                 // BEFORE `TargetClosest` and the 20-dust ring.
-                let _pitch = env.rng.next_range(-6, 7);
+                let pitch = env.rng.next_range(-6, 7);
+                out.sound_item8_pitch = Some(pitch);
                 out.sound_item8 = true;
                 target_closest(&mut npcs[me], env.world, env.players, true, 86, env.ticker);
                 if npcs[me].facing > 0 {
@@ -376,7 +385,8 @@ pub fn style86_step(
         if npcs[me].local_ai[0] == 0.0 {
             // `:37731` — the Item8 play's style-8 pitch draw
             // (`LegacySoundPlayer.cs:632`), before `TargetClosest`.
-            let _pitch = env.rng.next_range(-6, 7);
+            let pitch = env.rng.next_range(-6, 7);
+            out.sound_item8_pitch = Some(pitch);
             out.sound_item8 = true;
             target_closest(&mut npcs[me], env.world, env.players, true, 86, env.ticker);
             if npcs[me].facing > 0 {

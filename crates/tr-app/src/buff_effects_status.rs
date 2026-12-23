@@ -693,7 +693,7 @@ mod tests {
 
     #[test]
     fn s1_e_7e_shimmering_delete_does_not_rescan() {
-        // `:11823` DelBuff WITHOUT j-- then `continue`: the compacted
+        // `:11898` DelBuff WITHOUT j-- then `continue`: the compacted
         // buff is SKIPPED this pass (the C# loop's j++ moves past it).
         let owned = vec![0i32; 1000];
         let c = ctx(&owned, &NO_SOLID); // no solid tiles → the buff dies
@@ -711,10 +711,10 @@ mod tests {
     fn s1_e_7e_the_block_draws_no_rng() {
         // RNG census witness: `apply_status_effect_arm` /
         // `run_status_buff_chain` take NO `UnifiedRandom` parameter at all — the
-        // block (`Player.cs:11406-12012`) has zero direct `Main.rand` draws, so
+        // block (`Player.cs:11481-12087`) has zero direct `Main.rand` draws, so
         // the absence is structural, not a call-order accident. The pet arms
         // never spawn either: they surface the spawn as a REQUESTS list
-        // (`pet_spawns` holds the projectile kinds, `:11417` etc.), and the
+        // (`pet_spawns` holds the projectile kinds, `:11492` etc.), and the
         // caller's pool `NewProjectile` init rolls are the only indirect draws.
         // (A mirrored two-generator stream would be vacuous — the chain cannot
         // consume either generator — so the witness is the seam itself.)

@@ -712,6 +712,11 @@ fn draw_tile_pass(
         // `draw_3204`: split filters never reach the drama seam, but the
         // parameter rides the shared `draw_tiles` bind.
         Some(frame.scene_state),
+        // `Main.DrawTiles` default args: no `waterStyleOverride` (-1), the
+        // player's own `lavaOpacity`, the live `offScreenRange = 192`.
+        None,
+        None,
+        192,
     )
 }
 

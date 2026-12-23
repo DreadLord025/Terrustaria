@@ -247,30 +247,17 @@ pub(crate) fn grant_ammo_mastery(
 /// the held-item arm (`ApplyEquipFunctional`'s `currentItem.type == 3624`,
 /// `:15396-15399`) runs on the selected slot.
 ///
-/// Scope: the Mechanical Lens (3619) and Wire Kite (3611) grant
-/// `InfoAccMechShowWires` (`:12884-12887`); the Ruler (486) / Wire Kite grant
-/// `rulerLine` (`:12888-12891`), the Laser Ruler (2799) / Wire Kite
-/// `rulerGrid` (`:12892-12895`), the Paint Sprayer (2216) / Architect Gizmo
-/// Pack (3061) / Presserator (5126) `autoPaint` (`:12896-12899`); the
-/// Actuation Accessory (3624) grants `autoActuator` (`:12900-12903`). The
-/// `autoActuator` placement consumer
-/// (`PlaceThing_Tiles_PlaceIt_AutoPaintAndActuate`, `:40991`) is a recorded
-/// follow-up — the flag is granted and read by the visibility gate, but the
-/// auto-place-on-build pass is not ported (ANALYSIS "The wiring tools").
-/// `InfoAccMechShowWires` (`:12884-12887`); the Actuation Accessory (3624)
-/// grants `autoActuator` (`:12900-12903`); the Paint Sprayer (2216) / Gizmo
-/// Pack (3061) / Hand of Creation (5126) grant `autoPaint` (`:12896-12899`,
-/// W4-g79). The Wire Kite's ruler-line/grid halves (`:12888-12895`) are out
-/// of this wiring wave. The `autoActuator`/`autoPaint` placement consumers
-/// (`PlaceThing_Tiles_PlaceIt_AutoPaintAndActuate`, `:40991`) are recorded
-/// follow-ups — the flags are granted and read by the visibility/builder
-/// gates, but the auto-place-on-build pass is not ported (ANALYSIS "The
-/// wiring tools" / "Tile paint use paths (W4-g79)").
-/// `InfoAccMechShowWires` (`:12884-12887`); the Paint Sprayer (2216) /
-/// Architect Gizmo Pack (3061) / Hand Of Creation (5126) grant `autoPaint`
-/// (`:12896-12899`); the Actuation Accessory (3624) grants `autoActuator`
-/// (`:12900-12903`). The Wire Kite's ruler-line/grid halves (`:12888-12895`)
-/// stay out of this wiring wave. The placement consumer
+/// Scope: the Mechanical Lens (3619) / Wire Kite (3611) `InfoAccMechShowWires`
+/// (`:12884-12887`); the Ruler (486) / Wire Kite `rulerLine` (`:12888-12891`),
+/// the Laser Ruler (2799) / Wire Kite `rulerGrid` (`:12892-12895`); the Paint
+/// Sprayer (2216) / Architect Gizmo Pack (3061) / Hand of Creation (5126)
+/// `autoPaint` (`:12896-12899`); the Actuation Accessory (3624) `autoActuator`
+/// (`:12900-12903`); the Encumbering Stone (4346) `preventAllItemPickups`
+/// (`:12904-12907`); the Guide to Critter Companions (4767) / upgrade (5323)
+/// `dontHurtCritters` (`:12908-12911`); the DontHurtNatureBook (5309) /
+/// upgrade (5323) `dontHurtNature` (`:12912-12915`); Lucy the Axe (5095)
+/// `hasLucyTheAxe` (`:12916-12919`); and the Old-Style Parkour Book (6190)
+/// `oldStyleParkour` (`:12920-12923`). The placement consumer
 /// (`PlaceThing_Tiles_PlaceIt_AutoPaintAndActuate`, `:40991-41067`) is
 /// PORTED — both halves (`world_sim/editing/auto_actuator.rs` +
 /// `auto_paint.rs`, wired at the `place_tile` tail); the block-swap
@@ -337,11 +324,10 @@ pub(crate) fn grant_mechanical_accs(
     refresh_mechanical_acc_from_item_type(p, held_kind);
 }
 
-/// `Player.RefreshMechanicalAccsFromItemType` (`Player.cs:12882-12924`),
-/// the builder-toggle arms (the `preventAllItemPickups` arm `:12904-12907`
-/// stays out of the wiring scope).
-/// `Player.RefreshMechanicalAccsFromItemType` (`Player.cs:12882-12924`),
-/// the wiring-relevant arms only.
+/// `Player.RefreshMechanicalAccsFromItemType` (`Player.cs:12882-12924`): the
+/// builder/wiring toggles, the Encumbering Stone's `preventAllItemPickups`
+/// (`:12904-12907`) and the Old-Style Parkour Book's `oldStyleParkour`
+/// (`:12920-12923`).
 fn refresh_mechanical_acc_from_item_type(p: &mut Player, kind: u16) {
     // `:12884-12887` — the Mechanical Lens / Wire Kite show the wires.
     if kind == 3619 || kind == 3611 {
@@ -366,6 +352,11 @@ fn refresh_mechanical_acc_from_item_type(p: &mut Player, kind: u16) {
     if kind == 3624 {
         p.auto_actuator = true;
     }
+    // `:12904-12907` — the Encumbering Stone blocks every item pickup
+    // (except `ItemID.Sets.IgnoresEncumberingStone`, `items.rs`).
+    if kind == 4346 {
+        p.prevent_all_item_pickups = true;
+    }
     // `:12908-12911` — the Guide to Critter Companions (4767) and its
     // upgrade (5323) arm `dontHurtCritters` (the Inferno aura's critter
     // refusal reads it, `Player.cs:20660`).
@@ -380,6 +371,10 @@ fn refresh_mechanical_acc_from_item_type(p: &mut Player, kind: u16) {
     // `:12916-12919` — Lucy the Axe (5095) raises the idle-message latch.
     if kind == 5095 {
         p.has_lucy_the_axe = true;
+    }
+    // `:12920-12923` — the Old-Style Parkour Book switches the parkour rules.
+    if kind == 6190 {
+        p.old_style_parkour = true;
     }
 }
 
@@ -2197,7 +2192,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // `timeForVisualEffects` tick counter (the Pixie tail's even-tick
             // gate, `Mount.cs:5147`), `WindForVisuals` + the wind-exposure
             // gate (the Witch Broom trinket sway, `Mount.cs:3568-3572`).
-            p.time_for_visuals = (app.anim_time as f64 * 60.0) % 216000.0;
+            p.time_for_visuals = app.time_for_visuals;
             p.wind_for_visuals = app.wind.speed_current;
             let (mcx, mcy) = p.center();
             p.wind_in_place = app.wind.in_a_place_with_wind(

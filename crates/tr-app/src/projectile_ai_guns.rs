@@ -1,39 +1,39 @@
 //! W4-d6 — the aiStyle-60 gun streams (`AI()`'s inline
-//! `else if (this.aiStyle == 60)`, `Projectile.cs:28994-29309`): the Water
-//! Gun's blob (358, `:4487-4496`), the Slime Gun's (406, `:4868-4877`) and
-//! the Shimmer Gun's (1042, `:9848-9857`). The three rows share the arm;
-//! the per-kind switch (`:29009-29023`) picks the debuff (103 Wet 1500 /
+//! `else if (this.aiStyle == 60)`, `Projectile.cs:29365-29722`): the Water
+//! Gun's blob (358, `:4521-4530`), the Slime Gun's (406, `:4903-4912`) and
+//! the Shimmer Gun's (1042, `:9902-9911`). The three rows share the arm;
+//! the per-kind switch (`:29380-29394`) picks the debuff (103 Wet 1500 /
 //! 137 Slimed 180 / 353 Shimmer 100), the buff duration and the tile-walk
 //! mode (lights OFF / lights ON / biome-torch conversion).
 //!
 //! C# sources read WHOLE (the golden rule):
-//! - the AI arm `Projectile.cs:28994-29309`: the 0.015 scale decay + the
-//!   ×5 velocity death kick (`:28996-29002` — `oldVelocity = velocity`
+//! - the AI arm `Projectile.cs:29365-29722`: the 0.015 scale decay + the
+//!   ×5 velocity death kick (`:29367-29373` — `oldVelocity = velocity`
 //!   BEFORE the Kill, so the death dust reads the kicked velocity), the
 //!   `ai[0] > 3` arming gate, the owner-gated NPC/player box-buff scan
-//!   (`:29024-29054` — the NPC loop keeps buffing EVERY intersecting NPC
+//!   (`:29395-29434` — the NPC loop keeps buffing EVERY intersecting NPC
 //!   after the first Kill; `Kill()`'s `!active` head makes the repeats
-//!   no-ops), the three tile walks (`:29055-29151`), the `ai[0] += ai[1]`
-//!   accumulator + the >30 gravity (`:29153-29157`) and the per-kind dust
-//!   draws (`:29158-29303`); the else arm's `ai[0]++` (`:29305-29308`).
-//! - `GetCollisionParams` (`:19872-19876`): aiStyle 60 collides through a
-//!   1×1 centre box — the movement stand-in probes that box.
-//! - `WorldGen.TryToggleLight` (`WorldGen.cs:72970-73024`) →
+//!   no-ops), the three tile walks (`:29435-29537`), the `ai[0] += ai[1]`
+//!   accumulator + the >30 gravity (`:29539-29543`) and the per-kind dust
+//!   draws (`:29544-29716`); the else arm's `ai[0]++` (`:29718-29721`).
+//! - `GetCollisionParams` (`:19887-19901`): aiStyle 60 collides through a
+//!   1×1 centre box (`:19892-19896`) — the movement stand-in probes that box.
+//! - `WorldGen.TryToggleLight` (`WorldGen.cs:73790-73844`) →
 //!   `tr_core::wiring::try_toggle_light` (the `Wiring.Toggle*` family,
 //!   `Wiring.cs:2800-3072`); the campfire validate's mismatch kills ride
 //!   the returned `ObjectDrop`s out to the pool's drain.
-//! - `Player.BiomeTorchPlaceStyle` (`Player.cs:40236-40289`) →
+//! - `Player.BiomeTorchPlaceStyle` (`Player.cs:40633-40686`) →
 //!   `world_sim::editing::biome_torch_place_style` (the
-//!   `useWithoutTorchGodsFavor: true` call at `:29142` runs the body
-//!   unconditionally). `TorchID.Sets.IsABiomeTorch` (`TorchID.cs:17`):
+//!   `useWithoutTorchGodsFavor: true` call at `:29528` runs the body
+//!   unconditionally). `TorchID.Sets.IsABiomeTorch` (`TorchID.cs:12`):
 //!   `CreateBoolSet(false, 0, 18, 19, 20, 21, 23, 13, 7, 9, 22, 16)` —
 //!   the listed styles TRUE (`SetFactory.cs:97-109`).
-//! - the `Kill()` dust arms (`:74029-74147`): the 358's 50× dust 211, the
+//! - the `Kill()` dust arms (`:75478-75617`): the 358's 50× dust 211, the
 //!   406's 40× dust 4 and the 1042's 50× dust 324 — each reads
 //!   `oldVelocity * 0.2f` as its velocity base. W4-d6 residual 8 ported
-//!   the bodies in `projectile_gun_splash.rs` (the death hook snapshots,
-//!   the pass-tail drain emits on the live DustPool); this module keeps
-//!   only the AI arm.
+//!   the bodies in `projectile_gun_splash.rs`; F444 c1939 emits them
+//!   INLINE inside `gun_kill` at the death-time position, before the AI
+//!   arm's dust bodies and movement.
 //!
 //! RNG contract (the `UpdateProjectiles` stream): every EXPLICIT
 //! `Main.rand` draw stays in the C#'s order, and the `Dust.NewDust` bodies
@@ -43,8 +43,9 @@
 //! tick while armed: the 358/406 six dusts each draw 6 internals + 3
 //! `Next(2)` alpha gates, then one `Next(4)` extra-dust gate (+ its 6
 //! internals when taken); the 1042 adds a `Next(6)` colour pick per dust
-//! and on the taken extra gate. (The per-DEATH draws moved to
-//! `projectile_gun_splash.rs` with the bodies — residual 8.)
+//! and on the taken extra gate. The per-DEATH 50/40/50 burst is emitted
+//! INLINE inside `gun_kill` at the death site (before the arm's per-tick
+//! dust body and movement), as the C# `Kill()` does (`:75478-75617`).
 //!
 //! Movement: the rows keep `tileCollide = true`; `HandleMovement`'s
 //! generic arm (`Projectile.cs:17490-17910`, `19869-19873`, `20439-20446`)
@@ -56,25 +57,27 @@
 //! `pos += vel` with no blocked-axis resolution) was replaced by that
 //! shape (F444 c1939).
 //!
-//! F444 c1938: `Kill()` runs `Kill_Inner`'s 358/406/1042 arm INLINE
-//! (`velocity = oldVelocity * 0.2f`, `:75480`/`:75523`/`:75564`) at every
-//! Kill site — the scale death (`:29372`), the NPC scan (`:29417`), the
-//! player scan (`:29430`) and the liquid walk (`:29457`/`:29489`/`:29521`)
-//! — so the remaining arm (gravity `:29539-29543`, the dust bodies
-//! `:29544-29716`, and the movement) reads the 0.2× velocity, as in the C#.
-//! The pool's post-step gun-splash hook (`projectile.rs`, frozen) still
-//! snapshots the post-move `p.pos` and emits the Kill dust after the arm
-//! (F444 c1939 open cross-file part: the hook must snapshot the death-time
-//! `pos` and emit before the arm's dust bodies); the scale-death latch is
-//! restored at exit so the hook's `base * 0.2` lands on the C# value.
+//! F444 c1938/c1939: `Kill()` runs `Kill_Inner`'s 358/406/1042 arm INLINE
+//! (`velocity = oldVelocity * 0.2f` + the 50/40/50 dust burst,
+//! `:75480-75617`) at every Kill site — the scale death (`:29372`), the NPC
+//! scan (`:29417`), the player scan (`:29430`) and the liquid walk
+//! (`:29457`/`:29489`/`:29521`) — so the remaining arm (gravity
+//! `:29539-29543`, the dust bodies `:29544-29716`, and the movement) reads
+//! the 0.2× velocity and the burst draws land at the death-time `position`
+//! BEFORE the arm's dust bodies/movement, as in the C#. `gun_kill` emits
+//! through `projectile_gun_splash::drain_one` on the live stream and sets
+//! `p.gun_splash_emitted`, so the pool's post-step gun-splash hook
+//! (`projectile.rs`) skips the slot (no double emission). The scale-death
+//! latch is restored at exit for the hook's scripted-stream path.
 //!
 //! Deliberate skips (ANALYSIS): the `NetMessage.SendData(66)`-
 //! shaped MP tails, `ApplyBuffTo`'s `trap && deadMansSweater` halving
 //! (`:12393-12396` — the rows carry `trap = false`, so the branch is dead
 //! for them anyway), the `NPCID.Sets.ShimmerTownTransform` gate (flag24 is
 //! false for all three kinds — the branch is dead), the player-buff loop's
-//! 255-slot walk folds to the single local player (index 0; the
-//! `num442 != this.owner` exclusion keeps the owner unbuffed).
+//! 255-slot walk folds to the single local player (the local slot; the
+//! `num454 != owner` exclusion keeps the owner unbuffed, so the local
+//! player is never buffed; remote players are not threaded here).
 //!
 //! CODE-ONLY MODE (W4-d6): the witness tests at the bottom are WRITTEN NOT
 //! RUN; every expected value is hand-derived from the cited C# lines.
@@ -86,7 +89,7 @@ use tr_core::loot::DropRng;
 use crate::npc::Npc;
 use crate::projectile::{Projectile, SHIMMER_GUN_STREAM, SLIME_GUN, WATER_GUN};
 
-/// `TorchID.Sets.IsABiomeTorch` (`TorchID.cs:17`):
+/// `TorchID.Sets.IsABiomeTorch` (`TorchID.cs:12`):
 /// `CreateBoolSet(false, 0, 18, 19, 20, 21, 23, 13, 7, 9, 22, 16)` — the
 /// listed styles TRUE (`SetFactory.cs:97-109`), every other style false.
 pub(crate) fn is_a_biome_torch(style: i32) -> bool {
@@ -94,7 +97,7 @@ pub(crate) fn is_a_biome_torch(style: i32) -> bool {
 }
 
 /// `Rectangle.Intersects` (`XNA`: strict `<` on all four edges) over the
-/// int-truncated boxes the C# builds (`:29026`/`:29030`).
+/// int-truncated boxes the C# builds (`:29397`/`:29405`/`:29426`).
 fn rects_intersect(ax: f32, ay: f32, aw: f32, ah: f32, bx: f32, by: f32, bw: f32, bh: f32) -> bool {
     let (ax, ay, aw, ah) = (ax as i32, ay as i32, aw as i32, ah as i32);
     let (bx, by, bw, bh) = (bx as i32, by as i32, bw as i32, bh as i32);

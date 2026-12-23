@@ -142,11 +142,12 @@ pub fn vile_spit_counter_tick(ai0: f32) -> (f32, bool) {
 /// (`position += velocity`) the arm plays
 /// `PlaySound(4, (int)position.X, (int)position.Y, 9)` — the int overload
 /// (`SoundEngine.cs:102-108`, NO NextFloat), case 4's one pitch draw on
-/// the `UpdateNPCs` stream. Queues on `wants_sound` at the MOVED position
+/// the `UpdateNPCs` stream. Rolls at the MOVED position
 /// (the C# reads `base.position` after the `+=`); the 20-dust burst
 /// (`:21576-21584`) is emitted by the caller after this cue. RNG-free (the
-/// push draws nothing). The 112/666 kinds' wiring calls this on the
-/// counter's double-move tick ([`vile_spit_counter_tick`]'s `true`).
+/// push draws nothing). The 112/666 kinds' SOLO seam calls this on the
+/// counter's double-move tick ([`vile_spit_counter_tick`]'s `true`); the
+/// live sim plays the cry in-step (`sphere_family_step_ctx`).
 pub fn vile_spit_queue_cry(npc: &mut Npc) {
     let (sx, sy) = (npc.x, npc.y);
     npc.wants_sound.push(crate::npc::NpcSoundRequest {
@@ -258,6 +259,7 @@ fn solar_flare_step(
     player: &Player,
     flags: Style9Flags,
     rng: &mut UnifiedRandom,
+    ticker: u64,
 ) {
     // `:21477-21480` — the alpha ramp.
     if npc.alpha < 220 {
@@ -288,7 +290,7 @@ fn solar_flare_step(
     // C# then overwrites `velocity = normalized_delta * num120`, `:21533-21543`).
     if npc.target == 255 {
         let cand = crate::npc_target::session_candidate(player);
-        target_closest(npc, world, &[cand], true, 9, 0);
+        target_closest(npc, world, &[cand], true, 9, ticker);
         // `:21533-21543` — `num120 / dist` FIRST, then the per-axis multiply,
         // with the `dist <= 0 → 1` guard (`num120` is 6 for 516).
         let speed = launch_speed(npc.kind.cs_id() as i32, flags) as f32;
@@ -368,12 +370,17 @@ fn solar_flare_step(
 /// per tick, zero RNG — see the module header for the exact rand order);
 /// the 516 launch's three draws ride the caller's stream.
 ///
-/// The seam: `TargetClosest` rides `npc_target::target_closest` (the
-/// `EverLastingTicker` is not plumbed into `Npc::update` yet — the 0
-/// stamp, the S1-D-3p zombie precedent); the position integration is the
-/// generic `noGravity`/`noTileCollide` step (`NPC.cs:91704-91732`) the
+/// The seam: `TargetClosest` rides `npc_target::target_closest` with the
+/// simulation's `Main.EverLastingTicker` equivalent (`ticker`); the
+/// position integration is the
+/// generic `noGravity`/`noTileCollide` step (`NPC.cs:91704-91737`) the
 /// port runs inside each family arm; the off-world guard is the port's
 /// existing world-edge stop (the pre-axis `sphere_step`'s guard).
+///
+/// This 7-argument entry is the solo/test seam (ticker 0, no `Audio`
+/// handle: the Vile Spit cry rolls its case-4 pitch ungated on `rng`).
+/// The live sim calls [`sphere_family_step_ctx`] with the game-update
+/// ticker and the `Audio` handle.
 pub fn sphere_family_step(
     npc: &mut Npc,
     world: &World,
@@ -383,6 +390,27 @@ pub fn sphere_family_step(
     dust: &mut tr_core::particles::DustPool,
     dust_ctx: &tr_core::particles::SpawnCtx,
 ) {
+    sphere_family_step_ctx(npc, world, player, flags, rng, dust, dust_ctx, 0, None);
+}
+
+/// The live aiStyle-9 step: `ticker` is the simulation's
+/// `Main.EverLastingTicker` equivalent (`App::game_update_count`, the
+/// `NPC.targetSetFrame` stamp at `NPC.cs:78736`); `audio` is the live
+/// `Audio` handle (the Vile Spit `PlaySound(4, x, y, 9)` at `:21575`
+/// plays IN-STEP, so the case-4 pitch draw lands before the 20-dust
+/// burst). `None` = the solo seam (pitch drawn ungated on `rng`).
+#[allow(clippy::too_many_arguments)]
+pub fn sphere_family_step_ctx(
+    npc: &mut Npc,
+    world: &World,
+    player: &Player,
+    flags: Style9Flags,
+    rng: &mut UnifiedRandom,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+    ticker: u64,
+    audio: Option<&mut crate::audio::Audio>,
+) {
     // W4-d41 — the Solar Flare's 516 branches (`NPC.cs:21475-21501` +
     // `:21594-21613`): the alpha ramp, the RotatedByRandom launch, the
     // collide/proximity self-strike, the 15-blend homing steer. The
@@ -390,7 +418,7 @@ pub fn sphere_family_step(
     // — the integration is `Collision.TileCollision` + `MoveWhileDry`
     // (`solar_flare_step`), not the spheres' straight-through step.
     if npc.kind == NpcKind::SolarFlare {
-        solar_flare_step(npc, world, player, flags, rng);
+        solar_flare_step(npc, world, player, flags, rng, ticker);
         return;
     }
     // The C# arm keys on the VANILLA type (`this.type`, NPCID: BurningSphere
@@ -421,7 +449,7 @@ pub fn sphere_family_step(
             npc_type_no_aggro: false,
             tank_pet: None,
         };
-        target_closest(npc, world, &[cand], true, 9, 0);
+        target_closest(npc, world, &[cand], true, 9, ticker);
         let speed = launch_speed(npc_type, flags) as f32;
         // `:21533-21543` — the normalized delta × speed, with the C#'s
         // multiply order (`num123 = speed / dist` FIRST, then the
@@ -470,8 +498,22 @@ pub fn sphere_family_step(
             npc.x += npc.vx;
             npc.y += npc.vy;
             // `:21575` — the `ai[0] == 2` tick's
-            // `PlaySound(4, x, y, 9)` at the MOVED position.
-            vile_spit_queue_cry(npc);
+            // `PlaySound(4, (int)position.X, (int)position.Y, 9)` at the
+            // MOVED position, BEFORE the 20-dust burst: the int overload
+            // takes the attenuation gate (`LegacySoundPlayer.cs:360-438`)
+            // and then case 4's ONE `Main.rand.Next(-10, 11)` pitch draw
+            // (`:693`) on this stream, so the pitch lands ahead of the 120
+            // burst draws. The solo seam (`audio == None`) rolls that one
+            // pitch ungated on `rng` and queues the old request.
+            match audio {
+                Some(a) => {
+                    a.play_npc_death_int(9, npc.x, npc.y, rng);
+                }
+                None => {
+                    let _pitch = rng.next_range(-10, 11) as f32 * 0.01;
+                    vile_spit_queue_cry(npc);
+                }
+            }
             // `:21576-21584` — the 20-dust type-18 burst at the MOVED
             // position (`position.X, position.Y + 2f` + `netOffset`). Each
             // `NewDust` takes the six
@@ -1109,7 +1151,9 @@ mod tests {
     /// burst: 20 `NewDust`s at the MOVED position (`y + 2`), each taking
     /// the six default-block rolls (type 18 has no per-type tweak), then
     /// `velocity *= 1.3`, `velocity += npc.velocity`, `noGravity = true`.
-    /// 120 draws on the tick (plus the wired dust loop's 12).
+    /// 133 draws on the tick: the `:21575` case-4 pitch draw
+    /// `Next(-10, 11)` first, then the 120 burst draws, plus the wired
+    /// dust loop's 12.
     #[test]
     fn s9_the_vile_spit_burst_emits_twenty_type18_dusts() {
         let w = arena();
@@ -1148,9 +1192,11 @@ mod tests {
             &ctx,
         );
         // The 112/666 launch draws nothing (`:21502-21543` is Rand-free —
-        // only 516's launch rolls); the burst follows immediately.
+        // only 516's launch rolls); the `:21575` case-4 pitch draw follows
+        // (after the double move, BEFORE the burst).
         let (vx, vy) = (npc.vx, npc.vy);
         let (mx, my) = (pre_x + vx, pre_y + vy); // the double move
+        let _pitch = probe.next_range(-10, 11);
         let px = probe.next_max(n);
         let py = probe.next_max(n);
         let rvx = probe.next_range(-20, 21) as f32;
@@ -1172,7 +1218,7 @@ mod tests {
         for _iter in 0..2 {
             new_dust_draws(&mut probe);
         }
-        assert_eq!(rng.peek(), probe.peek(), "132 draws on the burst tick");
+        assert_eq!(rng.peek(), probe.peek(), "133 draws on the burst tick");
         let type18 = dust
             .slots()
             .iter()

@@ -47,13 +47,14 @@
 //!   recorded deviation). The icon scale resolves the prefix multiplier
 //!   through `prefix::prefixed_stats` (`Item.cs:582`).
 //! * The `DrawItemIcon` glowmask / TrapSigned / DrawUnsafeIndicator tails
-//!   (`ItemSlot.cs:2891-2950`) need the glowmask atlas + the wire sheet —
-//!   the base + `item.color` second pass are ported here.
+//!   (`ItemSlot.cs:2898-2954`) are wired for the 395/471 arms through
+//!   [`push_icon_tails`] (GlowMask sheets, `Wire`, `Extra[258]`).
 //! * `Main.gFade` (the `GetAlpha` 1446/1506/1507/1543-1545 arm) is derived
 //!   from the app clock by `item::main_g_fade` (the C# start-up ramp is not
 //!   reproduced).
-//! * The display doll's dye chain (`UpdateDyes`/`c_head`…) stays unwired
-//!   (the `fx` queue has no dye variant); the held-projectile preview IS
+//! * The display doll's dye chain (`UpdateDyes`/`c_head`…, `miscDyes[2..4]`)
+//!   is wired on the `fx` range (`push_fx_sprite_dye`); the held-projectile
+//!   preview IS
 //!   wired — [`doll_layers_at`] calls [`ai_display_doll`] and
 //!   [`plan_frame`] carries its `drawLayer <= 3` quads in `proj`
 //!   (`TEDisplayDoll.cs:462-493`). The hat rack's
@@ -2454,6 +2455,7 @@ fn merge_doll_variant(base: &PlayerAssets, v: &PlayerAssets) -> PlayerAssets {
     m.under_arm = v.under_arm.or(m.under_arm);
     m.arm_shirt = v.arm_shirt.or(m.arm_shirt);
     m.arm_hand = v.arm_hand.or(m.arm_hand);
+    m.eyelid = v.eyelid.or(m.eyelid);
     m.legs = v.legs.or(m.legs);
     m.pants = v.pants.or(m.pants);
     m.shoes = v.shoes.or(m.shoes);
@@ -2665,6 +2667,7 @@ fn doll_layers_at(
                         // [`doll_hand_position`] (`Player.cs:51298-51318`),
                         // which does not read this field.
                         arm_position: [mcx, mcy],
+                        hand_position: None,
                         body_frame_row: base.body_frame,
                         grav_dir: 1.0,
                         misc_counter: base.misc_counter,
@@ -2674,7 +2677,19 @@ fn doll_layers_at(
                     };
                     // `Player.GetArmPosition` (`Player.cs:51298-51318`): the
                     // flail's anchor is the on-hand point, not MountedCenter.
-                    env.arm_position = doll_hand_position(&env);
+                    let hand = doll_hand_position(&env);
+                    env.arm_position = hand;
+                    // `Player.HandPosition` (`Player.cs:4176-4190`): a mount's
+                    // `HandPosition` delegate wins; the five NoPosition mounts
+                    // (Wolf 52, Velociraptor 54, Rat 55, Bat 56, Pixie 61 —
+                    // `Mount.cs:2254/2318/2370/2425/2488`) return null, so
+                    // `item_display` keeps MountedCenter + spin
+                    // (`Projectile.cs:22697-22702`).
+                    env.hand_position = if matches!(mount, 52 | 54 | 55 | 56 | 61) {
+                        None
+                    } else {
+                        Some(hand)
+                    };
                     let weapon_scale = misc.as_ref().map_or_else(
                         || 1.0,
                         |i| {
@@ -3319,19 +3334,22 @@ mod tests {
 
     fn doll_env(direction: i32) -> DollProjEnv {
         // A doll at position (166, 320), 20x42, body row 0, unmounted.
-        DollProjEnv {
+        let mut env = DollProjEnv {
             direction,
             mounted_center: [176.0, 341.0],
             center: [176.0, 341.0],
             bottom: [176.0, 362.0],
             arm_position: [176.0, 341.0],
+            hand_position: None,
             body_frame_row: 0,
             grav_dir: 1.0,
             misc_counter: 0,
             mount_player_offset: 0,
             sitting: false,
             seat_y_offset: 0,
-        }
+        };
+        env.hand_position = Some(doll_hand_position(&env));
+        env
     }
 
     fn use1() -> UsePose {
@@ -3575,6 +3593,7 @@ mod tests {
             light,
             style,
             anim_time: 0.0,
+            item_anim_ticks: 0,
             camera: Vec2::new(10.0 * 16.0 + 8.0, 20.0 * 16.0 + 8.0),
             zoom: 1.0,
             screen: VIEW_SCREEN,
@@ -3968,5 +3987,62 @@ mod tests {
         // direction 1, aim 0 → spin (1,0); (168,351) + 11*(1,0).
         assert_eq!(out.center, [179.0, 351.0]);
         assert_eq!(out.sprite_direction, 1);
+    }
+
+    #[test]
+    fn a_null_hand_position_keeps_mounted_center_plus_spin() {
+        // `Projectile.cs:22696-22702`: without a HandPosition the C# keeps
+        // Center = MountedCenter + spin (the NoPosition mounts 52/54/55/56/61).
+        let mut env = doll_env(1);
+        env.hand_position = None;
+        let d = doll_proj_defaults(507).unwrap();
+        let out = ai_display_doll(507, &d, &env, &use1(), 10.0, 1.0).unwrap();
+        // (176,341) + (10,0) = (186,341); +12 → (198,341); (-2,-2) → (196,339);
+        // spriteDirection 1 → +(4,0) = (200,339).
+        assert_eq!(out.center, [200.0, 339.0]);
+    }
+
+    #[test]
+    fn ai_display_doll_writes_the_dummy_ai_state() {
+        // Projectile.cs:22869-22872 / 23099 / 23114-23117 / 23141-23144 /
+        // 23313-23314.
+        let env = doll_env(1);
+        let d26 = DollProjDefaults { w: 22.0, h: 22.0, ai_style: 26, scale: 1.0, alpha: 0, draw_layer: 0 };
+        let out = ai_display_doll(1094, &d26, &env, &use1(), 10.0, 1.0).unwrap();
+        assert_eq!(out.ai[0], 1000.0);
+        let d3 = DollProjDefaults { w: 38.0, h: 38.0, ai_style: 3, scale: 1.0, alpha: 0, draw_layer: 0 };
+        let out = ai_display_doll(301, &d3, &env, &use1(), 10.0, 1.0).unwrap();
+        assert_eq!(out.ai[0], -1000.0);
+        let d165 = DollProjDefaults { w: 18.0, h: 18.0, ai_style: 165, scale: 1.0, alpha: 0, draw_layer: 7 };
+        let out = ai_display_doll(1, &d165, &env, &use1(), 10.0, 1.0).unwrap();
+        assert_eq!(out.ai[0], 12.0);
+        assert_eq!(out.ai[1], 0.4);
+        let mut mc = doll_env(1);
+        mc.misc_counter = 37;
+        let d75 = DollProjDefaults { w: 22.0, h: 22.0, ai_style: 75, scale: 1.0, alpha: 0, draw_layer: 7 };
+        let out = ai_display_doll(714, &d75, &mc, &use1(), 10.0, 1.0).unwrap();
+        assert_eq!(out.ai[0], calculate_frame_from_misc_counter(37, 90, 0, 90) as f32);
+        assert!(out.ai[0] > 0.0);
+        let out = ai_display_doll(445, &d75, &mc, &use1(), 10.0, 1.0).unwrap();
+        assert_eq!(out.ai[2], -1000.0);
+    }
+
+    #[test]
+    fn item_frame_animation_reads_the_integer_tick_counter() {
+        // ItemSlot.cs:2862-2871: Main.itemAnimations[520] is
+        // DrawAnimationVertical(6, 4); 6 ticks → frame 1 (src_y 20).
+        let (mut w, id) = te_world(395, TeKind::ItemFrame, 0);
+        w.tile_entities
+            .set_item(id, Some(TeItem { kind: 520, prefix: 0, stack: 1 }));
+        let l = icon_lookups(520, 20, 80);
+        let a = test_assets();
+        let light = LightMap::default();
+        let st = style();
+        let mut cx = draw_ctx(&w, &l, &a, &light, &st);
+        cx.item_anim_ticks = 6;
+        let q = plan_icons(&cx);
+        assert_eq!(q.len(), 1);
+        assert!((q[0].uv[1] - 20.0 / 1024.0).abs() < 1e-6, "src_y 20");
+        assert!((q[0].uv[3] - 38.0 / 1024.0).abs() < 1e-6, "20 + 20 - 2");
     }
 }

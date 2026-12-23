@@ -58,11 +58,12 @@
 //!
 //! Documented deviations (also `docs/ANALYSIS.md` "W4-d19 spore children"):
 //! * the 1007 `hide = true` (`:9568`) has no port field (the draw seam);
-//! * the 1007 GasTrap particle broadcast is the particle layer's skip —
-//!   its `Spawn_GasTrap` body (`ParticleOrchestrator.cs:2911-2953`, the
-//!   12+10 particles' NextFloat/RotatedByRandom/Next draws) goes with the
-//!   unported particle pool (the dust-body convention); its Item16 cue
-//!   (`:2913`) queues through `wants_sound` (the W4-d10 keep-one fold);
+//! * the 1007 GasTrap particle broadcast's GasParticle bodies are the
+//!   particle layer's skip; its `Spawn_GasTrap` body
+//!   (`ParticleOrchestrator.cs:2911-2953`, the 12+10 particles'
+//!   NextFloat/RotatedByRandom/Next draws) is replayed draw-for-draw at
+//!   the first tick (`gas_trap_particle_draws`, 110 Main.rand draws); its
+//!   Item16 cue (`:2913`) queues through `wants_sound` (the W4-d10 fold);
 //! * `ApplyBuffTo`'s `trap && deadMansSweater` halving (`:12393-12396`):
 //!   the 1007 IS a trap, so F4-13 halves the player's Poisoned time when the
 //!   Dead Man's Sweater is worn;
@@ -130,7 +131,30 @@ fn kill(p: &mut Projectile) {
     p.time_left = 0;
 }
 
-/// `AI()`'s aiStyle-92 arm (`Projectile.cs:32558-32820`) — the drifting
+/// `ParticleOrchestrator.Spawn_GasTrap`'s `Main.rand` consumption
+/// (`ParticleOrchestrator.cs:2924-2968`): in single-player the 1007 first-tick
+/// `BroadcastParticleSpawn` runs synchronously (`SpawnParticlesDirect` ->
+/// `Spawn_GasTrap`). The GasParticle bodies stay the particle layer's skip;
+/// this replays the draws in C# order: 12 particles of `{ NextFloat,
+/// RotatedByRandom (2 NextDouble), Next(20), NextFloat }`, then 10 of
+/// `{ NextFloat, 2 NextDouble, Next(30), NextFloat }` = 110 draws
+/// (`Utils.cs:1777-1780` is the RotatedByRandom pair).
+fn gas_trap_particle_draws(rng: &mut dyn DropRng) {
+    for _ in 0..12 {
+        let _ = rng.next_float(); // `num3 + Main.rand.NextFloat() * 1f`
+        let _ = (rng.next_double(), rng.next_double()); // RotatedByRandom(num5)
+        let _ = rng.next_range(0, 20); // TimeToLive = 50 + Main.rand.Next(20)
+        let _ = rng.next_float(); // InitialScale = 1 + NextFloat() * 0.35
+    }
+    for _ in 0..10 {
+        let _ = rng.next_float(); // `num4 + Main.rand.NextFloat() * 1.45f`
+        let _ = (rng.next_double(), rng.next_double()); // RotatedByRandom(num6)
+        let _ = rng.next_range(0, 30); // TimeToLive = 80 + Main.rand.Next(30)
+        let _ = rng.next_float(); // InitialScale = 1 + NextFloat() * 0.5
+    }
+}
+
+/// `AI()`'s aiStyle-92 arm (`Projectile.cs:33085-33366`) — the drifting
 /// cloud family. `i` is the C# `whoAmI` (the rotation seed + the repulsion
 /// tie-break). The 1007 gas buff needs the local player + the NPC vec; the
 /// repulsion scans need the whole slot slice.
@@ -146,25 +170,28 @@ pub(crate) fn cloud_family_step(
     let flag44 = kind == 1007;
     let flag45 = (511..=513).contains(&kind);
     let flag46 = kind == 1128;
-    // `:32563-32566` — the 1128 first-tick frame roll: the ONLY draw.
+    // `:33090-33093` — the 1128 first-tick frame roll (one `Next(5)`).
     if flag46 && slots[i].ai[0] == 0.0 {
         slots[i].frame = rng.next_range(0, proj_frames(kind) as i32);
     }
-    // `:32567` — the clouds never collide with tiles.
+    // `:33094` — the clouds never collide with tiles.
     slots[i].tile_collide = false;
-    // `:32568-32579` — the 1007 first-tick facing + particle broadcast
+    // `:33095-33106` — the 1007 first-tick facing + particle broadcast
     // (the `netMode != 1` arm folds open in single-player). The C# gate
     // is `localAI[0] == 0` ONLY — the direction fix is the INNER `if`
     // (the stock spawn direction 1 must not suppress the broadcast).
-    // The orchestrator body is the particle layer's skip; its Item16
-    // cue (`ParticleOrchestrator.cs:2913`, at `PositionInWorld = Center`)
-    // queues through `wants_sound` (the W4-d10 keep-one fold).
+    // The GasParticle bodies are the particle layer's skip, but the
+    // spawn is synchronous: replay `Spawn_GasTrap`'s Main.rand draws
+    // (`ParticleOrchestrator.cs:2924-2968`, 12+10 particles); its Item16
+    // cue (`:2926`, at `PositionInWorld = Center`) queues through
+    // `wants_sound` (the W4-d10 keep-one fold).
     if flag44 && slots[i].local_ai[0] == 0.0 {
         if slots[i].direction == 0 {
             slots[i].direction = 1;
         }
         let (cx, cy) = slots[i].center();
         slots[i].wants_sound = Some((2, 16, cx, cy, 0.0, 1.0));
+        gas_trap_particle_draws(rng);
     }
     // `:32580-32584` — the age; a hit cloud (ai[1] >= 1) ages triple.
     slots[i].ai[0] += 1.0;
@@ -747,7 +774,9 @@ mod tests {
     /// The first tick ALSO queues the broadcast's Item16 cue at the
     /// PRE-growth centre (the W4-d10 keep-one fold —
     /// `ParticleOrchestrator.cs:2913`, `PositionInWorld = base.Center`
-    /// captured at `:32576` BEFORE the `:32605` resize).
+    /// captured at `:32576` BEFORE the `:32605` resize) and spends
+    /// `Spawn_GasTrap`'s 110 Main.rand draws (`ParticleOrchestrator.cs:
+    /// 2924-2968`: 12 x 5 + 10 x 5; the GasParticle bodies stay the skip).
     #[test]
     fn w4_d19_the_gas_poisons_on_the_15_tick_cadence() {
         let w = world();
@@ -778,7 +807,19 @@ mod tests {
         assert!(pl.buffs.find_buff_index(20).is_some(), "the player poisoned");
         assert!(npcs[0].buffs.find_buff_index(20).is_some(), "the NPC poisoned");
         assert!(npcs[1].buffs.find_buff_index(20).is_none(), "the immune NPC refused");
-        assert_eq!(rng.ranges.len(), 0, "the gas path draws nothing");
+        assert_eq!(rng.ranges.len(), 22, "the gas first-tick broadcast draws");
+        assert!(
+            rng.ranges[..12].iter().all(|&r| r == (0, 20)),
+            "12 x TimeToLive 50 + Next(20)"
+        );
+        assert!(
+            rng.ranges[12..].iter().all(|&r| r == (0, 30)),
+            "10 x TimeToLive 80 + Next(30)"
+        );
+        assert_eq!(
+            rng.floats, 88,
+            "22 x (NextFloat radius + 2 NextDouble RotatedByRandom + NextFloat scale)"
+        );
         // Tick 2: the cadence counts down, no re-application needed to
         // observe the counter (the buff refresh is idempotent).
         cloud_family_step(&mut slots, 0, &w, Some(&mut pl), &mut npcs, &mut rng);

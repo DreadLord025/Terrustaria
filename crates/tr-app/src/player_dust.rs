@@ -1092,28 +1092,55 @@ pub(crate) fn drain_stoned_dust(app: &mut App, b: StonedDust) {
 /// (`kind: 34`, `(width-8)×8`, scale 1.2, `post_arms: false`) and the honey
 /// puffs share ONE implementation.
 pub(crate) fn drain_sticky_dust(app: &mut App, puff: crate::player::StickyDust) {
-    let idx = nd(
-        app,
-        puff.pos,
-        puff.w,
-        puff.h,
-        puff.kind,
-        0.0,
-        0.0,
-        if puff.post_arms { 50 } else { 0 },
-        Color::default(),
-        puff.scale,
-    );
+    let idx = if let Some(pre) = puff.draws {
+        // c4946: the six `Dust.NewDust` default-block draws were taken inline at
+        // the C# call site (`Collision.cs:3414-3416`, `Player.cs:23205-23213`);
+        // replay them here (any pressure-band/ChildSafety draw beyond the six
+        // falls through to the live `UpdatePlayers` stream).
+        let ctx = app.spawn_ctx();
+        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+        let mut replay = crate::player::ReplayDustRng::new(pre, rng);
+        app.dust.new_dust(
+            &mut replay,
+            &ctx,
+            &app.world,
+            puff.pos,
+            puff.w,
+            puff.h,
+            puff.kind,
+            0.0,
+            0.0,
+            if puff.post_arms { 50 } else { 0 },
+            Color::default(),
+            puff.scale,
+        )
+    } else {
+        nd(
+            app,
+            puff.pos,
+            puff.w,
+            puff.h,
+            puff.kind,
+            0.0,
+            0.0,
+            if puff.post_arms { 50 } else { 0 },
+            Color::default(),
+            puff.scale,
+        )
+    };
     if !puff.post_arms {
         return;
     }
-    // `Player.cs:23080-23100`: the `Next(0,6)` scale, the ×0.1 velocity and
-    // `noGravity`.
-    let roll = app
-        .rngs
-        .stream(crate::app::RngKey::UpdatePlayers)
-        .next_range(0, 6) as f32
-        * 0.1;
+    // `Player.cs:23206`/`:23213`: the `Next(0,6)` scale, the ×0.1 velocity and
+    // `noGravity` (the roll was taken inline alongside `draws` when present).
+    let roll = if puff.draws.is_some() {
+        puff.post_roll as f32 * 0.1
+    } else {
+        app.rngs
+            .stream(crate::app::RngKey::UpdatePlayers)
+            .next_range(0, 6) as f32
+            * 0.1
+    };
     let slot = app.dust.slot_mut(idx);
     slot.scale += roll;
     slot.velocity *= 0.1;
@@ -1855,7 +1882,7 @@ mod tests {
     /// `:21419-21430` — the Tabi trail: 2 type-31 puffs, the airborne/grounded
     /// box fold (`num18 = height/42`), `velocity *= 0.1` + the scale roll. The
     /// airborne Y is `(float)(height / 2)` — an INTEGER half (`:21425`), so the
-    /// 43 px case pins it (float half → 13.5, int half → 13).
+    /// 43 px case pins it (float half → 21.5, int half → 21).
     #[test]
     fn w4_d51_the_tabi_trail_folds_the_box_by_vy() {
         for (height, vy) in [(42.0f32, 0.0f32), (42.0, 3.0), (43.0, 3.0)] {

@@ -401,6 +401,25 @@ pub struct Wiring {
     /// app resolves the 3×3 anchor, the `CheckMech(60)`/chest gates and the
     /// `ExtractinatorHelper` roll (the chest store + drop pool live app-side).
     extractinator_requests: Vec<(i32, i32, u16)>,
+    /// `Animation.NewTemporaryAnimation` requests from the last flood
+    /// (`HitWireSingle`'s cases 349/593/594, `Wiring.cs:1706-1708`/`:1738-1742`/
+    /// `:2444`/`:2583`): the app registers them into the shared
+    /// `TemporaryAnimations` registry.
+    temporary_animation_requests: Vec<TemporaryAnimationRequest>,
+}
+
+/// One `Animation.NewTemporaryAnimation` request (`Animation.cs:102-118`)
+/// queued by the wiring flood (349/593/594).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TemporaryAnimationRequest {
+    pub animation_type: i32,
+    pub tile_type: u16,
+    pub x: i32,
+    pub y: i32,
+    /// The C# site also calls `NetMessage.SendTemporaryAnimation(-1, ...)` on
+    /// top of the host send `NewTemporaryAnimation` performs itself
+    /// (`Wiring.cs:1708`/`:1742` — 593/594 only).
+    pub relay: bool,
 }
 
 /// A device shot request: one `Projectile.NewProjectile` call from the device
@@ -1057,6 +1076,13 @@ impl Wiring {
         std::mem::take(&mut self.extractinator_requests)
     }
 
+    /// Drains the `Animation.NewTemporaryAnimation` requests (`HitWireSingle`
+    /// cases 349/593/594, `Wiring.cs:1706-1708`/`:1738-1742`/`:2444`/`:2583`)
+    /// in play order.
+    pub fn take_temporary_animations(&mut self) -> Vec<TemporaryAnimationRequest> {
+        std::mem::take(&mut self.temporary_animation_requests)
+    }
+
     /// Drains the trap emission requests (the case-137 trap family).
     pub fn take_trap_requests(&mut self) -> Vec<TrapRequest> {
         std::mem::take(&mut self.trap_requests)
@@ -1684,6 +1710,16 @@ impl Wiring {
                 world.set_tile_frame_x(x, y, world.tile_frame_x(x, y) + flip);
             }
         }
+        // `Wiring.cs:2504`: `Animation.NewTemporaryAnimation((num116 <= 0) ? 1 : 0,
+        // 349, num115, num114)` — the exact C# send (`Animation.cs:113-116` only,
+        // no explicit relay at this site).
+        self.temporary_animation_requests.push(TemporaryAnimationRequest {
+            animation_type: if flip <= 0 { 1 } else { 0 },
+            tile_type: 349,
+            x: num113,
+            y: num112,
+            relay: false,
+        });
     }
 
     /// `HitWireSingle`'s case 531 (`Wiring.cs:1994-2013`): the boulder statue —
@@ -2155,6 +2191,16 @@ impl Wiring {
             self.skip.insert((i, j)); // `Wiring.SkipWire` (`:1696`)
             let flip: i32 = if world.tile_frame_x(i, j) != 0 { -18 } else { 18 };
             world.set_tile_frame_x(i, j, world.tile_frame_x(i, j) + flip);
+            // `:1706-1708`: `Animation.NewTemporaryAnimation(num94, 593, i, j)`
+            // (num94 = 4 when the flip went +18, else 3) plus the site's
+            // explicit `NetMessage.SendTemporaryAnimation`.
+            self.temporary_animation_requests.push(TemporaryAnimationRequest {
+                animation_type: if flip > 0 { 4 } else { 3 },
+                tile_type: 593,
+                x: i,
+                y: j,
+                relay: true,
+            });
             return;
         }
         // `:1707-1716`: the 2×2 anchor — the row `frameY / 18` reduced below
@@ -2191,6 +2237,16 @@ impl Wiring {
                 world.set_tile_frame_x(x, y, world.tile_frame_x(x, y) + flip);
             }
         }
+        // `:1738-1742`: `Animation.NewTemporaryAnimation(num137, 594, num133,
+        // num132)` (num137 = 4 when the flip went +36, else 3) plus the site's
+        // explicit `NetMessage.SendTemporaryAnimation`.
+        self.temporary_animation_requests.push(TemporaryAnimationRequest {
+            animation_type: if flip > 0 { 4 } else { 3 },
+            tile_type: 594,
+            x: num131,
+            y: num130,
+            relay: true,
+        });
     }
 
     /// `Main.rand.Next(lo, hi)` (`Utilities/UnifiedRandom.cs:120-132`) — the

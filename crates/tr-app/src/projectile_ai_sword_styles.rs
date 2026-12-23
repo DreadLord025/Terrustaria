@@ -446,6 +446,9 @@ fn torch_god_self_hurt(
     // not in the 9999-damage exemption set, so dodgeable = true. The source
     // is `PlayerDeathReason.ByProjectile` — the shimmer gate (`Player.cs:
     // 38768`) reads `CanHitPastShimmer[949]`.
+    // `Projectile.cs:14637`: `PlayerDeathReason.ByProjectile(owner, whoAmI)`.
+    player.next_hurt_reason =
+        Some(crate::net::PlayerDeathReason::by_projectile(p.owner as i16, 0, p.kind as i16));
     player.hurt_with_source(num2, c.x, rng, true, p.kind);
 }
 

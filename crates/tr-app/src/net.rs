@@ -225,11 +225,11 @@ pub mod id {
     /// host→client only).
     pub const MOONLORD_COUNTDOWN: u8 = 103;
     /// `104 ShopOverride` (W4-g50, S1-I-4): `(byte)` slot, `(short)` type,
-    /// `(short)` stack, `(byte)` prefix, `(int)` value, BitsByte buyOnce —
-    /// the **reader** shape (`MessageBuffer.cs:3715-3735`). The 1.4.6.2
-    /// writer (`NetMessage.cs:1417-1424`) writes the stack as a **float**
-    /// (`:1420`, 13 bytes); the port follows the reader (11 bytes) — see the
-    /// deviation note on the `ShopOverride` codec. Host→client only.
+    /// `(float)` stack, `(byte)` prefix, `(int)` value, BitsByte buyOnce —
+    /// the 1.4.6.2 **writer** shape (`NetMessage.cs:1417-1424`, 13 bytes).
+    /// Its reader (`MessageBuffer.cs:3811-3831`) reads the stack as a
+    /// `(short)` (11 bytes); the codec's decoder accepts both shapes by
+    /// remaining length. Host→client only.
     pub const SHOP_OVERRIDE: u8 = 104;
     /// `105 GemLockToggle` (W4-g50, S1-I-4): `(short)x, (short)y, (bool)on`
     /// (`MessageID.cs:224`, `NetMessage.cs:1395-1399`,
@@ -1507,6 +1507,12 @@ pub struct PlayerNet {
     pub vy: f32,
     pub hp: i32,
     pub max_hp: i32,
+    /// `Main.player[id].statLifeMax2` — the EFFECTIVE max life (base
+    /// `statLifeMax` + buff/equip headroom, `Player.cs:18489`/`:10275`),
+    /// carried on the port's `13 PlayerState` extension from the owning
+    /// client so a remote heal clamps like `MessageBuffer.cs:3126-3129`
+    /// (c2744-c2746). Default 100 = `Player.cs:1910`'s field initializer.
+    pub stat_life_max2: i32,
     pub facing: i32,
     pub selected: u16,
     pub on_ground: bool,
@@ -1659,6 +1665,19 @@ pub struct PlayerNet {
     /// The peer's dodge immunity window in ticks (`Player.immuneTime`), armed
     /// by the 62 kind (120/80 shadow, 90 brain).
     pub immune_time: i32,
+    /// `Player.teleportTime` / `Player.teleportStyle` for the peer's `96`
+    /// portal teleport: `Player.Teleport` latches `teleportTime = 1f`,
+    /// `teleportStyle = Style` at its tail (`Player.cs:37837-37838`) for ANY
+    /// slot; the Entry/Exit dust multiplier is
+    /// `MathHelper.Clamp(1f - teleportTime * 0.99f, 0.01f, 1f)` (`:37789`).
+    /// The peer is not simulated, so the `UpdateTeleportVisuals` decay
+    /// (`:16715-16772`) is applied lazily by [`Self::teleport_time_at`] from
+    /// the `App::game_update_count` tick delta (`teleport_tick`).
+    pub teleport_time: f32,
+    pub teleport_style_id: i32,
+    /// `App::game_update_count` when `teleport_time` was latched (the lazy
+    /// decay anchor).
+    pub teleport_tick: u32,
     /// `Player.unlockedBiomeTorches` — fed by `4 PlayerInfo`'s bitsByte16
     /// bit 2 (`NetMessage.cs:184` / `MessageBuffer.cs:345`, W4-f33). The
     /// peer's own conversion gates read it locally in the C#; the port
@@ -1714,6 +1733,7 @@ impl Default for PlayerNet {
             vy: 0.0,
             hp: 100,
             max_hp: 100,
+            stat_life_max2: 100,
             facing: 1,
             selected: 0,
             on_ground: false,
@@ -1770,6 +1790,9 @@ impl Default for PlayerNet {
             immune_alpha: 0,
             dodge_kind: 0,
             immune_time: 0,
+            teleport_time: 0.0,
+            teleport_style_id: 0,
+            teleport_tick: 0,
             unlocked_biome_torches: false,
             using_biome_torches: false,
             happy_fun_torch_time: false,
@@ -1785,6 +1808,32 @@ impl Default for PlayerNet {
 }
 
 impl PlayerNet {
+    /// `Player.UpdateTeleportVisuals`'s per-fixed-tick decay
+    /// (`Player.cs:16715-16772`) for the unsimulated peer, applied lazily
+    /// over the `now_tick.wrapping_sub(self.teleport_tick)` world steps since
+    /// the latch (`now_tick` = `App::game_update_count`, one increment per
+    /// executed `DoUpdateInWorld` step). Style 4: guard `teleportTime > 0`,
+    /// subtract 0.02 before the dust gate, subtract 0.005 at the tail; styles
+    /// 2/3 pin 0.005 then fall to 0; every other style decays 0.005.
+    pub fn teleport_time_at(&self, now_tick: u32) -> f32 {
+        let mut t = self.teleport_time;
+        if !(t > 0.0) {
+            return t;
+        }
+        for _ in 0..now_tick.wrapping_sub(self.teleport_tick) {
+            if self.teleport_style_id == 2 || self.teleport_style_id == 3 {
+                t = 0.005;
+            } else if self.teleport_style_id == 4 {
+                t -= 0.02;
+            }
+            t -= 0.005;
+            if !(t > 0.0) {
+                break;
+            }
+        }
+        t
+    }
+
     /// The `PlayerItemSlotID.Armor0..19` block's wire indices
     /// (`PlayerItemSlotID.cs`; the port's `player_item_slot::ARMOR_0` is
     /// private to netglue, so the constant is repeated here with the same
@@ -1895,6 +1944,10 @@ pub struct PlayerState {
     /// (`respawnTimer > 0`, `MessageBuffer.cs:915-918`); the snapshot carries
     /// it for the paladin peer loops (two-client extension).
     pub dead: bool,
+    /// `Player.statLifeMax2` — the peer's EFFECTIVE max life (buff/equip
+    /// headroom), carried from the owning client so remote heals clamp like
+    /// `MessageBuffer.cs:3126-3129` (two-client extension, c2744-c2746).
+    pub stat_life_max2: i32,
 }
 
 impl PlayerState {
@@ -1914,6 +1967,7 @@ impl PlayerState {
             || self.on_ground
             || self.leg_frame != 0
             || self.body_frame != 0
+            || self.stat_life_max2 != 0
     }
 
     fn write_to(&self, w: NetWriter) -> NetWriter {
@@ -1955,6 +2009,7 @@ impl PlayerState {
             .i32(self.max_hp)
             .i32(self.team)
             .bool(self.dead)
+            .i32(self.stat_life_max2)
     }
 
     fn read_from(r: &mut NetReader) -> Option<Self> {
@@ -2005,6 +2060,13 @@ impl PlayerState {
                 r.i32()?,
                 r.bool()?,
             )
+        };
+        // c2744-c2746: the 4-byte `stat_life_max2` tail (26-byte extension);
+        // an older 22-byte tail falls back to the base `max_hp`.
+        let stat_life_max2 = if r.remaining() >= 4 {
+            r.i32()?
+        } else {
+            max_hp
         };
         Some(Self {
             player_id,
@@ -5052,7 +5114,7 @@ pub enum S2c {
     /// (`NetMessage.cs:1383-1386`; `MessageBuffer.cs:3708-3714`; W4-g50).
     MoonlordCountdown(MoonlordCountdown),
     /// `104 ShopOverride` - one open-shop slot's rebuilt item
-    /// (`NetMessage.cs:1387-1394`; `MessageBuffer.cs:3715-3735`; W4-g50).
+    /// (`NetMessage.cs:1417-1424`; `MessageBuffer.cs:3811-3831`; W4-g50).
     ShopOverride(ShopOverride),
     /// `107 SmartTextMessage` - a multiline chat line + the sound-12 cue
     /// (`NetMessage.cs:769-774`; `MessageBuffer.cs:3752-3757`; W4-g50).
@@ -7340,26 +7402,18 @@ impl S2c {
             // `NetMessage.cs:1383-1386`: the two NPC statics as raw ints,
             // MaxMoonLordCountdown first.
             Self::MoonlordCountdown(m) => w.i32(m.max).i32(m.countdown),
-            // `104 ShopOverride` — documented deviation: the C# 1.4.6.2
-            // **writer** (`NetMessage.cs:1417-1424`) writes
-            //   `writer.Write((byte)number); writer.Write((short)number2);`
-            //   `writer.Write(((short)number3 < 0) ? 0f : number3);` // :1420, float = 4 bytes
-            //   `writer.Write((byte)number4); writer.Write(number5);`
-            //   `writer.Write((byte)number6);`
-            // (13 body bytes), while its own **reader**
-            // (`MessageBuffer.cs:3811-3830`) reads
-            //   byte slot, `ReadInt16` type, `ReadInt16` stack (`:3817`),
-            //   byte prefix, int value, byte buyOnce
-            // (11 body bytes). The writer's float form cannot be consumed by
-            // that reader (prefix/value/buyOnce shift out of place), so the
-            // port follows the reader — the only shape a client parses — and
-            // floors a negative stack to 0 (`(short)number3 < 0 -> 0f`). The
-            // 13-byte writer form is pinned in
-            // `w4_g50_shop_override_csharp_writer_shape_is_thirteen_bytes`.
+            // `104 ShopOverride` — the C# 1.4.6.2 **writer** shape
+            // (`NetMessage.cs:1417-1424`): byte slot, short type, FLOAT stack
+            // (`:1420`: `((short)number3 < 0) ? 0f : number3`, 4 bytes), byte
+            // prefix, int value, byte buyOnce = 13 body bytes. The C# reader
+            // (`MessageBuffer.cs:3811-3831`) reads the stack as a 2-byte short
+            // (`:3817`, 11 body bytes); the decoder accepts BOTH shapes by
+            // remaining length, so the writer-shape frame round-trips and a
+            // vanilla reader-shape frame still parses.
             Self::ShopOverride(s) => w
                 .u8(s.slot)
                 .i16(s.kind)
-                .i16(s.stack.max(0))
+                .f32(if s.stack < 0 { 0.0 } else { s.stack as f32 })
                 .u8(s.prefix)
                 .i32(s.value)
                 .u8(u8::from(s.buy_once)),
@@ -8122,10 +8176,17 @@ impl S2c {
             // `MessageBuffer.cs:3711-3712` — the two raw ints, Max first.
             // `MessageBuffer.cs:3719-3724` — byte slot, short type, short
             // stack, byte prefix, int value, the buyOnce BitsByte.
+            // `MessageBuffer.cs:3811-3831` — the reader shape (11 body bytes:
+            // short stack `:3817`); the C# writer's 13-byte float stack
+            // (`NetMessage.cs:1420`) is accepted too, by remaining length.
             id::SHOP_OVERRIDE => {
                 let slot = r.u8()?;
                 let kind = r.i16()?;
-                let stack = r.i16()?;
+                let stack = if r.remaining() >= 10 {
+                    r.f32()? as i16
+                } else {
+                    r.i16()?
+                };
                 let prefix = r.u8()?;
                 let value = r.i32()?;
                 let flags = r.bitsbyte()?;
@@ -9659,6 +9720,9 @@ pub struct Server {
     clients: Clients,
     addr: String,
     password: String,
+    /// `Main.motd` (`Main.cs:1959`, default ""): sent verbatim by
+    /// `greetPlayer` when non-empty (`NetMessage.cs:2908-2915`).
+    motd: String,
     /// A second handle on the listening socket so [`Drop`] can release the
     /// port (`Netplay.cs:308-353`'s listener) — AUDIT a14-n17-12.
     listener: Arc<TcpListener>,
@@ -9905,6 +9969,9 @@ impl Server {
             clients,
             addr,
             password,
+            // `Main.motd` (`Main.cs:1959`): the `TR_MOTD` launch pin stands in
+            // for the C# `-motd` argument / serverconfig `motd=` row.
+            motd: crate::env::server_motd().unwrap_or_default(),
             listener,
             stop,
         })
@@ -9935,6 +10002,12 @@ impl Server {
 
     pub fn password(&self) -> &str {
         &self.password
+    }
+
+    /// `Main.motd` (`Main.cs:1959`): the configured greeting line
+    /// (`NetMessage.cs:2908-2915`); empty = the vanilla default.
+    pub fn motd(&self) -> &str {
+        &self.motd
     }
 
     pub fn client_count(&self) -> usize {
@@ -10289,12 +10362,12 @@ impl Server {
     }
 
     /// Broadcasts to every slot through the `SendData` **default arm**
-    /// (`NetMessage.cs:1801-1811`). Not a universal send: ids `27` and `28`
-    /// are their own arms (`:1751-1800`) and read a `RelayCtx`, so a ctx-less
+    /// (`NetMessage.cs:1906-1915`). Not a universal send: ids `27` and `28`
+    /// are their own arms (`:1856-1904`) and read a `RelayCtx`, so a ctx-less
     /// call for one of them reaches **no** slot (see `fanout_filtered`). `20`
     /// SectionRange is NOT in that set — its square comes from its own
-    /// payload (`NetMessage.cs:1712`), so a ctx-less `20` is delivered through
-    /// the four-corner latch exactly like the C# (`:1708-1718`,
+    /// payload (`NetMessage.cs:1817`), so a ctx-less `20` is delivered through
+    /// the four-corner latch exactly like the C# (`:1813-1822`,
     /// AUDIT a14-n17-7). Use [`Self::relay_tile_square`] /
     /// [`Self::relay_projectile`] / [`Self::relay_strike`] for the ctx arms.
     pub fn broadcast(&self, msg: &S2c) {
@@ -10302,19 +10375,19 @@ impl Server {
     }
 
     /// Broadcasts to every slot except `except` — the C# `SendData`'s
-    /// `ignoreClient` routing (`NetMessage.cs:1692-1826`).
+    /// `ignoreClient` routing (`NetMessage.cs:1790-1918`).
     pub fn broadcast_except(&self, msg: &S2c, except: u32) {
         self.fanout(msg, Some(except));
     }
 
-    /// The `28 DamageNPC` relay (`NetMessage.cs:1751-1762`): every broadcast-
+    /// The `28 DamageNPC` relay (`NetMessage.cs:1856-1866`): every broadcast-
     /// open slot except `ignore`, section-culled unless the NPC died. `now`
     /// is `Main.GameUpdateCount` (`RemoteClient.IsSectionActive`'s clock).
     pub fn relay_strike(&self, msg: &S2c, ignore: u32, ctx: RelayCtx, now: u32) {
         self.fanout_filtered(msg, Some(ignore), Some(ctx), now);
     }
 
-    /// The `27 SyncProjectile` relay (`NetMessage.cs:1774-1800`): every
+    /// The `27 SyncProjectile` relay (`NetMessage.cs:1879-1904`): every
     /// broadcast-open slot except `ignore`, section-culled unless flag3
     /// (`type 12 / projPet / aiStyle 11 / netImportant`). The skipped-flag
     /// motion runs at the caller through `ProjSync::note_broadcast`.
@@ -10322,9 +10395,10 @@ impl Server {
         self.fanout_filtered(msg, ignore, Some(ctx), now);
     }
 
-    /// The `20 SendTileSquare` fan-out (`NetMessage.cs:1708-1718`): the
+    /// The `20 SendTileSquare` fan-out (`NetMessage.cs:1813-1822`): the
     /// square's four corners must land in a section the slot already holds
-    /// (`RemoteClient.SectionRange`, the latch — NOT the check-time grid).
+    /// (`RemoteClient.SectionRange`, `RemoteClient.cs:202-229`, the latch —
+    /// NOT the check-time grid).
     /// No ignore at the C# sites (`SendTileSquare` passes `whoAmi = -1`).
     pub fn relay_tile_square(&self, msg: &S2c, ignore: Option<u32>) {
         self.fanout_filtered(msg, ignore, None, 0);
@@ -21202,19 +21276,20 @@ impl ItemTweaker {
 
 
 
-/// `msg 104 ShopOverride`'s body — the **reader** shape
-/// (`MessageBuffer.cs:3811-3830`): `(byte)number` the shop slot,
-/// `(short)number2` the item type, `(short)` stack (`ReadInt16`, `:3817`),
-/// `(byte)number4` the prefix, `(int)number5` the value, `(byte)number6` the
-/// `BitsByte{bit0 buyOnce}`.
+/// `msg 104 ShopOverride`'s body — the C# 1.4.6.2 **writer** shape
+/// (`NetMessage.cs:1417-1424`): `(byte)number` the shop slot,
+/// `(short)number2` the item type, the stack as a 4-byte **float**
+/// (`writer.Write(((short)number3 < 0) ? 0f : number3);` `:1420`),
+/// `(byte)number4` the prefix, `(int)number5` the value, `(byte)number6`
+/// the `BitsByte{bit0 buyOnce}` — 13 body bytes.
 ///
-/// Deviation: the 1.4.6.2 writer (`NetMessage.cs:1417-1424`) writes the stack
-/// as a float — `writer.Write(((short)number3 < 0) ? 0f : number3);` (`:1420`,
-/// 4 bytes, 13 body bytes total) — which its own reader would mis-parse; the
-/// port follows the reader for interop. The client rebuilds the open shop's
-/// slot (`SetDefaults(type)`, stack, `Prefix(prefix)`, value, buyOnce) when a
-/// shop is open and the slot is in range (`MessageBuffer.cs:3715-3735`).
-/// Server→client only.
+/// The 1.4.6.2 reader (`MessageBuffer.cs:3811-3831`) reads the stack as a
+/// 2-byte short (`ReadInt16`, `:3817`, 11 body bytes; no vanilla sender
+/// calls `SendData(104)`). The port encoder emits the writer shape and the
+/// decoder accepts BOTH shapes by remaining length, so the client rebuilds
+/// the open shop's slot (`SetDefaults(type)`, stack, `Prefix(prefix)`,
+/// value, buyOnce) when a shop is open and the slot is in range
+/// (`MessageBuffer.cs:3821-3829`). Server→client only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShopOverride {
     pub slot: u8,
@@ -21830,7 +21905,8 @@ mod w3_codec_wiring_pins {
     /// (`RemoteClient.cs:255-280`). The port's reader teardown removes the
     /// slot only when the outbox is still its own (`Arc::ptr_eq`), removes
     /// `slots` before `clients`, and keeps the outbox as a tombstone until
-    /// the `Closed` event is queued (AUDIT 18/a18-083).
+    /// the host consumes the `Closed` event and acks it (`ack_closed`, c7070);
+    /// an id is never reused while old `Frame` events may still be queued.
     #[test]
     fn w4_c0840_release_client_ignores_a_reallocated_id() {
         let slots: Slots = Arc::new(Mutex::new(HashMap::new()));
@@ -21840,21 +21916,31 @@ mod w3_codec_wiring_pins {
         let new = Arc::new(Outbox::new());
 
         // The timeout sweep removed the old slot; the old outbox is still
-        // in `clients`. The old reader exits: it clears its own outbox and
-        // emits NO Closed (the sweep already returned the id).
+        // in `clients`. The old reader exits: the tombstone stays until the
+        // host acks the `Closed` it now queues (the sweep already returned
+        // the id for game-state cleanup).
         slots.lock().unwrap().insert(1, test_slot());
         clients.lock().unwrap().insert(1, old.clone());
         slots.lock().unwrap().remove(&1);
-        assert!(!release_client(&slots, &clients, 1, &old));
-        assert!(clients.lock().unwrap().is_empty(), "the old outbox is gone");
+        assert_eq!(release_client(&slots, &clients, 1, &old), Some(false));
+        assert!(
+            clients
+                .lock()
+                .unwrap()
+                .get(&1)
+                .is_some_and(|o| Arc::ptr_eq(o, &old)),
+            "the tombstone blocks reuse until the host acks Closed"
+        );
         assert!(slots.lock().unwrap().is_empty());
-        assert!(rx.try_recv().is_err(), "the sweep owns the Closed report");
+        let _ = tx.send(ServerEvent::Closed { id: 1 });
+        finish_release(&clients, 1);
+        assert!(clients.lock().unwrap().is_empty(), "the id is free after the ack");
 
         // Normal peer EOF: the reader removes the slot, keeps the outbox
-        // tombstone while it queues Closed, then releases the id.
+        // tombstone while it queues Closed, and the id frees only on the ack.
         slots.lock().unwrap().insert(1, test_slot());
         clients.lock().unwrap().insert(1, old.clone());
-        assert!(release_client(&slots, &clients, 1, &old));
+        assert_eq!(release_client(&slots, &clients, 1, &old), Some(true));
         assert!(slots.lock().unwrap().get(&1).is_none(), "slot removed first");
         assert!(
             clients
@@ -21862,17 +21948,18 @@ mod w3_codec_wiring_pins {
                 .unwrap()
                 .get(&1)
                 .is_some_and(|o| Arc::ptr_eq(o, &old)),
-            "the outbox entry stays as a tombstone until Closed is queued"
+            "the outbox entry stays as a tombstone until Closed is consumed"
         );
         let _ = tx.send(ServerEvent::Closed { id: 1 });
-        finish_release(&clients, 1, &old);
-        assert!(clients.lock().unwrap().is_empty(), "the id is free after the send");
+        finish_release(&clients, 1);
+        assert!(clients.lock().unwrap().is_empty(), "the id is free after the ack");
 
         // A stale reader holding the old outbox must not delete a NEW
         // peer's slot/outbox that reused the id.
         slots.lock().unwrap().insert(1, test_slot());
         clients.lock().unwrap().insert(1, new.clone());
-        assert!(!release_client(&slots, &clients, 1, &old));
+        assert_eq!(release_client(&slots, &clients, 1, &old), None);
+        assert!(matches!(rx.try_recv(), Ok(ServerEvent::Closed { id: 1 })));
         assert!(matches!(rx.try_recv(), Ok(ServerEvent::Closed { id: 1 })));
         assert!(rx.try_recv().is_err(), "no stale Closed for the new peer");
         assert!(slots.lock().unwrap().contains_key(&1), "the new slot survives");

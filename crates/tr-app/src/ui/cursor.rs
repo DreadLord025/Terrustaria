@@ -336,7 +336,7 @@ pub fn draw_override(
 
 /// `Main.DrawThickCursor`'s non-gamepad half (`Main.cs:48064-48134`): while
 /// `Main.ThickMouse` (`MouseBorderColor != Color.Transparent`, `Main.cs:2599`)
-/// four `Cursors[11]` ring sprites sit at the cursor plus the offsets
+/// four `Cursors[11 + smart]` ring sprites sit at the cursor plus the offsets
 /// `(0,1), (1,0), (0,-1), (-1,0)` each `+ Vector2.One * 2` (`:48094-48107`),
 /// origin `(2, 2)` (`:48108`), scale `cursorScale * 1.1` (`:48110`), tinted
 /// `MouseBorderColor`. Returns the bonus `(2, 2)` the caller adds to the
@@ -350,11 +350,38 @@ pub fn draw_thick(
     mouse: Vec2,
     border_color: [u8; 4],
 ) -> Vec2 {
+    draw_thick_smart(r, lookups, state, mouse, border_color, false)
+}
+
+/// `TextureAssets.Cursors[11 + smart.ToInt()]` (`Main.cs:49425-49426`): the
+/// plain thick ring is `Cursor_11` (`cursor_thick`), the smart-select ring
+/// `Cursor_12` (`cursor_thick_smart`).
+fn thick_sheet(
+    lookups: &assets::Lookups,
+    smart: bool,
+) -> Option<tr_render::SheetRect> {
+    if smart {
+        lookups.cursor_thick_smart
+    } else {
+        lookups.cursor_thick
+    }
+}
+
+/// [`draw_thick`] with the smart-select arm (`Main.cs:49425-49426`):
+/// `Cursors[12]` (`UI/Cursor_12`) replaces `Cursors[11]` when `smart`.
+pub fn draw_thick_smart(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    state: &CursorState,
+    mouse: Vec2,
+    border_color: [u8; 4],
+    smart: bool,
+) -> Vec2 {
     let bonus = thick_cursor_bonus(border_color);
     if bonus == Vec2::ZERO {
         return bonus;
     }
-    let Some(rect) = lookups.cursor_thick else {
+    let Some(rect) = thick_sheet(lookups, smart) else {
         // The ring sheet is missing but the bonus still applies — the C#
         // returns `(2, 2)` regardless of the asset's load state.
         return bonus;
@@ -423,8 +450,8 @@ pub fn draw_with_bonus(
 /// `DrawCursor(DrawThickCursor(smart: true), smart: true)`): `smart` picks
 /// `Cursors[1]` (`Cursor_1`, `:49384-49386`) instead of `Cursor_0`.
 ///
-/// NOTE c2468 (cross-file): the live call sites (`draw.rs` / `ui/mod.rs`) must
-/// pass `smart_cursor::enabled(app)` (`Main.SmartCursorIsUsed`).
+/// The live call sites (`draw.rs` / `ui/mod.rs`) pass
+/// `world_sim::smart_cursor::enabled(app)` (`Main.SmartCursorIsUsed`).
 #[allow(clippy::too_many_arguments)]
 pub fn draw_with_bonus_smart(
     r: &mut SpriteRenderer,
@@ -476,14 +503,11 @@ pub fn draw_thick_cursor(
 }
 
 /// [`draw_thick_cursor`] with the smart-select arm (`Main.cs:46478-46480`):
-/// `smart` switches the sprite to `Cursor_1` (`:49384-49386`) and, in the C#,
-/// the ring to `Cursors[12]` (`num = 11 + smart.ToInt()`, `:49425-49426`).
+/// `smart` switches the sprite to `Cursor_1` (`:49384-49386`) and the ring to
+/// `Cursors[12]` (`num = 11 + smart.ToInt()`, `:49425-49426`).
 ///
-/// NOTE c2468 (cross-file): `Lookups` packs only `UI/Cursor_11`
-/// (`assets.rs` `cursor_thick`), so the ring keeps the `Cursor_11` sheet until
-/// `UI/Cursor_12` is added there; the sprite half is already `Cursor_1`. The
-/// live call sites (`draw.rs` / `ui/mod.rs`) must pass
-/// `smart_cursor::enabled(app)` (`Main.SmartCursorIsUsed`).
+/// The live call sites (`ui::draw_hud` / `draw.rs`) pass
+/// `world_sim::smart_cursor::enabled(app)` (`Main.SmartCursorIsUsed`).
 #[allow(clippy::too_many_arguments)]
 pub fn draw_thick_cursor_smart(
     r: &mut SpriteRenderer,
@@ -495,7 +519,7 @@ pub fn draw_thick_cursor_smart(
     border_color: [u8; 4],
     smart: bool,
 ) {
-    let bonus = draw_thick(r, lookups, state, mouse, border_color);
+    let bonus = draw_thick_smart(r, lookups, state, mouse, border_color, smart);
     draw_cursor_pair(
         r,
         lookups,
@@ -976,5 +1000,30 @@ mod tests {
         assert!((scale - 0.7).abs() < 1e-6, "id 2 scale {scale}");
         assert!((origin[0] - 1.4).abs() < 1e-6, "id 2 origin x {}", origin[0]);
         assert!((origin[1] - 0.7).abs() < 1e-6, "id 2 origin y {}", origin[1]);
+    }
+
+    /// `TextureAssets.Cursors[11 + smart.ToInt()]` (`Main.cs:49425-49426`):
+    /// the thick ring is `Cursor_11` (`cursor_thick`) for the plain cursor and
+    /// `Cursor_12` (`cursor_thick_smart`) for the smart cursor.
+    #[test]
+    fn the_thick_ring_selects_cursor_11_plain_and_cursor_12_smart() {
+        let mut lk = assets::Lookups::default();
+        let rect = tr_render::SheetRect {
+            x: 0,
+            y: 0,
+            width: 20,
+            height: 20,
+            plain_frame: (0, 0),
+        };
+        lk.cursor_thick = Some(rect);
+        lk.cursor_thick_smart = Some(tr_render::SheetRect {
+            width: 14,
+            ..rect
+        });
+        assert_eq!(thick_sheet(&lk, false).map(|r| r.width), Some(20));
+        assert_eq!(thick_sheet(&lk, true).map(|r| r.width), Some(14));
+        lk.cursor_thick_smart = None;
+        assert!(thick_sheet(&lk, true).is_none());
+        assert!(thick_sheet(&lk, false).is_some());
     }
 }

@@ -209,11 +209,11 @@ fn death_dust_loop(
     }
 }
 
-/// The 50 King Slime death (`NPC.cs:85670-85703`, site 1): the 200x tinted
+/// The 50 King Slime death (`NPC.cs:86802-86835`, site 1): the 200x tinted
 /// dust-4 burst (`2*hd, -2`, alpha 175, `Color(0,80,255,100)`), then ONE
 /// gore 734 at `Center + (-40, -height/2)` — scale defaults to 1f (the C#
-/// passes no `this.scale`). The `netMode == 1` early-return (`:85685`)
-/// drops in SP; the `Next(4)+4` blue-slime spawn loop (`:85689-85702`) is
+/// passes no `this.scale`). The `netMode == 1` early-return (`:86817`)
+/// drops in SP; the `Next(4)+4` blue-slime spawn loop (`:86821-86834`) is
 /// the roster seam — `world_sim::npcs::apply_hit_effect_outcome_d` draws
 /// it and appends the slimes, returned as `king_slime_spawns`.
 fn king_slime_death(
@@ -226,7 +226,7 @@ fn king_slime_death(
     hit_direction: f32,
     outcome: &mut HitEffectOutcomeD,
 ) {
-    // `:85680-85683` — the 200x tinted dust-4 burst.
+    // `:86812-86815` — the 200x tinted dust-4 burst.
     death_dust_loop(
         npc,
         dust,
@@ -240,12 +240,12 @@ fn king_slime_death(
         Color::new(0, 80, 255, 100),
         1.0,
     );
-    // `:85684` — the crown gore at Center + (-40, -height/2), scale 1f.
+    // `:86816` — the crown gore at Center + (-40, -height/2), scale 1f.
     let (_, h) = npc.size();
     let pos = center(npc) + Vec2::new(-40.0, -half_i(h));
     let vel = Vec2::new(npc.vx, npc.vy);
     gore.new_gore(rng, world, pos, vel, 734, 1.0);
-    // `:85689-85702` — the blue-slime spawn seam (the consumer runs it).
+    // `:86821-86834` — the blue-slime spawn seam (the consumer runs it).
     outcome.king_slime_spawns = Some((npc.x, npc.y));
 }
 
@@ -262,7 +262,7 @@ fn tortoise_death(
     world: &World,
     hit_direction: f32,
 ) {
-    // `:85714-85717` — the 15x dust-5 burst.
+    // `:86848-86850` — the 15x dust-5 burst.
     death_dust_loop(
         npc,
         dust,
@@ -356,11 +356,12 @@ fn crawdad_death(
     gore.new_gore(rng, world, pos, vel, 735 + num454, 1.0); // :85758
 }
 
-/// The 496/497 Giant Shelly death (`NPC.cs:85760-85777`, site 12): the
-/// 15x dust-5 burst, then ONE gore `739 + (type - 496)`. NOTE the C# hit
-/// half here has NO `return` (`:85762-85768` — the if/else shape, not the
-/// early-return shape); the dispatcher's `hp <= 0` gate covers the death
-/// half either way, the hit half stays g62's.
+/// The 496/497 Giant Shelly death (`1.4.6.2 NPC.cs:86894-86910`, site 12):
+/// 15x dust-5 burst (`2*hd, -2`, `:86904-86907`), then ONE gore
+/// `739 + (type - 496)` at position (`:86909`). The C# hit half
+/// (`life > 0`) is the early-return shape: dmg/lifeMax*30 dust-5 then
+/// `return;` (`NPC.cs:86902`); the dispatcher's `hp <= 0` gate covers the
+/// death half, the hit half stays g62's.
 fn shelly_death(
     npc: &Npc,
     npc_type: i32,
@@ -371,7 +372,7 @@ fn shelly_death(
     world: &World,
     hit_direction: f32,
 ) {
-    // `:85771-85774` — the 15x dust-5 burst.
+    // `:86904-86907` — the 15x dust-5 burst.
     death_dust_loop(
         npc,
         dust,
@@ -387,7 +388,7 @@ fn shelly_death(
     );
     let pos = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
-    gore.new_gore(rng, world, pos, vel, 739 + (npc_type - 496), 1.0); // :85775
+    gore.new_gore(rng, world, pos, vel, 739 + (npc_type - 496), 1.0); // :86909
 }
 
 /// The 498-506 Salamander death (`NPC.cs:85778-85796`, sites 13-15 per
@@ -2384,7 +2385,7 @@ fn zombie_arm_death(
     }
 }
 
-/// The 83/84/179 cursed weapon death (`NPC.cs:87141-87164`, sites
+/// The 83/84/179 cursed weapon death (`1.4.6.2 NPC.cs:88276-88303`, sites
 /// 362-364): the 20x dust-31 burst (velocity ×2, noGravity — the post
 /// writes on the returned slot), then THREE gore-61 spawns at
 /// `(pos.X, pos.Y + height/2 - 10)` with the NewGore kicks, then the post
@@ -2404,7 +2405,7 @@ fn cursed_weapon_death(
     world: &World,
     _hit_direction: f32,
 ) {
-    // `:87152-87157` — the 20x dust-31 burst: speed (0,0), alpha 0,
+    // `:88287-88293` — the 20x dust-31 burst: speed (0,0), alpha 0,
     // scale 1.5, then velocity ×2 + noGravity on the returned slot.
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
@@ -2429,7 +2430,7 @@ fn cursed_weapon_death(
             d.no_gravity = true;
         }
     }
-    // `:87158-87163` (1.4.6.2 `:88294-88302`) — the three gore-61 sparks.
+    // `:88294-88302` — the three gore-61 sparks.
     // C# order: per gore the Next(-2,3) X/Y velocity arguments are drawn
     // immediately before Gore.NewGore (which pays its own two kicks), then
     // the post `velocity *= 0.5` (the g59 dust arm owns the 20x dust only).
@@ -2550,7 +2551,7 @@ fn brain_death(
     }
 }
 
-/// The 267 Creeper death (`NPC.cs:88398-88412`, site 384): the 20x
+/// The 267 Creeper death (`NPC.cs:88398-88413`, site 384): the 20x
 /// dust-5 burst, then ONE gore 402 at position, scale 1f.
 fn creeper_death(
     npc: &Npc,
@@ -6095,6 +6096,33 @@ pub fn hit_effect_d_with_party_hat(
     if npc.hp > 0 {
         return outcome;
     }
+    // `NPC.cs:85748-85763` — the standalone gold-critter death block
+    // (`NPCID.Sets.IsGoldCritter[type]`, NPCID.cs:4458): 20x
+    // `Dust.NewDust(position, width, height, Main.rand.Next(232, 234),
+    // 2 * hitDirection, -2f)`. It runs BEFORE the else-if chain, so the
+    // 627 GoldSeahorse still falls through to the critter arm's 10x
+    // dust-5 afterwards.
+    if crate::npc_ai_style66::is_gold_critter(npc_type) {
+        let pos = Vec2::new(npc.x, npc.y);
+        let (w, h) = npc.size();
+        for _ in 0..20 {
+            let t = rng.next_range(232, 234);
+            dust.new_dust(
+                rng,
+                dust_ctx,
+                world,
+                pos,
+                w as i32,
+                h as i32,
+                t,
+                2.0 * hit_direction,
+                -2.0,
+                0,
+                Color::default(),
+                1.0,
+            );
+        }
+    }
     // `:85670-85703` вЂ” the 50 King Slime arm (site 1).
     if npc_type == 50 {
         king_slime_death(npc, dust, dust_ctx, gore, rng, world, hit_direction, &mut outcome);
@@ -6831,56 +6859,56 @@ pub fn hit_effect_d_with_party_hat(
     else if (134..=136).contains(&npc_type) {
         destroyer_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:89324-89354` вЂ” the 347 Elf Copter arm (sites 787-792).
+    // `:90550-90585` вЂ” the 347 Elf Copter arm (sites 787-792).
     else if npc_type == 347 {
         elf_copter_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:89355-89395` вЂ” the 346 Santa-NK1 arm (sites 793-802).
+    // `:90586-90633` вЂ” the 346 Santa-NK1 arm (sites 793-802).
     else if npc_type == 346 {
         santa_nk1_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:89396-89431` вЂ” the 127 Skeletron Prime arm (sites 803-808).
+    // `:90634-90677` вЂ” the 127 Skeletron Prime arm (sites 803-808).
     else if npc_type == 127 {
         skeletron_prime_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:89433-89469` вЂ” the 128-131 Skeletron Prime limbs arm (sites 809-814).
+    // `:90678-90721` вЂ” the 128-131 Skeletron Prime limbs arm (sites 809-814).
     else if (128..=131).contains(&npc_type) {
         skeletron_prime_limb_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:89470-89502` вЂ” the 23 Meteor Head arm: NO gore sites (the 50x
+    // `:90722-90755` вЂ” the 23 Meteor Head arm: NO gore sites (the 50x
     // Next(2)-gated dust-25/6 census + the 50x dust-6 census are the dust
     // lanes'; recorded, not ported).
     // `:90756-90779` вЂ” the 24 Fire Imp arm (sites 815-819).
     else if npc_type == 24 {
         fire_imp_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:89526-89537` вЂ” the 25 Burning Sphere arm: NO gore sites (the
+    // `:90780-90793` вЂ” the 25 Burning Sphere arm: NO gore sites (the
     // ungated 20x paired dust-6 census + the Item10 cue are the dust/c13
     // lanes'; recorded, not ported).
-    // `:89538-89549` вЂ” the 33 Water Sphere arm: NO gore sites (the ungated
+    // `:90794-90807` вЂ” the 33 Water Sphere arm: NO gore sites (the ungated
     // 20x paired dust-172 census + the Item10 cue; recorded, not ported).
-    // `:89550-89606` вЂ” the 26/27/28/29/73/111 goblin family arm (sites
+    // `:90808-90864` вЂ” the 26/27/28/29/73/111 goblin family arm (sites
     // 820-825).
     else if matches!(npc_type, 26 | 27 | 28 | 29 | 73 | 111) {
         goblin_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:89607-89626` вЂ” the 471 Goblin Summoner arm (sites 826-830).
+    // `:90865-90884` вЂ” the 471 Goblin Summoner arm (sites 826-830).
     else if npc_type == 471 {
         goblin_summoner_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:89627-89653` вЂ” the 472 Shadowflame Apparition arm (sites 831-832).
+    // `:90885-90911` вЂ” the 472 Shadowflame Apparition arm (sites 831-832).
     else if npc_type == 472 {
         shadowflame_apparition_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:89654-89673` вЂ” the 480 Medusa arm (sites 833-837).
+    // `:90912-90931` вЂ” the 480 Medusa arm (sites 833-837).
     else if npc_type == 480 {
         medusa_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:89674-89689` вЂ” the 185 Snow Flinx arm (site 838).
+    // `:90932-90947` вЂ” the 185 Snow Flinx arm (site 838).
     else if npc_type == 185 {
         snow_flinx_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:89690-89701` вЂ” the 30/665 arm: NO gore sites (the ungated 20x
+    // `:90948-90961` вЂ” the 30/665 arm: NO gore sites (the ungated 20x
     // paired dust-27 census + the Item10 cue are the dust/c13 lanes';
     // recorded, not ported).
     // `:90962` вЂ” the 42/176/205/231-235 hornet/moth family arm
@@ -6888,19 +6916,19 @@ pub fn hit_effect_d_with_party_hat(
     else if matches!(npc_type, 42 | 176 | 205 | 231..=235) {
         hornet_family_death(npc, npc_type, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:89742-89758` вЂ” the 43/56 Man Eater/Snatcher arm (sites 843-844).
+    // `:91002-91018` вЂ” the 43/56 Man Eater/Snatcher arm (sites 843-844).
     else if npc_type == 43 || npc_type == 56 {
         man_eater_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:89759-89775` вЂ” the 175 Angry Trapper arm (sites 845-846).
+    // `:91019-91035` вЂ” the 175 Angry Trapper arm (sites 845-846).
     else if npc_type == 175 {
         angry_trapper_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:89776-89792` вЂ” the 48 Harpy arm (sites 847-848).
+    // `:91036-91052` вЂ” the 48 Harpy arm (sites 847-848).
     else if npc_type == 48 {
         harpy_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:89793-89810` вЂ” the 62/66 Demon/Voodoo Demon arm (sites 849-850).
+    // `:91053-91070` вЂ” the 62/66 Demon/Voodoo Demon arm (sites 849-850).
     else if npc_type == 62 || npc_type == 66 {
         demon_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
@@ -6982,7 +7010,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:85684` вЂ” the King Slime death spawns ONE gore 734 at
+    /// `NPC.cs:86802-86837` (gore 734 at :86816) вЂ” the King Slime death spawns ONE gore 734 at
     /// Center + (-40, -height/2), scale 1f (no this.scale argument), after
     /// the 200x tinted dust-4 burst; the blue-slime spawn seam is returned.
     #[test]
@@ -7011,7 +7039,7 @@ mod tests {
         assert_eq!(out.king_slime_spawns, Some((100.0, 100.0)));
     }
 
-    /// `NPC.cs:85680-85684` вЂ” the King Slime death's draw census: 200
+    /// `NPC.cs:86812-86816` вЂ” the King Slime death's draw census: 200
     /// tinted dust-4 (6 default-block draws each, no type-4 tweak) then
     /// ONE gore's two kicks (Y then X). The spawn seam draws NOTHING here
     /// (its count/per-spawn draws are the wiring wave's).
@@ -7032,7 +7060,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the king slime death mirrors the C# draws");
     }
 
-    /// `NPC.cs:85718-85721` вЂ” the Giant Tortoise death: 4 gores
+    /// `NPC.cs:86838-86856` вЂ” the Giant Tortoise death: 4 gores
     /// 177/178/179/179 at position, scale 1f, after the 15x dust-5 burst.
     #[test]
     fn w4_f5d_the_tortoise_death_spawns_the_four_gores() {
@@ -7054,7 +7082,7 @@ mod tests {
         assert_eq!(out.king_slime_spawns, None);
     }
 
-    /// `NPC.cs:85737-85740` вЂ” the Derpling death: 4 gores 234/235/236/236
+    /// `NPC.cs:86857-86875` вЂ” the Derpling death: 4 gores 234/235/236/236
     /// at position, scale 1f.
     #[test]
     fn w4_f5d_the_derpling_death_spawns_the_four_gores() {
@@ -7071,7 +7099,7 @@ mod tests {
         assert!(!gore.slot(4).active, "exactly four gores");
     }
 
-    /// `NPC.cs:85714-85721`/`:85733-85740` вЂ” both 15-dust deaths draw the
+    /// `NPC.cs:86848-86855`/`:86867-86874` вЂ” both 15-dust deaths draw the
     /// 15x6 dust census then only the 4 gores' two kicks each; the twin
     /// replay pins the stream.
     #[test]
@@ -7096,7 +7124,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:85706-85712` вЂ” the hit (`life > 0`) half is g62's lane: the
+    /// `NPC.cs:86840-86847` вЂ” the hit (`life > 0`) half is g62's lane: the
     /// dispatcher draws NOTHING and spawns NOTHING on a living NPC.
     #[test]
     fn w4_f5d_the_hit_halves_stay_g62s() {
@@ -7112,7 +7140,7 @@ mod tests {
         assert_eq!(rng.peek(), UnifiedRandom::new(11).peek(), "no draws on the hit half");
     }
 
-    /// `NPC.cs:85757-85758` вЂ” both Crawdad variants: the per-variant pair
+    /// `NPC.cs:86891-86892` вЂ” both Crawdad variants: the per-variant pair
     /// with the HIGHER type first (494в†’736/735, 495в†’738/737).
     #[test]
     fn w4_f5d_the_crawdad_deaths_pick_the_variant_pair() {
@@ -7129,7 +7157,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:85775` вЂ” both Shelly variants: ONE gore 739/740.
+    /// `NPC.cs:86909` вЂ” both Shelly variants: ONE gore 739/740.
     #[test]
     fn w4_f5d_the_shelly_deaths_spawn_one_gore() {
         let w = air();
@@ -7144,7 +7172,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:85793-85795` вЂ” the Salamander triple: 750+n at position,
+    /// `NPC.cs:86926-86928` вЂ” the Salamander triple: 750+n at position,
     /// 741+n at +16 Y, 759+n at +18 Y (n = type - 498); the 498 and 506
     /// ends pinned.
     #[test]
@@ -7165,9 +7193,9 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:85742-85796` вЂ” the crawdad/shelly/salamander deaths all draw
+    /// `NPC.cs:86876-86929` вЂ” the crawdad/shelly/salamander deaths all draw
     /// the 15x6 dust census then only their gores' two kicks each; the twin
-    /// replay pins the stream (the named-argument :85775 draws no arm-level
+    /// replay pins the stream (the named-argument :86909 draws no arm-level
     /// randoms вЂ” Type is arithmetic, Position/Velocity are data).
     #[test]
     fn w4_f5d_the_underground_deaths_mirror_the_csharp_draws() {

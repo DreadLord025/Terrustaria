@@ -2626,18 +2626,15 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "NPC_278",
         "NPC_279",
         "NPC_280",
-        // W4-d40 sheets phase — the 35 packed kinds of the 421-490 band
+        // W4-d40 sheets phase — the 421-490 band's packed kinds
         // (`render/entities.rs`'s D40_SHEETS). The wave's other 20 sheets
         // (440/449/450/451/452/453/460/461/466/467/468/473/474/475/476/
-        // 477/479/480/481/483) stay DEFERRED: the id-order greedy over the
-        // real .xnb dims (tools/_d40_pass2.js, the c4 LZX harness) packs
-        // these 36 at 8185 px main / 8186 px boot-font — 7/6 px under the
-        // 8192 strict-GPU bound; every skipped sheet would overflow. The
-        // in-flight sibling branches' pushed additions already overflow
-        // the bound on their own (union 9361 px, +1169; the padded AREA
-        // alone 8835 px > 8192 — a second atlas page is mandatory, the d35
-        // ATLAS-REPACK plan docs/research/113). The atlas-repack wave owns
-        // that reconciliation; these 36 join its input list.
+        // 477/479/480/481/483) now all ride the multi-page atlas: the 14
+        // bestiary-gap rows further down pack 453/460/461/466/467/468/473/
+        // 474/475/477/479/480/481/483, and the six still missing
+        // (440/449/450/451/452/476) ride the AUDIT 4 block below (the
+        // multi-page atlas lifts the old 8192-px bound, so the d35
+        // ATLAS-REPACK deferral no longer applies).
         "NPC_430",
         "NPC_431",
         "NPC_432",
@@ -2762,6 +2759,31 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "NPC_485",
         "NPC_486",
         "NPC_487",
+        // AUDIT 4 c3807 — the remaining retail `Images/NPC_<id>` sheets the
+        // multi-page atlas now admits (C# `AssetInitializer.cs:430-433` loads
+        // every `Images/NPC_<id>`): 440 the Cultist Boss Clone, 449-452 the
+        // Bone Throwing Skeletons, 476 the Jungle Mimic, 88-92 the Wyvern
+        // segments, 579/591/593/622/623 the folded draw sheets, plus the
+        // vanilla placeholder slots 76/146/547 (NPCID.None2/None3/DD2AttackerTest).
+        "NPC_76",
+        "NPC_88",
+        "NPC_89",
+        "NPC_90",
+        "NPC_91",
+        "NPC_92",
+        "NPC_146",
+        "NPC_440",
+        "NPC_449",
+        "NPC_450",
+        "NPC_451",
+        "NPC_452",
+        "NPC_476",
+        "NPC_547",
+        "NPC_579",
+        "NPC_591",
+        "NPC_593",
+        "NPC_622",
+        "NPC_623",
     // W4-d23 — the man-eater / spit-flare / aiStyle-14 flyer families'
     // own draw sheets (the already-packed siblings ride d34/d37/d40's
     // rows above).
@@ -2792,7 +2814,8 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // left/right arm chains, 7 rows) — J4-1/J4-3.
         "Extra_188",
         // fix15 H35 — the Empress's wing/aura strips the DrawNPCDirect_HallowBoss
-        // arm draws (`Main.cs:26477`/`:26578`/`:26624`): Extra_159 (11-frame
+        // arm draws (`Main.cs:27083-27251`: Extra[159]/[158]/[160]/[157] at
+        // `:27089-27094`, Extra[187] at `:27192`/`:27239`): Extra_159 (11-frame
         // 195x1221 wings) and Extra_187 (8-frame 178x1488 phase-2 wings). The
         // multi-page atlas packs both without the old 8192 headroom squeeze.
         "Extra_159",
@@ -3230,8 +3253,12 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
         }
     }
     // `TextureAssets.Extra[73]`/`[278]` — the Moon Lord legs and the legs-60
-    // second sprite (`PlayerDrawLayers.cs:1504`/`:1549`).
-    for name in ["Extra_73", "Extra_278"] {
+    // second sprite (`PlayerDrawLayers.cs:1504`/`:1549`), plus the Floating
+    // Tube `Extra[105]` and body-71 `Extra[277]`/`Extra[275]` companions
+    // (`:1273`, `:1355`, `:3754`).
+    for name in [
+        "Extra_73", "Extra_278", "Extra_105", "Extra_277", "Extra_275",
+    ] {
         if let Ok(img) = load_png(dir, name, SheetLayout::Raw) {
             images.push(img);
         }
@@ -3331,13 +3358,10 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
     // W4-d122: the coin spin sheets (`TextureAssets.Coin[0..3]`,
     // `Images/Coin_0..3`, `AssetInitializer.cs:674`) — the savings draw's
     // `CoinSlot.DrawItemCoin` source (`CoinSlot.cs:254-258`), one 8-frame
-    // vertical strip per denomination. A missing file falls back to the
-    // static `Item_71..74` icon (`coin_anim_uv`).
-    for i in 0..4 {
-        if let Ok(img) = load_png(dir, &format!("Coin_{i}"), SheetLayout::Raw) {
-            images.push(img);
-        }
-    }
+    // vertical strip per denomination. They already ride
+    // `STATIC_SHEET_NAMES` (the `Coin_0`..`Coin_3` rows, packed by the static
+    // loop above), so there is no second decode here; a missing file falls
+    // back to the static `Item_71..74` icon (`coin_anim_uv`).
     // The buff icons (`TextureAssets.Buff[type]`, `Images/Buff_<id>`): the
     // `Main.DrawBuffIcon` source (`Main.cs:43310`). Enumerated like the
     // items — a missing file just leaves that id's icon unpicked.
@@ -3937,6 +3961,7 @@ const GLOW_SHEET_NAMES: &[&str] = &[
     "Glow_253", // Everscream 344 (Main.cs:26243)
     "Glow_254", // SantaNK1 346 (:26250)
     "Glow_255", // HeadlessHorseman 315 (:26260)
+    "Glow_257", // JackOLantern projectile 312 (`Projectile.cs:4089` glowMask 257, `:4055`)
     "Glow_318", // glow bobber 987 (Projectile.cs:9432) + item 5140
     "Glow_319", // 988 / 5141
     "Glow_320", // 989 / 5142
@@ -4717,10 +4742,19 @@ pub struct Lookups {
     /// `Images/UI/Cursor_11` (`TextureAssets.Cursors[11]`): the thick-cursor
     /// border ring (`Main.DrawThickCursor`, `Main.cs:48087,48129`).
     pub cursor_thick: Option<tr_render::SheetRect>,
+    /// `Images/UI/Cursor_12` (`TextureAssets.Cursors[12]`): the smart-cursor
+    /// thick border ring (`num = 11 + smart.ToInt()`, `Main.cs:49425-49426`).
+    pub cursor_thick_smart: Option<tr_render::SheetRect>,
     /// `Images/UI/Cursor_15` (`TextureAssets.Cursors[15]`): the gamepad
     /// link-point cursor (`Main.DrawCursor`, `Main.cs:48039-48041`) and the
     /// gamepad `DrawThickCursor` ring (`:48111-48129`).
     pub cursor_gamepad: Option<tr_render::SheetRect>,
+    /// `Images/UI/Cursor_13` (`TextureAssets.Cursors[13]`): the gamepad
+    /// smart-select ring (`Main.cs:49371-49373`, `:49454`).
+    pub cursor_gamepad_smart: Option<tr_render::SheetRect>,
+    /// `Images/UI/Cursor_17` (`TextureAssets.Cursors[17]`): the gamepad
+    /// smart-select pointer (`Main.cs:49364-49366`).
+    pub cursor_gamepad_smart_select: Option<tr_render::SheetRect>,
     /// `Images/Mana`: the mana stars (`ClassicPlayerResourcesDisplaySet.DrawMana`).
     pub ui_mana: Option<tr_render::SheetRect>,
     /// `Inventory_Back13`: the tooltip panel 9-slice (`Utils.DrawInvBG`).
@@ -5438,7 +5472,10 @@ impl Lookups {
             wire_ui: std::array::from_fn(|i| atlas.sheet(&format!("UI/Wires_{i}")).copied()),
             builder_acc: atlas.sheet("UI/BuilderIcons").copied(),
             cursor_thick: atlas.sheet("UI/Cursor_11").copied(),
+            cursor_thick_smart: atlas.sheet("UI/Cursor_12").copied(),
             cursor_gamepad: atlas.sheet("UI/Cursor_15").copied(),
+            cursor_gamepad_smart: atlas.sheet("UI/Cursor_13").copied(),
+            cursor_gamepad_smart_select: atlas.sheet("UI/Cursor_17").copied(),
             ui_mana: atlas.sheet("Mana").copied(),
             ui_inv_bg13: atlas.sheet("Inventory_Back13").copied(),
             one_drop_logo: atlas.sheet("OneDropLogo").copied(),

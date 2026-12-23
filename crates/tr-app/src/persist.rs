@@ -362,7 +362,9 @@ fn write_vault_favorites(
     // is rotated over the `.bak` — a damaged live file must not clobber the
     // good previous generation.
     if parse_vault_favorites(path).is_some() {
-        let _ = std::fs::copy(path, path.with_extension("trvault.bak"));
+        // c12862: propagate a failed backup copy (the C# `FileUtilities.Copy`
+        // rethrows) instead of silently saving with no previous generation.
+        std::fs::copy(path, path.with_extension("trvault.bak"))?;
     }
     let tmp = path.with_extension("trvault.tmp");
     std::fs::write(&tmp, s)?;
@@ -741,20 +743,83 @@ fn write_player_state(
     // (`:56598-56604`); the vault favorites writer above uses the same
     // tmp+rename shape, so a torn write never truncates the only copy.
     if file.exists() {
-        let _ = std::fs::copy(file, file.with_extension("trplayer.bak"));
+        // c12862: a failed backup copy aborts the save (`FileUtilities.Copy`
+        // rethrows and aborts `InternalSavePlayerFile`, `Player.cs:55453-55456`)
+        // instead of silently replacing the live file with no `.bak`.
+        std::fs::copy(file, file.with_extension("trplayer.bak"))?;
     }
     let tmp = file.with_extension("trplayer.tmp");
     std::fs::write(&tmp, s)?;
     std::fs::rename(&tmp, file)
 }
 
+/// c12861/c12863-c12868 (`Player.GetFileData`, `Player.cs:56595-56606`): a
+/// live `.trplayer` that is missing, unreadable, truncated or malformed is
+/// not silently dropped while the previous generation `<file>.trplayer.bak`
+/// (rotated by `write_player_state`, c1224) is valid. Mirrors the C#
+/// recovery — promote the `.bak` over the failed live file
+/// (`FileUtilities.Move`, `FileUtilities.cs:75-86`) and retry the parse.
+/// A recognised NEWER version is the C# `StatusID.LaterVersion` (a valid
+/// load status: the `.bak` is NOT promoted over it, and the writer refuses
+/// to overwrite it too).
+fn read_player_state_recovered(file: &Path) -> Option<SavedPlayer> {
+    // A recognised newer version is not damage: never promote `.bak` over it.
+    if matches!(existing_sidecar_version(file), Ok(Some(v)) if v > SIDECAR_VERSION) {
+        return read_player_state(file);
+    }
+    // A truncated live file that still parses its header/position (missing
+    // the mandatory lines for its version) is damage, not an empty save.
+    if sidecar_has_mandatory_lines(file) {
+        if let Some(saved) = read_player_state(file) {
+            return Some(saved);
+        }
+    }
+    let bak = file.with_extension("trplayer.bak");
+    let saved = read_player_state(&bak)?;
+    // `FileUtilities.Move` deletes the destination and moves `.bak` into
+    // place; a failed rename falls back to a copy so the next save cannot
+    // rotate the damaged live file over the good generation.
+    let _ = std::fs::remove_file(file);
+    if std::fs::rename(&bak, file).is_err() && std::fs::copy(&bak, file).is_ok() {
+        let _ = std::fs::remove_file(&bak);
+    }
+    Some(saved)
+}
+
+/// c12861: every version's writer emits the header, the position line, the
+/// inventory line and the coin line, then the armor line (v4+), the kills
+/// line (v5+) and the dye line (v6+) (`write_player_state`); a file that
+/// ends before them is truncated and must fail the load (and fall back to
+/// the `.bak`) rather than load with `unwrap_or` defaults.
+fn sidecar_has_mandatory_lines(file: &Path) -> bool {
+    let Ok(s) = std::fs::read_to_string(file) else {
+        return false;
+    };
+    let mut lines = s.lines();
+    let Some(header) = lines.next() else {
+        return false;
+    };
+    let header = header.trim();
+    let version = match header.split_once(' ') {
+        Some((magic, v)) if magic == "TRPLAYER" => v.trim(),
+        _ => header,
+    };
+    let required = match version {
+        "1" | "2" | "3" => 4,
+        "4" => 5,
+        "5" => 6,
+        _ => 7,
+    };
+    1 + lines.count() >= required
+}
+
 pub fn load(world: &Path) -> Option<SavedPlayer> {
-    read_player_state(&player_path(world))
+    read_player_state_recovered(&player_path(world))
 }
 
 /// Character-scoped half of [`load`] (see [`player_path_for_player`]).
 pub fn load_for_player(world: &Path, player_path: &Path) -> Option<SavedPlayer> {
-    read_player_state(&player_path_for_player(world, player_path))
+    read_player_state_recovered(&player_path_for_player(world, player_path))
 }
 
 fn read_player_state(file: &Path) -> Option<SavedPlayer> {
@@ -3223,6 +3288,43 @@ mod tests {
         assert_eq!(
             s.loadouts[0].armor[11].kind, 90,
             "the social-row copy is NOT deduplicated"
+        );
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// c12861/c12863-c12868 (`Player.cs:56598-56604`): a corrupt/truncated
+    /// live `.trplayer` promotes the previous `.trplayer.bak` generation
+    /// (the writer rotates it, c1224) instead of loading empty defaults; a
+    /// recognised newer version is `StatusID.LaterVersion` and keeps its
+    /// file (no `.bak` promotion).
+    #[test]
+    fn c12868_a_corrupt_live_sidecar_promotes_the_bak_generation() {
+        let world = World::new("t".into(), 32, 32);
+        let mut p = Player::spawn(&world);
+        p.x = 42.0;
+        let dir = crate::test_world_helpers::test_scratch("persist-bak-promote");
+        let path = dir.join("tr-persist-bak-promote.trwld");
+        let live = player_path(&path);
+        let bak = live.with_extension("trplayer.bak");
+        save(&path, &p, [(0, 0); 50], 0, [0; 3], &[0; 10], &[], 0).unwrap();
+        p.x = 99.0;
+        save(&path, &p, [(0, 0); 50], 0, [0; 3], &[0; 10], &[], 0).unwrap();
+        assert!(bak.exists(), "the previous generation is kept as .bak");
+        // Truncated live file (header only): the .bak (x = 42.0) is promoted.
+        std::fs::write(&live, "TRPLAYER 12\n").unwrap();
+        assert_eq!(load(&path).expect("the .bak generation is recovered").x, 42.0);
+        assert!(
+            live.exists(),
+            "the .bak is promoted onto the live path (`FileUtilities.Move`)"
+        );
+        assert_eq!(load(&path).expect("promoted live sidecar").x, 42.0);
+        // A newer version is not damaged — no .bak promotion over it.
+        std::fs::write(&live, "TRPLAYER 99\n1.0 2.0 100\n").unwrap();
+        assert!(load(&path).is_none(), "a newer version is not replaced");
+        assert_eq!(
+            std::fs::read_to_string(&live).unwrap(),
+            "TRPLAYER 99\n1.0 2.0 100\n",
+            "the newer file survives"
         );
         crate::test_world_helpers::remove_scratch(&dir);
     }

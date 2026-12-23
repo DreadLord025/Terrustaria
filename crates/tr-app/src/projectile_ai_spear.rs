@@ -697,7 +697,7 @@ pub(crate) fn lance_channel_hold(p: &Projectile, owner: &SpearOwner) -> bool {
 // arms keep them from sitting inert in the dispatch's `_ => {}`.
 // ---------------------------------------------------------------------------
 
-/// `AI()`'s aiStyle-30 default arm (`Projectile.cs:26775-26784`) — the
+/// `AI()`'s aiStyle-30 default arm (`Projectile.cs:27088-27097`) — the
 /// MushroomSpear's spore (131): `velocity *= 0.8`, `rotation += 0.2`,
 /// `alpha += 4`, kill at `alpha >= 255`. The 907/335 type arms are other
 /// kinds (unrowed here). RNG-free.
@@ -1093,6 +1093,7 @@ mod tests {
             player_pos: anchor - Vec2::new(10.0, 21.0),
             player_w: 20.0,
             player_h: 42.0,
+            local_owner: 0,
         }
     }
 
@@ -1392,7 +1393,7 @@ mod tests {
         assert_eq!(shots[0].damage, 15, "30 * 0.5");
     }
 
-    /// The MushroomSpear spore cadence (`:45891-45895`): localAI[0] in
+    /// The MushroomSpear spore cadence (`:46713-46719`): localAI[0] in
     /// {0,4,8,...} spawns 131 at damage/3.
     #[test]
     fn the_mushroom_spear_spores_on_the_cadence() {
@@ -1425,7 +1426,7 @@ mod tests {
         assert_eq!(p.vel, Vec2::new(3.2, 0.0), "velocity * 0.8");
     }
 
-    /// The 344 snowflake's sibling push (`:57090-57113`): a neighbour to the
+    /// The 344 snowflake's sibling push (`:58048-58078`): a neighbour to the
     /// right pushes left (negative X).
     #[test]
     fn the_snowflake_pushes_away_from_siblings() {
@@ -1586,5 +1587,40 @@ mod tests {
         );
         assert!(orphan.slots()[oslot].active, "orphan slot holds");
         assert_eq!(orphan.slots()[oslot].ai[0], 0.0, "no owner snapshot → arm skipped");
+    }
+
+    /// c18560/c18566 — `Main.myPlayer` is the local slot, not literal 0: the
+    /// spear sub-shots (`Projectile.cs:46714`) and the 343 flake (`:29252`)
+    /// gate on `owner == local_owner`.
+    #[test]
+    fn the_spear_subshots_and_flake_gate_on_local_owner() {
+        let w = tr_core::World::new("t".into(), 64, 64);
+        let mut o = owner_at(Vec2::new(200.0, 200.0), 40, 40);
+        o.local_owner = 2;
+        // MushroomSpear 130 owned by the local slot 2 → 131 spawns.
+        let mut p = spear(130, Vec2::new(5.5, 0.0));
+        p.owner = 2;
+        let mut rng = RecordRng::default();
+        let shots = ai_spears(&mut p, &w, &o, &mut rng);
+        assert_eq!(shots.len(), 1, "owner == local_owner spawns the 131");
+        assert_eq!(shots[0].kind, 131);
+        // Owned by slot 0 (a remote player here) → gated out.
+        let mut p0 = spear(130, Vec2::new(5.5, 0.0));
+        p0.owner = 0;
+        let shots = ai_spears(&mut p0, &w, &o, &mut rng);
+        assert!(shots.is_empty(), "slot 0 is not Main.myPlayer");
+        // 343 flake: owner == local_owner draws Next(7) and counts.
+        let mut f = spear(343, Vec2::new(1.0, 0.0));
+        f.owner = 2;
+        let mut frng = ScriptedRng::new(&[1, 0]);
+        let shots = ai_north_pole_flake(&mut f, &mut frng, 2);
+        assert!(shots.is_empty(), "tick 1 of cadence 9");
+        assert_eq!(frng.draws, vec!["range(0,7)".to_string()]);
+        // Owner 0 with local_owner 2: no draw and no spawn.
+        let mut f0 = spear(343, Vec2::new(1.0, 0.0));
+        let mut frng0 = ScriptedRng::new(&[]);
+        let shots = ai_north_pole_flake(&mut f0, &mut frng0, 2);
+        assert!(shots.is_empty());
+        assert!(frng0.draws.is_empty(), "not the local owner → no Next(7)");
     }
 }

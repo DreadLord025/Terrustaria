@@ -55,6 +55,9 @@ pub(crate) struct CaptureWorld<'a> {
     pub style: &'a LightStyle,
     pub entity_lights: &'a crate::entity_lights::EntityLights,
     pub anim_time: f32,
+    /// `Main.timeForVisualEffects` (`Main.cs:1280`, `:17437-17440`): the
+    /// per-accepted-Update tick counter (`App::time_for_visuals`).
+    pub time_for_visuals: f64,
     /// `Main.GameZoomTarget` — the LIVE game zoom clamp. The chunk itself
     /// renders at zoom 1, but `DrawCapture`'s
     /// `DrawUnderworldBackground(Main.GameZoomTarget)` (`Main.cs:56840`) feeds
@@ -826,6 +829,9 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                     light: &*self.cw.light,
                     style: self.cw.style,
                     anim_time: self.cw.anim_time,
+                    // The capture clock is pinned to the 1/60 s fixed step
+                    // (`frame.rs` frame_head), so anim_time*60 is the tick.
+                    item_anim_ticks: (self.cw.anim_time * 60.0) as u32,
                     camera,
                     zoom: 1.0,
                     screen,
@@ -872,6 +878,18 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 view,
             );
             renderer.render_world_only(gpu, &fb, camera.to_array(), 1.0, self.cw.anim_time, None);
+        }
+        // `Main.cs:58647` — `DrawCachedProjs(DrawCacheProjsOverWiresUI)`: the
+        // layer-5 projectiles (the 651 kite) draw after the foreground liquid
+        // composite (`:58635-58640`) and the `DrawWires` overlay
+        // (`:58641-58644`), before the map overlay / lens flare. The bucket is
+        // `CaptureProjDraws`' layer 5 (`CacheProjDraws` `:39208-39210`).
+        if capture_entities {
+            if let Some(ents) = self.entities.as_mut() {
+                crate::app::capture_entities::draw_capture_proj_layer(
+                    gpu, renderer, &mut self.cw, ents, camera, &fb, 5,
+                );
+            }
         }
         // `Main.cs:58663-58672` — the `captureBackground &&
         // settings.CameraSpaceEffects` lens-flare tail: after `DrawWires`
@@ -1599,8 +1617,11 @@ fn draw_sun_and_moon_capture(
                 [body.x, body.y], size, tex.uv, to_f(color2), body.rotation,
             );
             // `HorizonRenderer.DrawSun` (`Main.cs:64662`,
-            // `NextHorizonRenderer.cs:168-181`): five flare quads at the sun
+            // `NextHorizonRenderer.cs:171-184`): five flare quads at the sun
             // position, additive (`alpha 0`) and scaled by the celestial power.
+            // The flare visibility reads the LIVE
+            // `Main.SmoothedMushroomLightInfluence` (`NextHorizonRenderer.cs:208`),
+            // not the capture biome's `tempMushroomInfluence` (`:64629`).
             let (mut sunset, mut sunrise) = horizon_visibilities(
                 clock_time, true, atmo, cloud_alpha, live_mushroom_influence, eclipse,
             );

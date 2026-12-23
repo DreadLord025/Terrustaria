@@ -567,7 +567,21 @@ pub(crate) fn fairy_weapon_tick(
 /// slope/velocity change, `:17912-17915`) gates the `if (flag)` chain whose
 /// 931/1039 arm reflects the blocked axes (`:18609-18619`). `UpdatePosition`
 /// then adds the resolved velocity (`:20445`).
-pub(crate) fn fairy_weapon_bounce(p: &mut Projectile, world: &tr_core::World) {
+/// `HandleMovement`'s generic `if (flag)` chain also runs before the
+/// 931/1039 arm: the type-484 cut (`:17926-17963`), the unconditional
+/// `Main.rand.Next(3)` draw (`:17964`) and the CrackedBricks cut on 0
+/// (`:17964-18001`). The sweep's per-step `Collision.SwitchTiles(..., 4)`
+/// (`:17803-17806`) and the post-integration tail one (`:19879-19884`) park
+/// objType-4 requests on `wants_boulder_switches` (the tombstone/kite
+/// precedent; 931/1039 have no `ForcePlateDetection` entry, `ProjectileID.cs:297`).
+pub(crate) fn fairy_weapon_bounce(
+    p: &mut Projectile,
+    world: &mut tr_core::World,
+    local_owner: u8,
+    rng: &mut dyn DropRng,
+) {
+    let old_pos = p.pos;
+    let flag4 = false; // `ForcePlateDetection[931/1039]` is null (`ProjectileID.cs:297`)
     let last = p.vel;
     let mut position = p.pos;
     let mut velocity = p.vel;
@@ -576,6 +590,7 @@ pub(crate) fn fairy_weapon_bounce(p: &mut Projectile, world: &tr_core::World) {
     let w = 4.0f32;
     let h = 4.0f32;
     let mut flag = false;
+    let mut hoik_ran = false; // the C# `flag2` (`:17802`)
     let num2 = 4.0f32;
     if velocity.length() > num2 {
         // `:17728-17735` — the full-velocity probe + the sweep direction.
@@ -603,6 +618,8 @@ pub(crate) fn fairy_weapon_bounce(p: &mut Projectile, world: &tr_core::World) {
             if steps > 300 {
                 break;
             }
+            // `:17748` — `vector9 = vector` (the step's pre-move box).
+            let vector9 = vector;
             let mut num6 = num3;
             if num6 > num4 {
                 num6 = num4;
@@ -644,6 +661,21 @@ pub(crate) fn fairy_weapon_bounce(p: &mut Projectile, world: &tr_core::World) {
             vector = new_vector;
             position = vector + offset;
             velocity = new_vel;
+            // `:17802-17806` — the step's SwitchTiles (objType 4) when the
+            // box moved and the owner is local; 931/1039 are not in
+            // ForcePlateDetection (`flag4` false). Parked for the drain.
+            hoik_ran = true;
+            if p.owner == local_owner && vector != vector9 && !flag4 {
+                p.wants_boulder_switches.push((
+                    vector.x,
+                    vector.y,
+                    vector9.x,
+                    vector9.y,
+                    w as i32,
+                    h as i32,
+                    4,
+                ));
+            }
             zero += velocity;
         }
         // `:17810-17818` — the accumulated velocity + the epsilon snap.
@@ -712,9 +744,23 @@ pub(crate) fn fairy_weapon_bounce(p: &mut Projectile, world: &tr_core::World) {
     if velocity != last {
         flag = true;
     }
-    // `:18609-18619` — the 931/1039 arm inside `if (flag)`: reflect each
-    // blocked axis at −1×last.
+    // `:17920-18001` — the `if (flag)` prelude: the type-484 cut first,
+    // then the unconditional `Main.rand.Next(3)` draw (the first `&&`
+    // operand) and the CrackedBricks cut on a 0 roll, BEFORE the 931/1039
+    // reflection below. `cut_tiles_in_flight_box` reads `p.pos + p.vel`, so
+    // sync them to the post-collision locals (`position`/`velocity`).
     if flag {
+        p.pos = position;
+        p.vel = velocity;
+        if p.friendly || p.hostile {
+            crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, false);
+        }
+        let cut_roll = rng.next_range(0, 3);
+        if cut_roll == 0 && (p.friendly || p.hostile) {
+            crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, true);
+        }
+        // `:18609-18619` — the 931/1039 arm inside `if (flag)`: reflect each
+        // blocked axis at −1×last.
         if velocity.x != last.x {
             velocity.x = last.x * -1.0;
         }
@@ -725,6 +771,21 @@ pub(crate) fn fairy_weapon_bounce(p: &mut Projectile, world: &tr_core::World) {
     // `UpdatePosition` (`:20445`) — the resolved velocity integrates.
     p.pos = position + velocity;
     p.vel = velocity;
+    // `:19879-19884` — the tail SwitchTiles (objType 4): `!flag2` (the sweep
+    // loop did not run), `!flag4`, local owner, `tileCollide | flag5`
+    // (flag5 false) and a moved box; box top-left `position + v25`.
+    if !hoik_ran && !flag4 && p.owner == local_owner && p.tile_collide && p.pos != old_pos {
+        let v25 = Vec2::new(p.w * 0.5 - 2.0, p.h * 0.5 - 2.0);
+        p.wants_boulder_switches.push((
+            p.pos.x + v25.x,
+            p.pos.y + v25.y,
+            old_pos.x + v25.x,
+            old_pos.y + v25.y,
+            w as i32,
+            h as i32,
+            4,
+        ));
+    }
 }
 
 /// `AI_179_FairyQueenLance` (`Projectile.cs:45829-45853`) — the ethereal
@@ -1407,13 +1468,15 @@ mod tests {
     #[test]
     fn w4_d18_the_bounce_reflects_the_blocked_axis() {
         // Open air: straight integrate (the 5.83 speed takes the sweep).
-        let w = open_world();
+        let mut w = open_world();
         let mut p = weapon(FAIRY_QUEEN_MAGIC_ITEM_SHOT);
         p.pos = Vec2::new(480.0, 320.0);
         p.vel = Vec2::new(5.0, -3.0);
-        fairy_weapon_bounce(&mut p, &w);
+        let mut rng = RecordRng::default();
+        fairy_weapon_bounce(&mut p, &mut w, 0, &mut rng);
         assert_eq!(p.pos, Vec2::new(485.0, 317.0));
         assert_eq!(p.vel, Vec2::new(5.0, -3.0));
+        assert!(rng.draws.is_empty(), "an unblocked move draws no Next(3)");
         // A solid tile to the right: the X axis reflects, Y keeps.
         // The 4×4 box is (491,333)-(495,337) — clear of tile (31,20)
         // = px (496..512, 320..336) — moving +5 the sweep resolves it to the
@@ -1427,18 +1490,69 @@ mod tests {
         let mut p2 = weapon(CONSTELLATION_STAR);
         p2.pos = Vec2::new(478.0, 320.0);
         p2.vel = Vec2::new(5.0, 0.0);
-        fairy_weapon_bounce(&mut p2, &w2);
+        let mut rng2 = RecordRng::default();
+        fairy_weapon_bounce(&mut p2, &mut w2, 0, &mut rng2);
         assert_eq!(p2.vel.x, -5.0, "the X reflection (`:18613`)");
         assert_eq!(p2.pos, Vec2::new(473.0, 320.0), "integrate the reflected velocity (`:20445`)");
+        assert_eq!(rng2.draws, vec!["range(0,3)"], "the blocked move draws Next(3) (`:17964`)");
+        assert!(p2.wants_boulder_switches.is_empty(), "foreign owner (255) parks no switch");
         // The short-velocity branch (`:17865`): |v| = 2 ≤ 4 runs one
         // TileCollision (resolved X 1.0 at the wall), reflects to −2 and
         // integrates from the pre-move position.
         let mut p3 = weapon(FAIRY_QUEEN_MAGIC_ITEM_SHOT);
         p3.pos = Vec2::new(478.0, 320.0);
         p3.vel = Vec2::new(2.0, 0.0);
-        fairy_weapon_bounce(&mut p3, &w2);
+        let mut rng3 = RecordRng::default();
+        fairy_weapon_bounce(&mut p3, &mut w2, 0, &mut rng3);
         assert_eq!(p3.vel.x, -2.0, "the short-velocity reflection");
         assert_eq!(p3.pos, Vec2::new(476.0, 320.0), "no post-reflect sweep overshoot");
+        assert_eq!(rng3.draws, vec!["range(0,3)"]);
+    }
+
+    /// The bounce's `if (flag)` prelude + SwitchTiles requests: the
+    /// unconditional `Next(3)` (`:17964`), the type-484 cut (`:17926-17963`),
+    /// the CrackedBricks cut on 0 (`:17964-18001`), and the tail objType-4
+    /// request for a local owner on the short branch (`:19879-19884`).
+    #[test]
+    fn w4_d18_the_bounce_cuts_tiles_and_parks_switch_requests() {
+        let mut w = open_world();
+        // Wall kind 1 at (31,20) blocks the short +2 move; the 484 and 481
+        // tiles sit in the `position + velocity` cut box, clear of the 4x4 box.
+        let i = w.index(31, 20);
+        w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        for (tx, ty, kind) in [(29, 21, 484u16), (29, 20, 481u16)] {
+            let i = w.index(tx, ty);
+            w.tiles[i] = tr_core::tile::Tile { kind, ..Default::default() };
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let mut p = weapon(FAIRY_QUEEN_MAGIC_ITEM_SHOT);
+        p.owner = 0;
+        p.friendly = true;
+        p.damage = 10;
+        p.pos = Vec2::new(478.0, 320.0);
+        p.vel = Vec2::new(2.0, 0.0);
+        let mut rng = RecordRng::default(); // Next(3) -> 0: cuts the cracked brick
+        fairy_weapon_bounce(&mut p, &mut w, 0, &mut rng);
+        assert_eq!(rng.draws, vec!["range(0,3)"], "the unconditional Next(3)");
+        assert!(!w.tile(29, 21).is_some_and(|t| t.active()), "the 484 tile is cut");
+        assert!(!w.tile(29, 20).is_some_and(|t| t.active()), "the cracked brick is cut on 0");
+        assert_eq!(
+            p.wants_boulder_switches,
+            vec![(489.0, 333.0, 491.0, 333.0, 4, 4, 4)],
+            "the tail SwitchTiles (objType 4, short branch)"
+        );
+        // The sweep branch parks one request per moved step instead.
+        let mut p2 = weapon(CONSTELLATION_STAR);
+        p2.owner = 0;
+        p2.friendly = true;
+        p2.damage = 10;
+        p2.pos = Vec2::new(480.0, 320.0);
+        p2.vel = Vec2::new(5.0, 0.0);
+        let mut rng2 = RecordRng::default();
+        fairy_weapon_bounce(&mut p2, &mut w, 0, &mut rng2);
+        assert_eq!(p2.wants_boulder_switches.len(), 2, "two sweep steps (4 + 1 px)");
+        assert_eq!(p2.wants_boulder_switches[0], (493.0, 333.0, 493.0, 333.0 + 0.0, 4, 4, 4).into());
     }
 
     /// F444 c1930 finding 3 — `Main.npc.IndexInRange` (`:46322`/`:46347`) is

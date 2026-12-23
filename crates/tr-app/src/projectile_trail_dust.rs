@@ -1163,7 +1163,6 @@ pub(crate) fn spectre_wrath_ring(
 /// the f64 literal π (3.1415927410125732) for the angle and the f32
 /// `Math.PI / num503` for the per-dust rotation. `center` is the bolt's
 /// Centre; the machine passes the live velocity.
-#[allow(dead_code)]
 pub(crate) fn sharknado_bolt_ring(
     p: &TrailSlot,
     rng: &mut dyn DropRng,

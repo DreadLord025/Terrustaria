@@ -3146,6 +3146,41 @@ fn sword_beam_burst(
     }
 }
 
+/// Live inline replay of [`sword_beam_burst`] on the machine's `DropRng`
+/// stream (`Projectile.cs:19829-19834`): called directly from `unholy_step`
+/// at the Sword Beam's bounce point (before the next projectile slot), the
+/// same 30 × (6 NewDust internals + the type-64 `Next(-10,6)` tweak +
+/// `Next(1,7)` speed kick) draw order as the pooled replay.
+pub(crate) fn sword_beam_burst_live(
+    rng: &mut dyn tr_core::loot::DropRng,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+    pos: Vec2,
+    w: i32,
+    h: i32,
+) {
+    for _ in 0..30 {
+        let idx = dust.new_dust(
+            &mut crate::projectile_trail_dust::DustDraw(rng),
+            ctx,
+            world,
+            pos,
+            w,
+            h,
+            64,
+            0.0,
+            0.0,
+            100,
+            Color::WHITE,
+            1.8,
+        );
+        let d = dust.slot_mut(idx);
+        d.no_gravity = true;
+        d.velocity *= rng.next_range(1, 7) as f32;
+    }
+}
+
 /// `Vector2.Reflect(vector, normal)` (XNA): `vector - 2 * Dot(vector, normal)
 /// * normal` — NO normalization (the C# passes the raw normal).
 fn reflect(v: Vec2, n: Vec2) -> Vec2 {

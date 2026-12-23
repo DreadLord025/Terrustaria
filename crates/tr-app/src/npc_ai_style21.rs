@@ -442,7 +442,8 @@ mod tests {
     fn the_ceiling_nudge_pins_the_up_velocity() {
         let mut w = air();
         put(&mut w, 10, 18, 1); // ceiling tile y 288..304
-        // Box top at 304 (wheel y 293), moving up at -6.
+        // Box top at 307 (wheel y 293, 40×40), moving up at -6: overshoots
+        // the ceiling bottom 304 and is nudged to 0.01.
         let mut n = wheel(143.0, 293.0);
         n.vy = -6.0;
         collision_move_blazing_wheel(&mut n, &w);

@@ -25,6 +25,7 @@ struct FilterParams {
     _pad1: f32,
     _pad2: f32,
     _pad3: f32,
+    tint: vec4<f32>,              // Main.ColorOfTheSkies (`FilterManager.cs:172/194`)
 };
 
 @group(0) @binding(0) var<uniform> params: FilterParams;
@@ -60,6 +61,33 @@ fn vs_main(@builtin(vertex_index) vi: u32) -> VsOut {
 // tint/noise subset (`post.rs::PassId`); unported passes resolve here.
 fn pass_passthrough(scene: vec4<f32>) -> vec4<f32> {
     return scene;
+}
+
+// Piecewise sRGB transfer, matching `sprite.wgsl` (S1-G-4): the scene sample is
+// linear and the sRGB target re-encodes the fragment on store, so the
+// gamma-space XNA multiply is done as encode -> multiply -> decode.
+fn srgb_decode(c: f32) -> f32 {
+    if (c <= 0.04045) {
+        return c / 12.92;
+    }
+    return pow((c + 0.055) / 1.055, 2.4);
+}
+
+fn srgb_encode(c: f32) -> f32 {
+    if (c <= 0.0031308) {
+        return c * 12.92;
+    }
+    return 1.055 * pow(c, 1.0 / 2.4) - 0.055;
+}
+
+// `Main.ColorOfTheSkies` (`FilterManager.cs:172` intermediate, `:194` final):
+// `SpriteBatch.Draw(t, Vector2.Zero, value, Main.ColorOfTheSkies)` multiplies
+// the whole screen by the sky colour in gamma space; the no-filter branch
+// (`:198`) draws `Color.White`, which is `tint = vec4(1)`.
+fn apply_sky_tint(c: vec3<f32>) -> vec3<f32> {
+    let gamma = vec3<f32>(srgb_encode(c.r), srgb_encode(c.g), srgb_encode(c.b));
+    let product = gamma * params.tint.rgb;
+    return vec3<f32>(srgb_decode(product.r), srgb_decode(product.g), srgb_decode(product.b));
 }
 
 // The world-pixel coordinate of the fragment: the view uv scaled to the
@@ -319,5 +347,5 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             result = pass_passthrough(scene);
         }
     }
-    return result;
+    return vec4<f32>(apply_sky_tint(result.rgb), result.a);
 }

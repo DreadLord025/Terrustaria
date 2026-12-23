@@ -393,11 +393,11 @@ pub fn draw(
             // projectile. An unresolvable anchor draws nothing (the C#
             // entity reference would be null — the port skips it).
             let resolved: Option<(f32, f32, f32, i32)> = match b.anchor_kind {
-                1 if b.anchor_index as u32 == local_id => {
+                1 if b.anchor_index == local_id => {
                     player.map(|p| (p.x, p.y, crate::player::WIDTH, p.facing))
                 }
                 1 => remote_players
-                    .get(&(b.anchor_index as u32))
+                    .get(&b.anchor_index)
                     .map(|p| (p.x, p.y, crate::player::WIDTH, p.facing)),
                 0 => npcs.get(b.anchor_index as usize).map(|n| {
                     let (w, _) = n.size();

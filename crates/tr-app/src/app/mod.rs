@@ -405,9 +405,10 @@ pub(crate) struct App {
     /// first visible index, scrolled ±5 per wheel notch / ±15 per arrow
     /// click, clamped to `0..=count-15` (`:43778-43785`).
     pub(crate) hair_start: i32,
-    /// `Main.hBar`/`sBar`/`lBar` (`Main.cs:43655-43657`, reset −1 at the
-    /// open): the HSL slider positions, −1 = "seed from the current colour
-    /// on the first draw" (`:44001-44007`).
+    /// `Main.hBar`/`sBar`/`lBar` (`Main.cs:2631-2637` statics: hBar/sBar −1,
+    /// lBar 1; all reset −1 at `OpenHairWindow`, `:44802-44804`): the HSL
+    /// slider positions, −1 = "seed from the current colour on the first draw"
+    /// (`:45150-45156`).
     pub(crate) hair_h_bar: f32,
     pub(crate) hair_s_bar: f32,
     pub(crate) hair_l_bar: f32,
@@ -6473,20 +6474,19 @@ impl App {
                         }
                     }
                     // W4-f44 SEAL — the played character's `.plr` owns the
-                    // PERMANENT half (research/132 §2c: "the `.plr` owns the
-                    // permanent max; the sidecar wins on hp"). The superset
-                    // restore above (g88) was written for a fresh session and
-                    // carries a fresh spawn's caps/unlocks; when a character
-                    // was loaded, re-apply the file's permanent state so the
-                    // stale sidecar values cannot overwrite it. The sidecar
-                    // still supplies the session hp, clamped to the `.plr`
-                    // max. The inventory/look halves are the `.plr`'s (the
+                    // whole character state (research/132 §2c: "the `.plr`
+                    // owns the permanent max; the sidecar wins on hp" is
+                    // superseded — `Player.Deserialize` restores statLife from
+                    // the `.plr`, `Player.cs:55943-55950`, and the C# has no
+                    // sidecar). Re-apply the file's state so the stale sidecar
+                    // values cannot overwrite it; the sidecar still supplies
+                    // only the fields absent from the `.plr` (position/session
+                    // bits). The inventory/look halves are the `.plr`'s (the
                     // hydration above), so the sidecar's session mirror no
                     // longer replaces them.
                     if let Some(file) = loaded_character.as_ref() {
                         p.hydrate_from_file(file);
                         apply_file_loadouts(p, file);
-                        p.hp = saved.hp.clamp(1, p.max_hp);
                     }
                 }
                 // `NPCKillsTracker.Load` — the bestiary kill pairs ride the
@@ -7249,7 +7249,11 @@ impl App {
                     .iter()
                     .map(|b| (b.credit_id.clone(), b.kills))
                     .collect();
-                let kills = if world_kills.is_empty() {
+                // A pre-v9 `.trwld` (or a fresh world, native_version 0) has no
+                // native v9 bestiary section: only then fall back to the
+                // `.trplayer` sidecar. A v9+ file's section is authoritative
+                // even when empty (C# `LoadBestiary` reads only the world).
+                let kills = if sections.native_version < 9 {
                     loaded_kills
                 } else {
                     world_kills
@@ -7296,6 +7300,17 @@ impl App {
                 last_saved,
                 crate::player_file::utc_now_binary(),
             );
+        }
+        // `Player.cs:37889-37894` (`Spawn(SpawningIntoWorld)`): single-player
+        // world entry with `unlockedBiomeTorches` registers a fresh
+        // `SetDefaults(664)` Torch God kill — `RegisterKill` increments
+        // "TorchGod" and `SetKillCountDirectly`'s new-key hook runs the 100%
+        // achievement check (`NPCKillsTracker.cs:23-50`).
+        if matches!(net_role, NetRole::Off)
+            && player.as_ref().is_some_and(|p| p.unlocked_biome_torches)
+        {
+            app_bestiary.kills.register_kill("TorchGod");
+            let _ = loaded_achievements.try_grant_bestiary_100(&app_bestiary);
         }
         // `Main.cs:6763-6765` (`WorldGen.Hooks.OnWorldLoad`): the
         // `AmbienceServer` ctor runs at world load and immediately calls
@@ -7419,15 +7434,17 @@ impl App {
             mouse_reforge: false,
             reforge_scale: 0.8, // `Main.cs:2129`
             // W4-f37 — the hair window's boot state: closed, the latches
-            // empty, the sliders at the −1 "seed on first draw" sentinel
-            // (`Main.cs:43655-43657`), the grid at 0.
+            // empty, the HSL sliders at their `Main.cs:2631-2637` static
+            // defaults (hBar/sBar −1 = "seed on first draw", lBar 1; the
+            // −1 seed sentinel for all three is `OpenHairWindow`,
+            // `Main.cs:44802-44804`), the grid at 0.
             hair_window: false,
             old_hair_style: 0,
             old_hair_color: [0, 0, 0],
             hair_start: 0,
             hair_h_bar: -1.0,
             hair_s_bar: -1.0,
-            hair_l_bar: -1.0,
+            hair_l_bar: 1.0,
             hair_buy_hover: false,
             hair_cancel_hover: false,
             hair_grab_slider: 0,
@@ -7483,16 +7500,35 @@ impl App {
                 // kit and the next save wrote the empty slots back over the
                 // character file (save-data loss).
                 if let Some(file) = loaded_character.as_ref() {
-                    for (slot, &(kind, prefix, _)) in
-                        equip.armor.iter_mut().zip(file.armor.iter())
+                    // c2318 — the `.plr`'s live armor/dye `favorited` bits
+                    // (`Player.cs:56032-56062` read, `:55535-55546` write) are
+                    // the loadout-share flags: they override the sidecar's v7
+                    // word for a file-backed session (`saveglue.rs` writes
+                    // them back from `equip_share_flags`).
+                    let mut file_share_flags = 0u32;
+                    for (i, (slot, &(kind, prefix, favorited))) in equip
+                        .armor
+                        .iter_mut()
+                        .zip(file.armor.iter())
+                        .enumerate()
                     {
                         *slot = plr_inventory_slot(kind, 1, prefix);
+                        if favorited {
+                            file_share_flags |= 1u32 << i;
+                        }
                     }
-                    for (slot, &(kind, prefix, _)) in
-                        equip.dye.iter_mut().zip(file.dye.iter())
+                    for (j, (slot, &(kind, prefix, favorited))) in equip
+                        .dye
+                        .iter_mut()
+                        .zip(file.dye.iter())
+                        .enumerate()
                     {
                         *slot = plr_inventory_slot(kind, 1, prefix);
+                        if favorited {
+                            file_share_flags |= 1u32 << (crate::inv::ARMOR + j);
+                        }
                     }
+                    loaded_share_flags = file_share_flags;
                     for (i, &(kind, prefix, dye_kind, dye_prefix)) in
                         file.misc.iter().enumerate()
                     {
@@ -7652,9 +7688,12 @@ impl App {
             bestiary: app_bestiary,
             last_research_version: 0,
             town_rooms,
-            shimmered_npcs: crate::town::ShimmeredTownNpcs::from_wld_indices(
-                &sections.data.npcs.shimmered,
-            ),
+            shimmered_npcs: crate::town::ShimmeredTownNpcs::from_wld_indices(if sections.from_wld {
+                &sections.data.npcs.shimmered
+            } else {
+                // v28: the native `.trwld` carries the block-A list itself.
+                &sections.native.shimmered
+            }),
             bestiary_open: crate::env::bestiary_open(),
             // `TR_BESTIARY=<n>` also selects entry n (1-based) for the
             // info-page screenshots; `0`/absent stays on the grid.
@@ -8175,7 +8214,9 @@ impl App {
             death_text: String::new(),
             respawn_skip_frames: 0,
             respawn_skip_available: false,
-            invasion_progress: -1,
+            // `Main.invasionProgress` static default 0 (`Main.cs:2033`; the
+            // load/SaveAndQuit path writes −1, `saveglue.rs`).
+            invasion_progress: 0,
             invasion_progress_max: 0,
             invasion_progress_icon: 0,
             invasion_progress_wave: 0,
@@ -8471,6 +8512,9 @@ pub(crate) fn is_native_trwld(path: &Path) -> bool {
 pub(crate) struct WorldSections {
     /// The native `.trwld`'s v7-v10 side records; empty for a `.wld`.
     pub native: save::WorldSide,
+    /// The native `.trwld` header format version (`save::parse_with_version`);
+    /// 0 for a `.wld` or a fresh world. Gates the pre-v9 sidecar fallbacks.
+    pub native_version: u32,
     pub data: wld::sections::SectionData,
     /// `WorldFile._versionNumber`; 0 for a `.trwld` (no version gates apply).
     pub version: i32,
@@ -8487,6 +8531,7 @@ impl Default for WorldSections {
     fn default() -> Self {
         Self {
             native: save::WorldSide::default(),
+            native_version: 0,
             data: wld::sections::SectionData::default(),
             version: 0,
             from_wld: false,
@@ -8598,11 +8643,12 @@ pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
     }
     let t0 = Instant::now();
     let (mut world, sections) = if is_native_trwld(world_path) {
-        let (world, native) = save::load(&world_path)?;
+        let (world, native, native_version) = save::load_with_version(&world_path)?;
         (
             world,
             WorldSections {
                 native,
+                native_version,
                 loaded: true,
                 ..WorldSections::default()
             },
@@ -12321,7 +12367,7 @@ mod f212_audit3_tests {
     fn reforge_ready_app() -> App {
         let mut app = flow_app(None, vec![], vec![]);
         app.coins = 100_000;
-        app.shop_npc = Some(0);
+        app.shop_npc = None;
         app.inventory_open = true;
         app.in_reforge_menu = true;
         app.reforge_slot = ItemSlot {

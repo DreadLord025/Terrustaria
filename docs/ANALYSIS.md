@@ -95374,3 +95374,31 @@ silently carried:
   those draws on a water-touch tick. Among the sound draws the relative order
   is preserved (research/94 §4); replaying the bodies needs the dust lane in
   the sound seam.
+
+## Item slot selection: unported arms (c2838, c2839, c2840, c2841)
+
+`Item.PickAnItemSlotToSpawnItemOn` (`Item.cs:41966-42027`) is ported as
+`world_sim/items.rs::pick_drop_slot_to_spawn(items, net_mode)` (the host
+placement path passes `Main.netMode` 2; `push_world_drop` has no `App` and
+passes 0). Three C# arms are deliberately NOT modelled:
+
+- **EmergencyStacking** (`decompiled/Terraria/GameContent/EmergencyStacking.cs`,
+  called at `Item.cs:41996`). The whole subsystem (pairwise merging of nearby
+  stackable world drops to free a slot, coin upgrade on max stack, ownership
+  release) is unported, so the `EmergencyStackItemsToMakeSpace` arm falls
+  through to the next C# step (the free slot / the age scans). The 40-slot
+  server reserve (`Item.SlotsRemainingBeforeEmergencyStackingInMultiplayer =
+  40`, `num4 = 400 - 40`, `Item.cs:41985-42000`) IS honoured: once the first
+  free slot reaches index 360 the picker returns the old `IsAPickup` drop with
+  `timeSinceItemSpawned > 1200` when one exists.
+- **`Main.timeItemSlotCannotBeReusedFor`** (`Main.cs:1722`). Its only raiser
+  is `WorldItem.MakeInstanced` (`WorldItem.cs:336`, unported, a14-g25-2), so
+  the table is treated as all-zero: every cannot-reuse test passes and the
+  pass-3 `timeSinceItemSpawned - timeItemSlotCannotBeReusedFor` fallback
+  coincides with the pass-2 greatest-`timeSinceItemSpawned` scan.
+- **Overflow slot 400** (`Main.item[400]`, `Item.cs:41912/42026`,
+  `MessageBuffer.cs:1554-1558`). The port's compacted `Vec` has no 401st
+  entry. When all 400 drops have `age_ticks == 0` and no aged pickup exists,
+  C# returns slot 400 (a fresh spawn broadcast) and leaves slot 0 intact; the
+  port keeps its deliberate slot-0 in-place reuse (`pick_drop_slot_to_spawn`
+  and `push_world_drop`).

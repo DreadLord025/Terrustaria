@@ -439,6 +439,16 @@ pub fn queen_handoff_scan(npcs: &[Npc]) -> QueenHandoff {
     }
 }
 
+/// `NPC.UpdateFoundActiveNPCs` (`NPC.cs:7263-7273`) slot `135`:
+/// `npcsFoundForCheckActive[135]` — true when any active (life > 0)
+/// `TheDestroyerBody` (135) exists. Stamped on the eyes and the Prime
+/// as `Npc::destroyer_body_active` at the owner's slot turn.
+pub fn destroyer_body_active(npcs: &[Npc]) -> bool {
+    use crate::npc::NpcKind;
+    npcs.iter()
+        .any(|n| n.kind == NpcKind::TheDestroyerBody && n.hp > 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -864,6 +874,14 @@ mod tests {
             QueenHandoff { first_125: None, first_126: Some(1), first_134: Some(3) },
             "dead 125 skipped; a 135 body is not the 134 head"
         );
+        // `npcsFoundForCheckActive[135]`: the live 135 body counts, the
+        // 134 head does not.
+        assert!(destroyer_body_active(&npcs), "the live 135 body counts");
+        assert!(destroyer_body_active(&npcs[2..]), "body only");
+        assert!(!destroyer_body_active(&npcs[3..]), "a 134 head is not 135");
+        let mut dead_body = Npc::new(NpcKind::TheDestroyerBody, 0.0, 0.0, 1, 0.0);
+        dead_body.hp = 0;
+        assert!(!destroyer_body_active(&[dead_body]), "a dead 135 does not count");
     }
 
     /// `:28092-28097` — an unknown phase returns with no writes.

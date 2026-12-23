@@ -2294,11 +2294,13 @@ mod tests {
         assert_eq!(app.audio.played_count() - before, 1, "icon leave ticks");
     }
 
-    /// `UIVerticalSlider.DrawSelf` (:42-45, :54-70, :119-122, :135-140): the
-    /// `CurrentLockedSlider` latch keeps the held drag alive after the pointer
-    /// leaves the bar; the locked frame has `usageLevel == 1`, which forces
-    /// `flag = true`, so `sliderValueThatWasSet` stays the clamped mouse-Y lerp
-    /// even off the bar (above => 1.0, below => 0.0, beside => the fraction).
+    /// `UIVerticalSlider.DrawSelf` (:42-45, :54-74, :119-122, :135-140): the
+    /// press frame only arms `CurrentLockedSlider` (:71-74) after the hover-enter
+    /// tick (:123-130); the next held frame writes/ticks (`:54-65`) and keeps
+    /// the drag alive after the pointer leaves the bar. The locked frame has
+    /// `usageLevel == 1`, which forces `flag = true`, so `sliderValueThatWasSet`
+    /// stays the clamped mouse-Y lerp even off the bar (above => 1.0, below =>
+    /// 0.0, beside => the fraction).
     #[test]
     fn the_held_slider_keeps_writing_the_clamped_pointer_off_the_bar() {
         let mut app = journey_app();
@@ -2307,13 +2309,21 @@ mod tests {
         let l = lay(&app);
         let bar = j::time_slider_bar(j::time_slider_panel(&l));
         let hit = j::slider_hit_rect(bar);
-        // Press inside the bar, upper half → a cache well above 0.
+        // Press inside the bar, upper half: the press frame arms the lock and
+        // plays the bar hover-enter tick only (no write/sound yet, :54-74).
         app.mine_down = true;
         app.mouse_pos = Vec2::new(hit[0] + hit[2] * 0.5, hit[1] + hit[3] * 0.25);
+        let before = app.audio.played_count();
         app.journey_tick();
         assert!(app.journey.slider_lock, "the press arms the lock");
+        assert_eq!(app.audio.played_count() - before, 1, "hover-enter tick only");
+        // First locked frame: the value tracks the pointer and the usage tick
+        // sounds once (:57-64).
+        let before = app.audio.played_count();
+        app.journey_tick();
         let in_bar = app.journey.time_rate_cache;
         assert!(in_bar > 0.5, "the in-bar value tracks the pointer: {in_bar}");
+        assert_eq!(app.audio.played_count() - before, 1, "usage tick once");
         // Held but far above the bar: the lock survives and the clamped mouse-Y
         // lerp is the bar's top (1.0), not 0.
         app.mouse_pos = Vec2::new(1.0, 1.0);
@@ -2463,10 +2473,12 @@ mod tests {
         assert_eq!(app.journey.caret_frames, 2);
     }
 
-    /// c0174 — `UIVerticalSlider.DrawSelf` plays sound 12 once when the held
-    /// drag locks the slider (`UIVerticalSlider.cs:57-64`: `if (!_soundedUsage)
-    /// SoundEngine.PlaySound(12); _soundedUsage = true;`). The bar hover-enter
-    /// sound (`:123-130`) needs a JourneyMenu latch (cross-file).
+    /// c0174 — `UIVerticalSlider.DrawSelf`: the press frame only plays the bar
+    /// hover-enter tick (`:123-130`) and arms `CurrentLockedSlider` at the end
+    /// of the frame (`:71-74`); the first locked frame writes and sounds once
+    /// (`:57-64`: `if (!_soundedUsage) SoundEngine.PlaySound(12); _soundedUsage
+    /// = true;`), the held frames are silent; release clears both latches
+    /// (`:42-45`, `:66-69`).
     #[test]
     fn the_slider_drag_start_ticks_once() {
         let mut app = journey_app();
@@ -2479,18 +2491,28 @@ mod tests {
         app.mine_down = true;
         let before = app.audio.played_count();
         app.journey_tick();
-        assert!(app.journey.slider_lock, "the press locks the slider");
-        assert_eq!(app.audio.played_count() - before, 1, "drag start ticks once");
+        assert!(app.journey.slider_lock, "the press arms the lock at frame end");
+        assert_eq!(app.audio.played_count() - before, 1, "press frame: hover-enter tick only");
+        let before = app.audio.played_count();
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 1, "first locked frame: usage tick once");
         let before = app.audio.played_count();
         app.journey_tick();
         assert_eq!(app.audio.played_count() - before, 0, "the held drag is silent");
-        // Release drops the lock (`:42-45`, `:66-69`); a new press sounds again.
+        // Release drops the lock + usage latch (`:42-45`, `:66-69`); the bar is
+        // still hovered, so the new press frame is silent and re-arms the lock,
+        // and the next frame sounds the usage tick again.
         app.mine_down = false;
         app.journey_tick();
+        assert!(!app.journey.slider_lock, "release clears the lock");
         app.mine_down = true;
         let before = app.audio.played_count();
         app.journey_tick();
-        assert_eq!(app.audio.played_count() - before, 1, "a new drag re-arms the cue");
+        assert!(app.journey.slider_lock, "the new press re-arms the lock");
+        assert_eq!(app.audio.played_count() - before, 0, "already-hovered bar: press frame silent");
+        let before = app.audio.played_count();
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 1, "a new drag re-arms the usage cue");
     }
 
     /// c0175 — `ItemSlot.LeftClick` returns on the press edge while

@@ -900,6 +900,77 @@ pub(crate) struct StickyDust {
     /// The `NewDust` Scale argument — 1.0 for the sticky family, 1.2 for
     /// `CheckDrowning`'s bubble (`Player.cs:23316`).
     pub(crate) scale: f32,
+    /// The six `Dust.NewDust` default-block draws (`Dust.cs:177-197`) taken
+    /// inline at the C# call site on the `UpdatePlayers` stream (c4946); the
+    /// drain replays them into the pool instead of rolling the live stream at
+    /// the pass tail. `None` = the drain rolls the live stream (the bubble).
+    pub(crate) draws: Option<[i32; 6]>,
+    /// The inline `Next(0, 6)` post-arm roll (`Player.cs:23206`/`:23213`/...)
+    /// for `post_arms` puffs when `draws` is `Some`.
+    pub(crate) post_roll: i32,
+}
+
+/// `Dust.NewDust`'s six default-block draws (`Dust.cs:177-197`): the box
+/// `Next(w-4)`/`Next(h-4)` (dimensions floored to 5, `:155-162`), the velocity
+/// `Next(-20,21)` pair, the frame `Next(3)` and the scale `Next(-20,21)`.
+fn sticky_new_dust_draws(rng: &mut dyn tr_core::loot::DropRng, w: i32, h: i32) -> [i32; 6] {
+    let w = w.max(5);
+    let h = h.max(5);
+    [
+        rng.next_max(w - 4),
+        rng.next_max(h - 4),
+        rng.next_range(-20, 21),
+        rng.next_range(-20, 21),
+        rng.next_max(3),
+        rng.next_range(-20, 21),
+    ]
+}
+
+/// Replays the inline-taken `StickyDust` draws (`StickyDust::draws`) into
+/// `DustPool::new_dust` at the drain (c4946): the six values rolled at the
+/// C# `Dust.NewDust` call site come back in order, and any further draw (a
+/// pressure-band/ChildSafety roll on a crowded pool) falls through to the
+/// live `UpdatePlayers` stream.
+pub(crate) struct ReplayDustRng<'a> {
+    pre: [i32; 6],
+    idx: usize,
+    live: &'a mut tr_core::UnifiedRandom,
+}
+
+impl<'a> ReplayDustRng<'a> {
+    pub(crate) fn new(pre: [i32; 6], live: &'a mut tr_core::UnifiedRandom) -> Self {
+        Self { pre, idx: 0, live }
+    }
+
+    fn next_pre(&mut self) -> Option<i32> {
+        if self.idx < self.pre.len() {
+            let v = self.pre[self.idx];
+            self.idx += 1;
+            Some(v)
+        } else {
+            None
+        }
+    }
+}
+
+impl tr_core::particles::DustRng for ReplayDustRng<'_> {
+    fn next_max(&mut self, max: i32) -> i32 {
+        match self.next_pre() {
+            Some(v) => v,
+            None => self.live.next_max(max),
+        }
+    }
+
+    fn next_range(&mut self, min: i32, max: i32) -> i32 {
+        match self.next_pre() {
+            Some(v) => v,
+            None => self.live.next_range(min, max),
+        }
+    }
+
+    fn next_float(&mut self) -> f32 {
+        self.live.next_float()
+    }
 }
 
 /// One queued extra-jump dust burst (`Player.JumpMovement`,
@@ -2373,6 +2444,11 @@ pub struct Player {
     /// writer; until then it stays None and the proj petting path is
     /// unreachable — the `from_projectile` ctor has no live caller).
     pub petting_target_bottom: Option<(f32, f32)>,
+    /// `Projectile._CompanionCubeScreamCooldown[owner]` (`Projectile.cs:527`,
+    /// `:50376-50380`/`:50394-50396`): the 653 Companion Cube's per-owner
+    /// scream cooldown in ticks, persisting across the cube's projectile slot
+    /// (decremented each tick a cube exists, reset to 3600 on the scream).
+    pub companion_cube_scream_cooldown: f32,
     /// `PlayerSleepingHelper.timeSleeping` (`:17`): the fully-asleep counter
     /// — `>= 120` (`TimeToFullyFallAsleep`, `:11`) arms the clock's ×5
     /// (`World::day_rate`).
@@ -3494,8 +3570,8 @@ pub struct Player {
     pub(crate) hover_control_hold: bool,
     /// `Player.tryKeepingHoveringDown/Up` (`Player.cs:1818-1820`): the
     /// press-down hover latches.
-    try_keeping_hovering_down: bool,
-    try_keeping_hovering_up: bool,
+    pub(crate) try_keeping_hovering_down: bool,
+    pub(crate) try_keeping_hovering_up: bool,
     down_prev: bool,
     /// `Player.doubleTapCardinalTimer[0]` (`Player.cs:25200-25207`) — the
     /// down-key double-tap window (15 ticks). S1-P-i27: the Forbidden
@@ -3505,7 +3581,7 @@ pub struct Player {
     /// `Player.holdDownCardinalTimer[0]` (`Player.cs:25242-25250`) — the
     /// down-key hold counter. S1-P-i27: the Stardust/Forbidden set-bonus
     /// rest-target clear fires at holdTime >= 60 (`KeyHoldDown(0, ..)`).
-    hold_down_timer: i32,
+    pub(crate) hold_down_timer: i32,
     /// `Player.doubleTapCardinalTimer[1]` / `holdDownCardinalTimer[1]`
     /// (`Player.cs:25200-25250`) — the UP cardinal's windows. a08-p50-3:
     /// `Main.ReversedUpDownArmorSetBonuses` moves the set-bonus command to the
@@ -4460,6 +4536,17 @@ pub struct Player {
     /// `:24935-24938`). Cleared in `ResetEffects` (`:18879`), granted at
     /// `:12916-12919`.
     pub has_lucy_the_axe: bool,
+    /// `Player.preventAllItemPickups` (`Player.cs:1372`): the Encumbering
+    /// Stone (4346) refuses every item pickup except
+    /// `ItemID.Sets.IgnoresEncumberingStone` (`CanAcceptItemIntoInventory`,
+    /// `:35228-35235`; `world_sim/items.rs`). Cleared in `ResetEffects`
+    /// (`:18880`), granted at `:12904-12907`.
+    pub prevent_all_item_pickups: bool,
+    /// `Player.oldStyleParkour` (`Player.cs:2034`): the Old-Style Parkour Book
+    /// (6190) alters the parkour jump/movement/bounce gates (`:6146`,
+    /// `:19886`, `:21257`/`:21266`, `:22891`, `:26191`). Cleared in
+    /// `ResetEffects` (`:18883`), granted at `:12920-12923`.
+    pub old_style_parkour: bool,
     // ---- W4-f12: the wired debuff/status flag halves (the C# `Player` bools
     // the wave-B/E arms set; `ResetEffects` clears them, the scan re-arms).
     // The DoT flags (poisoned/venom/onFire/…) are NOT here — the regen lane
@@ -5946,6 +6033,7 @@ impl Player {
             sleeping: false,
             petting: crate::player_petting::PettingInfo::default(),
             petting_target_bottom: None,
+            companion_cube_scream_cooldown: 0.0,
             sleep_time: 0,
             sleeping_style: 0,
             offset_for_seat: (0.0, 0.0),
@@ -6411,6 +6499,8 @@ impl Player {
             dont_hurt_critters: false,
             dont_hurt_nature: false,
             has_lucy_the_axe: false,
+            prevent_all_item_pickups: false,
+            old_style_parkour: false,
             stoned: false,
             ichor: false,
             broken_armor: false,
@@ -14412,6 +14502,9 @@ impl Player {
         // `Player.cs:18879-18882` — the guide book pair + Lucy the Axe.
         self.has_lucy_the_axe = false;
         self.dont_hurt_nature = false;
+        // `Player.cs:18880`/`:18883` — the Encumbering Stone / parkour book clears.
+        self.prevent_all_item_pickups = false;
+        self.old_style_parkour = false;
         // `Mount.CheckMountBuff` via `ResetEffects` (`Player.cs:18933` ->
         // `Mount.cs:5341-5346`): `_type != -1 && FindBuffIndex(_data.buff) == -1`
         // means the buff gone, i.e. `TryDismount`. The check is the mount
@@ -16540,12 +16633,14 @@ impl Player {
         }
         // `Player.cs:26188-26193`: the run-speed merge runs AFTER `UpdateEquips`
         // (`:25814`) - the accessory/prefix `moveSpeed` adds ride the debuff
-        // multiply too. `oldStyleParkour` (the `:26191` gate) is unported
-        // (item 6190's info-acc row), so the accRunSpeed debuff always applies.
+        // multiply too. `oldStyleParkour` (the `:26191` gate, 6190) keeps the
+        // debuff off `accRunSpeed`.
         self.move_speed *= self.strongest_move_speed_debuff;
         self.run_acceleration *= self.move_speed;
         self.max_run_speed *= self.move_speed;
-        self.acc_run_speed *= self.strongest_move_speed_debuff;
+        if !self.old_style_parkour {
+            self.acc_run_speed *= self.strongest_move_speed_debuff;
+        }
         // `Player.cs:26221-26228` — the mount movement-ability cache:
         // `if (mount.Active) movementAbilitiesCache.CopyFrom(this); else
         // movementAbilitiesCache.PasteInto(this);` (`PlayerMovementAccsCache.cs:
@@ -17296,7 +17391,7 @@ impl Player {
         // the whole flight chain AND the plain-gravity add (the C# `:26494`
         // else-if) — the ride owns vy.
         let flew = if !self.webbed && !grappling && !pulley_ride && !self.tongued {
-            self.flight_section(&mut gravity, fall_cap)
+            self.flight_section_with_world(&mut gravity, fall_cap, Some(world))
         } else {
             false
         };
@@ -18790,13 +18885,33 @@ impl Player {
     /// (`:5687`) folds to the equipped slot (no loadout sharing, the rest of
     /// the port's accessory passes).
     pub(crate) fn visible_wings(&self) -> i32 {
-        let mut wings = 0;
-        // `:15696-15704` + `:37123`: a hidden functional wing still shows
-        // mid-air, and on the four `MountID.Sets.DoesNotOverrideWings`
-        // mounts (`MountID.cs:19` — the same 57-60 set as the leg-frames
-        // helper, which is all the port carries).
-        let mount_keeps_wings =
-            self.mount.is_active() && crate::mount::does_not_override_leg_frames(self.mount.kind());
+        // C# writes `wings` in TWO passes: `UpdateEquips` (`:15696-15704`,
+        // the equipped wing, with the `MountID.Sets.DoesNotOverrideWings`
+        // carve-out) and then `UpdateVisibleAccessories` (`:37121-37128`,
+        // the visible armor wing, hidden on the ground or on ANY active
+        // mount). The visible pass overwrites only when it keeps a wing;
+        // otherwise the equip-pass value stands (c13300).
+        let mut equip_wings = 0;
+        for m in 3..10 {
+            if !self.is_item_slot_unlocked_and_usable(m) {
+                continue;
+            }
+            let slot = Self::wing_slot(self.equipped[m] as i32);
+            if slot > 0 {
+                // `:15698` — `!hideVisibleAccessory[itemSlot] || (velocity.Y != 0f &&
+                // (!mount.Active || MountID.Sets.DoesNotOverrideWings[mount.Type]))`.
+                // `DoesNotOverrideWings` (`MountID.cs:19`) is the 57-60 set, the
+                // same one `does_not_override_leg_frames` carries.
+                if !self.hide_visible_accessory[m]
+                    || (self.vy != 0.0
+                        && (!self.mount.is_active()
+                            || crate::mount::does_not_override_leg_frames(self.mount.kind())))
+                {
+                    equip_wings = slot;
+                }
+            }
+        }
+        let mut visible_wings = 0;
         for m in 3..10 {
             if !self.is_item_slot_unlocked_and_usable(m) {
                 continue;
@@ -18804,15 +18919,19 @@ impl Player {
             let slot = Self::wing_slot(self.equipped[m] as i32);
             if slot > 0 {
                 // `:37123-37128`: the hidden functional wing hides on the
-                // ground and on the other mounts; it still shows mid-air.
-                if self.hide_visible_accessory[m]
-                    && (self.vy == 0.0 || (self.mount.is_active() && !mount_keeps_wings))
-                {
+                // ground and on ANY active mount (no DoesNotOverrideWings
+                // exception in this pass).
+                if self.hide_visible_accessory[m] && (self.vy == 0.0 || self.mount.is_active()) {
                     continue;
                 }
-                wings = slot;
+                visible_wings = slot;
             }
         }
+        let mut wings = if visible_wings > 0 {
+            visible_wings
+        } else {
+            equip_wings
+        };
         for n in 13..20 {
             if !self.is_item_slot_unlocked_and_usable(n) {
                 continue;
@@ -19888,11 +20007,22 @@ impl Player {
                         self.eoc_dash = 10;
                         self.dash_delay = 30;
                         self.eoc_hit = i as i32;
+                        // `:21257-21261` — the Old-Style Parkour bounce fires
+                        // inside the hit arm; otherwise `:21266-21271` does it.
+                        if self.old_style_parkour {
+                            let dir = if self.vx != 0.0 {
+                                self.vx.signum() as i32
+                            } else {
+                                self.facing
+                            };
+                            self.vx = -dir as f32 * 9.0;
+                            self.vy = -4.0;
+                        }
                     }
                 }
-                // `:21266-21271` — the post-scan bounce (oldStyleParkour
-                // false in the port, so this arm always runs on a hit).
-                if self.eoc_hit >= 0 {
+                // `:21266-21271` — the post-scan bounce (skipped under
+                // `oldStyleParkour`, which already bounced in the hit arm).
+                if self.eoc_hit >= 0 && !self.old_style_parkour {
                     let dir = if self.vx != 0.0 {
                         self.vx.signum() as i32
                     } else {
@@ -23103,6 +23233,19 @@ impl Player {
     /// mount gate and the hover dampening (`:27547-27611`) run in the caller
     /// AFTER the plain-gravity fallback, in the C# order.
     fn flight_section(&mut self, gravity_out: &mut f32, fall_cap: f32) -> bool {
+        self.flight_section_with_world(gravity_out, fall_cap, None)
+    }
+
+    /// [`Self::flight_section`] with the tick's `World` so the hover branch
+    /// can run the `Mount.cs:3507` downward `Collision.TileCollision` probe
+    /// and the `:3493-3497` `Collision.SlopeCollision` stabilisation (the
+    /// test wrapper passes `None`).
+    fn flight_section_with_world(
+        &mut self,
+        gravity_out: &mut f32,
+        fall_cap: f32,
+        world: Option<&World>,
+    ) -> bool {
         // c1346 — `Player.cs:27212/27216` assigns the Featherfall-reduced
         // gravity back into the `gravity` FIELD, which the caller's `falling`
         // latch (`:28268-28272`) and `move_vanilla`'s StepDown/StepUp
@@ -23424,7 +23567,24 @@ impl Player {
             // — the branch carries the vertical move itself, so it is
             // consumed like the vanilla `else if` chain.
             if self.mount.can_hover() {
-                self.vy = self.mount.hover_integrate_ex(
+                // `Mount.cs:3504-3510` — the non-hover fatigue-free arm's
+                // downward probe: `Collision.TileCollision(position,
+                // UnitY * gravDir * 1f, width, height, fallThrough: false,
+                // fall2: false, (int)gravDir).Y != 0f || controlDown`.
+                let tile_blocked = world.is_some_and(|w| {
+                    collision::tile_collision(
+                        w,
+                        [self.x, self.y],
+                        [0.0, 1.0],
+                        self.width,
+                        self.height,
+                        false,
+                        false,
+                    )
+                    .vel[1]
+                        != 0.0
+                });
+                let (new_vy, sentinel) = self.mount.hover_integrate_ex_state(
                     self.vy,
                     self.control_up,
                     self.control_jump,
@@ -23432,12 +23592,14 @@ impl Player {
                     gravity,
                     self.slow_fall,
                     false, // the tick's `MountFishronSpecial` is cached on the mount
+                    tile_blocked,
                 );
+                self.vy = new_vy;
                 // c1345 — `Mount.cs:3498` refreshes the fall origin ONLY inside
                 // `Hover`'s active-frame arm (`flag2`, `:3361-3373`); the
                 // non-hover branches (`:3500-3515`) leave `fallStart`
-                // untouched. The same predicate is recomputed here because
-                // `hover_integrate_ex` returns only the integrated vy.
+                // untouched. The `:3493-3497` sentinel shift and slope
+                // stabilisation live in the same active-frame arm.
                 let hover_frame = match self.mount.kind() {
                     49 => self.mount.frame_state() == 4,
                     56 => matches!(self.mount.frame_state(), 2 | 3),
@@ -23445,7 +23607,46 @@ impl Player {
                     _ => matches!(self.mount.frame_state(), 2 | 4),
                 };
                 if hover_frame {
+                    if sentinel {
+                        // `:3493-3497` — `position.Y -= -0.001f` then
+                        // `TryStabilizingSmallMountPositionBetweenSlopes`
+                        // (`Collision.SlopeCollision` when `height < 42`).
+                        self.y += 0.001;
+                        if self.height < 42.0 {
+                            if let Some(w) = world {
+                                let sc = collision::slope_collision(
+                                    w,
+                                    [self.x, self.y],
+                                    [self.vx, self.vy],
+                                    self.width,
+                                    self.height,
+                                    false,
+                                );
+                                self.x = sc.pos[0];
+                                self.y = sc.pos[1];
+                            }
+                        }
+                    }
                     self.fall_start = (self.y / TILE_PX) as i32;
+                }
+                // `:3516-3569` — the hover tail: type 7/8/23 rotation writes
+                // and the type 7 tile light.
+                let tail = self.mount.hover_tail(
+                    self.vx,
+                    self.vy,
+                    self.facing,
+                    self.width,
+                    self.height,
+                    Vec2::new(self.x, self.y),
+                );
+                if let Some(rot) = tail.full_rotation {
+                    self.full_rotation = rot;
+                }
+                if let Some(origin) = tail.full_rotation_origin {
+                    self.full_rotation_origin = origin;
+                }
+                if let Some((tx, ty, r, g, b)) = tail.light {
+                    self.hover_light = Some((tx, ty, [r, g, b]));
                 }
                 return true;
             }
@@ -24499,10 +24700,14 @@ impl Player {
                     flag4 = false;
                 }
                 if flag4 {
-                    // `:22890-22891` — the full jump impulse. `oldStyleParkour`
-                    // halves the height; the parkour gate is unported (false).
+                    // `:22890-22891` — the full jump impulse; `oldStyleParkour`
+                    // halves the jump height.
                     self.vy = -self.jump_speed;
-                    self.jump = self.jump_height;
+                    self.jump = if self.old_style_parkour {
+                        self.jump_height / 2
+                    } else {
+                        self.jump_height
+                    };
                     self.release_jump = false;
                 } else {
                     // `:22896` — the nudge path detaches without the jump.
@@ -24554,6 +24759,11 @@ impl Player {
     /// and its flag2 tail (`:20202-20220`) read it (W4-c40; the plain
     /// `update` harness passes 0.0 = calm).
     fn horizontal_movement(&mut self, world: &World, input: PlayerInput, wind_speed_current: f32) {
+        // `Player.cs:19886-19889` — the Old-Style Parkour Book keeps the
+        // chilled slow off the boot top speed.
+        if self.chilled && self.old_style_parkour {
+            self.acc_run_speed = self.max_run_speed;
+        }
         // `Player.cs:19891`: the fast-run threshold — halfway between the
         // boot top speed and the base run speed.
         let mut fast_run_threshold = (self.acc_run_speed + self.max_run_speed) / 2.0;
@@ -25769,6 +25979,8 @@ impl Player {
             h: 8,
             post_arms: false,
             scale: 1.2,
+            draws: None,
+            post_roll: 0,
         });
     }
 
@@ -25808,9 +26020,11 @@ impl Player {
             self.sticky_break = 0;
             return;
         };
-        // `Collision.cs:3403`: the `Next(30)` web puff (`DustID.Web` = 30), a
-        // 16x16 spawn on the tile corner.
+        // `Collision.cs:3401-3403`: the `Next(30)` web puff (`DustID.Web` = 30)
+        // runs its `Dust.NewDust` inline, before StickyMovement's `Next(20,100)`
+        // break roll (c4946): take the six NewDust draws here and queue them.
         if web_puff {
+            let draws = sticky_new_dust_draws(rng, 16, 16);
             self.pending_sticky_dust.push(StickyDust {
                 pos: Vec2::new((num3 * 16) as f32, (num4 * 16) as f32),
                 kind: 30,
@@ -25818,6 +26032,8 @@ impl Player {
                 h: 16,
                 post_arms: false,
                 scale: 1.0,
+                draws: Some(draws),
+                post_roll: 0,
             });
         }
         let tile_type = world.tile(num3, num4).map_or(0, |t| t.kind as i32);
@@ -25904,28 +26120,31 @@ impl Player {
             self.x + self.width - 2.0
         };
         // `Dust.NewDust(pos, 4, 16, 153, 0f, 0f, 50)` (`:23205`/`:23212`) + the
-        // `Next(0,6)`/`velocity *= 0.1`/`noGravity` tail (`:23206-23208`).
-        let honey = |row: i32| StickyDust {
+        // `Next(0,6)`/`velocity *= 0.1`/`noGravity` tail (`:23206-23208`), both
+        // drawn inline at the C# site so the stream keeps the source's order.
+        let honey = |row: i32, rng: &mut dyn tr_core::loot::DropRng| StickyDust {
             pos: Vec2::new(puff_x, (row * 16) as f32),
             kind: 153,
             w: 4,
             h: 16,
             post_arms: true,
             scale: 1.0,
+            draws: Some(sticky_new_dust_draws(rng, 4, 16)),
+            post_roll: rng.next_range(0, 6),
         };
-        self.pending_sticky_dust.push(honey(num4));
+        self.pending_sticky_dust.push(honey(num4, rng));
         // `:23217-23233`: the row below, gated on `type == 229` and the body
         // still overlapping it.
         if world.tile(num3, num4 + 1).map_or(0, |t| t.kind as i32) == 229
             && self.y + self.body_height() > ((num4 + 1) * 16) as f32
         {
-            self.pending_sticky_dust.push(honey(num4 + 1));
+            self.pending_sticky_dust.push(honey(num4 + 1, rng));
         }
         // `:23234-23250`: the second row below, same gates.
         if world.tile(num3, num4 + 2).map_or(0, |t| t.kind as i32) == 229
             && self.y + self.body_height() > ((num4 + 2) * 16) as f32
         {
-            self.pending_sticky_dust.push(honey(num4 + 2));
+            self.pending_sticky_dust.push(honey(num4 + 2, rng));
         }
     }
 

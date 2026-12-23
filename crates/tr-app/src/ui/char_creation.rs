@@ -6348,6 +6348,33 @@ mod tests {
         assert_eq!(player_texture_source(200, 0), 0);
     }
 
+    /// `LoadDisplayDollMale`/`LoadDisplayDollFemale`
+    /// (`PlayerDataInitializer.cs:115-124`/`:131-140`): the nine alias parts
+    /// are ONE shared asset `Players[10, 2]`, so the lookup name for variants
+    /// 10 and 11 is the packed `Player_10_2` sheet (the atlas packs no alias
+    /// pixel copies) while the non-alias parts keep their own names.
+    #[test]
+    fn display_doll_alias_parts_resolve_to_the_shared_piece_two_sheet() {
+        for part in assets::PLAYER_DISPLAY_DOLL_ALIAS_PARTS {
+            assert_eq!(player_part_sheet_name(10, part), "Player_10_2", "v10 part {part}");
+            assert_eq!(player_part_sheet_name(11, part), "Player_10_2", "v11 part {part}");
+        }
+        // Variant 10's own non-alias sheets (`LoadVariant(10, {0,2,3,5,7,9,10})`).
+        for part in [0u8, 3, 5, 7, 9, 10] {
+            assert_eq!(player_part_sheet_name(10, part), format!("Player_10_{part}"));
+        }
+        // Variant 11's own sheets (`LoadVariant(11, {3,5,7,9,10})`).
+        for part in [3u8, 5, 7, 9, 10] {
+            assert_eq!(player_part_sheet_name(11, part), format!("Player_11_{part}"));
+        }
+        // Part 14 stays the inherited base empty slot; other variants are untouched.
+        assert_eq!(player_part_sheet_name(10, 14), "Player_0_14");
+        assert_eq!(player_part_sheet_name(11, 14), "Player_0_14");
+        assert_eq!(player_part_sheet_name(0, 2), "Player_0_2");
+        assert_eq!(player_part_sheet_name(4, 4), "Player_4_4");
+        assert_eq!(player_part_sheet_name(5, 3), "Player_4_3");
+    }
+
     #[test]
     fn hairstyle_sheet_names_map_the_zero_based_index_to_the_file_number() {
         // `TextureAssets.PlayerHair[i] = Images/Player_Hair_{i+1}`

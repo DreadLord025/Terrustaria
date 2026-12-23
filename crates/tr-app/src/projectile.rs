@@ -393,6 +393,15 @@ fn tile_cell_entity_free(
     true
 }
 
+/// The kinds whose `NPC.friendly` the runtime rewrites per tick: the
+/// catchable 90-tick window (`NPC.cs:91785-91790`, `tick_catchable_immunity`)
+/// and the 377/446 latch (`NPC.cs:62165`). `NPC.friendly` is only trusted for
+/// these; every other kind keeps its static seed.
+fn npc_friendly_is_live(kind: NpcKind) -> bool {
+    crate::bug_net::npc_catchable(kind.cs_id() as i32)
+        || matches!(kind, NpcKind::Grasshopper | NpcKind::GoldGrasshopper)
+}
+
 /// `Damage_PVE_Inner`'s friendly refusal (`Projectile.cs:12601-12608`):
 /// `flag = !targetNPC.friendly | (this.type == 318) |
 /// (targetNPC.type == 22 && killGuide) | (targetNPC.type == 54 &&
@@ -454,8 +463,7 @@ fn refuses_friendly_gated(
     // omits the bound/rescue rows (`NPC.cs:13531` 353, `:13544` 354, ...), so
     // a kind the runtime never rewrites still takes its static seed; only the
     // catchable kinds (the runtime-rewritten set) are decided live.
-    let live_friendly = n.friendly
-        || (n.kind.is_friendly() && !crate::bug_net::npc_catchable(n.kind.cs_id() as i32));
+    let live_friendly = n.friendly || (n.kind.is_friendly() && !npc_friendly_is_live(n.kind));
     if !live_friendly {
         return false;
     }
@@ -1796,11 +1804,6 @@ pub struct Projectile {
     /// the aiStyle-8 dispatch replays the dust ring in C# order (the
     /// `wants_stationary_trail` intent pattern). `None` when no bounce fired.
     pub(crate) wants_meowmere_ring: Option<(Vec2, f32)>,
-    /// W4-d53 — the Sword Beam's impact-burst intent (`Projectile.cs:
-    /// 19809-19814`): `(position, width, height)` captured in `unholy_step`
-    /// on each of the first three tile impacts; the dispatch forwards it
-    /// into `pending_dust_bursts`. `None` when no impact fired.
-    pub(crate) wants_sword_beam_burst: Option<(Vec2, i32, i32)>,
     /// W4-d53 — the Light Disc's bounce-spark intent (`Projectile.cs:
     /// 20317-20329`): `(hitPoint, normal, velocity-at-bounce)` captured at
     /// the NPC-hit reverse (`:13074`) and the tile bounce (`:19518`); the
@@ -1995,7 +1998,6 @@ impl Default for Projectile {
             wants_splash: None,
             wants_stationary_trail: None,
             wants_meowmere_ring: None,
-            wants_sword_beam_burst: None,
             wants_light_disc_bounce: None,
             wants_fishing_enemy: None,
             wants_duke_spawn: false,
@@ -6720,31 +6722,41 @@ impl Projectile {
         if self.vel.y > 16.0 {
             self.vel.y = 16.0;
         }
-        self.unholy_step(world);
+        self.unholy_step(world, rng, dust, dust_ctx);
     }
 
     /// `HandleMovement`'s half for the aiStyle-27 family
     /// (`Projectile.cs:17469-17890`): the C#'s AI body carries no movement, so
     /// the position integrates here with the per-kind arms of the blocked-move
-    /// chain (`:18136-19851`). The port's probe is the per-axis
-    /// destination-box test the arrow/bomb arms use (`kill_step`), standing in
-    /// for the C#'s swept `Collision.TileCollision`.
-    fn unholy_step(&mut self, world: &World) {
+    /// chain (`:18136-19851`). The collision is the real `Collision.TileCollision`
+    /// (`:17865`, `crate::collision::tile_collision`) over the CENTRED
+    /// `width-12` / `height-12` box (`GetCollisionParams`, `:20002-20006`):
+    /// the blocked axis clips to the gap to the tile face, the free axis keeps
+    /// the full component.
+    fn unholy_step(
+        &mut self,
+        world: &World,
+        rng: &mut dyn DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
         if !self.tile_collide {
             self.pos += self.vel;
             return;
         }
         let last = self.vel;
-        let nx = self.pos.x + self.vel.x;
-        let ny = self.pos.y + self.vel.y;
-        // `:20002-20006` + `:17602-17631` — the aiStyle-27 family probes the
-        // CENTRED `width-12` / `height-12` box (`GetCollisionParams`'s
-        // resizeAnchor 0.5), not the full row rect (a06-p006-4: the old probe
-        // used the 12-px-larger, 6-px-shifted spawn box).
         let (cw, ch, ox, oy) = self.collision_params();
-        let hit_x = crate::player::collides_rect(world, nx + ox, self.pos.y + oy, cw, ch);
-        let hit_y = crate::player::collides_rect(world, self.pos.x + ox, ny + oy, cw, ch);
-        if hit_x || hit_y {
+        let tc = crate::collision::tile_collision(
+            world,
+            [self.pos.x + ox, self.pos.y + oy],
+            [last.x, last.y],
+            cw,
+            ch,
+            true,
+            true,
+        );
+        let resolved = Vec2::new(tc.vel[0], tc.vel[1]);
+        if resolved.x != last.x || resolved.y != last.y {
             match self.kind {
                 // `:18081-18086` вЂ” the Trident stops dead on contact: a last
                 // 0.99-scaled step into the tile, then the flight falls to the
@@ -30783,8 +30795,8 @@ impl ProjectilePool {
         if matches!(self.slots[slot].kind, BABY_SPIDER | 390 | 391 | 392) {
             crate::projectile_ai_style63::spider_status_npc(npc, rng);
         }
-        // W4-d12 F1 вЂ” `StatusNPC`'s explosion terms (`:11355-11366`): the
-        // 612/953 Daybroken grants ride BOTH walks (the tick-1 boxed burst
+        // W4-d12 F1 вЂ” `StatusNPC`'s explosion terms (`:11288-11303`): the
+        // 611/612/953 Daybroken grants ride BOTH walks (the tick-1 boxed burst
         // and the persisting resized box's contact pass). Unconditional.
         crate::projectile_ai_explosions::explosion_status_npc(self.slots[slot].kind, npc);
     }
@@ -31297,11 +31309,13 @@ impl ProjectilePool {
         local_owner: u8,
         expert: bool,
     ) {
-        let p = &self.slots[slot];
-        if p.kind != SHARKNADO_BOLT || p.owner != local_owner {
+        if self.slots[slot].kind != SHARKNADO_BOLT || self.slots[slot].owner != local_owner {
             return;
         }
-        let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+        // p00471: the Kill()-time centre (before `kill_step` moved `pos`).
+        let snap = self.slots[slot].wants_bolt_death_cloud.take();
+        let p = &self.slots[slot];
+        let center = snap.unwrap_or_else(|| Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5));
         if p.ai[1] < 1.0 {
             // `:73776-73780` вЂ” the 384 at the offset muzzle. The C#'s
             // NewProjectile takes the CENTRE; the port's spawn takes the
@@ -32694,7 +32708,7 @@ impl ProjectilePool {
     /// victim's CENTRE with velocity `(0, -1 * gravDir)`, ai0 = 0 / ai1 = 2
     /// (`:44155`), damage the caller's `(int)(dmg * 0.75)` (`:44487`).
     /// UNLIKE the 971/975 stickers: NO `StatusNPC` at spawn (the OnFire
-    /// 24/180 rides the explosion's own damage walks, `:11359-11362`), NO
+    /// 24/180 rides the explosion's own damage walks, `:11296-11299`), NO
     /// `KillOldestJavelin` cap, and the gate is `HittableForOnHitRewards`
     /// (the caller's вЂ” NO liveness term, so a killing blow still fires).
     /// `gravDir` folds to 1 (no gravity potion in the port, the
@@ -39815,6 +39829,12 @@ fn colliding_special_arm(
         // dodge (the C# `Damage()`'s kill block follows the `Hurt` arm).
         let (shot_friendly, shot_hostile, shot_owner) =
             (p.friendly, p.hostile, p.owner);
+        // `Projectile.cs:14637`: `PlayerDeathReason.ByProjectile(owner, whoAmI)`.
+        player.next_hurt_reason = Some(crate::net::PlayerDeathReason::by_projectile(
+            shot_owner as i16,
+            slot as i16,
+            p.kind as i16,
+        ));
         let landed = if boss_no_cheese {
             player.hurt_inner_cooldown(
                 dmg, cx, true, rng, p.is_damage_dodgeable(),
@@ -41631,6 +41651,12 @@ fn colliding_special_arm(
         // members (`ImmunityCooldownID.cs:49`). The General lane passes
         // `IMMUNITY_GENERAL` (−1), NOT 0 — counter 0 is a real array slot
         // and would leave `player.immune` unarmed.
+        // `Projectile.cs:14637`: `PlayerDeathReason.ByProjectile(owner, whoAmI)`.
+        player.next_hurt_reason = Some(crate::net::PlayerDeathReason::by_projectile(
+            p.owner as i16,
+            slot as i16,
+            p.kind as i16,
+        ));
         let landed = player.hurt_inner_cooldown(
             dmg,
             from_x,
@@ -45235,7 +45261,7 @@ fn colliding_special_arm(
     }
 
     /// W4-f50 — the Solar Flare hurt blast (`Player.cs:38316-38318` →
-    /// `Projectile.Kill` `:72177-72225`): the 608 projectile spawns at the
+    /// `Projectile.Kill` `:73463-73516`): the 608 projectile spawns at the
     /// player's center with `(int)(150 * meleeDamage)` damage, kb 15, then
     /// immediately `Kill()`s. The Kill's type-608 arm opens the penetration
     /// to −1, walks the 160×160 box (`Damage()`), queues the Item14 cue and
@@ -45279,9 +45305,8 @@ fn colliding_special_arm(
         ) else {
             return;
         };
-        // `Kill()`'s type-608 arm (`:72177-72181`): `maxPenetrate = -1`,
-        // `penetrate = -1`, then `Damage()`. The SetDefaults row (`:6554-
-        // 6566`) is 160×160; the blast box centres on the spawn point.
+        // `Kill()`'s type-608 arm (`:73465-73467`): `maxPenetrate = -1`,
+        // `penetrate = -1`, then `Damage()`. The SetDefaults row (`:6595-6607`) is 160×160; the blast box centres on the spawn point.
         {
             let p = &mut self.slots[slot];
             p.max_penetrate = -1;
@@ -45292,12 +45317,12 @@ fn colliding_special_arm(
             p.friendly = true;
             p.tile_collide = false;
         }
-        // `:72181` — `Damage()`: the box walk through the resized box.
+        // `:73467` — `Damage()`: the box walk through the resized box.
         self.damage_pve_boxed(slot, npcs, dolls, rng, luck);
-        // `:72182` — `SoundEngine.PlaySound(SoundID.Item14, base.position)`:
+        // `:73468` — `SoundEngine.PlaySound(SoundID.Item14, base.position)`:
         // the id-2 style-14 cue (the `play_proj_sound` façade).
         self.pending_proj_sounds.push((2, 14, cx - 80.0, cy - 80.0, 0.0, 1.0));
-        // `:72183-72224` — the dust/gore burst (4× dust 31, 30× dust-6 pairs,
+        // `:73469-73515` — the dust/gore burst (4× dust 31, 30× dust-6 pairs,
         // 10× dust 6, 10× dust 31, 2× gore 61-63): the bodies spawn through
         // the dust seam (deviation 2, the g64-pattern adapter); every
         // explicit `Main.rand` draw stays in the C#'s order and the
@@ -45531,7 +45556,7 @@ fn colliding_special_arm(
         flail_inputs: FlailInputs,
         rng: &mut dyn tr_core::loot::DropRng,
         local_owner: u8,
-        _hostile_local: bool,
+        hostile_local: bool,
         dust: &mut tr_core::particles::DustPool,
         dust_ctx: &tr_core::particles::SpawnCtx,
     ) {
@@ -46781,9 +46806,9 @@ fn colliding_special_arm(
                         }
                         // S1-P-i06 — the spear sub-shots' own styles. The
                         // Mushroom Spear's spore (131, aiStyle 30 default arm
-                        // `:26775-26784`); the spore cloud 228 / Thunder bolt
+                        // `:27088-27097`); the spore cloud 228 / Thunder bolt
                         // 732 (aiStyle 44 `:27893-27948`); the North Pole
-                        // snowflake 343 (aiStyle 57 `:28867-28905`). Each
+                        // snowflake 343 (aiStyle 57 `:29233-29271`). Each
                         // rides the shared `kill_step` after the AI.
                         30 => {
                             match self.slots[i].kind {
@@ -46933,6 +46958,7 @@ fn colliding_special_arm(
                                 let shots = crate::projectile_ai_spear::ai_north_pole_flake(
                                     &mut self.slots[i],
                                     rng,
+                                    local_owner,
                                 );
                                 let owner_id = self.slots[i].owner;
                                 for s in shots {
@@ -48098,6 +48124,7 @@ fn colliding_special_arm(
                                     player.as_deref_mut(),
                                     rng,
                                     self.cube_light,
+                                    i as i32,
                                 );
                                 // The same `HandleMovement` half — the pets'
                                 // effective flag6 rides `should_fall_through`
@@ -48568,8 +48595,11 @@ fn colliding_special_arm(
                             // velocity (NPC.cs:64913-64914, speed 4); the mist
                             // form's internal `position -= velocity`
                             // (`:31867`) cancels this add (net zero).
-                            let is_spawner =
-                                crate::projectile_ai_style86::ai_ice_mist(&mut self.slots[i], rng);
+                            let is_spawner = crate::projectile_ai_style86::ai_ice_mist(
+                                &mut self.slots[i],
+                                rng,
+                                hostile_local,
+                            );
                             // `Projectile.cs:32399-32411` — mist dust via ProjDust.
                             if !is_spawner && self.slots[i].active {
                                 let mut d = crate::projectile_dust::ProjDust {
@@ -51427,7 +51457,7 @@ fn colliding_special_arm(
                         // bolt (385) — the aimed chase (ai[1] = target+1)
                         // or the free cosine bob, the wet kill.
                         65 => {
-                            self.slots[i].ai_sharknado_bolt(world, player.as_deref());
+                            self.slots[i].ai_sharknado_bolt(world, player.as_deref(), rng);
                         }
                         // S1-D-4 empress proj — the Empress of Light's
                         // five projectile kinds (872/873/874/919/923,
@@ -57006,7 +57036,7 @@ mod s1_e_21h_sound_tests {
     /// S1-E-21h f1 owed-arm phase — the keep-one census: the kinds that
     /// SELF-ARM on their pushed sibling branches queue NOTHING from f1's
     /// `kill_sound_cue` (229 g2 `chlorophyte_orb_kill`, 596 g5
-    /// `djinn_curse_kill`, 608 d12 `solar_counter_kill_resize`, 1024 d12
+    /// `djinn_curse_kill`, 608 d12 `solar_flare_blast`, 1024 d12
     /// sticker `wants_sound`, 761/762 d16 paper-airplane arm — ANALYSIS
     /// part 6's keep-one table cites each play position). Written, NOT run.
     #[test]
@@ -58750,14 +58780,15 @@ mod tests {
         // c14287/c14288 — `Projectile.cs:12549` reads the RUNTIME `friendly`,
         // not the static table: a wild catchable (Bunny 46, not in the static
         // list) is refused inside its 90-tick window (`NPC.cs:91785-91790`)
-        // and hittable once it clears; a Grasshopper 377 stops being refused
-        // after the 377/446 latch (`NPC.cs:62165`).
+        // and hittable once it clears; a GoldGrasshopper 446 stops being
+        // refused after the 377/446 latch (`NPC.cs:62165`).
         let mut bunny = Npc::spawn_town(&w, 30, NpcKind::Bunny).expect("the bunny spawns");
         assert!(bunny.friendly, "the catchable seed (`NPC.cs:17851-17855`)");
         assert!(refuses_friendly(&bunny, SHURIKEN, false, false), "refused in the 90-tick window");
         bunny.friendly = false;
         assert!(!refuses_friendly(&bunny, SHURIKEN, false, false), "hittable after the window");
-        let mut grasshopper = Npc::spawn_town(&w, 30, NpcKind::Grasshopper).expect("the grasshopper spawns");
+        let mut grasshopper =
+            Npc::spawn_town(&w, 30, NpcKind::GoldGrasshopper).expect("the gold grasshopper spawns");
         assert!(refuses_friendly(&grasshopper, SHURIKEN, false, false), "friendly at spawn");
         grasshopper.friendly = false;
         assert!(!refuses_friendly(&grasshopper, SHURIKEN, false, false), "hittable after the latch");
@@ -109242,8 +109273,14 @@ mod f344_tests {
             ai: [0.0, 1.0, 0.0, 0.0],
             ..Default::default()
         };
-        p.ai_sharknado_bolt(&world, Some(&player));
+        let mut rng = FixedIntRng::new(0);
+        p.ai_sharknado_bolt(&world, Some(&player), &mut rng);
         assert!(!p.active, "Projectile.cs:29987-29990: within 50 px kills");
+        assert_eq!(
+            p.wants_bolt_death_cloud,
+            Some(Vec2::new(115.0, 115.0)),
+            "p00471: the cloud centre is the pre-kill_step centre"
+        );
         assert_eq!(p.time_left, 0, "Kill zeroes timeLeft");
         assert!(
             (p.vel.x - 4.05).abs() < 1e-4,
@@ -109286,8 +109323,14 @@ mod f344_tests {
             local_ai: [500.0, 0.0, 0.0],
             ..Default::default()
         };
-        q.ai_sharknado_bolt(&w2, Some(&player2));
+        let mut rng2 = FixedIntRng::new(0);
+        q.ai_sharknado_bolt(&w2, Some(&player2), &mut rng2);
         assert!(!q.active, "the Kill still lands");
+        assert_eq!(
+            q.wants_bolt_death_cloud,
+            Some(Vec2::new(95.0, 115.0)),
+            "p00471: the cloud centre is the pre-kill_step centre"
+        );
         // num506 = 4 + 501/20 = 29.05 -> clipped to 128 - (80 + 30) = 18.
         assert!(
             (q.vel.x - 18.0).abs() < 1e-4,
@@ -109299,6 +109342,48 @@ mod f344_tests {
             "Projectile.cs:20466: position += clipped velocity, pos {:?}",
             q.pos
         );
+    }
+
+    /// p00471 - the 385 aimed ring runs 6 x (NextDouble + Next(3,8) + six
+    /// NewDust internals) = 48 draws per tick past localAI[0] > 10
+    /// (`Projectile.cs:29955-29970`); the free-bob arm draws nothing.
+    #[test]
+    fn p00471_sharknado_bolt_aimed_ring_draws_48() {
+        let world = World::new("p471".into(), 64, 64);
+        let player = crate::player::Player::spawn(&world);
+        let mut p = Projectile {
+            active: true,
+            kind: SHARKNADO_BOLT,
+            owner: 0,
+            pos: Vec2::new(100.0, 100.0),
+            w: 30.0,
+            h: 30.0,
+            ai: [0.0, 1.0, 0.0, 0.0],
+            local_ai: [20.0, 0.0, 0.0],
+            ..Default::default()
+        };
+        let mut rng = FixedIntRng::new(0);
+        p.ai_sharknado_bolt(&world, Some(&player), &mut rng);
+        assert_eq!(rng.ranges.len(), 42, "6 x (Next(3,8) + 6 NewDust internals)");
+        assert_eq!(
+            rng.ranges.iter().filter(|r| **r == (3, 8)).count(),
+            6,
+            "one Next(3,8) per dust"
+        );
+        // Free bob (`ai[1] <= 0`): C# has no dust there (`:30003-30012`).
+        let mut q = Projectile {
+            active: true,
+            kind: SHARKNADO_BOLT,
+            owner: 0,
+            pos: Vec2::new(100.0, 100.0),
+            w: 30.0,
+            h: 30.0,
+            local_ai: [20.0, 0.0, 0.0],
+            ..Default::default()
+        };
+        let mut rng_bob = FixedIntRng::new(0);
+        q.ai_sharknado_bolt(&world, None, &mut rng_bob);
+        assert!(rng_bob.ranges.is_empty(), "the free bob draws no rng");
     }
 
     /// c1539 - the Spectre Wrath re-pick window is C# `Projectile.cs:29320`:

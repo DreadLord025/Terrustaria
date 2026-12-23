@@ -1815,11 +1815,11 @@ fn give_angler_reward(app: &mut App, _angler_idx: usize) {
     // 1.0 was stale. A direct headless call with no latch keeps NotInShop
     // 1.0.
     let adjustment = app.shopping_settings.price_adjustment;
-    // `DropAnglerAccByMissing`'s scan (`Player.cs:57336-57395`): the 58-slot
-    // inventory carry view (grid + coin rows + ammo rows, `:57341-57345`) —
-    // the grid first, then the coin and ammo rows (`:57342`, `inventory`
-    // covers slots 0..58) — the armor slots, the four banks and the stored
-    // loadouts' Armor (the Dye arrays are not scanned, `:57371-57378`).
+    // `DropAnglerAccByMissing`'s scan (`Player.cs:57336-57395`): the 59-slot
+    // `inventory` array (`:57341-57345`) — the 50-slot grid, the four coin
+    // rows, the four ammo rows and slot 58 (`equip.trash`) — then the armor
+    // slots, the four banks and the stored loadouts' Armor (the Dye arrays
+    // are not scanned, `:57371-57378`).
     let mut owned: Vec<u16> = app
         .inventory
         .iter()
@@ -1831,6 +1831,7 @@ fn give_angler_reward(app: &mut App, _angler_idx: usize) {
             .coins
             .iter()
             .chain(app.equip.ammo.iter())
+            .chain(std::iter::once(&app.equip.trash))
             .filter(|s| s.kind != 0 && s.count > 0)
             .map(|s| s.kind),
     );
@@ -4335,21 +4336,34 @@ fn update_worms_ctx(
                     // whole `UpdateNpcs` stream for every later consumer
                     // (audit W-A2-1 / T1c).
                     let budget = rng.next_range(8, 13) as u32; // `:51917`
+                    let remix = world
+                        .seeds
+                        .contains(tr_core::seeds::SeedFlags::REMIX);
                     match kind {
                         // Type 10: a SECOND draw overrides (`:51920`).
                         NpcKind::GiantWormHead => rng.next_range(4, 7) as u32,
                         // Type 117: a SECOND draw overrides (`:51948`).
                         NpcKind::LeechHead => rng.next_range(3, 6) as u32,
-                        // Type 39: a SECOND draw overrides (`NPC.cs:51928-51936`;
-                        // the getGood +3 / remix +4 are unported).
-                        NpcKind::BoneSerpentHead => rng.next_range(14, 23) as u32,
+                        // Type 39: a SECOND draw overrides (`NPC.cs:51928-51936`),
+                        // then `+3` on getGoodWorld with a nested `+4` on remixWorld.
+                        NpcKind::BoneSerpentHead => {
+                            let mut n = rng.next_range(14, 23) as u32;
+                            if get_good_world {
+                                n += 3;
+                                if remix {
+                                    n += 4;
+                                }
+                            }
+                            n
+                        }
 
                         // Type 13: `GetEaterOfWorldsSegmentsCount()`
                         // (`:51924`) overrides with NO extra draw — the
                         // `Next(8, 13)` above was still consumed. 65 classic,
-                        // 70 expert/master (`NPC.cs:51533-51540`).
+                        // 70 under `Main.expertMode` (`NPC.cs:51533-51540`;
+                        // a Classic For-the-Worthy world counts as expert).
                         NpcKind::EaterOfWorldsHead => {
-                            if world.game_mode == 1 || world.game_mode == 2 { 70 } else { 65 }
+                            if crate::npc::npc_expert_mode(world) { 70 } else { 65 }
                         }
                         // a05-S05-027-3: the Digger head (95) overrides with a
                         // SECOND draw `Next(6, 12)` (`NPC.cs:51938-51940`).
@@ -4357,7 +4371,11 @@ fn update_worms_ctx(
                         // The Seeker head (98): `Next(20, 26)`
                         // (`NPC.cs:51942-51945`).
                         NpcKind::SeekerHead => rng.next_range(20, 26) as u32,
-                        // Type 7 (Devourer) keeps the first draw.
+                        // Type 7 (Devourer) keeps the first draw and doubles it
+                        // on a remix world (`NPC.cs:51950-51953`).
+                        NpcKind::DevourerHead => {
+                            if remix { budget.saturating_mul(2) } else { budget }
+                        }
                         _ => budget,
                     }
                 }
@@ -10498,7 +10516,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // (the `frame/draw.rs:374` convention, g61b `c289d64f`'s shape),
     // captured ONCE per call before the field borrows — the fade's
     // style-12 hue clock reads it.
-    let time_for_visuals = (app.anim_time as f64 * 60.0) % 216000.0;
+    let time_for_visuals = app.time_for_visuals;
     // W4-g8 lane 1 batch 1 — the Mimic's and Ice Mimic's pre-hardmode
     // `SetDefaults` fold (`NPC.cs:9958-9964` / `:17143-17149`): on a
     // pre-hardmode world the chest trap spawns
@@ -10714,7 +10732,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // the DetonatingBubble wind pre-stamp precedent). The AI's `&World`
     // borrow cannot reach either App field.
     {
-        let visuals = (app.anim_time as f64 * 60.0) % 216000.0;
+        let visuals = app.time_for_visuals;
         let wind_target = app.wind.speed_target;
         for n in app.npcs.iter_mut() {
             match n.kind.ai_style() {
@@ -10858,7 +10876,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         .npcs
         .iter()
         .any(|n| n.hp > 0 && crate::npc_ai_other::hurting_bees(n.kind.cs_id() as i32));
-    let app_anim_time = app.anim_time;
+    let app_time_for_visuals = app.time_for_visuals;
     let mut shimmer_progression43 = false;
     // W4-d31 style83 wiring — the cultist tablet's 526 death-volley side
     // channel (the d10 activation contract). The tablet fires its death
@@ -11215,10 +11233,14 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 // (the two b3-dedup witnesses pin the field census +
                 // the one-row delta).
                 {
+                    // Journey difficulty-slider override (`Main._gameModeDifficultyOverride`,
+                    // `Main.cs:2908-2911`): `TownEnvFlags::from_world` is `&World`-only, so the
+                    // App's override is threaded here (the `party_up`/`storming` stamp pattern).
                     let mut flags = crate::npc_ai_town::TownEnvFlags::from_world(
                         world,
                         session_player.buffs.expert_mode,
-                    );
+                    )
+                    .with_difficulty_override(world, app.game_mode_difficulty_override);
                     // I8-9/I8-10 — the App-owned inputs the `&World`
                     // builder cannot see (`Main.IsItStorming`,
                     // `BirthdayParty.PartyIsUp`).
@@ -12121,7 +12143,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             // 17164`, the ++counter mod 216000): anim_time is
                             // seconds - x60 recovers the tick count (the
                             // TR_SHOT 1/60 pin keeps it exact).
-                            let tve = (app_anim_time as f64 * 60.0) % 216000.0;
+                            let tve = app_time_for_visuals;
                             let progression43 = crate::npc_ai_town::town_shimmer_step(
                                 &mut npcs[i],
                                 world,
@@ -12189,9 +12211,8 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                 && matches!(npcs[i].kind, NpcKind::Retinazer | NpcKind::Spazmatism)
                             {
                                 let anchor = mech_queen_anchor(&*npcs);
-                                let any_destroyer = npcs
-                                    .iter()
-                                    .any(|n| n.kind == NpcKind::TheDestroyerBody && n.hp > 0);
+                                let any_destroyer =
+                                    crate::npc_ai_style32::destroyer_body_active(&npcs[..]);
                                 npcs[i].mech_queen_anchor = anchor;
                                 npcs[i].destroyer_body_active = any_destroyer;
                                 // `NPC.npcsFoundForCheckActive[135]`
@@ -12206,9 +12227,8 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             // live-read block above).
                             if npcs[i].hp > 0 && npcs[i].kind == NpcKind::SkeletronPrime {
                                 let scan = crate::npc_ai_style32::queen_handoff_scan(&npcs[..]);
-                                let any_destroyer = npcs
-                                    .iter()
-                                    .any(|n| n.kind == NpcKind::TheDestroyerBody && n.hp > 0);
+                                let any_destroyer =
+                                    crate::npc_ai_style32::destroyer_body_active(&npcs[..]);
                                 npcs[i].destroyer_body_active = any_destroyer;
                                 npcs[i].queen_handoff_scan = scan;
                             }
@@ -15418,7 +15438,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         // `Main.timeForVisualEffects` (`Main.cs:17162-17164`): anim_time
         // is seconds — ×60 recovers the tick count, mod 216000 (the
         // town state-25 seam's convention).
-        let tve = ((app.anim_time as f64 * 60.0) % 216000.0) as f32;
+        let tve = app.time_for_visuals as f32;
         for (d, net_offset) in shimmer_slime_dust {
             let idx = app.dust.new_dust_perfect(
                 rng,
@@ -40840,6 +40860,59 @@ mod f062_audit3_tests {
         assert_eq!(npcs_f.len(), 2, "FTW body spawns below the surface too");
     }
 
+    // ---- c2859: EoW head's first AI tick draws the expert spit roll BEFORE
+    // the chain-budget `Next(8, 13)` (`NPC.cs:51707` -> `:51917`) ----
+    #[test]
+    fn eow_head_first_tick_spit_roll_precedes_the_chain_budget() {
+        let world = flat_world(100, 200, 100.0);
+        let ctx = WormHeadCtx {
+            pcx: 200.0,
+            pcy: 80.0,
+            px: 180.0,
+            py: 70.0,
+            dead: false,
+            zone_corrupt: false,
+            zone_crimson: false,
+            zone_sandstorm: false,
+            zone_underground_desert: false,
+        };
+        // A seed whose first Next(390) is 0, but whose Next(390) after a
+        // budget-first Next(8, 13) is not: only the C# draw order spawns.
+        let seed = (0..100_000)
+            .find(|&s| {
+                let mut p = UnifiedRandom::new(s);
+                if p.next_max(390) != 0 {
+                    return false;
+                }
+                let mut q = UnifiedRandom::new(s);
+                let _ = q.next_range(8, 13);
+                q.next_max(390) != 0
+            })
+            .expect("a seed where only the first draw is zero");
+        let mut head = Npc::new(NpcKind::EaterOfWorldsHead, 100.0, 100.0, 1, 0.0);
+        head.hp = head.max_hp;
+        let mut npcs = vec![head];
+        let mut rng = UnifiedRandom::new(seed);
+        let mut next_id = 1u32;
+        let mut dust = tr_core::particles::DustPool::new();
+        let dust_ctx = crate::npc::permissive_dust_ctx(&world);
+        update_worms_ctx(
+            &world,
+            Some(ctx),
+            &mut npcs,
+            &mut rng,
+            &mut next_id,
+            Some(&mut dust),
+            &dust_ctx,
+            true,
+        );
+        assert!(
+            npcs.iter()
+                .any(|n| n.kind == NpcKind::VileSpitEaterOfWorlds),
+            "the head's expert Vile Spit roll takes the FIRST draw of the tick"
+        );
+    }
+
     // ---- c2822 / c2826: slot order matches NPC.UpdateNPC ----
     #[test]
     fn c2822_c2826_the_slot_order_follows_update_npc() {
@@ -41400,8 +41473,86 @@ mod f197_audit3_tests {
         assert_eq!(child.defense_override, Some(20));
         assert_eq!(child.damage_override, Some(45));
         assert_eq!(child.value_override, Some(100.0));
+        assert_eq!(
+            child.knock_back_resist(),
+            1.2,
+            "SetDefaults(-2): knockBackResist *= 1.2f (NPC.cs:7710)"
+        );
         assert_eq!((child.vx, child.vy), (2.5, -1.5), "the parent's velocity copy");
         assert_eq!(child.despawn_timer, Npc::ACTIVE_TIME, "SetDefaults(-2) resets timeLeft = activeTime = 750 (:8582, :6195)");
+
+        // For-the-Worthy: the 0.9 override re-curves to (s + s*s)/2 = 0.855
+        // (`NPC.cs:8468-8471`) -> (int)(40*0.855) x (int)(30*0.855) = 34x25
+        // anchored at (X - 17, Y - 25).
+        let mut ftw = flow_app(None, vec![], vec![]);
+        ftw.world
+            .seeds
+            .insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        apply_hit_effect_outcome_c(&mut ftw, &parent, &out);
+        let fchild = ftw
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::CorruptSlime)
+            .expect("the 81 split child (FTW)");
+        assert_eq!(fchild.size(), (34.0, 25.0), "FTW 0.855: (int)(40*0.855) x (int)(30*0.855)");
+        assert_eq!(
+            (fchild.x, fchild.y),
+            (120.0 - 17.0, 130.0 - 25.0),
+            "FTW bottom re-anchor (NPC.cs:17849-17850)"
+        );
+        assert!((fchild.scale - 0.855).abs() < 1e-5, "FTW scale override");
+        assert_eq!(fchild.knock_back_resist(), 1.2);
+    }
+
+    // ---- c2805 (Slimeling half): SetDefaults(-1) is the type-81 40x30 * 0.6 = 24x18 at (X-2, Y-3) ----
+    #[test]
+    fn c2805_corrupt_slime_split_slimelings_use_the_24x18_type81_box() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut parent = Npc::new(NpcKind::CorruptSlime, 100.0, 100.0, 1, 0.0);
+        parent.vx = 1.0;
+        parent.vy = 0.5;
+        let out = crate::npc_hit_effect_c::HitEffectOutcomeC {
+            corrupt_slime_spawn: Some((130.0, 140.0)),
+            ..Default::default()
+        };
+        apply_hit_effect_outcome_c(&mut app, &parent, &out);
+        let kids: Vec<&Npc> = app
+            .npcs
+            .iter()
+            .filter(|n| n.kind == NpcKind::Slime)
+            .collect();
+        assert!((2..=4).contains(&kids.len()), "Next(2)+2 Slimelings");
+        for k in &kids {
+            assert_eq!(k.slime, SlimeVariant::Slimeling);
+            assert_eq!(
+                k.size(),
+                (24.0, 18.0),
+                "FromNetId(-1)=81: 40x30 * 0.6 = 24x18 (NPC.cs:9878-9891, :17843-17844)"
+            );
+            assert_eq!(k.size_override, Some((24.0, 18.0)));
+            assert_eq!(
+                (k.x, k.y),
+                (128.0, 137.0),
+                "NewNPC(1) bottom (X-12,Y-18) + (22,33) - (12,18) = (X-2,Y-3) (NPC.cs:17838-17850)"
+            );
+            assert_eq!(k.scale, 0.6);
+            assert_eq!(k.knock_back_resist(), 1.2, "SetDefaults(-1): knockBackResist *= 1.2f");
+            assert_eq!((k.max_hp, k.hp), (90, 90));
+        }
+        // For-the-Worthy: 0.6 -> 0.48 -> (int)(40*0.48) x (int)(30*0.48) = 19x14.
+        let mut ftw = flow_app(None, vec![], vec![]);
+        ftw.world
+            .seeds
+            .insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        apply_hit_effect_outcome_c(&mut ftw, &parent, &out);
+        for k in ftw.npcs.iter().filter(|n| n.kind == NpcKind::Slime) {
+            assert_eq!(k.size(), (19.0, 14.0), "FTW 0.48: (int)(40*0.48) x (int)(30*0.48)");
+            assert_eq!(
+                (k.x, k.y),
+                (130.0 + 10.0 - 9.0, 140.0 + 15.0 - 14.0),
+                "FTW bottom re-anchor (NPC.cs:17849-17850)"
+            );
+        }
     }
 
     // ---- worm head helpers (c2808 / c2809 / c2810) ----
@@ -42238,5 +42389,40 @@ mod f545_audit3_tests {
             twin,
             "Next(3) then Next(40) on the UpdateTime stream (c2829)"
         );
+    }
+
+    /// c12340/c12341 — the BoundTownSlimePurple 686 death's `Transform(680)`
+    /// (`NPC.cs:82773-82774` + `:82064-82124`): the death dispatch must
+    /// release one live TownSlimePurple (680) into the roster (the dead 686
+    /// clone is dropped by the retain), positioned at `Bottom + (0,48)`
+    /// with `Transform`'s life floor of 1 and `homeless = true`.
+    #[test]
+    fn a653_686_death_releases_the_town_slime_purple_680() {
+        let world = crate::test_world_helpers::ground();
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = world;
+        app.rngs = crate::app::rng::NamedRngs::new(app.world.seed as i32);
+        let mut bound = Npc::new(NpcKind::BoundTownSlimePurple, 100.0, 100.0, 1, 0.0);
+        bound.hp = 0;
+        bound.uid = 1;
+        app.next_npc_uid = 2;
+        let head = death_hit_effect_head(&mut app, &bound);
+        let mut dead = bound.clone();
+        death_hit_effect_dispatch(&mut app, &mut dead, head);
+        let slimes: Vec<&Npc> = app
+            .npcs
+            .iter()
+            .filter(|n| n.kind == NpcKind::TownSlimePurple)
+            .collect();
+        assert_eq!(slimes.len(), 1, "Transform(680) releases one 680");
+        let s = slimes[0];
+        // 686 Bottom = (110, 120) → position = (110, 168); 686 h 20 == 680
+        // h 20, so the withReposition swap leaves Y at 168.
+        assert_eq!((s.x, s.y), (110.0, 168.0));
+        assert_eq!(s.max_hp, 250);
+        assert_eq!(s.hp, 1, "dead 686 life <= 0 → Transform floors life at 1");
+        assert!(s.home.is_none(), "UpdateHomeTileState(homeless: true)");
+        assert!(s.friendly);
+        assert!(app.world.unlocked_slime_purple_spawn);
     }
 }

@@ -604,7 +604,7 @@ mod tests {
 
     #[test]
     fn the_back_rope_rect_rides_the_connector_column_and_the_mod_three_row() {
-        // TileDrawing.cs:3779-3781: Rectangle(90, (tileY + tileX) % 3 * 18, 16, 16).
+        // TileDrawing.cs:3811-3813: Rectangle(90, (tileY + tileX) % 3 * 18, 16, 16).
         for (x, y, row) in [
             (10i32, 10i32, 36i16),
             (10, 11, 0),
@@ -624,7 +624,7 @@ mod tests {
 
     #[test]
     fn the_back_rope_texture_and_paint_come_from_the_top_rope_tile() {
-        // TileDrawing.cs:3776-3780: the sheet key is Main.tile[tileX, topRopeY]
+        // TileDrawing.cs:3808-3812: the sheet key is Main.tile[tileX, topRopeY]
         // — a painted silk rope above a painted platform draws the SILK
         // sheet with the ROPE's paint, not the platform's.
         // The nearest rope above the platform (topRopeY = y-1) supplies the
@@ -638,7 +638,7 @@ mod tests {
 
     #[test]
     fn the_back_rope_draw_gates_on_in_world_fluff_one() {
-        // TileDrawing.cs:3768: InWorld(tileX, tileY, 1) — the outermost
+        // TileDrawing.cs:3800: InWorld(tileX, tileY, 1) — the outermost
         // row/column never draws even with a valid rope column.
         let w = world_with(&[(0, 3, 213), (0, 4, 213), (0, 5, 19), (0, 6, 213)]);
         assert_eq!(back_rope_cell(&w, 0, 5), None);
@@ -653,7 +653,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------ W4-g82
-    // The rope framing arm witnesses (`WorldGen.cs:81894-81931`).
+    // The rope framing arm witnesses (`WorldGen.cs:83405-83442`).
     // WRITTEN NOT RUN (code-only mode, no compiler invoked on this branch).
 
     /// A rope column merges both vertical neighbours into `num` and leaves
@@ -669,15 +669,15 @@ mod tests {
         assert_eq!((r.up, r.down, r.left, r.right), (213, 213, -1, -1));
         assert!(!r.reframe_up && !r.reframe_down);
         // A rope over a DIFFERENT rope kind (silk over vine): the IsRope
-        // probes (`:81896`/`:81900`) still merge — the column is contiguous.
+        // probes (`:83407`/`:83411`) still merge — the column is contiguous.
         let w = world_with(&[(10, 9, 365), (10, 10, 213), (10, 11, 353)]);
         let r = rope_frame_arm(&w, 10, 10, 213, 365, 353, -1, -1);
         assert_eq!((r.up, r.down), (213, 213));
     }
 
     /// The mystic snake rope 504 skips the upward IsRope merge, the
-    /// solid-above merge AND the side merges (`num != 504` on `:81896`,
-    /// `:81904`, `:81912`) — but keeps the downward merge (`:81900` has no
+    /// solid-above merge AND the side merges (`num != 504` on `:83407`,
+    /// `:83415`, `:83423`) — but keeps the downward merge (`:83411` has no
     /// 504 guard).
     #[test]
     fn w4_g82_the_mystic_snake_rope_never_merges_up_or_sideways() {
@@ -692,13 +692,13 @@ mod tests {
         assert_eq!((r.up, r.down, r.left, r.right), (504, 504, 1, 1));
         // With a rope above but slots NOT pre-merged, up stays unmerged.
         let r = rope_frame_arm(&w, 10, 10, 504, 213, 213, 1, 1);
-        assert_eq!(r.up, 213, "the :81896 504 guard");
-        assert_eq!(r.down, 504, "the :81900 merge has no 504 guard");
-        assert_eq!((r.left, r.right), (1, 1), "the :81912 504 guard");
+        assert_eq!(r.up, 213, "the :83407 504 guard");
+        assert_eq!(r.down, 504, "the :83411 merge has no 504 guard");
+        assert_eq!((r.left, r.right), (1, 1), "the :83423 504 guard");
     }
 
     /// The Dead Cells display jar 698 anchors a rope's bottom end even
-    /// though it is not a rope and not solid (`down == 698`, `:81900`).
+    /// though it is not a rope and not solid (`down == 698`, `:83411`).
     #[test]
     fn w4_g82_the_display_jar_anchors_the_bottom() {
         let w = world_with(&[(10, 10, 213), (10, 11, 698)]);
@@ -712,8 +712,8 @@ mod tests {
     }
 
     /// A full block above anchors the top (`tileSolid && !tileSolidTop`,
-    /// `:81904`); a platform above does NOT (solid-top excluded) — but ANY
-    /// solid below anchors the bottom (`:81908`, solid-top included).
+    /// `:83415`); a platform above does NOT (solid-top excluded) — but ANY
+    /// solid below anchors the bottom (`:83419`, solid-top included).
     #[test]
     fn w4_g82_solid_anchors_top_full_bottom_any() {
         let w = world_with(&[(10, 9, 1), (10, 10, 213), (10, 11, 19)]);
@@ -725,11 +725,11 @@ mod tests {
         let w = world_with(&[(10, 9, 19), (10, 10, 213)]);
         let r = rope_frame_arm(&w, 10, 10, 213, 19, -1, -1, -1);
         assert_eq!(r.up, 19);
-        assert!(r.reframe_down, "down ended -1 (:81927)");
+        assert!(r.reframe_down, "down ended -1 (:83438)");
     }
 
     /// The side merges fire only when the top did NOT merge (`up != num`,
-    /// `:81912`): a rope hanging beside a wall with open air above draws
+    /// `:83423`): a rope hanging beside a wall with open air above draws
     /// the side-attached sprite; a rope in a column never does.
     #[test]
     fn w4_g82_sides_merge_only_when_the_top_is_open() {
@@ -741,11 +741,11 @@ mod tests {
         let w = world_with(&[(10, 9, 1), (10, 10, 213), (9, 10, 1), (11, 10, 1)]);
         let r = rope_frame_arm(&w, 10, 10, 213, 1, -1, 1, 1);
         assert_eq!(r.up, 213);
-        assert_eq!((r.left, r.right), (1, 1), "the :81912 up != num gate");
+        assert_eq!((r.left, r.right), (1, 1), "the :83423 up != num gate");
     }
 
     /// The IsRope probes see through platforms: a platform with rope on
-    /// both ends is a rope end (`WorldGen.cs:70094-70103`), so the column
+    /// both ends is a rope end (`WorldGen.cs:70855-70864`), so the column
     /// merge continues through it.
     #[test]
     fn w4_g82_the_probes_see_through_anchored_platforms() {
@@ -761,7 +761,7 @@ mod tests {
         let r = rope_frame_arm(&w, 10, 10, 213, 19, 19, -1, -1);
         assert_eq!((r.up, r.down), (213, 213));
         // A platform with NO rope below is not a rope end — but it is
-        // solid, so the bottom still anchors via :81908.
+        // solid, so the bottom still anchors via :83419.
         let w = world_with(&[(10, 8, 213), (10, 9, 19), (10, 10, 213), (10, 11, 19)]);
         let r = rope_frame_arm(&w, 10, 10, 213, 19, 19, -1, -1);
         assert_eq!(r.up, 213, "the platform above is a rope end");
@@ -787,7 +787,7 @@ mod tests {
 
     #[test]
     fn the_dispatch_gate_matches_the_two_call_sites() {
-        // TileDrawing.cs:1511 (380 || Platforms) and :3792 (314, unconditional).
+        // TileDrawing.cs:1531 (380 || Platforms) and :3824 (314, unconditional).
         for kind in [19u16, 380, 314, 427, 435, 436, 437, 438, 439] {
             assert!(wants_back_rope(kind), "kind {kind}");
         }

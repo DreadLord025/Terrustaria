@@ -570,4 +570,84 @@ mod tests {
         assert_eq!(app.player.as_ref().unwrap().life_max_base, 410);
         crate::test_world_helpers::remove_scratch(&dir);
     }
+
+    /// `Player.cs:43143` + `TriggersSet.cs:837-842`: the press gate refuses
+    /// while `mouseInterface` is set (closed-hotbar / chat hover) and while a
+    /// selection change is buffered (`!HasBufferedChange`) — no swing, no
+    /// grant, no consume.
+    #[test]
+    fn w4_g88_mouse_interface_and_buffered_change_refuse_the_press() {
+        let mut app = rig(3, 400);
+        app.chat_mouse_interface = true; // mouse_interface_now() == true
+        assert!(app.mouse_interface_now());
+        press(&mut app);
+        assert!(!life_fruit_item_check(&mut app, true, false), "mouseInterface blocks controlUseItem");
+        assert_eq!(app.swing, 0.0, "no swing started");
+        assert_eq!(app.inventory[app.selected].count, 3, "nothing consumed");
+        assert_eq!(app.player.as_ref().unwrap().life_max_base, 400);
+        app.chat_mouse_interface = false;
+        app.selection.buffered = 0; // HasBufferedChange
+        assert!(app.selection.has_buffered_change());
+        press(&mut app);
+        assert!(!life_fruit_item_check(&mut app, true, false), "buffered switch blocks the use");
+        assert_eq!(app.inventory[app.selected].count, 3);
+        assert_eq!(app.player.as_ref().unwrap().life_max_base, 400);
+    }
+
+    /// `Player.cs:45764` + `:52381-52404`: a residual `itemTime` from a prior
+    /// item is NOT cleared by the use start; the swing starts, but the grant
+    /// waits inside the swing until `ItemTimeIsZero`.
+    #[test]
+    fn w4_g88_residual_item_time_defers_the_grant() {
+        let mut app = rig(3, 400);
+        app.item_time = 2.0 * ONE_TICK_SECS; // residual from a prior item
+        press(&mut app);
+        assert!(
+            life_fruit_item_check(&mut app, true, false),
+            "the swing still starts (:43143 has no ItemTimeIsZero leg)"
+        );
+        assert_eq!(app.player.as_ref().unwrap().life_max_base, 400, "grant deferred");
+        assert_eq!(app.inventory[app.selected].count, 3, "nothing consumed yet");
+        assert_eq!(ticks_of(app.item_time), 2, "start leaves itemTime alone");
+        tick(&mut app); // item_time 2 -> 1: still not zero
+        assert_eq!(app.player.as_ref().unwrap().life_max_base, 400);
+        assert_eq!(app.inventory[app.selected].count, 3);
+        tick(&mut app); // item_time 1 -> 0: the per-tick arm grants
+        assert_eq!(app.player.as_ref().unwrap().life_max_base, 405);
+        assert_eq!(app.inventory[app.selected].count, 2);
+        assert_eq!(ticks_of(app.item_time), 30, "ApplyItemTime(useTime 30)");
+    }
+
+    /// `Player.cs:43143` precedes the same-tick `itemAnimation--` (`:43224`):
+    /// at T+29 the head still sees `itemAnimation == 1` and refuses a new
+    /// press; the next press is accepted at T+30 (30-tick cadence, not 29).
+    #[test]
+    fn w4_g88_last_animation_tick_refuses_a_re_press() {
+        let mut app = rig(5, 400);
+        press(&mut app);
+        assert!(life_fruit_item_check(&mut app, true, false));
+        app.mine_down = false;
+        for _ in 0..28 {
+            tick(&mut app);
+        }
+        assert_eq!(ticks_of(app.swing), 1, "T+28: one animation tick left");
+        // T+29: the head decay empties the swing, but the press gate reads the
+        // PRE-decay animation (> 0).
+        app.swing = (app.swing - ONE_TICK_SECS).max(0.0);
+        app.item_time = (app.item_time - ONE_TICK_SECS).max(0.0);
+        assert_eq!(ticks_of(app.swing), 0);
+        press(&mut app);
+        assert!(
+            !life_fruit_item_check(&mut app, true, true),
+            "the last animation tick refuses the re-press (:43143 before :43224)"
+        );
+        assert_eq!(app.inventory[app.selected].count, 4, "no second fruit on T+29");
+        assert_eq!(app.player.as_ref().unwrap().life_max_base, 405);
+        // T+30: the head swing is 0 -> accepted.
+        app.swing = (app.swing - ONE_TICK_SECS).max(0.0);
+        app.item_time = (app.item_time - ONE_TICK_SECS).max(0.0);
+        assert!(life_fruit_item_check(&mut app, true, false), "T+30 press starts");
+        assert_eq!(app.player.as_ref().unwrap().life_max_base, 410);
+        assert_eq!(app.inventory[app.selected].count, 3);
+    }
 }

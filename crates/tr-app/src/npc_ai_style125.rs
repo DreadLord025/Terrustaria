@@ -500,12 +500,12 @@ mod tests {
             "DeathSound at the re-anchored position"
         );
         // The 3 colour gores + the 1146 crystal (`:82753-82770`).
-        let active = gore.slots()[..4].iter().filter(|g| g.active).count();
+        let active = env.gore.slots()[..4].iter().filter(|g| g.active).count();
         assert_eq!(active, 4, "the 686 burst (3 colour + crystal)");
-        for g in &gore.slots()[..3] {
+        for g in &env.gore.slots()[..3] {
             assert!((1143..=1145).contains(&g.gore_type), "type {}", g.gore_type);
         }
-        assert_eq!(gore.slots()[3].gore_type, 1146);
+        assert_eq!(env.gore.slots()[3].gore_type, 1146);
         assert_ne!(env.rng.peek(), oracle.peek(), "the pop paid the burst draws");
         // The client mode skips the release (no re-anchor / Transform /
         // latch) but still pays the burst at the pre-reanchor position.
@@ -518,7 +518,7 @@ mod tests {
         assert!(!out.unlock_purple_slime);
         assert_eq!((n.x, n.y), (92.0, 100.0), "client: no re-anchor");
         assert_eq!(out.sounds, vec![(4, 63, 92.0, 100.0)]);
-        let active = gore.slots()[4..8].iter().filter(|g| g.active).count();
+        let active = env.gore.slots()[4..8].iter().filter(|g| g.active).count();
         assert_eq!(active, 4, "client still runs HitEffect's burst");
     }
 

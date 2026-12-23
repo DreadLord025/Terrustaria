@@ -2095,8 +2095,8 @@ mod tests {
         let to_from = drain_text_frames(&clients[0], std::time::Duration::from_millis(500));
         let playing = to_from
             .iter()
-            .find(|m| m.text == "client1")
-            .expect("the targeted reply reached the requester");
+            .find(|m| m.text == "client1, client2")
+            .expect("the targeted reply reached the requester lists every active slot");
         assert_eq!(playing.author, 255);
         assert!(
             drain_text_frames(&clients[1], std::time::Duration::from_millis(150)).is_empty(),
@@ -2107,7 +2107,10 @@ mod tests {
                 .chat
                 .messages
                 .iter()
-                .any(|m| m.original == "client1" || m.text == "client1"),
+                .any(|m| {
+                    m.original.contains("client1, client2")
+                        || m.text.contains("client1, client2")
+                }),
             "the targeted reply must not enter the host's own chat log"
         );
         assert_eq!(

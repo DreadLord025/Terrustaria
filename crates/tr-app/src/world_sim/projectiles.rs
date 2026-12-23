@@ -503,6 +503,9 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             player_pos: Vec2::new(p.x, p.y),
             player_w: crate::player::WIDTH,
             player_h: p.height,
+            // `Main.myPlayer` — the `owner == Main.myPlayer` sub-shot gates
+            // (`Projectile.cs:46714` etc.).
+            local_owner,
         }
     });
     app.projectiles.set_spear_owner(spear_owner);
@@ -674,7 +677,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         (p.owned_projectile_counts[831], p.owned_projectile_counts[970])
     });
     app.projectiles.set_tiger_gem_counts(gem_counts);
-    app.projectiles.set_time_for_visuals((app.anim_time * 60.0) % 216000.0);
+    app.projectiles.set_time_for_visuals(app.time_for_visuals as f32);
     // `Main.DiscoR/G/B` as the aiStyle-123 crystal's shard-hue roll reads
     // it (`Projectile.cs:37262`); the clock's `advance_disco` owns the cycle.
     let disco = app.disco;
@@ -773,7 +776,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // `Main.GlobalTimeWrappedHourly` = `anim_time % 3600`).
     app.projectiles.set_visual_scene((
         app.wind.speed_current,
-        (app.anim_time as f64 * 60.0) % 216000.0,
+        app.time_for_visuals,
         app.rain.visual_alpha(),
         app.anim_time % 3600.0,
     ));
@@ -2684,6 +2687,8 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                 &ctx,
                 &app.world,
                 &players[..],
+                app.settings.flashy_effects_world,
+                app.scene_state.shimmer_alpha,
             );
         }
         app.world.frame_rng = gen_rng;

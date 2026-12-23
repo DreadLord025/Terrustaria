@@ -56,13 +56,11 @@ impl App {
     /// `mouseLeftRelease`, `MouseWorld`, the `ToggleCameraMode` trigger and
     /// the player gates (`CaptureInterface.cs:998`).
     ///
-    /// The `ToggleCameraMode` trigger is the port's capture-toggle key. The
-    /// vanilla binds it to F4 (`PlayerInput.cs:2126`); the port's F4 is the
-    /// debug-overlay toggle (`loop.rs:652`, a documented deviation), so the
-    /// capture toggle rides F6 here (documented, ANALYSIS "The capture
-    /// mode"). The key is read as a held flag; the interface's own
-    /// `KeyToggleActiveHeld` latch (`CaptureInterface.cs:909`, `:998-1002`)
-    /// turns it into a press edge.
+    /// The `ToggleCameraMode` trigger is the port's capture-toggle key,
+    /// resolved from the rebindable input profile (`ToggleCameraMode`, default
+    /// F4, `PlayerInput.cs:2126`) like the other trigger reads. The key is
+    /// read as a held flag; the interface's own `KeyToggleActiveHeld` latch
+    /// (`CaptureInterface.cs:909`, `:998-1002`) turns it into a press edge.
     pub(crate) fn update_capture(&mut self, screen: Vec2) {
         if self.capture.capture_mode_disabled {
             return;
@@ -472,6 +470,7 @@ impl App {
             style: &style,
             entity_lights: &self.entity_lights,
             anim_time: self.anim_time,
+            time_for_visuals: self.time_for_visuals,
             // `Main.GameZoomTarget` — the live zoom clamp (`mod.rs:3019-3026`),
             // NOT the capture camera's zoom 1.
             game_zoom: self.zoom.clamp(1.0, 2.0),
@@ -636,9 +635,9 @@ mod tests {
     use crate::app::flow::front_flow_tests::flow_app;
     use crate::app::flow::FrontScreen;
 
-    /// The capture toggle key (F6) activates the interface through the
-    /// per-frame update; a second held frame does not re-toggle (the
-    /// `KeyToggleActiveHeld` latch, `CaptureInterface.cs:984-988`).
+    /// The capture toggle key (`ToggleCameraMode`, default F4) activates the
+    /// interface through the per-frame update; a second held frame does not
+    /// re-toggle (the `KeyToggleActiveHeld` latch, `CaptureInterface.cs:998-1002`).
     #[test]
     fn s1_e_17_the_capture_toggle_key_activates_the_interface() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -648,8 +647,8 @@ mod tests {
         // No key: inactive.
         app.update_capture(screen);
         assert!(!app.capture.interface.active);
-        // F6 held: the press edge activates.
-        app.keys.insert(winit::keyboard::KeyCode::F6);
+        // Default `ToggleCameraMode` (F4) held: the press edge activates.
+        app.keys.insert(winit::keyboard::KeyCode::F4);
         app.update_capture(screen);
         assert!(app.capture.interface.active);
         assert!(app.capture.interface.just_activated);
@@ -657,11 +656,28 @@ mod tests {
         app.update_capture(screen);
         assert!(app.capture.interface.active);
         // Release + re-press: deactivates.
-        app.keys.remove(&winit::keyboard::KeyCode::F6);
+        app.keys.remove(&winit::keyboard::KeyCode::F4);
         app.update_capture(screen);
-        app.keys.insert(winit::keyboard::KeyCode::F6);
+        app.keys.insert(winit::keyboard::KeyCode::F4);
         app.update_capture(screen);
         assert!(!app.capture.interface.active);
+        // c0254: the trigger is the profile's `ToggleCameraMode` row — rebind
+        // it and the old key goes dead while the new key fires.
+        app.ingame_options
+            .controls
+            .registry
+            .current_mut()
+            .input_modes[0]
+            .insert("ToggleCameraMode".into(), vec!["PageUp".into()]);
+        app.keys.clear();
+        app.update_capture(screen);
+        app.keys.insert(winit::keyboard::KeyCode::F4);
+        app.update_capture(screen);
+        assert!(!app.capture.interface.active, "F4 is free after the rebind");
+        app.keys.clear();
+        app.keys.insert(winit::keyboard::KeyCode::PageUp);
+        app.update_capture(screen);
+        assert!(app.capture.interface.active, "profile ToggleCameraMode moved");
     }
 
     /// a13-023 — `CaptureInterface.Update` sets `Main.blockMouse = true`
@@ -677,12 +693,12 @@ mod tests {
         app.update_capture(screen);
         assert!(!app.capture.interface.active);
         assert!(!app.block_mouse);
-        // F6 activates the overlay; the same Update reaches `:1007`.
-        app.keys.insert(winit::keyboard::KeyCode::F6);
+        // `ToggleCameraMode` default F4 activates the overlay; the same Update reaches `:1007`.
+        app.keys.insert(winit::keyboard::KeyCode::F4);
         app.update_capture(screen);
         assert!(app.capture.interface.active);
         assert!(app.block_mouse, "CaptureInterface.cs:1007");
-        app.keys.remove(&winit::keyboard::KeyCode::F6);
+        app.keys.remove(&winit::keyboard::KeyCode::F4);
         // The CameraLock early return (`:992-995`) skips the blockMouse write.
         app.block_mouse = false;
         app.capture.interface.camera_lock = true;
@@ -828,9 +844,9 @@ mod tests {
         assert!(!app.exclusive_fullscreen());
     }
 
-    /// a13-027 — the F6 toggle is gated on `!Main.player[Main.myPlayer].ghost`
-    /// (`CaptureInterface.cs:998`); `Player.ghost` is ported
-    /// (`Player.cs:1350`).
+    /// a13-027 - the `ToggleCameraMode` toggle (default F4) is gated on
+    /// `!Main.player[Main.myPlayer].ghost` (`CaptureInterface.cs:998`);
+    /// `Player.ghost` is ported (`Player.cs:1350`).
     #[test]
     fn a13_027_a_ghost_player_cannot_toggle_the_capture_overlay() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -839,7 +855,7 @@ mod tests {
         app.player = Some(crate::player::Player::spawn(&app.world));
         app.player.as_mut().unwrap().ghost = true;
         let screen = Vec2::new(1280.0, 720.0);
-        app.keys.insert(winit::keyboard::KeyCode::F6);
+        app.keys.insert(winit::keyboard::KeyCode::F4);
         app.update_capture(screen);
         assert!(
             !app.capture.interface.active,
@@ -847,9 +863,9 @@ mod tests {
         );
         // Ghost cleared + release/re-press edge: the toggle works again.
         app.player.as_mut().unwrap().ghost = false;
-        app.keys.remove(&winit::keyboard::KeyCode::F6);
+        app.keys.remove(&winit::keyboard::KeyCode::F4);
         app.update_capture(screen);
-        app.keys.insert(winit::keyboard::KeyCode::F6);
+        app.keys.insert(winit::keyboard::KeyCode::F4);
         app.update_capture(screen);
         assert!(app.capture.interface.active);
     }
@@ -868,7 +884,7 @@ mod tests {
         let screen = Vec2::new(1280.0, 720.0);
         // Button 8 (`24 + 46*8, 24`, `CaptureInterface.cs:1079`): press.
         app.mouse_pos = Vec2::new(24.0 + 46.0 * 8.0 + 10.0, 30.0);
-        app.mine_down = true;
+        app.mouse_down = true;
         app.capture_left_release = true;
         app.capture.interface.active = true;
         app.update_capture(screen);
@@ -1002,5 +1018,56 @@ mod tests {
         app.capture.interface.settings.biome_choice_index = 11; // Ocean
         app.run_capture_toolbar(ToolbarAction::CaptureArea, &info);
         assert_eq!(app.liquid_alpha[13], 0.6, "WaterStyle 13 keeps the fade");
+    }
+
+    /// c0246-c0251 — the toolbar and settings-panel hit tests run in
+    /// `PlayerInput.SetZoom_UI` space (`(int)(raw / Main.UIScale)`,
+    /// `CaptureInterface.cs:996`, `:1012`, `:821-822`), not raw backbuffer px.
+    #[test]
+    fn c0246_c0251_capture_ui_hit_tests_use_set_zoom_ui_pointer() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.front = None;
+        app.menu = None;
+        app.settings.ui_scale = 1.2;
+        app.capture.interface.active = true;
+        let screen = Vec2::new(1280.0, 720.0);
+        // Button 8 at logical x 24 + 46*8 + 10 = 402; raw (482, 36) / 1.2
+        // = (401, 30). Raw 482 alone would miss the nine buttons.
+        app.mouse_pos = Vec2::new(482.0, 36.0);
+        app.update_capture(screen);
+        assert_eq!(app.capture.interface.hovered_mode, 8, "toolbar is UI-scaled");
+        // Settings panel row 0 at logical (115+30, 80+25) = (145, 105);
+        // raw (174, 126) is row 1 without the 1.2 scale.
+        app.capture.interface.selected_mode = 2;
+        app.mouse_pos = Vec2::new(174.0, 126.0);
+        app.update_capture(screen);
+        assert_eq!(
+            app.capture.interface.change_settings.hovered_button, 0,
+            "settings panel is UI-scaled"
+        );
+    }
+
+    /// c0247-c0251 — `ModeDragBounds` runs after `SetZoom_Context` ->
+    /// `SetZoom_World`, so its screen hit tests/pin use
+    /// `(int)(screen/2 + (raw - screen/2) / RenderZoom)` (`PlayerInput.cs:2563-2577`),
+    /// RenderZoom = ForcedMinimumZoom * zoom.
+    #[test]
+    fn c0249_drag_bounds_pins_with_the_set_zoom_world_pointer() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.front = None;
+        app.menu = None;
+        app.capture.interface.active = true;
+        app.capture.interface.selected_mode = 1;
+        app.camera = Vec2::new(16000.0, 4000.0);
+        app.zoom = 1.5;
+        app.mouse_pos = Vec2::new(800.0, 400.0);
+        app.mouse_down = true;
+        let screen = Vec2::new(1280.0, 720.0);
+        app.update_capture(screen);
+        // half (640, 360) + ((800, 400) - half) / 1.5 = (746.67, 386.67) ->
+        // (int) (746, 386); screenPosition (15360, 3640) + that -> tile
+        // (16106 >> 4, 4026 >> 4) = (1006, 251). Raw 800 gives (1010, 252).
+        assert_eq!(app.capture.interface.edge_a, (1006, 251));
+        assert_eq!(app.capture.interface.edge_b, (1006, 251));
     }
 }

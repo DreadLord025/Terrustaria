@@ -6768,4 +6768,41 @@ mod tests {
         assert_eq!((ux, uy), (0.6, 0.8));
         assert_eq!(aim_guard((ux, uy), 1, 0.0), (ux, uy));
     }
+
+    /// c11515/c11517 — `TownNpcView::can_be_chased_by` mirrors
+    /// `NPC.CanBeChasedBy`'s `active &&` gate (`NPC.cs:91294-91305`): an
+    /// inactive (dead) sibling is never chaseable even when every other
+    /// condition holds.
+    #[test]
+    fn s1_d_3_town_can_be_chased_by_requires_active() {
+        let mut v = TownNpcView {
+            net_id: 17,
+            active: true,
+            x: 0.0,
+            y: 0.0,
+            width: 18.0,
+            height: 40.0,
+            vx: 0.0,
+            vy: 0.0,
+            ai: [0.0; 4],
+            wet: false,
+            friendly: false,
+            damage: 0,
+            stinky: false,
+            chaseable: true,
+            dont_take_damage: false,
+            immortal: false,
+            no_tile_collide: false,
+            life: 250,
+            life_max: 250,
+            town_ai7: true,
+            can_be_talked_to: true,
+            close_door: false,
+            has_buff_165: false,
+            immune_to_me: false,
+        };
+        assert!(v.can_be_chased_by(), "active + chaseable + lifeMax > 5");
+        v.active = false;
+        assert!(!v.can_be_chased_by(), "`active` is the first C# gate");
+    }
 }

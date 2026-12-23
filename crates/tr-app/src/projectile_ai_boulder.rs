@@ -1936,6 +1936,9 @@ pub(crate) fn player_contact(
         return;
     }
     let cx = p.pos.x + p.w * 0.5;
+    // `Projectile.cs:14637`: `PlayerDeathReason.ByProjectile(owner, whoAmI)`.
+    player.next_hurt_reason =
+        Some(crate::net::PlayerDeathReason::by_projectile(p.owner as i16, 0, p.kind as i16));
     let _ = player.hurt_with_source(p.damage, cx, rng, p.is_damage_dodgeable(), p.kind);
 }
 

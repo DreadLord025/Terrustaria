@@ -37,6 +37,13 @@ const CANT_TAKE_LUNCH_MONEY: &[u16] = &[
 /// (`WorldItem.GetPickedUpByMonsters_Special`, `WorldItem.cs:1105`).
 const CAN_CONVERT_COPPER_SLIME: &[u16] = &[1, 302, 335, 336, 333, 334];
 
+/// `ItemID.Sets.IgnoresEncumberingStone` (`ItemID.cs:248`): the drops the
+/// Encumbering Stone still lets the player pick up (`CanAcceptItemIntoInventory`,
+/// `Player.cs:35228-35235`).
+const IGNORES_ENCUMBERING_STONE: &[u16] = &[
+    58, 184, 1734, 1735, 1867, 1868, 3453, 3454, 3455, 4143,
+];
+
 /// `WorldItem.GetPickedUpByMonsters_Special` (`WorldItem.cs:1098-1128`):
 /// the first convertible hostile NPC whose hitbox intersects the drop's
 /// consumes it and triggers `NPC.TransformCopperSlime` (`NPC.cs:19208-19230`)
@@ -300,14 +307,19 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
         // rectangle only PULLS (the velocity applies in the physics half
         // below via `being_grabbed`).
         let mut i = 0;
+        // `CanAcceptItemIntoInventory` (`Player.cs:35228-35235`): the
+        // Encumbering Stone (`prevent_all_item_pickups`, 4346) refuses every
+        // drop except `ItemID.Sets.IgnoresEncumberingStone` (`ItemID.cs:248`).
+        let prevent_all_pickups = player
+            .as_ref()
+            .is_some_and(|p| p.prevent_all_item_pickups);
         while i < items.len() {
             let kind = items[i].kind;
             // The `:34911` gate row: shimmering drops wait, the grab delay
             // locks its player (255 = everyone), a foreign reservation is
             // not grabbable, and a shimmered drop must nearly rest first.
-            // `CanAcceptItemIntoInventory` (`:34896-34903`) reads
-            // `preventAllItemPickups` — the Encumbering Stone has no port
-            // flag yet, so the accept is unconditional (ANALYSIS).
+            // `CanAcceptItemIntoInventory` (`:35228-35235`) refuses the drop
+            // under the Encumbering Stone unless `IgnoresEncumberingStone`.
             let reserved_elsewhere = app
                 .net_reserved
                 .get(&(i as i16))
@@ -318,6 +330,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             if items[i].shimmer_time != 0.0
                 || delay_locked
                 || reserved_elsewhere
+                || (prevent_all_pickups && !IGNORES_ENCUMBERING_STONE.contains(&kind))
                 || (items[i].shimmered && items[i].vel.length() >= 0.2)
             {
                 i += 1;
@@ -879,7 +892,9 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                 if vault_enabled { Some(&vault.banks[3]) } else { None },
                 |i| vault.vault_favorites[i],
             );
-            if !status.can_take {
+            if !status.can_take
+                || (prevent_all_pickups && !IGNORES_ENCUMBERING_STONE.contains(&kind))
+            {
                 i += 1;
                 continue;
             }
@@ -1894,6 +1909,8 @@ pub(crate) fn spawn_inventory_overflow_drop(
     centre: Vec2,
     prefix: u16,
 ) {
+    // `RequestNewItem` -> `Item.NewItem` -> `item.Prefix(prefix)` (`Item.cs:41922`).
+    let prefix = crate::prefix::roll_prefix(kind, i32::from(prefix), rng);
     if let Some(i) = spawn_item_drop_at_with_prefix(
         items,
         rng,
@@ -2012,9 +2029,11 @@ pub(crate) fn drop_item_check(app: &mut App, right_click_drop: bool) {
     // (`GetOrDropItem(Main.mouseItem, ReturnItemFromSlot)`,
     // `Player.cs:7193-7200`): the inventory takes what fits; the overflow
     // spawns at `base.Center` under `ReserveForLocalPlayer` with the item's
-    // OWN prefix (`item2.prefix`) — `Item.Prefix(nonzero)` returns before any
-    // roll (`Item.cs:511-514`), and no `velocity` argument means only
-    // `Item.NewItem`'s velocity pair is drawn (`:49749-49750`). SP arms no
+    // OWN prefix (`item2.prefix`) — `item.Prefix(prefix)` (`Item.cs:41922`)
+    // validates it (a valid positive prefix is kept without a draw, a rejected
+    // one re-rolls on `Main.rand`, `Item.cs:498-613`), and no `velocity`
+    // argument means only `Item.NewItem`'s velocity pair is drawn
+    // (`:49749-49750`). SP arms no
     // reservation (`WorldItem.cs:300`'s `netMode != 0` gate), so the overflow
     // keeps the port's `PICKUP_DELAY` stand-in like every other loot spawn.
     // The fill plays the `IsACoin ? 38 : 7` chime (`GetItem_FillIntoOccupiedSlot`

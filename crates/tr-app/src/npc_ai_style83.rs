@@ -773,15 +773,58 @@ pub fn style83_step(
         if (npcs[me].vx as f64) > -0.1 && (npcs[me].vx as f64) < 0.1 {
             npcs[me].vx = 0.0;
         }
-        // `:37295-37302` — the owner slot; -1 kills the devotee.
-        let owner = (0.0 - npcs[me].ai[3] - 1.0) as i32;
-        if owner == -1 {
+        // `:37295-37302` — the owner slot; -1 kills the devotee. C# indexes
+        // the fixed 200-slot `Main.npc`; the port's pool is a dynamic slice
+        // (the solo wrapper's is one slot), so a missing/out-of-range owner,
+        // a non-negative `ai[3]` (owner < -1) or a self-link (owner == me,
+        // the one-slot solo route) is the inactive/orphan case: die with
+        // hp = 0 like the -1 link (no panic, no self-alias).
+        let owner_idx = (0.0 - npcs[me].ai[3] - 1.0) as i32;
+        let owner = if owner_idx >= 0
+            && owner_idx as usize != me
+            && (owner_idx as usize) < npcs.len()
+        {
+            Some(owner_idx as usize)
+        } else {
+            None
+        };
+        let Some(owner) = owner else {
+            // `:37298-37301` — life = 0; HitEffect(); active = false; return.
+            // HitEffect()'s 438 `life <= 0` lane (`NPC.cs:85218-85227`, the
+            // default hitDirection 0): 30 × Dust.NewDust(position, width,
+            // height, 5, 0f, -2.5f) then the gores 900/901/901 at
+            // position / position+20Y, C# order, on the caller's stream.
+            let pos = Vec2::new(npcs[me].x, npcs[me].y);
+            let (w, h) = npcs[me].size();
+            for _ in 0..30 {
+                dust.new_dust(
+                    rng,
+                    dust_ctx,
+                    world,
+                    pos,
+                    w as i32,
+                    h as i32,
+                    5,
+                    0.0,
+                    -2.5,
+                    0,
+                    Color::default(),
+                    1.0,
+                );
+            }
+            let vel = Vec2::new(npcs[me].vx, npcs[me].vy);
+            let s = npcs[me].scale;
+            gore.new_gore(rng, world, pos, vel, 900, s); // :85224
+            gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 901, s); // :85225
+            gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 901, s); // :85226
             npcs[me].hp = 0;
+            npcs[me].hit_effect_inline_done = true;
             out.died = true;
             return out;
-        }
-        let owner = owner as usize;
-        // `:37303-37309` — the face-the-owner flip (zero keeps).
+        };
+        // `:37303-37309` — the face-the-owner flip: a zero delta sets
+        // facing/sprite_dir to 0 when facing is non-zero (no-op only when
+        // facing is already 0).
         let dir = sign(npcs[owner].center().0 - cx);
         if dir != npcs[me].facing {
             npcs[me].vx = 0.0;
@@ -789,8 +832,8 @@ pub fn style83_step(
             npcs[me].sprite_dir = dir;
             npcs[me].net_update = true;
         }
-        // `:37310-37313` — the release request.
-        if just_hit && npcs[owner].local_ai[0] == 0.0 {
+        // `:37310-37313` — the release request (netMode != 1).
+        if just_hit && net_mode != 1 && npcs[owner].local_ai[0] == 0.0 {
             npcs[owner].local_ai[0] = 1.0;
         }
         // `:37314-37318` — the 300-tick pose cycle.
@@ -878,6 +921,21 @@ mod tests {
         n.max_hp
     }
 
+    /// The scratch dust/gore pools + permissive frame ctx for the step's
+    /// 438 `HitEffect()` draw census (empty pools: every spawn lands, so the
+    /// draws match the live empty-pool path; ChildSafety/goreTime default).
+    fn fx() -> (DustPool, SpawnCtx, GorePool) {
+        let ctx = SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(200.0 * 16.0, 120.0 * 16.0),
+            max_dust_to_draw: 6000,
+        };
+        (DustPool::new(), ctx, GorePool::new())
+    }
+
     /// `NPC.cs:14216-14234` / `:14235-14251` — the SetDefaults rows.
     #[test]
     fn the_defaults_rows_match_the_csharp() {
@@ -930,9 +988,10 @@ mod tests {
     #[test]
     fn the_latch_spawns_the_ritual_four() {
         let w = arena();
+        let (mut dust, dust_ctx, mut gore) = fx();
         let mut pool = [tablet(100.0 * 16.0 + 8.0 - 27.0, 30.0 * 16.0 - 27.0)];
         let mut rng = UnifiedRandom::new(83);
-        let out = style83_step(&mut pool, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, &mut rng);
+        let out = style83_step(&mut pool, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, 0, &mut rng, &mut dust, &dust_ctx, &mut gore);
         assert_eq!(pool[0].local_ai[3], 1.0, "the latch spent");
         assert!(pool[0].net_update);
         assert_eq!(out.spawns.len(), 4);
@@ -950,7 +1009,7 @@ mod tests {
         assert!(out.light.is_some(), "the tail light runs on the latch tick");
         // The failed floor: a centre whose window finds no dirt.
         let mut pool2 = [tablet(100.0 * 16.0 + 8.0 - 27.0, 20.0 * 16.0 - 27.0)];
-        let out2 = style83_step(&mut pool2, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, &mut rng);
+        let out2 = style83_step(&mut pool2, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, 0, &mut rng, &mut dust, &dust_ctx, &mut gore);
         assert!(out2.died);
         assert_eq!(pool2[0].hp, 0);
         assert!(out2.light.is_none(), "the early return skips the tail (:37169)");
@@ -962,6 +1021,7 @@ mod tests {
     #[test]
     fn the_struck_devotee_releases_the_ritual() {
         let w = arena();
+        let (mut dust, dust_ctx, mut gore) = fx();
         // Pool: tablet 0, archers 1/2, devotees 3/4 (the links +1).
         let mut pool = [
             tablet(1600.0, 480.0),
@@ -987,11 +1047,11 @@ mod tests {
         tag(&mut pool[4], 438);
         let mut rng = UnifiedRandom::new(83);
         // The devotee's justHit sets the tablet's localAI[0] = 1.
-        let out = style83_step(&mut pool, 3, &w, &[cand(1600.0, 480.0)], 438, &tagged_type, true, 0, &mut rng);
+        let out = style83_step(&mut pool, 3, &w, &[cand(1600.0, 480.0)], 438, &tagged_type, true, 0, 0, &mut rng, &mut dust, &dust_ctx, &mut gore);
         assert_eq!(pool[0].local_ai[0], 1.0, "the release request (:37312)");
         assert!(!out.died);
         // The tablet's next tick runs the release.
-        let out2 = style83_step(&mut pool, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, &mut rng);
+        let out2 = style83_step(&mut pool, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, 0, &mut rng, &mut dust, &dust_ctx, &mut gore);
         assert_eq!(pool[0].local_ai[0], 2.0, "the release latch (:37194)");
         assert_eq!(pool[3].ai[1], 1.0, "devotee 0 released (:37197)");
         assert_eq!(pool[4].ai[1], 1.0, "devotee 1 released");
@@ -1008,6 +1068,7 @@ mod tests {
     #[test]
     fn the_boss_summon_rolls_one_side_draw() {
         let w = arena();
+        let (mut dust, dust_ctx, mut gore) = fx();
         let mut pool = [
             tablet(100.0 * 16.0 + 8.0 - 27.0, 30.0 * 16.0 - 27.0),
             devotee(0.0, 0.0),
@@ -1030,7 +1091,7 @@ mod tests {
         pool[0].local_ai[2] = 5.0;
         let mut rng = UnifiedRandom::new(83);
         let mut mirror = UnifiedRandom::new(83);
-        let out = style83_step(&mut pool, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, &mut rng);
+        let out = style83_step(&mut pool, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, 0, &mut rng, &mut dust, &dust_ctx, &mut gore);
         let side = to_direction_int(mirror.next_max(2) == 0);
         assert_eq!(rng.peek(), mirror.peek(), "exactly ONE Next(2) (:37223)");
         assert_eq!(pool[0].ai[0], -1.0);
@@ -1051,6 +1112,7 @@ mod tests {
     #[test]
     fn the_dissolve_trickle_draws_three_per_tenth_tick() {
         let w = arena();
+        let (mut dust, dust_ctx, mut gore) = fx();
         let mut pool = [tablet(1600.0, 480.0), devotee(1600.0, 200.0)];
         pool[0].local_ai[3] = 1.0;
         pool[0].ai[0] = -1.0;
@@ -1059,7 +1121,7 @@ mod tests {
         pool[0].ai[3] = 130.0; // ++ → 131: %10 == 1, > 120
         let mut rng = UnifiedRandom::new(83);
         let mut mirror = UnifiedRandom::new(83);
-        let out = style83_step(&mut pool, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, &mut rng);
+        let out = style83_step(&mut pool, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, 0, &mut rng, &mut dust, &dust_ctx, &mut gore);
         assert_eq!(out.shots.len(), 1);
         let s = &out.shots[0];
         assert_eq!(s.kind, 526);
@@ -1092,6 +1154,7 @@ mod tests {
     #[test]
     fn the_death_volley_replays_the_full_census() {
         let w = arena();
+        let (mut dust, dust_ctx, mut gore) = fx();
         let mut pool = [tablet(1600.0, 480.0), devotee(1600.0, 200.0)];
         pool[0].local_ai[3] = 1.0;
         pool[0].ai[0] = -1.0;
@@ -1099,16 +1162,20 @@ mod tests {
         pool[0].ai[3] = 300.0; // ++ → 301 > 300: the death tick
         let mut rng = UnifiedRandom::new(83);
         let mut mirror = UnifiedRandom::new(83);
-        let out = style83_step(&mut pool, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, &mut rng);
+        let out = style83_step(&mut pool, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, 0, &mut rng, &mut dust, &dust_ctx, &mut gore);
         assert!(out.died);
         assert_eq!(pool[0].hp, 0);
-        // c1130 documented deviation: C# dies with `ai[3] == 301`
-        // (`:37248` ++ runs BEFORE the `:37249` `> 300f` test, never reset);
-        // the port drops to 300 to keep the death pass' 437/9999 gore lane
-        // (`death_hit_effect_dispatch`, `world_sim/npcs.rs:2931`) shut.
+        // c11400/c11401 — C# leaves `ai[3] == 301` (`:37248` ++ runs BEFORE
+        // the `:37249` `> 300f` test, never reset); the port keeps 301 and
+        // suppresses the tick-tail 437/9999 gore lane through the dedicated
+        // `hit_effect_inline_done` latch.
         assert_eq!(
-            pool[0].ai[3], 300.0,
-            "the death pass' 437/9999 gore lane is gated off (C# leaves 301; c1130 deviation)"
+            pool[0].ai[3], 301.0,
+            "C# leaves ai[3] == 301 on the death tick (:37248)"
+        );
+        assert!(
+            pool[0].hit_effect_inline_done,
+            "the 437/9999 replay is gated off by the inline-HitEffect latch"
         );
         // `:37252` — HitEffect(0, 9999.0)'s SIX gores first:
         // `UnitY.RotatedByRandom(TAU)` per gore = 2 NextDouble, then

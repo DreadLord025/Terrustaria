@@ -105,6 +105,12 @@ pub struct SpikeGate<'a> {
     /// (`DungeonTileSets::build`). A cracked tile is never a spike support
     /// (`DungeonGlobalSpikes.cs:241-244`).
     pub cracked_bricks: &'a [u16],
+    /// `genVars.isDungeonWall` (`DungeonCrawler.cs:133-183`): `Main.wallDungeon`
+    /// on a classic world, OR'd with every style's `BrickWallType` and
+    /// `ExtraWallTypes` under `dualDungeons` (`DungeonTileSets::build`). The
+    /// dual spike scan tests `DungeonUtils.IsConsideredDungeonWall`
+    /// (`DungeonGlobalSpikes.cs:52`, `:149`).
+    pub dungeon_walls: &'a [u16],
 }
 
 impl<'a> Default for SpikeGate<'a> {
@@ -115,6 +121,7 @@ impl<'a> Default for SpikeGate<'a> {
             room_refuses_spikes: false,
             feature_bounds: &[],
             cracked_bricks: CRACKED_BRICKS,
+            dungeon_walls: DUNGEON_WALLS,
         }
     }
 }
@@ -444,8 +451,11 @@ pub fn place_spikes_scoped(
 }
 
 /// The C#'s `data.CanGenerateFeatureAt(this, x, y)` inside a spike arm: the
-/// `DungeonEntrance` term (`DungeonData.cs:134-137`) plus the room-style veto
-/// (`DungeonData.cs:157-164`).
+/// generated-`DungeonFeature` bounds (`DungeonData.cs:145-156`) plus the
+/// `DungeonEntrance` term (`DungeonData.cs:134-137`) and the room-style veto
+/// (`DungeonData.cs:157-164`). `DungeonPitTrap`/`DungeonDropTrap`/`DungeonWindow`
+/// all refuse `DungeonGlobalSpikes` inside their `Bounds`
+/// (`DungeonPitTrap.cs:33-40`, `DungeonDropTrap.cs:28-31`, `DungeonWindow.cs:11-18`).
 fn spike_arm_allows(
     world: &World,
     fp: &DungeonFootprint,
@@ -453,7 +463,8 @@ fn spike_arm_allows(
     y: i32,
     gate: SpikeGate,
 ) -> bool {
-    !gate.room_refuses_spikes
+    !in_hitbox(gate.feature_bounds, x, y)
+        && !gate.room_refuses_spikes
         && fp.can_generate_at_feature(
             world,
             x,
@@ -462,6 +473,14 @@ fn spike_arm_allows(
             gate.entrance,
             gate.entrance_type,
         )
+}
+
+/// `DungeonUtils.IsConsideredDungeonWall` (`DungeonUtils.cs:1936-1957`) for
+/// the spikes pass: the static `Main.wallDungeon` OR the per-dungeon
+/// `genVars.isDungeonWall` set (`gate.dungeon_walls`; `DungeonCrawler.cs:133-183`,
+/// `DungeonGlobalSpikes.cs:50-58` floor and `:146-155` ceiling).
+fn spike_wall_is_considered(gate: SpikeGate, wall: u16) -> bool {
+    DUNGEON_WALLS.contains(&wall) || gate.dungeon_walls.contains(&wall)
 }
 
 /// The C#'s first `while (num5 < num6)` — floor spikes (`:36-129`).
@@ -498,7 +517,7 @@ fn spikes_floor(
         // Temple wall (87) into a wooden spike with the two-tile tail off.
         if dual {
             flag2 = in_world(world, x0, y, 0)
-                && is_dungeon_wall(world.tiles[world.index(x0, y)].wall);
+                && spike_wall_is_considered(gate, world.tiles[world.index(x0, y)].wall);
             if wall_is(world, x0, y, 87) {
                 kind = WOODEN_SPIKE;
                 flag = false;
@@ -620,7 +639,7 @@ fn spikes_ceiling(
         // `:146-155`: the ceiling half's twin of the dual-dungeon gate.
         if dual {
             flag2 = in_world(world, x, y0, 0)
-                && is_dungeon_wall(world.tiles[world.index(x, y0)].wall);
+                && spike_wall_is_considered(gate, world.tiles[world.index(x, y0)].wall);
             if wall_is(world, x, y0, 87) {
                 kind = WOODEN_SPIKE;
                 flag = false;

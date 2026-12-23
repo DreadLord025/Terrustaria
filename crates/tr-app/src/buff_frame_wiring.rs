@@ -1208,6 +1208,13 @@ mod tests {
             s.pos.x,
             s.pos.y
         );
+        // c4479/c4480 — a rowless kind still centres the stock 6×6 box on
+        // the centre (never passes the bare centre as the top-left).
+        let mut bare = ProjectilePool::default();
+        spawn_pet_at_center(&mut bare, 9_999, 100.0, 200.0);
+        let b = &bare.slots()[0];
+        assert_eq!((b.w, b.h), (6.0, 6.0), "the stock SIZE box");
+        assert_eq!((b.pos.x, b.pos.y), (97.0, 197.0), "centre - half box");
     }
 
     // ---- the DoT flags ----------------------------------------------------

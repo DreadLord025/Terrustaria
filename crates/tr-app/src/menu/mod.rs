@@ -391,7 +391,7 @@ const VERSION_NUMBER: &str = "v1.4.6.2";
 /// screen, `32` on menuMode 0 after `DrawSocialMediaButtons` (`num114 += 32f`).
 /// The port does not draw the social-media strip, but keeps the vanilla line
 /// position (`Main.cs:53511` subtracts `upBump`). `WorldGen.drunkWorldGen`,
-/// which suppresses both, has no menu-side handle.
+/// which suppresses both, is the `Menu::drunk_world` gate in `draw`.
 fn version_up_bump(page: Page) -> f32 {
     if page == Page::Main {
         32.0
@@ -2561,7 +2561,7 @@ mod tests {
 
     #[test]
     fn hsl_bars_seed_from_sel_color() {
-        // `Main.cs:51118-51131`: the `-1f` bars take `rgbToHsl(selColor)` and
+        // `Main.cs:52501-52512`: the `-1f` bars take `rgbToHsl(selColor)` and
         // `selColor.A / 255f` on the first slider frame — asserted through
         // `color.rs`'s own tested `rgb_to_hsl`, not literals.
         let mut bars = sliders::HslBars { h: -1.0, s: -1.0, l: -1.0, a: -1.0 };
@@ -2585,7 +2585,7 @@ mod tests {
         seed_hsl_bars([64, 64, 64, 64], &mut bars);
         assert!((bars.a - 64.0 / 255.0).abs() < 1e-6);
         assert_eq!(bars.h, 0.0, "grey has no hue");
-        // Already-seeded bars stay put (`Main.cs:51133-51137` else branch).
+        // Already-seeded bars stay put (`Main.cs:52513-52519` else branch).
         let mut bars = sliders::HslBars { h: 0.25, s: 0.5, l: 0.75, a: 0.5 };
         seed_hsl_bars([255, 50, 95, 255], &mut bars);
         assert_eq!(bars, sliders::HslBars { h: 0.25, s: 0.5, l: 0.75, a: 0.5 });
@@ -2593,8 +2593,8 @@ mod tests {
 
     #[test]
     fn menu_25_floors_luminosity_and_252_does_not() {
-        // `Main.cs:51238-51241` (`num59 = 0.15`, `0f` for 252) with the
-        // `:51226-51232` store: a grab from inside the row clamps to 0 left of
+        // `Main.cs:52583-52587` (`num60 = 0.15`, `0f` for 252) with the
+        // `:52603-52616` store: a grab from inside the row clamps to 0 left of
         // the bar, then re-floors — 0.15 on 25, 0.0 on 252.
         for (alpha_bar, floor) in [(false, 0.15f32), (true, 0.0f32)] {
             let mut bars = sliders::HslBars { h: -1.0, s: -1.0, l: -1.0, a: -1.0 };
@@ -2602,7 +2602,7 @@ mod tests {
             let mut grab = 0u8;
             let left = sliders::color_slider_left(1600.0);
             let tops = sliders::color_slider_tops(320.0);
-            // Press mid-row to take the sticky grab (`Main.cs:51222-51224`).
+            // Press mid-row to take the sticky grab (`Main.cs:52603-52606`).
             let mouse = Vec2::new(left + 89.0, tops[2] + 8.0);
             sliders::color_sliders_update(
                 1600.0, 320.0, &mut bars, floor, alpha_bar, mouse, true, &mut grab,
@@ -2620,14 +2620,14 @@ mod tests {
 
     #[test]
     fn menu_252_stores_alpha_and_25_leaves_it_255() {
-        // `Main.cs:51279-51284`: `selColor = hslToRgb(h, s, l)`, then — only
+        // `Main.cs:52664-52668`: `selColor = hslToRgb(h, s, l)`, then — only
         // when the alpha bar shows (252) — `selColor.A = (byte)(aBar * 255f)`.
         let mut bars = sliders::HslBars { h: -1.0, s: -1.0, l: -1.0, a: -1.0 };
         seed_hsl_bars([64, 64, 64, 64], &mut bars);
         let mut grab = 0u8;
         let left = sliders::color_slider_left(1600.0);
         let tops = sliders::color_slider_tops(320.0);
-        // Drag the alpha row to t = 0.5 (`Main.cs:51264-51269`).
+        // Drag the alpha row to t = 0.5 (`Main.cs:52642-52655`).
         let mouse = Vec2::new(left + 89.0, tops[3] + 8.0);
         sliders::color_sliders_update(1600.0, 320.0, &mut bars, 0.0, true, mouse, true, &mut grab);
         assert_eq!(grab, 4);
@@ -2666,9 +2666,9 @@ mod tests {
     #[test]
     fn resolution_screen_matches_the_vanilla_rows() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // `Main.cs:50169-50241`: `num2 = 210`, `num4 = 55` (`:50175-50176`),
-        // every `array7` 0.85 (`:50170-50174`); `array4 = 100` on Apply
-        // (`:50212`) and Back (`:50230`). A fresh `Menu` seeds the pending
+        // `Main.cs:51538-51611`: `num2 = 210`, `num4 = 55` (`:51544-51545`),
+        // every `array7` 0.85 (`:51540-51543`); `array4 = 100` on Apply
+        // (`:51581`) and Back (`:51599`). A fresh `Menu` seeds the pending
         // display from `Settings` (`Main.LoadSettings`, `:4292-4320`); the
         // App re-seeds it from the live window on entry.
         let m = menu(Page::Resolution);
@@ -2687,15 +2687,15 @@ mod tests {
         assert_eq!(ys, [0.0, 0.0, 0.0, 100.0, 100.0]);
         assert!(items.iter().all(|i| i.scale == 0.85));
         assert!(!items.iter().any(|i| i.header));
-        // Draw y = `num2 + num4 * i + array4[i]` (`Main.cs:51769`): Apply at
+        // Draw y = `num2 + num4 * i + array4[i]` (`Main.cs:53155`): Apply at
         // 210 + 55*3 + 100 = 475, Back at 210 + 55*4 + 100 = 530.
         let layout = Page::Resolution.layout();
         let draw_y = |i: usize, items: &[Item]| layout.y0 + layout.row * i as f32 + items[i].y;
         assert_eq!(draw_y(3, &items), 475.0);
         assert_eq!(draw_y(4, &items), 530.0);
         // Rows 0-3 drive the shared display helpers (`ui/ingame_options.rs`):
-        // cycle resolution (12, `:50181`), toggle borderless (12, `:50201`),
-        // toggle fullscreen (silent, `:66253-66432`), Apply (11, `:50225`).
+        // cycle resolution (12, `:51550`), toggle borderless (12, `:51570`),
+        // toggle fullscreen (silent, `ToggleFullScreen`), Apply (11, `:51594`).
         // Apply/Back open 1111 (the Video page); the App applies the pending
         // mode before the hop.
         let mut m = menu(Page::Resolution);
@@ -2711,7 +2711,7 @@ mod tests {
         m.activate(4);
         assert_eq!(m.page, Page::Video);
         assert!(m.hint.is_none());
-        // The labels flip with the shared `DisplayState` (`Main.cs:1901-1905`).
+        // The labels flip with the shared `DisplayState` (`Main.cs:51567`, `:51575`).
         let mut m = menu(Page::Resolution);
         m.display.borderless = true;
         m.display.fullscreen = true;
@@ -2723,7 +2723,7 @@ mod tests {
     #[test]
     fn resolution_row_tracks_the_pending_display_state() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // `Main.cs:50178` concatenates the pending resolution; the App seeds
+        // `Main.cs:51547` concatenates the pending resolution; the App seeds
         // `Menu.display` from the live window (`sync_display`).
         let mut m = menu(Page::Resolution);
         m.display.width = 1280;
@@ -2734,9 +2734,9 @@ mod tests {
     #[test]
     fn effects_screen_matches_the_vanilla_rows() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // `Main.cs:50097-50168`: `num2 = 210`, `num4 = 28`, `num5 = 9` with
-        // `array4[num5 - 1] = 24` (`:50099-50102`) — but `array9[8]` stays
-        // null and the item loop skips it (`Main.cs:51654`), so there are
+        // `Main.cs:51466-51537`: `num2 = 210`, `num4 = 28`, `num5 = 9` with
+        // `array4[num5 - 1] = 24` (`:51468-51471`) — but `array9[8]` stays
+        // null and the item loop skips it (`Main.cs:53040`), so there are
         // eight visible rows and Back draws at `210 + 28*7` = 406, not 458
         // (Review Focus 3: porting "9 rows" draws a phantom duplicate).
         let m = menu(Page::Effects);
@@ -2756,12 +2756,12 @@ mod tests {
         assert_eq!(labels, expected);
         let ys: Vec<f32> = items.iter().map(|i| i.y).collect();
         assert_eq!(ys, [-8.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
-        // `array7` 0.6 with the header at 0.7 (`Main.cs:50103-50110`).
+        // `array7` 0.6 with the header at 0.7 (`Main.cs:51472-51479`).
         assert!(items[1..].iter().all(|i| i.scale == 0.6));
         assert_eq!(items[0].scale, 0.7);
         assert!(items[0].header, "array[0] = true");
         assert!(!items[7].header);
-        // Draw y = `num2 + num4 * i + array4[i]` (`Main.cs:51769`).
+        // Draw y = `num2 + num4 * i + array4[i]` (`Main.cs:53155`).
         let layout = Page::Effects.layout();
         let draw_y = |i: usize| layout.y0 + layout.row * i as f32 + items[i].y;
         assert_eq!(draw_y(0), 202.0, "array4[0] -= 8");
@@ -2772,8 +2772,8 @@ mod tests {
     #[test]
     fn effects_rows_toggle_the_six_settings() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // `Main.cs:50117`, `:50124`, `:50131`, `:50154`, `:50161` flip the
-        // flags; `:50144` cycles `WaveQuality = (q + 1) % 4`.
+        // `Main.cs:51483-51500`, `:51510-51513`, `:51517-51520`, `:51524-51527`
+        // flip the flags; `:51513` cycles `WaveQuality = (q + 1) % 4`.
         let mut m = menu(Page::Effects);
         m.activate(1);
         assert!(!m.settings.use_storm_effects);
@@ -2804,7 +2804,7 @@ mod tests {
         m.activate(4);
         assert_eq!(m.settings.wave_quality, 3);
         assert_eq!(m.items()[4].label, crate::lang::text_args("GameUI.WaveQuality", &[crate::lang::text("GameUI.QualityHigh")]));
-        // Back opens 1111 (`Main.cs:50169`).
+        // Back opens 1111 (`Main.cs:51530-51535`).
         m.activate(7);
         assert_eq!(m.page, Page::Video);
     }
@@ -2812,10 +2812,10 @@ mod tests {
     #[test]
     fn language_screen_lists_the_twelve_vanilla_rows() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // `Main.cs:48493-48535`: the `Lang.menu[102]` header (`array4[0] =
+        // `Main.cs:49839-49881`: the `Lang.menu[102]` header (`array4[0] =
         // -20`, `array7` 0.85), the twelve `Language.GetTextValue` rows at
         // 0.65, then Back (`array4[13] = 9`, `array7` 0.8) — draw y
-        // `200 + 26*13 + 9` = 547 (`:48510`, `:48525-48534`).
+        // `200 + 26*13 + 9` = 547 (`:49858-49863`, `:49871-49880`).
         let m = menu(Page::Language);
         let items = m.items();
         assert_eq!(items.len(), 14);
@@ -2848,16 +2848,16 @@ mod tests {
         assert!(items[1..13].iter().all(|i| i.scale == 0.65));
         assert_eq!(items[13].scale, 0.8);
         assert_eq!(items[13].y, 9.0);
-        // Draw y (`Main.cs:51769`): header 180, English 226, Back 547.
+        // Draw y (`Main.cs:53155`): header 180, English 226, Back 547.
         let layout = Page::Language.layout();
         assert_eq!((layout.y0, layout.row), (200.0, 26.0));
         let draw_y = |i: usize| layout.y0 + layout.row * i as f32 + items[i].y;
         assert_eq!(draw_y(0), 180.0);
         assert_eq!(draw_y(1), 226.0);
         assert_eq!(draw_y(13), 547.0);
-        // A language row calls `LanguageManager.SetLanguage(selectedMenu)`
-        // (`Main.cs:48519-48523`) and the page stays up — the rows redraw in
-        // the chosen culture; Back opens 11 (`:48512-48517`).
+        // A language row calls `LanguageManager.Instance.SetLanguage(selectedMenu)`
+        // (`Main.cs:49864-49870`) and the page stays up — the rows redraw in
+        // the chosen culture; Back opens 11 (`:49858-49863`).
         let before = crate::lang::active_culture();
         let mut m = menu(Page::Language);
         m.activate(1);
@@ -2873,9 +2873,9 @@ mod tests {
     #[test]
     fn language_initial_picker_differs_from_the_language_screen() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // `Main.cs:48458-48491`: the same header and twelve rows but
-        // `num4 = 30` (`:48462`), no Back row, `array7[0] = 1f` (`:48483`) —
-        // versus 1213's `num4 = 26`, header 0.85, Back 0.8 (`:48525-48534`).
+        // `Main.cs:49804-49838`: the same header and twelve rows but
+        // `num4 = 30` (`:49808`), no Back row, `array7[0] = 1f` (`:49829`) —
+        // versus 1213's `num4 = 26`, header 0.85, Back 0.8 (`:49871-49880`).
         let items = menu(Page::LanguageInitial).items();
         assert_eq!(items.len(), 13, "the first-launch picker has no Back");
         assert!(items[0].header);
@@ -2888,13 +2888,13 @@ mod tests {
         );
         let initial = Page::LanguageInitial.layout();
         assert_eq!((initial.y0, initial.row), (200.0, 30.0));
-        // Draw y (`Main.cs:51769`): header 180, English 230, last row 560 —
+        // Draw y (`Main.cs:53155`): header 180, English 230, last row 560 —
         // 1213 puts English at 226 and adds Back at 547.
         let draw_y = |i: usize| initial.y0 + initial.row * i as f32 + items[i].y;
         assert_eq!(draw_y(1), 230.0);
         assert_eq!(draw_y(12), 560.0);
         // A language row `SetLanguage`s and jumps to the title
-        // (`Main.cs:48484-48490`).
+        // (`Main.cs:49830-49837`).
         let mut m = menu(Page::LanguageInitial);
         m.activate(1);
         assert!(m.hint.is_none());
@@ -2929,9 +2929,9 @@ mod tests {
 
     #[test]
     fn video_and_settings_rows_navigate_to_the_task_4_screens() {
-        // Video row 0 opens 111 (`Main.cs:49992-49996`), row 9 opens 2008
-        // (`:50072-50077`); the Settings "Language" row opens 1213
-        // (`:49759-49763`).
+        // Video row 0 opens 111 (`Main.cs:51360-51365`), row 9 opens 2008
+        // (`:51440-51445`); the Settings "Language" row opens 1213
+        // (`:51124-51129`).
         let mut m = menu(Page::Video);
         m.activate(0);
         assert_eq!(m.page, Page::Resolution);
@@ -2949,13 +2949,13 @@ mod tests {
     #[test]
     fn controls_screen_matches_the_vanilla_rows() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // `Main.cs:50638-50698`: `num2 = 250`, `num4 = 52`, `num5 = 4`,
-        // `array4[3] = 18`, every `array7` 0.78 (`:50639-50646`). The defaults
+        // `Main.cs:51986-52046`: `num2 = 250`, `num4 = 52`, `num5 = 4`,
+        // `array4[3] = 18`, every `array7` 0.78 (`:51988-51995`). The defaults
         // column: `ReversedUpDownArmorSetBonuses` is a plain static
-        // (`Main.cs:273`) and the `ItemSlot.Options` ctor sets
+        // (`Main.cs:276`) and the `ItemSlot.Options` ctor sets
         // DisableLeftShiftTrashCan = true / DisableQuickTrash = false
         // (`ItemSlot.cs:36-37`), so row 0 reads Down [221] and row 1 Left
-        // Control [224]. Draw y (`Main.cs:51769`): 250, 302, 354, 424 — the
+        // Control [224]. Draw y (`Main.cs:53155`): 250, 302, 354, 424 — the
         // plan table's 464 for Back drops the `52 * 3` term.
         let items = menu(Page::Controls).items();
         let expected = [
@@ -2975,11 +2975,11 @@ mod tests {
         assert_eq!(draw_y(1), 302.0);
         assert_eq!(draw_y(2), 354.0);
         assert_eq!(draw_y(3), 424.0, "250 + 52*3 + 18");
-        // Back opens 11 (`Main.cs:50695-50698`).
+        // Back opens 11 (`Main.cs:52039-52045`).
         let mut m = menu(Page::Controls);
         m.activate(3);
         assert_eq!(m.page, Page::Settings);
-        // The toggled twins (`Main.cs:50649` / `:50656-50662`).
+        // The toggled twins (`Main.cs:51997-52002` / `:52004-52029`).
         let mut m = menu(Page::Controls);
         m.settings.reversed_armor_bonuses = true;
         m.settings.disable_left_shift_trash = false;
@@ -2992,7 +2992,7 @@ mod tests {
 
     #[test]
     fn settings_controls_row_opens_1127() {
-        // `Main.cs:49752-49758`: `Lang.menu[219]` sets `menuMode = 1127`.
+        // `Main.cs:51117-51122`: `Lang.menu[219]` sets `menuMode = 1127`.
         let mut m = menu(Page::Settings);
         m.activate(5);
         assert_eq!(m.page, Page::Controls);
@@ -3002,7 +3002,7 @@ mod tests {
     #[test]
     fn quick_trash_cycles_left_control_left_shift_disabled() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // `Main.cs:50665-50684`: Left Control -> Left Shift -> Disabled ->
+        // `Main.cs:52012-52029`: Left Control -> Left Shift -> Disabled ->
         // Left Control, starting from the ctor defaults (`ItemSlot.cs:36-37`).
         let mut m = menu(Page::Controls);
         assert_eq!(m.items()[1].label, crate::lang::menu(224));
@@ -3022,13 +3022,13 @@ mod tests {
     #[test]
     fn keybindings_screen_lists_the_fourteen_binds() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // `Main.cs:50501-50637`: `num2 = 176`, `num4 = 22`, `num5 = 16`; the
+        // `Main.cs:51861-51985`: `num2 = 176`, `num4 = 22`, `num5 = 16`; the
         // bind rows are left-aligned at `array5 = -80` with scale 0.45
-        // (`:50543-50545`), the raw `Lang.menu` values ([74]..[85], [120],
-        // [130], trailing spaces kept) + the bind (`:50527-50540`); Reset
-        // (`array7` 0.8, `array4 = 6`, `:50547-50549`) and Back (0.8,
-        // `array4 = 16`, `:50550-50552`) stay centred. Draw y
-        // (`Main.cs:51769`): Reset 176 + 22*14 + 6 = 490, Back 522.
+        // (`:51891-51893`), the raw `Lang.menu` values ([74]..[85], [120],
+        // [130], trailing spaces kept) + the bind (`:51875-51888`); Reset
+        // (`array7` 0.8, `array4 = 6`, `:51895-51896`) and Back (0.8,
+        // `array4 = 16`, `:51898-51899`) stay centred. Draw y
+        // (`Main.cs:53155`): Reset 176 + 22*14 + 6 = 490, Back 522.
         let m = menu(Page::Keybindings);
         let items = m.items();
         assert_eq!(items.len(), 16);
@@ -3038,10 +3038,14 @@ mod tests {
             "Left               A".to_string(),
             "Right             D".to_string(),
             "Jump             Space".to_string(),
-            // F609 c0661 — `PlayerInput.Reset(Redigit, Keyboard)`
-            // (`PlayerInput.cs:2089-2126`) binds no `"Throw"` trigger, so the
-            // default keyboard profile leaves the row empty.
-            "Throw            ".to_string(),
+            // Vanilla's static seed sets `cThrowItem = "T"` (`Main.cs:2171`),
+            // restored by `ResetKeyBindings` (`Main.cs:53916`); the menuMode 27
+            // row 5 renders `Lang.menu[79] + array11[5]` (`Main.cs:51868`,
+            // `:51880`) — "Throw            T". On a fresh config
+            // `LastLaunchedVersion` is 0 (<= 162), so `LoadSettings` runs the
+            // legacy block and binds `KeyStatus["Throw"] = { cThrowItem }`
+            // (`Main.cs:4838`, `:4865`).
+            "Throw            T".to_string(),
             "Inventory         Escape".to_string(),
             "Quick Heal       H".to_string(),
             "Quick Mana      J".to_string(),
@@ -3351,49 +3355,70 @@ mod tests {
             logo_layer_color(0, 255),
             [85.0 / 255.0, 85.0 / 255.0, 85.0 / 255.0, 1.0]
         );
-        // `Main.cs:49738-49764`: ±2 per drawn frame (day arm: LogoA up to 255,
-        // LogoB down to 0; else arm reverses), clamped at 255/0.
+        // `Main.cs:49738-49764`: day arm LogoA += 2 / LogoB--, else arm
+        // LogoB += 2 / LogoA--, clamped at 255/0; LogoT latches on the
+        // LogoA underflow (`:49759-49763`).
         m.step_logo_crossfade(); // day: 255/0 holds
         assert_eq!((m.logo_a, m.logo_b), (255, 0));
+        assert!(!m.logo_t);
         m.day_time = false;
         m.step_logo_crossfade();
-        assert_eq!((m.logo_a, m.logo_b), (253, 2));
+        assert_eq!((m.logo_a, m.logo_b), (254, 2));
         for _ in 0..127 {
             m.step_logo_crossfade();
         }
-        assert_eq!((m.logo_a, m.logo_b), (0, 255), "clamped after 128 night frames");
+        assert_eq!(
+            (m.logo_a, m.logo_b),
+            (127, 255),
+            "128 night frames: LogoB clamped, LogoA -1/frame"
+        );
+        assert!(!m.logo_t);
+        for _ in 0..127 {
+            m.step_logo_crossfade();
+        }
+        assert_eq!((m.logo_a, m.logo_b), (0, 255));
+        assert!(!m.logo_t, "the latch fires only on the underflow step");
+        m.step_logo_crossfade();
+        assert!(m.logo_t, "LogoT latches once LogoA underflows");
         for _ in 0..200 {
             m.step_logo_crossfade();
         }
         assert_eq!((m.logo_a, m.logo_b), (0, 255), "the night clamp holds");
         m.day_time = true;
-        for _ in 0..128 {
+        for _ in 0..255 {
             m.step_logo_crossfade();
         }
         assert_eq!((m.logo_a, m.logo_b), (255, 0), "day returns to LogoA 255 / LogoB 0");
+        // `Main.cs:49738`: the day arm requires `!WorldGen.remixWorldGen`.
+        m.remix_world = true;
+        m.step_logo_crossfade();
+        assert_eq!(
+            (m.logo_a, m.logo_b),
+            (254, 2),
+            "a remix world takes the else arm even in daytime"
+        );
     }
 
     #[test]
     fn multiplayer_screen_shows_the_four_steam_rows() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // DEVIATION (AUDIT 3 c0753): C# 1.4.6.2 has no DrawMenu arm for
-        // menuMode 12 — `else if (menuMode == 12) { LoadPlayers();
+        // Lobby stand-in (DEVIATION AUDIT 3 c0753): C# 1.4.6.2 has no DrawMenu
+        // arm for menuMode 12 — `else if (menuMode == 12) { LoadPlayers();
         // menuMultiplayer = true; ClearPendingPlayerSelectCallbacks();
         // _pendingCharacterSelect = OpenMPLobbyUI_SetJoinPage; menuMode = 1; }`
-        // (`Main.cs:52047-52054`) redirects into the character select. The four
-        // Steam rows this test pins are the port's removed 1.4.5.8 screen;
-        // routing mode 12 into `FrontScreen::CharSelect` with the pending join
-        // callback needs `actions.rs`/`pages.rs`/`app/clicks.rs` (not
-        // F015-assigned files). The historical row table (`num41 = 1`, retail
-        // PC build):
+        // (`Main.cs:52047-52054`) redirects into the character select. The main
+        // menu's Multiplayer row now runs that transition (Action::Multiplayer,
+        // `Main.cs:50268-50273`), and this page is the stand-in for the
+        // `UIMultiplayerLobby` Join page the pending callback opens
+        // (`OpenMPLobbyUI_SetJoinPage`, `Main.cs:53754-53759`). The substituted
+        // row table (`num41 = 1`, retail PC build):
         //   0         `Lang.menu[146]` "Join via IP"
         //   1         `Lang.menu[145]` "Join via Steam"
         //   1 + num41 `Lang.menu[88]`  "Host & Play"
         //   2 + num41 `Lang.menu[5]`   "Back"
-        // `num5 = 3 + num41` = 4 over the 250/80 defaults. The `num41 == 0`
-        // three-row variant is what the port used to draw; it is a different
-        // label for row 0 (`menu[87]` "Join") *and* a different row count, so
-        // the row order the owner reported is this table.
+        // `num5 = 3 + num41` = 4 over the 250/80 defaults; the lobby Back is
+        // `UIMultiplayerLobby.GoBackClick` (`UIMultiplayerLobby.cs:1543-1551`),
+        // which re-runs the mode-12 transition into the character select.
         let m = menu(Page::Multiplayer);
         let items = m.items();
         let expected: Vec<String> = [146, 145, 88, 5]
@@ -3410,12 +3435,13 @@ mod tests {
             (draw_y(0), draw_y(1), draw_y(2), draw_y(3)),
             (250.0, 330.0, 410.0, 490.0)
         );
-        // Row 0 opens the IP screen (vanilla `:50710-50718` routes through the
-        // character select, then `:66241` opens 13 — the direct hop is the
-        // port's documented deviation), row 1 is the Steam join interface the
-        // port has no session for (`:50726-50730`), row 2 is the Host & Play
-        // char-select entry (`:50719-50725`; the App starts the chain), row 3
-        // the main menu (`:50731-50734`).
+        // Row 0 opens the IP screen (the Join-page stand-in), row 1 is the
+        // Steam join interface the port has no session for, row 2 is the
+        // Host & Play char-select entry (the App starts the chain), row 3 is
+        // the lobby Back (`UIMultiplayerLobby.cs:1543-1551`): 11 + the same
+        // mode-12 transition into the character select with the pending join
+        // page — emitted as Action::Multiplayer, page unchanged (the App parks
+        // it and opens FrontScreen::CharSelect).
         let mut m = menu(Page::Multiplayer);
         m.activate(0);
         assert_eq!(m.page, Page::JoinIp);
@@ -3427,8 +3453,21 @@ mod tests {
         assert!(matches!(m.activate(2), Action::HostAndPlay));
         assert_eq!(m.page, Page::Multiplayer, "the App opens the char select");
         let mut m = menu(Page::Multiplayer);
-        m.activate(3);
-        assert_eq!(m.page, Page::Main);
+        assert!(matches!(m.activate(3), Action::Multiplayer));
+        assert_eq!(m.page, Page::Multiplayer, "the App opens the char select");
+        assert_eq!(m.take_cue(), Some("Menu_Close"), "`UIMultiplayerLobby.cs:1545` plays 11");
+        // Escape on the lobby stand-in is the same Back
+        // (`HandleBackButtonUsage` -> `GoBackClick`, `:1538-1551`).
+        let mut m = menu(Page::Multiplayer);
+        assert!(matches!(m.key(winit::keyboard::KeyCode::Escape), Action::Multiplayer));
+        assert_eq!(m.take_cue(), Some("Menu_Close"));
+        // The main menu's Multiplayer row (`Lang.menu[13]`) is `menuMode = 12`
+        // (`Main.cs:50268-50273`): 10 + the redirect Action, the legacy page
+        // is never drawn.
+        let mut m = menu(Page::Main);
+        assert!(matches!(m.activate(1), Action::Multiplayer));
+        assert_eq!(m.page, Page::Main, "the App opens the char select");
+        assert_eq!(m.take_cue(), Some("Menu_Open"));
     }
 
     #[test]
@@ -4245,14 +4284,15 @@ mod tests {
     #[test]
     fn g22_forward_opens_queue_ten_and_back_rows_eleven() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // Main -> Multiplayer: `:48925` plays 10.
+        // Main -> Multiplayer: `menuMode = 12` (`:50271`) plays 10 and emits
+        // the redirect Action.
         let mut m = menu(Page::Main);
-        m.activate(1);
+        assert!(matches!(m.activate(1), Action::Multiplayer));
         assert_eq!(m.take_cue(), Some("Menu_Open"));
-        // Multiplayer Back -> Main: `:50732` plays 11 (the port's parent
-        // relation; the C# site is g23's but the cue id is the same).
+        // Lobby stand-in Back -> character select: `UIMultiplayerLobby.cs:1545`
+        // plays 11.
         let mut m = menu(Page::Multiplayer);
-        m.activate(3);
+        assert!(matches!(m.activate(3), Action::Multiplayer));
         assert_eq!(m.take_cue(), Some("Menu_Close"));
         // Settings -> General: `:49720` plays 10.
         let mut m = menu(Page::Settings);

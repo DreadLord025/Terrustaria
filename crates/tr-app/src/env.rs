@@ -390,6 +390,14 @@ pin_str! {
     "TR_JOIN_PW"
 }
 
+pin_str! {
+    /// `TR_MOTD=<text>`: the server MOTD (`Main.motd`, `Main.cs:1959`; set by
+    /// the `-motd` launch argument / the server config `motd=` row,
+    /// `Main.cs:5292-5294`). Empty when unset — the vanilla default.
+    server_motd,
+    "TR_MOTD"
+}
+
 pin_num! {
     /// `TR_HOST=<port>`: auto-host a server on this port.
     auto_host,

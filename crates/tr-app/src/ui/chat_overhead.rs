@@ -259,4 +259,32 @@ mod tests {
         // y: 200.9 − 8 − 8 = 184.9 → 184; x: 100.7 − 20 = 80.7 → 80.
         assert_eq!(pos, Vec2::new(80.0, 184.0));
     }
+
+    /// `ChatHelper.DisplayMessage` (`ChatHelper.cs:84-87`): an author byte
+    /// < 255 arms that slot's `chatOverhead` — a remote peer carries the
+    /// same 400-tick `OverheadMessage` and draws at `Top + netOffset`.
+    #[test]
+    fn the_remote_overhead_arms_and_gates_like_the_local_one() {
+        let mut rp = crate::net::PlayerNet::default();
+        arm_remote_overhead(&mut rp, "hi", [10, 20, 30]);
+        assert_eq!(rp.chat_overhead.time_left, 400);
+        assert_eq!(rp.chat_overhead.text, "hi");
+        assert_eq!(rp.chat_overhead.color, [10, 20, 30]);
+        assert!(remote_overhead_visible(&rp));
+        rp.dead = true;
+        assert!(!remote_overhead_visible(&rp), "dead peer draws no bubble");
+        rp.dead = false;
+        rp.chat_overhead.time_left = 0;
+        assert!(!remote_overhead_visible(&rp), "expired draws nothing");
+        let camera = Vec2::new(50.0, 100.0);
+        let screen = Vec2::new(1920.0, 1080.0);
+        rp.x = 100.0;
+        rp.y = 200.0;
+        rp.off_x = 4.0;
+        rp.off_y = -6.0;
+        let pos = remote_chat_draw_position(&rp, camera, 1.0, screen);
+        // top = (100 + 10 + 4, 200 − 6); screen = top − camera + screen/2 − 2.
+        assert_eq!(pos.x, 114.0 - 50.0 + 960.0);
+        assert_eq!(pos.y, 194.0 - 100.0 + 540.0 - 2.0);
+    }
 }

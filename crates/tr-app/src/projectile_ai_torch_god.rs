@@ -127,6 +127,9 @@ fn self_hurt_players(p: &mut Projectile, player: &mut Player, rng: &mut dyn Drop
     // (`player.center >= from_x → +1`); feeding `player.center −
     // hit_direction` reproduces the C#'s explicit `hitDirection` exactly
     // (including the tie: C# `!(pcx < proj_cx)` → +1 when equal).
+    // `Projectile.cs:14637`: `PlayerDeathReason.ByProjectile(owner, whoAmI)`.
+    player.next_hurt_reason =
+        Some(crate::net::PlayerDeathReason::by_projectile(p.owner as i16, 0, p.kind as i16));
     player.hurt_with_source(dmg, pcx - hit_direction as f32, rng, true, p.kind)
 }
 

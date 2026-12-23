@@ -505,7 +505,11 @@ pub(crate) fn powerup_item_check(app: &mut App, press_edge: bool) -> bool {
         app.attack_cd = app.swing_max;
         app.reuse_delay = crate::prefix::prefixed_stats(held.kind, held.prefix)
             .map_or(0.0, |s| s.reuse_delay as f32 * ONE_TICK_SECS);
-        app.item_time = 0.0;
+        // `StartActualUse` never assigns `itemTime` and C# `:43244-43246` only
+        // decrements a residual timer; the `ItemCheck_Use*` gates read
+        // `ItemTimeIsZero`, so do NOT clear it here: with `item_time` already 0
+        // the grant fires THIS tick, with a residual it waits in the
+        // per-tick arm until the timer drains.
         run_powerup_arm(app, held);
         app.mine_target = None;
         app.mine_timer = 0.0;
