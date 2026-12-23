@@ -74,7 +74,7 @@ pub(crate) const RESOURCE_SET_KEYS: [&str; 6] = [
 
 /// The `UI.HealthManaStyle_*` values (`en-US.json`), keyed by the set key —
 /// the menuMode 1112 row composes `UI.SelectHealthStyle` with
-/// `ActiveSetKeyName` (`Main.cs:49948`).
+/// `ActiveSetKeyName` (`Main.cs:51314-51316`).
 /// The stored `SelectionHolder` key name as the `UI.HealthManaStyle_{key}`
 /// json key spells it (the label lookup, not the human text).
 fn resource_set_label_name(key: &str) -> &str {
@@ -895,9 +895,13 @@ impl Menu {
                 Act::Toggle(Toggle::QuickTrash),
             )
             .scaled(0.78),
-            // Row 2 (`Main.cs:52031-52037`): `Lang.menu[222]` opens the
-            // menuMode 888 `ManageControlsMenu` UIState (`:52032-52037`) —
-            // out of scope (spec §9.1), so the row shows the notice.
+            // Row 2 (`Main.cs:52031-52037`): `Lang.menu[222]` plays 10
+            // (`:52034`) and opens the menuMode 888 `ManageControlsMenu`
+            // UIState (`:52035-52036`).
+            // KNOWN GAP (AUDIT 4 c6618/c6619/c6620), NOT the vanilla contract:
+            // `UIManageControls` is ported (`ui/manage_controls.rs`) but is only
+            // mounted by the in-game options window; the main-menu mount is not
+            // wired yet, so the row keeps the explicit not-ported notice.
             Item::new(
                 crate::lang::menu(222),
                 Act::Hint("The manage-controls screen is not ported yet"),
@@ -961,30 +965,30 @@ impl Menu {
                         .left(),
                 );
             }
-            // Row 6 (`Main.cs:50439-50442`): `array7` 0.8,
-            // `array4 = 6`; restores the `:67190-67195` seeds
-            // (`:50449-50459`).
+            // Row 6 (`Main.cs:51797-51800`): `array7[6] = 0.8` twice,
+            // `array4 = 6`; restores the `:2233-2243` seeds
+            // (`:51811-51816`).
             rows.push(
                 Item::new(crate::lang::menu(86), Act::ResetKeys { map: true }).scaled(0.8).at(6.0),
             );
-            // Row 7 (`Main.cs:50441-50444`): `array4 = 16` but `array7[7]`
+            // Row 7 (`Main.cs:51801-51808`): `array4 = 16` but `array7[7]`
             // is never set here (the branch sets `array7[6]` twice,
-            // `:50439-50440`), so Back keeps the 1.0 default — unlike the
-            // mode-27 twin's 0.8 (`:50550`).
+            // `:51797-51798`), so Back keeps the 1.0 default — unlike the
+            // mode-27 twin's 0.8 (`:51898`).
             rows.push(Item::new(crate::lang::menu(5), Act::Nav(Page::Settings)).at(16.0));
             rows
     }
 
-    // menuMode 131 (`Main.cs:50887-50959`): the join port screen —
+    // menuMode 131 (`Main.cs:52263-52343`): the join port screen —
     // `Lang.menu[90]` header, the port input, "Accept" and "Back".
     fn join_port_items(&self) -> Vec<Item> {
             // `array2[2]` disables Accept unless the text parses to a port
-            // in 1..=65535 (`:50904-50923`).
+            // in 1..=65535 (`:52283-52301`).
             let accept_ready = port_is_valid(&self.get_port);
             vec![
                 Item::new(crate::lang::menu(90), Act::None).heading(),
                 // `array9[1] = Main.getPort` plus the blinker cursor and
-                // the `array5[1] = 1` nudge (`:50937-50946`).
+                // the `array5[1] = 1` nudge (`:52316-52325`).
                 if self.blink_on {
                     Item::new(format!("{}|", self.get_port), Act::None)
                         .at(-20.0)
@@ -1016,17 +1020,17 @@ impl Menu {
             ]
     }
 
-    // menuMode 30 (`Main.cs:48660-48725`): the host password screen —
+    // menuMode 30 (`Main.cs:50005-50070`): the host password screen —
     // `num5 = 4` over the 250/80 defaults, the `Lang.menu[7]` header
-    // (`:48677`), the masked input (`:48691-48707`), "Accept"
-    // (`:48712-48713`) and "Back" (`:48714`). Accept runs
-    // `HostAndPlay` (`:48721-48724`), whose listen port is fixed at
-    // 7777 (`Main.cs:52011`) — the plan's `Action::Host { port: 7777 }`.
+    // (`:50022`), the masked input (`:50036-50053`), "Accept"
+    // (`:50058`) and "Back" (`:50059`). Accept runs
+    // `HostAndPlay` (`:50066-50069`), whose listen port is fixed at
+    // 7777 (`Main.cs:53411`) — the plan's `Action::Host { port: 7777 }`.
     fn host_password_items(&self) -> Vec<Item> {
         vec![
             Item::new(crate::lang::menu(7), Act::None).heading(),
             // `array9[1] = Netplay.ServerPassword`, `*`-masked while
-            // `Main.HidePassword` is set (`:48691-48707`).
+            // `Main.HidePassword` is set (`:50036-50053`).
             if self.blink_on {
                 Item::new(format!("{}|", password_display(self)), Act::None)
                     .at(-20.0)
@@ -1038,7 +1042,7 @@ impl Menu {
             Item::new(
                 crate::lang::menu(4),
                 Act::Out(Action::Host {
-                    port: 7777, // `Netplay.ListenPort = 7777` (`Main.cs:52011`)
+                    port: 7777, // `Netplay.ListenPort = 7777` (`Main.cs:53411`)
                     password: self.server_password.clone(),
                 }),
             )
@@ -1051,11 +1055,11 @@ impl Menu {
         ]
     }
 
-    // menuMode 31 (`Main.cs:48536-48601`): the join twin — the
-    // `Lang.menu[3]` header (`:48553`), the masked input
-    // (`:48567-48583`), "Accept" (`:48587-48589`) and "Back"
-    // (`:48590`). Accept answers the demand (`:48597-48600`,
-    // `OnSubmitServerPasswordFromRequest` `:51944-51948`); vanilla
+    // menuMode 31 (`Main.cs:49882-49947`): the join twin — the
+    // `Lang.menu[3]` header (`:49899`), the masked input
+    // (`:49913-49930`), "Accept" (`:49935`) and "Back"
+    // (`:49936`). Accept answers the demand (`:49943-49946`,
+    // `OnSubmitServerPasswordFromRequest` `:53325-53335`); vanilla
     // reaches the screen when a server demands a password
     // (`MessageBuffer.cs:2214`), the port always shows it after the
     // port screen (plan deviation).
@@ -1089,7 +1093,7 @@ impl Menu {
         ]
     }
 
-    // menuMode 889 (`Main.cs:50071-50153`): `num2 = 200`, `num4 = 60`
+    // menuMode 889 (`Main.cs:50071-50154`): `num2 = 200`, `num4 = 60`
     // (`:50073-50074`), `array4 = [_, 30, 30, 30, 70, 70]`
     // (`:50075-50079`). The `Lang.menu[135]` header (`:50081`,
     // `array[0] = true` at `:50084`), the Lobby toggle row
@@ -1156,9 +1160,9 @@ impl Menu {
         ]
     }
 
-    // menuMode 5 (`Main.cs:49418-49439`): the player twin — the header is
+    // menuMode 5 (`Main.cs:50766-50785`): the player twin — the header is
     // `Lang.menu[46] + " " + Main.PlayerList[Main.selectedPlayer].Name + "?"`
-    // (`:49422`), the Yes/No rows `Lang.menu[104]`/`[105]` (`:49424-49425`).
+    // (`:50768`), the Yes/No rows `Lang.menu[104]`/`[105]` (`:50770-50771`).
     fn confirm_delete_player_items(&self) -> Vec<Item> {
         vec![
             Item::new(
@@ -1175,9 +1179,9 @@ impl Menu {
         ]
     }
 
-    // menuMode 9 (`Main.cs:49674-49692`): the world twin — the header names
-    // `Main.WorldList[Main.selectedWorld].Name` (`:49676`), the same
-    // `Lang.menu[46]`/`[104]`/`[105]` rows (`:49678-49679`).
+    // menuMode 9 (`Main.cs:51039-51056`): the world twin — the header names
+    // `Main.WorldList[Main.selectedWorld].Name` (`:51041`), the same
+    // `Lang.menu[46]`/`[104]`/`[105]` rows (`:51042-51044`).
     fn confirm_delete_world_items(&self) -> Vec<Item> {
         vec![
             Item::new(
@@ -1194,12 +1198,12 @@ impl Menu {
         ]
     }
 
-    // menuMode 40 (`Main.cs:49440-49467`): the discard confirm —
+    // menuMode 40 (`Main.cs:50806-50833`): the discard confirm —
     // `UI.PlayerCreateDiscardWarningNoName` while the draft has no
     // name, `UI.PlayerCreateDiscardWarningWithName` ("Discard {0}?")
-    // otherwise (`:49441-49448`), rows `…WarningYes`
-    // "Yes, discard edits!" (`:49449`) and `…WarningNo`
-    // "No, keep editing..." (`:49450`).
+    // otherwise (`:50808-50815`), rows `…WarningYes`
+    // "Yes, discard edits!" (`:50817`) and `…WarningNo`
+    // "No, keep editing..." (`:50818`).
     fn confirm_discard_items(&self) -> Vec<Item> {
         vec![
             Item::new(
@@ -1224,27 +1228,27 @@ impl Menu {
         ]
     }
 
-    // menuMode 3000 (`Main.cs:49693-49704`): `num5 = 1`, `num2 = 500`,
+    // menuMode 3000 (`Main.cs:51058-51070`): `num5 = 1`, `num2 = 500`,
     // `array7[0] = 0.9f`, `array9[0] = Lang.menu[5]` "Back" — the
-    // click (or `flag5`) returns to menuMode 0 (`:49700-49703`).
+    // click (or `flag5`) returns to menuMode 0 (`:51064-51068`).
     // The author roll is NOT a `DrawMenu` row: vanilla runs it as the
-    // `SkyManager` "CreditsRoll" event (`:48967-48969`), so the port draws
+    // `SkyManager` "CreditsRoll" event (`:50316-50317`), so the port draws
     // [`credits_lines`] as the page body in [`Menu::draw_credits`] and keeps
     // this table at the single vanilla Back row.
     fn credits_items(&self) -> Vec<Item> {
         vec![Item::new(crate::lang::menu(5), Act::Nav(Page::Main)).scaled(0.9)]
     }
 
-    // W4-g22 DOC-SWEEP — menuMode 200 (`Main.cs:48827-48861`): the header
-    // `Lang.menu[9]` "Load failed!" (`:48830`), row 1 `Lang.menu[10]`
-    // "Load Backup" at `array4[1] = 70` (`:48834-48835`), row 2
-    // `Lang.menu[6]` "Cancel" at `array4[2] = 50` (`:48836`). The Yes arm
-    // moves `.wld` -> `.bad` + `.bak` -> `.wld` and plays 10 (`:48843`)
-    // when the backup exists, else 11 + menuMode 0 (`:48849`); Cancel (or
-    // `flag5`) plays 11 + menuMode 0 (`:48857`). The port's `.trwld`
+    // W4-g22 DOC-SWEEP — menuMode 200 (`Main.cs:50172-50205`): the header
+    // `Lang.menu[9]` "Load failed!" (`:50175`), row 1 `Lang.menu[10]`
+    // "Load Backup" at `array4[1] = 70` (`:50178-50180`), row 2
+    // `Lang.menu[6]` "Cancel" at `array4[2] = 50` (`:50179`, `:50181`). The Yes arm
+    // moves `.wld` -> `.bad` + `.bak` -> `.wld` and plays 10 (`:50186-50189`)
+    // when the backup exists, else 11 + menuMode 0 (`:50194-50196`); Cancel (or
+    // `flag5`) plays 11 + menuMode 0 (`:50202-50204`). The port's `.trwld`
     // rolling backups are not written (research-90 42-3), so the backup
     // probe is the `.bak` sidecar's existence — the same `FileUtilities.
-    // Exists` shape (`:48839`).
+    // Exists` shape (`:50184`).
     fn load_failed_backup_items(&self) -> Vec<Item> {
         vec![
             Item::new(crate::lang::menu(9), Act::None).heading(),
@@ -1253,11 +1257,11 @@ impl Menu {
         ]
     }
 
-    // W4-g22 DOC-SWEEP — menuMode 201 (`Main.cs:48862-48880`): the same
-    // header, row 1 `Lang.menu[11]` "No backup found" NON-clickable
-    // (`array[1] = true`, `:48867`) at `array4[1] = -30` (`:48869`), row 2
-    // `Lang.menu[5]` "Back" at `array4[2] = 50` (`:48870`) — the click (or
-    // `flag5`) plays 11 + menuMode 0 (`:48876`).
+    // W4-g22 DOC-SWEEP — menuMode 201 (`Main.cs:50207-50225`): the same
+    // header (`:50210`), row 1 `Lang.menu[11]` "No backup found" NON-clickable
+    // (`array[1] = true`, `:50212`) at `array4[1] = -30` (`:50214`), row 2
+    // `Lang.menu[5]` "Back" at `array4[2] = 50` (`:50215`, `:50217`) — the click (or
+    // `flag5`) plays 11 + menuMode 0 (`:50218-50223`).
     fn load_failed_no_backup_items(&self) -> Vec<Item> {
         vec![
             Item::new(crate::lang::menu(9), Act::None).heading(),
@@ -1304,6 +1308,24 @@ mod tests {
         {
             m.settings.quality = quality;
             assert_eq!(m.items()[4].label, crate::lang::menu(index), "quality {quality}");
+        }
+    }
+
+    #[test]
+    fn interface_event_progress_label_mirrors_unchecked_menu_index() {
+        // `Main.cs:51268`: `Lang.menu[124 + invasionProgressMode]` is an
+        // unchecked int index — stored 3 reads `menu[127]`, -1 reads
+        // `menu[123]`; a value below the table falls back to 0.
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(GameCulture::English);
+        let mut m = menu(Page::Interface);
+        for (stored, index) in [(0, 124), (1, 125), (2, 126), (3, 127), (-1, 123), (-124, 0), (-200, 0)] {
+            m.settings.event_progress = stored;
+            assert_eq!(
+                m.items()[1].label,
+                format!("{} {}", crate::lang::menu(123), crate::lang::menu(index)),
+                "event_progress {stored}"
+            );
         }
     }
 

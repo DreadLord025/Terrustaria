@@ -1470,7 +1470,7 @@ pub fn draw_screen_pulsed(
         mouse,
         ui.info_scroll,
         ui.info_scroll_drag.is_some(),
-        ui.difficulty,
+        ui.stats_scaling(),
         ui.crimson,
         &mut info_hovers,
         pulse,
@@ -2184,7 +2184,7 @@ fn draw_portrait(
     // `DrawNPCDirect` draws the Projectile[582] headgear before the body at
     // `NPC.Bottom + zero3` with origin `(0, texH / 2)`, the same scale/flip.
     if entry.net_id == 124 {
-        if let Some(p) = lookups.proj_sheets.get(&582) {
+        if let Some(p) = lookups.proj_sheets.get(&582u16) {
             let sd = sprite_dir as f32;
             let tex_w = p.width as f32;
             let tex_h = p.height as f32;
@@ -4372,14 +4372,66 @@ fn info_separator_height(lookups: &Lookups) -> f32 {
 /// only on `killCount >= 1` with no unlock-state check
 /// (`NPCKillCounterInfoElement.cs:24-30`), so it survives tier 0; the stats
 /// provider returns null at tier 0 (`NPCStatsReportInfoElement.cs:57-62`).
-fn stats_group_rows(
+/// The `Main` stat-card scaling inputs (`NPC.ScaleStats`, `NPC.cs:18190-18213`):
+/// `Main.Difficulty`, `Main.hardMode`, `NPC.downedPlantBoss`, `Main.getGoodWorld`
+/// and the live `NPC.AnyNPCs(type)` id list (`NPC.cs:91133-91143`). `From<f32>`
+/// keeps the bare-difficulty callers (`hard_mode`/`downed_plant_boss`/
+/// `get_good_world` false, no live NPCs).
+#[derive(Clone, Copy, Debug)]
+pub struct StatsScaling<'a> {
+    pub difficulty: f32,
+    pub hard_mode: bool,
+    pub downed_plant_boss: bool,
+    pub get_good_world: bool,
+    pub live_npcs: &'a [i32],
+}
+
+impl<'a> Default for StatsScaling<'a> {
+    fn default() -> Self {
+        Self {
+            difficulty: 1.0,
+            hard_mode: false,
+            downed_plant_boss: false,
+            get_good_world: false,
+            live_npcs: &[],
+        }
+    }
+}
+
+impl<'a> From<f32> for StatsScaling<'a> {
+    fn from(difficulty: f32) -> Self {
+        Self { difficulty, ..Self::default() }
+    }
+}
+
+/// The `NPCStatsReportInfoElement.RefreshStats` sample under the live world
+/// flags (`bestiary_stats_env`: `SetDefaults` → `ScaleStats` with
+/// `Main.hardMode`, `NPC.downedPlantBoss`, `Main.getGoodWorld` and
+/// `NPC.AnyNPCs`).
+fn stats_with_scaling(
+    entry: &crate::bestiary::BestiaryEntryDef,
+    env: StatsScaling<'_>,
+) -> crate::npc::EntryStats {
+    let any_npcs = |t: i32| env.live_npcs.contains(&t);
+    crate::bestiary::bestiary_stats_env(
+        entry,
+        env.difficulty,
+        env.hard_mode,
+        env.downed_plant_boss,
+        env.get_good_world,
+        &any_npcs,
+    )
+}
+
+fn stats_group_rows<'a>(
     entry: &crate::bestiary::BestiaryEntryDef,
     state: UnlockState,
     kills: i32,
-    difficulty: f32,
+    env: impl Into<StatsScaling<'a>>,
 ) -> Vec<(InfoRow, f32)> {
+    let env = env.into();
     let mut g = Vec::new();
-    // `BestiaryDatabaseNPCsPopulator.cs:643-645`: 664 and 687 had their
+    // `BestiaryDatabaseNPCsPopulator.cs:555-557`: 664 and 687 had their
     // `NPCKillCounterInfoElement` removed, so no kill row even with a kill.
     if !crate::bestiary::hides_kill_counter(entry.net_id) {
         if let Some(count) = kill_counter_text(kills) {
@@ -4387,7 +4439,7 @@ fn stats_group_rows(
         }
     }
     if state.known() && crate::bestiary::entry_has_stats(entry) {
-        let stats = crate::bestiary::bestiary_stats(entry, difficulty);
+        let stats = stats_with_scaling(entry, env);
         g.push((InfoRow::Stats, stats_block_height((stats.value as i32) > 0)));
     }
     g
@@ -4398,15 +4450,16 @@ fn stats_group_rows(
 /// ItemsFromDrops, a separator after every non-empty group except the
 /// last (`:151-162`). The stats row's height is resolved here (the coin
 /// gate) and carried alongside.
-fn build_info_rows(
+fn build_info_rows<'a>(
     r: &SpriteRenderer,
     lookups: &Lookups,
     entry: &crate::bestiary::BestiaryEntryDef,
     state: UnlockState,
     tracker: &WorldBestiary,
     content_w: f32,
-    difficulty: f32,
+    env: impl Into<StatsScaling<'a>>,
 ) -> Vec<(InfoRow, f32)> {
+    let env = env.into();
     let mut groups: Vec<Vec<(InfoRow, f32)>> = Vec::new();
     // 1. Nameplate — always produced (`NamePlateInfoElement.cs:19-31`).
     groups.push(vec![(InfoRow::Nameplate, 24.0)]);
@@ -4422,7 +4475,7 @@ fn build_info_rows(
     // 24-31`) and `OrderByDescending(priority)` is stable over equal priority
     // 0 (`UIBestiaryEntryInfoPage.cs:142`, `:165-172`). K6-5.
     let (kills, _needed) = crate::bestiary::kill_progress(entry, &tracker.kills);
-    let stats_rows = stats_group_rows(entry, state, kills, difficulty);
+    let stats_rows = stats_group_rows(entry, state, kills, env);
     if !stats_rows.is_empty() {
         groups.push(stats_rows);
     }
@@ -4496,13 +4549,13 @@ fn build_info_rows(
 /// The info page's total content height — `UIList.GetTotalHeight`
 /// (`UIList.cs:63-66`) over the built rows, the scrollbar's `maxViewSize`.
 /// The wheel handler and the draw share this so the clamp matches.
-pub fn info_page_content_height(
+pub fn info_page_content_height<'a>(
     r: &SpriteRenderer,
     lookups: &Lookups,
     screen: Vec2,
     tracker: &WorldBestiary,
     selected: Option<usize>,
-    difficulty: f32,
+    env: impl Into<StatsScaling<'a>>,
 ) -> f32 {
     let Some(idx) = selected else {
         return 0.0; // `FillInfoForEntry(null)` — the empty list.
@@ -4511,7 +4564,7 @@ pub fn info_page_content_height(
     let content_w = page[2] - 4.0 - 20.0;
     let entry = &crate::bestiary::ENTRIES[idx];
     let state = crate::bestiary::unlock_state_gate(entry, tracker);
-    let rows = build_info_rows(r, lookups, entry, state, tracker, content_w, difficulty);
+    let rows = build_info_rows(r, lookups, entry, state, tracker, content_w, env);
     let heights: Vec<f32> = rows.iter().map(|(_, h)| *h).collect();
     info_page_row_layout(&heights, INFO_PAGE_LIST_PADDING[4]).1
 }
@@ -4527,13 +4580,13 @@ pub fn info_page_content_height(
 /// list's `OverflowHidden` clip (`UIList.cs:59`) means a point outside the
 /// content box hovers nothing. `None` when nothing is selected or the rows
 /// cannot be measured.
-pub fn info_page_hovered_row(
+pub fn info_page_hovered_row<'a>(
     r: &SpriteRenderer,
     lookups: &Lookups,
     screen: Vec2,
     tracker: &WorldBestiary,
     selected: Option<usize>,
-    difficulty: f32,
+    env: impl Into<StatsScaling<'a>>,
     mouse: Vec2,
     scroll: f32,
 ) -> Option<usize> {
@@ -4550,7 +4603,7 @@ pub fn info_page_hovered_row(
     }
     let entry = &crate::bestiary::ENTRIES[idx];
     let state = crate::bestiary::unlock_state_gate(entry, tracker);
-    let rows = build_info_rows(r, lookups, entry, state, tracker, content[2], difficulty);
+    let rows = build_info_rows(r, lookups, entry, state, tracker, content[2], env);
     let heights: Vec<f32> = rows.iter().map(|(_, h)| *h).collect();
     let (tops, total_h) = info_page_row_layout(&heights, INFO_PAGE_LIST_PADDING[4]);
     let (_, pos) = info_page_set_view(info_page_view_height(page), total_h, scroll);
@@ -4590,7 +4643,7 @@ fn draw_info_page(
     mouse: Vec2,
     scroll: f32,
     dragging: bool,
-    difficulty: f32,
+    env: StatsScaling<'_>,
     crimson: bool,
     hovers: &mut Vec<InfoHover>,
     pulse: super::UiPulse,
@@ -4661,7 +4714,7 @@ fn draw_info_page(
     let state = crate::bestiary::unlock_state_gate(entry, tracker);
     // The list content box: padding (2, 4, 2, 4) + the scrollbar's -20 width.
     let content = [page[0] + 2.0, page[1] + 4.0, page[2] - 4.0 - 20.0, page[3] - 8.0];
-    let rows = build_info_rows(r, lookups, entry, state, tracker, content[2], difficulty);
+    let rows = build_info_rows(r, lookups, entry, state, tracker, content[2], env);
     let heights: Vec<f32> = rows.iter().map(|(_, h)| *h).collect();
     let (tops, total_h) = info_page_row_layout(&heights, INFO_PAGE_LIST_PADDING[4]);
     let (view, pos) = info_page_set_view(view_h, total_h, scroll);
@@ -4682,7 +4735,7 @@ fn draw_info_page(
             state,
             tracker,
             mouse,
-            difficulty,
+            env,
             crimson,
             hovers,
             pulse,
@@ -4847,7 +4900,7 @@ fn draw_info_row(
     state: UnlockState,
     tracker: &WorldBestiary,
     mouse: Vec2,
-    difficulty: f32,
+    env: StatsScaling<'_>,
     crimson: bool,
     hovers: &mut Vec<InfoHover>,
     pulse: super::UiPulse,
@@ -4974,7 +5027,7 @@ fn draw_info_row(
             }
         }
         InfoRow::Stats => {
-            let stats = crate::bestiary::bestiary_stats(entry, difficulty);
+            let stats = stats_with_scaling(entry, env);
             // `a11-best-05-1`: `RefreshStats` calls `SetDefaults` (`NPC.cs:8466`)
             // → `ScaleStats_ByDifficulty` (`:18215-18224`) keyed on
             // `Main.Difficulty`, so HP ×2 / damage ×2 / money ×2.5 / KB ×0.9 at

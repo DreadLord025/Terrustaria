@@ -1400,18 +1400,25 @@ fn generate_hall(
                 if !in_world(world, m, n, 0) {
                     continue;
                 }
-                // `:689-696`: the existing dungeon wall is preserved and a
+                // `:807-829`: the existing dungeon wall is preserved and a
                 // `CanRemoveTileAt` miss skips the cell. `LegacyDungeonHall
                 // .cs:826` calls the HALL's virtual (`DungeonHall.cs:238-249`),
                 // not the room's wall-350 test.
                 let pre_wall = world.tiles[world.index(m, n)].wall;
-                let keep_dungeon_wall = super::dungeon_features::is_dungeon_wall(pre_wall);
+                let keep_dungeon_wall = super::dungeon_room_content::is_considered_dungeon_wall(
+                    &ctx.sets, 0, pre_wall, false,
+                );
                 if !hall_can_remove_tile(&world.tiles[world.index(m, n)], cracked, dual) {
                     continue;
                 }
                 if cracked_flag {
                     let t = &world.tiles[world.index(m, n)];
-                    if (t.active() || !super::dungeon_features::is_dungeon_wall(t.wall)) && n < uw {
+                    if (t.active()
+                        || !super::dungeon_room_content::is_considered_dungeon_wall(
+                            &ctx.sets, 0, t.wall, false,
+                        ))
+                        && n < uw
+                    {
                         let t = tile_mut_at(world, m, n);
                         // `LegacyDungeonHall.cs:840-843` — `ClearTile()` then
                         // `ChangeTileType(..., resetTile: false)`.
@@ -1464,6 +1471,7 @@ fn generate_hall(
 #[allow(clippy::too_many_arguments)]
 fn crawl_layout(
     world: &mut World,
+    ctx: &DungeonPlaceCtx,
     start_x: i32,
     start_y: i32,
     steps: i32,
@@ -1484,7 +1492,7 @@ fn crawl_layout(
     let starting_seed = gen_rand.next_i32();
     let mut r = HallSeed::from_i32(starting_seed);
     rooms.push(generate_room(
-        world, start_x, start_y, 1.0, true, brick, cracked, wall, &mut r,
+        world, ctx, start_x, start_y, 1.0, true, brick, cracked, wall, &mut r,
     ));
     let mut pos = (start_x, start_y);
     let mut room_delay = 5i32;
@@ -1504,7 +1512,7 @@ fn crawl_layout(
                 let seed = gen_rand.next_i32();
                 let mut hr = HallSeed::from_i32(seed);
                 let (rec, end) = generate_hall(
-                    world, pos.0, pos.1, brick, cracked, wall, max_y, &mut hr, &mut last_hall,
+                    world, ctx, pos.0, pos.1, brick, cracked, wall, max_y, &mut hr, &mut last_hall,
                 );
                 halls.push(rec);
                 pos = (end.0 as i32, end.1 as i32);
@@ -1512,7 +1520,7 @@ fn crawl_layout(
                     let seed = gen_rand.next_i32();
                     let mut hr = HallSeed::from_i32(seed);
                     let (rec, end) = generate_hall(
-                        world, pos.0, pos.1, brick, cracked, wall, max_y, &mut hr, &mut last_hall,
+                        world, ctx, pos.0, pos.1, brick, cracked, wall, max_y, &mut hr, &mut last_hall,
                     );
                     halls.push(rec);
                     pos = (end.0 as i32, end.1 as i32);
@@ -1520,21 +1528,21 @@ fn crawl_layout(
                 let seed = gen_rand.next_i32();
                 let mut rr = HallSeed::from_i32(seed);
                 rooms.push(generate_room(
-                    world, pos.0, pos.1, ROOM_STRENGTH_SCALAR, false, brick, cracked, wall, &mut rr,
+                    world, ctx, pos.0, pos.1, ROOM_STRENGTH_SCALAR, false, brick, cracked, wall, &mut rr,
                 ));
                 pos = saved;
             } else {
                 let seed = gen_rand.next_i32();
                 let mut rr = HallSeed::from_i32(seed);
                 rooms.push(generate_room(
-                    world, pos.0, pos.1, ROOM_STRENGTH_SCALAR, false, brick, cracked, wall, &mut rr,
+                    world, ctx, pos.0, pos.1, ROOM_STRENGTH_SCALAR, false, brick, cracked, wall, &mut rr,
                 ));
             }
         } else {
             let seed = gen_rand.next_i32();
             let mut hr = HallSeed::from_i32(seed);
             let (rec, end) = generate_hall(
-                world, pos.0, pos.1, brick, cracked, wall, max_y, &mut hr, &mut last_hall,
+                world, ctx, pos.0, pos.1, brick, cracked, wall, max_y, &mut hr, &mut last_hall,
             );
             halls.push(rec);
             pos = (end.0 as i32, end.1 as i32);
@@ -1544,7 +1552,7 @@ fn crawl_layout(
     let seed = gen_rand.next_i32();
     let mut rr = HallSeed::from_i32(seed);
     rooms.push(generate_room(
-        world, pos.0, pos.1, ROOM_STRENGTH_SCALAR, false, brick, cracked, wall, &mut rr,
+        world, ctx, pos.0, pos.1, ROOM_STRENGTH_SCALAR, false, brick, cracked, wall, &mut rr,
     ));
     (rooms, halls)
 }
@@ -3263,8 +3271,13 @@ pub fn generate_dungeon_with_data_variables(
         Some((ex, ey)) => (ex - 10 + r.next(20) as i32, ey + 30),
         None => (dungeon_location, start_row),
     };
+    // `DungeonCrawler.cs:111-183` — the current dungeon's
+    // `dungeonGenerationStyles` + augmented `isDungeonTile`/`isDungeonWall`
+    // sets the hall/room place gates read (`CurrentDungeon % 2` picks the quad).
+    let place_ctx = DungeonPlaceCtx::build(world, brick, cracked, wall, current_dungeon);
     let (mut rooms, mut halls) = crawl_layout(
         world,
+        &place_ctx,
         layout_x,
         layout_y,
         setup.steps,
@@ -3279,6 +3292,15 @@ pub fn generate_dungeon_with_data_variables(
     // the layout (`dungeonRooms.Count`), BEFORE the entrance walk's injected
     // rooms join the list at `:456-461`.
     let layout_room_count = rooms.len();
+    // `DungeonCrawler.cs:383-389` — `globalFeatureScalar` is 1.0 on a classic
+    // dungeon and `Math.Max(1.0, dungeonRooms.Count / 20.0)` under
+    // `DualDungeon`; every global feature pass (Spikes/Lights/Traps/Ground
+    // furniture/Paintings/Banners) scales its budget by it.
+    let global_feature_scalar = if dual {
+        (layout_room_count as f64 / 20.0).max(1.0)
+    } else {
+        1.0
+    };
 
     // `DungeonCrawler.cs:379-401` — the topmost generated room's centre/top is
     // the entrance-hall start point and the feature tail's
@@ -3322,6 +3344,11 @@ pub fn generate_dungeon_with_data_variables(
     // `LegacyEntranceDungeonHall.cs:146` — every entrance-hall step unions its
     // shell rect into the shared `data.dungeonBounds` (see B12).
     let mut entrance_bounds: Option<(i32, i32, i32, i32)> = None;
+    // `LegacyEntranceDungeonHall.cs:319-335` — the precalculated entrance
+    // hall's `dungeonPlatformData` shelf records, appended during the walk
+    // (chronologically BEFORE the rooms/halls scan and the entrance's own
+    // record in C#).
+    let mut entrance_platforms: Vec<DungeonPlatformRecord> = Vec::new();
     // `:424` — the entrance walk re-arms `roomDelay = 5` before the loop.
     let mut room_delay = 5i32;
     // `dungeonData.lastDungeonHall` survives the layout walk and every hall
@@ -3340,8 +3367,14 @@ pub fn generate_dungeon_with_data_variables(
         }
         // `:450-464` — the roomDelay harvest. The `Next(5)` is drawn only
         // while the delay reads 0 (the C# `&&` short-circuits), and the rows
-        // test reads the current walk position AFTER that draw.
-        if room_delay == 0 && r.next(5) == 0 && current.1 > world.world_surface + 100.0 {
+        // test reads the INT `genVars.generatingDungeonPositionY` (written as
+        // `(int)val.Y` by `GenerateHall`, `LegacyEntranceDungeonHall.cs:368`)
+        // — not the fractional `currentPos` the precalc wrapper keeps for the
+        // next Lerp (`DungeonCrawler.cs:573`).
+        if room_delay == 0
+            && r.next(5) == 0
+            && ((current.1 as i32) as f64) > world.world_surface + 100.0
+        {
             room_delay = 10;
             inject_entrance_hall_and_room(
                 world,
@@ -3369,6 +3402,7 @@ pub fn generate_dungeon_with_data_variables(
                 wall,
                 world.height,
                 &mut entrance_bounds,
+                &mut entrance_platforms,
                 r,
             )
         } else {
@@ -3507,10 +3541,15 @@ pub fn generate_dungeon_with_data_variables(
         ))
     };
     // `DungeonCrawler.cs:459-475` — the platform/door scan (style-0 rows draw
-    // nothing, but the pass still runs before the feature tail). The entrance's
-    // own `dungeonPlatformData` entry (`LegacyDungeonEntrance.cs:313-347`)
-    // appends to the same list.
-    let (doors, mut platforms) = calculate_platforms_and_doors(world, &rooms, &halls, dual);
+    // nothing, but the pass still runs before the feature tail). `dungeonPlatformData`
+    // order in C# is chronological: the precalculated entrance-hall shelf records
+    // (added during the walk, `LegacyEntranceDungeonHall.cs:319-335`), then the
+    // entrance's own record (`GenerateEntrance` at `:474`,
+    // `LegacyDungeonEntrance.cs:313-347`), then the rooms (:480-487) and the
+    // halls (:488-495) appended by `CalculatePlatformsAndDoors`.
+    let (doors, room_hall_platforms) =
+        calculate_platforms_and_doors(world, &rooms, &halls, dual);
+    let mut platforms = entrance_platforms;
     if let Some((x, y)) = entrance_platform {
         platforms.push(DungeonPlatformRecord {
             x,
@@ -3520,12 +3559,13 @@ pub fn generate_dungeon_with_data_variables(
             place_pots_chance: 0.0,
         });
     }
-    // `MakeDungeon`'s feature tail (`:477-505`).
+    platforms.extend(room_hall_platforms);
+    // `MakeDungeon`'s feature tail (`:497-526`).
     // `data.dungeonBounds` is the union of the generated rooms' `OuterBounds`,
     // the halls' `Bounds` and the entrance-hall steps' shell rects — the
     // *outer brick boxes*, updated per walk step (`LegacyDungeonHall.cs:598-605`,
     // `LegacyDungeonRoom.cs:160-168`, `LegacyEntranceDungeonHall.cs:146`) — and
-    // `DungeonCrawler.cs:493` inflates it by 25 before the Lights/Traps/
+    // `DungeonCrawler.cs:513-514` inflates it by 25 before the Lights/Traps/
     // Furniture/Paintings/Banners pass. It is NOT a scan of the painted
     // walls: `DungeonFootprint::scan` used to re-derive a tighter rectangle
     // from `wall == wall` cells, which shifted *every* feature coordinate
@@ -3562,7 +3602,7 @@ pub fn generate_dungeon_with_data_variables(
         fp.right = bounds.right();
         fp.bottom = bounds.bottom();
         // `DungeonCrawler.cs:455-458` — `surfaceIsInSpace` pins the top of
-        // the shared bounds at 25 (before the `:493` Inflate(25)).
+        // the shared bounds at 25 (before the `:513-514` Inflate(25)).
         if surface_is_in_space {
             fp.top = 25;
         }
@@ -3572,7 +3612,7 @@ pub fn generate_dungeon_with_data_variables(
     // layout; the EarlyDual pit-trap tail clears it on its first flooded pit
     // (`DungeonGlobalEarlyDualDungeonFeatures.cs:650-653`).
     let mut make_next_pit_trap_flooded = true;
-    // The feature tail (`:477-505`). The doors/platforms passes are driven by
+    // The feature tail (`:497-526`). The doors/platforms passes are driven by
     // the room/hall records (`DungeonCrawler.cs:459-475`), and C# runs them
     // from those records even when the accumulated bounds are empty, so they
     // are NOT behind the `fp` guard (B15).
@@ -3580,7 +3620,7 @@ pub fn generate_dungeon_with_data_variables(
     let no_surface = world
         .micro_seeds
         .contains(crate::seeds::MicroSeedFlags::NO_SURFACE);
-    // `:477` — EarlyDual. `DungeonCrawler.cs:497` runs
+    // `:497` — EarlyDual. `DungeonCrawler.cs:497` runs
     // `new DungeonGlobalEarlyDualDungeonFeatures(settings).GenerateFeature(...)`
     // on EVERY world, before Spikes (`:499`) — the old "dual-only no-op on a
     // classic world" note was wrong. On a classic world the style-gated arms
@@ -3632,7 +3672,7 @@ pub fn generate_dungeon_with_data_variables(
     };
     let spike_sets =
         super::dungeon_room_content::DungeonTileSets::build(&spike_style_list, dual);
-    // `:479` — Spikes. a02-DF1-2: the `DungeonData.CanGenerateFeatureAt`
+    // `:499` — Spikes. a02-DF1-2: the `DungeonData.CanGenerateFeatureAt`
     // entrance term (`DungeonData.cs:134-137`, Dome/Tower refuse
     // `DungeonGlobalSpikes` inside their box) is live; the LivingWood/Beehive
     // room-style term stays `false` because the crawler materialises only
@@ -3643,7 +3683,7 @@ pub fn generate_dungeon_with_data_variables(
             world,
             &fp,
             world.world_surface,
-            1.0,
+            global_feature_scalar,
             good_world,
             drunk,
             no_surface,
@@ -3659,7 +3699,7 @@ pub fn generate_dungeon_with_data_variables(
             r,
         );
     }
-    // `:481` — Doors.
+    // `:501` — Doors.
     place_doors(
         world,
         &doors,
@@ -3669,7 +3709,7 @@ pub fn generate_dungeon_with_data_variables(
         r,
     );
     if let Some(fp) = fp {
-        // `:483` — Wall variants.
+        // `:503` — Wall variants.
         super::dungeon_features::wall_variants(
             world,
             &fp,
@@ -3679,10 +3719,9 @@ pub fn generate_dungeon_with_data_variables(
             r,
         );
     }
-    // `:485` — Platforms.
+    // `:505` — Platforms.
     place_platforms(world, &platforms, colour_platform_style(color), r);
     if let Some(fp) = fp {
-        // `:487` — Biome chests.
         // `:507` — Biome chests (`DungeonGlobalBiomeChests.cs:15-28`: a
         // `DualDungeon` runs `BiomeChests_DualDungeons`, the rest
         // `BiomeChests`).
@@ -3695,7 +3734,7 @@ pub fn generate_dungeon_with_data_variables(
             r,
             stock.as_deref_mut(),
         );
-        // `:489` — Bookshelves (the `dungeon_room_content` port).
+        // `:509` — Bookshelves (the `dungeon_room_content` port).
         let style0 = super::dungeon_room_content::current_dungeon_style(
             brick,
             cracked,
@@ -3760,7 +3799,7 @@ pub fn generate_dungeon_with_data_variables(
             };
             super::dungeon_room_content::bookshelves(world, r, &data);
         }
-        // `:491` — Basic chests.
+        // `:510-511` — Basic chests.
         place_basic_chests(
             world,
             &fp,
@@ -3770,10 +3809,10 @@ pub fn generate_dungeon_with_data_variables(
             entrance_type,
             stock.as_deref_mut(),
         );
-        // `:493` — `data.dungeonBounds.Inflate(25)` before Lights/Traps/
+        // `:513-514` — `data.dungeonBounds.Inflate(25)` before Lights/Traps/
         // Ground/Paintings/Banners; those passes sample the inflated box.
         let fp_light = inflate_bounds(fp, world.width, world.height);
-        // `:495` — Lights. `DungeonGlobalLights` reads
+        // `:516` — Lights. `DungeonGlobalLights` reads
         // `data.CanGenerateFeatureAt(this, x, y)` (the generated pit/drop-trap
         // bounds veto it) and `genVars.dungeonGenerationStyles` through
         // `GetStyleForWall` (the Chandelier/Lantern item lists), so the scoped
@@ -3783,14 +3822,14 @@ pub fn generate_dungeon_with_data_variables(
             &fp_light,
             entrance,
             &styles,
-            1.0,
+            global_feature_scalar,
             &super::dungeon_features::LightGate {
                 styles: style_list,
                 feature_bounds: &trap_bounds,
             },
             r,
         );
-        // `:497` — Traps. The dual arm reads `IsConsideredDungeonWall` over
+        // `:518` — Traps. The dual arm reads `IsConsideredDungeonWall` over
         // the per-dungeon style sets plus `CanGenerateFeatureAt` and the
         // Temple wall guard, and ends with the mayan-trap pass over the
         // style-10 halls/rooms/outer progression bounds, so it gets the
@@ -3803,10 +3842,10 @@ pub fn generate_dungeon_with_data_variables(
             &halls,
             &rooms,
             world.world_surface,
-            1.0,
+            global_feature_scalar,
             r,
         );
-        // `:499` — Ground furniture: the classic `GroundFurniture` pass
+        // `:520` — Ground furniture: the classic `GroundFurniture` pass
         // (the `dungeon_room_content` selection + placement tail) and the
         // `GroundFurniture_DualDungeons` arm on a dual world.
         {
@@ -3819,6 +3858,7 @@ pub fn generate_dungeon_with_data_variables(
                     &rooms,
                     &halls,
                     style_list,
+                    global_feature_scalar,
                     &mut rng,
                 );
             } else {
@@ -3834,17 +3874,12 @@ pub fn generate_dungeon_with_data_variables(
             let inner = rng.0;
             r.restore_inner(inner);
         }
-        // `:501` — Paintings. `data.globalFeatureScalar` is 1.0 on a
+        // `:522` — Paintings. `data.globalFeatureScalar` is 1.0 on a
         // legacy dungeon and `max(1, rooms/20)` under DualDungeon
         // (`DungeonCrawler.cs:383/:389`).
         {
             let inner = r.take_inner();
             let mut rng = super::noise::PassRng(inner);
-            let paintings_scalar = if dual {
-                (layout_room_count as f64 / 20.0).max(1.0)
-            } else {
-                1.0
-            };
             super::dungeon_room_content::paintings(
                 world,
                 &fp_light,
@@ -3852,13 +3887,13 @@ pub fn generate_dungeon_with_data_variables(
                 styles.wall_variants[0],
                 entrance,
                 entrance_type,
-                paintings_scalar,
+                global_feature_scalar,
                 &mut rng,
             );
             let inner = rng.0;
             r.restore_inner(inner);
         }
-        // `:503` — Banners. `DungeonGlobalBanners` reads
+        // `:524` — Banners. `DungeonGlobalBanners` reads
         // `data.CanGenerateFeatureAt` (the pit-trap bounds veto) and
         // `GetStyleForWall` over `genVars.dungeonGenerationStyles`, so the
         // scoped entry carries `style_list` (the dual quad) + `trap_bounds`
@@ -3871,7 +3906,7 @@ pub fn generate_dungeon_with_data_variables(
             &fp_light,
             styles.wall_variants,
             BANNER_STYLES,
-            1.0,
+            global_feature_scalar,
             &super::dungeon_features::BannerGate {
                 styles: style_list,
                 feature_bounds: &trap_bounds,
@@ -3880,10 +3915,10 @@ pub fn generate_dungeon_with_data_variables(
             r,
         );
     }
-    // `:505` — LateDual: the style-0 arm is NOT a no-op on a classic world
+    // `:526` — LateDual: the style-0 arm is NOT a no-op on a classic world
     // (`DungeonGlobalLateDualDungeonFeatures.cs:49-69`): it repairs doors
     // whose bottom row sits on a 94..=105 repainted wall. C# scans the
-    // `:493`-inflated `dungeonBounds` and runs it regardless of the crawl's
+    // `:513-514`-inflated `dungeonBounds` and runs it regardless of the crawl's
     // records; when the walk produced no rooms/halls the bounds still hold
     // the entrance-hall steps (`LegacyEntranceDungeonHall.cs:146`), so fall
     // back to that rect (a no-op when no door landed there).
@@ -4084,12 +4119,12 @@ fn fill_brick(
 /// the room-protection bookkeeping (`DungeonUtils.GetHighestProtectionTypeFromPoint`
 /// — the port has no room/protection records, so the existing-dungeon-wall test
 /// and [`hall_can_place_tile`] stand in for the `flag2/3/4` protection arms), the
-/// platform data list (`dungeonData.dungeonPlatformData` — no port store), the
 /// `Override*` settings arms (their only caller is the precalculated wrapper
 /// below, which sets `OverrideSteps`), and the DualDungeon
 /// `CrackedBrickChance = 0` (no dual-dungeon world). The shared
 /// `dungeonBounds` tracker IS carried: every step unions its shell rect into
-/// `bounds` (`:146`).
+/// `bounds` (`:146`); the every-10-step `dungeonPlatformData` shelf records
+/// (`:232-233`/`:319-335`) are appended to `platforms`.
 fn generate_entrance_hall(
     world: &mut World,
     from: (f64, f64),
@@ -4137,8 +4172,10 @@ fn generate_entrance_hall(
     let mut shelf_delay = 0i32;
     while steps > 0 {
         steps -= 1;
-        // `!WorldGen.InWorld(x, y, 35)` (:137-140).
-        if px < 35.0 || py < 35.0 || px > (world.width - 35) as f64 || py > (world.height - 35) as f64 {
+        // `!WorldGen.InWorld((int)val.X, (int)val.Y, 35)` (:237; `num6 + 5`):
+        // int truncation and the strict `< max - 35` upper bound
+        // (`WorldGen.cs:9640-9646`), identical to [`in_world`].
+        if !in_world(world, px as i32, py as i32, 35) {
             break;
         }
         let n = strength as f64;
@@ -4157,6 +4194,13 @@ fn generate_entrance_hall(
         for k in bx0..bx1 {
             for l in by0..by1 {
                 let can_place = hall_can_place_tile(world, k, l, brick, cracked);
+                // `ChangeTileType(resetTile: true)` -> `ClearEverything()`
+                // zeroes `bTileHeader` (wall colour) too (`Tile.cs:110-121`);
+                // the port's wall paint lives in `World.extras`, so clear it
+                // for every written cell (including the shell border ring).
+                if can_place && world.wall_paint(k, l) != 0 {
+                    world.set_wall_paint(k, l, 0);
+                }
                 let Some(t) = world.tile_mut(k, l) else { continue };
                 t.liquid = 0;
                 if can_place {
@@ -4452,6 +4496,13 @@ fn legacy_entrance_hall(
         for k in x_lo..x_hi {
             for l in y_lo..y_hi {
                 let can_place = hall_can_place_tile(world, k, l, brick, cracked);
+                // `ChangeTileType(resetTile: true)` -> `ClearEverything()`
+                // zeroes `bTileHeader` (wall colour) too (`Tile.cs:110-121`);
+                // the port's wall paint lives in `World.extras`, so clear it
+                // for every written cell (including the shell border ring).
+                if can_place && world.wall_paint(k, l) != 0 {
+                    world.set_wall_paint(k, l, 0);
+                }
                 let Some(t) = world.tile_mut(k, l) else { continue };
                 t.liquid = 0;
                 if can_place {
@@ -5819,6 +5870,7 @@ mod tests {
             7,
             h,
             &mut None,
+            &mut Vec::new(),
             &mut r,
         );
         // The budget spent exactly the walk's distance: the first hall's
@@ -5859,6 +5911,7 @@ mod tests {
             7,
             h,
             &mut None,
+            &mut Vec::new(),
             &mut r,
         );
         assert_eq!(amount, 0);
@@ -6263,6 +6316,7 @@ mod tests {
             7,
             500,
             &mut None,
+            &mut Vec::new(),
             &mut pass,
         );
         assert_eq!(amount, 0);
@@ -6656,6 +6710,7 @@ mod tests {
             7,
             400,
             &mut None,
+            &mut Vec::new(),
             &mut r,
         );
         // `num = Next(10, 30) > dist - amountPassed = 0.5` -> clamp
@@ -6819,6 +6874,7 @@ mod tests {
             7,
             400,
             &mut None,
+            &mut Vec::new(),
             &mut r,
         );
         let mut dungeon_walls = 0usize;

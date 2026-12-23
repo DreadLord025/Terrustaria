@@ -1577,13 +1577,13 @@ impl App {
     /// coin/ammo rows resolve through their own cells, everything else through
     /// the grid. `None` when the pointer is over neither.
     fn chest_transfer_source(&self) -> Option<chest::Source> {
-        // `GetAlternateClickAction`'s head guard (`ItemSlot.cs:631-634`): air or
+        // `GetAlternateClickAction`'s head guard (`ItemSlot.cs:604-607`): air or
         // a favorited slot answers null for every context. Contexts 1/2 are in
         // `canFavoriteAt` (`ItemSlot.cs:359-360`), so the rows carry favorites
         // keyed by `row_favorite_index(context, k)`. `try_placing_from` refuses
         // an empty source.
         if let Some((ctx, k)) = self.coin_ammo_at_mouse() {
-            // `:631-634`: a favorited slot answers null in every context, so a
+            // `:604-607`: a favorited slot answers null in every context, so a
             // favorited coin/ammo cell never lights the transfer cursor.
             if self.is_favorite(row_favorite_index(ctx, k)) {
                 return None;
@@ -1859,7 +1859,13 @@ impl App {
         // (`:923`), so the arm sits above it too. `CoinSlot.ForceSlotState`
         // (`:768`) has no equip-row state to force (the rows are the coin and
         // ammo arrays only).
-        if left && self.cursor_override == CURSOR_UNEQUIP {
+        if left
+            && self.cursor_override == CURSOR_UNEQUIP
+            // `ItemSlot.cs:604-607`: a favorited (loadout-shared) equip item
+            // never gets cursor 7 — refuse the arm defensively.
+            && !(crate::ui::loadout::can_loadout_share_at(context)
+                && self.equip_slot_shared(context, idx))
+        {
             let mut item = self.equip_cell(context, idx);
             if item.count > 0 {
                 // `Player.GetItem`'s walk over the port's split carry storage:
@@ -1885,6 +1891,9 @@ impl App {
                 item.count = left_over;
                 if left_over == 0 {
                     item = EMPTY_SLOT;
+                    // The emptied cell's favorited (loadout-share) bit dies
+                    // with the item (`ItemSlot.cs:765` writes air).
+                    self.clear_equip_share(context, idx);
                 }
                 self.set_equip_cell(context, idx, item);
                 // `SoundEngine.PlaySound(12)` (`:797`).
@@ -2265,8 +2274,14 @@ impl App {
         let sizes = ui::minimap::button_sizes(&self.lookups, s);
         // `Main.mouseLeft` is the held state (`MinimapFrame.cs:169`).
         let prev_hover = self.minimap_button_flag;
+        // `Main.cs:56815-56816` / `57028-57029`: `num16 = 1f / mapScale`,
+        // `mouseX = (int)((float)mouseX * num16)` — the scaled pointer is
+        // truncated to int before `MinimapFrame`'s strict-< hit test.
+        let inv = 1.0 / map_scale;
+        let mp = self.hud_pointer() * inv;
+        let minimap_mouse = Vec2::new((mp.x as i32) as f32, (mp.y as i32) as f32);
         let action = ui::minimap::update(
-            self.hud_pointer() / map_scale,
+            minimap_mouse,
             frame_pos,
             &ui::minimap::FRAME_STYLES[s],
             sizes,
@@ -2350,6 +2365,44 @@ impl App {
         self.last_ping_pos = self.mouse_pos;
     }
 
+    /// The fullscreen pylon marker hover at the press point, without the draw
+    /// pass (`TeleportPylonsMapLayer`'s `DrawClamped` hover over the scanned
+    /// network at the map's fullscreen offset/scale — `map_layers::
+    /// fullscreen_pylon_click_at`). `DrawMap` runs `MapIcons.Draw` before the
+    /// close button (`Main.cs:57528` < `57556`), so the update-pass close
+    /// handler probes this first.
+    fn fullscreen_pylon_hit(&self) -> Option<crate::map_layers::PylonClick> {
+        let map = self.map.as_ref()?;
+        if !map.open || !self.settings.map_enabled {
+            return None;
+        }
+        let (sw, sh) = self.screen_size();
+        let screen = Vec2::new(sw, sh);
+        let pylons = tr_core::pylons::scan_pylons(&self.world);
+        // `MapIcons.Draw`'s offset (`Map.cs` `draw_full`: `[num - 10*scale]`
+        // with `num = screen/2 - pos*scale + 10*scale`).
+        let offset = [
+            ((screen.x as i32) / 2) as f32 - map.pos[0] * map.scale,
+            ((screen.y as i32) / 2) as f32 - map.pos[1] * map.scale,
+        ];
+        let team_based_spawns = self
+            .world
+            .micro_seeds
+            .contains(tr_core::seeds::MicroSeedFlags::TEAM_BASED_SPAWNS);
+        crate::map_layers::fullscreen_pylon_click_at(
+            &self.lookups,
+            &self.world,
+            map,
+            &pylons,
+            screen,
+            self.mouse_pos,
+            offset,
+            map.scale,
+            self.settings.applied_ui_scale(screen.x, screen.y),
+            team_based_spawns,
+        )
+    }
+
     /// `Main.DrawMap`'s fullscreen close button (`Main.cs:56024-56033`): the
     /// block runs after `PlayerInput.SetZoom_UI()` (`:56013`) under
     /// `Main.UIScaleMatrix`, so the 32x30 box at `(10, screenHeight - 40
@@ -2364,6 +2417,14 @@ impl App {
         if !self.settings.map_enabled
             || !self.map.as_ref().is_some_and(|m| m.open)
         {
+            return;
+        }
+        // `Main.cs:57528` < `57556`: `MapIcons.Draw` (the pylon markers,
+        // `TeleportPylonsMapLayer.cs:91-109`) runs before the close button and
+        // consumes the press (`Main.mouseLeftRelease = false`), so a marker
+        // under the button teleports/pans instead of closing.
+        if let Some(click) = self.fullscreen_pylon_hit() {
+            self.handle_pylon_map_click(click);
             return;
         }
         let (sw, sh) = self.screen_size();
@@ -2395,8 +2456,11 @@ impl App {
         let info = match click {
             PylonClick::Teleport(i) | PylonClick::PanTo(i) => i,
         };
-        // `:95`/`:103`: the click is consumed either way.
+        // `:95`/`:103`: the click is consumed either way (`Main.mouseLeftRelease
+        // = false` — clear the draw-pass snapshot too so the layer's later
+        // read of the same press cannot fire twice).
         self.ui_left_press = false;
+        self.map_left_press = false;
         match click {
             PylonClick::PanTo(_) => {
                 // `:103-107`: pan to the offscreen pylon's tile — the union's
@@ -2407,12 +2471,13 @@ impl App {
                 }
             }
             PylonClick::Teleport(_) => {
-                // `:95-99`: close the map, request the teleport, sound 11.
+                // `:95-100`: close the map, request the teleport, THEN sound 11
+                // (`RequestTeleportation` runs before `PlaySound(11)`).
                 if let Some(m) = self.map.as_mut() {
                     m.set_open(false);
                 }
-                self.audio.play_menu("Menu_Close"); // `SoundEngine.PlaySound(11)`
                 self.request_pylon_teleport(info);
+                self.audio.play_menu("Menu_Close"); // `SoundEngine.PlaySound(11)`
             }
         }
     }
@@ -2488,14 +2553,10 @@ impl App {
         use tr_core::pylons::TeleportOutcome;
         if outcome == TeleportOutcome::Teleported {
             // `:189-194`: `newPos = PositionInTiles.ToWorldCoordinates() -
-            // (0, HeightOffsetBoost)`; `Teleport(newPos, 9, typeOfPylon)`;
+            // (0, HeightOffsetBoost)` (`Player.cs:3268-3282`: mount, else
+            // portable stool, else 0); `Teleport(newPos, 9, typeOfPylon)`;
             // `velocity = Vector2.Zero`.
-            let boost = player
-                .mount
-                .data()
-                .filter(|_| player.mount.is_active())
-                .map(|d| d.height_boost)
-                .unwrap_or(0);
+            let boost = player.height_offset_boost();
             let new_x = info.x as f32 * TILE_PX + 8.0;
             let new_y = info.y as f32 * TILE_PX + 8.0 - boost as f32;
             if let Some(p) = self.player.as_mut() {
@@ -2586,6 +2647,41 @@ impl App {
     /// original; the drop bridge is not wired yet, so a full inventory stacks
     /// only what fits — see docs/ANALYSIS.md). Consumes the press only when a
     /// recipe was crafted.
+    /// `NewCraftingUI.OnActivate` (`:907-915`) / `OnDeactivate` (`:917-924`)
+    /// reset payload, run on the SAME frame as the visibility change
+    /// (`Open`/`Close` → `_ui.SetState` runs the state callbacks
+    /// synchronously, `NewCraftingUI.cs:899`/`UserInterface.cs:296-303`).
+    fn crafting_panel_edge_resets(&mut self, just_opened: bool, just_closed: bool) {
+        if just_closed {
+            self.craft_filter = None;
+            // `OnDeactivate` (`:917-924`) clears `_selectedRecipeIndex`.
+            self.selected_recipe = None;
+            // `NewCraftingUI.OnActivate`'s `ResetRecipes` (`:911`) clears the
+            // grid cache on the next open; drop it now too.
+            self.craft_grid_entries.clear();
+            self.craft_grid_shown.clear();
+            CRAFT_RESET_PENDING.with(|c| c.set(false));
+            // `OnDeactivate` (`:911-918`) stops the bar's input (`UISearchBar
+            // .OnDeactivate:190-196`).
+            ui::crafting::set_search_focused(false);
+            // The UIState's `InputPointerCache` does not survive the
+            // deactivation (`UserInterface.cs`'s per-state cache) — drop any
+            // half-recorded press.
+            ui::crafting::set_last_down(None);
+        }
+        if just_opened {
+            // K7-X2: `NewCraftingUI.OnActivate` clears only ITS `_searchBar`
+            // (`:901-909`); the Journey duplication bar is a separate
+            // `UISearchBar` and keeps its own buffer.
+            ui::crafting::clear_search();
+            ui::crafting::set_search_focused(false);
+            self.craft_filters = Default::default();
+            CRAFT_RESET_PENDING.with(|c| c.set(false));
+            ui::crafting::reset_hover_latches();
+            ui::crafting::set_last_down(None);
+        }
+    }
+
     pub(crate) fn handle_crafting_clicks(&mut self) -> bool {
         // `NewCraftingUI.Update` (`NewCraftingUI.cs:655-665`): a station /
         // water-source filter closes the panel the frame its tile leaves the
@@ -2627,34 +2723,7 @@ impl App {
         // null`), so the close edge clears it too — otherwise a close/reopen
         // through the pips toggle would keep the old station's recipe list.
         let (just_opened, just_closed) = ui::crafting::panel_transition(self.crafting_open);
-        if just_closed {
-            self.craft_filter = None;
-            // `OnDeactivate` (`:917-924`) clears `_selectedRecipeIndex`.
-            self.selected_recipe = None;
-            // `NewCraftingUI.OnActivate`'s `ResetRecipes` (`:911`) clears the
-            // grid cache on the next open; drop it now too.
-            self.craft_grid_entries.clear();
-            self.craft_grid_shown.clear();
-            CRAFT_RESET_PENDING.with(|c| c.set(false));
-            // `OnDeactivate` (`:911-918`) stops the bar's input (`UISearchBar
-            // .OnDeactivate:190-196`).
-            ui::crafting::set_search_focused(false);
-            // The UIState's `InputPointerCache` does not survive the
-            // deactivation (`UserInterface.cs`'s per-state cache) — drop any
-            // half-recorded press.
-            ui::crafting::set_last_down(None);
-        }
-        if just_opened {
-            // K7-X2: `NewCraftingUI.OnActivate` clears only ITS `_searchBar`
-            // (`:901-909`); the Journey duplication bar is a separate
-            // `UISearchBar` and keeps its own buffer.
-            ui::crafting::clear_search();
-            ui::crafting::set_search_focused(false);
-            self.craft_filters = Default::default();
-            CRAFT_RESET_PENDING.with(|c| c.set(false));
-            ui::crafting::reset_hover_latches();
-            ui::crafting::set_last_down(None);
-        }
+        self.crafting_panel_edge_resets(just_opened, just_closed);
         // `OnSearchContentsChanged` (`:649-653`) and `OnClickingOption`
         // (`:391`) both run `ResetRecipes`: the rebuilt `_recipeListLookup`
         // drops a selection that is no longer in the raw available list
@@ -2719,6 +2788,12 @@ impl App {
                 self.crafting_open = true;
                 // `Open` → `OnActivate` (`:903`): no filter was passed.
                 self.craft_opened_without_filter = true;
+                // `Open` → `_ui.SetState(_instance)` (`:899`) runs `OnActivate`
+                // synchronously — apply the open-edge resets this frame, not
+                // on the next frame's `panel_transition`.
+                let (just_opened, just_closed) =
+                    ui::crafting::panel_transition(self.crafting_open);
+                self.crafting_panel_edge_resets(just_opened, just_closed);
                 self.audio.play_menu("Menu_Open"); // `Open` (`:926`, sound 10)
                 self.audio.play_menu("Menu_Tick"); // `CraftingUI.cs:316` (sound 12)
                 self.ui_left_press = false;
@@ -2943,6 +3018,10 @@ impl App {
             // (`NewCraftingUI.cs:860-874`, non-quiet), then the draw's own
             // `:316` plays 12.
             self.crafting_open = false;
+            // `Close` → `_ui.SetState(null)` (`:866-881`) runs `OnDeactivate`
+            // synchronously — apply the close-edge resets this frame.
+            let (just_opened, just_closed) = ui::crafting::panel_transition(self.crafting_open);
+            self.crafting_panel_edge_resets(just_opened, just_closed);
             self.audio.play_menu("Menu_Close");
             self.audio.play_menu("Menu_Tick");
             self.ui_left_press = false;
@@ -3141,15 +3220,6 @@ impl App {
             (idx, ui::crafting_grid::available_position(&raw_available, idx))
         };
         let recipe = &craft::RECIPES[idx];
-        // `HoverOverCraftingItemButton`'s tail (`Main.cs:43434-43438`): the
-        // crafting click-locks reset only while a recipe cell (or the detail
-        // craft slot) is hovered — off the grid the handler never runs, so the
-        // lock stays armed (`flag2 = mouseLeft || mouseRight`).
-        if !held {
-            self.prevent_craft_click = false;
-            self.current_recipe_being_crafted = -1;
-            return false;
-        }
         // `Main.cs:42256-42262` + `:42295-42299`: the first click on an
         // unfocused row selects it (`stackSplit = 15`, the click-consumed
         // lock, the MenuTick sound); the craft runs only on the focused row.
@@ -3187,14 +3257,35 @@ impl App {
             }
             return true;
         }
+        // `HoverOverCraftingItemButton`'s tail (`Main.cs:43434-43438`) runs
+        // only on the focused+available cell (`HandleCraftSlot`'s else arm);
+        // an unfocused/unavailable cell takes the select arm above and never
+        // resets the locks (c0574). Off the grid the handler never runs, so
+        // an off-grid release keeps the lock (`flag2 = mouseLeft || mouseRight`).
+        if !held {
+            self.prevent_craft_click = false;
+            self.current_recipe_being_crafted = -1;
+            return false;
+        }
         // `:42266-42290`: the focused row crafts. `flag4` blocks the
         // held-repeat when a DIFFERENT recipe is being crafted or the
-        // product is non-stacking; `TryAllowingToCraftRecipe`'s
-        // mouse-blocking fetch (`:42278`) has no port counterpart (the
-        // mouse item never blocks the craft here). The
-        // `UsingOrReusingItem`/`IsStackingItems` gates of `flag3`
-        // (`Player.cs:23098`) are unmodelled item-use state.
-        let flag3 = !self.prevent_craft_click;
+        // product is non-stacking. `flag3` (`Main.cs:43399`):
+        // `!LocalPlayer.UsingOrReusingItem && !IsLockedFromCrafting() &&
+        // !_preventCraftingBecauseClickWasUsedToChangeFocusedRecipe`.
+        // `UsingOrReusingItem` (`Player.cs:4055-4065`) is the same summary
+        // `ignoring_mouse_interface` builds (`swing`/`reuse_delay`/
+        // `pending_item_reuse`/`channel`); `IsLockedFromCrafting` →
+        // `IsStackingItems` (`Player.cs:23267-23290`) is `disable_void_bag >= 0`
+        // here (`inventoryChestStack` is the unported net slot-lock).
+        let using_or_reusing = self.swing > 0.0
+            || self.reuse_delay > 0.0
+            || self.pending_item_reuse
+            || self.player.as_ref().is_some_and(|p| p.channel);
+        let locked_from_crafting = self
+            .player
+            .as_ref()
+            .is_some_and(|p| p.disable_void_bag >= 0);
+        let flag3 = !using_or_reusing && !locked_from_crafting && !self.prevent_craft_click;
         let flag4 = (self.current_recipe_being_crafted != -1
             && self.current_recipe_being_crafted != idx as i32)
             | (self.current_recipe_being_crafted != -1
@@ -3209,6 +3300,45 @@ impl App {
         if !flag3 || flag4 {
             return true;
         }
+        // `Main.TryAllowingToCraftRecipe` (`Main.cs:43447-43480`, the
+        // non-gamepad call so the inventory-move arm is off, c0583): the
+        // craft is refused while `Main.mouseItem` is not air, can carry
+        // prefixes, cannot stack with `recipe.createItem` (same type and
+        // prefix, `Item.CanStack`, `Item.cs:42057-42064`), or its stack +
+        // the product would overflow `maxStack`.
+        let cursor = self.mouse_item;
+        if !cursor.is_air()
+            && (crate::prefix::can_have_prefixes(cursor.kind)
+                || cursor.kind != recipe.create.0
+                || cursor.prefix != 0
+                || cursor.count + recipe.create.1 > crate::registry::max_stack(cursor.kind))
+        {
+            return true;
+        }
+        // `CraftingRequests.CraftItem`'s per-iteration cursor gate
+        // (`CraftingRequests.cs:102`: `i <= 0 || ... CursorHasSpaceToCraftRecipe`):
+        // the accumulated cursor (the held stack + the granted results) must
+        // still fit the next result (`Main.cs:43461`).
+        let num = if cursor.is_air() {
+            num
+        } else {
+            let room = crate::registry::max_stack(cursor.kind).saturating_sub(cursor.count);
+            num.min(room / recipe.create.1.max(1))
+        };
+        if num == 0 {
+            return true;
+        }
+        // `:42282-42285` + `ItemSlot.RefreshStackSplitCooldown`
+        // (`ItemSlot.cs:1752-1762`): the first craft pins the held-repeat's
+        // recipe and refreshes the split cooldown BEFORE `CraftItem` runs.
+        if self.current_recipe_being_crafted == -1 {
+            self.current_recipe_being_crafted = idx as i32;
+        }
+        self.stack_split = if self.stack_split == 0 {
+            30
+        } else {
+            self.stack_delay
+        };
         // `try_craft_qty` crafts as many of `num` as the ingredients allow
         // (the request loop's net effect); an empty result = the partial-set
         // row's no-op (`Main.cs:42250` hover only). Each craft grants its own
@@ -3254,33 +3384,56 @@ impl App {
         // this is the ONLY Grab here; it runs AFTER the grant block to mirror
         // `CraftItem`'s loop-then-`OnCraft` order (`CraftingRequests.cs:102-119`).
         if !crafted.is_empty() {
-            // The C# hands the result to the cursor (`Main.CraftItem_GrantItem`,
-            // `Main.cs:42607-42612`); the port grants it into the inventory
-            // directly (the recorded deviation) — the prefix rides the slot,
-            // so two crafted items with different prefixes take two slots
-            // (`Item.CanStack`, `Item.cs:49865-49872`).
+            // `Main.CraftItem_GrantItem` (`Main.cs:43740-43761`): the result
+            // goes onto the cursor — `result.stack += mouseItem.stack;
+            // mouseItem = result` (the Assert holds: the gate above ensured
+            // the cursor is air or stacks with the product). `quickCraft` is
+            // false on this click path (`Main.cs:43423`). Per granted item:
+            // `HandleWeirdCrafts` (c0581), `AchievementsHelper.NotifyItemCraft
+            // (recipe)` with `recipe.createItem.type`, pre-`OnCreated`
+            // (c0584/c0586), and `NotifyItemPickup(player, recipe.createItem)`
+            // (`:43757-43760`).
             for made in &crafted {
-                // G1-7: the grid/coin/ammo fill; the overflow keeps the old
-                // grant's behavior (the cursor path's drop is unported here).
-                let _ = self.fill_pickup(made.kind, made.prefix, made.count);
+                self.mouse_item = crate::item::ItemSlot {
+                    kind: made.kind,
+                    name: crate::registry::name(made.kind),
+                    count: made.count + self.mouse_item.count,
+                    prefix: made.prefix,
+                };
+                // `HandleWeirdCrafts` (`Main.cs:43763-43785`):
+                // `KillProjectilesOfTypeForLocalPlayer` over `recipe.createItem.type`.
+                let kill_kind = match recipe.create.0 {
+                    6148 => Some(1093u16),
+                    6149 => Some(1094u16),
+                    _ => None,
+                };
+                if let Some(k) = kill_kind {
+                    let my_player = self.local_id as u8;
+                    let victims: Vec<usize> = self
+                        .projectiles
+                        .slots()
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, p)| p.active && p.owner == my_player && p.kind == k)
+                        .map(|(i, _)| i)
+                        .collect();
+                    for i in victims {
+                        self.projectiles.kill(i);
+                    }
+                }
+                // `AchievementsHelper.NotifyItemCraft(Recipe)`
+                // (`AchievementsHelper.cs:73-79`): `recipe.createItem.type`,
+                // pre-`OnCreated` (e.g. 5437 ShellphoneDummy, not 5358).
+                let _ = self.achievements.notify_craft(recipe.create.0);
+                // `AchievementsHelper.NotifyItemPickup(player, recipe.createItem)`
+                // (`AchievementsHelper.cs:59-63`).
+                let _ = self
+                    .achievements
+                    .notify(crate::achievements::CondKind::ItemPickup(recipe.create.0));
             }
             // `SpawnEffects_AfterGrantingItem` is empty
             // (`CraftingEffects.cs:55-57`) - no second Grab; the OnCraft cue
             // plays once after the gate below.
-            // `AchievementsHelper.NotifyItemCraft(Recipe)` (`:73-79`) — the
-            // crafted item's id rides the event, so `BENCHED`'s workbench set
-            // matches the crafted item and not any craft.
-            let _ = self.achievements.notify_craft(crafted[0].kind);
-            // `:42282-42285`: the first craft pins the held-repeat's recipe
-            // and refreshes the split cooldown (`ItemSlot.cs:1774-1784`).
-            if self.current_recipe_being_crafted == -1 {
-                self.current_recipe_being_crafted = idx as i32;
-            }
-            self.stack_split = if self.stack_split == 0 {
-                30
-            } else {
-                self.stack_delay
-            };
         }
         // `CraftingEffects.OnCraft` → `SoundEngine.PlaySound(7)`
         // (`CraftingEffects.cs:16-24`, `:51`) — unconditional, AFTER the grant
@@ -3474,8 +3627,11 @@ impl App {
         if self.talk_npc.is_none() && !sign_open {
             // `CanHoldConversation` (`NPCChatPanel.cs:276-283`): the panel
             // only draws (and clicks) while talking OR a sign is open.
-            // `_lastHovered` keeps its value across a close (the next
-            // open's hover-change edge, `:157-160`, reads it).
+            // Its false arm calls `Close()` (`:54-57`), which resets
+            // `_lastHovered = -1` (`:267-271`) — whatever closed the
+            // conversation (c0588-c0590), so the next open's hover edge
+            // (`:157-160`) compares against -1, not a stale index.
+            self.npc_chat_last_hovered = -1;
             return;
         }
         let (sw, sh) = self.hud_screen_size();
@@ -3941,6 +4097,9 @@ impl App {
             // `App::expert_mode()` so the creative override and the For-the-
             // Worthy bump (`getGoodWorld`) are included.
             self.bestiary_ui.expert = self.expert_mode();
+            self.bestiary_ui.difficulty = self.world_difficulty();
+            self.bestiary_ui.crimson = self.world.crimson;
+            self.sync_bestiary_ui_flags();
             self.bestiary_ui.on_open(&self.bestiary, Vec2::new(sw, sh));
             self.ui_left_press = false;
             return;
@@ -4562,7 +4721,7 @@ impl App {
             screen,
             &self.bestiary,
             self.bestiary_selected,
-            self.bestiary_ui.difficulty,
+            self.bestiary_ui.stats_scaling(),
         )
     }
 
@@ -5995,7 +6154,7 @@ impl App {
                     return;
                 }
                 // W4-g56 — the void vault's Alt+left favorite toggle
-                // (`ItemSlot.cs:611-620`'s cursor-3 arm over context 32 —
+                // (`ItemSlot.cs:581-592`'s cursor-3 arm over context 32 —
                 // `canFavoriteAt[32]` is true, `:386-394`): the toggle eats
                 // the press before the movement arms, sound 12 on both
                 // flips (`ToggleFavorited`, `:873-877`). The favorite bit
@@ -7318,7 +7477,7 @@ impl App {
     }
 
     fn evaluate_cursor_override(&mut self) {
-        // `ItemSlot.cs:611-620`: `Main.keyState.IsKeyDown(Main.FavoriteKey)`
+        // `ItemSlot.cs:581-592`: `Main.keyState.IsKeyDown(Main.FavoriteKey)`
         // + `canFavoriteAt[context]` → `Main.cursorOverride = 3`. The port's
         // favoritable click surface is the open inventory's 10x5 grid
         // (context 0; the closed hotbar is context 13 — not in the table).
@@ -7350,7 +7509,7 @@ impl App {
                 };
                 if item.count > 0 {
                     if self.chat.open && chest::can_share_at(ctx) {
-                        // `ItemSlot.cs:611-615`: the chat-open share arm wins.
+                        // `ItemSlot.cs:583-586`: the chat-open share arm wins.
                         self.cursor_override = CURSOR_CHAT;
                         return;
                     }
@@ -7421,7 +7580,7 @@ impl App {
                     }
                 }
             }
-            // `ItemSlot.cs:616-619` + `:752-756`: the equip contexts
+            // `ItemSlot.cs:588-591` + `:717-729`: the equip contexts
             // (8/9/10/11/12) are `canLoadoutShareAt`, not `canFavoriteAt` —
             // Alt+hover lights the same cursor-3, and the click toggles the
             // loadout share (`ToggleLoadoutShare`) instead of the favourite.
@@ -7487,8 +7646,15 @@ impl App {
                 ui::inventory::ExtraAccessoryShow::of(self.player.as_ref()),
             ) {
                 let item = self.equip_cell(ctx, idx);
+                // `GetAlternateClickAction`'s head (`ItemSlot.cs:604-607`):
+                // `if (item.IsAir || item.favorited) return null;` — a
+                // loadout-shared equip cell is favorited, so cursor 7 never
+                // lights on it.
+                let favorited =
+                    crate::ui::loadout::can_loadout_share_at(ctx) && self.equip_slot_shared(ctx, idx);
                 if matches!(ctx, 8 | 9 | 10 | 11 | 12 | 16 | 17 | 18 | 19 | 20 | 33)
                     && item.count > 0
+                    && !favorited
                     // `ItemSpace(inv[slot])` runs on the WORN piece itself —
                     // its prefix included (`Player.cs:39153-39197`'s
                     // `CanTakeItem` merge gate is same-prefix).
@@ -7620,7 +7786,7 @@ impl App {
             }
         }
         if chest >= 0 {
-            // `ItemSlot.cs:657-665`: the ctx-1/ctx-2 arms reach the same
+            // `ItemSlot.cs:652-658`: the ctx-1/ctx-2 arms reach the same
             // `TryPlacingInChest` check, so a hovered coin/ammo cell lights the
             // transfer cursor exactly like a grid slot.
             if let Some(src) = self.chest_transfer_source() {
@@ -7632,7 +7798,7 @@ impl App {
         }
         // An open BANK (`chest -2..-5`) is an open container: the C# ctx-0 arm
         // deposits via `TryPlacingInChest` → `GetCurrentContainer`
-        // (`ItemSlot.cs:680-689`, `Player.cs:33492-33502`). The port's
+        // (`ItemSlot.cs:652-658`, `Player.cs:33492-33502`). The port's
         // `try_placing_from` refuses banks (the unported bank-store follow-up),
         // so the trash/sell tail below must NOT fire — it would dump the held
         // stack into the trash and destroy the previous trash item (item loss).
@@ -7640,13 +7806,13 @@ impl App {
             return;
         }
         // The tail arm — `GetAlternateClickAction`'s else-chain close
-        // (`ItemSlot.cs:679-682`): Shift held and no crafting/reforge/chest
+        // (`ItemSlot.cs:659-662`): Shift held and no crafting/reforge/chest
         // arm matched, so a hovered inventory slot with an item lights the
         // quick-trash cursor — or the SELL cursor while a shop is open
-        // (`GetSellOrTrash`, `:198-209`: `npcShop <= 0` → Trash, the coin
+        // (`GetSellOrTrash`, `:186-197`: `npcShop <= 0` → Trash, the coin
         // kinds 71-74 → null, everything else → Sell). The head guard
-        // (`:631-634`): air or favorited slots answer null. The ctx-1/ctx-2
-        // rows reach the same tail (`:657-665`) (B5).
+        // (`:604-607`): air or favorited slots answer null. The ctx-1/ctx-2
+        // rows reach the same tail (`:652-658`) (B5).
         //
         // `:659`'s `!Options.DisableQuickTrash && !flag` gate — the Shift
         // tail only exists while quick trash is on and the left-shift trash
@@ -7695,7 +7861,7 @@ impl App {
     }
 
     /// The sell/trash cursor probe — `GetAlternateClickAction`'s
-    /// `GetSellOrTrash` arm (`ItemSlot.cs:198-209`) over every surface the
+    /// `GetSellOrTrash` arm (`ItemSlot.cs:186-197`) over every surface the
     /// Control arm covers (`(uint)context <= 4 || context == 7 ||
     /// context == 32`, `:611`): a hovered coin/ammo cell (ctx 1/2), grid slot
     /// (ctx 0), world-chest cell (ctx 3) or bank cell (ctx 4/32) with a
@@ -8442,7 +8608,7 @@ impl App {
             // movement (take / place / CanStack merge / swap).
             let mut target =
                 chest::chest_slot(&self.world_chests, chest_idx, abs).unwrap_or(EMPTY_SLOT);
-            // `PickItemMovementAction` ctx 3 → action 0 (`ItemSlot.cs:1505-1507`)
+            // `PickItemMovementAction` ctx 3 → action 0 (`ItemSlot.cs:1480-1482`)
             // — the shared movement.
             if left_click_movement(&mut held, &mut target) {
                 // W4-d79 — case-7 Grab pitch + pool, bare stream
@@ -8539,7 +8705,7 @@ impl App {
         let max = registry::max_stack(slot.kind);
         // `:1707` — `(CanStack(mouseItem, inv[slot]) && mouseItem.stack <
         // maxStack) || mouseItem.type == 0` (`Item.CanStack` = same kind AND
-        // same prefix, `Item.cs:49865-49871`).
+        // same prefix, `Item.cs:42057-42064`).
         let can_take = self.mouse_item.count == 0
             || (crate::bank::can_stack(&self.mouse_item, slot) && self.mouse_item.count < max);
         if !can_take {
@@ -10132,7 +10298,7 @@ mod tests {
     /// (`ItemSlot.cs:1459-1612`) instead of accepting every context past 1/2.
     #[test]
     fn context_accepts_matches_the_pick_item_movement_action_table() {
-        // ctx 7 (GuideItem, `:1524-1529`): the material flag (or air) is the
+        // ctx 7 (GuideItem, `:1502-1507`): the material flag (or air) is the
         // whole gate.
         assert!(context_accepts(7, 0), "air is accepted");
         assert!(context_accepts(7, 2), "a material item is accepted");
@@ -10159,21 +10325,21 @@ mod tests {
         let armor = [EMPTY_SLOT; crate::inv::ARMOR];
         let eq = Some((&p, &armor));
 
-        // `:1490-1492`, `:1505-1507`, `:1521-1523`, `:1629-1632`: the
+        // `:1465-1467`, `:1480-1482`, `:1499-1501`, `:1607-1610`: the
         // unconditional accept contexts (action 0).
         for ctx in [0, 3, 6, 30] {
             assert_eq!(pick_item_movement_action(ctx, &plain, 0, &air, None, false), 0);
         }
-        // `:1493-1498`, `:1499-1504`: the coin/ammo rows.
+        // `:1468-1473`, `:1474-1479`: the coin/ammo rows.
         assert_eq!(pick_item_movement_action(1, &slot(71, 1), 0, &air, None, false), 0);
         assert_eq!(pick_item_movement_action(1, &air, 0, &air, None, false), 0);
         assert_eq!(pick_item_movement_action(1, &plain, 0, &air, None, false), -1);
         assert_eq!(pick_item_movement_action(2, &slot(40, 1), 0, &air, None, false), 0);
         assert_eq!(pick_item_movement_action(2, &plain, 0, &air, None, false), -1);
-        // `:1524-1529`.
+        // `:1502-1507`.
         assert_eq!(pick_item_movement_action(7, &mat, 0, &air, None, false), 0);
         assert_eq!(pick_item_movement_action(7, &plain, 0, &air, None, false), -1);
-        // `:1530-1538`: the armour/vanity/accessory rows by `slot % 10`.
+        // `:1508-1516`: the armour/vanity/accessory rows by `slot % 10`.
         assert_eq!(pick_item_movement_action(8, &head, 0, &air, eq, false), 1);
         assert_eq!(pick_item_movement_action(8, &body, 0, &air, eq, false), -1);
         assert_eq!(pick_item_movement_action(9, &body, 1, &air, eq, false), 1);
@@ -10194,7 +10360,7 @@ mod tests {
         assert_eq!(pick_item_movement_action(10, &acc, 3, &air, eq3, false), 1);
         // Air always passes, even with no player state (`:1534`).
         assert_eq!(pick_item_movement_action(10, &air, 3, &air, None, false), 1);
-        // `:1560-1565`: the dye rows take anything (action 2).
+        // `:1538-1543`: the dye rows take anything (action 2).
         assert_eq!(pick_item_movement_action(12, &plain, 0, &air, None, false), 2);
         assert_eq!(pick_item_movement_action(33, &plain, 0, &air, None, false), 2);
         // `:1539-1544`: display-doll armour, strictly `> 0`.
@@ -12874,7 +13040,7 @@ mod tests {
     }
 
     /// M7-UI-2c — shift+click on a coin/ammo cell transfers into the open
-    /// chest: `GetAlternateClickAction`'s ctx-1/ctx-2 arms (`ItemSlot.cs:657-665`)
+    /// chest: `GetAlternateClickAction`'s ctx-1/ctx-2 arms (`ItemSlot.cs:652-658`)
     /// reach the same `TryPlacingInChest` check and the cursor-9 click arm
     /// carries the context's array into the merge/empty passes.
     #[test]
@@ -13907,7 +14073,7 @@ mod tests {
         assert_eq!(app.mouse_item, slot(15, 1), "the cursor keeps it");
         // The collision slot itself accepts the placement
         // (`CanEquipAccessoryInSlot` `:3535` — `slot == collisionSlot`); a
-        // DIFFERENT prefix makes `IsNotTheSameAs` true (`Item.cs:49847-49854`)
+        // DIFFERENT prefix makes `IsNotTheSameAs` true (`Item.cs:42039-42046`)
         // so the one-for-one swap (`:1020-1023`) runs.
         app.mouse_item = prefixed(15, 1, 65);
         app.mouse_pos = equip_mouse(&app, 0, 10, 3);
@@ -14939,7 +15105,7 @@ mod s1_h_7_tests {
         // `CraftingRequests.CreateResult` (`CraftingRequests.cs:122-131`): the
         // crafted item takes the natural prefix roll (`Item.Prefix(-1)`), and
         // the grant keeps it — two crafted items with different prefixes take
-        // two slots (`Item.CanStack`, `Item.cs:49865-49872`).
+        // two slots (`Item.CanStack`, `Item.cs:42057-42064`).
         let mut app = craft_app();
         let p = app.player.as_ref().unwrap();
         let bx = (p.x / 16.0) as i32 + 2;
@@ -16032,7 +16198,7 @@ mod s1_p_i44_shop_click_tests {
     #[test]
     fn the_alien_cursor_refuses_the_buy() {
         // `:2043`: a non-air cursor that cannot stack with the row refuses
-        // (`Item.CanStack`, `Item.cs:49865-49871`).
+        // (`Item.CanStack`, `Item.cs:42057-42064`).
         let mut app = shop_app();
         app.mouse_item = ItemSlot {
             kind: 9,
@@ -16251,7 +16417,7 @@ mod s1_p_i44_shop_click_tests {
 
     /// W4-e19 final — the shift-quicksell UI-hint census: the C# mouse path
     /// has NO text tooltip for the sell action — the hint IS the cursor
-    /// override (id 10, `ItemSlot.cs:218`'s `AlternateClickAction.Sell`,
+    /// override (id 10, `ItemSlot.cs:184`'s `AlternateClickAction.Sell`,
     /// drawn white/no-shadow at `Main.cs:45293-45309`). The
     /// `gamepadHintText` (`Lang.misc[75]` "Sell") rides the gamepad-only
     /// `BuildCommand` chain (`ItemSlot.cs:4446`), unported. This witness

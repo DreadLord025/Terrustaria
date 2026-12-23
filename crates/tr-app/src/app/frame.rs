@@ -507,37 +507,68 @@ impl App {
     /// after `update_world_frame`, not in the update head — otherwise the
     /// world tick reads one frame of stale/early UI state.
     fn frame_draw_side_state(&mut self) {
-        // `Main.DrawInventory`'s reforge head (`Main.cs:42650-42671`): the
-        // button's hover-scale animation, the unhovered cooldown clear and
-        // the force-close gate. Runs every frame the menu is open (the C#
-        // block sits in `DrawInventory`, which runs whenever `playerInventory`).
-        self.update_reforge_menu();
-        // `Main.DrawInterface_26_InterfaceLogic3` (`Main.cs:46896-46909`): with
-        // the inventory closed, `InReforgeMenu = false` and the slot item
-        // returns through `dropItemCheck` (`Player.cs:5123-5127`).
-        if !self.inventory_open && self.in_reforge_menu {
-            self.in_reforge_menu = false;
-            self.mouse_reforge = false;
-            self.return_reforge_slot();
+        // `DrawInterface`'s layer walk stops at the first layer that returns
+        // false (`Main.cs:46094-46098`): layer 8 (`hideUI`, `:47408-47416`) and
+        // layer 10 (`CaptureManager.Instance.Active` — the capture-selection
+        // interface, `:47418-47427`) abort before layers 11/26/27/29/38.
+        if self.hide_ui || self.capture.interface.active {
+            return;
         }
-        // `ItemSlot.ResetInventoryStateCounters` (`ItemSlot.cs:3270-3273`),
-        // called from `Main.DrawInterface_26_InterfaceLogic3` (`Main.cs:46908`):
-        // the static `dyeSwapCounter` is zeroed on every frame the inventory is
-        // closed, so `DyeSwap` restarts its round-robin at 0 on reopen.
-        if !self.inventory_open {
-            self.dye_swap_counter = 0;
-        }
-        // `IngameOptions.Draw`'s per-frame hover/animation state and its
-        // `SoundEngine.PlaySound(12)`/`(10)` cues (`IngameOptions.cs:157-199`,
-        // `:421-436`) — plus the sticky bar drag (`:424`). Runs on every frame
-        // like the vanilla's, and before the HUD borrows the state. The drag
-        // reads `Main.mouseLeft` — the physical left button (`mine_down`), not
-        // the front-end pointer machine's `left_held`, which only tracks the
-        // 888 screens' presses.
-        if let Some(cue) = crate::ui::ingame_options::update(self, self.mine_down) {
-            // W4-d79 — the options-screen hover/animation cues (cases 10/12)
-            // ride the single-voice pool (draw-free).
-            self.audio.play_menu(cue);
+        // Layer 11 (`DrawInterface_11_IngameOptionsMenu`, `Main.cs:47393-47406`)
+        // draws `IngameOptions.Draw` while the window is open and returns false:
+        // layers 12..41 (the layer-26 `InReforgeMenu` clear, the layer-27
+        // `DrawInventory` reforge head, layer 29's SettingsButton and layer 38's
+        // MouseCarriedObject) never run. `IngameOptions.Draw`'s own tail calls
+        // `Main.DrawInterface_29_SettingsButton()` (`IngameOptions.cs:1458`), so
+        // the Settings-button pass below still runs while the options are open.
+        let options_open = self.ingame_options.open;
+        if options_open {
+            // `IngameOptions.Draw`'s per-frame hover/animation state and its
+            // `SoundEngine.PlaySound(12)`/`(10)` cues (`IngameOptions.cs:157-199`,
+            // `:421-436`) — plus the sticky bar drag (`:424`). The drag reads
+            // `Main.mouseLeft` — the physical left button (`mine_down`), not
+            // the front-end pointer machine's `left_held`, which only tracks the
+            // 888 screens' presses.
+            if let Some(cue) = crate::ui::ingame_options::update(self, self.mine_down) {
+                // W4-d79 — the options-screen hover/animation cues (cases 10/12)
+                // ride the single-voice pool (draw-free).
+                self.audio.play_menu(cue);
+            }
+        } else {
+            // `Main.DrawInterface_26_InterfaceLogic3` (`Main.cs:46896-46909`):
+            // with the inventory closed, `InReforgeMenu = false` and the slot item
+            // returns through `dropItemCheck` (`Player.cs:5123-5127`). Layer 26
+            // (`Main.cs:45998-46002`) runs BEFORE layer 27 (`:46003-46006`), so
+            // this clear precedes the reforge head below.
+            if !self.inventory_open && self.in_reforge_menu {
+                self.in_reforge_menu = false;
+                self.mouse_reforge = false;
+                self.return_reforge_slot();
+            }
+            // `ItemSlot.ResetInventoryStateCounters` (`ItemSlot.cs:3270-3273`),
+            // called from `Main.DrawInterface_26_InterfaceLogic3` (`Main.cs:46908`):
+            // the static `dyeSwapCounter` is zeroed on every frame the inventory is
+            // closed, so `DyeSwap` restarts its round-robin at 0 on reopen.
+            if !self.inventory_open {
+                self.dye_swap_counter = 0;
+            }
+            // `Main.DrawInventory`'s reforge head (`Main.cs:42650-42671`): the
+            // button's hover-scale animation, the unhovered cooldown clear and
+            // the force-close gate. Layer 27 calls `DrawInventory()` only when
+            // `playerInventory` (`Main.cs:46869-46877`), so it never steps with
+            // the inventory closed.
+            if self.inventory_open {
+                self.update_reforge_menu();
+            }
+            // `Main.DrawPageIcons`' tail (`Main.cs:43996-44000`,
+            // `ItemSlot.SelectEquipPage` + the `EquipPage = EquipPageSelected`
+            // fallback): the drawn page is whatever the held item forces, else the
+            // page the player selected with the tabs. Recomputed every frame so the
+            // auto-jump is undone the moment the cursor stack empties.
+            self.resolve_equip_page();
+            // `DrawInterface_38_MouseCarriedObject`'s per-frame head lifecycle
+            // (`Main.cs:46347-46410`) + the closed-inventory clear (`:46892`).
+            self.refresh_mouse_npc();
         }
         // `Main.DrawInterface_29_SettingsButton` (`Main.cs:46750-46765`): the
         // Settings button's position, its `exitScale` hover animation and the
@@ -604,15 +635,6 @@ impl App {
                 self.audio.play_menu(cue);
             }
         }
-        // `Main.DrawPageIcons`' tail (`Main.cs:43996-44000`,
-        // `ItemSlot.SelectEquipPage` + the `EquipPage = EquipPageSelected`
-        // fallback): the drawn page is whatever the held item forces, else the
-        // page the player selected with the tabs. Recomputed every frame so the
-        // auto-jump is undone the moment the cursor stack empties.
-        self.resolve_equip_page();
-        // `DrawInterface_38_MouseCarriedObject`'s per-frame head lifecycle
-        // (`Main.cs:46347-46410`) + the closed-inventory clear (`:46892`).
-        self.refresh_mouse_npc();
     }
 
     /// The shared per-frame setup — the region between the head and the two
@@ -725,8 +747,8 @@ impl App {
                 )
         );
         // `Main.Camera.Center` + the volume sliders for `LegacySoundPlayer.PlaySound`.
-        // `Main.UpdateAudio` (`Main.cs:17044`) sits after the capture gate
-        // (`:16886-16890`), so a capturing frame freezes the listener + pool.
+        // `Main.UpdateAudio` (`Main.cs:17319`) sits after the capture gate
+        // (`:17161-17165`), so a capturing frame freezes the listener + pool.
         if !self.capture.is_capturing() {
             // c3645 - `Main.cs:17166-17169`: `ActivePlayerFileData.
             // UpdatePlayTimer()` sits right after the capture gate.
@@ -784,14 +806,14 @@ impl App {
             self.audio.update_tracked(pause_sounds);
         }
 
-        // `Main.Ambience` (`Main.cs:13466-13509`): every 15 ticks (¼ s) the
+        // `Main.Ambience` (`Main.cs:13739-13782`): every 15 ticks (¼ s) the
         // waterfall/lavafall loops re-volume from the strength scans; the
         // volume math is the LegacySoundPlayer case 34/35 (the distance
         // attenuation + strength/50 + the 0.2/0.65 multipliers). The strength
         // scans ran in the waterfall pass this frame. The decision half is
         // `ambient_sound::liquid_loop_update` — the (int) PlaySound casts,
         // the lavafall arm's ambientLava Manhattan pick + strength sum
-        // (`:13488-13497`) and the out-of-range keep-last-volume arm
+        // (`:13761-13770`) and the out-of-range keep-last-volume arm
         // (`LegacySoundPlayer.cs:383-397` — `flag` false skips the block;
         // the case bodies are `:1249-1279` + `:1279-1307`).
         // `Main.Ambience` runs only at `:17508` — after the focus return
@@ -807,7 +829,7 @@ impl App {
         // `updateCloudLayer` (`:17499`) and `snowing` (`:17509`). The
         // `netMode != 1` belongs to `Main.AmbienceServer.Update` (`:17489`), a
         // different system. Its internal cadence is 15 *calls*
-        // (`Main.cs:13468-13473`), not a wall-clock accumulator.
+        // (`Main.cs:13741-13746`), not a wall-clock accumulator.
         // `Main.cs:17441-17450`: the `gameMenu` block only returns when
         // `netMode != 2`; a Host/server (`netMode == 2`) falls through to
         // `Ambience()` (`:17508`). The focus return (`:17402-17413`) and the
@@ -825,7 +847,7 @@ impl App {
         if amb_world_live && self.ambient_counter >= 15.0 {
             self.ambient_counter = 0.0;
             // `Main.screenPosition + (screenWidth/2, screenHeight/2)` with
-            // the int halving (`Main.cs:13488-13489`); the view's top-left
+            // the int halving (`Main.cs:13761-13762`); the view's top-left
             // is the same unscaled camera - screen/2 the draw pass feeds
             // `ScreenInfo`.
             let centre = (
@@ -867,7 +889,7 @@ impl App {
         }
 
         // `Main.UpdateAudio` runs on every frame, in the menus as well as in
-        // the world (`Main.cs:17044`, and the splash path `:16835`); the
+        // the world (`Main.cs:17319`, and the splash path `:17110`); the
         // `Main.gameMenu` arm of `UpdateAudio_DecideOnNewMusic` (`:12455`)
         // picks the title track. The port's audio clock was wired to the world
         // step only, so the front-end screens were silent (BUG-01). The call
@@ -1044,6 +1066,24 @@ impl App {
     /// (`UIBestiaryTest.cs:63-66`): the env-driven open (`TR_BESTIARY`)
     /// builds its working set on the first open frame; the click-open
     /// already ran `on_open`. Closing re-arms the latch. W4-e23.
+    /// Snapshot the world flags the bestiary stat card and `ByStat` sort read
+    /// live from `Main`: `Main.hardMode` (`ScaleStats_ForExpertHardmode`,
+    /// `NPC.cs:18195`), `NPC.downedPlantBoss` (the bump's `num2` 80/100,
+    /// `:18589-18593`), `Main.getGoodWorld` (the twin arms, `:18232-18261`) and
+    /// the active-NPC `type` list for `NPC.AnyNPCs` (`NPC.cs:91133-91143`).
+    pub(crate) fn sync_bestiary_ui_flags(&mut self) {
+        self.bestiary_ui.hard_mode = self.world.hard_mode;
+        self.bestiary_ui.downed_plant_boss = self.world.downed_plant_boss;
+        self.bestiary_ui.get_good_world = self
+            .world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        self.bestiary_ui.live_npcs.clear();
+        self.bestiary_ui
+            .live_npcs
+            .extend(self.npcs.iter().filter(|n| n.hp > 0).map(|n| n.kind.cs_id() as i32));
+    }
+
     fn bestiary_open_latch(&mut self, screen: Vec2) {
         if self.bestiary_open {
             // C# reads `Main.expertMode` (`Main.cs:2899` = `Difficulty >=
@@ -1064,6 +1104,10 @@ impl App {
             // (`BestiaryPortraitBackgroundBasedOnWorldEvilProviderPreference
             // InfoElement.cs:22-28`, a11-best-07-1).
             self.bestiary_ui.crimson = self.world.crimson;
+            // `Main.hardMode`, `NPC.downedPlantBoss`, `Main.getGoodWorld` and
+            // the live `NPC.AnyNPCs` scan: the stat card's `NPC.ScaleStats`
+            // inputs (`NPC.cs:18190-18213`, `:18232-18261`, `:18557-18605`).
+            self.sync_bestiary_ui_flags();
             if !self.bestiary_ui.opened {
                 self.bestiary_ui.on_open(&self.bestiary, screen);
             } else if self.bestiary_ui.on_resize(&self.bestiary, screen) {
@@ -1245,7 +1289,7 @@ impl App {
         // the same pair inside `frame/world.rs::update_world_frame`; a
         // focus-paused or menu/front frame never enters that branch, so it
         // runs them here instead (exactly once per frame either way). The
-        // capture gate returns at `:16886-16890`, ahead of all of them, so a
+        // capture gate returns at `:17161-17165`, ahead of all of them, so a
         // capturing frame runs none.
         if !in_world_branch && !self.capture.is_capturing() {
             // c0161/a13-237: `Main.UpdateAudio()` (`Main.cs:17319`) sits above
@@ -1272,21 +1316,25 @@ impl App {
             }
         }
 
-        // c1418 — `Main.Draw`'s stack-split accelerator (`Main.cs:63466-63512`),
-        // the stack-split decay (`:64177-64188`) and `GUIHotbarDrawInner`'s
-        // hotbar scale lerp (`:44747-44757`) belong to `DoDraw` and keep running
-        // on a focus-paused in-world frame (only *Update* returns at
-        // `:17402-17413`). The focused in-world path ticks them inside
-        // `update_world_frame`'s click cluster; the focus-paused path never
-        // enters it, so tick them here (the `mapFullscreen` early return at
-        // `:63886` skips the decay and the DrawInterface hotbar lerp).
-        if focus_paused
-            && !self.capture.is_capturing()
-            && self.menu.is_none()
-            && (self.front.is_none() || in_world_keyboard)
-        {
+        // c1418 + c1472 — `Main.Draw`'s stack-split accelerator
+        // (`Main.cs:63466-63512`) belongs to `DoDraw` and runs on EVERY drawn
+        // frame, above the `gameMenu` return (`:63822-63835`) and the
+        // fullscreen-map return (`:63886`). The stack-split decay
+        // (`:64177-64188`) and `GUIHotbarDrawInner`'s hotbar scale lerp
+        // (`:44747-44757`) also run there: they keep ticking on the
+        // focus-paused and capturing in-world frames (only *Update* returns at
+        // `:17402-17413` / `:17161-17165`), while the `gameMenu` and
+        // fullscreen-map returns skip them and `hideUI` skips `DrawInterface`
+        // (`:64039`). The in-world update branch ticks them inside
+        // `update_world_frame`'s click cluster; this block covers every other
+        // drawn frame (focus-paused, capturing, and the accelerator on menus).
+        let draw_click_cluster_here = !in_world_branch || self.capture.is_capturing();
+        if draw_click_cluster_here {
             self.tick_stack_split();
-            if !map_fullscreen {
+            if self.menu.is_none()
+                && (self.front.is_none() || in_world_keyboard)
+                && !map_fullscreen
+            {
                 self.decay_stack_split();
                 if !self.hide_ui {
                     self.hotbar_scale_lerp();
@@ -1299,7 +1347,7 @@ impl App {
         // `DoUpdate_AnimateWaterfalls` (`:17423`) and `AnimateTiles`
         // (`:17425`) above the `UpdateMenu` / `gameMenu` return
         // (`:17441-17447`); the focus-paused arm returns earlier at
-        // `:17402-17413` and the capture gate at `:16886-16890`.
+        // `:17402-17413` and the capture gate at `:17161-17165`.
         if !in_world_branch && !focus_paused && !self.capture.is_capturing() {
             self.event_skies_phase(dt);
             self.waterfalls_phase(dt);
@@ -1329,6 +1377,13 @@ impl App {
                 self.update_world_frame(dt, screen);
             }
         }
+        // c1472 — `Main.DoDraw`'s map block (`Main.cs:63522-63529` countdown /
+        // `gameMenu` re-arm, `:63566` `MapUpdateQueue.Update`, the map export):
+        // it runs on every drawn frame — focus-paused, capturing and
+        // front/menu frames included (`Main.DoDraw` is a separate override from
+        // `Update`; only the reveal driver's `updateMap` consume arm at
+        // `:63590` is `!gamePaused`-gated, inside the draw-side reveal pass).
+        self.map_phase(dt);
         // The `OnAchievementCompleted` subscribers (`AchievementManager.cs:
         // 180-187` → `InGameNotificationsTracker.AddCompleted` +
         // `AchievementInitializer.OnAchievementCompleted`): the completions
@@ -1643,7 +1698,7 @@ mod tests {
     /// runs before `updateCloudLayer`/`UpdateWeather` in the C#), before `players`.
     ///
     /// Every phase name is emitted once per in-world frame.
-    const WORLD_PHASES: [&str; 31] = [
+    const WORLD_PHASES: [&str; 32] = [
         // `Main.DoUpdate_AnimateBackgrounds` (`Main.cs:17327`, W4-g70): the
         // pre-gate forest-set hill animators (F-10).
         "animate_backgrounds",
@@ -1669,6 +1724,11 @@ mod tests {
         "windy_day",
         // F-05: `AmbienceServer.Update` (`Main.cs:17491`) before the weather.
         "ambience",
+        // c1479 — `Main.LocalGolfState.Update()` (`Main.cs:17494`), right
+        // after `WorldGen.BackgroundsCache.UpdateFlashValues()` (`:17493`) and
+        // BEFORE `Rain.MakeRain` (`:17497`) / `updateCloudLayer` (`:17501`) /
+        // `UpdateWeather` (`:17505`).
+        "golf",
         // F-06a: `Rain.MakeRain` (`Main.cs:17497`) + `UpdateWeather` (`:17505`).
         // c1438: the port runs the rain drop sim (`rain.Update()`) in this
         // update-branch phase on its own 60 Hz accumulator (deliberate
@@ -1844,7 +1904,7 @@ mod tests {
         assert_eq!(phase_trace::take(), WORLD_PHASES);
     }
 
-    /// S1-E-17: the `DoUpdate` capture gate (`Main.cs:16886-16890`):
+    /// S1-E-17: the `DoUpdate` capture gate (`Main.cs:17161-17165`):
     /// `if (CaptureManager.Instance.IsCapturing) { FocusHelper.UpdateFocus;
     /// return; }` — while a capture renders the whole world update freezes
     /// (the sim, Sandstorm.EmitDust's dust RNG, SceneState.Update all sit
@@ -1893,15 +1953,16 @@ mod tests {
 
         // A front-end frame: the world BRANCH does not run, but the menu
         // clock still advances `Main.time` at the fast rate
-        // (`Main.UpdateMenu`, Main.cs:19963-19993) - the animated menu
+        // (`Main.UpdateMenu`, Main.cs:20108-20279) - the animated menu
         // background's day/night cycle. The world branch stays off.
         phase_trace::take(); // drain the in-world frame's trace
         app.front = Some(FrontScreen::CharSelect);
         let frozen = app.world.time;
         for _ in 0..3 {
             // The menu clock rides `Main.UpdateMenu`'s 60 Hz accumulator
-            // (`Main.cs:17168`), so each frame needs a real 1/60 step; the
-            // back-to-back calls would otherwise deliver ~0 dt.
+            // The menu clock is one `UpdateMenu` time step per update
+            // (`Main.cs:20243-20249`), so each frame needs a real 1/60 wall
+            // step; back-to-back calls would otherwise deliver ~0 dt.
             app.last_frame = std::time::Instant::now()
                 - std::time::Duration::from_secs_f64(1.0 / 60.0);
             app.frame();
@@ -1959,7 +2020,7 @@ mod tests {
         app.frame();
     }
 
-    /// DW-1.1 — `CanPauseGame`'s truth table (`Main.cs:17315-17327`), the
+    /// DW-1.1 — `CanPauseGame`'s truth table (`Main.cs:17590-17605`), the
     /// port-expressible arms: the options window and the achievements/bestiary
     /// overlays pause unconditionally; the `autoPause` arm adds the inventory
     /// (and re-adds the overlays); nothing open never pauses, even with
@@ -1984,10 +2045,11 @@ mod tests {
         assert!(app.can_pause_game(), "the achievements overlay pauses");
         app.achievements_open = false;
         app.bestiary_open = true;
-        // The bestiary is an `InGameUI` state (`Main.cs:42459`) but its
+        // The bestiary is an `InGameUI` state (`Main.cs:43592-43593`,
+        // `UI/IngameFancyUI.cs:78`) but its
         // `CurrentState` is neither `ManageControlsMenu` nor `AchievementsMenu`
-        // (`Main.cs:17320`), so without autoPause it never pauses — only the
-        // autoPause arm's bare `InGameUI.IsVisible` catches it (`:17323`).
+        // (`Main.cs:17596`), so without autoPause it never pauses — only the
+        // autoPause arm's bare `InGameUI.IsVisible` catches it (`:17601`).
         assert!(
             !app.can_pause_game(),
             "the bestiary overlay alone never pauses without autoPause"
@@ -2022,7 +2084,7 @@ mod tests {
     /// The plan's dirty check: pause with the achievements overlay open, close
     /// it (the `UIAchievementsMenu` Escape arm, `app/loop.rs`), and the world
     /// unpauses on the next frame — the C#'s `CanPauseGame` re-evaluation
-    /// (`Main.cs:17194-17201`) picks the flag change up with no extra state.
+    /// (`Main.cs:17469-17475`) picks the flag change up with no extra state.
     #[test]
     fn s1_b_3_closing_the_pausing_overlay_unpauses_the_next_frame() {
         let mut app = in_world_app();
@@ -2041,7 +2103,7 @@ mod tests {
                 "animate_item_icons",
                 "windy_day",
                 // Gate-4 D1 / B2-F4: the map half lives in `Main.DoDraw`
-                // (`Main.cs:61818-61821`, `:61862`), which keeps running
+                // (`Main.cs:63852-63868`), which keeps running
                 // under an auto-pause (and a focus pause only returns from
                 // `Update`, `Main.cs:17402-17413`), so `map` is the one
                 // post-gate phase a paused frame still emits.
@@ -2056,20 +2118,20 @@ mod tests {
     }
 
     /// DW-1.2 (trace half) — a paused frame runs only the pre-gate cluster:
-    /// `DoUpdate_AnimateWaterfalls` (`Main.cs:17146`) and
-    /// `UpdateWindyDayState` (`:17182`); every gated phase is skipped and
+    /// `DoUpdate_AnimateWaterfalls` (`Main.cs:17423`) and
+    /// `UpdateWindyDayState` (`:17460`); every gated phase is skipped and
     /// `gamePaused` reads back true. Closing the pause source resumes the
-    /// whole pinned branch on the next frame (the C# `:17197-17201` else arm).
+    /// whole pinned branch on the next frame (the C# `:17469-17476` gate).
     #[test]
     fn s1_b_3_a_paused_frame_runs_only_the_pregate_phases() {
         let mut app = in_world_app();
         assert!(
             app.should_update_entities(),
-            "the sync load is always Ready (Main.cs:17717-17726)"
+            "the sync load is always Ready (Main.cs:17997-18004)"
         );
         app.ingame_options.open = true;
         app.frame();
-        assert!(app.game_paused, "the gate wrote gamePaused (Main.cs:17197)");
+        assert!(app.game_paused, "the gate wrote gamePaused (Main.cs:17472)");
         assert_eq!(
             phase_trace::take(),
             [
@@ -2082,7 +2144,7 @@ mod tests {
                 "animate_item_icons",
                 "windy_day",
                 // Gate-4 D1 / B2-F4: the map half lives in `Main.DoDraw`
-                // (`Main.cs:61818-61821`, `:61862`), which keeps running
+                // (`Main.cs:63852-63868`), which keeps running
                 // under an auto-pause (and a focus pause only returns from
                 // `Update`, `Main.cs:17402-17413`), so `map` is the one
                 // post-gate phase a paused frame still emits.
@@ -2107,7 +2169,7 @@ mod tests {
     fn s1_b_3_a_paused_world_freezes_entities_clock_liquids_and_weather() {
         let mut app = in_world_app();
         // A 220-tall ground world: `world_surface = height * 0.25` = 55 opens
-        // the rain machine's `worldSurface > 50` gate (`Main.cs:2788`'s
+        // the rain machine's `worldSurface > 50` gate (`Main.cs:2998`'s
         // `isThereAWorldSurface`).
         let mut w = tr_core::World::new("t".into(), 220, 220);
         for x in 0..220 {
@@ -2182,7 +2244,7 @@ mod tests {
                 "animate_item_icons",
                 "windy_day",
                 // Gate-4 D1 / B2-F4: the map half lives in `Main.DoDraw`
-                // (`Main.cs:61818-61821`, `:61862`), which keeps running
+                // (`Main.cs:63852-63868`), which keeps running
                 // under an auto-pause (and a focus pause only returns from
                 // `Update`, `Main.cs:17402-17413`), so `map` is the one
                 // post-gate phase a paused frame still emits.
@@ -2218,8 +2280,8 @@ mod tests {
     }
 
     /// DW-1.3 — the UI cluster stays live while paused. The C# toggle runs
-    /// inside `DoUpdate_WhilePaused` (the `controlInv` edge, `Main.cs:17335`-
-    /// `:17362`); the port's toggle fires on the key event (`world_key`,
+    /// inside `DoUpdate_WhilePaused` (the `controlInv` edge, `Main.cs:17630-17641`);
+    /// the port's toggle fires on the key event (`world_key`,
     /// `Main.cInv`'s route) and nothing gates it on the pause — the autoPause
     /// UX (items movable while the world is frozen) holds.
     #[test]
@@ -2239,7 +2301,7 @@ mod tests {
 
     /// DW-1.3 — the click cluster (the pre-gate interface pass,
     /// `Main.cs:17179`'s `DoUpdate_HandleInput` neighbour) runs on paused
-    /// frames: the stack-split decay (`Main.cs:62466-62473`) advances with
+    /// frames: the stack-split decay (`Main.cs:64177-64188`) advances with
     /// the gate holding. The hotbar scale update belongs to
     /// `GUIHotbarDrawInner`, behind the Ingame Options layer, whose
     /// `DrawInterface_11_IngameOptionsMenu` returns false while
@@ -2281,10 +2343,10 @@ mod tests {
     }
 
     /// W4-c46 final — `GUIHotbarDrawInner`'s ghost early-return
-    /// (`Main.cs:43588`: `playerInventory || LocalPlayer.ghost || spectating
+    /// (`Main.cs:44733`: `playerInventory || LocalPlayer.ghost || spectating
     /// >= 0`): the hardcore ghost freezes the hotbar scale lerp (it lives
-    /// inside the function, `:43604-43611`) and refuses the hotbar hit-test
-    /// (`:43616-43623`'s hover/click sits after the return). Written NOT run
+    /// inside the function, `:44749-44757`) and refuses the hotbar hit-test
+    /// (`:44762-44780`'s hover/click sits after the return). Written NOT run
     /// (code-only mode).
     #[test]
     fn w4_c46_the_ghost_freezes_the_hotbar_and_refuses_its_hits() {
@@ -2318,9 +2380,9 @@ mod tests {
         assert_eq!(app.slot_at_mouse(), Some(0), "the living hotbar is hoverable");
     }
 
-    /// DW-1.4 — the focus pause (`Main.cs:17128-17141`): an unfocused window
+    /// DW-1.4 — the focus pause (`Main.cs:17400-17413`): an unfocused window
     /// freezes the world unless `SettingPlayWhenUnfocused`
-    /// (`FocusHelper.cs:137-138`) holds.
+    /// (`FocusHelper.cs:140-141`) holds.
     #[test]
     fn s1_b_3_focus_loss_freezes_unless_play_when_unfocused() {
         let mut app = in_world_app();
@@ -2331,7 +2393,7 @@ mod tests {
         app.frame();
         assert!(
             app.game_paused,
-            "an unfocused window pauses the world (Main.cs:17138)"
+            "an unfocused window pauses the world (Main.cs:17410)"
         );
         // c0116/a13-040 + c0119/a13-058: the C# runs
         // `DoUpdate_AnimateBackgrounds` (`Main.cs:17327`), the gfx-quality
@@ -2368,7 +2430,7 @@ mod tests {
     }
 
     /// DW-1.4 — the menu/front path keeps flowing while unfocused (the C#'s
-    /// `UpdateMenu` arm, `Main.cs:17135-17137`): the port's front screens are
+    /// `UpdateMenu` arm, `Main.cs:17406-17409`): the port's front screens are
     /// event/draw-driven, so the focus arm must not early-return the frame.
     #[test]
     fn s1_b_3_the_front_path_keeps_flowing_while_unfocused() {
@@ -2395,7 +2457,7 @@ mod tests {
     }
 
     /// DW-1.4 — the focus arm clears the frame-consumed click edges every
-    /// unfocused frame (`Main.cs:17129-17134` clears `mouseLeftRelease`/
+    /// unfocused frame (`Main.cs:17404-17405` clears `mouseLeftRelease`/
     /// `mouseRightRelease`; the port's press-edge pair is what the click
     /// cluster consumes — releases are window events here, no stored flag).
     #[test]
@@ -2412,11 +2474,11 @@ mod tests {
         );
     }
 
-    /// DW-1.5 — a world never enters paused (`Main.cs:19856`'s
-    /// `Main.gamePaused = false` in `LoadWorld`'s tail): the shared
+    /// DW-1.5 — a world never enters paused (the C# `gamePaused = false`
+    /// tails `Main.cs:17476` and `Main.cs:20136` (`UpdateMenu`)): the shared
     /// world-install tail resets the flag, and the constructor carries the
     /// same reset for the `swap_world`/`client_install_world` path (the C#'s
-    /// `OnWorldLoad` → `ResetGameCounter` hook, `Main.cs:6605`).
+    /// `OnWorldLoad` → `ResetGameCounter` hook, `Main.cs:6890`).
     #[test]
     fn s1_b_3_entering_a_loaded_world_resets_the_pause() {
         let mut app = in_world_app();
@@ -2427,15 +2489,15 @@ mod tests {
         assert!(!fresh.game_paused, "a fresh App boots unpaused");
         assert_eq!(
             fresh.game_update_count, 65536,
-            "ResetGameCounter's initial value (Main.cs:6444)"
+            "ResetGameCounter's initial value (Main.cs:6725-6728)"
         );
     }
 
     /// W4-f40 DOC-SWEEP — the lantern quad SURVIVES `enter_loaded_world`:
     /// the C# `LoadWorld` runs `WorldGen.clearWorld()` (which calls
-    /// `LanternNight.WorldClear`, `WorldGen.cs:6996`) at
-    /// `WorldFile.cs:1977`, BEFORE `LoadWorldFlags` reads the lantern temps
-    /// and `SetOngoingToTemps` (`:173-176`) restores them. The port's
+    /// `LanternNight.WorldClear`, `WorldGen.cs:6944`) at
+    /// `IO/WorldFile.cs:2003`, BEFORE `LoadWorldFlags` reads the lantern temps
+    /// and `SetOngoingToTemps` (`IO/WorldFile.cs:174-177`) restores them. The port's
     /// restore rides `App::new` (the f45 `from_wld` block), so the clear
     /// lives in `swap_world` ahead of the rebuild — this tail must not
     /// clear, or a saved lantern night dies on every load.
@@ -2475,12 +2537,12 @@ mod tests {
     /// f45 (`task/W4-f45-wld-header-2`, tip `6352d384`) owns the .wld halves:
     /// - save: `saveglue.rs:132-136` snapshots `world_events`' quad into
     ///   `World.lantern_night_{cooldown,genuine,manual,next_night_is_genuine}`
-    ///   (`SetTempToOngoing`, `WorldFile.cs:1060-1063`);
+    ///   (`SetTempToOngoing`, `IO/WorldFile.cs:1076-1079`);
     /// - the flags block writes them at tail 1940..1946
-    ///   (`flags.rs:211-214`, `WorldFile.cs:1381-1384`) and reads them back
+    ///   (`flags.rs:211-214`, `IO/WorldFile.cs:1398-1401`) and reads them back
     ///   at version >= 207 (`flags.rs:670-673`, `:2326-2329`);
     /// - restore: `App::new`'s `from_wld` block (`mod.rs:4123-4127`,
-    ///   `SetOngoingToTemps` `:173-176`) copies the four World fields into
+    ///   `SetOngoingToTemps` `IO/WorldFile.cs:174-177`) copies the four World fields into
     ///   `world_events.{lantern_nights_on_cooldown: i32, genuine_lanterns:
     ///   bool, manual_lanterns: bool, next_night_is_lantern_night: bool}`.
     /// THIS witness pins the f40 half of that contract: the exact field
@@ -2508,7 +2570,7 @@ mod tests {
         assert!(app.world_events.next_night_is_lantern_night);
         // The net-install order pin: `client_install_world` clears the quad
         // + resets the sky BEFORE `self.world = world` (the tile install)
-        // and before the `enter_loaded_world` tail (`Netplay.cs:500`'s
+        // and before the `enter_loaded_world` tail (`Netplay.cs:737-753`'s
         // state-4 `WorldGen.clearWorld` precedes the section apply).
         let src = include_str!("netglue.rs");
         let at = src.find("fn client_install_world(").expect("the install");
@@ -2556,9 +2618,9 @@ mod tests {
     /// DW-2.3 — the stepper-paused world steps exactly once per allowed
     /// frame: held frames 1-11 advance nothing (counter and clock static),
     /// the 12th held frame advances the counter by exactly one and ticks the
-    /// clock, held 13 nothing, held 14 exactly one more — the `Main.cs:17278`
+    /// clock, held 13 nothing, held 14 exactly one more — the `Main.cs:17553`
     /// gate wraps the whole `DoUpdateInWorld` body, one counter increment per
-    /// executed step (`:17746`).
+    /// executed step (`:18026`).
     #[test]
     fn s1_b_3_stepper_paused_world_steps_once_per_allowed_frame() {
         let mut app = stepper_app();
@@ -2600,9 +2662,9 @@ mod tests {
     }
 
     /// DW-2.3 — `DrawnThisUpdate` (`WorldUpdateStepper.cs:9`): the draw half
-    /// marks every in-world frame (`Main.cs:62478`) — blocked, paused and
+    /// marks every in-world frame (`Main.cs:64189`) — blocked, paused and
     /// stepping frames alike end the frame marked, because the fused frame
-    /// keeps the C#'s Update→Draw order (a step head resets at `:17747`, the
+    /// keeps the C#'s Update→Draw order (a step head resets at `:18027`, the
     /// draw half's set follows it). A stepping frame ending unmarked would
     /// mean the set-site drifted ahead of the reset.
     #[test]
@@ -2628,7 +2690,7 @@ mod tests {
                 "blocked frame {held} keeps the draw mark"
             );
         }
-        // The stepping frame: the step head reset (`:17747`) runs, then the
+        // The stepping frame: the step head reset (`:18027`) runs, then the
         // draw half marks — the end value is `true`, the C#'s post-Draw state.
         step_one_frame(&mut app);
         assert!(
@@ -2848,7 +2910,7 @@ mod tests {
     /// `keys` set End does (the frame-head snapshot pins it into
     /// `step_input_down`), and the XButton1 arm steps through
     /// `mouse_back_held` alone. Each arm alone paces to a step at the 12th
-    /// held frame, through the real `Main.cs:17278` gate.
+    /// held frame, through the real `Main.cs:17553` gate.
     #[test]
     fn s1_b_3_step_key_arms_drive_the_gate_numpadadd_and_mouse_back() {
         // The NumpadAdd arm (`Keys.Add`).
@@ -2933,14 +2995,14 @@ mod tests {
         );
         assert!(
             !app.frame_focus_pause(),
-            "a focused window is not focus-paused (Main.cs:17128-17141)"
+            "a focused window is not focus-paused (Main.cs:17400-17413)"
         );
     }
 
     /// W4-d10 — the frame head's `UpdateMainMouse` snapshot
-    /// (`PlayerInput.cs:911-917`): `mouse_tick_prev` takes the pre-shift
+    /// (`PlayerInput.cs:915-921`): `mouse_tick_prev` takes the pre-shift
     /// position, `mouse_tick_delta` is the raw screen delta divided by
-    /// `RenderZoom` (the `SetZoom_MouseInWorld` basis, `:2528-2542`). A still
+    /// `RenderZoom` (the `SetZoom_MouseInWorld` basis, `:2563-2577`). A still
     /// pointer yields a zero delta — the counterweight push stays inert.
     #[test]
     fn w4_d10_the_frame_head_shifts_the_mouse_tick_delta() {
@@ -3011,17 +3073,17 @@ mod tests {
     }
 
     /// W4-g86 research/244 phase 1 — the four cursorItemIcon fields start
-    /// at the C# defaults (`Player.cs:1852-1858`: Reversed false, ID 0,
-    /// Push 0, Text "") beside g81's enabled latch. WRITTEN NOT RUN
+    /// at the C# defaults (`Player.cs:1834-1842`: enabled false, Reversed
+    /// false, ID 0, Push 0, Text "") beside g81's enabled latch. WRITTEN NOT RUN
     /// (code-only lane).
     #[test]
     fn w4_g86_the_cursor_item_icon_fields_default_to_the_csharp_values() {
         let app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
-        assert!(!app.cursor_item_icon_enabled, "Player.cs:1850 bool default");
-        assert_eq!(app.cursor_item_icon_id, 0, "Player.cs:1854 int default");
-        assert_eq!(app.cursor_item_icon_text, "", "Player.cs:1858 = \"\"");
-        assert_eq!(app.cursor_item_icon_push, 0, "Player.cs:1856 int default");
-        assert!(!app.cursor_item_icon_reversed, "Player.cs:1852 bool default");
+        assert!(!app.cursor_item_icon_enabled, "Player.cs:1834 bool default");
+        assert_eq!(app.cursor_item_icon_id, 0, "Player.cs:1838 int default");
+        assert_eq!(app.cursor_item_icon_text, "", "Player.cs:1842 = \"\"");
+        assert_eq!(app.cursor_item_icon_push, 0, "Player.cs:1840 int default");
+        assert!(!app.cursor_item_icon_reversed, "Player.cs:1836 bool default");
     }
 
     /// W4-g86 research/244 phase 1 (corrected by audit 4 c1407-c1414) — the
@@ -3070,12 +3132,12 @@ mod tests {
     /// `App::screen_size()`'s 1280x720) is what the whole frame draws into,
     /// and `m_h` comes from that fallback: with a live minimap the setup
     /// yields 256 while `App::main_m_h()` — the un-unified twin the plan's
-    /// do-not-unify note covers — clamps to 120 (`Main.cs:45795-45798`).
+    /// do-not-unify note covers — clamps to 120 (`Main.cs:47022-47025`).
     #[test]
     fn s1_b_8_phase1_the_setup_returns_the_inline_screen_fallback() {
         let mut app = in_world_app();
         // A live, non-fullscreen minimap: `mapEnabled && !mapFullscreen &&
-        // mapStyle == 1` (`Main.cs:45771-45783`).
+        // mapStyle == 1` (`Main.cs:47001-47005`).
         app.map = Some(crate::map::WorldMap::new(&app.world));
         let (screen, m_h) = app.frame_shared_setup(1.0 / 60.0);
         assert_eq!(
@@ -3163,15 +3225,15 @@ mod tests {
             "the yield is the post-step animation clock"
         );
         assert_eq!(screen, Vec2::new(1600.0, 900.0), "the setup yielded the fallback");
-        assert_eq!(m_h, 0.0, "no live minimap -> Main.mH = 0 (Main.cs:45772)");
+        assert_eq!(m_h, 0.0, "no live minimap -> Main.mH = 0 (Main.cs:47000)");
         assert!(
             !focus_paused,
-            "a focused window is not focus-paused (Main.cs:17128-17141)"
+            "a focused window is not focus-paused (Main.cs:17400-17413)"
         );
     }
 
     /// S1-B-8 DW-1.3 (behavioural) — the head's capture gate freezes every read
-    /// behind `Main.cs:16886-16890` while the always-run `:16842`
+    /// behind `Main.cs:17161-17165` while the always-run `:17117`
     /// `cursorItemIconReversed` clear still fires: a capturing frame moves no
     /// animation clock, no step-key snapshot, no `UpdateMainMouse` pair and no
     /// team cooldown.
@@ -3195,7 +3257,7 @@ mod tests {
         app.frame_head(super::TARGET_FRAME_TIME);
         assert!(
             !app.cursor_item_icon_reversed,
-            "the always-run :16842 clear fires while capturing"
+            "the always-run :17117 clear fires while capturing"
         );
         assert_eq!(app.anim_time, anim0, "the animation clock is frozen");
         assert_eq!(
@@ -3269,7 +3331,7 @@ mod tests {
         ] {
             assert!(
                 blocked.contains(&live),
-                "a stepper-blocked frame keeps `{live}` live (Main.cs:17278 sits after it)"
+                "a stepper-blocked frame keeps `{live}` live (Main.cs:17553 sits after it)"
             );
         }
         for frozen in [
@@ -3292,7 +3354,7 @@ mod tests {
         ] {
             assert!(
                 !blocked.contains(&frozen),
-                "`{frozen}` is inside the Main.cs:17278 step gate"
+                "`{frozen}` is inside the Main.cs:17553 step gate"
             );
         }
         // The positive control: the same rig unpaused runs the whole step body.
@@ -3308,7 +3370,7 @@ mod tests {
     }
 
     /// S1-B-8 phase 2 / E6-7 (behavioural) — `Main.DoDraw_UpdateCameraPosition`
-    /// walks ONCE per drawn frame (`Main.cs:61832`): one `draw_half_pre_snapshots`
+    /// walks ONCE per drawn frame (`Main.cs:64301`, called at `:63536`): one `draw_half_pre_snapshots`
     /// decays `camera_y` by exactly one 2-unit step, not two (the old duplicate
     /// call doubled the lerp/decay rate).
     #[test]
@@ -3372,7 +3434,7 @@ mod tests {
     }
 
     /// W4-f14 + c0121/a13-038 (behavioural) — `Main.AnimateTiles_CritterCages()`
-    /// rides the `AnimateTiles` tail (`Main.cs:19303`), and `DoUpdate` runs
+    /// rides the `AnimateTiles` tail (`Main.cs:19583`), and `DoUpdate` runs
     /// `AnimateTiles()` at `:17425` BEFORE the `gameMenu` return
     /// (`:17441-17447`), so the animator advances behind a front-end screen too
     /// (the capture gate and the focus return `:17402-17413` are the only exits).
@@ -3410,7 +3472,7 @@ mod tests {
 
     /// W4-f14 (behavioural) — the G6 `cage_anim` key input is the animator's
     /// `anim_key()`: stable while the tables stand still, changed the moment
-    /// `AnimateTiles_CritterCages` steps a slot (`Main.cs:19303`). The draw's
+    /// `AnimateTiles_CritterCages` steps a slot (`Main.cs:19583`). The draw's
     /// active-cage view gate is not observable headlessly, so it is no longer
     /// pinned by a source scan.
     #[test]
@@ -3822,7 +3884,7 @@ mod tests {
     /// (`Main.cs:17327`), the gfx-quality budgets (`:17329-17388`) and
     /// `reforgeCooldown--` (`:17396-17399`) run above the focus return
     /// (`:17402-17413`) and the `gameMenu` return (`:17441-17447`): a focused
-    /// menu frame still ticks them; the capture gate (`:16886-16890`) freezes
+    /// menu frame still ticks them; the capture gate (`:17161-17165`) freezes
     /// them.
     #[test]
     fn c0116_c0119_pre_return_work_runs_on_menu_frames_but_not_capture() {
@@ -3859,7 +3921,7 @@ mod tests {
         app.frame();
         assert!(
             phase_trace::take().is_empty(),
-            "a capturing frame runs no pre-return phase (Main.cs:16886-16890)"
+            "a capturing frame runs no pre-return phase (Main.cs:17161-17165)"
         );
         assert_eq!(app.reforge_cooldown, 5, "the capture gate froze the cooldown");
     }
@@ -3955,7 +4017,7 @@ mod tests {
         app.frame();
         assert!(
             app.game_paused,
-            "the unfocused window latched the focus pause (Main.cs:17138)"
+            "the unfocused window latched the focus pause (Main.cs:17410)"
         );
         assert_ne!(
             app.music.cur_music, 0,
@@ -3981,7 +4043,7 @@ mod tests {
     /// cluster (`SkyManager.Update` `Main.cs:17414`, `DoUpdate_AnimateWaterfalls`
     /// `:17423`, `AnimateTiles` `:17425`) above the `gameMenu` return
     /// (`:17441-17447`), while the focus return (`:17402-17413`) and the capture
-    /// gate (`:16886-16890`) precede it.
+    /// gate (`:17161-17165`) precede it.
     #[test]
     fn fix_f270_c0121_front_frames_run_the_pre_menu_animate_cluster() {
         // Focused front screen: the cluster runs in C# order after the
@@ -4012,7 +4074,7 @@ mod tests {
             ["animate_backgrounds", "gfx_quality", "reforge_cooldown"],
             "the focus return (:17402-17413) precedes SkyManager/AnimateTiles"
         );
-        // Capture gate: returns at :16886-16890 before everything.
+        // Capture gate: returns at :17161-17165 before everything.
         let mut app = in_world_app();
         app.front = Some(FrontScreen::CharSelect);
         let settings = crate::capture::CaptureSettings {

@@ -47,7 +47,7 @@ pub fn special_ai_checked(gore_type: i32) -> i32 {
     }
 }
 
-/// `GoreID.Sets.DisappearSpeed[Type]` (`GoreID.cs:21`) — the per-tick decay of
+/// `GoreID.Sets.DisappearSpeed[Type]` (`GoreID.cs:11`) - the per-tick decay of
 /// `timeLeft` (`Gore.cs:112`).
 pub fn disappear_speed(gore_type: usize) -> i32 {
     match gore_type {
@@ -58,7 +58,7 @@ pub fn disappear_speed(gore_type: usize) -> i32 {
     }
 }
 
-/// `GoreID.Sets.DisappearSpeedAlpha[Type]` (`GoreID.cs:22`) — the per-tick
+/// `GoreID.Sets.DisappearSpeedAlpha[Type]` (`GoreID.cs:13`) - the per-tick
 /// alpha decay (`Gore.cs:158`).
 pub fn disappear_speed_alpha(gore_type: usize) -> i32 {
     match gore_type {
@@ -89,7 +89,7 @@ pub fn disappear_speed_alpha_checked(gore_type: i32) -> i32 {
     }
 }
 
-/// `GoreID.Sets.IsDrip[Type]` (`GoreID.cs:23`) — the drips draw behind the
+/// `GoreID.Sets.IsDrip[Type]` (`GoreID.cs:15`) - the drips draw behind the
 /// tiles on a 15-frame sheet and live three times as long (`Gore.cs:1355-1360`).
 pub fn is_drip(gore_type: usize) -> bool {
     matches!(
@@ -104,7 +104,7 @@ mod tests {
 
     #[test]
     fn the_special_ai_table_matches_the_csharp_rows() {
-        // `GoreID.cs:20` — the default is 0 and each listed id carries its row.
+        // `GoreID.cs:9` - the default is 0 and each listed id carries its row.
         assert_eq!(special_ai(0), 0);
         assert_eq!(special_ai(860), 1);
         assert_eq!(special_ai(892), 1);
@@ -149,7 +149,7 @@ mod tests {
 
     #[test]
     fn the_disappear_speed_tables_match_the_csharp_rows() {
-        // `GoreID.cs:21-22` — the default is 1 for both tables.
+        // `GoreID.cs:11-13` - the default is 1 for both tables.
         assert_eq!(disappear_speed(0), 1);
         assert_eq!(disappear_speed(1007), 3);
         assert_eq!(disappear_speed(1008), 10);
@@ -166,7 +166,7 @@ mod tests {
 
     #[test]
     fn the_is_drip_table_matches_the_csharp_rows() {
-        // `GoreID.cs:23` — only the listed ids are drips.
+        // `GoreID.cs:15` - only the listed ids are drips.
         assert!(is_drip(706));
         assert!(is_drip(713));
         assert!(is_drip(717));

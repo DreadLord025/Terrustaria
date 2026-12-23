@@ -1,13 +1,14 @@
 //! The settings slider chrome: `IngameOptions.DrawValueBar`
 //! (`IngameOptions.cs:1537-1580`) and the `Main.DrawMenu` HSL colour-slider block
-//! (`Main.cs:51102-51284`) — the shared controls of the volume / parallax screens
+//! (`Main.cs:52489-52668`) — the shared controls of the volume / parallax screens
 //! and the cursor / border colour screens.
 //!
 //! Like the rest of `ui/`, every draw reads the sheets from `Lookups` `Option`s: a
 //! missing sheet draws nothing, so `Lookups::default()` renders a blank frame.
 //! The drag state is mutated inside the same pass that draws (Review Focus 1):
-//! [`draw_color_sliders`] runs [`color_sliders_update`] first and renders its
-//! results, so a knob can never desync from the value it stands for.
+//! [`draw_color_sliders`] draws each row (gradient/blips/highlight/knob) from
+//! the stored bar values and only then applies that row's drag update, matching
+//! `Main.cs:52520-52656` (the knob trails the drag by one frame like vanilla).
 
 use glam::Vec2;
 use tr_render::SpriteRenderer;
@@ -231,7 +232,7 @@ pub fn draw_value_bar_with_lock(
     }
 }
 
-/// The four HSL sliders of the colour menus (`Main.DrawMenu`, `Main.cs:51102-51284`).
+/// The four HSL sliders of the colour menus (`Main.DrawMenu`, `Main.cs:52489-52668`).
 /// `h`/`s`/`l`/`a` mirror `Main.hBar`/`sBar`/`lBar`/`aBar`; the `-1f` "unseeded"
 /// sentinel and the `rgbToHsl(selColor)` seeding live with the menu state.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -290,9 +291,9 @@ fn bar_value(left: f32, mouse_x: f32) -> f32 {
     ((mouse_x - left) / BAR_W).clamp(0.0, 1.0)
 }
 
-/// The draw-time drag half of the HSL block (`Main.cs:51102-51284`) as one pure
-/// pass, so [`draw_color_sliders`] keeps hit-test → mutate in the same pass that
-/// draws (Review Focus 1) and the grab semantics stay testable without a GPU.
+/// The drag half of the HSL block (`Main.cs:52489-52668`) as one pure pass,
+/// kept standalone so the grab semantics stay testable without a GPU (the draw
+/// wrapper [`draw_color_sliders`] runs the same per-row logic while drawing).
 /// Also drives the `menu.rs` colour-screen tests, which compose it with the
 /// seeding and recompose steps around this function.
 ///
@@ -352,16 +353,19 @@ pub(crate) fn color_sliders_update(
 
 /// Draws the hue bar, the saturation and luminosity blip bars and (when
 /// `alpha_bar`) the alpha bar whose blips are `hsl_to_rgb(h,s,l,255) * (i/167)`
-/// (`Main.cs:51246`, XNA `Color * float` truncation -> `color::mul`).
-/// Hover/grab mirror `grabColorSlider` (`Main.cs:51102-51284`): `grab` holds
+/// (`Main.cs:52626-52631`, XNA `Color * float` truncation -> `color::mul`).
+/// Hover/grab mirror `grabColorSlider` (`Main.cs:52489-52668`): `grab` holds
 /// 1 hue, 2 sat, 3 lum, 4 alpha while the button is down; 0 otherwise.
-/// `lum_floor` is 0.15 for menuMode 25 and 0.0 for 252 (`Main.cs:51201-51202`):
+/// `lum_floor` is 0.15 for menuMode 25 and 0.0 for 252 (`Main.cs:52583-52587`):
 /// the knob maps `(l - floor) / (1 - floor)` and a grab stores
 /// `l = t * (1 - floor) + floor`.
 // Consumed by the cursor / border colour screens (`menu.rs`). Returns the
 // four highlight flags (W4-g23: the menu's `focusColor` wiring reads them —
-// the flags ARE the `Main.focusColor = 1/2/3/4` conditions, `Main.cs:51149`
-// /`:51181`/`:51218`/`:51255`), so the caller never re-runs the update pass.
+// the flags ARE the `Main.focusColor = 1/2/3/4` conditions, `Main.cs:52528`
+// /`:52562`/`:52601`/`:52640`), so the caller never re-runs the update pass.
+// Each row is drawn from the current bar value and its drag update applied
+// afterwards (`Main.cs:52520-52545` hue, `:52548-52579` sat, `:52582-52618`
+// lum, `:52621-52657` alpha), so the knob lags the drag by one frame like C#.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_color_sliders(
     r: &mut SpriteRenderer,
@@ -375,8 +379,6 @@ pub fn draw_color_sliders(
     mouse_down: bool,
     grab: &mut u8,
 ) -> [bool; 4] {
-    let highlight =
-        color_sliders_update(screen_w, top, bars, lum_floor, alpha_bar, mouse, mouse_down, grab);
     let left = color_slider_left(screen_w);
     let tops = color_slider_tops(top);
     let hl = color::tint(OUR_FAVORITE_COLOR);
@@ -385,7 +387,16 @@ pub fn draw_color_sliders(
     let blip_uv = lookups.hud_uv(lookups.ui_color_blip.as_ref());
     let highlight_uv = lookups.hud_uv(lookups.ui_slider_highlight.as_ref());
 
-    // Hue row (`Main.cs:51141-51146`): the `Hue` gradient, no blips.
+    if !mouse_down {
+        // `if (!Main.mouseLeft) { grabColorSlider = 0; blockMouse = false; }`
+        // (`Main.cs:52491-52495`).
+        *grab = 0;
+    }
+    let mut highlight = [false; 4];
+
+    // Hue row (`Main.cs:52520-52545`): the `Hue` gradient and the knob from
+    // the stored `hBar`, then the hover/grab update that writes `hBar`.
+    highlight[0] = bar_active(left, tops[0], 1, mouse, *grab);
     if let Some(uv) = lookups.hud_uv(lookups.ui_hue.as_ref()) {
         r.push_ui_sprite([left, tops[0]], [BAR_W, BAR_H], uv, [1.0; 4]);
     }
@@ -398,9 +409,15 @@ pub fn draw_color_sliders(
         let k = color_slider_knob(left, tops[0], bars.h);
         r.push_ui_sprite([k[0], k[1]], [KNOB_W, KNOB_H], uv, [1.0; 4]);
     }
+    if highlight[0] && mouse_down {
+        *grab = 1;
+        bars.h = bar_value(left, mouse.x);
+    }
 
-    // Saturation row (`Main.cs:51167-51178`): ColorBar + blips through the
-    // saturation axis, `hslToRgb(h, i/167, l)`.
+    // Saturation row (`Main.cs:52548-52579`): blips use the updated hue with
+    // the stored saturation/luminosity; the knob uses the stored `sBar`, then
+    // the row's drag update writes `sBar`.
+    highlight[1] = bar_active(left, tops[1], 2, mouse, *grab);
     draw_blip_bar(
         r,
         bar_uv,
@@ -414,9 +431,14 @@ pub fn draw_color_sliders(
         knob_uv,
         |i| color::hsl_to_rgb(bars.h as f64, blip_step(i), bars.l as f64, 255),
     );
+    if highlight[1] && mouse_down {
+        *grab = 2;
+        bars.s = bar_value(left, mouse.x);
+    }
 
-    // Luminosity row (`Main.cs:51199-51215`): blips through the luminosity axis,
-    // `hslToRgb(h, s, i/167)`; the knob maps the floored range.
+    // Luminosity row (`Main.cs:52582-52618`): blips use the updated h/s, the
+    // knob maps the stored (floored) `lBar`, then the drag update re-floors it.
+    highlight[2] = bar_active(left, tops[2], 3, mouse, *grab);
     let knob_t = (bars.l - lum_floor) / (1.0 - lum_floor);
     draw_blip_bar(
         r,
@@ -431,9 +453,15 @@ pub fn draw_color_sliders(
         knob_uv,
         |i| color::hsl_to_rgb(bars.h as f64, bars.s as f64, blip_step(i), 255),
     );
+    if highlight[2] && mouse_down {
+        *grab = 3;
+        bars.l = bar_value(left, mouse.x) * (1.0 - lum_floor) + lum_floor;
+    }
 
-    // Alpha row (`Main.cs:51239-51252`, menuMode 252 only): `color6 * (i/167)`.
+    // Alpha row (`Main.cs:52621-52657`, menuMode 252 only): blips use the
+    // updated h/s/l, the knob the stored `aBar`, then the drag update.
     if alpha_bar {
+        highlight[3] = bar_active(left, tops[3], 4, mouse, *grab);
         draw_blip_bar(
             r,
             bar_uv,
@@ -452,6 +480,10 @@ pub fn draw_color_sliders(
                 )
             },
         );
+        if highlight[3] && mouse_down {
+            *grab = 4;
+            bars.a = bar_value(left, mouse.x);
+        }
     }
     highlight
 }

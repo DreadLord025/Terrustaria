@@ -766,6 +766,23 @@ impl FilterDriver {
             self.blizzard_fx
                 .update_blizzard(inputs.wind_speed_current, inputs.dt);
         }
+        // S1-G-6: the MoonLordShake gate — `NPC.MoonLordCountdown > 0`
+        // (`Main.cs:66810-66823`). `Main.Update` runs `UpdateWorld_Time` (the
+        // direct `Filters.Scene.Activate/Deactivate("MoonLordShake")` calls)
+        // BEFORE `SceneState.Update` -> `ApplyVisuals` manages the biome
+        // filters (`Main.cs:18077,18096`), so on a same-frame activation the
+        // shake's `_activeFilters` node is inserted first. Those direct calls
+        // are the same active-edge flip the board's `manage` performs.
+        // `Deactivate` only clears `Filter.Active` (`Filter.cs:44-47`): the
+        // opacity then drains at 1/s (`FilterManager.cs:109-116`) and
+        // `EndCapture` keeps applying every `IsVisible` filter (`:164`), so the
+        // pass must survive the ~1 s fade-out — gate on `is_visible`, not
+        // `is_active`.
+        self.manage(
+            FilterId::MoonLordShake,
+            self.moon_lord_shake_wanted,
+            inputs.skip_transitions,
+        );
 
         // The `ManageSpecialBiomeVisuals` subset, in the source's call order
         // (the activation order is the same-priority tie-break). Aurora (`:95`)
@@ -935,29 +952,24 @@ impl FilterDriver {
             ),
             inputs.skip_transitions,
         );
-        // `:100`: `Main.GraveyardVisualIntensity > 0`.
+        // `SceneState.cs:124`: `Main.GraveyardVisualIntensity > 0`.
         self.manage(
             FilterId::Graveyard,
             state.graveyard_visual_intensity > 0.0,
             inputs.skip_transitions,
         );
-        // `:105`: `Main.WaveQuality > 0`.
+        // `SceneState.cs:126`: `metrics.NoirMonolith || perspectivePlayer.noirShader`
+        // — the monolith metric is read; the perspective-player shader flag is not
+        // ported (no player monolith-shader state — c0089, ANALYSIS).
+        self.manage(
+            FilterId::Noir,
+            metrics.noir_monolith,
+            inputs.skip_transitions,
+        );
+        // `SceneState.cs:129`: `Main.WaveQuality > 0`.
         self.manage(
             FilterId::WaterDistortion,
             water_distortion_active(self.wave_quality),
-            inputs.skip_transitions,
-        );
-        // S1-G-6: the MoonLordShake gate — `NPC.MoonLordCountdown > 0`
-        // (`Main.cs:66810-66823`); the direct `Filters.Scene.Activate/Deactivate`
-        // calls there are the same active-edge flip the board's `manage`
-        // performs. `Deactivate` only clears `Filter.Active` (`Filter.cs:44-47`):
-        // the opacity then drains at 1/s (`FilterManager.cs:109-116`) and
-        // `EndCapture` keeps applying every `IsVisible` filter (`:164`), so the
-        // pass must survive the ~1 s fade-out — gate on `is_visible`, not
-        // `is_active`.
-        self.manage(
-            FilterId::MoonLordShake,
-            self.moon_lord_shake_wanted,
             inputs.skip_transitions,
         );
         self.moon_lord_shake = if self.board.is_visible(FilterId::MoonLordShake) {

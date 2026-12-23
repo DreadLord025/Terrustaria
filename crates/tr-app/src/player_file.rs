@@ -339,6 +339,16 @@ pub struct PlayerFile {
     /// favorited bit rides. Legacy ids -1..-48 (`Item.netDefaults`,
     /// `:1213-1360`) ride verbatim so a re-save round-trips the bytes.
     pub armor: [(i32, u8, bool); 20],
+    /// `Player.armor` BEFORE `FixLoadedData`'s `FixAgainstExploit` airing and
+    /// `EliminiateDuplicateAccessories` dedup. C# runs
+    /// `LoadPlayer_LastMinuteFixes`' `GetEffectiveArmor(3..10)` bonus loop
+    /// (`Player.cs:56559-56585`) BEFORE `newPlayer.FixLoadedData()`
+    /// (`:56586-56587`), so the grants read duplicates/banned rows; this raw
+    /// copy feeds that loop in `hydrate_from_file` (c12977).
+    pub pre_fix_armor: [(i32, u8, bool); 20],
+    /// `Player.Loadouts` BEFORE `FixLoadedData` (same ordering contract as
+    /// [`Self::pre_fix_armor`]).
+    pub pre_fix_loadouts: [LoadoutData; 3],
     /// `Player.dye[10]`, the same `(type, prefix, favorited)` shape
     /// (`Serialize:54818-54823` / `Deserialize:55330-55339`).
     pub dye: [(i32, u8, bool); 10],
@@ -466,14 +476,18 @@ impl CreativePowersSave {
     /// `_perPlayerIsEnabled[i]`, and `FarPlacementRangePower`'s ctor sets
     /// `_defaultToggleState = true` (`:740`). Its `Save` then writes
     /// `IsEnabledForPlayer(Main.myPlayer)` (`:748-752`) = true. Godmode's
-    /// default is false and the spawn-rate cache is untouched (0f) here.
+    /// default is false, and `APerPlayerSliderPower.Reset`/`ResetForPlayer`
+    /// (`CreativePowers.cs:354-370`) sets `_sliderCurrentValueCache =
+    /// _sliderDefaultValue` for `Main.myPlayer` (`:1603` = 0.5f), which
+    /// `SpawnRateSliderPerPlayerPower.Save` writes (`:1740-1744`) - the fresh
+    /// save carries 0.5f, same as [`Default`] (c13878-c13883).
     /// (The stale `golden.plr` harness shim has an empty
     /// `FarPlacementRangePower.Reset()` — `tools/WldFixtureHarness/Shims/
-    /// CreativePowers.cs:207` — so the fixture records false; the write-parity
+    /// CreativePowers.cs:207` - so the fixture records false/0f; the write-parity
     /// tests normalise that byte.) The *saved-field* reset defaults
     /// (false/true/0.5) are the read side's тАФ see [`Default`].
     pub fn written_fresh() -> Self {
-        CreativePowersSave { godmode: false, far_placement: true, spawn_rate: 0.0 }
+        CreativePowersSave { godmode: false, far_placement: true, spawn_rate: 0.5 }
     }
 }
 
@@ -2031,6 +2045,11 @@ fn finish_player_file(
     // duplicate-accessory arms (`:56517`, body `:56524-56542`; the loadout copy
     // is `EquipmentLoadout.cs:104`). The item registry lives in this crate, so
     // the card tuples are the seam for both halves (a15-plr06-4).
+    // c12977 — snapshot the pre-FixLoadedData rows: `LoadPlayer_LastMinuteFixes`
+    // runs its `GetEffectiveArmor(3..10)` bonus loop BEFORE `FixLoadedData`
+    // (`Player.cs:56559-56586`), so the grants must see the raw armor/loadouts.
+    let pre_fix_armor = tail.armor;
+    let pre_fix_loadouts = tail.loadouts.clone();
     let mut inventory = inventory;
     for slot in inventory.iter_mut() {
         fix_against_exploit_triple(slot);
@@ -2124,6 +2143,8 @@ fn finish_player_file(
         bank4: tail.bank4,
         research: tail.research,
         armor: tail.armor,
+        pre_fix_armor,
+        pre_fix_loadouts,
         dye: tail.dye,
         misc: tail.misc,
         hide_visible_accessory: tail.hide_visible_accessory,
@@ -2431,6 +2452,8 @@ fn read_legacy_port_subset(
         // W4-f44 ph2: the subset carries armour/dye + the hide BitsBytes;
         // everything past the inventory is fresh defaults.
         armor,
+        pre_fix_armor: armor,
+        pre_fix_loadouts: Default::default(),
         dye,
         misc: [(0, 0, 0, 0); 5],
         hide_visible_accessory,
@@ -3427,16 +3450,19 @@ mod tests {
             plain[..4].copy_from_slice(&RELEASE.to_le_bytes());
         }
         // The powers payload starts at 2863: true, id 5, godmode(false),
-        // true, id 11, far_placement(stale false), true, id 14, f32 0.0,
-        // terminator false. Only the stale far_placement byte is patched.
-        if plain.len() >= 2879 {
-            const STALE: [u8; 16] = [1, 5, 0, 0, 1, 11, 0, 0, 1, 14, 0, 0, 0, 0, 0, 0];
-            let mut fixed = STALE;
-            fixed[7] = 1;
-            let stale = &plain[2863..2879] == &STALE[..];
-            let already_fixed = &plain[2863..2879] == &fixed[..];
-            if stale || already_fixed {
+        // true, id 11, far_placement(stale false), true, id 14, f32 (stale
+        // 0.0), terminator false. The stale far_placement byte and the
+        // un-reset spawn-rate float are patched to the 1.4.6.2 reset defaults
+        // (true / 0.5f; c1446, c13878-c13883).
+        if plain.len() >= 2879
+            && plain[2863..2870] == [1, 5, 0, 0, 1, 11, 0]
+            && plain[2871..2874] == [1, 14, 0]
+            && plain[2878] == 0
+        {
+            let rate = &plain[2874..2878];
+            if rate == [0, 0, 0, 0] || rate == [0, 0, 0, 0x3F] {
                 plain[2870] = 1;
+                plain[2874..2878].copy_from_slice(&0.5f32.to_le_bytes());
             }
         }
         plain
@@ -4478,7 +4504,7 @@ mod tests {
         assert_eq!(r.i32().unwrap(), 0); // sacrifice count
         assert_eq!(r.u8().unwrap(), 0); // temp-slot BitsByte `:55636`
                                         // creative powers `:55637`: (true, 5, false) (true, 11, true)
-                                        // (true, 14, 0f) then the false terminator. far_placement is
+                                        // (true, 14, 0.5f) then the false terminator. far_placement is
                                         // true after ResetDataForNewPlayer (`CreativePowers.cs:740`,
                                         // `:131-137`; `CreativePowerManager.cs:239-249`; c1446).
         assert_eq!(r.u8().unwrap(), 1);
@@ -4489,7 +4515,7 @@ mod tests {
         assert_eq!(r.u8().unwrap(), 1);
         assert_eq!(r.u8().unwrap(), 1);
         assert_eq!(r.u16().unwrap(), 14);
-        assert_eq!(r.f32().unwrap(), 0.0);
+        assert_eq!(r.f32().unwrap(), 0.5); // Reset -> _sliderDefaultValue 0.5f
         assert_eq!(r.u8().unwrap(), 0);
         assert_eq!(r.u8().unwrap(), 2); // superCart BitsByte `:55638-55642`
         assert_eq!(r.i32().unwrap(), 0); // CurrentLoadoutIndex `:55643`
@@ -5330,26 +5356,27 @@ mod tests {
     /// (`CreativePowerManager.cs:239-249`) before a new character's save
     /// (`UICharacterCreation.cs:1782-1783`), and `Save` writes
     /// `IsEnabledForPlayer(Main.myPlayer)` (`:748-752`) = true. Godmode stays
-    /// false and the slider default stands pat (0f).
+    /// false and the spawn-rate cache is reset to `_sliderDefaultValue` 0.5f
+    /// (`CreativePowers.cs:354-370`, `:1603`), written by `Save` (`:1740-1744`).
     #[test]
     fn a_fresh_save_writes_far_placement_true() {
         let fresh = CreativePowersSave::written_fresh();
         assert_eq!(
             fresh,
-            CreativePowersSave { godmode: false, far_placement: true, spawn_rate: 0.0 }
+            CreativePowersSave { godmode: false, far_placement: true, spawn_rate: 0.5 }
         );
         assert_eq!(PlayerFileWrite::default().powers, fresh);
         let plain = serialize_plaintext(&sample());
         // The powers span starts at 2863 (golden-layout witness): true, id 5
         // (u16 LE 5,0), godmode false, true, id 11 (u16 LE 11,0),
-        // far_placement true, true, id 14 (u16 LE 14,0), f32 0.0, terminator
-        // false. The write order is `CreativePowerManager.SaveToPlayer`
+        // far_placement true, true, id 14 (u16 LE 14,0), f32 0.5 (00 00 00 3F),
+        // terminator false. The write order is `CreativePowerManager.SaveToPlayer`
         // (`CreativePowerManager.cs`): `Write(true); Write((ushort)key);
         // Save(writer);` per persistent power, then `Write(false)`.
         assert_eq!(
             &plain[2863..2879],
-            &[1u8, 5, 0, 0, 1, 11, 0, 1, 1, 14, 0, 0, 0, 0, 0, 0][..],
-            "the written far_placement byte is true"
+            &[1u8, 5, 0, 0, 1, 11, 0, 1, 1, 14, 0, 0, 0, 0, 0x3F, 0][..],
+            "the written far_placement byte is true and spawn_rate is 0.5f"
         );
     }
 

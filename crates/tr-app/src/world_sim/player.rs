@@ -975,21 +975,15 @@ macro_rules! drain_hurt_tail {
                         held,
                         $app.local_id as u8,
                     );
-                    if $p.take_death_sound().is_some() {
+                    if let Some(cue) = $p.take_death_sound() {
                         // W4-e10 — `Player.PlayDeathSound`'s decision tree
-                        // (`Player.cs:39094-39126`), at `base.position` (the
-                        // TOP-LEFT, not the centre). Case 5 draws nothing; the
-                        // style arms ride the wave-A façade (the NextFloat on
-                        // the audio-only stream).
-                        let dont_starve = $app
-                            .world
-                            .seeds
-                            .contains(tr_core::seeds::SeedFlags::DONT_STARVE);
-                        let tenth = $app
-                            .world
-                            .seeds
-                            .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
-                        match $p.death_voice(dont_starve, tenth) {
+                        // (`Player.cs:39094-39126`), resolved at `KillMe`
+                        // time (`:39247`) while `voiceOverride` and the world
+                        // seed flags were intact; played at `base.position`
+                        // (the TOP-LEFT, not the centre). Case 5 draws
+                        // nothing; the style arms ride the wave-A façade
+                        // (the NextFloat on the audio-only stream).
+                        match cue {
                             crate::player::DeathVoice::Killed => {
                                 $app.audio.play_death_sound($p.x, $p.y);
                             }
@@ -1188,6 +1182,24 @@ fn drain_forbidden_storm(app: &mut App) {
     );
 }
 
+/// `PlayerFrame`'s walking-effect rolls (`Player.cs:36351-36475`) and the
+/// Rudolph flight trail (`:36486-36556`): in C# these run inside `PlayerFrame`
+/// (`:28499`), i.e. AFTER the whole `ItemCheckWrapped` (`:28498`). The tick
+/// closure queues the snapshots; the drains therefore sit in the players phase
+/// AFTER `update_editing` (the ItemCheck port) — `frame/world.rs::players_phase`.
+pub(crate) fn drain_player_frame_dust(app: &mut App) {
+    let (walk, rudolph) = match app.player.as_mut() {
+        Some(p) => (p.take_walk_effect_dust(), p.take_rudolph_trail()),
+        None => return,
+    };
+    if let Some(burst) = walk {
+        crate::player_boot_dust::drain_walk_effects(app, burst);
+    }
+    if let Some(burst) = rudolph {
+        crate::player_wing_dust::drain_rudolph_trail(app, burst);
+    }
+}
+
 pub(crate) fn update_player(app: &mut App, dt: f32) {
     // a04-s112-1 / F330 c0655 — `Main.expertMode` (`Main.cs:2899`) and
     // `Main.masterMode` (`Main.cs:2897`) are live getters of the world's
@@ -1231,10 +1243,15 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
     // (`Player.cs:167xx`); the starving drain's doubling arm
     // (`:19443-19450`) reads them. Stamp from the scan every tick (the
     // `zone_graveyard` precedent).
-    let (zone_desert, zone_snow) = (app.scene_metrics.zone_desert, app.scene_metrics.zone_snow);
+    let (zone_desert, zone_snow, zone_sandstorm) = (
+        app.scene_metrics.zone_desert,
+        app.scene_metrics.zone_snow,
+        app.scene_metrics.zone_sandstorm,
+    );
     if let Some(pl) = app.player.as_mut() {
         pl.zone_desert = zone_desert;
         pl.zone_snow = zone_snow;
+        pl.zone_sandstorm = zone_sandstorm;
     }
     // Deterministic held input for screenshots (`TR_HOLD=right,jump`).
     let (hold_right, hold_jump) = crate::env::hold_input();
@@ -1911,6 +1928,12 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 );
                 p.update_minion_target(&app.npcs);
                 p.ghost_tick(&app.world, raw_input);
+                // `Player.Ghost`'s `ResetEffects()` (`Player.cs:6710`) calls
+                // `ResetProjectileCaches()` (`:18911`); the ghost branch
+                // returns before the live tick's cache refresh, so mirror it
+                // here.
+                p.reset_projectile_caches();
+                p.update_projectile_caches(&app.projectiles);
             });
             app.player_step = player_step;
             return;
@@ -1920,6 +1943,22 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         // boss check reads the live NPC list; the danger-NPC gate reads the
         // `DangerThatPreventsOtherDangers` set + the invasion group.
         if p.dead {
+            // `Player.KillMe` -> `PlayDeathSound()` (`Player.cs:39247`): the
+            // cue was resolved in `start_death_mp` while `voiceOverride` and
+            // the world seeds were intact; play it on the first dead tick,
+            // before `UpdateDead` / `clear_dead_tick_flags` zeroes
+            // `voice_override`, at `base.position` (`Player.cs:39100` et al.).
+            if let Some(cue) = p.take_death_sound() {
+                match cue {
+                    crate::player::DeathVoice::Killed => {
+                        app.audio.play_death_sound(p.x, p.y);
+                    }
+                    crate::player::DeathVoice::Style(name) => {
+                        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                        app.audio.play_voice_style(name, p.x, p.y, 0.0, rng);
+                    }
+                }
+            }
             // `Player.AllowsRespawnTimerSkip`'s two NPC gates (`Player.cs:39343-39370`):
             // a boss hindering the respawn, and any NPC that blocks it
             // (`NearAnyNPCsThatBlockRespawn` — invasion group == invasion_type
@@ -2020,6 +2059,31 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 // return, so a dead local player still drops a stale minion
                 // rest/attack target.
                 p.update_minion_target(&app.npcs);
+                // `Player.KillMe`: `_localMinionRespawner.CollectMinionsFor(this)`
+                // (`Player.cs:39192-39195`, `MinionRespawner.cs:14-26`) — the
+                // first dead tick snapshots every active owned projectile whose
+                // `MinionSpawnInfo` is an item-use record (`minion_spawn_info`,
+                // `Projectile.cs:11081`; the pool still holds them at this
+                // point — the minions despawn later on their AI step).
+                if p.dead_time == 0 {
+                    let my_player = app.local_id as u8;
+                    p.minion_respawn_records = app
+                        .projectiles
+                        .slots()
+                        .iter()
+                        .filter_map(|q| {
+                            if q.active && q.owner == my_player {
+                                q.minion_spawn_info
+                            } else {
+                                None
+                            }
+                        })
+                        .map(|(item_type, item_prefix)| crate::loadout::MinionRecord {
+                            item_type,
+                            item_prefix,
+                        })
+                        .collect();
+                }
                 respawn_now = p.update_dead_seeded(
                     raw_input.jump,
                     boss_near,
@@ -2128,6 +2192,34 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 // ONE `revive()` (the old double call re-ran the whole spawn
                 // reset; all position fields are now final before it).
                 app.player.as_mut().expect("the dead player").revive();
+                // `Player.Spawn` (`Player.cs:38050-38053`):
+                // `_localMinionRespawner.RestoreMinionsFor(this)` — the
+                // death-snapshotted minions respawn through
+                // `MinionSpawnFromInventoryItem.TryRespawn`
+                // (`MinionRespawner.cs:34-47`, mouse parked at the screen
+                // centre — the port's `app.camera` is that world point).
+                let minion_records = std::mem::take(
+                    &mut app
+                        .player
+                        .as_mut()
+                        .expect("the dead player")
+                        .minion_respawn_records,
+                );
+                if !minion_records.is_empty() {
+                    let my_player = app.local_id as u8;
+                    let cursor_world = app.camera;
+                    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                    crate::loadout::respawn_minions(
+                        &minion_records,
+                        app.player.as_mut().expect("the dead player"),
+                        &app.inventory,
+                        &app.world,
+                        &mut app.projectiles,
+                        my_player,
+                        cursor_world,
+                        rng,
+                    );
+                }
                 app.respawn_skip_available = false;
                 app.respawn_skip_frames = 0;
                 // `Player.Spawn` (`Player.cs:37534-37710`) never touches
@@ -2369,7 +2461,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         );
         let mut player_owned = app.player.take().expect("the player borrow");
         let p = &mut player_owned;
-        player_step.tick(dt, |_| {
+        player_step.tick(dt, |step| {
             // a13-world-04-7 — `Main.LocalGolfState.Update()` (`Main.cs:17494`)
             // runs once per FRAME in `update_world_frame`, above the world
             // stepper; the in-tick call is gone (it ran once per stepped tick).
@@ -4377,9 +4469,10 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 if revolver_charging {
                     // The cancelled-swing decrement (`:43086-43096`): one extra
                     // tick off both timers, clamped at zero. The port's timers
-                    // are seconds decaying per frame; one 60 Hz tick is `dt`.
-                    app.swing = (app.swing - dt).max(0.0);
-                    app.item_time = (app.item_time - dt).max(0.0);
+                    // are seconds; the fixed-step closure's `step` is that one
+                    // 60 Hz tick (`FixedStepper::tick` passes 1/60).
+                    app.swing = (app.swing - step).max(0.0);
+                    app.item_time = (app.item_time - step).max(0.0);
                     p.revolver_crit_chance_bonus += 1;
                 } else if app.rngs.stream(crate::app::RngKey::UpdatePlayers).next_max(3) == 0 {
                     p.revolver_crit_chance_bonus -= 2;
@@ -4397,23 +4490,12 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                             - item_crit;
                 }
         }
-            // W4-g66 — `PlayerFrame`'s walking-effect rolls
-            // (`Player.cs:36351-36475`): after `ItemCheck` (`:28498`) and
-            // inside `PlayerFrame` (`:28499`), in source order.
-            // NOTE (c2866, DEFERRED in `frame/world.rs`): the port's
-            // `update_editing` (the ItemCheck port) runs after this tick
-            // closure, so these two drains (and Rudolph below) still fire
-            // before it; moving them after `update_editing` needs the
-            // `frame/world.rs` seam edit (no other file is in this job).
-            if let Some(burst) = p.take_walk_effect_dust() {
-                crate::player_boot_dust::drain_walk_effects(app, burst);
-            }
-            // W4-g66 — `PlayerFrame`'s Rudolph flight trail
-            // (`Player.cs:36486-36556`): the mount animator runs after the
-            // walking block, same `UpdatePlayers` stream.
-            if let Some(burst) = p.take_rudolph_trail() {
-                crate::player_wing_dust::drain_rudolph_trail(app, burst);
-            }
+            // W4-g66 — `PlayerFrame`'s walking-effect rolls (`Player.cs:36351-36475`)
+            // and Rudolph flight trail (`:36486-36556`): C# runs the whole
+            // `ItemCheckWrapped` (`:28498`) BEFORE `PlayerFrame` (`:28499`), so
+            // these drains moved out of the tick closure into
+            // [`drain_player_frame_dust`], called after `update_editing` (the
+            // ItemCheck port) in `frame/world.rs::players_phase`.
         });
         // a13-main-01-4 — the C# advances every subsystem in ONE world tick
         // (`Main.cs:17553-17555`) and drops surplus time, never replaying a
@@ -4547,14 +4629,18 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         if app.follow_player {
             // fix/player-motion-blur: the follow target is the RAW fixed-step
             // position — the C# camera reads `LocalPlayer.Bottom + (0, gfxOffY
-            // - 21)` (`PlayerFocusedScreenPosition`, `Main.cs:64278-64280`),
-            // never a between-tick blend (the old render blend had
-            // no C# counterpart). The draw-time snap/truncate/clamp lives in
-            // `update_camera_at_draw` (`DoDraw_UpdateCameraPosition`,
-            // `Main.cs:64301-64360`); this update-tail ease only shapes the
-            // mid-tick camera reads (aiming, `mouse_world`).
-            let (cx, cy) = p.center();
-            app.camera = app.camera.lerp(Vec2::new(cx, cy), 1.0 - (-dt * 12.0).exp());
+            // - 21) + (cameraX, cameraY) + CurrentPan` (`PlayerFocusedScreenPosition`,
+            // `Main.cs:64278-64280`) with NO per-update ease (smoothing exists
+            // only in the draw-time teleport transition lerp,
+            // `update_camera_at_draw`). The old exponential lerp toward
+            // `p.center()` dropped gfxOffY/cameraX/cameraY/CurrentPan and lagged
+            // the mid-tick camera reads (aiming, `mouse_world`).
+            let state = &app.camera_state;
+            let bottom = Vec2::new(p.x + p.width * 0.5, p.y + p.height);
+            app.camera = bottom
+                + Vec2::new(0.0, p.gfx_off_y - 21.0)
+                + Vec2::new(state.camera_x, state.camera_y)
+                + state.current_pan;
         }
     // Drains for the queue seeds above (the whole-`App` methods the tick
     // closure and the player borrow could not call).

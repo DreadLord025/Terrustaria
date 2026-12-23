@@ -222,11 +222,13 @@ fn send_state(
 
 /// `NPC.NetUpdateIgnoreSpamLimit` (`NPC.cs:91807-91815`). The C# calls it from
 /// the AI transition sites (`NetUpdateIgnoreSpamLimit()` callers across
-/// `NPC.cs`); until that producer census lands the port's interim body-diff
-/// producer arms a plain `netUpdate` instead (it runs every tick a body
-/// changes, so spending the budget there would defeat the `netSpam` gate), and
-/// the helper is exercised by this module's unit tests only.
-#[allow(dead_code)]
+/// `NPC.cs`); the port's AI arms the `Npc.net_update_ignore_spam` latch
+/// (`npc_ai_style16.rs`, the aiStyle-16 flop, `NPC.cs:24124`) and
+/// `netglue.rs::npc_sync_cadence` routes it here before the plain `netUpdate`
+/// flag so a transition spends one packet of the `netSpam` budget and syncs
+/// immediately. The interim body-diff producer still arms a plain `netUpdate`
+/// (it runs every tick a body changes, so spending the budget there would
+/// defeat the `netSpam` gate).
 pub(crate) fn net_update_ignore_spam_limit(st: &mut NpcNetState, boss: bool) {
     let num = if boss {
         NET_SPAM_TICKS_PER_PACKET_FOR_BOSSES
@@ -407,11 +409,15 @@ pub(crate) fn npc_sync_tick(
     out
 }
 
-/// `NPC.StrikeNPC`'s client send (`NPC.cs:81204-81218`): a non-simulated
-/// strike goes to the server as `28` before the local damage applies. The
-/// seeded-world `Slimefors` guard (`:81195-81198`) returns before the active
-/// check, and a `netMode == 1` strike from a foreign `owner` (`:81206-81210`)
-/// is the simulated-strike assert — it sends nothing.
+/// `NPC.StrikeNPC`'s client send (`NPC.cs:82187-82206`): a non-simulated
+/// strike goes to the wire as `28` before the local damage applies. The
+/// seeded-world `Slimefors` guard (`:82178-82181`) returns before the active
+/// check, a `netMode == 1` strike from a foreign `owner` (`:82189-82193`) is
+/// the simulated-strike assert and sends nothing, and a nested strike while a
+/// predicted strike is current returns before the send (`:82196-82200`).
+/// `SendData(28, ...)` (`:82201`) early-returns only at `netMode == 0`
+/// (`NetMessage.cs:85-88`), so `netMode == 2` broadcasts too
+/// (`NetMessage.cs:1856-1865`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn client_strike(
     st: &mut NpcNetState,
@@ -425,21 +431,62 @@ pub(crate) fn client_strike(
     only_shimmer_ocean_worlds: bool,
     out: &mut Vec<NpcSend>,
 ) {
+    client_strike_with_pending(
+        st,
+        view,
+        slot,
+        net_mode,
+        owner,
+        my_player,
+        npc_type,
+        given_name,
+        only_shimmer_ocean_worlds,
+        false,
+        out,
+    );
+}
+
+/// [`client_strike`] with the client's `_currentStrikePendingDamage` gate
+/// (`NPC.cs:82196-82200`): `pending_strike` mirrors
+/// `_currentStrikePendingDamage != null`; when set, a nested strike returns
+/// before `SendData(28)` and before the `PushPendingDamage` entry
+/// (`:82201-82205`). The caller associates that entry after the send.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn client_strike_with_pending(
+    st: &mut NpcNetState,
+    view: &NpcView,
+    slot: i16,
+    net_mode: u8,
+    owner: i32,
+    my_player: i32,
+    npc_type: i32,
+    given_name: &str,
+    only_shimmer_ocean_worlds: bool,
+    pending_strike: bool,
+    out: &mut Vec<NpcSend>,
+) {
     let _ = st;
-    let owner = if owner < 0 { my_player } else { owner }; // NPC.cs:81191-81194
+    let owner = if owner < 0 { my_player } else { owner }; // NPC.cs:82174-82177
     if only_shimmer_ocean_worlds && npc_type == 680 && given_name == "Slimefors" {
-        return; // NPC.cs:81195-81198
+        return; // NPC.cs:82178-82181
     }
     if !view.active || view.life <= 0 {
-        return; // NPC.cs:81199-81202
+        return; // NPC.cs:82182-82185
     }
     if net_mode == 1 && owner != my_player {
-        // NPC.cs:81206-81210: a simulated strike from another client asserts
+        // NPC.cs:82189-82193: a simulated strike from another client asserts
         // and never reaches the wire.
         return;
     }
-    if net_mode == 1 {
-        out.push(NpcSend::Strike { slot, to: None }); // NPC.cs:81218
+    if pending_strike {
+        // NPC.cs:82196-82200: "Nested strikes not supported" — returns before
+        // SendData(28) / PushPendingDamage.
+        return;
+    }
+    if net_mode != 0 {
+        // NPC.cs:82201 -> SendData(28, -1, -1, null, whoAmI, ...): only
+        // netMode 0 early-returns (`NetMessage.cs:85-88`).
+        out.push(NpcSend::Strike { slot, to: None });
     }
 }
 
@@ -597,8 +644,12 @@ pub(crate) fn expired_buff_sweep(
     }
 }
 
-/// `NPC.Transform`'s pair (`NPC.cs:81131-81135`): `23` then `54`, in that
-/// order, server-only.
+/// `NPC.Transform`'s pair (`NPC.cs:82111-82115`): `23` then `54`, in that
+/// order, server-only. `Transform` runs `SetDefaults(newType)` first
+/// (`NPC.cs:82076`), which sets `netUpdate = true` and clears both pending
+/// cooldown flags (`NPC.cs:8570-8572`); that reset precedes the sends on every
+/// net mode. The `23`'s `flag4` clear (`NetMessage.cs:1827-1835`) is
+/// priority-only, so a normal active mob keeps `netUpdate = true` after it.
 pub(crate) fn transform_sends(
     st: &mut NpcNetState,
     view: &NpcView,
@@ -607,9 +658,15 @@ pub(crate) fn transform_sends(
     players: &[PlayerView; 256],
     out: &mut Vec<NpcSend>,
 ) {
+    if net_mode != 1 {
+        // `SetDefaults`' net reset (`NPC.cs:8570-8572`), before the 23/54.
+        st.net_update = true;
+        st.pending_spam_cooldown = false;
+        st.pending_full_spam_cooldown = false;
+    }
     if net_mode == 2 {
-        send_state(st, view, slot, None, players, out); // NPC.cs:81133
-        out.push(NpcSend::BuffList { slot }); // NPC.cs:81134
+        send_state(st, view, slot, None, players, out); // NPC.cs:82113
+        out.push(NpcSend::BuffList { slot }); // NPC.cs:82114
     }
 }
 

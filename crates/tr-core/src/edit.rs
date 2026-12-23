@@ -60,6 +60,7 @@ pub use kill::{
     solid_tile,
     drop_precedes_cells,
     square_tile_frame_default, square_tile_frame_default_legacy, square_tile_frame_record,
+    square_tile_frame_with_hook,
     clear_protected_spots, protect_spot, spot_protected,
     BulbSummonEvent, CellKillEvent, HerbEvent, KillSounds, MannequinDropEvent, ObjectDrop,
     PileLootEvent, PotEvent,
@@ -476,7 +477,7 @@ pub fn interact_at_with_lang(
     rng: &mut UnifiedRandom,
     lang: &dyn Fn(&str, &[String]) -> String,
 ) -> TileInteraction {
-    // `TileInteractionsCheck` (`Player.cs:32031-32041`): active tiles only.
+    // `TileInteractionsCheck` (`Player.cs:32326-32337`): active tiles only.
     let Some(t) = world.tile(i, j).copied() else {
         return TileInteraction::None;
     };
@@ -523,7 +524,7 @@ pub fn interact_at_with_lang(
             buff_time,
         };
     }
-    // The dial branches (`Player.cs:32636-32653`): the C# chain tests
+    // The dial branches (`Player.cs:32937-32954`): the C# chain tests
     // `Main.tile[myX, myY].type` literals here. The port's registry has no
     // defs for 356/663 (they place through the legacy single-tile route), so
     // this arm reads the kind the same way, before the registry lookup.
@@ -532,7 +533,7 @@ pub fn interact_at_with_lang(
         // the smart-interact candidate provider, `smart_interact.rs:755`).
         return dial_interaction(world, t.kind == 356, false);
     }
-    // The nine monolith kinds (`Player.cs:32271-32277`, W4-c42 final): the
+    // The nine monolith kinds (`Player.cs:32572-32578`, W4-c42 final): the
     // C# arm sets `flag2`, plays the Mech-28 click, arms the grapple
     // cooldown and runs `WorldGen.SwitchMonolith`; the app half owns all of
     // that (`use_switch_monolith` over the kept body) and the interaction
@@ -541,7 +542,7 @@ pub fn interact_at_with_lang(
     if matches!(t.kind, 410 | 480 | 509 | 657 | 658 | 720 | 721 | 725 | 733) {
         return TileInteraction::MonolithToggle { x: i, y: j };
     }
-    // The right-click toggle family (`Player.cs:32228-32284`), in the C#
+    // The right-click toggle family (`Player.cs:32529-32585`), in the C#
     // chain order: the music box 139, the Campfires set, the fountain 207,
     // the party centre 455. All play the Mech-28 click at the CLICKED cell
     // before the toggle (the app half); the wiring halves are app-side
@@ -601,12 +602,12 @@ pub fn interact_at_with_lang(
             object_drops: click_drops,
         };
     }
-    // The bank tiles (tiles 29/97/463/491, `Player.cs:33056-33138`): the
-    // num73 switch maps 29 -> -2, 97 -> -3, 463 -> -4, 491 -> -5. The
+    // The bank tiles (tiles 29/97/463/491, `Player.cs:33370-33453`): the
+    // num74 switch maps 29 -> -2, 97 -> -3, 463 -> -4, 491 -> -5. The
     // vanilla opens via `OpenChest(num74, num75, num76)`; the port's banks
     // are player-bounded (`Player.bank[1..4]`, `Player.cs:1580-1591`), so
     // only the chest index moves. The vault's `disableVoidBag` gate
-    // (:33134-33139) is enforced downstream by `chest::toggle_open`
+    // (:33449-33452) is enforced downstream by `chest::toggle_open`
     // (W4-g56 — the MP-only net-slot lock, `Player.disable_void_bag`).
     if matches!(t.kind, 29 | 97 | 463 | 491) {
         let bank = match t.kind {
@@ -617,7 +618,7 @@ pub fn interact_at_with_lang(
         };
         return TileInteraction::BankOpen { bank };
     }
-    // The sit cases beyond the registry chair (`Player.cs:32313-32330`): the
+    // The sit cases beyond the registry chair (`Player.cs:32614-32630`): the
     // C# chain tests the kind literals — chairs/toilets (15/497) and
     // benches/thrones/picnic tables (89/102/487) — and routes both to
     // `sitting.SitDown`. Tile 15 keeps riding the registry def above
@@ -633,16 +634,16 @@ pub fn interact_at_with_lang(
     // 621 cannot coexist; f41c `f1f95be4` is canonical.
     // The port routes on the registry def's `interaction` tag (Decision #3)
     // where the C# chain tests `Main.tile[myX, myY].type` literals
-    // (`Player.cs:32835`/:32857 for 10/11).
+    // (`Player.cs:33105`/:33127 for 10/11).
     let Some(def) = crate::tileobject::def_for_tile(t.kind) else {
         // No registry def: the C# chain falls through to the crafting
-        // station tail (`Player.cs:33279`), which the legacy single-tile
+        // station tail (`Player.cs:33597`), which the legacy single-tile
         // kinds (the dials aside — they returned above) reach as well.
         return TileInteraction::StationInteract { kind: t.kind };
     };
     match def.interaction {
         // a18-e2-4 — the registry `Bank` tag is SHADOWED: the 29/97/463/491
-        // literal arm above (the C# `num73` switch, `:33056-33138`) already
+        // literal arm above (the C# `num74` switch, `:33374-33453`) already
         // answers every bank tile, so this arm could never fire. One route
         // only: the registry tag falls to the same station tail as `None`
         // (no other def carries it — `registry.rs`'s four rows are the same
@@ -663,19 +664,19 @@ pub fn interact_at_with_lang(
             TileInteraction::CandleToggled
         }
         crate::tileobject::Interaction::Chair => {
-            // `Player.cs:32313-32321` + `PlayerSittingHelper.SitDown`'s
-            // target decode (`PlayerSittingHelper.cs:144-321`). The range
+            // `Player.cs:32614-32620` + `PlayerSittingHelper.SitDown`'s
+            // target decode (`GameContent/PlayerSittingHelper.cs:145-323`). The range
             // gate (`IsWithinSnappngRangeToTile(myX, myY, 40)`) is the
             // caller's — the click distance is already smart-gated.
             chair_sit_target(world, i, j, direction)
         }
         crate::tileobject::Interaction::Bed => {
-            // `Player.cs:32654-32692`: the frame decode finds the bed's
+            // `Player.cs:32955-33002`: the frame decode finds the bed's
             // spawn cell; the bottom half sets/removes the spawn, the top
             // half starts sleeping (`sleeping.StartSleeping`,
-            // `PlayerSleepingHelper.cs:155-190` — the decode below, the snap
+            // `GameContent/PlayerSleepingHelper.cs:155-191` — the decode below, the snap
             // state lands in `Player::sleep_down`). The click is consumed on
-            // both halves (`flag2 = true` at `:32655`/:32672).
+            // both halves (`flag2 = true` at `:32957`/:32983).
             let frame_x = t.frame_x as i32;
             let mut num36 = i + frame_x / 18 * -1;
             if frame_x < 72 {
@@ -703,7 +704,7 @@ pub fn interact_at_with_lang(
                     spawn_y: num37,
                 }
             } else {
-                // `Player.cs:32669-32677`: `if (!IsHoveringOverABottomSide...)
+                // `Player.cs:32981-32986`: `if (!IsHoveringOverABottomSide...)
                 // { if (IsWithinSnappngRangeToTile(myX, myY, 96)) StartSleeping; }`
                 // — the decode mirrors `StartSleeping`'s
                 // `GetSleepingTargetInfo` call; a failed decode leaves the
@@ -776,11 +777,11 @@ pub fn interact_at_with_lang(
         crate::tileobject::Interaction::Door => {
             let mut drops = Vec::new();
             if t.kind == 10 {
-                // The closed-door branch (`Player.cs:32835-32856`): open with
+                // The closed-door branch (`Player.cs:33105-33126`): open with
                 // the player's facing; while the tile is still a closed door,
                 // retry with the opposite direction. After a validate-kill
                 // the cell no longer has kind 10 (`KillTile` resets `type`,
-                // `WorldGen.cs:63915`), so the cleanup path skips the retry.
+                // `WorldGen.cs:64546`), so the cleanup path skips the retry.
                 if open_door(world, i, j, direction, &mut drops, None, rng) {
                     return TileInteraction::DoorOpened {
                         object_drops: drops,
@@ -797,7 +798,7 @@ pub fn interact_at_with_lang(
                     object_drops: drops,
                 }
             } else if close_door(world, i, j, false, cell_blocked, &mut drops, None, rng) {
-                // The open-door branch (`Player.cs:32857-32864`).
+                // The open-door branch (`Player.cs:33127-33174`).
                 TileInteraction::DoorClosed {
                     object_drops: drops,
                 }
@@ -810,7 +811,8 @@ pub fn interact_at_with_lang(
     }
 }
 
-/// `PlayerSittingHelper.GetSittingTargetInfo` (`PlayerSittingHelper.cs:144-321`)
+/// `PlayerSittingHelper.GetSittingTargetInfo`
+/// (`GameContent/PlayerSittingHelper.cs:145-323`)
 /// — the full sit decode: returns `(seat_x, seat_y, target_direction,
 /// seat_down_offset)` (the C# `playerSittingPosition`/`targetDirection`/
 /// `seatDownOffset` outs) or `None` when the tile is not sittable. The
@@ -834,7 +836,7 @@ pub fn sitting_target_info(
     let mut num3 = 6i32;
     let mut zero = (0.0f32, 0.0f32);
     match t.kind {
-        // case 15 / 497 (`:163-181`).
+        // case 15 / 497 (`:164-184`).
         15 | 497 => {
             if t.kind == 15 && t.frame_y / 40 == 27 {
                 seat_down_offset.1 = 4.0;
@@ -844,7 +846,7 @@ pub fn sitting_target_info(
             }
             target_direction = if t.frame_x != 0 { 1 } else { -1 };
         }
-        // case 102 (`:183-209`).
+        // case 102 (`:185-212`).
         102 => {
             let num4 = t.frame_x / 18;
             if num4 == 0 {
@@ -862,7 +864,7 @@ pub fn sitting_target_info(
             target_direction = player_direction;
             num3 = 0;
         }
-        // case 487 (`:211-229`).
+        // case 487 (`:213-232`).
         487 => {
             let num7 = t.frame_x % 72 / 18;
             if num7 == 1 {
@@ -879,7 +881,7 @@ pub fn sitting_target_info(
             num3 = 0;
             seat_down_offset.1 -= 1.0;
         }
-        // case 89 (`:231-314`): the per-style seat-offset table over
+        // case 89 (`:233-317`): the per-style seat-offset table over
         // `frameX / 54`, the side pick over `frameX % 54` and the facing.
         89 => {
             target_direction = player_direction;
@@ -933,13 +935,13 @@ pub fn sitting_target_info(
             } else {
                 seat_down_offset = vector3;
             }
-            // `seatDownOffset += zero2` with `zero2.X = 1f` (`:239`, `:313`).
+            // `seatDownOffset += zero2` with `zero2.X = 1f` (`:241`, `:315`).
             seat_down_offset.0 += 1.0;
         }
         _ => unreachable!("the kind gate above"),
     }
     // `playerSittingPosition = new Point(num, num2 + 1).ToWorldCoordinates(8, 16)`
-    // `.X += targetDirection * num3; .X += zero.X` (`:317-319`).
+    // `.X += targetDirection * num3; .X += zero.X` (`:319-321`).
     let seat_x = num as f32 * 16.0 + 8.0 + target_direction as f32 * num3 as f32 + zero.0;
     let seat_y = (num2 + 1) as f32 * 16.0 + 16.0;
     Some((seat_x, seat_y, target_direction, seat_down_offset))
@@ -959,9 +961,9 @@ fn chair_sit_target(world: &World, x: i32, y: i32, player_direction: i32) -> Til
     }
 }
 
-/// `PlayerSleepingHelper.GetSleepingTargetInfo` (`PlayerSleepingHelper.cs:192-224`)
+/// `PlayerSleepingHelper.GetSleepingTargetInfo` (`GameContent/PlayerSleepingHelper.cs:193-225`)
 /// — the bed sleep decode: `(anchor_x, anchor_y, target_direction, bed_style)`
-/// where the style keys `SetOffsetbyBed` (`:226-279`). `CanBeSleptIn` is
+/// where the style keys `SetOffsetbyBed` (`:227-279`). `CanBeSleptIn` is
 /// `CreateBoolSet(false, 79)` (`TileID.cs:514`).
 pub fn sleeping_target_info(world: &World, x: i32, y: i32) -> Option<(f32, f32, i32, u32)> {
     let t = world.tile(x, y)?;
@@ -990,14 +992,14 @@ pub fn sleeping_target_info(world: &World, x: i32, y: i32) -> Option<(f32, f32, 
     Some((anchor_x, anchor_y, target_direction, t.frame_y as u32 / 36))
 }
 
-/// The dial use-trigger (`Player.cs:32636-32653`): the click is consumed
-/// unconditionally (`flag2 = true`, `:32637`); the arm fires only under the
+/// The dial use-trigger (`Player.cs:32937-32954`): the click is consumed
+/// unconditionally (`flag2 = true`, `:32939`); the arm fires only under the
 /// compound gate `!fastForwardTimeToX && (netMode == 1 || cooldown == 0)`
-/// (`:32639`/:32648). `is_mp_client` is the `Main.netMode == 1` disjunct —
+/// (`:32940`/:32949). `is_mp_client` is the `Main.netMode == 1` disjunct —
 /// a client bypasses the cooldown and arms the send (not the local timer)
-/// via `Main.Sundialing`'s client branch (`Main.cs:6173-6177`); the port is
+/// via `Main.Sundialing`'s client branch (`Main.cs:6456-6460`); the port is
 /// single-player, so the sole caller passes `false` (`Main.netMode == 0`).
-/// On fire, `Main.Sundialing()`/`Moondialing()` (`Main.cs:6169-6196`, SP
+/// On fire, `Main.Sundialing()`/`Moondialing()` (`Main.cs:6452-6480`, SP
 /// branch) arm the fast-forward and start the 8-day cooldown; a refused
 /// click changes nothing and plays no sound. `sundial` selects the dial
 /// (356) over the moondial (663).
@@ -1005,48 +1007,48 @@ fn dial_interaction(world: &mut World, sundial: bool, is_mp_client: bool) -> Til
     let (already_ff, cooling) = if sundial {
         (
             world.fast_forward_to_dawn,
-            world.sundial_cooldown != 0, // `Main.sundialCooldown == 0`, `:32639`
+            world.sundial_cooldown != 0, // `Main.sundialCooldown == 0`, `:32940`
         )
     } else {
         (
             world.fast_forward_to_dusk,
-            world.moondial_cooldown != 0, // `Main.moondialCooldown == 0`, `:32648`
+            world.moondial_cooldown != 0, // `Main.moondialCooldown == 0`, `:32949`
         )
     };
-    // `:32639`/:32648 — `Main.netMode == 1` short-circuits the cooldown
+    // `:32940`/:32949 — `Main.netMode == 1` short-circuits the cooldown
     // conjunct, so a client still enters the arm while its own copy of the
     // cooldown is running (the authority sends the FF). The port has no
     // session net mode; the caller passes `false`, which reduces this to the
     // single-player `cooldown == 0` gate.
     if already_ff || (!is_mp_client && cooling) {
-        // Refused: the gate at `:32639`/:32648 is false — the click was still
+        // Refused: the gate at `:32940`/:32949 is false — the click was still
         // consumed, but no dial arms and no sound plays.
         return TileInteraction::DialRefused;
     }
     if sundial {
-        world.sundialing(); // Main.Sundialing, Main.cs:6169-6181
+        world.sundialing(); // Main.Sundialing, Main.cs:6452-6465
     } else {
-        world.moondialing(); // Main.Moondialing, Main.cs:6184-6196
+        world.moondialing(); // Main.Moondialing, Main.cs:6467-6480
     }
     TileInteraction::DialStarted { sundial }
 }
 
-/// `WorldGen.UnlockDoor` (`WorldGen.cs:37599-37628`): the locked golden
+/// `WorldGen.UnlockDoor` (`WorldGen.cs:38015-38044`): the locked golden
 /// door's column walks UP from `(i, j)` to the `frameY == 594` top cell;
 /// a `frameY < 594` cell or the world edge aborts BEFORE any write (the
 /// C# reads `Main.tile[i, num]` after the decrement — an out-of-world read
 /// throws; the port answers `false`, the fail-neutral guard). On the found
 /// top the three door rows shift `frameY += 54` (the locked sheet row to
 /// the unlocked one). The sound (`PlaySound(22, i * 16, num * 16 + 16)`
-/// `:37614` — the Unlock cue at the door's MIDDLE row), the 4-per-row dust
-/// 11 (:37622-37625) and the progression event 22 (:37627) are app-side;
+/// `:38030` — the Unlock cue at the door's MIDDLE row), the 4-per-row dust
+/// 11 (:38038-38041) and the progression event 22 (:38043) are app-side;
 /// the returned `Some(top_y)` is the cue row's anchor. `None` = no locked
 /// top found (nothing written, no sound).
 pub fn unlock_door(world: &mut World, i: i32, j: i32) -> Option<i32> {
-    // `:37602-37605` — the clicked cell must exist.
+    // `:38018-38021` — the clicked cell must exist.
     world.tile(i, j)?;
     let mut num = j;
-    // `:37606-37613` — walk up to the frameY-594 top; a lower frame or the
+    // `:38022-38029` — walk up to the frameY-594 top; a lower frame or the
     // edge aborts (the C#'s `num <= 0` guard rides the same read).
     while world.tile(i, num)?.frame_y != 594 {
         num -= 1;
@@ -1055,7 +1057,7 @@ pub fn unlock_door(world: &mut World, i: i32, j: i32) -> Option<i32> {
             return None;
         }
     }
-    // `:37615-37626` — the three rows shift to the unlocked sheet row.
+    // `:38031-38042` — the three rows shift to the unlocked sheet row.
     for k in num..=num + 2 {
         if let Some(t) = world.tile_mut(i, k) {
             t.frame_y += 54;
@@ -1068,11 +1070,11 @@ pub fn unlock_door(world: &mut World, i: i32, j: i32) -> Option<i32> {
 /// One trapdoor/gate toggle's result: the success flag, the object drops the
 /// refusal/cut kills produced (the `open_door`/`close_door` convention — the
 /// app spawns them on its stage's stream), and the refuse-cue position.
-/// `refuse_cue` is `Some` only on `ShiftTrapdoor`'s fall-through (`:51594`,
+/// `refuse_cue` is `Some` only on `ShiftTrapdoor`'s fall-through (`:52125`,
 /// the 9 at the clicked cell) — the in-arm `return false` refusals and the
 /// tall gate's refusals play NOTHING and leave it `None`.
 /// `wire_skips` carries the `Wiring.SkipWire` cells of the three
-/// `ShiftTrapdoor` blocks (`:51459-51464`, `:51501-51506`, `:51556-51561`).
+/// `ShiftTrapdoor` blocks (`:51990-51993`, `:52032-52035`, `:52088-52091`).
 /// The C# only performs them when `Main.netMode != 1 && Wiring.running`; the
 /// port has no wiring flood on the interaction/MP-message callers, so they
 /// ride this seam (the `open_door` `wire_skips` convention) and the app layer
@@ -1096,12 +1098,12 @@ pub struct ShiftResult {
 /// BELOW the player's row; false → -1, above). `only_close_or_open`: 1
 /// refuses the 386→387 arm, 0 refuses the 387→386 arm, -1 (the interaction
 /// default) allows both. The three success arms play the pitched door cue
-/// (`PlaySound(8, ...)` `:51470`/:51512/:51563` — app-side, at the returned
-/// `cue_pos`); the fall-through refuse plays 9 (`:51594`) at the SNAPPED
+/// (`PlaySound(8, ...)` `:51999`/:52041/:52093` — app-side, at the returned
+/// `cue_pos`); the fall-through refuse plays 9 (`:52125`) at the SNAPPED
 /// `(x, y)` — the refuse position is the caller's clicked cell for the
 /// wrong-kind fall-through (the snap only runs inside the arms). The
-/// `Wiring.SkipWire` quads (`:51459-51464`, `:51501-51506`,
-/// `:51556-51561`) are collected into [`ShiftResult::wire_skips`] (the
+/// `Wiring.SkipWire` quads (`:51990-51993`, `:52032-52035`,
+/// `:52088-52091`) are collected into [`ShiftResult::wire_skips`] (the
 /// `open_door` seam); the caller inserts them only while `Wiring.running`
 /// (`Main.netMode != 1 && Wiring.running`). `cell_blocked` is the
 /// `Collision.EmptyTile(ignoreTiles: true)` entity half.
@@ -1146,7 +1148,7 @@ pub fn shift_trapdoor(
     );
     out.shifted = shifted;
     if shifted {
-        // The success cue rides `Some`, the `:51594` fall-through
+        // The success cue rides `Some`, the `:52125` fall-through
         // `ShiftResult::refuse_cue`; the in-arm refusals queue nothing.
         if let Some(&(_, px, py)) = cues.iter().find(|c| c.0) {
             return (out, Some((px, py)));

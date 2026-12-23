@@ -682,10 +682,10 @@ impl Ambience {
         }
     }
 
-    /// c0104: the post-gate `AmbienceServer.Update` half (`Main.cs:17489`).
-    /// The frame calls this from `ambience_phase` and drains the queued
-    /// spawns at the end of the world tick (`drain_pending_spawns`, the
-    /// `ConsumeAllMainThreadActions` slot); direct callers get both here.
+    /// c0104: the post-gate `AmbienceServer.Update` half (`Main.cs:17489`):
+    /// steps the scheduler and queues the tick's spawns (`pending_spawns`);
+    /// the frame drains them at the end of the world tick
+    /// (`drain_pending_spawns`, the `ConsumeAllMainThreadActions` slot).
     pub(crate) fn update_scheduler_phase(
         &mut self,
         dt: f32,
@@ -700,8 +700,13 @@ impl Ambience {
         while self.scheduler_accumulator >= STEP {
             self.scheduler_accumulator -= STEP;
             self.update_scheduler(ctx, rng);
-            self.drain_pending_spawns(ctx);
         }
+    }
+
+    /// Whether the tick queued any `NetAmbienceModule` spawns waiting for the
+    /// end-of-tick drain (c0111).
+    pub(crate) fn has_pending_spawns(&self) -> bool {
+        !self.pending_spawns.is_empty()
     }
 
     /// `Main._mainThreadActions` consume (`Main.cs:17040-17047`,
@@ -1907,7 +1912,7 @@ mod tests {
 
     #[test]
     fn air_balloon_uses_raw_world_coordinates_and_sheet_draws() {
-        // `:1105-1122`: flip coin, tile-anchored X, Y above the surface,
+        // `:1127-1176`: flip coin, tile-anchored X, Y above the surface,
         // depth, sheet, row, lifetime — in that order, no screen mapping.
         let world = test_world();
         let ctx = ctx(&world, true, SURFACE_Y);
@@ -1923,6 +1928,7 @@ mod tests {
         let life = r.next_range(20, 51) * 60;
         assert_eq!(e.flip, flip);
         assert_eq!(e.position.x, x);
+        assert_eq!(e.position.y, y);
         assert_eq!(e.depth, depth);
         assert_eq!(e.variant, variant as u8);
         assert_eq!(e.frame, row as u32);
@@ -2447,8 +2453,8 @@ mod tests {
             "FreezeTime freezes the spawn timer"
         );
         assert_eq!(
-            amb.frame_counter, 1,
-            "the entity loop still runs once (max(1, dayRate))"
+            amb.frame_counter, 0,
+            "an inactive sky (empty list, AmbientSky.cs:1371-1397) never advances _frameCounter"
         );
         assert_eq!(rng, UnifiedRandom::new(7), "the frozen timer pays no draws");
 
@@ -2459,8 +2465,81 @@ mod tests {
             amb.updates_until_next_attempt, 45,
             "raw dayRate is subtracted"
         );
-        assert_eq!(amb.frame_counter, 6, "five entity ticks per step");
+        assert_eq!(amb.frame_counter, 0, "the entity walk stays inactive while empty");
         assert_eq!(rng, UnifiedRandom::new(7), "a positive timer pays no draws");
+    }
+
+    /// c0105-c0109: the sky-active machine (`SkyManager._activeSkies` /
+    /// `AmbientSky.IsActive`): `_frameCounter` is frozen until the first
+    /// `Spawn` activates the sky, runs once per `max(1, dayRate)` while
+    /// entities live, and freezes again after the last entity expires.
+    #[test]
+    fn c0105_frame_counter_freezes_while_the_sky_is_inactive() {
+        let world = test_world();
+        let c = ctx(&world, true, SURFACE_Y);
+        let mut amb = Ambience::new();
+        amb.updates_until_next_attempt = i32::MAX;
+        let tick = 1.0 / 60.0;
+        for _ in 0..10 {
+            amb.update_entities(tick, &c);
+        }
+        assert_eq!(amb.frame_counter, 0, "no Spawn yet: AmbientSky.Update is not called");
+        amb.spawn(&c, BirdsV, 5);
+        for _ in 0..3 {
+            amb.update_entities(tick, &c);
+        }
+        assert_eq!(amb.frame_counter, 3, "active sky advances _frameCounter per tick");
+        // Expire the only entity: the tick that removes it still ticks, then
+        // the sky deactivates (AmbientSky.cs:1394-1397) and the counter freezes.
+        amb.entities[0].is_active = false;
+        amb.update_entities(tick, &c);
+        let frozen = amb.frame_counter;
+        assert_eq!(frozen, 4, "the removal tick still advances _frameCounter");
+        assert!(amb.entities.is_empty());
+        for _ in 0..10 {
+            amb.update_entities(tick, &c);
+        }
+        assert_eq!(amb.frame_counter, frozen, "inactive sky freezes _frameCounter");
+        // A new spawn re-activates it and the counter resumes from its value.
+        amb.spawn(&c, BirdsV, 5);
+        for _ in 0..2 {
+            amb.update_entities(tick, &c);
+        }
+        assert_eq!(amb.frame_counter, frozen + 2, "reactivated sky resumes the counter");
+    }
+
+    /// c0110/c0112: the scheduler picks among every active visible player
+    /// (`Main.rand.Next(num)`) and gates height/spawn anchor on the chosen
+    /// player; an explicit forced-spawn target resolves its own player.
+    #[test]
+    fn c0110_players_list_pick_draws_next_num_and_gates_on_the_chosen_player() {
+        let world = test_world();
+        let mut amb = Ambience::new();
+        let c = ctx(&world, true, SURFACE_Y);
+        // Two visible players: local at the surface, a remote peer in the
+        // underworld band (sees ambience, but fails the sky height gate).
+        amb.set_players(vec![
+            AmbiencePlayer { id: 0, active: true, center: c.player_center, y: SURFACE_Y, local: true },
+            AmbiencePlayer { id: 1, active: true, center: Vec2::new(500.0, HELL_Y), y: HELL_Y, local: false },
+        ]);
+        // The visible-player pick draws Next(2), not Next(1).
+        let mut rng = UnifiedRandom::new(21);
+        let mut twin = UnifiedRandom::new(21);
+        let picked = amb.find_player_that_can_see_ambience(&c, &mut rng).unwrap();
+        assert_eq!(picked.id, twin.next_max(2) as u32);
+        assert_eq!(rng, twin, "one Next(num) draw over the visible players");
+        // A forced spawn with an explicit target gates on THAT player's Y:
+        // player 1 (hell band) fails the sky gate for a Meteor; player 0 passes.
+        amb.updates_until_next_attempt = i32::MAX;
+        amb.forced_spawn_for_tests(Meteor, 1, 777);
+        let before = amb.entities.len();
+        let mut rng2 = UnifiedRandom::new(5);
+        amb.step_once(&c, &mut rng2);
+        assert_eq!(amb.entities.len(), before, "hell-band target rejects a sky-band type");
+        amb.forced_spawn_for_tests(Meteor, 0, 778);
+        amb.step_once(&c, &mut rng2);
+        assert_eq!(amb.entities.len(), before + 1, "surface target passes the sky gate");
+        assert!(matches!(amb.entities.last().unwrap().kind, SkyKind::Meteor));
     }
 
     #[test]
@@ -2510,6 +2589,7 @@ mod tests {
             bg_alpha_front: bg,
             background_enabled: backgrounds,
             world_surface: 400.0,
+            ocean_line: std::cell::Cell::new((0.0, 0.0)),
         }
     }
 
@@ -2522,7 +2602,7 @@ mod tests {
         let c = ctx(&world, true, SURFACE_Y);
         let mut e = spawn_pegasus(&mut FastRandom::new(1), &c);
         e.opacity = 1.0;
-        let rgba = e.draw_color(&draw_ctx(&bg, true));
+        let rgba = e.draw_color(&draw_ctx(&bg, true), 0.0);
         // The base lerp: sky (0.5,0.6,0.7) toward white by 0.2, times alpha 1.
         assert!(
             (rgba[0] - (0.5 + 0.5 * 0.2) * 0.25).abs() < 1e-5,
@@ -2541,7 +2621,7 @@ mod tests {
         let c = ctx(&world, true, SURFACE_Y);
         let mut e = spawn_vulture(&mut FastRandom::new(1), &c);
         e.opacity = 1.0;
-        let rgba = e.draw_color(&draw_ctx(&bg, true));
+        let rgba = e.draw_color(&draw_ctx(&bg, true), 0.0);
         assert!((rgba[0] - (0.5 + 0.5 * 0.2) * 0.9).abs() < 1e-5, "{rgba:?}");
     }
 
@@ -2563,13 +2643,13 @@ mod tests {
         // scaled by it (`:871`) — at zero both branches are unobservable, so
         // set full opacity to make the gate and the grey lerp measurable.
         e.opacity = 1.0;
-        let off = e.draw_color(&draw_ctx(&bg, false));
+        let off = e.draw_color(&draw_ctx(&bg, false), 0.0);
         assert_eq!(
             off,
             [0.0, 0.0, 0.0, 0.0],
             "backgrounds off: helper returns 0 (`:909-916`)"
         );
-        let on = e.draw_color(&draw_ctx(&bg, true));
+        let on = e.draw_color(&draw_ctx(&bg, true), 0.0);
         let t = e.depth / 15.0;
         let expect = 1.0 + (128.0 / 255.0 - 1.0) * t;
         assert!((on[0] - expect).abs() < 1e-5, "{on:?} vs {expect}");
@@ -2593,7 +2673,7 @@ mod tests {
         );
         let e = &mut entities[0];
         e.opacity = 1.0;
-        let rgba = e.draw_color(&draw_ctx(&bg, true));
+        let rgba = e.draw_color(&draw_ctx(&bg, true), 0.0);
         let t = e.brightness_lerper;
         let expect_r = 0.5 + (102.0 / 255.0 - 0.5) * t;
         assert!((rgba[0] - expect_r).abs() < 1e-5, "{rgba:?}");
@@ -2622,18 +2702,18 @@ mod tests {
         let e = &mut entities[0];
         e.opacity = 1.0;
         let base = 0.5 + 0.5 * 0.2;
-        assert!((e.draw_color(&dctx)[0] - base * 0.4).abs() < 1e-5);
+        assert!((e.draw_color(&dctx, 0.0)[0] - base * 0.4).abs() < 1e-5);
         let mut entities = Vec::new();
         append_group(&mut entities, &mut FastRandom::new(2), &c, GroupKind::Bats);
         let e = &mut entities[0];
         e.opacity = 1.0;
-        assert!((e.draw_color(&dctx)[0] - base * 0.9).abs() < 1e-5);
+        assert!((e.draw_color(&dctx, 0.0)[0] - base * 0.9).abs() < 1e-5);
         let mut e = spawn_eoc(&mut FastRandom::new(2), &c, EocVariant::Crimera);
         e.opacity = 1.0;
-        assert!((e.draw_color(&dctx)[0] - base * 0.5).abs() < 1e-5);
+        assert!((e.draw_color(&dctx, 0.0)[0] - base * 0.5).abs() < 1e-5);
         let mut e = spawn_eoc(&mut FastRandom::new(2), &c, EocVariant::Eos);
         e.opacity = 1.0;
-        assert!((e.draw_color(&dctx)[0] - base * 0.6).abs() < 1e-5);
+        assert!((e.draw_color(&dctx, 0.0)[0] - base * 0.6).abs() < 1e-5);
     }
 
     #[test]
@@ -2647,7 +2727,7 @@ mod tests {
         let bg = [0.0f32; 16];
         let mut ctx_draw = draw_ctx(&bg, true);
         ctx_draw.atmo = 0.5;
-        let rgba = e.draw_color(&ctx_draw);
+        let rgba = e.draw_color(&ctx_draw, 0.0);
         // draw_color itself does not include atmo; draw_depth_range multiplies.
         assert!((rgba[3] - 1.0).abs() < 1e-5);
         let full = 0.5 + 0.5 * 0.2;
@@ -2816,7 +2896,7 @@ mod tests {
 // --- Draw side (the CommonDraw port; consumed by render::sky) ---
 
 /// The draw-time inputs `CommonDraw` reads off `Main`
-/// (`AmbientSky.cs:58-65`): the view centre, the backbuffer size, the sky
+/// (`AmbientSky.cs:59-69`): the view centre, the backbuffer size, the sky
 /// colour, the atmosphere density and the per-layer cross-fade alphas.
 pub(crate) struct SkyDrawCtx<'a> {
     /// The view centre in world pixels (`Main.Camera.Center`).
@@ -2826,16 +2906,22 @@ pub(crate) struct SkyDrawCtx<'a> {
     pub screen: Vec2,
     /// `Main.ColorOfTheSkies`.
     pub color_of_the_skies: [f32; 3],
-    /// `Main.atmo` (`Main.cs:2503`).
+    /// `Main.atmo` (`Main.cs:2701`).
     pub atmo: f32,
     /// `Main.bgAlphaFrontLayer`.
     pub bg_alpha_front: &'a [f32; 16],
     /// `Main.BackgroundEnabled` - the hellbat visibility gate
-    /// (`AmbientSky.cs:888-895`).
+    /// (`AmbientSky.cs:909-916`).
     pub background_enabled: bool,
     /// W4-f40: `Main.worldSurface` (tiles) — the `LanternSky` underground
     /// gate (`LanternSky.cs:165`).
     pub world_surface: f64,
+    /// `AmbientSkyDrawCache.OceanLineInfo` (`YScreenPosition`, `OceanOpacity`),
+    /// written by `Main.UpdateOceanWaterLineForAmbience` (`Main.cs:61644-61663`)
+    /// at the head of `DrawSurfaceBG_BackMountainsStep2` (`Main.cs:61568`) and
+    /// read by `Helper_GetOpacityWithAccountingForOceanWaterLine`
+    /// (`AmbientSky.cs:76-85`) in the fading entities' `GetColor` (`:165-168`).
+    pub ocean_line: std::cell::Cell<(f32, f32)>,
 }
 
 impl SkyEntity {
@@ -2889,7 +2975,7 @@ impl SkyEntity {
         }
     }
 
-    /// The EOC depth tier (`:1158-1166`/`:1182-1190`):
+    /// The EOC depth tier (`:1183-1191`/`:1207-1215`):
     /// `3`, demoted at depth <= 6 and <= 5.
     fn texture_tier(&self) -> u8 {
         if self.depth <= 5.0 {
@@ -2901,14 +2987,36 @@ impl SkyEntity {
         }
     }
 
+    /// `Helper_GetOpacityWithAccountingForOceanWaterLine` (`AmbientSky.cs:76-85`):
+    /// `1 - GetLerpValue(yScreen - 10, yScreen - 2, (GetDrawPositionByDepth()
+    /// - Main.Camera.UnscaledPosition).Y + SourceRectangle.Height / 2,
+    /// clamped) * OceanOpacity`.
+    fn ocean_water_line_factor(&self, ctx: &SkyDrawCtx, source_height: f32) -> f32 {
+        let (y_screen_position, ocean_opacity) = ctx.ocean_line.get();
+        if ocean_opacity == 0.0 {
+            return 1.0;
+        }
+        let depth = self.depth;
+        let draw_pos =
+            ctx.camera + (self.position - ctx.camera) * Vec2::new(1.0 / depth, 0.9 / depth);
+        let top_left = ctx.camera - ctx.screen * 0.5 / ctx.zoom;
+        // `int num = SourceRectangle.Height / 2;` (integer division).
+        let num = ((source_height as i32) / 2) as f32;
+        let t = (draw_pos.y - top_left.y) + num;
+        let lerp_value = lerp_clamped(y_screen_position - 10.0, y_screen_position - 2.0, t)
+            * ocean_opacity;
+        1.0 - lerp_value
+    }
+
     /// The `GetColor` overrides (`AmbientSky.cs`): the returned RGBA is the
     /// lerped/opacity-scaled colour *before* the `x Main.atmo` the shared
-    /// draw applies. `ctx.color_of_the_skies` is `Main.ColorOfTheSkies`.
-    fn draw_color(&self, ctx: &SkyDrawCtx) -> [f32; 4] {
+    /// draw applies. `ctx.color_of_the_skies` is `Main.ColorOfTheSkies`;
+    /// `source_height` is `SourceRectangle.Height` of the drawn frame.
+    fn draw_color(&self, ctx: &SkyDrawCtx, source_height: f32) -> [f32; 4] {
         let sky = ctx.color_of_the_skies;
         let opacity = self.opacity * self.final_opacity_multiplier;
         match self.kind {
-            // `:848-851`: `Lerp(White, Gray, Depth/15) * opacity * mult *
+            // `:869-872`: `Lerp(White, Gray, Depth/15) * opacity * mult *
             // Helper_GetOpacityWithAccountingForBackgroundsOff` — the hellbat
             // is invisible with backgrounds off. (`Color.Gray` = 128.)
             SkyKind::HellBat => {
@@ -2918,7 +3026,7 @@ impl SkyEntity {
                 let ch = (1.0 + (gray - 1.0) * t) * opacity * on;
                 [ch, ch, ch, opacity * on]
             }
-            // `:639-642`: the gastropod glows — `Lerp(bg,
+            // `:656-659`: the gastropod glows — `Lerp(bg,
             // Colors.AmbientNPCGastropodLight (102, 0, 63), BrightnessLerper)
             // * opacity * mult`, with no ocean-line term.
             SkyKind::Gastropod => {
@@ -2931,20 +3039,21 @@ impl SkyEntity {
                     opacity,
                 ]
             }
-            // The `FadingSkyEntity` base (`:159-162`): `Lerp(bg, White,
-            // BrightnessLerper) * opacity * mult * oceanLine` — the ocean line
-            // is the Q4 deviation (constant 1). The per-type overrides that
-            // only scale (`:323-326` pegasus [6], `:371-375` vulture,
-            // `:539-542` seagulls [4], `:962-965` bats, `:1171-1174` crimera
-            // [8], `:1195-1198` EOS [1]) fold their `bgAlphaFrontLayer`
-            // multiplier in here.
+            // The `FadingSkyEntity` base (`:165-168`): `Lerp(bg, White,
+            // BrightnessLerper) * Opacity * FinalOpacityMultiplier *
+            // Helper_GetOpacityWithAccountingForOceanWaterLine()` (`:76-85`).
+            // The per-type overrides that only scale (`:332-335` pegasus [6],
+            // `:381-386` vulture, `:554-557` seagulls [4], `:985-988` bats,
+            // `:1196-1199` crimera [8], `:1220-1223` EOS [1]) fold their
+            // `bgAlphaFrontLayer` multiplier in here.
             kind => {
                 let t = self.brightness_lerper;
+                let ocean = self.ocean_water_line_factor(ctx, source_height);
                 let mut rgba = [
-                    (sky[0] + (1.0 - sky[0]) * t) * opacity,
-                    (sky[1] + (1.0 - sky[1]) * t) * opacity,
-                    (sky[2] + (1.0 - sky[2]) * t) * opacity,
-                    opacity,
+                    (sky[0] + (1.0 - sky[0]) * t) * opacity * ocean,
+                    (sky[1] + (1.0 - sky[1]) * t) * opacity * ocean,
+                    (sky[2] + (1.0 - sky[2]) * t) * opacity * ocean,
+                    opacity * ocean,
                 ];
                 let bg = ctx.bg_alpha_front;
                 let multiplier = match kind {
@@ -2968,7 +3077,7 @@ impl SkyEntity {
 /// `SkyManager.DrawDepthRange`'s semantics on the port's surface pass: draw
 /// every entity with `Depth in (min_depth, last]`, then move the tracker down
 /// (`SkyManager.cs:53-60`). A call with `min_depth >= *last` no-ops — exactly
-/// the stale-parallax no-op of `Main.cs:59890`.
+/// the stale-parallax no-op of `Main.cs:54136`/`:61302`.
 pub(crate) fn draw_range_min(
     r: &mut tr_render::SpriteRenderer,
     entities: &[SkyEntity],
@@ -2997,9 +3106,9 @@ pub(crate) fn draw_range_remaining(
     *last = f32::NEG_INFINITY;
 }
 
-/// `AmbientSky.Draw` (`:1369-1380`) then `CommonDraw` (`:58-65`): the depth
+/// `AmbientSky.Draw` (`:1402-1414`) then `CommonDraw` (`:59-69`): the depth
 /// cull, the `(1/Depth, 0.9/Depth)` parallax about the view centre, the
-/// `depthScale / Depth` scale with the manager's `depthScale = 3` (`:1378`),
+/// `depthScale / Depth` scale with the manager's `depthScale = 3` (`:1412`),
 /// the centred origin and the `GetColor * Main.atmo` colour.
 fn draw_depth_range(
     r: &mut tr_render::SpriteRenderer,
@@ -3016,15 +3125,15 @@ fn draw_depth_range(
         let Some(sheet) = lookups.ambience.get(e.sheet_name()) else {
             continue;
         };
-        // The `Draw` overrides' `depthScale - x` arguments (`:428` pixie and
-        // `:646` gastropod at -0.1, `:546` seagull at -1.5; the rest use the
-        // manager's 3, `:1378`).
+        // The `Draw` overrides' `depthScale - x` arguments (`:440` pixie and
+        // `:663` gastropod at -0.1, `:561` seagull at -1.5; the rest use the
+        // manager's 3, `:1412`).
         let depth_scale = match e.kind {
             SkyKind::Seagulls => 1.5,
             SkyKind::PixiePosse | SkyKind::Gastropod => 2.9,
             _ => 3.0,
         };
-        // `GetDrawPositionByDepth` (`:67-70`).
+        // `GetDrawPositionByDepth` (`:71-74`).
         let depth = e.depth;
         let parallax = Vec2::new(1.0 / depth, 0.9 / depth);
         let draw_pos = ctx.camera + (e.position - ctx.camera) * parallax;
@@ -3059,8 +3168,8 @@ fn draw_depth_range(
         // is `source * scale * zoom` (the batch position mapping above is the
         // same transform).
         let size = [sheet.w * scale * ctx.zoom, frame_h * scale * ctx.zoom];
-        // `color: GetColor(Main.ColorOfTheSkies) * Main.atmo` (`:63`).
-        let mut color = e.draw_color(ctx);
+        // `color: GetColor(Main.ColorOfTheSkies) * Main.atmo` (`:64`).
+        let mut color = e.draw_color(ctx, frame_h);
         for c in &mut color {
             *c *= ctx.atmo;
         }

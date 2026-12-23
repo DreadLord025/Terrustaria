@@ -538,7 +538,7 @@ mod tests {
 
     #[test]
     fn the_type_map_and_items_are_verbatim() {
-        // `TeleportPylonType.cs:5-17` + `TETeleportationPylon.cs:116-131`:
+        // `TeleportPylonType.cs:5-17` + `TETeleportationPylon.cs:116-132`:
         // the style IS the type; the items 4876/4875/4916-4921/4951/
         // 5652-5653.
         assert_eq!(PylonType::from_tile_style(0), Some(PylonType::SurfacePurity));
@@ -548,6 +548,16 @@ mod tests {
         assert_eq!(PylonType::Jungle.item_id(), 4875);
         assert_eq!(PylonType::GlowingMushroom.item_id(), 4921);
         assert_eq!(PylonType::Shimmer.item_id(), 5653);
+        // `GetPylonItemTypeFromTileStyle` switches on the RAW style int
+        // (`TETeleportationPylon.cs:116-132`): 256+ and 11 wrap to nothing,
+        // they fall to 4876 instead of a byte-truncated real kind.
+        assert_eq!(PylonType::item_id_from_tile_style(0), 4876);
+        assert_eq!(PylonType::item_id_from_tile_style(1), 4875);
+        assert_eq!(PylonType::item_id_from_tile_style(8), 4951);
+        assert_eq!(PylonType::item_id_from_tile_style(10), 5653);
+        assert_eq!(PylonType::item_id_from_tile_style(11), 4876);
+        assert_eq!(PylonType::item_id_from_tile_style(257), 4876);
+        assert_eq!(PylonType::item_id_from_tile_style(266), 4876);
     }
 
     /// c3116 / c3166 / F504 c0736 — `TeleportPylonType : byte`
@@ -627,7 +637,7 @@ mod tests {
 
     #[test]
     fn the_npc_home_check_uses_the_zone_and_100px() {
-        // `:203-219`: the homes inside `ZoneScanSize` and < 100 px from the
+        // `:224-247`: the homes inside `ZoneScanSize` and < 100 px from the
         // pylon.
         let center = (400i16, 100i16);
         // Two homes within 100 tiles of their NPCs.
@@ -648,8 +658,14 @@ mod tests {
             ((490, 100), (490.5, 100.5)),
         ];
         assert!(!does_position_have_enough_npcs(&homes, center, 2));
-        // The Victory pylon needs none.
-        assert!(does_position_have_enough_npcs(&[], center, 0));
+        // `DoesPositionHaveEnoughNPCs` has no guard: `needed == 0` decrements
+        // to -1 and never hits `num == 0` → false (as in C#); the Victory
+        // pylon's `<= 0 => true` lives in the wrapper
+        // (`DoesPylonHaveEnoughNPCsAroundIt`, `TeleportPylonsSystem.cs:214-222`).
+        assert!(!does_position_have_enough_npcs(&[], center, 0));
+        assert!(!does_position_have_enough_npcs(&[], center, -1));
+        assert!(does_pylon_have_enough_npcs_around_it(&[], center, 0));
+        assert!(does_pylon_have_enough_npcs_around_it(&homes, center, 0));
     }
 
     #[test]
@@ -745,7 +761,7 @@ mod tests {
             |_| SceneMetrics::new(),
         );
         assert_eq!(outcome, TeleportOutcome::NotNear);
-        // The success path (`:145-176`): the destination purity pylon passes
+        // The success path (`:145-188`): the destination purity pylon passes
         // its gates and sits in range with two at-home NPCs, no biome tiles →
         // Teleported (the break out of the stage loop).
         let mut w3 = world();
@@ -798,7 +814,7 @@ mod tests {
             |_| SceneMetrics::new(),
         );
         assert_eq!(outcome, TeleportOutcome::NoUsablePylon(1));
-        // Stage 2 (`:161-176`): the in-range snow pylon has its two homes but
+        // Stage 2 (`:160-176`): the in-range snow pylon has its two homes but
         // fails its biome gate → NoUsablePylon(2).
         let homes4 = [
             ((399, 102), (399.5, 102.5)),

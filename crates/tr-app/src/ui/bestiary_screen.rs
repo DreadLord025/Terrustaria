@@ -104,6 +104,17 @@ pub struct BestiaryUi {
     /// is crimson, the corrupt one otherwise (the Desert Djinn 533 / Tomb
     /// Crawler 529 portrait backdrops, `a11-best-07-1`).
     pub crimson: bool,
+    /// `Main.hardMode` (the `NPC.ScaleStats_ForExpertHardmode` gate,
+    /// `NPC.cs:18195`): the stat card's Expert+hardmode bump.
+    pub hard_mode: bool,
+    /// `NPC.downedPlantBoss` (the bump's `num2` 80→100, `NPC.cs:18589-18593`).
+    pub downed_plant_boss: bool,
+    /// `Main.getGoodWorld` (`SeedFlags::FOR_THE_WORTHY`): the twin-boss
+    /// `ScaleStats` arms (`NPC.cs:18232-18261`/`:18561-18575`).
+    pub get_good_world: bool,
+    /// The live active NPCs' `type` ids — `NPC.AnyNPCs(type)`
+    /// (`NPC.cs:91133-91143`), read by the getGoodWorld tweaks.
+    pub live_npcs: Vec<i32>,
 }
 
 impl Default for BestiaryUi {
@@ -125,11 +136,27 @@ impl Default for BestiaryUi {
             expert: false,
             difficulty: 1.0,
             crimson: false,
+            hard_mode: false,
+            downed_plant_boss: false,
+            get_good_world: false,
+            live_npcs: Vec::new(),
         }
     }
 }
 
 impl BestiaryUi {
+    /// The live stat-card scaling inputs (`NPC.ScaleStats`): the world flags
+    /// the open screen snapshots on `App::bestiary_open_latch`.
+    pub fn stats_scaling(&self) -> layout::StatsScaling<'_> {
+        layout::StatsScaling {
+            difficulty: self.difficulty,
+            hard_mode: self.hard_mode,
+            downed_plant_boss: self.downed_plant_boss,
+            get_good_world: self.get_good_world,
+            live_npcs: &self.live_npcs,
+        }
+    }
+
     /// `UpdateBestiaryContents` (`UIBestiaryTest.cs:432-444`): the
     /// availability refresh + label texts ride the draw; the state half is
     /// filter → sort → fill. `FillBestiarySpaceWithEntries` (`:335-343`)
@@ -149,7 +176,18 @@ impl BestiaryUi {
         }
         let available = self.filter_available;
         self.filterer.active.retain(|&i| available.get(i).copied().unwrap_or(false));
-        self.working = bf::working_set(tracker, &self.filterer, &self.sorter, self.expert);
+        self.working = bf::working_set_with_scaling(
+            tracker,
+            &self.filterer,
+            &self.sorter,
+            bf::SortScaling {
+                difficulty: self.difficulty,
+                hard_mode: self.hard_mode,
+                get_good_world: self.get_good_world,
+                downed_plant_boss: self.downed_plant_boss,
+                net_mode: 0,
+            },
+        );
         let capacity = grid_capacity(screen);
         self.at = layout::fix_grid_range(self.at, 0, capacity, self.working.len());
         // The refill recreates every card button (`UIBestiaryEntryGrid.cs:37-71`),

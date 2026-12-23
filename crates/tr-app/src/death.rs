@@ -1412,19 +1412,148 @@ fn death_pipeline(
 }
 
 /// `Player.DropTombstone`'s date line (`Player.cs:39517-39522`):
-/// `DateTime.Now.ToString("MMMM d, yyy")` under the English culture (the
-/// port's `GameCulture` is English; the `"D"` long-date arm is the non-English
-/// fallback). `DateTime.Now` is LOCAL — the season module's `GetLocalTime`
-/// seam (`season::now_year_month_day`) is the same clock; its non-Windows
-/// target is the documented UTC stand-in (ANALYSIS "World metadata stand-ins"),
+/// `string text = DateTime.Now.ToString("D");` — the active culture's long
+/// date — overridden to `"MMMM d, yyy"` only when the English culture is
+/// active (`GameCulture.FromCultureName(English).IsActive`). `DateTime.Now`
+/// is LOCAL — the season module's `GetLocalTime` seam
+/// (`season::now_year_month_day`) is the same clock; its non-Windows target
+/// is the documented UTC stand-in (ANALYSIS "World metadata stand-ins"),
 /// which can be one calendar day off near local midnight.
 fn tombstone_date() -> String {
-    const MONTHS: [&str; 12] = [
-        "January", "February", "March", "April", "May", "June",
-        "July", "August", "September", "October", "November", "December",
-    ];
     let (year, month, day) = tr_core::season::now_year_month_day();
-    format!("{} {}, {}", MONTHS[(month - 1) as usize], day, year)
+    tombstone_date_for(year, month, day, crate::lang::active_culture())
+}
+
+/// Civil date -> weekday index, 0 = Sunday (Hinnant's `days_from_civil`;
+/// 1970-01-01 was a Thursday).
+fn long_date_weekday(year: i64, month: u32, day: u32) -> usize {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = (if y >= 0 { y } else { y - 399 }) / 400;
+    let yoe = y - era * 400;
+    let m = i64::from(month);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    (days + 4).rem_euclid(7) as usize
+}
+
+/// `tombstone_date` over an explicit date/culture: the English
+/// `"MMMM d, yyy"` arm, else the .NET Framework 4.x NLS `LongDatePattern`
+/// (`"D"`) of each shipped `GameCulture` (the game sets
+/// `Thread.CurrentThread.CurrentCulture` to it, `LanguageManager.cs:97`).
+fn tombstone_date_for(
+    year: i64,
+    month: u32,
+    day: u32,
+    culture: tr_core::localization::GameCulture,
+) -> String {
+    use tr_core::localization::GameCulture as C;
+    let i = (month.saturating_sub(1) as usize).min(11);
+    let w = long_date_weekday(year, month, day);
+    match culture {
+        // English keeps the explicit `"MMMM d, yyy"` override.
+        C::English => {
+            const M: [&str; 12] = [
+                "January", "February", "March", "April", "May", "June",
+                "July", "August", "September", "October", "November", "December",
+            ];
+            format!("{} {}, {}", M[i], day, year)
+        }
+        // de-DE `dddd, d. MMMM yyyy`.
+        C::German => {
+            const M: [&str; 12] = [
+                "Januar", "Februar", "März", "April", "Mai", "Juni",
+                "Juli", "August", "September", "Oktober", "November", "Dezember",
+            ];
+            const D: [&str; 7] = [
+                "Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag",
+                "Freitag", "Samstag",
+            ];
+            format!("{}, {}. {} {}", D[w], day, M[i], year)
+        }
+        // it-IT `dddd d MMMM yyyy`.
+        C::Italian => {
+            const M: [&str; 12] = [
+                "gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno",
+                "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre",
+            ];
+            const D: [&str; 7] = [
+                "domenica", "lunedì", "martedì", "mercoledì", "giovedì",
+                "venerdì", "sabato",
+            ];
+            format!("{} {} {} {}", D[w], day, M[i], year)
+        }
+        // fr-FR `dddd d MMMM yyyy`.
+        C::French => {
+            const M: [&str; 12] = [
+                "janvier", "février", "mars", "avril", "mai", "juin",
+                "juillet", "août", "septembre", "octobre", "novembre", "décembre",
+            ];
+            const D: [&str; 7] = [
+                "dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi",
+                "samedi",
+            ];
+            format!("{} {} {} {}", D[w], day, M[i], year)
+        }
+        // es-ES `dddd, d' de 'MMMM' de 'yyyy`.
+        C::Spanish => {
+            const M: [&str; 12] = [
+                "enero", "febrero", "marzo", "abril", "mayo", "junio",
+                "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
+            ];
+            const D: [&str; 7] = [
+                "domingo", "lunes", "martes", "miércoles", "jueves", "viernes",
+                "sábado",
+            ];
+            format!("{}, {} de {} de {}", D[w], day, M[i], year)
+        }
+        // ru-RU `d MMMM yyyy 'г.'`.
+        C::Russian => {
+            const M: [&str; 12] = [
+                "января", "февраля", "марта", "апреля", "мая", "июня",
+                "июля", "августа", "сентября", "октября", "ноября", "декабря",
+            ];
+            format!("{} {} {} г.", day, M[i], year)
+        }
+        // zh-Hans `yyyy'年'M'月'd'日'`.
+        C::Chinese => format!("{year}年{month}月{day}日"),
+        // pt-BR `dddd, d' de 'MMMM' de 'yyyy`.
+        C::Portuguese => {
+            const M: [&str; 12] = [
+                "janeiro", "fevereiro", "março", "abril", "maio", "junho",
+                "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+            ];
+            const D: [&str; 7] = [
+                "domingo", "segunda-feira", "terça-feira", "quarta-feira",
+                "quinta-feira", "sexta-feira", "sábado",
+            ];
+            format!("{}, {} de {} de {}", D[w], day, M[i], year)
+        }
+        // pl-PL `dddd, d MMMM yyyy`.
+        C::Polish => {
+            const M: [&str; 12] = [
+                "stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca",
+                "lipca", "sierpnia", "września", "października", "listopada",
+                "grudnia",
+            ];
+            const D: [&str; 7] = [
+                "niedziela", "poniedziałek", "wtorek", "środa", "czwartek",
+                "piątek", "sobota",
+            ];
+            format!("{}, {} {} {}", D[w], day, M[i], year)
+        }
+        // ja-JP `yyyy'年'M'月'd'日'`.
+        C::Japanese => format!("{year}年{month}月{day}日"),
+        // ko-KR `yyyy'년' M'월' d'일' dddd`.
+        C::Korean => {
+            const D: [&str; 7] = [
+                "일요일", "월요일", "화요일", "수요일", "목요일", "금요일", "토요일",
+            ];
+            format!("{year}년 {month}월 {day}일 {}", D[w])
+        }
+        // zh-Hant `yyyy'年'M'月'd'日'`.
+        C::ChineseTraditional => format!("{year}年{month}月{day}日"),
+    }
 }
 
 #[cfg(test)]
@@ -1506,23 +1635,51 @@ mod tests {
 
     #[test]
     fn drop_coins_halving_math_is_the_greedy_split() {
-        // The greedy platinum/gold/silver/copper split of the dropped half:
-        // 500 copper -> 5 silver (100 each) + nothing else; the totals sum
-        // back to exactly the dropped value.
-        let dropped = 500u64;
-        let mut rest = dropped;
-        let mut stacks: Vec<(u64, u64)> = Vec::new();
-        for (denom, cap) in [(1_000_000u64, 999u64), (10_000, 999), (100, 999), (1, 999)] {
-            let count = (rest / denom).min(cap);
-            if count > 0 {
-                rest -= count * denom;
-                stacks.push((denom, count));
-            }
-        }
-        let total: u64 = stacks.iter().map(|(d, c)| d * c).sum();
-        assert_eq!(total, dropped);
-        // 500 copper = 5 silver: no platinum/gold, one 5-stack of silver.
-        assert_eq!(stacks, vec![(100, 5)]);
+        // Drives the real split (`drop_coin_value_stacks`/`drop_coins`) with
+        // the registry caps (`max_stack`: copper/silver/gold 100, platinum
+        // 9999): 250 copper -> 2 silver + 50 copper.
+        let mut app = flow_app(None, vec![], vec![]);
+        drop_coin_value_stacks(&mut app, 250, 100.0, 100.0, DeathRng::UpdatePlayers);
+        let drops: Vec<(u16, u32)> = app.items.iter().map(|d| (d.kind, d.count)).collect();
+        assert_eq!(drops, vec![(72, 2), (71, 50)]);
+
+        // 500 copper on the purse: classic `DropCoins` keeps 250 and drops
+        // the other 250 as 2 silver + 50 copper.
+        let mut app = flow_app(None, vec![], vec![]);
+        app.coins = 500;
+        let dropped = drop_coins(&mut app, 100.0, 100.0);
+        assert_eq!(dropped, 250);
+        assert_eq!(app.coins, 250);
+        let drops: Vec<(u16, u32)> = app.items.iter().map(|d| (d.kind, d.count)).collect();
+        assert_eq!(drops, vec![(72, 2), (71, 50)]);
+
+        // 10,000 platinum coins overflow the real 9999 max stack into two
+        // stacks (9999 + 1).
+        let mut app = flow_app(None, vec![], vec![]);
+        drop_coin_value_stacks(&mut app, 10_000_000_000, 100.0, 100.0, DeathRng::UpdatePlayers);
+        let drops: Vec<(u16, u32)> = app.items.iter().map(|d| (d.kind, d.count)).collect();
+        assert_eq!(drops, vec![(74, 9999), (74, 1)]);
+    }
+
+    #[test]
+    fn c5170_tombstone_date_uses_the_active_culture_long_date() {
+        use tr_core::localization::GameCulture as C;
+        assert_eq!(
+            tombstone_date_for(2026, 12, 23, C::English),
+            "December 23, 2026"
+        );
+        assert_eq!(
+            tombstone_date_for(2026, 12, 23, C::German),
+            "Mittwoch, 23. Dezember 2026"
+        );
+        assert_eq!(
+            tombstone_date_for(2026, 12, 23, C::Russian),
+            "23 декабря 2026 г."
+        );
+        assert_eq!(
+            tombstone_date_for(2026, 12, 23, C::Japanese),
+            "2026年12月23日"
+        );
     }
 
     /// W4-c46 — `DropCoins`' expert arm (`Player.cs:54993-54997`): the kept

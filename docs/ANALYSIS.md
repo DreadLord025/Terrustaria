@@ -5304,10 +5304,16 @@ multiplayer branch (12) are ported as visual-only pages at the source geometry
 (`docs/UI.md` в†’ "Menu sub-screens (P5)"); `IngameOptions.DrawValueBar` and the
 HSL colour-slider block live in `ui/sliders.rs`. Deviations and behaviour notes:
 
-* **Config write timing.** Vanilla saves `config.json` when the menu closes;
+* **Config write timing (P5 deviation pin).** Vanilla saves `config.json` when the menu closes;
   the port writes it immediately on every toggle and once per drag on slider
   release (the port's write-per-edit convention from the settings-persistence
-  milestone) вЂ” same keys and values, different moments.
+  milestone); `Main.SaveSettings` (`Main.cs:4360`) is only called on leaving the
+  screen (`:51137`, `:51455`), and the close sync is pinned by the test
+  `menu_edits_reach_the_app_settings_on_close` вЂ” same keys and values, different moments.
+* **Random session name (port-only).** `menu::random_name()` is a debug helper
+  with no C# 1.4.6.2 counterpart: `Player.name` defaults to `""` (`Player.cs:812`),
+  `PendingPlayer.name = ""` (`Main.cs:50466`), and the name comes from the
+  character file or the naming keyboard. The session fallback uses the empty name.
 * `parallax_scroll` defaults to **60** with a fresh config, not 0: vanilla seeds
   `Main.caveParallax = 0.88f` (`Main.cs:66809`) and `LoadSettings`'s keyless
   `Get("BackgroundParallax", ref bgScroll)` derives `bgScroll = 60` from it
@@ -5315,16 +5321,16 @@ HSL colour-slider block live in `ui/sliders.rs`. Deviations and behaviour notes:
   the 0.88 factor вЂ” matching vanilla's out-of-box look.
 * **The colour screens** differ in exactly two flags: menuMode 25 clamps
   luminosity to `[0.15, 1]` and hides the alpha bar, 252 uses the full range and
-  shows it (`Main.cs:51239-51276`). Each frame the branch copies `selColor` into
-  the page's colour (`:50324` / `:50346`) before the sliders seed/drag/recompose
+  shows it (`Main.cs:52583-52687`). Each frame the branch copies `selColor` into
+  the page's colour (`:51694` / `:51716`) before the sliders seed/drag/recompose
   it, so the stored colour trails the knob by one frame вЂ” the original's order.
   The cursor tint reads the stored colour per frame (`app/frame.rs`, before
   `cursor.update()`), so dragging re-colours the pointer live (`Main.cs:50324` в†’
   `:52490`).
 * **Lock-on priority cycles 0 в†’ 1 в†’ 2 в†’ 1**, not back to 0: `CycleUseModes`
-  ThreeDSв†’TargetClosest (`LockOnHelper.cs:103-116`) skips `FocusTarget`, which is
+  ThreeDSв†’TargetClosest (`GameInput/LockOnHelper.cs:104-118`) skips `FocusTarget`, which is
   unreachable by cycling (a fresh `LoadSettings` also rewrites 0 to 2,
-  `Main.cs:4496-4505`).
+  `Main.cs:4762-4766`).
 * **Multiplayer transitions are cut down to the menu.** The main-menu Multiplayer
   row runs the 1.4.6.2 `menuMode = 12` redirect (`Main.cs:50268-50273`,
   `:52047-52054`) into the character select with the pending
@@ -5462,7 +5468,8 @@ HSL colour-slider block live in `ui/sliders.rs`. Deviations and behaviour notes:
   upstream**: no `menuMode = 27` / `= 272727` assignment exists anywhere under
   `decompiled/` вЂ” the Settings "Controls" row opens 1127, whose "Keybindings"
   row opens the menuMode 888 `ManageControlsMenu` UIState
-  (`Main.cs:50661-50666`, out of scope). Both list screens are ported for
+  (`Main.cs:52031-52037`; known gap c6618/c6620 — the front-end mount of
+  `ui/manage_controls.rs` is unwired). Both list screens are ported for
   completeness and are reachable only via `TR_PAGE=27` / `TR_PAGE=272727`; no
   navigation leads to them.
 * `Reset Keybindings` (`Main.ResetKeyBindings`, `Main.cs:52459-52475`) is only
@@ -30660,11 +30667,13 @@ What remains: E-2's if-chain arms and light arms (`Dust.cs:467-2334`) and the `c
 
 ## The generic `Main.DrawDust` pass (J8-3, 2026-12-01)
 
-`crates/tr-app/src/dust_draw.rs` ports `Main.DrawDust`'s body (`Main.cs:38828-39027`), the shared pass the four earlier specialists were carved out of. The module walks the pool in slot order, culls against the wide `(screenX-1000, screenY-1050, screenW+2000, screenH+2100)` box (`:38832`; the first ±500 box is overwritten before the loop and the trail types' `rectangle = rectangle2` restore copies the same wide rect), and deactivates every dust that misses it (`:39020-39022`). The per-type trail arms (`:38859-38966`: 130-134, 278, 219-223 `fadeIn == 0`, 264 `fadeIn == 0`, 226/272 `fadeIn == 0`, 331 `fadeIn == 0`) draw `(|vx|+|vy|) * k * 10` copies back along the velocity with the `1 - j/10` scale falloff, then the main sprite follows: the light at `(pos+4)/16`, the 6/15/59-64 white override, `GetAlpha`, `GetVisualScale`/`GetVisualRotation`, the 331 five-quad halo (`:38978-38990`), the base quad plus the `GetColor` overlay when the spawn colour is packed non-zero, and the `Color.Black` kill (`:39015-39017`).
+`crates/tr-app/src/dust_draw.rs` ports `Main.DrawDust`'s body (`Main.cs:39877-40095`), the shared pass the four earlier specialists were carved out of. The module walks the pool in slot order, culls against the wide `(screenX-1000, screenY-1050, screenW+2000, screenH+2100)` box (`:39881`; the first ±500 box is overwritten before the loop and the trail types' `rectangle = rectangle2` restore copies the same wide rect), and deactivates every dust that misses it (`:40087-40090`). The per-type trail arms (`:39913-40034`: 130-134, 278, 219-223 `fadeIn == 0`, 264 `fadeIn == 0`, 226/272 `fadeIn == 0`, 331 `fadeIn == 0`) draw `(|vx|+|vy|) * k * 10` copies back along the velocity with the `1 - j/10` scale falloff, then the main sprite follows: the light at `(pos+4)/16`, the 6/15/59-64 white override, `GetAlpha`, `GetVisualScale`/`GetVisualRotation`, the 331 five-quad halo (`:40045-40069`), the base quad plus the `GetColor` overlay when the spawn colour is packed non-zero, and the `Color.Black` kill (`:40082-40085`).
 
-**Split passes, one owner each.** The four existing draw arms keep their slots: `sand::draw` owns 268, `rain::draw_splashes` owns `33 | 98..=105 | 123 | 288`, `minecart::draw` owns `213/260/211/107`, `snow::draw` owns 76. `dust_draw::handled_elsewhere` is that union, and the new pass skips drawing them, so no dust is drawn twice. The pass still applies the C# else-kill to the cart sparks (their owner has no cull rect); for the cart family the kill lands one frame after `minecart::draw` (the same split-order deviation). The other owned types keep their owners' own cull/else-kill. The remaining deviations are the global z-order between the split passes (the C# is one slot-ordered loop) and that per-type cart light sample: `minecart::draw` uses `rain::light_at` without the C# `(pos + 4)` shift (a `minecart.rs` follow-up outside this task's files).
+**Dust shader drop (`c5295`/`c5298`).** C# `Main.cs:39883` + `:39899-39912` switches the sprite batch whenever `dust.shader` (`ArmorShaderData`, `Dust.cs:49`) differs from the current one: `End`, then `Begin(SpriteSortMode.Deferred)` for null or `Begin(SpriteSortMode.Immediate)` + `dust.shader.Apply(null)` for a dye, and many spawn sites assign one (`Player.cs` dye wings/shoes/pet/waist, `Mount.cs` cart/mount, `Projectile.cs` pet/light, `DelegateMethods.cs:399` Meowmere 2870, `PlayerDrawLayers.cs:409-429`). The port drops the field (`tr-core/src/particles.rs:125-127`): the Dust struct has no shader slot and `plan_capped` emits plain `fx` quads, so shader-bearing dust renders untinted/undyed. This is an accepted visual-only deviation until a dye id is carried on `Dust` and emitted through `push_fx_sprite_dye`; the C# switch site is cited in the `dust_draw.rs` header.
 
-Deviations recorded at the site: the `customData` test in the 226/272 arm (`:38931`) cannot fire because `Dust` has no `customData` field; the loop bound is `DUST_SENTINEL` (the other four passes' convention) rather than the caller's `maxDustToDraw`; the light bytes use the `rain::light_at` sample (no `Lighting.GlobalBrightness` term) exactly like the other four dust passes (J9-12's systemic fix is separate); `GetAlpha` is the globals-aware entry, so type 157 reads `Main.mouseTextColor` and type 327 consumes its three draw-pass `Main.rand.NextFloat()` calls at night (the day branch delegates to the pure formula without touching the stream); the full-dark kill cannot be unit-tested with the port's `LightMap` (an empty map reads white and `rain::light_at` clamps), so the branch is exercised by the cull/brightness tests instead.
+**Split passes, one owner each.** The four existing draw arms keep their slots: `sand::draw` owns 268, `rain::draw_splashes` owns `33 | 98..=105 | 123 | 288`, `minecart::draw` owns `213/260/211/107`, `snow::draw` owns 76. `dust_draw::handled_elsewhere` is that union, and the new pass skips drawing them, so no dust is drawn twice. The C# else-kill (`:40087-40090`) lands before the cart-spark draw: `minecart::draw_with_brightness` applies the same `dust_in_cull_rect` test to 213/260/211/107 and deactivates a miss ahead of its draw (`c5297`/`c5299`), and `dust_draw` keeps the same kill for its own direct callers. The other owned types keep their owners' own cull/else-kill. The remaining deviations are the global z-order between the split passes (the C# is one slot-ordered loop) and that per-type cart light sample: `minecart::draw` uses `rain::light_at` without the C# `(pos + 4)` shift (a `minecart.rs` follow-up outside this task's files).
+
+Deviations recorded at the site: the `customData` test in the 226/272 arm (`:40007`) cannot fire because `Dust` has no `customData` field; the loop bound is `DUST_SENTINEL` (the other four passes' convention) rather than the caller's `maxDustToDraw`; the light bytes use the `rain::light_at` sample (no `Lighting.GlobalBrightness` term) exactly like the other four dust passes (J9-12's systemic fix is separate); `GetAlpha` is the globals-aware entry, so type 157 reads `Main.mouseTextColor` and type 327 consumes its three draw-pass `Main.rand.NextFloat()` calls at night (the day branch delegates to the pure formula without touching the stream); the full-dark kill cannot be unit-tested with the port's `LightMap` (an empty map reads white and `rain::light_at` clamps), so the branch is exercised by the cull/brightness tests instead.
 
 ## Dust colour table (S1-E-2, 2026-11-16)
 
@@ -30695,7 +30704,7 @@ in `NewGore` rolls except the two ChildSafety draws (`Next(11, 14)` then
 dangerous) and the two type-1225 draws (`:1375-1382`). The per-type arms
 (`:1355-1456`) are pure writes.
 
-`crates/tr-core/src/gore_id.rs` is `GoreID.Sets` (`GoreID.cs:20-23`) built the
+`crates/tr-core/src/gore_id.rs` is `GoreID.Sets` (`GoreID.cs:9-15`) built the
 way `SetFactory` builds it (`SetFactory.cs:97-130`): a default for the whole
 array plus the listed `(id, value)` pairs. `special_ai` (default 0),
 `disappear_speed` (default **1**), `disappear_speed_alpha` (default **1**) and

@@ -125,6 +125,13 @@ pub struct World {
     /// SmoothWorld clears it (`:16708`) and Piles restores it (`:19609`).
     /// Boots solid (`Main.cs:10544`). Runtime-only.
     pub tile_solid_192: bool,
+    /// `Main.tileSolid[659]` (ShimmerBlock) live slot: `WorldGen.Reset` clears
+    /// it for the whole pass loop (`WorldGen.cs:11511`, backed up `:11139`)
+    /// and `RestoreTemporaryStateChanges` (`:22709-22715`) restores it after
+    /// `GenerateWorld` (`:11119`). Boots solid (`TILE_SOLID` word 10), cleared
+    /// by `run` / `GenerationRunner::new` and restored on completion.
+    /// Runtime-only.
+    pub tile_solid_659: bool,
     /// `WorldGen.treeShakes`' per-day dedupe (`WorldGen.cs:63143`): the
     /// shaken tree bases (bottom x, bottom y), capped at 500. Runtime-only.
     pub tree_shakes: Vec<(i32, i32)>,
@@ -1290,6 +1297,9 @@ impl World {
             tile_solid_225: true,
             tile_solid_190: true,
             tile_solid_192: true,
+            // Boot table holds ShimmerBlock 659 solid; `WorldGen.Reset`
+            // (`:11511`) clears it for the pass loop.
+            tile_solid_659: true,
             tree_shakes: Vec::new(),
             // `Main.AnnouncementBoxDisabled`'s stock is false (the launch
             // switch off) and `Main.AnnouncementBoxRange`'s stock is -1

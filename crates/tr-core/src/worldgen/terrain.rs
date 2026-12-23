@@ -74,7 +74,7 @@ pub(crate) struct Layers {
     pub(crate) rock_layer: f64,
     pub(crate) hell_top: i32,
     /// The `GenVars` surface/rock quartet the ore bands key on
-    /// (`TerrainPass.cs:230-234`): min/max of the per-column surface and of the
+    /// (`TerrainPass.cs:232-237`): min/max of the per-column surface and of the
     /// per-column rock start, both raw.
     ///
     /// The C# ≥ 20 recentering (`TerrainPass.cs:217-228`) is deliberately not

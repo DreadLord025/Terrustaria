@@ -1415,6 +1415,12 @@ impl WorldMap {
         }
     }
 
+    /// `Main.cs:63526-63529`: `if (gameMenu) mapTime = mapTimeMax;` — a
+    /// front-end frame re-arms the legacy minimap countdown every drawn frame.
+    pub fn reset_map_time(&mut self) {
+        self.map_time = self.map_time_max;
+    }
+
     /// `Main.mapTime = Math.Max(mapTime, floor)` (`Main.cs:64264-64267`,
     /// `BlackFadeCameraTeleport`): the teleport fade arms at least `floor`
     /// frames of legacy minimap refresh.

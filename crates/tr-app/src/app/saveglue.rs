@@ -147,7 +147,7 @@ fn v23_section_bytes(world: &tr_core::World) -> usize {
         + world.extra_spawn_points.len() * 4
         + world.manifest_json.len()
         // a20-002: `write_flags_v23` writes the optional seed text before the
-        // length footer (save.rs:1464-1468), so the offset must include it.
+        // length footer (save.rs:1691-1695), so the offset must include it.
         + if world.seed_text_known {
             4 + world.seed_text.len()
         } else {
@@ -3303,7 +3303,8 @@ mod chest_save_tests {
     /// on a load. So a `.trwld` reload keeps what the file says; it must NOT
     /// re-derive the schedulers from the stored seed masks. The load-time
     /// `reset_event_schedulers` arm that `App::new` used to run is gone
-    /// (`app/mod.rs:7565-7575` now restores the read `_temp*` values instead);
+    /// (`App::new`'s `world_events.* = world.*` assignment block now restores
+    /// the read `_temp*` values instead);
     /// this witness pins the survival (a13-save-05-1).
     #[test]
     fn a4_p2_a_trwld_load_keeps_the_saved_event_schedulers() {
@@ -3418,7 +3419,7 @@ mod chest_save_tests {
         // now lives in `finish_world_write` (the same helper `save_world`
         // calls), so this drives the funnel with an artificial validation
         // failure and asserts the captured previous bytes return
-        // byte-for-byte (`:955-963`).
+        // byte-for-byte (`:951-979`).
         let world = chest_rig();
         let dir = scratch("s1-j-4-validate");
         let path = dir.join("world.trwld");
@@ -3446,7 +3447,7 @@ mod chest_save_tests {
         assert_eq!(
             std::fs::read(&path).unwrap(),
             old_world,
-            "a failed validation restores the pre-save world byte-for-byte (:960-963)"
+            "a failed validation restores the pre-save world byte-for-byte (:971-979)"
         );
         assert!(validate_world_bytes(&path, |b| tr_core::save::parse(b).is_ok()));
         crate::test_world_helpers::remove_scratch(&dir);
@@ -3507,8 +3508,10 @@ mod chest_save_tests {
             WorldSections::native(save::WorldSide::default()),
             path.clone(),
         );
-        // A housed Merchant with a given name at a solid column (the town
-        // spawner's surface scan) — the rig's floor row at y=200.
+        // A Merchant with a given name and a home over the room-less rig (only
+        // the floor row at y=200): the load's `FixAgainstExploits` home
+        // re-validation (`WorldFile.cs:1877-1925`) fails `StartRoomCheck` and
+        // kicks the home out (no stored room to offer).
         let x_tile = 100;
         let mut merchant = Npc::spawn_town(&app.world, x_tile, NpcKind::Merchant)
             .expect("the town spawner's surface scan");
@@ -3543,7 +3546,10 @@ mod chest_save_tests {
             .find(|n| n.kind == NpcKind::Merchant)
             .expect("the merchant rides the load");
         assert_eq!(restored.given_name, "Bsmith", "the given name survives");
-        assert_eq!(restored.home, Some((x_tile, 190)), "the home survives");
+        assert_eq!(
+            restored.home, None,
+            "a room-less rig fails StartRoomCheck: the home is kicked out"
+        );
         // The reload's roster starts from the saved records — the home-less
         // Guide rides its record (the arrival pass's absence check never
         // spawns a second one), and the other town kinds still arrive on
@@ -3679,7 +3685,7 @@ mod chest_save_tests {
 
     /// c0413 (a20-002): `v23_section_bytes` includes the optional seed text
     /// (`write_flags_v23` writes a u32 length + UTF-8 bytes when
-    /// `seed_text_known`, save.rs:1464-1468) so the `LastPlayed` locator stays
+    /// `seed_text_known`, save.rs:1691-1695) so the `LastPlayed` locator stays
     /// exact for a world that carries one.
     #[test]
     fn c0413_v23_section_bytes_counts_the_optional_seed_text() {

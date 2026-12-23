@@ -1,6 +1,6 @@
 //! The vanilla world-generation configuration, embedded and parsed.
 //!
-//! C# anchors: `WorldGen.cs:11080` (`GenVars.configuration =
+//! C# anchors: `WorldGen.cs:11106` (`GenVars.configuration =
 //! WorldGenConfiguration.FromEmbeddedPath(...)`),
 //! `WorldBuilding/WorldGenConfiguration.cs` (the `Biomes`/`Passes` split,
 //! `GetPassConfiguration` returning an empty view for unknown names,
@@ -37,7 +37,7 @@ pub(crate) struct ConfigSection {
 }
 
 impl WorldGenConfig {
-    /// `WorldGenConfiguration.FromEmbeddedPath` (`WorldGen.cs:11080`). Panics
+    /// `WorldGenConfiguration.FromEmbeddedPath` (`WorldGen.cs:11106`). Panics
     /// on a corrupt embedded file — it is a compile-time constant, so a parse
     /// failure is a programming error, and generating without the config
     /// would silently change the world.

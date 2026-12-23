@@ -1394,12 +1394,10 @@ impl App {
                         kind,
                         x: x as i16,
                         y: y as i16,
-                        // `net.rs`'s `C2s::Edit` writer: kinds 0/2 carry no
-                        // `fail` (`num191 = 0`), placements carry the tile.
-                        value: match kind {
-                            0 | 2 => 0,
-                            _ => tile as i16,
-                        },
+                        // `num191` (`MessageBuffer.cs:1178`): the tile/wall
+                        // type for placements, the `fail` flag (1) for the
+                        // kinds 0/2 kills — `tile` carries it for every kind.
+                        value: tile as i16,
                         // `num192`: the placement/`ReplaceTile` style
                         // (`MessageBuffer.cs:1177`), not the old hardcoded 0.
                         style,
@@ -1626,8 +1624,13 @@ impl App {
             C2s::CatchNpc { npc } => {
                 let slot = npc as usize;
                 if npc >= 0 && slot < self.npcs.len() {
+                    let talk_uid =
+                        self.talk_npc.and_then(|i| self.npcs.get(i)).map(|n| n.uid);
+                    let shop_uid =
+                        self.shop_npc.and_then(|i| self.npcs.get(i)).map(|n| n.uid);
                     if crate::bug_net::catch_npc(self, slot, id as u8) {
                         self.npcs.remove(slot);
+                        self.remap_npc_latches(talk_uid, shop_uid);
                     }
                 }
             }
@@ -2335,7 +2338,7 @@ impl App {
                 // carry their synced base `statLifeMax` in `max_hp`
                 // (`16 PlayerHP`, `NetMessage.cs:525-528`).
                 let mut qualifying = 0i32;
-                if self.player.as_ref().is_some_and(|p| p.max_hp >= 200) {
+                if self.player.as_ref().is_some_and(|p| p.life_max_base >= 200) {
                     qualifying += 1;
                 }
                 qualifying += self
@@ -4617,6 +4620,15 @@ impl App {
                 .seeds
                 .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
                 && !self.remote_players.is_empty();
+            // `KillMe(damageSource, damage, hitDirection, pvp)`
+            // (`MessageBuffer.cs:3999-4001`): the `118` packet's direction is
+            // the KillMe `hitDirection` that feeds `KillMe_DustExplosion`
+            // (`2 * hitDirection`, `Player.cs:39419`) and the tombstone launch
+            // (`:39516`). Latch it for the pipeline; `death_hit_dir` is only
+            // set by a locally simulated `Hurt` and zeroed on respawn.
+            if let Some(pl) = self.player.as_mut() {
+                pl.death_hit_dir = d.hit_direction as i32;
+            }
             // The drops run first, then `GetDeathText`'s family/variant
             // (`Player.cs:38919`), matching the C# RNG order.
             let death_text =
@@ -9278,15 +9290,17 @@ impl App {
             }
             S2c::Edit { x, y, kind, tile, style } => {
                 // `MessageBuffer.cs:1205` — `MapUpdateQueue.Add(x, y)` (the
-                // client's own map), then the dispatch; `:1212-1215` clears the
-                // local `hitTile` entry after a kind-0 break (`flag23` is false
-                // for the port's stand-in wire, which never sets `fail`);
-                // a14-g14-9. The `17` body's `num192` style byte
-                // (`MessageBuffer.cs:1177`) rides the stand-in now: `apply_edit_styled`.
+                // client's own map), then the dispatch; the `17` body's
+                // `num191` (`tile`: the `fail` flag, 1 => fail for kinds 0/2)
+                // and `num192` style byte (`MessageBuffer.cs:1177`) ride the
+                // stand-in now: `apply_edit_styled` runs the fail-conversion
+                // arm for `tile == 1` and a fail `KillWall` for kind 2. The
+                // crack book clears only on a non-fail kind-0 break
+                // (`flag23` gate, `:1212-1215`).
                 self.queue_map_tile(x, y);
                 let broken_wall =
                     apply_edit_styled(&mut self.world, x, y, kind, tile, style, self.rngs.global());
-                if kind == 0 {
+                if kind == 0 && tile != 1 {
                     let world = &self.world;
                     self.hit_tile.clear_this_tile(
                         x,
@@ -9444,8 +9458,12 @@ impl App {
                         let rng = self.rngs.global();
                         self.audio.play_npc_hit_sound(cue, x, y, rng);
                     }
-                    self.net_npcs.remove(&slot);
-                    self.net_npc_gen.remove(&slot);
+                    // `MessageBuffer.cs:1874-1878`: `life = 0; active = false`
+                    // keeps the inactive instance in its slot (the port's
+                    // `hp <= 0` liveness filter in `net_rebuild_lists`).
+                    if let Some(npc) = self.net_npcs.get_mut(&slot) {
+                        npc.hp = 0;
+                    }
                     self.net_npcs_dirty = true;
                     return;
                 }
@@ -9831,26 +9849,61 @@ impl App {
                 }
             }
             // `case 100` тАФ an NPC pulled through a portal (W4-g50,
-            // `MessageBuffer.cs:3598-3610`): the color parity flip feeds the
-            // entry effect, `Teleport(dest, 4, color)` snaps the position
-            // and stores the un-flipped color (`NPC.cs:81045-81048`), the
-            // velocity overwrites and `netOffset *= 0f` (`:3608`). The slot
-            // is the HOST's NPC index тАФ the client's slot-keyed store.
+            // `MessageBuffer.cs:3692-3704`): the parity-flipped colour is
+            // latched for the Entry effect, `NPC.Teleport(newPos, 4, num179)`
+            // (`NPC.cs:82015-82038`) plays the Entry burst at the OLD box and
+            // the Exit burst at the NEW box (style 4: sound Item8 + dust 263),
+            // stores the un-flipped wire colour, then the velocity overwrites
+            // and `netOffset *= 0f`. The slot is the HOST's NPC index тАФ the
+            // client's slot-keyed store.
             S2c::NpcPortalTeleport(p) => {
-                let Some(npc) = self.net_npcs.get_mut(&(p.npc as u32)) else {
+                let slot = p.npc as u32;
+                let c = p.color_index as i32;
+                let entry_color = c + if c % 2 == 0 { 1 } else { -1 };
+                let old = self.net_npcs.get(&slot).map(|npc| {
+                    let (w, h) = npc.size();
+                    let mult = if npc.teleport_time > 0.0 { 0.3 } else { 1.0 };
+                    (npc.x, npc.y, w as i32, h as i32, mult)
+                });
+                let Some((old_x, old_y, w, h, mult)) = old else {
                     return;
                 };
-                npc.x = p.x;
-                npc.y = p.y;
-                npc.vx = p.velocity_x;
-                npc.vy = p.velocity_y;
-                npc.net_offset = Vec2::ZERO;
-                npc.last_portal_color_index = p.color_index as i32;
-                // `NPC.Teleport` (`MessageBuffer.cs:3701`): the latch the
-                // sim body gets, so the draw replays the two-sided burst
-                // (a14-g15-3).
-                npc.teleport_time = 1.0;
-                npc.teleport_style_id = 4;
+                teleport_effect_global(
+                    self,
+                    crate::main_dust::EffectRect {
+                        x: old_x as i32,
+                        y: old_y as i32,
+                        width: w,
+                        height: h,
+                    },
+                    4,
+                    entry_color,
+                    mult,
+                    Vec2::new(p.x, p.y),
+                );
+                teleport_effect_global(
+                    self,
+                    crate::main_dust::EffectRect {
+                        x: p.x as i32,
+                        y: p.y as i32,
+                        width: w,
+                        height: h,
+                    },
+                    4,
+                    c,
+                    mult,
+                    Vec2::new(old_x, old_y),
+                );
+                if let Some(npc) = self.net_npcs.get_mut(&slot) {
+                    npc.x = p.x;
+                    npc.y = p.y;
+                    npc.vx = p.velocity_x;
+                    npc.vy = p.velocity_y;
+                    npc.net_offset = Vec2::ZERO;
+                    npc.last_portal_color_index = c;
+                    npc.teleport_time = 1.0;
+                    npc.teleport_style_id = 4;
+                }
                 self.net_npcs_dirty = true;
             }
             // `case 101` тАФ the four Lunar tower shields (W4-g50,
@@ -11206,12 +11259,9 @@ impl App {
                     return;
                 }
                 self.net_reserved.remove(&r.slot);
-                if let Some(d) = self.net_items.get_mut(&r.slot) {
-                    // `forceAssignToServer` hands the drop to the server
-                    // (grabDelayPlayer 255, no hold).
-                    d.grab_delay_player = if r.force_assign_to_server { 255 } else { d.grab_delay_player };
-                    d.grab_delay_time = 0;
-                }
+                // `WorldItem.FindOwner(true)` only zeroes the reservation: it
+                // never writes `grabDelayPlayer`/`grabDelayTime`, which stay
+                // for the host's msg-22 sync (c3026-c3030).
                 self.net_items_dirty = true;
                 // `:264-265` тАФ `SendData(39, -1, -1, null, whoAmI, 1)`.
                 client.send(&C2s::ReleaseItemOwnership(net::ReleaseItemOwnership {
@@ -11280,7 +11330,7 @@ impl App {
                         (npc.x, npc.y, w as i32, h as i32)
                     });
                     if let Some((x, y, w, h)) = bounds {
-                        self.big_mimic_smoke_at(x, y, w, h);
+                        self.big_mimic_smoke_at(x, y, w, h, true);
                     }
                 }
             }
@@ -12315,12 +12365,9 @@ impl App {
         w.moon_type = info.moon_type;
         w.spawn_x = info.spawn_tile_x as i32;
         w.spawn_y = info.spawn_tile_y as i32;
-        if info.world_surface > 0 {
-            w.world_surface = info.world_surface as f64;
-        }
-        if info.rock_layer > 0 {
-            w.rock_layer = info.rock_layer as f64;
-        }
+        // `MessageBuffer.cs:514-515`: assigned unconditionally.
+        w.world_surface = info.world_surface as f64;
+        w.rock_layer = info.rock_layer as f64;
         w.sundial_cooldown = info.sundial_cooldown;
         w.moondial_cooldown = info.moondial_cooldown;
         w.hell_back_style = info.hell_back_style;
@@ -12588,7 +12635,7 @@ impl App {
         let (hp, max_hp) = self
             .player
             .as_ref()
-            .map(|p| (p.hp, p.max_hp))
+            .map(|p| (p.hp, p.life_max_base))
             .unwrap_or((100, 100));
         client.send(&C2s::PlayerHp {
             player_id: me,
@@ -12600,8 +12647,8 @@ impl App {
         let (mana, max_mana) = self
             .player
             .as_ref()
-            .map(|p| (p.mana, p.mana_max))
-            .unwrap_or((0, 0));
+            .map(|p| (p.mana, p.mana_max_base))
+            .unwrap_or((0, 20));
         client.send(&C2s::PlayerMana(net::PlayerMana {
             player_id: me,
             mana: mana.clamp(0, i16::MAX as i32) as i16,
@@ -12668,63 +12715,49 @@ impl App {
             client.send(&C2s::Inventory {
                 player_id: me,
                 slot: 50 + i as i16,
-                item: self.net_item(slot, false),
+                item: self.net_item(slot, self.favorite_slots.contains(&(50 + i))),
             });
         }
         for (i, slot) in self.equip.ammo.iter().enumerate() {
             client.send(&C2s::Inventory {
                 player_id: me,
                 slot: 54 + i as i16,
-                item: self.net_item(slot, false),
+                item: self.net_item(slot, self.favorite_slots.contains(&(54 + i))),
             });
         }
         client.send(&C2s::Inventory {
             player_id: me,
             slot: 58,
-            item: self.net_item(&self.mouse_item, false),
+            item: self.net_item(&self.mouse_item, self.favorite_slots.contains(&58)),
         });
-        // The armour, dye and misc-dye rows (`MessageBuffer.cs:264-276`'s
-        // array order), then the four banks and the trash slot.
+        // The armour, dye and misc-dye rows (`MessageBuffer.cs:283-286`):
+        // read the LIVE `App.equip` arrays (the tick caches `p.equipped`/
+        // `p.dye_slots`/`p.misc_dye_slots` are still spawn zeros before the
+        // first world tick). `favorited` on armour/dye is the loadout-share
+        // flag (`App.equip_share_flags` bit i / 20+j, `saveglue.rs:982-995`).
+        for (i, slot) in self.equip.armor.iter().enumerate() {
+            client.send(&C2s::Inventory {
+                player_id: me,
+                slot: player_item_slot::ARMOR_0 + i as i16,
+                item: self.net_item(slot, self.equip_share_flags & (1u32 << i) != 0),
+            });
+        }
+        for (i, slot) in self.equip.dye.iter().enumerate() {
+            client.send(&C2s::Inventory {
+                player_id: me,
+                slot: player_item_slot::DYE_0 + i as i16,
+                item: self.net_item(slot, self.equip_share_flags & (1u32 << (20 + i)) != 0),
+            });
+        }
+        for (i, slot) in self.equip.misc_dyes.iter().enumerate() {
+            client.send(&C2s::Inventory {
+                player_id: me,
+                slot: player_item_slot::MISC_DYE_0 + i as i16,
+                item: self.net_item(slot, false),
+            });
+        }
+        // The four banks (`MessageBuffer.cs:287-291`).
         if let Some(p) = self.player.as_ref() {
-            for i in 0..p.equipped.len() {
-                client.send(&C2s::Inventory {
-                    player_id: me,
-                    slot: player_item_slot::ARMOR_0 + i as i16,
-                    item: net::NetItem {
-                        kind: p.equipped[i] as i16,
-                        stack: 1,
-                        prefix: p.equipped_prefix[i].min(255) as u8,
-                        favorited: false,
-                        blocked: false,
-                    },
-                });
-            }
-            for i in 0..p.dye_slots.len() {
-                client.send(&C2s::Inventory {
-                    player_id: me,
-                    slot: player_item_slot::DYE_0 + i as i16,
-                    item: net::NetItem {
-                        kind: p.dye_slots[i] as i16,
-                        stack: 1,
-                        prefix: 0,
-                        favorited: false,
-                        blocked: false,
-                    },
-                });
-            }
-            for i in 0..p.misc_dye_slots.len() {
-                client.send(&C2s::Inventory {
-                    player_id: me,
-                    slot: player_item_slot::MISC_DYE_0 + i as i16,
-                    item: net::NetItem {
-                        kind: p.misc_dye_slots[i] as i16,
-                        stack: 1,
-                        prefix: 0,
-                        favorited: false,
-                        blocked: false,
-                    },
-                });
-            }
             for (b, vault) in p.banks.iter().enumerate() {
                 for (i, slot) in vault.iter().enumerate() {
                     client.send(&C2s::Inventory {
@@ -12872,12 +12905,9 @@ impl App {
         world.blood_moon = info.blood_moon;
         world.sundial_cooldown = info.sundial_cooldown;
         world.moondial_cooldown = info.moondial_cooldown;
-        if info.world_surface > 0 {
-            world.world_surface = info.world_surface as f64;
-        }
-        if info.rock_layer > 0 {
-            world.rock_layer = info.rock_layer as f64;
-        }
+        // `MessageBuffer.cs:514-515`: assigned unconditionally.
+        world.world_surface = info.world_surface as f64;
+        world.rock_layer = info.rock_layer as f64;
         // The 11 flag groups' world-field homes (`NetMessage.cs:285-389`),
         // applied on the install exactly as the in-world re-push does
         // (`apply_world_info_repush`) тАФ the C# reader writes them at every
@@ -12950,6 +12980,10 @@ impl App {
         // copies `windSpeedCurrent = windSpeedTarget`.
         self.apply_world_info_repush(&info);
         self.wind.speed_current = info.wind_speed_target;
+        // `Netplay.cs:741-748` (State == 4): snap `Main.cloudBGAlpha` from
+        // `Main.cloudBGActive` to 0f/1f (no draw ramp from the stale value).
+        let cloud_bg_active = if self.cloud_field.cloud_bg_active >= 1.0 { 1 } else { 0 };
+        self.rain.seed_cloud_bg_from_saved(cloud_bg_active);
         self.liquids = LiquidSystem::new(&self.world);
         self.map = Some(map::WorldMap::new(&self.world));
         // `NPC.ClearAll` (`NPC.cs:8369`) тАФ the pending-damage queue clears
@@ -13049,15 +13083,22 @@ impl App {
         }) else {
             return;
         };
-        self.big_mimic_smoke_at(x, y, w, h);
+        self.big_mimic_smoke_at(x, y, w, h, false);
     }
 
     /// `NPC.BigMimicSpawnSmoke`'s burst (`NPC.cs:78447-78468`) at one NPC box
     /// — the shared body of the host's slot-indexed call and the client's
-    /// `net_npcs` lookup (the `51` kind-4 arm).
-    fn big_mimic_smoke_at(&mut self, x: f32, y: f32, w: i32, h: i32) {
+    /// `net_npcs` lookup (the `51` kind-4 arm). The `51` message replays run
+    /// outside every swap, so the client arm draws the bare `Main.rand`
+    /// stream (`global = true`, c3032); the host/summon path keeps the
+    /// `UpdatePlayers` swap.
+    fn big_mimic_smoke_at(&mut self, x: f32, y: f32, w: i32, h: i32, global: bool) {
         let ctx = self.spawn_ctx();
-        let rng = self.rngs.stream(crate::app::RngKey::UpdatePlayers);
+        let rng = if global {
+            self.rngs.global()
+        } else {
+            self.rngs.stream(crate::app::RngKey::UpdatePlayers)
+        };
         let mut env = crate::npc_spawn_visuals::SpawnVisualsEnv {
             world: &self.world,
             dust: &mut self.dust,
@@ -14971,9 +15012,9 @@ impl App {
             controls,
             zones,
             hp: p.hp,
-            max_hp: p.max_hp,
+            max_hp: p.life_max_base,
             mana: p.mana,
-            max_mana: p.mana_max,
+            max_mana: p.mana_max_base,
             // `Player.netLife`/`netMana` fresh body: 0 / 0 (ctor defaults).
             life: Default::default(),
             mana_throttle: Default::default(),
@@ -15335,7 +15376,7 @@ impl App {
             self.scene_metrics.zone_shimmer,
             (self.scene_metrics.town_npc_count.clamp(0, u8::MAX as i32)) as u8,
         );
-        let (hp, max_hp, mana, max_mana) = (p.hp, p.max_hp, p.mana, p.mana_max);
+        let (hp, max_hp, mana, max_mana) = (p.hp, p.life_max_base, p.mana, p.mana_max_base);
         let buffs = p.buffs.clone();
         let (live_chest, edited) = (p.chest, p.edited_chest_name);
         let clone_chest_before = self.net_client_clone.chest;
@@ -15631,53 +15672,49 @@ impl App {
             return Some(self.net_item(&self.inventory[i], self.favorite_slots.contains(&i)));
         }
         if (50..54).contains(&slot) {
-            return Some(self.net_item(&self.equip.coins[(slot - 50) as usize], false));
+            let i = (slot - 50) as usize;
+            return Some(self.net_item(
+                &self.equip.coins[i],
+                self.favorite_slots.contains(&(50 + i)),
+            ));
         }
         if (54..58).contains(&slot) {
-            return Some(self.net_item(&self.equip.ammo[(slot - 54) as usize], false));
+            let i = (slot - 54) as usize;
+            return Some(self.net_item(
+                &self.equip.ammo[i],
+                self.favorite_slots.contains(&(54 + i)),
+            ));
         }
         if slot == 58 {
             // `PlayerItemSlotID.InventoryMouseItem` (`Player.cs:1576`, 59
             // entries; index 58 = `Main.mouseItem`).
-            return Some(self.net_item(&self.mouse_item, false));
+            return Some(self.net_item(&self.mouse_item, self.favorite_slots.contains(&58)));
         }
         if slot == ps::TRASH {
             return Some(self.net_item(&self.equip.trash, false));
         }
-        let p = p?;
         if (ps::ARMOR_0..ps::ARMOR_0 + 20).contains(&slot) {
             let i = (slot - ps::ARMOR_0) as usize;
-            return Some(net::NetItem {
-                kind: p.equipped[i] as i16,
-                stack: i16::from(p.equipped[i] != 0),
-                prefix: p.equipped_prefix[i].min(255) as u8,
-                favorited: false,
-                blocked: false,
-            });
+            return Some(self.net_item(
+                &self.equip.armor[i],
+                self.equip_share_flags & (1u32 << i) != 0,
+            ));
         }
         if (ps::DYE_0..ps::DYE_0 + 10).contains(&slot) {
             let i = (slot - ps::DYE_0) as usize;
-            return Some(net::NetItem {
-                kind: p.dye_slots[i] as i16,
-                stack: i16::from(p.dye_slots[i] != 0),
-                prefix: 0,
-                favorited: false,
-                blocked: false,
-            });
+            return Some(self.net_item(
+                &self.equip.dye[i],
+                self.equip_share_flags & (1u32 << (20 + i)) != 0,
+            ));
         }
         if (ps::MISC_0..ps::MISC_0 + 5).contains(&slot) {
             return Some(self.net_item(&self.equip.misc_equips[(slot - ps::MISC_0) as usize], false));
         }
         if (ps::MISC_DYE_0..ps::MISC_DYE_0 + 5).contains(&slot) {
             let i = (slot - ps::MISC_DYE_0) as usize;
-            return Some(net::NetItem {
-                kind: p.misc_dye_slots[i] as i16,
-                stack: i16::from(p.misc_dye_slots[i] != 0),
-                prefix: 0,
-                favorited: false,
-                blocked: false,
-            });
+            return Some(self.net_item(&self.equip.misc_dyes[i], false));
         }
+        let p = p?;
         for b in 0..4 {
             let base = ps::bank_1_0(b);
             if (base..base + 40).contains(&slot) {
@@ -15984,8 +16021,16 @@ impl App {
     /// slot order (the deterministic render order тАФ `TR_SHOT` parity).
     fn net_rebuild_lists(&mut self) {
         if std::mem::take(&mut self.net_npcs_dirty) {
-            let mut slots: Vec<(u32, crate::npc::Npc)> =
-                self.net_npcs.iter().map(|(k, v)| (*k, v.clone())).collect();
+            // `MessageBuffer.cs:1713-1717`: a `life <= 0` `23` leaves the
+            // inactive instance in its `net_npcs` slot (the port's `hp <= 0`
+            // liveness filter), while the active list the sim/render walks
+            // holds only the living slots.
+            let mut slots: Vec<(u32, crate::npc::Npc)> = self
+                .net_npcs
+                .iter()
+                .filter(|(_, v)| v.hp > 0)
+                .map(|(k, v)| (*k, v.clone()))
+                .collect();
             slots.sort_by_key(|(k, _)| *k);
             self.net_npc_slots = slots.iter().map(|(k, _)| *k).collect();
             self.npcs = slots.into_iter().map(|(_, v)| v).collect();
@@ -21877,9 +21922,10 @@ mod handshake_tests {
         pump(&mut host_app, &mut client_app, 40);
         assert_eq!(client_app.npcs.len(), 2, "the two survivors recreated");
         assert!(
-            !client_app.net_npcs.contains_key(&2),
-            "the old top slot is gone"
+            client_app.net_npcs.get(&2).is_some_and(|n| n.hp <= 0),
+            "the old top slot is retained inactive (`MessageBuffer.cs:1713-1717`)"
         );
+        assert!(!client_app.net_npc_slots.contains(&2));
     }
 
     /// W4-d70 DOC-SWEEP — `45 TeamChange`: the client's team change forces
@@ -23889,7 +23935,7 @@ mod message_family_tests {
             "ReserveForLocalPlayer sets enemyGrabDelayTime = DefaultGrabDelay"
         );
         assert_eq!(old_drop.grab_delay_time, 0, "ReserveFor leaves grabDelayTime 0");
-        assert_eq!(old_drop.grab_delay_player, 255);
+        assert_eq!(old_drop.grab_delay_player, 0, "fresh WorldItem.grabDelayPlayer default (WorldItem.cs:24)");
         assert_eq!(
             host_app.net_reserved.get(&(items_before as i16)).copied(),
             Some((sender, 100)),
@@ -23915,7 +23961,7 @@ mod message_family_tests {
             drop.grab_delay_time, 0,
             "the placer is not grab-delayed (Player.cs:35243)"
         );
-        assert_eq!(drop.grab_delay_player, 255);
+        assert_eq!(drop.grab_delay_player, 0, "fresh WorldItem.grabDelayPlayer default (WorldItem.cs:24)");
         assert_eq!(drop.phase, 0.0, "the phase draw is gone");
         assert_eq!(drop.age_ticks, 0, "OverflowProtectionTimeOffset[4009] = 0");
         // `Item.cs:41941-41942`: two integer Next draws on the 0.1 lattice.
@@ -30516,16 +30562,16 @@ mod w4_g52_relay_tests {
             "the host applied the killing strike despite the armed hurt_cd"
         );
         assert!(
-            !client_app.net_npcs.contains_key(&0),
-            "the death `23` despawned the slot on the striker too"
+            client_app.net_npcs.get(&0).is_some_and(|n| n.hp <= 0),
+            "the death `23` left the slot inactive on the striker too"
         );
         assert!(
-            !second.net_npcs.contains_key(&0),
-            "the death `23` despawned it on the near client too"
+            second.net_npcs.get(&0).is_some_and(|n| n.hp <= 0),
+            "the death `23` left it inactive on the near client too"
         );
         assert!(
-            !far.net_npcs.contains_key(&0),
-            "the death `23` despawned it on the far client too"
+            far.net_npcs.get(&0).is_some_and(|n| n.hp <= 0),
+            "the death `23` left it inactive on the far client too"
         );
         assert!(
             far_saw_kill_relay,
@@ -30601,12 +30647,12 @@ mod w4_g52_relay_tests {
         pump(&mut host_app, &mut client_app, 15);
         assert!(host_app.npcs[0].hp <= 0, "the shared pool drained");
         assert!(
-            !client_app.net_npcs.contains_key(&1),
-            "the struck segment despawned"
+            client_app.net_npcs.get(&1).is_some_and(|n| n.hp <= 0),
+            "the struck segment is left inactive"
         );
         assert!(
-            !client_app.net_npcs.contains_key(&0),
-            "the carrier's `23` despawned the head too (MessageBuffer.cs:1880-1891)"
+            client_app.net_npcs.get(&0).is_some_and(|n| n.hp <= 0),
+            "the carrier's `23` left the head inactive too (MessageBuffer.cs:1880-1891)"
         );
     }
 
@@ -31157,7 +31203,7 @@ mod w4_g52_relay_tests {
         let drop = &host_app.items[0];
         assert_eq!(drop.enemy_grab_delay_time, 100, "ReserveForLocalPlayer arms DefaultGrabDelay");
         assert_eq!(drop.grab_delay_time, 0, "no player grab delay");
-        assert_eq!(drop.grab_delay_player, 255);
+        assert_eq!(drop.grab_delay_player, 0, "fresh WorldItem.grabDelayPlayer default (WorldItem.cs:24)");
         assert!(
             (drop.pos.x + item::SIZE * 0.5 - (100.0 * TILE_PX + 16.0)).abs() < 0.01,
             "the 32x32 rect centre X is trigger cell x*16+16, got {}",
@@ -32627,15 +32673,14 @@ mod f213_fix_tests {
             "DefaultAssignNewItemsToPlayer -> ReserveForLocalPlayer arms DefaultGrabDelay (Item.cs:41949-41952)"
         );
         assert_eq!(drop.grab_delay_time, 0, "noBroadcast skips ApplySpawnOwnership");
-        // Port deviation, not the C# state: C# leaves `WorldItem.grabDelayPlayer`
-        // at the int default 0 (the ctor's 255 goes to the separate
-        // `playerIndexTheItemIsReservedFor`, `WorldItem.cs:139`, and
-        // `ApplySpawnOwnership` is skipped, `Item.cs:41958-41962`). Rust stores
-        // the no-player sentinel 255 in `grab_delay_player` by default
-        // (`ItemDrop::new`); with `grab_delay_time == 0` pickup gates ignore it.
+        // C# leaves `WorldItem.grabDelayPlayer` at the int default 0 (the
+        // ctor's 255 goes to the separate `playerIndexTheItemIsReservedFor`,
+        // `WorldItem.cs:139`, and `ApplySpawnOwnership` is skipped,
+        // `Item.cs:41958-41962`); the port's `ItemDrop::new` now starts at 0
+        // too, so the wire byte matches the C#.
         assert_eq!(
-            drop.grab_delay_player, 255,
-            "ItemDrop::new no-player sentinel (C# int default is 0)"
+            drop.grab_delay_player, 0,
+            "fresh WorldItem.grabDelayPlayer default (WorldItem.cs:24)"
         );
         assert!(
             host_app.net_reserved.is_empty(),

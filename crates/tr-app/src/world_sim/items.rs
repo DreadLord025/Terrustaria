@@ -1266,7 +1266,48 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             // now applies the transform arm's in-place state inline (item.rs
             // `update_shimmer`), so the repulsion scan (`:801`) and this
             // tick's MoveInWorld see the transformed, shimmered drop.
+            let (shimmered_pre, shimmer_time_pre, pos_pre) =
+                (drop.shimmered, drop.shimmer_time, drop.pos);
             if let Some(mut phase) = drop.shimmer_phase(world, step) {
+                // `WorldItem.UpdateShimmer`'s shimmered glow (`WorldItem.cs:491`):
+                // the C# calls `Lighting.AddLight(Center, (1 - shimmerTime) * 0.8)`
+                // INSIDE `UpdateShimmer`, BEFORE the `:527-554` ramp and the
+                // movement half — so the source reads the pre-tick `shimmered` /
+                // `shimmerTime` and the pre-move `Center` (and is skipped when
+                // `beingGrabbed`, where `shimmer_phase` returns `None`). Feeding
+                // it here keeps it on the `UpdateItems` stream like `item_lights`
+                // and one tick exact (c0622 / c5455-c5461).
+                if let Some((x, y, rgb)) = crate::entity_lights::shimmer_light(
+                    shimmered_pre,
+                    shimmer_time_pre,
+                    pos_pre,
+                    crate::item::SIZE,
+                ) {
+                    app.entity_lights.add(x, y, rgb);
+                }
+                // `WorldItem.cs:413` — `TryCombiningIntoNearbyItems` runs right
+                // after `UpdateShimmer` (`:412`) and BEFORE `MoveInWorld`
+                // (`:422`) and `tick_age` (`:437-440`): the lerp targets and the
+                // 30 px window read the pre-move positions/velocities, and a
+                // drained source is air before its own update this tick. The
+                // shimmered clone is synced into the slot for the slice-level
+                // merge and re-read afterwards.
+                if !was_grabbed {
+                    items[i] = drop;
+                    let reserved_for: Vec<u8> = (0..items.len())
+                        .map(|idx| match app.net_reserved.get(&(idx as i16)) {
+                            Some((who, _)) if *who != 255 => *who,
+                            _ => 255,
+                        })
+                        .collect();
+                    let _ = crate::item::ItemDrop::combine_nearby(
+                        items,
+                        i,
+                        reserved_elsewhere,
+                        &reserved_for,
+                    );
+                    drop = items[i].clone();
+                }
                 if drop.shimmered {
                     // `MoveInWorld`'s repulsion scan (`WorldItem.cs:790-847`,
                     // the e19 KEEP form per 379) runs at the head of the
@@ -1571,17 +1612,8 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                 shimmer_due.push(i as u32);
             }
             items[i] = drop;
-            // `TryCombiningIntoNearbyItems` (`WorldItem.cs:157-186`, called
-            // at `:404` inside the non-grabbed branch): the passive world
-            // stack merge. The port runs it after the movement half (the
-            // C# combines before `MoveInWorld`; RNG-free, the lerp targets
-            // differ by one tick of motion — ANALYSIS S1-P-i47). The
-            // drained sources are later indices, removed highest-first.
-            if !was_grabbed {
-                // Drained sources have `count == 0` (`TurnToAir`) and keep
-                // their slot until the post-loop stable compaction.
-                let _ = crate::item::ItemDrop::combine_nearby(items, i, reserved_elsewhere);
-            }
+            // `TryCombiningIntoNearbyItems` already ran between the shimmer
+            // phase and MoveInWorld above (`WorldItem.cs:413`).
             i += 1;
         }
         // `Main.item` visits fixed slots in ascending order and `TurnToAir`

@@ -12737,7 +12737,7 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
             }
         }
     }
-    // `CheckPot`'s break sound by style (:56856-56867, `pot_break_sound`),
+    // `CheckPot`'s break sound by style (:57412-57423, `pot_break_sound`),
     // at the event cell — the int-overload cases 6/4/13 through the same
     // faithful dispatcher. The events are recorded by the core kill cascade,
     // so the loop runs right after it (the C# `CheckPot` plays during the
@@ -14369,10 +14369,10 @@ pub(crate) fn resolve_hive_break(
 /// `Item.NewItem` records (:86508/:49424/:43494/:47121/:57972), every pot
 /// event's `SpawnThingsFromPot` loot (:57011-57014), every cascade-killed
 /// herb's rolls (:66310-66334) and every 2x1 pile's loot block
-/// (:47130-47245). `(item, stack, px, py)` in spawn order — PIXEL positions.
-/// Plus the Coin Portal projectile requests. Free of `App` — the RNG streams
-/// come in as parameters (`genRand` = the seeded `FastRandom` stand-in,
-/// `Main.rand` = the caller's `UnifiedRandom` stage stream).
+/// (:47595-47690). `(item, stack, px, py)` in spawn order — PIXEL positions.
+/// Plus the Coin Portal projectile requests. Free of `App` — `WorldGen.genRand`
+/// is `Main.rand` (`WorldGen.cs:4349`), so every roll rides the one stage
+/// `UnifiedRandom` stream (the caller's `main_rng`).
 ///
 /// LEGACY mixed layout (kept for the out-of-file callers `net_apply` /
 /// `block_swap`, which pair it with `spawn_item_drop_px`): object records
@@ -14561,7 +14561,7 @@ fn break_drop_events_with(
     }
     // The killed tree cells' wood and acorns (`WorldGen.KillTile_GetTreeDrops`,
     // `WorldGen.cs:66826-66898`, and the palm arm of `KillTile_GetItemDrops`,
-    // `:65232-65266`).
+    // `:65864-65899`).
     for event in &kill.tree_events {
         match event {
             edit::TreeDropEvent::Palm {
@@ -14702,7 +14702,7 @@ fn break_drop_events_with(
     // (`:49828-49839`).
     for pile in &kill.pile_events {
         if pile.kind == 186 {
-            // B3-9: `case 186` (:49686-49788) - the large-pile seed stacks on
+            // B3-9: `case 186` (:50232-50343) - the large-pile seed stacks on
             // `genRand` (`Main.rand`, the live UpdatePlayers stream).
             let (px, py) = rect_px(pile.x, pile.y);
             for (id, count) in pile_186_seeds(pile.frame_x, main_rng) {
@@ -14944,6 +14944,49 @@ fn mannequin_item(part: i32, slot: i32) -> Option<u16> {
         _ => false,
     })?;
     Some(d.id)
+}
+
+/// c27867 — resolves recorded per-cell drop sources (`CellKillEvent`: a
+/// `KillTile` hit cell or a nested cascade cell) through [`cell_drops`] and
+/// spawns the items at the C# 16×16 `Item.NewItem` rect centre
+/// (`x*16+8, y*16+8`, `Item.cs:41841-41843`). `key` picks the stage stream
+/// (`None` = the bare global `Main.rand`). The shift cuts/drips
+/// (`WorldGen.cs:52094-52100`) resolve on this lane instead of losing their
+/// `KillTile_DropItems`.
+pub(crate) fn spawn_cell_kills(
+    app: &mut App,
+    kills: &[edit::CellKillEvent],
+    key: Option<crate::app::RngKey>,
+) {
+    if kills.is_empty() {
+        return;
+    }
+    let ctx = drop_ctx(app);
+    for cell in kills {
+        let hit = HitCell {
+            x: cell.x,
+            y: cell.y,
+            kind: cell.kind,
+            frame_x: cell.frame_x,
+            frame_y: cell.frame_y,
+        };
+        let rolls = {
+            let rng = match key {
+                Some(k) => app.rngs.stream(k),
+                None => app.rngs.global(),
+            };
+            cell_drops(&hit, false, rng, &ctx)
+        };
+        for (id, count, x, y) in rolls {
+            let rng = match key {
+                Some(k) => app.rngs.stream(k),
+                None => app.rngs.global(),
+            };
+            let px = x as f32 * TILE_PX + TILE_PX * 0.5;
+            let py = y as f32 * TILE_PX + TILE_PX * 0.5;
+            spawn_item_drop_centre(&mut app.items, rng, id, count, Vec2::new(px, py));
+        }
+    }
 }
 
 /// The per-cell slice of `KillTile_GetItemDrops` (`WorldGen.cs:64593-66728`)
@@ -15329,7 +15372,7 @@ fn cell_drops(
 /// spawns the items). The `IsShakeable` set (`TileID.cs:488`) is
 /// 5/72/323/583-589/596/616/634:
 /// - the trunk kinds 5/596/616/634 ride `KillTile_GetTreeDrops`
-///   (`:65214-65231` → `:66826-66898`): the canopy acorn roll + the
+///   (`:65846-65863` → `:66826-66898`): the canopy acorn roll + the
 ///   family wood + the bonus-wood roll — the SAME resolver the axe break
 ///   uses ([`trunk_tree_drops`]), axe power 0 (the pet holds no axe;
 ///   `Player.FindClosest` reads the local player's held slot, the
@@ -15338,12 +15381,12 @@ fn cell_drops(
 ///   `:66730-66744`, [`gem_tree_drops`]).
 /// - the mushroom tree 72 rides `case 71/72` (`:66278-66288`,
 ///   [`mushroom_tree_drops`]).
-/// - the palm 323 rides its `:65232-65266` arm (the ground-walk wood
+/// - the palm 323 rides its `:65864-65899` arm (the ground-walk wood
 ///   conversion + the canopy acorn).
 /// Every `genRand` roll rides the caller's stream directly (`genRand` IS
 /// `Main.rand`, `WorldGen.cs:4349` — no extra seed throw); the trunk
 /// resolver shares the same stream.
-/// `SpecialSeedFeatures.ShouldDropExtraWood` (`:65226-65229`) folds
+/// `SpecialSeedFeatures.ShouldDropExtraWood` (`:65858-65861`) folds
 /// false on a classic world (the tenth-anniversary + drunk + !remix +
 /// !notTheBees conjunction, `SpecialSeedFeatures.cs:17-27`).
 pub(crate) fn dd2_shake_tile_drops(
@@ -15360,7 +15403,7 @@ pub(crate) fn dd2_shake_tile_drops(
     let (kind, fx, fy) = (t.kind, t.frame_x, t.frame_y);
     match kind {
         5 | 596 | 616 | 634 => {
-            // `:65219-65229` — the trunk arm: `dropItemStack++` on the
+            // `:65854-65861` - the trunk arm: `dropItemStack++` on the
             // bonus wood (the resolver returns stack 2), ×2 on the
             // extra-wood seed.
             let mut drops = trunk_tree_drops(
@@ -15371,10 +15414,10 @@ pub(crate) fn dd2_shake_tile_drops(
                 rng,
             );
             if extra_wood {
-                // `:65226-65229` — `ShouldDropExtraWood & dropIsWood`
+                // `:65858-65861` - `ShouldDropExtraWood & dropIsWood`
                 // doubles only the wood stack; the canopy acorn (27) is the
                 // secondary item and is NOT wood (`dropIsWood` is set where
-                // the wood item is assigned, `:66221-66224`). A mushroom
+                // the wood item is assigned, `:66858-66861`). A mushroom
                 // tree's `Next(2)` can zero the wood drop while the acorn
                 // still lands, so gate on the wood id, not the first slot.
                 if let Some((id, count)) = drops.first_mut() {
@@ -15400,11 +15443,11 @@ pub(crate) fn dd2_shake_tile_drops(
         }
         72 => mushroom_tree_drops(rng),
         323 => {
-            // `:65232-65266` — the palm: the Coconut 2504 base, the
+            // `:65864-65899` — the palm: the Coconut 2504 base, the
             // ground-walk conversion (234→911, 116→621, 112→619), the
             // canopy acorn (`frameX` 88..=132), the tenth-anniversary
-            // `genRand.Next(2, 5)` stack bonus (`:65235-65238` ->
-            // `WorldGen.cs:65867-65870`) before the ×3 extra-wood seed.
+            // `genRand.Next(2, 5)` stack bonus (`:65867-65870`) before the
+            // ×3 extra-wood seed.
             let mut drop_item = 2504u16;
             let mut j = y;
             while j < world.height
@@ -15492,7 +15535,7 @@ fn is_harvestable_herb_with_seed(kind: u16, style: i32, y: i32, ctx: &DropCtx) -
 /// (6 → 2357) drop `1..6` with the staff, else `1..4` when
 /// `IsHarvestableHerbWithSeed`, else never. All rolls are `Main.rand`
 /// (`Main.cs` drops carry no `genRand` rolls) — the `UpdatePlayers` stream.
-/// `WorldGen.KillTile_ShouldDropSeeds` (`WorldGen.cs:66176-66187`, ED-02):
+/// `WorldGen.KillTile_ShouldDropSeeds` (`WorldGen.cs:66813-66824`, ED-02):
 /// `Main.rand.Next(2) == 0` and the player holds 281 or 986 (`seeds_owned`
 /// folds the C# `!HasItem(281) ? HasItem(986) : true`). The draw is consumed
 /// even when it misses.
@@ -15613,8 +15656,8 @@ fn pot_style_multiplier(style: i32, hard_mode: bool) -> f32 {
     (num * 2.0 + 1.0) / 3.0
 }
 
-/// `int range = (int)(500f / ((num + 1f) / 2f))` (`WorldGen.cs:57171`) — the
-/// Coin Portal's luck range (`Player.GetClosestRollLuck`, :57176).
+/// `int range = (int)(500f / ((num + 1f) / 2f))` (`WorldGen.cs:57728`) — the
+/// Coin Portal's luck range (`Player.GetClosestRollLuck`, :57733).
 fn pot_luck_range(num: f32) -> i32 {
     (500.0f32 / ((num + 1.0) / 2.0)) as i32
 }
@@ -15627,7 +15670,7 @@ fn pot_luck_range(num: f32) -> i32 {
 /// glowstick branch and the dungeon key. Returns the loot plus the Coin
 /// Portal flag (the caller spawns the 518 projectile).
 ///
-/// The special-world branches follow C# `WorldGen.cs:57162-57826` in order:
+/// The special-world branches follow C# `WorldGen.cs:57718-57826` in order:
 /// the tenth-anniversary/not-the-bees Beenade additive drop (`:57718-57727`),
 /// the tenth-anniversary `num2`/`type` rewrite (`:57718-57722`), the
 /// getGoodWorld bomb (`:57752-57756`), the remixWorld slimes/stars arm
@@ -15660,7 +15703,7 @@ fn spawn_things_from_pot(
     }
     let flag3 = (y as f64) > ctx.world_surface && ctx.dont_starve && !ctx.remix_world;
     let flag4 = (34..=36).contains(&style);
-    // :57099-57171 — the style multiplier and the luck range.
+    // :57655-57728 — the style multiplier and the luck range.
     let range = pot_luck_range(pot_style_multiplier(style, ctx.hard_mode));
     // :57716-57722 — `num2` (the bomb denominator) and `type` (1136 / 75):
     // tenth-anniversary worlds double `num2` and switch to the 75 projectile
@@ -15902,7 +15945,7 @@ fn spawn_things_from_pot(
             false,
         );
     }
-    // :57649-57810 — the coins.
+    // :58237-58420 — the coins.
     (
         with_pot_early(
             early,
@@ -15918,7 +15961,7 @@ fn spawn_things_from_pot(
     )
 }
 
-/// The potion table of [`spawn_things_from_pot`] (`WorldGen.cs:57249-57461`):
+/// The potion table of [`spawn_things_from_pot`] (`WorldGen.cs:57827-58040`):
 /// one `genRand` pick per depth band, the longer-than-`else` arms (2322/
 /// 2329 rolls) run for every `num >= 7` beside their own item.
 fn potion_table(
@@ -15930,7 +15973,7 @@ fn potion_table(
 ) -> Vec<(u16, i32)> {
     let mut drops = Vec::with_capacity(2);
     if (y as f64) < ctx.world_surface {
-        // :57250-57285 — the surface band.
+        // :57829-57864 — the surface band.
         let num7 = main_rng.next_range(0, 10);
         let id = match num7 {
             0 => 292,
@@ -15950,7 +15993,7 @@ fn potion_table(
             drops.push((2350, stack));
         }
     } else if flag {
-        // :57286-57329 — the cave band.
+        // :57865-57908 — the cave band.
         let num8 = main_rng.next_range(0, 11);
         let id = match num8 {
             0 => 289,
@@ -15972,7 +16015,7 @@ fn potion_table(
             drops.push((2350, stack));
         }
     } else if flag2 {
-        // :57330-57397 — above the underworld.
+        // :57909-57976 — above the underworld.
         let num9 = main_rng.next_range(0, 15);
         let id = match num9 {
             0 => 296,
@@ -16002,7 +16045,7 @@ fn potion_table(
             drops.push((4870, 1));
         }
     } else {
-        // :57398-57461 — the deep band.
+        // :57977-58040 — the deep band.
         let num10 = main_rng.next_range(0, 14);
         drops.push((
             match num10 {
@@ -16031,7 +16074,7 @@ fn potion_table(
     drops
 }
 
-/// The torch drop of [`spawn_things_from_pot`] (`WorldGen.cs:57532-57591`):
+/// The torch drop of [`spawn_things_from_pot`] (`WorldGen.cs:58111-58169`):
 /// the base count plus the expert/vampire/biome bonuses — the first true
 /// biome/style arm consumes its `Main.rand.Next(2, 7)` — then the liquid
 /// swap (glowstick in water, the desert's 286).
@@ -16082,7 +16125,7 @@ fn torch_drop(
     }
 }
 
-/// The coin tail of [`spawn_things_from_pot`] (`WorldGen.cs:57649-57810`):
+/// The coin tail of [`spawn_things_from_pot`] (`WorldGen.cs:58237-58420`):
 /// the `genRand` base, the depth/roll/expert/style multipliers, the twelve
 /// boss-downed `×1.1f` flags (`:58288-58335`, the `ctx.downed_*` world
 /// latches) and the denomination split.
@@ -16156,7 +16199,7 @@ fn coin_drops(
 }
 
 /// The denomination split that closes `SpawnThingsFromPot`
-/// (`WorldGen.cs:57752-57810`): platinum/gold/silver/copper with the `> 50`
+/// (`WorldGen.cs:58336-58420`): platinum/gold/silver/copper with the `> 50`
 /// shrinks — the gate roll is consumed only above 50 (C# `&&`), the copper's
 /// second divisor is `Next(4) + 1`.
 fn split_coins(mut num17: f32, main_rng: &mut UnifiedRandom) -> Vec<(u16, i32)> {
@@ -16212,14 +16255,15 @@ fn split_coins(mut num17: f32, main_rng: &mut UnifiedRandom) -> Vec<(u16, i32)> 
     drops
 }
 
-/// The 2x1 pile loot table of `Check2x1` (`WorldGen.cs:47130-47245`): the
-/// coin/ore sub-styles keyed on the origin `frameX`, counts on the `genRand`
-/// stream. The `if` ranges are disjoint, so at most one block runs.
+/// The 2x1 pile loot table of `Check2x1` (`WorldGen.cs:47433`; the 185 drops
+/// `:47595-47690`): the coin/ore sub-styles keyed on the origin `frameX`,
+/// counts on the `genRand` (= `Main.rand`) stream. The `if` ranges are
+/// disjoint, so at most one block runs.
 fn pile_loot(frame_x: i32, main_rng: &mut UnifiedRandom) -> Vec<(u16, i32)> {
     let mut drops = Vec::new();
     if (576..=610).contains(&frame_x) {
         // The copper pile: one guaranteed pair plus the six conditional
-        // pairs (:47142-47176).
+        // pairs (:47599-47640).
         drops.push((71, main_rng.next_range(10, 100)));
         drops.push((71, main_rng.next_range(20, 100)));
         if main_rng.next_range(0, 3) != 0 {
@@ -16284,7 +16328,7 @@ fn pile_loot(frame_x: i32, main_rng: &mut UnifiedRandom) -> Vec<(u16, i32)> {
     drops
 }
 
-/// `Check3x2`'s large-pile seed drops (`WorldGen.cs:49686-49788`, `case 186`):
+/// `Check3x2`'s large-pile seed drops (`WorldGen.cs:50232-50343`, `case 186`):
 /// the frameX bands 864-954 / 955-1062 / 1063-1170 spawn items 71 / 72 / 73
 /// with the C# draw ORDER - guaranteed stacks first, then each conditional
 /// `Next(n) == 0` gate with its `Next(lo, 100)` count. Everything runs on
@@ -17617,7 +17661,7 @@ pub(crate) fn place_tile(app: &mut App, tx: i32, ty: i32, kind: u16) -> bool {
     adjust_flower_packet(app, tx, ty, kind);
     spin_traps(app, tx, ty, kind, dir);
     if kind == 419 {
-        // `:40827-40840` — a placed logic lamp pokes its own gate locally
+        // `:41226-41239` — a placed logic lamp pokes its own gate locally
         // (the client sends `17` action 18 instead; the port's local write
         // is the truth). B5-3.
         app.wiring.poke_logic_gate(&mut app.world, tx, ty);
@@ -17785,7 +17829,7 @@ fn spin_chairs(app: &mut App, tx: i32, ty: i32, kind: u16, dir: i32) {
     app.world_key = None;
 }
 
-/// `PlaceIt_SpinTraps` (`Player.cs:40866-40879`): a player-placed dart trap
+/// `PlaceIt_SpinTraps` (`Player.cs:41265-41278`): a player-placed dart trap
 /// (137) facing right gets `frameX += 18`.
 fn spin_traps(app: &mut App, tx: i32, ty: i32, kind: u16, dir: i32) {
     if kind != 137 || dir != 1 {
@@ -17820,7 +17864,7 @@ fn flower_packet_styles(item: u16) -> Option<&'static [i32]> {
     }
 }
 
-/// `PlaceIt_AdjustPlants` (`Player.cs:40881-40902`): a flower packet placed
+/// `PlaceIt_AdjustPlants` (`Player.cs:41280-41301`): a flower packet placed
 /// as tile 3 overwrites `frameX = stylesOnPurity[Main.rand.Next(count)] * 18`.
 fn adjust_flower_packet(app: &mut App, tx: i32, ty: i32, kind: u16) {
     if kind != 3 {
@@ -17845,7 +17889,7 @@ fn adjust_flower_packet(app: &mut App, tx: i32, ty: i32, kind: u16) {
     app.world_key = None;
 }
 
-/// `PlaceIt_UnslopeForSolids` (`Player.cs:40528-40554`): a solid non-platform
+/// `PlaceIt_UnslopeForSolids` (`Player.cs:40925-40951`): a solid non-platform
 /// placement flattens the support below (`topSlope || halfBrick`) and above
 /// (`bottomSlope`).
 fn unslope_for_solids(app: &mut App, tx: i32, ty: i32, kind: u16) {
@@ -17929,7 +17973,7 @@ fn slope_quiet(app: &mut App, x: i32, y: i32, slope: u8) -> bool {
     ok
 }
 
-/// `Player.GetSmartPlatformSlope` (`Player.cs:40775-40825`).
+/// `Player.GetSmartPlatformSlope` (`Player.cs:41166-41224`).
 fn get_smart_platform_slope(world: &tr_core::World, x: i32, y: i32) -> i32 {
     let platform = |wx: i32, wy: i32| {
         world
@@ -18061,7 +18105,7 @@ fn spin_smart_platform(app: &mut App, tx: i32, ty: i32, kind: u16) {
     }
 }
 
-/// `PlaceIt_KillGrassForSolids` (`Player.cs:40556-40592`): a solid placement
+/// `PlaceIt_KillGrassForSolids` (`Player.cs:40953-40989`): a solid placement
 /// strips any fully-enclosed grass cell in the 3x3 to its soil with the
 /// `KillTile(fail: true)` conversion (the fail-tick dust included).
 fn kill_grass_for_solids(app: &mut App, tx: i32, ty: i32, kind: u16) {
@@ -18323,16 +18367,53 @@ pub(crate) fn apply_edit_styled(
     rng: &mut UnifiedRandom,
 ) -> Option<edit::WallBreak> {
     // `MessageBuffer.cs:1179` — `if (!WorldGen.InWorld(num189, num190, 3))
-    // break;` runs before the `case 17` dispatch, so both the break (kind 0)
-    // and the place (kind 1) arms refuse out-of-world cells. The wall/paint
-    // kinds ride their own messages and keep their own gates.
-    if matches!(kind, 0 | 1)
+    // break;` runs before the `case 17` dispatch, so every `17` kind — the
+    // tile break/place (0/1) AND the wall break/place (2/3) arms — refuses
+    // out-of-world cells; the paint/coating kinds (4..7) ride their own
+    // `63`/`64` messages and keep their own gates.
+    if matches!(kind, 0 | 1 | 2 | 3)
         && (x < 3 || x >= world.width - 3 || y < 3 || y >= world.height - 3)
     {
         return None;
     }
     match kind {
         0 => {
+            // `MessageBuffer.cs:1178` — `bool flag23 = num191 == 1;`: the
+            // `num191` payload of the break arm is the `fail` flag.
+            if tile == 1 {
+                // `WorldGen.KillTile(x, y, fail: true)` (`MessageBuffer.cs:1211`)
+                // takes the fail branch (`WorldGen.cs:64338-64365`): the
+                // grass/moss family converts in place and `SquareTileFrame`
+                // runs — the cell is never removed (the cue/dust need the App
+                // and stay with the app replay, `replicated_break_fail`).
+                let Some(head) = world.tile(x, y).filter(|t| t.active()).copied() else {
+                    return None;
+                };
+                if edit::check_tile_breakability(world, x, y) == 2 {
+                    return None;
+                }
+                let converted = if matches!(head.kind, 2 | 23 | 109 | 199 | 477 | 492) {
+                    0
+                } else if head.kind == 633 {
+                    57
+                } else if matches!(head.kind, 60 | 661 | 662 | 70) {
+                    59
+                } else if td::TILE_MOSS.has(head.kind) {
+                    1
+                } else if td::SET_TILE_MOSS_BRICK.has(head.kind) {
+                    38
+                } else {
+                    head.kind
+                };
+                if converted != head.kind {
+                    if let Some(cell) = world.tile_mut(x, y) {
+                        cell.kind = converted;
+                    }
+                }
+                // `:64364` — `WorldGen.SquareTileFrame(i, j)`.
+                let _ = edit::square_tile_frame_default(world, x, y, rng);
+                return None;
+            }
             // Vanilla suppresses item drops on the replication side
             // (`Main.netMode != 1` gate, `WorldGen.cs:63860`); the cascade
             // itself must run so every client converges on the same world.
@@ -18360,12 +18441,12 @@ pub(crate) fn apply_edit_styled(
             edit::place_item_tile(world, x, y, tile, i32::from(style), -1);
             None
         }
-        // `WorldGen.KillWall(i, j, flag15)` (`MessageBuffer.cs:1177`): the
-        // outcome rides both arms — the fail return plays the cue too. The
-        // wire carries no `fail` byte (the port's `17` deviation, ANALYSIS),
-        // so the caller's sub-100 flag cannot reach here; the progression
-        // refusal re-evaluates on the receiver exactly as the C# does.
-        2 => edit::kill_wall(world, x, y, false),
+        // `WorldGen.KillWall(i, j, flag23)` (`MessageBuffer.cs:1229`): the
+        // `num191 == 1` fail flag rides `tile` (the wire's `num191`,
+        // `:1178`) and keeps the wall on the fail arm; the outcome rides both
+        // arms — the fail return plays the cue too. The progression refusal
+        // still ORs in on the receiver (`WorldGen.cs:60981`).
+        2 => edit::kill_wall(world, x, y, tile == 1),
         3 => {
             edit::place_wall(world, x, y, tile);
             None
@@ -18401,7 +18482,7 @@ pub(crate) fn apply_edit_styled(
 }
 
 /// `ProcessHitAgainstNPC`'s landed-strike resolution
-/// (`Player.cs:44291-44419`) — the class multiplier, the crit +
+/// (`Player.cs:44702-44873`) — the class multiplier, the crit +
 /// `DamageVar` rolls, the Flymeal/cane arms, the penetration sum, the
 /// `StrikeNPC` call and its combat-text/net/sound tails. Extracted
 /// VERBATIM from the cursor melee arm (S1-P-i05) so the useStyle-3 stab
@@ -18435,7 +18516,7 @@ fn resolve_melee_strike(
                 let (bw, bh) = app.npcs[idx].size();
                 let hit_cue = app.npcs[idx].kind.hit_sound();
                 // The Flymeal's TERRARIST (42) fires before the strike in the
-                // C# (`Player.cs:44377-44387` vs `:44404`), but the notify
+                // C# (`Player.cs:44830-44834` vs `:44856`), but the notify
                 // needs `&mut app` — it lands just ahead of the strike below,
                 // still before `StrikeNPC`.
                 let mut flymeal_town_hit = false;
@@ -18489,9 +18570,9 @@ fn resolve_melee_strike(
                         .map(|p| p.weapon_damage_multiplier(class))
                         .unwrap_or(1.0);
                 // `if (nPC.isLikeATownNPC && sItem.type == 3351) dmg = 1;`
-                // (`Player.cs:44300-44304`): the Tax Collector's cane is a
+                // (`Player.cs:44734-44737`): the Tax Collector's cane is a
                 // one-damage slap on the town (it showers coins on mobs,
-                // `:44362-44371` — the item drop rides the M3 item system).
+                // `:44812-44822` — the item drop rides the M3 item system).
                 let mut raw = if n_kind.is_town_npc_like() && held.kind == 3351 {
                     1.0
                 } else {
@@ -18535,18 +18616,18 @@ fn resolve_melee_strike(
                     dmg = p.apply_rapid_attack_bonus(dmg, held.kind, !immortal);
                 }
                 // `if (nPC.isLikeATownNPC && sItem.type == 3351) dmg = 1;`
-                // (`Player.cs:44292-44295`): the Tax Collector's cane is a
+                // (`Player.cs:44734-44737`): the Tax Collector's cane is a
                 // one-damage slap on the town (it showers coins on mobs,
-                // `:44367-44375` — the item drop rides the M3 item system).
+                // `:44812-44822` — the item drop rides the M3 item system).
                 // AFTER the rapid-attack arm, the C#'s own order.
                 if app.npcs[idx].kind.is_town_npc_like() && held.kind == 3351 {
                     dmg = 1;
                 }
-                // `Player.cs:44303-44306` — `if (this.GetBannerBuffEffect(nPC,
+                // `Player.cs:44745-44748` — `if (this.GetBannerBuffEffect(nPC,
                 // out var effect)) dmg = (int)(dmg * effect.DamageDealt.Sample(
                 // Main.Difficulty))`: the placed-banner strength multiplies the
-                // CURRENT `dmg` (after the crit roll `:44298`, before
-                // DamageVar `:44342` — RNG-free, so the port's earlier
+                // CURRENT `dmg` (after the crit roll `:44740`, before
+                // DamageVar `:44785` — RNG-free, so the port's earlier
                 // placement leaves the stream untouched), truncated to int like
                 // the C#. RNG-free. It must scale `dmg`, not the pre-trunacted
                 // product, or the arm is discarded by the `let raw = dmg`
@@ -18561,7 +18642,25 @@ fn resolve_melee_strike(
                 {
                     dmg = (dmg as f32 * dealt) as i32;
                 }
-                // `Player.cs:44313-44316` — the Breaker Blade (426) hits a
+                // `if (this.parryDamageBuff && sItem.melee)`
+                // (`Player.cs:44749-44754`): the shield parry's buff 198
+                // ×5s the next MELEE strike and consumes itself — the
+                // flag clears AND `ClearBuff(198)` strips the buff (both,
+                // so the same swing's later NPCs get no second boost).
+                // The C# runs the ×5 on the integer `damage` AFTER the
+                // banner (`:44745-44748`) and BEFORE the 426/5096/671 arms
+                // (`:44755-44780`); RNG-free, so the draw order is untouched.
+                let held_is_melee = registry::get(held.kind).is_some_and(|d| d.melee);
+                if held_is_melee
+                    && app.player.as_ref().is_some_and(|p| p.parry_damage_buff)
+                {
+                    if let Some(p) = app.player.as_mut() {
+                        p.parry_damage_buff = false;
+                        p.buffs.clear_buff(198);
+                    }
+                    dmg *= 5;
+                }
+                // `Player.cs:44755-44758` — the Breaker Blade (426) hits a
                 // victim at >= 90% life for ×2.5 (pre-DamageVar, like the
                 // C#).
                 if held.kind == 426
@@ -18569,7 +18668,7 @@ fn resolve_melee_strike(
                 {
                     dmg = (dmg as f32 * 2.5) as i32;
                 }
-                // `Player.cs:44317-44333` — the Ham Bat (5096) scales by the
+                // `Player.cs:44759-44776` — the Ham Bat (5096) scales by the
                 // player's Well Fed (26) / Tipsy (206) / 207 stacks: +5% each
                 // (the later arm wins, the C#'s `num` overwrite order).
                 if held.kind == 5096 {
@@ -18601,10 +18700,10 @@ fn resolve_melee_strike(
                     let lerp_value = tr_core::scene::get_lerp_value(1.0, 0.1, t, true);
                     dmg = (dmg as f32 * (1.0 + lerp_value)) as i32;
                 }
-                let raw = dmg as f32;
+                let mut raw = dmg as f32;
                 // `Main.DamageVar(dmg, this.luck)` — the player-dealt roll
                 // passes the raw value (`ProcessHitAgainstNPC`,
-                // `Player.cs:44342`; damage taken negates it, `:31387`).
+                // `Player.cs:44785`; damage taken negates it, `:31387`).
                 let (luck, class_crit) = app
                     .player
                     .as_ref()
@@ -18612,6 +18711,7 @@ fn resolve_melee_strike(
                     .unwrap_or((0.0, 0));
                 // `Player.ItemCheck`'s melee hit runs under the
                 // `UpdatePlayers` swap (`Main.cs:17754`).
+                let dust_ctx = app.spawn_ctx();
                 let loot_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
                 let mut crit = tr_core::damage::crit_roll(loot_rng, class_crit + item_crit);
                 // `Player.cs:44744` — `TryConsumingTimerCrit(Rectangle.Intersect(
@@ -18623,31 +18723,11 @@ fn resolve_melee_strike(
                         crit = true;
                     }
                 }
-                // `if (this.parryDamageBuff && sItem.melee)`
-                // (`Player.cs:44307-44312`): the shield parry's buff 198
-                // ×5s the next MELEE strike and consumes itself — the
-                // flag clears AND `ClearBuff(198)` strips the buff (both,
-                // so the same swing's later NPCs get no second boost).
-                // The ×5 rides the PRE-`DamageVar` value (the C# block
-                // precedes `:44342`), after the crit roll (`:44298`) —
-                // the draw order is untouched (no new draws).
-                let held_is_melee = registry::get(held.kind).is_some_and(|d| d.melee);
-                let mut raw = if held_is_melee
-                    && app.player.as_ref().is_some_and(|p| p.parry_damage_buff)
-                {
-                    if let Some(p) = app.player.as_mut() {
-                        p.parry_damage_buff = false;
-                        p.buffs.clear_buff(198);
-                    }
-                    raw * 5.0
-                } else {
-                    raw
-                };
                 // W4-e7 lane 23 — `if (this.accPyroclast) Projectile.
                 // TryMakingSnappingStoneStrike(..., ref dmg, 1)`
-                // (`Player.cs:44338-44341`): the Pyroclast melee strike runs
-                // AFTER the crit roll (`:44298`) and BEFORE `Main.DamageVar`
-                // (`:44342`) — its `dmg += num13` bonus rides the
+                // (`Player.cs:44781-44784`): the Pyroclast melee strike runs
+                // AFTER the crit roll (`:44740`) and BEFORE `Main.DamageVar`
+                // (`:44785`) — its `dmg += num13` bonus rides the
                 // pre-variance damage. The particle dust draws + the strike
                 // sounds' case-2 draws ride the same `UpdatePlayers` stream
                 // (`Main.cs:17754`); the sounds queue on the pool and drain
@@ -18663,7 +18743,6 @@ fn resolve_melee_strike(
                     // port accumulates it from 0 and adds to the f32 `raw`
                     // (the pre-variance damage the DamageVar below rolls).
                     let mut bonus = 0i32;
-                    let dust_ctx = app.spawn_ctx();
                     crate::snapping_stone::try_making_snapping_stone_strike(
                         &mut app.projectiles,
                         &app.world,
@@ -18689,20 +18768,20 @@ fn resolve_melee_strike(
                     }
                 }
                 // W4-d12 DOC-SWEEP items 3/4 + FINAL item 1 — the
-                // `ProcessHitAgainstNPC` `dmg` local (`Player.cs:44291`,
+                // `ProcessHitAgainstNPC` `dmg` local (`Player.cs:44733`,
                 // `ApplyRapidAttackBonus`'s result; the 5094/795/121 are NOT in
                 // `RapidAttackBonusDamage` — the set is {2608, 3349, 672},
                 // `ItemID.cs:344` — so it is the class-multiplied `raw`).
                 // `ApplyNPCOnHitEffects` receives THIS pre-DamageVar value as
-                // its `damage` arg (`:44404`); the 971/975 stickers spawn at it
-                // (`:44167`/`:44181`) and the 121 Volcano at its ×0.75
-                // (`:44487`). Captured before DamageVar mutates `dmg` below
+                // its `damage` arg (`:44856`); the 971/975 stickers spawn at it
+                // (`:44598`/`:44613`) and the 121 Volcano at its ×0.75
+                // (`:44940`). Captured before DamageVar mutates `dmg` below
                 // (FINAL-phase fix: the first pass read `dmg` here, BEFORE its
                 // declaration — an E0425; the C# value at this point is `raw`).
                 let proc_damage = raw as i32;
                 let mut dmg = tr_core::damage::damage_var(loot_rng, raw, luck);
                 // `if (sItem.type == 5129 && nPC.isLikeATownNPC)`
-                // (`Player.cs:44344-44353`): the Flymeal takes full armour
+                // (`Player.cs:44787-44795`): the Flymeal takes full armour
                 // penetration (`armorPenetrationPercent = 1f`), doubles the
                 // rolled damage and doubles it again on the Nurse (type 18).
                 let mut pen_percent = 0.0f32;
@@ -18712,10 +18791,10 @@ fn resolve_melee_strike(
                     if n_kind == NpcKind::Nurse {
                         dmg *= 2;
                     }
-                    // `:44377-44387` — the Flymeal's second block: a hit on a
+                    // `:44830-44834` — the Flymeal's second block: a hit on a
                     // `townNPC` fires TERRARIST (42). The C# splits it from the
-                    // `:44345` multiplier arm but gates on the same item and
-                    // both run before `StrikeNPC` (`:44404`). Both predicates
+                    // `:44787` multiplier arm but gates on the same item and
+                    // both run before `StrikeNPC` (`:44855`). Both predicates
                     // collapse to `is_town_npc_like()` here: it *is* the
                     // vanilla `townNPC` flag, and `isLikeATownNPC` only adds
                     // type 453, which the port does not ship.
@@ -18742,13 +18821,13 @@ fn resolve_melee_strike(
                 let cane_gate = held.kind == 3351 && app.npcs[idx].kind.to_u16() != 488 && app.npcs[idx].max_hp > 5;
                 let (cane_ncx, cane_ncy) = app.npcs[idx].center();
                 // W4-e4 — the Classy Cane's (3351) coin shower
-                // (`Player.cs:44367-44375`): `nPC.type != 488 && lifeMax > 5`.
-                // The C# runs it AFTER DamageVar (`:44342`) and BEFORE
-                // StatusToNPC (`:44391`). The coin's ARGUMENT draws ride the
+                // (`Player.cs:44812-44822`): `nPC.type != 488 && lifeMax > 5`.
+                // The C# runs it AFTER DamageVar (`:44785`) and BEFORE
+                // StatusToNPC (`:44842`). The coin's ARGUMENT draws ride the
                 // `UpdatePlayers` stream in C# initializer order: velocity
-                // X `NextFloat` then Y `NextFloat` (`:44369`), position
-                // `Next(nPC.width)` then `Next(nPC.height)` (`:44370`), then
-                // the stack `1 + RollBadLuck(25)` (`:44370`, the luck roll
+                // X `NextFloat` then Y `NextFloat` (`:44814`), position
+                // `Next(nPC.width)` then `Next(nPC.height)` (`:44815`), then
+                // the stack `1 + RollBadLuck(25)` (`:44816`, the luck roll
                 // BEFORE the spawn). The ClassyCane orchestra body queues
                 // after (its own argument draws roll at the inline call —
                 // editing has direct app access, no pool borrow problem).
@@ -18758,13 +18837,13 @@ fn resolve_melee_strike(
                     let dir = app.player.as_ref().map_or(1, |p| p.facing);
                     let luck = app.player.as_ref().map_or(0.0, |p| p.luck());
                     let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                    // `:44369` — velocity = ((2 + NextFloat×2)×dir, −2 − NextFloat×2).
+                    // `:44814` — velocity = ((2 + NextFloat×2)×dir, −2 − NextFloat×2).
                     let cvx = (2.0 + rng.next_float() * 2.0) * dir as f32;
                     let cvy = -2.0 - rng.next_float() * 2.0;
-                    // `:44370` — center = nPC.position + (Next(width), Next(height)).
+                    // `:44815` — center = nPC.position + (Next(width), Next(height)).
                     let cx = nx + rng.next_max(bw as i32) as f32;
                     let cy = ny + rng.next_max(bh as i32) as f32;
-                    // `:44370` — stack = 1 + RollBadLuck(25) (the luck roll).
+                    // `:44816` — stack = 1 + RollBadLuck(25) (the luck roll).
                     let stack = 1 + tr_core::loot::roll_bad_luck(rng, luck, 25);
                     // `Item.RequestNewItem` → `WorldItem.Center = center`
                     // (`Item.cs:49736`): the 14×14 coin box centred on the
@@ -18782,7 +18861,7 @@ fn resolve_melee_strike(
                     );
                     coin.apply_grab_delay(255);
                     app.items.push(coin);
-                    // `:44371-44374` — ClassyCane at nPC.Center, movement
+                    // `:44817-44821` — ClassyCane at nPC.Center, movement
                     // zero, invoker = this player. The emitter runs inline
                     // (the gore sibling's argument draws + the 7-dust loop
                     // roll on the same stream, C# order).
@@ -18830,7 +18909,7 @@ fn resolve_melee_strike(
                         1111, me, sx, sy, vx, vy, damage2, kb, 0.0, 0.0,
                     );
                 }
-                // `NPC.cs:81250-81254` — the combat text's gate + colour arm
+                // `NPC.cs:82233-82237` — the combat text's gate + colour arm
                 // read `lifeMax > 1` and `friendly` (the town pair).
                 let n_friendly = app.npcs[idx].friendly;
                 let n_life_max_gt1 = app.npcs[idx].max_hp > 1;
@@ -18839,10 +18918,10 @@ fn resolve_melee_strike(
                 // chicken roll rides the strike's stream), so the
                 // pre-strike `hit_sound()` capture is retired.
                 // `this.StatusToNPC(sItem.type, npcIndex)`
-                // (`Player.cs:44391`, the block `:6502-6617`) — the melee
+                // (`Player.cs:44842`, the block `:6502-6617`) — the melee
                 // on-hit debuff infliction runs AFTER the crit/DamageVar
                 // rolls above and BEFORE the nano-flask boost / the
-                // armour-pen add / `StrikeNPC` (`:44396-44403`). The
+                // armour-pen add / `StrikeNPC` (`:44847-44855`). The
                 // buff-duration `Next` rolls ride the same
                 // `UpdatePlayers` stream in the C#'s block order (the
                 // `melee_on_hit.rs` module doc); an immune NPC still
@@ -18858,9 +18937,9 @@ fn resolve_melee_strike(
                         status_rng,
                     );
                     // W4-d115 — `ProcessHitAgainstNPC`'s `if (nPC.life > 5)
-                    // this.OnHit(...)` (`Player.cs:44392-44395`): AFTER
-                    // StatusToNPC (`:44391`), BEFORE the nano-flask boost
-                    // (`:44396`). The Hallowed `onHitDodge` arm lands
+                    // this.OnHit(...)` (`Player.cs:44843-44846`): AFTER
+                    // StatusToNPC (`:44842`), BEFORE the nano-flask boost
+                    // (`:44847`). The Hallowed `onHitDodge` arm lands
                     // (`OnHit` `:6938-6941`, the Holy Protection buff-59
                     // grant — RNG-free); H6-5 wires the Orichalcum
                     // `onHitPetal` arm (`:6964-6982`), whose draws ride the
@@ -18924,14 +19003,14 @@ fn resolve_melee_strike(
                     app.drain_npc_buff_sends();
                     // `if (this.meleeEnchant == 6) num2 = (int)((float)
                     // num2 * Player.GetNanoFlaskDamageBoost())`
-                    // (`Player.cs:44396-44399`, `:44423-44426`) — the
+                    // (`Player.cs:44847-44851`, `:44875-44878`) — the
                     // Flask of Nanites' ×1.05 on the rolled damage,
                     // between StatusToNPC and the armour-pen add.
                     if flags.melee_enchant == 6 {
                         dmg = (dmg as f32 * crate::melee_on_hit::nano_flask_damage_boost()) as i32;
                     }
                 }
-                // `:44400`: `num2 += nPC.checkArmorPenetration(
+                // `:44852`: `num2 += nPC.checkArmorPenetration(
                 // this.GetArmorPenetration(sItem.melee), armorPenetrationPercent)`
                 // — the player's own penetration sum (the Shark Tooth
                 // Necklace 3212, the Honey Comb 4007, the Sharpened buff 159's
@@ -18945,7 +19024,7 @@ fn resolve_melee_strike(
                 // `UpdateNPC_BuffSetFlags` (`:92021-92028`, `:92101-92104`),
                 // the port derives them fresh at the read (the a3
                 // projectile-side precedent, `projectile.rs`). The read sits
-                // AFTER StatusToNPC (`:44391`) like the C# — a flask-inflicted
+                // AFTER StatusToNPC (`:44842`) like the C# — a flask-inflicted
                 // debuff counts on the same hit.
                 dmg += tr_core::damage::check_armor_penetration(
                     melee_pen,
@@ -19002,7 +19081,7 @@ fn resolve_melee_strike(
                 let landed = crate::npc::Npc::strike_melee(
                     &mut app.npcs, idx, dmg, pcx, kb, crit, Some(me), expert, rng,
                 );
-                // `ApplyNPCOnHitEffects`' 3106 arm (`Player.cs:44469-44476`):
+                // `ApplyNPCOnHitEffects`' 3106 arm (`Player.cs:44922-44929`):
                 // a landed Psycho Knife hit refills `stealth = 1f` in every
                 // mode, and a client sends the `84` unconditionally (no 0/1
                 // edge test — [net_player_sync::stealth_hit_reset]). L6-13.
@@ -19017,17 +19096,17 @@ fn resolve_melee_strike(
                     );
                 }
                 // W4-d12 DOC-SWEEP items 3/4 — `ApplyNPCOnHitEffects`' sticker
-                // procs (`Player.cs:44404` calls it right after `StrikeNPC`
-                // `:44403`, BEFORE the cooldown/DPS tail): the Tentacle Spike
-                // (5094, `:44477-44480`) and the Blood Butcherer (795,
-                // `:44481-44484`) spawn their pre-pinned sticker on the FIRST
+                // procs (`Player.cs:44856` calls it right after `StrikeNPC`
+                // `:44855`, BEFORE the cooldown/DPS tail): the Tentacle Spike
+                // (5094, `:44930-44933`) and the Blood Butcherer (795,
+                // `:44934-44937`) spawn their pre-pinned sticker on the FIRST
                 // landed hit of the swing that armed the latch. The C# runs
-                // the proc regardless of the kill (`:44404` precedes the
-                // `DidNPCDie` check `:44415`) but gates on `CanBeChasedBy`
-                // (`:44162`/`:44176`) — a killing blow deactivated the victim,
+                // the proc regardless of the kill (`:44856` precedes the
+                // `DidNPCDie` check `:44867`) but gates on `CanBeChasedBy`
+                // (`:44598`/`:44613`) — a killing blow deactivated the victim,
                 // so the post-strike chaseable read refuses it (the port's
                 // `hp > 0` liveness, the S1-P-i27 precedent). The latch is
-                // consumed ONLY when the spawn fires (`:44170`/`:44184` set
+                // consumed ONLY when the spawn fires (`:44607`/`:44623` set
                 // the flag false INSIDE the gate). The draws ride the
                 // `UpdatePlayers` stream (`Main.cs:17754`): the 971 draws
                 // nothing, the 975 one `NextDouble` (the rotation).
@@ -19079,14 +19158,14 @@ fn resolve_melee_strike(
                     }
                 }
                 // W4-d12 FINAL item 1 — `ApplyNPCOnHitEffects`' 121 arm
-                // (`Player.cs:44485-44488`): `Volcano_TrySpawningVolcano(npc,
+                // (`Player.cs:44938-44941`): `Volcano_TrySpawningVolcano(npc,
                 // sItem, (int)((float)damage * 0.75f), knockBack, ...)` — the
                 // SAME pre-DamageVar `proc_damage`, times 0.75 truncated.
-                // The gate is `HittableForOnHitRewards` (`:44152`,
+                // The gate is `HittableForOnHitRewards` (`:44587`,
                 // `NPC.cs:90043-90050`): `!CountsAsACritter && !immortal` —
                 // NO liveness term, so a KILLING blow still fires the
                 // explosion (the 971/975's `CanBeChasedBy` refuses it). The
-                // latch consumes INSIDE the gate (`:44156`). ZERO RNG draws.
+                // latch consumes INSIDE the gate (`:44592`). ZERO RNG draws.
                 // The 978's OnFire 24/180 rides its own StatusNPC
                 // (`Projectile.cs:11296-11299`) -- no StatusNPC at spawn.
                 if landed && held.kind == 121 {
@@ -19096,7 +19175,7 @@ fn resolve_melee_strike(
                         .is_some_and(|p| p.spawn_volcano_explosion);
                     // `NPC.HittableForOnHitRewards` (`NPC.cs:90043-90050`):
                     // `!CountsAsACritter && !immortal` — NO liveness term, so
-                    // a KILLING blow still fires (`Player.cs:44152`). The old
+                    // a KILLING blow still fires (`Player.cs:44587`). The old
                     // `can_be_chased_by()` gate refused it (hp > 0). The
                     // critter set is the verbatim `NPCID.Sets.CountsAsCritter`
                     // table (`projectile::COUNTS_AS_CRITTER`).
@@ -19120,7 +19199,7 @@ fn resolve_melee_strike(
                     }
                 }
                 // S1-P-i05: `ProcessHitAgainstNPC`'s tail
-                // (`Player.cs:44414/:44419`) — the landed hit re-arms the
+                // (`Player.cs:44866`/`:44871`) — the landed hit re-arms the
                 // per-NPC melee lock to the CURRENT `itemAnimation` ticks
                 // and `ApplyAttackCooldown` (`:44880-44883`) sets
                 // `attackCD = max(1, (int)(itemAnimationMax * 0.33))`.
@@ -19142,19 +19221,19 @@ fn resolve_melee_strike(
                             / 60.0;
                 }
                 // W4-d116 — the C# draw order: `CombatText.NewText`
-                // (`NPC.cs:81250-81264`, inside `StrikeNPC_Inner` right
+                // (`NPC.cs:82233-82249`, inside `StrikeNPC_Inner` right
                 // after the damage tail) draws its 2 (+1 on crit) rolls
                 // BEFORE `HitEffect`'s probe `Next(25)` (`:81488` →
                 // `:89266-89285`). Both ride the `UpdatePlayers` stream
                 // (the melee swap, `Main.cs:17754`). The old port drew the
                 // probe first and the text second — the census fix.
                 if landed && n_life_max_gt1 {
-                    // `NPC.cs:81250-81264`: the text shows the FINAL dealt
+                    // `NPC.cs:82233-82249`: the text shows the FINAL dealt
                     // number (`num` after the red-hat/taken-mult tail,
-                    // `:81239-81249`), the friendly pair on town NPCs
-                    // (`:81254`), the hostile pair otherwise (`:81258`);
-                    // the network arm (`:81261`) never fires on the local
-                    // strike. `flag` (the 9999 instakill, `:81237`) is
+                    // `:82222-82232`), the friendly pair on town NPCs
+                    // (`:82235-82238`), the hostile pair otherwise (`:82242-82247`);
+                    // the network arm (`:82243-82246`) never fires on the local
+                    // strike. `flag` (the 9999 instakill, `:82220`) is
                     // false on every ported melee lane.
                     let text = dealt.to_string();
                     let font = if crit {
@@ -28621,18 +28700,19 @@ mod tests {
     /// tungsten tier (`:11313-11318`) and 4915 Tungsten when it did.
     #[test]
     fn pot_hardmode_arrow_follows_the_saved_silver_tier() {
-        let gen_seed = gen_seed_clean();
-        // The first main seed whose replay lands `num11 == 2` and the
+        // The first main seed whose single stream lands `num11 == 2` and the
         // hardmode `Next(2)` miss (the 278/4915 arm).
         let mut seed = 0u64;
         for cand in 0u64..1_000_000 {
             let mut main = tr_core::UnifiedRandom::new(cand as i32);
-            if main.next_range(0, 500) == 0 {
+            if tr_core::loot::roll_luck(&mut main, 0.0, 500) == 0 {
                 continue;
             }
+            let _ = main.next_range(0, 35);
             if main.next_range(0, 45) == 0 {
                 continue;
             }
+            let _ = main.next_range(0, 45);
             if main.next_range(0, 7) != 2 {
                 continue;
             }
@@ -28643,7 +28723,9 @@ mod tests {
             }
         }
         let mut main = tr_core::UnifiedRandom::new(seed as i32);
-        let _ = main.next_range(0, 500);
+        let _ = tr_core::loot::roll_luck(&mut main, 0.0, 500);
+        let _ = main.next_range(0, 35);
+        let _ = main.next_range(0, 45);
         let _ = main.next_range(0, 45);
         let _ = main.next_range(0, 7);
         let stack = main.next_range(10, 21);
@@ -28652,12 +28734,12 @@ mod tests {
         let mut silver = pot_ctx();
         silver.hard_mode = true;
         silver.silver_tier = 9;
-        let (loot, _) = run_pot(&silver, 0, 500, gen_seed, seed, 0, 0);
+        let (loot, _) = run_pot(&silver, 0, 500, 0, seed, 0, 0);
         assert_eq!(loot, vec![(278, stack)], "default silver tier → Silver Bullet");
         let mut tungsten = pot_ctx();
         tungsten.hard_mode = true;
         tungsten.silver_tier = 168;
-        let (loot, _) = run_pot(&tungsten, 0, 500, gen_seed, seed, 0, 0);
+        let (loot, _) = run_pot(&tungsten, 0, 500, 0, seed, 0, 0);
         assert_eq!(loot, vec![(4915, stack)], "tungsten tier (168) → Tungsten Bullet");
         // `drop_ctx` carries the world's `ore_tiers.silver`.
         let mut w = object_world();
@@ -28705,19 +28787,17 @@ mod tests {
     /// and the denomination split.
     #[test]
     fn pot_coin_drops_apply_the_twelve_boss_down_multipliers() {
-        let gen_seed = gen_seed_clean();
         let seed = main_seed_for_num11(6, 500, false);
-        // The replay oracle: the same draws, the style factor, then the
-        // twelve multipliers in C# order.
+        // The replay oracle: the same single-stream draws, the style factor,
+        // then the twelve multipliers in C# order.
         let replay = |ctx: &DropCtx| -> i64 {
-            let mut g = tr_core::tile_light::FastRandom::new(gen_seed);
-            let _ = g.next_range(0, 35);
-            let _ = g.next_range(0, 45);
-            let mut num17 = 200.0f32 + g.next_range(-100, 101) as f32;
             let mut main = UnifiedRandom::new(seed as i32);
-            let _ = main.next_range(0, 500);
+            let _ = tr_core::loot::roll_luck(&mut main, 0.0, 500);
+            let _ = main.next_range(0, 35);
+            let _ = main.next_range(0, 45);
             let _ = main.next_range(0, 45);
             let _ = main.next_range(0, 7);
+            let mut num17 = 200.0f32 + main.next_range(-100, 101) as f32;
             num17 *= 1.25; // y 900 > maxTilesY 1000 - 250
             num17 *= 1.0 + main.next_range(-20, 21) as f32 * 0.01;
             if main.next_range(0, 4) == 0 {
@@ -28758,12 +28838,12 @@ mod tests {
         };
         // Classic world: the recorded witness baseline (no flag on).
         let plain = pot_ctx();
-        let (loot, _) = run_pot(&plain, 0, 900, gen_seed, seed, 0, 0);
+        let (loot, _) = run_pot(&plain, 0, 900, 0, seed, 0, 0);
         assert_eq!(coin_value(&loot), replay(&plain), "no flag: the baseline");
         // One flag on (the first boss): ×1.1.
         let mut one = pot_ctx();
         one.downed_boss1 = true;
-        let (loot, _) = run_pot(&one, 0, 900, gen_seed, seed, 0, 0);
+        let (loot, _) = run_pot(&one, 0, 900, 0, seed, 0, 0);
         assert_eq!(coin_value(&loot), replay(&one), "downedBoss1 ×1.1");
         assert!(
             coin_value(&loot) > replay(&plain),
@@ -28772,7 +28852,7 @@ mod tests {
         // A later flag alone also counts.
         let mut frost = pot_ctx();
         frost.downed_frost = true;
-        let (loot, _) = run_pot(&frost, 0, 900, gen_seed, seed, 0, 0);
+        let (loot, _) = run_pot(&frost, 0, 900, 0, seed, 0, 0);
         assert_eq!(coin_value(&loot), replay(&frost), "downedFrost ×1.1");
         // All twelve on: the twelve ×1.1 in C# order.
         let mut all = pot_ctx();
@@ -28788,7 +28868,7 @@ mod tests {
         all.downed_pirates = true;
         all.downed_goblins = true;
         all.downed_frost = true;
-        let (loot, _) = run_pot(&all, 0, 900, gen_seed, seed, 0, 0);
+        let (loot, _) = run_pot(&all, 0, 900, 0, seed, 0, 0);
         assert_eq!(coin_value(&loot), replay(&all), "all twelve ×1.1");
         assert!(
             coin_value(&loot) > replay(&plain),
@@ -29677,30 +29757,24 @@ mod tests {
     }
 
     // Beyond the DW list: the dontStarve fruit arm — `GetFruitForPot`
-    // (:57574-57643) behind its `flag3` gate, the pair on the genRand stream.
+    // (:57574-57643) behind its `flag3` gate, all draws on `Main.rand`.
     #[test]
     fn fruit_branch_dont_starve_picks_the_style_pair() {
         let mut ctx = pot_ctx();
         ctx.dont_starve = true;
-        // The first gen seed hitting `Next(20) == 0` after the 35-miss.
-        let mut fruit_gen = 0u64;
-        for seed in 0u64..100_000 {
-            let mut g = tr_core::tile_light::FastRandom::new(seed);
-            if g.next_range(0, 35) != 0 && g.next_range(0, 20) == 0 {
-                fruit_gen = seed;
-                break;
-            }
-        }
-        let mut key_main = 0u64;
-        for cand in 0u64..100_000 {
-            let mut main = tr_core::UnifiedRandom::new(cand as i32);
-            if main.next_range(0, 500) != 0 {
-                key_main = cand;
-                break;
-            }
-        }
+        // One UnifiedRandom stream: portal miss, key roll, then `Next(20) == 0`.
+        let fruit_seed = (1u64..1_000_000)
+            .find(|&s| {
+                let mut m = UnifiedRandom::new(s as i32);
+                if tr_core::loot::roll_luck(&mut m, 0.0, 500) == 0 {
+                    return false;
+                }
+                let _ = m.next_range(0, 35);
+                m.next_range(0, 20) == 0
+            })
+            .expect("a fruit seed");
         // Style 4 → the 4286/4295 pair.
-        let (loot, portal) = run_pot(&ctx, 4, 250, fruit_gen, key_main, 0, 0);
+        let (loot, portal) = run_pot(&ctx, 4, 250, 0, fruit_seed, 0, 0);
         assert!(!portal);
         assert_eq!(loot.len(), 1, "one fruit stack");
         assert!(
@@ -29711,7 +29785,7 @@ mod tests {
         assert!((1..=2).contains(&loot[0].1), "stack Next(1, 3)");
         // Without dontStarveWorld the branch is unreachable (no roll).
         let ctx2 = pot_ctx();
-        let (loot, _) = run_pot(&ctx2, 4, 250, fruit_gen, key_main, 0, 0);
+        let (loot, _) = run_pot(&ctx2, 4, 250, 0, fruit_seed, 0, 0);
         assert!(!loot.iter().any(|(id, _)| matches!(id, 4286 | 4295)));
     }
 

@@ -871,7 +871,9 @@ fn assign_sender_drops(
             slot: slot as i16,
             reserved_for: sender as u8,
             hold: 100,
-            grab_delay_player: 255,
+            // `ReserveFor` (`WorldItem.cs:282-294`) leaves the fresh
+            // `grabDelayPlayer` at its 0 default (`:24`).
+            grab_delay_player: 0,
             grab_delay: 0,
             x: ox,
             y: oy,
@@ -1790,6 +1792,10 @@ fn apply_door_action(app: &mut App, action: u8, x: i32, y: i32, dir: i32, host: 
                     .play_door_sound(false, cx as f32, cy as f32, app.rngs.global());
             }
             spawn_object_drops(app, res.object_drops);
+            // c27867 — the trapdoor close's cut/drip `KillTile_DropItems`
+            // (`WorldGen.cs:52094-52100`) resolve through `cell_drops` on
+            // the bare global stream (the same one the shift ran on).
+            crate::world_sim::editing::spawn_cell_kills(&mut app, &res.cell_kills, None);
             app.world_key = None;
         }
         4 | 5 => {

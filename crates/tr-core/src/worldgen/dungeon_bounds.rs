@@ -1,4 +1,4 @@
-//! `DungeonBounds` (`GameContent/Generation/Dungeon/DungeonBounds.cs:8-337`)
+//! `DungeonBounds` (`GameContent/Generation/Dungeon/DungeonBounds.cs:8-353`)
 //! — the clamped, hitbox-cached rectangle the dual-dungeon dither snake
 //! paints into and the potential-dungeon bounds queries read.
 //!
@@ -6,19 +6,19 @@
 //! `WorldGen.cs:14755`). The C# clamps every bound setter to the world
 //! margins (`Left`/`Right` to `[10, maxTilesX-10]`, `Top`/`Bottom` to
 //! `[10, maxTilesY-10]`, `:53-99`) and caches a `Rectangle` hitbox on
-//! `SetBounds`/`CalculateHitbox` (`:249-256/:310-322`); `Hitbox` returns
+//! `SetBounds`/`CalculateHitbox` (`:265-272/:326-338`); `Hitbox` returns
 //! `Rectangle.Empty` until a hitbox exists (`:21-31`). The port carries the
 //! world size on the struct (the C# reads the `Main.maxTilesX/Y` statics)
 //! and keeps the `Option<Rect>` hitbox so the "no hitbox yet" arms
-//! (`Contains`/`ContainsWithFluff`/`Intersects`, `:145-194`) stay faithful.
+//! (`Contains`/`ContainsWithFluff`/`Intersects`, `:149-200`) stay faithful.
 //!
 //! Only the members the snake family + `CreatePotentialDungeonBounds` /
 //! `InAnyPotentialDungeonBounds` call are ported; the line-intersection
-//! helpers (`IntersectsWithLineThreePointCheck`, `:196-217`) and
+//! helpers (`IntersectsWithLineThreePointCheck`, `:202-233`) and
 //! `RandomPointInBounds` (`:103-106`) have no consumer in this lane and
 //! stay out (cited skip).
 //!
-//! UNWIRED until B6: pure geometry, no RNG draw, no tile write — both
+//! Wired (B6 landed): pure geometry, no RNG draw, no tile write — both
 //! classic world-hash pins stay; the `a == b` halves are untouched.
 
 use super::snake_math::clamp_i;
@@ -69,25 +69,29 @@ impl Rect {
         Rect::new(left, top, right - left, bottom - top)
     }
 
-    /// `Rectangle.Intersect` — the overlap, or `Empty` when disjoint.
+    /// `Rectangle.Intersect` — XNA's exact early-out: `<=` at the edges
+    /// (touching rects give `Empty`), but a zero-area rect strictly inside
+    /// the other keeps its degenerate overlap (`Rect::new(left, top, 0, h)`,
+    /// which is not `Rect::EMPTY`).
     pub fn intersect(a: Rect, b: Rect) -> Rect {
+        if a.right() <= b.left()
+            || b.right() <= a.left()
+            || a.bottom() <= b.top()
+            || b.bottom() <= a.top()
+        {
+            return Rect::EMPTY;
+        }
         let left = a.left().max(b.left());
         let top = a.top().max(b.top());
         let right = a.right().min(b.right());
         let bottom = a.bottom().min(b.bottom());
-        if right > left && bottom > top {
-            Rect::new(left, top, right - left, bottom - top)
-        } else {
-            Rect::EMPTY
-        }
+        Rect::new(left, top, right - left, bottom - top)
     }
 
     /// `Rectangle.Intersects` — XNA's strict-edge AABB test: no requirement
     /// that either rect has non-zero width/height (`value.X < X + Width &&
     /// X < value.X + value.Width && value.Y < Y + Height && Y < value.Y +
-    /// value.Height`). Distinct from [`Rect::intersect`], which returns
-    /// `Empty` for a zero-area overlap.
-    #[allow(dead_code)] // wired by the living_trees.rs caller follow-up (cross-file)
+    /// value.Height`).
     pub fn intersects(a: Rect, b: Rect) -> bool {
         a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
     }
@@ -104,7 +108,7 @@ impl Rect {
     }
 }
 
-/// `DungeonBounds` (`DungeonBounds.cs:8-337`). `max_x`/`max_y` are the
+/// `DungeonBounds` (`DungeonBounds.cs:8-353`). `max_x`/`max_y` are the
 /// `Main.maxTilesX/Y` the C# setters clamp against.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DungeonBounds {
@@ -137,7 +141,7 @@ impl DungeonBounds {
         self.hitbox.unwrap_or(Rect::EMPTY)
     }
 
-    /// `DungeonBounds.HasHitbox()` (`:219-222`).
+    /// `DungeonBounds.HasHitbox()` (`:235-238`).
     pub fn has_hitbox(&self) -> bool {
         self.hitbox.is_some()
     }
@@ -170,24 +174,24 @@ impl DungeonBounds {
         self.bounds_bottom
     }
 
-    /// `Left` setter (`:58-62`) — clamp to `[10, maxTilesX-10]`.
+    /// `Left` setter (`:59-62`) — clamp to `[10, maxTilesX-10]`.
     pub fn set_left(&mut self, v: i32) {
         self.bounds_left = clamp_i(v, 10, self.max_x - 10);
     }
-    /// `Right` setter (`:70-74`).
+    /// `Right` setter (`:71-74`).
     pub fn set_right(&mut self, v: i32) {
         self.bounds_right = clamp_i(v, 10, self.max_x - 10);
     }
-    /// `Top` setter (`:82-86`) — clamp to `[10, maxTilesY-10]`.
+    /// `Top` setter (`:83-86`) — clamp to `[10, maxTilesY-10]`.
     pub fn set_top(&mut self, v: i32) {
         self.bounds_top = clamp_i(v, 10, self.max_y - 10);
     }
-    /// `Bottom` setter (`:94-98`).
+    /// `Bottom` setter (`:95-98`).
     pub fn set_bottom(&mut self, v: i32) {
         self.bounds_bottom = clamp_i(v, 10, self.max_y - 10);
     }
 
-    /// `SetBounds(int, int, int, int)` (`:249-256`) — the C# sets Left,
+    /// `SetBounds(int, int, int, int)` (`:265-272`) — the C# sets Left,
     /// Right, Top, Bottom in that order, then `CalculateHitbox`.
     pub fn set_bounds(&mut self, min_x: i32, min_y: i32, max_x: i32, max_y: i32) {
         self.set_left(min_x);
@@ -197,7 +201,7 @@ impl DungeonBounds {
         self.calculate_hitbox();
     }
 
-    /// `CalculateHitbox()` (`:310-322`) — the degenerate-width/height
+    /// `CalculateHitbox()` (`:326-338`) — the degenerate-width/height
     /// bumps (`Right <= Left -> Left+1`, `Bottom <= Top -> Top+1`) run
     /// BEFORE the hitbox is built, and they mutate the stored bounds. The
     /// C# writes `this.Right`/`this.Bottom`, i.e. through the clamping
@@ -221,7 +225,7 @@ impl DungeonBounds {
         self.set_bounds(l - amount, t - amount, r + amount, b + amount);
     }
 
-    /// `Contains(int, int)` (`:169-176`) — false until a hitbox exists.
+    /// `Contains(int, int)` (`:175-182`) — false until a hitbox exists.
     pub fn contains(&self, x: i32, y: i32) -> bool {
         match self.hitbox {
             Some(h) => h.contains(x, y),
@@ -232,7 +236,6 @@ impl DungeonBounds {
     /// `DungeonBounds.Intersects(Rectangle)` (`:193-200`) — false until a
     /// hitbox exists, then XNA `Rectangle.Intersects` ([`Rect::intersects`]);
     /// a zero-width clamped hitbox still intersects a rect it lies inside.
-    #[allow(dead_code)] // wired by the living_trees.rs caller follow-up (cross-file)
     pub fn intersects(&self, rect: Rect) -> bool {
         match self.hitbox {
             Some(h) => Rect::intersects(h, rect),
@@ -240,7 +243,7 @@ impl DungeonBounds {
         }
     }
 
-    /// `ContainsWithFluff(int, int, int)` (`:145-157`) — fluff 0 delegates
+    /// `ContainsWithFluff(int, int, int)` (`:149-161`) — fluff 0 delegates
     /// to `Contains`; otherwise the hitbox is inflated by the fluff.
     pub fn contains_with_fluff(&self, x: i32, y: i32, fluff: i32) -> bool {
         if fluff == 0 {
@@ -252,7 +255,7 @@ impl DungeonBounds {
         }
     }
 
-    /// `Reset()` (`:324-331`) — null the hitbox and reset the bounds. The
+    /// `Reset()` (`:340-347`) — null the hitbox and reset the bounds. The
     /// C# assigns `this.Left = 0; …` through the clamping setters, so all
     /// four become 10 (the `[10, max-10]` clamp); the hitbox stays `None`.
     pub fn reset(&mut self) {
@@ -269,7 +272,7 @@ mod tests {
     use super::*;
 
     /// The bound setters clamp to the world margins and `CalculateHitbox`
-    /// bumps a degenerate rect (`DungeonBounds.cs:53-99/:310-322`).
+    /// bumps a degenerate rect (`DungeonBounds.cs:53-99/:326-338`).
     #[test]
     fn w4_f24_bounds_clamp_and_hitbox_bump() {
         let mut b = DungeonBounds::new(4200, 1200);
@@ -288,7 +291,7 @@ mod tests {
         assert_eq!(b.hitbox(), Rect::new(100, 200, 200, 200));
         assert!(b.contains(100, 200));
         assert!(!b.contains(300, 400)); // half-open right/bottom
-        // Degenerate width/height bump to +1 (CalculateHitbox :312-319).
+        // Degenerate width/height bump to +1 (CalculateHitbox :328-335).
         let mut d = DungeonBounds::new(4200, 1200);
         d.set_bounds(100, 200, 100, 200);
         assert_eq!(d.right(), 101);
@@ -297,7 +300,7 @@ mod tests {
     }
 
     /// `ContainsWithFluff` inflates the hitbox; fluff 0 delegates to
-    /// `Contains` (`DungeonBounds.cs:145-157`).
+    /// `Contains` (`DungeonBounds.cs:149-161`).
     #[test]
     fn w4_f24_contains_with_fluff_inflates() {
         let mut b = DungeonBounds::new(4200, 1200);
@@ -329,8 +332,9 @@ mod tests {
 
     /// XNA `Rectangle.Intersects` has no positive-area requirement, so a
     /// zero-width hitbox strictly inside a rect still overlaps it — the case
-    /// `Rect::intersect(..) != Rect::EMPTY` loses. `DungeonBounds.Intersects`
-    /// delegates to it only once a hitbox exists (`DungeonBounds.cs:193-200`).
+    /// the old `Rect::intersect(..) != Rect::EMPTY` substitute lost (the
+    /// caller now uses `DungeonBounds::intersects`). `DungeonBounds.Intersects`
+    /// checks the hitbox exists (`DungeonBounds.cs:193-200`).
     #[test]
     fn c3254_xna_intersects_accepts_zero_area_rects() {
         let outer = Rect::new(100, 200, 50, 50);
@@ -341,11 +345,14 @@ mod tests {
         assert!(Rect::intersects(outer, zero_h));
         // Shared edge is not an overlap (strict `<` on both sides).
         assert!(!Rect::intersects(outer, Rect::new(150, 200, 10, 10)));
-        // The old Intersect/Empty substitute disagrees on the zero-width case.
-        assert_eq!(Rect::intersect(outer, zero_w), Rect::EMPTY);
+        // XNA `Intersect` keeps a zero-area overlap strictly inside `outer`.
+        assert_eq!(Rect::intersect(outer, zero_w), Rect::new(120, 210, 0, 10));
+        assert_eq!(Rect::intersect(outer, zero_h), Rect::new(110, 220, 10, 0));
+        // Touching edges early-out to `Empty` (XNA `<=`), like `Intersects`.
+        assert_eq!(Rect::intersect(outer, Rect::new(150, 200, 10, 10)), Rect::EMPTY);
         // A clamped degenerate hitbox (width 0 at the world margin: `Left =
         // max-10` makes `CalculateHitbox`'s `Right = Left+1` clamp back,
-        // `:190-205`/`:310-322`) still intersects its containing rect.
+        // `:53-99`/`:326-338`) still intersects its containing rect.
         let mut d = DungeonBounds::new(4200, 1200);
         d.set_left(4190);
         d.set_right(4190);

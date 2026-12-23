@@ -798,13 +798,17 @@ pub fn list_players(
 ///     same-named replacement from inheriting the star and the blocked delete
 ///     click (K5-13).
 ///
-/// Missing files are ignored and every per-file error is swallowed, matching
-/// the source's catch; the `Result` stays for the callers, which still see
-/// `Ok(())` unless they choose differently later.
+/// Missing files are ignored; the vanilla series (`.trwld`, `.bak`,
+/// `.bak2`..`.bak9`) stops at the first error and returns it, mirroring the
+/// single `try` that aborts the remaining moves and `LoadWorlds`
+/// (`Main.cs:5058-5077`) — the caller's Err arm then keeps the card. The
+/// port-only sidecars listed above are best-effort (their errors are
+/// swallowed), as before.
 pub fn erase_world(path: &Path) -> std::io::Result<()> {
-    // `Main.cs:4798-4814`'s `try { ... } catch { }`: best-effort, no early
-    // abort on a permission/lock error, like the source.
-    let _ = delete_if_exists(path);
+    // `Main.cs:5058-5077`'s single `try { ... } catch { }`: the first failed
+    // delete aborts the remaining moves and the re-list, so the error
+    // propagates to the caller (its Err arm keeps the card).
+    delete_if_exists(path)?;
     // `Main.cs:5063-5067`: the `.bak` and `.bak2`..`.bak9` siblings ride the
     // same recycle-bin call (the doc above promised them; the body used to
     // delete only the four paths below).
@@ -813,10 +817,12 @@ pub fn erase_world(path: &Path) -> std::io::Result<()> {
         s.push(suffix);
         PathBuf::from(s)
     };
-    let _ = delete_if_exists(&sibling(".bak"));
+    delete_if_exists(&sibling(".bak"))?;
     for j in 2..=9 {
-        let _ = delete_if_exists(&sibling(&format!(".bak{j}")));
+        delete_if_exists(&sibling(&format!(".bak{j}")))?;
     }
+    // Port-only sidecars (documented deviations): best-effort deletes, not
+    // part of the vanilla series.
     let _ = delete_if_exists(&persist::player_path(path));
     let _ = delete_if_exists(&persist::map_path(path));
     crate::player_file::clear_favorite_entry(path);
@@ -911,12 +917,14 @@ pub fn erase_player(path: Option<&Path>) -> std::io::Result<()> {
         s.push(".bak");
         PathBuf::from(s)
     };
-    // `Main.cs:5034-5041`'s first `try { ... } catch { }`: the `.plr` and its
-    // `.bak` land together (a throw on the first skips the second in the C#
-    // block too), but the outcome is REPORTED — the caller drops the card only
-    // when the primary file is gone, else the C# `LoadPlayers` re-list would
-    // bring it back (`a11-save-01-2`).
-    let primary = delete_if_exists(path).and_then(|()| delete_if_exists(&bak));
+    // `Main.cs:5034-5041`'s first `try { ... } catch { }`: the `.plr` delete
+    // decides the outcome — a throw on it skips the `.bak` delete in the C#
+    // block too, while a `.bak` throw is caught and swallowed, so a `.plr`
+    // that is gone still drops the card (`a11-save-01-2`).
+    let primary = delete_if_exists(path);
+    if primary.is_ok() {
+        let _ = delete_if_exists(&bak);
+    }
     // `Main.cs:5042-5053`'s second, independent `try { ... } catch { }`.
     // `text = Path.Substring(0, Path.Length - 4)` — the path minus its
     // 4-code-unit extension (`Main.cs:5044`). .NET `Length` counts UTF-16 code
@@ -926,13 +934,18 @@ pub fn erase_player(path: Option<&Path>) -> std::io::Result<()> {
     // delete it only when it exists and does not end in '.' or a separator
     // (`:5045`, with '/' added for the port's separators).
     let units: Vec<u16> = path.to_string_lossy().encode_utf16().collect();
+    let mut dir_err = None;
     if units.len() >= 4 {
         let stripped = String::from_utf16_lossy(&units[..units.len() - 4]);
         if let Some(last) = stripped.chars().last() {
             if last != '.' && last != '\\' && last != '/' {
                 let dir = Path::new(&stripped);
                 if dir.is_dir() {
-                    let _ = std::fs::remove_dir_all(dir);
+                    // `Main.cs:5047-5053`: a `Directory.Delete` throw is caught
+                    // before `LoadPlayers()`, so the card stays listed.
+                    if let Err(e) = std::fs::remove_dir_all(dir) {
+                        dir_err = Some(e);
+                    }
                 }
             }
         }
@@ -942,9 +955,13 @@ pub fn erase_player(path: Option<&Path>) -> std::io::Result<()> {
     // star (the world side does the same in `erase_world`).
     crate::player_file::clear_favorite_entry(path);
     let _ = delete_if_exists(&path.with_extension("trfav"));
-    // The card is dropped only when the primary delete succeeded; a locked
-    // `.plr` keeps the entry (the C# re-lists from disk, `Main.cs:5053`).
-    primary
+    // The card is dropped only when the primary delete succeeded (a locked
+    // `.plr` keeps the entry) and the sibling-directory delete did not throw
+    // (the C# `LoadPlayers` re-list, `Main.cs:5049`, is skipped when it does).
+    primary.and_then(|()| match dir_err {
+        Some(e) => Err(e),
+        None => Ok(()),
+    })
 }
 
 /// `FileUtilities.Delete`'s port-side shape: a missing file is already gone.
@@ -1023,7 +1040,8 @@ fn file_name(path: &Option<PathBuf>) -> Option<&OsStr> {
 }
 
 /// The damaged-file fallback name of `Player.LoadPlayer`'s catch
-/// (`Player.cs:55119-55122`): `array[array.Length - 1].Split('.')[0]` — the
+/// (`Player.cs:55830-55846`, the split at `:55841-55842`):
+/// `array[array.Length - 1].Split('.')[0]` — the
 /// filename up to its first dot (`"hero.v2.plr"` -> `"hero"`), not the
 /// [`Path::file_stem`] `"hero.v2"`.
 fn player_stem_name(path: &Path) -> String {
@@ -1437,7 +1455,7 @@ mod tests {
         assert_eq!(worlds.len(), 1);
         let mid = &worlds[0];
         assert!(mid.valid);
-        assert_eq!(mid.size_id, 1, "6400 is the Medium bucket (`:50994`)");
+        assert_eq!(mid.size_id, 1, "6400 is the Medium bucket (`WorldFileData.cs:341-343`)");
         assert!(mid.has_been_played, "the `.map` sidecar exists");
         assert!(mid.is_favorite, "the `.trfav` marker exists");
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1449,19 +1467,19 @@ mod tests {
     /// shared `<world>.map` stays the no-player fallback and never leaks into
     /// a selected player's view (the pre-K5-7 bug).
     ///
-    /// Port deviation (a02-019): the C# path is
-    /// `playerPath[..-4] + <MapFileName>.map` where `MapFileName` is the
-    /// `UniqueId` for `UseGuidAsMapName` worlds and the numeric `WorldId`
-    /// otherwise (`WorldFileData.cs:103-117`, `tr_core::map::vanilla_map_paths`).
-    /// The `.trwld` fixed prefix the listing reads carries none of those ids
-    /// (they ride the post-tile v18 identity block, `save.rs:1328-1330`), so
-    /// this witness still pins the port's `<player folder>/<world stem>.map`
-    /// carrier (written beside the vanilla name by `saveglue::save_map`) and
-    /// the vanilla-only `<guid>.map` remains a cross-file follow-up.
+    /// The vanilla name is `<MapFileName>.map`: the `UniqueId` for
+    /// `UseGuidAsMapName` worlds (a `World::new` world stamps
+    /// `WORLD_GENERATOR_VERSION >= 777389080577`, `WorldFileData.cs:105-117`)
+    /// with the `<WorldId>.map` fallback, the numeric `WorldId` otherwise. The
+    /// identity rides the post-tile v18 block (`save.rs:1390-1396`), so the
+    /// listing resolves it from the real container; the port's stem carrier
+    /// stays only as a fallback.
     #[test]
     fn k5_7_the_played_flag_is_per_active_player() {
         let dir = temp_dir("tr-savelist-perplayer");
-        write_header_only(&dir.join("mid.trwld"), "Mid", 6400, 1800);
+        let mid_path = dir.join("mid.trwld");
+        let mid = World::new("Mid".into(), 64, 48);
+        tr_core::save::save(&mid_path, &mid, &tr_core::save::WorldSide::default()).unwrap();
         let players = dir.join("Players");
         std::fs::create_dir_all(&players).unwrap();
         // The `.plr` paths the C# `playerFileData.Path` carries (`Substring(0,
@@ -1471,22 +1489,63 @@ mod tests {
         std::fs::write(&p1, b"").unwrap();
         std::fs::write(&p2, b"").unwrap();
         std::fs::create_dir_all(players.join("P1")).unwrap();
-        std::fs::write(players.join("P1/mid.map"), b"explored").unwrap();
+        let played = |worlds: &[WorldEntry], name: &str| {
+            worlds
+                .iter()
+                .find(|w| w.name == name)
+                .expect("card")
+                .has_been_played
+        };
+        // `WorldFileData.MapFileName`: the `UniqueId` GUID for `mid`.
+        let guid = tr_core::map::map_file_name(mid.world_id, mid.generator_version, &mid.unique_id);
+        let guid_map = players.join("P1").join(format!("{guid}.map"));
+        std::fs::write(&guid_map, b"explored").unwrap();
         assert!(
-            list_worlds(&dir, 0, Some(p1.as_path()))[0].has_been_played,
-            "P1 explored the world"
+            played(&list_worlds(&dir, 0, Some(p1.as_path())), "Mid"),
+            "P1 explored the world under the vanilla <MapFileName>.map name"
         );
         assert!(
-            !list_worlds(&dir, 0, Some(p2.as_path()))[0].has_been_played,
+            !played(&list_worlds(&dir, 0, Some(p2.as_path())), "Mid"),
             "P2 never did — the map is per player"
+        );
+        // `WorldMap.cs:238-241`: the `<WorldId>.map` fallback when the GUID
+        // file is absent.
+        let fallback_map = players.join("P1").join(format!("{}.map", mid.world_id));
+        std::fs::rename(&guid_map, &fallback_map).unwrap();
+        assert!(
+            played(&list_worlds(&dir, 0, Some(p1.as_path())), "Mid"),
+            "the <WorldId>.map fallback counts when the GUID map is absent"
+        );
+        // A pre-GUID-name world (`UseGuidAsMapName` false) resolves to its
+        // numeric `WorldId` (`WorldFileData.cs:111-113`).
+        let legacy_path = dir.join("legacy.trwld");
+        let mut legacy = World::new("Legacy".into(), 64, 48);
+        legacy.generator_version = 0;
+        legacy.world_id = 77;
+        tr_core::save::save(&legacy_path, &legacy, &tr_core::save::WorldSide::default()).unwrap();
+        std::fs::write(players.join("P1/77.map"), b"explored").unwrap();
+        let listed = list_worlds(&dir, 0, Some(p1.as_path()));
+        assert!(played(&listed, "Legacy"), "legacy WorldId map counts");
+        assert!(played(&listed, "Mid"), "the GUID-fallback map still counts");
+        // The port's `<player folder>/<world stem>.map` carrier stays a
+        // fallback for pre-fix saves; without any map the world is not played.
+        std::fs::remove_file(&fallback_map).unwrap();
+        assert!(
+            !played(&list_worlds(&dir, 0, Some(p1.as_path())), "Mid"),
+            "no vanilla map -> not played"
+        );
+        std::fs::write(players.join("P1/mid.map"), b"explored").unwrap();
+        assert!(
+            played(&list_worlds(&dir, 0, Some(p1.as_path())), "Mid"),
+            "the stem carrier still counts as a fallback"
         );
         std::fs::write(dir.join("mid.map"), b"shared").unwrap();
         assert!(
-            list_worlds(&dir, 0, None)[0].has_been_played,
+            played(&list_worlds(&dir, 0, None), "Mid"),
             "the shared sidecar is the no-player fallback"
         );
         assert!(
-            !list_worlds(&dir, 0, Some(p2.as_path()))[0].has_been_played,
+            !played(&list_worlds(&dir, 0, Some(p2.as_path())), "Mid"),
             "the shared sidecar does not count for a selected player"
         );
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1557,7 +1616,7 @@ mod tests {
         let names: Vec<&str> = worlds.iter().map(|w| w.name.as_str()).collect();
         assert_eq!(names, vec!["World 1", "World 2", "Zeta"]);
         assert!(worlds[0].path.is_none() && worlds[0].valid);
-        assert_eq!(worlds[0].size_id, 1, "the Medium default (`Main.cs:50994`)");
+        assert_eq!(worlds[0].size_id, 1, "the Medium default (`Main.cs:5152-5153`)");
         assert_eq!(
             (worlds[0].width, worlds[0].height),
             (6400, 1800),
@@ -2027,7 +2086,7 @@ mod tests {
         assert_eq!(worlds[2].path.as_deref(), Some(Path::new("saves/z.trwld")));
     }
 
-    /// `new Player()`'s colour initializers (`Player.cs:2554-2566`) — the
+    /// `new Player()`'s colour initializers (`Player.cs:2538-2550`) — the
     /// appearance a session/fake card carries until a `.plr` says otherwise.
     #[test]
     fn the_default_appearance_carries_the_vanilla_colors() {

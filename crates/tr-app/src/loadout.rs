@@ -460,11 +460,9 @@ pub fn apply(
     player.mana_max = loadout.mana_max;
     // `selectedItemState.Select(SelectedItem)` (`:99`).
     let air = is_air_at(loadout.selected_item, inventory, equip);
-    // `:506` — the answer is the `Menu_Tick` cue. The audio handle is not
-    // part of this seam (the App owns it), so the flag is dropped here and
-    // the cue is NOT played — a tracked NOT DONE (needs the App's audio
-    // handle at `apply_loadout`, or a `bool` return here).
-    let _plays_cue = selection.select(selected, loadout.selected_item, air);
+    // `:506` — the answer is the `Menu_Tick` cue (`SoundEngine.PlaySound(12)`).
+    // Returned to the caller (`App::apply_loadout`), which owns the audio handle.
+    let plays_cue = selection.select(selected, loadout.selected_item, air);
     // `:515-516` — an air slot at 10+ returns at `:498` before the reset;
     // anything else zeroes both counters (`hotbar::select` leaves the resets
     // to its caller).
@@ -511,7 +509,7 @@ pub fn apply(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn respawn_minions(
+pub(crate) fn respawn_minions(
     records: &[MinionRecord],
     player: &mut Player,
     inventory: &[ItemSlot; crate::item::INV],

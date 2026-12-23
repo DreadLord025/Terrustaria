@@ -68,7 +68,7 @@ fn apply_proj_tracked_cue(
             }
         }
         ProjTrackedCue::BombFuseStop => {
-            // `:70675-70677`: `GetActiveSound(localAI[2])?.Stop()` then
+            // `:71826-71828`: `GetActiveSound(localAI[2])?.Stop()` then
             // `localAI[2] = 0`. The shared atomic flips false too (the
             // condition fold — the loop's `Update` stops it the moment
             // the slot dies, even before the explicit stop drains).
@@ -101,7 +101,7 @@ fn apply_proj_tracked_cue(
             }
         }
         ProjTrackedCue::HandlePlayFollow { style, idx, play } => {
-            // `:68462-68475` / `:55774-55798`: the one-shot play into
+            // `:43232-43248` / `:69516-69533`: the one-shot play into
             // `localAI[idx]` (the arm's latch gates `play`), then the
             // per-tick follow: `GetActiveSound == null` → `SlotId.Invalid`,
             // else `Position = Center`.
@@ -139,7 +139,7 @@ fn apply_proj_tracked_cue(
             }
         }
         ProjTrackedCue::EngineLoop { style, vol, pitch } => {
-            // `:38256-38267` / `:38288-38299` / `:40986-40997`: the ensure
+            // `:38904-38917` / `:41668-41681`: the ensure
             // (`GetActiveSound(localAI[2]) == null && vol != 0`) then the
             // follow (`Volume = vol`, `Position = Center`, `Pitch = pitch`).
             // The `ProjectileAudioTracker` condition folds to the shared
@@ -296,7 +296,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             // The pair anchors on the player's centre, clamped strictly
             // inside the world bounds (the guard's test is `x + w >=
             // rightWorld`, so a slot flush on the edge is out): Phase 3's
-            // out-of-world guard (`Projectile.cs:16683-16703`, rightWorld /
+            // out-of-world guard (`Projectile.cs:16718-16732`, rightWorld /
             // bottomWorld = maxTiles * 16) would deactivate such a slot on
             // the very next pool tick, and the front-flow worlds run as
             // small as 8x8 tiles. On a real world the clamp is a no-op — the
@@ -345,8 +345,8 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         (x, y)
     });
     // `AI_099_2_Yoyos`'s `Main.player[owner]` reads: the aim world point
-    // (`Main.ReverseGravitySupport(Main.MouseScreen) + Main.screenPosition`,
-    // `Projectile.cs:68975` — the same mouse-world math editing.rs:26 uses),
+    // (`Main.MouseWorld`, `Projectile.cs:68975` — the `App::mouse_world`
+    // read),
     // the held-button channel state (`Player.channel`, the release arm
     // `:68967-68972`), the CCed gate (`:68967`'s `|| CCed`), the owner's
     // death (`:68870`) and `meleeSpeed` (the lifetime divisor `:68794-68795` +
@@ -356,15 +356,21 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // button: a tracked-shot death must be able to drop the channel mid-hold
     // (`TryCancelChannel` `Player.cs:52975`).
     let (sw, sh) = app.screen_size();
-    // W4-g70 lane 8 — the natural star's death-burst screen gate
-    // (`Projectile.cs:75704-75705`): the view rect in world pixels
-    // (`Main.screenPosition` + the screen size; the port's camera is the
-    // view centre, the zoom spans `screen / zoom` world pixels).
+    // `Main.MouseWorld` (`Main.cs:2946-2957` over `SetZoom_MouseInWorld`,
+    // `PlayerInput.cs:2563-2577`): the render-zoom-scaled, int-truncated
+    // world point under the pointer (`App::mouse_world`, the editing.rs
+    // read) — the yoyo/flail/whip/wire-kite/golf aim source (B04/c18161).
+    let mouse_world = app.mouse_world(Vec2::new(sw, sh));
+    // W4-g70 lane 8 — the natural star's 12/955 screen gate
+    // (`Projectile.cs:24162-24165`, death burst `:77296-77297`): the view
+    // rect in world pixels (`Main.screenPosition` + raw unscaled screen
+    // size; zoom lives only in GameViewMatrix, no zoom divide — the same
+    // feed as `set_screen_view`).
     app.projectiles.set_view_rect(
-        app.camera.x - sw * 0.5 / app.zoom,
-        app.camera.y - sh * 0.5 / app.zoom,
-        sw / app.zoom,
-        sh / app.zoom,
+        app.camera.x - sw * 0.5,
+        app.camera.y - sh * 0.5,
+        sw,
+        sh,
     );
     // The `controlUseItem` zeroing gates (`Player.cs:42804-42807`'s
     // `channel = false` on the cleared input): the inventory
@@ -377,12 +383,10 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         && !app.map.as_ref().is_some_and(|m| m.open)
         && app.minimap_hover.is_none();
     let inputs = YoyoInputs {
-        aim: app.player.as_ref().map(|_| {
-            (
-                app.camera.x + (app.mouse_pos.x - sw * 0.5) / app.zoom,
-                app.camera.y + (app.mouse_pos.y - sh * 0.5) / app.zoom,
-            )
-        }),
+        aim: app
+            .player
+            .as_ref()
+            .map(|_| (mouse_world.x, mouse_world.y)),
         // S1-P-i23's latched channel AND S1-P-i09's use-input gates: the
         // inventory/map/minimap clears drop the use input, so the channel
         // drops behind them even before `update_editing` clears the latch.
@@ -632,8 +636,8 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         }
     });
     app.projectiles.set_bobber_inputs(bobber_inputs);
-    // W4-d7 F3 — the Companion Cube's darkness read (`Projectile.cs:49527-
-    // 49528`): the two `Lighting.GetColor` samples (the cube's centre tile +
+    // W4-d7 F3 — the Companion Cube's darkness read (`Projectile.cs:50401-
+    // 50404`): the two `Lighting.GetColor` samples (the cube's centre tile +
     // the owner's centre tile) as `Color.ToVector3()` lengths. `GetColor`
     // (`Lighting.cs:216-242`) byte-quantizes `(int)(engineColor * GlobalBrightness
     // * 255)` clamped to 255, then `ToVector3` divides by 255 — so the length is

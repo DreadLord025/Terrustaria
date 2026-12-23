@@ -732,6 +732,8 @@ fn draw_tile_pass(
         None,
         192,
         frame.temporary_animations,
+        // The live path's perspective player is `frame.player`.
+        None,
     )
 }
 

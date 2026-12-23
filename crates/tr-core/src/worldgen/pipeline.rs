@@ -1,3 +1,8 @@
+//! Canonical C# line citations in this module are against the 1.4.6.2
+//! decompile (`decompiled/Terraria/**`). The older pass-step / test comments
+//! below that were quoted from the 1.4.5.8 decompile drift by ~+34..+40 lines
+//! in 1.4.6.2; re-anchor them from `AddGenerationPass(` before relying on them.
+//!
 //! The worldgen pass scaffold — the vanilla-shaped pipeline over the ported
 //! passes.
 //!
@@ -439,7 +444,7 @@ pub(crate) struct GenVars {
     /// 112 → 683).
     pub(crate) hell_chest_item: [u16; 5],
     /// `GenVars.desertHiveHigh`/`desertHiveLow` (`GenVars.cs:142-144`, the
-    /// Reset values `WorldGen.cs:11147-11148`: maxTilesY / 0, tightened by
+    /// Reset values `WorldGen.cs:11173-11174`: maxTilesY / 0, tightened by
     /// `UpdateDesertHiveBounds` `:10989-10998` as the hive carve walks).
     /// W4-d103 pass 24: the buried-chest desert arm's `flag20` depth test
     /// (`:36041`) reads them; the port mirrors the reset pair and the
@@ -448,7 +453,7 @@ pub(crate) struct GenVars {
     pub(crate) desert_hive_low: i32,
     /// W4-f24 B6: the dual-dungeon producer setup
     /// (`GenVars.dungeonGenVars`, `DungeonGenVars.cs`) the gated
-    /// `Dual Dungeons Dither Snake` step (`WorldGen.cs:14755`) consumes —
+    /// `Dual Dungeons Dither Snake` step (`WorldGen.cs:14823-14826`) consumes —
     /// the per-dungeon bounds/side/location + the style quads. `None` on a
     /// classic world (the Dunes-pass dual setup `:11520-11525` only runs
     /// under `MicroSeedFlags::DUAL_DUNGEONS`); the snake step is a no-op
@@ -1602,7 +1607,7 @@ pub(crate) fn skyblock_deny_some_generation(opts: &GenOptions) -> bool {
     !m.contains(M::EXTRA_LIVING_TREES)
 }
 
-/// `WorldGen.cs:11786` — the Mount Caves gate
+/// `WorldGen.cs:11822` - the Mount Caves gate
 /// `!Skyblock.denyAllGeneration && !SecretSeed.noSurface.Enabled &&
 /// !SecretSeed.surfaceIsDesert.Enabled` (A6-2). True = skip the pass (and its
 /// `mCaveX/mCaveY` anchors, which feed Mountain Caves / Webs).
@@ -1613,7 +1618,7 @@ pub(crate) fn mount_caves_gate_closed(opts: &GenOptions) -> bool {
         || opts.micro_flags.contains(M::SURFACE_IS_DESERT)
 }
 
-/// `WorldGen.cs:11860` — the Dirt Wall Backgrounds gate
+/// `WorldGen.cs:11896` - the Dirt Wall Backgrounds gate
 /// `!Skyblock.denyAllGeneration && !SecretSeed.noSurface.Enabled` (A6-3).
 /// True = skip the surface-band wall sweep.
 pub(crate) fn dirt_wall_backgrounds_gate_closed(opts: &GenOptions) -> bool {
@@ -1621,7 +1626,7 @@ pub(crate) fn dirt_wall_backgrounds_gate_closed(opts: &GenOptions) -> bool {
     opts.flags.contains(SeedFlags::SKYBLOCK) || opts.micro_flags.contains(M::NO_SURFACE)
 }
 
-/// `WorldGen.cs:15169` — the Ocean Caves gate
+/// `WorldGen.cs:15241` - the Ocean Caves gate
 /// `!Skyblock.denyAllGeneration && !SecretSeed.roundLandmasses.Enabled &&
 /// !SecretSeed.noSurface.Enabled` (A6-4). True = skip the ocean-cave walk
 /// (its whole draw stream lives inside the C# `if`).
@@ -1656,7 +1661,7 @@ pub fn pass_registration_gate_closed_for(
             || classic.contains(crate::seeds::SeedFlags::SKYBLOCK))
 }
 
-/// The second conditional registration (`WorldGen.cs:12464-12467`): the
+/// The second conditional registration (`WorldGen.cs:12506-12509`): the
 /// classic `JunglePass` is added only under `!Skyblock.denyAllGeneration`
 /// (`:3084`). A skyblock world therefore has no Jungle pass — it is a
 /// registration gate, not a pass-body gate (`JunglePass.ApplyPass` itself has
@@ -1739,13 +1744,6 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     // `cave fields`). W4-d101 pass 1: its own `pass_rng()`
     // stream shifts no other step's ledger.
     step!("sand patches", "Sand Patches", step_sand_patches),
-    // The vanilla Full Desert slot (`WorldGen.cs:12543`): between Mud Caves
-    // To Grass (`:12510`) and Mushroom Patches (`:12592`). The port keeps its
-    // pre-scaffold head slot here (before the cave family and the moved
-    // `micro grass` block) — a separate ordering deviation left by
-    // pipeline-1563's scope — while Mushroom Patches (`:12592`) follows it.
-    step!("full desert", "Full Desert", step_full_desert),
-    step!("mushroom patches", "Mushroom Patches", step_mushroom),
     step!("cave fields", "Tunnels", step_cave_fields),
     // The vanilla Mount Caves slot (`WorldGen.cs:11820`): after Tunnels
     // (`:11754`) and before Rocks In Dirt (`:11933`) — W4-d101 pass 2. The
@@ -1806,6 +1804,13 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
         "Mud Caves To Grass",
         step_mud_caves_to_jungle_grass
     ),
+    // The vanilla Full Desert slot (`WorldGen.cs:12543`): between Mud Caves
+    // To Grass (`:12510`) and Mushroom Patches (`:12592`) — audit 4 c31375
+    // moved it off the pre-scaffold head slot to its AddPasses slot.
+    step!("full desert", "Full Desert", step_full_desert),
+    // The vanilla Glowing Mushroom Patches slot (`:12592`): after Full Desert
+    // (`:12543`) and before Marble (`:12811`).
+    step!("mushroom patches", "Mushroom Patches", step_mushroom),
     // The vanilla Marble (`:12811`) / Granite (`:12895`) slots: after the
     // whole cave family and the ice/grass/jungle block, immediately before
     // Floating Islands (`:12987`) — audit 4 c31182/c31183 moved them off the
@@ -4670,6 +4675,8 @@ fn step_mushroom(
         gv.spans(),
         gv.layers().rock_layer,
         gv.layers().world_surface,
+        gv.water_line as f64,
+        gv.lava_line as f64,
         gv.underground_desert,
         &mut rng,
     );
@@ -4735,7 +4742,7 @@ fn step_cave_fields(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    // `WorldGen.cs:11720`: `!Skyblock.denyAllGeneration &&
+    // `WorldGen.cs:11754-11818` (gate `:11756`): `!Skyblock.denyAllGeneration &&
     // !SecretSeed.noSurface.Enabled && !SecretSeed.surfaceIsDesert.Enabled`.
     if skyblock_deny_all_generation(opts)
         || opts
@@ -4781,7 +4788,7 @@ fn step_mount_caves(
     _pass_config: &ConfigSection,
 ) {
     // `!Skyblock.denyAllGeneration && !noSurface && !surfaceIsDesert`
-    // (`WorldGen.cs:11786`, A6-2) — the predicate keeps the C# guard in one
+    // (`WorldGen.cs:11822`, A6-2) - the predicate keeps the C# guard in one
     // place; the anchors are skipped with the pass.
     if mount_caves_gate_closed(opts) {
         return;
@@ -4800,7 +4807,7 @@ fn step_dirt_wall_backgrounds(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    // `!Skyblock.denyAllGeneration && !noSurface` (`WorldGen.cs:11860`,
+    // `!Skyblock.denyAllGeneration && !noSurface` (`WorldGen.cs:11896`,
     // A6-3).
     if dirt_wall_backgrounds_gate_closed(opts) {
         return;
@@ -4865,7 +4872,7 @@ fn step_rock_layer_caves(
     passes1::pass_rock_layer_caves(world, &mut streams.pass_rng(), &layers, gv);
 }
 
-/// The vanilla Generate Ice Biome slot (`WorldGen.cs:12312-12422`): the
+/// The vanilla Generate Ice Biome slot (`WorldGen.cs:12354-12463`): the
 /// snow column walk (W4-d101 pass 8). The late `"Ice"` step (`:16667`,
 /// FragileIce) is a DIFFERENT pass — this one generates the biome itself.
 fn step_generate_ice_biome(
@@ -4888,7 +4895,7 @@ fn step_surface_caves(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    // `WorldGen.cs:12164`: `!Skyblock.denyAllGeneration &&
+    // `WorldGen.cs:12202-12310` (gate `:12204`): `!Skyblock.denyAllGeneration &&
     // !SecretSeed.noSurface.Enabled`.
     if skyblock_deny_all_generation(opts)
         || opts
@@ -4940,7 +4947,7 @@ fn step_ash_blobs(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    // C-1: the real Underworld body (`WorldGen.cs:13651-13864`) — the shell
+    // C-1: the real Underworld body (`WorldGen.cs:13708-13928`) - the shell
     // walk, lava fill, blob families, hellstone loop and the ash tail, all on
     // the step's one `Underworld` pass stream (the C# per-pass `Main.rand`).
     let (water_line, lava_line) = (gv.water_line, gv.lava_line);
@@ -5045,7 +5052,7 @@ fn step_liquids(
     );
 }
 
-/// The vanilla `DitherSnakePass` slot (`WorldGen.cs:14753-14755`,
+/// The vanilla `DitherSnakePass` slot (`WorldGen.cs:14823-14825`,
 /// `DitherSnakePass.cs:22-31`): on a `dualDungeons` world, calculate +
 /// paint dungeon 0's snake, then dungeon 1's. The gate
 /// (`pass_registration_gate_closed`) keeps classic worlds out entirely.
@@ -5286,11 +5293,11 @@ fn step_ocean_caves(
     _pass_config: &ConfigSection,
 ) {
     // `!Skyblock.denyAllGeneration && !roundLandmasses && !noSurface`
-    // (`WorldGen.cs:15169`, A6-4).
+    // (`WorldGen.cs:15239-15265`, gate `:15241`, A6-4).
     if ocean_caves_gate_closed(opts) {
         return;
     }
-    // The faithful `WorldGen.oceanCave` walker (`WorldGen.cs:76452-76713`)
+    // The faithful `WorldGen.oceanCave` walker (`WorldGen.cs:77456`)
     // on its own fresh per-pass stream — the shape-level placeholder
     // (`biome_detail::pass_ocean_caves`) retired with this move. The stream
     // shift `drng → pass_rng()` is the accepted world
@@ -5305,9 +5312,9 @@ fn step_ocean_caves(
     );
 }
 
-/// The vanilla Shimmer slot (`WorldGen.cs:15195-15245`) — W4-g36 A1: the
+/// The vanilla Shimmer slot (`WorldGen.cs:15267-15319`) - W4-g36 A1: the
 /// aether biome placement on the pass's own stream. The
-/// `Skyblock.denyAllGeneration` gate (`:15197`) lives here; the dungeon
+/// `Skyblock.denyAllGeneration` gate (`:15271`) lives here; the dungeon
 /// side is the port's spans-derived side (`step_full_desert`'s idiom —
 /// the C# `GenVars.CurrentDungeonGenVars.dungeonSide`, -1/1).
 fn step_shimmer(
@@ -5318,7 +5325,7 @@ fn step_shimmer(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    // `!Skyblock.denyAllGeneration` (`:15197` → `:3084`).
+    // `!Skyblock.denyAllGeneration` (`:15271` → `:3084`).
     if opts.flags.contains(crate::seeds::SeedFlags::SKYBLOCK) {
         return;
     }
@@ -5335,10 +5342,10 @@ fn step_shimmer(
     ) else {
         return; // the sub-vanilla width guard (no draws, no writes)
     };
-    // `GenVars.shimmerPosition = new Vector2D(num4, num3)` (`:15241`).
+    // `GenVars.shimmerPosition = new Vector2D(num5, num4)` (`:15316`).
     gv.shimmer_position = Some((x, y));
-    // `structures.AddProtectedStructure(Rectangle(x-100, y-100, 200, 200))`
-    // (`:15242-15243`).
+    // `structures.AddProtectedStructure(Rectangle(num5-100, num4-100, 200, 200))`
+    // (`:15317-15318`).
     gv.protected_structures.push((x - 100, y - 100, 200, 200));
 }
 
@@ -5354,7 +5361,7 @@ fn step_fragile_ice(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    // `:16671-16681` — the two seed hooks run FIRST on the pass stream:
+    // `:16772-16784` — the two seed hooks run FIRST on the pass stream:
     // `NotTheBees()` under `notTheBees`, then a second `DoWorldIsFrozen()` under
     // `worldIsFrozen` (which zeroes the scan start, F12).
     let mut rng = streams.pass_rng();
@@ -5589,7 +5596,7 @@ fn step_gem_caves(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    // `WorldGen.cs:17430`: `!Skyblock.denyAllGeneration && !WorldGen.notTheBees`.
+    // `WorldGen.cs:17544`: `!Skyblock.denyAllGeneration && !WorldGen.notTheBees`.
     if opts.flags.contains(crate::seeds::SeedFlags::SKYBLOCK)
         || opts
             .flags
@@ -5621,7 +5628,7 @@ fn step_moss(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    // `WorldGen.cs:17474`: `!denyAllGeneration && !worldIsFrozen &&
+    // `WorldGen.cs:17595`: `!denyAllGeneration && !worldIsFrozen &&
     // (!notTheBees || remix || dontStarve)`.
     if opts.flags.contains(crate::seeds::SeedFlags::SKYBLOCK)
         || opts
@@ -5652,7 +5659,7 @@ fn step_moss(
     );
 }
 
-/// `Guide` (`WorldGen.cs:19685-19897`, `GenPassNameID.SpawnStarterNPCs`) —
+/// `Guide` (`WorldGen.cs:19847-20059`, `GenPassNameID.SpawnStarterNPCs`) —
 /// the gen-time starter town NPCs. The pass reads `Main.spawnTileX/Y`, the
 /// Spawn Point pass's product (`:19460-19588`); the port's Spawn Point is
 /// the world tail's formula, so the adapter publishes it here at pass time
@@ -6123,7 +6130,277 @@ fn step_cave_houses(
 // after step_life_crystals below).
 
 
-/// The vanilla Place Fallen Log slot (`WorldGen.cs:18513-18656`, W4-d104
+/// `WorldGen.SolidTile(x, y)` inside `DoExtraLiquidAddBubbleBlocks`
+/// (`WorldGen.cs:70872-70893`): the boot solid table already carries 225 and
+/// 379 solid, so no pass window is needed.
+fn extra_liquid_solid_tile(world: &World, x: i32, y: i32) -> bool {
+    let Some(t) = world.tile(x, y) else {
+        return false;
+    };
+    t.active()
+        && td::TILE_SOLID.has(t.kind)
+        && !td::TILE_SOLID_TOP.has(t.kind)
+        && !t.half_brick()
+        && t.slope() == 0
+        && !t.inactive()
+}
+
+/// `WorldGen.PlaceTile(x, y, 379)` (`WorldGen.cs:59939-60859`) for the bubble
+/// block: the inactive-cell `Clear(Tile | TilePaint | Slope)` then active +
+/// kind 379 (frames 0; the post-pipeline framer squares it). The
+/// generation-time `EmptyTile` gate is just the inactive check (no players or
+/// NPCs exist) and 379 has no wet-cell veto.
+fn place_bubble_379(world: &mut World, x: i32, y: i32) -> bool {
+    if x < 0 || y < 0 || x >= world.width || y >= world.height {
+        return false;
+    }
+    if world.tiles[world.index(x, y)].active() {
+        return false;
+    }
+    {
+        let t = &mut world.tiles[world.index(x, y)];
+        t.kind = 0;
+        t.frame_x = 0;
+        t.frame_y = 0;
+        t.set_paint(0);
+        t.set_slope(0);
+        t.flags &= !(crate::tile::FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT);
+    }
+    world.set_invisible_block(x, y, false);
+    let t = &mut world.tiles[world.index(x, y)];
+    t.kind = 379;
+    t.flags |= crate::tile::FLAG_ACTIVE;
+    true
+}
+
+/// `WorldGen.IsConsideredTheSpawnArea(x, y)` (`WorldGen.cs:1802-1821`).
+fn extra_liquid_spawn_area(world: &World, gv: &GenVars, remix: bool, y: i32) -> bool {
+    if remix {
+        let low = gv.layers().rock_low as i32;
+        let high = world.height - 350;
+        if y > low {
+            return y < high;
+        }
+        return false;
+    }
+    // `GenVars.worldSpawnHasBeenRandomized || !Main.isThereAWorldSurface`
+    // (`Main.cs:2998`: `worldSurface > 50.0`).
+    if gv.world_spawn_has_been_randomized || !(world.world_surface > 50.0) {
+        if (y as f64) > world.world_surface {
+            return y < world.height - 200;
+        }
+        return false;
+    }
+    (y as f64) < world.world_surface
+}
+
+/// `Liquid.QuickWater(-2)` + its `LiquidInteractionsCleanup` tail
+/// (`Liquid.cs:144-147`), on the generation settle context (the
+/// `do_extra_liquid_finish` idiom).
+fn extra_liquid_quick_water(world: &mut World, gv: &GenVars, rng: &mut Rng, remix: bool) {
+    {
+        let mut sys = crate::liquid::LiquidSystem::new(world);
+        sys.set_gen_settle_context(gv.water_line, gv.lava_line, remix);
+        sys.set_gen_shimmer_position(gv.shimmer_position);
+        sys.set_gen_dungeon_context(Some(super::settle_liquids::dungeon_context(world, gv)));
+        sys.quick_water(world, &mut rng.0, -1, -1);
+    }
+    super::settle_liquids::liquid_interactions_cleanup(world);
+}
+
+/// `WorldGen.DoExtraLiquidAddBubbleBlocks` (`WorldGen.cs:1639-1800`): the
+/// extraLiquid arm of the Fallen Logs pass (`WorldGen.cs:18646-18650`) —
+/// `QuickWater(-2)` (plus the remix drain loop), then up to
+/// `maxTilesX * 20` bubble-block (379) square scatter attempts on the pass's
+/// `genRand`, each recorded in `GenVars.landmassData`
+/// (`ExtraLiquidBubbleSquare`), then the solid-cell liquid clear over the ±15
+/// interior.
+fn do_extra_liquid_add_bubble_blocks(
+    world: &mut World,
+    gv: &mut GenVars,
+    rng: &mut Rng,
+    opts: &GenOptions,
+) {
+    use crate::seeds::{MicroSeedFlags as M, SeedFlags as SF};
+    // `:1643-1646`: `if (skyblockWorldGen) return;`.
+    if opts.flags.contains(SF::SKYBLOCK) {
+        return;
+    }
+    let remix = opts.flags.contains(SF::REMIX);
+    let (width, height) = (world.width, world.height);
+    // `:1647-1649`: `Main.tileSolid[225] = true` around `QuickWater(-2)` (the
+    // port's boot table already carries 225 solid — a no-op save/restore).
+    extra_liquid_quick_water(world, gv, rng, remix);
+    if remix {
+        // `:1650-1690`: clear the central liquid box, settle, and repeat while
+        // the centre surface pocket still holds liquid.
+        loop {
+            let num = (width as f64 * 0.38) as i32;
+            let num2 = (width as f64 * 0.62) as i32;
+            let num3 = height - 135;
+            for i in num..(num2 + 15) {
+                for j in (height - 200)..(num3 + 10) {
+                    if let Some(t) = world.tile_mut(i, j) {
+                        t.liquid = 0;
+                    }
+                }
+            }
+            extra_liquid_quick_water(world, gv, rng, remix);
+            let mut flag2 = false;
+            let num4 = width / 2;
+            let mut num5 = height - 10;
+            while extra_liquid_solid_tile(world, num4, num5) {
+                num5 -= 1;
+            }
+            let num6 = num5 + 1;
+            for k in (num4 - 40)..=(num4 + 40) {
+                for l in (num6 - 10)..=(num6 + 10) {
+                    if world.tile(k, l).is_some_and(|t| t.liquid > 0) {
+                        flag2 = true;
+                        break;
+                    }
+                }
+                if flag2 {
+                    break;
+                }
+            }
+            if !flag2 {
+                break;
+            }
+        }
+    }
+    let num7 = width * 20;
+    let num8 = 10;
+    let num9 = 30;
+    let mut min_value = num8;
+    let mut num10 = num9;
+    let num11 = 15;
+    // `:1698-1702`: `teamBasedSpawns.Enabled` widens the spawn-area radius.
+    if opts.micro_flags.contains(M::TEAM_BASED_SPAWNS) {
+        min_value = 20;
+        num10 = 30;
+    }
+    let dual = world.micro_seeds.contains(M::DUAL_DUNGEONS);
+    let dual_sets = if dual {
+        not_the_bees::dual_dungeon_tile_sets(gv)
+    } else {
+        None
+    };
+    let (sx, sy) = gv.shimmer_position.unwrap_or((0, 0));
+    for m in 0..num7 {
+        let mut flag3 = false;
+        let num12 = rng.range(100, width - 100);
+        let num13 = rng.range(100, height - 100);
+        let mut num14 = if !extra_liquid_spawn_area(world, gv, remix, num13) {
+            rng.range(num8, num9 + 1)
+        } else {
+            rng.range(min_value, num10 + 1)
+        };
+        let dist_x = (num12 - sx) as f64;
+        let dist_y = (num13 - sy) as f64;
+        if (dist_x * dist_x + dist_y * dist_y).sqrt() < 100.0
+            || not_the_bees::skip_on_dual_dungeons(
+                world,
+                gv,
+                num12,
+                num13,
+                dual,
+                dual_sets.as_ref(),
+            )
+        {
+            continue;
+        }
+        if m > num7 / 2 {
+            num14 /= 2;
+        }
+        if traps::is_tile_nearby(world, num12, num13, 379, num14 + num11) {
+            continue;
+        }
+        let mut num15 = 0f32;
+        let mut num16 = 0i32;
+        'scan: for n in (num12 - num14)..=(num12 + num14) {
+            for num17 in (num13 - num14)..=(num13 + num14) {
+                let ring = n == num12 - num14
+                    || n == num12 + num14
+                    || num17 == num13 - num14
+                    || num17 == num13 + num14;
+                let solid = extra_liquid_solid_tile(world, n, num17);
+                let Some(t) = world.tile(n, num17) else {
+                    continue;
+                };
+                if ring {
+                    if solid {
+                        num16 += 1;
+                    }
+                    if t.active()
+                        && (!solid
+                            || matches!(t.kind, 10 | 192 | 384 | 189 | 196 | 460 | 48 | 232)
+                            || td::SET_BOULDERS.has(t.kind))
+                    {
+                        flag3 = true;
+                    }
+                }
+                if solid {
+                    num15 += 0.334f32;
+                } else if t.liquid > 0 {
+                    num15 += 1.0f32;
+                }
+                if t.wall == 86 || t.wall == 62 {
+                    flag3 = true;
+                }
+                if flag3 {
+                    break 'scan;
+                }
+            }
+        }
+        if flag3
+            || num15 < ((num14 * 2 + 1) * (num14 * 2 + 1) / 2) as f32
+            || num16 < (num14 * 2 + 1) / 3
+        {
+            continue;
+        }
+        for num18 in (num12 - num14)..=(num12 + num14) {
+            for num19 in (num13 - num14)..=(num13 + num14) {
+                let ring = num18 == num12 - num14
+                    || num18 == num12 + num14
+                    || num19 == num13 - num14
+                    || num19 == num13 + num14;
+                if ring {
+                    if !world.tile(num18, num19).is_some_and(|t| t.active()) {
+                        place_bubble_379(world, num18, num19);
+                    }
+                    if let Some(t) = world.tile_mut(num18, num19) {
+                        t.set_slope(0);
+                        t.flags &= !crate::tile::FLAG_HALF_BRICK;
+                    }
+                }
+                if let Some(t) = world.tile_mut(num18, num19) {
+                    t.liquid = 0;
+                    t.flags |= crate::tile::FLAG_FULLBRIGHT;
+                }
+            }
+        }
+        gv.landmass_data.push(super::skyblock::LandmassData {
+            data_type: super::skyblock::LandmassDataType::ExtraLiquidBubbleSquare,
+            position: (num12 as f32, num13 as f32),
+            radius_or_half_size: num14,
+            style: 0,
+            extra_data: 0,
+        });
+    }
+    // `:1790-1799`: every solid cell in the ±15 interior drops its liquid.
+    for num20 in num11..(width - num11) {
+        for num21 in num11..(height - num11) {
+            if extra_liquid_solid_tile(world, num20, num21) {
+                if let Some(t) = world.tile_mut(num20, num21) {
+                    t.liquid = 0;
+                }
+            }
+        }
+    }
+}
+
+/// The vanilla Place Fallen Log slot (`WorldGen.cs:18642-18785`, W4-d104
 /// pass 33): the log scatter on `pass_rng()`. g38's opts
 /// gate is folded into this adapter (skyblock `denySomeGeneration` +
 /// `NO_SURFACE`); BEES/FROZEN/DESERT ride `world.seeds`/`world.micro_seeds`,
@@ -6139,12 +6416,18 @@ fn step_place_fallen_log(
     if skyblock_deny_some_generation(opts) {
         return;
     }
+    let mut rng = streams.pass_rng();
     // `WorldGen.cs:18646-18650` (a01-s19-6): the `extraLiquid` arm runs BEFORE
-    // the `!noSurface` gate and is NOT shadowed by it. Its body
-    // (`SecretSeed.DoExtraLiquidAddBubbleBlocks()`, `:1639-1774`) is not ported
-    // anywhere in the repo — it needs `Liquid.QuickWater` plus the
-    // bubble-block scatter — so the arm stays unimplemented; it must be
-    // inserted here, above the NO_SURFACE return, when it lands.
+    // the `!noSurface` gate and is NOT shadowed by it.
+    if opts
+        .micro_flags
+        .contains(crate::seeds::MicroSeedFlags::EXTRA_LIQUID)
+        && !opts
+            .micro_flags
+            .contains(crate::seeds::MicroSeedFlags::ROUND_LANDMASSES)
+    {
+        do_extra_liquid_add_bubble_blocks(world, gv, &mut rng, opts);
+    }
     if opts.micro_flags.contains(crate::seeds::MicroSeedFlags::NO_SURFACE) {
         return;
     }
@@ -6162,7 +6445,7 @@ fn step_place_fallen_log(
         world_surface,
         opts.flags.contains(crate::seeds::SeedFlags::NOT_THE_BEES),
         &mut gv.log_anchor,
-        &mut streams.pass_rng(),
+        &mut rng,
         remix_layer,
     );
 }
@@ -8951,7 +9234,7 @@ fn step_world_tail(
     // W4-g71 FINAL keep-one (research/92 §2.1-FINAL): the vanilla
     // `WorldGen.Reset` runs `RandomizeTreeStyle` / `RandomizeCaveBackgrounds` /
     // `RandomizeBackgrounds` / `RandomizeMoonState` here on the shared `genRand`
-    // (`WorldGen.cs:11338-11341`), CONTIGUOUS — nothing else may draw between
+    // (`WorldGen.cs:11365-11368`), CONTIGUOUS — nothing else may draw between
     // them. a01-s63-2: `reset_genvars` now replays the whole contiguous
     // sequence on the ONE Reset stream and stores the four products in
     // `gv.reset_*`; this tail publishes them (the fresh-`pass_rng` redraw is
@@ -8966,23 +9249,27 @@ fn step_world_tail(
     world.world_surface = layers.world_surface;
     world.rock_layer = layers.rock_layer;
     // W4-g38 C4: the spawn now comes from the faithful `Spawn Point` step
-    // (`WorldGen.cs:19460-19588`, `step_spawn_point`) — the compact
+    // (`WorldGen.cs:19622-19750`, `step_spawn_point`) — the compact
     // height-map anchor and the remix bottom-centre arm that lived here
-    // retired into that pass (the remix arm is its `:19576-19585` tail).
+    // retired into that pass (the remix arm is its `:19738-19747` tail).
     world.time = 27000.0; // noon
     world.day_time = true;
-    // The three background style rolls, in C# order (`WorldGen.cs:11338-11340`).
+    // The three background style rolls, in C# order (`WorldGen.cs:11365-11367`).
     // a01-s63-2: the values come from the ONE Reset stream via
     // `gv.reset_tree`/`reset_cave`/`reset_surface`; the fresh-stream redraw is
     // only the fallback when a caller bypassed `reset_genvars`.
-    // `RandomizeTreeStyle` (`:8117-8190`, the `:11338` seat): the treeX dividers
+    // c31351: the four fallback seats replay the `Reset` calls CONTIGUOUSLY on
+    // ONE `pass_rng()` stream (tree → cave → surface → moon, `:11365-11368`),
+    // not a fresh restarted stream per seat.
+    let mut reset_rng = streams.pass_rng();
+    // `RandomizeTreeStyle` (`:8117-8190`, the `:11365` seat): the treeX dividers
     // + treeStyle variations.
     let (tree_x, tree_style) = gv.reset_tree.unwrap_or_else(|| {
-        super::bg_rolls::randomize_tree_style(&mut streams.pass_rng(), world.width)
+        super::bg_rolls::randomize_tree_style(&mut reset_rng, world.width)
     });
     world.tree_x = tree_x;
     world.tree_style = tree_style;
-    // `RandomizeCaveBackgrounds` (`:8192-8249`, the `:11339` seat) — g72's
+    // `RandomizeCaveBackgrounds` (`:8192-8249`, the `:11366` seat) — g72's
     // canonical `cave_bg` driver on the SHARED `streams.rng`, ahead of the moon
     // draw (its landed seat + order-contract, research/64 §6). The whole block
     // draws here ONCE: bands + distinct styles + the ice/hell/jungle tail (the
@@ -8992,30 +9279,30 @@ fn step_world_tail(
     // dead store — g72's documented deviation, the un-rolled entries are
     // unreachable inside their arm).
     // The cave block and the moon roll are the same vanilla `Reset` stream
-    // (`:11339`→`:11341`), so they share one per-pass stream and the moon draw
+    // (`:11366`→`:11368`), so they share one per-pass stream and the moon draw
     // continues the cave block's sequence (a second `pass_rng()` here would
     // restart it). The tree and surface rolls sit on their own `Reset` seats.
     let roll = match gv.reset_cave {
         Some(roll) => roll,
         None => super::cave_bg::randomize_cave_backgrounds(
-            &mut streams.pass_rng(),
+            &mut reset_rng,
             world.width,
             world.cave_back_style,
         ),
     };
     world.apply_cave_backgrounds(&roll);
-    // `RandomizeBackgrounds` (`:7947-8012`, the `:11340` seat): the eleven setBG
+    // `RandomizeBackgrounds` (`:7947-8012`, the `:11367` seat): the eleven setBG
     // styles. The four forest styles + the eight surface variants + the
     // underworld style write through `set_surface_bg_style` (the C#'s `setBG`
     // calls, `:7965-8011`), from the Reset-captured roll (a01-s63-2).
     // W4-g72 final ORDER-CONTRACT (research/181 §6) EXECUTED here: the
     // surface roll draws AFTER apply_cave_backgrounds and BEFORE the moon
-    // draw (the contiguous `:11339→:11340→:11341` genRand sequence; the
-    // ahead-of-cave `:11364` WorldId / `:11338` TreeStyle seats ride their
+    // draw (the contiguous `:11366→:11367→:11368` genRand sequence; the
+    // ahead-of-cave `:11364` WorldId / `:11365` TreeStyle seats ride their
     // own pass_rng slots above — the recorded per-pass-stream deviation).
     let styles = match gv.reset_surface {
         Some(styles) => styles,
-        None => super::bg_rolls::randomize_backgrounds(&mut streams.pass_rng()),
+        None => super::bg_rolls::randomize_backgrounds(&mut reset_rng),
     };
     world.set_surface_bg_style(0, styles.forest[0]);
     world.set_surface_bg_style(10, styles.forest[1]);
@@ -9052,15 +9339,12 @@ fn step_world_tail(
     // `Main.moonType = Main.rand.Next(9)` (`Main.cs:10873` boot / the worldgen
     // `RandomizeMoonState` `WorldGen.cs:7787`), drawn from the same generator
     // here so it is fixed for the seed; the phase starts at 0. The cave block
-    // above draws AHEAD of it on `streams.rng` (the C# `:11339→:11341` order) —
+    // above draws AHEAD of it on `streams.rng` (the C# `:11366→:11368` order) —
     // the moon VALUE shifts behind the block (stale-by-design); the tree and
     // surface rolls ride isolated `pass_rng` slots and shift nothing.
     world.moon_type = match gv.reset_moon {
         Some(moon) => moon,
-        None => {
-            let mut r = streams.pass_rng();
-            r.next_max(9) as u8
-        }
+        None => reset_rng.next_max(9) as u8,
     };
     world.moon_phase = 0;
     // The f45 Ph6 roll copies (fn randomize_tree_style /
@@ -9087,13 +9371,13 @@ fn step_world_tail(
     }
 }
 
-// --- W4-g38 C4: the Spawn Point pass (`WorldGen.cs:19460-19588`) -------------
+// --- W4-g38 C4: the Spawn Point pass (`WorldGen.cs:19622-19750`) -------------
 //
 // The classic arm scans the centre column (`num3 = maxTilesX / 2`) for the
 // first active non-bubble tile, jittering ±num2 (5, widening per retry) and
 // re-rolling while the seat sits below worldSurface, carries liquid in the
 // three cells above, or has a bubble 379 within 10 tiles. The
-// tenth-anniversary `SpawnOnBeach` head (`:19527-19532`,
+// tenth-anniversary `SpawnOnBeach` head (`:19689-19694`,
 // `SpecialSeedFeatures.cs:95-117`) re-points `num3` to the beach column
 // (290 or width-290, the dungeon side under the shimmer-ocean sub-arm). A
 // below-surface seat then re-rolls over a widening ±num12 (10+) band until
@@ -9107,7 +9391,7 @@ fn step_world_tail(
 // The pass writes `world.spawn_x/spawn_y` (`Main.spawnTileX/Y`) and, on the
 // noSurface fallback, clears tiles. It draws only its own stream.
 
-/// `WorldGen.SolidTile3(int, int)` (`WorldGen.cs:70465-70485`): InWorld(1)
+/// `WorldGen.SolidTile3(int, int)` (`WorldGen.cs:71226-71246`): InWorld(1)
 /// then `nactive && tileSolid && !tileSolidTop` — no slope/half-brick test.
 fn spawn_solid3(world: &World, x: i32, y: i32) -> bool {
     if !temple::in_world(world, x, y, 1) {
@@ -9116,6 +9400,7 @@ fn spawn_solid3(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| {
         t.active()
             && !t.inactive()
+            && !(t.kind == 659 && !world.tile_solid_659)
             && td::TILE_SOLID.has(t.kind)
             && !td::TILE_SOLID_TOP.has(t.kind)
     })
@@ -9191,7 +9476,7 @@ fn dual_dungeon_style_wall(wall: u16, crimson: bool) -> bool {
 }
 
 /// `Player.Spawn_IsAreaValidSpawn(floorX, floorY, generatingSpawn: true)`
-/// (`Player.cs:37937-37985`): the 3×4 box `(x-1..x+1, y-3..y-1)` — no
+/// (`Player.cs:38289-38360`): the 3×4 box `(x-1..x+1, y-3..y-1)` — no
 /// pressure plate 135, no hurtful floor tile under the feet row, no solid
 /// non-top tile, no liquid; on dual-dungeons worlds the generatingSpawn veto
 /// covers the base `tileDungeon`/`wallDungeon` sets and every per-dungeon
@@ -9221,8 +9506,10 @@ fn spawn_area_valid(world: &World, x: i32, y: i32, opts: &GenOptions) -> bool {
                 if t.kind == 135 {
                     return false;
                 }
-                // The pass window (`:19483`): tileSolid[379] = false.
+                // The pass window (`WorldGen.cs:19645`): tileSolid[379] = false;
+                // Reset's `:11511` `tileSolid[659] = false` rides the World slot.
                 if t.kind != 379
+                    && !(t.kind == 659 && !world.tile_solid_659)
                     && td::TILE_SOLID.has(t.kind)
                     && !td::TILE_SOLID_TOP.has(t.kind)
                 {
@@ -9254,9 +9541,11 @@ fn spawn_area_valid(world: &World, x: i32, y: i32, opts: &GenOptions) -> bool {
     true
 }
 
-/// `Player.Spawn_ForceClearArea(floorX, floorY)` (`Player.cs:37914-37935`):
+/// `Player.Spawn_ForceClearArea(floorX, floorY)` (`Player.cs:38266-38287`):
 /// the 3×3 box `(x-1..x+1, y-3..y-1)` — kill solid non-top tiles, drain
-/// liquid. The gen-time KillTile strip (the `ocean.rs:1907` convention).
+/// liquid. The kill rides the gen-time KillTile path (`kill_tile_gen`) plus
+/// its `SquareTileFrame` tail, and the liquid drain ends with
+/// `SquareTileFrame` too (c31353-c31355).
 fn spawn_force_clear(world: &mut World, x: i32, y: i32) {
     for i in (x - 1)..(x + 2) {
         for j in (y - 3)..y {
@@ -9265,30 +9554,35 @@ fn spawn_force_clear(world: &mut World, x: i32, y: i32) {
             }
             let idx = world.index(i, j);
             let t = world.tiles[idx];
-            // The pass window (`:19483`): tileSolid[379] = false.
+            // The pass window (`WorldGen.cs:19645`): tileSolid[379] = false;
+            // Reset's `:11511` `tileSolid[659] = false` rides the World slot.
             if t.active()
                 && !t.inactive()
                 && t.kind != 379
+                && !(t.kind == 659 && !world.tile_solid_659)
                 && td::TILE_SOLID.has(t.kind)
                 && !td::TILE_SOLID_TOP.has(t.kind)
             {
-                let c = &mut world.tiles[idx];
-                c.flags &= !crate::tile::FLAG_ACTIVE;
-                c.kind = 0;
-                c.frame_x = 0;
-                c.frame_y = 0;
+                // `Player.cs:38276`: `WorldGen.KillTile(i, j)` — the gen strip
+                // (active/halfBrick/slope/paint/frameNumber/type + frames -1)
+                // and its `SquareTileFrame(i, j)` tail (`WorldGen.cs:64548`).
+                super::dungeon_room_content::kill_tile_gen(world, i, j);
+                track_square_tile_frame(world, i, j);
             }
             if world.tiles[idx].liquid > 0 {
+                // `Player.cs:38278-38282`: `lava(false); liquid = 0;
+                // WorldGen.SquareTileFrame(i, j);`.
                 let c = &mut world.tiles[idx];
                 c.liquid = 0;
                 c.clear_liquid_kind();
+                track_square_tile_frame(world, i, j);
             }
         }
     }
 }
 
 /// The Spawn Point pass (`GenPassNameID.SpawnPoint`,
-/// `WorldGen.cs:19460-19588`). Writes `world.spawn_x/spawn_y`.
+/// `WorldGen.cs:19622-19750`). Writes `world.spawn_x/spawn_y`.
 fn pass_spawn_point(
     world: &mut World,
     world_surface: f64,
@@ -9298,7 +9592,7 @@ fn pass_spawn_point(
 ) {
     let skyblock = opts.flags.contains(crate::seeds::SeedFlags::SKYBLOCK);
     if skyblock {
-        // `:19462-19480`: settle the existing spawn with SolidTile3 — drop
+        // `:19624-19642`: settle the existing spawn with SolidTile3 — drop
         // to the first solid, rise back to the first air, accept if within
         // 20 rows of the original.
         let sx = world.spawn_x;
@@ -9317,7 +9611,7 @@ fn pass_spawn_point(
         }
         return;
     }
-    // `:19483`: tileSolid[379] = false for the pass (the bubble reads
+    // `:19645`: tileSolid[379] = false for the pass (the bubble reads
     // non-solid); the scan below skips 379 explicitly, and the remix tail's
     // SolidTile reads it non-solid — modelled by `spawn_remix_solid`.
     let no_surface = opts
@@ -9325,7 +9619,7 @@ fn pass_spawn_point(
         .contains(crate::seeds::MicroSeedFlags::NO_SURFACE);
     let mut num3 = world.width / 2;
     if no_surface {
-        // `:19488-19524`: the centre-box area search.
+        // `:19650-19686`: the centre-box area search.
         let num4 = world.height / 2;
         world.spawn_x = num3;
         world.spawn_y = num4;
@@ -9355,7 +9649,7 @@ fn pass_spawn_point(
             spawn_force_clear(world, num3, num4);
         }
     } else {
-        // `:19527-19532` / `WorldGen.cs:19689-19694`: the tenth-anniversary
+        // `:19689-19694`: the tenth-anniversary
         // `SpawnOnBeach` head (`SpecialSeedFeatures.cs:95-105`: anniversary
         // && !remix && !dontStarve). `SpawnOnBeachOnDungeonSide` (`:107-117`)
         // adds the `Main.onlyShimmerOceanWorlds` sub-arm (`Main.cs:2873-2883`:
@@ -9392,7 +9686,7 @@ fn pass_spawn_point(
                 num10
             };
         }
-        // `:19533-19559`: the widening centre-column scan.
+        // `:19695-19721`: the widening centre-column scan.
         let mut num2 = 5;
         let mut retry = true;
         while retry {
@@ -9432,7 +9726,7 @@ fn pass_spawn_point(
                 retry = true;
             }
         }
-        // `:19560-19574`: the below-surface widening re-roll.
+        // `:19722-19736`: the below-surface widening re-roll.
         let mut num12 = 10;
         while (world.spawn_y as f64) > world_surface {
             let num13 = rng.range(num3 - num12, num3 + num12);
@@ -9453,7 +9747,7 @@ fn pass_spawn_point(
             }
         }
     }
-    // `:19576-19585`: the remix tail — the bottom-centre air cell. The
+    // `:19738-19747`: the remix tail — the bottom-centre air cell. The
     // SolidTile read runs under tileSolid[379]=false (the pass window).
     if opts.flags.contains(crate::seeds::SeedFlags::REMIX) {
         world.spawn_x = world.width / 2;
@@ -9463,7 +9757,7 @@ fn pass_spawn_point(
         }
         world.spawn_y = num14 + 1;
     }
-    // `:19586`: tileSolid[379] = true — pass-local state, no tile writes.
+    // `:19748`: tileSolid[379] = true — pass-local state, no tile writes.
 }
 
 /// `WorldGen.IsTileNearby(x, y, 379, 10)` (`WorldGen.cs:8862-8884`) — the
@@ -9482,7 +9776,7 @@ fn spawn_bubble_nearby(world: &World, x: i32, y: i32, distance: i32) -> bool {
 }
 
 /// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70111-70131`) under the
-/// Spawn Point pass window (`tileSolid[379] = false`, `:19483`) — the remix
+/// Spawn Point pass window (`tileSolid[379] = false`, `:19645`) — the remix
 /// tail's up-scan. Out-of-bounds reads FALSE: the C# array access throws
 /// and the catch returns false (the port's dense storage has no null
 /// cells), so the scan terminates at the world edge.
@@ -9490,7 +9784,7 @@ fn spawn_remix_solid(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
     };
-    if t.kind == 379 {
+    if t.kind == 379 || (t.kind == 659 && !world.tile_solid_659) {
         return false;
     }
     t.active()
@@ -9993,14 +10287,14 @@ fn apply_step(
         log::debug!("worldgen pass '{}' skipped (special seeds)", step.name);
         return false;
     }
-    // The conditional registration (`WorldGen.cs:14753`): a pass that was
+    // The conditional registration (`WorldGen.cs:14823-14826`): a pass that was
     // never `AddGenerationPass`ed does not exist in the loop — same Skipped
     // semantics, no tiles and no draws (the dither snake on a classic world).
     if pass_registration_gate_closed_for(step.vanilla, opts.micro_flags, opts.flags) {
         log::debug!("worldgen pass '{}' not registered (gate)", step.name);
         return false;
     }
-    // The second registration gate (`WorldGen.cs:12464-12467`): a skyblock
+    // The second registration gate (`WorldGen.cs:12506-12509`): a skyblock
     // world never `AddGenerationPass`es the classic `JunglePass`.
     if jungle_registration_gate_closed(step.vanilla, opts.flags) {
         log::debug!("worldgen pass '{}' not registered (skyblock gate)", step.name);
@@ -10070,10 +10364,14 @@ pub(crate) fn run(
     config: &WorldGenConfig,
 ) -> GenOutcome {
     let mut gv = reset_genvars(&streams.core(), opts);
-    // The Reset desert-hive High (`WorldGen.cs:11147`): maxTilesY.
+    // `GenVars.crimsonLeft` (`WorldGen.cs:11242`): publish the Reset draw to
+    // the World so the readers (`dungeon.rs` chest flags, the buried chest
+    // side gate, `surface.rs`) see the drawn side — mirrors `GenerationRunner::new`.
+    world.crimson_left = gv.crimson_left;
+    // The Reset desert-hive High (`WorldGen.cs:11173`): maxTilesY.
     gv.desert_hive_high = world.height;
-    // The Reset ore-tier roll (`WorldGen.cs:11274-11297`) is world state for
-    // the save (`WorldFile.cs:1388-1391`); publish it before any pass reads it.
+    // The Reset ore-tier roll (`WorldGen.cs:11274-11296`) is world state for
+    // the save (`WorldFile.cs:1332-1334`); publish it before any pass reads it.
     world.ore_tiers = gv.ore_tiers;
     // `RandomizeWeather`'s `Main.numClouds = genRand.Next(10, 200)`
     // (`WorldGen.cs:7720`) — world state the save round-trips
@@ -10180,8 +10478,8 @@ impl GenerationRunner {
         // `WorldGen.crimson` — the world evil type (W4-g69; the one-shot
         // entries set the same field).
         world.crimson = opts.crimson;
-        // W4-f45: `Main.GameMode` (`WorldFile.cs:1240`; the `.wld` flags
-        // block writes it at `WorldFile.cs:1255-1257`) — the creation
+        // W4-f45: `Main.GameMode` (`WorldFile.cs:1257`, the `.wld` flags
+        // block's `SaveWorldFlags` write; `:1255` is the method) — the creation
         // difficulty. The one-shot entries stamp the same field (a19-149).
         world.game_mode = opts.game_mode;
         boot_statics(&mut world);
@@ -10191,9 +10489,9 @@ impl GenerationRunner {
         // to the World so the readers (`dungeon.rs` chest flags, the buried
         // chest side gate) see the drawn side, not the evil type.
         world.crimson_left = gv.crimson_left;
-        // The Reset desert-hive High (`WorldGen.cs:11147`): maxTilesY.
+        // The Reset desert-hive High (`WorldGen.cs:11173`): maxTilesY.
         gv.desert_hive_high = height;
-        // The Reset ore-tier roll is world state (`WorldFile.cs:1388-1391`).
+        // The Reset ore-tier roll is world state (`WorldFile.cs:1332-1334`).
         world.ore_tiers = gv.ore_tiers;
         // a17-cld-01-2: `RandomizeWeather`'s numClouds roll (`WorldGen.cs:7720`).
         world.num_clouds = gv.num_clouds;
@@ -10257,7 +10555,7 @@ impl GenerationRunner {
         }
         // Skip C#-`Disabled` passes without consuming a frame (the `Skipped`
         // arm applies no tiles and draws no RNG, `:488-495`), and the
-        // never-registered conditional passes (`:14753`, `:12464-12467`).
+        // never-registered conditional passes (`:14823-14826`, `:12506-12509`).
         // c3355: a skyblock body-gated pass stays Enabled in C# and still
         // fires its progress bookend, so it is NOT folded here — `apply_step`
         // runs it as a no-op step. c3357: the skyblock `Jungle` registration
@@ -10291,9 +10589,10 @@ impl GenerationRunner {
                 self.finished = Some(GenStep::Aborted);
                 return GenStep::Aborted;
             }
-            // `WorldGen.Skyblock.ScanTiles` (`WorldFile.cs:782` → `WorldGen.cs:
-            // 72004`): the one-shot entries run the census after `run`
-            // (`worldgen/mod.rs:411`/`:458`); the runner must too (a19-150).
+            // `WorldGen.Skyblock.ScanTiles` (`WorldGen.cs:3191`; its final
+            // `Skyblock.Calculate()` call is `WorldGen.cs:72004`): the
+            // one-shot entries run the census after `run`
+            // (`worldgen/mod.rs:425`/`:486`); the runner must too (a19-150).
             self.world.scan_skyblock_low_tiles();
             // `Main.ActiveWorldFileData.WorldId` (`WorldGen.cs:11364`).
             self.world.world_id = self.gv.world_id;
@@ -10453,47 +10752,48 @@ mod tests {
         // grass` (vanilla "Moss Grass", `:20769`) after `random gems`,
         // + `larva` (vanilla "Larva", `:20868`) after `muds walls in
         // jungle`.
-        // The 120 decomposition (`WorldGen.AddPasses`, 11536-22689, 112
-        // AddGenerationPass calls): 106 classic passes + 7 split extras
+        // The 120 decomposition (`WorldGen.AddPasses`, 11536-22689, 109
+        // AddGenerationPass calls; 112 grep hits minus the 3 overload
+        // declarations at `:10082`/`:10087`/`:10092`): 106 classic passes + 7 split extras
         // (Terrain 1, Shell Piles 1, Micro Biomes 5) + 2 gated (Skyblock,
         // Dual Dungeons Dither Snake) + 5 port-only slots (plan biome spans,
         // constant lava layer, hell forts, world tail, seed finish) = 120.
         assert_eq!(names.len(), 120);
-        // W4-c30: + `Dual Dungeons Dither Snake` (vanilla `:14755`,
+        // W4-c30: + `Dual Dungeons Dither Snake` (vanilla `:14825`,
         // gate-closed on a classic world) between `liquids` and `dungeon`.
         // W4-d101 pass 1: + `sand patches` (vanilla "Sand Patches",
-        // `WorldGen.cs:11689`) before `cave fields`.
+        // `WorldGen.cs:11723`) before `cave fields`.
         // W4-d101 pass 2: + `mount caves` (vanilla "Mount Caves",
-        // `WorldGen.cs:11784`) after `cave fields`.
+        // `WorldGen.cs:11820`) after `cave fields`.
         // W4-d101 pass 3: + `dirt wall backgrounds` (vanilla "Dirt Wall
-        // Backgrounds", `WorldGen.cs:11858`) after `mount caves`.
-        // W4-d101 pass 4: + `clay` (vanilla "Clay", `WorldGen.cs:11959`)
+        // Backgrounds", `WorldGen.cs:11894`) after `mount caves`.
+        // W4-d101 pass 4: + `clay` (vanilla "Clay", `WorldGen.cs:11996`)
         // after `dirt-in-stone blobs`.
         // W4-d101 pass 5: + `small holes` (vanilla "Small Holes",
-        // `WorldGen.cs:12008`) after `clay`.
+        // `WorldGen.cs:12045`) after `clay`.
         // W4-d101 pass 6: + `dirt layer caves` (vanilla "Dirt Layer Caves",
-        // `WorldGen.cs:12067`) after `small holes`.
+        // `WorldGen.cs:12105`) after `small holes`.
         // W4-d101 pass 7: + `rock layer caves` (vanilla "Rock Layer Caves",
-        // `WorldGen.cs:12107`) after `dirt layer caves`.
+        // `WorldGen.cs:12146`) after `dirt layer caves`.
         // W4-d101 pass 8: + `generate ice biome` (vanilla "Generate Ice
-        // Biome", `WorldGen.cs:12312`) after `wavy caves`.
+        // Biome", `WorldGen.cs:12354`) after `wavy caves`.
         // W4-d101 pass 9: `granite and marble` splits into `marble` +
-        // `granite` (vanilla `:12757` / `:12839`) — same order, same
+        // `granite` (vanilla `:12811` / `:12895`) — same order, same
         // streams, +1 row.
         // W4-d102: + `silt` (vanilla "Silt", `WorldGen.cs:13203`) after
         // `dirt to mud`; the A6-8 order is `silt` → `ores and gems` (Shinies,
-        // `:13244`) → `webs` (Webs, `:13607`) → `ash blobs` (Underworld,
-        // `:13645`) before `evil`; + `slush` (vanilla "Slush",
-        // `:14697`) between `liquids` and `dungeon`; + `mountain caves`
-        // (vanilla "Mountain Caves", `:14873`) between `constant lava
-        // layer` and `beaches`; + `gems` (vanilla "Gems", `:15050`)
+        // `:13244`) → `webs` (Webs, `:13670`) → `ash blobs` (Underworld,
+        // `:13708`) before `evil`; + `slush` (vanilla "Slush",
+        // `:14767`) between `liquids` and `dungeon`; + `mountain caves`
+        // (vanilla "Mountain Caves", `:14943`) between `constant lava
+        // layer` and `beaches`; + `gems` (vanilla "Gems", `:15120`)
         // between `gravitating sand` and `ocean caves`; + `shimmer`
-        // (vanilla "Shimmer", `:15195`) after `ocean caves` (the count
+        // (vanilla "Shimmer", `:15267`) after `ocean caves` (the count
         // bump the Shimmer landing missed); + `clean up dirt` (vanilla
-        // "Clean Up Dirt", `:15246`) after `shimmer`; + `dirt rock wall
-        // runner` (vanilla "Dirt Rock Wall Runner", `:15461`) after
+        // "Clean Up Dirt", `:15321`) after `shimmer`; + `dirt rock wall
+        // runner` (vanilla "Dirt Rock Wall Runner", `:15547`) after
         // `pyramids`; + `wood tree walls` (vanilla "Wood Tree Walls",
-        // `:15717`) after `living trees`.
+        // `:15717` in the 1.4.5.8 numbering) after `living trees`.
         assert_eq!(names.len(), 120);
         let mut sorted = names.clone();
         sorted.sort_unstable();
@@ -10532,8 +10832,6 @@ mod tests {
                 "dunes",
                 "ocean sand",
                 "sand patches",
-                "full desert",
-                "mushroom patches",
                 "cave fields",
                 "mount caves",
                 "dirt wall backgrounds",
@@ -10549,6 +10847,8 @@ mod tests {
                 "micro grass",
                 "jungle",
                 "mud caves to grass",
+                "full desert",
+                "mushroom patches",
                 "marble",
                 "granite",
                 "floating islands",
@@ -10949,7 +11249,7 @@ mod tests {
     }
 
     /// A6-2/A6-3/A6-4: the three seed-gated passes' C# guards
-    /// (`WorldGen.cs:11786`, `:11860`, `:15169`) — skyblock always closes,
+    /// (`WorldGen.cs:11822`, `:11896`, `:15241`) - skyblock always closes,
     /// and the listed micro seeds close their pass. Red-before: the port
     /// only pruned these on SKYBLOCK, so a `noSurface`/`surfaceIsDesert`/
     /// `roundLandmasses` world still ran them.
@@ -13077,7 +13377,7 @@ mod tests {
         let mut a = World::new("m".into(), 400, 400);
         let mut shared = Rng::from_seed(7);
         micro_surface::surface_is_desert(&mut a, &mut shared, 100.0, micro, 1);
-        biomes::pass_mushroom(&mut a, &spans, 150.0, 100.0, None, &mut shared);
+        biomes::pass_mushroom(&mut a, &spans, 150.0, 100.0, 0.0, 0.0, None, &mut shared);
         // The step under test.
         let mut b = World::new("m".into(), 400, 400);
         let mut gv = GenVars::default();
@@ -13458,7 +13758,7 @@ mod tests {
 
     /// c3357 (`a19-151`): `advance()`'s skip loop uses the same three-gate
     /// predicate as `total_weight`/`apply_step` — the classic `Jungle` pass
-    /// is never registered on a skyblock world (`WorldGen.cs:12464-12467`),
+    /// is never registered on a skyblock world (`WorldGen.cs:12506-12509`),
     /// so the runner folds it into one advance instead of spending an empty
     /// `Running` step on it. A body-gated pass (Enabled in C#) still costs
     /// exactly one advance.

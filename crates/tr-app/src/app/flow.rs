@@ -1860,26 +1860,27 @@ impl FrontScreenBehaviours for FrontScreen {
                             }
                             Nav::None
                         }
-                        // `Click_RandomizePlayer` (`:1545-1657`): the whole
+                        // `Click_RandomizePlayer` (`:1567-1678`): the whole
                         // random draft, `Main.rand`-driven.
                         ui::char_creation::Click::RandomizePlayer => {
                             // `Click_RandomizePlayer` runs on the front end —
                             // outside every world swap: the bare-`Main.rand`
                             // stand-in (`app/rng.rs`'s `global`). The first 12
-                            // rides `click_cue` (`:1547`).
+                            // rides `click_cue` (`:1569`).
                             ui::char_creation::randomize_player(
                                 app.rngs.global(),
                                 &mut state.draft,
                                 &mut state.hair_picked,
                             );
-                            // The tail (`:1653-1656`): the armour reset, then
-                            // `Click_CharClothStyle` (`:1654` -> `:1288`)
-                            // plays a second 12 and runs `UpdateSelectedGender`;
-                            // then `:1655` runs it again (the per-frame preview
+                            // The tail (`:1675-1678`): the armour reset, then
+                            // `Click_CharClothStyle` (`:1676` -> `:1304-1318`)
+                            // plays a second 12 (`:1315`) and runs
+                            // `UpdateSelectedGender`; then `:1677` runs it
+                            // again (the per-frame preview
                             // latch folds the two requests into one play).
                             state.male_armor = [0; 3];
                             state.female_armor = [0; 3];
-                            app.audio.play_menu("Menu_Tick"); // `:1288`
+                            app.audio.play_menu("Menu_Tick"); // `:1315`
                             let _ = ui::char_creation::randomize_player_voice_tail(state);
                             voice_preview = ui::char_creation::play_voice_preview(state);
                             Nav::None
@@ -2336,7 +2337,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     // The desktop pair's handler checks the validation first
                     // (`:358-365`); the small pair's `InternalSubmit` re-checks
                     // too (`:970-978`) — the invalid click is dead either way.
-                    // The chest context is always valid (`:615-626`'s
+                    // The chest context is always valid (`:692-703`'s
                     // `_editingChest` gate).
                     ui::keyboard::Click::Submit => {
                         if ui::keyboard::text_valid_for(
@@ -7349,7 +7350,6 @@ pub(crate) mod front_flow_tests {
             reroll_dryad_text: 0,
             npc_assets: NpcAssets::default(),
             npc_timer: 0.0,
-            npc_no_spawn_cycle: false,
             next_worm_id: 1,
             next_npc_uid: 1,
             plant_boss_uid: 0,
@@ -7407,7 +7407,6 @@ pub(crate) mod front_flow_tests {
             selected: 0,
             selection: crate::hotbar::SelectionState::new(),
             block_mouse: false,
-            pending_mass_wire_ops: Vec::new(),
             // `Main.hotbarScale` (`Main.cs:1782`): slot 0 = 1.0, the rest 0.75.
             hotbar_scales: {
                 let mut s = [0.75; HOTBAR];
@@ -7761,7 +7760,6 @@ pub(crate) mod front_flow_tests {
             whip_snake_refire: false,
             coins: 0,
             projectiles: crate::projectile::ProjectilePool::new(),
-            tomb_falls: Vec::new(),
             lost_coins: 0,
             lost_coin_string: String::new(),
             death_text: String::new(),
@@ -7788,7 +7786,6 @@ pub(crate) mod front_flow_tests {
             custom_currency_for_savings: crate::custom_currency::CURRENCY_NONE,
             net_te_anchors: HashMap::new(),
             net_armor_last: [0; 20],
-            net_beat: 0,
             liquid_rand,
             ug_back: crate::render::bg_styles::UgBackState {
                 style: 0,
@@ -8294,7 +8291,7 @@ pub(crate) mod front_flow_tests {
     fn world_creation_name_click_opens_the_naming_keyboard() {
         // `Click_SetName` (`UIWorldCreation.cs:693-699`): `Lang.menu[48]`,
         // empty start, `allowEmpty: true`, the 27 cap; the tail lands the
-        // trimmed name back in the draft (`OnFinishedSettingName`, `:726-731`).
+        // trimmed name back in the draft (`OnFinishedSettingName`, `:730-735`).
         let mut app = world_creation_app();
         let l = world_creation_layout(&app);
         app.mouse_pos = Vec2::new(
@@ -8310,7 +8307,7 @@ pub(crate) mod front_flow_tests {
         assert!(session.request.allow_empty);
         assert_eq!(session.request.max_length, 27);
         assert_eq!(session.tail, KeyboardTail::WorldName);
-        // The submit tail: the name lands, the creator returns (`:730`).
+        // The submit tail: the name lands, the creator returns (`:734`).
         app.keyboard_character('P');
         app.keyboard_submit();
         let Some(FrontScreen::WorldCreation(draft)) = app.front.as_ref() else {
@@ -8347,7 +8344,7 @@ pub(crate) mod front_flow_tests {
         );
         assert_eq!(session.tail, KeyboardTail::WorldSeed);
         // The submit tail: the trimmed seed lands (`OnFinishedSettingSeed`,
-        // `:817-819`), the creator returns. W4-g24 — the plain "51" carries
+        // `:821-823`), the creator returns. W4-g24 — the plain "51" carries
         // no micro seed, so no tracked MenuAccept lands (the classic-option
         // 24 of `:838` is a UIWorldCreation site outside this wave).
         app.keyboard_character('5');
@@ -8379,10 +8376,10 @@ pub(crate) mod front_flow_tests {
 
     /// W4-g24 — `OnFinishedSettingSeed`'s secret-seed cue
     /// (`UIWorldCreation.cs:824`/`:845` → `WorldGen.SecretSeed.Enable`,
-    /// `WorldGen.cs:537-540`): a seed text carrying a micro seed plays the
+    /// `WorldGen.cs:510-525`): a seed text carrying a micro seed plays the
     /// tracked `MenuAccept` ONCE per submit (`TryApplyingCopiedSeed`'s loop
     /// flips `playSound` false after the first Enable,
-    /// `WorldFileData.cs:268-272`); a plain seed plays nothing.
+    /// `WorldFileData.cs:271-275`); a plain seed plays nothing.
     #[test]
     fn w4_g24_the_seed_submit_plays_menu_accept_once_for_a_micro_seed() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -8421,7 +8418,7 @@ pub(crate) mod front_flow_tests {
             "both parsed micro seeds enabled"
         );
         // The state change re-arms the 200 ms click lockout (`UserInterface.
-        // cs:203-204`), so the next open waits it out.
+        // cs:207-208`), so the next open waits it out.
         frames(&mut app, 13);
         // A plain seed submit: the arm's gate is false — no tracked call.
         let count_before = app.audio.tracked_count_for(&style);
@@ -8448,7 +8445,7 @@ pub(crate) mod front_flow_tests {
     /// The arm is exclusive with the micro-seed MenuAccept: a joined
     /// micro-seed text plays ONE tracked MenuAccept and NO Chat; a plain
     /// numeric text plays neither (the `InternalSubmit` 10 is the
-    /// keyboard's own, `UIVirtualKeyboard.cs:975`, present on every submit).
+    /// keyboard's own, `UIVirtualKeyboard.cs:1079`, present on every submit).
     #[test]
     fn w4_g24_the_classic_option_seed_plays_the_chat_cue() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -8921,7 +8918,7 @@ pub(crate) mod front_flow_tests {
         // `this._data` rides the session — the submit writes card 0.
         assert_eq!(session.rename_index, Some(0));
         assert_eq!(session.tail, KeyboardTail::Rename);
-        // The state seeds from the request (`UIVirtualKeyboard.cs:429-433`) —
+        // The state seeds from the request (`UIVirtualKeyboard.cs:457-461`) —
         // a non-empty start stays Default.
         assert_eq!(session.state.text, "Bob");
         assert_eq!(session.state.key_state, ui::keyboard::KeyState::Default);
@@ -8975,7 +8972,7 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn keyboard_enter_gates_on_the_validation() {
-        // `:763-766`: `Main.inputTextEnter && CanSubmit` — an empty text with
+        // `:840-843`: `Main.inputTextEnter && CanSubmit` — an empty text with
         // `allowEmpty: false` keeps the keyboard up; typing fixes it.
         let request = ui::keyboard::Request {
             label: ui::keyboard::enter_character_name(),
@@ -8996,7 +8993,7 @@ pub(crate) mod front_flow_tests {
             vec![],
             vec![],
         );
-        // The empty start seeds Shift (`:430-433`).
+        // The empty start seeds Shift (`:458-461`).
         let Some(FrontScreen::Keyboard(session)) = app.front.as_ref() else {
             panic!("the keyboard is live");
         };
@@ -9006,7 +9003,8 @@ pub(crate) mod front_flow_tests {
             matches!(app.front, Some(FrontScreen::Keyboard(_))),
             "the invalid Enter is dead"
         );
-        // The physical path never unlatches the seeded Shift (`:778-788`).
+        // The physical path never unlatches the seeded Shift (`:855-865`);
+        // only the static `Write` (`:1101-1104`) does.
         app.keyboard_character('N');
         let Some(FrontScreen::Keyboard(session)) = app.front.as_ref() else {
             panic!("the keyboard stays live");
@@ -9049,8 +9047,8 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn the_chest_keyboards_save_click_submits_the_empty_text() {
-        // `:358-365`'s gate with the ctx-2 `TextIsValidForSubmit`
-        // (`:615-626` — `_editingChest` lifts the empty rule): the empty
+        // `:834-840`'s gate with the ctx-2 `TextIsValidForSubmit`
+        // (`:692-703` — `_editingChest` lifts the empty rule): the empty
         // session text submits, and the `ChestUI.RenameChestSubmit` +
         // `Close(quiet: true)` tail (`IngameFancyUI.cs:148-156`) closes into
         // gameplay even on the chest<0 no-op (`ChestUI.cs:844-848`).
@@ -9196,7 +9194,7 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn dirty_creation_back_parks_the_mode_40_round_trip() {
-        // `GoBack`'s dirty branch (`:1213-1217`): the exact screen parks in
+        // `GoBack`'s dirty branch (`UICharacterCreation.cs:1240-1243`): the exact screen parks in
         // `front_backup` (`BackupConfirmationState`) and menuMode 40 opens —
         // the header carries the draft's name (`:49441-49445`).
         let mut app = creation_app(true);
@@ -9589,9 +9587,11 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn world_new_reads_the_selected_cards_difficulty() {
-        // `UIWorldSelect.cs:179` / `UIWorldCreation.cs:319-322`: the world
-        // creator's default difficulty is `Main.ActivePlayerFileData`'s — the
-        // card `CharPlay` parked, not the pre-BUG-06 session stand-in.
+        // `UIWorldCreation.SetDefaultOptions` (`UIWorldCreation.cs:314-323`):
+        // the creator's default difficulty is Creative (3) ONLY for a
+        // difficulty-3 active player; 0/1/2 leave the fresh draft at
+        // Normal/Classic (0) — the card `CharPlay` parked, not the
+        // pre-BUG-06 session stand-in.
         let mut app = flow_app(Some(FrontScreen::WorldSelect), vec![], vec![]);
         let mut card = entry("Journey", true);
         card.difficulty = 3;
@@ -9604,11 +9604,22 @@ pub(crate) mod front_flow_tests {
             0,
             "the session stand-in is no longer the source"
         );
+        for (active, expected) in [(0u8, 0u8), (1, 0), (2, 0), (3, 3)] {
+            let mut app = flow_app(Some(FrontScreen::WorldSelect), vec![], vec![]);
+            app.apply_front_flow(FrontScreen::WorldSelect, FlowClick::WorldNew(0, active));
+            let Some(FrontScreen::WorldCreation(draft)) = app.front.as_ref() else {
+                panic!("WorldNew opens the creation screen");
+            };
+            assert_eq!(
+                draft.difficulty, expected,
+                "SetDefaultOptions: active difficulty {active} -> draft {expected}"
+            );
+        }
     }
 
     // -- M3-REFORGE-1 / S1-P-i45: the reforge action
-    // (`Main.ReforgeItemInReforgeSlot`, `Main.cs:41902-41933`) + the slot
-    // transfer (`ItemSlot.Handle` ctx 5, `ItemSlot.cs:1515-1520`/`:1019-1106`) --
+    // (`Main.ReforgeItemInReforgeSlot`, `Main.cs:43000-43031`) + the slot
+    // transfer (`ItemSlot.Handle` ctx 5, `ItemSlot.cs:1493-1498`/`:991-1078`) --
 
     fn reforge_app() -> App {
         let mut app = flow_app(None, vec![], vec![]);
@@ -9666,8 +9677,8 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn the_reforge_roll_consumes_the_global_stand_in() {
-        // `Prefix(-2)` (`Main.cs:41905`) + the presentation tail
-        // (`Main.cs:41906-41932`) draw from `Main.rand` — the menu path's
+        // `Prefix(-2)` (`Main.cs:43002-43003`) + the presentation tail
+        // (`Main.cs:43004-43030`) draw from `Main.rand` — the menu path's
         // bare-`Main.rand` stand-in (`global()`, DW-4.2), never a stage
         // stream. The replay mirrors the roll THEN the tail (the sound's
         // case-2 pitch roll / the top-tier particle draws).
@@ -9716,7 +9727,7 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn the_reforge_charge_honours_the_discount_card() {
-        // `Main.cs:41587-41590`: the Discount Card's ×0.8 runs before the
+        // `Main.cs:42679-42685`: the Discount Card's ×0.8 runs before the
         // mood multiply and the /3. The 2000-value pickaxe costs 666 without
         // the card and 533 with it (2000×0.8 = 1600 → /3 = 533).
         let mut app = reforge_app();
@@ -9733,10 +9744,11 @@ pub(crate) mod front_flow_tests {
     }
 
     /// W4-g58: the reforge price reads the TALK-OPEN LATCH
-    /// (`Main.cs:41591` — `currentShoppingSettings.PriceAdjustment`), NOT
+    /// (`Main.cs:42684` — `currentShoppingSettings.PriceAdjustment`), NOT
     /// the shop-open `shop_mood` capture: the vanilla opens the menu
-    /// through the Tinkerer's chat button (`Main.cs:40022-40029`), so the
-    /// latch from `SetTalkNPC` (`Player.cs:4389`) is the live value. A
+    /// through the Tinkerer's chat button (`NPCChatText_TinkererReforge`,
+    /// `Main.cs:41090-41097`), so the latch from `SetTalkNPC`
+    /// (`Player.cs:4363-4377`) is the live value. A
     /// stale shop capture and a post-latch mood change must not move the
     /// charge.
     #[test]
@@ -9750,7 +9762,7 @@ pub(crate) mod front_flow_tests {
         tink.home = None;
         app.npcs.push(tink);
         app.player = Some(crate::player::Player::spawn(&app.world));
-        app.set_talk_npc(Some(0)); // the latch (`Player.cs:4389`)
+        app.set_talk_npc(Some(0)); // the latch (`Player.cs:4363-4377`)
         assert_eq!(app.shopping_settings.price_adjustment, 1.5);
         // The stale shop capture says 1.0 — the C# charge ignores it:
         // 2000 × 1.5 = 3000 → /3 = 1000 (not 666).
@@ -9778,7 +9790,7 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn the_reforge_hit_boxes_match_the_csharp_geometry() {
-        // `Main.cs:41673` (slot) and `:41639-41641` (button): the slot is
+        // `Main.cs:42767` (slot) and `:42733-42735` (button): the slot is
         // `[50, 50+52*0.85] x [270, 270+52*0.85]` inclusive, the button the
         // strict open interval `(105,135) x (295,325)`. Neither rides mH.
         use crate::ui::inventory::{reforge_button_hit, reforge_slot_hit};
@@ -9805,7 +9817,7 @@ pub(crate) mod front_flow_tests {
 
     /// DW-4.2: the char-creation randomize draws the bare-`Main.rand`
     /// stand-in — the front end runs outside every world swap
-    /// (`Click_RandomizePlayer`, `:1545-1657`): the global stream pays
+    /// (`Click_RandomizePlayer`, `:1567-1678`): the global stream pays
     /// exactly the replay's draws and no stage stream moves.
     #[test]
     fn test_dw_4_2_char_randomize_draws_the_global_stand_in() {
@@ -9813,10 +9825,13 @@ pub(crate) mod front_flow_tests {
             let mut app = creation_app(false);
             let (sw, sh) = app.screen_size();
             let l = ui::char_creation::layout(Vec2::new(sw, sh), 0.0);
-            // The pristine baselines: every `SwapRandom` key is seeded
-            // `_sessionRngSeed ^ key.GetHashCode()` (`Main.cs:3424`), so the
-            // untouched state is this fixture registry's own streams, not a
-            // fixed `UnifiedRandom::new(0)`.
+            // The pristine baselines. Deviation witness (a13-rng-01-1): the
+            // port seeds the global/session streams from the world seed
+            // (deterministic), while C# seeds `Main.rand` from
+            // `DateTime.Now.Ticks` (`Main.cs:6744-6747`) and each `SwapRandom`
+            // key from `_sessionRngSeed ^ key.GetHashCode()` (`Main.cs:3424`).
+            // So the untouched state is this fixture registry's own streams,
+            // not a fixed `UnifiedRandom::new(0)`.
             let global_before = app.rngs.global().clone();
             let before: Vec<_> = crate::app::RngKey::ALL
                 .iter()
@@ -9837,8 +9852,9 @@ pub(crate) mod front_flow_tests {
                 .collect();
             (state.draft.hair, global, global_before, before, after, hit)
         };
-        // Two runs: byte-equal drafts and stream states (the seeding is the
-        // world seed — the recorded determinism deviation).
+        // Deviation witness (a13-rng-01-1), not C# parity: two runs replay
+        // byte-equal drafts and stream states because the port seeds every
+        // stream from the world seed (C# re-seeds from the clock each session).
         let a = run(false);
         let b = run(false);
         assert_eq!(a.0, b.0, "the randomize replayed byte-equal");
@@ -9854,10 +9870,10 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn the_reforge_slot_transfer_follows_the_vanilla_split() {
-        // The ctx-5 movement gate (`ItemSlot.cs:1515-1520`) accepts only a
-        // prefixable cursor; the action-1 arms (`:1019-1106`) then swap a
-        // single item both ways (`:1020-1023`, gated on `IsNotTheSameAs`)
-        // and clone ONE from a stack into the empty slot (`:1078-1084`).
+        // The ctx-5 movement gate (`ItemSlot.cs:1493-1498`) accepts only a
+        // prefixable cursor; the action-1 arms (`:991-1078`) then swap a
+        // single item both ways (`:992-1015`, gated on `IsNotTheSameAs`)
+        // and clone ONE from a stack into the empty slot (`:1050-1055`).
         let mut app = reforge_app();
         app.mouse_item = crate::item::ItemSlot {
             kind: 4, // Iron Broadsword — prefixable, distinct from the pickaxe
@@ -9875,7 +9891,7 @@ pub(crate) mod front_flow_tests {
 
         // The clone-1 arm into the EMPTY slot. Vanilla's prefixable kinds
         // all carry maxStack 1, so a >1 prefixable cursor is unrepresentable
-        // in a real session — the arm (`:1078-1084`) reads `mouseItem.stack`
+        // in a real session — the arm (`:1050-1055`) reads `mouseItem.stack`
         // regardless, and this synthetic stack pins its logic (the gate
         // checks prefixability, not the stack size).
         let mut app = reforge_app();
@@ -9897,9 +9913,9 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn the_reforge_slot_refuses_a_non_prefixable_cursor() {
-        // `ItemSlot.cs:1515-1520`: ctx 5 → action 1 only when the cursor
+        // `ItemSlot.cs:1493-1498`: ctx 5 → action 1 only when the cursor
         // `CanHavePrefixes()` or is air; a non-prefixable cursor (action -1)
-        // refuses the move (`:928-931`). Wood (9) and Flaming Arrow (41) have
+        // refuses the move (`:899-904`). Wood (9) and Flaming Arrow (41) have
         // no rollable table, so neither enters the slot nor swaps the held
         // pickaxe out.
         let mut app = reforge_app();
@@ -9929,7 +9945,7 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn the_reforge_slot_air_cursor_takes_the_held_item_out() {
-        // `ItemSlot.cs:1044-1046`: an air cursor + a held item swaps the item
+        // `ItemSlot.cs:1016-1031`: an air cursor + a held item swaps the item
         // out to the cursor (the air cursor passes the ctx-5 gate).
         let mut app = reforge_app();
         app.mouse_item = crate::item::EMPTY_SLOT;
@@ -9940,7 +9956,7 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn closing_the_shop_returns_the_reforge_item() {
-        // `Main.cs:41574-41578`'s force-close: the slot item drops back into
+        // `Main.cs:42667-42671`'s force-close: the slot item drops back into
         // the inventory.
         let mut app = reforge_app();
         app.close_shop();
@@ -9954,7 +9970,7 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn closing_the_shop_with_a_full_inventory_spawns_the_overflow_drop() {
-        // `Player.GetOrDropItem` (`Player.cs:7193-7200`): when `GetItem`
+        // `Player.GetOrDropItem` (`Player.cs:7180-7187`): when `GetItem`
         // cannot take the item, `Item.RequestNewItem(..., item2.prefix, ...)`
         // spawns it at `base.Center` WITH the rolled prefix — the old port
         // destroyed the item instead. Fill every grid slot with a
@@ -9993,9 +10009,9 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn the_reforge_hover_scale_and_unhovered_cooldown_clear() {
-        // `Main.cs:41559-41572`: hovered → scale +0.02/frame toward 1;
+        // `Main.cs:42652-42666`: hovered → scale +0.02/frame toward 1;
         // unhovered → cooldown = 0 + scale −0.02 toward 1. The hover latch
-        // resolves from the button hit box (`:41649-41666`).
+        // resolves from the button hit box (`:42733-42760`).
         let mut app = reforge_app();
         app.reforge_cooldown = 30;
         app.reforge_scale = 0.8;
@@ -10006,7 +10022,7 @@ pub(crate) mod front_flow_tests {
         assert!(!app.mouse_reforge);
         assert_eq!(app.reforge_cooldown, 0, "the unhovered button clears it");
         assert_eq!(app.reforge_scale, 0.8);
-        assert!(app.in_reforge_menu, "the shop is open — no force-close");
+        assert!(app.in_reforge_menu, "no container or shop open — no force-close");
         // Hovered (the mouse on the button centre): the hover latch resolves
         // from the button hit box at the end of the frame
         // (`Main.cs:42735-42760`), while the scale/cooldown step reads the
@@ -10023,7 +10039,7 @@ pub(crate) mod front_flow_tests {
         assert!(app.mouse_reforge);
         assert!((app.reforge_scale - 0.82).abs() < 1e-6, "+0.02 toward 1");
         assert_eq!(app.reforge_cooldown, 30, "hovered keeps the cooldown");
-        // The scale approaches 1 without overshoot. `Main.cs:41559-41565`
+        // The scale approaches 1 without overshoot. `Main.cs:42652-42657`
         // adds +0.02 while `reforgeScale < 1f` with NO min-clamp — 0.99 +
         // 0.02f = 1.01 (f32), and the hovered arm never decreases, so the
         // value settles at 1.01 (gate V4 re-pin: the i45 witness expected a
@@ -10038,8 +10054,8 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn the_reforge_menu_force_closes_and_returns_the_item() {
-        // `Main.cs:41574-41578`: a container opening force-closes the menu
-        // and `dropItemCheck` returns the slot item (`Player.cs:5123-5127`).
+        // `Main.cs:42667-42671`: a container opening force-closes the menu
+        // and `dropItemCheck` returns the slot item (`Player.cs:5118-5122`).
         let mut app = reforge_app();
         // Open a chest (the port's container state) → the next frame closes.
         app.player = Some(crate::player::Player::spawn(&app.world));
@@ -10067,7 +10083,7 @@ pub(crate) mod front_flow_tests {
 
     // -- W4-g57: the reforge reveal wiring (PopupText spawn/update/draw) --
 
-    /// `Main.cs:41906`: the roll spawns the new-prefix popup at the player's
+    /// `Main.cs:43004`: the roll spawns the new-prefix popup at the player's
     /// centre — VISUAL only, the global stream still pays exactly the roll +
     /// tail draws (the spawn itself draws nothing, `PopupText.cs:194-412`).
     #[test]
@@ -10095,7 +10111,7 @@ pub(crate) mod front_flow_tests {
         let name = crate::lang::prefixed_item_name(1, expected);
         assert_eq!(t.name, name);
         assert_eq!(t.display_text, name, "stack 1 carries no suffix");
-        assert!(t.no_stack);
+        assert!(!t.no_stack, "ResetText leaves NoStack false (`PopupText.cs:101`)");
         assert_eq!(t.velocity, [0.0, -7.0]);
         assert_eq!(t.life_time, 60);
         // Centred on the player: the measured text's half subtracted
@@ -10128,7 +10144,7 @@ pub(crate) mod front_flow_tests {
         );
     }
 
-    /// `Main.cs:18078`: `PopupText.UpdateItemText` ticks the pool on the
+    /// `Main.cs:18358`: `PopupText.UpdateItemText` ticks the pool on the
     /// world step — one frame after the click the popup has risen (vy ×0.86)
     /// and its scale ramped +0.1 toward the target.
     #[test]
@@ -10155,7 +10171,8 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn the_inventory_close_returns_the_reforge_item() {
-        // `Main.DrawInterface_26_InterfaceLogic3` (`Main.cs:45676-45683`):
+        // `Main.DrawInterface_26_InterfaceLogic3` (`Main.cs:46896-46911`,
+        // `:46906`):
         // with the inventory closed, `InReforgeMenu = false` and the slot
         // item returns through `dropItemCheck`. The frame head runs it.
         let mut app = reforge_app();
@@ -10280,7 +10297,7 @@ pub(crate) mod front_flow_tests {
 
     /// The front-end half of the audio clock (BUG-01): with a front screen
     /// live, the per-frame `update_menu_music` decides the title track
-    /// (`Main.cs:12455-12532`'s `gameMenu` arm), so `cur_music` leaves 0
+    /// (`Main.cs:12719-12796`'s `gameMenu` arm), so `cur_music` leaves 0
     /// before any world is entered.
     #[test]
     fn the_front_screen_ticks_the_menu_music() {
@@ -10304,7 +10321,7 @@ pub(crate) mod front_flow_tests {
     /// The creation screens do NOT feed the menu ladder: `WorldGen.Reset`
     /// writes the seed statics when GENERATION starts (`WorldGen.cs:11115-
     /// 11138`), so the menu arm sees the previous/default values and plays
-    /// the plain title (`Main.cs:12465-12497`). The seed theme starts on
+    /// the plain title (`Main.cs:12762-12784`). The seed theme starts on
     /// `UIWorldLoad`, where the running job holds the resolved flags (see
     /// `App::update_menu_music`).
     #[test]

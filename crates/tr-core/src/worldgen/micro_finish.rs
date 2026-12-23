@@ -172,8 +172,8 @@ fn in_world(world: &World, x: i32, y: i32, pad: i32) -> bool {
 /// `WorldGen.SolidTile3(int i, int j)` (`WorldGen.cs:71226-71246`): the
 /// `(i, j)` overload's `InWorld(i, j, 1)` gate plus `SolidTile3(Tile)`'s
 /// `nactive()` — active AND not actuated-off (`Tile.cs:240-246`). The shared
-/// `micro_surface::solid_tile3` tests only `active()`; these two conjuncts
-/// ride this file's call sites (c3286).
+/// `micro_surface::solid_tile3` carries both conjuncts since c30828/c30829;
+/// this wrapper stays as the file-local alias (c3286).
 fn solid_tile3_world(world: &World, x: i32, y: i32) -> bool {
     in_world(world, x, y, 1)
         && world.tile(x, y).is_some_and(|t| !t.inactive())
@@ -851,7 +851,15 @@ fn place_moss_184(world: &mut World, x: i32, y: i32, style: i32, rng: &mut super
             t.frame_x = (style * 18) as i16;
             t.frame_y = frame_y;
         }
+        // `:60308`/`:60316` — `SquareTileFrame(i, j)` right after each arm's
+        // write (the 3x3 `TileFrame` walk, case 184 at `:86660-86724`).
+        super::biome_detail::gem_square_frame(world, x, y, rng);
         placed = true;
+    }
+    // `:60852-60858` — `PlaceTile`'s tail: an active result runs
+    // `SquareTileFrame(i, j)` once more.
+    if active_at(world, x, y) {
+        super::biome_detail::gem_square_frame(world, x, y, rng);
     }
     placed
 }
@@ -1332,6 +1340,15 @@ mod tests {
         w.set_invisible_block(10, 10, true);
 
         let mut rng = crate::worldgen::noise::Rng(3);
+        // genRand ledger: the arm's `frameY = Next(3) * 18`, then the arm's
+        // `SquareTileFrame` and `PlaceTile`'s tail `SquareTileFrame`, each
+        // running `TileFrameImportant` case 184's unconditional `Next(3)`
+        // (`:86686`) on the just-placed centre (the 179 neighbour draws
+        // nothing in `TileFrame`).
+        let mut probe = crate::worldgen::noise::Rng(3);
+        let expected_frame_y = (probe.next_max(3) * 18) as i16;
+        let _ = probe.next_max(3); // arm SquareTileFrame case 184
+        let _ = probe.next_max(3); // tail SquareTileFrame case 184
         assert!(place_moss_184(&mut w, 10, 10, 10, &mut rng));
         let got = *w.tile(10, 10).unwrap();
         assert!(got.active() && got.kind == 184, "moss lands");
@@ -1340,7 +1357,19 @@ mod tests {
         assert!(!w.invisible_block(10, 10), "clear: Echo coating off");
         assert_eq!(got.slope(), 0, "clear: slope 0");
         assert_eq!(got.flags & FLAG_HALF_BRICK, 0, "clear: half-brick off");
-        assert_eq!(got.frame_x, 180, "style 10 * 18");
+        assert_eq!(
+            got.frame_x, 0,
+            "case 184: frameX = 22 * GetTileMossColor(179) = 22 * 0"
+        );
+        assert_eq!(
+            got.frame_y, expected_frame_y,
+            "frameY keeps the arm's band (0..=36) value"
+        );
+        assert_eq!(
+            rng.next(),
+            probe.next(),
+            "genRand: arm roll + two case-184 SquareTileFrame rolls"
+        );
 
         // No support: the head Clear still runs (inactive cell → type/frames 0).
         let mut w2 = World::new("moss2".into(), 40, 40);
@@ -1372,7 +1401,7 @@ mod tests {
     /// c3286 (`WorldGen.cs:71226-71246`, `Tile.cs:240-246`):
     /// `WorldGen.SolidTile3(i, j)` requires `InWorld(i, j, 1)` and `nactive()`
     /// (active AND not actuated-off). The shared `micro_surface::solid_tile3`
-    /// tests only `active()`; the file-local wrapper adds both conjuncts.
+    /// carries both conjuncts since c30828/c30829; the wrapper aliases it.
     #[test]
     fn c3286_solid_tile3_world_requires_nactive_and_in_world() {
         use crate::tile::{Tile, FLAG_ACTIVE, FLAG_INACTIVE};
@@ -1391,8 +1420,8 @@ mod tests {
         };
         assert!(solid_tile3_world(&w, 10, 10), "an active solid block");
         assert!(
-            solid_tile3(&w, 11, 10),
-            "the shared helper lacks the !inactive() conjunct"
+            !solid_tile3(&w, 11, 10),
+            "the shared helper's nactive() rejects the actuated-off tile"
         );
         assert!(
             !solid_tile3_world(&w, 11, 10),
@@ -1405,14 +1434,17 @@ mod tests {
             flags: FLAG_ACTIVE,
             ..Default::default()
         };
-        assert!(solid_tile3(&w, 0, 10), "the shared helper has no border gate");
+        assert!(
+            !solid_tile3(&w, 0, 10),
+            "the shared helper's InWorld(0, 10, 1) gate refuses column 0"
+        );
         assert!(
             !solid_tile3_world(&w, 0, 10),
             "InWorld(0, 10, 1) is false, so SolidTile3(i, j) is false"
         );
     }
 
-    /// c3287 (`WorldGen.cs:2704`/`:2804`): DoRainbowStuff's
+    /// c3287 (`WorldGen.cs:2704`/`:2837`): DoRainbowStuff's
     /// `Main.tileSolid[379] = false` window makes Bubble 379 non-solid for
     /// the DiscoBall guard; the static table still reads it solid.
     #[test]

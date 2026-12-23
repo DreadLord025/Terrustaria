@@ -84,20 +84,22 @@ fn kill(p: &mut Projectile) {
     p.time_left = 0;
 }
 
-/// `AI()`'s aiStyle-6 arm (`Projectile.cs:24100-24228`) for one slot, in the
+/// `AI()`'s aiStyle-6 arm (`Projectile.cs:24304-24436`) for one slot, in the
 /// C#'s own block order. `world` is mutably reborrowed at the dispatch call
 /// site (the tile-writing carve-out); `rng` is the pass's `UpdateProjectiles`
-/// stream; `local_owner` is the pool's `Main.myPlayer`.
+/// stream; `local_owner` is the pool's `Main.myPlayer`; `net_mode` is
+/// `Main.netMode` (0 SP, 1 client, 2 host).
 pub(crate) fn step(
     p: &mut Projectile,
     world: &mut World,
     dust: &mut crate::projectile_dust::ProjDust<'_>,
     local_owner: u8,
+    net_mode: u8,
 ) {
-    // `:24102-24103` — the SuperFertilizer flag and the fertilizer pair.
+    // `:24306-24307` — the SuperFertilizer flag and the fertilizer pair.
     let flag = p.kind == SUPER_FERTILIZER;
     let flag2 = p.kind == FERTILIZER || flag;
-    // `:24104-24109` — the decay, the age counter, the 180-tick kill. The
+    // `:24308-24313` — the decay, the age counter, the 180-tick kill. The
     // C#'s `Kill()` (`:70644-70648`) sets active false / timeLeft 0 but does
     // NOT return — the burst / scan / slow-kill blocks below still run this
     // tick, so the port keeps going too (the `ai_dungeon_debris` shape).
@@ -106,54 +108,56 @@ pub(crate) fn step(
     if p.ai[0] == 180.0 {
         kill(p);
     }
-    // `:24110-24151` — the one-shot dust burst. B2-H6-1: the full
+    // `:24314-24359` — the one-shot dust burst. B2-H6-1: the full
     // `Dust.NewDust` BODIES run through `projectile_dust::style6_burst`
     // (the merge-keep-one twin the d1 note anticipated), so every dust's
     // six internals ride the same `UpdateProjectiles` stream as the C#.
     if p.ai[1] == 0.0 {
         p.ai[1] = 1.0;
-        // `:24113-24127` — the dust type / count ladder.
+        // `:24317-24331` — the dust type / count ladder.
         let mut dust_type: i32 = 10 + p.kind as i32;
         let mut count: i32 = 30;
         if p.kind == VICIOUS_POWDER {
-            dust_type = 231; // `:24115-24118`
+            dust_type = 231; // `:24319-24322`
         }
         if flag2 {
-            dust_type = 0; // `:24119-24123`
+            dust_type = 0; // `:24323-24327`
             count = 40;
         }
         if flag {
-            count = 50; // `:24124-24127`
+            count = 50; // `:24328-24331`
         }
         crate::projectile_dust::style6_burst(p, &*world, dust, dust_type, count, flag, flag2);
     }
-    // `:24152-24156` — the owner gate; the fertilizer pair overrides it to
-    // `netMode != 1` (single-player netMode 0 → true).
+    // `:24360-24364` — the owner gate; the fertilizer pair overrides it to
+    // `Main.netMode != 1` (a client skips the local scan/growth).
     let mut flag3 = p.owner == local_owner;
     if flag2 {
-        flag3 = true; // `Main.netMode != 1`, the single-player port.
+        flag3 = net_mode != 1;
     }
-    // `:24157-24223` — the owner-gated tile scan.
+    // `:24365-24431` — the owner-gated tile scan.
     if flag3 && (p.kind == PURIFICATION_POWDER || p.kind == VILE_POWDER
         || p.kind == VICIOUS_POWDER || flag2)
     {
         tile_scan(p, world, &mut *dust.rng);
     }
-    // `:24224-24227` — the fertilizer pair's slow-velocity kill.
+    // `:24432-24435` — the fertilizer pair's slow-velocity kill.
     if flag2 && p.vel.length() < 0.5 {
         kill(p);
     }
-    // `UpdatePosition` (`:20445`) — the free move (tileCollide false).
+    // `UpdatePosition` (`:20454-20467`, `position += velocity` at `:20466`)
+    // — the free move (tileCollide false).
     p.pos += p.vel;
 }
 
-/// The tile scan (`Projectile.cs:24159-24222`): the box's overlapping
+/// The tile scan (`Projectile.cs:24365-24431`): the box's overlapping
 /// cells, the per-type `WorldGen.Convert`, then the fertilizer pair's
 /// sapling growth on active CommonSapling cells. `rng` is the pass's
 /// `UpdateProjectiles` stream — the C# `WorldGen.genRand` (`:4349`
-/// `genRand => Main.rand`), which the type-11 wall roll below draws on.
+/// `genRand => Main.rand`), which the type-11 wall roll and the types 1/4
+/// tree cross-kill draw on.
 fn tile_scan(p: &mut Projectile, world: &mut World, rng: &mut dyn DropRng) {
-    // `:24159-24178` — the scan bounds, clamped to the world.
+    // `:24367-24386` — the scan bounds, clamped to the world.
     let mut x0 = (p.pos.x / 16.0) as i32 - 1;
     let mut x1 = ((p.pos.x + p.w) / 16.0) as i32 + 2;
     let mut y0 = (p.pos.y / 16.0) as i32 - 1;
@@ -165,11 +169,11 @@ fn tile_scan(p: &mut Projectile, world: &mut World, rng: &mut dyn DropRng) {
     let flag = p.kind == SUPER_FERTILIZER;
     let flag2 = p.kind == FERTILIZER || flag;
     let remix = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
-    // `:24207-24211` — the SuperFertilizer's +15 tree-height addon.
+    // `:24415-24419` — the SuperFertilizer's +15 tree-height addon.
     let addon = if flag { 15 } else { 0 };
     for tx in x0..x1 {
         for ty in y0..y1 {
-            // `:24184-24189` — the cell's 16×16 box must overlap the slot.
+            // `:24392-24397` — the cell's 16×16 box must overlap the slot.
             let cx = (tx * 16) as f32;
             let cy = (ty * 16) as f32;
             if !(p.pos.x + p.w > cx && p.pos.x < cx + 16.0
@@ -177,16 +181,16 @@ fn tile_scan(p: &mut Projectile, world: &mut World, rng: &mut dyn DropRng) {
             {
                 continue;
             }
-            // `:24190` — the active flag is captured BEFORE the conversion
+            // `:24398` — the active flag is captured BEFORE the conversion
             // (the Convert may change the tile, but the growth gate reads
             // the pre-conversion state).
             let flag4 = world.tile(tx, ty).is_some_and(|t| t.active());
-            // `:24191-24202` — the per-type conversion (size 1). The
+            // `:24399-24410` — the per-type conversion (size 1). The
             // fertilizer pair matches none of the three, so it converts
-            // nothing — only grows. Type 11 carries the only draw of the
-            // walk (the wall 69/70/81 surface roll, `WorldGen.cs:56337`), so
-            // it takes the genRand view of the pass stream; types 1/4 draw
-            // nothing and stay on the streamless wrapper.
+            // nothing — only grows. All three ladders take the genRand view
+            // of the pass stream: type 11's wall 69/70/81 surface roll
+            // (`WorldGen.cs:56337`), and types 1/4's tree cross-kill /
+            // `KillTile` draws (`WorldGen.cs:55356+`, `:55532`-`:55599`).
             match p.kind {
                 PURIFICATION_POWDER => tr_core::spread::convert_sized_rng(
                     world,
@@ -196,11 +200,25 @@ fn tile_scan(p: &mut Projectile, world: &mut World, rng: &mut dyn DropRng) {
                     1,
                     rng.as_unified_random(),
                 ),
-                VILE_POWDER => tr_core::spread::convert_sized(world, tx, ty, 1, 1),
-                VICIOUS_POWDER => tr_core::spread::convert_sized(world, tx, ty, 4, 1),
+                VILE_POWDER => tr_core::spread::convert_sized_rng(
+                    world,
+                    tx,
+                    ty,
+                    1,
+                    1,
+                    rng.as_unified_random(),
+                ),
+                VICIOUS_POWDER => tr_core::spread::convert_sized_rng(
+                    world,
+                    tx,
+                    ty,
+                    4,
+                    1,
+                    rng.as_unified_random(),
+                ),
                 _ => {}
             }
-            // `:24203-24206` — only the fertilizer pair on an active cell
+            // `:24411-24414` — only the fertilizer pair on an active cell
             // grows (`!(flag4 & flag2)` continues).
             if !(flag4 && flag2) {
                 continue;
@@ -213,7 +231,7 @@ fn tile_scan(p: &mut Projectile, world: &mut World, rng: &mut dyn DropRng) {
             // `WorldGen.cs:4349`) and applies the tree writes immediately; the
             // old `wants_sapling_grow` deferral to `UpdateWorldGen` is gone.
             let is_sapling = world.tile(tx, ty).is_some_and(|t| {
-                // `TileID.Sets.CommonSapling` (`TileID.cs:493`) — the
+                // `TileID.Sets.CommonSapling` (`TileID.cs:173`) — the
                 // generated set's `has` carries its own TILE_COUNT bound.
                 tr_core::tiledata::SET_COMMON_SAPLING.has(t.kind)
             });
@@ -297,6 +315,16 @@ mod tests {
         w: &mut World,
         rng: &mut dyn DropRng,
     ) -> tr_core::particles::DustPool {
+        run_net(p, w, rng, 0)
+    }
+
+    /// [`run`] with an explicit `Main.netMode` (0 SP, 1 client, 2 host).
+    fn run_net(
+        p: &mut Projectile,
+        w: &mut World,
+        rng: &mut dyn DropRng,
+        net_mode: u8,
+    ) -> tr_core::particles::DustPool {
         let mut dust = tr_core::particles::DustPool::new();
         let c = dust_ctx(w);
         {
@@ -305,7 +333,7 @@ mod tests {
                 ctx: &c,
                 rng,
             };
-            step(p, w, &mut d, 0);
+            step(p, w, &mut d, 0, net_mode);
         }
         dust
     }
@@ -648,5 +676,24 @@ mod tests {
             .collect();
         assert_eq!(typed.len(), 50);
         assert!(typed.iter().all(|&t| t == 309), "pick 0 → 309");
+    }
+
+    /// c18491 witness — `Projectile.cs:24360-24364`: the fertilizer pair's
+    /// `flag3 = Main.netMode != 1`, so a client (netMode 1) skips the tile
+    /// scan / sapling growth, while the single-player host runs it.
+    #[test]
+    fn c18491_fertilizer_client_skips_the_scan_and_growth() {
+        let grow_client = |net_mode: u8| {
+            let mut w = world();
+            growable(&mut w);
+            let mut p = proj(FERTILIZER);
+            p.pos = Vec2::new(100.0 * 16.0, 48.0 * 16.0);
+            p.ai[1] = 1.0; // past the one-shot burst
+            let mut rng = UnifiedRandom::new(77);
+            run_net(&mut p, &mut w, &mut rng, net_mode);
+            w.tile(101, 49).unwrap().kind
+        };
+        assert_eq!(grow_client(1), 20, "client: the sapling is untouched");
+        assert_eq!(grow_client(0), 5, "single-player: the sapling grows");
     }
 }

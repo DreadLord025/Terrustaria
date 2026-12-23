@@ -1,8 +1,8 @@
 //! The pumpkin-growth family of the world-growth ticks (S1-K-3e split out of
 //! `growth.rs`; behaviour frozen - verbatim move). M5-SEED-2's
 //! `halloweenGen` / `endlessHalloween` pumpkins: `WorldGen.PlacePumpkin`
-//! (`:52438-52488`), `WorldGen.GrowPumpkin` (`:52490-52552`) and the
-//! `GrassPlantsEvilPlantsAndPumpkinsOnSurface` holiday arm (`:20067-20086`).
+//! (`:52977-53027`), `WorldGen.GrowPumpkin` (`:53029-53094`) and the
+//! `GrassPlantsEvilPlantsAndPumpkinsOnSurface` holiday arm (`:20231-20248`).
 //! The public seams stay re-exported from `growth`.
 
 use crate::tile::FLAG_ACTIVE;
@@ -11,19 +11,19 @@ use crate::world::World;
 
 // --- M5-SEED-2: the `halloweenGen` / `endlessHalloween` pumpkins ------------
 
-/// `WorldGen.PlacePumpkin` (`WorldGen.cs:52438-52488`): the 2x2 pumpkin
+/// `WorldGen.PlacePumpkin` (`WorldGen.cs:52977-53027`): the 2x2 pumpkin
 /// (tile 254) at `(x-1..x, superY-1..superY)`, the style row
 /// `genRand.Next(6) * 36` in `frameY` and the 0/18 columns in `frameX`.
 ///
-/// The style roll is drawn BEFORE the bounds guard (`:52440-52445`), so an
+/// The style roll is drawn BEFORE the bounds guard (`:52980-52984`), so an
 /// out-of-bounds call still spends it. The 2x2 must be clear (any active tile
 /// except the 3/73/113/110 set — and 185 while its `frameY == 0` — blocks, as
 /// does any liquid) and stand on solid grass/mushroom
 /// ([`crate::edit::solid_tile`], types 2/109).
 pub fn place_pumpkin(world: &mut World, x: i32, super_y: i32, rng: &mut UnifiedRandom) {
-    // `:52440-52441`: `ushort type = 254; int num = WorldGen.genRand.Next(6) * 36;`
+    // `:52979-52980`: `ushort type = 254; int num = WorldGen.genRand.Next(6) * 36;`
     let num = rng.next_max(6) * 36;
-    // `:52442-52445`: the bounds guard — after the roll.
+    // `:52981-52984`: the bounds guard — after the roll.
     if x < 5
         || x > world.width as i32 - 5
         || super_y < 5
@@ -46,7 +46,7 @@ pub fn place_pumpkin(world: &mut World, x: i32, super_y: i32, rng: &mut UnifiedR
                 }
             }
         }
-        // `:52464-52467`: the ground under BOTH columns.
+        // `:53003-53006`: the ground under BOTH columns.
         let ground = world.tile(i, super_y + 1).map(|t| t.kind);
         if !crate::edit::solid_tile(world, i, super_y + 1)
             || !matches!(ground, Some(2 | 109))
@@ -57,7 +57,7 @@ pub fn place_pumpkin(world: &mut World, x: i32, super_y: i32, rng: &mut UnifiedR
     if !flag {
         return;
     }
-    // `:52471-52486` — the write: the two columns (`frameX` 0 / 18) over the
+    // `:53010-53025` — the write: the two columns (`frameX` 0 / 18) over the
     // two rows (`frameY` = the style row, `+18` on the bottom half), anchored
     // at `(x-1, superY-1)`.
     for (dx, dy, frame_x, frame_y) in [
@@ -74,7 +74,7 @@ pub fn place_pumpkin(world: &mut World, x: i32, super_y: i32, rng: &mut UnifiedR
     }
 }
 
-/// `WorldGen.GrowPumpkin` (`WorldGen.cs:52490-52552`): widen the pumpkin the
+/// `WorldGen.GrowPumpkin` (`WorldGen.cs:53029-53094`): widen the pumpkin the
 /// tile `(i, j)` belongs to by one 2-tile patch — every one of its 4 tiles
 /// shifts `frameX += 36`, so the object moves one style column right in the
 /// tilesheet. Only the leftmost 2x2 patch of a ≤4-patch pumpkin grows: the
@@ -82,14 +82,14 @@ pub fn place_pumpkin(world: &mut World, x: i32, super_y: i32, rng: &mut UnifiedR
 /// (k - num3) * 18 + num4 * 36`) standing on solid grass (types 2/477/492/109),
 /// and a pumpkin already 4 patches wide returns.
 ///
-/// `destroyObject` (`:52492-52495`) gates the KillTile-driven call, which the
+/// `destroyObject` (`:53031-53034`) gates the KillTile-driven call, which the
 /// port never routes here (the worldgen sweep is its only caller), so the port
 /// omits the flag.
 pub fn grow_pumpkin(world: &mut World, i: i32, j: i32) {
     let Some(t) = world.tile(i, j) else {
         return;
     };
-    // `:52497-52502`: the patch's top row — `num2` (the tile's `frameY / 18`
+    // `:53035-53041`: the patch's top row — `num2` (the tile's `frameY / 18`
     // folded down to 0/1 by the `-2` walk) is subtracted from `j`, so both a
     // top-row and a bottom-row tile resolve to the pumpkin's top row.
     let mut num2 = (t.frame_y / 18) as i32;
@@ -97,7 +97,7 @@ pub fn grow_pumpkin(world: &mut World, i: i32, j: i32) {
         num2 -= 2;
     }
     let num = j - num2;
-    // `:52503-52510`: the same fold across the columns gives the left edge
+    // `:53042-53050`: the same fold across the columns gives the left edge
     // and the patch index (each patch is 36 px = 2 tiles wide).
     let mut num3 = (t.frame_x / 18) as i32;
     let mut num4 = 0i32;
@@ -107,16 +107,16 @@ pub fn grow_pumpkin(world: &mut World, i: i32, j: i32) {
     }
     let num3 = i - num3;
     let num5 = num4 * 36;
-    // `:52512-52515`: the four-patch cap.
+    // `:53051-53054`: the four-patch cap.
     if num4 >= 4 {
         return;
     }
-    // `:52516-52533`: the 2x2 must be this patch of the pumpkin and the row
+    // `:53055-53072`: the 2x2 must be this patch of the pumpkin and the row
     // below it must be solid soil.
     let mut flag = false;
     for k in num3..(num3 + 2) {
         for l in num..(num + 2) {
-            // `:52524`: the cell must be this patch of the pumpkin — the
+            // `:53063`: the cell must be this patch of the pumpkin — the
             // `frameX` the patch index predicts (`num5` = 36 px per patch).
             let want_x = ((k - num3) * 18 + num5) as i16;
             let matches_patch = world
@@ -127,7 +127,7 @@ pub fn grow_pumpkin(world: &mut World, i: i32, j: i32) {
             }
         }
         let soil = world.tile(k, num + 2).map(|t| t.kind);
-        // `:52529`: the row below must be solid soil.
+        // `:53068`: the row below must be solid soil.
         let solid = crate::edit::solid_tile(world, k, num + 2);
         if !solid || !matches!(soil, Some(2 | 477 | 492 | 109)) {
             flag = true;
@@ -136,7 +136,7 @@ pub fn grow_pumpkin(world: &mut World, i: i32, j: i32) {
     if flag {
         return;
     }
-    // `:52534-52550`: the widen.
+    // `:53075-53089`: the widen.
     for m in num3..(num3 + 2) {
         for n in num..(num + 2) {
             if let Some(t) = world.tile_mut(m, n) {
@@ -149,7 +149,7 @@ pub fn grow_pumpkin(world: &mut World, i: i32, j: i32) {
 }
 
 /// `GrassPlantsEvilPlantsAndPumpkinsOnSurface`'s holiday arm
-/// (`WorldGen.cs:20067-20086`): the `SecretSeed.halloweenGen.Enabled ||
+/// (`WorldGen.cs:20231-20248`): the `SecretSeed.halloweenGen.Enabled ||
 /// SecretSeed.endlessHalloween.Enabled` sweep over the surface grass
 /// (`Main.tile[i, j].type == 2`, `j` from 50 while `j < Main.worldSurface`,
 /// `i` from 40 to `maxTilesX - 40`). Each active grass cell rolls
@@ -165,9 +165,9 @@ pub fn grow_pumpkin(world: &mut World, i: i32, j: i32) {
 /// flower half draws regardless. `rng` is the pass's `genRand` stream (the C#
 /// global `WorldGen.genRand`).
 pub fn halloween_pumpkins(world: &mut World, rng: &mut UnifiedRandom) {
-    // `:20069`: `halloweenGen || endlessHalloween` (the two micro seeds share
+    // `:20233`: `halloweenGen || endlessHalloween` (the two micro seeds share
     // the arm — `endlessHalloween` also sets `Main.forceHalloweenForever`,
-    // `WorldGen.cs:572-574`).
+    // `WorldGen.cs:554-557`).
     if !(world
         .micro_seeds
         .contains(crate::seeds::MicroSeedFlags::HALLOWEEN_GEN)
@@ -179,16 +179,16 @@ pub fn halloween_pumpkins(world: &mut World, rng: &mut UnifiedRandom) {
     }
     let world_surface = world.world_surface;
     for i in 40..(world.width as i32 - 40) {
-        // `:20075`: `for (int j = 50; (double)j < Main.worldSurface; j++)`.
+        // `:20235`: `for (int j = 50; (double)j < Main.worldSurface; j++)`.
         let mut j = 50;
         while (j as f64) < world_surface {
-            // `:20076-20077`: the active grass gate, then the 1-in-15 roll.
+            // `:20237`: the active grass gate, then the 1-in-15 roll.
             if world
                 .tile(i, j)
                 .is_some_and(|t| t.active() && t.kind == 2)
                 && rng.next_max(15) == 0
             {
-                // `:20078-20082`: the pumpkin plus `Next(5)` growth patches.
+                // `:20239-20244`: the pumpkin plus `Next(5)` growth patches.
                 place_pumpkin(world, i, j - 1, rng);
                 let num = rng.next_max(5);
                 for _ in 0..num {
@@ -205,7 +205,7 @@ mod tests {
     use super::*;
     use crate::tile::Tile;
     use crate::seeds::MicroSeedFlags;
-    /// A grass world for the pumpkin sweep (`WorldGen.cs:20067-20086`): one
+    /// A grass world for the pumpkin sweep (`WorldGen.cs:20226-20248`): one
     /// grass row (type 2, solid) at y 55 with air above it and
     /// `world_surface = 60`, so the sweep's `j in 50..worldSurface` band
     /// covers the row.
@@ -224,11 +224,11 @@ mod tests {
     }
 
     // M5-SEED-2: `halloweenGen` / `endlessHalloween`
-    // (`WorldGen.cs:20069-20084`) — the surface pumpkin sweep and its two
-    // helpers (`PlacePumpkin` `:52438-52488`, `GrowPumpkin` `:52490-52552`).
+    // (`WorldGen.cs:20231-20246`) — the surface pumpkin sweep and its two
+    // helpers (`PlacePumpkin` `:52977-53027`, `GrowPumpkin` `:53029-53094`).
     #[test]
     fn place_pumpkin_lays_the_two_by_two_over_the_grass_row() {
-        // `WorldGen.cs:52471-52486`: the 2x2 of tile 254 at
+        // `WorldGen.cs:53010-53025`: the 2x2 of tile 254 at
         // `(x-1..x, superY-1..superY)`, `frameX` 0/18 across the columns and
         // `frameY` = the `Next(6) * 36` style row (+18 on the bottom half).
         let mut w = pumpkin_world();
@@ -253,7 +253,7 @@ mod tests {
         assert_eq!(bot_right.frame_y, top.frame_y + 18);
         assert!(top.frame_y < 216, "six style rows: 0..180");
         // The roll is drawn even when the placement is refused (the C# draws
-        // `Next(6)` before its bounds guard, `:52441-52445`).
+        // `Next(6)` before its bounds guard, `:52981-52984`).
         let mut r1 = UnifiedRandom::new(9);
         place_pumpkin(&mut w, 1, 2, &mut r1); // out of bounds: the guard fires
         // The draw-count observable: a twin stream that drew exactly the one
@@ -265,9 +265,9 @@ mod tests {
 
     #[test]
     fn grow_pumpkin_widens_one_patch_and_caps_at_four() {
-        // `WorldGen.cs:52534-52550`: each accepted call shifts the pumpkin's
+        // `WorldGen.cs:53075-53089`: each accepted call shifts the pumpkin's
         // four tiles `frameX += 36` (one 2-tile patch right in the tilesheet),
-        // and `:52512-52515` refuses the fifth patch.
+        // and `:53051-53054` refuses the fifth patch.
         let mut w = pumpkin_world();
         let mut rng = UnifiedRandom::new(11);
         place_pumpkin(&mut w, 60, 54, &mut rng);
@@ -289,7 +289,7 @@ mod tests {
         grow_pumpkin(&mut w, 60, 54);
         assert_eq!(w.tile(59, 53).unwrap().frame_x, 144, "the cap: no fifth");
         // The soil gate: dig the row out from under the pumpkin and the widen
-        // refuses (`:52529`).
+        // refuses (`:53068`).
         let mut w = pumpkin_world();
         let mut rng = UnifiedRandom::new(11);
         place_pumpkin(&mut w, 60, 54, &mut rng);
@@ -312,7 +312,7 @@ mod tests {
         // seed-5 stream — the holiday arm spent no draw.
         assert_eq!(rng, UnifiedRandom::new(5), "the holiday arm spends no draw");
         assert!(classic.tiles.iter().all(|t| t.kind != 254), "no pumpkins");
-        // The two seeds share the arm (`:20069`).
+        // The two seeds share the arm (`:20233`).
         for bit in [
             MicroSeedFlags::HALLOWEEN_GEN,
             MicroSeedFlags::ENDLESS_HALLOWEEN,
@@ -331,7 +331,7 @@ mod tests {
                         if t.kind == 254 {
                             // The top row's `frameY / 18` is even (0/2/4/…),
                             // the bottom row's odd (1/3/5/…) — the fold
-                            // `GrowPumpkin` runs (`:52499-52502`).
+                            // `GrowPumpkin` runs (`:53038-53041`).
                             let soil_row = if (t.frame_y / 18) % 2 == 0 { y + 2 } else { y + 1 };
                             assert!(
                                 w.tile(x, soil_row)

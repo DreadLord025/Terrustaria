@@ -14435,8 +14435,10 @@ mod tests {
 
     /// F465 c2324 — `NPC.cs:1965-1979`: the mud water-strider draws are
     /// gated by the wind flag (`:1294`), NOT by `zone_evil`. Same-seed
-    /// stream equality: zone_evil changes nothing; high wind skips the
-    /// `Next(1,4)`+striders draws while the returned kind is unchanged.
+    /// stream equality: zone_evil changes nothing; calm wind spawns the
+    /// 1..3 GoldWaterStrider (613) / WaterStrider (612) critters, high wind
+    /// skips `Next(1,4)`+striders and blocks the `:1983-1993` 102/58 tail
+    /// (`flag9` is already true), so the high-wind miss spawns nothing.
     #[test]
     fn the_mud_water_strider_draws_ride_the_wind_gate() {
         let w = surface_water_pool(60);
@@ -14453,6 +14455,7 @@ mod tests {
             (kind, rng)
         }
         let mut differed = 0;
+        let mut striders = 0;
         for seed in 1..400u64 {
             let (k_calm, r_calm) = run(&c_calm, seed);
             let (k_evil, r_evil) = run(&c_evil, seed);
@@ -14465,14 +14468,36 @@ mod tests {
                 k_calm, k_evil,
                 "seed {seed}: zone_evil must not change the kind"
             );
-            assert_eq!(
-                k_calm, k_wind,
-                "seed {seed}: the wind gate only skips draws"
+            assert!(
+                !matches!(
+                    k_wind,
+                    Some(NpcKind::WaterStrider | NpcKind::GoldWaterStrider)
+                ),
+                "seed {seed}: high wind never spawns a water strider"
             );
+            if matches!(
+                k_calm,
+                Some(NpcKind::WaterStrider | NpcKind::GoldWaterStrider)
+            ) {
+                striders += 1;
+                assert_eq!(
+                    k_wind, None,
+                    "seed {seed}: calm spawns the striders, high wind skips them (flag9 blocks 102/58)"
+                );
+            } else {
+                assert_eq!(
+                    k_calm, k_wind,
+                    "seed {seed}: the wind gate only skips the striders"
+                );
+            }
             if r_calm != r_wind {
                 differed += 1;
             }
         }
+        assert!(
+            striders > 0,
+            "calm wind must spawn the 1..3 water striders (612/613)"
+        );
         assert!(
             differed > 20,
             "high wind must skip the strider draws (differed {differed}/399)"
@@ -14480,8 +14505,9 @@ mod tests {
     }
 
     /// F465 c2324/c2326 — `NPC.cs:2037-2058`: the tile-53 beach arm's
-    /// `Next(2) == 0 && !flag && !raining` gate reads the wind flag; with
-    /// high wind the strider branch is skipped and the Grebe (608) lands.
+    /// `Next(2) == 0 && !flag && !raining` gate reads the wind flag; calm
+    /// wind spawns the 1..3 water striders (612/613), while with high wind
+    /// the strider branch is skipped and the Grebe (608) lands.
     #[test]
     fn the_sand_critter_arm_uses_the_wind_gate() {
         let w = surface_water_pool(53);
@@ -14491,20 +14517,30 @@ mod tests {
         let c_wind = ctx(&w_wind, 100.0 * 16.0, true);
         let mut flips = 0;
         let mut grebes = 0;
+        let mut striders = 0;
         for seed in 1..3000u64 {
             let calm = outcome_at_x(&c_calm, seed, 400, 100 * 16).map(|(k, _)| k);
             let wind = outcome_at_x(&c_wind, seed, 400, 100 * 16).map(|(k, _)| k);
             if wind == Some(NpcKind::Grebe) {
                 grebes += 1;
             }
-            if calm.is_none() && wind == Some(NpcKind::Grebe) {
+            if matches!(
+                calm,
+                Some(NpcKind::WaterStrider | NpcKind::GoldWaterStrider)
+            ) {
+                striders += 1;
+                assert_eq!(
+                    wind,
+                    Some(NpcKind::Grebe),
+                    "seed {seed}: high wind skips the striders and lands the Grebe"
+                );
                 flips += 1;
-            }
-            if let Some(k) = calm {
+            } else if let Some(k) = calm {
                 assert_eq!(Some(k), wind, "seed {seed}");
             }
         }
         assert!(grebes > 0, "the tile-53 Grebe arm never fired");
+        assert!(striders > 0, "the tile-53 calm strider arm never fired");
         assert!(flips > 20, "high wind skipped the striders (flips {flips})");
     }
 }

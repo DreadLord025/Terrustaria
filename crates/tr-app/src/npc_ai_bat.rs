@@ -1,17 +1,17 @@
 //! The aiStyle-8 caster family — `NPC.AI()`'s `if (this.aiStyle == 8)` block
-//! (`NPC.cs:20817-21376`). Despite the task slug ("bat/flyer family"), the C#'s
+//! (`NPC.cs:20887-21471`). Despite the task slug ("bat/flyer family"), the C#'s
 //! aiStyle 8 is the **teleporting caster** machine — the bats (49/51/60) ride
-//! aiStyle 14 (`NPC.cs:22849`, the port's `update_cave_bat`); the style axis is
+//! aiStyle 14 (`NPC.cs:22980`, the port's `update_cave_bat`); the style axis is
 //! the C#'s dispatch key, so this module owns style 8:
 //!
-//! * type 24 Fire Imp (`SetDefaults` `NPC.cs:9078-9092`),
-//! * type 29 Goblin Sorcerer (`:15686-15699`),
-//! * type 32 Dark Caster (`:9121-9134`),
-//! * type 45 Tim (`:9322-9336`),
-//! * type 172 Rune Wizard (`:11154-11167`, W4-g5),
-//! * type 533 Desert Djinn (`:14974-14987`),
-//! * type 693 Librarian Skeleton (`:17723-17735`, W4-g5),
-//! * types 281-286 the hardmode dungeon casters (`:12640-12723`) — the
+//! * type 24 Fire Imp (`SetDefaults` `NPC.cs:9118-9132`),
+//! * type 29 Goblin Sorcerer (`:15726-15738`),
+//! * type 32 Dark Caster (`:9161-9174`),
+//! * type 45 Tim (`:9362-9375`),
+//! * type 172 Rune Wizard (`:11194-11207`, W4-g5),
+//! * type 533 Desert Djinn (`:15014-15027`),
+//! * type 693 Librarian Skeleton (`:17767-17780`, W4-g5),
+//! * types 281-286 the hardmode dungeon casters (`:12680-12763`) — the
 //!   d38 branch's claim (pushed, unmerged).
 //!
 //! The seam (S1-D-3, code-only mode): `Npc::update_caster` (`npc.rs`, the

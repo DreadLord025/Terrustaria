@@ -1506,7 +1506,7 @@ fn gem_anchor_dir(world: &World, x: i32, y: i32) -> Option<u8> {
 /// re-rolls/frames inside that band, or dies with no moss neighbour
 /// (`KillTile(i, j)`, `:86719-86722`). Other kinds draw nothing in their
 /// `TileFrame` arm.
-fn gem_square_frame(world: &mut World, cx: i32, cy: i32, rng: &mut Rng) {
+pub(crate) fn gem_square_frame(world: &mut World, cx: i32, cy: i32, rng: &mut Rng) {
     for (dx, dy) in [
         (-1, -1),
         (-1, 0),

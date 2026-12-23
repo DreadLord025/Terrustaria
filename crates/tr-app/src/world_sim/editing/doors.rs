@@ -984,6 +984,7 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         // kills drop immediately, so the refused first attempt's cleanup
         // drops (`res1.object_drops`) are kept, ahead of the retry's.
         let mut drops = std::mem::take(&mut res1.object_drops);
+        let mut cell_kills = std::mem::take(&mut res1.cell_kills);
         let (res, cue, attempt) = if res1.shifted {
             (res1, cue1, 1i32)
         } else {
@@ -1050,7 +1051,12 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             app.send_door_toggle(action, tx, ty, attempt * side_sign);
         }
         drops.extend(res.object_drops);
+        cell_kills.extend(res.cell_kills);
         spawn_shift_drops(app, &drops);
+        // c27867 — the closing row's cut/drip kills' `KillTile_DropItems`
+        // (`WorldGen.cs:52094-52100`) resolve through `cell_drops` on the
+        // same UpdatePlayers stream.
+        super::spawn_cell_kills(app, &cell_kills, Some(crate::app::RngKey::UpdatePlayers));
         app.world_key = None;
         return true;
     }

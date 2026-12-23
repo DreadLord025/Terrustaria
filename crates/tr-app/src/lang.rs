@@ -373,7 +373,7 @@ pub fn refresh_global_substitutions(app: &crate::app::App) {
 
     // Player / interaction (`Lang.cs:136-144`).
     // `Homeless`: `Main.LocalPlayer.talkNPC >= 0 && Main.npc[talkNPC].homeless`;
-    // the port models `NPC.homeless` as `home == None` (`npc.rs:16765`).
+    // the port models `NPC.homeless` as `home == None` (`npc.rs:4260-4264`).
     let homeless = app
         .talk_npc
         .and_then(|i| app.npcs.get(i))
@@ -414,11 +414,11 @@ pub fn refresh_global_substitutions(app: &crate::app::App) {
     // The input trigger tags (`Lang.cs:146-165`). The port carries no gamepad
     // profile (`PlayerInput.UsingGamepad` is always false — keyboard-only), so
     // `GenerateInputTag_ForCurrentGamemode` takes its keyboard arm
-    // (`PlayerInput.cs:1948`): `GenerateRawInputList` over the trigger's
+    // (`PlayerInput.cs:1977-1984`): `GenerateRawInputList` over the trigger's
     // single-key list. The bound rows come from the live config binds
     // (`PlayerInput.ManageVersion_1_3`, `PlayerInput.cs:819-841`); the unbound
     // triggers answer "" (`GenerateRawInputList`'s empty-list arm,
-    // `PlayerInput.cs:1980-1983`). The raw key list is captured alongside the
+    // `PlayerInput.cs:2013-2018`). The raw key list is captured alongside the
     // value so [`refresh_culture_substitutions`] can re-localize the mouse
     // keys after a language switch (AUDIT-3 c0692).
     let mut trigger_selectors: Vec<(&'static str, Vec<String>)> = Vec::new();
@@ -429,7 +429,7 @@ pub fn refresh_global_substitutions(app: &crate::app::App) {
         value
     };
     // `ItemSlot.Options.DisableQuickTrash` is the settings' `quick_trash`
-    // (`settings.rs:206-209`).
+    // (`settings.rs:418-421`).
     values.push((
         "InputTriggerUI_BuildFromInventory",
         tag("InputTriggerUI_BuildFromInventory", "QuickMount"),
@@ -440,11 +440,14 @@ pub fn refresh_global_substitutions(app: &crate::app::App) {
     // `Main.FavoriteKey.ToString()` (`Lang.cs:149`): the C# static seed is
     // `cFavoriteKey = "LeftAlt"` (`Main.cs:2189`) / `FavoriteKey =
     // Keys.LeftAlt` (`Main.cs:2245`), re-read from the `KeyFavoriteModifier`
-    // config key (`Main.cs:4382`, `:4616-4619`). The port has no
-    // `KeyFavoriteModifier` setting yet (AUDIT-3 c0693, cross-file:
-    // `settings.rs` + `app/clicks.rs` `favorite_key_held`), so the static seed
-    // stays the only reachable value.
-    values.push(("InputTriggerUI_FavoriteItem", Substitution::Text("LeftAlt".to_string())));
+    // config key (`Main.cs:4382`, `:4616-4619`; an unparseable name keeps the
+    // `Keys.LeftAlt` seed). The port stores the raw config string in
+    // `settings.favorite_key` and formats the parsed `Keys` name the same way
+    // (`input_map::parse_key`/`key_name`; AUDIT-3 c0693 / AUDIT-4 c6103, c6104).
+    let favorite_key = crate::input_map::parse_key(&app.settings.favorite_key)
+        .map(crate::input_map::key_name)
+        .unwrap_or_else(|| "LeftAlt".to_string());
+    values.push(("InputTriggerUI_FavoriteItem", Substitution::Text(favorite_key)));
     values.push(("InputTrigger_QuickEquip", tag("InputTrigger_QuickEquip", "Grapple")));
     values.push(("InputTrigger_Grapple", tag("InputTrigger_Grapple", "Grapple")));
     values.push(("InputTrigger_LockOn", tag("InputTrigger_LockOn", "LockOn")));
@@ -479,19 +482,19 @@ pub fn refresh_global_substitutions(app: &crate::app::App) {
     }
 }
 
-/// The two `NPC.GetFirstNPCNameOrNull` (`NPC.cs:7408-7418`) outcomes: a given
+/// The two `NPC.GetFirstNPCNameOrNull` (`NPC.cs:7442-7452`) outcomes: a given
 /// name (a plain string, culture-independent) or an unnamed NPC's `TypeName`
-/// (`Lang.GetNPCNameValue`, `NPC.cs:6727`), which re-resolves in the active
+/// (`Lang.GetNPCNameValue`, `NPC.cs:6758`), which re-resolves in the active
 /// culture on a language switch (AUDIT-3 c0692).
 enum FirstNpcName {
     Given(String),
     Type(i32),
 }
 
-/// `NPC.GetFirstNPCNameOrNull` (`NPC.cs:7408-7418`): the `GivenOrTypeName`
-/// (`NPC.cs:6743-6753`) of the first active NPC whose type matches `npc_type`,
+/// `NPC.GetFirstNPCNameOrNull` (`NPC.cs:7442-7452`): the `GivenOrTypeName`
+/// (`NPC.cs:6774-6784`) of the first active NPC whose type matches `npc_type`,
 /// or `None`. An unnamed NPC answers its `TypeName` =
-/// `Lang.GetNPCNameValue(netID)` (`NPC.cs:6727`), not an empty string.
+/// `Lang.GetNPCNameValue(netID)` (`NPC.cs:6758`), not an empty string.
 fn first_npc_name(app: &crate::app::App, npc_type: i32) -> Option<FirstNpcName> {
     app.npcs.iter().find_map(|n| {
         if n.hp > 0 && n.kind.net_id() == npc_type {
@@ -543,8 +546,8 @@ mod s1_l12b_tests {
     }
 
     /// `Lang.cs:102-123,139-140` — the 24 NPC producers answer
-    /// `NPC.GetFirstNPCNameOrNull` (`NPC.cs:7408-7418`): the first active NPC's
-    /// `GivenOrTypeName` (`NPC.cs:6743-6753`), unset when none exists.
+    /// `NPC.GetFirstNPCNameOrNull` (`NPC.cs:7442-7452`): the first active NPC's
+    /// `GivenOrTypeName` (`NPC.cs:6774-6784`), unset when none exists.
     #[test]
     fn npc_producers_answer_given_or_type_name() {
         let _guard = test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -553,7 +556,7 @@ mod s1_l12b_tests {
         // No Guide alive: the producer is null-equivalent (unset).
         assert_eq!(sub("Guide"), None);
         // An unnamed Guide answers its TypeName (`Lang.GetNPCNameValue(22)`,
-        // `NPC.cs:6727`).
+        // `NPC.cs:6758`).
         let mut guide = crate::npc::Npc::new(crate::npc::NpcKind::Guide, 100.0, 200.0, 1, 0.0);
         guide.given_name = String::new();
         a.npcs.push(guide);
@@ -593,17 +596,23 @@ mod s1_l12b_tests {
         assert_eq!(sub("FrostLegionDefeated"), Some(Substitution::Bool(true)));
         assert_eq!(sub("MartiansDefeated"), Some(Substitution::Bool(false)));
         assert_eq!(sub("HardMode"), Some(Substitution::Bool(true)));
-        // The two seasonal event-boss flags persist as constants
-        // (`wld/sections/flags.rs`'s downedHalloween*/downedChristmas*
-        // writes); DukeFishronDefeated reads the world flag now (S1-D-3
-        // W-9 — the stock-false world keeps the false here).
+        // Every event-boss downed flag (`Lang.cs:130,133,134`) reads its live
+        // world field; the fresh test world leaves them false (S1-D-3 W-9),
+        // so they answer false here and follow the field when it is set.
         assert_eq!(sub("DukeFishronDefeated"), Some(Substitution::Bool(false)));
         assert_eq!(sub("PumpkingDefeated"), Some(Substitution::Bool(false)));
         assert_eq!(sub("IceQueenDefeated"), Some(Substitution::Bool(false)));
+        a.world.downed_fishron = true;
+        a.world.downed_halloween_king = true;
+        a.world.downed_christmas_ice_queen = true;
+        refresh_global_substitutions(&a);
+        assert_eq!(sub("DukeFishronDefeated"), Some(Substitution::Bool(true)));
+        assert_eq!(sub("PumpkingDefeated"), Some(Substitution::Bool(true)));
+        assert_eq!(sub("IceQueenDefeated"), Some(Substitution::Bool(true)));
     }
 
     /// `Lang.cs:136` — `Homeless` = `talkNPC >= 0 && npc[talkNPC].homeless`;
-    /// the port models `homeless` as `home == None` (`npc.rs:16765`).
+    /// the port models `homeless` as `home == None` (`npc.rs:4260-4264`).
     #[test]
     fn homeless_producer_follows_the_talk_npc() {
         let _guard = test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -659,9 +668,10 @@ mod s1_l12b_tests {
     }
 
     /// `Lang.cs:146-165` — the input trigger tags read the keyboard profile
-    /// (`PlayerInput.cs:1942-1990`): bound rows answer the live bind, the mouse
-    /// triggers localize (`LocalizeKey`, `PlayerInput.cs:1951-1962`), unbound
-    /// triggers answer "" (`GenerateRawInputList`'s empty-list arm).
+    /// (`PlayerInput.cs:1977-1984`): bound rows answer the live bind, the mouse
+    /// triggers localize (`LocalizeKey`, `PlayerInput.cs:1986-1997`), unbound
+    /// triggers answer "" (`GenerateRawInputList`'s empty-list arm,
+    /// `PlayerInput.cs:2013-2018`).
     #[test]
     fn input_trigger_producers_read_the_live_binds() {
         let _guard = test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -683,7 +693,7 @@ mod s1_l12b_tests {
         assert_eq!(sub("InputTrigger_InteractWithTile"), Some(Substitution::Text("Right Click".into())));
         assert_eq!(sub("InputTrigger_InteractWithTileUI"), Some(Substitution::Text("Right Click".into())));
         assert_eq!(sub("InputTrigger_ToggleOrOpen"), Some(Substitution::Text("Right Click".into())));
-        // Unbound on the keyboard preset (`PlayerInput.cs:2053-2091`).
+        // Unbound on the keyboard preset (`PlayerInput.cs:2088-2127`).
         assert_eq!(sub("InputTrigger_LockOn"), Some(Substitution::Text(String::new())));
         assert_eq!(sub("InputTrigger_RadialQuickbar"), Some(Substitution::Text(String::new())));
         assert_eq!(sub("InputTrigger_RadialHotbar"), Some(Substitution::Text(String::new())));
@@ -694,8 +704,8 @@ mod s1_l12b_tests {
     fn trash_and_favorite_ui_producers_read_the_options() {
         let _guard = test_lock().lock().unwrap_or_else(|e| e.into_inner());
         let mut a = app();
-        // Defaults: quick trash enabled (`ItemSlot.cs:37`), left-shift trash
-        // disabled (`ItemSlot.cs:36`) -> the Control label ("Ctrl").
+        // Defaults: quick trash enabled (`ItemSlot.cs:30`), left-shift trash
+        // disabled (`ItemSlot.cs:28`) -> the Control label ("Ctrl").
         refresh_global_substitutions(&a);
         assert_eq!(sub("InputTriggerUI_TrashEnabled"), Some(Substitution::Bool(true)));
         assert_eq!(sub("InputTriggerUI_Trash"), Some(Substitution::Text("Ctrl".into())));
@@ -705,9 +715,12 @@ mod s1_l12b_tests {
         assert_eq!(sub("InputTriggerUI_TrashEnabled"), Some(Substitution::Bool(false)));
         assert_eq!(sub("InputTriggerUI_Trash"), Some(Substitution::Text("Shift".into())));
         // `Main.FavoriteKey.ToString()` = "LeftAlt" — the C# static seed
-        // (`Main.cs:2189,2245`); `KeyFavoriteModifier` (`Main.cs:4616-4619`) has
-        // no port setting yet (AUDIT-3 c0693, cross-file `settings.rs`).
+        // (`Main.cs:2189,2245`); the `KeyFavoriteModifier` config key
+        // (`Main.cs:4616-4619`) feeds `settings.favorite_key`.
         assert_eq!(sub("InputTriggerUI_FavoriteItem"), Some(Substitution::Text("LeftAlt".into())));
+        a.settings.favorite_key = "F".into();
+        refresh_global_substitutions(&a);
+        assert_eq!(sub("InputTriggerUI_FavoriteItem"), Some(Substitution::Text("F".into())));
     }
 
     /// `Lang.cs:145,166` — `WorldEvilStone` (the live world evil type,
@@ -868,7 +881,8 @@ mod s1_l12b_tests {
     /// (`LocalizedText.cs:35-45,70-78`) against the live substitution table:
     /// the shipped conditional rows gate on the refreshed flags —
     /// `BartenderChatter.Chatter_16` (`{?BloodMoon}`), `PrincessChatter.Chatter_9`
-    /// (`{?IceQueenDefeated}`, a constant-false producer) and
+    /// (`{?IceQueenDefeated}`, the live `world.downed_christmas_ice_queen` flag,
+    /// `Lang.cs:134`) and
     /// `LoadingTips_Keyboard.2` (`{?InputTriggerUI_TrashEnabled}` +
     /// `{InputTriggerUI_Trash}`).
     #[test]
@@ -879,8 +893,14 @@ mod s1_l12b_tests {
         refresh_global_substitutions(&a);
         assert!(!conditions_met("BartenderChatter.Chatter_16"));
         assert_eq!(value_if_conditions_met("BartenderChatter.Chatter_16"), None);
-        // The seasonal producer stays false (the documented deviation), so
-        // the princess's ice-queen line never passes.
+        // `IceQueenDefeated` reads the live `world.downed_christmas_ice_queen`
+        // flag (`Lang.cs:134`), so the princess's ice-queen line gates on it.
+        assert!(!conditions_met("PrincessChatter.Chatter_9"));
+        a.world.downed_christmas_ice_queen = true;
+        refresh_global_substitutions(&a);
+        assert!(conditions_met("PrincessChatter.Chatter_9"));
+        a.world.downed_christmas_ice_queen = false;
+        refresh_global_substitutions(&a);
         assert!(!conditions_met("PrincessChatter.Chatter_9"));
         // Quick trash enabled by default -> the trash tip passes and formats
         // its `{InputTriggerUI_Trash}` variable ("Ctrl").

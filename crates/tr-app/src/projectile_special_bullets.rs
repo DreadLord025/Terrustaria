@@ -29,30 +29,30 @@
 //! `:26004-26013`).
 //!
 //! Structure mirrors `AI_001`'s own order (the ai001_a/c precedent):
-//! 1. the hook group above the counter (the 242 fade `:55660-55671`),
-//! 2. the `flag3` counter switch (`:55947-56032` — every kind here EXCEPT
+//! 1. the hook group above the counter (the 242 fade `:56609-56620`),
+//! 2. the `flag3` counter switch (`:56908-57004` — every kind here EXCEPT
 //!    207 rests; 207 counts),
 //! 3. the hook group below the counter (the 207 homing block
 //!    `:57741-57851`, which CONSUMES the gravity chain — the C# else-if),
-//! 4. the rotation tail (all default `:57748-57751` — no kind here has a
-//!    per-type rotation arm) + the exact C# +16 clamp (`:57753-57768`,
+//! 4. the rotation tail (all default `:58713-58716` — no kind here has a
+//!    per-type rotation arm) + the exact C# +16 clamp (`:58718-58734`,
 //!    slice A/C's convention — `flag4` is 1006-only),
 //! 5. the movement: the `HandleMovement` per-axis probe stand-in with the
-//!    36 bounce arm (`:19278-19298`) and the 285 bounce + re-target arm
-//!    (`:18563-18591`); the port's probe stands in for the swept
+//!    36 bounce arm (`:19297-19317`) and the 285 bounce + re-target arm
+//!    (`:18580-18608`); the port's probe stands in for the swept
 //!    `Collision.TileCollision` (the typhoon 409 precedent,
 //!    projectile.rs `ai_typhoon`'s bounce comment).
 //!
 //! The on-hit debuffs ride `ProjectilePool::damage_pve`'s
 //! `special_bullet_status_npc` call ([`bullet_on_hit_debuffs`] —
-//! `StatusNPC` `:11537-11551` + `:11665-11677`, at `:13580` BEFORE
-//! `StrikeNPC` `:13649`); the death effects ride the pool's `if !active`
+//! `StatusNPC` `:11475-11489` + `:11605-11617`, at `:13561` BEFORE
+//! `StrikeNPC` `:13630`); the death effects ride the pool's `if !active`
 //! hook block (`ProjectilePool::special_bullet_kill` — `Kill()`'s
-//! `:75250-75268` / `:75911-76039`; the chain's outer gate is
-//! `!Main.projPet[type]` `:74815`, NOT a tile-death gate — every death
+//! `:76803-76824` / `:77527-77676`; the chain's outer gate is
+//! `!Main.projPet[type]` `:76343`, NOT a tile-death gate — every death
 //! path fires them, the `moonlord_arrow_kill` precedent). The 283
 //! spread's debuff-only re-hit ([`venom_burst_debuffs`]) is the
-//! `type == 283 && !active` early arm (`:12810-12814`).
+//! `type == 283 && !active` early arm (`:12762-12766`).
 //!
 //! ## RNG (S1-A-10, the `UpdateProjectiles` stream `Main.cs:17775-17777`)
 //!
@@ -63,10 +63,10 @@
 //! The state-bearing draws live at their C# sites on the pool's pass
 //! stream (`rng` = the update loop's `Main.rand`):
 //! - the 285 on-hit Confused roll: `Next(3) == 0` → 180 else 60
-//!   (`StatusNPC` `:11541-11551`) — ONE draw per landed hit, at the
-//!   StatusNPC position (before the strike, `:13580` < `:13649`);
+//!   (`StatusNPC` `:11479-11489`) — ONE draw per landed hit, at the
+//!   StatusNPC position (before the strike, `:13561` < `:13630`);
 //! - the 89 death split: per shard `Next(40, 70)` then `Next(-20, 21)`
-//!   for X, then the same pair for Y (`Kill()` `:75264-75265`) — 8 draws,
+//!   for X, then the same pair for Y (`Kill()` `:76819-76820`) — 8 draws,
 //!   shard 0's four before shard 1's four, in the argument evaluation
 //!   order. These are STATE-BEARING (they place AND velocity the shard),
 //!   so they ride the pass stream INLINE in the pool's

@@ -10,84 +10,6 @@
 //! NOT the projectile aiStyle 115 — that is a different system
 //! (`Projectile.cs`); this module owns the NPC style.
 //!
-//! ## Census (every `this.aiStyle = 115;` row in `NPC.cs`)
-//!
-//! TWO kinds, the shared `SetDefaults` row (`NPC.cs:16804-16822`):
-//! * **LadyBug 604** (`NPCID.LadyBug`, `ID/NPCID.cs:12279`) — 10×10,
-//!   dmg 0, def 0, 5 HP, NPCHit1/NPCDeath1, npcSlots 0.25, noGravity,
-//!   catchItem 4361 (`type - 604 + 4361`).
-//! * **GoldLadyBug 605** (`ID/NPCID.cs:12281`) — the same row + rarity 3
-//!   (`:16816-16819`), catchItem 4362; the gold flag doubles the luck
-//!   windows (`LadyBugKilled`/`LadyBugLuck`'s `type == 605`,
-//!   `NPC.cs:82558`/`:82592`). `NPCID.Sets.IsGoldCritter` member
-//!   (`ID/NPCID.cs:4458`).
-//!
-//! The arm itself reads NO `this.type` — both kinds run the identical
-//! flight; the gold distinction lives entirely in the luck setters
-//! (`luck.rs`) and the catch/convert tables (`bug_net.rs`), not here.
-//!
-//! ## The machine (`NPC.cs:48159-48293`, in C# order)
-//!
-//! A drifting flyer with a perch state. `ai[0]` = the flight angle,
-//! `ai[1]` = the scale latch, `ai[2]` = the perch flag (0 fly / 1 perch),
-//! `localAI[0]` = the rearm timer.
-//! 1. `:48161-48199` — `Main.netMode != 1`: the rearm block (`ai_115_step`
-//!    takes `net_mode`; a net client skips the whole block).
-//!    * `:48163-48167` — `ai[1] == 0`: ONE `NextFloat() * 0.2 + 0.7`
-//!      scale latch + netUpdate.
-//!    * `:48168` — `--localAI[0] <= 0`: rearm. `localAI[0] =
-//!      Next(60, 181)` (`:48170`); `Next(5) == 0` (`:48171`) toggles the
-//!      perch: fly→perch sets `ai[2] = 1, ai[0] = 0` (`:48173-48178`),
-//!      perch→fly runs `TargetClosest()` then `ai[2] = 0`, `ai[0] =
-//!      NextFloat() * 2π` with the >700px `AngleTo + NextFloatDirection
-//!      * 0.3` redirect (`:48179-48189`). THEN, unconditionally,
-//!      `TargetClosest()` + the same `ai[0]` roll/redirect (`:48191-
-//!      48197`) — the toggle's roll is OVERWRITTEN by this tail roll
-//!      (the C# draws both; the second wins). netUpdate.
-//! 2. `:48200` — `scale = ai[1]` every tick.
-//! 3. `:48201-48250` — `ai[2] == 0` (fly): the aim vector
-//!    `ai[0].ToRotationVector2() * 1`, `X += windSpeedTarget * 0.8`,
-//!    `velocity = Lerp(velocity, aim, 0.0125)`. Falling (`vy > 0`): the
-//!    4-tile down-scan, solid OR liquid → `ai[0] = -ai[0]` + `vy *= 0.9`
-//!    per blocking tile (`:48206-48222`). Rising (`vy < 0`): the 30-tile
-//!    down-scan for ANY solid OR liquid; none → `ai[0] = -ai[0]` +
-//!    `vy *= 0.9` ONCE (`:48223-48244`). `collideX` → `ai[0] = -ai[0] +
-//!    π`, `vx *= -0.2` (`:48245-48249`).
-//! 4. `:48251-48291` — else (perch): falling (`vy > 0`) the 4-tile
-//!    down-scan at `centerX/16 + direction` for LIQUID only →
-//!    `TargetClosest()`, `vy = -1`, `ai[2] = 0`, `ai[0] = NextFloat() *
-//!    π/4 - π/2` + the >700px redirect, netUpdate, RETURN (`:48253-
-//!    48274`). `vy != 0`: `vx *= 0.98`, `vy = Lerp(vy, 2, 0.005)`
-//!    (`:48275-48279`). Else grounded: `velocity = Lerp(velocity,
-//!    UnitX * direction, 0.05)`, `vy += 0.2`, `collideX` → `direction
-//!    *= -1`, `vx *= -0.2`, netUpdate (`:48280-48290`).
-//! 5. `:48292` — `direction = (vx > 0) ? 1 : -1` (the tail, every tick).
-//!
-//! ## RNG order (the rearm block, `Main.rand`)
-//!
-//! Per rearm tick (`localAI[0]` expires): `Next(60,181)`, `Next(5)`; on
-//! the 1/5 toggle's perch→fly arm `NextFloat()` (+ conditional
-//! `NextFloatDirection()`); then the tail `NextFloat()` (+ conditional
-//! `NextFloatDirection()`). The one-time scale latch draws ONE
-//! `NextFloat()`. The perch water-launch draws `NextFloat()` (+
-//! conditional `NextFloatDirection()`). Every other path draws NOTHING.
-//! `TargetClosest` is RNG-free (`npc_target.rs`). The witnesses mirror
-//! the cited draws on a cloned `UnifiedRandom` and compare stream state.
-//!
-//! ## Seam
-//!
-//! The module writes only the fields the C# arm writes — velocity,
-//! `ai[0..2]`, `localAI[0]`, `scale`, `direction` (`Npc::facing`) and
-//! `netUpdate`. It does NOT integrate position: the arm ends before
-//! `UpdateCollision`. The ladybugs are noGravity (`NPC.cs:16815`) but
-//! tile-collide (the row writes no noTileCollide), so the wiring's
-//! integration tail is the no-gravity `UpdateCollision`
-//! (`Npc::integrate_flyer_collision`, the Goldfish/bat convention).
-//! `wind_speed_target` is `Main.windSpeedTarget` — the sim stamps it
-//! (`Npc::ladybug_wind`); the solo path passes 0. `TargetClosest()`
-//! rides `npc_target::target_closest` UNMODIFIED (style 115 — the
-//! `:77761` fighter arm is style-3-only, so no directionY rewrite).
-//!
 //! The aiStyle-115 family — the Lady Bugs and the Stinkbug
 //! (`NPC.AI_115_LadyBugs`, `NPC.cs:48159-48293`, dispatched at
 //! `:41545-41548`). W4-d33, research/25 row 115, CODE-ONLY MODE (no
@@ -160,9 +82,8 @@
 // ---- The module keeps ONE body of the aiStyle-115 machine: `ai_115_step`
 // below (wired at `Npc::axis_style115`, `npc.rs`'s `115 =>` arm). The W4-d33
 // `style115_step` copy is folded into it (a04-s057-5) — no second
-// translation survives. It reads the runtime tileSolid table (192 cleared);
+// translation survives. It reads the runtime tileSolid table (192 solid);
 // the FindFrame arm is still separate. ----
-#![allow(dead_code)] // the const data rows are pinned by the unit tests only
 
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
@@ -175,6 +96,7 @@ use tr_core::{UnifiedRandom, World};
 /// SHARED but
 /// `rarity`/`catchItem` are kind-specific (`:16817-16821`), so each kind
 /// gets its own const rather than one merged row.
+#[allow(dead_code)] // the const data rows are pinned by the unit tests only
 pub struct LadyBugDefaults {
     pub width: i32,
     pub height: i32,
@@ -198,6 +120,7 @@ pub struct LadyBugDefaults {
 /// `else if (type == 604 || type == 605)`: `rarity` keeps the head
 /// default 0 (`if (num2 == 605)` guards the 3), `catchItem = 604 - 604
 /// + 4361`.
+#[allow(dead_code)] // pinned by the unit tests only
 pub const LADY_BUG: LadyBugDefaults = LadyBugDefaults {
     width: 10,
     height: 10,
@@ -215,6 +138,7 @@ pub const LADY_BUG: LadyBugDefaults = LadyBugDefaults {
 
 /// The Gold 605 twin of the same row (`NPC.cs:16817-16821`):
 /// `if (num2 == 605) rarity = 3;` plus `catchItem = 605 - 604 + 4361`.
+#[allow(dead_code)] // pinned by the unit tests only
 pub const GOLD_LADY_BUG: LadyBugDefaults = LadyBugDefaults {
     width: 10,
     height: 10,
@@ -232,6 +156,7 @@ pub const GOLD_LADY_BUG: LadyBugDefaults = LadyBugDefaults {
 
 /// The type-669 Stinkbug row (`NPC.cs:17511-17524`), verbatim - the
 /// same stats, `catchItem = 5132`, no rarity write.
+#[allow(dead_code)] // pinned by the unit tests only
 pub const STINKBUG: LadyBugDefaults = LadyBugDefaults {
     width: 10,
     height: 10,
@@ -249,6 +174,7 @@ pub const STINKBUG: LadyBugDefaults = LadyBugDefaults {
 
 /// `Main.npcFrameCount[604/605/669]` = 8 (`Main.cs:2109`, the
 /// `npcFrameCount` table initializer at entries 604/605/669).
+#[allow(dead_code)] // pinned by the unit tests only
 pub const LADY_BUG_FRAME_COUNT: u32 = 8;
 
 /// The target slot's candidate — the style16 `target_of` fallback. A
@@ -290,7 +216,7 @@ pub fn ladybug_find_frame(frame_height: u32, frame_counter: f32, vx: f32, vy: f3
 
 
 
-/// `Utils.ToRotationVector2` (`Utils.cs:1665-1668`): `((float)cos(f),
+/// `Utils.ToRotationVector2` (`Utils.cs:1733-1736`): `((float)cos(f),
 /// (float)sin(f))` — the f64 trig over the f32 angle.
 fn to_rotation_vector2(f: f32) -> (f32, f32) {
     ((f as f64).cos() as f32, (f as f64).sin() as f32)
@@ -317,12 +243,14 @@ fn angle_to(cx: f32, cy: f32, dx: f32, dy: f32) -> f32 {
 }
 
 /// The arm's `Main.tileSolid[type]` read — the RUNTIME table: the
-/// generated `TILE_SOLID` minus the living-tree leaves (192) that
-/// `WorldGen.cs:15714` clears after generation (the
-/// `npc_ai_style64.rs::tile_solid_runtime` precedent). `tileSolidTop`
-/// (platforms) is NOT in this set.
+/// generated `TILE_SOLID` verbatim. `WorldGen.cs:15800`/`:16708` clear the
+/// living-tree leaves (`tileSolid[192] = false`), but the later Piles pass
+/// restores them (`WorldGen.cs:19609`, `tileSolid[192] = true`), so 192 IS
+/// solid at runtime (the `npc_ai_style64.rs`/`npc_ai_style65.rs`
+/// `tile_solid_runtime` precedent). `tileSolidTop` (platforms) is NOT in
+/// this set.
 fn tile_solid_runtime(kind: u16) -> bool {
-    TILE_SOLID.has(kind) && kind != 192
+    TILE_SOLID.has(kind)
 }
 
 /// `Tile.nactive()` (`Tile.cs:240-247`): active AND not actuated-off.

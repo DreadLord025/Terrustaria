@@ -16,19 +16,19 @@
 //! Deviations from the C# are marked inline; the big ones, once:
 //! - `DoWorldIsInfected`/`DoHallowOnSurface`/`DoNoInfection` call
 //!   `WorldGen.Convert`, a set-based whole-cell machine (the
-//!   `TileID.Sets.Conversion.*` families, `WorldGen.cs:55067-55290`). The
+//!   `TileID.Sets.Conversion.*` families, `WorldGen.cs:55621-56840`). The
 //!   port models those conversions in `spread.rs`
 //!   (`convert_tile`/`convert_wall` for the evil flavours,
 //!   `convert_tile_hallow`/`convert_wall_hallow` for the hallow) — the same
 //!   tables, applied per cell with the C#'s per-column type decision.
-//! - The arms gated on `noSurface`/`skyblock` read flags that have no
-//!   worldgen behaviour yet (`noSurface`'s sweeps are M5-SEED-2's deferred
-//!   family; skyblock is a classic seed none of the port's passes model), so
-//!   those inner branches take their non-flag path.
-//! - `DoSurfaceIsDesertFinish` (`:2287-2353`) is the full per-column
+//! - The `skyblock` early-outs read `SeedFlags::SKYBLOCK`; the `noSurface`
+//!   arms (`DoSurfaceIsMushrooms`'s whole-map scan `:2088-2113` and
+//!   `DoSurfaceIsDesert`'s row-major ice-band arm `:2356-2505`) are ported and
+//!   dispatched on `MicroSeedFlags::NO_SURFACE`.
+//! - `DoSurfaceIsDesertFinish` (`:2282-2348`) is the full per-column
 //!   `SolidTile3`/wall-fence state machine; only its `TileFrame` calls
-//!   (`:2301-2304`) are the documented drop (the port carries no frame pass).
-//! - `DoNoInfection` (`:1905-1948`) purifies through `Convert(...,0,...)`
+//!   (`:2296-2299`) are the documented drop (the port carries no frame pass).
+//! - `DoNoInfection` (`:1898-1941`) purifies through `Convert(...,0,...)`
 //!   ([`spread::convert_cleanse_cell`] with the per-cell `tiles`/`walls`
 //!   bits) — it never zeroes tiles/walls.
 
@@ -48,7 +48,7 @@ pub(crate) fn run_desert_finish(world: &mut World, rng: &mut Rng, opts: &GenOpti
         // W4-d106 R6: the C#'s `FinalizeSecretSeeds` desert arm is
         // `DoSurfaceIsDesertFinish` only (`WorldGen.cs:578-581`); the body
         // `DoSurfaceIsDesert` runs from the Final Cleanup head
-        // (`:22146-22149`, `cleanup::final_cleanup`) earlier on the same
+        // (`:22340-22343`, `cleanup::final_cleanup`) earlier on the same
         // FinalCleanup stream.
         surface_is_desert_finish(world, rng, micro);
     }
@@ -75,11 +75,16 @@ pub(crate) fn run(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
         // `FinalizeSecretSeeds` (`WorldGen.cs:594-601`): `if (!noSurface)
         // DoSurfaceIsMushrooms(); DoSurfaceIsMushrooms();` — only the FIRST
         // call sits behind the `noSurface` gate; the second ALWAYS runs, on
-        // the SAME continuing genRand stream (W4-g42 G6).
-        if !micro.contains(MicroSeedFlags::NO_SURFACE) {
+        // the SAME continuing genRand stream (W4-g42 G6). When noSurface is
+        // on, the second call takes `DoSurfaceIsMushrooms`'s noSurface arm
+        // (`WorldGen.cs:2088-2113`: whole-map scan, no draws, early return;
+        // c30827) — the first call is skipped, so that arm is dispatched here.
+        if micro.contains(MicroSeedFlags::NO_SURFACE) {
+            surface_is_mushrooms_no_surface(world, rng);
+        } else {
+            surface_is_mushrooms(world, rng);
             surface_is_mushrooms(world, rng);
         }
-        surface_is_mushrooms(world, rng);
     }
     if micro.contains(MicroSeedFlags::WORLD_IS_FROZEN) {
         world_is_frozen(world, rng, micro, active);
@@ -98,7 +103,7 @@ pub(crate) fn run(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
     }
 }
 
-/// `WorldGen.cs:667-670`: `DoWorldIsFrozenFinish` runs at the TAIL of
+/// `WorldGen.cs:654-657`: `DoWorldIsFrozenFinish` runs at the TAIL of
 /// `FinalizeSecretSeeds` (after noSurface/coat/paint/randomSpawn/rainbow/
 /// portalGun), not immediately after `DoWorldIsFrozen` (A4-18). The pipeline
 /// calls this after `micro_finish::run`; the port has no bodies for the
@@ -131,11 +136,15 @@ fn set_kind(world: &mut World, x: i32, y: i32, kind: u16) {
     }
 }
 
-/// `WorldGen.SolidTile3` (`WorldGen.cs:71235-71246`): `nactive &&
-/// tileSolid[type] && !tileSolidTop[type]` — a full solid block, not a
-/// platform/top tile and not an actuated-off tile. (The old `solid_top`
-/// helper read the wrong bit.)
+/// `WorldGen.SolidTile3(int, int)` (`WorldGen.cs:71226-71246`): the
+/// `InWorld(i, j, 1)` border gate plus `nactive && tileSolid[type] &&
+/// !tileSolidTop[type]` — a full solid block, not a platform/top tile and not
+/// an actuated-off tile (c30828/c30829). (The old `solid_top` helper read the
+/// wrong bit.)
 pub(crate) fn solid_tile3(world: &World, x: i32, y: i32) -> bool {
+    if x < 1 || y < 1 || x >= world.width - 1 || y >= world.height - 1 {
+        return false;
+    }
     world.tile(x, y).is_some_and(|t| {
         t.active()
             && !t.inactive()
@@ -144,18 +153,18 @@ pub(crate) fn solid_tile3(world: &World, x: i32, y: i32) -> bool {
     })
 }
 
-/// `WallID.Sets.Fences` (`WallID.cs:96`) — the fence walls the desert-finish
-/// wall-clear spares (`WorldGen.cs:2347`).
+/// `WallID.Sets.Fences` (`WallID.cs:56`) — the fence walls the desert-finish
+/// wall-clear spares (`WorldGen.cs:2342`).
 const FENCE_WALLS: [u16; 12] =
     [150, 138, 145, 107, 152, 140, 139, 141, 106, 245, 315, 317];
 
-/// `Main.tileDungeon` (`Main.cs:7992-7997`): the dungeon brick types the
-/// `DoPooEverywhere` guard excludes (`WorldGen.cs:2988`).
+/// `Main.tileDungeon` (`Main.cs:1500`): the dungeon brick types the
+/// `DoPooEverywhere` guard excludes (`WorldGen.cs:2984`).
 pub(crate) const TILE_DUNGEON: [u16; 6] = [41, 43, 44, 677, 678, 679];
 
-/// `WorldGen.FindLowestCloud` (`WorldGen.cs:25362-25386`): the lowest row
+/// `WorldGen.FindLowestCloud` (`WorldGen.cs:25636-25660`): the lowest row
 /// (`20..worldSurface`) holding an active cloud tile; 0 when none. `noSurface`
-/// pins 150 (`:25364-25367`). The C# caches it in `GenVars.lowestCloud`; the
+/// pins 150 (`:25638-25641`). The C# caches it in `GenVars.lowestCloud`; the
 /// port computes it here (a single call from the desert finish).
 pub(crate) fn find_lowest_cloud(world: &World, no_surface: bool) -> i32 {
     if no_surface {
@@ -177,23 +186,48 @@ pub(crate) fn find_lowest_cloud(world: &World, no_surface: bool) -> i32 {
     lowest
 }
 
+/// `DoSurfaceIsMushrooms`'s `noSurface` arm (`WorldGen.cs:2088-2113`): the
+/// whole-map scan — active 60 → `Convert(i, j, 3, 0)` (the size-0 mushroom
+/// cell), walls 64/204/205/206/207 → 80, active 70 and wall 80 →
+/// `Convert(i, j, 0, 0)` (the size-0 cleanse cell) — then `return`. The C#
+/// draws no `genRand` here (the band's `Next(3)` never runs; c30827).
+fn surface_is_mushrooms_no_surface(world: &mut World, rng: &mut super::Rng) {
+    for i in 0..world.width {
+        for j in 0..world.height {
+            let kind = kind_at(world, i, j);
+            let wall = wall_at(world, i, j);
+            if active_at(world, i, j) && kind == 60 {
+                spread::convert_sized_mushroom_rng(world, i, j, 0, Some(&mut rng.0));
+            } else if matches!(wall, 64 | 204 | 205 | 206 | 207) {
+                if let Some(t) = world.tile_mut(i, j) {
+                    t.wall = 80;
+                }
+            } else if active_at(world, i, j) && kind == 70 {
+                spread::convert_cleanse_cell(world, i, j, &mut rng.0, true, true);
+            } else if wall == 80 {
+                spread::convert_cleanse_cell(world, i, j, &mut rng.0, true, true);
+            }
+        }
+    }
+}
+
 // --- arms ------------------------------------------------------------------
 
-/// `DoSurfaceIsDesert` (`WorldGen.cs:2355-2586`): the `noSurface` row-major
+/// `DoSurfaceIsDesert` (`WorldGen.cs:2350-2586`): the `noSurface` row-major
 /// ice-band arm (`:2356-2505`, [`surface_is_desert_no_surface`]) returns
 /// before the normal per-column band `worldSurface + Next(3)`
 /// conversions (`:2507-2585`). Called from
-/// `cleanup::final_cleanup` (the C#'s Final Cleanup head, `:22146-22149`,
+/// `cleanup::final_cleanup` (the C#'s Final Cleanup head, `:22340-22343`,
 /// W4-d106 R6) on a fresh `pass_rng("DoSurfaceIsDesert")` copy. `ws` is the
 /// real `Main.worldSurface` layer anchor (`gv.layers()`).
 ///
-/// `:2514` — `for (n = 0; (double)n < worldSurface + Next(3); n++)`: the
+/// `:2509` — `for (n = 0; (double)n < worldSurface + Next(3); n++)`: the
 /// `Next(3)` is a CONDITION draw re-evaluated on every row (the band wobbles
 /// per row; the stream advances once per visited row), like
 /// `surface_is_mushrooms`. The nine conversion arms are separate `if`s whose
 /// sources/targets are disjoint; the 23/199/109 arms re-skin the 7×7 `53`
-/// neighbourhood to 112/234/116 (`:2545-2583`), and the wall clear is gated
-/// on `active && type == 53` (`:2585`).
+/// neighbourhood to 112/234/116 (`:2540-2578`), and the wall clear is gated
+/// on `active && type == 53` (`:2580`).
 pub(crate) fn surface_is_desert(world: &mut World, rng: &mut super::Rng, ws: f64, micro: MicroSeedFlags, _active: u32) {
     // `:2352-2355` — the skyblock early-out.
     if world.seeds.contains(SeedFlags::SKYBLOCK) {
@@ -259,7 +293,7 @@ pub(crate) fn surface_is_desert(world: &mut World, rng: &mut super::Rng, ws: f64
                     }
                 }
             }
-            // `:2585` — the dirt/sandstone walls under the sand clear, gated on
+            // `:2580` — the dirt/sandstone walls under the sand clear, gated on
             // `active && type == 53` (the type is re-read after the arms).
             let wall = wall_at(world, x, y);
             if matches!(wall, 2 | 59) && active_at(world, x, y) && kind_at(world, x, y) == 53 {
@@ -452,16 +486,16 @@ fn surface_is_desert_no_surface(world: &mut World, rng: &mut super::Rng) {
     }
 }
 
-/// `DoSurfaceIsDesertFinish` (`WorldGen.cs:2287-2353`): the per-column
+/// `DoSurfaceIsDesertFinish` (`WorldGen.cs:2282-2348`): the per-column
 /// `i ∈ 5..width-5`, `j ∈ 5..=worldSurface` state machine. It clear-converts
 /// wall 63→2 (`:2297`), skips rows at/below `FindLowestCloud()+1` (`:2289`,
 /// `:2305`), latches the first `SolidTile3` row, skins `397/396/ore/40 → 53`
 /// for the next seven rows (gated on `SolidTile3(j+1)`), then runs the
 /// `num2 == 0/1/2` wall-fencing machine (`:2321-2350`): wall-2 fill under a
 /// sand→non-sand boundary, wall-2 clear before the first solid, and the
-/// `type==53`/non-fence clear. The `TileFrame` calls (`:2301-2304`) are the
-/// documented frame-pass drop.
-fn surface_is_desert_finish(world: &mut World, _rng: &mut super::Rng, micro: MicroSeedFlags) {
+/// `type==53`/non-fence clear. The `TileFrame` call for the plant/sunflower
+/// kinds (`:2296-2299`) runs through the port's single-cell dispatcher.
+fn surface_is_desert_finish(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFlags) {
     let no_surface = micro.contains(MicroSeedFlags::NO_SURFACE);
     let cloud_line = find_lowest_cloud(world, no_surface) + 1;
     let skyblock = world.seeds.contains(SeedFlags::SKYBLOCK);
@@ -478,7 +512,22 @@ fn surface_is_desert_finish(world: &mut World, _rng: &mut super::Rng, micro: Mic
                     t.wall = 2;
                 }
             }
-            // `:2301-2304` — the `TileFrame(i, j)` calls are the documented drop.
+            // `:2296-2299` — `if (type == 3 || type == 73 || type == 27)
+            // TileFrame(i, j)` (resetFrame default false, the single-cell
+            // port dispatch: 3/73 → PlantCheck, 27 → the frame-important
+            // dispatch), before the `j <= num` cloud-line continue.
+            if matches!(kind_at(world, x, y), 3 | 73 | 27) {
+                let mut destroy_object = false;
+                let mut kill = crate::edit::TileKill::default();
+                crate::edit::tile_frame_at(
+                    world,
+                    x,
+                    y,
+                    &mut destroy_object,
+                    &mut kill,
+                    &mut rng.0,
+                );
+            }
             if y <= cloud_line {
                 y += 1;
                 continue;
@@ -554,7 +603,7 @@ fn surface_is_in_space(world: &mut World) {
     }
 }
 
-/// `DoSurfaceIsMushrooms` (`WorldGen.cs:2087-2173`), the normal (non-noSurface)
+/// `DoSurfaceIsMushrooms` (`WorldGen.cs:2082-2168`), the normal (non-noSurface)
 /// arm, verbatim (W4-g42 G6): per column k, the inner `for` CONDITION draws
 /// `Next(3)` EVERY iteration — `for (l = 0; (double)l < worldSurface +
 /// Next(3); l++)` — so the band wobbles per row and the stream takes one draw
@@ -566,17 +615,44 @@ fn surface_is_in_space(world: &mut World) {
 /// stand-in) and the wall-15 → 80 arm. c3289: the 4-arg `Convert(k, l, 3, 0)`
 /// is the `size = 0` loop of `WorldGen.cs:55621-55637` and its type-3 cell
 /// reaches `Convert_ActuallyConvertTile` (`:56866-56881`) ->
-/// `TryConvertingOrKillingTreesAboveIfTheyWouldBecomeInvalid` (`:54802-54899`)
+/// `TryConvertingOrKillingTreesAboveIfTheyWouldBecomeInvalid` (`:55356-55454`)
 /// and the thorn `KillTile` (`:55352-55357`), which draw from the LIVE
 /// `WorldGen.genRand` — so the port threads the pass stream via
 /// [`crate::spread::convert_sized_mushroom_rng`] with `size = 0` and
 /// `Some(&mut rng.0)` (the single-cell `convert_cell_mushroom_rng` is private
-/// to `spread.rs`; the size-0 loop is the exact same one-cell walk). The noSurface arm (`:2094-2116`)
-/// stays the documented M5-SEED-2 skip; the skyblock early-out (`:2089-2092`)
-/// reads the classic flag the port carries.
+/// to `spread.rs`; the size-0 loop is the exact same one-cell walk). The
+/// noSurface arm (`:2088-2113`) is the whole-map scan below; the skyblock
+/// early-out (`:2089-2092`) reads the classic flag the port carries.
 pub(crate) fn surface_is_mushrooms(world: &mut World, rng: &mut super::Rng) {
     // `if (WorldGen.skyblockWorldGen) return` (`:2089-2092`).
     if world.seeds.contains(SeedFlags::SKYBLOCK) {
+        return;
+    }
+    // `:2088-2113` — `if (noSurface.Enabled) { ...; return; }`: a whole-map
+    // scan with no surface-band loop (and so none of the per-row `Next(3)`
+    // condition draws): active 60 → `Convert(i, j, 3, 0)`; else wall
+    // 64/204/205/206/207 → 80; else active 70 → `Convert(i, j, 0, 0)`; else
+    // wall 80 → `Convert(i, j, 0, 0)`. The `Convert` cells (size 0) thread
+    // the pass stream exactly like the normal arm (c3289).
+    if world.micro_seeds.contains(MicroSeedFlags::NO_SURFACE) {
+        for x in 0..world.width {
+            for y in 0..world.height {
+                let active = active_at(world, x, y);
+                let kind = kind_at(world, x, y);
+                let wall = wall_at(world, x, y);
+                if active && kind == 60 {
+                    spread::convert_sized_mushroom_rng(world, x, y, 0, Some(&mut rng.0));
+                } else if matches!(wall, 64 | 204 | 205 | 206 | 207) {
+                    if let Some(t) = world.tile_mut(x, y) {
+                        t.wall = 80;
+                    }
+                } else if active && kind == 70 {
+                    spread::convert_cleanse_cell(world, x, y, &mut rng.0, true, true);
+                } else if wall == 80 {
+                    spread::convert_cleanse_cell(world, x, y, &mut rng.0, true, true);
+                }
+            }
+        }
         return;
     }
     for x in 0..world.width {
@@ -591,7 +667,7 @@ pub(crate) fn surface_is_mushrooms(world: &mut World, rng: &mut super::Rng) {
             let wall = wall_at(world, x, y);
             // `if (type == 60) Convert(k, l, 3, 0)` (`:2122-2125`): the
             // type-3 cell rides the pass `genRand` (`:55639`'s cell ->
-            // `:56866` -> the tree cross-kill `:54802-54899` / thorn
+            // `:56866` -> the tree cross-kill `:55356-55454` / thorn
             // `KillTile` `:55352-55357` draws, c3289). `size = 0` is the
             // 4-arg `Convert(k, l, 3, 0)`'s one-cell loop (`:55627-55636`).
             if kind == 60 {
@@ -624,11 +700,11 @@ pub(crate) fn surface_is_mushrooms(world: &mut World, rng: &mut super::Rng) {
     }
 }
 
-/// `DoWorldIsFrozen` (`WorldGen.cs:2216-2285`): the per-column band
+/// `DoWorldIsFrozen` (`WorldGen.cs:2211-2280`): the per-column band
 /// `UnderworldLayer - maxTilesY/10 + Next(3)` (the rock layer when ≥6
 /// secrets are active) with the direct tile/wall conversions.
 ///
-/// `:2229` — `for (j = 0; j < num + Next(3); j++)`: the `Next(3)` is a
+/// `:2224` — `for (j = 0; j < num + Next(3); j++)`: the `Next(3)` is a
 /// CONDITION draw re-evaluated on every row, so the band wobbles per row and
 /// the stream advances once per visited row (NOT once per column). The C#
 /// per-row ledger matches `surface_is_mushrooms`'s condition-draw loop.
@@ -674,9 +750,8 @@ pub(crate) fn world_is_frozen(world: &mut World, rng: &mut super::Rng, _micro: M
 
 /// `WorldGen.DoWorldIsFrozenFinish` (`WorldGen.cs:2172-2209`): the chest
 /// Present row (`:2172-2191`) is ported against the `World.chests` record
-/// list; the endless-Christmas Guide→Santa swap (`:2192-2208`) is NPC-side
-/// (the port has no gen-time spawn reader here), so that arm is documented
-/// out.
+/// list; the endless-Christmas Guide (22) → Santa (142) swap (`:2192-2208`)
+/// rewrites the gen-time starter ledger (`World.gen_npcs`) at the spawn.
 fn world_is_frozen_finish(world: &mut World, rng: &mut super::Rng) {
     // `DoWorldIsFrozenFinish` (`WorldGen.cs:2172-2191`): one `Next(2)` per
     // chest record, drawn before the `item[1].stack == 0` test (the
@@ -711,6 +786,36 @@ fn world_is_frozen_finish(world: &mut World, rng: &mut super::Rng) {
                 prefix: 0,
             };
         }
+    }
+    // `:2192-2208` — `if (skyblockWorldGen || !endlessChristmas.Enabled)
+    // return;` then for every Guide (22) spawn a Santa (142) at the spawn
+    // tile, home it at the spawn, face it right, mark it homeless, copy the
+    // Guide's position and deactivate the Guide. The starter ledger
+    // (`world.gen_npcs`, filled by `SpawnStarterNPCs` before FinalCleanup)
+    // holds the Guide record. Type 142 has no name category
+    // (`getNewNPCName(142)` = "") and no town profile, so only the
+    // For-the-Worthy `NPC.NewNPC` pre-draw (`NPC.cs:81731`) touches `genRand`.
+    if world.seeds.contains(SeedFlags::SKYBLOCK)
+        || !world.micro_seeds.contains(MicroSeedFlags::ENDLESS_CHRISTMAS)
+    {
+        return;
+    }
+    let good_world = world.seeds.contains(SeedFlags::FOR_THE_WORTHY);
+    let (spawn_x, spawn_y) = (world.spawn_x, world.spawn_y);
+    for npc in world.gen_npcs.iter_mut() {
+        if npc.kind != 22 {
+            continue;
+        }
+        if good_world {
+            let _ = rng.range(0, 3);
+        }
+        npc.kind = 142;
+        npc.home_x = spawn_x;
+        npc.home_y = spawn_y;
+        npc.direction = 1;
+        npc.given_name_key = "";
+        npc.variation = -1;
+        npc.name_roll = 0;
     }
 }
 
@@ -749,7 +854,7 @@ fn no_infection(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFlags) 
     }
 }
 
-/// `DoHallowOnSurface` (`WorldGen.cs:1950-2015`): the per-column band
+/// `DoHallowOnSurface` (`WorldGen.cs:1943-2008`): the per-column band
 /// `worldSurface + Next(3)` with the hallow conversion (type 2), walls
 /// included.
 ///
@@ -806,7 +911,7 @@ fn hallow_on_the_surface(world: &mut World, rng: &mut super::Rng, micro: MicroSe
     }
 }
 
-/// `DoWorldIsInfected` (`WorldGen.cs:2017-2067`): the whole-world evil
+/// `DoWorldIsInfected` (`WorldGen.cs:2010-2062`): the whole-world evil
 /// conversion below the anchor, per-column type by the C#'s decision table
 /// (the drunk half split rides `GenVars.crimsonLeft`; the plain world rides
 /// `WorldGen.crimson`).
@@ -894,11 +999,11 @@ fn world_is_infected(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFl
     }
 }
 
-/// `DoStartInHardmode` (`WorldGen.cs:1899-1903`): the world starts hardmode
+/// `DoStartInHardmode` (`WorldGen.cs:1892-1896`): the world starts hardmode
 /// — `Main.hardMode = true` + `WorldGen.initializeHardMode()`.
 ///
 /// A10-6: `FinalizeSecretSeeds` runs inside the ONE FinalCleanup pass
-/// (`WorldGen.cs:22141-22490`), so `initializeHardMode` continues the
+/// (`WorldGen.cs:22335` FinalCleanup; `FinalizeSecretSeeds()` at `:22665`), so `initializeHardMode` continues the
 /// FinalCleanup stream — the `rng` the earlier arms in [`run`] drew from —
 /// instead of reseeding a fresh `UnifiedRandom(seed)` (the pre-A10-6
 /// behaviour). The cut of the FinalCleanup stream is exactly where the C#
@@ -962,7 +1067,7 @@ mod tests {
         assert!(count(&classic, 161) >= 0);
     }
 
-    /// `surfaceIsMushrooms` runs the band (`WorldGen.cs:2087-2173`): the
+    /// `surfaceIsMushrooms` runs the band (`WorldGen.cs:2082-2168`): the
     /// surface pass writes 2 → 60 and CONVERTS pre-existing jungle grass
     /// 60 → 70 (mushroom grass, the `:2168` Convert arm). The observable
     /// is therefore the mushroom-grass (70) count, not the jungle-grass
@@ -986,7 +1091,7 @@ mod tests {
         );
     }
 
-    /// W4-g42 G6: the verbatim `DoSurfaceIsMushrooms` (`:2118-2172`) on a
+    /// W4-g42 G6: the verbatim `DoSurfaceIsMushrooms` (`:2082-2168`) on a
     /// small fixture — the condition-draw band, the 60 → 70 Convert arm
     /// (NOT the old 59 stand-in), the wall-15 → 80 Convert arm, the direct
     /// 0 → 59 / 2 → 60 writes and the eight-wall → 80 set. The stream
@@ -1057,7 +1162,7 @@ mod tests {
     /// (`WorldGen.cs:2118-2125`) rides the live `WorldGen.genRand` stream
     /// through `Convert_ActuallyConvertTile` (`:56866-56881`) ->
     /// `TryConvertingOrKillingTreesAboveIfTheyWouldBecomeInvalid`
-    /// (`:54802-54899`) -> `ConvertTreeAndGround` (`:54960-55000`, the base
+    /// (`:55356-55454`) -> `ConvertTreeAndGround` (`:55456-55606`, the base
     /// frame lottery). A palm (323) standing on a 60 -> 70 converted floor
     /// re-rolls to tree 5 and draws the frame roll from the PASS stream —
     /// the streamless wrapper would seed `UnifiedRandom::new(world.seed)`
@@ -1109,7 +1214,7 @@ mod tests {
         }
     }
 
-    /// `surfaceIsDesert` sands the surface band (`:2517-2592`) and the
+    /// `surfaceIsDesert` sands the surface band (`:2350-2586`) and the
     /// sandstone walls follow in the Finish arm.
     #[test]
     fn the_desert_world_sands_the_surface_band() {
@@ -1266,7 +1371,7 @@ mod tests {
         );
     }
 
-    /// F2 (`WorldGen.cs:2227-2229`): the `Next(3)` band is drawn per ROW, not
+    /// F2 (`WorldGen.cs:2224-2229`): the `Next(3)` band is drawn per ROW, not
     /// per column — the stream advances once per visited row.
     #[test]
     fn f2_world_is_frozen_draws_next3_per_row() {
@@ -1288,7 +1393,7 @@ mod tests {
         assert_eq!(rng.0, replay.0, "one Next(3) per visited row");
     }
 
-    /// F3/F7 (`WorldGen.cs:1957-1963`): hallow's band is per row, and the
+    /// F3/F7 (`WorldGen.cs:1954-1963`): hallow's band is per row, and the
     /// noSurface half-band applies only when worldIsInfected AND noInfection
     /// are both on.
     #[test]
@@ -1339,7 +1444,7 @@ mod tests {
         assert_eq!(rng_pair.0, replay.0, "the pair halves the noSurface band");
     }
 
-    /// F4 (`WorldGen.cs:2512-2590`): the 23/199/109 arms re-skin their 7×7
+    /// F4 (`WorldGen.cs:2507-2585`): the 23/199/109 arms re-skin their 7×7
     /// `53` neighbours to 112/234/116 (23 was wrongly 234), and the band is
     /// drawn per row.
     #[test]
@@ -1370,7 +1475,7 @@ mod tests {
         assert_eq!(rng.0, replay.0, "one Next(3) per visited row");
     }
 
-    /// F5 (`WorldGen.cs:2287-2353`): the per-column SolidTile3/fence state
+    /// F5 (`WorldGen.cs:2282-2348`): the per-column SolidTile3/fence state
     /// machine — the seven-row sand skin and the wall-63 clear after the
     /// first solid.
     #[test]
@@ -1569,5 +1674,83 @@ mod tests {
         assert!(solid_tile3(&w, 5, 5), "plain active stone is SolidTile3");
         w.tile_mut(5, 5).unwrap().flags |= crate::tile::FLAG_INACTIVE;
         assert!(!solid_tile3(&w, 5, 5), "nactive() vetoes the actuated-off tile");
+    }
+
+    /// c30845/c30844: `DoSurfaceIsMushrooms`'s `noSurface` arm
+    /// (`WorldGen.cs:2088-2113`) is a whole-map scan with no surface-band
+    /// loop: walls 64/204/205/206/207 → 80, active 60 → `Convert(3)`, active
+    /// 70 / wall 80 → `Convert(0)`; the normal loop's `2 → 60` / `0 → 59`
+    /// writes and its per-row `Next(3)` draws do not run.
+    #[test]
+    fn c30845_mushroom_no_surface_arm_scans_the_whole_map() {
+        let mut w = World::new("t".into(), 20, 20);
+        w.world_surface = 10.0;
+        w.micro_seeds = MicroSeedFlags::from(MicroSeedFlags::NO_SURFACE);
+        put(&mut w, 5, 3, 2, 0, true); // grass: the normal loop would 2 -> 60
+        put(&mut w, 6, 3, 0, 0, true); // dirt: the normal loop would 0 -> 59
+        put(&mut w, 7, 3, 5, 204, false); // plain wall 204 -> 80
+        let mut rng = super::super::Rng(0x5EED);
+        let before = rng.0.clone();
+        surface_is_mushrooms(&mut w, &mut rng);
+        assert_eq!(w.tile(5, 3).unwrap().kind, 2, "no 2 -> 60 in the noSurface arm");
+        assert_eq!(w.tile(6, 3).unwrap().kind, 0, "no 0 -> 59 in the noSurface arm");
+        assert_eq!(w.tile(7, 3).unwrap().wall, 80, "wall 204 -> 80");
+        assert_eq!(rng.0, before, "no band condition draws (no Convert cells here)");
+
+        let mut w2 = World::new("t2".into(), 20, 20);
+        w2.micro_seeds = MicroSeedFlags::from(MicroSeedFlags::NO_SURFACE);
+        put(&mut w2, 5, 3, 60, 0, true);
+        let mut rng2 = super::super::Rng(0x5EED);
+        surface_is_mushrooms(&mut w2, &mut rng2);
+        assert_eq!(w2.tile(5, 3).unwrap().kind, 70, "active 60 -> Convert(3) -> 70");
+    }
+
+    /// c30835/c30836: `DoSurfaceIsDesertFinish` runs `TileFrame(i, j)` for
+    /// tile kinds 3/73/27 (`WorldGen.cs:2296-2299`) between the wall-63 clear
+    /// and the `j <= num` cloud-line continue: a surface plant whose ground
+    /// is gone is killed by `PlantCheck`.
+    #[test]
+    fn c30835_desert_finish_reframes_plants_and_sunflowers() {
+        let mut w = World::new("t".into(), 30, 40);
+        w.world_surface = 20.0;
+        w.rock_layer = 25.0;
+        put(&mut w, 10, 10, 3, 0, true); // active plant with no ground below
+        let mut rng = super::super::Rng(1);
+        surface_is_desert_finish(&mut w, &mut rng, MicroSeedFlags::none());
+        assert!(
+            !w.tile(10, 10).is_some_and(|t| t.active() && t.kind == 3),
+            "the unsupported plant is reframed (PlantCheck kills it)"
+        );
+    }
+
+    /// c30847/c30848/c30849: `DoWorldIsFrozenFinish`'s endless-Christmas arm
+    /// (`WorldGen.cs:2192-2208`): a Guide (22) in the starter ledger becomes a
+    /// Santa (142) at home = spawn, direction 1, keeping the Guide's position.
+    #[test]
+    fn c30848_frozen_finish_swaps_guide_for_santa_at_endless_christmas() {
+        let mut w = World::new("t".into(), 8, 8);
+        w.spawn_x = 4;
+        w.spawn_y = 2;
+        w.micro_seeds = MicroSeedFlags::from(MicroSeedFlags::ENDLESS_CHRISTMAS);
+        w.gen_npcs.push(crate::worldgen::starter_npcs::StarterNpc {
+            kind: 22,
+            x: 64.0,
+            y: 32.0,
+            home_x: 4,
+            home_y: 2,
+            direction: -1,
+            given_name_key: "",
+            variation: -1,
+            name_roll: 7,
+        });
+        let mut rng = super::super::Rng(1);
+        let before = rng.0.clone();
+        world_is_frozen_finish(&mut w, &mut rng);
+        let n = &w.gen_npcs[0];
+        assert_eq!(n.kind, 142, "Guide 22 -> Santa 142");
+        assert_eq!((n.x, n.y), (64.0, 32.0), "Santa takes the Guide's position");
+        assert_eq!((n.home_x, n.home_y), (4, 2), "home = spawn tile");
+        assert_eq!(n.direction, 1, "direction 1");
+        assert_eq!(rng.0, before, "no draws without For the Worthy");
     }
 }

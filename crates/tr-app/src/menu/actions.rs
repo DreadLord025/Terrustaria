@@ -505,7 +505,7 @@ impl Menu {
                 // activation cue (the C# plays BEFORE the unported body;
                 // the cue follows the vanilla row even where the port's
                 // action deviates — g22's Back-target principle):
-                //  * ManageControls `:50686` and Steam join `:50726` play 10.
+                //  * ManageControls `:52034` and Steam join `:50726` play 10.
                 // The `Page::Resolution` rows carry no `Hint` — their
                 // 12/12/11 cues ride the `Act::Out` arms above
                 // (`Action::CycleResolution`/`ToggleBorderless`/
@@ -513,7 +513,7 @@ impl Menu {
                 // Resolution 11/12 arms here were dead and are gone.
                 match self.page {
                     Page::Controls | Page::Multiplayer => {
-                        self.pending_cue = Some("Menu_Open"); // `:50686`/`:50726`
+                        self.pending_cue = Some("Menu_Open"); // `:52034`/`:50726`
                     }
                     _ => {}
                 }
@@ -785,14 +785,14 @@ impl Menu {
                 K::KeyX => {
                     let changed = !target.is_empty();
                     if changed {
-                        crate::ui::clipboard::set_text(target);
+                        crate::ui::clipboard::set_text(target.as_str());
                         target.clear();
                     }
                     Some(changed)
                 }
                 K::KeyC | K::Insert => {
                     if !target.is_empty() {
-                        crate::ui::clipboard::set_text(target);
+                        crate::ui::clipboard::set_text(target.as_str());
                     }
                     Some(false)
                 }
@@ -804,7 +804,7 @@ impl Menu {
                 K::Delete => {
                     let changed = !target.is_empty();
                     if changed {
-                        crate::ui::clipboard::set_text(target);
+                        crate::ui::clipboard::set_text(target.as_str());
                         target.clear();
                     }
                     Some(changed)
@@ -1046,14 +1046,26 @@ impl Menu {
                         // the one the address carries.
                         self.pending_cue = None;
                         return match parse_port(&self.get_port) {
-                            Some(port) => Action::Join {
-                                addr: format!("{}:{}", self.get_ip.trim(), port),
+                            Some(_) => Action::Join {
+                                addr: self.join_addr(),
                                 password: String::new(), // autoPass = false
                             },
                             None => Action::None,
                         };
                     }
-                    Page::HostPassword => return self.host_and_play(),
+                    // `Main.cs:50061-50068`: the Back-row arm
+                    // (`selectedMenu == 3 | flag5`) is tested BEFORE
+                    // `inputTextEnter`, so Enter on the highlighted Back row
+                    // runs `ExitServerPasswordMenu` (`:53419-53430`) —
+                    // silent, clears the password — never `HostAndPlay`.
+                    Page::HostPassword => {
+                        if self.selected == 3 {
+                            self.pending_cue = None;
+                            self.server_password.clear();
+                            return Action::ExitServerPassword;
+                        }
+                        return self.host_and_play();
+                    }
                     Page::JoinPassword => return self.send_join_password(),
                     _ => {}
                 }
@@ -1096,11 +1108,19 @@ impl Menu {
     /// The join address `getIP + ":" + ListenPort` (`OnSubmitServerPort`,
     /// `Main.cs:53448-53455`): built from the PARSED u16 port — never the raw
     /// `get_port` text (`" 5 "` parses to 5 for the gate, so the address must
-    /// say `host:5`, not `host: 5 `) — and a trimmed IP.
+    /// say `host:5`, not `host: 5 `) — and a trimmed IP. An IPv6 literal
+    /// (`::1`) is bracketed: C# resolves the host separately (`Dns`, `getIP`
+    /// is never concatenated), `ToSocketAddrs` needs `[ipv6]:port`.
     pub(super) fn join_addr(&self) -> String {
+        let host = self.get_ip.trim();
+        let host = if host.contains(':') && !host.starts_with('[') {
+            format!("[{host}]")
+        } else {
+            host.to_string()
+        };
         match parse_port(&self.get_port) {
-            Some(port) => format!("{}:{}", self.get_ip.trim(), port),
-            None => format!("{}:{}", self.get_ip.trim(), self.get_port.trim()),
+            Some(port) => format!("{host}:{port}"),
+            None => format!("{host}:{}", self.get_port.trim()),
         }
     }
 }

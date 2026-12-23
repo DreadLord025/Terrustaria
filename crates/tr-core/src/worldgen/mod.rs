@@ -471,7 +471,7 @@ pub fn generate_with_chest_sweep<'a>(
     // and the layout rolls — before `AddPasses`; it is not a pass):
     // the frame-important boot statics, the value noise and the three
     // contract streams (the seed constants moved into `pipeline::Streams`
-    // verbatim). Then the config (`WorldGen.cs:11080` — parsed once per
+    // verbatim). Then the config (`WorldGen.cs:11106` — parsed once per
     // generation) and the pipeline (`WorldGen.cs:11086-11088`'s
     // AddPasses + DisablePassesForSpecialSeeds + the WorldGenerator loop).
     pipeline::boot_statics(&mut world);
@@ -651,7 +651,7 @@ mod tests {
         }
     }
 
-    /// The Dunes pass (`WorldGen.cs:11517-11579` / `desert_dunes.rs`) places
+    /// The Dunes pass (`WorldGen.cs:11551-11612` / `desert_dunes.rs`) places
     /// its dune groups at RANDOM interior origins, rejecting the jungle, the
     /// world centre and the snow band — vanilla never has a fixed
     /// "desert at `centre - 380`" band (that was the retired compact-terrain
@@ -1901,9 +1901,16 @@ mod tests {
         assert_eq!(one_shot.skyblock_low_tiles, incremental.skyblock_low_tiles);
         assert_eq!(one_shot.skyblock_no_hellstone, incremental.skyblock_no_hellstone);
         // `GenVars.crimsonLeft` (`WorldGen.cs:11242`, the second Reset draw):
-        // the runner publishes it at boot; the one-shot `pipeline::run` does
-        // not stamp `world.crimson_left` (cross-file, outside F364 — see the
-        // F364 report), so only the runner side is pinned here.
+        // both the one-shot `pipeline::run` and the runner publish the draw.
+        assert_eq!(
+            one_shot.crimson_left, incremental.crimson_left,
+            "the one-shot and incremental worlds publish the same crimsonLeft draw"
+        );
+        assert_eq!(
+            one_shot.crimson_left,
+            pipeline::reset_genvars_for_test(&opts).crimson_left,
+            "the one-shot world publishes the Reset crimsonLeft draw"
+        );
         assert_eq!(
             incremental.crimson_left,
             pipeline::reset_genvars_for_test(&opts).crimson_left,

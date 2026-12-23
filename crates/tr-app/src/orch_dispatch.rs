@@ -350,10 +350,12 @@ mod tests {
         D54Settings { position: Vec2::new(1600.0, 1600.0), movement: Vec2::new(3.0, -4.0), info: 0, invoker: 0 }
     }
 
-    /// WITNESS 1 — the arm-count pin: exactly the 28 d54j kind bytes draw
-    /// (a non-zero stream advance on a live player / a 16px line); every
-    /// other byte — e4's 15 lane-owned kinds AND the unported bodies —
-    /// drops with ZERO draws (`_ => {}`).
+    /// WITNESS 1 — the arm-count pin: exactly the 30 d54j drawing kind
+    /// bytes (31/48/53 landed by c20905) draw (a non-zero stream advance
+    /// on a live player / a 16px line); every other byte — e4's 17
+    /// lane-owned kinds AND the unported bodies — drops with ZERO draws
+    /// (`_ => {}`). Flint (41) is pinned separately below; 82 (Count) is
+    /// a stray byte.
     #[test]
     fn w4_d54j_arm_count_pin() {
         let w = World::new("t".into(), 200, 200);
@@ -367,7 +369,7 @@ mod tests {
         let mut gen_rng = UnifiedRandom::new(7);
         let mut dust = DustPool::new();
         let owned = [
-            26u8, 27, 29, 32, 35, 36, 38, 39, 42, 44, 47, 49, 50,
+            26u8, 27, 29, 31, 32, 35, 36, 38, 39, 42, 44, 47, 48, 49, 50, 53,
             56, 57, 58, 59, 60, 61, 63, 68, 69, 74, 75, 79, 80, 81,
         ];
         for kind in owned {
@@ -392,8 +394,9 @@ mod tests {
         }
         // e4's lane-owned kinds + unported bodies + strays.
         let unowned = [
-            0u8, 1, 3, 5, 7, 8, 9, 12, 13, 14, 15, 25, 37, 48, 55, 62, 72, 77, 82,
-            2, 4, 6, 10, 11, 16, 28, 30, 31, 33, 34, 40, 43, 45, 46, 51, 64, 65, 66, 67, 70, 71, 73, 76, 78,
+            0u8, 1, 3, 5, 7, 8, 9, 12, 13, 14, 15, 25, 37, 55, 62, 72, 77, 82,
+            2, 4, 6, 10, 11, 16, 17, 18, 19, 20, 21, 22, 23, 24, 28, 30, 33, 34,
+            40, 43, 45, 46, 51, 52, 54, 64, 65, 66, 67, 70, 71, 73, 76, 78,
         ];
         for kind in unowned {
             let mut rng = UnifiedRandom::new(54);

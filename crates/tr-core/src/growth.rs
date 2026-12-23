@@ -1586,7 +1586,13 @@ pub fn update_world_overground_tile_ts(
         // `:72068-72071`: `GrowAlch`; the walk continues (the tile is
         // `nactive`, so the nactive block below still runs — the C#
         // `else if` only gates the pre-chain against the beach arm).
-        grow_alch(world, x, y, day_time, raining, rng);
+        // The drowned-herb `KillTile` record goes into the growth-kill sink
+        // (C# `KillTile(x, y)` drops with `noItem = false`).
+        if let Some(kill) = grow_alch(world, x, y, day_time, raining, rng) {
+            if let Some(sink) = kills.as_mut() {
+                sink.kill(world, rng, kill);
+            }
+        }
     } else if !active {
         // `:72072-72145`: the beach shell pile. `grow_shell_pile_outcome`
         // carries the `j < worldSurface+10` / beach-x / inactive gates itself,
@@ -5465,7 +5471,13 @@ pub fn update_world_underground_tile_ts(
     // `:73248-73251`: the alch arm is the if-chain head; it does NOT consume
     // the pick — the C# then runs the wall arms for every path (C2-6).
     if TILE_ALCH.contains(&kind) {
-        grow_alch(world, i, j, day_time, raining, rng);
+        // The drowned-herb `KillTile` record goes into the growth-kill sink
+        // (C# `KillTile(x, y)` drops with `noItem = false`).
+        if let Some(kill) = grow_alch(world, i, j, day_time, raining, rng) {
+            if let Some(sink) = kills.as_mut() {
+                sink.kill(world, rng, kill);
+            }
+        }
     } else if !active {
         // The `else` arm (`:74622-74628`): the web, then the town-NPC gate.
         // The C# runs ONLY these two here — it never calls `hardUpdateWorld` on

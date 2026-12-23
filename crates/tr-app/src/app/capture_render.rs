@@ -78,6 +78,12 @@ pub(crate) struct CaptureWorld<'a> {
     pub temporary_animations: &'a crate::drawdata_cases_b::TemporaryAnimations,
     pub player_assets: &'a crate::render::entities::PlayerAssets,
     pub npc_assets: &'a crate::render::entities::NpcAssets,
+    /// `Main.SceneMetrics.PerspectivePlayer` (`Main.LocalPlayer`, `Main.cs:64233`
+    /// / `:64254`): the live player whose Spelunker / Danger Sense / Biome
+    /// Sight / ice-skates / fire-walk / luck flags the capture's tile visuals
+    /// read (`TileDrawing.cs:475`, `:905-979`). The entity `player` arg stays
+    /// `None` (`Main.DrawCapture`'s `DrawTiles` draws no entities).
+    pub perspective_player: Option<&'a crate::player::Player>,
     /// W4-g68: the `EmitTreeLeaves` spawns go straight into the gore pool
     /// (`Main.gore`) — the retired 400-cap `LeafSpawn` Vec channel is gone.
     /// `main_rand` is the bare `Main.rand` stand-in the `NewGore*` internals
@@ -114,6 +120,9 @@ pub(crate) struct CaptureWorld<'a> {
     /// `Main.shimmerAlpha` — `DrawCapture` does not reset it; the cave
     /// backdrop's flat arms dim by `1 - alpha` (`Main.cs:53322-25`).
     pub shimmer_alpha: f32,
+    /// The live `SceneState`: the tile pass reads its `shimmer_alpha` for the
+    /// `DrawBlack` skip (`Main.cs:59569`) and the shimmer light blend.
+    pub scene_state: &'a tr_core::scene::SceneState,
     /// `Main.critterCage` (`Main.cs:1445`) — the tile pass clears/sets it.
     pub critter_cage: &'a mut bool,
     /// `Main.chest[]` (`Main.cs:66994`).
@@ -143,6 +152,17 @@ pub(crate) struct CaptureWorld<'a> {
     /// camera, `:56822-56828` — the port draws them at the chunk camera
     /// unscaled, a documented approximation).
     pub cloud_field: &'a crate::cloud::CloudField,
+    /// `Main.cloudBGAlpha` (`rain.cloud_bg()`) — `DrawSurfaceBG`'s storm
+    /// cloud-bank alpha (`Main.cs:61027-61115`); `DrawCapture` never resets it.
+    pub cloud_bg: f32,
+    /// `SkyManager`'s live `SlimeSky`: `is_active()` gates its depth strata.
+    pub slime_sky: &'a crate::slime_sky::SlimeSky,
+    /// `SkyManager`'s live `SandstormSky` + `Main.sandstorm.severity`.
+    pub sandstorm_sky: &'a crate::render::sandstorm_sky::SandstormSky,
+    pub sandstorm_severity: f32,
+    /// The live `AmbientSky` entities (`ambience.entities`) drawn at the
+    /// `DrawSurfaceBG` depth boundaries (`Main.cs:61076`/`:61110`).
+    pub ambience: &'a [crate::ambience::SkyEntity],
     /// The live `PartySky` balloon field (`EventSkies`); the capture threads
     /// the frame's state like the other `Main.*` statics (`Main.cs:56675`).
     pub event_skies: &'a crate::event_skies::EventSkies,
@@ -251,6 +271,10 @@ pub(crate) struct GpuCaptureRenderer<'a> {
     pub frame_buffer: &'a mut Option<(wgpu::Texture, wgpu::TextureView)>,
     /// `CaptureCamera._scaledFrameBuffer` (`:155`), sized per capture.
     pub scaled_buffer: &'a mut Option<(wgpu::Texture, wgpu::TextureView, u32)>,
+    /// The 2048² capture layer family (seven world layers + sky/screen),
+    /// held across the chunks beside the framebuffers: allocated once per
+    /// capture, not once per 128-tile chunk (`CaptureCamera.cs:97-100`).
+    pub capture_family: &'a mut Option<RenderTargetFamily>,
     /// `Filters.Scene`'s capture chain (`CaptureCamera.cs:225`/`:234`,
     /// `FilterManager.cs:134-206`): the App's post pipeline runs the active
     /// scene filters on the chunk framebuffer when `Lighting.NotRetro`.
@@ -490,7 +514,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
             // min-screen inflate + world-border clamp (`:58415-58421`).
             // `capture_bg_frame` carries the logical screenPosition.Y /
             // worldRect size and the framebuffer map `origin + scale * local`.
-            let (capture_bg_head_y, capture_scene_width, capture_bg_frame) = {
+            let (capture_bg_head_y, capture_scene_width, capture_bg_frame, capture_bg_left) = {
                 let world = self.cw.world;
                 // `Utils.Remap` (`Utils.cs:350-353`): clamped Lerp over double.
                 let remap = |from_value: f64,
@@ -588,6 +612,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                             vertical_parallax_override: None,
                             sc_adj: None,
                         },
+                        tl.x,
                     )
                 } else {
                     // `:58395-58399`: Intersect((0, 0, maxTilesX, (int)worldSurface), Area),
@@ -663,6 +688,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                             vertical_parallax_override: Some(vpo),
                             sc_adj: Some(sc_adj),
                         },
+                        tl.x,
                     )
                 }
             };
@@ -692,9 +718,10 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
             }
             // `Main.cs:58447` — `DrawSurfaceBG(spriteBatchBeginner,
             // verticalParallaxOverride)` at the chunk camera with the
-            // capture-only bg-alpha arrays. No ambience in the capture (the
-            // C# draws none); `DrawSimpleSurfaceBackground`/`DrawSunAndMoon`
-            // already landed earlier in this same batch.
+            // capture-only bg-alpha arrays and the live storm/sky inputs
+            // (`Main.cloudBGAlpha` + the active `SkyManager` skies, which
+            // `DrawCapture` never resets); `DrawSimpleSurfaceBackground`/
+            // `DrawSunAndMoon` already landed earlier in this same batch.
             let atmo = sky_back.atmo;
             let tint = sky_back.tint;
             let amb_view_cam = capture_bg_frame.origin
@@ -729,12 +756,17 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 tint,
                 atmo,
                 false,
-                None,
+                // `SkyManager`'s active skies: the `SlimeSky`/`SandstormSky`
+                // strata and the sandstorm severity (`Main.cs:61076-61113`).
+                self.cw.slime_sky.is_active().then_some(self.cw.slime_sky),
                 self.cw.event_skies,
                 self.cw.forest_hills,
                 self.cw.flash_power,
-                None,
-                0.0,
+                self.cw
+                    .sandstorm_sky
+                    .is_active()
+                    .then_some(self.cw.sandstorm_sky),
+                self.cw.sandstorm_severity,
                 &*self.cw.light,
                 0.0,
                 &mut hell_bottom,
@@ -746,7 +778,10 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 &bg_front,
                 &bg_far,
                 tint,
-                0.0,
+                // `Main.cloudBGAlpha` (`rain.cloud_bg()`): the storm-cloud
+                // banks `DrawSurfaceBG` draws when `cloudBGAlpha > 0`
+                // (`Main.cs:61043-61115`); `DrawCapture` never resets it.
+                self.cw.cloud_bg,
                 // `Main.cs:61025`: `DrawSurfaceBG` reads the LIVE
                 // `Main.BackgroundEnabled` (`if (BackgroundEnabled)` at
                 // `:61025`, `:61119`, `:61185`, `:61200`); `DrawCapture`
@@ -756,7 +791,8 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 self.cw.anim_time,
                 self.cw.counter,
                 self.cw.mouse_text_color,
-                &[],
+                // The live `AmbientSky` entities at the depth boundaries.
+                self.cw.ambience,
                 &*self.cw.lookups,
                 &amb_ctx,
                 &mut amb_last,
@@ -784,22 +820,12 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
             // `Main.cs:58448-58473` (`DrawUnderworldBackground`): the hell
             // parallax stack right after `DrawSurfaceBG`, still inside the
             // captureBackground head (before MoonMoon / background liquid).
-            // `:56840` hands the LIVE `GameZoomTarget` to the stack's push-up.
-            crate::render::sky::draw_underworld_background(
-                &mut self.renderer,
-                camera,
-                // The background head renders at zoom 1 ...
-                1.0,
-                // ... but `DrawCapture` hands the LIVE `GameZoomTarget` to
-                // the hell stack's push-up (`Main.cs:56840`).
-                self.cw.game_zoom,
-                screen,
-                self.cw.world,
-                self.cw.sky,
-                self.cw.anim_time % 3600.0,
-                self.cw.flash_power[12],
-                true,
-            );
+            // The head's surface quads render first at the chunk camera; the
+            // underworld stack then renders in its own batch: the
+            // `CameraSpaceEffects` arm keeps the chunk camera and hands the
+            // LIVE `GameZoomTarget` to the push-up (`Main.cs:58448-58451`),
+            // the else arm re-frames onto the underworld band with
+            // `zoomForPushUp = 1` (pushUp 0, `:58452-58473`).
             self.renderer.render_back(
                 self.gpu,
                 &fb,
@@ -808,6 +834,83 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 self.cw.anim_time,
                 None,
             );
+            if settings.camera_space_effects {
+                crate::render::sky::draw_underworld_background(
+                    &mut self.renderer,
+                    camera,
+                    // The background head renders at zoom 1 ...
+                    1.0,
+                    // ... but `DrawCapture` hands the LIVE `GameZoomTarget` to
+                    // the hell stack's push-up (`Main.cs:56840`).
+                    self.cw.game_zoom,
+                    screen,
+                    self.cw.world,
+                    self.cw.sky,
+                    self.cw.anim_time % 3600.0,
+                    self.cw.flash_power[12],
+                    true,
+                );
+                self.renderer.render_back(
+                    self.gpu,
+                    &fb,
+                    camera.to_array(),
+                    1.0,
+                    self.cw.anim_time,
+                    None,
+                );
+            } else {
+                // `Main.cs:58454-58473`: the band intersection re-frame
+                // (`underworld_capture_camera_override`); `vector4` is the
+                // captureBackground head's worldRect top-left (`:58379`).
+                let world = self.cw.world;
+                let ow = crate::render::bg_target::underworld_capture_camera_override(
+                    [
+                        settings.area.x,
+                        settings.area.y,
+                        settings.area.width,
+                        settings.area.height,
+                    ],
+                    world.width,
+                    world.height,
+                    world.height - 200,
+                    1200,
+                    [capture_bg_left, capture_bg_head_y],
+                );
+                let ow_sp = Vec2::new(ow.screen_position[0], ow.screen_position[1]);
+                let ow_screen = Vec2::new(ow.screen_size[0], ow.screen_size[1]);
+                let ow_camera = ow_sp + ow_screen * 0.5;
+                // C# maps `plan -> plan * scale - t` (`:58464-58469`); the
+                // render_back camera below realises that transform
+                // (`screen = (world - cam) * zoom + FB/2`, zoom = scale).
+                let ow_t = Vec2::new(
+                    ow.translation_sub[0],
+                    ow.translation_sub[1] + ow.translation_sub_y_extra,
+                );
+                let ow_render_cam =
+                    ow_sp + (Vec2::splat(FB as f32 * 0.5) + ow_t) / ow.scale;
+                crate::render::sky::draw_underworld_background(
+                    &mut self.renderer,
+                    ow_camera,
+                    1.0,
+                    // `DrawUnderworldBackground()` default `zoomForPushUp = 1`
+                    // (`Main.cs:54123`, `:58472`): pushUp 0.
+                    1.0,
+                    ow_screen,
+                    world,
+                    self.cw.sky,
+                    self.cw.anim_time % 3600.0,
+                    self.cw.flash_power[12],
+                    true,
+                );
+                self.renderer.render_back(
+                    self.gpu,
+                    &fb,
+                    ow_render_cam.to_array(),
+                    ow.scale,
+                    self.cw.anim_time,
+                    None,
+                );
+            }
             self.renderer.restore_back(parked);
         }
         // Drive the seven layers through the executor with renderCount 99
@@ -836,21 +939,27 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         // to 0 (`Main.cs:58175-58181`: `(2048 - 2048) / 2`), so every layer is
         // `2048 × 2048` and `UpdateContent`'s screen override is the full
         // 2048² chunk — pixel-for-pixel what `Main.DrawCapture` draws straight
-        // into `_frameBuffer` at zoom 1.
-        let mut capture_family = RenderTargetFamily::init(
-            &gpu.device,
-            gpu.config.format,
-            (FB, FB),
-            true,
-            true,
-            tr_render::RENDER_TARGET_MAX_REACH,
-        );
+        // into `_frameBuffer` at zoom 1. The family is App-owned beside
+        // `frame_buffer`/`scaled_buffer`: allocated once per capture and
+        // reused across every chunk (`CaptureCamera.cs:97-100`), cleared at
+        // capture finish.
+        let format = gpu.config.format;
+        let capture_family = self.capture_family.get_or_insert_with(|| {
+            RenderTargetFamily::init(
+                &gpu.device,
+                format,
+                (FB, FB),
+                true,
+                true,
+                tr_render::RENDER_TARGET_MAX_REACH,
+            )
+        });
         // `Main.cs:58574`/`:58599`: the capture's `DrawTiles(solidLayer: false)`
         // runs BEFORE `DrawTiles(solidLayer: true)` on the one
         // `TileDrawing._rand` stream, so the capture family renders/consumes
         // Tile2 (non-solid) before Tile (solid) (c0393).
         tr_render::render_to_targets_tile2_first(
-            &mut capture_family,
+            capture_family,
             &gpu.device,
             &gpu.queue,
             true,
@@ -926,15 +1035,15 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         }
         // `DrawLiquid(bg: true, ...)` (`:56895-56901`): the background liquid
         // pass (the `BackWater` target) draws before `DrawBackground`/`DrawWalls`.
-        composite_capture(gpu, renderer, &capture_family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::BackWater);
-        composite_capture(gpu, renderer, &capture_family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Background);
-        composite_capture(gpu, renderer, &capture_family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Wall);
+        composite_capture(gpu, renderer, &*capture_family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::BackWater);
+        composite_capture(gpu, renderer, &*capture_family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Background);
+        composite_capture(gpu, renderer, &*capture_family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Wall);
         if let Some(ents) = self.entities.as_ref() {
             crate::app::capture_entities::draw_capture_mid_entities(
                 gpu, renderer, &self.cw, ents, camera, screen, &fb, capture_entities,
             );
         }
-        composite_capture(gpu, renderer, &capture_family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Tile2);
+        composite_capture(gpu, renderer, &*capture_family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Tile2);
         // `Main.cs:58576` — `DrawTileEntities(solidLayer: false)` right after
         // `DrawTiles(solidLayer: false)` (`:58574`) and before the waterfalls
         // (`:58582`): `PostDrawTiles(false)` (`TileDrawing.cs:414-434`) draws
@@ -957,7 +1066,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 gpu, renderer, &mut self.cw, camera, screen, &fb, &liquid_alpha,
             );
         }
-        composite_capture(gpu, renderer, &capture_family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Tile);
+        composite_capture(gpu, renderer, &*capture_family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Tile);
         // `Main.cs:58601` — `DrawTileEntities(solidLayer: true)` right after
         // `DrawTiles(solidLayer: true)` (`:58599`) and before the entity tail
         // (`:58602`): `PostDrawTiles(true)` (`TileDrawing.cs:440-446` —
@@ -1011,7 +1120,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 );
             }
         }
-        composite_capture(gpu, renderer, &capture_family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Water);
+        composite_capture(gpu, renderer, &*capture_family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Water);
         // `Main.cs:58641-58644` — the `if (captureMech) { ... DrawWires(); }`
         // tail: the wire/actuator overlay draws AFTER the foreground liquid and
         // before the readback. `capture_mech` is the `WiresUI.Settings.DrawWires`
@@ -1424,8 +1533,8 @@ fn render_capture_layer(
                 // never reset by `DrawCapture` (`frame/draw.rs:3319`).
                 let cave_parallax_live = cw.cave_parallax;
                 // `Main.ShouldShowInvisibleBlocksAndWalls` (`Main.cs:58023-58030`):
-                // the live frame's combined sight flag (`draw.rs:1513`).
-                let show_invisible = cw.params.draw_invisible_walls || crate::env::show_invisible();
+                // the live predicate, same as the tile/wall passes.
+                let show_invisible = capture_show_invisible(cw);
                 // W4-g72 closeout delta 64d §2: the 14-arg append — the live
                 // sight flag (bg wall gate), the frame's scene metrics, the
                 // App's live cavern-style latch, and the unwired shimmer ramp

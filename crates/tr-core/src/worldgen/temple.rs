@@ -1965,12 +1965,12 @@ fn solid_allow_bottom_slope_p2(world: &World, x: i32, y: i32, spike_solid: bool)
         && (t.flags & crate::tile::FLAG_INACTIVE) == 0
 }
 
-/// `WorldGen.SlopeTile(i, j, slope = 0)` (`WorldGen.cs:80768-80803`) — the
-/// generation slice: the `CanPoundTile` gate (`:80695-80743` — the mechanism
+/// `WorldGen.SlopeTile(i, j, slope = 0)` (`WorldGen.cs:82277-82312`) — the
+/// generation slice: the `CanPoundTile` gate (`:82204-82252` — the mechanism
 /// kinds, the raw-type `TileID.Sets.Boulders` check, the gen-time 190/30
 /// refusals, the active `ForbidsSloping` anchor above, `CanKillTile`), then
 /// `halfBrick(false); slope(0)`; the non-generation effects
-/// (`:80776-80797`) never fire.
+/// (`:82285-82306`) never fire.
 fn slope_tile_p2(world: &mut World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
@@ -1981,12 +1981,12 @@ fn slope_tile_p2(world: &mut World, x: i32, y: i32) -> bool {
     if td::SET_BOULDERS.has(t.kind) {
         return false;
     }
-    // `:80726-80736`: the generation-only refusals (the planter box 30 and
+    // `:82235-82244`: the generation-only refusals (the planter box 30 and
     // the grass 190 — raw type, no active gate).
     if t.kind == 190 || t.kind == 30 {
         return false;
     }
-    // `:80737-80740` + `ForbidsSloping` (`:80745-80766`): an ACTIVE object
+    // `:82246-82249` + `ForbidsSloping` (`:82254-82275`): an ACTIVE object
     // above that forbids sloping refuses the pound.
     if world.tile(x, y - 1).is_some_and(|a| {
         a.active()
@@ -4470,8 +4470,8 @@ mod tests {
 
     /// W4-g43: the pound/plate gates — `CanPoundTile`'s gen-time 190/30
     /// refusals and the active `ForbidsSloping` anchor above
-    /// (`WorldGen.cs:80726-80740`), `CanGeneratePressurePlateAt`'s raw-type
-    /// boulder floor + echo wall 350 (`:11040-11047`).
+    /// (`WorldGen.cs:82235-82249`), `CanGeneratePressurePlateAt`'s raw-type
+    /// boulder floor + echo wall 350 (`:11055-11075`).
     #[test]
     fn w4_g43_pound_and_plate_gates() {
         let mut world = World::new("t".into(), 300, 300);

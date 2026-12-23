@@ -349,6 +349,14 @@ pub(crate) fn plot_tile_line(
     let half = width / 2.0;
     let delta = (end.0 - start.0, end.1 - start.1);
     let len = (delta.0 * delta.0 + delta.1 * delta.1).sqrt();
+    // A zero-length line (start == end: a stationary owner/pet) normalises
+    // to NaN; in the C# `(int)double.NaN >> 4` is -134217728 and
+    // `CastLightOpen` (`DelegateMethods.cs:731-734`) rejects x < 0, aborting
+    // with no light. Rust's `NaN as i32` saturates to 0 and would light tile
+    // (0,0), so short-circuit to the C# abort result.
+    if len == 0.0 {
+        return false;
+    }
     let unit = (delta.0 / len, delta.1 / len);
     // The perpendicular offset (−unit.Y, unit.X) * half (`Utils.cs:2477`).
     let perp = (-unit.1 * half, unit.0 * half);

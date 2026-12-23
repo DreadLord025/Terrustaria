@@ -800,9 +800,12 @@ pub(crate) fn update_bug_net(app: &mut App) -> bool {
     // the net cadence's uid-keyed gone-diff sends the despawn `23`s).
     removed.sort_unstable();
     removed.dedup();
+    let talk_uid = app.talk_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
+    let shop_uid = app.shop_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
     for i in removed.into_iter().rev() {
         app.npcs.remove(i);
     }
+    app.remap_npc_latches(talk_uid, shop_uid);
     // `Player.cs:43658-43661`: the golden/fireproof pair cuts tiles with
     // `cutExtraTiles: true` on every swing tick, AFTER the catch pass.
     if row.cuts_tiles {
@@ -972,7 +975,9 @@ pub(crate) fn catch_npc(app: &mut App, i: usize, who: u8) -> bool {
                         slot: slot as i16,
                         reserved_for: who,
                         hold: crate::item::DEFAULT_GRAB_DELAY as u32,
-                        grab_delay_player: crate::item::GRAB_DELAY_ALL,
+                        // `ReserveFor` leaves the fresh `grabDelayPlayer` at
+                        // its 0 default (`WorldItem.cs:24`).
+                        grab_delay_player: 0,
                         grab_delay: 0,
                         x: ox,
                         y: oy,

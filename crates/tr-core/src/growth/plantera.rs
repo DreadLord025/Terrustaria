@@ -1,17 +1,17 @@
 //! The Plantera bulb event placement — `WorldGen.
-//! GeneratePlanteraBulbOnAllMechsDefeated` (`WorldGen.cs:74127-74186`) +
-//! `AttemptToGeneratePlanteraBulbAt` (`:74188-74267`). W4-c31 jungle
+//! GeneratePlanteraBulbOnAllMechsDefeated` (`WorldGen.cs:74948-75016`) +
+//! `AttemptToGeneratePlanteraBulbAt` (`:75018-75099`). W4-c31 jungle
 //! residuals (the placement / worldgen side; the draw side is W4-g84).
 //!
 //! The C# fires it from `NPC.OnGameEventClearedForTheFirstTime` case
-//! 16/17/18 (`NPC.cs:78780-78788`) when the third mech boss falls
+//! 16/17/18 (`NPC.cs:79734-79742`) when the third mech boss falls
 //! (`Main.netMode != 1 && Main.hardMode && downedMechBoss1/2/3`). It scans
 //! the jungle half of the underground for a jungle-grass (60) — or, in the
 //! last 500 attempts, a mud (59) — ceiling and forces a 238 bulb onto it,
 //! carving a 4×4 grass ring when the spot is too crowded.
 //!
 //! Deviations: `Main.dungeonX` reads the port's `World.dungeon_x`;
-//! `Main.UnderworldLayer` = `maxTilesY - 200` (`Main.cs:2790`). The
+//! `Main.UnderworldLayer` = `maxTilesY - 200` (`Main.cs:3000`). The
 //! `NetMessage.SendTileSquare` sides are MP scope (the host path). The
 //! `SquareTileFrame` re-frames ride the port's `square_tile_frame_gen`.
 
@@ -23,10 +23,10 @@ use crate::UnifiedRandom;
 // the placement helper is the g42 keeper `jungle::place_jungle_plant` (the
 // kill-sweep + paint-inherit + boot-frame superset); the c31 `jungle_plants`
 // module is dropped. Both call sites pass `inherit_paint: true`, matching
-// the C# `inheritPaint: true` (`:74238`/`:74253`).
+// the C# `inheritPaint: true` (`:75070`/`:75085`).
 use super::jungle::place_jungle_plant;
 
-/// `WorldGen.IsAContainer` (`WorldGen.cs:48822-48829`): the basic dresser /
+/// `WorldGen.IsAContainer` (`WorldGen.cs:49298-49305`): the basic dresser /
 /// chest / fake-chest sets plus the two hardcoded kinds 470/475.
 fn is_a_container(t: &crate::tile::Tile) -> bool {
     crate::tiledata::SET_BASIC_DRESSER.has(t.kind)
@@ -36,7 +36,7 @@ fn is_a_container(t: &crate::tile::Tile) -> bool {
         || crate::tiledata::SET_BASIC_CHEST_FAKE.has(t.kind)
 }
 
-/// The force-bulb veto set (`:74206`): a container, or one of the listed
+/// The force-bulb veto set (`:75038`): a container, or one of the listed
 /// furniture / painting / boulder kinds, drops the score to −1.
 fn bulb_veto(t: &crate::tile::Tile) -> bool {
     is_a_container(t)
@@ -50,13 +50,19 @@ fn bulb_veto(t: &crate::tile::Tile) -> bool {
 }
 
 /// `WorldGen.AttemptToGeneratePlanteraBulbAt(i, j, forceBulb)`
-/// (`WorldGen.cs:74188-74267`). The force arm scores the 4×4 box (mud/grass
+/// (`WorldGen.cs:75018-75099`). The force arm scores the 4×4 box (mud/grass
 /// +1, other active −1, a veto kind → −1 abort), needs ≥ 12, then clears the
 /// box and rings it with grass before placing the bulb; the plain arm just
 /// places. Returns whether a 238 landed at the anchor.
-fn attempt_bulb_at(world: &mut World, i: i32, j: i32, force_bulb: bool) -> bool {
+fn attempt_bulb_at(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    force_bulb: bool,
+    rng: &mut UnifiedRandom,
+) -> bool {
     if force_bulb {
-        // The 4×4 score (`:74192-74220`): k/l in [-2, 2).
+        // The 4×4 score (`:75022-75048`): k/l in [-2, 2).
         let mut num = 0;
         'outer: for k in -2..2 {
             for l in -2..2 {
@@ -80,7 +86,7 @@ fn attempt_bulb_at(world: &mut World, i: i32, j: i32, force_bulb: bool) -> bool 
         if num < 12 {
             return false;
         }
-        // The clear + grass ring (`:74221-74237`): the border cells (m ==
+        // The clear + grass ring (`:75053-75069`): the border cells (m ==
         // -2/1 or n == -2/1) become active grass 60, the inner 2×2 clears.
         for m in -2..2 {
             for n in -2..2 {
@@ -96,22 +102,22 @@ fn attempt_bulb_at(world: &mut World, i: i32, j: i32, force_bulb: bool) -> bool 
                         t.flags |= FLAG_ACTIVE;
                     }
                 }
-                crate::edit::square_tile_frame_gen_legacy_runtime(world, cx, cy);
+                crate::edit::square_tile_frame_gen(world, cx, cy, rng);
             }
         }
-        place_jungle_plant(world, i, j, 238, 0, 0, true);
+        place_jungle_plant(world, i, j, 238, 0, 0, true, rng);
         if world.tile(i, j).is_some_and(|t| t.kind == 238) {
-            crate::edit::square_tile_frame_gen_legacy_runtime(world, i, j);
-            crate::edit::square_tile_frame_gen_legacy_runtime(world, i + 2, j);
-            crate::edit::square_tile_frame_gen_legacy_runtime(world, i - 1, j);
+            crate::edit::square_tile_frame_gen(world, i, j, rng);
+            crate::edit::square_tile_frame_gen(world, i + 2, j, rng);
+            crate::edit::square_tile_frame_gen(world, i - 1, j, rng);
             return true;
         }
     } else {
-        place_jungle_plant(world, i, j, 238, 0, 0, true);
+        place_jungle_plant(world, i, j, 238, 0, 0, true, rng);
         if world.tile(i, j).is_some_and(|t| t.kind == 238) {
-            crate::edit::square_tile_frame_gen_legacy_runtime(world, i, j);
-            crate::edit::square_tile_frame_gen_legacy_runtime(world, i + 2, j);
-            crate::edit::square_tile_frame_gen_legacy_runtime(world, i - 1, j);
+            crate::edit::square_tile_frame_gen(world, i, j, rng);
+            crate::edit::square_tile_frame_gen(world, i + 2, j, rng);
+            crate::edit::square_tile_frame_gen(world, i - 1, j, rng);
             return true;
         }
     }
@@ -119,7 +125,7 @@ fn attempt_bulb_at(world: &mut World, i: i32, j: i32, force_bulb: bool) -> bool 
 }
 
 /// `WorldGen.GeneratePlanteraBulbOnAllMechsDefeated`
-/// (`WorldGen.cs:74127-74186`): 2500 attempts over the jungle-half
+/// (`WorldGen.cs:74948-75016`): 2500 attempts over the jungle-half
 /// underground rectangle; each drops a column to the first jungle-grass
 /// ceiling (mud in the last 500, any tile in the last 200), then tries the
 /// bulb at the cell above and its two neighbours. Returns whether a bulb
@@ -140,12 +146,12 @@ pub fn generate_plantera_bulb_on_all_mechs_defeated(
     let x0 = (if flag { width as f64 * 0.15 } else { width as f64 * 0.65 }) as i32;
     let x1 = (if flag { width as f64 * 0.35 } else { width as f64 * 0.85 }) as i32;
     let y0 = world.world_surface as i32;
-    let underworld = height - 200; // `Main.UnderworldLayer` (`Main.cs:2790`)
+    let underworld = height - 200; // `Main.UnderworldLayer` (`Main.cs:3000`)
     let rect_w = x1 - x0;
     let rect_h = underworld - y0;
     // No degenerate-band guard: the C# builds `new Rectangle(x0, y0, x1-x0,
     // UnderworldLayer-y0)` and draws `Next(Width)`/`Next(Height)` from it
-    // (`:74130-74140`); once a band is negative, `UnifiedRandom.Next` throws
+    // (`:74950-74964`); once a band is negative, `UnifiedRandom.Next` throws
     // `ArgumentOutOfRangeException` (`UnifiedRandom.cs:136-139`). `next_max`
     // asserts on the same negative bound, so a degenerate world aborts the
     // event exactly where the C# throws instead of returning `false`.
@@ -156,9 +162,9 @@ pub fn generate_plantera_bulb_on_all_mechs_defeated(
         num4 -= 1;
         let mut px = x0 + rng.next_max(rect_w);
         let mut py = y0 + rng.next_max(rect_h);
-        // The ceiling walk (`:74142-74168`): up to 500 steps upward, the
+        // The ceiling walk (`:74965-74992`): up to 500 steps upward, the
         // first jungle-grass (60) — or mud (59) when force_bulb — ends it.
-        // `tile` starts at the drawn cell (`:74141`) — if the walk breaks on
+        // `tile` starts at the drawn cell (`:74965`) — if the walk breaks on
         // the first bounds check, the post-walk gate reads that cell.
         let mut num5 = 500;
         let mut done = false;
@@ -187,16 +193,16 @@ pub fn generate_plantera_bulb_on_all_mechs_defeated(
                 }
             }
         }
-        // The post-walk gate (`:74169`): `(active | any_tile) & (kind == 60
+        // The post-walk gate (`:74993-74999`): `(active | any_tile) & (kind == 60
         // || (force_bulb && kind == 59))`.
         if (tile_active | any_tile) & (tile_kind == 60 || (force_bulb && tile_kind == 59)) {
-            if attempt_bulb_at(world, px, py - 1, force_bulb) {
+            if attempt_bulb_at(world, px, py - 1, force_bulb, rng) {
                 return true;
             }
-            if attempt_bulb_at(world, px - 1, py - 1, force_bulb) {
+            if attempt_bulb_at(world, px - 1, py - 1, force_bulb, rng) {
                 return true;
             }
-            if attempt_bulb_at(world, px + 1, py - 1, force_bulb) {
+            if attempt_bulb_at(world, px + 1, py - 1, force_bulb, rng) {
                 return true;
             }
         }
@@ -258,7 +264,7 @@ mod tests {
                 }
             }
         }
-        // `PlaceJunglePlant`'s 2×2 write (`WorldGen.cs:47824-47855`): exactly
+        // `PlaceJunglePlant`'s 2×2 write (`WorldGen.cs:48300-48321`): exactly
         // four cells at x ∈ {270, 271}, y ∈ {398, 399}.
         assert_eq!(bulbs, vec![(270, 398), (271, 398), (270, 399), (271, 399)]);
         // The anchor is `point.Y - 1`, one row above the grass ceiling.
@@ -274,7 +280,7 @@ mod tests {
     fn the_force_arm_rings_the_bulb_with_grass() {
         let mut w = jungle_ceiling(1200, 1000, 400);
         // Drive the force arm directly at a mud cell below the ceiling.
-        let ok = attempt_bulb_at(&mut w, 300, 410, true);
+        let ok = attempt_bulb_at(&mut w, 300, 410, true, &mut UnifiedRandom::new(1));
         assert!(ok, "the force arm places on the mud body");
         // The border of the 4×4 box is grass 60.
         let t = w.tile(298, 408).unwrap();
@@ -288,6 +294,6 @@ mod tests {
         let mut w = jungle_ceiling(1200, 1000, 400);
         let i = w.index(300, 410);
         w.tiles[i] = Tile { kind: 21, flags: FLAG_ACTIVE, ..Default::default() };
-        assert!(!attempt_bulb_at(&mut w, 300, 410, true), "the chest vetoes");
+        assert!(!attempt_bulb_at(&mut w, 300, 410, true, &mut UnifiedRandom::new(1)), "the chest vetoes");
     }
 }

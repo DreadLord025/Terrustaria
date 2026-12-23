@@ -1813,12 +1813,12 @@ pub fn boss_bag(item: i32) -> Box<dyn ItemDropRule> {
     )
 }
 
-/// The `Common` factory (`ItemDropRule.cs:7-10`).
+/// The `Common` factory (`ItemDropRule.cs:5-8`).
 pub fn common(item: i32, chance_denominator: i32, min: i32, max: i32) -> Box<dyn ItemDropRule> {
     CommonDrop::new(item, chance_denominator, min, max)
 }
 
-/// The `NormalvsExpert` factory (`ItemDropRule.cs:86-89`).
+/// The `NormalvsExpert` factory (`ItemDropRule.cs:87-90`).
 pub fn normalvs_expert(item: i32, denom_normal: i32, denom_expert: i32) -> Box<dyn ItemDropRule> {
     DropBasedOnExpertMode::new(
         CommonDrop::new(item, denom_normal, 1, 1),
@@ -1826,7 +1826,7 @@ pub fn normalvs_expert(item: i32, denom_normal: i32, denom_expert: i32) -> Box<d
     )
 }
 
-/// The `ExpertGetsRerolls` factory (`ItemDropRule.cs:30-33`).
+/// The `ExpertGetsRerolls` factory (`ItemDropRule.cs:20-23`).
 pub fn expert_gets_rerolls(
     item: i32,
     chance_denominator: i32,
@@ -1838,12 +1838,12 @@ pub fn expert_gets_rerolls(
     )
 }
 
-/// The `OneFromOptions` factory (`ItemDropRule.cs:57-59`).
+/// The `OneFromOptions` factory (`ItemDropRule.cs:65-68`).
 pub fn one_from_options(chance_denominator: i32, options: &[i32]) -> Box<dyn ItemDropRule> {
     OneFromOptionsDrop::new(chance_denominator, options)
 }
 
-/// The `DropNothing` factory (`ItemDropRule.cs:66`).
+/// The `DropNothing` factory (`ItemDropRule.cs:75-78`).
 pub fn drop_nothing() -> Box<dyn ItemDropRule> {
     DropNothing::new()
 }
@@ -1856,7 +1856,7 @@ pub fn drop_nothing() -> Box<dyn ItemDropRule> {
 
 /// `Conditions.SoulOfWhateverConditionCanDrop` (`Conditions.cs:1579-1612`):
 /// the shared soul gate — NOT a boss, not the `DontDropDungeonKeysOrSouls`
-/// set (the caller folds it into `dont_drop_keys`, `NPCID.cs:10115` = {23}),
+/// set (the caller folds it into `dont_drop_keys`, `ID/NPCID.cs:4440` = {23}),
 /// not the six exempt types, then hardmode + lifeMax > 1 + !friendly +
 /// value >= 1; the classic world adds the depth band
 /// (`position.Y > rockLayer * 16`), the remix world drops it.
@@ -2447,11 +2447,11 @@ impl_chains!(OneFromRulesRule);
 // The four `IItemDropRule` classes `tools/gen_loot.py`'s skip map dropped,
 // ported verbatim (`Terraria/GameContent/ItemDropRules/*.cs`).
 
-/// `ItemID.Count` (`ItemID.cs:14861`) — the `ai[1]` upper bound of the
+/// `ItemID.Count` (`ID/ItemID.cs:13936`) — the `ai[1]` upper bound of the
 /// slime-body and statue-mimic gates.
 pub const ITEM_COUNT: i32 = 6196;
 
-/// `NPCID.Sets.SlimeCanContainItems` (`NPCID.cs:10443`,
+/// `NPCID.Sets.SlimeCanContainItems` (`ID/NPCID.cs:4795`,
 /// `CreateBoolSet(1, 59, 147, 184, 537)`) — the slime kinds whose body can
 /// carry an item.
 const SLIME_CAN_CONTAIN_ITEMS: [i32; 5] = [1, 59, 147, 184, 537];
@@ -3476,8 +3476,8 @@ mod tests {
     }
 
     /// W4-f35 LOOT FINAL: the statue loot gate's two type tables
-    /// (`NPCID.cs:10445-10446`) and the gate's draw shape
-    /// (`NPC.cs:78849-78852`): the early-mode refusal draws NOTHING, the
+    /// (`ID/NPCID.cs:4799-4801`) and the gate's draw shape
+    /// (`NPC.cs:79803-79806`): the early-mode refusal draws NOTHING, the
     /// rarity arm draws ONE NextFloat (a miss refuses, a hit passes), the
     /// no-interaction refusal still draws the float first (the `||` order),
     /// and a non-statue kill draws nothing.
@@ -3945,7 +3945,7 @@ mod s1_e_14_tests {
         let r = resolve_rule(SlimeBodyItemDropRule::new().as_ref(), &mut i, &mut out);
         assert_eq!(r.state, DropResultState::DoesntFillConditions);
         assert!(out.is_empty());
-        // The five set members pass the kind gate (`NPCID.cs:10443`).
+        // The five set members pass the kind gate (`ID/NPCID.cs:4795`).
         for kind in [1, 59, 147, 184, 537] {
             let mut rng = crate::tile_light::FastRandom::new(5);
             let mut i = info_npc(&mut rng, npc(kind, 8.0));

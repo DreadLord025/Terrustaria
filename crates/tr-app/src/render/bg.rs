@@ -711,8 +711,8 @@ struct BgPassState {
 /// - block / 2 - drawOffset.X)`, `Main.cs:54329-54330` and its per-pass twins),
 /// then derive the
 /// `num2`/`num4` source-rect jitter with the `-8 -> 8` snap (`Main.cs:54594-54598`,
-/// `:54348-54352`, `:54896-54900`, `:55118-55122`, `:55212-55216`). Shared so the five passes cannot drift apart;
-/// a plain struct, no indirection in the hot path.
+/// `:54348-54352`, `:54896-54900`, `:55118-55122`, `:55212-55216`). Shared so the
+/// five passes cannot drift apart; a plain struct, no indirection in the hot path.
 struct PassPrologue {
     start_x: f32,
     loops: i32,
@@ -1623,10 +1623,10 @@ fn draw_background_dirt_background(
     }
 }
 
-/// `Main.DrawBackground_DrawUnderworldBlackBox` (`Main.cs:53382`): the solid black
+/// `Main.DrawBackground_DrawUnderworldBlackBox` (`Main.cs:54844`): the solid black
 /// rectangle painted under the rock/magma cells once the camera reaches the magma
 /// layer, so their light-gated skips show black instead of the sky. The `remixWorld
-/// && maxTilesX < 5000` skip (`Main.cs:53384`) is ported.
+/// && maxTilesX < 5000` skip (`Main.cs:54846`) is ported.
 #[allow(clippy::too_many_arguments)]
 fn draw_background_draw_underworld_black_box(
     r: &mut SpriteRenderer,
@@ -1686,9 +1686,9 @@ fn draw_background_draw_underworld_black_box(
     );
 }
 
-/// `Main.DrawBackground_DrawRockLayer` (`Main.cs:53100`): the `Background_3` rock
+/// `Main.DrawBackground_DrawRockLayer` (`Main.cs:54562`): the `Background_3` rock
 /// bands, tiled from `GetRockTransitionPoint` down to `magmaLayer` and light-gated
-/// per world tile. Ends with the rock→magma transition band (`Main.cs:53341`).
+/// per world tile. Ends with the rock→magma transition band (`Main.cs:54803`).
 #[allow(clippy::too_many_arguments)]
 fn draw_background_draw_rock_layer(
     r: &mut SpriteRenderer,
@@ -1698,9 +1698,9 @@ fn draw_background_draw_rock_layer(
     world: &World,
     sky: &SkyAssets,
     light: &LightMap,
-    // `Main.shimmerAlpha` (`Main.cs:53101`): the live SceneState ramp. Non-zero
+    // `Main.shimmerAlpha` (`Main.cs:54562`): the live SceneState ramp. Non-zero
     // forces the flat arm (the 9-/4-slice gate requires 0) and dims by
-    // `1 - alpha` (`Main.cs:53322-25`).
+    // `1 - alpha` (`Main.cs:54784-54787`).
     local_shimmer_alpha: f32,
     // `Lighting.NotRetro` (`Lighting.cs:63-73`): Color and White modes enable the
     // 9-/4-slice cell smoothing; Retro/Trippy keep the flat tint.
@@ -1721,27 +1721,27 @@ fn draw_background_draw_rock_layer(
     old: &UgOld<'_>,
 ) {
     let _ = draw_offset;
-    // The 9-slice/4-slice smoothing branches (`Main.cs:53156-53320`) now draw the
+    // The 9-slice/4-slice smoothing branches (`Main.cs:54619-54799`) now draw the
     // real sub-quad grid (`cave_slice_mode` + `CaveLight::Slice9/4`); the flat
     // fallback keeps the old per-cell overlay twin. The rock overlay twins
-    // (`:53249-53256` / `:53289-53296` / `:53306-53313` / `:53327-53334`) cover ALL
+    // (`:54711-54718` / `:54751-54758` / `:54768-54775` / `:54789-54796`) cover ALL
     // four arms incl. the plain one, but the slice arms are gated to
     // `ugBackTransition == 0`, so their overlay never runs.
     let Some(tex) = back_texture(sky, back[3]) else {
         return;
     };
     let screen_pos = camera - screen * 0.5;
-    // Main.cs:53101-53102.
+    // Main.cs:54564-54565.
     let magma_transition = rock_transition_point <= screen_pos.y + screen.y
         && magma_layer * 16.0 < (screen_pos.y + screen.y) as f64;
-    // Main.cs:53103-53104: `num` anchors the sheet top, `num2` the magma floor
+    // Main.cs:54566-54567: `num` anchors the sheet top, `num2` the magma floor
     // 600 px below the magma layer.
     let num = rock_transition_point;
     let num2 = magma_layer * 16.0 + 600.0;
     state.top_y = num - screen_pos.y;
-    let num3: f32 = 128.0; // Main.cs:53110 — the tiling block is 128 px wide.
+    let num3: f32 = 128.0; // Main.cs:54572 — the tiling block is 128 px wide.
     if !(rock_transition_point <= screen_pos.y + screen.y) {
-        return; // Main.cs:53111-53113
+        return; // Main.cs:54573-54576
     }
     let PassPrologue {
         start_x,
@@ -1750,7 +1750,7 @@ fn draw_background_draw_rock_layer(
     } = pass_prologue(screen, screen_pos, num3, cave_parallax);
     state.start_x = start_x;
     state.loops = loops;
-    // Main.cs:53119-53128: far above the band the sheet repeats from above the
+    // Main.cs:54580-54589: far above the band the sheet repeats from above the
     // screen; otherwise it starts at `bgTopY`. The row pitch divides by
     // `backgroundHeight[2]` (the dirt height) in both arms.
     if rock_transition_point + screen.y < screen_pos.y - 16.0 {
@@ -1762,7 +1762,7 @@ fn draw_background_draw_rock_layer(
         state.loops_y = ((screen.y - state.top_y) / block_h) as i32 + 1;
     }
     if magma_layer * 16.0 < (screen_pos.y + screen.y) as f64 {
-        // Main.cs:53130-53132: the sheet ends at the magma floor; the numerator is
+        // Main.cs:54590-54593: the sheet ends at the magma floor; the numerator is
         // truncated before the (integer) division.
         state.loops_y =
             ((num2 - state.start_y as f64 - screen_pos.y as f64) as i32) / block_h as i32;
@@ -1771,7 +1771,7 @@ fn draw_background_draw_rock_layer(
         for j in 0..state.loops_y {
             for k in 0..(num3 as i32 / 16) {
                 for l in 0..6 {
-                    // Main.cs:53142: the light is sampled on the hardcoded 96 px
+                    // Main.cs:54607: the light is sampled on the hardcoded 96 px
                     // pitch (= backgroundHeight[2]; Background_3 is 96 px tall too).
                     let sample_y = state.start_y + j as f32 * 96.0 + l as f32 * 16.0 + 8.0;
                     let cell_x = state.start_x + num3 * i as f32 + 16.0 * k as f32;
@@ -1779,7 +1779,7 @@ fn draw_background_draw_rock_layer(
                     let tx = ((sample_x + screen_pos.x) / 16.0) as i32;
                     let ty = ((sample_y + screen_pos.y) / 16.0) as i32;
                     if !in_world_1(world, tx, ty) {
-                        continue; // Main.cs:53146
+                        continue; // Main.cs:54610
                     }
                     let c = light.get(tx, ty);
                     if rock_cell_skipped(
@@ -1789,10 +1789,10 @@ fn draw_background_draw_rock_layer(
                         c,
                         bg_brightness,
                     ) {
-                        continue; // Main.cs:53152-53159
+                        continue; // Main.cs:54615-54618
                     }
                     let cell_y = state.start_y + tex.h * j as f32 + 16.0 * l as f32;
-                    // `Main.cs:53157-53262`: the 9-/4-slice thresholds. The
+                    // `Main.cs:54621-54759`: the 9-/4-slice thresholds. The
                     // `ugBackTransition == 0` gate lives inside `cave_slice_mode`.
                     let fade = old.fade(3, tex.h);
                     let tile_active = world.tile(tx, ty).is_some_and(|t| t.active());
@@ -1806,7 +1806,7 @@ fn draw_background_draw_rock_layer(
                         q1,
                         q2,
                     );
-                    // `Main.cs:53305-53313`: the overlay's row pitch is
+                    // `Main.cs:54768-54775`: the overlay's row pitch is
                     // `backgroundHeight[oldBackTexture[3]] * j` — the OLD
                     // sheet's height, not the new one's.
                     push_cave_cell(
@@ -1831,7 +1831,7 @@ fn draw_background_draw_rock_layer(
             }
         }
     }
-    // Main.cs:53341.
+    // Main.cs:54803.
     draw_background_draw_magma_transition(
         r,
         camera,
@@ -1852,10 +1852,10 @@ fn draw_background_draw_rock_layer(
     );
 }
 
-/// `Main.DrawBackground_DrawMagmaTransition` (`Main.cs:53344`): the one-row band
+/// `Main.DrawBackground_DrawMagmaTransition` (`Main.cs:54806`): the one-row band
 /// between the rock sheet and the magma field, drawn at `bgStartY + bgLoopsY *
 /// backgroundHeight[2]` — the state its rock-layer caller wrote. Its cells draw
-/// unconditionally (no light skip, `Main.cs:53358-53380`).
+/// unconditionally (no light skip, `Main.cs:54820-54841`).
 #[allow(clippy::too_many_arguments)]
 fn draw_background_draw_magma_transition(
     r: &mut SpriteRenderer,
@@ -1870,15 +1870,15 @@ fn draw_background_draw_magma_transition(
     bg_brightness: f32,
     back: &[usize; 7],
     block_h: f32,
-    // `diff` — the rock pass's half-tile jitter (`Main.cs:53344`).
+    // `diff` — the rock pass's half-tile jitter (`Main.cs:54806`).
     diff: f32,
     cave_parallax: f32,
     magma_bg_frame: usize,
     old: &UgOld<'_>,
 ) {
-    let background_width: f32 = 128.0; // Main.cs:53349
+    let background_width: f32 = 128.0; // Main.cs:54811
     if !magma_transition {
-        return; // Main.cs:53351-53353
+        return; // Main.cs:54812-54814
     }
     let Some(tex) = back_texture(sky, back[4]) else {
         return;
@@ -1890,8 +1890,8 @@ fn draw_background_draw_magma_transition(
         pass_prologue(screen, screen_pos, background_width, cave_parallax);
     state.start_x = start_x;
     state.loops = loops;
-    state.top_y = state.start_y + state.loops_y as f32 * block_h; // Main.cs:53357
-    // Single-row band (`Main.cs:53369-53376`): the overlay twin has no `j`
+    state.top_y = state.start_y + state.loops_y as f32 * block_h; // Main.cs:54819
+    // Single-row band (`Main.cs:54831-54839`): the overlay twin has no `j`
     // row term — the fade's pitch never applies.
     let band_fade = old.fade(4, tex.h);
     for i in 0..state.loops {

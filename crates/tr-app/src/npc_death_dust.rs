@@ -3515,10 +3515,9 @@ pub fn death_dust(
         // `NPC.cs:87554-87557` — the Herpling (174) / Floaty Gross (182) /
         // Crimera (173) / Face Monster (181): 50 type-5 puffs at 2×dir/-2,
         // `this.alpha` (the shared `NPC.cs:87544` 173/174/181/182/268 arm;
-        // the 173/181 sibling rows land here, 268 shares the C# arm too but
-        // its Rust row stays g60's). The 223/224, 225/226, 237, 238/239
-        // and 268 (403/404/405) gore tails `NPC.cs:87558-87582` are
-        // constant types, no argument draws.
+        // 173/181 land here, 268 shares the C# arm but its Rust row stays
+        // g60's). The 223/224, 225/226, 237, 238/239 and 268 (403/404/405)
+        // gore tails `NPC.cs:87558-87582` are constant types, no draws.
         173 | 174 | 181 | 182 => {
             for _ in 0..50 {
                 dust.new_dust(
@@ -4043,7 +4042,7 @@ mod tests_union_b {
         assert!(live.iter().all(|d| d.velocity.y >= -4.5 && d.velocity.y <= -0.5));
     }
 
-    /// `NPC.cs:87662-87665` etc. — the town quartet (17/18/19/20): 50
+    /// `NPC.cs:88798-88820` / `:89430-89452` / `:89453-89472` / `:89496-89515` — the town quartet (17/18/19/20): 50
     /// type-5 puffs at 2.5×dir/-2.5 each; the shimmer/altTexture gore
     /// gates are field reads (no draws), so all four ids share the census.
     #[test]
@@ -4063,7 +4062,7 @@ mod tests_union_b {
         assert!(states.windows(2).all(|p| p[0] == p[1]));
     }
 
-    /// `NPC.cs:87351-87354` — the Servant of Cthulhu: 20 type-5 puffs
+    /// `NPC.cs:88497-88500` — the Servant of Cthulhu: 20 type-5 puffs
     /// (the 20-count arm, not 50).
     #[test]
     fn w4_g59_the_servant_death_draws_twenty() {
@@ -4077,7 +4076,7 @@ mod tests_union_b {
         assert!(live.iter().all(|d| d.dust_type == 5));
     }
 
-    /// `NPC.cs:88537-88540` — the Skeleton/Dark Caster: 20 type-26 bone
+    /// `NPC.cs:89675-89688` — the Skeleton/Dark Caster: 20 type-26 bone
     /// puffs at 2.5×dir/-2.5; both ids share the big skeleton arm's dust
     /// head (the gore ladder is constant data).
     #[test]
@@ -4097,7 +4096,7 @@ mod tests_union_b {
         assert!(states.windows(2).all(|p| p[0] == p[1]));
     }
 
-    /// `NPC.cs:89514-89519` — the Fire Imp: 50 type-6 embers at the
+    /// `NPC.cs:90756-90779` — the Fire Imp: 50 type-6 embers at the
     /// corpse's velocity, scale 2.5, noGravity + velocity×2 (the type-6
     /// tweak draw rides inside the pool).
     #[test]
@@ -4126,7 +4125,7 @@ mod tests_union_b {
         assert!(live.iter().all(|d| d.dust_type == 6 && d.no_gravity));
     }
 
-    /// `NPC.cs:89560-89563` — the goblin quartet (26/27/28/29): 50 type-5
+    /// `NPC.cs:90808-90864` — the goblin quartet (26/27/28/29): 50 type-5
     /// puffs each; the per-kind gore-type ladder is constant data, so all
     /// four ids share the census.
     #[test]
@@ -4146,7 +4145,7 @@ mod tests_union_b {
         assert!(states.windows(2).all(|p| p[0] == p[1]));
     }
 
-    /// `NPC.cs:89177-89180` — the Skeletron head/hand: 150 type-26 bone
+    /// `NPC.cs:90376-90418` — the Skeletron head/hand: 150 type-26 bone
     /// puffs at 2.5×dir/-2.5 (the largest batch-3 burst); the RedHat gore
     /// gate reads ai[3]/localAI[3], no argument draws.
     #[test]
@@ -4166,7 +4165,7 @@ mod tests_union_b {
         assert!(states.windows(2).all(|p| p[0] == p[1]));
     }
 
-    /// `NPC.cs:87932-87935` — the Guide: 50 type-5 puffs at 2.5×dir/-2.5.
+    /// `NPC.cs:89068-89087` — the Guide: 50 type-5 puffs at 2.5×dir/-2.5.
     #[test]
     fn w4_g59_the_guide_death_draws_fifty() {
         let w = air();
@@ -4179,7 +4178,7 @@ mod tests_union_b {
         assert!(live.iter().all(|d| d.dust_type == 5));
     }
 
-    /// `NPC.cs:85807-85810` — the bat pair (49/51): 15 type-5 puffs at
+    /// `NPC.cs:86930-86974` — the bat pair (49/51): 15 type-5 puffs at
     /// 2×dir/-2; both ids share the bat arm's dust head.
     #[test]
     fn w4_g59_the_bat_pair_draws_fifteen() {
@@ -4198,7 +4197,7 @@ mod tests_union_b {
         assert!(states.windows(2).all(|p| p[0] == p[1]));
     }
 
-    /// `NPC.cs:86740-86743` — the Shark: 75 type-5 puffs at 2×dir/-2
+    /// `NPC.cs:87865-87885` — the Shark: 75 type-5 puffs at 2×dir/-2
     /// (the 75-count arm, the largest type-5 burst).
     #[test]
     fn w4_g59_the_shark_death_draws_seventy_five() {
@@ -4212,7 +4211,7 @@ mod tests_union_b {
         assert!(live.iter().all(|d| d.dust_type == 5));
     }
 
-    /// `NPC.cs:89712-89715` — the Hornet: 50 type-18 puffs at
+    /// `NPC.cs:90962-91001` — the Hornet: 50 type-18 puffs at
     /// `this.alpha`/`this.scale`, SpeedX = dir (the type-18 shape, batch
     /// 2's trio census on a new kind).
     #[test]
@@ -4227,7 +4226,7 @@ mod tests_union_b {
         assert!(live.iter().all(|d| d.dust_type == 18));
     }
 
-    /// `NPC.cs:86381-86384` / `:89803-89806` — the Piranha (10) and
+    /// `NPC.cs:88746-88749` / `:91063-91066` — the Piranha (10) and
     /// Voodoo Demon (50): the 2×dir/-2 type-5 shape at two counts.
     #[test]
     fn w4_g59_the_piranha_and_voodoo_counts() {
@@ -4246,7 +4245,7 @@ mod tests_union_b {
         }
     }
 
-    /// `NPC.cs:88921-88932` — the Wyvern head: 10 type-16 puffs (scale
+    /// `NPC.cs:90082-90109` — the Wyvern head: 10 type-16 puffs (scale
     /// 1.5, vel×2, noGravity), then the gore tail's ARGUMENT draws — the
     /// Next(1,4) count + Next(11,14) per gore. Those argument rolls are
     /// `npc_hit_effect_d::wyvern_death`'s (the wired gore lane; its own
@@ -4279,7 +4278,7 @@ mod tests_union_b {
         assert!(live.iter().all(|d| d.dust_type == 16 && d.no_gravity));
     }
 
-    /// `NPC.cs:87446-87449` — the Leech head: 10 type-5 puffs at dir/-1
+    /// `NPC.cs:88582-88597` — the Leech head: 10 type-5 puffs at dir/-1
     /// (the SpeedY stays -1, the leech arm's own value — NOT the -2 the
     /// other 10-count arms use).
     #[test]
@@ -4297,7 +4296,7 @@ mod tests_union_b {
         assert!(live.iter().all(|d| d.velocity.x >= -3.0 && d.velocity.x <= 1.0));
     }
 
-    /// `NPC.cs:87880-87883` / `:87912-87915` — the town families
+    /// `NPC.cs:89026-89029` / `:89058-89061` — the town families
     /// (106/107/108 and 123/124): 50 type-5 puffs at 2.5×dir/-2.5 each;
     /// all five ids share the census.
     #[test]
@@ -4317,7 +4316,7 @@ mod tests_union_b {
         assert!(states.windows(2).all(|p| p[0] == p[1]));
     }
 
-    /// `NPC.cs:86459-86462` — the eye pair (190/191): 50 type-5 puffs at
+    /// `NPC.cs:87594-87596` — the eye pair (190/191): 50 type-5 puffs at
     /// 2×dir/-2 (the demon-eye arm's shape on the new kinds).
     #[test]
     fn w4_g59_the_eye_pair_draws_fifty() {
@@ -4336,7 +4335,7 @@ mod tests_union_b {
         assert!(states.windows(2).all(|p| p[0] == p[1]));
     }
 
-    /// `NPC.cs:86459-86462` — the eye trio (192/193/194): the demon-eye
+    /// `NPC.cs:87594-87596` — the eye trio (192/193/194): the demon-eye
     /// arm's 50-count census on the remaining eye kinds.
     #[test]
     fn w4_g59_the_eye_trio_draws_fifty() {
@@ -4355,7 +4354,7 @@ mod tests_union_b {
         assert!(states.windows(2).all(|p| p[0] == p[1]));
     }
 
-    /// `NPC.cs:88458-88461` — the pirate family (212-216): 50 type-5
+    /// `NPC.cs:89596-89609` — the pirate family (212-216): 50 type-5
     /// puffs each; the per-kind gore ladder is constant data, so all five
     /// ids share the census.
     #[test]
@@ -4375,7 +4374,7 @@ mod tests_union_b {
         assert!(states.windows(2).all(|p| p[0] == p[1]));
     }
 
-    /// `NPC.cs:88378-88381` / `:88401-88404` — the Dye Trader / Party
+    /// `NPC.cs:89526-89529` / `:89549-89552` — the Dye Trader / Party
     /// Girl: 50 type-5 puffs at 2.5×dir/-2.5 each.
     #[test]
     fn w4_g59_the_dye_and_party_girls_draw_fifty() {
@@ -4391,7 +4390,7 @@ mod tests_union_b {
         }
     }
 
-    /// `NPC.cs:87491-87494` — the Queen Bee: 50 type-18 puffs at
+    /// `NPC.cs:88637-88640` — the Queen Bee: 50 type-18 puffs at
     /// `this.alpha`/`this.scale`, SpeedX = dir (the type-18 shape).
     #[test]
     fn w4_g59_the_queen_bee_death_draws_fifty_type_eighteens() {
@@ -4405,7 +4404,7 @@ mod tests_union_b {
         assert!(live.iter().all(|d| d.dust_type == 18));
     }
 
-    /// `NPC.cs:85038-85041` — the Umbrella Slime: 50 type-4 puffs at
+    /// `NPC.cs:86154-86157` — the Umbrella Slime: 50 type-4 puffs at
     /// 2×dir/-2, alpha 100, tinted (0,80,255,100).
     #[test]
     fn w4_g59_the_umbrella_slime_death_draws_tinted_fours() {
@@ -4423,7 +4422,7 @@ mod tests_union_b {
         }
     }
 
-    /// `NPC.cs:88086-88089` / `:88109-88112` — the Painter / Witch
+    /// `NPC.cs:89233-89236` / `:89256-89259` — the Painter / Witch
     /// Doctor: 50 type-5 puffs at 2.5×dir/-2.5 each.
     #[test]
     fn w4_g59_the_painter_and_witch_doctor_draw_fifty() {

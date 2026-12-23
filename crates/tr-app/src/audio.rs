@@ -2925,7 +2925,7 @@ impl Audio {
     }
 
     /// W4-g10 FINAL — the Chillemt mounts' PETTING joy cue
-    /// (`Player.PetMount` `Player.cs:33352-33355`:
+    /// (`Player.PetMount` `Player.cs:33673`:
     /// `SoundEngine.PlaySound(SoundID.PalChilletJoy, base.Center)` for the
     /// `(uint)(type - 62) <= 3` gate). The same case-42 trackable façade as
     /// [`Self::play_chillet_sound`] — the style's own 0.35 volume, the
@@ -3017,8 +3017,7 @@ impl Audio {
     }
 
     /// AUDIT-19 `a19-audio-tests-4-7` — record the value `emit` receives.
-    /// Test-only seam: `Audio::new(None)` never decodes a cue and the
-    /// decompiled `LegacySoundPlayer.cs` is absent from this repo, so the
+    /// Test-only seam: `Audio::new(None)` never decodes a cue, so the
     /// case maths' final gain is otherwise unobservable from a test. Only
     /// compiled under `cfg(test)`.
     #[cfg(test)]
@@ -3200,16 +3199,15 @@ impl Audio {
     /// (`SoundEngine.cs:83-86` → `:102-108`: `PlaySound(type, Centre, 1,
     /// pitchOffset)` calls the legacy player DIRECTLY — no `GetRandomPitch`
     /// NextFloat). The guitar chords (`Player.PlayGuitarChord`,
-    /// `Player.cs:46671-46703`: types 47-52) and drum hits (`PlayDrums`,
-    /// `:46705-46748`: types 53-62) route through the case-2 default arm's
+    /// `Player.cs:47162-47195`: types 47-52) and drum hits (`PlayDrums`,
+    /// `:47197-47241`: types 53-62) route through the case-2 default arm's
     /// 47..52 / 53..62 remaps (`LegacySoundPlayer.cs:1219-1253`):
     /// `num = 133 + type - 47` (×0.45 volume) / `num = 139 + type - 53`
     /// (×0.7 volume), NO pitch draw — the final `Clamp(0 + pitchOffset)`
     /// (`:1421`) is the caller's offset alone. The chord-bank Stop sweep
     /// (`:1227-1233`) and the drum slot Stop (`:1244-1247`) are ported as of
     /// AUDIT-19 `a19-xref-legacy-npc-2` (the fresh instance lands in the
-    /// `item_slots` pool, the case-2 item shape). `rng` is unused (no draws in
-    /// these arms) but kept for signature parity with the other play paths.
+    /// `item_slots` pool, the case-2 item shape).
     /// Returns the cue played; `None` when the attenuation gate refused.
     pub fn play_instrument_int(
         &mut self,
@@ -3274,7 +3272,7 @@ impl Audio {
         Some(cue)
     }
     /// W4-c13 — one type-1 slime voice-override hit play
-    /// (`NPC.StrikeNPC`'s `switch ((int)this.ai[1])`, `NPC.cs:81490-81549`):
+    /// (`NPC.StrikeNPC`'s `switch ((int)this.ai[1])`, `NPC.cs:82482-82546`):
     /// the `SoundID.*Hurt` style façade (`SoundEngine.cs:93-99`) — the
     /// `GetRandomPitch` NextFloat rides the audio-only stream (every
     /// voice style carries variance 0.4, `SoundID.cs:1138-1172`), then
@@ -3287,7 +3285,7 @@ impl Audio {
     /// draw on the strike's stream, then the `:635-638` overwrite —
     /// ×0.75 volume, `Main.musicPitch` (the port's 0 stand-in, the
     /// item-use wave convention). The chicken rare/common roll
-    /// (`Main.rand.Next(5)`, `:81501`) is the CALLER's — it precedes the
+    /// (`Main.rand.Next(5)`, `:82493`) is the CALLER's — it precedes the
     /// play and draws even when the gate refuses.
     /// Returns the cue played; `None` when the gate refused or the name
     /// is not a voice row.
@@ -3344,8 +3342,8 @@ impl Audio {
     /// (`SoundEngine.cs:102-108`: `PlaySound(int type, int x, int y,
     /// int Style)` calls the legacy player DIRECTLY — NO `GetRandomPitch`
     /// NextFloat). The wave-G call sites: the EoC's phase hand-off
-    /// `PlaySound(3, pos)` (`NPC.cs:20364`, the default Style 1) and the
-    /// Brain of Cthulhu's retreat entry (`NPC.cs:32408`). Only the styles
+    /// `PlaySound(3, pos)` (`NPC.cs:20431`, the default Style 1) and the
+    /// Brain of Cthulhu's retreat entry (`NPC.cs:32693`). Only the styles
     /// the wired sites name resolve; anything else is a caller bug.
     pub fn play_npc_hit_int(
         &mut self,
@@ -3358,7 +3356,7 @@ impl Audio {
         let (x, y) = (x.trunc(), y.trunc());
         let cue = match style_num {
             1 => "NPC_Hit_1",
-            // W4-d41 — the Tumbleweed's hop cue (`NPC.cs:62568`:
+            // W4-d41 — the Tumbleweed's hop cue (`NPC.cs:63317`:
             // `PlaySound(3, base.Center, 11)`).
             11 => "NPC_Hit_11",
             // AUDIT-19 `a19-xref-legacy-npc-6`: the pillar dissolve's int play
@@ -3367,7 +3365,7 @@ impl Audio {
             // `NPC_Hit_18` asset ships and has a row (`soundid.rs`'s NPCHit18).
             18 => "NPC_Hit_18",
             // S1-E-21h f1 final phase — the 1054 SpiderBoulder's Kill
-            // play (`Projectile.cs:74867`, `PlaySound(SoundID.NPCHit29,
+            // play (`Projectile.cs:76395`, `PlaySound(SoundID.NPCHit29,
             // x, y)`) is the STYLE overload, so its one GetRandomPitch
             // NextFloat rides the façade (`play_npc_hit_sound`); AUDIT-19
             // `a19-audio-npc-hit-death-4`/`a19-xref-legacy-npc-1` route the
@@ -3441,7 +3439,7 @@ impl Audio {
     }
 
     /// S1-E-21 wave C — `NPC.checkDead`'s death-sound arm
-    /// (`NPC.cs:78186-78194`: `SoundEngine.PlaySound(legacySoundStyle,
+    /// (`NPC.cs:79142-79150`: `SoundEngine.PlaySound(legacySoundStyle,
     /// base.position)` — the kind's `DeathSound`; the 229 shimmer-variant
     /// override to `NPCDeath6` has no ported kind, the invasion pirate 229
     /// is unported). `cue` is [`crate::npc::NpcKind::death_sound`].
@@ -3470,15 +3468,15 @@ impl Audio {
         let style = npc_sound_style(cue, "NPC_Killed_", 4)?;
         let draw = self.sound_style_random.next_float();
         let pitch_offset = sound::get_random_pitch(style.pitch_variance, draw);
-        self.npc_death_play(cue, style, pitch_offset, 1.0, x, y, rng)
+        self.npc_death_play(cue, style, pitch_offset, 1.0, x, y, rng, None)
     }
 
     /// S1-E-21g — one case-4 play resolved from a `SoundID.NPCDeathN`
     /// STYLE façade (`SoundEngine.cs:93-99` — the `GetRandomPitch`
     /// NextFloat IS consumed, on the audio-only stream). The wave-G
     /// sites: the Moon Lord core's crash cry (`NPCDeath61`,
-    /// `NPC.cs:41432`), the leech head's tunnel-entry burst
-    /// (`NPCDeath13`, `:50968`). The int-overload sites (styles 22/6 — the
+    /// `NPC.cs:41900`), the leech head's tunnel-entry burst
+    /// (`NPCDeath13`, `:51574`). The int-overload sites (styles 22/6 — the
     /// Moon parts' `PlaySound(4, pos, 6)`) use
     /// [`Audio::play_npc_death_int`] instead — no NextFloat; style 6 reaches
     /// THIS façade only through the style-overload call below.
@@ -3525,7 +3523,7 @@ impl Audio {
         let style = npc_sound_style(cue, "NPC_Killed_", 4)?;
         let draw = self.sound_style_random.next_float();
         let pitch_offset = sound::get_random_pitch(style.pitch_variance, draw);
-        self.npc_death_play(cue, style, pitch_offset, 1.0, x, y, rng)
+        self.npc_death_play(cue, style, pitch_offset, 1.0, x, y, rng, None)
     }
 
     /// S1-E-21g — the int-overload peer of [`Audio::play_npc_death_sound`]
@@ -3573,7 +3571,30 @@ impl Audio {
         let (x, y) = (x.trunc(), y.trunc());
         let cue = npc_death_int_cue(style_num)?;
         let style = npc_sound_style(cue, "NPC_Killed_", 4)?;
-        self.npc_death_play(cue, style, 0.0, volume_scale, x, y, rng)
+        self.npc_death_play(cue, style, 0.0, volume_scale, x, y, rng, None)
+    }
+
+    /// `SoundEngine.PlaySound(4, x, y, 10)` — the aiStyle-27 Wall of Flesh
+    /// roar (`NPC.cs:25890`) whose style-10 case-4 pitch roll
+    /// `Main.rand.Next(-10, 11)` (`LegacySoundPlayer.cs:693`) was already
+    /// consumed at the call site (`npc_ai_style27.rs::style27_step`, before
+    /// the expert cadence roll `:26172`): runs the attenuation gate, the
+    /// case-4 volume tweaks and the style-10 playing guard (`:686-689`), then
+    /// plays with the pre-rolled pitch — no second `Main.rand` draw (the
+    /// `play_npc_item_cue_prepitched` convention). `rng` is kept for the
+    /// shared tail's non-prepitched arms only.
+    pub fn play_npc_death_int_prepitched(
+        &mut self,
+        style_num: i32,
+        x: f32,
+        y: f32,
+        pitch_roll: i32,
+        rng: &mut tr_core::unified_random::UnifiedRandom,
+    ) -> Option<&'static str> {
+        let (x, y) = (x.trunc(), y.trunc());
+        let cue = npc_death_int_cue(style_num)?;
+        let style = npc_sound_style(cue, "NPC_Killed_", 4)?;
+        self.npc_death_play(cue, style, 0.0, 1.0, x, y, rng, Some(pitch_roll))
     }
 
     /// The shared case-4 tail of both death overloads: the attenuation
@@ -3588,6 +3609,7 @@ impl Audio {
         x: f32,
         y: f32,
         rng: &mut tr_core::unified_random::UnifiedRandom,
+        pre_pitched: Option<i32>,
     ) -> Option<&'static str> {
         // AUDIT-3 c0441 — a case-42 death is a style-façade play
         // (`SoundEngine.cs:99`), so `LegacySoundStyle.Style`
@@ -3613,9 +3635,17 @@ impl Audio {
                 .npc_killed_slots
                 .get(&10)
                 .is_some_and(|s| !s.empty());
-            let (tweak, pitch) = sound::npc_killed_case4(style.style, playing_10, &mut |lo, hi| {
-                rng.next_range(lo, hi)
-            })?;
+            let (tweak, pitch) = if let Some(pre) = pre_pitched {
+                // The call site already drew `Main.rand.Next(-10, 11)`
+                // (`LegacySoundPlayer.cs:693`, aiStyle-27's roar at
+                // `NPC.cs:25890`): replay the roll, no second draw; the
+                // style-10 playing guard (`:686-689`) still applies.
+                sound::npc_killed_case4(style.style, playing_10, &mut |_, _| pre)?
+            } else {
+                sound::npc_killed_case4(style.style, playing_10, &mut |lo, hi| {
+                    rng.next_range(lo, hi)
+                })?
+            };
             (
                 style.volume * tweak,
                 (pitch + pitch_offset).clamp(-1.0, 1.0),
@@ -4527,7 +4557,7 @@ impl Audio {
         if sound_id == 3 {
             self.npc_hit_play(cue, style, 0.0, 1.0, x, y, rng)
         } else {
-            self.npc_death_play(cue, style, 0.0, 1.0, x, y, rng)
+            self.npc_death_play(cue, style, 0.0, 1.0, x, y, rng, None)
         }
     }
 
@@ -4985,7 +5015,7 @@ impl Audio {
             return if id == 3 {
                 self.npc_hit_play(name, style_def, offset, volume_scale, x, y, rng)
             } else {
-                self.npc_death_play(name, style_def, offset, volume_scale, x, y, rng)
+                self.npc_death_play(name, style_def, offset, volume_scale, x, y, rng, None)
             };
 
         }
@@ -5184,7 +5214,7 @@ impl Audio {
                     } else {
                         0.0
                     };
-                    return self.npc_death_play(cue, sdef, pitch, scale, x, y, rng);
+                    return self.npc_death_play(cue, sdef, pitch, scale, x, y, rng, None);
                 }
             }
             // AUDIT-3 c0442 — case 1 (`:503-515`): the `Main.rand.Next(3)`

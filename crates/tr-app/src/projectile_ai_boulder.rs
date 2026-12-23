@@ -92,7 +92,8 @@
 //!   `:16785-17025`), and the pool skips its post-arm `wet_block` for the
 //!   boulder kinds; the particle renderer (`ParticleSystem_World_OverPlayers`,
 //!   the `_poolFlies` PooFly pool) stays unported — the PooFly request's
-//!   `LittleFlyingCritterParticle.Prepare` draws are spent inline; the 1047 trail ring is `p.trail_len = trail_cache_length(1047)` = 25
+//!   `LittleFlyingCritterParticle.Prepare` draws are spent inline;
+//! * the 1047 trail ring is `p.trail_len = trail_cache_length(1047)` = 25
 //!   entries — the C# `TrailCacheLength[1047] = 25`
 //!   (`ProjectileID.cs:387`), the kill-arm draw census walks the same ring;
 //! * the 1054 spider spawn (`Kill_SpiderBoulder_SpawnSpider`
@@ -2221,7 +2222,7 @@ pub(crate) fn rainbow_boulder_death(
 /// `Liquid.GetLiquidMergeTypes`, `Liquid.cs:1375`). The add branch calls the
 /// `SquareTileFrame` equivalent itself (`:4602`); the merge branch frames via
 /// `edit::place_tile`. The net sends skip.
-fn place_lava(world: &mut World, x: i32, y: i32) {
+fn place_lava(world: &mut World, x: i32, y: i32, entity_free: bool) {
     let Some(t) = world.tile(x, y).copied() else { return };
     if t.active()
         && !t.inactive()
@@ -2260,14 +2261,29 @@ fn place_lava(world: &mut World, x: i32, y: i32) {
         tile.liquid = 0;
         tile.set_liquid_kind(tr_core::tile::LiquidKind::Water);
     }
-    let _ = tr_core::edit::place_tile(world, x, y, merge);
+    // `WorldGen.PlaceTile(i, j, merge)` (`Liquid.cs:1375` → `WorldGen.cs:4524`)
+    // runs with `forced = false`, so the `Collision.EmptyTile` entity veto
+    // applies; thread the caller's overlap result through the entity-aware seam.
+    let mut place_rng = tr_core::UnifiedRandom::new(world.seed as i32);
+    let _ = tr_core::edit::place_tile_with_entities(
+        world,
+        x,
+        y,
+        merge,
+        entity_free,
+        &mut place_rng,
+    );
 }
 
 /// `LavaBoulderExplosion` (`Projectile.cs:71637-71651`): the radius-4 lava
 /// flood around `((int)Center.X / 16, (int)Center.Y / 16)` (the C# truncates
 /// the centre BEFORE the tile divide), gated on `Distance < 4` +
 /// `Collision.CanHit` from the shot's box to the tile.
-pub(crate) fn lava_boulder_explosion(p: &Projectile, world: &mut World) {
+pub(crate) fn lava_boulder_explosion(
+    p: &Projectile,
+    world: &mut World,
+    entity_free: &dyn Fn(i32, i32) -> bool,
+) {
     let c = center(p);
     let cx = c.x as i32 / 16;
     let cy = c.y as i32 / 16;
@@ -2281,7 +2297,7 @@ pub(crate) fn lava_boulder_explosion(p: &Projectile, world: &mut World) {
                     i as f32 * 16.0, j as f32 * 16.0, 16.0, 16.0,
                 )
             {
-                place_lava(world, i, j);
+                place_lava(world, i, j, entity_free(i, j));
             }
         }
     }
@@ -2310,6 +2326,7 @@ pub(crate) fn poulder_spread(p: &Projectile, world: &mut World) {
         &mut rng,
         &mut dust,
         &dust_ctx,
+        &|_, _| true,
         |_, _, _, _, _, _| {},
     );
 }
@@ -2334,6 +2351,7 @@ pub(crate) fn poulder_death_spread(
     rng: &mut dyn DropRng,
     dust: &mut DustPool,
     dust_ctx: &SpawnCtx,
+    entity_free: &dyn Fn(i32, i32) -> bool,
 ) {
     poulder_spread_cells(
         p,
@@ -2341,6 +2359,7 @@ pub(crate) fn poulder_death_spread(
         rng,
         dust,
         dust_ctx,
+        entity_free,
         |w, x, y, rng, dust, dust_ctx| {
             spread_tile_dust(w, x, y, rng, dust, dust_ctx);
         },
@@ -2429,6 +2448,7 @@ fn poulder_spread_cells<F>(
     rng: &mut dyn DropRng,
     dust: &mut DustPool,
     dust_ctx: &SpawnCtx,
+    entity_free: &dyn Fn(i32, i32) -> bool,
     mut on_placed: F,
 ) where
     F: FnMut(&World, i32, i32, &mut dyn DropRng, &mut DustPool, &SpawnCtx),
@@ -2510,8 +2530,17 @@ fn poulder_spread_cells<F>(
             }
         }
         // `DelegateMethods.cs:501-530` — the dust body sits inside the
-        // `if (PlaceTile(...))` success arm.
-        let placed = tr_core::edit::place_tile(world, x, y, 666);
+        // `if (PlaceTile(...))` success arm. `PlaceTile` runs with
+        // `forced = false`, so the `Collision.EmptyTile` entity veto applies.
+        let mut place_rng = tr_core::UnifiedRandom::new(world.seed as i32);
+        let placed = tr_core::edit::place_tile_with_entities(
+            world,
+            x,
+            y,
+            666,
+            entity_free(x, y),
+            &mut place_rng,
+        );
         if placed {
             on_placed(&*world, x, y, &mut *rng, &mut *dust, &*dust_ctx);
             // `DelegateMethods.cs:531-578` — the SpreadTile tail.
@@ -3568,7 +3597,7 @@ mod tests {
         let mut p = proj(LAVA_BOULDER);
         // Centre (1615.5, 1615.5) → tile (100, 100).
         p.pos = Vec2::new(1600.0, 1600.0);
-        lava_boulder_explosion(&p, &mut w);
+        lava_boulder_explosion(&p, &mut w, &|_, _| true);
         let t = w.tile(100, 100).unwrap();
         assert_eq!(t.liquid, 255);
         assert!(t.flags & tr_core::tile::FLAG_LIQUID_LAVA != 0);
@@ -3624,7 +3653,7 @@ mod tests {
         let mut p = proj(POULDER);
         p.pos = Vec2::new(1600.0, 1600.0);
         let mut rng = CountRng { draws: 0 };
-        poulder_death_spread(&p, &mut w, &mut rng, &mut dust, &c);
+        poulder_death_spread(&p, &mut w, &mut rng, &mut dust, &c, &|_, _| true);
         let placed = (0..200)
             .flat_map(|x| (0..200).map(move |y| (x, y)))
             .filter(|&(x, y)| w.tile(x, y).is_some_and(|t| t.active() && t.kind == 666))
@@ -4109,7 +4138,7 @@ mod tests {
         q.vel = Vec2::ZERO;
         q.trap = true;
         let mut dust2 = DustPool::new();
-        let mut rng2 = ScriptRng::new(&[0], &[]);
+        let mut rng2 = tr_core::UnifiedRandom::new(1);
         tile_cut_prologue(&mut q, &mut w2, &mut rng2, 0, Some(&pl), &mut dust2, &c);
         assert!(!w2.tile(100, 100).unwrap().active(), "trap boulder still cuts 484");
     }
@@ -4146,7 +4175,7 @@ mod tests {
         let c = ctx();
         let mut dust = DustPool::new();
         let mut rng = tr_core::UnifiedRandom::new(61);
-        poulder_death_spread(&p, &mut w, &mut rng, &mut dust, &c);
+        poulder_death_spread(&p, &mut w, &mut rng, &mut dust, &c, &|_, _| true);
 
         // 12 pyramid cells placed (1 + 3 + 5 + 3).
         let placed = (0..200)

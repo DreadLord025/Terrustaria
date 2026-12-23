@@ -461,6 +461,15 @@ fn stock_band_rows(
     // The world's Remix flag — the ice/surface remix weapons (`:36492-36495`/
     // `:36729`).
     remix: bool,
+    // `tenthAnniversaryWorldGen` — the deep lava-charm gate draws
+    // `Next(15)` instead of `Next(20)` (`:37303-37308`) and the glowstick
+    // rows swap to the rainbow 5643 (`GenerateRainbowGlowsticks`,
+    // `:36760-36765`/`:37561-37566`).
+    anniversary: bool,
+    // `SecretSeed.rainbowStuff.Enabled` — the rainbow glowstick 5643 and the
+    // rainbow flare-flare 5379 rows (`:36760`/`:37057-37066`/`:37355-37364`/
+    // `:37562`/`:37784`).
+    rainbow: bool,
     silver_is_tungsten: bool,
     tiers: &tr_core::ores::SavedOreTiers,
     genned_shadow_key: &mut bool,
@@ -492,9 +501,10 @@ fn stock_band_rows(
             if !has_main {
                 out.push(surface_weapon(rng, remix));
             }
-            // `:36341-36501`: the consumable rows.
+            // `:36757-36768`: the consumable rows.
             if next(rng, 6) == 0 {
-                out.push(Row::stacked(282, ranged(rng, 40, 76) as u32));
+                let glowstick = if anniversary || rainbow { 5643 } else { 282 };
+                out.push(Row::stacked(glowstick, ranged(rng, 40, 76) as u32));
             }
             if next(rng, 6) == 0 {
                 out.push(Row::stacked(279, ranged(rng, 150, 301) as u32));
@@ -610,11 +620,12 @@ fn stock_band_rows(
             }
             if !has_main {
                 out.push(deep_weapon(rng, false));
-                // `:36630-36652`: the Extractinator/FlareGun ladder (the
+                // `:37046-37068`: the Extractinator/FlareGun ladder (the
                 // num10 == 0 ELSE branch). W4-c33 census: the 931 Flare
                 // stack is UNCONDITIONAL (`Next(26)+25` — the old copy's
                 // phantom `Next(2)` gate dropped half the stacks and a
-                // stream draw).
+                // stream draw). `rainbowStuff` swaps the stack for the rainbow
+                // 5379 (`Next(50)+50`, `:37057-37066`).
                 if next(rng, 20) == 0 {
                     let mut extractinator = Row::plain(997);
                     roll_prefix_on(rng, &mut extractinator);
@@ -623,7 +634,11 @@ fn stock_band_rows(
                     let mut flare_gun = Row::plain(930);
                     roll_prefix_on(rng, &mut flare_gun);
                     out.push(flare_gun);
-                    out.push(Row::stacked(931, ranged(rng, 25, 51) as u32));
+                    if rainbow {
+                        out.push(Row::stacked(5379, ranged(rng, 50, 100) as u32));
+                    } else {
+                        out.push(Row::stacked(931, ranged(rng, 25, 51) as u32));
+                    }
                 }
                 // `flag7` `:36653-36666` (W4-c33d chest-gen-final): the
                 // mushroom family (kind 21, style 32, `:36151-36153`) —
@@ -805,7 +820,10 @@ fn stock_band_rows(
                 } else {
                     y > lava_line
                 };
-                if next(rng, 20) == 0 && flag24 {
+                // `:37303-37308`: `int maxValue = 20; if (tenthAnniversaryWorldGen)
+                // maxValue = 15;` — the 906 roll always draws before the `& flag24`.
+                let max_value = if anniversary { 15 } else { 20 };
+                if next(rng, max_value) == 0 && flag24 {
                     let mut lava = Row::plain(906);
                     roll_prefix_on(rng, &mut lava);
                     out.push(lava);
@@ -820,7 +838,11 @@ fn stock_band_rows(
                             let mut flare_gun = Row::plain(930);
                             roll_prefix_on(rng, &mut flare_gun);
                             out.push(flare_gun);
-                            out.push(Row::stacked(931, ranged(rng, 25, 51) as u32));
+                            if rainbow {
+                                out.push(Row::stacked(5379, ranged(rng, 50, 100) as u32));
+                            } else {
+                                out.push(Row::stacked(931, ranged(rng, 25, 51) as u32));
+                            }
                         }
                         // num25 == 6 is the FlareGun arm above; the C#'s
                         // trailing ELSE (`:36950-36974`) carries only the
@@ -908,6 +930,10 @@ fn stock_band_rows(
                 let pick = next(rng, 2);
                 let kind = if pick == 0 {
                     if flag2 { 974 } else { 8 }
+                } else if anniversary || rainbow {
+                    // `GenerateRainbowGlowsticks` (`rainbowStuff` or the
+                    // tenth-anniversary world, `:439-449`): the rainbow 5643.
+                    5643
                 } else {
                     282
                 };
@@ -1017,7 +1043,13 @@ fn stock_band_rows(
             // Glowstick 282), stack `Next(15) + 15` = 15..29 (`ranged(15,30)`;
             // the old copy's `ranged(15,31)` was off by one).
             if next(rng, 2) == 0 {
-                let kind = if next(rng, 2) == 0 { 8 } else { 282 };
+                let kind = if next(rng, 2) == 0 {
+                    8
+                } else if anniversary || rainbow {
+                    5643
+                } else {
+                    282
+                };
                 out.push(Row::stacked(kind, ranged(rng, 15, 30) as u32));
             }
             // `:37377-37382`: the 1/2 LifeCrystal 73 row, stack Next(2,5).
@@ -1297,7 +1329,7 @@ fn stock_chest(
     // flag/flag6/flag11, so it falls through to MID (`:36503`). The
     // errorWorld `num9` reroll (`:36402-36430`) is a secret-seed lane the
     // event does not carry (a02-BC1-5 residual).
-    let flag15 = if remix {
+    let _flag15 = if remix {
         y < ev.height - 400
     } else {
         (y as f64) >= ev.world_surface + 25.0
@@ -1568,6 +1600,12 @@ fn stock_chest(
             if has_main && chest_kind == 21 && chest_style == 12 && ctx.living_tree {
                 draw_living_tree_extras(rng, &mut extra_rows);
             }
+            // `:36683-36687`: a tenth-anniversary pyramid chest appends the
+            // Pharaoh'sMask 848 / Pharaoh'sRobe 866 pair after the flag6 extras.
+            if anniversary && flag11 {
+                extra_rows.push(Row::plain(848));
+                extra_rows.push(Row::plain(866));
+            }
         } else if band == Band::Mid {
             // `:36532-36554`: the same three flag6 rows, inside the mid arm's
             // `num10 > 0` block (A7-7), same kind/style/wall gate.
@@ -1628,6 +1666,8 @@ fn stock_chest(
             ev.rock_layer,
             flag8,
             remix,
+            anniversary,
+            ev.rainbow,
             ev.silver_is_tungsten,
             &ev.ore_tiers,
             genned_shadow_key,

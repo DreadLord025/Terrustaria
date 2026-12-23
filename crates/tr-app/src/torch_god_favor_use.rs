@@ -222,10 +222,12 @@ pub(crate) fn torch_gods_favor_item_check(app: &mut App, press_edge: bool) -> bo
         app.swing = (app.swing_max - ONE_TICK_SECS).max(0.0);
         start_swing_extras(app, held.kind);
         app.attack_cd = app.swing_max;
-        // The C# start tick sees itemTime == 0 (StartActualUse leaves it; the
-        // :42836 decrement only runs when > 0) → the arm's ItemTimeIsZero leg
-        // fires THIS tick (ApplyItemTime + the unlock).
-        app.item_time = 0.0;
+        // `StartActualUse`/`ApplyItemAnimation` (`:52381-52423`) never assign
+        // `itemTime`; `:43244-43246` only decrements a residual timer and
+        // `:45700` gates the grant on `ItemTimeIsZero`. Do NOT zero
+        // `item_time` here: with `itemTime` already 0 the grant fires this
+        // tick, with a residual (from a prior item) it waits for the per-tick
+        // arm until the timer drains (or the swing ends without a grant).
         run_favor_arm(app, held);
         app.mine_target = None;
         app.mine_timer = 0.0;
@@ -277,6 +279,12 @@ mod tests {
         app.mine_prev_down = false;
         app.mine_released = true;
         app.mine_down = true;
+    }
+
+    fn tick(app: &mut App) {
+        app.swing = (app.swing - ONE_TICK_SECS).max(0.0);
+        app.item_time = (app.item_time - ONE_TICK_SECS).max(0.0);
+        torch_gods_favor_item_check(app, false);
     }
 
     #[test]
@@ -417,5 +425,42 @@ mod tests {
         assert!(!app.player.as_ref().unwrap().unlocked_biome_torches);
         assert_eq!(app.inventory[app.selected].count, 1);
         assert_eq!(ticks_of(app.item_time), 15, "itemTime survives CCed");
+    }
+
+    #[test]
+    fn w4_f33_residual_item_time_defers_the_grant() {
+        // `:43143` + `:52381-52423`: StartActualUse never clears `itemTime`;
+        // `:43244-43246` decrements it and `:45700` grants only at
+        // `ItemTimeIsZero`. A residual timer delays the grant until it drains.
+        let mut app = rig(3);
+        app.item_time = 2.0 * ONE_TICK_SECS; // residual from a prior item
+        press(&mut app);
+        assert!(
+            torch_gods_favor_item_check(&mut app, true),
+            "the swing still starts (:43143 has no ItemTimeIsZero leg)"
+        );
+        let p = app.player.as_ref().unwrap();
+        assert!(!p.unlocked_biome_torches, "grant deferred");
+        assert_eq!(app.inventory[app.selected].count, 3, "nothing consumed yet");
+        assert_eq!(ticks_of(app.item_time), 2, "start leaves itemTime alone");
+        app.mine_down = false;
+        tick(&mut app); // 2 -> 1: still not zero
+        assert!(!app.player.as_ref().unwrap().unlocked_biome_torches);
+        assert_eq!(app.inventory[app.selected].count, 3);
+        tick(&mut app); // 1 -> 0: the mid-swing arm grants
+        assert!(app.player.as_ref().unwrap().unlocked_biome_torches);
+        assert_eq!(app.inventory[app.selected].count, 2);
+        assert_eq!(ticks_of(app.item_time), 30, "ApplyItemTime(useTime 30)");
+        // A residual that outlasts the 29-tick swing never grants in that use.
+        let mut app = rig(3);
+        app.item_time = 40.0 * ONE_TICK_SECS;
+        press(&mut app);
+        assert!(torch_gods_favor_item_check(&mut app, true));
+        app.mine_down = false;
+        for _ in 0..30 {
+            tick(&mut app);
+        }
+        assert!(!app.player.as_ref().unwrap().unlocked_biome_torches);
+        assert_eq!(app.inventory[app.selected].count, 3, "nothing consumed");
     }
 }

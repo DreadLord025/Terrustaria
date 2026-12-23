@@ -1421,8 +1421,19 @@ pub(crate) fn draw_tiles(
     // `Animation._temporaryAnimations` (`App.temporary_animations`): the live
     // registry the 349/441/468/593/594 cases probe via `GetTemporaryFrame`.
     temporary_animations: &crate::drawdata_cases_b::TemporaryAnimations,
+    // `TileDrawing.Draw`'s `_perspectivePlayer = Main.SceneMetrics.PerspectivePlayer`
+    // (`TileDrawing.cs:475`): the live player whose Spelunker/Danger Sense/
+    // Biome Sight/ice-skates/fire-walk/luck flags the tile visuals read.
+    // `None` = use `player` (the live callers pass `None`). The capture
+    // passes its live player here while keeping the entity `player` arg
+    // `None` (`Main.DrawCapture`'s `DrawTiles` draws no entities).
+    perspective_player: Option<&Player>,
 ) -> TileDrawStats {
     let t_total = Instant::now();
+    // The tile visuals read the perspective player; the entity tail below
+    // keeps the caller's entity `player` argument.
+    let entity_player = player;
+    let player = perspective_player.or(player);
     // `Main.wofDrawFrameIndex` is read from the PRE-increment value and the
     // tick runs only after the body actually draws (`Main.cs:39464-39467`);
     // it is applied at the WoF seam below.
@@ -5167,9 +5178,9 @@ pub(crate) fn draw_tiles(
     // `:63961`). The split is `RefreshPlayerDrawOrder`
     // (`Main.cs:22692-22710`). The port's remote snapshots carry no seat
     // state, so only the local player splits.
-    let local_player_locked = player.is_some_and(|p| p.sitting || p.sleeping);
+    let local_player_locked = entity_player.is_some_and(|p| p.sitting || p.sleeping);
     if local_player_locked {
-        if let Some(p) = player {
+        if let Some(p) = entity_player {
             draw_phase("players_behind_npcs");
             stats.quads += draw_local_player(
                 r,
@@ -5261,7 +5272,7 @@ pub(crate) fn draw_tiles(
             world,
             lookups,
             player_assets,
-            player,
+            entity_player,
             held,
             armor,
             light,

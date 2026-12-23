@@ -53,7 +53,9 @@ use crate::app::App;
 use crate::item::ItemSlot;
 use crate::registry;
 
-use super::super::items::{spawn_item_drop, spawn_item_drop_px};
+use super::super::items::{
+    spawn_inventory_overflow_drop, spawn_item_drop_centre, spawn_item_drop_centre_prefix,
+};
 
 /// `Tile.liquidType()` (`Tile.cs:235-238`) as the port's kind code.
 fn lq_code(k: LiquidKind) -> u8 {
@@ -150,10 +152,13 @@ pub(crate) fn use_buckets(app: &mut App, tx: i32, ty: i32) -> bool {
     {
         super::start_use_timers(app, held);
     }
-    // `:46320` — the Simple reach rect with the item's tileBoost
+    // `:46797` — the Simple reach rect with the item's tileBoost
     // (`TileReachCheckSettings.cs:81-85`, multiplier 1 / limit 20). The
-    // `noBuilding` half has no port state (the frozen/webbed CC gate above
-    // already refuses; `editing.rs`'s standing noBuilding note).
+    // `noBuilding` half (`DD2Event.Ongoing` → `FindArenaHitbox` →
+    // `ShouldBlockBuilding(Center)` → `noBuilding = true; AddBuff(199, 3)`,
+    // `Player.cs:26147-26155`) is unported — the port has no `Player.no_building`
+    // state nor the DD2 arena hitbox (see `editing.rs`'s standing noBuilding
+    // note); it is NOT the frozen/webbed CC gate.
     let boost = registry::get(held.kind).map_or(0, |d| d.tile_boost);
     let in_reach = app.player.as_ref().is_some_and(|p| {
         super::tile_in_reach_rect(
@@ -450,12 +455,18 @@ fn put_item_from_usage(app: &mut App, kind: u16) {
         )
     };
     if remaining > 0 {
-        spawn_item_drop_px(
+        // `GetOrDropItem` (`Player.cs:7180-7186`): `Item.RequestNewItem(...,
+        // Center, ..., NewItemOwnership.ReserveForLocalPlayer)` — the box
+        // centres on `base.Center` (`Item.cs:41841-41844`/`:41928`) with
+        // `enemyGrabDelayTime = DefaultGrabDelay` (`:41944-41952`); the bucket
+        // is non-prefixable, so the carried prefix 0 draws nothing.
+        spawn_inventory_overflow_drop(
             &mut app.items,
             app.rngs.stream(crate::app::RngKey::UpdatePlayers),
             kind,
             remaining,
             glam::Vec2::new(center.0, center.1),
+            0,
         );
     }
 }
@@ -480,59 +491,46 @@ fn play_splash(app: &mut App) {
     }
 }
 
-/// `SquareTileFrame`'s `TileFrame` visit order (`WorldGen.cs:81694-81705`):
-/// grouped by dx (outer), dy ascending (inner) — the column-major order the
-/// C# `TileFrame(i + dx, j + dy)` calls run in (same sequence as
-/// `tr-core`'s private `edit::kill::SQUARE_FRAME_ORDER`).
-const SQUARE_FRAME_ORDER: [(i32, i32); 9] = [
-    (-1, -1),
-    (-1, 0),
-    (-1, 1),
-    (0, -1),
-    (0, 0),
-    (0, 1),
-    (1, -1),
-    (1, 0),
-    (1, 1),
-];
-
-/// The `SquareTileFrame` liquid wake: each of the nine `TileFrame` visits
-/// (`WorldGen.cs:81696-81704`) calls `Liquid.AddWater(i, j)` when
-/// `tile.liquid > 0 && Main.netMode != 1 && !generatingWorld`
-/// (`WorldGen.cs:82853-82856`), in the same column-major order. The generic
-/// `LiquidSystem::wake_around` walks the 3×3 row-major, so the bucket arm
-/// queues the nine cells here in the C# order (`Liquid.cs:1195-1215`'s
-/// submerged-object kills then land on the C# sequence too).
-fn wake_square_frame(app: &mut App, cx: i32, cy: i32) {
-    for (dx, dy) in SQUARE_FRAME_ORDER {
-        app.liquids.add_water(
-            &mut app.world,
-            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-            cx + dx,
-            cy + dy,
-        );
-    }
-}
-
-/// `WorldGen.SquareTileFrame` (`WorldGen.cs:81694-81705`) + the liquid wake
-/// its `TileFrame` walk runs (`WorldGen.cs:82853-82856`: every framed cell
-/// holding liquid joins the active list in SP). `reset_frame` selects the
-/// port's two seams: `actuation_square_frame` (resetFrame: false, the pickup
-/// arm) vs `square_tile_frame_default` (resetFrame: true, the pour). The
-/// support-check drops spawn on the `UpdatePlayers` stream (the ItemCheck
-/// caller), the spawn_force_clear_area precedent.
-///
-/// AUDIT 3 c2765 (PARTIAL): the wake is queued in the C# column-major
-/// `SQUARE_FRAME_ORDER` (not row-major `wake_around`). The C# `AddWater`
-/// runs interleaved per cell inside `TileFrame`; `tr-core`'s framing walk
-/// (`edit::kill::square_tile_frame_ordered`) runs the whole 3×3 first and
-/// exposes no per-cell `TileFrame` entry, so that interleave stays a
-/// cross-file follow-up.
+/// `WorldGen.SquareTileFrame` (`WorldGen.cs:81694-81705`) with the per-cell
+/// liquid wake interleaved at the C# point (AUDIT 4 c24912-c24916): each of
+/// the nine `TileFrame` visits (`WorldGen.cs:81696-81704`) runs
+/// `if (tile.liquid > 0 && Main.netMode != 1 && !generatingWorld) Liquid.AddWater(i, j);`
+/// (`WorldGen.cs:82853-82856`) AFTER the inactive-cell cleanup and BEFORE
+/// that cell's active-tile framing, so the `Liquid.AddWater` submerged-object
+/// kill (`Liquid.cs:1210` inline `WorldGen.KillTile`) is visible to the rest
+/// of that visit and to the later cells (column-major, `SQUARE_FRAME_ORDER`
+/// inside `tr-core`'s `square_tile_frame_ordered`). `reset_frame` selects the
+/// `SquareTileFrame` flag: `false` for the pickup arm
+/// (`Player.cs:46857`/`:46889`), `true` (default) for the pour arms
+/// (`:46915`/`:46935`/`:46955`/`:46973`). The support-check drops spawn at
+/// the C# `Item.NewItem` rect CENTRE (`ObjectDrop::spawn_center_px`,
+/// `Item.cs:41841-41844`) on the `UpdatePlayers` stream (the ItemCheck
+/// caller).
 fn frame_and_wake(app: &mut App, x: i32, y: i32, reset_frame: bool) {
-    let drops = if reset_frame {
-        edit::square_tile_frame_default(&mut app.world, x, y, app.rngs.stream(crate::app::RngKey::UpdatePlayers))
-    } else {
-        edit::actuation_square_frame(&mut app.world, x, y, app.rngs.stream(crate::app::RngKey::UpdatePlayers))
+    let drops = {
+        let client = app.is_client();
+        let App {
+            world,
+            liquids,
+            rngs,
+            ..
+        } = app;
+        let rng = rngs.stream(crate::app::RngKey::UpdatePlayers);
+        edit::square_tile_frame_with_hook(
+            world,
+            x,
+            y,
+            rng,
+            reset_frame,
+            &mut |w, r, cx, cy| {
+                // `WorldGen.cs:82853-82856` — the C# `TileFrame` liquid wake
+                // (`LiquidSystem::add_water` keeps its own liquid/solid/border
+                // guards, `liquid.rs:683-701`).
+                if !client && w.tile(cx, cy).is_some_and(|t| t.liquid > 0) {
+                    liquids.add_water(w, r, cx, cy);
+                }
+            },
+        )
     };
     for drop in drops {
         let id = drop
@@ -540,17 +538,22 @@ fn frame_and_wake(app: &mut App, x: i32, y: i32, reset_frame: bool) {
             .map(|item| item as u16)
             .or_else(|| registry::object_drop(drop.tile_kind, drop.style));
         if let Some(id) = id {
-            spawn_item_drop(
-                &mut app.items,
-                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                id,
-                1,
-                drop.x,
-                drop.y,
-            );
+            let (px, py) = drop.spawn_center_px();
+            let centre = glam::Vec2::new(px, py);
+            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+            match drop.prefix {
+                Some(prefix) => spawn_item_drop_centre_prefix(
+                    &mut app.items,
+                    rng,
+                    id,
+                    1,
+                    centre,
+                    prefix.clamp(0, i32::from(u16::MAX)) as u16,
+                ),
+                None => spawn_item_drop_centre(&mut app.items, rng, id, 1, centre),
+            }
         }
     }
-    wake_square_frame(app, x, y);
     app.world_key = None;
 }
 

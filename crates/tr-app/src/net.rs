@@ -4516,7 +4516,7 @@ pub struct WiredCannonShot {
 
 /// `msg 91 SyncEmoteBubble`'s body (`NetMessage.cs:1312-1349`): the bubble
 /// id (`int`), the anchor kind byte, then — unless the kind is `255` (the
-/// removal marker, `MessageBuffer.cs:3486-3497`) — the **per-kind** anchor
+/// removal marker, `MessageBuffer.cs:3486-3495`) — the **per-kind** anchor
 /// payload, the lifetime (`ushort`) and the emote byte. The anchor widths are
 /// not uniform: kind 0 NPC writes `(ushort)whoAmI`, kind 1 Player writes
 /// `(byte)whoAmI`, kind 2 Projectile writes the 4-byte `ProjectileKey`
@@ -4540,7 +4540,7 @@ pub struct EmoteBubble {
     /// 18-31) for kind 2 — written/read verbatim as `(int)key`
     /// (`NetMessage.cs:1336`, `MessageBuffer.cs:3506-3508`).
     pub anchor_index: u32,
-    /// `lifeTime`/`lifeTimeStart` (`MessageBuffer.cs:3514`).
+    /// `lifeTime`/`lifeTimeStart` (`MessageBuffer.cs:3515`).
     pub life_time: u16,
     /// The emote id as the writer's `(byte)emote`; the wire byte widens
     /// unsigned on read.
@@ -4551,9 +4551,9 @@ pub struct EmoteBubble {
 }
 
 impl EmoteBubble {
-    /// The removal frame (`MessageBuffer.cs:3402-3408`): id + `255`, no
-    /// tail. The C# has no dedicated remove send site — the shape is the
-    /// reader's removal arm.
+    /// The removal frame (`MessageBuffer.cs:3490-3495`, case 91 at
+    /// `:3480-3533`): id + `255`, no tail. The C# has no dedicated remove
+    /// send site — the shape is the reader's removal arm.
     pub fn removal(id: i32) -> Self {
         Self {
             id,
@@ -4623,11 +4623,11 @@ pub struct PlayerPortalTeleport {
 
 
 
-/// `msg 116 DD2EventTimeLeftUntilWaveStart`'s body (`NetMessage.cs:1436-1438`):
+/// `msg 116 DD2EventTimeLeftUntilWaveStart`'s body (`NetMessage.cs:1466-1468`):
 /// one raw `(int)` — `DD2Event._timeLeftUntilSpawningBegins`
 /// (`DD2Event.SetEnemySpawningOnHold`, `DD2Event.cs:947-950`, host-only
 /// send). The client stores `TimeLeftBetweenWaves`
-/// (`MessageBuffer.cs:3861-3866`). Server→client only.
+/// (`MessageBuffer.cs:3963-3966`). Server→client only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CrystalInvasionWait {
     pub time_left: i32,
@@ -4663,8 +4663,12 @@ pub enum C2s {
     SpawnRequest(SpawnRequest),
     /// `12 PlayerSpawn` — where this client spawned.
     PlayerSpawn(PlayerSpawn),
-    /// `14 PlayerActive` — this client is in-world (the wire carries the
-    /// sender's id, `NetMessage.cs:515-517`; the server overrides it).
+    /// `14 PlayerActive` — SERVER→CLIENT ONLY in C#: the reader breaks
+    /// immediately unless `Main.netMode == 1` (`MessageBuffer.cs:1113-1146`;
+    /// the host reads the two bytes and does not override the id), and every
+    /// sender is server-side (`NetMessage.cs:2948-2951` / `:3014-3019`).
+    /// Never sent by a client; kept only as an ignored/never-emitted frame
+    /// (`netglue` drops it, AUDIT a14-g02-10).
     PlayerActive {
         player_id: u8,
         active: bool,
@@ -6041,16 +6045,16 @@ impl C2s {
                 7 => w.i16(*x as i16).i16(*y as i16).u8(*tile as u8).u8(1),
                 // `17` kinds: `num191` is the tile/wall type for the
                 // placements (1/3) and the `fail` flag for the removals
-                // (0/2) — the port's stand-in never sets `fail`
-                // (`MessageBuffer.cs:1178`, `flag23 = num191 == 1`). The
+                // (0/2) — `tile` carries `num191` for every kind (1 => fail),
+                // `MessageBuffer.cs:1178` `flag23 = num191 == 1`. The
                 // trailing byte is `num192` (`:1177`), the placement style
                 // (kind 21's `ReplaceTile` style, `Player.cs:40300`).
                 0 | 2 => w
                     .u8(*kind)
                     .i16(*x as i16)
                     .i16(*y as i16)
-                    .i16(0)
-                    .u8(0),
+                    .i16(*tile as i16)
+                    .u8(*style),
                 _ => w
                     .u8(*kind)
                     .i16(*x as i16)
@@ -7282,16 +7286,16 @@ impl S2c {
                 5 => w.i16(*x as i16).i16(*y as i16).u8(*tile as u8).u8(0),
                 6 => w.i16(*x as i16).i16(*y as i16).u8(*tile as u8).u8(1),
                 7 => w.i16(*x as i16).i16(*y as i16).u8(*tile as u8).u8(1),
-                // Kinds 0/2 write `value = 0` (no `fail`), kinds 1/3 the
-                // tile/wall type — the `17` body's `num191`
+                // Kinds 0/2 write `num191` (`tile`: the fail flag, 1 => fail),
+                // kinds 1/3 the tile/wall type — the `17` body's `num191`
                 // (`MessageBuffer.cs:1178`); the trailing byte is `num192`
                 // (`:1177`), the placement style.
                 0 | 2 => w
                     .u8(*kind)
                     .i16(*x as i16)
                     .i16(*y as i16)
-                    .i16(0)
-                    .u8(0),
+                    .i16(*tile as i16)
+                    .u8(*style),
                 _ => w
                     .u8(*kind)
                     .i16(*x as i16)
@@ -16376,9 +16380,10 @@ mod tests {
         assert_eq!(&f[3..], &negb);
     }
 
-    /// `14 PlayerActive` (`NetMessage.cs:515-518`): `(byte)number +
+    /// `14 PlayerActive` (`NetMessage.cs:521-524`): `(byte)number +
     /// (byte)number2`; the read side tests the byte `== 1`
-    /// (`MessageBuffer.cs:1070`), so 2 deactivates.
+    /// (`MessageBuffer.cs:1122`), so 2 deactivates. Server→client only
+    /// (`MessageBuffer.cs:1113-1146`).
     #[test]
     fn w4_d96_player_active_tests_the_byte_equals_one() {
         let f = S2c::PlayerActive {

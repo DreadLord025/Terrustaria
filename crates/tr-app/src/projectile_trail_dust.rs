@@ -1,6 +1,6 @@
 //! W4-g63 — the projectile TRAIL dust lane 1 (kinds 1-400): the per-kind
 //! trailing/ambient `Dust.NewDust*` arms inside `Projectile.AI()`
-//! (`Projectile.cs:23199-36807`) and the named AI machines, re-armed onto
+//! (`Projectile.cs:23361-36807`, decompiled 1.4.6.2) and the named AI machines, re-armed onto
 //! the live `DustPool` (the d50 contract, `tr_core::particles`).
 //!
 //! Co-lanes (research/66): W4-g64 owns kinds 401+, W4-g65 the `Kill()`
@@ -61,12 +61,11 @@ impl DustRng for DustDraw<'_> {
     }
 }
 
-/// `Utils.NextVector2Circular` (`Utils.cs:1276-1279`):
+/// `Utils.NextVector2Circular` (`Utils.cs:1293-1296`):
 /// `NextVector2Unit() * (hw, hh) * NextFloat()` — TWO `NextFloat` draws
-/// (the unit angle `:1266-1269`, then the radius scale). The lane's
+/// (the unit angle `:1288-1291`, then the radius scale). The lane's
 /// later batches (the 261/196 dart sparkles, the 114 trident trail)
 /// consume it; batch 1's emitters are all box/point spawns.
-#[allow(dead_code)]
 pub(crate) fn next_vector2_circular(rng: &mut dyn DropRng, hw: f32, hh: f32) -> Vec2 {
     let angle = rng.next_float() * std::f32::consts::TAU;
     let unit = Vec2::new(angle.cos(), angle.sin());

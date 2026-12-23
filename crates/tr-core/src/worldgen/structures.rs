@@ -716,34 +716,34 @@ fn altar_needs_reroll(
 /// (`DungeonUtils.cs:2113-2133`: `SetBounds(num2 + innerBuffer, num4 +
 /// innerBuffer, num3 - innerBuffer, num5 - innerBuffer)` — 0 for the outer
 /// bounds, 10 for the inner bounds).
-fn potential_dungeon_bounds_with_buffer(world: &World, buffer: i32) -> (i32, i32, i32, i32) {
-    let (w, h) = (world.width, world.height);
+fn potential_dungeon_bounds_with_buffer(
+    world: &World,
+    buffer: i32,
+    left_dungeon: bool,
+) -> (i32, i32, i32, i32) {
     // `DungeonUtils.cs:2117`: `DungeonEntranceIsUnderground` (`drunkWorld` or
     // `SecretSeed.noSurface`, `SpecialSeedFeatures.cs:65-75`) switches the top
-    // band from `worldSurface` to `GenVars.worldSurfaceHigh`.
-    let top_surface = if world.seeds.contains(SeedFlags::DRUNK)
-        || world.micro_seeds.contains(MicroSeedFlags::NO_SURFACE)
-    {
-        world.surface_high
-    } else {
-        world.world_surface
-    };
-    let percent_on_top = (top_surface + 10.0) / h as f64;
-    let percent_on_bottom = (h - 200 - 10) as f64 / h as f64;
-    let num = 0.1 / 2.0;
-    let clamp_x = |v: i32| v.clamp(10, w - 10);
-    let clamp_y = |v: i32| v.clamp(10, h - 10);
-    let left = clamp_x((w as f64 * (0.5 + num)) as i32 + buffer);
-    let right = clamp_x(w - (w as f64 * 0.05) as i32 - buffer);
-    let top = clamp_y((h as f64 * percent_on_top) as i32 + buffer);
-    let bottom = clamp_y((h as f64 * percent_on_bottom) as i32 - buffer);
-    let right = if right <= left { left + 1 } else { right };
-    let bottom = if bottom <= top { top + 1 } else { bottom };
-    (left, top, right, bottom)
+    // band from `worldSurface` to `GenVars.worldSurfaceHigh`; the bottom uses
+    // `UnderworldLayer = height - 200`. Both sides come from
+    // `super::dungeon_genvars::create_potential_dungeon_bounds`
+    // (`DungeonUtils.cs:2113-2133`).
+    let underground = world.seeds.contains(SeedFlags::DRUNK)
+        || world.micro_seeds.contains(MicroSeedFlags::NO_SURFACE);
+    let (inner, outer) = super::dungeon_genvars::create_potential_dungeon_bounds(
+        world.width,
+        world.height,
+        world.world_surface,
+        world.surface_high,
+        world.height - 200,
+        left_dungeon,
+        underground,
+    );
+    let b = if buffer == 0 { outer } else { inner };
+    (b.left(), b.top(), b.right(), b.bottom())
 }
 
 fn potential_dungeon_bounds(world: &World) -> (i32, i32, i32, i32) {
-    potential_dungeon_bounds_with_buffer(world, 0)
+    potential_dungeon_bounds_with_buffer(world, 0, world.dungeon_x <= world.width / 2)
 }
 
 /// The `inner` potential bounds (`CreatePotentialDungeonBounds`'s default
@@ -6189,7 +6189,21 @@ mod trap_tests {
             hell_fort_try_door(&mut w, 0, 0, &door_x, &door_y, 0, 0, &mut rng),
             "379 is solid for the HellFort SolidTile probes"
         );
-        assert!(w.tile(60, 39).is_some_and(|t| t.active() && t.kind == 10));
+        // `PlaceDoor(dx, doorY - 2, 10, style 0)` (`WorldGen.cs:32093-32104`):
+        // all three rows (37..=39) active type 10, frameY 0/18/36, one
+        // `Next(3)` draw per row in top-to-bottom order.
+        let mut expect = super::super::Rng(1);
+        for (row, fy) in [(37i32, 0i16), (38, 18), (39, 36)] {
+            let t = w.tile(60, row).unwrap();
+            assert!(t.active() && t.kind == 10, "door row {row}");
+            assert_eq!(t.frame_y, fy, "frameY row {row}");
+            assert_eq!(
+                t.frame_x,
+                (expect.range(0, 3) * 18) as i16,
+                "frameX row {row}"
+            );
+        }
+        assert_eq!(rng.next_u32(), expect.next_u32(), "three Next(3) draws");
     }
 
     /// c31695 + c31696/c31698/c31699: `PlaceTile`'s active-cell
@@ -6775,24 +6789,28 @@ mod tests {
 
     /// c3385 / `WorldGen.cs:15886-15893`: `IsTileNearby` skips `Place3x2`,
     /// then an already-altar centre (`type == 26`) breaks the retry loop
-    /// without burning the 10 000-spot retry stream.
+    /// without burning the 10 000-spot retry stream. The fixture width 1200
+    /// keeps C#'s `Next(281, maxTilesX - 3 - 280)` = `Next(281, 917)` valid
+    /// (the old 378-wide fixture's `[94, 95)` band was the port's sub-vanilla
+    /// clamp, not a C#-derivable band: `Next(281, 95)` throws in C#).
     #[test]
     fn c3385_altar_nearby_centre_breaks_without_retrying() {
-        // width 378 -> x band [94, 95) = 94; height 1000 with the surface
-        // lines below -> y band [432, 433) = 432; count = 1.
-        let mut w = World::new("altar".into(), 378, 1000);
-        w.world_surface = 648.0;
-        w.rock_layer = 0.0;
+        // width 1200 -> x band Next(281, 917); height 500 with the surface
+        // lines below -> y band Next(0, 33), all above oceanLevel -10 (so no
+        // beach re-roll) and > 150 from the (0, 0) shimmer; count = 1.
+        let mut w = World::new("altar".into(), 1200, 500);
+        w.world_surface = 100.0;
+        w.rock_layer = -200.0;
         w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
-        let i = w.index(94, 432);
+        let mut expect = Rng(7);
+        let x = expect.range(281, 917);
+        let y = expect.range(0, 33);
+        let i = w.index(x, y);
         w.tiles[i] = Tile { kind: TILE_ALTAR, flags: FLAG_ACTIVE, ..Default::default() };
         let mut rng = Rng(7);
         let placed = pass_altars(&mut w, false, false, None, &mut rng);
         assert_eq!(placed, 0, "an existing altar is not re-placed");
-        assert_eq!(w.tile(94, 432).unwrap().kind, TILE_ALTAR);
-        let mut expect = Rng(7);
-        let _ = expect.range(94, 95);
-        let _ = expect.range(432, 433);
+        assert_eq!(w.tile(x, y).unwrap().kind, TILE_ALTAR);
         assert_eq!(
             rng.next_u32(),
             expect.next_u32(),

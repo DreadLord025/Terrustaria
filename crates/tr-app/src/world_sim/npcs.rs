@@ -8933,7 +8933,7 @@ pub(crate) fn drain_shimmer_transforms(app: &mut App) {
                 // active=false poof (no loot, no death events: the port's
                 // despawn_timer 0 removal, the `:77993` convention).
                 crate::shimmer::shimmer_effect(app, center, RngKey::UpdateNpcs);
-                app.npc_no_spawn_cycle = true;
+                app.spawn_no_cycle = true;
                 app.npcs[i].despawn_timer = 0;
             }
             tr_core::shimmer::NpcShimmerOutcome::TransformNpc { new_type } => {
@@ -8968,7 +8968,7 @@ pub(crate) fn drain_shimmer_transforms(app: &mut App) {
                     RngKey::UpdateNpcs,
                 );
                 crate::shimmer::shimmer_effect(app, center, RngKey::UpdateNpcs);
-                app.npc_no_spawn_cycle = true;
+                app.spawn_no_cycle = true;
                 app.npcs[i].despawn_timer = 0;
             }
             tr_core::shimmer::NpcShimmerOutcome::TownVariant => {
@@ -8985,7 +8985,10 @@ pub(crate) fn drain_shimmer_transforms(app: &mut App) {
     }
     // The poof removals (`active = false` — no death events, the despawn
     // retain's convention).
+    let talk_uid = app.talk_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
+    let shop_uid = app.shop_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
     app.npcs.retain(|n| !n.despawn_expired());
+    app.remap_npc_latches(talk_uid, shop_uid);
 }
 
 /// `NPC.GetAvailableAmountOfNPCsToSpawnUpToSlot` (`NPC.cs:80635-80654`): the
@@ -15124,6 +15127,8 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     ];
     let mut despawn_cached: Vec<crate::revenge::RevengeMarker> = Vec::new();
     let mut despawned_any = false;
+    let talk_uid = app.talk_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
+    let shop_uid = app.shop_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
     app.npcs.retain(|n| {
         // C# gates the whole deactivation block (`noSpawnCycle`,
         // `active = false`, `CacheEnemy`, `CheckActive_WormSegments`)
@@ -15155,12 +15160,10 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     0.0
                 };
                 let (cx, cy) = n.center();
-                // `CoinLossRevengeSystem.CacheEnemy` (`:377-384`):
-                // `int num = npc.netID; if (RespawnEnemyID.TryGetValue(num,
-                // out value)) num = value;` — the marker's `_npcNetID` is the
-                // RespawnEnemyID-folded id (`SpawnEnemy` spawns that net id),
-                // while `_npcTypeAgainstDiscouragement` keeps the live type.
                 // `int num = npc.netID;` (`CoinLossRevengeSystem.cs:377`):
+                // the marker's `_npcNetID` is the RespawnEnemyID-folded id
+                // (`SpawnEnemy` spawns that net id), while
+                // `_npcTypeAgainstDiscouragement` keeps the live type.
                 // the live NPC's OWN net id — negative for the slime variants
                 // (Pinky -4, Purple -7, Green -3, ..., `SetDefaultsFromNetId`
                 // `NPC.cs:7693-7781`), the vanilla type otherwise — never the
@@ -15197,6 +15200,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         }
         false
     });
+    app.remap_npc_latches(talk_uid, shop_uid);
     if despawned_any {
         app.spawn_no_cycle = true;
     }
@@ -15285,8 +15289,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // `EmoteBubble.UpdateAll` (`EmoteBubble.cs:46-63`): the bubble lifetimes
     // tick on the world update.
     app.emotes.update_all();
-    // The 2-second town-look cadence (`town_look_timer`, read below by the
-    // sleeping-Angler/Golfer UpdateTime draws). The Guide-only 2 s homeless
+    // The 2-second town-look cadence (`town_look_timer`; the sleeping
+    // Angler/Golfer stand-ins no longer hang off it, audit 4 c25809). The
+    // Guide-only 2 s homeless
     // `QuickFindHome` scan that used to ride this block had no C# call
     // site: C# calls QuickFindHome only on spawn (`WorldGen.cs:5107`), on
     // the AI_007 teleport-to-home failure (`NPC.cs:56307`) and in the
@@ -15603,14 +15608,37 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         }
     }
     let mut dead: Vec<Npc> = app.npcs.iter().filter(|n| n.hp <= 0).cloned().collect();
+    let talk_uid = app.talk_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
+    let shop_uid = app.shop_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
     app.npcs.retain(|n| n.hp > 0);
+    app.remap_npc_latches(talk_uid, shop_uid);
+    // `NPC.DropEoWLoot` (`NPC.cs:79368-79384`, called from `checkDead`
+    // `:79153-79156` BEFORE `NPCLoot`/`CountKillForAchievements`): the LAST
+    // EoW segment alive sets `boss = true` — the scan skips the dying NPC
+    // itself (`i != whoAmI`) and every OTHER active 13/14/15. The port's
+    // death batch already removed every dead segment from `app.npcs`, so the
+    // "no other segment alive" test reads the survivors plus the OTHER dead
+    // clones this tick (the C# sees them active until their own checkDead).
+    // The latch rides the dead clone's `boss` flag, which the achievement
+    // gate below reads (`CountKillForAchievements`'s `if (this.boss)`).
+    // Pre-latched BEFORE the merged checkDead -> NPCLoot loop (audit 4
+    // c25813): it is a pure flag computation.
+    latch_death_boss_flags(&app.npcs, &mut dead);
+    // `NPC.cs:52034-52039` / `:52077-52082` — the orphaned wyvern link's
+    // `HitEffect(0)` reads hitDirection 0 (`:90082-90109`); pre-stamped here
+    // because the merged loop iterates the batch read-only.
+    for n in dead.iter_mut() {
+        if n.has_carrier() && crate::npc_ai_wyvern::is_wyvern_family(n.kind) {
+            n.last_hit_dir = 0;
+        }
+    }
     // W4-f32 DOC-SWEEP — the death path re-ordered to the C# `NPCLoot`
     // sequence (`NPC.cs:79784-79855`), per NPC in slot order (the C# runs
     // `checkDead` → `NPCLoot` inside each `NPC.UpdateNPC`, `Main.cs:18047`).
     // The draw-free invasion/moon reports (`checkDead`'s tail, `:78230-
     // 78275`) are consolidated after the loot — they draw nothing, so the
     // `UpdateNPCs` stream is byte-identical to the per-NPC interleave.
-    for npc in &mut dead {
+    for npc in &dead {
         // `NPC.cs:52639-52658` — the flag7 deep-underground chain kill is a
         // SILENT `active = false` (the C# never calls HitEffect/checkDead):
         // the wyvern `moon_despawn_kill` bypass skips the whole HitEffect
@@ -15630,7 +15658,6 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             // + Next(1,4) + Next(11,14) per gore (62-64 draws) + dust/gore
             // bodies. Pay it here for a dead wyvern follower link.
             if crate::npc_ai_wyvern::is_wyvern_family(npc.kind) {
-                npc.last_hit_dir = 0;
                 let hit_head = death_hit_effect_head(app, npc);
                 {
                     let ctx = app.spawn_ctx();
@@ -15650,8 +15677,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         }
         // `NPC.checkDead`'s red-hat taunt + For-the-Worthy death arms
         // (`NPC.cs:79008-79091`, audit 4 c25812) — before `noSpawnCycle` and
-        // the town block, matching the C# order.
-        check_dead_ftw_and_taunt(app, npc);
+        // the town block, matching the C# order. `active = false` bypass
+        // kills never reach checkDead.
+        if !npc.moon_despawn_kill {
+            check_dead_ftw_and_taunt(app, npc);
+        }
         // I5-8 — `NPC.checkDead`: every normal death (the carrier/`realLife`
         // segments returned above) sets the global `noSpawnCycle` latch
         // (`NPC.cs:79093`). `SpawnNPC` burns exactly one attempt on it
@@ -15889,19 +15919,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 rng,
             );
         }
-    }
-    // `NPC.DropEoWLoot` (`NPC.cs:79368-79384`, called from `checkDead`
-    // `:79153-79156` BEFORE `NPCLoot`/`CountKillForAchievements`): the LAST
-    // EoW segment alive sets `boss = true` — the scan skips the dying NPC
-    // itself (`i != whoAmI`) and every OTHER active 13/14/15. The port's
-    // death batch already removed every dead segment from `app.npcs`, so the
-    // "no other segment alive" test reads the survivors plus the OTHER dead
-    // clones this tick (the C# sees them active until their own checkDead).
-    // The latch rides the dead clone's `boss` flag, which the achievement
-    // gate below reads (`CountKillForAchievements`'s `if (this.boss)`).
-    let mut dead: Vec<Npc> = dead;
-    latch_death_boss_flags(&app.npcs, &mut dead);
-    for npc in &dead {
+        // (audit 4 c25813) The pre-loot pass above and the NPCLoot pass below
+        // are ONE slot-ordered pass, matching C# `checkDead` -> `NPCLoot`
+        // per NPC (`Main.cs:18047`).
         // `NPC.checkDead`'s guard (`NPC.cs:78039-78042`): a linked segment
         // never reaches `checkDead`'s body (no death cue, no NPCLoot, no
         // kill credit) - the carrier's death carries all of it.
@@ -16704,8 +16724,8 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             let (hw, hh) = head.size();
             app.world.skeletron_x = head.x + hw * 0.5;
             app.world.skeletron_y = head.y;
-            if head.ai[0] == 0.0 {
-                // The init latch (`:21925-21927`).
+            if head.ai[0] == 0.0 && !app.is_client() {
+                // The init latch (`:21925-21927`; `Main.netMode != 1` `:22032`).
                 let mut init = app
                     .npcs
                     .iter_mut()
@@ -16714,22 +16734,31 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     head.ai[0] = 1.0;
                 }
                 let mut hands = Vec::new();
+                // `NPC.NewNPC(..., (int)(position.X + width / 2), (int)position.Y
+                // + height / 2, 36, whoAmI)` (`NPC.cs:22038`/`:22043`): both
+                // coordinates truncate to int, then `Bottom = (X, Y)`
+                // (`NPC.cs:81749`) places the 52×52 hand box's top-left at
+                // `(X - 26, Y - 52)`. The `NPC()` ctor leaves direction 0
+                // (`NPC.cs:8390-8394`); NewNPC never writes it.
+                let hand_x = ((head.x + hw * 0.5) as i32) as f32 - 26.0;
+                let hand_y = (head.y as i32) as f32 + (hh as i32 / 2) as f32 - 52.0;
                 for (side, ai3) in [(-1.0f32, 0.0f32), (1.0, 150.0)] {
-                    // `NPC.NewNPC(X: headCX, Y: headTop + height/2)`
-                    // (`:21930`/`:21935`) sets the hand's BOTTOM at the
-                    // head's vertical centre (`NPC.cs:81749`) — the
-                    // 52×52 hand box centres on (headCX, headCY − 26).
-                    // The old invented −75/−75 offset is gone (B-1 §3).
                     let mut hand = Npc::new(
                         NpcKind::SkeletronHand,
-                        head.x + hw * 0.5 - 26.0,
-                        head.y + hh * 0.5 - 52.0,
+                        hand_x,
+                        hand_y,
                         0,
                         0.0,
                     );
                     hand.hp = hand.max_hp;
                     hand.ai[0] = side;
+                    // `Main.npc[num172].ai[1] = whoAmI` (`:22040`/`:22045`):
+                    // the head back-reference (stable uid + 1 in the port).
+                    hand.ai[1] = (head.uid + 1) as f32;
                     hand.ai[3] = ai3;
+                    // `Main.npc[num172].target = target` (`:22041`/`:22047`).
+                    hand.target = head.target;
+                    hand.net_update = true;
                     hands.push(hand);
                 }
                 let n_hands = hands.len();
@@ -17631,7 +17660,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // officer's AI raised `wants_force_bubble`; the drain spawns the 384
     // at the officer's centre (`NewNPC` places it by `Bottom`,
     // `NPC.cs:81749`), stamps `timeLeft = (int)(activeTime * 1.25)` = 937
-    // (`:80772`, `activeTime = 750` `:95186`), and links the pair through
+    // (`:81751`, `activeTime = 750` `:95186`), and links the pair through
     // the stable uid (the C#'s `ai[2] = slot + 1` / the bubble's
     // `ai[0] = whoAmI` hold slot indices; the port's list compacts).
     {
@@ -17645,7 +17674,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             let (cx, cy) = n.center();
             let (bw, bh) = NpcKind::ForceBubble.size();
             // `NewNPC`'s `Bottom = (X, Y)` with X/Y = `(int)Center`
-            // (`NPC.cs:56224`): the truncation is the C#'s.
+            // (`NPC.cs:56867`): the truncation is the C#'s.
             let mut b = Npc::new(
                 NpcKind::ForceBubble,
                 cx as i32 as f32 - bw * 0.5,
@@ -17654,7 +17683,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 0.0,
             );
             b.hp = b.max_hp;
-            // `:80772` — the spawn timeLeft (the port's despawn timer).
+            // `:81751` — the spawn timeLeft (the port's despawn timer).
             b.encourage_despawn(937);
             b.uid = next;
             next += 1;
@@ -17673,7 +17702,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         ftw_new_npc_draws(app, n_bubbles);
     }
     // W4-d33 restored - the aiStyle-113 balloon's slave spawn + ride/pop
-    // drain (`NPC.cs:47895-47912` / `:48044-48045` / `:81805-81811`). The
+    // drain (`NPC.cs:48468-48493` / `:48624-48625` / `:82813-82819`). The
     // module raised the requests inside its tick; the sim resolves them
     // here (the ForceBubble carrier_uid convention - the list compacts).
     {
@@ -17746,7 +17775,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         ftw_new_npc_draws(app, n_slaves);
     }
     // The balloon's per-tick slave ride + pop side effects
-    // (`NPC.cs:48044-48045` / `:47943` / `:81805-81811`).
+    // (`NPC.cs:48624-48625` / `:47943` / `:82813-82819`).
     {
         let mut rides: Vec<(u32, Option<(glam::Vec2, glam::Vec2)>, Option<f32>, bool)> =
             Vec::new();
@@ -17796,16 +17825,16 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             let _ = app.achievements.notify_fairy_nearby();
         }
     }
-    // W4-c6 style-59 wiring - the Pumpking's blade pair (`NPC.cs:33093-33103`,
+    // W4-c6 style-59 wiring - the Pumpking's blade pair (`NPC.cs:33413-33425`,
     // the aiStyle-58 init arm): the carrier raised `wants_blade_pair`; the
     // drain spawns the two 328s Bottom-placed at the carrier's TRUNCATED
     // centre (`NewNPC`, `NPC.cs:81749` — `(int)base.Center.X/Y`), LEFT first
-    // (`ai[0] = -1`, `:33094`), RIGHT second (`ai[0] = 1` with the 150-tick
-    // `ai[3]` phase lead, `:33099-33101`), both linked through the stable
+    // (`ai[0] = -1`, `:33416`), RIGHT second (`ai[0] = 1` with the 150-tick
+    // `ai[3]` phase lead, `:33423`), both linked through the stable
     // `carrier_uid` (the C#'s `ai[1] = whoAmI` — the pre-pass keeps the slot
     // write-through aligned) with the carrier's post-`TargetClosest` target
-    // copied (`:33096`/`:33102`). `timeLeft = (int)(activeTime * 1.25)` = 937
-    // (`:80772`, `activeTime = 750` `:95186`). The two `NewNPC` calls draw no
+    // copied (`:33418`/`:33424`). `timeLeft = (int)(activeTime * 1.25)` = 937
+    // (`:81751`, `activeTime = 750` `:95186`). The two `NewNPC` calls draw no
     // `Main.rand` outside the `getGoodWorld` variant roll (`:80752`,
     // constants-off), so the stream is untouched. ORDER DEVIATION (the
     // ForceBubble drain's family): the C# spawns mid-`UpdateNPCs` at the
@@ -17824,7 +17853,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             let (bw, bh) = NpcKind::PumpkingBlade.size();
             for side in [-1.0f32, 1.0] {
                 // `NewNPC`'s `Bottom = (X, Y)` with X/Y = `(int)Center`
-                // (`NPC.cs:33093`/`:33098`): the truncation is the C#'s.
+                // (`NPC.cs:33415`/`:33420`): the truncation is the C#'s.
                 let mut b = Npc::new(
                     NpcKind::PumpkingBlade,
                     cx as i32 as f32 - bw * 0.5,
@@ -17835,10 +17864,10 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 b.hp = b.max_hp;
                 b.ai[0] = side;
                 if side > 0.0 {
-                    b.ai[3] = 150.0; // `:33101` — the right blade's lead.
+                    b.ai[3] = 150.0; // `:33423` — the right blade's lead.
                 }
                 b.target = n.target;
-                // `:80772` — the spawn timeLeft (the port's despawn timer).
+                // `:81751` — the spawn timeLeft (the port's despawn timer).
                 b.encourage_despawn(937);
                 b.uid = next;
                 next += 1;
@@ -17974,7 +18003,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // 390 → 382 RayGunner, 416 → 518 SolarSpearman) + the W4-c9 snail
     // shimmer `Transform(677)` (`GetShimmered` `NPC.cs:91561-91565`, the
     // `NPCID.cs:10470` 359/360/655 → 677 rows): `NPC.Transform`
-    // (`:81084-81114`) in place — the bottom-anchored reposition, the
+    // (`:82064-82094`) in place — the bottom-anchored reposition, the
     // SetDefaults swap, TargetClosest and the integer life rescale.
     // W4-d40 seal: the aiStyle-89 egg timer joins the same drain
     // (`NPC.cs:38378-38381`: `ai[0] >= 900` (600 expert) → `Transform(479)`
@@ -17989,14 +18018,14 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // request; until it lands the walkers ride `waterfowl_walker_step`'s
     // in-place gate (both paths run the same `transform_to_kind`).
     // The Transform requests drained in place — `NPC.Transform`
-    // (`:81084-81114`): the bottom-anchored reposition, the SetDefaults
+    // (`:82064-82094`): the bottom-anchored reposition, the SetDefaults
     // swap, TargetClosest and the integer life rescale. The aiStyle-75
     // carrier-gone fallbacks (`NPC.cs:36056-36063`: 390 → 382 RayGunner,
     // 416 → 518 SolarSpearman) and the W4-g8 VampireBat 158 ↔ Vampire 159
     // eclipse pair (`NPC.cs:23353` / `:58850`).
     // 390 → 382 RayGunner, 416 → 518 SolarSpearman) + the Lihzahrd's
     // wounded form switch (`NPC.cs:57027-57030`: 198 → 199 at 55% life,
-    // W4-d36 E4 batch 4): `NPC.Transform` (`:81084-81114`) in place — the
+    // W4-d36 E4 batch 4): `NPC.Transform` (`:82064-82094`) in place — the
     // bottom-anchored reposition, the SetDefaults swap, TargetClosest and
     // the integer life rescale.
     {
@@ -18309,7 +18338,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // `NPC.NewNPC`'s getGoodWorld variant roll (`NPC.cs:81731-81741`) per
     // saucer/Dutchman crew member.
     ftw_new_npc_draws(app, n_crew);
-    // The Moon Lord's spawn-in (`AI_077`'s `:41209-41232`): the two hands
+    // The Moon Lord's spawn-in (`AI_077`'s `:41680-41699`): the two hands
     // (`ai[2]` 0/1) at the core's centre + seat*800 - 400 / -100 and the
     // head 400 px above, all carrying the core's id in `ai[3]`.
     for i in 0..app.npcs.len() {
@@ -18374,7 +18403,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         head.moon_core_alive = true;
         part_uids[2] = head.uid as i32;
         parts.push(head);
-        // `:41229-41232`'s stored slots (the vanilla's `localAI[0..2]`):
+        // `:41696-41699`'s stored slots (the vanilla's `localAI[0..2]`):
         // the parts' ids.
         app.npcs[i].moon_parts = part_uids;
         app.next_npc_uid = next_uid;
@@ -18456,13 +18485,13 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         app.npcs.extend(clots);
         ftw_new_npc_draws(app, n_clots);
     }
-    // S1-D-3: the core's drama/despawn sweeps (`AI_077`'s `:41316-41335`
-    // at the drama's 60th tick / `:41455-41488` at the despawn's 40th):
+    // S1-D-3: the core's drama/despawn sweeps (`AI_077`'s `:41783-41802`
+    // at the drama's 60th tick / `:41923-41952` at the despawn's 40th):
     // the five Moon-Lord projectile kinds die and every True Eye falls.
     // The drama's eye kill rides `HitEffect(0, 9999)` + `active = false`
-    // (`:41331-41332`) — a direct deactivation, no checkDead, so the
+    // (`:41798-41799`) — a direct deactivation, no checkDead, so the
     // `moon_despawn_kill` flag keeps the death pass from restoring it.
-    // The gore sweep (`:41481-41488`) is unmodelled (no gore pool).
+    // The gore sweep (`:41945-41952`) is unmodelled (no gore pool).
     for i in 0..app.npcs.len() {
         if app.npcs[i].kind != NpcKind::MoonLordCore || app.npcs[i].wants_moon_sweep == 0 {
             continue;
@@ -18531,7 +18560,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // crystal's win/loss scenes) and the crash drama's AddExplosion spots;
     // the SceneState owns the whitening fade + the blast list. The
     // explosion's frame-speed draw (`AddExplosion` `:246`'s `Main.rand.Next(2, 4)`)
-    // rides the `UpdateNPCs` swap stream (`NPC.cs:41364` is inside `AI_077`),
+    // rides the `UpdateNPCs` swap stream (`NPC.cs:41831` is inside `AI_077`),
     // the light requests draw nothing. Both drain in NPC slot order, like
     // the C#'s array walk.
     for n in app.npcs.iter_mut() {
@@ -18541,7 +18570,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         for (sx, sy) in n.wants_drama_explosion.drain(..) {
             // `MoonlordDeathDrama.AddExplosion` (`MoonlordDeathDrama.cs:244-247`):
             // `Main.rand.Next(2, 4)` — the crash drama runs inside `AI_077`
-            // (`NPC.cs:41364`), i.e. on the UpdateNPCs swap stream, not the
+            // (`NPC.cs:41831`), i.e. on the UpdateNPCs swap stream, not the
             // bare global stream.
             app.scene_state
                 .add_explosion([sx, sy], app.rngs.stream(RngKey::UpdateNpcs));
@@ -18583,7 +18612,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             p.vx = (drop_rng.next_float() - 0.5) * 5.0 + n.vx;
             // `new Vector2(jitter, -8.01f) + base.velocity` (`:39320`).
             p.vy = -8.01 + n.vy;
-            // `Main.npc[n].timeLeft = 600` (`:38899`).
+            // `Main.npc[n].timeLeft = 600` (`:39322`).
             p.despawn_timer = 600;
             dutch_drops.push(p);
         }
@@ -18591,12 +18620,12 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     app.npcs.extend(dutch_drops);
 
     // The King Slime's minion batch (`AI_015_KingSlime`, `NPC.cs:43887-43907`):
-    // the count AND the five per-minion draws (position x/y, velocity x/y,
-    // `ai[0]`) already ran inside the AI tick (S1-A-10 K-2) — this drain is
-    // RNG-FREE, it only builds the `Npc`s from the resolved values at the
-    // same `UpdateNPCs` stream position (the expert `Next(4)` kind roll
-    // `:43893` is constants-off, the classic solo env — ANALYSIS "The King
-    // Slime's machine"). No minion cap: the C# has none.
+    // the count AND the per-minion draws (x, y, expert kind roll `:43893`,
+    // `NewNPC`'s FTW `Next(3)` `NPC.cs:81731`, vx, vy, `ai[0]`) already ran
+    // inside the AI tick (S1-A-10 K-2) — this drain is RNG-FREE, it only
+    // builds the `Npc`s from the resolved values at the same `UpdateNPCs`
+    // stream position. `NewNPC` sets `timeLeft = 937` (`:81751`). No minion
+    // cap: the C# has none.
     let mut spawned = Vec::new();
     for n in app.npcs.iter_mut() {
         if !n.wants_minion {
@@ -18604,13 +18633,15 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         }
         n.wants_minion = false;
         n.wants_minion_batch = 0;
-        let (sw, sh) = NpcKind::Slime.size();
-        for (x, y, vx, vy, ai0) in n.wants_minion_spawns.drain(..) {
-            // `:43897` + `NPC.cs:81749` — `NewNPC`'s X/Y anchor the BOTTOM;
-            // `direction` stays the ctor's 0 (`NPC.cs:8354`) until the AI
-            // writes.
-            let mut m = Npc::new(NpcKind::Slime, x - sw * 0.5, y - sh, 0, 0.0);
+        for (kind, x, y, vx, vy, ai0) in n.wants_minion_spawns.drain(..) {
+            // `:43897` + `NPC.cs:81749` — `NewNPC`'s X/Y anchor the BOTTOM
+            // (with the minion kind's own `SetDefaults` box); `direction`
+            // stays the ctor's 0 (`NPC.cs:8354`) until the AI writes.
+            let (sw, sh) = kind.size();
+            let mut m = Npc::new(kind, x - sw * 0.5, y - sh, 0, 0.0);
             m.hp = m.max_hp;
+            // `NPC.cs:81751` — `nPC.timeLeft = (int)(activeTime * 1.25)` (937).
+            m.encourage_despawn(Npc::NEW_NPC_TIME_LEFT);
             m.vx = vx;
             m.vy = vy;
             // `:43901-43902` — the AI seed (`ai[1] = -1` gates the slime-body
@@ -18620,13 +18651,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             spawned.push(m);
         }
     }
-    let n_minions = spawned.len();
     app.npcs.extend(spawned);
-    // `NPC.NewNPC`'s getGoodWorld variant roll (`NPC.cs:81731-81741`) per
-    // King Slime minion.
-    ftw_new_npc_draws(app, n_minions);
     if let Some(player) = app.player.as_mut() {
-        // `Player.KillMe`'s drop half (`Player.cs:38863`) fires once at the
+        // `Player.KillMe`'s drop half (`Player.cs:39186`) fires once at the
         // death moment; the respawn TIMER then runs in `update_player`
         // (M2-DEATH-2's `UpdateDead` port) and revives on expiry.
         if player.hp <= 0 && !player.dead {
@@ -18642,9 +18669,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             // netMode is `NetRole::Off` ⇔ 0.
             let boss_near = !matches!(app.net, crate::app::NetRole::Off) && boss_near;
             // `KillMe` → `GetDeathText` runs inside `Player.Update` — the
-            // `UpdatePlayers` swap (`Main.cs:17754`). The C# variant roll is
+            // `UpdatePlayers` swap. The C# variant roll is
             // `Main.rand.Next(n) + 1` (`Lang.cs:1057-1127`), but it happens
-            // AFTER `DropItems` (`Player.cs:38863` vs `:38919`); the draw
+            // AFTER `DropItems` (`Player.cs:39186` vs `:39242`); the draw
             // therefore rides the death pipeline, not this pre-drop point.
             // (Drawing it here would shift the drops' two-draw pairs on the
             // shared stream — the audit's death-text order delta.)
@@ -18676,7 +18703,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             let expert = app.expert_mode();
             // The death pipeline runs `DropItems` → `GetDeathText` →
             // `DropCoins` → the cursor return → `DropTombstone`
-            // (`Player.cs:38863-38945`) and returns the message resolved
+            // (`Player.cs:39186-39242`) and returns the message resolved
             // after the drops. `Player.KillMe`'s chat broadcast follows in
             // the Death color (`ChatColors.cs`); the ported monitor rides the
             // App.
@@ -18883,11 +18910,10 @@ pub(crate) fn spawn_npcs(app: &mut App) -> bool {
     // the shimmer statue-poof / item-drop arms set the latch; ONE spawn
     // cycle is skipped (the latch clears even when the timer/crowd gates
     // would have refused anyway — the C# consumes it unconditionally).
-    // Both port latches are drained at the head: `spawn_no_cycle` is the
-    // NPC-side `wants_spawn_no_cycle` drain (npc.rs:4816-4818), the
-    // `npc_no_spawn_cycle` the sim-side arm.
-    let spawn_cycle_skipped = std::mem::replace(&mut app.npc_no_spawn_cycle, false)
-        | std::mem::replace(&mut app.spawn_no_cycle, false);
+    // Single App mirror of `NPC.noSpawnCycle`: the NPC-side
+    // `wants_spawn_no_cycle` drain, the shimmer arms and the death/despawn
+    // passes all write this one latch.
+    let spawn_cycle_skipped = std::mem::replace(&mut app.spawn_no_cycle, false);
     // `RevengeManager.CheckRespawns()` at the `NPC.SpawnNPC` head
     // (`NPC.cs:81151`), BEFORE the ambient `new Spawner().SpawnNPC()`
     // (`:81152`). The noSpawnCycle head returns BEFORE it (`:81146-81150`),
@@ -27803,14 +27829,12 @@ mod rider_tests {
             !app.npcs.iter().any(|n| n.kind == NpcKind::Shimmerfly),
             "no transform for the statue arm"
         );
-        // `NPC.cs:92810-92814` sets the global `noSpawnCycle`; the port splits
-        // the latch into the sim-side `npc_no_spawn_cycle` (the shimmer arms'
-        // writer) and the death-pass `spawn_no_cycle`, and `SpawnNPC`'s head
-        // drains BOTH as one (`NPC.cs:81146-81150`). The statue poof writes the
-        // sim-side half.
+        // `NPC.cs:92810-92814` sets the global `noSpawnCycle`; the port has
+        // one App mirror, `spawn_no_cycle`, drained at `SpawnNPC`'s head
+        // (`NPC.cs:81146-81150`).
         assert!(
-            app.npc_no_spawn_cycle,
-            "the noSpawnCycle latch drained (sim-side writer)"
+            app.spawn_no_cycle,
+            "the noSpawnCycle latch drained (shimmer arm)"
         );
     }
 }
@@ -38915,7 +38939,12 @@ mod dw3_tests {
             "the death drops drew UpdatePlayers"
         );
         assert!(!a.items.is_empty(), "the drops landed");
-        assert!(!a.tomb_falls.is_empty(), "the tombstone rolled");
+        assert!(
+            a.projectiles.slots().iter().any(|p| {
+                p.active && matches!(p.kind, 43 | 201..=205 | 527..=531)
+            }),
+            "the tombstone projectile spawned"
+        );
     }
 
     /// DW-3.6: the npcs pass's determinism pair — two same-seed runs of
@@ -40288,15 +40317,17 @@ mod b1_skeletron_sim_tests {
         for hand in app.npcs.iter().filter(|n| n.kind == NpcKind::SkeletronHand) {
             let (w, h) = hand.size();
             assert_eq!((w, h), (52.0, 52.0));
-            // The spawn seats (the head has moved only fractionally on
-            // its init tick — the sim's spawn pass runs after the
-            // update loop and reads the same live position).
+            // The spawn seats: `NewNPC` truncated `(int)(position.X + width/2)`
+            // and `(int)position.Y + height/2` (`NPC.cs:22038`) before
+            // `Bottom = (X, Y)` (`:81749`).
+            let expect_x = ((head.x + hw * 0.5) as i32) as f32 - w * 0.5;
+            let expect_y = (head.y as i32) as f32 + (hh as i32 / 2) as f32 - h;
             assert!(
-                (hand.x + w * 0.5 - (head.x + hw * 0.5)).abs() < 1e-2,
+                (hand.x - expect_x).abs() < 1e-2,
                 "the centre X"
             );
             assert!(
-                (hand.y + h - (head.y + hh * 0.5)).abs() < 1e-2,
+                (hand.y - expect_y).abs() < 1e-2,
                 "the Bottom anchor"
             );
         }
@@ -40309,6 +40340,41 @@ mod b1_skeletron_sim_tests {
             .collect();
         seats.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
         assert_eq!(seats, vec![(-1.0, 0.0), (1.0, 150.0)]);
+    }
+
+    /// Audit 4 c25848/c25851/c25854 — the hand init truncates the head's
+    /// fractional coordinates (`NPC.cs:22038`), writes ai[1]/target/
+    /// netUpdate (`:22040-22048`) and keeps the `NPC()` ctor direction 0
+    /// (`NPC.cs:8390-8394`).
+    #[test]
+    fn c25848_the_hand_init_truncates_and_links_the_head() {
+        let (mut app, _player) = app_with_player();
+        let mut head = skeletron_head(150.0 * TILE_PX + 0.75, 100.0 * TILE_PX + 0.4);
+        head.hp = head.max_hp;
+        app.npcs.push(head);
+        update_npcs(&mut app, 1.0 / 60.0);
+        let head = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::SkeletronHead)
+            .unwrap();
+        let (hw, hh) = head.size();
+        let expect_x = ((head.x + hw * 0.5) as i32) as f32 - 26.0;
+        let expect_y = (head.y as i32) as f32 + (hh as i32 / 2) as f32 - 52.0;
+        let hands: Vec<&Npc> = app
+            .npcs
+            .iter()
+            .filter(|n| n.kind == NpcKind::SkeletronHand)
+            .collect();
+        assert_eq!(hands.len(), 2, "the two hands spawn");
+        for hand in hands {
+            assert_eq!(hand.facing, 0, "NPC() ctor direction = 0 (NPC.cs:8390-8394)");
+            assert_eq!(hand.x, expect_x, "x truncates (int)(position.X + width/2)");
+            assert_eq!(hand.y, expect_y, "y truncates (int)position.Y + height/2");
+            assert_eq!(hand.ai[1], (head.uid + 1) as f32, "ai[1] = whoAmI (uid + 1)");
+            assert_eq!(hand.target, head.target, "target = head.target");
+            assert!(hand.net_update, "netUpdate = true");
+        }
     }
 
     /// The Skull's `timeLeft = 300` override (`NPC.cs:22013`) rides the
@@ -41743,7 +41809,7 @@ mod empress_wiring_tests {
         // Zombie net_id 3 → ShimmerTransformToNPC[3] = 21 (Skeleton).
         assert_eq!(app.npcs[0].kind, NpcKind::Skeleton);
         assert!(!app.npcs[0].wants_shimmer_transform, "the request drained");
-        assert!(!app.npc_no_spawn_cycle, "the transform arm does not skip spawns");
+        assert!(!app.spawn_no_cycle, "the transform arm does not skip spawns");
     }
 
     /// `NPC.cs:92810-92814` — the statue poof deactivates + skips one
@@ -41758,7 +41824,7 @@ mod empress_wiring_tests {
         app.npcs.push(n);
         drain_shimmer_transforms(&mut app);
         assert!(app.npcs.is_empty(), "the poof removed the NPC");
-        assert!(app.npc_no_spawn_cycle, "one spawn cycle skipped");
+        assert!(app.spawn_no_cycle, "one spawn cycle skipped");
         assert!(app.items.is_empty(), "no loot");
     }
 

@@ -1377,21 +1377,37 @@ pub fn draw_hud(
             // per-feature copies of this call (dryad-status / sign / happiness);
             // the g58/JFL/f22/p49 union's single `draw_panel` takes ALL of their
             // gates, so one call carries every mechanic.
+            let talk_ref = talk_npc.and_then(|i| npcs.get(i));
+            let chat_ctx = npc_chat::InteractionCtx {
+                sign_open,
+                edit_sign,
+                talk_kind: talk_ref.map(|n| n.kind),
+                talk_type: talk_ref.map_or(0, |n| n.kind.cs_id() as i32),
+                stardew: stardew_button,
+                // `PetAnimal.Condition` (`NPCInteractions.cs:155-158`):
+                // `NPCID.Sets.IsTownPet[TalkNPCType]`.
+                pet: npc_chat::is_town_pet_interaction(npcs, talk_npc),
+                happiness: happiness_button,
+                can_show_homeless: crate::happiness::can_show_homeless_text(talk_ref),
+                angler_quest_finished: world.angler_quest_finished,
+                hard_mode: world.hard_mode,
+                is_day: world.day_time,
+                transformed_zoologist: crate::happiness::should_bestiary_girl_be_lycantrope(
+                    world.blood_moon,
+                    world.day_time,
+                    world.moon_phase,
+                ),
+            };
             npc_chat::draw_panel(
                 r,
                 lookups,
                 screen,
                 npc_chat_text,
-                happiness_button,
                 pulse,
                 mouse_pos,
-                sign_open,
-                edit_sign,
                 sign_blinker,
-                stardew_button,
-                // `PetAnimal.Condition` (`NPCInteractions.cs:155-158`):
-                // `NPCID.Sets.IsTownPet[TalkNPCType]`.
-                npc_chat::is_town_pet_interaction(npcs, talk_npc),
+                &chat_ctx,
+                "",
             );
             // `NPCChatPanel.cs:79` — `Main.DrawNPCPortrait(color,
             // rectangle.TopLeft())` right after the text, before the buttons
@@ -1400,12 +1416,13 @@ pub fn draw_hud(
             // OUTSIDE the 500-wide box at x−62). The Detailed arm ports;
             // CloseUp/FullBodyRetro/Disabled gate inside (`chat_portrait`).
             if let Some(n) = talk_npc.and_then(|i| npcs.get(i)) {
-                // The live interaction count: CloseChat + the Happiness button.
+                // The live interaction count: every conditioned
+                // `NPCInteractions.All` entry ([`npc_chat::live_interactions`]).
                 let panel = npc_chat::panel_rect(
                     lookups,
                     screen,
                     npc_chat_text,
-                    1 + usize::from(happiness_button),
+                    npc_chat::live_interactions(&chat_ctx).len(),
                 );
                 chat_portrait::draw_portrait(
                     r,
@@ -3219,7 +3236,15 @@ pub fn draw_hud(
                 lookups,
                 screen,
                 npc_chat_text,
-                npc_chat::interaction_count(sign_open),
+                npc_chat::hud_interaction_count(
+                    world,
+                    npcs,
+                    talk_npc,
+                    sign_open,
+                    edit_sign,
+                    stardew_button,
+                    happiness_button,
+                ),
             ),
         );
     // The chest half of `mouseInterface` is the panel's own hit test

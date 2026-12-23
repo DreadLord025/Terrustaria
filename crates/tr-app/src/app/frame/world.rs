@@ -14,7 +14,7 @@ use tr_core::TILE_PX;
 use crate::world_sim::clock::advance_time_with_events;
 
 impl App {
-    /// The pre-gate interface cluster (`Main.cs:61781`/`:62466` + the
+    /// The pre-gate interface cluster (`Main.cs:17433`/`:64177-64188` + the
     /// minimap/bestiary/chest/crafting/inventory handlers and the hotbar
     /// scales): the UI stays live while paused, so it runs before the
     /// pause gate. The statements are the branch's own, in order.
@@ -88,7 +88,7 @@ impl App {
                 screen,
                 &self.bestiary,
                 self.bestiary_selected,
-                self.bestiary_ui.difficulty,
+                self.bestiary_ui.stats_scaling(),
                 hud_mouse,
                 self.bestiary_ui.info_scroll,
             )
@@ -198,15 +198,16 @@ impl App {
     // hover cues and the close rules (`CreativeUI.Update`/`Draw`,
     // `Main.cs:17497`/`:45643-45664`).
     self.journey_tick();
-    // `Main.cs:62466-62473` — the stack-split decay, after the
+    // `Main.cs:64177-64188` — the stack-split decay, after the
     // interface's MouseUI pass.
     self.decay_stack_split();
     // `Main.DrawInventory`'s shop-close rule (`Main.cs:41784-41787`) — the
     // interface pass closes the shop when the inventory closes.
     self.update_shop_close();
     // W4-c46 final — the hotbar scale lerp lives INSIDE `GUIHotbarDrawInner`
-    // (`Main.cs:43604-43611`), which early-returns for the ghost
-    // (`:43588`): the scales freeze while the hardcore ghost flies.
+    // (`Main.cs:44747-44757`), which early-returns for the ghost
+    // (`:44731-44736`, `playerInventory || LocalPlayer.ghost || spectating >= 0`):
+    // the scales freeze while the hardcore ghost flies.
     // `GUIHotbarDrawInner`'s per-slot arm (`Main.cs:44747-44757`): the
     // selected slot grows by 0.05 while `< 1.0` only while it has NO active
     // override (`!HasActiveOverride`); every other slot (an override's
@@ -446,6 +447,11 @@ impl App {
     // ladder and the lantern mote run every tick the item is in use, i.e.
     // in the same tick as `ItemCheck` itself (the `update_editing` port).
     crate::world_sim::editing::item_use_visuals_tick(self);
+    // `PlayerFrame`'s walking-effect rolls (`Player.cs:36351-36475`) and the
+    // Rudolph trail (`:36486-36556`) run AFTER the whole `ItemCheckWrapped`
+    // (`:28498`) -> `PlayerFrame` (`:28499`) order: drain them here, after
+    // `update_editing` (the ItemCheck port).
+    crate::world_sim::player::drain_player_frame_dust(self);
     // NOTE (#6, deep_ws_player, DEFERRED): the C# `PlayerFrame` (`:28286`)
     // follows `ItemCheckWrapped` (`:28285`), but the port's `update_frames`
     // lives inside `update_with_grapple_pooled` (called by `update_player`),
@@ -1090,6 +1096,20 @@ impl App {
                     // accepted tick (not one per display refresh), so an
                     // unconditional call here is once per update like the C#.
                     self.update_bg_flash_values();
+                    // c1479 — `Main.cs:17494`: `LocalGolfState.Update()` runs
+                    // right after `WorldGen.BackgroundsCache.UpdateFlashValues()`
+                    // (`:17493`) and BEFORE `Rain.MakeRain` (`:17497`),
+                    // `updateCloudLayer` (`:17501`) and `UpdateWeather`
+                    // (`:17505`), so the golf settle-wait sees the pre-rain
+                    // state. `phase("golf")` pins the slot.
+                    self.phase("golf");
+                    crate::world_sim::player::update_golf_state(
+                        &mut self.golf_state,
+                        &self.inventory,
+                        self.selected,
+                        &self.projectiles,
+                        self.local_id as i32,
+                    );
                     self.phase("rain");
                     // F-06a: only the pre-gate weather half (MakeRain /
                     // updateCloudLayer / UpdateWeather / clouds / stars). The
@@ -1150,7 +1170,11 @@ impl App {
                     // `netMode != 1` arm, so a client still ticks its
                     // relayed sky entities.
                     let is_client = self.is_client();
+    // c0110: the active `Main.player[]` list (local + `remote_players`)
+    // `AmbienceServer.FindPlayerThatCanSeeBackgroundAmbience` picks from.
+    let players = self.collect_ambience_players();
     let ambience = &mut self.ambience;
+    ambience.set_players(players);
     let ctx = crate::ambience::AmbienceCtx {
         world: &self.world,
         day_time: self.world.day_time,
@@ -1191,15 +1215,18 @@ impl App {
         // host's own slot for the scheduler's `SpawnForPlayer` relay.
         player_id: self.local_id as u8,
     };
-    if is_client {
-        ambience.update_entities(dt, &ctx);
-    } else {
-        // The scheduler's draws ride the bare-`Main.rand` stand-in
-        // (`Main.cs:17214-17216` runs `AmbienceServer.Update` outside
-        // every swap) — the shared `NamedRngs::global()` stream, which
-        // chat commands and menu rolls also draw between frames.
+    if !is_client {
+        // The scheduler only (`AmbienceServer.Update`, `Main.cs:17489-17491`):
+        // the entity walk (`AmbientSky.Update`, inside `SkyManager.Update`
+        // `Main.cs:17414`) rides the pre-gate `event_skies_phase` slot, BEFORE
+        // `windy_day_phase` (`Main.cs:17460`, c0104). The scheduler's draws
+        // ride the bare-`Main.rand` stand-in (`Main.cs:17214-17216` runs
+        // `AmbienceServer.Update` outside every swap) — the shared
+        // `NamedRngs::global()` stream, which chat commands and menu rolls
+        // also draw between frames. The queued spawns construct at the end of
+        // the world tick (`ambience_spawn_drain`, c0111).
         let ambience_rng = self.rngs.global();
-        ambience.update(dt, &ctx, ambience_rng);
+        ambience.update_scheduler_phase(dt, &ctx, ambience_rng);
     }
     // W4-f39 closeout: `SkyManager.Update` (`Main.cs:17139`) also walks
     // the SlimeSky — the event's activation edges ride `World.slime_rain`
@@ -1228,6 +1255,53 @@ impl App {
             &sky_ctx,
         );
     }
+    }
+
+    /// c0110: the `Main.player[]` snapshot the `AmbienceServer` scheduler
+    /// reads — the local player (`self.player`) plus the `remote_players`
+    /// snapshots, ordered by slot id like the C# array. A peer snapshot has no
+    /// `Zone*` flags (see [`crate::ambience::AmbiencePlayer`]).
+    fn collect_ambience_players(&self) -> Vec<crate::ambience::AmbiencePlayer> {
+        let mut players = Vec::with_capacity(1 + self.remote_players.len());
+        if let Some(p) = self.player.as_ref() {
+            players.push(crate::ambience::AmbiencePlayer {
+                id: self.local_id,
+                active: true,
+                center: Vec2::new(p.x + player::WIDTH * 0.5, p.y + player::HEIGHT * 0.5),
+                y: p.y,
+                local: true,
+            });
+        }
+        for (&id, p) in self.remote_players.iter() {
+            if id == self.local_id {
+                continue;
+            }
+            players.push(crate::ambience::AmbiencePlayer {
+                id,
+                active: true,
+                center: Vec2::new(p.x + player::WIDTH * 0.5, p.y + player::HEIGHT * 0.5),
+                y: p.y,
+                local: false,
+            });
+        }
+        players.sort_by_key(|p| p.id);
+        players
+    }
+
+    /// c0111: `Main.ConsumeAllMainThreadActions` (`Main.cs:17063-17065`) —
+    /// the ambience spawns queued by the scheduler (`NetAmbienceModule`'s
+    /// `QueueMainThreadAction`, `Main.cs:17016-17019`) construct after
+    /// `DoUpdate`, reading the end-of-tick player/wind/time state.
+    fn ambience_spawn_drain(&mut self) {
+        if !self.ambience.has_pending_spawns() {
+            return;
+        }
+        let players = self.collect_ambience_players();
+        let mut amb = std::mem::take(&mut self.ambience);
+        amb.set_players(players);
+        let ctx = self.ambience_ctx();
+        amb.drain_pending_spawns(&ctx);
+        self.ambience = amb;
     }
 
     /// W4-c39 — `SkyManager.Update` (`Main.cs:17414`, `SkyManager.cs:24-46`):
@@ -1317,6 +1391,20 @@ impl App {
                 sky.update(lanterns_up, wind, max_x, surface);
             }
         });
+    }
+    // c0104: `SkyManager.Update` also walks the Ambience sky
+    // (`AmbientSky.Update`, `AmbientSky.cs:1371-1400`, inside the same
+    // `max(1, dayRate)` loop) — pre-gate and BEFORE `UpdateWindyDayState`
+    // (`Main.cs:17460`), so the entities read the previous tick's
+    // storm/happy-windy flags as in C#. `FocusHelper.PauseSkies` /
+    // `Main.gamePaused` (`AmbientSky.cs:1378`): the same fold as the party and
+    // lantern skies; runs for EVERY netMode (`netMode != 1` gates only the
+    // scheduler in `ambience_phase`).
+    if self.window_focused && !self.game_paused {
+        let mut amb = std::mem::take(&mut self.ambience);
+        let ctx = self.ambience_ctx();
+        amb.update_entities(dt, &ctx);
+        self.ambience = amb;
     }
     }
 
@@ -1414,13 +1502,28 @@ impl App {
     /// `Main.cs:63522-63529`/`:63566` — the map countdown, export and
     /// `MapUpdateQueue.Update` run from `DoDraw`, so they are NOT frozen by
     /// the update pause gate (only the reveal consume arm checks
-    /// `!gamePaused`, `:63590`).
-    fn map_phase(&mut self, dt: f32) {
+    /// `!gamePaused`, `:63590`). `frame()` calls this on EVERY drawn frame —
+    /// focus-paused, capturing and front/menu frames included (c1472).
+    pub(super) fn map_phase(&mut self, dt: f32) {
                     self.phase("map");
                     if let Some(m) = self.map.as_mut() {
     // `Main.mapTimeMax` (`Main.cs:801`) — the gfx-quality
     // budget the countdown re-arms from (`:63522-63529`).
     m.map_time_max = self.gfx_quality.map_time_max;
+    // `Main.cs:63526-63529`: `if (gameMenu) mapTime = mapTimeMax;` — a
+    // front-end frame re-arms the legacy countdown every drawn frame.
+    let in_world_keyboard = matches!(
+        self.front.as_ref(),
+        Some(crate::app::flow::FrontScreen::Keyboard(s))
+            if matches!(
+                s.tail,
+                crate::app::flow::KeyboardTail::ChestRename
+                    | crate::app::flow::KeyboardTail::SignEdit
+            )
+    );
+    if self.menu.is_some() || (self.front.is_some() && !in_world_keyboard) {
+        m.reset_map_time();
+    }
     if self.light_mode != tr_core::lighting::LightMode::Color {
         // S1-E-19 wave B: the legacy engine exports from its own
         // `ProcessArea` (`LegacyLighting.cs:341-358`, wired in
@@ -1854,18 +1957,6 @@ impl App {
             // read the weather state C# has already advanced. The
             // `Main.UpdateTime` half moved to `time_phase` (F-06b).
             self.weather_cluster(dt, screen);
-            // S1-P-i55 / a13-world-04-7 — `Main.LocalGolfState.Update()`
-            // (`Main.cs:17494`): once per frame AFTER the pause gate and
-            // BEFORE `WorldUpdateStepper.ShouldUpdateWorld()` (`:17553`), so a
-            // step-blocked frame still advances the golf state (the C# runs it
-            // above the stepper). The in-tick calls are gone.
-            crate::world_sim::player::update_golf_state(
-                &mut self.golf_state,
-                &self.inventory,
-                self.selected,
-                &self.projectiles,
-                self.local_id as i32,
-            );
             // c21304 — `Main.snowing()` (`Main.cs:17513`) and
             // `Sandstorm.EmitDust()` (`:17522`): every UNPAUSED update, ABOVE
             // the stepper gate (`:17553`) and BEFORE `DoUpdateInWorld`
@@ -1945,18 +2036,11 @@ impl App {
         if !paused {
             self.chat_phase();
         }
-        // B2/F4: `Main.mapTime--` (`Main.cs:63522-63529`),
+        // B2/F4 + c1472: `Main.mapTime--` (`Main.cs:63522-63529`),
         // `MapUpdateQueue.Update()` (`:63566`) and the map export live in
-        // `DoDraw`, which keeps running under an auto-pause; only the reveal
-        // driver's `updateMap` consume arm checks `!gamePaused` (`:63590`).
-        // So the map half must not sit under the update pause gate.
-        // a13-world-04-5: it also runs AFTER the step-gated camera/scene tail
-        // — the C# camera walks are inside `DoUpdateInWorld_Inner`
-        // (`Main.cs:18094-18096`), the map block in `DoDraw`
-        // (`:63522-63529`, `:63566`), so pan/lerp/scene come first and the
-        // countdown/queue drain last (the map's scene snapshot is the
-        // post-`SceneState.Update` view), after the chat tail.
-        self.map_phase(dt);
+        // `DoDraw`, so they are not part of this update body — `frame()` calls
+        // `map_phase` on every drawn frame (focus-paused, capturing and
+        // front/menu frames included; `Main.DoDraw` has no update-side gate).
     }
 
     /// The draw-half pre-snapshot spine (S1-B-8 phase 2): the drawn-flag,

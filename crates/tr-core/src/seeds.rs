@@ -49,13 +49,17 @@ pub fn crc32(value: &str) -> i32 {
     !num as i32
 }
 
-/// `WorldFileData.TranslateSeed` (`WorldFileData.cs:386-397`): a numeric
+/// `WorldFileData.TranslateSeed` (`WorldFileData.cs:389-400`): a numeric
 /// text is `int.TryParse` + `Math.Abs` (`int.MinValue` → `int.MaxValue`),
 /// everything else hashes through [`crc32`]. `NumberStyles.Integer`'s
-/// surrounding whitespace is tolerated (`int.TryParse`'s default), which is
-/// what `text.trim()` mimics for the non-numeric branch.
+/// surrounding whitespace is ASCII-only (U+0009..U+000D, U+0020), which is
+/// what the `is_ascii_whitespace` trim mimics for the parse branch; the
+/// non-numeric branch hashes the raw text.
 pub fn translate_seed(text: &str) -> i32 {
-    if let Ok(v) = text.trim().parse::<i32>() {
+    if let Ok(v) = text
+        .trim_matches(|c: char| c.is_ascii_whitespace())
+        .parse::<i32>()
+    {
         if v == i32::MIN {
             return i32::MAX;
         }
@@ -66,13 +70,16 @@ pub fn translate_seed(text: &str) -> i32 {
 
 /// `Regex.Replace(processedSeed.ToLower(), "[^a-z0-9]+", "")` — the
 /// normaliser every name comparison runs through
-/// (`WorldGenerationOptions.cs:68`, `WorldGen.SecretSeed.Check`'s
-/// `WorldGen.cs:468-481`).
+/// (`WorldGenerationOptions.cs:69`, `WorldGen.SecretSeed.TryGet`'s
+/// `WorldGen.cs:473-496`, Regex at `:479`). The C# lowercases (Unicode)
+/// FIRST, then keeps only `[a-z0-9]`; a non-ASCII char whose lowercase is
+/// ASCII (e.g. U+212A KELVIN SIGN → `k`) therefore survives.
 pub fn normalise_seed_text(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if c.is_ascii_alphanumeric() {
-            out.push(c.to_ascii_lowercase());
+    let lowered = text.to_lowercase();
+    let mut out = String::with_capacity(lowered.len());
+    for c in lowered.chars() {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            out.push(c);
         }
     }
     out
@@ -102,8 +109,9 @@ pub enum SeedOptionId {
 pub struct SeedOptionDecl {
     pub id: SeedOptionId,
     /// `ServerConfigName` (the `seed_<name>=1` server-config key,
-    /// `WorldGenerationOptions.cs:18`).
-    pub server_name: &'static str,
+    /// `WorldGenerationOptions.cs:18`); `None` = the C# `null`
+    /// (`WorldSeedOption_Normal.cs:9`), skipped by the `!= null` guard.
+    pub server_name: Option<&'static str>,
     /// `SpecialSeedNames` — already normalised.
     pub names: &'static [&'static str],
     /// `SpecialSeedValues` — the numeric seed aliases.
@@ -113,7 +121,7 @@ pub struct SeedOptionDecl {
 pub const OPTION_TABLE: &[SeedOptionDecl] = &[
     SeedOptionDecl {
         id: SeedOptionId::Normal,
-        server_name: "null",
+        server_name: None,
         names: &[],
         values: &[],
     },

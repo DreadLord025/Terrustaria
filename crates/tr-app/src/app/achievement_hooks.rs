@@ -6,8 +6,8 @@
 //! Every completion names ONE row's condition through
 //! `AchievementManager::complete_condition` (the C#
 //! `Main.Achievements.GetCondition(row, cond).Complete()`), never a flag-wide
-//! broadcast. The `ItemSlot` call sites (`ItemSlot.cs:972/1039/1102/1143/
-//! 1205/1895` and `SwapEquip` `:3297/:3307/:3317/:3355`) pass the slot's
+//! broadcast. The `ItemSlot` call sites (`UI/ItemSlot.cs:944/1011/1074/1115/
+//! 1177/1873` and `SwapEquip` `:3309/:3319/:3329/:3376`) pass the slot's
 //! context id; the port's callers (`app/clicks.rs`'s equip ladder) pass the
 //! same ids.
 //!
@@ -79,16 +79,13 @@ pub(crate) fn handle_on_equip(app: &mut App, item: ItemSlot, context: i32) {
     let _ = app.achievements.complete_condition("DYE_HARD", "Equip");
 }
 
-/// `Player.IsItemSlotUnlockedAndUsable` (`Player.cs:12579-12604`) — the same
-/// gate `app/equip_swap.rs` applies: 8/18 need the Demon Heart + expert,
-/// 9/19 need master (unported → locked), the `Main.gameMenu` escapes read
-/// false in play.
+/// `Player.IsItemSlotUnlockedAndUsable` (`Player.cs:12656-12681`) — the port
+/// reuses the same shared gate `app/equip_swap.rs` applies
+/// (`Player::is_item_slot_unlocked_and_usable`): 8/18 need the Demon Heart +
+/// expert, 9/19 need master mode (`Main.masterMode`, `p.buffs.master_mode`,
+/// `Player.cs:12673-12679`), the `Main.gameMenu` escapes read false in play.
 fn dye_slot_unlocked(p: &Player, slot: usize) -> bool {
-    match slot {
-        8 | 18 => p.extra_accessory && p.buffs.expert_mode,
-        9 | 19 => false,
-        _ => true,
-    }
+    p.is_item_slot_unlocked_and_usable(slot)
 }
 
 /// `AchievementsHelper.OnPlayerEnteredWorld` (`AchievementsHelper.cs:94-198`):
@@ -99,7 +96,7 @@ pub(crate) fn on_player_entered_world(app: &mut App) {
     use crate::achievements::CondKind;
     // `:98-133`: inventory 0..57 (grid + coins + ammo), armor, dye,
     // miscEquips, miscDyes, bank..bank4. The C# loop stops at `i < 58`
-    // (`AchievementsHelper.cs:100`), so the trash slot (inventory[58],
+    // (`AchievementsHelper.cs:98`), so the trash slot (inventory[58],
     // `Player.cs:1576`) is deliberately NOT swept.
     let mut kinds: Vec<u16> = Vec::new();
     kinds.extend(app.inventory.iter().map(|s| s.kind));
@@ -203,13 +200,15 @@ pub(crate) fn on_player_entered_world(app: &mut App) {
 /// `bestiary_roster.rs:211`), DD2 Bartender 550 (`NpcKind::DD2Bartender`),
 /// and the eight town slimes 670/678-684 (`npc.rs:2992-3021`,
 /// `bestiary_roster.rs:540/548-554`). Both rows are therefore reachable in
-/// play. `npc.home.is_none()` is the port's `homeless` flag
-/// (`world_sim/npcs.rs`'s arrival writes it).
+/// play. The scan filters on the C# `NPC.homeless` flag (`npc.homeless`,
+/// `NPC.cs:6557`, default false from `SetDefaults` `:8554`), NOT on the home
+/// tile: a freshly spawned 670/681 has no home tile yet but is not homeless
+/// (`CheckAchievement_...` counts it right after `NewNPC`).
 pub(crate) fn check_real_estate_and_town_slimes(app: &mut App) {
     let mut housed: Vec<i32> = app
         .npcs
         .iter()
-        .filter(|n| n.hp > 0 && n.home.is_some())
+        .filter(|n| n.hp > 0 && !n.homeless)
         .map(|n| n.kind.net_id())
         .collect();
     housed.sort_unstable();
@@ -232,22 +231,46 @@ pub(crate) fn check_real_estate_and_town_slimes(app: &mut App) {
 }
 
 /// W4-c36 — the per-tick reach/biome checks: `Player.UpdateBiomes`' tail
-/// (`Player.cs:16732-16776`) + `BordersMovement`'s two achievement reads
-/// (`:24066-24126`). Returns the `(row, condition)` pairs to complete — the
-/// caller fires them after the player borrow releases the manager. The
-/// funkytown cooldown (`_funkytownAchievementCheckCooldown`, `:16752-16775`)
-/// rides the player: alive ticks decrement it, a dead tick re-arms 100.
+/// (`Player.cs:16792-16878`, dead gate `:16834`) + `BordersMovement`'s two
+/// achievement reads (`Player.cs:24221-24303`, events at `:24275`/`:24301`).
+/// Returns the `(row, condition)` pairs to complete — the caller fires them
+/// after the player borrow releases the manager. The funkytown cooldown
+/// (`_funkytownAchievementCheckCooldown`, `:16854-16857`, dead arm
+/// `:16875-16878`) rides the player: alive ticks decrement it, a dead tick
+/// re-arms 100.
 pub(crate) fn reach_check(
     p: &mut Player,
     world: &tr_core::World,
     zone_graveyard: bool,
 ) -> Vec<(&'static str, &'static str)> {
     let mut out = Vec::new();
-    // The C# gates on `!this.dead`; the port latches `dead` in the later
-    // npcs-pass death seam, so `hp <= 0` stands in for the synchronous
-    // `KillMe` death on the lethal tick itself.
+    // `Player.BordersMovement` (`Player.cs:24221-24303`) runs from
+    // `Player.Update` (`:28488`) independently of `UpdateBiomes`' `!dead`
+    // gate and the dead early return (`:24927-24933`), so events 11/10 fire
+    // even while dead (`dead` gates only the kill branches `:24247`/`:24280`).
+    // `:24242-24275`: the top border (topWorld + 640) fires event 11 from the
+    // pre-clamp branch; the port's clamp (`player.rs` `borders_movement`) runs
+    // earlier in the tick, so the non-remix arm has already set y to exactly
+    // 640.0 with `vy >= 0.11` (the remix arm clamps to 320 and keeps
+    // y < 640, covered by the first test).
+    // `:24299-24302`: the bottom band (bottomWorld - 640 - 118 - height)
+    // fires event 10 post-clamp.
+    if p.y < 640.0
+        || (!world.seeds.contains(tr_core::seeds::SeedFlags::REMIX)
+            && p.y == 640.0
+            && p.vy >= 0.11)
+    {
+        out.push(("INTO_ORBIT", "Reach"));
+    }
+    if p.y > world.height as f32 * 16.0 - 640.0 - 118.0 - p.height {
+        out.push(("ROCK_BOTTOM", "Reach"));
+    }
+    // The C# gates `UpdateBiomes`' tail on `!this.dead` (`Player.cs:16834`;
+    // the dead arm `:16875-16878` re-arms the cooldown); the port latches
+    // `dead` in the later npcs-pass death seam, so `hp <= 0` stands in for
+    // the synchronous `KillMe` death on the lethal tick itself.
     if p.dead || p.hp <= 0 {
-        // `:16773-16776`: the dead arm re-arms the cooldown.
+        // `:16875-16878`: the dead arm re-arms the cooldown.
         p.funkytown_achievement_check_cooldown = 100;
         return out;
     }
@@ -288,23 +311,6 @@ pub(crate) fn reach_check(
         out.push(("FUNKYTOWN", "Reach"));
     } else if p.funkytown_achievement_check_cooldown == 0 && zone_graveyard {
         out.push(("FOUND_GRAVEYARD", "Reach"));
-    }
-    // `BordersMovement` (`:24242-24275`): the top border (topWorld + 640)
-    // fires event 11 from the pre-clamp branch; the port's clamp (`player.rs`
-    // `borders_movement`) runs earlier in the tick, so the non-remix arm has
-    // already set y to exactly 640.0 with `vy >= 0.11` (the remix arm clamps
-    // to 320 and keeps y < 640, covered by the first test).
-    // `:24299-24302`: the bottom band (bottomWorld - 640 - 118 - height)
-    // fires event 10 post-clamp.
-    if p.y < 640.0
-        || (!world.seeds.contains(tr_core::seeds::SeedFlags::REMIX)
-            && p.y == 640.0
-            && p.vy >= 0.11)
-    {
-        out.push(("INTO_ORBIT", "Reach"));
-    }
-    if p.y > world.height as f32 * 16.0 - 640.0 - 118.0 - p.height {
-        out.push(("ROCK_BOTTOM", "Reach"));
     }
     out
 }

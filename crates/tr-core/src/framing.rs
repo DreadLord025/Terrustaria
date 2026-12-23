@@ -2029,6 +2029,7 @@ fn neighbour_merge_flag(world: &World, nx: i32, ny: i32, face: usize, show_invis
         .get(t.kind as usize)
         .copied()
         .unwrap_or(false)
+        || crate::tileobject::frame_important(t.kind)
     {
         return false;
     }
@@ -2524,6 +2525,8 @@ fn frame_of_variant_with_show_invisible(
 /// Frames every non-important tile in the world (in place).
 ///
 /// `Main.tileFrameImportant` tiles keep the frames stored in the save file.
+/// Inactive cells get `WorldGen.TileFrame`'s head cleanup (`WorldGen.cs:82847-82852`:
+/// half-brick/block paint+coatings/slope wiped).
 ///
 /// Standing deviation (W4-g83 contract §2, ANALYSIS "The vine draw
 /// residuals"): the C# `FrameEverything` runs `TileFrame` per cell — the
@@ -3024,6 +3027,90 @@ fn clear_inactive_tile_frame(world: &mut World, idx: usize, x: i32, y: i32) {
     world.set_invisible_block(x, y, false);
 }
 
+/// `Main.ShouldShowInvisibleBlocksAndWalls()` (`Main.cs:59650-59657`) for the
+/// edit-time reframes (`Framing.cs:344`, `WorldGen.cs:86351`). The app layer
+/// owns the per-frame signal (scene metrics + the sight accessory); it mirrors
+/// it here so the `reframe_*` helpers (whose callers live in tr-core and have
+/// no app state) read the live value the way the C# reads its static. Default
+/// false keeps the hidden-Echo path.
+static SHOW_INVISIBLE_BLOCKS_AND_WALLS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Mirror `Main.ShouldShowInvisibleBlocksAndWalls()` into the edit-time
+/// reframes (called by the app frame loop after the scene scan).
+pub fn set_show_invisible_blocks_and_walls(show: bool) {
+    SHOW_INVISIBLE_BLOCKS_AND_WALLS.store(show, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[inline]
+fn show_invisible_blocks_and_walls() -> bool {
+    SHOW_INVISIBLE_BLOCKS_AND_WALLS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// `WorldGen.TileFrameCosmetic`'s recursive neighbour tail (`WorldGen.cs:86306-86325`):
+/// a generic block whose frame changed on BOTH axes (with a valid old frame)
+/// re-frames its four cardinal neighbours left, right, up, down with
+/// `resetFrame: false`, while `tileReframeCount < 25`. `count` is the C#
+/// `tileReframeCount` the caller sits at (before its increment).
+fn reframe_generic_neighbours(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    count: u32,
+    show_invisible: bool,
+) {
+    for (nx, ny) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
+        reframe_cosmetic_cell(world, nx, ny, count, show_invisible);
+    }
+}
+
+/// One recursive `TileFrameCosmetic(i, j, tile)` call of the neighbour cascade
+/// (`WorldGen.cs:86315-86318`): border, inactive and frame-important cells
+/// return (`WorldGen.cs:82901-82909`); the stored `frameNumber` variant is
+/// reused (`resetFrame: false`).
+fn reframe_cosmetic_cell(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    count: u32,
+    show_invisible: bool,
+) {
+    if x <= 0 || y <= 0 || x >= world.width - 1 || y >= world.height - 1 {
+        return;
+    }
+    let Some(t) = world.tile(x, y) else {
+        return;
+    };
+    let (active, kind, old_x, old_y) = (t.active(), t.kind, t.frame_x, t.frame_y);
+    if !active {
+        return;
+    }
+    if matches!(kind, 373 | 374 | 375 | 461 | 709)
+        || world.frame_important.get(kind as usize).copied().unwrap_or(false)
+        || crate::tileobject::frame_important(kind)
+    {
+        return;
+    }
+    let idx = world.index(x, y);
+    let variant = world.frame_number(idx) as usize;
+    let Some((fx, fy)) =
+        frame_of_variant_with_show_invisible(world, x, y, variant, show_invisible)
+    else {
+        return;
+    };
+    {
+        let t = &mut world.tiles[idx];
+        t.frame_x = fx;
+        t.frame_y = fy;
+    }
+    // Only the generic arm recurses (`case 80` -> `CactusFrame` and the
+    // `SelfFrame8Way` arm do not, `WorldGen.cs:82910-82922`, `:86344`).
+    let generic = kind != 80 && !uses_self_frame_8way(kind);
+    if generic && fx != old_x && fy != old_y && old_x >= 0 && old_y >= 0 && count + 1 < 25 {
+        reframe_generic_neighbours(world, x, y, count + 1, show_invisible);
+    }
+}
+
 fn reframe_area_inner(
     world: &mut World,
     x0: i32,
@@ -3037,6 +3124,7 @@ fn reframe_area_inner(
     reset_every_cell: bool,
 ) -> Vec<crate::torch::TorchKill> {
     let important = world.frame_important.clone();
+    let show_invisible = show_invisible_blocks_and_walls();
     let mut walls = Vec::new();
     let mut torches = Vec::new();
     // `WorldGen.SquareTileFrame` / `SquareWallFrame` (`WorldGen.cs:81694-81718`)
@@ -3059,13 +3147,13 @@ fn reframe_area_inner(
             // rectangle pass (`reframe_rect`) is 3×3-per-cell in the C#, so
             // every cell is a centre there (`a16-fr4-2`).
             let is_centre = reset_every_cell || centre == Some((x, y));
-            // `:81330` — `TileFrame` returns inside the five-tile edge: no
+            // `:82839` — `TileFrame` returns inside the five-tile edge: no
             // frame, no inactive clear, no torch check. The wall half
             // (`SquareWallFrame`) has no such guard and still runs below.
             let tile_edge = tile_frame_edge(x, y, world);
             if with_tiles && !tile_edge {
                 if !active {
-                    // `:81338-81343` — wipe the stale half-brick/paint/
+                    // `:82847-82852` — wipe the stale half-brick/paint/
                     // coating/slope of an empty cell BEFORE the active return.
                     clear_inactive_tile_frame(world, idx, x, y);
                 } else if !(important.get(kind as usize).copied().unwrap_or(false)
@@ -3084,16 +3172,33 @@ fn reframe_area_inner(
                     } else {
                         world.frame_number(idx) as usize
                     };
-                    if let Some((fx, fy)) = frame_of_variant(world, x, y, variant) {
+                    let old = (world.tiles[idx].frame_x, world.tiles[idx].frame_y);
+                    if let Some((fx, fy)) =
+                        frame_of_variant_with_show_invisible(world, x, y, variant, show_invisible)
+                    {
                         // C# writes `frameX/frameY` per cell as `TileFrame`
-                        // runs (`WorldGen.cs:84793`), and the 165/693 merges
-                        // read a neighbour's stored `frameY` (`:81587-81631`,
-                        // `:81648-81700`) — so later cells of this square must
+                        // runs (`WorldGen.cs:86304-86305`), and the 165/693 merges
+                        // read a neighbour's stored `frameY` (`:83096-83140`,
+                        // `:83157-83209`) — so later cells of this square must
                         // see this write. Buffering the whole square until
                         // after the scan left them stale (F9).
-                        let t = &mut world.tiles[idx];
-                        t.frame_x = fx;
-                        t.frame_y = fy;
+                        {
+                            let t = &mut world.tiles[idx];
+                            t.frame_x = fx;
+                            t.frame_y = fy;
+                        }
+                        // `WorldGen.cs:86306-86325` — a generic block whose
+                        // frame changed on both axes re-frames its four
+                        // cardinal neighbours (the 165/693 cascade).
+                        if kind != 80
+                            && !uses_self_frame_8way(kind)
+                            && fx != old.0
+                            && fy != old.1
+                            && old.0 >= 0
+                            && old.1 >= 0
+                        {
+                            reframe_generic_neighbours(world, x, y, 0, show_invisible);
+                        }
                     }
                 }
                 if active && td::SET_TORCHES.has(kind) {
@@ -3114,7 +3219,7 @@ fn reframe_area_inner(
                         world.wall_frame_number(idx) as usize
                     };
                     if let Some(((col, row), effective)) =
-                        wall_frame_of_variant(world, x, y, variant, false)
+                        wall_frame_of_variant(world, x, y, variant, show_invisible)
                     {
                         // The large-frame lookups re-store their value even on
                         // the resetFrame=false path (`Framing.cs:378-388` runs
@@ -3145,11 +3250,11 @@ fn reframe_area_inner(
 }
 
 /// `WorldGen.SectionTileFrame(startX, startY, endXInclusive, endYInclusive)`
-/// (`WorldGen.cs:80343-80366`) — the `11 TileFrameSection` reader's apply
-/// (`MessageBuffer.cs:895-899`). `GetSectionBounds` (`:80368-80398`) maps the
+/// (`WorldGen.cs:81852-81875`) — the `11 TileFrameSection` reader's apply
+/// (`MessageBuffer.cs:895-899`). `GetSectionBounds` (`:81877-81907`) maps the
 /// section rectangle to tile bounds (200x150 sections, clamped to
 /// `1..=maxTiles-2`), then EVERY cell in the one-tile-widened rectangle runs
-/// `Reframe(i, j, resetFrame: true)` (`:80348-80358`, `:80330-80341` =
+/// `Reframe(i, j, resetFrame: true)` (`:81865-81866`, `:81839-81850` =
 /// `TileFrame(reset, noBreak)` + `WallFrame(reset)`): each tile re-rolls its
 /// variant from the framing stream (the `reframe_area` centre-roll mechanics,
 /// applied per cell). The `Main.mapTime` burst + `MapUpdateQueue.Add` and the
@@ -3162,7 +3267,7 @@ pub fn section_tile_frame(
     section_end_x: i32,
     section_end_y: i32,
 ) -> Vec<crate::torch::TorchKill> {
-    // `GetSectionBounds` (`:80370-80397`), verbatim clamps.
+    // `GetSectionBounds` (`:81879-81906`), verbatim clamps.
     let mut x0 = section_start_x * 200;
     let mut x1 = (section_end_x + 1) * 200;
     let mut y0 = section_start_y * 150;
@@ -3172,9 +3277,10 @@ pub fn section_tile_frame(
     x1 = x1.min(world.width - 2);
     y1 = y1.min(world.height - 2);
     let important = world.frame_important.clone();
+    let show_invisible = show_invisible_blocks_and_walls();
     let mut walls = Vec::new();
     let mut torches = Vec::new();
-    // `:80348-80358` — the widened rectangle, column-major, reset EVERY cell.
+    // `:81857-81874` — the widened rectangle, column-major, reset EVERY cell.
     for x in (x0 - 1)..(x1 + 1) {
         for y in (y0 - 1)..(y1 + 1) {
             let Some(t) = world.tile(x, y) else {
@@ -3182,7 +3288,7 @@ pub fn section_tile_frame(
             };
             let idx = world.index(x, y);
             let (active, kind) = (t.active(), t.kind);
-            // `WorldGen.TileFrame`'s head (`:81330-81343`): every cell here is
+            // `WorldGen.TileFrame`'s head (`:82839-82852`): every cell here is
             // a `Reframe` → `TileFrame(reset: true)`; the five-tile edge
             // returns, and an inactive cell is wiped before the active gate.
             if !tile_frame_edge(x, y, world) {
@@ -3193,13 +3299,28 @@ pub fn section_tile_frame(
                 {
                     let rolled = world.frame_rng.next_range(0, 3) as usize;
                     world.set_frame_number(idx, rolled as u8);
-                    if let Some((fx, fy)) = frame_of_variant(world, x, y, rolled) {
-                        // Per-cell write, like `WorldGen.cs:84793`; the
+                    let old = (world.tiles[idx].frame_x, world.tiles[idx].frame_y);
+                    if let Some((fx, fy)) =
+                        frame_of_variant_with_show_invisible(world, x, y, rolled, show_invisible)
+                    {
+                        // Per-cell write, like `WorldGen.cs:86304-86305`; the
                         // 165/693 merges read the neighbour's stored row, so
                         // the next cell of this scan must see it (F9).
-                        let t = &mut world.tiles[idx];
-                        t.frame_x = fx;
-                        t.frame_y = fy;
+                        {
+                            let t = &mut world.tiles[idx];
+                            t.frame_x = fx;
+                            t.frame_y = fy;
+                        }
+                        // `WorldGen.cs:86306-86325` — recursive neighbour tail.
+                        if kind != 80
+                            && !uses_self_frame_8way(kind)
+                            && fx != old.0
+                            && fy != old.1
+                            && old.0 >= 0
+                            && old.1 >= 0
+                        {
+                            reframe_generic_neighbours(world, x, y, 0, show_invisible);
+                        }
                     }
                 }
                 if active && td::SET_TORCHES.has(kind) {
@@ -3207,7 +3328,7 @@ pub fn section_tile_frame(
                 }
             }
             // `WorldGen.Reframe` runs `Framing.WallFrame(resetFrame: true)`
-            // unconditionally (`:80340`), so the head runs for EVERY cell: an
+            // unconditionally (`:81849`), so the head runs for EVERY cell: an
             // out-of-range wall clamps to 0, a wall-less cell drops its wall
             // paint/coatings, and only a real wall draws the reset roll
             // (`Framing.cs:332-395`; F5/B06).
@@ -3215,7 +3336,7 @@ pub fn section_tile_frame(
                 let wall = world.tiles[idx].wall;
                 let rolled = wall_reset_variant(&mut world.frame_rng, wall);
                 if let Some(((col, row), effective)) =
-                    wall_frame_of_variant(world, x, y, rolled, false)
+                    wall_frame_of_variant(world, x, y, rolled, show_invisible)
                 {
                     world.set_wall_frame_number(idx, effective as u8);
                     walls.push((x, y, (col, row)));
@@ -3238,7 +3359,7 @@ pub fn section_tile_frame(
     torch_kills
 }
 
-/// `WorldGen.GetTileMossColor(tileType)` (`WorldGen.cs:81215-81255`, W4-f25
+/// `WorldGen.GetTileMossColor(tileType)` (`WorldGen.cs:82724-82764`, W4-f25
 /// helper C8): the moss tile / moss-brick pairs map to their colour index
 /// 0-10 (the loose-moss 184 frame column = `22 * colour`, `TileFrame` case
 /// 184 `:85176-85202`); every other kind reads -1 (`None`). WIRED: the

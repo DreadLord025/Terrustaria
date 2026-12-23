@@ -1351,10 +1351,10 @@ pub(crate) fn unlock_chest_and_notify(app: &mut App, x: i32, y: i32, plant_boss:
         if let Some(id) = progression {
             let _ = app.notify_progression_net(id);
         }
-        // `Chest.cs:404` тАФ `SoundEngine.PlaySound(22, X * 16, Y * 16)`.
+        // `Chest.cs:404` — `SoundEngine.PlaySound(22, X * 16, Y * 16)`.
         app.audio
             .play_single_voice("Unlock", x as f32 * 16.0, y as f32 * 16.0);
-        // `Chest.cs:414-417` тАФ 4 dusts per matched 2×2 tile on the
+        // `Chest.cs:414-417` — 4 dusts per matched 2×2 tile on the
         // message-time bare `Main.rand` stream (c3024/c3025).
         unlock_dust(app, x, y, true);
     }
@@ -1374,6 +1374,10 @@ pub(crate) fn lock_chest_and_notify(app: &mut App, x: i32, y: i32, plant_boss: b
         if let Some(id) = progression {
             let _ = app.notify_progression_net(id);
         }
+        // `Chest.cs:478` — `SoundEngine.PlaySound(22, X * 16, Y * 16)` (Lock
+        // has no dust loop).
+        app.audio
+            .play_single_voice("Unlock", x as f32 * 16.0, y as f32 * 16.0);
     }
     locked
 }
@@ -1385,7 +1389,7 @@ pub(crate) fn lock_chest_and_notify(app: &mut App, x: i32, y: i32, plant_boss: b
 /// doc guessed. The match flags read the PRE-shift frames (the C# reads
 /// `tileSafely2.type == type2` inside the same loop that shifts). ZERO
 /// explicit rand — only the pool internals roll.
-fn unlock_dust(app: &mut App, ox: i32, oy: i32) {
+fn unlock_dust(app: &mut App, ox: i32, oy: i32, net_global: bool) {
     let Some(origin) = app.world.tile(ox, oy) else {
         return;
     };
@@ -1397,10 +1401,17 @@ fn unlock_dust(app: &mut App, ox: i32, oy: i32) {
         app.world.tile(ox + 1, oy + 1).is_some_and(|t| t.kind == kind),
     ];
     let ctx = app.spawn_ctx();
+    // The click path runs under the `UpdatePlayers` swap; the net `52`
+    // handler replays `Chest.Unlock` outside every swap (bare `Main.rand`).
+    let rng = if net_global {
+        app.rngs.global()
+    } else {
+        app.rngs.stream(crate::app::RngKey::UpdatePlayers)
+    };
     crate::world_dust::chest_unlock_dust(
         (ox, oy),
         matched,
-        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+        rng,
         &mut app.dust,
         &ctx,
         &app.world,
@@ -1732,7 +1743,7 @@ pub(crate) fn try_open_chest_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
         if inventory_unlock_dust {
             // `:418-421` — the 4-per-tile dust (W4-f6 wiring, site 420),
             // deferred past the inventory borrow.
-            unlock_dust(app, ox, oy);
+            unlock_dust(app, ox, oy, false);
         }
         // `:33200-33221` — the void-bag fallback: no inventory key unlocked
         // the chest (`!flag15`) and the player carries the Void Bag 4131
@@ -1778,7 +1789,7 @@ pub(crate) fn try_open_chest_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
             }
             if void_unlock_dust {
                 // Deferred past the bank borrow.
-                unlock_dust(app, ox, oy);
+                unlock_dust(app, ox, oy, false);
             }
         }
         // `:33113-33116`/`:33534-33537` — the MP client reports a successful

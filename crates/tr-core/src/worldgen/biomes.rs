@@ -997,11 +997,14 @@ pub(crate) fn pass_dirt_to_mud(
 /// rejection scans and grown by `ShroomPatch` plus five siblings; a full
 /// `SpreadGrass(59, 70)` sweep then converts the mud to mushroom grass and the
 /// tidy sweep re-forms the rails.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn pass_mushroom(
     world: &mut World,
     spans: &BiomeSpans,
     rock_layer: f64,
     world_surface: f64,
+    water_line: f64,
+    lava_line: f64,
     desert: Option<super::desert::Rect>,
     rng: &mut super::Rng,
 ) {
@@ -1102,11 +1105,16 @@ pub(crate) fn pass_mushroom(
                 // places NOTHING and exits the while (flag stays false) —
                 // it does not retry (W4-g42 G1).
                 if positions.len() < max_biomes {
-                    shroom_patch(world, x, y, world_surface, rock_layer, desert, rng);
+                    shroom_patch(
+                        world, x, y, world_surface, rock_layer, water_line, lava_line, desert, rng,
+                    );
                     for _ in 0..5 {
                         let dx = x + rng.range(-40, 41);
                         let dy = y + rng.range(-40, 41);
-                        shroom_patch(world, dx, dy, world_surface, rock_layer, desert, rng);
+                        shroom_patch(
+                            world, dx, dy, world_surface, rock_layer, water_line, lava_line, desert,
+                            rng,
+                        );
                     }
                     // The position records AFTER the six patches (`:12653-
                     // 12655`).
@@ -1196,12 +1204,15 @@ fn shroom_site_rejected(world: &World, x: i32, y: i32, desert: Option<super::des
 /// `WorldGen.ShroomPatch` (`:79862-79982`): the elliptical walk placing mud
 /// (59) and hollowing the dome core, converting pre-existing walls to the
 /// unsafe mushroom wall, then two mud runners per step.
+#[allow(clippy::too_many_arguments)]
 fn shroom_patch(
     world: &mut World,
     i: i32,
     j: i32,
     world_surface: f64,
     rock_layer: f64,
+    water_line: f64,
+    lava_line: f64,
     desert: Option<super::desert::Rect>,
     rng: &mut super::Rng,
 ) {
@@ -1323,13 +1334,15 @@ fn shroom_patch(
                     speed_y: 2.0,
                     no_y_change: true,
                     rock_layer,
+                    water_line,
+                    lava_line,
                     // `WorldGen.cs:78061-78065`: the global
                     // `GenVars.UndergroundDesertLocation` containment applies
                     // to EVERY mud 59 runner, this one included.
                     underground_desert: desert,
                     // The mud runners are not inside `GenVars.mudWall`, so
                     // `TileRunner` applies the secret-seed strength/steps
-                    // modifiers (`:76772-76788`); thread the world flags like
+                    // modifiers (`:77902-77915`); thread the world flags like
                     // every other call site in this file.
                     flags: world.seeds,
                     ..Default::default()
@@ -3150,7 +3163,7 @@ mod tests {
         // An all-inactive world: every mud write the patch makes is on an
         // inactive cell, so only the guarded writes activate.
         let mut rng = Rng(0x5EED);
-        shroom_patch(&mut world, 150, 150, 100.0, 180.0, None, &mut rng);
+        shroom_patch(&mut world, 150, 150, 100.0, 180.0, 0.0, 0.0, None, &mut rng);
         let mud_active = world
             .tiles
             .iter()

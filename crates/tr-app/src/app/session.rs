@@ -7,21 +7,25 @@ use crate::app::flow::FrontScreen;
 use crate::ui;
 
 impl App {
-    /// `FinishCreatingCharacter` (`UICharacterCreation.cs:1704-1711`) minus
+    /// `FinishCreatingCharacter` (`UICharacterCreation.cs:1725-1732`) minus
     /// the out-of-scope pieces: `TryAutoAssigningHair` (the cloth-style
-    /// default, `:631-637`), then the stat/inventory setup is the fresh
+    /// default, `:630-636`), then the stat/inventory setup is the fresh
     /// player the port already runs, and `Main.LoadPlayers` + `menuMode = 1`
     /// reopen the character select through the real opener. The draft also
-    /// saves through `PlayerFileData.CreateAndSave` (`PlayerFileData.cs:50-63`)
-    /// as a real `.plr`: the file carries the fresh-player defaults (life 100,
-    /// mana 20) and the ctor's starter items (`Player.cs:54356-54360`).
+    /// saves through `PlayerFileData.CreateAndSave` (`PlayerFileData.cs:50-60`)
+    /// as a real `.plr`: the file carries the vanilla fresh-player defaults
+    /// (life 100; `statMana` 0 for non-Journey and 20 only for Journey,
+    /// `statManaMax` 20 — `Player.cs:1908-1916`/`:56802`,
+    /// `UICharacterCreation.cs:1740-1743`) and the starter kit
+    /// `SetupPlayerStatsAndInventoryBasedOnDifficulty` hands out
+    /// (`UICharacterCreation.cs:1734-1784`), not the ctor's.
     pub(crate) fn finish_creating_character(&mut self) {
         let Some(FrontScreen::CharCreation(state)) = self.front.as_ref() else {
             return;
         };
         let mut draft = state.draft.clone();
         if !state.hair_picked {
-            // `TryAutoAssigningHair` (`:630-637`).
+            // `TryAutoAssigningHair` (`UICharacterCreation.cs:630-636`).
             if let Some(hair) =
                 ui::char_creation::default_hairstyle_for_cloth_style(draft.skin_variant)
             {
@@ -41,24 +45,39 @@ impl App {
         // re-save (`save_player_plr`) and the hardcore erase
         // (`kill_me_for_good`) must target that same file, not re-resolve
         // from the name.
-        self.play_player = save_created_character(&draft, 0, self.rngs.global());
+        //
+        // `CreateAndSave` -> `Player.SavePlayer` (`PlayerFileData.cs:58`)
+        // surfaces a write failure (the error dialog + rethrow abort
+        // `FinishCreatingCharacter` before `Main.LoadPlayers` / `menuMode = 1`,
+        // `UICharacterCreation.cs:1729-1731`), so a failed save keeps the
+        // creation screen with a notice.
+        let created = match save_created_character(&draft, 0, self.rngs.global()) {
+            Ok(path) => path,
+            Err(e) => {
+                log::warn!("character save failed: {e}");
+                self.front_hint = Some(format!("character creation failed: {e}"));
+                return;
+            }
+        };
         self.front_backup = None;
         self.front = None;
         self.enter_front(FrontScreen::CharSelect);
         // `enter_front(CharSelect)` resets the active-player stand-ins
-        // (`UICharacterSelect.OnActivate`, F3) for a plain re-entry; the
-        // freshly created draft must survive that reset (this tail records it,
-        // BUG-06), so set it after the hop — a plain Back re-entry still
-        // clears the stale draft.
+        // (`UICharacterSelect.OnActivate`, `UICharacterSelect.cs:135-139`, F3)
+        // for a plain re-entry; the freshly created draft must survive that
+        // reset (this tail records it, BUG-06) and so must the path
+        // `CreateAndSave` resolved (`PlayerFileData.Path`), so re-park both
+        // after the hop — a plain Back re-entry still clears the stale draft.
+        self.play_player = Some(created);
         self.session_draft = Some(draft);
     }
 
     /// `FinishCreatingWorld` (`UIWorldCreation.cs:977-1000`) →
-    /// `WorldGen.CreateNewWorld` (`WorldGen.cs:6607-6625`): the generation
+    /// `WorldGen.CreateNewWorld` (`WorldGen.cs:6553-6571`): the generation
     /// runs on a worker task while `UIWorldLoad` draws the progress
-    /// (`Main.MenuUI.SetState(new UIWorldLoad())`, `:6616`); the callback's
-    /// `menuMode = 6` tail (`:6599-6602`) reopens the world select on the
-    /// next frame (`Main.cs:49468-49472`). The port starts the job
+    /// (`Main.MenuUI.SetState(new UIWorldLoad())`, `:6562`); the callback's
+    /// `menuMode = 6` tail (`:6545-6548`) reopens the world select on the
+    /// next frame (`Main.cs:50834-50837`). The port starts the job
     /// (`App.world_gen_job`) and enters the loading screen; the frame's
     /// `update_world_load` polls the result and hops.
     ///
@@ -67,17 +86,19 @@ impl App {
     /// deviation the listing reads as Classic.
     pub(crate) fn finish_creating_world(&mut self, draft: ui::world_creation::NewWorldDraft) {
         // `CreateNewWorld`'s `UIWorldSelect.NewlyGeneratedWorld` latch
-        // (`WorldGen.cs:6609`) is the world-select's "new" badge (K5-10); the
+        // (`WorldGen.cs:6555`) is the world-select's "new" badge (K5-10); the
         // completion poll parks the saved path on `App.newly_generated_world`
         // and `enter_front` stamps the matching card.
         match crate::app::worldgen_job::WorldGenJob::start(&draft) {
             Some(job) => {
-                // W4-g24 — `worldGenCallback`'s HEAD (`WorldGen.cs:6593`):
+                // W4-g24 — `worldGenCallback`'s HEAD (`WorldGen.cs:6539`):
                 // `SoundEngine.PlaySound(10)` before `GenerateWorld` runs.
-                // Case 10 (`LegacySoundPlayer.cs:750-758`) draws NOTHING —
-                // the 2D menu play rides no RNG stream. The completion tail
-                // (`:6603`) already plays in `update_world_load`.
-                self.audio.play("Menu_Open");
+                // Case 10 (`LegacySoundPlayer.cs:750-759`) is the
+                // single-voice menu slot (Stop the old `Menu_Open` +
+                // re-create) and draws NOTHING — the 2D menu play rides no
+                // RNG stream. The completion tail (`:6549`) already plays in
+                // `update_world_load`.
+                self.audio.play_menu("Menu_Open");
                 let mut state = ui::world_load::WorldLoadState::new();
                 state.flags = job.flags;
                 state.evil_crimson = job.crimson;
@@ -100,8 +121,8 @@ impl App {
     }
 
     /// The implicit session character as a card entry: the fresh `Player`
-    /// defaults — difficulty 0 (`Player.cs:1654`), life 100 (`:1924`), mana 20
-    /// (`:56075`) — with the live player's maxima taking over once it is
+    /// defaults — difficulty 0 (`Player.cs:1638`), life 100 (`:1908`/`:1912`),
+    /// mana_max 20 (`:56802`) — with the live player's maxima taking over once it is
     /// loaded (the card's life/mana lines read `_data.Player.statLifeMax`/
     /// `statManaMax`, `UICharacterListItem.cs:338-342`), named by the port's
     /// seeded `player_name`, overridden by
@@ -187,12 +208,12 @@ impl App {
         }
     }
 
-    /// `Main.ErasePlayer` (`Main.cs:4772-4791`): a disk-backed card deletes
+    /// `Main.ErasePlayer` (`Main.cs:5032-5054`): a disk-backed card deletes
     /// its `.plr` (the `.bak` and the folder side ride along in
     /// `save_list::erase_player`); a disk-less entry (the session stand-in or
     /// a fake) drops in memory only - the reopen's re-list rebuilds from the
     /// (unchanged) disk state. The card is removed only when the delete
-    /// succeeded, mirroring the C# `LoadPlayers` re-list (`Main.cs:5053`):
+    /// succeeded, mirroring the C# `LoadPlayers` re-list (`Main.cs:5049`):
     /// a locked `.plr` keeps its card.
     pub(crate) fn erase_player_entry(&mut self, index: usize) {
         let path = self.players.get(index).and_then(|e| e.path.clone());
@@ -225,7 +246,7 @@ impl App {
     }
 
     /// `UICharacterListItem.OnFinishedSettingName`'s `_data.Rename(newName)`
-    /// (`:208-214` -> `PlayerFileData.Rename`, `IO/PlayerFileData.cs:207-214`):
+    /// (`:209-215` -> `PlayerFileData.Rename`, `IO/PlayerFileData.cs:210-217`):
     /// the trimmed name lands on the card's `.plr` through the read-modify-
     /// write (`player_file::rename_player_file` — the port has no live
     /// `Player` per card, so the file IS the rename target, research/19 M1).
@@ -254,7 +275,7 @@ impl App {
                 entry.name = new_name.to_string();
             }
         } else if old_name == self.session_entry().name {
-            // The live-player arm (`PlayerFileData.cs:209-212`): the session
+            // The live-player arm (`PlayerFileData.cs:210-217`): the session
             // character's name is the App's `player_name`/creation draft.
             self.player_name = new_name.to_string();
             if let Some(draft) = self.session_draft.as_mut() {
@@ -269,16 +290,16 @@ impl App {
     }
 
     /// `UIWorldListItem.OnFinishedSettingName`'s `_data.Rename(newDisplayName)`
-    /// (`:427-432` -> `WorldFileData.Rename` -> `WorldGen.RenameWorld`,
-    /// `IO/WorldFileData.cs:444-453`, `WorldGen.cs:6721-6753`): the trimmed
+    /// (`:419-424` -> `WorldFileData.Rename` -> `WorldGen.RenameWorld`,
+    /// `IO/WorldFileData.cs:447-456`, `WorldGen.cs:6673-6699`): the trimmed
     /// name lands in the world file's header (`save_list::rename_world` —
     /// the header splice + load→`SaveWorld` round-trip, the file keeps its
     /// stem). `RenameWorldCallBack` also stamps
     /// `UIWorldSelect.NewlyGeneratedWorld = Main.ActiveWorldFileData`
-    /// (`:6751`), so the renamed world carries the "new" badge when the
+    /// (`:6697`), so the renamed world carries the "new" badge when the
     /// caller's `menuMode = 6` reopen re-lists. A failed write keeps the old
     /// name and notices (the C#'s `loadFailed` arm re-lists without writing,
-    /// `WorldGen.cs:6735-6743`).
+    /// `WorldGen.cs:6681-6689`).
     pub(crate) fn rename_world_entry(&mut self, index: Option<usize>, new_name: &str) {
         let Some(i) = index else {
             return;
@@ -295,7 +316,7 @@ impl App {
                 return;
             }
             // `UIWorldSelect.NewlyGeneratedWorld = Main.ActiveWorldFileData`
-            // (`WorldGen.cs:6751`, the `RenameWorldCallBack` stamp).
+            // (`WorldGen.cs:6697`, the `RenameWorldCallBack` stamp).
             self.newly_generated_world = Some(path);
         }
         if let Some(entry) = self.worlds.get_mut(i) {
@@ -342,16 +363,16 @@ impl App {
 
     /// The loading screen's per-frame update — `UIWorldLoad.Update`
     /// (`UIWorldLoad.cs:46-65`) + `Draw`'s progress latch (`:69`) + the
-    /// `worldGenCallback` completion tail (`WorldGen.cs:6591-6605`). Runs
+    /// `worldGenCallback` completion tail (`WorldGen.cs:6537-6551`). Runs
     /// from `frame_shared_setup` while `FrontScreen::WorldLoad` is live:
     ///
     /// - the screen-height lerp (`:60-61`),
     /// - the progress snapshot latch (`:69`, `:83-85`) + the abort-flag
     ///   mirror (`:86`),
     /// - the result poll: on completion the job drops and the world select
-    ///   reopens (`menuMode = 6` → `Main.cs:49468-49472`); on abort the
+    ///   reopens (`menuMode = 6` → `Main.cs:50834-50837`); on abort the
     ///   partial world is discarded and the select reopens the same way
-    ///   (`worldGenCallback`'s `:6599-6602` runs on both arms).
+    ///   (`worldGenCallback`'s `:6545-6548` runs on both arms).
     pub(crate) fn update_world_load(&mut self) {
         if !matches!(self.front, Some(FrontScreen::WorldLoad(_))) {
             return;
@@ -365,7 +386,7 @@ impl App {
                 JobResult::Saved(path) => {
                     log::info!("created world -> {}", path.display());
                     // `UIWorldSelect.NewlyGeneratedWorld = Main.ActiveWorldFileData`
-                    // (`WorldGen.cs:6609`, restamped `:6751`) — K5-10's badge.
+                    // (`WorldGen.cs:6555`, restamped `:6697`) — K5-10's badge.
                     self.newly_generated_world = Some(path);
                 }
                 JobResult::Aborted => {
@@ -375,10 +396,10 @@ impl App {
                     self.front_hint = Some(format!("world creation failed: {e}"));
                 }
             }
-            // `worldGenCallback`'s tail (`WorldGen.cs:6599-6604`): the
+            // `worldGenCallback`'s tail (`WorldGen.cs:6545-6550`): the
             // menu hops to 6, which `UpdateMenu` turns into the world
-            // select (`Main.cs:49468-49472`); `SoundEngine.PlaySound(10)`
-            // (`:6603`).
+            // select (`Main.cs:50834-50837`); `SoundEngine.PlaySound(10)`
+            // (`:6549`).
             // `GenerateWorld`'s tail (`WorldGenerator.cs:462`) —
             // `SetDebugWorldGenUIVisibility(visible: false)` →
             // `UIWorldGenDebug.Close()` (`:483`) — tears the debug overlay
@@ -423,14 +444,14 @@ impl App {
 }
 
 /// `UICharacterCreation.SetupPlayerStatsAndInventoryBasedOnDifficulty`
-/// (`UICharacterCreation.cs:1713-1762`): the Journey character
+/// (`UICharacterCreation.cs:1734-1784`): the Journey character
 /// (`_player.difficulty == 3`) gets its own starter kit — iron tools, the
 /// Baby Bird Staff, 100 torches/rope, a magic mirror, a grappling hook, the
 /// Creative Wings accessory and the 1-hour Creative buff — while every other
-/// difficulty gets the copper trio (`:1747-1754`). `Prefix(-1)`'s natural
+/// difficulty gets the copper trio (`:1771-1776`). `Prefix(-1)`'s natural
 /// roll (`Item.cs:524-547`) rides the caller's `Main.rand` stand-in
 /// (`NamedRngs::global`) once per prefixable starter item, in slot order,
-/// then the Creative Wings (`:1739`) — session_418.
+/// then the Creative Wings (`:1760-1761`) — session_418.
 fn starter_kit(
     difficulty: u8,
     name: &str,

@@ -940,6 +940,63 @@ pub fn square_tile_frame_record(
     kill
 }
 
+/// `WorldGen.SquareTileFrame(i, j, resetFrame)` (`WorldGen.cs:81694-81705`) with
+/// the per-cell `TileFrame` hook called at the C# `Liquid.AddWater` point
+/// (`WorldGen.cs:82853-82856`): `hook(world, rng, cx, cy)` runs after the
+/// inactive-cell cleanup and BEFORE the active-cell framing of each of the
+/// nine visits in column-major order (`SQUARE_FRAME_ORDER`) — the bucket arm's
+/// per-cell liquid wake (audit 4 c24912-c24916). Returns the `Check*` kills'
+/// `ObjectDrop`s, plus the tail `CheckTorch` drops for `reset_frame == false`
+/// (the same shape as [`actuation_square_frame`] / [`square_tile_frame_default`]).
+pub fn square_tile_frame_with_hook(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    rng: &mut UnifiedRandom,
+    reset_frame: bool,
+    hook: &mut dyn FnMut(&mut World, &mut UnifiedRandom, i32, i32),
+) -> Vec<ObjectDrop> {
+    let mut destroy_object = false;
+    let mut kill = TileKill {
+        kind: world.tile(x, y).map(|t| t.kind).unwrap_or(0),
+        ..Default::default()
+    };
+    square_tile_frame_ordered(
+        world,
+        x,
+        y,
+        &mut destroy_object,
+        &mut kill,
+        rng,
+        &|_, _| false,
+        reset_frame,
+        false,
+        Some(hook),
+    );
+    if reset_frame {
+        for tk in after_edit_3x3_with(world, x, y, true) {
+            kill.cell_kills.push(CellKillEvent {
+                x: tk.x,
+                y: tk.y,
+                kind: tk.kind,
+                frame_x: tk.frame_x,
+                frame_y: tk.frame_y,
+            });
+        }
+    } else {
+        for tk in after_edit_3x3(world, x, y) {
+            kill.object_drops.push(ObjectDrop { prefix: None,
+                tile_kind: tk.kind,
+                x: tk.x,
+                y: tk.y,
+                item: None,
+                style: i32::from(tk.frame_y) / 22,
+            });
+        }
+    }
+    kill.object_drops
+}
+
 /// The body of `KillTile` plus the shared `WorldGen.destroyObject` flag
 /// (:4236). The guarded checks re-entered through the cascade's own `KillTile`
 /// calls early-return while the flag is set; the unguarded `CheckAlch`,
@@ -1992,6 +2049,7 @@ fn square_tile_frame(
         chest_holds_items,
         reset_frame,
         false,
+        None,
     );
 }
 
@@ -2009,7 +2067,18 @@ fn tile_frame_single(
     kill: &mut TileKill,
     rng: &mut UnifiedRandom,
 ) {
-    square_tile_frame_ordered(world, x, y, destroy_object, kill, rng, &|_, _| false, false, true);
+    square_tile_frame_ordered(
+        world,
+        x,
+        y,
+        destroy_object,
+        kill,
+        rng,
+        &|_, _| false,
+        false,
+        true,
+        None,
+    );
 }
 
 /// [`tile_frame_single`] exposed to the sibling shift module: the per-cell
@@ -2068,6 +2137,7 @@ fn square_tile_frame_ordered(
     chest_holds_items: &dyn Fn(i32, i32) -> bool,
     reset_frame: bool,
     single_cell: bool,
+    mut hook: Option<&mut dyn FnMut(&mut World, &mut UnifiedRandom, i32, i32)>,
 ) {
     // A4-F4 — `WorldGen.SquareTileFrame`/`TileFrame` carry no `noItem`
     // parameter: the nested `Check*` kills run with the C# default
@@ -2103,8 +2173,9 @@ fn square_tile_frame_ordered(
         // cleanup (`halfBrick(false)`, `ClearBlockPaintAndCoating`, `slope(0)`)
         // BEFORE the `return`; the port used to `continue` first, leaving
         // stale half-brick/slope/paint on every empty cell a break square
-        // touched. (The `Liquid.AddWater` arm is the port's standing visual
-        // skip - no liquid engine here; the caller wakes liquids.)
+        // touched. (The `Liquid.AddWater` arm is the caller's `hook` below —
+        // the C# `TileFrame` runs it at `:82853-82856`, after this cleanup
+        // and before the `!tile.active()` return.)
         if !cell.active() {
             if let Some(t) = world.tile_mut(cx, cy) {
                 t.flags &= !crate::tile::FLAG_HALF_BRICK;
@@ -2113,6 +2184,22 @@ fn square_tile_frame_ordered(
                 t.set_slope(0);
             }
             world.set_invisible_block(cx, cy, false);
+        }
+        // `WorldGen.cs:82853-82856` — the per-cell `TileFrame` hook runs at
+        // the C# `Liquid.AddWater` point: after the inactive cleanup, before
+        // the active-cell framing (`:82857` `!tile.active()` return and
+        // `:82862` `TileFrameImportant`). `Liquid.AddWater` kills a
+        // liquid-death object INLINE (`Liquid.cs:1210`), so the tile is
+        // re-read below: the C# `tile` is a reference and `:82857` sees the
+        // kill.
+        if let Some(h) = hook.as_mut() {
+            let f: &mut dyn FnMut(&mut World, &mut UnifiedRandom, i32, i32) = &mut **h;
+            f(world, rng, cx, cy);
+        }
+        let Some(cell) = world.tile(cx, cy).copied() else {
+            continue;
+        };
+        if !cell.active() {
             continue;
         }
         // The vanilla's `TileFrameImportant` runs off `Main.tileFrameImportant`

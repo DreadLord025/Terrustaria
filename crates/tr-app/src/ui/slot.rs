@@ -504,7 +504,7 @@ pub(crate) fn update_item_animations(rng: &mut tr_core::UnifiedRandom) {
 }
 
 /// The live `DrawAnimationScryingOrb.Frame` (`_state != FrozenCenter ? Frame : 0`).
-fn scrying_orb_frame() -> u32 {
+pub(crate) fn scrying_orb_frame() -> u32 {
     SCRYING_ORB
         .lock()
         .unwrap_or_else(|e| e.into_inner())

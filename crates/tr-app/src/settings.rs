@@ -411,14 +411,23 @@ pub struct Settings {
     /// (`Put` `:4145`, `Get` `:4424`).
     pub reversed_armor_bonuses: bool,
     /// `ItemSlot.Options.DisableLeftShiftTrashCan` (`ItemSlot.cs:28`, default
-    /// true in the `static Options()` ctor `:36`): the menuMode 1127
+    /// true): the menuMode 1127
     /// "Quick Trash" row's Left Control state (`Main.cs:50656-50687`). Vanilla
     /// key `"DisableLeftShiftTrashCan"` (`Put` `:4141`, `Get` `:4416`).
     pub disable_left_shift_trash: bool,
-    /// `ItemSlot.Options.DisableQuickTrash` (`ItemSlot.cs:30`, default false at
-    /// `:37`): the same row's Disabled state. Vanilla key
+    /// `ItemSlot.Options.DisableQuickTrash` (`ItemSlot.cs:30`, default false):
+    /// the same row's Disabled state. Vanilla key
     /// `"DisableQuickTrash"` (`Put` `:4142`, `Get` `:4420`).
     pub quick_trash: bool,
+    /// `Main.cFavoriteKey` / `Main.FavoriteKey` (`Main.cs:2189` seed
+    /// `"LeftAlt"`, `:2245` seed `Keys.LeftAlt`): the raw
+    /// `"KeyFavoriteModifier"` config string (`Put` `Main.cs:4382`, `Get` +
+    /// `Enum.TryParse<Keys>` `:4616-4619`, where an unparseable name leaves
+    /// `FavoriteKey` at its `Keys.LeftAlt` seed). The live key is
+    /// `input_map::parse_key(&favorite_key)` with the `AltLeft` fallback
+    /// (`app/clicks.rs` `favorite_key_held`; `lang.rs`
+    /// `InputTriggerUI_FavoriteItem`).
+    pub favorite_key: String,
     /// `PlayerResourceSetsManager._activeSetConfigKey`: the health/mana style
     /// of the menuMode 1112 "Health and Mana Style" row
     /// (`Main.cs:49948-49952`). Vanilla key `"PlayerResourcesSet"`

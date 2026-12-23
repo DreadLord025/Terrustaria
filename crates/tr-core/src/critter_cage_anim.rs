@@ -2347,14 +2347,12 @@ mod tests {
     }
 
     /// W4-g34 witness (WRITTEN NOT RUN): the fairy-jar derivation
-    /// (`Main.cs:16197-16227`) — slot 0 cycles 0..11 on a >5 counter, slots
+    /// (`Main.cs:16470-16500`) — slot 0 cycles 0..11 on a >5 counter, slots
     /// 1.. derive from slot 0 with the parity offsets, NO RNG. Hand-derived
     /// from the C# for the first ticks (counter hits 6 on tick 6).
     #[test]
     fn fairy_jar_slot0_cycles_and_slots_derive_without_rng() {
         let mut t = CageTable::default();
-        let mut r = UnifiedRandom::new(1);
-        let mut probe = UnifiedRandom::new(1);
         // Ticks 1-5: counter climbs, frame stays 0.
         for _ in 0..5 {
             step_fairy_jar(&mut t);
@@ -2374,8 +2372,7 @@ mod tests {
             while want >= 12 { want -= 12; }
             assert_eq!(t.frame[i], want, "slot {i}");
         }
-        // The whole block draws no RNG.
-        assert_eq!(r.next(), probe.next());
+        // The block draws no RNG (`step_fairy_jar` takes no generator).
         // 12 full cycles (72 ticks) wrap frame[0] back to 0.
         for _ in 0..66 {
             step_fairy_jar(&mut t);
@@ -2384,7 +2381,7 @@ mod tests {
     }
 
     /// W4-g34 witness (WRITTEN NOT RUN): the lava fish bowl
-    /// (`Main.cs:16385-16397`) — counter > 4 + Next(3) advances the frame
+    /// (`Main.cs:16658-16670`) — counter > 4 + Next(3) advances the frame
     /// through 27 rows (0..26); the frame only steps +1 or wraps 26 -> 0.
     #[test]
     fn lava_fish_bowl_wraps_at_26() {
@@ -2406,7 +2403,7 @@ mod tests {
     }
 
     /// W4-g34 witness (WRITTEN NOT RUN): the slug per-row wraps
-    /// (`Main.cs:15859-15884`) — row 0 wraps at 24, row 1 at 31, row 2 at 34;
+    /// (`Main.cs:16133-16157`) — row 0 wraps at 24, row 1 at 31, row 2 at 34;
     /// the counter cadence is `>= Next(5, 15)` per tick.
     #[test]
     fn slug_rows_wrap_at_24_31_34() {
@@ -2429,7 +2426,7 @@ mod tests {
     }
 
     /// W4-g34 witness (WRITTEN NOT RUN): the jellyfish mode machine
-    /// (`Main.cs:16529-16594`) — mode stays in 0..3, frames stay in 0..10.
+    /// (`Main.cs:16800-16868`) — mode stays in 0..3, frames stay in 0..10.
     #[test]
     fn jellyfish_mode_and_frame_bands_hold() {
         let mut a = CritterCageAnimator::new();
@@ -2446,7 +2443,7 @@ mod tests {
     }
 
     /// W4-g34 witness (WRITTEN NOT RUN): the butterfly mode byte
-    /// (`Main.cs:16400-16524`) — mode stays in 0..14 (the +10 mirror), frames
+    /// (`Main.cs:16671-16798`) — mode stays in 0..14 (the +10 mirror), frames
     /// stay in 0..15.
     #[test]
     fn butterfly_mode_mirror_and_frame_band_hold() {
@@ -2464,7 +2461,7 @@ mod tests {
     }
 
     /// W4-g34 witness (WRITTEN NOT RUN): the dragonfly idle/hop machine
-    /// (`Main.cs:16668-16727`) — frames stay in 0..12.
+    /// (`Main.cs:16941-17002`) — frames stay in 0..12.
     #[test]
     fn dragonfly_frames_stay_in_band() {
         let mut a = CritterCageAnimator::new();
@@ -2480,8 +2477,11 @@ mod tests {
     }
 
     /// W4-g34 witness (WRITTEN NOT RUN): the fish-bowl mode byte
-    /// (`Main.cs:16228-16384`) — mode stays in 0..4 (`Next(5)`), frames stay
-    /// in 0..16.
+    /// (`Main.cs:16501-16657`) — mode stays in 0..4 (`Next(5)`); the frame
+    /// has NO upper clamp in the mode 1/2/3 arms (a default-arm tick can set
+    /// mode 1..3 and jump 10 -> 11, then `frame++` climbs past 16; the
+    /// > 16 -> 4 wrap lives only in the final else arm), so only frame >= 0
+    /// holds.
     #[test]
     fn fish_bowl_mode_and_frame_bands_hold() {
         let mut a = CritterCageAnimator::new();
@@ -2490,7 +2490,7 @@ mod tests {
             a.animate(true, &mut r);
             for i in 0..N {
                 assert!(a.fish_bowl_mode[i] <= 4);
-                assert!((0..=16).contains(&a.fish_bowl.frame[i]));
+                assert!(a.fish_bowl.frame[i] >= 0);
             }
         }
     }
@@ -2540,7 +2540,7 @@ mod tests {
     }
 
     /// W4-g34 witness (WRITTEN NOT RUN): the warm-up
-    /// (`Main.cs:6802-6807`) ticks exactly 3600 forced passes — the state
+    /// (`Main.cs:7086-7093`) ticks exactly 3600 forced passes — the state
     /// after `warm_up` equals 3600 manual `animate(true, ..)` ticks on the
     /// same stream.
     #[test]
@@ -2567,7 +2567,7 @@ mod tests {
     // g34 equivalents (dropped).
 
     /// g33 port: bunny idle rolls EVERY tick and hops on the pass
-    /// (Main.cs:13519-13542) — Next(30,900) gate, Next(3)!=0 then Next(7):
+    /// (Main.cs:13792-13815) — Next(30,900) gate, Next(3)!=0 then Next(7):
     /// 0 → 4, 1-2 → 2, 3-6 → 1; frame 1 holds 10 ticks then returns to 0.
     #[test]
     fn bunny_idle_rolls_every_tick_and_hops_on_pass() {
@@ -2580,7 +2580,7 @@ mod tests {
             }
         }
         assert!(matches!(t.frame[0], 1 | 2 | 4), "first hop picks 1/2/4");
-        assert_eq!(t.counter[0], 0, "the pass resets the counter (:13542)");
+        assert_eq!(t.counter[0], 0, "the pass resets the counter (:13815)");
         t.frame[0] = 1;
         t.counter[0] = 0;
         for _ in 0..9 {
@@ -2591,7 +2591,7 @@ mod tests {
         assert_eq!((t.frame[0], t.counter[0]), (0, 0));
     }
 
-    /// g33 port: the bunny run band wraps > 21 (Main.cs:13604-13615) —
+    /// g33 port: the bunny run band wraps > 21 (Main.cs:13877-13888) —
     /// frame 21 draws one more slot before the wrap.
     #[test]
     fn bunny_run_band_wraps_21_to_0() {
@@ -2607,8 +2607,8 @@ mod tests {
     }
 
     /// g33 port: the squirrel hop band rolls the 1-in-5 reset
-    /// (Main.cs:13654-13672); the 11/12 band's `< 5` returns WITHOUT the
-    /// counter reset (:13717-13736).
+    /// (Main.cs:13927-13946); the 11/12 band's `< 5` returns WITHOUT the
+    /// counter reset (:13990-14009).
     #[test]
     fn squirrel_hop_band_rolls_the_1_in_5_reset() {
         let mut t = CageTable::default();
@@ -2624,21 +2624,46 @@ mod tests {
         assert_eq!((t.frame[0], t.counter[0]), (11, 4));
     }
 
-    /// g33 port: the duck/mallard idle short-circuit draws exactly ONE
-    /// gate roll per state (Main.cs:13888-13917) — pinned by stream
-    /// position on two same-seeded tables.
+    /// g33 port: the duck/mallard idle arm follows the C# draw schedule
+    /// (Main.cs:14287-14414; mallard 14159-14286 is byte-identical): a
+    /// passing gate draws Next(45, 2700), then the Next(3)!=0 (frame 0) /
+    /// Next(5)==0 (frame 4) hop test, then Next(6) and Next(3) only inside
+    /// the hop; a short-circuited slot draws just its gate. Pinned against an
+    /// explicit mirror stream and the resulting state on seed 1.
     #[test]
-    fn duck_idle_arm_rolls_one_gate_draw_per_state() {
+    fn duck_idle_arm_follows_the_csharp_draw_schedule() {
+        // frame 0, counter 5000: gate passes (Next(45,2700) = 705 < 5001),
+        // then Next(3) == 0 stops the hop (2 draws for slot 0).
         let mut a = CageTable::default();
-        let mut b = CageTable::default();
         a.counter[0] = 5000; // past any Next(45,2700)
-        b.counter[0] = 5000;
         let mut ra = UnifiedRandom::new(1);
-        let mut rb = UnifiedRandom::new(1);
         step_mallard_duck(&mut a, &mut ra);
+        assert_eq!((a.frame[0], a.counter[0]), (0, 0));
+        let mut probe = UnifiedRandom::new(1);
+        probe.next_range(45, 2700); // the passing gate roll
+        probe.next_max(3); // frame 0 && Next(3) != 0 is false
+        for _ in 1..N {
+            probe.next_range(45, 2700); // slots 1.. short-circuit on the gate
+        }
+        assert_eq!(ra.next(), probe.next(), "duck frame-0 draw schedule");
+
+        // frame 4, counter 5000: gate passes, Next(5) == 0 enters the hop,
+        // Next(6) != 0 and Next(3) != 0 select frame 1 (4 draws for slot 0).
+        let mut b = CageTable::default();
+        b.frame[0] = 4;
+        b.counter[0] = 5000;
+        let mut rb = UnifiedRandom::new(1);
         step_mallard_duck(&mut b, &mut rb);
-        assert_eq!((a.frame[0], a.counter[0]), (b.frame[0], b.counter[0]));
-        assert_eq!(ra.next(), rb.next(), "same stream position after the arm");
+        assert_eq!((b.frame[0], b.counter[0]), (1, 0));
+        let mut probe = UnifiedRandom::new(1);
+        probe.next_range(45, 2700);
+        probe.next_max(5); // frame 4 && Next(5) == 0 enters the hop
+        probe.next_max(6); // Next(6) != 0
+        probe.next_max(3); // Next(3) != 0 -> frame 1
+        for _ in 1..N {
+            probe.next_range(45, 2700);
+        }
+        assert_eq!(rb.next(), probe.next(), "duck frame-4 draw schedule");
     }
 
     /// g33 port: the grebe counter ++ rides FIRST, the limit rolls after

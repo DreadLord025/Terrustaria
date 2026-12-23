@@ -50,9 +50,9 @@ pub struct Dd2AttackerTestDefaults {
     pub ai_style: i32,
     pub defense: i32,
     pub life_max: i32,
-    /// `(SoundType, Style)` — `SoundID.NPCHit11` (`SoundID.cs:1267`).
+    /// `(SoundType, Style)` — `SoundID.NPCHit11` (`SoundID.cs:182`).
     pub hit_sound: (i32, i32),
-    /// `(SoundType, Style)` — `SoundID.NPCDeath15` (`SoundID.cs:1329`).
+    /// `(SoundType, Style)` — `SoundID.NPCDeath15` (`SoundID.cs:306`).
     pub death_sound: (i32, i32),
     pub knock_back_resist: f32,
     pub no_gravity: bool,
@@ -86,12 +86,12 @@ pub struct Style104Outcome {
     pub died: bool,
 }
 
-/// One fixed step of the aiStyle-104 arm (`NPC.cs:40724-40727`): the
+/// One fixed step of the aiStyle-104 arm (`NPC.cs:41171-41174`): the
 /// whole body is `this.active = false;`. The NPC state is untouched
 /// otherwise — no velocity, no ai, no netUpdate — only the port's
 /// `active` analogue (the `despawn_timer`) is armed.
 pub fn style104_step(npc: &mut Npc) -> Style104Outcome {
-    // `:40726` — this.active = false; the port's silent deactivation is
+    // `:41173` — this.active = false; the port's silent deactivation is
     // `encourage_despawn(0)` (the `despawn_timer == 0` cull at the
     // `update_npcs` retain, BEFORE the death pass — so no `checkDead`
     // death cue/loot/bestiary, exactly the C# `active = false`).
@@ -114,7 +114,7 @@ mod tests {
         n
     }
 
-    /// `NPC.cs:15985-15997` — the SetDefaults row, field by field.
+    /// `NPC.cs:16025-16037` — the SetDefaults row, field by field.
     #[test]
     fn w4_d33_s104_the_defaults_row() {
         let d = &DD2_ATTACKER_TEST;

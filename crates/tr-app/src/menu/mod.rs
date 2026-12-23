@@ -864,7 +864,7 @@ impl Menu {
     // The working settings ride along so the hop's `park_menu` sync keeps the
     // app's copy (`close_menu`/`park_menu` copy them back and re-apply).
 
-    /// menuMode 5 (`Main.cs:49420-49439`): the `Delete {name}?` confirm.
+    /// menuMode 5 (`Main.cs:50766-50785`): the `Delete {name}?` confirm.
     pub fn open_confirm_delete_player(settings: Settings, name: String) -> Self {
         let mut me = Self::new(settings, String::new());
         me.page = Page::ConfirmDeletePlayer;
@@ -1851,7 +1851,7 @@ fn volume_drag_pass(
     if !mouse_down {
         *grab = None;
     }
-    // `float x = Main.screenWidth / 2 - 40 + 37` (`Main.cs:51479`).
+    // `float x = Main.screenWidth / 2 - 40 + 37` (`Main.cs:52866`).
     let right_x = screen_w / 2.0 - 40.0 + 37.0;
     let mut hover: Option<u8> = None;
     // `num83 - 18 + {30, 60, 90}` (`Main.cs:52867`, `:52919`, `:52931`,
@@ -2005,7 +2005,7 @@ mod tests {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         let items = menu(Page::Main).items();
         // The rows resolve `Lang.menu[12]`/`[13]`/`[131]`, `UI.ResourcePacks`,
-        // `Lang.menu[14]`, `UI.Credits`, `Lang.menu[15]` (`Main.cs:48908-48971`)
+        // `Lang.menu[14]`, `UI.Credits`, `Lang.menu[15]` (`Main.cs:50260-50324`)
         // — compared against the same `lang::` reads, so the pin holds with or
         // without the shipped resources.
         let expected = [
@@ -2098,9 +2098,12 @@ mod tests {
         // DW-3.2 — the read-once seam keeps the menu-close sync: the menu works
         // on a clone of the app's master copy and `App::close_menu`
         // (`app/clicks.rs:1031-1035`) copies it back before `apply_settings`
-        // re-reads it. Vanilla saves the same way on close
-        // (`Main.SaveSettings`, `Main.cs:4089-4221`); the port's per-edit save
-        // is the documented P5 deviation.
+        // re-reads it. P5 DEVIATION PIN (documented in `docs/ANALYSIS.md`,
+        // "Config write timing"): vanilla calls `Main.SaveSettings`
+        // (`Main.cs:4360`) only on leaving the screen (`:51137`, `:51455`); the
+        // port persists on every edit (`actions.rs` toggles, drag release in
+        // `drag_volume_screen`/`drag_parallax_screen`). This test pins the
+        // close sync; the per-edit write is the accepted deviation.
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, Vec::new(), Vec::new());
         let mut m = menu(Page::Video);
@@ -2122,9 +2125,9 @@ mod tests {
     }
 
     /// M7-UI-5: a rebind made on the settings screen reaches the input pass.
-    /// `Main.setKey`'s capture (`Main.cs:50569-50576`) writes the row, `Back`
+    /// `Main.setKey`'s capture (`Main.cs:51820-51858`) writes the row, `Back`
     /// syncs through `close_menu`, and `PlayerInput.CurrentProfile`'s re-seed
-    /// (`:4602`) makes `App.keybinds` the live table — so the new key toggles
+    /// (`:4860`) makes `App.keybinds` the live table — so the new key toggles
     /// the map and the old one does nothing.
     #[test]
     fn m7_ui_5_a_menu_rebind_reaches_the_input_pass() {
@@ -2132,7 +2135,7 @@ mod tests {
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, Vec::new(), Vec::new());
         app.map = Some(crate::map::WorldMap::new(&app.world));
         let mut m = menu(Page::MapKeys);
-        // Row 1 is `Main.cMapFull` (`Main.cs:50425-50430` / `:50476-50479`).
+        // Row 1 is `Main.cMapFull` (`Main.cs:51786` / `:51820-51823`).
         m.activate(1);
         assert_eq!(m.set_key, Some(1), "the row is capturing");
         m.key(winit::keyboard::KeyCode::KeyF);
@@ -2192,15 +2195,23 @@ mod tests {
         assert_eq!(m.page, Page::Settings);
     }
 
+    /// KNOWN-GAP PIN (AUDIT 4 c6617/c6619/c6620) — NOT vanilla behaviour.
+    /// C# 1.4.6.2 menuMode 1127 row 2 (`Lang.menu[222]`) plays sound 10
+    /// (`Main.cs:52034`) and opens the menuMode 888 `ManageControlsMenu`
+    /// UIState (`:52035-52036`). The port still shows the not-ported notice:
+    /// `UIManageControls` is ported (`ui/manage_controls.rs`) but only mounted
+    /// by the in-game options window, so the main-menu mount is a known gap.
+    /// This pins the deviation (and the vanilla 10 cue) so the later mount
+    /// must flip the assertion instead of leaving the stub untested.
     #[test]
     fn unported_screens_show_a_notice_instead_of_navigating() {
-        // The 1127 "Keybindings" row opens the menuMode 888
-        // `ManageControlsMenu` UIState (`Main.cs:50661-50666`) — the one nav
-        // target the port does not have.
+        // Known gap: the 1127 "Keybindings" row stays on Page::Controls with
+        // the notice instead of the C# `ManageControlsMenu` UIState.
         let mut m = menu(Page::Controls);
         m.activate(2);
-        assert_eq!(m.page, Page::Controls);
-        assert!(m.hint.is_some());
+        assert_eq!(m.page, Page::Controls, "KNOWN GAP: C# opens menuMode 888");
+        assert!(m.hint.is_some(), "KNOWN GAP: C# opens ManageControlsMenu");
+        assert_eq!(m.take_cue(), Some("Menu_Open"), "vanilla `:52034` sound 10");
     }
 
     #[test]
@@ -2435,6 +2446,7 @@ mod tests {
         m.mouse = Vec2::new(708.0, 332.0); // 84 px into the hit box: value 0.5
         m.drag_volume_screen(1600.0);
         assert_eq!(m.bar_grab, Some(0));
+        assert!(m.bar_dragging, "a press on a bar is a drag");
         // The store waits for the lock it checks (`Main.cs:52926-52928`), so the
         // first frame leaves the bar at the default — vanilla's 1f
         // (`Main.cs:1456`), not the port's old 0.75.
@@ -2451,6 +2463,7 @@ mod tests {
         m.mouse_down = false;
         m.drag_volume_screen(1600.0);
         assert_eq!(m.bar_grab, None);
+        assert!(!m.bar_dragging, "release ends the drag");
         // The next press in the sound bar grabs the second id.
         m.mouse = Vec2::new(708.0, 362.0);
         m.mouse_down = true;
@@ -2461,6 +2474,17 @@ mod tests {
         // The ambient bar stayed put throughout — at vanilla's 1f default
         // (`Main.cs:1458`).
         assert!((m.settings.ambient_volume - 1.0).abs() < 1e-6);
+        // Hover alone re-latches `rightLock` (`Main.cs:52955-52958`) but is NOT
+        // a press-drag: `bar_dragging` stays false, so no per-frame
+        // `Settings::save()` fires while the cursor rests on a bar.
+        m.mouse_down = false;
+        m.mouse = Vec2::new(708.0, 332.0);
+        m.drag_volume_screen(1600.0);
+        assert_eq!(m.bar_grab, Some(0), "hover re-takes the lock");
+        assert!(!m.bar_dragging, "hover is not a drag");
+        m.drag_volume_screen(1600.0);
+        assert_eq!(m.bar_grab, Some(0));
+        assert!(!m.bar_dragging, "hover frames never arm the save gate");
     }
 
     #[test]
@@ -2497,10 +2521,10 @@ mod tests {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         // `Main.cs:51612-51687`: `num5 = 7`, `array4[6] = 18`, every `array7`
         // 0.73. The defaults column: a fresh `Menu` shows Toggle [121] (the
-        // `:2191` default) and Disabled [216] (the `Player.cs:331` default).
+        // `:2191` default) and Disabled [216] (the `Player.cs:327` default).
         // The lock-on row reads "Clearest Line" [234], not the plan's Focus
         // Target: `LoadSettings` clamps the keyless -1 to 0 and remaps
-        // FocusTarget to ThreeDS (`Main.cs:4496-4505`), so a fresh boot never
+        // FocusTarget to ThreeDS (`Main.cs:4762-4766`), so a fresh boot never
         // sits on FocusTarget.
         let items = menu(Page::Cursor).items();
         let expected = [
@@ -2594,7 +2618,7 @@ mod tests {
     #[test]
     fn lock_on_cycles_to_target_closest_not_focus_target() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // `LockOnHelper.CycleUseModes` (`LockOnHelper.cs:103-116`): FocusTarget
+        // `LockOnHelper.CycleUseModes` (`GameInput/LockOnHelper.cs:104-118`): FocusTarget
         // → TargetClosest → ThreeDS → TargetClosest — the vanilla quirk pins
         // the third hop to 1, not 0.
         let mut m = menu(Page::Cursor);
@@ -3144,8 +3168,8 @@ mod tests {
         assert_eq!(draw_y(0), 176.0);
         assert_eq!(draw_y(14), 490.0);
         assert_eq!(draw_y(15), 522.0);
-        // Reset restores the `:67163-67176` seeds and closes the capture
-        // (`Main.cs:50559-50564`); Back opens 11 (`:50553-50558`).
+        // Reset restores the default key seeds and closes the capture
+        // (`Main.cs:51907-51912`); Back opens 11 (`:51901-51906`).
         let mut m = menu(Page::Keybindings);
         m.keybinds[0] = "F3".into();
         m.set_key = Some(3);
@@ -3158,9 +3182,9 @@ mod tests {
 
     #[test]
     fn set_key_capture_fills_the_clicked_row() {
-        // `Main.cs:50565-50568` opens the capture on the clicked row, the row
-        // shows `_` (`:50523-50526`), and the first pressed key is stored
-        // under its name and closes it (`:50569-50576` — `string.Concat(key)`,
+        // `Main.cs:51913-51916` opens the capture on the clicked row, the row
+        // shows `_` (`:51871-51874`), and the first pressed key is stored
+        // under its name and closes it (`:51917-51981` — `string.Concat(key)`,
         // i.e. the XNA `Keys` spelling the input map and `config.json` use).
         let mut m = menu(Page::Keybindings);
         m.activate(0);
@@ -3180,7 +3204,7 @@ mod tests {
         assert_eq!(m.keybinds[6], "Escape");
         assert_eq!(m.page, Page::Settings);
         // The 272727 twin stores into the map binds
-        // (`Main.cs:50460-50496`).
+        // (`Main.cs:51824-51858`).
         let mut m = menu(Page::MapKeys);
         m.activate(3);
         assert_eq!(m.set_key, Some(3));
@@ -3193,15 +3217,15 @@ mod tests {
     #[test]
     fn map_keys_screen_lists_the_six_map_binds() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // `Main.cs:50401-50500`: `num2 = 200`, `num4 = 30`, `num5 = 14` — but
-        // rows 8-13 stay null and the item loop skips them (`Main.cs:51654`),
+        // `Main.cs:51771-51860`: `num2 = 200`, `num4 = 30`, `num5 = 14` — but
+        // rows 8-13 stay null and the item loop skips them (`Main.cs:53040`),
         // so eight rows show. The bind rows are left-aligned at
-        // `array5 = -140`, scale 0.55 (`:50433-50435`), labels [106..111] +
-        // the `:67190-67195` seeds (`:50425-50430`). Reset: `array7` 0.8,
-        // `array4 = 6` (`:50439-50442`); Back keeps the 1.0 default — the
-        // branch sets `array7[6]` twice (`:50439-50440`) and never touches
-        // `array7[7]`, unlike the mode-27 twin (`:50550`). Draw y
-        // (`Main.cs:51769`): Reset 200 + 30*6 + 6 = 386, Back 426.
+        // `array5 = -140`, scale 0.55 (`:51791-51796`), labels [106..111] +
+        // the key seeds (`:51776-51790`). Reset: `array7` 0.8,
+        // `array4 = 6` (`:51797-51800`); Back keeps the 1.0 default — the
+        // branch sets `array7[6]` twice (`:51797-51798`) and never touches
+        // `array7[7]`, unlike the mode-27 twin (`:51895`). Draw y
+        // (`Main.cs:53155`): Reset 200 + 30*6 + 6 = 386, Back 426.
         let m = menu(Page::MapKeys);
         let items = m.items();
         assert_eq!(items.len(), 8);
@@ -3648,6 +3672,15 @@ mod tests {
             Action::Join { addr, .. } => assert_eq!(addr, "127.0.0.1:5"),
             _ => panic!("expected Action::Join"),
         }
+        // An IPv6 literal is bracketed (`[::1]:7777`); C# keeps getIP and
+        // `Netplay.ListenPort` separate (`Main.cs:53448-53457`).
+        let mut m = menu(Page::JoinPort);
+        m.get_ip = "::1".into();
+        m.get_port = "7777".into();
+        match m.activate(2) {
+            Action::Join { addr, .. } => assert_eq!(addr, "[::1]:7777"),
+            _ => panic!("expected Action::Join"),
+        }
     }
 
     #[test]
@@ -3861,8 +3894,22 @@ mod tests {
         }
         assert_eq!(m.page, Page::JoinPort);
         assert_eq!(m.take_cue(), None);
+        // menuMode 30 (`Main.cs:50061-50068`): the Back-row arm
+        // (`selectedMenu == 3 | flag5`) precedes `inputTextEnter`, so Enter
+        // on the highlighted Back row runs `ExitServerPasswordMenu`
+        // (`:53419-53430`, silent, clears the password) — never HostAndPlay.
         let mut m = menu(Page::HostPassword);
         m.selected = 3;
+        m.server_password = "pw".into();
+        assert!(matches!(
+            m.key(winit::keyboard::KeyCode::Enter),
+            Action::ExitServerPassword
+        ));
+        assert!(m.server_password.is_empty(), "`Netplay.ServerPassword = \"\"`");
+        assert_eq!(m.take_cue(), None, "ExitServerPasswordMenu is silent");
+        // Enter on the Accept row (or any other row) submits HostAndPlay.
+        let mut m = menu(Page::HostPassword);
+        m.selected = 2;
         match m.key(winit::keyboard::KeyCode::Enter) {
             Action::Host { port: 7777, password } => assert_eq!(password, ""),
             _ => panic!("expected Action::Host"),
@@ -4751,15 +4798,16 @@ mod tests {
         assert_eq!(m.take_cue(), Some("Menu_Close"));
     }
 
-    /// The ManageControls (`Main.cs:50686`) and Steam-join (`:50726`) Hint
-    /// rows play 10 before their unported bodies; the Main page's
-    /// ResourcePacks row is NOT a Hint row — it plays 10 (`:48954`) and opens
-    /// the real pack screen (`OpenResourcePacksMenu(null)`, `:48955`).
+    /// The ManageControls (`Main.cs:52034`, known gap c6618/c6620) and
+    /// Steam-join (`:50726`) Hint rows play 10 before their unported bodies;
+    /// the Main page's ResourcePacks row is NOT a Hint row — it plays 10
+    /// (`:48954`) and opens the real pack screen
+    /// (`OpenResourcePacksMenu(null)`, `:48955`).
     #[test]
     fn w4_g23_union_the_manage_controls_and_steam_hint_rows_play_ten() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         let mut m = menu(Page::Controls);
-        m.activate(2); // ManageControls (`:50686`)
+        m.activate(2); // ManageControls (`:52034`, known gap)
         assert!(m.hint.is_some());
         assert_eq!(m.take_cue(), Some("Menu_Open"));
         let mut m = menu(Page::Multiplayer);

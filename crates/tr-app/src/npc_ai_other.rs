@@ -191,15 +191,15 @@ fn intersects(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
     a.0 < b.0 + b.2 && a.0 + a.2 > b.0 && a.1 < b.1 + b.3 && a.1 + a.3 > b.1
 }
 
-/// `NPC.GetMeleeCollisionData` (`NPC.cs:94952-95007`): the attacker's
+/// `NPC.GetMeleeCollisionData` (`NPC.cs:96567-96752`): the attacker's
 /// melee rect differs for a handful of types. `npc_rect` starts as the
 /// full `Hitbox` and a special body strip only REPLACES it when the victim
-/// overlaps that strip (`:94996`, `:95005`, `:95020`, `:95073`, `:95089`),
+/// overlaps that strip (`:96613`, `:96622`, `:96637`, `:96690`, `:96706`),
 /// so a victim that only touches the attacker's normal body still collides
-/// (`:92438-92440`). Returns `None` when the rect is emptied (the 400).
-/// The per-row `damageMultiplier` (`:94967`, `:94981`, `:94999`, `:95008`,
-/// `:95023`, `:95076`, `:95092` - 1.25/1.35/1.75) and the 576/577
-/// `specialHitSetter = 2` override (`:95037`-`:95055`) ride the same read.
+/// (`:93717-93719`). Returns `None` when the rect is emptied (the 400).
+/// The per-row `damageMultiplier` (`:96582`, `:96596`, `:96614`, `:96623`,
+/// `:96638`, `:96691`, `:96707` - 1.25/1.35/1.75) and the 576/577
+/// `specialHitSetter = 2` override (`:96651-96675`) ride the same read.
 /// The chain's final `else` is the Deerclops (668): an unconditional
 /// 80 px height trim plus the frame-15 64x180 leg strip (`:96710-96751`).
 pub(crate) fn melee_rect(
@@ -208,7 +208,16 @@ pub(crate) fn melee_rect(
 ) -> Option<((f32, f32, f32, f32), f32, Option<i32>)> {
     let (w, h) = npc.size();
     let cs = npc.kind.cs_id() as i32;
-    let mut rect = (npc.x, npc.y, w, h);
+    // `Entity.Hitbox` (`Entity.cs:171-176`) and every `(int)` cast in
+    // `GetMeleeCollisionData` (`NPC.cs:96605-96745`) truncate to integer
+    // Rectangle coordinates; mirror that truncation on both sides.
+    let victim_hitbox = (
+        victim_hitbox.0 as i32 as f32,
+        victim_hitbox.1 as i32 as f32,
+        victim_hitbox.2 as i32 as f32,
+        victim_hitbox.3 as i32 as f32,
+    );
+    let mut rect = (npc.x as i32 as f32, npc.y as i32 as f32, w, h);
     let mut damage_multiplier = 1.0f32;
     let mut special_override: Option<i32> = None;
     if ((430..=436).contains(&cs) || cs == 591) && npc.ai[2] > 5.0 {
@@ -360,8 +369,8 @@ fn be_hurt_by_other_npc(
     let self_ty = npcs[idx].kind.cs_id() as i32;
     let num = if self_ty == 548 { 20 } else { 30 };
     let that_damage = contact_damage(&npcs[attacker]);
-    // SPEC-CORRECTION (`NPC.cs:92442`/`:92456`): the `damageMultiplier` the
-    // caller threads by ref into `GetMeleeCollisionData` (`:92439`) is NOT
+    // SPEC-CORRECTION (`NPC.cs:93721`/`:93735`): the `damageMultiplier` the
+    // caller threads by ref into `GetMeleeCollisionData` (`:93718`) is NOT
     // read on this lane - `BeHurtByOtherNPC(i, nPC)` takes only the attacker
     // and `Main.DamageVar(thatNPC.damage)` uses the raw damage. Keep parity.
     let mut num2 = tr_core::damage::damage_var(rng, that_damage as f32, 0.0);
@@ -374,12 +383,20 @@ fn be_hurt_by_other_npc(
     // two `num4 *= -1` flips below are cumulative.
     let mut dir = if that_cx > self_cx { -1 } else { 1 };
     let defense = npcs[idx].defense();
-    // `NPC.StrikeNPC_Inner` (`:81239-81249`) applies the defense line, then
-    // `takenDamageMultiplier`, then the min-1 clamp; `StrikeNPCNoInteraction`
-    // returns that post-multiplier amount (`:81563`), which `:92463` binds to
-    // `num5`. The strike arm below applies the same multiplier (`npc.rs:11998`).
+    // `NPC.StrikeNPC_Inner` (`:82222-82232`) applies the defense line, then
+    // the Red Hat Skeletron 0.7x, then the live `takenDamageMultiplier`
+    // (guarded `> 1f`), then the min-1 clamp; `StrikeNPCNoInteraction`
+    // returns that post-multiplier amount (`:82555`), which `:93742` binds to
+    // `num5`. The strike arm below applies the same chain (`npc.rs:14235-14242`).
     let dealt_base = tr_core::damage::strike_npc_damage(num2, defense, false);
-    let num5 = ((dealt_base as f32 * npcs[idx].kind.taken_damage_multiplier()) as i32).max(1);
+    let mut num5 = dealt_base;
+    if npcs[idx].red_hat_skeletron_adjustments_enabled() {
+        num5 = ((num5 as f32 * 0.7f32) as i32).max(1);
+    }
+    if npcs[idx].taken_damage_multiplier > 1.0 {
+        num5 = (num5 as f32 * npcs[idx].taken_damage_multiplier) as i32;
+    }
+    let num5 = num5.max(1);
     // `StrikeNPCNoInteraction(num2, 6, num4)` (`NPC.cs:93742`) — the pool
     // arm (carrier mirror, immortal/takenDamageMultiplier gates), no
     // interaction; the explicit `dir` is C#'s `num4` (`:93741`), and `expert`
@@ -387,9 +404,9 @@ fn be_hurt_by_other_npc(
     // (`NPC.cs:82410-82415`).
     Npc::strike_projectile_with_hit_direction(npcs, idx, dealt_base, 6.0, false, None, expert, dir, &mut *rng);
     npcs[idx].immune[255] = num;
-    // `:92465-92472` — the Dryad's ward reflects `num5 / 3` back. The integer
+    // `:93744-93751` — the Dryad's ward reflects `num5 / 3` back. The integer
     // division may be 0; the struck NPC's own `StrikeNPC` applies the min-1
-    // clamp (`:81239-81249`), so no explicit floor belongs on this line.
+    // clamp (`:82222-82232`), so no explicit floor belongs on this line.
     if npcs[idx].buffs.find_buff_index(165).is_some() {
         let back = num5 / 3;
         let that_def = npcs[attacker].defense();
@@ -399,7 +416,7 @@ fn be_hurt_by_other_npc(
         Npc::strike_projectile_with_hit_direction(npcs, attacker, back, 6.0, false, None, expert, dir, &mut *rng);
         npcs[attacker].immune[255] = num;
     }
-    // `:92473-92477` — a bee that hits something takes the victim's
+    // `:93752-93759` — a bee that hits something takes the victim's
     // contact damage back; `num4 *= -1` floors again (`NPC.cs:93756-93757`),
     // so alone it is `-orig` and after the Dryad's ward (which already
     // flipped once) the double flip restores `orig`.
@@ -413,7 +430,7 @@ fn be_hurt_by_other_npc(
     }
 }
 
-/// `NPC.GetHurtByOtherNPCs(acceptableNPCIDs)` (`NPC.cs:92416-92447`).
+/// `NPC.GetHurtByOtherNPCs(acceptableNPCIDs)` (`NPC.cs:93695-93726`).
 fn get_hurt_by_other_npcs(
     npcs: &mut [Npc],
     idx: usize,
@@ -423,7 +440,7 @@ fn get_hurt_by_other_npcs(
 ) {
     let self_ty = npcs[idx].kind.cs_id() as i32;
     let style = npcs[idx].kind.ai_style();
-    // `:92418` — the early return.
+    // `:93697` — the early return.
     if npcs[idx].dont_take_damage
         || npcs[idx].dont_take_damage_from_hostiles
         || npcs[idx].immortal
@@ -431,12 +448,14 @@ fn get_hurt_by_other_npcs(
     {
         return;
     }
-    // `:92424-92427` — the per-source immunity.
+    // `:93703-93706` — the per-source immunity.
     if npcs[idx].immune[255] != 0 {
         return;
     }
     let (sw, sh) = npcs[idx].size();
-    let hitbox = (npcs[idx].x, npcs[idx].y, sw, sh);
+    // `Rectangle hitbox = Hitbox;` (`NPC.cs:93707`) — Entity.Hitbox is the
+    // integer-truncated rectangle (`Entity.cs:171-176`).
+    let hitbox = (npcs[idx].x as i32 as f32, npcs[idx].y as i32 as f32, sw, sh);
     let mut hit: Option<usize> = None;
     for j in 0..npcs.len() {
         if j == idx {
@@ -444,7 +463,7 @@ fn get_hurt_by_other_npcs(
         }
         let that_ty = npcs[j].kind.cs_id() as i32;
         if accept(that_ty)
-            // `nPC.active` (`NPC.cs:92436`): live AND not on the despawn
+            // `nPC.active` (`NPC.cs:93715`): live AND not on the despawn
             // path (an expired timer slot is `active = false` in the C# but
             // still sits in the port list until the retain).
             && npcs[j].hp > 0

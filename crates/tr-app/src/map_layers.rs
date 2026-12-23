@@ -1020,6 +1020,65 @@ pub(crate) fn map_layers_draw(
     (text, pylon_click, pylon_hovered)
 }
 
+/// `TeleportPylonsMapLayer`'s fullscreen marker hit WITHOUT drawing — the
+/// same hover math as the `map_layers_draw` pylon arm (`:73-92` over
+/// `MapOverlayDrawContext.DrawClamped`: `scaleIfNotSelected` 1,
+/// `scaleIfOffscreen` 0.5, `screenBorderRegion` 10). Returns the LAST hovered
+/// revealed marker's click (the draw loop overwrites `num2` per marker).
+/// `handle_fullmap_close` probes it first: in `DrawMap` `MapIcons.Draw`
+/// (`Main.cs:57528`) runs before the close button (`:57556`) and consumes
+/// the press (`Main.mouseLeftRelease = false`, `TeleportPylonsMapLayer.cs:96`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fullscreen_pylon_click_at(
+    lookups: &assets::Lookups,
+    world: &World,
+    map: &WorldMap,
+    pylons: &[PylonInfo],
+    screen: Vec2,
+    mouse: Vec2,
+    map_offset: [f32; 2],
+    map_scale: f32,
+    draw_scale: f32,
+    team_based_spawns: bool,
+) -> Option<PylonClick> {
+    let tex = lookups.extra_182?;
+    lookups.hud_uv(Some(&tex))?;
+    // `SpriteFrame(11, 1, col, 0) { PaddingY = 0 }` (`:73-79`).
+    let cell_w = (tex.width / 11 - 2) as f32;
+    let cell_h = tex.height as f32;
+    let screen_arr = [screen.x, screen.y];
+    let mx = mouse.x as i32;
+    let my = mouse.y as i32;
+    let origin = [cell_w * ALIGN_CENTER[0], cell_h * ALIGN_CENTER[1]];
+    let num = draw_scale; // `drawScale * scaleIfNotSelected` (1.0)
+    let mut click: Option<PylonClick> = None;
+    for p in pylons {
+        if team_based_spawns && !map.tile_revealed(world, p.x as i32, p.y as i32) {
+            continue;
+        }
+        let pos = overlay_screen_pos(
+            [p.x as f32 + 1.5, p.y as f32 + 2.0],
+            [0.0, 0.0],
+            map_offset,
+            map_scale,
+        );
+        let rx = (pos[0] - origin[0] * num) as i32;
+        let ry = (pos[1] - origin[1] * num) as i32;
+        let rw = (cell_w * num) as i32;
+        let rh = (cell_h * num) as i32;
+        let (rx, ry, _draw_pos, on_screen) =
+            clamp_draw_region(rx, ry, rw, rh, pos, 10, screen_arr);
+        if rect_contains_int(mx, my, rx, ry, rw, rh) {
+            click = Some(if on_screen {
+                PylonClick::Teleport(*p)
+            } else {
+                PylonClick::PanTo(*p)
+            });
+        }
+    }
+    click
+}
+
 /// `Main.MapIcons`' accessor over the world map's ping pool — the C# holds
 /// the pool on the static `Main.Pings`; the port keeps it beside the map
 /// tiles it draws over.

@@ -1753,6 +1753,10 @@ impl App {
                                 .as_ref()
                                 .is_some_and(|p| p.can_see_invisible_blocks),
                         );
+                    // Mirror the live `Main.ShouldShowInvisibleBlocksAndWalls()`
+                    // for the edit-time reframes (`Framing.cs:344`,
+                    // `WorldGen.cs:86351`); tr-core has no app state.
+                    tr_core::framing::set_show_invisible_blocks_and_walls(show_invisible);
                     // `Main.ForcedMinimumZoom` (`Main.cs:61989-61994`) splits
                     // the two view matrices (S1-B-5). Hoisted above the light
                     // params because the light pass reads the PREVIOUS
@@ -2103,13 +2107,6 @@ impl App {
                             }
                             _ => {}
                         }
-                        // W4-g8 lane 1 batch 1 — the AI machine's per-tick
-                        // light (the jelly's shield-scaled glow, the ghost
-                        // family's 122/169 glows): the machine wrote it on
-                        // `ai_light`; feed it here (the npc_lights precedent).
-                        if let Some((x, y, rgb)) = n.ai_light {
-                            self.entity_lights.add(x, y, rgb);
-                        }
                         // W4-d31 style83 wiring — the cultist tablet's
                         // constant light (`NPC.cs:37320-37323`:
                         // `AddLight(Center, 0.8, 0.75, 0.55)`). Keyed on the
@@ -2174,6 +2171,14 @@ impl App {
                             .get(*selected)
                             .filter(|s| s.count > 0)
                             .map_or(0, |s| s.kind);
+                        // c1572 — the held slot's rolled prefix: the Chillet
+                        // swing light's `GetAdjustedItemScale(sItem)` reads
+                        // the prefixed `item.scale` (`Item.cs:577`,
+                        // `Player.cs:45504`/`:45600-45602`).
+                        let held_prefix = inventory
+                            .get(*selected)
+                            .filter(|s| s.count > 0)
+                            .map_or(0, |s| s.prefix);
                         // The rest anchor's `heldItemFrame.Width` — the
                         // same icon width the draw layer reads
                         // (`render/entities.rs::held_item_quad`).
@@ -2198,13 +2203,16 @@ impl App {
                         // Kazzymodus wing and the phase-blade held light. Same
                         // ONE `EntityLights` pair, no RNG (every rand-bearing
                         // dust branch skipped wholesale). The held frame's
-                        // height rides the swing lights' hitbox.
+                        // height rides the swing lights' hitbox; the held
+                        // slot's prefix feeds the Chillet swing light's
+                        // prefixed item scale (c1572).
                         let held_frame_h = lookups
                             .item_icon(held_kind)
                             .map_or(0.0, |(_, _, h)| h);
-                        for (x, y, rgb) in crate::player_lights_b::player_lights_b(
+                        for (x, y, rgb) in crate::player_lights_b::player_lights_b_prefixed(
                             p,
                             held_kind,
+                            held_prefix,
                             held_frame_w,
                             held_frame_h,
                         ) {
@@ -4033,6 +4041,8 @@ impl App {
                             None,
                             192,
                             &self.temporary_animations,
+                            // The live path's perspective player is `player`.
+                            None,
                         );
                         world.frame_rng = orb_rand;
                         *world_key = Some(key);
@@ -6403,15 +6413,16 @@ impl App {
                         // `UIVirtualKeyboard.cs:176`). W4-f22.
                         if matches!(front, crate::app::flow::FrontScreen::Keyboard(s) if s.tail == crate::app::flow::KeyboardTail::SignEdit) {
                             let sign_open = player.as_ref().is_some_and(|p| p.sign >= 0);
+                            let sign_ctx = ui::npc_chat::InteractionCtx {
+                                sign_open,
+                                edit_sign: true,
+                                ..Default::default()
+                            };
                             ui::npc_chat::draw_panel(
                                 renderer,
                                 lookups,
                                 ui_screen,
                                 &self.npc_chat_text,
-                                // A sign edit has no Happiness / Dryad-Joja
-                                // rows: the union's single `draw_panel` takes
-                                // every lane's gates, both off here.
-                                false,
                                 ui::UiPulse {
                                     text: self.mouse_text_color as f32 / 255.0,
                                     cursor_scale: 1.0,
@@ -6438,12 +6449,9 @@ impl App {
                                     ..ui::UiPulse::default()
                                 },
                                 ui_mouse,
-                                sign_open,
-                                true,
                                 &mut self.sign_text_blinker,
-                                false,
-                                // A sign edit has no Pet row either.
-                                false,
+                                &sign_ctx,
+                                "",
                             );
                         }
                         // `ChestUI.DrawName` (`ChestUI.cs:102-180`): the
@@ -6549,6 +6557,30 @@ impl App {
                                 0.8,
                                 [1.0, 0.8, 0.45, 1.0],
                                 hint,
+                            );
+                        }
+                        // `Main.DrawMenu`'s cursor tail (`Main.cs:53273`): the
+                        // game's own cursor draws on every front screen (the
+                        // focused window hides the OS pointer on all of them,
+                        // `FocusHelper.cs:153-163`). WorldLoad's latched gamepad
+                        // link cursor draws itself in `flow.rs`; everywhere else
+                        // the standard cursor follows the mouse.
+                        if !crate::app::front_draws_own_cursor(
+                            Some(&*front),
+                            self.worldgen_debug_open,
+                        ) {
+                            ui::cursor::draw_thick_cursor(
+                                renderer,
+                                lookups,
+                                &self.cursor,
+                                ui_mouse,
+                                ui::has_rainbow_cursor(
+                                    player.as_ref(),
+                                    &self.equip,
+                                    &hide_visible_accessory,
+                                ),
+                                anim_time % 3600.0,
+                                settings.mouse_border_color,
                             );
                         }
                     }
@@ -7831,12 +7863,16 @@ impl App {
                             // K10-29: `Main.LocalPlayer.hasRainbowCursor` (item
                             // 5075 equipped) recolours the cursor with
                             // `hslToRgb(GlobalTimeWrappedHourly*0.25 % 1, 1, 0.5)`.
-                            let rainbow_cursor = self
-                                .equip
-                                .armor
-                                .iter()
-                                .chain(self.equip.misc_equips.iter())
-                                .any(|s| s.kind == 5075 && s.count > 0);
+                            // `UpdateVisibleAccessories` (`Player.cs:37092-37144`):
+                            // slots 3..9 need `!hideVisibleAccessory[i]` + the
+                            // unlock/usable gate, slots 13..19 always, each
+                            // through `GetEffectiveArmor`; misc_equips never
+                            // counts. c1761-c1764: the shared helper models it.
+                            let rainbow_cursor = ui::has_rainbow_cursor(
+                                player.as_ref(),
+                                &self.equip,
+                                &hide_visible_accessory,
+                            );
                             // `IngameFancyUI.cs:227` / `Main.cs:63843` draw the
                             // non-smart `DrawCursor(DrawThickCursor())`, so the
                             // fancy-UI tail keeps the plain Cursor_0 arm.
@@ -8114,45 +8150,107 @@ impl App {
                                         pin_hover = Some(rp.name.clone());
                                     }
                                 }
-                                // `:55977-55983`: the death markers — the
-                                // local player's (the peers carry no
-                                // lastDeath sync).
+                                // `Main.cs:57508-57514`: the 255-slot death
+                                // marker loop — every visible player
+                                // (`DrawPlayerMapIcon_CanBeSeen`) with
+                                // `showLastDeath` draws its marker; the LAST
+                                // hovered slot (`num19`) supplies the
+                                // `Game.PlayerDeathTime` text (`:57515-57518`).
+                                // The port merges the local slot (`local_id`)
+                                // with the peers sorted by slot id (c1771/
+                                // c1772).
                                 let mut death_hover: Option<String> = None;
                                 let mut death_hovered = false;
-                                if let Some(p) = player.as_ref() {
-                                    if p.show_last_death {
-                                        if let Some(d) = p.last_death_position {
-                                            let dp = crate::map_player_icons::death_marker_pos(
-                                                [d.0, d.1],
-                                                [0.0, 0.0],
-                                                fs_origin,
-                                                map.scale,
-                                                [10.0 * map.scale, 10.0 * map.scale],
-                                            );
-                                            if crate::map_player_icons::draw_death_marker(
-                                                renderer, lookups, dp, num77, 1.0, self.mouse_pos,
-                                                // `DrawPlayerDeathMarker`
-                                                // (`:56455-56462`): NO -4
-                                                // shift (W4-f29 F5).
-                                                false,
-                                            ) {
-                                                death_hovered = true;
-                                                if let Some(t) = p.last_death_time {
-                                                    death_hover = Some(
-                                                        crate::map_player_icons::death_hover_text(
-                                                            &self.player_name, t,
-                                                        ),
-                                                    );
-                                                }
-                                            }
-                                        }
+                                let fs_local_slot = self.local_id;
+                                let mut fs_death_slots: Vec<(u32, bool)> =
+                                    Vec::with_capacity(remote_players.len() + 1);
+                                if player.is_some() {
+                                    fs_death_slots.push((fs_local_slot, true));
+                                }
+                                for &id in remote_players.keys() {
+                                    if id != fs_local_slot || player.is_none() {
+                                        fs_death_slots.push((id, false));
                                     }
                                 }
-                                // `Main.cs:55996`: `Main.MapIcons.Draw(...)`
+                                fs_death_slots.sort_unstable_by_key(|&(slot, _)| slot);
+                                for (slot, is_local) in fs_death_slots {
+                                    let (show, death_pos, name, death_time) = if is_local {
+                                        let Some(p) = player.as_ref() else {
+                                            continue;
+                                        };
+                                        (
+                                            p.show_last_death,
+                                            p.last_death_position,
+                                            self.player_name.clone(),
+                                            p.last_death_time,
+                                        )
+                                    } else {
+                                        let Some(rp) = remote_players.get(&slot) else {
+                                            continue;
+                                        };
+                                        if !crate::map_player_icons::player_map_icon_can_be_seen(
+                                            false, rp.hostile, rp.team, local_hostile, local_team,
+                                        ) {
+                                            continue;
+                                        }
+                                        (
+                                            rp.show_last_death,
+                                            rp.last_death_position,
+                                            rp.name.clone(),
+                                            rp.last_death_time,
+                                        )
+                                    };
+                                    if !show {
+                                        continue;
+                                    }
+                                    let Some(d) = death_pos else {
+                                        continue;
+                                    };
+                                    let dp = crate::map_player_icons::death_marker_pos(
+                                        [d.0, d.1],
+                                        [0.0, 0.0],
+                                        fs_origin,
+                                        map.scale,
+                                        [10.0 * map.scale, 10.0 * map.scale],
+                                    );
+                                    if crate::map_player_icons::draw_death_marker(
+                                        renderer, lookups, dp, num77, 1.0, self.mouse_pos,
+                                        // `DrawPlayerDeathMarker` (`:56455-56462`):
+                                        // NO -4 shift (W4-f29 F5).
+                                        false,
+                                    ) {
+                                        death_hovered = true;
+                                        death_hover = death_time.map(|t| {
+                                            crate::map_player_icons::death_hover_text(&name, t)
+                                        });
+                                    }
+                                }
+                                // `Main.cs:57520-57527`: no death marker hovered
+                                // and a revenge marker is under the cursor →
+                                // `revengeMarker.UseMouseOver(spriteBatch, ref
+                                // text, num79)` runs BEFORE `MapIcons.Draw`
+                                // (`:57528`): it clears the shared mouse text
+                                // (`CoinLossRevengeSystem.cs:294`) and draws the
+                                // coin row, which the icon layers then paint
+                                // over.
+                                if !death_hovered {
+                                    if let Some(i) = revenge_hover {
+                                        crate::map_player_icons::draw_revenge_mouse_over(
+                                            renderer,
+                                            lookups,
+                                            self.revenge_markers[i].coins_value,
+                                            self.mouse_pos,
+                                            num77,
+                                            num77.max(1e-6),
+                                        );
+                                    }
+                                }
+                                // `Main.cs:57528`: `Main.MapIcons.Draw(...)`
                                 // runs LAST in the fullscreen branch — after
-                                // the player pins and the death markers, over
-                                // their heads. The layer walk in registration
-                                // order; the hover text is collected.
+                                // the player pins, the death markers and the
+                                // revenge row, over their heads. The layer walk
+                                // in registration order; the hover text is
+                                // collected (and wins on overlap, `:57578-57580`).
                                 let (hover, click, pylon_hovered) =
                                     crate::map_layers::map_layers_draw(
                                         renderer,
@@ -8190,51 +8288,35 @@ impl App {
                                 if pylon_hovered {
                                     map.cancel_wormhole = true;
                                 }
-                                // The hover precedence is the C#'s write
-                                // order: the tile name (`:55784-55913`),
-                                // the revenge/misc (`:55922-55923`), the NPC
-                                // heads (`:55926`), the player names
-                                // (`:55959`), the icon layers (`:55996`),
-                                // then the death duration (`:55984-55986`,
-                                // num19 wins over the revenge UseMouseOver).
-                                // `CoinLossRevengeSystem.cs:294`: `UseMouseOver`
-                                // clears the shared `mouseTextString`
-                                // (`mouseTextString = ""`) before the coin row,
-                                // so a hovered revenge marker (with no death
-                                // marker, `Main.cs:57515-57524`) drops the
-                                // tile/pin/head/misc hovers collected earlier;
-                                // only `MapIcons.Draw`'s own write (`hover`,
-                                // `:57528`) survives.
-                                let fs_text = if !death_hovered && revenge_hover.is_some() {
-                                    hover
+                                // `Main.cs:57452-57528`: the hover text is the
+                                // C#'s `ref text` write order — the tile name
+                                // (`:57441`), the revenge/misc icons
+                                // (`:57452-57453`), the NPC heads (`:57456`),
+                                // the player names (`:57490`), then the death
+                                // duration (`:57515-57518`) or, when no death
+                                // marker hovers, `revengeMarker.UseMouseOver`
+                                // (`:57524`, which clears `mouseTextString =
+                                // ""` — `CoinLossRevengeSystem.cs:294`) — and
+                                // FINALLY `MapIcons.Draw` (`:57528`), whose
+                                // hovered layer overwrites whatever text was
+                                // written before. So the layer hover `hover`
+                                // beats the death text, and a revenge hover
+                                // clears the tile/pin/head/misc text first.
+                                let base_text = pin_hover.or(head_hover).or(misc_hover).or(tile_hover);
+                                let after_death = if death_hovered {
+                                    death_hover.or(base_text)
+                                } else if revenge_hover.is_some() {
+                                    None
                                 } else {
-                                    death_hover
-                                        .or(hover)
-                                        .or(pin_hover)
-                                        .or(head_hover)
-                                        .or(misc_hover)
-                                        .or(tile_hover)
+                                    base_text
                                 };
+                                let fs_text = hover.or(after_death);
                                 // `Main.cs:55931-55954`: the local player's head
                                 // is drawn once by the 255-player loop above (the
                                 // `:5515-5535` block); the former second copy here
                                 // was a merge artifact (audit #187 F1) — it
                                 // bypassed the `dead` gate and painted a white
                                 // border over the team border.
-                                // `:55988-55995`: no death hover → the
-                                // revenge marker's UseMouseOver money row.
-                                if !death_hovered {
-                                    if let Some(i) = revenge_hover {
-                                        crate::map_player_icons::draw_revenge_mouse_over(
-                                            renderer,
-                                            lookups,
-                                            self.revenge_markers[i].coins_value,
-                                            self.mouse_pos,
-                                            num77,
-                                            num77.max(1e-6),
-                                        );
-                                    }
-                                }
                                 // `Main.cs:56014-56036`: the close button draws
                                 // AFTER the hover text (`:56046-56049`'s
                                 // `MouseText` rides the batch the icon calls
@@ -8909,10 +8991,15 @@ impl App {
         // `ApplyEquipFunctional` on the equipped accessory, not the cursor
         // item (`Player.cs:14954-14958`).
         let reach = self.player.as_ref().map_or((5, 3), |p| {
-            let range_acc = p.equipped[3..10]
-                .iter()
-                .any(|k| matches!(k, 2215 | 3061 | 5126));
-            let toolbox = p.equipped[3..10].contains(&1923);
+            // `Player.cs:13029-13035`: the accessory loop only runs
+            // `ApplyEquipFunctional` on `IsItemSlotUnlockedAndUsable` slots
+            // (slot 8 needs the Demon Heart + expert, slot 9 master).
+            let range_acc = (3..10).any(|i| {
+                p.is_item_slot_unlocked_and_usable(i)
+                    && matches!(p.equipped[i], 2215 | 3061 | 5126)
+            });
+            let toolbox = (3..10)
+                .any(|i| p.is_item_slot_unlocked_and_usable(i) && p.equipped[i] == 1923);
             craft::tile_reach(
                 range_acc,
                 toolbox,
@@ -8927,10 +9014,11 @@ impl App {
             .map(|p| {
                 (
                     craft::scan_adjacent(&self.world, p, reach),
-                    craft::chests_in_range(
+                    craft::chests_in_range_with_projectiles(
                         &self.world,
                         p,
                         &self.world_chests,
+                        self.projectiles.slots(),
                         self.settings.craft_from_nearby_chests,
                         crate::chest::use_void_bag(self),
                     ),
@@ -10347,8 +10435,10 @@ mod audit3_f196_tests {
     #[test]
     fn p00059_fullmap_tail_scales_and_clears_hover_text() {
         let src = include_str!("draw.rs");
-        let clear = ["let fs_text = if !death_hovered && ", "revenge_hover.is_some() {"].concat();
-        assert!(src.contains(clear.as_str()), "revenge UseMouseOver clears the hover text");
+        let clear = "} else if revenge_hover.is_some() {";
+        assert!(src.contains(clear), "revenge UseMouseOver clears the hover text");
+        let layer_wins = ["let fs_text = hover.or(", "after_death);"].concat();
+        assert!(src.contains(layer_wins.as_str()), "icon-layer hover beats the death text");
         let fps = ["let show_fps = self.show_frame_rate || ", "self.draw_diag > 0;"].concat();
         assert!(src.contains(fps.as_str()), "the map tail draws DrawFPS");
         let chat = ["ui::draw_chat", "("].concat();

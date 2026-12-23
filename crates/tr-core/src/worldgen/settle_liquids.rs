@@ -240,6 +240,289 @@ pub(crate) fn do_extra_liquid_add_liquid(
     }
 }
 
+/// `SecretSeed.DoExtraLiquidAddBubbleBlocks` (`WorldGen.cs:1639-1800`): the
+/// `extraLiquid` seed's pre-logs arm, called from the
+/// `FallenLogsAndWaterFeatures` pass head (`:18646-18650`, before the
+/// `!noSurface` gate) when `extraLiquid && !roundLandmasses`. `skyblockWorldGen`
+/// returns before anything happens (`:1643-1646`).
+///
+/// Order: save `tileSolid[225]`, force it solid, `Liquid.QuickWater(-2)`; on
+/// remix, the drain retry loop zeroes the `[w*0.38, w*0.62+15) x [h-200,
+/// h-125)` box, re-runs `QuickWater(-2)` and repeats until the box around the
+/// centre column's first solid row is dry (`:1650-1690`); restore
+/// `tileSolid[225]` (`:1691`). Then `maxTilesX * 20` rolls of the bubble
+/// square: the `[100, w-100) x [100, h-100)` centre, the spawn-area-sized
+/// radius (`Next(10, 31)` or `Next(20, 31)` on teamBasedSpawns), the
+/// shimmer/dual-dungeon skips, the half-way radius halving, the
+/// `IsTileNearby(379, r + 15)` veto, the border/interior scan (the `num15`
+/// mass and `num16` rim count, the border active-kind + wall 86/62 veto), the
+/// border fill (`PlaceTile(379)` on inactive rim cells, slope/halfBrick
+/// clear, liquid 0, fullbright), and the `ExtraLiquidBubbleSquare` landmass
+/// entry (`:1692-1789`). Finally every solid cell inside the 15-tile margin
+/// loses its liquid (`:1790-1799`).
+pub(crate) fn do_extra_liquid_add_bubble_blocks(
+    world: &mut World,
+    gv: &mut GenVars,
+    rng: &mut Rng,
+) {
+    use crate::seeds::{MicroSeedFlags, SeedFlags};
+    use crate::tile::{FLAG_ACTIVE, FLAG_FULLBRIGHT, FLAG_HALF_BRICK};
+
+    if world.seeds.contains(SeedFlags::SKYBLOCK) {
+        return;
+    }
+    let remix = world.seeds.contains(SeedFlags::REMIX);
+    let (width, height) = (world.width, world.height);
+    // `:1647-1649` — save tileSolid[225], force it solid for the QuickWater.
+    let hive_was_solid = world.tile_solid_225;
+    world.tile_solid_225 = true;
+    let mut sys = LiquidSystem::new(world);
+    sys.set_gen_settle_context(gv.water_line, gv.lava_line, remix);
+    sys.set_gen_shimmer_position(gv.shimmer_position);
+    sys.set_gen_dungeon_context(Some(dungeon_context(world, gv)));
+    // `Liquid.QuickWater(-2)` (`Liquid.cs:104-148`) + its
+    // `LiquidInteractionsCleanup` tail (`:144-147`): `generatingWorld` is up
+    // and the skyblock early-out returned above.
+    sys.quick_water(world, &mut rng.0, -1, -1);
+    liquid_interactions_cleanup(world);
+    if remix {
+        // `:1650-1690` — the remix drain retry.
+        let n1 = (width as f64 * 0.38) as i32;
+        let n2 = (width as f64 * 0.62) as i32;
+        let n3 = height - 135;
+        let mut flag2 = true;
+        while flag2 {
+            for i in n1..n2 + 15 {
+                for j in (height - 200)..(n3 + 10) {
+                    if let Some(t) = world.tile_mut(i, j) {
+                        t.liquid = 0;
+                    }
+                }
+            }
+            sys.quick_water(world, &mut rng.0, -1, -1);
+            liquid_interactions_cleanup(world);
+            flag2 = false;
+            // `:1667-1688` — the first solid row under the centre column,
+            // then the `+/-40 x +/-10` liquid probe below it.
+            let n4 = width / 2;
+            let mut n5 = height - 10;
+            while solid_tile_bubble(world, n4, n5) {
+                n5 -= 1;
+            }
+            let n6 = n5 + 1;
+            'drain: for k in (n4 - 40)..=(n4 + 40) {
+                for l in (n6 - 10)..=(n6 + 10) {
+                    if world.tile(k, l).is_some_and(|t| t.liquid > 0) {
+                        flag2 = true;
+                        break 'drain;
+                    }
+                }
+            }
+        }
+    }
+    // `:1691` — `Main.tileSolid[225] = flag`.
+    world.tile_solid_225 = hive_was_solid;
+    let num7 = width * 20;
+    let num8 = 10;
+    let num9 = 30;
+    let mut min_value = num8;
+    let mut num10 = num9;
+    let num11 = 15;
+    if world
+        .micro_seeds
+        .contains(MicroSeedFlags::TEAM_BASED_SPAWNS)
+    {
+        min_value = 20;
+        num10 = 30;
+    }
+    let dual = world.micro_seeds.contains(MicroSeedFlags::DUAL_DUNGEONS);
+    let dual_sets = if dual {
+        super::not_the_bees::dual_dungeon_tile_sets(gv)
+    } else {
+        None
+    };
+    let remix_low = gv.layers().rock_low as i32;
+    let remix_high = height - 350;
+    let world_surface = world.world_surface;
+    let spawn_randomized = gv.world_spawn_has_been_randomized;
+    let underworld_layer = height - 200;
+    let (shimmer_x, shimmer_y) = gv.shimmer_position.unwrap_or((0, 0));
+    for m in 0..num7 {
+        let mut flag3 = false;
+        let num12 = rng.range(100, width - 100);
+        let num13 = rng.range(100, height - 100);
+        let mut num14 = if is_considered_the_spawn_area(
+            remix,
+            spawn_randomized,
+            world_surface,
+            remix_low,
+            remix_high,
+            underworld_layer,
+            num13,
+        ) {
+            rng.range(min_value, num10 + 1)
+        } else {
+            rng.range(num8, num9 + 1)
+        };
+        // `:1710` — the shimmer circle (`Vector2D.Distance`) and the
+        // dual-dungeon skip (`SkipOnDualDungeons`).
+        let dx = (num12 - shimmer_x) as f64;
+        let dy = (num13 - shimmer_y) as f64;
+        if (dx * dx + dy * dy).sqrt() < 100.0
+            || super::not_the_bees::skip_on_dual_dungeons(
+                world,
+                gv,
+                num12,
+                num13,
+                dual,
+                dual_sets.as_ref(),
+            )
+        {
+            continue;
+        }
+        // `:1714-1717` — the second half of the attempts halves the radius.
+        if m > num7 / 2 {
+            num14 /= 2;
+        }
+        // `:1718-1721` — `IsTileNearby(379, num14 + 15)`.
+        if super::traps::is_tile_nearby(world, num12, num13, 379, num14 + num11) {
+            continue;
+        }
+        // `:1722-1760` — the border/interior solidity scan.
+        let mut num15: f32 = 0.0;
+        let mut num16 = 0;
+        'scan: for n in (num12 - num14)..=(num12 + num14) {
+            for num17 in (num13 - num14)..=(num13 + num14) {
+                let border = n == num12 - num14
+                    || n == num12 + num14
+                    || num17 == num13 - num14
+                    || num17 == num13 + num14;
+                let tile = world.tile(n, num17).copied().unwrap_or_default();
+                let solid = solid_tile_bubble(world, n, num17);
+                if border {
+                    if solid {
+                        num16 += 1;
+                    }
+                    if tile.active()
+                        && (!solid
+                            || matches!(tile.kind, 10 | 192 | 384 | 189 | 196 | 460 | 48 | 232)
+                            || crate::tiledata::SET_BOULDERS.has(tile.kind))
+                    {
+                        flag3 = true;
+                    }
+                }
+                if solid {
+                    num15 += 0.334;
+                } else if tile.liquid > 0 {
+                    num15 += 1.0;
+                }
+                if tile.wall == 86 || tile.wall == 62 {
+                    flag3 = true;
+                }
+                if flag3 {
+                    break 'scan;
+                }
+            }
+        }
+        // `:1761` — the veto + the mass/rim gates (integer division then the
+        // mass threshold cast to float, as in the C#).
+        let diag = num14 * 2 + 1;
+        if flag3 || num15 < (diag * diag / 2) as f32 || num16 < diag / 3 {
+            continue;
+        }
+        // `:1765-1781` — the border fill + the box's liquid/fullbright sweep.
+        for num18 in (num12 - num14)..=(num12 + num14) {
+            for num19 in (num13 - num14)..=(num13 + num14) {
+                let border = num18 == num12 - num14
+                    || num18 == num12 + num14
+                    || num19 == num13 - num14
+                    || num19 == num13 + num14;
+                if let Some(t) = world.tile_mut(num18, num19) {
+                    if border {
+                        if !t.active() {
+                            // `PlaceTile(num18, num19, 379)` (`:1773`): the
+                            // generic place arm on an empty cell sets active +
+                            // type 379.
+                            t.flags |= FLAG_ACTIVE;
+                            t.kind = 379;
+                        }
+                        t.set_slope(0);
+                        t.flags &= !FLAG_HALF_BRICK;
+                    }
+                    t.liquid = 0;
+                    t.flags |= FLAG_FULLBRIGHT;
+                }
+            }
+        }
+        // `:1782-1788` — the landmass ledger entry.
+        gv.landmass_data.push(super::skyblock::LandmassData {
+            data_type: super::skyblock::LandmassDataType::ExtraLiquidBubbleSquare,
+            position: (num12 as f32, num13 as f32),
+            radius_or_half_size: num14,
+            style: 0,
+            extra_data: 0,
+        });
+    }
+    // `:1790-1799` — every solid cell inside the 15-tile margin loses liquid.
+    for num20 in num11..(width - num11) {
+        for num21 in num11..(height - num11) {
+            if solid_tile_bubble(world, num20, num21) {
+                if let Some(t) = world.tile_mut(num20, num21) {
+                    t.liquid = 0;
+                }
+            }
+        }
+    }
+}
+
+/// `WorldGen.IsConsideredTheSpawnArea` (`WorldGen.cs:1802-1821`): the remix
+/// band `(remixSurfaceLayerLow, remixSurfaceLayerHigh)`; otherwise the
+/// `worldSpawnHasBeenRandomized || !isThereAWorldSurface` arm
+/// `(worldSurface, UnderworldLayer)`, else `y < worldSurface`.
+fn is_considered_the_spawn_area(
+    remix: bool,
+    spawn_randomized: bool,
+    world_surface: f64,
+    remix_low: i32,
+    remix_high: i32,
+    underworld_layer: i32,
+    y: i32,
+) -> bool {
+    if remix {
+        return y > remix_low && y < remix_high;
+    }
+    // `Main.isThereAWorldSurface` = `worldSurface > 50.0` (`Main.cs:2998`).
+    if spawn_randomized || world_surface <= 50.0 {
+        return (y as f64) > world_surface && y < underworld_layer;
+    }
+    (y as f64) < world_surface
+}
+
+/// `Main.tileSolid[type]` with the live Hive 225 / RollingCactus 484 slots
+/// (`World::tile_solid_225` / `World::tile_solid_484`).
+fn bubble_kind_solid(world: &World, kind: u16) -> bool {
+    match kind {
+        225 => world.tile_solid_225,
+        484 => world.tile_solid_484,
+        _ => crate::tiledata::TILE_SOLID.has(kind),
+    }
+}
+
+/// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70872-70893`) reading the live
+/// `Main.tileSolid[225]/[484]` slots; an out-of-world read falls through the
+/// C# catch to false.
+fn solid_tile_bubble(world: &World, x: i32, y: i32) -> bool {
+    let Some(t) = world.tile(x, y) else {
+        return false;
+    };
+    t.active()
+        && bubble_kind_solid(world, t.kind)
+        && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
+        && !t.half_brick()
+        && t.slope() == 0
+        && !t.inactive()
+}
+
 /// `DungeonUtils.IsConsideredAnyDungeonWall(wall, allDungeons: true)`
 /// (`GameContent/Generation/Dungeon/DungeonUtils.cs:1870-1892`): the base
 /// `Main.wallDungeon` set plus the dual-dungeon styles' wall extensions.

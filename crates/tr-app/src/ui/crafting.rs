@@ -809,22 +809,47 @@ fn recipe_matches_search(
     recipe_matches_search_ctx(recipe, needle_lower, &search_player_ctx(player))
 }
 
+/// Simple per-character invariant upper fold equivalent to .NET
+/// `StringComparison.OrdinalIgnoreCase` (each char folded once, never
+/// expanded): `U+0131` dotless i → `I`, `U+017F` long s → `S`; a char whose
+/// full upper mapping is multi-char (`ß` → `SS`) keeps its own simple char,
+/// and `İ` (U+0130) stays `İ` so it never matches `i` (c22303/c22304).
+fn ordinal_ignore_case_fold(c: char) -> char {
+    match c {
+        '\u{0131}' => 'I', // dotless i, `ToUpperInvariant` → I
+        '\u{017F}' => 'S', // long s
+        _ => {
+            let mut up = c.to_uppercase();
+            match (up.next(), up.next()) {
+                (Some(u), None) => u,
+                _ => c,
+            }
+        }
+    }
+}
+
 /// `string.IndexOf(needle, StringComparison.OrdinalIgnoreCase) != -1`
-/// (`ItemFilters.cs:42`) as a substring test. The query is already folded once
-/// by [`search_shown_with`]; ASCII lines compare byte-wise, so the per-line
-/// `to_lowercase()` allocation the old path made is gone. Non-ASCII lines keep
-/// the previous `to_lowercase` fallback (same behaviour as before).
-fn contains_ignore_case(haystack: &str, needle_lower: &str) -> bool {
-    if haystack.is_ascii() && needle_lower.is_ascii() {
-        if needle_lower.is_empty() {
+/// (`ItemFilters.cs:42`) as a substring test. The needle is already folded
+/// once by [`search_shown_with`] with [`ordinal_ignore_case_fold`]; ASCII
+/// lines compare byte-wise, non-ASCII lines fold per char with the same
+/// simple 1:1 map (no `to_lowercase` expansion, so `İ` does not match `i`
+/// and `ſ`/`ς` match `s`/`Σ` like .NET OrdinalIgnoreCase).
+fn contains_ignore_case(haystack: &str, needle_folded: &str) -> bool {
+    if haystack.is_ascii() && needle_folded.is_ascii() {
+        if needle_folded.is_empty() {
             return true;
         }
         return haystack
             .as_bytes()
-            .windows(needle_lower.len())
-            .any(|w| w.eq_ignore_ascii_case(needle_lower.as_bytes()));
+            .windows(needle_folded.len())
+            .any(|w| w.eq_ignore_ascii_case(needle_folded.as_bytes()));
     }
-    haystack.to_lowercase().contains(needle_lower)
+    let needle: Vec<char> = needle_folded.chars().map(ordinal_ignore_case_fold).collect();
+    if needle.is_empty() {
+        return true;
+    }
+    let hay: Vec<char> = haystack.chars().map(ordinal_ignore_case_fold).collect();
+    hay.windows(needle.len()).any(|w| w == needle.as_slice())
 }
 
 /// `NewCraftingUI.UpdateContents`'s shown list (`:596-611`) after the
@@ -845,7 +870,8 @@ pub fn search_shown_with(
     }
     // Fold the query once per update (C# `_search` is stored as-is and each
     // `IndexOf` folds lazily); the per-recipe fold the old path did was O(recipes).
-    let needle = query.to_lowercase();
+    // `.NET OrdinalIgnoreCase` is a per-char simple fold (no expansions).
+    let needle: String = query.chars().map(ordinal_ignore_case_fold).collect();
     shown
         .iter()
         .copied()
@@ -1343,10 +1369,7 @@ pub(crate) fn material_slot_placement(
 /// (int)(52 * 0.7 * num), (int)(52 * 0.7 * num)).Contains(mouse)`, the
 /// `0.7 * num` scale `DrawChildren` passes at `:477`. `ItemSlot.HoverOverrideClick(item, 43)`
 /// (`:478-481`) reads it for the material tooltip; returns the requirement
-/// index under `mouse`. (F577/c2462: [`material_hover`] carries the
-/// `SetRecipeMaterialDisplayName` name; the `ui/mod.rs` call site that draws
-/// the material tooltip is the remaining cross-file half.)
-#[allow(dead_code)] // the true / material_slot_hit test pins the rect; ui/mod.rs wiring pending
+/// index under `mouse`.
 pub(crate) fn material_slot_hit(
     detail: [f32; 2],
     material_count: usize,
@@ -1362,9 +1385,9 @@ pub(crate) fn material_slot_hit(
 /// `Recipe.ProcessGroupsForText` (`Recipe.cs:155-172`): the first accepted
 /// group among the recipe's requirements whose `ValidItems` contains `kind`,
 /// returning the group's `GetText()` (`RecipeGroup.cs:21-32`:
-/// `CombineFormat.RecipeGroup` over the group name).
-#[allow(dead_code)] // reached through material_hover + the pending ui/mod.rs wiring (F577 c2462)
-fn recipe_process_groups_for_text(recipe: &crate::craft::Recipe, kind: u16) -> Option<String> {
+/// `CombineFormat.RecipeGroup` over the group name). Shared with the
+/// `ui/mod.rs` material hover pass (`item.SetNameOverride(theText)`).
+pub(crate) fn recipe_process_groups_for_text(recipe: &crate::craft::Recipe, kind: u16) -> Option<String> {
     for req in recipe.required {
         if req.group == crate::craft::NO_GROUP {
             continue;
@@ -1382,7 +1405,6 @@ fn recipe_process_groups_for_text(recipe: &crate::craft::Recipe, kind: u16) -> O
 /// over the group's localized name (`Recipe.SetupRecipeGroups`,
 /// `Recipe.cs:499-533`: the `NPCName.*` / `Misc.*` / `ItemName.*` keys and
 /// the `Lang.misc[i]` rows).
-#[allow(dead_code)] // reached through material_hover + the pending ui/mod.rs wiring (F577 c2462)
 fn recipe_group_text(id: u16) -> Option<String> {
     let name = match id {
         0 => crate::lang::text("NPCName.Bird"),
@@ -1431,7 +1453,6 @@ fn recipe_group_text(id: u16) -> Option<String> {
 /// ` (stack)` suffix when `material.stack > 1`. (`ItemSlot.MouseHover(item,
 /// 22)` sets `Main.HoverItem` with `tooltipContext = 22`; the tooltip body
 /// is the caller's existing `draw_item_tooltip`.)
-#[allow(dead_code)] // reached through material_hover + the pending ui/mod.rs wiring (F577 c2462)
 pub(crate) fn material_display_name(
     recipe: &crate::craft::Recipe,
     material_kind: u16,
@@ -1449,10 +1470,10 @@ pub(crate) fn material_display_name(
 /// `DrawRecipeSlot` (`:563-573`) returns true for the material slot under the
 /// pointer, and the C# then runs `ItemSlot.HoverOverrideClick(item, 43)` +
 /// `CraftingUI.SetRecipeMaterialDisplayName(recipe, item)` (`:478-481`).
-/// Returns `(requirement index, requirement, hover name)` for the caller's
-/// pending mouse-text/tooltip pass; the `ui/mod.rs` call site is the
-/// remaining cross-file half of F577/c2462.
-#[allow(dead_code)] // ui/mod.rs wiring pending (F577 c2462)
+/// Returns `(requirement index, requirement, hover name)`. Called from
+/// `ui/mod.rs`'s crafting hover pass (the material hover wins over the grid
+/// cell hover, as the detail area draws after `base.DrawChildren`); the
+/// SetNameOverride group text comes from [`recipe_process_groups_for_text`].
 pub(crate) fn material_hover(
     detail: [f32; 2],
     recipe_idx: usize,
@@ -3515,6 +3536,22 @@ mod tests {
         let none = search_player_ctx(None);
         assert!(none.player.is_none());
         assert_eq!(none.difficulty, 0);
+    }
+
+    /// c22303/c22304 — `ItemFilters.cs:42` matches with
+    /// `StringComparison.OrdinalIgnoreCase`, a per-char simple fold: `İ`
+    /// (U+0130) does NOT match `i`, while `ſ` (U+017F) matches `s` and final
+    /// sigma `ς` matches `Σ`; `ß` never expands to `SS`.
+    #[test]
+    fn the_search_folds_like_ordinal_ignore_case() {
+        let fold = |q: &str| -> String { q.chars().map(ordinal_ignore_case_fold).collect() };
+        assert!(!contains_ignore_case("İstanbul", &fold("i")));
+        assert!(!contains_ignore_case("istanbul", &fold("İ")));
+        assert!(contains_ignore_case("ſhelf", &fold("s")));
+        assert!(contains_ignore_case("shelf", &fold("ſ")));
+        assert!(contains_ignore_case("ς", &fold("Σ")));
+        assert!(!contains_ignore_case("ß", &fold("ss")));
+        assert!(contains_ignore_case("Straße", &fold("straße")));
     }
 
     /// c2462 — `CraftingUI.SetRecipeMaterialDisplayName` (`CraftingUI.cs:430-444`):

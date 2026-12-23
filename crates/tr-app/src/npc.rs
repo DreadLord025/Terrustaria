@@ -4266,11 +4266,13 @@ pub struct Npc {
     /// `rand(1, 4)` damage spawn / `:85689`'s `rand(4) + 4` death spawn).
     pub wants_minion_batch: u32,
     /// S1-A-10 K-2 — the King Slime's per-minion draws resolved IN the AI
-    /// tick (`NPC.cs:43396-43407`): `(x, y, vx, vy, ai0)` absolute spawn
-    /// values. The drain only builds the `Npc`s (zero draws), so the five
-    /// draws per minion land at the C# stream position — right after the
-    /// count draw — instead of after every later NPC's AI.
-    pub wants_minion_spawns: Vec<(f32, f32, f32, f32, f32)>,
+    /// tick (`NPC.cs:43396-43407`): `(kind, x, y, vx, vy, ai0)` absolute
+    /// spawn values; `kind` is the expert `Next(4)` roll result
+    /// (`:43892-43896`, 535 Spiked Slime on 0). The drain only builds the
+    /// `Npc`s (zero draws), so the per-minion draws — x, y, [expert
+    /// `Next(4)`], [FTW `Next(3)` of `NewNPC`], vx, vy, `ai[0]` — land at
+    /// the C# stream position instead of after every later NPC's AI.
+    pub wants_minion_spawns: Vec<(NpcKind, f32, f32, f32, f32, f32)>,
     /// The town NPC's assigned home tile (`homeTileX/Y`); `None` =
     /// homeless (`NPC.homeless` inverted). The in-memory state — the
     /// world-file persistence lands with M6-SAVE-1's NPC sections
@@ -5326,13 +5328,6 @@ pub struct Npc {
     /// kind). The `damage_override`/`defense_override` pair carries the
     /// fold's dmg 30 / def 12; `max_hp` carries the 300.
     pub value_override: Option<f32>,
-    /// W4-g8 lane 1 — the per-tick `Lighting.AddLight` the AI machine
-    /// computes (`(tileX, tileY, [r,g,b])`), fed draw-side by
-    /// `app/frame/draw.rs`. The jelly's glow scales with the zap-shield
-    /// state (`npc_ai_style18`'s num263), so it cannot ride the static
-    /// `npc_lights::npc_light` table — the machine writes it here each tick
-    /// (the `gfx_off_y` per-tick-field precedent). `None` = no AI light.
-    pub ai_light: Option<(i32, i32, [f32; 3])>,
     /// `NPC.canGhostHeal` (`NPC.cs:6263`, stock true, `SetDefaults` re-arms
     /// `:8553`): the Spectre set's heal-orb spawn gate
     /// (`Projectile.cs:13816`, W4-d6 residual). The four false writers are
@@ -8124,7 +8119,6 @@ impl Npc {
             wants_cursed_flame: None,
             wants_fungi_spore: None,
             value_override: None,
-            ai_light: None,
             can_ghost_heal: !matches!(
                 kind,
                 NpcKind::ForceBubble
@@ -17693,6 +17687,9 @@ impl Npc {
             players: &[cand],
             ticker: 0,
             expert: player.buffs.expert_mode,
+            // `Main.netMode` — the `:39053` flinch client gate reads the
+            // live session role (stamped by `world_sim/npcs.rs`, style92 shape).
+            net_mode: self.buffs.net_mode as i32,
             rng,
         };
         let out = crate::npc_ai_style91::style91_step(self, &mut env);
@@ -20940,7 +20937,7 @@ impl Npc {
     }
 
     /// Production entry (`NPC.UpdateNPC`'s tail): the `FindFrame` arms that
-    /// draw `Main.rand` (`:71955`'s `Next(10)`, the extra-7d Solar Flare
+    /// draw `Main.rand` (`:72898`'s `Next(10)`, the extra-7d Solar Flare
     /// `Next(3)` pair at `:70744-70745`) must ride the tick's `UpdateNPCs`
     /// stream. The standalone [`Self::find_frame`] entry draws nothing.
     pub(crate) fn find_frame_with_rng(&mut self, rng: &mut UnifiedRandom) {
@@ -22138,7 +22135,7 @@ impl Npc {
                 }
             }
             // `NPC.FindFrame` case 565 rides the same 5x9 pose ladder
-            // (`:67998`'s shared arm) — the extra12 machine.
+            // (`:68877`'s shared arm) — the extra12 machine.
             NpcKind::DD2DarkMageT3 => {
                 self.find_frame_extra12(
                     crate::npc_findframe_extra12::FindFrameExtra12Kind::DD2DarkMageT3,
@@ -22401,26 +22398,36 @@ impl Npc {
             // other state pins row 14.
             NpcKind::SolarSroller => {
                 if self.ai[0] == 0.0 {
-                    // `:70199` — the rolling state clears the tilt.
+                    // `:71114-71128` — the rolling state clears the tilt;
+                    // `frameCounter` is a `double` (`NPC.cs:6499`), fed the
+                    // float product `|vx| * 1.1f` widened.
                     self.rotation = 0.0;
                     if self.vy == 0.0 {
                         self.sprite_dir = self.facing;
                     } else if self.vy < 0.0 {
                         self.frame_counter = 0.0;
+                        self.frame_counter_f64 = 0.0;
                     }
-                    self.frame_counter += self.vx.abs() * 1.1;
-                    self.frame = ((self.frame_counter / 6.0) as u32).min(self.rows() - 1);
-                    if self.frame_counter >= 48.0 {
-                        self.frame_counter = 0.0;
+                    if self.frame_counter_f64 as f32 != self.frame_counter {
+                        self.frame_counter_f64 = self.frame_counter as f64;
                     }
+                    self.frame_counter_f64 += (self.vx.abs() * 1.1f32) as f64;
+                    self.frame = ((self.frame_counter_f64 / 6.0) as u32).min(self.rows() - 1);
+                    if self.frame_counter_f64 >= 48.0 {
+                        self.frame_counter_f64 = 0.0;
+                    }
+                    self.frame_counter = self.frame_counter_f64 as f32;
                 } else if self.ai[0] == 1.0 {
                     self.frame_counter = 0.0;
+                    self.frame_counter_f64 = 0.0;
                     self.frame = (9 + (self.ai[1] / 6.0) as u32).min(self.rows() - 1);
                 } else if self.ai[0] == 5.0 {
                     self.frame_counter = 0.0;
+                    self.frame_counter_f64 = 0.0;
                     self.frame = 13u32.saturating_sub((self.ai[1] / 6.0) as u32);
                 } else {
                     self.frame_counter = 0.0;
+                    self.frame_counter_f64 = 0.0;
                     self.frame = 14.min(self.rows() - 1);
                 }
             }
@@ -22473,10 +22480,19 @@ impl Npc {
                         self.frame = 0;
                         self.frame_counter = 0.0;
                     } else {
-                        self.frame_counter += self.vx.abs() + 1.0;
-                        if self.frame_counter > 6.0 {
+                        // `NPC.cs:71225-71230` — double counter, float
+                        // `|vx|*1f` widened then `++`, strict `> 6.0`.
+                        if self.frame_counter_f64 as f32 != self.frame_counter {
+                            self.frame_counter_f64 = self.frame_counter as f64;
+                        }
+                        let c = self.frame_counter_f64 + (self.vx.abs() * 1.0f32) as f64 + 1.0;
+                        if c > 6.0 {
                             self.frame += 1;
+                            self.frame_counter_f64 = 0.0;
                             self.frame_counter = 0.0;
+                        } else {
+                            self.frame_counter_f64 = c;
+                            self.frame_counter = c as f32;
                         }
                         if self.frame >= self.rows() || self.frame < 9 {
                             self.frame = 9;
@@ -22510,11 +22526,16 @@ impl Npc {
                     self.frame_counter = 0.0;
                     self.frame = 0;
                 } else {
-                    self.frame_counter += self.vx.abs();
-                    if self.frame_counter >= 8.0 {
-                        self.frame += 1;
-                        self.frame_counter = 0.0;
+                    // `NPC.cs:71277-71286` — double counter, `|vx|` widened.
+                    if self.frame_counter_f64 as f32 != self.frame_counter {
+                        self.frame_counter_f64 = self.frame_counter as f64;
                     }
+                    self.frame_counter_f64 += self.vx.abs() as f64;
+                    if self.frame_counter_f64 >= 8.0 {
+                        self.frame += 1;
+                        self.frame_counter_f64 = 0.0;
+                    }
+                    self.frame_counter = self.frame_counter_f64 as f32;
                     if self.frame > 9 || self.frame < 2 {
                         self.frame = 2;
                     }
@@ -22553,11 +22574,16 @@ impl Npc {
                     self.frame_counter = 0.0;
                     self.frame = 0;
                 } else {
-                    self.frame_counter += self.vx.abs();
-                    if self.frame_counter >= 10.0 {
-                        self.frame += 1;
-                        self.frame_counter = 0.0;
+                    // `NPC.cs:71369-71378` — double counter, `|vx|` widened.
+                    if self.frame_counter_f64 as f32 != self.frame_counter {
+                        self.frame_counter_f64 = self.frame_counter as f64;
                     }
+                    self.frame_counter_f64 += self.vx.abs() as f64;
+                    if self.frame_counter_f64 >= 10.0 {
+                        self.frame += 1;
+                        self.frame_counter_f64 = 0.0;
+                    }
+                    self.frame_counter = self.frame_counter_f64 as f32;
                     if self.frame > 7 || self.frame < 1 {
                         self.frame = 1;
                     }
@@ -22582,11 +22608,16 @@ impl Npc {
                     self.frame_counter = 0.0;
                     self.frame = 0;
                 } else {
-                    self.frame_counter += self.vx.abs();
-                    if self.frame_counter >= 8.0 {
-                        self.frame += 1;
-                        self.frame_counter = 0.0;
+                    // `NPC.cs:71314-71323` — double counter, `|vx|` widened.
+                    if self.frame_counter_f64 as f32 != self.frame_counter {
+                        self.frame_counter_f64 = self.frame_counter as f64;
                     }
+                    self.frame_counter_f64 += self.vx.abs() as f64;
+                    if self.frame_counter_f64 >= 8.0 {
+                        self.frame += 1;
+                        self.frame_counter_f64 = 0.0;
+                    }
+                    self.frame_counter = self.frame_counter_f64 as f32;
                     if self.frame > 5 || self.frame < 1 {
                         self.frame = 1;
                     }
@@ -22604,11 +22635,19 @@ impl Npc {
                         self.frame = 0;
                         self.frame_counter = 0.0;
                     } else {
-                        self.frame_counter += self.vx.abs();
-                        self.frame_counter += 1.0;
-                        if self.frame_counter > 10.0 {
+                        // `NPC.cs:71429-71434` — double counter, float
+                        // `|vx|*1f` widened then `++`, strict `> 10.0`.
+                        if self.frame_counter_f64 as f32 != self.frame_counter {
+                            self.frame_counter_f64 = self.frame_counter as f64;
+                        }
+                        let c = self.frame_counter_f64 + (self.vx.abs() * 1.0f32) as f64 + 1.0;
+                        if c > 10.0 {
                             self.frame += 1;
+                            self.frame_counter_f64 = 0.0;
                             self.frame_counter = 0.0;
+                        } else {
+                            self.frame_counter_f64 = c;
+                            self.frame_counter = c as f32;
                         }
                         if self.frame >= self.last_row(1) {
                             self.frame = 0;
@@ -22640,10 +22679,19 @@ impl Npc {
                         if self.frame < 2 {
                             self.frame = 2;
                         }
-                        self.frame_counter += self.vx.abs() + 1.0;
-                        if self.frame_counter > 6.0 {
+                        // `NPC.cs:71398-71404` — double counter, float
+                        // `|vx|*1f` widened then `++`, strict `> 6.0`.
+                        if self.frame_counter_f64 as f32 != self.frame_counter {
+                            self.frame_counter_f64 = self.frame_counter as f64;
+                        }
+                        let c = self.frame_counter_f64 + (self.vx.abs() * 1.0f32) as f64 + 1.0;
+                        if c > 6.0 {
                             self.frame += 1;
+                            self.frame_counter_f64 = 0.0;
                             self.frame_counter = 0.0;
+                        } else {
+                            self.frame_counter_f64 = c;
+                            self.frame_counter = c as f32;
                         }
                         if self.frame >= self.rows() {
                             self.frame = 2;
@@ -22669,10 +22717,19 @@ impl Npc {
                         if self.frame < 2 {
                             self.frame = 2;
                         }
-                        self.frame_counter += self.vx.abs() + 1.0;
-                        if self.frame_counter > 6.0 {
+                        // `NPC.cs:71163-71169` — double counter, float
+                        // `|vx|*1f` widened then `++`, strict `> 6.0`.
+                        if self.frame_counter_f64 as f32 != self.frame_counter {
+                            self.frame_counter_f64 = self.frame_counter as f64;
+                        }
+                        let c = self.frame_counter_f64 + (self.vx.abs() * 1.0f32) as f64 + 1.0;
+                        if c > 6.0 {
                             self.frame += 1;
+                            self.frame_counter_f64 = 0.0;
                             self.frame_counter = 0.0;
+                        } else {
+                            self.frame_counter_f64 = c;
+                            self.frame_counter = c as f32;
                         }
                         if self.frame >= self.rows() {
                             self.frame = 2;
@@ -22731,11 +22788,17 @@ impl Npc {
                     if self.frame < 4 {
                         self.frame = 4;
                     }
-                    self.frame_counter += 1.0 + self.vx.abs() / 2.0;
-                    if self.frame_counter > 6.0 {
-                        self.frame += 1;
-                        self.frame_counter = 0.0;
+                    // `NPC.cs:71482-71487` — double counter; C# adds the float
+                    // expression `1f + |vx|/2f` widened, strict `> 6.0`.
+                    if self.frame_counter_f64 as f32 != self.frame_counter {
+                        self.frame_counter_f64 = self.frame_counter as f64;
                     }
+                    self.frame_counter_f64 += (1.0f32 + self.vx.abs() / 2.0f32) as f64;
+                    if self.frame_counter_f64 > 6.0 {
+                        self.frame += 1;
+                        self.frame_counter_f64 = 0.0;
+                    }
+                    self.frame_counter = self.frame_counter_f64 as f32;
                     if self.frame >= self.rows() {
                         self.frame = 4;
                     }
@@ -22763,11 +22826,17 @@ impl Npc {
                         if self.frame < 2 {
                             self.frame = 2;
                         }
-                        self.frame_counter += self.vx.abs();
-                        if self.frame_counter > 6.0 {
-                            self.frame += 1;
-                            self.frame_counter = 0.0;
+                        // `NPC.cs:71530-71535` — double counter, `|vx|`
+                        // (float) widened, strict `> 6.0`.
+                        if self.frame_counter_f64 as f32 != self.frame_counter {
+                            self.frame_counter_f64 = self.frame_counter as f64;
                         }
+                        self.frame_counter_f64 += self.vx.abs() as f64;
+                        if self.frame_counter_f64 > 6.0 {
+                            self.frame += 1;
+                            self.frame_counter_f64 = 0.0;
+                        }
+                        self.frame_counter = self.frame_counter_f64 as f32;
                         if self.frame >= self.rows() - 2 {
                             self.frame = 2;
                         }
@@ -22934,7 +23003,7 @@ impl Npc {
             // counter ticks with the motion class, the frame wraps over the
             // 6-frame (the eye) / 2-frame (the servant) strip.
             NpcKind::EyeOfCthulhu => {
-                // `case 4/125/126` (`NPC.cs:76905-76926`): the EoC SHARES
+                // `case 4/125/126` (`NPC.cs:77857-77882`): the EoC SHARES
                 // the Twins' machine — the 20-tick counter walks the bands
                 // rows 0/1/2 and the `ai[0] > 1` phase offset lifts them to
                 // the 3/4/5 rows (the v1 ran an 8-tick strip over all six
@@ -22970,7 +23039,7 @@ impl Npc {
                     self.frame = 0;
                 }
             }
-            // Case 50 — King Slime (`NPC.cs:73380-73414`): airborne snaps to
+            // Case 50 — King Slime (`NPC.cs:74328-74365`): airborne snaps to
             // frame 4, holds it 4 steps, then frame 5; landing returns to 4 and
             // the grounded cycle runs frames 0..=3 (never reaching 4).
             NpcKind::KingSlime => {
@@ -22999,7 +23068,7 @@ impl Npc {
                     }
                 }
             }
-            // Case 2 — demon eye and Wandering Eye (`NPC.cs:73994-74057`): a
+            // Case 2 — demon eye and Wandering Eye (`NPC.cs:74942-75007`): a
             // plain 8-step frame cycle (2 frames for the eye, 4 for the
             // Wandering Eye, `Main.cs:67082`), plus the aim: type 2 is in the
             // first rotation branch (`NPC.cs:74019-74031`) —
@@ -23025,7 +23094,7 @@ impl Npc {
                     self.frame = if self.frame + 1 >= 2 { 0 } else { self.frame + 1 };
                 }
             }
-            // Wandering Eye `FindFrame` case 133 (`NPC.cs:74061-74090`) — a
+            // Wandering Eye `FindFrame` case 133 (`NPC.cs:75009-75038`) — a
             // two-row 8/16-tick latch (NOT the case-2 four-frame cycle): the
             // sprite/rotation mirror only while moving, row 1 for ticks 8-15,
             // row 0 otherwise, and the `life < half` +2-row offset.
@@ -23054,7 +23123,7 @@ impl Npc {
             }
             // S1-D-3ff wave A — the five demon-eye variants ride the
             // FIRST rotation branch of the case 2/190-194 arm
-            // (`NPC.cs:73994-74059`): `spriteDirection` AND `rotation`
+            // (`NPC.cs:74942-75007`): `spriteDirection` AND `rotation`
             // off the velocity (`:74019-74031`) — `atan2(vy, vx)`, the
             // literal `3.14f` added when moving left; both freeze while
             // `velocity.X == 0` (neither `if` fires). Then the 8-tick
@@ -23074,7 +23143,7 @@ impl Npc {
             }
             // S1-D-3ff wave A: the C#'s walker case list carries 52/53/
             // 132/161/186-189/200/223 in the SAME arm as type 3
-            // (`NPC.cs:76324-76346`) — all ten wrap over
+            // (`NPC.cs:77276-77343`) — all ten wrap over
             // `Main.npcFrameCount[type]` = 3 (`Main.cs:67082`), the same
             // three 48-px-row strip shape as NPC_3.
             NpcKind::Zombie => {
@@ -23151,12 +23220,12 @@ impl Npc {
                     };
                 }
             }
-            // The Hornet's case 42 (`NPC.cs:74907-74934`): the four-phase
+            // The Hornet's case 42 (`NPC.cs:75857-75884`): the four-phase
             // flap — the counter counts 1..8 (two ticks a phase) and the
             // rows run 0/1/2/1 (the downstroke repeats) over the strip's
             // three rows (`Main.npcFrameCount[42] = 3`).
             NpcKind::Hornet => {
-                // `:74913-74933` — the counter increments FIRST, then the
+                // `:75863-75883` — the counter increments FIRST, then the
                 // row band reads the new value (the 231-235 twin already did).
                 self.frame_counter += 1.0;
                 let c = self.frame_counter;
@@ -23172,10 +23241,10 @@ impl Npc {
                     self.frame_counter = 0.0;
                 }
             }
-            // The volley bees' case 210/211 (`NPC.cs:74831-74884`, the
+            // The volley bees' case 210/211 (`NPC.cs:75780-75835`, the
             // case-49 group): the spriteDirection rides the velocity's
             // sign, the tilt is the bee override `velocity.X * 0.2`
-            // (`:74859-74863` — the counter ALSO ticks twice: the group
+            // (`:75809-75813` — the counter ALSO ticks twice: the group
             // increment plus the bee's own), the row advances every 6
             // ticks over the strip's 4 rows (`Main.npcFrameCount[210/211]
             // = 4`, `Main.cs:67082`; no `num292--` for the bees).
@@ -23196,7 +23265,7 @@ impl Npc {
                     self.frame = 0;
                 }
             }
-            // VoodooDemon `FindFrame` case 66 (`NPC.cs:73888-73902`, shared
+            // VoodooDemon `FindFrame` case 66 (`NPC.cs:74836-74849`, shared
             // with the 62 arm): `spriteDirection = direction`, the
             // `velocity.X * 0.1` tilt, and the 5x5 counter over rows
             // `(int)(frameCounter / 5)`.
@@ -23210,12 +23279,12 @@ impl Npc {
                 self.frame = (self.frame_counter / 5.0) as u32;
             }
             NpcKind::CaveBat | NpcKind::JungleBat | NpcKind::Hellbat => {
-                // `FindFrame`'s case 49 group (`NPC.cs:74824-74881`): the
+                // `FindFrame`'s case 49 group (`NPC.cs:75772-75835`): the
                 // spriteDirection rides the velocity's sign, the tilt
                 // `rotation = velocity.X * 0.1`, and the flap advances
                 // every 6 ticks over `npcFrameCount - 1` rows — the
                 // Cave/Jungle/Hell bats' last row is reserved
-                // (`:74871-74873`'s `num292--`), the v1 cycled all 5 rows
+                // (`:75817-75820`'s `num292--`), the v1 cycled all 5 rows
                 // every 4 ticks.
                 // `NPC.cs:75800-75807` — the spriteDirection rides the
                 // velocity's sign absolutely (no `direction` write; the AI
@@ -23238,9 +23307,9 @@ impl Npc {
                 }
             }
             // The casters (`FindFrame`'s case 29/32/45 group,
-            // `NPC.cs:77019-77054`): the pose machine — row 0 stands, row 1
+            // `NPC.cs:77971-78006`): the pose machine — row 0 stands, row 1
             // is the cast windup (`ai[1] > 0`), row 2 airborne. The Dark
-            // Caster's Skeletron pose (`localAI[3]`, `:77050-77053`) rides
+            // Caster's Skeletron pose (`localAI[3]`, `:78002-78005`) rides
             // the skeleton-head work.
             NpcKind::GoblinSorcerer | NpcKind::Tim | NpcKind::DarkCaster => {
                 // `NPC.cs:77982-77992` — the grounded spriteDirection flip
@@ -23261,7 +23330,7 @@ impl Npc {
                 } else {
                     0
                 };
-                // `NPC.cs:77050-77053`: `type == 32 && localAI[3] == 1`
+                // `NPC.cs:78002-78005`: `type == 32 && localAI[3] == 1`
                 // banks 3 rows down — the Skeletron-pose strip.
                 if self.kind == NpcKind::DarkCaster && self.local_ai[3] == 1.0 {
                     self.frame += 3;
@@ -23417,11 +23486,33 @@ impl Npc {
             | NpcKind::WyvernTail => {}
             NpcKind::GoblinPeon
             | NpcKind::GoblinThief
-            | NpcKind::GoblinWarrior
-            | NpcKind::GoblinArcher => {
+            | NpcKind::GoblinWarrior => {
                 // The humanoid-group walk (the goblins ride the same town
-                // machine — 16 rows, the Archer's 21).
+                // machine — 16 rows; the Archer is NOT one of them).
                 self.humanoid_town_frame();
+            }
+            // Audit 4 c7874/c7875 — `FindFrame`'s `case 111` (`NPC.cs:77090-77130`,
+            // shared with 291/292): 111 is absent from the humanoid-group case
+            // list (`NPC.cs:69422-69512`). Grounded ±1 flip, `ai[2] > 0` pins the
+            // aim row `(int)ai[2] - 1` with `spriteDirection = direction`;
+            // otherwise the row floors at 7, the `|vx| * 3.3` counter steps a
+            // row above 6 and wraps at `Main.npcFrameCount[111]` = 21 back to
+            // row 7; airborne zeroes the counter and pins row 6.
+            NpcKind::GoblinArcher => {
+                if self.vy == 0.0 {
+                    if self.facing == 1 { self.sprite_dir = 1; }
+                    if self.facing == -1 { self.sprite_dir = -1; }
+                    if self.ai[2] > 0.0 {
+                        self.sprite_dir = self.facing;
+                        self.frame = (self.ai[2] as i32 - 1).max(0) as u32;
+                        self.frame_counter = 0.0;
+                    } else {
+                        if self.frame < 7 { self.frame = 7; }
+                        self.frame_counter += self.vx.abs() * 3.3;
+                        if self.frame_counter > 6.0 { self.frame += 1; self.frame_counter = 0.0; }
+                        if self.frame >= self.rows() { self.frame = 7; }
+                    }
+                } else { self.frame_counter = 0.0; self.frame = 6; }
             }
             NpcKind::GolemFistLeft | NpcKind::GolemFistRight => {
                 // The fists: `Main.npcFrameCount` 247/248 = 1
@@ -23432,17 +23523,16 @@ impl Npc {
                 self.frame = 0;
             }
             NpcKind::Deerclops => {
-                // `FindFrame`'s case 668 (`NPC.cs:66779-66841`): the
+                // `FindFrame`'s case 668 (`NPC.cs:67650-67722`): the
                 // frame selects a cell of the 5x5 grid (0..24) that
                 // `DrawNPCDirect_Deerclops` decodes (`cell / 5` column,
                 // `cell % 5` row). The attacks ride the C#'s three
                 // sequences at `(int)ai[1] / 4` (`FindFrame_FromSequence`
                 // clamps past the end, `:77372-77380`); the walk is the
                 // idle/air/2..11 cycle (`frameCounter += |vx|`, the 150
-                // wrap). The C#'s `frame.Width = 180` write is vestigial
-                // (this type's draw builds its own rect); the step
-                // sounds at the 4/9 rows ride the audio pass and are the
-                // follow-up.
+                // wrap) and the 4/9-row step cue. The C#'s `frame.Width =
+                // 180` write is vestigial (this type's draw builds its
+                // own rect).
                 let cell = match self.ai[0] as i32 {
                     // `NPC.cs:67655-67661` / `:67681-67686` — the attack-1
                     // states sync `spriteDirection = direction` and
@@ -23495,17 +23585,29 @@ impl Npc {
                             0
                         } else {
                             self.frame_counter += self.vx.abs();
-                            if self.frame_counter >= 150.0 {
+                            if self.frame_counter >= 150.0 || self.frame_counter < 0.0 {
                                 self.frame_counter = 0.0;
                             }
-                            2 + (self.frame_counter / 15.0) as u32
+                            let row = 2 + (self.frame_counter / 15.0) as u32;
+                            // Audit 4 c7877-c7882 — `NPC.cs:67713-67717`:
+                            // the step cue plays at `Bottom` when the walk
+                            // row differs from the previous row and is 4 or 9.
+                            if row != self.frame && (row == 4 || row == 9) {
+                                let (w, h) = self.size();
+                                self.wants_sound.push(NpcSoundRequest {
+                                    cue: NpcSoundCue::Trackable("deerclops_step"),
+                                    x: self.x + w * 0.5,
+                                    y: self.y + h,
+                                });
+                            }
+                            row
                         }
                     }
                 };
                 self.frame = cell;
             }
             NpcKind::Golem => {
-                // `FindFrame`'s case 245 (`NPC.cs:72898-72930`): the
+                // `FindFrame`'s case 245 (`NPC.cs:73846-73878`): the
                 // grounded state selects the 5-row charge ramp over the
                 // `ai[1]` window (-20..0), row 0 while charging; the
                 // flight arm's literal `frame.Y = 1` pixel write folds
@@ -23629,7 +23731,7 @@ impl Npc {
                 }
             }
             NpcKind::Retinazer | NpcKind::Spazmatism => {
-                // `case 125/126` (`NPC.cs:76905-76926`, shared with the
+                // `case 125/126` (`NPC.cs:77857-77882`, shared with the
                 // EoC's `case 4`): the Twins' sheets
                 // are 6 rows of 200 (`Main.npcFrameCount[125/126]` = 6,
                 // `Main.cs:67082` — the v1's comment claimed 2 and ran an
@@ -23773,7 +23875,7 @@ impl Npc {
             // (`Main.cs:67119`) and no `FindFrame` case — one row.
             NpcKind::WebbedStylist => {}
             // The sleeping Golfer: `Main.npcFrameCount[589]` = 13
-            // (`Main.cs:67142`) and `FindFrame` case 589 (`NPC.cs:71019-71107`)
+            // (`Main.cs:67142`) and `FindFrame` case 589 (`NPC.cs:71937-72025`)
             // — the relaxation ladder (rows 4-6 fast, 7-8/11-12 rand-gated,
             // >= 12 the 6-tick wrap). The row-9 dust tick is unmodelled.
             NpcKind::SleepingGolfer => {
@@ -24051,7 +24153,7 @@ impl Npc {
             }
             // The Gingerbread Man (342) is a member of `FindFrame`'s plain
             // walker case list (`NPC.cs:76343`, the `case 3` group
-            // `:76324-76391`) — the exact 8/16/24/32 bands `walker_frame`
+            // `:77276-77343`) — the exact 8/16/24/32 bands `walker_frame`
             // carries.
             NpcKind::GingerbreadMan => self.walker_frame(),
             // The Present Mimic (341): `FindFrame`'s chest arm (`case 85 :
@@ -29100,23 +29202,41 @@ impl Npc {
                 self.ai[3] = self.hp as f32;
                 // `:43393` — the ONE batch-count draw, then the per-minion
                 // draws IN THE SAME AI TICK (`:43396-43407`: position x/y,
-                // velocity x/y, `ai[0]` — five each; the expert kind roll
-                // `:43399` is constants-off, the classic solo env). The drain
-                // only builds the `Npc`s, so the 5*count draws land right
-                // after the count (S1-A-10 K-2; the old post-AI drain put
-                // them after every later NPC's draws).
+                // expert kind roll `:43893` (`Next(4)==0` -> 535 Spiked
+                // Slime), `NewNPC`'s FTW `Next(3)` (`NPC.cs:81731`),
+                // velocity x/y, `ai[0]`). The drain only builds the `Npc`s,
+                // so the draws land right after the count (S1-A-10 K-2; the
+                // old post-AI drain put them after every later NPC's draws).
                 let count = rng.next_range(1, 4);
                 let (kw, kh) = self.size();
+                let expert = npc_expert_mode(world);
+                let ftw = world
+                    .seeds
+                    .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
                 self.wants_minion_spawns.clear();
                 for _ in 0..count {
                     // `:43396-43397` — `(int)(position + (float)Next(size-32))`.
                     let x = (self.x + rng.next_max(kw as i32 - 32) as f32) as i32;
                     let y = (self.y + rng.next_max(kh as i32 - 32) as f32) as i32;
+                    // `:43892-43896` — `if (Main.expertMode && Main.rand.Next(4) == 0)
+                    // num12 = 535;` (the short-circuit keeps the draw expert-only).
+                    let kind = if expert && rng.next_max(4) == 0 {
+                        NpcKind::SlimeSpiked
+                    } else {
+                        NpcKind::Slime
+                    };
+                    // `NPC.NewNPC` (`NPC.cs:81731`): the getGoodWorld
+                    // `Next(3)` sits between the kind roll and the velocity
+                    // draws (the 46/62 remap never applies to 1/535).
+                    if ftw {
+                        let _ = rng.next_max(3);
+                    }
                     // `:43405-43407` — the velocity draws + the AI seed.
                     let vx = rng.next_range(-15, 16) as f32 * 0.1;
                     let vy = rng.next_range(-30, 1) as f32 * 0.1;
                     let ai0 = -1000.0 * rng.next_max(3) as f32;
-                    self.wants_minion_spawns.push((x as f32, y as f32, vx, vy, ai0));
+                    self.wants_minion_spawns
+                        .push((kind, x as f32, y as f32, vx, vy, ai0));
                 }
                 self.wants_minion = true;
                 self.wants_minion_batch = count as u32;
@@ -54152,7 +54272,7 @@ mod tests {
     }
     #[test]
     fn the_deerclops_grid_cells_select_by_state() {
-        // `FindFrame`'s case 668 (`NPC.cs:66779-66841`): the 5x5 grid
+        // `FindFrame`'s case 668 (`NPC.cs:67650-67722`): the 5x5 grid
         // cell — the attacks' sequences at `ai[1] / 4`, the walk's
         // idle/air/2..11 cycle.
         let mut w = ground_air();

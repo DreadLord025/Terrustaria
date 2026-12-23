@@ -128,7 +128,7 @@ pub fn grow_alch(
         return None;
     }
     let mut killed: Option<crate::edit::TileKill> = None;
-    // `:46224-46235`: the liquid kill — the wrong liquid for the stage
+    // `:46224-46236`: the liquid kill — the wrong liquid for the stage
     // destroys the herb (the lava keeps only the stage-5 cactus-stem shape).
     if t.liquid > 0 {
         let stage = t.frame_x / 18;
@@ -155,7 +155,7 @@ pub fn grow_alch(
         let frame_x = world.tile(x, y).map(|t| t.frame_x).unwrap_or(0);
         let below_surface = y as f64 > world.world_surface;
         let near_underworld = y > world.height - 200;
-        // `:45798-45811`: the generic 1/50 arm. Only the fireblossom stem
+        // `:46239-46262`: the generic 1/50 arm. Only the fireblossom stem
         // (frameX 108) needs the extra `Next(2) == 0`; every other frame
         // blooms straight through (the C# `else { flag = true; }`). The
         // `Next(2)` draw rides the `||` short-circuit, so it fires ONLY on
@@ -181,13 +181,13 @@ pub fn grow_alch(
             if let Some(t) = world.tile_mut(x, y) {
                 t.kind = 83;
             }
-            // `:45819`/`:45829`/`:45838`/`:45847`/`:45856`/`:45865` — every
+            // `:46260`/`:46270`/`:46279`/`:46288`/`:46297`/`:46306` — every
             // 82→83 branch ends with `SquareTileFrame` (C2-11).
             let _ = crate::edit::square_tile_frame_default(world, x, y, rng);
         }
-        return None;
+        return killed;
     }
-    // `:45868-45889`: the stage-3 flash (`frameX == 36`, 2 of 3 rolls skip).
+    // `:46309-46330`: the stage-3 flash (`frameX == 36`, 2 of 3 rolls skip).
     // The C# else-if chain: the `Next(3)` draws on EVERY frame-36 cell (a 0
     // falls out of the whole chain — the 108 tail cannot match frame 36);
     // the 108 tail below is the chain's final `else if`, so it runs only
@@ -209,21 +209,21 @@ pub fn grow_alch(
     } else if world.tile(x, y).is_some_and(|t| t.frame_x == 108 && t.kind == 83)
         && rng.next_max(30) == 0
     {
-        // `:45890-45898`: the fireblossom tail — a blooming fireblossom
+        // `:46331-46339`: the fireblossom tail — a blooming fireblossom
         // (83, frameX 108) matures to 84 at 1/30. (W4-d105 doc-sweep: the
         // arm was missing; the `Next(30)` draws only on a kind-83
-        // frame-108 cell.) `:45897` — this arm DOES reframe (C2-11).
+        // frame-108 cell.) `:46338` — this arm DOES reframe (C2-11).
         if let Some(t) = world.tile_mut(x, y) {
             t.kind = 84;
         }
         let _ = crate::edit::square_tile_frame_default(world, x, y, rng);
     }
-    None
+    killed
 }
 
 
 /// `Main`'s weather/seed state `IsAlchemyPlantHarvestable` reads
-/// (`WorldGen.cs:66148-66175`) beyond the `World`'s saved fields: the
+/// (`WorldGen.cs:66779-66811`) beyond the `World`'s saved fields: the
 /// app's weather clock passes the live values.
 #[derive(Clone, Copy, Default)]
 pub struct WeatherCtx {
@@ -235,7 +235,7 @@ pub struct WeatherCtx {
     pub remix_world: bool,
 }
 
-/// `WorldGen.IsAlchemyPlantHarvestable` (`WorldGen.cs:66148-66175`): the
+/// `WorldGen.IsAlchemyPlantHarvestable` (`WorldGen.cs:66779-66811`): the
 /// per-style condition an herb may be harvested with a seed in hand —
 /// style 0 daybloom (day), 1 moonglow (night), 3 deathweed (night +
 /// blood moon / full moon), 4 waterleaf (rain or any cloud), 5 fireblossom
@@ -267,7 +267,7 @@ pub fn is_alchemy_plant_harvestable(world: &World, style: i32, y: i32, wx: &Weat
     false
 }
 
-/// `WorldGen.IsHarvestableHerbWithSeed` (`WorldGen.cs:66118-66138`): only
+/// `WorldGen.IsHarvestableHerbWithSeed` (`WorldGen.cs:66754-66777`): only
 /// the grown herbs 83/84 carry the seed-harvest arm — 84 always is, and
 /// 83 when its style's condition holds (the plain herb 82 never is).
 pub fn is_harvestable_herb_with_seed(
@@ -290,7 +290,7 @@ mod tests {
     use crate::growth::test_fixtures::{put, world};
     use crate::tile::FLAG_ACTIVE;
 
-    /// `WorldGen.cs:71567-71570`: the int cast truncates the lerp BEFORE the
+    /// `WorldGen.cs:72334-72338`: the int cast truncates the lerp BEFORE the
     /// `×100`. At the 8400-wide saturation the C# modulus is `(int)422.8 * 100
     /// = 42200`, not `42280`.
     #[test]
@@ -303,7 +303,7 @@ mod tests {
 
     #[test]
     fn the_alch_gate_uses_the_world_size_lerp() {
-        // `:71606-71614`: `num7 = Lerp(151, 422.8, maxTilesX/4200 − 1)` —
+        // `:72334-72341`: `num7 = Lerp(151, 422.8, maxTilesX/4200 − 1)` —
         // the 4200-wide world sits at t = 0 → 151; a 8400-wide world at
         // t = 1 → 422.8. The gate skips on `Next(num7·100) == 0`.
         let w = world();
@@ -334,7 +334,7 @@ mod tests {
         let mut w = world();
         put(&mut w, 30, 90, 82, 0);
         // Grass support: GrowAlch's SquareTileFrame runs CheckAlch, which
-        // kills an unsupported herb (:45983-46091) — the real herb sits on soil.
+        // kills an unsupported herb (:46425-46545) — the real herb sits on soil.
         put(&mut w, 30, 91, 2, 0);
         let mut rng = UnifiedRandom::new(62);
         grow_alch(&mut w, 30, 90, true, false, &mut rng);
@@ -388,7 +388,7 @@ mod tests {
     #[test]
     fn the_wrong_liquid_kills_the_herb() {
         // Stage-0 sprout on water: `frameX/18 == 0` is neither 1 nor 4, so
-        // the herb dies (`WorldGen.cs:46224-46235`).
+        // the herb dies (`WorldGen.cs:46224-46236`).
         let mut w = world();
         put(&mut w, 30, 90, 82, 0);
         let i = w.index(30, 90);
@@ -441,7 +441,7 @@ mod tests {
     }
 
     /// W4-d105 doc-sweep: the generic 1/50 arm's frame-108 gate
-    /// (`WorldGen.cs:45798-45811`). The fireblossom stem (frameX 108) blooms
+    /// (`WorldGen.cs:46239-46262`). The fireblossom stem (frameX 108) blooms
     /// only when the extra `Next(2) == 0` passes; every other frame blooms
     /// straight through. Seeds 35/102 are hand-derived .NET UnifiedRandom
     /// fixtures whose FIRST `Next(50)` is 0 and whose following `Next(2)` is
@@ -475,7 +475,7 @@ mod tests {
     }
 
     /// W4-d105 doc-sweep: the fireblossom maturity tail
-    /// (`WorldGen.cs:45890-45898`) — a blooming fireblossom (83, frameX 108)
+    /// (`WorldGen.cs:46331-46339`) — a blooming fireblossom (83, frameX 108)
     /// matures to 84 at 1/30. Seed 35's first `Next(30)` is 0 (fires), seed
     /// 1's is non-zero (skips); both hand-derived .NET fixtures.
     #[test]
@@ -515,7 +515,7 @@ mod tests {
 
     #[test]
     fn the_alch_harvest_matrix_runs_the_style_conditions() {
-        // `IsAlchemyPlantHarvestable` (`WorldGen.cs:66148-66175`): the
+        // `IsAlchemyPlantHarvestable` (`WorldGen.cs:66779-66811`): the
         // per-style gates, against a daytime world under the surface
         // (world_surface = 100 in the 4200×400 fixture).
         let mut w = world();
@@ -561,7 +561,7 @@ mod tests {
 
     #[test]
     fn the_seed_harvest_arm_covers_the_grown_herbs() {
-        // `IsHarvestableHerbWithSeed` (`WorldGen.cs:66118-66138`): only
+        // `IsHarvestableHerbWithSeed` (`WorldGen.cs:66754-66777`): only
         // 83/84 — 84 always, 83 through its style, 82 never.
         let mut w = world();
         w.day_time = true;

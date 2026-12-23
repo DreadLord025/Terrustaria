@@ -234,6 +234,10 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
     // false)` inside `DeActive`/`ReActive`), resolved through
     // `registry::tile_drop` exactly like the break path's object drops.
     let mut actuation_drops = Vec::new();
+    // c27867 — the trapdoor close's cut/drip kills' per-cell drops
+    // (`KillTile_DropItems`): drained with the actuation drops and resolved
+    // through `cell_drops`.
+    let mut actuation_cell_kills = Vec::new();
     // The trap emissions (`HitWireSingle`'s case 137) and the device shots
     // (cannons/fireworks/explosives/mine/geyser/toilets) drain into the
     // spawn loop after the step — their caps read the projectile pool.
@@ -501,6 +505,7 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
         // whole `app` into the closure would break its disjoint capture of
         // `app.wiring_step`'s receiver borrow.
         actuation_drops.extend(app.wiring.take_actuation_drops());
+        actuation_cell_kills.extend(app.wiring.take_actuation_cell_kills());
         // R-12-5 driver 4 — the `XferWater` post-transfer `SquareTileFrame`
         // wakes (`Wiring.cs:512`/`:516`/`:521`): each touched pump cell's
         // 3×3 reframe re-queues its wet cells through `Liquid.AddWater`
@@ -765,6 +770,14 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
             );
         }
     }
+    // c27867 — the trapdoor close's cut/drip kills' per-cell
+    // `KillTile_DropItems` (`WorldGen.cs:52094-52100`) resolve through
+    // `cell_drops` on the same `UpdateWorldGen` stream.
+    crate::world_sim::editing::spawn_cell_kills(
+        &mut app,
+        &actuation_cell_kills,
+        Some(crate::app::RngKey::UpdateWorldGen),
+    );
     // The trap emissions spawn after the fixed step (`NewProjectile` with
     // the knockback 2f, `Wiring.cs:1990-1992`). The trap darts, the spiky
     // ball 185, the spear 186 (aiStyle 37) and the flame jet 187 (aiStyle
@@ -1603,12 +1616,12 @@ pub(crate) fn mass_wire_operation(
         &mut actuator_count,
         &can_do_wire_stuff_here_world,
         &mut cut_cache,
-        &mut |kind, x, y| edits.push((kind, x, y)),
+        &mut |kind: u8, x: i32, y: i32| edits.push((kind, x, y)),
     );
     for (kind, x, y) in edits {
         // `PlaySound(0)` inside every Place*/Kill* (`Wiring.cs:3437-3500`;
         // place 5/12/10/16/8, cut 6/13/11/17/9).
-        app.audio.play_place_sound(
+        let _ = app.audio.play_place_sound(
             (0, 1),
             x as f32 * tr_core::TILE_PX,
             y as f32 * tr_core::TILE_PX,
@@ -2362,7 +2375,7 @@ mod tests {
                 age: 0.0,
                 phase: 0.0,
                 grab_delay_time: 0,
-                grab_delay_player: 255,
+                grab_delay_player: 0,
                 enemy_grab_delay_time: 0,
                 being_grabbed: false,
                 on_conveyor: false,

@@ -3138,11 +3138,13 @@ pub(crate) fn ground_furniture_dual(
     rooms: &[super::dungeon::DungeonRoomRecord],
     halls: &[super::dungeon::DungeonHallRecord],
     styles: &[RoomStyle],
+    global_feature_scalar: f64,
     r: &mut Rng,
 ) {
     let has_style0 = styles.iter().any(|s| s.style == 0);
-    // `DungeonCrawler.cs:369`: `Math.Max(1.0, dungeonRooms.Count / 20.0)`.
-    let global_feature_scalar = (rooms.len() as f64 / 20.0).max(1.0);
+    // `DungeonCrawler.cs:389`: `Math.Max(1.0, dungeonRooms.Count / 20.0)`
+    // snapped before the entrance walk — `data.globalFeatureScalar` arrives
+    // pre-computed from the layout room count.
     let (mut alch, mut bewitch, mut candles) =
         dual_furniture_budgets(world.width, global_feature_scalar, has_style0);
     let max_x = world.width;
@@ -4892,6 +4894,7 @@ mod tests {
                 std::slice::from_ref(&room_rec),
                 std::slice::from_ref(&hall_rec),
                 &styles,
+                1.0,
                 &mut rng,
             );
             let count = w

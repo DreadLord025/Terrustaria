@@ -7,15 +7,23 @@
 //! open (`crate::world_sim::npcs::talk_to_npc`, `Main.cs:43069-43083`)
 //! landed with S1-E-10a; this module draws their result.
 //!
-//! Deferred (documented in docs/ANALYSIS.md "Town chatter UI (S1-E-10b)"):
-//! the interaction buttons other than Close (`NPCInteractions.All`,
-//! `NPCInteractions.cs:486-531` — shop/happiness/housing/reforge/… ride
-//! systems the panel task does not own), the corner item
-//! (`Main.DrawNPCChatBottomRightItem`, `:39789`), the sign-editing blinker
-//! (`NPCChatPanel.cs:236-262`), the Dryad Stardew override (`:195-213`)
-//! and the gamepad/virtual-keyboard arms. The NPC portrait's Detailed
-//! arm landed with the W4-g58 retire (`ui::chat_portrait`, the `:79`
-//! call site); its hop math lives below (`portrait_hop_lift`).
+//! The interaction row is the full `NPCInteractions.All` registry
+//! (`NPCInteractions.cs:487-532`): every conditioned entry (shops, Tax
+//! Collector, Nurse, Close, OpenSign, Stardew/`DryadPurification`, Angler,
+//! Pet, Old Man, Guide tip/reverse-craft, Party Girl, Tinkerer reforge,
+//! Stylist, Dye Trader, Tavernkeep, Happiness, RequestHome) rides the same
+//! [`live_interactions`] walk the draw and `app/clicks.rs` read.
+//!
+//! Still deferred (docs/ANALYSIS.md "Town chatter UI (S1-E-10b)"): the coin
+//! rows (`TryAddCoins`), the corner item
+//! (`Main.DrawNPCChatBottomRightItem`, `:39789`), the sign-editing IME
+//! feed/panel anchor (`NPCChatPanel.cs:242-255`; the draw half is ported
+//! behind the `ime_composition` parameter), the gamepad/virtual-keyboard
+//! arms, and the unported action bodies that currently only play their
+//! sound/hop or clear the text (`Main.HelpText`, `Lang.BartenderHelpText`,
+//! `NPC.SpawnSkeletron`). The NPC portrait's Detailed arm landed with the
+//! W4-g58 retire (`ui::chat_portrait`, the `:79` call site); its hop math
+//! lives below (`portrait_hop_lift`).
 
 use glam::Vec2;
 use tr_render::SpriteRenderer;
@@ -58,17 +66,6 @@ pub(crate) fn interaction_lines(count: usize) -> usize {
     count.div_ceil(4) // `Math.Ceiling(count / 4f)` (`:174`)
 }
 
-/// The live interaction count (`PrepareInteractions`' Condition filter,
-/// `NPCChatPanel.cs:164-175`): index 0 is always CloseChat
-/// (`NPCInteractions.cs:271-287`, `Condition() => true`), index 1 the
-/// sign's `OpenSign` (`:15-42`, `Condition() => LocalPlayer.sign > -1`,
-/// registered AFTER CloseChat at `:515-516`). The shop / happiness /
-/// housing / … buttons are deferred (module header); the merge lane
-/// grows this count alongside [`interactions`].
-pub(crate) fn interaction_count(sign_open: bool) -> usize {
-    1 + usize::from(sign_open)
-}
-
 /// The live interaction list (`PrepareInteractions`, `NPCChatPanel.cs:
 /// 164-175`): index 0 is always CloseChat, index 1 the sign's
 /// Close/Edit-Save toggle while a sign is open. The labels ride
@@ -82,9 +79,6 @@ pub(crate) fn interactions(sign_open: bool, edit_sign: bool) -> Vec<String> {
     }
     rows
 }
-
-/// The interaction rows the port renders (`NPCInteractions.Initialize`
-/// registration order, `NPCInteractions.cs:487-531`).
 
 /// The Happiness button's label (`ReportHappiness.GetText`,
 /// `NPCInteractions.cs:300-303`): `Language.GetTextValue("UI.NPCCheckHappiness")`.
@@ -294,6 +288,40 @@ fn interaction_row(ctx: &InteractionCtx) -> Vec<(String, bool)> {
         .collect()
 }
 
+/// The live `PrepareInteractions` count for a HUD caller that has the raw
+/// world / NPC fields (the `ui::mod.rs` panel hit test): same ctx as the draw.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn hud_interaction_count(
+    world: &tr_core::world::World,
+    npcs: &[crate::npc::Npc],
+    talk_npc: Option<usize>,
+    sign_open: bool,
+    edit_sign: bool,
+    stardew: bool,
+    happiness: bool,
+) -> usize {
+    let talk = talk_npc.and_then(|i| npcs.get(i));
+    let ctx = InteractionCtx {
+        sign_open,
+        edit_sign,
+        talk_kind: talk.map(|n| n.kind),
+        talk_type: talk.map_or(0, |n| n.kind.cs_id() as i32),
+        stardew,
+        pet: is_town_pet_interaction(npcs, talk_npc),
+        happiness,
+        can_show_homeless: crate::happiness::can_show_homeless_text(talk),
+        angler_quest_finished: world.angler_quest_finished,
+        hard_mode: world.hard_mode,
+        is_day: world.day_time,
+        transformed_zoologist: crate::happiness::should_bestiary_girl_be_lycantrope(
+            world.blood_moon,
+            world.day_time,
+            world.moon_phase,
+        ),
+    };
+    live_interactions(&ctx).len()
+}
+
 /// `RequestHome.Interact`'s text half (`NPCInteractions.cs:328-369`):
 /// `TownNPCMood_{Name}[Transformed].NoHome` (or the pet/slime chatter
 /// category), a blank line, then `HousingText.HousingRequirements`
@@ -339,7 +367,7 @@ pub(crate) fn request_home_text(ctx: &InteractionCtx) -> String {
 
 /// The panel's box (`NPCChatPanel.cs:65-68` via the selection half's
 /// `chat_box_rect`/`chat_box_height`): `[x, y, w, h]` in UI pixels.
-/// `interaction_count` is the live label count ([`interaction_count`]) —
+/// `interaction_count` is the live label count ([`live_interactions`]) —
 /// the height carries `ceil(count/4)` interaction lines (`:68`, `:174`).
 pub(crate) fn panel_rect(
     lookups: &Lookups,

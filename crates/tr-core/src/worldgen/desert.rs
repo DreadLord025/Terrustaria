@@ -6,7 +6,7 @@
 //! [`Rng`]; the hive's own `FastRandom` is the exact LCG port):
 //!
 //! ```text
-//! Full Desert (WorldGen.cs:12500) — the retry loop over DesertBiome.Place
+//! Full Desert (WorldGen.cs:12543-12591) — the retry loop over DesertBiome.Place
 //!   └── DesertBiome.Place (DesertBiome.cs:13-46)
 //!         ├── DesertDescription.CreateFromPlacement (:40-76)  [invalid → retry]
 //!         ├── SandMound.Place (:9-46)  — the sand dome + PlaceSandColumn
@@ -15,7 +15,7 @@
 //!         │     ├── ClusterGroup.FromDescription → Generate (:34-190)
 //!         │     └── PlaceClustersArea (:224-381)  — the density ladder
 //!         └── AddTileVariance (:383-469)  — the exposed-sand + props pass
-//! Dunes (WorldGen.cs:11517) — desert_dunes.rs, the dune carver
+//! Dunes (WorldGen.cs:11551) — desert_dunes.rs, the dune carver
 //! ```
 //!
 //! Deviations (documented per the golden rule): the `remixWorldGen` and
@@ -32,11 +32,11 @@
 //! `biomes::tile_smooth_slope_one` seam, RNG-free); `CleanupArea`'s
 //! `SquareWallFrame`/`TileFrame` pair runs over the C# hive rectangle through
 //! [`crate::framing::reframe_rect_cross`] (the five per-cell rolls + the
-//! one-cell `frameNeighbors` ring, a01-s39-3); the
-//! per-cell variant rolls still ride `world.frame_rng` rather than the pass
-//! [`Rng`] (a01-s39-3 residual — threading the pass stream needs a
-//! `framing.rs` API change, `reframe_area_inner` is the only writer of the
-//! roll); the
+//! one-cell `frameNeighbors` ring, a01-s39-3); its per-cell variant rolls ride
+//! the pass [`Rng`] (`WorldGen.genRand` IS `Main.rand`, `WorldGen.cs:4349`), the
+//! pass state swapped into `world.frame_rng` for the call
+//! ([`frame_on_pass_rng`]); `PlaceSandColumn`'s per-cell `SquareWallFrame` does
+//! the same; the
 //! `Main.tileSolid[484] = false` poke is a load-order detail the port's tile
 //! data does not model.
 
@@ -324,7 +324,7 @@ fn sand_mound_place(world: &mut World, desc: &DesertGeom, rng: &mut Rng) {
     desert2.y = desert.bottom();
     desert2.h = (desc.desert.bottom() - desert.bottom()).max(0);
     let surface = &desc.surface;
-    // `SandMound.cs:54` liquid gate: `!remixWorldGen && (!surfaceIsDesert ||
+    // `SandMound.cs:59-62` liquid gate: `!remixWorldGen && (!surfaceIsDesert ||
     // !noSurface)`. The gate is constant for the pass, so hoist it out of the
     // per-cell write (`A3-6`).
     let clear_liquid = !world.seeds.contains(SeedFlags::REMIX)
@@ -346,7 +346,7 @@ fn sand_mound_place(world: &mut World, desc: &DesertGeom, rng: &mut Rng) {
             // `Utils.UnclampedSmoothStep(0.5, 0.8, |num4|)` (`Utils.cs:141-144`): the
             // vanilla helper is linear (`(x - min) / (max - min)`), not a clamped
             // smoothstep or a cubic.
-            let num7 = (num4.abs() - 0.5) / 0.3;
+            let num7 = (num4.abs() - 0.5) / (0.8 - 0.5);
             let num8 = (10 + (desert.top() as f64 - num7 * num7 * num7 * 20.0) as i32 + num2)
                 .min(num6);
             let x = i + desert.x;
@@ -359,16 +359,38 @@ fn sand_mound_place(world: &mut World, desc: &DesertGeom, rng: &mut Rng) {
                 j += 1;
             }
         }
-        place_sand_column(world, i + desert.x, num6, desert2.bottom() - num6, clear_liquid);
+        place_sand_column(
+            world,
+            rng,
+            i + desert.x,
+            num6,
+            desert2.bottom() - num6,
+            clear_liquid,
+        );
     }
 }
 
-/// `PlaceSandColumn` (`SandMound.cs:48-70`): sand from the column's top down to
+/// Runs a framing helper on the pass [`Rng`] stream. `WorldGen.genRand` IS
+/// `Main.rand` (`WorldGen.cs:4349`), re-seeded at every pass, so
+/// `Framing.WallFrame`'s / `Framing.TileFrame`'s reset rolls (`Framing.cs:319`,
+/// `:390-391`) come from the same stream as the pass's own draws. The port's
+/// framing helpers consume `world.frame_rng`, so swap the pass state in for the
+/// call, copy the advanced state back into `rng`, and restore `frame_rng`
+/// untouched (same seam as `meteor.rs::frame_on_gen_rng`).
+fn frame_on_pass_rng(world: &mut World, rng: &mut Rng, run: impl FnOnce(&mut World)) {
+    let saved = std::mem::replace(&mut world.frame_rng, rng.0.clone());
+    run(world);
+    rng.0 = world.frame_rng.clone();
+    world.frame_rng = saved;
+}
+
+/// `PlaceSandColumn` (`SandMound.cs:53-75`): sand from the column's top down to
 /// its bottom, the liquid zeroed on the non-remix arm, and `WorldGen.SquareWallFrame`
-/// re-framing the wall of every cell (`:68`). `clear_liquid` carries the
-/// `!remix && (!surfaceIsDesert || !noSurface)` gate (`:54`, A3-6).
+/// re-framing the wall of every cell (`:73`). `clear_liquid` carries the
+/// `!remix && (!surfaceIsDesert || !noSurface)` gate (`:59`, A3-6).
 fn place_sand_column(
     world: &mut World,
+    rng: &mut Rng,
     start_x: i32,
     start_y: i32,
     height: i32,
@@ -385,11 +407,13 @@ fn place_sand_column(
             t.flags &= !FLAG_HALF_BRICK;
             t.flags |= FLAG_ACTIVE;
         }
-        // `WorldGen.SquareWallFrame(startX, num2)` (`SandMound.cs:68`): the
+        // `WorldGen.SquareWallFrame(startX, num2)` (`SandMound.cs:73`): the
         // 3×3 `Framing.WallFrame` ring — `reframe_walls_area(.., radius 1,
         // reset)` is exactly that ring (the centre re-rolls its variant, the
-        // eight neighbours reuse the stored one, `WorldGen.cs:80198-80209`).
-        reframe_walls_area(world, start_x, num, 1, true);
+        // eight neighbours reuse the stored one, `WorldGen.cs:81707-81717`).
+        frame_on_pass_rng(world, rng, |w| {
+            reframe_walls_area(w, start_x, num, 1, true);
+        });
         num -= 1;
     }
 }
@@ -604,7 +628,7 @@ fn surface_is_desert_swap(micro: MicroSeedFlags) -> bool {
 
 /// `DesertHive.PlaceClustersArea` (`DesertHive.cs:224-381`): the metaball carve
 /// — the summed inverse-square cluster density decides the concentric shells.
-/// Returns the carved bounds (`UpdateDesertHiveBounds`, `WorldGen.cs:10989`)
+/// Returns the carved bounds (`UpdateDesertHiveBounds`, `WorldGen.cs:11015-11024`)
 /// and fills `smooth_map` — the `PostPlacementEffect[,]` grid (`:210`,
 /// hive-local `[i - area.Left, j - area.Top]`, `Point.Zero` offset): `true`
 /// where the C# sets `PostPlacementEffect.Smooth` (`:284` core clear, `:315`
@@ -692,17 +716,10 @@ fn place_clusters_area_gen(
             if num7 > 3.5 {
                 // `:284`: the core clear carries Smooth unconditionally.
                 smooth = true;
-                // `tile.ClearEverything()` (`Tile.cs:110-121`) then the wall.
-                if let Some(t) = world.tile_mut(i, j) {
-                    t.kind = 0;
-                    t.flags = 0;
-                    t.meta = 0;
-                    t.liquid = 0;
-                    t.frame_x = 0;
-                    t.frame_y = 0;
-                    t.wall = 0; // `Tile.ClearEverything` resets the wall (`Tile.cs:110-121`)
-                    t.wall_frame = 0; // `bTileHeader3` = the wall autotile cell (`Tile.cs:118`)
-                }
+                // `tile.ClearEverything()` (`Tile.cs:110-121`): the tile
+                // fields, the wall paint/coatings (`extras`) and the four
+                // wires all clear (shared helper, desert_entrances.rs).
+                super::desert_entrances::clear_everything(world, i, j);
                 if remix_gate(j, rng) {
                     if let Some(t) = world.tile_mut(i, j) {
                         t.wall = WALL_SANDSTONE;
@@ -779,15 +796,29 @@ fn place_clusters_area_gen(
                 flag2 = false;
             }
             if let Some(kind) = write_tile {
-                // `tile.ResetToType(kind)` (`Tile.cs:249-259`).
-                if let Some(t) = world.tile_mut(i, j) {
-                    t.kind = kind;
-                    t.flags = FLAG_ACTIVE;
-                    t.meta = 0;
-                    t.liquid = 0;
-                    t.frame_x = 0;
-                    t.frame_y = 0;
-                    t.wall_frame = 0; // `bTileHeader2/3` (`Tile.cs:254-255`)
+                // `tile.ResetToType(kind)` (`Tile.cs:249-259`): liquid 0,
+                // `sTileHeader = 32` (active alone), `bTileHeader`/`2`/`3` 0
+                // (paint/coating, frame/wall-frame numbers, wall frame),
+                // frames 0, the wall kept. The world-side paint/coatings
+                // (`extras`), the four wires and the frame numbers live
+                // outside `Tile` in the port.
+                if world.in_bounds(i, j) {
+                    let idx = world.index(i, j);
+                    {
+                        let t = &mut world.tiles[idx];
+                        super::ocean::reset_to_type(t, kind);
+                    }
+                    world.set_extras_at(idx, 0);
+                    world.set_frame_number(idx, 0);
+                    world.set_wall_frame_number(idx, 0);
+                    for color in [
+                        crate::wiring::WireColor::Red,
+                        crate::wiring::WireColor::Blue,
+                        crate::wiring::WireColor::Green,
+                        crate::wiring::WireColor::Yellow,
+                    ] {
+                        world.wires.set(i, j, color, false);
+                    }
                 }
             }
             if let Some(wall_kind) = wall {
@@ -973,22 +1004,26 @@ pub(crate) fn place_tile(world: &mut World, rng: &mut Rng, x: i32, y: i32, kind:
 }
 
 /// `CleanupArea` (`DesertBiome.cs:55-71`): the hive ±20 wall/tile reframe.
-fn cleanup_area(world: &mut World, hive: Rect) {
+fn cleanup_area(world: &mut World, hive: Rect, rng: &mut Rng) {
     // `DesertBiome.cs:58-70`: `i in [Left-20, Right+20)`, `j in [Top-20,
     // Bottom+20)`, each cell gated to `0 < i/j < max-1`, then
     // `SquareWallFrame(i, j)` + `WorldUtils.TileFrame(i, j, true)` — the cross
     // helper reproduces the five per-cell rolls and the one-cell ring
-    // (a01-s39-3; the old widened `reframe_rect` rolled once per cell).
-    reframe_rect_cross(
-        world,
-        hive.left() - 20,
-        hive.top() - 20,
-        hive.right() + 19,
-        hive.bottom() + 19,
-    );
+    // (a01-s39-3; the old widened `reframe_rect` rolled once per cell). The
+    // variant rolls ride the pass `genRand` stream (`WorldGen.genRand` IS
+    // `Main.rand`, `WorldGen.cs:4349`).
+    frame_on_pass_rng(world, rng, |w| {
+        reframe_rect_cross(
+            w,
+            hive.left() - 20,
+            hive.top() - 20,
+            hive.right() + 19,
+            hive.bottom() + 19,
+        );
+    });
 }
 
-/// `Full Desert` (`WorldGen.cs:12500-12543` + `DesertBiome.Place`): one
+/// `Full Desert` (`WorldGen.cs:12543-12591` + `DesertBiome.Place`): one
 /// underground desert, placed opposite the dungeon with the vanilla retry
 /// loop. Writes `GenVars.UndergroundDesertLocation`/`HiveLocation` and the
 /// hive bounds through `gv`. `chance_of_entrance` is the config-populated
@@ -1082,7 +1117,7 @@ pub(crate) fn full_desert(
                     }
                 }
             }
-            // `UpdateDesertHiveBounds` (`WorldGen.cs:10989-10998`) runs for
+            // `UpdateDesertHiveBounds` (`WorldGen.cs:11015-11024`) runs for
             // EVERY `flag2` cell (`DesertHive.cs:366-369`), not only when the
             // cluster list is non-empty (A3-10). `place_clusters_area` returns
             // `(0,0,0,0)` only when no cell was marked (the accumulator's
@@ -1097,7 +1132,7 @@ pub(crate) fn full_desert(
                 gv.desert_hive_high = gv.desert_hive_high.min(top);
                 gv.desert_hive_low = gv.desert_hive_low.max(bottom);
                 // Publish the same pair on the world (`UpdateDesertHiveBounds`,
-                // `WorldGen.cs:10991-10998`): the buried-chest `flag20` split
+                // `WorldGen.cs:11017-11024`): the buried-chest `flag20` split
                 // (`:36041`) reads it at gen-time stocking, after the desert
                 // pass has returned (B7/F4 — the reset values only are wrong).
                 world.desert_hive_high = gv.desert_hive_high;
@@ -1105,8 +1140,8 @@ pub(crate) fn full_desert(
             }
             // `AddTileVariance` (`:44` via `DesertHive.Place`).
             add_tile_variance(world, &desc, rng, rock_layer);
-            cleanup_area(world, desc.hive);
-            // `WorldGen.cs:12526-12541`: on a remix world (unless
+            cleanup_area(world, desc.hive, rng);
+            // `WorldGen.cs:12574-12589`: on a remix world (unless
             // `surfaceIsDesertSwapDesertAndSnowBiomes` — surfaceIsDesert &&
             // noSurface, `WorldGen.cs:293-303`), re-sand exposed 396/397/53
             // runs upward.
@@ -1125,7 +1160,7 @@ pub(crate) fn full_desert(
                         // `Next(4, 7)` sits in the loop *condition* and is
                         // re-drawn on every iteration (including the
                         // terminating check), not hoisted once per cell
-                        // (`WorldGen.cs:12534`). Keep the draw inline so the
+                        // (`WorldGen.cs:12582`). Keep the draw inline so the
                         // worldgen stream stays 1:1.
                         let mut k = j;
                         while k < j + rng.range(4, 7)

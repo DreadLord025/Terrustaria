@@ -1,18 +1,22 @@
 //! The entity `Lighting.AddLight` sources (`S1-E-5`).
 //!
-//! C# `Lighting.AddLight` funnels every overload into
-//! `Lighting.AddLight(int i, int j, float r, float g, float b)`
-//! (`Lighting.cs:161-167`), which appends to the active engine's per-frame list
-//! behind `!Main.gamePaused && Main.netMode != 2` (`Lighting.cs:163`).
+//! C# `Lighting.AddLight` has two gate shapes. The gated
+//! `Lighting.AddLight(int i, int j, float r, float g, float b)` overload
+//! (`Lighting.cs:161-167`) — and the `Vector2` overloads that delegate to it
+//! (`Lighting.cs:139-147`, `:155-159`) — append to the active engine's
+//! per-frame list behind `!Main.gamePaused && Main.netMode != 2`
+//! (`Lighting.cs:163`). The 4-arg `AddLight(int i, int j, int torchID, float
+//! lightAmount)` overload (`Lighting.cs:149-153`, used by the dust sources)
+//! calls `_activeEngine.AddLight` directly with NO pause / netMode gate.
 //! `LightingEngine.ApplyPerFrameLights` then max-merges that list onto the
 //! working light map (`LightingEngine.cs:211-238`) **in the same update it was
 //! filled** — the swap runs inside that pass, at its end. [`EntityLights`] is
 //! that pair of lists.
 //!
 //! Ported here: `WorldItem.UpdateItem_VisualEffects`'s RNG-free `AddLight`
-//! arms (`WorldItem.cs:1295-1648`) and `UpdateShimmer`'s shimmered glow
+//! arms (`WorldItem.cs:1333-1680`) and `UpdateShimmer`'s shimmered glow
 //! (`WorldItem.cs:491`, W4-g20 — [`shimmer_light`]). The `Main.rand`-drawing flicker arms and
-//! the `Main.essScale` fragment arms (`:1206-1293`) live in
+//! the `Main.essScale` fragment arms (`:1223-1323`) live in
 //! [`crate::item_lights`] and feed the same list from the fixed step (their
 //! draws ride the `UpdateItems` stream); the dust-gated arms (116, 501 and
 //! the `% 12` halves of 75/`BossBag`) landed in [`crate::item_dust`] (W4-g15)
@@ -31,16 +35,16 @@ use tr_core::TILE_PX;
 
 use crate::itemdata::ItemDef;
 
-/// `ItemID.Sets.Torches` (`ItemID.cs:1371`).
+/// `ItemID.Sets.Torches` (`ItemID.cs:1196`).
 pub(crate) const TORCHES: &[u16] = &[
     8, 427, 3004, 523, 433, 429, 974, 1333, 1245, 3114, 430, 3045, 428, 2274, 431, 432, 4383, 4384,
     4385, 4386, 4387, 4388, 5293, 5353,
 ];
 
-/// `ItemID.Sets.WaterTorches` (`ItemID.cs:1372`).
+/// `ItemID.Sets.WaterTorches` (`ItemID.cs:1198`).
 pub(crate) const WATER_TORCHES: &[u16] = &[523, 1333, 4384];
 
-/// `ItemID.Sets.BossBag` (`ItemID.cs:1383`).
+/// `ItemID.Sets.BossBag` (`ItemID.cs:1213`).
 pub(crate) const BOSS_BAG: &[u16] = &[
     3318, 3319, 3320, 3321, 3322, 3323, 3324, 3325, 3326, 3327, 3328, 3329, 3330, 3331, 3332, 3860,
     3861, 3862, 4782, 4957, 5111,
@@ -52,80 +56,132 @@ const TILE_TORCHES: u16 = 4;
 /// The per-frame `AddLight` list pair (`LightingEngine.cs:35-37`,
 /// `_perFrameLights` / `_oldPerFrameLights`).
 ///
-/// [`Self::end_frame`] is the `Utils.Swap` + `Clear` that closes
-/// `LightingEngine.ApplyPerFrameLights` (`LightingEngine.cs:229-236`), and it
+/// [`Self::end_frame`] is the `Utils.Swap` + `Clear` + stamp that closes
+/// `LightingEngine.ApplyPerFrameLights` (`LightingEngine.cs:211-238`), and it
 /// runs **before** the light pass reads [`Self::visible`] — so the pass sees
 /// THIS update's sources, not the previous one's. The C# normal case is the
 /// same one: `_perFrameLights` is the list it applies; `_oldPerFrameLights`
-/// is only used when a second pass runs in the same update
-/// (`LightingEngine.cs:214-217`).
+/// is used when no update elapsed since the last pass (a second pass in the
+/// same update, or a paused frame, `LightingEngine.cs:214-217`).
 #[derive(Default)]
 pub(crate) struct EntityLights {
     current: Vec<DynamicLight>,
     previous: Vec<DynamicLight>,
     /// `Main.gamePaused`, sampled once per frame before the feeds
-    /// ([`Self::set_paused`]). While set, [`Self::add`] drops sources exactly
-    /// like `Lighting.AddLight`'s `!Main.gamePaused` gate (`Lighting.cs:163`).
+    /// ([`Self::set_frame`]). While set, [`Self::add`] drops sources like
+    /// `Lighting.AddLight`'s `!Main.gamePaused` gate (`Lighting.cs:163`) on
+    /// the gated `(i,j,r,g,b)` overload family; the 4-arg torchID overload
+    /// (`Lighting.cs:149-153`) has no such gate.
     paused: bool,
+    /// `Main.GameUpdateCount`, sampled once per frame with [`Self::set_frame`].
+    update_count: u32,
+    /// `LightingEngine._perFrameLightSwapUpdateCount` (`LightingEngine.cs:33`).
+    swap_update_count: u32,
+    /// `CaptureManager.Instance.IsCapturing`, sampled with [`Self::set_frame`].
+    capturing: bool,
+    /// `false` until [`Self::set_frame`] samples the C# clock: untracked
+    /// instances (unit tests, the pure feeders) keep the plain swap-every-
+    /// `end_frame` behaviour and skip the `<= 8` freshness window.
+    tracked: bool,
 }
 
 impl EntityLights {
-    /// Sample `Main.gamePaused` for this frame's feeds. The port has no
-    /// server-side draw, so `Lighting.cs:163`'s `netMode == 2` half needs no
-    /// arm.
-    pub(crate) fn set_paused(&mut self, paused: bool) {
+    /// Sample the per-frame inputs of `AddLight` / `ApplyPerFrameLights`:
+    /// `Main.gamePaused`, `Main.GameUpdateCount` and
+    /// `CaptureManager.Instance.IsCapturing`. The port has no server-side
+    /// draw, so `Lighting.cs:163`'s `netMode == 2` half needs no arm (and note
+    /// it gates only the `(i,j,r,g,b)` overload plus the `Vector2` forms that
+    /// delegate to it; the 4-arg `(i,j,torchID,lightAmount)` overload at
+    /// `Lighting.cs:149-153` calls the engine directly with no gate).
+    pub(crate) fn set_frame(&mut self, paused: bool, update_count: u32, capturing: bool) {
         self.paused = paused;
+        self.update_count = update_count;
+        self.capturing = capturing;
+        self.tracked = true;
     }
 
     /// `ILightingEngine.AddLight` (`LightingEngine.cs:51-57`): append one
     /// source. `Lighting.AddLight`'s `!Main.gamePaused` gate (`Lighting.cs:163`)
-    /// is applied here through [`Self::set_paused`]; the `netMode == 2` half
-    /// has no port analogue (no server-side draw).
-    ///
-    /// The C# freshness window (`Main.GameUpdateCount -
-    /// _perFrameLightSwapUpdateCount <= 8`, `LightingEngine.cs:53`) is not
-    /// enforced here: the port's feeds all run in the frame pass immediately
-    /// before [`Self::end_frame`], so every appended source belongs to the
-    /// update being lit. Enforcing it needs the app's `GameUpdateCount`.
+    /// is applied here through [`Self::set_frame`]; the `netMode == 2` half
+    /// has no port analogue (no server-side draw). Only the gated
+    /// `(i,j,r,g,b)` overload family (`Lighting.cs:161-167`, plus the
+    /// `Vector2` overloads that call it) is modelled — the 4-arg
+    /// `(i,j,torchID,lightAmount)` overload (`Lighting.cs:149-153`, the dust
+    /// sources) bypasses the pause gate in C#. Once [`Self::set_frame`]
+    /// supplies the clock, the C# freshness window (`Main.GameUpdateCount -
+    /// _perFrameLightSwapUpdateCount <= 8`, `LightingEngine.cs:53`) drops
+    /// late sources too.
     pub(crate) fn add(&mut self, x: i32, y: i32, rgb: [f32; 3]) {
         if self.paused {
+            return;
+        }
+        if self.tracked && self.update_count.wrapping_sub(self.swap_update_count) > 8 {
             return;
         }
         self.current.push(DynamicLight { x, y, rgb });
     }
 
-    /// The list the light pass consumes (C# `_perFrameLights`, the normal case
-    /// of `LightingEngine.cs:211-217`): the sources the frame pass added and
-    /// [`Self::end_frame`] swapped in, this same update.
+    /// The list the light pass consumes: C# `_perFrameLights` normally
+    /// (`LightingEngine.cs:213`), `_oldPerFrameLights` (`previous`) when no
+    /// update elapsed since the last pass (`:214-217`), and `_perFrameLights`
+    /// again while a capture holds the swap back (`:229-237`).
     pub(crate) fn visible(&self) -> &[DynamicLight] {
-        &self.previous
+        if self.tracked && self.capturing && self.update_count != self.swap_update_count {
+            &self.current
+        } else {
+            &self.previous
+        }
     }
 
-    /// `LightingEngine.Clear`'s per-frame list clear (`LightingEngine.cs:63-65`,
-    /// the `Lighting.Clear` arm `BlackFadeCameraTeleport` runs, `Main.cs:64269`).
+    /// `LightingEngine.Clear`'s per-frame list clear (`LightingEngine.cs:59-66`,
+    /// the `Lighting.Clear` arm `BlackFadeCameraTeleport` runs, `Main.cs:64269`),
+    /// including the zeroed `_perFrameLightSwapUpdateCount` stamp.
     pub(crate) fn clear(&mut self) {
         self.current.clear();
         self.previous.clear();
+        self.swap_update_count = 0;
     }
 
-    /// `Utils.Swap` + `Clear` + the `_perFrameLightSwapUpdateCount` stamp
-    /// (`LightingEngine.cs:229-236`).
+    /// `ApplyPerFrameLights`' tail (`LightingEngine.cs:229-237`): the
+    /// `Utils.Swap` + `Clear` + `_perFrameLightSwapUpdateCount` stamp.
+    /// While `Main.gamePaused` the frozen `GameUpdateCount` keeps the C# on
+    /// the `_oldPerFrameLights` arm (`:214-217`) — no swap, no stamp — so the
+    /// last unpaused list stays visible. While `CaptureManager.Instance
+    /// .IsCapturing` (`:229-237`) the C# skips the whole tail (no swap, no
+    /// clear, no stamp).
     pub(crate) fn end_frame(&mut self) {
+        if self.paused {
+            self.current.clear();
+            return;
+        }
+        if self.tracked && self.capturing {
+            return;
+        }
+        if self.tracked && self.update_count == self.swap_update_count {
+            // `list = _oldPerFrameLights` (`:214-217`), then only
+            // `_perFrameLights.Clear()` (`:235`) — the stamp is unchanged.
+            self.current.clear();
+            return;
+        }
         std::mem::swap(&mut self.current, &mut self.previous);
         self.current.clear();
+        if self.tracked {
+            self.swap_update_count = self.update_count;
+        }
     }
 
     /// The `lights` half of the light-map cache key (`LightKey::lights`): every
     /// cell and colour of the list the pass will read. Two frames with the same
     /// key produce the same map.
     pub(crate) fn key(&self) -> u64 {
-        lights_key(&self.previous)
+        lights_key(self.visible())
     }
 }
 
 /// FNV-1a over every `(x, y, rgb)` of a `Lighting.AddLight` source list — the
 /// shared cache key for the engine's per-frame lists ([`EntityLights`] and the
-/// tree-canopy `DrawTrees` sources, `TileDrawing.cs:8122-8133`).
+/// tree-canopy `DrawTrees` sources, `TileDrawing.cs:8287-8402`, the loop inside
+/// `DrawTrees` at `:8211`).
 pub(crate) fn lights_key(lights: &[DynamicLight]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for l in lights {
@@ -184,11 +240,15 @@ pub(crate) fn tile_y(pos: Vec2, size: f32, anchor: XAnchor) -> i32 {
 /// The slot lookup includes the expiry tick: `UpdateBuffs` skips only slots
 /// whose `buffTime <= 0` BEFORE the decrement (`Player.cs:9940-9949`), so the
 /// 1 → 0 tick still runs the Shine arm (`find_buff_index` requires
-/// `buff_time >= 1` and drops it). A live slot with `buff_type <= 0` is still
-/// rejected (c0622).
+/// `buff_time >= 1` and drops it). A live slot with `buff_type <= 0` — or a
+/// stale slot already marked `-1` by `update_buffs_tick` — is still rejected
+/// (c0622). The fixed `Player::update` samples this right after
+/// `update_buffs_tick` (before `remove_expired_buffs` and the movement block,
+/// at the pre-movement centre) into `Player::shine_light`, which the frame
+/// feed replays.
 pub(crate) fn shine_light(p: &crate::player::Player) -> Option<(i32, i32, [f32; 3])> {
     let slot = p.buffs.find_buff_slot_including_expired(11)?;
-    if p.buffs.buff_type[slot] <= 0 {
+    if p.buffs.buff_type[slot] <= 0 || p.buffs.buff_time[slot] < 0 {
         return None;
     }
     let (cx, cy) = p.center();
@@ -198,9 +258,10 @@ pub(crate) fn shine_light(p: &crate::player::Player) -> Option<(i32, i32, [f32; 
 /// `WorldItem.UpdateShimmer`'s shimmered glow (`WorldItem.cs:491`, W4-g20):
 /// `Lighting.AddLight(base.Center, (1f - shimmerTime) * 0.8f, …)` — a white
 /// light that fades as the transformed drop's ramp dries back to 0. The C#
-/// reads `shimmerTime` BEFORE the `:527-553` ramp update; the frame feed
-/// passes the post-tick value, so the port's ramp runs one tick ahead (c0622,
-/// cross-file — the pre-tick snapshot needs the item step/draw caller). The
+/// reads `shimmerTime` BEFORE the `:527-554` ramp update and adds the light
+/// inside `UpdateShimmer` (the fixed step, before `MoveInWorld`); the items
+/// pass feeds it from that step with the pre-ramp snapshot of `shimmered`,
+/// `shimmerTime` and the position (`world_sim/items.rs`). The
 /// `AddLight(Vector2, …)` overload truncates the quotient per axis
 /// (`Lighting.cs:144-147`, `XAnchor::Center`). RNG-free *here*: the `Next(30)`
 /// dust branch ahead of it (`:468-490`) rides the fixed step as

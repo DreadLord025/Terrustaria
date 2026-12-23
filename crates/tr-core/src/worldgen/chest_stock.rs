@@ -374,6 +374,11 @@ pub struct ChestSiteEvent {
     /// denominator (`num = 15`, `if (tenthAnniversaryWorldGen) num *= 3`,
     /// `WorldGen.cs:36300-36304`).
     pub anniversary: bool,
+    /// `SecretSeed.rainbowStuff.Enabled` (`MicroSeedFlags::RAINBOW_STUFF`):
+    /// the rainbow glowstick 5643 (`GenerateRainbowGlowsticks` also trips on
+    /// `tenthAnniversaryWorldGen`, `WorldGen.cs:439-449`) and the rainbow
+    /// flare 5379 rows (`:37057-37066`/`:37355-37364`).
+    pub rainbow: bool,
     /// `Main.notTheBeesWorld` (`SeedFlags::NOT_THE_BEES`): the `flag18`
     /// half (`flag18 = notTheBeesWorld && tenthAnniversaryWorld`, `:36433`)
     /// that arms the `(21, 29)`/`(467, 11)` jungle-family disjuncts.
@@ -575,6 +580,9 @@ pub fn stock_placed_chest_plain(
         ore_tiers: world.ore_tiers,
         get_good: world.seeds.contains(crate::seeds::SeedFlags::FOR_THE_WORTHY),
         anniversary: world.seeds.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY),
+        rainbow: world
+            .micro_seeds
+            .contains(crate::seeds::MicroSeedFlags::RAINBOW_STUFF),
         not_the_bees: world.seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES),
         dual_dungeons,
     };

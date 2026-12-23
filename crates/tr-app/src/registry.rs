@@ -459,6 +459,12 @@ pub fn tile_drop(tile: u16, frame_y: i16) -> Option<u16> {
         // fallback dropped Bottle 31 for every bottle style and Timer1Second
         // 583 for every timer style.
         13 | 144 => None,
+        // `case 239` / `case 519` / `case 528` (`WorldGen.cs:65747-65841` /
+        // `:65632-65643`) depend on frameX / frameY+RNG: the per-cell
+        // `cell_drops` arms carry them. This frame_y-only accessor refuses so
+        // the `by_tile` fallback never leaks Gold Bar 19 for every metal-bar
+        // style (239) or the Cattail/MushroomVines items for 519/528.
+        239 | 519 | 528 => None,
         _ => by_tile(tile),
     }
 }

@@ -656,9 +656,9 @@ pub(crate) fn player_lights_b_prefixed(
     out
 }
 
-/// [`player_lights_b_prefixed`] with the held prefix folded to 0 (the draw
-/// feed's signature: `app/frame/draw.rs` has the prefix on the inventory slot
-/// but does not pass it yet).
+/// [`player_lights_b_prefixed`] with the held prefix folded to 0 (the
+/// prefix-0 entry point; the draw feed calls [`player_lights_b_prefixed`]
+/// with the held slot's rolled prefix, c1572).
 pub(crate) fn player_lights_b(
     p: &Player,
     held_kind: u16,

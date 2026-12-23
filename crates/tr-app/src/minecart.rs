@@ -1871,9 +1871,20 @@ pub(crate) fn draw_with_brightness(
             (p.y - camera.y) * zoom + screen.y * 0.5,
         ]
     };
+    // `Main.DrawDust`'s 4x4 cull (`Main.cs:39896`) with the else-kill
+    // (`:40087-40090`): the cart sparks are drawn here AHEAD of `dust_draw`,
+    // so the cull must land before this draw — an off-screen spark is
+    // deactivated without the extra off-screen draw (c5297/c5299).
+    let cull = crate::rain::splash_cull_rect(camera - screen * 0.5, screen);
     for i in 0..tr_core::particles::DUST_SENTINEL {
         let d = *pool.slot(i);
         if !d.active {
+            continue;
+        }
+        if matches!(d.dust_type, 213 | 260 | 211 | 107)
+            && !crate::dust_draw::dust_in_cull_rect(d.position, cull)
+        {
+            pool.slot_mut(i).active = false;
             continue;
         }
         match d.dust_type {

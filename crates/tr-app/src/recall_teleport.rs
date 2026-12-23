@@ -77,7 +77,7 @@
 //!   request) have no port; `whoAmI == Main.myPlayer` always holds.
 //! * `Spawn`'s unported state is dropped with a citation: the head/body/leg
 //!   position + rotation resets (`:37930-37935`, the composite arms recompute
-//!   per frame), `lavaOpacity` (`:37938`), `insideUnbreakableWalls` +
+//!   per frame), `insideUnbreakableWalls` +
 //!   `DoUnbreakableWallScan` (`:37939-37940`, derived per tick in
 //!   `scene_scan.rs`), `DamageTracker.Reset` (`:37941`), the advanced/social
 //!   shadows are PORTED (`ResetAdvancedShadows` + 3x `UpdateSocialShadow`,
@@ -545,10 +545,16 @@ pub(crate) fn spawn_recall(app: &mut App) {
     };
     // `:37904` StopVanityActions — StopPettingAnimal + SitUp + StopSleeping.
     p.stop_vanity_actions();
-    // `:37909-37912` whoAmI == Main.myPlayer: Main.cameraX = 0f; Main.cameraY
-    // = 0f (the draw-time camera offset the teleport transition reads).
+    // `:37909-37917` whoAmI == Main.myPlayer: Main.cameraX = 0f; Main.cameraY
+    // = 0f (the draw-time camera offset the teleport transition reads), the
+    // mapTime floor (`if (Main.mapTime < 5) Main.mapTime = 5;`) and
+    // Main.instantBGTransitionCounter = 10.
     app.camera_state.camera_x = 0.0;
     app.camera_state.camera_y = 0.0;
+    if let Some(m) = app.map.as_mut() {
+        m.raise_map_time(5);
+    }
+    app.bg_instant = 10;
     // `:37918-37923` FindSpawn + CheckSpawn: the bed spawn re-validates for
     // THIS spawn; a broken bed / invalid room is refused (the C# clears only
     // the transient SpawnX = SpawnY = -1, `:37921-37922`, while the persistent
@@ -563,14 +569,17 @@ pub(crate) fn spawn_recall(app: &mut App) {
             bed = Some((bx, by));
         }
     }
-    // `:37937` lavaTime = lavaMax (lavaOpacity :37938 has no port field).
+    // `:37924` Main.maxQ = true — re-arm the one-shot gfxQuality snap.
+    app.gfx_quality.arm_max_q();
+    // `:37937-37938` lavaTime = lavaMax; lavaOpacity = 1f.
     p.lava_time = p.lava_max;
+    p.frame_state.lava_opacity = 1.0;
     // `:37944-37959` the statLife <= 0 revive-life arm (never fires for a
     // living recaller; carried for the dead-but-not-flagged edge).
     if p.hp <= 0 {
         // `:37946-37953`: pool = max(statLifeMax, statLifeMax2) =
-        // max(life_max_base, max_hp); statLife = max(100, pool / 2).
-        let pool = p.max_hp.max(p.life_max_base);
+        // max(max_hp, stat_life_max2); statLife = max(100, pool / 2).
+        let pool = p.max_hp.max(p.stat_life_max2);
         p.hp = (pool / 2).max(100);
         p.breath = crate::player::BREATH_MAX;
     }
@@ -620,9 +629,8 @@ pub(crate) fn spawn_recall(app: &mut App) {
     p.reset_wet_count();
     p.vx = 0.0;
     p.vy = 0.0;
-    // No C# `Spawn` write; the port's movement pass derives `on_ground`
-    // (documented ambiguity in the audit, `bundle-493` line 80).
-    p.on_ground = false;
+    // No C# `Spawn` write of `on_ground`; the port's movement pass derives it
+    // from `vy == 0.0`, which the velocity zero above already satisfies.
     // `:38060-38064` ResetFallDamage: fallStart = fallStart2 = (int)(Y / 16).
     p.reset_fall_damage();
     // `:37990-37994` ResetAdvancedShadows + 3x UpdateSocialShadow: the spawn
@@ -663,10 +671,7 @@ pub(crate) fn spawn_recall(app: &mut App) {
     // lerp vs snap.
     {
         let player_position = Vec2::new(p.x, p.y);
-        let player_bottom = Vec2::new(
-            p.x + crate::player::WIDTH as f32 * 0.5,
-            p.y + crate::player::HEIGHT as f32,
-        );
+        let player_bottom = Vec2::new(p.x + p.width * 0.5, p.y + p.height);
         let bfd = crate::world_sim::camera::black_fade_dist(app);
         let mut state = std::mem::take(&mut app.camera_state);
         let mut camera = app.camera;
@@ -689,10 +694,6 @@ pub(crate) fn spawn_recall(app: &mut App) {
     // (`BlackFadeCameraTeleport`) is the far-teleport arm of
     // `start_camera_transition_for_player_teleport`. The unported Spawn tails
     // are cited in the module doc.
-    // `:37917` Main.instantBGTransitionCounter = 10 (the local-player Spawn
-    // arm) — the instant-BG window forces the waterfall rescan
-    // (`Main.cs:63545`).
-    app.bg_instant = 10;
     app.player = Some(p);
 }
 
@@ -708,7 +709,7 @@ fn do_potion_of_return_teleport(app: &mut App) {
     // `:37847` RemoveAllGrapplingHooks (the request the player pass drains).
     p.release_grappling_hooks = true;
     // `:37848` PotionOfReturnOriginalUsePosition = base.Bottom.
-    let bottom = (p.x + WIDTH * 0.5, p.y + p.height);
+    let bottom = (p.x + p.width * 0.5, p.y + p.height);
     p.potion_of_return_original_use_position = Some(bottom);
     // `:37849-37850` save immune / immuneTime.
     let was_immune = p.immune;
@@ -720,7 +721,7 @@ fn do_potion_of_return_teleport(app: &mut App) {
     spawn_recall(app);
     // `:37853` PotionOfReturnHomePosition = base.Bottom (post-spawn).
     if let Some(p) = app.player.as_mut() {
-        p.potion_of_return_home_position = Some((p.x + WIDTH * 0.5, p.y + p.height));
+        p.potion_of_return_home_position = Some((p.x + p.width * 0.5, p.y + p.height));
         // `:37855-37856` restore immune / immuneTime.
         p.immune = was_immune;
         p.immune_time = was_immune_time;
@@ -1337,20 +1338,41 @@ mod tests {
     #[test]
     fn the_recall_revive_pool_uses_the_larger_life_cap() {
         // `Player.cs:37946-37953`: pool = max(statLifeMax, statLifeMax2) =
-        // max(life_max_base, max_hp); statLife = 100; if (pool / 2 > 100)
+        // max(max_hp, stat_life_max2); statLife = 100; if (pool / 2 > 100)
         // statLife = pool / 2.
         let mut app = rig(RECALL_POTION, 5);
         {
             let p = app.player.as_mut().unwrap();
-            p.life_max_base = 300;
-            p.max_hp = 80;
+            p.max_hp = 300;
+            p.stat_life_max2 = 360;
             p.hp = 0;
             p.breath = 0;
         }
         spawn_recall(&mut app);
         let p = app.player.as_ref().unwrap();
-        assert_eq!(p.hp, 150, "max(300, 80) / 2 = 150, not the 100 floor");
+        assert_eq!(p.hp, 180, "max(300, 360) / 2 = 180, not the 100 floor");
         assert_eq!(p.breath, crate::player::BREATH_MAX, "breath refilled");
+    }
+
+    #[test]
+    fn the_recall_spawn_raises_map_time_rearms_max_q_and_resets_lava_opacity() {
+        // `Player.cs:37913-37916` `if (Main.mapTime < 5) Main.mapTime = 5;`,
+        // `:37917` `instantBGTransitionCounter = 10`, `:37924` `Main.maxQ = true`,
+        // `:37938` `lavaOpacity = 1f`.
+        let mut app = rig(RECALL_POTION, 5);
+        let map = crate::map::WorldMap::new(&app.world);
+        assert_eq!(map.map_time(), 0, "fresh map starts at 0");
+        app.map = Some(map);
+        {
+            let p = app.player.as_mut().unwrap();
+            p.frame_state.lava_opacity = 0.4;
+        }
+        spawn_recall(&mut app);
+        assert_eq!(app.map.as_ref().unwrap().map_time(), 5, "mapTime floored to 5");
+        assert_eq!(app.bg_instant, 10, "instantBGTransitionCounter = 10");
+        assert!(app.gfx_quality.max_q_armed(), "Main.maxQ = true");
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(p.frame_state.lava_opacity, 1.0, "lavaOpacity = 1f");
     }
 
     /// W4-c46 — `Player.Spawn_SetPositionAtTeamSpawn` (`Player.cs:38345-38363`)
@@ -1529,7 +1551,7 @@ mod tests {
         let mut app = rig(POTION_OF_RETURN, 2);
         let use_bottom = {
             let p = app.player.as_ref().unwrap();
-            (p.x + WIDTH * 0.5, p.y + p.height)
+            (p.x + p.width * 0.5, p.y + p.height)
         };
         {
             let p = app.player.as_mut().unwrap();
@@ -1550,7 +1572,7 @@ mod tests {
         );
         assert_eq!(
             p.potion_of_return_home_position,
-            Some((p.x + WIDTH * 0.5, p.y + p.height)),
+            Some((p.x + p.width * 0.5, p.y + p.height)),
             "the post-spawn home position recorded"
         );
         assert_eq!(p.immune_time, 7, "immune restored");

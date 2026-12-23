@@ -410,6 +410,7 @@ impl App {
             self.capture.interface.end_camera();
             self.capture_frame_buffer = None;
             self.capture_scaled_buffer = None;
+            self.capture_family = None;
             self.chat.new_text(
                 crate::lang::text("Error.CaptureOutOfMemory"),
                 [255, 0, 0],
@@ -559,6 +560,14 @@ impl App {
             game_paused: self.game_paused,
             latest_filter_strength: self.filter_driver.latest_filter_strength,
             cloud_field: &self.cloud_field,
+            // `Main.cloudBGAlpha` + the active `SkyManager` skies
+            // (`DrawSurfaceBG` storm banks / slime / sandstorm / ambience):
+            // `DrawCapture` never resets them.
+            cloud_bg: self.rain.cloud_bg(),
+            slime_sky: &self.slime_sky,
+            sandstorm_sky: &self.sandstorm_sky,
+            sandstorm_severity: self.sandstorm.severity,
+            ambience: &self.ambience.entities,
             event_skies: &self.event_skies,
             forest_hills: &self.forest_hills,
             lantern_sky: &self.lantern_sky,
@@ -646,6 +655,7 @@ impl App {
             // capture, not per chunk); `finish` returns them to `None`.
             frame_buffer: &mut self.capture_frame_buffer,
             scaled_buffer: &mut self.capture_scaled_buffer,
+            capture_family: &mut self.capture_family,
             post,
             noise_tex,
             filter_driver: Some(filter_driver),
@@ -670,6 +680,7 @@ impl App {
             // allocates fresh (one alloc per capture, not per chunk).
             self.capture_frame_buffer = None;
             self.capture_scaled_buffer = None;
+            self.capture_family = None;
             if let Some((data, w, h)) = self.capture.camera.take_output_image() {
                 if !data.is_empty() && w > 0 && h > 0 {
                     // `FinishCapture`'s save + retry loop (`CaptureCamera.cs:377-389`):

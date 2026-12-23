@@ -87,10 +87,8 @@ pub struct PopupText {
     /// `NoStack` (`:46`). Both C# `NewText` overloads pass the caller's
     /// `noStack` only to the merge-loop skip (`:212`); the fresh slot is
     /// reset with `ResetText`, which writes `NoStack = false` (`:101`), and
-    /// `NewText` never copies the parameter into the field. The port's
-    /// reforge spawn keeps setting it `true` (`Main.cs:43004`'s
-    /// `noStack: true`; pinned by `app/flow.rs`'s witness), so the pickup
-    /// merge loop also skips reforge popups — a port-side deviation.
+    /// `NewText` never copies the parameter into the field, so the reforge
+    /// spawn (`Main.cs:43004`'s `noStack: true`) leaves it `false` too.
     pub no_stack: bool,
     /// `coinText` (`:48`) — `newItem.type` in 71..=74 (`:333`).
     pub coin_text: bool,
@@ -337,8 +335,7 @@ pub fn spawn_reforge(
         pool.texts.resize_with(i + 1, PopupText::default);
     }
     let t = &mut pool.texts[i];
-    reset_text(t); // `ResetText` (`PopupText.cs:99-116`)
-    t.no_stack = true; // the reforge call's `noStack: true` (`Main.cs:43004`)
+    reset_text(t); // `ResetText` (`PopupText.cs:99-116`), leaves `NoStack = false` (`:101`)
     t.expert = expert; // `PrepareEffects` (`:401`)
     t.master = master; // `:397-400`
     t.active = true; // `:320`
@@ -380,7 +377,7 @@ pub struct ItemPopup<'a> {
 /// noStack, longText)` (`PopupText.cs:194-393`) for the item-pickup
 /// contexts (`RegularItemPickup` / `ItemPickupToVoidContainer`). Mirrors the
 /// C# in order: the `showItemText`/name gates (`:196-203`), the stack-merge
-/// loop (`:209-308`; both `no_stack` and the reforge popups' own `NoStack`
+/// loop (`:209-308`; the `no_stack` call flag or a popup's own `NoStack`
 /// skip it), the fresh-slot `ResetText` + centring (`:309-392`), the coin
 /// text through [`value_to_name`] (`:232-287` / `:334-388`),
 /// `PrepareEffects` (`:395-412`) and `PrepareDisplayText` (`:414-425`).
@@ -1073,7 +1070,7 @@ mod tests {
         assert_eq!(t.scale, 0.0);
         assert_eq!(t.alpha, 1.0);
         assert_eq!(t.alpha_dir, -1);
-        assert!(t.no_stack);
+        assert!(!t.no_stack, "ResetText clears NoStack (`:101`)");
         assert_eq!(t.display_text, "Legendary Iron Broadsword (3)");
         assert_eq!(t.context, Context::ItemReforge);
         // stack 1 carries no suffix (`PrepareDisplayText`, `:417-420`).
@@ -1508,8 +1505,10 @@ mod tests {
         .unwrap();
         assert_eq!(i4, 2);
         assert_eq!(pool.texts[2].life_time, 300);
-        // The port's reforge popup carries `no_stack` (flow.rs witness), so a
-        // same-named pickup does not merge into it.
+        // C# never stores the call-time `noStack` on the spawned popup
+        // (`ResetText` clears `NoStack`, `:101`; the argument only skips the
+        // merge loop at `:212`), so a later same-named pickup merges into
+        // the reforge popup.
         let mut reforge_pool = Pool::default();
         spawn_reforge(
             &mut reforge_pool,
@@ -1536,7 +1535,8 @@ mod tests {
             &mut measure,
         )
         .unwrap();
-        assert_eq!(i5, 1, "a NoStack popup is skipped by the merge loop");
+        assert_eq!(i5, 0, "a same-named pickup merges into the reforge popup");
+        assert_eq!(reforge_pool.texts[0].stack, 2);
     }
 
     /// `PopupText.cs:232-287` / `:334-388`: coin pickups build the value text

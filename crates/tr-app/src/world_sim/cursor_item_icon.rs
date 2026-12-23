@@ -384,11 +384,11 @@ pub(crate) fn within_snapping_range(p: &crate::player::Player, x: i32, y: i32, d
 /// * 79 bed (`:33593-33610`): the bottom side draws
 ///   `GetItemDrop_Beds(frameY/36)`; the top side draws the Sleeping Icon
 ///   5013 ONLY within the 96-px snap range.
-/// * 597 pylon (`:33611-33658`): `GetPylonItemTypeFromTileStyle(frameX/54)`
+/// * 597 pylon (`:33932-33979`): `GetPylonItemTypeFromTileStyle(frameX/54)`
 ///   then the style 1-10 overrides — the SAME ids the base switch returns
-///   (`TETeleportationPylon.cs:115-131`), so the override chain is a no-op
-///   kept for the citation; the port reuses `PylonType::item_id`
-///   (`tr-core/pylons.rs:78`, style 0/out-of-range → 4876).
+///   (`TETeleportationPylon.cs:116-132`), so the override chain is a no-op
+///   kept for the citation; the port uses `PylonType::item_id_from_tile_style`
+///   (`tr-core/pylons.rs`, raw `frameX/54`: style 0/11+/256+ → 4876).
 /// * 621 → 3750, 464 → 3814, 699 → 5482 (the constant arms).
 /// * 33 candles (`:33677-33682`): `GetItemDrop_Candles(frameY/22)`.
 /// * 441/468 fake chests (`:33691-33732`): `GetChestIcon(frameX/36,
@@ -416,12 +416,10 @@ pub(crate) fn hover_icon_simple(
             }
         }
         597 => {
-            // `PylonType::from_tile_style` + `item_id` — the style IS the
-            // type (`TETeleportationPylon.cs:175-178`); an out-of-range
-            // style falls to SurfacePurity's 4876 (the `_ => 4876` arm).
-            let id = tr_core::pylons::PylonType::from_tile_style(fx / 54)
-                .unwrap_or(tr_core::pylons::PylonType::SurfacePurity)
-                .item_id();
+            // `GetPylonItemTypeFromTileStyle(frameX / 54)` switches on the RAW
+            // int (`TETeleportationPylon.cs:116-132`); 0 / 11+ / 256+ fall to
+            // the `_ => 4876` default (no byte truncation).
+            let id = tr_core::pylons::PylonType::item_id_from_tile_style(fx / 54);
             Some((id, true))
         }
         621 => Some((3750, true)),
@@ -1089,9 +1087,9 @@ mod tests {
         assert_eq!(hover_icon_simple(79, 36, 0, p, 60, 60), Some((0, false)));
     }
 
-    /// The pylon hover arm (`Player.cs:33611-33658`): the style IS the
-    /// type (`frameX/54`); the override chain returns the SAME ids the
-    /// base switch does, so `PylonType::item_id` is the whole decode.
+    /// The pylon hover arm (`Player.cs:33932-33979`): the style IS the
+    /// type (`frameX/54`, raw int — no byte truncation); the override chain
+    /// returns the SAME ids the base switch does.
     #[test]
     fn w4_g86_the_pylon_hover_arm_decodes_the_style() {
         let app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
@@ -1104,6 +1102,11 @@ mod tests {
         assert_eq!(hover_icon_simple(597, 540, 0, &p, 0, 0), Some((5653, true)));
         // Out-of-range style → the `_ => 4876` default.
         assert_eq!(hover_icon_simple(597, 594, 0, &p, 0, 0), Some((4876, true)));
+        // Style 257 (frameX 13878): the RAW int misses 1..=10 → 4876, not the
+        // byte-truncated Jungle 4875 (`TETeleportationPylon.cs:116-132`).
+        assert_eq!(hover_icon_simple(597, 257 * 54, 0, &p, 0, 0), Some((4876, true)));
+        // Style 266 (frameX 14364) → 4876, not Shimmer 5653.
+        assert_eq!(hover_icon_simple(597, 266 * 54, 0, &p, 0, 0), Some((4876, true)));
     }
 
     /// The constant + candle arms (`Player.cs:33659-33682`) + the

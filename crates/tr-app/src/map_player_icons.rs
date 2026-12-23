@@ -304,11 +304,15 @@ pub(crate) fn death_hover_text(name: &str, last_death: std::time::SystemTime) ->
 }
 
 /// Build a peer's display player from its snapshot — the map twin of
-/// `render/tiles.rs`'s remote draw (position + netOffset, facing, frames).
+/// `render/tiles.rs`'s remote draw. The map head position uses
+/// `player[k].position` ONLY (no `netOffset`): `Main.cs:57467-57468`
+/// (fullscreen), `:57238-57239` (minimap), `:57179-57180` (overlay) —
+/// `netOffset` is the client-side smoothing lag and is added for the
+/// world draw, not the map (`c1770`).
 pub(crate) fn remote_pin_player(world: &tr_core::World, rp: &PlayerNet) -> Player {
     let mut p = Player::spawn(world);
-    let rx = rp.x + rp.off_x;
-    let ry = rp.y + rp.off_y;
+    let rx = rp.x;
+    let ry = rp.y;
     p.x = rx;
     p.y = ry;
     p.prev_x = rx;

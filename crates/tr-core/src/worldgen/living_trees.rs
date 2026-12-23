@@ -76,7 +76,7 @@ fn potential_dungeon_overlap(
     setup
         .dungeons
         .iter()
-        .position(|d| Rect::intersect(d.outer.hitbox(), r) != Rect::EMPTY)
+        .position(|d| d.outer.intersects(r))
 }
 
 pub(crate) const TILE_LIVING_WOOD: u16 = 191;

@@ -564,10 +564,10 @@ pub(crate) struct DeathSnapshot {
     /// precedent); no player → false.
     pub apprentice_t3: bool,
     /// `this.MaxUpdates` (`extraUpdates + 1`) — the 634/635 lunar-flare
-    /// death's kick vector scales by it (`:72004`).
+    /// death's kick vector scales by it (`:73277`).
     pub max_updates: f32,
     /// `base.ai[2]` — the 590 shadow-flame death's gore/dust variant gate
-    /// (`ai[2] == 1f` → dust 31 + gore 61, `:72618`).
+    /// (`ai[2] == 1f` → dust 31 + gore 61, `:73940/73953`).
     pub ai2: f32,
     /// `base.wet` — the 1037/1049 death's `!wet` dust gate (`:75336`). The
     /// pool's centre-cell liquid probe stand-in (the S1-P-i35 field doc).
@@ -590,7 +590,7 @@ pub(crate) struct DeathSnapshot {
     /// passes damage 1000, `:54042`). The field is read by the witnesses
     /// only (the 12 dead-gate pin + the 281 damage-neutrality pin).
     pub damage: i32,
-    /// `this.oldPos` (`Projectile.cs:388`) — the per-kind trail ring
+    /// `this.oldPos` (`Projectile.cs:391`) — the per-kind trail ring
     /// (`TrailCacheLength[type]` deep: 30 for 16/34, 25 for 1047, 60 for 79,
     /// 20 for 711/686/931/1039, …; `p.trail_len`). The pool fills it via
     /// `shift_trailing_history` for the `trailing_mode >= 0` kinds; an
@@ -598,7 +598,7 @@ pub(crate) struct DeathSnapshot {
     /// (the C#'s own "no entry" break).
     pub old_pos_ring: [Vec2; TRAIL_RING_CAP],
     /// `this.oldPos.Length` after `SetDefaults`' `Array.Resize`
-    /// (`Projectile.cs:718-728`, `ProjectileID.Sets.TrailCacheLength`):
+    /// (`Projectile.cs:733-742`, `ProjectileID.Sets.TrailCacheLength`):
     /// the death arms walk `0..trail_len` and derive `GetLerpValue` and the
     /// 0.3/0.65/0.75/0.85 thresholds from it — not from the storage cap.
     pub trail_len: usize,
@@ -765,13 +765,13 @@ fn death_bursts(
                 d.scale = 0.8;
             }
         }
-        // `:75554-75561` — the 76/77/78: 5 dust-27 alpha 80 scale 1.5,
+        // `:77141-77148` — the 76/77/78: 5 dust-27 alpha 80 scale 1.5,
         // noGravity. No explicit draw.
         76 | 77 | 78 => plain_burst(s, dust, rng, ctx, world, 5, 27, 0.0, 0.0, 80, Color::default(), 1.5, None, true),
-        // `:75562-75569` — the 55/719: 5 dust-18 scale 1.5, noGravity. No
+        // `:77149-77156` — the 55/719: 5 dust-18 scale 1.5, noGravity. No
         // explicit draw.
         55 | 719 => plain_burst(s, dust, rng, ctx, world, 5, 18, 0.0, 0.0, 0, Color::default(), 1.5, None, true),
-        // `:74770-74779` — the 158: 10 dust-9, noGravity + velocity -= vel×0.5.
+        // `:76293-76303` — the 158: 10 dust-9, noGravity + velocity -= vel×0.5.
         158 => velocity_sub_burst(s, dust, rng, ctx, world, 10, 9, 0.5),
         // `:74780-74789` — the 159: 10 dust-11, noGravity + velocity -= vel×0.5.
         159 => velocity_sub_burst(s, dust, rng, ctx, world, 10, 11, 0.5),

@@ -294,7 +294,7 @@ fn clear_wires(world: &mut World, x: i32, y: i32) {
 /// zeroed, and the `World`-side storage the C# headers carry — wall paint,
 /// the Echo/Glow coatings (`extras`) and all four wires (`wires`) — clears
 /// with it.
-fn clear_everything(world: &mut World, x: i32, y: i32) {
+pub(super) fn clear_everything(world: &mut World, x: i32, y: i32) {
     {
         let Some(t) = world.tile_mut(x, y) else {
             return;
@@ -308,6 +308,11 @@ fn clear_everything(world: &mut World, x: i32, y: i32) {
         t.frame_y = 0;
         t.wall_frame = 0;
     }
+    // `bTileHeader2 = 0` (`Tile.cs:117`) also zeroes `frameNumber` and
+    // `wallFrameNumber`, which live in `World::variants` in the port.
+    let idx = world.index(x, y);
+    world.set_frame_number(idx, 0);
+    world.set_wall_frame_number(idx, 0);
     clear_extras(world, x, y);
     clear_wires(world, x, y);
 }

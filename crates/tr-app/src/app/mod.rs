@@ -123,6 +123,10 @@ pub(crate) struct App {
     /// (`finish_capture` returns both to `None`, the `:395-399` dispose).
     pub(crate) capture_frame_buffer: Option<(wgpu::Texture, wgpu::TextureView)>,
     pub(crate) capture_scaled_buffer: Option<(wgpu::Texture, wgpu::TextureView, u32)>,
+    /// The 2048² capture layer family (seven world layers + sky/screen):
+    /// allocated once per capture beside the framebuffers and reused by every
+    /// 128-tile chunk (`CaptureCamera.cs:97-100`), cleared at capture finish.
+    pub(crate) capture_family: Option<tr_render::RenderTargetFamily>,
     /// S1-G-13 consumers: `Main.renderCount`'s port for the gated layer path
     /// — the lighting phase index `LightingEngine.ProcessArea` publishes
     /// (`LightingEngine.cs:90-103`: MinimapUpdate→3, ExportMetrics→0, Scan→1,
@@ -306,10 +310,6 @@ pub(crate) struct App {
     pub(crate) popup_texts: crate::popup_text::Pool,
     pub(crate) npc_assets: NpcAssets,
     pub(crate) npc_timer: f32,
-    /// `NPC.noSpawnCycle` (`NPC.cs:6179`) — the one-cycle spawn skip the
-    /// shimmer statue-poof / item-drop arms set (`NPC.cs:91553`/`:91570`);
-    /// `NPC.SpawnNPC` consumes and clears it (`:80171-80175`).
-    pub(crate) npc_no_spawn_cycle: bool,
     /// The worm chain id counter (`AI_006`'s chain identity) — the head
     /// takes the next id, the segments share it.
     pub(crate) next_worm_id: u32,
@@ -330,8 +330,9 @@ pub(crate) struct App {
     /// `UpdateCreativeGameModeOverride` `:17294-17305`): the Journey
     /// difficulty slider's NPC strength multiplier, re-derived once per
     /// game update (`DoUpdate`, `:16847`). `None` outside a Journey world —
-    /// `Main.Difficulty` then answers the world's own GameMode (the port is
-    /// single-difficulty classic, so 1.0).
+    /// `Main.Difficulty` / [`Self::world_difficulty`] then answers the world's
+    /// own `game_mode` (1 => 2.0 Expert, 2 => 3.0 Master, else 1.0 Classic)
+    /// plus the For the Worthy +1.0 (`Main.cs:2901-2926`).
     pub(crate) game_mode_difficulty_override: Option<f32>,
     /// `Main.LocalPlayerCreativeTracker.ItemSacrifices`
     /// (`ItemsSacrificedUnlocksTracker.cs`) — the research counts (W4-c24).
@@ -396,51 +397,53 @@ pub(crate) struct App {
     /// `Main.reforgeItem` — the slot at the menu's (50, 270); the transfer
     /// keeps it at one item (`ItemSlot.cs:821-836`).
     pub(crate) reforge_slot: ItemSlot,
-    /// `Main.reforgeCooldown` (`Main.cs:67053`): 60 ticks after a top-tier
-    /// roll (`:41910`), decremented per tick (`:17121-17123`) and cleared
-    /// while the button is unhovered (`:41568`).
+    /// `Main.reforgeCooldown` (`Main.cs:1945`): 60 ticks after a top-tier
+    /// roll (`:43008`), decremented per tick (`:17396-17398`) and cleared
+    /// while the button is unhovered (`:42661`).
     pub(crate) reforge_cooldown: i32,
-    /// `Main.mouseReforge` (`Main.cs:1947`): the reforge button's hover latch,
-    /// set in the draw block (`:41656`/`:41665`) and read by the per-frame
-    /// scale/cooldown update (`:41559-41572`).
+    /// `Main.mouseReforge` (`Main.cs:2127`): the reforge button's hover latch,
+    /// set in the draw block (`:42746-42750`) and read by the per-frame
+    /// scale/cooldown update (`:42652-42665`).
     pub(crate) mouse_reforge: bool,
     /// `Main.reforgeScale` (`Main.cs:2129`, declared init 0.8): the button's
     /// hover animation scale — +0.02/frame toward 1 while hovered, −0.02
-    /// toward 1 while not (`:41561-41572`).
+    /// toward 1 while not (`:42652-42665`).
     pub(crate) reforge_scale: f32,
-    /// `Main.hairWindow` (`Main.cs:2089`): the Stylist's hair-restyle window
-    /// is open (`OpenHairWindow`, `:43653-43664`). W4-f37: the state machine
+    /// `Main.hairWindow` (`Main.cs:706`): the Stylist's hair-restyle window
+    /// is open (`OpenHairWindow`, `:44800-44811`). W4-f37: the state machine
     /// lands here; the panel DRAW is the recorded M4-TOWN-17 deviation.
     pub(crate) hair_window: bool,
-    /// `Main.oldHairStyle` (`Main.cs:43660`): the hair index latched at the
-    /// window open — Cancel restores it (`:43670`), the price reads the
-    /// change (`:43787`).
+    /// `Main.oldHairStyle` (`Main.cs:2559`): the hair index latched at the
+    /// window open (`:44807`) — Cancel restores it (`:44817`), the price reads
+    /// the change (`:44935`).
     pub(crate) old_hair_style: i32,
-    /// `Main.oldHairColor` (`Main.cs:43661`): the hair tint latched at the
-    /// open — Cancel restores it (`:43671`), the price reads the change
-    /// (`:43791`).
+    /// `Main.oldHairColor` (`Main.cs:2561`): the hair tint latched at the
+    /// open (`:44808`) — Cancel restores it (`:44818`), the price reads the
+    /// change (`:44939`).
     pub(crate) old_hair_color: [u8; 3],
-    /// `Main.hairStart` (`Main.cs:43734`/`:43758`/`:43772`): the style grid's
-    /// first visible index, scrolled ±5 per wheel notch / ±15 per arrow
-    /// click, clamped to `0..=count-15` (`:43778-43785`).
+    /// `Main.hairStart` (`Main.cs:2557`): the style grid's first visible index,
+    /// scrolled ±5 per wheel notch / ±15 per arrow click, clamped to
+    /// `0..=count-15` (`:44882-44932`).
     pub(crate) hair_start: i32,
-    /// `Main.hBar`/`sBar`/`lBar` (`Main.cs:2631-2637` statics: hBar/sBar −1,
+    /// `Main.hBar`/`sBar`/`lBar` (`Main.cs:2631-2635` statics: hBar/sBar −1,
     /// lBar 1; all reset −1 at `OpenHairWindow`, `:44802-44804`): the HSL
     /// slider positions, −1 = "seed from the current colour on the first draw"
-    /// (`:45150-45156`).
+    /// (`:45150-45154`).
     pub(crate) hair_h_bar: f32,
     pub(crate) hair_s_bar: f32,
     pub(crate) hair_l_bar: f32,
-    /// `Main.npcChatFocus1`/`npcChatFocus2` (`Main.cs:43868`/`:43925`): the
+    /// `Main.npcChatFocus1`/`npcChatFocus2` (`Main.cs:1858`/`:1860`): the
     /// Buy/Cancel labels' hover latches — the hover-edge sound 12 fires on
-    /// the transition (`:43870`/`:43879`/`:43927`/`:43936`).
+    /// the transition (`:45017-45030`/`:45074-45087`).
     pub(crate) hair_buy_hover: bool,
     pub(crate) hair_cancel_hover: bool,
-    /// `Main.grabColorSlider` (`Main.cs:43992`): 0 none, 1 hue, 2 saturation,
+    /// `Main.grabColorSlider` (`Main.cs:2639`): 0 none, 1 hue, 2 saturation,
     /// 3 lightness — the dragged slider keeps its grab while the mouse holds.
     pub(crate) hair_grab_slider: i32,
-    /// `NPC.noSpawnCycle` (`NPC.cs:6179`): one spawn call is suppressed while
-    /// set, then the flag clears (`:80171-80174`).
+    /// `NPC.noSpawnCycle` (`NPC.cs:6193`): one spawn call is suppressed while
+    /// set, then the flag clears (`NPC.SpawnNPC`, `NPC.cs:81146-81150`); the
+    /// writes are the CheckActive/checkDead deactivations (`:78949`/`:79093`)
+    /// and the shimmer statue-poof / item-drop arms (`:92813`/`:92830`).
     pub(crate) spawn_no_cycle: bool,
     pub(crate) attack_cd: f32,
     pub(crate) inventory: [ItemSlot; INV],
@@ -493,14 +496,7 @@ pub(crate) struct App {
     /// held left button until its release (`OnSelectionChanged`,
     /// `Player.cs:563`; the release clears it, `TriggersSet.cs:846`).
     pub(crate) block_mouse: bool,
-    /// W4-d13 — the Wire Kite's release-death `Wiring.MassWireOperation`
-    /// requests (`Projectile.cs:72051-72067`): `(owner, ps_x, ps_y, pe_x,
-    /// pe_y)` in TILE coords (`(int)X >> 4`). NOT the live path: the pool's
-    /// queue is drained by `Projectile::drain_mass_wire_ops` at
-    /// `world_sim/projectiles.rs` and applied (or, on a client, sent as
-    /// msg 109) there; this field is never written.
-    pub(crate) pending_mass_wire_ops: Vec<(u8, i32, i32, i32, i32)>,
-    /// Vanilla-style per-slot hotbar scale (selected grows to 1.0).
+
     pub(crate) hotbar_scales: [f32; HOTBAR],
     /// Escape toggles the inventory panel (`Main.OpenInventory`), it no longer quits.
     pub(crate) inventory_open: bool,
@@ -523,12 +519,16 @@ pub(crate) struct App {
     pub(crate) shimmered_npcs: crate::town::ShimmeredTownNpcs,
     /// `IngameFancyUI.OpenUIState(Main.BestiaryUI)`'s port — the bestiary
     /// screen over the world, opened from the inventory's bestiary button
-    /// (`Main.cs:42420-42470`). `Some(index)` = an entry's info page.
+    /// (`Main.cs:42420-42470`): the bool screen-open flag (`true` while the
+    /// bestiary overlay is shown; the selected entry's info page rides
+    /// [`Self::bestiary_selected`]).
     pub(crate) bestiary_open: bool,
     /// BUG-11: `Main.ingameOptionsWindow` (`Main.cs:2025`) — the in-game
     /// options window the inventory's Settings button opens
     /// (`IngameOptions.Open`, `IngameOptions.cs:56`).
     pub(crate) ingame_options: crate::ui::ingame_options::IngameOptions,
+    /// The bestiary overlay's selected entry (`Some(index)` = an entry's info
+    /// page is open, `None` = the list page).
     pub(crate) bestiary_selected: Option<usize>,
     /// The `UIBestiaryTest` working-set state (W4-e23): the filter/sort
     /// engine, the page offset, the option-grid latch and the search bar
@@ -1040,8 +1040,9 @@ pub(crate) struct App {
     /// prefix, favorited))` (`Item.IsNetStateDifferent`'s four fields,
     /// `Player.clientCloneItem` `Player.cs:54517-54523`).
     pub(crate) net_clone_items: HashMap<i16, (u16, u32, u16, bool)>,
-    /// W4-c28: the CLIENT's `Main.netPlayCounter` (`Main.cs:64522-64526`):
-    /// ++ per 60 Hz tick, wrap `> 3600`; `%420` → `13`, `%900` → `36/16/40`.
+    /// W4-c28: the CLIENT's `Main.netPlayCounter` (`Main.cs:2151`; client
+    /// `UpdateClient` `Main.cs:66341-66355`): ++ per 60 Hz tick, wrap
+    /// `> 3600` (`:66342-66344`); `%420` → `13`, `%900` → `36/16/40`.
     pub(crate) net_client_counter: u32,
     /// W4-c28: the pending `PlayerSend` outbox the 60 Hz client cadence fills
     /// (`net_player_sync`); `net_tick` drains it through the existing wires.
@@ -1050,13 +1051,12 @@ pub(crate) struct App {
     /// (`PlayerItemSlotID.Armor0..19`) — the `5 PlayerInventory` diff the
     /// paladin peer loops' shield re-derivation reads on the other side.
     pub(crate) net_armor_last: [u16; 20],
-    /// The heartbeat counter for the `13` cadence (`net_tick` calls).
-    pub(crate) net_beat: u32,
-    /// `Main.netPlayCounter` (`Main.cs:64557`): the host's per-tick server
-    /// counter, wrapping at 3600 (`Main.cs:64558-64562`).
+    /// `Main.netPlayCounter` (`Main.cs:2151`; host server `UpdateServer`
+    /// `Main.cs:66376-66381`): the host's per-tick server counter, `% 3600`
+    /// wrap (`Main.cs:66377-66380`).
     pub(crate) net_play_counter: u32,
-    /// `Main.lastItemUpdate` (`Main.cs:64572-64576`): the round-robin slot the
-    /// 1 Hz `21` heartbeat walks.
+    /// `Main.lastItemUpdate` (`Main.cs:2155`; used `Main.cs:66389-66396`):
+    /// the round-robin slot the 1 Hz `21` heartbeat walks.
     pub(crate) last_item_update: usize,
     /// The host slot id per client-npc index (the `28 NPCStrike` target and
     /// the `23` order), parallel to `npcs` on a joining client.
@@ -1103,7 +1103,7 @@ pub(crate) struct App {
     /// `minimap_hover` above stays the live `mouseInterface` suppression
     /// (`:164`), which must not outlive the live frame.
     pub(crate) minimap_button_flag: Option<ui::minimap::MinimapButton>,
-    /// `Main.mapStyle` (`Main.cs:66750`, default 1): 0 = off, 1 = the minimap
+    /// `Main.mapStyle` (`Main.cs:898`, default 1): 0 = off, 1 = the minimap
     /// frame, 2 = the screen overlay — its tile pass + layer walk landed the
     /// D18 re-fold (research/84 §10.5) and the `:55626-55694` icon block the
     /// f29-tip landing (research/140 §11.1). Cycled by the inventory icon row
@@ -1111,9 +1111,9 @@ pub(crate) struct App {
     /// key (Tab, `Player.cs:24949-24965`, `world_key`); a debug env var selects
     /// it for screenshots.
     pub(crate) map_style: i32,
-    /// `Main.teamCooldown` (`Main.cs:965`): ticks left before the PVP toggle
+    /// `Main.teamCooldown` (`Main.cs:1048`): ticks left before the PVP toggle
     /// and the team cells accept another change (`teamCooldownLen = 300`,
-    /// `Main.cs:66781`). Decremented once per update (`Main.cs:17048-17051`).
+    /// `Main.cs:1050`). Decremented once per update (`Main.cs:17323-17325`).
     pub(crate) team_cooldown: i32,
     /// The `TR_PVP` pin resolved at boot ([`crate::env::pvp_icons`]) — held in a
     /// field so tests can open the PVP draw/click gates without touching the
@@ -1150,27 +1150,20 @@ pub(crate) struct App {
     /// releaseQuickMana = true;`). The C# latch starts false (`Player.cs:1752`,
     /// a fresh `Player` is not ready to fire until an unheld tick has set it);
     /// this Rust field holds the INVERSE — the key's previous-tick state
-    /// (false = ready), read as `mana_key && !app.quick_mana_prev` in
-    /// `world_sim/player.rs:1017`. `App::new` seeds false (ready, matching the
-    /// C# latch after any unheld tick), so a key held on the very first tick
-    /// fires here where a fresh C# `Player` would not. (The QuickHeal twin
-    /// `releaseQuickHeal` `Player.cs:1754` is `quick_heal_prev` below.)
+    /// (true = not ready / key held last tick), read as
+    /// `mana_key && !app.quick_mana_prev` in `world_sim/player.rs`. `App::new`
+    /// and `app/flow.rs` seed it TRUE (not ready), matching a fresh C#
+    /// `Player`: a key held on the very first tick does not fire until an
+    /// unheld tick has armed it. (The QuickHeal twin `releaseQuickHeal`
+    /// `Player.cs:1754` is `quick_heal_prev` below.)
     pub(crate) quick_mana_prev: bool,
-    /// Vestigial: the B-key (`Main.cBuff`) latch. `TriggersSet.CopyInto`
-    /// (`TriggersSet.cs:801-804`) calls `Player.QuickBuff` on the QuickBuff
-    /// trigger: `if (QuickBuff) { p.QuickBuff(); }` — that is every held tick,
-    /// NOT a press edge (`world_sim/player.rs:1022-1035` calls
-    /// `potions::quick_buff` while the key is held and never reads this field).
-    /// Kept only because `app/flow.rs:6906`'s struct literal still initialises
-    /// it; remove both together once that cross-file literal is updated.
-    pub(crate) quick_buff_prev: bool,
-    /// `Main.mouseNPCIndex` (`Main.cs:751`, default −1): the `Main.npc[]`
+    /// `Main.mouseNPCIndex` (`Main.cs:834`, default −1): the `Main.npc[]`
     /// slot whose head rides the cursor for a housing relocation; −1 with
     /// `mouse_npc_type == 0` is the housing query, −1/−1 is nothing.
     pub(crate) mouse_npc_index: i32,
-    /// `Main.mouseNPCType` (`Main.cs:753`, default −1): the carried head's
+    /// `Main.mouseNPCType` (`Main.cs:836`, default −1): the carried head's
     /// NPC type (0 = the housing query's "?"). `SetMouseNPC`
-    /// (`Main.cs:3176-3185`) writes the pair.
+    /// (`Main.cs:3388-3392`) writes the pair.
     pub(crate) mouse_npc_type: i32,
     pub(crate) ui_left_press: bool,
     pub(crate) ui_right_press: bool,
@@ -1204,10 +1197,10 @@ pub(crate) struct App {
     /// `Player.Update`, before the item-check pass).
     pub(crate) drop_right_edge: bool,
     /// `Player.noThrow` (`Player.cs:1456`): the NPC-hover throw lockout
-    /// (`Main.cs:43030`/`:43067` arm it to 4); `dropItemCheck` zeroes it on
-    /// a closed inventory and counts it down (`Player.cs:5109-5116`). The
-    /// hover sites are unported, so nothing arms it today — the field keeps
-    /// the check's shape.
+    /// (`Main.cs:43030`/`:43067` arm it to 4; the port arms 2 from the void
+    /// lens / tile-hover sites (`void_lens.rs`, `world_sim/editing.rs`,
+    /// `signs.rs`) and 4 from the NPC-hover sites); `dropItemCheck` zeroes it
+    /// on a closed inventory and counts it down (`Player.cs:5109-5116`).
     pub(crate) no_throw: i32,
     /// `Player.BlockInteractionWithProjectiles` (`Player.cs:3024`, W4-d21
     /// fold 2) — the static interaction cooldown: the static ctor arms 3
@@ -1255,7 +1248,7 @@ pub(crate) struct App {
     /// edge the achievement popup's click reads (`InGamePopups.cs:124`'s
     /// `Main.mouseLeft && Main.mouseLeftRelease`), consumed per frame.
     pub(crate) ui_left_release: bool,
-    /// `Main.buffAlpha[Player.maxBuffs]` (`Main.cs:668`-ish): the buff bar's
+    /// `Main.buffAlpha[Player.maxBuffs]` (`Main.cs:1008`): the buff bar's
     /// per-slot icon alpha (`Main.DrawBuffIcon`).
     pub(crate) buff_alpha: [f32; crate::buffs::MAX_BUFFS],
     /// The buff bar's right-click removal requests — the C# removes in the
@@ -1373,7 +1366,7 @@ pub(crate) struct App {
     /// flag at the head). W4-g86 research/244 phase 1.
     pub(crate) cursor_item_icon_reversed: bool,
     /// `Main._itemIconCacheScreenPosition`/`_itemIconCacheSelectedItemID`/
-    /// `_itemIconCacheTime` (`Main.cs:2411-2415`): the 10-frame icon
+    /// `_itemIconCacheTime` (`Main.cs:2597-2601`): the 10-frame icon
     /// linger after the tool leaves reach (`ItemIconCacheUpdate`
     /// `:46515-46520`, `ItemIconCacheVerification` `:46522-46540`).
     pub(crate) item_icon_cache_pos: Vec2,
@@ -1481,23 +1474,23 @@ pub(crate) struct App {
     /// The debug *window* (the typed always-present overlay, top-left). Its own
     /// toggle (F4) so it can be up while the large `TR_DEBUG` overlay is off.
     pub(crate) debug_overlay: bool,
-    /// `Main.hideUI` (`Main.cs:2085`): the F11 interface-hide toggle
-    /// (`DoUpdate_F11_ToggleUI`, `Main.cs:18402-18424`). While true the
+    /// `Main.hideUI` (`Main.cs:2267`): the F11 interface-hide toggle
+    /// (`DoUpdate_F11_ToggleUI`, `Main.cs:18682-18704`). While true the
     /// `DrawInterface_8_CheckF11UIHideToggle` layer (`:46175-46183`) returns
     /// false, so every later interface layer stands down (W4-g21 batch 2).
     pub(crate) hide_ui: bool,
-    /// `Main.drawDiag` (`Main.cs:509`): the F7 graphics-diagnostics cycle
-    /// (`DoUpdate_F7_ToggleGraphicsDiagnostics`, `Main.cs:18426-18452`) —
+    /// `Main.drawDiag` (`Main.cs:590`): the F7 graphics-diagnostics cycle
+    /// (`DoUpdate_F7_ToggleGraphicsDiagnostics`, `Main.cs:18706-18732`) —
     /// `(drawDiag + 1) % 3`; >0 forces `showFrameRate` (`:62479-62481`) and
     /// clears the net-diagnostics flag (`:18440-18443`).
     pub(crate) draw_diag: i32,
-    /// `Main.shouldDrawNetDiagnosticsUI` (`Main.cs:647`): the F8 net-diagnostics
-    /// toggle (`DoUpdate_F8_ToggleNetDiagnostics`, `Main.cs:18454-18473`);
+    /// `Main.shouldDrawNetDiagnosticsUI` (`Main.cs:728`): the F8 net-diagnostics
+    /// toggle (`DoUpdate_F8_ToggleNetDiagnostics`, `Main.cs:18734-18753`);
     /// turning it on zeroes `drawDiag` (`:18462-18465`).
     pub(crate) net_diag: bool,
-    /// `Main.showFrameRate` (`Main.cs:991`): the F10 FPS toggle
-    /// (`DoUpdate_F10_ToggleFPS`, `Main.cs:18492-18514`) — `DrawFPS`
-    /// (`Main.cs:21491-21526`) draws the fps/ups line while it holds.
+    /// `Main.showFrameRate` (`Main.cs:1074`): the F10 FPS toggle
+    /// (`DoUpdate_F10_ToggleFPS`, `Main.cs:18772-18793`) — `DrawFPS`
+    /// (`Main.cs:21910-21935`) draws the fps/ups line while it holds.
     pub(crate) show_frame_rate: bool,
     /// `Main.releaseUI` (`Main.cs:2087`): the F11 press-edge latch.
     pub(crate) release_ui: bool,
@@ -1507,8 +1500,8 @@ pub(crate) struct App {
     pub(crate) net_release: bool,
     /// `Main.frameRelease` (`Main.cs:989`): the F10 press-edge latch.
     pub(crate) frame_release: bool,
-    /// `Main.toggleFullscreen` (`Main.cs:1853`): the Alt+Enter press-edge
-    /// latch (`DoUpdate_AltEnter_ToggleFullscreen`, `Main.cs:18385-18400`).
+    /// `Main.toggleFullscreen` (`Main.cs:1961`): the Alt+Enter press-edge
+    /// latch (`DoUpdate_AltEnter_ToggleFullscreen`, `Main.cs:18665-18680`).
     /// The C# starts it false but its per-frame else-arm arms it before any
     /// key arrives; the event-driven port starts armed.
     pub(crate) alt_enter_latch: bool,
@@ -1542,7 +1535,7 @@ pub(crate) struct App {
     /// The raw physical key-down set (`Main.keyState`): unlike [`Self::keys`]
     /// it is NOT pruned by the chat's `WritingText` arm, so Alt+Enter still
     /// works with the chat open (`DoUpdate_AltEnter_ToggleFullscreen` reads
-    /// the raw state, `Main.cs:18385-18400`).
+    /// the raw state, `Main.cs:18665-18680`).
     pub(crate) physical_keys: HashSet<KeyCode>,
     /// `Main.cUp`..`Main.cMount` (`Main.cs:67163-67176`): the live gameplay
     /// bind table, mirrored from `settings.keybinds` so a rebind in the
@@ -1885,8 +1878,9 @@ pub(crate) struct App {
     /// own sway counter — the flower never rides the grass one (its special pass
     /// reads `_sunflowerWindCounter`, `TileDrawing.cs:8918`). C# advances it per
     /// world-update tick (`TilesRenderer.Update()` in `Main.DoUpdateInWorld_Inner`,
-    /// `Main.cs:17812`), so [`Self::sunflower_wind_step`] steps it on the 60 Hz
-    /// accumulator instead of the redraw cadence the grass/tree counters inherited.
+    /// `Main.cs:17812`), so [`Self::sunflower_wind_step`] steps it on the
+    /// 60 Hz accumulator alongside the grass/tree/vine counters
+    /// (`app/frame/draw.rs`, all four in the same 60 Hz stepper).
     pub(crate) sunflower_wind_counter: f32,
     /// The 1/60 stepper that ticks [`Self::sunflower_wind_counter`] — the port
     /// shape of C#'s per-world-update advance (`TileDrawing.Update`).
@@ -2006,8 +2000,6 @@ pub(crate) struct App {
     /// and the strike's `RecordSwing` run pool-side
     /// (`projectile_ai_golf.rs`, S1-P-i55).
     pub(crate) golf_state: tr_core::golf_state::GolfState,
-    /// The falling tombstone projectiles (`Player.DropTombstone`).
-    pub(crate) tomb_falls: Vec<crate::death::TombFall>,
     /// `Player.lostCoins`/`lostCoinString` + the last death text — the
     /// death screen's "Dropped coins" line (`Main.cs:45333-45338`).
     pub(crate) lost_coins: u64,
@@ -3823,6 +3815,29 @@ impl App {
             }
         } else if self.shop_closed_flag {
             self.shop_closed_flag = false;
+        }
+    }
+
+    /// Audit 4 c2161 — re-resolves the NPC-index latches after `world_sim`
+    /// compacts `app.npcs` (`retain`/`remove`): `talk_npc`/`shop_npc` hold
+    /// Vec indices, so removing an earlier slot would otherwise bind them to a
+    /// different NPC (C#'s `Main.npc[]` slots are fixed and never shift).
+    /// `talk_uid`/`shop_uid` are the `Npc.uid`s captured before the
+    /// compaction; a vanished NPC clears its latch (the `SetTalkNPC(-1)`
+    /// close: chat text cleared, mood reset) or closes the shop.
+    pub(crate) fn remap_npc_latches(&mut self, talk_uid: Option<u32>, shop_uid: Option<u32>) {
+        let talk = talk_uid.and_then(|u| self.npcs.iter().position(|n| n.uid == u));
+        if talk.is_none() && self.talk_npc.is_some() {
+            self.set_talk_npc(None);
+            self.npc_chat_text.clear();
+            self.shop_mood = 1.0;
+        }
+        self.talk_npc = talk;
+        let shop = shop_uid.and_then(|u| self.npcs.iter().position(|n| n.uid == u));
+        if shop.is_none() && self.shop_npc.is_some() {
+            self.close_shop();
+        } else {
+            self.shop_npc = shop;
         }
     }
 
@@ -7645,7 +7660,6 @@ impl App {
             // cooldown (`Main.cs:17759-17762`, `NPC.cs:311-318`); the menu
             // backdrop uses the same 0 (`flow.rs:6074`).
             npc_timer: 0.0,
-            npc_no_spawn_cycle: false,
             next_worm_id: 1,
             next_npc_uid: 1,
             plant_boss_uid: 0,
@@ -7905,7 +7919,6 @@ impl App {
             selected: 0,
             selection: crate::hotbar::SelectionState::new(),
             block_mouse: false,
-            pending_mass_wire_ops: Vec::new(),
             hotbar_scales: {
                 let mut s = [0.75; HOTBAR];
                 s[0] = 1.0;
@@ -8128,7 +8141,6 @@ impl App {
             net_client_counter: 0,
             net_player_outbox: Vec::new(),
             net_armor_last: [0; 20],
-            net_beat: 0,
             net_play_counter: 0,
             last_item_update: 0,
             net_npc_slots: Vec::new(),
@@ -8460,7 +8472,6 @@ impl App {
             projectiles: ProjectilePool::new(),
             // `Main.LocalGolfState = new GolfState()` (`Main.cs:6483`).
             golf_state: tr_core::golf_state::GolfState::new(),
-            tomb_falls: Vec::new(),
             lost_coins: 0,
             lost_coin_string: String::new(),
             death_text: String::new(),

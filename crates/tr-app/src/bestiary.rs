@@ -285,10 +285,10 @@ pub fn unlock_state_world(entry: &BestiaryEntryDef, bestiary: &WorldBestiary) ->
 }
 
 /// The bestiary stat card's values, including the populator's per-entry
-/// `OnRefreshStats` adjustments (`BestiaryDatabaseNPCsPopulator.cs:654-667`,
-/// `:757-771`):
+/// `OnRefreshStats` adjustments (`BestiaryDatabaseNPCsPopulator.cs:566-587`
+/// hooks, `:664-683` handlers):
 /// * Eater of Worlds (13): `LifeMax *= NPC.GetEaterOfWorldsSegmentsCount()`
-///   (`NPC.cs:50927-50934`) — 65 normal / 70 expert (`Main.expertMode`, true
+///   (`NPC.cs:51533-51540`) — 65 normal / 70 expert (`Main.expertMode`, true
 ///   for both Expert and Master worlds).
 /// * Flying Dutchman (491): `LifeMax = 4 * NPC(492).lifeMax` (the cannon —
 ///   its own `SetDefaults` also runs the difficulty scaling, `:682`).
@@ -302,8 +302,9 @@ pub fn unlock_state_world(entry: &BestiaryEntryDef, bestiary: &WorldBestiary) ->
 /// one-player count scale (`Main.netMode == 0` → `GetActivePlayerCount()` = 1,
 /// `:18540-18555`). `friendly` / `townNPC` read the kind's SetDefaults flags
 /// ([`NpcKind::is_friendly`] / [`NpcKind::is_town_npc_flag`]); the
-/// `getGoodWorld` twin arms (`:18232-18261`) need `NPC.AnyNPCs` and read false
-/// here (the stat-card snapshot has no live-NPC scan). `difficulty` is
+/// `getGoodWorld` twin arms (`:18232-18261`) need `Main.getGoodWorld` and
+/// `NPC.AnyNPCs` — [`bestiary_stats_env`] takes both (the live NPC scan);
+/// the default overloads read false. `difficulty` is
 /// `Main.Difficulty` (`Main.cs:2901-2927`: Journey 0.5 / Classic 1 /
 /// Expert 2 / Master 3, +1 for getGoodWorld).
 ///
@@ -313,9 +314,8 @@ pub fn unlock_state_world(entry: &BestiaryEntryDef, bestiary: &WorldBestiary) ->
 /// the same pipeline in `bestiary_filter::sort_stats`.
 pub fn bestiary_stats(entry: &BestiaryEntryDef, difficulty: f32) -> crate::npc::EntryStats {
     // The bare-difficulty overload reads a non-hardmode, pre-Plantera world:
-    // `BestiaryUi` carries only `Main.Difficulty` today, so `hard_mode` and
-    // `downed_plant_boss` default false — [`bestiary_stats_with_env`] takes
-    // the two flags the world can thread once the caller carries them.
+    // the live UI path uses [`bestiary_stats_env`] with the world flags from
+    // `BestiaryUi`; this stays for callers/tests without a world.
     bestiary_stats_with_env(entry, difficulty, false, false)
 }
 
@@ -328,6 +328,22 @@ pub fn bestiary_stats_with_env(
     hard_mode: bool,
     downed_plant_boss: bool,
 ) -> crate::npc::EntryStats {
+    let no_npcs = |_: i32| false;
+    bestiary_stats_env(entry, difficulty, hard_mode, downed_plant_boss, false, &no_npcs)
+}
+
+/// [`bestiary_stats_with_env`] plus the remaining live `Main` inputs of
+/// `NPC.ScaleStats`: `Main.getGoodWorld` (the twin-boss tweaks,
+/// `NPC.cs:18232-18261`/`:18561-18575`) and `NPC.AnyNPCs(type)`
+/// (`NPC.cs:91133-91143`, the active-NPC scan those arms read).
+pub fn bestiary_stats_env(
+    entry: &BestiaryEntryDef,
+    difficulty: f32,
+    hard_mode: bool,
+    downed_plant_boss: bool,
+    get_good_world: bool,
+    any_npcs: &dyn Fn(i32) -> bool,
+) -> crate::npc::EntryStats {
     let mut stats = scaled_bestiary_stats(
         entry.kind,
         entry.net_id,
@@ -335,14 +351,16 @@ pub fn bestiary_stats_with_env(
         difficulty,
         hard_mode,
         downed_plant_boss,
+        get_good_world,
+        any_npcs,
     );
     // `Main.expertMode` (`Main.cs:2899`) for the EoW segment count.
     let expert = difficulty >= 2.0;
     match entry.net_id {
-        // `AdjustEaterOfWorldStats` (`BestiaryDatabaseNPCsPopulator.cs:757-760`)
-        // → `GetEaterOfWorldsSegmentsCount` (`NPC.cs:50927-50934`).
+        // `AdjustEaterOfWorldStats` (`BestiaryDatabaseNPCsPopulator.cs:669-672`)
+        // → `GetEaterOfWorldsSegmentsCount` (`NPC.cs:51533-51540`).
         13 => stats.hp *= if expert { 70 } else { 65 },
-        // `AdjustPirateShipStats` (`:762-771`): `4 * NPC(492).lifeMax` — the
+        // `AdjustPirateShipStats` (`:674-683`): `4 * NPC(492).lifeMax` — the
         // cannon's `SetDefaults(492, spawnparams)` runs the same difficulty
         // scaling (`:678-682`), so its scaled HP is the multiplicand.
         491 => {
@@ -353,6 +371,8 @@ pub fn bestiary_stats_with_env(
                 difficulty,
                 hard_mode,
                 downed_plant_boss,
+                get_good_world,
+                any_npcs,
             );
             stats.hp = 4 * cannon.hp;
         }
@@ -374,6 +394,8 @@ fn scaled_bestiary_stats(
     difficulty: f32,
     hard_mode: bool,
     downed_plant_boss: bool,
+    get_good_world: bool,
+    any_npcs: &dyn Fn(i32) -> bool,
 ) -> crate::npc::EntryStats {
     let raw = crate::npc::entry_stats(kind, variant.unwrap_or(SlimeVariant::Blue));
     let npc_type = if net_id < 0 {
@@ -399,14 +421,13 @@ fn scaled_bestiary_stats(
         def_life_max: 0,
         stats_scaled_for_players: 0,
     };
-    let no_npcs = |_: i32| false;
     let env = crate::npc_scaling::ScalingEnv {
         difficulty,
         hard_mode,
-        get_good_world: false,
+        get_good_world,
         downed_plant_boss,
         net_mode: 0,
-        any_npcs: &no_npcs,
+        any_npcs,
     };
     let players = [(true, false)];
     crate::npc_scaling::scale_stats(&mut s, &env, None, None, &players);
@@ -423,7 +444,7 @@ fn scaled_bestiary_stats(
 /// (`BestiaryUnlockProgressReport.EntriesTotal`; `UIBestiaryTest.GetUnlockProgress`
 /// walks `_originalEntriesList`, a copy of `database.Entries`, `:56-57`/`:497-513`,
 /// and `Main.GetBestiaryProgressReport` walks `Main.BestiaryDB.Entries`,
-/// `Main.cs:65524-65539`). The vanilla 1.4.5.8 roster is the generated,
+/// `Main.cs:67365-67381`). The vanilla 1.4.5.8 roster is the generated,
 /// decompiled 546-row table (`BestiaryDatabaseNPCsPopulator.Populate` →
 /// `GetSortedBestiaryEntriesList` with the `NPCBestiaryDrawOffset.Hide` rows
 /// removed, `ContentSamples.cs:765-773`/`:1083-1092`), exposed as
@@ -445,11 +466,14 @@ fn in_vanilla_bestiary_roster(net_id: i32) -> bool {
 }
 
 /// `Main.GetBestiaryProgressReport()`'s completion fraction (the
-/// `BestiaryUI` report): the known entries over the full vanilla roster.
-/// The Zoologist's shop gates read it (`Chest.cs:3265`). The kill-only form
-/// stays for the callers without a world tracker; [`completion_percent_world`]
-/// is the W4-c8 sweep's sight-aware dispatch (the critter entries unlock on
-/// proximity, not kills).
+/// `BestiaryUI` report): the known entries over the full vanilla roster
+/// (`Main.cs:67365-67381`). The Zoologist's shop gates read the WORLD form
+/// [`completion_percent_world`] (`Chest.cs:3268-3269`'s live
+/// `GetBestiaryProgressReport` call), which evaluates every entry's
+/// `UIInfoProvider`; the kill-only form stays for callers/tests without a
+/// world tracker and counts only the kill-ladder (`Gate::Common`) rows — the
+/// Town/Critter/GoldCritter rows need the chat/sight tracker and read as
+/// unknown here (they unlock on chat/proximity, not kills).
 pub fn completion_percent(kills: &KillTracker) -> f32 {
     // `BestiaryUnlockProgressReport.CompletionPercent`
     // (`BestiaryUnlockProgressReport.cs:9-19`): 1 for an empty roster,
@@ -484,17 +508,17 @@ pub fn completion_percent_world(bestiary: &WorldBestiary) -> f32 {
 }
 
 /// W4-c8 sweep — `NPCWasNearPlayerTracker.ScanWorldForFinds`
-/// (`NPCWasNearPlayerTracker.cs:102-130`, called from `Main.cs:17914`
+/// (`NPCWasNearPlayerTracker.cs:102-130`, called from `Main.cs:18194`
 /// under `netMode != 1` every update, BEFORE the `UpdateNPC` loop):
 /// every ACTIVE `CountsAsACritter` NPC whose hitbox intersects a
 /// player's `HitboxForBestiaryNearbyCheck` (the player box inflated
-/// 300×200, `Player.cs:3313-3321`) registers its credit id once
+/// 300×200, `Player.cs:3300-3308`) registers its credit id once
 /// (`_wasSeenNearPlayerByNetId` dedups the scan; the port's BTreeSet
 /// insert is idempotent — the same result). `CountsAsACritter`
-/// (`NPC.cs:6887-6897`): `lifeMax <= 5 && damage == 0 && type != 594
+/// (`NPC.cs:6918-6928`): `lifeMax <= 5 && damage == 0 && type != 594
 /// && type != 686` — the port reads the kind's SetDefaults contact
-/// damage + the live max_hp (the 594/686 exclusions are unported
-/// kinds). The session player is the one hitbox (the S1-D-3p
+/// damage + the live max_hp and skips the ported 594/686 kinds below. The
+/// session player is the one hitbox (the S1-D-3p
 /// convention); a dead player still counts (the C# scan has no dead
 /// gate — only `player.active`). RNG-free.
 /// W4-c8 final — the CROSS-LANE PROVIDER CONTRACT: the gate below is

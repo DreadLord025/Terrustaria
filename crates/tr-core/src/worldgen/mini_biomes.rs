@@ -314,7 +314,7 @@ fn set_liquid(world: &mut World, x: i32, y: i32, kind: crate::tile::LiquidKind, 
 }
 
 /// M5-SEED-2 `SecretSeed.GenerateBiggerAbandonedHouses`
-/// (`WorldGen.cs:431-447`): `biggerAbandonedHouses` makes every cave house a
+/// (`WorldGen.cs:423-437`): `biggerAbandonedHouses` makes every cave house a
 /// big one; the vanilla fallback is a 1-in-3 roll and only under
 /// `errorWorld`:
 ///
@@ -362,10 +362,10 @@ fn max_possible_rooms(world: &World) -> i32 {
 }
 
 /// `HouseUtils`'s seven house families (`HouseType.cs`): the material sets the
-/// `*HouseBuilder` constructors assign (`WoodHouseBuilder.cs:12-22`,
-/// `IceHouseBuilder.cs:12-18`, `JungleHouseBuilder.cs:12-16`,
-/// `DesertHouseBuilder.cs:12-16`, `GraniteHouseBuilder.cs:12-16`,
-/// `MarbleHouseBuilder.cs:12-16`, `MushroomHouseBuilder.cs:12-16`).
+/// `*HouseBuilder` constructors assign (`WoodHouseBuilder.cs:9-24`,
+/// `IceHouseBuilder.cs:10-25`, `JungleHouseBuilder.cs:10-25`,
+/// `DesertHouseBuilder.cs:10-25`, `GraniteHouseBuilder.cs:10-25`,
+/// `MarbleHouseBuilder.cs:10-25`, `MushroomHouseBuilder.cs:9-24`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum HouseType {
     Wood,
@@ -1746,7 +1746,7 @@ fn house_mark_important(world: &mut World, kind: u16) {
     }
 }
 
-/// `WorldGen.PlaceTile`'s platform arm 19 (`WorldGen.cs:60611-60614`): the
+/// `WorldGen.PlaceTile`'s platform arm 19 (`WorldGen.cs:60818-60822`): the
 /// prologue bounds/empty gate (`Main.tileSolid[19]` is true, `Main.cs:8179`),
 /// the inactive-anchor `Tile.Clear(Tile | TilePaint | Slope)`, then
 /// `frameY = 18 * style`, active, kind 19.
@@ -1802,7 +1802,7 @@ fn place_door_world(
     true
 }
 
-/// `WorldGen.PlaceTile`'s door arm (`WorldGen.cs:60413-60451`): the up-hang
+/// `WorldGen.PlaceTile`'s door arm (`WorldGen.cs:60440-60480`): the up-hang
 /// (two free rows under a solid ceiling) else the down-hang (two free rows
 /// over a solid floor), else the refusal.
 fn place_door_tile(
@@ -1826,7 +1826,7 @@ fn place_door_tile(
     place_door_world(world, x, y + 1, style, rng)
 }
 
-/// `WorldGen.PlaceChand` (`WorldGen.cs:53260-53337`): the 3×3 body empty
+/// `WorldGen.PlaceChand` (`WorldGen.cs:53260-53331`): the 3×3 body empty
 /// check, the ceiling support (`nactive`, `tileSolid`, not `tileSolidTop`),
 /// then the 3×3 style frames.
 fn place_chand(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
@@ -6917,7 +6917,7 @@ mod tests {
 
     #[test]
     fn the_bigger_house_flag_always_sizes_up() {
-        // `WorldGen.cs:431-447`: `biggerAbandonedHouses` returns true
+        // `WorldGen.cs:423-437`: `biggerAbandonedHouses` returns true
         // unconditionally; without it and without errorWorld the C# returns
         // false and draws nothing; the errorWorld arm is a fresh `Next(3)`.
         let classic = World::new("mb".into(), 600, 600);

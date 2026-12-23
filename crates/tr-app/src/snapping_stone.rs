@@ -53,14 +53,20 @@
 //!   (`Projectile.cs:13368/13372/13376`), so the slot's immunity row
 //!   rides [`try_making_snapping_stone_strike_with_immunity`].
 //! * The particle VISUALS are the documented skip; the RNG draws are kept
-//!   (the census below). `Dust.NewDust`'s pool-pressure / off-screen early
-//!   outs (`Dust.cs:102-158`) are assumed not to fire (the `prefix.rs`
-//!   pool assumption); `ChildSafety.Disabled = true`
+//!   (the census below). The melee and recharge callers hand the strike the
+//!   live `(&mut DustPool, &SpawnCtx)` and the particle bodies run through
+//!   the `orch_dust` spawners (`Dust.NewDust` cull + pressure bands +
+//!   slot occupancy, `Dust.cs:102-158`); the PVE `damage_pve` walk has no
+//!   dust borrow and falls back to the six-draw replay (`new_dust_draws`,
+//!   the `prefix.rs` pool assumption). `ChildSafety.Disabled = true`
 //!   (`ChildSafety.cs:15`) kills the dangerous-dust branch.
 //! * The `Spawn_*` bodies' own sounds (Item72 `:605`, PyroclasticStone
-//!   `:659`, ArmletOfRuin `:746`) ride the audio façade at the call sites;
-//!   the 206/207 styles have no bank cue yet (the façade returns `None`
-//!   after the same draws — a bank gap, not a behaviour gap).
+//!   `:659`, ArmletOfRuin `:746`) and the owner-side cue draw their case-2
+//!   `Main.rand.Next(-6, 7)` pitch roll inline at the C# position; the
+//!   queued `StrikeSound` carries the roll (`pitch_roll`) and the drain
+//!   plays it pre-pitched (no second gameplay draw). The 206/207 styles
+//!   have no bank cue yet (the façade returns `None` after the same draws —
+//!   a bank gap, not a behaviour gap).
 
 use glam::Vec2;
 use tr_core::loot::DropRng;
@@ -97,13 +103,13 @@ pub(crate) trait StrikeRng: DropRng {
 impl<T: DropRng + ?Sized> StrikeRng for T {}
 
 /// One queued strike sound: the `SOUND_STYLES` name, the world position,
-/// the C# call's `pitchOffset` and `volumeScale` (`SoundEngine.cs:88-99`).
-/// The melee/recharge sites play inline (the `UpdatePlayers` stream); the
-/// PVE site queues them on the pool (`pending_striking_sounds`) and the
-/// world-sim pass drains them on the `UpdateProjectiles` stream — the
-/// S1-E-21c queue→drain convention (the case-2 draws defer to the pass
-/// tail, the recorded ANALYSIS deviation; the particle DUST draws stay
-/// inline in the C#'s order).
+/// the C# call's `pitchOffset` and `volumeScale` (`SoundEngine.cs:88-99`),
+/// and the case-2 pitch roll when it was drawn inline at the C# sound site.
+/// The pool cannot borrow the audio mid-walk, so the cue plays at the drain
+/// (`drain_striking_sounds`) on the hitting lane's stream — the S1-E-21c
+/// queue→drain convention; because the `Main.rand.Next(-6, 7)` roll is
+/// already in `pitch_roll`, the drain consumes nothing on the gameplay
+/// stream, keeping the C#'s sound-before-dust interleave exact.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct StrikeSound {
     pub style: &'static str,
@@ -139,10 +145,9 @@ pub(crate) struct StrikeSound {
 /// callers (local-only hits); the cooldown half is here. The sounds the
 /// C# plays inline (the particle bodies' Item72/PyroclasticStone/
 /// ArmletOfRuin + the owner-side Item30/Item20/Item43) are QUEUED on the
-/// pool (`drain_striking_sounds`) — the S1-E-21c queue→drain convention:
-/// the pool cannot borrow the audio mid-walk, so the case-2 draws defer
-/// to the pass tail (the recorded ANALYSIS deviation); the particle DUST
-/// draws stay inline in the C#'s order.
+/// pool (`drain_striking_sounds`) with their case-2 pitch rolls already
+/// drawn inline at the C# positions; the particle bodies also roll their
+/// dust on the live pool when `dust` is `Some`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn try_making_snapping_stone_strike<R: StrikeRng + ?Sized>(
     pool: &mut ProjectilePool,

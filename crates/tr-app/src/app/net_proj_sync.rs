@@ -282,23 +282,23 @@ impl ProjSync {
         })
     }
 
-    /// The per-update cadence block (`Projectile.cs:17210-17244`), run once
-    /// per fixed step **after** the AI pass, in ascending slot order (the
-    /// C# `Main.projectile` loop). The block sits inside the sub-step
-    /// `while` (`:16710`), so it runs `1 + extraUpdates` times per tick;
-    /// per sub-step, in the source's order: `netUpdate = false`
-    /// (`:16782`, head of the sub-step, BEFORE `AI()` `:16785`) → owner gate
-    /// (`:17221`) → `netUpdate2` promotion → inactive spam reset → the budget
-    /// gate (`< 60` send / cost 5, else park) → the refill decrement. The
+    /// The per-update cadence block (`Projectile.cs:17221-17249`), run once
+    /// per fixed step in ascending slot order (the C# `Main.projectile` loop).
+    /// The block sits at the tail of EACH sub-step `while` (`:16710`), after
+    /// the `:16782` head clear (`netUpdate = false`) and that sub-step's
+    /// `AI()` (`:16785`): per sub-step `netUpdate2` promotion (`:17225`) →
+    /// the budget gate (`< 60` send / cost 5, else park) → the refill
+    /// decrement (`:17246`). `update_dust` records the active sub-step count
+    /// (`net_substeps`) and the sub-steps whose AI re-armed `netUpdate`
+    /// (`net_dirty_mask`), so each sub-step replays its own send decision
+    /// (extraUpdates > 0 can send once per dirty sub-step). The
     /// `netUpdate = false` tail (`:17255`) is **outside** the loop and the
     /// owner gate — it clears every slot's flag every tick, remote ones
     /// included.
     ///
-    /// a18-024 note: the port's AI pass has already run (and sets the single
-    /// aggregate pool flag) before this loop, so the C# head-clear + per-
-    /// sub-step AI interleave is a cross-file change in `projectile.rs`'s
-    /// sub-step loop; this function can only apply the budget arithmetic to
-    /// that aggregate flag.
+    /// c2639-c2646: a pool that never ran `update` this tick (direct cadence
+    /// callers/tests) has `net_substeps == 0` and falls back to one sub-step
+    /// carrying only the `mark_dirty` flag.
     pub(crate) fn update_cadence(
         &mut self,
         pool: &ProjectilePool,
@@ -310,16 +310,27 @@ impl ProjSync {
             let p = &pool.slots()[slot];
             // `SendData`'s early return still lets the bookkeeping run in
             // the C# (the fields tick in single-player too); the port keeps
-            // the same state motion, minus the sends.
-            if p.active && owned_locally(p.owner, local_id, net_mode) {
-                for _ in 0..(1 + p.extra_updates) {
+            // the same state motion, minus the sends. A slot that died of a
+            // prior sub-step still ran its earlier sub-steps (`net_substeps`
+            // > 0), so the replay keys on `owned_locally` and the record.
+            if owned_locally(p.owner, local_id, net_mode)
+                && (p.active || p.net_substeps > 0)
+            {
+                let (substeps, mask) = if p.net_substeps == 0 {
+                    (1u32, 0u32)
+                } else {
+                    (p.net_substeps, p.net_dirty_mask)
+                };
+                for j in 0..substeps {
+                    // `:16785` — this sub-step's AI arm (after the head clear
+                    // it recorded). `mark_dirty` (the interim producer/tests)
+                    // rides the first sub-step's `net_update`.
+                    if j < 32 && (mask >> j) & 1 == 1 {
+                        self.slots[slot].net_update = true;
+                    }
                     self.cadence_slot(pool, slot, local_id, net_mode, &mut sends);
-                    // `:16782` — the C# clears `netUpdate` at the HEAD of
-                    // each sub-step, BEFORE that sub-step's `AI()` re-arms
-                    // it. The port's AI pass ran before this loop, so the
-                    // equivalent moment is the end of the sub-step's send
-                    // decision: the next sub-step then starts clean and
-                    // cannot re-send the same dirty flag (`:17225-17244`).
+                    // `:16782` — the next sub-step starts clean; only its own
+                    // AI arm or a carried `netUpdate2` can send.
                     self.slots[slot].net_update = false;
                 }
             }
@@ -339,24 +350,20 @@ impl ProjSync {
     ) {
         let p = &pool.slots()[slot];
         // `:17221` — `if (!this.active || this.owner != Main.myPlayer)
-        // continue;`: a remote or dead slot pays nothing, not even the
-        // spam refill. a18-015: on the host `Main.myPlayer` is 255, so the
-        // server-owned owner-255 bodies pass `owned_locally` too.
-        if !p.active || !owned_locally(p.owner, local_id, net_mode) {
+        // continue;`: a remote slot pays nothing, not even the spam refill.
+        // The active term is the caller's `net_substeps` record (only an
+        // active sub-step is counted); a18-015: on the host `Main.myPlayer`
+        // is 255, so the server-owned owner-255 bodies pass `owned_locally`.
+        if !owned_locally(p.owner, local_id, net_mode) {
             return;
         }
         let online = net_mode != NET_SP;
         let sn = &mut self.slots[slot];
-        // `:17214-17217` — the parked retry promotes first.
+        // `:17225-17228` — the parked retry promotes first.
         if sn.net_update2 {
             sn.net_update = true;
         }
-        // `:17218-17221` — `if (!this.active) this.netSpam = 0;` (dead code
-        // past the `:17210` gate in the C#; kept for shape parity).
-        if !p.active {
-            sn.net_spam = 0;
-        }
-        // `:17222-17234` — the budget gate.
+        // `:17233-17244` — the budget gate.
         if sn.net_update {
             if sn.net_spam < 60 {
                 sn.net_spam += 5;
@@ -368,12 +375,10 @@ impl ProjSync {
                 sn.net_update2 = true;
             }
         }
-        // `:17235-17238` — the refill, after the send decision.
+        // `:17246-17249` — the refill, after the send decision.
         if sn.net_spam > 0 {
             sn.net_spam -= 1;
         }
-        // The `netUpdate = false` tail (`:17244`) lives outside the
-        // sub-step loop — `update_cadence` clears it once per tick.
     }
 
     /// The section recheck (`Projectile.cs:17246-17256`, host only per
@@ -790,11 +795,10 @@ mod tests {
     /// The budget block sits inside the sub-step `while` (`Projectile.cs:16710`),
     /// and the C# clears `netUpdate` at the HEAD of every sub-step (`:16782`)
     /// before `AI()` (`:16785`) re-arms it — so with `extraUpdates > 0` a
-    /// per-sub-step AI can send `27` more than once per tick (a18-024).
-    /// The port's AI pass runs once before this loop and hands over one
-    /// aggregate flag, so this test still pins the current single-send
-    /// arithmetic; the per-sub-step head-clear + AI interleave is the
-    /// cross-file remainder in `projectile.rs`.
+    /// per-sub-step AI can send `27` once per dirty sub-step (a18-024).
+    /// `update_dust` records the active sub-step count (`net_substeps`) and
+    /// the sub-steps whose AI re-armed the flag (`net_dirty_mask`); the
+    /// replay sends and spends budget per dirty sub-step.
     #[test]
     fn the_update_cadence_runs_per_sub_step() {
         let mut pool = ProjectilePool::new();
@@ -813,16 +817,24 @@ mod tests {
         .expect("a free slot");
         assert_eq!(pool.slots()[0].extra_updates, 1);
         let mut sync = ProjSync::default();
-        // `:16772` clears the flag at each sub-step head, so the one dirty
-        // mark only spends budget on the first.
-        sync.mark_dirty(0);
+        // Two sub-steps, both re-arming netUpdate (`:16782` head clear then
+        // AI per sub-step): two 27s and +5 budget each, refill 1 each.
+        pool.slots_mut()[0].net_substeps = 2;
+        pool.slots_mut()[0].net_dirty_mask = 0b11;
         let sends = sync.update_cadence(&pool, 0, 2);
-        assert_eq!(sends.len(), 1, "the head-clear spends the flag once");
-        assert_eq!(sync.slots[0].net_spam, 5 - 1 - 1);
+        assert_eq!(sends.len(), 2, "one 27 per dirty sub-step");
+        assert_eq!(sync.slots[0].net_spam, 5 * 2 - 2);
         assert!(!sync.slots[0].net_update, "the tail clear runs once");
         // The next clean tick pays only the two refills.
+        pool.slots_mut()[0].net_substeps = 2;
+        pool.slots_mut()[0].net_dirty_mask = 0;
         assert!(sync.update_cadence(&pool, 0, 2).is_empty());
-        assert_eq!(sync.slots[0].net_spam, 1);
+        assert_eq!(sync.slots[0].net_spam, 6);
+        // Dirty only in the second sub-step: one send, two refills.
+        pool.slots_mut()[0].net_substeps = 2;
+        pool.slots_mut()[0].net_dirty_mask = 0b10;
+        assert_eq!(sync.update_cadence(&pool, 0, 2).len(), 1);
+        assert_eq!(sync.slots[0].net_spam, 5 - 2);
     }
 
     /// The `case 27` field snapshot (`NetMessage.cs:776-841`): the non-zero

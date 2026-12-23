@@ -1591,13 +1591,13 @@ pub fn convert_sized_spray_rng(
     }
 }
 
-/// `Convert`'s type-5/6/7 cell arms (`WorldGen.cs:55363-55408` desertify,
-/// `:55409-55445` snow, `:55446-55526` purify): the wall chain, then the
+/// `Convert`'s type-5/6/7 cell arms (`WorldGen.cs:55917-55962` desertify,
+/// `:55963-55999` snow, `:56000-56080` purify): the wall chain, then the
 /// torch / tile ladder in source order.
 ///
 /// Deviations (the `convert_cleanse_cell` / d1 precedent): the wall halves
 /// ride the shared `convert_wall_by_case` (types 5/6 verbatim; type 7's
-/// `:55465` `HardenedSand | Snow | Dirt` union now lives in that function).
+/// `:56019` `HardenedSand | Snow | Dirt` union now lives in that function).
 /// The `RainbowSandAndBlackSandWalls` paint arms are the documented
 /// skip; the re-frame is the `reframe_tiles_area` / `reframe_walls_area`
 /// split (a03-P5-2).
@@ -1606,7 +1606,7 @@ pub fn convert_spray_cell(world: &mut World, x: i32, y: i32, conversion_type: u8
 }
 
 /// The stream-threaded form of [`convert_spray_cell`]: the tree cross-kill
-/// rides the caller's `genRand` (`:56317`); the wall ladder draws nothing.
+/// rides the caller's `genRand` (`:56871`); the wall ladder draws nothing.
 fn convert_spray_cell_rng(
     world: &mut World,
     x: i32,
@@ -1625,7 +1625,7 @@ fn convert_spray_cell_rng(
         return;
     };
     let (kind, wall, active) = (t.kind, t.wall, t.active());
-    // `:55087-55097` — the empty cell converts nothing.
+    // `:55641-55651` — the empty cell converts nothing.
     if !active && wall == 0 {
         return;
     }
@@ -1634,7 +1634,7 @@ fn convert_spray_cell_rng(
     let new_wall =
         crate::growth::convert_wall_by_case(wall, conversion_type, y, world.world_surface, None);
     if let Some(new_wall) = new_wall {
-        // `Convert_ActuallyConvertWall` (`:56329-56343`): non-zero, different.
+        // `Convert_ActuallyConvertWall` (`:56883-56897`): non-zero, different.
         if wall != 0 && wall != new_wall {
             if let Some(t) = world.tile_mut(x, y) {
                 t.wall = new_wall;
@@ -1642,7 +1642,7 @@ fn convert_spray_cell_rng(
             crate::framing::reframe_walls_area(world, x, y, 1, true);
         }
     }
-    // The torch arm (`:55379`/`:55425`/`:55493`): the default style set,
+    // The torch arm (`:55933`/`:55979`/`:56047`): the default style set,
     // styles 16 / 9 / 0 per type.
     if active && kind == 4 && torch_convertible_default(t.frame_y as i32 / 22) {
         let style = match conversion_type {
@@ -1665,7 +1665,7 @@ fn convert_spray_cell_rng(
     let snow = CONV_SNOW.contains(&kind);
     let moss_or = |k: u16| crate::tiledata::TILE_MOSS.has(k);
     let new_kind: Option<u16> = match conversion_type {
-        // Desertify (`:55383-55399`): grass/sand/snow/dirt → 53 (397 over a
+        // Desertify (`:55937-55953`): grass/sand/snow/dirt → 53 (397 over a
         // hardening floor), hardened sand → 397, moss/stone/ice/sandstone →
         // 396.
         5 => {
@@ -1693,7 +1693,7 @@ fn convert_spray_cell_rng(
                 None
             }
         }
-        // Snow (`:55429-55436`): grass/sand/hardened/snow/dirt → 147,
+        // Snow (`:55983-55990`): grass/sand/hardened/snow/dirt → 147,
         // moss/stone/ice/sandstone → 161.
         6 => {
             if (CONV_GRASS.contains(&kind)
@@ -1715,7 +1715,7 @@ fn convert_spray_cell_rng(
                 None
             }
         }
-        // Purify (`:55497-55517`): stone/ice/sandstone → 1 (NO moss arm),
+        // Purify (`:56051-56071`): stone/ice/sandstone → 1 (NO moss arm),
         // golf grass → 477, grass → 2, sand/hardened/snow/dirt → 0 (2 when
         // exposed to air).
         7 => {
@@ -1745,9 +1745,9 @@ fn convert_spray_cell_rng(
         _ => None,
     };
     if let Some(new_kind) = new_kind {
-        // `Convert_ActuallyConvertTile` (`:56312-56327`).
+        // `Convert_ActuallyConvertTile` (`:56866-56881`).
         if active && kind != new_kind {
-            // `:56317` — the tree cross-kill draws the caller's `genRand`
+            // `:56871` — the tree cross-kill draws the caller's `genRand`
             // when the walk was given a stream; the streamless entry keeps
             // the seed stand-in (the tr-app caller seam).
             match rng.as_deref_mut() {
@@ -1760,7 +1760,7 @@ fn convert_spray_cell_rng(
             crate::framing::reframe_tiles_area(world, x, y, 1, true);
         }
     } else if CONV_THORN.contains(&kind) && kind != 69 {
-        // `:55400-55407`/`:55437-55444`/`:55518-55525` — the thorn kill
+        // `:55954-55961`/`:55991-55998`/`:56072-56079` — the thorn kill
         // (`KillTile(i2, j2)` on the live `genRand`; the 69 corrupt-thorn
         // exemption is the C#'s own; the netMode arm is MP-only). The cascade
         // rides the caller's stream when the walk was given one, exactly as
@@ -1783,7 +1783,7 @@ fn convert_spray_cell_rng(
 // tree cross-kill / the reframe superset are the survivor's).
 
 /// `WorldGen.Convert(i, j, conversionType, size)` for the chlorophyte types
-/// 8/9/10 (`WorldGen.cs:55067-55083` walk): the square walk with the
+/// 8/9/10 (`WorldGen.cs:55621-55637` walk): the square walk with the
 /// Manhattan `< 6` gate, each cell through [`convert_chlorophyte_cell`].
 /// The C# call sites all use the single-cell overload (size 0).
 pub fn convert_sized_chlorophyte(
@@ -1887,9 +1887,9 @@ fn convert_chlorophyte_cell_rng(
             crate::framing::reframe_tiles_area(world, x, y, 1, true);
         }
     } else if matches!(kind, 24 | 32 | 201 | 205 | 352 | 636) {
-        // `:55707-55718` / `:55750-55761` — the thorn/evil kinds die (the
+        // `:56261-56272` / `:56304-56315` — the thorn/evil kinds die (the
         // netMode arm is MP-only).
-        let _ = crate::edit::kill_tile_legacy(world, x, y, false);
+        let _ = crate::edit::kill_tile(world, x, y, false, rng);
     }
 }
 

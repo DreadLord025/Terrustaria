@@ -26,7 +26,8 @@ pub fn place_tile(world: &mut World, x: i32, y: i32, kind: u16) -> bool {
     // item dispatcher's legacy arm chain (alch/19/380/314/4/129/137/227 and
     // the 61/71/184/518/519/529/571/549 arms), then the legacy single-tile
     // core (`place_tile_with_entities`).
-    place_legacy_tile(world, x, y, kind, 0, &mut rng, &[])
+    let mut kills = Vec::new();
+    place_legacy_tile(world, x, y, kind, 0, &mut kills, &mut rng, &[])
 }
 
 /// [`place_tile`] with the entity half of `Collision.EmptyTile` threaded in
@@ -1118,7 +1119,7 @@ fn place_item_tile_impl(
             return false;
         }
     }
-    place_legacy_tile(world, x, y, kind, style, rng, players)
+    place_legacy_tile(world, x, y, kind, style, kills, rng, players)
 }
 
 /// The `WorldGen.PlaceTile` legacy arm chain (`WorldGen.cs:59939-60859`) shared
@@ -1129,6 +1130,7 @@ fn place_legacy_tile(
     y: i32,
     kind: u16,
     style: i32,
+    kills: &mut Vec<super::TileKill>,
     rng: &mut UnifiedRandom,
     players: &[(f32, f32, f32, f32)],
 ) -> bool {

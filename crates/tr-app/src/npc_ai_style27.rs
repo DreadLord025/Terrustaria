@@ -24,24 +24,25 @@
 //!
 //! ## RNG — every draw, cited, in stream order
 //!
-//! Classic single-player (the port's difficulty, `getGoodWorld` false,
-//! `netMode` 0, `expertMode` false) draws `Main.rand` at exactly TWO
+//! Classic single-player baseline (the port's single-player `netMode` 0;
+//! the live wiring feeds the world's live `expertMode` and `getGoodWorld`
+//! (`FOR_THE_WORTHY`) flags into `ctx`) draws `Main.rand` at exactly TWO
 //! sites per tick, in this order:
-//! 1. `Main.rand.Next(1000)` (`:25717`) — the roar threshold, drawn EVERY
+//! 1. `Main.rand.Next(1000)` (`:25887`) — the roar threshold, drawn EVERY
 //!    tick: the C# evaluates `600 + Main.rand.Next(1000)` on each
 //!    `localAI[3] >= ...` compare, no short-circuit.
-//! 2. `Main.rand.Next(200)` (`:25719`) — ONLY when the roar fires
+//! 2. `Main.rand.Next(200)` (`:25889`) — ONLY when the roar fires
 //!    (`localAI[3] >= 600 + draw1`), the negative re-arm.
-//! The `getGoodWorld` gate `Main.rand.Next(180)` (`:25648`) is the FIRST
+//! The `getGoodWorld` gate `Main.rand.Next(180)` (`:25818`) is the FIRST
 //! operand of the `&&` chain, so on a getGood world it draws EVERY tick
 //! before the tongue block; the per-attempt `Next(-50, 51)` pair
-//! (`:25663-25664`) draws only inside the `< 4` demon-count gate.
-//! The expert respawn roll (`:25983-26039`) draws, in order:
-//! 3. `Main.rand.Next((int)((double)num365 * 0.7))` (`:25999`) — the
+//! (`:25833-25834`) draws only inside the `< 4` demon-count gate.
+//! The expert respawn roll (`:26155-26213`) draws, in order:
+//! 3. `Main.rand.Next((int)((double)num365 * 0.7))` (`:26172`) — the
 //!    hp-squared cadence gate, expert-only, EVERY tick;
-//! 4. `Main.rand.Next(1 + num366 * 2)` (`:26012`) — only when roll 3
+//! 4. `Main.rand.Next(1 + num366 * 2)` (`:26185`) — only when roll 3
 //!    hits 0 AND fewer than 10 Hungries live;
-//! 5. `Main.rand.Next(10)` (`:26017`) — the free-slot pick loop, up to
+//! 5. `Main.rand.Next(10)` (`:26190`) — the free-slot pick loop, up to
 //!    1000 attempts, only when roll 4 lands `<= 1`; it breaks on the
 //!    first slot whose `i * 0.1f - 0.05f` is not already taken.
 //! Nothing else in the arm draws: the tongue cycle (`ai[1]`/`ai[2]`),
@@ -51,56 +52,53 @@
 //! it through in this order preserves the global draw sequence; the
 //! stream-clone witnesses below are WRITTEN NOT RUN (code-only mode).
 //!
-//! ## Defect catalogue vs the live arm (the audit verdict)
+//! ## Historical defect catalogue (pre-S1-D-3 W-1 `npc.rs::update_wof`)
 //!
-//! The f1701eb0 (aiStyle-29) defect classes, checked against
-//! `npc.rs::update_wof` (M4-BOSS-6b, claimed "the classic path verbatim")
-//! and the sim resolve `world_sim/npcs.rs:3557-3652`:
-//! * **Respawn loop (catastrophic)** — the sim spawns the TWO mirror
-//!   eyes (114) EVERY tick the wall lives (`:3594-3604` sits outside
-//!   the `wants_hungry` gate), and `wants_hungry`/`wants_leech` are
-//!   never cleared after the resolve, so 11 Hungries (and a leech per
-//!   tongue tick) re-spawn every tick too. The C# init runs ONCE
-//!   (`localAI[0] == 1f` → `2f`, `:26041-26043`).
+//! The f1701eb0 (aiStyle-29) defect classes were found in the pre-W-1
+//! `npc.rs::update_wof` stand-in (M4-BOSS-6b, claimed "the classic path
+//! verbatim") and the old sim resolve; that stand-in was RETIRED by
+//! S1-D-3 W-1 and every item below is implemented by `style27_step` in
+//! this module. Kept as the audit record (cites in 1.4.6.2 numbering):
+//! * **Respawn loop (catastrophic)** — the old sim spawned the TWO mirror
+//!   eyes (114) EVERY tick the wall lived, and `wants_hungry`/`wants_leech`
+//!   were never cleared after the resolve, so 11 Hungries (and a leech per
+//!   tongue tick) re-spawned every tick too. The C# init runs ONCE
+//!   (`localAI[0] == 1f` → `2f`, `:26214-26216`); the one-shot drain lives
+//!   in `world_sim/npcs.rs` (`wof_spawns`).
 //! * **Missing band clamps** — `MathHelper.Clamp` to
-//!   `[num346*16, num347*16]` and the 160-px band enforcement
-//!   (`:25833-25842`) exist nowhere in the port; the sim comment even
-//!   cites `:25834-25840` while implementing only the ease.
+//!   `[num372*16, num373*16]` and the 160-px band enforcement
+//!   (`:26003-26012`) existed nowhere in the old port.
 //! * **Bottom scan misses the liquid term** — the C# counts
-//!   `SolidTile || liquid > 0` in BOTH walks (`:25746`/`:25801`); the
-//!   live bottom walk counts solids only (`npc.rs:7347-7351`).
+//!   `SolidTile || liquid > 0` in BOTH walks (`:25916`/`:25971`); the old
+//!   bottom walk counted solids only.
 //! * **Missing InWorld fluff gate** — `WorldGen.InWorld(x, y, 2)` gates
-//!   both inner tests (`:25746`/`:25801`); the live scans have neither
-//!   it nor the defensive `catch` (`:25751-25754`, effectively
+//!   both inner tests (`:25916`/`:25971`); the old scans had neither
+//!   it nor the defensive `catch` (`:25921-25924`, effectively
 //!   unreachable once InWorld passes — documented, not emulated).
 //! * **Missing TargetClosest + dead-player direction pick** — the C# calls
 //!   `TargetClosest()` and, when the target is dead, reads the sign toward
-//!   that SAME `Main.player[target]` slot (`:26076-26091`; the loop
-//!   re-reads one slot, it is not a nearest-active scan); the live arm
-//!   faces by the session player's x.
+//!   that SAME `Main.player[target]` slot (`:26074-26092`; the loop
+//!   re-reads one slot, it is not a nearest-active scan); the old arm
+//!   faced by the session player's x.
 //! * **Missing TargetClosest_WOF** — `dead || !gross` re-picks among
-//!   living horrified players (`:25933-25936`, `NPC.cs:77668-77682`);
-//!   the live arm never re-targets (single-player port: the abandon
-//!   outcome matches, but the pick's facing/rect writes are missing).
-//! * **INT-division quirk** — `num355 = (Bottom + Top) / 2 - height / 2`
-//!   (`:25843`) divides two INTs (the statics are `int`,
-//!   `Main.cs:840`/`:842`); the live arm uses f32 halves
-//!   (`npc.rs:7386`) — odd sums pin 0.5 px off.
-//! * **Rotation drops the num363 scale** — the C# multiplies BOTH aim
-//!   deltas by the distance `num363` BEFORE the Atan2 (`:25960-25963`);
-//!   the live arm atan2's the raw deltas (`npc.rs:7437-7446`). Same
-//!   angle in exact maths for positive scales, but the f32 rounding of
-//!   the scaled operands differs. The player-side halves are INTEGER
-//!   (`(float)(width/2)`, `:25958-25959`/`:25966`/`:25975`), the wall
-//!   centre FLOAT (`:25957`) but the comparison halves INTEGER
-//!   (`:25966`/`:25975`); the offset is the literal `3.14f`.
+//!   living horrified players (`:26105-26108`, `NPC.cs:78621-78635`).
+//! * **INT-division quirk** — `num381 = (Bottom + Top) / 2 - height / 2`
+//!   (`:26013`) divides two INTs (the statics are `int`,
+//!   `Main.cs:840`/`:842`); the old arm used f32 halves — odd sums pinned
+//!   0.5 px off.
+//! * **Rotation drops the num389 scale** — the C# multiplies BOTH aim
+//!   deltas by the distance `num389` BEFORE the Atan2 (`:26130-26135`);
+//!   the old arm atan2'd the raw deltas. The player-side halves are INTEGER
+//!   (`(float)(width/2)`, `:26130-26131`/`:26138`/`:26147`), the wall
+//!   centre FLOAT (`:26129`) but the comparison halves INTEGER
+//!   (`:26138`/`:26147`); the offset is the literal `3.14f`.
 //! * **Missing roar RNG cadence** — `localAI[3]++`, the
 //!   `600 + Next(1000)` threshold and the `-Next(200)` re-arm
-//!   (`:25716-25721`) are skipped as "cosmetic" — but they DRAW from
+//!   (`:25886-25891`) were skipped as "cosmetic" — but they DRAW from
 //!   `Main.rand` every tick, so skipping them desynchronises every
 //!   later draw in the shared stream.
 //! * **Missing localAI[0] == 0 band reset** — the arm's first tick writes
-//!   `wofDrawAreaBottom/Top = -1` (`:25811-25816`); the -1 is NOT a C#
+//!   `wofDrawAreaBottom/Top = -1` (`:25812-25817`); the -1 is NOT a C#
 //!   static initializer (`wofDrawAreaTop/Bottom` are plain `int` = 0,
 //!   `Main.cs:840`/`:842`) — it comes from `NPC.OnSpawn`'s type-113 branch
 //!   (`:8440-8447`) and this reset. The port seeds
@@ -108,23 +106,21 @@
 //!   and re-arms them in the same reset; the OnSpawn branch itself is not
 //!   ported.
 //! * **Missing expert arms** — the five expert speed bonuses + the
-//!   `*1.35f + 0.35f` scale (`:25871-25894`) and the respawn roll
-//!   (`:25983-26039`) are absent (documented as out, but the arm claims
-//!   "verbatim classic" while also missing the classic pieces above).
-//! * **Missing getGoodWorld arms** — the demon spawn (`:25648-25679`)
-//!   and the `*1.1f + 0.2f` speed scale (`:25895-25898`).
+//!   `*1.35f + 0.35f` scale (`:26041-26065`) and the respawn roll
+//!   (`:26155-26213`) were absent from the old arm.
+//! * **Missing getGoodWorld arms** — the demon spawn (`:25818-25849`)
+//!   and the `*1.1f + 0.2f` speed scale (`:26066-26070`).
 //! * **Check order** — the C# order is: edge kill (NO return — the tick
-//!   continues, `:25637-25640`) → NetUpdateLowPriority → localAI[0]
+//!   continues, `:25807-25810`) → NetUpdateLowPriority → localAI[0]
 //!   init → getGood demon → tongue → roar → scans/ease/clamp → pin →
 //!   ladder → direction → WOF re-target → abandonment (return) →
-//!   sprite/rotation → expert respawn → init spawns. The live arm
-//!   returns on the edge kill and folds the abandonment timer into
-//!   `ai[0]` instead of `localAI[1]` (`:25939`/`:25954`).
+//!   sprite/rotation → expert respawn → init spawns. The old arm
+//!   returned on the edge kill and folded the abandonment timer into
+//!   `ai[0]` instead of `localAI[1]`.
 //! * **NewNPC Bottom placement** — `NewNPC` sets `Bottom = (X, Y)`
-//!   (`NPC.cs:80770`, `Entity.Bottom` setter: `position = (X - width/2,
-//!   Y - height)`); the sim spawns the eyes/Hungries/leeches at raw
-//!   `(X, Y)` top-left (`world_sim/npcs.rs:3576-3611`) — every minion
-//!   sits half a box right and a full box low.
+//!   (`NPC.cs:81729`, `:81749`, `Entity.Bottom` setter: `position = (X - width/2,
+//!   Y - height)`); the old sim spawned the eyes/Hungries/leeches at raw
+//!   `(X, Y)` top-left — every minion sat half a box right and a full box low.
 //!
 //! Faithfulness notes (documented deviations, same conventions as the
 //! sibling style-28/29 rounds):
@@ -136,10 +132,11 @@
 //!   SAME deactivation — `NPC.checkDead` bails on `!active`, so the
 //!   abandoned wall drops nothing and fires no death events (no Hardmode,
 //!   no progression, no loot).
-//! * `NetUpdateLowPriority` (`:25641`) sets
-//!   `netUpdatePendingFullSpamCooldown` — the port's `net_update` flag
-//!   stands in here; the real cooldown lives on `NpcNetState`
-//!   (`net_npc_sync.rs`) and is not reachable from the sim `Npc`.
+//! * `NetUpdateLowPriority` (`:25811`, `NPC.cs:91817-91820`) sets
+//!   `netUpdatePendingFullSpamCooldown` — the port's `net_update_low`
+//!   latch; the net glue latches it once into `NpcNetState`'s
+//!   `pending_full_spam_cooldown` (`net_npc_sync.rs`), which only sends
+//!   once `netSpam == 0`.
 //! * `SoundEngine.PlaySound(4, ...)` (`:25890`/`:26114`) — the roar /
 //!   death cues queue on `wants_sound` (S1-D-3 W-1d, the S1-E-21g
 //!   drain): the int killed overload style 10, one case-4 pitch draw
@@ -150,19 +147,19 @@
 //!   the call site (`:25890` < `:26172`); the stream is otherwise
 //!   unchanged. BLOCKED-CROSSFILE: the in-arm pre-draw needs a pitch
 //!   field on `NpcSoundRequest` (`npc.rs`) and an `Audio` seam.
-//! * `Main.wofNPCIndex = whoAmI` (`:25724`) → `ctx.wof_npc_index` is an
+//! * `Main.wofNPCIndex = whoAmI` (`:25894`) → `ctx.wof_npc_index` is an
 //!   out-field the caller writes back to the World presence seam.
 //! * The band statics are INTs in the C# (`Main.cs:840`/`:842`); the
 //!   context carries them as `i32` and the caller owns the write-back
 //!   (S1-D-3 W-1 converted `World.wof_draw_top/bottom` f32 → i32; the
 //!   sim copies the arm's staged values right after the wall's update).
 //! * `NPC.NewNPC` spawns are REQUESTS (`Style27Spawn`), resolved by the
-//!   caller in C# order: leech (`:25712`), respawn Hungry (`:26036`),
-//!   then the init eyes + 11 Hungries (`:26044-26049`). Each carries
+//!   caller in C# order: leech (`:25882`), respawn Hungry (`:26209`),
+//!   then the init eyes + 11 Hungries (`:26218-26224`). Each carries
 //!   the exact `Bottom` payload + `Start`/`ai0` arguments; the
-//!   `CountNPCS` gates (`:25710` < 10 leeches, `:25648` < 4 demons,
-//!   `:26005`/`:26012` < 10 Hungries) ride the caller's live counts.
-//! * `getGoodWorld` FireImp spawn (`:25648-25679`) is ported verbatim
+//!   `CountNPCS` gates (`:25880` < 10 leeches, `:25818` < 4 demons,
+//!   `:26178`/`:26185` < 10 Hungries) ride the caller's live counts.
+//! * `getGoodWorld` FireImp spawn (`:25818-25849`) is ported verbatim
 //!   behind `ctx.get_good_world` incl. the 1000-attempt column walk; the
 //!   wiring derives the flag from the `FOR_THE_WORTHY` seed
 //!   (`npc.rs::ai_027_wof_family`) and feeds a live `CountNPCS(24)`
@@ -172,8 +169,7 @@
 //!   `ctx.player_gross` is the parallel per-slot slice the wiring fills
 //!   from `Player.gross` (`player.rs:1270`, S1-E-7c).
 //! * The arm does NOT integrate `position += velocity` — the wall is
-//!   `noTileCollide` (`:10354`), `UpdateNPC` owns the step (the live
-//!   arm integrates inline; the wiring moves it out).
+//!   `noTileCollide` (`:10394`), `UpdateNPC` owns the step.
 #![allow(dead_code)] // WIRED (S1-D-3 W-1); the expert/getGood arms ride the live world flags (npc_expert_mode / FOR_THE_WORTHY)
 
 use crate::npc::Npc;
@@ -182,7 +178,7 @@ use tr_core::{UnifiedRandom, World};
 
 /// One `NPC.NewNPC` request the arm emits, in emission order. The
 /// caller resolves it with the `Bottom = (x, y)` placement
-/// (`NPC.cs:80770`): `position = (x - width/2, y - height)`.
+/// (`NPC.cs:81729`, `Bottom` at `:81749`): `position = (x - width/2, y - height)`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Style27Spawn {
     /// The vanilla type id (117 leech head, 114 eye, 115 Hungry,
@@ -196,7 +192,7 @@ pub struct Style27Spawn {
     pub start: i32,
     /// The `ai0` argument.
     pub ai0: f32,
-    /// `velocity.X = direction * 8` (`:25713`) — leech heads only.
+    /// `velocity.X = direction * 8` (`:25883`) — leech heads only.
     pub vx: Option<f32>,
 }
 
@@ -208,28 +204,28 @@ pub struct Style27Context<'a> {
     pub wof_draw_top: &'a mut i32,
     /// `Main.wofDrawAreaBottom` (`Main.cs:842`) - INT, in-out.
     pub wof_draw_bottom: &'a mut i32,
-    /// `Main.wofNPCIndex` out-write (`:25724`) — the caller stores the
+    /// `Main.wofNPCIndex` out-write (`:25894`) — the caller stores the
     /// wall's slot here (the port's presence seam).
     pub wof_npc_index: &'a mut i32,
-    /// `Main.expertMode` (`:25871-25894`, `:25983`).
+    /// `Main.expertMode` (`:26041-26065`, `:26155`).
     pub expert: bool,
-    /// `Main.getGoodWorld` (`:25648`, `:25895`).
+    /// `Main.getGoodWorld` (`:25818`, `:26066`).
     pub get_good_world: bool,
     /// `Main.netMode != 1` — the port is single-player/server, true.
     pub not_client: bool,
-    /// The live `NPC.CountNPCS(117)` count (`:25710`).
+    /// The live `NPC.CountNPCS(117)` count (`:25880`).
     pub leech_head_count: i32,
-    /// The live `NPC.CountNPCS(24)` count (`:25648`, getGood-only).
+    /// The live `NPC.CountNPCS(24)` count (`:25818`, getGood-only).
     pub demon_count: i32,
     /// The live Hungry (115) `ai[0]` values in SLOT order
-    /// (`:26003-26010` collects up to 10; `:26012`'s `num366 < 10`
+    /// (`:26174-26184` collects up to 10; `:26185`'s `num392 < 10`
     /// gate reads the collected count).
     pub hungry_ai0s: &'a [f32],
     /// The target-scan slice (the C# loops 255 `Main.player` slots;
     /// the port's session player is slot 0).
     pub players: &'a [TargetCandidate],
-    /// `Player.gross` per slot (`:25933`, `TargetClosest_WOF`'s
-    /// `:77676` gate) — the parallel slice, same indexing as `players`.
+    /// `Player.gross` per slot (`:26105`, `TargetClosest_WOF`'s
+    /// `:78629` gate) — the parallel slice, same indexing as `players`.
     pub player_gross: &'a [bool],
     /// `Main.EverLastingTicker` for the `targetSetFrame` stamp.
     pub ticker: u64,
@@ -336,50 +332,55 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
             });
         }
     }
-    // `:25716-25721` — the roar cadence. BOTH draws are stream-visible
-    // even though the sound cue itself rides the sound family.
+    // `:25886-25891` — the roar cadence. ALL draws are stream-visible:
+    // the `600 + Next(1000)` threshold every tick, the `-Next(200)` re-arm
+    // and the case-4 pitch `Next(-10, 11)` when the roar fires.
     npc.local_ai[3] += 1.0;
     if npc.local_ai[3] >= (600 + ctx.rng.next_max(1000)) as f32 {
         npc.local_ai[3] = -ctx.rng.next_max(200) as f32;
         // `:25890` — SoundEngine.PlaySound(4, (int)position.X,
-        // (int)position.Y, 10): the int killed overload, style 10. The
-        // cue queues on `wants_sound` and drains at the slot's own turn
-        // on the UpdateNPCs stream — AFTER the AI body, so the case-4
-        // pitch draw (`LegacySoundPlayer.cs:692-693`) is deferred past
-        // the expert cadence draw (`:26172`); a known deviation (see the
-        // header), the arm itself does not draw it here.
+        // (int)position.Y, 10): the int killed overload, style 10. The C#
+        // call runs LegacySoundPlayer case 4 synchronously, so its pitch
+        // draw `Main.rand.Next(-10, 11)` (`LegacySoundPlayer.cs:693`) lands
+        // HERE — before the expert cadence roll (`:26172`). The roll is
+        // drawn on this stream at the call site and the cue carries it
+        // (`NpcDeath10Pitched`); the slot's tail drain replays the roll with
+        // no second draw (the `Item8Pitched` convention). The style-10
+        // already-Playing guard (`LegacySoundPlayer.cs:686-689`) stays in
+        // the audio drain: the pure arm has no audio seam.
+        let pitch = ctx.rng.next_range(-10, 11);
         npc.wants_sound.push(crate::npc::NpcSoundRequest {
-            cue: crate::npc::NpcSoundCue::NpcDeath(10),
+            cue: crate::npc::NpcSoundCue::NpcDeath10Pitched(pitch),
             x: npc.x,
             y: npc.y,
         });
     }
-    // `:25722-25727` — the scan bounds. `Main.UnderworldLayer =
+    // `:25892-25897` — the scan bounds. `Main.UnderworldLayer =
     // maxTilesY - 200` (`Main.cs:2790`).
     let underworld_layer = world.height - 200;
-    let num346 = underworld_layer + 10;
-    let num347 = num346 + 70;
-    *ctx.wof_npc_index = npc.slot as i32; // `:25724`
+    let num372 = underworld_layer + 10;
+    let num373 = num372 + 70;
+    *ctx.wof_npc_index = npc.slot as i32; // `:25894`
     let num348 = (npc.x / 16.0) as i32;
     let num349 = ((npc.x + wi as f32) / 16.0) as i32;
-    // `:25727` — the INTEGER half-height.
-    let num350 = ((npc.y + (hi / 2) as f32) / 16.0) as i32;
-    // `:25728-25756` — the bottom walk: 15 solid-or-liquid tiles.
+    // `:25897` — the INTEGER half-height.
+    let num376 = ((npc.y + (hi / 2) as f32) / 16.0) as i32;
+    // `:25898-25926` — the bottom walk: 15 solid-or-liquid tiles.
     let mut num351 = 0;
-    let mut num352 = num350 + 7;
+    let mut num352 = num376 + 7;
     while num351 < 15 && num352 > underworld_layer {
         num352 += 1;
         if num352 > world.height - 10 {
             num352 = world.height - 10;
             break;
         }
-        if num352 < num346 {
+        if num352 < num372 {
             continue;
         }
         for num353 in num348..=num349 {
-            // `:25746` — InWorld(x, y, 2) gates the test; an
+            // `:25916` — InWorld(x, y, 2) gates the test; an
             // out-of-fluff column counts NOTHING (the `catch` at
-            // `:25751-25754` is defensive — InWorld already bounds the
+            // `:25921-25924` is defensive — InWorld already bounds the
             // tile access, so it is effectively unreachable).
             if in_world_fluff(world, num353, num352, 2)
                 && (solid_tile(world, num353, num352) || liquid_at(world, num353, num352))
@@ -389,26 +390,26 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
         }
     }
     num352 += 4;
-    // `:25758-25777` — the bottom ease, 1 px per tick.
+    // `:25927-25947` — the bottom ease, 1 px per tick.
     ease_band(ctx.wof_draw_bottom, num352 * 16);
-    // `:25778-25811` — the top walk mirrors it.
+    // `:25948-25981` — the top walk mirrors it.
     num351 = 0;
-    num352 = num350 - 7;
+    num352 = num376 - 7;
     while num351 < 15 && num352 < world.height - 10 {
         num352 -= 1;
         if num352 <= 10 {
             num352 = 10;
             break;
         }
-        if num352 > num347 {
+        if num352 > num373 {
             continue;
         }
-        if num352 < num346 {
-            num352 = num346;
+        if num352 < num372 {
+            num352 = num372;
             break;
         }
         for num354 in num348..=num349 {
-            // `:25801` — the same InWorld + solid-or-liquid test.
+            // `:25971` — the same InWorld + solid-or-liquid test.
             if in_world_fluff(world, num354, num352, 2)
                 && (solid_tile(world, num354, num352) || liquid_at(world, num354, num352))
             {
@@ -417,18 +418,18 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
         }
     }
     num352 -= 4;
-    // `:25813-25832` — the top ease.
+    // `:25982-26002` — the top ease.
     ease_band(ctx.wof_draw_top, num352 * 16);
-    // `:25833-25842` — the band clamps + the 160-px enforcement.
-    *ctx.wof_draw_top = (*ctx.wof_draw_top).clamp(num346 * 16, num347 * 16);
-    *ctx.wof_draw_bottom = (*ctx.wof_draw_bottom).clamp(num346 * 16, num347 * 16);
+    // `:26003-26012` — the band clamps + the 160-px enforcement.
+    *ctx.wof_draw_top = (*ctx.wof_draw_top).clamp(num372 * 16, num373 * 16);
+    *ctx.wof_draw_bottom = (*ctx.wof_draw_bottom).clamp(num372 * 16, num373 * 16);
     if *ctx.wof_draw_top > *ctx.wof_draw_bottom - 160 {
         *ctx.wof_draw_top = *ctx.wof_draw_bottom - 160;
     } else if *ctx.wof_draw_bottom < *ctx.wof_draw_top + 160 {
         *ctx.wof_draw_bottom = *ctx.wof_draw_top + 160;
     }
-    // `:25843-25853` — the Y pinning. `(Bottom + Top) / 2` and
-    // `height / 2` are INT divisions (`:25843`); the ±1 velocity
+    // `:26013-26023` — the Y pinning. `(Bottom + Top) / 2` and
+    // `height / 2` are INT divisions (`:26013`); the ±1 velocity
     // writes are dead stores (the C# zeroes Y right after) — kept.
     let num355 = ((*ctx.wof_draw_bottom + *ctx.wof_draw_top) / 2 - hi / 2) as f32;
     if npc.y > num355 + 1.0 {
@@ -438,7 +439,7 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
     }
     npc.vy = 0.0;
     npc.y = num355;
-    // `:25854-25898` — the slide-speed ladder.
+    // `:26024-26070` — the slide-speed ladder.
     let mut num356 = 1.5f32;
     if (npc.hp as f64) < (npc.max_hp as f64) * 0.75 {
         num356 += 0.25;
@@ -497,7 +498,7 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
         }
         npc.vx = npc.facing as f32;
     }
-    // `:25923-25932` — the one-sided speed lock.
+    // `:26095-26104` — the one-sided speed lock.
     if npc.vx < 0.0 {
         npc.vx = 0.0 - num356;
         npc.facing = -1;
@@ -505,7 +506,7 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
         npc.vx = num356;
         npc.facing = 1;
     }
-    // `:25933-25936` — TargetClosest_WOF when the target is dead or
+    // `:26105-26108` — TargetClosest_WOF when the target is dead or
     // not gross (Horrified). The shared scan with the gross gate.
     {
         let idx = target_slot(npc.target);
@@ -515,7 +516,7 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
             target_closest_wof(npc, world, ctx.players, ctx.player_gross, ctx.ticker);
         }
     }
-    // `:25937-25955` — the dead-player abandonment on localAI[1].
+    // `:26109-26127` — the dead-player abandonment on localAI[1].
     let tp_dead = target_player(ctx.players, npc.target)
         .map(|p| p.dead)
         .unwrap_or(false);
@@ -547,11 +548,11 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
     } else {
         npc.local_ai[1] = (npc.local_ai[1] - 1.0 / 30.0).clamp(0.0, 1.0);
     }
-    // `:25956-25982` — the sprite flip + the eye rotation. The aim
+    // `:26128-26154` — the sprite flip + the eye rotation. The aim
     // deltas scale by num363 (the distance) BEFORE the Atan2
-    // (`:25960-25963`); the player halves are INTEGER, the wall
-    // centre FLOAT (`:25957`), the comparison halves INTEGER
-    // (`:25966`/`:25975`); the offset is the literal 3.14f.
+    // (`:26130-26135`); the player halves are INTEGER, the wall
+    // centre FLOAT (`:26129`), the comparison halves INTEGER
+    // (`:26138`/`:26147`); the offset is the literal 3.14f.
     npc.sprite_dir = npc.facing;
     let vector33_x = npc.x + w * 0.5;
     let vector33_y = npc.y + h * 0.5;
@@ -584,9 +585,9 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
     } else {
         npc.rotation = 0.0;
     }
-    // `:25983-26040` — the expert Hungry respawn roll.
+    // `:26155-26213` — the expert Hungry respawn roll.
     if ctx.expert && ctx.not_client {
-        // `:25985-25998` — the hp-squared cadence with the three
+        // `:26157-26170` — the hp-squared cadence with the three
         // INT-division floors. `(float)life / (float)lifeMax` is a
         // FLOAT ratio here (unlike the Hungry arm's :26341 INT quirk).
         let mut num365 = (1.0 + npc.hp as f32 / npc.max_hp as f32 * 10.0) as i32;
@@ -600,7 +601,7 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
         if num365 < 20 {
             num365 = (num365 + 20) / 2;
         }
-        // `:25999` — the cadence gate draw (every expert tick).
+        // `:26171-26172` — the cadence gate draw (every expert tick).
         if ctx.rng.next_max((num365 as f64 * 0.7) as i32) == 0 {
             // `:26001-26010` — collect up to 10 live Hungry ai[0]s in
             // slot order (the caller pre-collects; the C# caps at 10).
@@ -906,8 +907,8 @@ mod tests {
         h.bottom = 9999;
         h.step(&mut n, &w, &players);
         // Air world: the bottom walk runs to maxTilesY-10 = 390, +4 →
-        // 394*16 = 6304, clamped to num347*16 = 280*16 = 4480. The top
-        // walk breaks at num346 = 210, −4 → 206*16 = 3296, clamped up
+        // 394*16 = 6304, clamped to num373*16 = 280*16 = 4480. The top
+        // walk breaks at num372 = 210, −4 → 206*16 = 3296, clamped up
         // to 210*16 = 3360. The 160-px rule does not fire (4480 − 3360
         // = 1120 > 160).
         assert_eq!(h.top, 3360);
@@ -917,7 +918,7 @@ mod tests {
 
     /// The band clamps (`:26003-26012`): the 160-px rule pushes two close
     /// statics apart. NOTE — the rule runs AFTER the clamp and is NOT
-    /// re-clamped, so the pair is only inside [num346*16, num347*16]
+    /// re-clamped, so the pair is only inside [num372*16, num373*16]
     /// when the rule does not fire (this fixture pushes `top` to 4312,
     /// still in range); see `the_160px_rule_runs_after_the_clamp` for the
     /// out-of-range case.
@@ -943,9 +944,9 @@ mod tests {
     #[test]
     fn the_160px_rule_runs_after_the_clamp() {
         let mut w = underworld();
-        // Solid rows 210-211 (the clamp floor = num346*16 = 3360) across
+        // Solid rows 210-211 (the clamp floor = num372*16 = 3360) across
         // the wall's 9 columns: the bottom walk stops at 211 → (211+4)*16
-        // = 3440; the top walk breaks at num346 → (210-4)*16 = 3296.
+        // = 3440; the top walk breaks at num372 → (210-4)*16 = 3296.
         for x in 0..200 {
             for y in [210, 211] {
                 if let Some(t) = w.tile_mut(x, y) {
@@ -954,8 +955,8 @@ mod tests {
                 }
             }
         }
-        // num350 = (3172 + 60)/16 = 202 → the bottom walk starts testing
-        // at row 210 (the first row >= num346).
+        // num376 = (3172 + 60)/16 = 202 → the bottom walk starts testing
+        // at row 210 (the first row >= num372).
         let mut n = wall(1000.0, 202.0 * 16.0 - 60.0);
         let players = [cand(1200.0, 202.0 * 16.0)];
         let mut h = Harness::new(1); // localAI[0] = 0: the reset snaps -1 to target
@@ -973,7 +974,7 @@ mod tests {
         n.local_ai[0] = 2.0;
         let players = [cand(1200.0, 220.0 * 16.0)];
         let mut h = Harness::new(1);
-        // y = 0 → num350 = 3: the bottom walk never enters (10 > 200
+        // y = 0 → num376 = 3: the bottom walk never enters (10 > 200
         // false) → target (3+7+4)*16 = 224; the top walk breaks at 10
         // → target (10−4)*16 = 96. The eases step top 3361 → 3360
         // (clamped) and bottom 3522 → 3521; the 160-px rule does not
@@ -1507,7 +1508,7 @@ mod tests {
         let mut w = underworld();
         // The wall at x=1000 spans columns 62..=70; the shelf covers
         // 60..70 → 8 liquid columns per row. The walk starts testing
-        // at num350+8 = 231, so the shelf sits at rows 235/236.
+        // at num376+8 = 231, so the shelf sits at rows 235/236.
         for x in 60..70 {
             for y in [235, 236] {
                 if let Some(t) = w.tile_mut(x, y) {

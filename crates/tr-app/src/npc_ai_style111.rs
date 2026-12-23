@@ -1,16 +1,16 @@
 //! The aiStyle-111 family — the DD2 Lightning Bug
-//! (`NPC.AI_111_DD2LightningBug`, `NPC.cs:66188-66393`, dispatched at
-//! `:41064-41067`). W4-d33, research/25 row 111, CODE-ONLY MODE (no
+//! (`NPC.AI_111_DD2LightningBug`, `NPC.cs:67046-67254`, dispatched at
+//! `:41529-41532`). W4-d33, research/25 row 111, CODE-ONLY MODE (no
 //! compiler invoked; the witness tests below are written, not run).
 //!
 //! ## Census
 //!
 //! The family has exactly ONE vanilla member: the DD2LightningBugT3
-//! 578 (`NPCID.DD2LightningBugT3`, `ID/NPCID.cs:11833`; `SetDefaults`
-//! row `NPC.cs:16536-16553`). The census of `this.aiStyle = 111;`
-//! across the decompiled tree returns exactly that one hit (`:16540`)
+//! 578 (`NPCID.DD2LightningBugT3`, `ID/NPCID.cs:12227`; `SetDefaults`
+//! row `NPC.cs:16576-16593`). The census of `this.aiStyle = 111;`
+//! across the decompiled tree returns exactly that one hit (`:16580`)
 //! — no projectile-space user. The arm's `type == 576 || type == 577`
-//! dust-gate branch (`:66279`) is DEAD for the style's own member (the
+//! dust-gate branch (`:67137`) is DEAD for the style's own member (the
 //! Ogres ride aiStyle 107) — ported verbatim behind the `npc_type`
 //! parameter anyway. The kind IS wired: the `npc.rs` variant
 //! `NpcKind::DD2LightningBug` (cs_id 578 at `npc/data.rs:985`;
@@ -28,7 +28,7 @@
 //! apart from its siblings, hovers at the target and fires jittered
 //! bolts on a 5-tick charge / 30-tick rest cycle.
 //!
-//! The 578 head (`:66209-66257`): the tunables flip to speed 4, the
+//! The 578 head (`:67067-67115`): the tunables flip to speed 4, the
 //! 20/20 approach blends, separation 0.1, bolt 682
 //! (`ProjectileID.DD2LightningBugZap` — the C# writes the literal),
 //! damage 50, charge 5 / rest 30, bolt speed 10, hover band 50; the
@@ -42,7 +42,7 @@
 //! ×1.1 / ×1.5 velocities, noGravity; `customData = this` is the
 //! dropped field — the port's Dust has no customData, documented).
 //!
-//! The materialize (`:66258-66295`, 578-only): `localAI[1] == 0` sets
+//! The materialize (`:67116-67156`, 578-only): `localAI[1] == 0` sets
 //! alpha 255; `== 30` plays the tracked portal-spawn cue (the audio
 //! seam); `< 60` increments, `alpha -= 5` floored 0, and runs
 //! `(int)localAI[1] / 10` dust iterations — each `Next(5) == 0` (1 for
@@ -51,16 +51,16 @@
 //! fadeIn 0.7, `velocity *= 0.1 * Size.Length()/2/20` then
 //! `+= velocity`.
 //!
-//! The separation (`:66296-66320`, 578-only): every OTHER active
+//! The separation (`:67157-67181`, 578-only): every OTHER active
 //! same-type NPC within Manhattan `width` pushes ±0.1 per axis (the
 //! sign of the position difference; ties push +).
 //!
-//! The hover (`:66321-66363`): `rotation = |vx| * direction * 0.1`,
+//! The hover (`:67182-67221`): `rotation = |vx| * direction * 0.1`,
 //! `spriteDirection = direction`; the aim
 //! `SafeNormalize(targetCenter - muzzle, UnitY) * speed`; the
 //! `CanHit(Center, 1, 1, targetCenter, 1, 1)` sight gate. The negative
 //! `localAI[0]` counts up. `flag` is born TRUE and never cleared — the
-//! `!flag` despawn arm (`:66331-66335`, `EncourageDespawn(10)`) is DEAD
+//! `!flag` despawn arm (`:67192-67196`, `EncourageDespawn(10)`) is DEAD
 //! code, documented. Out of 200 px or unsighted: the 20-blend approach.
 //! Inside the 50-px hover band (`aim.Y < 50`): `vy -= 0.03`. Else the
 //! charge: `velocity *= 0.96`; below speed 1 on a non-client
@@ -70,7 +70,7 @@
 //! ×`1 + Next(-20,21)*(1/160)` per axis — type 682, damage 50,
 //! knockback 0, from the muzzle.
 //!
-//! The lift tail (`:66368-66392`): the target above OR the centre tile
+//! The lift tail (`:67229-67253`): the target above OR the centre tile
 //! solid (`WorldGen.SolidTile(Tile)` — the strict test, null = solid,
 //! the `InWorld(x, y, 2)` gate) → `vy -= 0.2` capped -10.
 //!
@@ -84,9 +84,9 @@
 //! `!dontTakeDamageFromHostiles` (DistanceSquared); the crystal wins
 //! ties (`npcDist < adjustedTank` is strict). The winner writes
 //! `target` (the NPC index +300) / `targetRect` and faces via
-//! `ShouldFaceTarget` (`NPC.cs:77607-77644`) + `FaceTarget`
-//! (`:77646-77650`, the INTEGER rect-centre compare). `GetTargetData`
-//! (`:6901-6912`) then reads the player or the +300 NPC slot; an
+//! `ShouldFaceTarget` (`NPC.cs:78560-78597`) + `FaceTarget`
+//! (`:78599-78603`, the INTEGER rect-centre compare). `GetTargetData`
+//! (`:6932-6943`) then reads the player or the +300 NPC slot; an
 //! invalid target returns `default` — the (0,0) aim. The port models
 //! the whole search over the env slices (the tank-pet steal reads
 //! `TargetCandidate::tank_pet`, which the single-player
@@ -106,7 +106,7 @@
 //! `NPC.cs:68753-68764`: `rotation = vx * 0.1` (the frame pass
 //! OVERWRITES the AI's `|vx|*direction*0.1` — both ported, each in its
 //! own pass); `++frameCounter >= 4` advances the row, wrapping at
-//! `Main.npcFrameCount[578] = 4` (`Main.cs:67141`, the 570-579 row).
+//! `Main.npcFrameCount[578] = 4` (`Main.cs:2106`, the 570-579 row).
 //! The port is the `NpcKind::DD2LightningBug` arm of
 //! `npc.rs::find_frame` (the `NpcKind::DD2LightningBug` arm), which writes the
 //! rotation and steps the counter in one place.
@@ -120,7 +120,7 @@ use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::tiledata::{TILE_SOLID, TILE_SOLID_TOP};
 use tr_core::{UnifiedRandom, World};
 
-/// The type-578 `SetDefaults` row (`NPC.cs:16536-16553`), verbatim.
+/// The type-578 `SetDefaults` row (`NPC.cs:16576-16593`), verbatim.
 /// The two sounds are TRACKABLE façades (`SoundID.cs:1647-1648`,
 /// `CreateTrackable("dd2_lightning_bug_hurt"/"…_death", 3)`) — the
 /// names ride the audio seam, not a (type, style) pair.
@@ -173,12 +173,12 @@ pub const LIGHTNING_BUG: LightningBugDefaults = LightningBugDefaults {
     net_always: true,
 };
 
-/// `Main.npcFrameCount[578]` = 4 (`Main.cs:67141`, the 570-579 row:
+/// `Main.npcFrameCount[578]` = 4 (`Main.cs:2106`, the 570-579 row:
 /// `16, 16, 18, 18, 10, 10, 10, 10, 4, 1` — index 578 is the 9th).
 pub const LIGHTNING_BUG_FRAME_COUNT: u32 = 4;
 
 /// One `Main.npc[j]` slot as the separation scan and the crystal
-/// search see it (`:66300`, `NPCUtils.cs:207-219`).
+/// search see it (`:67158`, `NPCUtils.cs:207-219`).
 #[derive(Clone, Copy, Debug)]
 pub struct BugNeighbor {
     /// `j != whoAmI` — the self skip, precomputed by the wiring.
@@ -205,12 +205,12 @@ pub struct Style111Env<'a> {
     pub players: &'a [TargetCandidate],
     /// The NPC slots in `Main.npc` order, self included (`is_self`).
     pub neighbors: &'a [BugNeighbor],
-    /// `Main.netMode` — the bolt fires on `!= 1` (`:66347`).
+    /// `Main.netMode` — the bolt fires on `!= 1` (`:67208`).
     pub net_mode: i32,
 }
 
 /// The `Projectile.NewProjectile` request of the charge
-/// (`NPC.cs:66360`): type 682 (the C# literal — the DD2 lightning
+/// (`NPC.cs:67221`): type 682 (the C# literal — the DD2 lightning
 /// zap), damage 50, knockback 0, owner `Main.myPlayer`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BugBolt {
@@ -226,10 +226,10 @@ pub struct BugBolt {
 /// The arm's per-tick side effects beyond the NPC state.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Style111Outcome {
-    /// The charge's bolt (`:66360`), else `None`.
+    /// The charge's bolt (`:67221`), else `None`.
     pub shot: Option<BugBolt>,
     /// `SoundEngine.PlayTrackedSound(SoundID.DD2_EtherianPortalSpawnEnemy,
-    /// Center)` at `localAI[1] == 30` (`:66266`) — `(name, x, y)`; the
+    /// Center)` at `localAI[1] == 30` (`:67124`) — `(name, x, y)`; the
     /// audio family owns the trackable's draws.
     pub sounds: Vec<(&'static str, f32, f32)>,
 }
@@ -248,7 +248,7 @@ fn distance_sq(a: Vec2, b: Vec2) -> f32 {
     d.x * d.x + d.y * d.y
 }
 
-/// `Utils.RandomVector2` (`Utils.cs:2431-2434`): TWO NextDouble, X
+/// `Utils.RandomVector2` (`Utils.cs:2591-2594`): TWO NextDouble, X
 /// first, the double cast to f32 BEFORE the multiply.
 fn random_vector2(rng: &mut UnifiedRandom, min: f32, max: f32) -> Vec2 {
     let x = (max - min) * rng.next_double() as f32 + min;
@@ -256,9 +256,9 @@ fn random_vector2(rng: &mut UnifiedRandom, min: f32, max: f32) -> Vec2 {
     Vec2::new(x, y)
 }
 
-/// `WorldGen.SolidTile(Tile)` (`WorldGen.cs:69957-69974`): the strict
+/// `WorldGen.SolidTile(Tile)` (`WorldGen.cs:70717-70734`): the strict
 /// test — null tile is SOLID (the port's out-of-bounds `None`), but
-/// the caller's `tile != null` gate (`:66379`) refuses it first.
+/// the caller's `tile != null` gate (`:67240`) refuses it first.
 fn solid_tile_strict(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return true;
@@ -410,7 +410,7 @@ fn target_closest_old_ones(npc: &mut Npc, env: &Style111Env<'_>) {
         }
     };
     if face {
-        // `FaceTarget` (`NPC.cs:77646-77650`): the INTEGER rect centre,
+        // `FaceTarget` (`NPC.cs:78599-78603`): the INTEGER rect centre,
         // ties face +1.
         let rcx = (rect.0 + rect.2 / 2) as f32;
         let rcy = (rect.1 + rect.3 / 2) as f32;
@@ -419,10 +419,10 @@ fn target_closest_old_ones(npc: &mut Npc, env: &Style111Env<'_>) {
     }
 }
 
-/// `NPC.GetTargetData` (`NPC.cs:6901-6912`) over the env slices: the
+/// `NPC.GetTargetData` (`NPC.cs:6932-6943`) over the env slices: the
 /// +300 NPC slot's centre, the player slot's centre, or the `default`
-/// (0,0) when invalid (`HasValidTarget`, `:6657-6671` — 578 is in
-/// `UsesNewTargeting`, `NPCID.cs:10434`).
+/// (0,0) when invalid (`HasValidTarget`, `:6688-6702` — 578 is in
+/// `UsesNewTargeting`, `NPCID.cs:4777`).
 fn target_center(npc: &Npc, env: &Style111Env<'_>) -> Vec2 {
     if npc.target >= 300 {
         let i = (npc.target - 300) as usize;
@@ -442,13 +442,13 @@ fn target_center(npc: &Npc, env: &Style111Env<'_>) -> Vec2 {
     Vec2::ZERO
 }
 
-/// One fixed step of the aiStyle-111 arm (`NPC.cs:66188-66393`), in C#
+/// One fixed step of the aiStyle-111 arm (`NPC.cs:67046-67254`), in C#
 /// order. `npc_type` is the vanilla id (578) until the roster kind
 /// lands. The caller owns the movement integration and drains
 /// [`Style111Outcome`].
 pub fn style111_step(npc: &mut Npc, npc_type: i32, env: &mut Style111Env<'_>) -> Style111Outcome {
     let mut out = Style111Outcome::default();
-    // `:66190-66204` — the C# locals, verbatim. `flag` is born true and
+    // `:67048-67066` — the C# locals, verbatim. `flag` is born true and
     // never cleared (the despawn arm is dead code); `flag2`/`flag3`
     // are the 578 gates.
     let flag = true;

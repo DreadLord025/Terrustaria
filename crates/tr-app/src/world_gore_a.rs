@@ -20,10 +20,10 @@
 //!
 //! | # | C# site | arm |
 //! | --- | --- | --- |
-//! | 1-3 | `:29621`-`:29623` | `TreeGrowFX`'s 3 trunk gores per row |
-//! | 4 | `:29633` | `TreeGrowFX`'s top-row leaf burst (20 / 5) |
-//! | 5 | `:29669` | `TreeGrowFX_AshShake`'s per-row leaf gore |
-//! | 6-8 | `:53234`-`:53236` | `Check3x3` `case 231` — the larva 300/301/302 |
+//! | 1-3 | `:29923`-`:29925` | `TreeGrowFX`'s 3 trunk gores per row |
+//! | 4 | `:29935` | `TreeGrowFX`'s top-row leaf burst (20 / 5) |
+//! | 5 | `:29971` | `TreeGrowFX_AshShake`'s per-row leaf gore |
+//! | 6-8 | `:53774`-`:53776` | `Check3x3` `case 231` — the larva 300/301/302 |
 //!
 //! The `CheckPot` gore switch (`:56881-56950`, 28 sites) lands in the
 //! follow-up commits of this wave; `Main.cs` carries NO `Gore.NewGore`
@@ -32,10 +32,10 @@
 //! ## RNG contract (the caller's `Main.rand` stream)
 //!
 //! * `TreeGrowFX` trunk gore: `Utils.RandomVector2(rand, -10, 10)`
-//!   velocity (2 `NextDouble` draws, X then Y, `Utils.cs:2431-2434`),
+//!   velocity (2 `NextDouble` draws, X then Y, `Utils.cs:2591-2594`),
 //!   the `0.7 + NextFloat * 0.6` scale (1), then the `NewGore` kicks
 //!   (2, pool-side: Y `Next(10,31)` then X `Next(-20,21)`,
-//!   `Gore.cs:1327-1328`). 5 draws per gore; the C# evaluates the
+//!   `Gore.cs:1401-1402`). 5 draws per gore; the C# evaluates the
 //!   arguments left-to-right, so the velocity draws ride BEFORE the
 //!   scale draw and the kicks.
 //! * `TreeGrowFX` leaf gore: `RandomVector2(-40, 40)` position (2),
@@ -44,11 +44,11 @@
 //!   the row gate passes — C# `&&` short-circuits), then per dust the
 //!   `RandomVector2(-30, 30)` position offset (2, an ARGUMENT draw,
 //!   before the spawn), the `NewDustDirect` internals (type 31 hits no
-//!   tweak: the 6 default-block draws, `Dust.cs:170-190`; type 6 hits
-//!   the `:214` tweak: +1 `Next(-10,6)`), the second arm's
+//!   tweak: the 6 default-block draws, `Dust.cs:177-198`; type 6 hits
+//!   the `:221-226` tweak: +1 `Next(-10,6)`), the second arm's
 //!   `1 + 0.7 * NextFloat` scale argument (1, before the spawn), the
 //!   post-spawn `NextVector2Circular(2, 2)` velocity (2: unit
-//!   `NextFloat` + radius `NextFloat`, `Utils.cs:1261-1269`) and the
+//!   `NextFloat` + radius `NextFloat`, `Utils.cs:1288-1296`) and the
 //!   second arm's `Next(2)` double-velocity gate (1). The `!hitTree`
 //!   gore: `RandomVector2(-40, 40)` position (2), `61 + Next(3)` type
 //!   (1), kicks (2) — 5.
@@ -62,20 +62,20 @@
 //! ## Documented drops / stand-ins (this wave)
 //!
 //! * `netMode` guards: single-player port (the `netMode == 0` arm of
-//!   `TreeGrowFXCheck` `:29377-29380` runs; the `== 2` SendData arm
+//!   `TreeGrowFXCheck` `:29678-29681` runs; the `== 2` SendData arm
 //!   drops), the pool's own convention.
-//! * `TreeGrowFXCheck`'s height/style scan (`:29347-29370`) and the
+//! * `TreeGrowFXCheck`'s height/style scan (`:29651-29671`) and the
 //!   `GetTreeLeaf` style table are the wiring wave's — this module
 //!   takes `(height, treeGore)` resolved.
 //! * `Check3x3`'s 3x3 validation, the `KillTile` loop and the
 //!   `Item.NewItem` arms are the edit lane's (`tr_core::edit::kill`);
 //!   only the `case 231` gore burst + the nearest-player probe land
-//!   here. `NPC.SpawnOnPlayer(plr, 222)` (`:53255`) is RETURNED as the
+//!   here. `NPC.SpawnOnPlayer(plr, 222)` (`:53795`) is RETURNED as the
 //!   `Option<usize>` player index — the caller spawns the Queen Bee.
 //! * The ash-shake dust EMITs run through `DustPool::new_dust_direct`
 //!   (S1-E-1) on the SAME stream, so a cull refusal or a pressure-band
 //!   gate consumes exactly the C#'s draws (the pool owns them).
-//! * `Tile.color()` (`:29614`) is the tile PAINT (`Tile.cs`'s `color()`
+//! * `Tile.color()` (`:29916`) is the tile PAINT (`Tile.cs`'s `color()`
 //!   returns `paint`); the port reads `Tile::paint()`.
 //!
 //! See docs/ANALYSIS.md "The world gore sites (W4-g17, wave A)".
@@ -87,7 +87,7 @@ use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::tileobject::is_a_tree_trunk;
 use tr_core::{UnifiedRandom, World};
 
-/// `Utils.RandomVector2` (`Utils.cs:2431-2434`): TWO `NextDouble`
+/// `Utils.RandomVector2` (`Utils.cs:2591-2594`): TWO `NextDouble`
 /// draws, X then Y; the double is cast to float BEFORE the multiply
 /// (`(max - min) * (float)NextDouble() + min`).
 fn random_vector2(rng: &mut UnifiedRandom, min: f32, max: f32) -> Vec2 {
@@ -98,16 +98,16 @@ fn random_vector2(rng: &mut UnifiedRandom, min: f32, max: f32) -> Vec2 {
     )
 }
 
-/// `Utils.NextVector2Unit` (`Utils.cs:1261-1264`) — ONE `NextFloat`;
+/// `Utils.NextVector2Unit` (`Utils.cs:1288-1291`) — ONE `NextFloat`;
 /// the angle is float arithmetic (`(float)Math.PI * 2f * NextFloat`),
 /// cos/sin in double of the widened float (`ToRotationVector2`,
-/// `Utils.cs:1665-1668`), cast back to f32.
+/// `Utils.cs:1733-1736`), cast back to f32.
 fn next_vector2_unit(rng: &mut UnifiedRandom) -> Vec2 {
     let angle = std::f32::consts::PI * 2.0 * rng.next_float();
     Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32)
 }
 
-/// `Utils.NextVector2Circular` (`Utils.cs:1266-1269`) — the unit draw
+/// `Utils.NextVector2Circular` (`Utils.cs:1293-1296`) — the unit draw
 /// THEN a second `NextFloat` radius scale.
 fn next_vector2_circular(rng: &mut UnifiedRandom, half_w: f32, half_h: f32) -> Vec2 {
     let unit = next_vector2_unit(rng);
@@ -115,14 +115,14 @@ fn next_vector2_circular(rng: &mut UnifiedRandom, half_w: f32, half_h: f32) -> V
     Vec2::new(unit.x * half_w * r, unit.y * half_h * r)
 }
 
-/// `WorldGen.InWorld(x, y, fluff)` (`WorldGen.cs:9688-9695`).
+/// `WorldGen.InWorld(x, y, fluff)` (`WorldGen.cs:9640-9647`).
 fn in_world(world: &World, x: i32, y: i32, fluff: i32) -> bool {
     x >= fluff && x < world.width - fluff && y >= fluff && y < world.height - fluff
 }
 
-/// `WorldGen.TreeGrowFX` (`WorldGen.cs:29600-29637`): the tree-fall
+/// `WorldGen.TreeGrowFX` (`WorldGen.cs:29902-29939`): the tree-fall
 /// trunk + leaf gore column. `treeGore == 1278` (the ash tree)
-/// delegates to [`tree_grow_fx_ash_shake`] and returns (`:29603-29607`).
+/// delegates to [`tree_grow_fx_ash_shake`] and returns (`:29905-29909`).
 pub fn tree_grow_fx(
     x: i32,
     y: i32,
@@ -135,14 +135,14 @@ pub fn tree_grow_fx(
     rng: &mut UnifiedRandom,
     world: &World,
 ) {
-    // `:29602` — the trunk cell's centre.
+    // `:29904` — the trunk cell's centre.
     let vector = Vec2::new(x as f32, y as f32) * 16.0 + Vec2::new(8.0, 8.0);
     if tree_gore == 1278 {
-        // `:29603-29607`.
+        // `:29905-29909`.
         tree_grow_fx_ash_shake(x, y, height, hit_tree, gore, dust, dust_ctx, rng, world);
         return;
     }
-    // `:29608-29616` — the paint column of the trunk cell (a tree
+    // `:29910-29918` — the paint column of the trunk cell (a tree
     // trunk or the cactus 323), 0 otherwise.
     let mut current_column: u8 = 0;
     if in_world(world, x, y, 2) {
@@ -152,12 +152,12 @@ pub fn tree_grow_fx(
             }
         }
     }
-    // `:29617-29636` — one row per trunk cell, top-down.
+    // `:29919-29939` — one row per trunk cell, top-down.
     let mut num = 0;
     while num > -height {
         let num2 = 10.0f32;
         let vector2 = Vec2::new(5.0, 7.0);
-        // `:29621-29623` — the three trunk gores (sites 1-3).
+        // `:29923-29925` — the three trunk gores (sites 1-3).
         for offset_x in [-16.0f32, 0.0, 16.0] {
             let pos = vector + Vec2::new(offset_x, (num * 16) as f32) - vector2;
             let vel = random_vector2(rng, -num2, num2);
@@ -165,7 +165,7 @@ pub fn tree_grow_fx(
             let idx = gore.new_gore(rng, world, pos, vel, tree_gore, scale);
             gore.slot_mut(idx).frame.current_column = current_column;
         }
-        // `:29624-29635` — the top row's leaf burst (site 4).
+        // `:29926-29937` — the top row's leaf burst (site 4).
         if num == -height + 1 {
             let num3 = if hit_tree { 5 } else { 20 };
             for _ in 0..num3 {
