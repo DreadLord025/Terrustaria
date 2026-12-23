@@ -10376,28 +10376,57 @@ fn solid_tiles_rect(world: &World, x0: i32, x1: i32, y0: i32, y1: i32) -> bool {
 /// path — the gate-miss and validity-refusal arms spend draws too, so the
 /// write-back covers them (the copy is the same subtractive state).
 fn slime_rain_spawns(app: &mut App) {
+    let slot = match app.player.as_ref() {
+        Some(p) => SlimeRainSlot {
+            player_index: app.local_id as usize,
+            x: p.x,
+            y: p.y,
+            w: p.width,
+            h: p.height,
+            dead: p.dead,
+        },
+        None => return,
+    };
+    slime_rain_spawns_slot(app, slot);
+}
+
+/// The player slot a `Spawner.SlimeRainSpawns(player)` call (`NPC.cs:5912`)
+/// reads: `position.Y` (depth gate), the hitbox (`Center` + the nearby-NPC
+/// census) and the slot's Journey spawn-rate factor (`player.whoAmI`).
+#[derive(Clone, Copy)]
+struct SlimeRainSlot {
+    player_index: usize,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    dead: bool,
+}
+
+/// [`slime_rain_spawns`] for one slot of the `Spawner.SpawnNPC` 255-slot
+/// loop (`NPC.cs:292-306`): the local seat or a remote peer.
+fn slime_rain_spawns_slot(app: &mut App, slot: SlimeRainSlot) {
     let mut rng = app.rngs.stream(RngKey::SpawnNpc).clone();
-    slime_rain_spawns_body(app, &mut rng);
+    slime_rain_spawns_body(app, &mut rng, slot);
     *app.rngs.stream(RngKey::SpawnNpc) = rng;
 }
 
 /// The draw-taking body, split from the stream binding so the write-back
 /// in [`slime_rain_spawns`] covers every early-return path.
-fn slime_rain_spawns_body(app: &mut App, rng: &mut UnifiedRandom) {
+fn slime_rain_spawns_body(app: &mut App, rng: &mut UnifiedRandom, slot: SlimeRainSlot) {
     // `Main.IsJourneyMode` (`Main.cs:2833`) and the spawn-rate power's
-    // remapped x0.1..10 factor for this player (`player.whoAmI` =
-    // `local_id`; `CreativePowers.cs:223-232`, always unlocked `:1735-1738`).
+    // remapped x0.1..10 factor for this player (`player.whoAmI`;
+    // `CreativePowers.cs:223-232`, always unlocked `:1735-1738`).
     let journey_mode = app.active_player_difficulty() == 3;
     let journey_spawn_rate = app
         .creative_powers
-        .spawn_rate_multiplier_for(app.local_id as usize);
-    let Some(player) = app.player.as_ref() else {
-        return;
-    };
-    if player.dead {
+        .spawn_rate_multiplier_for(slot.player_index);
+    if slot.dead {
         return;
     }
-    let (pcx, pcy) = player.center();
+    let pcx = slot.x + slot.w * 0.5;
+    let pcy = slot.y + slot.h * 0.5;
+    // `Main.MaxWorldViewSize` (1920 x 1200).
     let view_w = spawner::S_WIDTH; // `Main.MaxWorldViewSize.X` (1920)
     let view_h = spawner::S_HEIGHT; // `Main.MaxWorldViewSize.Y` (1200)
     // `player.nearbyActiveNPCs` (`NPC.cs:78852-78880`): the `CheckActive`
@@ -10405,10 +10434,17 @@ fn slime_rain_spawns_body(app: &mut App, rng: &mut UnifiedRandom) {
     // spawner reads (`:12989`). A type-1 slime during the rain counts
     // `npcSlots * 0.65` (`:78872-78875`), every other enemy its `npcSlots`;
     // the helper owns both the census rect and the discount.
-    let nearby = nearby_active_npcs(&app.npcs, true, player);
+    let nearby = nearby_active_npcs_rect(
+        &app.npcs,
+        true,
+        slot.x as i32,
+        slot.y as i32,
+        slot.w as i32,
+        slot.h as i32,
+    );
     // `:5917`: `position.Y > worldSurface*16 + y/2 || nearbyActiveNPCs >
     // 15f` → return. `position.Y` is the player's TOP (`player.y`).
-    if (player.y as f64) > app.world.world_surface * 16.0 + (view_h / 2) as f64
+    if (slot.y as f64) > app.world.world_surface * 16.0 + (view_h / 2) as f64
         || nearby > 15.0
     {
         return;
@@ -10925,7 +10961,27 @@ fn nearby_active_npcs(
 ) -> f32 {
     // `Player.Hitbox` (`Entity.cs`): the int rect `((int)position.X,
     // (int)position.Y, width, height)`.
-    let (px, py, pw, ph) = (player.x as i32, player.y as i32, player.width as i32, player.height as i32);
+    nearby_active_npcs_rect(
+        npcs,
+        slime_rain,
+        player.x as i32,
+        player.y as i32,
+        player.width as i32,
+        player.height as i32,
+    )
+}
+
+/// [`nearby_active_npcs`] over an explicit player hitbox rect — the remote
+/// peer's synced box (`PlayerNet::hitbox`, the 255-slot `NPC.cs:78852-78880`
+/// census).
+fn nearby_active_npcs_rect(
+    npcs: &[crate::npc::Npc],
+    slime_rain: bool,
+    px: i32,
+    py: i32,
+    pw: i32,
+    ph: i32,
+) -> f32 {
     // `(int)(sWidth * 2.1)` in the C# double arithmetic (`:6183-6185`).
     let active_range_x = (spawner::S_WIDTH as f64 * 2.1) as i32;
     let active_range_y = (spawner::S_HEIGHT as f64 * 2.1) as i32;
@@ -21540,73 +21596,212 @@ pub(crate) fn spawn_npcs(app: &mut App) -> bool {
         // placement at the terminal step (`:81773`).
         // The `App` method needs `&App`; hoist it above the spawn stream.
         let journey_mode = app.active_player_difficulty() == 3;
-        // `Spawner.CanSpawnEnemiesNear` (`NPC.cs:344-363`): the Journey
-        // spawn-rate power's exact-zero cache blocks the WHOLE spawn call
-        // — the slime-rain pre-roll included (`:294-304`'s gate wraps both).
-        // The port's one player; the spawn-rate power is read for that
-        // player's own `whoAmI` (`NPC.cs:765-770`'s `player.whoAmI`).
-        let local_player_index = app.local_id as usize;
-        let journey_spawns_disabled = journey_mode
-            && app.creative_powers.spawn_rate_disabled_for(local_player_index);
-        let journey_spawn_rate = app
-            .creative_powers
-            .spawn_rate_multiplier_for(local_player_index);
-        // `Spawner.CanSpawnEnemiesNear` (`NPC.cs:344-363`) wraps the WHOLE
-        // attempt (`SpawnNPC`'s `:294-304` call order): the slime-rain
+        // `Spawner.SpawnNPC` (`NPC.cs:292-306`): the C# walks every
+        // `Main.player` slot (0..254), runs `SlimeRainSpawns(player)` +
+        // `TrySpawnAnNPC(player)` for each player that passes
+        // `CanSpawnEnemiesNear`, and breaks at the first `TrySpawnAnNPC` that
+        // reaches `SpawnAnNPC`. The port's slots are the local seat
+        // (`app.local_id`) plus the connected peers (`app.remote_players`,
+        // keyed by slot id), in slot order.
+        #[derive(Clone, Copy)]
+        enum SpawnSlot {
+            Local,
+            Peer(u32),
+        }
+        let local_slot = app.local_id;
+        let mut slots: Vec<SpawnSlot> = Vec::with_capacity(1 + app.remote_players.len());
+        if app.player.is_some() {
+            slots.push(SpawnSlot::Local);
+        }
+        let mut peer_ids: Vec<u32> = app.remote_players.keys().copied().collect();
+        peer_ids.sort_unstable();
+        slots.extend(peer_ids.into_iter().map(SpawnSlot::Peer));
+        slots.sort_by_key(|s| match *s {
+            SpawnSlot::Local => local_slot,
+            SpawnSlot::Peer(id) => id,
+        });
+        // `Spawner.CanSpawnEnemiesNear` (`NPC.cs:345-364`) wraps the WHOLE
+        // attempt (`SpawnNPC`'s `:294-306` call order): the slime-rain
         // pre-roll and the regular spawner both sit inside it, so a dead
         // player / the Journey exact-zero cache / a Moon Lord core within
         // 4500 px refuses before ANY draw.
-        let can_spawn = app
-            .player
-            .as_ref()
-            .is_some_and(|p| can_spawn_enemies_near(app, p));
-        if !can_spawn {
+        slots.retain(|s| match *s {
+            SpawnSlot::Local => app
+                .player
+                .as_ref()
+                .is_some_and(|p| can_spawn_enemies_near(app, p)),
+            SpawnSlot::Peer(id) => app.remote_players.get(&id).is_some_and(|peer| {
+                if peer.dead || peer.hp <= 0 {
+                    return false;
+                }
+                let (px, py, pw, ph) = peer.hitbox();
+                can_spawn_enemies_near_point(
+                    app,
+                    px as f32 + pw as f32 * 0.5,
+                    py as f32 + ph as f32 * 0.5,
+                    false,
+                    id as usize,
+                )
+            }),
+        });
+        if slots.is_empty() {
             // The port resets the spawn clock every tick (the tail below);
             // the C# `SpawnNPC` still runs, it just never reaches the body.
             app.npc_timer = 1.0 / 60.0;
             return spawn_cycle_skipped;
         }
-        // The Slime Rain sky spawns (`Spawner.SlimeRainSpawns`,
-        // `NPC.cs:5912-5976`) — the pre-roll before the regular spawner
-        // (`SpawnNPC`'s `:296-299` call order, under the same `SpawnNPC`
-        // swap). W4-f39: the whole arm is the faithful port — the
-        // position.Y depth gate, the `nearbyActiveNPCs` slot sum (the
-        // 0.65 slime discount), the `45 + (int)(450f * (nearby/15))`
-        // denominator, the sky window, the `Collision.SolidTiles` +
-        // house-wall validity scan and the full four-arm kind chain
-        // (the `Next(200)` Pinky included). The fn binds the persistent
-        // `SpawnNPC` stream itself (the regular spawner re-binds it below
-        // — the same stream, the draws advance across the two arms).
-        if can_spawn && app.world.slime_rain {
-            slime_rain_spawns(app);
+        // The per-slot player view: the local `Player`'s live fields, or the
+        // peer's synced snapshot (`PlayerNet`) with the un-synced flags at
+        // their `SetDefaults` values.
+        #[derive(Clone, Copy)]
+        struct SlotView {
+            index: usize,
+            is_local: bool,
+            x: f32,
+            y: f32,
+            w: f32,
+            h: f32,
+            dead: bool,
+            max_hp: i32,
+            luck: f32,
+            invis: bool,
+            enemy_spawns: bool,
+            offensive_to_tim: bool,
+            sunflower: bool,
+            calmed: bool,
+            angler_set: bool,
+            held_item_kind: u16,
+            scope: bool,
+            journey_spawns_disabled: bool,
+            journey_spawn_rate: f32,
+            zone_overworld_height: bool,
+            zone_sky_height: bool,
         }
-        // `NPC.AnyDanger()` (`NPC.cs:81218`): the Moon Lord countdown,
-        // the invasion, the moon/DD2 events and the boss/danger roster —
-        // hoisted above the `rng` stream borrow (the helper takes `&App`).
-        let world_any_danger = any_danger(app);
-        let mut rng = app.rngs.stream(RngKey::SpawnNpc);
-        // `NPC.CountNPCS(id)`'s scan source (`NPC.cs:7982-7995`): the active
-        // roster's vanilla types — the moon ladders' per-kind cap gates
-        // (`CountNPCS(id) < cap`) read it per arm.
-        // `NPC.CountNPCS`/`AnyNPCs` compare VANILLA `NPC.type` ids in the C#;
-        // the census is therefore filled in `cs_id()` space, not the port's
-        // `to_u16()` wire ids (`SandElemental` = 810 wire / 541 vanilla,
-        // `FlyingDutchman` = 93 / 491 — a05-S05-118-4).
-        let moon_counts: Vec<u16> = app
-            .npcs
-            .iter()
-            .filter(|n| n.hp > 0)
-            .map(|n| n.kind.cs_id())
-            .collect();
-        // `SetSpawnFlags`'s `ShouldSpawnInvasionEnemies(player.position)` read
-        // (`NPC.cs:403`) — hoisted above the ctx closure (it needs `&mut rng`
-        // for the `:462` town fallback draw).
-        let invaders = match app.player.as_ref() {
-            Some(p) => {
-                should_spawn_invasion_enemies(&app.world, p.y, p.x, &app.npcs, &mut *rng)
+        for slot in &slots {
+            let view = match *slot {
+                SpawnSlot::Local => {
+                    let Some(p) = app.player.as_ref() else {
+                        continue;
+                    };
+                    let head = p.get_effective_armor(0).0.kind as i32;
+                    let body = p.get_effective_armor(1).0.kind as i32;
+                    SlotView {
+                        index: local_slot as usize,
+                        is_local: true,
+                        x: p.x,
+                        y: p.y,
+                        w: p.width,
+                        h: p.height,
+                        dead: p.dead,
+                        max_hp: p.max_hp,
+                        luck: p.luck(),
+                        invis: p.invis,
+                        enemy_spawns: p.enemy_spawns,
+                        offensive_to_tim: (body == 4256 || (1282..=1287).contains(&body))
+                            && head != 238,
+                        sunflower: p.sunflower,
+                        calmed: p.calmed,
+                        angler_set: p.angler_set_spawn_reduction,
+                        held_item_kind: p.held_item_kind,
+                        scope: p.scope,
+                        journey_spawns_disabled: journey_mode
+                            && app
+                                .creative_powers
+                                .spawn_rate_disabled_for(local_slot as usize),
+                        journey_spawn_rate: app
+                            .creative_powers
+                            .spawn_rate_multiplier_for(local_slot as usize),
+                        zone_overworld_height: app.scene_metrics.zone_overworld_height,
+                        zone_sky_height: app.scene_metrics.zone_sky_height,
+                    }
+                }
+                SpawnSlot::Peer(id) => {
+                    let Some(peer) = app.remote_players.get(&id) else {
+                        continue;
+                    };
+                    let (_, _, iw, ih) = peer.hitbox();
+                    SlotView {
+                        index: id as usize,
+                        is_local: false,
+                        x: peer.x,
+                        y: peer.y,
+                        w: iw as f32,
+                        h: ih as f32,
+                        dead: peer.dead || peer.hp <= 0,
+                        max_hp: peer.max_hp,
+                        luck: peer.derived_luck,
+                        invis: false,
+                        enemy_spawns: false,
+                        offensive_to_tim: false,
+                        sunflower: false,
+                        calmed: false,
+                        angler_set: false,
+                        held_item_kind: 0,
+                        scope: false,
+                        journey_spawns_disabled: journey_mode
+                            && app.creative_powers.spawn_rate_disabled_for(id as usize),
+                        journey_spawn_rate: app
+                            .creative_powers
+                            .spawn_rate_multiplier_for(id as usize),
+                        zone_overworld_height: false,
+                        zone_sky_height: false,
+                    }
+                }
+            };
+            let pcx = view.x + view.w * 0.5;
+            let pcy = view.y + view.h * 0.5;
+            // The Slime Rain sky spawns (`Spawner.SlimeRainSpawns`,
+            // `NPC.cs:5912-5976`) — the pre-roll before the regular spawner
+            // (`SpawnNPC`'s `:297-300` call order, under the same `SpawnNPC`
+            // swap). W4-f39: the whole arm is the faithful port — the
+            // position.Y depth gate, the `nearbyActiveNPCs` slot sum (the
+            // 0.65 slime discount), the `45 + (int)(450f * (nearby/15))`
+            // denominator, the sky window, the `Collision.SolidTiles` +
+            // house-wall validity scan and the full four-arm kind chain
+            // (the `Next(200)` Pinky included). The fn binds the persistent
+            // `SpawnNPC` stream itself (the regular spawner re-binds it below
+            // — the same stream, the draws advance across the two arms).
+            if app.world.slime_rain {
+                slime_rain_spawns_slot(
+                    app,
+                    SlimeRainSlot {
+                        player_index: view.index,
+                        x: view.x,
+                        y: view.y,
+                        w: view.w,
+                        h: view.h,
+                        dead: view.dead,
+                    },
+                );
             }
-            None => false,
-        };
+            // `NPC.AnyDanger()` (`NPC.cs:81218`): the Moon Lord countdown,
+            // the invasion, the moon/DD2 events and the boss/danger roster —
+            // hoisted above the `rng` stream borrow (the helper takes `&App`).
+            let world_any_danger = any_danger(app);
+            let mut rng = app.rngs.stream(RngKey::SpawnNpc);
+            // `NPC.CountNPCS(id)`'s scan source (`NPC.cs:7982-7995`): the active
+            // roster's vanilla types — the moon ladders' per-kind cap gates
+            // (`CountNPCS(id) < cap`) read it per arm.
+            // `NPC.CountNPCS`/`AnyNPCs` compare VANILLA `NPC.type` ids in the C#;
+            // the census is therefore filled in `cs_id()` space, not the port's
+            // `to_u16()` wire ids (`SandElemental` = 810 wire / 541 vanilla,
+            // `FlyingDutchman` = 93 / 491 — a05-S05-118-4).
+            let moon_counts: Vec<u16> = app
+                .npcs
+                .iter()
+                .filter(|n| n.hp > 0)
+                .map(|n| n.kind.cs_id())
+                .collect();
+            // `SetSpawnFlags`'s `ShouldSpawnInvasionEnemies(player.position)` read
+            // (`NPC.cs:403`) — hoisted above the ctx closure (it needs `&mut rng`
+            // for the `:462` town fallback draw).
+            let invaders = should_spawn_invasion_enemies(
+                &app.world,
+                view.y,
+                view.x,
+                &app.npcs,
+                &mut *rng,
+            );
         // `CheckNotSpawningOnScreen` (`NPC.cs:5451-5469`): the C# walks all
         // 255 `Main.player` slots and tests every ACTIVE player's inflated
         // screen rect (`:5456-5467`) — the local player plus every remote
@@ -21663,26 +21858,34 @@ pub(crate) fn spawn_npcs(app: &mut App) -> bool {
             .filter(|n| n.hp > 0 && n.kind.ai_style() == 20)
             .map(|n| (n.ai[1], n.ai[2]))
             .collect();
-        let ctx = app.player.as_ref().and_then(|player| {
-            if player.dead || journey_spawns_disabled {
-                return None;
+        if view.is_local {
+            if let Some(player) = app.player.as_ref() {
+                // `NPC.safeRangeX/Y` (`NPC.cs:936-937`/`:959-960`): the spawner's
+                // `GetSpawnArea` writes the statics each tick — `UnspawnTravelNPC`
+                // (`WorldGen.cs:4925`) reads this last pair.
+                crate::spawner::note_safe_range(crate::spawner::safe_range_for(Some(player)));
             }
-            // `NPC.safeRangeX/Y` (`NPC.cs:936-937`/`:959-960`): the spawner's
-            // `GetSpawnArea` writes the statics each tick — `UnspawnTravelNPC`
-            // (`WorldGen.cs:4925`) reads this last pair.
-            crate::spawner::note_safe_range(crate::spawner::safe_range_for(Some(player)));
-            let (pcx, pcy) = player.center();
-            // `player.nearbyActiveNPCs` (`NPC.cs:78852-78880`): the
-            // `±activeRange` census with `npcSlots`, the slime-rain 0.65
-            // discount and the `:77914` exclusions (see the helper).
-            let nearby = nearby_active_npcs(&app.npcs, app.world.slime_rain, player);
-            Some(spawner::SpawnContext {
-                // `Player.UpdateBiomes` (`Player.cs:16692-16730`): the
-                // player's zone flags come from the scene metrics, and the
-                // spawn gates read them (`NPC.SetSpawnFlags` →
-                // `GetSpawnRate`, `NPC.cs:311-313`).
-                moon_npc_counts: &moon_counts,
-                flags: spawner::SpawnFlags {
+        }
+        // `player.nearbyActiveNPCs` (`NPC.cs:78852-78880`): the
+        // `±activeRange` census with `npcSlots`, the slime-rain 0.65
+        // discount and the `:77914` exclusions (see the helper).
+        let nearby = nearby_active_npcs_rect(
+            &app.npcs,
+            app.world.slime_rain,
+            view.x as i32,
+            view.y as i32,
+            view.w as i32,
+            view.h as i32,
+        );
+        // `Player.UpdateBiomes` (`Player.cs:16692-16730`): the
+        // player's zone flags come from the scene metrics, and the
+        // spawn gates read them (`NPC.SetSpawnFlags` →
+        // `GetSpawnRate`, `NPC.cs:311-313`). A remote peer has no scene
+        // metrics in the port: its zone flags stay at the `false` defaults
+        // while the world-wide flags mirror the live world.
+        let flags = if view.is_local {
+            if let Some(player) = app.player.as_ref() {
+                spawner::SpawnFlags {
                     zone_dungeon: app.scene_metrics.zone_dungeon,
                     // `Spawner.hardDungeon` (`NPC.cs:380`): Plantera downed
                     // AND hardmode — the hardmode-dungeon roster's gate.
@@ -21728,8 +21931,8 @@ pub(crate) fn spawn_npcs(app: &mut App) -> bool {
                     // arms (`Player.cs:9991`/`:10003` → `NPC.GetSpawnRate`'s
                     // `player.invis`/`player.enemySpawns`, `NPC.cs:702-740`):
                     // the flags ride the buff scan (S1-E-7 wave A).
-                    invis: player.invis,
-                    enemy_spawns: player.enemy_spawns,
+                    invis: view.invis,
+                    enemy_spawns: view.enemy_spawns,
                     // `NPC.GetSpawnRate`'s sunflower modifier (`NPC.cs:
                     // 712-716`: rate ×1.2, maxSpawns ×0.8). The flag rides
                     // the UpdateBuffs 146 arm (`Player.cs:11003`,
@@ -21740,16 +21943,12 @@ pub(crate) fn spawn_npcs(app: &mut App) -> bool {
                     // `angler_set` (`NPC.cs:717`): the Angler armor set's
                     // `Player.anglerSetSpawnReduction` flag
                     // (`ArmorSetBonuses.cs:151`, cleared `Player.cs:18830`).
-                    angler_set: player.angler_set_spawn_reduction,
+                    angler_set: view.angler_set,
                     // `NPC.cs:417-419`: `offensiveToTim` — Tim's second spawn
                     // gate (`:5029`) — body effective armor 4256 or
                     // 1282..=1287 with head effective armor != 238 (Wizard Hat).
-                    offensive_to_tim: {
-                        let head = player.get_effective_armor(0).0.kind as i32;
-                        let body = player.get_effective_armor(1).0.kind as i32;
-                        (body == 4256 || (1282..=1287).contains(&body)) && head != 238
-                    },
-                    sunflower: player.sunflower,
+                    offensive_to_tim: view.offensive_to_tim,
+                    sunflower: view.sunflower,
                     // `Main.pumpkinMoon || Main.snowMoon` — the raid pacing's
                     // moon override (`NPC.cs:771-774`): the events force
                     // `5·2.3` max spawns / rate 20 the moment they are up.
@@ -21764,8 +21963,8 @@ pub(crate) fn spawn_npcs(app: &mut App) -> bool {
                     // The Journey spawn-rate power (`NPC.cs:762-770`): the
                     // per-attempt snapshot the GetSpawnRate arm reads.
                     journey_mode,
-                    journey_spawns_disabled,
-                    journey_spawn_rate,
+                    journey_spawns_disabled: view.journey_spawns_disabled,
+                    journey_spawn_rate: view.journey_spawn_rate,
                     // W4-f39: the resolved season flags the holiday spawn
                     // arms read (`NPC.cs:4727-4735`/`:5644-5651`).
                     halloween: app.world.halloween,
@@ -21806,24 +22005,74 @@ pub(crate) fn spawn_npcs(app: &mut App) -> bool {
                         .seeds
                         .contains(tr_core::seeds::SeedFlags::DONT_STARVE),
                     zone_glowshroom: app.scene_metrics.zone_glowshroom,
-                    calmed: player.calmed,
+                    calmed: view.calmed,
                     // `NPC.Spawner.fairyLog` (`NPC.cs:150`/`:5829`), fed by the
                     // `MysticLogFairiesEvent` overworld scan (`c27673`).
                     fairy_log: app.world_events.mystic_fairy_log,
                     ..spawner::SpawnFlags::default()
-                },
+                }
+            } else {
+                spawner::SpawnFlags::default()
+            }
+        } else {
+            // Peer default flags: the world-wide flags live in the world,
+            // the per-player zone/buff flags stay at `SetDefaults` (the
+            // synced snapshot carries no zone metrics).
+            spawner::SpawnFlags {
+                journey_mode,
+                journey_spawns_disabled: view.journey_spawns_disabled,
+                journey_spawn_rate: view.journey_spawn_rate,
+                invis: view.invis,
+                enemy_spawns: view.enemy_spawns,
+                offensive_to_tim: view.offensive_to_tim,
+                sunflower: view.sunflower,
+                calmed: view.calmed,
+                angler_set: view.angler_set,
+                hard_mode: app.world.hard_mode,
+                blood_moon: app.world.blood_moon,
+                eclipse: app.world.eclipse,
+                downed_boss3: app.world.downed_skeletron,
+                wof_active: app.world.wof_npc_index >= 0,
+                moon_event: app.world.pumpkin_moon || app.world.snow_moon,
+                dd2_ongoing: app.world.dd2_event_ongoing,
+                dont_starve: app
+                    .world
+                    .seeds
+                    .contains(tr_core::seeds::SeedFlags::DONT_STARVE),
+                halloween: app.world.halloween,
+                xmas: app.world.xmas,
+                infected_seed: app
+                    .world
+                    .micro_seeds
+                    .contains(tr_core::seeds::MicroSeedFlags::WORLD_IS_INFECTED),
+                drunk: app.world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK),
+                cloud_alpha: app.rain.cloud_alpha(),
+                fairy_log: app.world_events.mystic_fairy_log,
+                ..spawner::SpawnFlags::default()
+            }
+        };
+        let ctx = if view.dead || view.journey_spawns_disabled {
+            None
+        } else {
+            Some(spawner::SpawnContext {
+                moon_npc_counts: &moon_counts,
+                flags,
                 world: &app.world,
                 player_center: (pcx, pcy),
-                player_pos: (player.x, player.y),
+                player_pos: (view.x, view.y),
                 nearby_active_npcs: nearby,
-                town_npcs: app.scene_metrics.town_npc_count,
+                town_npcs: if view.is_local {
+                    app.scene_metrics.town_npc_count
+                } else {
+                    0
+                },
                 active_players: 1 + app.remote_players.len() as i32,
                 screen_players: &screen_players,
                 day_time: app.world.day_time,
-                player_life_max: app.player.as_ref().map_or(100, |p| p.max_hp),
+                player_life_max: view.max_hp,
                 // `Spawner.luck = player.luck` (`NPC.cs:369`) — the spawn
                 // chain's RollLuck consumers (W4-f32).
-                luck: player.luck(),
+                luck: view.luck,
                 // `NPC.cs:2084`'s guards: the army downed, the rescue not
                 // yet raised, and nobody bound/freed on the map.
                 bound_goblin_ok: app.world.downed_goblins
@@ -21912,19 +22161,19 @@ pub(crate) fn spawn_npcs(app: &mut App) -> bool {
                 // the rects; `Main.dualDungeonsSeed` halves the safe rect below
                 // the overworld/sky bands.
                 area_inputs: spawner::SpawnAreaInputs {
-                    selected_item: player.held_item_kind,
-                    scope: player.scope,
+                    selected_item: view.held_item_kind,
+                    scope: view.scope,
                     dual_dungeons_seed: app
                         .world
                         .micro_seeds
                         .contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS),
-                    zone_overworld_height: app.scene_metrics.zone_overworld_height,
-                    zone_sky_height: app.scene_metrics.zone_sky_height,
+                    zone_overworld_height: view.zone_overworld_height,
+                    zone_sky_height: view.zone_sky_height,
                 },
                 chum_rects: &chum_rects,
                 spike_ball_rects: &spike_ball_rects,
             })
-        });
+        };
         // The one spawn path (`NPC.cs:308-342`) on the persistent `SpawnNPC`
         // stream: `spawn_npc_call` (S1-F-12 extract) runs the gates, the
         // 50-candidate scan and `SpawnAnNPC`'s zone chain — the invaders
@@ -21932,9 +22181,18 @@ pub(crate) fn spawn_npcs(app: &mut App) -> bool {
         // retired pre-path rebuilt the gates, drew the pick off `item_rng`
         // and placed the NPC at a fixed offset. The state persists across
         // ticks in the stream (S1-A-11).
+        let extras_before = spawn_extras.len();
         let (spawn, _suppressed) =
             spawner::spawn_npc_call_extras(ctx, &mut rng, false, &mut spawn_extras);
-        spawned = spawn;
+        if let Some(n) = spawn {
+            spawned = Some(n);
+        }
+        // `TrySpawnAnNPC` returns true once the gates reach `SpawnAnNPC`
+        // (`NPC.cs:337-342`), and `Spawner.SpawnNPC` breaks out of the slot
+        // loop at the first success (`:301-304`).
+        if spawned.is_some() || spawn_extras.len() > extras_before {
+            break;
+        }
     }
     // The C# extras precede the arm's returned NPC in `Main.npc`. Each is
     // its own `NPC.NewNPC` call, which fails when the roster is full

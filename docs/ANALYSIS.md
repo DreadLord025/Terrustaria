@@ -57432,12 +57432,12 @@ witness tests are WRITTEN, NOT RUN — no compiler invoked.
 **Scope.** The last `UNARMED_ROWED` entry: aiStyle **120**, the Stardust
 Guardian (623) — the 0-slot summon pet's idle / rest-hover / attack-dash /
 teleport-return machine. C# read WHOLE: `AI_120_StardustGuardian`
-(`Projectile.cs:44634-44963`), `AI_120_StardustGuardian_FindTarget`
-(`:44965-44982`), the dispatch arm (`:34888-34891`), the `SetDefaults` row
-(`:6699-6716`), the frame table (`Main.cs:8497` — 19 frames), the player
-machinery (`Player.cs:870-872` tankPet/tankPetReset, `:24539-24548` the
-decay, `:3006`/`:4060` MinionRestTargetPoint/HasMinionRestTarget,
-`:56999-57028` UpdateMinionTarget), `HandleMovement`/`UpdatePosition`
+(`Projectile.cs:45430-45760`), `AI_120_StardustGuardian_FindTarget`
+(`:45762-45779`), the dispatch arm (`:35476-35479`), the `SetDefaults` row
+(`:6740-6757`), the frame table (`Main.cs:8783` — 19 frames), the player
+machinery (`Player.cs:858` tankPet/tankPetReset, `:24717-24727` the
+decay, `:2990`/`:4047` MinionRestTargetPoint/HasMinionRestTarget,
+`:57753-57766` UpdateMinionTarget), `HandleMovement`/`UpdatePosition`
 (`:17469`/`:20433-20446` — 120 is NOT in the skip list),
 `AutomaticallyChangesDirection` (`:17281-17288` — the row's
 `manualDirectionChange = true` suppresses the velocity-sign rewrite),
@@ -57475,8 +57475,8 @@ lerp, <10 px arrival → state 1) — states 1/2 can arm state 3 mid-tick
 and the tail runs it the same tick, exactly as the C# falls through.
 
 **The player machinery** (the deferred prerequisite, now landed):
-`Player.tank_pet_reset` (the `:872` field) + `Player::tank_pet_decay`
-(the `:24539-24548` one-tick grace latch), called inside BOTH
+`Player.tank_pet_reset` (the `:858` field) + `Player::tank_pet_decay`
+(the `:24717-24727` one-tick grace latch), called inside BOTH
 fixed-step branches of `world_sim::player::update_player` — the dead
 branch ahead of `update_dead` and the alive branch ahead of
 `invalidate_minion_target`, as the C# runs the block ahead of the
@@ -57486,18 +57486,18 @@ player pass, so the previous tick's re-pin is what the decay reads
 (the vanilla order).
 `Player.minion_rest_target_point` (the `:3006` field, `Vec2::ZERO` =
 `HasMinionRestTarget` false) + the >1000-px centre-distance invalidation
-half of `UpdateMinionTarget` (`:57005-57007`) folded into
+half of `UpdateMinionTarget` (`:57759-57762`) folded into
 `invalidate_minion_target`. The WRITER (`MinionRestTargetAim`
 `:56935-56997`, the Forbidden set's down double-tap `KeyDoubleTap`
 `:56779-56786`) is unported — the armor set has no port yet — so the
 rest point stays ZERO and states 1/3 revert to idle exactly as the
 vanilla does without the set. The rest-point dust ring (`:57013-57027`)
 is a documented visual skip behind the same gate. The 19-frame row
-landed in `proj_frames` (`data.rs`, `Main.cs:8497`).
+landed in `proj_frames` (`data.rs`, `Main.cs:8783`).
 
 **RNG: ZERO draws by construction.** Every `Main.rand` roll in the C#
-arm is a `Dust.NewDust` INTERNAL (`:44668`/`:44672`/`:44928`/`:44932`/
-`:44943`/`:44948` — `Dust.cs:170-175`/`:190`/`:216`, pool-occupancy
+arm is a `Dust.NewDust` INTERNAL (`:45464`/`:45468`/`:45725`/`:45729`/
+`:45740`/`:45745` — `Dust.cs:170-175`/`:190`/`:216`, pool-occupancy
 dependent); there are NO gate draws outside the dust calls. The pool
 has no dust layer, so the bodies and their rolls are the documented
 skip (the `ai_flying_minion`/`ai_stardust_mark` precedent) and the arm
@@ -57506,10 +57506,20 @@ takes NO rng parameter. The dispatch witness
 through a draw-census stream and pins zero `Next`/`NextFloat`.
 
 **Documented skips.** The dust bursts (the 30×2 materialize /
-dematerialize / 2×2 trail), `Lighting.AddLight` (`:44662`), the
+dematerialize / 2×2 trail), `Lighting.AddLight` (`:45458`), the
 armor-shader writes (`GameShaders.Armor.GetSecondaryShader`), the
 `MinionRestTargetAim` writer + its dust ring (above). The frame machines
 ARE ported (the slot carries `frame`/`frame_counter`).
+
+**Foreign-owner limitation (deliberate deviation).** C# binds every player
+read to `Main.player[owner]` (`:45432-45437`, FindTarget `:45764`), so a
+live remote owner runs the posture and `Main.player[owner].tankPet` is
+written at `:45478`. The port models no remote player, so a peer-owned
+Guardian (`owner != local_owner`) is left untouched (c15074) — the local
+player is NOT substituted for `Main.player[owner]`. Single-player and the
+local owner (`owner == local_owner`) are unaffected. The witness
+`s1_p_i56_the_foreign_owner_never_commits` pins this port limitation, not
+C# parity.
 
 **The pin updates.** `UNARMED_ROWED` is now `[u8; 0]` — every rowed
 style is armed or kind-gated (the coverage pin
@@ -96745,3 +96755,13 @@ passes 0). Three C# arms are deliberately NOT modelled:
   (`ledger_crim_start`'s `:76603-76620` tail and the legacy `crim_start` tail)
   instead of porting the hang; no RNG draw is skipped (`Next(15, 20)` is still
   taken per column before the loop).
+
+## Audit 4 AI_062 UFO dash probe out-of-world row (p02742: c16809)
+
+- **Deliberate deviation (c16809).** `AI_062`'s UFO dash lift (`Projectile.cs:66526-66543`)
+  clamps the first probe row to 0 (`num24 < 0 -> 0`) but the second probe
+  (`:66538`) indexes the raw `Main.tile[(int)v.X / 16, (int)v.Y / 16]`; a
+  negative row throws `IndexOutOfRangeException` in C# (the array is a
+  zero-based `Tile[maxTilesX, maxTilesY]`). The port's `tile_solid_at`
+  (`crates/tr-app/src/projectile.rs`) is bounds-safe and returns false for
+  the out-of-world row (the s1_p_i27 dash test expects 49.0 on that path).
