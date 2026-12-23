@@ -6066,6 +6066,11 @@ fn deerclops_make_spikes(
     if phase < trigger {
         return;
     }
+    // `NPC.cs:45095-45096` — `GetTargetData()` is `Invalid` unless
+    // `HasValidTarget` holds (`:6688-6702`: target slot in 0..255 and the
+    // player alive/not ghost), so the closest-row scan is skipped when the
+    // target is invalid.
+    let target_valid = npc.target >= 0 && npc.target < 255 && !player.dead && !player.ghost;
     // `:44984-44987` — the source tile is `Bottom.ToTileCoordinates()`; the
     // `X += direction * 3` forward shift applies only to the forward row.
     // `MakeSpikesBothSides` (`:45018`) uses the unshifted Bottom column for
@@ -6106,7 +6111,17 @@ fn deerclops_make_spikes(
         while i >= 0 && i < end && i < how_many {
             let x_offset = i;
             deerclops_try_make_spike(
-                npc, world, player, rng, source_x, source_y, npc.facing, how_many, -i, x_offset,
+                npc,
+                world,
+                player,
+                rng,
+                source_x,
+                source_y,
+                npc.facing,
+                how_many,
+                -i,
+                x_offset,
+                target_valid,
             );
             deerclops_try_make_spike(
                 npc,
@@ -6119,6 +6134,7 @@ fn deerclops_make_spikes(
                 how_many,
                 -i,
                 x_offset,
+                target_valid,
             );
             i += 1;
         }
@@ -6127,7 +6143,17 @@ fn deerclops_make_spikes(
         let mut i = base;
         while i < end && i < how_many {
             deerclops_try_make_spike(
-                npc, world, player, rng, source_x, source_y, npc.facing, how_many, i, i,
+                npc,
+                world,
+                player,
+                rng,
+                source_x,
+                source_y,
+                npc.facing,
+                how_many,
+                i,
+                i,
+                target_valid,
             );
             i += 1;
         }
@@ -6149,9 +6175,10 @@ fn deerclops_try_make_spike(
     how_many: i32,
     which_one: i32,
     x_offset: i32,
+    target_valid: bool,
 ) {
     let x = source_x + x_offset * dir;
-    let y = deerclops_find_best_y(world, player, source_y, x);
+    let y = deerclops_find_best_y(world, player, source_y, x, target_valid);
     if !active_and_walkable(world, x, y) {
         return;
     }
@@ -6181,33 +6208,44 @@ fn deerclops_try_make_spike(
 /// tile row the spike lands on — the walkable row closest to the player's
 /// feet along the column, then the walk up through the solid tiles and the
 /// walk down to the first walkable one.
-fn deerclops_find_best_y(world: &World, player: &Player, source_y: i32, x: i32) -> i32 {
+fn deerclops_find_best_y(
+    world: &World,
+    player: &Player,
+    source_y: i32,
+    x: i32,
+    target_valid: bool,
+) -> i32 {
     let mut num = source_y;
-    // `:45098-45100` — the target is the INTEGER `targetData.Hitbox`
-    // (`Entity.cs:175`): `Center.X = (int)position.X + width / 2` (integer
-    // division) and `Bottom = (int)position.Y + height`, not the float
-    // `Player::center()` / `player.y + player.height`.
-    let target_x = (player.x as i32) + (player.width as i32) / 2;
-    let target_y = (player.y as i32) + player.height as i32;
-    let target_row = target_y / 16;
-    let step = (target_row - num).signum();
-    let stop = target_row + step * 15;
-    let mut best: Option<i32> = None;
-    let mut best_dist = f32::INFINITY;
-    let mut i = num;
-    while i != stop {
-        if active_and_walkable(world, x, i) {
-            let tile = Vec2::new(x as f32 * 16.0 + 8.0, i as f32 * 16.0 + 8.0);
-            let d = tile.distance(Vec2::new(target_x as f32, target_y as f32));
-            if best.is_none() || d < best_dist {
-                best = Some(i);
-                best_dist = d;
+    // `:45095-45121` — the closest-row scan runs only inside
+    // `if (!targetData.Invalid)`; with an invalid target `num` stays
+    // `sourceTileCoords.Y`, so only the solid-tile walk below runs.
+    if target_valid {
+        // `:45098-45100` — the target is the INTEGER `targetData.Hitbox`
+        // (`Entity.cs:175`): `Center.X = (int)position.X + width / 2`
+        // (integer division) and `Bottom = (int)position.Y + height`, not
+        // the float `Player::center()` / `player.y + player.height`.
+        let target_x = (player.x as i32) + (player.width as i32) / 2;
+        let target_y = (player.y as i32) + player.height as i32;
+        let target_row = target_y / 16;
+        let step = (target_row - num).signum();
+        let stop = target_row + step * 15;
+        let mut best: Option<i32> = None;
+        let mut best_dist = f32::INFINITY;
+        let mut i = num;
+        while i != stop {
+            if active_and_walkable(world, x, i) {
+                let tile = Vec2::new(x as f32 * 16.0 + 8.0, i as f32 * 16.0 + 8.0);
+                let d = tile.distance(Vec2::new(target_x as f32, target_y as f32));
+                if best.is_none() || d < best_dist {
+                    best = Some(i);
+                    best_dist = d;
+                }
             }
+            i += step;
         }
-        i += step;
-    }
-    if let Some(row) = best {
-        num = row;
+        if let Some(row) = best {
+            num = row;
+        }
     }
     // `:44619-44627` — the walk up through the solid tiles.
     for _ in 0..20 {

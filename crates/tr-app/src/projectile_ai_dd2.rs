@@ -711,7 +711,7 @@ fn new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
 /// shared delegate (`tile_lights::cast_light_open`), accumulated on
 /// `Projectile::wants_ai_lights` (the `projectile_ai_pets124.rs:106-125`
 /// shape). `rgb` is the C# `DelegateMethods.v3_1` set before the walks.
-fn cast_line_light(
+pub(crate) fn cast_line_light(
     world: &World,
     start: Vec2,
     end: Vec2,

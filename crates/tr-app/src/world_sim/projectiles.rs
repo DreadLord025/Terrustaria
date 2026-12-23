@@ -920,6 +920,9 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                 mounted_center: Vec2::new(p.mounted_center().0, p.mounted_center().1),
                 item_rotation: p.item_rotation,
                 dead: p.dead,
+                hostile: p.hostile,
+                team: p.team,
+                hitbox: (p.x as i32, p.y as i32, p.width as i32, p.height as i32),
             },
             // `TryPlacingAGolfBallNearANearbyTee`'s reach box
             // (`Player.cs:50298-50302`) and chosen ball
@@ -978,6 +981,9 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                             mounted_center: Vec2::new(cx, cy),
                             item_rotation: peer.item_rotation,
                             dead: peer.dead,
+                            hostile: peer.hostile,
+                            team: peer.team,
+                            hitbox: peer.hitbox(),
                         },
                     )
                 })
@@ -1604,7 +1610,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             luck,
             &mut app.dust,
             &blast_ctx,
-            &app.world,
+            &mut app.world,
             &mut app.gore,
         );
     }

@@ -185,7 +185,6 @@ impl SlimeVariant {
     /// `SetDefaults` bakes the base's `width`/`height`, then the
     /// `spawnparams.sizeScaleOverride` branch multiplies THAT box
     /// (`NPC.cs:17836-17850`).
-    #[allow(dead_code)] // F193: consumer wiring (npc.rs/world_sim/render) is the cross-file remainder.
     pub fn base_type(self) -> u16 {
         match self {
             SlimeVariant::Slimeling => 81,

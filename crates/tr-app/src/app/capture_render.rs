@@ -1917,10 +1917,10 @@ fn draw_capture_tiles(
         camera,
         1.0,
         screen,
-        cw.params,
         // Capture always recomputes the light map (the `DrawCapture` passes
         // run their own `LightTiles` outside the 4-state draw cycle).
         true,
+        cw.params,
         &mut cap_ess_scale,
         &mut cap_ess_dir,
         cw.light,

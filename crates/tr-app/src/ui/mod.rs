@@ -1235,7 +1235,6 @@ pub fn draw_hud(
     sign_open: bool,
     edit_sign: bool,
     chest_editing: bool,
-    text_blinker: &mut chest::TextBlinker,
     // `Main.imePanelAnchor` (`Main.cs:41917-41924`, the sign editor's
     // `NPCChatPanel.cs:253` `vector2 + (0, 54)` target, xAnchor 0): recorded
     // by `npc_chat::draw_panel` for the window layer's `set_ime_cursor_area`.
@@ -1540,7 +1539,7 @@ pub fn draw_hud(
                 npc_chat_text,
                 pulse,
                 mouse_pos,
-                text_blinker,
+                &mut *chest_panel.blinker,
                 &chat_ctx,
                 // `Platform.Get<IImeService>().CompositionString`
                 // (`NPCChatPanel.cs:244`): the live winit preedit, shared with
@@ -2806,7 +2805,16 @@ pub fn draw_hud(
         // The HUD batch already carries `Main.UIScale` in the renderer, so
         // the chat coordinates are logical (`1.0`); the fullscreen-map tail
         // passes the applied scale itself.
-        draw_chat(r, lookups, screen, chat_state, text_blinker, 1.0, pulse, glyph_style);
+        draw_chat(
+            r,
+            lookups,
+            screen,
+            chat_state,
+            &mut *chest_panel.blinker,
+            1.0,
+            pulse,
+            glyph_style,
+        );
     }
     // `Main.DrawInterface_35_YouDied` (`Main.cs:46488-46559`): layer 35,
     // after the chat (34) and before the layer-36 cursor. K10-12. Layer 35 is

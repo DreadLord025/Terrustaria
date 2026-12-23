@@ -6994,6 +6994,11 @@ fn fire_non_ammo_shot(
         }
     }
     let Some(p) = app.player.as_ref() else { return false; };
+    // `Player.cs:50060-50063` — the Proximity Mine Launcher 760's post-spawn
+    // `DestroyOldestProximityMinesOverMinesCap(20)` runs after the generic
+    // spawn tail (the `loot_rng` borrow is live there), deferred to the
+    // function tail.
+    let mut destroy_oldest_mines = false;
     if boomerang_use {
         // `NewProjectile` centers the box on the point (`Projectile.cs:
         // 10876-10877`: `position = X − width/2, Y − height/2`); the port's
@@ -9320,7 +9325,7 @@ fn fire_non_ammo_shot(
         }
         // `Player.cs:50060-50063` — the Proximity Mine Launcher 760's
         // post-spawn `DestroyOldestProximityMinesOverMinesCap(20)`.
-        let destroy_oldest_mines = held.kind == 760;
+        destroy_oldest_mines = held.kind == 760;
         // `Player.cs:50072-50076` — the `ShootsOnUseRelease` tail
         // (`ItemID.cs:60`): `SetItemTime(itemAnimation); itemAnimation = 0;`.
         // The release shot ends the swing and latches the remaining animation
@@ -13263,35 +13268,45 @@ pub(crate) fn replicated_break_fail(
 /// (`:87635-87638`).
 fn check_falling_after_break(app: &mut App, tx: i32, ty: i32) {
     let net_mode = crate::bug_net::app_net_mode(app);
-    let fy = ty - 1;
-    let Some(plan) = tr_core::falling::fall_spawn_plan(&app.world, tx, fy, net_mode) else {
-        return;
-    };
-    // `tileCache.ClearTile()` (`WorldGen.cs:87654` → `Tile.cs:123-128`):
-    // `Tile::clear_tile` (the wall/liquid/paint and stale frames survive), NOT
-    // `Tile::default()`'s `ClearEverything` (a03-TF1-01).
-    if let Some(t) = app.world.tile_mut(tx, fy) {
-        t.clear_tile();
-    }
-    let _ = app.projectiles.spawn_falling_plan(tx, fy, &plan);
-    // `SquareTileFrame(i, j)` (`:87659` / `:87681`) — tile-only.
-    if plan.square_tile_frame {
-        let _ = tr_core::framing::reframe_tiles_area(&mut app.world, tx, fy, 1, true);
-    }
-    // `NetMessage.SendTileSquare(-1, i, j)` (`:87682`), server branch.
-    if plan.send_tile_square {
-        app.request_edit(tx, fy, 0, 0);
-    }
-    // `ExploitDestroyQueue.Enqueue((i, j))` + `(i, j - 1)` (`:87660-87661` /
-    // `:87683-87684`), drained by `CheckExploitDestroyQueue` (`:64552-64570`).
-    for (qx, qy) in plan.exploit_destroy_queue {
-        if app.world.tile(qx, qy).is_some_and(|t| t.active()) {
-            // `:64563` — `SquareTileFrame(point.X, point.Y)` (tile-only).
-            let _ = tr_core::framing::reframe_tiles_area(&mut app.world, qx, qy, 1, true);
-            if net_mode != 0 {
-                app.request_edit(qx, qy, 0, 0);
+    // `SquareTileFrame(i, j)` (`WorldGen.cs:81696-81704`) ends the spawn
+    // with `TileFrame(i, j - 1)` (`:81699`), which re-enters
+    // `SpawnFallingBlockProjectile` (`:82889`) for the cell above: the
+    // cleared cell makes the next falling tile lose its support and it
+    // spawns in the SAME tick, cascading up the column (vertically, a
+    // fixed tx). Every level clears its own cell, so the loop terminates
+    // on the first cell that is not a falling tile or still has support.
+    let mut fy = ty - 1;
+    loop {
+        let Some(plan) = tr_core::falling::fall_spawn_plan(&app.world, tx, fy, net_mode) else {
+            break;
+        };
+        // `tileCache.ClearTile()` (`WorldGen.cs:87654` → `Tile.cs:123-128`):
+        // `Tile::clear_tile` (the wall/liquid/paint and stale frames survive), NOT
+        // `Tile::default()`'s `ClearEverything` (a03-TF1-01).
+        if let Some(t) = app.world.tile_mut(tx, fy) {
+            t.clear_tile();
+        }
+        let _ = app.projectiles.spawn_falling_plan(tx, fy, &plan);
+        // `SquareTileFrame(i, j)` (`:87659` / `:87681`) — tile-only.
+        if plan.square_tile_frame {
+            let _ = tr_core::framing::reframe_tiles_area(&mut app.world, tx, fy, 1, true);
+        }
+        // `NetMessage.SendTileSquare(-1, i, j)` (`:87682`), server branch.
+        if plan.send_tile_square {
+            app.request_edit(tx, fy, 0, 0);
+        }
+        // `ExploitDestroyQueue.Enqueue((i, j))` + `(i, j - 1)` (`:87660-87661` /
+        // `:87683-87684`), drained by `CheckExploitDestroyQueue` (`:64552-64570`).
+        for (qx, qy) in plan.exploit_destroy_queue {
+            if app.world.tile(qx, qy).is_some_and(|t| t.active()) {
+                // `:64563` — `SquareTileFrame(point.X, point.Y)` (tile-only).
+                let _ = tr_core::framing::reframe_tiles_area(&mut app.world, qx, qy, 1, true);
+                if net_mode != 0 {
+                    app.request_edit(qx, qy, 0, 0);
+                }
             }
         }
+        fy -= 1;
     }
 }
 

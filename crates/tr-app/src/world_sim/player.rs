@@ -882,7 +882,7 @@ macro_rules! drain_hurt_tail {
                             luck,
                             &mut $app.dust,
                             &$spawn_ctx,
-                            &$app.world,
+                            &mut $app.world,
                             &mut $app.gore,
                         );
                     }
@@ -3139,7 +3139,7 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                             luck,
                             &mut app.dust,
                             &spawn_ctx,
-                            &app.world,
+                            &mut app.world,
                             &mut app.gore,
                         );
                     }

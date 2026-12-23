@@ -128,7 +128,7 @@ use crate::projectile::{
     Projectile, ASH_BALL_FALLING, COIN_PILE_KINDS, CRIMSAND_BALL_FALLING, DIRT_BALL,
     EBONSAND_BALL_FALLING, FALLING_BLOCK_NO_PLATFORM_FALL, MUD_BALL_FALLING, MUD_BALL_PLAYER,
     PEARLSAND_BALL_FALLING, SAND_BALL_FALLING, SHELL_PILE_FALLING, SILT_BALL_FALLING,
-    SLUSH_BALL_FALLING,
+    SLUSH_BALL_FALLING, SNOW_BALL_HOSTILE,
 };
 
 /// The port's `Kill()` stand-in for the blocked-move kill paths (the
@@ -623,13 +623,18 @@ pub(crate) fn death_place(
 ) {
     // `:77389-77392` — the centre cell, the default (tile 0, item 2): the
     // DirtBall 17 has NO map entry, so it places dirt and drops the dirt
-    // block item — verbatim.
+    // block item — verbatim. `tile` is the C# `num17` (`-1` = no placement);
+    // `item` is `num18`.
     let mut tx = (p.pos.x + (p.w as i32 / 2) as f32) as i32 / 16;
     let mut ty = (p.pos.y + (p.h as i32 / 2) as f32) as i32 / 16;
-    let (mut tile, mut item) = (0u16, 2u16);
+    let (mut tile, mut item): (i32, u16) = (0, 2);
     // `:77398-77491` — the per-kind place map (the 109's 147/0 entry is
-    // its own arm's, never reached here).
+    // `:79132-79136`).
     match p.kind {
+        SNOW_BALL_HOSTILE => {
+            tile = 147;
+            item = 0;
+        }
         SAND_BALL_FALLING => {
             tile = 53;
             item = if p.ai[0] == 2.0 { 0 } else { 169 };
@@ -715,6 +720,23 @@ pub(crate) fn death_place(
             tx += 1;
         }
     }
+    // `:79242-79250` — the 109 far-player branch: when the closest player's
+    // centre is farther than `Main.MaxWorldViewSize.X * 0.75` (1440 px) the
+    // snow block is not placed (`num17 = -1`) and item 593 drops at Center.
+    if p.kind == SNOW_BALL_HOSTILE {
+        if let Some(pl) = player.as_deref() {
+            let (px, py) = pl.center();
+            let d = Vec2::new(
+                p.pos.x + p.w * 0.5 - px,
+                p.pos.y + p.h * 0.5 - py,
+            )
+            .length();
+            if d > tr_render::MAX_WORLD_VIEW_SIZE.0 as f32 * 0.75 {
+                tile = -1;
+                item = 593;
+            }
+        }
+    }
     // `:77512` — the half-brick up-shift: an active (nactive) half brick
     // under a downward-dominant fall lifts the placement one row. The
     // out-of-world read folds false (the C# would throw; the out-of-world
@@ -729,8 +751,9 @@ pub(crate) fn death_place(
         ty -= 1;
     }
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
-    // `:77516` — the free-cell placement gate.
-    if world.tile(tx, ty).is_some_and(|t| !t.active()) {
+    // `:77516` — the free-cell placement gate (`num17 >= 0` in the C#; the
+    // 109's far-player arm sets it to -1 so it falls through to the drop).
+    if tile >= 0 && world.tile(tx, ty).is_some_and(|t| !t.active()) {
         let mut skip_place = false;
         // `:77520-77542` — the below-tile refusal: the planter box 314,
         // the corruption/crimson sand converters 421/422 (the 31's item
@@ -763,14 +786,14 @@ pub(crate) fn death_place(
             // EmptyTile overlap scan AND the port's wall-unbreakable
             // refusal both bypassed; the served kinds match none of the
             // grass/moss/liquid/drip gates, `WorldGen.cs:59342-60295`).
-            placed = tr_core::edit::place_tile_forced(world, tx, ty, tile);
+            placed = tr_core::edit::place_tile_forced(world, tx, ty, tile as u16);
             if placed {
                 // `:60263-60282` — the `mute: false` tail switch rides the
                 // `place_tile_sound` table: 330-333 → the legacy Coins 18,
                 // every other served kind → the Dig 0. The intent rides
                 // the pool's sound drain (the `wants_sound` seam); the
                 // C# plays at `(i*16, j*16)`.
-                place_cue = Some((tr_core::edit::place_tile_sound(tile), tx, ty));
+                place_cue = Some((tr_core::edit::place_tile_sound(tile as u16), tx, ty));
             }
         }
         // `:77547-77556` — the placement stood: flatten a half-brick /
@@ -779,7 +802,7 @@ pub(crate) fn death_place(
         // gate, `WorldGen.cs:82279`); the C#'s `NetMessage` send is MP-only.
         let stood = world
             .tile(tx, ty)
-            .is_some_and(|t| t.active() && t.kind == tile);
+            .is_some_and(|t| t.active() && t.kind == tile as u16);
         if !skip_place && stood {
             if let Some(below) = world.tile(tx, ty + 1) {
                 if below.half_brick() || below.slope() != 0 {

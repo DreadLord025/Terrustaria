@@ -6514,6 +6514,9 @@ mod tests {
             mounted_center: Vec2::new(1600.0, 800.0),
             item_rotation: 0.0,
             dead: false,
+            hostile: false,
+            team: 0,
+            hitbox: (1590, 800, 20, 42),
         }
     }
 

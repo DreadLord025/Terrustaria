@@ -16953,7 +16953,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             luck,
             &mut app.dust,
             &blast_ctx,
-            &app.world,
+            &mut app.world,
             &mut app.gore,
         );
     }

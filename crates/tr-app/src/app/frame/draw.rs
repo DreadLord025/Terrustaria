@@ -1490,6 +1490,12 @@ impl App {
                 self.ambience
                     .menu_clear(matches!(self.net, crate::app::NetRole::Off));
             }
+            // `Main.expertMode` (`Main.cs:2899`): snapshotted before the field
+            // destructure below (a whole-`self` method cannot run inside the
+            // borrow region); the boss-bar env reads it.
+            let boss_expert = self.expert_mode();
+            // `Main.SmartCursorIsUsed` (`Main.cs:2889`): same snapshot rule.
+            let smart_cursor_pre = crate::world_sim::smart_cursor::enabled(self);
 
             {
                 let App {
@@ -1674,8 +1680,7 @@ impl App {
                     }
                     // `info.isInGameMenuOrIsServer` (`Main.cs:63677`); the remix
                     // flatten gate (`:65618`) reads the bare `Main.gameMenu`.
-                    let blood_moon_monolith_shader = self
-                        .player
+                    let blood_moon_monolith_shader = player
                         .as_ref()
                         .is_some_and(|p| p.blood_moon_monolith_shader);
                     let mut back_inputs = tr_core::sky_color::inputs_from(
@@ -4437,13 +4442,12 @@ impl App {
                             screen,
                             ess_scale: ess_scale_before_drift,
                             disco: self.disco,
-                            local_misc_counter: self
-                                .player
+                            local_misc_counter: player
                                 .as_ref()
                                 .map_or(0, |p| p.misc_counter),
                             mouse_text_color: self.mouse_text_color,
                             player_colors: crate::ui::PlayerColors::from_player(
-                                self.player.as_ref(),
+                                player.as_ref(),
                             ),
                         },
                     );
@@ -4866,7 +4870,7 @@ impl App {
                                 .then_some(self.player_name.as_str()),
                             // `Main.LocalPlayer.miscCounter` for the 1101/1102
                             // phase glow (`Item.cs:41286-41296`, p00535 c15297-c15301).
-                            self.player.as_ref().map_or(0, |pl| pl.misc_counter),
+                            player.as_ref().map_or(0, |pl| pl.misc_counter),
                         );
                     }
                     }
@@ -5017,7 +5021,7 @@ impl App {
                                 params.mouse_text_color,
                                 self.ess_scale,
                                 params.disco,
-                                self.player.as_ref().map_or(0, |p| p.misc_counter),
+                                player.as_ref().map_or(0, |p| p.misc_counter),
                                 item_player_colors,
                             );
                         }
@@ -5740,7 +5744,6 @@ impl App {
                     // not just the two the old stand-in listed.
                     // B10: on a front screen `set_selected(None)` clears the
                     // parked selection (no world scene is drawn).
-                    let boss_expert = self.expert_mode();
                     let boss_bar = if is_front {
                         None
                     } else {
@@ -6845,7 +6848,8 @@ impl App {
                             self.gfx_quality.update_rate,
                             liquids.num_liquid_total(),
                             self.gfx_quality.quality,
-                            self.is_client().then_some(self.net_rtt_ms),
+                            matches!(self.net, crate::app::NetRole::Client(_))
+                                .then_some(self.net_rtt_ms),
                             self.debug_shared.server_ping,
                         );
                         let c = self.mouse_text_color as f32 / 255.0;
@@ -7333,10 +7337,24 @@ impl App {
                                 && !journey_menu_enabled)
                         {
                             // `Recipe.UpdateRecipeList`'s refocus tail: the
-                            // helper captures the old `availableRecipe[focusRecipe]`,
-                            // follows it into the rebuilt list and replaces the
-                            // snapshot (c0981).
-                            self.craft_refocus_tail(&craft_available);
+                            // old `availableRecipe[focusRecipe]` is followed
+                            // into the rebuilt list and the snapshot replaced
+                            // (c0981). Inlined over the disjoint fields —
+                            // `craft_refocus_tail` takes `&mut self` and cannot
+                            // run inside the destructure's live borrows.
+                            if self.inventory_open {
+                                let old_recipe = self
+                                    .craft_last_available
+                                    .get(self.focus_recipe.max(0) as usize)
+                                    .copied()
+                                    .unwrap_or(0);
+                                self.focus_recipe = craft::try_refocusing_recipe(
+                                    &craft_available,
+                                    old_recipe,
+                                    self.focus_recipe,
+                                );
+                                self.craft_last_available = craft_available.to_vec();
+                            }
                         }
                         // `NewCraftingUI.UpdateContents` (`:596-617`): the
                         // persistent `_filteredRecipes` list (synced before the
@@ -7372,7 +7390,7 @@ impl App {
                                     // by draw time.
                                     left_press: self.mine_down && self.capture_left_release,
                                     inventory_open: self.inventory_open,
-                                    ignore_mouse_interface: self.ignore_mouse_interface(),
+                                    ignore_mouse_interface,
                                     pulse: ui::UiPulse {
                                         text: self.mouse_text_color as f32 / 255.0,
                                         cursor_scale: self.cursor.scale(),
@@ -7506,7 +7524,7 @@ impl App {
                             // `&& !PlayerInput.IgnoreMouseInterface`; the
                             // guide menu never draws the nearby toggle
                             // (`NewCraftingUI.cs:496`).
-                            let nearby_hover = !self.ignore_mouse_interface()
+                            let nearby_hover = !ignore_mouse_interface
                                 && !self.in_guide_craft_menu
                                 && ui::crafting::nearby_toggle_hit(
                                     ui_screen,
@@ -7520,7 +7538,7 @@ impl App {
                                 self.audio.play_menu("Menu_Tick");
                             }
                         } else if inventory_toggles_visible {
-                            let nearby_hover = !self.ignore_mouse_interface()
+                            let nearby_hover = !ignore_mouse_interface
                                 && ui::crafting::inventory_nearby_toggle_hit_for(
                                     ui_screen,
                                     ui_mouse,
@@ -7691,8 +7709,7 @@ impl App {
                         let mut sign_ime_anchor: Option<(f32, f32)> = None;
                         // `Main.SmartCursorIsUsed` (`Main.cs:2889`, `:46478-46480`):
                         // the smart-select cursor and its `Cursors[12]` ring.
-                        let smart_cursor =
-                            crate::world_sim::smart_cursor::enabled(self);
+                        let smart_cursor = smart_cursor_pre;
                         // `DrawInterface_20_MultiplayerPlayerNames`
                         // (`Main.cs:46960-46963`): `ActiveClosePlayersTeamOverlay.Draw()`
                         // — the multiplayer team name plates (c20959/c20960),
@@ -7997,7 +8014,6 @@ impl App {
                             player.as_ref().is_some_and(|p| p.sign >= 0),
                             matches!(front.as_ref(), Some(crate::app::flow::FrontScreen::Keyboard(s)) if s.tail == crate::app::flow::KeyboardTail::SignEdit),
                             chest_editing,
-                            &mut self.text_blinker,
                             &mut sign_ime_anchor,
                             // `Main.signBubble`/`signX`/`signY` — the
                             // placed-sign bubble anchor (W4-f22).
@@ -8168,7 +8184,10 @@ impl App {
                                     || (!self.inventory_open
                                         && !self.ingame_options.open
                                         && !player.as_ref().is_some_and(|p| p.ghost)
-                                        && !self.hotbar_claim_suppressed()
+                                        && !ignore_mouse_interface
+                                        && !player.as_ref().is_some_and(|p| {
+                                            p.hb_locked || p.control_torch || p.channel
+                                        })
                                         && ui::tooltip::hovered_slot(
                                             ui_mouse,
                                             &self.hotbar_scales,
@@ -8193,10 +8212,10 @@ impl App {
                             self.minimap_hover.is_some(),
                             death,
                             // c22256 - `PlayerInput.IgnoreMouseInterface`.
-                            self.ignore_mouse_interface(),
+                            ignore_mouse_interface,
                             // `Main.LocalPlayerHasPendingInventoryActions()`
                             // (`Main.cs:43731-43738`; c0743).
-                            crate::app::clicks::local_player_has_pending_inventory_actions(self),
+                            self.fake_cursor.item_type() != 0,
                             // `Main.CaptureModeDisabled` (`Main.cs:293`): the
                             // page-tab 3 hover label (`Main.cs:42254`).
                             self.capture.capture_mode_disabled,
@@ -9156,7 +9175,8 @@ impl App {
                                         self.gfx_quality.update_rate,
                                         liquids.num_liquid_total(),
                                         self.gfx_quality.quality,
-                                        self.is_client().then_some(self.net_rtt_ms),
+                                        matches!(self.net, crate::app::NetRole::Client(_))
+                                            .then_some(self.net_rtt_ms),
                                         self.debug_shared.server_ping,
                                     );
                                     let c = self.mouse_text_color as f32 / 255.0;
@@ -9435,8 +9455,7 @@ impl App {
                                 // `Lighting.GlobalBrightness` (`Lighting.cs:
                                 // 109-116`): 1.0 while the local player is
                                 // blinded, else 1.2 (the backdrop ramp base).
-                                global_brightness: if self
-                                    .player
+                                global_brightness: if player
                                     .as_ref()
                                     .is_some_and(|p| p.blind)
                                 {

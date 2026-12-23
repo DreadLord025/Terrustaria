@@ -2597,7 +2597,17 @@ fn replace_tile_apply(
         frame_x: t.frame_x,
         frame_y: t.frame_y,
     };
-    let holds = holds_items(&app.world_chests);
+    // ponytail: snapshot the chest cells that hold items so `holds` borrows this
+    // local vec instead of `app.world_chests` (a live slice borrow of `app`
+    // here spans the host `&mut app` calls below up to `commit_write`).
+    let holds_at: Vec<(i32, i32)> = app
+        .world_chests
+        .iter()
+        .filter(|c| c.slots.iter().any(|s| s.kind > 0 && s.count > 0))
+        .map(|c| c.tile)
+        .collect();
+    let holds_cells: &[(i32, i32)] = &holds_at;
+    let holds = move |x: i32, y: i32| holds_cells.contains(&(x, y));
     let single_arm = !(tr_core::tiledata::SET_BASIC_CHEST.has(target)
         || tr_core::tiledata::SET_BASIC_DRESSER.has(target)
         || tr_core::tiledata::SET_CAMPFIRES.has(target));

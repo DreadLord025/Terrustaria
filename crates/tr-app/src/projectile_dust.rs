@@ -3405,6 +3405,47 @@ fn light_disc_bounce(
     }
 }
 
+/// The same `LightDisc_Bounce` (`Projectile.cs:20338-20350`) body on the
+/// pass's `&mut dyn DropRng` stream: the `HandleMovement` tile-bounce arm
+/// (`Projectile.cs:19533-19537`) calls it inline, at the disc's position in
+/// the update order. `DustPool`'s generic [`DustRng`] seam takes
+/// [`ProjDustRng`] so the 15 draws per iteration are stream-identical.
+pub(crate) fn light_disc_bounce_dyn(
+    rng: &mut dyn DropRng,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+    hit_point: Vec2,
+    normal: Vec2,
+    vel: Vec2,
+) {
+    let spinningpoint = reflect(vel, normal);
+    for _ in 0..4 {
+        let angle = std::f32::consts::FRAC_PI_4 * rng.next_float_direction();
+        let v = crate::bow_launch::rotated_by(spinningpoint, angle as f64) * 0.6f32
+            * rng.next_float();
+        let idx = dust.new_dust_perfect(
+            &mut ProjDustRng(&mut *rng),
+            ctx,
+            world,
+            hit_point,
+            306,
+            Some(v),
+            200,
+            Color::default(),
+            1.6,
+        );
+        let t = rng.next_float();
+        dust.slot_mut(idx).color =
+            lerp_color(Color::new(219, 253, 0, 255), Color::new(0, 255, 255, 255), t);
+        let clone = dust.clone_dust(&mut ProjDustRng(&mut *rng), ctx, world, idx);
+        let c = dust.slot_mut(clone);
+        c.color = Color::WHITE;
+        c.scale = 1.0;
+        c.alpha = 50;
+    }
+}
+
 /// The per-tick arrow trail (`Projectile.cs:17046-17088`): the per-kind
 /// `NewDust` at the POST-movement position, box = the projectile's own.
 /// 2/82 type 6, 172 type 135, 103 type 75 + the `Next(2)` noGravity/scale×2

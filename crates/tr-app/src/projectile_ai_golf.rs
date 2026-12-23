@@ -459,6 +459,15 @@ pub(crate) struct GolfClubPlayer {
     /// `player.dead` — the out-of-world minion rescue's
     /// `player.active && !player.dead` gate (`Projectile.cs:16723`).
     pub dead: bool,
+    /// `player.hostile` — `InOpposingTeam`'s mutual-PVP term
+    /// (`Player.cs:4493-4504`, the 166 egg's `netMode == 1` scan,
+    /// `Projectile.cs:23768-23778`).
+    pub hostile: bool,
+    /// `player.team` (`Player.cs:4497-4499`).
+    pub team: i32,
+    /// `player.Hitbox` — `(x, y, width, height)` for `Colliding` in the
+    /// 861/166 other-player scans (`Projectile.cs:23629`/`:23772`).
+    pub hitbox: (i32, i32, i32, i32),
 }
 
 /// `Projectile.cs:53331-53345` — the tee-placement gate shared by the
@@ -1519,6 +1528,9 @@ mod tests {
             mounted_center: Vec2::new(500.0, 521.0),
             item_rotation: 0.0,
             dead: false,
+            hostile: false,
+            team: 0,
+            hitbox: (490, 500, 20, 42),
         };
         let mut rng = UnifiedRandom::new(0);
         let mut helper = ball(GOLF_CLUB_HELPER, 500.0, 500.0);
@@ -1746,6 +1758,9 @@ mod tests {
             mounted_center: Vec2::new(500.0, 521.0),
             item_rotation: 0.0,
             dead: false,
+            hostile: false,
+            team: 0,
+            hitbox: (490, 500, 20, 42),
         };
         let mut rng = UnifiedRandom::new(7);
         let tick = ai_golf_club_helper(
@@ -1803,6 +1818,9 @@ mod tests {
             mounted_center: Vec2::new(500.0, 521.0),
             item_rotation: 0.0,
             dead: false,
+            hostile: false,
+            team: 0,
+            hitbox: (490, 500, 20, 42),
         };
         let mut rng = UnifiedRandom::new(0);
         let tick = ai_golf_club_helper(
@@ -1850,6 +1868,9 @@ mod tests {
             mounted_center: Vec2::new(500.0, 521.0),
             item_rotation: 0.0,
             dead: false,
+            hostile: false,
+            team: 0,
+            hitbox: (490, 500, 20, 42),
         };
         let mut rng = UnifiedRandom::new(0);
         // The helper's centre equals the mouse: no move, no facing flip;

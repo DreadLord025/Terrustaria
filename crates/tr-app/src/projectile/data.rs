@@ -281,7 +281,10 @@ pub const HOLY_ARROW: u16 = 91;
 /// `ProjectileID.HallowStar` (92, `ProjectileID.cs:636`) — the Holy Arrow's
 /// death spawn
 /// (`Projectile.cs:75212-75248`, aiStyle 5).
-pub const FALLING_STAR: u16 = 92;
+pub const HALLOW_STAR: u16 = 92;
+/// Legacy alias of [`HALLOW_STAR`] — id 92 is C# `ProjectileID.HallowStar`;
+/// `ProjectileID.FallingStar` is 12 ([`FALLING_STAR_NATURAL`]).
+pub const FALLING_STAR: u16 = HALLOW_STAR;
 /// `ProjectileID.FallingStar` (12, `ProjectileID.cs:476`) — the natural
 /// night-sky falling star (aiStyle 5, `Projectile.cs:924-938`): 18×18,
 /// penetrate −1, alpha 50, light 1, trap; the remix seed turns it hostile
@@ -292,18 +295,18 @@ pub const FALLING_STAR_NATURAL: u16 = 12;
 /// alpha 255, tileCollide false, melee, extraUpdates 1, local immunity 15.
 pub const STAR_WRATH: u16 = 503;
 /// `ProjectileID.ManaCloakStar` (723, `ProjectileID.cs:1898`) — the Mana
-/// Cloak's retaliatory star (aiStyle 5, `Projectile.cs:7646-7658` shares the
+/// Cloak's retaliatory star (aiStyle 5, `Projectile.cs:7690-7702` shares the
 /// 724/725/726/1133 row): 24×24, penetrate 2, alpha 50, tileCollide false,
 /// local immunity 10, armorPenetration 25.
 pub const MANA_CLOAK_STAR: u16 = 723;
 /// `ProjectileID.BeeCloakStar` (724, `ProjectileID.cs:1900`) — the Bee Cloak's
-/// star (the shared `:7646-7658` row).
+/// star (the shared `:7690-7702` row).
 pub const BEE_CLOAK_STAR: u16 = 724;
 /// `ProjectileID.StarVeilStar` (725, `ProjectileID.cs:1902`) — the Star Veil's
-/// star (the shared `:7646-7658` row).
+/// star (the shared `:7690-7702` row).
 pub const STAR_VEIL_STAR: u16 = 725;
 /// `ProjectileID.StarCloakStar` (726, `ProjectileID.cs:1904`) — the Star
-/// Cloak's star (the shared `:7646-7658` row).
+/// Cloak's star (the shared `:7690-7702` row).
 pub const STAR_CLOAK_STAR: u16 = 726;
 /// `ProjectileID.MeteorWhipMeteor` (1037, `ProjectileID.cs:2526`) — the
 /// Meteor Whip's meteor (aiStyle 5, `Projectile.cs:9780-9792`): 24×24,
@@ -315,10 +318,10 @@ pub const METEOR_WHIP_METEOR: u16 = 1037;
 /// penetrate −1, tileCollide false, trap.
 pub const METEOR_STORM_METEOR: u16 = 1049;
 /// `ProjectileID.SnakeBandStarCloakTinkerStar` (1133, `ProjectileID.cs:2718`)
-/// — the Snake Band + Star Cloak tinker's star (the shared `:7646-7658` row).
+/// — the Snake Band + Star Cloak tinker's star (the shared `:7690-7702` row).
 pub const SNAKE_BAND_STAR: u16 = 1133;
 /// The aiStyle-5 cloak-star family — the five kinds that share the
-/// `Projectile.cs:7646-7658` `SetDefaults` arm (W4-d1).
+/// `Projectile.cs:7690-7702` `SetDefaults` arm (W4-d1).
 pub const CLOAK_STAR_KINDS: [u16; 5] =
     [MANA_CLOAK_STAR, BEE_CLOAK_STAR, STAR_VEIL_STAR, STAR_CLOAK_STAR, SNAKE_BAND_STAR];
 /// `ProjectileID.FallingStar` (12) — the natural night starfall's star
@@ -2231,7 +2234,7 @@ pub const STAR_CANNON_STAR: u16 = 955;
 // W4-f48 — the star-cloak family (`Player.Hurt`'s retaliate block spawns
 // them, `Player.cs:38432-38481`; the overrides resolve LAST-wins starVeil
 // 725 → beeCloak 724 → manaCloak 723 → snakeCloak 1133). All five share one
-// `SetDefaults` arm (`Projectile.cs:7646-7658`) and one aiStyle-5 AI branch
+// `SetDefaults` arm (`Projectile.cs:7690-7702`) and one aiStyle-5 AI branch
 // (`:23845-23856/:23914-23927/:23988-24031`).
 /// `ProjectileID.ManaCloakStar` (723) — the Mana Cloak's star; the magic-hit
 /// proc (`Projectile.cs:13831-13852`) spawns it with `ai2 = 1` (the
@@ -3137,6 +3140,9 @@ pub(crate) fn set_defaults_loyalty(kind: u16) -> (bool, bool) {
     let friendly = set_defaults_friendly(kind)
         && !crate::projectile_rope_coil::is_coil(kind)
         && !matches!(kind, WATER_GUN | SLIME_GUN | SHIMMER_GUN_STREAM | HAPPY_BOMB)
+        // 187 FlamethrowerTrap (`Projectile.cs:2775-2785`) sets neither flag:
+        // the `:803` friendly=false reset stands, hostile stays false.
+        && kind != FLAMETHROWER_TRAP
         && (!hostile || set_defaults_friendly_with_hostile(kind));
     (friendly, hostile)
 }
@@ -7616,10 +7622,11 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 24.0, 24.0, 5, 2, TIME_LEFT_DEFAULT, 1, false, false, false,
                 (true, 15, false, -1, 255, 1.0),
             ),
-            // `Projectile.cs:7646-7658` — the cloak-star family (723/724/725/
+            // `Projectile.cs:7690-7702` — the cloak-star family (723/724/725/
             // 726/1133): 24×24, aiStyle 5, penetrate 2, alpha 50, tileCollide
-            // false, local immunity 10; `armorPenetration = 25` (`:7657`) has
-            // no row consumer (the NETTLE_BURST precedent).
+            // false, local immunity 10; `armorPenetration = 25` (`:7701`) is
+            // applied at the spawn default (`spawn_with_data_ai_inner`,
+            // the path that consumes this row — c17090).
             MANA_CLOAK_STAR | BEE_CLOAK_STAR | STAR_VEIL_STAR | STAR_CLOAK_STAR
             | SNAKE_BAND_STAR => (
                 24.0, 24.0, 5, 2, TIME_LEFT_DEFAULT, 0, false, false, false,
@@ -7706,15 +7713,15 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // aiStyle 5, `penetrate = -1`, `alpha = 50`, ranged (`light = 1f`
             // rides `set_defaults_light`).
             STAR_CANNON_STAR => (18.0, 18.0, 5, -1, TIME_LEFT_DEFAULT, 0, true, false, false, (false, -2, false, -1, 50, 1.0)),
-            // W4-f48 — `Projectile.cs:7646-7658`: the five cloak stars
+            // W4-f48 — `Projectile.cs:7690-7702`: the five cloak stars
             // (723/724/725/726/1133) share ONE arm: 24x24, aiStyle 5,
             // friendly, `penetrate = 2`, `alpha = 50`, `tileCollide = false`
             // (the AI arms it at `Center.Y > ai[1]`, `:23853-23856`),
             // `usesLocalNPCImmunity` + `localNPCHitCooldown = 10`.
-            // `armorPenetration = 25` (`:7657`) has no `ProjData` field — the
-            // retaliate drain sets it through `set_armor_penetration` (the
-            // gun_launch precedent). No damage-class flag (the stock false
-            // trio — the C# arm sets none).
+            // `armorPenetration = 25` (`:7701`) has no `ProjData` field — the
+            // spawn default (`spawn_with_data_ai_inner`) applies 25 for the
+            // five cloak kinds (the set_armor_penetration seam, c17090). No
+            // damage-class flag (the stock false trio — the C# arm sets none).
 
             // W4-e3 coverage phase — `Projectile.cs:5743-5756`: the Star
             // Wrath star (503): 24x24, aiStyle 5, friendly, `penetrate = 2`,

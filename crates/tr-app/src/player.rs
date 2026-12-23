@@ -3436,7 +3436,7 @@ pub struct Player {
     /// `Main.rand.Next(20, 101)`. NOT cleared by `ResetEffects`. F4-15.
     pub insanity_shadow_cooldown: i32,
     /// `Player.petalTimer` (`Player.cs:1182`): the ONE shared petal-fire
-    /// cooldown. Orichalcum's `onHitPetal` arm sets 20 (`:6966`); the Crystal
+    /// cooldown. Orichalcum's `onHitPetal` arm sets 20 (`Player.cs:6956`); the Crystal
     /// Leaf `OnHit` arm sets 50 (`:7006`) and gates on `petalTimer != 0`
     /// (`:6983`). Decremented in `Player.Update` (`:25457-25459`). This is
     /// NOT `Player.crystalLeafCooldown` (`:1368`, the aiStyle-42 spawn
@@ -22644,9 +22644,9 @@ impl Player {
                             self.get_armor_penetration(false),
                             0.0,
                             n_def,
-                            npc.buffs.has_buff(69),
-                            npc.buffs.has_buff(36),
-                            npc.buffs.has_buff(203),
+                            npc.last_buff_flags.ichor,
+                            npc.last_buff_flags.broken_armor,
+                            npc.last_buff_flags.betsys_curse,
                         );
                         let amount = tr_core::damage::strike_npc_damage(dealt + pen, n_def, crit);
                         self.pending_dash_strikes.push(DashNpcStrike {
