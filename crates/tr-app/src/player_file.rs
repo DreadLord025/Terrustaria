@@ -3141,23 +3141,135 @@ pub fn favorite_marker_path(path: &Path) -> PathBuf {
     path.with_extension("trfav")
 }
 
-/// `FavoritesFile.IsFavorite` (`IO/FavoritesFile.cs:48`) for a `.plr`.
+/// The C# `FavoritesFile` store (`Main.cs:368`:
+/// `SavePath + "/favorites.json"`). `SavePath` is the parent of the
+/// `Players`/`Worlds` folder; a scratch/test directory that holds the save
+/// directly is its own `SavePath`.
+pub fn favorites_file_path(save_file: &Path) -> PathBuf {
+    let dir = save_file.parent().unwrap_or_else(|| Path::new(""));
+    let is_side_dir = dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("Players") || n.eq_ignore_ascii_case("Worlds"));
+    if is_side_dir {
+        dir.parent().unwrap_or(dir).join("favorites.json")
+    } else {
+        dir.join("favorites.json")
+    }
+}
+
+/// `FileData.Type` (`IO/PlayerFileData.cs:41` "Player",
+/// `IO/WorldFileData.cs:314` "World").
+fn favorite_file_type(path: &Path) -> &'static str {
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("trwld"))
+    {
+        "World"
+    } else {
+        "Player"
+    }
+}
+
+/// `FileData.GetFileName()` (`IO/FileData.cs:43-46`) — with the extension.
+fn favorite_file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// `FavoritesFile.Load` (`IO/FavoritesFile.cs:77-106`): the JSON map
+/// `Type -> { GetFileName(): IsFavorite }`, UTF-8 (BOM tolerated).
+fn load_favorites_json(path: &Path) -> serde_json::Map<String, serde_json::Value> {
+    std::fs::read(favorites_file_path(path))
+        .ok()
+        .and_then(|bytes| {
+            let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+            serde_json::from_slice::<serde_json::Value>(bytes).ok()
+        })
+        .and_then(|v| match v {
+            serde_json::Value::Object(m) => Some(m),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// `FavoritesFile.Save` (`IO/FavoritesFile.cs:62-75`): UTF-8 **with BOM**,
+/// indented JSON (`UTF8Encoding(true)` + `Formatting.Indented`).
+fn save_favorites_json(
+    path: &Path,
+    root: &serde_json::Map<String, serde_json::Value>,
+) -> std::io::Result<()> {
+    let fav_path = favorites_file_path(path);
+    if let Some(parent) = fav_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let text = serde_json::to_string_pretty(&serde_json::Value::Object(root.clone()))
+        .map_err(std::io::Error::other)?;
+    let mut bytes = Vec::with_capacity(text.len() + 3);
+    bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+    bytes.extend_from_slice(text.as_bytes());
+    std::fs::write(&fav_path, bytes)
+}
+
+/// `FavoritesFile.IsFavorite` (`IO/FavoritesFile.cs:48-60`) for a `.plr` /
+/// `.trwld`. A legacy `<stem>.trfav` marker is honoured only when
+/// `favorites.json` carries no entry for the file.
 pub fn is_favorite_marker(path: &Path) -> bool {
+    let kind = favorite_file_type(path);
+    let name = favorite_file_name(path);
+    if let Some(flag) = load_favorites_json(path)
+        .get(kind)
+        .and_then(|t| t.get(&name))
+        .and_then(serde_json::Value::as_bool)
+    {
+        return flag;
+    }
     favorite_marker_path(path).exists()
 }
 
 /// `FileData.SetFavorite` -> `FavoritesFile.SaveFavorite`
-/// (`IO/FileData.cs:48-54`, `IO/FavoritesFile.cs:27-36`): the click saves the
-/// store at once, outside the character file. A zero-byte marker, exactly like
-/// the world's (`app/flow.rs:904-911`).
+/// (`IO/FileData.cs:48-54`, `IO/FavoritesFile.cs:27-36`): writes
+/// `_data[Type][GetFileName()] = favorite; Save();` at once. The legacy
+/// `<stem>.trfav` marker is removed so it cannot shadow the JSON entry.
 pub fn set_favorite_marker(path: &Path, favorite: bool) -> std::io::Result<()> {
-    let marker = favorite_marker_path(path);
-    if favorite {
-        return std::fs::write(&marker, b"");
+    let mut root = load_favorites_json(path);
+    let kind = favorite_file_type(path);
+    let name = favorite_file_name(path);
+    let entry = root
+        .entry(kind.to_string())
+        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    if let serde_json::Value::Object(map) = entry {
+        map.insert(name, serde_json::Value::Bool(favorite));
     }
+    save_favorites_json(path, &root)?;
+    let marker = favorite_marker_path(path);
     match std::fs::remove_file(&marker) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
+    }
+}
+
+/// `FavoritesFile.ClearEntry` (`IO/FavoritesFile.cs:38-46`): drops the
+/// `_data[Type][GetFileName()]` row (no-op when `favorites.json` is absent).
+pub fn clear_favorite_entry(path: &Path) {
+    let fav_path = favorites_file_path(path);
+    if !fav_path.exists() {
+        return;
+    }
+    let mut root = load_favorites_json(path);
+    let kind = favorite_file_type(path);
+    let name = favorite_file_name(path);
+    let mut changed = false;
+    if let Some(serde_json::Value::Object(map)) = root.get_mut(kind) {
+        changed = map.remove(&name).is_some();
+    }
+    if changed {
+        if let Err(e) = save_favorites_json(path, &root) {
+            log::warn!("favorites.json write failed: {e}");
+        }
     }
 }
 
@@ -3218,6 +3330,11 @@ pub fn backup_path(path: &Path) -> PathBuf {
 /// (and the blocked delete click); the world lane does the same
 /// (`ui/save_list.rs:505-519`, a15-plr09-2).
 pub fn kill_player_files(path: &Path) {
+    // `FileData.SetFavorite`/`FavoritesFile`: the star now lives in the central
+    // `favorites.json` (`FavoritesFile.cs:27-36`), so drop its entry too; keep
+    // removing the legacy `<stem>.trfav` marker so a same-named replacement
+    // cannot inherit the star.
+    clear_favorite_entry(path);
     for target in [path.to_path_buf(), backup_path(path), favorite_marker_path(path)] {
         if target.exists() {
             if let Err(e) = std::fs::remove_file(&target) {

@@ -1479,6 +1479,9 @@ impl App {
             player_center: self.player.as_ref().map_or(self.camera, |p| {
                 Vec2::new(p.x + player::WIDTH * 0.5, p.y + player::HEIGHT * 0.5)
             }),
+            // `Main.Camera.Center` (`Graphics/Camera.cs:50`) — the
+            // `SetPositionInWorldBasedOnScreenSpace` anchor (`AmbientSky.cs:47-48`).
+            camera_center: self.camera,
             player_y: self.player.as_ref().map_or(self.camera.y, |p| p.y),
             day_rate: self.world.day_rate(),
         }

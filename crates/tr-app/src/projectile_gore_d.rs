@@ -1,6 +1,6 @@
 //! `Projectile.cs`'s `Gore.NewGore*` spawn sites — wave D: sites 31-40 in
-//! source order (`:53327`, `:53391`, `:53456`, `:53560`, `:53569`,
-//! `:53583`, `:60816`, `:60860`, `:61488`, `:61535`).
+//! source order (`:54248`, `:54312`, `:54377`, `:54483`, `:54492`,
+//! `:54506`, `:61814`, `:61860`, `:62492`, `:62541`; 1.4.6.2 numbering).
 //!
 //! The pool + the wave-A contract live in `projectile_gore_a.rs` (W4-g16,
 //! the `npc_hit_effect_a.rs` precedent). Dust bodies are the dust lanes'
@@ -11,33 +11,36 @@
 //!
 //! | # | C# site | arm |
 //! | --- | --- | --- |
-//! | 31 | `:53327` | `AI_147` state 4 gores (×3, the wave-C row) |
-//! | 32 | `:53391` | `AI_147` state 6 gore (the wave-C row) |
-//! | 33 | `:53456` | `CreateGroundExplosion` tile gore |
-//! | 34 | `:53560` | `AI_163_Chum` wet ripple (×2, 1201) |
-//! | 35 | `:53569` | `AI_163_Chum` wet splash (×2, 1208) |
-//! | 36 | `:53583` | `AI_163_Chum` idle/wet gore (1201) |
-//! | 37 | `:60816` | `AI_026` 881/934 frame gore |
-//! | 38 | `:60860` | `AI_026` 854 frame gore |
-//! | 39 | `:61488` | `AI_026` 875 dust-trail gore (1225) |
-//! | 40 | `:61535` | `AI_026` 854 leaf gore (910) |
+//! | 31 | `:54248` | `AI_147_Explosion` state 4 gores (×3, the wave-C row) |
+//! | 32 | `:54312` | `AI_147_Explosion` state 6 gore (the wave-C row) |
+//! | 33 | `:54377` | `CreateGroundExplosion` tile gore |
+//! | 34 | `:54483` | `AI_163_Chum` wet ripple (×2, 1201) |
+//! | 35 | `:54492` | `AI_163_Chum` wet splash (×2, 1208) |
+//! | 36 | `:54506` | `AI_163_Chum` idle/wet gore (1201) |
+//! | 37 | `:61814` | `AI_026` 881/934 frame gore |
+//! | 38 | `:61860` | `AI_026` 854 frame gore |
+//! | 39 | `:62492` | `AI_026` 875 dust-trail gore (1225) |
+//! | 40 | `:62541` | `AI_026` 854 leaf gore (910) |
 //!
 //! ## RNG notes specific to this wave
 //!
-//! * Sites 31/32 delegate to the wave-C `celeb2_gore` keep-one (the row is
-//!   identical at all seven `AI_147` sites).
+//! * Sites 31/32 are the `AI_147_Explosion` state-4/state-6 rows
+//!   (`Projectile.cs:54246-54252` / `:54310-54316`; `AI_147_Celeb2Rocket`
+//!   states 4/6 spawn no gore) and delegate to the wave-C `celeb2_gore`
+//!   keep-one (the row is identical at all seven `AI_147_Explosion` sites).
 //! * The ground-explosion tile walk (33) is the landed census
 //!   `projectile_ai_misc.rs::create_ground_explosion` upgraded at the gore
 //!   seam: the per-tile dust `NextFloat`s and the `Next(3)` gate stay the
 //!   census's; this fn is the TAKEN branch only (the caller keeps the walk).
-//!   The scale reads the mid-column `num` and the layer `num3` (`:53455-
-//!   53456`); the post `velocity.Y` chain draws ONE `NextFloat`.
+//!   The scale reads the mid-column `num` (`:54330`) and the layer `num3`
+//!   plus `num5` (`:54376-54377`); the post `velocity.Y` chain draws ONE
+//!   `NextFloat`.
 //! * The chum ripples (34/35) use `NextVector2CircularEdge` = ONE
-//!   `NextFloat` (the unit, `Utils.cs:1271-1274` — no radius draw).
+//!   `NextFloat` (the unit, `Utils.cs:1298-1301` — no radius draw).
 //! * The 1225 gore (39) draws `Next(6)` for its timeLeft INSIDE the pool
-//!   (`Gore.cs:1382`); the 910 leaf (40) draws the SpecialAI==3 four
-//!   (`Gore.cs:1391-1402`). Both are pool-internal — the witnesses replay
-//!   them after the kicks.
+//!   (`Gore.cs:1453-1457`, the draw at `:1456`); the 910 leaf (40) draws
+//!   the SpecialAI==3 four (`Gore.cs:1464-1476`). Both are pool-internal —
+//!   the witnesses replay them after the kicks.
 //!
 //! See docs/ANALYSIS.md "The Projectile gore sites (W4-g16)".
 #![allow(dead_code)] // wiring deferred (code-only mode)
@@ -56,21 +59,22 @@ fn center(p: &Projectile) -> Vec2 {
     Vec2::new(p.pos.x + p.w / 2.0, p.pos.y + p.h / 2.0)
 }
 
-/// `Utils.NextVector2Unit` (`Utils.cs:1261-1264`) — ONE `NextFloat`.
+/// `Utils.NextVector2Unit` (`Utils.cs:1288-1291`) — ONE `NextFloat`.
 fn next_vector2_unit(rng: &mut dyn DropRng) -> Vec2 {
     let angle = std::f32::consts::PI * 2.0 * rng.next_float();
     Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32)
 }
 
-/// `Utils.NextVector2CircularEdge` (`Utils.cs:1271-1274`) — the unit ONLY
+/// `Utils.NextVector2CircularEdge` (`Utils.cs:1298-1301`) — the unit ONLY
 /// (no radius draw, unlike Circular).
 fn next_vector2_circular_edge(rng: &mut dyn DropRng, hw: f32, hh: f32) -> Vec2 {
     let unit = next_vector2_unit(rng);
     Vec2::new(unit.x * hw, unit.y * hh)
 }
 
-/// Sites 31/32 — the `AI_147` state-4 (×3) / state-6 (×1) firework gores
-/// (`Projectile.cs:53325-53331` / `:53389-53395`): the wave-C row, keep-one.
+/// Sites 31/32 — the `AI_147_Explosion` state-4 (×3) / state-6 (×1) firework
+/// gores (`Projectile.cs:54246-54252` / `:54310-54316`; `AI_147_Celeb2Rocket`
+/// states 4/6 spawn no gore): the wave-C row, keep-one.
 pub fn celeb2_gore_n(
     p: &Projectile,
     count: i32,
@@ -84,7 +88,7 @@ pub fn celeb2_gore_n(
 }
 
 /// Site 33 — `CreateGroundExplosion`'s taken-branch tile gore
-/// (`Projectile.cs:53453-53460`): the caller's walk has passed the
+/// (`Projectile.cs:54374-54381`): the caller's walk has passed the
 /// `num4 > 0 && Next(3) != 0` gate; `num5 = abs(num - j) / (MAX_SPREAD/2)`
 /// (the mid-column distance), `NewGoreDirect(pos, Zero, 61 + Next(3),
 /// 1 - num3*0.15 + num5*0.5)`; post `velocity.Y -= 0.1 + num3*0.5 +
@@ -108,7 +112,7 @@ pub fn ground_explosion_tile_gore(
     g.position = Vec2::new(j as f32 * 16.0 + 20.0, k as f32 * 16.0 + 20.0);
 }
 
-/// Sites 34/35 — `AI_163_Chum`'s wet ripples (`Projectile.cs:53558-53575`):
+/// Sites 34/35 — `AI_163_Chum`'s wet ripples (`Projectile.cs:54481-54498`):
 /// the 0.5-step loop spawns TWO 1201 gores (scale ×0.7, velocity =
 /// CircularEdge(10,10), Y flipped up); the 2-iteration loop spawns TWO
 /// 1208 gores (scale ×0.7 + NextFloat×0.15, CircularEdge(4,4), Y up). The
@@ -120,7 +124,7 @@ pub fn chum_wet_ripples(
     world: &World,
 ) {
     let pos = p.pos + Vec2::new(0.0, 6.0);
-    // `:53558-53566` — the 0.5-step loop: 0.0, 0.5 → two iterations.
+    // `:54481-54489` — the 0.5-step loop: 0.0, 0.5 → two iterations.
     for _ in 0..2 {
         let idx = gore.new_gore_direct(&mut crate::projectile::DynGoreRng(rng), world, pos, Vec2::ZERO, 1201, p.scale * 0.7);
         let g = gore.slot_mut(idx);
@@ -129,7 +133,7 @@ pub fn chum_wet_ripples(
             g.velocity.y *= -1.0;
         }
     }
-    // `:53567-53575` — the two 1208 splashes.
+    // `:54490-54498` — the two 1208 splashes.
     for _ in 0..2 {
         let scale = p.scale * 0.7 + rng.next_float() * 0.15;
         let idx = gore.new_gore_direct(&mut crate::projectile::DynGoreRng(rng), world, pos, Vec2::ZERO, 1208, scale);
@@ -141,7 +145,7 @@ pub fn chum_wet_ripples(
     }
 }
 
-/// Site 36 — `AI_163_Chum`'s idle/wet gore (`Projectile.cs:53581-53592`):
+/// Site 36 — `AI_163_Chum`'s idle/wet gore (`Projectile.cs:54502-54515`):
 /// the `Next(wet ? 90 : 5)` gate ALWAYS draws; when it hits 0 and NOT the
 /// `!wet && vel.Length() < 0.8` flag, ONE 1201 at scale ×0.7; wet → velocity
 /// `(NextFloatDirection*0.75, NextFloat)`, dry → Y flipped positive.
@@ -170,7 +174,7 @@ pub fn chum_idle_gore(
     true
 }
 
-/// Site 37 — `AI_026`'s 881/934 frame gore (`Projectile.cs:60807-60817`):
+/// Site 37 — `AI_026`'s 881/934 frame gore (`Projectile.cs:61805-61815`):
 /// the caller gates on `frame < 6 || frame > 11`; type 1226 (881) / 1261
 /// (934) at `(Center.X, position.Y)`, velocity ×0.5. No draws beyond kicks.
 pub fn ai026_881_gore(
@@ -184,7 +188,7 @@ pub fn ai026_881_gore(
     gore.new_gore(&mut crate::projectile::DynGoreRng(rng), world, pos, p.vel * 0.5, ty, 1.0);
 }
 
-/// Site 38 — `AI_026`'s 854 frame gore (`Projectile.cs:60856-60861`): the
+/// Site 38 — `AI_026`'s 854 frame gore (`Projectile.cs:61856-61861`): the
 /// caller gates on `frame < 13`; type 1269 at `(Center.X, position.Y)`,
 /// velocity ×0.5. No draws beyond kicks.
 pub fn ai026_854_gore(
@@ -197,11 +201,11 @@ pub fn ai026_854_gore(
     gore.new_gore(&mut crate::projectile::DynGoreRng(rng), world, pos, p.vel * 0.5, 1269, 1.0);
 }
 
-/// Site 39 — `AI_026`'s 875 dust-trail gore (`Projectile.cs:61486-61493`):
+/// Site 39 — `AI_026`'s 875 dust-trail gore (`Projectile.cs:62488-62498`):
 /// the `Next(3)` gate; `NewGorePerfect` at `Center + (-10 + Next(-20,20)*
 /// 0.5, -10 + Next(-20,20)*0.5)`, velocity ×0.1, type 1225, scale `0.5 +
 /// NextFloat`. The pool's 1225 arm draws `Next(6)` for the timeLeft
-/// (`Gore.cs:1382`). The trailing dust (CircularEdge + NewDust) is the dust
+/// (`Gore.cs:1453-1457`, at `:1456`). The trailing dust (CircularEdge + NewDust) is the dust
 /// lane's.
 pub fn ai026_875_gore(
     p: &Projectile,
@@ -220,11 +224,11 @@ pub fn ai026_875_gore(
     gore.new_gore_perfect(&mut crate::projectile::DynGoreRng(rng), world, center(p) + jitter, p.vel * 0.1, 1225, scale);
 }
 
-/// Site 40 — `AI_026`'s 854 leaf gore (`Projectile.cs:61529-61538`): the
+/// Site 40 — `AI_026`'s 854 leaf gore (`Projectile.cs:62531-62546`): the
 /// `Next(6)` gate + the caller's solid/liquid tile probe; `NewGorePerfect`
 /// at `Center + (Next(-30,30)*0.5, Next(-30,30)*0.5)`, velocity ×-0.2, type
 /// 910; post `Frame.CurrentColumn = 0`, `timeLeft = 1`. The pool's
-/// SpecialAI==3 arm draws the four leaf rolls (`Gore.cs:1391-1402`).
+/// SpecialAI==3 arm draws the four leaf rolls (`Gore.cs:1464-1476`).
 pub fn ai026_854_leaf(
     p: &Projectile,
     gore: &mut GorePool,
@@ -264,7 +268,7 @@ mod tests {
         p
     }
 
-    /// `Projectile.cs:53453-53460` — the tile gore: Next(3) type + kicks +
+    /// `Projectile.cs:54374-54381` — the tile gore: Next(3) type + kicks +
     /// ONE NextFloat (the Y scale); the position write is the tile centre.
     #[test]
     fn w4_g16_the_ground_tile_gore_scales_by_layer_and_column() {
@@ -285,7 +289,7 @@ mod tests {
         assert_eq!(g.position, Vec2::new(8.0 * 16.0 + 20.0, 9.0 * 16.0 + 20.0));
     }
 
-    /// `Projectile.cs:53558-53575` — the wet ripples: 2×1201 (kicks + ONE
+    /// `Projectile.cs:54481-54498` — the wet ripples: 2×1201 (kicks + ONE
     /// CircularEdge float each) then 2×1208 (NextFloat scale + kicks + ONE
     /// CircularEdge float each).
     #[test]
@@ -315,7 +319,7 @@ mod tests {
         }
     }
 
-    /// `Projectile.cs:53581-53592` — the idle gate: Next(5) dry / Next(90)
+    /// `Projectile.cs:54502-54515` — the idle gate: Next(5) dry / Next(90)
     /// wet ALWAYS draws; the dry slow-velocity flag suppresses the spawn
     /// AFTER the gate.
     #[test]
@@ -351,7 +355,7 @@ mod tests {
         assert_eq!(gore.slot(0).gore_type, 1201);
     }
 
-    /// `Projectile.cs:61486-61493` — the 875 gore: Next(3) gate, the
+    /// `Projectile.cs:62488-62498` — the 875 gore: Next(3) gate, the
     /// Next(-20,20) jitter pair, the NextFloat scale, the kicks, then the
     /// pool's 1225 Next(6) timeLeft roll.
     #[test]
@@ -372,14 +376,14 @@ mod tests {
         let _ = twin.next_float();
         let _ = twin.next_range(10, 31);
         let _ = twin.next_range(-20, 21);
-        let tl = twin.next_max(6); // Gore.cs:1382
+        let tl = twin.next_max(6); // Gore.cs:1456
         assert_eq!(rng.peek(), twin.peek());
         let g = gore.slot(0);
         assert_eq!(g.gore_type, 1225);
         assert_eq!(g.time_left, 10 + tl);
     }
 
-    /// `Projectile.cs:61529-61538` — the 854 leaf: Next(6) gate, the
+    /// `Projectile.cs:62531-62546` — the 854 leaf: Next(6) gate, the
     /// Next(-30,30) jitter pair, the kicks, then the SpecialAI==3 four
     /// (two NextFloat + Next(8) row + Next(8) counter); the post-writes
     /// (column 0, timeLeft 1) draw nothing.

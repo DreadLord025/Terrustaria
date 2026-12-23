@@ -2,11 +2,11 @@
 //! and the per-tile sway phase (`TileDrawing.GetWindCycle`).
 //!
 //! Source:
-//! * `Main.UpdateWeather` — `decompiled/Terraria/Main.cs:58737-58950`.
-//! * `Main.ResetWindCounter` — `Main.cs:58698-58706`.
-//! * `Main.PostContentLoadInitialize` — `Main.cs:10864-10881`.
-//! * `TileDrawing.Update` — `GameContent/Drawing/TileDrawing.cs:367-386`.
-//! * `TileDrawing.GetWindCycle` — `TileDrawing.cs:7676-7700`.
+//! * `Main.UpdateWeather` — `decompiled/Terraria/Main.cs:60371-60676`.
+//! * `Main.ResetWindCounter` — `Main.cs:60332-60339`.
+//! * `Main.PostContentLoadInitialize` — `Main.cs:11167-11183`.
+//! * `TileDrawing.Update` — `GameContent/Drawing/TileDrawing.cs:371-390`.
+//! * `TileDrawing.GetWindCycle` — `TileDrawing.cs:7827-7852`.
 //!
 //! Deliberate simplifications:
 //! * The original draws randomness from `Main.rand` (`UnifiedRandom`) for the
@@ -118,7 +118,7 @@ impl Wind {
     /// `windSpeedCurrent` in `[-0.8, 0.8]` and copies it to the target
     /// (`Main.cs:10874-10875`); world setup then runs
     /// `ResetWindCounter(resetExtreme: true)` (`WorldGen.cs:6949`,
-    /// `Main.cs:58698-58706`).
+    /// `Main.cs:60332-60339`).
     pub fn new(seed: u32) -> Self {
         let mut rng = Xorshift64::from_seed(seed);
         let speed_current = rng.range(-800, 801) as f32 * 0.001;

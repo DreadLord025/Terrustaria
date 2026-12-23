@@ -9683,12 +9683,12 @@ impl NpcKind {
     /// `num60` (`NPC.cs:69540`, the pose chain's `count - attack` base).
     pub fn attack_frame_count(self) -> u32 {
         match self {
-            NpcKind::Guide => 4,             // 22
+            NpcKind::Guide => 5,             // 22
             NpcKind::Merchant => 4,          // 17
             NpcKind::Nurse => 4,             // 18
             NpcKind::ArmsDealer => 4,        // 19
-            NpcKind::Demolitionist => 2,     // 38
-            NpcKind::Dryad => 4,             // 20
+            NpcKind::Demolitionist => 4,     // 38
+            NpcKind::Dryad => 2,             // 20
             NpcKind::Clothier => 2,          // 54
             NpcKind::GoblinTinkerer => 4,    // 107
             NpcKind::Wizard => 2,            // 108
@@ -9698,9 +9698,10 @@ impl NpcKind {
             NpcKind::Steampunker => 4,       // 178
             NpcKind::DyeTrader => 4,         // 207
             NpcKind::PartyGirl => 4,         // 208
-            NpcKind::Painter => 5,           // 209
-            NpcKind::WitchDoctor => 4,       // 227
-            NpcKind::TaxCollector => 5,      // 228
+            NpcKind::Cyborg => 5,            // 209
+            NpcKind::Painter => 4,           // 227
+            NpcKind::WitchDoctor => 5,       // 228
+            NpcKind::TaxCollector => 4,      // 441
             NpcKind::Pirate => 5,            // 229
             NpcKind::Stylist => 4,           // 353
             NpcKind::TravellingMerchant => 5,// 368

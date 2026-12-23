@@ -280,7 +280,7 @@ pub(crate) fn ai_torch_god_helper(p: &mut Projectile, world: &mut World, rng: &m
 }
 
 /// `TorchID.Dust` (`ID/TorchID.cs:179-184`) — the 24 torch styles' dust ids.
-const TORCH_DUST: [i32; 24] = [
+pub(crate) const TORCH_DUST: [i32; 24] = [
     6, 59, 60, 61, 62, 63, 64, 65, 75, 135, 158, 169, 156, 234, 66, 242, 293, 294, 295, 296, 297,
     298, 307, 310,
 ];
@@ -2236,10 +2236,15 @@ fn is_tile_a_leafy_tree_top(t: &tr_core::tile::Tile) -> bool {
 /// `type == 1084` arm): `num17 = TorchID.Dust[(int)ai[0]]`, 40 dust, each
 /// `Dust.NewDust(..., 4, 4, num17, 0, 0, 100)` spending its six `NewDust`
 /// internals + the per-type `Next(-10, 6)` tweak (`Dust.cs:177-197`,
-/// `:221-226`) before the `Next(3)` noGravity pick (`:72124`). The dust
-/// bodies stay the skip (c17827/c17831/c17832). The 1098/1123 (`:71901-71910`)
-/// and 1020/1105 (`:72009-72062`) and 1115 (`:77084-77098`) bursts are owned
-/// by the death-dust lane, so no inline helper exists for them here.
+/// `:221-226`) before the `Next(3)` noGravity pick (`:72124`). The LIVE arm
+/// (bodies + draws) now runs in the death-dust lane
+/// (`projectile_death_dust.rs`, `1084`), which owns the stream; this
+/// draw-only helper is kept as the c17827/c17831/c17832 witness of the
+/// NewDust-internals + Next(3) sequence and is no longer called from the
+/// Kill hook. The 1098/1123 (`:71901-71910`) and 1020/1105 (`:72009-72062`)
+/// and 1115 (`:77084-77098`) bursts are owned by the death-dust lane, so no
+/// inline helper exists for them here.
+#[allow(dead_code)] // test-only witness: the live 1084 arm is death_bursts' 1084
 pub(crate) fn torch_god_helper_kill_draws(p: &Projectile, rng: &mut dyn DropRng) {
     let dust_type = TORCH_DUST[(p.ai[0] as usize).min(TORCH_DUST.len() - 1)];
     for _ in 0..40 {

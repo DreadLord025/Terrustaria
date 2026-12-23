@@ -1557,11 +1557,11 @@ pub(crate) fn draw_sky(
     event_skies: &crate::event_skies::EventSkies,
     // `Main.GraveyardVisualIntensity` (`Main.cs:1327`, the SceneState copy)
     // and `Main.shimmerAlpha` (`:917`) — the `DrawStarsInBackground` head
-    // (`Main.cs:63036-63050`): the graveyard dims the star opacity (and
+    // (`Main.cs:64751-64766`): the graveyard dims the star opacity (and
     // kills the field at intensity ≥ 1/1.4), the shimmer dims the star
     // colour. W4-g69 retire sweep (g69d-star-visual).
     graveyard_intensity: f32,
-    // `Main.cloudAlpha` RAW (`Main.cs:63051`'s star gate reads
+    // `Main.cloudAlpha` RAW (`Main.cs:64766`'s star gate reads
     // `cloudAlpha * atmo`, NOT the storm deck's cloudBGAlpha). W4-g69
     // retire sweep; g70's tip adds the SAME param for the celestial dims —
     // ONE param at the merge (same name, same semantics).
@@ -1578,24 +1578,24 @@ pub(crate) fn draw_sky(
     sun_color: [u8; 3],
     moon_color: [u8; 3],
     // `Main.cloudAlpha` (the raw event alpha, NOT `cloudBGAlpha`) — the
-    // celestial dim terms (`Main.cs:62915`/`:62957`) and the star gate.
+    // celestial dim terms (`Main.cs:64629`/`:64672`) and the star gate.
     // `Main.eclipse` (`Main.cs:1209`) — the Sun3 swap + the horizon kill.
     eclipse: bool,
     // `Main.SmoothedMushroomLightInfluence` (`Main.cs:1283`) — the sun's
     // num12 term and the horizon visibilities.
     mushroom_influence: f32,
     // `Main.player[Main.myPlayer].head` (`Player.cs`): the effective head
-    // armour texture id — 12 (Sunglasses) swaps Sun2 in (`Main.cs:62933`).
+    // armour texture id — 12 (Sunglasses) swaps Sun2 in (`Main.cs:64650`).
     player_head_slot: i16,
     // `Main.GraveyardVisualIntensity` — the star-field opacity
-    // (`Main.cs:63037-63045`) and the sky's graveyard dim.
+    // (`Main.cs:64752-64760`) and the sky's graveyard dim.
     graveyard: f32,
     // `Main.SceneMetrics` + the underground style latch (W4-g72): threaded
     // to `draw_background`'s live style pick (`Main.cs:52823-52841`).
     metrics: &tr_core::scene::SceneMetrics,
     ug_back: &mut super::bg_styles::UgBackState,
-    // `Main.shimmerAlpha` — the star dim/recolour (`Main.cs:63047-63050`,
-    // `:63087-63110`).
+    // `Main.shimmerAlpha` — the star dim/recolour (`Main.cs:64762-64765`,
+    // `:64803-64827`).
     // W4-c40: the `SkyManager` "Sandstorm" sky (`SandstormSky.cs`) — drawn
     // at the `DrawRemainingDepth` flush slot (`Main.cs:61302`), the same
     // boundary the shallowest ambience entities use. `None` when the sky
@@ -1727,7 +1727,7 @@ pub(crate) fn draw_sky(
     // falling-star trail. Visibility is driven by the sky colour alone —
     // `255 * (1 - cloudAlpha * atmo) - skyR - 25 <= 0` hides the field —
     // so it fades out across dawn instead of switching off at a fixed hour.
-    // The remix world always draws (`:63051`'s first arm).
+    // The remix world always draws (`:64766`'s first arm).
     let remix_stars = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
     let mut star_opacity = 1.0f32;
     if graveyard > 0.0 {
@@ -1738,7 +1738,7 @@ pub(crate) fn draw_sky(
             star_opacity *= n2;
         }
     }
-    // `:63046-63050`: the shimmer dims the sky colour the brightness reads
+    // `:64761-64765`: the shimmer dims the sky colour the brightness reads
     // — XNA's byte multiply (`(byte)(c * 255 * (1 - shimmerAlpha))`).
     let star_sky = if shimmer_alpha > 0.0 {
         sky_color.map(|c| ((c * 255.0) * (1.0 - shimmer_alpha)) as u8)
@@ -1761,7 +1761,7 @@ pub(crate) fn draw_sky(
             let Some(st) = sky.stars.get(s.tex).and_then(|t| *t) else {
                 continue;
             };
-            // `DrawStar`'s greyscale brightness (`Main.cs:63068-63080`):
+            // `DrawStar`'s greyscale brightness (`Main.cs:64784-64796`):
             // `(255 - skyChannel - 100) * twinkle * (1 - fadeIn)` per
             // channel, averaged, ×1.4, capped at 255.
             let num2 = 1.0 - s.fade_in;
@@ -1773,10 +1773,10 @@ pub(crate) fn draw_sky(
                 continue;
             }
             let v = ((n3 as f64 * 1.4) as i32).min(255) as u8;
-            // `:63086`: `color *= starOpacity` — XNA's byte multiply.
+            // `:64802`: `color *= starOpacity` — XNA's byte multiply.
             let vb = ((v as f32 * star_opacity) as i32) as u8;
             let mut color = [vb, vb, vb, vb];
-            // `:63087-63110`: the shimmer recolour — one channel per index
+            // `:64803-64827`: the shimmer recolour — one channel per index
             // class scales by twinkle² (the `1 - num*0` factor is a no-op),
             // lerped by the shimmer alpha; the natural pass then scales by
             // `1 - shimmerAlpha` (the artificial pass at `:62203` is the
@@ -1835,7 +1835,7 @@ pub(crate) fn draw_sky(
             }
             // `Main.cs:63172`: `tex.Size() * scale * twinkle`, rotated about
             // the centre. The decompile builds the colour from `default`
-            // and assigns only R/G/B (`:63083-63086`) — a zero alpha would
+            // and assigns only R/G/B (`:64799-64802`) — a zero alpha would
             // make every star invisible under the port's blend, so the
             // port draws them at the computed brightness with the byte
             // alpha the `color *=` chain produces (see ANALYSIS.md).
@@ -1880,13 +1880,13 @@ pub(crate) fn draw_sky(
                     zoom,
                     world.sun_mod_y as f32,
                 );
-                // `num5 *= 1.1f` in the day branch (`Main.cs:62914`).
+                // `num5 *= 1.1f` in the day branch (`Main.cs:64628`).
                 body.scale *= 1.1;
                 // `num12 = 1f - tempMushroomInfluence - cloudAlpha * 1.5f *
-                // atmo`, floored at 0 (`:62915-62919`).
+                // atmo`, floored at 0 (`:64629-64634`).
                 let num12 = (1.0 - mushroom_influence - cloud_alpha * 1.5 * atmo).max(0.0);
                 let byte = |v: f32| (v as i32) as u8;
-                // `:62920-62921`: the two colour passes. `color`'s R is the
+                // `:64635-64636`: the two colour passes. `color`'s R is the
                 // flat 255*num12; `color2` rides sunColor with alpha = B.
                 let mut color = [
                     byte(255.0 * num12),
@@ -1900,10 +1900,10 @@ pub(crate) fn draw_sky(
                     byte(sun_color[2] as f32 * num12),
                     byte(sun_color[2] as f32 * num12),
                 ];
-                // `:62922-62938`: the plain sun is white; the eclipse swaps
+                // `:64637-64653`: the plain sun is white; the eclipse swaps
                 // Sun3 in, the Sunglasses head (head == 12) swaps Sun2 +
                 // the Extra_280 overlay. `flag` (either swap) drops the
-                // second pass's alpha to (B-60)*num12 (`:62939-62942`).
+                // second pass's alpha to (B-60)*num12 (`:64654-64657`).
                 let mut tex = sun_tex;
                 let mut flag = false;
                 let mut sunglasses = false;
@@ -1944,7 +1944,7 @@ pub(crate) fn draw_sky(
                     r, camera, zoom, screen,
                     [body.x, body.y], size, tex.uv, to_f(color2), body.rotation,
                 );
-                // `HorizonRenderer.DrawSun` (`Main.cs:62947`,
+                // `HorizonRenderer.DrawSun` (`Main.cs:64662`,
                 // `NextHorizonRenderer.cs:168-181`): five flare quads at the
                 // sun position — flare1 ×3/×2 at the sunset strength, flare2
                 // ×2/×1.5/×1 at the sunrise strength, all scaled by the
@@ -1961,33 +1961,44 @@ pub(crate) fn draw_sky(
                 let celestial = celestial_effect_power(clock_time, true);
                 sunset *= celestial;
                 sunrise *= celestial;
+                // `NextHorizonRenderer.cs:177-183`: `Color color = new
+                // Color(255,255,255,0)` then `color * sunsetVisibility * 0.75f`
+                // etc. XNA's `Color * float` truncates each channel to a byte
+                // after EVERY multiply, so the tint is
+                // `byte(byte(255 * vis) * k) / 255` (and the sunrise quads
+                // `byte(byte(byte(255 * vis) * k) * 0.5) / 255`).
+                let flare_tint = |vis: f32, k: f32| {
+                    to_tint(mul_byte(mul_byte([255, 255, 255, 0], vis), k))
+                };
                 if let Some(f1) = sky.sunflare1 {
-                    for (scale, strength) in [(3.0f32, sunset * 0.75), (2.0, sunset * 0.35)] {
+                    for (scale, k) in [(3.0f32, 0.75f32), (2.0, 0.35)] {
                         push_screen_rot(
                             r, camera, zoom, screen,
                             [body.x, body.y],
                             [f1.w * scale * zoom, f1.h * scale * zoom],
                             f1.uv,
-                            [strength, strength, strength, 0.0],
+                            flare_tint(sunset, k),
                             0.0,
                         );
                     }
                 }
                 if let Some(f2) = sky.sunflare2 {
-                    for (scale, strength) in
-                        [(2.0f32, sunrise * 0.7 * 0.5), (1.5, sunrise * 0.3 * 0.5), (1.0, sunrise * 0.2 * 0.5)]
-                    {
+                    for (scale, k) in [(2.0f32, 0.7f32), (1.5, 0.3), (1.0, 0.2)] {
+                        let tint = to_tint(mul_byte(
+                            mul_byte(mul_byte([255, 255, 255, 0], sunrise), k),
+                            0.5,
+                        ));
                         push_screen_rot(
                             r, camera, zoom, screen,
                             [body.x, body.y],
                             [f2.w * scale * zoom, f2.h * scale * zoom],
                             f2.uv,
-                            [strength, strength, strength, 0.0],
+                            tint,
                             0.0,
                         );
                     }
                 }
-                // `:62948-62953`: the sunglasses overlay at alpha 100.
+                // `:64663-64668`: the sunglasses overlay at alpha 100.
                 if sunglasses {
                     if let Some(ov) = sky.sunglasses_overlay {
                         push_screen_rot(
@@ -2006,8 +2017,8 @@ pub(crate) fn draw_sky(
             }
         }
         if !is_day {
-            // `num13 = 1f - cloudAlpha * 1.5f * atmo` (`:62957-62961`);
-            // `moonColor *= num13` is XNA's byte multiply (`:62962`). The
+            // `num13 = 1f - cloudAlpha * 1.5f * atmo` (`:64672-64676`);
+            // `moonColor *= num13` is XNA's byte multiply (`:64677`). The
             // moon colour is white outside a blood moon (`SetBackColor`'s
             // `:63917-63920` reset, threaded in as `moon_color`).
             let num13 = (1.0 - cloud_alpha * 1.5 * atmo).max(0.0);
@@ -2144,10 +2155,11 @@ pub(crate) fn draw_sky(
         None,
     );
 
-    // `Main.cs:61302` `DrawRemainingDepth`: the shallowest entities (below the
-    // last front-row boundary) draw after every surface layer, before the
-    // underground backdrop.
-    crate::ambience::draw_range_remaining(r, ambience, lookups, &amb_ctx, &mut amb_last);
+    // `Main.cs:61300-61303`: `if (!mapFullscreen) { SkyManager.Instance.DrawRemainingDepth(...); }`
+    // — no flush while the fullscreen map is open.
+    if !map_fullscreen {
+        crate::ambience::draw_range_remaining(r, ambience, lookups, &amb_ctx, &mut amb_last);
+    }
     // `Main.DrawBG` (`Main.cs:64049-64053`): after `DrawSurfaceBG` returns,
     // `if (Main.BackgroundEnabled) DrawUnderworldBackground(GameZoomTarget)` —
     // the hell parallax stack, drawn BEFORE `DoDraw`'s `DrawBackground`.
@@ -2490,17 +2502,19 @@ pub(crate) fn draw_surface_bg(
     // no in-game caller in the port, so `num8` stays 0. The front loop then
     // adds `num7 = -180` (`:61194`), hence `front_hack = top_hack - 180`.
     let remix = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
-    let drunk = world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK);
+    // `Main.cs:60975`/`:61023` read `WorldGen.drunkWorldGen`, and
+    // `onlyShimmerOceanWorldsGeneration` (`:2885-2895`) is a getter over the
+    // same generation-only flags: they are set only inside
+    // `WorldGen.GenerateWorld` (`WorldGen.cs:11141-11148`) and reset to false
+    // in its `finally` (`WorldGen.cs:11123-11130`), so they are false on every
+    // in-game/menu draw the port makes (the `world.seeds` bit is persistent
+    // and must not drive these gates). `vampireSeed` / `notTheBeesWorld`
+    // (`Main.cs:340-350`) are the runtime flags and stay seeded.
+    let drunk = false;
     let not_the_bees = world
         .seeds
         .contains(tr_core::seeds::SeedFlags::NOT_THE_BEES);
-    let only_shimmer = drunk
-        && world
-            .seeds
-            .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY)
-        && !remix
-        && !world.seeds.contains(tr_core::seeds::SeedFlags::ZENITH)
-        && !not_the_bees;
+    let only_shimmer = false;
     let vampire = world
         .micro_seeds
         .contains(tr_core::seeds::MicroSeedFlags::VAMPIRISM);
@@ -2564,6 +2578,30 @@ pub(crate) fn draw_surface_bg(
         );
         *last = min_depth;
     };
+    // W4-c40: the `SandstormSky` rides the SAME depth tracker — every
+    // `DrawToDepth(min)` boundary calls its `Draw(min, last)` with the tracker's
+    // current value. Its gate (`SandstormSky.cs:51`) paints only in the reset
+    // band (`maxDepth == float.MaxValue`, the Rust tracker's `f32::INFINITY`
+    // sentinel) and at the final flush (`minDepth < 1`).
+    let draw_sandstorm_band = |r: &mut SpriteRenderer, min_depth: f32, band_max: f32| {
+        if let Some(sand) = sandstorm_sky {
+            let max_depth = if band_max == f32::INFINITY {
+                f32::MAX
+            } else {
+                band_max
+            };
+            sand.draw(
+                r,
+                camera,
+                zoom,
+                [screen.x, screen.y],
+                sky_color,
+                sandstorm_severity,
+                min_depth,
+                max_depth,
+            );
+        }
+    };
     // `DrawSurfaceBG`'s three cloud passes, in the original order: distant
     // (`Main.cs:59334`, before the storm banks), closer (`Main.cs:59449`,
     // between the mountain steps) and closest (`Main.cs:59520`, before the front
@@ -2600,7 +2638,7 @@ pub(crate) fn draw_surface_bg(
     // re-checks the tighter `screenPosition.Y < worldSurface * 16 + 16`
     // (`Main.cs:59648`, `:59667`).
     let cloud_block = should_draw_surface
-        && !world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK)
+        && !drunk
         && bg_block
         && view_top < world_surface_px + TILE_PX;
     // `Main.cs:59332-59335`: the `HorizonRenderer.DrawSurfaceLayer(0..3)` calls
@@ -2664,6 +2702,32 @@ pub(crate) fn draw_surface_bg(
         // `backgroundWidth * bgScale`).
         let mut bgx = sky.cloud_bg_x.get();
         let day_rate = day_rate as f32;
+        // `Main.cs:61076` / `:61110`: each bank's start runs
+        // `SkyManager.DrawToDepth(spriteBatch, 1f / bgParallax)` (parallax 0.09
+        // → 11.111, then 0.12 → 8.333) for EVERY active sky, so the ambience,
+        // party balloons, slimes, sandstorm tint and lantern bands draw BEFORE
+        // the bank that follows the boundary.
+        let mut draw_storm_band = |r: &mut SpriteRenderer, min_depth: f32| {
+            let band_max = *amb_last;
+            crate::ambience::draw_range_min(r, ambience, lookups, &amb_ctx, min_depth, amb_last);
+            draw_party_band(r, min_depth, &mut party_last);
+            if let Some(ss) = slime_sky {
+                ss.draw_band(
+                    r,
+                    &sky.slime_sky,
+                    camera,
+                    zoom,
+                    screen,
+                    origin,
+                    sky_color,
+                    min_depth,
+                    band_max,
+                );
+            }
+            draw_sandstorm_band(r, min_depth, band_max);
+            draw_lantern_band(r, min_depth, &mut lantern_last);
+        };
+        draw_storm_band(r, 1.0 / 0.09);
         if let Some(t) = sky.storm_far {
             let num10 = t.w * 1.65;
             // `:59385-59388`: the advance is gated on AllowSkyMovement; the
@@ -2699,6 +2763,7 @@ pub(crate) fn draw_surface_bg(
                 bgx[0] as i32 as f32,
             );
         }
+        draw_storm_band(r, 1.0 / 0.12);
         if let Some(t) = sky.storm_near {
             let num10 = t.w * 1.85;
             // `:59420-59423`: same AllowSkyMovement gate.
@@ -2781,6 +2846,7 @@ pub(crate) fn draw_surface_bg(
                 band_max,
             );
         }
+        draw_sandstorm_band(r, 1.0 / 0.15, band_max);
         draw_lantern_band(r, 1.0 / 0.15, &mut lantern_last);
     }
     // `DrawSurfaceBG_BackMountainsStep1`'s `bgTopY` (`Main.cs:59808`, the
@@ -2947,6 +3013,10 @@ pub(crate) fn draw_surface_bg(
                 band_max,
             );
         }
+        // The C# `DrawToDepth(5f)` walks every active sky (`SkyManager.cs:62-68`),
+        // including `LanternSky` (depth up to 6.0): its (5.0, 6.667] band draws
+        // here, between the Step1 mountains and the closer clouds.
+        draw_lantern_band(r, 5.0, &mut lantern_last);
     }
     if cloud_block {
         // `bgTopY` as Step1 (`Main.cs:59808`) or the plain head (`:59328`)
@@ -3881,6 +3951,13 @@ pub(crate) fn draw_surface_bg(
                 );
             }
         }
+    }
+
+    // `Main.cs:61300-61303`: `if (!mapFullscreen) { SkyManager.Instance.DrawRemainingDepth(...); }`.
+    // The flush is the last thing `DrawSurfaceBG` does, so skip it (and the
+    // party/slime/sandstorm/lantern remainder bands) under the fullscreen map.
+    if map_fullscreen {
+        return;
     }
 
     // `Main.cs:61302` `DrawRemainingDepth`: the shallowest entities (below the

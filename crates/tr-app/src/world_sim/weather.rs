@@ -1195,14 +1195,23 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
             if meteor_time > 16200.0 {
                 app.world.spawn_meteor = false;
                 let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
-                if app.world.skyblock_low_tiles {
+                let shower = if app.world.skyblock_low_tiles {
                     tr_core::worldgen::meteor::start_meteor_shower(&mut app.world, rng);
+                    true
                 } else if rng.next_max(3) == 0 {
                     tr_core::worldgen::meteor::start_meteor_shower(&mut app.world, rng);
+                    true
+                } else {
+                    false
+                };
+                // `WorldGen.cs:6180`: `StartMeteorShower` broadcasts
+                // `Lang.gen[92]` with `ChatColors.World` (50, 255, 130).
+                if shower {
+                    app.chat.new_text(crate::lang::world_gen(92), [50, 255, 130]);
                 }
             }
         } else {
-            tr_core::worldgen::meteor::resolve(
+            let (_, landed, shower) = tr_core::worldgen::meteor::resolve_outcome(
                 &mut app.world,
                 meteor_time,
                 app.rngs.stream(crate::app::RngKey::UpdateTime),
@@ -1210,6 +1219,16 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                 &players,
                 false,
             );
+            // The two vanilla chat broadcasts: `Lang.gen[59]` at the end of
+            // `WorldGen.meteor` (`WorldGen.cs:6489`) and `Lang.gen[92]` in
+            // `StartMeteorShower` (`:6180`), both `ChatColors.World`
+            // (50, 255, 130).
+            if landed {
+                app.chat.new_text(crate::lang::world_gen(59), [50, 255, 130]);
+            }
+            if shower {
+                app.chat.new_text(crate::lang::world_gen(92), [50, 255, 130]);
+            }
         }
     }
 }

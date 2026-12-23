@@ -885,6 +885,11 @@ fn solid_tile_qc(world: &World, x: i32, y: i32) -> bool {
     if t.kind == 137 || t.kind == 130 {
         return false;
     }
+    // SmoothWorld clears 190/192 until Piles restores them (`:16707-16708`/
+    // `:19608-19609`).
+    if (t.kind == 190 && !world.tile_solid_190) || (t.kind == 192 && !world.tile_solid_192) {
+        return false;
+    }
     t.active()
         && crate::tiledata::TILE_SOLID.has(t.kind)
         && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)

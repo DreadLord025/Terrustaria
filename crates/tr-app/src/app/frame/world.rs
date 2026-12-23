@@ -1200,6 +1200,9 @@ impl App {
         player_center: self.player.as_ref().map_or(self.camera, |p| {
             Vec2::new(p.x + player::WIDTH * 0.5, p.y + player::HEIGHT * 0.5)
         }),
+        // `Main.Camera.Center` — the `SetPositionInWorldBasedOnScreenSpace`
+        // anchor (`Graphics/Camera.cs:50`, `AmbientSky.cs:47-48`).
+        camera_center: self.camera,
         // `plr.position.Y` is the hitbox TOP (`AmbienceServer.cs:191`).
         player_y: self.player.as_ref().map_or(self.camera.y, |p| p.y),
         // `SkyManager.Update`'s `max(1, dayRate)` loop

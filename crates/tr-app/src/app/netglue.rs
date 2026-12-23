@@ -23,7 +23,7 @@ use crate::map;
 use crate::menu;
 use crate::net::{self, id, slot_state, C2s, S2c};
 use crate::player;
-use crate::world_sim::editing::apply_edit;
+use crate::world_sim::editing::{apply_edit, apply_edit_styled};
 
 /// The `GetData` exception whitelist (`MessageBuffer.cs:165`): the messages a
 /// not-yet-in-world slot may still send (16 PlayerHP, 38 Password, тАж). The
@@ -1102,9 +1102,6 @@ impl App {
                         )
                     );
                     server.send(id, &S2c::WorldInfo(Box::new(self.world_info_synced())));
-                    // `MessageBuffer.cs:854-857`: the 2тЖТ3 transition is guarded
-                    // on the pre-spawn state, so a re-request does not regress
-                    // an in-world slot.
                     // `MessageBuffer.cs:854-857`: `if (Netplay.Clients[whoAmI].State == 2)
                     // State = 3;` — the exact `WORLD_REQUESTED` (2) state only, so a
                     // `CONNECTED` (1) slot and a re-request from an in-world slot stay put.
@@ -1157,6 +1154,7 @@ impl App {
                 // (`Player.cs:37987-37991`); the `-1/-1` spawn pair falls back
                 // to the world spawn (`Spawn_SetPositionAtWorldSpawn`,
                 // `:37969-37982`).
+                let mut clear_at: Option<(i32, i32)> = None;
                 if s.x >= 0 && s.y >= 0 {
                     entry.x = s.x as f32 * TILE_PX + 8.0 - player::WIDTH * 0.5;
                     entry.y = s.y as f32 * TILE_PX - player::HEIGHT;
@@ -1173,7 +1171,7 @@ impl App {
                         if let Some(&(ax, ay)) =
                             self.world.extra_spawn_points.get(s.team as usize)
                         {
-                            let (fx, fy, _) =
+                            let (fx, fy, moved) =
                                 crate::recall_teleport::spawn_get_position_at_spawn(
                                     &self.world,
                                     ax as i32,
@@ -1185,11 +1183,22 @@ impl App {
                                 player::WIDTH,
                                 player::HEIGHT,
                             );
+                            // `Player.cs:38358-38361`: `flag && !Spawn_IsAreaValidSpawn`
+                            // → `Spawn_ForceClearArea` (runs once the peer borrow ends).
+                            if moved
+                                && !crate::recall_teleport::spawn_is_area_valid_spawn(
+                                    &self.world,
+                                    fx,
+                                    fy,
+                                )
+                            {
+                                clear_at = Some((fx, fy));
+                            }
                             entry.x = tx;
                             entry.y = ty;
                         }
                     } else {
-                        let (fx, fy, _) =
+                        let (fx, fy, moved) =
                             crate::recall_teleport::spawn_get_position_at_spawn(
                                 &self.world,
                                 self.world.spawn_x,
@@ -1206,6 +1215,17 @@ impl App {
                                     player::HEIGHT,
                                 )
                             };
+                        // `Player.cs:38160-38163`: `flag && !Spawn_IsAreaValidSpawn`
+                        // → `Spawn_ForceClearArea`.
+                        if moved
+                            && !crate::recall_teleport::spawn_is_area_valid_spawn(
+                                &self.world,
+                                fx,
+                                fy,
+                            )
+                        {
+                            clear_at = Some((fx, fy));
+                        }
                         entry.x = tx;
                         entry.y = ty;
                     }
@@ -1217,6 +1237,9 @@ impl App {
                 entry.off_x = 0.0;
                 entry.off_y = 0.0;
                 entry.talk_npc = None;
+                if let Some((fx, fy)) = clear_at {
+                    crate::recall_teleport::spawn_force_clear_area(self, fx, fy);
+                }
                 if first {
                     // `MessageBuffer.cs:979-988`: State 10 + broadcast, then
                     // `SyncConnectedPlayer(whoAmI)` (the SyncOnePlayer bursts
@@ -1325,13 +1348,17 @@ impl App {
                 entry.control_flags_c = ps.flags_c;
                 entry.control_flags_d = ps.flags_d;
                 entry.grav_dir = if ps.flags_b.get(4) { 1.0 } else { -1.0 };
+                // `MessageBuffer.cs:1073-1080`: `SetMount(type)` while flags_b
+                // bit 7 (`mount.Active`), `Dismount()` (0) otherwise — the
+                // peer's live `getRect()` size reads it (`PlayerNet::hitbox`).
+                entry.mount_type = if ps.flags_b.get(7) { ps.mount_type } else { 0 };
                 let mut relay = ps.clone();
                 relay.player_id = id as u8;
                 // The C# never echoes a snapshot back to its sender
                 // (`SendData`'s `ignoreClient` routing, `NetMessage.cs:1692-1826`).
                 server.broadcast_except(&S2c::PlayerState(Box::new(relay)), id);
             }
-            C2s::Edit { x, y, kind, tile } => {
+            C2s::Edit { x, y, kind, tile, style } => {
                 // The port's stand-in `C2s::Edit` (`net.rs`) encodes the
                 // reference `17 TileEdit` body (kind, short x, short y, short
                 // value, byte style), so the wire path decodes it as
@@ -1365,7 +1392,9 @@ impl App {
                             0 | 2 => 0,
                             _ => tile as i16,
                         },
-                        style: 0,
+                        // `num192`: the placement/`ReplaceTile` style
+                        // (`MessageBuffer.cs:1177`), not the old hardcoded 0.
+                        style,
                     };
                     crate::app::net_apply::host_tile_edit(self, server, id, e);
                 }
@@ -2930,15 +2959,23 @@ impl App {
                 let dir = if p.direction { 1 } else { -1 }; // `:3200`
                 // `:3209` тАФ `WorldGen.PlaceObject(x, y, type, mute: false,
                 // style, num162, random, direction)` (`WorldGen.cs:51425`).
-                let landed = tr_core::edit::place_object_with_landed(
-                    &mut self.world,
-                    x,
-                    y,
-                    p.kind.max(0) as u16,
-                    p.style as i32,
-                    p.random as i32,
-                    dir,
-                );
+                let chest_kind = p.kind.max(0) as u16;
+                let chest_style = p.style as i32;
+                let chest_free = !matches!(chest_kind, 21 | 88 | 467)
+                    || crate::chest::placement_free(&self.world_chests, chest_kind, chest_style, x, y);
+                let landed = if chest_free {
+                    tr_core::edit::place_object_with_landed(
+                        &mut self.world,
+                        x,
+                        y,
+                        chest_kind,
+                        chest_style,
+                        p.random as i32,
+                        dir,
+                    )
+                } else {
+                    None
+                };
                 if landed == Some(true) {
                     // The `mute: false` Dig cue (`WorldGen.cs:51441`): the
                     // handler runs outside every swap (`Main.cs:16895`), so
@@ -3122,18 +3159,18 @@ impl App {
                 }
                 server.broadcast_except(&S2c::ManaEffect(m), id); // `:2321`
             }
-            // `case 51` тАФ a client's misc request (`MessageBuffer.cs:2482-2530`).
-            // The host forces the subject to the sender (`:2485-2488`).
+            // `case 51` тАФ a client's misc request (`MessageBuffer.cs:2557-2612`).
+            // The host forces the subject to the sender (`:2559-2563`).
             C2s::MiscDataSync(mut d) => {
-                d.player_id = id as u8; // `:2487`
+                d.player_id = id as u8; // `:2562`
                 match d.kind {
-                    // `:2493` NPC.SpawnSkeletron тАФ the summon trigger is
-                    // unported (`NPC.cs:80422-80473`, the world_sim/npcs.rs
-                    // red-hat note); parked, W4-c27.
-                    1 => {}
-                    // `:2496-2499` тАФ the host relays; the clients play Item1.
+                    // `:2567-2569` NPC.SpawnSkeletron(b12) — the host summons
+                    // Skeletron at the Old Man / Clothier anchor
+                    // (`NPC.cs:81398-81449`, `world_sim::npcs::spawn_skeletron`).
+                    1 => crate::world_sim::npcs::spawn_skeletron(self, d.player_id, false),
+                    // `:2570-2579` тАФ the host relays; the clients play Item1.
                     2 => server.broadcast_except(&S2c::MiscDataSync(d), id),
-                    // `:2505-2510` Main.Sundialing (`Main.cs:6169-6182`): the
+                    // `:2580-2585` Main.Sundialing (`Main.cs:6169-6182`): the
                     // cooldown-0 gate, the dawn fast-forward + cooldown 8,
                     // then `SendData(7)` тАФ the port re-pushes the header.
                     3 => {
@@ -3153,20 +3190,23 @@ impl App {
                         player_id: id as u8,
                         kind: 4,
                     })),
-                    // `:2591-2595` — the TorchGod (664) bestiary kill:
+                    // `:2589-2596` — the TorchGod (664) bestiary kill:
                     // `new NPC().SetDefaults(664)` → `RegisterKill`
-                    // (`NPCKillsTracker.cs:23-33`): the serialized kill-count
-                    // broadcast (`BestiaryKill`, net id 664) plus the
+                    // (`NPCKillsTracker.cs:23-33`): `SetKillCountDirectly`'s
                     // first-key `TryGrantingBestiary100PercentAchievement`
-                    // (`:41-49`, progression 29).
+                    // (`:41-49`, progression 29 — the host broadcasts the `98`
+                    // only, `AchievementsHelper.cs:227-232`) runs BEFORE `:31`'s
+                    // serialized kill-count broadcast (`BestiaryKill`, net 664).
                     5 => {
+                        let first = !self.bestiary.kills.contains_key("TorchGod");
                         self.bestiary.kills.register_kill("TorchGod");
-                        // `NPCKillsTracker.cs:29` (SetKillCountDirectly's first-
-                        // key achievement) runs before `:31` Broadcast.
-                        let granted = self
-                            .achievements
-                            .try_grant_bestiary_100(&self.bestiary)
-                            .is_some();
+                        // `NPCKillsTracker.cs:45-49`: only the first insertion of
+                        // the key fires the 100 % achievement; on the host
+                        // `try_grant_bestiary_100_net` broadcasts the `98` and
+                        // does NOT also fire the local listener (a18-149).
+                        if first {
+                            let _ = self.try_grant_bestiary_100_net();
+                        }
                         let count = self.bestiary.kills.get_kill_count("TorchGod");
                         let body =
                             crate::app::netmodules::BestiaryKill::new(664, count).encode();
@@ -3174,11 +3214,8 @@ impl App {
                             module: crate::app::netmodules::module_id::BESTIARY,
                             body,
                         });
-                        if granted {
-                            server.broadcast(&S2c::ProgressionEvent { event_id: 29 });
-                        }
                     }
-                    // `:2522-2527` Main.Moondialing (`Main.cs:6184-6197`).
+                    // `:2597-2602` Main.Moondialing (`Main.cs:6184-6197`).
                     6 => {
                         if self.world.moondial_cooldown == 0 {
                             self.world.fast_forward_to_dusk = true;
@@ -3227,7 +3264,7 @@ impl App {
             }
             // `case 62` тАФ a client's dodge fired
             // (`MessageBuffer.cs:2879-2908`). The host forces the subject to
-            // the sender (`:2883-2886`) and relays to the others (`:2905`).
+            // the sender (`MessageBuffer.cs:2961-2990`) and relays to the others (`:2987`).
             // The C# host also runs the dodge on its non-simulated remote
             // `Player` copy (`:2887-2902`) тАФ the survivors there are the
             // 120/80 immunity window (the buff strip + Hallowed cooldown
@@ -3353,6 +3390,7 @@ impl App {
                             y,
                             kind: 0, // `KillTile`'s fail=false break
                             tile: 0,
+                            style: 0,
                         });
                         return;
                     }
@@ -3533,7 +3571,7 @@ impl App {
             // ignoreClient = the sender).
             C2s::PlayerDeathV2(d) => {
                 let subject = id as u8;
-                self.apply_player_death(subject, &d);
+                self.apply_player_death(subject, &d, Some(server));
                 server.broadcast_except(
                     &S2c::PlayerDeathV2(net::PlayerDeathV2 {
                         player_id: subject,
@@ -3861,18 +3899,20 @@ impl App {
                 self.remote_players.entry(id).or_default().loadout = Some(l);
                 server.broadcast_except(&S2c::SyncLoadout(l), id);
             }
-            // S1-I-1 W4-f21: `39`'s host release/re-assign + the `22` answer
-            // (`MessageBuffer.cs:2244-2253`) is the ITEM lane's task-seed
-            // (research/318, the g48 adjudication) тАФ bodies + codecs only here.
+            // `case 39` — the host release/re-assign + the `22` answer
+            // (`MessageBuffer.cs:2305-2328`, `WorldItem.cs:192-294`).
             C2s::ReleaseItemOwnership(r) => {
                 // `MessageBuffer.cs:2305-2327`: C# acts only when the drop is
                 // reserved for the SENDER (`playerIndexTheItemIsReservedFor ==
                 // whoAmI`); the port's reservation is `net_reserved`. The host
-                // arm clears the reservation/hold, re-runs `FindOwner`
-                // (`WorldItem.cs:203-208,258-261`: with `forceAssignToServer`
-                // `num2 = 255` and `num2 == num == 255` early-returns WITHOUT
-                // touching `grabDelayPlayer`/`grabDelayTime`) and re-announces
-                // `22` with the drop's current grab-delay pair (a14-g06-7).
+                // arm clears the reservation (`:2319-2320`), re-runs `FindOwner`
+                // (`:2321`, `WorldItem.cs:192-280`) with the packet's
+                // `forceAssignToServer`, and sends `22` to the others ONLY when
+                // the drop is still unreserved (`:2322-2325`). A successful
+                // search reserves the drop for the nearest eligible player
+                // through `ReserveFor` (`WorldItem.cs:282-294`): `22` with hold
+                // 15 to EVERYONE (sender included, `SendData(22, -1, -1, ...)`).
+                // The grab-delay pair is never touched here (c2785).
                 let slot = r.slot;
                 let mine = self
                     .net_reserved
@@ -3880,23 +3920,253 @@ impl App {
                     .is_some_and(|(who, _)| *who as u32 == id);
                 if mine {
                     self.net_reserved.remove(&slot);
-                    if let Some(it) = self.items.get_mut(slot as usize) {
-                        // The grab-delay pair is left untouched (`WorldItem.cs:
-                        // 258-261` early return); the 22 carries it as-is.
-                        let owner = net::ItemOwner {
-                            slot,
-                            reserved_for: 255,
-                            hold: 0,
-                            grab_delay_player: it.grab_delay_player,
-                            grab_delay: it.grab_delay_time.max(0) as u32,
-                            x: it.pos.x,
-                            y: it.pos.y,
-                        };
-                        // `MessageBuffer.cs:2324`:
-                        // `NetMessage.TrySendData(22, -1, whoAmI, null,
-                        // num74)` — ignoreClient = whoAmI, so the fresh `22`
-                        // goes to every slot EXCEPT the sender (a18-120).
-                        server.broadcast_except(&S2c::ItemOwner(Box::new(owner)), id);
+                    if let Some(it) = self.items.get(slot as usize) {
+                        let kind = it.kind;
+                        let prefix = it.prefix;
+                        let pos = it.pos;
+                        let grab_delay_time = it.grab_delay_time;
+                        let grab_delay_player = it.grab_delay_player;
+                        let shimmer_time = it.shimmer_time;
+                        let instanced = it.instanced;
+                        let mut target: u8 = 255;
+                        // `WorldItem.cs:194-208`: `forceAssignToServer` zeroes
+                        // `timeToKeepReservation`; `instanced` returns; the
+                        // forced / shimmer / neutral-grab-delay arms (plus the
+                        // unported `EmergencyStacking` pending-transfer) pick
+                        // 255.
+                        let forced_255 = r.force_assign_to_server
+                            || shimmer_time > 0.0
+                            || (grab_delay_time > 0 && grab_delay_player == 255);
+                        if !instanced && !forced_255 {
+                            // `WorldItem.cs:211-245`: nearest active living
+                            // player that can take the drop (Manhattan metric
+                            // with the magnet offsets), skipping the player the
+                            // grab-delay locks (`:214-217`).
+                            let mut best = 1920.0f32; // `NPC.sWidth` (`NPC.cs:6798`)
+                            let item_w = item::SIZE;
+                            let item_h = item::SIZE;
+                            // The winning candidate's hitbox + grab range for
+                            // the hopper refusal (`:246-256`).
+                            let mut best_box = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
+                            let to_slot = |ni: &net::NetItem| {
+                                let k = ni.kind.max(0) as u16;
+                                item::ItemSlot {
+                                    kind: k,
+                                    name: crate::registry::name(k),
+                                    count: ni.stack.max(0) as u32,
+                                    prefix: ni.prefix as u16,
+                                }
+                            };
+                            for i in 0..255u8 {
+                                if grab_delay_time > 0 && grab_delay_player == i {
+                                    continue; // `:214-217`
+                                }
+                                // Slot 0 is the host's own player; the rest
+                                // are the remote peers keyed by slot id.
+                                let (
+                                    px,
+                                    py,
+                                    pw,
+                                    ph,
+                                    can_take,
+                                    accept,
+                                    mana_magnet,
+                                    life_magnet,
+                                    flags,
+                                ) = if i == 0 {
+                                    let Some(p) = self.player.as_ref() else {
+                                        continue;
+                                    };
+                                    if p.dead {
+                                        continue; // `:219-222`
+                                    }
+                                    let status = crate::item::item_space_with_coins(
+                                        &self.inventory,
+                                        &self.equip.ammo,
+                                        &self.equip.coins,
+                                        kind,
+                                        prefix,
+                                        |idx| self.is_favorite(idx),
+                                        p.void_vault_enabled.then(|| &p.banks[3]),
+                                        |idx| p.vault_favorites[idx],
+                                    );
+                                    // `CanPullItem`: `status.CanTakeItem &&
+                                    // CanAcceptItemIntoInventory(item)`
+                                    // (`Player.cs:39528-39535`, `:35228-35235`).
+                                    let accept = !p.prevent_all_item_pickups
+                                        || crate::world_sim::items::IGNORES_ENCUMBERING_STONE
+                                            .contains(&kind);
+                                    (
+                                        p.x,
+                                        p.y,
+                                        p.width,
+                                        p.height,
+                                        status.can_take,
+                                        accept,
+                                        p.mana_magnet,
+                                        p.life_magnet,
+                                        item::GrabFlags {
+                                            gold_ring: p.gold_ring,
+                                            mana_magnet: p.mana_magnet,
+                                            life_magnet: p.life_magnet,
+                                            treasure_magnet: p.treasure_magnet,
+                                            journey_far_range: p.far_placement_range,
+                                        },
+                                    )
+                                } else {
+                                    let Some(peer) = self.remote_players.get(&(i as u32)) else {
+                                        continue;
+                                    };
+                                    if peer.dead || peer.hp <= 0 {
+                                        continue; // `:219-222`
+                                    }
+                                    // `Player.ItemSpace`: rebuild the peer's
+                                    // carry rows from the synced `5` rows
+                                    // (absent = the fresh empty slot).
+                                    let mut inv = [item::EMPTY_SLOT; item::INV];
+                                    let mut coins = [item::EMPTY_SLOT; crate::inv::COINS];
+                                    let mut ammo = [item::EMPTY_SLOT; crate::inv::AMMO];
+                                    for (n, s) in inv.iter_mut().enumerate() {
+                                        if let Some(ni) = peer.inventory.get(&(n as i16)) {
+                                            *s = to_slot(ni);
+                                        }
+                                    }
+                                    for n in 0..crate::inv::COINS {
+                                        let key = (crate::inv::coin_slot_index(n)) as i16;
+                                        if let Some(ni) = peer.inventory.get(&key) {
+                                            coins[n] = to_slot(ni);
+                                        }
+                                    }
+                                    for n in 0..crate::inv::AMMO {
+                                        let key = (crate::inv::ammo_slot_index(n)) as i16;
+                                        if let Some(ni) = peer.inventory.get(&key) {
+                                            ammo[n] = to_slot(ni);
+                                        }
+                                    }
+                                    let status = crate::item::item_space_with_coins(
+                                        &inv,
+                                        &ammo,
+                                        &coins,
+                                        kind,
+                                        prefix,
+                                        |idx| {
+                                            peer.inventory
+                                                .get(&(idx as i16))
+                                                .is_some_and(|n| n.favorited)
+                                        },
+                                        None,
+                                        |_| false,
+                                    );
+                                    // Peer `lifeMagnet` = the Heartreach buff 105
+                                    // (`Player.cs:10138-10141`); the accessory
+                                    // flags are not synced on the peer snapshot.
+                                    let life_magnet = peer.buffs.contains(&105);
+                                    (
+                                        peer.x,
+                                        peer.y,
+                                        player::WIDTH,
+                                        player::HEIGHT,
+                                        status.can_take,
+                                        true,
+                                        false,
+                                        life_magnet,
+                                        item::GrabFlags {
+                                            gold_ring: false,
+                                            mana_magnet: false,
+                                            life_magnet,
+                                            treasure_magnet: false,
+                                            journey_far_range: false,
+                                        },
+                                    )
+                                };
+                                if !can_take || !accept {
+                                    continue; // `CanPullItem` (`:224`)
+                                }
+                                // `:226`: |dx| + |dy| with the full item height
+                                // on Y (`width/2` vs `height`).
+                                let mut dist = (px + pw * 0.5 - pos.x - item_w * 0.5).abs()
+                                    + (py + ph * 0.5 - pos.y - item_h).abs();
+                                if mana_magnet && matches!(kind, 184 | 1735 | 1868) {
+                                    dist -= item::MANA_GRAB_RANGE as f32; // `:227-230`
+                                }
+                                if life_magnet && matches!(kind, 58 | 1734 | 1867) {
+                                    dist -= item::LIFE_GRAB_RANGE as f32; // `:231-234`
+                                }
+                                if kind == 4143 {
+                                    dist -= item::MANA_GRAB_RANGE as f32; // `:235-238`
+                                }
+                                if best > dist {
+                                    best = dist;
+                                    target = i;
+                                    best_box = (
+                                        px,
+                                        py,
+                                        pw,
+                                        ph,
+                                        item::get_item_grab_range(kind, flags) as f32,
+                                    );
+                                }
+                            }
+                            if target != 255 {
+                                // `:246-256`: a hopper covering the drop refuses
+                                // the distant reservation.
+                                let (px, py, pw, ph, range) = best_box;
+                                let hit = item::rects_intersect(
+                                    (px as i32 - range as i32) as f32,
+                                    (py as i32 - range as i32) as f32,
+                                    pw + range * 2.0,
+                                    ph + range * 2.0,
+                                    pos.x,
+                                    pos.y,
+                                    item_w,
+                                    item_h,
+                                );
+                                if !hit
+                                    && tr_core::wiring::is_hopper_in_range_of(
+                                        &self.world,
+                                        kind,
+                                        pos.x,
+                                        pos.y,
+                                        item_w,
+                                        item_h,
+                                    )
+                                {
+                                    target = 255;
+                                }
+                            }
+                        }
+                        if target == 255 {
+                            // `MessageBuffer.cs:2322-2324`:
+                            // `NetMessage.TrySendData(22, -1, whoAmI, null,
+                            // num74)` — ignoreClient = whoAmI, so the fresh `22`
+                            // goes to every slot EXCEPT the sender (a18-120),
+                            // with the drop's live grab-delay pair.
+                            let owner = net::ItemOwner {
+                                slot,
+                                reserved_for: 255,
+                                hold: 0,
+                                grab_delay_player,
+                                grab_delay: grab_delay_time.max(0) as u32,
+                                x: pos.x,
+                                y: pos.y,
+                            };
+                            server.broadcast_except(&S2c::ItemOwner(Box::new(owner)), id);
+                        } else {
+                            // `WorldItem.cs:282-294` `ReserveFor(target)`:
+                            // `playerIndex = target`, `timeSince = 0`,
+                            // `SendData(22, -1, -1, null, whoAmI, 15)` — every
+                            // client, the releasing sender included.
+                            self.net_reserved.insert(slot, (target, 15));
+                            server.broadcast(&S2c::ItemOwner(Box::new(net::ItemOwner {
+                                slot,
+                                reserved_for: target,
+                                hold: 15,
+                                grab_delay_player,
+                                grab_delay: grab_delay_time.max(0) as u32,
+                                x: pos.x,
+                                y: pos.y,
+                            })));
+                        }
                     }
                 }
             }
@@ -4035,11 +4305,11 @@ impl App {
                     }
                 }
             }
-            // `case 124` (`MessageBuffer.cs:3995-4022`): force the player to
-            // the sender (`:3998-4001`), unfold the dye flag (`:4004-4009`),
+            // `case 124` (`MessageBuffer.cs:4098-4125`): force the player to
+            // the sender (`:4101-4104`), unfold the dye flag (`:4108-4112`),
             // the `TryGet<TEHatRack>` + `slot >= 2` refusal reads int+byte
-            // and breaks (`:4010-4015`), else `ReadItem` + relay to the
-            // OTHERS (`:4016-4020`, `ignoreClient = num180`). W4-g51 FINAL.
+            // and breaks (`:4113-4118`), else `ReadItem` + relay to the
+            // OTHERS (`:4119-4123`, `ignoreClient = num204`). W4-g51 FINAL.
             C2s::HatRackItemSync(mut h) => {
                 h.player_id = id as u8; // `:4000`
                 let dye = h.is_dye();
@@ -4102,7 +4372,8 @@ impl App {
         }
     }
 
-    /// `EmoteBubble.CheckForNPCsToReactToEmoteBubble` (`EmoteBubble.cs:114-129`)
+    /// `EmoteBubble.CheckForNPCsToReactToEmoteBubble`
+    /// (`GameContent/UI/EmoteBubble.cs:114-129`)
     /// for the local player or a peer slot (also drained by `app/loop.rs`
     /// after a local `/rps` / `/emoji`).
     pub(crate) fn check_npcs_react_to_emote(&mut self, player_id: u8) {
@@ -4174,7 +4445,8 @@ impl App {
         }
     }
 
-    /// The shared `117` apply (`MessageBuffer.cs:3879`): `Player.Hurt(reason,
+    /// The shared `117` apply (`MessageBuffer.cs:3969-3988`; `Hurt` at
+    /// `:3982`): `Player.Hurt(reason,
     /// damage, hitDirection, pvp, quiet: true, crit, cooldownCounter)`. The
     /// local player runs the ported `hurt_inner` (the quiet flag suppresses
     /// the local hurt sound тАФ the port's hurt path plays none inline); a peer
@@ -4182,7 +4454,8 @@ impl App {
     /// on every `Main.player` slot, the port keeps the hp part тАФ the 16/13
     /// convention). The defense/dodge halves ride the local sim only.
     fn apply_player_hurt(&mut self, subject: u8, h: &net::PlayerHurtV2) {
-        // `MessageBuffer.cs:3979-3982` hands `Hurt` the packet's
+        // `MessageBuffer.cs:3974` reads the `PlayerDeathReason` and
+        // `:3982` hands `Hurt` the packet's
         // `PlayerDeathReason`; the port maps it onto the `HurtSource` the
         // shimmer-dodge / boss gates read (`Player.TryGetCausingEntity`'s
         // stand-in, the `hurt_inner` argument). The reason is read BEFORE the
@@ -4219,7 +4492,7 @@ impl App {
                 } else {
                     i32::from(h.cooldown_counter).min(5)
                 };
-                // `MessageBuffer.cs:3879` passes `quiet: true` (the replayed
+                // `MessageBuffer.cs:3982` passes `quiet: true` (the replayed
                 // 117 hurt queues no 13/16 — `Player.cs:38724-38732`).
                 // The wire reason rides into the killing `Hurt` so a death
                 // latches the same `PlayerDeathReason` (`GetDeathText`).
@@ -4259,12 +4532,23 @@ impl App {
         }
     }
 
-    /// The shared `118` apply (`MessageBuffer.cs:3898`): `Player.KillMe(reason,
+    /// The shared `118` apply (`MessageBuffer.cs:3990-4007`, `KillMe` at
+    /// `:4001`): `Player.KillMe(reason,
     /// damage, hitDirection, pvp)`. The local player runs the ported death
     /// pipeline (the npcs-pass `hp <= 0 && !dead` arm's shape — drops, the
     /// full `PlayerDeathReason.GetDeathText` family, chat broadcast,
-    /// `start_death`); a peer snapshot marks dead (hp 0).
-    fn apply_player_death(&mut self, subject: u8, d: &net::PlayerDeathV2) {
+    /// `start_death`); a peer snapshot marks dead (hp 0). `KillMe`'s death
+    /// line rides `ChatHelper.BroadcastChatMessage` (`ChatHelper.cs:51-65`):
+    /// the host's local chat plus the `NetModule{TEXT}` fan-out to every
+    /// client (`server` is `Some` on the host; on a client the call is a
+    /// no-op at `netMode == 1` and the host's TEXT already carried the line).
+    fn apply_player_death(
+        &mut self,
+        subject: u8,
+        d: &net::PlayerDeathV2,
+        server: Option<&net::Server>,
+    ) {
+        let is_client = crate::bug_net::app_net_mode(self) == 1;
         if subject as u32 == self.local_id {
             let Some(pl) = self.player.as_ref() else {
                 return;
@@ -4274,20 +4558,37 @@ impl App {
             }
             let (dx, dy) = (pl.x, pl.y);
             // `Player.KillMe` (`Player.cs:39291`): `respawnTimer = GetRespawnTime(pvp)`.
-            // `GetRespawnTime` (`Player.cs:39441-39452`): the boss +600 only
+            // `GetRespawnTime` (`Player.cs:39441-39474`): the boss +600 only
             // when `Main.netMode != 0 && !pvp`; the expert x1.5 is
-            // unconditional (`Main.expertMode`).
+            // unconditional (`Main.expertMode`); the For-the-Worthy x2
+            // (`:39457-39472`) needs the boss hindrance, `getGoodWorld`,
+            // `netMode != 0` and another active player
+            // (`Player::get_respawn_time_ftw`).
             let pvp = d.pvp;
             let expert = self.expert_mode();
             let boss_near = !pvp && pl.boss_hinders(&self.npcs);
+            let ftw_other = self
+                .world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+                && !self.remote_players.is_empty();
             // The drops run first, then `GetDeathText`'s family/variant
             // (`Player.cs:38919`), matching the C# RNG order.
             let death_text =
                 crate::death::on_player_death_reason_pvp(self, dx, dy, &d.reason, pvp);
-            crate::chat::broadcast_death(&mut self.chat, &death_text);
+            if !is_client {
+                crate::chat::broadcast_death(&mut self.chat, &death_text);
+                if let Some(srv) = server {
+                    self.broadcast_world_line(
+                        srv,
+                        death_text,
+                        crate::chat::COLOR_DEATH_BROADCAST,
+                    );
+                }
+            }
             if let Some(pl) = self.player.as_mut() {
                 pl.hp = 0;
-                pl.start_death(&self.world, boss_near, expert);
+                pl.start_death_mp(&self.world, boss_near, expert, ftw_other);
                 if pvp {
                     // `Player.KillMe` counters (`Player.cs:39217-39224`): a
                     // PvP death increments `numberOfDeathsPVP` instead of
@@ -4299,12 +4600,35 @@ impl App {
                     pl.deaths_pvp = pl.deaths_pvp.saturating_add(1);
                 }
             }
-        } else if let Some(p) = self.remote_players.get_mut(&(subject as u32)) {
-            p.hp = 0;
-            // `Player.KillMe` latches `dead = true` (`Player.cs:38908`); the
-            // host's copy of the sender must carry the flag for the peers'
-            // `13` snapshots even though it is not simulated.
-            p.dead = true;
+        } else {
+            let Some(name) = self
+                .remote_players
+                .get(&(subject as u32))
+                .map(|p| p.name.clone())
+            else {
+                return;
+            };
+            // `KillMe` `:39300`: the wire reason's `GetDeathText` for the
+            // host's copy of the peer (the sender's name), drawn on the bare
+            // `Main.rand` stream like the local net path.
+            let death_text = crate::death::death_text_for_peer(self, &name, &d.reason);
+            if !is_client {
+                crate::chat::broadcast_death(&mut self.chat, &death_text);
+                if let Some(srv) = server {
+                    self.broadcast_world_line(
+                        srv,
+                        death_text,
+                        crate::chat::COLOR_DEATH_BROADCAST,
+                    );
+                }
+            }
+            if let Some(p) = self.remote_players.get_mut(&(subject as u32)) {
+                p.hp = 0;
+                // `Player.KillMe` latches `dead = true` (`Player.cs:38908`); the
+                // host's copy of the sender must carry the flag for the peers'
+                // `13` snapshots even though it is not simulated.
+                p.dead = true;
+            }
         }
     }
 
@@ -4339,12 +4663,29 @@ impl App {
         self.world.dd2_event_ongoing = true;
         self.world.dd2_wave = 1;
         self.world.dd2_wave_kills = 0.0;
+        // `DD2Event.StartInvasion` (`DD2Event.cs:263-267`):
+        // `FindProperDifficulty()` latches `OngoingDifficulty` once
+        // (`ReadyForTier2` = `hardMode && NPC.downedMechBossAny`,
+        // `ReadyForTier3` = `hardMode && downedGolemBoss`); no override here
+        // (the C# `SummonCrystalDirect` calls `StartInvasion()` `:597`).
+        self.world.dd2_difficulty = tr_core::dd2::find_tier(
+            self.world.hard_mode,
+            self.world.downed_mech_boss_any(),
+            self.world.downed_golem,
+        );
         self.world.dd2_lost = false;
         self.world.dd2_won = false;
         self.world.dd2_crystal_drops = tr_core::dd2_victory::CrystalDropState::default();
         self.world.dd2_betsy_spawned = false;
         self.world.dd2_latches = tr_core::dd2::DownedLatches::default();
         self.world.dd2_spawn_hold = tr_core::dd2::SPAWN_HOLD_START;
+        // `DD2Event.StartInvasion` (`DD2Event.cs:263-267`): `FindProperDifficulty()`
+        // latches `OngoingDifficulty` for the whole run.
+        self.world.dd2_difficulty = tr_core::dd2::find_tier(
+            self.world.hard_mode,
+            self.world.downed_mech_boss_any(),
+            self.world.downed_golem,
+        );
         // `DD2Event.StartInvasion` (`DD2Event.cs:266-270`): the points pool
         // restarts at 0 (a14-g08-3).
         self.world.total_invasion_points = 0.0;
@@ -4395,7 +4736,7 @@ impl App {
             1,
             0.0,
         );
-        // `NPC.cs:16004-16028` — the 548 `SetDefaults` progression scaling
+        // `NPC.cs:16038-16072` — the 548 `SetDefaults` progression scaling
         // (a14-g08-3): hardmode+any mech 3000/def 18, Golem+hardmode 5000/
         // def 20, then master x3 / expert x2 (the `editing.rs` block). The
         // master/expert gates read `Main.Difficulty` (`Main.cs:2897-2926`),
@@ -5651,8 +5992,9 @@ impl App {
         let slot = self.placing_drop_slot();
         // `Item.cs:41913-41916`: a slot handed back active by
         // `PickAnItemSlotToSpawnItemOn` is despawned first (`SendData(151)`)
-        // so clients build a fresh `WorldItem` for the replacement.
-        if (slot as usize) < self.items.len() {
+        // so clients build a fresh `WorldItem` for the replacement; the
+        // overflow slot 400 is exempt (`num != 400`).
+        if slot != 400 && (slot as usize) < self.items.len() {
             server.broadcast(&S2c::ItemDead { slot });
             self.net_item_last.remove(&slot);
         }
@@ -5711,8 +6053,8 @@ impl App {
     /// read for this host's `Main.netMode` (2): below the 360 threshold it is
     /// the append index (`items.len()`); from 360 up it prefers an aged
     /// `IsAPickup` drop, at capacity the greater `timeSinceItemSpawned`, else
-    /// the port's deliberate slot-0 fallback (overflow slot 400 and
-    /// `EmergencyStacking` are unported — docs/ANALYSIS.md).
+    /// the C# overflow slot `400` (`Main.item[400]`, `Item.cs:42001-42026`);
+    /// `EmergencyStacking` stays unported (docs/ANALYSIS.md).
     fn placing_drop_slot(&self) -> i16 {
         crate::world_sim::items::pick_drop_slot_to_spawn(&self.items, self.net_mode()) as i16
     }
@@ -5732,9 +6074,27 @@ impl App {
         p: net::TryPlacingItem,
     ) {
         let (x, y) = (p.x as i32, p.y as i32);
-        // `WorldGen.RangeFrame(x, y, x+N, y+N)` тАФ the framing refresh rides
-        // the port's edit chain; the entity books are the state the message
-        // changes (the g50 89 precedent).
+        // `WorldGen.RangeFrame(x, y, x+N, y+N)` (`WorldGen.cs:81909-81922`):
+        // every C# `TryPlacing` runs it BEFORE the entity lookup — the
+        // inclusive `[x-1 ..= endX+1] x [y-1 ..= endY+1]` `TileFrame` +
+        // `Framing.WallFrame` walk with stored variants, plus the map enqueue.
+        let (end_x, end_y) = match kind {
+            tr_core::tile_entities::TeKind::ItemFrame => (x + 2, y + 2),
+            tr_core::tile_entities::TeKind::WeaponsRack => (x + 3, y + 3),
+            tr_core::tile_entities::TeKind::DeadCellsDisplayJar => (x + 1, y + 2),
+            _ => (x + 1, y + 1),
+        };
+        let _ = tr_core::framing::reframe_rect(
+            &mut self.world,
+            x - 1,
+            y - 1,
+            end_x + 1,
+            end_y + 1,
+            false,
+        );
+        self.queue_map_range_frame(x, y, end_x, end_y);
+        self.world.revision = self.world.revision.wrapping_add(1);
+        self.world_key = None;
         let entity = self
             .world
             .tile_entities
@@ -5746,9 +6106,11 @@ impl App {
             if p.stack <= 0 {
                 return;
             }
-            // `Item.NewItem(… type, stack, … prefix)` — the refused placement
-            // drops the item at the cell with the exact prefix (`Prefix(exact)`
-            // applies it directly, no fresh roll). The
+            // `Item.NewItem(… type, stack, … prefix)` (`Item.cs:41919-41922`):
+            // `SetDefaults(type)` clamps `type >= ItemID.Count` (6196) to 0,
+            // then `Prefix(prefix)` validates/re-rolls the wire byte — the
+            // `spawn_item_drop_centre_prefix_at` carried-prefix seam runs
+            // `roll_prefix` before the scatter, like the held path below. The
             // `DefaultAssignNewItemsToPlayer(whoAmI)` scope routes the
             // ownership to the sender as `ReserveForLocalPlayer`: a 100-tick
             // reservation + `enemyGrabDelayTime = 100`, NOT a player grab
@@ -5761,10 +6123,16 @@ impl App {
             } else {
                 item::SIZE
             };
+            let raw_kind = p.kind.max(0) as u16;
+            let kind = if raw_kind < 6196 && crate::registry::item(raw_kind).is_some() {
+                raw_kind
+            } else {
+                0
+            };
             self.host_placing_drop(
                 server,
                 sender,
-                p.kind.max(0) as u16,
+                kind,
                 p.stack.max(0) as u32,
                 p.prefix as u16,
                 x,
@@ -5803,10 +6171,16 @@ impl App {
         }
         // `result.item = new Item(); SetDefaults(type); Prefix(prefix);
         // stack = stack` (`TEItemFrame.cs:81-84`, the three twins' shared
-        // body): the wire byte goes through `Item.Prefix` (`Item.cs:492-613`)
-        // - a valid positive prefix is kept, a rejected or non-prefixable one
+        // body): `SetDefaults` clamps `type >= ItemID.Count` (6196) to 0, and
+        // the wire byte goes through `Item.Prefix` (`Item.cs:492-613`) — a
+        // valid positive prefix is kept, a rejected or non-prefixable one
         // re-rolls on the bare `Main.rand` stream (c0284).
-        let kind = p.kind.max(0) as u16;
+        let raw_kind = p.kind.max(0) as u16;
+        let kind = if raw_kind < 6196 && crate::registry::item(raw_kind).is_some() {
+            raw_kind
+        } else {
+            0
+        };
         let prefix = {
             let rng = self.rngs.global();
             crate::prefix::roll_prefix(kind, p.prefix as i32, rng) as u8
@@ -5881,32 +6255,37 @@ impl App {
         // `ReadItem` (`TEDisplayDoll.cs:778-790`): `SetDefaults(num); stack =
         // stack; Prefix(prefixWeWant)` - and the whole block sits under the
         // `itemIndex < collection.Length` gate (`:783`), so an out-of-range
-        // index consumes without a prefix roll. `Prefix` (`Item.cs:492-613`)
-        // validates the wire byte and re-rolls a rejected one on the bare
-        // `Main.rand` stream (c0284); an air `SetDefaults(0)` triple cannot
-        // roll. The port stores the triple; an air triple clears the slot.
+        // index consumes without a prefix roll. `SetDefaults` clamps a wire
+        // type >= ItemID.Count (6196) to 0 (and a negative `short` casts to
+        // such a ushort); `Prefix` (`Item.cs:492-613`) validates the wire byte
+        // and re-rolls a rejected one on the bare `Main.rand` stream (c0284).
+        // C# stores the triple unconditionally (type>0 with stack 0, or a
+        // type-0 item whose wire stack survives `obj.stack = stack`), so the
+        // slot is only cleared on an all-zero triple.
         let valid = match d.command {
             1 => idx < 9,
             3 => idx < 1,
             _ => idx < 9,
         };
+        let raw_kind = it.kind as u16;
+        let kind = if raw_kind < 6196 && crate::registry::item(raw_kind).is_some() {
+            raw_kind
+        } else {
+            0
+        };
+        let stack = it.stack as u16;
         let slot = if !valid {
             None
-        } else if it.kind > 0 {
-            let kind = it.kind as u16;
+        } else if kind > 0 {
             let prefix = {
                 let rng = self.rngs.global();
                 crate::prefix::roll_prefix(kind, it.prefix as i32, rng) as u8
             };
-            if it.is_air() {
-                None
-            } else {
-                Some(tr_core::tile_entities::TeItem {
-                    kind,
-                    prefix,
-                    stack: it.stack.max(0) as u16,
-                })
-            }
+            Some(tr_core::tile_entities::TeItem { kind, prefix, stack })
+        } else if stack > 0 {
+            // `SetDefaults(0)` then `stack = stack`: WriteItem echoes
+            // `(0, stack, 0)` (the `Prefix` call leaves prefix 0).
+            Some(tr_core::tile_entities::TeItem { kind: 0, prefix: 0, stack })
         } else {
             None
         };
@@ -5982,20 +6361,25 @@ impl App {
     }
 
     /// `TEHatRack.ReadItem` (`TEHatRack.cs:392-405`): SetDefaults(type);
-    /// stack = stack; Prefix into `_items[slot]` or `_dyes[slot]`. The wire
-    /// prefix goes through `Item.Prefix` (`Item.cs:492-613`): a rejected one
-    /// re-rolls on the bare `Main.rand` stream (c0284). The port stores the
-    /// triple; an air triple clears the slot. W4-g51 FINAL id-124.
+    /// stack = stack; Prefix into `_items[slot]` or `_dyes[slot]`. `SetDefaults`
+    /// clamps a wire type >= ItemID.Count (6196) to 0; the wire prefix goes
+    /// through `Item.Prefix` (`Item.cs:492-613`): a rejected one re-rolls on
+    /// the bare `Main.rand` stream (c0284). C# always stores the triple
+    /// (type>0 even with stack 0; a clamped type-0 item keeps the wire stack),
+    /// so the slot is only cleared on an all-zero triple. W4-g51 FINAL id-124.
     fn apply_hat_rack_item(&mut self, entity_id: u32, slot: u8, dye: bool, it: net::TeItem) {
-        // `SetDefaults(num)` resets the prefix to 0 on the existing item;
-        // `Prefix(prefixWeWant)` validates the wire byte. A non-air type
-        // reaches `Prefix` even with stack 0; an air triple cannot roll.
-        let rolled = if it.kind > 0 {
-            let kind = it.kind as u16;
+        let raw_kind = it.kind as u16;
+        let kind = if raw_kind < 6196 && crate::registry::item(raw_kind).is_some() {
+            raw_kind
+        } else {
+            0
+        };
+        let stack = it.stack as u16;
+        let rolled = if kind > 0 {
             let rng = self.rngs.global();
             crate::prefix::roll_prefix(kind, it.prefix as i32, rng) as u8
         } else {
-            it.prefix
+            0
         };
         let Some(e) = self.world.tile_entities.by_id_mut(entity_id) else {
             return;
@@ -6003,14 +6387,12 @@ impl App {
         let tr_core::tile_entities::TeData::HatRack(items, dyes) = &mut e.data else {
             return;
         };
-        let value = if it.is_air() {
-            None
+        let value = if kind > 0 {
+            Some(tr_core::tile_entities::TeItem { kind, prefix: rolled, stack })
+        } else if stack > 0 {
+            Some(tr_core::tile_entities::TeItem { kind: 0, prefix: 0, stack })
         } else {
-            Some(tr_core::tile_entities::TeItem {
-                kind: it.kind.max(0) as u16,
-                prefix: rolled,
-                stack: it.stack.max(0) as u16,
-            })
+            None
         };
         let arr = if dye { dyes } else { items };
         if (slot as usize) < arr.len() {
@@ -6208,8 +6590,10 @@ impl App {
         if sy1 >= gy {
             sy1 = gy;
         }
-        for sy in sy0..sy1 {
-            for sx in sx0..sx1 {
+        // `MessageBuffer.cs:761-767` / `:859-865`: X is the OUTER loop, Y the
+        // inner (column-major), so the `10 TileBlock` stream order matches C#.
+        for sx in sx0..sx1 {
+            for sy in sy0..sy1 {
                 list.push((sx, sy));
             }
         }
@@ -6236,8 +6620,8 @@ impl App {
             (bx0, by0, bx1, by1)
         };
         let push_box = |list: &mut Vec<(i32, i32)>, b: (i32, i32, i32, i32)| {
-            for by in b.1..=b.3 {
-                for bx in b.0..=b.2 {
+            for bx in b.0..=b.2 {
+                for by in b.1..=b.3 {
                     if !list.contains(&(bx, by)) {
                         list.push((bx, by));
                     }
@@ -6256,8 +6640,8 @@ impl App {
         if let Some((cx, cy)) = requested {
             let b = box_bounds(cx, cy);
             req_bounds = Some(b);
-            for by in b.1..=b.3 {
-                for bx in b.0..=b.2 {
+            for bx in b.0..=b.2 {
+                for by in b.1..=b.3 {
                     if bx < sx0 || bx >= sx1 || by < sy0 || by >= sy1 {
                         count += 1;
                     }
@@ -6274,8 +6658,8 @@ impl App {
         {
             if let Some(&(ex, ey)) = self.world.extra_spawn_points.get(team as usize) {
                 let b = box_bounds(ex as i32, ey as i32);
-                for by in b.1..=b.3 {
-                    for bx in b.0..=b.2 {
+                for bx in b.0..=b.2 {
+                    for by in b.1..=b.3 {
                         let outside_primary = bx < sx0 || bx >= sx1 || by < sy0 || by >= sy1;
                         // `:831` — `bx >= num54 || by >= num55` (half-open),
                         // so the requested box's last row/column still counts.
@@ -6415,18 +6799,12 @@ impl App {
         } else if self.world.dd2_event_ongoing {
             // `DD2Event.SyncInvasionProgress` (`DD2Event.cs:189-193`):
             // `GetInvasionStatus(currentWave, requiredKillCount,
-            // currentKillCount)` (`:518-535`) picks the tier's required-kill
-            // function from `FindProperDifficulty` (`:358-370`); tier 3's
-            // wave-7 budget reads the live Betsy's life ratio
-            // (`:1487-1494`, `required_wave_kills_t3`'s `Option<f32>`).
-            let tier = tr_core::dd2::find_tier(
-                self.world.hard_mode,
-                self.world.downed_mech_boss1
-                    || self.world.downed_mech_boss2
-                    || self.world.downed_mech_boss3,
-                self.world.downed_golem,
-            );
-            let dd2_wave = self.world.dd2_wave;
+            // currentKillCount)` (`:518-535`) switches on the `OngoingDifficulty`
+            // latched by `StartInvasion` (`:263-267`); tier 3's wave-7 budget
+            // reads the live Betsy's life ratio (`:1487-1494`,
+            // `required_wave_kills_t3`'s `Option<f32>`).
+            let tier = self.world.dd2_difficulty;
+            let mut dd2_wave = self.world.dd2_wave;
             let mut kills = self.world.dd2_wave_kills as i32;
             let required = match tier {
                 2 => tr_core::dd2::required_wave_kills_t2(
@@ -6448,6 +6826,19 @@ impl App {
                     self.world.dd2_latches.dark_mage_t1,
                 ),
             };
+            // `:1000-1002` / `:1188-1190` / `:1498-1500`: the victory-sentinel
+            // arm rewrites the `ref` locals `currentWave` (6 -> 5 tier 1,
+            // 8 -> 7 tiers 2/3) and `currentKillCount` (1) before
+            // `SendData(78, ..., currentKillCount, requiredKillCount, 3,
+            // currentWave)` (`:189-193`).
+            let sentinel = match tier {
+                2 | 3 => 8,
+                _ => 6,
+            };
+            if dd2_wave == sentinel {
+                dd2_wave = sentinel - 1;
+                kills = 1;
+            }
             server.send(
                 id,
                 &S2c::InvasionProgress(net::InvasionProgress {
@@ -7169,7 +7560,16 @@ impl App {
             _ => tr_core::liquid::TileChangeType::None,
         };
         if change_type != tr_core::liquid::TileChangeType::None {
-            self.audio.play_liquid_change_count(change_type, x, y, w.max(h));
+            // AUDIT-4 c3904 — the message handler runs outside every
+            // `SwapRandom` (`net_apply.rs` module doc), so the case-19 pitch
+            // draw rides the bare `Main.rand` stream (`rngs.global()`).
+            self.audio.play_liquid_change_count(
+                change_type,
+                x,
+                y,
+                w.max(h),
+                self.rngs.global(),
+            );
         }
         let mut i = 0usize;
         // x-major (`MessageBuffer.cs:1411-1413`: x outer, y inner), AUDIT a14-n16-1.
@@ -8591,19 +8991,23 @@ impl App {
                 entry.control_flags_c = ps.flags_c;
                 entry.control_flags_d = ps.flags_d;
                 entry.grav_dir = if ps.flags_b.get(4) { 1.0 } else { -1.0 };
+                // `MessageBuffer.cs:1073-1080`: `SetMount(type)` / `Dismount()`.
+                entry.mount_type = if ps.flags_b.get(7) { ps.mount_type } else { 0 };
             }
             S2c::Time { time, day } => {
                 self.world.time = time;
                 self.world.day_time = day;
             }
-            S2c::Edit { x, y, kind, tile } => {
+            S2c::Edit { x, y, kind, tile, style } => {
                 // `MessageBuffer.cs:1205` — `MapUpdateQueue.Add(x, y)` (the
                 // client's own map), then the dispatch; `:1212-1215` clears the
                 // local `hitTile` entry after a kind-0 break (`flag23` is false
                 // for the port's stand-in wire, which never sets `fail`);
-                // a14-g14-9.
+                // a14-g14-9. The `17` body's `num192` style byte
+                // (`MessageBuffer.cs:1177`) rides the stand-in now: `apply_edit_styled`.
                 self.queue_map_tile(x, y);
-                let broken_wall = apply_edit(&mut self.world, x, y, kind, tile, self.rngs.global());
+                let broken_wall =
+                    apply_edit_styled(&mut self.world, x, y, kind, tile, style, self.rngs.global());
                 if kind == 0 {
                     let world = &self.world;
                     self.hit_tile.clear_this_tile(
@@ -9312,16 +9716,16 @@ impl App {
                 self.world.dd2_spawn_hold = t.time_left;
             }
             // `case 117` тАФ a peer's hurt replay (W4-g50,
-            // `MessageBuffer.cs:3879`): the quiet `Player.Hurt` тАФ the local
+            // `MessageBuffer.cs:3982`): the quiet `Player.Hurt` тАФ the local
             // player runs the ported hurt path, a peer snapshot takes the hp.
             S2c::PlayerHurtV2(h) => {
                 self.apply_player_hurt(h.player_id, &h);
             }
             // `case 118` тАФ a peer's death replay (W4-g50,
-            // `MessageBuffer.cs:3898`): `Player.KillMe` тАФ the local player
+            // `MessageBuffer.cs:3990-4007`, KillMe `:4001`): `Player.KillMe` тАФ the local player
             // runs the death pipeline, a peer snapshot marks dead.
             S2c::PlayerDeathV2(d) => {
-                self.apply_player_death(d.player_id, &d);
+                self.apply_player_death(d.player_id, &d, None);
             }
             // `case 83` тАФ the deprecated ignore group (W4-g50,
             // `MessageBuffer.cs:4483-4490`): accepted, nothing to do.
@@ -10578,7 +10982,7 @@ impl App {
             }
             // `case 62` тАФ a dodge on the wire (`MessageBuffer.cs:2879-2908`,
             // the `netMode == 1` half keeps the wire id). Ours runs the
-            // ported handlers (the `Player.cs:38023-38165` bodies via
+            // ported handlers (the `Player.cs:38375-38517` bodies via
             // `player.rs` тАФ the client IS the subject's `myPlayer`, so the
             // buff strip / Hallowed cooldown / brain buff run). A peer's
             // dodge on the remote copy leaves only the 120/80 immunity
@@ -16239,6 +16643,35 @@ impl App {
                 y,
                 kind,
                 tile,
+                style: 0,
+            }),
+            NetRole::Off => {}
+        }
+    }
+
+    /// The replicated block-swap `17` kind 21 (`Player.cs:40300`
+    /// `NetMessage.SendData(17, -1, -1, null, 21, tileTargetX, tileTargetY,
+    /// type, style)`): the placement `style` rides the `17` body's trailing
+    /// byte (`MessageBuffer.cs:1177`, `:1315-1317` `WorldGen.ReplaceTile(x, y,
+    /// (ushort)num191, num192)`), and the host relays the `17` kind-21 edit
+    /// itself (`:1337`) instead of a 1x1 `20` square, so every peer re-runs
+    /// `ReplaceTile` over the whole 2x2/3x2 chest/dresser/campfire area.
+    /// c24893/c24894.
+    pub(crate) fn request_replace_tile(&self, x: i32, y: i32, tile: u16, style: i32) {
+        match &self.net {
+            NetRole::Host(server) => server.broadcast(&S2c::TileEdit(net::TileEdit {
+                kind: 21,
+                x: x as i16,
+                y: y as i16,
+                value: tile as i16,
+                style: style as u8,
+            })),
+            NetRole::Client(client) => client.send(&C2s::Edit {
+                x,
+                y,
+                kind: 21,
+                tile,
+                style: style as u8,
             }),
             NetRole::Off => {}
         }
@@ -19475,6 +19908,7 @@ mod handshake_tests {
                 y: 60,
                 kind: 2,
                 tile: 1,
+                style: 0,
             });
         }
         pump3(&mut host_app, &mut client_app, &mut second, 20);
@@ -19518,6 +19952,7 @@ mod handshake_tests {
                 y: 60,
                 kind: 2,
                 tile: 1,
+                style: 0,
             });
         }
         pump3(&mut host_app, &mut client_app, &mut second, 10);
@@ -23139,13 +23574,15 @@ mod message_family_tests {
             Some((sender, 100)),
             "the refund reservation names the placer"
         );
-        // The 400-slot pool (`Item.cs:41912`, `push_world_drop`): a drop at a
-        // full pool replaces in place, never grows past 400.
+        // The 401-entry pool (`Item.cs:41971` `Main.item[400]`): with every
+        // age 0 neither `timeSinceItemSpawned > num5` scan qualifies, so C#
+        // keeps `num = 400` and writes the overflow slot 400, leaving slot 0
+        // intact (`Item.cs:42001-42026`).
         while host_app.items.len() < 400 {
             host_app.items.push(item::ItemDrop::new(9, 1, 0, 0.0, 0.0, 0.0, 0.0, 0.0));
         }
         let replaced = host_app.placing_drop_slot();
-        assert_eq!(replaced, 0, "all ages tie at 0 -> slot 0");
+        assert_eq!(replaced, 400, "all ages tie at 0 -> overflow slot 400");
         if let NetRole::Client(client) = &client_app.net {
             client.send(&C2s::FoodPlatterTryPlacing(net::TryPlacingItem {
                 x: 60,
@@ -23156,14 +23593,28 @@ mod message_family_tests {
             }));
         }
         pump(&mut host_app, &mut client_app, 20);
-        assert_eq!(host_app.items.len(), 400, "the pool stays capped at 400");
+        assert_eq!(host_app.items.len(), 401, "the overflow writes Main.item[400]");
+        assert_eq!(host_app.items[0].kind, 9, "slot 0 is not overwritten");
         assert_eq!(host_app.items[replaced as usize].kind, 4009);
         assert_eq!(host_app.items[replaced as usize].enemy_grab_delay_time, 100);
         assert_eq!(
             host_app.net_reserved.get(&replaced).copied(),
             Some((sender, 100)),
-            "the reservation names the replaced slot"
+            "the reservation names the overflow slot"
         );
+        // A second overflow replaces slot 400 itself, never growing past 401.
+        if let NetRole::Client(client) = &client_app.net {
+            client.send(&C2s::FoodPlatterTryPlacing(net::TryPlacingItem {
+                x: 60,
+                y: 3,
+                kind: 4009,
+                prefix: 0,
+                stack: 1,
+            }));
+        }
+        pump(&mut host_app, &mut client_app, 20);
+        assert_eq!(host_app.items.len(), 401, "the overflow slot is reused in place");
+        assert_eq!(host_app.items[0].kind, 9, "slot 0 still untouched");
     }
 
     /// `121` doll sync: the host applies the equip-slot write + relays; the
@@ -31419,7 +31870,7 @@ mod f154_fix_tests {
             pl.hp = pl.max_hp;
         };
         reset(&mut host_app);
-        host_app.apply_player_death(0, &death(false));
+        host_app.apply_player_death(0, &death(false), None);
         {
             let pl = host_app.player.as_ref().unwrap();
             assert!(pl.dead);
@@ -31438,14 +31889,14 @@ mod f154_fix_tests {
         );
         boss.hp = boss.max_hp;
         host_app.npcs.push(boss);
-        host_app.apply_player_death(0, &death(true));
+        host_app.apply_player_death(0, &death(true), None);
         {
             let pl = host_app.player.as_ref().unwrap();
             assert_eq!(pl.respawn_timer, 900, "PvP ignores the boss +600; expert x1.5");
             assert_eq!((pl.deaths_pve, pl.deaths_pvp), (1, 1), "PvP death counts PVP");
         }
         reset(&mut host_app);
-        host_app.apply_player_death(0, &death(false));
+        host_app.apply_player_death(0, &death(false), None);
         {
             let pl = host_app.player.as_ref().unwrap();
             assert_eq!(pl.respawn_timer, 1800, "PvE + boss 1200 x1.5 expert");
@@ -33045,6 +33496,79 @@ mod f315_fix_tests {
             items[1],
             Some(TeItem { kind: 3507, prefix: 81, stack: 1 }),
             "hat-rack ReadItem keeps a valid prefix (Item.cs:492-613)"
+        );
+        // c2849-c2852: C# `ReadItem` stores a type>0 triple with stack 0 and
+        // clamps a type >= ItemID.Count (6196) to 0 via `SetDefaults`
+        // (`TEDisplayDoll.cs:780-788`, `TEHatRack.cs:394-404`).
+        send_from_client(
+            &client,
+            C2s::DisplayDollSync(net::DisplayDollSync {
+                player_id: 0,
+                entity_id: doll_id as i32,
+                item_index: 5,
+                command: 0,
+                data: net::DollSyncData::Item(net::TeItem { kind: 3507, prefix: 0, stack: 0 }),
+            }),
+        );
+        pump(&mut host, &mut client, 15);
+        send_from_client(
+            &client,
+            C2s::DisplayDollSync(net::DisplayDollSync {
+                player_id: 0,
+                entity_id: doll_id as i32,
+                item_index: 6,
+                command: 0,
+                data: net::DollSyncData::Item(net::TeItem { kind: 7000, prefix: 0, stack: 1 }),
+            }),
+        );
+        pump(&mut host, &mut client, 15);
+        let equip = match &host.world.tile_entities.get_by_id(doll_id).unwrap().data {
+            TeData::DisplayDoll { equip, .. } => *equip,
+            _ => panic!("doll payload"),
+        };
+        assert_eq!(
+            equip[5],
+            Some(TeItem { kind: 3507, prefix: 0, stack: 0 }),
+            "doll keeps a type>0 stack-0 triple"
+        );
+        assert_eq!(
+            equip[6],
+            Some(TeItem { kind: 0, prefix: 0, stack: 1 }),
+            "doll ReadItem clamps type >= 6196 to 0, keeping the wire stack"
+        );
+        send_from_client(
+            &client,
+            C2s::HatRackItemSync(net::HatRackItemSync {
+                player_id: 0,
+                entity_id: rack_id as i32,
+                wire_slot: 0,
+                item: net::TeItem { kind: 3507, prefix: 0, stack: 0 },
+            }),
+        );
+        pump(&mut host, &mut client, 15);
+        send_from_client(
+            &client,
+            C2s::HatRackItemSync(net::HatRackItemSync {
+                player_id: 0,
+                entity_id: rack_id as i32,
+                wire_slot: 1,
+                item: net::TeItem { kind: 7000, prefix: 0, stack: 1 },
+            }),
+        );
+        pump(&mut host, &mut client, 15);
+        let items = match &host.world.tile_entities.get_by_id(rack_id).unwrap().data {
+            TeData::HatRack(items, _) => *items,
+            _ => panic!("hat rack payload"),
+        };
+        assert_eq!(
+            items[0],
+            Some(TeItem { kind: 3507, prefix: 0, stack: 0 }),
+            "hat-rack keeps a type>0 stack-0 triple"
+        );
+        assert_eq!(
+            items[1],
+            Some(TeItem { kind: 0, prefix: 0, stack: 1 }),
+            "hat-rack ReadItem clamps type >= 6196 to 0"
         );
     }
 

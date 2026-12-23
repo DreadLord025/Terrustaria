@@ -923,9 +923,14 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
     }
     // The switch-track flips (`HitWireSingle` case 314 → `Minecart.FlipSwitchTrack`,
     // `Wiring.cs:1744-1748`/`Minecart.cs:1296-1319`): the engine's CheckMech(5)
-    // already gated the request; the flip reads the track-frame table.
+    // already gated the request; the flip reads the track-frame table. The C#
+    // then sends `NetMessage.SendTileSquare(-1, i, j)` after the type-0 swap
+    // with a back (`Minecart.cs:1328`) and the type-2 reframe (`:1333`); the
+    // host 1×1 echo relays the section range (SP/client no-op in C#, netMode 0).
     for (i, j) in switch_track_flips {
-        crate::minecart::flip_switch_track(&mut app.world, i, j);
+        if crate::minecart::flip_switch_track(&mut app.world, i, j) {
+            app.send_tile_square_echo(i, j, 1, 1);
+        }
     }
     // The hopper pulls (`HitWireSingle` cases 21/467 → `Wiring.Hopper`,
     // `Wiring.cs:2638-2678`) and the extractinator rolls (cases 219/642 →

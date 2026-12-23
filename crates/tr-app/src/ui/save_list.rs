@@ -402,7 +402,7 @@ fn world_entry(path: &Path, active_player: Option<&Path>) -> WorldEntry {
         size_id: size_bucket(header.width),
         width: extras.width,
         height: extras.height,
-        is_favorite: path.with_extension("trfav").exists(),
+        is_favorite: crate::player_file::is_favorite_marker(path),
         valid: header.valid,
         load_status,
         // K5-7: `HasWorldBeenPlayedByActivePlayer` -> `WorldMap.TryGetMapPath`
@@ -782,6 +782,7 @@ pub fn erase_world(path: &Path) -> std::io::Result<()> {
     }
     let _ = delete_if_exists(&persist::player_path(path));
     let _ = delete_if_exists(&persist::map_path(path));
+    crate::player_file::clear_favorite_entry(path);
     let _ = delete_if_exists(&path.with_extension("trfav"));
     Ok(())
 }
@@ -899,9 +900,10 @@ pub fn erase_player(path: Option<&Path>) -> std::io::Result<()> {
             }
         }
     }
-    // K5-13: the port's `<stem>.trfav` replaces the central
-    // `Main.LocalFavoriteData`, so it must not outlive the character (the
-    // world side does the same in `erase_world`).
+    // K5-13: drop the central `favorites.json` entry (and the legacy
+    // `<stem>.trfav` marker) so a same-named replacement cannot inherit the
+    // star (the world side does the same in `erase_world`).
+    crate::player_file::clear_favorite_entry(path);
     let _ = delete_if_exists(&path.with_extension("trfav"));
     // The card is dropped only when the primary delete succeeded; a locked
     // `.plr` keeps the entry (the C# re-lists from disk, `Main.cs:5053`).

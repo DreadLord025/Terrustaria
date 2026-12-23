@@ -60,15 +60,17 @@
 //!   `tools/GenTileObjectData/gen.py`), but the preview draw itself
 //!   (`tile_pass::PlacementPreviewGate`) is still an unwired stub (`S1-F-9`).
 //! - **Runtime hook bodies** (`Chest.FindEmptyChest` TileObjectData.cs:3464,
-//!   `Chest.AfterPlacement_Hook` :3465, `WorldGen.PlantCheck_CanPlaceHook`,
-//!   the `TE*` tile-entity hooks): the generated defs carry the C# method NAME
-//!   in [`PlacementHook::callback`] with `hook: None` — a documented callback
-//!   seam. The bodies read runtime state (chests, tile entities, plants)
-//!   outside this task; the hook *branches* in `can_place`/`place` are ported.
-//!   The M3-CHEST-UI seam is unchanged: the chest is a pure tile object here.
-//!   B2-4 installs the two read-only bodies a generation-complete `CanPlace`
-//!   needs (`WorldGen.CanPlaceProjectilePressurePad` for pad 442 and the pylon
-//!   597 duplicate check) via `tileobject/hooks.rs`; the rest stay `None`.
+//!   `Chest.AfterPlacement_Hook` :3465, the `TE*` tile-entity hooks): the
+//!   generated defs carry the C# method NAME in [`PlacementHook::callback`]
+//!   with `hook: None` — a documented callback seam. The bodies read runtime
+//!   state (chests, tile entities) outside this unit; the hook *branches* in
+//!   `can_place`/`place` are ported. `Chest.FindEmptyChest` runs at the app
+//!   boundary (`chest::placement_free`, audit 4 c29295/c29353) because the
+//!   chest store lives on `App`. B2-4 installs the read-only bodies
+//!   (`WorldGen.CanPlaceProjectilePressurePad` for pad 442, the pylon 597
+//!   duplicate check, and audit 4 c29325/c29361
+//!   `WorldGen.PlantCheck_CanPlaceHook` for the 10 plant defs) via
+//!   `tileobject/hooks.rs`; the TE hooks stay `None`.
 //! - **`GetStyleOverride` resolution — DONE (W4-e11; W4-d112 landed the same
 //!   body under the name `resolve_tile_def`)**: the tile-based
 //!   `GetTileData(Tile)` overload (:5196-5261) is

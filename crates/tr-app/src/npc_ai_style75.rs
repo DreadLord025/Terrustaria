@@ -193,6 +193,12 @@ pub struct Style75Out {
     /// docs). `SoundID.Item12 = (2, 12)` (`ID/SoundID.cs:1395`),
     /// `Item39 = (2, 39)` (`:1422`).
     pub sounds: Vec<(i32, f32, f32)>,
+    /// The case-2 `Main.rand.Next(-6, 7)` pitch roll consumed IN-STEP at
+    /// each `PlaySound` site (aligned with [`Style75Out::sounds`]; audit 4
+    /// p00964 c25751): the caller replays the roll through
+    /// `Audio::play_npc_item_cue_prepitched` instead of drawing a second
+    /// pitch after the arm's dust draws.
+    pub sound_pitches: Vec<i32>,
     /// The 390/416 first-tick carrier spawn: `(type, x, y)` — the
     /// truncated centre (`NewNPC`'s `(int)Center.X/Y`), Bottom-placed.
     pub spawn_carrier: Option<(i32, f32, f32)>,
@@ -317,9 +323,8 @@ fn attack_damage_for_projectiles(difficulty: f32, normal: f32, expert: f32) -> i
 /// 610-634`, `:631-633`), consuming ONE `Main.rand.Next(-6, 7)` on the
 /// caller's `UpdateNPCs` stream. The stateful playback stays deferred on
 /// [`Style75Out::sounds`]; only the RNG draw is consumed here.
-fn item39_pitch_draw(rng: &mut UnifiedRandom) {
-    let mut roll = |lo: i32, hi: i32| rng.next_range(lo, hi);
-    let _ = crate::sound::item_use_case2(39, 0.0, &mut roll);
+fn item39_pitch_draw(rng: &mut UnifiedRandom) -> i32 {
+    rng.next_range(-6, 7)
 }
 
 /// `NPC.DiscourageDespawn(60)` (`NPC.cs:7258-7265`): raise `timeLeft`
@@ -732,7 +737,7 @@ pub fn style75_step(
                 out.sounds.push((39, c.x, c.y)); // Item39 (:36227)
                 // `NPC.cs:36227` — the play's case-2 pitch draw fires in
                 // the same arm, after the one NextDouble jitter.
-                item39_pitch_draw(rng);
+                out.sound_pitches.push(item39_pitch_draw(rng));
             }
         }
     }
@@ -787,8 +792,7 @@ pub fn style75_step(
                 // `NPC.cs:36273` — the play's case-2 default-arm pitch
                 // draw (`LegacySoundPlayer.cs:632`, one `Next(-6, 7)`)
                 // fires in the same arm, right after the 449 projectile.
-                let mut roll = |lo: i32, hi: i32| rng.next_range(lo, hi);
-                let _ = crate::sound::item_use_case2(12, 0.0, &mut roll);
+                out.sound_pitches.push(rng.next_range(-6, 7));
             }
         }
     }
@@ -828,8 +832,7 @@ pub fn style75_step(
             // draw (`LegacySoundPlayer.cs:632`, one `Next(-6, 7)`)
             // fires in the same arm, right after the 447 projectile and
             // BEFORE the battery rolls (`:36360+`) and dust draws.
-            let mut roll = |lo: i32, hi: i32| rng.next_range(lo, hi);
-            let _ = crate::sound::item_use_case2(12, 0.0, &mut roll);
+            out.sound_pitches.push(rng.next_range(-6, 7));
         }
     }
     // `:36304-36336` — the battery windows + the roll bounds.
@@ -888,7 +891,7 @@ pub fn style75_step(
             out.sounds.push((39, c.x, c.y)); // Item39 (:36370)
             // `NPC.cs:36370` — the case-2 pitch draw (`:632`) runs inside
             // the same arm, before the next gate and the dust block.
-            item39_pitch_draw(rng);
+            out.sound_pitches.push(item39_pitch_draw(rng));
         }
         if flag87 && rng.next_max(max_value4) == 0 {
             // `:36376-36379` — the right-side mirror (+X).
@@ -912,7 +915,7 @@ pub fn style75_step(
             });
             out.sounds.push((39, c.x, c.y)); // Item39 (:36382)
             // `NPC.cs:36382` — the case-2 pitch draw (`:632`).
-            item39_pitch_draw(rng);
+            out.sound_pitches.push(item39_pitch_draw(rng));
         }
     }
     // `:36385-36412` — the cannon-side (upward) emitters.
@@ -939,7 +942,7 @@ pub fn style75_step(
             });
             out.sounds.push((39, c.x, c.y)); // Item39 (:36398)
             // `NPC.cs:36398` — the case-2 pitch draw (`:632`).
-            item39_pitch_draw(rng);
+            out.sound_pitches.push(item39_pitch_draw(rng));
         }
         if flag89 && rng.next_max(max_value5) == 0 {
             // `:36404-36405` — the right-side mirror.
@@ -963,7 +966,7 @@ pub fn style75_step(
             });
             out.sounds.push((39, c.x, c.y)); // Item39 (:36410)
             // `NPC.cs:36410` — the case-2 pitch draw (`:632`).
-            item39_pitch_draw(rng);
+            out.sound_pitches.push(item39_pitch_draw(rng));
         }
     }
     // `:36413-36444` — the four dead-crew dust emitters. Each gate is

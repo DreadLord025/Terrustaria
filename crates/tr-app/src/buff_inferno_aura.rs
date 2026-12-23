@@ -319,8 +319,8 @@ pub fn inferno_aura_scan_with_sink(
         if npcs[idx].red_hat_skeletron_adjustments_enabled() {
             amount = ((amount as f32 * 0.7f32) as i32).max(1);
         }
-        // `StrikeNPC_Inner`'s `takenDamageMultiplier` (`NPC.cs:81244-81246`)
-        // scales `num` BEFORE the combat text, and `:81249` floors it at 1;
+        // `StrikeNPC_Inner`'s `takenDamageMultiplier` (`NPC.cs:82227-82230`)
+        // scales `num` BEFORE the combat text, and `:82232` floors it at 1;
         // the strike pool applies the same factor to the life write, so the
         // displayed number matches the life removed (the Crawltipede tail).
         let multiplier = npcs[idx].taken_damage_multiplier;
@@ -330,7 +330,7 @@ pub fn inferno_aura_scan_with_sink(
             amount
         })
         .max(1);
-        // The combat text (`NPC.cs:81250-81264`): `lifeMax > 1` spawns the
+        // The combat text (`NPC.cs:82233-82249`): `lifeMax > 1` spawns the
         // hostile-coloured number at the hitbox, BEFORE the strike. The
         // placement draws ride the caller's `UpdatePlayers` stream (the C#
         // `CombatText.NewText` runs inside `StrikeNPC`, under the player
@@ -356,14 +356,14 @@ pub fn inferno_aura_scan_with_sink(
         // The strike itself: the `realLife` pool arm + the interaction flag
         // + the knockback (`Npc::strike_projectile_with_hit_direction` —
         // the aura is not a melee swing, so no `hurt_cd` gate; knockback 0,
-        // crit false, owner the local player). `Player.cs:10235` passes
+        // crit false, owner the local player). `Player.cs:10310` passes
         // `direction = 0`, so the hit dust is symmetric rather than the
         // player-centre comparison's ±1.
         //
         // The shared pool arms the port-only 0.18 s melee lockout
         // (`npc.rs`, `strike_pooled`'s `hurt_cd = 0.18`); the C# aura never
         // writes the per-player hit immunity — `ApplyDamageToNPC`
-        // (`Player.cs:20582-20606`) and `StrikeNPC` (`:82172-82320`) leave
+        // (`Player.cs:20582-20606`) and `StrikeNPC` (`:82172-82556`) leave
         // `npc.immune[whoAmI]` alone (only `PlayerAttack`/`TryHittingNPC`/
         // `CollideWithNPCs` write it) — so the pre-strike value is restored
         // after the hit (`just_hit` and the dust stay, `hurt_cd` does not).
@@ -497,7 +497,7 @@ mod tests {
         assert!(npcs.iter().all(|n| !n.buffs.has_buff(323)));
     }
 
-    /// `Player.cs:20515` + `:12825-12828`: the critter book's refusal — a
+    /// `Player.cs:20658-20674`: the critter book's refusal — a
     /// Goldfish (damage forced > 0 so it reaches the critter gate) is
     /// skipped while `dontHurtCritters` holds.
     #[test]

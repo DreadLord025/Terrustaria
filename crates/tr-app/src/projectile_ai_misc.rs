@@ -2137,7 +2137,7 @@ fn remap_clamped(from_value: f32, from_min: f32, from_max: f32, to_min: f32, to_
 /// argument `UnitY * -3f + NextVector2Circular(1f, 1f)` is evaluated
 /// BEFORE the call, on the first tick too) + the `Next(580,583)` type
 /// roll + the NewGore kicks `Next(10,31)` / `Next(-20,21)`
-/// (`Gore.cs:1327-1328`).
+/// (`Gore.cs:1401-1402`).
 pub(crate) fn ai_toilet_pop(p: &mut Projectile, rng: &mut dyn DropRng) {
     // `:53099-53120` тАФ the branch pick (the centre/speedY feed only the
     // dust bodies).
@@ -2277,7 +2277,7 @@ fn snake_remove_rope(world: &mut World, start: (i32, i32), end: (i32, i32)) {
 /// `NewDustDirect(..., 16, 16, 27, ...)` six internals тАФ `Dust.cs:177-182`,
 /// `:197`; neither type has a tweak roll). The call-site draw order:
 /// the type feeds `NewGoreDirect`'s argument (rolled FIRST), the kicks
-/// run INSIDE `NewGore` (`Gore.cs:1327-1328`), the circular velocity is
+/// run INSIDE `NewGore` (`Gore.cs:1401-1402`), the circular velocity is
 /// the assignment AFTER the call (`:53036`).
 fn snake_spawn_rope_in(rng: &mut dyn DropRng) {
     // `:53033-53040` тАФ the gore gate.
@@ -3714,7 +3714,22 @@ pub(crate) fn ai_jims_drone(
     local_owner: u8,
     rng: &mut dyn DropRng,
 ) {
-    crate::projectile_ai_rc_drone::ai_jims_drone(p, world, player, local_owner, rng);
+    let mut dust = tr_core::particles::DustPool::new();
+    let ctx = tr_core::particles::SpawnCtx {
+        screen_position: Vec2::ZERO,
+        screen_size: Vec2::new(8192.0, 4096.0),
+        max_dust_to_draw: 6000,
+        ..tr_core::particles::SpawnCtx::default()
+    };
+    crate::projectile_ai_rc_drone::ai_jims_drone(
+        p,
+        world,
+        player,
+        local_owner,
+        rng,
+        &mut dust,
+        &ctx,
+    );
 }
 
 /// The live drone movement (the `projectile_ai_rc_drone` copy the dispatch
@@ -3722,7 +3737,7 @@ pub(crate) fn ai_jims_drone(
 /// [`drone_move_legacy`]. The pass rng is threaded through so the blocked-move
 /// `Main.rand.Next(3)` (`Projectile.cs:17964`) advances the live stream.
 pub(crate) fn drone_move(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
-    crate::projectile_ai_rc_drone::drone_move_rng(p, world, rng);
+    crate::projectile_ai_rc_drone::drone_move_rng(p, world, rng, 0);
 }
 
 fn flint_solid_tile(world: &World, x: i32, y: i32) -> bool {
@@ -4257,7 +4272,7 @@ pub(crate) fn ai_true_nights_edge(
     if !is_terra {
         return;
     }
-    // `:41730-41739` тАФ the ownerHitCheck window, the damage-zero, the eased
+    // `:42432-42440` тАФ the ownerHitCheck window, the damage-zero, the eased
     // scale and the velocity-aligned rotation.
     p.owner_hit_check = p.local_ai[0] <= 6.0;
     if p.local_ai[0] >= num3 + (num4 - num3) * 0.65 {

@@ -58,7 +58,10 @@
 //! by re-reading the cited C# blocks and hand arithmetic.
 //!
 //! Deliberate skips (recorded in ANALYSIS "aiStyle-1 per-type arms, slice C"):
-//! - Dust bodies and light (`Lighting.AddLight` `:55517`) — no such layers.
+//! - Light (`Lighting.AddLight` `:55517`) — no such layer. DUST now rides
+//!   the live `DustPool` (`DustPool::new_dust` ≡ `Dust.cs:76-263`): the
+//!   off-screen cull, the pressure bands and the per-type tweaks (the
+//!   type-242 / 59..65 `Next(-10, 6)`) are spent in C# order.
 //!   `netUpdate` IS modelled at the C# sites: 634/635 lock (`:55462`) and
 //!   retry reset (`:55473`), 645 scan-place (`:57987`), plus the 645
 //!   blocked-move latch (`:18138`, `move_only`). SOUND now rides the
@@ -67,9 +70,9 @@
 //!   275/276 Item17 (`:56288`/`:56293`). The 675 Dark Mage's
 //!   `DD2_DarkMageAttack` (`:57429`) is a PlayTrackedSound — the D3
 //!   trackable family, DEFERRED (its latch rides cue-less).
-//! - 275/276's expert homing (`:58176-58195`): the port is single-difficulty
-//!   NORMAL (`tr-core/src/world.rs:772`), so `Main.expertMode` is const
-//!   false and the branch is unreachable — skipped by construction.
+//! - 275/276's expert homing (`:58176-58195`) rides `npc_expert_mode(world)`
+//!   in `Gravity::Seed`; the target is `owner` (the local player centre —
+//!   the single-player `Player.FindClosest` fold).
 //! - 634/635's `owner == Main.myPlayer` scan gate (`:55436`): `step` takes
 //!   the pool's `local_owner` and gates the acquisition branch on
 //!   `p.owner == local_owner`; a non-owner slot skips the scan and
@@ -153,15 +156,22 @@ enum Rot {
 /// decrements BEFORE the body (`Projectile.cs:16709-16712` then `AI()` at
 /// `:16785`), so `numUpdates == 0` is the SECOND-TO-LAST sub-step (the
 /// dart's scan gate, `:57966`). `local_owner` is `Main.myPlayer` (the
-/// blaze's `owner == Main.myPlayer` acquisition gate, `:55436`); `rng` is
-/// the `Main.rand` stream the blocks' dust draws step (module doc).
+/// blaze's `owner == Main.myPlayer` acquisition gate, `:55436`); `owner` is
+/// the local player centre (`Player.FindClosest`'s single-player fold, read
+/// by the 275/276 expert homing, `:58179-58180`); `rng` is the
+/// `Main.rand` stream; `dust`/`dust_ctx` are the live pool and the frame's
+/// spawn ctx the `Dust.NewDust` calls allocate on (`Dust.cs:76-263`).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn step(
     p: &mut Projectile,
     world: &World,
     npcs: &[Npc],
     num_updates: i32,
     local_owner: u8,
+    owner: Option<(f32, f32)>,
     rng: &mut dyn DropRng,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
 ) {
     match p.kind {
         BULLET_SNOWMAN => {
@@ -172,7 +182,7 @@ pub(crate) fn step(
             fade_alpha(p, 15);
             // `flag3 = false` (`:56925`): the counter rests, the generic
             // gravity never fires — a straight bullet, like the musket ball.
-            finish(p, world, false, Gravity::None, Rot::Default);
+            finish(p, world, false, Gravity::None, Rot::Default, owner);
         }
         SEED_PLANTERA | POISON_SEED_PLANTERA => {
             // `:55961-55973` — the 2-frame flutter: `frameCounter++`, at
@@ -190,16 +200,18 @@ pub(crate) fn step(
             latch_ai1(p, 17);
             // 275/276 are NOT on the flag3 skip list — they count into the
             // 35/0.025 gravity arm (`:58161-58175`).
-            finish(p, world, true, Gravity::Seed, Rot::Default);
+            finish(p, world, true, Gravity::Seed, Rot::Default, owner);
         }
-        NEBULA_BLAZE_1 | NEBULA_BLAZE_2 => blaze(p, world, npcs, local_owner, rng),
-        POISON_DART => poison_dart(p, world, npcs, num_updates, rng),
+        NEBULA_BLAZE_1 | NEBULA_BLAZE_2 => {
+            blaze(p, world, npcs, local_owner, owner, rng, dust, dust_ctx)
+        }
+        POISON_DART => poison_dart(p, world, npcs, num_updates, owner, rng, dust, dust_ctx),
         DD2_SPEAR | DD2_SPEAR_T3 => {
             // No hook group: the only per-type blocks are the shared
             // 507/508/662/680/685 gravity arm (`:58436-58443`) and the
             // 662/685 rotation tail (`:58619-58622`). Not on the flag3
             // skip list — the counter runs.
-            finish(p, world, true, Gravity::Spear, Rot::Spear);
+            finish(p, world, true, Gravity::Spear, Rot::Spear, owner);
         }
         DARK_MAGE_FLAME => {
             // `:57424-57436` (below the counter in the C#, but the counter
@@ -214,7 +226,7 @@ pub(crate) fn step(
             // Not on the flag3 skip list — the counter runs, but the
             // `:58485` chain guard (`type != 675`) excludes the generic
             // gravity: the flame never falls.
-            finish(p, world, true, Gravity::None, Rot::DarkMage);
+            finish(p, world, true, Gravity::None, Rot::DarkMage, owner);
         }
         _ => unreachable!("the dispatch gates on SLICE_C_KINDS"),
     }
@@ -254,14 +266,18 @@ fn kill(p: &mut Projectile) {
 /// 2/3 — the formula is kept, not the folded value). The dust-type
 /// `SelectRandom` picks (`:55418`/`:55428`), `localAI[0] = -Next(48)`
 /// (`:55433`), the alpha-0 orbit block (`:55524-55536`) and the five dust
-/// gates with their bodies (`:55537-55595`) step `rng` in the C# order; the
-/// light (`:55517`) and every dust BODY are skipped.
+/// gates with their bodies (`:55537-55595`) run in the C# order on the live
+/// pool (`spawn_dust`); the light (`:55517`) is skipped.
+#[allow(clippy::too_many_arguments)]
 fn blaze(
     p: &mut Projectile,
     world: &World,
     npcs: &[Npc],
     local_owner: u8,
+    owner: Option<(f32, f32)>,
     rng: &mut dyn DropRng,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
 ) {
     let is_2 = p.kind == NEBULA_BLAZE_2;
     let retry_cap = 5.0f32; // num26, `:55411`
@@ -277,10 +293,12 @@ fn blaze(
     // both kinds, plus a second `Next(3)` for the 635. The picked type (num33)
     // decides the `Dust.cs:221-223` extra `Next(-10, 6)` draw in the Next(4)
     // dust arm below (c17584).
-    let mut dust_type = [242u16, 73, 72, 71, 255][rng.next_max(5) as usize]; // num33 (`:55418`)
+    let mut dust_type: i32 = [242, 73, 72, 71, 255][rng.next_max(5) as usize]; // num33 (`:55418`)
     if is_2 {
-        dust_type = [242u16, 59, 88][rng.next_max(3) as usize]; // num33 (`:55428`)
+        dust_type = [242, 59, 88][rng.next_max(3) as usize]; // num33 (`:55428`)
     }
+    let num34: i32 = if is_2 { 88 } else { 255 }; // `:55419`/`:55425`
+    let num31: f32 = if is_2 { 1.0 } else { 1.2 }; // `:55415`/`:55423`
     if p.ai[1] == 0.0 {
         // `:55430-55435` — the first-tick latch: `ai[1] = 1f`, the dust-orbit
         // phase seed `localAI[0] = -Main.rand.Next(48)` (`:55433`) and the
@@ -395,77 +413,195 @@ fn blaze(
     p.rot = p.vel.y.atan2(p.vel.x);
     // `:55519-55523` — the dust-orbit phase counter.
     p.local_ai[0] += 1.0;
+    let center = Vec2::new(cx, cy);
+    let half_w = p.w * 0.5;
     if p.local_ai[0] == 48.0 {
         p.local_ai[0] = 0.0;
     } else if p.alpha == 0 {
-        // `:55524-55536` — the alpha-0 orbit block: the two dust bodies stay
-        // unspawned, but each `Dust.NewDust` (base.Center, 0×0) spends its
-        // six internal draws, so the stream steps twice (12 draws). The
-        // `localAI[0] == 48` wrap tick above takes the other arm instead.
-        consume_new_dust_draws(rng);
-        consume_new_dust_draws(rng);
-    }
-    // `:55537` — `Main.rand.Next(12) == 0`; on a hit the body's
-    // `RotatedByRandom` (TWO `NextDouble` draws, `Utils.cs:1777-1780`) and the
-    // dust-31 `NewDust` (base.position/Size) are consumed.
-    if rng.next_max(12) == 0 {
-        consume_rotated_by_random(rng);
-        consume_new_dust_draws(rng);
-    }
-    // `:55548` — `Next(64) == 0`; the body adds the `Next(2)` fadeIn roll
-    // (`:55556`) after its `RotatedByRandom` + `Dust.NewDust`.
-    if rng.next_max(64) == 0 {
-        consume_rotated_by_random(rng);
-        consume_new_dust_draws(rng);
-        let _ = rng.next_max(2); // fadeIn (`:55556`)
-    }
-    // `:55562` — `Next(4) == 0`; the body loops TWICE (`:55564`, `num47`), each
-    // iteration a `RotatedByRandom` + `NewDust(type = num33)` + the `Next(2)`
-    // fadeIn roll. `Dust.NewDust` spends the 7th `Next(-10, 6)` draw when the
-    // picked type is 242 or 59..=65 (`Dust.cs:221-223`, c17584).
-    if rng.next_max(4) == 0 {
-        for _ in 0..2 {
-            consume_rotated_by_random(rng);
-            consume_new_dust_draws(rng);
-            if dust_type == 242 || (59..=65).contains(&dust_type) {
-                let _ = rng.next_range(-10, 6); // `Dust.cs:223`
+        // `:55524-55536` — the alpha-0 orbit block: two
+        // `Dust.NewDust(Center, 0, 0, num34, 0, 0, 160)` bodies on the live
+        // pool plus the `:55531-55534` post-writes. The `localAI[0] == 48`
+        // wrap tick above takes the other arm instead.
+        let rot_vec = Vec2::new(p.rot.cos(), p.rot.sin());
+        let vector9 = if is_2 {
+            Vec2::new(10.0, 20.0)
+        } else {
+            Vec2::new(8.0, 10.0)
+        };
+        for num41 in 0..2 {
+            let angle = (p.local_ai[0] * (std::f32::consts::PI / 24.0)
+                + num41 as f32 * std::f32::consts::PI) as f64;
+            let vector11 = -crate::bow_launch::rotated_by(Vec2::new(0.0, 1.0), angle) * vector9
+                - rot_vec * 10.0;
+            let idx = spawn_dust(dust, dust_ctx, world, rng, center, 0, 0, num34, 160, 1.0);
+            if let Some(d) = dust.slots_mut().get_mut(idx) {
+                d.scale = num31;
+                d.no_gravity = true;
+                d.position = center + vector11 + p.vel * 2.0;
+                d.velocity = (center + p.vel * 2.0 * 8.0 - d.position).normalize_or_zero() * 2.0
+                    + p.vel * 2.0;
             }
-            let _ = rng.next_max(2); // fadeIn (`:55571`)
         }
     }
-    // `:55577` — the `Next(12)` draw runs for BOTH kinds; the body is
-    // 634-only (`:55577`'s `&& this.type == 634` tests after the draw).
-    if rng.next_max(12) == 0 && !is_2 {
-        consume_rotated_by_random(rng);
-        consume_new_dust_draws(rng);
+    // `:55537-55546` — `Main.rand.Next(12) == 0`: the `vector12` spin (TWO
+    // `NextDouble` draws, `Utils.cs:1777-1780`) and the dust-31
+    // `Dust.NewDust(position, width, height, 31, 0, 0, 100)` + post-writes.
+    if rng.next_max(12) == 0 {
+        let vector12 = crate::bow_launch::rotated_by(
+            rotated_by_random(-Vec2::new(1.0, 0.0), 0.19634954631328583, rng),
+            p.rot as f64,
+        );
+        let idx = spawn_dust(
+            dust, dust_ctx, world, rng, p.pos, p.w as i32, p.h as i32, 31, 100, 1.0,
+        );
+        if let Some(d) = dust.slots_mut().get_mut(idx) {
+            d.velocity *= 0.1;
+            d.position = center + vector12 * half_w + p.vel * 2.0;
+            d.fade_in = 0.9;
+        }
     }
-    // `:55586` — the 635 mirror (`Next(3)`, `&& this.type == 635`).
+    // `:55548-55560` — `Next(64) == 0`: dust 31 (`:55553`, scale 0.8) and
+    // the `Next(2)` fadeIn roll (`:55556`).
+    if rng.next_max(64) == 0 {
+        let vector13 = crate::bow_launch::rotated_by(
+            rotated_by_random(-Vec2::new(1.0, 0.0), 0.39269909262657166, rng),
+            p.rot as f64,
+        );
+        let idx = spawn_dust(
+            dust, dust_ctx, world, rng, p.pos, p.w as i32, p.h as i32, 31, 155, 0.8,
+        );
+        let fade = rng.next_max(2) == 0; // `:55556`
+        if let Some(d) = dust.slots_mut().get_mut(idx) {
+            d.velocity *= 0.3;
+            d.position = center + vector13 * half_w;
+            if fade {
+                d.fade_in = 1.4;
+            }
+        }
+    }
+    // `:55562-55575` — `Next(4) == 0`: the body loops TWICE (`:55564`,
+    // `num47`), each iteration a `vector14` spin + `Dust.NewDust(position,
+    // width, height, num33, 0, 0, 0, default, 1.2)` + the `Next(2)` fadeIn
+    // roll. The dust type is the tick's `SelectRandom` pick, so the
+    // type-242 / 59..65 tweak inside `DustPool::new_dust` (`Dust.cs:221-226`)
+    // spends the 7th `Next(-10, 6)` draw per body.
+    if rng.next_max(4) == 0 {
+        for _ in 0..2 {
+            let vector14 = crate::bow_launch::rotated_by(
+                rotated_by_random(-Vec2::new(1.0, 0.0), 0.7853981852531433, rng),
+                p.rot as f64,
+            );
+            let idx = spawn_dust(
+                dust, dust_ctx, world, rng, p.pos, p.w as i32, p.h as i32, dust_type, 0, 1.2,
+            );
+            let fade = rng.next_max(2) == 0; // `:55571`
+            if let Some(d) = dust.slots_mut().get_mut(idx) {
+                d.velocity *= 0.3;
+                d.no_gravity = true;
+                d.position = center + vector14 * half_w;
+                if fade {
+                    d.fade_in = 1.4;
+                }
+            }
+        }
+    }
+    // `:55577-55585` — the `Next(12)` draw runs for BOTH kinds; the body is
+    // 634-only (`&& type == 634` tests after the draw): dust `num34` (255).
+    if rng.next_max(12) == 0 && !is_2 {
+        let vector15 = crate::bow_launch::rotated_by(
+            rotated_by_random(-Vec2::new(1.0, 0.0), 0.19634954631328583, rng),
+            p.rot as f64,
+        );
+        let idx = spawn_dust(
+            dust, dust_ctx, world, rng, p.pos, p.w as i32, p.h as i32, num34, 100, 1.0,
+        );
+        if let Some(d) = dust.slots_mut().get_mut(idx) {
+            d.velocity *= 0.3;
+            d.position = center + vector15 * half_w;
+            d.fade_in = 0.9;
+            d.no_gravity = true;
+        }
+    }
+    // `:55586-55595` — the 635 mirror (`Next(3)`, `&& type == 635`): dust
+    // `num34` (88), fadeIn 1.2, scale 1.5.
     if rng.next_max(3) == 0 && is_2 {
-        consume_rotated_by_random(rng);
-        consume_new_dust_draws(rng);
+        let vector16 = crate::bow_launch::rotated_by(
+            rotated_by_random(-Vec2::new(1.0, 0.0), 0.19634954631328583, rng),
+            p.rot as f64,
+        );
+        let idx = spawn_dust(
+            dust, dust_ctx, world, rng, p.pos, p.w as i32, p.h as i32, num34, 100, 1.0,
+        );
+        if let Some(d) = dust.slots_mut().get_mut(idx) {
+            d.velocity *= 0.3;
+            d.position = center + vector16 * half_w;
+            d.fade_in = 1.2;
+            d.scale = 1.5;
+            d.no_gravity = true;
+        }
     }
     // `flag3 = false` (`:56979-56980`) and the `:58485` chain guard
     // (`type != 634 && type != 635`) — no counter, no gravity.
-    finish(p, world, false, Gravity::None, Rot::Default);
+    finish(p, world, false, Gravity::None, Rot::Default, owner);
 }
 
-/// `Vector2.RotatedByRandom`'s stream step (`Utils.cs:1777-1780`):
+/// `Dust.NewDust(position, width, height, dust_type, 0, 0, alpha, default,
+/// scale)` (`Dust.cs:76-263`) on the live pool through the pass's
+/// `UpdateProjectiles` stream (the slice-E `projectile_ai001_e` precedent):
+/// `DustPool::new_dust` runs the guards, the `Dust.cs:102-108` off-screen
+/// cull (the padded screen rect from `dust_ctx`), the pressure bands
+/// (`:110-159`), the six default draws and the per-type tweaks
+/// (`:219-259`, incl. the type-242 / 59..65 `Next(-10, 6)`).
+#[allow(clippy::too_many_arguments)]
+fn spawn_dust(
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    world: &World,
+    rng: &mut dyn DropRng,
+    pos: Vec2,
+    w: i32,
+    h: i32,
+    dust_type: i32,
+    alpha: i32,
+    scale: f32,
+) -> usize {
+    dust.new_dust(
+        &mut crate::projectile_trail_dust::DustDraw(rng),
+        dust_ctx,
+        world,
+        pos,
+        w,
+        h,
+        dust_type,
+        0.0,
+        0.0,
+        alpha,
+        Color::default(),
+        scale,
+    )
+}
+
+/// `Vector2.RotatedByRandom` (`Utils.cs:1777-1780`):
 /// `RotatedBy(Main.rand.NextDouble() * r - Main.rand.NextDouble() * r)` —
-/// TWO `NextDouble` draws per call (the angle itself is dust-only here).
-fn consume_rotated_by_random(rng: &mut dyn DropRng) {
-    let _ = rng.next_double(); // `:1779` first term
-    let _ = rng.next_double(); // `:1779` second term
+/// TWO `NextDouble` draws (left operand first) and the float-cos/sin spin.
+fn rotated_by_random(v: Vec2, max_radians: f64, rng: &mut dyn DropRng) -> Vec2 {
+    let angle = rng.next_double() * max_radians - rng.next_double() * max_radians;
+    crate::bow_launch::rotated_by(v, angle)
 }
 
 /// The 645 PoisonDart block (`Projectile.cs:57920-57991`) — the
 /// thrown-dart / placed-cloud state machine. `ai[1]` carries the launch
 /// height threshold while flying and `-1` once the cloud is placed.
+#[allow(clippy::too_many_arguments)]
 fn poison_dart(
     p: &mut Projectile,
     world: &World,
     npcs: &[Npc],
     num_updates: i32,
+    owner: Option<(f32, f32)>,
     rng: &mut dyn DropRng,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
 ) {
     // `:57922-57925` — below the launch height the dart regains tile
     // collision.
@@ -483,11 +619,27 @@ fn poison_dart(
         return;
     }
     // `:57931-57939` — the flag6 solid-tile read feeds only the dust's
-    // noLight; the dust 229 body is SKIPPED (module doc), but its
-    // `Dust.NewDust` six draws are consumed EVERY tick — the spawn sits
-    // before the `ai[1] == -1` branch (`:57932`), so it also rides the
-    // cloud/scan/death ticks.
-    consume_new_dust_draws(rng);
+    // noLight; the dust 229 body spawns on the live pool EVERY tick — the
+    // `Dust.NewDust(position, width, height, 229)` sits before the
+    // `ai[1] == -1` branch (`:57932`), so it also rides the cloud/scan/death
+    // ticks, with the `:57933-57938` post-writes (`position = Center`,
+    // zero velocity, noGravity, `noLight` on a solid tile).
+    let flag6 = crate::projectile::solid_tile(
+        world,
+        (p.pos.x as i32) / 16,
+        (p.pos.y as i32) / 16,
+    );
+    let idx = spawn_dust(
+        dust, dust_ctx, world, rng, p.pos, p.w as i32, p.h as i32, 229, 0, 1.0,
+    );
+    if let Some(d) = dust.slots_mut().get_mut(idx) {
+        d.position = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+        d.velocity = Vec2::ZERO;
+        d.no_gravity = true;
+        if flag6 {
+            d.no_light = true;
+        }
+    }
     if p.ai[1] == -1.0 {
         // `:57940-57963` — the placed cloud.
         p.ai[0] += 1.0; // `:57942` — the SECOND increment (flag3 above).
@@ -560,27 +712,53 @@ fn poison_dart(
     }
     // The 645 arm consumed the gravity chain (`:57920`) — the generic
     // `:58533` tail never fires; the default rotation (`:58715`) does.
-    finish(p, world, false, Gravity::None, Rot::Default);
+    finish(p, world, false, Gravity::None, Rot::Default, owner);
 }
 
 /// The shared tail: the `flag3` counter (`:57001-57004`), the per-kind
 /// gravity arm, the rotation tail (`:58547-58717`), the clamp
 /// (`:58718-58734` — the exact C# +16 bound, module doc), then the
 /// movement stand-in.
-fn finish(p: &mut Projectile, world: &World, count_flight: bool, gravity: Gravity, rot: Rot) {
+fn finish(
+    p: &mut Projectile,
+    world: &World,
+    count_flight: bool,
+    gravity: Gravity,
+    rot: Rot,
+    owner: Option<(f32, f32)>,
+) {
     // `Projectile.cs:57001-57004` — `if (flag3) ai[0]++`.
     if count_flight {
         p.ai[0] += 1.0;
     }
     match gravity {
         Gravity::None => {}
-        // `Projectile.cs:58163-58175` — the fade rides INSIDE the arm,
-        // before the counter test (the C#'s order).
+        // `Projectile.cs:58163-58195` — the fade rides INSIDE the arm,
+        // before the counter test (the C#'s order), then the expert homing.
         Gravity::Seed => {
             fade_alpha(p, 30);
             if p.ai[0] >= 35.0 {
                 p.ai[0] = 35.0;
                 p.vel.y += 0.025;
+            }
+            // `Projectile.cs:58176-58195` — `if (Main.expertMode)`: home
+            // toward `Player.FindClosest(Center, 1, 1)` at speed 18, blend
+            // `(velocity * 69 + dir) / 70`, a minimum speed 14, clear
+            // `tileCollide` and cap `timeLeft` at 180.
+            if crate::npc::npc_expert_mode(world) {
+                if let Some((px, py)) = owner {
+                    let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+                    let toward =
+                        (Vec2::new(px, py) - center).normalize_or_zero() * 18.0;
+                    p.vel = (p.vel * 69.0 + toward) / 70.0;
+                    if p.vel.length() < 14.0 {
+                        p.vel = p.vel.normalize_or_zero() * 14.0;
+                    }
+                    p.tile_collide = false;
+                    if p.time_left > 180 {
+                        p.time_left = 180;
+                    }
+                }
             }
         }
         // `Projectile.cs:58438-58442`.
@@ -624,19 +802,27 @@ fn move_only(p: &mut Projectile, world: &World) {
         let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
         let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
         if hit_x || hit_y {
+            // `HandleMovement` overwrites `velocity` with the collision-resolved
+            // vector before the per-type chain (`:17865` `Collision.TileCollision`
+            // — a blocked axis is zeroed; the slice-E `move_only` shape).
+            p.vel = Vec2::new(
+                if hit_x { 0.0 } else { p.vel.x },
+                if hit_y { 0.0 } else { p.vel.y },
+            );
             // `HandleMovement`'s blocked-move chain: a 645 tile hit ENTERS
             // the placed-cloud state instead of dying (`:18134-18139`:
-            // `ai[0] = 0f; ai[1] = -1f; netUpdate = true;`). The next tick's
-            // cloud branch (`:57940-57963`) then zeroes velocity and clears
-            // `tileCollide`. Every other kind keeps the default arm's Kill
-            // (`:19869-19873`).
-            if p.kind == POISON_DART && p.ai[1] != -1.0 {
+            // `ai[0] = 0f; ai[1] = -1f; netUpdate = true;` — no `ai[1]`
+            // guard). The next tick's cloud branch (`:57940-57963`) then
+            // zeroes velocity and clears `tileCollide`. Every other kind
+            // keeps the default arm (`:19869-19873`: `position += velocity;
+            // Kill();`, the collision-resolved displacement then `kill`).
+            if p.kind == POISON_DART {
                 p.ai[0] = 0.0;
                 p.ai[1] = -1.0;
                 p.net_update = true;
             } else {
-                p.active = false;
-                p.time_left = 0;
+                p.pos += p.vel;
+                kill(p);
             }
         } else {
             // S1-P-i57 — the `ai_style1_flight` swap rides here too (the

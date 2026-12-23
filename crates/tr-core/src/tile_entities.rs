@@ -696,13 +696,24 @@ impl TileEntities {
         self.live_entities()
     }
 
-    /// The mutable entity by its id (the state pokes).
+    /// The mutable entity by its id (the state pokes). A tombstoned slot
+    /// (whose position book no longer maps its cell to this id) reads as
+    /// absent, matching the C# `ByID.Remove` + `TryGet` (`TileEntity.cs:126`,
+    /// `:159-167`).
     pub fn by_id_mut(&mut self, id: u32) -> Option<&mut TileEntity> {
+        let e = self.by_id.get(id as usize)?;
+        if self.by_position.get(&(e.x, e.y)) != Some(&id) {
+            return None;
+        }
         self.by_id.get_mut(id as usize)
     }
 
     pub fn get_by_id(&self, id: u32) -> Option<&TileEntity> {
-        self.by_id.get(id as usize)
+        let e = self.by_id.get(id as usize)?;
+        if self.by_position.get(&(e.x, e.y)) != Some(&id) {
+            return None;
+        }
+        Some(e)
     }
 
     pub fn get_at(&self, x: i16, y: i16) -> Option<&TileEntity> {

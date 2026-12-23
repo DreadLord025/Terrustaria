@@ -44,7 +44,7 @@ pub(crate) fn update_liquids(app: &mut App, dt: f32) {
             // (S1-E-25). The C#'s `!Main.gameMenu` half of the gate is the
             // caller's own: the settlement pass never runs in the menu.
             for (kind, x, y) in liquids.drain_merge_events() {
-                audio.play_liquid_change(kind, x, y);
+                audio.play_liquid_change(kind, x, y, rng);
             }
             // `Liquid.cs:1580-1598` / `WorldGen.cs:80435-80448`: the
             // retirement-tail herb/lily-pad/liquid-death kills spawn their

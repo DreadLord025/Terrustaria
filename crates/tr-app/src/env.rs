@@ -260,6 +260,14 @@ pub(crate) fn locale_dir() -> Option<PathBuf> {
         .clone()
 }
 
+/// `TR_HOST_TOKEN=<token>`: the port's `Netplay.HostToken` (`Netplay.cs:85`,
+/// set from `-hosttoken` / the host-and-play `NewToken`, `Main.cs:53377`).
+/// Read live (`var_raw`), like the other test-mutable pins; empty when unset
+/// (`161 HostToken` then refuses every claim, `MessageBuffer.cs:4581-4582`).
+pub(crate) fn host_token() -> String {
+    var_raw("TR_HOST_TOKEN").unwrap_or_default()
+}
+
 pin_bool! {
     /// `TR_NOHUD=1` hides the HUD, hotbar and minimap so screenshots show only
     /// the world. The debug overlay (`TR_DEBUG`) is independent and still drawn.

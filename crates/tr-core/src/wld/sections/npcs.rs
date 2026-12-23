@@ -102,6 +102,12 @@ pub struct WldNpcs {
     pub town: Vec<WldTownNpc>,
     /// `>= 140` (`SaveNPCs:1764-1774`).
     pub towers: Vec<WldTower>,
+    /// Old-format (`v31..83`) `NPC.setNPCName` strings, as `(npc_type, name)`
+    /// in the file's read order (`WorldFile.cs:3971-4001`). The old loader
+    /// fills it; the modern section codec and the writer leave it empty. The
+    /// app glue applies it to the loaded NPCs (`NPC.setNPCName`,
+    /// `NPC.cs:7406-7428`).
+    pub legacy_names: Vec<(i32, String)>,
 }
 
 impl WldNpcs {
@@ -350,6 +356,7 @@ mod tests {
                 town(228, "Daisy", 1024.0, 768.0, false, (61, 101), 7, false),
             ],
             towers: vec![tower(507, 3200.0, 640.0), tower(422, 64.5, 128.25)],
+            legacy_names: Vec::new(),
         }
     }
 

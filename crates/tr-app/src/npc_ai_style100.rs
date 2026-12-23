@@ -1,5 +1,5 @@
 //! The aiStyle-100 family — the Ancient Light (`NPC.AI()`'s
-//! `else if (this.aiStyle == 100)` arm, `NPC.cs:39991-40066`). W4-d33,
+//! `else if (this.aiStyle == 100)` arm, `NPC.cs:40428-40506`). W4-d33,
 //! research/25 row 100, CODE-ONLY MODE (no compiler invoked; the
 //! witness tests below are written, not run).
 //!

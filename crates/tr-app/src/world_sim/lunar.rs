@@ -1,6 +1,6 @@
 //! The lunar-apocalypse chain (`WorldGen.TriggerLunarApocalypse`,
 //! `WorldGen.UpdateLunarApocalypse` and `WorldGen.StartImpendingDoom`,
-//! `WorldGen.cs:86626-86760`): the cultist's death raises the four towers,
+//! `WorldGen.cs:88222-88357`): the cultist's death raises the four towers,
 //! their deaths open the Moon Lord's countdown, and the countdown spawns
 //! the boss on the player nearest the world centre.
 
@@ -9,7 +9,7 @@ use crate::npc::{Npc, NpcKind};
 use tr_core::{TILE_PX, UnifiedRandom, World};
 use crate::world_sim::npcs;
 
-/// `WorldGen.TriggerLunarApocalypse`'s tower list (`WorldGen.cs:86628`) —
+/// `WorldGen.TriggerLunarApocalypse`'s tower list (`WorldGen.cs:88224`) —
 /// the four ids drawn without replacement into the four world slots.
 const TOWER_ORDER: [NpcKind; 4] = [
     NpcKind::SolarTower,
@@ -18,38 +18,46 @@ const TOWER_ORDER: [NpcKind; 4] = [
     NpcKind::StardustTower,
 ];
 
-/// The countdown's constants (`NPC.cs:6035-6037`).
+/// The countdown's constants (`NPC.cs:6045-6047`).
 pub const NATURAL_COUNTDOWN: i32 = 3600;
 pub const SIGIL_COUNTDOWN: i32 = 720;
 
-/// `WorldGen.TriggerLunarApocalypse` (`WorldGen.cs:86626-86691`): the four
+/// `WorldGen.TriggerLunarApocalypse` (`WorldGen.cs:88222-88287`): the four
 /// towers at `maxTilesX / 5 * (1 + j)` with the `±100` tile jitter, the
 /// 30-try LOS-retry loop and the 40-tiles-above-surface fallback; all four
 /// `TowerActive*` flags, `LunarApocalypseIsUp` and the four
 /// `ShieldStrengthTower*` (to `ShieldStrengthTowerMax`) raise.
 ///
-/// The remix+for-the-worthy / no-surface arm (`:88239-88252`) is modelled:
+/// The remix+for-the-worthy / no-surface arm (`:88240-88257`) is modelled:
 /// the pair (or `!isThereAWorldSurface`, i.e. `worldSurface <= 50`,
-/// `Main.cs:2788`) takes the single y draw — with the `rockLayer` override
+/// `Main.cs:2998`) takes the single y draw — with the `rockLayer` override
 /// draw when there is no surface — and checks only the four `PlayerLOS`
-/// probes, never `Collision.SolidTiles`. Deviations: the net-sync and the
-/// sound are unmodelled.
+/// probes, never `Collision.SolidTiles`. Deviations: the sound is
+/// unmodelled.
 /// `players` is the `PlayerLOS` roster snapshot
 /// `(active, x, y, width, height)` ([`tr_core::tree::player_los`]) the slot
-/// test reads (`WorldGen.cs:86665`'s four `PlayerLOS` probes — I9-10).
+/// test reads (`WorldGen.cs:88261`'s four `PlayerLOS` probes — I9-10).
 /// `world`/`npcs` are the trigger's only App touches (the width/flags and
 /// the tower pushes) — the split lets the caller bind the `UpdateNPCs`
 /// stream beside them (`checkDead` runs under the `UpdateNPCs` swap,
-/// `NPC.cs:79393-79396`, `Main.cs:17767-17769`).
+/// `NPC.cs:80350-80353`, `Main.cs:18047-18050`).
 pub fn trigger_lunar_apocalypse(
     world: &mut World,
     npcs: &mut Vec<Npc>,
     players: &[(bool, f32, f32, f32, f32)],
     rng: &mut UnifiedRandom,
     chat: &mut crate::chat::ChatMonitor,
+    server: Option<&crate::net::Server>,
 ) {
     let width = world.width;
     let span = width / 5;
+    // `WorldGen.cs:88232`: `int num2 = (int)Main.worldSurface;` — the
+    // captured surface the scan and the 30-failure fallback read.
+    let num2 = world.world_surface as i32;
+    // `NPC.NewNPC`'s 200-slot cap (`NPC.cs:81742-81807`): when
+    // `GetAvailableNPCSlot` finds no free/replaceable slot it returns `-1`
+    // and `NewNPC` returns `Main.maxNPCs` without creating the NPC.
+    let npc_cap = crate::npc_ai_style59::MAX_NPCS as usize;
     let shield_max = npcs::tower_shield_max(world);
     // `NPC.NewNPC`'s For-the-Worthy roll (`NPC.cs:81731-81741`):
     // `if (Main.getGoodWorld && Main.rand.Next(3) != 0)` draws once per
@@ -58,7 +66,7 @@ pub fn trigger_lunar_apocalypse(
     let get_good_world = world
         .seeds
         .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
-    // The draw-out (`:86630-86634`): `list[Main.rand.Next(list.Count)]`
+    // The draw-out (`:88226-88230`): `list[Main.rand.Next(list.Count)]`
     // per slot.
     let mut pool: Vec<NpcKind> = TOWER_ORDER.to_vec();
     let mut picked = [NpcKind::SolarTower; 4];
@@ -69,18 +77,18 @@ pub fn trigger_lunar_apocalypse(
     for (j, kind) in picked.iter().enumerate() {
         let center = span * (1 + j as i32);
         let mut spot: Option<(i32, i32)> = None;
-        // `Main.isThereAWorldSurface` (`Main.cs:2788`: `worldSurface > 50`)
+        // `Main.isThereAWorldSurface` (`Main.cs:2998`: `worldSurface > 50`)
         // and the remix+for-the-worthy pair (`:88240`).
         let no_surface = world.world_surface <= 50.0;
         let remix_worthy = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX)
             && world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
         for _attempt in 0..30 {
-            // `Main.rand.Next(-100, 101)` (`WorldGen.cs:86643`).
+            // `Main.rand.Next(-100, 101)` (`WorldGen.cs:88239`).
             let jitter = rng.next_range(-100, 101);
             // The C# passes the RAW `num3 + num4` (no clamp) and refuses an
             // out-of-bounds slot through `Collision.SolidTiles`' bounds test.
             let x = center + jitter;
-            // `:88240-88252` — the remix+FTW / no-surface arm: one y draw
+            // `:88240-88257` — the remix+FTW / no-surface arm: one y draw
             // (plus the `rockLayer` override draw when there is no surface)
             // and only the four `PlayerLOS` probes.
             if remix_worthy || no_surface {
@@ -106,8 +114,8 @@ pub fn trigger_lunar_apocalypse(
                 // `continue` in the C#: the surface scan is skipped.
                 continue;
             }
-            // `:86663`'s downward scan from the world surface.
-            let mut y = world.world_surface as i32;
+            // `:88259`'s downward scan from the world surface.
+            let mut y = num2;
             while y > 100 {
                 if tower_slot_clear(world, x, y, players) {
                     break;
@@ -119,11 +127,16 @@ pub fn trigger_lunar_apocalypse(
                 break;
             }
         }
-        let (tx, ty) = spot.unwrap_or((center, (world.world_surface as i32 - 40).max(2)));
+        // `WorldGen.cs:88279`: the fallback is the RAW `(num2 - 40)` — no
+        // lower clamp (a no-surface world with `worldSurface < 42` spawns
+        // at negative Y in the C#).
+        let (tx, ty) = spot.unwrap_or((center, num2 - 40));
         let (w, h) = kind.size();
-        let mut n = Npc::new(*kind, tx as f32 * TILE_PX - w * 0.5, ty as f32 * TILE_PX - h, 1, 0.0);
-        n.hp = n.max_hp;
-        npcs.push(n);
+        if npcs.len() < npc_cap {
+            let mut n = Npc::new(*kind, tx as f32 * TILE_PX - w * 0.5, ty as f32 * TILE_PX - h, 1, 0.0);
+            n.hp = n.max_hp;
+            npcs.push(n);
+        }
         // `NPC.cs:81731-81741` — the `NewNPC` For-the-Worthy variant roll, in
         // the C# order right after this tower's placement draws (`Npc::new`
         // and the push are draw-free). The non-zero substitution arm
@@ -132,7 +145,7 @@ pub fn trigger_lunar_apocalypse(
             let _ = rng.next_max(3);
         }
     }
-    // `:86686-86688`'s flag writes.
+    // `:88282-88284`'s flag writes.
     world.tower_active_solar = true;
     world.tower_active_vortex = true;
     world.tower_active_nebula = true;
@@ -142,13 +155,24 @@ pub fn trigger_lunar_apocalypse(
     world.tower_shield_vortex = shield_max;
     world.tower_shield_nebula = shield_max;
     world.tower_shield_stardust = shield_max;
-    // `WorldGen.cs:86690` — `MessageLunarApocalypse()` right after the flag
+    // `WorldGen.cs:88285` — `NetMessage.SendData(101)` right after the four
+    // shield strengths (and before `MessageLunarApocalypse`). SP has no
+    // server (`None`); the SP `SendData` is a no-op.
+    if let Some(server) = server {
+        server.broadcast(&crate::net::S2c::TowerShields(crate::net::TowerShields {
+            solar: shield_max.max(0) as u16,
+            vortex: shield_max.max(0) as u16,
+            nebula: shield_max.max(0) as u16,
+            stardust: shield_max.max(0) as u16,
+        }));
+    }
+    // `WorldGen.cs:88286` — `MessageLunarApocalypse()` right after the flag
     // writes (I9-8): the "Celestial creatures are invading!" line must not
     // wait for the first tower death.
     message_lunar_apocalypse(world, chat);
 }
 
-/// `WorldGen.MessageLunarApocalypse` (`WorldGen.cs:86778-86801`): the
+/// `WorldGen.MessageLunarApocalypse` (`WorldGen.cs:88374-88397`): the
 /// inactive-tower count picks the `Lang.misc[43 + num]` line in
 /// `ChatColors.BossOrEvent` (175, 75, 255) — 43 "Celestial creatures are
 /// invading!", 44 mind-numbing, 45 pain, 46 voices, 47 "The Moon Lord has
@@ -175,7 +199,7 @@ pub fn message_lunar_apocalypse(world: &World, chat: &mut crate::chat::ChatMonit
     );
 }
 
-/// `WorldGen.UpdateLunarApocalypse` (`WorldGen.cs:86693-86748`): clear the
+/// `WorldGen.UpdateLunarApocalypse` (`WorldGen.cs:88289-88344`): clear the
 /// `TowerActive*` flags for the towers that died, and when all four are
 /// down (and the boss isn't up) `StartImpendingDoom(3600)`.
 pub fn update_lunar_apocalypse(app: &mut App) {
@@ -184,16 +208,19 @@ pub fn update_lunar_apocalypse(app: &mut App) {
     }
     let mut alive = [false; 5];
     for n in app.npcs.iter() {
+        // `WorldGen.cs:88302`: `if (Main.npc[i].active)` — the port's pool
+        // holds only live NPCs (dead rows are dropped in the death pass), so
+        // `hp > 0` is the `active` proxy here.
         if n.hp <= 0 {
             continue;
         }
-        // `:86708-86725`'s per-type flags (517 solar / 422 vortex /
+        // `:88306-88308`'s per-type flags (517 solar / 422 vortex /
         // 507 nebula / 493 stardust). B-6d: the duplicate `NebulaTower`
         // arm left slot 2 (vortex) never set — the vortex flag cleared
         // on the first update after any tower death and the all-four
         // doom check could fire while the Vortex pillar still stood.
         // I9-11: ONLY the core (398) holds the doom flag; the head/hand/
-        // free eye do not (WorldGen.cs:86710-86712's single `case 398`).
+        // free eye do not (WorldGen.cs:88306-88308's single `case 398`).
         let slot = match n.kind {
             NpcKind::SolarTower => 1,
             NpcKind::VortexTower => 2,
@@ -204,36 +231,60 @@ pub fn update_lunar_apocalypse(app: &mut App) {
         };
         alive[slot] = true;
     }
-    // `:86728-86743`'s per-flag clears.
-    app.world.tower_active_solar = alive[1];
-    app.world.tower_active_vortex = alive[2];
-    app.world.tower_active_nebula = alive[3];
-    app.world.tower_active_stardust = alive[4];
-    if !alive[1] && !alive[2] && !alive[3] && !alive[4] && !alive[0] {
+    // `:88324-88339`'s per-flag clears: the C# only EVER clears these flags
+    // to `false` here (true is set solely by `TriggerLunarApocalypse`,
+    // `:88282`) — never re-raises one.
+    if !alive[1] {
+        app.world.tower_active_solar = false;
+    }
+    if !alive[2] {
+        app.world.tower_active_vortex = false;
+    }
+    if !alive[3] {
+        app.world.tower_active_nebula = false;
+    }
+    if !alive[4] {
+        app.world.tower_active_stardust = false;
+    }
+    // `:88340-88343` reads the stored flags (not the fresh alive[] booleans).
+    if !app.world.tower_active_solar
+        && !app.world.tower_active_vortex
+        && !app.world.tower_active_nebula
+        && !app.world.tower_active_stardust
+        && !alive[0]
+    {
         start_impending_doom(app, NATURAL_COUNTDOWN);
     }
 }
 
-/// `WorldGen.StartImpendingDoom` (`WorldGen.cs:86750-86761`): the apocalypse
+/// `WorldGen.StartImpendingDoom` (`WorldGen.cs:88346-88357`): the apocalypse
 /// ends and the countdown arms; `Lang.misc[52]` ("Impending doom
 /// approaches...") broadcasts in `ChatColors.World` (50, 255, 130).
 ///
-/// `WorldGen.GetRidOfCultists` (`WorldGen.cs:86763-86776`): once the
+/// `WorldGen.GetRidOfCultists` (`WorldGen.cs:88359-88372`): once the
 /// countdown arms, the ritual's 437/438/379 cultists are deactivated. The
 /// C#'s `active = false` is a silent removal — it fires no `checkDead`, so
 /// no death loot, kill credit or death cue — and the port's equivalent is
 /// the same-tick pool drop (not `hp = 0`, which enters the death pass).
-/// The StartImpendingDoom net packet 103 is unmodelled.
 pub fn start_impending_doom(app: &mut App, countdown: i32) {
     app.world.lunar_apocalypse_is_up = false;
     app.world.moon_lord_countdown = countdown;
     app.world.max_moon_lord_countdown = countdown;
+    // `WorldGen.cs:88351` — `NetMessage.SendData(103)` right after the two
+    // countdown statics and before the chat line; the host fans the pair to
+    // every connected client (the join bundle covers joiners).
+    if let crate::app::NetRole::Host(server) = &app.net {
+        server.broadcast(&crate::net::S2c::MoonlordCountdown(crate::net::MoonlordCountdown {
+            max: app.world.max_moon_lord_countdown,
+            countdown: app.world.moon_lord_countdown,
+        }));
+    }
     crate::chat::broadcast_death_text(
         &mut app.chat,
         &crate::lang::misc(52),
         crate::chat::COLOR_WORLD,
     );
-    // `:86770` — `active = false` for type 437/438/379 only. This must be
+    // `:88365` — `active = false` for type 437/438/379 only. This must be
     // the silent deactivate, not `hp = 0`: a zeroed `hp` is picked up by the
     // death pass (`npcs.rs`'s `hp <= 0` retain) and runs `spawn_no_cycle`,
     // kill credit, loot and the death cue + pitch draw — none of which the
@@ -249,17 +300,17 @@ pub fn start_impending_doom(app: &mut App, countdown: i32) {
     });
 }
 
-/// `Main.UpdateTime`'s Moon-Lord block (`Main.cs:64971-64994`): the
+/// `Main.UpdateTime`'s Moon-Lord block (`Main.cs:66808-66832`): the
 /// countdown ticks down and at zero spawns the boss on the player closest
 /// to `(maxTilesX / 2, worldSurface / 2) * 16` — the port's single player
 /// stands in for `Player.FindClosest`.
 pub fn update_moon_lord_countdown(app: &mut App) {
-    // S1-G-6: the MoonLordShake filter driver (`Main.cs:64975-64984`) runs
+    // S1-G-6: the MoonLordShake filter driver (`Main.cs:66812-66823`) runs
     // BEFORE the decrement, on the pre-decrement value, under `!Main.dedServ`
     // (the port is never a dedicated server). `intensity = clamp(sin((float)
     // countdown / 60f * 0.5f) * 2f, 0f, 1f) * (0.75f - 0.5f * ((float)
     // countdown / (float)max))` — the `Math.Sin` argument is float math and
-    // the sine runs in double, cast back (`:64977-64979`). `UseIntensity`
+    // the sine runs in double, cast back (`:66812-66813`). `UseIntensity`
     // persists while the filter is inactive; the activation gate follows the
     // countdown.
     if app.world.moon_lord_countdown > 0 {
@@ -280,7 +331,25 @@ pub fn update_moon_lord_countdown(app: &mut App) {
     if app.world.moon_lord_countdown > 0 {
         return;
     }
-    let (px, py) = app.player.as_ref().map(|p| p.center()).unwrap_or((
+    // c25303 — `Main.cs:66828` 's guard is `netMode != 1` (and
+    // `NPC.SpawnOnPlayer` repeats it, `NPC.cs:81453`): a client only
+    // decrements the counter — no local core, no For-the-Worthy draw and no
+    // `Announcement.HasAwoken`.
+    if app.is_client() {
+        return;
+    }
+    // c25305 — `Main.cs:66830` calls `Player.FindClosest(new Vector2(maxTilesX / 2,
+    // (float)worldSurface / 2f) * 16f, 0, 0)` (`Player.cs:4937-4962`): every
+    // active, non-dead slot (the local seat plus `remote_players`) competes on
+    // Manhattan distance to the world-centre target; the first active slot is
+    // the fallback when every active player is dead. No player at all keeps
+    // the world-centre stand-in.
+    let (px, py) = closest_player_center(
+        app,
+        (app.world.width / 2) as f32 * TILE_PX,
+        app.world.world_surface as f32 * 0.5 * TILE_PX,
+    )
+    .unwrap_or((
         app.world.width as f32 * TILE_PX * 0.5,
         app.world.world_surface as f32 * TILE_PX,
     ));
@@ -294,17 +363,33 @@ pub fn update_moon_lord_countdown(app: &mut App) {
     {
         return;
     }
+    // c25304/c25306/c25307 — `NPC.cs:81537`: `NewNPC(..., (int)player2.Center.X,
+    // (int)player2.Center.Y - 150, npcType)`; both centre axes truncate to int
+    // BEFORE the offsets, and `NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:81749`)
+    // places the top-left at `(X - w/2, Y - h)`.
     let (w, h) = NpcKind::MoonLordCore.size();
-    let mut core = Npc::new(NpcKind::MoonLordCore, px - w * 0.5, py - 150.0 - h, 1, 0.0);
+    let mut core = Npc::new(
+        NpcKind::MoonLordCore,
+        (px as i32) as f32 - w * 0.5,
+        ((py as i32) - 150) as f32 - h,
+        1,
+        0.0,
+    );
     core.hp = core.max_hp;
     // S1-D-3: `SpawnOnPlayer` → `NewNPC` leaves `ai[0] = 0`
-    // (`NPC.cs:80777`); the C#'s `localAI[3]` latch (`:41163-41168`) arms
+    // (`NPC.cs:81756`); the C#'s `localAI[3]` latch (`:41630-41635`) arms
     // `-1` on the FIRST AI tick — AFTER the roar's `Next(200)` draw
-    // (`:41159`, the gate excludes only -1/2, so the spawn tick draws).
+    // (`:41626`, the gate excludes only -1/2, so the spawn tick draws).
     // The port pre-armed `-1` + the latch, which skipped that draw and
     // desynced the stream from tick one. Both stay unset: the AI's own
     // latch arms the phase in the C#'s order.
-    app.npcs.push(core);
+    // `NPC.NewNPC`'s 200-slot cap (`NPC.cs:81742-81807`): `SpawnOnPlayer`
+    // still spends the countdown and announces `Announcement.HasAwoken`
+    // (`NPC.cs:81538`, outside the NewNPC call), but no core is created
+    // when the slot search fails.
+    if app.npcs.len() < crate::npc_ai_style59::MAX_NPCS as usize {
+        app.npcs.push(core);
+    }
     // `NPC.cs:81731-81741` — `NewNPC`'s For-the-Worthy variant roll. The
     // countdown spawn runs inside `Main.UpdateTime` under
     // `Main.SwapRandom("UpdateTime")` (`Main.cs:18075-18078`, `:66825-66832`),
@@ -317,10 +402,10 @@ pub fn update_moon_lord_countdown(app: &mut App) {
     {
         let _ = app.rngs.stream(crate::app::RngKey::UpdateTime).next_max(3);
     }
-    // `:80561` — the `NewNPC` case-398 arm broadcasts `Announcement.HasAwoken`
-    // over `Enemies.MoonLord` in `ChatColors.BossOrEvent` (this is separate
-    // from `SpawnBoss`'s switch, where 398 is silent). The boss must not
-    // appear silently.
+    // `NPC.cs:81538` — `SpawnOnPlayer`'s case-398 arm broadcasts
+    // `Announcement.HasAwoken` over `Enemies.MoonLord` in
+    // `ChatColors.BossOrEvent` (this is separate from `SpawnBoss`'s switch,
+    // where 398 is silent). The boss must not appear silently.
     let awoken = crate::lang::text_args(
         "Announcement.HasAwoken",
         &[crate::lang::text("Enemies.MoonLord")],
@@ -332,13 +417,58 @@ pub fn update_moon_lord_countdown(app: &mut App) {
     );
 }
 
-/// `NPC.AnyoneNearCultists` (`NPC.cs:80290-80313`): the 2500×1500
+/// `Player.FindClosest(Position, 0, 0)` (`Player.cs:4937-4962`) over the
+/// port's roster: the local seat (`app.player` in slot `app.local_id`) plus
+/// the synced peers (`app.remote_players`, keyed by slot), scanned in slot
+/// order. Manhattan distance of the player centre to `(tx, ty)`; the first
+/// active slot is the fallback when every active player is dead.
+fn closest_player_center(app: &App, tx: f32, ty: f32) -> Option<(f32, f32)> {
+    let mut first_active: Option<(f32, f32)> = None;
+    let mut best: Option<(f32, (f32, f32))> = None;
+    for slot in 0..255u32 {
+        let (px, py, dead) = if slot == app.local_id {
+            match app.player.as_ref() {
+                Some(p) => {
+                    let (cx, cy) = p.center();
+                    (cx, cy, p.dead)
+                }
+                None => continue,
+            }
+        } else {
+            match app.remote_players.get(&slot) {
+                Some(p) => (
+                    p.x + crate::player::WIDTH * 0.5,
+                    p.y + crate::player::HEIGHT * 0.5,
+                    p.dead,
+                ),
+                None => continue,
+            }
+        };
+        if first_active.is_none() {
+            first_active = Some((px, py));
+        }
+        if !dead {
+            let d = (px - tx).abs() + (py - ty).abs();
+            let closer = match best {
+                None => true,
+                Some((bd, _)) => d < bd,
+            };
+            if closer {
+                best = Some((d, (px, py)));
+            }
+        }
+    }
+    best.map(|(_, c)| c).or(first_active)
+}
+
+/// `NPC.AnyoneNearCultists` (`NPC.cs:81265-81288`): the 2500x1500
 /// player-rect test around the cultist — the port reads the
 /// `AncientCultist`'s live rect against every active player's
-/// (`Main.player[i]`, `:80300-80310`): the host slot plus the peers.
+/// (`Main.player[i]`, `:81275-81286`): the host slot plus the peers.
 pub fn anyone_near_cultists(app: &App) -> bool {
-    // `NPC.FindFirstNPC(437)` (`NPC.cs:80292`) — the **Cultist Tablet**, not
-    // the Lunatic Cultist boss (439).
+    // `NPC.FindFirstNPC(437)` (`NPC.cs:81267`) — the **Cultist Tablet**, not
+    // the Lunatic Cultist boss (439). The port has no `active` flag; a row in
+    // `app.npcs` with `hp > 0` is the live (active) tablet.
     let Some(c) = app
         .npcs
         .iter()
@@ -347,11 +477,18 @@ pub fn anyone_near_cultists(app: &App) -> bool {
         return false;
     };
     let (ccx, ccy) = c.center();
-    // `Utils.CenteredRectangle(Center, (2500, 1500))` (`:80297`) against the
-    // player's equally sized `r` re-centred on `player.Center` (`:80298-80306`):
-    // two 2500 × 1500 centred rects intersect iff the centres are within
-    // 2500 × 1500 — the full extents, not the 1250 × 750 half-extents.
-    let near = |px: f32, py: f32| (px - ccx).abs() < 2500.0 && (py - ccy).abs() < 1500.0;
+    // `NPC.cs:81272-81281` — `Utils.CenteredRectangle(Center, (2500, 1500))`
+    // = `Rectangle((int)(ccx - 1250), (int)(ccy - 750), 2500, 1500)`
+    // (`Utils.cs:961-964`), the player's rect at `((int)px - 1250,
+    // (int)py - 750, 2500, 1500)`, then XNA `Rectangle.Intersects`'s strict
+    // integer edge overlap: both origins truncate to int first.
+    let rx = (ccx - 1250.0) as i32;
+    let ry = (ccy - 750.0) as i32;
+    let near = |px: f32, py: f32| {
+        let x = px as i32 - 1250;
+        let y = py as i32 - 750;
+        x < rx + 2500 && rx < x + 2500 && y < ry + 1500 && ry < y + 1500
+    };
     let host_near = app
         .player
         .as_ref()
@@ -365,7 +502,7 @@ pub fn anyone_near_cultists(app: &App) -> bool {
         })
 }
 
-/// `WorldGen.cs:86663-86665`'s slot test: the tower's 20-tile vertical and
+/// `WorldGen.cs:88259-88261`'s slot test: the tower's 20-tile vertical and
 /// 10-tile horizontal clearance (`!Collision.SolidTiles(x-10, x+10, y-20,
 /// y+15)`) plus the four `PlayerLOS` probes at `(x-10, y)`, `(x+10, y)`,
 /// `(x-10, y-20)` and `(x+10, y-20)` (I9-10). `PlayerLOS` is a
@@ -377,13 +514,13 @@ fn tower_slot_clear(
     ty: i32,
     players: &[(bool, f32, f32, f32, f32)],
 ) -> bool {
-    // `WorldGen.cs:86665` — `!Collision.SolidTiles(x-10, x+10, y-20, y+15)`,
-    // the faithful twin of `Collision.cs:3455-3485`: the OOB refusal, the
+    // `WorldGen.cs:88261` — `!Collision.SolidTiles(x-10, x+10, y-20, y+15)`,
+    // the faithful twin of `Collision.cs:3468-3501`: the OOB refusal, the
     // `!inActive()` and the `!tileSolidTop[type]` exclusions included.
     if tr_core::tree::solid_tiles(world, tx - 10, tx + 10, ty - 20, ty + 15) {
         return false;
     }
-    // `:86665`'s four `PlayerLOS` refusals.
+    // `:88261`'s four `PlayerLOS` refusals.
     !tr_core::tree::player_los(tx - 10, ty, players)
         && !tr_core::tree::player_los(tx + 10, ty, players)
         && !tr_core::tree::player_los(tx - 10, ty - 20, players)

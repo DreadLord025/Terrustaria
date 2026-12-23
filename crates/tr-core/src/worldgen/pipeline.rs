@@ -3253,8 +3253,10 @@ fn error_world_chest_swap_immune(slot: Option<&crate::save::ChestItem>) -> bool 
 ///   equal-`Item.rare` gate needs the item rarity table, which lives in
 ///   tr-app's itemdata (not tr-core) — all draws run, the swap is skipped on
 ///   such worlds until a cross-file rarity accessor exists.
-/// - `:1529-1545`: the town-NPC → Old-Man swap walks `Main.npc`, which is
-///   empty during generation (the port has no live NPC pool here) — no-op.
+///
+/// `:1533-1545`: the town-NPC → Old-Man (37) swap runs over the gen-time
+/// starter ledger (`World.gen_npcs`, filled by `SpawnStarterNPCs` before
+/// FinalCleanup).
 fn do_error_world_finish(
     world: &mut World,
     rng: &mut Rng,
@@ -3524,16 +3526,42 @@ fn do_error_world_finish(
     {
         return;
     }
-    // `:1533-1545`: the town-NPC → Old-Man swap walks `Main.npc`, which is
-    // empty at generation time; the port has no live NPC pool here — no-op.
+    // `:1533-1545`: every active town NPC that is not already the Old Man (37)
+    // is replaced by an Old Man spawned at the spawn tile; the new NPC takes
+    // the old entry's position, homes at `Main.spawnTileX/Y`, faces right and
+    // is homeless. The starter town NPCs live in `World.gen_npcs` here
+    // (`SpawnStarterNPCs` runs before FinalCleanup). Type 37 draws no name
+    // (`getNewNPCName(37)` -> `""`, `OldMan` LegacyNPCProfile -> `""`); only
+    // `NPC.NewNPC`'s For-the-Worthy `Main.rand.Next(3)` (`NPC.cs:81731`) draws.
+    let good_world = opts
+        .flags
+        .contains(crate::seeds::SeedFlags::FOR_THE_WORTHY);
+    let (spawn_x, spawn_y) = (world.spawn_x, world.spawn_y);
+    for npc in world.gen_npcs.iter_mut() {
+        if npc.kind == 37 {
+            continue;
+        }
+        if good_world {
+            let _ = rng.range(0, 3);
+        }
+        npc.kind = 37;
+        npc.home_x = spawn_x;
+        npc.home_y = spawn_y;
+        npc.direction = 1;
+        npc.given_name_key = "";
+        npc.variation = -1;
+        npc.name_roll = 0;
+    }
 }
 
-/// `WorldGen.cs:22473-22483`: the final whole-world `Liquid.LiquidCheck`
-/// merge sweep. Shared by `step_seed_finish` (the C# slot, after
-/// `ShimmerCleanUp`) and the `cleanup::tests` ordering witness.
-pub(crate) fn liquid_merge_sweep(world: &mut World, fc_rng: &mut super::Rng, generating: bool) {
+/// `WorldGen.cs:22671-22681`: the final whole-world `Liquid.LiquidCheck`
+/// merge sweep (`createMergeTilesDuringGen: true`). Shared by `step_seed_finish`
+/// (the C# slot, after `ShimmerCleanUp`) and the `cleanup::tests` ordering
+/// witness. `remix` carries `SeedFlags::REMIX`: `set_generating` always arms the
+/// generation flags and uses the argument as `remix_world_gen`.
+pub(crate) fn liquid_merge_sweep(world: &mut World, fc_rng: &mut super::Rng, remix: bool) {
     let mut sys = crate::liquid::LiquidSystem::new(world);
-    sys.set_generating(generating);
+    sys.set_generating(remix);
     for y in 0..world.height {
         for x in 0..world.width {
             let t = world.tile(x, y).copied().unwrap_or_default();
@@ -3551,9 +3579,9 @@ pub(crate) fn liquid_merge_sweep(world: &mut World, fc_rng: &mut super::Rng, gen
     }
 }
 
-/// The vanilla Grass slot (`WorldGen.cs:12423`): `DoDigExtraHoles` (`:12427`),
-/// `DoRoundLandMasses` (`:12431`) and the unconditional `0.002·W·H` scatter
-/// (`:12435-12461`) — `micro_grass`'s port.
+/// The vanilla Grass slot (`WorldGen.cs:12465`): `DoDigExtraHoles` (`:12471`),
+/// `DoRoundLandMasses` (`:12475`) and the unconditional `0.002·W·H` scatter
+/// (`:12477-12503`) — `micro_grass`'s port.
 fn step_micro_grass(
     world: &mut World,
     gv: &mut GenVars,
@@ -3595,7 +3623,7 @@ fn step_terrain_height_map(
     ));
 }
 
-/// `DunesAndPyramidLocations` (`WorldGen.cs:11517-11579`): the dune carver and
+/// `DunesAndPyramidLocations` (`WorldGen.cs:11551-11613`): the dune carver and
 /// the pyramid-slot anchors. The `Count`/`ChanceOfPyramid` options come from
 /// the pass's config section (`Configuration.json`'s `Passes.Dunes`); the
 /// jungle/centre/snow veto bands are the `GenVars` anchors.
@@ -3608,7 +3636,7 @@ fn step_dunes(
     pass_config: &ConfigSection,
 ) {
     // W4-f24 B6: the dual-dungeon setup the C# runs at the head of the
-    // Dunes pass (`WorldGen.cs:11519-11525`): dungeon 0's
+    // Dunes pass (`WorldGen.cs:11553-11559`): dungeon 0's
     // SetupDungeonGenVarVariables, then — under dualDungeons — dungeon 1's.
     // The port rolls both colours + bounds + style quads here (the producer
     // chain, B5) and publishes them for the gated snake step. A classic
@@ -3652,7 +3680,7 @@ fn step_dunes(
             surface_is_in_space,
         ));
     }
-    // `WorldGen.cs:11526`: `!Skyblock.denyAllGeneration &&
+    // `WorldGen.cs:11560`: `!Skyblock.denyAllGeneration &&
     // !SecretSeed.noSurface.Enabled` gates the `Count` roll and the dune walk
     // (the dual-dungeon setup above runs before the gate).
     if opts.flags.contains(crate::seeds::SeedFlags::SKYBLOCK)
@@ -3668,7 +3696,7 @@ fn step_dunes(
     let mut chance = pass_config
         .get_f64("ChanceOfPyramid")
         .unwrap_or(0.8);
-    // `WorldGen.cs:11530-11534`: drunk worlds and surface-is-desert worlds
+    // `WorldGen.cs:11565-11568`: drunk worlds and surface-is-desert worlds
     // force a pyramid on every dune slot.
     if opts.flags.contains(crate::seeds::SeedFlags::DRUNK)
         || opts
@@ -3686,7 +3714,7 @@ fn step_dunes(
         &mut rng,
     );
     // `GenVars.PyrX/PyrY/numPyr` (`GenVars.cs:156-160`): the anchors the
-    // Pyramids step consumes (the append is the C#'s `:11570-11572`).
+    // Pyramids step consumes (the append is the C#'s `:11604-11606`).
     for (x, y) in anchors {
         gv.pyr_x.push(x);
         gv.pyr_y.push(y);
@@ -3694,7 +3722,7 @@ fn step_dunes(
     }
 }
 
-/// `Full Desert` (`WorldGen.cs:12500-12543`): one underground desert opposite
+/// `Full Desert` (`WorldGen.cs:12543-12591`): one underground desert opposite
 /// the dungeon (`GenVars.CurrentDungeonGenVars.dungeonSide` — the port's
 /// dungeon sits on the side of `spans().dungeon_x`).
 fn step_full_desert(
@@ -3710,7 +3738,7 @@ fn step_full_desert(
     } else {
         -1
     };
-    // `CreateBiome<DesertBiome>()` (`WorldGen.cs:12511`,
+    // `CreateBiome<DesertBiome>()` (`WorldGen.cs:12556`,
     // `WorldGenConfiguration.cs:27-34`): the embedded JSON's
     // `Biomes.DesertBiome.ChanceOfEntrance` = 0.5 populates the field
     // (the C# 0.3333 default only applies when the entry is absent).
@@ -3806,7 +3834,7 @@ fn step_gravitating_sand(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    // `WorldGen.cs:15138`: `!Skyblock.denyAllGeneration &&
+    // `WorldGen.cs:15209-15238` (`:15211` gate): `!Skyblock.denyAllGeneration &&
     // !SecretSeed.roundLandmasses.Enabled`.
     if skyblock_deny_all_generation(opts)
         || opts
@@ -3834,114 +3862,90 @@ fn step_terrain_fill(
         .as_ref()
         .expect("the terrain height-map step did not run");
     let mut layers = terrain::fill_terrain(world, width, height, noise, map);
-    // `TerrainPass.cs:206-213` (a01-s17-2): the noSurface seed overwrites
-    // `Main.worldSurface` with 25.0; `fill_terrain` already snaps
-    // `Main.rockLayer` off that value, and the seed fold below re-snaps it off
-    // the seeded `num8` before the water/lava draws (`:214-215`).
     let no_surface = opts
         .micro_flags
         .contains(crate::seeds::MicroSeedFlags::NO_SURFACE);
-    if no_surface {
-        layers.world_surface = 25.0;
-    }
-    // `GenVars.worldSurface = num3` (`TerrainPass.cs:232`): the FINAL running
-    // column value at the end of the height walk. The port's compact model
-    // stores the same per-column row in `map.heights`; the last column is the
-    // running value the C# publishes. Under `noSurface` the C# pins `num3 =
-    // 25.0` (`:79-84`) and skips every later surface offset (`:113-116`,
-    // `:132-148`), so `GenVars.worldSurface` is 25.0 (c3340). (Distinct from
-    // `Main.worldSurface` = `max + 25`, which stays `layers.world_surface`.)
-    let world_surface_running = if no_surface {
-        25.0
-    } else {
-        map.heights.last().copied().unwrap_or(0) as f64
-    };
-    // `TerrainPass`'s water/lava lines (`TerrainPass.cs:214-215`):
-    // `num13 = (int)(rockLayer + maxTilesY) / 2 + Next(-100, 20)` →
-    // `GenVars.waterLine`, `lavaLine = num13 + Next(50, 80)`.
-    // a01-s01-5: they are NOT the pass's first draws — the `num3`/`num4` head
-    // pair (`:63`/`:65`) and the whole per-column feature walk (`:88-205`)
-    // draw first on the same `Main.rand`. The compact height map
-    // (`terrain.rs::surface_height_map`) builds the surface without drawing,
-    // so the walk's draw schedule is replayed here to land the pair at the
-    // vanilla stream position.
-    let (water_line, mut lava_line) = {
+    // `TerrainPass.cs:62-239`: draw the Terrain pass stream exactly — the
+    // `:62-84` head draws (`num3`/`num4` seeds, the remix and noSurface
+    // re-rolls) and the full per-column `num3`/`num4` walk (`:88-205`,
+    // including the clamp-triggered `num2 = 0` resets) — and publish the
+    // walked anchors (`:206-239`) instead of the compact model's
+    // `max(0.43 H, world_surface + 65)` / noise stand-ins.
+    let (walk, main_world_surface, main_rock_layer, water_line, mut lava_line) = {
         let mut trng = streams.pass_rng();
-        // `TerrainPass.cs:62-84`: the head draws (`num3 *= Next(90,110) *
-        // 0.005`, `num4 = num3 + H*0.2; num4 *= Next(90,110) * 0.01`), the
-        // remix re-roll and the noSurface re-roll. Keep the values: the C#
-        // seeds the layer quartet (`num5..num8`) with these pre-override
-        // `num3`/`num4` (`:75-78`) before the noSurface override (`:79-84`).
-        let num3_roll = trng.range(90, 110);
-        let num4_roll = trng.range(90, 110);
-        let num3_seed = height as f64 * 0.3 * num3_roll as f64 * 0.005;
-        let mut num4_seed = (num3_seed + height as f64 * 0.2) * num4_roll as f64 * 0.01;
-        if opts.flags.contains(crate::seeds::SeedFlags::REMIX) {
-            let roll = trng.range(95, 106);
-            let base = if width > 2500 {
-                height as f64 * 0.6
-            } else {
-                height as f64 * 0.5
-            };
-            num4_seed = base * roll as f64 * 0.01;
-        }
-        if no_surface {
-            let _ = trng.range(90, 110);
-        }
-        // `TerrainPass.cs:87-205`: the per-column walk, seeded with
-        // `num2 = GenVars.leftBeachEnd + FlatBeachPadding`.
         let flat_padding = pass_config.get_f64("FlatBeachPadding").unwrap_or(0.0) as i32;
-        replay_terrain_walk(
+        let walk = replay_terrain_walk(
             &mut trng,
             width,
+            height,
             gv.left_beach_end,
             gv.right_beach_start,
             flat_padding,
             opts,
         );
-        // `TerrainPass.cs:75-94,220-237`: fold the pre-override `num3`/`num4`
-        // seeds into the compact quartet (classic `surface_low` and noSurface
-        // `surface_high`/`rock_low` otherwise lose the head seeds), apply the
-        // ≥20 recentering of `num6`/`num7`, and snap `Main.rockLayer` from
-        // `num8` with the C# integer sequence.
-        let num5 = layers.surface_low.min(num3_seed);
-        let mut num6 = layers.surface_high.max(num3_seed);
-        let mut num7 = layers.rock_low.min(num4_seed);
-        let num8 = layers.rock_high.max(num4_seed);
-        if num7 < num6 + 20.0 {
-            let mid = (num7 + num6) / 2.0;
-            let mut span = (num7 - num6).abs();
-            if span < 20.0 {
-                span = 20.0;
-            }
-            num7 = mid + span / 2.0;
-            num6 = mid - span / 2.0;
-        }
-        layers.surface_low = num5;
-        layers.surface_high = num6;
-        layers.rock_low = num7;
-        layers.rock_high = num8;
-        let num12 = (((num8 - layers.world_surface) / 6.0) as i32 as f64) * 6.0;
-        layers.rock_layer = (layers.world_surface + num12) as i32 as f64;
-        let water_line = ((layers.rock_layer + height as f64) as i32) / 2 + trng.range(-100, 20);
+        // `TerrainPass.cs:206-213`: `Main.worldSurface = (int)(num6 + 25.0)`
+        // (25.0 under noSurface); `Main.rockLayer = num8` then re-snapped to
+        // the integer `/6` grid off `Main.worldSurface`.
+        let main_world_surface = if no_surface {
+            25.0
+        } else {
+            ((walk.num6 + 25.0) as i32) as f64
+        };
+        let num12 = ((walk.num8 - main_world_surface) / 6.0) as i32 as f64 * 6.0;
+        let main_rock_layer = (main_world_surface + num12) as i32 as f64;
+        // `TerrainPass.cs:214-215`: the water/lava pair (drawn after the walk).
+        let water_line =
+            ((main_rock_layer + height as f64) as i32) / 2 + trng.range(-100, 20);
         let lava_line = water_line + trng.range(50, 80);
-        (water_line, lava_line)
+        (
+            walk,
+            main_world_surface,
+            main_rock_layer,
+            water_line,
+            lava_line,
+        )
     };
     // `TerrainPass.cs:213-216` (A1-5): the remix override — `lavaLine =
     // (int)(Main.worldSurface * 4.0 + num4) / 5`. Both `Next` draws above
     // still run (so the FinalCleanup stream advances identically on every
-    // seed). `GenVars.rockLayer = num4` (`:232`) is the RAW running rock line
-    // BEFORE the /6 snap, so the override reads `world.rock_raw` (published by
-    // `terrain::fill_terrain`), not the snapped `Main.rockLayer`
-    // (`layers.rock_layer`).
+    // seed). `GenVars.rockLayer = num4` (`:232`) is the RAW final running rock
+    // line BEFORE the /6 snap, so the override reads `walk.num4` (published
+    // as `world.rock_raw` below), not the snapped `Main.rockLayer`.
     if opts.flags.contains(crate::seeds::SeedFlags::REMIX) {
-        lava_line = ((layers.world_surface * 4.0 + world.rock_raw) as i32) / 5;
+        lava_line = ((main_world_surface * 4.0 + walk.num4) as i32) / 5;
     }
     gv.water_line = water_line;
     gv.lava_line = lava_line;
     // The chest-stocking seam reads it off the World (the `ChestSiteEvent`
     // `lava_line` field, W4-c33) - publish the drawn value beside the tiers.
     world.lava_line = lava_line;
+    // `TerrainPass.cs:220-231`: the ≥ 20 spread guard on the published
+    // `num6`/`num7` quartet.
+    let surface_low = walk.num5;
+    let mut surface_high = walk.num6;
+    let mut rock_low = walk.num7;
+    let num14 = 20.0;
+    if rock_low < surface_high + num14 {
+        let num15 = (rock_low + surface_high) / 2.0;
+        let mut num16 = (rock_low - surface_high).abs();
+        if num16 < num14 {
+            num16 = num14;
+        }
+        rock_low = num15 + num16 / 2.0;
+        surface_high = num15 - num16 / 2.0;
+    }
+    // `TerrainPass.cs:206-239`: publish the walked anchors — the matched
+    // `Main.worldSurface`/`Main.rockLayer` pair, the `GenVars` quartet
+    // (`num5`/`num6` surface, `num7`/`num8` rock), the raw
+    // `GenVars.rockLayer = num4` and `GenVars.worldSurface = num3` (the final
+    // running column value).
+    layers.world_surface = main_world_surface;
+    layers.rock_layer = main_rock_layer;
+    layers.surface_low = surface_low;
+    layers.surface_high = surface_high;
+    layers.rock_low = rock_low;
+    layers.rock_high = walk.num8;
+    world.rock_raw = walk.num4;
     // `TerrainPass` publishes `Main.worldSurface`/`Main.rockLayer` at the
     // end of the terrain step (`TerrainPass.cs`), and EVERY later pass reads
     // them (the floating-island column scan, the campsite bands, the honey
@@ -3949,47 +3953,114 @@ fn step_terrain_fill(
     // on `World::new`'s `height/4` placeholder — publish them here.
     world.world_surface = layers.world_surface;
     world.rock_layer = layers.rock_layer;
-    // `TerrainPass.cs:206-213`: `Main.worldSurface = (int)(num6 + 25)` and the
-    // noSurface seed overwrites it with 25.0, then re-snaps `Main.rockLayer`
-    // off that value — both already applied to `layers` above (a01-s17-2), so
-    // the published pair (world + `GenVars.layers`) is the overridden one.
-    // `TerrainPass.cs:233`: `GenVars.worldSurfaceHigh = num6 + 25` is published
-    // with the rest of the layer anchors. The dual-dungeon underground entrance
-    // arm reads it (`DungeonCrawler.cs:324`) in the later Dungeon pass — the
-    // resumable runner used to publish it in `GenerationRunner::new`, before
-    // this step had produced `layers` at all.
+    // `TerrainPass.cs:236`: `GenVars.worldSurfaceHigh = num6` (no `+ 25`) is
+    // published with the rest of the layer anchors. The dual-dungeon
+    // underground entrance arm reads it (`DungeonCrawler.cs:324`) in the later
+    // Dungeon pass — the resumable runner used to publish it in
+    // `GenerationRunner::new`, before this step had produced `layers` at all.
     world.surface_high = layers.surface_high;
-    gv.world_surface_running = world_surface_running;
+    // `GenVars.worldSurface = num3` (`TerrainPass.cs:235`): the FINAL running
+    // column value of the walk (25.0 under noSurface).
+    gv.world_surface_running = walk.num3;
     gv.layers = Some(layers);
 }
 
-/// `TerrainPass.cs:88-205`: replays the RNG schedule of the vanilla
-/// per-column terrain-feature walk (a01-s01-5). The port's compact height map
-/// (`terrain.rs::surface_height_map`) builds the same surface without drawing,
-/// so the only purpose here is to advance the pass stream exactly as vanilla
-/// does before the water/lava pair (`:214-215`). The walk's draw count depends
-/// only on the width, the beach anchors, the `FlatBeachPadding` inset and the
-/// flags — the height deltas are values, not draws — so the replay is exact.
+/// `TerrainPass.cs:62-205`: the walked state of the vanilla Terrain column
+/// walk — the per-column surface row `num3` (truncated like `FillColumn`'s
+/// `(int)worldSurface`) and rock line `num4`, the running min/max quartet
+/// `num5`/`num6` (surface) and `num7`/`num8` (rock), and the final running
+/// `num3`/`num4` the pass publishes (`:232-237`).
+pub(crate) struct TerrainWalk {
+    /// Per-column surface row `(int)num3` (`FillColumn(x, num3, num4)`).
+    #[allow(dead_code)]
+    pub(crate) surface: Vec<i32>,
+    /// Per-column rock line `num4` (`FillColumn`'s dirt/stone boundary).
+    #[allow(dead_code)]
+    pub(crate) rock: Vec<f64>,
+    /// Final running `num3` (`GenVars.worldSurface`, `:235`).
+    pub(crate) num3: f64,
+    /// Final running `num4` (`GenVars.rockLayer`, `:232`).
+    pub(crate) num4: f64,
+    pub(crate) num5: f64,
+    pub(crate) num6: f64,
+    pub(crate) num7: f64,
+    pub(crate) num8: f64,
+}
+
+/// `TerrainPass.cs:62-205`: replays the vanilla column walk — the `:63`/`:65`
+/// head draws, the file's remix/noSurface re-rolls, the `:113-115`
+/// `GenerateWorldSurfaceOffset` state machine and the `:132-148` surface
+/// clamps that reset `num2 = 0` (forcing a fresh feature/countdown roll on
+/// the next column, `:95-103`) — and returns the walked `num3`/`num4` lines
+/// and running quartet. Returns the `TerrainWalk` so step_terrain_fill can
+/// publish the C# anchors (`:206-239`) instead of compact-model stand-ins.
 fn replay_terrain_walk(
     rng: &mut Rng,
     width: i32,
+    height: i32,
     left_beach_end: i32,
     right_beach_start: i32,
     flat_padding: i32,
     opts: &GenOptions,
-) {
+) -> TerrainWalk {
     use crate::seeds::{MicroSeedFlags as M, SeedFlags as SF};
     let no_surface = opts.micro_flags.contains(M::NO_SURFACE);
     let surface_is_in_space = opts.micro_flags.contains(M::SURFACE_IS_IN_SPACE);
-    let chaotic = opts.flags.contains(SF::DRUNK)
-        || opts.flags.contains(SF::FOR_THE_WORTHY)
-        || opts.flags.contains(SF::REMIX);
+    let remix = opts.flags.contains(SF::REMIX);
+    let drunk = opts.flags.contains(SF::DRUNK);
+    let chaotic = drunk || opts.flags.contains(SF::FOR_THE_WORTHY) || remix;
     let w = width as f64;
+    let h = height as f64;
+    // `:62-65`: the head pair (`num3 *= Next(90,110) * 0.005`,
+    // `num4 = (num3 + 0.2 H) * Next(90,110) * 0.01`).
+    let mut num3 = h * 0.3 * rng.range(90, 110) as f64 * 0.005;
+    let mut num4 = (num3 + h * 0.2) * rng.range(90, 110) as f64 * 0.01;
+    // `:66-74`: the remix re-roll (`num4 = 0.5/0.6 H * Next(95,106) * 0.01`).
+    if remix {
+        num4 = h * if width > 2500 { 0.6 } else { 0.5 };
+        num4 *= rng.range(95, 106) as f64 * 0.01;
+    }
+    // `:75-78`: the running quartet seeds BEFORE the noSurface override.
+    let mut num5 = num3;
+    let mut num6 = num3;
+    let mut num7 = num4;
+    let mut num8 = num4;
+    // `:79-84`: the noSurface override (`num3 = 25.0`,
+    // `num4 = 0.4 H * Next(90,110) * 0.01`).
+    if no_surface {
+        num3 = 25.0;
+        num4 = h * 0.4 * rng.range(90, 110) as f64 * 0.01;
+    }
+    // `:85` — `num9 = maxTilesY * 0.23`.
+    let num9 = h * 0.23;
+    // `:117-131` — the `[num10 H, num11 H]` clamp band, computed per column in
+    // C# but constant for the whole walk.
+    let mut num10 = 0.17f64;
+    let mut num11 = 0.26f64;
+    if surface_is_in_space {
+        num11 = 0.2199999988079071;
+    } else if drunk {
+        num10 = 0.15;
+        num11 = 0.28;
+    }
+    if width <= 4200 {
+        // `GetWorldSize() == 0` (`:128-131`).
+        num10 += 0.02;
+    }
+    let band_lo = h * num10;
+    let band_hi = h * num11;
     // `TerrainFeatureType`: Plateau 0, Hill 1, Dale 2, Mountain 3, Valley 4.
     let mut feature = 0u8;
     // `:87`: `num2 = GenVars.leftBeachEnd + num`.
     let mut countdown = left_beach_end + flat_padding;
+    let mut surface = Vec::with_capacity(width.max(0) as usize);
+    let mut rock = Vec::with_capacity(width.max(0) as usize);
     for i in 0..width {
+        // `:91-94`: the running min/max, sampled BEFORE this column's walk.
+        num5 = num5.min(num3);
+        num6 = num6.max(num3);
+        num7 = num7.min(num4);
+        num8 = num8.max(num4);
         if countdown <= 0 {
             // `:97-102`.
             feature = rng.range(0, 5) as u8;
@@ -4010,16 +4081,55 @@ fn replay_terrain_walk(
         if !no_surface {
             // `if (!noSurface) num3 += GenerateWorldSurfaceOffset(...)`
             // (`:113-116`, the helper at `:293-401`).
-            if chaotic && rng.range(0, 2) == 0 {
-                chaotic_surface_offset(rng, feature);
+            num3 += if chaotic && rng.range(0, 2) == 0 {
+                chaotic_surface_offset(rng, feature)
             } else {
-                plain_surface_offset(rng, feature);
+                plain_surface_offset(rng, feature)
+            };
+            // `:132-148`: beach-band clamp (`Utils.Clamp(num3, num10*H, num9)`)
+            // or the interior-band clamp that also resets `num2 = 0`, forcing a
+            // fresh feature roll on the next column (`:95-102`).
+            if i < left_beach_end + flat_padding || i > right_beach_start - flat_padding {
+                num3 = num3.clamp(band_lo, num9);
+            } else if num3 < band_lo {
+                num3 = band_lo;
+                countdown = 0;
+            } else if num3 > band_hi {
+                num3 = band_hi;
+                countdown = 0;
             }
         }
         // `:149-152`: `while (Next(0, 3) == 0) num4 += Next(-2, 3);`.
         while rng.range(0, 3) == 0 {
-            let _ = rng.range(-2, 3);
+            num4 += rng.range(-2, 3) as f64;
         }
+        // `:153-188`: the per-flag `num4` limits (values, no draws).
+        if no_surface {
+            if num4 < num3 + h * 0.35 {
+                num4 += 1.0;
+            }
+            if num4 > num3 + h * 0.45 {
+                num4 -= 1.0;
+            }
+        } else if remix {
+            if width > 2500 {
+                if num4 > h * 0.7 {
+                    num4 -= 1.0;
+                }
+            } else if num4 > h * 0.6 {
+                num4 -= 1.0;
+            }
+        } else {
+            if num4 < num3 + h * 0.06 {
+                num4 += 1.0;
+            }
+            if num4 > num3 + h * 0.35 {
+                num4 -= 1.0;
+            }
+        }
+        // `:195`: `FillColumn(i, num3, num4)`.
+        surface.push(num3 as i32);
+        rock.push(num4);
         // `:190-194`: `if (surfaceIsInSpace && !noSurface) { FillColumn(i,
         // num3 - H*0.08, num4); continue; }` — the space column `continue`s
         // BEFORE the right-beach retarget below, so neither the Plateau
@@ -4027,57 +4137,113 @@ fn replay_terrain_walk(
         // (c3341).
         if !(surface_is_in_space && !no_surface) && i == right_beach_start - flat_padding {
             // `:196-204`: retarget to Plateau; `num2 = maxTilesX - i`.
+            // (`RetargetSurfaceHistory` only rewrites the history copy.)
             feature = 0;
             countdown = width - i;
         }
     }
+    TerrainWalk {
+        surface,
+        rock,
+        num3,
+        num4,
+        num5,
+        num6,
+        num7,
+        num8,
+    }
 }
 
-/// `GenerateWorldSurfaceOffset`'s chaotic arm (`TerrainPass.cs:296-347`) —
-/// only the draws matter here, not the accumulated height delta.
-fn chaotic_surface_offset(rng: &mut Rng, feature: u8) {
+/// `GenerateWorldSurfaceOffset`'s chaotic arm (`TerrainPass.cs:296-347`): the
+/// draws and the accumulated height delta (the clamp in
+/// [`replay_terrain_walk`] reads it).
+fn chaotic_surface_offset(rng: &mut Rng, feature: u8) -> f64 {
+    let mut num = 0.0f64;
     match feature {
         0 => {
             while rng.range(0, 6) == 0 {
-                let _ = rng.range(-1, 2);
+                num += rng.range(-1, 2) as f64;
             }
         }
-        1 | 2 => {
-            while rng.range(0, 3) == 0 {}
-            while rng.range(0, 10) == 0 {}
+        1 => {
+            while rng.range(0, 3) == 0 {
+                num -= 1.0;
+            }
+            while rng.range(0, 10) == 0 {
+                num += 1.0;
+            }
+        }
+        2 => {
+            while rng.range(0, 3) == 0 {
+                num += 1.0;
+            }
+            while rng.range(0, 10) == 0 {
+                num -= 1.0;
+            }
         }
         3 => {
-            while rng.range(0, 3) != 0 {}
-            while rng.range(0, 6) == 0 {}
+            while rng.range(0, 3) != 0 {
+                num -= 1.0;
+            }
+            while rng.range(0, 6) == 0 {
+                num += 1.0;
+            }
         }
         _ => {
-            while rng.range(0, 3) != 0 {}
-            while rng.range(0, 5) == 0 {}
+            while rng.range(0, 3) != 0 {
+                num += 1.0;
+            }
+            while rng.range(0, 5) == 0 {
+                num -= 1.0;
+            }
         }
     }
+    num
 }
 
 /// `GenerateWorldSurfaceOffset`'s plain arm (`TerrainPass.cs:348-399`).
-fn plain_surface_offset(rng: &mut Rng, feature: u8) {
+fn plain_surface_offset(rng: &mut Rng, feature: u8) -> f64 {
+    let mut num = 0.0f64;
     match feature {
         0 => {
             while rng.range(0, 7) == 0 {
-                let _ = rng.range(-1, 2);
+                num += rng.range(-1, 2) as f64;
             }
         }
-        1 | 2 => {
-            while rng.range(0, 4) == 0 {}
-            while rng.range(0, 10) == 0 {}
+        1 => {
+            while rng.range(0, 4) == 0 {
+                num -= 1.0;
+            }
+            while rng.range(0, 10) == 0 {
+                num += 1.0;
+            }
+        }
+        2 => {
+            while rng.range(0, 4) == 0 {
+                num += 1.0;
+            }
+            while rng.range(0, 10) == 0 {
+                num -= 1.0;
+            }
         }
         3 => {
-            while rng.range(0, 2) == 0 {}
-            while rng.range(0, 6) == 0 {}
+            while rng.range(0, 2) == 0 {
+                num -= 1.0;
+            }
+            while rng.range(0, 6) == 0 {
+                num += 1.0;
+            }
         }
         _ => {
-            while rng.range(0, 2) == 0 {}
-            while rng.range(0, 5) == 0 {}
+            while rng.range(0, 2) == 0 {
+                num += 1.0;
+            }
+            while rng.range(0, 5) == 0 {
+                num -= 1.0;
+            }
         }
     }
+    num
 }
 
 fn step_plan_biome_spans(
@@ -5403,6 +5569,7 @@ fn step_moss(
     }
     let (rock_layer, water_line, lava_line) = (world.rock_layer, gv.water_line, gv.lava_line);
     let hell_top = gv.layers().hell_top;
+    let shimmer_position = gv.shimmer_position;
     let mut rng = streams.pass_rng();
     spider_gem_moss::pass_moss(
         world,
@@ -5411,6 +5578,7 @@ fn step_moss(
         water_line as f64,
         lava_line as f64,
         hell_top,
+        shimmer_position,
     );
 }
 
@@ -5855,6 +6023,9 @@ fn step_cave_houses(
             .micro_flags
             .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS),
     };
+    // `:17093`/`:17237` — the UndergroundHouses body sets `tileSolid[190]`
+    // true and clears it at the end.
+    world.tile_solid_190 = true;
     mini_biomes::pass_cave_houses(
         world,
         gv,
@@ -5872,6 +6043,7 @@ fn step_cave_houses(
         &mut rng,
         streams.chest_stock.as_deref_mut(),
     );
+    world.tile_solid_190 = false;
 }
 
 // W4-g37 B1/B2/B3/B4 KEEP-ONE (matrix-88 §2.7/§2.8/§2.9/§2.10): the
@@ -6005,7 +6177,7 @@ fn step_campsites(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    // `WorldGen.cs:21028`: `if (!WorldGen.notTheBees || WorldGen.remixWorldGen)`.
+    // `WorldGen.cs:21199`: `if (!notTheBees || remixWorldGen)`.
     if opts.flags.contains(crate::seeds::SeedFlags::NOT_THE_BEES)
         && !opts.flags.contains(crate::seeds::SeedFlags::REMIX)
     {
@@ -6032,11 +6204,11 @@ fn step_dead_mans_chests(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    // `WorldGen.cs:20916`: the `actuallyNoTrapsForRealIMeanIt` veto — and
+    // `WorldGen.cs:21083`: the `actuallyNoTrapsForRealIMeanIt` veto — and
     // NOTHING else (the dead-man's-chest block has no notTheBees gate,
-    // unlike the explosives block at `:21063`). The property is
+    // unlike the explosives block at `:21236`). The property is
     // `actuallyNoTraps.Enabled && activeSecretSeedCount < 4` (`:269-279`).
-    // The `num *= 3.0` trap-world multiplier (`:20918-20921`) scales only the
+    // The `num *= 3.0` trap-world multiplier (`:21085-21088`) scales only the
     // progress denominator.
     if actually_no_traps_for_real(world.micro_seeds) {
         return;
@@ -6068,13 +6240,13 @@ fn step_thin_ice(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    // `WorldGen.cs:20941`: `if (!WorldGen.notTheBees || WorldGen.remixWorldGen)`.
+    // `WorldGen.cs:21110`: `if (!notTheBees || remixWorldGen)`.
     if opts.flags.contains(crate::seeds::SeedFlags::NOT_THE_BEES)
         && !opts.flags.contains(crate::seeds::SeedFlags::REMIX)
     {
         return;
     }
-    // `WorldGen.cs:20945`: the ThinIcePatchCount config roll (Min 3 /
+    // `WorldGen.cs:21114`: the ThinIcePatchCount config roll (Min 3 /
     // Max 5 / WorldWidth). `apply_step` now hands the vanilla-name view
     // ("Micro Biomes"); this step still re-parses its own section because
     // the split step's display name differs from the vanilla pass name.
@@ -6172,15 +6344,19 @@ fn marble_solid_tile(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// `WorldGen.SolidTile2(int, int)` (`WorldGen.cs:71253-71270`) — the
-/// `Place2xX` floor gate: active, `tileSolid`, slope 0, no half-brick, not
-/// inactive; out of bounds reads solid.
+/// `Place2xX` floor gate: active, `tileSolid`, `(Platforms && (halfBrick ||
+/// topSlope)) || slope == 0`, no half-brick, not inactive; out of bounds
+/// reads solid. The trailing `!halfBrick` makes the platform `halfBrick`
+/// disjunct dead, leaving `Platforms && topSlope`; the Rust port keeps the
+/// exact C# shape.
 fn marble_solid_tile2(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return true;
     };
     t.active()
         && td::TILE_SOLID.has(t.kind)
-        && t.slope() == 0
+        && ((td::SET_PLATFORMS.has(t.kind) && (t.half_brick() || t.top_slope()))
+            || t.slope() == 0)
         && !t.half_brick()
         && !t.inactive()
 }
@@ -6189,10 +6365,16 @@ fn marble_solid_tile2(world: &World, x: i32, y: i32) -> bool {
 /// (`Tile.cs:744-782`) — the free-cell reset `WorldGen.PlaceTile` runs on
 /// the inactive anchor cell (`WorldGen.cs:60070-60073`).
 fn marble_clear_free_cell(t: &mut crate::tile::Tile) {
+    // `TileDataType.Tile`: type = 0, active(false), frameX/Y = 0.
+    t.kind = 0;
+    t.flags &= !crate::tile::FLAG_ACTIVE;
     t.frame_x = 0;
     t.frame_y = 0;
+    // `TileDataType.TilePaint`: ClearBlockPaintAndCoating → fullbrightBlock(false)
+    // (the caller also runs set_invisible_block(x, y, false)).
     t.set_paint(0);
     t.flags &= !crate::tile::FLAG_FULLBRIGHT;
+    // `TileDataType.Slope`: slope(0), halfBrick(false).
     t.set_slope(0);
     t.flags &= !crate::tile::FLAG_HALF_BRICK;
 }
@@ -6520,7 +6702,7 @@ fn step_mining_explosives(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    // `WorldGen.cs:21061-21064`: the `actuallyNoTrapsForRealIMeanIt` veto
+    // `WorldGen.cs:21233-21236`: the `actuallyNoTrapsForRealIMeanIt` veto
     // (`:269-279`) and the `!notTheBees || remix` gate.
     if actually_no_traps_for_real(world.micro_seeds) {
         return;
@@ -6567,7 +6749,7 @@ fn step_mahogany_trees(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    // `WorldGen.cs:21106`: the LivingTreeCount config roll
+    // `WorldGen.cs:21279`: the LivingTreeCount config roll
     // (`WorldGenRange.GetRandom`, Min 6 / Max 11 / WorldWidth). The step
     // re-parses the vanilla "Micro Biomes" section explicitly (the split
     // step's display name is not a config key). The count and the
@@ -7850,11 +8032,12 @@ fn step_hellforge(
 /// 31): the classic surface sweeps. The `Skyblock.denyAllGeneration` +
 /// `notTheBees && !remix && !tenthAnniversary` gate (`:18239`) rides
 /// here. The classic arm draws no RNG — the stream slot is the remix
-/// arm's future home.
+/// arm's future home. The remix arm runs on this pass RNG after the
+/// classic sweeps (`WorldGen.cs:18483-18572`).
 fn step_spreading_grass(
     world: &mut World,
     gv: &mut GenVars,
-    _streams: &mut Streams,
+    streams: &mut Streams,
     opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
@@ -7879,6 +8062,22 @@ fn step_spreading_grass(
         gv.jungle_min_x,
         gv.jungle_max_x,
     );
+    if remix {
+        let (remix_layer_low, water_line, shimmer_position) = {
+            let l = gv.layers();
+            (l.rock_low as i32, gv.water_line, gv.shimmer_position)
+        };
+        surface::pass_spreading_grass_remix(
+            world,
+            gv,
+            world_surface,
+            remix_layer_low,
+            world.height - 350,
+            water_line,
+            shimmer_position,
+            &mut streams.pass_rng(),
+        );
+    }
 }
 
 /// The `Surface Ore and Stone` pass (`WorldGen.cs:18447-18511`, W4-d104
@@ -12548,16 +12747,22 @@ mod tests {
         };
         let classic = GenOptions::default();
         let mut a = Rng::from_seed(42);
-        replay_terrain_walk(&mut a, 300, 10, 260, 0, &space);
+        replay_terrain_walk(&mut a, 300, 100, 100, 10, 260, 0, &space);
         let mut b = Rng::from_seed(42);
-        replay_terrain_walk(&mut b, 300, 10, 260, 0, &classic);
+        replay_terrain_walk(&mut b, 300, 100, 100, 10, 260, 0, &classic);
         assert_ne!(a.peek(), b.peek(), "the space arm must skip the retarget");
         // The C# walk mirror (`TerrainPass.cs:88-205`) with the space
-        // `continue` at `:190-194`.
+        // `continue` at `:190-194` and the `:132-148` num3 clamp.
         let mut m = Rng::from_seed(42);
         let mut feature = 0u8;
         let mut countdown = 10i32; // leftBeachEnd + FlatBeachPadding
-        let w = 300.0f64;
+        let (w, h) = (300.0f64, 100.0f64);
+        let mut num3 = h * 0.3;
+        num3 *= 100.0 * 0.005;
+        let num9 = h * 0.23;
+        // space (`num11 = 0.22`) + small world (`num10 = 0.17 + 0.02`).
+        let band_lo = h * 0.19;
+        let band_hi = h * 0.2199999988079071;
         for i in 0..300 {
             if countdown <= 0 {
                 feature = m.range(0, 5) as u8;
@@ -12576,7 +12781,16 @@ mod tests {
             }
             // `:113-116` runs for the space world (only noSurface skips it);
             // the world is not chaotic, so the plain offset helper draws.
-            plain_surface_offset(&mut m, feature);
+            num3 += plain_surface_offset(&mut m, feature);
+            if i < 10 || i > 260 {
+                num3 = num3.clamp(band_lo, num9);
+            } else if num3 < band_lo {
+                num3 = band_lo;
+                countdown = 0;
+            } else if num3 > band_hi {
+                num3 = band_hi;
+                countdown = 0;
+            }
             while m.range(0, 3) == 0 {
                 let _ = m.range(-2, 3);
             }
@@ -13023,5 +13237,68 @@ mod tests {
         runner.cursor = dunes_idx;
         assert_eq!(runner.advance(None, None), GenStep::Running);
         assert_eq!(runner.steps_done(), dunes_idx + 1);
+    }
+
+    /// Audit 4 c31304/c31305: `marble_solid_tile2` mirrors `WorldGen.SolidTile2`
+    /// (`WorldGen.cs:71261`) — a top-sloped platform (type 19, slope 1/2)
+    /// passes even though its slope is not 0.
+    #[test]
+    fn marble_solid_tile2_accepts_top_sloped_platform() {
+        let mut w = World::new("mb".into(), 10, 10);
+        let i = w.index(5, 5);
+        w.tiles[i] = crate::tile::Tile {
+            kind: 19,
+            flags: crate::tile::FLAG_ACTIVE,
+            ..Default::default()
+        };
+        assert!(marble_solid_tile2(&w, 5, 5), "flat platform is solid");
+        w.tiles[i].set_slope(1);
+        assert!(marble_solid_tile2(&w, 5, 5), "top-sloped platform passes");
+        w.tiles[i].set_slope(2);
+        assert!(
+            marble_solid_tile2(&w, 5, 5),
+            "top-sloped platform (slope 2) passes"
+        );
+        w.tiles[i].set_slope(4);
+        assert!(!marble_solid_tile2(&w, 5, 5), "bottom slope is not solid");
+        w.tiles[i].set_slope(1);
+        w.tiles[i].flags |= crate::tile::FLAG_HALF_BRICK;
+        assert!(
+            !marble_solid_tile2(&w, 5, 5),
+            "half-brick vetoes even a platform"
+        );
+        w.tiles[i].flags &= !crate::tile::FLAG_HALF_BRICK;
+        w.tiles[i].kind = 1;
+        assert!(
+            !marble_solid_tile2(&w, 5, 5),
+            "non-platform slope 1 is not SolidTile2"
+        );
+    }
+
+    /// Audit 4 c31306-c31308: `marble_clear_free_cell` is `Tile.Clear(Tile |
+    /// TilePaint | Slope)` (`Tile.cs:746-777`) — the stale kind becomes 0,
+    /// active is cleared, paint/fullbright/slope/half-brick reset.
+    #[test]
+    fn marble_clear_free_cell_matches_tile_clear() {
+        let mut t = crate::tile::Tile {
+            kind: 367,
+            flags: crate::tile::FLAG_FULLBRIGHT | crate::tile::FLAG_HALF_BRICK,
+            frame_x: 12,
+            frame_y: 34,
+            ..Default::default()
+        };
+        t.set_paint(9);
+        t.set_slope(2);
+        marble_clear_free_cell(&mut t);
+        assert_eq!(t.kind, 0, "Tile.Clear(Tile) sets type = 0");
+        assert!(!t.active(), "active(false)");
+        assert_eq!((t.frame_x, t.frame_y), (0, 0));
+        assert_eq!(t.paint(), 0);
+        assert_eq!(t.slope(), 0);
+        assert!(!t.half_brick());
+        assert!(
+            t.flags & crate::tile::FLAG_FULLBRIGHT == 0,
+            "TilePaint → ClearBlockPaintAndCoating clears fullbrightBlock"
+        );
     }
 }

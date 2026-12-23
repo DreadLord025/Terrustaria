@@ -5,7 +5,7 @@
 //! The C# split exists for multiplayer: `AmbienceServer.SpawnForPlayer`
 //! broadcasts a `NetAmbienceModule` packet whose seed is one `Main.rand`
 //! draw (`NetAmbienceModule.cs:13`), and the loopback constructs every entity
-//! attribute from `FastRandom(seed)` (`AmbientSky.cs:1391-1393`) — in single
+//! attribute from `FastRandom(seed)` (`AmbientSky.cs:1445`) — in single
 //! player the port inlines the loopback: one draw from this module's
 //! `Main.rand` stand-in becomes the seed, then `FastRandom(seed)` (the exact
 //! C# stream) drives the constructor, exactly like the original. Per-tick
@@ -48,8 +48,8 @@ use SkyEntityType::*;
 
 /// Per-tick inputs the scheduler and entities read off `Main`/`Player`
 /// (`AmbienceServer.Update`, the `FadingSkyEntity` velocity overrides).
-/// `Main.LocalPlayer.Center`; `camera_center` is `Main.Camera.Center`
-/// (`Graphics/Camera.cs:50`), the anchor `SetPositionInWorldBasedOnScreenSpace`
+/// `player_center` is `Main.LocalPlayer.Center`; `camera_center` is
+/// `Main.Camera.Center` (`Graphics/Camera.cs:50`), the anchor `SetPositionInWorldBasedOnScreenSpace`
 /// maps around (`AmbientSky.cs:45-49`) — distinct from `player_center`, which
 /// `VirtualCamera` (`Graphics/VirtualCamera.cs:13`) uses. `player_y` is the
 /// pixel Y for the height gates.
@@ -1014,8 +1014,8 @@ fn spawn_flier_prologue(
     y_band: f32,
     // The C# multiplier's subtrahend: `worldSurface*16 - band_span`. The
     // butterflies/pixie family subtracts the band itself (4000); the other
-    // six fliers subtract `1600 + 2400` (`:238`, `:296`, `:344`, `:447`,
-    // `:1018`, `:1073`).
+    // six fliers subtract `1600 + 2400` (`:246`, `:304`, `:353`, `:459`,
+    // `:1041`, `:1097`).
     band_span: f32,
     fade_in: f32,
     fade_out: f32,
@@ -1041,7 +1041,7 @@ fn spawn_flier_prologue(
     e
 }
 
-/// `ButterfliesSkyEntity` (`:179-221`): sheet draw between depth and lifetime.
+/// `ButterfliesSkyEntity` (`:186-229`): sheet draw between depth and lifetime.
 fn spawn_butterflies(random: &mut FastRandom, ctx: &AmbienceCtx) -> SkyEntity {
     let mut e = spawn_flier_prologue(
         random,
@@ -1065,7 +1065,7 @@ fn spawn_butterflies(random: &mut FastRandom, ctx: &AmbienceCtx) -> SkyEntity {
     e
 }
 
-/// `LostKiteSkyEntity` (`:223-279`): lifetime, then a random start frame.
+/// `LostKiteSkyEntity` (`:231-287`): lifetime, then a random start frame.
 fn spawn_lost_kite(random: &mut FastRandom, ctx: &AmbienceCtx) -> SkyEntity {
     let mut e = spawn_flier_prologue(
         random,
@@ -1180,43 +1180,34 @@ fn spawn_wyvern(random: &mut FastRandom, ctx: &AmbienceCtx) -> SkyEntity {
     e
 }
 
-/// `AirshipSkyEntity` (`:1058-1099`): the flip is a coin, not the wind; the
-/// fade window is 0.05/0.95 and the lifetime is shorter.
+/// `AirshipSkyEntity` (`:1082-1124`): the flip is a coin, not the wind; the
+/// fade window is 0.05/0.95 and the lifetime is shorter. The raw screen-space
+/// pair is mapped once (`:1099`), so it does not go through
+/// `spawn_flier_prologue` (whose Y is mapped before the edge X is known).
 fn spawn_airship(random: &mut FastRandom, ctx: &AmbienceCtx) -> SkyEntity {
     // `:1087`: the flip coin is the ctor's FIRST draw
     // (`Effects = random.Next(2) != 0`), before the edge X (`:1089-1096`),
     // Y (`:1097`) and Depth (`:1098`).
-    let flip = random.next(2) != 0;
-    let mut e = spawn_flier_prologue(
-        random,
-        ctx,
-        SkyKind::Airship,
-        4,
-        2400.0,
-        4000.0,
-        0.05,
-        0.95,
-        4,
-        3.0,
-    );
-    e.flip = flip;
-    // The flip decides the edge (`:1089-1096`); C# overwrites BOTH axes in
-    // screen space and then maps the pair once (`:1097-1099`). Recover the
-    // screen-space Y the prologue already mapped, then remap both.
-    let screen_y = ctx.player_center.y + (e.position.y - ctx.player_center.y) * (3.0 / e.depth);
+    let mut e = base_fading(0.05, 0.95, 0.2, 4);
+    e.kind = SkyKind::Airship;
+    e.frames = 4;
+    e.flip = random.next(2) != 0;
     let cam = virtual_camera_position(ctx.player_center);
     e.position.x = if e.flip {
         cam.x + VIRTUAL_CAMERA_SIZE.x + 100.0
     } else {
         cam.x - 100.0
     };
-    e.position.y = screen_y;
-    e.position = set_position_in_world(e.position, e.depth, ctx.player_center);
+    // `Position.Y = NextFloat() * (worldSurface*16 - 1600 - 2400) + 2400`.
+    let surface_px = ctx.world.world_surface as f32 * 16.0;
+    e.position.y = random.next_float() * (surface_px - 4000.0) + 2400.0;
+    e.depth = random.next_float() * 3.0 + 3.0;
+    e.position = set_position_in_world(e.position, e.depth, ctx.camera_center);
     e.life_time = random.next_range(40, 71) * 60;
     e
 }
 
-/// `AirBalloonSkyEntity` (`:1101-1151`): raw world coordinates (no screen
+/// `AirBalloonSkyEntity` (`:1126-1176`): raw world coordinates (no screen
 /// mapping), a tile-anchored X, sheet + row draws before the lifetime and no
 /// frame animation.
 fn spawn_air_balloon(random: &mut FastRandom, ctx: &AmbienceCtx) -> SkyEntity {
@@ -1224,7 +1215,8 @@ fn spawn_air_balloon(random: &mut FastRandom, ctx: &AmbienceCtx) -> SkyEntity {
     e.kind = SkyKind::AirBalloon;
     e.frames = 5;
     e.flip = random.next(2) != 0;
-    let tile_x = (ctx.player_center.x / 16.0) as i32;
+    // `player.Center.ToTileCoordinates().X` (`Utils.cs`: `(int)v >> 4`).
+    let tile_x = (ctx.player_center.x as i32) >> 4;
     e.position.x = (tile_x as f32 + 100.0 * (random.next_float() * 2.0 - 1.0)) * 16.0;
     e.position.y = ctx.world.world_surface as f32 * 16.0 - random.next_range(50, 81) as f32 * 16.0;
     e.depth = random.next_float() * 3.0 + 3.0;
@@ -1236,7 +1228,7 @@ fn spawn_air_balloon(random: &mut FastRandom, ctx: &AmbienceCtx) -> SkyEntity {
     e
 }
 
-/// `EOCSkyEntity` (`:1201-1289`) — also the base of `Crimera`/`EOS`.
+/// `EOCSkyEntity` (`:1226-1314`) — also the base of `Crimera`/`EOS`.
 fn spawn_eoc(random: &mut FastRandom, ctx: &AmbienceCtx, variant: EocVariant) -> SkyEntity {
     let mut e = base_fading(0.1, 0.9, 0.2, 5);
     e.kind = SkyKind::Eoc(variant);
@@ -1360,7 +1352,7 @@ fn append_group(
                 member.life_time = life_base + random.next(301);
                 let accel = accel_base * (random.next_float() * 0.3 + 0.85) * 0.05;
                 member.position =
-                    set_position_in_world(member.position, member.depth, ctx.player_center);
+                    set_position_in_world(member.position, member.depth, ctx.camera_center);
                 member.state = EntityState::Magnet {
                     accel,
                     target,
@@ -1409,7 +1401,7 @@ fn append_group(
                 member.life_time = life_base + random.next(301);
                 let accel = accel_base * (random.next_float() * 0.5) * 0.05;
                 member.position =
-                    set_position_in_world(member.position, member.depth, ctx.player_center);
+                    set_position_in_world(member.position, member.depth, ctx.camera_center);
                 member.state = EntityState::Magnet {
                     accel,
                     target,
@@ -1458,7 +1450,7 @@ fn append_group(
                 member.life_time = life_base + random.next(301);
                 let accel = accel_base * (random.next_float() * 0.2) * 0.05;
                 member.position =
-                    set_position_in_world(member.position, member.depth, ctx.player_center);
+                    set_position_in_world(member.position, member.depth, ctx.camera_center);
                 member.state = EntityState::Magnet {
                     accel,
                     target,
@@ -1470,8 +1462,8 @@ fn append_group(
         }
         GroupKind::HellBats | GroupKind::Bats => {
             let hell = matches!(which, GroupKind::HellBats);
-            // `HellBatsGoupSkyEntity.CreateGroup` (`:853-886`) /
-            // `BatsGroupSkyEntity.CreateGroup` (`:967-1000`).
+            // `HellBatsGoupSkyEntity.CreateGroup` (`:874-907`) /
+            // `BatsGroupSkyEntity.CreateGroup` (`:990-1023`).
             let count = random.next_range(20, 40);
             let flip = wind_flip(ctx.wind);
             let base_y = if hell {
@@ -1533,7 +1525,7 @@ fn append_group(
                 member.life_time = life_base + random.next(301);
                 let accel = accel_base * (random.next_float() * 0.3 + 0.85) * 0.05;
                 member.position =
-                    set_position_in_world(member.position, member.depth, ctx.player_center);
+                    set_position_in_world(member.position, member.depth, ctx.camera_center);
                 member.state = EntityState::Magnet {
                     accel,
                     target,
@@ -1578,6 +1570,9 @@ mod tests {
             zone_crimson: false,
             zone_jungle: false,
             player_center: Vec2::new(1000.0 * 16.0, player_y),
+            // Deliberately offset from the player centre (a camera clamp /
+            // gfxOffY delta) so the tests pin the `Main.Camera.Center` anchor.
+            camera_center: Vec2::new(1000.0 * 16.0 + 7.0, player_y - 21.0),
             player_y,
             day_rate: 1,
         }
@@ -1590,7 +1585,7 @@ mod tests {
 
     #[test]
     fn butterflies_ctor_replays_the_csharp_draw_order() {
-        // `AmbientSky.cs:184-206`: Y, depth, sheet, lifetime — in that order.
+        // `AmbientSky.cs:188-213`: Y, depth, sheet, lifetime — in that order.
         let world = test_world();
         let ctx = ctx(&world, true, SURFACE_Y);
         let seed = 42u64;
@@ -1605,8 +1600,8 @@ mod tests {
         assert_eq!(e.variant, sheet as u8);
         assert_eq!(e.frames, if sheet == 1 { 17 } else { 19 });
         assert_eq!(e.life_time, life);
-        // `SetPositionInWorldBasedOnScreenSpace` (`:196`) from the wind-flipped
-        // edge 100 px outside the virtual camera (`:188-193`).
+        // `SetPositionInWorldBasedOnScreenSpace` (`:203`) from the wind-flipped
+        // edge 100 px outside the virtual camera (`:190-200`).
         let cam = virtual_camera_position(ctx.player_center);
         let expected_x = if e.flip {
             cam.x + VIRTUAL_CAMERA_SIZE.x + 100.0
@@ -1616,13 +1611,13 @@ mod tests {
         let raw = Vec2::new(expected_x, y);
         assert_eq!(
             e.position,
-            ctx.player_center + (raw - ctx.player_center) * (e.depth / 3.0)
+            ctx.camera_center + (raw - ctx.camera_center) * (e.depth / 3.0)
         );
     }
 
     #[test]
     fn the_six_fliers_spawn_in_the_minus_1600_band() {
-        // `:238/:296/:344/:447/:1018/:1073`: the multiplier is
+        // `:246/:304/:353/:459/:1041/:1097`: the multiplier is
         // `worldSurface*16 - 1600 - 2400`, the base 2400 — the spawn band is
         // [2400, surface*16 - 1600], never inside the top 1600 px.
         let world = test_world();
@@ -1654,7 +1649,7 @@ mod tests {
             // The raw Y before the screen-space mapping: recover it from the
             // mapping (pos = center + (raw - center) * depth/3).
             let raw_y =
-                ctx.player_center.y + (e.position.y - ctx.player_center.y) / (e.depth / 3.0);
+                ctx.camera_center.y + (e.position.y - ctx.camera_center.y) / (e.depth / 3.0);
             assert!(
                 (raw_y - expect_y).abs() < 1e-3,
                 "{kind:?}: {raw_y} vs {expect_y}"
@@ -1706,6 +1701,21 @@ mod tests {
     }
 
     #[test]
+    fn air_balloon_tile_x_uses_the_arithmetic_shift() {
+        // `player.Center.ToTileCoordinates().X` = `(int)v >> 4` (`Utils.cs`):
+        // Center.X = -1 is tile -1, not 0.
+        let world = test_world();
+        let mut ctx = ctx(&world, true, SURFACE_Y);
+        ctx.player_center.x = -1.0;
+        let seed = 11u64;
+        let e = spawn_air_balloon(&mut FastRandom::new(seed), &ctx);
+        let mut r = FastRandom::new(seed);
+        let _ = r.next(2); // flip
+        let x = (-1.0 + 100.0 * (r.next_float() * 2.0 - 1.0)) * 16.0;
+        assert_eq!(e.position.x, x);
+    }
+
+    #[test]
     fn a01_001_airship_draws_the_flip_coin_before_y_and_depth() {
         // `AmbientSky.cs:1087-1102`: the Airship ctor draws the flip coin
         // FIRST (`Effects = random.Next(2) != 0`), then `Position.Y`
@@ -1732,16 +1742,9 @@ mod tests {
             },
             y,
         );
-        let expect = set_position_in_world(raw, depth, ctx.player_center);
-        assert_eq!(e.position.x, expect.x);
-        // The prologue maps Y before the airship's edge remap (a `3/depth`
-        // round-trip), so compare the mapped Y within f32 rounding.
-        assert!(
-            (e.position.y - expect.y).abs() < 1e-2,
-            "{} vs {}",
-            e.position.y,
-            expect.y
-        );
+        let expect = set_position_in_world(raw, depth, ctx.camera_center);
+        // The raw pair is mapped once (`AmbientSky.cs:1099`) — exact equality.
+        assert_eq!(e.position, expect);
     }
 
     #[test]

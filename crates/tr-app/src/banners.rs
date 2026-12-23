@@ -665,11 +665,10 @@ pub fn request_banner_claim(app: &mut crate::app::App, banner: i32, amount: u16)
 /// centre (`Player.QuickSpawnItem(GetItemSource_InventoryOverflow(), ...)`).
 /// Returns the granted count (the caller's sound/UX hook).
 ///
-/// RNG: the overflow drop's velocity/prefix draws ride the `UpdatePlayers`
-/// stream (the claim is a player-inventory action, the `Player.ItemCheck`
-/// identity — the extractinator's cursor-drop precedent,
-/// `world_sim/extract.rs`); the C# `Item.NewItem` under `QuickSpawnItem`
-/// reads the active swap, which for a UI claim is the player stage.
+/// RNG: the claim runs from the draw pass (`BannerClaimingUI.DrawBannersList`
+/// under `DrawInventory`, `Main.cs:42813`), outside every `SwapRandom`, so
+/// every draw (pickup pitch, scatter, prefix) reads the bare `Main.rand`
+/// stream (`app.rngs.global()`).
 pub fn claim_banner(app: &mut crate::app::App, banner: i32, amount: u16) -> u16 {
     let (granted, _refused) = app.banners.handle_banner_claim_request(banner, amount);
     let item = bestiary::banner_to_item(banner);
@@ -746,21 +745,114 @@ fn deliver_claimed_banner(app: &mut crate::app::App, item: u16, amount: u16) {
     // QuickSpawnItem arm and drops the remainder in that case.
     let took = cursor_can_take && app.mouse_item.try_add_stack(item, &mut left);
     if !took && left > 0 {
-        // `QuickSpawnItem` → `GetOrDropItem` → `GetItem`: the overflow first
-        // fills the player's inventory (`App::fill_pickup` is the port's
-        // favorite-aware `GetItem` grid/coin/ammo walk, banner useStyle 1).
-        left = app.fill_pickup(item, 0, left);
-        if left > 0 {
-            if let Some(p) = app.player.as_ref() {
-                let (cx, cy) = p.center();
-                crate::world_sim::items::spawn_item_drop_px(
-                    &mut app.items,
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+        // `QuickSpawnItem(GetItemSource_InventoryOverflow(), num, amountLeftToAdd)`
+        // (`BannerSystem.cs:336` → `Player.cs:7157-7178`): the int overload
+        // makes the item (`SetDefaults`, `Prefix(-1)`, `stack = left`), then
+        // `GetOrDropItem(item, PickupItemFromWorld)` runs `GetItem`
+        // (`Player.cs:39719-39789`): the inventory fills (ammo/occupied/hotbar/
+        // empty reverse) with `PlaySound(7/38)` + `PopupText(RegularItemPickup)`
+        // + `NotifyItemPickup` per accepted slot (`:39879-39956`), the enabled
+        // void vault is the LAST resort (`:39784-39787`), and only the leftover
+        // `Item` goes to `RequestNewItem(..., Center, ..., ReserveForLocalPlayer)`
+        // (`Player.cs:7185`). The claim click runs in the draw pass
+        // (`BannerClaimingUI.DrawBannersList`, `Main.cs:42813`), outside every
+        // `SwapRandom`, so all draws read the bare `Main.rand` (`rngs.global()`).
+        let show_item_text = app.settings.pickup_text;
+        let bottom_world = app.world.height as f32 * tr_core::TILE_PX;
+        let (cx, cy, vault_enabled) = app.player.as_ref().map_or((0.0, 0.0, false), |p| {
+            let (cx, cy) = p.center();
+            (cx, cy, p.void_vault_enabled)
+        });
+        let favorite_slots = app.favorite_slots.clone();
+        let rng = app.rngs.global();
+        // `QuickSpawnItem(int)`'s `item2.Prefix(-1)` (`Player.cs:7162`) runs
+        // BEFORE `GetItem`'s fills (so its draws precede the pitch draws).
+        let prefix = crate::prefix::roll_prefix(item, -1, rng);
+        let audio = &mut app.audio;
+        let mut remaining = crate::item::deposit_pickup(
+            &mut app.inventory,
+            &mut app.equip.ammo,
+            item,
+            prefix,
+            left,
+            |i| favorite_slots.contains(&i),
+            &mut |_idx, moved, _was_empty| {
+                if moved == 0 {
+                    return;
+                }
+                // `Player.cs:39881`/`:39949`: `PlaySound(IsACoin ? 38 : 7)`
+                // before each fill; the case-7 pitch draw rides the global
+                // stream (`LegacySoundPlayer.cs:717-726`).
+                audio.play_pickup_sound(crate::registry::is_coin(item), rng);
+                // `:39889`/`:39955`: `PopupText.NewText(RegularItemPickup, ...)`.
+                crate::world_sim::items::spawn_pickup_popup(
+                    &mut app.popup_texts,
+                    &app.lookups,
+                    show_item_text,
+                    bottom_world,
+                    crate::popup_text::Context::RegularItemPickup,
                     item,
-                    left,
-                    glam::Vec2::new(cx, cy),
+                    prefix,
+                    moved,
+                    [cx, cy],
                 );
+                // `AchievementsHelper.NotifyItemPickup` (`:39505`/`:39571`).
+                if app
+                    .achievements
+                    .notify(crate::achievements::CondKind::ItemPickup(item))
+                    .is_some()
+                {
+                    log::info!("achievement completed");
+                }
+            },
+        );
+        // `Player.cs:39784-39787`: `settings.CanGoIntoVoidVault &&
+        // IsVoidVaultEnabled && CanVoidVaultAccept(newItem) &&
+        // GetItem_VoidVault(...)` returns air, so no world drop spawns.
+        if remaining > 0 && vault_enabled && crate::bank::can_void_vault_accept(item) {
+            if let Some(p) = app.player.as_mut() {
+                let mut carry =
+                    crate::item::carry_slots_mut(&mut app.inventory, &mut app.equip.coins, None);
+                let taken = crate::bank::void_vault_take(
+                    &mut p.banks[3],
+                    item,
+                    prefix,
+                    remaining,
+                    crate::registry::max_stack(item),
+                    crate::registry::is_coin(item),
+                    Some(&mut carry),
+                    audio,
+                    rng,
+                );
+                // The vault fills' `ItemPickupToVoidContainer` popup (the fills
+                // merge in the pool to one popup whose stack is the total moved).
+                crate::world_sim::items::spawn_pickup_popup(
+                    &mut app.popup_texts,
+                    &app.lookups,
+                    show_item_text,
+                    bottom_world,
+                    crate::popup_text::Context::ItemPickupToVoidContainer,
+                    item,
+                    prefix,
+                    taken,
+                    [cx, cy],
+                );
+                remaining -= taken;
             }
+        }
+        // `GetOrDropItem` (`Player.cs:7181-7186`): `RequestNewItem(..., Center,
+        // item2.type, item2.stack, item2.prefix, ReserveForLocalPlayer)` — the
+        // centred 16×16 box (`center - SIZE/2`, no tile +1 bias), the two scatter
+        // draws on the global stream and `enemyGrabDelayTime = 100`.
+        if remaining > 0 {
+            crate::world_sim::items::spawn_inventory_overflow_drop(
+                &mut app.items,
+                rng,
+                item,
+                remaining,
+                glam::Vec2::new(cx, cy),
+                prefix,
+            );
         }
     }
 }
@@ -1010,7 +1102,7 @@ mod tests {
 
     #[test]
     fn the_max_banner_types_matches_the_csharp_array() {
-        // `BannerSystem.MaxBannerTypes` (BannerSystem.cs:1453) — the dense
+        // `BannerSystem.MaxBannerTypes` (BannerSystem.cs:124) — the dense
         // array length the claim-list walk bounds at.
         assert_eq!(MAX_BANNER_TYPES, 293);
     }
@@ -1159,26 +1251,36 @@ mod tests {
             .find(|d| d.kind == 1683)
             .expect("the overflow drops the banner");
         assert_eq!(drop.count, 1);
-        // The overflow's scatter rides the `UpdatePlayers` stream (the
-        // player-inventory action's swap, the extractinator cursor-drop
-        // precedent): the banner 1683 is non-prefixable, so the drop pays
-        // exactly the TWO integer lattice draws (`Item.cs:49749-49750`) and
-        // nothing else — `Prefix(-1)`'s `CanHavePrefixes` gate draws none.
-        use crate::app::RngKey;
-        let mut witness = app.rngs.stream(RngKey::UpdatePlayers).clone();
+        // `worldItem.Center = player.Center` (`Item.cs:41928`): the 16×16 box
+        // top-left is centre - (8, 8), so its centre lands on the player centre.
+        let centre = app.player.as_ref().unwrap().center();
+        let box_centre = drop.center();
+        assert!(
+            (box_centre.x - centre.0).abs() < 1e-3 && (box_centre.y - centre.1).abs() < 1e-3,
+            "the overflow box is centred on the player ({box_centre:?} vs {centre:?})"
+        );
+        // `ReserveForLocalPlayer` sets `enemyGrabDelayTime = 100` (`Item.cs:41949-41952`).
+        assert_eq!(drop.enemy_grab_delay_time, 100);
+        // The claim runs in the draw pass (outside every `SwapRandom`), so the
+        // overflow's scatter rides the bare `Main.rand` = `rngs.global()`: the
+        // banner 1683 is non-prefixable, so the drop pays exactly the TWO
+        // integer lattice draws (`Item.cs:41941-41942`) and nothing else —
+        // `Prefix(-1)`/`Prefix(0)`'s `CanHavePrefixes` gate draws none.
+        let mut witness = app.rngs.global().clone();
         let _r1 = witness.next_range(-30, 31);
         let _r2 = witness.next_range(-40, -15);
-        let mut twin = app.rngs.stream(RngKey::UpdatePlayers).clone();
-        crate::world_sim::items::spawn_item_drop_px(
+        let mut twin = app.rngs.global().clone();
+        crate::world_sim::items::spawn_inventory_overflow_drop(
             &mut Vec::new(),
             &mut twin,
             1683,
             1,
             glam::Vec2::new(0.0, 0.0),
+            0,
         );
         assert_eq!(
             twin, witness,
-            "the overflow paid exactly the two scatter draws on UpdatePlayers"
+            "the overflow paid exactly the two scatter draws on the global stream"
         );
     }
 }

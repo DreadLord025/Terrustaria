@@ -781,7 +781,7 @@ fn decoration_side_or_floor_support(world: &World, x: i32, y: i32) -> bool {
 /// carries no player list; `players` are the caller's live player boxes in
 /// world pixels `(x, y, width, height)` — an empty slice (the legacy
 /// [`place_item_tile`] wrappers) passes `can_place` through unchanged.
-pub fn place_thing_tiles_block_placement_if_over_players(
+pub fn place_thing_tiles_block_placement_if_over_players_with_players(
     can_place: bool,
     instance: &crate::tileobject::TileObjectInstance,
     players: &[(f32, f32, f32, f32)],
@@ -802,6 +802,18 @@ pub fn place_thing_tiles_block_placement_if_over_players(
         px < rx + rw && px + pw > rx && py < ry + rh && py + ph > ry
     });
     can_place && !hit
+}
+
+/// The no-player view of
+/// [`place_thing_tiles_block_placement_if_over_players_with_players`] (the
+/// legacy 2-argument entry kept for existing callers/tests): no entity roster
+/// means the pass-through.
+#[allow(dead_code)]
+fn place_thing_tiles_block_placement_if_over_players(
+    can_place: bool,
+    instance: &crate::tileobject::TileObjectInstance,
+) -> bool {
+    place_thing_tiles_block_placement_if_over_players_with_players(can_place, instance, &[])
 }
 
 /// `Player.PlaceThing_Tiles_BlockPlacementForRepeatedPigronatas`
@@ -909,6 +921,7 @@ fn place_item_tile_impl(
     dir: i32,
     kills: &mut Vec<super::TileKill>,
     rng: &mut UnifiedRandom,
+    players: &[(f32, f32, f32, f32)],
 ) -> bool {
     // Registry route (`Player.cs:39771-39772`): `TileObjectData.CustomPlace
     // (tileToCreate, placeStyle) && tileToCreate != 82 && tileToCreate != 227
@@ -944,7 +957,9 @@ fn place_item_tile_impl(
             // `PlaceThing_Tiles_BlockPlacement*` checks (`Player.cs:41761-41886`).
             let can_place = true;
             let can_place =
-                place_thing_tiles_block_placement_if_over_players(can_place, &instance);
+                place_thing_tiles_block_placement_if_over_players_with_players(
+                    can_place, &instance, players,
+                );
             let can_place = place_thing_tiles_block_placement_for_repeated_pigronatas(
                 world,
                 x,
@@ -1182,7 +1197,7 @@ fn place_item_tile_impl(
         let Some(prev) = legacy_pre_clear(world, x, y, 549) else {
             return false;
         };
-        crate::growth::place_underwater_plant_runtime(world, x, y, 549, rng);
+        crate::growth::place_underwater_plant_runtime(world, x, y, 549u16, rng);
         return finish_legacy_arm_tail(world, x, y, prev);
     }
     // `WorldGen.cs:60248-60275` — the 71 mushroom-grass arm: the deep column
@@ -1702,6 +1717,21 @@ pub fn place_torch(world: &mut World, x: i32, y: i32, style: i32) -> bool {
         if changed {
             touch(world, x, y);
         }
+        // `:60852-60859` — the common PlaceTile tail tests `tile.active()`:
+        // the occupancy gate (`:59970`, `!Main.tileSolid[4]`) lets an active
+        // non-solid occupant through and the pre-arm reset never clears
+        // `active`, so a refused torch on a live occupant still takes the
+        // tail — SquareWallFrame under TruncatesWalls, SquareTileFrame and
+        // `result = true`. An empty cell stays inactive and returns false.
+        if world.tile(x, y).is_some_and(|t| t.active()) {
+            let kind = world.tile(x, y).map_or(0, |t| t.kind);
+            if td::SET_TRUNCATES_WALLS.has(kind) {
+                framing::reframe_walls_area(world, x, y, 1, true);
+            }
+            world.recompute_column_surface(x);
+            let _ = framing::reframe_tiles_area(world, x, y, 1, true);
+            return true;
+        }
         return false;
     }
     // `:60432-60437` — the torch arm write: active, type 4, `frameY = 22 *
@@ -1716,17 +1746,20 @@ pub fn place_torch(world: &mut World, x: i32, y: i32, style: i32) -> bool {
     cell.frame_y = (22 * style) as i16;
     touch(world, x, y);
     ensure_frame_important(world, 4);
-    // `:59840`/`:60261` — `SquareTileFrame` → `WorldGen.TileFrame`, which
-    // returns immediately within five tiles of any edge (`WorldGen.cs:81330`).
-    // There `CheckTorch` never runs, so the torch keeps the `frameY` written
-    // above (and the frameX the pre-arm state left) and the item is consumed.
-    // Away from the edge an unsupported torch
-    // (the gate above can pass on a wall the `CheckTorch` 3x3 scan then judges
-    // differently) is removed again and the caller keeps the item.
-    let edge = x <= 5 || y <= 5 || x >= world.width - 5 || y >= world.height - 5;
-    let kept = edge || crate::torch::check_torch(world, x, y).is_none();
-    after_edit(world, x, y);
-    kept
+    // `:60437`/`:60261` — the arm's `SquareTileFrame` (3x3, resetFrame true):
+    // `WorldGen.TileFrame` returns immediately within five tiles of any edge
+    // (`WorldGen.cs:81330`), so there `CheckTorch` never runs and the torch
+    // keeps the `frameY` written above (and the frameX the pre-arm state
+    // left) and the item is consumed. Away from the edge the frame walk's
+    // `TileFrame` -> `CheckTorch` removes an unsupported torch (the gate above
+    // can pass on a wall the `CheckTorch` 3x3 scan then judges differently);
+    // the common tail's `tile.active()` (`:60852`) is then false and the
+    // caller keeps the item. The tail's second `SquareTileFrame` (`:60858`)
+    // re-walks the same 3x3 (frame-important centre, reset=false ring), so one
+    // 3x3 pass yields the same state and the `CheckTorch` kill order.
+    world.recompute_column_surface(x);
+    let _ = framing::reframe_tiles_area(world, x, y, 1, true);
+    world.tile(x, y).is_some_and(|t| t.active())
 }
 
 /// `WorldGen.PlaceTile` case 4's side-support conjunction (`:59835`):
@@ -3632,17 +3665,43 @@ mod tests {
         assert_eq!(t.flags & crate::tile::FLAG_FULLBRIGHT, 0);
 
         // Active non-important occupant + support refusal: the reset still
-        // applies (half-brick + frames cleared, occupant stays).
+        // applies (half-brick cleared, occupant stays) and the C# common tail
+        // (`:60852-60859`) still sees `tile.active()`, runs SquareTileFrame on
+        // the surviving occupant and sets `result = true`.
         let mut w = object_world();
         set_active(&mut w, 10, 10, 1);
         let i = w.index(10, 10);
         w.tiles[i].flags |= crate::tile::FLAG_HALF_BRICK;
         w.tiles[i].frame_x = 36;
         w.tiles[i].frame_y = 18;
-        assert!(!place_item_tile(&mut w, 10, 10, 4, 0, 1));
+        assert!(place_item_tile(&mut w, 10, 10, 4, 0, 1));
         let t = *w.tile(10, 10).unwrap();
         assert!(t.active() && t.kind == 1, "occupant stays");
         assert!(!t.half_brick(), "the reset ran before the support refusal");
-        assert_eq!((t.frame_x, t.frame_y), (0, 0));
+
+        // c27816/c27819 — the torch arm's tail is the 3×3 SquareTileFrame
+        // (`WorldGen.cs:60437`/`:60858`, `:81694-81705`), not the radius-2
+        // after_edit: a distance-2 empty cell keeps its paint/slope while a
+        // 3×3 ring cell takes TileFrame's inactive clear.
+        let mut w = object_world();
+        let far = w.index(8, 19);
+        w.tiles[far].set_paint(5);
+        w.tiles[far].set_slope(2);
+        let ring = w.index(9, 19);
+        w.tiles[ring].set_paint(5);
+        w.tiles[ring].set_slope(2);
+        assert!(place_item_tile(&mut w, 10, 19, 4, 0, 1));
+        let far_t = *w.tile(8, 19).unwrap();
+        assert_eq!(
+            (far_t.paint(), far_t.slope()),
+            (5, 2),
+            "the 3x3 SquareTileFrame never visits the distance-2 cell"
+        );
+        let ring_t = *w.tile(9, 19).unwrap();
+        assert_eq!(
+            (ring_t.paint(), ring_t.slope()),
+            (0, 0),
+            "the 3x3 ring cell takes TileFrame's inactive clear"
+        );
     }
 }

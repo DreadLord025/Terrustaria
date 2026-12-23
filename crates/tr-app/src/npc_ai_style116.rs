@@ -188,12 +188,17 @@ pub fn strider_find_frame(
     vx: f32,
     vy: f32,
     ai1: f32,
-    rng: &mut UnifiedRandom,
+    rng: Option<&mut UnifiedRandom>,
 ) -> (u32, f32) {
-    // `:70702-70710` — the idle freeze (the draw stays).
+    // `:70702-70710` — the idle freeze (the draw stays). Without an RNG
+    // stream (the standalone `find_frame()` path) the `Next(180)` draw is
+    // skipped and the deterministic stand-in is `advance = true`, so the
+    // counter/row machine and the caller's sprite flip still run (c7820).
     let mut advance = true; // flag13
-    if frame_row == 0 && rng.next_max(180) != 0 {
-        advance = false;
+    if let Some(r) = rng {
+        if frame_row == 0 && r.next_max(180) != 0 {
+            advance = false;
+        }
     }
     let mut counter = frame_counter;
     if advance {
@@ -398,7 +403,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(116);
         let mut oracle = UnifiedRandom::new(116);
         // Row 0 draws Next(180); a non-zero roll freezes the counter.
-        let (row, counter) = strider_find_frame(0, 0.0, 0.0, 0.0, 0.0, &mut rng);
+        let (row, counter) = strider_find_frame(0, 0.0, 0.0, 0.0, 0.0, Some(&mut rng));
         let roll = oracle.next_max(180);
         assert_eq!(rng.peek(), oracle.peek(), "the idle draw");
         if roll != 0 {
@@ -408,7 +413,7 @@ mod tests {
         }
         // The fast-move snap: row 4, counter 0, no idle draw (row != 0).
         let mut rng = UnifiedRandom::new(116);
-        let (row, counter) = strider_find_frame(2, 5.0, 2.0, 0.0, 0.0, &mut rng);
+        let (row, counter) = strider_find_frame(2, 5.0, 2.0, 0.0, 0.0, Some(&mut rng));
         assert_eq!((row, counter), (4, 0.0));
         assert_eq!(
             rng.peek(),
@@ -417,8 +422,15 @@ mod tests {
         );
         // The ai[1]==1 snap.
         let mut rng = UnifiedRandom::new(116);
-        let (row, _) = strider_find_frame(2, 5.0, 0.0, 0.0, 1.0, &mut rng);
+        let (row, _) = strider_find_frame(2, 5.0, 0.0, 0.0, 1.0, Some(&mut rng));
         assert_eq!(row, 4);
+        // No RNG stream (standalone FindFrame): no draw, `advance = true`,
+        // the machine still resets on the ai[1]==1 snap (c7820).
+        let (row, counter) = strider_find_frame(2, 5.0, 0.0, 0.0, 1.0, None);
+        assert_eq!((row, counter), (4, 0.0));
+        // Row 0 with no stream: the deterministic stand-in advances.
+        let (row, counter) = strider_find_frame(0, 0.0, 0.0, 0.0, 0.0, None);
+        assert_eq!((row, counter), (0, 1.0));
     }
 
     /// The stream parity: an INDEPENDENT replay of the documented C# draw

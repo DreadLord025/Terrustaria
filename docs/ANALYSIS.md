@@ -92796,6 +92796,17 @@ then overwrites position/velocity — zero velocity survives.
      `_drawCycleCounter % 5`, `Utils.RandomNextSeed`), so the eligible
      tile set rotates on a 5-draw cycle. The roll is a THROWAWAY
      `FastRandom` per tile — it does NOT step `TileDrawing._rand`.
+     **Accepted deviation (c20993):** `_drawCycleCounter` is zero-
+     initialised, so C# advances `TileFrameSeed` BEFORE the first non-splash
+     `DoDraw` (`Main.cs:63404-63408`) and every fifth rendered draw after
+     that — the first drawn seed is already ONE LCG step past the initial
+     value and the cadence follows rendered frames. The port's
+     `tr_core::flame::tile_frame_seed_at(anim_time)` returns the UNSTEPPED
+     initial value at t=0 and advances `floor(t*12)` steps (wall-clock 12 Hz,
+     no initial advance): one LCG step behind C# at t=0, cadence by elapsed
+     time rather than draw count. The phase/cadence difference is accepted
+     (probabilistic flame/particle jitter only) so the seed stays a pure
+     function of time; the emit-battery test pins this schedule.
   2. `DrawGrass`/`DrawAnyDirectionalGrass` (`:8346-8352`, `:8403-8409`)
      and the two multi-tile-grass-in-wind passes (`:8974-8980`,
      `:9485-9491`): `flag = _rand.Next(4)==0` — a REAL `_rand` draw per

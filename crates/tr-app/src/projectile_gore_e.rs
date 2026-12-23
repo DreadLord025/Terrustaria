@@ -1,7 +1,7 @@
 //! `Projectile.cs`'s `Gore.NewGore*` spawn sites — wave E: sites 41-51 in
-//! source order (`:62891`, `:68780`, `:68828`, `:70444`-`:70463`,
-//! `:70894`, `:70912`-`:70915`). The 1085 mirror's four consecutive
-//! `NewGore` lines (`:70912-70915`) are ONE keep-one group — the wave
+//! source order (`:63911`, `:69840`, `:69890`, `:71538`-`:71557`,
+//! `:72052`, `:72074`-`:72077`). The 1085 mirror's four consecutive
+//! `NewGore` lines (`:72074-72077`) are ONE keep-one group — the wave
 //! carries 11 sites rather than split a C# statement block (the d55
 //! party-hat-block precedent).
 //!
@@ -14,28 +14,28 @@
 //!
 //! | # | C# site | arm |
 //! | --- | --- | --- |
-//! | 41 | `:62891` | `AI_026` 860 idle gore loop (3+Next(3) × 1218) |
-//! | 42 | `:68780` | `AI_135_OgreStomp` tile gore (the wave-D row) |
-//! | 43 | `:68828` | `AI_136_BetsyBreath` gore |
-//! | 44-46 | `:70444`/`:70454`/`:70463` | `AI_145_BookStaffStorm` 3 gores |
-//! | 47 | `:70894` | `Kill()` 1020/1105 corner gores (4 × Next(5)) |
-//! | 48-51 | `:70912`-`:70915` | `Kill()` 1085 mirror (1394-1397) |
+//! | 41 | `:63911` | `AI_026` 860 idle gore loop (3+Next(3) × 1218) |
+//! | 42 | `:69840` | `AI_135_OgreStomp` tile gore (the wave-D row) |
+//! | 43 | `:69890` | `AI_136_BetsyBreath` gore |
+//! | 44-46 | `:71538`/`:71548`/`:71557` | `AI_145_BookStaffStorm` 3 gores |
+//! | 47 | `:72052` | `Kill()` 1020/1105 corner gores (4 × Next(5)) |
+//! | 48-51 | `:72074`-`:72077` | `Kill()` 1085 mirror (1394-1397) |
 //!
 //! ## RNG notes specific to this wave
 //!
 //! * The ogre-stomp tile gore (42) is the SAME row as the ground explosion
-//!   (`:53456`) — keep-one onto `ground_explosion_tile_gore`; the caller's
-//!   walk keeps the `num5 <= 0 || Next(3) == 0` gate (`:68755`) and the
-//!   922 dust-only branch (`:68760-68777`).
-//! * `Utils.RandomVector2` (`Utils.cs:2431-2434`) draws TWO `NextDouble`
+//!   (`:54377`) — keep-one onto `ground_explosion_tile_gore`; the caller's
+//!   walk keeps the `num5 <= 0 || Next(3) == 0` gate (`:69815`) and the
+//!   922 dust-only branch (`:69820-69837`).
+//! * `Utils.RandomVector2` (`Utils.cs:2591-2594`) draws TWO `NextDouble`
 //!   (the Betsy position jitter); the type `61 + Next(3)` evaluates AFTER
 //!   the position argument (C# left-to-right).
 //! * The book-storm gores (44-46) share the drill shape (wave B) but the
 //!   gates are 5/7/7 and the post-writes differ (timeLeft 60/0/0, alpha
 //!   50/80/80; only the FIRST adds `velocity.X += vx`). The 1007/1008
-//!   SpecialAI==3 four draw inside the pool (`Gore.cs:1391-1402`).
+//!   SpecialAI==3 four draw inside the pool (`Gore.cs:1464-1476`).
 //! * The mirror gores (48-51) read `base.oldVelocity` AFTER the `*= 0.2`
-//!   and the position pullback (`:70905-70906`) — the caller passes the
+//!   and the position pullback (`:72066-72067`) — the caller passes the
 //!   already-scaled vector; the four types are data, only kicks draw.
 //!
 //! See docs/ANALYSIS.md "The Projectile gore sites (W4-g16)".
@@ -93,8 +93,8 @@ pub fn ai026_860_idle_gores(
     }
 }
 
-/// Site 42 — `AI_135_OgreStomp`'s tile gore (`Projectile.cs:68778-68784`):
-/// the SAME row as `CreateGroundExplosion` (`:53456`) — keep-one. The
+/// Site 42 — `AI_135_OgreStomp`'s tile gore (`Projectile.cs:69839-69844`):
+/// the SAME row as `CreateGroundExplosion` (`:54377`) — keep-one. The
 /// caller's walk keeps the dust gates and the 922 branch.
 pub fn ogre_stomp_tile_gore(
     p: &Projectile,
@@ -136,7 +136,7 @@ pub fn betsy_breath_gore(
         (p.rot as f64).cos() as f32,
         (p.rot as f64).sin() as f32,
     );
-    // `Utils.RandomVector2` (`Utils.cs:2431-2434`) — two NextDouble.
+    // `Utils.RandomVector2` (`Utils.cs:2591-2594`) — two NextDouble.
     let jx = 40.0 * rng.next_double() as f32 - 20.0;
     let jy = 40.0 * rng.next_double() as f32 - 20.0;
     let pos = center(p) + rotvec * 300.0 - Vec2::new(jx, jy);

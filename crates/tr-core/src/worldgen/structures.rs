@@ -1337,7 +1337,7 @@ fn pyramid(
     true
 }
 
-/// `WorldGen.AddBuriedChest`'s placement half (`WorldGen.cs:36293-36633` +
+/// `WorldGen.AddBuriedChest`'s placement half (`WorldGen.cs:36293-37984` +
 /// the slope-restore tail `:37970-37981`), generalised from the temple's
 /// private port (W4-c33): the downward floor scan with the shimmer/larva
 /// rejections, the `trySlope` top-slope flatten (the style-17 ±30 chest
@@ -1857,7 +1857,7 @@ pub(crate) fn pass_pots(world: &mut World, layers: &Layers, rng: &mut super::Rng
                 }
                 // `:18169-18198`: the three 2×2 boulder placements; on
                 // errorWorld each one's 2×2 body turns invisibleBlock.
-                if trap_place_tile(world, num3, j, num4, 0, false)
+                if trap_place_tile(world, num3, j, num4, 0, false, rng)
                     && error_world
                     && world.tile(num3, j).is_some_and(|t| t.kind == num4)
                 {
@@ -1867,7 +1867,7 @@ pub(crate) fn pass_pots(world: &mut World, layers: &Layers, rng: &mut super::Rng
                         }
                     }
                 }
-                if trap_place_tile(world, num3 + 2, j, num4, 0, false)
+                if trap_place_tile(world, num3 + 2, j, num4, 0, false, rng)
                     && error_world
                     && world.tile(num3 + 2, j).is_some_and(|t| t.kind == num4)
                 {
@@ -1877,7 +1877,7 @@ pub(crate) fn pass_pots(world: &mut World, layers: &Layers, rng: &mut super::Rng
                         }
                     }
                 }
-                if trap_place_tile(world, num3 + 1, j - 2, num4, 0, false)
+                if trap_place_tile(world, num3 + 1, j - 2, num4, 0, false, rng)
                     && error_world
                     && world.tile(num3 + 1, j - 2).is_some_and(|t| t.kind == num4)
                 {
@@ -1922,14 +1922,15 @@ pub(crate) fn pass_pots(world: &mut World, layers: &Layers, rng: &mut super::Rng
             while num14 < world.height - 20 {
                 if !flag2 {
                     // `:18237-18243`: the first solid floor below the start —
-                    // the live `Main.tileSolid` window: 192 (leaf block), 225
-                    // (hive) and 484 (RollingCactus) are non-solid here, and
+                    // the live `Main.tileSolid` window: 190/192 (plants/leaf
+                    // block), 225 (hive) and 484 (RollingCactus) are non-solid
+                    // here (`:16707-16708`, `:17237`, `:17533`, `:15842`), and
                     // the noTraps/errorWorld scatter leaves the boulder family
                     // `SetBoulderSolidity(false)` (`:18201`).
                     if world.tile(num13, num14).is_some_and(|t| {
                         t.active()
                             && td::TILE_SOLID.has(t.kind)
-                            && !matches!(t.kind, 192 | 225 | 484)
+                            && !matches!(t.kind, 190 | 192 | 225 | 484)
                             && !(boulder_scatter
                                 && matches!(t.kind, 138 | 664 | 711 | 712 | 713 | 714 | 715 | 716))
                     }) {
@@ -2420,7 +2421,7 @@ fn hell_fort(
             guard += 1;
             let pick = rng.range(0, 10) as usize;
             if door[pick] {
-                let ok = hell_fort_try_door(world, n24, pick, &wall_x2, &row_bot, wall_type, door_style);
+                let ok = hell_fort_try_door(world, n24, pick, &wall_x2, &row_bot, wall_type, door_style, rng);
                 door_exists2[n24][pick] = ok;
                 if ok {
                     need = false;
@@ -2461,7 +2462,7 @@ fn hell_fort(
                     if let Some(t) = world.tile_mut(x, row_top[n27]) {
                         t.flags &= !FLAG_ACTIVE;
                     }
-                    trap_place_tile(world, x, row_top[n27], 19, 13, true);
+                    trap_place_tile(world, x, row_top[n27], 19, 13, true, rng);
                     if let Some(t) = world.tile_mut(x, row_top[n27]) {
                         t.wall = wall_type;
                     }
@@ -2471,7 +2472,7 @@ fn hell_fort(
             if n26 < 4 && rooms[n26 + 1][n27] && rng.range(0, 3) == 0 {
                 // The C# calls the explicit `(x, y)` overload once here — no
                 // random row pick and no retry loop (`:33251-33255`).
-                hell_fort_try_door(world, n26, n27, &wall_x2, &row_bot, wall_type, door_style);
+                hell_fort_try_door(world, n26, n27, &wall_x2, &row_bot, wall_type, door_style, rng);
             }
         }
     }
@@ -2509,7 +2510,7 @@ fn hell_fort(
             guard += 1;
             let pick = rng.range(0, 10) as usize;
             if live[pick] {
-                let ok = hell_fort_try_door(world, n32, pick, &wall_x, &row_bot, 0, door_style);
+                let ok = hell_fort_try_door(world, n32, pick, &wall_x, &row_bot, 0, door_style, rng);
                 door_exists[n32][pick] = ok;
                 if ok {
                     need = false;
@@ -2550,7 +2551,7 @@ fn hell_fort(
             guard += 1;
             let pick = rng.range(0, 10) as usize;
             if live[pick] {
-                let ok = hell_fort_try_door(world, n35, pick, &wall_x2, &row_bot, 0, door_style);
+                let ok = hell_fort_try_door(world, n35, pick, &wall_x2, &row_bot, 0, door_style, rng);
                 door_exists2[n35][pick] = ok;
                 if ok {
                     need = false;
@@ -2621,7 +2622,7 @@ fn hell_fort(
                         if let Some(t) = world.tile_mut(x, row_top[n38]) {
                             t.flags &= !FLAG_ACTIVE;
                         }
-                        trap_place_tile(world, x, row_top[n38], 19, 13, true);
+                        trap_place_tile(world, x, row_top[n38], 19, 13, true, rng);
                     }
                 }
             }
@@ -2658,9 +2659,8 @@ fn hell_fort(
 }
 
 /// `HellFort_AttemptToPlaceDoor(doorX, doorY)` (`WorldGen.cs:33470-33488`):
-/// the two `SolidTile` probes, then the 3-row clearance + the `PlaceTile(10)`
-/// door. `noDoors: true` (the C# `SolidTile` arm) is not modelled — the port
-/// has no door-aware solidity.
+/// the two `SolidTile(..., noDoors: true)` probes (a door tile reads
+/// non-solid), then the 3-row clearance + the `PlaceTile(10)` door.
 fn hell_fort_try_door(
     world: &mut World,
     x: usize,
@@ -2669,12 +2669,13 @@ fn hell_fort_try_door(
     door_y: &[i32; 10],
     wall_type: u16,
     door_style: i32,
+    rng: &mut super::Rng,
 ) -> bool {
     let dx = door_x[x];
     let dy = door_y[y];
     if !trap_in_world(world, dx, dy, 10)
-        || !trap_solid(world, dx, dy - 4, true)
-        || !trap_solid(world, dx, dy, true)
+        || !trap_solid_no_doors(world, dx, dy - 4, true)
+        || !trap_solid_no_doors(world, dx, dy, true)
     {
         return false;
     }
@@ -2686,7 +2687,7 @@ fn hell_fort_try_door(
             }
         }
     }
-    trap_place_tile(world, dx, dy - 1, 10, door_style, false);
+    trap_place_tile(world, dx, dy - 1, 10, door_style, false, rng);
     true
 }
 
@@ -2820,6 +2821,10 @@ fn trap_solid(world: &World, x: i32, y: i32, boulder_solid: bool) -> bool {
     if !boulder_solid && TRAP_BOULDERS.contains(&t.kind) {
         return false;
     }
+    // SmoothWorld clears 190/192 until the Piles tail restores them.
+    if (t.kind == 190 && !world.tile_solid_190) || (t.kind == 192 && !world.tile_solid_192) {
+        return false;
+    }
     t.active()
         && td::TILE_SOLID.has(t.kind)
         && !td::TILE_SOLID_TOP.has(t.kind)
@@ -2835,12 +2840,22 @@ fn trap_solid_window(world: &World, x: i32, y: i32, boulder_solid: bool) -> bool
         && trap_solid(world, x, y, boulder_solid)
 }
 
+/// `WorldGen.SolidTile(i, j, noDoors: true)` (`WorldGen.cs:70882-70885`):
+/// a door (type 10) never reads solid.
+fn trap_solid_no_doors(world: &World, x: i32, y: i32, boulder_solid: bool) -> bool {
+    !world.tile(x, y).is_some_and(|t| t.kind == 10)
+        && trap_solid(world, x, y, boulder_solid)
+}
+
 /// `WorldGen.SolidTile2(int, int)` (`WorldGen.cs:71253-71270`): the
 /// platform half-brick/top-slope exemption OR slope 0.
 fn trap_solid2(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
     };
+    if (t.kind == 190 && !world.tile_solid_190) || (t.kind == 192 && !world.tile_solid_192) {
+        return false;
+    }
     t.active()
         && td::TILE_SOLID.has(t.kind)
         && ((td::SET_PLATFORMS.has(t.kind) && (t.half_brick() || t.top_slope()))
@@ -2973,30 +2988,83 @@ fn trap_can_pressure_plate(world: &World, x: i32, y: i32) -> bool {
     true
 }
 
-/// `WorldGen.KillTile`'s generation-time strip (`WorldGen.cs:64514-64519`,
-/// the `isGeneratingOrLoadingWorld → noItem` path; `ocean.rs:1907`): the tile
-/// goes inactive, frames -1, half-brick off, `ClearBlockPaintAndCoating`
-/// (paint, fullbright/Glow and the world invisible-block/Echo bit —
-/// `Tile.cs:904-909`); wall + liquid + type kept by the C# (the port zeroes
-/// `kind` per the documented `kill_tile_gen` slice). The item-drop / net /
-/// `SquareTileFrame` arms do not exist in the port's worldgen.
-fn trap_kill(world: &mut World, x: i32, y: i32) {
+/// `WorldGen.KillTile`'s generation-time strip (`WorldGen.cs:64485-64548`,
+/// the `isGeneratingOrLoadingWorld → noItem` path; `ocean.rs:1907`): the
+/// 51-on-wall-62 `Next(4)` draw (`:64485`), the `active(false)`,
+/// `halfBrick(false)`, frames -1, `ClearBlockPaintAndCoating()` and
+/// `frameNumber(0)` core (`:64514-64519`), the `netMode != 1` liquid arms
+/// (`:64522-64536`, with their `Next(2)` draws), the `TruncatesWalls`
+/// `SquareWallFrame` (`:64542-64545`), then `type = 0` and
+/// `inActive(false)` (`:64546-64547`). The 419 logic-lamp poke is app-side
+/// wiring (as in `surface.rs::kill_at`); the item-drop / net arms and the
+/// trailing `SquareTileFrame` refit do not exist in the port's worldgen.
+fn trap_kill(world: &mut World, x: i32, y: i32, rng: &mut super::Rng) {
     if !trap_in_world(world, x, y, 0) {
         return;
     }
     let i = world.index(x, y);
-    let t = &mut world.tiles[i];
+    let t = &world.tiles[i];
     if !t.active() {
         return;
     }
-    t.flags &= !FLAG_ACTIVE;
-    t.flags &= !FLAG_HALF_BRICK;
-    t.set_paint(0);
-    t.flags &= !crate::tile::FLAG_FULLBRIGHT;
-    t.kind = 0;
-    t.frame_x = -1;
-    t.frame_y = -1;
+    let kind = t.kind;
+    let wall = t.wall;
+    // `:64485-64488`: the 51-on-wall-62 noItem roll still draws during
+    // generation (`noItem` is already forced true there; the stream burn is
+    // the effect).
+    if kind == 51 && wall == 62 {
+        let _ = rng.range(0, 4);
+    }
+    // `:64514-64519`: active(false), halfBrick(false), frameX/Y = -1,
+    // ClearBlockPaintAndCoating(), frameNumber(0).
+    {
+        let t = &mut world.tiles[i];
+        t.flags &= !FLAG_ACTIVE;
+        t.flags &= !FLAG_HALF_BRICK;
+        t.flags &= !crate::tile::FLAG_INACTIVE;
+        t.set_slope(0);
+        t.frame_x = -1;
+        t.frame_y = -1;
+        t.set_paint(0);
+        t.flags &= !crate::tile::FLAG_FULLBRIGHT;
+    }
     world.set_invisible_block(x, y, false);
+    world.set_frame_number(i, 0);
+    // `:64520-64536`: the `netMode != 1` liquid arms read the original type
+    // before the `:64546` clear; the short-circuit order is C#.
+    let get_good = world.seeds.contains(SeedFlags::FOR_THE_WORTHY);
+    if kind == 58 && y > world.height - 200 {
+        // `:64522-64526`: hellstone below `Main.UnderworldLayer`.
+        let t = &mut world.tiles[i];
+        t.liquid = 128;
+        t.set_liquid_kind(LiquidKind::Lava);
+    } else if kind == 230 && get_good && rng.range(0, 2) == 0 {
+        // `:64527-64531`: crispy honey on a good world.
+        let t = &mut world.tiles[i];
+        t.liquid = 128;
+        t.set_liquid_kind(LiquidKind::Lava);
+    } else if kind != 0
+        && (kind as usize) < td::TILE_COUNT
+        && (kind == 147 || kind == 224 || td::SET_ICES.has(kind))
+        && get_good
+        && world.seeds.contains(SeedFlags::REMIX)
+        && !world.seeds.contains(SeedFlags::DRUNK)
+        && rng.range(0, 2) == 0
+    {
+        // `:64532-64536`: good-world remix ice melt.
+        let t = &mut world.tiles[i];
+        t.liquid = 64;
+        t.set_liquid_kind(LiquidKind::Water);
+    }
+    // `:64538-64545`: the 419 logic-lamp poke is app-side wiring (the
+    // pipeline has no wiring pool, same as `surface.rs::kill_at`);
+    // `TruncatesWalls` takes the radius-1 wall reframe.
+    if kind != 419 && td::SET_TRUNCATES_WALLS.has(kind) {
+        let _ = crate::framing::reframe_walls_area(world, x, y, 1, true);
+    }
+    let t = &mut world.tiles[i];
+    t.kind = 0;
+    t.flags &= !crate::tile::FLAG_INACTIVE;
 }
 
 /// `WorldGen.Place1x1` (`WorldGen.cs:45626-45673`), the default style branch
@@ -3060,6 +3128,42 @@ fn trap_place_2x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
     }
 }
 
+/// `WorldGen.PlaceDoor(i, j, type, style)` (`WorldGen.cs:32083-32113`): the
+/// 1×3 door around its middle row `j`, gated by a `nactive` solid tile two
+/// rows above (`:32091`) and `SolidTile(i, j + 2)`, then three active
+/// type-10 rows at `j-1`/`j`/`j+1` with `frameY = 54*(style%36)+{0,18,36}`
+/// and `frameX = 54*(style/36) + Next(3)*18` (one draw per row).
+fn trap_place_door(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    style: i32,
+    rng: &mut super::Rng,
+) -> bool {
+    if !trap_in_world(world, i, j - 2, 0) || !trap_in_world(world, i, j + 2, 0) {
+        return false;
+    }
+    let top_ok = world
+        .tile(i, j - 2)
+        .is_some_and(|t| t.active() && !t.inactive() && td::TILE_SOLID.has(t.kind));
+    if !top_ok || !trap_solid(world, i, j + 2, true) {
+        return false;
+    }
+    let num = style / 36;
+    let num2 = style % 36;
+    let num3 = 54 * num;
+    let num4 = 54 * num2;
+    for row in -1..=1 {
+        let i2 = world.index(i, j + row);
+        let t = &mut world.tiles[i2];
+        t.flags |= FLAG_ACTIVE;
+        t.kind = 10;
+        t.frame_y = (num4 + (row + 1) * 18) as i16;
+        t.frame_x = (num3 + rng.range(0, 3) * 18) as i16;
+    }
+    true
+}
+
 /// `WorldGen.PlaceTile(i, j, kind, mute, forced, -1, style)`
 /// (`WorldGen.cs:59939-60891`), the slice the Traps pass runs for kinds
 /// {1, 135, 137, 141, 138/484/664/711-716, 654}: the gen-time entry gate
@@ -3068,7 +3172,15 @@ fn trap_place_2x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
 /// the per-kind dispatch, and the `result = tile.active()` tail. The
 /// `SquareTileFrame` re-frame rides the post-pipeline seam. Returns whether
 /// the cell ended active.
-fn trap_place_tile(world: &mut World, x: i32, y: i32, kind: u16, style: i32, forced: bool) -> bool {
+fn trap_place_tile(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    kind: u16,
+    style: i32,
+    forced: bool,
+    rng: &mut super::Rng,
+) -> bool {
     if !trap_in_world(world, x, y, 0) {
         return false;
     }
@@ -3076,6 +3188,11 @@ fn trap_place_tile(world: &mut World, x: i32, y: i32, kind: u16, style: i32, for
     // `:59970` entry — the moss/grass special arms are other kinds' paths.
     if !(forced || !active || !td::TILE_SOLID.has(kind)) {
         return false;
+    }
+    if kind == 4 {
+        // `:60395-60438` — the torch arm carries its own Clear/reset + liquid
+        // and support gates (`edit::place_torch`).
+        return crate::edit::place_torch(world, x, y, style);
     }
     // `:60072`: an inactive cell clears tile + paint/coating + slope.
     if !active {
@@ -3090,6 +3207,19 @@ fn trap_place_tile(world: &mut World, x: i32, y: i32, kind: u16, style: i32, for
         t.set_slope(0);
         t.flags &= !FLAG_HALF_BRICK;
         world.set_invisible_block(x, y, false);
+    } else if td::SET_RESETS_HALF_BRICK_PLACEMENT_ATTEMPT.has(kind)
+        && !world
+            .tile(x, y)
+            .is_some_and(|t| crate::tileobject::frame_important(t.kind))
+    {
+        // `:60074-60079`: `ResetsHalfBrickPlacementAttempt[num] &&
+        // (!tile.active() || !Main.tileFrameImportant[tile.type])` — the
+        // active branch reads the existing cell's frame-important flag.
+        let i = world.index(x, y);
+        let t = &mut world.tiles[i];
+        t.flags &= !FLAG_HALF_BRICK;
+        t.frame_y = 0;
+        t.frame_x = 0;
     }
     // The dispatch (`:60347-60352` dart, `:60726-60736` 135/141, the
     // default block).
@@ -3106,6 +3236,55 @@ fn trap_place_tile(world: &mut World, x: i32, y: i32, kind: u16, style: i32, for
         138 | 484 | 664 | 711 | 712 | 713 | 714 | 715 | 716 | 654 => {
             trap_place_2x2(world, x, y, kind, style);
         }
+        14 | 87 | 88 | 89 => super::place_helpers::place_3x2(world, x, y, kind, style),
+        15 => super::place_helpers::place_1x2(world, rng, x, y, kind, style),
+        18 => super::place_helpers::place_2x1(world, x, y, kind, style),
+        19 | 380 => {
+            // `:60818-60827`: platform style row `frameY = 18 * style`.
+            let i = world.index(x, y);
+            let t = &mut world.tiles[i];
+            t.frame_y = (18 * style) as i16;
+            t.flags |= FLAG_ACTIVE;
+            t.kind = kind;
+        }
+        10 => {
+            // `:60440-60479`: the door arm (anchor probe, PlaceDoor, and the
+            // downward fallback that returns false when neither fits).
+            if !trap_in_world(world, x, y - 3, 0) || !trap_in_world(world, x, y + 3, 0) {
+                return false;
+            }
+            let active_at = |w: &World, yy: i32| w.tile(x, yy).is_some_and(|t| t.active());
+            let solid_kind = |w: &World, yy: i32| {
+                w.tile(x, yy).is_some_and(|t| td::TILE_SOLID.has(t.kind))
+            };
+            if !active_at(world, y - 1)
+                && !active_at(world, y - 2)
+                && active_at(world, y - 3)
+                && solid_kind(world, y - 3)
+            {
+                trap_place_door(world, x, y - 1, style, rng);
+            } else if active_at(world, y + 1)
+                || active_at(world, y + 2)
+                || !active_at(world, y + 3)
+                || !solid_kind(world, y + 3)
+            {
+                return false;
+            } else {
+                trap_place_door(world, x, y + 1, style, rng);
+            }
+        }
+        33 => super::place_helpers::place_on_table_1x1(world, rng, x, y, 33, style),
+        34 => super::dungeon_features::place_chand(world, x, y, 34, style),
+        42 => super::dungeon_features::place_1x2_top(world, x, y, 42, style),
+        91 => super::dungeon_features::place_banner(world, x, y, 91, style),
+        93 => super::place_helpers::place_1x_x(world, x, y, kind, style),
+        100 => super::place_helpers::place_2x2(world, x, y, kind, style),
+        101 => super::place_helpers::place_3x4(world, x, y, kind, style),
+        104 | 105 => super::place_helpers::place_2x_x(world, x, y, kind, style),
+        240 => super::place_helpers::place_3x3_wall(world, x, y, 240, style),
+        242 => super::place_helpers::place_6x4_wall(world, x, y, 242, style),
+        245 => super::place_helpers::place_2x3_wall(world, x, y, 245, style),
+        246 => super::place_helpers::place_3x2_wall(world, x, y, 246, style),
         _ => {
             // The default block (`:60831-60845`): active + type (the
             // 53/396/397 paint arms are other kinds').
@@ -3532,12 +3711,12 @@ fn place_trap_dart(
     // The plate: style 2 on a wall, else a 2..3 roll (`:9151-9158`).
     let floor_wall = world.tile(x2, num).map(|t| t.wall).unwrap_or(0);
     if floor_wall > 0 {
-        trap_place_tile(world, x2, num, 135, 2, true);
+        trap_place_tile(world, x2, num, 135, 2, true, rng);
     } else {
         let style = rng.range(2, 4);
-        trap_place_tile(world, x2, num, 135, style, true);
+        trap_place_tile(world, x2, num, 135, style, true, rng);
     }
-    trap_kill(world, wall_x, num11);
+    trap_kill(world, wall_x, num11, rng);
     // The dart style (`:9160-9168`): bees+noTraps+!remix rolls 1..2, liquid
     // nearby forces 1.
     let mut num17 = 0i32;
@@ -3548,7 +3727,7 @@ fn place_trap_dart(
             num17 = 1;
         }
     }
-    trap_place_tile(world, wall_x, num11, 137, num17, true);
+    trap_place_tile(world, wall_x, num11, 137, num17, true, rng);
     if num17 > 0 && seeds.dont_starve {
         if let Some(t) = world.tile_mut(wall_x, num11) {
             t.set_paint(27);
@@ -3593,7 +3772,7 @@ fn place_trap_boulder(
     }
     let num21 = x2 + rng.range(-1, 2);
     let mut num22 = num - 8;
-    // Scan up for a solid 6×4 headroom block (`:9222-9269`).
+    // Scan up for a solid 6×4 headroom block (`:9177-9189`).
     loop {
         let mut all_solid = true;
         let mut dirt_stone_mud = 0i32;
@@ -3644,15 +3823,15 @@ fn place_trap_boulder(
     } else if trap_boulder_nearby(world, num21, num22, 10) {
         return false;
     }
-    // Carve the 2-wide drop shaft, sparing bubbles (`:9291-9300`).
+    // Carve the 2-wide drop shaft, sparing bubbles (`:9242-9251`).
     for i in num21..=(num21 + 1) {
         for j in num22..=num {
             if world.tile(i, j).map(|t| t.kind).unwrap_or(0) != 379 {
-                trap_kill(world, i, j);
+                trap_kill(world, i, j, rng);
             }
         }
     }
-    // Stone-ring the 6×6 headroom (`:9301-9310`).
+    // Stone-ring the 6×6 headroom (`:9252-9261`).
     for i in (num21 - 2)..=(num21 + 3) {
         for j in (num22 - 2)..=(num22 + 3) {
             if trap_solid_window(world, i, j, true) {
@@ -3662,9 +3841,9 @@ fn place_trap_boulder(
             }
         }
     }
-    trap_place_tile(world, x2, num, 135, 7, true);
-    trap_place_tile(world, num21, num22 + 2, 1, 0, false);
-    trap_place_tile(world, num21 + 1, num22 + 2, 1, 0, false);
+    trap_place_tile(world, x2, num, 135, 7, true, rng);
+    trap_place_tile(world, num21, num22 + 2, 1, 0, false, rng);
+    trap_place_tile(world, num21 + 1, num22 + 2, 1, 0, false, rng);
     // The boulder-variant roll (`:9314-9360`).
     let mut boulder_kind: u16 = 138;
     let mut max_value = 7i32;
@@ -3700,14 +3879,14 @@ fn place_trap_boulder(
         *boulder_pets += 1;
         boulder_kind = 716;
     }
-    trap_place_tile(world, num21 + 1, num22 + 1, boulder_kind, 0, false);
+    trap_place_tile(world, num21 + 1, num22 + 1, boulder_kind, 0, false, rng);
     num22 += 2;
     // The 2×3 actuated stone floor under the boulder (`:9368-9378`).
     for i in 0..2 {
         for j in 0..3 {
             let px = num21 + i;
             let py = num22 + j;
-            trap_place_tile(world, px, py, 1, 0, false);
+            trap_place_tile(world, px, py, 1, 0, false, rng);
             world.wires.set(px, py, crate::wiring::WireColor::Red, true);
             if let Some(t) = world.tile_mut(px, py) {
                 t.flags |= FLAG_ACTUATOR;
@@ -3748,7 +3927,7 @@ fn place_trap_explosive(
             }
         }
     }
-    trap_kill(world, num5, num6);
+    trap_kill(world, num5, num6, rng);
     // The explosive write (`:9432-9435`): active + 141 + frameY 18*Next(2).
     let fy = (18 * rng.range(0, 2)) as i16;
     if let Some(t) = world.tile_mut(num5, num6) {
@@ -4539,6 +4718,9 @@ pub(crate) fn pass_piles(world: &mut World, layers: &Layers, rng: &mut super::Rn
     // `:18933` — the pass head's `Main.tileSolid[484] = false` (the live
     // slot mirror; the pass-local `PILE_NONSOLID` window carries the reads).
     world.tile_solid_484 = false;
+    // `:18925` — 190 is cleared here too; 192 is still false from SmoothWorld.
+    world.tile_solid_190 = false;
+    world.tile_solid_192 = false;
     let world_surface = layers.world_surface;
     // oceanLevel (`WorldGen.cs:10963-10974` reads `WorldGen.oceanLevel` =
     // `(worldSurface + rockLayer)/2 + 40`, the C2/evil.rs convention).
@@ -5101,8 +5283,11 @@ pub(crate) fn pass_piles(world: &mut World, layers: &Layers, rng: &mut super::Rn
     // `:19608-19619`: the solidity restores (190/192/196/189/717-719/202/
     // 225/460/379 + SetBoulderSolidity(true)) — pass-local state, no tile
     // writes; the port's TILE_SOLID is static. The live `Main.tileSolid[484]`
-    // slot follows `SetBoulderSolidity(solid: true)` (`:19619`).
+    // slot follows `SetBoulderSolidity(solid: true)` (`:19619`), and the
+    // 190/192 live slots follow `:19608-19609`.
     world.tile_solid_484 = true;
+    world.tile_solid_190 = true;
+    world.tile_solid_192 = true;
 }
 
 #[cfg(test)]

@@ -509,6 +509,9 @@ pub(crate) fn plant_living_trees_ctx(
             }
         }
     }
+    // `:15800` — the Living Trees pass tail clears `Main.tileSolid[192]`
+    // (LeafBlock); Remove Water From Sand restores it (`:16335`).
+    world.tile_solid_192 = false;
 }
 
 /// `WorldGen.cs:15640`: the living-tree anchor's ground-type test —

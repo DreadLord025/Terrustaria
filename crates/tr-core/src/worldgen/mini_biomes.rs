@@ -45,13 +45,13 @@
 //!   blotched scan with the half-solid gate, the 30×20 `CanPlace` box, the
 //!   ore fill + the `Circle(5)` hollow, the 141 explosives / 411 detonator
 //!   pair and the `WireLine` red run; the pass block is
-//!   `WorldGen.cs:21061-21101` (the `ExplosiveTrapCount` config roll)
+//!   `WorldGen.cs:21233-21274` (the `ExplosiveTrapCount` config roll)
 //! - `ThinIceBiome.Place` (`:9-34`, S1-K-2 wave C): the faithful port —
 //!   the 50×50 tile-scan gate (snow 147 must outnumber mud 59 and
 //!   dirt+stone {0,1} — active cells only — hive 225 vetoes), the
 //!   shrinking blotched 162
 //!   (`BreakableIce`) circles stepping down, the liquid-pocket clear;
-//!   the pass block is `WorldGen.cs:20941-20973` (the `ThinIcePatchCount`
+//!   the pass block is `WorldGen.cs:21110-21143` (the `ThinIcePatchCount`
 //!   config roll, the 1000-failure give-up). The snow-dominance gate is
 //!   dead in the port's compact terrain (the snow band is one 147 row +
 //!   the 161 ice shell — ANALYSIS), so the pass places nothing on a
@@ -85,6 +85,9 @@ pub(crate) fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return true;
     };
+    if (t.kind == 190 && !world.tile_solid_190) || (t.kind == 192 && !world.tile_solid_192) {
+        return false;
+    }
     t.active()
         && crate::tiledata::TILE_SOLID.has(t.kind)
         && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
@@ -5548,7 +5551,7 @@ pub(crate) fn place_thin_ice(
     true
 }
 
-/// The Micro Biomes pass's thin-ice block (`WorldGen.cs:20941-20973`,
+/// The Micro Biomes pass's thin-ice block (`WorldGen.cs:21110-21143`,
 /// S1-K-2 wave C): the `ThinIcePatchCount` config roll (Min 3, Max 5,
 /// WorldWidth — `worldgen_configuration.json:205-209`), then
 /// `RandomWorldPoint(worldSurface + 20, 50, 200, 50)`
@@ -5634,7 +5637,7 @@ pub(crate) fn place_honey_patches_around(
 // --- the mining explosives (S1-K-2 wave B) ----------------------------------
 //
 // `MiningExplosivesBiome` (`MiningExplosivesBiome.cs:10-83`) + the Micro
-// Biomes pass's explosives block (`WorldGen.cs:21061-21101`). Wave-B choice
+// Biomes pass's explosives block (`WorldGen.cs:21233-21274`). Wave-B choice
 // (documented in ROADMAP/ANALYSIS): the alphabetically earlier unported
 // classes are either big (`DeadMansChestBiome.cs` 16 KB, `HiveBiome.cs`
 // 10 KB + the faithful `Beehives` rewrite and `GenVars.larvaX/Y`), the
@@ -6148,7 +6151,7 @@ fn explosive_trap_count(count: i32, flags: crate::seeds::SeedFlags) -> i32 {
     }
 }
 
-/// The Micro Biomes pass's explosives block (`WorldGen.cs:21061-21101`):
+/// The Micro Biomes pass's explosives block (`WorldGen.cs:21233-21274`):
 /// the `actuallyNoTrapsForRealIMeanIt` and `!notTheBees || remix` gates ride
 /// the step adapter; here the `ExplosiveTrapCount` count (rolled by the
 /// caller — Min 14 / Max 29 / WorldArea, `worldgen_configuration.json:
@@ -6206,7 +6209,7 @@ pub(crate) fn pass_mining_explosives(
 // --- the dead man's chests (W4-c29) -------------------------------------------
 //
 // `DeadMansChestBiome` (`DeadMansChestBiome.cs:10-625`) + the Micro Biomes
-// pass's dead-man's-chest block (`WorldGen.cs:20916-20938`). The gold chest
+// pass's dead-man's-chest block (`WorldGen.cs:21083-21108`). The gold chest
 // is retyped to the dead man's chest 467 (style 4) and wired to dart traps,
 // boulder traps and explosives found around it. The four placement-attempt
 // caches (`:85-91`) are local Vecs; the `IntRange` draws are `Next(min,
@@ -6782,8 +6785,8 @@ fn possible_chests_to_trapify(
     out
 }
 
-/// The Micro Biomes pass's dead-man's-chest block (`WorldGen.cs:20916-
-/// 20938`, W4-c29): the `actuallyNoTrapsForRealIMeanIt` veto rides the step
+/// The Micro Biomes pass's dead-man's-chest block (`WorldGen.cs:21083-
+/// 21108`, W4-c29): the `actuallyNoTrapsForRealIMeanIt` veto rides the step
 /// adapter (there is NO notTheBees gate here — unlike the explosives
 /// block); the candidate scan runs FIRST, then the `DeadManChests` config
 /// roll (Min 10 / Max 20 / WorldWidth — `worldgen_configuration.json:191-

@@ -103,7 +103,7 @@ impl App {
         phase_trace::record(name);
     }
 
-    /// `Main.Draw`'s stack-split accelerator (`Main.cs:61781-61807`), ticked
+    /// `Main.Draw`'s stack-split accelerator (`Main.cs:63466-63512`), ticked
     /// per drawn frame before the interface handlers read it: the idle reset,
     /// then the `stackDelay` decay ladder (30/25/20/15/10/5 frames keyed on
     /// the current delay 7..3) that bottoms the delay at 2 and grows
@@ -139,28 +139,39 @@ impl App {
         }
     }
 
-    /// `Main.cs:62466-62477` — the stack-split decay after the interface's
+    /// `Main.cs:64177-64188` — the stack-split decay after the interface's
     /// MouseUI pass: no mouse button held resets the split, then one tick
     /// comes off, and the split's reaching zero clears the carried
     /// quick-craft flag.
     pub(crate) fn decay_stack_split(&mut self) {
-        // `Main.cs:62466`: the reset test keeps the cooldown armed while the
+        // `Main.cs:64177`: the reset test keeps the cooldown armed while the
         // gamepad quick-craft carry is live and the Grapple trigger is held
         // (`!quickCraftStackSplit || !Triggers.Current.Grapple`). The port has
-        // no gamepad trigger set, so "Grapple held" is the Hook action's bound
-        // key (the `controlHook` source, `Player.cs` / `TriggersSet.cs`) —
-        // only the live binding (c0110/a13-109: the hardcoded `KeyG` arm was
-        // wrong once `cHook` defaulted to `E`, `Main.cs:2179`).
-        let grapple_held = self.keys.iter().any(|k| {
-            crate::input_map::is_bound(&self.keybinds, crate::input_map::Action::Hook, *k)
-        });
+        // no gamepad trigger set, so "Grapple held" is the Hook action's live
+        // binding (`is_bound_hold`: any bound keyboard key OR the tracked mouse
+        // button — the `MouseKeys` join, `PlayerInput.cs:1506-1521`) — only the
+        // live binding (c0110/a13-109: the hardcoded `KeyG` arm was wrong once
+        // `cHook` defaulted to `E`, `Main.cs:2179`).
+        let mouse = crate::input_map::MouseHeld {
+            left: self.mouse_down,
+            right: self.place_down,
+            back: self.mouse_back_held,
+            middle: self.mouse_middle_held,
+            forward: self.mouse_forward_held,
+        };
+        let grapple_held = crate::input_map::is_bound_hold(
+            &self.keybinds,
+            crate::input_map::Action::Hook,
+            self.keys.iter(),
+            mouse,
+        );
         if !self.mine_down && !self.place_down && (!self.quick_craft_stack_split || !grapple_held) {
             self.stack_split = 0;
         }
         if self.stack_split > 0 {
             self.stack_split -= 1;
         }
-        // `Main.cs:62474-62476`: the carry clears the moment the split hits 0.
+        // `Main.cs:64185-64188`: the carry clears the moment the split hits 0.
         if self.stack_split == 0 {
             self.quick_craft_stack_split = false;
         }
@@ -185,9 +196,9 @@ impl App {
     /// snapshot the draw passes key on.
     fn frame_head(&mut self, dt: f32) -> (f32, f32) {
         // W4-g86 research/244 phase 1 — the `DoUpdate` head's ONCE-per-frame
-        // `Main.LocalPlayer.cursorItemIconReversed = false` (`Main.cs:16842`,
-        // after the showSplash return :16832-16840, before the capture gate
-        // :16886). NOT part of `MouseOversClear` (:46503-46513) — the two
+        // `Main.LocalPlayer.cursorItemIconReversed = false` (`Main.cs:17117`,
+        // after the showSplash return :17107-17115, before the capture gate
+        // :17161). NOT part of `MouseOversClear` (:46503-46513) — the two
         // clears ride different clocks (§3.2): Reversed resets every frame
         // including menus/pauses, the ID/Text/Push quad only on the in-world
         // update tick (`frame()`'s world branch).
@@ -211,15 +222,15 @@ impl App {
         // (`render_zoom_last_draw`), mirroring `Main.GameViewMatrix.Zoom`.
         let draw_zoom = self.zoom;
         self.last_draw_zoom = draw_zoom;
-        // Main.cs:16801-16815,18376 — view zoom keys (S1-B-5). The capture
-        // gate returns before the update in C# (`Main.cs:16886-16890`), and
-        // the focus-pause return (`:17127-17138`) sits before
-        // `DoUpdate_HandleInput` (`:17158` → `:18376`), so neither state may
+        // Main.cs:17076-17090,18653 — view zoom keys (S1-B-5). The capture
+        // gate returns before the update in C# (`Main.cs:17161-17165`), and
+        // the focus-pause return (`:17402-17413`) sits before
+        // `DoUpdate_HandleInput` (`:17433` → `:18653`), so neither state may
         // step the zoom.
         if !self.capture.is_capturing() && !self.focus_paused_now() {
             self.update_view_zoom_keys();
         }
-        // The adaptive fps loop's counter (`Main.cs:16961-16964`, S1-B-6):
+        // The adaptive fps loop's counter (`Main.cs:17236-17239`, S1-B-6):
         // the per-second arms run off the measured frames, dt-pinned under
         // `TR_SHOT` like the rest of the clock. The capture gate freezes it.
         if !self.capture.is_capturing() {
@@ -284,9 +295,9 @@ impl App {
         // (`UserInterface.cs:203-204`): the pointer machine's 200 ms
         // state-change gate decays with the frame step, deterministic under
         // `TR_SHOT` (dt pinned to 1/60 above). `Main.UpdateUIStates`
-        // (`Main.cs:17487-17491`) runs this whichever UI side is live, so it
-        // must not sit inside the in-game branch below — see
-        // [`App::tick_pointer_clock`]. The capture gate freezes it.
+        // (`Main.cs:17767-17780`, called at `:17314`) runs this whichever UI
+        // side is live, so it must not sit inside the in-game branch below —
+        // see [`App::tick_pointer_clock`]. The capture gate freezes it.
         if !self.capture.is_capturing() {
             self.tick_pointer_clock(dt);
         }
@@ -307,14 +318,14 @@ impl App {
                 self.front_hover_hit = None;
             }
         }
-        // `Main.cs:17048-17051`: the PVP/team-change lockout counts down once per
+        // `Main.cs:17323-17326`: the PVP/team-change lockout counts down once per
         // update, beside the UI-state tick (`UpdateAudio`/`ItemSlot.UpdateInterface`
         // neighbours) — not on the fixed world step. Both sit after the capture
-        // gate (`Main.cs:16886-16890`), so a capturing frame freezes them.
+        // gate (`Main.cs:17161-17165`), so a capturing frame freezes them.
         if !self.capture.is_capturing() && self.team_cooldown > 0 {
             self.team_cooldown -= 1;
         }
-        // W4-g56 — `ItemSlot.UpdateInterface()` (`Main.cs:17046`): the slot
+        // W4-g56 — `ItemSlot.UpdateInterface()` (`Main.cs:17321`): the slot
         // glow decay runs once per game update beside the team cooldown (the
         // same pre-`gameMenu`-return region, menus included). The chest pair
         // also honours `forceClearGlowsOnChest` (`Player.ChestChangeEvents`).
@@ -322,9 +333,9 @@ impl App {
         if !self.capture.is_capturing() {
             self.slot_glow.update_interface();
         }
-        // `Main.DoUpdate_AnimateDiscoRGB` (`Main.cs:17146`): the disco-ball
-        // colour cycle. It sits after the focus-pause return (`:17127-17138`)
-        // and after the capture gate (`:16886-16890`), so both freeze it.
+        // `Main.DoUpdate_AnimateDiscoRGB` (`Main.cs:17421`): the disco-ball
+        // colour cycle. It sits after the focus-pause return (`:17402-17413`)
+        // and after the capture gate (`:17161-17165`), so both freeze it.
         if !self.capture.is_capturing() && !self.focus_paused_now() {
             self.advance_disco();
         }
@@ -336,7 +347,7 @@ impl App {
         }
         // `Main.UpdateWorld_Time` (`Main.cs:18083-18097`, the `Main.UpdateTime`
         // call) is the last phase of the world branch's entity half, and the C#
-        // never reaches it while `Main.gameMenu` is set (`Main.cs:17166-17175`
+        // never reaches it while `Main.gameMenu` is set (`Main.cs:17441-17447`
         // returns before `DoUpdateInWorld`). It therefore runs *inside* the
         // in-world branch below, after the dust pass — see the phase list there
         // (S1-B-1) and `docs/ANALYSIS.md` "World update order".
@@ -354,12 +365,26 @@ impl App {
         // capture gate (`:16886-16890`) sits before the call and the
         // `gameMenu` check (`!gameMenu`, `:20019`/`:20031`) freezes it on
         // menu/front frames.
+        // c1416: the in-game chest/sign keyboard is a `Main.InGameUI` overlay
+        // that never sets `Main.gameMenu`, so it must not freeze autosave.
+        let in_world_keyboard = matches!(
+            self.front.as_ref(),
+            Some(crate::app::flow::FrontScreen::Keyboard(s))
+                if matches!(
+                    s.tail,
+                    crate::app::flow::KeyboardTail::ChestRename
+                        | crate::app::flow::KeyboardTail::SignEdit
+                )
+        );
         // PARTIAL (c0113/a13-110): `autosave` still accumulates the accepted
         // fixed tick `dt` instead of a wall-clock `saveTime` Stopwatch, and
         // runs in the update head (after the banked-step gate) rather than at
         // `:17220` before the accumulator return — a faithful Stopwatch needs
         // a per-App anchor field (`app/mod.rs`), outside this job's file.
-        if self.menu.is_none() && self.front.is_none() && !self.capture.is_capturing() {
+        if self.menu.is_none()
+            && (self.front.is_none() || in_world_keyboard)
+            && !self.capture.is_capturing()
+        {
             let client = matches!(self.net, crate::app::NetRole::Client(_));
             let host = matches!(self.net, crate::app::NetRole::Host(_));
             let interval: f32 = if client { 300.0 } else { 600.0 };
@@ -620,6 +645,20 @@ impl App {
             self.os_cursor_hidden = Some(vanilla_cursor);
         }
 
+        // a13-mod-05-2 / c1416: the in-game chest/sign rename is a `Main.InGameUI`
+        // overlay (`IngameFancyUI.OpenVirtualKeyboard`, `IngameFancyUI.cs:86-160`)
+        // that never touches `Main.gameMenu` (the world branch reads the same
+        // predicate). Hoisted ahead of the play-timer, listener, ambience and
+        // menu-music gates below so none of them classify it as gameMenu.
+        let in_world_keyboard = matches!(
+            self.front.as_ref(),
+            Some(crate::app::flow::FrontScreen::Keyboard(s))
+                if matches!(
+                    s.tail,
+                    crate::app::flow::KeyboardTail::ChestRename
+                        | crate::app::flow::KeyboardTail::SignEdit
+                )
+        );
         // `Main.Camera.Center` + the volume sliders for `LegacySoundPlayer.PlaySound`.
         // `Main.UpdateAudio` (`Main.cs:17044`) sits after the capture gate
         // (`:16886-16890`), so a capturing frame freezes the listener + pool.
@@ -635,7 +674,10 @@ impl App {
             // `StopPlayTimer` `_playTime += _timer.Elapsed` shape,
             // `PlayerFileData.cs:167-202`), so `save_player_plr` still writes
             // `base + running elapsed`.
-            if self.window_focused && self.menu.is_none() && self.front.is_none() {
+            if self.window_focused
+                && self.menu.is_none()
+                && (self.front.is_none() || in_world_keyboard)
+            {
                 if self.play_time_started.is_none() && self.player.is_some() {
                     self.play_time_started = Some(std::time::Instant::now());
                 }
@@ -652,7 +694,8 @@ impl App {
                 // unfocused (`LegacySoundPlayer.cs:415-423`). `window_focused`
                 // is the port's `IsSelectedApplication` (`Focused` event).
                 quiet_ambient_sounds: !self.window_focused,
-                game_menu: self.menu.is_some() || self.front.is_some(),
+                game_menu: self.menu.is_some()
+                    || (self.front.is_some() && !in_world_keyboard),
                 // The worldgen worker never plays (the port's generation runs to
                 // completion before the frame loop starts); `netMode == 2` is the
                 // `NetRole::Host` server role (`LegacySoundPlayer.cs:382-388`,
@@ -700,20 +743,6 @@ impl App {
         // `netMode != 1` belongs to `Main.AmbienceServer.Update` (`:17489`), a
         // different system. Its internal cadence is 15 *calls*
         // (`Main.cs:13468-13473`), not a wall-clock accumulator.
-        // a13-mod-05-2: the in-game chest/sign rename is a `Main.InGameUI`
-        // overlay (`IngameFancyUI.OpenVirtualKeyboard`, `IngameFancyUI.cs:86-160`)
-        // that never touches `Main.gameMenu`, so it must not count as a
-        // menu/front screen for the menu-music, ambience and quiet gates below.
-        // Hoisted ahead of them (the world branch reads the same predicate).
-        let in_world_keyboard = matches!(
-            self.front.as_ref(),
-            Some(crate::app::flow::FrontScreen::Keyboard(s))
-                if matches!(
-                    s.tail,
-                    crate::app::flow::KeyboardTail::ChestRename
-                        | crate::app::flow::KeyboardTail::SignEdit
-                )
-        );
         // `Main.cs:17441-17450`: the `gameMenu` block only returns when
         // `netMode != 2`; a Host/server (`netMode == 2`) falls through to
         // `Ambience()` (`:17508`). The focus return (`:17402-17413`) and the

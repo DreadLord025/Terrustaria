@@ -943,7 +943,9 @@ fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<Loa
         let y = r.i32()?;
         let is_sign = match world.tile(x, y) {
             Some(t) => t.active() && (t.kind == 55 || t.kind == 85),
-            None => false,
+            // `:3938` indexes `Main.tile[num9, num10]` directly: an out-of-range
+            // coordinate throws and fails the load, it does not drop the sign.
+            None => bail!("old-format sign at ({x}, {y}) is outside the world"),
         };
         if is_sign {
             signs.push(sections::WldSign { text, x, y });
@@ -991,22 +993,24 @@ fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<Loa
             homeless_despawn: false,
         });
     }
-    // `:3971-4001`: the v31..83 legacy NPC-name strings (17, 18, 19, 20, 22,
-    // 54, 38, 107, 108; >=35: 124; >=65: 160, 178, 207, 208, 209, 227, 228,
-    // 229; >=79: 353). Consumed; see the doc comment.
+    // `:3971-4001`: the v31..83 legacy `NPC.setNPCName` strings, in the C#
+    // call order (17, 18, 19, 20, 22, 54, 38, 107, 108; >=35: 124; >=65: 160,
+    // 178, 207, 208, 209, 227, 228, 229; >=79: 353). They are stored on the
+    // section and applied to the loaded NPCs by the app glue.
     if (31..=83).contains(&version) {
-        let mut names = 9usize;
+        let mut ids: Vec<i32> = vec![17, 18, 19, 20, 22, 54, 38, 107, 108];
         if version >= 35 {
-            names += 1;
+            ids.push(124);
             if version >= 65 {
-                names += 8;
+                ids.extend([160, 178, 207, 208, 209, 227, 228, 229]);
                 if version >= 79 {
-                    names += 1;
+                    ids.push(353);
                 }
             }
         }
-        for _ in 0..names {
-            let _ = r.string()?;
+        for npc_type in ids {
+            let name = r.string()?;
+            npcs.legacy_names.push((npc_type, name));
         }
     }
     // `:4002-4005`: a live invasion re-derives `invasionSizeStart`.
@@ -1119,15 +1123,15 @@ fn fix_old_sunflower(
     let style = gen_rand.next_max(3) * 36;
     let width = world.width;
     let height = world.height;
+    let mut frame = style;
     for k in start_x..start_x + 2 {
-        let mut frame = style;
         for l in num2..num2 + 4 {
             if k >= 0 && l >= 0 && k < width && l < height {
                 let idx = world.index(k, l);
                 world.tiles[idx].frame_x = frame as i16;
             }
-            frame += 18;
         }
+        frame += 18;
     }
 }
 

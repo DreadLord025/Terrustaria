@@ -28,13 +28,15 @@ use crate::tiledata::{TILE_COUNT, WALL_COUNT};
 use crate::world::World;
 
 /// `Skyblock.denyAllGeneration` (`WorldGen.cs:3084`) — true for every
-/// skyblock world. The 75 passes whose body gates on it (the C# anchor
+/// skyblock world. The 74 passes whose body gates on it (the C# anchor
 /// census, `AddPasses` `:11502-22143`, mapped to the port's `VANILLA_CHAIN`
 /// names). TerrainPass is a class pass with no inline gate (it always runs;
-/// the Skyblock pass clears its tiles), so it is NOT here.
+/// the Skyblock pass clears its tiles), so it is NOT here; the `Dunes` pass is
+/// added unconditionally and runs its dungeon-setup prefix before its own
+/// `!Skyblock.denyAllGeneration` gate (`WorldGen.cs:11551-11560`), so it is
+/// body-gated in `step_dunes`, not pruned here.
 pub(crate) const SKYBLOCK_DENY_ALL_PASSES: &[&str] = &[
-    "Dunes",                          // WorldGen.cs:11517
-    "Ocean Sand",                     // :11580
+    "Ocean Sand",                     // :11614
     "Sand Patches",                   // :11689
     "Tunnels",                        // :11718
     "Mount Caves",                    // :11784
@@ -1662,9 +1664,14 @@ mod tests {
             assert!(skyblock_prunes(name, sky, micro), "{name} should prune");
             assert!(!skyblock_prunes(name, classic, micro), "{name} classic");
         }
-        assert_eq!(SKYBLOCK_DENY_ALL_PASSES.len(), 75);
+        assert_eq!(SKYBLOCK_DENY_ALL_PASSES.len(), 74);
         // Terrain is a class pass — never pruned by the skyblock arm.
         assert!(!skyblock_prunes("Terrain", sky, micro));
+        // Dunes runs its unconditional dungeon-setup prefix (`WorldGen.cs:
+        // 11553-11559`) before its body gate, so it is body-gated in
+        // `step_dunes`, not pruned here.
+        assert!(!SKYBLOCK_DENY_ALL_PASSES.contains(&"Dunes"));
+        assert!(!skyblock_prunes("Dunes", sky, micro));
     }
 
     /// denySomeGeneration: the eight micro-seeds each open the denySome

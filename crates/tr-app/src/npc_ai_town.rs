@@ -324,19 +324,6 @@ pub fn attack_type(net_id: i32) -> i32 {
     }
 }
 
-/// `NPCID.Sets.AttackFrameCount` (`ID/NPCID.cs:4839`), default 0: the
-/// rows the `FindFrame` humanoid-group pose chain reserves at the bottom
-/// of the sheet (`num60 = npcFrameCount - AttackFrameCount[type]`).
-pub fn attack_frame_count(net_id: i32) -> u32 {
-    match net_id {
-        17 | 18 | 19 | 38 | 107 | 124 | 142 | 178 | 207 | 208 | 227 | 353 | 633 | 369 | 453
-        | 441 | 550 | 588 => 4,
-        20 | 54 | 108 | 160 | 663 => 2,
-        22 | 209 | 228 | 229 | 368 => 5,
-        _ => 0,
-    }
-}
-
 /// `NPCID.Sets.AttackTime` (`ID/NPCID.cs:4851`), default −1.
 pub fn attack_time(net_id: i32) -> i32 {
     match net_id {

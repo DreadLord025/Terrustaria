@@ -507,9 +507,21 @@ impl BuffSlots {
     /// `whoAmI == Main.myPlayer` guard always holds in the single-player port.
     /// The mount refresh (`buffTime = 10`, `:9956-9959`) and the per-buff effect
     /// chain (`:9950-12144`) land with M2-MOUNT / M2-BUFF-3/4.
+    ///
+    /// c4467-c4476 — an occupied slot already at `buff_time <= 0` at loop entry
+    /// is dead per the C# `:9942` skip (which runs BEFORE the `:9948` decrement)
+    /// and stays dead until the `:25791-25797` purge. It is marked -1 here so
+    /// the split arm passes' `< 0` gates (`buff_frame_wiring`, accessory,
+    /// summon, lights, `holding_index` / starving-state `>= 0`) skip it: only a
+    /// slot decremented 1 -> 0 THIS tick still reads `buff_time == 0` and runs
+    /// its expiry-tick arm once.
     pub fn update_buffs_tick(&mut self) {
         for j in 0..MAX_BUFFS {
-            if self.buff_type[j] <= 0 || self.buff_time[j] <= 0 {
+            if self.buff_type[j] <= 0 {
+                continue;
+            }
+            if self.buff_time[j] <= 0 {
+                self.buff_time[j] = -1;
                 continue;
             }
             if !time_left_does_not_decrease(self.buff_type[j]) {
@@ -839,7 +851,9 @@ mod tests {
         for _ in 0..5 {
             b.update_buffs_tick();
         }
-        assert_eq!(b.buff_time[0], 0); // ran out, stays at 0 until removed
+        // 3 -> 2 -> 1 -> 0 (the expiry tick, arm still runs) -> -1 (already
+        // dead at loop entry, C# `:9942` skip; c4467-c4476 sentinel).
+        assert_eq!(b.buff_time[0], -1);
         assert_eq!(b.buff_time[1], 100);
         assert_eq!(b.buff_time[2], 100);
     }

@@ -76,10 +76,10 @@ pub fn block_below_makes_sand_fall(world: &World, x: i32, y: i32) -> bool {
     below.active() && below.kind == 165
 }
 
-/// `WorldGen.AllowsSandfall` (`WorldGen.cs:86612-86624`): the tile ABOVE the
+/// `WorldGen.AllowsSandfall` (`WorldGen.cs:88208-88220`): the tile ABOVE the
 /// falling block must not be a chest/sensor/statue-anchor (the kinds that
 /// sit on sand and must not drop). An absent above cell (out of world) refuses,
-/// matching the C# `if (tileTopCache == null) return false;` (`:86614-86617`).
+/// matching the C# `if (tileTopCache == null) return false;` (`:88210-88213`).
 fn allows_sandfall(world: &World, x: i32, y: i32) -> bool {
     let Some(above) = world.tile(x, y - 1) else {
         return false;
@@ -87,7 +87,7 @@ fn allows_sandfall(world: &World, x: i32, y: i32) -> bool {
     if !above.active() {
         return true;
     }
-    // `:86619`: `TileID.Sets.BasicChest` {21,467} + `BasicChestFake`
+    // `:88215`: `TileID.Sets.BasicChest` {21,467} + `BasicChestFake`
     // {441,468} + the explicit 323/88/80/77/26/475/470/597. The old port
     // hard-coded 21 and wrongly included 34/72 (neither is in the C# set).
     !(matches!(above.kind, 323 | 88 | 80 | 77 | 26 | 475 | 470 | 597)
@@ -108,7 +108,7 @@ pub struct FallSpawn {
     pub tile_kind: u16,
 }
 
-/// `WorldGen.SpawnFallingBlockProjectile` (`WorldGen.cs:86039-86090`): the
+/// `WorldGen.SpawnFallingBlockProjectile` (`WorldGen.cs:87633-87687`): the
 /// checks + `tileCache.ClearTile()` (the caller clears) + the spawn data.
 pub fn check_falling(world: &World, x: i32, y: i32) -> Option<FallSpawn> {
     let tile = world.tile(x, y)?;
@@ -319,7 +319,7 @@ mod tests {
         let mut w = world();
         put(&mut w, 10, 20, 53); // sand, air below
         let spawn = check_falling(&w, 10, 20).unwrap();
-        assert_eq!(spawn.proj_kind, 31, "the default sand ball (`:86570`)");
+        assert_eq!(spawn.proj_kind, 31, "the default sand ball (`:88153`)");
         assert_eq!(spawn.damage, 10);
         assert_eq!(spawn.x, 10.0 * 16.0 + 8.0);
         assert_eq!(spawn.tile_kind, 53);
@@ -361,7 +361,7 @@ mod tests {
         assert!(check_falling(&w, 10, 20).is_none(), "`AllowsSandfall`");
     }
 
-    /// `AllowsSandfall` (`WorldGen.cs:86619`): the blocker set is
+    /// `AllowsSandfall` (`WorldGen.cs:88215`): the blocker set is
     /// `BasicChest` {21,467} + `BasicChestFake` {441,468} + the explicit
     /// 323/88/80/77/26/475/470/597. 34 and 72 are NOT in the C# set — the
     /// old hard-coded arm falsely blocked them.

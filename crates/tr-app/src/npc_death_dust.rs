@@ -128,8 +128,8 @@
 //! batches 11-13, the 17 g8/d120/f42 row-gated activations of
 //! batches 14-15 and the 105 base-fold activation of batch 16).
 //!
-//! `HitEffect` runs inside `StrikeNPC_Inner` (`NPC.cs:81488`), BEFORE
-//! `checkDead` (`:81561` → `:78040`); the port batches deaths into the NPC
+//! `HitEffect` runs inside `StrikeNPC_Inner` (`NPC.cs:82480`), BEFORE
+//! `checkDead` (`:79142` — the DeathSound call at `:78998`'s guard); the port batches deaths into the NPC
 //! pass (the S1-E-21c recorded deviation), so the feed rides the death
 //! retain in `world_sim/npcs.rs` ahead of the death cue — the W4-c12
 //! `style74_death_feed` precedent. Every draw hits the `UpdateNPCs` stream.

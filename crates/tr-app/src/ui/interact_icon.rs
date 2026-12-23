@@ -266,7 +266,8 @@ pub(crate) fn draw_with_pulse(
         // the held kind (the icon-ID override would skip it): the paint
         // tools' `FindPaintOrCoating` pick at the verbatim offsets.
         if kind == held.kind {
-            if let Some((ammo, offset)) = crate::item::paint_tool_preview(held.kind, inventory, equip)
+            if let Some((ammo, offset)) =
+                crate::item::paint_tool_preview(held.kind, inventory, equip, mouse_item)
             {
                 if let Some((uv, iw, ih)) = slot::item_icon_rect(lookups, ammo.kind, 0) {
                     // `:46264` passes `Item.GetDrawHitbox(type, null)` as the
@@ -290,6 +291,36 @@ pub(crate) fn draw_with_pulse(
             }
         }
     }
+    // `Main.cs:46271-46275` — the rarity-colour second draw, outside the
+    // `num > 0` gate: when `cursorItemIconID == 0` and the held slot's
+    // `Item.color` is not `default(Color)` (XNA `Color.Transparent`
+    // `(0, 0, 0, 0)`), the held item sheet draws a second time with
+    // `heldItem.GetColor(Color.White)` (equal to the raw `item.color` bytes),
+    // `Item.GetDrawHitbox(type, null)` as the source rect, top-left at
+    // `(mouseX + 10, mouseY + 10)` (NO `cursorItemIconPush`), `cursorScale`
+    // and `SpriteEffects.None` (never flipped). In the cache-linger lane
+    // (`!flag`) the C# swaps the nonzero cache id into `cursorItemIconID`
+    // (`:46232-46236`), so the `== 0` gate fails there: `flag && icon_id == 0`.
+    if flag && icon_id == 0 {
+        let slot_color = super::slot::item_color(held.kind, pulse.player_colors);
+        if slot_color != [0, 0, 0, 0] {
+            if let Some((uv, w, h)) = slot::item_draw_hitbox_rect(lookups, held.kind) {
+                let color = crate::render::te_furniture::item_get_color(slot_color, [255; 4]);
+                let tint = [
+                    color[0] as f32 / 255.0,
+                    color[1] as f32 / 255.0,
+                    color[2] as f32 / 255.0,
+                    color[3] as f32 / 255.0,
+                ];
+                r.push_ui_sprite(
+                    [mouse[0] + 10.0, mouse[1] + 10.0],
+                    [w * cursor_scale, h * cursor_scale],
+                    uv,
+                    tint,
+                );
+            }
+        }
+    }
 }
 
 /// Compatibility wrapper for callers that do not pass the live HUD pulse yet:
@@ -300,7 +331,7 @@ pub(crate) fn draw_with_pulse(
 /// [`draw_with_pulse`] with it; `app/frame/draw.rs`'s `draw_hud` pulse should
 /// likewise set `g_fade: crate::item::main_g_fade(anim_time)` — both are
 /// cross-file follow-ups.
-#[allow(clippy::too_many_arguments)]
+#[allow(dead_code, clippy::too_many_arguments)]
 pub(crate) fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -421,14 +452,14 @@ mod tests {
         let mut inv = [EMPTY_SLOT; INV];
         let equip = inv::EquipSlots::default();
         inv[0] = ItemSlot { kind: 1073, count: 5, ..EMPTY_SLOT }; // Red Paint
-        let brush = crate::item::paint_tool_preview(1071, &inv, &equip);
+        let brush = crate::item::paint_tool_preview(1071, &inv, &equip, &EMPTY_SLOT);
         assert_eq!(brush.map(|(s, o)| (s.kind, o)), Some((1073, [22.0, 22.0])));
-        let roller = crate::item::paint_tool_preview(1544, &inv, &equip);
+        let roller = crate::item::paint_tool_preview(1544, &inv, &equip, &EMPTY_SLOT);
         assert_eq!(roller.map(|(s, o)| (s.kind, o)), Some((1073, [28.0, 28.0])));
-        assert!(crate::item::paint_tool_preview(1100, &inv, &equip).is_none());
+        assert!(crate::item::paint_tool_preview(1100, &inv, &equip, &EMPTY_SLOT).is_none());
         // No paint stocked: no preview.
         let empty = [EMPTY_SLOT; INV];
-        assert!(crate::item::paint_tool_preview(1071, &empty, &equip).is_none());
+        assert!(crate::item::paint_tool_preview(1071, &empty, &equip, &EMPTY_SLOT).is_none());
     }
 
     /// c2503 (a03-074): the cursor icon's tint runs `Item.GetAlpha` twice

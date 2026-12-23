@@ -619,10 +619,15 @@ impl Rain {
     /// while dry, decay toward 0 UNCONDITIONALLY (`maxRaining` is not read —
     /// the earlier single clamp-toward-target was observation-equal only
     /// because `StopRain` zeroes the target). `num5 = 0.0005 * max(1, dayRate)`
-    /// per step (`:63605-63609`).
-    fn ramp_cloud_alpha(&mut self, day_rate: i32) {
+    /// per step (`:63605-63609`), `*= 20` under `Main.gameMenu`
+    /// (`:63611-63614`).
+    fn ramp_cloud_alpha(&mut self, day_rate: i32, game_menu: bool) {
         let rate = day_rate.max(1) as f32;
-        let ramp = RAMP_PER_TICK * rate;
+        let mut ramp = RAMP_PER_TICK * rate;
+        // `:63611-63614`: `if (gameMenu) num5 *= 20f`.
+        if game_menu {
+            ramp *= 20.0;
+        }
         if self.raining {
             // `:63617-63632`.
             if self.intensity > self.target {
@@ -645,18 +650,16 @@ impl Rain {
         }
     }
 
-    /// The draw-side half of the `cloudAlpha` ramp (`Main.cs:63615-63641`): the
-    /// C# ramp sits at `DoDraw` method level (no `gamePaused` return between
-    /// `:63392` and `:63605`), so it keeps easing while the world is paused.
-    /// The port's [Self::tick] owns the unpaused cadence (the 60 Hz
-    /// accumulator); this step is what `app/frame/draw.rs` runs on the frames
-    /// the pause/focus gate skips (`a17-rain-02-5`). Exactly one of the two
-    /// runs per frame, so the ramp never double-steps.
-    pub(crate) fn cloud_alpha_paused_step(&mut self, day_rate: i32) {
+    /// The per-drawn-frame `cloudAlpha` ramp (`Main.cs:63605-63641`): the C#
+    /// ramp sits at `DoDraw` method level (no `gamePaused` return), so it
+    /// steps ONCE per drawn frame — paused frames and front screens included
+    /// (`app/frame/draw.rs` calls this at the draw head). `game_menu` is the
+    /// `Main.gameMenu` x20 factor (`:63611-63614`).
+    pub(crate) fn cloud_alpha_paused_step(&mut self, day_rate: i32, game_menu: bool) {
         if self.forced.is_some() {
             return;
         }
-        self.ramp_cloud_alpha(day_rate);
+        self.ramp_cloud_alpha(day_rate, game_menu);
     }
 
     fn rand01(&mut self) -> f32 {
@@ -713,19 +716,13 @@ impl Rain {
         self.rng.next_range(lo, hi)
     }
 
-    /// Fixed 60 Hz stepping, independent of frame rate. The drop sim and the
-    /// visual ramps only — the event lifecycle moved onto the shared world tick
-    /// (`update_time`, driven by `world_sim::weather::update_world_tick`) and the
-    /// lightning chain runs there too (`thunder_step`). `day_rate` scales the
-    /// ramps (`Main.cs:63605-63609`'s `num4 < 1 → 1` clamp shape).
-    ///
-    /// KNOWN DEVIATION (a17-rain-02-5): the C# ramps `cloudAlpha` at method
-    /// level in `DoDraw` (`Main.cs:63605-63641`, no `gamePaused` return), so it
-    /// eases per DRAW. The port's unpaused cadence stays on this 60 Hz
-    /// accumulator (the per-frame-rate deviation the whole drop sim shares);
-    /// the paused/focus-paused frames are covered by
-    /// [`Self::cloud_alpha_paused_step`] at the draw head, so the ramp never
-    /// freezes with the pause gate (`app/frame/world.rs`).
+    /// Fixed 60 Hz stepping, independent of frame rate — the drop sim only.
+    /// The event lifecycle moved onto the shared world tick (`update_time`,
+    /// driven by `world_sim::weather::update_world_tick`) and the lightning
+    /// chain runs there too (`thunder_step`). The `cloudAlpha` ramp is NOT
+    /// here: `Main.cs:63605-63641` sits at `DoDraw` method level once per
+    /// drawn frame, ported as [`Self::cloud_alpha_paused_step`] at the draw
+    /// head (`app/frame/draw.rs`, with the `gameMenu` x20 factor).
     ///
     /// `pool` is the splash drain seam (g67 `40128e5d`, transplanted per
     /// `docs/research/83-weather-reconcile.md` §3): `Some((DustPool, SpawnCtx))`
@@ -767,19 +764,12 @@ impl Rain {
             self.intensity = f;
             self.target = f;
             self.raining = f > 0.01;
-        } else {
-            // M1.4-BG-22 phase 2: the session schedule (timer rolls) is retired —
-            // the vanilla state machine (`update_time`) runs on the shared world
-            // tick. Only the `cloudAlpha` ramp remains here, per rain tick
-            // (documented deviation vs C#'s per-draw ramp, `Main.cs:63615-63641`),
-            // scaled by `max(1, dayRate)` (`:63605-63609`). The `gameMenu` ×20
-            // arm (`:63611-63614`) folds — the port's rain rig never ticks in
-            // the menus (the front end runs `update_menu_music`, not this).
-            // The paused frames' half of the C# per-draw ramp is
-            // [`Self::cloud_alpha_paused_step`] at the draw head
-            // (`a17-rain-02-5`).
-            self.ramp_cloud_alpha(i.day_rate);
         }
+        // M1.4-BG-22 phase 2: the session schedule (timer rolls) is retired —
+        // the vanilla state machine (`update_time`) runs on the shared world
+        // tick. The `cloudAlpha` ramp is NOT here: `Main.cs:63605-63641` sits
+        // at `DoDraw` method level, once per drawn frame, ported as
+        // [`Self::cloud_alpha_paused_step`] at the draw head (`app/frame/draw.rs`).
 
         // `cloudBGAlpha` no longer ramps here: the C# walks it per DRAW inside
         // `DrawSurfaceBG` (`Main.cs:61027-61042`), ported as
@@ -3056,7 +3046,11 @@ mod tests {
         let mut rain = Rain::with_forced(11, None, false);
         rain.raining = true;
         rain.target = 1.0;
-        run(&mut rain, &w, 600);
+        for _ in 0..600 {
+            rain.update(&w, &inputs(), 1.0 / 60.0, None);
+            // `Main.cs:63605-63641`: the ramp is per drawn frame.
+            rain.cloud_alpha_paused_step(1, false);
+        }
         let a = rain.visual_alpha();
         assert!(a > 0.1 && a < 0.5, "ramp {a}");
     }
@@ -3066,23 +3060,29 @@ mod tests {
     /// overshoot snap; the NOT-raining arm decays toward 0 ignoring
     /// `maxRaining` entirely.
     ///
-    /// KNOWN DEVIATION a17-rain-02-5: the C# runs this ramp per DRAW in
-    /// `DoDraw` (`Main.cs:63605-63641`, `num4 = max(1, dayRate)`, x20 in
-    /// `gameMenu`); the port steps it on `Rain::update`'s 60 Hz tick (paused
-    /// frames catch up at the draw head via `cloud_alpha_paused_step`). This
-    /// test therefore drives one 1/60 `update` and pins the documented
-    /// per-tick cadence — re-pin it per draw when the deviation closes.
+    /// The ramp is per DRAW (`Main.cs:63605-63641`, `DoDraw` level) with the
+    /// `gameMenu` x20 factor (`:63611-63614`): driven through
+    /// `cloud_alpha_paused_step`, the draw-head step.
     #[test]
     fn the_ramp_arms_chase_while_raining_and_decay_to_zero_when_dry() {
-        let w = ground();
         let i = inputs(); // dayRate 1 → the 0.0005 step
-        let step = 1.0 / 60.0;
-        // The rain-start ramp: 0 → target 0.8, one step per tick.
+        let ramp = |r: &mut Rain, game_menu: bool| r.cloud_alpha_paused_step(i.day_rate, game_menu);
+        // The rain-start ramp: 0 → target 0.8, one step per drawn frame.
         let mut start = Rain::with_forced(11, None, false);
         start.raining = true;
         start.target = 0.8;
-        start.update(&w, &i, step, None);
+        ramp(&mut start, false);
         assert!((start.intensity - 0.0005).abs() < 1e-9);
+        // `:63611-63614`: the gameMenu x20 step.
+        let mut menu = Rain::with_forced(11, None, false);
+        menu.raining = true;
+        menu.target = 0.8;
+        ramp(&mut menu, true);
+        assert!(
+            (menu.intensity - 0.01).abs() < 1e-6,
+            "menu x20: {}",
+            menu.intensity
+        );
         // The ChangeRain DOWN-shift while still raining (`:63617-63623`):
         // intensity 0.8, new target 0.3 — the ramp walks DOWN and snaps
         // at the target (no overshoot below it).
@@ -3090,14 +3090,14 @@ mod tests {
         down.raining = true;
         down.target = 0.3;
         down.intensity = 0.3002;
-        down.update(&w, &i, step, None);
+        ramp(&mut down, false);
         assert_eq!(down.intensity, 0.3, "the overshoot snap (`:63620-63623`)");
         // The up-shift snap (`:63628-63631`).
         let mut up = Rain::with_forced(11, None, false);
         up.raining = true;
         up.target = 0.3;
         up.intensity = 0.2998;
-        up.update(&w, &i, step, None);
+        ramp(&mut up, false);
         assert_eq!(up.intensity, 0.3, "the up overshoot snap");
         // The rain-STOP decay (`:63634-63641`): NOT raining with a stale
         // NON-ZERO maxRaining — the C# ignores the target and decays to 0.
@@ -3107,12 +3107,12 @@ mod tests {
         dry.raining = false;
         dry.target = 0.8; // stale — the dry arm must NOT chase it
         dry.intensity = 0.001;
-        dry.update(&w, &i, step, None);
+        ramp(&mut dry, false);
         assert!((dry.intensity - 0.0005).abs() < 1e-9, "decays DOWN, not up");
-        dry.update(&w, &i, step, None);
+        ramp(&mut dry, false);
         assert_eq!(dry.intensity, 0.0, "the 0 floor (`:63637-63640`)");
         // The floor holds — no negative drift on further dry ticks.
-        dry.update(&w, &i, step, None);
+        ramp(&mut dry, false);
         assert_eq!(dry.intensity, 0.0);
     }
 
@@ -3148,6 +3148,7 @@ mod tests {
         rain.rain_time = 50_000;
         for _ in 0..120 {
             rain.update(&w, &i, 1.0 / 60.0, None);
+            rain.cloud_alpha_paused_step(i.day_rate, false);
         }
         assert_eq!(rain.drop_count(), 0, "the !ZoneRain early-out (`Rain.cs:32`)");
         assert!(rain.is_raining(), "the event flag survives the storm zone");
@@ -3776,7 +3777,7 @@ mod tests {
         let mut fast = Rain::with_forced(11, None, false);
         fast.raining = true;
         fast.target = 1.0;
-        fast.update(&w, &i, step, None);
+        fast.cloud_alpha_paused_step(i.day_rate, false);
         assert!(
             (fast.visual_alpha() - 0.03).abs() < 1e-6,
             "60× ramp: {}",
@@ -3787,7 +3788,7 @@ mod tests {
         slow.raining = true;
         slow.target = 1.0;
         i.day_rate = 1;
-        slow.update(&w, &i, step, None);
+        slow.cloud_alpha_paused_step(i.day_rate, false);
         assert!(
             (slow.visual_alpha() - 0.0005).abs() < 1e-9,
             "dry ramp: {}",

@@ -397,11 +397,11 @@ mod npc_ai_style23;
 mod npc_ai_style25;
 mod npc_ai_style26;
 mod npc_buffs;
-// W4-g78 DOC-SWEEP lane 4: NPC.GetNPCColorTintedByBuffs (NPC.cs:91024-91141)
-// + buffColor (:90986-90993) - the debuff tint chain whose last arm is the
-// Hunter-potion floor. PORTED-UNWIRED: the render/entities.rs consumer is
-// contested by the npc-kind/style lanes; the friendly predicate stays
-// f47's shimmer::appears_friendly_to_hunter_potion (keep-one, research/76).
+// W4-g78 DOC-SWEEP lane 4: NPC.GetNPCColorTintedByBuffs (NPC.cs:92282-92401)
+// + buffColor (:92244-92251) - the debuff tint chain whose last arm is the
+// Hunter-potion floor. Wired at the render/entities.rs draw_npcs colour site;
+// the friendly predicate stays f47's
+// shimmer::appears_friendly_to_hunter_potion (keep-one, research/76).
 mod npc_hunter_tint;
 mod npc_findframe_a;
 mod npc_findframe_b;

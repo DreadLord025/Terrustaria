@@ -3,9 +3,9 @@
 //! `ProjectileID.DesertDjinnCurse` (596): the Djinn's `% 30` volley
 //! (`NPC.cs:21117-21162`) spawns it at a searched tile centre with
 //! `ai0 = this.target`; the flight is `AI()`'s aiStyle-107 arm
-//! (`Projectile.cs:33553-33678`, the 596 branch `:33582-33651` + the shared
-//! homing tail `:33653-33677`), and the death burst is `Kill()`'s 596 arm
-//! (`Projectile.cs:72470-72501`).
+//! (`Projectile.cs:34115-34240`, the 596 branch `:34144-34214` + the shared
+//! homing tail `:34215-34239`), and the death burst is `Kill()`'s 596 arm
+//! (`Projectile.cs:73780-73814`).
 //!
 //! Port notes (the projectile-arm dust convention, `projectile_ai026_a`
 //! module doc): the dust VISUALS and their pool-gated `NewDust` internals
@@ -13,14 +13,14 @@
 //! `DustPool` — but the live aiStyle-107 body now owns a `DustPool` (the
 //! 596 orbit ring + flash internals); every EXPLICIT arm-level `Main.rand`
 //! draw stays on the caller's `UpdateProjectiles` stream in the C#'s order:
-//! * the three `Next(3)` orbit gates (`:33619`) — a non-zero roll RETURNS
+//! * the three `Next(3)` orbit gates (`:34181`) — a non-zero roll RETURNS
 //!   from the whole AI (the homing tail included), so the gates are
 //!   behaviour, not just census;
 //! * the `timeLeft < 4` burst's ten `SelectRandom(27, 6)` picks
-//!   (`:33644`, one `Next(2)` each — `Utils.cs:2459-2462`);
+//!   (`:34206`, one `Next(2)` each — `Utils.cs:2459-2462`);
 //! * the Kill arm's `RotatedByRandom(π)` pairs (two `NextDouble` each,
 //!   `Utils.cs:1697-1700`) + the first two loops' radius `NextDouble`
-//!   (`:72486`/`:72491`; the third loop `:72498` has NO radius draw) —
+//!   (`:73796`/`:73801`; the third loop `:73809` has NO radius draw) —
 //!   each loop iteration's `Dust.NewDust(…, 60, 60, …)` internals come
 //!   FIRST (`Dust.cs:177-197`, six draws, the projection-arm
 //!   `new_dust_60_box`).
@@ -36,7 +36,7 @@
 //! (types 31/27 are not ChildSafety-dangerous and have no per-type tweak,
 //! so the pool adds exactly guards -> cull -> pressure bands -> 6 internals).
 //!
-//! `num805 = ai[1] / 180f * 2π` (`:33616`) is computed and never read in
+//! `num805 = ai[1] / 180f * 2π` (`:34178`) is computed and never read in
 //! the 596 branch — dead, dropped with this citation.
 
 use glam::Vec2;
@@ -46,7 +46,7 @@ use tr_core::loot::DropRng;
 use crate::player::Player;
 use crate::projectile::{DESERT_DJINN_CURSE, Projectile};
 
-/// `AI()`'s aiStyle-107 arm for the 596 curse (`Projectile.cs:33582-33677`),
+/// `AI()`'s aiStyle-107 arm for the 596 curse (`Projectile.cs:34144-34214`),
 /// one sub-step. `player` is the session player (the C# reads
 /// `Main.player[(int)ai[0]]`; the port's single player is slot 0 — any
 /// other index reads an inactive slot, the orphan branch, the
@@ -80,7 +80,7 @@ pub fn curse_ai(p: &mut Projectile, world: &World, player: Option<&Player>, rng:
     p.ai_djinn_curse(world, player, rng, &mut dust, &ctx);
 }
 
-/// `Kill()`'s 596 arm (`Projectile.cs:72470-72501`): the 60×60 recentre +
+/// `Kill()`'s 596 arm (`Projectile.cs:73780-73814`): the 60×60 recentre +
 /// damage 30/22 (the caller applies the boxed player hit and the Item14
 /// cue), then the three dust loops' draw census — each iteration opens with
 /// its `Dust.NewDust(position, 60, 60, …)` (`:73795`/`:73800`/`:73808`),
@@ -96,21 +96,21 @@ pub fn curse_ai(p: &mut Projectile, world: &World, player: Option<&Player>, rng:
 /// `:121-155`) are skipped and the six internals always draw (the C# call
 /// sites are `:73795`/`:73800`/`:73808`).
 pub fn curse_kill_draws(rng: &mut dyn DropRng) {
-    // `:72483-72487` — the four alpha-100 scale-1.5 dust-31s.
+    // `:73793-73797` — the four alpha-100 scale-1.5 dust-31s.
     for _ in 0..4 {
         new_dust_60_box(rng);
         let _ = rng.next_double(); // RotatedByRandom's first roll
         let _ = rng.next_double(); // …second roll
         let _ = rng.next_double(); // `NextDouble() * width / 2` radius
     }
-    // `:72488-72494` — the twenty noGravity scale-2.5 dust-27s (×2 vel).
+    // `:73798-73805` — the twenty noGravity scale-2.5 dust-27s (×2 vel).
     for _ in 0..20 {
         new_dust_60_box(rng);
         let _ = rng.next_double();
         let _ = rng.next_double();
         let _ = rng.next_double();
     }
-    // `:72495-72501` — the ten noGravity scale-1.5 dust-31s (×2 vel), the
+    // `:73806-73813` — the ten noGravity scale-1.5 dust-31s (×2 vel), the
     // velocity-rotated ring — two rolls each, NO radius draw.
     for _ in 0..10 {
         new_dust_60_box(rng);
@@ -261,7 +261,7 @@ mod tests {
 
     #[test]
     fn a_nonzero_gate_roll_returns_before_the_homing_tail() {
-        // `:33619-33622` — the early `return` skips the homing blend.
+        // `:34181-34184` — the early `return` skips the homing blend.
         let w = air();
         let mut pool = ProjectilePool::new();
         // Far from the player: a passing tick would blend the velocity.
@@ -296,7 +296,7 @@ mod tests {
 
     #[test]
     fn the_orphan_caps_the_life_and_latches_ai0() {
-        // `:33666-33677` — no live target: timeLeft caps at 30, ai[0] −1.
+        // `:34228-34239` — no live target: timeLeft caps at 30, ai[0] −1.
         let w = air();
         let mut pool = ProjectilePool::new();
         let i = curse(&mut pool, 1600.0, 800.0, 3.0); // target slot 3: inactive
@@ -334,7 +334,7 @@ mod tests {
 
     #[test]
     fn the_kill_census_is_296_double_draws() {
-        // `:72483-72501` — 4×9 + 20×9 + 10×8 = 296 draws: each iteration's
+        // `:73793-73813` — 4×9 + 20×9 + 10×8 = 296 draws: each iteration's
         // six `Dust.NewDust` internals (`Dust.cs:177-197`) + its two
         // `RotatedByRandom` rolls (+ the first two loops' radius roll).
         let mut a = UnifiedRandom::new(7);

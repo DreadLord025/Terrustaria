@@ -14,13 +14,13 @@ use crate::seeds::SeedFlags;
 use crate::tile::FLAG_ACTIVE;
 use crate::world::World;
 
-/// The `Sand Patches` pass (`WorldGen.cs:11689-11717`): `maxTilesX * 0.013`
+/// The `Sand Patches` pass (`WorldGen.cs:11723-11753`): `maxTilesX * 0.013`
 /// sand-53 TileRunner blobs in `[worldSurface, rockLayer)` (remix: a quarter
 /// of the count, the band `[rockLayer - 100, maxTilesY - 350)`), with the
 /// spawn-middle rejection loop — a blob whose column sits in `(0.46, 0.54)`
 /// of the width AND above `worldSurface + 150` re-rolls both coordinates
 /// (the re-roll always uses the CLASSIC band, even in remix — the C#'s
-/// `:11711-11712` keeps the non-remix `Next` there; kept verbatim).
+/// `:11745-11746` keeps the non-remix `Next` there; kept verbatim).
 /// Draw order per blob: x → classic y (ALWAYS, the remix arm overwrites it
 /// with a second draw) → (rejections) → strength `Next(15, 70)` →
 /// steps `Next(20, 130)` → the runner's own ledger.
@@ -35,15 +35,15 @@ fn sand_patch_origin(
     remix: bool,
 ) -> (i32, i32) {
     let mut x = rng.range(0, width);
-    // `WorldGen.cs:11704`: the classic `y` draw is UNCONDITIONAL — it is
+    // `WorldGen.cs:11738`: the classic `y` draw is UNCONDITIONAL — it is
     // spent even in remix worlds.
     let mut y = rng.range(world_surface_i, rock_layer_i);
     if remix {
-        // `WorldGen.cs:11705-11708`: remix OVERWRITES the classic draw with
+        // `WorldGen.cs:11739-11742`: remix OVERWRITES the classic draw with
         // a second one, so each remix blob consumes BOTH words.
         y = rng.range(remix_lo, remix_hi);
     }
-    // The spawn-middle rejection (`:11709-11713`) re-rolls on the CLASSIC band
+    // The spawn-middle rejection (`:11743-11747`) re-rolls on the CLASSIC band
     // even in remix.
     while (x as f64) > width as f64 * 0.46
         && (x as f64) < width as f64 * 0.54
@@ -60,7 +60,7 @@ pub(crate) fn pass_sand_patches(world: &mut World, rng: &mut Rng, layers: &Layer
     let remix = world.seeds.contains(SeedFlags::REMIX);
     let world_surface = layers.world_surface;
     let rock_layer = layers.rock_layer;
-    // `int num = (int)((double)Main.maxTilesX * 0.013)` (`:11695`).
+    // `int num = (int)((double)Main.maxTilesX * 0.013)` (`:11729`).
     let mut num = (width as f64 * 0.013) as i32;
     if remix {
         num /= 4;
@@ -83,7 +83,7 @@ pub(crate) fn pass_sand_patches(world: &mut World, rng: &mut Rng, layers: &Layer
             remix_hi,
             remix,
         );
-        // `TileRunner(num2, num3, Next(15, 70), Next(20, 130), 53)` (`:11714`)
+        // `TileRunner(num2, num3, Next(15, 70), Next(20, 130), 53)` (`:11750`)
         // — named-argument evaluation order: strength before steps.
         let strength = rng.range(15, 70);
         let steps = rng.range(20, 130);
@@ -102,7 +102,7 @@ pub(crate) fn pass_sand_patches(world: &mut World, rng: &mut Rng, layers: &Layer
 }
 
 /// The `Mount Caves` pass (`GenPassNameID.MountainCaves`,
-/// `WorldGen.cs:11784-11857`): `maxTilesX * 0.001` dirt mountains raised on
+/// `WorldGen.cs:11820-11893`): `maxTilesX * 0.001` dirt mountains raised on
 /// the surface (remix: ×1.5). Per mountain: the column rolls inside
 /// `[0.25, 0.75)·width`, re-rolled out of the ±90 spawn middle (non-remix)
 /// and away from every placed anchor (<100 tiles); `maxTilesX / 5` failed
@@ -115,8 +115,8 @@ pub(crate) fn pass_mount_caves(world: &mut World, gv: &mut GenVars, rng: &mut Rn
     let (width, height) = (world.width, world.height);
     let remix = world.seeds.contains(SeedFlags::REMIX);
     let world_surface = layers.world_surface;
-    gv.num_m_caves = 0; // `:11788`
-    // `int num = (int)((double)Main.maxTilesX * 0.001)` (`:11791-11795`).
+    gv.num_m_caves = 0; // `:11824`
+    // `int num = (int)((double)Main.maxTilesX * 0.001)` (`:11827-11831`).
     let mut num = (width as f64 * 0.001) as i32;
     if remix {
         num = (num as f64 * 1.5) as i32;
@@ -129,14 +129,14 @@ pub(crate) fn pass_mount_caves(world: &mut World, gv: &mut GenVars, rng: &mut Rn
         let mut x = rng.range(q_lo, q_hi);
         while !spaced {
             spaced = true;
-            // The spawn-middle exclusion (`:11806-11812`), classic only.
+            // The spawn-middle exclusion (`:11842-11848`), classic only.
             if !remix {
                 while x > width / 2 - 90 && x < width / 2 + 90 {
                     x = rng.range(q_lo, q_hi);
                 }
             }
             // The <100 spacing gate against the placed anchors
-            // (`:11813-11821`) — the fail counter accumulates across tries.
+            // (`:11849-11857`) — the fail counter accumulates across tries.
             for j in 0..gv.num_m_caves as usize {
                 if (x - gv.m_cave_x[j]).abs() < 100 {
                     fails += 1;
@@ -153,8 +153,9 @@ pub(crate) fn pass_mount_caves(world: &mut World, gv: &mut GenVars, rng: &mut Rn
             continue;
         }
         // The sky scan + the sand/gemstone proximity refusal
-        // (`:11830-11853`): a refused active tile does NOT abort the column —
-        // the C# keeps the `k` loop running (`:11844` has no `break`), and the
+        // (`:11866-11889`): a refused active tile does NOT abort the column —
+        // the C# keeps the `k` loop running (`:11866-11889`; the `break` at
+        // `:11886` sits in the placement arm), and the
         // already-set refusal flag latches, so no deeper tile can place either.
         let mut refused = false;
         for k in 0..world_surface as i32 {
@@ -163,7 +164,7 @@ pub(crate) fn pass_mount_caves(world: &mut World, gv: &mut GenVars, rng: &mut Rn
             }
             for l in x - 50..x + 50 {
                 for m in k - 25..k + 25 {
-                    // `WorldGen.InWorld(l, m)` (`:9688-9695`, fluff 0).
+                    // `WorldGen.InWorld(l, m)` (`:9640-9647`, fluff 0).
                     if l < 0 || l >= width || m < 0 || m >= height {
                         continue;
                     }
@@ -180,7 +181,7 @@ pub(crate) fn pass_mount_caves(world: &mut World, gv: &mut GenVars, rng: &mut Rn
                 gv.m_cave_x[gv.num_m_caves as usize] = x;
                 gv.m_cave_y[gv.num_m_caves as usize] = k;
                 gv.num_m_caves += 1;
-                // `WorldGen.cs:11850`: the `break` lives INSIDE the placement
+                // `WorldGen.cs:11886`: the `break` lives INSIDE the placement
                 // arm — a refused tile falls through to the next active one.
                 break;
             }
@@ -188,19 +189,19 @@ pub(crate) fn pass_mount_caves(world: &mut World, gv: &mut GenVars, rng: &mut Rn
     }
 }
 
-/// `WorldGen.Mountinater` (`WorldGen.cs:79486-79560`): the dirt-mountain
+/// `WorldGen.Mountinater` (`WorldGen.cs:80886-80974`): the dirt-mountain
 /// raiser — a shrinking circle (NOT the Manhattan runner) climbs from just
 /// below the surface tile, painting dirt 0 into inactive cells only. Draw
 /// order: `Next(80,120)` steps → `Next(40,55)` height → the two velocity
 /// draws → per iteration `Next(4)` shrink + `Next(80,120)` radius wobble +
 /// the two velocity drifts. Remix scales only the live height `num3`
-/// (`:79491-79495`); the `num2` copy it also scales is dead (F8).
+/// (`:80905-80909`); the `num2` copy it also scales is dead (F8).
 fn mountinater(world: &mut World, rng: &mut Rng, i: i32, j: i32, remix: bool) {
     let mut num = rng.range(80, 120) as f64;
     let mut num3 = rng.range(40, 55) as f64;
     if remix {
-        // C# `Mountinater` (`WorldGen.cs:79488-79495`): `num2 = num` is the
-        // copy the remix branch scales, but `num2` is OVERWRITTEN at `:79526`
+        // C# `Mountinater` (`WorldGen.cs:80902-80909`): `num2 = num` is the
+        // copy the remix branch scales, but `num2` is OVERWRITTEN at `:80940`
         // (`num2 = num * Next(80,120) * 0.01`) before any read — dead. Scaling
         // the live `num` would change the loop length, the disc radius and the
         // RNG draw count, so only `num3` scales.
@@ -216,7 +217,7 @@ fn mountinater(world: &mut World, rng: &mut Rng, i: i32, j: i32, remix: bool) {
         let mut right = (cx + num * 0.5) as i32;
         let mut top = (cy - num * 0.5) as i32;
         let mut bottom = (cy + num * 0.5) as i32;
-        // The clamps are the C#'s (`:79510-79525`): 0 and the FULL extents
+        // The clamps are the C#'s (`:80924-80939`): 0 and the FULL extents
         // (the tile getter guards the == edge rows).
         left = left.max(0);
         right = right.min(world.width);
@@ -242,7 +243,7 @@ fn mountinater(world: &mut World, rng: &mut Rng, i: i32, j: i32, remix: bool) {
         vx += rng.range(-10, 11) as f64 * 0.05;
         vy += rng.range(-10, 11) as f64 * 0.05;
         vx = vx.clamp(-0.5, 0.5);
-        // The Y clamps keep the upward drift (`:79551-79558`).
+        // The Y clamps keep the upward drift (`:80965-80972`).
         if vy > -0.5 {
             vy = -0.5;
         }
@@ -252,7 +253,7 @@ fn mountinater(world: &mut World, rng: &mut Rng, i: i32, j: i32, remix: bool) {
     }
 }
 
-/// The `Dirt Wall Backgrounds` pass (`WorldGen.cs:11858-11895`): the
+/// The `Dirt Wall Backgrounds` pass (`WorldGen.cs:11894-11932`): the
 /// per-column wall sweep from the sky down to `worldSurface + num` where
 /// `num` is a clamped `Next(-1, 2)` random walk (0..10). `wall` tracks the
 /// last active tile's kind — dirt 2, or snow 40 under a snow tile 147 —
@@ -269,11 +270,11 @@ pub(crate) fn pass_dirt_wall_backgrounds(world: &mut World, rng: &mut Rng, layer
     for i in 1..width - 1 {
         let mut wall: u16 = 2;
         let mut flag = false;
-        // `num += Next(-1, 2)` clamped to [0, 10] (`:11869-11877`).
+        // `num += Next(-1, 2)` clamped to [0, 10] (`:11906-11914`).
         num += rng.range(-1, 2);
         num = num.clamp(0, 10);
         let mut j = 0;
-        // `j < worldSurface + 10 && !(j > worldSurface + num)` (`:11878`).
+        // `j < worldSurface + 10 && !(j > worldSurface + num)` (`:11915`).
         while (j as f64) < world_surface + 10.0 && !((j as f64) > world_surface + num as f64) {
             let active = world.tile(i, j).is_some_and(|t| t.active());
             if active {
@@ -288,7 +289,7 @@ pub(crate) fn pass_dirt_wall_backgrounds(world: &mut World, rng: &mut Rng, layer
                     t.wall = wall;
                 }
             }
-            // The 2×3-solid latch (`:11888`): (i-1..=i+1) × (j..=j+1).
+            // The 2×3-solid latch (`:11925-11928`): (i-1..=i+1) × (j..=j+1).
             let solid = |x: i32, y: i32| world.tile(x, y).is_some_and(|t| t.active());
             if solid(i, j)
                 && solid(i - 1, j)

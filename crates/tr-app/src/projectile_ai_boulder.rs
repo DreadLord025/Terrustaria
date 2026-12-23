@@ -992,7 +992,7 @@ fn ai_boulder(
     if p.vel.y > 16.0 {
         p.vel.y = 16.0;
     }
-    // `:26341-26379` — the per-kind X accel.
+    // `:26627-26665` — the per-kind X accel.
     if p.kind == GHOULDER {
         if p.ai[1] == 0.0 {
             if p.vel.x > 0.0 && p.vel.x < 7.0 {
@@ -1019,7 +1019,7 @@ fn ai_boulder(
             p.vel.x -= 0.05;
         }
     }
-    // `:26380-26394` — the per-kind gravity.
+    // `:26666-26680` — the per-kind gravity.
     if p.kind == MOON_BOULDER {
         p.vel.y += 0.06;
     } else if p.kind == GHOULDER {
@@ -1029,7 +1029,7 @@ fn ai_boulder(
     } else {
         p.vel.y += 0.3;
     }
-    // `:26395-26399` — the 1048 poo-fly dust (netMode != 2 folds true): the
+    // `:26681-26686` — the 1048 poo-fly dust (netMode != 2 folds true): the
     // circular pair + the scale float, then the type-322 body (the g64
     // `trail_1048`, inlined). The only post-write is noGravity.
     if p.kind == POULDER && p.vel.length() > 1.0 {
@@ -1044,7 +1044,7 @@ fn ai_boulder(
             world,
         );
     }
-    // `:26400-26414` — the wet kills (netMode != 1 folds true). `AnyWet`
+    // `:26687-26701` — the wet kills (netMode != 1 folds true). `AnyWet`
     // (`Entity.cs:36-46`) = wet || lavaWet || honeyWet || shimmerWet.
     let any_wet = p.wet || p.lava_wet || p.honey_wet || p.shimmer_wet;
     if any_wet {
@@ -1058,7 +1058,7 @@ fn ai_boulder(
     }
 }
 
-/// `WorldGen.CanCutTile` (`WorldGen.cs:86828-86839`) — the below-tile
+/// `WorldGen.CanCutTile` (`WorldGen.cs:88424-88435`) — the below-tile
 /// planter/rope refusal (the 254 frame arm never fires for the cut kinds).
 pub(crate) fn can_cut_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(below) = world.tile(x, y + 1) else {
@@ -1072,7 +1072,7 @@ pub(crate) fn can_cut_tile(world: &World, x: i32, y: i32) -> bool {
     if !wall_ok || !planter_ok {
         return false;
     }
-    // `WorldGen.cs:86832-86835` — the 254 Lihzahrd altar cuts only once its
+    // `WorldGen.cs:88428-88431` — the 254 Lihzahrd altar cuts only once its
     // frameX reaches 144 (the powered state).
     if tile.kind == 254 {
         return tile.frame_x >= 144;
@@ -1081,7 +1081,7 @@ pub(crate) fn can_cut_tile(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// The `app.disco` stand-in for the tile-cut dust (`WorldGen.KillTile`'s
-/// `MakeTileDust` disco arms, `WorldGen.cs:69087-69160`): the module has no
+/// `MakeTileDust` disco arms, `WorldGen.cs:69840-69871`): the module has no
 /// `ProjectilePool::disco` access, so the pool's initial `Main.Initialize`
 /// value (`[255, 0, 0]`, `projectile.rs`'s `disco` default) is used. The cut
 /// kinds (484/481-483) and the SpreadTile plant/slope kinds never reach a
@@ -1267,17 +1267,22 @@ pub(crate) fn cut_tile_kill(
 /// 484 enchanted-sword cut (unconditional) then the `Next(3)`-gated
 /// cracked-brick cut. The boulder gate folds: `CanCutTiles()` true (no
 /// boulder on the `:15329` refusal list), `friendly || hostile` true,
-/// `GetTileCutIgnorance(false, trap)` = the None set for the traps
-/// (`Player.cs:44632-44644` — `fromTrap` skips the dontHurtNature arm; the
-/// 1021/1047 non-traps keep the port's no-accessory stand-in). The owner
-/// gate and `damage > 0` stay live. Each cut runs the C# `WorldGen.KillTile`
-/// (`cut_tile_kill`): the dust loop + full kill on the passed stream and
-/// the 727 / 736-738 debris spawn intent.
+/// `GetTileCutIgnorance(allowRegrowth: false, trap)` (`Player.cs:45090-45102`)
+/// = `TileCutIgnore.IgnoreDontHurtNature` when `!fromTrap && dontHurtNature`
+/// (`TileID.cs:86`: 484 + the cracked bricks 481-483 and the other
+/// nature tiles), else `TileCutIgnore.None` (always the case for a trap
+/// projectile — `fromTrap` skips the dontHurtNature arm). Both scans skip
+/// cells of the ignore set, so a non-trap 1021/1047 owner with the
+/// dontHurtNature accessory (5309/5323) cuts neither 484 nor 481-483.
+/// The owner gate and `damage > 0` stay live. Each cut runs the C#
+/// `WorldGen.KillTile` (`cut_tile_kill`): the dust loop + full kill on the
+/// passed stream and the 727 / 736-738 debris spawn intent.
 fn tile_cut_prologue(
     p: &mut Projectile,
     world: &mut World,
     rng: &mut dyn DropRng,
     local_owner: u8,
+    player: Option<&Player>,
     dust: &mut DustPool,
     dust_ctx: &SpawnCtx,
 ) {
@@ -1286,6 +1291,10 @@ fn tile_cut_prologue(
     let y0 = (((p.pos.y + p.vel.y - 1.0) / 16.0) as i32).max(0);
     let y1 = ((((p.pos.y + p.h + p.vel.y + 1.0) / 16.0) as i32) + 1).min(world.height);
     let gate = p.owner == local_owner && p.damage > 0;
+    // `:17948`/`:17986` — `Main.player[owner].GetTileCutIgnorance(false, trap)`:
+    // `!fromTrap && dontHurtNature` → `TileCutIgnore.IgnoreDontHurtNature`
+    // (484 and 481-483 are in it), otherwise `None`.
+    let ignore_dont_hurt_nature = !p.trap && player.is_some_and(|pl| pl.dont_hurt_nature);
     // `WorldGen.genRand`'s port mirror (`World::frame_rng`): snapshot before
     // the cascade and write the advanced state back before every return
     // (the `editing::break_tile` convention).
@@ -1294,9 +1303,11 @@ fn tile_cut_prologue(
     if gate {
         for i in x0..x1 {
             for j in y0..y1 {
-                let cut = world
-                    .tile(i, j)
-                    .is_some_and(|t| t.kind == 484 && can_cut_tile(world, i, j));
+                let cut = world.tile(i, j).is_some_and(|t| {
+                    !(ignore_dont_hurt_nature && td::SET_IGNORE_DONT_HURT_NATURE.has(t.kind))
+                        && t.kind == 484
+                        && can_cut_tile(world, i, j)
+                });
                 if cut {
                     cut_tile_kill(p, world, i, j, rng, &mut gen_rng, dust, dust_ctx);
                 }
@@ -1315,6 +1326,8 @@ fn tile_cut_prologue(
         for j in y0..y1 {
             let cut = world.tile(i, j).is_some_and(|t| {
                 t.active()
+                    && !(ignore_dont_hurt_nature
+                        && td::SET_IGNORE_DONT_HURT_NATURE.has(t.kind))
                     && td::SET_CRACKED_BRICKS.has(t.kind)
                     && can_cut_tile(world, i, j)
             });
@@ -1824,7 +1837,7 @@ fn boulder_movement(
         }
         if blocked {
             // `:17910-17984` — the tile-cut prologue, then the ladder.
-            tile_cut_prologue(p, world, rng, local_owner, dust, dust_ctx);
+            tile_cut_prologue(p, world, rng, local_owner, player, dust, dust_ctx);
             // `Collision.HitTiles`'s `KillTile` dust loop reads the
             // `WorldGen.genRand` mirror: snapshot/write back like the
             // prologue above (the `editing::break_tile` convention).
@@ -1989,7 +2002,7 @@ pub(crate) fn rainbow_boulder_death(
         return;
     }
     let target_start = center(p);
-    let hue_seed = rng.next_float(); // `:71196`
+    let hue_seed = rng.next_float(); // `:72384`
     // `:72384` — the C# loops `num56 < oldPos.Length`, the per-kind
     // `TrailCacheLength` depth (the port's `trail_len`), never the storage cap.
     let len = p.trail_len as f32;
@@ -2565,7 +2578,7 @@ pub(crate) fn lava_death_gore<R: tr_core::gore::GoreRng + ?Sized>(
     }
 }
 
-/// The 1053 lava death's dust body (`Projectile.cs:74877-74897`): the caller
+/// The 1053 lava death's dust body (`Projectile.cs:76407-76428`): the caller
 /// recentred + resized to 64×64 first. 25× type-31 scale-2 dust (vel ×1.4),
 /// then 40 iterations of a type-6 scale-3 dust (noGravity, vel ×5) + a type-6
 /// scale-2 dust (vel ×3). No explicit argument draws — only the internals.
@@ -2579,7 +2592,7 @@ pub(crate) fn lava_death_dust(
 ) {
     let (w, h) = (p.w as i32, p.h as i32);
     for _ in 0..25 {
-        // `:74885-74889`
+        // `:76413-76418`
         let idx = dust.new_dust(
             &mut DustDraw(rng), dust_ctx, world, p.pos, w, h,
             31, 0.0, 0.0, 100, Color::default(), 2.0,
@@ -2587,7 +2600,7 @@ pub(crate) fn lava_death_dust(
         dust.slot_mut(idx).velocity *= 1.4;
     }
     for _ in 0..40 {
-        // `:74890-74897`
+        // `:76419-76428`
         let idx = dust.new_dust(
             &mut DustDraw(rng), dust_ctx, world, p.pos, w, h,
             6, 0.0, 0.0, 100, Color::default(), 3.0,
@@ -2603,7 +2616,7 @@ pub(crate) fn lava_death_dust(
     }
 }
 
-/// `Projectile.Kill_SpiderBoulder_SpawnSpider` (`Projectile.cs:70618-70639`):
+/// `Projectile.Kill_SpiderBoulder_SpawnSpider` (`Projectile.cs:71718-71740`):
 /// the 1054's death parks one WallCreeper (164 — no wall under the centre) or
 /// WallCreeperWall (165 — a wall at `Center.X/Bottom.Y`), at the
 /// bottom-centre shifted by `velocity * 2`, with the
@@ -2636,7 +2649,7 @@ pub(crate) fn spider_boulder_spawn(p: &Projectile, world: &World) -> (u16, f32, 
     (if wall { 165 } else { 164 }, x as f32, y as f32)
 }
 
-/// The 1054 spider death's dust (`Projectile.cs:74921-74927`): 20× type-30
+/// The 1054 spider death's dust (`Projectile.cs:76454-76457`): 20× type-30
 /// dust at the box, speed (0, −1). No explicit draws, no post-writes.
 pub(crate) fn spider_death_dust(
     p: &Projectile,
@@ -2653,7 +2666,7 @@ pub(crate) fn spider_death_dust(
     }
 }
 
-/// The 1055 Ghoulder death's dust (`Projectile.cs:74928-74937`): 50× type-192
+/// The 1055 Ghoulder death's dust (`Projectile.cs:76461-76468`): 50× type-192
 /// dust at `pos + (4, 4)` box `(w − 8, h − 8)`, speed vel×0.5, alpha 100,
 /// colour (100,100,100,100); post scale ×1.5, vel ×2, noGravity.
 pub(crate) fn ghoulder_death_dust(
@@ -2677,7 +2690,7 @@ pub(crate) fn ghoulder_death_dust(
 }
 
 /// The 763 RollingCactusSpike's spawn-latch burst (`AI_001`
-/// `Projectile.cs:55518-55529`): the `localAI[0] == 0` first-tick latch sets
+/// `Projectile.cs:56467-56479`): the `localAI[0] == 0` first-tick latch sets
 /// 1, then 5× `NewDustDirect(pos − vel, w, h, 40, 0, 0, 0, default, 1.1)`,
 /// noGravity + vel ×1.5. The latch write is the caller's (it gates the burst);
 /// this fn runs only on the taken branch. No explicit argument draws.
@@ -2700,7 +2713,7 @@ pub(crate) fn spike_spawn_dust(
     }
 }
 
-/// The 763 RollingCactusSpike's Kill dust (`Projectile.cs:75067-75078`): 4×
+/// The 763 RollingCactusSpike's Kill dust (`Projectile.cs:76613-76623`): 4×
 /// type-40 dust at the box, each the `Next(2)` scale gate (×0.8 on a 0),
 /// noGravity, and the ×1.9 corpse-velocity compound (the family quirk — the
 /// dust's speed argument is the stock 0, so the compound never reaches it).
@@ -2801,7 +2814,7 @@ mod tests {
     }
 
     /// The 13 rows + the 763 spike match `SetDefaults`
-    /// (`Projectile.cs:1833-1870`, `:7038-7047`, `:9918-9937`, `:7855-7865`).
+    /// (`Projectile.cs:1864-1901`, `:7080-7089`, `:9971-9990`, `:7899-7909`).
     #[test]
     fn w4_d3_the_boulder_rows_match_set_defaults() {
         // (kind, w, h, penetrate, timeLeft, extraUpdates, trap)
@@ -2832,18 +2845,18 @@ mod tests {
             let style = if kind == ROLLING_CACTUS_SPIKE { 1 } else { 25 };
             assert_eq!(d.ai_style, style, "kind {kind} aiStyle");
         }
-        // The 1047 alone ignores water (`:9926`).
+        // The 1047 alone ignores water (`:9979`).
         assert!(proj_data(RAINBOW_BOULDER).unwrap().ignore_water);
         assert!(!proj_data(BOULDER).unwrap().ignore_water);
-        // The frame sheets (`Main.cs:8713-8714`).
+        // The frame sheets (`Main.cs:8999-9000`).
         assert_eq!(crate::projectile::proj_frames(LIFE_CRYSTAL_BOULDER), 11);
         assert_eq!(crate::projectile::proj_frames(GHOULDER), 10);
-        // The trailing modes (`ProjectileID.cs:521`: 1047 → 0, 1055 → 0).
+        // The trailing modes (`ProjectileID.cs:387`: 1047 → 0, 1055 → 0).
         assert_eq!(crate::projectile::trailing_mode(RAINBOW_BOULDER), 0);
         assert_eq!(crate::projectile::trailing_mode(GHOULDER), 0);
     }
 
-    /// The shared gravity/accel tail (`:26336-26394`): a resting 99 gains
+    /// The shared gravity/accel tail (`:26620-26680`): a resting 99 gains
     /// +0.3 Y per tick, the roll follows velocity.X ×0.06, ai[0] latches 1.
     #[test]
     fn w4_d3_the_boulder_gravity_and_roll() {
@@ -2856,18 +2869,18 @@ mod tests {
         p.ai[0] = 1.0; // vel.X != 0 skips the ladder (Projectile.cs:26534)
         let mut rng = ScriptRng::new(&[], &[]);
         ai_boulder(&mut p, &mut w, &[], None, &mut rng, 0, 0, true, &mut dust, &c);
-        assert_eq!(p.ai[0], 1.0, ":26336");
-        assert!((p.vel.y - 0.3).abs() < 1e-6, ":26393");
-        assert!((p.vel.x - 2.05).abs() < 1e-6, ":26371-26374 the +0.05 accel");
-        assert!((p.rot - 2.0 * 0.06).abs() < 1e-6, ":26334");
-        assert_eq!(p.local_ai[2], 1.0, ":26017");
-        // The 16 px/tick cap (`:26337-26340`).
+        assert_eq!(p.ai[0], 1.0, ":26622");
+        assert!((p.vel.y - 0.3).abs() < 1e-6, ":26679");
+        assert!((p.vel.x - 2.05).abs() < 1e-6, ":26655-26664 the +0.05 accel");
+        assert!((p.rot - 2.0 * 0.06).abs() < 1e-6, ":26620");
+        assert_eq!(p.local_ai[2], 1.0, ":26299");
+        // The 16 px/tick cap (`:26623-26626`).
         p.vel.y = 20.0;
         ai_boulder(&mut p, &mut w, &[], None, &mut rng, 0, 0, true, &mut dust, &c);
         assert!((p.vel.y - 16.3).abs() < 1e-6, "cap 16 then +0.3");
     }
 
-    /// The wall-nudge ladder (`:26248-26331`): a left wall at the ±8 probe
+    /// The wall-nudge ladder (`:26534-26617`): a left wall at the ±8 probe
     /// rolls the boulder right at 0.5; with no wall the parity fallback
     /// picks by `(int)(Center.X / 16) % 2`.
     #[test]
@@ -2888,7 +2901,7 @@ mod tests {
         p.ai[0] = 1.0;
         let mut rng = ScriptRng::new(&[], &[]);
         ai_boulder(&mut p, &mut w, &[], None, &mut rng, 0, 0, true, &mut dust, &c);
-        // The nudge sets 0.5, then the shared +0.05 accel (`:26371`).
+        // The nudge sets 0.5, then the shared +0.05 accel (`:26659`).
         assert!((p.vel.x - 0.55).abs() < 1e-6, "the left wall rolls right");
         // No walls: centre 1615.5 / 16 = 100 (even) → +0.5, then +0.05.
         let mut q = proj(BOULDER);
@@ -2901,7 +2914,7 @@ mod tests {
         assert!((q.vel.x - 0.55).abs() < 1e-6, "the even-parity fallback");
     }
 
-    /// The 1013 bounce factors (`:19015-19077`): a fast hit reverses ×0.95
+    /// The 1013 bounce factors (`:19034-19095`): a fast hit reverses ×0.95
     /// and bumps localAI[1]; a slow hit reverses ×0.1; >20 hard hits kill.
     #[test]
     fn w4_d3_the_bouncy_boulder_bounce() {
@@ -2927,7 +2940,7 @@ mod tests {
         bounce_ladder(&mut q, Vec2::new(0.4, 0.4), &w, &[], None, &mut rng2, &mut gen_rng, 0, true, &mut dust, &c);
         assert!((q.vel.x + 0.04).abs() < 1e-6);
         assert_eq!(q.local_ai[1], 0.0);
-        // The bounce budget (`:19073-19076`).
+        // The bounce budget (`:19092-19095`).
         let mut r = proj(BOUNCY_BOULDER);
         r.local_ai[1] = 21.0;
         r.vel = Vec2::ZERO;
@@ -2936,7 +2949,7 @@ mod tests {
         assert!(!r.active, "localAI[1] > 20 kills");
     }
 
-    /// The 1021 MoonBoulder ladder (`:18987-19014`): >4 falls bounce ×0.9,
+    /// The 1021 MoonBoulder ladder (`:19006-19033`): >4 falls bounce ×0.9,
     /// a soft landing pins localAI[1] = 999, the X bounce budget is 4.
     #[test]
     fn w4_d3_the_moon_boulder_ladder() {
@@ -2994,7 +3007,7 @@ mod tests {
         assert_eq!(rng2.float_draws, 2, "the (2, 2) lure tile's circular pair");
     }
 
-    /// The 727 spike burst (`:19092-19105`): Next(3,6)=3 + NextFloat=0 →
+    /// The 727 spike burst (`:19101-19125`): Next(3,6)=3 + NextFloat=0 →
     /// three spikes at t = 0, 1/3, 2/3; the downward halves flip ×−0.7.
     #[test]
     fn w4_d3_the_cactus_spike_burst_draw_order() {
@@ -3023,8 +3036,8 @@ mod tests {
         assert!(rng2.draws.is_empty());
     }
 
-    /// The 1055 ground bounce arms the chase (`:18961-18964`), and the
-    /// chase blend (`:26192-26195`) steers (vel×35 + toward×6)/36.
+    /// The 1055 ground bounce arms the chase (`:18962-18983`), and the
+    /// chase blend (`:26478-26481`) steers (vel×35 + toward×6)/36.
     #[test]
     fn w4_d3_the_ghoulder_bounce_and_chase() {
         let w = world();
@@ -3049,7 +3062,7 @@ mod tests {
         p.tile_collide = true;
         let mut w2 = world();
         ai_boulder(&mut p, &mut w2, &[], Some(&pl), &mut rng, 0, 0, true, &mut dust, &c);
-        assert!(!p.tile_collide, ":26180");
+        assert!(!p.tile_collide, ":26466");
         assert_eq!(p.local_ai[0], 3.0, "the ramp");
         // toward = player.Center − boulder.Center, normalized ×6, /36.
         let pc = Vec2::new(pl.x + 10.0, pl.y + 21.0);
@@ -3070,7 +3083,7 @@ mod tests {
         }
     }
 
-    /// The Shimmer arm (`:22504-22515`): >10 decays ×0.97, −0.7 lift, −10
+    /// The Shimmer arm (`:22641-22652`): >10 decays ×0.97, −0.7 lift, −10
     /// floor.
     #[test]
     fn w4_d3_the_shimmer_float() {
@@ -3083,7 +3096,7 @@ mod tests {
         assert_eq!(p.vel.y, -10.0, "the floor");
     }
 
-    /// The RainbowBoulder jump (`:20222-20256`): a stationary target 100 px
+    /// The RainbowBoulder jump (`:20243-20277`): a stationary target 100 px
     /// right solves at every speed 8..32; the LAST (32) wins —
     /// time = 100/32 = 3.125, ai[1] = (int)(3.125 − 2) = 1, and
     /// FactorAcceleration((32,0), 3.125, (0,0.6), 0) = (32, −0.9375).
@@ -3099,7 +3112,7 @@ mod tests {
         assert!(p.net_update);
     }
 
-    /// PreventSpam (`:20024-20048`): seven same-owner same-kind siblings in
+    /// PreventSpam (`:20044-20068`): seven same-owner same-kind siblings in
     /// the 6000-box kill; six survive; other owners/kinds do not count.
     #[test]
     fn w4_d3_the_rainbow_boulder_spam_cap() {
@@ -3120,7 +3133,7 @@ mod tests {
     }
 
     /// `RainbowBoulder_PerformSmartBounce` / `RainbowBoulder_JumpToEnemy`
-    /// (`:20148-20167`, `:20206-20209`): the chosen `NPC nPC` reference
+    /// (`:20132-20183`, `:20227-20230`): the chosen `NPC nPC` reference
     /// carries BOTH its `Center` and its `velocity` into `JumpToPosition`.
     /// An earlier same-centre NPC that fails `CanBeChasedBy` must not supply
     /// the intercept lead (the old centre-equality re-find returned its
@@ -3133,7 +3146,7 @@ mod tests {
         let mut p = proj(RAINBOW_BOULDER);
         p.pos = Vec2::new(1600.0, 1600.0);
         let mut bad = Npc::new(crate::npc::NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
-        bad.friendly = true; // `CanBeChasedBy` refuses (`NPC.cs:90030-90041`)
+        bad.friendly = true; // `CanBeChasedBy` refuses (`NPC.cs:91294-91305`)
         let mut good = Npc::new(crate::npc::NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
         good.vx = 8.0;
         good.vy = 0.0;
@@ -3156,7 +3169,7 @@ mod tests {
         assert!(zero.ai[1] != expected.ai[1], "the lead actually changes the solve");
     }
 
-    /// The 1047 AI gates (`:26087-26109`): ai[1] > 0 counts down and pins
+    /// The 1047 AI gates (`:26373-26396`): ai[1] > 0 counts down and pins
     /// tileCollide false in solids; ai[1] == 0 draws Next(4) then the
     /// owner-gated Next(180).
     #[test]
@@ -3187,7 +3200,7 @@ mod tests {
         assert_eq!(rng3.draws, vec![(0, 4)]);
     }
 
-    /// The 1054 cobweb trail (`:26050-26066`): the Next(7) gate draws only
+    /// The 1054 cobweb trail (`:26333-26349`): the Next(7) gate draws only
     /// for empty dry cells; a 0 places the cobweb (51).
     #[test]
     fn w4_d3_the_spider_boulder_cobweb_trail() {
@@ -3206,7 +3219,7 @@ mod tests {
         assert!(!w.tile(101, 100).unwrap().active());
     }
 
-    /// The family dust-loop body (`:74938-74948`): 30 type-1 dust, each the
+    /// The family dust-loop body (`:76473-76482`): 30 type-1 dust, each the
     /// NewDust internals THEN the Next(2) ×1.4 scale gate, and the ×1.9
     /// corpse-velocity compound (the verbatim quirk). A mirrored stream
     /// through the same pool calls lands identical records + stream tail.
@@ -3243,7 +3256,7 @@ mod tests {
         }
     }
 
-    /// The getGood BoulderExplosion (`:70563-70575`): Next(2,5) = 2 shards,
+    /// The getGood BoulderExplosion (`:71662-71675`): Next(2,5) = 2 shards,
     /// each two floats; the damage is (int)(damage × 0.75).
     #[test]
     fn w4_d3_the_boulder_explosion_shards() {
@@ -3261,7 +3274,7 @@ mod tests {
         assert!((shards[0].3 + 8.0 / 2.0f32.sqrt()).abs() < 1e-4);
     }
 
-    /// The 655 bee payload (`:75100-75121`): the three Next(3) bump gates
+    /// The 655 bee payload (`:76646-76668`): the three Next(3) bump gates
     /// (all 0 → 5 bees), the cap fold, then per bee the kind + velocity
     /// pair in order.
     #[test]
@@ -3387,7 +3400,7 @@ mod tests {
         }
     }
 
-    /// The lava flood (`:70538-70552`): the radius-4 diamond fills lava on
+    /// The lava flood (`:71637-71651`): the radius-4 disk fills lava on
     /// the empty cells in line of sight; a solid block refuses.
     #[test]
     fn w4_d3_the_lava_boulder_explosion_flood() {
@@ -3405,7 +3418,7 @@ mod tests {
         assert_eq!(w.tile(103, 100).unwrap().liquid, 255);
     }
 
-    /// The Poulder pyramid (`DelegateMethods.cs:476-484`): the size-2
+    /// The Poulder pyramid (`DelegateMethods.cs:476-487`): the size-2
     /// pyramid places 666 at the centre and the narrowing rows; the
     /// |x−cx| > 2 cells stay empty.
     #[test]
@@ -3428,7 +3441,7 @@ mod tests {
     /// `SpreadTile`'s place-success dust block (`DelegateMethods.cs:520-530`,
     /// a07-bld-03-1): three iterations of the 2.2-scale + 1.3-scale type-322
     /// pair per placed 666 cell, each `NewDustDirect`
-    /// `Dust.cs:153-193` six draws — so exactly 36 stream draws per placed
+    /// `Dust.cs:177-182` six draws — so exactly 36 stream draws per placed
     /// cell (the count is the property; the cells are the witness's own).
     #[test]
     fn w4_d3_the_poulder_spread_dust_body_draws_thirty_six_per_cell() {
@@ -3462,8 +3475,8 @@ mod tests {
     }
 
     /// The hostile-lane set: every boulder except the 1047 hurts the player
-    /// (`:1839`/`:1866`/`:7044`/`:9934` hostile; `:9918-9927` friendly-only),
-    /// and the 763 spike rides it too (`:7859`).
+    /// (`:1870`/`:1888`/`:1897`/`:7086`/`:7903`/`:9987` hostile; `:9971-9980` friendly-only),
+    /// and the 763 spike rides it too (`:7903`).
     #[test]
     fn w4_d3_the_hostile_lane_set() {
         for kind in BOULDER_KINDS {
@@ -3477,7 +3490,7 @@ mod tests {
         assert!(!hurts_player(1)); // a plain arrow stays on the generic lane
     }
 
-    /// The 1053 ember trail (`:26031-26049`): three independent Next(3) gates
+    /// The 1053 ember trail (`:26313-26332`): three independent Next(3) gates
     /// draw every tick; the taken gates spawn their own shapes. A mirrored
     /// stream through the same pool calls lands identical records.
     #[test]
@@ -3495,8 +3508,8 @@ mod tests {
         let mut mpool = DustPool::new();
         let mut mirror = tr_core::UnifiedRandom::new(31);
         ai_boulder(&mut p, &mut w, &[], None, &mut rng, 0, 0, true, &mut dust, &c);
-        // The skipped ladder leaves X at zero; only the `:26380-26394`
-        // gravity (+0.3 Y) lands, and the `:26336` latch sets ai[0] = 1.
+        // The skipped ladder leaves X at zero; only the `:26666-26680`
+        // gravity (+0.3 Y) lands, and the `:26622` latch sets ai[0] = 1.
         assert_eq!(p.vel, Vec2::new(0.0, 0.3), "ai[0] == 0 skips the wall-nudge ladder");
         assert_eq!(p.ai[0], 1.0, "the first-tick latch");
         // The mirror: the three gates + their bodies (the 1053 arm draws
@@ -3526,7 +3539,7 @@ mod tests {
         }
     }
 
-    /// The 1053 bounce burst (`:18947-18956`, this task's movement site): a
+    /// The 1053 bounce burst (`:18964-18976`, this task's movement site): a
     /// >5 Y-block spawns 10×2 type-6 dust (scale 2 vel×8 noGravity, then
     /// scale 1.25 vel×2 X×1.5 Y−2) at `(pos.X, pos.Y+8)` box `(w, h−8)`.
     #[test]
@@ -3566,7 +3579,7 @@ mod tests {
         }
     }
 
-    /// The 1048 bounce ring (`:19242-19246`, this task's movement site): a
+    /// The 1048 bounce ring (`:19261-19273`, this task's movement site): a
     /// hard bounce spawns 10 type-322 dust, each a NextVector2FromRectangle
     /// pair (2 floats) then the body at `v23 − One` box 2×2 speeds −vel×0.5.
     /// The PooFly particles' count + rectangle pairs draw after (bodies skip).
@@ -3612,9 +3625,9 @@ mod tests {
     /// c1915/a07-104 — the bounce ladder's `Collision.HitTiles`
     /// (`Collision.cs:3076-3121`; called at `Projectile.cs:18977` etc.) runs
     /// `WorldGen.KillTile(i, j, fail: true, effectOnly: true)` per swept solid
-    /// cell (`Collision.cs:3116`), whose dust loop (`WorldGen.cs:64328-64336`)
+    /// cell (`Collision.cs:3116`), whose dust loop (`WorldGen.cs:64328-64332`)
     /// spawns the `fail: true` amount (3, `WorldGen.cs:67239-67244`) of the
-    /// tile's type-ladder dust (`WorldGen.cs:66786-66789` → type 1 for stone)
+    /// tile's type-ladder dust (`WorldGen.cs:67424-67426` → type 1 for stone)
     /// on the passed stream. An empty world draws nothing; a solid cell
     /// outside the swept `position + velocity` box (`Collision.cs:3114`) is
     /// not hit.
@@ -3667,7 +3680,7 @@ mod tests {
         assert_eq!((0..6000).filter(|&i| dust2.slot(i).active).count(), 0);
     }
 
-    /// The 1053 lava death gore (`:74898-74913`): four gores, each the
+    /// The 1053 lava death gore (`:76429-76444`): four gores, each the
     /// Next(61,64) type + the NewGore kicks (Y then X), post scale 1.5 + the
     /// sign pairs. A mirrored stream lands identical gore records.
     #[test]
@@ -3705,7 +3718,7 @@ mod tests {
         }
     }
 
-    /// The 763 spawn-latch burst (`:55518-55529`): 5× NewDustDirect type-40
+    /// The 763 spawn-latch burst (`:56467-56479`): 5× NewDustDirect type-40
     /// at `pos − vel`, scale 1.1, noGravity + vel ×1.5. A mirrored stream
     /// lands identical records.
     #[test]
@@ -3738,7 +3751,7 @@ mod tests {
         }
     }
 
-    /// The 763 Kill dust (`:75067-75078`): 4× type-40 dust, the Next(2) ×0.8
+    /// The 763 Kill dust (`:76613-76623`): 4× type-40 dust, the Next(2) ×0.8
     /// scale gate, noGravity, the ×1.9 corpse compound. A mirrored stream
     /// lands identical records + the velocity compound.
     #[test]
@@ -3777,11 +3790,11 @@ mod tests {
 
     /// The blocked-move 484 cut (`Projectile.cs:17948-17956`): each cut
     /// cell runs the C# `WorldGen.KillTile(i, j)` — the 484 dust amount is
-    /// 0 (`WorldGen.cs:66626-66663`) and `KillTile_DropItems`
+    /// 0 (`WorldGen.cs:67284-67301`) and `KillTile_DropItems`
     /// (`:49235-49237`) spawns the 727 RollingCactus at
     /// `(i*16 + 15.5, j*16 + 16)`, damage 35, knockback 10, owner
     /// `Main.myPlayer`. `NewProjectile` centres the 31×31 727 box
-    /// (`Projectile.cs:10937-10938`), so the parked top-left spawn is
+    /// (`Projectile.cs:10943-10944`), so the parked top-left spawn is
     /// `(1600.0, 1600.5)`.
     #[test]
     fn w4_d3_the_tile_cut_484_spawns_the_rolling_cactus() {
@@ -3796,7 +3809,7 @@ mod tests {
         let c = ctx();
         let mut dust = DustPool::new();
         let mut rng = tr_core::UnifiedRandom::new(3);
-        tile_cut_prologue(&mut p, &mut w, &mut rng, 0, &mut dust, &c);
+        tile_cut_prologue(&mut p, &mut w, &mut rng, 0, None, &mut dust, &c);
         assert!(!w.tile(100, 100).unwrap().active(), "the 484 cell is cut");
         let dust_active = (0..6000).filter(|&i| dust.slot(i).active).count();
         assert_eq!(dust_active, 0, "484 KillTile_GetTileDustAmount is 0");
@@ -3813,11 +3826,11 @@ mod tests {
     /// The blocked-move cracked-brick cut (`Projectile.cs:17948-17993`):
     /// the `Next(3)` gate draws first, then each 481-483 cell runs its
     /// `WorldGen.KillTile` — the fail: false dust loop (amount 3,
-    /// `WorldGen.cs:66618-66621` + `:64328-64332`, on the passed
+    /// `WorldGen.cs:67256-67259` + `:64328-64332`, on the passed
     /// `UpdateProjectiles` stream / dust pool) and the 736-738 debris
     /// shard `(i*16 + 8, j*16 + 8)`, velocity `(0, 0.41)`, damage 20
     /// (`WorldGen.cs:64418-64479`), centred through the 10×10 box
-    /// (`Projectile.cs:10937-10938`) -> top-left `(1603.0, 1603.0)`.
+    /// (`Projectile.cs:10943-10944`) -> top-left `(1603.0, 1603.0)`.
     #[test]
     fn w4_d3_the_tile_cut_cracked_brick_dust_and_shards() {
         let c = ctx();
@@ -3834,7 +3847,7 @@ mod tests {
         p.vel = Vec2::ZERO;
         let mut dust = DustPool::new();
         let mut rng = ScriptRng::new(&[0], &[]);
-        tile_cut_prologue(&mut p, &mut w, &mut rng, 0, &mut dust, &c);
+        tile_cut_prologue(&mut p, &mut w, &mut rng, 0, None, &mut dust, &c);
         assert_eq!(rng.draws, vec![(0, 3)], "the Next(3) gate");
         assert!(!w.tile(100, 100).unwrap().active(), "the 481 cell is cut");
         let reqs: Vec<_> = p
@@ -3858,7 +3871,7 @@ mod tests {
         // `next_range(0, 3)`): seed 9 rolls 1 and skips the whole brick cut;
         // seed 1 rolls 0 (taken).
         let mut rng2 = tr_core::UnifiedRandom::new(1);
-        tile_cut_prologue(&mut q, &mut w2, &mut rng2, 0, &mut dust2, &c);
+        tile_cut_prologue(&mut q, &mut w2, &mut rng2, 0, None, &mut dust2, &c);
         let dust_active = (0..6000).filter(|&i| dust2.slot(i).active).count();
         assert_eq!(dust_active, 3, "three 481 kill-dust bodies");
         assert_eq!(q.wants_dart_spawns.len(), 1, "the 736 shard request");
@@ -3873,7 +3886,7 @@ mod tests {
     /// `KillTile(j, k, fail: true)` on the embedded 2/23/60/70/109/199/
     /// 477/492 plant ringed by nine `WorldGen.SolidTile`s (the fail branch
     /// rewrites 2/23/109/199/477/492 -> 0 and 60/70 -> 59 after its
-    /// fail-dust loop, `WorldGen.cs:64328-64343`).
+    /// fail-dust loop, `WorldGen.cs:64328-64332`).
     #[test]
     fn w4_d3_the_poulder_spread_tile_tail() {
         let mut w = world();

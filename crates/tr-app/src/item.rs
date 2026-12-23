@@ -42,10 +42,13 @@ pub(crate) const DEFAULT_USE_TIME_TICKS: u16 = 100;
 /// not this helper. The raw helper's callers (the potion/teleport/bug-net
 /// `swing_max` timers) still use the unscaled value — a recorded deviation.
 pub(crate) fn use_animation_secs(kind: u16) -> f32 {
-    let ticks = registry::get(kind)
-        .map(|d| d.use_animation as u16)
-        .filter(|t| *t > 0)
-        .unwrap_or(DEFAULT_USE_ANIMATION_TICKS);
+    // Registered rows keep their `useAnimation` verbatim — 0 is a real value
+    // for the 27 `Main.projHook` hook kinds (`Item.cs:41083-41088`); only an
+    // unregistered kind falls back to `ResetStats`'s 100.
+    let ticks = match registry::get(kind) {
+        Some(d) => d.use_animation as u16,
+        None => DEFAULT_USE_ANIMATION_TICKS,
+    };
     ticks as f32 / 60.0
 }
 
@@ -60,9 +63,7 @@ pub(crate) fn use_animation_secs_of(kind: u16, prefix: u16) -> f32 {
         return use_animation_secs(kind);
     }
     crate::prefix::prefixed_stats(kind, prefix)
-        .map(|s| s.use_animation)
-        .filter(|t| *t > 0)
-        .map(|t| t as f32 / 60.0)
+        .map(|s| s.use_animation as f32 / 60.0)
         .unwrap_or_else(|| use_animation_secs(kind))
 }
 
@@ -127,7 +128,7 @@ pub(crate) fn no_melee(kind: u16) -> bool {
 }
 // S1-P-i43's not_ammo/fits_ammo_slot/can_fill_empty_ammo_slot copies were
 // deduped at gate V4 — the S1-P-i47 canonical block below (the pickup
-// predicates section) carries the same Item.cs:1369-1385 seam.
+// predicates section) carries the same Item.cs:1364-1380 seam.
 
 /// `Player.ItemCheck_StartActualUse`'s sound gate (`Player.cs:51681-51682`):
 /// `sItem.UseSound != null && !ItemID.Sets.SkipsInitialUseSound[sItem.type]`
@@ -149,13 +150,13 @@ pub(crate) struct ItemSlot {
     pub(crate) kind: u16,
     pub(crate) name: &'static str,
     pub(crate) count: u32,
-    /// The rolled prefix (`Item.prefix`, `Item.cs:504`'s field); 0 = none.
+    /// The rolled prefix (`Item.prefix`, `Item.cs:302`'s field); 0 = none.
     /// Two slots stack only when both match (`Item.CanStack`,
-    /// `Item.cs:49865-49871`: same type AND same prefix).
+    /// `Item.cs:42057-42064`: same type AND same prefix).
     pub(crate) prefix: u16,
 }
 
-/// `Item.CommonMaxStack` (`Item.cs:49966`) �?" the default stack limit applied
+/// `Item.CommonMaxStack` (`Item.cs:82`) �?" the default stack limit applied
 /// by `ResetStats`/`SetDefaults` before id-specific overrides.
 pub(crate) const COMMON_MAX_STACK: u32 = 9999;
 /// Compatibility alias; prefer [`COMMON_MAX_STACK`].
@@ -169,7 +170,7 @@ pub(crate) const EMPTY_SLOT: ItemSlot = ItemSlot {
 };
 
 impl ItemSlot {
-    /// `Item.IsAir` (`Item.cs:385-395`) for the inventory slot snapshot: type 0
+    /// `Item.IsAir` (`Item.cs:379-389`) for the inventory slot snapshot: type 0
     /// or a non-positive stack. `Main.mouseItem.IsAir` reads this in the plain
     /// mouse-text `+34` X offset (`Main.cs:20208-20211`, K8-4).
     pub fn is_air(&self) -> bool {
@@ -216,7 +217,12 @@ impl ItemSlot {
     /// `amount` by the absorbed count (the C#'s `ref` out param; the C#
     /// negative clamp `:41736-41739` is vacuous for `u32`). The caller drops
     /// the remainder (`HandleBannerClaimResponse`'s `QuickSpawnItem` overflow).
-    pub(crate) fn try_add_stack(&mut self, kind: u16, amount: &mut u32) -> bool {
+    pub(crate) fn try_add_stack(&mut self, mut kind: u16, amount: &mut u32) -> bool {
+        // `SetDefaults(itemType)` clamps `type >= ItemID.Count` (6196) to 0
+        // (`Item.cs:40861-40864`, `ItemID.cs:13936`).
+        if kind >= 6196 {
+            kind = 0;
+        }
         let max = registry::max_stack(kind);
         if self.kind == 0 || self.count == 0 {
             // `IsAir` (`Item.cs:41740-41745`) → `SetDefaults(itemType)`; the
@@ -248,7 +254,7 @@ impl ItemSlot {
 }
 
 /// The `Player.GetItem` target across the port's split carry storage
-/// (`Player.cs:39330-39400`, S1-P-i47/G1-7): the main grid, the four coin
+/// (`Player.cs:39719-39789`, S1-P-i47/G1-7): the main grid, the four coin
 /// rows 50..53 and the four ammo rows 54..57.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PickupSlot {
@@ -288,21 +294,22 @@ impl PickupSlot {
     }
 }
 
-/// `Player.GetItem`'s grid/coin/ammo passes (`Player.cs:39330-39394`,
+/// `Player.GetItem`'s grid/coin/ammo passes (`Player.cs:39719-39789`,
 /// S1-P-i47/G1-7), consulted one slot at a time by [`fill_pickup`]:
 ///
-/// * `FillAmmo` (`:39264-39328`) runs first for `FitsAmmoSlot` kinds: the
+/// * `FillAmmo` (`:39653-39717`) runs first for `FitsAmmoSlot` kinds: the
 ///   forward merge into the ammo rows 54..57, then an EMPTY ammo row when
 ///   `CanFillEmptyAmmoSlot` says yes.
-/// * Occupied-stack merge (`:39353-39364` — `type > 0 && stack < maxStack &&
-///   CanStack`): a coin seeds the scan at `num2 = -4` (`:39340-39343`), which
+/// * Occupied-stack merge (`:39742-39753` — `type > 0 && stack < maxStack &&
+///   CanStack`): a coin seeds the scan at `num2 = -4` (`:39729-39733`), which
 ///   remaps to the coin rows 50..53 (`54 + i`) BEFORE the grid 0..49.
 /// * Empty hotbar forward 0..9 only for `!isACoin && useStyle != 0`
-///   (`:39365-39374`).
+///   (`:39754-39763`).
 /// * Empty reverse: ordinary items scan 49..0 (`num = 50`), coins scan
-///   53..0 (`num = 54`, the coin rows first, `:39387-39394`).
+///   53..0 (`num = 54`, the coin rows first, `:39776-39782`); a favorited
+///   incoming item scans forward 0..num instead (`:39764-39773`).
 ///
-/// The stacking rule is `Item.CanStack` (`Item.cs:49865-49871`): same kind
+/// The stacking rule is `Item.CanStack` (`Item.cs:42057-42064`): same kind
 /// AND same prefix. The occupied arms ride `CanItemSlotAcceptPickup`
 /// (`Player.cs:39609-39624`, the `GetItem_FillIntoOccupiedSlot` gate
 /// `:39877`), so a FAVORITED `OnlyNeedOneInInventory` destination refuses the
@@ -315,7 +322,7 @@ pub(crate) fn slot_for_pickup(
     kind: u16,
     prefix: u16,
 ) -> Option<PickupSlot> {
-    slot_for_pickup_fav(inventory, coins, ammo, kind, prefix, |_| false)
+    slot_for_pickup_fav(inventory, coins, ammo, kind, prefix, false, |_| false)
 }
 
 /// The favorite-aware [`slot_for_pickup`] (`fill_pickup_with_favorite`'s
@@ -332,6 +339,7 @@ pub(crate) fn slot_for_pickup_fav(
     ammo: &mut [ItemSlot; crate::inv::AMMO],
     kind: u16,
     prefix: u16,
+    incoming_favorited: bool,
     favorite: impl Fn(usize) -> bool,
 ) -> Option<PickupSlot> {
     let max = registry::max_stack(kind);
@@ -351,7 +359,7 @@ pub(crate) fn slot_for_pickup_fav(
     let merge = |s: &ItemSlot, idx: usize| {
         s.kind != 0 && can_item_slot_accept_pickup(s, kind, prefix, favorite(idx))
     };
-    // `FillAmmo` (`Player.cs:39266-39326`).
+    // `FillAmmo` (`Player.cs:39653-39717`).
     if fits_ammo_slot(kind) {
         for j in 0..ammo.len() {
             if stacks(&ammo[j]) {
@@ -364,7 +372,8 @@ pub(crate) fn slot_for_pickup_fav(
             }
         }
     }
-    // The occupied merge pass. Coin seed: rows 50..53 first (`:39340-39364`).
+    // The occupied merge pass. Coin seed: rows 50..53 first (`:39729-39733`
+    // seed, `:39742-39753` scan).
     if is_a_coin {
         for j in 0..coins.len() {
             if merge(&coins[j], crate::inv::coin_slot_index(j)) {
@@ -377,7 +386,7 @@ pub(crate) fn slot_for_pickup_fav(
             return Some(PickupSlot::Inventory(i));
         }
     }
-    // The usable-kind hotbar arm (`:39365-39374`), coin-gated. Empty is
+    // The usable-kind hotbar arm (`:39754-39763`), coin-gated. Empty is
     // `type == 0` (`GetItem_FillEmptyInventorySlot` refuses `type != 0`,
     // `:39943-39946`), not `stack == 0`.
     if !is_a_coin && use_style(kind) != 0 {
@@ -387,8 +396,26 @@ pub(crate) fn slot_for_pickup_fav(
             }
         }
     }
-    // The non-favorited empty reverse scan (`:39387-39394`): the coin rows
-    // (`num = 54`) precede the grid (`num = 50`); empty is `type == 0`.
+    // The empty-slot pass (`Player.cs:39764-39783`): a FAVORITED incoming
+    // item fills the FIRST empty slot forward over `0..num` — grid 0..49
+    // then, for a coin (`num = 54`, `:39729-39732`), the coin rows 50..53
+    // (`:39764-39773`); an ordinary item scans in reverse, coin rows
+    // 53..50 before the grid 49..0 (`:39776-39782`); empty is `type == 0`.
+    if incoming_favorited {
+        for i in 0..INV {
+            if inventory[i].kind == 0 {
+                return Some(PickupSlot::Inventory(i));
+            }
+        }
+        if is_a_coin {
+            for j in 0..coins.len() {
+                if coins[j].kind == 0 {
+                    return Some(PickupSlot::Coin(j));
+                }
+            }
+        }
+        return None;
+    }
     if is_a_coin {
         for j in (0..coins.len()).rev() {
             if coins[j].kind == 0 {
@@ -407,9 +434,9 @@ pub(crate) fn slot_for_pickup_fav(
 /// `Player.GetItem`'s fill loop over the port's split carry storage: merges
 /// into partial stacks up to `maxStack` and dumps the remainder into the first
 /// empty slot (`GetItem_FillEmptyInventorySlot`'s whole-item assign,
-/// `Player.cs:39551-39561`), running `DoCoins` on a coin-row fill
-/// (`Player.cs:39286`/`:39301`/`:39319`). Returns the leftover the caller
-/// drops (the C# `GetItem` return item).
+/// `Player.cs:39941-39968`), running `DoCoins` on a coin-row fill
+/// (`Player.cs:39675`/`:39690`/`:39708`/`:39893`/`:39909`/`:39959`). Returns
+/// the leftover the caller drops (the C# `GetItem` return item).
 pub(crate) fn fill_pickup(
     inventory: &mut [ItemSlot; INV],
     coins: &mut [ItemSlot; crate::inv::COINS],
@@ -418,7 +445,7 @@ pub(crate) fn fill_pickup(
     prefix: u16,
     count: u32,
 ) -> u32 {
-    fill_pickup_with_favorite(inventory, coins, ammo, kind, prefix, count, |_| false)
+    fill_pickup_with_favorite(inventory, coins, ammo, kind, prefix, count, false, |_| false)
 }
 
 /// The favorite-aware [`fill_pickup`]: `favorite` reads the vanilla slot index
@@ -433,16 +460,20 @@ pub(crate) fn fill_pickup_with_favorite(
     kind: u16,
     prefix: u16,
     count: u32,
+    incoming_favorited: bool,
     favorite: impl Fn(usize) -> bool,
 ) -> u32 {
     let mut left = count;
+    // The incoming item's `SetDefaults` clamp (`Item.cs:40861-40864`): an
+    // out-of-range type is air 0, which GetItem leaves unfilled.
+    let kind = if kind >= 6196 { 0 } else { kind };
     if left == 0 || kind == 0 {
         return 0;
     }
     let max = registry::max_stack(kind);
     while left > 0 {
         let Some(target) =
-            slot_for_pickup_fav(inventory, coins, ammo, kind, prefix, &favorite)
+            slot_for_pickup_fav(inventory, coins, ammo, kind, prefix, incoming_favorited, &favorite)
         else {
             break;
         };
@@ -464,7 +495,7 @@ pub(crate) fn fill_pickup_with_favorite(
                 };
                 left = 0;
             } else {
-                // `GetItem_FillIntoOccupiedSlot` (`:39493-39516`): merge only
+                // `GetItem_FillIntoOccupiedSlot` (`:39875-39914`): merge only
                 // up to `maxStack` and let the remainder try the next slot.
                 let room = max.saturating_sub(slot.count);
                 if room == 0 {
@@ -475,8 +506,9 @@ pub(crate) fn fill_pickup_with_favorite(
                 left -= take;
             }
         }
-        // `DoCoins` runs after every fill arm (`Player.cs:39286`/`:39301`/
-        // `:39319`, and the empty-slot helpers too) — it is a no-op for
+        // `DoCoins` runs after every fill arm (`Player.cs:39675`/`:39690`/
+        // `:39708`/`:39893`/`:39909`/`:39959`, and the empty-slot helpers too)
+        // — it is a no-op for
         // non-coin types, so only the coin kind pays for the scan.
         if registry::is_coin(kind) {
             let idx = match target {
@@ -497,7 +529,7 @@ pub(crate) fn fill_pickup_with_favorite(
 
 /// `ItemID.Sets.IsAPickup` (`ItemID.cs:493`): the hearts/stars/nebula/mana
 /// pickups — `Player.ItemSpace` always answers `CanTakeItem` for them
-/// (`Player.cs:39155-39158`). Their consume-on-touch effects are i52's.
+/// (`Player.cs:39542-39547`). Their consume-on-touch effects are i52's.
 pub(crate) fn is_a_pickup(kind: u16) -> bool {
     matches!(
         kind,
@@ -513,12 +545,12 @@ pub(crate) fn not_ammo(kind: u16) -> bool {
     matches!(kind, 27 | 71..=74 | 169 | 353 | 370 | 408 | 1246)
 }
 
-/// `Item.PaintOrCoating` (`Item.cs:353-362`): `paint > 0 || paintCoating > 0`.
+/// `Item.PaintOrCoating` (`Item.cs:346-356`): `paint > 0 || paintCoating > 0`.
 pub(crate) fn paint_or_coating(kind: u16) -> bool {
     registry::get(kind).is_some_and(|d| d.paint > 0 || d.paint_coating > 0)
 }
 
-/// `Player.FindPaintOrCoating` (`Player.cs:41927-41944`): the paint the held
+/// `Player.FindPaintOrCoating` (`Player.cs:42327-42344`): the paint the held
 /// brush/roller applies (and the cursor preview shows, `Main.TryGetAmmo`
 /// `Main.cs:45134`). The FIRST stocked `PaintOrCoating` in the ammo slots
 /// 54..57 wins; else the first over the whole 0..58 carry range — grid
@@ -556,8 +588,8 @@ pub(crate) fn find_paint_or_coating(
 /// out-defaults are `Color.White` / scale `0.8f` (`:46285-46286`); the draw
 /// site re-reads them through `ammoItem.GetAlpha(ammoColor)`
 /// (`:45096`; the spectre tools themselves ride the gFade alpha arm
-/// `Item.cs:49246-49252` — `Main.gFade` unported — while a previewed paint
-/// takes `GetAlpha`'s default arm, `Item.cs:49324-49339`, white at alpha 0).
+/// `Item.cs:41443` — `Main.gFade` unported — while a previewed paint
+/// takes `GetAlpha`'s default arm, `Item.cs:41515-41531`, white at alpha 0).
 ///
 /// The `FlexibleTileWand` arm (`Main.cs:46302-46307`): a wand whose
 /// `ShowsHoverAmmoIcon` is true (`5324/5329/5330/5464/5481`,
@@ -568,6 +600,7 @@ pub(crate) fn paint_tool_preview(
     held_kind: u16,
     inventory: &[ItemSlot; INV],
     equip: &crate::inv::EquipSlots,
+    mouse_item: &ItemSlot,
 ) -> Option<(ItemSlot, [f32; 2])> {
     let offset = match held_kind {
         1071 | 1543 => [22.0, 22.0],
@@ -576,12 +609,15 @@ pub(crate) fn paint_tool_preview(
             // `Main.cs:46302-46307`: `flexibleTileWand != null &&
             // flexibleTileWand.ShowsHoverAmmoIcon && TryGetPlacementOption`.
             let types = flexible_wand_preview_items(held_kind)?;
-            // `FlexibleTileWand.cs:182-195`: scan `inventory[0..59]` skipping
-            // the coin rows 50..53; the port's split arrays put the ammo rows
-            // at 54..57 (the C# 59th slot is unused).
+            // `FlexibleTileWand.cs:182-195`: scan `inventory[0..59]` (i < 58 + 1)
+            // skipping the coin rows 50..53; the port's split arrays put the
+            // ammo rows at 54..57 and slot 58 is the cursor-item mirror
+            // (`inventory[58] = Main.mouseItem.Clone()`, Player.cs:5125), not
+            // the separate `trashItem` field (Player.cs:1480).
             let picked = inventory
                 .iter()
                 .chain(equip.ammo.iter())
+                .chain(std::iter::once(mouse_item))
                 .find(|s| s.count > 0 && types.contains(&s.kind))?;
             return Some((*picked, [28.0, 28.0]));
         }
@@ -3038,6 +3074,11 @@ mod tests {
         assert!((use_animation_secs(1) - pick).abs() < 1e-6);
         // Torch 8 is a live SetDefaults1 row (useAnimation 15, not fallback).
         assert!((use_animation_secs(8) - 15.0 / 60.0).abs() < 1e-6);
+        // Hooks really carry useAnimation 0 (`Main.projHook[shoot]`,
+        // `Item.cs:41083-41088`; itemdata.rs:366): a registered 0 stays 0
+        // instead of becoming the 100-tick ResetStats fallback.
+        assert_eq!(use_animation_secs(84), 0.0, "Grappling Hook useAnimation 0");
+        assert_eq!(use_animation_secs_of(84, 0), 0.0);
     }
 
     /// Audit 3 F501 c0667 (`12/a12-060`): `Player.ApplyItemTime(sItem)` →
@@ -3371,22 +3412,22 @@ mod tests {
             (1544, [28.0, 28.0]),
         ] {
             let (item, off) =
-                paint_tool_preview(tool, &inv, &equip).expect("the tool previews its paint");
+                paint_tool_preview(tool, &inv, &equip, &EMPTY_SLOT).expect("the tool previews its paint");
             assert_eq!(item.kind, 1073);
             assert_eq!(off, offset, "tool {tool}");
         }
-        assert_eq!(paint_tool_preview(8, &inv, &equip), None, "a torch: no arm");
+        assert_eq!(paint_tool_preview(8, &inv, &equip, &EMPTY_SLOT), None, "a torch: no arm");
         // C# `Main.cs:46302-46307`: RubblePlacementSmall's placement options
         // (`FlexibleTileWand.cs:276-301`) do not contain Red Paint 1073, so
         // `TryGetPlacementOption` refuses this inventory (`:187`).
         assert_eq!(
-            paint_tool_preview(5324, &inv, &equip),
+            paint_tool_preview(5324, &inv, &equip, &EMPTY_SLOT),
             None,
             "paint 1073 is not a rubble option"
         );
         // No paint in the inventory: the arm returns false (`:46299-46300`).
         inv[0] = EMPTY_SLOT;
-        assert_eq!(paint_tool_preview(1071, &inv, &equip), None);
+        assert_eq!(paint_tool_preview(1071, &inv, &equip, &EMPTY_SLOT), None);
     }
 
     /// F111 c0676 — `Main.TryGetAmmo`'s `FlexibleTileWand` arm
@@ -3400,22 +3441,22 @@ mod tests {
         // 5324 RubblePlacementSmall accepts item 3 (`:280`).
         inv[1] = slot(3, 10);
         for wand in [5324u16, 5329, 5330] {
-            let (item, off) = paint_tool_preview(wand, &inv, &equip)
+            let (item, off) = paint_tool_preview(wand, &inv, &equip, &EMPTY_SLOT)
                 .expect("the wand previews an accepted rubble item");
             assert_eq!(item.kind, 3, "wand {wand}");
             assert_eq!(off, [28.0, 28.0], "Main.cs:46305");
         }
         // 5464 MiteyTitey also accepts item 3 (`FlexibleTileWand.cs:316`).
         let (item, off) =
-            paint_tool_preview(5464, &inv, &equip).expect("the wand previews");
+            paint_tool_preview(5464, &inv, &equip, &EMPTY_SLOT).expect("the wand previews");
         assert_eq!(item.kind, 3);
         assert_eq!(off, [28.0, 28.0]);
         // 133 is overall in PortableKiln's table only (`:364`): 5324 refuses
         // it, 5481 previews it.
         inv[1] = slot(133, 4);
-        assert_eq!(paint_tool_preview(5324, &inv, &equip), None);
+        assert_eq!(paint_tool_preview(5324, &inv, &equip, &EMPTY_SLOT), None);
         assert_eq!(
-            paint_tool_preview(5481, &inv, &equip).map(|(s, o)| (s.kind, o)),
+            paint_tool_preview(5481, &inv, &equip, &EMPTY_SLOT).map(|(s, o)| (s.kind, o)),
             Some((133, [28.0, 28.0]))
         );
         // `TryGetPlacementOption` skips the coin slots 50..54
@@ -3423,16 +3464,26 @@ mod tests {
         // (`:205`) but sits in the coin row here.
         inv[1] = EMPTY_SLOT;
         equip.coins[0] = slot(71, 99);
-        assert_eq!(paint_tool_preview(5330, &inv, &equip), None);
+        assert_eq!(paint_tool_preview(5330, &inv, &equip, &EMPTY_SLOT), None);
         // The same option in an ammo slot (54..57) is scanned (`:182-186`).
         equip.ammo[0] = slot(71, 99);
-        let (item, off) = paint_tool_preview(5330, &inv, &equip).expect("ammo slot scanned");
+        let (item, off) =
+            paint_tool_preview(5330, &inv, &equip, &EMPTY_SLOT).expect("ammo slot scanned");
         assert_eq!(item.kind, 71);
         assert_eq!(off, [28.0, 28.0]);
+        // Slot 58 in C# is the cursor-item mirror (`inventory[58] =
+        // Main.mouseItem.Clone()`, `Player.cs:5125`), scanned after the ammo
+        // rows (`FlexibleTileWand.cs:182-187`): an accepted consumable held on
+        // the mouse previews.
+        equip.ammo[0] = EMPTY_SLOT;
+        let mouse = slot(71, 1);
+        let (item, off) =
+            paint_tool_preview(5330, &inv, &equip, &mouse).expect("mouse slot 58 scanned");
+        assert_eq!((item.kind, off), (71, [28.0, 28.0]));
         // 4460 SandCastleBucket is `WithoutAmmoIcon()` (`FlexibleTileWand.cs:48`):
         // the `ShowsHoverAmmoIcon` gate refuses it even with its 169 option.
         inv[2] = slot(169, 5);
-        assert_eq!(paint_tool_preview(4460, &inv, &equip), None);
+        assert_eq!(paint_tool_preview(4460, &inv, &equip, &EMPTY_SLOT), None);
     }
     /// W4-e24 — `Item.TryAddStack` (`Item.cs:41734-41763`): the air slot takes
     /// the kind up to its cap, a matching kind absorbs its remaining room, a
@@ -4748,7 +4799,7 @@ mod s1_p_i47_tests {
         let mut inv = empty_inv();
         inv[3] = slot(1522, 1);
         let left =
-            fill_pickup_with_favorite(&mut inv, &mut coins, &mut ammo, 1522, 0, 1, |_| false);
+            fill_pickup_with_favorite(&mut inv, &mut coins, &mut ammo, 1522, 0, 1, false, |_| false);
         assert_eq!(left, 0);
         assert_eq!(inv[3].count, 2, "unfavorited it merges");
         // Favorited: the same stack refuses; the empty reverse scan takes it.
@@ -4761,11 +4812,64 @@ mod s1_p_i47_tests {
             1522,
             0,
             1,
+            false,
             |i| i == 3,
         );
         assert_eq!(left, 0);
         assert_eq!(inv[3].count, 1, "the favorited one-per-inventory refuses");
         assert_eq!(inv[INV - 1].count, 1, "the empty reverse slot took it");
+    }
+
+    /// `Player.GetItem` (`Player.cs:39764-39783`): a FAVORITED incoming item
+    /// fills the FIRST empty slot forward (`0..num`: grid 0..49, then the coin
+    /// rows for a coin), while an ordinary one scans in reverse. c5764/c5765.
+    #[test]
+    fn pickup_favorited_incoming_scans_empty_slots_forward() {
+        let mut coins = [EMPTY_SLOT; crate::inv::COINS];
+        let mut ammo = [EMPTY_SLOT; crate::inv::AMMO];
+        // Lens 38 (useStyle 0): unfavorited goes to the last grid slot.
+        let mut inv = empty_inv();
+        assert_eq!(
+            slot_for_pickup_fav(&mut inv, &mut coins, &mut ammo, 38, 0, false, |_| false),
+            Some(PickupSlot::Inventory(INV - 1))
+        );
+        // Favorited: the first empty slot 0.
+        assert_eq!(
+            slot_for_pickup_fav(&mut inv, &mut coins, &mut ammo, 38, 0, true, |_| false),
+            Some(PickupSlot::Inventory(0))
+        );
+        // A coin's favorited forward scan runs grid 0..49 before the coin
+        // rows (`num = 54`, `:39764-39773`); unfavorited runs coin rows first.
+        assert_eq!(
+            slot_for_pickup_fav(&mut inv, &mut coins, &mut ammo, 71, 0, true, |_| false),
+            Some(PickupSlot::Inventory(0))
+        );
+        assert_eq!(
+            slot_for_pickup_fav(&mut inv, &mut coins, &mut ammo, 71, 0, false, |_| false),
+            Some(PickupSlot::Coin(crate::inv::COINS - 1))
+        );
+        // fill_pickup_with_favorite threads the flag (leftover 0).
+        let left =
+            fill_pickup_with_favorite(&mut inv, &mut coins, &mut ammo, 38, 0, 1, true, |_| false);
+        assert_eq!(left, 0);
+        assert_eq!((inv[0].kind, inv[0].count), (38, 1));
+    }
+
+    /// c5763: `SetDefaults` clamps `type >= ItemID.Count` (6196) to air 0
+    /// (`Item.cs:40861-40864`), so the empty-slot arms name it "None" and
+    /// keep type 0.
+    #[test]
+    fn out_of_range_kind_clamps_to_air_zero() {
+        let mut air = EMPTY_SLOT;
+        let mut amount = 5u32;
+        assert!(air.try_add_stack(6196, &mut amount));
+        assert_eq!((air.kind, air.name, air.count), (0, "None", 5));
+        let mut coins = [EMPTY_SLOT; crate::inv::COINS];
+        let mut ammo = [EMPTY_SLOT; crate::inv::AMMO];
+        let mut inv = empty_inv();
+        let left = fill_pickup(&mut inv, &mut coins, &mut ammo, 6196, 0, 1);
+        assert_eq!(left, 0);
+        assert_eq!(inv, empty_inv());
     }
 
     /// `TryCombiningIntoNearbyItems` (`WorldItem.cs:157-186`): the 30 px

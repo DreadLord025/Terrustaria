@@ -49,19 +49,24 @@ pub(crate) fn covers(kind: u16) -> bool {
 /// block order. The flight counter rests (`flag3 = false`), the generic
 /// gravity arm is unreachable, and the movement is the port's kill-on-tile
 /// stand-in (`HandleMovement`'s default arm, the slice-B/C `move_only`).
-pub(crate) fn step(p: &mut Projectile, world: &World) {
-    // Each arm returns `true` when the C# block `return`s out of `AI()` (the
-    // 706 wet kill `:55771-55773`, the 709 age kill `:54722-54724`); those
-    // ticks exit before the shared tail, so no clamp and no movement happen.
-    let early = match p.kind {
-        PHANTOM_PHOENIX => phoenix(p, world),
+/// `rng` is the pass's `UpdateProjectiles` stream: the 706's dust blocks
+/// (`:56736-56746`, `:56759-56796`, `:56808-56821`) spend `Main.rand`
+/// draws there; the 709 spends none.
+pub(crate) fn step(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
+    // Each arm returns early when the C# block `return`s out of `AI()` (the
+    // 706 wet kill `:56726-56727`, the 709 age kill `:55668-55669`) — that
+    // `return` exits only `AI()`: `Update` still runs the shared tail
+    // (`oldPosition`, `HandleMovement` `:17025`, the direction write
+    // `:17026-17036`, `UpdatePosition` `:20454-20467`) before its
+    // `if (!active) return;` (`:17037-17040`), so the dying shot still
+    // clamps and moves on its kill tick (c18080; the dead-owner precedent
+    // `projectile_ai_light_pets.rs:212-216`).
+    match p.kind {
+        PHANTOM_PHOENIX => phoenix(p, world, rng),
         SKY_DRAGONS_FURY_SHOT => sky_dragons_fury(p),
         _ => unreachable!("the dispatch gates on DD2_SHOT_KINDS"),
-    };
-    if early {
-        return;
     }
-    // The shared tail: the +16 Y clamp (`flag8`, `:57753-57768`; `flag4` is
+    // The shared tail: the +16 Y clamp (`flag8`, `:58718-58734`; `flag4` is
     // false — no slice kind sets it) then the kill-on-tile movement.
     if p.vel.y > 16.0 {
         p.vel.y = 16.0;
@@ -69,55 +74,93 @@ pub(crate) fn step(p: &mut Projectile, world: &World) {
     move_only(p, world);
 }
 
-/// The Phantom Phoenix shot (706, `Projectile.cs:55767-55863`): the wet
+/// The Phantom Phoenix shot (706, `Projectile.cs:56722-56826`): the wet
 /// kill, the `localAI[1] == 0` one-shot play into `localAI[0]` + the
 /// per-tick follow, the 40-tick frame machine (`frame = frameCounter / 5`),
-/// the alpha fade 55 and the rotation tail (`:57597-57608`). Returns `true`
-/// when the wet kill `return`s out of `AI()` (`:55771-55773`).
-fn phoenix(p: &mut Projectile, world: &World) -> bool {
-    // `:55769-55773` — the wet kill (`base.wet`): `Update` computes
-    // `wet = Collision.WetCollision(position, width, height)` (`:16807`)
-    // over the projectile's own 66x66 box (`:7507-7508`), not a centre-cell
-    // probe. `crate::player::wet_collision` is the `Collision.cs:1572-1651`
-    // port (the 10 × `height / 2` inset box + the slope branch; the
-    // honey/shimmer out-params have no consumer here).
-    let wet = crate::player::wet_collision(world, p.pos.x, p.pos.y, p.w, p.h);
+/// the alpha fade 55 and the rotation tail (`:58562-58573`). Returns early
+/// when the wet kill `return`s out of `AI()` (`:56726-56727`).
+fn phoenix(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
+    // `:56724-56728` — the wet kill: `if (wet) { Kill(); return; }` reads
+    // the `Projectile.wet` FIELD, which `Update`'s wet block writes AFTER
+    // `AI()` (`:16800-16926`, `:16925`/`:16929`) from the pre-`HandleMovement`
+    // probe `Collision.WetCollision(position, width, height)` (`:16807`
+    // over the projectile's own 66x66 box `:7507-7508`; spawn `:10952`).
+    // Mirror the 1-Update lag with the `p00472` `wet_latch` pattern (the
+    // 385 Sharknado bolt precedent): read last tick's pre-move probe, latch
+    // this tick's pre-move probe for the next AI. `crate::player::wet_collision`
+    // is the `Collision.cs:1572-1651` port (the 10 × `height / 2` inset box
+    // + the slope branch; the honey/shimmer out-params have no consumer
+    // here).
+    let wet = p.wet_latch;
+    p.wet_latch = crate::player::wet_collision(world, p.pos.x, p.pos.y, p.w, p.h);
     if wet {
         p.active = false;
         p.time_left = 0;
-        return true;
+        return;
     }
-    // `:55774-55798` — the one-shot play (`DD2_PhantomPhoenixShot`) into
+    // `:56729-56758` — the one-shot play (`DD2_PhantomPhoenixShot`) into
     // `localAI[0]` on the `localAI[1] == 0` tick, then the per-tick follow
-    // (null → Invalid, else Position = Center). The 15-dust burst
-    // (`:55778-55788`) is skipped. W4-d80.
+    // (null → Invalid, else Position = Center). The play tick's 15-dust
+    // burst (`:56736-56746`) spends `Main.rand`: each of the 15 iterations
+    // rolls `Next(4)` (`:56738`) and, when != 0, `Utils.SelectRandom<int>(
+    // Main.rand, 6, 31, 31)` (`Next(3)`, `Utils.cs:2620-2623`, index 0 ->
+    // type 6, else 31) + the `Dust.NewDustDirect(Center - Size / 4f,
+    // width / 2, height / 2, type)` internals (`Dust.cs:160-226`: the
+    // 33x33 box = 6 draws, +1 `Next(-10, 6)` for type 6). Count-only: the
+    // dust bodies are the no-dust-layer skip (c18084/c18085).
     let play = p.local_ai[1] == 0.0;
     if play {
         p.local_ai[1] += 1.0;
+        for _ in 0..15 {
+            if rng.next_range(0, 4) != 0 {
+                let dust_type = if rng.next_range(0, 3) == 0 { 6 } else { 31 };
+                crate::projectile_ai_201_210::new_dust_direct_draws(rng, dust_type, 33, 33);
+            }
+        }
     }
     p.wants_tracked = Some(ProjTrackedCue::HandlePlayFollow {
         style: "DD2_PhantomPhoenixShot",
         idx: 0,
         play,
     });
-    // `:55799-55836` — the alpha-0 dust window (skipped).
-    // `:55837-55841` — the 40-tick frame machine: `frameCounter++`, wrap at
+    // `:56759-56797` — the `alpha <= 0` dust block: 2 iterations of
+    // `Next(4)` (`:56763`) -> (on != 0) the SelectRandom `Next(3)` +
+    // `NewDustDirect(33x33)` internals, then the num125 loop's TWO
+    // unconditional `Dust.NewDustDirect(Center - Size / 4f, width / 2,
+    // height / 2, 6)` (`:56777`/`:56786`, 7 draws each). Draws only; the
+    // bodies stay skipped.
+    if p.alpha <= 0 {
+        for _ in 0..2 {
+            if rng.next_range(0, 4) != 0 {
+                let dust_type = if rng.next_range(0, 3) == 0 { 6 } else { 31 };
+                crate::projectile_ai_201_210::new_dust_direct_draws(rng, dust_type, 33, 33);
+            }
+        }
+        crate::projectile_ai_201_210::new_dust_direct_draws(rng, 6, 33, 33);
+        crate::projectile_ai_201_210::new_dust_direct_draws(rng, 6, 33, 33);
+    }
+    // `:56798-56802` — the 40-tick frame machine: `frameCounter++`, wrap at
     // 40, `frame = frameCounter / 5` (the 8-row sheet, `Main.cs:8456`).
     p.frame_counter += 1;
     if p.frame_counter >= 40 {
         p.frame_counter = 0;
     }
     p.frame = p.frame_counter / 5;
-    // `:55842-55860` — the alpha fade 55 (clamped at 0); the alpha-0 16-dust
-    // ring (`:55849-55858`) is skipped.
+    // `:56803-56823` — the alpha fade 55 (clamped at 0); when the fade
+    // crosses below 0 the 16-dust ring runs `Dust.NewDust(Center, 0, 0, 6)`
+    // 16 times (`:56810-56821`; the box clamps to 5x5: 6 draws + the
+    // type-6 `Next(-10, 6)` = 7 each; bodies skipped, draws kept).
     if p.alpha > 0 {
         p.alpha -= 55;
         if p.alpha < 0 {
             p.alpha = 0;
+            for _ in 0..16 {
+                crate::projectile_ai_201_210::new_dust_direct_draws(rng, 6, 0, 0);
+            }
         }
     }
-    // `:55861-55862` — the light cast (skipped).
-    // `:57597-57608` — the rotation tail: `spriteDirection = direction`,
+    // `:56824-56825` — the light cast + `PlotTileLine` (skipped).
+    // `:58562-58573` — the rotation tail: `spriteDirection = direction`,
     // the velocity angle (the `direction < 0` flip). Reads `base.direction`
     // (owned by the pool's post-movement `AutomaticallyChangesDirection`),
     // not the velocity sign (D4-#9).
@@ -128,24 +171,23 @@ fn phoenix(p: &mut Projectile, world: &World) -> bool {
     } else {
         p.vel.y.atan2(p.vel.x)
     };
-    false
 }
 
-/// The Sky Dragon's Fury shot (709, `Projectile.cs:54696-54725`): the alpha
+/// The Sky Dragon's Fury shot (709, `Projectile.cs:55642-55671`): the alpha
 /// fade 30, the 3-tick frame machine (wrap 3), the `ai[1] == 0` one-shot
 /// (`DD2_SkyDragonsFuryShot`), the `ai[1]++` age and the >= 30 kill, then
-/// the rotation tail (`:57642-57649`). Returns `true` when the age kill
-/// `return`s out of `AI()` (`:54722-54724`).
-fn sky_dragons_fury(p: &mut Projectile) -> bool {
-    // `:54698-54702` — the alpha fade 30, clamped at 0.
+/// the rotation tail (`:58607-58614`). Draws nothing. Returns early when
+/// the age kill `return`s out of `AI()` (`:55668-55669`).
+fn sky_dragons_fury(p: &mut Projectile) {
+    // `:55644-55648` — the alpha fade 30, clamped at 0.
     p.alpha -= 30;
     if p.alpha < 0 {
         p.alpha = 0;
     }
-    // `:54703` — `spriteDirection = direction` (D4-#9: the pool keeps
+    // `:55649` — `spriteDirection = direction` (D4-#9: the pool keeps
     // `direction` live via `AutomaticallyChangesDirection`).
     p.sprite_direction = p.direction;
-    // `:54704-54713` — the 3-tick frame machine: `frameCounter++`, at >= 3
+    // `:55650-55659` — the 3-tick frame machine: `frameCounter++`, at >= 3
     // `frame++` + reset, wrap `frame >= 3` to 0 (the 3-row sheet,
     // `Main.cs:8554`).
     p.frame_counter += 1;
@@ -156,40 +198,39 @@ fn sky_dragons_fury(p: &mut Projectile) -> bool {
             p.frame = 0;
         }
     }
-    // `:54714` — the light cast (skipped).
-    // `:54715-54718` — the one-shot (`DD2_SkyDragonsFuryShot`) on the
+    // `:55660` — the light cast (skipped).
+    // `:55661-55664` — the one-shot (`DD2_SkyDragonsFuryShot`) on the
     // `ai[1] == 0` tick, the handle discarded. W4-d80.
     if p.ai[1] == 0.0 {
         p.wants_tracked = Some(ProjTrackedCue::OneShot("DD2_SkyDragonsFuryShot"));
     }
-    // `:54719-54724` — the age counter + the >= 30 kill.
+    // `:55665-55670` — the age counter + the >= 30 kill.
     p.ai[1] += 1.0;
     if p.ai[1] >= 30.0 {
         p.active = false;
         p.time_left = 0;
-        return true;
+        return;
     }
-    // `:57642-57649` — the rotation tail: the velocity angle, + π when
+    // `:58607-58614` — the rotation tail: the velocity angle, + π when
     // `direction == -1` (D4-#9: the pool's live `direction`, not the
     // velocity sign).
     p.rot = p.vel.y.atan2(p.vel.x);
     if p.direction == -1 {
         p.rot += std::f32::consts::PI;
     }
-    false
 }
 
 /// The movement stand-in — a verbatim replication of `ai_style1_flight`'s
-/// integration (the `HandleMovement` default arm `Projectile.cs:19843-
-/// 19848`, the slice-B/C `move_only`). Both kinds keep `tileCollide = true`.
+/// integration (the `HandleMovement` default arm `Projectile.cs:19869-
+/// 19873`, the slice-B/C `move_only`). Both kinds keep `tileCollide = true`.
 fn move_only(p: &mut Projectile, world: &World) {
     if p.tile_collide {
-        // `:19947-19951` — `GetCollisionParams` narrows 706 to 10x10 (the
+        // `:19967-19971` — `GetCollisionParams` narrows 706 to 10x10 (the
         // 66x66 sprite box would die on almost any nearby wall).
         let (cw, ch) = if p.kind == 706 { (10.0, 10.0) } else { (p.w, p.h) };
-        // `:17587-17588` — the narrowed box is centred: its top-left is
+        // `:17602-17603` — the narrowed box is centred: its top-left is
         // `Center − (cw,ch) * resizeAnchor` with `resizeAnchor = (0.5,0.5)`
-        // (`:19866-19868`), i.e. the sprite top-left (`p.pos`) plus
+        // (`:19887-19890`), i.e. the sprite top-left (`p.pos`) plus
         // `((p.w−cw)/2, (p.h−ch)/2)` — 28 px for 706's 66x66 → 10x10.
         let off_x = (p.w - cw) * 0.5;
         let off_y = (p.h - ch) * 0.5;
@@ -272,9 +313,10 @@ mod tests {
     #[test]
     fn w4_d80_the_phoenix_plays_once_then_follows() {
         let w = world();
+        let mut rng = tr_core::UnifiedRandom::new(0);
         let mut p = proj(PHANTOM_PHOENIX);
-        step(&mut p, &w);
-        assert_eq!(p.local_ai[1], 1.0, "the latch (`:55777`)");
+        step(&mut p, &w, &mut rng);
+        assert_eq!(p.local_ai[1], 1.0, "the latch (`:56735`)");
         assert_eq!(
             p.wants_tracked,
             Some(ProjTrackedCue::HandlePlayFollow { style: "DD2_PhantomPhoenixShot", idx: 0, play: true }),
@@ -282,7 +324,7 @@ mod tests {
         );
         // The second tick: no play, the follow alone.
         p.wants_tracked = None;
-        step(&mut p, &w);
+        step(&mut p, &w, &mut rng);
         assert_eq!(
             p.wants_tracked,
             Some(ProjTrackedCue::HandlePlayFollow { style: "DD2_PhantomPhoenixShot", idx: 0, play: false }),
@@ -290,48 +332,65 @@ mod tests {
         );
     }
 
-    /// The 706 wet kill (`:55769-55773`): `base.wet` is
-    /// `Collision.WetCollision(position, width, height)` (`:16807`) on the
-    /// 66x66 box (`:7507-7508`). The inset 10 × 33 probe overlap kills; a
-    /// liquid cell inside the sprite box but outside the probe does not.
+    /// The 706 wet kill (`:56724-56728`): `if (wet)` reads the
+    /// `Projectile.wet` FIELD the previous Update's wet block wrote
+    /// (`:16807`/`:16925`/`:16929`) from `Collision.WetCollision(position,
+    /// width, height)` on the 66x66 box (`:7507-7508`). The port mirrors the
+    /// 1-Update lag through `wet_latch` (the p00472 sharknado precedent):
+    /// tick 1 only latches the pre-move probe, tick 2 kills. The inset
+    /// 10 × 33 probe overlap latches; a liquid cell inside the sprite box
+    /// but outside the probe does not.
     #[test]
     fn w4_d80_the_phoenix_dies_wet() {
         let mut w = world();
+        let mut rng = tr_core::UnifiedRandom::new(0);
         let mut p = proj(PHANTOM_PHOENIX);
         let tx = (p.pos.x + p.w * 0.5) as i32 / 16;
         let ty = (p.pos.y + p.h * 0.5) as i32 / 16;
         let i = w.index(tx, ty);
         w.tiles[i] = Tile { liquid: 100, ..Default::default() };
-        step(&mut p, &w);
-        assert!(!p.active, "the wet kill (centre cell)");
+        step(&mut p, &w, &mut rng);
+        assert!(p.active, "tick 1 reads the spawn wet=false (`:10952` convention)");
+        assert!(p.wet_latch, "the pre-move box probe latches (centre cell)");
+        step(&mut p, &w, &mut rng);
+        assert!(!p.active, "tick 2 reads the latched wet and kills (`:56724-56727`)");
+        assert_eq!(p.time_left, 0, "Kill zeroes timeLeft");
         // Off-centre cell inside the inset probe. For pos (1600, 800) the
         // probe is x 1628..1638, y 817..850; cell (101, 51) spans
         // x 1616..1632, y 816..832 — it overlaps the probe, not (102, 52).
         let mut w2 = world();
+        let mut rng2 = tr_core::UnifiedRandom::new(0);
         let mut q = proj(PHANTOM_PHOENIX);
         let i = w2.index(101, 51);
         w2.tiles[i] = Tile { liquid: 255, ..Default::default() };
-        step(&mut q, &w2);
-        assert!(!q.active, "the box probe catches an off-centre cell");
+        step(&mut q, &w2, &mut rng2);
+        assert!(q.active, "tick 1 only latches");
+        assert!(q.wet_latch, "the box probe catches an off-centre cell");
+        step(&mut q, &w2, &mut rng2);
+        assert!(!q.active, "tick 2 kills on the latched probe");
         // A liquid cell inside the 66x66 sprite box but outside the inset
         // probe — cell (100, 50) spans x 1600..1616, y 800..816 — is dry.
         let mut w3 = world();
+        let mut rng3 = tr_core::UnifiedRandom::new(0);
         let mut r = proj(PHANTOM_PHOENIX);
         let i = w3.index(100, 50);
         w3.tiles[i] = Tile { liquid: 255, ..Default::default() };
-        step(&mut r, &w3);
+        step(&mut r, &w3, &mut rng3);
+        assert!(!r.wet_latch, "outside the 10 x 33 inset probe");
+        step(&mut r, &w3, &mut rng3);
         assert!(r.active, "outside the 10 x 33 inset probe");
     }
 
-    /// The 706 frame machine (`:55837-55841`): `frame = frameCounter / 5`,
-    /// the 40-tick wrap; the alpha fade 55 (`:55842-55847`).
+    /// The 706 frame machine (`:56798-56802`): `frame = frameCounter / 5`,
+    /// the 40-tick wrap; the alpha fade 55 (`:56803-56808`).
     #[test]
     fn w4_d80_the_phoenix_frame_and_alpha() {
         let w = world();
+        let mut rng = tr_core::UnifiedRandom::new(0);
         let mut p = proj(PHANTOM_PHOENIX);
         p.alpha = 255;
         for _ in 0..5 {
-            step(&mut p, &w);
+            step(&mut p, &w, &mut rng);
         }
         assert_eq!(p.frame_counter, 5);
         assert_eq!(p.frame, 1, "5 / 5 = 1");
@@ -339,18 +398,21 @@ mod tests {
         // The 40-tick wrap.
         let mut q = proj(PHANTOM_PHOENIX);
         q.frame_counter = 39;
-        step(&mut q, &w);
+        step(&mut q, &w, &mut rng);
         assert_eq!(q.frame_counter, 0, "the 40 wrap");
         assert_eq!(q.frame, 0);
     }
 
-    /// The 709 one-shot (`:54715-54718`): the `ai[1] == 0` tick queues the
-    /// fire-and-forget play; the age counter kills at >= 30 (`:54720`).
+    /// The 709 one-shot (`:55661-55664`): the `ai[1] == 0` tick queues the
+    /// fire-and-forget play; the age counter kills at >= 30 (`:55666`).
+    /// The kill returns only out of `AI()`, so the shot still moves on its
+    /// death tick (`:17025`/`:20454-20467`; c18080).
     #[test]
     fn w4_d80_the_sky_dragons_fury_plays_once_and_ages() {
         let w = world();
+        let mut rng = tr_core::UnifiedRandom::new(0);
         let mut p = proj(SKY_DRAGONS_FURY_SHOT);
-        step(&mut p, &w);
+        step(&mut p, &w, &mut rng);
         assert_eq!(
             p.wants_tracked,
             Some(ProjTrackedCue::OneShot("DD2_SkyDragonsFuryShot")),
@@ -359,25 +421,28 @@ mod tests {
         assert_eq!(p.ai[1], 1.0);
         // The second tick: no play (ai[1] != 0).
         p.wants_tracked = None;
-        step(&mut p, &w);
+        step(&mut p, &w, &mut rng);
         assert_eq!(p.wants_tracked, None, "no re-play");
         assert_eq!(p.ai[1], 2.0);
         // The age kill at 30.
         let mut q = proj(SKY_DRAGONS_FURY_SHOT);
         q.ai[1] = 29.0;
-        step(&mut q, &w);
-        assert!(!q.active, "the >= 30 kill (`:54720-54723`)");
+        let before = q.pos;
+        step(&mut q, &w, &mut rng);
+        assert!(!q.active, "the >= 30 kill (`:55666-55670`)");
+        assert_eq!(q.pos, before + q.vel, "the death tick still integrates");
     }
 
-    /// The 709 frame machine (`:54704-54713`): the 3-tick stride, wrap 3;
-    /// the alpha fade 30 (`:54698-54702`).
+    /// The 709 frame machine (`:55650-55659`): the 3-tick stride, wrap 3;
+    /// the alpha fade 30 (`:55644-55648`).
     #[test]
     fn w4_d80_the_sky_dragons_fury_frame_and_alpha() {
         let w = world();
+        let mut rng = tr_core::UnifiedRandom::new(0);
         let mut p = proj(SKY_DRAGONS_FURY_SHOT);
         p.alpha = 255;
         for _ in 0..3 {
-            step(&mut p, &w);
+            step(&mut p, &w, &mut rng);
         }
         assert_eq!(p.frame, 1, "3 ticks → frame 1");
         assert_eq!(p.frame_counter, 0);
@@ -386,22 +451,110 @@ mod tests {
         let mut q = proj(SKY_DRAGONS_FURY_SHOT);
         q.frame = 2;
         q.frame_counter = 2;
-        step(&mut q, &w);
+        step(&mut q, &w, &mut rng);
         assert_eq!(q.frame, 0, "the wrap 3 → 0");
     }
 
-    /// The RNG contract: both arms draw nothing (they take no rng — the
-    /// tracked plays' variation/pitch picks ride the audio-only statics at
-    /// the drain, not here).
+    /// A scripted stream: records every `(min, max)` roll and hands out the
+    /// scripted values front-to-back (0 once exhausted).
+    struct TraceRng {
+        ranges: Vec<(i32, i32)>,
+        script: std::collections::VecDeque<i32>,
+    }
+
+    impl TraceRng {
+        fn new(script: impl IntoIterator<Item = i32>) -> Self {
+            TraceRng { ranges: Vec::new(), script: script.into_iter().collect() }
+        }
+    }
+
+    impl tr_core::loot::DropRng for TraceRng {
+        fn next_range(&mut self, min: i32, max: i32) -> i32 {
+            self.ranges.push((min, max));
+            self.script.pop_front().unwrap_or(0)
+        }
+        fn next_float(&mut self) -> f32 {
+            panic!("the dd2 shots draw no floats");
+        }
+    }
+
+    /// The RNG census (C# 1.4.6.2): the 709 draws nothing; the 706 replays
+    /// the `Main.rand` draws of its play-tick burst (`:56736-56746`), its
+    /// `alpha <= 0` block (`:56759-56796`) and the alpha->0 ring
+    /// (`:56808-56821`) count-only (the dust bodies stay skipped).
     #[test]
-    fn w4_d80_the_dd2_shots_are_draw_free() {
+    fn w4_d80_the_phoenix_draws_the_csharp_census() {
         let w = world();
-        let mut rng = tr_core::UnifiedRandom::new(7);
-        let peek = rng.peek();
-        let mut p = proj(PHANTOM_PHOENIX);
-        step(&mut p, &w);
+        // 709: draw-free.
         let mut q = proj(SKY_DRAGONS_FURY_SHOT);
-        step(&mut q, &w);
-        assert_eq!(rng.peek(), peek, "zero Main.rand draws on the arm path");
+        let mut r709 = TraceRng::new([]);
+        step(&mut q, &w, &mut r709);
+        assert!(r709.ranges.is_empty(), "709 spends no Main.rand draws");
+
+        // 706 play tick, every Next(4) gate dry (`!= 0`): 15 gate rolls.
+        let mut p = proj(PHANTOM_PHOENIX);
+        let mut r = TraceRng::new([]);
+        step(&mut p, &w, &mut r);
+        assert_eq!(r.ranges, vec![(0, 4); 15], "15 Next(4) gates `:56738`");
+
+        // 706 play tick, every gate hits and SelectRandom picks index 1
+        // (type 31: the 33x33 NewDustDirect internals are 6 draws).
+        let mut script = Vec::new();
+        for _ in 0..15 {
+            script.push(1); // Next(4) != 0
+            script.push(1); // SelectRandom index 1 -> type 31
+        }
+        let mut p31 = proj(PHANTOM_PHOENIX);
+        let mut r31 = TraceRng::new(script);
+        step(&mut p31, &w, &mut r31);
+        let mut expect = Vec::new();
+        for _ in 0..15 {
+            expect.push((0, 4));
+            expect.push((0, 3));
+            expect.extend_from_slice(&[
+                (0, 29), (0, 29), (-20, 21), (-20, 21), (0, 3), (-20, 21),
+            ]);
+        }
+        assert_eq!(r31.ranges, expect, "15x [Next(4) + Next(3) + NewDustDirect(33x33, 31)] = 120");
+
+        // SelectRandom index 0 (type 6) adds the `Next(-10, 6)` reroll
+        // (`Dust.cs:221-226`): one gate + 7 internals.
+        let mut p6 = proj(PHANTOM_PHOENIX);
+        let mut r6 = TraceRng::new([1, 0]);
+        step(&mut p6, &w, &mut r6);
+        assert_eq!(r6.ranges[0], (0, 4));
+        assert_eq!(r6.ranges[1], (0, 3));
+        assert_eq!(r6.ranges.len(), 15 + 1 + 7, "15 gates + one SelectRandom + type-6 internals");
+
+        // `alpha <= 0` block: 2 Next(4) gates (dry here) + 2 unconditional
+        // type-6 NewDustDirect(33x33) = 2 + 2*7 draws (no play tick: the
+        // latch is already 1; alpha 0 skips the fade ring).
+        let mut pa = proj(PHANTOM_PHOENIX);
+        pa.alpha = 0;
+        pa.local_ai[1] = 1.0;
+        let mut ra = TraceRng::new([]);
+        step(&mut pa, &w, &mut ra);
+        let mut expect_a = vec![(0, 4), (0, 4)];
+        for _ in 0..2 {
+            expect_a.extend_from_slice(&[
+                (0, 29), (0, 29), (-20, 21), (-20, 21), (0, 3), (-20, 21), (-10, 6),
+            ]);
+        }
+        assert_eq!(ra.ranges, expect_a, "2 gates + 2 NewDustDirect(33x33, 6) = 16 draws");
+
+        // Alpha crossing below 0: 16x Dust.NewDust(Center, 0, 0, 6) — the
+        // 5x5 clamped box spends Next(1) twice + 4 internals + type 6 = 7.
+        let mut pb = proj(PHANTOM_PHOENIX);
+        pb.alpha = 30;
+        pb.local_ai[1] = 1.0;
+        let mut rb = TraceRng::new([]);
+        step(&mut pb, &w, &mut rb);
+        let mut expect_b = Vec::new();
+        for _ in 0..16 {
+            expect_b.extend_from_slice(&[
+                (0, 1), (0, 1), (-20, 21), (-20, 21), (0, 3), (-20, 21), (-10, 6),
+            ]);
+        }
+        assert_eq!(rb.ranges, expect_b, "16 x 7 = 112 draws on the alpha->0 ring");
     }
 }

@@ -1878,6 +1878,12 @@ mod tests {
     // own sites). BOTH classic pins move BY DESIGN; the re-pin is DEFERRED to
     // the merge gate (no compiler on this branch). The `a == b` determinism
     // halves stay untouched — the terrain height map draws no RNG.
+    // Audit-4 p01160 (code-only): the surface row is truncated like C#
+    // `FillColumn`'s `(int)worldSurface` (c31904, was `.round()`) and the baked
+    // desert band west of spawn (dune shaping + sand/hardened-sand/sandstone
+    // tiles + fixed 216/187 wall bands, c31901) is gone — `TerrainPass` has
+    // neither. BOTH classic pins move BY DESIGN again; the re-pin is DEFERRED
+    // to the merge gate.
     // W4-d107 (2026-11-20, code-only): the special-seed branches land in
     // `caves.rs` (the drunk ore tier re-rolls + evil split + sky-band gate +
     // remix band table, `WorldGen.cs:13189-13602`; the SurfaceCaves noSurface

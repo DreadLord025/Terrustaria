@@ -129,6 +129,13 @@ pub(crate) struct PlayerAssets {
     /// `TextureAssets.Extra[174]` (`Images/Extra_174`): the 5462 charged-shot
     /// muzzle bursts (`PlayerDrawLayers.cs:3531-3537`).
     pub(crate) extra_174: Option<BgTex>,
+    /// `TextureAssets.Extra[171]` (`Images/Extra_171`): the style-44
+    /// `PlayerRainbowWings` overlay source (`PlayerDrawLayers.cs:1024-1035`,
+    /// `PlayerRainbowWingsTextureContent.cs:13`).
+    pub(crate) extra_171: Option<BgTex>,
+    /// `TextureAssets.ItemFlame[1866]` (`Images/ItemFlame_1866`): the style-22
+    /// Flame Wings trail sheet (`PlayerDrawLayers.cs:677/695`).
+    pub(crate) item_flame_1866: Option<BgTex>,
     /// Armor sheets by vanilla armor slot (`TextureAssets.ArmorHead[n]` etc.,
     /// `AssetInitializer.cs:163-186`): index == the `ArmorIDs.Head/Body/Legs`
     /// slot, the full `Head.Count` / `Body.Count` / `Legs.Count` arrays. The
@@ -290,6 +297,8 @@ impl Default for PlayerAssets {
             extra_64: None,
             extra_92: None,
             extra_174: None,
+            extra_171: None,
+            item_flame_1866: None,
             armor_head: Vec::new(),
             armor_body: Vec::new(),
             armor_body_legacy: Vec::new(),
@@ -435,6 +444,8 @@ pub(crate) fn make_player_assets(atlas: &Atlas) -> PlayerAssets {
         extra_64: sky_tex(atlas, "Extra_64", None),
         extra_92: sky_tex(atlas, "Extra_92", None),
         extra_174: sky_tex(atlas, "Extra_174", None),
+        extra_171: sky_tex(atlas, "Extra_171", None),
+        item_flame_1866: sky_tex(atlas, "ItemFlame_1866", None),
         armor_head: armor_sheets("Armor_Head", crate::id_tables::ARMOR_HEAD_COUNT),
         // W4-d6 residual 6 — the Spectre head pair (`AssetInitializer.cs:
         // 163-186` indexes by the armor slot: file number == slot).
@@ -5474,6 +5485,8 @@ fn player_draw_layers_with_shadow(
             n.min(2)
         },
         velocity_y: player.vy,
+        velocity_x: player.vx,
+        grappling: player.grappling_active,
         carpet_frame: player.carpet_frame,
         portable_stool: player.portable_stool_in_use,
         set_forbidden: player.set_forbidden,
@@ -8100,7 +8113,7 @@ fn afterglow_pre_body(
             let num68 = (n.ai[1] % 180.0) / 180.0;
             let vec9 = [n.scale, n.scale * (0.5 + num68 * 0.75)];
             let lv = (ag.num58 / 0.5).clamp(0.0, 1.0)
-                * ((1.0 - ag.num58) / 0.5).clamp(0.0, 1.0)
+                * ((ag.num58 - 0.5) / 0.5).clamp(0.0, 1.0)
                 * 0.25;
             let guv = flip_uv(t.uv, flip);
             for pass in 0..2 {
@@ -8140,7 +8153,7 @@ fn afterglow_pre_body(
     // `Main.cs:23836-23853`: the oldPos trail copies.
     if ag.num52 > ag.num54 && ag.num53 > 0 {
         let scale2 = n.scale;
-        let v = lerp4f(npc_color, ag.color10, ag.amount);
+        let v = lerp4f(ag.color11, ag.color10, ag.amount);
         let v = afterglow_get_alpha(n.kind, v, fade);
         let mut i = ag.num54;
         while i < ag.num52 {
@@ -12268,6 +12281,20 @@ pub(crate) fn draw_npcs(
             // base flip, so `spriteDirection == 1` draws unflipped (the
             // Betsy/Ogre XOR shape).
             flip_uv(npc_frame_uv(tex, frame_h, n.frame()), flip_dir <= 0)
+        } else if n.kind == NpcKind::Shimmerfly {
+            // `NPC.cs:73662-73665` — `if (++frame.Y >= 5) frame.Y = 0;`
+            // shifts the source rect by `frame_y_px` PIXELS (1..4) inside
+            // row 0; the UV v-window is offset by that many pixels.
+            let base = npc_frame_uv(tex, frame_h, n.frame());
+            let dv = if frame_h > 0.0 {
+                (base[3] - base[1]) / frame_h * n.frame_y_px as f32
+            } else {
+                0.0
+            };
+            flip_uv(
+                [base[0], base[1] + dv, base[2], base[3] + dv],
+                flip_dir > 0,
+            )
         } else {
             flip_uv(npc_frame_uv(tex, frame_h, n.frame()), flip_dir > 0)
         };
@@ -12930,6 +12957,203 @@ pub(crate) fn draw_npcs(
                 }
             }
         }
+        // c19924 — `Main.cs:23019-23083` (`else if (rCurrentNPC.aiStyle ==
+        // 13)`): the vine-chain pass AHEAD of the body quad. From the NPC
+        // centre toward `(ai[0]*16 + 8, ai[1]*16 + 8)` in `num7`-px steps
+        // (`28`/`40`; 259/260 `12`/`20`), drawing `Chain5` (56), `Chain14`
+        // (175), `Chain24` (259), `Chain25` (260) or `Chain4` (43/101). The
+        // rect is `(0, 0, ref_w, num7)` and the origin `(ref_w/2, ref_h/2)`
+        // — case 56 keeps `Chain4`'s width/origin (the vanilla quirk).
+        // Tint = `Lighting.GetColor` at the segment; 259/260 force B=255,
+        // R>=100, G>=150.
+        if n.kind.ai_style() == 13 {
+            let chain = match n.kind {
+                NpcKind::Snatcher => assets.chain5.as_ref().map(|t| {
+                    let (rw, rh) = assets
+                        .wof_chain4
+                        .as_ref()
+                        .map_or((t.w, t.h), |c| (c.w, c.h));
+                    (t, rw, rh)
+                }),
+                NpcKind::AngryTrapper => assets.chain14.as_ref().map(|t| (t, t.w, t.h)),
+                NpcKind::FungiBulb => assets.chain24.as_ref().map(|t| (t, t.w, t.h)),
+                NpcKind::GiantFungiBulb => assets.chain25.as_ref().map(|t| (t, t.w, t.h)),
+                _ => assets.wof_chain4.as_ref().map(|t| (t, t.w, t.h)),
+            };
+            if let Some((t, rw, rh)) = chain {
+                let mut px = n.x + w * 0.5;
+                let mut py = n.y + h * 0.5;
+                let mut vx = n.ai[0] * 16.0 + 8.0 - px;
+                let mut vy = n.ai[1] * 16.0 + 8.0 - py;
+                let rot = vy.atan2(vx) - 1.57;
+                let thin = matches!(n.kind, NpcKind::FungiBulb | NpcKind::GiantFungiBulb);
+                let mut flag = true;
+                let mut guard = 0u32;
+                while flag && guard < 4096 {
+                    guard += 1;
+                    let (mut num7, num8): (i32, i32) = if thin { (12, 20) } else { (28, 40) };
+                    let mut num9 = (vx * vx + vy * vy).sqrt();
+                    if num9 < num8 as f32 {
+                        num7 = (num9 as i32) - num8 + num7;
+                        flag = false;
+                    }
+                    if num9 <= 0.0 {
+                        break;
+                    }
+                    num9 = num7 as f32 / num9;
+                    vx *= num9;
+                    vy *= num9;
+                    px += vx;
+                    py += vy;
+                    vx = n.ai[0] * 16.0 + 8.0 - px;
+                    vy = n.ai[1] * 16.0 + 8.0 - py;
+                    if num7 <= 0 {
+                        continue;
+                    }
+                    let ltx = (px as i32) / 16;
+                    let lty = (py / 16.0) as i32;
+                    let ac = style.shade(light.get(ltx, lty), ltx, lty, anim_time);
+                    let col = if thin {
+                        [
+                            ((ac[0] * 255.0) as u8).max(100) as f32 / 255.0,
+                            ((ac[1] * 255.0) as u8).max(150) as f32 / 255.0,
+                            1.0,
+                            1.0,
+                        ]
+                    } else {
+                        [ac[0], ac[1], ac[2], 1.0]
+                    };
+                    let du = (t.uv[2] - t.uv[0]) / t.w.max(1.0);
+                    let dv = (t.uv[3] - t.uv[1]) / t.h.max(1.0);
+                    let hh = (num7 as f32).min(t.h);
+                    let ww = rw.min(t.w);
+                    let cuv = [t.uv[0], t.uv[1], t.uv[0] + du * ww, t.uv[1] + dv * hh];
+                    push_centered(
+                        r,
+                        [px, py],
+                        [rw, num7 as f32],
+                        [rw * 0.5, rh * 0.5],
+                        cuv,
+                        col,
+                        rot,
+                        camera,
+                        zoom,
+                        screen,
+                    );
+                    quads += 1;
+                }
+            }
+        }
+        // c19932 — `Main.cs:23423-23426` (`if (type == 69)`): the Antlion's
+        // extra `TextureAssets.AntLion` (`Images/AntlionBody`) jaw layer,
+        // drawn BEFORE the NPC_69 body at `(position.X + width/2,
+        // position.Y + height + 14)`, origin `(W/2, H/2)`, rotation
+        // `-rotation * 0.3`, scale 1, tint `npcColor` (no GetAlpha fade).
+        if n.kind == NpcKind::Antlion {
+            if let Some(t) = assets.antlion.as_ref() {
+                let pivot = [n.x + (w as i32 / 2) as f32, n.y + h + 14.0];
+                let origin = [(t.w as i32 / 2) as f32, (t.h as i32 / 2) as f32];
+                push_centered(
+                    r,
+                    pivot,
+                    [t.w, t.h],
+                    origin,
+                    t.uv,
+                    [c[0], c[1], c[2], 1.0],
+                    -n.rotation * 0.3,
+                    camera,
+                    zoom,
+                    screen,
+                );
+                quads += 1;
+            }
+        }
+        // c19928 — `Main.cs:24343-24364` (`else if (type == 594)`): the
+        // Windy Balloon's slave tinted balloon-only column-0 double draw
+        // (`value26 = Frame(8)`, `nPC.GetAlpha/GetColor`, `:24360-24361`)
+        // and the `DrawNPC_SlimeItem` cargo overlay (`:24356-24358`), ahead
+        // of the body (`:24363`).
+        if n.kind == NpcKind::WindyBalloon {
+            if let Some(slave) = balloon_slave(npcs, n) {
+                let fw = (tex.w as i32 / 8) as f32;
+                let fh = tex.h;
+                let scale5 = slave.scale;
+                let size5 = [fw * scale5, fh * scale5];
+                let origin5 = [fw * 0.5 * scale5, 0.0];
+                let pivot = [n.x + w * 0.5, n.y];
+                if slave.ai[1] > 0.0 {
+                    if let Some(lookups) = lookups {
+                        quads += draw_npc_slime_item(
+                            r,
+                            slave,
+                            c,
+                            n.rotation,
+                            lookups,
+                            camera,
+                            zoom,
+                            screen,
+                        );
+                    }
+                }
+                // `nPC.GetAlpha(color22)` then `nPC.GetColor(color22)` (the
+                // type-1 slime arm: `color * light / 255`) composed as the
+                // slime path's single premultiplied quad (the B07 rule).
+                let sfade = 1.0 - slave.alpha as f32 / 255.0;
+                let k = if slave.color == [0, 0, 0, 0] {
+                    slave.slime.stats().color
+                } else {
+                    slave.color
+                };
+                let kf = |i: usize| k[i] as f32 / 255.0;
+                let col = if k == [0, 0, 0, 0] {
+                    [c[0] * sfade, c[1] * sfade, c[2] * sfade, sfade]
+                } else {
+                    [
+                        c[0] * (sfade + kf(0) * (1.0 - sfade)),
+                        c[1] * (sfade + kf(1) * (1.0 - sfade)),
+                        c[2] * (sfade + kf(2) * (1.0 - sfade)),
+                        1.0 - (1.0 - sfade) * (1.0 - kf(3)),
+                    ]
+                };
+                let uv0 = flip_uv(balloon_frame_uv(tex, 0), flip_dir > 0);
+                push_centered(
+                    r,
+                    pivot,
+                    size5,
+                    origin5,
+                    uv0,
+                    col,
+                    n.rotation,
+                    camera,
+                    zoom,
+                    screen,
+                );
+                quads += 1;
+            }
+        }
+        // c19926/c19931 — `Main.cs:23609-23865`: the afterglow block's
+        // pre-body oldPos copies and ring copies (the body draw below is the
+        // block's `:23866-23869` line).
+        if let Some(ag) = afterglow_params(n, c, anim_time) {
+            quads += afterglow_pre_body(
+                r,
+                n,
+                assets,
+                &ag,
+                c,
+                fade,
+                w,
+                h,
+                pos,
+                size,
+                size_unscaled,
+                uv,
+                flip_dir > 0,
+                camera,
+                zoom,
+                screen,
+            );
+        }
         // F533 c2110 (a16-099) - `Main.cs:26007-26041` (`case 685`): the
         // BoundTownSlimeOld's oldPos[9] jelly wobble + grounded X snap.
         if n.kind == NpcKind::BoundTownSlimeOld {
@@ -12975,6 +13199,29 @@ pub(crate) fn draw_npcs(
             r.push_sprite_rot(top_left, size, uv, tint, n.rotation);
         } else {
             r.push_sprite(snap_to_screen(pos, camera, zoom, screen), size, uv, tint);
+        }
+        // c19926/c19931 — `Main.cs:23870-24001`: the afterglow block's
+        // post-body overlays (661 hsl ring + White*0.1, 546 Extra[76],
+        // 618 Extra[129]; 541's GlowMask[216] and 426/427's glow masks are
+        // drawn by their own blocks).
+        if let Some(ag) = afterglow_params(n, c, anim_time) {
+            quads += afterglow_post_body(
+                r,
+                n,
+                assets,
+                &ag,
+                c,
+                fade,
+                anim_time,
+                pos,
+                size,
+                uv,
+                frame_h,
+                flip_dir > 0,
+                camera,
+                zoom,
+                screen,
+            );
         }
         // c19906 — `Main.cs:23872-23877`: the VortexHunter (426) /
         // VortexAlien (427) afterglow `GlowMask[153]` / `GlowMask[152]` body
@@ -16746,7 +16993,6 @@ mod f460_tests {
         let lookups = crate::assets::Lookups::default();
         let light = LightMap::new();
         let style = LightStyle::for_mode(LightMode::Color);
-        let w = tr_core::World::new("t".into(), 64, 800);
         let live = player_draw_layers_with_shadow(
             &a, &lookups, &p, None, [0, 0, 0], &light, &style, 0.0, 0.0, 0, &w,
         );

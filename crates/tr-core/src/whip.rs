@@ -1,9 +1,9 @@
 //! The whip weapon geometry + the tag-damage tables — the AI_165 swing machine's
-//! pure half. C#: `Projectile.AI_165_Whip` (`Projectile.cs:47667-48270`),
-//! `GetWhipSettings` (`:48337-48419`), `FillWhipControlPoints` (`:48278-48335`),
-//! `Projectile.Colliding`'s whip arm (`:15716-15737`), the tag tables
-//! (`ItemID.cs:1473-1580`, `ProjectileID.cs:193-194`) and the tag-damage math
-//! (`Projectile.cs:12919-12933`, `TagDamageChanges` `GameContent/Items/TagDamageChanges.cs`).
+//! pure half. C#: `Projectile.AI_165_Whip` (`Projectile.cs:48516`),
+//! `GetWhipSettings` (`:49202-49284`), `FillWhipControlPoints` (`:49133-49200`),
+//! `Projectile.Colliding`'s whip arm (`:15731-15752`), the tag tables
+//! (`ItemID.cs:1311-1418`, `ProjectileID.cs:35-37`) and the tag-damage math
+//! (`Projectile.cs:12877-12888`, `TagDamageChanges` `GameContent/Items/TagDamageChanges.cs`).
 //!
 //! Pure functions only: the `tr-app` side owns the pool slot, the player and the NPCs,
 //! and calls in (`crates/tr-app/src/projectile.rs`, `tag_effects.rs`).
@@ -11,13 +11,13 @@
 use crate::loot::DropRng;
 use glam::Vec2;
 
-/// The 18 whip projectile kinds — `ProjectileID.Sets.IsAWhip` (`ProjectileID.cs:193`).
+/// The 18 whip projectile kinds — `ProjectileID.Sets.IsAWhip` (`ProjectileID.cs:35`).
 pub const IS_A_WHIP: [u16; 18] = [
     841, 847, 848, 849, 912, 913, 914, 915, 952, 1028, 1029, 1030, 1031, 1032, 1033, 1034, 1035,
     1104,
 ];
 
-/// `ProjectileID.Sets.IsAWhip[type]` (`ProjectileID.cs:193`).
+/// `ProjectileID.Sets.IsAWhip[type]` (`ProjectileID.cs:35`).
 pub fn is_whip(kind: u16) -> bool {
     IS_A_WHIP.contains(&kind)
 }
@@ -43,11 +43,11 @@ pub const PROC_EEL_SOURCE_ITEM: i32 = 5478;
 /// `WhipTagEffect_Constellation.cs`).
 pub const CONSTELLATION_WHIP: u16 = 1034;
 /// `Smolstar` (864) — the only non-1f `SummonTagDamageMultiplier`
-/// (`ProjectileID.cs:194`).
+/// (`ProjectileID.cs:37`).
 pub const SMOLSTAR: u16 = 864;
 
 /// `Projectile.GetWhipSettings(proj, out timeToFlyOut, out segments, out
-/// rangeMultiplier)` (`Projectile.cs:48337-48419`). The `timeToFlyOut` inputs are the
+/// rangeMultiplier)` (`Projectile.cs:49202-49284`). The `timeToFlyOut` inputs are the
 /// *owner's* `itemAnimationMax` and the projectile's `MaxUpdates` (`1 + extraUpdates`);
 /// `ai2` is `proj.ai[2]` and `is_preview_doll` is `proj.isAPreviewDisplayDoll`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -60,7 +60,7 @@ pub struct WhipSettings {
     pub range_multiplier: f32,
 }
 
-/// `Projectile.GetWhipSettings` (`Projectile.cs:48337-48419`).
+/// `Projectile.GetWhipSettings` (`Projectile.cs:49202-49284`).
 pub fn get_whip_settings(
     kind: u16,
     animation_max_ticks: f32,
@@ -132,7 +132,7 @@ pub fn get_whip_settings(
     }
 }
 
-/// The `FillWhipControlPoints` inputs (`Projectile.cs:48278-48335`) — everything the
+/// The `FillWhipControlPoints` inputs (`Projectile.cs:49133-49200`) — everything the
 /// curve reads off the projectile and its owner. `held_use_animation` is the held item's
 /// base `useAnimation` (`ContentSamples.ItemsByType[heldItem.type].useAnimation`, ×2 in
 /// the C# line); `whip_range_multiplier` is `Player.whipRangeMultiplier` (1f default).
@@ -145,6 +145,8 @@ pub struct WhipCurveInputs {
     pub frame_offset: i32,
     /// `proj.ai[1]` — the per-whip spin seed (forced to 1f for collision points).
     pub ai1: f32,
+    /// `proj.ai[2]` — the `type == 1035 && ai[2] >= 10` useAnimation override reads it.
+    pub ai2: f32,
     /// `proj.spriteDirection` (±1).
     pub sprite_direction: i32,
     /// `proj.rotation` (the whip points are rotated by this about the arm).
@@ -159,7 +161,7 @@ pub struct WhipCurveInputs {
     pub get_actual_collision_points: bool,
 }
 
-/// `Projectile.FillWhipControlPoints` (`Projectile.cs:48278-48335`): the `segments + 1`
+/// `Projectile.FillWhipControlPoints` (`Projectile.cs:49133-49200`): the `segments + 1`
 /// control points of the whip's curve, in the C# append order (the arm position first).
 pub fn fill_whip_control_points(i: &WhipCurveInputs, settings: &WhipSettings) -> Vec<Vec2> {
     // `num = (proj.ai[0] + frameOffset) / timeToFlyOut`; the CobWhip's remap
@@ -171,7 +173,7 @@ pub fn fill_whip_control_points(i: &WhipCurveInputs, settings: &WhipSettings) ->
     }
     let num2 = 0.5f32;
     let num3 = 1.0 + num2;
-    // `:48292`: `(float)(-proj.spriteDirection)` — the spiral winds the OTHER
+    // `:49147`: `(float)(-proj.spriteDirection)` — the spiral winds the OTHER
     // way from the sprite facing. The sign is invisible while `num13 == 0`
     // (ai1 = 0, the render curve of a fresh spawn) but flips the collision
     // spiral, where `getActualCollisionPoints` forces `num13 = 1`.
@@ -183,7 +185,14 @@ pub fn fill_whip_control_points(i: &WhipCurveInputs, settings: &WhipSettings) ->
         num6 = (num5 - 1.0) / num2;
         num5 = 1.0 + (0.0 - 1.0) * num6;
     }
-    let num7 = i.held_use_animation * 2.0 * num * i.whip_range_multiplier;
+    // `Projectile.cs:49155-49160`: the held item's base `useAnimation`, with the
+    // Moon Lord whip's spawned-arm override (`proj.type == 1035 && ai[2] >= 10` → 30).
+    let use_animation = if i.kind == 1035 && i.ai2 >= 10.0 {
+        30.0
+    } else {
+        i.held_use_animation
+    };
+    let num7 = use_animation * 2.0 * num * i.whip_range_multiplier;
     let num8 = i.velocity_len * num7 * num5 * settings.range_multiplier / settings.segments as f32;
     let num9 = 1.0f32;
     let arm_position = i.arm_position;
@@ -290,8 +299,8 @@ impl Rect {
             && self.top() < other.bottom()
     }
 
-    /// `Utils.Distance(this Rectangle r, Vector2 point)` (`Utils.cs:1507-
-    /// 1542`): 0 when the point is inside (the inclusive `FloatIntersect`
+    /// `Utils.Distance(this Rectangle r, Vector2 point)` (`Utils.cs:1548-
+    /// 1583`): 0 when the point is inside (the inclusive `FloatIntersect`
     /// test, `:982-989`), the axis gap when it sits in the rect's X or Y
     /// band, else the distance to the nearest corner. W4-d80 — the DD2
     /// Lightning Aura's zap-scan gate (`Projectile.cs:68897`/`:15802`).
@@ -340,7 +349,7 @@ impl Rect {
 }
 
 /// `Collision.CanHitLine`-free sweep: `Projectile.Colliding`'s whip arm
-/// (`Projectile.cs:15716-15737`). `now` is the live frame's point list and `prev` the
+/// (`Projectile.cs:15731-15752`). `now` is the live frame's point list and `prev` the
 /// previous frame's (the same list order); each per-point rect is `box` centred on the
 /// `ToPoint()`-truncated point, and the two frames' rects are **unioned** before the
 /// NPC test — a swept-span test, not an OR.
@@ -383,7 +392,7 @@ pub enum TagEffectClass {
     Firecracker,
 }
 
-/// One row of `ItemID.Sets.UniqueTagEffects` (`ItemID.cs:1473-1580`). The C# rows carry
+/// One row of `ItemID.Sets.UniqueTagEffects` (`ItemID.cs:1311-1418`). The C# rows carry
 /// only the non-default initializers; the defaults are `TagDamage = 0`, `CritChance = 0`,
 /// `PlayerBuffId = 0` and the general 240 duration (`WhipTagEffect.cs:17-21`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -398,7 +407,7 @@ pub struct TagEffect {
     pub player_buff_applied_manually: bool,
 }
 
-/// `ItemID.Sets.UniqueTagEffects` (`ItemID.cs:1473-1580`), verbatim, in the C# order.
+/// `ItemID.Sets.UniqueTagEffects` (`ItemID.cs:1311-1418`), verbatim, in the C# order.
 /// `TagDamage` is the `WhipTagEffect` initializer — the summon bonus per tagged minion
 /// hit, NOT the item's damage.
 pub const TAG_EFFECTS: [TagEffect; 18] = [
@@ -589,7 +598,7 @@ pub fn tag_effect(item: u16) -> Option<&'static TagEffect> {
     TAG_EFFECTS.iter().find(|t| t.item_id == item)
 }
 
-/// `ProjectileID.Sets.SummonTagDamageMultiplier[type]` (`ProjectileID.cs:194`): the
+/// `ProjectileID.Sets.SummonTagDamageMultiplier[type]` (`ProjectileID.cs:37`): the
 /// 1f default with the single Smolstar (864) row at 0.669f.
 pub fn summon_tag_damage_multiplier(proj_kind: u16) -> f32 {
     if proj_kind == SMOLSTAR { 0.669 } else { 1.0 }
@@ -700,14 +709,15 @@ pub fn sword_whip_mega_slash(
 /// `MovementVector` origin) then `NextVector2FromRectangle(nPC.Hitbox)`
 /// (the particle position) — 2 + 2 `NextFloat` — and requests
 /// `owner.TryHittingNPC(nPC, 20, 0f, null, 5478, 0, 0)` through `on_bolt`
-/// (args: target, `vector`, `vector2`, damage). The `NPCHit34` sound
+/// (args: target, `vector`, `vector2`, damage, the shared rng — `TryHittingNPC`
+/// takes the same `Main.rand` stream). The `NPCHit34` sound
 /// (`:51`) and the particles are the audio/visual skip; the flat
 /// `50 + 50 * num` add closes the arm.
 pub fn electric_eel_lightning_blast(
     rng: &mut dyn DropRng,
     npc_hit: &ProcHitNpc,
     npcs: &[ProcChainNpc],
-    mut on_bolt: impl FnMut(&ProcChainNpc, Vec2, Vec2, i32),
+    mut on_bolt: impl FnMut(&ProcChainNpc, Vec2, Vec2, i32, &mut dyn DropRng),
     changes: &mut TagDamageChanges,
 ) {
     let mut num = 0i32;
@@ -726,18 +736,17 @@ pub fn electric_eel_lightning_blast(
         num += 1;
         let vector = next_vector2_from_rectangle(rng, npc_hit.hitbox);
         let vector2 = next_vector2_from_rectangle(rng, npc.hitbox);
-        on_bolt(npc, vector, vector2, PROC_EEL_BOLT_DAMAGE);
+        on_bolt(npc, vector, vector2, PROC_EEL_BOLT_DAMAGE, rng);
     }
     changes.added_flat_damage += PROC_EEL_FLAT + num * PROC_EEL_FLAT;
 }
 
 /// `WhipTagEffect_*.ModifyProcHit` (`GameContent/Items/`) — the proc hit's pure arms:
-/// the SwordWhip's +30 flat, the Firecracker's ×2.75 multiplier and the ElectricEel's
-/// `50 + 50·n`. This flat helper is the production caller's (`tag_effects::modify_hit`)
-/// signature, which passes 0: it stays for the no-RNG/no-chain path; the C#-faithful
-/// RNG + NPC chain cores are [`sword_whip_mega_slash`] and
-/// [`electric_eel_lightning_blast`]. The remaining classes' proc bodies only spawn
-/// projectiles or particles.
+/// the Firecracker's ×2.75 multiplier (and the no-RNG/no-chain fallback). The
+/// production dispatch in `tag_effects::modify_hit` routes the SwordWhip through
+/// [`sword_whip_mega_slash`] and the ElectricEel through [`electric_eel_lightning_blast`]
+/// (the C#-faithful RNG + NPC chain cores); this flat helper stays for the remaining
+/// classes' proc bodies (they only spawn projectiles or particles).
 pub fn modify_proc_hit(e: &TagEffect, changes: &mut TagDamageChanges, nearby_count: i32) {
     match e.class {
         TagEffectClass::SwordWhip => changes.added_flat_damage += PROC_SWORDWHIP_FLAT,
@@ -889,6 +898,7 @@ mod tests {
             ai0,
             frame_offset,
             ai1: 0.0,
+            ai2: 0.0,
             sprite_direction: 1,
             rotation: 0.0,
             arm_position: Vec2::new(100.0, 100.0),
@@ -916,6 +926,37 @@ mod tests {
         assert!(
             (d - reach).abs() < reach,
             "first segment step {d} should be on the reach scale {reach}"
+        );
+    }
+
+    #[test]
+    fn the_1035_arm_forces_use_animation_30() {
+        // `Projectile.cs:49156-49160`: `if (proj.type == 1035 && proj.ai[2] >= 10f) num7 = 30;`
+        let settings_arm = get_whip_settings(1035, 30.0, 2.0, 10.0, false);
+        let settings_base = get_whip_settings(1035, 30.0, 2.0, 0.0, false);
+        let mut arm = curve_inputs(1035, 30.0, 0);
+        arm.ai2 = 10.0;
+        arm.held_use_animation = 25.0;
+        let mut plain = curve_inputs(1035, 30.0, 0);
+        plain.held_use_animation = 30.0;
+        let arm_pts = fill_whip_control_points(&arm, &settings_arm);
+        let plain_pts = fill_whip_control_points(&plain, &settings_base);
+        assert_eq!(arm_pts.len(), plain_pts.len());
+        for (a, b) in arm_pts.iter().zip(plain_pts.iter()) {
+            assert!(
+                (*a - *b).length() < 1e-3,
+                "arm curve {a:?} must match the forced 30 useAnimation {b:?}"
+            );
+        }
+        // Below 10 the override does not fire: the held animation (25) is used.
+        let mut below = arm;
+        below.ai2 = 9.0;
+        let below_pts = fill_whip_control_points(&below, &settings_base);
+        let tip_arm = arm_pts[settings_arm.segments];
+        let tip_below = below_pts[settings_base.segments];
+        assert!(
+            (tip_arm - tip_below).length() > 1.0,
+            "ai2 < 10 must not force 30 ({tip_arm:?} vs {tip_below:?})"
         );
     }
 
@@ -1316,7 +1357,7 @@ mod tests {
             &mut r,
             &hit,
             &npcs,
-            |npc, vector, vector2, damage| {
+            |npc, vector, vector2, damage, _rng| {
                 bolts.push((npc.who_am_i, vector, vector2, damage));
             },
             &mut changes,
@@ -1377,7 +1418,7 @@ mod tests {
             &mut r,
             &hit,
             &npcs,
-            |npc, _, _, _| hit_ids.push(npc.who_am_i),
+            |npc, _, _, _, _rng| hit_ids.push(npc.who_am_i),
             &mut changes,
         );
         assert_eq!(hit_ids, vec![1], "450 px is in range, sqrt(450²+20²) is not");

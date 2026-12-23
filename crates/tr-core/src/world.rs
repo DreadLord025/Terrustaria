@@ -358,6 +358,12 @@ pub struct World {
     /// (the runtime ledger lives on `World` here, not the generator state).
     /// Folded from g67 `f8c4b659` (research/134 R5).
     pub skyblock_low_tiles: bool,
+    /// `WorldGen.Skyblock.noAltars` (`WorldGen.cs:3104-3122`, cached census):
+    /// true when no active tile 26 (altar) is present in the `ScanTiles`
+    /// 40-margin band (`WorldGen.cs:3191-3218`); seeded at load/generation by
+    /// [`World::scan_skyblock_low_tiles`] and cleared to false (never
+    /// re-derived at dusk) by the EoC altar drop (`NPC.cs:80572-80583`).
+    pub skyblock_no_altars: bool,
     /// `WorldGen.Skyblock.noHellstone` (`WorldGen.cs:3154` / `:3174-3177`) —
     /// the runtime twin of the generator `SkyblockState` ledger, computed by
     /// [`World::scan_skyblock_low_tiles`]: NO active tile 58 (hellstone) in
@@ -818,10 +824,26 @@ pub struct World {
     /// `DD2Event.Ongoing` (the Old One's Army) — the crystal summon
     /// raises it, the win/loss clears it.
     pub dd2_event_ongoing: bool,
+    /// `DD2Event.OngoingDifficulty` (`DD2Event.cs:253-267`): latched ONCE by
+    /// `StartInvasion` from `FindProperDifficulty` (`:263`; an override at
+    /// `:264-267`). Every later wave budget / roster / kill-worth read
+    /// (`GetInvasionStatus` `:523`, `GetEnemiesForWave` `:539`,
+    /// `GetMonsterPointsWorth` `:549`, `SpawnMonsterFromGate` `:559`) uses
+    /// this latch; 0 = never latched (recompute from the world gates).
+    pub dd2_difficulty: i32,
     /// `NPC.waveNumber` — the Old One's Army's wave (1-3 tiers).
     pub dd2_wave: i32,
     /// `NPC.waveKills` — the current wave's kill count.
     pub dd2_wave_kills: f32,
+    /// `DD2Event.OngoingDifficulty` (`DD2Event.cs:254-267`, `:350-361`): the
+    /// tier latched ONCE at `StartInvasion` (`FindProperDifficulty` + the
+    /// optional `difficultyOverride`) and read by every later status, budget
+    /// and roster path (`GetInvasionStatus` `:523`, `GetEnemiesForWave`
+    /// `:539`, `GetMonsterPointsWorth` `:549`). `0` before the first invasion
+    /// is the C# static default; `GetInvasionStatus`'s `default:` arm is
+    /// Difficulty_1. Runtime-only: `DD2Event.Save` persists only the three
+    /// downed flags (`:151-156`).
+    pub dd2_difficulty: i32,
     /// `DD2Event._timeLeftUntilSpawningBegins` (`DD2Event.cs:102-113`) — the
     /// event's spawn hold. `TimeLeftBetweenWaves` is a property over this
     /// SAME storage, not a second counter: `SetEnemySpawningOnHold` writes it
@@ -1441,6 +1463,7 @@ impl World {
             seeds: crate::seeds::SeedFlags::default(),
             micro_seeds: crate::seeds::MicroSeedFlags::default(),
             skyblock_low_tiles: false,
+            skyblock_no_altars: false,
             skyblock_no_hellstone: false,
             skyblock_no_fossils: false,
             skyblock_no_life_crystals: false,
@@ -1478,11 +1501,13 @@ impl World {
             downed_pirates: false,
             downed_martians: false,
             dd2_event_ongoing: false,
+            dd2_difficulty: 0,
             // `DD2Event`'s statics start 0/0; `StartInvasion` writes
             // `waveNumber = 1` (`DD2Event.cs:275`) and the 300-tick hold
             // (`:288`, `SetEnemySpawningOnHold`), so a fresh world is 0.
             dd2_wave: 0,
             dd2_wave_kills: 0.0,
+            dd2_difficulty: 0,
             dd2_spawn_hold: 0,
             dd2_lost: false,
             dd2_lane_rate: crate::dd2::LANE_SPAWN_RATE,
@@ -2326,6 +2351,7 @@ impl World {
     /// (g67 `f8c4b659` fold, research/134 R5; I6-2 extends the ledger.)
     pub fn scan_skyblock_low_tiles(&mut self) {
         let mut current_active_tiles: i64 = 0;
+        let mut has_altars = false;
         let mut has_hellstone = false;
         let mut has_fossils = false;
         let mut has_life_crystals = false;
@@ -2337,6 +2363,7 @@ impl World {
                 if t.active() {
                     current_active_tiles += 1;
                     match t.kind {
+                        26 => has_altars = true,
                         58 => has_hellstone = true,
                         404 => has_fossils = true,
                         12 => has_life_crystals = true,
@@ -2346,6 +2373,7 @@ impl World {
             }
         }
         // `:3151-3194`: the no* flags start true and a matching hasTile unsets.
+        self.skyblock_no_altars = !has_altars;
         self.skyblock_no_hellstone = !has_hellstone;
         self.skyblock_no_fossils = !has_fossils;
         self.skyblock_no_life_crystals = !has_life_crystals;
@@ -3074,18 +3102,20 @@ mod tests {
     fn i6_2_the_skyblock_no_ledgers_track_their_tiles() {
         let mut w = super::World::new("sky".into(), 100, 100);
         w.seeds |= crate::seeds::SeedFlags::SKYBLOCK;
-        // Empty interior → all three "no" flags set.
+        // Empty interior → all no* flags set (tile 26 included: noAltars).
         w.scan_skyblock_low_tiles();
+        assert!(w.skyblock_no_altars, "no altars (26)");
         assert!(w.skyblock_no_hellstone, "no hellstone (58)");
         assert!(w.skyblock_no_fossils, "no fossils (404)");
         assert!(w.skyblock_no_life_crystals, "no life crystals (12)");
         // Place one of each inside the interior and re-scan.
-        for (x, kind) in [(50, 58u16), (51, 404), (52, 12)] {
+        for (x, kind) in [(50, 58u16), (51, 404), (52, 12), (53, 26)] {
             let i = w.index(x, 50);
             w.tiles[i].kind = kind;
             w.tiles[i].flags |= crate::tile::FLAG_ACTIVE;
         }
         w.scan_skyblock_low_tiles();
+        assert!(!w.skyblock_no_altars, "the 26 tile clears it");
         assert!(!w.skyblock_no_hellstone, "the 58 tile clears it");
         assert!(!w.skyblock_no_fossils, "the 404 tile clears it");
         assert!(!w.skyblock_no_life_crystals, "the 12 tile clears it");

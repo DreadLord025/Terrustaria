@@ -140,7 +140,7 @@ pub(crate) fn portrait_sheet_name(
         let picked = usize::try_from(variation_index)
             .ok()
             .and_then(|i| variants.get(i).copied())
-            .unwrap_or(default);
+            .unwrap_or(*default);
         return Some(picked.to_string());
     }
     Some(if shimmered && *has_shimmer {

@@ -208,7 +208,7 @@ pub(crate) fn render_layer_targets(
     // whole session. The fused walk rolls the kind-192 leaf cells (all SOLID
     // — `TILE_SOLID.has(192)`) row-major AND the non-solid decorative cells
     // (grass 184, sunflower 27, multi-tile grass/vines, windy grass —
-    // `let _ = leaf_rng.next(4)`), then the foliage `EmitTreeLeaves` rolls.
+    // `leaf_rng.next(4) == 0`), then the foliage `EmitTreeLeaves` rolls.
     // The gated path runs Solid (`RenderTiles`) then NonSolid (`RenderTiles2`)
     // per `Main.cs:58905-58906`, then the extras foliage; the stream is
     // parked in `scratch.leaf_rng` between calls and frames (seeded once

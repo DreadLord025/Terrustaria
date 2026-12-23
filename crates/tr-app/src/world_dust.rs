@@ -175,37 +175,36 @@ pub fn void_lens_dust(
         rng, ctx, world, position - vector * 30.0, 0, 0, ty, 0.0, 0.0, 0,
         Color::default(), 1.0,
     );
-    let d = dust.slot_mut(idx);
-    d.no_gravity = true; // `:49`/`:64`
-    d.no_light_emittance = true; // `:50`/`:65`
     // `:51`/`:66` — the SafeNormalize offset, the per-arm Next range.
-    let norm = if vector == Vec2::ZERO || vector.x.is_nan() || vector.y.is_nan() {
-        Vec2::ZERO
-    } else {
-        vector.normalize()
-    };
+    let norm = crate::bow_launch::safe_normalize(vector, Vec2::ZERO);
     let dist = if arm_a {
         rng.next_range(10, 21) as f32 // `:51`
     } else {
         rng.next_range(5, 10) as f32 // `:66`
     };
-    d.position = position - norm * dist;
-    // `:52`/`:67` — the rotated velocity (A: +π/2 ×2, B: -π/2 ×3).
-    d.velocity = if arm_a {
-        rotated_by(vector, 1.5707963705062866) * 2.0
-    } else {
-        rotated_by(vector, -1.5707963705062866) * 3.0
-    };
-    d.scale = 0.5 + rng.next_float(); // `:53`/`:68`
-    d.fade_in = 0.5; // `:54`/`:69`
-    // `:55`/`:70` — customData (dropped).
-    d.position += d.velocity * 10.0; // `:56`/`:71`
-    d.velocity *= -1.0; // `:57`/`:72`
+    let scale = 0.5 + rng.next_float(); // `:53`/`:68`
+    if idx != DUST_SENTINEL {
+        let d = dust.slot_mut(idx);
+        d.no_gravity = true; // `:49`/`:64`
+        d.no_light_emittance = true; // `:50`/`:65`
+        d.position = position - norm * dist;
+        // `:52`/`:67` — the rotated velocity (A: +π/2 ×2, B: -π/2 ×3).
+        d.velocity = if arm_a {
+            rotated_by(vector, 1.5707963705062866) * 2.0
+        } else {
+            rotated_by(vector, -1.5707963705062866) * 3.0
+        };
+        d.scale = scale;
+        d.fade_in = 0.5; // `:54`/`:69`
+        // `:55`/`:70` — customData (dropped).
+        d.position += d.velocity * 10.0; // `:56`/`:71`
+        d.velocity *= -1.0; // `:57`/`:72`
+    }
     true
 }
 
 /// Sites 461/470/479/488 — the fancy item-text flash
-/// (`PopupText.cs:442-494`, `EmitFancyFlashDust`): `textHitbox =
+/// (`PopupText.cs:442-500`, `EmitFancyFlashDust`): `textHitbox =
 /// GetTextHitbox() / scale`; `num = 6 + effectIntensity/2`,
 /// `num2 = max(0, (-3 + effectIntensity)*4)`, `num -= num2`; the Potion
 /// style zeroes both. Loop 1 (sites 461/470): `num` dusts, each a
@@ -232,7 +231,7 @@ pub fn fancy_flash_dust(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    // `:446-457` — the counts.
+    // `:444-459` — the counts.
     let mut num = 6 + effect_intensity / 2;
     let mut num2 = (-3 + effect_intensity) * 4;
     if num2 < 0 {
@@ -243,65 +242,82 @@ pub fn fancy_flash_dust(
         num = 0;
         num2 = 0;
     }
-    // `:458-475` — loop 1 (sites 461/470).
+    // `:460-479` — loop 1 (sites 461/470).
     for _ in 0..num {
-        let num3 = -0.1 + 1.2 * rng.next_float(); // `:460`
+        let num3 = -0.1 + 1.2 * rng.next_float(); // `:462`
+        // `:464` — `(float)Math.Sin(num4 * (float)Math.PI)`: the double
+        // `Math.Sin` narrowed to f32.
+        let sin = ((num3 * std::f32::consts::PI) as f64).sin() as f32;
         let pos = Vec2::new(
             position.x + text_hitbox.x * num3,
-            position.y + text_hitbox.y * (1.0 + 0.4 * (num3 * std::f32::consts::PI).sin()),
+            position.y + text_hitbox.y * (1.0 + 0.4 * sin),
         );
-        let vel = Vec2::new(0.0, rng.next_float_direction()); // `:461` argument
+        let vel = Vec2::new(0.0, rng.next_float_direction()); // `:465` argument
         let idx = dust.new_dust_perfect(
             rng, ctx, world, pos, 306, Some(vel), 0, color, 2.0,
         );
-        let d = dust.slot_mut(idx);
-        d.no_gravity = true; // `:462`
-        d.no_light = true; // `:463`
-        d.no_light_emittance = true; // `:464`
-        d.velocity.y += -2.0; // `:465`
-        d.fade_in = 1.4 * (1.0 + 0.4 * rng.next_float()); // `:466`
-        d.scale = 0.6 + 0.4 * rng.next_float(); // `:467`
-        if d.scale >= 0.9 {
-            // `:468-474` — the clone (site 470).
+        let fade_in = 1.4 * (1.0 + 0.4 * rng.next_float()); // `:470`
+        let scale = 0.6 + 0.4 * rng.next_float(); // `:471`
+        if idx != DUST_SENTINEL {
+            let d = dust.slot_mut(idx);
+            d.no_gravity = true; // `:466`
+            d.no_light = true; // `:467`
+            d.no_light_emittance = true; // `:468`
+            d.velocity.y += -2.0; // `:469`
+            d.fade_in = fade_in;
+            d.scale = scale;
+        }
+        if scale >= 0.9 && idx != DUST_SENTINEL {
+            // `:472-478` — the clone (site 470).
             let cidx = dust.clone_dust(rng, ctx, world, idx);
-            let cd = dust.slot_mut(cidx);
-            cd.color = Color::WHITE;
-            cd.scale *= 0.65;
-            cd.fade_in = 1.1;
+            if cidx != DUST_SENTINEL {
+                let cd = dust.slot_mut(cidx);
+                cd.color = Color::WHITE;
+                cd.scale *= 0.65;
+                cd.fade_in = 1.1;
+            }
         }
     }
-    // `:476-493` — loop 2 (sites 479/488).
+    // `:480-499` — loop 2 (sites 479/488).
     for _ in 0..num2 {
-        let num4 = -0.1 + 1.2 * rng.next_float(); // `:478`
+        let num4 = -0.1 + 1.2 * rng.next_float(); // `:482`
+        // `:484` — `(float)Math.Sin(num5 * (float)Math.PI)`.
+        let sin = ((num4 * std::f32::consts::PI) as f64).sin() as f32;
         let pos = Vec2::new(
             position.x + text_hitbox.x * num4,
-            position.y + text_hitbox.y * (0.6 + 0.4 * (num4 * std::f32::consts::PI).sin()),
+            position.y + text_hitbox.y * (0.6 + 0.4 * sin),
         );
-        let vel = Vec2::new(0.0, rng.next_float_direction()); // `:479` argument
+        let vel = Vec2::new(0.0, rng.next_float_direction()); // `:485` argument
         let idx = dust.new_dust_perfect(
             rng, ctx, world, pos, 306, Some(vel), 0, color, 2.0,
         );
-        let d = dust.slot_mut(idx);
-        d.no_light = true; // `:480`
-        d.no_light_emittance = true; // `:481`
-        // `:482` — velocity.X = RotatedBy(2π*NextFloatDirection()).X.
+        // `:488` — velocity.X = RotatedBy(2π*NextFloatDirection()).X.
         let spin = rng.next_float_direction() * (std::f32::consts::PI * 2.0);
-        d.velocity.x = rotated_by(d.velocity, spin as f64).x;
-        d.velocity.y += -2.0; // `:483`
-        d.fade_in = 2.4 * (1.0 + 0.4 * rng.next_float()); // `:484`
-        d.scale = 0.6 + 0.4 * rng.next_float(); // `:485`
-        if d.scale >= 0.9 {
-            // `:486-492` — the clone (site 488).
+        let fade_in = 2.4 * (1.0 + 0.4 * rng.next_float()); // `:490`
+        let scale = 0.6 + 0.4 * rng.next_float(); // `:491`
+        if idx != DUST_SENTINEL {
+            let d = dust.slot_mut(idx);
+            d.no_light = true; // `:486`
+            d.no_light_emittance = true; // `:487`
+            d.velocity.x = rotated_by(d.velocity, spin as f64).x;
+            d.velocity.y += -2.0; // `:489`
+            d.fade_in = fade_in;
+            d.scale = scale;
+        }
+        if scale >= 0.9 && idx != DUST_SENTINEL {
+            // `:492-498` — the clone (site 488).
             let cidx = dust.clone_dust(rng, ctx, world, idx);
-            let cd = dust.slot_mut(cidx);
-            cd.color = Color::WHITE;
-            cd.scale *= 0.65;
-            cd.fade_in = 1.1;
+            if cidx != DUST_SENTINEL {
+                let cd = dust.slot_mut(cidx);
+                cd.color = Color::WHITE;
+                cd.scale *= 0.65;
+                cd.fade_in = 1.1;
+            }
         }
     }
 }
 
-/// Sites 560/564 — the lava bubbles (`LiquidRenderer.cs:552-574`): per
+/// Sites 560/564 — the lava bubbles (`LiquidRenderer.cs:560-581`): per
 /// visible lava tile, while `Dust.lavaBubbles < 200`, a `Next(700) == 0`
 /// gate spawns ONE `NewDust((i*16, j*16), 16, 16, 35, 0, 0, 0, White)`
 /// (site 560); a `Next(350) == 0` gate spawns ONE
@@ -312,9 +328,12 @@ pub fn fancy_flash_dust(
 /// carries `FocusHelper.AllowMiscDustEffects` (`:564`); the live caller
 /// (`render/tiles.rs`) threads it via [`lava_bubbles_gated`] and the
 /// `allow_misc_dust` input, so `lava_bubbles` (the always-roll wrapper) is
-/// kept only for the UnitTests. The `_random` stream is the
-/// renderer's PRIVATE `UnifiedRandom` (`:132`), NOT a swap key — the caller
-/// passes it. `lava_bubbles` is the live `Dust.lavaBubbles` count (the
+/// kept only for the UnitTests. TWO streams: the `_random` stream is the
+/// renderer's PRIVATE `UnifiedRandom` (`:132`, NOT a swap key) — it rolls
+/// only the `Next(700)`/`Next(350)` gates and the post-spawn
+/// `Next(1, 7)`/`Next(10)`/`Next(2, 5)`; the `NewDust` internals
+/// (`Dust.cs:177-197`) roll `Main.rand`, passed as `main_rand`.
+/// `lava_bubbles` is the live `Dust.lavaBubbles` count (the
 /// pool's `lava_bubbles`, reset per `UpdateDust` pass); the fn reads it but
 /// the type-35 increment is the `UpdateDust` pass's (`Dust.cs:475`).
 /// Returns the number of dusts spawned (0, 1 or 2).
@@ -322,57 +341,70 @@ pub fn lava_bubbles(
     tile: (i32, i32),
     lava_bubbles: i32,
     rng: &mut UnifiedRandom,
+    main_rand: &mut UnifiedRandom,
     dust: &mut DustPool,
     ctx: &SpawnCtx,
     world: &World,
 ) -> i32 {
-    lava_bubbles_gated(tile, lava_bubbles, true, rng, dust, ctx, world)
+    lava_bubbles_gated(tile, lava_bubbles, true, rng, main_rand, dust, ctx, world)
 }
 
 /// [`lava_bubbles`] with the `FocusHelper.AllowMiscDustEffects` half of the
 /// C# gate (`LiquidRenderer.cs:564`): `allow_misc = false` (a draw that
 /// already ran this tick's world update) skips both rolls without drawing.
+#[allow(clippy::too_many_arguments)]
 pub fn lava_bubbles_gated(
     tile: (i32, i32),
     lava_bubbles: i32,
     allow_misc: bool,
     rng: &mut UnifiedRandom,
+    main_rand: &mut UnifiedRandom,
     dust: &mut DustPool,
     ctx: &SpawnCtx,
     world: &World,
 ) -> i32 {
     if !allow_misc || lava_bubbles >= 200 {
-        return 0; // `:564`/`:556` — the allow-misc + counter gate, no draws.
+        return 0; // `:564` — the allow-misc + counter gate, no draws.
     }
     let (i, j) = tile;
     let pos = Vec2::new((i * 16) as f32, (j * 16) as f32);
     let mut spawned = 0;
-    // `:558-561` — the small bubble (site 560).
+    // `:566-569` — the small bubble (site 560); `NewDust` internals on Main.rand.
     if rng.next_max(700) == 0 {
         dust.new_dust(
-            rng, ctx, world, pos, 16, 16, 35, 0.0, 0.0, 0, Color::WHITE, 1.0,
+            main_rand, ctx, world, pos, 16, 16, 35, 0.0, 0.0, 0, Color::WHITE, 1.0,
         );
         spawned += 1;
     }
-    // `:562-573` — the big bubble (site 564).
+    // `:570-581` — the big bubble (site 564).
     if rng.next_max(350) == 0 {
         let idx = dust.new_dust(
-            rng, ctx, world, pos, 16, 8, 35, 0.0, 0.0, 50, Color::WHITE, 1.5,
+            main_rand, ctx, world, pos, 16, 8, 35, 0.0, 0.0, 50, Color::WHITE, 1.5,
         );
-        let d = dust.slot_mut(idx);
-        d.velocity *= 0.8; // `:565`
-        d.velocity.x *= 2.0; // `:566`
-        d.velocity.y -= rng.next_range(1, 7) as f32 * 0.1; // `:567`
-        if rng.next_max(10) == 0 {
-            d.velocity.y *= rng.next_range(2, 5) as f32; // `:568-571`
+        // `:575-579` — the private `_random` post-rolls run even for a
+        // refused spawn (`Main.dust[6000]`'s writes are unobservable).
+        let y_sub = rng.next_range(1, 7) as f32 * 0.1; // `:575`
+        let y_mul = if rng.next_max(10) == 0 { // `:576`
+            Some(rng.next_range(2, 5) as f32) // `:578`
+        } else {
+            None
+        };
+        if idx != DUST_SENTINEL {
+            let d = dust.slot_mut(idx);
+            d.velocity *= 0.8; // `:573`
+            d.velocity.x *= 2.0; // `:574`
+            d.velocity.y -= y_sub;
+            if let Some(m) = y_mul {
+                d.velocity.y *= m;
+            }
+            d.no_gravity = true; // `:580`
         }
-        d.no_gravity = true; // `:572`
         spawned += 1;
     }
     spawned
 }
 
-/// Site 3697 — the nebula level-up beam (`MessageBuffer.cs:3747-3798`,
+/// Site 3697 — the nebula level-up beam (`MessageBuffer.cs:3747-3803`,
 /// case 102): per nearby teammate (`Distance(other) < 700`), the
 /// `player11.Center - player12.Center` direction (normalized, the NaN guard
 /// skips), the buff-type → dust-type pick (179→86, 173→90, 176→88, else
@@ -392,39 +424,46 @@ pub fn nebula_levelup_beam(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    let value2 = source_center - target_center; // `:3670`
-    let dir = value2.normalize(); // `:3671`
+    let value2 = source_center - target_center; // `:3766`
+    // `:3767` — XNA `Vector2.Normalize`: the f32 dot, double `Math.Sqrt`,
+    // the f32 reciprocal `1f /` and two f32 multiplies; zero length gives
+    // `1/0 * 0 = NaN`, kept so the HasNaNs guard (`:3768`) stays exact.
+    let len = ((value2.x * value2.x + value2.y * value2.y) as f64).sqrt() as f32;
+    let inv = 1.0 / len;
+    let dir = Vec2::new(value2.x * inv, value2.y * inv);
     if dir.x.is_nan() || dir.y.is_nan() {
-        return; // `:3672` — the HasNaNs guard (zero length normalises to NaN).
+        return; // `:3768-3769` — the HasNaNs guard (zero length normalises to NaN).
     }
-    // `:3674-3692` — the type pick.
+    // `:3770-3788` — the type pick.
     let ty = match buff_type {
         179 => 86,
         173 => 90,
         176 => 88,
         _ => 90,
     };
-    let mut angle = 0.0f32; // `:3675` num108
-    let angle_step = std::f32::consts::PI / 15.0; // `:3676` num109
-    let spinning = Vec2::new(0.0, -8.0); // `:3677`
-    let offset = Vec2::new(-3.0, -3.0); // `:3678` vector5
-    let mut fade = 0.0f32; // `:3679` num110
-    let count = (value2.length() / 6.0).ceil() as i32; // `:3693` the loop bound (ceil)
+    let mut angle = 0.0f32; // `:3771` num138
+    let angle_step = std::f32::consts::PI / 15.0; // `:3772` num139
+    let spinning = Vec2::new(0.0, -8.0); // `:3773`
+    let offset = Vec2::new(-3.0, -3.0); // `:3774` vector5
+    let mut fade = 0.0f32; // `:3775` num140
+    let count = (len / 6.0).ceil() as i32; // `:3789` the loop bound `(float)i < length/6f`
     for i in 0..count {
-        // `:3695` — the beam position, the rotated spinning point.
+        // `:3791` — the beam position, the rotated spinning point.
         let pos = target_center + dir * (6.0 * i as f32)
             + rotated_by(spinning, angle as f64)
             + offset;
-        angle += angle_step; // `:3696`
+        angle += angle_step; // `:3792`
         let idx = dust.new_dust(
             rng, ctx, world, pos, 6, 6, ty, 0.0, 0.0, 100, Color::default(), 1.5,
         );
-        let d = dust.slot_mut(idx);
-        d.no_gravity = true; // `:3698`
-        d.velocity = Vec2::ZERO; // `:3699`
-        fade += 0.005; // `:3700` num110 += num111
-        d.fade_in = fade;
-        d.velocity += dir * 1.5; // `:3701`
+        fade += 0.005; // `:3796` num140 += num141
+        if idx != DUST_SENTINEL {
+            let d = dust.slot_mut(idx);
+            d.no_gravity = true; // `:3794`
+            d.velocity = Vec2::ZERO; // `:3795`
+            d.fade_in = fade;
+            d.velocity += dir * 1.5; // `:3797`
+        }
     }
 }
 
@@ -570,7 +609,7 @@ mod tests {
         assert!(d8.position.y >= 516.0 && d8.position.y < 528.0);
     }
 
-    /// `WorldGen.cs:44072-44084` — ten type-143 blocks on `Main.rand`,
+    /// `WorldGen.cs:44502-44523` — ten type-143 blocks on `Main.rand`,
     /// each followed by ONE `genRand.Next(2)`; the two streams never
     /// interleave. Both post arms fire across the replay.
     #[test]
@@ -601,10 +640,10 @@ mod tests {
         assert!(saw_big && saw_small, "both Next(2) arms exercised");
     }
 
-    /// `WorldGen.cs:44066-44071` + `:43921-44034` — the colour fold
+    /// `WorldGen.cs:44505-44508` + `:44359-44472` — the colour fold
     /// (`color == 0` takes `oldColor`) and the alpha-150 color-30 arm
-    /// (the union fix, research/66 §2); the post-arm scale writes land
-    /// on the spawned slot.
+    /// (`:44464-44470`, the union fix, research/66 §2); the post-arm scale
+    /// writes land on the spawned slot.
     #[test]
     fn w4_d54_paint_effect_writes_the_color_and_scale() {
         let w = World::new("t".into(), 200, 200);
@@ -880,6 +919,17 @@ mod tests {
         let mut jrng = UnifiedRandom::new(97);
         pylon_spawn_dust(1, tl, 30, 52, &mut jrng, &mut jpool, &c, &w);
         assert_eq!(jpool.slot(0).color, Color::new(178, 204, 12, 255));
+        // `:343` — `(TeleportPylonType)(byte)tileStyle`: the byte cast wraps
+        // the int mod 256, so 256 takes the SurfacePurity arm (12, 204, 76)
+        // while 255 stays the white default.
+        let mut wpool = DustPool::new();
+        let mut wrng = UnifiedRandom::new(97);
+        pylon_spawn_dust(256, tl, 30, 52, &mut wrng, &mut wpool, &c, &w);
+        assert_eq!(wpool.slot(0).color, Color::new(12, 204, 76, 255));
+        let mut xpool = DustPool::new();
+        let mut xrng = UnifiedRandom::new(97);
+        pylon_spawn_dust(255, tl, 30, 52, &mut xrng, &mut xpool, &c, &w);
+        assert_eq!(xpool.slot(0).color, Color::new(255, 255, 255, 255));
     }
 
     /// Replay `void_lens_dust`'s full chain for one seed and pin the record;
@@ -901,7 +951,7 @@ mod tests {
         let md = mpool.slot_mut(idx);
         md.no_gravity = true;
         md.no_light_emittance = true;
-        let norm = if vector == Vec2::ZERO { Vec2::ZERO } else { vector.normalize() };
+        let norm = crate::bow_launch::safe_normalize(vector, Vec2::ZERO);
         let dist = if arm_a { mirror.next_range(10, 21) as f32 } else { mirror.next_range(5, 10) as f32 };
         md.position = pos - norm * dist;
         md.velocity = if arm_a { rotated_by(vector, 1.5707963705062866) * 2.0 } else { rotated_by(vector, -1.5707963705062866) * 3.0 };
@@ -917,8 +967,11 @@ mod tests {
         assert!(pool.slot(0).no_gravity && pool.slot(0).no_light_emittance);
         // The arm alone sets the ×2 / ×3 velocity multiplier (the rotation
         // preserves length), so this pins the branch without the mirror.
-        let want_len = if arm_a { 2.0 } else { 3.0 } * vector.length();
-        assert!((pool.slot(0).velocity.length() - want_len).abs() < 1e-4);
+        let vlen = ((vector.x * vector.x + vector.y * vector.y) as f64).sqrt() as f32;
+        let want_len = if arm_a { 2.0 } else { 3.0 } * vlen;
+        let got = pool.slot(0).velocity;
+        let got_len = ((got.x * got.x + got.y * got.y) as f64).sqrt() as f32;
+        assert!((got_len - want_len).abs() < 1e-4);
         assert_eq!(rng.next(), mirror.next());
         arm_a
     }
@@ -988,7 +1041,7 @@ mod tests {
         let mut total = 0;
         for _ in 0..7 {
             let num3 = -0.1 + 1.2 * mirror.next_float();
-            let p = Vec2::new(pos.x + hitbox.x * num3, pos.y + hitbox.y * (1.0 + 0.4 * (num3 * std::f32::consts::PI).sin()));
+            let p = Vec2::new(pos.x + hitbox.x * num3, pos.y + hitbox.y * (1.0 + 0.4 * ((num3 * std::f32::consts::PI) as f64).sin() as f32));
             let vel = Vec2::new(0.0, mirror.next_float_direction());
             let idx = mpool.new_dust_perfect(&mut mirror, &c, &w, p, 306, Some(vel), 0, color, 2.0);
             let md = mpool.slot_mut(idx);
@@ -1024,7 +1077,7 @@ mod tests {
         let mut total2 = 0;
         for _ in 0..8 {
             let num4 = -0.1 + 1.2 * mr2.next_float();
-            let p = Vec2::new(pos.x + hitbox.x * num4, pos.y + hitbox.y * (0.6 + 0.4 * (num4 * std::f32::consts::PI).sin()));
+            let p = Vec2::new(pos.x + hitbox.x * num4, pos.y + hitbox.y * (0.6 + 0.4 * ((num4 * std::f32::consts::PI) as f64).sin() as f32));
             let vel = Vec2::new(0.0, mr2.next_float_direction());
             let idx = m2.new_dust_perfect(&mut mr2, &c, &w, p, 306, Some(vel), 0, color, 2.0);
             let md = m2.slot_mut(idx);
@@ -1068,18 +1121,21 @@ mod tests {
         let w = world();
         let c = ctx();
 
-        // The raw draw chain of one visible cell (`LiquidRenderer.cs:564-580`)
-        // on a private mirror stream — the oracle for every case below.
-        fn replay(seed: i32, pool: &mut DustPool, c: &SpawnCtx, w: &World) -> (i32, UnifiedRandom) {
+        // The raw draw chain of one visible cell (`LiquidRenderer.cs:566-581`)
+        // on TWO mirror streams — the private `_random` (gates + post-rolls,
+        // `seed`) and Main.rand (`NewDust` internals, `main_seed`) — the
+        // oracle for every case below.
+        fn replay(seed: i32, main_seed: i32, pool: &mut DustPool, c: &SpawnCtx, w: &World) -> (i32, UnifiedRandom, UnifiedRandom) {
             let pos = Vec2::new(160.0, 160.0);
             let mut mirror = UnifiedRandom::new(seed);
+            let mut main_mirror = UnifiedRandom::new(main_seed);
             let mut spawned = 0i32;
             if mirror.next_max(700) == 0 {
-                pool.new_dust(&mut mirror, c, w, pos, 16, 16, 35, 0.0, 0.0, 0, Color::WHITE, 1.0);
+                pool.new_dust(&mut main_mirror, c, w, pos, 16, 16, 35, 0.0, 0.0, 0, Color::WHITE, 1.0);
                 spawned += 1;
             }
             if mirror.next_max(350) == 0 {
-                let idx = pool.new_dust(&mut mirror, c, w, pos, 16, 8, 35, 0.0, 0.0, 50, Color::WHITE, 1.5);
+                let idx = pool.new_dust(&mut main_mirror, c, w, pos, 16, 8, 35, 0.0, 0.0, 50, Color::WHITE, 1.5);
                 let md = pool.slot_mut(idx);
                 md.velocity *= 0.8;
                 md.velocity.x *= 2.0;
@@ -1090,34 +1146,40 @@ mod tests {
                 md.no_gravity = true;
                 spawned += 1;
             }
-            (spawned, mirror)
+            (spawned, mirror, main_mirror)
         }
 
         // Counter >= 200: no draws.
         let mut full = DustPool::new();
         let mut frng = UnifiedRandom::new(109);
-        assert_eq!(lava_bubbles((10, 10), 200, &mut frng, &mut full, &c, &w), 0);
+        let mut fmain = UnifiedRandom::new(109);
+        assert_eq!(lava_bubbles((10, 10), 200, &mut frng, &mut fmain, &mut full, &c, &w), 0);
         let mut probe = UnifiedRandom::new(109);
         assert_eq!(frng.next(), probe.next());
+        assert_eq!(fmain.next(), probe.next());
 
         // The 199 boundary still rolls BOTH gates (a wrong `>=` guard would
         // return before the first roll and desync the mirror).
         let mut pool199 = DustPool::new();
         let mut rng199 = UnifiedRandom::new(11);
-        let n199 = lava_bubbles((10, 10), 199, &mut rng199, &mut pool199, &c, &w);
+        let mut main199 = UnifiedRandom::new(11);
+        let n199 = lava_bubbles((10, 10), 199, &mut rng199, &mut main199, &mut pool199, &c, &w);
         let mut mpool199 = DustPool::new();
-        let (m199, mut mrng199) = replay(11, &mut mpool199, &c, &w);
+        let (m199, mut mrng199, mut mmain199) = replay(11, 11, &mut mpool199, &c, &w);
         assert_eq!(n199, m199);
         assert_eq!(rng199.next(), mrng199.next(), "199 still draws both gates");
+        assert_eq!(main199.next(), mmain199.next(), "199 Main.rand stream");
 
         // `AllowMiscDustEffects` off: no draw AND no roll.
         let mut none = DustPool::new();
         let mut nrng = UnifiedRandom::new(11);
+        let mut nmain = UnifiedRandom::new(11);
         assert_eq!(
-            lava_bubbles_gated((10, 10), 199, false, &mut nrng, &mut none, &c, &w),
+            lava_bubbles_gated((10, 10), 199, false, &mut nrng, &mut nmain, &mut none, &c, &w),
             0
         );
         assert_eq!(nrng.next(), UnifiedRandom::new(11).next(), "gated cell draws nothing");
+        assert_eq!(nmain.next(), UnifiedRandom::new(11).next(), "gated cell Main.rand draws nothing");
 
         // Small bubble only: `Next(700) == 0` with `Next(350) != 0`.
         let mut small_seed = 0;
@@ -1130,13 +1192,15 @@ mod tests {
         }
         let mut spool = DustPool::new();
         let mut srng = UnifiedRandom::new(small_seed);
-        let ns = lava_bubbles((10, 10), 0, &mut srng, &mut spool, &c, &w);
+        let mut smain = UnifiedRandom::new(small_seed);
+        let ns = lava_bubbles((10, 10), 0, &mut srng, &mut smain, &mut spool, &c, &w);
         let mut mspool = DustPool::new();
-        let (mns, mut msrng) = replay(small_seed, &mut mspool, &c, &w);
+        let (mns, mut msrng, mut msmain) = replay(small_seed, small_seed, &mut mspool, &c, &w);
         assert_eq!(ns, 1, "only the small bubble");
         assert_eq!(ns, mns);
         assert_eq!(active(&spool).len(), 1);
         assert_eq!(srng.next(), msrng.next(), "the small-bubble seed draws");
+        assert_eq!(smain.next(), msmain.next(), "the small-bubble Main.rand draws");
 
         // Big bubble + the `Next(10) == 0` sub-branch: `Next(700) != 0`,
         // `Next(350) == 0`, `Next(10) == 0`.
@@ -1150,9 +1214,10 @@ mod tests {
         }
         let mut bpool = DustPool::new();
         let mut brng = UnifiedRandom::new(big_seed);
-        let nb = lava_bubbles((10, 10), 0, &mut brng, &mut bpool, &c, &w);
+        let mut bmain = UnifiedRandom::new(big_seed);
+        let nb = lava_bubbles((10, 10), 0, &mut brng, &mut bmain, &mut bpool, &c, &w);
         let mut mbpool = DustPool::new();
-        let (mnb, mut mbrng) = replay(big_seed, &mut mbpool, &c, &w);
+        let (mnb, mut mbrng, mut mbmain) = replay(big_seed, big_seed, &mut mbpool, &c, &w);
         assert_eq!(nb, 1, "only the big bubble");
         assert_eq!(nb, mnb);
         assert_eq!(active(&bpool).len(), 1);
@@ -1161,6 +1226,7 @@ mod tests {
         assert_eq!(big.velocity, mbig.velocity);
         assert!(big.no_gravity);
         assert_eq!(brng.next(), mbrng.next(), "the Next(10) sub-branch drew");
+        assert_eq!(bmain.next(), mbmain.next(), "the big-bubble Main.rand draws");
     }
 
     /// W4-f6 — site 3697: the deterministic beam — ceil(length/6) dusts,
@@ -1178,10 +1244,12 @@ mod tests {
         let mut mpool = DustPool::new();
         let mut mirror = UnifiedRandom::new(127);
         let value2 = source - target;
-        let dir = value2.normalize_or_zero();
+        let xna_len = ((value2.x * value2.x + value2.y * value2.y) as f64).sqrt() as f32;
+        let inv = 1.0 / xna_len;
+        let dir = Vec2::new(value2.x * inv, value2.y * inv);
         let mut angle = 0.0f32;
         let mut fade = 0.0f32;
-        let count = (value2.length() / 6.0).ceil() as i32;
+        let count = (xna_len / 6.0).ceil() as i32;
         for i in 0..count {
             let p = target + dir * (6.0 * i as f32) + rotated_by(Vec2::new(0.0, -8.0), angle as f64) + Vec2::new(-3.0, -3.0);
             angle += std::f32::consts::PI / 15.0;
@@ -1217,5 +1285,33 @@ mod tests {
         let mut zr = UnifiedRandom::new(127);
         nebula_levelup_beam(source, source, 179, &mut zr, &mut zp, &c, &w);
         assert!(active(&zp).is_empty());
+    }
+
+    /// Sentinel guard: on a scratch pool (`with_slots(1)`) the second spawn
+    /// is refused with `DUST_SENTINEL`; the post-writes must skip instead of
+    /// indexing past the slot array (`Main.dust[6000]` is a valid dummy slot
+    /// in C#, and its writes are never scanned or drawn).
+    #[test]
+    fn w4_f6_sentinel_post_writes_skip_on_scratch_pool() {
+        let w = world();
+        let c = ctx();
+        let mut tiny = DustPool::with_slots(1);
+        let mut rng = UnifiedRandom::new(97);
+        let tl = Vec2::new(480.0, 480.0);
+        let act = |p: &DustPool| p.slots().iter().filter(|s| s.active).count();
+        pylon_spawn_dust(6, tl, 30, 52, &mut rng, &mut tiny, &c, &w);
+        assert_eq!(act(&tiny), 1, "first spawn fills the one usable slot");
+        pylon_spawn_dust(6, tl, 30, 52, &mut rng, &mut tiny, &c, &w);
+        assert_eq!(act(&tiny), 1, "second spawn is refused, post-writes skip");
+        nebula_levelup_beam(
+            Vec2::new(500.0, 500.0),
+            Vec2::new(560.0, 500.0),
+            179,
+            &mut rng,
+            &mut tiny,
+            &c,
+            &w,
+        );
+        assert_eq!(act(&tiny), 1, "beam post-writes skip a refused spawn");
     }
 }

@@ -250,12 +250,24 @@ pub fn context_at(world: &World, x: i32, y: i32) -> ChestCtx {
 }
 
 /// `WorldGen.cs:36505` (`flag4`): the jungle family is the site's ARGUMENT
-/// test — `(chestTileType == 21 && chestStyle == 10) || mainItemInChest in
-/// {211, 212, 213, 753}` — never a jungle-grass probe. The `(467, 11)` and
-/// dual-dungeon disjuncts of the same C# condition ride the seed-flavour lanes
-/// the port does not model (documented at the `chest_gen.rs` selector).
-pub fn jungle_family(chest_tile_type: u16, chest_style: i32, main_item: u16) -> bool {
-    (chest_tile_type == 21 && chest_style == 10) || matches!(main_item, 211 | 212 | 213 | 753)
+/// test — `(chestTileType == 21 && (chestStyle == 10 || ((chestStyle == 8 ||
+/// chestStyle == 29) && dualDungeons) || (chestStyle == 29 && flag18))) ||
+/// ((chestTileType == 467 && chestStyle == 11) && flag18) ||
+/// mainItemInChest in {211, 212, 213, 753}` — never a jungle-grass probe.
+/// `flag18 = notTheBeesWorld && tenthAnniversaryWorld` (`:36433`).
+pub fn jungle_family(
+    chest_tile_type: u16,
+    chest_style: i32,
+    main_item: u16,
+    dual_dungeons: bool,
+    flag18: bool,
+) -> bool {
+    (chest_tile_type == 21
+        && (chest_style == 10
+            || ((chest_style == 8 || chest_style == 29) && dual_dungeons)
+            || ((chest_style == 29) & flag18)))
+        || ((chest_tile_type == 467 && chest_style == 11) & flag18)
+        || matches!(main_item, 211 | 212 | 213 | 753)
 }
 
 /// One chest placement's stocking request — everything the C#'s
@@ -268,16 +280,18 @@ pub struct ChestSiteEvent {
     /// The FLOOR row `num7` the C# thresholds compare (A7-9); the chest's
     /// top-left is two rows above.
     pub y: i32,
-    /// `chestStyle` — the C#'s per-site argument (the jungle shrines' 10,
+    /// `chestStyle` — the C#'s per-site ARGUMENT (the jungle shrines' 10,
     /// the pyramid's 1, the hell houses' 12, the sky houses' 13/2, the
-    /// spider caves' 15, the scatter's -1). The stocking's style rows read
-    /// it verbatim. NOTE (c3235 / a19-021): the C# stocking block reads the
-    /// RESOLVED `num9` (`:36383-36397` + the errorWorld/dispatch swaps) in
-    /// `:36542-36613`, not this argument; the port still passes the argument
-    /// here — threading the resolved style (the placement core's
-    /// `BuriedChestPlace::style`) needs `buried_chest.rs` and `chest_gen.rs`
-    /// (cross-file, outside F168).
+    /// spider caves' 15, the scatter's -1). The C# conditions that read the
+    /// parameter verbatim (`:36435`, `:36439`, `:36480`, `:36505`, `:36531`,
+    /// `:37219`) use this field; the stocking rows and gates that read the
+    /// RESOLVED `num9` (`:36542-36613`) use [`Self::resolved_style`].
     pub chest_style: i32,
+    /// The C# RESOLVED `num9` (`:36383-36397` + the errorWorld/dispatch
+    /// swaps): `BuriedChestPlace::style` on the burial path, the site's style
+    /// on the direct sites. The C# stocking gates at `:36542-36613` read
+    /// this value, not the raw `chestStyle` argument above.
+    pub resolved_style: i32,
     /// The chest tile kind (21 the wooden chest, 467 the mahogany pair).
     pub chest_tile_type: u16,
     /// `mainItemInChest` — the C#'s pre-set main item (the jungle/sky/
@@ -328,6 +342,13 @@ pub struct ChestSiteEvent {
     /// denominator (`num = 15`, `if (tenthAnniversaryWorldGen) num *= 3`,
     /// `WorldGen.cs:36300-36304`).
     pub anniversary: bool,
+    /// `Main.notTheBeesWorld` (`SeedFlags::NOT_THE_BEES`): the `flag18`
+    /// half (`flag18 = notTheBeesWorld && tenthAnniversaryWorld`, `:36433`)
+    /// that arms the `(21, 29)`/`(467, 11)` jungle-family disjuncts.
+    pub not_the_bees: bool,
+    /// `SecretSeed.dualDungeons.Enabled` (`MicroSeedFlags::DUAL_DUNGEONS`):
+    /// the `(21, 8)`/`(21, 29)` jungle-family disjunct (`:36505`).
+    pub dual_dungeons: bool,
 }
 
 /// The pass's stream, as the stocking sees it — the C#'s `genRand` draws
@@ -431,6 +452,7 @@ pub fn stock_placed_chest(
         x,
         y,
         chest_style,
+        chest_style,
         chest_tile_type,
         main_item,
         not_near_other_chests,
@@ -448,6 +470,7 @@ pub fn stock_placed_chest_plain(
     x: i32,
     y: i32,
     chest_style: i32,
+    resolved_style: i32,
     chest_tile_type: u16,
     main_item: u16,
     not_near_other_chests: bool,
@@ -462,14 +485,26 @@ pub fn stock_placed_chest_plain(
     let floor_y = y + 2;
     let mut ctx = context_at(world, x + 1, floor_y);
     // `:36505` (flag4) is the site's ARGUMENT test — the jungle family is
-    // `(chestTileType == 21 && chestStyle == 10) || mainItemInChest in
-    // {211, 212, 213, 753}`, not a jungle-grass probe. `context_at` keeps the
-    // positional `near(60)` read for the legacy shims; the placement path
-    // resolves the real predicate (a02-BC1-4's family half, in-file).
-    ctx.jungle = jungle_family(chest_tile_type, chest_style, main_item);
+    // `(chestTileType == 21 && (chestStyle == 10 || ((chestStyle == 8 ||
+    // chestStyle == 29) && dualDungeons) || (chestStyle == 29 && flag18))) ||
+    // ((chestTileType == 467 && chestStyle == 11) && flag18) ||
+    // mainItemInChest in {211, 212, 213, 753}`, not a jungle-grass probe.
+    // `flag18 = notTheBeesWorld && tenthAnniversaryWorld` (`:36433`).
+    let flag18 = world.seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES)
+        && world.seeds.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY);
+    let dual_dungeons = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS);
+    ctx.jungle = jungle_family(
+        chest_tile_type,
+        chest_style,
+        main_item,
+        dual_dungeons,
+        flag18,
+    );
     let hell = floor_y > world.height - 205;
     // `:36641`/`:36919`/`:37219`: the remix arms invert the surface/deep bands
-    // and add the style-7/14 deep disjunct.
+    // and add the style-7/14 deep disjunct (the raw `chestStyle` argument).
     let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
     let band = band_for_remix(
         floor_y,
@@ -483,6 +518,7 @@ pub fn stock_placed_chest_plain(
         x,
         y: floor_y,
         chest_style,
+        resolved_style,
         chest_tile_type,
         main_item,
         not_near_other_chests,
@@ -498,6 +534,8 @@ pub fn stock_placed_chest_plain(
         ore_tiers: world.ore_tiers,
         get_good: world.seeds.contains(crate::seeds::SeedFlags::FOR_THE_WORTHY),
         anniversary: world.seeds.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY),
+        not_the_bees: world.seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES),
+        dual_dungeons,
     };
     let rows = hook(&ev, rng);
     world.chests.push(crate::save::ChestRecord {
@@ -555,19 +593,28 @@ mod tests {
 
     #[test]
     fn flag4_is_the_site_argument_test_not_a_grass_probe() {
-        // `WorldGen.cs:36505`: `(chestTileType == 21 && chestStyle == 10) ||
-        // num10 == 211 || num10 == 212 || num10 == 213 || num10 == 753`.
-        assert!(jungle_family(21, 10, 0), "the style-10 wooden chest");
+        // `WorldGen.cs:36505`: `(chestTileType == 21 && (chestStyle == 10 ||
+        // ((chestStyle == 8 || chestStyle == 29) && dualDungeons) ||
+        // ((chestStyle == 29) & flag18))) || ((chestTileType == 467 &&
+        // chestStyle == 11) & flag18) || num10 == 211 || num10 == 212 ||
+        // num10 == 213 || num10 == 753`.
+        assert!(jungle_family(21, 10, 0, false, false), "the style-10 wooden chest");
         for main in [211u16, 212, 213, 753] {
-            assert!(jungle_family(21, 0, main), "preset jungle main {main}");
-            assert!(jungle_family(21, 10, main), "both arms at once");
+            assert!(jungle_family(21, 0, main, false, false), "preset jungle main {main}");
+            assert!(jungle_family(21, 10, main, false, false), "both arms at once");
         }
-        assert!(!jungle_family(21, 0, 0), "a plain chest is not flag4");
-        // the `(467, 11)` anniversary disjunct needs `flag18`, not modelled.
-        assert!(!jungle_family(467, 10, 0), "the kind-21 gate");
-        assert!(!jungle_family(467, 11, 0), "467/11 rides the unmodelled lane");
+        assert!(!jungle_family(21, 0, 0, false, false), "a plain chest is not flag4");
+        // `:36505` dualDungeons disjunct: styles 8/29 on kind 21.
+        assert!(jungle_family(21, 8, 0, true, false), "dual-dungeon style 8");
+        assert!(jungle_family(21, 29, 0, true, false), "dual-dungeon style 29");
+        assert!(!jungle_family(21, 8, 0, false, false), "style 8 needs dualDungeons");
+        // `:36505`/`:36433` flag18 (notTheBees && tenthAnniversary) disjuncts.
+        assert!(jungle_family(21, 29, 0, false, true), "flag18 style-29 wood");
+        assert!(jungle_family(467, 11, 0, false, true), "flag18 467/11 mahogany");
+        assert!(!jungle_family(467, 11, 0, false, false), "467/11 needs flag18");
+        assert!(!jungle_family(467, 10, 0, false, false), "the kind-21 gate");
         // the pyramid mains (flag11) are not the jungle family.
-        assert!(!jungle_family(21, 1, 848));
+        assert!(!jungle_family(21, 1, 848, false, false));
     }
 
     #[test]

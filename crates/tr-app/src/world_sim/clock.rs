@@ -6,7 +6,7 @@ use tr_core::{UnifiedRandom, World};
 use crate::app::App;
 
 /// The app-side inputs `UpdateTime_StartNight`'s natural EoC/mech rolls read
-/// (`Main.cs:65251-65332`): a 200-life/10-defence player exists, the town
+/// (`Main.cs:67092-67197`): a 200-life/10-defence player exists, the town
 /// NPC count (the `>= 4` gate) and any active boss (`flag2`).
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct NightBossCtx {
@@ -52,8 +52,8 @@ pub(crate) fn night_boss_ctx(app: &App) -> NightBossCtx {
             .player
             .as_ref()
             .is_some_and(|p| p.max_hp >= 200 && p.stat_defense > 10),
-        // `:65272-65279`: every active `townNPC` counts — the pets, the Old
-        // Man (37) and the Tax Collector (441) included. `Main.cs:65274`
+        // `:67113-67119`: every active `townNPC` counts — the pets, the Old
+        // Man (37) and the Tax Collector (441) included. `Main.cs:67115`
         // reads the flag itself, so the Skeleton Merchant (453), whose
         // `isLikeATownNPC` row never sets `townNPC`, is NOT counted (I9-15b).
         town_npc_count: app
@@ -61,7 +61,7 @@ pub(crate) fn night_boss_ctx(app: &App) -> NightBossCtx {
             .iter()
             .filter(|n| n.hp > 0 && n.kind.is_town_npc_flag())
             .count() as i32,
-        // `:65084-65090`: any active `NPC.boss`.
+        // `:67130-67136`: any active `NPC.boss`.
         any_boss_alive: app.npcs.iter().any(|n| n.hp > 0 && n.boss),
     }
 }
@@ -75,7 +75,7 @@ fn any_life_over_120_with_remotes(app: &App, local_over_120: bool) -> bool {
     local_over_120 || app.remote_players.values().any(|p| p.max_hp > 120)
 }
 
-/// `Main.ShouldNormalEventsBeAbleToStart` (`Main.cs:65201-65208`): the three
+/// `Main.ShouldNormalEventsBeAbleToStart` (`Main.cs:67042-67050`): the three
 /// "event already running" states fall through to `true` (the roll gates then
 /// suppress on `stopEvents == true`); otherwise the answer is
 /// `LanternNight.LanternsUp`.
@@ -107,7 +107,7 @@ pub(crate) fn should_normal_events_be_able_to_start(app: &App) -> bool {
 /// a witness pins any date. The season re-derivation is draw-free.
 ///
 /// `can_start_invasion` is `Main.CanStartInvasion`'s 200-life census
-/// (`Main.cs:64425-64432`): a goblin/pirate `StartInvasion()` hit arms the
+/// (`Main.cs:66244-66251`): a goblin/pirate `StartInvasion()` hit arms the
 /// pending march ONLY when it passes, while the roll itself always draws
 /// (`roll_morning_invasion`); with no qualifying player the pirate
 /// `Next(30/60)` still runs because the C# `invasionType` stays 0.
@@ -133,7 +133,7 @@ pub(crate) fn advance_time(
 }
 
 /// [`advance_time`] with the `UpdateTime_StartNight` natural boss-roll
-/// inputs (`Main.cs:65251-65332`). The wrapper above keeps the test seam
+/// inputs (`Main.cs:67092-67197`). The wrapper above keeps the test seam
 /// draw-neutral on a world whose EoC/mech gates miss; the app path passes
 /// the live [`NightBossCtx`] and emits the returned broadcasts.
 pub(crate) fn advance_time_with_bosses(
@@ -167,7 +167,7 @@ pub(crate) fn advance_time_with_bosses(
 }
 
 /// [`advance_time_with_bosses`] with the app prelude flags: `dusk_prelude_done`
-/// says [`start_night_prelude`] already ran the C# `:65222-65237` block (so
+/// says [`start_night_prelude`] already ran the C# `:67063-67078` block (so
 /// [`start_night`] must not re-roll `Star.NightSetup`), and `dawn_prelude_done`
 /// says [`start_day_angler_swap`] already ran `AnglerQuestSwap` and the app
 /// caller will run the `CheckMorning` pair + the eclipse/invasion cluster after
@@ -213,8 +213,8 @@ fn advance_time_with_bosses_inner(
         // boss spawns too (`spawnHardBoss = 0; spawnEye = false;`).
         world.spawn_hard_boss = 0;
         world.spawn_eye = false;
-        // `Main.cs:65147`: `Main.bloodMoon = false;` runs on EVERY day tick.
-        // The dawn boundary already cleared it (`:65387`), so this is the
+        // `Main.cs:66988`: `Main.bloodMoon = false;` runs on EVERY day tick.
+        // The dawn boundary already cleared it (`:67228`), so this is the
         // redundant-but-faithful C# line (B8).
         world.blood_moon = false;
         // `Main.cs:66990`: `if (Main.time > 54000.0)` — STRICT, so a clock
@@ -549,7 +549,7 @@ pub(crate) fn advance_time_with_events(
     // ONCE per call (the C# reads `DateTime.Now` inside each check; the port
     // snapshots it at the boundary, the `FixtureClock` seam's runtime arm).
     let date = tr_core::season::now_month_day();
-    // `Main.CanStartInvasion`'s 200-life gate (`Main.cs:64425-64432`): the
+    // `Main.CanStartInvasion`'s 200-life gate (`Main.cs:66244-66251`): the
     // dawn roll arms a `StartInvasion` only when a live player qualifies,
     // but the roll DRAWS either way (the C# `invasionType` stays 0 with no
     // qualifying player, so the pirate roll still runs).
@@ -557,9 +557,9 @@ pub(crate) fn advance_time_with_events(
     // `UpdateTime_StartNight`'s natural boss rolls (`Main.cs:67092-67197`)
     // read the live player/town-census/boss flags.
     let boss = night_boss_ctx(app);
-    // `Main.cs:65063`: `stopEvents = ShouldNormalEventsBeAbleToStart()` at the
+    // `Main.cs:66902`: `stopEvents = ShouldNormalEventsBeAbleToStart()` at the
     // top of `UpdateTime`, BEFORE either boundary half; `StartNight` then ORs
-    // `LanternNight.LanternsUp` after its `CheckNight` (`:65238-65241`).
+    // `LanternNight.LanternsUp` after its `CheckNight` (`:67079-67082`).
     let mut stop_events = should_normal_events_be_able_to_start(app);
     // `Main.cs:67063-67078`: on a dusk cross the whole StartNight pre-roll runs
     // before the natural cluster — freeCake (`:67063`), `Star.NightSetup`

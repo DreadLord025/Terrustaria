@@ -1,5 +1,5 @@
 //! The aiStyle-102 family — the Sand Elemental (`NPC.AI()`'s
-//! `else if (this.aiStyle == 102)` arm, `NPC.cs:40147-40542`). W4-d33,
+//! `else if (this.aiStyle == 102)` arm, `NPC.cs:40588-40984`). W4-d33,
 //! research/25 row 102, CODE-ONLY MODE (no compiler invoked; the
 //! witness tests below are written, not run).
 //!

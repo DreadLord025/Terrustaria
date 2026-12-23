@@ -23,20 +23,19 @@ use crate::world::World;
 ///   needs no override: the sweeps run with 481-483 SOLID, which is the
 ///   static [`TILE_SOLID`] table's state (`Main.cs:8202-8206`).
 /// - The trailing `Main.tileSolid[190] = false` / `[192] = false` /
-///   `[137] = true` writes (`:16706-16708`) are permanent table mutations the
-///   port's static table cannot carry — the later passes read the vanilla
-///   INITIAL values (documented deviation, `cleanup.rs`'s pass-local solids).
+///   `[137] = true` writes (`:16706-16708`) ride the live `World` slots
+///   `tile_solid_190`/`tile_solid_192` (cleared here, restored at the Piles
+///   tail `:19608-19609`); 137 is already solid in the static table.
 /// - `KillTile` (`:64418-64480`, `:64514-64548`) runs its generation tail
-///   (the 481-483 cracked-brick cascade, the clear with the coating and
-///   `frameNumber(0)` resets, the 58/230/147-224-ice liquid arms and the
-///   `TruncatesWalls` wall reframe); the `SquareTileFrame` refit is the
-///   pipeline's deferred framer (the same deferral `biomes.rs::kill_tile_tail`
-///   records) and the 419 logic-lamp poke is app-side wiring with no pool in
-///   the gen pass.
+///   (the goodWorld 57 cascade, the 481-483 cracked-brick cascade, the clear
+///   with the coating and `frameNumber(0)` resets, the 58/230/147-224-ice
+///   liquid arms and the `TruncatesWalls` wall reframe); the `SquareTileFrame`
+///   refit is the pipeline's deferred framer (the same deferral
+///   `biomes.rs::kill_tile_tail` records) and the 419 logic-lamp poke is
+///   app-side wiring with no pool in the gen pass.
 /// - The `TeleporterGenerator` arm (`:16699-16705`, `addTeleporters` +
-///   `skyblock`) is NOT ported: the generator lives in
-///   `GameContent/Generation/TeleporterGenerator.cs` and is still absent, so
-///   the arm is skipped (its draws would shift the stream tail on that seed).
+///   `skyblock`) is ported below and runs at the pass tail after sweep 2 on
+///   the pass's own stream.
 pub(crate) fn pass_smooth_world(world: &mut World, rng: &mut Rng) {
     /// A live cell read (the C# reads `Main.tile[...]` fresh at every use).
     fn cell(w: &World, x: i32, y: i32) -> Tile {
@@ -81,6 +80,34 @@ pub(crate) fn pass_smooth_world(world: &mut World, rng: &mut Rng) {
         // pass's kill arms; the branch is kept 1:1 with the C# tail.) The
         // debris projectile is app-side.
         let outer_kind = w.tile(x, y).map(|t| t.kind).unwrap_or(0);
+        let good_world = w.seeds.contains(SeedFlags::FOR_THE_WORTHY);
+        // `:64367-64417` — the goodWorld thorn (57) spread runs BEFORE the
+        // cracked-brick chain and before the hit cell's clear: 8 neighbours
+        // in C# order, `genRand.Next(2)` drawn for each ACTIVE neighbour, a
+        // qualifying unsupported thorn killed recursively (`noItem: true`).
+        if good_world && outer_kind == 57 {
+            for (dx, dy) in [
+                (-1, 0),
+                (1, 0),
+                (0, -1),
+                (0, 1),
+                (-1, -1),
+                (1, -1),
+                (-1, 1),
+                (1, 1),
+            ] {
+                let (nx, ny) = (x + dx, y + dy);
+                let Some(neighbour) = w.tile(nx, ny).copied() else {
+                    continue;
+                };
+                if !neighbour.active() {
+                    continue;
+                }
+                if rng.next_max(2) == 0 && neighbour.kind == 57 && !solid(w, nx, ny + 1) {
+                    kill_at(w, nx, ny, rng);
+                }
+            }
+        }
         if (481..=483).contains(&outer_kind) {
             for (m, (dx, dy)) in [
                 (-1, 0),
@@ -113,7 +140,6 @@ pub(crate) fn pass_smooth_world(world: &mut World, rng: &mut Rng) {
         }
         let idx = w.index(x, y);
         let kind = w.tiles[idx].kind;
-        let good_world = w.seeds.contains(SeedFlags::FOR_THE_WORTHY);
         {
             let t = &mut w.tiles[idx];
             t.flags &= !FLAG_ACTIVE;
@@ -172,18 +198,422 @@ pub(crate) fn pass_smooth_world(world: &mut World, rng: &mut Rng) {
     /// `active(true); type = kind`. Framing is deferred.
     fn place_at(w: &mut World, x: i32, y: i32, kind: u16) {
         let idx = w.index(x, y);
+        // `:60070-60073` — `Clear(Tile | TilePaint | Slope)` on the empty
+        // cell: `ClearBlockPaintAndCoating` (`Tile.cs:904-909`) wipes the
+        // paint, the Glow (fullbright) and the Echo coatings.
+        w.set_invisible_block(x, y, false);
         let t = &mut w.tiles[idx];
         t.flags &= !FLAG_ACTIVE;
         t.flags &= !FLAG_HALF_BRICK;
         t.flags &= !crate::tile::FLAG_INACTIVE;
+        t.flags &= !crate::tile::FLAG_FULLBRIGHT;
         t.set_slope(0);
         t.set_paint(0);
         t.frame_x = 0;
         t.frame_y = 0;
         t.kind = kind;
         t.flags |= FLAG_ACTIVE;
+        // `:60831-60845` — the default `PlaceTile` arm's sand paint: the
+        // plain anniversary 53/396/397 gets colour 7 (the rainbow micro-seed
+        // mode folds off, the `edit/place.rs` precedent).
+        if matches!(kind, 53 | 396 | 397)
+            && w.seeds.contains(SeedFlags::TENTH_ANNIVERSARY)
+            && !w
+                .seeds
+                .intersects(SeedFlags::REMIX | SeedFlags::NOT_THE_BEES | SeedFlags::DONT_STARVE)
+        {
+            t.set_paint(7);
+        }
         w.revision = w.revision.wrapping_add(1);
         w.mark_chunk(x, y);
+    }
+
+    // --- `TeleporterGenerator` (`GameContent/Generation/TeleporterGenerator.cs`,
+    // `WorldGen.cs:16699-16705`): the `addTeleporters` + `skyblock` arm. ---
+    #[derive(Clone, Copy)]
+    struct TeleState {
+        pairs_to_place: i32,
+        min_distance: i32,
+        total_attempts: i32,
+        total_placed: i32,
+        wire_color: i32,
+        /// bit 0 = `ForceSupports`, bit 1 = `ClearTiles`.
+        flags: u8,
+    }
+    fn teleporter_in_dungeon_bounds(w: &World, x: i32, y: i32) -> bool {
+        let underground = w.seeds.contains(SeedFlags::DRUNK)
+            || w.micro_seeds.contains(MicroSeedFlags::NO_SURFACE);
+        [true, false].iter().any(|&left| {
+            let (_, outer) = super::dungeon_genvars::create_potential_dungeon_bounds(
+                w.width,
+                w.height,
+                w.world_surface,
+                w.surface_high,
+                w.height - 200,
+                left,
+                underground,
+            );
+            outer.contains(x, y)
+        })
+    }
+    fn teleporter_clear_tile(w: &mut World, x: i32, y: i32) {
+        if !w.tile(x, y).is_some_and(|t| t.active()) {
+            return;
+        }
+        let i = w.index(x, y);
+        {
+            let t = &mut w.tiles[i];
+            // `Tile.ClearTile()` + `Tile.ClearBlockPaintAndCoating()`.
+            t.set_slope(0);
+            t.flags &= !(FLAG_ACTIVE | FLAG_HALF_BRICK | crate::tile::FLAG_INACTIVE);
+            t.set_paint(0);
+            t.flags &= !crate::tile::FLAG_FULLBRIGHT;
+        }
+        w.set_invisible_block(x, y, false);
+    }
+    fn teleporter_place_support(w: &mut World, x: i32, y: i32, fallback: u16) {
+        let Some(prev) = w.tile(x, y).copied() else {
+            return;
+        };
+        let i = w.index(x, y);
+        let newly_active = !prev.active();
+        let t = &mut w.tiles[i];
+        if newly_active {
+            t.flags |= FLAG_ACTIVE;
+        }
+        if newly_active || !td::TILE_SOLID.has(t.kind) {
+            t.kind = fallback;
+        }
+        // `tile.ClearSlope()`.
+        t.set_slope(0);
+        t.flags &= !FLAG_HALF_BRICK;
+    }
+    fn teleporter_clean_up_support(w: &mut World, x: i32, y: i32) {
+        teleporter_clear_tile(w, x - 1, y);
+        teleporter_clear_tile(w, x, y);
+        teleporter_clear_tile(w, x + 1, y);
+        let below = w.tile(x, y + 1).copied().unwrap_or_default();
+        let fallback = if !below.active()
+            || !td::TILE_SOLID.has(below.kind)
+            || w
+                .frame_important
+                .get(below.kind as usize)
+                .copied()
+                .unwrap_or(false)
+        {
+            1
+        } else {
+            below.kind
+        };
+        teleporter_place_support(w, x - 1, y + 1, fallback);
+        teleporter_place_support(w, x, y + 1, fallback);
+        teleporter_place_support(w, x + 1, y + 1, fallback);
+    }
+    fn teleporter_clear_area_above(w: &mut World, x: i32, y: i32) {
+        for i in (x - 1)..=(x + 1) {
+            for j in (y - 3)..=y {
+                teleporter_clear_tile(w, i, j);
+            }
+        }
+    }
+    fn teleporter_add_wire(w: &mut World, x: i32, y: i32, color: i32) {
+        let c = match color {
+            0 => crate::wiring::WireColor::Red,
+            1 => crate::wiring::WireColor::Blue,
+            2 => crate::wiring::WireColor::Green,
+            _ => crate::wiring::WireColor::Yellow,
+        };
+        w.wires.set(x, y, c, true);
+    }
+    fn teleporter_add_wire_from_point_to_point(
+        w: &mut World,
+        x: i32,
+        y: i32,
+        x2: i32,
+        y2: i32,
+        color: i32,
+    ) {
+        let in_world = |w: &World, x: i32, y: i32| {
+            x >= 0 && y >= 0 && x < w.width && y < w.height
+        };
+        if !in_world(w, x, y) || !in_world(w, x2, y2) {
+            return;
+        }
+        let (mut cx, mut cy) = (x2, y2);
+        while cx != x || cy != y {
+            teleporter_add_wire(w, cx, cy, color);
+            if cx > x {
+                cx -= 1;
+            }
+            if cx < x {
+                cx += 1;
+            }
+            teleporter_add_wire(w, cx, cy, color);
+            if cy > y {
+                cy -= 1;
+            }
+            if cy < y {
+                cy += 1;
+            }
+            teleporter_add_wire(w, cx, cy, color);
+        }
+    }
+    fn teleporter_place_tile_235(w: &mut World, x: i32, y: i32) {
+        if x < 0 || y < 0 || x >= w.width || y >= w.height {
+            return;
+        }
+        let i = w.index(x, y);
+        if !w.tiles[i].active() {
+            w.set_invisible_block(x, y, false);
+            let t = &mut w.tiles[i];
+            t.flags &= !(FLAG_ACTIVE
+                | FLAG_HALF_BRICK
+                | crate::tile::FLAG_INACTIVE
+                | crate::tile::FLAG_FULLBRIGHT);
+            t.set_slope(0);
+            t.set_paint(0);
+            t.frame_x = 0;
+            t.frame_y = 0;
+        }
+        {
+            let t = &mut w.tiles[i];
+            t.flags |= FLAG_ACTIVE;
+            t.kind = 235;
+        }
+        crate::edit::square_tile_frame_gen_legacy(w, x, y);
+    }
+    fn teleporter_place_plate(w: &mut World, x: i32, y: i32, style: i32) -> bool {
+        if x < 2 || y < 2 || x >= w.width - 2 || y >= w.height - 2 {
+            return false;
+        }
+        if w.tile(x, y).is_some_and(|t| t.active()) {
+            return false;
+        }
+        // `Place1x1`'s `SolidTile2(x, y + 1)` floor gate.
+        let floor_solid = w.tile(x, y + 1).is_some_and(|t| {
+            t.active()
+                && td::TILE_SOLID.has(t.kind)
+                && ((td::SET_PLATFORMS.has(t.kind) && (t.half_brick() || t.top_slope()))
+                    || t.slope() == 0)
+                && !t.half_brick()
+                && !t.inactive()
+        });
+        if !floor_solid {
+            return false;
+        }
+        w.set_invisible_block(x, y, false);
+        {
+            let t = &mut w.tiles[w.index(x, y)];
+            t.flags &= !(FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT);
+            t.set_slope(0);
+            t.set_paint(0);
+            t.frame_x = 0;
+            t.frame_y = 0;
+            t.flags |= FLAG_ACTIVE;
+            t.kind = 135;
+            t.frame_y = (18 * style) as i16;
+        }
+        crate::edit::square_tile_frame_gen_legacy(w, x, y);
+        true
+    }
+    fn teleporter_can_put_here(
+        w: &World,
+        tile_x: i32,
+        tile_y: i32,
+        min_distance: i32,
+        flags: u8,
+    ) -> bool {
+        let force_supports = flags & 1 != 0;
+        let clear_tiles = flags & 2 != 0;
+        let (Some(left), Some(center), Some(right)) = (
+            w.tile(tile_x - 1, tile_y + 1).copied(),
+            w.tile(tile_x, tile_y + 1).copied(),
+            w.tile(tile_x + 1, tile_y + 1).copied(),
+        ) else {
+            return false;
+        };
+        let frame_important = |k: u16| {
+            w.frame_important.get(k as usize).copied().unwrap_or(false)
+        };
+        if frame_important(left.kind)
+            || frame_important(center.kind)
+            || frame_important(right.kind)
+        {
+            return false;
+        }
+        if !force_supports
+            && (!solid(w, tile_x - 1, tile_y + 1)
+                || !solid(w, tile_x, tile_y + 1)
+                || !solid(w, tile_x + 1, tile_y + 1))
+        {
+            return false;
+        }
+        let here = w.tile(tile_x, tile_y).copied().unwrap_or_default();
+        let wall = here.wall;
+        if matches!(wall, 7 | 8 | 9 | 94..=99)
+            || wall == 87
+            || wall == 86
+            || td::SET_CLOUDS.has(center.kind)
+        {
+            return false;
+        }
+        if w.micro_seeds.contains(MicroSeedFlags::DUAL_DUNGEONS)
+            && teleporter_in_dungeon_bounds(w, tile_x, tile_y)
+        {
+            return false;
+        }
+        if (tile_x - w.spawn_x).abs() + (tile_y - w.spawn_y).abs() < 20 {
+            return false;
+        }
+        if super::traps::is_tile_nearby(w, tile_x, tile_y, 235, min_distance) {
+            return false;
+        }
+        for i in (tile_x - 1)..=(tile_x + 1) {
+            for j in (tile_y - 3)..=tile_y {
+                let Some(cell) = w.tile(i, j).copied() else {
+                    continue;
+                };
+                if cell.liquid > 0 && cell.liquid_kind() != crate::tile::LiquidKind::Water {
+                    return false;
+                }
+                if cell.active()
+                    && (!clear_tiles
+                        || !crate::edit::can_kill_tile(w, i, j, |_, _| false))
+                {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+    fn teleporter_find_spot(
+        w: &World,
+        rng: &mut Rng,
+        placed: i32,
+        min_distance: i32,
+        flags: u8,
+    ) -> Option<(i32, i32)> {
+        let beach = 380; // `WorldGen.beachDistance`
+        let mut x = rng.range(beach, w.width - beach);
+        let underworld_layer = w.height - 200;
+        let mut y = if w.seeds.contains(SeedFlags::SKYBLOCK) {
+            if placed == 0 {
+                50
+            } else {
+                rng.range(50, underworld_layer - 100)
+            }
+        } else {
+            rng.range(w.world_surface as i32, underworld_layer - 100)
+        };
+        if w.tile(x, y).is_none_or(|t| t.active()) {
+            return None;
+        }
+        let mut flag = false;
+        let mut below = w.tile(x, y + 1).copied().unwrap_or_default();
+        while !below.active() {
+            y += 1;
+            if y > underworld_layer {
+                flag = true;
+                break;
+            }
+            below = w.tile(x, y + 1).copied().unwrap_or_default();
+        }
+        if flag || !td::TILE_SOLID.has(below.kind) {
+            return None;
+        }
+        if !teleporter_can_put_here(w, x, y, min_distance, flags) {
+            return None;
+        }
+        Some((x, y))
+    }
+    fn teleporter_place_one(w: &mut World, x: i32, y: i32, wire_color: i32) {
+        teleporter_place_tile_235(w, x, y);
+        let _ = teleporter_place_plate(w, x, y - 1, 4);
+        teleporter_add_wire(w, x, y - 1, wire_color);
+        teleporter_add_wire(w, x, y, wire_color);
+    }
+    fn teleporter_try_pair(w: &mut World, rng: &mut Rng, st: &mut TeleState) -> bool {
+        let Some((x, y)) =
+            teleporter_find_spot(w, rng, st.total_placed, st.min_distance, st.flags)
+        else {
+            return false;
+        };
+        let mut num = 500;
+        let mut second = None;
+        loop {
+            if let Some(p) =
+                teleporter_find_spot(w, rng, st.total_placed, st.min_distance, st.flags)
+            {
+                second = Some(p);
+                break;
+            }
+            num -= 1;
+            if num <= 0 {
+                break;
+            }
+        }
+        let Some((x2, y2)) = second else {
+            return false;
+        };
+        if st.flags & 1 != 0 {
+            teleporter_clean_up_support(w, x, y);
+            teleporter_clean_up_support(w, x2, y2);
+        }
+        if st.flags & 2 != 0 {
+            teleporter_clear_area_above(w, x, y);
+            teleporter_clear_area_above(w, x2, y2);
+        }
+        teleporter_place_one(w, x, y, st.wire_color);
+        teleporter_place_one(w, x2, y2, st.wire_color);
+        teleporter_add_wire_from_point_to_point(w, x, y, x2, y2, st.wire_color);
+        st.total_placed += 1;
+        st.wire_color += 1;
+        if st.wire_color > 3 {
+            st.wire_color = 1;
+        }
+        true
+    }
+    fn teleporters(w: &mut World, rng: &mut Rng) {
+        if !(w.micro_seeds.contains(MicroSeedFlags::ADD_TELEPORTERS)
+            && super::skyblock::deny_some_generation(w.seeds, w.micro_seeds))
+        {
+            return;
+        }
+        let num = w.width as f32 / 4200.0f32;
+        let pairs_to_place = (10.0f32 * num) as i32;
+        let total_attempts = (40000.0f32 * num) as i32;
+        let mut st = TeleState {
+            pairs_to_place,
+            min_distance: 300,
+            total_attempts,
+            total_placed: 0,
+            wire_color: 1,
+            flags: 0,
+        };
+        let mut i = 0i32;
+        while (i as f32) < (total_attempts as f32) * 0.5f32 {
+            if teleporter_try_pair(w, rng, &mut st) && st.total_placed >= st.pairs_to_place {
+                return;
+            }
+            i += 1;
+        }
+        st.flags |= 1;
+        let min_distance = st.min_distance;
+        st.min_distance = min_distance / 2;
+        while (i as f32) < (total_attempts as f32) * 0.75f32 {
+            if teleporter_try_pair(w, rng, &mut st) && st.total_placed >= st.pairs_to_place {
+                return;
+            }
+            i += 1;
+        }
+        st.flags |= 2;
+        st.min_distance = min_distance / 3;
+        while i < total_attempts {
+            if teleporter_try_pair(w, rng, &mut st) && st.total_placed >= st.pairs_to_place {
+                break;
+            }
+            i += 1;
+        }
     }
 
     let (max_x, max_y) = (world.width, world.height);
@@ -823,9 +1253,9 @@ pub(crate) fn plant_cacti(world: &mut World, rng: &mut Rng, map: &SurfaceMap, wi
 /// `SpreadingGrassOnSurfaceSunflowersEvilsOnSurfaceAndLavaCleanup`): the
 /// two surface sweeps. The remix arm (`:18483-18572` тАФ the surface-layer
 /// grass, the sunflowers, the evil Convert band, the hive/lava cleanup) is
-/// ported at [`pass_spreading_grass_remix`] (F489 c3402); the pipeline step
-/// still calls only this classic body тАФ the helper wiring is the cross-file
-/// remainder. The classic arm draws NO RNG тАФ the step still takes its own
+/// ported at [`pass_spreading_grass_remix`] (F489 c3402) and run by
+/// `pipeline.rs::step_spreading_grass` after this classic body on the remix
+/// lane. The classic arm draws NO RNG тАФ the step still takes its own
 /// `pass_rng("Spreading Grass")` stream slot so the remix arm lands without
 /// a ledger shift.
 ///
@@ -964,13 +1394,11 @@ pub(crate) fn pass_spreading_grass(
 /// Runs on the pass's `genRand` stream after the classic arm (which draws no
 /// RNG).
 ///
-/// F489 cross-file remainder: `pipeline.rs::step_spreading_grass` still calls
-/// only [`pass_spreading_grass`]. Wire this helper there on the remix lane
-/// with `gv.layers().rock_low as i32` (`GenVars.remixSurfaceLayerLow`,
+/// Wired in `pipeline.rs::step_spreading_grass` on the remix lane after the
+/// classic arm with `gv.layers().rock_low as i32` (`GenVars.remixSurfaceLayerLow`,
 /// `TerrainPass.cs:242`), `world.height - 350`
 /// (`GenVars.remixSurfaceLayerHigh`, `TerrainPass.cs:240,243`),
 /// `gv.water_line`, `gv.shimmer_position` and `&mut streams.pass_rng()`.
-#[allow(dead_code)]
 pub(crate) fn pass_spreading_grass_remix(
     world: &mut World,
     gv: &super::pipeline::GenVars,
@@ -2232,7 +2660,8 @@ fn place_dye(world: &mut World, x: i32, y: i32, style: i32) {
 /// full-world sweep тАФ below the rock layer, a free dry cell above mud/dirt
 /// solid floor grows a blinkroot (82, frameX 36) at 1/25; every herb cell
 /// (the type test reads inactive cells too) matures 82 тЖТ 83 at 1/3, then
-/// the blinkroot 36 тЖТ 84 at 1/2 and the fireblossom 108 тЖТ 84 at 1/3.
+/// the blinkroot 36 тЖТ 84 at 1/2 and the snow style-6 herb 108 (frameX
+/// 108) тЖТ 84 at 1/3.
 fn mature_the_herb_plants(world: &mut World, rock_layer: f64, rng: &mut Rng) {
     for i in 10..world.width - 10 {
         for j in 10..world.height - 10 {
@@ -2496,8 +2925,9 @@ fn place_2x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
 /// `WorldGen.SolidTile2(Tile)` (`WorldGen.cs:70895-70912`): the Tile-object
 /// overload `Place2x2` calls (`:51903`) — active + `tileSolid` + slope 0 +
 /// no half-brick + not actuated-inactive, with NO platform exemption (the
-/// half-brick/top-slope platform clause exists only in the
-/// `SolidTile2(int, int)` coordinate overload, `:71261`). A null tile reads
+/// platform clause lives only in the `SolidTile2(int, int)` coordinate
+/// overload, `:71261`, where the trailing `!halfBrick()` cancels its
+/// half-brick arm so only a top-sloped platform passes). A null tile reads
 /// solid in the C#; the port's in-bounds grid has none, so `None` is the
 /// out-of-bounds read the 5-border gate already excluded.
 fn solid_tile2_tile(world: &World, x: i32, y: i32) -> bool {
@@ -4491,28 +4921,50 @@ mod d105_tests {
     }
 
     /// `MatureTheHerbPlants` (`:46189-46216`): the 82 тЖТ 83 maturation and
-    /// the blinkroot 36 тЖТ 84 bloom fire on their rolls; a fireblossom 108
-    /// blooms at 1/3.
+    /// the blinkroot 36 тЖТ 84 bloom fire on their rolls; a snow style-6
+    /// (frameX 108) herb blooms at 1/3.
     #[test]
     fn mature_the_herb_plants_blooms_the_herbs() {
-        let mut w = grass_world(100, 100, 50);
-        // An 82 blinkroot (frameX 36) at (50, 40) тАФ above the rock layer.
-        let i = w.index(50, 40);
-        w.tiles[i].kind = 82;
-        w.tiles[i].frame_x = 36;
-        w.tiles[i].flags |= FLAG_ACTIVE;
-        // Sweep seeds until the 1/3 + 1/2 both hit (the bloom).
-        let mut bloomed = false;
-        for seed in 0..40u32 {
-            let mut w2 = w.clone();
-            let mut rng = Rng::from_seed(seed as u64);
-            mature_the_herb_plants(&mut w2, 10.0, &mut rng);
-            if w2.tile(50, 40).is_some_and(|t| t.kind == 84) {
-                bloomed = true;
+        // Only the target cell (50, 40) is a herb: rock_layer 1000 disables
+        // the wild blinkroot arm, so the sweep draws on that one cell only.
+        let herb_world = |kind: u16, frame_x: i16| {
+            let mut w = grass_world(100, 100, 50);
+            let i = w.index(50, 40);
+            w.tiles[i].kind = kind;
+            w.tiles[i].frame_x = frame_x;
+            w.tiles[i].flags |= FLAG_ACTIVE;
+            w
+        };
+        let kind_at = |w: &World| w.tile(50, 40).unwrap().kind;
+        // 82 (blinkroot, frameX 36): Next(3)==0 -> 83, then Next(2)==0 -> 84.
+        let (mut bloomed, mut unbloomed) = (false, false);
+        for seed in 0..40u64 {
+            let mut rng = Rng::from_seed(seed);
+            let mut w = herb_world(82, 36);
+            mature_the_herb_plants(&mut w, 1000.0, &mut rng);
+            match kind_at(&w) {
+                84 => bloomed = true,
+                83 => unbloomed = true,
+                _ => {}
+            }
+            if bloomed && unbloomed {
                 break;
             }
         }
-        assert!(bloomed, "a seed blooms the blinkroot");
+        assert!(bloomed, "a seed blooms the blinkroot 36 -> 84");
+        assert!(unbloomed, "a seed matures 82 -> 83 without the bloom");
+        // 108 (the snow style-6 herb): Next(3)==0 -> 83, then Next(3)==0 -> 84.
+        let mut snow_bloom = false;
+        for seed in 0..80u64 {
+            let mut rng = Rng::from_seed(seed);
+            let mut w = herb_world(82, 108);
+            mature_the_herb_plants(&mut w, 1000.0, &mut rng);
+            if kind_at(&w) == 84 {
+                snow_bloom = true;
+                break;
+            }
+        }
+        assert!(snow_bloom, "a seed blooms the snow style-6 108 -> 84 at 1/3");
     }
 
     /// `Place2x2` (`:51859-51952`): the chillet egg's 2├Ч2 write on a solid
@@ -5237,7 +5689,7 @@ mod f240_tests {
             "stone floor refuses"
         );
         let n = *w.tile(41, 48).unwrap();
-        assert_eq!(n.slope(), 0, "the refusal reframes: slope 0 (`:82849`)");
+        assert_eq!(n.slope(), 0, "the refusal reframes: slope 0 (`:82851`)");
         assert_eq!(n.paint(), 0, "the refusal reframes: paint cleared (`:82850`)");
         assert!(!n.fullbright_block(), "the refusal reframes: Glow cleared");
         assert!(!w.invisible_block(41, 48), "the refusal reframes: Echo cleared");
@@ -5351,8 +5803,9 @@ mod f240_tests {
     /// F240 c3407: `Place2x2` (`WorldGen.cs:51903`) passes the Tile to
     /// `SolidTile2(Tile)` (`:70895-70912`): `active && tileSolid &&
     /// slope() == 0 && !halfBrick && !inActive` — NO platform exemption (only
-    /// the `SolidTile2(int, int)` coordinate overload `:71261` accepts a
-    /// half-brick/top-sloped platform). The floor gate is
+    /// the `SolidTile2(int, int)` coordinate overload `:71261` has a platform
+    /// clause whose trailing `!halfBrick()` cancels the half-brick arm, so it
+    /// accepts a top-sloped platform only). The floor gate is
     /// `!SolidTile2(tileSafely) && !Main.tileTable[type]`: a top-sloped
     /// platform still fails the Tile overload, but `Main.tileTable[19]` is
     /// true (`Main.cs:8321`), so the table disjunct seats it; a top-sloped
@@ -5389,6 +5842,13 @@ mod f240_tests {
         assert!(solid_tile2_tile(&flat, 99, 100));
         place_2x2(&mut flat, 100, 99, 752, 0);
         assert!(flat.tile(100, 99).is_some_and(|t| t.active() && t.kind == 752));
+        // Half-brick platform: rejected by SolidTile2(Tile); the coordinate
+        // overload's `!halfBrick()` cancels the half-brick arm as well.
+        let mut half = platform_world(0);
+        for x in 99..=100 {
+            half.tiles[half.index(x, 100)].flags |= FLAG_HALF_BRICK;
+        }
+        assert!(!solid_tile2_tile(&half, 99, 100));
         // Top-sloped brick 41: not in `tileTable` (`Main.cs` writes) and
         // rejected by SolidTile2(Tile) → Place2x2 refuses.
         let mut brick = platform_world(0);
@@ -5433,7 +5893,7 @@ mod f240_tests {
             "writes landed"
         );
         let n = *w.tile(101, 98).unwrap();
-        assert_eq!(n.slope(), 0, "the 2x2 tail reframes the ring (slope 0, `:82849`)");
+        assert_eq!(n.slope(), 0, "the 2x2 tail reframes the ring (slope 0, `:82851`)");
         assert_eq!(n.paint(), 0, "paint cleared (`:82850`)");
         assert!(!n.fullbright_block(), "Glow cleared");
         assert!(!w.invisible_block(101, 98), "Echo cleared");

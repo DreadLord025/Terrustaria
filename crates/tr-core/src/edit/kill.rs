@@ -1195,7 +1195,8 @@ fn kill_tile_cascading(
                 // Observer at the child's `KillTile` entry position:
                 // `KillTile_PlaySounds` + the child's dust loop run here,
                 // before the child's own chain rolls (the C# order).
-                if let Some(h) = hook.as_deref_mut() {
+                let mut next_hook = hook.as_deref_mut();
+                if let Some(h) = next_hook.as_deref_mut() {
                     h(&*world, &mut *rng, nx, ny, &neighbour);
                 }
                 if let Some(inner) = kill_tile_cascading(
@@ -1206,7 +1207,7 @@ fn kill_tile_cascading(
                     destroy_object,
                     rng,
                     chest_holds_items,
-                    hook.as_deref_mut(),
+                    next_hook,
                 ) {
                     merge_cascade_record(&mut kill, inner);
                 }

@@ -1645,6 +1645,12 @@ pub struct PlayerNet {
     /// (`MessageBuffer.cs:1039`: +1 when set, -1 when clear); 1.0 = normal
     /// gravity (the `Player` ctor default).
     pub grav_dir: f32,
+    /// `Player.mount.Type` — the `13 PlayerState` conditional mount body
+    /// (`NetMessage.cs:502-505`, decoded at `MessageBuffer.cs:1073-1080`:
+    /// `SetMount(type)` while flags_b bit 7 / `Dismount()`), 0 = dismounted.
+    /// The peer is not simulated, so [`Self::hitbox`] derives the live
+    /// `getRect()` size from it (`Player.cs:29450-29465` `ResizeHitbox`).
+    pub mount_type: u16,
     /// `Player.hostile` (`Player.cs:2554`) — fed by `30 TogglePVP`
     /// (`MessageBuffer.cs:1859`, W4-g48); the `117` hurt gate's mutual-PvP
     /// term reads it (`MessageBuffer.cs:3870`; W4-g50).
@@ -1886,6 +1892,7 @@ impl Default for PlayerNet {
             control_flags_c: BitsByte::new(),
             control_flags_d: BitsByte::new(),
             grav_dir: 1.0,
+            mount_type: 0,
             hostile: false,
             team: 0,
             spawn_x: -1,
@@ -1966,6 +1973,28 @@ impl Default for PlayerNet {
 }
 
 impl PlayerNet {
+    /// `Player.getRect()` (`Player.cs:42518-42521`: `new Rectangle((int)position.X,
+    /// (int)position.Y, width, height)`) for the unsimulated peer.
+    /// `ResizeHitbox` (`Player.cs:29450-29465`) gives every active slot
+    /// `width = 20`, `height = 42` (`player::WIDTH`/`HEIGHT`, the local
+    /// player's live `p.width`/`p.height`), overridden by the mount's
+    /// `PlayerSize` delegate while `mount.Active` (`control_flags_b` bit 7,
+    /// `MessageBuffer.cs:1039`) — the port's row is
+    /// `mount::MountData::player_size_override`. The peer has no sim, so the
+    /// size comes from the synced mount type.
+    pub fn hitbox(&self) -> (i32, i32, i32, i32) {
+        let (mut w, mut h) = (crate::player::WIDTH, crate::player::HEIGHT);
+        if self.control_flags_b.get(7) {
+            if let Some((mw, mh)) = crate::mount::mount_data(self.mount_type as i32)
+                .and_then(|d| d.player_size_override)
+            {
+                w = mw;
+                h = mh;
+            }
+        }
+        (self.x as i32, self.y as i32, w as i32, h as i32)
+    }
+
     /// `Player.UpdateTeleportVisuals`'s per-fixed-tick decay
     /// (`Player.cs:16715-16772`) for the unsimulated peer, applied lazily
     /// over the `now_tick.wrapping_sub(self.teleport_tick)` world steps since
@@ -7217,14 +7246,15 @@ impl S2c {
             // AUDIT a14-n01-3 — the reference bodies (`17` for the edit
             // kinds 0-3, `63/64` for the paint kinds 4-7), same shape as
             // `C2s::Edit`.
-            Self::Edit { x, y, kind, tile } => match *kind {
+            Self::Edit { x, y, kind, tile, style } => match *kind {
                 4 => w.i16(*x as i16).i16(*y as i16).u8(*tile as u8).u8(0),
                 5 => w.i16(*x as i16).i16(*y as i16).u8(*tile as u8).u8(0),
                 6 => w.i16(*x as i16).i16(*y as i16).u8(*tile as u8).u8(1),
                 7 => w.i16(*x as i16).i16(*y as i16).u8(*tile as u8).u8(1),
                 // Kinds 0/2 write `value = 0` (no `fail`), kinds 1/3 the
                 // tile/wall type — the `17` body's `num191`
-                // (`MessageBuffer.cs:1178`).
+                // (`MessageBuffer.cs:1178`); the trailing byte is `num192`
+                // (`:1177`), the placement style.
                 0 | 2 => w
                     .u8(*kind)
                     .i16(*x as i16)
@@ -7236,7 +7266,7 @@ impl S2c {
                     .i16(*x as i16)
                     .i16(*y as i16)
                     .i16(*tile as i16)
-                    .u8(0),
+                    .u8(*style),
             },
             Self::ChestItem(c) => w
                 .i16(c.chest)
@@ -12040,6 +12070,7 @@ mod tests {
                 y: 6,
                 kind: 1,
                 tile: 7,
+                style: 0,
             },
             C2s::Pickup { drop: 3 },
             C2s::NpcStrike(NpcStrike {
@@ -12721,6 +12752,7 @@ mod tests {
                 y: 2,
                 kind: 0,
                 tile: 0,
+                style: 0,
             }
             .msg_id(),
             id::TILE_EDIT
@@ -12731,6 +12763,7 @@ mod tests {
                 y: 2,
                 kind: 4,
                 tile: 3,
+                style: 0,
             }
             .msg_id(),
             id::TILE_PAINT
@@ -12741,6 +12774,7 @@ mod tests {
                 y: 2,
                 kind: 3,
                 tile: 4,
+                style: 0,
             }
             .msg_id(),
             id::TILE_EDIT
@@ -12751,6 +12785,7 @@ mod tests {
                 y: 2,
                 kind: 7,
                 tile: 1,
+                style: 0,
             }
             .msg_id(),
             id::WALL_PAINT
@@ -12775,6 +12810,7 @@ mod tests {
                 y: 2,
                 kind: 0,
                 tile: 0,
+                style: 0,
             }
             .encode(),
             C2s::Edit {
@@ -12782,6 +12818,7 @@ mod tests {
                 y: 2,
                 kind: 6,
                 tile: 2,
+                style: 0,
             }
             .encode(),
             C2s::Pickup { drop: 9 }.encode(),

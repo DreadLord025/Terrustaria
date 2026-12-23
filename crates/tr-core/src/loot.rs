@@ -124,9 +124,10 @@ pub struct LootFlags {
     pub tenth_anniversary: bool,
     /// `Main.dontStarveWorld`.
     pub dont_starve: bool,
-    /// `WorldGen.Skyblock.lowTiles` — the port's Skyblock world identity
-    /// (the gen-time active-tile census has no port; the seed flag is the
-    /// standing stand-in, the `CrateEnv::skyblock_low_tiles` note).
+    /// `WorldGen.Skyblock.lowTiles` — the active-tile census (`< 10%` active
+    /// tiles on a skyblock world, `WorldGen.cs:3163-3171`), fed from
+    /// `World::skyblock_low_tiles` (the gen-time census IS ported; the old
+    /// seed-flag stand-in diverged on dense skyblock worlds).
     pub skyblock: bool,
     /// The player holds the Skyblock sickle (1786) —
     /// `HasItemInInventoryOrOpenVoidBag` (`Conditions.cs:1561`), the f35
@@ -617,11 +618,11 @@ pub fn roll_only_bad_luck_extreme(rng: &mut dyn DropRng, luck: f32, range: i32) 
     -1
 }
 
-// --- Money (`NPC.NPCLoot_DropMoney`, `NPC.cs:79619-80106`) -------------------
+// --- Money (`NPC.NPCLoot_DropMoney`, `NPC.cs:80591-80722`) -------------------
 
-/// `NPCID.Sets.StatueSpawnedDropRarity` (`NPCID.cs:10445`): the custom
+/// `NPCID.Sets.StatueSpawnedDropRarity` (`ID/NPCID.cs:4799`): the custom
 /// float set, default -1f (no rarity gate). `NPCLoot`'s statue arm
-/// (`NPC.cs:78849`) reads it by TYPE.
+/// (`NPC.cs:79803-79806`) reads it by TYPE.
 pub fn statue_spawned_drop_rarity(kind: i32) -> f32 {
     match kind {
         480 | 82 | 86 | 48 | 490 | 489 | 170 | 180 | 171 | 24 | 481 | 42 | 6 | 2 => 0.05,

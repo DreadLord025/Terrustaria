@@ -95,10 +95,11 @@ pub(crate) struct DrawScratch {
     /// gated halves continue (`TileDrawing._rand` is ONE `UnifiedRandom`
     /// across every `Draw`/`PostDrawTiles` call, `TileDrawing.cs:104,191`).
     /// The fused default re-seeds per call (the frozen per-frame pin) and
-    /// never reads this; the gated path pre-seeds it once per frame
+    /// never reads this; the gated path seeds it once
     /// (`layer_targets::render_layer_targets`) and each `draw_tiles` call
-    /// takes/continues/returns it, so the solid half's 192-cell rolls
-    /// advance the stream the extras block's `EmitTreeLeaves` rolls read —
+    /// takes/continues/returns it, so the stream persists across frames like
+    /// C# `_rand` and the solid half's 192-cell rolls advance the stream the
+    /// extras block's `EmitTreeLeaves` rolls read —
     /// the fused single-stream shape. ANALYSIS "The render-target family
     /// (S1-G-13)" A/B section.
     pub(crate) leaf_rng: Option<tr_core::tile_light::FastRandom>,
@@ -1139,6 +1140,10 @@ pub(crate) fn draw_post_projectile_players_and_npcs(
         empress_rage_mode: world.empress_rage_mode,
         world_surface: world.world_surface,
         expert: player.is_some_and(|p| p.buffs.expert_mode),
+        // `NPC.CanApplyHunterPotionEffects` = `PerspectivePlayer.detectCreature`
+        // (`NPC.cs:92277-92280`): the Hunter-potion tint floor
+        // (`:92370-92399`) needs the local player's buff-17 flag.
+        hunter_active: player.is_some_and(|p| p.detect_creature),
     });
     quads += draw_npcs(
         r,
@@ -1707,6 +1712,7 @@ pub(crate) fn draw_tiles(
                 dust.lava_bubbles,
                 allow_misc_dust,
                 liquid_rand,
+                main_rand,
                 dust,
                 spawn_ctx,
                 world,
@@ -1838,6 +1844,10 @@ pub(crate) fn draw_tiles(
         empress_rage_mode: world.empress_rage_mode,
         world_surface: world.world_surface,
         expert: player.map_or(false, |p| p.buffs.expert_mode),
+        // `NPC.CanApplyHunterPotionEffects` = `PerspectivePlayer.detectCreature`
+        // (`NPC.cs:92277-92280`): the Hunter-potion tint floor
+        // (`:92370-92399`) needs the local player's buff-17 flag.
+        hunter_active: player.is_some_and(|p| p.detect_creature),
     });
     // `Main.DrawWalls`: the whole wall layer is drawn before the tile layer.
     // Each frame is a 32x32 sprite placed 8 px up/left of the cell, so
@@ -2593,6 +2603,43 @@ pub(crate) fn draw_tiles(
                             }
                         }
                     }
+                    (dd, glow)
+                } else if is_tree && marker.is_none() {
+                    // c5243: C# runs `GetTileDrawData` for EVERY active cell,
+                    // tree kinds included - the `Draw` switch has no tree
+                    // `continue` (`TileDrawing.cs:539-729`), the first
+                    // switch's tree arm sets 20x20 (`:4696-4716`) and the
+                    // second switch gives ash-tree 634 its `GlowMask[315]`
+                    // (`:6181-6185`). The dedicated trunk arm below still
+                    // draws the 20x20 sprite; this restores the 20x20 metrics
+                    // and the glow record the `!is_tree` gate dropped.
+                    let anim_row = if (tile.kind as usize) < td::TILE_COUNT {
+                        tile_anim.animation_row(tile.kind)
+                    } else {
+                        0
+                    };
+                    let cell = tr_render::quality_light::tile_light_bytes(raw_l, style.brightness);
+                    let cell_bytes = [cell[0], cell[1], cell[2], 255];
+                    let pass = crate::drawdata_cases_a::glow_switch(
+                        tile.kind,
+                        tile.frame_x as i32,
+                        tile.frame_y as i32,
+                        0,
+                        anim_row * 38,
+                        20,
+                        20,
+                        0,
+                        cell_bytes,
+                        params.mouse_text_color,
+                        martian_light,
+                        params.disco,
+                        anim_row * 36,
+                    );
+                    let glow = pass.glow;
+                    let mut dd = tr_core::drawdata::TileDrawData::default();
+                    dd.width = 20;
+                    dd.height = 20;
+                    pass.apply(&mut dd);
                     (dd, glow)
                 } else {
                     (tr_core::drawdata::TileDrawData::default(), None)
@@ -5634,15 +5681,10 @@ fn push_wall_lit(
     flat: bool,
 ) -> u32 {
     let mut corners = light.corner4(tx, ty);
-    if fullbright {
-        // `WallDrawing.cs:96-99`: a Glow-coated wall samples white light
-        // (`vertices = WallDrawing._glowPaintColors`).
-        corners = [[1.0; 3]; 4];
-    }
     if flat {
         // `WallDrawing.cs:157-168`: the flat arm draws `color`, which already
         // carries the `:96-103` White override for a Glow coating and the Echo
-        // wall 318 — it must NOT fall back to the raw cell light, or those
+        // wall 318 - it must NOT fall back to the raw cell light, or those
         // walls draw black in an unlit cell (F1/B2).
         let lit = if fullbright {
             [1.0; 3]
@@ -5652,15 +5694,37 @@ fn push_wall_lit(
         corners = [lit; 4];
     }
     // J5-11: the C# draws ONE 32x32 wall sprite per cell with four corner
-    // vertex colours (`WallDrawing.cs:139` `Lighting.GetCornerColors`, then
+    // vertex colours (`WallDrawing.cs:141` `Lighting.GetCornerColors`, then
     // `Main.tileBatch.Draw(..., vertices, ...)`). The quad's four vertices
     // land exactly on the 16 px cell's corners (the sprite is centred:
     // `j*16 - 8`), so per-vertex interpolation reproduces the original's
     // bilinear-ish field exactly. The old 2x2 flat-quad split approximated it
     // with `bilerp_corners`; one per-vertex quad is both faithful and cheaper.
+    let colors = wall_quad_colors(corners, style, tx, ty, time, wall, fullbright, disco);
+    r.push_sprite_paint_corners(pos, [32.0, 32.0], uv, colors, 0.0, paint);
+    1
+}
+
+/// The wall quad's four vertex colours (`WallDrawing.cs:129-150`, `:160-170`):
+/// the corner samples (`Lighting.GetCornerColors`, `:141`) — or the Glow
+/// wall's `_glowPaintColors` white (`:96-99` / `:147-150`) — run through the
+/// light style; then the disco walls 44/346 (`:133`/`:137`/`:165`) and the
+/// 341..=345 50% white lerp (`:143-146`/`:167-169`) replace them wholesale.
+/// Pure so the colour geometry is test-pinned without a GPU.
+fn wall_quad_colors(
+    corners: [[f32; 3]; 4],
+    style: &LightStyle,
+    tx: i32,
+    ty: i32,
+    time: f32,
+    wall: u16,
+    fullbright: bool,
+    disco: [u8; 3],
+) -> [[f32; 4]; 4] {
+    // `WallDrawing.cs:147-150`: `vertices = _glowPaintColors` (pure white)
+    // after the lerp; a fullbright wall is white whatever its corners were.
+    let corners = if fullbright { [[1.0; 3]; 4] } else { corners };
     let mut colors = wall_vertex_colors(corners, style, tx, ty, time);
-    // `WallDrawing.cs:131-143` / `:160-166`: the disco walls and the
-    // 341..=345 white lerp replace the corner colours wholesale.
     if wall == 44 || wall == 346 {
         let c = [
             disco[0] as f32 / 255.0,
@@ -5676,8 +5740,7 @@ fn push_wall_lit(
             }
         }
     }
-    r.push_sprite_paint_corners(pos, [32.0, 32.0], uv, colors, 0.0, paint);
-    1
+    colors
 }
 
 /// `LiquidRenderer.GetShimmerGlitterColor(top: true, x, y) * 0.7f`
@@ -6199,24 +6262,33 @@ fn push_lit(
     // `finalColor = tileLight * 0.5f` for the cobwebs (`TileDrawing.cs:1078`)
     // and the shard alpha (`:1091`) ride the shaded light. W4-g80: the
     // 160/692 disco arm's `finalColor` override (`:1078-1088`) replaces the
-    // whole colour — the C# draws `drawData.finalColor` verbatim, no light
+    // whole colour - the C# draws `drawData.finalColor` verbatim, no light
     // scale or shard alpha rides on it (those arms are other types').
+    let color = push_lit_color(light, style, tx, ty, time, dd, final_override);
+    r.push_sprite_paint(pos, size, uv, color, 0.0, paint);
+}
+
+/// The flat arm's sprite colour (`TileDrawing.cs:1076-1096`): the W4-g80
+/// 160/692 disco `finalColor` override is drawn VERBATIM (no light shade,
+/// no `light_scale`, no shard alpha); otherwise the `style.shade` light ×
+/// `dd.light_scale`, alpha `dd.src_alpha` × `dd.light_scale` (J2-2: XNA
+/// `Color * float` scales alpha too; J2-1: the 129 shard alpha). Pure so
+/// the override precedence is test-pinned without a renderer (c21008).
+fn push_lit_color(
+    light: [f32; 3],
+    style: &LightStyle,
+    tx: i32,
+    ty: i32,
+    time: f32,
+    dd: &tr_core::drawdata::TileDrawData,
+    final_override: Option<[f32; 4]>,
+) -> [f32; 4] {
     if let Some(c) = final_override {
-        r.push_sprite_paint(pos, size, uv, c, 0.0, paint);
-        return;
+        return c;
     }
     let c = style.shade(light, tx, ty, time);
     let k = dd.light_scale;
-    r.push_sprite_paint(
-        pos,
-        size,
-        uv,
-        // J2-2: XNA `Color * float` scales alpha too (`TileDrawing.cs:1076`);
-        // J2-1: the 129 shard alpha rides `src_alpha`.
-        [c[0] * k, c[1] * k, c[2] * k, dd.src_alpha * k],
-        0.0,
-        paint,
-    );
+    [c[0] * k, c[1] * k, c[2] * k, dd.src_alpha * k]
 }
 
 /// Sub-rectangle of a 16x16 frame's UV rect, in tile pixels.
@@ -7156,6 +7228,25 @@ mod tests {
             !gate.contains("matches!(tile.kind"),
             "the entry gate is kind-free (`TileDrawing.cs:974-977`)"
         );
+        // c20992: the DrawSingleTile battery is skipped for the kinds the C#
+        // Draw switch `continue`s to its special passes (skip_single), and
+        // those families run the battery inside `special_chain` behind the
+        // consumed `_rand.Next(4) == 0` roll (`:8527-8534`, `:9165-9172`,
+        // `:9684-9691`), fed the brightness-applied post-override tileLight.
+        assert!(
+            body.contains(
+                "if !skip_single\n                    && active\n                    && crate::render::orb_draw::emit_entry_gate("
+            ),
+            "special-family cells never reach the DrawSingleTile battery"
+        );
+        let hit = body
+            .find("let hit_s = leaf_rng.next(4) == 0;")
+            .expect("special-family consumed _rand.Next(4) roll");
+        let emit = body
+            .find("if emit_effects && hit_s {")
+            .expect("special-family emit battery gate");
+        assert!(hit < emit, "the consumed roll gates the family battery");
+        assert!(body.contains("let emit_light_s = tr_render::animated_tiles::light_override("));
         // The duplicate inline leaf arm is gone (it would double-shed).
         assert!(
             !body.contains("matches!(tile.kind, 192 | 384)"),
@@ -7165,6 +7256,12 @@ mod tests {
         assert_eq!(tr_core::wind::leaf_frequency(0.0) / 4, 3500);
         // The 5-draw seed cycle: the port's schedule advances the seed 12
         // times per second (60 fps / 5), the flame pass's convention.
+        // c20993 accepted deviation: C# advances TileFrameSeed BEFORE the
+        // first non-splash DoDraw (_drawCycleCounter starts at 0, Main.cs:
+        // 63404-63408), so its first drawn seed is one LCG step ahead and the
+        // cadence follows rendered frames; the port keeps the unstepped
+        // initial seed at t=0 and a wall-clock 12 Hz step, recorded in
+        // docs/ANALYSIS.md ("The per-rebuild emission cadence").
         let s0 = tr_core::flame::tile_frame_seed_at(0.0);
         let s1 = tr_core::flame::tile_frame_seed_at(1.0 / 12.0);
         assert_eq!(s1, tr_core::flame::random_next_seed(s0));
@@ -7359,22 +7456,22 @@ mod tests {
             arm.contains("521..=527") && arm.contains("freeze"),
             "the dragonfly jars freeze (num = 0, flag = false, :9131-9140)"
         );
-        // Exactly one family dispatch site.
-        assert_eq!(body.matches("236 | 238 | 702 | 485").count(), 1);
+        // Exactly one family dispatch site (+ the `special_chain` predicate).
+        assert_eq!(body.matches("236 | 238 | 702 | 485").count(), 2);
         assert_eq!(body.matches("tile.kind == 238").count(), 0);
     }
 
     /// W4-g84 follow-up draw-order witness: the MultiTileVine arm and the
     /// MultiTileGrass family both sit before the generic normalTileRect arm.
-    /// a16-t08-1: the port draws every special family INLINE, in the row-major
-    /// walk, so the source order of the two arms is z-neutral for the
-    /// kind-disjoint cells (the C# defers them to `PostDrawTiles(solidLayer:
-    /// false)`, where `DrawMultiTileVines` (`TileDrawing.cs:426`) precedes
-    /// `DrawMultiTileGrass` (`:427`) — a real bucket split the port does not
-    /// have; recorded deviation). The arm rides the sunflower counter
-    /// (`:9436`), the cell's post-vision / post-override light
-    /// (`raw_light_bytes`, `:9686-9688`, pre-`GetFinalLight`), and skips the inline
-    /// `draw_tile_flames` (the bucket draws its own flame tail, `:9793-9804`).
+    /// c20994-c20996: the port now defers the MultiTileGrass/sunflower cells
+    /// (`deferred_grass`) and the SwaysInWind grass (`deferred_windy`) to the
+    /// same `PostDrawTiles(solidLayer: false)` seam as the MultiTileVines
+    /// (`deferred_vines`), replaying C# order: `DrawMultiTileVines` (:426) ->
+    /// `DrawMultiTileGrass` (:427) -> `DrawGrass` (:431) -> `DrawTrees` (:433).
+    /// The arm rides the sunflower counter (`:9436`), the cell's post-vision /
+    /// post-override light (`raw_light_bytes`, `:9686-9688`, pre-`GetFinalLight`),
+    /// and skips the inline `draw_tile_flames` (the bucket draws its own flame
+    /// tail, `:9793-9804`).
     #[test]
     fn w4_g84_the_vine_arm_draws_before_the_generic_raised_arm() {
         let src = include_str!("tiles.rs");
@@ -7413,6 +7510,15 @@ mod tests {
             body[seam..].contains("deferred_vines.drain(..)")
                 && body[seam..].contains("multi_tile_vines::draw_vine_cell"),
             "the recorded hanging-object cells draw at the seam"
+        );
+        // c20994-c20996: MultiTileGrass/sunflower record into `deferred_grass`
+        // and replay at the seam between vines and trees.
+        let grass_deferred = body
+            .find("deferred_grass.push(MultiGrassCellDeferred")
+            .expect("deferred MultiTileGrass record");
+        assert!(
+            grass < grass_deferred && grass_deferred < raised,
+            "the bulb family records its deferred PostDrawTiles(false) cell"
         );
         assert!(
             arm.contains("sunflower_wind_counter"),
@@ -8161,34 +8267,73 @@ mod tests {
         assert_eq!(sliced_light([0.0; 3], [0.0; 3], false), [0.0; 3]);
     }
 
-    /// J5-11: the wall quad's four vertex tints keep `GetCornerColors`'
-    /// TL/TR/BL/BR order, pass through the light style, and stay alpha 1. The
-    /// four corners must not collapse to one tint (the point of per-vertex).
+    /// J5-11 + c21007: the wall quad's four vertex colours (`GetCornerColors`
+    /// TL/TR/BL/BR order) checked against HAND-COMPUTED C# values — corner
+    /// light × `GlobalBrightness` 1.2, clamped to 1, alpha 1 — NOT recomputed
+    /// with the same `style.shade` the code under test calls. Also pins the
+    /// two extra `WallDrawing` paths: walls 341-345 lerp 50% toward white
+    /// (`WallDrawing.cs:143-146`) and a Glow wall (`fullbrightWall`,
+    /// `_glowPaintColors`, `:147-150`) is white whatever the cell light is.
     #[test]
     fn wall_vertex_colours_follow_the_corner_order() {
         let style = LightStyle::for_mode(tr_core::lighting::LightMode::Color);
+        // Known corner light (TL, TR, BL, BR) as `Lighting.GetCornerColors`
+        // returns it.
         let corners = [
             [0.1, 0.2, 0.3],
             [0.4, 0.5, 0.6],
             [0.7, 0.8, 0.9],
             [1.0, 0.0, 0.5],
         ];
-        let v = wall_vertex_colors(corners, &style, 3, 4, 0.0);
-        assert_eq!(v.len(), 4);
-        for (i, c) in corners.iter().enumerate() {
+        let v = wall_quad_colors(corners, &style, 3, 4, 0.0, 1, false, [0, 0, 0]);
+        let expect = [
+            [0.12, 0.24, 0.36, 1.0],
+            [0.48, 0.60, 0.72, 1.0],
+            [0.84, 0.96, 1.0, 1.0], // 0.9 × 1.2 = 1.08 → clamped
+            [1.0, 0.0, 0.60, 1.0],
+        ];
+        for i in 0..4 {
             assert_eq!(v[i][3], 1.0, "alpha corner {i}");
-            let shaded = style.shade(*c, 3, 4, 0.0);
             for k in 0..3 {
                 assert!(
-                    (v[i][k] - shaded[k].min(1.0)).abs() < 1e-6,
+                    (v[i][k] - expect[i][k]).abs() < 1e-6,
                     "corner {i} channel {k}: {:?} vs {:?}",
                     v[i],
-                    shaded
+                    expect[i]
                 );
             }
         }
         assert_ne!(v[0], v[1], "TL and TR must stay distinct");
         assert_ne!(v[2], v[3], "BL and BR must stay distinct");
+        // Walls 341..=345 (`WallDrawing.cs:143-146`): `Lerp(c, White, 0.5)`
+        // on the corner colours → c × 0.5 + 0.5.
+        for wall in [341u16, 342, 343, 344, 345] {
+            let w = wall_quad_colors(corners, &style, 3, 4, 0.0, wall, false, [0, 0, 0]);
+            for i in 0..4 {
+                for k in 0..3 {
+                    let want = expect[i][k] * 0.5 + 0.5;
+                    assert!(
+                        (w[i][k] - want).abs() < 1e-6,
+                        "wall {wall} corner {i} channel {k}: {:?} vs {want}",
+                        w[i]
+                    );
+                }
+            }
+        }
+        // A wall outside the lerp set keeps the plain corner colours.
+        assert_eq!(wall_quad_colors(corners, &style, 3, 4, 0.0, 340, false, [0, 0, 0]), v);
+        // A Glow-painted wall (`fullbrightWall`): white regardless of the
+        // cell's corners, and still white after the 341..=345 lerp.
+        let glow = wall_quad_colors(corners, &style, 3, 4, 0.0, 1, true, [0, 0, 0]);
+        assert_eq!(glow, [[1.0, 1.0, 1.0, 1.0]; 4], "fullbright wall = _glowPaintColors");
+        let glow_lerp = wall_quad_colors(corners, &style, 3, 4, 0.0, 342, true, [0, 0, 0]);
+        assert_eq!(glow_lerp, [[1.0, 1.0, 1.0, 1.0]; 4]);
+        // The disco walls 44 / 346 (`WallDrawing.cs:131-138` / `:163-166`)
+        // replace the vertices with the disco colour.
+        for wall in [44u16, 346] {
+            let d = wall_quad_colors(corners, &style, 3, 4, 0.0, wall, false, [255, 128, 0]);
+            assert_eq!(d, [[1.0, 128.0 / 255.0, 0.0, 1.0]; 4], "wall {wall} disco");
+        }
     }
 
     /// 40x40 world, no tiles — the `sunflower_sway` probe needs `World::tile`
@@ -8732,28 +8877,40 @@ mod tests {
         assert_eq!(boot, [102.0 / 255.0, 0.0, 0.0, 1.0]);
     }
 
-    /// W4-g80 witness — the override replaces the WHOLE final colour: the
+    /// W4-g80 witness - the override replaces the WHOLE final colour: the
     /// caller's `tileLight` ghost (`tiles.rs`'s `l = raw * 0.4`) must not
     /// ride on top (that would square the factor to 0.16 on the disco
-    /// bytes). `push_lit`'s override branch draws the resolved bytes and
-    /// skips the light shade / `light_scale` / `src_alpha` entirely —
-    /// pinned by source order: the `final_override` early-return precedes
-    /// the `style.shade` call.
+    /// bytes). `push_lit_color`'s override branch returns the resolved bytes
+    /// and skips the light shade / `light_scale` / `src_alpha` entirely
+    /// (c21008: behavioural check of the pure resolver, not a source scan).
     #[test]
     fn w4_g80_push_lit_draws_the_override_before_the_light_shade() {
-        let src = include_str!("tiles.rs");
-        let body = &src[src.find("fn push_lit(").unwrap()..];
-        // Cut at the next item's doc comment (CRLF-safe).
-        let body = &body[..body.find("/// Sub-rectangle").unwrap()];
-        let ov = body.find("if let Some(c) = final_override").unwrap();
-        let shade = body.find("style.shade").unwrap();
-        assert!(ov < shade, "the override branch must precede the shade");
-        // The disco resolution feeds `Tile.actColor`'s byte overload, never
-        // the ghosted `l`.
-        let walk = &src[src.find("let disco_final: Option<[f32; 4]>").unwrap()..];
-        let walk = &walk[..walk.find("};").unwrap()];
-        assert!(walk.contains("disco_final_color(params.disco, inactive)"));
-        assert!(!walk.contains("* 0.4"), "no double ghost on the override");
+        let style = LightStyle::for_mode(tr_core::lighting::LightMode::Color);
+        let dd = tr_core::drawdata::TileDrawData {
+            light_scale: 0.5,
+            src_alpha: 0.5,
+            ..Default::default()
+        };
+        let light = [0.1, 0.2, 0.3];
+        // The override is returned untouched whatever the light/scale are.
+        let ov = [0.2, 0.4, 0.6, 1.0];
+        assert_eq!(
+            push_lit_color(light, &style, 3, 4, 0.0, &dd, Some(ov)),
+            ov,
+            "the override replaces the whole colour (no shade, no light_scale, no src_alpha)"
+        );
+        // Without an override the light is shaded (×GlobalBrightness 1.2),
+        // scaled by `light_scale` and alpha rides `src_alpha` × scale.
+        let plain = push_lit_color(light, &style, 3, 4, 0.0, &dd, None);
+        for (k, want) in [(0usize, 0.1 * 1.2 * 0.5), (1, 0.2 * 1.2 * 0.5), (2, 0.3 * 1.2 * 0.5), (3, 0.5 * 0.5)] {
+            assert!((plain[k] - want).abs() < 1e-6, "channel {k}: {:?} vs {want}", plain);
+        }
+        assert_ne!(plain, ov, "the shaded light differs from the override");
+        // The override wins even over a bright, unscaled light.
+        let bright = [1.0, 1.0, 1.0];
+        let dd1 = tr_core::drawdata::TileDrawData { light_scale: 1.0, src_alpha: 1.0, ..Default::default() };
+        assert_eq!(push_lit_color(bright, &style, 3, 4, 0.0, &dd1, Some(ov)), ov);
+        assert_eq!(push_lit_color(bright, &style, 3, 4, 0.0, &dd1, None), [1.0, 1.0, 1.0, 1.0]);
     }
 
     /// W4-g80 witness — the sliced-block gate carries
@@ -9259,13 +9416,38 @@ mod audit3_fix_tests {
         assert!((avg[0] - 0.475).abs() < 1e-6, "{avg:?}");
         let ghost = sliced_final_light(half, half, true, true, 25, 0, 0, 225, 0.0);
         assert!((ghost[0] - 0.2).abs() < 1e-6, "actColor beats shine: {ghost:?}");
-        // The flat arm computes final_light from own_bytes; source pin.
+        // c20989-c20991: C# runs the sliced average + GetFinalLight in
+        // brightness-applied space (GetColor9Slice/4Slice * GlobalBrightness,
+        // own = drawData.tileLight byte) and never re-multiplies by
+        // GlobalBrightness afterwards (TileDrawing.cs:3603-3606, :4429-4440).
+        // Raw slice 0.4 @ br 1.2 -> 0.48; own byte 100 -> 100/255; avg
+        // 0.4361 + 0.39 (kind 262 Vector3 shine) = 0.8261 -> C# byte 210
+        // (the old raw average + post-shade x1.2 gave ~230).
+        let slice = [0.4f32; 3];
+        let br = 1.2f32;
+        let own_ba = [100.0f32 / 255.0; 3];
+        let scaled = [slice[0] * br, slice[1] * br, slice[2] * br];
+        let v = sliced_final_light(scaled, own_ba, false, true, 262, 0, 0, 225, 0.0);
+        let want = (0.4f32 * br + 100.0 / 255.0) * 0.5 + 0.39;
+        assert!((v[0] - want).abs() < 1e-6, "262 brightness-space shine: {v:?}");
+        assert_eq!((v[0] * 255.0) as i32, 210, "C# (int)(tileLight.X * 255f)");
+        // c20991 flat arm: drawData.finalColor from the brightness-applied
+        // tileLight byte (Main.shine(Color) adds +100), drawn verbatim.
+        let flat = tr_render::animated_tiles::final_light(
+            262, 0, 0, [100, 100, 100, 255], [255, 255, 255, 255],
+            false, false, true, 225, 0.0, [1.0, 1.0, 1.0],
+        );
+        assert_eq!(&flat[..3], &[200, 200, 200], "100 + 100, no second GlobalBrightness");
+        // Source pins: brightness-applied average inputs and brightness-free shade.
         let src = include_str!("tiles.rs");
         let body = &src[src.find("fn push_sliced(").unwrap()..];
         let body = &body[..body.find("#[cfg(test)]").unwrap()];
         assert!(body.contains("tr_render::animated_tiles::final_light("));
         assert!(body.contains("sliced_final_light("));
         assert!(body.contains("should_tile_shine("));
+        assert!(body.contains("style.shade_plain(") && !body.contains("style.shade("));
+        assert!(body.contains("let br = if style.brightness > 0.0"));
+        assert!(body.contains("tier_light[0] as f32 / 255.0"));
     }
 
     // a16-009 (c2245): the Rainbow Boulder (711) arm is reachable — the old
@@ -9349,10 +9531,18 @@ mod audit3_fix_tests {
             arm.contains("let swayed = [sprite_pos[0] + sway, sprite_pos[1] + sway.abs()];"),
             "the swayed anchor is shared by the sprite and its glow"
         );
-        assert!(arm.contains("push_sprite_origin_rot_paint("));
+        // c20994-c20996: the inline draw records the cell for the deferred
+        // `DrawGrass` (`:431`) replay; the swayed sprite + glow draw in
+        // `draw_windy_grass_cell`.
+        assert!(arm.contains("deferred_windy.push(WindyGrassCellDeferred"));
         assert!(arm.contains("swayed,"));
-        assert!(arm.contains("sway * 0.1,"));
-        assert!(arm.contains("flip_uv(guv, dd.flip)"));
+        assert!(arm.contains("rotation: sway * 0.1,"));
+        let windy_helper = &src[src.find("fn draw_windy_grass_cell(").unwrap()..];
+        let windy_helper = &windy_helper[..windy_helper.find("/// `Main.DoDraw_Waterfalls`").unwrap()];
+        assert!(windy_helper.contains("push_sprite_origin_rot("));
+        assert!(windy_helper.contains("push_sprite_origin_rot_paint("));
+        assert!(windy_helper.contains("flip_uv(guv, c.flip)"));
+        assert!(windy_helper.contains("c.swayed,"));
         let generic_gate = body
             .find(
                 "if !windy_grass && !crate::render::multi_tile_vines::is_multi_tile_vine(tile.kind) {",

@@ -17,13 +17,17 @@
 //! `WorldGeneratorVersion != 0` — the value lives in the post-tile
 //! `[71..79]` identity block, which the listing deliberately never reads;
 //! `a11-wsel-01-1`): the button draws, hit-tests as its own element block
-//! ([`seed_button_id`], `UIWorldListItem.cs:126-136`) and labels on hover.
-//! Its click (`CardAction::Seed`, `SeedButtonClick` `:452-456`) still needs
-//! the App click arm to write the clipboard and latch `UI.SeedCopied`, and
-//! `WorldEntry` carries no seed text for the `GetFullSeedText` tail — both
-//! cross-file follow-ups (`a02-006`). The `IconCompletion`/`IconMixedSeed`
-//! overlays stay off (no Moon Lord / mixed-seed data); their geometry is
-//! pinned by [`overlay_rects`].
+//! ([`seed_button_id`], `UIWorldListItem.cs:126-137`) and labels on hover.
+//! Its click (`CardAction::Seed`, `SeedButtonClick` `:452-456`) is wired in
+//! the App click arm (`app/flow.rs`): the clipboard takes
+//! [`full_seed_text_from_entry`] over `WorldEntry::seed_text` and the
+//! `UI.SeedCopied` label rides the `front_hint` channel. The
+//! `IconCompletion` (Moon Lord defeated) and `IconMixedSeed`
+//! (`GetIcons().Count >= 2 && !ZenithWorld`) overlays are implemented and
+//! drawn in [`draw`] from the entry's v22 header flags; their geometry is
+//! pinned by [`overlay_rects`]. A Zenith world draws the animated 7x16
+//! `IconEverythingAnimated` cell through [`WorldIconState`]'s per-card
+//! [`GlitchAnimation`] (the App-side carrier of `UpdateGlitchAnimation`).
 //!
 //! Same shape as `ui/char_select.rs`: a pure [`layout`], one [`card_layout`]
 //! behind both the hit-tests and the draw (Review Focus 2), and a [`draw`]
@@ -99,24 +103,24 @@ pub fn size_name(size_id: u8) -> String {
 // --- Colours -------------------------------------------------------------------
 
 /// `SetColorsToHovered`'s not-joinable border, `new Color(150, 150, 150) * 1f`
-/// (`UIWorldListItem.cs:238`).
+/// (`UIWorldListItem.cs:239`).
 pub const CARD_BORDER_HOVER_NOT_JOINABLE: [u8; 4] = [150, 150, 150, 255];
 /// `SetColorsToHovered`'s not-joinable background,
 /// `Color.Lerp(BackgroundColor, new Color(120, 120, 120), 0.5f) * 1f`
-/// (`:239`) over the `:234` `(73, 94, 171)` — XNA byte truncation:
+/// (`:240`) over the `:235` `(73, 94, 171)` — XNA byte truncation:
 /// `(96.5, 107, 145.5)` -> `(96, 107, 145)`.
 pub const CARD_BG_HOVER_NOT_JOINABLE: [u8; 4] = [96, 107, 145, 255];
 /// `SetColorsToNotHovered`'s not-joinable border, `new Color(127, 127, 127) *
-/// 0.7f` (`UIWorldListItem.cs:249`); XNA `(byte)(127*0.7) = 88`, alpha 178.
+/// 0.7f` (`UIWorldListItem.cs:250`); XNA `(byte)(127*0.7) = 88`, alpha 178.
 pub const CARD_BORDER_REST_NOT_JOINABLE: [u8; 4] = [88, 88, 88, 178];
 /// `SetColorsToNotHovered`'s not-joinable background,
 /// `Color.Lerp(new Color(63, 82, 151), new Color(80, 80, 80), 0.5f) * 0.7f`
-/// (`:250`) — the lerp runs on the *unmultiplied* colour first: `(71, 81,
+/// (`:251`) — the lerp runs on the *unmultiplied* colour first: `(71, 81,
 /// 115)`, then `*0.7` truncates to `(49, 56, 80, 178)`.
 pub const CARD_BG_REST_NOT_JOINABLE: [u8; 4] = [49, 56, 80, 178];
 
 /// `UIWorldListItem` hover colours (`MouseOver`->`SetColorsToHovered`
-/// `:232-241`, `MouseOut`->`SetColorsToNotHovered` `:243-252`): the card
+/// `:233-242`, `MouseOut`->`SetColorsToNotHovered` `:244-253`): the card
 /// background/border pair as pre-tint bytes. A non-joinable world greys both
 /// states — border `(150,150,150)`/`(127,127,127)`, the background lerped
 /// toward `(120,120,120)`/`(80,80,80)` before the `*0.7`. Both colours pick
@@ -124,12 +128,12 @@ pub const CARD_BG_REST_NOT_JOINABLE: [u8; 4] = [49, 56, 80, 178];
 pub fn card_colors(hovered: bool, joinable: bool) -> ([u8; 4], [u8; 4]) {
     if joinable {
         (
-            hover_pair(CARD_BG_REST, uistate::FADED_MOUSE_OVER_BG, hovered), // `:245-246` / `:234-235`
+            hover_pair(CARD_BG_REST, uistate::FADED_MOUSE_OVER_BG, hovered), // `:246-247` / `:235-236`
             hover_pair(CARD_BORDER_REST, CARD_BORDER_HOVER, hovered),
         )
     } else {
         (
-            // `:250` / `:239` — the not-joinable grey pair.
+            // `:251` / `:240` — the not-joinable grey pair.
             hover_pair(
                 CARD_BG_REST_NOT_JOINABLE,
                 CARD_BG_HOVER_NOT_JOINABLE,
@@ -144,12 +148,12 @@ pub fn card_colors(hovered: bool, joinable: bool) -> ([u8; 4], [u8; 4]) {
     }
 }
 
-/// `UIWorldSelect.CanWorldBeJoinedByActivePlayer` (`UIWorldSelect.cs:177-180`):
+/// `UIWorldSelect.CanWorldBeJoinedByActivePlayer` (`UIWorldSelect.cs:177-182`):
 /// `Main.ActivePlayerFileData.Player.difficulty == 3 == (file.GameMode == 3)` —
 /// C# parses it as `(active == 3) == (world == 3)`, an equality of the two
 /// "is Journey" flags: both Journey or both not. (Only the Journey mismatch is
 /// ever a rejection — `UIWorldListItem.TryMovingToRejectionMenuIfNeeded`
-/// `:387-413` — so a Classic player "can join" an Expert world by this
+/// `:379-405` — so a Classic player "can join" an Expert world by this
 /// predicate; it drives the sort order and the card grey-out, nothing else.)
 pub fn joinable(active_difficulty: u8, world_difficulty: u8) -> bool {
     (active_difficulty == 3) == (world_difficulty == 3)
@@ -163,24 +167,24 @@ pub fn game_mode_is_valid(game_mode: u8) -> bool {
 }
 
 /// `UIWorldListItem.TryMovingToRejectionMenuIfNeeded` (`UIWorldListItem.cs:
-/// 387-413`): the gate `PlayGame` runs *after* `IsValid`. Returns the `UI.*`
+/// 379-405`): the gate `PlayGame` runs *after* `IsValid`. Returns the `UI.*`
 /// rejection key when the world must not be entered (the caller surfaces it like
 /// `Main.statusText` — the port has no `menuMode == 1000000` page, ANALYSIS
 /// "World select (S1-H-10)"), else `None`. `active_is_creative` is
 /// `Main.ActivePlayerFileData.Player.difficulty == 3`; `world_game_mode` is the
 /// card's `GameMode`. The three arms are, in source order: an invalid mode
-/// (`:389-395`), a Journey player on a non-Journey world (`:396-404`) and a
-/// non-Journey player on a Journey world (`:405-411`).
+/// (`:381-387`), a Journey player on a non-Journey world (`:390-396`) and a
+/// non-Journey player on a Journey world (`:397-403`).
 pub fn rejection_key(active_is_creative: bool, world_game_mode: u8) -> Option<&'static str> {
     if !game_mode_is_valid(world_game_mode) {
-        return Some("UI.WorldCannotBeLoadedBecauseItHasAnInvalidGameMode"); // `:392`
+        return Some("UI.WorldCannotBeLoadedBecauseItHasAnInvalidGameMode"); // `:384`
     }
-    let world_is_creative = world_game_mode == 3; // `flag2` (`:397`)
+    let world_is_creative = world_game_mode == 3; // `flag2` (`:389`)
     if active_is_creative && !world_is_creative {
-        return Some("UI.PlayerIsCreativeAndWorldIsNotCreative"); // `:401`
+        return Some("UI.PlayerIsCreativeAndWorldIsNotCreative"); // `:393`
     }
     if !active_is_creative && world_is_creative {
-        return Some("UI.PlayerIsNotCreativeAndWorldIsCreative"); // `:408`
+        return Some("UI.PlayerIsNotCreativeAndWorldIsCreative"); // `:400`
     }
     None
 }
@@ -221,10 +225,11 @@ pub fn difficulty_text_with_ftw(game_mode: u8, ftw: bool) -> (String, [u8; 4]) {
 
 /// The `WorldFileData` flags `AWorldListItem`'s icon walk reads
 /// (`AWorldListItem.cs:87-200`). Pure data so the name builders stay testable
-/// without a save entry; the port's `save_list::WorldEntry` carries none of
-/// these yet (the fixed `IconCrimson` deviation, [`CardLayout::icon`]).
+/// without a save entry; [`WorldIconFlags::from_entry`] builds it from the
+/// v22 save-list header (`save_list::WorldEntry`'s `hard_mode`, `crimson`
+/// and `seeds`), so the card icon follows the real seed/evil/hardmode flags
+/// (K5-10) rather than a fixed `IconCrimson`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[allow(dead_code)] // wiring lands with the seed-flag save fields (W4-d81)
 pub struct WorldIconFlags {
     /// `IsHardMode` (`:192`).
     pub hardmode: bool,
@@ -284,7 +289,6 @@ fn atlas_icon_name(name: &str) -> &str {
 /// `GetSeedIcon` (`AWorldListItem.cs:187-200`): `"Images/UI/Icon"` +
 /// (`hardmode_variants` && `IsHardMode` ? "Hallow" : "") + (`evil_variants` ?
 /// (`HasCorruption` ? "Corruption" : "Crimson") : "") + `seed`.
-#[allow(dead_code)] // wiring lands with the seed-flag save fields (W4-d81)
 pub fn seed_icon_name(
     flags: &WorldIconFlags,
     seed: &str,
@@ -311,7 +315,6 @@ pub fn seed_icon_name(
 /// in C# if-order — Zenith, Drunk (both no evil variants), FTW, Bees,
 /// Anniversary, DontStarve, Remix, Traps, Skyblock (no hardmode/evil variants),
 /// else the plain `""` seed (all variants).
-#[allow(dead_code)] // wiring lands with the seed-flag save fields (W4-d81)
 pub fn first_icon_name(flags: &WorldIconFlags) -> String {
     if flags.zenith {
         return seed_icon_name(flags, "Everything", true, false); // `:89-92`
@@ -348,7 +351,6 @@ pub fn first_icon_name(flags: &WorldIconFlags) -> String {
 /// zenith world takes the framed glitch icon instead, `:173-179`), in the
 /// same if-order as [`first_icon_name`]; an empty list falls back to the one
 /// plain-seed icon (`:163-168`).
-#[allow(dead_code)] // wiring lands with the seed-flag save fields (W4-d81)
 pub fn icon_name_list(flags: &WorldIconFlags) -> Vec<String> {
     let mut list = Vec::new();
     if flags.drunk {
@@ -381,10 +383,19 @@ pub fn icon_name_list(flags: &WorldIconFlags) -> Vec<String> {
     list
 }
 
+/// The animated Zenith sheet (`Images/UI/IconEverythingAnimated`,
+/// `AWorldListItem.cs:175`): 7x16 `UIImageFramed` cells, packed as a whole
+/// sheet in `assets::WORLD_ICON_SHEETS` and drawn cell-by-cell through
+/// [`glitch_frame_src`].
+pub const EVERYTHING_ANIMATED_SHEET: &str = "UI/IconEverythingAnimated";
+
 /// `GetIconElement` (`AWorldListItem.cs:171-185`): the atlas sheet name the
-/// cycling icon shows at `anim_time` (45 updates' worth of 60 Hz frames per
-/// step, the `UICyclingImage` clock). Zenith prepends `GetIcon`'s first icon
-/// (the animated sheet itself is not packed). K9-14.
+/// `UICyclingImage(GetIcons())` icon shows at `anim_time` (45 updates' worth of
+/// 60 Hz frames per step, the `UICyclingImage` clock, reset per activation via
+/// [`WorldIconState`]). A Zenith world takes the animated sheet instead
+/// (`draw_card` draws `EVERYTHING_ANIMATED_SHEET` from its [`GlitchAnimation`]);
+/// the Zenith `[GetIcon] ++ GetIcons()` list here is only the static fallback
+/// for a stripped content pack (and the workshop rows). K9-14.
 pub fn world_icon_sheet_name(flags: &WorldIconFlags, anim_time: f32) -> String {
     let cycle = icon_name_list(flags);
     let icons: Vec<String> = if flags.zenith {
@@ -416,7 +427,6 @@ pub fn mixed_seed_overlay(entry: &save_list::WorldEntry) -> bool {
 /// d82's sacrifice particles) — the caller supplies the rolls in C# order and
 /// the state machine stays 1:1.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[allow(dead_code)] // wiring lands with the seed-flag save fields (W4-d81)
 pub struct GlitchAnimation {
     /// `_glitchFrameCounter` (`:15`).
     pub frame_counter: i32,
@@ -426,7 +436,6 @@ pub struct GlitchAnimation {
     pub variation: i32,
 }
 
-#[allow(dead_code)] // wiring lands with the seed-flag save fields (W4-d81)
 impl GlitchAnimation {
     /// `UpdateGlitchAnimation` (`AWorldListItem.cs:21-41`). `roll_next` is
     /// called in C# order: (1) the tick threshold `Next(min, num + 1)` —
@@ -460,12 +469,11 @@ impl GlitchAnimation {
 /// `:175-176`): the integer cell `width/7 x height/16` at `(cw*variation,
 /// ch*frame)`, drawn at the cell's own size (`UIImageFramed.cs:16-23,45-49`).
 ///
-/// Wiring note (`a02-105`): the animated sheet is not packed by
-/// `assets.rs::WORLD_ICON_SHEETS` yet, and the per-card `GlitchAnimation`
-/// state + `Main.rand` rolls need an App-side carrier (the
-/// `world_creation_advanced::EverythingGlitch` twin) passed into the draw —
-/// cross-file follow-up.
-#[allow(dead_code)] // wiring lands with the App-side glitch state
+/// Wired (`a02-105` closed): the animated sheet is packed by
+/// `assets.rs::WORLD_ICON_SHEETS` (`EVERYTHING_ANIMATED_SHEET`), `App`'s
+/// [`WorldIconState`] carries the per-card `GlitchAnimation` and ticks it with
+/// the bare `Main.rand` rolls while the world select is live (`app/frame.rs`),
+/// and `draw_card` draws the cell for a Zenith card.
 pub fn glitch_frame_src(sheet: &tr_render::SheetRect, variation: i32, frame: i32) -> [f32; 4] {
     let cw = sheet.width / 7;
     let ch = sheet.height / 16;
@@ -475,6 +483,62 @@ pub fn glitch_frame_src(sheet: &tr_render::SheetRect, variation: i32, frame: i32
         cw as f32,
         ch as f32,
     ]
+}
+
+/// The live Select World list's per-card icon animation state (`App`'s
+/// `world_icon_state`): one [`GlitchAnimation`] per Zenith card (C#
+/// `UIWorldListItem`'s `_glitchFrame*` fields, ticked by the `UIImageFramed`
+/// `OnUpdate` on every `MenuUI.Update`) and the `UICyclingImage` frame counter
+/// the non-Zenith cards share. Both restart at 0 when `UIWorldSelect.
+/// UpdateWorldsList` (`UIWorldSelect.cs:153-166`) rebuilds the cards —
+/// `App::resort_worlds` calls [`WorldIconState::reset`] on every activation
+/// and reorder.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WorldIconState {
+    /// Per card: `Some` for a Zenith world (only that card subscribes
+    /// `UpdateGlitchAnimation`, `AWorldListItem.cs:173-179`, so only it rolls
+    /// `Main.rand`), `None` otherwise.
+    pub glitch: Vec<Option<GlitchAnimation>>,
+    /// Updates since the list was rebuilt (`UICyclingImage._framesCounted`,
+    /// `UICyclingImage.cs:18-37`): one step per 45 updates, one advance per
+    /// `MenuUI.Update` pass.
+    pub frames: u32,
+}
+
+impl WorldIconState {
+    /// `UpdateWorldsList`'s rebuild (`UIWorldSelect.cs:153-166`): fresh
+    /// `UIWorldListItem`s → fresh `_glitchFrame = 0` walkers and the cycling
+    /// index back at the first icon.
+    pub fn reset(&mut self, worlds: &[save_list::WorldEntry]) {
+        self.glitch = worlds
+            .iter()
+            .map(|e| WorldIconFlags::from_entry(e).zenith.then(GlitchAnimation::default))
+            .collect();
+        self.frames = 0;
+    }
+
+    /// One `MenuUI.Update` pass while the Select World screen is live:
+    /// advance the `UICyclingImage` frame counter and tick each Zenith card's
+    /// `UpdateGlitchAnimation`, in card order, against the bare `Main.rand`.
+    pub fn tick(&mut self, worlds: &[save_list::WorldEntry], rng: &mut tr_core::UnifiedRandom) {
+        if self.glitch.len() != worlds.len() {
+            self.reset(worlds);
+        }
+        self.frames = self.frames.wrapping_add(1);
+        for (slot, entry) in self.glitch.iter_mut().zip(worlds) {
+            if !WorldIconFlags::from_entry(entry).zenith {
+                continue;
+            }
+            let g = slot.get_or_insert_with(GlitchAnimation::default);
+            g.update(|lo, hi| rng.next_range(lo, hi));
+        }
+    }
+
+    /// The `anim_time` seconds `world_icon_sheet_name` expects for the
+    /// per-activation frame counter (`frames / 60`).
+    pub fn cycle_time(&self) -> f32 {
+        self.frames as f32 / 60.0
+    }
 }
 
 // --- Screen layout ---------------------------------------------------------------
@@ -497,7 +561,7 @@ pub fn layout(screen: Vec2, header_w: f32, list_w: f32) -> Layout {
 /// One world card's geometry (Review Focus 2's single layout function).
 /// `row_rect` is the card list's rect and `index` the row: card i sits at
 /// `(list.x, list.y + i*101, list.w, 96)` — the 96 px card
-/// (`UIWorldListItem.cs:226` `Height.Set(96f, 0f)`) plus one 5 px
+/// `UIWorldListItem.cs:227` `Height.Set(96f, 0f)`) plus one 5 px
 /// `ListPadding` per row (`UIWorldSelect.cs:55`). The plan's
 /// `card_layout(card, has_been_played)` grew the `row_rect`/`index` front half
 /// in the Task 3 review (one layout function feeds both the hit-tests and the
@@ -506,59 +570,62 @@ pub fn layout(screen: Vec2, header_w: f32, list_w: f32) -> Layout {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CardLayout {
     /// The card `UIPanel` itself — `Width (0, 1)`, `Height 96`, `SetPadding(6)`
-    /// (`:226-228`).
+    /// (`:225-231`).
     pub card: [f32; 4],
-    /// The `UICyclingImage(GetIcons())` icon — `Left (4, 0)`
-    /// (`AWorldListItem.cs:181-184`), texture-sized 60x58 (`UIImage.SetImage`
-    /// resizes to the texture, `UIImage.cs` ctor; `IconCrimson` is the port's
-    /// fixed icon — no evil/hardmode data, plan Task 9's deviation).
+    /// The world icon cell — `GetIconElement` (`AWorldListItem.cs:171-185`):
+    /// the Zenith animated `UIImageFramed` (`IconEverythingAnimated` 7x16
+    /// cell) or the `UICyclingImage(GetIcons())` texture, both `Left (4, 0)`
+    /// (`:177`/`:183`), texture-sized 60x58 (`UIImage.SetImage` resizes to
+    /// the texture, `UIImage.cs` ctor). The sheet name follows the v22 header
+    /// flags through [`WorldIconFlags::from_entry`] (K5-10), not a fixed
+    /// `IconCrimson`.
     pub icon: [f32; 4],
-    /// `ButtonPlay` 22x22, `Left 4`, `VAlign 1` (`:94-103`).
+    /// `ButtonPlay` 22x22, `Left 4`, `VAlign 1` (`:95-103`).
     pub play: [f32; 4],
-    /// `ButtonFavorite*` 22x22, `Left 28` (`:103-112`).
+    /// `ButtonFavorite*` 22x22, `Left 28` (`:105-112`).
     pub favorite: [f32; 4],
-    /// `ButtonSeed` 22x22, `Left 52` (`:126-136`) — present only when
+    /// `ButtonSeed` 22x22, `Left 52` (`:126-137`) — present only when
     /// `_data.WorldGeneratorVersion != 0L` (`WorldFileData.HasValidSeed`,
     /// `WorldEntry::has_seed`); the slot's `num += 24f` pushes rename/label.
     pub seed: Option<[f32; 4]>,
-    /// `ButtonRename` 22x22, `Left num` (`:138-140`) — 52 without the seed
-    /// slot, 76 with it (the cloud `:118` slot stays skipped).
+    /// `ButtonRename` 22x22, `Left num` (`:138-145`) — 52 without the seed
+    /// slot, 76 with it (the cloud `:124` slot stays skipped).
     pub rename: [f32; 4],
-    /// `ButtonDelete` 22x22, `HAlign 1` + `VAlign 1` (`:146-158`).
+    /// `ButtonDelete` 22x22, `HAlign 1` + `VAlign 1` (`:147-159`).
     pub delete: [f32; 4],
-    /// The hover label, `Left num` (`:161-163`) — 80 without the seed slot,
-    /// 104 with it (4 `:94` + 24 `:103` + 24 `:112` + [24 seed `:136`] + 24
+    /// The hover label, `Left num` (`:161-164`) — 80 without the seed slot,
+    /// 104 with it (4 `:95` + 24 `:104` + 24 `:113` + [24 seed `:136`] + 24
     /// `:146` + 4 `:160`), `Top -3`, `VAlign 1`; the empty `UIText` is 0 wide
     /// and 16 tall (`UIText.cs:186-189`).
     pub label: [f32; 4],
     /// The delete hover label, `Left -30`, `HAlign 1`, `Top -3`, `VAlign 1`
-    /// (`:165-170`) — its right edge is the anchor; the text grows leftward.
+    /// (`:166-170`) — its right edge is the anchor; the text grows leftward.
     pub delete_label: [f32; 4],
     /// The `IconPlayedBefore` status icon, drawn only when the active player
-    /// has played the world (`:171-186`). The element is the texture-sized
-    /// 25x28 at `HAlign 1, Left 0, Top -6` (`:176-178`); `ImageScale = 0.75f`
-    /// (`:179`) shrinks the *draw* around the element box
+    /// has played the world (`:173-187`). The element is the texture-sized
+    /// 25x28 at `HAlign 1, Left 0, Top -6` (`:177-179`); `ImageScale = 0.75f`
+    /// (`:180`) shrinks the *draw* around the element box
     /// (`UIImage.DrawSelf`: position `+ size*(1-0.75)/2`, scale 0.75), so this
     /// stores the drawn 18.75x21 sprite rect.
     pub played_icon: Option<[f32; 4]>,
     /// `DrawBorderString` name position: `num + 6, dimensions.Y - 2` where
     /// `num` is the icon's right edge and `dimensions` the icon element
-    /// (`:498-507`).
+    /// (`:493-500`).
     pub name_pos: [f32; 2],
     /// The `Divider` strip at `(num, inner.Y + 21)`, stretched to the card's
-    /// **outer** right edge (`:508` — `GetDimensions()`, not the inner one),
+    /// **outer** right edge (`:501` — `GetDimensions()`, not the inner one),
     /// the 8x4 texture scaled by `width / 8`.
     pub divider: [f32; 4],
     /// The difficulty panel: `num + 6, inner.Y + 29`, `num2 = 100` px
-    /// (`:509-511`).
+    /// (`:502-505`).
     pub difficulty_panel: [f32; 4],
-    /// The size panel: `vector.X += num2 + 5f` (`:515`), `num3 = 150` px —
-    /// 190 px for every non-English culture (`:516-520`, the translated
+    /// The size panel: `vector.X += num2 + 5f` (`:511`), `num3 = 150` px —
+    /// 190 px for every non-English culture (`:512-516`, the translated
     /// "World Size: …" label is longer). [`card_layout`] is the English arm;
     /// [`card_layout_for`] takes the culture flag.
     pub size_panel: [f32; 4],
     /// The created panel: the rest of the inner width —
-    /// `num4 = inner right - vector.X` (`:526-527`).
+    /// `num4 = inner right - vector.X` (`:523`).
     pub created_panel: [f32; 4],
 }
 
@@ -570,8 +637,8 @@ pub fn card_layout(row_rect: [f32; 4], index: usize, has_been_played: bool) -> C
 }
 
 /// Row `index`'s card geometry. `non_english` is
-/// `!GameCulture.FromCultureName(English).IsActive` (`UIWorldListItem.cs:517`):
-/// it widens only the size panel (`num3 += 40`) and shifts the created panel's
+/// `!GameCulture.FromCultureName(English).IsActive` (`UIWorldListItem.cs:513`):
+/// it widens only the size panel (`num5 += 40`) and shifts the created panel's
 /// left edge by the same 40 px. `has_seed` is
 /// `_data.WorldGeneratorVersion != 0L` (`:126`): it adds the seed slot's
 /// `num += 24f` (`:136`) ahead of rename/label. See [`CardLayout`] for the
@@ -584,18 +651,18 @@ pub fn card_layout_for(
     has_seed: bool,
 ) -> CardLayout {
     let shift = index as f32 * CARD_PITCH; // 96 px card + 5 px ListPadding
-    let card = [row_rect[0], row_rect[1] + shift, row_rect[2], CARD_H]; // `:226-227`
-    let inner = uistate::inner(card, CARD_PADDING); // `SetPadding(6)` (`:228`)
+    let card = [row_rect[0], row_rect[1] + shift, row_rect[2], CARD_H]; // `:227` Height.Set(96f)
+    let inner = uistate::inner(card, CARD_PADDING); // `SetPadding(6)` (`:229`)
     let (ix, iy, iw) = (inner[0], inner[1], inner[2]);
     let bottom = iy + inner[3]; // the `VAlign 1` anchor
 
     // `GetIconElement()`'s `Left = new StyleDimension(4f, 0f)`
-    // (`AWorldListItem.cs:183`); the 60x58 `IconCrimson` texture size, `Top`
-    // unset (0).
+    // (`AWorldListItem.cs:177`/`:183`); the 60x58 texture/7x16-cell size,
+    // `Top` unset (0).
     let icon = [ix + 4.0, iy, 60.0, 58.0];
-    let icon_right = icon[0] + icon[2]; // DrawSelf's `num` (`:499`)
+    let icon_right = icon[0] + icon[2]; // DrawSelf's `num` (`:491`)
 
-    // The ctor's `num` walk (`:94-159`): 4 (play), +24 (favorite at 28),
+    // The ctor's `num` walk (`:95-160`): 4 (play), +24 (favorite at 28),
     // then the conditional slots — the cloud `:124` (skipped, no
     // `SocialAPI.Cloud`) and the seed `:136` (only for `has_seed`) — then
     // rename at the walked `num` (`:140`), +24 (`:146`) and +4 (`:160`) ->
@@ -605,10 +672,10 @@ pub fn card_layout_for(
     let label_h = 16.0;
     let label_y = bottom - label_h - 3.0; // `Top.Set(-3f)` + `VAlign 1`
 
-    // The played icon element (`:172-186`): the texture-sized 25x28
+    // The played icon element (`:173-187`): the texture-sized 25x28
     // (`IconPlayedBefore`, decoded), `HAlign 1`, `Left (0, 0)`,
     // `Top (-6, 0)`: x = inner right - 25, y = inner top - 6. `ImageScale
-    // 0.75f` (`:179`) shrinks the draw to 18.75x21 around the element centre
+    // 0.75f` (`:180`) shrinks the draw to 18.75x21 around the element centre
     // (`UIImage.DrawSelf`: `dimensions.Position() + size*(1-ImageScale)/2`,
     // origin zero), which is the rect stored here.
     let played_icon = if has_been_played {
@@ -626,21 +693,21 @@ pub fn card_layout_for(
     CardLayout {
         card,
         icon,
-        // The 22x22 image buttons, `VAlign 1` (`:96/:105/:138/:148`).
+        // The 22x22 image buttons, `VAlign 1` (`:97/:106/:139/:149`).
         play: [ix + 4.0, bottom - 22.0, 22.0, 22.0],
         favorite: [ix + 28.0, bottom - 22.0, 22.0, 22.0],
-        // `:126-136` — the seed slot, conditional on `HasValidSeed`.
+        // `:126-137` — the seed slot, conditional on `HasValidSeed`.
         seed: seed_left.map(|left| [ix + left, bottom - 22.0, 22.0, 22.0]),
         rename: [ix + rename_left, bottom - 22.0, 22.0, 22.0],
-        // `HAlign = 1f` + `VAlign = 1f` (`:148-149`).
+        // `HAlign = 1f` + `VAlign = 1f` (`:149-150`).
         delete: [ix + iw - 22.0, bottom - 22.0, 22.0, 22.0],
         label: [ix + label_left, label_y, 0.0, label_h],
-        // `Left.Set(-30f)` + `HAlign 1` (`:166-168`) — the right edge anchors.
+        // `Left.Set(-30f)` + `HAlign 1` (`:166-170`) — the right edge anchors.
         delete_label: [ix + iw - 30.0, label_y, 0.0, label_h],
         played_icon,
-        // `new Vector2(num + 6f, dimensions.Y - 2f)` (`:507`).
+        // `new Vector2(num + 6f, dimensions.Y - 2f)` (`:500`).
         name_pos: [icon_right + 6.0, icon[1] - 2.0],
-        // `:508` — y = `innerDimensions.Y + 21f`, width to the card's OUTER
+        // `:501` — y = `innerDimensions.Y + 21f`, width to the card's OUTER
         // right (`GetDimensions()`), the 8x4 `Divider` scaled by `dx / 8f`.
         divider: [
             icon_right,
@@ -649,17 +716,17 @@ pub fn card_layout_for(
             4.0,
         ],
         // `new Vector2(num + 6f, innerDimensions.Y + 29f)`, `num2 = 100f`
-        // (`:509-510`).
+        // (`:502-505`).
         difficulty_panel: [icon_right + 6.0, iy + 29.0, 100.0, 27.0],
-        // `vector.X += num2 + 5f`, then `num3 = 150f` (+40 for every
-        // non-English culture, `:516-520`).
+        // `vector.X += num2 + 5f` (`:511`), then `num5 = 150f` (+40 for every
+        // non-English culture, `:512-516`).
         size_panel: [
             icon_right + 6.0 + 105.0,
             iy + 29.0,
             if non_english { 190.0 } else { 150.0 },
             27.0,
         ],
-        // `vector.X += num3 + 5f`, `num4 = inner right - vector.X` (`:525-526`).
+        // `vector.X += num5 + 5f` (`:522`), `num6 = inner right - vector.X` (`:523`).
         created_panel: [
             icon_right + 6.0 + 105.0 + if non_english { 195.0 } else { 155.0 },
             iy + 29.0,
@@ -670,14 +737,14 @@ pub fn card_layout_for(
 }
 
 /// The status icon overlays' rects — `IconCompletion` when the world has
-/// defeated the Moon Lord (`UIWorldListItem.cs:71-82`: `HAlign 0.5, VAlign
+/// defeated the Moon Lord (`UIWorldListItem.cs:72-83`: `HAlign 0.5, VAlign
 /// 0.5, Top (-10, 0), Left (-3, 0)`, the 64x70 texture), `IconMixedSeed` for
-/// the multi-seed worlds (`:83-93`: `HAlign 0, VAlign 1, Top/Left (0, 0)`,
+/// the multi-seed worlds (`:84-94`: `HAlign 0, VAlign 1, Top/Left (0, 0)`,
 /// 22x18) — both children of the [`CardLayout::icon`] element — and
-/// `IconNewlyGenerated` for a never-played new world (`:186-199`: `HAlign 1,
+/// `IconNewlyGenerated` for a never-played new world (`:188-202`: `HAlign 1,
 /// Left = num2 - 2`, `Top -6`, the 24x28 texture at `ImageScale 0.75`), a
 /// sibling of the played icon with the played draw's `num2 -= 24` ahead of it
-/// (`:187-200`; the played twin is `:173-185`).
+/// (`:188-202`; the played twin is `:173-187`).
 ///
 /// Both status icons are appended to the CARD (`Append(uIImage)` `:185`,
 /// `Append(uIImage2)` `:200`), so their `HAlign = 1` resolves against the
@@ -695,7 +762,7 @@ pub fn overlay_rects(
 /// The live draw's overlay rects: the same trio with the newly-generated badge
 /// anchored on the **card's inner right** — the C# appends it to the card
 /// panel, so `HAlign = 1` resolves against the card's inner width
-/// (`UIWorldListItem.cs:187-200`), not the icon's.
+/// (`UIWorldListItem.cs:188-202`), not the icon's.
 pub fn overlay_rects_for(
     card: [f32; 4],
     icon: [f32; 4],
@@ -715,12 +782,12 @@ fn overlay_rects_impl(
     // C# (`x += parentW*HAlign - W*HAlign` on the clamped W/H).
     let completion = uistate::resolve(
         icon,
-        Style::px(-3.0),  // `:78`
-        Style::px(-10.0), // `:77`
+        Style::px(-3.0),  // `:79`
+        Style::px(-10.0), // `:78`
         Style::px(60.0),  // 64 clamped by `MaxWidth = Fill` (60-wide parent)
         Style::px(58.0),  // 70 clamped by `MaxHeight = Fill` (58-tall parent)
-        0.5,              // `HAlign = 0.5f` (`:75`)
-        0.5,              // `VAlign = 0.5f` (`:76`)
+        0.5,              // `HAlign = 0.5f` (`:76`)
+        0.5,              // `VAlign = 0.5f` (`:77`)
         0.0,
         0.0,
         icon[2],
@@ -728,12 +795,12 @@ fn overlay_rects_impl(
     );
     let mixed = uistate::resolve(
         icon,
-        Style::px(0.0), // `Left = FromPixels(0f)` (`:90`)
-        Style::px(0.0), // `Top = FromPixels(0f)` (`:89`)
+        Style::px(0.0), // `Left = FromPixels(0f)` (`:91`)
+        Style::px(0.0), // `Top = FromPixels(0f)` (`:90`)
         Style::px(22.0),
         Style::px(18.0),
-        0.0, // `HAlign = 0f` (`:87`)
-        1.0, // `VAlign = 1f` (`:88`)
+        0.0, // `HAlign = 0f` (`:88`)
+        1.0, // `VAlign = 1f` (`:89`)
         0.0,
         0.0,
         icon[2],
@@ -743,7 +810,7 @@ fn overlay_rects_impl(
     // origin zero) from the element box's position. The newly-generated twin
     // (Task 8's pin) resolves the same `UIImage.DrawSelf` shrink: element
     // `HAlign 1, Left = num2 - 2` with the played icon's `num2 -= 24` ahead
-    // (`:187-200` — both icons, the plan's correction), so x =
+    // (`:188-202` — both icons, the plan's correction), so x =
     // `icon right - 24 - 26`, and the 24x28 texture draws 18x21 from the
     // shrunk-around-centre origin, `Top -6`.
     [
@@ -784,7 +851,7 @@ fn unshrink_draw(r: [f32; 4]) -> [f32; 4] {
 // --- The created date ------------------------------------------------------------
 
 /// `WorldFileData.GetWorldName(allowCropping: true)`'s crop width
-/// (`WorldFileData.cs:118`): `FontAssets.MouseText.Value.CreateCroppedText(
+/// (`WorldFileData.cs:128`): `FontAssets.MouseText.Value.CreateCroppedText(
 /// text, 494f)`.
 pub const WORLD_NAME_CROP_WIDTH: f32 = 494.0;
 
@@ -832,7 +899,7 @@ pub fn create_cropped_text(
 }
 
 /// The English month names of `DateTime.ToString("d MMMM yyyy")`
-/// (`UIWorldListItem.cs:528`, the English-culture arm).
+/// (`UIWorldListItem.cs:525`, the English-culture arm).
 const MONTHS: [&str; 12] = [
     "January",
     "February",
@@ -850,8 +917,8 @@ const MONTHS: [&str; 12] = [
 
 /// The filesystem **creation** time in whole Unix seconds — the fallback for
 /// `WorldFileData.CreationTime` when the v23 header has no stored date
-/// (`WorldFileData.cs:21`; the metadata ctor sets `File.GetCreationTime` at
-/// `:366`, and `FromInvalidWorld` at `:370`). K5-8: the old read used
+/// (`WorldFileData.cs:20`; the metadata ctor sets `File.GetCreationTime` at
+/// `:369`, `DateTime.Now` at `:373`, and `FromInvalidWorld` at `:353-375`). K5-8: the old read used
 /// `modified()`, so the "Created:" panel changed on every save/rename; the
 /// creation stamp does not. A v23+ `.trwld` uses its header value first
 /// (`WorldFile.cs:1250`); this is the loader's own `:305-310` arm.
@@ -871,14 +938,14 @@ pub fn creation_time(path: Option<&std::path::Path>) -> Option<u64> {
 }
 
 /// `UI.WorldCreatedFormat` "Created: {0}" filled with
-/// `CreationTime.ToString("d MMMM yyyy")` (`:528`, English culture — the day
+/// `CreationTime.ToString("d MMMM yyyy")` (`:525`, English culture — the day
 /// unpadded, the full month name). No time -> an empty panel text (the panel
 /// itself still draws).
 pub fn format_created(unix_secs: u64) -> String {
     format_created_for(unix_secs, tr_core::localization::GameCulture::English)
 }
 
-/// `UIWorldListItem.cs:528`'s two date arms: the English `"d MMMM yyyy"`
+/// `UIWorldListItem.cs:525`'s two date arms: the English `"d MMMM yyyy"`
 /// string or, for every other culture, `CreationTime.ToShortDateString()`.
 pub fn format_created_for(
     unix_secs: u64,

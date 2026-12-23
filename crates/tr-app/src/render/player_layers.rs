@@ -1705,14 +1705,16 @@ fn is_golf_club(kind: i32) -> bool {
 /// The row count rounds **up**: the head/eye-whites/eyes strips are 1118 px
 /// tall, i.e. 19 full rows plus a 54-px row 19 (`Player_0_0`), so a `floor`
 /// count clamped the walk cycle's fastest band (row 19) back onto row 18 and
-/// the head lagged the legs by one frame. The quad's bottom edge is clamped to
-/// the sheet so the short last row never samples the neighbouring atlas sheet.
+/// the head lagged the legs by one frame. Row 19 keeps the full 56-px source
+/// rect (C# draws y 1064..1120 on the 1118-px strip): the quad is not squeezed
+/// onto the 54-px row; the 2-px overrun lands in the atlas's transparent
+/// padding instead of the neighbouring sheet.
 pub(crate) fn player_frame_uv(tex: &BgTex, row: u32) -> [f32; 4] {
     let rows = (tex.h / 56.0).ceil().max(1.0);
     let r = (row as f32).min(rows - 1.0);
     let dv = (tex.uv[3] - tex.uv[1]) * (56.0 / tex.h);
     let v0 = tex.uv[1] + dv * r;
-    [tex.uv[0], v0, tex.uv[2], (v0 + dv).min(tex.uv[3])]
+    [tex.uv[0], v0, tex.uv[2], v0 + dv]
 }
 
 /// `PlayerDrawSet.cs:1766-1786`: the hair frame is the body frame shifted up
@@ -1918,14 +1920,12 @@ pub(crate) fn wing_vector(origin: [f32; 2]) -> [f32; 2] {
 }
 
 /// `DrawPlayer_09_Wings` (`PlayerDrawLayers.cs:635-1068`). The C# draws one
-/// animated band per style (plus a handful of style-specific glow overlays);
-/// the port mirrors the band geometry, the per-style row count/offset/tint and
-/// the glow-mask overlay for the ids that carry one. Style 44's second
-/// `PlayerRainbowWings` pass (`:1024-1035`: `TextureAssets.Extra[171]` drawn
-/// through the `HallowBoss` misc shader into a render target) is not drawn —
-/// the port packs no `Extra_171` sheet and has no misc-shader pass; only the
-/// base band below renders. (`docs/ANALYSIS.md` "Wing sub-effects" tracks the
-/// wing approximations; the style-44 row is a cross-file follow-up.)
+/// animated band per style (plus a handful of style-specific overlays); the
+/// port mirrors the band geometry, the per-style row count/offset/tint, the
+/// glow-mask overlay, the style-22 `ItemFlame[1866]` trail, the style-40
+/// comet sub-bands and the style-44 `PlayerRainbowWings` overlay (the
+/// `Extra[171]` sheet; the `HallowBoss` misc-shader hue pass is not available
+/// — `docs/ANALYSIS.md` "Wing sub-effects").
 fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
     if s.wings <= 0 || s.dead {
         return Vec::new();
@@ -1948,13 +1948,68 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
     // `drawinfo.stealth *= drawinfo.stealth` (`PlayerDrawLayers.cs:758/851/
     // 966/972`): the translucent arms scale by stealth squared.
     let stealth2 = s.stealth * s.stealth;
+    if s.wings == 40 {
+        // `PlayerDrawLayers.cs:849-895` — the style-40 comet: a 14-row sheet
+        // (`Frame(1, 14, 0, k)`, 2-px crop), 6 sub-bands grounded
+        // (`velocity.Y == 0`: k 8..14, modulus 3) or 8 airborne (k 0..8,
+        // modulus 4), each offset by the rotating
+        // `(0, 0.5).RotatedBy(...) * (num10 + 1)` vector and the
+        // `velocity * -1.5 * (num10 / num9)` drift, tinted
+        // `(250,250,250,100)·stealth²` (`apply_shadow` supplies (1-shadow)).
+        // The C# `j` loop runs `0..1` (`:857`), so only the j = 0 arm exists.
+        let band = (tex.h as i32 / 14) as f32;
+        let color = [
+            250.0 / 255.0 * stealth2,
+            250.0 / 255.0 * stealth2,
+            250.0 / 255.0 * stealth2,
+            100.0 / 255.0 * stealth2,
+        ];
+        let anchor = [base[0] - 4.0 * dir, base[1]];
+        let velocity = [-1.5 * s.velocity_x, -1.5 * s.velocity_y];
+        let (num7, num8, num9) = if s.velocity_y == 0.0 {
+            (8i32, 14i32, 3i32)
+        } else {
+            (0i32, 8i32, 4i32)
+        };
+        let norm = s.misc_counter as f32 / 300.0; // `miscCounterNormalized`
+        let size = [tex.w - 2.0, band - 2.0];
+        let origin = [size[0] / 2.0, size[1] / 2.0];
+        for k in num7..num8 {
+            let num10 = (k - num7) % num9;
+            let ang = (norm * (2.0 + num10 as f32) + num10 as f32 * 0.5)
+                * std::f32::consts::TAU;
+            let (sn, cs) = ang.sin_cos();
+            // `new Vector2(0f, 0.5f).RotatedBy(ang) * (num10 + 1)`
+            let orbit = [
+                -0.5 * sn * (num10 + 1) as f32,
+                0.5 * cs * (num10 + 1) as f32,
+            ];
+            let drift = num10 as f32 / num9 as f32;
+            let mut uv = wing_uv(&tex, 14, k);
+            let du = uv[2] - uv[0];
+            let dv = uv[3] - uv[1];
+            uv[2] = uv[0] + du * (size[0] / tex.w);
+            uv[3] = uv[1] + dv * (size[1] / band);
+            out.push(LayerSprite {
+                part: PlayerPart::Wings,
+                pos: [
+                    anchor[0] + orbit[0] + velocity[0] * drift + dir * 3.0 - origin[0],
+                    anchor[1] + orbit[1] + velocity[1] * drift - origin[1],
+                ],
+                size,
+                uv: flip_uv(uv, dir < 0.0),
+                color,
+                rotation: 0.0,
+                dye: 0,
+            });
+        }
+        return out;
+    }
     // (rows, anchor, crop2, tint) per style. The default arm
     // (`:897-961`) is rows 4 at `vector + (-9,2)` tinted `colorArmorBody`.
     let (rows, anchor, crop2, mut color) = match s.wings {
-        // `:651-680` — the Flame Wings' 7-row band at (-9,26). The 7
-        // `ItemFlame[1866]` trail sprites (`:682-698`) are not drawn: the port
-        // has no `ItemFlame` sheet in `PlayerAssets` and no `itemFlamePos` /
-        // `grappling` on `PlayerCompositeState` (cross-file; F492 partial).
+        // `:651-680` — the Flame Wings' 7-row band at (-9,26); the 7
+        // `ItemFlame[1866]` trail sprites (`:682-698`) are emitted below.
         22 => (7, [base[0] - 9.0 * dir, base[1] + 26.0 * grav], false, body_color(s)),
         // `:681-699` — Ghost Wings: 4 rows at (0,19), 2-px crop,
         // `Color.Lerp(colorArmorBody, White, 1)` = white; the `Extra[38]`
@@ -2012,20 +2067,8 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
         50 => (11, [base[0] - 4.0 * dir, base[1]], false, body_color(s)),
         // `:864-882` — 6 rows at (-6,-7).
         39 => (6, [base[0] - 6.0 * dir, base[1] - 7.0 * grav], true, body_color(s)),
-        // `:820-863` — the 14-row comet band (one of its 8..14 sub-bands,
-        // rotated around the anchor; the port draws the frame band),
-        // `(250,250,250,100·stealth)`.
-        40 => (
-            14,
-            [base[0] - 4.0 * dir, base[1]],
-            true,
-            [
-                250.0 / 255.0 * stealth2,
-                250.0 / 255.0 * stealth2,
-                250.0 / 255.0 * stealth2,
-                100.0 / 255.0 * stealth2,
-            ],
-        ),
+        // `:820-863` — the 14-row comet band is handled by the early
+        // `s.wings == 40` branch above (6/8 sub-bands).
         // `:897-961` default arm.
         id => {
             let (rows, ox, oy) = match id {
@@ -2093,10 +2136,6 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
         }
         _ => {}
     }
-    let rows = match s.wings {
-        40 => 14,
-        _ => rows,
-    };
     let band = (tex.h as i32 / rows) as f32;
     // `:713`: Ghost Wings (28) sample `miscCounter / 5 % 4` (the always-
     // animated `ShouldDrawWingsThatAreAlwaysAnimated` path returns before
@@ -2131,7 +2170,63 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
         rotation: 0.0,
         dye: 0,
     };
+    if s.wings == 22 && s.shadow == 0.0 && !s.grappling {
+        // `:682-698` — the 7 `ItemFlame[1866]` trail sprites: each tinted
+        // `(250-10i, …, 150-10i)` scaled by the cumulatively squared
+        // `stealth` (`:686-690`, `stealth *= stealth; stealth *= 1-shadow`),
+        // source rect the 7-row Wings band with `Height - 2` (`:695`),
+        // origin `(W/2, H/14)`. The port draws the `itemFlamePos` jitter at
+        // zero (the C# `PrepareDrawForFrame` RNG, ANALYSIS) and skips when
+        // the sheet is absent.
+        if let Some(fl) = a.item_flame_1866 {
+            let band_h = (tex.h as i32 / 7) as f32;
+            let f_origin = [(tex.w as i32 / 2) as f32, (tex.h as i32 / 14) as f32];
+            let mut f = s.stealth;
+            for i in 0..7usize {
+                f = f * f * (1.0 - s.shadow);
+                let rgb = ((250 - 10 * i) as f32 * f) as u8;
+                let alpha = ((150 - 10 * i) as f32 * f) as u8;
+                let mut f_uv = wing_uv(&fl, 7, frame);
+                let dv = f_uv[3] - f_uv[1];
+                f_uv[3] = f_uv[1] + dv * ((band_h - 2.0) / band_h);
+                out.push(LayerSprite {
+                    part: PlayerPart::Wings,
+                    pos: [anchor[0].floor() - f_origin[0], anchor[1].floor() - f_origin[1]],
+                    size: [tex.w, band_h - 2.0],
+                    uv: flip_uv(f_uv, dir < 0.0),
+                    color: [
+                        rgb as f32 / 255.0,
+                        rgb as f32 / 255.0,
+                        rgb as f32 / 255.0,
+                        alpha as f32 / 255.0,
+                    ],
+                    rotation: 0.0,
+                    dye: 0,
+                });
+            }
+        }
+    }
     out.push(base_layer);
+    if s.wings == 44 {
+        // `:1024-1035` — the `PlayerRainbowWings` overlay: the C# draws the
+        // `Extra[171]` sheet through the `HallowBoss` misc shader into a
+        // render target and then draws it at the same `vector18.Floor()`
+        // rect (H/7 band) tinted `White * stealth * (1-shadow)` (`apply_shadow`
+        // supplies the `(1-shadow)`), `shader = cWings` (via `apply_dye`).
+        if let Some(ov) = a.extra_171 {
+            let o_band = (ov.h as i32 / 7) as f32;
+            let o_origin = wing_origin(&ov, 7);
+            out.push(LayerSprite {
+                part: PlayerPart::Wings,
+                pos: [anchor[0] - o_origin[0], anchor[1] - o_origin[1]],
+                size: [ov.w, o_band],
+                uv: flip_uv(wing_uv(&ov, 7, frame), dir < 0.0),
+                color: [s.stealth, s.stealth, s.stealth, s.stealth],
+                rotation: 0.0,
+                dye: 0,
+            });
+        }
+    }
     if s.wings == 50 {
         // `:926-929`: the white immune second band over the armored one —
         // `GetImmuneAlphaPure(White, shadow) * stealth² * (1−shadow)`.
@@ -6667,6 +6762,10 @@ fn held_item_layers_inner(
         return Vec::new();
     }
     let (dir, mut anchor, mut rotation) = held_item_anchor(s);
+    // `:3175`/`:3338-3361`: the 3476/4049 special switch reads the untruncated
+    // `ItemLocation` before the useStyle arms rewrite the anchor/origin.
+    let item_loc_anchor = anchor;
+    let item_flip = dir < 0.0;
     let (w, h) = (s.item_size[0], s.item_size[1]);
     // `:3172`: `adjustedItemScale = drawPlayer.GetAdjustedItemScale(heldItem)`,
     // passed to every held-item `DrawData` (origin and destination scale).
@@ -6935,6 +7034,11 @@ fn held_item_layers_inner(
     // draws — the `Extra[64]` / `Extra[92]` frame strips replace the ordinary
     // item sprite (the C# `return`s without drawing it).
     if matches!(drawn_kind, 3476 | 4049) {
+        // The C# cases sit before the `useStyle == 5` arm: the raw
+        // `ItemLocation` anchor and the default `itemEffect` flip apply.
+        let anchor = item_loc_anchor;
+        let flip_h = item_flip;
+        let flip_v = false;
         let mut out = Vec::new();
         let (sin_r, cos_r) = s.item_rotation.sin_cos();
         let color_f32 = |c: [u8; 4]| -> [f32; 4] {
@@ -10480,6 +10584,74 @@ mod tests {
         }
     }
 
+    /// `PlayerDrawLayers.cs:2428-2444`: the beard layer draws only for a
+    /// visible `beard` slot not blocked by `ArmorIDs.Head.Sets.PreventBeardDraw`
+    /// (mount 54 forces the gate open), tinted `colorArmorHead` — or
+    /// `colorHair` for the `UseHairColor` beards 2..4 — with shader `cBeard`.
+    #[test]
+    fn beard_layer_draws_at_the_head_anchor_with_dye() {
+        let mut a = fixture();
+        a.acc_beard[2] = Some(sheet());
+        let mut s = state();
+        s.beard = 2; // WilsonBeardShort -> UseHairColor
+        s.light_head = [0.8, 0.8, 0.8];
+        s.light_head_bright = [0.5, 0.5, 0.5];
+        s.hair_color = [1.0, 0.0, 0.0];
+        s.c_beard = 7;
+        let body = body_layers(&s, &a);
+        let beard = body
+            .iter()
+            .find(|l| l.part == PlayerPart::Beard)
+            .expect("beard layer");
+        assert!((beard.color[0] - 0.5).abs() < 1e-6, "colorHair tint: {:?}", beard.color);
+        assert!((beard.color[1] - 0.0).abs() < 1e-6);
+        assert_eq!(beard.dye, 7);
+        // `UseHairColor` false (beard 1) -> colorArmorHead (light_head, white).
+        s.beard = 1;
+        a.acc_beard[1] = Some(sheet());
+        let body = body_layers(&s, &a);
+        let beard = body.iter().find(|l| l.part == PlayerPart::Beard).expect("beard layer 1");
+        assert!((beard.color[0] - 0.8).abs() < 1e-6, "colorArmorHead tint: {:?}", beard.color);
+        // `PreventBeardDraw[118]` hides the beard.
+        s.head_armor = 118;
+        assert!(body_layers(&s, &a).iter().all(|l| l.part != PlayerPart::Beard));
+        // No beard slot -> no layer.
+        s.head_armor = -1;
+        s.beard = -1;
+        assert!(body_layers(&s, &a).iter().all(|l| l.part != PlayerPart::Beard));
+    }
+
+    /// `PlayerDrawSet.cs:1920-1926` + `PlayerDrawLayers.cs:1928-1946`: a body
+    /// slot outside `ArmorIDs.Body.Sets.UsesNewFramingCode` (107..=164) draws
+    /// the legacy `ArmorBody[body]` (male) / `FemaleBody[body]` (female)
+    /// sheet; a composite slot draws `Armor/Armor_{n}` instead.
+    #[test]
+    fn non_composite_body_armor_draws_the_legacy_sheet() {
+        let mut a = fixture();
+        a.armor_body_legacy = vec![None; 200];
+        a.female_body = vec![None; 200];
+        a.armor_body_legacy[107] = Some(sheet());
+        a.female_body[107] = Some(sheet());
+        assert!(!crate::id_tables::body_uses_new_framing(107));
+        assert!(crate::id_tables::body_uses_new_framing(1));
+        let mut s = state();
+        s.body_armor = 107;
+        let body = body_layers(&s, &a);
+        assert!(
+            body.iter().any(|l| l.part == PlayerPart::ArmorTorso),
+            "legacy body armor draws the ArmorTorso layer"
+        );
+        assert!(body.iter().all(|l| l.part != PlayerPart::TorsoUnderShirt));
+        s.female = true;
+        let body = body_layers(&s, &a);
+        let uv = body
+            .iter()
+            .find(|l| l.part == PlayerPart::ArmorTorso)
+            .expect("female legacy torso")
+            .uv;
+        assert_eq!(uv, [0.0, 0.0, 1.0, 1.0], "plain body frame row 0");
+    }
+
     fn fixture() -> PlayerAssets {
         PlayerAssets {
             head: Some(sheet()),
@@ -10518,6 +10690,8 @@ mod tests {
             extra_278: None,
             extra_38: None,
             flame_8: None,
+            extra_171: None,
+            item_flame_1866: None,
             extra_105: None,
             extra_277: None,
             extra_275: None,
@@ -10707,6 +10881,8 @@ mod tests {
             hat_stacks_205: 0,
             hat_stacks_5004: 0,
             velocity_y: 0.0,
+            velocity_x: 0.0,
+            grappling: false,
             carpet_frame: -1,
             portable_stool: false,
             set_forbidden: false,
@@ -12514,9 +12690,12 @@ mod tests {
         let uv19 = player_frame_uv(&head, 19);
         assert!((uv18[1] - 18.0 * 56.0 / 1118.0).abs() < 1e-6);
         assert!((uv19[1] - 19.0 * 56.0 / 1118.0).abs() < 1e-6);
-        // The quad's bottom edge never samples past the sheet (the atlas
-        // neighbour bleed at the chin).
-        assert!((uv19[3] - 1.0).abs() < 1e-6);
+        // C# draws the 56-px source rect y 1064..1120 on the 1118-px strip
+        // (`PlayerDrawLayers.cs:1200`/`:1293`); the port keeps that 56-px
+        // span (row 19 is not squeezed into 54 px) and the 2-px overrun lands
+        // in the atlas's 2-px transparent PAD, not the neighbour sheet.
+        assert!((uv19[3] - 1120.0 / 1118.0).abs() < 1e-6);
+        assert!((uv19[3] - uv19[1] - 56.0 / 1118.0).abs() < 1e-6);
         // A well-formed 20x56 strip still reaches row 19 exactly.
         let strip = BgTex {
             uv: [0.0, 0.0, 1.0, 1.0],
@@ -12700,6 +12879,8 @@ mod player_draw_tests {
             extra_278: None,
             extra_38: None,
             flame_8: None,
+            extra_171: None,
+            item_flame_1866: None,
             extra_105: None,
             extra_277: None,
             extra_275: None,
@@ -12839,6 +13020,7 @@ mod player_draw_tests {
             face: -1,
             face_head: -1,
             face_flower: -1,
+            beard: -1,
             c_neck: 0,
             c_wings: 0,
             front_arm: crate::player::CompositeArmState::DISABLED,
@@ -12884,6 +13066,8 @@ mod player_draw_tests {
             hat_stacks_205: 0,
             hat_stacks_5004: 0,
             velocity_y: 0.0,
+            velocity_x: 0.0,
+            grappling: false,
             carpet_frame: -1,
             portable_stool: false,
             set_forbidden: false,
@@ -13217,6 +13401,8 @@ mod player_draw_tests {
         a.wings[22] = dummy(360.0, 224.0);
         a.wings[40] = dummy(360.0, 224.0);
         a.wings[44] = dummy(360.0, 224.0);
+        a.item_flame_1866 = dummy(360.0, 224.0);
+        a.extra_171 = dummy(360.0, 224.0);
         let mut s = state(0, 1.0);
         s.origin = [100.0, 200.0];
         s.wings = 1;
@@ -13243,20 +13429,43 @@ mod player_draw_tests {
         s.wing_animated = false;
         assert!(wing_layers(&s, &a).is_empty());
         s.wing_animated = true;
-        assert_eq!(wing_layers(&s, &a).len(), 1);
+        // `PlayerDrawLayers.cs:682-702`: 7 `ItemFlame[1866]` trail sprites
+        // (shadow 0, not grappling) ahead of the base band.
+        let w22 = wing_layers(&s, &a);
+        assert_eq!(w22.len(), 8, "7 ItemFlame[1866] trail sprites + base band");
+        for l in &w22[..7] {
+            assert_eq!(l.size, [360.0, 30.0], "Wings H/7 - 2 source rect");
+        }
+        assert_eq!(w22[7].size, [360.0, 32.0], "the 7-row base band");
+        assert!((w22[0].color[0] - 250.0 / 255.0).abs() < 1e-6);
+        assert!((w22[0].color[3] - 150.0 / 255.0).abs() < 1e-6);
+        assert!((w22[6].color[0] - 190.0 / 255.0).abs() < 1e-6);
+        // Grappling suppresses the trail (`:682`).
+        s.grappling = true;
+        assert_eq!(wing_layers(&s, &a).len(), 1, "grappling drops the trail");
+        s.grappling = false;
+        // 40: the comet loop draws 6 sub-bands grounded (k 8..14), 8 airborne.
         s.wings = 40;
         s.wing_animated = false;
-        assert_eq!(wing_layers(&s, &a).len(), 1, "40 draws while grounded");
+        let w40 = wing_layers(&s, &a);
+        assert_eq!(w40.len(), 6, "40 draws 6 comet sub-bands while grounded");
+        assert_eq!(w40[0].size, [358.0, 14.0], "14-row band, 2-px crop");
+        assert!(
+            (w40[0].uv[1] - 8.0 * 16.0 / 224.0).abs() < 1e-6,
+            "{:?}",
+            w40[0].uv
+        );
+        s.velocity_y = 1.0;
+        assert_eq!(wing_layers(&s, &a).len(), 8, "8 sub-bands airborne");
+        s.velocity_y = 0.0;
         // 44's base band: the default arm (7 rows, anchor `vector + (-9, 2)`,
         // `colorArmorBody`) at this fixture's 360x224 sheet → 32-px band,
-        // origin `(180, 16)`, frame 2 spans v 2/7..3/7. The C# ALSO adds the
-        // `PlayerRainbowWings` render-target overlay (`PlayerDrawLayers.cs:
-        // 1024-1035`); the port cannot (no `Extra_171` sheet, no HallowBoss
-        // shader pass), so only the base band is pinned here, not a golden
-        // `len() == 1` for the C# layer count.
+        // origin `(180, 16)`, frame 2 spans v 2/7..3/7; plus the
+        // `PlayerRainbowWings` overlay (`PlayerDrawLayers.cs:1024-1035`) from
+        // the `Extra[171]` sheet.
         s.wings = 44;
         let w44 = wing_layers(&s, &a);
-        assert_eq!(w44.len(), 1, "only the base band until the rainbow RT overlay is ported");
+        assert_eq!(w44.len(), 2, "base band + PlayerRainbowWings overlay");
         assert_eq!(w44[0].part, PlayerPart::Wings);
         assert_eq!(w44[0].size, [360.0, 32.0], "44 uses the 7-row band");
         assert!((w44[0].uv[1] - 2.0 / 7.0).abs() < 1e-6, "{:?}", w44[0].uv);
@@ -13273,6 +13482,12 @@ mod player_draw_tests {
         );
         assert!((w44[0].color[0] - 0.4).abs() < 1e-6, "colorArmorBody tint");
         assert_eq!(w44[0].color[3], 1.0);
+        // The overlay sprite: same anchor/band, `White * stealth`.
+        assert_eq!(w44[1].part, PlayerPart::Wings);
+        assert_eq!(w44[1].size, [360.0, 32.0], "overlay 7-row band");
+        assert!((w44[1].uv[1] - 2.0 / 7.0).abs() < 1e-6, "{:?}", w44[1].uv);
+        assert_eq!(w44[1].color, [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(w44[1].pos, w44[0].pos);
     }
 
     /// Audit 4 (p00775) — the wing arms fixed against `PlayerDrawLayers.cs`:
@@ -14242,6 +14457,8 @@ mod w5_player_visual_tests {
             hat_stacks_205: 0,
             hat_stacks_5004: 0,
             velocity_y: 0.0,
+            velocity_x: 0.0,
+            grappling: false,
             carpet_frame: -1,
             portable_stool: false,
             set_forbidden: false,

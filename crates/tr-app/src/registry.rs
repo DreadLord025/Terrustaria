@@ -160,7 +160,9 @@ pub fn make_npc(id: u16) -> u16 {
 }
 
 pub fn name(id: u16) -> &'static str {
-    get(id).map_or("Item", |d| d.name)
+    // Unknown / out-of-range ids never reach here after `SetDefaults`'s
+    // clamp to air 0 (`Item.cs:40861-40864`), whose row is named "None".
+    get(id).map_or("None", |d| d.name)
 }
 
 pub fn max_stack(id: u16) -> u32 {
@@ -176,10 +178,10 @@ pub fn max_stack(id: u16) -> u32 {
 /// places) drops the closed-door item (`GetDoorItem(0)` = 25).
 ///
 /// `frame_y` feeds the planter-box drop `3215 + frameY / 18`
-/// (`KillTile_GetItemDrops`, `WorldGen.cs:65211-65213`); record/interaction
+/// (`KillTile_GetItemDrops`, `WorldGen.cs:65842-65845`); record/interaction
 /// call sites pass 0 (tile 380 never dies through a `Check*` record — the
 /// inline merge block `WorldGen.cs:85296-85367` never kills it).
-/// `KillTile_GetItemDrops`'s `case 4` style table (`WorldGen.cs:65056-65114`):
+/// `KillTile_GetItemDrops`'s `case 4` style table (`WorldGen.cs:65687-65746`):
 /// `num = frameY / 22`, the item that placed that torch style; the default
 /// `426 + num` covers the legacy styles. Used by [`tile_drop`] and the app's
 /// per-cell torch arm.
@@ -259,12 +261,12 @@ pub fn tile_drop(tile: u16, frame_y: i16) -> Option<u16> {
         // The amber stone block 566 drops the Amber 999
         // (`WorldGen.cs:65584-65586`: `dropItem = 999`), not the block 4646.
         566 => Some(999),
-        // The moss tiles drop the Stone Block 3 (`WorldGen.cs:63999-64011`:
+        // The moss tiles drop the Stone Block 3 (`WorldGen.cs:64630-64642`:
         // 179/180/181/182/183/381/534/536/539/625/627 → `dropItem = 3`). The
         // moss is a conversion of stone, so breaking it returns stone — the
         // `by_tile` fallback would leak the moss item (4349-5128).
         179 | 180 | 181 | 182 | 183 | 381 | 534 | 536 | 539 | 625 | 627 => Some(3),
-        // The moss bricks drop the Gray Brick 129 (`WorldGen.cs:64012-64024`:
+        // The moss bricks drop the Gray Brick 129 (`WorldGen.cs:64643-64655`:
         // 512/513/514/515/516/517/535/537/540/626/628 → `dropItem = 129`).
         // No item places a moss brick (conversion-only), so the `by_tile`
         // fallback drops NOTHING — the brick's gray-brick drop was lost.
@@ -297,26 +299,26 @@ pub fn tile_drop(tile: u16, frame_y: i16) -> Option<u16> {
             3 => Some(3626),
             _ => None,
         },
-        // The sunflower's per-cell case is in the empty group (:65759+); 63 is
+        // The sunflower's per-cell case is in the empty group (:66384+); 63 is
         // what the cascade's `CheckSunflower` record spawns
-        // (`Item.NewItem(…, 63)`, `WorldGen.cs:53787-53791`).
+        // (`Item.NewItem(…, 63)`, `WorldGen.cs:54332`).
         27 => Some(63),
         // The loot pot / herbs / piles drop nothing per-cell (the empty case
-        // group `WorldGen.cs:65759-65815` — 28, 82, 185, 186, 187); the pot's
-        // loot is `SpawnThingsFromPot` (:57011-57014), the herbs' rolls ride
-        // the RNG resolver (:65674-65698) and 187's sword-in-stone special
-        // rides the `Check3x2` pile event (:49828-49839) — all app-side.
+        // group `WorldGen.cs:66384-66726` — 28, 82, 185, 186, 187); the pot's
+        // loot is `SpawnThingsFromPot` (:57645+), the herbs' rolls ride
+        // the RNG resolver (:66310-66334) and 187's sword-in-stone special
+        // rides the `Check3x2` pile event (:50344-50356) — all app-side.
         // Without these arms the `by_tile` fallback leaks the seed item 307
         // for tile 82.
         28 | 82 | 83 | 84 | 185 | 186 | 187 => None,
         // The tree trunks (5/596/616/634) and the palm (323) — their drop is
         // the `KillTile_GetTreeDrops` record (the wood of the tree's family,
-        // `WorldGen.cs:66189-66261`), which the kill cascade emits per cell;
+        // `WorldGen.cs:66826-66898`), which the kill cascade emits per cell;
         // the generic `by_tile` fallback finds no placing item for them.
         5 | 323 | 596 | 616 | 634 => None,
         // The gem trees (583-589) and the mushroom tree (72) drop through
         // their own per-cell RNG records (`KillTile_GetItemDrops`'s gem
-        // cases `WorldGen.cs:65699-65746` and `case 71/72` `:65642-65652`,
+        // cases `WorldGen.cs:66335-66383` and `case 71/72` `:66278-66288`,
         // resolved app-side as `TreeDropEvent::Gem`/`Mushroom`) — never the
         // `by_tile` fallback (S1-P-i30).
         72 | 583..=589 => None,
@@ -328,7 +330,7 @@ pub fn tile_drop(tile: u16, frame_y: i16) -> Option<u16> {
         // pass frame 0) drop nothing rather than the wrong gem.
         178 => None,
         // The saplings 20 drop nothing (`KillTile_DropItems`' empty group,
-        // `WorldGen.cs:65756`); the Acorn 27 places 20, so the `by_tile`
+        // `WorldGen.cs:66392`); the Acorn 27 places 20, so the `by_tile`
         // fallback would wrongly return it.
         20 => None,
         // C3-O2: `case 225` (`WorldGen.cs:66101-66125`) is CONDITIONAL — a
@@ -342,12 +344,12 @@ pub fn tile_drop(tile: u16, frame_y: i16) -> Option<u16> {
         225 => None,
         // The grass blocks drop the MUD/dirt block, NOT the seed item that
         // places them (`KillTile_GetItemDrops`, W4-g42 tail D2): the mushroom
-        // grass 70 → Mud 176 (`case 70`, `:64702-64704`); the jungle grasses
-        // 60/661/662 → Mud 176 (`case 59/60/661/662`, `:64936-64941`). The
+        // grass 70 → Mud 176 (`case 70`, `:65333-65335`); the jungle grasses
+        // 60/661/662 → Mud 176 (`case 59/60/661/662`, `:65567-65572`). The
         // `by_tile` fallback would leak the seed items 194/195/2171/369.
         70 | 60 | 661 | 662 => Some(176),
-        // The demon/crimson altar (`KillTile_GetItemDrops`'s empty case 26
-        // group, `WorldGen.cs:65758` → `:66090`): the altar is destroyed, not
+        // The demon/crimson altar (`KillTile_GetItemDrops`'s empty case group
+        // at `WorldGen.cs:66384`, `case 26` at `:66394`): the altar is destroyed, not
         // dropped — the `by_tile` fallback would leak the Journey-mode item
         // 5532 "Demon Altar". The ore seeding rides `SmashAltar` instead.
         26 => None,
@@ -410,20 +412,20 @@ pub fn tile_drop(tile: u16, frame_y: i16) -> Option<u16> {
         642 => Some(5296),
         733 => Some(5113),
         // `KillTile_GetItemDrops`'s style-dependent fixed drops
-        // (`WorldGen.cs:66169-66202`): the `by_tile` fallback returned the
+        // (`WorldGen.cs:66170-66204`): the `by_tile` fallback returned the
         // first placing item (style 0) for every style — a Super Dart Trap
         // dropped the Dart Trap 539, any candle the plain Candle 105, any
         // platform the Wood Platform 94.
         // `case 19: num = tileCache.frameY / 18; dropItem = GetItemDrop_Platforms(num);`
-        // (`:66169-66172`, table `:43320-43530`, default 94).
+        // (`:66170-66173`, table `:43320-43530`, default 94).
         19 => Some(platform_style_item(i32::from(frame_y) / 18)),
         // `case 33: num = tileCache.frameY / 22; dropItem = GetItemDrop_Candles(num);`
-        // (`:66173-66176`, table `:40159-40338`, default 105).
+        // (`:66174-66177`, table `:40159-40338`, default 105).
         33 => Some(crate::world_sim::cursor_item_icon::item_drop_candles(
             i32::from(frame_y) / 22,
         )),
         // `case 137: num = tileCache.frameY / 18;` → 539/1146/1147/1148/1149/5135
-        // (`:66177-66202`); any other style leaves `dropItem = 0`.
+        // (`:66178-66204`); any other style leaves `dropItem = 0`.
         137 => match i32::from(frame_y) / 18 {
             0 => Some(539),
             1 => Some(1146),
@@ -627,7 +629,7 @@ pub fn object_drop(tile: u16, style: i32) -> Option<u16> {
         // `GetItemDrop_Benches(style)` (`WorldGen.cs:40604-40678`, `Check3x2`
         // `case 89`, `:50218-50221`).
         89 => item_drop_benches(style),
-        // `GetItemDrop_Bathtubs(style)` (`WorldGen.cs:42715-42881`).
+        // `GetItemDrop_Bathtubs(style)` (`WorldGen.cs:42715-42880`).
         90 => item_drop_bathtubs(style),
         // `GetItemDrop_Toilet` (`:43208-43319`).
         497 => st::get_item_drop_toilets(style),
@@ -711,7 +713,7 @@ fn item_drop_benches(style: i32) -> u16 {
     }
 }
 
-/// `WorldGen.GetItemDrop_Bathtubs` (`WorldGen.cs:42715-42881`), verbatim:
+/// `WorldGen.GetItemDrop_Bathtubs` (`WorldGen.cs:42715-42880`), verbatim:
 /// default 336; 1-10 → `2072 + style - 1`, 11-15 → `2124 + style - 11`,
 /// then the per-style tail (16..64). Out-of-range keeps 336.
 fn item_drop_bathtubs(style: i32) -> u16 {
@@ -1181,10 +1183,11 @@ mod tests {
 
     #[test]
     fn test_dw_2_3_out_of_range_fallbacks_unchanged() {
-        // Ids beyond ItemID.Count (6196) hit the accessors' fallbacks; `damage`
-        // keeps the `ResetStats` stock −1 (c2063). Id 0 is a REAL row now
-        // (SetDefaults(0): name "None", stock, stack 0 — Item.cs:48685).
-        assert_eq!(name(6196), "Item");
+        // Ids beyond ItemID.Count (6196) clamp to air 0 in SetDefaults
+        // (`Item.cs:40861-40864`), so their name is the id-0 row's "None".
+        // Id 0 is a REAL row now (SetDefaults(0): name "None", stock, stack
+        // 0 — Item.cs:48685).
+        assert_eq!(name(6196), "None");
         assert_eq!(max_stack(6196), 9999);
         assert_eq!(crate::item::hold_style(6196), 0);
         // `Item.cs:41218-41219` (`ResetStats`: `useAnimation = 100`) — F616.

@@ -611,6 +611,7 @@ mod tests {
         );
         let mut town = Npc::new(crate::npc::NpcKind::Merchant, 0.0, 0.0, 1, 0.0);
         town.max_hp = 100;
+        town.friendly = true; // `NPC.friendly` (`NPC.cs:6577`)
         assert!(appears_friendly_to_hunter_potion(&town));
         let f = tint_flags_from_buffs_with(
             &town,

@@ -847,6 +847,11 @@ pub struct SpawnContext<'a> {
     /// `NPC.SharkSpawnChance` scan (`NPC.cs:5565-5583`) tests them with
     /// `Collision.CanHit` and drops the denominator 10 → 2.
     pub chum_rects: &'a [(f32, f32, f32, f32)],
+    /// Active aiStyle-20 (SpikeBall) anchors `(ai[1], ai[2])` — the
+    /// `NPC.NearSpikeBall` scan source (`NPC.cs:91157-91172`): the dungeon
+    /// band's 70 arm tests the 20x20 box at each anchor against the 600x600
+    /// box around the spawn tile. Empty = no SpikeBall near.
+    pub spike_ball_rects: &'a [(f32, f32)],
 }
 
 /// Result of `GetSpawnRate`: frames between spawn rolls and the concurrent cap,
@@ -3589,7 +3594,7 @@ fn spawn_npc_at_raw(
     // co-fires (`FindSpawnTile`'s skyMob latches are all `!invaders`-gated,
     // `:981/:985`, so an invasion attempt never latches skyMob at all).
     if ctx.invaders {
-        let Some(kind) = invasion_spawn_pick(ctx, rng) else {
+        let Some(kind) = invasion_spawn_pick(ctx, rng, x, y / 16) else {
             return None;
         };
         let (nw, nh) = kind.size();
@@ -5696,9 +5701,10 @@ fn spawn_npc_at_raw(
                 return Npc::spawn_caster(ctx.world, x, y / 16, kind);
             }
             // `:5058-5084` — `hardMode && Next(10) != 0`: `Next(2) == 0` →
-            // Armored Viking (197) on snow, the -15 HeavySkeleton fold
-            // (ArmoredSkeleton, `NPCID.FromNetId(-15)` = 77) on the deep
-            // `Next(5) == 0`, else ArmoredSkeleton (77); `Next(2) != 0` →
+            // Armored Viking (197) on snow, the -15 HeavySkeleton
+            // (ArmoredSkeleton, `NPCID.FromNetId(-15)` = 77, with the
+            // `SetDefaultsFromNetId` 1.15x row) on the deep `Next(5) == 0`,
+            // else ArmoredSkeleton (77); `Next(2) != 0` →
             // Icy Merman (206) on snow else Skeleton Archer (110).
             if ctx.flags.hard_mode && rng.next_max(10) != 0 {
                 if rng.next_max(2) == 0 {
@@ -5706,11 +5712,12 @@ fn spawn_npc_at_raw(
                         return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::ArmoredViking);
                     }
                     if deep_half && rng.next_max(5) == 0 {
-                        return Npc::spawn_caster(
+                        return spawn_net_id_variant(
                             ctx.world,
                             x,
                             y / 16,
                             NpcKind::ArmoredSkeleton,
+                            -15,
                         );
                     }
                     return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::ArmoredSkeleton);
@@ -5795,44 +5802,57 @@ fn spawn_npc_at_raw(
             // `:5148-5206` — `switch (Next(4))`: 21 Skeleton (case 0), 201
             // HeadacheSkeleton (1), 202 MisassembledSkeleton (2), 203
             // PantlessSkeleton (3); each then `Next(3) != 0` → the base kind,
-            // else `Next(2)` → the big/small size variant (-47/-46, -49/-48,
-            // -51/-50, -53/-52), folded onto the base kind
-            // (`NPCID.FromNetId(-4x)`).
-            let kind = match rng.next_max(4) {
+            // else `Next(2)` → the big/small size variant: 0 picks the big
+            // net id (-47/-49/-51/-53), 1 the small one (-46/-48/-50/-52),
+            // each applied with the `SetDefaultsFromNetId` scale row
+            // (`NPC.cs:8170-8249`).
+            let (kind, net_id) = match rng.next_max(4) {
                 0 => {
                     if rng.next_max(3) != 0 {
-                        NpcKind::Skeleton
+                        (NpcKind::Skeleton, 0)
                     } else {
-                        let _ = rng.next_max(2); // -47 BigSkeleton / -46 SmallSkeleton
-                        NpcKind::Skeleton
+                        (
+                            NpcKind::Skeleton,
+                            if rng.next_max(2) == 0 { -47 } else { -46 },
+                        )
                     }
                 }
                 1 => {
                     if rng.next_max(3) != 0 {
-                        NpcKind::HeadacheSkeleton
+                        (NpcKind::HeadacheSkeleton, 0)
                     } else {
-                        let _ = rng.next_max(2); // -49 Big / -48 Small Headache
-                        NpcKind::HeadacheSkeleton
+                        (
+                            NpcKind::HeadacheSkeleton,
+                            if rng.next_max(2) == 0 { -49 } else { -48 },
+                        )
                     }
                 }
                 2 => {
                     if rng.next_max(3) != 0 {
-                        NpcKind::MisassembledSkeleton
+                        (NpcKind::MisassembledSkeleton, 0)
                     } else {
-                        let _ = rng.next_max(2); // -51 Big / -50 Small Misassembled
-                        NpcKind::MisassembledSkeleton
+                        (
+                            NpcKind::MisassembledSkeleton,
+                            if rng.next_max(2) == 0 { -51 } else { -50 },
+                        )
                     }
                 }
                 _ => {
                     if rng.next_max(3) != 0 {
-                        NpcKind::PantlessSkeleton
+                        (NpcKind::PantlessSkeleton, 0)
                     } else {
-                        let _ = rng.next_max(2); // -53 Big / -52 Small Pantless
-                        NpcKind::PantlessSkeleton
+                        (
+                            NpcKind::PantlessSkeleton,
+                            if rng.next_max(2) == 0 { -53 } else { -52 },
+                        )
                     }
                 }
             };
-            return Npc::spawn_caster(ctx.world, x, y / 16, kind);
+            return if net_id == 0 {
+                Npc::spawn_caster(ctx.world, x, y / 16, kind)
+            } else {
+                spawn_net_id_variant(ctx.world, x, y / 16, kind, net_id)
+            };
         }
         // `:5208-5249` — the gate-miss `else if` chain (the `Next(2) == 0`
         // branch always returned at the switch, so only a non-zero gate
@@ -5888,6 +5908,73 @@ fn spawn_npc_at_raw(
     }
 }
 
+/// `NPC.SetDefaultsFromNetId`'s non-slime size-variant rows the cavern
+/// ladder passes as negative net ids: -15 HeavySkeleton (base
+/// `NPCID.FromNetId(-15)` = 77 ArmoredSkeleton, `NPC.cs:7843-7856`) and
+/// -46..-53 the small/big skeleton pairs (base 21/201/202/203,
+/// `NPC.cs:8170-8249`). `SetDefaults_ForNetId(..., scale)` overrides the
+/// scale and the `SetDefaults` tail rescales the box
+/// (`NPC.cs:17836-17851`), then the case multiplies defense/damage/life/
+/// value by `scale` and `knockBackResist *= 2f - scale`; -15 additionally
+/// scales life by 1.5384616, damage by 1.1 and sets height 44.
+fn spawn_net_id_variant(
+    world: &World,
+    x_tile: i32,
+    ground_y: i32,
+    kind: NpcKind,
+    net_id: i16,
+) -> Option<Npc> {
+    let mut n = Npc::spawn_caster(world, x_tile, ground_y, kind)?;
+    let scale: f32 = match net_id {
+        -15 => 1.15,
+        -46 => 0.9,
+        -47 => 1.1,
+        -48 => 0.93,
+        -49 => 1.07,
+        -50 => 0.87,
+        -51 => 1.13,
+        -52 => 0.85,
+        -53 => 1.15,
+        _ => return Some(n),
+    };
+    let (bw, bh) = kind.size();
+    let w = (bw * scale) as i32;
+    let mut h = (bh * scale) as i32;
+    if h == 16 || h == 32 {
+        h += 1;
+    }
+    let is_heavy = net_id == -15;
+    let height = if is_heavy { 44.0 } else { h as f32 };
+    let base_life = n.max_hp;
+    let base_damage = kind.contact_damage() as f32;
+    let base_defense = n.defense() as f32;
+    let base_value = n.value();
+    let base_kb = n.knock_back_resist();
+    let life = if is_heavy {
+        (base_life as f32 * 1.5384616f32) as i32
+    } else {
+        (base_life as f32 * scale) as i32
+    };
+    let damage = if is_heavy {
+        ((base_damage * scale) as f64 * 1.1) as i32
+    } else {
+        (base_damage * scale) as i32
+    };
+    n.x = x_tile as f32 * TILE_PX + 8.0 - w as f32 * 0.5;
+    n.y = ground_y as f32 * TILE_PX - height;
+    n.old_x = n.x;
+    n.old_y = n.y;
+    n.scale = scale;
+    n.size_override = Some((w as f32, height));
+    n.max_hp = life;
+    n.hp = life;
+    n.defense_override = Some((base_defense * scale) as i32);
+    n.damage_override = Some(damage);
+    n.value_override = Some((base_value * scale) as i32 as f32);
+    n.kb_resist_override = Some(base_kb * (2.0 - scale));
+    Some(n)
+}
+
 /// `Spawner.SpawnAnNPC`'s `else if (this.invaders)` kind ladder
 /// (`NPC.cs:1424-1541`) — the per-type tables in the vanilla roll order:
 /// one `Main.rand.Next(n)` per arm exactly where the C# draws it (the
@@ -5899,15 +5986,16 @@ fn spawn_npc_at_raw(
 /// pre-existing bestiary mapping; the names are the roster pass's
 /// concern, the ids are what loot/AI resolve.)
 ///
-/// Deviations (documented): the Flying Dutchman arm's `Collision.
-/// SolidTiles` scan and its boss-minion follow-up are out of scope — the
-/// window's `Next(20)` still consumes where the vanilla's gate hits; the
-/// pirate table's Parrot 252 has no `NpcKind` and maps to the Corsair
-/// (its roll consumes exactly where the C#'s does); `invasionSize <
-/// invasionSizeStart / 2` reads through the raw integer pair the ctx carries.
+/// Deviations (documented): the Flying Dutchman arm's boss-minion follow-up
+/// is out of scope — the window's `Next(20)` still consumes where the
+/// vanilla's gate hits; `invasionSize < invasionSizeStart / 2` reads through
+/// the raw integer pair the ctx carries. The `!Collision.SolidTiles` gate
+/// (`NPC.cs:1472`) reads the spawn tile through `spawn_tx`/`spawn_ty`.
 pub(crate) fn invasion_spawn_pick(
     ctx: &SpawnContext,
     rng: &mut UnifiedRandom,
+    spawn_tx: i32,
+    spawn_ty: i32,
 ) -> Option<NpcKind> {
     // `invasionType == 1`, the goblin army (`:1426-1451`): the hardmode
     // Summoner 1/30 while none alive (471), then the Sorcerer 1/9 (29), the
@@ -5948,21 +6036,27 @@ pub(crate) fn invasion_spawn_pick(
     // window (`invasionSize < invasionSizeStart / 2`, the drained
     // fraction's second half) draws `Next(20)` (491), the Captain 1/30
     // while none alive (216), then the Crossbower's net 215 (1/11 — the
-    // port's Corsair kind), the Parrot 252 (1/9 — unported, the Corsair
-    // deviation), the Deadeye's net 214 (1/7 — the Archer kind), the
-    // Corsair's net 213 (1/3 — the CaptainsMate kind), else the Deckhand
-    // (212).
+    // port's Corsair kind), the Parrot 252 (1/9), the Deadeye's net 214
+    // (1/7 — the Archer kind), the Corsair's net 213 (1/3 — the
+    // CaptainsMate kind), else the Deckhand (212).
     if ctx.invasion_type == 3 {
         // `:1472`: `invasionSize < invasionSizeStart / 2` — an INTEGER
         // divide with no upper bound (the pre-fix fraction read was off by
         // one on odd starts); `Main.rand.Next(20) == 0` is drawn BEFORE the
-        // `!AnyNPCs(491)` gate (`NPC.cs:1472`: `... && Main.rand.Next(20) == 0
-        // && !AnyNPCs(491) && !Collision.SolidTiles(...)`); the SolidTiles
-        // scan stays the documented deviation.
+        // `!AnyNPCs(491)` gate, and the `!Collision.SolidTiles(spawnTileX -
+        // 20, spawnTileX + 20, spawnTileY - 40, spawnTileY - 10)` scan
+        // follows it (`NPC.cs:1472`).
         if ctx.invasion_size_start > 0
             && ctx.invasion_size < ctx.invasion_size_start / 2
             && rng.next_max(20) == 0
             && !ctx.moon_npc_counts.contains(&491)
+            && !crate::npc_ai_town::solid_tiles(
+                ctx.world,
+                spawn_tx - 20,
+                spawn_tx + 20,
+                spawn_ty - 40,
+                spawn_ty - 10,
+            )
         {
             return Some(NpcKind::FlyingDutchman); // 491
         }
@@ -5973,7 +6067,7 @@ pub(crate) fn invasion_spawn_pick(
             return Some(NpcKind::PirateCorsair); // 215
         }
         if rng.next_max(9) == 0 {
-            return Some(NpcKind::PirateCorsair); // 252 Parrot unported
+            return Some(NpcKind::Parrot); // 252
         }
         if rng.next_max(7) == 0 {
             return Some(NpcKind::PirateArcher); // 214
@@ -6999,6 +7093,151 @@ fn post_devourer_arms(
     if ctx.flags.hard_mode && tile_kind == 116 && rng.next_max(2) == 0 {
         return Some(spawn_desert_ground(ctx, x, y_px, NpcKind::LightMummy)); // 80
     }
+    // `:4046-4068` — the hardmode underGround hallow/evil-spread arm
+    // (remix: `Next(2) == 0`). `underGround` is `NPC.cs:1144-1148`.
+    let under_ground = if remix {
+        (spawn_ty as f64) > ctx.world.rock_layer && spawn_ty <= ctx.world.height - 190
+    } else {
+        (spawn_ty as f64) <= ctx.world.rock_layer
+    };
+    let hallow_gate = if ctx.flags.hard_mode && under_ground {
+        true
+    } else if remix {
+        rng.next_max(2) == 0
+    } else {
+        false
+    };
+    if hallow_gate && !water_tile && matches!(tile_kind, 116 | 117 | 109 | 164) {
+        if ctx.world.downed_plant_boss
+            && (remix || (!day_time && ctx.world.time < 16200.0))
+            && surface
+            && tr_core::loot::roll_luck(rng, ctx.luck, 10) == 0
+            && !ctx.moon_npc_counts.contains(&661)
+        {
+            return Some(spawn_net_id(ctx, x, spawn_ty, 661)); // Prismatic Lacewing
+        }
+        if raining
+            && !ctx.moon_npc_counts.contains(&244)
+            && tr_core::loot::roll_luck(rng, ctx.luck, 10) == 0
+        {
+            return Some(spawn_net_id(ctx, x, spawn_ty, 244)); // Rainbow Slime
+        }
+        if !day_time && rng.next_max(2) == 0 {
+            return Some(spawn_net_id(ctx, x, spawn_ty, 122)); // Gastropod
+        }
+        if rng.next_max(10) == 0
+            || (ctx.flags.zone_water_candle && rng.next_max(10) == 0)
+        {
+            return Some(spawn_net_id(ctx, x, spawn_ty, 86)); // Unicorn
+        }
+        return Some(spawn_net_id(ctx, x, spawn_ty, 75)); // Pixie
+    }
+    // `:4069-4072` — `!noWorms && hardMode && Next(50) == 0 && !waterTile &&
+    // deeperThanRockLayer && tile in {116,117,109,164}` -> 84 (Enchanted Sword).
+    if !no_worms
+        && ctx.flags.hard_mode
+        && rng.next_max(50) == 0
+        && !water_tile
+        && deeper_than_rock_layer
+        && matches!(tile_kind, 116 | 117 | 109 | 164)
+    {
+        return Some(spawn_net_id(ctx, x, spawn_ty, 84));
+    }
+    // `:4073-4131` — the crimson tile ladder (204 crimson, 199/200/203/234/
+    // 662, remix 195). `flag15`: at/below rockLayer (remix: <=).
+    if (tile_kind == 204 && ctx.flags.zone_crimson)
+        || matches!(tile_kind, 199 | 200 | 203 | 234 | 662)
+        || (remix && tile_kind == 195)
+    {
+        let flag15 = if remix {
+            (spawn_ty as f64) <= ctx.world.rock_layer
+        } else {
+            (spawn_ty as f64) >= ctx.world.rock_layer
+        };
+        let hard = ctx.flags.hard_mode;
+        if hard && flag15 && rng.next_max(40) == 0 && !no_worms {
+            return Some(spawn_net_id(ctx, x, spawn_ty, 179)); // Crimson Axe
+        }
+        if hard && flag15 && rng.next_max(5) == 0 && !no_worms {
+            return Some(spawn_net_id(ctx, x, spawn_ty, 182)); // Floaty Gross
+        }
+        if hard && flag15 && rng.next_max(2) == 0 {
+            return Some(spawn_net_id(ctx, x, spawn_ty, 268)); // Ichor Sticker
+        }
+        if hard && rng.next_max(3) == 0 {
+            // `-24`/`-25` fold onto 183 Crimslime (`NPCID.cs:10451-10460`).
+            if rng.next_max(3) == 0 {
+                return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Crimslime));
+            }
+            if rng.next_max(3) == 0 {
+                return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Crimslime));
+            }
+            return Some(spawn_net_id(ctx, x, spawn_ty, 183)); // Crimslime
+        }
+        if hard
+            && (rng.next_max(2) == 0
+                || ((spawn_ty as f64) > ctx.world.world_surface && !remix))
+        {
+            return Some(spawn_net_id(ctx, x, spawn_ty, 174)); // Herpling
+        }
+        if !ctx.world.no_spiders_seed
+            && ((ctx.world.tile(x, spawn_ty).is_some_and(|t| t.wall > 0)
+                && rng.next_max(4) != 0)
+                || rng.next_max(8) == 0)
+        {
+            return Some(spawn_net_id(ctx, x, spawn_ty, 239)); // Blood Crawler
+        }
+        if rng.next_max(2) == 0 {
+            return Some(spawn_net_id(ctx, x, spawn_ty, 181)); // Face Monster
+        }
+        if rng.next_max(3) == 0 {
+            // `-22` folds onto 173 Crimera.
+            return Some(spawn_net_id(ctx, x, spawn_ty, 173));
+        }
+        if rng.next_max(3) == 0 {
+            // `-23` folds onto 173 Crimera.
+            return Some(spawn_net_id(ctx, x, spawn_ty, 173));
+        }
+        return Some(spawn_net_id(ctx, x, spawn_ty, 173)); // Crimera
+    }
+    // `:4132-4174` — the corrupt/ebon tile ladder (22 corrupt, 23/25/112/
+    // 163/661, remix 474). `flag16`: at/below rockLayer (remix: <=).
+    if (tile_kind == 22 && ctx.flags.zone_corrupt)
+        || matches!(tile_kind, 23 | 25 | 112 | 163 | 661)
+        || (remix && tile_kind == 474)
+    {
+        let flag16 = if remix {
+            (spawn_ty as f64) <= ctx.world.rock_layer
+        } else {
+            (spawn_ty as f64) >= ctx.world.rock_layer
+        };
+        let hard = ctx.flags.hard_mode;
+        if hard && flag16 && rng.next_max(40) == 0 && !no_worms {
+            return Some(spawn_net_id(ctx, x, spawn_ty, 83)); // Cursed Hammer
+        }
+        if hard
+            && flag16
+            && rng.next_max(3) == 0
+            && ctx.world.tile(x, spawn_ty).is_some_and(|t| t.kind == tile_kind)
+        {
+            return Some(spawn_net_id(ctx, x, spawn_ty, 101)); // Clinger
+        }
+        if hard && rng.next_max(3) == 0 {
+            let pick = if rng.next_max(3) == 0 { 121 } else { 81 };
+            return Some(spawn_net_id(ctx, x, spawn_ty, pick)); // Slimer / Corrupt Slime
+        }
+        if hard && ((rng.next_max(2) == 0) | flag16) {
+            return Some(spawn_net_id(ctx, x, spawn_ty, 94)); // Corruptor
+        }
+        // `-11`/`-12`/6 all fold onto 6 Eater of Souls.
+        if rng.next_max(3) == 0 {
+            return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::EaterOfSouls));
+        }
+        if rng.next_max(3) == 0 {
+            return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::EaterOfSouls));
+        }
+        return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::EaterOfSouls));
+    }
 
     None
 }
@@ -7119,18 +7358,17 @@ fn spawn_martian_probe(x: i32, y: i32) -> Option<Npc> {
 }
 
 /// W4-c3 gaps 2+3 — the dungeon band (`Spawner.SpawnAnNPC`'s
-/// `else if (this.ZoneDungeon)` arm, `NPC.cs:2626-2793`). The wall-colour
+/// `else if (this.ZoneDungeon)` arm, `NPC.cs:2626-2802`). The wall-colour
 /// pick (`num40`), the pre-Skeletron Guardian, the bound Mechanic, the
-/// hardmode roster (the 289 Giant Cursed Skull included), the 71/70/72/34/32
-/// rolls and the 694 Water Bolt Mimic's book-find. The unported kinds
-/// (287 BoneLee, 293/291/292/290 the hardmode skeletons, 281-286 the
-/// ragged/necro/diabolist casters, 269-280 the armored bones, 693 the
-/// Librarian Skeleton, 294-296 the big angry bones, the -13/-14/31 angry
-/// bones) consume their rolls and spawn nothing — the port's
-/// consume-and-return-None shape (the Wyvern arm's precedent). The 70
-/// SpikeBall's `NearSpikeBall` uniqueness scan and the 72 BlazingWheel's
-/// `AnyNPCs` are unmodelled (the port's spawn path does not carry them);
-/// the rolls still draw. `RollLuck` runs as the plain `Next(n)` (the
+/// hardmode roster (287 BoneLee, 293/291/292 the commando/sniper/tactical
+/// skeletons, 290 Paladin, 289 Giant Cursed Skull, 281-286 the
+/// ragged/necro/diabolist casters, 269-280 the armored bones), the
+/// 71/70/72/34/32 rolls (70 SpikeBall gated on `!NearSpikeBall`), the
+/// 694 Water Bolt Mimic / 693 Librarian Skeleton book-find, the 294-296
+/// big angry bones and the -14/-13/31 (all 31 AngryBones) tail. Every arm
+/// spawns at `SpawnNPC(x * 16 + 8, y * 16, type)` — `spawn_caster` /
+/// `spawn_hover` anchor the Bottom at `y * 16` (`NPC.cs:81749`), the 693
+/// at the found book tile. `RollLuck` runs as the plain `Next(n)` (the
 /// spawner's documented luck fold).
 fn spawn_dungeon_band(ctx: &SpawnContext, rng: &mut UnifiedRandom, x: i32, y: i32) -> Option<Npc> {
     // `:2628-2642`: the wall-colour pick. The slab walls (94/96/98) set
@@ -7179,40 +7417,66 @@ fn spawn_dungeon_band(ctx: &SpawnContext, rng: &mut UnifiedRandom, x: i32, y: i3
         }
     }
     // `:2658-2719`: the hardmode roster (`hardDungeon = downedPlantBoss &&
-    // hardMode`, `:380`). Every kind here is unported except the 289 — the
-    // rolls draw in the C#'s order and the unported outcomes spawn nothing.
+    // hardMode`, `:380`). The rolls draw in the C#'s short-circuit order and
+    // every arm spawns its vanilla net-id kind at `(x * 16 + 8, y * 16)`.
     if ctx.flags.hard_dungeon {
         if rng.next_max(30) == 0 {
-            return None; // 287 BoneLee
+            return Npc::spawn_caster(ctx.world, x, y, NpcKind::BoneLee); // 287
         }
         if num40 == 0 && rng.next_max(15) == 0 {
-            return None; // 293 SkeletonCommando
+            return Npc::spawn_caster(ctx.world, x, y, NpcKind::SkeletonCommando); // 293
         }
         if num40 == 1 && rng.next_max(15) == 0 {
-            return None; // 291 SkeletonSniper
+            return Npc::spawn_caster(ctx.world, x, y, NpcKind::SkeletonSniper); // 291
         }
         if num40 == 2 && rng.next_max(15) == 0 {
-            return None; // 292 TacticalSkeleton
+            return Npc::spawn_caster(ctx.world, x, y, NpcKind::TacticalSkeleton); // 292
         }
         if num40 == 0 && !ctx.moon_npc_counts.contains(&290) && rng.next_max(35) == 0 {
             // 290 Paladin — the `!AnyNPCs(290)` term PRECEDES the roll in
-            // C# (`:2678`), so no draw fires while a Paladin is alive.
-            return None;
+            // C# (`:2668`), so no draw fires while a Paladin is alive.
+            return Npc::spawn_caster(ctx.world, x, y, NpcKind::Paladin);
         }
         // `:2683-2687`: the 289 Giant Cursed Skull — the slab/tile walls
         // (num40 1/2), the 1/30 roll. Plantera-gated via hard_dungeon.
-        // `NewNPC` anchors Bottom; the hover helper wants an AIR row, so
-        // pass the row above the found ground (the pre-fix port passed the
-        // ground row and the spawn was rejected by `spawn_hover`).
+        // `spawn_hover` anchors the Bottom at `y * 16` (the ground row),
+        // matching `NewNPC`'s `Bottom = (X, spawnTileY * 16)`.
         if (num40 == 1 || num40 == 2) && rng.next_max(30) == 0 {
-            return Npc::spawn_hover(ctx.world, x, y - 2, NpcKind::GiantCursedSkull);
+            return Npc::spawn_hover(ctx.world, x, y, NpcKind::GiantCursedSkull);
         }
+        // `:2688-2705`: the 281-286 casters — `num41 = 281` (+2 on
+        // num40 0, +4 on num40 2) `+ Next(2)`, spawned only when no NPC of
+        // that type is alive (`AnyNPCs(num41)`); the arm returns either way.
         if rng.next_max(20) == 0 {
-            let _ = rng.next_max(2); // the 281-286 caster pick
+            let mut num41 = 281;
+            if num40 == 0 {
+                num41 += 2;
+            }
+            if num40 == 2 {
+                num41 += 4;
+            }
+            num41 += rng.next_max(2);
+            if !ctx.moon_npc_counts.contains(&(num41 as u16)) {
+                if let Some((kind, _)) = crate::npc::kind_from_net_id(num41) {
+                    return Npc::spawn_caster(ctx.world, x, y, kind);
+                }
+            }
             return None;
         }
+        // `:2706-2719`: the 269-280 armored bones — `num42 = 269` (+4 on
+        // num40 0, +8 on num40 2) `+ Next(4)`.
         if rng.next_max(3) != 0 {
-            let _ = rng.next_max(4); // the 269-280 armored-bones pick
+            let mut num42 = 269;
+            if num40 == 0 {
+                num42 += 4;
+            }
+            if num40 == 2 {
+                num42 += 8;
+            }
+            let id = num42 + rng.next_max(4);
+            if let Some((kind, _)) = crate::npc::kind_from_net_id(id) {
+                return Npc::spawn_caster(ctx.world, x, y, kind);
+            }
             return None;
         }
     }
@@ -7220,30 +7484,36 @@ fn spawn_dungeon_band(ctx: &SpawnContext, rng: &mut UnifiedRandom, x: i32, y: i3
     if tr_core::loot::roll_luck(rng, ctx.luck, 35) == 0 {
         return Npc::spawn_caster(ctx.world, x, y, NpcKind::DungeonSlime);
     }
-    // `:2725-2729`: the 70 SpikeBall (num40 1, 1/3) — unported, the roll
-    // draws (the NearSpikeBall scan is unmodelled).
-    if num40 == 1 && rng.next_max(3) == 0 {
-        return None;
+    // `:2725-2729`: the 70 SpikeBall (num40 1, 1/3) — `!NearSpikeBall`
+    // (`NPC.cs:91157-91172`): a roll hit only spawns when no active
+    // aiStyle-20 SpikeBall's 20x20 `(ai[1], ai[2])` box intersects the
+    // 600x600 box around the spawn tile; otherwise the chain falls through
+    // to the 72/34/32/book-find arms (as in C#).
+    if num40 == 1
+        && rng.next_max(3) == 0
+        && !near_spike_ball(ctx.spike_ball_rects, x, y)
+    {
+        return Npc::spawn_caster(ctx.world, x, y, NpcKind::SpikeBall); // 70
     }
-    // `:2730-2734`: the 72 BlazingWheel (num40 2, 1/5). The hover helper
-    // wants an air row — pass the row above the found ground (the pre-fix
-    // port passed the solid row and never spawned).
+    // `:2730-2734`: the 72 BlazingWheel (num40 2, 1/5). `spawn_hover`
+    // anchors the Bottom at `y * 16` (the ground row) like `NewNPC`.
     if num40 == 2 && rng.next_max(5) == 0 {
-        return Npc::spawn_hover(ctx.world, x, y - 2, NpcKind::BlazingWheel);
+        return Npc::spawn_hover(ctx.world, x, y, NpcKind::BlazingWheel);
     }
-    // `:2735-2739`: the 34 Cursed Skull (num40 0, 1/7) — same air-row fix.
+    // `:2735-2739`: the 34 Cursed Skull (num40 0, 1/7) — same Bottom anchor.
     if num40 == 0 && rng.next_max(7) == 0 {
-        return Npc::spawn_hover(ctx.world, x, y - 2, NpcKind::CursedSkull);
+        return Npc::spawn_hover(ctx.world, x, y, NpcKind::CursedSkull);
     }
     // `:2740-2744`: the 32 Dark Caster (1/7).
     if rng.next_max(7) == 0 {
         return Npc::spawn_caster(ctx.world, x, y, NpcKind::DarkCaster);
     }
-    // `:2745-2763`: the book-find. The 1/8 roll spawns the 694 Water Bolt
+    // `:2745-2773`: the book-find. The 1/8 roll spawns the 694 Water Bolt
     // Mimic at the closest book (ai3 = 3, the closed book); the else 1/10
-    // roll spawns the 693 Librarian Skeleton (unported). The num43 roll
-    // (`:2764`) draws AFTER the book-find regardless.
+    // roll spawns the 693 Librarian Skeleton at that book. The num43 roll
+    // (`:2774`) draws AFTER the book-find regardless.
     let mut flag13 = false;
+    let mut flag13_spawn: Option<Npc> = None;
     if rng.next_max(8) == 0 {
         if let Some((bx, by)) = find_nearby_book(ctx, x, y) {
             let mut n = Npc::new(
@@ -7254,34 +7524,58 @@ fn spawn_dungeon_band(ctx: &SpawnContext, rng: &mut UnifiedRandom, x: i32, y: i3
                 0.0,
             );
             n.hp = n.max_hp;
-            n.ai[3] = 3.0; // the closed book (`:2751`'s ai3 arg)
-            // `:2764`: the unconditional `num43 = Next(5)` runs before the
-            // `if (flag13) return;` (`:2765-2767`), so the 694 hit must still
+            n.ai[3] = 3.0; // the closed book (`:2761`'s ai3 arg)
+            // `:2774`: the unconditional `num43 = Next(5)` runs before the
+            // `if (flag13) return;` (`:2775-2778`), so the 694 hit must still
             // consume it to keep the RNG stream in parity.
             let _ = rng.next_max(5);
             return Some(n);
         }
     } else if rng.next_max(10) == 0 {
-        if find_nearby_book(ctx, x, y).is_some() {
-            flag13 = true; // the 693 Librarian Skeleton (unported)
+        if let Some((bx, by)) = find_nearby_book(ctx, x, y) {
+            // `:2770`: `SpawnNPC(bookPosition.X * 16 + 8, bookPosition.Y * 16, 693)`.
+            flag13 = true;
+            flag13_spawn = Npc::spawn_caster(ctx.world, bx, by, NpcKind::LibrarianSkeleton);
         }
     }
     let num43 = rng.next_max(5);
     if flag13 {
-        return None;
+        return flag13_spawn;
     }
-    // `:2769-2780`: the 294/295/296 big angry bones (unported).
+    // `:2779-2790`: the 294/295/296 big angry bones (`switch (num43)`).
     if num43 < 3 {
-        return None;
+        let kind = match num43 {
+            0 => NpcKind::AngryBonesBig,
+            1 => NpcKind::AngryBonesBigMuscle,
+            _ => NpcKind::AngryBonesBigHelmet,
+        };
+        return Npc::spawn_caster(ctx.world, x, y, kind);
     }
-    // `:2781-2792`: the -14/-13/31 angry-bones tail (unported).
+    // `:2791-2802`: the -14/-13/31 angry-bones tail — `FromNetId(-14)` and
+    // `FromNetId(-13)` both resolve to 31 AngryBones (`NetIdMap`
+    // `NPCID.cs:10451-10459`), so every tail arm is the same kind.
     if rng.next_max(4) == 0 {
-        return None;
+        return Npc::spawn_caster(ctx.world, x, y, NpcKind::AngryBones);
     }
     if rng.next_max(5) == 0 {
-        return None;
+        return Npc::spawn_caster(ctx.world, x, y, NpcKind::AngryBones);
     }
-    None
+    Npc::spawn_caster(ctx.world, x, y, NpcKind::AngryBones)
+}
+
+/// `NPC.NearSpikeBall` (`NPC.cs:91157-91172`): an active aiStyle-20
+/// (SpikeBall) NPC whose `(int)ai[1], (int)ai[2]` 20x20 rect intersects the
+/// 600x600 box `(x * 16 - 300, y * 16 - 300)` around the spawn tile. The
+/// ctx carries the active anchors as `spike_ball_rects`.
+fn near_spike_ball(anchors: &[(f32, f32)], x: i32, y: i32) -> bool {
+    let left = x * 16 - 300;
+    let top = y * 16 - 300;
+    anchors.iter().any(|&(ax, ay)| {
+        let ax = ax as i32;
+        let ay = ay as i32;
+        // `Rectangle.Intersects`: strict on the far edge.
+        ax < left + 600 && ax + 20 > left && ay < top + 600 && ay + 20 > top
+    })
 }
 
 /// `NPC.AI_FindNearbyBook` (`NPC.cs:62308-62364`) with `closestBook: true,
@@ -7497,13 +7791,6 @@ fn spawn_desert_ground(_ctx: &SpawnContext, x: i32, y: i32, kind: NpcKind) -> Op
     );
     n.hp = n.max_hp;
     Some(n)
-}
-
-/// W4-f42 — the sandstorm arm's flyer spawn: the same Bottom placement (the
-/// C#'s `SpawnNPC` for the Vulture/FlyingAntlion uses the same call shape;
-/// the flyer's own AI lifts it on the first tick).
-fn spawn_desert_flyer(ctx: &SpawnContext, x: i32, y: i32, kind: NpcKind) -> Option<Npc> {
-    spawn_desert_ground(ctx, x, y, kind)
 }
 
 /// `NPCID.Shimmerfly` (`NPCID.cs:12031`) — the faeling the `36
@@ -7934,6 +8221,7 @@ mod tests {
             downed_boss1: false,
             sandstorm_happening: false,
             chum_rects: &[],
+            spike_ball_rects: &[],
         }
     }
 
@@ -9924,6 +10212,12 @@ mod tests {
                 let mut r = UnifiedRandom::new(*s as i32);
                 replay_chosen_tile_head(&c, 210, 295, &mut r);
                 let _style = r.next_max(7); // GetZombieSettings
+                // `NPC.cs:3636-3639` — the underground-gnome roll precedes the
+                // night ladder (a hit at y=295 in the surface band draws the
+                // roster `Next(3)` too).
+                if r.next_max(10) == 0 {
+                    let _ = r.next_max(3);
+                }
                 if r.next_max(6) == 0 {
                     return false; // eye roll hit
                 }
@@ -10120,8 +10414,15 @@ mod tests {
             saw_deep_leading,
             "the deep-cavern leading arms never spawned"
         );
-        // Remix underGround override: y=350 sits between rockLayer (320)
-        // and maxTilesY - 190 (510), so the shallow band (slime/worm) runs.
+        // Remix override (`NPC.cs:1243-1249`): y=350 sits above
+        // rockLayer - 20 (300) and not past maxTilesY - 190 (510), so the
+        // `Next(3)` draw runs; on a non-zero (2/3 of seeds) it sets
+        // `surfaceSpawn = true` and re-rolls `dayTime = Next(2) == 0`, which
+        // routes the candidate into the surface ladder (`:4175`), ahead of
+        // the shallow `underGround` band (`:4825`). Replay the chosen-tile
+        // head (including the remix Next(3)/Next(2) draws) per seed and
+        // assert both branches: the surface ladder yields surface kinds and
+        // the remaining `underGround` band stays Slime/GiantWormHead.
         let mut wr = ground_tall();
         wr.seeds.insert(tr_core::seeds::SeedFlags::REMIX);
         for x in 205..215 {
@@ -10131,18 +10432,47 @@ mod tests {
             }
         }
         let cr = ctx(&wr, 350.0 * 16.0, false);
-        let mut kinds = Vec::new();
+        let (mut surface_seeds, mut band_seeds) = (0usize, 0usize);
+        let mut surface_kinds: Vec<NpcKind> = Vec::new();
+        let mut band_kinds: Vec<NpcKind> = Vec::new();
         for seed in 1..1000u64 {
+            let mut reference = UnifiedRandom::new(seed as i32);
+            let _ = set_spawn_marble_granite_flags(&cr, 210, 350, &mut reference);
+            let _ = set_spawn_spider_flag(&cr, 210, 350, &mut reference);
+            let gy = find_ground_tile(cr.world, 210, 350);
+            let flags = set_spawn_flags_chosen_tile_tail(&cr, 210, 350, gy, &mut reference);
+            if flags.surface {
+                surface_seeds += 1;
+            } else {
+                band_seeds += 1;
+            }
             if let Some((kind, _)) = outcome_at(&cr, seed, 350 * 16) {
-                kinds.push(kind);
+                if flags.surface {
+                    surface_kinds.push(kind);
+                } else {
+                    band_kinds.push(kind);
+                    assert!(
+                        matches!(kind, NpcKind::Slime | NpcKind::GiantWormHead),
+                        "seed {seed}: the remix underGround band reached a deep kind: {kind:?}"
+                    );
+                }
             }
         }
-        assert!(!kinds.is_empty());
+        // The Next(3) non-zero arm is 2/3 of the seeds; the zero arm (and
+        // the misses) keep the shallow band.
         assert!(
-            kinds
+            surface_seeds > band_seeds && band_seeds > 0,
+            "remix surfaceSpawn split: {surface_seeds} surface vs {band_seeds} band"
+        );
+        assert!(
+            surface_kinds
                 .iter()
-                .all(|k| matches!(k, NpcKind::Slime | NpcKind::GiantWormHead)),
-            "the remix underGround band reached a deep kind: {kinds:?}"
+                .any(|k| !matches!(k, NpcKind::Slime | NpcKind::GiantWormHead)),
+            "the remix surfaceSpawn override never reached the surface ladder: {surface_kinds:?}"
+        );
+        assert!(
+            !band_kinds.is_empty(),
+            "the remix underGround band never spawned"
         );
     }
 
@@ -10238,6 +10568,7 @@ mod tests {
                 let mut r = UnifiedRandom::new(*s as i32);
                 replay_chosen_tile_head(&c, 210, 520, &mut r);
                 let _style = r.next_max(7);
+                let _gnome = r.next_max(10); // `:3636` — depth 520 is above the 33 band top
                 r.next_max(8) != 0 && r.next_max(40) != 0 && r.next_max(14) == 0
             })
             .expect("an imp seed");
@@ -10248,6 +10579,7 @@ mod tests {
         let mut want = UnifiedRandom::new(seed as i32);
         replay_chosen_tile_head(&c, 210, 520, &mut want);
         let _style = want.next_max(7);
+        let _gnome = want.next_max(10); // `:3636` CheckToSpawnUndergroundGnomes
         let _n8 = want.next_max(8);
         let _n40 = want.next_max(40);
         let _n14 = want.next_max(14);
@@ -10349,6 +10681,17 @@ mod tests {
             let mut probe = UnifiedRandom::new(seed as i32);
             replay_chosen_tile_head(&c, 210, 350, &mut probe);
             let _ = probe.next_max(7); // GetZombieSettings
+            // `NPC.cs:3636-3639` — the underground-gnome roll (depth 350 is
+            // above the 341 band top, so a hit draws nothing more);
+            // `:3787`/`:3798`/`:3809` — the deep-critter / Snail rows ahead
+            // of the deep-cavern ladder (a hit takes its own arm).
+            let _ = probe.next_max(10);
+            if probe.next_max(8) == 0 || probe.next_max(13) == 0 {
+                continue;
+            }
+            if probe.next_max(13) == 0 {
+                continue;
+            }
             // `NPC.cs:4932` beetles, `:4963` deep worm, `:4982` slime
             // (non-hard `Next(10)` + body `Next(3)`), `:4997` low-tile slime.
             if probe.next_max(60) == 0 {
@@ -10397,6 +10740,10 @@ mod tests {
             let mut want = UnifiedRandom::new(seed as i32);
             replay_chosen_tile_head(&c, 210, 350, &mut want);
             let _ = want.next_max(7);
+            let _ = want.next_max(10); // the underground-gnome roll (`:3636`)
+            let _ = want.next_max(8); // deep critter (`:3787`)
+            let _ = want.next_max(13); // deep critter (`:3798`)
+            let _ = want.next_max(13); // Snail (`:3809`)
             let _ = want.next_max(60);
             let _ = want.next_max(100);
             if want.next_max(10) == 0 {
@@ -10471,6 +10818,7 @@ mod tests {
             downed_boss1: false,
             sandstorm_happening: false,
             chum_rects: &[],
+            spike_ball_rects: &[],
         }
     }
 
@@ -10527,7 +10875,7 @@ mod tests {
     fn s1_e_7a_invis_and_battle_flags_feed_the_spawn_modifiers() {
         // S1-E-7 wave A: the Invisibility (10) / Battle (13) buff arms
         // (`Player.cs:9991`/`:10003`) set `player.invis`/`enemySpawns`, which
-        // `NPC.GetSpawnRate` reads (`NPC.cs:702-740`): invis ×1.2 rate / ×0.8
+        // `NPC.GetSpawnRate` reads (`NPC.cs:703-740`): invis ×1.2 rate / ×0.8
         // cap, battle ×0.5 rate / ×2 cap. Day surface base: 360 / 5.
         let w = ground_tall();
         let mut c = ctx_at(&w, true);
@@ -10546,8 +10894,8 @@ mod tests {
     fn w4_d105_the_sunflower_flag_feeds_the_spawn_modifiers() {
         // W4-d105 doc-sweep: the Sunflower (146) buff's `player.sunflower`
         // flag (`Player.cs:11003`, set by the wave-C slot chain) feeds
-        // `NPC.GetSpawnRate` (`NPC.cs:712-716`): rate ×1.2, cap ×0.8 — the
-        // same shape as invis, applied AFTER it (`:702` then `:712`).
+        // `NPC.GetSpawnRate` (`NPC.cs:713-717`): rate ×1.2, cap ×0.8 — the
+        // same shape as invis, applied AFTER it (`:703` then `:713`).
         // Day surface base: 360 / 5 → 432 / 4.
         let w = ground_tall();
         let mut c = ctx_at(&w, true);
@@ -10563,14 +10911,14 @@ mod tests {
         let r = get_spawn_rate(&c, &mut UnifiedRandom::new(1));
         assert_eq!(r.spawn_rate, (432.0 * 1.2) as i32);
         assert_eq!(r.max_spawns, (4.0 * 0.8) as i32);
-        // `anglerSetSpawnReduction` (`NPC.cs:717-721`) is a real flag:
+        // `anglerSetSpawnReduction` (`NPC.cs:718-722`) is a real flag:
         // `ArmorSetBonuses.Angler` sets it (`ArmorSetBonuses.cs:151`) and
         // `ResetEffects` clears it (`Player.cs:18830`). The arm is live:
         // rate ×1.3, cap ×0.7.
         let mut c = ctx_at(&w, true);
         c.flags.angler_set = true;
         let r = get_spawn_rate(&c, &mut UnifiedRandom::new(1));
-        // `NPC.cs:717-721` casts the FLOAT: `(int)((float)spawnRate * 1.3f)`,
+        // `NPC.cs:718-722` casts the FLOAT: `(int)((float)spawnRate * 1.3f)`,
         // i.e. `f32` 360 * 1.3f = 467.99997 → 467 (a `f64` 1.3 would give 468).
         assert_eq!(r.spawn_rate, (360.0f32 * 1.3f32) as i32);
         assert_eq!(r.max_spawns, (5.0f32 * 0.7f32) as i32);
@@ -10627,7 +10975,7 @@ mod tests {
     }
 
     /// I5-7 - `SpawnAnNPC`'s terminal `SpawnNPC` -> `NewNPC`
-    /// (`NPC.cs:1282`, `:5255`, `:80772`): every natural spawn leaves the
+    /// (`NPC.cs:1284`, `:5253`, `:81751`): every natural spawn leaves the
     /// `(int)(activeTime * 1.25)` = 937 window, so `CheckActive`'s inactivity
     /// window runs. The old `Npc::new` `-1` default let wild NPCs live
     /// forever.
@@ -10651,7 +10999,7 @@ mod tests {
         assert!(spawned > 0, "no spawn in 4000 night attempts");
     }
 
-    /// I7-6 - `NPC.CheckNotSpawningOnScreen` (`NPC.cs:5444`) spends
+    /// I7-6 - `NPC.CheckNotSpawningOnScreen` (`NPC.cs:5451`) spends
     /// `safeRangeX`/`safeRangeY` (62/39) RAW as pixel paddings. The port
     /// multiplied them by 16, inflating the screen rect from 2044x1278 to
     /// 3904x2448 px.
@@ -10679,7 +11027,7 @@ mod tests {
     }
 
     /// W4-g84: the `SpawnOnPlayer` generic ground scan
-    /// (`NPC.cs:80565-80632`) — the bulb's Plantera summon rides it. On the
+    /// (`NPC.cs:81451-81612`) — the bulb's Plantera summon rides it. On the
     /// open `ground_tall` floor the scan finds a ground tile inside the
     /// spawn area, deterministically per seed; the chosen cell is solid
     /// with the 2×3 clear rect above it (the non-final attempts' gates).
@@ -10743,9 +11091,9 @@ mod tests {
         assert_eq!(spawn_on_player_tile(&cl, &mut rng_82, 82), None);
     }
 
-    /// I7-7 — `SpawnOnPlayer`'s budget arm (`NPC.cs:80568-80574`): the
+    /// I7-7 — `SpawnOnPlayer`'s budget arm (`NPC.cs:81545-81551`): the
     /// wraith (82) and Ghost (316) scans narrow to 200×30; every other kind
-    /// keeps 500×50. WRITTEN, NOT RUN.
+    /// keeps 500×50.
     #[test]
     fn i7_7_spawn_on_player_scan_budget_matches_the_csharp_arm() {
         assert_eq!(spawn_on_player_attempts(82), (200, 30));
@@ -10774,13 +11122,12 @@ mod tests {
     }
 
     /// I7-13 — the C# holds `flag`/`num10`/`num11` ACROSS the `m` loop
-    /// (`NPC.cs:80565-80567`, `:80619-80628`): an on-screen candidate found
+    /// (`NPC.cs:81542-81544`, `:81596-81605`): an on-screen candidate found
     /// in an early attempt is not discarded, and the final `flag2` attempt
     /// accepts it even when that attempt's own scan finds nothing. The
     /// world below has ground ONLY in the 3-column ring that is outside the
     /// safe area but still on screen (x 136/137/263 at y 300), so every
-    /// non-final find is rejected on-screen yet must survive. WRITTEN, NOT
-    /// RUN.
+    /// non-final find is rejected on-screen yet must survive.
     #[test]
     fn i7_13_the_stale_candidate_survives_into_the_final_attempt() {
         let mut w = World::new("t".into(), 400, 700);
@@ -10810,9 +11157,9 @@ mod tests {
     }
 
     /// W4-g84 + l8-assets LOC-3: `stamp_boss_spawn` — the `NewNPC` 937 window
-    /// × the `SpawnBoss` ×20 (`NPC.cs:80772`/`:80686`) and the
+    /// × the `SpawnBoss` ×20 (`NPC.cs:81751`/`:81665`) and the
     /// `Announcement.HasAwoken` broadcast in `ChatColors.BossOrEvent`
-    /// (`:80702-80704`), with the C# 125 → `misc[48]` and silent list.
+    /// (`:81679-81682`), with the C# 125 → `misc[48]` and silent list.
     #[test]
     fn w4_g84_stamp_boss_spawn_window_and_broadcast() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -10829,7 +11176,7 @@ mod tests {
         assert_eq!(chat.messages[0].text, want);
         assert_eq!(chat.messages[0].color, crate::chat::COLOR_BOSS_OR_EVENT);
         // The `NewNPC` type-50 arm announces King Slime once, even though
-        // the `SpawnBoss` switch below lists 50 as silent (`:80705`).
+        // the `SpawnBoss` switch below lists 50 as silent (`:81684`).
         let mut king = Npc::new(NpcKind::KingSlime, 0.0, 0.0, 1, 0.0);
         let mut king_chat = crate::chat::ChatMonitor::default();
         stamp_boss_spawn(&mut king, &mut king_chat, NpcKind::KingSlime.net_id());
@@ -10843,8 +11190,8 @@ mod tests {
     /// l8-assets LOC-3 — the `SpawnBoss` switch is the C# one: Retinazer 125
     /// is `Lang.misc[48]`, the seven silent types broadcast nothing, and the
     /// rest use `Announcement.HasAwoken` in `ChatColors.BossOrEvent`
-    /// (`NPC.cs:80697-80713`). King Slime is type 50, so THIS switch is
-    /// silent; its line comes from the `NewNPC` type-50 arm (`:80787-80790`).
+    /// (`NPC.cs:81676-81692`). King Slime is type 50, so THIS switch is
+    /// silent; its line comes from the `NewNPC` type-50 arm (`:81766-81769`).
     #[test]
     fn loc_3_the_has_awoken_switch_matches_the_csharp() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -10910,7 +11257,7 @@ mod tests {
 
     #[test]
     fn the_named_stream_is_deterministic_per_seed() {
-        // `Main.SwapRandom("SpawnNPC")` (`Main.cs:17886`): the same stream
+        // `Main.SwapRandom("SpawnNPC")` (`Main.cs:18167`): the same stream
         // state must produce the same spawn/no-spawn decisions, tick for
         // tick. A moon-event night (spawnRate 20) with a clear area makes the
         // rolls actually land, so the sequences carry spawns.
@@ -10959,6 +11306,7 @@ mod tests {
                     downed_boss1: false,
                     sandstorm_happening: false,
                     chum_rects: &[],
+                    spike_ball_rects: &[],
                 };
                 let (spawned, _) = spawn_npc_call(Some(ctx), &mut rng, false);
                 decisions.push(spawned.map(|n| (n.kind as u8, n.x.to_bits())));
@@ -11387,6 +11735,7 @@ mod tests {
             downed_boss1: false,
             sandstorm_happening: false,
             chum_rects: &[],
+            spike_ball_rects: &[],
         }
     }
 
@@ -11416,7 +11765,7 @@ mod tests {
         }
         let n = found.expect("the probe roll lands within 400 seeds");
         assert_eq!(n.kind, NpcKind::MartianProbe);
-        // `NewNPC` assigns `Bottom = (X, Y)` (`NPC.cs:80770`), so the 42x72
+        // `NewNPC` assigns `Bottom = (X, Y)` (`NPC.cs:81749`), so the 42x72
         // probe's top-left is `(x*16 + 8 - 21, y*16 - 72)` (c1160 F1).
         assert_eq!((n.x, n.y), (2.0 * TILE_PX + 8.0 - 21.0, 5.0 * 16.0 - 72.0));
         assert_eq!(n.facing, 0, "TargetClosest resolves on the first tick");
@@ -11738,6 +12087,12 @@ mod tests {
         c
     }
 
+    /// The pick at spawn tile (32, 100) of the 64x800 `ground()` fixture: its
+    /// SolidTiles box `12..52 x 60..90` is in bounds and empty there.
+    fn inv_pick(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Option<NpcKind> {
+        invasion_spawn_pick(ctx, rng, 32, 100)
+    }
+
     #[test]
     fn the_goblin_table_picks_the_army() {
         // `invasionType == 1` (`NPC.cs:1429-1440`): the hardmode Summoner
@@ -11748,7 +12103,7 @@ mod tests {
         let c = inv_pick_ctx(&w, 1, false);
         let mut rng = UnifiedRandom::new(7);
         for _ in 0..60 {
-            let kind = invasion_spawn_pick(&c, &mut rng).expect("type 1 picks");
+            let kind = inv_pick(&c, &mut rng).expect("type 1 picks");
             assert!(matches!(
                 kind,
                 NpcKind::GoblinSorcerer
@@ -11764,7 +12119,7 @@ mod tests {
         let mut saw_summoner = false;
         for _ in 0..400 {
             if matches!(
-                invasion_spawn_pick(&c, &mut rng),
+                inv_pick(&c, &mut rng),
                 Some(NpcKind::GoblinSummoner)
             ) {
                 saw_summoner = true;
@@ -11777,7 +12132,7 @@ mod tests {
         for _ in 0..200 {
             assert!(
                 !matches!(
-                    invasion_spawn_pick(&c, &mut rng),
+                    inv_pick(&c, &mut rng),
                     Some(NpcKind::GoblinSummoner)
                 ),
                 "the alive summoner blocks the roll"
@@ -11797,7 +12152,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(9);
         let (mut gangsta, mut stabby, mut balla) = (false, false, false);
         for _ in 0..120 {
-            let kind = invasion_spawn_pick(&c, &mut rng).expect("type 2 picks");
+            let kind = inv_pick(&c, &mut rng).expect("type 2 picks");
             assert!(matches!(
                 kind,
                 NpcKind::SnowmanGangsta | NpcKind::SnowBalla | NpcKind::MysterySnowman
@@ -11812,7 +12167,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(9);
         for _ in 0..40 {
             assert!(matches!(
-                invasion_spawn_pick(&c, &mut rng).expect("type 1 picks"),
+                inv_pick(&c, &mut rng).expect("type 1 picks"),
                 NpcKind::GoblinSorcerer
                     | NpcKind::GoblinThief
                     | NpcKind::GoblinPeon
@@ -11826,20 +12181,20 @@ mod tests {
     fn the_pirate_spawn_table_picks_the_crew() {
         // `invasionType == 3` (`NPC.cs:1460-1484`): the Captain 1/30 while
         // none alive (216), then the net-215 arm (the port's Corsair kind),
-        // the Parrot 252 (unported — the Corsair deviation), the net-214
-        // arm (the Archer kind), the net-213 arm (the CaptainsMate kind),
-        // else the Deckhand (212).
+        // the Parrot 252 (1/9), the net-214 arm (the Archer kind), the
+        // net-213 arm (the CaptainsMate kind), else the Deckhand (212).
         let w = ground();
         let mut c = inv_pick_ctx(&w, 3, false);
         let mut rng = UnifiedRandom::new(11);
         for _ in 0..200 {
             assert!(matches!(
-                invasion_spawn_pick(&c, &mut rng).expect("type 3 picks"),
+                inv_pick(&c, &mut rng).expect("type 3 picks"),
                 NpcKind::PirateDeckhand
                     | NpcKind::PirateCaptainsMate
                     | NpcKind::PirateArcher
                     | NpcKind::PirateCorsair
                     | NpcKind::PirateCaptain
+                    | NpcKind::Parrot
             ));
         }
         // The Captain roll fires within the 1/30 odds...
@@ -11847,7 +12202,7 @@ mod tests {
         let mut saw_captain = false;
         for _ in 0..1200 {
             if matches!(
-                invasion_spawn_pick(&c, &mut rng),
+                inv_pick(&c, &mut rng),
                 Some(NpcKind::PirateCaptain)
             ) {
                 saw_captain = true;
@@ -11862,7 +12217,7 @@ mod tests {
         for _ in 0..1200 {
             assert!(
                 !matches!(
-                    invasion_spawn_pick(&c, &mut rng),
+                    inv_pick(&c, &mut rng),
                     Some(NpcKind::PirateCaptain)
                 ),
                 "the alive Captain blocks the 1/30 arm"
@@ -11873,9 +12228,10 @@ mod tests {
     #[test]
     fn the_type3_table_spawns_the_dutchman_in_the_half_window() {
         // `NPC.cs:1460-1468`: the half-points window draws `Next(20)` and
-        // spawns the ship on the hit (the SolidTiles scan stays the pick's
-        // documented deviation); outside the window the pirate crew table
-        // runs and the ship never comes.
+        // spawns the ship on the hit while the `SolidTiles(spawnTileX - 20 ..
+        // +20, spawnTileY - 40 .. -10)` box is clear (`NPC.cs:1472`);
+        // outside the window the pirate crew table runs and the ship never
+        // comes.
         let w = ground();
         let mut c = inv_pick_ctx(&w, 3, false);
         c.invasion_size_start = 100;
@@ -11883,7 +12239,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(21);
         let mut saw_dutchman = false;
         for _ in 0..600 {
-            match invasion_spawn_pick(&c, &mut rng) {
+            match inv_pick(&c, &mut rng) {
                 Some(NpcKind::FlyingDutchman) => saw_dutchman = true,
                 Some(kind) => assert!(
                     matches!(
@@ -11893,6 +12249,7 @@ mod tests {
                             | NpcKind::PirateCorsair
                             | NpcKind::PirateCaptainsMate
                             | NpcKind::PirateDeckhand
+                            | NpcKind::Parrot
                     ),
                     "the window's misses run the crew table"
                 ),
@@ -11907,11 +12264,54 @@ mod tests {
         let mut rng = UnifiedRandom::new(21);
         for _ in 0..600 {
             assert_ne!(
-                invasion_spawn_pick(&c, &mut rng),
+                inv_pick(&c, &mut rng),
                 Some(NpcKind::FlyingDutchman),
                 "outside the window the ship never spawns"
             );
         }
+        // The SolidTiles gate (`NPC.cs:1472`): a solid non-top tile inside
+        // the 41x31 box (here one row of dirt at spawn_ty - 10) rejects the
+        // ship — the Next(20) hit still burns and the crew ladder runs on the
+        // exact same stream as the AnyNPCs(491) gate's miss.
+        let mut ws = ground();
+        for tx in 12..=52 {
+            let i = ws.index(tx, 90);
+            ws.tiles[i].kind = 0; // Dirt
+            ws.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let mut cr = inv_pick_ctx(&ws, 3, false);
+        cr.invasion_size_start = 100;
+        cr.invasion_size = 49;
+        let mut rng = UnifiedRandom::new(21);
+        for _ in 0..600 {
+            assert_ne!(
+                inv_pick(&cr, &mut rng),
+                Some(NpcKind::FlyingDutchman),
+                "solid tiles above the column reject the ship"
+            );
+        }
+        // A solid-top platform (19) is NOT a solid tile for the scan.
+        let mut wp = ground();
+        for tx in 12..=52 {
+            let i = wp.index(tx, 90);
+            wp.tiles[i].kind = 19; // Wood platform (tileSolidTop)
+            wp.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let mut cp = inv_pick_ctx(&wp, 3, false);
+        cp.invasion_size_start = 100;
+        cp.invasion_size = 49;
+        let mut rng = UnifiedRandom::new(21);
+        let mut saw_platform_ship = false;
+        for _ in 0..600 {
+            if inv_pick(&cp, &mut rng) == Some(NpcKind::FlyingDutchman) {
+                saw_platform_ship = true;
+                break;
+            }
+        }
+        assert!(
+            saw_platform_ship,
+            "a solid-top platform does not block the ship"
+        );
     }
 
     #[test]
@@ -11944,7 +12344,7 @@ mod tests {
         } else if want.next_max(11) == 0 {
             NpcKind::PirateCorsair
         } else if want.next_max(9) == 0 {
-            NpcKind::PirateCorsair
+            NpcKind::Parrot
         } else if want.next_max(7) == 0 {
             NpcKind::PirateArcher
         } else if want.next_max(3) == 0 {
@@ -11953,12 +12353,12 @@ mod tests {
             NpcKind::PirateDeckhand
         };
         let mut rng = UnifiedRandom::new(seed);
-        assert_eq!(invasion_spawn_pick(&c_alive, &mut rng), Some(want_kind));
+        assert_eq!(inv_pick(&c_alive, &mut rng), Some(want_kind));
         assert_eq!(rng, want, "the crew stream continues after the Next(20)");
         // Control: with no Dutchman alive the same seed takes the ship.
         let mut rng = UnifiedRandom::new(seed);
         assert_eq!(
-            invasion_spawn_pick(&c, &mut rng),
+            inv_pick(&c, &mut rng),
             Some(NpcKind::FlyingDutchman)
         );
     }
@@ -11978,7 +12378,7 @@ mod tests {
         let mut seen_drone = false;
         let mut seen_walker = false;
         for _ in 0..600 {
-            let kind = invasion_spawn_pick(&c, &mut rng).expect("type 4 picks");
+            let kind = inv_pick(&c, &mut rng).expect("type 4 picks");
             assert!(
                 matches!(
                     kind,
@@ -12007,7 +12407,7 @@ mod tests {
         let mut seen_scrambler = false;
         let mut seen_rider = false;
         for _ in 0..1200 {
-            match invasion_spawn_pick(&c, &mut rng) {
+            match inv_pick(&c, &mut rng) {
                 Some(NpcKind::RayGunner) => seen_ray = true,
                 Some(NpcKind::BrainScrambler) => seen_scrambler = true,
                 Some(NpcKind::ScutlixRider) => seen_rider = true,
@@ -12024,7 +12424,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(5);
         for _ in 0..200 {
             assert!(matches!(
-                invasion_spawn_pick(&c, &mut rng).expect("type 4 picks"),
+                inv_pick(&c, &mut rng).expect("type 4 picks"),
                 NpcKind::GrayGrunt
                     | NpcKind::GigaZapper
                     | NpcKind::MartianOfficer

@@ -62,7 +62,7 @@ fn retag_world_range_to_fx(
     }));
 }
 
-/// `Main.UpdateMenu`'s fast menu clock (`Main.cs:19963-19993`, the
+/// `Main.UpdateMenu`'s fast menu clock (`Main.cs:20243-20273`, the
 /// `netMode == 0 && gameMenu` arm): one drawn menu frame advances the title
 /// world's clock by `33.88235294117647` (day) / `30.857142857142858` (night)
 /// instead of the normal 1-per-tick rate, wrapping at 54000/32400 and
@@ -70,8 +70,8 @@ fn retag_world_range_to_fx(
 pub(super) const MENU_DAY_RATE: f64 = 33.88235294117647;
 const MENU_NIGHT_RATE: f64 = 30.857142857142858;
 
-/// The two `Main.menuBGChangedDay/Night` statics (`Main.cs:1865-1867`) plus the
-/// one-shot boot clock seed (`Main.cs:66823-66824`: `dayTime = true`,
+/// The two `Main.menuBGChangedDay/Night` statics (`Main.cs:1973-1975`) plus the
+/// one-shot boot clock seed (`Main.cs:1276`/`:1278`: `dayTime = true`,
 /// `time = 13500`). The C# keeps these process-global; the port keeps them in
 /// a thread-local because the live menu background outlives the parked legacy
 /// `Menu` while a 888 screen is up.
@@ -79,12 +79,12 @@ struct MenuCycle {
     started: bool,
     changed_day: bool,
     changed_night: bool,
-    /// `Main.lockMenuBGChange` (`Main.cs:1861`): set while a world is
+    /// `Main.lockMenuBGChange` (`Main.cs:1977`): set while a world is
     /// generating/loading, cleared on the title screen (`menuMode == 0`).
     /// The port generates on a worker job (`App.world_gen_job`), so the flag
     /// has a real producer here.
     locked: bool,
-    /// `Main.seedMoonGoal` (`Main.cs:2239`, init 16200 at `:67243`): the
+    /// `Main.seedMoonGoal` (`Main.cs:2421`, init 16200): the
     /// don't-starve drunk menu clock's target tick.
     seed_moon_goal: i32,
     /// `WorldGen.isGeneratingOrLoadingWorld` / `Main.menuMode == 0` as sampled
@@ -100,7 +100,7 @@ impl Default for MenuCycle {
             changed_day: false,
             changed_night: false,
             locked: false,
-            // `Main.cs:67243`: `Main.seedMoonGoal = 16200;`
+            // `Main.cs:2421`: `private static int seedMoonGoal = 16200;`
             seed_moon_goal: 16200,
             generating: false,
             root_menu: false,
@@ -112,7 +112,7 @@ thread_local! {
     static MENU_CYCLE: std::cell::RefCell<MenuCycle> =
         std::cell::RefCell::new(MenuCycle::default());
     /// `Main.UpdateMenu` runs from `Main.Update` at the fixed 60 Hz cadence,
-    /// not per drawn frame (`Main.cs:17168`). The fast clock and the
+    /// not per drawn frame (`Main.cs:17443`). The fast clock and the
     /// remix-drunk `-20` camera crawl ride this accumulator so a 120/144 Hz
     /// display does not run them 2-2.4x fast. (`Main.DrawMenu`'s `+4`
     /// `MenuXMovement` is per DRAWN frame — `Main.cs:49577`/`:49586` — and
@@ -162,10 +162,10 @@ fn apply_menu_background_styles(
     }
 }
 
-/// `Main.UpdateMenu`'s menu arm (`Main.cs:19873-19993`): the pre-advance
+/// `Main.UpdateMenu`'s menu arm (`Main.cs:20153-20273`): the pre-advance
 /// `menuBGChangedDay/Night` rerolls, then the fast clock tick. The rerolls read
-/// the time BEFORE the tick (the C# order: the background block at `:19873`
-/// precedes `Main.time +=` at `:19963`). Returns `true` when a reroll ran, so
+/// the time BEFORE the tick (the C# order: the background block at `:20153`
+/// precedes `Main.time +=` at `:20243`). Returns `true` when a reroll ran, so
 /// the caller can re-seed the live far-hill ids from the new styles
 /// (`Main.treeMntBGSet*`, a13-draw-01-1).
 fn menu_clock_tick(
@@ -176,14 +176,14 @@ fn menu_clock_tick(
     let mut rerolled = false;
     if !cycle.started {
         cycle.started = true;
-        // `Main.cs:66823-66824`: the process starts on a day at 13500 ticks.
+        // `Main.cs:1276`/`:1278`: the process starts on a day at 13500 ticks.
         // The port's sentinel world is built by `World::new` (time 0), so this
         // is the menu's first-frame equivalent of the C# initializer.
         if world.time == 0.0 && world.day_time {
             world.time = 13500.0;
         }
     }
-    // `Main.cs:19875-19882`: `lockMenuBGChange` is armed while a world
+    // `Main.cs:20155-20162`: `lockMenuBGChange` is armed while a world
     // generates/loads and cleared only on the title screen (`menuMode == 0`).
     if cycle.generating {
         cycle.locked = true;
@@ -191,7 +191,7 @@ fn menu_clock_tick(
         cycle.locked = false;
     }
     if !cycle.locked {
-        // `Main.cs:19894-19902`: the day-side reroll keeps the live corrupt
+        // `Main.cs:20169-20183`: the day-side reroll keeps the live corrupt
         // style and retries twice when the rolled forest set's first tree id
         // is 173.
         if world.day_time {
@@ -209,7 +209,7 @@ fn menu_clock_tick(
             world.set_surface_bg_style(1, corrupt_style);
             rerolled = true;
         }
-        // `Main.cs:19904-19915`: the night-side reroll picks the new moon type,
+        // `Main.cs:20184-20195`: the night-side reroll picks the new moon type,
         // rerolls everything and restores the night's first forest set.
         if !world.day_time {
             cycle.changed_night = false;
@@ -223,12 +223,12 @@ fn menu_clock_tick(
             rerolled = true;
         }
     } else {
-        // `Main.cs:19917-19921`: while the rerolls are locked both edge flags
+        // `Main.cs:20197-20201`: while the rerolls are locked both edge flags
         // are forced true, so the first unlocked frame does not reroll.
         cycle.changed_day = true;
         cycle.changed_night = true;
     }
-    // `Main.cs:19927-19962`: the drunk world replaces the fast clock with a
+    // `Main.cs:20207-20241`: the drunk world replaces the fast clock with a
     // slow backwards crawl (`time -= 1000` by day, `-= 6` by night; the
     // don't-starve variant chases `seedMoonGoal` by ±200).
     if world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK)
@@ -257,19 +257,24 @@ fn menu_clock_tick(
             world.day_time = false;
         }
     } else if world.day_time {
-        // `Main.cs:19963-19969`: the fast day/night tick (one fixed update).
+        // `Main.cs:20243-20250`: the fast day/night tick (one fixed update).
         world.time += MENU_DAY_RATE;
     } else {
         world.time += MENU_NIGHT_RATE;
     }
-    // `Main.cs:19971-19993`: the wraps. `Main.starGame`'s night-hold arm is
-    // unreachable in 1.4.5.8 — the field is only ever written `false`
-    // (`UIWorldGenDebug.cs:1224`/`:1435`), never true.
+    // `Main.cs:20251-20273`: the wraps. The night→day wrap re-holds night when
+    // `Main.starGame` is active (`:20258-20261`): `WorldGen.Reset` sets
+    // `Main.starGame = true` for the Everything seed (`WorldGen.cs:11238-11241`,
+    // the port's `SeedFlags::ZENITH`, the same mapping `world_sim/weather.rs`
+    // uses for `Star.Fall`). The day→night wrap (`:20269-20273`) has no such arm.
     if !world.day_time {
         if world.time > 32400.0 {
             world.blood_moon = false;
             world.time = 0.0;
             world.day_time = true;
+            if world.seeds.contains(tr_core::seeds::SeedFlags::ZENITH) {
+                world.day_time = false;
+            }
             world.moon_phase = (world.moon_phase + 1) % 8;
         }
     } else if world.time > 54000.0 {
@@ -279,8 +284,8 @@ fn menu_clock_tick(
     rerolled
 }
 
-/// `Main.DrawMenu`'s anchor (`Main.cs:48230-48248`) + `PostDrawMenu`
-/// (`:52273-52278`): the menu renders the surface at the BOTTOM of the
+/// `Main.DrawMenu`'s anchor (`Main.cs:49576-49594`) + `PostDrawMenu`
+/// (`:53675-53681`): the menu renders the surface at the BOTTOM of the
 /// backbuffer (`screenPosition.Y = worldSurface*16 - screenHeight`, so the
 /// view centre is `worldSurface*16 - screenHeight/2`), and `MenuXMovement = 4`
 /// scrolls X once per DRAWN FRAME (`Main.cs:49577/49586`, called from
@@ -299,7 +304,7 @@ impl App {
     /// The menu/888 loop's `Main.UpdateMenu` + `Main.DrawMenu` head: the fast
     /// title clock, the dawn/dusk background rerolls and the surface-bottom
     /// camera anchor. `Main.UpdateMenu` runs from the fixed `Main.Update`
-    /// (`Main.cs:17168`), so the clock work is driven by the shared 60 Hz
+    /// (`Main.cs:17443`), so the clock work is driven by the shared 60 Hz
     /// accumulator; the `MenuXMovement = 4` camera scroll is a per-drawn-frame
     /// step (`Main.cs:49577-49586`, audit #186 B4).
     fn menu_background_update(&mut self, screen: Vec2, dt: f32) {
@@ -685,6 +690,7 @@ fn draw_remote_player_health_bars(
     camera: Vec2,
     zoom: f32,
     screen: Vec2,
+    reversed_gravity: bool,
 ) {
     let settings = crate::ui::bars::HEALTH_BAR_DRAW_SETTINGS;
     if settings == 0 {
@@ -718,7 +724,15 @@ fn draw_remote_player_health_bars(
             a.clamp(0.0, 1.0),
         ];
         let sx = (wx - camera.x) * zoom + screen.x * 0.5 - 18.0 * zoom;
-        let sy = (wy - camera.y) * zoom + screen.y * 0.5;
+        let sy_raw = (wy - camera.y) * zoom + screen.y * 0.5;
+        // `Main.DrawHealthBar` (`Main.cs:22342-22346`): with the local
+        // player's `gravDir == -1` (and `noFlip` false at the remote call
+        // sites) the bar Y mirrors about the screen mid-height.
+        let sy = if reversed_gravity {
+            screen.y - sy_raw
+        } else {
+            sy_raw
+        };
         for (is_hb1, src_x, dst_x, width) in crate::combat_text::bar_slices(bar_w) {
             let sheet = if is_hb1 { hb1 } else { hb2 };
             let uv = lookups.health_bar_uv(
@@ -748,12 +762,16 @@ fn minimap_icon_frame(
     map_scale: f32,
     origin_raw: [f32; 2],
 ) -> ([f32; 2], [f32; 2], f32, [f32; 4]) {
-    let win = 240.0 / minimap_scale.clamp(0.2, 3.0);
+    // `Main.cs:57031-57038`: `mapMinimapScale` is clamped to `0.2..=3` first
+    // and the clamped `num5` feeds the window, the sub-tile offset and the
+    // returned scale alike.
+    let s = minimap_scale.clamp(0.2, 3.0);
+    let win = 240.0 / s;
     let left = view_center[0].floor() - win * 0.5;
     let top = view_center[1].floor() - win * 0.5;
     let sub = [
-        -(view_center[0] - view_center[0].floor()) * minimap_scale,
-        -(view_center[1] - view_center[1].floor()) * minimap_scale,
+        -(view_center[0] - view_center[0].floor()) * s,
+        -(view_center[1] - view_center[1].floor()) * s,
     ];
     (
         [left, top],
@@ -761,7 +779,7 @@ fn minimap_icon_frame(
             (origin_raw[0] + sub[0]) * map_scale,
             (origin_raw[1] + sub[1]) * map_scale,
         ],
-        minimap_scale * map_scale,
+        s * map_scale,
         crate::ui::minimap::scale_rect(
             [origin_raw[0], origin_raw[1], 240.0, 240.0],
             map_scale,
@@ -950,11 +968,12 @@ impl App {
             // the live Player inside the renderer; the port steps the
             // live field here, before the render clone below, so the
             // clone, the G6 key and the ghost draw all read the stepped
-            // value. Dead players render nothing here (the hardcore ghost
-            // is the W4-c46 sheet below), so their counter holds — the sim
-            // tick and the respawn never touch it (writer census: the
+            // value. Dead non-ghost players still step the counter every draw
+            // frame (`LegacyPlayerRenderer.cs:437-452` has no dead guard; only
+            // the ghost branch at `:274-283` skips it), so only `ghost` holds —
+            // the sim tick and the respawn never touch it (writer census: the
             // renderer is the field's ONLY writer).
-            if let Some(p) = self.player.as_mut().filter(|p| !p.dead) {
+            if let Some(p) = self.player.as_mut().filter(|p| !p.ghost) {
                 p.step_shadow_dodge_draw_counter();
             }
             let render_player = self.player.as_ref().filter(|p| !p.dead).map(|p| {
@@ -993,7 +1012,15 @@ impl App {
                 }
                 k
             });
-            let npc_key = npc::render_key(&self.npcs);
+            // `NPC.GetNPCColorTintedByBuffs`'s Hunter-potion floor
+            // (`NPC.cs:92370-92399`) keys on the perspective player's
+            // `detectCreature` (`:92277-92280`): the potion gain/loss must
+            // rebuild the cached world range (`npc::render_key` folds
+            // `npc_hunter_tint::hunter_key` while it is armed).
+            let npc_key = npc::render_key(
+                &self.npcs,
+                render_player.as_ref().is_some_and(|p| p.detect_creature),
+            );
             let mut stats = tr_render::sprite::RenderStats::default();
             let mut tile_stats = self.tile_stats;
 
@@ -1343,11 +1370,10 @@ impl App {
                         }
                         None => (world.day_time, world.time),
                     };
-                    // `Main.SetBackColor` + `ApplyColorOfTheSkiesToTiles`. Quantise the
-                    // daylight/sky colour to one-second steps: the sun still moves
-                    // smoothly on the draw pass, but the light map and world range can
-                    // be reused for a second.
-                    let quantised = (natural_time / 60.0).floor() * 60.0;
+                    // `Main.SetBackColor` + `ApplyColorOfTheSkiesToTiles`:
+                    // the live `Main.time` clock feeds every ramp
+                    // (`Main.cs:65172` `double num = time;`), no 60-tick
+                    // quantisation.
                     let clock_time = natural_time;
                     // `Main.SetBackColor` (`Main.cs:63675`) runs BEFORE
                     // `UpdateAtmosphereTransparencyToSkyColor` (`:63687`), so
@@ -1396,7 +1422,7 @@ impl App {
                         rain_alpha,
                         atmo_prev,
                         rain.flash(),
-                        quantised,
+                        natural_time,
                         is_day,
                         not_retro,
                         menu_or_server,
@@ -1423,7 +1449,7 @@ impl App {
                             &mut sky_bytes,
                             world.moon_phase,
                             is_day,
-                            quantised,
+                            natural_time,
                             atmo_prev,
                             rain_alpha,
                             self.mushroom_light_influence,
@@ -1499,7 +1525,19 @@ impl App {
                     let mut osc_demon_dir = self.demon_torch_dir;
                     let mut osc_martian = self.martian_light;
                     let mut osc_martian_dir = self.martian_light_dir;
-                    let anim_dt = if self.window_focused { dt } else { 0.0 };
+                    // `Main.cs:17401-17420`: the oscillators step unless the
+                    // C# Update early-returns — the capture gate (`:17161-17165`)
+                    // or the focus-pause `wantsToPause3` (`:17402-17413`,
+                    // `!window_focused && !play_when_unfocused && net Off`).
+                    let anim_dt = if !self.capture.is_capturing()
+                        && (self.window_focused
+                            || settings.play_when_unfocused
+                            || !matches!(self.net, crate::app::NetRole::Off))
+                    {
+                        dt
+                    } else {
+                        0.0
+                    };
                     GLOBAL_ANIM_STEP.with(|step| {
                         step.borrow_mut().tick(anim_dt, |_| {
                             // `Main.cs:18493-18503`: `mouseTextColor +=
@@ -3359,16 +3397,11 @@ impl App {
                     // always-rebuilt back range so the world range can stay cached.
                     // `self.atmo` was refreshed at the C# `:63687`
                     // (`UpdateAtmosphereTransparencyToSkyColor`) site above.
-                    // `Main.cs:63615-63641` — the `cloudAlpha` ramp sits at
-                    // `DoDraw` method level (no `gamePaused` return), so the C#
-                    // keeps easing it while paused. The unpaused half runs on
-                    // `Rain::tick`'s 60 Hz accumulator; the pause/focus-paused
-                    // frames never reach that cluster (`app/frame/world.rs`), so
-                    // the draw head steps the ramp here instead — exactly one of
-                    // the two per frame (`a17-rain-02-5`).
-                    if game_paused_for_specials {
-                        rain.cloud_alpha_paused_step(folded_day_rate);
-                    }
+                    // `Main.cs:63605-63641` — the `cloudAlpha` ramp sits at
+                    // `DoDraw` method level: ONCE per drawn frame (no
+                    // `gamePaused` return), with the `gameMenu` ×20 multiplier
+                    // (`:63611-63614`). Front screens step it too.
+                    rain.cloud_alpha_paused_step(folded_day_rate, is_front);
                     draw_phase("sky");
                     // `Main.cs:61832-61833`: `Cloud.UpdateCloudParallax` runs
                     // per draw, right after the camera update — each active
@@ -3422,8 +3455,10 @@ impl App {
                             .contains(tr_core::seeds::SeedFlags::REMIX)
                             && !(settings.map_enabled
                                 && map.as_ref().is_some_and(|m| m.open));
-                        if !world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK)
-                            && ramp_should_draw
+                        // `Main.cs:61023`: the `!WorldGen.drunkWorldGen` term is
+                        // generation-only (`WorldGen.cs:11123-11130`), false in
+                        // every in-game/menu draw.
+                        if ramp_should_draw
                             && ramp_view_top <= surface_px + 10.0 * TILE_PX
                             && settings.background
                         {
@@ -5019,11 +5054,14 @@ impl App {
                     // runs on the world branch and `SaveAndQuit` clears the
                     // tracker, `WorldGen.cs:6714`). S1-E-26 wave A.
                     // a13-draw-06-3: this is the layer-13 slot, not the tail.
+                    // c1674: layer 11 returns false while `ingameOptionsWindow`
+                    // (`Main.cs:47393-47406`), stopping the layer walk before 13.
                     if !crate::env::no_hud()
                         && !self.hide_ui
                         && !fullscreen_map_open
                         && !self.bestiary_open
                         && !fancy_ui_open
+                        && !self.ingame_options.open
                     {
                         if let Some(name) = ui::notifications::draw(
                             renderer,
@@ -5051,8 +5089,17 @@ impl App {
                     // (`:46094-46099`) then skips every later layer — 14 and 15
                     // included. The port's fancy states are `bestiary_open` plus
                     // the achievements/debug overlays (`fancy_ui_open`), so both
-                    // stand the entity bars down (a13-draw-05-3).
-                    if !self.hide_ui && !self.bestiary_open && !fancy_ui_open {
+                    // stand the entity bars down (a13-draw-05-3). c1680/c1681:
+                    // the fullscreen map never reaches DrawInterface
+                    // (`Main.cs:63852`, `:64139-64153`), and layer 11 returns
+                    // false while the in-game options window is open
+                    // (`Main.cs:47393-47406`), so neither may show layer 14.
+                    if !self.hide_ui
+                        && !fullscreen_map_open
+                        && !self.bestiary_open
+                        && !fancy_ui_open
+                        && !self.ingame_options.open
+                    {
                         crate::render::entities::draw_npc_health_bars(
                             renderer,
                             lookups,
@@ -5079,6 +5126,7 @@ impl App {
                             overlay_cam,
                             overlay_zoom,
                             screen,
+                            player.as_ref().is_some_and(|p| p.grav_dir == -1.0),
                         );
                     }
                     } else {
@@ -6856,7 +6904,7 @@ impl App {
                                 thick_mouse: ui::cursor::is_thick_mouse(settings.mouse_border_color),
                                 holding_item: !self.mouse_item.is_air(),
                                 ess_scale: self.ess_scale,
-                                g_fade: 255,
+                                g_fade: crate::item::main_g_fade(anim_time),
                                 inventory_back: self.inv_pulse.inventory_back(),
                                     highlight_new_items: settings.highlight_new_items,
                                     new_and_shiny: self.new_and_shiny,
@@ -9275,7 +9323,7 @@ mod fix15_order_tests {
     fn the_interact_icon_is_drawn_once() {
         let ui_src = include_str!("../../ui/mod.rs");
         assert_eq!(
-            ui_src.matches("interact_icon::draw(").count(),
+            ui_src.matches("interact_icon::draw_with_pulse(").count(),
             1,
             "the layer-40 icon pass is duplicated"
         );
@@ -9519,7 +9567,7 @@ mod audit3_f450_tests {
             .collect::<Vec<_>>()
             .join(" ");
         assert!(
-            between.contains("quantised, atmo_prev, rain_alpha,"),
+            between.contains("natural_time, atmo_prev, rain_alpha,"),
             "ModifyHorizonLight gets atmo_prev: {between}"
         );
         let stale = ["atmo_zoom", " = App::forced_minimum_zoom"].concat();
@@ -9560,6 +9608,13 @@ mod audit3_f450_tests {
         // Zooming the minimap to 2 halves the window to 120 tiles.
         let (top_left2, ..) = minimap_icon_frame([100.25, 50.5], 2.0, 1.0, origin);
         assert_eq!(top_left2, [40.0, -10.0]);
+        // `Main.cs:57031-57038`: an out-of-range scale is clamped for the
+        // window, the sub-tile offset and the returned scale alike.
+        let (top_left_clamped, offset_clamped, scale_clamped, _) =
+            minimap_icon_frame([100.25, 50.5], 9.0, 1.0, origin);
+        assert_eq!(top_left_clamped, [60.0, 10.0]);
+        assert!((offset_clamped[0] - (1308.0 - 0.25 * 3.0)).abs() < 1e-4);
+        assert!((scale_clamped - 3.0).abs() < 1e-6);
     }
 
     /// c0132 — `Cloud.addCloud` reads the logical `Main.screenWidth/Height`
@@ -9760,7 +9815,11 @@ mod audit3_f196_tests {
         let src = include_str!("draw.rs");
         let needle = ["folded_", "day_rate"].concat();
         assert!(src.matches(needle.as_str()).count() >= 3, "folded rate wiring");
-        let paused = ["rain.cloud_alpha_paused_step(", "folded_day_rate);"].concat();
+        let paused = [
+            "rain.cloud_alpha_paused_step(",
+            "folded_day_rate, is_front);",
+        ]
+        .concat();
         assert!(src.contains(paused.as_str()));
     }
 
@@ -9807,6 +9866,15 @@ mod audit3_f196_tests {
         // `HealthBarDrawSettings == 0` skips the whole layer 14 pass.
         rp.dead = false;
         assert!(remote_player_health_bar(&rp, 0).is_none());
+        // `!player[k].ghost` gate (`MessageBuffer.cs:1041` bit 6).
+        rp.control_flags_b.set(6, true);
+        assert!(remote_player_health_bar(&rp, 1).is_none());
+        rp.control_flags_b.set(6, false);
+        // `!player[k].invis` gate (buff 10, `Player.cs:10064-10067`).
+        rp.buffs.push(10);
+        assert!(remote_player_health_bar(&rp, 1).is_none());
+        rp.buffs.clear();
+        assert!(remote_player_health_bar(&rp, 1).is_some());
     }
 
     /// c0140 — `DrawInterface_11_IngameOptionsMenu` (`Main.cs:47393-47406`)

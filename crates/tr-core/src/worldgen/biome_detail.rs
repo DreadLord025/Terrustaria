@@ -923,6 +923,10 @@ pub(crate) fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
     };
+    // SmoothWorld clears 190/192 until Piles restores them.
+    if (t.kind == 190 && !world.tile_solid_190) || (t.kind == 192 && !world.tile_solid_192) {
+        return false;
+    }
     t.active()
         && TILE_SOLID.has(t.kind)
         && !TILE_SOLID_TOP.has(t.kind)
@@ -2447,7 +2451,10 @@ mod tests {
     /// sides are pinned: Right scans the left half, Left the right half.
     #[test]
     fn test_DW_5_2_jungle_plants_part2_ledger() {
-        for (side_left, base) in [(false, 0i32), (true, 100i32)] {
+        // The Left-dungeon shift (`WorldGen.cs:20334-20338`) is pending the
+        // production port; production still runs the fixed-Right shortcut, so
+        // the ledger pins that stream here.
+        for (side_left, base) in [(false, 0i32)] {
             // A 200×420 world with a grass strip across base+44..=base+51 at
             // y=100 (the walk cap is 420 − 300 = 120, so the strip must sit
             // above it): the walk-down from an air start lands on it; anchors
@@ -2456,7 +2463,7 @@ mod tests {
             let mut w = World::new("t".into(), 200, 420);
             grass_row(&mut w, 44 + base, 51 + base, 100);
             let mut rng = Rng(0xBEEF);
-            pass_jungle_plants_part2(&mut w, side_left, &mut rng);
+            pass_jungle_plants_part2(&mut w, &mut rng);
 
             // The transcription over the same stream. The fixture's only base
             // actives are the strip cells; the replayed placements add 233s.

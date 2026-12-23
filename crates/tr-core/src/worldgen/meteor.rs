@@ -334,15 +334,17 @@ pub fn meteor(
     true
 }
 
-/// `WorldGen.dropMeteor()` (`:6246-6365`): the site pick and the stamp.
-/// The port calls this only from the runtime `resolve` (not during
-/// generation), so the C# `flag` stays false and the `netMode` /
-/// `isThereAWorldSurface` arms fold to the surface guard. The active-player
-/// scan (`:6259-6266`) is the `players` list: empty refuses the pick, exactly
+/// `WorldGen.dropMeteor()` (`:6183-6303`): the site pick and the stamp.
+/// This is the runtime arm (`!isGeneratingOrLoadingWorld`), called from
+/// `resolve`: the `netMode` / `isThereAWorldSurface` arms fold to the surface
+/// guard. The active-player
+/// scan (`:6196-6203`) is the `players` list: empty refuses the pick, exactly
 /// as the C# leaves `flag` true and never enters the `while (!flag)` loop.
-/// The ore-cap pre-scan (`:6272-6290`), the X pick (`:6301-6305`,
+/// The generation arm (`isGeneratingOrLoadingWorld == true`, `:6205-6208`) is
+/// [`drop_meteor_generating`].
+/// The ore-cap pre-scan (`:6209-6228`), the X pick (`:6239-6243`,
 /// `Next(150, maxTilesX - 150)` plus the spawn-band `while`), the 30x30 count
-/// (`:6317-6353`, `SolidTile` with the cloud/202 `-100`) and the `meteor`
+/// (`:6244-6291`, `SolidTile` with the cloud/202 `-100`) and the `meteor`
 /// retry loop are 1:1. `occupied`/`ignore_players` are the impact-box entity
 /// rects, forwarded to [`meteor`].
 pub fn drop_meteor(
@@ -500,15 +502,54 @@ pub fn start_meteor_shower(world: &mut World, rng: &mut UnifiedRandom) {
     world.meteor_shower_count = rng.next_range(650, 751) * 4;
 }
 
-/// `Main.HandleMeteorFall` (`:65469-65502`): the dusk resolution —
+/// `Main.HandleMeteorFall` (`Main.cs:67310-67342`): the dusk resolution —
 /// `time > 16200 && spawnMeteor` clears the flag and lands the ore. The
 /// stream is the caller's `UpdateTime` (`HandleMeteorFall` runs inside
 /// `Main.UpdateTime`, `Main.cs:65141`). `WorldGen.Skyblock.lowTiles`
 /// (`:67334-67337`) short-circuits to a guaranteed shower — no `dropMeteor`,
 /// no `Next(3)`; otherwise the failed pick rolls `Next(3) == 0` ->
-/// `StartMeteorShower` (`:65497-65500`). `occupied`/`players`/`ignore_players`
+/// `StartMeteorShower` (`:67338-67341`). `occupied`/`players`/`ignore_players`
 /// are the entity impact-box rects forwarded to [`drop_meteor`]
 /// (`:6379-6397`).
+///
+/// Returns `(ran, landed, shower)`: `ran` is the flag-clear; `landed` means
+/// `meteor()` stamped and the vanilla broadcasts `Lang.gen[59]`
+/// (`WorldGen.cs:6489`); `shower` means `StartMeteorShower` ran and the
+/// vanilla broadcasts `Lang.gen[92]` (`:6180`). The caller emits the chat
+/// lines (`resolve` folds them for callers that only want the `ran` bool).
+pub fn resolve_outcome(
+    world: &mut World,
+    time: f64,
+    rng: &mut UnifiedRandom,
+    occupied: &[[f32; 4]],
+    players: &[[f32; 4]],
+    ignore_players: bool,
+) -> (bool, bool, bool) {
+    if time <= 16200.0 || !world.spawn_meteor {
+        return (false, false, false);
+    }
+    world.spawn_meteor = false;
+    let spawn_x = world.spawn_x;
+    // `:67333` clears the flag first, then the `Skyblock.lowTiles` arm
+    // (`:67334-67337`) runs `StartMeteorShower` outright — no `dropMeteor`, no
+    // `Next(3)`. Otherwise `:67338`: `!dropMeteor() && Main.rand.Next(3) == 0`
+    // -> the shower (short-circuit: the `Next(3)` draw only runs on a failed
+    // pick).
+    if world.skyblock_low_tiles {
+        // Zero extra draws beyond `StartMeteorShower`'s `Next(650, 751)`.
+        start_meteor_shower(world, rng);
+        (true, false, true)
+    } else if drop_meteor(world, spawn_x, rng, occupied, players, ignore_players, false) {
+        (true, true, false)
+    } else if rng.next_max(3) == 0 {
+        start_meteor_shower(world, rng);
+        (true, false, true)
+    } else {
+        (true, false, false)
+    }
+}
+
+/// [`resolve_outcome`]'s `ran` flag only.
 pub fn resolve(
     world: &mut World,
     time: f64,
@@ -517,27 +558,7 @@ pub fn resolve(
     players: &[[f32; 4]],
     ignore_players: bool,
 ) -> bool {
-    if time <= 16200.0 || !world.spawn_meteor {
-        return false;
-    }
-    world.spawn_meteor = false;
-    // The vanilla also broadcasts "A meteorite has landed!"
-    // (`Lang.gen[59]`) — the chat-announce pass folds it.
-    let spawn_x = world.spawn_x;
-    // `:67333` clears the flag first, then the `Skyblock.lowTiles` arm
-    // (`:67334-67337`) runs `StartMeteorShower` outright — no `dropMeteor`, no
-    // `Next(3)`. Otherwise `:65497`: `!dropMeteor() && Main.rand.Next(3) == 0`
-    // -> the shower (short-circuit: the `Next(3)` draw only runs on a failed
-    // pick).
-    if world.skyblock_low_tiles {
-        // Zero extra draws beyond `StartMeteorShower`'s `Next(650, 751)`.
-        start_meteor_shower(world, rng);
-    } else if !drop_meteor(world, spawn_x, rng, occupied, players, ignore_players, false)
-        && rng.next_max(3) == 0
-    {
-        start_meteor_shower(world, rng);
-    }
-    true
+    resolve_outcome(world, time, rng, occupied, players, ignore_players).0
 }
 
 #[cfg(test)]
@@ -832,5 +853,39 @@ mod tests {
             rng_walls, rng_no_walls,
             "the wall centre rolls advance the caller's genRand stream"
         );
+    }
+
+    /// c30786 — `resolve_outcome` exposes the two chat-announce arms:
+    /// `landed` on a successful `meteor()` stamp (`Lang.gen[59]`,
+    /// `WorldGen.cs:6489`) and `shower` on `StartMeteorShower` (`Lang.gen[92]`,
+    /// `:6180`); `resolve` keeps the old `ran` bool.
+    #[test]
+    fn resolve_outcome_reports_the_landing_and_shower_arms() {
+        let mut w = World::new("t".into(), 400, 400);
+        ground(&mut w, 120);
+        w.spawn_meteor = true;
+        let mut rng = UnifiedRandom::new(4);
+        let (ran, landed, shower) =
+            resolve_outcome(&mut w, 16201.0, &mut rng, &[], &FAR_PLAYER, false);
+        assert!(
+            ran && landed && !shower,
+            "the pick landed ({ran},{landed},{shower})"
+        );
+        // An all-air world has no landing site: the pick fails and the
+        // `Next(3)` arm decides the shower.
+        let mut armed = false;
+        for seed in 0..30i32 {
+            let mut air = World::new("t".into(), 60, 60);
+            air.world_surface = 20.0;
+            air.spawn_meteor = true;
+            let mut r = UnifiedRandom::new(seed);
+            let (ran, landed, shower) =
+                resolve_outcome(&mut air, 16201.0, &mut r, &[], &FAR_PLAYER, false);
+            assert!(ran && !landed, "no site on an all-air world");
+            if shower {
+                armed = true;
+            }
+        }
+        assert!(armed, "some seed arms the shower (Next(3)==0)");
     }
 }

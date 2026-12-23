@@ -59,7 +59,6 @@
 //! See docs/ANALYSIS.md "The world gore sites (W4-g17, wave B)".
 use glam::Vec2;
 use tr_core::gore::GorePool;
-use tr_core::tile_light::FastRandom;
 use tr_core::{UnifiedRandom, World};
 
 /// `WorldGen.CheckPot`'s gore switch (`WorldGen.cs:56878-56954`) —

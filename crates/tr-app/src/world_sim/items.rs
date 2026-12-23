@@ -40,7 +40,7 @@ const CAN_CONVERT_COPPER_SLIME: &[u16] = &[1, 302, 335, 336, 333, 334];
 /// `ItemID.Sets.IgnoresEncumberingStone` (`ItemID.cs:248`): the drops the
 /// Encumbering Stone still lets the player pick up (`CanAcceptItemIntoInventory`,
 /// `Player.cs:35228-35235`).
-const IGNORES_ENCUMBERING_STONE: &[u16] = &[
+pub(crate) const IGNORES_ENCUMBERING_STONE: &[u16] = &[
     58, 184, 1734, 1735, 1867, 1868, 3453, 3454, 3455, 4143,
 ];
 
@@ -80,7 +80,7 @@ fn copper_slime_pickup(npcs: &[crate::npc::Npc], drop: &ItemDrop) -> Option<usiz
 /// gate rides `show_item_text` (`settings.pickup_text`); the spawn draws no
 /// RNG and `netMode == 2` never holds in the single-player port.
 #[allow(clippy::too_many_arguments)]
-fn spawn_pickup_popup(
+pub(crate) fn spawn_pickup_popup(
     popup_texts: &mut crate::popup_text::Pool,
     lookups: &crate::assets::Lookups,
     show_item_text: bool,
@@ -448,7 +448,9 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     );
                     if let Some(p) = player.as_mut() {
                         p.heal(20);
-                        if let Some(amount) = p.take_heal_effect() {
+                        // c26661/63: drain the whole FIFO (own heal first in
+                        // call order, any earlier queued orb heal too).
+                        while let Some(amount) = p.take_heal_effect() {
                             // `HealEffect` (`Player.cs:4511-4518`): the text
                             // AND the `35 PlayerHeal` client send
                             // (`:4514-4516`, a14-g24-8 — the only Heal
@@ -464,9 +466,11 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                                 Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
                                 None => [text.chars().count() as f32 * 8.0, 10.0],
                             };
+                            // c26664/c26665 — `(int)position.X/Y` truncation
+                            // (`Player.cs:4513` builds an int `Rectangle`).
                             let location = crate::combat_text::Rect {
-                                x: p.x,
-                                y: p.y,
+                                x: (p.x as i32) as f32,
+                                y: (p.y as i32) as f32,
                                 width: crate::player::WIDTH,
                                 height: p.height,
                             };
@@ -1843,6 +1847,45 @@ pub(crate) fn spawn_item_drop_px(
     spawn_item_drop_centre(items, rng, kind, count, pos);
 }
 
+/// `Item.NewItem(X, Y, Width, Height, type, 1, noBroadcast: false, prefix: -1,
+/// ownership, velocity)` — the `Npc::wants_item_drop` drain's spawn
+/// (audit 4 c7721): the aiStyle-87 stuff-cannon burst (`NPC.cs:45359`:
+/// explicit velocity, `GrabDelayForAllPlayers`) and the Pal's reward
+/// (`NPC.cs:43521`: no velocity, `None` ownership). `center` is the rect
+/// overload's `(X + Width/2, Y + Height/2)` (`Item.cs:41841-41843`),
+/// written to `WorldItem.Center` (`:41928`). `Prefix(-1)` rolls first
+/// (`:41922`), then the explicit velocity (`:41930-41933`, no scatter
+/// draws) or the default scatter pair (`:41934-41943`).
+pub(crate) fn spawn_npc_item_drop(
+    items: &mut Vec<ItemDrop>,
+    rng: &mut UnifiedRandom,
+    kind: u16,
+    center: Vec2,
+    velocity: Option<Vec2>,
+    grab_delay_all: bool,
+) {
+    let prefix = crate::prefix::roll_prefix(kind, -1, rng);
+    let pos = center - Vec2::splat(crate::item::SIZE * 0.5);
+    let vel = velocity.unwrap_or_else(|| {
+        let vel_x = rng.next_range(-30, 31) as f32 * 0.1;
+        let vel_y = if crate::item::item_no_gravity(kind) {
+            rng.next_range(-30, 31) as f32 * 0.1
+        } else {
+            rng.next_range(-40, -15) as f32 * 0.1
+        };
+        Vec2::new(vel_x, vel_y)
+    });
+    let mut drop = ItemDrop::new(kind, 1, prefix, pos.x, pos.y, vel.x, vel.y, 0.0);
+    // `Item.cs:41944` — `timeSinceItemSpawned = OverflowProtectionTimeOffset`.
+    drop.age_ticks = overflow_protection_offset(kind);
+    // `WorldItem.cs:319-321` — `GrabDelayForAllPlayers`: grabDelayTime = 100,
+    // grabDelayPlayer = 255 (the monster-grab clock is NOT armed, `:41949`).
+    if grab_delay_all {
+        drop.apply_grab_delay(crate::item::GRAB_DELAY_ALL);
+    }
+    push_world_drop(items, drop);
+}
+
 /// `ItemID.Sets.OverflowProtectionTimeOffset` (`ItemID.cs:357`) — the
 /// `timeSinceItemSpawned` seed `Item.NewItem` writes at spawn
 /// (`Item.cs:41944`). Kinds outside the set keep 0.
@@ -1886,13 +1929,13 @@ const SLOTS_REMAINING_BEFORE_EMERGENCY_STACKING: usize = 40;
 ///    (`:42005-42017`; the pass-3 `timeSince - cannotReuse` comparison
 ///    `:42018-42026` coincides with it while cannotReuse is 0);
 /// 5. C# returns slot `400` (the overflow `Main.item[400]`) when every age is
-///    0; the port has no overflow slot and keeps its deliberate slot-0 reuse
-///    when neither age scan fires (docs/ANALYSIS.md).
+///    0 (`:42014-42026`); the port returns `MAX_WORLD_DROPS` and stores it at
+///    the 401st index instead of clobbering slot 0.
 pub(crate) fn pick_drop_slot_to_spawn(items: &[ItemDrop], net_mode: u8) -> usize {
     let mut num = MAX_WORLD_DROPS;
     let mut num2 = None;
     let mut pickup_age = PICKUP_REPLACEMENT_TIME;
-    for (i, d) in items.iter().enumerate() {
+    for (i, d) in items.iter().take(MAX_WORLD_DROPS).enumerate() {
         if crate::item::is_a_pickup(d.kind) && d.age_ticks > pickup_age {
             pickup_age = d.age_ticks;
             num2 = Some(i);
@@ -1915,8 +1958,8 @@ pub(crate) fn pick_drop_slot_to_spawn(items: &[ItemDrop], net_mode: u8) -> usize
         return num;
     }
     let mut oldest_age = 0;
-    let mut slot = 0;
-    for (i, d) in items.iter().enumerate() {
+    let mut slot = MAX_WORLD_DROPS;
+    for (i, d) in items.iter().take(MAX_WORLD_DROPS).enumerate() {
         if d.age_ticks > oldest_age {
             oldest_age = d.age_ticks;
             slot = i;
@@ -1946,6 +1989,16 @@ pub(crate) fn push_world_drop(items: &mut Vec<ItemDrop>, drop: ItemDrop) -> usiz
         return items.len() - 1;
     }
     let slot = pick_drop_slot_to_replace(items);
+    if slot == MAX_WORLD_DROPS {
+        // `Item.cs:42001-42026`: C# keeps `num = 400` — the 401st overflow
+        // slot `Main.item[400]` (`Item.cs:41971`) — instead of overwriting 0.
+        if items.len() <= MAX_WORLD_DROPS {
+            items.push(drop);
+        } else {
+            items[MAX_WORLD_DROPS] = drop;
+        }
+        return MAX_WORLD_DROPS;
+    }
     items[slot] = drop;
     slot
 }

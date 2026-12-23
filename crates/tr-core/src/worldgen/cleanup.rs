@@ -92,6 +92,8 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     };
     t.active()
         && t.kind != 379
+        && !(t.kind == 190 && !world.tile_solid_190)
+        && !(t.kind == 192 && !world.tile_solid_192)
         && td::TILE_SOLID.has(t.kind)
         && !td::TILE_SOLID_TOP.has(t.kind)
         && !t.half_brick()
@@ -560,6 +562,8 @@ fn normalize_2x2_with_floor(world: &mut World, k: i32, l: i32, kind: u16) {
 /// altar variant also re-types a non-solid (and non-platform) seat. Either
 /// way the seat loses its slope and half-brick.
 fn seat_floor(world: &mut World, x: i32, y: i32, altar: bool) {
+    let solid_190 = world.tile_solid_190;
+    let solid_192 = world.tile_solid_192;
     let Some(t) = world.tile_mut(x, y) else {
         return;
     };
@@ -574,6 +578,8 @@ fn seat_floor(world: &mut World, x: i32, y: i32, altar: bool) {
         // (`:21524`, restored `:22127`), so a bubble seat is non-solid here.
         let solid_seat = td::TILE_SOLID.has(t.kind)
             && t.kind != 379
+            && !(t.kind == 190 && !solid_190)
+            && !(t.kind == 192 && !solid_192)
             && !td::TILE_SOLID_TOP.has(t.kind);
         if !solid_seat && !td::SET_PLATFORMS.has(t.kind) {
             t.kind = wall_to_terrain_tile(t.wall);

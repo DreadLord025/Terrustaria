@@ -3,11 +3,12 @@
 //! Two disjoint halves of `Terraria.GameContent.Drawing.TileDrawing`:
 //!
 //! 1. Three world-probing arms of the main type switch with no animator and
-//!    no RNG: `case 518` LilyPad (`TileDrawing.cs:4604-4630`, the `tileTop`
+//!    no RNG: `case 518` LilyPad (`TileDrawing.cs:4653-4680`, the `tileTop`
 //!    float rides the cell's liquid level and the half-brick/slope block
-//!    below), `case 530` OasisPlants (`:4705-4722`) and `case 529` SeaOats
-//!    (`:4827-4849`) — the two `WorldGen.GetBiomeInfluence` row picks.
-//! 2. The SECOND switch of `GetTileDrawData` (`TileDrawing.cs:6049-6507`):
+//!    below), `case 530` OasisPlants (`:4762-4781`) and `case 529` SeaOats
+//!    (`:4900-4934`) — the two `WorldGen.GetBiomeInfluence` row picks
+//!    (`WorldGen.cs:48216-48243`).
+//! 2. The SECOND switch of `GetTileDrawData` (`TileDrawing.cs:6160-6630`):
 //!    the per-type glow-mask selection. Beyond picking the glow sheet it
 //!    also carries unconditional source-frame maths the first switch does
 //!    not have — the 1998/2016/2040/2014 style-stride unwinds (dressers 88,
@@ -19,7 +20,7 @@
 //!    463, 19, 90, 79, 89, 100, 33, 15, 497, 34, 21, 467, 441, 468, 10,
 //!    11, 88, 42, 87, 14, 93, 18, 101, 104, 172).
 //! 3. W4-d62: `case 711` RainbowBoulder's FIRST-switch glow
-//!    (`TileDrawing.cs:4937-4938`) — the only first-switch glow in the d62
+//!    (`TileDrawing.cs:5016-5024`, glow rect `:5023`) — the only first-switch glow in the d62
 //!    census range; it has no second-switch case, so the record folds into
 //!    [`glow_switch`] with the [`TILE_SHEET_GLOW`] mask sentinel
 //!    (`mask == 0` — the glow texture is the boulder's own tile sheet).
@@ -27,7 +28,7 @@
 //! Seam: like the wave-B animator and wave-C furniture modules, this rides
 //! as a delegated pass AFTER `tr_core::drawdata::draw_data` +
 //! `apply_world_corrections` (the C# glow switch runs after the main switch
-//! and the campfire/half-brick epilogue, `TileDrawing.cs:6033-6049`); the
+//! and the campfire/half-brick epilogue, `TileDrawing.cs:6144-6159`); the
 //! renderer calls [`apply_cases_a`] at the `draw_data` dispatch site
 //! (`render/tiles.rs`). `drawdata.rs` itself is untouched — waves B/C
 //! own it.
@@ -48,15 +49,16 @@
 //! Documented deviations (recorded in docs/ANALYSIS.md "S1-F-9d cases A"):
 //! - The glow TEXTURE binding is WIRED (TILE-DRAW-2, W4-f15): the renderer's
 //!   `render/tile_glow.rs` consumes the record at the C# `DrawSingleTile`
-//!   glow-bind site (`TileDrawing.cs:1343-1403`).
+//!   glow-bind site (`TileDrawing.cs:1361-1421`).
 //! - `case 637`'s `glowTexture = GetTileDrawTexture(...)` is the per-tile
-//!   painted sheet; the port binds the RAW `Tiles_637` sheet through the
-//!   `mask == 0` sentinel (no paint system on glow — recorded deviation),
+//!   painted sheet; the port binds the `Tiles_637` sheet through the
+//!   `mask == 0` sentinel and applies the cell's paint through the paint
+//!   shader (`render/tile_glow.rs` `glow_sheet_paint` → `push_sprite_paint`),
 //!   while `case 184` column 220's `Main.DiscoR/G/B` colour rides the
 //!   `disco` parameter (`LightParams.disco`). Their rects still port.
-//! - `case 564`'s unconditional `addFrY = 0` (`:6112`) rides THIS pass's
+//! - `case 564`'s unconditional `addFrY = 0` (`:6223`) rides THIS pass's
 //!   `add_fr_y_delta` (W4-g34): the first switch keeps `tileFrame * 36` so
-//!   the glow rect (`:6109`) reads the pre-clear row, then the delta zeroes
+//!   the glow rect (`:6220`) reads the pre-clear row, then the delta zeroes
 //!   it — the C# order. `drawdata.rs`'s 564 arm does NOT fold the clear (the
 //!   old port did and the rect lost the animation row — d63 batch 4 / d64
 //!   R15 deviation).
@@ -64,7 +66,7 @@
 //!   `mouse_text_color` parameter (`LightParams.mouse_text_color`).
 //! - `Main.martianLight` is the LIVE ±0.015 bounce (W4-g12 doc-sweep:
 //!   `DoUpdate_AnimateTileGlows` ticks it unconditionally,
-//!   `Main.cs:17145`/`:18251-18261` — the old "0 outside the event"
+//!   `Main.cs:17420`/`:18531-18541` — the old "0 outside the event"
 //!   reading was wrong); [`martian_glow`] takes the live value.
 
 use tr_core::drawdata::TileDrawData;
@@ -72,15 +74,15 @@ use tr_core::tile::Tile;
 use tr_core::tiledata::{SET_CORRUPT, SET_CRIMSON, SET_HALLOW, TILE_SOLID, TILE_SOLID_TOP};
 use tr_core::world::World;
 
-/// `GetTileDrawData`'s glow out-params (`TileDrawing.cs:4536-4538` starts
+/// `GetTileDrawData`'s glow out-params (`TileDrawing.cs:4576-4578` starts
 /// them null/empty/transparent): the glow-mask sheet index into
 /// `TextureAssets.GlowMask`, the source rectangle on that sheet and the
 /// draw colour as XNA bytes (alpha included — the glow colours use alpha 0
 /// deliberately, XNA's premultiplied blend adds them in full).
 /// `mask == 0` is the TILE-SHEET sentinel: the glow texture is the tile's
 /// own sheet, not a GlowMask strip — case 637's `GetTileDrawTexture`
-/// (`:6076`, painted-sheet deviation: the port binds the raw sheet) and
-/// case 711's `TextureAssets.Tile[711]` (`:4937`).
+/// (`:6187`, the cell's painted sheet via `glow_sheet_paint`) and
+/// case 711's `TextureAssets.Tile[711]` (`:5022`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GlowData {
     pub mask: u16,
@@ -118,10 +120,10 @@ impl DrawDataCasesA {
     }
 }
 
-/// `TileDrawing._martianGlow` (`TileDrawing.cs:498-499`):
+/// `TileDrawing._martianGlow` (`TileDrawing.cs:503-504`):
 /// `b = (byte)(100f + 150f * Main.martianLight)`, `Color(b, b, b, 0)`.
 /// The byte cast truncates the float product. `martian_light` is the live
-/// per-frame bounce (`Main.cs:18251-18261`, W4-g12 doc-sweep).
+/// per-frame bounce (`Main.cs:18531-18541`, W4-g12 doc-sweep).
 pub fn martian_glow(martian_light: f32) -> [u8; 4] {
     let b = (100.0 + 150.0 * martian_light) as u8;
     [b, b, b, 0]
@@ -131,7 +133,7 @@ pub fn martian_glow(martian_light: f32) -> [u8; 4] {
 pub const METEOR_GLOW: [u8; 4] = [100, 100, 100, 0];
 /// [`GlowData::mask`] sentinel: the glow texture is the tile's OWN sheet
 /// (`TextureAssets.Tile[kind]`), not a `TextureAssets.GlowMask` entry —
-/// `case 711` RainbowBoulder's FIRST-switch glow (`TileDrawing.cs:4937`).
+/// `case 711` RainbowBoulder's FIRST-switch glow (`TileDrawing.cs:5022`).
 /// The value is 0: the glow pass (TILE-DRAW-2) only understands `mask == 0`
 /// as "bind the cell's tile sheet" (see `render/tile_glow.rs`), so a
 /// `u16::MAX` spelling would resolve no texture and drop the record.
@@ -147,14 +149,14 @@ pub const ARGON_MOSS_GLOW: [u8; 4] = [225, 0, 125, 0];
 /// `TileDrawing._violetMossGlow` (`TileDrawing.cs:140`): `(150, 0, 250, 0)`.
 pub const VIOLET_MOSS_GLOW: [u8; 4] = [150, 0, 250, 0];
 
-/// `WorldGen.SolidTile` (`WorldGen.cs:70111-70132`): active, in
+/// `WorldGen.SolidTile` (`WorldGen.cs:70872-70893`): active, in
 /// `Main.tileSolid`, not in `Main.tileSolidTop`, not half-brick, slope 0 and
 /// not actuated-inactive. An out-of-world cell is `false`: the C# array
-/// index throws and the `catch` returns `false` (`:70128-70131`); the
+/// index throws and the `catch` returns `false` (`:70889-70892`); the
 /// port's `World::tile` returns `None` there. (The C# in-bounds null-tile
-/// `true` at `:70115-70118` has no port analogue — the dense `World::tiles`
+/// `true` at `:70876-70879` has no port analogue — the dense `World::tiles`
 /// grid has no null elements.) The `noDoors` parameter defaults to `false`
-/// (case 4's probe, `TileDrawing.cs:4672`, passes nothing), so the door
+/// (case 4's probe, `TileDrawing.cs:4732`, passes nothing), so the door
 /// clause is not consulted here.
 pub fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
@@ -180,7 +182,7 @@ fn block_type(t: &Tile) -> i32 {
     }
 }
 
-/// `GetTileDrawData` `case 518` — LilyPad (`TileDrawing.cs:4604-4630`):
+/// `GetTileDrawData` `case 518` — LilyPad (`TileDrawing.cs:4653-4680`):
 /// `tileTop -= liquid/16 - 3`, clamped to 8 when the tile above is solid
 /// and the level is deeper; a dry pad rides the liquid of the half-brick
 /// (`-16 + max(8, liquid/16)`) or slope (`-4`) block below. Returns the
@@ -207,7 +209,7 @@ pub fn lily_pad_top_delta(world: &World, x: i32, y: i32, tile: &Tile) -> i16 {
     (-num19) as i16
 }
 
-/// `WorldGen.GetBiomeInfluence` (`WorldGen.cs:47750-47777`): counts the
+/// `WorldGen.GetBiomeInfluence` (`WorldGen.cs:48216-48243`): counts the
 /// corrupt/crimson/hallow tiles in the inclusive rectangle; null cells are
 /// skipped. Returns `(corrupt, crimson, hallowed)`.
 pub fn biome_influence(world: &World, sx: i32, ex: i32, sy: i32, ey: i32) -> (i32, i32, i32) {
@@ -230,11 +232,11 @@ pub fn biome_influence(world: &World, sx: i32, ex: i32, sy: i32, ey: i32) -> (i3
     (corrupt, crimson, hallow)
 }
 
-/// `GetTileDrawData` `case 530` — OasisPlants (`TileDrawing.cs:4705-4722`):
+/// `GetTileDrawData` `case 530` — OasisPlants (`TileDrawing.cs:4762-4781`):
 /// `addFrY += 36 * <biome pick>` over the 4-cell band under the plant's
 /// anchor: 0 none, 1 hallow wins, 2 crimson wins, 3 corrupt wins (the C#
 /// tie order: hallow first, then crimson, then corrupt). The static
-/// `tileTop = 2` (`:4721`) already rides `drawdata.rs`'s 530 arm.
+/// `tileTop = 2` (`:4779`) already rides `drawdata.rs`'s 530 arm.
 pub fn oasis_plants_add_fr_y(world: &World, x: i32, y: i32, fx: i32, fy: i32) -> i16 {
     let num35 = y - fy % 36 / 18 + 2;
     let num36 = x - fx % 54 / 18;
@@ -260,12 +262,12 @@ pub fn oasis_plants_add_fr_y(world: &World, x: i32, y: i32, fx: i32, fy: i32) ->
     (36 * pick) as i16
 }
 
-/// `GetTileDrawData` `case 529` — SeaOats (`TileDrawing.cs:4827-4849`):
+/// `GetTileDrawData` `case 529` — SeaOats (`TileDrawing.cs:4900-4934`):
 /// `addFrY += 34 * <pick> - tileFrameY`; the pick is 1 on the beach band
 /// when no evil/hallow tile sits below, else 2 hallow / 3 crimson /
 /// 4 corrupt (same tie order as case 530). `beach_distance` is
-/// `WorldGen.beachDistance`; the 32-px height / top −14 / parity flip
-/// (`:4842-4847`) already ride `drawdata.rs`'s 529 arm.
+/// `WorldGen.beachDistance` (`WorldGen.cs:4058`); the 32-px height / top −14 / parity flip
+/// (`:4927-4932`) already ride `drawdata.rs`'s 529 arm.
 pub fn sea_oats_add_fr_y(world: &World, x: i32, y: i32, fy: i32, beach_distance: i32) -> i16 {
     let num28 = y + 1;
     let (corrupt, crimson, hallow) = biome_influence(world, x, x, num28, num28);
@@ -292,7 +294,7 @@ pub fn sea_oats_add_fr_y(world: &World, x: i32, y: i32, fy: i32, beach_distance:
     (34 * pick - fy) as i16
 }
 
-/// The second `GetTileDrawData` switch (`TileDrawing.cs:6049-6507`) — the
+/// The second `GetTileDrawData` switch (`TileDrawing.cs:6160-6630`) — the
 /// glow-mask pick plus its unconditional frame/top maths. Inputs are the
 /// tile's stored framing (`fx`/`fy` = `tileCache.frameX/frameY` — the C#
 /// gates read these raw locals, never rewritten by this switch), the FIRST
@@ -301,15 +303,15 @@ pub fn sea_oats_add_fr_y(world: &World, x: i32, y: i32, fy: i32, beach_distance:
 /// the shaded cell colour (`color`, cases 637/638 lerp against it).
 /// `mouse_text_color` is `Main.mouseTextColor` (`LightParams`),
 /// `martian_light` is `Main.martianLight` (the live bounce, W4-g12) and
-/// `disco` is `Main.DiscoR/G/B` (case 184 column 220, `:6149`).
+/// `disco` is `Main.DiscoR/G/B` (case 184 column 220, `:6260`).
 ///
-/// `case 564`'s `addFrY = 0` (`:6112`) rides the returned `add_fr_y_delta`
+/// `case 564`'s `addFrY = 0` (`:6223`) rides the returned `add_fr_y_delta`
 /// (W4-g34): the rect reads the pre-clear `add_fr_y` the first switch left
 /// (`tileFrame * 36`), then the delta zeroes it — the C# order.
 /// `drawdata.rs`'s 564 arm keeps that pre-clear row and does NOT fold the
 /// clear; the glow RECT reads `pre_clear_add_fr_y` (`Main.tileFrame[564] *
-/// 36`, the shared 217/218 arm value the C# still holds at `:6109` before
-/// `:6112` zeroes it) and the delta is applied afterwards.
+/// 36`, the shared 217/218 arm value the C# still holds at `:6220` before
+/// `:6223` zeroes it) and the delta is applied afterwards.
 #[allow(clippy::too_many_arguments)]
 pub fn glow_switch(
     kind: u16,
@@ -342,38 +344,40 @@ pub fn glow_switch(
     };
     let pulse = mouse_text_color as f32 / 255.0;
     match kind {
-        // `case 412` (:6051-6055): GlowMask 202, framed row, opaque white.
+        // `case 412` (:6162-6166): GlowMask 202, framed row, opaque white.
         412 => out.glow = Some(GlowData { mask: 202, src: rect_anim_y(fx, height), color: [255, 255, 255, 255] }),
-        // `case 657` (:6056-6063): GlowMask 330 only from frame row 54.
+        // `case 657` (:6167-6174): GlowMask 330 only from frame row 54.
         657 => {
             if fy >= 54 {
                 out.glow = Some(GlowData { mask: 330, src: rect_anim_y(fx, height), color: [255, 255, 255, 255] });
             }
         }
-        // `case 656 / 701` (:6064-6069): GlowMask 329, white * text pulse.
+        // `case 656 / 701` (:6175-6180): GlowMask 329, white * text pulse.
         656 | 701 => {
             let v = (255.0 * pulse) as u8;
             out.glow = Some(GlowData { mask: 329, src: rect_anim_y(fx, height), color: [v, v, v, 0] });
         }
-        // `case 634` (:6070-6074): GlowMask 315 (the ash-tree variant).
+        // `case 634` (:6181-6185): GlowMask 315 (the ash-tree variant).
         634 => out.glow = Some(GlowData { mask: 315, src: rect_anim_y(fx, height), color: [255, 255, 255, 255] }),
-        // `case 637` (:6075-6079): the glow texture is the painted tile
-        // sheet (deviation: not bound here), rect adds addFrX, colour
+        // `case 637` (:6186-6190): the glow texture is the painted tile
+        // sheet; the record carries the `mask == 0` sentinel and
+        // `render/tile_glow.rs` (`glow_sheet_paint` → `push_sprite_paint`)
+        // applies the cell's paint, rect adds addFrX, colour
         // lerps 75% toward the cell light.
         637 => out.glow = Some(GlowData { mask: 0, src: rect_framed(height), color: lerp_white_75(color) }),
-        // `case 638` (:6080-6084): GlowMask 327, framed, height minus the
+        // `case 638` (:6191-6195): GlowMask 327, framed, height minus the
         // half-brick cut, same 75% lerp.
         638 => out.glow = Some(GlowData { mask: 327, src: rect_framed(height - half_brick_height), color: lerp_white_75(color) }),
-        // `case 568/569/570` (:6085-6099): the three firefly-bottle glows.
+        // `case 568/569/570` (:6196-6210): the three firefly-bottle glows.
         568 => out.glow = Some(GlowData { mask: 268, src: rect_anim_y(fx, height), color: [255, 255, 255, 255] }),
         569 => out.glow = Some(GlowData { mask: 269, src: rect_anim_y(fx, height), color: [255, 255, 255, 255] }),
         570 => out.glow = Some(GlowData { mask: 270, src: rect_anim_y(fx, height), color: [255, 255, 255, 255] }),
-        // `case 580` (:6100-6104): butterfly jar, (225, 110, 110, 0).
+        // `case 580` (:6211-6215): butterfly jar, (225, 110, 110, 0).
         580 => out.glow = Some(GlowData { mask: 289, src: rect_anim_y(fx, height), color: [225, 110, 110, 0] }),
-        // `case 564` (:6105-6113): GlowMask 267 below frame column 36,
+        // `case 564` (:6216-6224): GlowMask 267 below frame column 36,
         // (200, 200, 200, 0) * text pulse. The rect reads the PRE-clear
         // `addFrY` (`tileFrame * 36`, the first switch's 217/218/564 arm);
-        // the trailing `addFrY = 0` (:6112) rides the delta below, applied
+        // the trailing `addFrY = 0` (:6223) rides the delta below, applied
         // AFTER the rect is built — W4-g34 deviation fix (d63 batch 4 /
         // d64 R15): the old port folded the clear into the first switch and
         // the rect lost the animation row.
@@ -383,15 +387,15 @@ pub fn glow_switch(
                 let src = [fx as i16, (fy + pre_clear_add_fr_y) as i16, width as i16, height as i16];
                 out.glow = Some(GlowData { mask: 267, src, color: [v, v, v, 0] });
             }
-            // :6112 — unconditional `addFrY = 0`; the delta zeroes whatever
+            // :6223 — unconditional `addFrY = 0`; the delta zeroes whatever
             // the first switch left (the C# assigns, it does not subtract a
             // fixed row, so this is `-add_fr_y`).
             out.add_fr_y_delta = (-add_fr_y) as i16;
         }
-        // `case 184` (:6114-6151): LongMoss columns pick the moss glow,
+        // `case 184` (:6225-6262): LongMoss columns pick the moss glow,
         // rect uses the RAW frame (no addFr*). Column 220 is the disco
         // moss — `new Color(Main.DiscoR, Main.DiscoG, Main.DiscoB)`
-        // (:6149), alpha 255 from the byte ctor.
+        // (:6260), alpha 255 from the byte ctor.
         184 => {
             let src = rect_plain(fx, fy, height);
             let col = match fx {
@@ -407,9 +411,9 @@ pub fn glow_switch(
                 out.glow = Some(GlowData { mask: 127, src, color: col });
             }
         }
-        // `case 463` (:6152-6156): DefendersForge, (127, 127, 127, 0).
+        // `case 463` (:6263-6267): DefendersForge, (127, 127, 127, 0).
         463 => out.glow = Some(GlowData { mask: 243, src: rect_anim_y(fx, height), color: [127, 127, 127, 0] }),
-        // `case 19` (:6157-6173): platforms — the martian conduit (row 26)
+        // `case 19` (:6268-6283): platforms — the martian conduit (row 26)
         // and meteor conduit (row 27) glow rows, `% 18` folds the row.
         19 => {
             let num46 = fy / 18;
@@ -421,7 +425,7 @@ pub fn glow_switch(
                 out.glow = Some(GlowData { mask: 112, src, color: METEOR_GLOW });
             }
         }
-        // `case 90` (:6174-6190): bathtubs, rows 27/28 of the 36 grid.
+        // `case 90` (:6285-6300): bathtubs, rows 27/28 of the 36 grid.
         90 => {
             let num46 = fy / 36;
             let src = rect_plain(fx, fy % 36, height);
@@ -432,7 +436,7 @@ pub fn glow_switch(
                 out.glow = Some(GlowData { mask: 113, src, color: METEOR_GLOW });
             }
         }
-        // `case 79` (:6191-6207): beds, rows 27/28 of the 36 grid.
+        // `case 79` (:6302-6317): beds, rows 27/28 of the 36 grid.
         79 => {
             let num46 = fy / 36;
             let src = rect_plain(fx, fy % 36, height);
@@ -443,7 +447,7 @@ pub fn glow_switch(
                 out.glow = Some(GlowData { mask: 114, src, color: METEOR_GLOW });
             }
         }
-        // `case 89` (:6208-6227): benches/thrones — the 1998 style stride
+        // `case 89` (:6319-6337): benches/thrones — the 1998 style stride
         // unwinds FIRST, then columns 29/30 glow (`fx % 54` rect; the gate
         // reads the raw `fx / 54`).
         89 => {
@@ -459,20 +463,20 @@ pub fn glow_switch(
                 out.glow = Some(GlowData { mask: 123, src, color: METEOR_GLOW });
             }
         }
-        // `case 100` (:6228-6235): candelabras, column 0 row 27 (36 grid).
+        // `case 100` (:6339-6350): candelabras, column 0 row 27 (36 grid).
         100 => {
             if fx / 36 == 0 && fy / 36 == 27 {
                 out.glow = Some(GlowData { mask: 68, src: rect_plain(fx, fy % 36, height), color: martian });
             }
         }
-        // `case 33` (:6236-6243): candles — column 0, row 26 of the 22 grid
+        // `case 33` (:6351-6362): candles — column 0, row 26 of the 22 grid
         // (the candle sheet's own 22 px stride, not 18).
         33 => {
             if fx / 18 == 0 && fy / 22 == 26 {
                 out.glow = Some(GlowData { mask: 61, src: rect_plain(fx, fy % 22, height), color: martian });
             }
         }
-        // `case 15 / 497` (:6244-6267): chairs/toilets — the 2040 stride
+        // `case 15 / 497` (:6363-6385): chairs/toilets — the 2040 stride
         // (51 rows of 40) unwinds; only kind 15 glows, rows 32/33.
         15 | 497 => {
             let num46 = fy / 40;
@@ -489,13 +493,13 @@ pub fn glow_switch(
                 }
             }
         }
-        // `case 34` (:6268-6275): chandeliers, column-block 0 row 33 (54).
+        // `case 34` (:6387-6398): chandeliers, column-block 0 row 33 (54).
         34 => {
             if fx / 54 == 0 && fy / 54 == 33 {
                 out.glow = Some(GlowData { mask: 55, src: rect_plain(fx, fy % 54, height), color: martian });
             }
         }
-        // `case 21 / 467` (:6276-6293): chests — columns 48/49 (36 grid).
+        // `case 21 / 467` (:6399-6415): chests — columns 48/49 (36 grid).
         21 | 467 => {
             let num46 = fx / 36;
             let src = rect_plain(fx % 36, fy, height);
@@ -506,7 +510,7 @@ pub fn glow_switch(
                 out.glow = Some(GlowData { mask: 117, src, color: METEOR_GLOW });
             }
         }
-        // `case 441 / 468` (:6294-6311): fake chests share the chest rows.
+        // `case 441 / 468` (:6417-6433): fake chests share the chest rows.
         441 | 468 => {
             let num46 = fx / 36;
             let src = rect_plain(fx % 36, fy, height);
@@ -517,14 +521,14 @@ pub fn glow_switch(
                 out.glow = Some(GlowData { mask: 117, src, color: METEOR_GLOW });
             }
         }
-        // `case 10` (:6312-6322): closed doors, fx < 54 and row 32 (54).
+        // `case 10` (:6435-6444): closed doors, fx < 54 and row 32 (54).
         10 => {
             let num46 = fy / 54;
             if fx < 54 && num46 == 32 {
                 out.glow = Some(GlowData { mask: 57, src: rect_plain(fx, fy % 54, height), color: martian });
             }
         }
-        // `case 11` (:6323-6342): open doors, fx < 54, rows 32/33.
+        // `case 11` (:6446-6464): open doors, fx < 54, rows 32/33.
         11 => {
             let num46 = fy / 54;
             if fx < 54 {
@@ -537,7 +541,7 @@ pub fn glow_switch(
                 }
             }
         }
-        // `case 88` (:6343-6362): dressers — 1998 stride, columns 24/25.
+        // `case 88` (:6466-6484): dressers — 1998 stride, columns 24/25.
         88 => {
             let num46 = fx / 54;
             let num55 = fx / 1998;
@@ -551,7 +555,7 @@ pub fn glow_switch(
                 out.glow = Some(GlowData { mask: 120, src, color: METEOR_GLOW });
             }
         }
-        // `case 42` (:6363-6376): hanging lanterns — 2016 stride (56 rows
+        // `case 42` (:6486-6498): hanging lanterns — 2016 stride (56 rows
         // of 36), row 33.
         42 => {
             let num46 = fy / 36;
@@ -562,7 +566,7 @@ pub fn glow_switch(
                 out.glow = Some(GlowData { mask: 63, src: rect_plain(fx, fy % 36, height), color: martian });
             }
         }
-        // `case 87` (:6377-6396): pianos — 1998 stride, columns 26/27.
+        // `case 87` (:6500-6518): pianos — 1998 stride, columns 26/27.
         87 => {
             let num46 = fx / 54;
             let num52 = fx / 1998;
@@ -576,7 +580,7 @@ pub fn glow_switch(
                 out.glow = Some(GlowData { mask: 121, src, color: METEOR_GLOW });
             }
         }
-        // `case 14` (:6397-6413): tables — columns 31/32 (54 grid), no
+        // `case 14` (:6520-6535): tables — columns 31/32 (54 grid), no
         // stride unwind.
         14 => {
             let num46 = fx / 54;
@@ -588,7 +592,7 @@ pub fn glow_switch(
                 out.glow = Some(GlowData { mask: 124, src, color: METEOR_GLOW });
             }
         }
-        // `case 93` (:6414-6428): lamps — 1998 stride AND `tileTop += 2`,
+        // `case 93` (:6537-6550): lamps — 1998 stride AND `tileTop += 2`,
         // row 27.
         93 => {
             let num46 = fy / 54;
@@ -600,7 +604,7 @@ pub fn glow_switch(
                 out.glow = Some(GlowData { mask: 62, src: rect_plain(fx, fy % 54, height), color: martian });
             }
         }
-        // `case 18` (:6429-6445): workbenches — columns 27/28 (36 grid).
+        // `case 18` (:6552-6567): workbenches — columns 27/28 (36 grid).
         18 => {
             let num46 = fx / 36;
             let src = rect_plain(fx % 36, fy, height);
@@ -611,7 +615,7 @@ pub fn glow_switch(
                 out.glow = Some(GlowData { mask: 125, src, color: METEOR_GLOW });
             }
         }
-        // `case 101` (:6446-6465): bookcases — 1998 stride with a 72 (not
+        // `case 101` (:6569-6587): bookcases — 1998 stride with a 72 (not
         // 36) row step, columns 28/29.
         101 => {
             let num46 = fx / 54;
@@ -626,7 +630,7 @@ pub fn glow_switch(
                 out.glow = Some(GlowData { mask: 115, src, color: METEOR_GLOW });
             }
         }
-        // `case 104` (:6466-6486): grandfather clocks — 2016 stride with a
+        // `case 104` (:6589-6608): grandfather clocks — 2016 stride with a
         // 90 row step AND `tileTop = 2`, columns 24/25 (36 grid).
         104 => {
             let num46 = fx / 36;
@@ -642,7 +646,7 @@ pub fn glow_switch(
                 out.glow = Some(GlowData { mask: 118, src, color: METEOR_GLOW });
             }
         }
-        // `case 172` (:6487-6506): sinks — 2014 stride (53 rows of 38),
+        // `case 172` (:6610-6628): sinks — 2014 stride (53 rows of 38),
         // rows 28/29.
         172 => {
             let num46 = fy / 38;
@@ -657,13 +661,13 @@ pub fn glow_switch(
                 out.glow = Some(GlowData { mask: 122, src, color: METEOR_GLOW });
             }
         }
-        // `case 711` (:4931-4939) — the FIRST switch's glow, folded in here:
+        // `case 711` (:5016-5024) — the FIRST switch's glow, folded in here:
         // 711 has no second-switch case and no other pass writes its glow,
         // so the record is identical at this seam. The texture is the
         // boulder's own tile sheet (`TextureAssets.Tile[711]`), i.e. the
         // mask-0 [`TILE_SHEET_GLOW`] sentinel, the rect the framed spelling
         // `(tileFrameX + addFrX, tileFrameY + addFrY, tileWidth, tileHeight)`
-        // (:4938), and `glowColor` keeps the :4538 default
+        // (:5023), and `glowColor` keeps the :4578 default
         // `Color.Transparent` = (0, 0, 0, 0) — the case never writes it.
         711 => out.glow = Some(GlowData { mask: TILE_SHEET_GLOW, src: rect_framed(height), color: [0, 0, 0, 0] }),
         _ => {}
@@ -675,10 +679,10 @@ pub fn glow_switch(
 /// `apply_world_corrections` (`render/tiles.rs`): case 518's float, the
 /// oasis/sea-oats biome rows and the second (glow) switch — which also
 /// carries `case 711`'s first-switch glow record. `color` is the cell light
-/// (`Lighting.GetColor`, `TileDrawing.cs:4539`) as XNA bytes — the 637/638
-/// lerps use it. `tile_frame` is `Main.tileFrame[kind]` (`:4533`) — case
+/// (`Lighting.GetColor`, `TileDrawing.cs:4579`) as XNA bytes — the 637/638
+/// lerps use it. `tile_frame` is `Main.tileFrame[kind]` (`:4573`) - case
 /// 564's glow rect reads its PRE-clear `* 36` row. Returns the glow record
-/// for the glow bind (`render/tile_glow.rs`, `TileDrawing.cs:1343-1403`);
+/// for the glow bind (`render/tile_glow.rs`, `TileDrawing.cs:1361-1421`);
 /// the frame/top deltas are folded into `data` in place.
 #[allow(clippy::too_many_arguments)]
 pub fn apply_cases_a(
@@ -696,7 +700,7 @@ pub fn apply_cases_a(
     let kind = tile.kind;
     // The C# `ref short tileFrameX/tileFrameY` locals: any FIRST-switch
     // rewrite (`frame_x_override`/`frame_y_override`) is what the second
-    // switch reads (`TileDrawing.cs:4938`, `:6294-6311` for 441/468).
+    // switch reads (`TileDrawing.cs:5023`, `:6417-6433` for 441/468).
     let fx = data.frame_x_override.unwrap_or(tile.frame_x) as i32;
     let fy = data.frame_y_override.unwrap_or(tile.frame_y) as i32;
     match kind {
@@ -711,7 +715,7 @@ pub fn apply_cases_a(
                 .wrapping_add(oasis_plants_add_fr_y(world, x, y, fx, fy));
         }
         529 => {
-            // `WorldGen.beachDistance` (WorldGen.cs:86914) — the same 380
+            // `WorldGen.beachDistance` (WorldGen.cs:4058) — the same 380
             // constant drawdata.rs uses for the palm probe.
             data.add_fr_y = data
                 .add_fr_y
@@ -733,8 +737,8 @@ pub fn apply_cases_a(
         mouse_text_color,
         martian_light,
         disco,
-        // The shared 217/218 arm value (`TileDrawing.cs:5523-5528`) the
-        // C# still holds when case 564's glow rect reads it (`:6109`).
+        // The shared 217/218 arm value (`TileDrawing.cs:5631-5636`) the
+        // C# still holds when case 564's glow rect reads it (`:6220`).
         tile_frame * 36,
     );
     pass.apply(data);
@@ -773,7 +777,7 @@ mod tests {
         (d, g)
     }
 
-    // ---- case 518: the LilyPad float (TileDrawing.cs:4604-4630) ----
+    // ---- case 518: the LilyPad float (TileDrawing.cs:4653-4680) ----
 
     #[test]
     fn test_DW_F9d_lily_pad_liquid_levels() {
@@ -943,7 +947,7 @@ mod tests {
             assert_eq!(g.src, [18, 36, 16, 16], "kind {kind}");
         }
         // 634 is the ash-tree variant: 20x20 from the first switch's tree
-        // arm (drawdata.rs :4650-4662), so its glow rect is 20x20.
+        // arm (TileDrawing.cs:4696-4716), so its glow rect is 20x20.
         let (d, g) = dd(634, 3, 7, 18, 36);
         let g = g.unwrap();
         assert_eq!((g.mask, g.color), (315, [255, 255, 255, 255]));
@@ -979,7 +983,7 @@ mod tests {
         assert_eq!(d.add_fr_y, 108); // first switch: 3 * 36
         let g = apply_cases_a(&mut d, &w, &t, 0, 0, [255; 4], 255, 0.0, [255, 0, 0], 3).unwrap();
         assert_eq!(g.src[1], 108); // rect y = fy + pre-clear addFrY
-        assert_eq!(d.add_fr_y, 0); // :6112 clear via the delta
+        assert_eq!(d.add_fr_y, 0); // :6223 clear via the delta
         // 638: 75% lerp toward the cell colour, height minus half-brick.
         let mut t = tile_of(638, 0, 0);
         t.flags |= FLAG_HALF_BRICK;
@@ -989,8 +993,9 @@ mod tests {
         // lerp(255, 0, .75) = 63.75 → 63 (byte truncation).
         assert_eq!(g.color, [63, 63, 63, 255]);
         assert_eq!(g.src[3], 16 - 8);
-        // 637: same lerp, framed rect, mask 0 (the painted sheet is not
-        // bound here — deviation). The first switch's plant arm makes it
+        // 637: same lerp, framed rect, mask 0 (the tile sheet; the cell's
+        // paint is applied by `render/tile_glow.rs` `glow_sheet_paint` →
+        // `push_sprite_paint`). The first switch's plant arm makes it
         // 20 px tall.
         let t = tile_of(637, 0, 0);
         let mut d = draw_data(637, 0, 0, 0, 0, 0, false);
@@ -1002,7 +1007,7 @@ mod tests {
 
     #[test]
     fn test_DW_F9d_glow_platform_conduits() {
-        // case 19 (TileDrawing.cs:6157-6173): rows 26/27 of the 18 grid,
+        // case 19 (TileDrawing.cs:6268-6283): rows 26/27 of the 18 grid,
         // rect Y folds % 18; martian glow b=100 at martianLight 0.
         let (_, g) = dd(19, 0, 0, 36, 26 * 18);
         let g = g.unwrap();
@@ -1060,7 +1065,7 @@ mod tests {
         assert_eq!(dd(18, 0, 0, 27 * 36, 0).1.unwrap().mask, 69);
         assert_eq!(dd(18, 0, 0, 28 * 36, 0).1.unwrap().mask, 125);
         // Chairs 15: rows 32/33 of 40; toilets 497 share the arm but never
-        // glow (the `typeCache == 15` gate, :6251).
+        // glow (the `typeCache == 15` gate, :6370).
         assert_eq!(dd(15, 0, 0, 0, 32 * 40).1.unwrap().mask, 54);
         assert_eq!(dd(15, 0, 0, 0, 33 * 40).1.unwrap().mask, 116);
         assert!(dd(497, 0, 0, 0, 32 * 40).1.is_none());
@@ -1072,7 +1077,7 @@ mod tests {
         // The C# glow gates read the RAW tileFrameX — a style-block-1
         // dresser (fx 1998 + 24*54) unwinds its frame but its raw column
         // is 61, NOT 24, so it does NOT glow. The unwinds run regardless.
-        // Dressers 88 (TileDrawing.cs:6343-6362).
+        // Dressers 88 (TileDrawing.cs:6466-6484).
         let (d, g) = dd(88, 0, 0, 1998, 0);
         assert_eq!((d.add_fr_x, d.add_fr_y), (-1998, 36));
         assert_eq!(g, None);
@@ -1114,7 +1119,7 @@ mod tests {
     fn test_DW_F9d_glow_y_strides_and_tops() {
         // Same raw-frame rule for the Y strides: the gate reads the raw
         // tileFrameY row, so block-1 frames unwind but never glow.
-        // Hanging lanterns 42 (TileDrawing.cs:6363-6376): fy 2016 unwinds
+        // Hanging lanterns 42 (TileDrawing.cs:6486-6498): fy 2016 unwinds
         // -2016/+36; row 33 of block 1 does NOT glow (raw row 89).
         let (d, g) = dd(42, 0, 0, 0, 2016);
         assert_eq!((d.add_fr_x, d.add_fr_y), (36, -2016));
@@ -1167,7 +1172,7 @@ mod tests {
 
     #[test]
     fn test_DW_F9d_glow_long_moss_columns() {
-        // case 184 (:6114-6151): the five moss colours by column, raw
+        // case 184 (:6225-6262): the five moss colours by column, raw
         // frame rect (no addFr*), 20 px wide from the first switch.
         for (fx, col) in [
             (110i16, LAVA_MOSS_GLOW),
@@ -1194,7 +1199,7 @@ mod tests {
     }
 
     /// TILE-DRAW-2 (W4-f15): 564's glow rect reads the PRE-clear animation
-    /// row — C# :6109 reads `addFrY = tileFrame*36` before :6112 zeroes it.
+    /// row — C# :6220 reads `addFrY = tileFrame*36` before :6223 zeroes it.
     #[test]
     fn test_TD2_glow_564_rect_reads_pre_clear_row() {
         let w = World::new("t".into(), 64, 64);
@@ -1209,11 +1214,11 @@ mod tests {
     }
 
     /// TILE-DRAW-2 (W4-f15): 711's FIRST-switch glow record
-    /// (`TileDrawing.cs:4931-4939`): the glow texture is the tile sheet
+    /// (`TileDrawing.cs:5016-5024`): the glow texture is the tile sheet
     /// (`TILE_SHEET_GLOW`, the array sentinel the draw pass maps back to
     /// `TextureAssets.Tile`), framed rect on the post-first-switch metrics
     /// (18 wide on later columns, 20 tall), colour stays the init
-    /// `Color.Transparent` (`:4538`). XNA/FNA define `Color.Transparent` as
+    /// `Color.Transparent` (`:4578`). XNA/FNA define `Color.Transparent` as
     /// `new Color(0)` — all four bytes 0 (see the FNA/MonoGame Color ctor;
     /// the RGB bytes are not white).
     #[test]
@@ -1230,17 +1235,17 @@ mod tests {
 
     #[test]
     fn test_DW_d62_rainbow_boulder_first_switch_glow() {
-        // case 711 (TileDrawing.cs:4931-4939): the glow texture is the
+        // case 711 (TileDrawing.cs:5016-5024): the glow texture is the
         // boulder's own sheet (TILE_SHEET_GLOW), the rect is the framed
         // spelling, glowColor stays Color.Transparent = (0,0,0,0)
-        // (`:4538` — XNA/FNA `new Color(0)`, all bytes zero).
+        // (`:4578` — XNA/FNA `new Color(0)`, all bytes zero).
         let (d, g) = dd(711, 0, 0, 0, 0);
         let g = g.unwrap();
         assert_eq!(g.mask, TILE_SHEET_GLOW);
         assert_eq!(g.src, [0, 0, 16, 20]); // fx 0 keeps width 16
         assert_eq!(g.color, [0, 0, 0, 0]);
         assert_eq!((d.width, d.height), (16, 20));
-        // Later frame columns: width 18 rides the glow rect too (:4938
+        // Later frame columns: width 18 rides the glow rect too (:5023
         // reads the post-`tileWidth = 18` local).
         let (d, g) = dd(711, 0, 0, 18, 0);
         assert_eq!(g.unwrap().src, [18, 0, 18, 20]);
@@ -1281,8 +1286,8 @@ mod tests {
     }
 
     /// W4-g34 deviation-fix witness (WRITTEN NOT RUN — code-only mode):
-    /// `solid_tile` is the FULL `WorldGen.SolidTile` (`WorldGen.cs:70111-
-    /// 70132`) — the case-4 probe now feeds from it (`render/tiles.rs`), so
+    /// `solid_tile` is the FULL `WorldGen.SolidTile` (`WorldGen.cs:70872-
+    /// 70893`) — the case-4 probe now feeds from it (`render/tiles.rs`), so
     /// the half-brick / slope / inactive clauses all veto. Kind 1
     /// (StoneBlock) is solid and not solid-top.
     #[test]
@@ -1291,7 +1296,7 @@ mod tests {
         let mut w = World::new("t".into(), 64, 64);
         // Out-of-array is the C# `catch` path, NOT the null-tile path:
         // `Main.tile[i, j]` throws for an out-of-range index and the catch
-        // returns false (`WorldGen.cs:70128-70131`). Only an in-bounds NULL
+        // returns false (`WorldGen.cs:70889-70892`). Only an in-bounds NULL
         // tile returns true (:70115-70118); the port's dense `World::tiles`
         // grid has no null elements, so `World::tile` `None` (out of range)
         // is the false case.
@@ -1301,7 +1306,7 @@ mod tests {
         // A plain solid block is true.
         put(&mut w, 10, 9, 1);
         assert!(solid_tile(&w, 10, 9));
-        // Half-brick vetoes (:70119).
+        // Half-brick vetoes (:70880).
         let i = w.index(10, 9);
         w.tiles[i].flags |= FLAG_HALF_BRICK;
         assert!(!solid_tile(&w, 10, 9));

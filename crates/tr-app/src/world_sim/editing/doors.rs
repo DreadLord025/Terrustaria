@@ -463,8 +463,8 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         return true;
     }
     // `Player.TileInteractionsUse`'s Eternia Crystal Stand arm
-    // (`Player.cs:32401-32446`): a click on tile 466 always consumes the
-    // press (`flag2 = true`) and arms the quick-grapple lock (`:32404`);
+    // (`Player.cs:32702-32748`): a click on tile 466 always consumes the
+    // press (`flag2 = true`) and arms the quick-grapple lock (`:32705`);
     // while the Old One's Army runs it asks to skip the wave break
     // (`DD2Event.RequestToSkipWaitTime` — I9-21), otherwise the no-wave
     // summon arm consumes a 3828 and calls `DD2Event.SummonCrystal`
@@ -475,13 +475,13 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         .tile(tx, ty)
         .is_some_and(|t| t.active() && t.kind == 466)
     {
-        // `Player.cs:32403-32404` — `flag2 = true` is the arm's return, and
+        // `Player.cs:32704-32705` — `flag2 = true` is the arm's return, and
         // `GamepadEnableGrappleCooldown()` runs before either sub-arm.
         if let Some(p) = app.player.as_mut() {
             p.gamepad_enable_grapple_cooldown();
         }
         if app.world.dd2_event_ongoing {
-            // `DD2Event.IsStandActive(x, y)` (`DD2Event.cs:1765-1777`): the
+            // `DD2Event.IsStandActive(x, y)` (`DD2Event.cs:1767-1779`): the
             // FIRST live 548's Bottom within 36 px of the clicked tile's
             // centre.
             if let Some(crystal) = app.npcs.iter().find(|n| {
@@ -490,30 +490,56 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                 let (cx, cy) = crystal.center();
                 let (_, h) = crystal.size();
                 let bottom = (cx, cy + h * 0.5);
-                if tr_core::dd2_victory::is_stand_active(bottom, (tx, ty)) {
-                    // `DD2Event.RequestToSkipWaitTime` (`:1779-1793`): the
-                    // `> 60` gate (strict), the NPCDeath7 cue, then the SP
-                    // `AttemptToSkipWaitTime` (`SetEnemySpawningOnHold(60)`).
-                    if let Some(hold) =
-                        tr_core::dd2_victory::attempt_skip_wait_time(app.world.dd2_spawn_hold)
-                    {
-                        // `DD2Event.cs:1785` — `PlaySound(SoundID.NPCDeath7,
-                        // x * 16 + 8, y * 16 + 8)`: the LegacySoundStyle(4,7)
-                        // style façade, not a raw cue — the audio-only
-                        // GetRandomPitch NextFloat plus case 4's ONE
-                        // `Next(-10, 11)` pitch draw on `UpdatePlayers`.
-                        app.audio.play_npc_death_style(
-                            7,
-                            tx as f32 * 16.0 + 8.0,
-                            ty as f32 * 16.0 + 8.0,
-                            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                        );
-                        app.world.dd2_spawn_hold = hold;
+                if app.world.dd2_spawn_hold > 60
+                    && tr_core::dd2_victory::is_stand_active(bottom, (tx, ty))
+                {
+                    // `DD2Event.RequestToSkipWaitTime` (`DD2Event.cs:1781-1795`):
+                    // the `> 60` gate (strict), the NPCDeath7 cue, then the
+                    // netMode split: single-player (`0`) runs
+                    // `AttemptToSkipWaitTime` (`SetEnemySpawningOnHold(60)`), a
+                    // client (`1`) sends `143` and leaves its local hold
+                    // untouched, the server (`2`) writes nothing (`netglue.rs`'s
+                    // `143` handler applies the hold + broadcasts `116`).
+                    // `DD2Event.cs:1785` — `PlaySound(SoundID.NPCDeath7,
+                    // x * 16 + 8, y * 16 + 8)`: the LegacySoundStyle(4,7)
+                    // style façade, not a raw cue — the audio-only
+                    // GetRandomPitch NextFloat plus case 4's ONE
+                    // `Next(-10, 11)` pitch draw on `UpdatePlayers`.
+                    app.audio.play_npc_death_style(
+                        7,
+                        tx as f32 * 16.0 + 8.0,
+                        ty as f32 * 16.0 + 8.0,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    );
+                    match &app.net {
+                        crate::app::NetRole::Off => {
+                            if let Some(hold) = tr_core::dd2_victory::attempt_skip_wait_time(
+                                app.world.dd2_spawn_hold,
+                            ) {
+                                app.world.dd2_spawn_hold = hold;
+                            }
+                        }
+                        crate::app::NetRole::Client(client) => {
+                            client.send(&crate::net::C2s::CrystalInvasionSkip);
+                        }
+                        crate::app::NetRole::Host(server) => {
+                            // Host & Play: the host client's `143` reaches the
+                            // in-process server, which applies the skip and
+                            // broadcasts `116` (`DD2Event.cs:946-950`).
+                            if let Some(hold) = tr_core::dd2_victory::attempt_skip_wait_time(
+                                app.world.dd2_spawn_hold,
+                            ) {
+                                app.world.dd2_spawn_hold = hold;
+                                server.broadcast(&crate::net::S2c::CrystalInvasionWait(
+                                    crate::net::CrystalInvasionWait { time_left: hold },
+                                ));
+                            }
+                        }
                     }
                 }
             }
         } else {
-            // `Player.cs:32423-32446` — `flag6 = !Ongoing && !AnyNPCs(548) &&
+            // `Player.cs:32726-32748` — `flag6 = !Ongoing && !AnyNPCs(548) &&
             // !pumpkinMoon && !snowMoon`, then the 3828 anywhere inventory /
             // open void bag, `WouldFailSpawningHere`, the reverse-order
             // consume and `DD2Event.SummonCrystal(myX, num28, whoAmI)`.
@@ -522,7 +548,7 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         return true;
     }
     // S1-P-i55 — the golf tee's right-click arm (`TileInteractionsUse`'s
-    // `type == 494` branch, `Player.cs:32342-32354`): EVERY owned golf ball
+    // `type == 494` branch, `Player.cs:32643-32655`): EVERY owned golf ball
     // dies (the C# loop tests type+owner only — no `active` gate), then the
     // preferred ball spawns on THIS tee with `ai1 = -1` (the sentinel).
     // The arm consumes the click (`flag2 = true`) whether or not a ball
@@ -545,7 +571,7 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             &app.inventory,
             &app.player.as_ref().map(|p| p.equipped).unwrap_or([0; 20]),
         );
-        // `:32353` — the spawn at `(x*16 + 8.5, y*16 + 6)` CENTRE, zero
+        // `:32654` — the spawn at `(x*16 + 8.5, y*16 + 6)` CENTRE, zero
         // velocity, damage 0, ai0 0 / ai1 -1. The port's seam takes the
         // top-left, so the row's half-box comes off.
         let row = crate::projectile::proj_data(preferred);
@@ -566,13 +592,13 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         return true;
     }
     // W4-d8 DOC-SWEEP (5) — the firework fountain's right-click arm
-    // (`TileInteractionsUse`'s `type == 338` branch, `Player.cs:32355-
-    // 32377`): the anchor shifts UP one when the clicked cell's frameY is
+    // (`TileInteractionsUse`'s `type == 338` branch, `Player.cs:32656-
+    // 32678`): the anchor shifts UP one when the clicked cell's frameY is
     // 18 (the fountain's bottom row), the pool dedupe (an active aiStyle-73
     // shot anchored at the same tile skips the spawn), then ONE fountain
     // of `419 + Next(4)` at `(x*16 + 8, y*16 + 2)`, zero velocity, damage
     // 0, ai0/ai1 = the anchor tile. The `originatedFromActivableTile` flag
-    // (`:32375`) has no consumer in the 1.4.5.8 decompile (the field is
+    // (`:32676`) has no consumer in the 1.4.5.8 decompile (the field is
     // written at 5 sites, read nowhere) — the port drops it (the census
     // note). The click is consumed (`flag2 = true`) whether or not the
     // dedupe passed. The wiring twin (`Wiring.cs:1522-1546`) already lives
@@ -583,13 +609,13 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         .tile(tx, ty)
         .is_some_and(|t| t.active() && t.kind == 338)
     {
-        // `:32358-32362` — the anchor: the clicked cell, up one on the
+        // `:32659-32663` — the anchor: the clicked cell, up one on the
         // bottom row.
         let mut anchor_y = ty;
         if app.world.tile(tx, anchor_y).is_some_and(|t| t.frame_y == 18) {
             anchor_y -= 1;
         }
-        // `:32363-32371` — the dedupe scan: an active aiStyle-73 fountain
+        // `:32664-32672` — the dedupe scan: an active aiStyle-73 fountain
         // anchored at (tx, anchor_y) blocks the spawn.
         let already = app.projectiles.slots().iter().any(|p| {
             p.active
@@ -598,7 +624,7 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                 && p.ai[1] == anchor_y as f32
         });
         if !already {
-            // `:32374` — `419 + Main.rand.Next(4)` on the UpdatePlayers
+            // `:32675` — `419 + Main.rand.Next(4)` on the UpdatePlayers
             // stream (the TileInteractionsUse ride, `Main.cs:17754`).
             let kind = 419
                 + app
@@ -626,7 +652,7 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         return true;
     }
     // The Lihzahrd Altar arm (`TileInteractionsUse`'s `type == 237`
-    // branch, `Player.cs:32755-32790`): the right-click on the altar
+    // branch, `Player.cs:33072-33104`): the right-click on the altar
     // consumes the click and, with a Power Cell 1293 in the INVENTORY
     // (the vanilla scans the inventory, not the held item), no living
     // Golem, hardmode and Plantera down, summons the boss. The arm runs
@@ -640,16 +666,16 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         return use_golem_altar(app);
     }
     // W4-e10 gap census — the sign arm (`TileInteractionsUse`'s
-    // `Main.tileSign[type]` branch, `Player.cs:32693-32723`): a re-click
-    // on the OPEN sign closes it WITH the cue (`CloseSign()` `:32699`,
-    // the `:33537` site); otherwise single-player opens locally
-    // (`OpenSign(Sign.ReadSign)` `:32706` — create-if-missing, the
-    // `:33547` Menu_Open) and the MP client asks the host with `46`
-    // (`:32720`, the origin decode `:32710-32718` is `signs::origin`'s
+    // `Main.tileSign[type]` branch, `Player.cs:33003-33034`): a re-click
+    // on the OPEN sign closes it WITH the cue (`CloseSign()` `:33009`,
+    // the `:33848` site); otherwise single-player opens locally
+    // (`OpenSign(Sign.ReadSign)` `:33016` — create-if-missing, the
+    // `:33862` Menu_Open) and the MP client asks the host with `46`
+    // (`:33030`, the origin decode `:33020-33028` is `signs::origin`'s
     // frame probe). The arm consumes the click either way (`flag2`).
     // Sign kinds are disjoint from the furniture dispatch below, so the
     // branch sits ahead of `interact_at` like the altar's. The C# gates
-    // on the CLICKED tile's kind (`Main.tileSign[type]` `:32693`) — the
+    // on the CLICKED tile's kind (`Main.tileSign[type]` `:33003`) — the
     // origin probe alone could decode a non-sign cell onto a sign.
     let clicked_sign = app
         .world
@@ -665,14 +691,14 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                 .position(|r| r.x == sx && r.y == sy)
                 .is_some_and(|i| i as i32 == current);
             if same {
-                crate::signs::close_sign(app, false); // `:32699`
+                crate::signs::close_sign(app, false); // `:33009`
             } else if let crate::app::NetRole::Client(client) = &app.net {
                 client.send(&crate::net::C2s::SignRequest(crate::net::SignRequest {
                     x: sx as i16,
                     y: sy as i16,
-                })); // `:32720` — the host answers `47`, the client arm opens
+                })); // `:33030` — the host answers `47`, the client arm opens
             } else if let Some(idx) = crate::signs::find_or_create(&mut app.world.signs, sx, sy) {
-                crate::signs::open_sign(app, idx as i32); // `:32706`
+                crate::signs::open_sign(app, idx as i32); // `:33016`
             }
         }
         return true;
@@ -681,12 +707,12 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
     // pre-fix tree) was unreachable: the live arm above returns `true` on the
     // exact same predicate. Deleted.
     // W4-c36 DOC-SWEEP — the locked Lihzahrd door arm (`TileInteractionsUse`'s
-    // `type == 10` branch, `Player.cs:32792-32836`): `WorldGen.IsLockedDoor`
-    // (`:69191-69197`, tile 10, frameY 594-646, frameX < 54) + a Temple Key
-    // 1141 in the 58-slot inventory scan (`:32799-32813`) — the key pays,
-    // `WorldGen.UnlockDoor` (`:37599-37627`) shifts the three locked cells
+    // `type == 10` branch, `Player.cs:33105-33166`): `WorldGen.IsLockedDoor`
+    // (`:69942-69951`, tile 10, frameY 594-646, frameX < 54) + a Temple Key
+    // 1141 in the 58-slot inventory scan (`:33112-33129`) — the key pays,
+    // `WorldGen.UnlockDoor` (`:38015-38044`) shifts the three locked cells
     // down 54 frameY and fires progression 22 (TEMPLE_RAIDER). The void-bag
-    // fallback (`:32816-32834`) scans bank4 with the same shape. The C#'s
+    // fallback (`:33130-33149`) scans bank4 with the same shape. The C#'s
     // `flag2 = true` consumes the click either way; the port's dispatcher
     // would answer `DoorBlocked` (open_door refuses the locked frames), so
     // the arm runs BEFORE `interact_at` and consumes on a locked door.
@@ -782,7 +808,7 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
     // (`edit::is_locked_door`) and returns `true`. Deleted with its
     // `unlock_golden_door` twin; the live `unlock_temple_door` + core
     // `edit::unlock_door` are the single implementation.
-    // `Player.cs:32522-32531`: using a 441/468 signal / gem-lock button plays
+    // `Player.cs:32515-32528`: using a 441/468 signal / gem-lock button plays
     // the type-2 temporary animation at the 2x2 anchor, relays msg 77, then
     // trips `Wiring.HitSwitch(myX, myY)` and sends `59 HitSwitch`.
     if let Some(t) = app.world.tile(tx, ty).filter(|t| t.active()) {
@@ -832,8 +858,9 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
     // case-8/9 draws happen only after the attenuation gate.
     let door_kind = app.world.tile(tx, ty).filter(|t| t.active()).map(|t| t.kind);
     if matches!(door_kind, Some(386 | 387)) {
-        let (player, npcs) = (&app.player, &app.npcs);
-        let blocked = |x: i32, y: i32| cell_blocked_by_entity(player.as_ref(), npcs, x, y);
+        let (player, npcs, peers) = (&app.player, &app.npcs, &app.remote_players);
+        let blocked =
+            |x: i32, y: i32| cell_blocked_by_entity_peers(player.as_ref(), peers, npcs, x, y);
         let center_y = app.player.as_ref().map(|p| p.center().1);
         let tile_top = ty as f32 * TILE_PX;
         let above = center_y.is_some_and(|cy| tile_top > cy);
@@ -846,7 +873,7 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             Some(cy) if tile_top < cy => -1,
             _ => 0,
         };
-        let (res1, cue1) = edit::shift_trapdoor(
+        let (mut res1, cue1) = edit::shift_trapdoor(
             &mut app.world,
             tx,
             ty,
@@ -855,6 +882,11 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             &blocked,
             app.rngs.stream(crate::app::RngKey::UpdatePlayers),
         );
+        // C# executes both `ShiftTrapdoor` calls in full
+        // (`Player.cs:32595-32599`); each call's validate-square cleanup
+        // kills drop immediately, so the refused first attempt's cleanup
+        // drops (`res1.object_drops`) are kept, ahead of the retry's.
+        let mut drops = std::mem::take(&mut res1.object_drops);
         let (res, cue, attempt) = if res1.shifted {
             (res1, cue1, 1i32)
         } else {
@@ -920,14 +952,16 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             let action = if door_kind == Some(387) { 2 } else { 3 };
             app.send_door_toggle(action, tx, ty, attempt * side_sign);
         }
-        spawn_shift_drops(app, &res.object_drops);
+        drops.extend(res.object_drops);
+        spawn_shift_drops(app, &drops);
         app.world_key = None;
         return true;
     }
     if matches!(door_kind, Some(388 | 389)) {
         let closing = door_kind == Some(389); // `:32307` — flag4
-        let (player, npcs) = (&app.player, &app.npcs);
-        let blocked = |x: i32, y: i32| cell_blocked_by_entity(player.as_ref(), npcs, x, y);
+        let (player, npcs, peers) = (&app.player, &app.npcs, &app.remote_players);
+        let blocked =
+            |x: i32, y: i32| cell_blocked_by_entity_peers(player.as_ref(), peers, npcs, x, y);
         let (res, cue) = edit::shift_tall_gate(
             &mut app.world,
             tx,
@@ -973,10 +1007,12 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         && edit::open_door_would_succeed(&app.world, tx, ty, direction)
             != edit::DoorPrediction::Refused;
     // The entity half of `Collision.EmptyTile` (`Collision.cs:1359`): the
-    // closing column must be free of the player and NPCs. Disjoint field
-    // borrows - the world write happens inside `interact_at`.
-    let (player, npcs) = (&app.player, &app.npcs);
-    let cell_blocked = |x: i32, y: i32| cell_blocked_by_entity(player.as_ref(), npcs, x, y);
+    // closing column must be free of the player, the remote peers and the
+    // NPCs (c24961). Disjoint field borrows - the world write happens inside
+    // `interact_at`.
+    let (player, npcs, peers) = (&app.player, &app.npcs, &app.remote_players);
+    let cell_blocked =
+        |x: i32, y: i32| cell_blocked_by_entity_peers(player.as_ref(), peers, npcs, x, y);
     // W4-g83: the door ops' cleanup kills' framing dispatch rides the
     // UpdatePlayers stream (the active genRand of the player tick).
     let result = edit::interact_at(
@@ -1354,25 +1390,47 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         }
         _ => {}
     }
-    let door_opened = matches!(result, edit::TileInteraction::DoorOpened { .. });
+    let door_closed = matches!(result, edit::TileInteraction::DoorClosed { .. });
     let Some((cue, drops)) = interaction_events(result) else {
         return false;
     };
     // B5-10 - the C# sends `19` on the tile KIND condition after the open
-    // attempt (`Player.cs:32841-32853`: `type != 10` after `OpenDoor`, even
+    // attempt (`Player.cs:33154-33165`: `type != 10` after `OpenDoor`, even
     // when the open failed/cleanup-killed), and on `CloseDoor`'s success
-    // (`:32861`). The `19` id parks until d90's `DOOR_TOGGLE` codec merges;
+    // (`:33171-33174`). The `19` id parks until d90's `DOOR_TOGGLE` codec merges;
     // the decision is recorded here.
     let door_post_kind = app.world.tile(tx, ty).map(|t| t.kind);
     if door_pre_kind == Some(10) && door_post_kind != Some(10) {
-        // W5-10 (F2) — `Player.cs:32844`/`:32851`: the byte is
+        // W5-10 (F2) / c24953 — `Player.cs:33154-33164`: the byte is
         // `base.direction` when the FIRST `OpenDoor` changed the cell
-        // (opened, or its validate-kill removed it, `:32842`) and
-        // `-base.direction` when only the mirrored retry did (`:32846-32852`).
-        let retried = door_opened && !first_open_ok;
+        // (opened, or its validate-kill removed it) and `-base.direction` when
+        // the first attempt was refused (the cell stayed kind 10) and only
+        // the mirrored retry changed it (the retry may cleanup-kill the
+        // mismatching square and still leave `DoorBlocked`, so the gate is
+        // `!first_open_ok`, not `door_opened`).
+        let retried = !first_open_ok;
         app.send_door_toggle(0, tx, ty, if retried { -direction } else { direction });
-    } else if door_pre_kind == Some(11) && door_post_kind == Some(10) {
+    } else if door_closed {
+        // c24954 — `Player.cs:33171-33174`: the close packet rides
+        // `WorldGen.CloseDoor`'s success (`TileInteraction::DoorClosed`), not
+        // the clicked cell's post kind: CloseDoor turns only the hinge column
+        // to kind 10 and merely deactivates the non-hinge leaf (its kind
+        // stays 11), so a click on that leaf still sends action 1.
         app.send_door_toggle(1, tx, ty, direction);
+    }
+    // c24955/c24956 — C# runs the cleanup kills' `KillTile_DropItems` /
+    // `Item.NewItem` draws (prefix + velocity) inside `OpenDoor`
+    // (`WorldGen.cs:38125-38131`) / `CloseDoor`'s validate (`:32178`) BEFORE
+    // `SoundEngine.PlaySound(8/9)` (`:38143`/`:32218`), whose pitched case-8/9
+    // play draws `Next(-20, 21)` from the same `UpdatePlayers` stream. Spawn
+    // the drops first so the RNG draw order matches the C#.
+    for (id, px, py) in drops {
+        // The tile-interaction drops ride the `UpdatePlayers` stream (the
+        // interaction runs in `Player.ItemCheck`, `Main.cs:17754`). The
+        // positions are PIXELS — the C# `Item.NewItem` rect centre (the g78
+        // FIX-ONCE, `ObjectDrop::spawn_center_px`).
+        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+        spawn_item_drop_px(&mut app.items, rng, id, 1, Vec2::new(px, py));
     }
     if let Some(cue) = cue {
         // S1-E-21i — the door open/close plays upgrade to the faithful
@@ -1411,36 +1469,12 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                 }
             }
             _ => {
-                // The dial's `SoundID.Item4` (`Player.cs:32642`/:32651 —
-                // the style façade at `base.position`, the TOP-LEFT): the
-                // GetRandomPitch NextFloat rides the audio-only stream,
-                // case 2's pitch draw rides `UpdatePlayers`.
-                if cue == "Item_4" {
-                    if let Some(idx) = crate::soundid::SOUND_STYLES
-                        .iter()
-                        .position(|s| s.sound_id == 2 && s.style == 4)
-                    {
-                        let (rx, ry) = app
-                            .player
-                            .as_ref()
-                            .map(|p| (p.x, p.y))
-                            .unwrap_or((tx as f32 * TILE_PX, ty as f32 * TILE_PX));
-                        app.audio.play_use_sound(idx as u16, rx, ry, 0.0, rng);
-                    }
-                } else {
-                    app.audio
-                        .play_at(cue, tx as f32 * TILE_PX, ty as f32 * TILE_PX, 1.0);
-                }
+                // c24957 — the unreachable duplicated `cue == "Item_4"` arm
+                // was deleted: the literal arm above always matches first.
+                app.audio
+                    .play_at(cue, tx as f32 * TILE_PX, ty as f32 * TILE_PX, 1.0);
             }
         }
-    }
-    for (id, px, py) in drops {
-        // The tile-interaction drops ride the `UpdatePlayers` stream (the
-        // interaction runs in `Player.ItemCheck`, `Main.cs:17754`). The
-        // positions are PIXELS — the C# `Item.NewItem` rect centre (the g78
-        // FIX-ONCE, `ObjectDrop::spawn_center_px`).
-        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-        spawn_item_drop_px(&mut app.items, rng, id, 1, Vec2::new(px, py));
     }
     app.world_key = None;
     true
@@ -1491,6 +1525,17 @@ fn crafting_filter_tail(app: &mut App, kind: u16) -> bool {
         return false;
     };
     if !app.crafting_open {
+        // `NewCraftingUI.Open` (`NewCraftingUI.cs:887-890`): opening while the
+        // inventory is closed or without an open chest (`Main.InGuideCraftMenu`
+        // is unported — always false, app/mod.rs:4432) runs
+        // `IngameUIWindows.CloseAll(quiet: true)` first (the port's live-window
+        // teardown, `signs::close_all_windows_quiet`). `Main.PipsCurrentPage =
+        // Recipes` is the only page in the port (`ui/crafting.rs:1923`); the
+        // re-filter branch's `InGuideCraftMenu` teardown (`:946-951`) has no
+        // port state to clear (c24959).
+        if !app.inventory_open || app.player.as_ref().map_or(true, |p| p.chest == -1) {
+            crate::signs::close_all_windows_quiet(app);
+        }
         app.craft_filter = Some(filter);
         app.craft_opened_without_filter = false; // `Open(filter)` → `:903`
         app.crafting_open = true;
@@ -1559,10 +1604,6 @@ fn interaction_events(
         // mapping — no cue, no drops (the C# plays the craft-open sound 10
         // inside `OpenCloseFilter`'s non-quiet path, `NewCraftingUI.cs:894`).
         edit::TileInteraction::StationInteract { .. } => (None, Vec::new()),
-        // W4-e10 — the buff-station family is consumed in `interact_tile` ahead
-        // of this mapping (the buff grant + the `SoundID.ItemNN` style play run
-        // there, `Player.cs:32594-32634`); the arms kill no tiles, so no drops.
-        edit::TileInteraction::BuffStation { .. } => (None, Vec::new()),
         // M7-EXTRACT-1: the extractinator is NOT a click-edge interaction in
         // vanilla — `PlaceThing_ItemInExtractinator` runs inside the held-item
         // swing (`Player.cs:39591`, `:41665`), so the press edge falls through
@@ -1685,13 +1726,21 @@ pub(crate) fn check_bed_spawn(
 /// (`Collision.cs:1361-1383`): the 16×16 cell rectangle must not intersect
 /// any live player or active NPC rectangle (XNA `Rectangle.Intersects`
 /// semantics — int-truncated `(int)position`, the live width/height, strict
-/// overlap, touching edges are free). The player loop skips `dead`/`ghost`
-/// (`:1370`); the NPC loop skips `!active` (`:1377`), the port's `hp <= 0`
-/// (dead NPCs are retain-removed at the end of the death tick, so the
-/// retained roster carries `hp <= 0` as inactive) and reads the live
-/// `size()` box (`NPC.width`/`height`, incl. `size_override`/slime scale).
+/// overlap, touching edges are free). The player loop walks ALL 255
+/// `Main.player` slots (`:1368-1374`) — the local player plus the remote
+/// peers (`App::remote_players`, c24961) — and skips `dead`/`ghost`; the NPC
+/// loop skips `!active` (`:1377`), the port's `hp <= 0` (dead NPCs are
+/// retain-removed at the end of the death tick, so the retained roster
+/// carries `hp <= 0` as inactive) and reads the live `size()` box
+/// (`NPC.width`/`height`, incl. `size_override`/slime scale).
 /// Free of `App` so the gate is unit-testable without the app harness.
-fn cell_blocked_by_entity(player: Option<&Player>, npcs: &[Npc], x: i32, y: i32) -> bool {
+fn cell_blocked_by_entity_peers(
+    player: Option<&Player>,
+    peers: &std::collections::HashMap<u32, crate::net::PlayerNet>,
+    npcs: &[Npc],
+    x: i32,
+    y: i32,
+) -> bool {
     let (x0, y0) = (x * TILE_PX as i32, y * TILE_PX as i32);
     let (x1, y1) = (x0 + TILE_PX as i32, y0 + TILE_PX as i32);
     let intersects = |rx: i32, ry: i32, rw: i32, rh: i32| {
@@ -1714,6 +1763,23 @@ fn cell_blocked_by_entity(player: Option<&Player>, npcs: &[Npc], x: i32, y: i32)
             return true;
         }
     }
+    for peer in peers.values() {
+        // c24961 — `Collision.cs:1368-1374` loops every `Main.player` slot,
+        // so a live remote peer in the cell blocks it too. `net::PlayerNet`
+        // has no `ghost` flag yet (c0232 residual, same as
+        // `net_apply::entity_cell_blocked`): gated by `!dead`, the constant
+        // `WIDTH`×`HEIGHT` box at the truncated position.
+        if !peer.dead
+            && intersects(
+                peer.x as i32,
+                peer.y as i32,
+                crate::player::WIDTH as i32,
+                crate::player::HEIGHT as i32,
+            )
+        {
+            return true;
+        }
+    }
     npcs.iter().any(|n| {
         if n.hp <= 0 {
             return false;
@@ -1723,16 +1789,58 @@ fn cell_blocked_by_entity(player: Option<&Player>, npcs: &[Npc], x: i32, y: i32)
     })
 }
 
+/// Test-only local-only view of [`cell_blocked_by_entity_peers`] (no remote
+/// peers) — the existing unit tests' entry point.
+#[cfg(test)]
+fn cell_blocked_by_entity(player: Option<&Player>, npcs: &[Npc], x: i32, y: i32) -> bool {
+    cell_blocked_by_entity_peers(player, &std::collections::HashMap::new(), npcs, x, y)
+}
+
 /// The shared entity gate for the NPC-side callers (the zombie bash's tall
 /// gate, W4-g24) — the same `Collision.EmptyTile` half the interaction path
 /// uses, re-exported so `world_sim/npcs.rs` need not duplicate the rect math.
 pub(crate) fn cell_blocked_by_entity_pub(
     player: Option<&Player>,
+    peers: &std::collections::HashMap<u32, crate::net::PlayerNet>,
     npcs: &[Npc],
     x: i32,
     y: i32,
 ) -> bool {
-    cell_blocked_by_entity(player, npcs, x, y)
+    cell_blocked_by_entity_peers(player, peers, npcs, x, y)
+}
+
+/// c24961 — the peer half of the entity gate: a live remote peer inside the
+/// cell refuses it, a dead peer does not (`Collision.cs:1368-1374`).
+#[cfg(test)]
+mod entity_gate_peer_tests {
+    use super::*;
+
+    #[test]
+    fn c24961_remote_peer_in_cell_blocks_the_entity_gate() {
+        let mut peers = std::collections::HashMap::new();
+        peers.insert(
+            3u32,
+            crate::net::PlayerNet {
+                id: 3,
+                x: 10.0 * TILE_PX,
+                y: 19.0 * TILE_PX,
+                ..Default::default()
+            },
+        );
+        assert!(
+            cell_blocked_by_entity_peers(None, &peers, &[], 10, 19),
+            "a live remote peer inside the cell blocks it"
+        );
+        assert!(
+            !cell_blocked_by_entity_peers(None, &peers, &[], 11, 19),
+            "an adjacent cell is free"
+        );
+        peers.get_mut(&3).unwrap().dead = true;
+        assert!(
+            !cell_blocked_by_entity_peers(None, &peers, &[], 10, 19),
+            "a dead remote peer does not block"
+        );
+    }
 }
 
 /// The post-arm apply pass for the town aiStyle-7 door attempts (I6-4 /
@@ -1841,8 +1949,9 @@ impl crate::npc_ai_town::TownDoorOps for AppTownDoors<'_> {
     /// town arm calls the plain overload (`NPC.cs:53838`).
     fn close_door(&mut self, x: i32, y: i32) -> bool {
         let mut drops = Vec::new();
-        let (player, npcs) = (&self.app.player, &self.app.npcs);
-        let blocked = |bx: i32, by: i32| cell_blocked_by_entity(player.as_ref(), npcs, bx, by);
+        let (player, npcs, peers) = (&self.app.player, &self.app.npcs, &self.app.remote_players);
+        let blocked =
+            |bx: i32, by: i32| cell_blocked_by_entity_peers(player.as_ref(), peers, npcs, bx, by);
         let closed =
             edit::close_door(&mut self.app.world, x, y, false, &blocked, &mut drops, None, self.app.rngs.stream(crate::app::RngKey::UpdateNpcs));
         if closed {
@@ -1864,8 +1973,9 @@ impl crate::npc_ai_town::TownDoorOps for AppTownDoors<'_> {
     /// `forced = false` — the town arm calls the plain overload
     /// (`NPC.cs:53850`/`:54065`).
     fn shift_tall_gate(&mut self, x: i32, y: i32, closing: bool) -> bool {
-        let (player, npcs) = (&self.app.player, &self.app.npcs);
-        let blocked = |bx: i32, by: i32| cell_blocked_by_entity(player.as_ref(), npcs, bx, by);
+        let (player, npcs, peers) = (&self.app.player, &self.app.npcs, &self.app.remote_players);
+        let blocked =
+            |bx: i32, by: i32| cell_blocked_by_entity_peers(player.as_ref(), peers, npcs, bx, by);
         let (res, cue) = edit::shift_tall_gate(
             &mut self.app.world,
             x,
@@ -3979,6 +4089,45 @@ mod tests {
                 crate::net::C2s::LockAndUnlock(e) if e.action == 2 && e.x == 40 && e.y == 31
             ),
             "52 action 2 carries the clicked cell (`myX, myY`)"
+        );
+    }
+
+    /// c24924/c24925/c24926 — `DD2Event.RequestToSkipWaitTime`
+    /// (`DD2Event.cs:1781-1795`): a `netMode == 1` client sends bodyless `143`
+    /// and leaves its local `dd2_spawn_hold` untouched.
+    #[test]
+    fn c24925_the_eternia_stand_client_sends_143_and_keeps_its_local_hold() {
+        let mut app = flow_app(None, vec![], vec![]);
+        {
+            let t = app.world.tile_mut(5, 5).unwrap();
+            t.kind = 466;
+            t.flags |= FLAG_ACTIVE;
+        }
+        let (w, h) = crate::npc::NpcKind::DD2EterniaCrystal.size();
+        let target = (5.0 * 16.0 + 8.0, 5.0 * 16.0 + 8.0);
+        let mut crystal = crate::npc::Npc::new(
+            crate::npc::NpcKind::DD2EterniaCrystal,
+            target.0 - w * 0.5,
+            target.1 - h,
+            1,
+            0.0,
+        );
+        crystal.hp = crystal.max_hp;
+        app.npcs.push(crystal);
+        let rx = client_frame_capture(&mut app);
+        app.world.dd2_event_ongoing = true;
+        app.world.dd2_spawn_hold = 500;
+        assert!(interact_tile(&mut app, 5, 5), "the stand consumes the press");
+        assert_eq!(
+            app.world.dd2_spawn_hold, 500,
+            "a client never writes the hold locally"
+        );
+        let msg = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the client sent 143");
+        assert!(
+            matches!(msg, crate::net::C2s::CrystalInvasionSkip),
+            "143 CrystalInvasionSkip is bodyless"
         );
     }
 

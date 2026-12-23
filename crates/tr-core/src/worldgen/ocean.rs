@@ -930,6 +930,9 @@ const REMOVE_WATER_MARGIN: i32 = 400;
 /// tail (QuickCleanup, SpreadingGrass, ... read `tiledata::TILE_SOLID`) must
 /// see 192 as NON-solid, which the static table cannot express.
 pub(crate) fn remove_water_from_sand(world: &mut World, world_surface: f64) {
+    // `:16335` — `Main.tileSolid[192] = true` (Living Trees cleared it at
+    // `:15800`; SmoothWorld clears it again at `:16708`).
+    world.tile_solid_192 = true;
     let (max_x, max_y) = (world.width, world.height);
     let surface = world_surface as i32;
     for i in REMOVE_WATER_MARGIN..max_x - REMOVE_WATER_MARGIN {

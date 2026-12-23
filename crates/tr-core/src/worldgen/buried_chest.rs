@@ -77,6 +77,8 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| {
         t.active()
             && !t.inactive()
+            && !(t.kind == 190 && !world.tile_solid_190)
+            && !(t.kind == 192 && !world.tile_solid_192)
             && TILE_SOLID.has(t.kind)
             && !TILE_SOLID_TOP.has(t.kind)
             && !t.half_brick()
@@ -444,10 +446,15 @@ pub(crate) fn add_buried_chest(
                     chest_tile_type = 467;
                 }
             }
+            // `:36526-36529` — the jungle arm's getGoodWorld override.
+            if flags.get_good && rng.range(0, num) == 0 {
+                num10 = GET_GOOD_ITEM as i32;
+                main_item = GET_GOOD_ITEM;
+            }
         }
         // `:36531-36541` — the hell arm (flag8/flag14): the main item is
         // the shuffled table's current entry (`:36534`, the counter advances
-        // on success below); the getGoodWorld override rides the hook.
+        // on success below); the getGoodWorld override (`:36537`) draws here.
         if chest_tile_type == 21 && (chest_style == 4 || (num7 > world.height - 205 && num10 == 0))
         {
             num9 = 4;
@@ -457,9 +464,20 @@ pub(crate) fn add_buried_chest(
                 num10 = item as i32;
                 main_item = item;
             }
+            // `:36537-36540` — the hell arm's getGoodWorld override.
+            if flags.get_good && rng.range(0, num) == 0 {
+                num10 = GET_GOOD_ITEM as i32;
+                main_item = GET_GOOD_ITEM;
+            }
             flag14 = true;
         }
-        // `:36550-36557` — the living-tree arm (flag6): the wall-244 probe
+        // `:36542-36549` — the water-chest style-17 arm (flag5): only the
+        // getGoodWorld override draws here.
+        if chest_tile_type == 21 && num9 == 17 && flags.get_good && rng.range(0, num) == 0 {
+            num10 = GET_GOOD_ITEM as i32;
+            main_item = GET_GOOD_ITEM;
+        }
+        // `:36550-36565` — the living-tree arm (flag6): the wall-244 probe
         // at the anchor's upper-left decides style 12 vs the wood reset
         // (the reset also arms the plain-wood loot `flag`, `:36556`).
         if chest_tile_type == 21 && num9 == 12 {
@@ -470,7 +488,17 @@ pub(crate) fn add_buried_chest(
                 // mirrors `num10`, so the caller's preset must be cleared too.
                 main_item = 0;
                 flag = true;
+            } else if flags.get_good && rng.range(0, num) == 0 {
+                // `:36561-36564` — the living-tree arm's getGoodWorld override.
+                num10 = GET_GOOD_ITEM as i32;
+                main_item = GET_GOOD_ITEM;
             }
+        }
+        // `:36567-36574` — the mushroom style-32 arm (flag7): only the
+        // getGoodWorld override draws here.
+        if chest_tile_type == 21 && num9 == 32 && flags.get_good && rng.range(0, num) == 0 {
+            num10 = GET_GOOD_ITEM as i32;
+            main_item = GET_GOOD_ITEM;
         }
         // `:36579-36587` — the dungeon / locked-biome flags (flag9/flag10)
         // gate loot only (the hook's ctx.dungeon probe).
@@ -670,13 +698,12 @@ pub(crate) fn pass_surface_chests(
                 None
             };
             if let Some(p) = placed {
-                // The stocking hook wants the CALLER's `chestStyle`, not the
-                // resolved `num9`: the C# block reads its own `chestStyle`
-                // parameter (`:36435`, `:36505`) and only the plain-wood
-                // disjunct consults `num9` (`:36437`).
+                // The stocking hook takes BOTH the caller's `chestStyle`
+                // argument (`:36435`, `:36439`, `:36505`, `:36531`, `:37219`)
+                // and the resolved `num9` (`p.style`, `:36542-36613`).
                 super::chest_stock::stock_placed_chest_plain(
-                    world, stock.as_deref_mut(), rng, p.x, p.y, caller_style, p.kind, p.main_item,
-                    true, Some(p.plain_wood),
+                    world, stock.as_deref_mut(), rng, p.x, p.y, caller_style, p.style, p.kind,
+                    p.main_item, true, Some(p.plain_wood),
                 );
                 flag = true;
             } else {

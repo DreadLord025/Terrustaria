@@ -2545,7 +2545,7 @@ pub fn draw_hud(
     // `HoveringOverAnNPC || mouseInterface` gate is applied here.
     if !icon_suppressed {
         let (icon_id, icon_push, icon_reversed, _icon_text) = icon_override;
-        interact_icon::draw(
+        interact_icon::draw_with_pulse(
             r,
             lookups,
             inventory,
@@ -2560,6 +2560,7 @@ pub fn draw_hud(
             icon_id,
             icon_push,
             icon_reversed,
+            pulse,
         );
     }
 
@@ -2630,7 +2631,10 @@ pub fn draw_hud(
     // (the kind default + the sold-in prefix/stack).
     let shop_hover_slot = shop_hover.map(|e| ItemSlot {
         kind: e.item,
-        name: crate::itemdata::ITEMS[e.item as usize].name,
+        // c22838 — bounds-checked lookup (`ITEMS` has 6196 rows).
+        name: crate::itemdata::ITEMS
+            .get(e.item as usize)
+            .map_or("", |d| d.name),
         count: e.stack,
         prefix: e.prefix,
     });
@@ -2904,8 +2908,14 @@ pub fn draw_hud(
             // a09-SH08-1 - the stock row's own stored price
             // (`ShopEntry.value`, the `row_prices` fallback chain) so
             // `AddShopLines` prices the SAME instance the buy charge does.
-            stock_row_value: entry
-                .map(|e| e.value.unwrap_or(crate::itemdata::ITEMS[e.item as usize].value)),
+            // c22838 — bounds-checked lookup (`ITEMS` has 6196 rows).
+            stock_row_value: entry.map(|e| {
+                e.value.unwrap_or_else(|| {
+                    crate::itemdata::ITEMS
+                        .get(e.item as usize)
+                        .map_or(0, |d| d.value)
+                })
+            }),
             shop_custom_price: entry.and_then(|e| e.shop_custom_price),
             // `hoverItem.shopSpecialCurrency` (`Item.cs:289`): the stock
             // row's currency id; every other hover carries the default -1.
@@ -4457,6 +4467,65 @@ mod tests {
         assert!(hud.contains("shift_in_use: shift_pressed"));
         assert!(!hud.contains("shift_in_use: shop_tooltip.as_ref().is_some_and"));
     }
+
+    /// c22830-c22833 — the dialog gate mirrors `GUIChatDraw` (`Main.cs:47953`):
+    /// `(npcChatText != "" || sign != -1) && !editChest` — NOT `talkNPC >= 0`;
+    /// `CanHoldConversation` false clears the text inside `NPCChatPanel.Draw`
+    /// (`NPCChatPanel.cs:54-57`, `:267-276`).
+    #[test]
+    fn c22830_dialog_gate_matches_guichatdraw() {
+        let src = include_str!("mod.rs");
+        let start = src.find("pub fn draw_hud(").expect("draw_hud");
+        let end = src[start..].find("fn hover_context(").expect("hover_context") + start;
+        let hud = &src[start..end];
+        assert!(hud.contains(
+            "if !options_window_open && (!npc_chat_text.is_empty() || sign_open) && !chest_editing {"
+        ));
+        assert!(!hud.contains(
+            "if !options_window_open && (talk_npc.is_some() || sign_open) && !chest_editing {"
+        ));
+        assert!(hud.contains("*close_chat_text = true;"));
+    }
+
+    /// c22835 — `GUIBarsDrawInner` (`Main.cs:44325`) skips the buff row under
+    /// `inFancyUI` (the emote wheel) while still drawing the bars/breath.
+    #[test]
+    fn c22835_buff_row_gated_on_in_fancy_ui() {
+        let src = include_str!("mod.rs");
+        let start = src.find("pub fn draw_hud(").expect("draw_hud");
+        let end = src[start..].find("fn hover_context(").expect("hover_context") + start;
+        let hud = &src[start..end];
+        assert!(hud.contains("let in_fancy_ui = bestiary_open || emotes_state.menu_open;"));
+        assert!(hud.contains(
+            "if let Some(p) = player.filter(|_| !inventory_open && !in_fancy_ui) {"
+        ));
+    }
+
+    /// c22837 — the bestiary branch runs the `DrawMouseOver` pass
+    /// (`IngameFancyUI.cs:224`) between its bars and its cursor.
+    #[test]
+    fn c22837_bestiary_branch_runs_draw_mouse_over() {
+        let src = include_str!("mod.rs");
+        let start = src.find("if bestiary_open {").expect("bestiary branch");
+        let end = src[start..].find("return;").expect("bestiary return") + start;
+        let branch = &src[start..end];
+        let bars = branch.find("resources::draw(").expect("bars");
+        let over = branch.find("resources::try_to_hover(").expect("DrawMouseOver");
+        let cursor = branch.find("cursor::draw_thick_cursor(").expect("cursor");
+        assert!(bars < over && over < cursor, "DrawMouseOver sits between bars and cursor");
+    }
+
+    /// c22838 — the 6196-entry `ITEMS` table is never indexed unchecked by a
+    /// network-supplied `u16` kind in `draw_hud`.
+    #[test]
+    fn c22838_draw_hud_item_lookups_are_bounds_checked() {
+        let src = include_str!("mod.rs");
+        let start = src.find("pub fn draw_hud(").expect("draw_hud");
+        let end = src[start..].find("fn hover_context(").expect("hover_context") + start;
+        let hud = &src[start..end];
+        assert!(!hud.contains("crate::itemdata::ITEMS[mouse_item.kind as usize]"));
+        assert!(!hud.contains("ITEMS[e.item as usize]"));
+    }
 }
 
 /// `RemadeChatMonitor.DrawChat`'s row anchor (`RemadeChatMonitor.cs:83`):
@@ -4761,7 +4830,7 @@ pub fn draw_chat(
 /// `ItemSlot.cs:2225-2229`) and `ChatManager` skips the snippet text
 /// (`ChatManager.cs:230-233`). The tag is parsed back through
 /// `chat::item_from_tag` (`[item...]` normalised to `[i...]`).
-fn draw_chat_item_icon(
+pub(crate) fn draw_chat_item_icon(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     span: &crate::chat::ChatSpan,

@@ -471,6 +471,14 @@ pub(crate) fn draw_publish_packs(
     // rows, so the title's 3.6 px overlap band under-painted the list.)
     draw_chrome_panel(r, lookups, &l);
     let btn = kit::publish_button_size(r, lookups);
+    // The inert title panel's rect (`:64-69`): it sits over the list's top
+    // edge and swallows the overlap band's hover (c1206).
+    let title = crate::lang::text("UI.WorkshopSelectResourcePackToPublishMenuTitle");
+    let title_w = match &lookups.death_font {
+        Some(f) => font_width(f, &title, 1.0),
+        None => r.text_width(&title, 1.0),
+    };
+    let title_rect = kit::workshop_title(l.root, title_w);
     let row_rect = [l.list[0], l.list[1] - state.scroll, l.list[2], l.list[3]];
     // `UIList`'s `OverflowHidden` scissor (`UIList.cs:54-60`,
     // `UIElement.cs:222-237`): a straddling row clips at the list edge and
@@ -487,8 +495,9 @@ pub(crate) fn draw_publish_packs(
         // 330-357`): a card scrolled under the list's top edge is not
         // reachable, so the raw card rect must be intersected with the
         // viewport (`a11-wpub-01-3`).
-        let hover =
-            crate::ui::in_rect(mouse, row.card) && crate::ui::in_rect(mouse, l.list);
+        let hover = crate::ui::in_rect(mouse, row.card)
+            && crate::ui::in_rect(mouse, l.list)
+            && !crate::ui::in_rect(mouse, title_rect);
         // `canPublish = !entry.IsCompressed` (`:149`) — always true here.
         let (bg, border) = publish_row_colors(hover, !pack.is_compressed);
         panel::draw_panel(r, lookups, lookups.ui_panel_bg, row.card, color::tint(bg));
@@ -764,6 +773,14 @@ pub(crate) fn draw_publish_worlds(
     draw_chrome_panel(r, lookups, &l);
     let btn = kit::publish_button_size(r, lookups);
     let extra = size_plate_extra();
+    // The inert title panel's rect: it swallows the overlap band's hover
+    // (c1206).
+    let title = crate::lang::text("UI.WorkshopSelectWorldToPublishMenuTitle");
+    let title_w = match &lookups.death_font {
+        Some(f) => font_width(f, &title, 1.0),
+        None => r.text_width(&title, 1.0),
+    };
+    let title_rect = kit::workshop_title(l.root, title_w);
     let row_rect = [l.list[0], l.list[1] - state.scroll, l.list[2], l.list[3]];
     // The `UIList` scissor (`UIList.cs:54-60`, `UIElement.cs:222-237`). K9-3.
     r.push_clip(l.list);
@@ -776,8 +793,9 @@ pub(crate) fn draw_publish_worlds(
         // 330-357`): a card scrolled under the list's top edge is not
         // reachable, so the raw card rect must be intersected with the
         // viewport (`a11-wpub-01-3`).
-        let hover =
-            crate::ui::in_rect(mouse, row.card) && crate::ui::in_rect(mouse, l.list);
+        let hover = crate::ui::in_rect(mouse, row.card)
+            && crate::ui::in_rect(mouse, l.list)
+            && !crate::ui::in_rect(mouse, title_rect);
         // The world twin has no grey arm (`:61-71`) — every valid row
         // publishes.
         let (bg, border) = publish_row_colors(hover, true);
@@ -1035,6 +1053,14 @@ pub(crate) fn draw_import_worlds(
     let divider_h = lookups.ui_divider.map_or(4.0, |s| s.height as f32);
     let plate_h = lookups.ui_inner_panel.map_or(27.0, |s| s.height as f32);
     let extra = size_plate_extra();
+    // The inert title panel's rect: it swallows the overlap band's hover
+    // (c1206).
+    let title = crate::lang::text("UI.WorkshopImportWorld");
+    let title_w = match &lookups.death_font {
+        Some(f) => font_width(f, &title, 1.0),
+        None => r.text_width(&title, 1.0),
+    };
+    let title_rect = kit::workshop_title(l.root, title_w);
     let row_rect = [l.list[0], l.list[1] - state.scroll, l.list[2], l.list[3]];
     // The `UIList` scissor (`UIList.cs:54-60`, `UIElement.cs:222-237`). K9-3.
     r.push_clip(l.list);
@@ -1047,8 +1073,9 @@ pub(crate) fn draw_import_worlds(
         // 330-357`): a card scrolled under the list's top edge is not
         // reachable, so the raw card rect must be intersected with the
         // viewport (`a11-wpub-01-3`).
-        let hover =
-            crate::ui::in_rect(mouse, row.card) && crate::ui::in_rect(mouse, l.list);
+        let hover = crate::ui::in_rect(mouse, row.card)
+            && crate::ui::in_rect(mouse, l.list)
+            && !crate::ui::in_rect(mouse, title_rect);
         // The import twin has no grey arm either (`:74-84`).
         let (bg, border) = publish_row_colors(hover, true);
         panel::draw_panel(r, lookups, lookups.ui_panel_bg, row.card, color::tint(bg));
@@ -1276,25 +1303,35 @@ mod tests {
         let lookups = assets::Lookups::default();
         let l = list_layout(Vec2::new(1600.0, 900.0), 2, 82.0);
         let action = |rr: [f32; 4], i: usize| pack_action_rect(&lookups, rr, i);
+        let icon = |rr: [f32; 4], i: usize| pack_icon_rect(&lookups, rr, i);
+        let title = "UI.WorkshopSelectResourcePackToPublishMenuTitle";
+        let click = |m: Vec2, dbl: bool, import: bool| {
+            click_at(&l, &lookups, title, 2, 82.0, 0.0, action, icon, m, dbl, import)
+        };
         let centre = |r: [f32; 4]| Vec2::new(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
-        assert_eq!(
-            click_at(&l, 2, 82.0, 0.0, action, centre(l.back), false, false),
-            Click::Back
-        );
+        assert_eq!(click(centre(l.back), false, false), Click::Back);
         let btn = pack_action_rect(&lookups, l.list, 0);
-        assert_eq!(
-            click_at(&l, 2, 82.0, 0.0, action, centre(btn), false, false),
-            Click::Publish(0)
-        );
+        assert_eq!(click(centre(btn), false, false), Click::Publish(0));
         // The card body away from the button: dead single, live double.
         let body = Vec2::new(l.list[0] + 200.0, l.list[1] + 10.0);
-        assert_eq!(click_at(&l, 2, 82.0, 0.0, action, body, false, false), Click::None);
-        assert_eq!(click_at(&l, 2, 82.0, 0.0, action, body, true, false), Click::Publish(0));
+        assert_eq!(click(body, false, false), Click::None);
+        assert_eq!(click(body, true, false), Click::Publish(0));
         // The import flavour names the same hits Import.
-        assert_eq!(click_at(&l, 2, 82.0, 0.0, action, body, true, true), Click::Import(0));
+        assert_eq!(click(body, true, true), Click::Import(0));
+        // The icon area is its own double-click element (c1205): a double
+        // click there publishes too, but its id differs from the body's.
+        let icon_c = centre(pack_icon_rect(&lookups, l.list, 0));
+        assert_eq!(click(icon_c, true, false), Click::Publish(0));
+        assert_ne!(
+            hit_element(&l, &lookups, title, 2, 82.0, 0.0, action, icon, icon_c),
+            hit_element(&l, &lookups, title, 2, 82.0, 0.0, action, icon, body),
+        );
+        // The title panel's strip over the list top is dead (c1204/c1206).
+        let band = Vec2::new(centre(l.root).x, l.list[1] + 1.0);
+        assert_eq!(click(band, true, false), Click::None);
         // A scrolled row: the second row's body rides at +87.
         let body2 = Vec2::new(l.list[0] + 200.0, l.list[1] + 97.0);
-        assert_eq!(click_at(&l, 2, 82.0, 0.0, action, body2, true, false), Click::Publish(1));
+        assert_eq!(click(body2, true, false), Click::Publish(1));
     }
 
     /// `PopulateEntries` (`UIWorkshopSelectWorldToPublish.cs:134-149`):
@@ -1357,18 +1394,21 @@ mod tests {
         let lookups = assets::Lookups::default();
         let l = list_layout(Vec2::new(1600.0, 900.0), 2, 96.0);
         let action = |rr: [f32; 4], i: usize| import_action_rect(&lookups, rr, i);
+        let icon = |rr: [f32; 4], i: usize| import_icon_rect(&lookups, rr, i);
+        let title = "UI.WorkshopImportWorld";
+        let click = |m: Vec2, dbl: bool| {
+            click_at(&l, &lookups, title, 2, 96.0, 0.0, action, icon, m, dbl, true)
+        };
         let centre = |r: [f32; 4]| Vec2::new(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
         let play = import_action_rect(&lookups, l.list, 0);
-        assert_eq!(
-            click_at(&l, 2, 96.0, 0.0, action, centre(play), false, true),
-            Click::Import(0)
-        );
+        assert_eq!(click(centre(play), false), Click::Import(0));
         let body = Vec2::new(l.list[0] + 300.0, l.list[1] + 10.0);
-        assert_eq!(click_at(&l, 2, 96.0, 0.0, action, body, false, true), Click::None);
-        assert_eq!(click_at(&l, 2, 96.0, 0.0, action, body, true, true), Click::Import(0));
+        assert_eq!(click(body, false), Click::None);
+        assert_eq!(click(body, true), Click::Import(0));
+        assert_eq!(click(centre(import_icon_rect(&lookups, l.list, 0)), true), Click::Import(0));
         // The second row rides at +101.
         let body2 = Vec2::new(l.list[0] + 300.0, l.list[1] + 111.0);
-        assert_eq!(click_at(&l, 2, 96.0, 0.0, action, body2, true, true), Click::Import(1));
+        assert_eq!(click(body2, true), Click::Import(1));
     }
 
     /// `UIImageButton.cs:51` + `:13-15` + `:23`: the import row's `ButtonPlay`

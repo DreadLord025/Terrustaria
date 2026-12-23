@@ -201,8 +201,8 @@ fn open_door_at(app: &mut App, x: i32, y: i32, direction: i32) -> bool {
 /// One `WorldGen.CloseDoor` + its success cue (sound 9) and cleanup drops.
 fn close_door_at(app: &mut App, p: &Player, x: i32, y: i32) -> bool {
     let mut drops = Vec::new();
-    let npcs = &app.npcs;
-    let blocked = |bx: i32, by: i32| cell_blocked_by_entity_pub(Some(p), npcs, bx, by);
+    let (npcs, peers) = (&app.npcs, &app.remote_players);
+    let blocked = |bx: i32, by: i32| cell_blocked_by_entity_pub(Some(p), peers, npcs, bx, by);
     let closed = edit::close_door(
         &mut app.world,
         x,
@@ -229,8 +229,8 @@ fn close_door_at(app: &mut App, p: &Player, x: i32, y: i32) -> bool {
 /// One `WorldGen.ShiftTallGate` + its cue (both directions play the open cue at
 /// the returned cell, `WorldGen.cs:51762`) and cleanup drops.
 fn shift_tall_gate_at(app: &mut App, p: &Player, x: i32, y: i32, closing: bool) -> bool {
-    let npcs = &app.npcs;
-    let blocked = |bx: i32, by: i32| cell_blocked_by_entity_pub(Some(p), npcs, bx, by);
+    let (npcs, peers) = (&app.npcs, &app.remote_players);
+    let blocked = |bx: i32, by: i32| cell_blocked_by_entity_pub(Some(p), peers, npcs, bx, by);
     let (res, cue) = edit::shift_tall_gate(
         &mut app.world,
         x,
@@ -537,6 +537,7 @@ mod tests {
 
     fn door_app() -> (App, Player) {
         let mut w = World::new("door".into(), 120, 120);
+        w.frame_important = vec![false; tr_core::tiledata::TILE_COUNT];
         // A 3-row closed door (tile 10) at x = 10, top y = 18; open air around.
         for dy in 0..3 {
             set_tile(&mut w, 10, 18 + dy, 10, 0, (dy * 18) as i16);

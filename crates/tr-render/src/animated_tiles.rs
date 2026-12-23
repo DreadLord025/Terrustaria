@@ -421,7 +421,8 @@ pub fn light_override(
         // `(byte)` cast of the (negative for mouseTextColor >= 164) float
         // truncates toward zero to int then wraps unchecked — Rust's
         // saturating float→u8 `as` would clamp to 0 instead, so the cast
-        // goes through i32 (the `xna_scale_color` convention).
+        // goes through i32 (unlike `xna_scale_color`'s `Color * float` ctor
+        // clamp, an explicit `(byte)` cast wraps).
         61 | 703 => {
             if frame_x == 144 {
                 let v = (245.0 - mouse_text_color as f32 * 1.5) as i32 as u8;

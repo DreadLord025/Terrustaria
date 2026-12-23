@@ -933,7 +933,7 @@ mod tests {
         assert!(len <= 8.0 + 1e-4, "the 8-cap (:34502-34505)");
     }
 
-    /// `NPC.cs:34111-34114` — a live flee cooldown only decrements;
+    /// `NPC.cs:34469-34472` — a live flee cooldown only decrements;
     /// the scan never runs (no push, no timer write).
     #[test]
     fn s1_d_3_s64_the_flee_cooldown_decrements_without_scanning() {
@@ -950,7 +950,7 @@ mod tests {
         assert_eq!(n.vx, before_vx * 79.0 / 80.0, "blend only, no push");
     }
 
-    /// `NPC.cs:34154-34173` — the glow tail: localAI[2] > 3 lights the
+    /// `NPC.cs:34512-34531` — the glow tail: localAI[2] > 3 lights the
     /// per-type colour at the TRUNCATED tile coords; the decrement
     /// runs every glow tick; at localAI[2] <= 3 the light stops but
     /// the decrement continues.
@@ -973,22 +973,22 @@ mod tests {
             let fx = ai_064_step(ty, &mut n, &w, &ctx(&players, &[]), &mut rng);
             assert_eq!(rng, untouched, "the glow tail draws nothing");
             let (i, j, rgb) = fx.light.expect("localAI[2] > 3 lights");
-            assert_eq!((i, j), (100, 94), ":34156-34157 truncates");
+            assert_eq!((i, j), (100, 94), ":34514-34515 truncates");
             assert_eq!(rgb, [want[0] * 0.9, want[1] * 0.9, want[2] * 0.9]);
-            assert_eq!(n.local_ai[2], 9.0, ":34173");
+            assert_eq!(n.local_ai[2], 9.0, ":34531");
         }
         // localAI[2] == 3: no light, still decrements.
         let mut n = fly(1600.0, 1500.0);
         n.local_ai[2] = 3.0;
         let mut rng = UnifiedRandom::new(4);
         let fx = ai_064_step(FIREFLY, &mut n, &w, &ctx(&players, &[]), &mut rng);
-        assert_eq!(fx.light, None, ":34158 — the > 3 gate");
+        assert_eq!(fx.light, None, ":34516 — the > 3 gate");
         assert_eq!(n.local_ai[2], 2.0);
     }
 
     /// The glow coords TRUNCATE toward zero while ToTileCoordinates
     /// FLOORS — a negative-centre fly lights tile 0, not -1
-    /// (`:34156-34157` vs Utils.cs:1807-1810).
+    /// (`:34514-34515` vs Utils.cs:1891-1894).
     #[test]
     fn s1_d_3_s64_the_glow_coords_truncate_where_the_margins_floor() {
         let w = air();
@@ -1003,7 +1003,7 @@ mod tests {
         assert_eq!((-3i32) >> 4, -1, "the ToTileCoordinates floor");
     }
 
-    /// `NPC.cs:34179-34186` — the idle roll: Next(30,180) always; the
+    /// `NPC.cs:34537-34544` — the idle roll: Next(30,180) always; the
     /// Next(10,30) glow draw only at night or below worldSurface + 10
     /// (the f64 compare). Day + above surface: ONE draw.
     #[test]
@@ -1046,7 +1046,7 @@ mod tests {
         assert_eq!(n3.local_ai[2], glow3 as f32);
     }
 
-    /// `NPC.cs:34030-34066` + `:34179-34186` — the rearm AND the idle
+    /// `NPC.cs:34388-34424` + `:34537-34544` — the rearm AND the idle
     /// roll can fire on the SAME tick; the rearm's draws precede the
     /// idle pair. Stream-clone replay pins the full sequence.
     #[test]
@@ -1072,7 +1072,7 @@ mod tests {
         assert_eq!(n.local_ai[2], glow as f32);
     }
 
-    /// `NPC.cs:34187-34206` — the blend and the down-scan: the aim
+    /// `NPC.cs:34545-34564` — the blend and the down-scan: the aim
     /// flips per blocking tile and the velocity damps ×0.9 PER HIT
     /// (two stacked liquid tiles → two damps), all in f32 order.
     #[test]
@@ -1094,10 +1094,10 @@ mod tests {
         let blended = (2.0f32 * 79.0 + 4.0) / 80.0;
         assert_eq!(n.vy, blended * 0.9 * 0.9, "two hits, two damps");
         // The aim flipped TWICE (back to +4) — one flip per hit.
-        assert_eq!(n.ai[1], 4.0, ":34199 flips per blocking tile");
+        assert_eq!(n.ai[1], 4.0, ":34557 flips per blocking tile");
     }
 
-    /// `NPC.cs:34207-34228` — the up-scan: 30 rows, solid only (liquid
+    /// `NPC.cs:34565-34586` — the up-scan: 30 rows, solid only (liquid
     /// does not count); no solid → ONE flip + ONE damp. A solid within
     /// the 30 rows keeps the rise.
     #[test]
@@ -1125,7 +1125,7 @@ mod tests {
         assert_eq!(n2.ai[1], -4.0, "no flip");
     }
 
-    /// `NPC.cs:34229-34247` — the collideX bounce (the aim turns away
+    /// `NPC.cs:34587-34605` — the collideX bounce (the aim turns away
     /// from the velocity sign, vx ×-0.2), the 677 rotation tail, the
     /// two-if facing and the LAST ai write-back.
     #[test]
@@ -1140,10 +1140,10 @@ mod tests {
         ai_064_step(SHIMMERFLY, &mut n, &w, &ctx(&players, &[]), &mut rng);
         // Blend: vx = (1*79 + 2)/80 = 1.0125; bounce: ×-0.2.
         let blended = (1.0f32 * 79.0 + 2.0) / 80.0;
-        assert_eq!(n.vx, blended * -0.2, ":34232");
-        assert_eq!(n.ai[0], -2.0, ":34231 — away from the +velocity");
-        assert_eq!(n.rotation, n.vx * 0.3, ":34236 — the 677 tilt");
-        assert_eq!(n.facing, -1, ":34240 — the negative velocity faces left");
+        assert_eq!(n.vx, blended * -0.2, ":34590");
+        assert_eq!(n.ai[0], -2.0, ":34589 — away from the +velocity");
+        assert_eq!(n.rotation, n.vx * 0.3, ":34594 — the 677 tilt");
+        assert_eq!(n.facing, -1, ":34598 — the negative velocity faces left");
         // The non-677 kinds never write rotation.
         let mut n2 = fly(1600.0, 1500.0);
         n2.rotation = 0.7;
@@ -1155,7 +1155,7 @@ mod tests {
 
     /// XNA `Vector2.Normalize` on the zero vector is NaN (0 × ∞) — the
     /// C# has no guard and the threat sum carries it; the flee's
-    /// SafeNormalize then falls back to Zero (`Utils.cs:1839`).
+    /// SafeNormalize then falls back to Zero (`Utils.cs:1930`).
     #[test]
     fn s1_d_3_s64_the_zero_normalize_is_nan_and_the_safe_fold_is_zero() {
         let (x, y) = xna_normalize(0.0, 0.0);

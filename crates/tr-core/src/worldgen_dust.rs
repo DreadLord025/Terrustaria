@@ -3,32 +3,31 @@
 //! pushed commits, this lane adopts ALL of them, line-ordered).
 //!
 //! Batch 1 (sites 1-10, C# line = site id):
-//! - 29649/29657 — `TreeGrowFX_AshShake` (`WorldGen.cs:29639-29672`).
-//! - 37624 — `UnlockDoor`'s 4-per-cell dust loop (`:37599-37628`).
-//! - 44074 — `paintEffect` (`:44064-44085`).
-//! - 44097 — `paintCoatEffect` (`:44087-44108`).
-//! - 58034 — `KillActuator` (`:58022-58039`).
-//! - 58134/58164/58194/58224 — `KillWire`/`2`/`3`/`4`
-//!   (`:58122-58229`, identical dust bodies).
+//! - 29951/29959 — `TreeGrowFX_AshShake` (`WorldGen.cs:29941-29974`).
+//! - 38040 — `UnlockDoor`'s 4-per-cell dust loop (`:38015-38044`).
+//! - 44512 — `paintEffect` (`:44502-44523`).
+//! - 44535 — `paintCoatEffect` (`:44525-44546`).
+//! - 58623 — `KillActuator` (`:58611-58628`).
+//! - 58723/58753/58783/58813 — `KillWire`/`2`/`3`/`4`
+//!   (`:58711-58818`, identical dust bodies).
 //!
-//! Batch 2 adds site 60287 (`PlaceTile`'s kind-22/140 arm) here; the
-//! `KillWall_MakeWallDust` sites 62140-62155 live in
-//! `worldgen_dust_wall.rs`.
+//! Batch 2 adds site 60884 (`PlaceTile`'s kind-22/140 arm,
+//! `:60880-60886`) here; the `KillWall_MakeWallDust` sites 62140-62155
+//! live in `worldgen_dust_wall.rs`.
 //!
 //! Contract (the S1-E-1 pool, d50's `DustPool`): every draw rides the
 //! caller's stream in C# statement order — explicit argument draws
 //! FIRST (C# evaluates arguments before the call), then the `NewDust`
 //! internals inside `DustPool::new_dust` (`Dust.cs:75-256`), then the
 //! post-spawn writes (which hit `Main.dust[6000]` when the pool refuses
-//! — the sentinel slot takes the writes exactly like the C#).
+//! — the full pool's sentinel slot takes the writes exactly like the C#;
+//! a scratch `with_slots(n)` pool has no slot 6000 and skips them).
 //!
-//! TWO streams where the C# uses two (research/65's RNG world-pass
-//! slots): `rng` is `Main.rand` (the `NewDust` internals + the explicit
-//! `Utils` argument draws), `gen` is `WorldGen.genRand` (the paint
-//! post-spawn gates). The port's genRand stand-in is the caller's
-//! world-pass slot (`world.frame_rng` at runtime, the pass stream during
-//! generation — the functions are stream-agnostic, S1-A-10: never a new
-//! stream).
+//! ONE stream: `rng` is `Main.rand`, and C# `WorldGen.genRand` is an
+//! alias of `Main.rand` (`WorldGen.cs:4349`), so the paint post-spawn
+//! `genRand.Next(2)` gates draw from the same `rng` stream, interleaved
+//! after each `NewDust`'s internals. The functions are stream-agnostic
+//! (S1-A-10: never a new stream).
 //!
 //! UNWIRED pure emitters (the d50/e2 precedent): the enclosing methods'
 //! tile mutations, sounds and item drops belong to the edit-path lanes
@@ -46,7 +45,7 @@ use crate::unified_random::UnifiedRandom;
 use crate::world::World;
 use glam::Vec2;
 
-/// `Utils.RandomVector2(random, min, max)` (`Utils.cs:2431-2434`): X
+/// `Utils.RandomVector2(random, min, max)` (`Utils.cs:2591-2594`): X
 /// then Y, one `NextDouble` each, the double cast to f32 BEFORE the
 /// scale (`(max - min) * (float)random.NextDouble() + min`).
 fn random_vector2(rng: &mut UnifiedRandom, min: f32, max: f32) -> Vec2 {
@@ -55,7 +54,7 @@ fn random_vector2(rng: &mut UnifiedRandom, min: f32, max: f32) -> Vec2 {
     Vec2::new(x, y)
 }
 
-/// `Utils.NextVector2Unit()` (`Utils.cs:1258-1264`): one `NextFloat`
+/// `Utils.NextVector2Unit()` (`Utils.cs:1288-1291`): one `NextFloat`
 /// angle over the full turn, then `(cos, sin)` — the f32 angle promoted
 /// to f64 for the trig, cast back (the `npc_ai_empress` port's shape).
 fn next_vector2_unit(rng: &mut UnifiedRandom) -> Vec2 {
@@ -63,7 +62,7 @@ fn next_vector2_unit(rng: &mut UnifiedRandom) -> Vec2 {
     Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32)
 }
 
-/// `Utils.NextVector2Circular(r, halfW, halfH)` (`Utils.cs:1266-1269`):
+/// `Utils.NextVector2Circular(r, halfW, halfH)` (`Utils.cs:1293-1296`):
 /// the unit draw THEN a second `NextFloat` radius scale, componentwise
 /// `unit * (halfW, halfH) * r`.
 fn next_vector2_circular(rng: &mut UnifiedRandom, half_w: f32, half_h: f32) -> Vec2 {
@@ -72,8 +71,8 @@ fn next_vector2_circular(rng: &mut UnifiedRandom, half_w: f32, half_h: f32) -> V
     Vec2::new(unit.x * half_w * r, unit.y * half_h * r)
 }
 
-/// Sites 29649/29657 — `WorldGen.TreeGrowFX_AshShake(x, y, height,
-/// hitTree)` (`WorldGen.cs:29639-29672`), the ash-tree shake/grow puff
+/// Sites 29951/29959 — `WorldGen.TreeGrowFX_AshShake(x, y, height,
+/// hitTree)` (`WorldGen.cs:29941-29974`), the ash-tree shake/grow puff
 /// column. `vector = (x, y)*16 + (8, 8)`; the loop walks `num` from 0
 /// down to `-height + 1`. Per row, in C# order:
 ///
@@ -96,15 +95,15 @@ fn next_vector2_circular(rng: &mut UnifiedRandom, half_w: f32, half_h: f32) -> V
 ///    order); velocity overwritten with the same circular + (0, -0.6),
 ///    then `Next(2) == 0` doubles it and sets noGravity, then
 ///    `velocity += (0, hitTree ? -1 : -2)`.
-/// 3. `!hitTree` → the gore sibling (`:29669`): its ARGUMENT draws are
+/// 3. `!hitTree` → the gore sibling (`:29971`): its ARGUMENT draws are
 ///    consumed here in order — `RandomVector2(-40, 40)` (two
 ///    `NextDouble`s, the `(0.5, 1)` scale is draw-free) then `Next(3)`
 ///    for the `61 + …` type. The `NewGoreDirect` BODY is NOT part of
-///    this dust-half copy: `Gore.NewGoreDirect` (`Gore.cs:1399-1411`)
+///    this dust-half copy: `Gore.NewGoreDirect` (`Gore.cs:1355-1358`)
 ///    additionally rolls `Main.rand.Next(10, 31)` then
 ///    `Main.rand.Next(-20, 21)` (two draws per `!hitTree` row) and
 ///    spawns the gore, after which the call site does `velocity *= 0.5`
-///    (`:29671`). A caller that forgets that emitter is therefore
+///    (`:29971`). A caller that forgets that emitter is therefore
 ///    invisible to the census below (the e2 argument/body split); the
 ///    full call lives in the gore lane (W4-g17, tr-app), not here.
 pub fn tree_grow_fx_ash_shake(
@@ -121,7 +120,7 @@ pub fn tree_grow_fx_ash_shake(
     let mut num = 0i32;
     while num > -height {
         let anchor = vector + Vec2::new(-16.0, (num * 16) as f32);
-        // `:29644-29651` — the type-31 ash flakes.
+        // `:29946-29952` — the type-31 ash flakes.
         if num >= -height / 2 && rng.next_max(3) != 0 {
             let count = if hit_tree { 10 } else { 5 };
             for _ in 0..count {
@@ -129,18 +128,18 @@ pub fn tree_grow_fx_ash_shake(
                 let idx = dust.new_dust_direct(
                     rng, ctx, world, pos, 4, 4, 31, 0.0, -3.0, 100, Color::default(), 1.0,
                 );
-                // `:29649` — the velocity OVERWRITE (the spawn's own
+                // `:29951` — the velocity OVERWRITE (the spawn's own
                 // jitter + (0, -3) is discarded, the draws kept). The
-                // write skips a refused spawn: `slot_mut` has no sentinel
-                // slot on a `DustPool::with_slots(n)` scratch pool.
+                // write hits the sentinel slot on the full pool like C#;
+                // only a scratch `with_slots(n)` pool has no slot 6000.
                 let velocity =
                     next_vector2_circular(rng, 2.0, 2.0) + Vec2::new(0.0, -0.6);
-                if idx != DUST_SENTINEL {
+                if idx != DUST_SENTINEL || dust.slots().len() > DUST_SENTINEL {
                     dust.slot_mut(idx).velocity = velocity;
                 }
             }
         }
-        // `:29652-29666` — the type-6 smoke puffs.
+        // `:29954-29967` — the type-6 smoke puffs.
         if num as f32 >= (-height) as f32 * 0.7 && rng.next_max(3) != 0 {
             let count = if hit_tree { 16 } else { 10 };
             for _ in 0..count {
@@ -151,7 +150,7 @@ pub fn tree_grow_fx_ash_shake(
                 );
                 // The two post-spawn draws run even on a refused spawn
                 // (the C# line is outside `NewDustDirect`); only the write
-                // skips — `slot_mut` has no sentinel on a scratch pool.
+                // skips — and only on a scratch pool without slot 6000.
                 let mut velocity =
                     next_vector2_circular(rng, 2.0, 2.0) + Vec2::new(0.0, -0.6);
                 let no_gravity = rng.next_max(2) == 0;
@@ -159,7 +158,7 @@ pub fn tree_grow_fx_ash_shake(
                     velocity *= 2.0;
                 }
                 velocity += Vec2::new(0.0, if hit_tree { -1.0 } else { -2.0 });
-                if idx != DUST_SENTINEL {
+                if idx != DUST_SENTINEL || dust.slots().len() > DUST_SENTINEL {
                     let d = dust.slot_mut(idx);
                     d.velocity = velocity;
                     if no_gravity {
@@ -168,7 +167,7 @@ pub fn tree_grow_fx_ash_shake(
                 }
             }
         }
-        // `:29667-29670` — the gore sibling's argument draws (the body
+        // `:29969-29972` — the gore sibling's argument draws (the body
         // is W4-g17's; the position's `(0.5, 1)` multiply is draw-free).
         if !hit_tree {
             let _gore_pos = random_vector2(rng, -40.0, 40.0);
@@ -178,13 +177,13 @@ pub fn tree_grow_fx_ash_shake(
     }
 }
 
-/// Site 37624 — `WorldGen.UnlockDoor`'s dust loop
-/// (`WorldGen.cs:37615-37626`): after the frameY-594 walk resolves the
+/// Site 38040 — `WorldGen.UnlockDoor`'s dust loop
+/// (`WorldGen.cs:38015-38044`): after the frameY-594 walk resolves the
 /// door's top row and the sound plays, each of the three door cells
 /// (`top..=top+2`, frameY += 54 first — the edit lane's write) spawns
 /// FOUR type-11 dusts at `(i*16, k*16)`, box 16×16, defaults. The walk,
 /// the null-tile creation, the frame bump and the achievement notify
-/// (`:37627`) are the caller's; this is the dust half only.
+/// (`:38043`) are the caller's; this is the dust half only.
 pub fn unlock_door_dust(
     i: i32,
     top: i32,
@@ -213,11 +212,11 @@ pub fn unlock_door_dust(
     }
 }
 
-/// `WorldGen.paintColor(color)` (`WorldGen.cs:43921-44034`) as a dust
+/// `WorldGen.paintColor(color)` (`WorldGen.cs:44359-44472`) as a dust
 /// `Color`: the byte table is already verbatim in
 /// `tile_light::palette::paint_color_bytes` (the map/scanner consumers);
 /// the C# starts from `Color.White` (alpha 255) and the ONLY alpha arm
-/// is color 30's `white.A = 150` (`:44026-44032`, research/66 §2 —
+/// is color 30's `white.A = 150` (`:44464-44470`, research/66 §2 —
 /// d54's `paint_color_full` had it right; g14's forced 255 fixed).
 fn paint_color(color: u8) -> Color {
     let [r, g, b] = crate::tile_light::paint_color_bytes(color);

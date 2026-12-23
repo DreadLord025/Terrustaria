@@ -2700,6 +2700,12 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             Vec2::new(x, y),
         );
     }
+    // c17926 — the boulder tile-cut `KillTile` records (`projectile_ai_boulder`
+    // `cut_tile_kill`): the cut's 3x3 `SquareTileFrame` support-popped objects /
+    // nested cells' `KillTile_DropItems` (`WorldGen.cs:64489-64493`) resolve
+    // on the same tick through the shared `break_drop_events` lane.
+    let cut_kills = app.projectiles.drain_cut_kills();
+    crate::world_sim::editing::resolve_projectile_cut_kills(app, cut_kills);
     // The 655 bee-hive death's bee spawns (`:75116-75118`): `NPC.NewNPC`'s
     // Bottom placement (`NPC.cs:80769-80770` — the Queen-Bee volley precedent,
     // `world_sim/npcs.rs:5507`), the rolled velocity kicks, `netUpdate`.

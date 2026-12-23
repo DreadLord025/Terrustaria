@@ -1930,6 +1930,7 @@ NAME_OVERRIDES = {
     566: "Music Box (Underground)",
     583: "1 Second Timer",
     584: "3 Second Timer",
+    4366: "Eucalyptus Sap",
     585: "5 Second Timer",
 }
 

@@ -90,6 +90,13 @@ impl KillTracker {
         self.counts.get(credit_id).copied().unwrap_or(0)
     }
 
+    /// `_killCountsByNpcId.ContainsKey(persistentId)` (`NPCKillsTracker.cs:45`,
+    /// `SetKillCountDirectly`): the FIRST insertion of a credit id is the only
+    /// one that fires `TryGrantingBestiary100PercentAchievement` (`:47-50`).
+    pub fn contains_key(&self, credit_id: &str) -> bool {
+        self.counts.contains_key(credit_id)
+    }
+
     /// `Reset` (`:94-98`).
     pub fn reset(&mut self) {
         self.counts.clear();

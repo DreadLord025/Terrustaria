@@ -96,7 +96,9 @@ pub(crate) fn draw(
     }
 }
 
-/// One bubble: `ChatManager.DrawColorCodedStringWithShadow` (`:64978`).
+/// One bubble: `ChatManager.DrawColorCodedStringWithShadow` (`:64978`) over
+/// `chatOverhead.snippets` in `chatOverhead.color` (the `colorOverride` arm,
+/// `ChatManager.cs:248-252`): four ±2 px black shadow passes then the colour.
 fn draw_bubble(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
@@ -104,8 +106,16 @@ fn draw_bubble(
     anchor: Vec2,
     ui_scale: f32,
 ) {
-    let (w, h) = text_wrap_size(lookups, &msg.text);
-    let size = Vec2::new(w, h);
+    // The parsed snippets (`ParseMessage`, `Player.cs:764`); a defaulted
+    // message (remote snapshot without snippets) falls back to the raw text.
+    let parsed;
+    let spans: &[crate::chat::ChatSpan] = if msg.snippets.is_empty() {
+        parsed = crate::chat::parse_message(&msg.text, [255, 255, 255]);
+        &parsed
+    } else {
+        &msg.snippets
+    };
+    let size = snippets_size(lookups, spans);
     // C# adds the `(0, -2)` lift BEFORE the `UIScaleMatrix` multiplies the
     // whole position (`Main.cs:63245`), so the on-screen lift is `-2 *
     // UIScale`; this pass rides the scaled ui batch and the local `-2` from
@@ -122,17 +132,41 @@ fn draw_bubble(
     // −Y, +Y at 2 px, in `color.MultiplyRGBA(Color.Black)` = black
     // (`:249`), then the colour pass (`:250`).
     const SHADOW_RING: [[f32; 2]; 4] = [[-2.0, 0.0], [2.0, 0.0], [0.0, -2.0], [0.0, 2.0]];
-    text::draw_border_string(
-        r,
-        lookups,
-        text::BorderFont::Ui,
-        pos.x,
-        pos.y,
-        1.0,
-        &SHADOW_RING,
-        c,
-        &msg.text,
-    );
+    for [dx, dy] in SHADOW_RING {
+        let mut x = pos.x + dx;
+        for span in spans {
+            match span.kind {
+                // `UniqueDraw` boxes (`ChatManager.cs:138-148`): the shadow
+                // pass skips the item icon (`Color.Black`) but keeps its box.
+                crate::chat::ChatSnippetKind::Glyph(_) => x += 26.0,
+                crate::chat::ChatSnippetKind::Item => x += 24.0,
+                _ => {
+                    x += text::hud_text_run(
+                        r,
+                        lookups,
+                        x,
+                        pos.y + dy,
+                        1.0,
+                        [0.0, 0.0, 0.0, 1.0],
+                        &span.text,
+                    );
+                }
+            }
+        }
+    }
+    let mut x = pos.x;
+    for span in spans {
+        match span.kind {
+            crate::chat::ChatSnippetKind::Glyph(_) => x += 26.0,
+            crate::chat::ChatSnippetKind::Item => {
+                super::draw_chat_item_icon(r, lookups, span, x, pos.y, 1.0);
+                x += 24.0;
+            }
+            _ => {
+                x += text::hud_text_run(r, lookups, x, pos.y, 1.0, c, &span.text);
+            }
+        }
+    }
 }
 
 /// `Main.DrawPlayerChatBubbles`'s per-player gate (`Main.cs:64970`):
@@ -169,10 +203,44 @@ fn remote_chat_draw_position(
     )
 }
 
-/// `OverheadMessage.messageSize` (`Player.cs:781`) re-derived at draw
-/// time — the port stores flat text, not the cached snippets.
-fn text_wrap_size(lookups: &Lookups, text: &str) -> (f32, f32) {
-    super::text_wrap::measure_string(lookups.ui_font.as_ref(), text)
+/// `OverheadMessage.messageSize` (`Player.cs:765`,
+/// `ChatManager.GetStringSize`): the snippet extents of `LayoutSnippets`
+/// (`ChatManager.cs:132-200`) — items are 24 px and glyphs 26 px, plain
+/// snippets measure their run; no `maxWidth` wrap.
+fn snippets_size(lookups: &Lookups, spans: &[crate::chat::ChatSpan]) -> Vec2 {
+    let line_h = text::line_height(lookups);
+    let (mut w, mut h) = (0.0f32, 0.0f32);
+    let (mut x, mut y) = (0.0f32, 0.0f32);
+    for span in spans {
+        match span.kind {
+            crate::chat::ChatSnippetKind::Item => {
+                w = w.max(x + 24.0);
+                h = h.max(y + line_h);
+                x += 24.0;
+            }
+            crate::chat::ChatSnippetKind::Glyph(_) => {
+                w = w.max(x + 26.0);
+                h = h.max(y + line_h);
+                x += 26.0;
+            }
+            _ => {
+                for (i, part) in span.text.split('\n').enumerate() {
+                    if i > 0 {
+                        x = 0.0;
+                        y += line_h;
+                    }
+                    if !part.is_empty() {
+                        let (pw, ph) =
+                            super::text_wrap::measure_string(lookups.ui_font.as_ref(), part);
+                        w = w.max(x + pw);
+                        h = h.max(y + ph);
+                        x += pw;
+                    }
+                }
+            }
+        }
+    }
+    Vec2::new(w, h)
 }
 
 /// `ChatHelper.DisplayMessage`'s author arm (`ChatHelper.cs:86-87`) for
@@ -471,6 +539,22 @@ fn overlay_peer_player(world: &tr_core::World, rp: &crate::net::PlayerNet) -> Pl
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `Player.cs:764-765` — `NewMessage` parses the markup into snippets
+    /// (`ChatManager.ParseMessage(chatText, Color.White)`); the flat `text`
+    /// keeps the raw source.
+    #[test]
+    fn new_message_parses_color_tags_into_snippets() {
+        let mut m = OverheadMessage::default();
+        m.new_message("[c/FF8000:hi] there", 400);
+        assert_eq!(m.text, "[c/FF8000:hi] there");
+        assert_eq!(m.time_left, 400);
+        assert_eq!(m.snippets.len(), 2);
+        assert_eq!(m.snippets[0].text, "hi");
+        assert_eq!(m.snippets[0].color, [255, 128, 0]);
+        assert_eq!(m.snippets[1].text, " there");
+        assert_eq!(m.snippets[1].color, [255, 255, 255]);
+    }
 
     /// `Main.cs:64970` — a live player with a running timer draws; the
     /// dead/expired gates hold, except the hardcore ghost arm

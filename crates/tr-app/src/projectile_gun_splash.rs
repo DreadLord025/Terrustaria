@@ -1,8 +1,8 @@
 //! W4-d6 residual 8 — the gun streams' `Kill()` splash dust
-//! (`Projectile.cs:74029-74147`): the WaterGun 358's 50× dust 211
-//! (`:74029-74062`), the SlimeGun 406's 40× dust 4 colour (0,80,255,100)
-//! alpha 175 (`:74063-74098`) and the ShimmerGunStream 1042's 50× dust
-//! 324 + the per-dust `Next(6)` palette (`:74099-74147`).
+//! (`Projectile.cs:75478-75617`): the WaterGun 358's 50× dust 211
+//! (`:75478-75518`), the SlimeGun 406's 40× dust 4 colour (0,80,255,100)
+//! alpha 175 (`:75519-75561`) and the ShimmerGunStream 1042's 50× dust
+//! 324 + the per-dust `Next(6)` palette (`:75562-75617`).
 //!
 //! # Claim scope (the co-lane read + the RETIRE keep-one adjudication)
 //!
@@ -47,8 +47,8 @@
 //! `scale <= 0` marker distinguishes it (only the style-60 arm decays
 //! the scale). Every other death path reads the sub-step-start capture
 //! (`:16766`). The 1042's dust velocity adds `base.velocity * 0.8f`
-//! (`:74126`) where the 358/406 add the full `base.velocity`
-//! (`:74056`/`:74092`).
+//! (`:75595`) where the 358/406 add the full `base.velocity`
+//! (`:75511`/`:75554`).
 //!
 //! # RNG census (per death, on the drain's stream)
 //!
@@ -58,7 +58,7 @@
 //! `Next(2)` scale/noGravity pick (0 → scale 0.6/0.8, else noGravity),
 //! `Next(-100,101)` the velocity scale jitter, 2× `Next(-50,51)` the
 //! per-axis kicks; the 1042 adds the `Next(6)` colour pick LAST
-//! (`:74131-74145`). 50/40/50 dusts per death.
+//! (`:75601-75615`). 50/40/50 dusts per death.
 //!
 //! CODE-ONLY MODE (W4-d6): the witness tests at the bottom are WRITTEN
 //! NOT RUN; every expected value is hand-derived from the cited C#
@@ -88,7 +88,7 @@ pub(crate) struct GunSplash {
     pub scale_dead: bool,
 }
 
-/// The 1042's `Next(6)` palette (`:74131-74145`): 0 → (255,255,220),
+/// The 1042's `Next(6)` palette (`:75601-75615`): 0 → (255,255,220),
 /// 1 → (230,255,255), 2 → (255,210,255), default → (225,210,255). The
 /// C# `new Color(r,g,b)` carries alpha 255.
 fn shimmer_palette(pick: i32) -> Color {
@@ -100,7 +100,7 @@ fn shimmer_palette(pick: i32) -> Color {
     }
 }
 
-/// One gun death's Kill-dust burst, verbatim (`Projectile.cs:74029-74147`).
+/// One gun death's Kill-dust burst, verbatim (`Projectile.cs:75478-75617`).
 /// The velocity write (`velocity = base * 0.2`) rides the SNAPSHOT's
 /// caller (the pool's death hook already applied it through
 /// `gun_stream_death_draws`' replacement — see the hook); this fn only
@@ -113,17 +113,17 @@ pub(crate) fn drain_one(
     world: &World,
 ) {
     let (count, dust_type, alpha, scale, colour, shimmer, vel_mul, small_scale) = match s.kind {
-        // `:74029-74062` — the 358: 50× dust 211, alpha 75, scale 1.2.
+        // `:75478-75518` — the 358: 50× dust 211, alpha 75, scale 1.2.
         WATER_GUN => (50, 211, 75, 1.2f32, Color::default(), false, 1.0f32, 0.6f32),
-        // `:74063-74098` — the 406: 40× dust 4, alpha 175, scale 1.6,
+        // `:75519-75561` — the 406: 40× dust 4, alpha 175, scale 1.6,
         // the (0,80,255,100) colour.
         SLIME_GUN => (40, 4, 175, 1.6, Color::new(0, 80, 255, 100), false, 1.0, 0.6),
-        // `:74099-74147` — the 1042: 50× dust 324, alpha 75, scale 1.25,
+        // `:75562-75617` — the 1042: 50× dust 324, alpha 75, scale 1.25,
         // the ×0.8 velocity add + the Next(6) palette, small scale 0.8.
         SHIMMER_GUN_STREAM => (50, 324, 75, 1.25, Color::default(), true, 0.8, 0.8),
         _ => return,
     };
-    // `:74031`/`:74067`/`:74101` — the velocity base (the caller wrote
+    // `:75480`/`:75523`/`:75564` — the velocity base (the caller wrote
     // `p.vel = base * 0.2` at the hook; the snapshot carries the result).
     let base_vel = s.vel;
     let center = Vec2::new(s.pos.x + s.w * 0.5, s.pos.y + s.h * 0.5);
@@ -135,28 +135,28 @@ pub(crate) fn drain_one(
             dust_type, 0.0, 0.0, alpha, colour, scale,
         );
         let d = dust.slot_mut(idx);
-        // The 3 alpha gates (`:74035-74046` et al.).
+        // The 3 alpha gates (`:75485-75499` et al.).
         for _ in 0..3 {
             if rng.next_range(0, 2) == 0 {
                 d.alpha += 25;
             }
         }
-        // The scale/noGravity pick (`:74047-74054`).
+        // The scale/noGravity pick (`:75500-75507`).
         if rng.next_range(0, 2) == 0 {
             d.scale = small_scale;
         } else {
             d.no_gravity = true;
         }
-        // The velocity chain (`:74055-74059`): ×0.3, += base·mul,
+        // The velocity chain (`:75508-75515`): ×0.3, += base·mul,
         // ×(1 + Next(-100,101)·0.01), the two ±50·0.015 kicks.
         d.velocity *= 0.3;
         d.velocity += base_vel * vel_mul;
         d.velocity *= 1.0 + rng.next_range(-100, 101) as f32 * 0.01;
         d.velocity.x += rng.next_range(-50, 51) as f32 * 0.015;
         d.velocity.y += rng.next_range(-50, 51) as f32 * 0.015;
-        // `:74060` — the position overwrite to the centre.
+        // `:75516` — the position overwrite to the centre.
         d.position = center;
-        // The 1042's colour pick LAST (`:74131-74145`).
+        // The 1042's colour pick LAST (`:75601-75615`).
         if shimmer {
             d.color = shimmer_palette(rng.next_range(0, 6));
         }
@@ -331,7 +331,7 @@ mod tests {
         vy *= mul;
         vx += twin.next_range(-50, 51) as f32 * 0.015;
         vy += twin.next_range(-50, 51) as f32 * 0.015;
-        assert!((d.velocity.x - vx).abs() < 1e-4, "the ×0.8 velocity add (:74126)");
+        assert!((d.velocity.x - vx).abs() < 1e-4, "the ×0.8 velocity add (:75595)");
         assert!((d.velocity.y - vy).abs() < 1e-4);
         let pick = twin.next_range(0, 6);
         assert_eq!(d.color, shimmer_palette(pick), "the palette pick LAST");

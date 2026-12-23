@@ -13,7 +13,10 @@
 //! gate admits (the gate rejects every ported shot until then — the synthetic
 //! tests set the flag directly), and the tag effects' projectile spawns
 //! (the DarkHarvest's 916, the Firecracker's 918, the Starcrash's 1037, the
-//! FlowerWhip's 1038, the Constellation's 1039 fan, the Eel's chain damage).
+//! FlowerWhip's 1038, the Constellation's 1039 fan). The Eel's chain bolts and
+//! the SwordWhip's MegaSlash RNG ride `modify_hit` (the proc arm); the
+//! per-slot reset (`ResetNPCSlotData`) runs from `world_sim/npcs.rs`'s
+//! `update_npcs` through `sync_npc_slots`.
 //! The pure math and the tables are `tr_core::whip`'s.
 
 use tr_core::loot::DropRng;
@@ -80,6 +83,10 @@ pub struct TagEffectStack {
     /// player drains these with [`Self::take_evicted_buff_ids`] and calls
     /// `player.buffs.clear_buff(id)` (`Player.ClearBuff`).
     evicted_buff_ids: Vec<i32>,
+    /// The `Npc.uid` occupying each NPC slot at the last
+    /// [`Self::sync_npc_slots`] pass — the port's stand-in for the C#
+    /// fixed `Main.npc` slot identity (the pool compacts).
+    slot_uid: [u32; NPC_INDEX_MAX],
 }
 
 impl Default for TagEffectStack {
@@ -90,6 +97,7 @@ impl Default for TagEffectStack {
             max_tag_effects: MAX_TAG_EFFECTS_DEFAULT,
             tag_effect_duration: TAG_EFFECT_DURATION_DEFAULT,
             evicted_buff_ids: Vec::new(),
+            slot_uid: [0; NPC_INDEX_MAX],
         }
     }
 }
@@ -291,12 +299,61 @@ impl TagEffectStack {
 
     /// `TagEffectStack.ResetNPCSlotData` (`TagEffectStack.cs:123-129`) via
     /// `Player.ResetNPCSlotData` (`Player.cs:44641-44648`) — the spawn-time
-    /// clear. Cross-file wiring pending (F473 report): the port has no
-    /// production caller yet; NPC slot allocation / `ClearAll` equivalents
-    /// live in `world_sim/npcs.rs` (`update_npcs`/spawn) and must call this.
+    /// clear.
     pub fn reset_npc_slot(&mut self, npc_index: usize) {
         for s in self.states[..self.active].iter_mut().flatten() {
             s.reset_npc_slot(npc_index);
+        }
+    }
+
+    /// `NPC.ResetNPCSlotData` (`NPC.cs:81725` `NewNPCInstanceInSlot`, `:8405`
+    /// `ClearAll`) → `Player.ResetNPCSlotData` (`Player.cs:44641-44648`) →
+    /// `TagEffectStack.ResetNPCSlotData` (`TagEffectStack.cs:123-129`): a new
+    /// NPC in a slot starts with no tag mark / proc window. `npc_uids` is the
+    /// live pool's `Npc.uid` per slot (from `world_sim/npcs.rs::update_npcs`);
+    /// the pool's `Vec` compacts, so the per-slot rows follow the occupant's
+    /// stable uid: a moved NPC carries its row to its new index, a new
+    /// occupant of an old index starts clean, and a freed slot is zeroed.
+    pub fn sync_npc_slots(&mut self, npc_uids: &[u32]) {
+        let len = npc_uids.len().min(NPC_INDEX_MAX);
+        // `src[i]` = the old slot index whose row moves to `i` (`usize::MAX`
+        // = start clean: a newly spawned occupant or a freed slot).
+        let mut src = [usize::MAX; NPC_INDEX_MAX];
+        for (i, &uid) in npc_uids.iter().take(len).enumerate() {
+            if uid == 0 {
+                continue;
+            }
+            if self.slot_uid[i] == uid {
+                src[i] = i;
+            } else if let Some(j) = self.slot_uid.iter().position(|&u| u == uid) {
+                src[i] = j;
+            }
+        }
+        let mut changed = false;
+        for i in 0..NPC_INDEX_MAX {
+            let want = if i < len { npc_uids[i] } else { 0 };
+            if self.slot_uid[i] != want {
+                changed = true;
+            }
+            self.slot_uid[i] = want;
+        }
+        if !changed {
+            return;
+        }
+        for s in self.states[..self.active].iter_mut().flatten() {
+            let old_time_left = s.time_left;
+            let old_proc_left = s.proc_left;
+            let mut time_left = [0i32; NPC_INDEX_MAX];
+            let mut proc_left = [0i32; NPC_INDEX_MAX];
+            for i in 0..NPC_INDEX_MAX {
+                let j = src[i];
+                if j != usize::MAX {
+                    time_left[i] = old_time_left[j];
+                    proc_left[i] = old_proc_left[j];
+                }
+            }
+            s.time_left = time_left;
+            s.proc_left = proc_left;
         }
     }
 

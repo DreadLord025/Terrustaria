@@ -894,7 +894,7 @@ pub const BUFF_IMMUNITY_ROWS: &[(u16, &[i32])] = &[
 ];
 
 /// One queued `Dust.NewDust` from `Player.StickyMovement` / `Collision.StickyTiles`
-/// (`Collision.cs:3401`, `Player.cs:23036-23080`): the port's tick only knows
+/// (`Collision.cs:3401`, `Player.cs:23079-23216`): the port's tick only knows
 /// where the puff goes; the drain in `world_sim` calls `DustPool::new_dust`
 /// with these args, then — for the type-153 honey puffs only — rolls the
 /// `Next(0,6)` scale arm and applies the `velocity *= 0.1` / `noGravity`
@@ -905,12 +905,12 @@ pub(crate) struct StickyDust {
     pub(crate) kind: i32,
     pub(crate) w: i32,
     pub(crate) h: i32,
-    /// `Player.cs:23037-23039`: the `Next(0,6)` scale + `velocity *= 0.1` +
+    /// `Player.cs:23206-23208`/`:23213-23215`: the `Next(0,6)` scale + `velocity *= 0.1` +
     /// `noGravity` tail. Only the type-153 honey puffs carry it; the type-30
     /// web puff (`Collision.cs:3403`) is a bare `NewDust`.
     pub(crate) post_arms: bool,
     /// The `NewDust` Scale argument — 1.0 for the sticky family, 1.2 for
-    /// `CheckDrowning`'s bubble (`Player.cs:23316`).
+    /// `CheckDrowning`'s bubble (`Player.cs:23362`).
     pub(crate) scale: f32,
     /// The six `Dust.NewDust` default-block draws (`Dust.cs:177-197`) taken
     /// inline at the C# call site on the `UpdatePlayers` stream (c4946); the
@@ -1086,13 +1086,17 @@ pub(crate) enum FastRunArm {
 /// above the player's head — `ChatHelper.DisplayMessage`'s author arm
 /// (`Chat/ChatHelper.cs:86-87`) arms it through `NewMessage(message,
 /// Main.PlayerOverheadChatMessageDisplayTime)` (= 400, `Main.cs:1768`) and
-/// then sets `color`. The C#'s cached `snippets`/`messageSize` are re-derived
-/// at draw time from `text` (the port carries flat text, no `[c:...]`
-/// snippet markup — `chat.rs`'s recorded stand-in).
+/// then sets `color`. `NewMessage` parses the markup via
+/// `ChatManager.ParseMessage` into `snippets`; `messageSize`
+/// (`ChatManager.GetStringSize`, `Player.cs:765`) is derived from those
+/// snippets at draw time (the port's font lives in `Lookups`, not `Player`).
 #[derive(Clone, Debug, Default)]
 pub struct OverheadMessage {
     /// `OverheadMessage.chatText` (`Player.cs:751`).
     pub text: String,
+    /// `OverheadMessage.snippets` (`Player.cs:753`):
+    /// `ChatManager.ParseMessage(chatText, Color.White)`.
+    pub snippets: Vec<crate::chat::ChatSpan>,
     /// `OverheadMessage.timeLeft` (`:757`): decremented once per player
     /// update (`Player.cs:24732-24734`).
     pub time_left: i32,
@@ -1105,11 +1109,12 @@ impl OverheadMessage {
     /// `Main.PlayerOverheadChatMessageDisplayTime = 400` (`Main.cs:1768`).
     pub const DISPLAY_TIME: i32 = 400;
 
-    /// `OverheadMessage.NewMessage` (`Player.cs:761-767`): the text and the
-    /// timer arm; the color stays as-is (the C# sets it on the next line,
-    /// `Chat/ChatHelper.cs:87`).
+    /// `OverheadMessage.NewMessage` (`Player.cs:761-767`): the text, the
+    /// parsed snippets and the timer arm; the color stays as-is (the C# sets
+    /// it on the next line, `Chat/ChatHelper.cs:87`).
     pub fn new_message(&mut self, message: &str, display_time: i32) {
         self.text = message.to_string();
+        self.snippets = crate::chat::parse_message(message, [255, 255, 255]);
         self.time_left = display_time;
     }
 }
@@ -1140,14 +1145,14 @@ pub(crate) struct DoubleJumpDust {
 }
 
 /// One queued wall-climb/wallslide dust puff (`Player.WallClimbMovement`
-/// `Player.cs:21654`/`:21678`/`:21729`, `WallslideMovement` `:21790`/`:21826`):
+/// `Player.cs:21819`/`:21843`/`:21894`, `WallslideMovement` `:21955`/`:21991`):
 /// the tick snapshots the box + slide direction at the C# read moment (AFTER
 /// the climb/slide velocity write — the dust-suppression probe reads the NEW
 /// `velocity.Y`); the drain (`player_dust::drain_wall_dust`) replays the one
 /// type-31 `Dust.NewDust` + its post-arms on the `UpdatePlayers` stream.
 /// `rat_mount` is the C# `flag` (`mount.Active && mount.Type == 55`): it halves
-/// the scale (`:21669`/`:21693`/`:21744`) and gates the vertical solid probe
-/// (`:21652` et al. — a Rat climbing into a ceiling plays no dust). The
+/// the scale (`:21834`/`:21858`/`:21909`) and gates the vertical solid probe
+/// (`:21817` et al. — a Rat climbing into a ceiling plays no dust). The
 /// `gravDir == -1` Y-12 fold collapses (gravDir 1) and the `cShoe` shader is a
 /// dropped field (the pool contract).
 #[derive(Clone, Copy, Debug)]
@@ -1182,7 +1187,7 @@ pub(crate) struct FloorDust {
     pub(crate) vy: f32,
 }
 
-/// One queued Vortex-stealth transition ring (`Player.cs:25872-25893`): the
+/// One queued Vortex-stealth transition ring (`Player.cs:26054-26076`): the
 /// tick's `flag11` (the stealth value did NOT hit its clamp this tick) queues
 /// the centre snapshot; the drain (`player_dust::drain_vortex_stealth`) replays
 /// the two independent `Next(2)` gates, the `RotatedByRandom(2π)` spins (TWO
@@ -1205,7 +1210,7 @@ pub(crate) struct StardustGuardianDust {
     pub(crate) misc_counter: u32,
 }
 
-/// One queued petrify-transition dust burst (`Player.cs:25226-25233`): the
+/// One queued petrify-transition dust burst (`Player.cs:25398-25415`): the
 /// tick snapshots the box at the stoned-edge moment; the drain
 /// (`player_dust::drain_stoned_dust`) replays the 20 type-1 puffs + the per-puff
 /// `Next(2)` noGravity roll on the `UpdatePlayers` stream.
@@ -1264,7 +1269,8 @@ pub(crate) struct WingGlideDust {
 /// (the port has no net smoothing on the local player).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RocketFlameDust {
-    /// `Player.cShoe` (`:29396`): the tier-4 roll pins to 2 while dyed.
+    /// `Player.cShoe` (`Player.cs:2916`): the tier-4 roll pins to 2 while dyed
+    /// (`:29639-29642`).
     pub(crate) c_shoe: u32,
     pub(crate) vanity: i32,
     pub(crate) x: f32,
@@ -1318,30 +1324,30 @@ pub(crate) struct WalkEffectDust {
     pub(crate) stealth: f32,
 }
 
-/// The liquid splash arms (`Player.cs:27783-27940`): the entry/exit bursts per
+/// The liquid splash arms (`Player.cs:27966-28138`): the entry/exit bursts per
 /// liquid kind. The water arms roll `Dust.dustWater()` (the biome water style);
 /// the lava arms are type 35, honey 152, shimmer 308.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SplashArm {
-    /// `:27783` — the shimmer entry: 50 type-308, the `Next(6)` colour pick.
+    /// `:27975` — the shimmer entry: 50 type-308, the `Next(6)` colour pick.
     ShimmerEntry,
-    /// `:27810` — the honey entry: 20 type-152.
+    /// `:28002` — the honey entry: 20 type-152.
     HoneyEntry,
-    /// `:27823` — the water entry: 50 `dustWater()`.
+    /// `:28015` — the water entry: 50 `dustWater()`.
     WaterEntry,
-    /// `:27837` — the lava entry: 20 type-35.
+    /// `:28029` — the lava entry: 20 type-35.
     LavaEntry,
-    /// `:27877` — the shimmer exit: 50 type-308, scale 0.75.
+    /// `:28069` — the shimmer exit: 50 type-308, scale 0.75.
     ShimmerExit,
-    /// `:27904` — the honey exit: 20 type-152.
+    /// `:28096` — the honey exit: 20 type-152.
     HoneyExit,
-    /// `:27917` — the water exit: 50 `dustWater()`, Y -= 4.
+    /// `:28109` — the water exit: 50 `dustWater()`, Y -= 4.
     WaterExit,
-    /// `:27931` — the lava exit: 20 type-35.
+    /// `:28123` — the lava exit: 20 type-35.
     LavaExit,
 }
 
-/// One queued liquid entry/exit splash dust burst (`Player.cs:27783-27940`):
+/// One queued liquid entry/exit splash dust burst (`Player.cs:27966-28138`):
 /// the tick snapshots the arm + box at the wet-edge moment; the drain
 /// (`player_dust::drain_splash_dust`) replays the `Dust.NewDust` chain on the
 /// `UpdatePlayers` stream BEFORE the splash sound (the C# runs the dust loop
@@ -1357,7 +1363,7 @@ pub(crate) struct SplashDust {
     pub(crate) water_style: i32,
 }
 
-/// W4-g66 — one queued Rudolph flight trail (`Player.cs:36164-36198`): the
+/// W4-g66 — one queued Rudolph flight trail (`Player.cs:36502-36536`): the
 /// mount-0 (Rudolph) flight arm inside `PlayerFrame`'s mount animator — two
 /// 1/4 type-64 puffs per tick at the facing-mirrored foot boxes.
 #[derive(Clone, Copy, Debug)]
@@ -1388,7 +1394,7 @@ pub(crate) struct WingFrameDust {
     pub(crate) facing: i32,
     pub(crate) hover_up: bool,
     pub(crate) count: i32,
-    /// W4-g66 gap-fill — the wings-33 eye-colour HSL pair (`:30324`):
+    /// W4-g66 gap-fill — the wings-33 eye-colour HSL pair (`:30612`):
     /// `eyeColor` at the C# read moment (alpha kept — the XNA colour ctor).
     pub(crate) eye_color: [u8; 4],
     /// W4-g66 gap-fill — the wings-38 orbit triples' tint (`:30425`).
@@ -1403,9 +1409,12 @@ pub(crate) struct WingFrameDust {
     /// W4-g66 gap-fill — `wingFrame` AFTER the arm's machine ran
     /// (`:30531`/`:30611`/`:30695` read it post-machine).
     pub(crate) wing_frame: i32,
-    /// W4-g66 gap-fill — the Heroicis-49 light gate (`:30653`):
-    /// `MountedCenter` (`:3324`, folds to `center()` — no mount offsets)
-    /// at the C# read moment; the drain samples the light map there.
+    /// W4-g66 gap-fill — the Heroicis-49 light gate's `MountedCenter` read
+    /// (`Player.cs:30941`): `MountedCenter` (`:3324-3334`) is
+    /// `position + (width/2, BaseHeight/2 + HeightOffsetHitboxCenter)` (NOT
+    /// `center()` — it carries the mount/boost offsets), taken via
+    /// `Player::mounted_center` at the C# read moment; the drain samples the
+    /// light map there.
     pub(crate) mounted_cx: f32,
     pub(crate) mounted_cy: f32,
     /// `blind` — the drain's `Lighting.GetColor` brightness pick
@@ -1524,7 +1533,7 @@ pub struct Player {
     /// `Player.chatOverhead` (`Player.cs:784`) — the overhead chat text
     /// (`Main.DrawPlayerChatBubbles`, `Main.cs:63248-63263`).
     pub chat_overhead: OverheadMessage,
-    // The class combat stats (`Player.cs:2430-2437`): every class starts at
+    // The class combat stats (`Player.cs:2414-2424`): every class starts at
     // crit 4 and a 1.0 damage multiplier; the equipment modifies them
     // (M3-EQUIP).
     pub melee_crit: i32,
@@ -1533,11 +1542,11 @@ pub struct Player {
     pub melee_damage: f32,
     pub ranged_damage: f32,
     pub magic_damage: f32,
-    /// `Player.minionDamage` (`Player.cs:2437`, default 1.0): the summon
+    /// `Player.minionDamage` (`Player.cs:2436`, default 1.0): the summon
     /// class multiplier — the minion prefixes 69-72 add to it through
     /// `weapon_damage_multiplier`'s Summon arm.
     pub minion_damage: f32,
-    // The ranged effective-damage components (`Player.cs:2442-2450` +
+    // The ranged effective-damage components (`Player.cs:2426-2434` +
     // `arrowDamageAdditiveStack`, reset `:18338`/`:18396-18399`, read by
     // `GetWeaponDamageMultiplier`'s ranged arms through the computed
     // properties `:3982-3986`). S1-C-4: the arms land with the multiplier;
@@ -1566,17 +1575,17 @@ pub struct Player {
     /// is only zeroed by the port's cache resets (`:28279` mirror) and kept
     /// for existing callers; new code must read `Projectile.minion_slots`.
     pub slots_minions: f32,
-    /// `Player.maxTurrets = 1` (`Player.cs:2848`) — the sentry budget, raised
-    /// by buff 348 and reset by `ResetEffects` (`:18449`).
+    /// `Player.maxTurrets = 1` (`Player.cs:2832`) — the sentry budget, raised
+    /// by buff 348 and reset by `ResetEffects` (`:18550`).
     pub max_turrets: i32,
-    /// `Player.maxTurretsOld` (`Player.cs:2850`) — the last observed
+    /// `Player.maxTurretsOld` (`Player.cs:2834`) — the last observed
     /// `max_turrets`; a change drives the `UpdateMaxTurrets` sweep
     /// (`:25709-25712`, Phase 5).
     pub max_turrets_old: i32,
-    /// `Player.MinionAttackTargetNPC = -1` (`Player.cs:3008`) — the
+    /// `Player.MinionAttackTargetNPC = -1` (`Player.cs:2992`) — the
     /// right-click aim target; written by the use path (Phase 6).
     pub minion_attack_target_npc: i32,
-    /// `Player.MinionRestTargetPoint = Vector2.Zero` (`Player.cs:3006`) —
+    /// `Player.MinionRestTargetPoint = Vector2.Zero` (`Player.cs:2990`) —
     /// the armor-set-bonus rest spot the idle minions return to (the
     /// Forbidden double-tap aim, `MinionRestTargetAim` `:57689-57751`;
     /// `Vector2.Zero` = no rest target, `HasMinionRestTarget` `:4060`).
@@ -1585,7 +1594,7 @@ pub struct Player {
     /// >1000-px invalidation (`UpdateMinionTarget` `:57759-57762`).
     /// (S1-P-i27 landed the writer; i56's Guardian rest states 1/3 read it.)
     pub minion_rest_target_point: Vec2,
-    /// `Player.setForbidden` (`ArmorSetBonuses.cs:61-66`) — the Forbidden
+    /// `Player.setForbidden` (`Player.cs:2810`, set by `ArmorSetBonuses.cs:61-66`) — the Forbidden
     /// armor set bonus flag; the double-tap-down rest aim + storm command
     /// gate (`KeyDoubleTap` `Player.cs:57530-57537`). Re-derived every tick
     /// by the armor-set pass (`ResetEffects` clears it, `:18663`-adjacent).
@@ -1639,7 +1648,7 @@ pub struct Player {
     /// reset site — the cooldown survives an armor swap).
     pub nebula_cd: i32,
     /// `Player.nebulaLevelLife` / `nebulaLevelMana` / `nebulaLevelDamage`
-    /// (`Player.cs:924-930`) — the three pickup-buff tiers (0..3).
+    /// (`Player.cs:910-916`) — the three pickup-buff tiers (0..3).
     /// `NebulaLevelup` (`:57030-57059`) raises them on a pickup;
     /// `UpdateBuffs_NebulaBuffs` (`:12070-12079`) re-derives them from the
     /// live buff slot each tick and steps the tier down when the buff
@@ -1654,14 +1663,14 @@ pub struct Player {
     /// (the `set_stardust` precedent); the endurance +0.12 / solarCounter
     /// / solarShields halves are the shield lane's (deferred, ANALYSIS).
     pub set_solar: bool,
-    /// `Player.ownedProjectileCounts[ProjectileID.Count]` (`Player.cs:2992`)
+    /// `Player.ownedProjectileCounts[ProjectileID.Count]` (`Player.cs:2976`)
     /// — recounted every tick from the live pool (`:25565`); the summon
     /// buff-arms and the keep-alive checks read exactly this.
     pub owned_projectile_counts: [i32; PROJ_ID_COUNT],
-    /// `Player.highestStormTigerGemOriginalDamage` (`Player.cs:1304`) — the
+    /// `Player.highestStormTigerGemOriginalDamage` (`Player.cs:1288`) — the
     /// recount's type-831 maximum (`:12194-12215`).
     pub highest_storm_tiger_gem_original_damage: i32,
-    /// `Player.highestAbigailCounterOriginalDamage` (`Player.cs:1314`) — the
+    /// `Player.highestAbigailCounterOriginalDamage` (`Player.cs:1298`) — the
     /// recount's type-970 maximum; AI_062's 963 scaling reads it.
     pub highest_abigail_counter_original_damage: i32,
     /// The 29 summon keep-alive flags `ResetEffects` clears
@@ -1675,7 +1684,7 @@ pub struct Player {
     pub hornet_minion: bool,
     pub imp_minion: bool,
     pub spider_minion: bool,
-    /// `Player.nextCycledSpiderMinionType` (`Player.cs:1280`, int default 0):
+    /// `Player.nextCycledSpiderMinionType` (`Player.cs:1264`, int default 0):
     /// the Spider Staff's spawn cycle (`:48478-48480`) — each use spawns
     /// `shoot + nextCycledSpiderMinionType` (390/391/392) then increments mod
     /// 3. Never reset by `ResetEffects` (no C# reset site), so it persists
@@ -1724,18 +1733,18 @@ pub struct Player {
     pub empress_blade: bool,
     pub stardust_guardian: bool,
     pub stardust_dragon: bool,
-    /// `Player.DeadlySphereMinion` (`Player.cs:1288`) — buff 161's flag, the
+    /// `Player.DeadlySphereMinion` (`Player.cs:1272`) — buff 161's flag, the
     /// chain's last arm (`:10957-10972`).
     pub deadly_sphere_minion: bool,
-    /// `Player.magicLantern` (`Player.cs:2082`) — the MagicLantern light
+    /// `Player.magicLantern` (`Player.cs:2066`) — the MagicLantern light
     /// pet's keep-alive flag (the aiStyle-90 arm pins `timeLeft = 2` while
     /// it stands, `Projectile.cs:32393-32396`). WIRED (W4-d9): the buff-152
     /// arm grants it (`:11372`, `buff_effects_accessory.rs`), the reset
-    /// (`:18485`) rides the same pass's per-tick flag clears.
+    /// (`:18586`) rides the same pass's per-tick flag clears.
     pub magic_lantern: bool,
-    /// `Player.sporeSac` (`Player.cs:1990`) — the Spore Sac accessory's
+    /// `Player.sporeSac` (`Player.cs:1974`) — the Spore Sac accessory's
     /// equipped flag (`ApplyEquipFunctional`'s item-3336 arm, `:14776-
-    /// 14780`); `ResetEffects` clears it (`:18453`). `AI_105_SporeSac`'s
+    /// 14780`); `ResetEffects` clears it (`:18554`). `AI_105_SporeSac`'s
     /// distance penalty reads it (`Projectile.cs:40149-40152`): an
     /// unequipped sac's traps age +100/tick. The grant side (the
     /// accessory pass) is unported — the flag stays false until it lands.
@@ -1793,12 +1802,12 @@ pub struct Player {
     /// scan's +1000 penalty (`NPC.cs:77689`) and facing suppression
     /// (`:77740`). The calm-accessory writers remain unported.
     pub npc_type_no_aggro: Vec<bool>,
-    /// `Player.tankPet` (`Player.cs:870`, default -1): the projectile
+    /// `Player.tankPet` (`Player.cs:856`, default -1): the projectile
     /// slot of the player's tank pet — AI_120's Guardian pins it every
     /// non-idle tick (`Projectile.cs:44680-44684`, S1-P-i56); the target
     /// scan's steal arm reads it (`NPC.cs:77701`).
     pub tank_pet: i32,
-    /// `Player.tankPetReset` (`Player.cs:872`, default false): the
+    /// `Player.tankPetReset` (`Player.cs:858`, default false): the
     /// one-tick grace latch — `Player.Update` (`:24539-24548`) sets it
     /// on the first tick a tank pet is held and clears `tankPet` to -1
     /// on the next tick the pet did NOT re-pin it. The Guardian's AI
@@ -1808,20 +1817,20 @@ pub struct Player {
     /// `Player::tank_pet_decay`, called inside both fixed-step branches
     /// of `world_sim::player::update_player` (S1-P-i56).
     pub tank_pet_reset: bool,
-    /// `Player.numberOfDeathsPVE` (`Player.cs:834`, `:38844`): the PVE death
+    /// `Player.numberOfDeathsPVE` (`Player.cs:820`, `:38844`): the PVE death
     /// counter `/death` reads (`DeathCommand`).
     pub deaths_pve: u32,
-    /// `Player.numberOfDeathsPVP` (`Player.cs:836`, `:38840`): the PVP death
+    /// `Player.numberOfDeathsPVP` (`Player.cs:822`, `:38840`): the PVP death
     /// counter `/pvpdeath` reads (`PVPDeathCommand`).
     pub deaths_pvp: u32,
-    /// `Player.hostile` (`Player.cs:2570`): the PVP toggle the inventory's
+    /// `Player.hostile` (`Player.cs:2554`): the PVP toggle the inventory's
     /// `DrawPVPIcons` reads and toggles (`Main.cs:42664`, `:42692`). Gates the
     /// PVP damage rules (`damage::*`, `Player.Damage_PVP`).
     pub hostile: bool,
-    /// `Player.team` (`Player.cs:1430`): 0 = none, 1..=5 = Red/Green/Blue/
+    /// `Player.team` (`Player.cs:1414`): 0 = none, 1..=5 = Red/Green/Blue/
     /// Yellow/Pink (`PlayerTeamID`). The `DrawPVPIcons` row index.
     pub team: i32,
-    /// `Player.hideVisibleAccessory[10]` (`Player.cs:1708`): per-accessory
+    /// `Player.hideVisibleAccessory[10]` (`Player.cs:1692`): per-accessory
     /// "hide the visuals" flags, toggled by the ticks beside the accessory
     /// column (`Main.cs:41426-41460`) and read by the dye/visual update
     /// (`Player.cs:9610`, `:14378`). Indices 0..2 are the armour slots and keep
@@ -1834,11 +1843,11 @@ pub struct Player {
     pub loadouts: [crate::loadout::EquipmentLoadout; 3],
     /// `Player.CurrentLoadoutIndex` (`Player.cs:3207`): 0..2, default 0.
     pub current_loadout_index: usize,
-    /// `Player.deadTime`: the ticks spent dead (`Player.cs:16923`); gates the
+    /// `Player.deadTime`: the ticks spent dead (`Player.cs:1616`); gates the
     /// respawn-skip (90-tick lockout, `Player.cs:57111`).
     pub dead_time: i32,
-    /// `Player._funkytownAchievementCheckCooldown` (`Player.cs:16752-16775`,
-    /// W4-c36): alive ticks decrement it, a dead tick re-arms 100 — the
+    /// `Player._funkytownAchievementCheckCooldown` (`Player.cs:3030`, ticked
+    /// at `:16752-16775`, W4-c36): alive ticks decrement it, a dead tick re-arms 100 — the
     /// FUNKYTOWN/FOUND_GRAVEYARD reach rows wait out the death respawn.
     pub funkytown_achievement_check_cooldown: i32,
     /// `Player._framesLeftEligibleForDeadmansChestDeathAchievement`
@@ -1962,10 +1971,10 @@ pub struct Player {
     /// (`:11945`: the tier's -0.05/-0.1/-0.15); the mining hardness
     /// multiplies by (1 - bonus).
     pub pick_speed_bonus: f32,
-    /// `Player.chiselSpeed` (`Player.cs:938`): the Ancient Chisel (4056) /
+    /// `Player.chiselSpeed` (`Player.cs:924`): the Ancient Chisel (4056) /
     /// Hand of Creation (5126) arm it per equip pass; `UpdateEquips` folds
     /// the ONE `pickSpeed -= 0.25f` after the accessory loop
-    /// (`:13032-13035`), and `ResetEffects` clears it (`:18494`).
+    /// (`:13118-13121`), and `ResetEffects` clears it (`:18595`).
     pub chisel_speed: bool,
     /// The WellFed melee speed add (`meleeSpeed +=`, `:11937`) — rides the
     /// swing pacing until the per-item meleeSpeed lands (M3-ITEM).
@@ -1974,35 +1983,36 @@ pub struct Player {
     /// `whip_use_time_multiplier` declarations merged with the i24 pair
     /// above — ONE field each, the read-only
     /// [`Self::summoner_weapon_speed_multiplier`] accessor is canonical.)
-    /// `Player.tileSpeed` / `Player.wallSpeed` (`Player.cs:2470`/`:2468`,
-    /// reset 1f `:18532`/`:18531`): the Builder buff's +0.25 (`:10160-10161`)
+    /// `Player.tileSpeed` / `Player.wallSpeed` (`Player.cs:2454`/`:2452`,
+    /// reset 1f `:18633`/`:18632`): the Builder buff's +0.25 (`:10235-10236`),
+    /// the +0.15 arm (`:9993-9994`), the usedAmbrosia +0.05 (`:12947-12948`)
     /// and the Brick Layer / Extendo Grip accessories' +0.5
-    /// (`:13029`/`:13038`). `UpdateEquips`' tail (`:25913-25922`) caps them
+    /// (`:13115`/`:13124`). `UpdateEquips`' tail (`:26097-26106`) caps them
     /// at 3f and INVERTS them — `ApplyItemAnimation`'s createTile/createWall
-    /// branches (`:4486`/`:4490`) read the inverted multipliers.
+    /// branches (`:4475`/`:4479`) read the inverted multipliers.
     pub tile_speed_bonus: f32,
     pub wall_speed_bonus: f32,
-    /// `Player.blockRange` (`Player.cs:2738`, reset 0 `:18689`): the Builder
-    /// buff's +1 (`:10162`) and the Toolbelt accessory's +1 (`:15426`). Added
+    /// `Player.blockRange` (`Player.cs:2722`, reset 0 `:18790`): the Builder
+    /// buff's +1 (`:10237`) and the Toolbelt accessory's +1 (`:15426`). Added
     /// to the held item's `tileBoost` in every `IsInTileInteractionRange`
     /// placement/tool gate (`:39602`/`:39721`/`:41810`/`:41893`/`:41911`/
     /// `:46752`) — the paint tools read it through the same seam (W4-g79).
     pub block_range: i32,
-    /// `Player.autoReuseGlove` (`Player.cs:2384`, reset `:18710`): the
+    /// `Player.autoReuseGlove` (`Player.cs:2368`, reset `:18811`): the
     /// Feral Claws and the glove family grant it (`:15107`, `:14413`,
     /// `:14602`, `:15304`, `:15311`, `:15374`); `TryAllowingItemReuse`
     /// (`:52905-52920`) forces `releaseUseItem` for melee (except the Flying
     /// Knife 3030) and the attack-speed-scaling summon weapons.
     pub auto_reuse_glove: bool,
-    /// `Player.stressBall` (`Player.cs:1814`-adjacent, reset `:18431`): the
+    /// `Player.stressBall` (`Player.cs:874`, reset `:18532`): the
     /// Stress Ball (5543) grants it while `CanUseStressBall` passes
-    /// (`:14730-14733`); `TryAllowingItemReuse` treats it like the
+    /// (`:14823-14826`); `TryAllowingItemReuse` treats it like the
     /// auto-reuse-all setting.
     pub stress_ball: bool,
     // `Player.revolverCritChanceBonus` — declared below (S1-P-i14's field;
     // the V5 gate dropped S1-P-i12's duplicate seed).
     /// `inventory[selectedItem].type` — the held kind snapshot the
-    /// `CanUseStressBall` gate reads (`Player.cs:14352`); the world-sim
+    /// `CanUseStressBall` gate reads (`Player.cs:14435`); the world-sim
     /// fills it each tick before the grant pass.
     pub held_item_kind: u16,
     /// `Player.statDefense` — the armor pieces' defense + the set bonus
@@ -2010,7 +2020,7 @@ pub struct Player {
     /// systems land.
     pub stat_defense: i32,
     /// The `UpdateBuffs`-derived debuff flags (`ResetEffects` clears,
-    /// `Player.cs:18640-18720`; the per-slot derivation `:10039-10061` and
+    /// `Player.cs:18376-18935`; the per-slot derivation `:10031-10123` and
     /// the Weak/Webbed/Darkness rows). Movement reads `slow`/`chilled` as
     /// the `strongestMoveSpeedDebuff` tiers (`:25945-25953`), `frozen`/
     /// `webbed` lock the controls and the item use (`:3381`), `blind` drops
@@ -2021,88 +2031,88 @@ pub struct Player {
     pub webbed: bool,
     pub blind: bool,
     /// The S1-E-7 wave-A potion-buff flags (`Player.UpdateBuffs`,
-    /// `Player.cs:9875-10048`; `ResetEffects` clears `:18355`, `:18367-18381`,
-    /// `:18650`, `:18695`, `:18705`; `manaRegenBuff` `:18394`). Each arm
+    /// `Player.cs:9930-12143`; `ResetEffects` clears `:18468-18482`,
+    /// `:18749-18795`; `manaRegenBuff` `:18495`). Each arm
     /// re-derives its flag per tick from the buff slots.
     /// Buff 1 (ObsidianSkin): lava immunity + hot-tile walking + OnFire(24)
-    /// immunity (`:9875-9880`).
+    /// immunity (`:9950-9955`).
     pub lava_immune: bool,
-    /// Buff 4 (Gills): `CheckDrowning`'s probe inverts (`:9958`, `:23226`).
+    /// Buff 4 (Gills): `CheckDrowning`'s probe inverts (`:10031-10034`, `:23226`).
     pub gills: bool,
-    /// Buff 6 (ManaRegeneration): `RegenInputs::mana_regen_buff` (`:9966`).
+    /// Buff 6 (ManaRegeneration): `RegenInputs::mana_regen_buff` (`:10039-10042`).
     pub mana_regen_buff: bool,
-    /// Buff 8 (Featherfall): the fall caps + the gravity/3 arm (`:9979`).
+    /// Buff 8 (Featherfall): the fall caps + the gravity/3 arm (`:10052-10055`).
     pub slow_fall: bool,
-    /// `Player.flowerBoots` (`Player.cs:2096`): the Flower Boots (3017) /
-    /// Fairy Boots (3993) grant (`GrantArmorBenefits` `:13110`); the boots
+    /// `Player.flowerBoots` (`Player.cs:2080`): the Flower Boots (3017) /
+    /// Fairy Boots (3993) grant (`GrantArmorBenefits` `:13196`); the boots
     /// effect places flowers on the tile below. `ResetEffects` clears it
-    /// (`:18319`). F4-15.
+    /// (`:18420`). F4-15.
     pub flower_boots: bool,
-    /// `Player.moonLordLegs` (`Player.cs:13119`): the 5001 (Moon Lord
-    /// Legs) grant. Its only consumer is `UpdateJumpHeight` (`:19603-19608`):
-    /// `jumpSpeedBoost += 1.8; extraFall += 10; jumpHeight++`.
-    /// `ResetEffects` clears it (`:18317`). F4-14.
+    /// `Player.moonLordLegs` (`Player.cs:2086`): the 5001 (Moon Lord
+    /// Legs) grant (`:13205`). Its only consumer is `UpdateJumpHeight`
+    /// (`:19715-19720`): `jumpSpeedBoost += 1.8; extraFall += 10; jumpHeight++`.
+    /// `ResetEffects` clears it (`:18418`). F4-14.
     pub moon_lord_legs: bool,
     /// Buff 9 (Spelunker): treasure highlighting — draw-side, flag only.
     pub find_treasure: bool,
     /// Buff 343 (BiomeSight): ore highlighting — draw-side, flag only.
     pub biome_sight: bool,
-    /// Buff 10 (Invisibility): the spawner's ×1.2 rate / ×0.8 cap (`:9991`).
+    /// Buff 10 (Invisibility): the spawner's ×1.2 rate / ×0.8 cap (`:10064-10067`).
     pub invis: bool,
-    /// Buff 12 (NightOwl): the legacy light pass's brightness lift (`:9999`).
+    /// Buff 12 (NightOwl): the legacy light pass's brightness lift (`:10072-10075`).
     pub night_vision: bool,
-    /// `Player.CanSeeInvisibleBlocks` (`Player.cs:2814`): the Echo-sight
+    /// `Player.CanSeeInvisibleBlocks` (`Player.cs:2798`): the Echo-sight
     /// grant `Main.ShouldShowInvisibleBlocksAndWalls` reads (`Main.cs:58027`).
     /// `ApplyEquipFunctional` case 4409 (Spectre Goggles, `:14548-14550`)
     /// and `ApplyEquipVanity` case 5345 (a vanity-worn Echo Monolith,
     /// `:14215-14217`) arm it; `ResetEffects` clears it every tick
-    /// (`:18742`).
+    /// (`:18843`).
     pub can_see_invisible_blocks: bool,
     /// `Player.remoteVisionForDrone` (`Player.cs:2374`): the Jim's Drone
     /// Visor 5452 arms it (`ApplyEquipFunctional` `:15560-15563` AND the
     /// `ApplyEquipVanity` case `:14301-14303`), `ResetEffects` clears it
     /// (`:18813`). The drone camera consumer is unported — flag only.
     pub remote_vision_for_drone: bool,
-    /// Buff 13 (Battle): the spawner's ×0.5 rate / ×2 cap (`:10003`).
+    /// Buff 13 (Battle): the spawner's ×0.5 rate / ×2 cap (`:10076-10079`).
     pub enemy_spawns: bool,
     /// Buff 15 (WaterWalking): the liquid-surface walk — collision half
-    /// unported, flag only (`:10014`).
+    /// unported, flag only (`:10087-10090`).
     pub water_walk: bool,
-    /// `Player.waterWalk2` (`Player.cs:1861`): the boot-slot water walk
+    /// `Player.waterWalk2` (`Player.cs:2842`): the boot-slot water walk
     /// (863/907), read only by the `Collision.StepDown` surface-snap arm
     /// (`:28251` passes `waterWalk || waterWalk2`). `ResetEffects` clears it
     /// with `waterWalk`.
     pub water_walk2: bool,
-    /// Buff 17 (Hunter): enemy highlighting — draw-side, flag only (`:10023`).
+    /// Buff 17 (Hunter): enemy highlighting — draw-side, flag only (`:10096-10099`).
     pub detect_creature: bool,
     /// Buff 18 (Gravitation): the gravity-flip key — unported, flag only
-    /// (`:10027`).
+    /// (`:10100-10103`).
     pub grav_control: bool,
     /// `Player.gravControl2` (`Player.cs:2848`): the Gravity Globe 1131
     /// accessory (`ApplyEquipFunctional` `:15168-15171`), cleared by
     /// `ResetEffects` (`:18488`). The flip arm (`:26899-26913`) is the same
     /// unported gravity-flip lane as `grav_control` — flag only.
     pub grav_control2: bool,
-    /// `Player.bleed` (`Player.cs:2362`): Bleeding (30) sets it (`:10031`) and
+    /// `Player.bleed` (`Player.cs:2346`): Bleeding (30) sets it (`:10104-10107`) and
     /// Obstructed (163) sets it too (`:11829`, the misc table's `e.bleed` half).
-    /// `ResetEffects` clears it (`:18694`). The sole consumer is
+    /// `ResetEffects` clears it (`:18795`). The sole consumer is
     /// `UpdateLifeRegen`'s `lifeRegenTime = 0f` (`:19178-19181`), which the port
     /// derives through the DoT fold's `holding(30)` read in `derive_dot_inputs`
     /// (the same convention as the other DoT flags); this field mirrors the C#
     /// flag for the 163 writer and any future consumer.
     pub bleed: bool,
-    /// Buff 31 (Confused): the control swap (`:10035`, `:24996-25004`).
+    /// Buff 31 (Confused): the control swap (`:10108-10111`, `:24996-25004`).
     pub confused: bool,
-    /// Buff 35 (Silenced): mana items refuse (`:10043`, `:52221`).
+    /// Buff 35 (Silenced): mana items refuse (`:10116-10119`, `:52221`).
     pub silence: bool,
-    /// Buff 160 (Dazed): the jump statics /5 and /2 (`:10047`, `:19637-19641`).
+    /// Buff 160 (Dazed): the jump statics /5 and /2 (`:10120-10123`, `:19637-19641`).
     pub dazed: bool,
-    /// `Player.noItems` (`Player.cs:2332`): Cursed (23) locks item use
-    /// (`:11733`); `ResetEffects` clears (`:18687`). The transformation-mount
+    /// `Player.noItems` (`Player.cs:2316`): Cursed (23) locks item use
+    /// (`:11733`); `ResetEffects` clears (`:18788`). The transformation-mount
     /// exemption (`ItemCheck_CheckCanUse_Inner` `:52140-52148`) and
     /// `Dismount`'s restore (`Mount.cs:6152-6155`) read it.
     pub no_items: bool,
-    /// `Player.afkCounter` / `afkCounterForKiting` (`Player.cs:991-992`,
+    /// `Player.afkCounter` / `afkCounterForKiting` (`Player.cs:972`/`:978`,
     /// W4-d16 residual 8): the standing-still counters the `Player.Update`
     /// tail bumps (`:25678-25687` — `IsConsideredStandingStill &&
     /// (itemAnimation == 0 || IsAKite[HeldItem]) && !controlUp/Down/Left/
@@ -2115,40 +2125,40 @@ pub struct Player {
     /// `Projectile.cs:48597-48598`).
     pub afk_counter: i32,
     pub afk_counter_for_kiting: i32,
-    /// `Player.selectedKite` (`Player.cs:1464`): the FIRST inventory slot
+    /// `Player.selectedKite` (`Player.cs:1448`): the FIRST inventory slot
     /// holding a kite item, refreshed by `UpdateEquips`'
     /// `RefreshAutoKitingFromItemTypeAndSlot` (`:12843-12849` — the held
     /// item first `:12898`, then the 0..57 scan `:12905`); `ResetEffects`
-    /// clears to −1 (`:18432`). The afk auto-kite override selects it.
+    /// clears to −1 (`:18533`). The afk auto-kite override selects it.
     pub selected_kite: i32,
-    /// `Player.cursed` (`Player.cs:2334`): the Cursed (23) flag pair
-    /// (`:11734`); `ResetEffects` clears (`:18688`).
+    /// `Player.cursed` (`Player.cs:2318`): the Cursed (23) flag pair
+    /// (`:11734`); `ResetEffects` clears (`:18789`).
     pub cursed: bool,
-    /// `Player.empressBrooch` (`Player.cs:14773`): the Empress Brooch (4989)
-    /// grant; `ResetEffects` clears (`:18455`). The Velociraptor mount's
+    /// `Player.empressBrooch` (`Player.cs:1978`): the Empress Brooch (4989)
+    /// grant; `ResetEffects` clears (`:18556`). The Velociraptor mount's
     /// per-tick flight refill reads it (`Mount.cs:2993-2996`).
     pub empress_brooch: bool,
     /// `Player.ignoreWater` (`Player.cs`): the water mounts' swim grant
-    /// (`UpdateBuffs` `:9887`/`:9892`/`:9902`/`:9907`); `ResetEffects` clears
-    /// (`:18756`). Flag only until the swim-collision consumer lands.
+    /// (`UpdateBuffs` `:9962`/`:9967`/`:9977`/`:9982`); `ResetEffects` clears
+    /// (`:18857`). Flag only until the swim-collision consumer lands.
     pub ignore_water: bool,
-    /// `Player.trident` (`Player.cs:2370`): the held Trident (277) grants the
+    /// `Player.trident` (`Player.cs:2354`): the held Trident (277) grants the
     /// dry-speed swim `UpdateEquips` (`:12894-12897`); `ResetEffects` clears
-    /// (`:18421`). The movement dispatch skips the wet fraction when set
+    /// (`:18522`). The movement dispatch skips the wet fraction when set
     /// (`:28192`).
     pub trident: bool,
     /// `Player.accFlipper` (`Player.cs`): the flipper grant the water mounts
-    /// share (`:9888`/`:9893`/`:9898`/`:9903`/`:9908`); `ResetEffects` clears
-    /// (`:18361`). The swim-ascent arms read it (`JumpMovement` `:20637`/
+    /// share (`:9963`/`:9968`/`:9973`/`:9978`/`:9983`); `ResetEffects` clears
+    /// (`:18462`). The swim-ascent arms read it (`JumpMovement` `:20637`/
     /// `:20681`); the Flipper 187 (`:15101-15104`), the Diving Gear family
     /// (`:15198-15262`), the frog boots (`:14426-14438`), the Flipper buff
     /// 109 (`:10168-10172`), the wet float grant (`UpdateEquips`
     /// `:13016-13019`) and the merman transformation (`:25583`) re-grant.
     pub acc_flipper: bool,
-    /// `Player.arcticDivingGear` (`Player.cs:2106`): the Arctic Diving Gear
+    /// `Player.arcticDivingGear` (`Player.cs:2090`): the Arctic Diving Gear
     /// 1861 (`ApplyEquipFunctional` `:15249-15253`) arms it with the
     /// flipper/diving-helm/ice-skate trio; `ResetEffects` clears
-    /// (`:18320`); the expert snow-wet frostbite gate reads it (`:28195`).
+    /// (`:18421`); the expert snow-wet frostbite gate reads it (`:28195`).
     pub arctic_diving_gear: bool,
     /// `Player.environmentBuffImmunityTimer` (`Player.cs:1342`): the 4-tick
     /// grace `Teleport` arms (`:37766`) so a teleport cannot instantly re-apply
@@ -2158,42 +2168,42 @@ pub struct Player {
     /// `Player.accDivingHelm` (`Player.cs`): the Diving Helmet 268
     /// (`GrantArmorBenefits` `:13249-13252`) and the Diving Gear family
     /// 394/1860/1861 (`:15201`/`:15238`/`:15252`) arm it; `ResetEffects`
-    /// clears (`:18331`). `breathCDMax` ×6 reads it (`:3864-3867`).
+    /// clears (`:18432`). `breathCDMax` ×6 reads it (`:3864-3867`).
     pub acc_diving_helm: bool,
     /// `Player.itemAnimation > 0` — the sim feeds the swing state each tick
     /// (the `mana_regen_item_in_use` convention). The `breathCDMax` property
     /// and `CheckDrowning`'s reed probe gate on `itemAnimation == 0`
     /// (`Player.cs:3860`/`:23199`).
     pub item_animation_active: bool,
-    /// `Player.lastItemUseAttemptSuccess` (`Player.cs:1812`): the
+    /// `Player.lastItemUseAttemptSuccess` (`Player.cs:1796`): the
     /// `ItemCheck_TryStartUse` latch (`:42743-42750`), compared by the
     /// `13` body's `TrySyncingInput` (`:6902`) and copied by
     /// `clientClone` (`:54455`). NOT "mid-swing" (L6-9).
     pub last_item_use_attempt_success: bool,
-    /// `Player.canFloatInWater` (`Player.cs:1086`): the Water Strider's
-    /// (buff 265) float grant (`:9895-9898`) or the mount item 4404
+    /// `Player.canFloatInWater` (`Player.cs:2712`): the Water Strider's
+    /// (buff 265) float grant (`:9970-9974`) or the mount item 4404
     /// (`GrantArmorBenefits` `:13265-13267`); `ResetEffects` clears
-    /// (`:18332`). `ShouldFloatInWater` (`:3872-3885`) reads it; the fishing
+    /// (`:18433`). `ShouldFloatInWater` (`:3872-3885`) reads it; the fishing
     /// +5 float bonus (`GetFishingConditions` `:42194`, `canFloatInWater &&
     /// wet`) reads the same field (gate merge i35 ⨉ i41 — one field).
     pub can_float_in_water: bool,
     /// `Player.lavaVision` (`Player.cs`): the Lava Shark's (buff 305) grant
-    /// (`:9910`); `ResetEffects` clears (`:18757`). Draw-side, flag only.
+    /// (`:9980-9987`); `ResetEffects` clears (`:18858`). Draw-side, flag only.
     pub lava_vision: bool,
-    /// `Player.spikedBoots` (`Player.cs:1092`): the Climbing Claws 953 /
+    /// `Player.spikedBoots` (`Player.cs:1078`): the Climbing Claws 953 /
     /// Shoe Spikes 975 (+1, `:15038-15045`), the Tiger Climbing Gear 976 /
     /// Master Ninja Gear 984 (+2 / =2, `:15046-15049`/`:15062-15067`), the
     /// Frog Gear 3995/3996 (+2, `:14432-14444`) and the Rat mount's grant
     /// (`Mount.UpdateAfterEquips` `Mount.cs:3002`); `ResetEffects` clears
-    /// (`:18660`). W4-g66 gap-fill: `WallClimbMovement`/`WallslideMovement`
+    /// (`:18761`). W4-g66 gap-fill: `WallClimbMovement`/`WallslideMovement`
     /// (`:21607-21840`) consume it.
     pub spiked_boots: i32,
-    /// `Player.slideDir` (`Player.cs:28084` reset, `:28242-28252` writes):
+    /// `Player.slideDir` (`Player.cs:1070`):
     /// the slope-slide direction the Rat's rotation lerp reads
     /// (`Mount.cs:3004-3033`).
     pub slide_dir: i32,
     /// `Player.FailedNoSpaceCount` / `FailedNoSpaceLocation`
-    /// (`Player.cs:6053-6054`): the QuickMount no-space ladder — two refused
+    /// (`Player.cs:3014`/`:3012`): the QuickMount no-space ladder — two refused
     /// dismounts play the tink + dust, the third forces the dismount and the
     /// no-space teleport (`:6049-6070`); `UpdateFailedDismount`
     /// (`:6037-6043`) clears the count on death/dismount/moved-tile.
@@ -2215,21 +2225,21 @@ pub struct Player {
     pub prev_x: f32,
     pub prev_y: f32,
     /// `Player.ActuationRodLock` / `ActuationRodLockSetting`
-    /// (`Player.cs:2616-2618`): the Actuation Rod acts once per HOLD — the
+    /// (`Player.cs:2600`/`:2602`): the Actuation Rod acts once per HOLD — the
     /// lock and the tile state it saw. `ResetEffects` clears the lock only
-    /// while `releaseUseItem` rides (`:18802-18804`), so a held button keeps
+    /// while `releaseUseItem` rides (`:18903-18905`), so a held button keeps
     /// the lock across ticks and a fresh press re-arms it.
     pub actuation_rod_lock: bool,
     pub actuation_rod_lock_setting: bool,
-    /// `Player.wireOperationsCooldown` (`Player.cs:2868`): the Grand Design /
+    /// `Player.wireOperationsCooldown` (`Player.cs:2852`): the Grand Design /
     /// Multicolor Wrench mass-operation throttle. `ResetEffects` decrements
-    /// it (`:18798-18800`), `CanUseItem` refuses 3611/3625 while it stands
+    /// it (`:18899-18902`), `CanUseItem` refuses 3611/3625 while it stands
     /// (`:52075-52078`), and the msg-110 pay bill clears it
     /// (`MessageBuffer.cs:3805`). No setter assigns a positive value in
     /// 1.4.5.8 (the only write is the clear) — the port keeps the field +
     /// decrement + gates for the wire shape (W4-f11).
     pub wire_operations_cooldown: i32,
-    /// `Player._quickGrappleCooldown` (`Player.cs:3102`): the gamepad
+    /// `Player._quickGrappleCooldown` (`Player.cs:3086`): the gamepad
     /// shared-key grapple throttle. `GamepadEnableGrappleCooldown` sets 3
     /// (`:24157-24160` — the monolith/party-box use arms call it,
     /// `:32275`/:32282); `Update` decrements while positive (`:24445-24448`,
@@ -2238,28 +2248,29 @@ pub struct Player {
     /// (the port's grapple fires on its own key), so the field + setter +
     /// decrement keep the shape (W4-c42 final, the g78 use-arm request).
     pub quick_grapple_cooldown: i32,
-    /// `Player.InfoAccMechShowWires` (`Player.cs:2620`): the Mechanical Lens
+    /// `Player.InfoAccMechShowWires` (`Player.cs:2604`): the Mechanical Lens
     /// (3619) / Wire Kite (3611) show the wires without a mech tool held.
-    /// Cleared in `ResetEffects` (`:18524`), re-granted by
+    /// Cleared in `ResetEffects` (`:18625`), re-granted by
     /// `RefreshMechanicalAccsFromItemType` (`:12801-12804`).
     pub info_acc_mech_show_wires: bool,
-    /// `Player.rulerLine` / `rulerGrid` / `autoPaint` (`Player.cs:2360`/
-    /// `:2358`/`:2472`, all default false): the Ruler / Mechanical Ruler /
-    /// Paint Sprayer accessory grants. The builder-toggle column
+    /// `Player.rulerLine` / `rulerGrid` / `autoPaint` (`Player.cs:2344`/
+    /// `:2342`/`:2456`; `rulerLine` is declared false but `ResetEffects`
+    /// sets it true every tick, `:18793-18794`): the Ruler / Mechanical
+    /// Ruler / Paint Sprayer accessory grants. The builder-toggle column
     /// (`Main.DrawBuilderAccToggles`, `Main.cs:47418`/`:47438`/`:47458`)
     /// reads them; the ruler DRAW passes are unported, so the grants ride
     /// the toggle column only (S1-W4-g81 residuals).
     pub ruler_line: bool,
     pub ruler_grid: bool,
     pub auto_paint: bool,
-    /// `Player.sign` (`Player.cs:1440`, default -1): the open sign's index.
+    /// `Player.sign` (`Player.cs:1424`, default -1): the open sign's index.
     /// The sign UI is unported (the `can_pause_game` deviation), so the
     /// field stays -1; the builder-toggle column's `sign >= 0` early return
     /// (`Main.cs:47361-47364`) reads it (S1-W4-g81 residuals).
     pub sign: i32,
-    /// `Player.autoActuator` (`Player.cs:2474`): the Actuation Accessory
+    /// `Player.autoActuator` (`Player.cs:2458`): the Actuation Accessory
     /// (3624) auto-places actuators on solid tiles while building. Cleared
-    /// in `ResetEffects` (`:18534`), re-granted by
+    /// in `ResetEffects` (`:18635`), re-granted by
     /// `RefreshMechanicalAccsFromItemType` (`:12817-12820`) and the held-item
     /// arm (`:15295-15298`). The placement consumer
     /// (`PlaceThing_Tiles_PlaceIt_AutoPaintAndActuate`, `:40594`) is ported
@@ -2269,7 +2280,7 @@ pub struct Player {
     // (Batch-H keep-one: g79's duplicate `auto_paint` declaration dropped —
     // the g81 builder-toggle grant above is the ONE `Player.autoPaint`
     // field; both lanes' consumers read it.)
-    /// `Player.cursorItemIconEnabled` (`Player.cs:1850`): the cursor
+    /// `Player.cursorItemIconEnabled` (`Player.cs:1834`): the cursor
     /// item-icon pass's gate — `Main.MouseOversClear` clears it at every
     /// update head (`Main.cs:46507`), the tile-interaction arms and the
     /// paint-tool gates set it (`Player.cs:41828`/`:41877`/`:41901`/
@@ -2280,7 +2291,7 @@ pub struct Player {
     /// (`:1852-1858`) stay with that draw port — no ported setter writes
     /// them yet.
     pub cursor_item_icon_enabled: bool,
-    /// `Player.scope` (`Player.cs:1834`): the scoped-gun zoom latch —
+    /// `Player.scope` (`Player.cs:2246`): the scoped-gun zoom latch —
     /// `ApplyEquipFunctional`'s `1300/1858/4005` arm sets it when the HELD
     /// item's `useAmmo` is the bullet family (`:14989-14999`:
     /// `inventory[selectedItem].useAmmo`, NOT the equipped item's),
@@ -2289,9 +2300,9 @@ pub struct Player {
     /// `HeldItem.type == 1254 && scope` 0.8 arm + the plain 0.5 arm —
     /// still the camera module's open half).
     pub scope: bool,
-    /// `Player.autoPaint` (`Player.cs:2472`): the Paint Sprayer (2216) /
+    /// `Player.autoPaint` (`Player.cs:2456`): the Paint Sprayer (2216) /
     /// Architect Gizmo Pack (3061) / Hand Of Creation (5126) auto-paint
-    /// newly placed tiles/walls. Cleared in `ResetEffects` (`:18533`),
+    /// newly placed tiles/walls. Cleared in `ResetEffects` (`:18634`),
     /// re-granted by `RefreshMechanicalAccsFromItemType` (`:12813-12816`)
     /// and the held-item arms (`:15271-15294`). The consumer is the paint
     /// half of the same pass (`world_sim/editing/auto_paint.rs`).
@@ -2333,10 +2344,10 @@ pub struct Player {
     /// reads the `equipped`/`equipped_prefix` kind cache instead, since the
     /// C# has ONE `armor[]` array and the port splits it in two.
     pub armor_items_live: bool,
-    /// `Player.eyebrellaCloud` (`Player.cs:2008`): the Eyebrella (5101) worn in
+    /// `Player.eyebrellaCloud` (`Player.cs:1992`): the Eyebrella (5101) worn in
     /// the head armor slot 0 or the vanity head slot 10 arms it
     /// (`UpdateEquips`, `Player.cs:13083-13087`); `ResetEffects` clears it
-    /// (`:18461`). The `DrawPlayer_38_EyebrellaCloud` layer
+    /// (`:18562`). The `DrawPlayer_38_EyebrellaCloud` layer
     /// (`PlayerDrawLayers.cs:4033`) reads it — the cloud draw is a render seam.
     /// (g67 `356a1ac0` fold, research/134 R6.)
     pub eyebrella_cloud: bool,
@@ -2347,17 +2358,20 @@ pub struct Player {
     /// The LIVE `Player.dye[0..10]` items — the `GetEffectiveDye` share scan
     /// (`Player.cs:5748-5764`). Filled from `App.equip.dye` per tick.
     pub dye_items: [ItemSlot; 10],
-    /// `Player.miscDyes[0..5]`'s kinds (`Player.cs:1494`; pet/light/cart/
+    /// `Player.miscDyes[0..5]`'s kinds (`Player.cs:1478`; pet/light/cart/
     /// mount/hook). Filled from `App.equip` per tick.
     pub misc_dye_slots: [u16; 5],
-    /// `Player.hideMisc` (`Player.cs:1710` — a `BitsByte`; only bits 0/1
-    /// have writers, the pet/light-pet hides `:17344`/`:17353` and the
-    /// buff-bar cancel `Main.cs:43401`). The port models the two live bits
-    /// as a bool pair; the pet-grant arms (`:17303`/`:17318`, W4-e10 gap
-    /// census — `update_pet_grants`) READ them. Both re-show halves ARE
-    /// ported: `TogglePet` (`:17445`) and `ToggleLight` (`:17454`) flip the
-    /// bit, reached from the `Main.cs:41240-41247` click lanes.
-    pub hide_misc: [bool; 2],
+    /// `Player.hideMisc` (`Player.cs:1694` — a `BitsByte`): bits 0/1 are the
+    /// pet/light-pet hides (the pet-grant rows `:17404`/`:17419` read them,
+    /// `TogglePet` `:17445` / `ToggleLight` `:17454` flip them, reached from
+    /// the `Main.cs:41240-41247` click lanes; the buff-bar cancel
+    /// `Main.cs:43401`), and the miscDyes gamepad context menu
+    /// (`ItemSlot.cs:4286-4292`) toggles bits 0..4 (`hideMisc[slot]`). The
+    /// port stores the full 8-bit `BitsByte` as a bool array so the `.plr` /
+    /// net byte round-trips whole; the miscDyes toggle itself is unported.
+    /// The pet-grant arms (`:17303`/`:17318`, W4-e10 gap census —
+    /// `update_pet_grants`) READ bits 0/1.
+    pub hide_misc: [bool; 8],
     /// `UpdateDyes`' `c*` cache (`Player.cs:9587-9757`) — the dye pass each
     /// draw layer applies (the `DrawData.shader` source, 0 = plain). The port
     /// fills the fields with draw consumers: the armor trio reads its dye
@@ -2385,7 +2399,7 @@ pub struct Player {
     /// gate). 0 = plain.
     pub c_wings: u32,
     pub c_grapple: u32,
-    /// `Player.basiliskCharge` (`Player.cs:2990`): the Basilisk mount's
+    /// `Player.basiliskCharge` (`Player.cs:828`): the Basilisk mount's
     /// charge ramp (`Mount.UpdateFrame` case 14, `Mount.cs:4087-4094`) —
     /// +1/180 per tick while |vx| > RunSpeed/2, clamped 0..1, zeroed below
     /// the gate. The charge trail's iteration count + velocity scale read
@@ -2396,20 +2410,20 @@ pub struct Player {
     /// accessory grant pass below.
     pub equipped_prefix: [u16; 20],
     /// The four banks (`Player.bank/bank2/bank3/bank4`,
-    /// `Player.cs:1580-1591` — `Chest.CreateBank(-2..-5)`, 40 slots each;
+    /// `Player.cs:1566-1572` — `Chest.CreateBank(-2..-5)`, 40 slots each;
     /// player-bounded, always unlocked per `Chest.cs:178-189`).
     pub banks: [crate::bank::BankStore; 4],
-    /// `Player.chest` (`Player.cs:2876`): the single open-container index —
+    /// `Player.chest` (`Player.cs:2860`): the single open-container index —
     /// -1 closed, -2..-5 the banks (`bank.rs`'s `bank_for_chest`), >= 0 the
     /// `App.world_chests` store index. Every open/close/tick route writes
     /// this one field (`chest.rs`'s shared path — the M3-CHEST-INT unify).
     pub chest: i32,
-    /// `Player.chestX`/`chestY` (`Player.cs:2878`/:2880): the open
+    /// `Player.chestX`/`chestY` (`Player.cs:2862`/`:2864`): the open
     /// container's tile origin — set for the banks too (`OpenChest`
     /// `:33524-33525`), the per-tick range close's probe point.
     pub chest_x: i32,
     pub chest_y: i32,
-    /// `Player.editedChestName` (`Player.cs:1442`): the MP client's rename
+    /// `Player.editedChestName` (`Player.cs:1426`): the MP client's rename
     /// flag — `ChestUI.RenameChestSubmit` sets it on a write under netMode 1
     /// (`ChestUI.cs:855-859`), and the next `33 SyncPlayerChest` send carries
     /// the name (`Main.TrySyncingMyPlayer`, `Main.cs:17575-17593`; the open
@@ -8368,6 +8382,9 @@ impl Player {
     }
 
     pub fn respawn(&mut self) {
+        // `Player.Spawn` (`Player.cs:37885`): `_funkytownAchievementCheckCooldown = 100`
+        // re-arms on every spawn, the death revive included.
+        self.funkytown_achievement_check_cooldown = 100;
         self.x = self.spawn_x;
         self.y = self.spawn_y;
         self.prev_x = self.x;
@@ -8429,7 +8446,11 @@ impl Player {
         if self.immune_time > 0 && !self.hostile {
             self.immune_no_blink = true;
         }
-        self.hurt_cd = 0.0;
+        // `hurt_cd` is the collapsed General-lane seconds mirror: the
+        // revive's 180-tick window (`:38009-38012`) lands as 3.0 (the same
+        // `immune_time / 60` mapping `set_immune_time_for_all_types` writes),
+        // never a zero clear.
+        self.hurt_cd = self.immune_time as f32 / 60.0;
         // M4-HAZARD-1 writer census: the C# `Spawn` never writes
         // `hurtCooldowns` (the field's only mentions are `Player.cs:3160`
         // decl, `:18887-18891` decay, `:27679` lava gate, `:31395` thorns
@@ -8569,11 +8590,30 @@ impl Player {
     /// `Player.KillMe`'s respawn setup (`Player.cs:38908-38910`): the dead
     /// flag, `deadTime` reset and `respawnTimer = GetRespawnTime(pvp)`.
     pub fn start_death(&mut self, world: &World, boss_near: bool, expert: bool) {
+        self.start_death_mp(world, boss_near, expert, false);
+    }
+
+    /// The `KillMe` respawn setup with `GetRespawnTime`'s fourth arm: the
+    /// For-the-Worthy x2 (`Player.cs:39457-39472`) — `flag && getGoodWorld &&
+    /// netMode != 0` with at least one other active player (`ftw_other_active`
+    /// is the caller's `getGoodWorld && netMode != 0 && another active slot`).
+    pub fn start_death_mp(
+        &mut self,
+        world: &World,
+        boss_near: bool,
+        expert: bool,
+        ftw_other_active: bool,
+    ) {
         // `Player.KillMe`'s head (`Player.cs:38809-38812`): the godmode power
         // (and an already-dead player) refuses the death entirely.
         if self.creative_god_mode || self.dead {
             return;
         }
+        // `Player.KillMe` (`Player.cs:39196`): `StopVanityActions()` right
+        // after the godmode/dead guard — petting, sitting and sleeping stop
+        // at the moment of death, before the counters/state writes
+        // (`Player.cs:33778-33783`).
+        self.stop_vanity_actions();
         // `Player.KillMe`'s counter arm (`Player.cs:38840-38844`): the PVP
         // flag splits the two counters; the port has no PVP, so every
         // death is PVE.
@@ -8594,7 +8634,7 @@ impl Player {
         self.show_last_death = true;
         self.dead = true;
         self.dead_time = 0;
-        self.respawn_timer = Player::get_respawn_time(boss_near, expert);
+        self.respawn_timer = Player::get_respawn_time_ftw(boss_near, expert, ftw_other_active);
         // `Player.KillMe`'s fade reset (`Player.cs:38911`): the death fade
         // climbs from 0 (the ChildSafety 255 arm is gore-only, unported).
         self.immune_alpha = 0;
@@ -8618,8 +8658,8 @@ impl Player {
     /// `Player.GetRespawnTime` (`Player.cs:39441-39474`): 600 base, +600 when
     /// a boss hinders the respawn (the caller gates that on `netMode != 0 &&
     /// !pvp`, `:39064-39067` — single-player keeps the base), x1.5 in expert
-    /// (`:39072-39075`). The FTW-multiplier x2 (`:39076-39091`, also
-    /// multiplayer-only) and the master-mode path stay with M5-SEED-1 / the
+    /// (`:39072-39075`). The FTW x2 (`:39457-39472`, also multiplayer-only) is
+    /// [`Player::get_respawn_time_ftw`]; the master-mode path stays with the
     /// master difficulty.
     pub fn get_respawn_time(boss_near: bool, expert: bool) -> i32 {
         let mut time = 600;
@@ -8630,6 +8670,25 @@ impl Player {
             time = (time as f64 * 1.5) as i32;
         }
         time
+    }
+
+    /// `GetRespawnTime`'s For-the-Worthy arm (`Player.cs:39457-39472`):
+    /// after the expert x1.5, `flag && Main.getGoodWorld && Main.netMode != 0`
+    /// with another active player (`i != whoAmI && Main.player[i].active`)
+    /// doubles the timer. `ftw_other_active` is the caller's
+    /// `getGoodWorld && netMode != 0 && another active slot`; `boss_near` is
+    /// the C# `flag` (already `!pvp`-gated by the caller).
+    pub fn get_respawn_time_ftw(
+        boss_near: bool,
+        expert: bool,
+        ftw_other_active: bool,
+    ) -> i32 {
+        let time = Self::get_respawn_time(boss_near, expert);
+        if boss_near && ftw_other_active {
+            time * 2
+        } else {
+            time
+        }
     }
 
     /// `NPC.AnyBossHindersRespawnTime` (`Player.cs:39476-39487`): any boss
@@ -14602,7 +14661,7 @@ impl Player {
         // c26615 — the App-side `QuickGrapple` inputs (`Audio`, mouse world
         // aim, owner index, pending inventory actions); `None` in the test
         // wrapper (the latch still runs, no fire).
-        quick_grapple: Option<QuickGrappleInputs<'_>>,
+        mut quick_grapple: Option<QuickGrappleInputs<'_>>,
     ) {
         // `Player.cs:25479`: the fall block's `velocity.Y == 0f` test reads the
         // END-OF-PREVIOUS-TICK velocity (the C# check sits at the top of
@@ -14645,9 +14704,10 @@ impl Player {
         // re-grant; the end-of-update purge consumes the table at `:26196-26202`.
         self.buffs.reset_buff_immune();
         // `Player.Update` → `UpdateBuffs(i)` (`Player.cs:25747`, def `:9930`):
-        // the timer head runs early in the tick. Nothing grants buffs yet, so
-        // this only decrements.
-        self.buffs.update_buffs_tick();
+        // the timer decrement (`:9940-9949`) is NOT run here. C# grants the
+        // scene buffs (`:25701-25740`) BEFORE `UpdateBuffs`, so the decrement
+        // runs at that seam (after the scene grants, before the arm chain /
+        // `buff_frame_wiring::update_buff_frame`): c4465.
         // `Player.Update` → `UpdateImmunity` (`Player.cs:25637`): the spawn
         // i-frames count down before the AI.
         self.update_immunity();
@@ -14746,19 +14806,21 @@ impl Player {
         // `buffTime = 10` — the buff is the source of truth. The five
         // water-mount sub-arms (`:9960-9987`) grant their swim flags.
         for bt in self.buffs.active_types() {
-            if let (Some(m), Some(i)) = (
-                crate::mount::mount_type_of_buff(bt),
-                self.buffs.find_buff_index(bt),
-            ) {
-                let wet = self.wet;
-                self.set_mount(m, wet);
-                self.buffs.buff_time[i] = 10;
-                // The per-buff water grants (`:9960-9987`) run in the main
-                // buff loop below — AFTER the `ResetEffects` clears (the C#
-                // `ResetEffects` `:25672` precedes `UpdateBuffs` `:25747`);
-                // granting them here at the tick head would be wiped by the
-                // `ignoreWater`/`accFlipper`/`canFloatInWater`/`lavaVision`
-                // resets later in this same tick (gate V3, S1-P-i41).
+            if let Some(m) = crate::mount::mount_type_of_buff(bt) {
+                if self.buffs.find_buff_index(bt).is_some() {
+                    let wet = self.wet;
+                    self.set_mount(m, wet);
+                    // c4465 — the `buffTime = 10` pin (`:9959`) is written AFTER
+                    // the timer tick (the post-decrement UpdateBuffs seam below),
+                    // like the C# mount arm inside the `:9940-9949` loop;
+                    // pinning it here would be decremented 10 -> 9 by that tick.
+                    // The per-buff water grants (`:9960-9987`) run in the main
+                    // buff loop below — AFTER the `ResetEffects` clears (the C#
+                    // `ResetEffects` `:25672` precedes `UpdateBuffs` `:25747`);
+                    // granting them here at the tick head would be wiped by the
+                    // `ignoreWater`/`accFlipper`/`canFloatInWater`/`lavaVision`
+                    // resets later in this same tick (gate V3, S1-P-i41).
+                }
             }
         }
         // F4-6 — the expired-buff purge does NOT run here: the C# decrements
@@ -16019,6 +16081,27 @@ impl Player {
         }
         if self.auras.sandstorm_wind {
             self.buffs.add_buff(194, 2); // `:25737-25740`
+        }
+        // c4465 — `Player.UpdateBuffs`' timer loop (`Player.cs:9940-9949`): the
+        // scene grants above (`:25701-25740`) precede `UpdateBuffs` (`:25747`),
+        // so the decrement runs HERE, after them and before the arm chain
+        // (inline match + `update_buff_frame`). A just-granted aura goes
+        // 2 -> 1 in its grant tick, like the C#. A slot already dead at entry
+        // (`buffTime <= 0`, `:9942`) is marked -1 by `buffs::update_buffs_tick`,
+        // so the `< 0` arm gates still skip stale zero-timer slots while the
+        // 1 -> 0 expiry tick runs its arm.
+        self.buffs.update_buffs_tick();
+        // C# `:9956-9959`: the mount arm (`buffTime = 10`) sits INSIDE the
+        // post-decrement loop — pin after the tick (a slot decremented 1 -> 0
+        // still pins; a stale pre-zeroed slot is -1 and is skipped).
+        for bt in self.buffs.active_types() {
+            if crate::mount::mount_type_of_buff(bt).is_some() {
+                if let Some(i) = self.buffs.find_buff_slot_including_expired(bt) {
+                    if self.buffs.buff_time[i] >= 0 {
+                        self.buffs.buff_time[i] = 10; // `:9959`
+                    }
+                }
+            }
         }
         // F5-4 — `Player.UpdateProjectileCaches` (`Player.cs:25746`), the
         // call immediately BEFORE `UpdateBuffs` (`:25747`). `ResetEffects`
@@ -28568,6 +28651,8 @@ impl Player {
         // rides `height - 10` while on tracks — the cart sprite owns the
         // bottom 10 px; `onTrack` is this tick's value (TrackCollision above).
         let col_h = if self.on_track { body_h - 10.0 } else { body_h };
+        // `Player.cs:23775-23776` — `hoik = !(width <= 16 || num <= 16)`.
+        let hoik = !(body_w <= 16.0 || col_h <= 16.0);
         // `Player.cs:28383-28391` — the two collision-free integration states:
         // a WoF-tongued body moves by the raw velocity, the absorbed
         // `shimmering` body by `velocity * 0.375` (`num108`). Both skip every
@@ -28587,8 +28672,9 @@ impl Player {
             // overrode keeps its full velocity, so momentum survives the water.
             self.liquid_step = ms;
             let pre = vel;
-            let tc =
-                collision::tile_collision(world, pos, vel, body_w, col_h, fall_through, fall2);
+            let tc = collision::tile_collision_hoik(
+                world, pos, vel, body_w, col_h, fall_through, fall2, hoik,
+            );
             if tc.up {
                 self.jump = 0;
             }
@@ -28629,8 +28715,9 @@ impl Player {
             if substep > 0.0 && len > substep {
                 // `:23676-23684` — the first probe only zeroes the direction's
                 // Y when the full move cannot descend.
-                let probe =
-                    collision::tile_collision(world, pos, vel, body_w, col_h, fall_through, fall2);
+                let probe = collision::tile_collision_hoik(
+                    world, pos, vel, body_w, col_h, fall_through, fall2, hoik,
+                );
                 let mut dir = [vel[0] / len, vel[1] / len];
                 if probe.vel[1] == 0.0 {
                     dir[1] = 0.0;
@@ -28698,8 +28785,8 @@ impl Player {
                         );
                     }
                     // `:23715`.
-                    let tc = collision::tile_collision(
-                        world, pos, step_vel, body_w, col_h, fall_through, fall2,
+                    let tc = collision::tile_collision_hoik(
+                        world, pos, step_vel, body_w, col_h, fall_through, fall2, hoik,
                     );
                     if tc.up {
                         self.jump = 0;
@@ -28744,8 +28831,9 @@ impl Player {
                 vel = zero;
             } else {
                 // `:23751-23765` — the short-move path: one TileCollision.
-                let tc =
-                    collision::tile_collision(world, pos, vel, body_w, col_h, fall_through, fall2);
+                let tc = collision::tile_collision_hoik(
+                    world, pos, vel, body_w, col_h, fall_through, fall2, hoik,
+                );
                 if tc.up {
                     self.jump = 0;
                 }
@@ -28905,11 +28993,14 @@ impl Player {
         gravity: f32,
     ) {
         self.liquid_step = 1.0;
+        // `Player.cs:23775-23776` — `hoik = !(width <= 16 || num <= 16)`.
+        let hoik = !(body_w <= 16.0 || col_h <= 16.0);
         let substep = 16.0f32.min(body_w - 0.5).min(body_h - 0.5);
         let len = vel[0].hypot(vel[1]);
         if substep > 0.0 && len > substep {
-            let probe =
-                collision::tile_collision(world, *pos, *vel, body_w, col_h, fall_through, fall2);
+            let probe = collision::tile_collision_hoik(
+                world, *pos, *vel, body_w, col_h, fall_through, fall2, hoik,
+            );
             let mut dir = [vel[0] / len, vel[1] / len];
             if probe.vel[1] == 0.0 {
                 dir[1] = 0.0;
@@ -28965,8 +29056,8 @@ impl Player {
                         self.control_up,
                     );
                 }
-                let tc = collision::tile_collision(
-                    world, *pos, step_vel, body_w, col_h, fall_through, fall2,
+                let tc = collision::tile_collision_hoik(
+                    world, *pos, step_vel, body_w, col_h, fall_through, fall2, hoik,
                 );
                 if tc.up {
                     self.jump = 0;
@@ -29004,8 +29095,9 @@ impl Player {
             }
             *vel = zero;
         } else {
-            let tc =
-                collision::tile_collision(world, *pos, *vel, body_w, col_h, fall_through, fall2);
+            let tc = collision::tile_collision_hoik(
+                world, *pos, *vel, body_w, col_h, fall_through, fall2, hoik,
+            );
             if tc.up {
                 self.jump = 0;
             }
@@ -33094,7 +33186,9 @@ mod tests {
         p.auras.cat_bast = true;
         p.update(&w, PlayerInput::default());
         let slot = p.buffs.find_buff_index(215).expect("the 2-tick grant");
-        assert_eq!(p.buffs.buff_time[slot], 2);
+        // c4465 — granted at 2 BEFORE `UpdateBuffs` (C# `:25717-25720`), then
+        // the `:9948` decrement runs in the SAME tick: 2 -> 1.
+        assert_eq!(p.buffs.buff_time[slot], 1);
         assert_eq!(p.stat_defense, 5, "the grant is visible to the effect chain");
         p.update(&w, PlayerInput::default());
         assert_eq!(p.stat_defense, 5, "the +5 defense arm");
@@ -36098,6 +36192,12 @@ mod tests {
         assert_eq!(p.hp, 100, "capped");
         assert_eq!(p.take_heal_effect(), Some(20), "the RAW amount queued");
         assert_eq!(p.take_heal_effect(), None, "the text is a one-shot");
+        // c26661-63: two heals before the drain both survive, FIFO order.
+        p.heal(7);
+        p.heal(11);
+        assert_eq!(p.take_heal_effect(), Some(7), "FIFO first");
+        assert_eq!(p.take_heal_effect(), Some(11), "FIFO second");
+        assert_eq!(p.take_heal_effect(), None, "queue drained");
         p.try_apply_mana_heat(0.2, 2.0);
         assert_eq!(p.latest_mana_potion_damage_bonus, 0.2);
         assert!(
@@ -44031,7 +44131,32 @@ mod tests {
         );
         assert!(p.immune, "the revive arms the General window");
         assert_eq!(p.immune_time, 180);
-        assert_eq!(p.hurt_cd, 0.0, "the collapsed mirror clears on respawn");
+        assert_eq!(p.hurt_cd, 3.0, "the collapsed mirror follows the 180-tick revive window");
+    }
+
+    /// Audit 4 (p01698): `Player.KillMe` stops the vanity actions at death
+    /// (`Player.cs:39196`), and `Player.Spawn` re-arms the funkytown cooldown
+    /// (`:37885`) and the lava fade (`:37938`) on the revive.
+    #[test]
+    fn p01698_killme_stops_vanity_and_respawn_rearms_spawn_state() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.sitting = true;
+        p.sitting_on_toilet = true;
+        p.sleeping = true;
+        p.full_rotation = 1.5;
+        p.petting.is_petting = true;
+        p.start_death(&w, false, false);
+        assert!(!p.sitting && !p.sitting_on_toilet, "KillMe -> sitting.SitUp");
+        assert!(!p.sleeping, "KillMe -> sleeping.StopSleeping");
+        assert!(!p.petting.is_petting, "KillMe -> StopPettingAnimal");
+        p.funkytown_achievement_check_cooldown = 0;
+        p.frame_state.lava_opacity = 0.25;
+        p.hurt_cd = 0.0;
+        p.respawn();
+        assert_eq!(p.funkytown_achievement_check_cooldown, 100, "Player.cs:37885");
+        assert_eq!(p.frame_state.lava_opacity, 1.0, "Player.cs:37938");
+        assert_eq!(p.hurt_cd, 3.0, "the 180-tick revive window mirror");
     }
 
     /// M4-HAZARD-1 — source census: outside the test module the array's

@@ -11,8 +11,8 @@ use crate::world::World;
 mod place;
 pub use place::{
     place_alch, place_chest, place_item_tile, place_item_tile_kills,
-    place_item_tile_kills_with_rng, place_object, place_object_with_landed, place_tile,
-    place_tile_forced, place_torch,
+    place_item_tile_kills_with_rng, place_item_tile_kills_with_rng_players, place_object,
+    place_object_with_landed, place_tile, place_tile_forced, place_torch,
 };
 mod wall;
 // S1-P-i33 — the wall-edit table (drop conversions, the FULL Main.wallHouse,
@@ -52,13 +52,15 @@ pub use kill::{
     actuation_square_frame_legacy, can_kill_tile, check_alch,
     check_lily_pad, check_tile_breakability, item_drop_chests, kill_tile, kill_tile_effect_only,
     kill_tile_legacy,
-    kill_tile_sound, kill_tile_sound_with_rng, kill_tile_with_chests,
-    kill_tile_with_chests_net, pot_break_sound,
+    kill_tile_sound, kill_tile_sound_with_rng, kill_tile_with_cascade_hook,
+    kill_tile_with_chests, kill_tile_with_chests_net, pot_break_sound,
+    take_mannequin_drop, tile_470_475_survives,
     solid_tile,
     drop_precedes_cells,
     square_tile_frame_default, square_tile_frame_default_legacy, square_tile_frame_record,
     clear_protected_spots, protect_spot, spot_protected,
-    BulbSummonEvent, CellKillEvent, HerbEvent, KillSounds, ObjectDrop, PileLootEvent, PotEvent,
+    BulbSummonEvent, CellKillEvent, HerbEvent, KillSounds, MannequinDropEvent, ObjectDrop,
+    PileLootEvent, PotEvent,
     SoundCue, TileKill, TreeDropEvent,
 };
 mod shift;
@@ -359,26 +361,6 @@ pub enum TileInteraction {
     /// changes and no sound plays. No object drops — the dial arms kill no
     /// tiles.
     DialRefused,
-    /// W4-e10 — the buff-station family (`Player.cs:32895-32936`): the seven
-    /// right-click buff tiles (Crystal Ball 125, Slice of Cake 621, War Table
-    /// 464, Dead Cells Potion Station 699, Sharpening Station 377, Bewitching
-    /// Table 354, Ammo Box 287). Each arm sets `flag2 = true`, grants its buff
-    /// for the fixed duration, then plays its `SoundID.ItemNN` style at
-    /// `base.position` (the player's TOP-LEFT). The buff grant + cue are
-    /// app-side (the core has no player); this variant carries the tile kind.
-    /// The arms kill no tiles, so there are never drops. The C# chain tests
-    /// these kind literals BEFORE the dial branches (`:32636`) and the
-    /// crafting-station tail (`:33279`) — 699 also counts as a Bone Welder
-    /// (`TileCountsAs` 699→13), but the buff arm wins the click first.
-    ///
-    /// DEAD ROUTE (a18-e7-2): the live wiring emits [`Self::StationBuff`]
-    /// (`buff_type`, `buff_time`) — nothing constructs this variant. It is
-    /// retained only because the tree-wide canary pins its literal
-    /// (`anchors.txt` row 1655, read by `tr-core/build.rs`); removing the
-    /// variant and its three match arms (`app/mod.rs`, `world_sim/editing/
-    /// doors.rs` ×2) must land together with the anchors/doc re-point
-    /// (`docs/ANALYSIS.md`, `docs/PORT_MAP.md`, `docs/research/32-sound-audio.md`).
-    BuffStation { kind: u16 },
     /// The Extractinator branch (tiles 219/642) ran: the clicked tile is an
     /// extractinator and the held item decides the rest (`Player.cs:41665-41697`
     /// — the C# arm is item-anchored inside `PlaceThing`, so it rides the
@@ -1213,14 +1195,14 @@ pub fn shift_tall_gate(
     (out, None)
 }
 
-/// `WorldGen.OpenDoor` (`WorldGen.cs:37630-37784`): turns the closed door
+/// `WorldGen.OpenDoor` (`WorldGen.cs:38046-38202`): turns the closed door
 /// (tile 10) covering `(i, j)` into the open door (tile 11) leaning to
 /// `direction` (+1 right, -1 left). No `KillTile` on the door cells — the
 /// six open-door cells are written directly; `KillTile` appears only in the
 /// validate-cleanup helper and the cut/drip sweep in the opening column.
 /// `drops` collects the object destructions of those kills (vanilla's
 /// `Item.NewItem` side effects). `false` = refused, door cells untouched.
-/// `wire_skips` collects the `Wiring.SkipWire` cells of the `:37717-37725`
+/// `wire_skips` collects the `Wiring.SkipWire` cells of the `:38133-38141`
 /// block (the caller passes `Some` only while `Wiring.running`, the C#
 /// `Main.netMode != 1 && Wiring.running` gate; the interaction/NPC callers
 /// pass `None`). The wired caller inserts them into its skip set after the
@@ -1239,18 +1221,18 @@ pub fn open_door(
     wire_skips: Option<&mut Vec<(i32, i32)>>,
     rng: &mut UnifiedRandom,
 ) -> bool {
-    // The per-cell null-init guards (:37634-37644) are managed-Tile engine
+    // The per-cell null-init guards (:38049-38064) are managed-Tile engine
     // noise; the port reads through `World::tile`'s `Option` instead.
     let Some(tile) = world.tile(i, j) else {
         return false;
     };
     if tile.kind != 10 {
-        return false; // :37645-37647
+        return false; // :38066-38069
     }
     if is_locked_door(tile) {
-        return false; // :37649-37652 → IsLockedDoor :69191
+        return false; // :38070-38073 → IsLockedDoor :69947
     }
-    // Frame decode (:37653-37668): `frameY` splits into a 54 px style row
+    // Frame decode (:38074-38088): `frameY` splits into a 54 px style row
     // (`num4`) and an 18 px in-door row (`num3`); `frameX >= 54` carries
     // horizontal door styles that shift the open door's sheet cell.
     let mut num3 = i32::from(tile.frame_y);
@@ -1265,32 +1247,33 @@ pub fn open_door(
         num4 += 36 * num5;
         num2 += 72 * num5;
     }
-    let num = j - num3 / 18; // :37669 — the door's top row
-    // `:37698-37706` — the opening column (`num6`) and the target column
+    let num = j - num3 / 18; // :38088 — the door's top row
+    // :38090-38093 — the 1x3 closed door must be intact, or whatever matches
+    // is killed and the open refused. C# validates BEFORE the direction split
+    // and the blocker scan (no bounds guard ahead of it; OpenDoor has none).
+    if !validate_tile_square(world, i, num, 1, 3, 10, drops, rng) {
+        return false;
+    }
+    // `:38106-38116` — the opening column (`num6`) and the target column
     // (`num7`); `num2` takes the +36 sheet half for a left-hand open.
     let num7;
     let num6;
     if direction == -1 {
-        num6 = i - 1; // :37698-37702
+        num6 = i - 1; // :38106-38112
         num2 += 36;
         num7 = i - 1;
     } else {
-        num6 = i; // :37703-37706
+        num6 = i; // :38112-38116
         num7 = i + 1;
     }
-    // Fail-neutral world-edge guard (:37718-37723) — the C# `Main.tile[...]`
-    // writes would throw; `CanPlace`'s 5-tile margin makes the case
-    // unreachable in play. Hoisted above the first side effect so a refusal
-    // can never follow the validate kills (a18-e3-6).
+    // Fail-neutral world-edge guard (port deviation — C# `OpenDoor` has no
+    // bounds guard and its direct `Main.tile[...]` indexing would throw);
+    // `CanPlace`'s 5-tile margin makes the case unreachable in play. Placed
+    // AFTER the validate so the cleanup kills match the C# order (a18-e3-6).
     if !world.in_bounds(num6, num) || !world.in_bounds(num6 + 1, num + 2) {
         return false;
     }
-    // :37672-37675 — the 1x3 closed door must be intact, or whatever matches
-    // is killed and the open refused.
-    if !validate_tile_square(world, i, num, 1, 3, 10, drops, rng) {
-        return false;
-    }
-    // `BlockColorAndCoating` caches (:37676-37690), read before any write at
+    // `BlockColorAndCoating` caches (:38094-38104), read before any write at
     // column `i` (the clicked hinge column), one per door row. Each row
     // carries the closed door's paint AND the coating
     // (`color`/`fullbrightBlock`/`invisibleBlock`, `TileColorCache.cs`), so
@@ -1305,7 +1288,7 @@ pub fn open_door(
             );
         }
     }
-    // The opening column must hold no real blocker (:37702-37710): active
+    // The opening column must hold no real blocker (:38117-38124): active
     // tiles that are not cut / 165 / drip refuse the open.
     for k in num..num + 3 {
         if let Some(t) = world.tile(num7, k) {
@@ -1319,7 +1302,7 @@ pub fn open_door(
         }
     }
     // Cut / 165 / drip tiles in the way die with a full `KillTile`
-    // (:37711-37718; default flags — no suppression exists in the C# body).
+    // (:38125-38132; default flags — no suppression exists in the C# body).
     for l in num..num + 3 {
         if let Some(t) = world.tile(num7, l) {
             if t.active()
@@ -1333,7 +1316,7 @@ pub fn open_door(
             }
         }
     }
-    // `Wiring.SkipWire` ×6 (:37717-37725) — the `Wiring.running`-gated block;
+    // `Wiring.SkipWire` ×6 (:38133-38141) — the `Wiring.running`-gated block;
     // the wired caller collects them through `wire_skips` (the §1 Option
     // seam), the interaction path has no running flood.
     if let Some(skips) = wire_skips {
@@ -1342,10 +1325,10 @@ pub fn open_door(
             skips.push((num6 + 1, num + dy));
         }
     }
-    let num8 = num4 % 36 * 54; // :37731 — the open door's style row
-    // `SoundEngine.PlaySound(8, i*16, j*16)` (:37732) — app-side, via
+    let num8 = num4 % 36 * 54; // :38142 — the open door's style row
+    // `SoundEngine.PlaySound(8, i*16, j*16)` (:38143) — app-side, via
     // `TileInteraction::DoorOpened`.
-    // The 2x3 open door (:37733-37776): `frameX = num2 + dx*18`, `frameY =
+    // The 2x3 open door (:38144-38193): `frameX = num2 + dx*18`, `frameY =
     // num8 + dy*18`, `UseBlockColors(cache)` row by row.
     for dy in 0..3i32 {
         for dx in 0..2i32 {
@@ -1355,7 +1338,7 @@ pub fn open_door(
             t.kind = 11;
             t.frame_y = (num8 + dy * 18) as i16;
             t.frame_x = (num2 + dx * 18) as i16;
-            // `UseBlockColors(cache)` (`:37740` etc., ED-13): paint + coating.
+            // `UseBlockColors(cache)` (`:38148-38193`, ED-13): paint + coating.
             t.set_paint(paint);
             if fullbright {
                 t.flags |= crate::tile::FLAG_FULLBRIGHT;
@@ -1370,25 +1353,21 @@ pub fn open_door(
     // x `num6-1..=num6+2`, y `num-1..=num+2`, `resetFrame` default false):
     // door cells keep their frames (frame-important), neighbours re-derive
     // theirs. The cited tail is a bare `TileFrame` walk — `Framing.WallFrame`
-    // is NOT part of it (`framing.rs`'s contract), so the tile-only entry is
-    // used and the wall behind the door is left alone (a18-e4-5).
-    // Deviation (c2976): the port walks the symmetric radius-2 5x5 square
-    // (one extra cell per side) because `framing::reframe_tiles_area` takes
-    // only a square radius; the exact 4x4 tile-only rectangle needs a
-    // `reframe_tiles_rect` helper in `framing.rs` (cross-file, F567).
+    // is NOT part of it (`framing.rs`'s contract), so the tile-only rectangle
+    // entry is used and the wall behind the door is left alone (a18-e4-5).
     ensure_frame_important(world, 11);
-    framing::reframe_tiles_area(world, num6, num, 2, false);
+    framing::reframe_tiles_rect(world, num6 - 1, num - 1, num6 + 2, num + 2);
     true
 }
 
-/// `WorldGen.CloseDoor` (`WorldGen.cs:31805-31907`): turns the open door
+/// `WorldGen.CloseDoor` (`WorldGen.cs:32115-32220`): turns the open door
 /// (tile 11) covering `(i, j)` back into the closed door (tile 10) at the
 /// hinge column the open frames encode. `forced` skips the `Collision.
 /// EmptyTile` occupancy gate (the wired caller, `Wiring.cs:1463`); the
 /// interaction path sends `false`. `cell_blocked` is the player/NPC overlap
 /// check of `EmptyTile` (`Collision.cs:1359` — with `ignoreTiles: true` the
 /// tile check is skipped, entities are not). `wire_skips` collects the
-/// `Wiring.SkipWire` cells of the `:31895-31899` block (the caller passes
+/// `Wiring.SkipWire` cells of the `:32205-32210` block (the caller passes
 /// `Some` only while `Wiring.running`; the f11 §1 Option seam, adopted by
 /// the research/95 union-exec — the C# skips precede the trailing reframe,
 /// which reads no skip state, so collecting them out and inserting after
@@ -1412,11 +1391,11 @@ pub fn close_door(
     let Some(tile) = world.tile(i, j) else {
         return false;
     };
-    let frame_x = i32::from(tile.frame_x); // :31816
+    let frame_x = i32::from(tile.frame_x); // :32124
     if tile.kind != 11 {
-        return false; // :31818-31820
+        return false; // :32126-32129
     }
-    // Frame decode (:31821-31833). `num5` is written but never read in the
+    // Frame decode (:32130-32143). `num5` is written but never read in the
     // decompile — kept out; `num6` is the closed-door style offset the hinge
     // cell receives.
     let mut num4 = i32::from(tile.frame_y);
@@ -1427,8 +1406,8 @@ pub fn close_door(
     if frame_x >= 72 {
         num6 += 54 * (frame_x / 72);
     }
-    let num3 = j - num4 / 18; // :31833 — the door's top row
-    // `switch (frameX % 72)` (:31834-31851): which column of the open pair is
+    let num3 = j - num4 / 18; // :32143 — the door's top row
+    // `switch (frameX % 72)` (:32144-32162): which column of the open pair is
     // the hinge (`num2`) and which way the door swung (`num`, only -1 is
     // tested). The C# default case leaves `num = 0`, `num2 = i`.
     let mut num2 = i;
@@ -1452,11 +1431,11 @@ pub fn close_door(
         }
         _ => {}
     }
-    let mut num7 = num2; // :31852-31854 — the pair's left column
+    let mut num7 = num2; // :32163-32167 — the pair's left column
     if num == -1 {
         num7 = num2 - 1;
     }
-    // `Collision.EmptyTile(num2, k, ignoreTiles: true)` (:31856-31864): with
+    // `Collision.EmptyTile(num2, k, ignoreTiles: true)` (:32168-32177): with
     // `ignoreTiles` the tile check is skipped — only player/NPC overlap can
     // refuse the close (:1359-1378). `forced` (the wired caller,
     // `Wiring.cs:1463`) skips the gate.
@@ -1467,13 +1446,13 @@ pub fn close_door(
             }
         }
     }
-    // :31866-31869 — the 2x3 open door must be intact, or whatever matches is
+    // :32178-32181 — the 2x3 open door must be intact, or whatever matches is
     // killed and the close refused.
     if !validate_tile_square(world, num7, num3, 2, 3, 11, drops, rng) {
         return false;
     }
-    // The write (:31871-31891): the hinge column becomes the closed door —
-    // `frameX = genRand.Next(3) * 18 + num6`, drawn PER row (`:31886` is
+    // The write (:32182-32204): the hinge column becomes the closed door —
+    // `frameX = genRand.Next(3) * 18 + num6`, drawn PER row (`:32196` is
     // inside the 2x3 write loop, so a close consumes three `Next(3)`
     // draws) — `frameY` deliberately NOT rewritten (vanilla quirk), and the
     // other column deactivates. ED-12: the active `genRand` stream is the
@@ -1486,7 +1465,7 @@ pub fn close_door(
             if t.active() && t.kind == 11 {
                 if l == num2 {
                     t.kind = 10;
-                    // `frameX = genRand.Next(3) * 18 + num6` (`:31886`, ED-12).
+                    // `frameX = genRand.Next(3) * 18 + num6` (`:32196`, ED-12).
                     t.frame_x = (num6 + rng.next_range(0, 3) * 18) as i16;
                 } else {
                     t.flags &= !crate::tile::FLAG_ACTIVE;
@@ -1495,7 +1474,7 @@ pub fn close_door(
             }
         }
     }
-    // `Wiring.SkipWire` ×3 (:31895-31899) — the `Wiring.running`-gated block;
+    // `Wiring.SkipWire` ×3 (:32205-32210) — the `Wiring.running`-gated block;
     // the wired caller collects them through `wire_skips` (the §1 Option
     // seam), the interaction path has no running flood.
     if let Some(skips) = wire_skips {
@@ -1506,14 +1485,11 @@ pub fn close_door(
     // The trailing `WorldGen.TileFrame` 3x4 loop (`WorldGen.cs:32211-32217`:
     // x `num2-1..=num2+1`, y `num3-1..=num3+2`, `resetFrame` default false) —
     // a bare `TileFrame` walk, no `Framing.WallFrame` (`framing.rs`'s
-    // contract), so the tile-only entry: the wall behind the door is not
-    // re-autotiled and keeps its paint/coating (a18-e4-5). Deviation (c2976):
-    // the port walks the symmetric radius-2 5x5 square (the exact 3x4
-    // tile-only rectangle needs the `reframe_tiles_rect` helper in
-    // `framing.rs`, cross-file, F567).
+    // contract), so the tile-only rectangle entry: the wall behind the door
+    // is not re-autotiled and keeps its paint/coating (a18-e4-5).
     ensure_frame_important(world, 10);
-    framing::reframe_tiles_area(world, num2, num3, 2, false);
-    // `SoundEngine.PlaySound(9, i*16, j*16)` (:31906) — app-side, via
+    framing::reframe_tiles_rect(world, num2 - 1, num3 - 1, num2 + 1, num3 + 2);
+    // `SoundEngine.PlaySound(9, i*16, j*16)` (:32218) — app-side, via
     // `TileInteraction::DoorClosed`.
     true
 }
@@ -1543,7 +1519,7 @@ pub enum DoorPrediction {
 }
 
 /// Read-only `WorldGen.ValidateTileSquareIsActiveAndOfType`
-/// (`WorldGen.cs:38294-38330`): `true` when every cell is in-world, active
+/// (`WorldGen.cs:38294-38341`): `true` when every cell is in-world, active
 /// and of `kind`. The mutating [`validate_tile_square`] additionally kills
 /// every matching cell of a mismatching square (with its drops).
 ///
@@ -1580,28 +1556,34 @@ pub fn open_door_would_succeed(world: &World, i: i32, j: i32, direction: i32) ->
         return DoorPrediction::Refused;
     };
     if tile.kind != 10 || is_locked_door(tile) {
-        return DoorPrediction::Refused; // :37645-37652
+        return DoorPrediction::Refused; // :38066-38073
     }
-    // The frame decode (:37653-37668) — only the row matters to the gates.
+    // The frame decode (:38074-38088) — only the row matters to the gates.
     let mut num3 = i32::from(tile.frame_y);
     while num3 >= 54 {
         num3 -= 54;
     }
     let num = j - num3 / 18;
     let (num6, num7) = if direction == -1 {
-        (i - 1, i - 1) // :37698-37702
+        (i - 1, i - 1) // :38106-38112
     } else {
-        (i, i + 1) // :37703-37706
+        (i, i + 1) // :38112-38116
     };
-    // The real body's order (:37669-37725): the edge guard, THEN the validate
-    // (which kills a mismatching square), THEN the blocker scan — so a
-    // mismatching square is `CleanupOnly` whatever the blockers hold
-    // (a18-e4-2).
-    if !world.in_bounds(num6, num) || !world.in_bounds(num6 + 1, num + 2) {
-        return DoorPrediction::Refused; // :37718-37723
+    // The real body's order (C# `OpenDoor` :38090-38124, mirrored by the
+    // port's `open_door`): the validate (which kills a mismatching square),
+    // THEN the port's fail-neutral edge guard (C# has no bounds guard), THEN
+    // the blocker scan — so a mismatching square is `CleanupOnly` whatever
+    // the blockers hold (a18-e4-2). An out-of-world square is C#'s
+    // `ValidateTileSquareIsActiveAndOfType` InWorld head (:38303-38306):
+    // `false` with no kills, so `Refused`.
+    if !(0..3).all(|dy| world.in_bounds(i, num + dy)) {
+        return DoorPrediction::Refused;
     }
     if !square_is_active_and_of_kind(world, i, num, 1, 3, 10) {
-        return DoorPrediction::CleanupOnly; // :37672-37675 — the real call kills
+        return DoorPrediction::CleanupOnly; // :38090-38093 — the real call kills
+    }
+    if !world.in_bounds(num6, num) || !world.in_bounds(num6 + 1, num + 2) {
+        return DoorPrediction::Refused; // port edge guard (deviation; no C# gate)
     }
     for k in num..num + 3 {
         // The real body's `if let Some(t)` treats an out-of-world cell as no
@@ -1614,7 +1596,7 @@ pub fn open_door_would_succeed(world: &World, i: i32, j: i32, direction: i32) ->
             && t.kind != 165
             && !crate::tileobject::is_drip_tile(t.kind)
         {
-            return DoorPrediction::Refused; // :37702-37710
+            return DoorPrediction::Refused; // :38117-38124
         }
     }
     DoorPrediction::Succeeds
@@ -1622,7 +1604,7 @@ pub fn open_door_would_succeed(world: &World, i: i32, j: i32, direction: i32) ->
 
 /// The read-only twin of [`close_door`] — see [`open_door_would_succeed`].
 /// Mirrors the frame decode + the entity gate + the intact 2×3 pair
-/// (`:31816-31869`); the real call re-runs them before the write.
+/// (`:32124-32181`); the real call re-runs them before the write.
 pub fn close_door_would_succeed(
     world: &World,
     i: i32,
@@ -1633,7 +1615,7 @@ pub fn close_door_would_succeed(
         return DoorPrediction::Refused;
     };
     if tile.kind != 11 {
-        return DoorPrediction::Refused; // :31818-31820
+        return DoorPrediction::Refused; // :32126-32129
     }
     let frame_x = i32::from(tile.frame_x);
     let mut num4 = i32::from(tile.frame_y);
@@ -1662,15 +1644,15 @@ pub fn close_door_would_succeed(
         _ => {}
     }
     let num7 = if num == -1 { num2 - 1 } else { num2 };
-    // The real body's order (:31856-31869): the entity gate, THEN the
+    // The real body's order (:32168-32181): the entity gate, THEN the
     // validate — a broken 2×3 pair is `CleanupOnly` (the real call kills).
     for k in num3..num3 + 3 {
         if cell_blocked(num2, k) {
-            return DoorPrediction::Refused; // :31856-31864
+            return DoorPrediction::Refused; // :32168-32177
         }
     }
     if !square_is_active_and_of_kind(world, num7, num3, 2, 3, 11) {
-        return DoorPrediction::CleanupOnly; // :31866-31869 — the real call kills
+        return DoorPrediction::CleanupOnly; // :32178-32181 — the real call kills
     }
     DoorPrediction::Succeeds
 }
@@ -1678,7 +1660,7 @@ pub fn close_door_would_succeed(
 /// The read-only twin of [`shift_tall_gate`] — see
 /// [`open_door_would_succeed`]. Mirrors the source-kind gate, the style/row
 /// decode, the intact source square and the entity-free rows
-/// (`WorldGen.cs:51728-51761`).
+/// (`WorldGen.cs:52254-52292`).
 pub fn shift_tall_gate_would_succeed(
     world: &World,
     x: i32,
@@ -1691,13 +1673,13 @@ pub fn shift_tall_gate_would_succeed(
         return DoorPrediction::Refused;
     };
     if tile.kind != source {
-        return DoorPrediction::Refused; // :51728-51731
+        return DoorPrediction::Refused; // :52256-52262
     }
     let style = i32::from(tile.frame_x) / 18;
     let Some(base) = crate::tileobject::def_for_tile(388) else {
         return DoorPrediction::Refused;
     };
-    // `:51733` — the 2-arg `GetTileData(388, point.X)` decode (alternate 0);
+    // `:52263-52274` — the 2-arg `GetTileData(388, point.X)` decode (alternate 0);
     // the twin must match the real body's style/alternate row walk
     // (a18-e3-3), or the prediction disagrees with the apply pass.
     let Some(data) = crate::tileobject::get_tile_data(base, style, 0) else {
@@ -1714,20 +1696,20 @@ pub fn shift_tall_gate_would_succeed(
         row += 1;
     }
     let gy = y - row as i32;
-    // The real body's order (:51744-51761): the validate, THEN the entity
+    // The real body's order (:52275-52292): the validate, THEN the entity
     // rows — a broken source square is `CleanupOnly` (the real call kills).
     if !square_is_active_and_of_kind(world, x, gy, data.width, data.height, source) {
-        return DoorPrediction::CleanupOnly; // :51744-51747 — the real call kills
+        return DoorPrediction::CleanupOnly; // :52275-52278 — the real call kills
     }
     for k in 0..data.height {
         if cell_blocked(x, gy + k) {
-            return DoorPrediction::Refused; // :51755-51761
+            return DoorPrediction::Refused; // :52286-52292
         }
     }
     DoorPrediction::Succeeds
 }
 
-/// `WorldGen.ValidateTileSquareIsActiveAndOfType` (`WorldGen.cs:38294-38330`):
+/// `WorldGen.ValidateTileSquareIsActiveAndOfType` (`WorldGen.cs:38294-38341`):
 /// `true` when every cell of the `width`×`height` square at `(x, y)` is
 /// active and of `kind`. Otherwise every matching cell is `KillTile`d (full
 /// cascade — drops collected) and `false` returned; an out-of-world square
@@ -1743,9 +1725,8 @@ pub fn validate_tile_square(
     drops: &mut Vec<ObjectDrop>,
     rng: &mut UnifiedRandom,
 ) -> bool {
-    // :37874-37890 — an out-of-world square refuses without killing
-    // (`WorldGen.InWorld` fluff 0, `:9688`); a mismatched cell marks the
-    // square dirty.
+    // :38297-38318 — an out-of-world square refuses without killing
+    // (`WorldGen.InWorld`); a mismatched cell marks the square dirty.
     let mut mismatch = false;
     'check: for i in 0..width {
         for jj in 0..height {
@@ -1760,7 +1741,7 @@ pub fn validate_tile_square(
         }
     }
     if mismatch {
-        // :37891-37914 — every active matching cell dies with a full
+        // :38319-38339 — every active matching cell dies with a full
         // `KillTile` (default flags — the cascade runs, drops are collected).
         for i in 0..width {
             for jj in 0..height {
@@ -1790,15 +1771,15 @@ fn ensure_frame_important(world: &mut World, kind: u16) {
     world.frame_important[kind as usize] = true;
 }
 
-/// `WorldGen.IsLockedDoor` (`WorldGen.cs:69191-69197`): the golden-door
+/// `WorldGen.IsLockedDoor` (`WorldGen.cs:69947-69954`): the golden-door
 /// frames (tile 10, `frameY` 594-646, `frameX` < 54). The wooden door never
 /// matches; `OpenDoor` calls it, and the tile-use unlock arm reads the
-/// indexed overload (`:69186-69189`, W4-g24).
+/// indexed overload (`:69942-69945`, W4-g24).
 pub fn is_locked_door(tile: &Tile) -> bool {
     tile.kind == 10 && (594..=646).contains(&tile.frame_y) && tile.frame_x < 54
 }
 
-/// The indexed `IsLockedDoor(x, y)` overload (`WorldGen.cs:69186-69189`):
+/// The indexed `IsLockedDoor(x, y)` overload (`WorldGen.cs:69942-69945`):
 /// an out-of-world cell reads false (the C# `Main.tile` read would throw;
 /// the tile-use caller only reaches it with an active in-world cell).
 pub fn is_locked_door_at(world: &World, x: i32, y: i32) -> bool {
@@ -1839,28 +1820,27 @@ fn after_edit(world: &mut World, x: i32, y: i32) -> Vec<crate::torch::TorchKill>
 }
 
 /// [`after_edit`] with the C# `SquareTileFrame(i, j, resetFrame)` flag
-/// threaded (`WorldGen.cs:80185-80196`): most edits run the default
+/// threaded (`WorldGen.cs:81694-81705`): the exact 3x3 nine-`TileFrame`
+/// walk (reset only at the centre). Most edits run the default
 /// `resetFrame: true`, but the actuation/lily-pad move tails call
 /// `SquareTileFrame(..., resetFrame: false)` (`Wiring.cs:3217`/`:3228`,
 /// `WorldGen.cs:59262`/`:59286`) - the centre tile/wall variant must be
 /// reused, not re-rolled. B3-13.
 fn after_edit_with(world: &mut World, x: i32, y: i32, reset: bool) -> Vec<crate::torch::TorchKill> {
     world.recompute_column_surface(x);
-    // `SquareTileFrame` (`WorldGen.cs:80185-80196`) is the TILE walk only;
+    // `SquareTileFrame` (`WorldGen.cs:81694-81705`) is the TILE walk only;
     // `Framing.WallFrame` belongs to the separate `SquareWallFrame`
-    // (`:80198-80209`). A tile edit therefore must not re-autotile the wall
+    // (`:81707-81718`). A tile edit therefore must not re-autotile the wall
     // behind the cell (the vine/seaweed/support arms keep the mini-cave
     // wall frame; `edit/wall.rs` calls `reframe_area` for its own wall
     // writes).
-    framing::reframe_tiles_area(world, x, y, 2, reset)
+    framing::reframe_tiles_area(world, x, y, 1, reset)
 }
 
-/// The 3×3-only tail: `WorldGen.SquareTileFrame` is exactly nine
-/// `TileFrame` calls (`WorldGen.cs:81694-81705`), so call sites that must
-/// not touch the radius-2 superset (`paintCoatTile`, `WorldGen.cs:44153`/
-/// `:44168` — a18-ptx1-2) use this instead of [`after_edit_with`], whose
-/// larger square runs `clear_inactive_tile_frame` over cells the C# never
-/// visits.
+/// The 3×3-only tail alias: `WorldGen.SquareTileFrame` is exactly nine
+/// `TileFrame` calls (`WorldGen.cs:81694-81705`), the same walk as
+/// [`after_edit_with`] (radius 1). Kept for the callers that name the 3×3
+/// explicitly (`paintCoatTile`, `WorldGen.cs:44591`/`:44606` — a18-ptx1-2).
 fn after_edit_3x3(world: &mut World, x: i32, y: i32) -> Vec<crate::torch::TorchKill> {
     after_edit_3x3_with(world, x, y, false)
 }
@@ -1938,7 +1918,7 @@ mod tests {
         assert!(!solid_tile_no_attach(&w, 10, 20), "inactive");
     }
 
-    /// W4-g24 — `WorldGen.UnlockDoor` (`WorldGen.cs:37599-37628`): the
+    /// W4-g24 — `WorldGen.UnlockDoor` (`WorldGen.cs:38015-38044`): the
     /// column walk finds the frameY-594 top from ANY of the three rows and
     /// shifts all three `+54`; a wooden door (frameY < 594) aborts with no
     /// write, and the returned top anchors the app's middle-row Unlock cue.
@@ -1955,7 +1935,7 @@ mod tests {
         assert_eq!(w.tile(10, 17).unwrap().frame_y, 648);
         assert_eq!(w.tile(10, 18).unwrap().frame_y, 666);
         assert_eq!(w.tile(10, 19).unwrap().frame_y, 684);
-        // The unlocked frames are no longer locked (`:69193`'s band).
+        // The unlocked frames are no longer locked (`:69949-69951`'s band).
         assert!(!is_locked_door(w.tile(10, 17).unwrap()));
         // A second call finds no 594 top — the walk aborts, nothing shifts.
         assert_eq!(unlock_door(&mut w, 10, 17), None);
@@ -1967,11 +1947,11 @@ mod tests {
         set_object_cell(&mut w2, 10, 19, 10, 0, 36);
         assert_eq!(unlock_door(&mut w2, 10, 19), None);
         assert_eq!(w2.tile(10, 19).unwrap().frame_y, 36);
-        // An empty cell answers None (`:37602-37605`).
+        // An empty cell answers None (`:38018-38021`).
         assert_eq!(unlock_door(&mut w2, 20, 10), None);
     }
 
-    /// W4-g24 — `WorldGen.ShiftTrapdoor` (`WorldGen.cs:51447-51596`): the
+    /// W4-g24 — `WorldGen.ShiftTrapdoor` (`WorldGen.cs:51976-52127`): the
     /// 2x2 open (386) flips to the 2x1 closed (387) on the X==0 arm (the
     /// bottom row becomes the closed pair, the top row clears), the cue at
     /// the 2x2 centre; the reverse flip writes the 2x2 with the above/below
@@ -1999,7 +1979,7 @@ mod tests {
         assert!(!w.tile(10, 18).unwrap().active(), "the top row cleared");
         // Re-open from the closed pair (player_above = true → the 2x2 grows
         // DOWN, rows 19-20; frameX carries the +36 above-half). The C# close
-        // branch's destination-row gate (`:51547-51555`) refuses an active
+        // branch's destination-row gate (`:52078-52085`) refuses an active
         // non-cut cell, so the two floor cells the 2x2 will occupy are cleared
         // first (a downward flip into the stone floor is unreachable in play).
         for x in [10i32, 11] {

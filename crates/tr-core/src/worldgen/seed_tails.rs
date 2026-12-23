@@ -521,6 +521,701 @@ pub(crate) fn do_additional_changes_around_spawn_if_needed(
     }
 }
 
+// --- RandomizeWorldSpawn / CheckForGoodTeleportationSpot --------------------
+//
+// `SecretSeed.DoRandomSpawn` (`WorldGen.cs:1883-1890`), `WorldGen.RandomizeWorldSpawn`
+// (`WorldGen.cs:24111-24198`), the `DoNoSurface` tail (`:1035-1039`) and
+// `Utils.CheckForGoodTeleportationSpot` (`Utils.cs:518-649`) with the
+// `Collision.*` probes the search calls (`Collision.cs:1575-1690`,
+// `:2299-2460`, `:2713-2746`, `:3123-3238`). The collision probes are the
+// static generation-time subset (no players, no doors/hoiks): the runtime
+// copies live in tr-app's `collision.rs`, which tr-core cannot see.
+
+use crate::tile::Tile;
+
+/// `Main.tile[x, y]` with a null/out-of-world read resolving to the default
+/// empty tile (`new Tile()`).
+fn tile_or_default(world: &World, x: i32, y: i32) -> Tile {
+    world.tile(x, y).copied().unwrap_or_default()
+}
+
+/// `Main.tileSolid[type]` (`TileSet` lookup with the `type < Count` guard).
+fn kind_solid(kind: u16) -> bool {
+    (kind as usize) < crate::tiledata::TILE_COUNT && TILE_SOLID.has(kind)
+}
+
+/// `Collision.SolidCollision(Position, Width, Height)` (`Collision.cs:2713-2746`):
+/// active, not actuated, `tileSolid[type] && !tileSolidTop[type]`, half-brick
+/// top shrunk by 8 px, AABB test against the tile's box.
+fn solid_collision(world: &World, px: f32, py: f32, width: i32, height: i32) -> bool {
+    let xmax = (world.width - 1).max(0);
+    let ymax = (world.height - 40).max(0);
+    let x0 = ((px / 16.0) as i32 - 1).clamp(0, xmax);
+    let x1 = (((px + width as f32) / 16.0) as i32 + 2).clamp(0, xmax);
+    let y0 = ((py / 16.0) as i32 - 1).clamp(0, ymax);
+    let y1 = (((py + height as f32) / 16.0) as i32 + 2).clamp(0, ymax);
+    for i in x0..x1 {
+        for j in y0..y1 {
+            let Some(t) = world.tile(i, j) else { continue };
+            if t.inactive() || !t.active() || !TILE_SOLID.has(t.kind) || TILE_SOLID_TOP.has(t.kind) {
+                continue;
+            }
+            let rx = i as f32 * 16.0;
+            let mut ry = j as f32 * 16.0;
+            let mut rh = 16.0f32;
+            if t.half_brick() {
+                ry += 8.0;
+                rh -= 8.0;
+            }
+            if px + width as f32 > rx && px < rx + 16.0 && py + height as f32 > ry && py < ry + rh {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// `Collision.WetCollision` (`Collision.cs:1575-1655`): the `honey`/`shimmer`
+/// statics it also sets are not read by the generation callers.
+fn wet_collision(world: &World, px: f32, py: f32, width: i32, height: i32) -> bool {
+    let num = 10.min(width);
+    let num2 = (height / 2).min(height);
+    let mut cx = px + (width / 2) as f32;
+    let mut cy = py + (height / 2) as f32;
+    cx -= (num / 2) as f32;
+    cy -= (num2 / 2) as f32;
+    let xmax = (world.width - 1).max(0);
+    let ymax = (world.height - 40).max(0);
+    let x0 = ((px / 16.0) as i32 - 1).clamp(0, xmax);
+    let x1 = (((px + width as f32) / 16.0) as i32 + 2).clamp(0, xmax);
+    let y0 = ((py / 16.0) as i32 - 1).clamp(0, ymax);
+    let y1 = (((py + height as f32) / 16.0) as i32 + 2).clamp(0, ymax);
+    for i in x0..x1 {
+        for j in y0..y1 {
+            let Some(t) = world.tile(i, j) else { continue };
+            let rx = i as f32 * 16.0;
+            if t.liquid > 0 {
+                let num5 = (256 - t.liquid as i32) as f32 / 32.0;
+                let ry = j as f32 * 16.0 + num5 * 2.0;
+                let rh = 16 - (num5 * 2.0) as i32;
+                if cx + num as f32 > rx
+                    && cx < rx + 16.0
+                    && cy + num2 as f32 > ry
+                    && cy < ry + rh as f32
+                {
+                    return true;
+                }
+            } else if t.active() && t.slope() != 0 && j > 0 {
+                if world.tile(i, j - 1).is_some_and(|u| u.liquid > 0) {
+                    let ry = j as f32 * 16.0;
+                    if cx + num as f32 > rx
+                        && cx < rx + 16.0
+                        && cy + num2 as f32 > ry
+                        && cy < ry + 16.0
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// `Collision.LavaCollision` (`Collision.cs:1657-1690`).
+fn lava_collision(world: &World, px: f32, py: f32, width: i32, height: i32) -> bool {
+    let xmax = (world.width - 1).max(0);
+    let ymax = (world.height - 40).max(0);
+    let x0 = ((px / 16.0) as i32 - 1).clamp(0, xmax);
+    let x1 = (((px + width as f32) / 16.0) as i32 + 2).clamp(0, xmax);
+    let y0 = ((py / 16.0) as i32 - 1).clamp(0, ymax);
+    let y1 = (((py + height as f32) / 16.0) as i32 + 2).clamp(0, ymax);
+    for i in x0..x1 {
+        for j in y0..y1 {
+            let Some(t) = world.tile(i, j) else { continue };
+            if t.liquid == 0 || t.liquid_kind() != crate::tile::LiquidKind::Lava {
+                continue;
+            }
+            let rx = i as f32 * 16.0;
+            let num3 = (256 - t.liquid as i32) as f32 / 32.0;
+            let ry = j as f32 * 16.0 + num3 * 2.0;
+            let rh = 16 - (num3 * 2.0) as i32;
+            if px + width as f32 > rx && px < rx + 16.0 && py + height as f32 > ry && py < ry + rh as f32 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// `Collision.CanTileHurt(type, i, j, null)` (`Collision.cs:3219-3238`) at
+/// generation time: no player, so `fireWalk` is false and the hot set hurts.
+fn can_tile_hurt(kind: u16, good_world: bool, dont_starve: bool) -> bool {
+    if kind == 230 && !good_world {
+        return false;
+    }
+    if kind == 80 && !dont_starve {
+        return false;
+    }
+    crate::tiledata::SET_TOUCH_DAMAGE_BLEEDING.has(kind)
+        || crate::tiledata::SET_SUFFOCATE.has(kind)
+        || ((kind as usize) < crate::tiledata::TILE_COUNT
+            && crate::tiledata::SET_TOUCH_DAMAGE_IMMEDIATE[kind as usize] > 0)
+        || crate::tiledata::SET_TOUCH_DAMAGE_HOT.has(kind)
+}
+
+/// `Collision.AnyHurtingTiles` (`Collision.cs:3123-3126`) → `HurtTiles`
+/// (`:3128-3217`): the hurting-tile probe (the `HurtTile` it returns only
+/// ever matters as `type >= 0` here).
+fn any_hurting_tiles(
+    world: &World,
+    px: f32,
+    py: f32,
+    width: i32,
+    height: i32,
+    good_world: bool,
+    dont_starve: bool,
+) -> bool {
+    let x0 = ((px / 16.0) as i32 - 1).max(0);
+    let x1 = (((px + width as f32) / 16.0) as i32 + 2).clamp(0, world.width);
+    let y0 = ((py / 16.0) as i32 - 1).max(0);
+    let y1 = (((py + height as f32) / 16.0) as i32 + 2).clamp(0, (world.height - 40).max(0));
+    for i in x0..x1 {
+        for j in y0..y1 {
+            let Some(t) = world.tile(i, j) else { continue };
+            if t.inactive() || !t.active() {
+                continue;
+            }
+            let rx = i as f32 * 16.0;
+            let mut ry = j as f32 * 16.0;
+            let mut rh = 16.0f32;
+            if t.half_brick() {
+                ry += 8.0;
+                rh -= 8.0;
+            }
+            let num6: f32 = if crate::tiledata::SET_SUFFOCATE.has(t.kind) { 2.0 } else { 0.0 };
+            if px + width as f32 - num6 < rx
+                || px + num6 > rx + 16.0
+                || py + height as f32 - num6 < ry - 0.5
+                || py + num6 > ry + rh + 0.5
+                || !can_tile_hurt(t.kind, good_world, dont_starve)
+            {
+                continue;
+            }
+            if t.slope() > 0 {
+                if num6 > 0.0 {
+                    continue;
+                }
+                let mut num7 = 0;
+                if t.right_slope() && px > rx {
+                    num7 += 1;
+                }
+                if t.left_slope() && px + width as f32 < rx + 16.0 {
+                    num7 += 1;
+                }
+                if t.bottom_slope() && py > ry {
+                    num7 += 1;
+                }
+                if t.top_slope() && py + height as f32 < ry + rh {
+                    num7 += 1;
+                }
+                if num7 == 2 {
+                    continue;
+                }
+            }
+            return true;
+        }
+    }
+    false
+}
+
+/// `Main.tileSolid || (Main.tileSolidTop && frameY == 0)` — the `Collision.TileCollision`
+/// per-tile gate (active, not actuated; leaf 192 is solid at runtime).
+fn tc_solid(t: &Tile) -> bool {
+    if !t.active() || t.inactive() {
+        return false;
+    }
+    if (t.kind as usize) >= crate::tiledata::TILE_COUNT {
+        return false;
+    }
+    TILE_SOLID.has(t.kind) || (TILE_SOLID_TOP.has(t.kind) && t.frame_y == 0)
+}
+
+/// `Collision.TileCollision` (`Collision.cs:2299-2460`) with `gravDir = 1`,
+/// `fallThrough = false`, `fall2 = false`, no door/aetherium exemptions — the
+/// four axis probes `CheckForGoodTeleportationSpot` runs (`Utils.cs:626-645`).
+/// Returns the resolved velocity (the caller compares it against `vel`).
+fn teleport_tile_collision(world: &World, pos: [f32; 2], vel: [f32; 2], width: f32, height: f32) -> [f32; 2] {
+    let mut result = vel;
+    let target = [pos[0] + vel[0], pos[1] + vel[1]];
+    let x0 = (pos[0] / 16.0) as i32 - 1;
+    let x1 = ((pos[0] + width) / 16.0) as i32 + 2;
+    let y0 = (pos[1] / 16.0) as i32 - 1;
+    let y1 = ((pos[1] + height) / 16.0) as i32 + 2;
+    let mut num = -1i32;
+    let mut num2 = -1i32;
+    let mut num3 = -1i32;
+    let mut num4 = -1i32;
+    let cx0 = x0.clamp(0, (world.width - 1).max(0));
+    let cx1 = x1.clamp(0, (world.width - 1).max(0));
+    let bottom = (world.height - 40).max(0);
+    let cy0 = y0.clamp(0, bottom);
+    let cy1 = y1.clamp(0, bottom);
+    let mut num6 = (cy1 + 3) as f32 * 16.0;
+    for i in cx0..cx1 {
+        for j in cy0..cy1 {
+            let Some(t) = world.tile(i, j) else { continue };
+            if !tc_solid(t) {
+                continue;
+            }
+            let rx = i as f32 * 16.0;
+            let mut ry = j as f32 * 16.0;
+            let mut rh = 16.0f32;
+            if t.half_brick() {
+                ry += 8.0;
+                rh -= 8.0;
+            }
+            if !(target[0] + width > rx)
+                || !(target[0] < rx + 16.0)
+                || !(target[1] + height > ry)
+                || !(target[1] < ry + rh)
+            {
+                continue;
+            }
+            let mut flag2 = false;
+            let mut flag3 = false;
+            let s = t.slope();
+            if s > 2 {
+                if s == 3 && pos[1] + vel[0].abs() >= ry && pos[0] >= rx {
+                    flag3 = true;
+                }
+                if s == 4 && pos[1] + vel[0].abs() >= ry && pos[0] + width <= rx + 16.0 {
+                    flag3 = true;
+                }
+            } else if s > 0 {
+                flag2 = true;
+                if s == 1 && pos[1] + height - vel[0].abs() <= ry + rh && pos[0] >= rx {
+                    flag3 = true;
+                }
+                if s == 2 && pos[1] + height - vel[0].abs() <= ry + rh && pos[0] + width <= rx + 16.0 {
+                    flag3 = true;
+                }
+            }
+            if flag3 {
+                continue;
+            }
+            let solid_top = TILE_SOLID_TOP.has(t.kind);
+            if pos[1] + height <= ry {
+                if !solid_top && num6 > ry {
+                    num3 = i;
+                    num4 = j;
+                    if rh < 16.0 {
+                        num4 += 1;
+                    }
+                    if num3 != num && !flag2 {
+                        result[1] = ry - (pos[1] + height);
+                        num6 = ry;
+                    }
+                }
+            } else if pos[0] + width <= rx && !solid_top {
+                let ls = world.tile(i - 1, j).map(|t| t.slope()).unwrap_or(0);
+                if ls != 2 && ls != 4 {
+                    num = i;
+                    num2 = j;
+                    if num2 != num4 {
+                        result[0] = rx - (pos[0] + width);
+                    }
+                    if num3 == num {
+                        result[1] = vel[1];
+                    }
+                }
+            } else if pos[0] >= rx + 16.0 && !solid_top {
+                let rs = world.tile(i + 1, j).map(|t| t.slope()).unwrap_or(0);
+                if rs != 1 && rs != 3 {
+                    num = i;
+                    num2 = j;
+                    if num2 != num4 {
+                        result[0] = rx + 16.0 - pos[0];
+                    }
+                    if num3 == num {
+                        result[1] = vel[1];
+                    }
+                }
+            } else if pos[1] >= ry + rh && !solid_top {
+                num3 = i;
+                num4 = j;
+                result[1] = ry + rh - pos[1] + 0.01;
+                if num4 == num2 {
+                    result[0] = vel[0];
+                }
+            }
+        }
+    }
+    result
+}
+
+/// `Utils.CheckForGoodTeleportationSpot_CheckNoInvalidTiles`
+/// (`Utils.cs:484-516`): false when any active tile in the ±range square
+/// around `(tpx, tpy)` is in the avoid list.
+fn teleport_check_no_invalid_tiles(
+    world: &World,
+    tpx: i32,
+    tpy: i32,
+    tiles_to_avoid: &[i32],
+    range: i32,
+) -> bool {
+    if range > 0 && !tiles_to_avoid.is_empty() {
+        for i in -range..=range {
+            for j in -range..=range {
+                let x = tpx + i;
+                let y = tpy + j;
+                if !in_world(world, x, y, 2) {
+                    continue;
+                }
+                let Some(t) = world.tile(x, y) else { continue };
+                if !t.active() {
+                    continue;
+                }
+                if tiles_to_avoid.contains(&(t.kind as i32)) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+/// `Utils.RandomTeleportationAttemptSettings` (`Utils.cs:38-69`) — the fields
+/// the two generation callers set. `teleporteeVelocity` is always zero (its
+/// `SlopeCollision` call result is discarded: pass-by-value return unused),
+/// `allowSolidTopFloor` is always false.
+struct TeleportAttemptSettings<'a> {
+    avoid_lava: bool,
+    avoid_any_liquid: bool,
+    avoid_hurt_tiles: bool,
+    avoid_walls: bool,
+    mostly_solid_floor: bool,
+    strict_range: bool,
+    max_fall: i32,
+    attempts: i32,
+    tiles_to_avoid: &'a [i32],
+    tiles_to_avoid_range: i32,
+    specialized: Option<&'a dyn Fn(i32, i32, &Tile, &Tile, &Tile) -> bool>,
+    good_world: bool,
+    dont_starve: bool,
+    dual_dungeons: bool,
+}
+
+/// `Utils.CheckForGoodTeleportationSpot` (`Utils.cs:518-649`): the 5000/250-
+/// attempt random spawn search. Returns `(canSpawn, vector.X, vector.Y)`.
+/// Generation statics: `NPC.downedPlantBoss`/`downedBoss3` are false, so the
+/// wall-87 and underground-dungeon-wall vetoes always apply.
+fn check_for_good_teleportation_spot(
+    world: &World,
+    rng: &mut super::Rng,
+    start_x: i32,
+    range_x: i32,
+    start_y: i32,
+    range_y: i32,
+    s: &TeleportAttemptSettings<'_>,
+) -> (bool, f32, f32) {
+    let num6 = 20i32;
+    let num2 = 42i32;
+    let rect_left = start_x;
+    let rect_top = start_y;
+    let rect_right = start_x + range_x + 1;
+    let rect_bottom = start_y + range_y + 1;
+    let contains = |x: i32, y: i32| {
+        x >= rect_left && x < rect_right && y >= rect_top && y < rect_bottom
+    };
+    let mut can_spawn = false;
+    let mut vector = (0.0f32, 0.0f32);
+    let mut num3 = 0;
+    while !can_spawn && num3 < s.attempts {
+        num3 += 1;
+        let mut num4 = rng.range(rect_left, rect_right + 1);
+        let mut num5 = rng.range(rect_top, rect_bottom + 1);
+        let clamp_x_hi = (world.width - 45).max(45);
+        let clamp_y_hi = (world.height - 45).max(45);
+        num4 = num4.clamp(45, clamp_x_hi);
+        num5 = num5.clamp(45, clamp_y_hi);
+        if s.strict_range && !contains(num4, num5) {
+            continue;
+        }
+        vector = (
+            num4 as f32 * 16.0 + (-(num6 / 2) + 8) as f32,
+            num5 as f32 * 16.0 - num2 as f32,
+        );
+        if solid_collision(world, vector.0, vector.1, num6, num2) {
+            continue;
+        }
+        let tile = tile_or_default(world, num4, num5);
+        if (s.avoid_walls && tile.wall > 0)
+            || tile.wall == 87
+            || (super::dungeon_features::is_dungeon_wall(tile.wall)
+                && num5 as f64 > world.world_surface)
+            || !teleport_check_no_invalid_tiles(
+                world,
+                num4,
+                num5,
+                s.tiles_to_avoid,
+                s.tiles_to_avoid_range,
+            )
+        {
+            continue;
+        }
+        let mut flag = false;
+        let mut num8 = 0i32;
+        while num8 < s.max_fall {
+            if s.strict_range && !contains(num4, num5 + num8) {
+                flag = true;
+                break;
+            }
+            let tile2 = tile_or_default(world, num4, num5 + num8);
+            vector = (
+                num4 as f32 * 16.0 + (-(num6 / 2) + 8) as f32,
+                (num5 + num8) as f32 * 16.0 - num2 as f32,
+            );
+            // `Collision.SlopeCollision(vector, teleporteeVelocity, num6, num2,
+            // teleporteeGravityDirection)` (`Utils.cs:571`): both arguments are
+            // passed by value and the result is discarded — no observable effect.
+            if !solid_collision(world, vector.0, vector.1, num6, num2 + 1) {
+                num8 += 1;
+                continue;
+            }
+            if tile2.active() && !tile2.inactive() && kind_solid(tile2.kind) {
+                break;
+            }
+            num8 += 1;
+        }
+        if flag {
+            continue;
+        }
+        let num9 = (vector.0 / 16.0) as i32;
+        let num10 = (vector.1 / 16.0) as i32;
+        if !teleport_check_no_invalid_tiles(world, num9, num10, s.tiles_to_avoid, s.tiles_to_avoid_range) {
+            continue;
+        }
+        let num11 = ((vector.0 + num6 as f32 * 0.5) / 16.0) as i32;
+        let num12 = ((vector.1 + num2 as f32) / 16.0) as i32;
+        let tile_safely = tile_or_default(world, num9, num10);
+        let tile_safely2 = tile_or_default(world, num11, num12);
+        let tile_safely3 = tile_or_default(world, num11 - 1, num12);
+        let tile_safely4 = tile_or_default(world, num11 + 1, num12);
+        if let Some(f) = s.specialized {
+            if !f(num11, num12, &tile_safely2, &tile_safely3, &tile_safely4) {
+                continue;
+            }
+        }
+        if s.avoid_any_liquid && tile_safely2.liquid > 0 {
+            continue;
+        }
+        if s.mostly_solid_floor {
+            let flag2 = tile_safely3.active()
+                && !tile_safely3.inactive()
+                && kind_solid(tile_safely3.kind)
+                && !TILE_SOLID_TOP.has(tile_safely3.kind);
+            let flag3 = tile_safely4.active()
+                && !tile_safely4.inactive()
+                && kind_solid(tile_safely4.kind)
+                && !TILE_SOLID_TOP.has(tile_safely4.kind);
+            if !flag2 && !flag3 {
+                continue;
+            }
+        }
+        if (s.avoid_walls && tile_safely.wall > 0)
+            || (s.avoid_any_liquid && wet_collision(world, vector.0, vector.1, num6, num2))
+            || (s.avoid_lava && lava_collision(world, vector.0, vector.1, num6, num2))
+            || (s.avoid_hurt_tiles
+                && any_hurting_tiles(world, vector.0, vector.1, num6, num2, s.good_world, s.dont_starve))
+            || solid_collision(world, vector.0, vector.1, num6, num2)
+            || num8 >= s.max_fall - 1
+        {
+            continue;
+        }
+        if teleport_tile_collision(
+            world,
+            [vector.0 - 16.0, vector.1],
+            [16.0, 0.0],
+            num6 as f32,
+            num2 as f32,
+        ) != [16.0, 0.0]
+        {
+            continue;
+        }
+        if teleport_tile_collision(
+            world,
+            [vector.0 + 16.0, vector.1],
+            [-16.0, 0.0],
+            num6 as f32,
+            num2 as f32,
+        ) != [-16.0, 0.0]
+        {
+            continue;
+        }
+        if teleport_tile_collision(
+            world,
+            [vector.0, vector.1 - 16.0],
+            [0.0, 16.0],
+            num6 as f32,
+            num2 as f32,
+        ) != [0.0, 16.0]
+        {
+            continue;
+        }
+        let down = teleport_tile_collision(
+            world,
+            [vector.0, vector.1 + 16.0],
+            [0.0, -16.0],
+            num6 as f32,
+            num2 as f32,
+        );
+        if down == [0.0, -16.0]
+            && !(s.dual_dungeons && crate::scene::inside_unbreakable_walls(world, num9, num10))
+        {
+            can_spawn = true;
+            break;
+        }
+    }
+    (can_spawn, vector.0, vector.1)
+}
+
+/// `WorldGen.GetRightMostDungeonTile` (`WorldGen.cs:24065-24086`): the right-
+/// most dungeon tile/wall inside dungeon 0's `outerPotentialDungeonBounds`;
+/// 300 when there is no dungeon-0 genvars entry.
+fn right_most_dungeon_tile(world: &World, gv: &super::pipeline::GenVars) -> i32 {
+    let ctx = super::settle_liquids::dungeon_context(world, gv);
+    let Some(&(left, top, right, bottom)) = ctx.outer_bounds.first() else {
+        return 300;
+    };
+    let mut result = left;
+    for i in left..right {
+        for j in top..bottom {
+            if let Some(t) = world.tile(i, j) {
+                if (t.active() && super::dungeon_features::is_dungeon_tile(t.kind))
+                    || super::dungeon_features::is_dungeon_wall(t.wall)
+                {
+                    result = i;
+                    break;
+                }
+            }
+        }
+    }
+    result
+}
+
+/// `WorldGen.GetLeftMostDungeonTile` (`WorldGen.cs:24088-24109`).
+fn left_most_dungeon_tile(world: &World, gv: &super::pipeline::GenVars) -> i32 {
+    let ctx = super::settle_liquids::dungeon_context(world, gv);
+    let Some(&(left, top, right, bottom)) = ctx.outer_bounds.first() else {
+        return world.width - 300;
+    };
+    let mut num = right;
+    let mut num2 = right;
+    while num2 > left {
+        for i in top..bottom {
+            if let Some(t) = world.tile(num2, i) {
+                if (t.active() && super::dungeon_features::is_dungeon_tile(t.kind))
+                    || super::dungeon_features::is_dungeon_wall(t.wall)
+                {
+                    num = num2;
+                    break;
+                }
+            }
+        }
+        num2 -= 1;
+    }
+    num
+}
+
+/// `WorldGen.RandomizeWorldSpawn` (`WorldGen.cs:24111-24198`): sets
+/// `worldSpawnHasBeenRandomized`, builds the avoid-tile table with the seed
+/// filters, and moves `Main.spawnTileX/Y` to the `CheckForGoodTeleportationSpot`
+/// result (`spawnTileX/Y = (int)(vector.XY / 16f)`). The C# draws `Main.rand`
+/// (the FinalCleanup stream).
+pub(crate) fn randomize_world_spawn(
+    world: &mut World,
+    gv: &mut super::pipeline::GenVars,
+    rng: &mut super::Rng,
+    flags: SeedFlags,
+    micro: MicroSeedFlags,
+) {
+    gv.world_spawn_has_been_randomized = true;
+    let _ = (world.spawn_x, world.spawn_y);
+    let max_x = world.width;
+    let num = max_x / 10;
+    let (num2, num3);
+    if gv.dungeon_side_left {
+        // `GenVars.CurrentDungeonGenVars.dungeonSide <= DungeonSide.Left`
+        num2 = right_most_dungeon_tile(world, gv);
+        num3 = max_x - num2 - num;
+    } else {
+        num2 = num;
+        num3 = left_most_dungeon_tile(world, gv) - num2;
+    }
+    let teleport_start_y = world.world_surface as i32 + 200;
+    let teleport_range_y = world.rock_layer as i32;
+    let mut tiles: Vec<i32> = vec![
+        60, 70, 23, 199, 661, 662, 161, 147, 162, 41, 43, 44, 226, 57, 633, 53, 397, 396, 25, 163,
+        112, 398, 400, 203, 200, 234, 399, 401, 117, 164, 116, 402, 403, 379, 135, 37,
+    ];
+    let no_traps = flags.contains(SeedFlags::NO_TRAPS);
+    let error = micro.contains(MicroSeedFlags::ERROR_WORLD);
+    let frozen = micro.contains(MicroSeedFlags::WORLD_IS_FROZEN);
+    let infected = micro.contains(MicroSeedFlags::WORLD_IS_INFECTED);
+    let not_the_bees = flags.contains(SeedFlags::NOT_THE_BEES);
+    for v in tiles.iter_mut() {
+        let a = *v;
+        if no_traps && a == 135 {
+            *v = -1;
+        }
+        if error && matches!(a, 57 | 70 | 161 | 53 | 397 | 396 | 163 | 200 | 135 | 379 | 37) {
+            *v = -1;
+        }
+        if frozen {
+            if matches!(a, 161 | 147 | 162) {
+                *v = -1;
+            }
+            if infected && matches!(a, 163 | 200) {
+                *v = -1;
+            }
+        }
+        if not_the_bees {
+            if a == 60 {
+                *v = -1;
+            }
+            if infected && matches!(a, 661 | 662) {
+                *v = -1;
+            }
+        }
+        if infected && matches!(a, 23 | 199 | 25 | 203) {
+            *v = -1;
+        }
+    }
+    let settings = TeleportAttemptSettings {
+        avoid_lava: true,
+        avoid_any_liquid: true,
+        avoid_hurt_tiles: true,
+        avoid_walls: true,
+        mostly_solid_floor: true,
+        strict_range: true,
+        max_fall: 100,
+        attempts: 5000,
+        tiles_to_avoid: &tiles,
+        tiles_to_avoid_range: 60,
+        specialized: None,
+        good_world: flags.contains(SeedFlags::FOR_THE_WORTHY),
+        dont_starve: flags.contains(SeedFlags::DONT_STARVE),
+        dual_dungeons: micro.contains(MicroSeedFlags::DUAL_DUNGEONS),
+    };
+    let (flag, vx, vy) =
+        check_for_good_teleportation_spot(world, rng, num2, num3, teleport_start_y, teleport_range_y, &settings);
+    if flag {
+        world.spawn_x = (vx / 16.0) as i32;
+        world.spawn_y = (vy / 16.0) as i32;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,5 +1,5 @@
 //! The aiStyle-91 machine — the Granite Flyer (`NPC.AI()`'s
-//! `else if (this.aiStyle == 91)` arm, `NPC.cs:38629-38809`). W4-d32,
+//! `else if (this.aiStyle == 91)` arm, `NPC.cs:39048-39232`). W4-d32,
 //! research/25 row 91 (MISSING → ported), CODE-ONLY MODE (no compiler
 //! invoked; the witness tests below are written, not run).
 //!

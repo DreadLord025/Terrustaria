@@ -34,8 +34,8 @@ use crate::projectile::{
     REMOTE_CONTROL_CAR,
 };
 
-/// The engine-loop volume/pitch envelope (`Projectile.cs:38254-38266` /
-/// `:38286-38298` / `:40984-40996` — the three sites share the formula):
+/// The engine-loop volume/pitch envelope (`Projectile.cs:38902-38917` /
+/// `:38936-38951` / `:41667-41682` — the three sites share the formula):
 /// `num = Remap(lai0, 0, 5, 0, 1) * Remap(lai0, 5, 15, 1, 0)` (the steer-age
 /// ramp), `vol = Clamp(Max(Remap(lai1, 0, 100, 0, 25), num * 12), 0, 100)`
 /// (the engine-speed floor), `pitch = Clamp(Remap(lai1, 0, 100, -1, 1) +
@@ -214,7 +214,7 @@ pub(crate) fn ai_remote_control_car(
             p.direction = 1;
             p.sprite_direction = 1;
         }
-        // `:38170-38215` — the speed-scaled frame machine.
+        // `:38818-38863` — the speed-scaled frame machine.
         let num5 = p.vel.length();
         let mut num4 = frame_delay(num5, 999999); // `:38818` wall sentinel
         if flag11 {
@@ -230,7 +230,7 @@ pub(crate) fn ai_remote_control_car(
         }
         p.sprite_direction = 1;
         p.direction = 1;
-        // `:38217-38247` — the exhaust dust gates.
+        // `:38865-38895` — the exhaust dust gates.
         let num6 = if num3 != 0.0 {
             3
         } else if num5 > 0.2 {
@@ -263,23 +263,23 @@ pub(crate) fn ai_remote_control_car(
                 }
             }
         }
-        // `:38248-38267` — the engine-speed lerp + the tracked sound
+        // `:38896-38917` — the engine-speed lerp + the tracked sound
         // (W4-d80: the EngineLoop cue below).
         let num9 = if flag11 { 100.0 } else { 0.0 };
         p.local_ai[1] = math_helper_lerp(p.local_ai[1], num9, 0.2);
-        // W4-d80 `:38254-38267` / `:38286-38298`: the engine-loop
+        // W4-d80 `:38902-38917` / `:38936-38951`: the engine-loop
         // envelope + the tracked ensure/follow (`SoundID.RCCar`).
         let (vol, pitch) = engine_envelope(p.local_ai[0], p.local_ai[1]);
         p.wants_tracked = Some(ProjTrackedCue::EngineLoop { style: "RCCar", vol, pitch });
-        // `:38268-38271` — the zero-Y nudge.
+        // `:38918-38921` — the zero-Y nudge.
         if p.vel.y == 0.0 {
             p.vel.y = 0.0001;
         }
     }
-    // `:38273-38452` — the ground branch.
+    // `:38923-39106` — the ground branch.
     if flag14 {
         let flag17 = p.vel.y == 0.0; // on the ground
-        // `:38275-38299` — the engine-speed lerp + the tracked sound (W4-d80).
+        // `:38925-38951` — the engine-speed lerp + the tracked sound (W4-d80).
         let num12 = if flag11 {
             if flag17 {
                 100.0
@@ -290,19 +290,21 @@ pub(crate) fn ai_remote_control_car(
             0.0
         };
         p.local_ai[1] = math_helper_lerp(p.local_ai[1], num12, 0.2);
-        // W4-d80 `:38254-38267` / `:38286-38298`: the engine-loop
+        // W4-d80 `:38902-38917` / `:38936-38951`: the engine-loop
         // envelope + the tracked ensure/follow (`SoundID.RCCar`).
         let (vol, pitch) = engine_envelope(p.local_ai[0], p.local_ai[1]);
         p.wants_tracked = Some(ProjTrackedCue::EngineLoop { style: "RCCar", vol, pitch });
-        // `:38300-38344` — the ground tilt / air turn.
+        // `:38952-38990` — the ground tilt / air turn.
         let mut num15 = 0.3f32;
         if flag17 {
-            // `:38303-38314` — the slope tilt from the two foot probes.
+            // `:38955-38966` — the slope tilt from the two foot probes.
             let mut value3 = 0.0f32;
             let foot_l = p.pos + Vec2::new(0.0, p.h + 0.02);
             let foot_r = p.pos + Vec2::new(p.w, p.h + 0.02);
-            let tl = world.tile((foot_l.x / 16.0) as i32, (foot_l.y / 16.0) as i32);
-            let tr = world.tile((foot_r.x / 16.0) as i32, (foot_r.y / 16.0) as i32);
+            // `Utils.ToTileCoordinates` (`Utils.cs:1891-1894`): `(int)vec >> 4`
+            // (arithmetic shift = floor for negatives), not `/16` truncation.
+            let tl = world.tile((foot_l.x as i32) >> 4, (foot_l.y as i32) >> 4);
+            let tr = world.tile((foot_r.x as i32) >> 4, (foot_r.y as i32) >> 4);
             if tl.is_some_and(|t| block_type(t) == 2) {
                 value3 = std::f32::consts::FRAC_PI_4;
             }
@@ -311,7 +313,7 @@ pub(crate) fn ai_remote_control_car(
             }
             p.rot = math_helper_lerp(wrap_angle(p.rot), value3, 0.3);
             p.vel.x *= 0.97;
-            // `:38316-38332` — the facing from the input. C# uses two
+            // `:38968-38984` — the facing from the input. C# uses two
             // independent `if`s, so Right (flag6) wins when both are held.
             let mut num16 = 0;
             if flag5 {
@@ -327,23 +329,24 @@ pub(crate) fn ai_remote_control_car(
                 p.sprite_direction = num16;
                 p.direction = num16;
             }
-            // `:38333-38337` — the jump.
+            // `:38987-38988` — the jump vector `(rotation - PI/2).ToRotationVector2()`
+            // is double cos/sin narrowed to f32 (`Utils.cs:1733-1736`, c18502).
             if flag9 {
-                p.vel += Vec2::new((p.rot - std::f32::consts::FRAC_PI_2).cos(), (p.rot - std::f32::consts::FRAC_PI_2).sin()) * 6.0;
+                p.vel += rotation_vector(p.rot - std::f32::consts::FRAC_PI_2) * 6.0;
                 num15 = 0.0;
             }
         } else if !flag10 {
-            // `:38339-38344` — the air turn.
+            // `:38992-38998` — the air turn.
             let num17 = std::f32::consts::PI / 15.0;
             let num17 = remap(p.local_ai[0], 0.0, 10.0, num17 * 0.1, num17);
             p.rot += (flag7 as i32 - flag8 as i32) as f32 * num17 * p.sprite_direction as f32;
         }
-        // `:38345-38349` — the wall-exit boost.
+        // `:38999-39003` — the wall-exit boost.
         if flag12 && !flag13 {
             p.vel *= 1.5;
             p.rot = wrap_angle(p.rot);
         }
-        // `:38350-38359` — the frame reset on landing.
+        // `:39004-39013` — the frame reset on landing.
         let flag18 = (!flag17 && p.frame >= 4) & flag10;
         if (flag17 || !flag10) && p.frame >= 4 {
             if !flag17 && p.vel.x < 0.0 {
@@ -353,7 +356,7 @@ pub(crate) fn ai_remote_control_car(
             }
             p.frame = 0;
         }
-        // `:38360-38405` — the |X|-speed frame machine.
+        // `:39014-39059` — the |X|-speed frame machine.
         let num18 = p.vel.x.abs();
         let mut num19 = frame_delay(num18, 99999999); // `:39015` ground sentinel
         if flag11 {
@@ -369,7 +372,7 @@ pub(crate) fn ai_remote_control_car(
                 }
             }
         }
-        // `:38406-38415` — the gravity + the left/right accel.
+        // `:39060-39069` — the gravity + the left/right accel.
         p.vel.y += num15;
         let num20 = if flag17 { 0.3 } else { 0.1 };
         if flag5 {
@@ -378,11 +381,11 @@ pub(crate) fn ai_remote_control_car(
         if flag6 {
             p.vel.x += num20;
         }
-        // `:38416-38418` — WalkDownSlope moves the position + velocity.
+        // `:39070-39072` — WalkDownSlope moves the position + velocity.
         let wd = walk_down_slope(world, p.pos, p.vel, p.w as i32, p.h as i32, num15);
         p.pos = wd.0;
         p.vel = wd.1;
-        // `:38419-38451` — the landing dust (the ground + any-direction
+        // `:39073-39105` — the landing dust (the ground + any-direction
         // gate): the 3-tile drop probe, then 2×(NextFloat gate,
         // NextVector2CircularEdge kick, type-31 `NewDustPerfect` internals).
         if flag17 & flag11 {
@@ -428,7 +431,7 @@ pub(crate) fn ai_remote_control_car(
             }
         }
     }
-    // `:38453-38460` — the rotation latch, the 16-speed clamp, the light
+    // `:39107-39114` — the rotation latch, the 16-speed clamp, the light
     // (skip), the timeLeft refresh and the section check (skip).
     p.ai[1] = p.rot;
     if p.vel.length() > 16.0 {
@@ -439,13 +442,13 @@ pub(crate) fn ai_remote_control_car(
     // that runs AFTER `AI()` and BEFORE `HandleMovement(wetVelocity)`. The
     // 205 AI does not move `pos` in the wall branch and only the
     // `WalkDownSlope` arm does in the ground branch, so `pos` here IS the
-    // pre-move box the next tick's `:38146` probe must read. The pool's own
-    // latch covers every projectile; this copy keeps its write for the
+    // pre-move box the next tick's `:38793` probe must read. The pool skips
+    // its pre-AI latch for aiStyle 205; this copy keeps its write for the
     // out-of-pool test harness. Draw-free — no RNG change.
     p.old_position = p.pos;
 }
 
-/// `AI_195_JimsDrone` (`Projectile.cs:40923-41067`) — Jim's Drone (1020),
+/// `AI_195_JimsDrone` (`Projectile.cs:41601-41753`) — Jim's Drone (1020),
 /// the RC drone the player steers with the run/up/down keys. The owner block
 /// packs the input bits into `ai[0]` (the grav-flip XOR on left/right), the
 /// altitude/held-item kill gates, the tilt machine (`ai[1]` = rotation), the
@@ -454,14 +457,14 @@ pub(crate) fn ai_remote_control_car(
 ///
 /// The port keeps `gravDir = 1` (no gravity-flip system — the `mounted_top`
 /// precedent), so `flag2` is false and the input XOR folds to the raw keys.
-/// `Main.DroneCameraTracker.Track` (`:40955`) and
-/// `CheckSectionsInCaseOwnerIsWatching` (`:41066`) are camera/section
+/// `Main.DroneCameraTracker.Track` (`:41638`) and
+/// `CheckSectionsInCaseOwnerIsWatching` (`:41753`) are camera/section
 /// bookkeeping — skipped. The tracked-loop sound (`SoundID.JimsDrone`,
-/// `:40986-40997`) rides the `EngineLoop` cue (W4-d80): the volume/pitch
+/// `:41669-41682`) rides the `EngineLoop` cue (W4-d80): the volume/pitch
 /// envelope from the `localAI[0]`/`[1]` engine-speed state, the ensure into
 /// `localAI[2]` and the per-tick follow.
 ///
-/// RNG: the ground-probe dust (`:41050-41063`) runs only when airborne
+/// RNG: the ground-probe dust (`:41738-41751`) runs only when airborne
 /// (`!flag6`) and the 3-step probe found a floor within 48 px (`num7 != 48`).
 /// TWO iterations, each a `NextFloat` gate; on the taken branch
 /// (`!(NextFloat < 0.66)`) a `NextVector2CircularEdge(2.5, 1)` (one float,
@@ -488,9 +491,9 @@ pub(crate) fn ai_jims_drone(
     // c18503 — the dust seam: the ground-probe `NewDustPerfect` bodies spawn
     // on the pool.
     let mut d = crate::projectile_dust::ProjDust { pool: dust, ctx: dust_ctx, rng };
-    // `:40925-40930` — the dead-owner kill flag.
+    // `:41608-41613` — the dead-owner kill flag.
     let mut flag = player.map(|pl| pl.dead).unwrap_or(false);
-    // `:40931-40956` — the owner-only block: the altitude kill, the held-item
+    // `:41614-41639` — the owner-only block: the altitude kill, the held-item
     // gate and the input-bit pack. The port's single player rides slot 0.
     if p.owner == local_owner {
         // `position.Y - height <= 640` → `Kill()` (the drone flew too high,
@@ -539,7 +542,7 @@ pub(crate) fn ai_jims_drone(
         }
         // Main.DroneCameraTracker.Track — skipped (camera bookkeeping).
     }
-    // `:40957-40961` - the kill flag (dead owner / wrong held item).
+    // `:41640-41644` — the kill flag (dead owner / wrong held item).
     if flag {
         // `Projectile.cs:72013-72015` - the `Kill_Inner` 1020 arm runs for
         // EVERY 1020 death, not only the altitude one: `Y - height <= 640`
@@ -1034,13 +1037,14 @@ fn dust_perfect(
     )
 }
 
-/// `Utils.NextVector2Circular(hw, hh)` (`Utils.cs:1266-1269`):
+/// `Utils.NextVector2Circular(hw, hh)` (`Utils.cs:1293-1296`):
 /// `NextVector2Unit() * (hw, hh) * NextFloat()` — the unit-angle float
-/// (`:1261-1264`, one `NextFloat` → `rotationRange * NextFloat()` →
-/// `ToRotationVector2`) then the radius float. TWO draws, in order.
+/// (`Utils.cs:1288-1291`, one `NextFloat` → `rotationRange * NextFloat()` →
+/// `ToRotationVector2`, double cos/sin narrowed to f32, `Utils.cs:1733-1736`)
+/// then the radius float. TWO draws, in order.
 fn next_vector2_circular(rng: &mut dyn DropRng, hw: f32, hh: f32) -> Vec2 {
     let angle = std::f32::consts::TAU * rng.next_float();
-    let unit = Vec2::new(angle.cos(), angle.sin());
+    let unit = rotation_vector(angle);
     unit * Vec2::new(hw, hh) * rng.next_float()
 }
 
@@ -1097,11 +1101,12 @@ fn math_helper_lerp(value1: f32, value2: f32, amount: f32) -> f32 {
     value1 + (value2 - value1) * amount
 }
 
-/// `Utils.NextVector2CircularEdge(hw, hh)` (`Utils.cs:1271-1274`):
-/// `NextVector2Unit() * (hw, hh)` — ONE float (the unit angle), no radius.
+/// `Utils.NextVector2CircularEdge(hw, hh)` (`Utils.cs:1298-1301`):
+/// `NextVector2Unit() * (hw, hh)` — ONE float (the unit angle), no radius;
+/// `ToRotationVector2` is double cos/sin narrowed to f32 (`Utils.cs:1733-1736`).
 fn next_vector2_circular_edge(rng: &mut dyn DropRng, hw: f32, hh: f32) -> Vec2 {
     let angle = std::f32::consts::TAU * rng.next_float();
-    Vec2::new(angle.cos(), angle.sin()) * Vec2::new(hw, hh)
+    rotation_vector(angle) * Vec2::new(hw, hh)
 }
 
 /// `Collision.WalkDownSlope` (`Collision.cs:1686-1789`): when the velocity's
@@ -1361,6 +1366,51 @@ mod tests {
         let (mut d, dctx) = dust_fixture();
         ai_remote_control_car(&mut p, &w, Some(&pl), &mut rng, &mut d, &dctx);
         assert!(!p.active, "the wrong-item kill");
+    }
+
+    /// c18496/c18497/c18498 — the jump press toggles fly and queues the
+    /// legacy `SoundEngine.PlaySound(22)` (`Projectile.cs:38755`).
+    #[test]
+    fn c18496_the_rc_car_toggle_queues_sound_22() {
+        let w = world();
+        let mut pl = player(&w, 5738);
+        pl.control_jump = true;
+        let mut p = proj(REMOTE_CONTROL_CAR);
+        p.pos = Vec2::new(1600.0, 2000.0);
+        p.vel = Vec2::new(0.0, 1.0); // velocity.Y != 0
+        p.ai[0] = 0.0; // jump latch clear, fly off
+        let mut rng = FastRandom::new(7);
+        let (mut d, dctx) = dust_fixture();
+        ai_remote_control_car(&mut p, &w, Some(&pl), &mut rng, &mut d, &dctx);
+        assert_eq!(
+            p.wants_sound,
+            Some((22, 1, -1.0, -1.0, 0.0, 1.0)),
+            "`:38755` legacy PlaySound(22)"
+        );
+        assert_eq!((p.ai[0] as u8) & (1 << 5), 1 << 5, "fly mode toggled on");
+    }
+
+    /// c18500 — the wall-exit x1.5 boost (`:38999`) fires when the previous
+    /// tick's pre-move box was in a wall and the current box has left it.
+    #[test]
+    fn c18500_the_rc_car_wall_exit_boost_fires() {
+        let mut w = world();
+        // old box centre (1613, 1293) -> tile (100, 80) walled; current box
+        // centre (1773, 1293) -> tile (110, 80) free.
+        let i = w.index(100, 80);
+        w.tiles[i].wall = 1;
+        let mut p = proj(REMOTE_CONTROL_CAR);
+        p.old_position = Vec2::new(1600.0, 1280.0);
+        p.pos = Vec2::new(1760.0, 1280.0);
+        p.vel = Vec2::new(2.0, 4.0);
+        p.ai[0] = (1 << 5) as f32; // fly bit
+        p.ai[1] = 0.0;
+        let pl = player(&w, 5738);
+        let mut rng = FastRandom::new(7);
+        let (mut d, dctx) = dust_fixture();
+        ai_remote_control_car(&mut p, &w, Some(&pl), &mut rng, &mut d, &dctx);
+        assert!((p.vel.x - 3.0).abs() < 1e-5, "2 * 1.5 = 3 (`:38999`)");
+        assert!((p.vel.y - 6.3).abs() < 1e-4, "4 * 1.5 + 0.3 gravity");
     }
 
     /// The drone queues the engine-loop cue; the altitude / held-item kill

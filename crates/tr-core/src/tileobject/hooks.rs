@@ -1,7 +1,7 @@
 //! The generated `TileObjectData` hook bodies (B2-4).
 //!
 //! `tools/GenTileObjectData/gen.py` emits `hook: Some(<this module's fn>)` for
-//! the two runtime checks whose bodies are pure world-state reads, so the
+//! the runtime checks whose bodies are pure world-state reads, so the
 //! `CanPlace`/`Place` hook branches in [`super::can_place`] actually run:
 //!
 //! * [`can_place_projectile_pressure_pad`] — `WorldGen.CanPlaceProjectilePressurePad`
@@ -10,9 +10,12 @@
 //! * [`pylon_check_if_can_place`] — `TETeleportationPylon.PlacementPreviewHook_CheckIfCanPlace`
 //!   (`TETeleportationPylon.cs:154-162`), the "one pylon per type" refusal
 //!   (`TileObjectData.cs:3420`, `badReturn = 1`).
+//! * [`plant_check_can_place_hook`] — `WorldGen.PlantCheck_CanPlaceHook`
+//!   (`WorldGen.cs:82024-82052`), the plant host table (3/24/61/71/73/74/110/
+//!   113/201/637; audit 4 c29325/c29361).
 //!
-//! Every other generated hook (chests, tile entities, plants) reads runtime
-//! state outside this unit and keeps its documented `hook: None` callback seam.
+//! Every other generated hook (chests, tile entities) reads runtime state
+//! outside this unit and keeps its documented `hook: None` callback seam.
 
 use crate::tiledata as td;
 use crate::world::World;
@@ -453,7 +456,7 @@ mod tests {
         assert_eq!(plant_check_can_place_hook(&w, 5, 5, 24, 0, 1, 0), 0);
         // 703 planter box: needs SolidTileAllowBottomSlope below.
         assert_eq!(plant_check_can_place_hook(&w, 5, 5, 703, 0, 1, 0), 1);
-        put(&mut w, 5, 6, 4, false); // torch: not solid
-        assert_eq!(plant_check_can_place_hook(&w, 5, 5, 703, 0, 1, 0), 0);
+        // Empty cell below -> not solid -> refused.
+        assert_eq!(plant_check_can_place_hook(&w, 6, 5, 703, 0, 1, 0), 0);
     }
 }

@@ -1230,16 +1230,15 @@ fn generate_hall(
                     let t = &world.tiles[world.index(m, n)];
                     if (t.active() || !super::dungeon_features::is_dungeon_wall(t.wall)) && n < uw {
                         let t = tile_mut_at(world, m, n);
-                        let wall_keep = t.wall;
-                        *t = Tile::default();
-                        t.wall = wall_keep;
+                        // `LegacyDungeonHall.cs:840-843` — `ClearTile()` then
+                        // `ChangeTileType(..., resetTile: false)`.
+                        t.clear_tile();
                         change_tile_type(t, cracked, false);
                     }
                 } else {
-                    let t = tile_mut_at(world, m, n);
-                    let wall_keep = t.wall;
-                    *t = Tile::default();
-                    t.wall = wall_keep;
+                    // `LegacyDungeonHall.cs:850` — `ClearTile()` only: the
+                    // inactive brick, frames, paint and liquid survive.
+                    tile_mut_at(world, m, n).clear_tile();
                 }
                 if n < uw && !keep_dungeon_wall {
                     change_wall_type(tile_mut_at(world, m, n), wall, false);
@@ -1248,7 +1247,7 @@ fn generate_hall(
         }
         vx += dx;
         vy += dy;
-        // `:727-731` — the zigzag flip timer (the `Next(10,20)` is drawn
+        // `:860-864` — the zigzag flip timer (the `Next(10,20)` is drawn
         // every iteration while `zigzag` is set — the C# bitwise `&`).
         if zigzag && num12 > r.range(10, 20) as i32 {
             num12 = 0;
@@ -1266,7 +1265,8 @@ fn generate_hall(
             strength: width_saved,
             steps: steps_saved,
             bounds,
-            // `LegacyDungeonLayoutProvider.cs:34-43` — style-0 wrapper.
+            // `LegacyDungeonLayoutProvider.cs:39-43` — the legacy room
+            // settings (style 0).
             style: 0,
         },
         end,
@@ -1274,7 +1274,7 @@ fn generate_hall(
 }
 
 /// `LegacyDungeonLayoutProvider.LegacyDungeonLayout`
-/// (`LayoutProviders/LegacyDungeonLayoutProvider.cs:23-95`): the seed draws,
+/// (`LayoutProviders/LegacyDungeonLayoutProvider.cs:25-98`): the seed draws,
 /// the starting room, the `roomDelay`-5 loop (the bitwise `&` `Next(3)` every
 /// iteration, the double-hall depth), the position advance through each hall,
 /// and the closing room after the loop. Returns the room/hall records.
@@ -1293,11 +1293,11 @@ fn crawl_layout(
     let mut rooms = Vec::new();
     let mut halls = Vec::new();
     let mut last_hall = (0.0f64, 0.0f64);
-    // `:32-41` — the two settings objects' seeds (consumed even though the
+    // `:34-43` — the two settings objects' seeds (consumed even though the
     // loop overwrites the hall seed before every call).
     let _hall_seed = gen_rand.next_i32();
     let _room_seed = gen_rand.next_i32();
-    // `:42-48` — the starting room.
+    // `:44-50` — the starting room.
     let starting_seed = gen_rand.next_i32();
     let mut r = HallSeed::from_i32(starting_seed);
     rooms.push(generate_room(
@@ -1357,7 +1357,7 @@ fn crawl_layout(
             pos = (end.0 as i32, end.1 as i32);
         }
     }
-    // `:91-93` — the closing room at the final position.
+    // `:94-96` — the closing room at the final position.
     let seed = gen_rand.next_i32();
     let mut rr = HallSeed::from_i32(seed);
     rooms.push(generate_room(
@@ -1480,6 +1480,7 @@ fn calculate_platforms_and_doors(
     world: &World,
     rooms: &[DungeonRoomRecord],
     halls: &[DungeonHallRecord],
+    dual: bool,
 ) -> (Vec<DungeonDoorRecord>, Vec<DungeonPlatformRecord>) {
     let mut doors = Vec::new();
     let mut platforms = Vec::new();
@@ -1501,6 +1502,43 @@ fn calculate_platforms_and_doors(
             &mut doors,
             &mut platforms,
         );
+        // `DungeonHall.AddExtraPlatformsIfNeeded` (`DungeonHall.cs:69-95`):
+        // a DualDungeon hall whose normalized start->end direction has
+        // `|Y| >= 0.65f` samples the hallway every 20 px.
+        if !dual {
+            continue;
+        }
+        let distance = ((hall.end.0 - hall.start.0).powi(2)
+            + (hall.end.1 - hall.start.1).powi(2))
+        .sqrt();
+        let sx = hall.start.0 as f32;
+        let sy = hall.start.1 as f32;
+        let ex = hall.end.0 as f32;
+        let ey = hall.end.1 as f32;
+        let dx = ex - sx;
+        let dy = ey - sy;
+        let dir_y = if dx == 0.0 && dy == 0.0 {
+            0.0f32
+        } else {
+            let len = (dx * dx + dy * dy).sqrt();
+            dy / len
+        };
+        if !(dir_y < 0.65) || !(dir_y > -0.65) {
+            let mut num4 = 20.0f32;
+            while (num4 as f64) < distance {
+                let t = (num4 as f64 / distance) as f32;
+                let px = sx + (ex - sx) * t;
+                let py = sy + (ey - sy) * t;
+                calculate_hall_end(
+                    world,
+                    (px as f64, py as f64),
+                    dir_y as f64,
+                    &mut doors,
+                    &mut platforms,
+                );
+                num4 += 20.0;
+            }
+        }
     }
     (doors, platforms)
 }
@@ -1516,7 +1554,7 @@ fn kind_at(world: &World, x: i32, y: i32) -> u16 {
     world.tiles[world.index(x, y)].kind
 }
 
-/// `WorldGen.SolidTile` (`WorldGen.cs:70111-70131`).
+/// `WorldGen.SolidTile` (`WorldGen.cs:70872-70895`).
 fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     if !in_world(world, x, y, 0) {
         return false;
@@ -1530,11 +1568,12 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
         && t.slope() == 0
 }
 
-/// `WorldGen.cs:14768-14812` — the dungeon layout start row. `j` is the
+/// `WorldGen.cs:14838-14877` (Dungeon pass `:14827`) — the dungeon layout
+/// start row. `j` is the
 /// mid-crust average plus `Next(-200,200)`; a 10-row solid scan sends the walk
 /// downward when the start is already solid, otherwise it descends to the first
 /// `j + 10` solid cell, then the up-60 back-off lifts it above the crust.
-/// Drunk (`:14804-14807`) pins `(int)worldSurface + 70` (noSurface opts out).
+/// Drunk (`:14874-14877`) pins `(int)worldSurface + 70` (noSurface opts out).
 fn dungeon_start_row(world: &World, dungeon_location: i32, r: &mut HallSeed) -> i32 {
     let mid = (world.world_surface + world.rock_layer) / 2.0;
     let mut j = mid as i32 + r.range_i(-200, 200);
@@ -1605,6 +1644,13 @@ fn search_entrance_position(
     let no_surface = world
         .micro_seeds
         .contains(crate::seeds::MicroSeedFlags::NO_SURFACE);
+    // `Main.onlyShimmerOceanWorlds` (`Main.cs:2873-2883`): `drunkWorld &&
+    // tenthAnniversaryWorld && !remixWorld && !zenithWorld && !notTheBees`.
+    let only_shimmer_ocean = world.seeds.contains(crate::seeds::SeedFlags::DRUNK)
+        && world.seeds.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
+        && !world.seeds.contains(crate::seeds::SeedFlags::REMIX)
+        && !world.seeds.contains(crate::seeds::SeedFlags::ZENITH)
+        && !world.seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES);
     // `SpecialSeedFeatures.DungeonEntranceIsUnderground` (`:65-75`).
     let underground = drunk || no_surface;
     // `SpecialSeedFeatures.DungeonEntranceIsBuried` (`:53-63`).
@@ -1626,16 +1672,20 @@ fn search_entrance_position(
         }
         // `:310-315` — the start row before the surface scan.
         let mut y = if underground {
-            // `:316-325` — `DungeonEntranceHasATree` is `drunkWorld &&
-            // !NoDungeonGuardian` (`SpecialSeedFeatures.cs:29-39`), which is
-            // true for drunk and false for the no-surface arm (the only other
-            // underground source), so the no-surface arm picks the dual
-            // `worldSurfaceHigh - 20` and the classic `rockLayer - 20`.
-            if !drunk && dual {
+            // `DungeonCrawler.cs:318-325` — `DungeonEntranceHasATree` is
+            // `drunkWorld && !NoDungeonGuardian` (`SpecialSeedFeatures.cs:29-39`),
+            // with `NoDungeonGuardian = Main.onlyShimmerOceanWorlds` (`:77`).
+            let has_a_tree = drunk && !only_shimmer_ocean;
+            if has_a_tree {
+                // `:320` — `(int)GenVars.rockLayer - 20` (the raw line, not
+                // the `/6`-snapped `Main.rockLayer`).
+                world.rock_raw as i32 - 20
+            } else if dual {
+                // `:324` — `(int)GenVars.worldSurfaceHigh - 20`.
                 world.surface_high as i32 - 20
             } else {
-                // `:314`/`:320` — `rockLayer - 20`.
-                world.rock_layer as i32 - 20
+                // `:324` — `(int)GenVars.rockLayer - 20`.
+                world.rock_raw as i32 - 20
             }
         } else if buried {
             world.world_surface as i32 - 10 + buried_y_offset
@@ -1691,7 +1741,7 @@ fn nactive(world: &World, x: i32, y: i32) -> bool {
     }
 }
 
-/// `WorldGen.PlaceDoor` (`WorldGen.cs:31773-31803`): the 1x3 door with the
+/// `WorldGen.PlaceDoor` (`WorldGen.cs:32083-32113`): the 1x3 door with the
 /// three `Next(3)` frame picks (only when the gate passes).
 fn place_door_at(world: &mut World, i: i32, j: i32, style: i32, r: &mut HallSeed) -> bool {
     if !in_world(world, i, j - 2, 0) || !in_world(world, i, j + 2, 0) {
@@ -2046,7 +2096,7 @@ fn place_platforms(world: &mut World, platforms: &[DungeonPlatformRecord], platf
                 clear_slope(t);
                 t.frame_y = (18 * num) as i16;
             }
-            // `DungeonGlobalPlatforms.cs:181` — `WorldGen.TileFrame(num13,
+            // `DungeonGlobalPlatforms.cs:168` — `WorldGen.TileFrame(num13,
             // num14)` right after the write (so the platform frames against
             // its neighbours instead of keeping `frameX = 0`).
             crate::edit::square_tile_frame_gen_legacy(world, num12, num13);
@@ -2063,7 +2113,7 @@ fn place_platforms(world: &mut World, platforms: &[DungeonPlatformRecord], platf
                 clear_slope(t);
                 t.frame_y = (18 * num) as i16;
             }
-            // `DungeonGlobalPlatforms.cs:184` — the same `TileFrame`.
+            // `DungeonGlobalPlatforms.cs:181` — the same `TileFrame`.
             crate::edit::square_tile_frame_gen_legacy(world, num14, num13);
             num14 += 1;
             if num14 >= world.width - 10 {
@@ -2580,7 +2630,8 @@ pub fn generate_dungeon(
 /// `MakeDungeon_GetEntranceSettings(pre, data)` (`:843`) → the feature tail.
 ///
 /// Returns the `.wld` entrance anchor `(x, y)` the pipeline stamps as
-/// `Main.dungeonX/dungeonY`. The Legacy entrance (`DungeonEntranceType::
+/// `Main.dungeonX/dungeonY`, plus the final `generatingDungeonPositionX`
+/// (the dungeon's entrance-hall end column, `DungeonCrawler.cs:419`). The Legacy entrance (`DungeonEntranceType::
 /// Legacy`, the un-precalculated type) now runs its real geometry
 /// ([`legacy_entrance`], `LegacyDungeonEntrance.cs:31-708`) and its `Bounds`
 /// feed the biome-chest veto; the precalculated Dome/Tower entrance bodies are
@@ -2937,7 +2988,7 @@ pub fn generate_dungeon_with_setup(
     // nothing, but the pass still runs before the feature tail). The entrance's
     // own `dungeonPlatformData` entry (`LegacyDungeonEntrance.cs:313-347`)
     // appends to the same list.
-    let (doors, mut platforms) = calculate_platforms_and_doors(world, &rooms, &halls);
+    let (doors, mut platforms) = calculate_platforms_and_doors(world, &rooms, &halls, dual);
     if let Some((x, y)) = entrance_platform {
         platforms.push(DungeonPlatformRecord {
             x,

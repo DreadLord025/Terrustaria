@@ -802,6 +802,11 @@ impl ApplicationHandler for App {
                 // pass on the event path.
                 self.front_keyboard_tick();
                 self.frame();
+                // `IssueReportsIndicator.Draw` checks the HELD `Main.mouseLeft`
+                // inside the hover every drawn frame (`:60-70`); the press-edge
+                // handler only catches a press already over the button
+                // (c1189/c1190).
+                self.issue_indicator_held_click();
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {

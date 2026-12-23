@@ -6278,7 +6278,7 @@ mod statue_tests {
     /// in vanilla the statue sits on the wire and the flood reaches it through the
     /// neighbour walk. The body's anchor decodes to `(x, y)`, so the spawn anchor is
     /// `(x * 16 + 16, (y + 3) * 16)` (`Wiring.cs:2146-2147`).
-    fn world_with_statue_xy(style_col: i32, style_row: i32, x: i32, y: i32) -> World {
+    pub(super) fn world_with_statue_xy(style_col: i32, style_row: i32, x: i32, y: i32) -> World {
         let mut w = World::new("t".into(), 64, 64);
         let i = w.index(x, y);
         w.tiles[i] = Tile {
@@ -6293,13 +6293,13 @@ mod statue_tests {
         w
     }
 
-    fn world_with_statue(style_col: i32, style_row: i32) -> World {
+    pub(super) fn world_with_statue(style_col: i32, style_row: i32) -> World {
         world_with_statue_xy(style_col, style_row, 10, 20)
     }
 
     /// The anchor of the default fixture's body.
-    const ANCHOR_X: i32 = 10 * 16 + 16;
-    const ANCHOR_Y: i32 = (20 + 3) * 16;
+    pub(super) const ANCHOR_X: i32 = 10 * 16 + 16;
+    pub(super) const ANCHOR_Y: i32 = (20 + 3) * 16;
 
     #[test]
     fn the_slime_statue_emits_a_blue_slime_request() {
@@ -8943,13 +8943,13 @@ mod s1_l6_tests {
         wiring.trip_wire(&mut w, 8, 20, 1, 1);
         assert_eq!(wiring.take_party_toggles(), 1);
         assert!(wiring.party_is_up(), "the manual party toggled up inline");
-        let mut w2 = world_with_statue(9, 0);
+        let mut w2 = super::statue_tests::world_with_statue(9, 0);
         wiring.trip_wire(&mut w2, 9, 20, 1, 1);
         assert_eq!(
             wiring.take_statue_spawns(),
             vec![StatueSpawn::Npc {
-                x: ANCHOR_X,
-                y: ANCHOR_Y - 12,
+                x: super::statue_tests::ANCHOR_X,
+                y: super::statue_tests::ANCHOR_Y - 12,
                 npc_id: 540,
                 cap_ids: &[],
             }],

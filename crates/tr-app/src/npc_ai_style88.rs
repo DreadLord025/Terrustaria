@@ -1,5 +1,5 @@
 //! The aiStyle-88 machine — the Mothron (`NPC.AI()`'s
-//! `else if (this.aiStyle == 88)` arm, `NPC.cs:37827-38351`). W4-d32,
+//! `else if (this.aiStyle == 88)` arm, `NPC.cs:38238-38768`). W4-d32,
 //! research/25 row 88 (MISSING → ported), CODE-ONLY MODE (no compiler
 //! invoked; the witness tests below are written, not run).
 //!

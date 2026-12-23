@@ -45,9 +45,12 @@ impl DeathRng {
 /// (`Item.cs:41841-41844`) centres the spawn at `(X + Width/2, Y +
 /// Height/2)`, i.e. the player centre with the position truncated first.
 /// The EXPLICIT velocity skips `Item.NewItem`'s scatter draws
-/// (`Item.cs:41930-41943`) and the carried prefix rolls nothing
-/// (`Item.cs:505-512`) — exactly TWO integer draws per drop
-/// (`Next(-20, 21)` then `Next(-20, 1)`), on the caller's `KillMe` stream
+/// (`Item.cs:41930-41943`). After the two velocity draws the `NewItem` head
+/// remaps seasonal heart 58 / star 184 (`Item.cs:41860-41906`) and
+/// `item.Prefix(prefix)` (`:41922` → `:498-613`) keeps a valid carried prefix
+/// with no draw but re-rolls an ineffective one on the same stream (`:522-568`).
+/// The two velocity draws, the seasonal remap and any prefix re-roll run on
+/// the caller's `KillMe` stream
 /// (`DeathRng`: `UpdatePlayers` for the local `Player.Update` path,
 /// `Main.cs:18034`, and `global` for the wire `118`→`KillMe` path,
 /// `Main.cs:17170`). No ownership argument → `NewItemOwnership.None`, no grab
@@ -70,10 +73,34 @@ fn try_drop_single_item(
     let rng = stream.rngs(&mut app.rngs);
     let vx = rng.next_range(-20, 21) as f32 * 0.2;
     let vy = rng.next_range(-20, 1) as f32 * 0.2;
-    // `(int)position` truncation, then the Width/2, Height/2 centre
-    // (`Item.cs:41843`; width 20, height 42 — `Player.defaultWidth/Height`).
-    let cx = x as i32 as f32 + crate::player::WIDTH * 0.5;
-    let cy = y as i32 as f32 + crate::player::HEIGHT * 0.5;
+    // `Item.NewItem` head (`Item.cs:41860-41906`): Heart 58 / Star 184 remap
+    // in seasonal worlds (tenth-anniversary draws `Next(3)`, both seasons
+    // `Next(2)`, a single season is a draw-free deterministic remap).
+    let tenth = app
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
+    let kind = crate::world_sim::items::seasonal_pickup_kind(
+        kind,
+        tenth,
+        app.world.halloween,
+        app.world.xmas,
+        rng,
+    );
+    // `Item.cs:41922` → `Item.Prefix(prefix)` (`:498-613`): a valid carried
+    // positive prefix is kept draw-free; an ineffective one
+    // (`TryGetPrefixStatMultipliersForItem` false, `:1058-1073`) re-rolls on
+    // this stream (`RollAPrefix` after the `Next(4)` gate, `:538-568`).
+    let prefix = crate::prefix::roll_prefix(kind, prefix as i32, rng);
+    // `(int)position` truncation, then the live `width / 2`, `height / 2`
+    // integer centre (`Item.cs:41843`, `Player.cs:55096`; `DropItems` runs
+    // BEFORE `mount.Dismount`, `:39242` vs `:39288`).
+    let (width, height) = app.player.as_ref().map_or(
+        (crate::player::WIDTH, crate::player::HEIGHT),
+        |p| (p.width, p.height),
+    );
+    let cx = (x as i32 + width as i32 / 2) as f32;
+    let cy = (y as i32 + height as i32 / 2) as f32;
     app.items.push(crate::item::ItemDrop::new(
         kind,
         count,
@@ -189,7 +216,11 @@ fn drop_items(app: &mut App, x: f32, y: f32, gems_only: bool, stream: DeathRng) 
             if crate::registry::is_coin(slot.kind) {
                 stacked_coins += crate::registry::coin_value(slot.kind) * slot.count as u64;
             }
-            try_drop_single_item(app, slot.kind, slot.count, slot.prefix, x, y, stream);
+            // `:55045-55048` — the starter tools TurnToAir in every one of
+            // the 59 cells, the coin/ammo rows included.
+            if !matches!(slot.kind, 3507 | 3506 | 3509) {
+                try_drop_single_item(app, slot.kind, slot.count, slot.prefix, x, y, stream);
+            }
             app.equip.coins[i] = crate::item::EMPTY_SLOT;
         }
     }
@@ -199,7 +230,9 @@ fn drop_items(app: &mut App, x: f32, y: f32, gems_only: bool, stream: DeathRng) 
             if crate::registry::is_coin(slot.kind) {
                 stacked_coins += crate::registry::coin_value(slot.kind) * slot.count as u64;
             }
-            try_drop_single_item(app, slot.kind, slot.count, slot.prefix, x, y, stream);
+            if !matches!(slot.kind, 3507 | 3506 | 3509) {
+                try_drop_single_item(app, slot.kind, slot.count, slot.prefix, x, y, stream);
+            }
             app.equip.ammo[i] = crate::item::EMPTY_SLOT;
         }
     }
@@ -211,7 +244,9 @@ fn drop_items(app: &mut App, x: f32, y: f32, gems_only: bool, stream: DeathRng) 
         if crate::registry::is_coin(it.kind) {
             stacked_coins += crate::registry::coin_value(it.kind) * it.count as u64;
         }
-        try_drop_single_item(app, it.kind, it.count, it.prefix, x, y, stream);
+        if !matches!(it.kind, 3507 | 3506 | 3509) {
+            try_drop_single_item(app, it.kind, it.count, it.prefix, x, y, stream);
+        }
         app.mouse_item = crate::item::EMPTY_SLOT;
     }
     // `:55054-55073`: armor → dye → miscEquips → miscDyes, each array in
@@ -914,6 +949,22 @@ pub fn on_player_death_reason_pvp(
     pvp: bool,
 ) -> String {
     death_pipeline(app, x, y, None, Some(PendingDeath::Reason(reason)), pvp)
+}
+
+/// `KillMe`'s `GetDeathText` (`Player.cs:39300`) for a non-local player slot
+/// (the host's/receiver's copy of a peer): the line names `name` (the slot's
+/// own `Main.player[i].name`), resolves the wire reason's source names and
+/// draws its generic/variant rows on the bare `Main.rand` (`global`) stream
+/// like the net `118`→`KillMe` path. No drops, coins or tombstone (the peer's
+/// own client runs those); returns the resolved line for the broadcast.
+pub fn death_text_for_peer(
+    app: &mut App,
+    name: &str,
+    reason: &crate::net::PlayerDeathReason,
+) -> String {
+    let ctx = resolve_reason_names(app, reason);
+    let rng = DeathRng::Global.rngs(&mut app.rngs);
+    reason_death_text(&ctx, name, rng)
 }
 
 /// The death entry point for a caller that has already resolved the message
@@ -2509,6 +2560,64 @@ mod revenge_tests {
         assert_eq!(stone.knock_back, 10.0);
         // `ai[0]` carries the dead player's index (the ByProjectile key).
         assert_eq!(stone.ai[0], ftw.local_id as f32);
+    }
+
+    /// c5124/c5127/c5128/c5129/c5131/c5133 witnesses — the `Item.NewItem`
+    /// path of a death drop: live width/height centre, seasonal heart remap,
+    /// `Prefix(prefix)`, and the starter-tool TurnToAir in the cursor cell.
+    #[test]
+    fn c5133_cursor_starter_tool_turn_to_air_and_drop_spawn_rules() {
+        use crate::ui::char_creation::NewPlayerDraft;
+        let mediumcore = || {
+            let mut app = flow_app(None, vec![], vec![]);
+            let mut draft = NewPlayerDraft::new();
+            draft.difficulty = 1; // whole-carry walk
+            app.session_draft = Some(draft);
+            app.coins = 0;
+            app
+        };
+        // Starter tool on the cursor: TurnToAir, no drop, then re-granted in 0.
+        let mut app = mediumcore();
+        app.mouse_item = crate::item::ItemSlot {
+            kind: 3507,
+            name: crate::registry::name(3507),
+            count: 1,
+            prefix: 0,
+        };
+        on_player_death(&mut app, 100.0, 100.0, "Tester was slain...");
+        assert!(app.items.is_empty(), "starter tool on the cursor is not dropped");
+        assert_eq!(app.mouse_item.count, 0, "the cursor slot aired");
+        assert_eq!(app.inventory[0].kind, 3507, "re-granted in slot 0");
+        // Live hitbox centre (`Player.width/height`, `Item.cs:41843`) and a
+        // non-prefixable kind (`Item.Prefix` returns before any roll → 0).
+        let mut app = mediumcore();
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.width = 14.0;
+        p.height = 14.0;
+        app.player = Some(p);
+        app.inventory[6] = crate::item::ItemSlot {
+            kind: 2,
+            name: crate::registry::name(2),
+            count: 5,
+            prefix: 37,
+        };
+        on_player_death(&mut app, 100.0, 100.0, "Tester was slain...");
+        let dirt = app.items.iter().find(|d| d.kind == 2).expect("dirt dropped");
+        assert_eq!(dirt.pos.x, 107.0 - crate::item::SIZE * 0.5, "live width/2 centre");
+        assert_eq!(dirt.pos.y, 107.0 - crate::item::SIZE * 0.5, "live height/2 centre");
+        assert_eq!(dirt.prefix, 0);
+        // Seasonal remap: `Item.NewItem` remaps Heart 58 in a Halloween world.
+        let mut app = mediumcore();
+        app.world.halloween = true;
+        app.world.xmas = false;
+        app.inventory[4] = crate::item::ItemSlot {
+            kind: 58,
+            name: crate::registry::name(58),
+            count: 1,
+            prefix: 0,
+        };
+        on_player_death(&mut app, 100.0, 100.0, "Tester was slain...");
+        assert_eq!(app.items[0].kind, 1734, "Halloween heart remaps to 1734");
     }
 }
 

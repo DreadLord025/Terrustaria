@@ -1,5 +1,6 @@
 //! `Projectile.cs`'s `Gore.NewGore*` spawn sites — wave O: sites 152-164,
-//! the LAST thirteen of `Kill_Bombs_DoUsualKillCode` (`:78292`-`:78493`).
+//! the LAST thirteen of `Kill_Bombs_DoUsualKillCode` (`:79387`-`:80247`,
+//! gore blocks at `:80034`-`:80246`).
 //! This completes the 165-site `Projectile.cs` census.
 //!
 //! The pool + the wave-A contract live in `projectile_gore_a.rs` (W4-g16,
@@ -11,10 +12,10 @@
 //!
 //! | # | C# site | arm |
 //! | --- | --- | --- |
-//! | 152 | `:78292` | 773 scarab bomb, 4 gores + dig-direction push |
-//! | 153-156 | `:78351`-`:78363` | 28/30/37/75/102/164/397/516-519 bomb corners |
-//! | 157-160 | `:78420`-`:78432` | 29/108/470/637/1002/1086/1087 big bomb, 2×4 |
-//! | 161-164 | `:78472`-`:78493` | 588 confetti bomb, 4 independent gates |
+//! | 152 | `:80041` | 773 scarab bomb, 4 gores + dig-direction push |
+//! | 153-156 | `:80100`-`:80115` | 28/30/37/75/102/164/397/516-519 bomb corners |
+//! | 157-160 | `:80167`-`:80185` | 29/108/470/637/1002/1086/1087 big bomb, 2×4 |
+//! | 161-164 | `:80219`-`:80246` | 588 confetti bomb, 4 independent gates |
 //!
 //! (The big-bomb block is 4 call sites run twice — 8 spawn events; the
 //! confetti block 4 — 13 call sites total, the census tail kept intact.)
@@ -55,11 +56,11 @@ fn center(p: &Projectile) -> Vec2 {
     Vec2::new(p.pos.x + p.w / 2.0, p.pos.y + p.h / 2.0)
 }
 
-/// Site 152 — the 773 scarab bomb's four gores (`Projectile.cs:78286-
-/// 78297`): ONE pass, four `NewGoreDirect(Center - (20,20), Zero,
+/// Site 152 — the 773 scarab bomb's four gores (`Projectile.cs:80034-
+/// 80046`): ONE pass, four `NewGoreDirect(Center - (20,20), Zero,
 /// Next(61,64))`; post `velocity = velocity*0.5 + dig_dir*3` then
 /// `+= sign*0.2`. `dig_dir` is the normalized dig-direction snap (the
-/// caller's `GetScarabBombDigDirectionSnap8` seam, `:78285`'s vector3).
+/// caller's `GetScarabBombDigDirectionSnap8` seam, `:80034`'s vector3).
 pub fn scarab_bomb_gores(
     p: &Projectile,
     dig_dir: Vec2,
@@ -68,7 +69,7 @@ pub fn scarab_bomb_gores(
     world: &World,
 ) {
     let pos = center(p) - Vec2::splat(20.0);
-    // `:78286-78297` - the nested loop emits (-,-), (-,+), (+,-), (+,+).
+    // `:80035-80046` - the nested loop emits (-,-), (-,+), (+,-), (+,+).
     let signs = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)];
     for (sx, sy) in signs {
         let ty = rng.next_range(61, 64);
@@ -80,19 +81,22 @@ pub fn scarab_bomb_gores(
 }
 
 /// Sites 153-156 — the 28/30/37/75/102/164/397/516-519 bomb's four corners
-/// (`Projectile.cs:78351-78366`): the wave-J corner row at magnitude 1.0,
-/// keep-one.
+/// (`Projectile.cs:80100-80115`): the wave-J corner row at magnitude 1.0,
+/// keep-one. C# calls `Resize(22, 22)` at `:80081` first, so `position` is
+/// the old centre minus (11, 11); re-derive that anchor on a clone.
 pub fn bomb_corner_gores(
     p: &Projectile,
     gore: &mut GorePool,
     rng: &mut dyn DropRng,
     world: &World,
 ) {
-    corner_gores(p, 1.0, gore, rng, world);
+    let mut q = p.clone();
+    q.pos = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5) - Vec2::splat(11.0);
+    corner_gores(&q, 1.0, gore, rng, world);
 }
 
 /// Sites 157-160 — the 29/108/470/637/1002/1086/1087 big bomb's eight gores
-/// (`Projectile.cs:78418-78436`): the `num94 < 2` loop runs the wave-I
+/// (`Projectile.cs:80167-80185`): the `num94 < 2` loop runs the wave-I
 /// `lava_boulder_gores` row TWICE (offset position, scale 1.5, ±1.5 signs,
 /// no velocity scale), keep-one ×2.
 pub fn big_bomb_gores(
@@ -106,12 +110,12 @@ pub fn big_bomb_gores(
 }
 
 /// Sites 161-164 — the 588 confetti bomb's four gores (`Projectile.cs:
-/// 78470-78497`): FOUR INDEPENDENT `Next(2)` gates, each taken →
-/// `NewGore(pos, Zero, Next(276,283))`, post `velocity *= 0.4` then the
+/// 80198-80246`): FOUR INDEPENDENT `Next(2)` gates, each taken →
+/// `NewGore(position, Zero, Next(276,283))`, post `velocity *= 0.4` then the
 /// ±1 sign (+,+ / -, + / +, - / -, -). The type range is the confetti
 /// 276-283, NOT the corner 61-64. The caller recentred to 22×22 first
 /// (`position = Center; width = height = 22; Center = position`,
-/// `:78452-78454`), so the anchor below is the old centre minus (11, 11).
+/// `:80201-80203`), so the anchor below is the old centre minus (11, 11).
 pub fn confetti_bomb_gores(
     p: &Projectile,
     gore: &mut GorePool,
@@ -119,7 +123,7 @@ pub fn confetti_bomb_gores(
     world: &World,
 ) {
     let signs = [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)];
-    // `:78452-78454` - C# sets `position = Center; width = height = 22;
+    // `:80201-80203` - C# sets `position = Center; width = height = 22;
     // Center = position`, so the gore anchor is the old centre minus (11, 11),
     // NOT the un-resized top-left the module used to pass.
     let pos = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5) - Vec2::splat(11.0);
@@ -155,7 +159,7 @@ mod tests {
         p
     }
 
-    /// `Projectile.cs:78286-78297` — the scarab: 4 gores at Center−20, the
+    /// `Projectile.cs:80034-80046` — the scarab: 4 gores at Center−20, the
     /// velocity = kicked×0.5 + digDir×3 + sign×0.2 postlude.
     #[test]
     fn w4_g16_the_scarab_pushes_along_the_dig_direction() {
@@ -166,7 +170,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(107);
         scarab_bomb_gores(&p, dig, &mut gore, &mut rng, &w);
         let mut twin = UnifiedRandom::new(107);
-        // `:78288-78290` — both loops run -1..1 step 2: (-,-), (-,+), (+,-), (+,+).
+        // `:80037-80039` — both loops run -1..1 step 2: (-,-), (-,+), (+,-), (+,+).
         let signs = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)];
         for (i, (sx, sy)) in signs.iter().enumerate() {
             let _ = twin.next_range(61, 64);
@@ -180,7 +184,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek());
     }
 
-    /// `Projectile.cs:78418-78436` — the big bomb: 8 gores (two lava-boulder
+    /// `Projectile.cs:80167-80185` — the big bomb: 8 gores (two lava-boulder
     /// passes), scale 1.5, ±1.5 signs, no velocity scale.
     #[test]
     fn w4_g16_the_big_bomb_runs_the_boulder_row_twice() {
@@ -208,7 +212,7 @@ mod tests {
         assert_eq!(gore.slots()[..8].iter().filter(|g| g.active).count(), 8);
     }
 
-    /// `Projectile.cs:78470-78497` — the confetti bomb: four independent
+    /// `Projectile.cs:80198-80246` — the confetti bomb: four independent
     /// Next(2) gates, confetti types 276-283, ×0.4 then ±1.
     #[test]
     fn w4_g16_the_confetti_bomb_four_independent_gates() {
@@ -251,6 +255,17 @@ mod tests {
         }
         assert_eq!(rng.peek(), twin.peek());
         assert_eq!(gore.slots()[..4].iter().filter(|g| g.active).count(), 4);
+        // `:80081` Resize(22, 22) parks `position` on the old centre minus
+        // (11, 11); a 22x22 snapshot is already there, an un-resized 14x14
+        // must still spawn at old centre - (11, 11).
+        assert_eq!(gore.slot(0).position, Vec2::new(100.0, 100.0));
+        let mut p14 = proj();
+        p14.w = 14.0;
+        p14.h = 14.0;
+        let mut gore14 = GorePool::new();
+        let mut rng14 = UnifiedRandom::new(113);
+        bomb_corner_gores(&p14, &mut gore14, &mut rng14, &w);
+        assert_eq!(gore14.slot(0).position, Vec2::new(96.0, 96.0));
     }
 
     // ---- W4-g16 SEAL compose witnesses (research/364 §3, WRITTEN NOT RUN) ----

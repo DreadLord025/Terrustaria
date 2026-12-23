@@ -2864,6 +2864,7 @@ pub(crate) fn enchantment_burst(
                     ai0: p.ai[0],
                     frame_offset: 0,
                     ai1: p.ai[1],
+                    ai2: p.ai[2],
                     sprite_direction: p.sprite_direction,
                     rotation: p.rot,
                     arm_position: arm,

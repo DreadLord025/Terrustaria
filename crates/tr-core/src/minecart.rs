@@ -399,29 +399,34 @@ pub fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -
 /// switch-track arm (`Wiring.cs:1748-1753`). `FrontTrack` = frameX, `BackTrack` =
 /// frameY (`:1650-1668`). A plain rail (type 0) with a back connection swaps
 /// front/back; a booster (type 2) re-frames via `FrameTrack(pound, mute)`.
-pub fn flip_switch_track(world: &mut World, i: i32, j: i32) {
+/// Returns whether the C# then broadcasts `NetMessage.SendTileSquare(-1, i, j)`
+/// (`Minecart.cs:1328` type-0 swap / `:1333` type-2 reframe).
+pub fn flip_switch_track(world: &mut World, i: i32, j: i32) -> bool {
     let Some(tile) = world.tile(i, j).copied() else {
-        return;
+        return false;
     };
     let num = i32::from(tile.frame_x); // FrontTrack
     if num == -1 {
-        return;
+        return false;
     }
-    if num < 0 || num >= TRACK_TYPE.len() as i32 {
-        return;
-    }
+    // `_trackType[num]` is UNGUARDED in C# (`:1321`): a front outside 0..35
+    // throws `IndexOutOfRangeException`; the port panics the same way.
     match TRACK_TYPE[num as usize] {
         0 => {
             let back = i32::from(tile.frame_y); // BackTrack
             if back != -1 {
                 world.set_tile_frame_x(i, j, back);
                 world.set_tile_frame_y(i, j, num);
+                true
+            } else {
+                false
             }
         }
         2 => {
             frame_track(world, i, j, true, true);
+            true
         }
-        _ => {}
+        _ => false,
     }
 }
 
@@ -483,6 +488,33 @@ mod tests {
         flip_switch_track(&mut w, 10, 20);
         assert_eq!(w.tile_frame_x(10, 20), 1);
         assert_eq!(w.tile_frame_y(10, 20), -1);
+    }
+
+    /// c28637/c28638 — the C# `FlipSwitchTrack` sends
+    /// `NetMessage.SendTileSquare(-1, i, j)` after the type-0 swap with a back
+    /// (`Minecart.cs:1328`) and after the type-2 reframe (`:1333`); the bool
+    /// return reports exactly those arms to the caller.
+    #[test]
+    fn c28637_flip_reports_the_send_tile_square_arms() {
+        let mut w = world();
+        put_track(&mut w, 10, 20, 2, 3);
+        assert!(flip_switch_track(&mut w, 10, 20), "type-0 swap with a back sends");
+        put_track(&mut w, 10, 20, 1, -1);
+        assert!(!flip_switch_track(&mut w, 10, 20), "type-0 without a back sends nothing");
+        put_track(&mut w, 10, 20, 20, -1);
+        assert!(!flip_switch_track(&mut w, 10, 20), "type-1 pressure track sends nothing");
+    }
+
+    /// c28639/c28640 — C# guards only `num == -1` and then indexes
+    /// `_trackType[num]` unguarded (`Minecart.cs:1316-1321`), throwing
+    /// `IndexOutOfRangeException` for a front outside 0..35; the port panics
+    /// the same way instead of silently returning.
+    #[test]
+    #[should_panic(expected = "index out of bounds")]
+    fn c28639_flip_with_an_out_of_range_front_panics_like_csharp() {
+        let mut w = world();
+        put_track(&mut w, 10, 20, 36, -1);
+        let _ = flip_switch_track(&mut w, 10, 20);
     }
 
     /// W4-g48 f11-tail-fix pin: the `(pound & flag4) && !mute` fail tail

@@ -189,10 +189,10 @@ pub fn resolve_npc_shimmer(npc_type: u16, spawned_from_statue: bool) -> NpcShimm
     NpcShimmerOutcome::Nothing
 }
 
-/// `NPC.AppearsFriendlyToHunterPotion` (`NPC.cs:91008-91017`):
+/// `NPC.AppearsFriendlyToHunterPotion` (`NPC.cs:92266-92275`):
 /// `friendly || catchItem > 0 || (damage == 0 && lifeMax == 5)`, then the
 /// `NPCID.Sets.HunterPotionFriendlyOverride` map — the ONE row is 689 →
-/// false (`NPCID.cs:10128-10132`, the Princess's shimmer variant reads
+/// false (`ID/NPCID.cs:4462-4466`, the Princess's shimmer variant reads
 /// hostile to the potion).
 pub fn appears_friendly_to_hunter_potion(
     npc_type: u16,
@@ -211,7 +211,7 @@ pub fn appears_friendly_to_hunter_potion(
 /// `NPC.CurrentlyShimmerTransparent` (`NPC.cs:90995-91006`): transparency
 /// > 0 AND (no detectCreature → true; detectCreature → the friendly
 /// predicate). `detect_creature` is `Main.SceneMetrics.PerspectivePlayer.
-/// detectCreature` (`CanApplyHunterPotionEffects`, `:91019-91022`).
+/// detectCreature` (`CanApplyHunterPotionEffects`, `:92277-92280`).
 pub fn currently_shimmer_transparent(
     transparency: f32,
     detect_creature: bool,

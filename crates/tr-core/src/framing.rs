@@ -1663,50 +1663,82 @@ fn generic_merge_chain(
         merge(&mut n, num, |v| td::SET_DIRT.has(v));
     }
     if td::SET_DIRT.has(me) {
-        // `WorldGen.cs:81843-81895` — the dirt-family fold. C# writes two
+        // `WorldGen.cs:83254-83404` — the dirt-family fold. C# writes two
         // different values: `TileMergeAttempt(0, Sets.Dirt)` and `(0, 191)`
-        // (`:81858-81860`) write the literal dirt id `0` (668's framing type
+        // (`:83369-83371`) write the literal dirt id `0` (668's framing type
         // is normalised to 0 above), while the `tileMergeDirt`/147 side merges
         // and the ForcedDirtMerging / MergesWithDirtInASpecialWay arms write
-        // `num` (`:83256-83319`, `:81861-81895`). The Dirt arm's late
+        // `num` (`:83256-83336`, `:83372-83403`). The Dirt arm's late
         // `(0, Sets.Dirt)` + `(0, 191)` calls are `:83369-83371`: after the
         // half-brick block, so `merge_after_premerge` keeps them out of the
         // directed pass (c3025).
+        // `:83256-83319` — the four SIDE slots fold a `tileMergeDirt` or 147
+        // neighbour only after re-framing it (`TileFrame`) and seeing its
+        // `mergeDown/Up/Left/Right` flag toward this cell; the port probes the
+        // flag through `neighbour_merge_flag` like `frametest`. 147 is never
+        // tested on a corner.
+        const SIDE_OFFSET: [(i32, i32); 4] = [(0, -1), (0, 1), (-1, 0), (1, 0)];
+        const FACE: [usize; 4] = [1, 0, 3, 2];
+        for s in 0..4 {
+            if n[s] > -1 && (td::TILE_MERGE_DIRT.has(n[s] as u16) || n[s] == 147) {
+                let (nx, ny) = (x + SIDE_OFFSET[s].0, y + SIDE_OFFSET[s].1);
+                if neighbour_merge_flag(world, nx, ny, FACE[s], show_invisible) {
+                    n[s] = num;
+                }
+            }
+        }
+        // `:83320-83336` — MergesWithDirtInASpecialWay on the four sides.
+        for v in n[..4].iter_mut() {
+            if *v > -1 && td::SET_MERGES_WITH_DIRT_IN_A_SPECIAL_WAY.has(*v as u16) {
+                *v = num;
+            }
+        }
+        // `:83337-83368` — corners: `tileMergeDirt` OR
+        // `MergesWithDirtInASpecialWay` (147 is not tested here).
+        for v in n[4..].iter_mut() {
+            if *v > -1
+                && (td::TILE_MERGE_DIRT.has(*v as u16)
+                    || td::SET_MERGES_WITH_DIRT_IN_A_SPECIAL_WAY.has(*v as u16))
+            {
+                *v = num;
+            }
+        }
+        // `:83369`, `:83371` — `TileMergeAttempt(0, Sets.Dirt)` and
+        // `TileMergeAttempt(0, 191)`.
         merge(&mut n, 0, |v| td::SET_DIRT.has(v) || v == 191);
-        merge(&mut n, num, |v| {
-            td::TILE_MERGE_DIRT.has(v)
-                || v == 147
-                || td::SET_FORCED_DIRT_MERGING.has(v)
-                || td::SET_MERGES_WITH_DIRT_IN_A_SPECIAL_WAY.has(v)
-        });
-        // `:81859` — `TileMergeAttempt(-2, SetMud, …)`: a mud neighbour is an
+        // `:83370` — `TileMergeAttempt(-2, SetMud, …)`: a mud neighbour is an
         // open transition (the `-2` marker the `-2` tables below consume),
         // NOT part of the dirt mass (F3).
         merge(&mut n, -2, |v| td::SET_MUD.has(v));
+        // `:83372-83403` — ForcedDirtMerging on all eight slots.
+        merge(&mut n, num, |v| td::SET_FORCED_DIRT_MERGING.has(v));
     }
     if td::TILE_MERGE_DIRT.has(me) {
-        // `WorldGen.cs:81954-81956` — `TileMergeAttempt(-2, TileID.Sets.Dirt, …)`
+        // `WorldGen.cs:83467` — `TileMergeAttempt(-2, TileID.Sets.Dirt, …)`
         // marks a dirt neighbour with the base sentinel `-2`, not `num`; the
         // `-2` side/corner table below turns that into the blend rectangle.
         // (B01/F1: the port used to fold dirt into `num`, so stone/ore/ice/sand
         // under dirt fell through to the plain interior frame.)
         merge(&mut n, -2, |v| td::SET_DIRT.has(v));
         if me == 1 {
-            // `WorldGen.cs:81957-81964` — the stone arms are
+            // `WorldGen.cs:83468-83475` — the stone arms are
             // `TileMergeAttemptFrametest` calls: the neighbour is re-framed and
             // only joins when its own frame marks this cell with `-2`.
             // * ash (57) marks stone `-2` unconditionally (`:83486-83488`), so
             //   the test always passes; merge it directly.
             // * mud (59) marks stone `-2` only when it sits below the rock
-            //   layer (`:81980-81984`). The frametest then only distinguishes
-            //   the mud cell's own row; the corner slots are included too.
+            //   layer (`:83492-83495`). The frametest applies that row test
+            //   only to the four SIDE slots (through the neighbour's TileFrame
+            //   merge flag); the corner slots merge on the stone's own
+            //   `j > rockLayer` gate alone (`:83470`; the bool[] frametest has
+            //   no position test on corners, `:82486-82501`).
             merge(&mut n, num, |v| td::SET_ASH.has(v));
             if y as f64 > world.rock_layer {
                 const NB_DY: [i32; 8] = [-1, 1, 0, 0, -1, -1, 1, 1];
                 for (i, dy) in NB_DY.iter().enumerate() {
                     if n[i] >= 0
                         && td::SET_MUD.has(n[i] as u16)
-                        && (y + *dy) as f64 > world.rock_layer
+                        && (i >= 4 || (y + *dy) as f64 > world.rock_layer)
                     {
                         n[i] = num;
                     }

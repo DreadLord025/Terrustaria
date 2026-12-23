@@ -2099,7 +2099,7 @@ mod tests {
         // num25 = 0.6 * (50-49)/8 = 0.075 -> (int)(255 * 0.075) = 19.
         assert_eq!(sand.last().unwrap().color[3], 19.0 / 255.0);
         // `:524` stopAtStep = 0 → the `:381` cull skips the fall in the NEXT
-        // PASS of the same Draw() (Draw()'s `:1121-1124` entry reset restores
+        // PASS of the same Draw() (Draw()'s `:1168-1171` entry reset restores
         // it next frame). Two active water-style passes must draw the sand
         // fall ONCE, not twice.
         let mut two = [0.0f32; 15];
@@ -2121,20 +2121,10 @@ mod tests {
         assert_eq!(out2[0].source, [18, 0, 16, 16]);
     }
 
-    /// The lava-fountain draw arm (`WaterfallManager.cs:481-484`): type 26
-    /// draws TWO sheets — the background texture 27 at 0.4 × the fade and the
-    /// foreground texture 26 at 0.9 × the fade, both with the flat
-    /// `Color(255,255,255,127)` tint (`:463`), and every cell seeds `AddLight`
-    /// case 26 (`:464`/`:1077-1081`: `(0.55 + (270-mouseText)/900) * 0.6`).
-    /// Even columns lead the lava-rain frames by 3/2 (`:398-408`), odd columns
-    /// ride them raw (`:431-433`).
-    #[test]
-    // [merge-P] duplicate fn lava_fountain_draws_the_two_sheet_pair_and_lights_every_cell removed (same-scope duplicate; longest implementation kept)
-
-    /// `WaterfallManager.GetAlpha`'s default arm (`WaterfallManager.cs:1037`):
+    /// `WaterfallManager.GetAlpha`'s default arm (`WaterfallManager.cs:1039`):
     /// an Echo-coated wall (`invisibleWall()`) or the glass wall 318 skips the
     /// 0.6 damp above `worldSurface` — unless the `_shouldShowInvisible...`
-    /// latch (`:1120`, `Main.ShouldShowInvisibleBlocksAndWalls`) is on.
+    /// latch (`:1167`, `Main.ShouldShowInvisibleBlocksAndWalls`) is on.
     #[test]
     fn echo_and_glass_walls_skip_the_get_alpha_damp_until_the_latch() {
         let build = |wall: u16, echo: bool| {
@@ -2176,8 +2166,8 @@ mod tests {
         assert!((head_alpha(&build(318, false), true) - 153.0 / 255.0).abs() < 1e-6);
     }
 
-    /// `WorldGen.SolidTile` reads `nactive()` (`WorldGen.cs:69965`,
-    /// `Tile.cs:240-247`): an actuated (framed-off) stone on the dry side of
+    /// `WorldGen.SolidTile` reads `nactive()` (`WorldGen.cs:70717-70734`,
+    /// nactive check at `:70725`; `Tile.cs:240-247`): an actuated (framed-off) stone on the dry side of
     /// the spout is NOT solid, so `FindWaterfalls`' `:179` dry-side test
     /// passes and the spout is found. (The old port's `active()`-only check
     /// treated the actuated stone as solid and dropped the fall.)

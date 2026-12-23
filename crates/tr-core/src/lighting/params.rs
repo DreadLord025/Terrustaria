@@ -403,7 +403,7 @@ impl LightParams {
 /// D2: identity of one light computation, compared bit-exactly (no hashing). A hit
 /// means the map's `colors` already hold the correct result. `world_revision` makes
 /// any future tile edit invalidate the cache.
-#[derive(Clone, Copy, PartialEq, Hash)]
+#[derive(Clone, Copy, PartialEq, Hash, Debug)]
 pub(super) struct LightKey {
     sky: [u32; 3],
     /// The `AddLight` source-set hash (`LightMap::compute_into_with_lights`).

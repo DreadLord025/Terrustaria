@@ -9,20 +9,20 @@ use glam::Vec2;
 
 /// The provider table resolves every ported talkable kind, the shimmer
 /// condition swaps the stem, and the Zoologist's four-way selector
-/// follows the C#'s entry order (`NPCID.cs:6010-6012`).
+/// follows the C#'s entry order (`NPCID.cs:330-334`).
 #[test]
 fn the_provider_resolves_the_roster_and_the_conditions() {
     assert_eq!(
-        portrait_sheet_name(NpcKind::Merchant, false, false).as_deref(),
+        portrait_sheet_name(NpcKind::Merchant, false, false, 0).as_deref(),
         Some("Portrait_Merchant")
     );
     assert_eq!(
-        portrait_sheet_name(NpcKind::Merchant, true, false).as_deref(),
+        portrait_sheet_name(NpcKind::Merchant, true, false, 0).as_deref(),
         Some("Portrait_Merchant_shimmer")
     );
     // No row: the bound forms + the wild kinds return None.
-    assert_eq!(portrait_sheet_name(NpcKind::BoundWizard, false, false), None);
-    assert_eq!(portrait_sheet_name(NpcKind::Slime, false, false), None);
+    assert_eq!(portrait_sheet_name(NpcKind::BoundWizard, false, false, 0), None);
+    assert_eq!(portrait_sheet_name(NpcKind::Slime, false, false, 0), None);
     // The Zoologist selector: shimmer-first, then plain lycanthrope.
     for (sh, ly, want) in [
         (false, false, "Portrait_Zoologista"),
@@ -31,8 +31,81 @@ fn the_provider_resolves_the_roster_and_the_conditions() {
         (true, true, "Portrait_Zoologistb_shimmer"),
     ] {
         assert_eq!(
-            portrait_sheet_name(NpcKind::Zoologist, sh, ly).as_deref(),
+            portrait_sheet_name(NpcKind::Zoologist, sh, ly, 0).as_deref(),
             Some(want)
+        );
+    }
+    // Town slimes (`NPCID.cs:335-366`): one plain sheet each.
+    for (kind, want) in [
+        (NpcKind::TownSlimePurple, "Portrait_SlimeClumsy"),
+        (NpcKind::TownSlimeGreen, "Portrait_SlimeCool"),
+        (NpcKind::TownSlimeRainbow, "Portrait_SlimeDiva"),
+        (NpcKind::TownSlimeOld, "Portrait_SlimeElder"),
+        (NpcKind::TownSlimeYellow, "Portrait_SlimeMystic"),
+        (NpcKind::TownSlimeBlue, "Portrait_SlimeNerdy"),
+        (NpcKind::TownSlimeCopper, "Portrait_SlimeSquire"),
+        (NpcKind::TownSlimeRed, "Portrait_SlimeSurly"),
+    ] {
+        assert!(!is_shimmer_variant(&Npc::new(kind, 0.0, 0.0, 1, 0.0)));
+        assert_eq!(
+            portrait_sheet_name(kind, false, false, 0).as_deref(),
+            Some(want),
+            "{kind:?} slime portrait"
+        );
+    }
+    // Town pets (`NPCID.cs:368-390`): VariantPortraitCondition(0..5) +
+    // the .Default arm for out-of-range variation.
+    for (kind, variants, default) in [
+        (
+            NpcKind::TownDog,
+            [
+                "Portrait_Dog_Labrador",
+                "Portrait_Dog_PitBull",
+                "Portrait_Dog_Beagle",
+                "Portrait_Dog_Corgi",
+                "Portrait_Dog_Dalmatian",
+                "Portrait_Dog_Husky",
+            ],
+            "Portrait_Dog_Labrador",
+        ),
+        (
+            NpcKind::TownCat,
+            [
+                "Portrait_Cat_Siamese",
+                "Portrait_Cat_Black",
+                "Portrait_Cat_Orangetabby",
+                "Portrait_Cat_RussianBlue",
+                "Portrait_Cat_Silver",
+                "Portrait_Cat_White",
+            ],
+            "Portrait_Cat_Black",
+        ),
+        (
+            NpcKind::TownBunny,
+            [
+                "Portrait_Bunny_White",
+                "Portrait_Bunny_Angora",
+                "Portrait_Bunny_Dutch",
+                "Portrait_Bunny_Flemish",
+                "Portrait_Bunny_Lop",
+                "Portrait_Bunny_Silver",
+            ],
+            "Portrait_Bunny_Angora",
+        ),
+    ] {
+        for (i, want) in variants.iter().enumerate() {
+            assert_eq!(
+                portrait_sheet_name(kind, false, false, i as i32).as_deref(),
+                Some(*want)
+            );
+        }
+        assert_eq!(
+            portrait_sheet_name(kind, false, false, 6).as_deref(),
+            Some(default)
+        );
+        assert_eq!(
+            portrait_sheet_name(kind, false, false, -1).as_deref(),
+            Some(default)
         );
     }
     // Every ported talkable kind has a row (the always-true TryGetValue
@@ -45,30 +118,42 @@ fn the_provider_resolves_the_roster_and_the_conditions() {
         NpcKind::TaxCollector, NpcKind::Golfer, NpcKind::Zoologist,
         NpcKind::Princess, NpcKind::DyeTrader, NpcKind::PartyGirl,
         NpcKind::Wizard, NpcKind::Mechanic,
+        NpcKind::TownCat, NpcKind::TownDog, NpcKind::TownBunny,
+        NpcKind::TownSlimeBlue, NpcKind::TownSlimeGreen, NpcKind::TownSlimeOld,
+        NpcKind::TownSlimePurple, NpcKind::TownSlimeRainbow,
+        NpcKind::TownSlimeRed, NpcKind::TownSlimeYellow, NpcKind::TownSlimeCopper,
     ] {
         assert!(
-            portrait_sheet_name(kind, false, false).is_some(),
+            portrait_sheet_name(kind, false, false, 0).is_some(),
             "{kind:?} must carry an NPCPortraits row"
         );
     }
     // The packing expansion covers every resolvable name exactly once
-    // (29 `NPCPortraits` rows + 29 shimmer twins + the Zoologist b pair
-    // = 60; `NPCID.cs:5894-6073`).
+    // (29 human rows + 29 shimmer twins + the Zoologist b pair = 60,
+    // + 8 town slimes + 3 pets × 6 variant sheets = 86;
+    // `NPCID.cs:216-391`).
     let packed = packed_sheet_names();
-    assert_eq!(packed.len(), 60);
+    assert_eq!(packed.len(), 86);
     let mut sorted = packed.clone();
     sorted.sort();
     sorted.dedup();
     assert_eq!(sorted.len(), packed.len(), "no duplicate sheet names");
-    for kind in [NpcKind::Merchant, NpcKind::Zoologist, NpcKind::Guide] {
-        for (sh, ly) in [(false, false), (true, false), (false, true), (true, true)] {
-            let name = portrait_sheet_name(kind, sh, ly).unwrap();
+    for kind in [NpcKind::Merchant, NpcKind::Zoologist, NpcKind::Guide, NpcKind::TownDog] {
+        for (sh, ly, vi) in [
+            (false, false, 0),
+            (true, false, 0),
+            (false, true, 0),
+            (true, true, 0),
+            (false, false, 1),
+            (false, false, 5),
+        ] {
+            let name = portrait_sheet_name(kind, sh, ly, vi).unwrap();
             assert!(packed.contains(&name), "{name} must be packed");
         }
     }
 }
 
-/// `IsShimmerVariant` (`NPC.cs:6713-6723`): variation 1 AND the
+/// `IsShimmerVariant` (`NPC.cs:6744-6754`): variation 1 AND the
 /// transform set — variation 0/2 never shimmer, a non-transform kind
 /// fails the set arm.
 #[test]

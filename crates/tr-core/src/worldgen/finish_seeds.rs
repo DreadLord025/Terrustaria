@@ -66,7 +66,7 @@
 //!   `tenthAnniversaryWorldGen` / `getGoodWorldGen`, and `crimson` is
 //!   `GenOptions.crimson`.
 
-use crate::edit::{kill_tile, kill_tile_legacy};
+use crate::edit::kill_tile;
 use crate::seeds::SeedFlags;
 use crate::tile::{FLAG_ACTIVE, LiquidKind};
 use crate::tiledata as td;
@@ -670,7 +670,7 @@ fn convert_sky_islands(
             // `:24968-24971` — the vanity sakura/willow above dies first.
             let above = world.tile(k, l - 1).map(|u| u.kind).unwrap_or(0);
             if above == TILE_VANITY_SAKURA || above == TILE_VANITY_WILLOW {
-                kill_tile_legacy(world, k, l - 1, true);
+                kill_tile(world, k, l - 1, true, rng);
             }
             // `:24972` — the single-cell Convert. The caller's type 2 is
             // the C3 hallow cell; any other type is unported here (the
@@ -684,7 +684,7 @@ fn convert_sky_islands(
             // `:24973-24977` — the plant kills, on the POST-Convert read.
             let above = world.tile(k, l - 1).map(|u| u.kind).unwrap_or(0);
             if matches!(above, 82 | 83 | 185 | 186 | 187 | 227) {
-                kill_tile_legacy(world, k, l - 1, true);
+                kill_tile(world, k, l - 1, true, rng);
             }
             // `:24978-24981` — the 1-in-3 forest-tree roll
             // (`TryGrowingTreeByType(5, …)`'s case-5 arm, `:30650-30652`).
@@ -1276,9 +1276,9 @@ mod tests {
 
     /// The conversion walk: grass above the deepest cloud row becomes 109
     /// (the C3 single-cell hallow), grass at/below the row stays 2, the
-    /// vanity tree and the herb above a converted cell die (`:24697-24706`),
-    /// and the grass wall 63 converts to 70 (`:55179-55182`,
-    /// `WallID.cs:37`'s Conversion.Grass). `grow_trees` is off so the
+    /// vanity tree and the herb above a converted cell die (`:24968-24977`),
+    /// and the grass wall 63 converts to 70 (`:55733-55736`,
+    /// `WallID.cs:11`'s Conversion.Grass). `grow_trees` is off so the
     /// witness pins the conversion, not the growth roll.
     #[test]
     fn sky_islands_hallow_the_grass_above_the_cloud_row() {
@@ -1299,12 +1299,12 @@ mod tests {
         assert_eq!(world.tiles[world.index(60, 40)].wall, 70, "the wall half");
         assert!(
             !world.tiles[world.index(60, 39)].active(),
-            "the sakura above the converted grass dies first (:24697-24700)"
+            "the sakura above the converted grass dies first (:24968-24971)"
         );
         assert_eq!(world.tiles[world.index(70, 40)].kind, 109);
         assert!(
             !world.tiles[world.index(70, 39)].active(),
-            "the herb 82 dies on the post-Convert read (:24702-24706)"
+            "the herb 82 dies on the post-Convert read (:24973-24977)"
         );
         assert_eq!(world.tiles[world.index(80, 40)].kind, 109);
         assert!(
@@ -1353,7 +1353,7 @@ mod tests {
     /// The anniversary wrapper's gate: the plain anniversary world runs the
     /// conversion (grass above the cloud row → 109 before the paint sweeps);
     /// the anniversary+drunk and anniversary+getGood combos skip it
-    /// (`:24241`'s `!getGoodWorldGen && !drunkWorldGen`).
+    /// (`:24510-24512`'s `!getGoodWorldGen && !drunkWorldGen`).
     #[test]
     fn anniversary_gate_runs_sky_islands_but_drunk_and_get_good_skip_it() {
         for (extra, converts) in [
@@ -1371,7 +1371,7 @@ mod tests {
             if converts {
                 assert_eq!(kind, 109, "the plain anniversary world converts");
             } else {
-                assert_eq!(kind, TILE_GRASS, "the combo seeds skip :24243");
+                assert_eq!(kind, TILE_GRASS, "the combo seeds skip :24512");
             }
         }
     }

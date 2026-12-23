@@ -19,14 +19,14 @@ fn solid(t: &Tile) -> bool {
     if (t.kind as usize) >= td::TILE_COUNT {
         return false;
     }
-    // Runtime table: `Main.cs:10258` sets `tileSolid[192] = true` and the last
-    // worldgen writer, `Piles` (`WorldGen.cs:19447`, registered after the
-    // `SmoothWorld` clear at `:16607`), keeps it true — leaves are solid.
+    // Runtime table: `Main.cs:10544` sets `tileSolid[192] = true` and the last
+    // worldgen writer, `Piles` (`WorldGen.cs:19609`, registered after the
+    // `SmoothWorld` clear at `:16708`), keeps it true — leaves are solid.
     td::TILE_SOLID.has(t.kind) || (td::TILE_SOLID_TOP.has(t.kind) && t.frame_y == 0)
 }
 
 fn solid_kind(kind: u16) -> bool {
-    // `Main.tileSolid` at runtime — leaf 192 is solid (`WorldGen.cs:19447`).
+    // `Main.tileSolid` at runtime — leaf 192 is solid (`WorldGen.cs:19609`).
     (kind as usize) < td::TILE_COUNT && td::TILE_SOLID.has(kind)
 }
 
@@ -44,9 +44,9 @@ fn top_slope(t: &Tile) -> bool {
     s == 1 || s == 2
 }
 
-/// `WorldGen.InWorld(x, y, fluff)` (`WorldGen.cs:9688-9695`): the tile must
-/// sit `fluff` cells inside every border. The StepUp/StepDown scans pass 1
-/// (F1-25), matching the source's `WorldGen.InWorld(i, j, 1)`.
+/// `WorldGen.InWorld(x, y, fluff)` (`WorldGen.cs:9640-9647`): the tile must
+/// sit `fluff` cells inside every border. StepUp's outer guard passes 1
+/// (F1-25, `Collision.cs:3661`); its inner probes use the default 0.
 fn in_world_fluff(world: &World, x: i32, y: i32, fluff: i32) -> bool {
     x >= fluff && x < world.width - fluff && y >= fluff && y < world.height - fluff
 }
@@ -86,7 +86,7 @@ pub fn tile_collision(
     tile_collision_opts(world, pos, vel, width, height, fall_through, fall2, false)
 }
 
-/// `Collision.TileCollision` (`Collision.cs:2292-2460`) with the
+/// `Collision.TileCollision` (`Collision.cs:2299-2460`) with the
 /// `ignoreAetheriumPlatforms` flag (`:2332-2335`): the shimmer-world
 /// platform (tile 19, `frameY / 18 == 50`) is NON-solid for the caller —
 /// `WorldItem.MoveInWorld` passes true (`WorldItem.cs:1051`/`:1064`), so
@@ -111,6 +111,7 @@ pub fn tile_collision_opts(
         fall2,
         ignore_aetherium_platforms,
         false,
+        true,
     )
 }
 
@@ -138,6 +139,36 @@ pub fn tile_collision_ignore_doors(
         fall2,
         false,
         true,
+        true,
+    )
+}
+
+/// `Collision.TileCollision` with an explicit `hoik` flag (`Collision.cs:2299`,
+/// `:2412`/`:2432`): `Player.TileCollision` passes `hoik = !(width <= 16 ||
+/// height <= 16)` (`Player.cs:23775-23776`), so a small hitbox (Rat/Pixie
+/// mounts) does not hoik through the neighbour-slope exemption.
+#[allow(clippy::too_many_arguments)]
+pub fn tile_collision_hoik(
+    world: &World,
+    pos: [f32; 2],
+    vel: [f32; 2],
+    width: f32,
+    height: f32,
+    fall_through: bool,
+    fall2: bool,
+    hoik: bool,
+) -> TileCollision {
+    tile_collision_flags(
+        world,
+        pos,
+        vel,
+        width,
+        height,
+        fall_through,
+        fall2,
+        false,
+        false,
+        hoik,
     )
 }
 
@@ -151,6 +182,7 @@ fn tile_collision_flags(
     fall2: bool,
     ignore_aetherium_platforms: bool,
     ignore_doors: bool,
+    hoik: bool,
 ) -> TileCollision {
     let mut up = false;
     let mut down = false;
@@ -243,7 +275,7 @@ fn tile_collision_flags(
                 }
             } else if pos[0] + width <= rx && !solid_top {
                 let ls = world.tile(i - 1, j).map(|t| t.slope()).unwrap_or(0);
-                if ls != 2 && ls != 4 {
+                if !hoik || (ls != 2 && ls != 4) {
                     num = i;
                     num2 = j;
                     if num2 != num4 {
@@ -255,7 +287,7 @@ fn tile_collision_flags(
                 }
             } else if pos[0] >= rx + TILE_PX && !solid_top {
                 let rs = world.tile(i + 1, j).map(|t| t.slope()).unwrap_or(0);
-                if rs != 1 && rs != 3 {
+                if !hoik || (rs != 1 && rs != 3) {
                     num = i;
                     num2 = j;
                     if num2 != num4 {
@@ -303,7 +335,7 @@ pub fn slope_collision(
     slope_collision_opts(world, pos, vel, width, height, fall, false)
 }
 
-/// `Collision.SlopeCollision` (`Collision.cs:1791-2031`) with the
+/// `Collision.SlopeCollision` (`Collision.cs:1796-2036`) with the
 /// `ignoreAetheriumPlatforms` flag (`:1825-1828`) — the item pass
 /// (`WorldItem.cs:1067`) skips the shimmer-world platform (W4-f47).
 pub fn slope_collision_opts(
@@ -504,7 +536,7 @@ pub fn slope_collision_opts(
     }
 }
 
-/// `Collision.WalkDownSlope` (`Collision.cs:1686-1789`) — the
+/// `Collision.WalkDownSlope` (`Collision.cs:1691-1794`) — the
 /// `NPC.Collision_WalkDownSlopes` head of `UpdateCollision`
 /// (`NPC.cs:93342-93350`). Velocity-only: the position is returned
 /// unchanged (`new Vector4(Position, ...)`), so the port returns the
@@ -730,7 +762,7 @@ pub fn step_up(
     }
 }
 
-/// `Collision.TileCollisionInStepsOf16` (`Collision.cs:2455-2482`): how far a
+/// `Collision.TileCollisionInStepsOf16` (`Collision.cs:2462-2493`): how far a
 /// body of this size travels along the unit direction `dir` before tiles stop
 /// it, probed in 16 px steps; `amount` when the whole distance is clear. The
 /// slope probes use `Width − 1` (`:2460`), the tile probe the full width.
@@ -777,7 +809,7 @@ pub fn tile_collision_in_steps_of_16(
 }
 
 /// `WorldGen.SolidOrSlopedTile(tile, includePlatforms = false)`
-/// (`WorldGen.cs:69985-70010`): an active solid tile that is not solid-top
+/// (`WorldGen.cs:70745-70770`): an active solid tile that is not solid-top
 /// (or, with `includePlatforms`, a solid-top platform), and not actuated.
 /// The no-space teleport scan's floor probes read it (`TeleportHelpers.cs:32-33`).
 pub fn solid_or_sloped_tile(t: &Tile, include_platforms: bool) -> bool {
@@ -795,7 +827,7 @@ pub fn solid_or_sloped_tile(t: &Tile, include_platforms: bool) -> bool {
     !t.inactive()
 }
 
-/// `Collision.AnyCollisionWithSpecificTiles` (`Collision.cs:2813-2913`):
+/// `Collision.AnyCollisionWithSpecificTiles` (`Collision.cs:2826-2926`):
 /// the swept box resolution against ONLY the tile kinds in
 /// `tiles_we_can_collide_with`. W4-d1 — `HandleMovement`'s 411-414 arm
 /// (`Projectile.cs:17601`) chains it after `TileCollision` with
@@ -889,7 +921,7 @@ pub fn any_collision_with_specific_tiles(
     result
 }
 
-/// `Collision.IsClearSpotTest` (`Collision.cs:2534-2587`) with
+/// `Collision.IsClearSpotTest` (`Collision.cs:2547-2600`) with
 /// `checkCardinals = true`, `checkSlopes = false`, `gravDir = 1`: the four
 /// cardinal 16-px sweeps must all pass unimpeded. `Player.CanFitInSpaceWithSize`
 /// (`Player.cs:6108-6111`) probes the grown mount box this way (the
@@ -920,7 +952,7 @@ pub fn is_clear_spot_test(
     true
 }
 
-/// `Collision.TryChangingSizeFromBottomCenter` (`Collision.cs:2486-2545`):
+/// `Collision.TryChangingSizeFromBottomCenter` (`Collision.cs:2495-2545`):
 /// resize the hitbox to `target` keeping the bottom-center fixed. Returns the
 /// new top-left, or `None` when a growth has no room (`FailedNoSpace`). A
 /// shrink probes nothing and always fits (`:2505-2510` — the branch the cart

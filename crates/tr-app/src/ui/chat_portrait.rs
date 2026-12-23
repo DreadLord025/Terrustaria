@@ -63,7 +63,12 @@ pub(crate) fn draw_portrait(
     if preference == 3 {
         return false; // `DialoguePortraitDrawOption.Disabled` (`:41391-41394`)
     }
-    let Some(name) = portrait_sheet_name(npc.kind, is_shimmer_variant(npc), lycanthrope) else {
+    let Some(name) = portrait_sheet_name(
+        npc.kind,
+        is_shimmer_variant(npc),
+        lycanthrope,
+        npc.variation_index,
+    ) else {
         return false; // no provider row (`:41395-41399`)
     };
     let Some(&sheet) = lookups.chat_portraits.get(&name) else {

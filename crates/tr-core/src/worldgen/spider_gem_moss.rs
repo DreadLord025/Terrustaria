@@ -1324,8 +1324,11 @@ fn check_and_adjust_multi_directional_tile(world: &World, x: i32, y: i32) -> Opt
 /// multi-directional anchor gate, then `frameX = style * 18`,
 /// `frameY = genRand.Next(3) * 18` — the frame-row draw fires ONLY when an
 /// anchor qualified (the port's former `place_framed` write carried neither
-/// the gate nor the draw). `SquareTileFrame` rides the port's post-pipeline
-/// framing seam (the M5-STRUCT-5 idiom).
+/// the gate nor the draw). `PlaceTile` then calls `SquareTileFrame(i, j)`
+/// (`:60297`, `resetFrame: true`): the 3×3 `TileFrame` walk on the pass rng,
+/// where the centre 178 re-bands `frameY` by the anchor direction
+/// (0/54/108/162 + the second `Next(3)*18`, `TileFrame` case 178
+/// `:86614-86658`); a neighbour visit keeps `frameY % 54` and draws nothing.
 fn place_exposed_gem(world: &mut World, rng: &mut Rng, x: i32, y: i32, style: i32) -> bool {
     if !in_world(world, x, y, 1) {
         return false;
@@ -1343,6 +1346,7 @@ fn place_exposed_gem(world: &mut World, rng: &mut Rng, x: i32, y: i32, style: i3
         t.frame_x = (style * 18) as i16;
         t.frame_y = row as i16;
     }
+    crate::edit::square_tile_frame_gen(world, x, y, &mut rng.0);
     true
 }
 
@@ -2040,7 +2044,17 @@ fn neon_anchor_rejected(world: &World, x: i32, y: i32) -> bool {
     false
 }
 
-/// `Moss` (`WorldGen.cs:17472-17700`) — the neon-moss biomes, the moss caves,
+/// `Vector2D.Distance(new Vector2D(x, y), GenVars.shimmerPosition) <
+/// shimmerSafetyDistance` (`WorldGen.cs:17707`, `:17728`, `:17739`,
+/// `shimmerSafetyDistance = 150` at `:4060` in 1.4.6.2) — true when the
+/// anchor falls inside the aether protection radius.
+fn near_shimmer(x: i32, y: i32, shimmer: (i32, i32)) -> bool {
+    let dx = (x - shimmer.0) as f64;
+    let dy = (y - shimmer.1) as f64;
+    (dx * dx + dy * dy).sqrt() < super::shimmer::SHIMMER_SAFETY_DISTANCE
+}
+
+/// `Moss` (`WorldGen.cs:17587-17822`) — the neon-moss biomes, the moss caves,
 /// the scatters, the lava moss and the closing spread sweep.
 pub(crate) fn pass_moss(
     world: &mut World,
@@ -2049,8 +2063,11 @@ pub(crate) fn pass_moss(
     water_line: f64,
     lava_line: f64,
     hell_top: i32,
+    shimmer_position: Option<(i32, i32)>,
 ) -> u32 {
     let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
+    // `GenVars.shimmerPosition` (unset → `Vector2D.Zero`, the C# default).
+    let shimmer = shimmer_position.unwrap_or((0, 0));
     // Sub-vanilla valve: every band below uses `Next(lo, hi)` pairs that
     // collapse on a short world (the C# throws; the port's 512-wide tests
     // would). Skip the whole pass before any draw. On a vanilla-height
@@ -2151,24 +2168,28 @@ pub(crate) fn pass_moss(
         if remix {
             y = rng.range(world.world_surface as i32, rock_layer as i32);
         }
-        let mut c = count_tiles(world, x, y, false, 2500, false);
-        while (c.tiles >= 2500
-            || c.tiles < 10
-            || c.lava > 0
-            || c.ice > 0
-            || c.rock == 0
-            || c.shroom > 0)
-            && tries < 1000
-        {
-            tries += 1;
-            x = rng.range(200, world.width - 200);
-            y = rng.range(rock_layer as i32 + 30, world.height - 230);
-            c = count_tiles(world, x, y, false, 2500, false);
-        }
-        if tries < 1000 {
-            let (moss_wall, moss_tile) = set_moss(world, x, &moss_type);
-            spread_moss(world, x, y, moss_wall, moss_tile);
-            caves += 1;
+        // `:17707` — the whole count/retry/place block skips anchors inside
+        // the shimmer safety radius (no count_tiles, no retry draws).
+        if !near_shimmer(x, y, shimmer) {
+            let mut c = count_tiles(world, x, y, false, 2500, false);
+            while (c.tiles >= 2500
+                || c.tiles < 10
+                || c.lava > 0
+                || c.ice > 0
+                || c.rock == 0
+                || c.shroom > 0)
+                && tries < 1000
+            {
+                tries += 1;
+                x = rng.range(200, world.width - 200);
+                y = rng.range(rock_layer as i32 + 30, world.height - 230);
+                c = count_tiles(world, x, y, false, 2500, false);
+            }
+            if tries < 1000 {
+                let (moss_wall, moss_tile) = set_moss(world, x, &moss_type);
+                spread_moss(world, x, y, moss_wall, moss_tile);
+                caves += 1;
+            }
         }
     }
     // Arm C — the random dirt-to-moss scatter.
@@ -2183,7 +2204,12 @@ pub(crate) fn pass_moss(
                 lava_line as i32,
             )
         };
-        if world.tile(x, y).is_some_and(|t| t.active() && t.kind == TILE_STONE) {
+        // `:17728` — the tile test is gated on the shimmer safety radius.
+        if !near_shimmer(x, y, shimmer)
+            && world
+                .tile(x, y)
+                .is_some_and(|t| t.active() && t.kind == TILE_STONE)
+        {
             let (_, moss_tile) = set_moss(world, x, &moss_type);
             if let Some(t) = world.tile_mut(x, y) {
                 t.kind = moss_tile;
@@ -2214,7 +2240,8 @@ pub(crate) fn pass_moss(
                 lava_line as i32,
             )
         };
-        let exposed = world.tile(x, y).is_some_and(|t| t.active() && t.kind == TILE_STONE)
+        let exposed = !near_shimmer(x, y, shimmer)
+            && world.tile(x, y).is_some_and(|t| t.active() && t.kind == TILE_STONE)
             && (world.tile(x - 1, y).is_none_or(|t| !t.active())
                 || world.tile(x + 1, y).is_none_or(|t| !t.active())
                 || world.tile(x, y - 1).is_none_or(|t| !t.active())
@@ -2357,19 +2384,19 @@ pub(crate) fn pass_webs_and_honey(world: &mut World, rng: &mut Rng, _world_surfa
 
 // --- the spider-wall eraser (W4-g41) ------------------------------------------
 
-/// `WorldGen.SpiderWallRemover` (`WorldGen.cs:77279-77344`) — the drifting
+/// `WorldGen.SpiderWallRemover` (`WorldGen.cs:78435-78514`) — the drifting
 /// diamond eraser: a `Next(8,21)`-wide / `Next(8,33)`-step blob walks a
 /// `Next(-10,11)*0.1` velocity, clearing wall 62 → 0 inside the shrinking
 /// `|dx|+|dy| < radius*0.5*(1+Next(-10,11)*0.015)` diamond each step, with
 /// the `Next(-10,11)*0.05` velocity jitter clamped to ±1.
 ///
 /// WIRED (W4-g41 follow-up): the C#'s only callers are `FinishNotTheBees`'
-/// two 10000-draw search loops (`:25409-25434`, the for-the-worthy +
+/// two 10000-draw search loops (`:25683-25708`, the for-the-worthy +
 /// not-the-bees combo), ported in `not_the_bees.rs::spider_wall_search` and
 /// dispatched from `step_seed_finish`'s NTB slot. A classic world reads no
 /// flag and never reaches it.
 pub(crate) fn spider_wall_remover(world: &mut World, rng: &mut Rng, i: i32, j: i32) {
-    // `:77281` — the width budget; the C# never decrements `num` (only the
+    // `:78451` — the width budget; the C# never decrements `num` (only the
     // `num3` life counter steps down), so the loop runs exactly `num2` times.
     let num = rng.range(8, 21) as f64;
     let num2 = rng.range(8, 33) as f64;
@@ -2382,7 +2409,7 @@ pub(crate) fn spider_wall_remover(world: &mut World, rng: &mut Rng, i: i32, j: i
     while num > 0.0 && num3 > 0.0 {
         let num4 = num * (num3 / num2);
         num3 -= 1.0;
-        // `:77294-77313` — the diamond's bounding box, clamped to the world
+        // `:78464-78483` — the diamond's bounding box, clamped to the world
         // (the C# clamps to `maxTilesX`/`maxTilesY` exclusive).
         let mut xmin = (pos.0 - num4 * 0.5) as i32;
         let mut xmax = (pos.0 + num4 * 0.5) as i32;
@@ -2402,10 +2429,11 @@ pub(crate) fn spider_wall_remover(world: &mut World, rng: &mut Rng, i: i32, j: i
         }
         for k in xmin..xmax {
             for l in ymin..ymax {
-                // `:77318` — the jittered diamond test: the C# `&&` evaluates
-                // the distance FIRST, so the `Next(-10,11)` draw runs only
-                // for cells already inside the un-jittered radius (the port
-                // mirrors the short-circuit by scaling the base radius).
+                // `:78488` — the jittered diamond test: the C# `genRand.Next(-10,11)`
+                // sits in the right operand of `<`, so the draw runs unconditionally
+                // once per (k,l) of the clamped bbox (there is no radius pre-test or
+                // rescaling); only the outer `&&` short-circuits the wall==62 test
+                // and the wall=0 write. The port matches that order 1:1.
                 let dist = (k as f64 - pos.0).abs() + (l as f64 - pos.1).abs();
                 if dist < num * 0.5 * (1.0 + rng.range(-10, 11) as f64 * 0.015)
                     && world.tile(k, l).is_some_and(|t| t.wall == WALL_SPIDER)
@@ -2441,7 +2469,7 @@ const _: (u16, u16, u16, u16) = (TILE_DIRT, TILE_STONE, TILE_SAND, WALL_SANDSTON
 /// `Main.wallDungeon` (`Main.cs:10598-10606`): the nine dungeon wall ids.
 const WALL_DUNGEON: [u16; 9] = [7, 8, 9, 94, 95, 96, 97, 98, 99];
 
-/// `ExposedGemsUnderground` (`WorldGen.cs:20729-20768`): two `maxTilesX`
+/// `ExposedGemsUnderground` (`WorldGen.cs:20891-20931`): two `maxTilesX`
 /// loops. The first scatters single gems (178) on the free underground
 /// cells (the rock-layer band, no lava, no dungeon/planked wall) with the
 /// weighted `Next(12)` style; the second fills gem patches (style 6, the
@@ -2460,7 +2488,7 @@ pub(crate) fn pass_random_gems(
     if world.width <= 40 || y_hi <= rock_layer as i32 || y_hi <= world_surface as i32 {
         return;
     }
-    // `:20734-20744` — the single-gem scatter.
+    // `:20896-20907` — the single-gem scatter.
     for _ in 0..world.width {
         let x = rng.range(20, world.width - 20);
         let y = rng.range(rock_layer as i32, y_hi);
@@ -2469,7 +2497,7 @@ pub(crate) fn pass_random_gems(
         };
         let any_lava = t.liquid > 0 && t.liquid_kind() == crate::tile::LiquidKind::Lava;
         if !t.active() && !any_lava && !WALL_DUNGEON.contains(&t.wall) && t.wall != 27 {
-            // `:20740-20742` — the weighted style (`Next(12)`: <3 → 0,
+            // `:20902-20904` — the weighted style (`Next(12)`: <3 → 0,
             // <6 → 1, <8 → 2, <10 → 3, ≥11 → 5, else 4).
             let roll = rng.range(0, 12);
             let style = if roll < 3 {
@@ -2487,13 +2515,14 @@ pub(crate) fn pass_random_gems(
             };
             // batch-O keep-one: the c29-fidelity `place_exposed_gem` (the
             // :60288-60299 arm above — the anchor gate + the Next(3) row,
-            // rng-first signature) serves BOTH callers; the d105 local copy
-            // retired (its square_tile_frame_gen rides the post-pipeline
-            // framing seam, the M5-STRUCT-5 idiom the c29 form documents).
+            // rng-first signature) serves BOTH callers, and its tail runs
+            // `SquareTileFrame` (`crate::edit::square_tile_frame_gen` on this
+            // pass rng, `WorldGen.cs:60297`) so the 178 direction re-band and
+            // its second `Next(3)` land in the stream like the C#.
             place_exposed_gem(world, rng, x, y, style);
         }
     }
-    // `:20745-20766` — the marble/granite gem patches.
+    // `:20908-20930` — the marble/granite gem patches.
     for _ in 0..world.width {
         let x = rng.range(20, world.width - 20);
         let y = rng.range(world_surface as i32, y_hi);
@@ -2520,13 +2549,13 @@ pub(crate) fn pass_random_gems(
 // batch-O keep-one (c29 × d105): the d105 local `place_exposed_gem` (x/y-first
 // signature) + its `check_and_adjust_multi_directional`/`valid_anchor`/three
 // slope-helper copies RETIRED — the c29-fidelity forms above serve both
-// callers (`spread_gem` :403 + `pass_random_gems`), the anchor predicates ride
+// callers (`spread_gem` :442 + `pass_random_gems`), the anchor predicates ride
 // the canonical `crate::edit::solid_tile_allow_*_slope` seams (kill.rs), and
-// `SquareTileFrame` rides the post-pipeline framing seam (the M5-STRUCT-5
-// idiom; the d105 immediate `square_tile_frame_gen` call retired with the dup
-// — the C# :59700 call is covered by the pipeline's final framing pass).
+// `SquareTileFrame` rides `crate::edit::square_tile_frame_gen` on the pass rng
+// (the C# :60297 call — the former post-pipeline "framing seam" never framed
+// 178 because `frame_world` skips frame-important tiles).
 
-/// `LongMoss` (`WorldGen.cs:20769-20812`): the full-world sweep — every
+/// `LongMoss` (`WorldGen.cs:20932-20979`): the full-world sweep — every
 /// active moss tile (`Main.tileMoss`) grows the long moss (184) on each of
 /// its four free neighbours via `PlaceTile(184)`. The sweep draws no RNG
 /// of its own beyond the `PlaceTile`-184 arm's `Next(3)` frame variants.
@@ -2534,14 +2563,14 @@ pub(crate) fn pass_moss_grass(world: &mut World, rng: &mut Rng) {
     let last_x = world.width - 5;
     for i in 5..last_x {
         for j in 5..world.height - 5 {
-            // `:20781` — the active moss gate.
+            // `:20948` — the active moss gate.
             if !world
                 .tile(i, j)
                 .is_some_and(|t| t.active() && crate::tiledata::TILE_MOSS.has(t.kind))
             {
                 continue;
             }
-            // `:20783-20806` — the four neighbours (left, right, up, down).
+            // `:20950-20973` — the four neighbours (left, right, up, down).
             for k in 0..4 {
                 let (nx, ny) = match k {
                     0 => (i - 1, j),
@@ -2563,8 +2592,24 @@ pub(crate) fn pass_moss_grass(world: &mut World, rng: &mut Rng) {
 /// style*18` (the pass passes style 0) and a fresh `frameY Next(3)*18`.
 /// Both gates can fire on one cell (two draws); the liquid gate
 /// (`:60051-60069` - 184 is NOT in the refusal list) passes every liquid
-/// cell.
+/// cell. Every INACTIVE cell is cleared before the 184 arm
+/// (`:60070-60073`: `Clear(Tile | TilePaint | Slope)`, `Tile.cs:744-790`),
+/// even when neither gate fires.
 fn place_long_moss(world: &mut World, x: i32, y: i32, rng: &mut Rng) {
+    // `:60070-60073` — `PlaceTile`'s head clears the inactive cell before the
+    // type arm: type 0, active off, frameX/frameY 0, paint+coating off
+    // (`ClearBlockPaintAndCoating`, `Tile.cs:904-909`), slope+halfBrick off.
+    if world.tile(x, y).is_some_and(|t| !t.active()) {
+        if let Some(t) = world.tile_mut(x, y) {
+            t.kind = 0;
+            t.flags &= !(FLAG_ACTIVE | FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT);
+            t.frame_x = 0;
+            t.frame_y = 0;
+            t.set_paint(0);
+            t.set_slope(0);
+        }
+        world.set_invisible_block(x, y, false);
+    }
     // The four neighbour reads (the type test reads inactive cells too —
     // the C# tests `.type` with no active gate; `SolidTile` gates it).
     let neighbours = [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)];
@@ -2880,21 +2925,33 @@ mod tests {
         assert!(gem_walls >= (size * size) as usize, "the gem walls ({gem_walls})");
         // W4-c29: the exposed gems ride `PlaceTile`'s 178 arm — the
         // multi-directional anchor gate means only the pocket's rim-adjacent
-        // open cells qualify (the deep interior has no solid neighbour), and
-        // each placement draws the `Next(3)*18` frame row.
-        let exposed: Vec<_> = w
+        // open cells qualify (the deep interior has no solid neighbour).
+        // `PlaceTile` then calls `SquareTileFrame` (`WorldGen.cs:60297`), whose
+        // `TileFrame` case 178 (`:86614-86658`) re-bands frameY by the anchor
+        // direction (0 below / 54 above / 108 left / 162 right + a second
+        // `Next(3)*18`).
+        let exposed: Vec<usize> = w
             .tiles
             .iter()
-            .filter(|t| t.active() && t.kind == TILE_EXPOSED_GEMS)
+            .enumerate()
+            .filter(|(_, t)| t.active() && t.kind == TILE_EXPOSED_GEMS)
+            .map(|(idx, _)| idx)
             .collect();
         let cells = (size * size) as usize;
         assert!(!exposed.is_empty(), "the rim-adjacent cells expose gems");
         assert!(exposed.len() <= cells, "never more than the pocket ({})", exposed.len());
-        for t in &exposed {
+        for &idx in &exposed {
+            let t = &w.tiles[idx];
+            let x = (idx % w.width as usize) as i32;
+            let y = (idx / w.width as usize) as i32;
             assert!(t.frame_x % 18 == 0 && (0..6).contains(&(t.frame_x / 18)),
                 "the gem style column {}", t.frame_x);
-            assert!(matches!(t.frame_y, 0 | 18 | 36),
-                "the Next(3) frame row {}", t.frame_y);
+            let dir = check_and_adjust_multi_directional_tile(&w, x, y)
+                .expect("a placed exposed gem keeps its anchor");
+            let band = dir * 54;
+            let fy = i32::from(t.frame_y);
+            assert!(fy >= band && fy <= band + 36 && fy % 18 == 0,
+                "the direction-{dir} frame row {fy} (band {band})");
         }
     }
 
@@ -2990,7 +3047,7 @@ mod tests {
             carve_pocket(&mut w, 300, 520, 28, 28);
             let mut rng = Rng(seed);
             let rock = w.rock_layer;
-            pass_moss(&mut w, &mut rng, rock, 420.0, 530.0, 480);
+            pass_moss(&mut w, &mut rng, rock, 420.0, 530.0, 480, None);
             w.tiles.clone()
         };
         assert_eq!(build(11), build(11));
@@ -3005,7 +3062,7 @@ mod tests {
         carve_pocket(&mut w, 300, 355, 200, 10);
         let mut rng = Rng(0x5EED);
         let rock = w.rock_layer;
-        pass_moss(&mut w, &mut rng, rock, 420.0, 530.0, 480);
+        pass_moss(&mut w, &mut rng, rock, 420.0, 530.0, 480, None);
         let moss_walls = w
             .tiles
             .iter()
@@ -3423,7 +3480,7 @@ mod tests {
             "an empty box accepts the anchor"
         );
         let mut rng = Rng(11);
-        pass_moss(&mut w, &mut rng, rock, water, lava, hell);
+        pass_moss(&mut w, &mut rng, rock, water, lava, hell, None);
         let neon = w
             .tiles
             .iter()
@@ -3453,7 +3510,7 @@ mod tests {
         // The pass valve holds for (rock 480, water 620, lava 700, hell 800).
         let rock = w.rock_layer;
         let mut rng = Rng(0x627);
-        pass_moss(&mut w, &mut rng, rock, 620.0, 700.0, 800);
+        pass_moss(&mut w, &mut rng, rock, 620.0, 700.0, 800, None);
         assert!(w.tile(299, 150).is_some_and(|t| t.active() && t.kind == 627),
             "the rainbow moss spread onto the stone neighbour");
         assert_eq!(w.tile(300, 150).unwrap().kind, 627, "the seed survives");
@@ -3510,10 +3567,20 @@ mod tests {
             .filter(|t| t.active() && t.kind == TILE_EXPOSED_GEMS)
             .count();
         assert!(gems > 0, "the gems scattered ({gems})");
-        // Every gem frame is a style multiple of 18 with a Next(3) variant.
-        for t in w.tiles.iter().filter(|t| t.active() && t.kind == TILE_EXPOSED_GEMS) {
+        // Every gem frame is a style multiple of 18 whose frameY sits in the
+        // anchor-direction band (`SquareTileFrame` at `WorldGen.cs:60297` ->
+        // `TileFrame` case 178 `:86614-86658`: 0/54/108/162 + Next(3)*18).
+        for (idx, t) in w.tiles.iter().enumerate() {
+            if !(t.active() && t.kind == TILE_EXPOSED_GEMS) {
+                continue;
+            }
             assert_eq!(t.frame_x % 18, 0);
-            assert!(t.frame_y == 0 || t.frame_y == 18 || t.frame_y == 36);
+            let x = (idx % w.width as usize) as i32;
+            let y = (idx / w.width as usize) as i32;
+            let band = check_and_adjust_multi_directional_tile(&w, x, y).unwrap_or(0) * 54;
+            let fy = i32::from(t.frame_y);
+            assert!(fy >= band && fy <= band + 36 && fy % 18 == 0,
+                "the direction band frame {fy} (band {band})");
         }
         // The short world's band is inverted -> the guard no-ops without a draw.
         let mut short = flat_world(2000, 600, 60);

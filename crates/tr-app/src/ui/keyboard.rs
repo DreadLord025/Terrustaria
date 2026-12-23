@@ -1283,6 +1283,61 @@ pub fn bottom_row(context: Context, can_restore: bool) -> ([usize; 3], Option<[u
     )
 }
 
+/// The pointer hit-test ids of the visible layer — every key is a real
+/// `UIElement` child with its own `OnLeftClick` handler
+/// (`UIVirtualKeyboard.cs:251-252` `CreateKeyboardButton` +
+/// `TypeText`, shift `:278-282`, backspace `:419-425`, ..., Submit/Cancel),
+/// so the production `front_hit`/`front_press` path can click them (c1255).
+/// Ids: 0 Submit, 1 Cancel, 2 Shift, 3 Symbol, 4 Space, 5 Newline,
+/// 6 Restore, 7 Backspace, 8..47 the 40 letter keys row-major. The hover
+/// SOUND census stays [`hover_element`]'s (grid keys are colour-only on
+/// `OnMouseOver`, `:637-644`).
+pub fn hit_element(
+    l: &Layout,
+    show_gamepad_hints: bool,
+    mouse: Vec2,
+    context: Context,
+    can_restore: bool,
+) -> Option<u32> {
+    if grid_visible(show_gamepad_hints, context) {
+        if in_rect(mouse, key_rect(l.grid_origin, 0, 4, 1)) {
+            return Some(2);
+        }
+        if in_rect(mouse, key_rect(l.grid_origin, 1, 4, 1)) {
+            return Some(3);
+        }
+        let (space, enter, restore) = bottom_row(context, can_restore);
+        if in_rect(mouse, key_rect(l.grid_origin, space[0], space[1], space[2])) {
+            return Some(4);
+        }
+        if let Some([ex, ey, ew]) = enter {
+            if in_rect(mouse, key_rect(l.grid_origin, ex, ey, ew)) {
+                return Some(5);
+            }
+        }
+        if restore && in_rect(mouse, key_rect(l.grid_origin, 6, 4, 2)) {
+            return Some(6);
+        }
+        if in_rect(mouse, key_rect(l.grid_origin, 8, 4, 2)) {
+            return Some(7);
+        }
+        for row in 0..4 {
+            for col in 0..10 {
+                if in_rect(mouse, key_rect(l.grid_origin, col, row, 1)) {
+                    return Some(8 + (row * 10 + col) as u32);
+                }
+            }
+        }
+    }
+    if in_rect(mouse, l.submit) {
+        return Some(0);
+    }
+    if in_rect(mouse, l.cancel) {
+        return Some(1);
+    }
+    None
+}
+
 /// The layer's hit-test — the same [`key_rect`] geometry the draw replays
 /// (Review Focus 2). The visible layer's buttons only: `outerLayer1`'s grid
 /// and bottom row plus the small Submit/Cancel pair while [`grid_visible`]

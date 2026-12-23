@@ -888,7 +888,7 @@ fn can_hit(world: &World, x1: i32, y1: i32, x2: i32, y2: i32) -> bool {
 
 /// `WorldGen.Place1x2Top` (`WorldGen.cs:47138-47161`): a lantern hanging under
 /// a solid tile, two rows tall, `style * 36` into the sheet.
-fn place_1x2_top(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
+pub(crate) fn place_1x2_top(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
     if !in_world(world, x, y, 0) || !in_world(world, x, y + 1, 0) {
         return;
     }
@@ -911,7 +911,7 @@ fn place_1x2_top(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
 }
 
 /// `WorldGen.PlaceChand` (`WorldGen.cs:53260-53331`): the 3x3 chandelier.
-fn place_chand(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
+pub(crate) fn place_chand(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
     if !in_world(world, x - 1, y, 0) || !in_world(world, x + 1, y + 2, 0) {
         return;
     }

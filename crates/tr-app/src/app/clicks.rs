@@ -1021,10 +1021,15 @@ impl App {
         // `ChestUI.Draw`'s `FloatIntersect` rect (`ChestUI.cs:84-87`), which
         // has no such term — keep it outside the gate.
         if self.ignore_mouse_interface() {
-            if ui::chest::panel_visible(self.open_container(), self.crafting_open) {
-                let panel =
-                    [73.0, 258.0, (10.0 * 56.0 * 0.755) as f32, (4.0 * 56.0 * 0.755) as f32];
-                return crate::ui::in_rect(self.hud_pointer(), panel);
+            // `ChestUI.Draw` (`ChestUI.cs:81-87`): the `FloatIntersect` panel
+            // rect has no `IgnoreMouseInterface` term and covers every
+            // `chest != -1` — world chests and the banks `-2..-5`.
+            if !self.crafting_open && self.open_container() != crate::bank::CHEST_CLOSED {
+                let pointer = self.hud_pointer();
+                return pointer.x >= 73.0
+                    && pointer.x <= 73.0 + 560.0 * 0.755
+                    && pointer.y >= 258.0
+                    && pointer.y <= 258.0 + 224.0 * 0.755;
             }
             return false;
         }
@@ -1564,9 +1569,10 @@ impl App {
     /// the grid. `None` when the pointer is over neither.
     fn chest_transfer_source(&self) -> Option<chest::Source> {
         // `GetAlternateClickAction`'s head guard (`ItemSlot.cs:631-634`): air or
-        // a favorited slot answers null for every context. The rows keep no
-        // favorites yet, so only the air half is theirs (`try_placing_from`
-        // refuses an empty source).
+        // a favorited slot answers null for every context. Contexts 1/2 are in
+        // `canFavoriteAt` (`ItemSlot.cs:359-360`), so the rows carry favorites
+        // keyed by `row_favorite_index(context, k)`. `try_placing_from` refuses
+        // an empty source.
         if let Some((ctx, k)) = self.coin_ammo_at_mouse() {
             // `:631-634`: a favorited slot answers null in every context, so a
             // favorited coin/ammo cell never lights the transfer cursor.

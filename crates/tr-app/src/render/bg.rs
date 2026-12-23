@@ -3332,7 +3332,7 @@ mod underground_bg_tests {
 
     #[test]
     fn wall_light_at_reads_the_walllight_table() {
-        // `Main.WallLightAt` (`Main.cs:55169-55181`): `wallLight[wall]` decides.
+        // `Main.WallLightAt` (`Main.cs:56669-56681`): `wallLight[wall]` decides.
         // Wall 21 transmits (`Main.cs:10579`), wall 1 does not; an empty cell
         // (wall 0) transmits too (`Main.cs:10578`, `wallLight[0] = true`).
         let mut w = world();
@@ -3349,7 +3349,7 @@ mod underground_bg_tests {
 
     #[test]
     fn wall_light_at_keeps_the_echo_coating_arm() {
-        // `Main.cs:55172-55179`: a NON-light wall still counts while it carries the
+        // `Main.cs:56672-56679`: a NON-light wall still counts while it carries the
         // Echo coating (`tile.invisibleWall()`) and the invisible walls are hidden.
         // The coating IS set in the original (`WorldGen.cs:966/970/976`,
         // `IO/WorldFile.cs:2672`) — the old "never set" shortcut dropped this arm.
@@ -3357,9 +3357,9 @@ mod underground_bg_tests {
         w.tile_mut(10, 10).unwrap().wall = 1; // wallLight[1] == false
         assert!(!wall_light_at(&w, 10, 10, false));
         w.set_invisible_wall(10, 10, true);
-        // Coated + hidden -> the backdrop still lights through it (`:55176`).
+        // Coated + hidden -> the backdrop still lights through it (`:56676`).
         assert!(wall_light_at(&w, 10, 10, false));
-        // Coated + SHOWING invisible walls -> the escape closes (`:55178`).
+        // Coated + SHOWING invisible walls -> the escape closes (`:56678`).
         assert!(!wall_light_at(&w, 10, 10, true));
         // A light wall stays lit regardless of the coating / the show flag.
         w.tile_mut(11, 10).unwrap().wall = 21;
@@ -3370,9 +3370,9 @@ mod underground_bg_tests {
 
     #[test]
     fn should_draw_background_tile_at_spreads_wall_light_under_parallax() {
-        // `Main.ShouldDrawBackgroundTileAt` (`Main.cs:55136-55162`): non-zero
-        // parallax counts the horizontal neighbours' wall light (`:55152`); zero
-        // parallax only the cell itself (`:55157`).
+        // `Main.ShouldDrawBackgroundTileAt` (`Main.cs:56636-56662`): non-zero
+        // parallax counts the horizontal neighbours' wall light (`:56652`); zero
+        // parallax only the cell itself (`:56657`).
         let mut w = world();
         // A light wall at x=11, the probe cell x=10 carries the NON-light
         // wall 1 (wall 0 transmits: `wallLight[0] = true`, `Main.cs:10578`).
@@ -3382,7 +3382,7 @@ mod underground_bg_tests {
         assert!(should_draw_background_tile_at(&w, 10, 10, 0.88, false));
         // Parallax off: only the cell's own (non-light) wall counts.
         assert!(!should_draw_background_tile_at(&w, 10, 10, 0.0, false));
-        // The left neighbour counts too (`:55152`'s `i - 1` arm).
+        // The left neighbour counts too (`:56652`'s `i - 1` arm).
         let mut w2 = world();
         w2.tile_mut(10, 10).unwrap().wall = 1;
         w2.tile_mut(9, 10).unwrap().wall = 21;

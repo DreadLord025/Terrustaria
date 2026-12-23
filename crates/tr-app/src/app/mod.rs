@@ -654,7 +654,7 @@ pub(crate) struct App {
     pub(crate) publish_list_keep_scroll: bool,
     /// `Main.IssueReporter` (`Main.cs:2169`, created `:10832`) — the
     /// general issue log the reports page reads (`OpenReportsMenu`,
-    /// `:52352-52363`). Empty in the port: the only non-Steam producer is
+    /// `Main.cs:53796-53807`). Empty in the port: the only non-Steam producer is
     /// the resource-pack music failure, which has no pipeline here.
     pub(crate) issue_reporter: ui::reports::GeneralIssueReporter,
     /// `Main.IssueReporterIndicator` (`Main.cs:1813`, created `:67043`) —
@@ -4370,6 +4370,7 @@ impl App {
             kind,
             prefix,
             count,
+            false,
             |i| favorite_slots.contains(&i),
         )
     }
@@ -5430,6 +5431,13 @@ impl App {
             tail,
             rename_index: None,
         })));
+        // `Main.MenuUI.SetState(state)` (`UICharacterCreation.cs:1686` and the
+        // other openers) runs `ResetState` (`UserInterface.cs:299`), arming
+        // the 200 ms state-change click lockout (`:178`) exactly like
+        // `enter_front` does for the other screens.
+        self.pointer
+            .reset_on_state_change([self.front_mouse_down, self.place_down]);
+        self.pointer_ms = self.anim_time as f64 * 1000.0;
     }
 
     /// The unified open-container index (`Player.chest`, `Player.cs:2876`):
@@ -9230,9 +9238,6 @@ fn apply_tr_toggles(world: &mut World, ops: &[crate::env::TrToggle]) {
                 edit::TileInteraction::DialRefused => {
                     log::info!("TR_TOGGLE {},{} -> dial refused", op.x, op.y)
                 }
-                edit::TileInteraction::BuffStation { kind } => {
-                    log::info!("TR_TOGGLE {},{} -> buff station ({kind})", op.x, op.y)
-                }
                 edit::TileInteraction::CandleToggled => {
                     log::info!("TR_TOGGLE {},{} -> candle toggled", op.x, op.y)
                 }
@@ -12270,7 +12275,7 @@ mod f092_audit3_tests {
                 label: ui::keyboard::enter_seed(),
                 initial: String::new(),
                 allow_empty: true,
-                max_length: usize::MAX,
+                max_length: i32::MAX as usize,
                 context: ui::keyboard::Context::Text,
             },
             back,
@@ -12789,7 +12794,7 @@ mod f212_audit3_tests {
                 label: ui::keyboard::enter_seed(),
                 initial: String::new(),
                 allow_empty: true,
-                max_length: usize::MAX,
+                max_length: i32::MAX as usize,
                 context: ui::keyboard::Context::Text,
             },
             back,

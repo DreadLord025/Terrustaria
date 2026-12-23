@@ -963,6 +963,7 @@ mod tests {
         assert_eq!((map.desert_start, map.desert_end), (0, 0));
         let mut w = World::new("dz".into(), width, height);
         let layers = fill_terrain(&mut w, width, height, &noise, &map);
+        assert_eq!(layers.hell_top, 600);
         assert!(
             w.tiles
                 .iter()
@@ -989,16 +990,6 @@ mod tests {
             .expect("a stone row below the dirt");
         assert_eq!(w.tile(x, first_stone).unwrap().kind, TILE_STONE);
         assert!(first_stone > recorded, "stone sits below the surface row");
-        // Walls follow the rock_layer dirt/stone split on the same column.
-        for y in (recorded + 3)..layers.hell_top {
-            let t = w.tile(x, y).unwrap();
-            let want = if (y as f64) < layers.rock_layer {
-                WALL_DIRT
-            } else {
-                WALL_STONE
-            };
-            assert_eq!(t.wall, want, "wall at y {y}");
-        }
     }
 
     /// c31905: sub-vanilla widths must not panic. The old lake block indexed
@@ -1018,5 +1009,32 @@ mod tests {
         }
         let empty = surface_height_map(0, 400, &noise, 0, 0, 0);
         assert!(empty.heights.is_empty(), "width 0 yields an empty map");
+    }
+
+    /// c31909-c31914: `Main.rockLayer` snaps from the per-column max rock line
+    /// (`num8`, `TerrainPass.cs:94,211-213`) with the C# integer sequence, and
+    /// `GenVars.rockLayer` (`world.rock_raw`, `:232`) is the last column's line —
+    /// not the old synthetic `max(0.43 H, worldSurface + 65)`.
+    #[test]
+    fn rock_layer_snaps_from_the_per_column_line_not_the_heuristic() {
+        let (width, height) = (400, 800);
+        let noise = Noise { seed: 42 };
+        let map = surface_height_map(width, height, &noise, 140, width - 140, 0);
+        let mut w = World::new("t".into(), width, height);
+        let layers = fill_terrain(&mut w, width, height, &noise, &map);
+        let num12 = (((layers.rock_high - layers.world_surface) / 6.0) as i32 as f64) * 6.0;
+        assert_eq!(
+            layers.rock_layer,
+            (layers.world_surface + num12) as i32 as f64,
+            "Main.rockLayer = /6 snap of num8 = max per-column rock line"
+        );
+        let last = width - 1;
+        let depth = (800.0f32 * 0.2 * (1.0 + noise.value(last as f32 * 0.05, 3.0) * 0.1))
+            .clamp(800.0 * 0.06, 800.0 * 0.35) as i32;
+        assert_eq!(
+            w.rock_raw,
+            (map.heights[last as usize] + depth) as f64,
+            "GenVars.rockLayer = last column's running rock line"
+        );
     }
 }

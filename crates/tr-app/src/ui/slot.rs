@@ -364,6 +364,41 @@ pub(crate) fn item_draw_hitbox_size(lookups: &assets::Lookups, kind: u16) -> Opt
     Some((w, h))
 }
 
+/// `Item.GetDrawHitbox(type, null)` (`Item.cs:41787-41824`) as the
+/// `(uv, w, h)` source rect: the same arms as [`item_draw_hitbox_size`], with
+/// the UV slice — food's `Frame(1, 3, 0, 1)` is row 1 of 3, 75's `Frame(1, 8)`
+/// and the 520-series' `Frame(1, 4)` are row 0, 5644 is its live
+/// `Frame(1, 9, 0, frameY, 0, -2)` (`Height -= 2`), everything else the whole
+/// sheet (`Frame()`, `:41822`).
+pub(crate) fn item_draw_hitbox_rect(
+    lookups: &assets::Lookups,
+    kind: u16,
+) -> Option<([f32; 4], f32, f32)> {
+    let (uv, w, h) = match lookups.item_icon(kind) {
+        Some(v) => v,
+        None => lookups.plain_tex(kind).map(|t| (t.uv, 16.0, 16.0))?,
+    };
+    let row = |frame: u32, rows: f32| {
+        let dv = (uv[3] - uv[1]) / rows;
+        let v0 = uv[1] + dv * frame as f32;
+        ([uv[0], v0, uv[2], v0 + dv], w, h / rows)
+    };
+    if crate::sortdata::IS_FOOD.get(kind) {
+        return Some(row(1, 3.0));
+    }
+    match kind {
+        75 => return Some(row(0, 8.0)),
+        520 | 521 | 547 | 548 | 549 | 575 | 3453 | 3454 | 3455 | 3580 | 3581 | 4068
+        | 4069 | 4070 => return Some(row(0, 4.0)),
+        _ => {}
+    }
+    if kind == 5644 {
+        let (uv_r, _, _) = row(scrying_orb_frame(), 9.0);
+        return Some((uv_r, w, (h / 9.0 - 2.0).max(1.0)));
+    }
+    Some((uv, w, h))
+}
+
 /// `Main.InitializeItemAnimations` (`Main.cs:3847-3893`, 1.4.6.2) reduced to
 /// the inventory-affecting arms (K1-11). `ticks` = `DrawAnimationVertical`'s
 /// `TicksPerFrame`, `frames` its `FrameCount`; `ping_pong`/`frozen` mirror the
@@ -859,7 +894,7 @@ fn color_bytes(c: [f32; 4]) -> [u8; 4] {
 ///     `item.color`, alpha 255).
 ///
 /// `[0, 0, 0, 0]` is `Color.Transparent` (skip; do not use `Option::is_some`).
-fn item_color(kind: u16, pc: super::PlayerColors) -> [u8; 4] {
+pub(super) fn item_color(kind: u16, pc: super::PlayerColors) -> [u8; 4] {
     match kind {
         22 => [160, 145, 130, 110],
         23 => [0, 80, 255, 100],

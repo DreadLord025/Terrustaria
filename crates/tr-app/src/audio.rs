@@ -2187,8 +2187,25 @@ impl Audio {
     /// it, and resample the PCM for the pitch (XNA octaves — the rate scales
     /// by `2^pitch`; 0 keeps the buffer untouched).
     fn prepare(&self, cue: &str, x: f32, y: f32, volume_scale: f32, pitch: f32) -> Option<Prepared> {
+        self.prepare_typed(cue, sound_type(cue), x, y, volume_scale, pitch)
+    }
+
+    /// [`Self::prepare`] with an explicit `LegacySoundPlayer` sound type: the
+    /// critter voices scale by their CASE id (`LegacySoundPlayer.cs:417-422`),
+    /// not by the asset row's `SFX_CUES` legacy id (AUDIT-4 c3898: case 29's
+    /// `Zombie_13` maps to legacy id 31 in the bank, but 29 is not on the
+    /// ambient-scaling list and scales `Main.soundVolume`).
+    fn prepare_typed(
+        &self,
+        cue: &str,
+        legacy_type: u32,
+        x: f32,
+        y: f32,
+        volume_scale: f32,
+        pitch: f32,
+    ) -> Option<Prepared> {
         let (channels, rate, samples) = self.cues.get(cue)?;
-        let playback = sound::play_sound(sound_type(cue), x, y, self.listener, volume_scale)?;
+        let playback = sound::play_sound(legacy_type, x, y, self.listener, volume_scale)?;
         let ratio = 2.0f32.powf(pitch.clamp(-1.0, 1.0));
         let samples = if (ratio - 1.0).abs() < f32::EPSILON {
             samples.clone()
@@ -2269,8 +2286,14 @@ impl Audio {
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let x = x.trunc();
         let y = y.trunc();
-        let Some(prepared) = self.prepare(voice.asset, x, y, voice.volume_mult, voice.pitch)
-        else {
+        let Some(prepared) = self.prepare_typed(
+            voice.asset,
+            voice.legacy_type,
+            x,
+            y,
+            voice.volume_mult,
+            voice.pitch,
+        ) else {
             return;
         };
         let Some(handle) = &self.handle else { return };
@@ -2451,14 +2474,20 @@ impl Audio {
     /// `count = 1` offset). The `Liquids*` rows ride the trackable style
     /// path — the `Style` getter picks the variation per play
     /// (`LegacySoundStyle.cs:20-30`, the engine's own static stream); the
-    /// shimmer arm rides case 19 with its playing guard and pitch roll. The
-    /// roll here is the engine's style stream — the C# draws it from
-    /// `Main.rand` mid-liquid-pass, and the port's liquid engine is pure
-    /// (ANALYSIS, S1-E-25).
-    pub fn play_liquid_change(&mut self, kind: tr_core::liquid::TileChangeType, x: i32, y: i32) {
+    /// shimmer arm rides case 19 with its playing guard and pitch roll drawn
+    /// from the caller's gameplay stream (`Main.rand`: the UpdateLiquid swap
+    /// for `Liquid.cs:1368`, the bare stream for the net hook) AFTER the
+    /// `LegacySoundPlayer` gate (AUDIT-4 c3901-c3904).
+    pub fn play_liquid_change(
+        &mut self,
+        kind: tr_core::liquid::TileChangeType,
+        x: i32,
+        y: i32,
+        rng: &mut tr_core::unified_random::UnifiedRandom,
+    ) {
         // The port's only caller is the count-1 merge arm
         // (`world_sim/liquids.rs:37`, `Liquid.cs:1368`).
-        self.play_liquid_change_count(kind, x, y, 1);
+        self.play_liquid_change_count(kind, x, y, 1, rng);
     }
 
     /// `WorldGen.PlayLiquidChangeSound(TileChangeType eventType, int x, int y,
@@ -2475,6 +2504,7 @@ impl Audio {
         x: i32,
         y: i32,
         count: i32,
+        rng: &mut tr_core::unified_random::UnifiedRandom,
     ) {
         let Some(cue) = crate::ambient_sound::liquid_change_cue(kind) else {
             return;
@@ -2497,6 +2527,13 @@ impl Audio {
             self.play_at(&asset, x, y, 1.0);
             return;
         }
+        // AUDIT-4 c3901/c3902/c3904 — the `LegacySoundPlayer` gate
+        // (`LegacySoundPlayer.cs:369-436`) runs BEFORE the case switch, and
+        // case 19's pitch draw (`:884`) reads `Main.rand` (the caller's
+        // UpdateLiquid / bare stream): an inaudible play consumes no draw.
+        if sound::play_sound(19, x, y, self.listener, 1.0).is_none() {
+            return;
+        }
         // Case 19 (`LegacySoundPlayer.cs:871-884`): the playing guard
         // returns silent before any draw; variant 4 cuts the volume ×0.75
         // and jitters `Next(-20, 1) * 0.01`.
@@ -2504,7 +2541,7 @@ impl Audio {
             return;
         }
         let (lo, hi) = cue.pitch_roll.unwrap_or((-20, 1));
-        let pitch = self.style_random.next_range(lo, hi) as f32 * 0.01;
+        let pitch = rng.next_range(lo, hi) as f32 * 0.01;
         // `:896-909` — the 4<->5 cross-guard: the variant-4 instance is only
         // PLAYED while its variant-5 sibling is null/stopped. The pitch draw
         // above already ran, matching the C#'s draw-before-guard order. The
@@ -2818,6 +2855,16 @@ impl Audio {
         // style façade passes `type.Volume * volumeScale`, the mount int
         // overload passes 0.2 directly).
         gain *= volume_scale;
+        // AUDIT-4 c3907 — the C# default case-2 arm stops the old slot
+        // instance (`LegacySoundPlayer.cs:590-593`) BEFORE `CreateInstance`
+        // (`:607`) and Play (`:1423`), so the stop must happen before emit
+        // starts the new voice.
+        let disposition = item_sink_disposition(style.sound_id, slot_idx);
+        if let Some(ItemSinkDisposition::StopOldAndStore(idx)) = disposition {
+            if let Some(old) = self.item_slots.remove(&idx) {
+                old.stop(); // `:590-593`
+            }
+        }
         let sink = self.emit(name, x, y, gain, pitch);
         // The case-2 instance pool (`:580-607`) and the case-42 trackable
         // slot (`:1387-1391`): the fresh instance is ALWAYS kept alive — the
@@ -2825,12 +2872,9 @@ impl Audio {
         // (rodio's Drop stops it, `sink.rs:356-364`), cutting case-42
         // trackables and the stack-allowed case-2 styles right after start
         // (AUDIT a01-017).
-        if let Some(disposition) = item_sink_disposition(style.sound_id, slot_idx) {
+        if let Some(disposition) = disposition {
             match disposition {
                 ItemSinkDisposition::StopOldAndStore(idx) => {
-                    if let Some(old) = self.item_slots.remove(&idx) {
-                        old.stop(); // `:590-593`
-                    }
                     if let Some(sink) = sink {
                         self.item_slots.insert(idx, sink); // `:607`
                     }
@@ -8601,6 +8645,54 @@ mod tests {
             audio.critter_audible(30, 0.0, 0.0),
             "types 30-35 bypass the ambientVolume-zero refusal"
         );
+    }
+
+    /// AUDIT-4 c3898 — the critter voice carries its CASE id as the gate /
+    /// volume-scaling type: case 29's `Zombie_13` asset row maps to legacy
+    /// id 31 in `SFX_CUES`, but the C# case-29 play scales `Main.soundVolume`
+    /// (`LegacySoundPlayer.cs:417-422`, type 29 is not ambient-scaled).
+    #[test]
+    fn c3898_critter_voice_carries_the_case_type_not_the_asset_row() {
+        let mut roll = |lo: i32, _hi: i32| lo;
+        let voice = crate::ambient_sound::critter_legacy_voice(
+            29,
+            13,
+            &mut roll,
+            &|_: usize| false,
+        )
+        .unwrap();
+        assert_eq!(voice.asset, "Zombie_13");
+        assert_eq!(sound_type(voice.asset), 31);
+        assert_eq!(voice.legacy_type, 29);
+        assert!(!crate::sound::does_sound_scale_with_ambient_volume(voice.legacy_type));
+    }
+
+    /// AUDIT-4 c3901/c3904 — the shimmer liquid-change (case 19) draws its
+    /// pitch from the caller's gameplay stream AFTER the audible gate: a
+    /// muted play consumes nothing, an audible play consumes ONE draw from
+    /// the passed stream (never `style_random`).
+    #[test]
+    fn c3901_shimmer_liquid_change_draws_pitch_after_the_gate_on_the_gameplay_stream() {
+        use tr_core::liquid::TileChangeType;
+        use tr_core::unified_random::UnifiedRandom;
+        let mut audio = Audio::new(None);
+        let style_before = audio.style_random.clone();
+        let mut rng = UnifiedRandom::new(7);
+        let peek = rng.peek();
+        audio.play_liquid_change(TileChangeType::ShimmerWater, 1, 1, &mut rng);
+        assert_ne!(rng.peek(), peek, "audible shimmer merge draws one pitch");
+        assert_eq!(
+            audio.style_random, style_before,
+            "the audio-only style stream is untouched"
+        );
+        // Muted: the gate refuses before the draw.
+        let mut l = audio.listener;
+        l.sound_volume = 0.0;
+        audio.set_listener(l);
+        let mut rng = UnifiedRandom::new(7);
+        let peek = rng.peek();
+        audio.play_liquid_change(TileChangeType::ShimmerLava, 1, 1, &mut rng);
+        assert_eq!(rng.peek(), peek, "muted shimmer merge is draw-free");
     }
 
     /// S1-E-21g — the int-overload peers draw exactly ONE case pitch on

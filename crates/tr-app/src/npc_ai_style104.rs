@@ -1,5 +1,5 @@
 //! The aiStyle-104 family — the DD2 Attacker Test (`NPC.AI()`'s
-//! `else if (this.aiStyle == 104)` arm, `NPC.cs:40724-40727`). W4-d33,
+//! `else if (this.aiStyle == 104)` arm, `NPC.cs:41171-41174`). W4-d33,
 //! research/25 row 104, CODE-ONLY MODE (no compiler invoked; the
 //! witness tests below are written, not run).
 //!

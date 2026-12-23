@@ -376,6 +376,12 @@ pub struct CritterVoice {
     pub volume_mult: f32,
     /// The per-case `Main.rand.Next(lo, hi) * 0.01f` pitch, in XNA octaves.
     pub pitch: f32,
+    /// The `LegacySoundPlayer` sound type the volume-scaling class reads
+    /// (`LegacySoundPlayer.cs:417-422`): the CASE id (14/26/29/30/31/32/33/
+    /// 44/46/65/67/68/69), NOT the asset row's `SFX_CUES` legacy id (case
+    /// 29's `Zombie_13` maps to 31 in the bank but 29 is not on the
+    /// ambient-scaling list and scales `Main.soundVolume`). AUDIT-4 c3898.
+    pub legacy_type: u32,
 }
 
 /// The legacy zombie-family cases behind the critter table's ids
@@ -398,6 +404,7 @@ pub fn critter_legacy_voice(
         asset: zombie_asset(slot),
         volume_mult,
         pitch: pitch as f32 * 0.01,
+        legacy_type: legacy_id,
     };
     match legacy_id {
         // `:1051-1062`: `Next(106, 109)` slot pick, no guard (the old
@@ -522,6 +529,7 @@ pub fn critter_legacy_voice(
                 asset: zombie_asset(slot),
                 volume_mult: 0.5,
                 pitch: 0.0,
+                legacy_type: legacy_id,
             })
         }
         // S1-E-21e — the fighter-moan cases (`AI_003_Fighters`,
@@ -540,6 +548,7 @@ pub fn critter_legacy_voice(
                 asset: zombie_asset(slot),
                 volume_mult: 0.4,
                 pitch: 0.0,
+                legacy_type: legacy_id,
             })
         }
         // Case 26 (`:969-978`): the mummy's `Next(3, 5)` slot pick, ×0.9,
@@ -608,6 +617,7 @@ pub fn critter_case29_voice(style: u32, pitch: i32) -> CritterVoice {
         asset: zombie_asset(slot),
         volume_mult: critter_case29_volume_mult(style as i32),
         pitch: pitch as f32 * 0.01,
+        legacy_type: 29,
     }
 }
 

@@ -9,7 +9,6 @@ use crate::app::App;
 use crate::inv::{ARMOR, MISC};
 use crate::item::ItemSlot;
 use crate::player::{Player, PlayerInput};
-use crate::projectile::proj_data;
 
 /// `Player.GetEffectiveArmor` (`Player.cs:5687-5707`) over the tick's live armor
 /// row: a non-air live slot is returned verbatim, an air one asks the
@@ -1295,7 +1294,8 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
     // S1-P-i27 — `Main.ReversedUpDownArmorSetBonuses` (`Main.cs:276`), copied
     // out before the player borrow (the rest-target command reads it).
     let reversed_armor_bonuses = app.settings.reversed_armor_bonuses;
-    let hook_type = crate::env::hook_type();
+    // c26615 — the QuickGrapple `TR_HOOK` pin is read inside the tick
+    // (`player::quick_grapple_tick`).
     // `TR_CART` pins the minecart mount (the granting item, QuickMount and the
     // TrackHook paths are M2-MOUNT-3) — mounted idempotently like the
     // `TR_HOOK` parse above, so a dismount re-mounts on the next tick.
@@ -2579,6 +2579,15 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 // and the pet/light-pet misc slots (`UpdatePet`/`UpdatePetLight`).
                 Some(&app.inventory),
                 Some(&app.equip.misc_equips),
+                // c26615/c26616 — the App-side QuickGrapple inputs for the
+                // in-tick `Player.cs:27670-27681` call site (tick-order slot).
+                Some(crate::player::QuickGrappleInputs {
+                    audio: &mut app.audio,
+                    mouse_world,
+                    owner: app.local_id as u8,
+                    pending_inventory_actions: !app.mouse_item.is_air()
+                        || app.fake_cursor.item_type() != 0,
+                }),
             );
             // `Player.cs:21278-21392` — drain the `DashMovement` Solar (dash 3)
             // and mount (dash 6) NPC hits queued on the tick: `StrikeNPC` via
@@ -2853,9 +2862,9 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 // sink runs those seam draws right after each landed strike,
                 // inside the scan (`NPC.cs:82480`, `:82543-82546`).
                 let audio = &mut app.audio;
-                let mut drain = |npcs: &mut [crate::npc::Npc],
-                                 idx: usize,
-                                 rng: &mut tr_core::UnifiedRandom| {
+                let mut drain = move |npcs: &mut [crate::npc::Npc],
+                                       idx: usize,
+                                       rng: &mut tr_core::UnifiedRandom| {
                     // `StrikeNPC_Inner`'s `HitEffect` tail (`NPC.cs:82474-82480`)
                     // runs BEFORE the hit sound: the Destroyer body's probe
                     // gate rides the strike's stream (the melee/proj
@@ -3060,107 +3069,18 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     );
                 }
             }
-            // W4-d79 — the minecart cues are `SoundID.ItemNN` STYLE plays
-            // (`DelegateMethods.cs:249-257` LandingSound Item53 / BumperSound
-            // Item56, `Player.cs:19983`/`:20041` the rolling Item55): the
-            // `SoundEngine.cs:93-99` façade consumes the GetRandomPitch
-            // NextFloat on the audio-only stream, then case 2's per-cue pitch
-            // draw + the 53/55 playing guards + the instance pool
-            // (`LegacySoundPlayer.cs:552-563`/`:612-616`) ride the
-            // `UpdatePlayers` stream — `Player.HorizontalMovement` runs in
-            // `Player.Update` under the `Main.cs:18034` swap. The bare
-            // `play_at` stand-in drew nothing and stacked voices (D1/D4).
-            for cue in p.take_cart_sounds() {
-                // W4-c14 - the cart/movement cues are `SoundID.ItemN` style
-                // plays (`Player.cs:19983`/`:20041` Item55, the landing
-                // Item53 `DelegateMethods.cs:249`, the bumper Item56
-                // `:254`): the facade (`SoundEngine.cs:93-99`) - the
-                // GetRandomPitch NextFloat on the audio-only stream, then
-                // case 2's volume/pitch draws on the `UpdatePlayers`
-                // stream after the gate (53/55's ×0.75 arms + the signed
-                // Next(-20,-11)*0.02 windows, `LegacySoundPlayer.cs:552-
-                // 563`/`:612-616`). The 53/55 playing guards stay the
-                // standing D4 deviation (wave A). The positions are already
-                // the C#'s truncated ints.
-                let style = cue
-                    .cue
-                    .strip_prefix("Item_")
-                    .and_then(|s| s.parse::<i32>().ok());
-                if let Some(style) = style {
-                    app.audio.play_npc_item_cue(
-                        style,
-                        cue.x,
-                        cue.y,
-                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    );
-                } else if matches!(cue.cue, "MeowcartLanding" | "MeowcartBumper") {
-                    // W4-c14 - the Meowmere cart's case-37 plays
-                    // (`Mount.cs:666` style 5 / `:671` style 3): the slot
-                    // pick + the Style*0.05 volume + the wide pitch window.
-                    let style = if cue.cue == "MeowcartLanding" { 5 } else { 3 };
-                    app.audio.play_meowcart_sound(
-                        style,
-                        cue.x,
-                        cue.y,
-                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    );
-                } else {
-                    app.audio.play_at(cue.cue, cue.x, cue.y, 1.0);
-                }
-            }
-            // W4-c14 - the fart carts' `SpawnFartCloud` (`DelegateMethods.cs:
-            // 259-307`, called from :312/:319/:326 AFTER the cue plays): the
-            // in-tick request is replayed here so the gore/dust rolls ride the
-            // `UpdatePlayers` stream in the same order as the delegate.
-            for cloud in p.take_fart_clouds() {
-                crate::minecart::spawn_fart_cloud(
-                    &mut app.gore,
-                    &mut app.dust,
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    &spawn_ctx,
-                    &app.world,
-                    cloud.position,
-                    cloud.width,
-                    cloud.height,
-                    cloud.velocity,
-                    cloud.mount_kind,
-                    &mut p.fart_kart_cloud_delay,
-                    cloud.use_delay,
-                );
-            }
-            // M2-MOUNT-4 — the Santank ability cues (`Mount.cs:3313` Item89
-            // gift / `:3327` Item11 missile, volumeScale 0.2): the int
-            // overload (`SoundEngine.cs:102`) — NO GetRandomPitch draw, the
-            // ONE case-2 `Next(-6, 7)` pitch roll rides the `UpdatePlayers`
-            // stream after the attenuation gate (the fire runs inside
-            // `Player.Update`, `Main.cs:18034`). The C# plays inline at the
-            // spawn; the port drains at the pass tail (the cart-cue batch
-            // convention, ANALYSIS). The facade truncates the positions.
-            for (style, x, y) in p.take_ability_sounds() {
-                app.audio.play_mount_ability_sound(
-                    style,
-                    x,
-                    y,
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                );
-            }
-            // `Player.StickyMovement`'s handoffs: the cobweb the drag broke
-            // (`Player.cs:23118` `WorldGen.KillTile`) and the type-153 web puffs
-            // (`:23079-23170` `Dust.NewDust` + the `Next(0,6)`/`velocity *= 0.1`/
-            // `noGravity` post-arms). The tick queues the position; the pool's
-            // own rolls ride the same `UpdatePlayers` stream, so the draw order
-            // is the source's (S1-A-10).
-            if let Some((wx, wy)) = p.take_sticky_kill() {
-                // W4-g83: the cobweb kill's framing dispatch rides the
-                // UpdatePlayers stream (the active genRand of the tick).
-                tr_core::edit::kill_tile(
-                    &mut app.world,
-                    wx,
-                    wy,
-                    false,
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                );
-            }
+            // c26652 — the minecart cues (`take_cart_sounds`, rolling Item55 /
+            // landing Item53 / bumper Item56 / Meowcart) and the fart carts'
+            // `SpawnFartCloud` (`take_fart_clouds`) now drain at their
+            // movement-block slot below: after the regen/full-mana lanes and
+            // ahead of the step-sound drain (`HorizontalMovement` `:26873`,
+            // `:19983` Item55 < `:20103` step sound).
+            // c26652 — the Santank ability cues now drain at the
+            // `Mount.UpdateEffects` slot (`Player.cs:25837-25840`, before the
+            // Solar burst below).
+            // c26653 — `Player.StickyMovement`'s cobweb kill (`:23118`) and the
+            // type-153 puffs now drain at their C# slot (`:27848`, after the
+            // touch pass / `drain_hurt_tail!` and before `take_drown_sound()`).
             // `Player.CheckIceBreak` / `CheckCrackedBrickBreak`
             // (`Player.cs:28231-28238`) `WorldGen.KillTile` cells — same
             // `UpdatePlayers` stream / `pending_sticky_kill` convention.
@@ -3172,9 +3092,6 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     false,
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 );
-            }
-            for puff in p.take_sticky_dust() {
-                crate::player_dust::drain_sticky_dust(app, puff);
             }
             // The sandstorm dust lane is `player_dust::dj_sandstorm`
             // (`double_jump_visuals` -> `pending_double_jump_dust`, drained
@@ -3189,28 +3106,6 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // `pending_sticky_dust` convention). The `NewDust` alpha is 100,
             // scale 1 (the post-arm overrides it to 1.7).
 
-            // W4-e4 — the Flame Waker Boots' / Hellfire Treads' walking
-            // flames (`Player.DoBootsEffect_PlaceFlamesOnTile`,
-            // `Player.cs:14168-14186`): the equip pass queued the gated tile
-            // positions; the FlameWaders orchestra emitter rolls here on the
-            // SAME `UpdatePlayers` stream (the `pending_sticky_dust`
-            // convention — the player tick cannot borrow the App's dust
-            // pool). Movement zero, invoker = the local player.
-            for (fx, fy) in p.take_flame_waders() {
-                let settings = crate::orchestrator_dust::OrchestraSettings {
-                    position: Vec2::new(fx, fy),
-                    movement: Vec2::ZERO,
-                    info: 0,
-                    invoker: app.local_id as u8,
-                };
-                crate::orchestrator_dust::flame_waders(
-                    &settings,
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    &mut app.dust,
-                    &spawn_ctx,
-                    &app.world,
-                );
-            }
             // W4-e1 — the Player.cs dust sites' SECOND batch (the ledger
             // docs/research/64-dust-sites-player-2.md, the 3-way reconcile
             // docs/research/141-player-dust-reconcile.md). Each snapshot was
@@ -3322,31 +3217,14 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     &b,
                 );
             }
-            for b in p.take_glass_slipper_dust() {
-                crate::player_dust2::glass_slipper_sparkles(
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    &mut app.dust,
-                    &spawn_ctx,
-                    &app.world,
-                    &b,
-                );
-            }
-            if let Some(b) = p.take_solar_burst_dust() {
-                crate::player_dust2::solar_shield_burst(
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    &mut app.dust,
-                    &spawn_ctx,
-                    &app.world,
-                    &b,
-                );
-            }
             // c26660 — `Player.DoEyebrellaRainEffect` runs inside `UpdateEquips`
-            // (`Player.cs:13171`, after the glass-slipper dust, BEFORE the
-            // Solar burst `:16488` and `UpdateLifeRegen` `:26161`): the queued
-            // drip spawns here through `Rain.NewRainForced` (`Rain.cs:138-167`)
-            // with the live `windSpeedCurrent * 3, 9` velocity; the scale +
-            // frame draws ride the `UpdatePlayers` stream (`Main.rand` inside
-            // `Player.Update`), not Rain's private stream.
+            // (`Player.cs:13171`, BEFORE `ApplyEquipFunctional`'s glass-slipper
+            // dust `:14481`, the Solar burst `:16488` and `UpdateLifeRegen`
+            // `:26161`): the queued drip spawns here through `Rain.NewRainForced`
+            // (`Rain.cs:138-167`) with the live `windSpeedCurrent * 3, 9`
+            // velocity; the scale + frame draws ride the `UpdatePlayers`
+            // stream (`Main.rand` inside `Player.Update`), not Rain's private
+            // stream.
             if let Some(pos) = p.take_eyebrella_rain() {
                 let drip_inputs = crate::rain::RainInputs {
                     camera: app.camera,
@@ -3372,6 +3250,63 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     pos,
                     vel,
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                );
+            }
+            // c26655 — the Flame Waker Boots' / Hellfire Treads' walking
+            // flames (`Player.DoBootsEffect_PlaceFlamesOnTile`, `Player.cs:
+            // 14168-14186`, spawned inside `UpdateEquips` `:25814` — after the
+            // hair-dye/mana-heat/teleport/eye emitters and beside the
+            // UpdateEquips lanes): the equip pass queued the gated tile
+            // positions; the FlameWaders orchestra emitter rolls here on the
+            // SAME `UpdatePlayers` stream (movement zero, invoker = the local
+            // player).
+            for (fx, fy) in p.take_flame_waders() {
+                let settings = crate::orchestrator_dust::OrchestraSettings {
+                    position: Vec2::new(fx, fy),
+                    movement: Vec2::ZERO,
+                    info: 0,
+                    invoker: app.local_id as u8,
+                };
+                crate::orchestrator_dust::flame_waders(
+                    &settings,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    &mut app.dust,
+                    &spawn_ctx,
+                    &app.world,
+                );
+            }
+            for b in p.take_glass_slipper_dust() {
+                crate::player_dust2::glass_slipper_sparkles(
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    &mut app.dust,
+                    &spawn_ctx,
+                    &app.world,
+                    &b,
+                );
+            }
+            // c26652 — the Santank ability cues (`Mount.cs:3313` Item89 gift /
+            // `:3327` Item11 missile, volumeScale 0.2) play inside
+            // `Mount.UpdateEffects` (`Player.cs:25837-25840`) — after the
+            // UpdateEquips lanes and before UpdateArmorSets' Solar burst
+            // (`:25866`). The int overload (`SoundEngine.cs:102`) — NO
+            // GetRandomPitch draw, the ONE case-2 `Next(-6, 7)` pitch roll
+            // rides the `UpdatePlayers` stream after the attenuation gate. The
+            // facade truncates the positions.
+            for (style, x, y) in p.take_ability_sounds() {
+                app.audio.play_mount_ability_sound(
+                    style,
+                    x,
+                    y,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                );
+            }
+            if let Some(b) = p.take_solar_burst_dust() {
+                crate::player_dust2::solar_shield_burst(
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    &mut app.dust,
+                    &spawn_ctx,
+                    &app.world,
+                    &b,
                 );
             }
             // W4-f3 — the Vortex-stealth transition ring (`Player.cs:26054-
@@ -3407,34 +3342,6 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // (c0648 B6): its producer `queue_mount_effect_dust_w4_e4` was
             // dead, so the live path is the W4-f6 `take_mount_dust` drain
             // below. Nothing queues `MountState::take_mount_dust` any more.
-            // `Player.DoEyebrellaRainEffect` (`Player.cs:14397-14424`): the
-            // queued drip spawns through `Rain.NewRainForced` (`Rain.cs:138-175`)
-            // with the live `windSpeedCurrent * 3, 9` velocity — the scale +
-            // frame draws ride Rain's own stream (the `update_drops`
-            // convention). The gfx/water-style inputs gather like `update_rain`
-            // (g67 `356a1ac0` fold, research/134 R6 — the d130 `RainInputs` seam).
-            if let Some(pos) = p.take_eyebrella_rain() {
-                let drip_inputs = crate::rain::RainInputs {
-                    camera: app.camera,
-                    screen: Vec2::new(scr_w as f32, scr_h as f32),
-                    zoom: app.zoom,
-                    day_rate: 1,
-                    wind_speed_current: app.wind.speed_current,
-                    player_velocity: Vec2::ZERO,
-                    shimmer_alpha: 0.0,
-                    atmo: 1.0,
-                    snow_tile_count: 0,
-                    skyblock_low_tiles: app.world.skyblock_low_tiles,
-                    zone_rain: true,
-                    water_style: app.water_style() as u32,
-                    any_danger: false,
-                    gfx_quality: app.gfx_quality.quality,
-                    remix_world: false,
-                    game_menu: false,
-                };
-                let vel = Vec2::new(app.wind.speed_current * 3.0, 9.0);
-                app.rain.new_rain_forced(&drip_inputs, pos, vel);
-            }
             // `Player.HealEffect` (`Player.cs:4511-4518`): every `heal()`
             // caller queues its RAW amount; the C# spawns the green HealLife
             // text at the heal moment. The heart pickup drains its own copy
@@ -3442,15 +3349,19 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // lane every other caller needs — without it the aiStyle-42 heal
             // orb (`projectile.rs::ai_heal_orb` → `p.heal`) never printed its
             // text (a08-p14-5).
-            if let Some(amount) = p.take_heal_effect() {
+            // c26661-63: HealEffect fires on EVERY Heal call — drain the whole
+            // FIFO queue in call order (never drop an earlier heal).
+            while let Some(amount) = p.take_heal_effect() {
                 let text = amount.to_string();
                 let size = match app.lookups.combat_text_font.as_ref() {
                     Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
                     None => [text.chars().count() as f32 * 8.0, 10.0],
                 };
+                // c26664/c26665 — `Player.cs:4513` builds an INT `Rectangle`
+                // from `(int)position.X/Y`: truncate before the Rect.
                 let location = crate::combat_text::Rect {
-                    x: p.x,
-                    y: p.y,
+                    x: (p.x as i32) as f32,
+                    y: (p.y as i32) as f32,
                     width: p.width,
                     height: p.height,
                 };
@@ -3548,6 +3459,61 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                         d.velocity *= 0.5;
                     }
                 }
+            }
+            // c26652 — the minecart cues (`SoundID.ItemNN` STYLE plays: the
+            // rolling Item55 at `Player.cs:19983`/`:20041` inside
+            // `HorizontalMovement` `:26873`, the landing Item53 / bumper Item56
+            // at `DelegateMethods.cs:249-257`, the Meowmere cart's case-37 at
+            // `Mount.cs:666`/`:671`) and the fart carts' `SpawnFartCloud`
+            // (`DelegateMethods.cs:259-307`, called from :312/:319/:326 AFTER
+            // the cue plays) belong to the movement block: they drain here
+            // AFTER the regen/full-mana lanes and AHEAD of the step-sound
+            // drain (`HorizontalMovement` order: Item55 :19983 < step sound
+            // :20103 < fast-run :20336 < MowTheLawn :20309). The facade
+            // (`SoundEngine.cs:93-99`) consumes the GetRandomPitch NextFloat on
+            // the audio-only stream, then case 2's pitch draw rides the
+            // `UpdatePlayers` stream after the gate (`LegacySoundPlayer.cs:
+            // 552-563`/`:612-616`). The 53/55 playing guards stay the standing
+            // D4 deviation; the positions are already the C#'s truncated ints.
+            for cue in p.take_cart_sounds() {
+                let style = cue
+                    .cue
+                    .strip_prefix("Item_")
+                    .and_then(|s| s.parse::<i32>().ok());
+                if let Some(style) = style {
+                    app.audio.play_npc_item_cue(
+                        style,
+                        cue.x,
+                        cue.y,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    );
+                } else if matches!(cue.cue, "MeowcartLanding" | "MeowcartBumper") {
+                    let style = if cue.cue == "MeowcartLanding" { 5 } else { 3 };
+                    app.audio.play_meowcart_sound(
+                        style,
+                        cue.x,
+                        cue.y,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    );
+                } else {
+                    app.audio.play_at(cue.cue, cue.x, cue.y, 1.0);
+                }
+            }
+            for cloud in p.take_fart_clouds() {
+                crate::minecart::spawn_fart_cloud(
+                    &mut app.gore,
+                    &mut app.dust,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    &spawn_ctx,
+                    &app.world,
+                    cloud.position,
+                    cloud.width,
+                    cloud.height,
+                    cloud.velocity,
+                    cloud.mount_kind,
+                    &mut p.fart_kart_cloud_delay,
+                    cloud.use_delay,
+                );
             }
             // `Player.SpawnFastRunParticles` (`Player.cs:20336`): the
             // fast-run footstep at the player's top-left position — the
@@ -3841,6 +3807,25 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // early slot before Yoraiz0rEye (`:25670`), and the touch pass
             // above queued its own reactions after it.
             drain_hurt_tail!(app, p, spawn_ctx, npc_buff_drain);
+            // c26653 — `Player.StickyMovement()` (`Player.cs:27848`) runs AFTER
+            // `ApplyTouchDamage` (`:27807`, the touch pass + `drain_hurt_tail!`
+            // above) and BEFORE `CheckDrowning` (`:27849`): the cobweb kill
+            // (`:23118` `WorldGen.KillTile`, W4-g83 framing dispatch on the
+            // `UpdatePlayers` stream) and the type-153 web puffs
+            // (`:23205-23238` `Dust.NewDust` + the `Next(0,6)`/`velocity *= 0.1`/
+            // `noGravity` post-arms, `drain_sticky_dust`).
+            if let Some((wx, wy)) = p.take_sticky_kill() {
+                tr_core::edit::kill_tile(
+                    &mut app.world,
+                    wx,
+                    wy,
+                    false,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                );
+            }
+            for puff in p.take_sticky_dust() {
+                crate::player_dust::drain_sticky_dust(app, puff);
+            }
             // S1-E-21f — the drowning gasp (`Player.cs:23428`, via
             // `CheckDrowning` `:27849`): case 23 is Volume/Pan only — no draws,
             // no stream.
@@ -4944,6 +4929,7 @@ mod tests {
             Some(&mut pool),
             None,
             None,
+            None,
         );
         assert!(p.rabid, "the accessory arm ran in-tick");
         assert!(
@@ -4985,6 +4971,7 @@ mod tests {
             None,
             true,
             Some(&mut pool),
+            None,
             None,
             None,
         );

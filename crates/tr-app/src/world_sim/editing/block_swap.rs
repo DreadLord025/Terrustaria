@@ -1,19 +1,19 @@
 //! The block-swap accessibility feature — `Player.PlaceThing_TryReplacingTiles`
-//! (`Player.cs:39841-39913`) + `PlaceThing_ValidTileForReplacement`
-//! (`:39915-40044`) + the two validity sub-checks (`:40046-40093`), wired at
-//! the `PlaceThing_Tiles` head (`:39728-39731`, the `TileReplacementEnabled`
-//! gate = `builderAccStatus[10] == 0`, `:3373`). The world write is
+//! (`Player.cs:40235-40309`) + `PlaceThing_ValidTileForReplacement`
+//! (`:40311-40440`) + the two validity sub-checks (`:40442-40490`), wired at
+//! the `PlaceThing_Tiles` head (`:40122-40125`, the `TileReplacementEnabled`
+//! gate = `builderAccStatus[10] == 0`, `:3360`). The world write is
 //! `tr_core::edit::replace_tile_write` (`WorldGen.ReplaceTile`,
-//! `WorldGen.cs:62558-62684`); the kill-effects (dust/sound/drops/fossil
-//! shatter) run here in the C# order (`:62570-62578`).
+//! `WorldGen.cs:63167-63189`); the kill-effects (dust/sound/drops/fossil
+//! shatter) run here in the C# order (`:63179-63187`).
 //!
-//! The `hitReplace` damage book (`Player.cs:1660`) is a SECOND `HitTile`
-//! (`App::hit_replace`); `ClearMiningCacheAt` clears both (`:53846-53850`).
+//! The `hitReplace` damage book (`Player.cs:1644`) is a SECOND `HitTile`
+//! (`App::hit_replace`); `ClearMiningCacheAt` clears both (`:54514-54518`).
 //!
 //! Deliberate deviation (the `break_tile` convention, research D3): the
-//! `KillTile_MakeTileDust` dust (`:39875-39879` fail tick, `:62570-62574`
+//! `KillTile_MakeTileDust` dust (`:40269-40273` fail tick, `:63179-63183`
 //! success) is SKIPPED — the port has no per-tick tile-dust path (the
-//! ~2500-line dust-type table, `WorldGen.cs:66687-69169`, is unported).
+//! ~2500-line dust-type table, `WorldGen.cs:67325-69926`, is unported).
 //! The sounds + drops + the write + every gate ARE ported.
 
 use tr_core::tiledata as td;
@@ -34,21 +34,21 @@ pub(super) enum SwapOutcome {
     /// `canUse` unchanged — the normal placement route proceeds.
     Proceed,
     /// `canUse = false` with no timer change (the no-pickaxe / zero-damage
-    /// refusals, `:39853`/:39865): the tick is consumed, nothing re-arms.
+    /// refusals, `:40247`/:40259): the tick is consumed, nothing re-arms.
     Blocked,
-    /// The fail tick (`:39886-39887`) or the success (`:39907-39908`):
+    /// The fail tick (`:40280-40281`) or the success (`:40303-40304`):
     /// `(swing_secs, item_time_secs)` — the caller applies them AFTER the
     /// use-start (the C# start runs before `PlaceThing`).
     Timed(f32, f32),
 }
 
-/// `ItemID.Sets.SortingPriorityRopes` (`ItemID.cs:1345`): the five rope
-/// items — they never replace (`Player.cs:39928-39931`).
+/// `ItemID.Sets.SortingPriorityRopes` (`ID/ItemID.cs:1156`): the five rope
+/// items — they never replace (`Player.cs:40324-40327`).
 fn is_rope_item(kind: u16) -> bool {
     matches!(kind, 965 | 85 | 2996 | 3077 | 3078)
 }
 
-/// `Player.GetBestPickaxe` (`Player.cs:40095-40106`): the highest-pick
+/// `Player.GetBestPickaxe` (`Player.cs:40492-40503`): the highest-pick
 /// item in the 50-slot grid (the first wins ties — the C#'s strict `>`).
 fn best_pickaxe(app: &App) -> Option<(u16, i32)> {
     let mut best: Option<(u16, i32)> = None;
@@ -68,7 +68,7 @@ fn best_pickaxe(app: &App) -> Option<(u16, i32)> {
 }
 
 /// `Player.PlaceThing_CheckPlatformSolidityForBlockSwap`
-/// (`Player.cs:40046-40057`): a platform/planter-box target refuses a
+/// (`Player.cs:40442-40453`): a platform/planter-box target refuses a
 /// non-platform replacement while the player's hitbox overlaps the cell.
 fn platform_solidity_ok(app: &App, target: u16, current: u16, x: i32, y: i32) -> bool {
     if (td::SET_PLATFORMS.has(current) || current == 380)
@@ -97,7 +97,7 @@ fn platform_solidity_ok(app: &App, target: u16, current: u16, x: i32, y: i32) ->
 }
 
 /// `Player.PlaceThing_CheckSpecificValidtyCaseForBlockSwap`
-/// (`Player.cs:40059-40093`): the falling-block support rule (a 110+ pick
+/// (`Player.cs:40455-40490`): the falling-block support rule (a 110+ pick
 /// or a non-falling cell above lifts it) + the wet spike refusal.
 fn specific_validity_ok(app: &App, target: u16, current: u16, x: i32, y: i32) -> bool {
     let falling_target = td::SET_FALLING.has(target);
@@ -108,7 +108,7 @@ fn specific_validity_ok(app: &App, target: u16, current: u16, x: i32, y: i32) ->
         }
     }
     if falling_refuse && y > 0 {
-        // `:40071-40083` — the above cell lifts the refusal when it is
+        // `:40467-40480` — the above cell lifts the refusal when it is
         // inactive or non-falling (a null above keeps it).
         if let Some(above) = app.world.tile(x, y - 1) {
             if !above.active() || !td::SET_FALLING.has(above.kind) {
@@ -119,7 +119,7 @@ fn specific_validity_ok(app: &App, target: u16, current: u16, x: i32, y: i32) ->
     if falling_refuse {
         return false;
     }
-    // `:40088-40091` — the wet spikes 546/557 refuse.
+    // `:40485-40488` — the wet spikes 546/557 refuse.
     let liquid = app.world.tile(x, y).map_or(0, |t| t.liquid);
     if matches!(current, 546 | 557) && liquid > 0 {
         return false;
@@ -127,10 +127,10 @@ fn specific_validity_ok(app: &App, target: u16, current: u16, x: i32, y: i32) ->
     true
 }
 
-/// `Player.PlaceThing_ValidTileForReplacement` (`Player.cs:39915-40044`).
+/// `Player.PlaceThing_ValidTileForReplacement` (`Player.cs:40311-40440`).
 /// `target`/`style` are the biome-converted held-item values (the caller
-/// resolves them, `:39917-39926`).
-fn valid_tile_for_replacement(app: &App, target: u16, style: i32, x: i32, y: i32) -> bool {
+/// resolves them, `:40313-40322`).
+fn valid_tile_for_replacement(app: &mut App, target: u16, style: i32, x: i32, y: i32) -> bool {
     let held_kind = app.inventory[app.selected].kind;
     if is_rope_item(held_kind) {
         return false;
@@ -156,7 +156,7 @@ fn valid_tile_for_replacement(app: &App, target: u16, style: i32, x: i32, y: i32
     if tr_core::tileobject::tile_cut(tile.kind) {
         return false;
     }
-    // `:39956-39993` — the same-kind style swaps: platforms compare
+    // `:40352-40405` — the same-kind style swaps: platforms compare
     // frameY/18, torches frameY/22 (the wet-torch gate first), campfires
     // frameX/54 (the wet gate reads the target's WaterPlacement).
     if td::SET_PLATFORMS.has(tile.kind) && tile.kind == target {
@@ -183,7 +183,7 @@ fn valid_tile_for_replacement(app: &App, target: u16, style: i32, x: i32, y: i32
             return i32::from(tile.frame_x) / 54 != style;
         }
     }
-    // `:39994-40009` — the chest/dresser pairs: a different style always
+    // `:40390-40405` — the chest/dresser pairs: a different style always
     // replaces, the same style only when the kinds differ.
     if td::SET_BASIC_CHEST.has(tile.kind) && td::SET_BASIC_CHEST.has(target) {
         if i32::from(tile.frame_x) / 36 == style {
@@ -197,7 +197,7 @@ fn valid_tile_for_replacement(app: &App, target: u16, style: i32, x: i32, y: i32
         }
         return true;
     }
-    // `:40010-40022` — the rope exception, then the frame-important gate.
+    // `:40406-40422` — the rope exception, then the frame-important gate.
     let mut rope_exception = false;
     if td::TILE_ROPE.has(tile.kind) {
         rope_exception = target == 314 || target == 380 || td::SET_PLATFORMS.has(target);
@@ -214,7 +214,7 @@ fn valid_tile_for_replacement(app: &App, target: u16, style: i32, x: i32, y: i32
     if tile.kind == target {
         return false;
     }
-    // `:40027-40030` — the getGoodWorld trap dart 230 refuses.
+    // `:40423-40426` — the getGoodWorld trap dart 230 refuses.
     if tile.kind == 230
         && app
             .world
@@ -223,11 +223,9 @@ fn valid_tile_for_replacement(app: &App, target: u16, style: i32, x: i32, y: i32
     {
         return false;
     }
-    // `:40031-40038` — the drop-equals-held refusal (the swap would mint
-    // the item it consumes). The port's drop table is the `cell_drops`
-    // slice + the large-object arms; the RNG-rolling kinds (herbs/trees)
-    // never equal a block item, so the deterministic probe is faithful
-    // for every reachable swap pair.
+    // `:40427-40434` — the drop-equals-held refusal (the swap would mint
+    // the item it consumes): `KillTile_GetItemDrops` runs on the live
+    // `UpdatePlayers` stream and its `dropItem` is compared to the held item.
     if !td::SET_IGNORES_TILE_REPLACEMENT_DROP_CHECK_WHEN_BEING_PLACED.has(target) {
         if let Some(drop) = replacement_drop_item(app, x, y, &tile) {
             if drop == held_kind {
@@ -239,7 +237,7 @@ fn valid_tile_for_replacement(app: &App, target: u16, style: i32, x: i32, y: i32
 }
 
 /// `TileObjectData.GetTileData(type, style).WaterPlacement == Allowed`
-/// (`Player.cs:39968-39972`/:39983-39987): a null def passes (the C#'s
+/// (`Player.cs:40364-40368/:40379-40383`): a null def passes (the C#'s
 /// `tileData != null &&` guard).
 fn water_placement_allowed(target: u16, style: i32) -> bool {
     if style < 0 {
@@ -254,36 +252,164 @@ fn water_placement_allowed(target: u16, style: i32) -> bool {
     data.water_placement == tr_core::tileobject::LiquidPlacement::Allowed
 }
 
-/// The deterministic `KillTile_GetItemDrops` probe for the drop-equals-held
-/// refusal (`Player.cs:40033`): the call passes NO `includeLargeObjectDrops`
-/// (the default false, `WorldGen.cs:63964`) — the chest/dresser/campfire
-/// kinds (21/467/88/215) sit in the no-drop case list
-/// (`:65757`/:65775/:65821/:65944 → `break`, dropItem 0), so they never
-/// refuse here. Only the port's `cell_drops` slice feeds the probe. The
-/// RNG-rolling arms (herbs 83/84, the tree kinds) are suppressed — their
-/// drops are never a placeable block item, so they cannot equal the held
-/// block. `Main.rand` is a fresh throwaway stream here: the probe's rolls
-/// never feed the real drop (the C# `KillTile_GetItemDrops` call at
-/// `:40033` DOES roll on the real stream — a recorded deviation: the
-/// probe's herb/tree rolls are skipped, so the stream stays untouched;
-/// the reachable swap pairs never roll).
-fn replacement_drop_item(app: &App, x: i32, y: i32, tile: &tr_core::tile::Tile) -> Option<u16> {
+/// The `KillTile_GetItemDrops` probe for the drop-equals-held refusal
+/// (`Player.cs:40429-40433`: `WorldGen.KillTile_GetItemDrops(tileTargetX,
+/// tileTargetY, tile, out dropItem, …)`; `if (dropItem == HeldItem.type) return
+/// false;`). The call passes NO `includeLargeObjectDrops` (the default false,
+/// `WorldGen.cs:64593`) — the chest/dresser/campfire kinds (21/467/88/215) sit
+/// in the no-drop case list, so they never refuse here.
+///
+/// The probe runs the full drop computation on the LIVE `UpdatePlayers`
+/// stream (the C# `Main.rand`): the per-cell `cell_drops` slice (herb/seed/
+/// plant rolls included), the tree arms the break path resolves from its kill
+/// records (trunk 5/596/616/634 `KillTile_GetTreeDrops`, palm 323, gem trees
+/// 583-589, mushroom 71/72, cactus 80), the `case 571` `genRand.Next(1, 3)`
+/// roll (`WorldGen.cs:65019-65022`) and the `case 428` `PressurePlateHelper.
+/// DestroyPlate(new Point(x, y))` side effect (`WorldGen.cs:65943-65960`).
+fn replacement_drop_item(app: &mut App, x: i32, y: i32, tile: &tr_core::tile::Tile) -> Option<u16> {
+    let kind = tile.kind;
     let hit = HitCell {
         x,
         y,
-        kind: tile.kind,
+        kind,
         frame_x: tile.frame_x,
         frame_y: tile.frame_y,
     };
     let ctx = drop_ctx(app);
-    let mut probe_rng = tr_core::UnifiedRandom::new(0);
-    cell_drops(&hit, false, &mut probe_rng, &ctx)
-        .first()
-        .map(|&(id, _, _, _)| id)
+    let staff_bonus = super::staff_of_regrowth(app.inventory[app.selected].kind);
+    let axe_power = registry::get(app.inventory[app.selected].kind).map_or(0, |d| i32::from(d.axe));
+    // `case 428` (`WorldGen.cs:65943-65960`): the drop switch fires
+    // `PressurePlateHelper.DestroyPlate(new Point(x, y))` on every probe —
+    // even when the swap is then refused (the live-tile release poke).
+    if kind == 428 {
+        crate::world_sim::wiring::stamp_wiring_entity_boxes(app);
+        app.wiring.destroy_plate(&mut app.world, x, y);
+    }
+    let drop = match kind {
+        // `case 5/596/616/634` (`WorldGen.cs:65846-65863`):
+        // `KillTile_GetTreeDrops` — the acorn/mushroom/bonus rolls ride the
+        // house genRand stand-in (seeded from one `Main.rand` throw) and the
+        // short-circuited `Main.rand.Next(3) == 0` second chance.
+        5 | 596 | 616 | 634 => {
+            let (tree_type, _, _) = tr_core::tree::tree_type_and_bottom(&app.world, x, y);
+            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+            let mut gen_stream = tr_core::tile_light::FastRandom::new(rng.next() as u64);
+            super::trunk_tree_drops(
+                tree_type,
+                tile.frame_x,
+                tile.frame_y,
+                axe_power,
+                &mut gen_stream,
+                rng,
+            )
+            .into_iter()
+            .find(|&(id, _)| id != 27)
+            .map(|(id, _)| id)
+        }
+        // `case 323` (`WorldGen.cs:65864-65898`): palm — `dropItem = 2504`, the
+        // tenthAnniversary `genRand.Next(2, 5)` roll, then the ground-walk
+        // override (`234 → 911`, `116 → 621`, `112 → 619`).
+        323 => {
+            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+            if ctx.tenth_anniversary {
+                let mut gen_stream = tr_core::tile_light::FastRandom::new(rng.next() as u64);
+                let _ = gen_stream.next_range(2, 5);
+            }
+            let mut item = 2504u16;
+            let mut j = y;
+            while j < app.world.height as i32 - 1 {
+                let Some(t) = app.world.tile(x, j) else {
+                    break;
+                };
+                if t.active() && td::TILE_SOLID.has(t.kind) {
+                    break;
+                }
+                j += 1;
+            }
+            if let Some(t) = app.world.tile(x, j) {
+                if t.active() {
+                    item = match t.kind {
+                        234 => 911, // the crimson sand → Shadewood
+                        116 => 621, // the hallow sand → Pearlwood
+                        112 => 619, // the ebon sand → Ebonwood
+                        _ => item,
+                    };
+                }
+            }
+            Some(item)
+        }
+        // `case 571` (`WorldGen.cs:65019-65022`): `dropItem = 4564;
+        // dropItemStack = genRand.Next(1, 3);` — the stack roll still consumes
+        // the stream on every probe.
+        571 => {
+            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+            let mut gen_stream = tr_core::tile_light::FastRandom::new(rng.next() as u64);
+            let _ = gen_stream.next_range(1, 3);
+            Some(4564)
+        }
+        // `case 583..589` (`WorldGen.cs:66335-66383`): `SetGemTreeDrops` +
+        // the stone `Main.rand.Next(1, 3)` stack roll.
+        583..=589 => {
+            let (gem, seed) = match kind {
+                583 => (180, 4851), // Topaz
+                584 => (181, 4852), // Amethyst
+                585 => (177, 4853), // Sapphire
+                586 => (179, 4854), // Emerald
+                587 => (178, 4855), // Ruby
+                588 => (182, 4856), // Diamond
+                _ => (999, 4857),   // Amber
+            };
+            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+            super::gem_tree_drops(gem, seed, tile.frame_x, tile.frame_y, rng)
+                .into_iter()
+                .next()
+                .map(|(id, _)| id)
+        }
+        // `case 71: case 72:` (`WorldGen.cs:66278-66288`): `Next(40) == 0`
+        // → 194, else `Next(2) == 0` → 183.
+        71 | 72 => {
+            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+            super::mushroom_tree_drops(rng)
+                .into_iter()
+                .next()
+                .map(|(id, _)| id)
+        }
+        // `case 80` (`WorldGen.cs:65348-65350`): the flat Cactus 276.
+        80 => Some(276),
+        _ => {
+            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+            cell_drops(&hit, staff_bonus, rng, &ctx)
+                .first()
+                .map(|&(id, _, _, _)| id)
+        }
+    };
+    // The release poke's queued click / door cues ride the probe's live
+    // `UpdatePlayers` stream (the C# `HitSwitch` plays immediately).
+    if kind == 428 {
+        for (px, py) in app.wiring.take_switch_clicks() {
+            app.audio.play_switch_click(
+                px as f32,
+                py as f32,
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            );
+        }
+        for (open, px, py) in app.wiring.take_door_cues() {
+            app.audio.play_door_sound(
+                open,
+                px as f32,
+                py as f32,
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            );
+        }
+        for (n, dx, dy, d) in app.wiring.take_door_echoes() {
+            app.send_door_toggle(n as u8, dx, dy, d);
+        }
+    }
+    drop
 }
 
 /// `WorldGen.GetItemDrop_Chests(style, secondType)`
-/// (`WorldGen.cs:41554-41839`).
+/// (`WorldGen.cs:41989-42275`).
 fn chest_drop_item(style: i32, second: bool) -> u16 {
     if second {
         return match style {
@@ -373,7 +499,7 @@ fn chest_drop_item(style: i32, second: bool) -> u16 {
     }
 }
 
-/// `WorldGen.GetItemDrop_Dressers(style)` (`WorldGen.cs:49855-50037`).
+/// `WorldGen.GetItemDrop_Dressers(style)` (`WorldGen.cs:50376-50559`).
 fn dresser_drop_item(style: i32) -> u16 {
     if (1..=3).contains(&style) {
         return (646 + style) as u16;
@@ -438,7 +564,7 @@ fn dresser_drop_item(style: i32) -> u16 {
     }
 }
 
-/// `WorldGen.GetCampfireItemDrop(style)` (`WorldGen.cs:50039-50074`).
+/// `WorldGen.GetCampfireItemDrop(style)` (`WorldGen.cs:50560-50596`).
 fn campfire_drop_item(style: i32) -> u16 {
     match style {
         0 => 966,
@@ -661,7 +787,7 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
     let mut style = registry::place_style(held.kind);
     // `:39919-39926` — the biome-torch/campfire style conversion (the
     // place_tile route's `biome_torch_place_style` precedent; the campfire
-    // twin is `BiomeCampfirePlaceStyle`, `:40348-40401`).
+    // twin is `BiomeCampfirePlaceStyle`, `:40745-40798`).
     if let Some(p) = app.player.as_ref() {
         if p.using_biome_torches() {
             if target == 4 && style == 0 {
@@ -959,7 +1085,7 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
         // (the editing-pass break paths' order).
         super::drain_pot_spawns(app, &ctx);
     }
-    // `:39905-39908` — canUse = false, the net 17/21: the C#
+    // `:40299-40304` — canUse = false, the net 17/21: the C#
     // `NetMessage.SendData(17, -1, -1, null, 21, tileTargetX, tileTargetY,
     // type, style)` (`Player.cs:40300`) relays the `ReplaceTile` edit rather
     // than a single-cell place — the 17 reader's kind-21 arm re-runs
@@ -970,7 +1096,7 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
     // replay). `tile` carries the target (`value`); c2761 residual: the
     // port's `request_edit` has no style parameter, so the 17 body's style
     // byte is still 0 (`netglue.rs::request_edit` / `C2s::Edit` follow-up).
-    // `:39906-39908` — the item-time + animation re-arm:
+    // `:40301-40304` — the item-time + animation re-arm:
     // `SetItemTime((int)(bestPickaxe.useTime * pickSpeed) + (int)(HeldItem
     // .useTime * tileSpeed))` + `SetItemAnimation(bestPickaxe.useTime,
     // pickSpeed)`.
@@ -987,27 +1113,57 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
         anim = anim.max(1);
     }
     let swing_secs = anim as f32 * ONE_TICK_SECS;
-    // `:39909` — the autoPaint/autoActuate pass on the swapped cell.
+    // `:40305` — the autoPaint/autoActuate pass on the swapped cell.
     auto_actuate_after_place(app, tx, ty, target, &cache);
-    // The replacement consumes the held item (the C# `item.consumable`
-    // tick, `Player.cs:43280` — the placement route's convention).
-    app.inventory[app.selected].count = app.inventory[app.selected].count.saturating_sub(1);
-    if app.inventory[app.selected].count == 0 {
-        app.inventory[app.selected] = crate::item::EMPTY_SLOT;
+    // c24895 — the C# item consumption (`ItemCheck`, `Player.cs:43675-43737`),
+    // folded onto the placement tail like the other arms: a tile wand
+    // (`tileWand > 0`, e.g. the Living Wood Wand 832 → Wood 9) pays one
+    // matching material from the 58-slot pack (`:43675-43689`; `dontConsumeWand`
+    // only guards the fail tick, which never reaches this tail); the held
+    // stack itself drains ONLY when `item.consumable` (`:43691-43736`; none of
+    // the placeable items has a `ForceConsumption` row). A tile wand is not
+    // consumable, so the wand is never destroyed and one material is spent.
+    if let Some(def) = registry::get(held.kind) {
+        if def.tile_wand > 0 {
+            let wand = def.tile_wand as u16;
+            if let Some(slot) = app
+                .inventory
+                .iter_mut()
+                .find(|s| s.count > 0 && s.kind == wand)
+            {
+                slot.count -= 1;
+                if slot.count == 0 {
+                    // `:43683-43686` — `inventory[num18] = new Item()`.
+                    *slot = crate::item::EMPTY_SLOT;
+                }
+            }
+        }
+        if def.consumable {
+            let slot = &mut app.inventory[app.selected];
+            slot.count = slot.count.saturating_sub(1);
+            if slot.count == 0 {
+                // `:43732-43735` — the emptied stack (the port's TurnToAir fold).
+                *slot = crate::item::EMPTY_SLOT;
+            }
+        }
     }
     app.world_key = None;
     SwapOutcome::Timed(swing_secs, item_secs)
 }
 
-/// `Player.BiomeCampfirePlaceStyle` (`Player.cs:40348-40401`): the biome
+/// `Player.BiomeCampfirePlaceStyle` (`Player.cs:40745-40798`): the biome
 /// campfire style for a plain campfire with the Torch God's favour. The arm
-/// order is the C# verbatim — the shimmer arm (style 15) comes FIRST, then
-/// glowshroom, temple, dungeon, …; the desert arm carries both the surface
-/// half and `ZoneUndergroundDesert` (the `Zones` snapshot has both flags; the
-/// `biome_torch_place_style` sibling is the precedent).
+/// order is the C# verbatim — the shimmer arm (style 15, `:40749-40752`)
+/// comes FIRST, then glowshroom (`:40753-40756`), temple (`:40757-40760`),
+/// dungeon (`:40761-40764`), underworld (`:40765-40768`), hallow
+/// (`:40769-40772`), corrupt (`:40773-40776`), crimson (`:40777-40780`),
+/// snow (`:40781-40784`), jungle (`:40785-40788`), the desert arm carrying
+/// both the surface half and `ZoneUndergroundDesert` (`:40789-40792`), and
+/// the remix desert (`:40793-40796`); the `Zones` snapshot has both desert
+/// flags, and the `biome_torch_place_style` sibling is the precedent.
 fn biome_campfire_place_style(p: &crate::player::Player, world: &World) -> i32 {
     let z = p.zones;
-    // `:40352-40355` — the shimmer arm FIRST (the Shimmer campfire, style 15).
+    // `:40749-40752` — the shimmer arm FIRST (the Shimmer campfire, style 15).
     if z.shimmer {
         return 15;
     }
@@ -1039,8 +1195,8 @@ fn biome_campfire_place_style(p: &crate::player::Player, world: &World) -> i32 {
     if z.jungle {
         return 13;
     }
-    // `:40392-40395` — `(ZoneDesert && position.Y < worldSurface * 16.0) ||
-    // ZoneUndergroundDesert`.
+    // `:40789-40796` — `(ZoneDesert && position.Y < worldSurface * 16.0) ||
+    // ZoneUndergroundDesert`, then the remix desert arm.
     if (z.desert && (p.y as f64) < world.world_surface * 16.0) || z.underground_desert {
         return 8;
     }
@@ -1076,7 +1232,7 @@ mod tests {
     }
 
     /// The swap lands: the stone becomes dirt, the old stone drops, the
-    /// held dirt burns, the tick is consumed (`Player.cs:39903-39909`).
+    /// held dirt burns, the tick is consumed (`Player.cs:40297-40305`).
     #[test]
     fn the_swap_replaces_the_kind_drops_the_old_and_burns_the_held() {
         let mut app = swapper_app();
@@ -1100,7 +1256,7 @@ mod tests {
     }
 
     /// The accumulating hit: below 100 the fail tick re-arms the pick's
-    /// cadence and the tile stays (`Player.cs:39873-39888`).
+    /// cadence and the tile stays (`Player.cs:40267-40282`).
     #[test]
     fn the_below_100_hit_keeps_the_tile_and_rearms() {
         let mut app = swapper_app();
@@ -1221,7 +1377,7 @@ mod tests {
     }
 
     /// No pickaxe in the inventory → the swap refuses outright
-    /// (`GetBestPickaxe() == null`, `:39851-39853`).
+    /// (`GetBestPickaxe() == null`, `:40244-40248`).
     #[test]
     fn the_no_pickaxe_refusal() {
         let mut app = swapper_app();
@@ -1233,7 +1389,7 @@ mod tests {
         assert_eq!(app.world.tile(10, 19).unwrap().kind, 1);
     }
 
-    /// The same-kind refusal (`:40023-40026`): dirt over dirt never swaps.
+    /// The same-kind refusal (`:40419-40422`): dirt over dirt never swaps.
     #[test]
     fn the_same_kind_refuses() {
         let mut app = swapper_app();
@@ -1245,7 +1401,7 @@ mod tests {
         ));
     }
 
-    /// The drop-equals-held refusal (`:40031-40038`): a Stone Block held
+    /// The drop-equals-held refusal (`:40427-40434`): a Stone Block held
     /// over a gem sparkle 179 (which drops Stone 3,
     /// `WorldGen.cs:63999-64011`) — the swap would mint the item it
     /// consumes, so it refuses.
@@ -1261,7 +1417,7 @@ mod tests {
         ));
     }
 
-    /// The platform style swap (`:39956-39959`): a wood platform held over
+    /// The platform style swap (`:40352-40355`): a wood platform held over
     /// a stone platform swaps the style (frameY 0 → 18).
     #[test]
     fn the_platform_style_swap() {
@@ -1292,7 +1448,7 @@ mod tests {
         assert_eq!(app.world.tile(10, 19).unwrap().frame_y, 0, "style 0 wrote");
     }
 
-    /// The rope item never replaces (`:39928-39931`).
+    /// The rope item never replaces (`:40324-40326`).
     #[test]
     fn the_rope_item_refuses() {
         let mut app = swapper_app();
@@ -1352,7 +1508,7 @@ mod tests {
         }
     }
 
-    /// The autoActuator pass runs on the swapped cell (`:39909`): the
+    /// The autoActuator pass runs on the swapped cell (`:40305`): the
     /// fresh dirt takes the actuator bit.
     #[test]
     fn the_swap_feeds_the_auto_actuator_pass() {
@@ -1367,5 +1523,25 @@ mod tests {
             "the swapped dirt auto-actuated"
         );
         assert_eq!(app.inventory[6].count, 2);
+    }
+
+    /// c24895 — a tile wand (Living Wood Wand 832 → tile 191, `tileWand` 9)
+    /// is NOT consumable: a successful swap spends one matching material
+    /// (Wood 9) from the pack and keeps the wand (`Player.cs:43675-43689`
+    /// vs `:43691-43737`).
+    #[test]
+    fn c24895_tile_wand_swap_spends_the_material_not_the_wand() {
+        let mut app = swapper_app();
+        app.inventory[app.selected] = slot(832, 1); // Living Wood Wand
+        app.inventory[7] = slot(9, 2); // Wood (tileWand material)
+        let mut out = SwapOutcome::Proceed;
+        for _ in 0..3 {
+            out = try_replacing_tiles(&mut app, 10, 19, true);
+        }
+        assert!(matches!(out, SwapOutcome::Timed(_, _)), "the swap lands");
+        assert_eq!(app.world.tile(10, 19).unwrap().kind, 191, "living wood placed");
+        assert_eq!(app.inventory[app.selected].kind, 832, "the wand survives");
+        assert_eq!(app.inventory[app.selected].count, 1, "the wand is not consumed");
+        assert_eq!(app.inventory[7].count, 1, "one Wood was spent");
     }
 }

@@ -1916,6 +1916,7 @@ fn hammer_tile_hit(
                         downed_boss1: app.world.downed_eoc,
                         sandstorm_happening: app.sandstorm.happening,
                         chum_rects: &[],
+                        spike_ball_rects: &[],
                     };
                     crate::spawner::spawn_on_player_tile(&ctx, rng, 82)
                 };
@@ -10827,7 +10828,21 @@ fn item_use_arms(
                     .player
                     .as_ref()
                     .is_none_or(|p| p.builder_acc_status[10] == 0);
-                if swap_enabled {
+                // c24895 — `PlaceThing_Tiles_CheckWandUsability`
+                // (`Player.cs:40118`, `:41974-41989`): a tile-wand item
+                // (e.g. 832 → Wood 9) needs a matching material stack in the
+                // 58-slot pack or `canUse` goes false for the swap AND the
+                // normal place (`:40137`).
+                let wand_usable = registry::get(held.kind).is_none_or(|d| {
+                    d.tile_wand <= 0
+                        || app
+                            .inventory
+                            .iter()
+                            .any(|s| s.count > 0 && s.kind == d.tile_wand as u16)
+                });
+                if !wand_usable {
+                    swap_blocked = true;
+                } else if swap_enabled {
                     match block_swap::try_replacing_tiles(app, tx, ty, true) {
                         block_swap::SwapOutcome::Proceed => {}
                         block_swap::SwapOutcome::Blocked => swap_blocked = true,
@@ -11435,6 +11450,7 @@ fn bulb_summon_plantera(app: &mut App, bx: i32, by: i32, key: Option<crate::app:
         downed_boss1: app.world.downed_eoc,
         sandstorm_happening: app.sandstorm.happening,
         chum_rects: &[],
+        spike_ball_rects: &[],
     };
     let Some((sx, sy)) = crate::spawner::spawn_on_player_tile(
         &ctx,
@@ -11531,6 +11547,7 @@ fn tombstone_ghost_summon(
             downed_boss1: app.world.downed_eoc,
             sandstorm_happening: app.sandstorm.happening,
             chum_rects: &[],
+            spike_ball_rects: &[],
         };
         crate::spawner::spawn_on_player_tile(&ctx, rng, 316)
     };
@@ -12251,9 +12268,16 @@ pub(crate) fn break_tile_fail(
     hit: Option<HitCell>,
     dust_tile: Option<tr_core::tile::Tile>,
 ) {
-    // `KillTile_PlaySounds(i, j, fail: true, tileCache)` (`:63558`).
+    // `KillTile_PlaySounds(i, j, fail: true, tileCache)` (`:63558`): the
+    // 147/224 arm's `genRand.Next(2)` rolls on the `UpdatePlayers` stream
+    // (c24877 — the pinned wrapper drew nothing).
     if let Some(hit) = &hit {
-        let sounds = edit::kill_tile_sound(hit.kind, hit.frame_x, true);
+        let sounds = edit::kill_tile_sound_with_rng(
+            hit.kind,
+            hit.frame_x,
+            true,
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+        );
         let (px, py) = (tx as f32 * TILE_PX, ty as f32 * TILE_PX);
         for cue in [sounds.primary, sounds.extra, sounds.shatter]
             .into_iter()
@@ -12288,6 +12312,13 @@ pub(crate) fn break_tile_fail(
             true,
         );
         app.world.frame_rng = gen_rng;
+    }
+    // `WorldGen.cs:64337` — `AttemptFossilShattering(i, j, tile, fail: true)`
+    // runs after the dust loop (and the `effectOnly` gate) and BEFORE the
+    // `if (fail)` branch. The pre-kill tile is read here: the replicated host
+    // suppresses the dust (`dust_tile` is None) but the shatter still runs.
+    if let Some(t) = app.world.tile(tx, ty).filter(|t| t.active()).copied() {
+        block_swap::attempt_fossil_shattering(app, tx, ty, &t, true);
     }
     // `:63715-63734` — the fail-tick type conversions.
     if let Some(cell) = app.world.tile_mut(tx, ty) {
@@ -12451,7 +12482,14 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
     // (:64186) BEFORE the TE/dust/cascade phases (`fail: false`; the port's
     // refusal path returned above).
     if let Some(hit) = &hit {
-        let sounds = edit::kill_tile_sound(hit.kind, hit.frame_x, false);
+        // c24877 — the 147/224 `genRand.Next(2)` picker rolls on the active
+        // `UpdatePlayers` stream before the per-cue pitch draws.
+        let sounds = edit::kill_tile_sound_with_rng(
+            hit.kind,
+            hit.frame_x,
+            false,
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+        );
         let (px, py) = (tx as f32 * TILE_PX, ty as f32 * TILE_PX);
         for cue in [sounds.primary, sounds.extra, sounds.shatter]
             .into_iter()
@@ -13542,10 +13580,14 @@ pub(crate) struct DropCtx {
     pub player_hurt: bool,
     pub torches: i32,
     /// `Player.HasItem(281)` / `HasItem(986)` — the gate inside
-    /// `KillTile_ShouldDropSeeds` (`WorldGen.cs:66176-66187`, ED-02). Both are
+    /// `KillTile_ShouldDropSeeds` (`WorldGen.cs:66813-66824`, ED-02). Both are
     /// folded: when the player lacks 281 the C# answers `HasItem(986)`, which
     /// is exactly `281 || 986`.
     pub seeds_owned: bool,
+    /// `Player.cordage` (`Player.cs:15109-15112`: the held
+    /// `inventory[selectedItem].type == 3068`) — the `case 52/62/382` Rope
+    /// 2996 gate (`WorldGen.cs:65668-65675`). The Main.rand roll always runs.
+    pub cordage: bool,
     /// `Player.GetClosestRollLuck(i, j, range)`'s luck input
     /// (`Player.cs:18236-18239` → the closest player's `luck`) — the Coin
     /// Portal roll (`WorldGen.cs:57176`, W4-f32). No player reads 0.
@@ -13811,14 +13853,6 @@ fn drain_super_spawns(app: &mut App, kill: &edit::TileKill, key: Option<crate::a
 /// `KillTile_PlaySounds` / dust loop (c24269) rides `resolve_edit_kills_on_stream`
 /// from `TileKill::hit_cells` (the pre-kill tile the core snapshotted).
 fn drain_kill_side_effects(app: &mut App, kill: &edit::TileKill, key: crate::app::RngKey) {
-    for m in &kill.mannequin_drops {
-        if let Some(id) = mannequin_item(m.part, m.slot) {
-            let rng = app.rngs.stream(key);
-            let px = m.x as f32 * TILE_PX + 8.0;
-            let py = m.y as f32 * TILE_PX + 8.0;
-            super::items::spawn_item_drop_centre(&mut app.items, rng, id, 1, Vec2::new(px, py));
-        }
-    }
     // c27582 — the tombstone 85 ghost requests (`WorldGen.cs:44173-44180`).
     for &(gx, gy) in &kill.ghost_summons {
         tombstone_ghost_summon(app, gx, gy, Some(key));
@@ -13953,6 +13987,17 @@ fn resolve_edit_kills_on_stream(
             );
             app.world.frame_rng = gen_rng;
         }
+        // c24233 — the 128/269 armour piece `Item.NewItem` precedes the drop
+        // rolls (`WorldGen.cs:64189-64232` before `KillTile_DropItems` :64492);
+        // spawn the decoded pieces ahead of the object drops/drop resolution.
+        for m in &kill.mannequin_drops {
+            if let Some(id) = mannequin_item(m.part, m.slot) {
+                let rng = app.rngs.stream(key);
+                let px = m.x as f32 * TILE_PX + 8.0;
+                let py = m.y as f32 * TILE_PX + 8.0;
+                super::items::spawn_item_drop_centre(&mut app.items, rng, id, 1, Vec2::new(px, py));
+            }
+        }
         {
             let rng = app.rngs.stream(key);
             crate::world_sim::items::spawn_prefixed_object_drops(
@@ -13961,9 +14006,21 @@ fn resolve_edit_kills_on_stream(
                 &kill.object_drops,
             );
         }
+        // c24271 — the edit kills' TOP-LEVEL cell (the first `hit_cells`
+        // entry, the pre-kill `Tile`) is a real `KillTile` in C#: its
+        // `KillTile_DropItems` (`WorldGen.cs:64489-64492`) rolls and drops
+        // (637's 1/100 seeds 5214, 73's seeds, 80's cactus 276, ...). Passing
+        // `hit = None` silently dropped that loot and its `Main.rand` draws.
+        let hit = kill.hit_cells.first().map(|&(hx, hy, tile)| HitCell {
+            x: hx,
+            y: hy,
+            kind: tile.kind,
+            frame_x: tile.frame_x,
+            frame_y: tile.frame_y,
+        });
         let (drops, portals) = {
             let main_rng = app.rngs.stream(key);
-            break_drop_events_centred(kill, &app.world, None, false, 0, main_rng, &ctx)
+            break_drop_events_centred(kill, &app.world, hit, false, 0, main_rng, &ctx)
         };
         for (id, count, x, y) in drops {
             let rng = app.rngs.stream(key);
@@ -14023,6 +14080,15 @@ pub(crate) fn resolve_placement_edit_kills(app: &mut App, kills: Vec<edit::TileK
     resolve_edit_kills_on_stream(app, kills, crate::app::RngKey::UpdatePlayers);
 }
 
+/// Resolves the boulder tile-cut `KillTile` records (`projectile_ai_boulder`'s
+/// `cut_tile_kill`: the cut's 3x3 `SquareTileFrame` support-popped objects and
+/// nested cells' `KillTile_DropItems`, `WorldGen.cs:64489-64493`). The cut
+/// runs inside the projectile tick, whose active `Main.rand` is the
+/// `UpdateProjectiles` stream, so the drop rolls ride that stream.
+pub(crate) fn resolve_projectile_cut_kills(app: &mut App, kills: Vec<edit::TileKill>) {
+    resolve_edit_kills_on_stream(app, kills, crate::app::RngKey::UpdateProjectiles);
+}
+
 /// Builds [`DropCtx`] from the app state at the break moment.
 pub(crate) fn drop_ctx(app: &App) -> DropCtx {
     let (player_hurt, torches) = match &app.player {
@@ -14077,6 +14143,7 @@ pub(crate) fn drop_ctx(app: &App) -> DropCtx {
             .inventory
             .iter()
             .any(|slot| slot.count > 0 && matches!(slot.kind, 281 | 986)),
+        cordage: app.inventory.get(app.selected).is_some_and(|s| s.kind == 3068),
         // `Player.GetClosestRollLuck`'s luck (`Player.cs:18236-18239`) —
         // the Coin Portal roll's input (W4-f32).
         luck: app.player.as_ref().map_or(0.0, |p| p.luck()),
@@ -14379,6 +14446,18 @@ fn break_drop_events_with(
             (x as f32 * TILE_PX, y as f32 * TILE_PX)
         }
     };
+    // c24274/c24278 — the pile (185/186/187/488) and Pigronata records use
+    // C# `Item.NewItem(i*16, j*16, 32, 32)` (or `i*16-10, j*16-10, 52, 52`),
+    // both centred at `(i*16+16, j*16+16)` (`Item.cs:41841-41843`), not the
+    // 16x16 per-cell +8/+8 centre. The legacy raw-pixel form stays the rect
+    // top-left `(x*16, y*16)`.
+    let rect_px = |x: i32, y: i32| {
+        if centred {
+            (x as f32 * TILE_PX + TILE_PX, y as f32 * TILE_PX + TILE_PX)
+        } else {
+            (x as f32 * TILE_PX, y as f32 * TILE_PX)
+        }
+    };
     // The hit cell's per-cell drop (`KillTile_DropItems` for the dying cell —
     // the C# `tileCache` carries the frames; captured pre-kill in
     // [`break_tile`]). A survived break returned BEFORE that call in C#
@@ -14454,9 +14533,8 @@ fn break_drop_events_with(
                 // ground walk already picked `item` in the core record.
                 let mut stack = 1u32;
                 if ctx.tenth_anniversary {
-                    let mut gen_stream =
-                        tr_core::tile_light::FastRandom::new(main_rng.next() as u64);
-                    stack += gen_stream.next_range(2, 5) as u32;
+                    // `genRand` IS `Main.rand` (`WorldGen.cs:4349`): one draw.
+                    stack += main_rng.next_range(2, 5) as u32;
                 }
                 if should_drop_extra_wood(ctx) {
                     stack *= 3;
@@ -14480,14 +14558,11 @@ fn break_drop_events_with(
                 tree_type,
                 ..
             } => {
-                let mut gen_stream =
-                    tr_core::tile_light::FastRandom::new(main_rng.next() as u64);
                 for (id, mut count) in trunk_tree_drops(
                     *tree_type,
                     *frame_x,
                     *frame_y,
                     axe_power,
-                    &mut gen_stream,
                     main_rng,
                 ) {
                     // `KillTile_GetItemDrops` `case 5/596/616/634`
@@ -14532,17 +14607,14 @@ fn break_drop_events_with(
             }
         }
     }
-    // `SpawnThingsFromPot` per pot event: one `UpdatePlayers` throw seeds the
-    // `genRand` stand-in (the owner's contract), `Main.rand` rolls consume
-    // the stage stream directly, in the C# order. The Coin Portal roll returns a
-    // projectile request instead of loot.
+    // `SpawnThingsFromPot` per pot event: `WorldGen.genRand` is `Main.rand`
+    // (`WorldGen.cs:4349`), so every roll rides the one stage stream in C#
+    // order. The Coin Portal roll returns a projectile request instead of loot.
     let mut portals = Vec::new();
     for event in &kill.events {
         let cell = world.tile(event.x, event.y);
         let liquid = cell.map(|t| t.liquid).unwrap_or(0);
         let wall = cell.map(|t| t.wall).unwrap_or(0);
-        let mut gen_stream =
-            tr_core::tile_light::FastRandom::new(main_rng.next() as u64);
         let (loot, portal) = spawn_things_from_pot(
             ctx,
             event.style,
@@ -14552,7 +14624,6 @@ fn break_drop_events_with(
             event.y2,
             liquid,
             wall,
-            &mut gen_stream,
             main_rng,
         );
         if portal {
@@ -14580,16 +14651,15 @@ fn break_drop_events_with(
             events.push((id, count.max(1) as u32, px, py));
         }
     }
-    // The broken piles' loot blocks: 185's 2x1 coin/ore table on the seeded
-    // stream (`genRand` counts, `WorldGen.cs:47142-47245`), 187's
-    // sword-in-stone roll on the item stream (`Main.rand.Next(30)`,
-    // `:49828-49839`), 488's fallen-log wood stack on the seeded stream
-    // (`genRand.Next(10, 21)`, `:49553`).
+    // The broken piles' loot blocks: 185's 2x1 coin/ore table and 488's
+    // fallen-log wood stack on `genRand` (= `Main.rand`), `WorldGen.cs:47595-
+    // 47690` / `:49553`; 187's sword-in-stone roll on `Main.rand.Next(30)`
+    // (`:49828-49839`).
     for pile in &kill.pile_events {
         if pile.kind == 186 {
             // B3-9: `case 186` (:49686-49788) - the large-pile seed stacks on
             // `genRand` (`Main.rand`, the live UpdatePlayers stream).
-            let (px, py) = cell_px(pile.x, pile.y);
+            let (px, py) = rect_px(pile.x, pile.y);
             for (id, count) in pile_186_seeds(pile.frame_x, main_rng) {
                 events.push((id, count.max(1) as u32, px, py));
             }
@@ -14597,7 +14667,7 @@ fn break_drop_events_with(
         }
         if pile.kind == 187 {
             if let Some(id) = sword_pile_roll(pile.frame_x, main_rng) {
-                let (px, py) = cell_px(pile.x, pile.y);
+                let (px, py) = rect_px(pile.x, pile.y);
                 events.push((id, 1, px, py));
             }
             continue;
@@ -14607,23 +14677,22 @@ fn break_drop_events_with(
         if pile.kind == 488 {
             // `Item.NewItem(…, 9, WorldGen.genRand.Next(10, 21))` (:49553).
             let count = gen_stream.next_range(10, 21).max(1) as u32;
-            let (px, py) = cell_px(pile.x, pile.y);
+            let (px, py) = rect_px(pile.x, pile.y);
             events.push((9, count, px, py));
             continue;
         }
         for (id, count) in pile_loot(pile.frame_x, &mut gen_stream) {
-            let (px, py) = cell_px(pile.x, pile.y);
+            let (px, py) = rect_px(pile.x, pile.y);
             events.push((id, count.max(1) as u32, px, py));
         }
     }
     // W4-f41 closeout: the broken Pigronata's loot block (`CheckChand`'s
     // `type == 454` arm, `WorldGen.cs:52880-52963`) — `Main.rand` only, the
     // break's stage stream, at the trigger cell. The C# spawns the coins in
-    // 32x32 / 52x52 rects around the cell; the port's drop spawn convention
-    // folds the rect into the cell-origin pop (recorded, like the pot/pile
-    // loot).
+    // 32x32 / 52x52 rects around the cell; both centre at (+16, +16)
+    // (`Item.cs:41841-41843`, c24274/c24278).
     for pig in &kill.pigronata_events {
-        let (ppx, ppy) = cell_px(pig.x, pig.y);
+        let (ppx, ppy) = rect_px(pig.x, pig.y);
         for (id, count) in pigronata_loot(main_rng) {
             events.push((id, count, ppx, ppy));
         }
@@ -14697,23 +14766,20 @@ fn pigronata_loot(rng: &mut UnifiedRandom) -> Vec<(u16, u32)> {
 /// The C# rolls in this order: the acorn roll (`genRand.Next(2)`, the canopy
 /// marker cell only — `frameX >= 22 && frameY >= 198`), the mushroom roll
 /// (`genRand.Next(2)`), the bonus wood (`genRand.Next(35) <= axe`) and its
-/// second chance (`Main.rand.Next(3) == 0`, short-circuited). The port's
-/// seam: one `UpdatePlayers` throw seeds the `FastRandom` that stands in for
-/// the C#'s `genRand` stream, and the `Main.rand` roll spends the stage
-/// stream directly — the house convention (PORT_MAP's "the RNG seam").
+/// second chance (`Main.rand.Next(3) == 0`, short-circuited). `genRand` IS
+/// `Main.rand` (`WorldGen.cs:4349`), so every roll draws from the one stream.
 fn trunk_tree_drops(
     tree_type: tr_core::tree::TreeType,
     frame_x: i16,
     frame_y: i16,
     axe_power: i32,
-    gen_stream: &mut tr_core::tile_light::FastRandom,
-    main_rng: &mut UnifiedRandom,
+    rng: &mut UnifiedRandom,
 ) -> Vec<(u16, u32)> {
     let mut drop_item = 0u16;
     let mut secondary_item = 0u16;
     // The canopy marker's acorn roll (`:66191-66212`).
     if frame_x >= 22 && frame_y >= 198 {
-        if gen_stream.next(2) == 0 {
+        if rng.next_max(2) == 0 {
             drop_item = 9;
             if tr_core::tree::tree_type_drops_acorns(tree_type) {
                 secondary_item = 27;
@@ -14738,13 +14804,13 @@ fn trunk_tree_drops(
         // The glowing mushroom drops the mushroom itself half the time and
         // nothing the other half (`:66241-66250`).
         tr_core::tree::TreeType::Mushroom => {
-            drop_item = if gen_stream.next(2) == 0 { 183 } else { 0 };
+            drop_item = if rng.next_max(2) == 0 { 183 } else { 0 };
         }
         _ => {}
     }
     // The bonus wood (`:66255-66260`): the held axe's power against a 1-in-35
     // roll, with a 1-in-3 roll as the second chance.
-    let bonus = gen_stream.next(35) <= axe_power || main_rng.next_range(0, 3) == 0;
+    let bonus = rng.next_max(35) <= axe_power || rng.next_range(0, 3) == 0;
     let stack = if bonus { 2u32 } else { 1u32 };
     let mut drops = Vec::new();
     if drop_item != 0 {
@@ -15015,6 +15081,183 @@ fn cell_drops(
         // dropItemStack = genRand.Next(1, 3);` — one draw on the break
         // stream (`genRand == Main.rand`), count 1 or 2.
         571 => vec![(4564, main_rng.next_range(1, 3))],
+        // `case 50` / `case 707` (`WorldGen.cs:66289-66308`): the dye vat —
+        // `frameX == 90` is the Strange Dye Vat 165 (noPrefix on 707), every
+        // other style drops the Dye Vat 149.
+        50 | 707 => {
+            if i32::from(hit.frame_x) == 90 {
+                vec![(165, 1)]
+            } else {
+                vec![(149, 1)]
+            }
+        }
+        // `case 52` / `case 62` / `case 382` (`WorldGen.cs:65668-65675`):
+        // `Main.rand.Next(2) == 0 && GetPlayerForTile(x, y).cordage` → the
+        // Rope 2996. The roll is drawn before the cordage gate (`&&`).
+        52 | 62 | 382 => {
+            if main_rng.next_range(0, 2) == 0 && ctx.cordage {
+                vec![(2996, 1)]
+            } else {
+                Vec::new()
+            }
+        }
+        // `case 129` (`WorldGen.cs:65612-65621`): `frameX >= 324` → 4988,
+        // else 502.
+        129 => {
+            if i32::from(hit.frame_x) >= 324 {
+                vec![(4988, 1)]
+            } else {
+                vec![(502, 1)]
+            }
+        }
+        // `case 149` (`WorldGen.cs:66152-66165`): by exact `frameX`.
+        149 => match i32::from(hit.frame_x) {
+            0 | 54 => vec![(596, 1)],
+            18 | 72 => vec![(597, 1)],
+            36 | 90 => vec![(598, 1)],
+            _ => Vec::new(),
+        },
+        // `case 239` (`WorldGen.cs:65747-65841`): every metal bar style drops
+        // its own bar (`num = frameX / 18`).
+        239 => match i32::from(hit.frame_x) / 18 {
+            0 => vec![(20, 1)],
+            1 => vec![(703, 1)],
+            2 => vec![(22, 1)],
+            3 => vec![(704, 1)],
+            4 => vec![(21, 1)],
+            5 => vec![(705, 1)],
+            6 => vec![(19, 1)],
+            7 => vec![(706, 1)],
+            8 => vec![(57, 1)],
+            9 => vec![(117, 1)],
+            10 => vec![(175, 1)],
+            11 => vec![(381, 1)],
+            12 => vec![(1184, 1)],
+            13 => vec![(382, 1)],
+            14 => vec![(1191, 1)],
+            15 => vec![(391, 1)],
+            16 => vec![(1198, 1)],
+            17 => vec![(1006, 1)],
+            18 => vec![(1225, 1)],
+            19 => vec![(1257, 1)],
+            20 => vec![(1552, 1)],
+            21 => vec![(3261, 1)],
+            22 => vec![(3467, 1)],
+            _ => Vec::new(),
+        },
+        // `case 324` (`WorldGen.cs:65909-65928`): `frameY / 22` table.
+        324 => match i32::from(hit.frame_y) / 22 {
+            0 => vec![(2625, 1)],
+            1 => vec![(2626, 1)],
+            2 => vec![(4072, 1)],
+            3 => vec![(4073, 1)],
+            4 => vec![(4071, 1)],
+            _ => Vec::new(),
+        },
+        // `case 419` (`WorldGen.cs:65929-65942`): logic lamp `frameX / 18`.
+        419 => match i32::from(hit.frame_x) / 18 {
+            0 => vec![(3602, 1)],
+            1 => vec![(3618, 1)],
+            2 => vec![(3663, 1)],
+            _ => Vec::new(),
+        },
+        // `case 519` (`WorldGen.cs:65632-65637`): the mature Cattail
+        // (`frameY == 90`) shows the Glowing Mushroom 183 on
+        // `genRand.Next(2) == 0`; the draw only runs on the frameY gate (`&&`).
+        519 => {
+            if hit.frame_y == 90 && main_rng.next_range(0, 2) == 0 {
+                vec![(183, 1)]
+            } else {
+                Vec::new()
+            }
+        }
+        // `case 528` (`WorldGen.cs:65638-65643`): one `genRand.Next(2)` draw
+        // for the Glowing Mushroom 183.
+        528 => {
+            if main_rng.next_range(0, 2) == 0 {
+                vec![(183, 1)]
+            } else {
+                Vec::new()
+            }
+        }
+        // `case 650` (`WorldGen.cs:65984-66064`): the style table on
+        // `frameX / 18`.
+        650 => {
+            let num = i32::from(hit.frame_x) / 18;
+            let id: u16 = if num < 6 {
+                3
+            } else if num < 12 {
+                2
+            } else if num < 28 {
+                154
+            } else if num < 36 {
+                9
+            } else if num < 42 {
+                593
+            } else if num < 48 {
+                664
+            } else if num < 54 {
+                150
+            } else if num < 60 {
+                3271
+            } else if num < 66 {
+                3086
+            } else if num < 72 {
+                3081
+            } else if num < 73 {
+                62
+            } else if matches!(num, 73 | 74 | 76 | 78 | 79 | 80 | 81) {
+                169
+            } else if num == 75 || num == 77 {
+                276
+            } else {
+                0
+            };
+            if id == 0 {
+                Vec::new()
+            } else {
+                vec![(id, 1)]
+            }
+        }
+        // `case 693` (`WorldGen.cs:65676-65678`): `GetStalactiteEchoDrop(x, y,
+        // frameX / 18)` (`WorldGen.cs:39356-39412`).
+        693 => {
+            let style = i32::from(hit.frame_x) / 18;
+            let id: u16 = if style < 3 {
+                664
+            } else if style < 6 {
+                3
+            } else if style < 9 {
+                150
+            } else if style < 12 {
+                1124
+            } else if style < 15 {
+                409
+            } else if style < 18 {
+                61
+            } else if style < 21 {
+                836
+            } else if style < 24 {
+                3271
+            } else if style < 27 {
+                3086
+            } else if style < 30 {
+                3081
+            } else if style < 33 {
+                834
+            } else if style < 36 {
+                833
+            } else if style < 39 {
+                835
+            } else {
+                0
+            };
+            if id == 0 {
+                Vec::new()
+            } else {
+                vec![(id, 1)]
+            }
+        }
         // S1-F-7: the gate is the C# `KillTile_GetItemDrops` empty case group
         // (`WorldGen.cs:63988-66090`), generated as `KILL_TILE_NO_CELL_DROP` —
         // NOT mere registration. The wooden slice used `def_for_tile(...).is_some()`,
@@ -15051,10 +15294,9 @@ fn cell_drops(
 ///   [`mushroom_tree_drops`]).
 /// - the palm 323 rides its `:65232-65266` arm (the ground-walk wood
 ///   conversion + the canopy acorn).
-/// The `genRand` rolls ride the caller's stream directly (under the C#
-/// swap `genRand == Main.rand`, `WorldGen.cs:4445` — the growth-pass
-/// convention); the trunk resolver's `FastRandom` stand-in takes one
-/// throw off the same stream (the `break_drop_events` precedent).
+/// Every `genRand` roll rides the caller's stream directly (`genRand` IS
+/// `Main.rand`, `WorldGen.cs:4349` — no extra seed throw); the trunk
+/// resolver shares the same stream.
 /// `SpecialSeedFeatures.ShouldDropExtraWood` (`:65226-65229`) folds
 /// false on a classic world (the tenth-anniversary + drunk + !remix +
 /// !notTheBees conjunction, `SpecialSeedFeatures.cs:17-27`).
@@ -15075,13 +15317,11 @@ pub(crate) fn dd2_shake_tile_drops(
             // `:65219-65229` — the trunk arm: `dropItemStack++` on the
             // bonus wood (the resolver returns stack 2), ×2 on the
             // extra-wood seed.
-            let mut gen_stream = tr_core::tile_light::FastRandom::new(rng.next() as u64);
             let mut drops = trunk_tree_drops(
                 tr_core::tree::tree_type_and_bottom(world, x, y).0,
                 fx,
                 fy,
                 axe_power,
-                &mut gen_stream,
                 rng,
             );
             if extra_wood {
@@ -15141,9 +15381,7 @@ pub(crate) fn dd2_shake_tile_drops(
                 .seeds
                 .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY)
             {
-                let mut gen_stream =
-                    tr_core::tile_light::FastRandom::new(rng.next() as u64);
-                stack += gen_stream.next_range(2, 5) as u32;
+                stack += rng.next_range(2, 5) as u32;
             }
             if extra_wood {
                 stack *= 3;
@@ -15162,7 +15400,8 @@ pub(crate) fn dd2_shake_tile_drops(
 /// bloom window — 0 Daybloom by day, 1 Moonglow by night, 3 Deathweed on a
 /// blood moon (or the new moon), 4 Waterleaf in the rain (`Main.cloudAlpha`
 /// included), 5 Fireblossom past 40500 ticks unless it rains while shallow.
-/// The `remixWorld` branch has no port state (skipped — ANALYSIS, phase 5).
+/// Under `Main.remixWorld` the Fireblossom depth flag becomes
+/// `y < Main.maxTilesY - 350` (`WorldGen.cs:66797-66808`).
 fn is_alchemy_plant_harvestable(style: i32, y: i32, ctx: &DropCtx) -> bool {
     if style == 0 && ctx.day_time {
         return true;
@@ -15177,7 +15416,11 @@ fn is_alchemy_plant_harvestable(style: i32, y: i32, ctx: &DropCtx) -> bool {
         return true;
     }
     if style == 5 {
-        let deep = y as f64 > ctx.world_surface;
+        let deep = if ctx.remix_world {
+            y < ctx.max_tiles_y - 350
+        } else {
+            y as f64 > ctx.world_surface
+        };
         // `(!Main.raining | flag) && Main.time > 40500.0` — the C# bitwise
         // `|` on bools; both operands are side-effect free.
         if (!ctx.raining || deep) && ctx.time > 40500.0 {
@@ -15248,39 +15491,48 @@ fn herb_drops(
     drops
 }
 
-/// `WorldGen.GetFruitForPot` (`WorldGen.cs:57018-57087`): the dontStarve
-/// fruit pairs by pot style, all on the `genRand` stream. (The `InWorld`
-/// head guard never binds — the pot cell is inside the cascade's 5-tile
-/// margin.)
-fn get_fruit_for_pot(pot_style: i32, gen_rand: &mut tr_core::tile_light::FastRandom) -> u16 {
-    let pick = |gen_rand: &mut tr_core::tile_light::FastRandom, a: u16, b: u16| {
-        if gen_rand.next_range(0, 2) == 0 { a } else { b }
+/// `WorldGen.GetFruitForPot` (`WorldGen.cs:57574-57643`): the dontStarve
+/// fruit pairs by pot style, all on the `genRand` (= `Main.rand`) stream. The
+/// `InWorld(x, y, 2)` head guard (`:57576-57579`) returns `-1` (here `None`)
+/// before any draw.
+fn get_fruit_for_pot(
+    x: i32,
+    y: i32,
+    pot_style: i32,
+    ctx: &DropCtx,
+    main_rng: &mut UnifiedRandom,
+) -> Option<u16> {
+    if x < 2 || y < 2 || x >= ctx.max_tiles_x - 2 || y >= ctx.max_tiles_y - 2 {
+        return None;
+    }
+    let pick = |main_rng: &mut UnifiedRandom, a: u16, b: u16| {
+        if main_rng.next_range(0, 2) == 0 { a } else { b }
     };
     if (4..=6).contains(&pot_style) {
-        return pick(gen_rand, 4286, 4295);
+        return Some(pick(main_rng, 4286, 4295));
     }
     if (7..=9).contains(&pot_style) || (28..=30).contains(&pot_style) {
-        return pick(gen_rand, 4294, 4292);
+        return Some(pick(main_rng, 4294, 4292));
     }
     if ((25..=27).contains(&pot_style)) || ((34..=36).contains(&pot_style)) {
-        return pick(gen_rand, 4283, 4287);
+        return Some(pick(main_rng, 4283, 4287));
     }
     if (16..=18).contains(&pot_style) {
-        return pick(gen_rand, 4284, 4289);
+        return Some(pick(main_rng, 4284, 4289));
     }
     if (22..=24).contains(&pot_style) {
-        return pick(gen_rand, 4296, 4285);
+        return Some(pick(main_rng, 4296, 4285));
     }
     if (13..=15).contains(&pot_style) {
-        return pick(gen_rand, 5277, 5278);
+        return Some(pick(main_rng, 5277, 5278));
     }
-    match gen_rand.next_range(0, 5) {
+    Some(match main_rng.next_range(0, 5) {
         0 => 4009,
         1 => 4293,
         2 => 4282,
         3 => 4290,
         _ => 4291,
-    }
+    })
 }
 
 /// The style multiplier table of `SpawnThingsFromPot`'s head
@@ -15321,10 +15573,10 @@ fn pot_luck_range(num: f32) -> i32 {
     (500.0f32 / ((num + 1.0) / 2.0)) as i32
 }
 
-/// `WorldGen.SpawnThingsFromPot` (`WorldGen.cs:57089-57811`), the full roll
-/// order. `gen_rand` is the event's `genRand` stand-in (`FastRandom` seeded
-/// from one `UpdatePlayers` throw, the owner's contract), `main_rng` the
-/// `Main.rand` stream (the caller's stage stream). `liquid`/`wall` are the pot
+/// `WorldGen.SpawnThingsFromPot` (`WorldGen.cs:57645-58398`), the full roll
+/// order. `WorldGen.genRand` is `Main.rand` (`WorldGen.cs:4349`), so every
+/// roll (both the `genRand.*` and the `Main.rand.*` draws) rides the one
+/// `main_rng` stream in C# order. `liquid`/`wall` are the pot
 /// origin cell's post-kill state (KillTile keeps liquid and wall) for the
 /// glowstick branch and the dungeon key. Returns the loot plus the Coin
 /// Portal flag (the caller spawns the 518 projectile).
@@ -15348,7 +15600,6 @@ fn spawn_things_from_pot(
     y2: i32,
     liquid: u8,
     wall: u16,
-    gen_rand: &mut tr_core::tile_light::FastRandom,
     main_rng: &mut UnifiedRandom,
 ) -> (Vec<(u16, i32)>, bool) {
     // :57090-57095 — the depth flags (`flag` caves, `flag2` above the
@@ -15384,7 +15635,7 @@ fn spawn_things_from_pot(
     if ctx.tenth_anniversary
         && ctx.not_the_bees
         && !ctx.drunk_world
-        && gen_rand.next_range(0, 50) == 0
+        && main_rng.next_range(0, 50) == 0
     {
         let stack = main_rng.next_range(12, 21);
         early.push((1130, stack));
@@ -15399,7 +15650,7 @@ fn spawn_things_from_pot(
     }
     // :57184-57182 — the dungeon key: `genRand.Next(35)` consumes first, the
     // dungeon-wall/depth checks judge after.
-    if gen_rand.next_range(0, 35) == 0
+    if main_rng.next_range(0, 35) == 0
         && tr_core::scene::is_dungeon_wall(wall)
         && y as f64 > ctx.world_surface
     {
@@ -15407,19 +15658,22 @@ fn spawn_things_from_pot(
     }
     // :57189-57192 — the dontStarve fruit (`flag3` = above world surface +
     // `Main.dontStarveWorld` + `!Main.remixWorld`, `:57167`).
-    if flag3 && gen_rand.next_range(0, 20) == 0 {
-        // Named-argument evaluation order (`WorldGen.cs:57191`): the type
-        // (`GetFruitForPot`'s draws) is evaluated BEFORE the stack roll.
-        let fruit = get_fruit_for_pot(style, gen_rand);
-        let stack = gen_rand.next_range(1, 3);
-        return (with_pot_early(early, vec![(fruit, stack)]), false);
+    if flag3 && main_rng.next_range(0, 20) == 0 {
+        // Named-argument evaluation order (`WorldGen.cs:57749`): the type
+        // (`GetFruitForPot`'s draws, none out of world) is evaluated BEFORE
+        // the stack roll; the stack draw happens even when the guard returns
+        // `-1` (no item spawned).
+        let fruit = get_fruit_for_pot(x, y, style, ctx, main_rng);
+        let stack = main_rng.next_range(1, 3);
+        let drops = fruit.map(|id| vec![(id, stack)]).unwrap_or_default();
+        return (with_pot_early(early, drops), false);
     }
     // :57752-57756 — the getGoodWorld bomb: `if (Main.getGoodWorld &&
     // genRand.Next(num2) == 0) { Projectile.NewProjectile(..., i * 16 + 16,
     // j * 16 + 8, (float)Main.rand.Next(-100, 101) * 0.002f, 0f, type, 0,
     // 0f, Main.myPlayer, 16f, 16f); return; }` (`type`/`num2` carry the
     // tenth-anniversary rewrite above).
-    if ctx.get_good && gen_rand.next_range(0, num2) == 0 {
+    if ctx.get_good && main_rng.next_range(0, num2) == 0 {
         let vx = main_rng.next_range(-100, 101) as f32 * 0.002;
         ctx.pending_pot_projectiles
             .borrow_mut()
@@ -15440,7 +15694,7 @@ fn spawn_things_from_pot(
     // arm, then the three depth bands with their nested `Next` rolls
     // (`Next(9)` -> Purple, `Next(7)` -> Red, `Next(6)` -> Yellow,
     // `Next(3) != 0` -> Blue else Green).
-    if ctx.remix_world && gen_rand.next_range(0, 5) == 0 {
+    if ctx.remix_world && main_rng.next_range(0, 5) == 0 {
         if main_rng.next_range(0, 2) == 0 {
             return (with_pot_early(early, vec![(75, 1)]), false);
         } else if ctx.zone_jungle {
@@ -15480,8 +15734,8 @@ fn spawn_things_from_pot(
     // :57248-57462 — the potion table: `genRand.Next(45) == 0 || (
     // Main.rand.Next(45) == 0 && expertMode)` — the `Main.rand` roll is
     // consumed whenever the `genRand` roll misses, expert or not.
-    if gen_rand.next_range(0, 45) == 0 || (main_rng.next_range(0, 45) == 0 && ctx.expert_mode) {
-        return (with_pot_early(early, potion_table(ctx, y, flag, flag2, gen_rand)), false);
+    if main_rng.next_range(0, 45) == 0 || (main_rng.next_range(0, 45) == 0 && ctx.expert_mode) {
+        return (with_pot_early(early, potion_table(ctx, y, flag, flag2, main_rng)), false);
     }
     // :57464-57466 — the netMode-2 wormhole potion: skipped (single player).
     // :57469-57475 — `num11 = Main.rand.Next(7)`, expert shifts it down one
@@ -15527,7 +15781,7 @@ fn spawn_things_from_pot(
     // fires for any cave-or-shallow cell and SKIPS (without its `genRand`
     // draw) in the deep-underworld band. The `genRand.Next(6)` sits after
     // the hearts arm, exactly as the C#.
-    if ctx.vampirism && (flag2 || flag) && gen_rand.next_range(0, 6) == 0 {
+    if ctx.vampirism && (flag2 || flag) && main_rng.next_range(0, 6) == 0 {
         let wood = if (4..=6).contains(&style) {
             2503
         } else if (7..=9).contains(&style) {
@@ -15552,7 +15806,7 @@ fn spawn_things_from_pot(
     if num11 == 2 {
         let stack = main_rng.next_range(10, 21);
         let mut arrow = 40;
-        if flag && gen_rand.next_range(0, 2) == 0 {
+        if flag && main_rng.next_range(0, 2) == 0 {
             arrow = if !ctx.hard_mode { 42 } else { 168 };
         }
         if y > ctx.underworld_layer {
@@ -15611,7 +15865,6 @@ fn spawn_things_from_pot(
                 pot_style_multiplier(style, ctx.hard_mode),
                 y,
                 flag,
-                gen_rand,
                 main_rng,
             ),
         ),
@@ -15627,12 +15880,12 @@ fn potion_table(
     y: i32,
     flag: bool,
     flag2: bool,
-    gen_rand: &mut tr_core::tile_light::FastRandom,
+    main_rng: &mut UnifiedRandom,
 ) -> Vec<(u16, i32)> {
     let mut drops = Vec::with_capacity(2);
     if (y as f64) < ctx.world_surface {
         // :57250-57285 — the surface band.
-        let num7 = gen_rand.next_range(0, 10);
+        let num7 = main_rng.next_range(0, 10);
         let id = match num7 {
             0 => 292,
             1 => 298,
@@ -15647,12 +15900,12 @@ fn potion_table(
             drops.push((id, 1));
         }
         if num7 >= 7 {
-            let stack = gen_rand.next_range(1, 3);
+            let stack = main_rng.next_range(1, 3);
             drops.push((2350, stack));
         }
     } else if flag {
         // :57286-57329 — the cave band.
-        let num8 = gen_rand.next_range(0, 11);
+        let num8 = main_rng.next_range(0, 11);
         let id = match num8 {
             0 => 289,
             1 => 298,
@@ -15669,12 +15922,12 @@ fn potion_table(
             drops.push((id, 1));
         }
         if num8 >= 7 {
-            let stack = gen_rand.next_range(1, 3);
+            let stack = main_rng.next_range(1, 3);
             drops.push((2350, stack));
         }
     } else if flag2 {
         // :57330-57397 — above the underworld.
-        let num9 = gen_rand.next_range(0, 15);
+        let num9 = main_rng.next_range(0, 15);
         let id = match num9 {
             0 => 296,
             1 => 295,
@@ -15696,15 +15949,15 @@ fn potion_table(
             drops.push((id, 1));
         }
         if num9 >= 7 {
-            let stack = gen_rand.next_range(1, 3);
+            let stack = main_rng.next_range(1, 3);
             drops.push((2350, stack));
         }
-        if gen_rand.next_range(0, 15) == 0 {
+        if main_rng.next_range(0, 15) == 0 {
             drops.push((4870, 1));
         }
     } else {
         // :57398-57461 — the deep band.
-        let num10 = gen_rand.next_range(0, 14);
+        let num10 = main_rng.next_range(0, 14);
         drops.push((
             match num10 {
                 0 => 296,
@@ -15725,7 +15978,7 @@ fn potion_table(
             },
             1,
         ));
-        if gen_rand.next_range(0, 5) == 0 {
+        if main_rng.next_range(0, 5) == 0 {
             drops.push((4870, 1));
         }
     }
@@ -15792,10 +16045,9 @@ fn coin_drops(
     num: f32,
     y: i32,
     flag: bool,
-    gen_rand: &mut tr_core::tile_light::FastRandom,
     main_rng: &mut UnifiedRandom,
 ) -> Vec<(u16, i32)> {
-    let mut num17: f32 = 200.0 + gen_rand.next_range(-100, 101) as f32;
+    let mut num17: f32 = 200.0 + main_rng.next_range(-100, 101) as f32;
     if (y as f64) < ctx.world_surface {
         num17 *= 0.5;
     } else if flag {
@@ -15917,71 +16169,71 @@ fn split_coins(mut num17: f32, main_rng: &mut UnifiedRandom) -> Vec<(u16, i32)> 
 /// The 2x1 pile loot table of `Check2x1` (`WorldGen.cs:47130-47245`): the
 /// coin/ore sub-styles keyed on the origin `frameX`, counts on the `genRand`
 /// stream. The `if` ranges are disjoint, so at most one block runs.
-fn pile_loot(frame_x: i32, gen_rand: &mut tr_core::tile_light::FastRandom) -> Vec<(u16, i32)> {
+fn pile_loot(frame_x: i32, main_rng: &mut UnifiedRandom) -> Vec<(u16, i32)> {
     let mut drops = Vec::new();
     if (576..=610).contains(&frame_x) {
         // The copper pile: one guaranteed pair plus the six conditional
         // pairs (:47142-47176).
-        drops.push((71, gen_rand.next_range(10, 100)));
-        drops.push((71, gen_rand.next_range(20, 100)));
-        if gen_rand.next_range(0, 3) != 0 {
-            drops.push((71, gen_rand.next_range(10, 100)));
+        drops.push((71, main_rng.next_range(10, 100)));
+        drops.push((71, main_rng.next_range(20, 100)));
+        if main_rng.next_range(0, 3) != 0 {
+            drops.push((71, main_rng.next_range(10, 100)));
         }
-        if gen_rand.next_range(0, 3) != 0 {
-            drops.push((71, gen_rand.next_range(20, 100)));
+        if main_rng.next_range(0, 3) != 0 {
+            drops.push((71, main_rng.next_range(20, 100)));
         }
-        if gen_rand.next_range(0, 2) == 0 {
-            drops.push((71, gen_rand.next_range(10, 100)));
+        if main_rng.next_range(0, 2) == 0 {
+            drops.push((71, main_rng.next_range(10, 100)));
         }
-        if gen_rand.next_range(0, 2) == 0 {
-            drops.push((71, gen_rand.next_range(20, 100)));
+        if main_rng.next_range(0, 2) == 0 {
+            drops.push((71, main_rng.next_range(20, 100)));
         }
-        if gen_rand.next_range(0, 3) == 0 {
-            drops.push((71, gen_rand.next_range(10, 100)));
+        if main_rng.next_range(0, 3) == 0 {
+            drops.push((71, main_rng.next_range(10, 100)));
         }
-        if gen_rand.next_range(0, 3) == 0 {
-            drops.push((71, gen_rand.next_range(20, 100)));
+        if main_rng.next_range(0, 3) == 0 {
+            drops.push((71, main_rng.next_range(20, 100)));
         }
-        if gen_rand.next_range(0, 4) == 0 {
-            drops.push((71, gen_rand.next_range(10, 100)));
+        if main_rng.next_range(0, 4) == 0 {
+            drops.push((71, main_rng.next_range(10, 100)));
         }
-        if gen_rand.next_range(0, 4) == 0 {
-            drops.push((71, gen_rand.next_range(20, 100)));
+        if main_rng.next_range(0, 4) == 0 {
+            drops.push((71, main_rng.next_range(20, 100)));
         }
-        if gen_rand.next_range(0, 5) == 0 {
-            drops.push((71, gen_rand.next_range(10, 100)));
+        if main_rng.next_range(0, 5) == 0 {
+            drops.push((71, main_rng.next_range(10, 100)));
         }
-        if gen_rand.next_range(0, 5) == 0 {
-            drops.push((71, gen_rand.next_range(20, 100)));
+        if main_rng.next_range(0, 5) == 0 {
+            drops.push((71, main_rng.next_range(20, 100)));
         }
     } else if (612..=646).contains(&frame_x) {
-        drops.push((72, gen_rand.next_range(10, 100)));
-        if gen_rand.next_range(0, 2) == 0 {
-            drops.push((72, gen_rand.next_range(20, 100)));
+        drops.push((72, main_rng.next_range(10, 100)));
+        if main_rng.next_range(0, 2) == 0 {
+            drops.push((72, main_rng.next_range(20, 100)));
         }
-        if gen_rand.next_range(0, 3) == 0 {
-            drops.push((72, gen_rand.next_range(30, 100)));
+        if main_rng.next_range(0, 3) == 0 {
+            drops.push((72, main_rng.next_range(30, 100)));
         }
     } else if (648..=682).contains(&frame_x) {
-        drops.push((73, gen_rand.next_range(1, 6)));
-        if gen_rand.next_range(0, 2) == 0 {
-            drops.push((73, gen_rand.next_range(2, 6)));
+        drops.push((73, main_rng.next_range(1, 6)));
+        if main_rng.next_range(0, 2) == 0 {
+            drops.push((73, main_rng.next_range(2, 6)));
         }
-        if gen_rand.next_range(0, 3) == 0 {
-            drops.push((73, gen_rand.next_range(3, 6)));
+        if main_rng.next_range(0, 3) == 0 {
+            drops.push((73, main_rng.next_range(3, 6)));
         }
     } else if (684..=718).contains(&frame_x) {
-        drops.push((181, gen_rand.next_range(1, 4)));
+        drops.push((181, main_rng.next_range(1, 4)));
     } else if (720..=754).contains(&frame_x) {
-        drops.push((180, gen_rand.next_range(1, 4)));
+        drops.push((180, main_rng.next_range(1, 4)));
     } else if (756..=790).contains(&frame_x) {
-        drops.push((177, gen_rand.next_range(1, 4)));
+        drops.push((177, main_rng.next_range(1, 4)));
     } else if (792..=826).contains(&frame_x) {
-        drops.push((179, gen_rand.next_range(1, 4)));
+        drops.push((179, main_rng.next_range(1, 4)));
     } else if (828..=862).contains(&frame_x) {
-        drops.push((178, gen_rand.next_range(1, 4)));
+        drops.push((178, main_rng.next_range(1, 4)));
     } else if (864..=898).contains(&frame_x) {
-        drops.push((182, gen_rand.next_range(1, 4)));
+        drops.push((182, main_rng.next_range(1, 4)));
     }
     drops
 }
@@ -16633,8 +16885,10 @@ fn place_item_and_consume_with_rng(
     style: i32,
     dir: i32,
     rng: &mut tr_core::unified_random::UnifiedRandom,
+    players: &[(f32, f32, f32, f32)],
 ) -> Option<Vec<edit::TileKill>> {
-    let kills = edit::place_item_tile_kills_with_rng(world, tx, ty, kind, style, dir, rng)?;
+    let kills =
+        edit::place_item_tile_kills_with_rng_players(world, tx, ty, kind, style, dir, rng, players)?;
     held.count = held.count.saturating_sub(1);
     Some(kills)
 }
@@ -17104,6 +17358,16 @@ pub(crate) fn place_tile(app: &mut App, tx: i32, ty: i32, kind: u16) -> bool {
     {
         return false;
     }
+    // `Player.PlaceThing_Tiles_BlockPlacementIfOverPlayers`
+    // (`Player.cs:41826-41886`): the live local player's hitbox (the port's
+    // `App` carries no remote roster); `!dead && !ghost` mirrors the C# gate.
+    let player_boxes: Vec<(f32, f32, f32, f32)> = app
+        .player
+        .as_ref()
+        .filter(|p| !p.dead && !p.ghost)
+        .map(|p| (p.x, p.y, p.width, p.height))
+        .into_iter()
+        .collect();
     let Some(placement_kills) = place_item_and_consume_with_rng(
         &mut app.world,
         &mut app.inventory[app.selected],
@@ -17113,6 +17377,7 @@ pub(crate) fn place_tile(app: &mut App, tx: i32, ty: i32, kind: u16) -> bool {
         style,
         dir,
         app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+        &player_boxes,
     ) else {
         return false;
     };
@@ -18197,6 +18462,7 @@ fn resolve_melee_strike(
                     // port accumulates it from 0 and adds to the f32 `raw`
                     // (the pre-variance damage the DamageVar below rolls).
                     let mut bonus = 0i32;
+                    let dust_ctx = app.spawn_ctx();
                     crate::snapping_stone::try_making_snapping_stone_strike(
                         &mut app.projectiles,
                         &app.world,
@@ -18207,6 +18473,7 @@ fn resolve_melee_strike(
                         idx,
                         &mut bonus,
                         1,
+                        Some((&mut app.dust, &dust_ctx)),
                         strike_rng,
                     );
                     raw += bonus as f32;
@@ -27536,6 +27803,25 @@ mod tests {
             !is_alchemy_plant_harvestable(5, 100, &herb_ctx(true, 0, false, true, 0.9, 40500.5)),
             "raining and above the surface fails"
         );
+        // remixWorld (`WorldGen.cs:66800-66804`): the depth flag flips to
+        // `y < maxTilesY - 350`, so the shallow band is the bottom 350 rows.
+        let remix_rain = DropCtx {
+            remix_world: true,
+            max_tiles_y: 1000,
+            ..herb_ctx(true, 0, false, true, 0.9, 40500.5)
+        };
+        assert!(
+            is_alchemy_plant_harvestable(5, 600, &remix_rain),
+            "remix: above maxTilesY-350 is deep while raining"
+        );
+        assert!(
+            !is_alchemy_plant_harvestable(5, 700, &remix_rain),
+            "remix: bottom 350 rows fail under rain"
+        );
+        assert!(
+            is_alchemy_plant_harvestable(5, 700, &herb_ctx(true, 0, false, true, 0.9, 40500.5)),
+            "non-remix: y 700 stays deep under rain"
+        );
         // Styles 2 and 6 have no window.
         assert!(!is_alchemy_plant_harvestable(2, 100, &day));
         assert!(!is_alchemy_plant_harvestable(6, 100, &day));
@@ -34324,7 +34610,7 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
                 bottom.distance(target) < 36.0
             });
         if app.world.dd2_spawn_hold > 60 && stand_active {
-            // `DD2Event.cs:1783` — `PlaySound(SoundID.NPCDeath7, x*16+8,
+            // `DD2Event.cs:1785` — `PlaySound(SoundID.NPCDeath7, x*16+8,
             // y*16+8)`, the style façade (its GetRandomPitch draw rides the
             // audio-only stream).
             app.audio.play_npc_death_style(
@@ -34333,7 +34619,36 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
                 target.y,
                 app.rngs.stream(crate::app::RngKey::UpdatePlayers),
             );
-            app.world.dd2_spawn_hold = 60;
+            // `DD2Event.RequestToSkipWaitTime` (`DD2Event.cs:1781-1795`) netMode
+            // split: single-player runs `AttemptToSkipWaitTime`; a client sends
+            // `143` and leaves its local hold untouched; the server writes
+            // nothing more (the host's `143` handler in `netglue.rs` applies the
+            // hold + broadcasts `116`).
+            match &app.net {
+                crate::app::NetRole::Off => {
+                    if let Some(hold) =
+                        tr_core::dd2_victory::attempt_skip_wait_time(app.world.dd2_spawn_hold)
+                    {
+                        app.world.dd2_spawn_hold = hold;
+                    }
+                }
+                crate::app::NetRole::Client(client) => {
+                    client.send(&crate::net::C2s::CrystalInvasionSkip);
+                }
+                crate::app::NetRole::Host(server) => {
+                    // Host & Play: the host client's `143` reaches the
+                    // in-process server, which applies the skip and broadcasts
+                    // `116` (`DD2Event.cs:946-950`).
+                    if let Some(hold) =
+                        tr_core::dd2_victory::attempt_skip_wait_time(app.world.dd2_spawn_hold)
+                    {
+                        app.world.dd2_spawn_hold = hold;
+                        server.broadcast(&crate::net::S2c::CrystalInvasionWait(
+                            crate::net::CrystalInvasionWait { time_left: hold },
+                        ));
+                    }
+                }
+            }
         }
         return false;
     }
@@ -34417,6 +34732,15 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
     app.world.dd2_event_ongoing = true;
     app.world.dd2_wave = 1;
     app.world.dd2_wave_kills = 0.0;
+    // `DD2Event.StartInvasion` (`DD2Event.cs:263-267`): `FindProperDifficulty()`
+    // latches `OngoingDifficulty` ONCE (`ReadyForTier2` = `hardMode &&
+    // NPC.downedMechBossAny`, `ReadyForTier3` = `hardMode && downedGolemBoss`);
+    // no caller passes a `difficultyOverride` (`SummonCrystalDirect` `:597`).
+    app.world.dd2_difficulty = tr_core::dd2::find_tier(
+        app.world.hard_mode,
+        app.world.downed_mech_boss_any(),
+        app.world.downed_golem,
+    );
     // `:273`: `NPC.totalInvasionPoints = 0f`.
     app.world.total_invasion_points = 0.0;
     app.world.dd2_lost = false;
@@ -34427,6 +34751,14 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
     app.world.dd2_betsy_spawned = false;
     app.world.dd2_latches = tr_core::dd2::DownedLatches::default();
     app.world.dd2_spawn_hold = tr_core::dd2::SPAWN_HOLD_START;
+    // `DD2Event.StartInvasion` (`DD2Event.cs:263-267`): `FindProperDifficulty()`
+    // latches `OngoingDifficulty` for the whole run (every later wave/kill
+    // read uses the latch).
+    app.world.dd2_difficulty = tr_core::dd2::find_tier(
+        app.world.hard_mode,
+        app.world.downed_mech_boss_any(),
+        app.world.downed_golem,
+    );
     crate::world_sim::npcs::wipe_dd2_entities(app, true);
     // `DD2Event.cs:278-283` — `WorldGen.BroadcastText("DungeonDefenders2.
     // InvasionStart", INFO_START_INVASION_COLOR)` + the progress dial seed;

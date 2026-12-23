@@ -275,14 +275,14 @@ pub struct FishingAttempt {
     pub water_needed: i32,
     /// `fisher.waterQuality` after the quality flip (`1f - quality`).
     pub water_quality: f32,
-    /// The junk roll inputs (`:20732`): both `Next(50) > level` rolls and
+    /// The junk roll inputs (`:20759`): both `Next(50) > level` rolls and
     /// the pond below the needed size.
     pub junk: bool,
-    /// The depth ladder (`:20684-20731`): vanilla 0 = the space, 1 = the
+    /// The depth ladder (`:20711-20758`): vanilla 0 = the space, 1 = the
     /// surface, 2 = the underground, 3 = the cavern, 4 = the underworld;
     /// the REMIX world swaps 2/3 and re-rolls the cavern to 1 at 50 %.
     pub height_level: i32,
-    /// The rolled rarity tiers (`FishingCheck_RollDropLevels`, `:20733`).
+    /// The rolled rarity tiers (`FishingCheck_RollDropLevels`, `:20760`).
     pub common: bool,
     pub uncommon: bool,
     pub rare: bool,
@@ -290,45 +290,45 @@ pub struct FishingAttempt {
     pub legendary: bool,
     pub crate_hit: bool,
     /// The quest-fish probe's result (`FishingCheck_ProbeForQuestFish`,
-    /// `:21495-21510`): the angler's current quest item, -1 when gated.
+    /// `:21522-21537`): the angler's current quest item, -1 when gated.
     pub quest_fish: i32,
 }
 
 /// The world/player inputs `TryBuildFishingContext` reads beyond the pond
-/// (`Projectile.cs:20597-20737`). The zone flags ride [`FishingContext`]'s
+/// (`Projectile.cs:20622-20764`). The zone flags ride [`FishingContext`]'s
 /// player lanes; this struct carries the scalars the attempt builder needs.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AttemptInputs {
-    /// `Main.player[owner].wet` (`:20599`) — the submerged-player gate.
+    /// `Main.player[owner].wet` (`:20624`) — the submerged-player gate.
     pub player_wet: bool,
-    /// The bobber's `base.Center.Y` (`:20599`) — the submerged gate compares
+    /// The bobber's `base.Center.Y` (`:20624`) — the submerged gate compares
     /// it against the mounted-center line.
     pub bobber_center_y: f32,
-    /// `RotatedRelativePoint(MountedCenter).Y` (`:20599`) — the bobber must
+    /// `RotatedRelativePoint(MountedCenter).Y` (`:20624`) — the bobber must
     /// sit at or below this line while the player is wet.
     pub player_mounted_y: f32,
-    /// `Main.notTheBeesWorld` (`:20610`, `:20868`).
+    /// `Main.notTheBeesWorld` (`:20635`, `:20895`).
     pub not_the_bees: bool,
-    /// `Main.remixWorld` (`:20685`).
+    /// `Main.remixWorld` (`:20712`).
     pub remix: bool,
-    /// `GetFishingConditions().FinalFishingLevel` (`:20632`).
+    /// `GetFishingConditions().FinalFishingLevel` (`:20658`).
     pub base_level: i32,
-    /// `GetFishingConditions().BaitItemType` (`:20620`).
+    /// `GetFishingConditions().BaitItemType` (`:20644`).
     pub bait_type: u16,
     /// `ItemID.Sets.CanFishInLava[PoleItemType] || IsLavaBait[BaitItemType]
-    /// || accLavaFishing` (`:20637`).
+    /// || accLavaFishing` (`:20663`).
     pub can_fish_in_lava: bool,
-    /// `Main.player[owner].luck` (`:20673-20683`).
+    /// `Main.player[owner].luck` (`:20700-20710`).
     pub luck: f32,
-    /// `Main.player[owner].cratePotion` (`:21520`).
+    /// `Main.player[owner].cratePotion` (`:21547`).
     pub crate_potion: bool,
     /// The chum count (`GetFishingPondState`'s out param — the port's caller
     /// feeds it; the chum projectile book is unported, so 0 in live play).
     pub chums_in_water: i32,
-    /// `NPC.AnyNPCs(370)` (`:20623`) — a living Duke Fishron refuses the
+    /// `NPC.AnyNPCs(370)` (`:20649`) — a living Duke Fishron refuses the
     /// Truffle Worm's duke arm.
     pub duke_alive: bool,
-    /// The quest probe's inputs (`:21495-21510`): the angler's current quest
+    /// The quest probe's inputs (`:21522-21537`): the angler's current quest
     /// item, whether the player already holds it, whether an Angler (369)
     /// lives, and `Main.anglerQuestFinished`.
     pub quest_item: i32,
@@ -337,34 +337,37 @@ pub struct AttemptInputs {
     pub angler_quest_finished: bool,
 }
 
-/// Why `TryBuildFishingContext` refused (`Projectile.cs:20597-20737`) — the
+/// Why `TryBuildFishingContext` refused (`Projectile.cs:20622-20764`) — the
 /// caller maps each to its `displayedFishingInfo` text / duke-arm side effect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttemptRefusal {
-    /// `:20599-20602` — the player is wet and the bobber is above the
+    /// `:20624-20627` — the player is wet and the bobber is above the
     /// mounted-center line.
     PlayerSubmerged,
-    /// `:20614-20618` — fewer than 75 water tiles ("NotEnoughWater").
+    /// `:20639-20643` — fewer than 75 water tiles ("NotEnoughWater").
     NotEnoughWater,
-    /// `:20620-20631` — the bait is the Truffle Worm (2673); the duke arm
+    /// `:20646-20656` — the bait is the Truffle Worm (2673); the duke arm
     /// (`ai[1]`/`localAI` writes) fires only when `duke_arm` is true.
     TruffleWorm { duke_arm: bool },
-    /// `:20633-20636` — the final fishing level is 0.
+    /// `:20658-20662` — the final fishing level is 0.
     ZeroLevel,
 }
 
 /// `FishingCheck`'s attempt builder (`TryBuildFishingContext`,
-/// `:20597-20737`): the gates, the level adjustments and the rolls, in the
+/// `:20622-20764`): the gates, the level adjustments and the rolls, in the
 /// C#'s exact draw order. `position_y` is the bobber's `base.position.Y`
-/// (the atmo formula reads it, `:20653` — NOT the tile row). The roll rng
+/// (the atmo formula reads it, `:20680` — NOT the tile row). The roll rng
 /// rides the caller (the C# `Main.rand` under the `UpdateProjectiles` swap).
 ///
-/// Draw order (the RNG contract): bees honey `Next(2)` (`:20610`, only in a
-/// bees world, BEFORE the 75 gate) → [truffle duke `Next(-180,-60)`
-/// (`:20625`)] → luck gate `NextFloat` + scale `NextFloat` (`:20675-20682`)
-/// → remix cavern `Next(2)` (`:20707`) → junk `Next(50)` ×2 (`:20732`,
-/// short-circuit) → drop levels ×6 (`:21550-21573`) → `PrepareFishingContext`
-/// (`:20857-20908`).
+/// Draw order (the RNG contract): bees honey `Next(2)` (`:20635`, only in a
+/// bees world, BEFORE the 75 gate) → luck gate `NextFloat` + scale `NextFloat`
+/// (`:20702-20709`) → remix cavern `Next(2)` (`:20734`) → junk `Next(50)` ×2
+/// (`:20759`, short-circuit) → drop levels ×6 (`:21577-21600`) →
+/// `PrepareFishingContext` (`:20884-20935`). The Truffle Worm duke-arm
+/// `Next(-180,-60)` (`:20651`) is NOT drawn here: the builder returns
+/// `Err(AttemptRefusal::TruffleWorm { duke_arm })` and the caller
+/// (`projectile_bobber.rs`) owns that draw (same stream position: no draws
+/// sit between the honey coin and it).
 pub fn try_build_fishing_attempt(
     world: &World,
     x: i32,
@@ -374,22 +377,22 @@ pub fn try_build_fishing_attempt(
     zones: &mut FishingContext,
     rng: &mut dyn DropRng,
 ) -> Result<FishingAttempt, AttemptRefusal> {
-    // `:20599-20602`: the submerged-player gate.
+    // `:20624-20627`: the submerged-player gate.
     if inputs.player_wet && !(inputs.bobber_center_y >= inputs.player_mounted_y) {
         return Err(AttemptRefusal::PlayerSubmerged);
     }
     let pond = get_fishing_pond_state(world, x, y);
     let mut in_honey = pond.in_honey;
-    // `:20610-20613`: the bees-world honey nullification — one coin BEFORE
+    // `:20635-20638`: the bees-world honey nullification — one coin BEFORE
     // the 75-tile gate.
     if inputs.not_the_bees && rng.next_range(0, 2) == 0 {
         in_honey = false;
     }
-    // `:20614-20618`: the hard 75-tile floor.
+    // `:20639-20643`: the hard 75-tile floor.
     if pond.water_tiles < 75 {
         return Err(AttemptRefusal::NotEnoughWater);
     }
-    // `:20620-20631`: the Truffle Worm — the duke arm needs the ocean edge,
+    // `:20646-20656`: the Truffle Worm — the duke arm needs the ocean edge,
     // >1000 water tiles and no living Duke Fishron.
     if inputs.bait_type == 2673 {
         let duke_arm = (x < 380 || x > world.width - 380)
@@ -398,11 +401,11 @@ pub fn try_build_fishing_attempt(
         return Err(AttemptRefusal::TruffleWorm { duke_arm });
     }
     let mut level = inputs.base_level;
-    // `:20633-20636`: the zero-level gate.
+    // `:20658-20662`: the zero-level gate.
     if level == 0 {
         return Err(AttemptRefusal::ZeroLevel);
     }
-    // `:20638-20649`: the chum bonuses.
+    // `:20664-20675`: the chum bonuses.
     if inputs.chums_in_water > 0 {
         level += 11;
     }
@@ -412,7 +415,7 @@ pub fn try_build_fishing_attempt(
     if inputs.chums_in_water > 2 {
         level += 3;
     }
-    // `:20651-20662`: `waterNeededToFish = 300 * atmo`, the atmosphere from
+    // `:20677-20689`: `waterNeededToFish = 300 * atmo`, the atmosphere from
     // the height formula `num = maxTilesX / 4200`,
     // `atmo = (float)((double)(position.Y/16f - (60f + 10f*num²)) /
     // (worldSurface / 6.0))`, clamped 0.25..1. The inner subtraction is f32
@@ -428,13 +431,13 @@ pub fn try_build_fishing_attempt(
         atmo = 1.0;
     }
     let water_needed = (300.0f32 * atmo) as i32;
-    // `:20663-20668`: the quality scaling and the flip.
+    // `:20690-20695`: the quality scaling and the flip.
     let mut quality = pond.water_tiles as f32 / water_needed as f32;
     if quality < 1.0 {
         level = (level as f32 * quality) as i32;
     }
     let quality = 1.0 - quality;
-    // `:20673-20683`: the luck rolls — one gate draw, a second scale draw
+    // `:20700-20710`: the luck rolls — one gate draw, a second scale draw
     // only on a hit. Negative luck scales 0.9 - NextFloat*0.3, positive
     // 1.1 + NextFloat*0.3. ZERO luck still draws the else-gate ONCE
     // (`NextFloat() < 0.0` is always false, but the draw happens); only the
@@ -446,9 +449,9 @@ pub fn try_build_fishing_attempt(
     } else if rng.next_float() < inputs.luck {
         level = (level as f64 * (1.1 + rng.next_float() as f64 * 0.3)) as i32;
     }
-    // The depth ladder (`:20684-20731`). The REMIX world swaps the
+    // The depth ladder (`:20711-20758`). The REMIX world swaps the
     // underground/cavern bands and re-rolls the cavern to the surface at
-    // 50 % (`:20707-20710`); the vanilla ladder has NO re-roll.
+    // 50 % (`:20734-20737`); the vanilla ladder has NO re-roll.
     let height_level = if inputs.remix {
         let h = if (y as f64) < world.world_surface * 0.5 {
             0
@@ -473,16 +476,16 @@ pub fn try_build_fishing_attempt(
     } else {
         4
     };
-    // `:20732`: the junk roll — both `Next(50) > level` (short-circuit: the
+    // `:20759`: the junk roll — both `Next(50) > level` (short-circuit: the
     // second draws only when the first passed) and the short pond.
     let junk = rng.next_range(0, 50) > level
         && rng.next_range(0, 50) > level
         && pond.water_tiles < water_needed;
-    // `:20733`: the drop-level rolls.
+    // `:20760`: the drop-level rolls.
     let drops = roll_drop_levels(level, inputs.crate_potion, rng);
-    // `:20734`: the quest-fish probe.
+    // `:20761`: the quest-fish probe.
     let quest_fish = probe_quest_fish(inputs);
-    // `:20735`: the context preparation (the zone lanes + their rolls).
+    // `:20762`: the context preparation (the zone lanes + their rolls).
     zones.height_level = height_level;
     zones.y = y;
     zones.x = x;
@@ -523,7 +526,7 @@ pub fn try_build_fishing_attempt(
     })
 }
 
-/// `FishingCheck_ProbeForQuestFish` (`Projectile.cs:21495-21510`): the
+/// `FishingCheck_ProbeForQuestFish` (`Projectile.cs:21522-21537`): the
 /// angler's current quest item, cleared to -1 when the player already holds
 /// it, no Angler (369) lives, or the day's quest is finished.
 pub fn probe_quest_fish(inputs: &AttemptInputs) -> i32 {
@@ -582,7 +585,7 @@ fn solid_tiles_rect(world: &World, x: f32, y: f32, w: f32, h: f32) -> bool {
 /// `Main.rand` draw census only: the C# requests LakeSparkle/FakeFish
 /// particles throughout, and the particle bodies stay skipped (the
 /// dust/particle-skip convention), but every draw is taken here in the C#
-/// order so the `FishingCheck` hit roll (`:20589-20591`) and the rest of the
+/// order so the `FishingCheck` hit roll (`:20614-20615`) and the rest of the
 /// `UpdateProjectiles` stream stay aligned. `ctx` is the populated
 /// `FishingContext` (`PrepareFishingContext`), `rules` the vanilla table.
 pub fn spawn_fake_fish_in_water(
@@ -614,7 +617,7 @@ pub fn spawn_fake_fish_in_water(
         num6 += *f;
     }
     for i in min_x..=max_x {
-        // `:20523-20535` — count the liquid column from `y` down, capped at
+        // `:20521-20535` — count the liquid column from `y` down, capped at
         // 10 cells and stopping on air/solid/the underworld cap; fewer than
         // 3 wet cells skips the column.
         let mut num7 = 0;
@@ -650,7 +653,7 @@ pub fn spawn_fake_fish_in_water(
         let _fish_y =
             y * 16 + rng.next_range(num3 * 16 + 4, num7 * 16 + 16 - num3 * 16 - 4 + 1);
         let _variant = num6 * rng.next_float();
-        // `:20556-20564` — the `_availableFishTypesToShow` weighted pick draws
+        // `:20555-20564` — the `_availableFishTypesToShow` weighted pick draws
         // on `context.Random` (a context-local UnifiedRandom), not `Main.rand`.
         // `:20565` — the jump gate.
         let flag = rng.next_range(0, 4) == 0;

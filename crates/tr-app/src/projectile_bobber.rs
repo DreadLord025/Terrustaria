@@ -20,10 +20,11 @@
 //!   world tiles; the C# `Update` sets them AFTER the AI (`:16790-17007`), so
 //!   the port reads a one-tick-lagged state (the standing projectile-liquid
 //!   deviation, `projectile.rs`'s slot doc).
-//! - `SpawnFakeFishInWater` (`:20498-20606`) and its `Next(5)`/`Next(10)`/
-//!   `NextFromList` sparkle draws are SKIPPED (the dust/particle-skip
-//!   convention) — a recorded RNG-order deviation on the `UpdateProjectiles`
-//!   stream.
+//! - `SpawnFakeFishInWater` (`:20498-20606`): the particle bodies are skipped
+//!   (the dust/particle-skip convention) but its full `Main.rand` draw census
+//!   (`Next(5)`/`Next(10)`/... — ported in p00725) runs from
+//!   `fishing::spawn_fake_fish_in_water` before the `FishingCheck` hit roll,
+//!   so the `UpdateProjectiles` stream matches the C#.
 //! - The sonar popup (`PopupText.AssignAsSonarText`) is a draw seam with no
 //!   port consumer; the `SoundID.SonarPotion` trackable cue IS ported
 //!   (S1-E-21h d75 part 2): it queues on `wants_sound` (id 42, style 311)

@@ -14,7 +14,7 @@
 //!   * `update_summon_buff_arms` owns the 29 summon keep-alives + the
 //!     110/150/348 cap rows + the 216 respawn;
 //!   * `update_accessory_buff_arms` owns the accessory/pet/imbue block
-//!     (`:11052-11480` + `:12006-12053`) incl. the pets 40/41/152/91/92/341.
+//!     (`:11052-11480` + `:12088-12119`) incl. the pets 40/41/152/91/92/341.
 //! This pass dispatches ONLY the genuinely-missing ids at their C# positions:
 //!   - `:10010-10022` Sugar Rush 192 / Brain buff 321 (d73 stragglers)
 //!   - `:10132-10392` the DEBUFF ids the inline match does NOT own (wave B)
@@ -22,7 +22,7 @@
 //!   - `:10417-10536` the 18 orb ids (canonical g27)
 //!   - `:10537-10560` Ice Barrier 62 completion (d73 -- the inline endurance
 //!     half is folded out of the wave-A match so it is not applied twice)
-//!   - `:11481-12068` the late-pet / status / hunger ids the inline match and
+//!   - `:11481-12087` the late-pet / status / hunger ids the inline match and
 //!     the accessory pass do NOT own (wave E), plus the wave-D misc ids wave E
 //!     does not own (the DoT flags 70/397/20/24/137/67/68/39/323/44/324; Wet
 //!     103 stays with `refresh_wet_state`, Tipsy 25's COMPLETE arm is
@@ -118,8 +118,9 @@ const DEBUFF_DISPATCH: &[i32] = &[
 /// One tick of the `UpdateBuffs` frame + arm chain, in the C# statement order.
 /// Runs at the `world_sim/player.rs` post-tick seam AFTER
 /// `update_summon_buff_arms` and BEFORE `update_accessory_buff_arms`. The
-/// timer head (`buffs.rs::update_buffs_tick`) already ran in
-/// `update_with_grapple`; the orb counters were zeroed there too.
+/// timer head (`buffs.rs::update_buffs_tick`) already ran at the `UpdateBuffs`
+/// seam in `update_with_grapple` (after the scene-buff grants, before the
+/// inline match); the orb counters were zeroed there too.
 pub fn update_buff_frame(
     p: &mut Player,
     pool: &mut ProjectilePool,
@@ -282,8 +283,10 @@ pub fn update_buff_frame(
     while j < MAX_BUFFS {
         let buff = p.buffs.buff_type[j];
         // F4-6 — the C# `buffTime <= 0` skip (`:9942-9945`) runs BEFORE the
-        // decrement, so a buff that reached 0 this tick still runs its arm;
-        // the purge moved to `:25791-25797`. Allow `time == 0` here.
+        // decrement, so a buff that reached 0 THIS tick still runs its arm;
+        // the purge moved to `:25791-25797`. `update_buffs_tick` already
+        // marked a slot that was dead at loop entry with -1 (c4467-c4476),
+        // so `time == 0` here is exactly the 1 -> 0 expiry tick: allow it.
         if buff <= 0 || p.buffs.buff_time[j] < 0 {
             j += 1; // `:9942-9945`
             continue;
@@ -1388,5 +1391,34 @@ mod tests {
             "146 then 192: expect {expect}, got {}",
             p.move_speed
         );
+    }
+
+    /// c4467/c4468/c4469/c4470/c4471/c4472/c4473/c4475/c4476 — a slot already
+    /// dead at loop entry (`buffTime <= 0`, C# `:9942`) is marked -1 by the
+    /// timer tick and skipped by the `< 0` arm gate, while a slot decremented
+    /// 1 -> 0 THIS tick still runs its expiry-tick arm once (`:9948-9949`).
+    #[test]
+    fn c4467_stale_zero_timer_slot_is_skipped_but_the_expiry_tick_arms() {
+        // Pre-existing zero (e.g. TryToResetHungerToNeutral zeroed 333): the
+        // tick marks it -1; the Hungry arm (333) must NOT run.
+        let mut p = player();
+        let mut pool = ProjectilePool::default();
+        p.buffs.buff_type[0] = 333;
+        p.buffs.buff_time[0] = 0;
+        p.buffs.update_buffs_tick();
+        assert_eq!(p.buffs.buff_time[0], -1, "already-dead slot marked -1");
+        run(&mut p, &mut pool);
+        assert!(!p.hungry, "C# :9942 skips the stale zero-timer slot");
+        assert_eq!(p.stat_defense, 0, "no Hungry stat block applied");
+        // A live 1-timer slot decrements 1 -> 0 and still arms its expiry tick.
+        let mut p = player();
+        let mut pool = ProjectilePool::default();
+        p.buffs.buff_type[0] = 333;
+        p.buffs.buff_time[0] = 1;
+        p.buffs.update_buffs_tick();
+        assert_eq!(p.buffs.buff_time[0], 0, "1 -> 0 this tick keeps the arm");
+        run(&mut p, &mut pool);
+        assert!(p.hungry, "the 1 -> 0 expiry tick runs the arm (C# :9948-9949)");
+        assert_eq!(p.stat_defense, -2, "the Hungry fed-block penalty");
     }
 }

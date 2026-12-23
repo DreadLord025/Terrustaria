@@ -57,7 +57,7 @@ pub(crate) enum FrontScreen {
     /// issue-log screen `Main.OpenReportsMenu` opens (`Main.cs:53796-
     /// 53807`). The payload carries the reporters' log (empty in the
     /// port — no issue-report pipeline), the live scroll (the ctor's
-    /// `GoToBottom`, `:124`) and the Back target (`_previousUIState` +
+    /// `GoToBottom`, `:125`) and the Back target (`_previousUIState` +
     /// `_menuIdToGoBackTo`, `:36-41`).
     Reports(Box<ReportsState>),
     /// W4-d85's `UIWorldCreationAdvanced` (`UIWorldCreationAdvanced.cs:17`)
@@ -478,7 +478,7 @@ pub(crate) fn next_flow_state(
         // discard confirm on this screen (its draft is choice-only).
         FlowClick::WorldCreateBack => (Some(FrontScreen::WorldSelect), None, None),
         // Modes 5/9: Yes and No both reopen the screen the confirm came from
-        // (`Main.cs:49434-49439`, `:49684-49692`).
+        // (`Main.cs:50766-50785`, `:51039-51056`).
         FlowClick::ConfirmYes | FlowClick::ConfirmNo if page == Some(P::ConfirmDeletePlayer) => {
             (Some(FrontScreen::CharSelect), None, None)
         }
@@ -2067,7 +2067,7 @@ impl FrontScreenBehaviours for FrontScreen {
                                 label: ui::keyboard::enter_seed(),
                                 initial: String::new(),
                                 allow_empty: true,
-                                max_length: usize::MAX,
+                                max_length: i32::MAX as usize,
                                 context: ui::keyboard::Context::Text,
                             },
                             Some(FrontScreen::WorldCreation(draft)),
@@ -2432,7 +2432,7 @@ impl FrontScreenBehaviours for FrontScreen {
                                 label: ui::keyboard::enter_seed(),
                                 initial: String::new(),
                                 allow_empty: true,
-                                max_length: usize::MAX,
+                                max_length: i32::MAX as usize,
                                 context: ui::keyboard::Context::Text,
                             },
                             Some(front),
@@ -2645,8 +2645,12 @@ impl FrontScreenBehaviours for FrontScreen {
                 let action = |rr: [f32; 4], i: usize| {
                     ui::workshop_publish::pack_action_rect(lookups, rr, i)
                 };
+                let icon = |rr: [f32; 4], i: usize| {
+                    ui::workshop_publish::pack_icon_rect(lookups, rr, i)
+                };
+                let title = "UI.WorkshopSelectResourcePackToPublishMenuTitle";
                 let click = ui::workshop_publish::click_at(
-                    &l, rows, 82.0, scroll, action, mouse, double_click, false,
+                    &l, lookups, title, rows, 82.0, scroll, action, icon, mouse, double_click, false,
                 );
                 match click {
                     ui::workshop_publish::Click::Back => Some(FlowClick::WorkshopListBack),
@@ -2658,11 +2662,11 @@ impl FrontScreenBehaviours for FrontScreen {
                         // button's `LeftMouseDown` (`UIIconTextButton.cs:
                         // 102-106`) — the body double-click plays none.
                         let hit = ui::workshop_publish::hit_element(
-                            &l, rows, 82.0, scroll, action, mouse,
+                            &l, lookups, title, rows, 82.0, scroll, action, icon, mouse,
                         );
                         if hit.is_some_and(|id| {
                             id >= ui::workshop_publish::ROW_BASE
-                                && (id - ui::workshop_publish::ROW_BASE) % 2
+                                && (id - ui::workshop_publish::ROW_BASE) % ui::workshop_publish::ROW_PARTS
                                     == ui::workshop_publish::PART_ACTION
                         }) {
                             app.audio.play_menu("Menu_Tick");
@@ -2696,8 +2700,12 @@ impl FrontScreenBehaviours for FrontScreen {
                 let action = |rr: [f32; 4], i: usize| {
                     ui::workshop_publish::world_action_rect(lookups, rr, i)
                 };
+                let icon = |rr: [f32; 4], i: usize| {
+                    ui::workshop_publish::world_icon_rect(lookups, rr, i)
+                };
+                let title = "UI.WorkshopSelectWorldToPublishMenuTitle";
                 let click = ui::workshop_publish::click_at(
-                    &l, rows, 82.0, scroll, action, mouse, double_click, false,
+                    &l, lookups, title, rows, 82.0, scroll, action, icon, mouse, double_click, false,
                 );
                 match click {
                     ui::workshop_publish::Click::Back => Some(FlowClick::WorkshopListBack),
@@ -2708,11 +2716,11 @@ impl FrontScreenBehaviours for FrontScreen {
                         // IsValid gate here. The 12 cue is the button's
                         // `LeftMouseDown` (`UIIconTextButton.cs:102-106`).
                         let hit = ui::workshop_publish::hit_element(
-                            &l, rows, 82.0, scroll, action, mouse,
+                            &l, lookups, title, rows, 82.0, scroll, action, icon, mouse,
                         );
                         if hit.is_some_and(|id| {
                             id >= ui::workshop_publish::ROW_BASE
-                                && (id - ui::workshop_publish::ROW_BASE) % 2
+                                && (id - ui::workshop_publish::ROW_BASE) % ui::workshop_publish::ROW_PARTS
                                     == ui::workshop_publish::PART_ACTION
                         }) {
                             app.audio.play_menu("Menu_Tick");
@@ -2744,8 +2752,12 @@ impl FrontScreenBehaviours for FrontScreen {
                 let action = |rr: [f32; 4], i: usize| {
                     ui::workshop_publish::import_action_rect(lookups, rr, i)
                 };
+                let icon = |rr: [f32; 4], i: usize| {
+                    ui::workshop_publish::import_icon_rect(lookups, rr, i)
+                };
+                let title = "UI.WorkshopImportWorld";
                 let click = ui::workshop_publish::click_at(
-                    &l, rows, 96.0, scroll, action, mouse, double_click, true,
+                    &l, lookups, title, rows, 96.0, scroll, action, icon, mouse, double_click, true,
                 );
                 match click {
                     ui::workshop_publish::Click::Back => Some(FlowClick::WorkshopListBack),
@@ -3307,12 +3319,12 @@ impl App {
 
     /// The indicator's click (`IssueReportsIndicator.Draw`, `:64-68`):
     /// `OpenUI` (`:33-37` — `Main.OpenReportsMenu`) + `Hide` (`:27-31`).
-    /// The C# reads `Main.mouseLeft` (the HELD flag) inside the hover, so
-    /// the port fires on the press event while the button is hovered and
-    /// the menu regime is live — the draw site is `DrawMenu`'s tail
-    /// (`Main.cs:51886`), which covers BOTH the legacy pages and the 888
-    /// front screens (`MenuUI.Draw` at `:51063` precedes it). Returns
-    /// whether the click landed.
+    /// The C# reads `Main.mouseLeft` (the HELD flag) inside the hover every
+    /// Draw frame; this is the press-edge trigger (plus the per-frame
+    /// [`Self::issue_indicator_held_click`] for the held case, c1189/c1190).
+    /// The draw site is `DrawMenu`'s tail (`Main.cs:51886`), which covers
+    /// BOTH the legacy pages and the 888 front screens (`MenuUI.Draw` at
+    /// `:51063` precedes it). Returns whether the click landed.
     pub(crate) fn issue_indicator_click(&mut self) -> bool {
         if (self.menu.is_none() && self.front.is_none())
             || self.issue_indicator.display_up_percent == 0.0
@@ -3332,6 +3344,18 @@ impl App {
         self.open_reports();
         self.issue_indicator.hide();
         true
+    }
+
+    /// The per-frame held-left trigger (`IssueReportsIndicator.Draw`,
+    /// `:60-70`): the C# tests `if (Main.mouseLeft)` inside the hover every
+    /// drawn frame, so a press held elsewhere dragged onto the button — or
+    /// the button sliding under a held cursor — opens the reports page.
+    /// Called after each frame's draw (`loop.rs` RedrawRequested).
+    pub(crate) fn issue_indicator_held_click(&mut self) -> bool {
+        if !self.mouse_down {
+            return false;
+        }
+        self.issue_indicator_click()
     }
 
     /// `UIReportsPage`'s wheel (`UIList.ScrollWheel` through
@@ -3441,7 +3465,8 @@ impl App {
             }
         }
         // W4-f37 — the character creator's hair tab is a `UIList` with its
-        // own `UIScrollbar` (`UICharacterCreation.cs:1249-1260`); the wheel
+        // own `UIScrollbar` (`MakeHairstylesMenu`, `UICharacterCreation.cs:
+        // 254-304`, list `:267-273`, bar `:274-282`); the wheel
         // over the list/bar scrolls it (`UIList.ScrollWheel`,
         // `UIList.cs:107-114`) before the select-screen fallback below.
         // (Screen/mouse reads first: `state` borrows `self.front` mutably.)
@@ -4206,9 +4231,12 @@ impl App {
                 let l = ui::world_creation::layout(screen, 0.0);
                 ui::world_creation::hover_element(&l, self.front_pointer()).map(|id| id + 2000)
             }
-            // W4-g22 DOC-SWEEP — the keyboard's hover census: ONLY the
-            // Submit/Cancel pair sounds (`FadedMouseOver`); the grid keys
-            // are colour-only. The +3000 base keeps the ids separate.
+            // W4-g22 DOC-SWEEP / c1255 — the keyboard's pointer hit ids:
+            // every key is a real `UIElement` child with its `OnLeftClick`
+            // (`UIVirtualKeyboard.cs:251-252`), so the production
+            // `front_hit`/`front_press` path can click it. The hover SOUND
+            // census stays Submit/Cancel only (`front_hit_sounds`). The
+            // +3000 base keeps the ids separate.
             FrontScreen::Keyboard(session) => {
                 let l = ui::keyboard::layout_with_widths(
                     screen,
@@ -4218,7 +4246,16 @@ impl App {
                         .unwrap_or(0.0),
                     ui::text::death_font_width(&self.lookups, &session.request.label).unwrap_or(0.0),
                 );
-                ui::keyboard::hover_element(&l, self.front_pointer()).map(|id| id + 3000)
+                let can_restore = session.request.context.editing_sign()
+                    && !self.sign_cancel_cache.is_empty();
+                ui::keyboard::hit_element(
+                    &l,
+                    self.vk_grid,
+                    self.front_pointer(),
+                    session.request.context,
+                    can_restore,
+                )
+                .map(|id| id + 3000)
             }
             FrontScreen::WorkshopPublishPacks(state) => {
                 // The publish rows' double-click identity
@@ -4238,8 +4275,14 @@ impl App {
                     return Some(ui::select_hit::SCROLLBAR);
                 }
                 ui::workshop_publish::hit_element(
-                    &l, rows, 82.0, state.scroll,
+                    &l,
+                    &self.lookups,
+                    "UI.WorkshopSelectResourcePackToPublishMenuTitle",
+                    rows,
+                    82.0,
+                    state.scroll,
                     |rr, i| ui::workshop_publish::pack_action_rect(&self.lookups, rr, i),
+                    |rr, i| ui::workshop_publish::pack_icon_rect(&self.lookups, rr, i),
                     mouse,
                 )
             }
@@ -4259,8 +4302,14 @@ impl App {
                     return Some(ui::select_hit::SCROLLBAR);
                 }
                 ui::workshop_publish::hit_element(
-                    &l, rows, 82.0, state.scroll,
+                    &l,
+                    &self.lookups,
+                    "UI.WorkshopSelectWorldToPublishMenuTitle",
+                    rows,
+                    82.0,
+                    state.scroll,
                     |rr, i| ui::workshop_publish::world_action_rect(&self.lookups, rr, i),
+                    |rr, i| ui::workshop_publish::world_icon_rect(&self.lookups, rr, i),
                     mouse,
                 )
             }
@@ -4280,8 +4329,14 @@ impl App {
                     return Some(ui::select_hit::SCROLLBAR);
                 }
                 ui::workshop_publish::hit_element(
-                    &l, rows, 96.0, state.scroll,
+                    &l,
+                    &self.lookups,
+                    "UI.WorkshopImportWorld",
+                    rows,
+                    96.0,
+                    state.scroll,
                     |rr, i| ui::workshop_publish::import_action_rect(&self.lookups, rr, i),
+                    |rr, i| ui::workshop_publish::import_icon_rect(&self.lookups, rr, i),
                     mouse,
                 )
             }
@@ -4592,10 +4647,19 @@ impl App {
                 if hit == ui::select_hit::SCROLLBAR {
                     return true; // `UIScrollbar.cs:117-119`
                 }
+                // The inert title panel has no `OnMouseOver` (c1204/c1206).
+                if hit == ui::workshop_publish::TITLE {
+                    return false;
+                }
                 hit >= ui::workshop_publish::ROW_BASE
-                    && (hit - ui::workshop_publish::ROW_BASE) % 2
+                    && (hit - ui::workshop_publish::ROW_BASE) % ui::workshop_publish::ROW_PARTS
                         == ui::workshop_publish::PART_ACTION
             }
+            // The keyboard: ONLY the Submit/Cancel pair sounds on hover
+            // (`FadedMouseOver`, `UIVirtualKeyboard.cs:1071`); the grid keys'
+            // `OnMouseOver` swaps colours only (`:637-644`). Ids are
+            // `ui::keyboard::hit_element`'s 0/1 + the `front_hit` 3000 base.
+            Some(FrontScreen::Keyboard(_)) => hit == 3000 || hit == 3001,
             // The creation/keyboard/keyboard-less hit-tables list sounding
             // elements only (the scrollbar handle id included, B2).
             _ => true,
@@ -4640,9 +4704,15 @@ impl App {
                 | FrontScreen::WorkshopPublishWorlds(_)
                 | FrontScreen::WorkshopImportWorlds(_),
             ) => {
-                hit >= ui::workshop_publish::ROW_BASE
-                    && (hit - ui::workshop_publish::ROW_BASE) % 2
-                        == ui::workshop_publish::PART_BODY
+                if hit == ui::workshop_publish::TITLE
+                    || hit < ui::workshop_publish::ROW_BASE
+                {
+                    return false;
+                }
+                let part =
+                    (hit - ui::workshop_publish::ROW_BASE) % ui::workshop_publish::ROW_PARTS;
+                part == ui::workshop_publish::PART_BODY
+                    || part == ui::workshop_publish::PART_ICON
             }
             _ => false,
         }
@@ -5003,7 +5073,8 @@ pub(crate) mod front_flow_tests {
 
     /// DW-2.4 — `Settings::blood` arms the pool's `ChildSafety` gate at
     /// spawn: blood OFF arms the gate (`Disabled = false`) and a dangerous
-    /// type (227, one of `SetFactory.cs:97-107`'s blood set) re-types or
+    /// type (227, one of `ChildSafety.cs:13`'s `SafeDust` set, built with
+    /// `SetFactory.CreateBoolSet` at `SetFactory.cs:97-109`) re-types or
     /// deactivates per the spawn arm (`Dust.cs:194-213`); blood ON — the
     /// vanilla default — leaves the dangerous type untouched. The spawn-site
     /// gate, not the draw.
@@ -5089,6 +5160,7 @@ pub(crate) mod front_flow_tests {
             back_front: Some(FrontScreen::WorldSelect),
             back_page: None,
             back_faded: false,
+            ever_attached: false,
         };
         let (front, backup, page) = next_flow_state(
             Some(FrontScreen::Reports(Box::new(state))),
@@ -5106,6 +5178,7 @@ pub(crate) mod front_flow_tests {
             back_front: None,
             back_page: Some(P::Main),
             back_faded: false,
+            ever_attached: false,
         };
         let (front, _, page) = next_flow_state(
             Some(FrontScreen::Reports(Box::new(state))),
@@ -5118,7 +5191,7 @@ pub(crate) mod front_flow_tests {
     }
 
     /// W4-d85 row 10 — the Back panel's hit box at 1600x900
-    /// (`UIReportsPage.cs:125-130`: W 240 centred, y 805..855).
+    /// (`UIReportsPage.cs:126-134`: W 240 centred, y 805..855).
     #[test]
     fn w4_d85_the_reports_back_click_routes() {
         let state = ReportsState {
@@ -5127,6 +5200,7 @@ pub(crate) mod front_flow_tests {
             back_front: Some(FrontScreen::WorldSelect),
             back_page: None,
             back_faded: false,
+            ever_attached: false,
         };
         let front = FrontScreen::Reports(Box::new(state));
         let mut app = flow_app(Some(front.clone()), vec![], vec![]);
@@ -5186,7 +5260,7 @@ pub(crate) mod front_flow_tests {
     }
 
     /// W4-d85 FINAL — the indicator over a FRONT screen (`DrawMenu`'s tail
-    /// draws after `MenuUI.Draw`, `Main.cs:51063`→`:51886`): the click opens
+    /// draws at `DrawMenu`'s tail, `Main.cs:53272`, after `MenuUI.Draw`): the click opens
     /// the reports page with the live screen as the parked Back target
     /// (`OpenReportsMenu`'s `Main.MenuUI.CurrentState`).
     #[test]
@@ -5209,7 +5283,7 @@ pub(crate) mod front_flow_tests {
         assert_eq!(state.back_front, Some(FrontScreen::WorldSelect));
         assert!(state.back_page.is_none());
         // The in-world regime (no menu, no front) never draws the indicator —
-        // `DrawMenu` does not run (`Main.cs:62249`'s gameMenu branch).
+        // `DrawMenu` does not run (`if (gameMenu)`, `Main.cs:63822`).
         let mut app = flow_app(None, vec![], vec![]);
         app.issue_report_notify();
         app.issue_indicator.tick_draw();
@@ -5223,6 +5297,28 @@ pub(crate) mod front_flow_tests {
         app.mouse_pos = Vec2::new(1240.0, 640.0);
         assert!(!app.issue_indicator_click(), "no menu regime — no click");
         assert!(app.front.is_none());
+    }
+
+    /// c1189/c1190 — the indicator opens on the HELD `Main.mouseLeft`
+    /// (`IssueReportsIndicator.Draw`, `:60-70`), not only on the press edge.
+    #[test]
+    fn the_indicator_held_click_opens_while_left_is_held() {
+        let mut app = flow_app(Some(FrontScreen::WorldSelect), vec![], vec![]);
+        app.issue_report_notify();
+        app.issue_indicator.tick_draw();
+        app.lookups.ui_issue_button = Some(tr_render::SheetRect {
+            x: 0,
+            y: 0,
+            width: 34,
+            height: 34,
+            plain_frame: (0, 0),
+        });
+        app.mouse_pos = Vec2::new(1240.0, 640.0);
+        assert!(!app.issue_indicator_held_click(), "not held — no open");
+        app.mouse_down = true;
+        assert!(app.issue_indicator_held_click(), "held over the button opens");
+        assert!(matches!(app.front, Some(FrontScreen::Reports(_))));
+        assert!(!app.issue_indicator.should_be_showing, "Hide ran");
     }
 
     /// W4-d85 rows 11-12 — the Advanced-tab hops carry the draft through:
@@ -5391,7 +5487,7 @@ pub(crate) mod front_flow_tests {
 
     /// The front-screen single click is a **release** action: the C#
     /// `ClickEvent` fires only after `lastDown.ContainsPoint(MousePosition)`
-    /// (`UserInterface.cs:243-250`). The press alone must not launch the world.
+    /// (`UI/UserInterface.cs:249-252`). The press alone must not launch the world.
     #[test]
     fn w5_front_play_activates_on_release_not_press() {
         let mut app = flow_app(None, Vec::new(), Vec::new());
@@ -5474,7 +5570,7 @@ pub(crate) mod front_flow_tests {
     }
 
     /// L2-6 — the reports page's Back panel is a `FadedMouseOver` target
-    /// (`UIReportsPage.cs:213-217`), so hovering it must answer a sounding
+    /// (`UIReportsPage.cs:217-222`), so hovering it must answer a sounding
     /// hit for the loop's 12.
     #[test]
     fn l2_6_the_reports_back_panel_is_a_hover_target() {
@@ -5485,6 +5581,7 @@ pub(crate) mod front_flow_tests {
             back_front: None,
             back_page: None,
             back_faded: false,
+            ever_attached: false,
         })));
         let (sw, sh) = app.front_screen_size();
         let screen = Vec2::new(sw, sh);
@@ -5530,9 +5627,10 @@ pub(crate) mod front_flow_tests {
     }
 
     /// L1-8 / L1-9 — world entry sets `instantBGTransitionCounter = 10`
-    /// (`Player.cs:37569`) and does NOT re-zero `Main.tileFrame`/
-    /// `tileFrameCounter` (a boot-only `Initialize_AlmostEverything` reset,
-    /// `Main.cs:8393-8394`).
+    /// (`Main.cs:64270`, `Player.cs:37917`) and does NOT re-zero
+    /// `Main.tileFrame`/`tileFrameCounter` (load-only defaults, not a
+    /// world-entry write; `Main.cs:8393-8394` is the unrelated
+    /// `tileLavaDeath` table).
     #[test]
     fn l1_8_l1_9_world_entry_arms_bg_instant_and_keeps_tile_frames() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -5541,7 +5639,7 @@ pub(crate) mod front_flow_tests {
         app.tile_anim.tile_frame_counter[4] = 3;
         app.tile_anim.weather_vane_bobframe = 5;
         app.enter_loaded_world();
-        assert_eq!(app.bg_instant, 10, "Player.cs:37569");
+        assert_eq!(app.bg_instant, 10, "Main.cs:64270");
         assert_eq!(app.tile_anim.tile_frame[4], 7, "tileFrame is process state");
         assert_eq!(app.tile_anim.tile_frame_counter[4], 3);
         assert_eq!(app.tile_anim.weather_vane_bobframe, 5);
@@ -5597,7 +5695,8 @@ pub(crate) mod front_flow_tests {
             (front.is_some(), backup.is_some(), page),
             (false, false, Some(P::Main))
         );
-        // Play -> the world select (`Main.cs:66245-66249` + `:49468-49472`).
+        // Play -> the world select (`Main.SelectPlayer`, `Main.cs:68049-68099`,
+        // then mode 6 `Main.cs:50834-50836`).
         let (front, backup, page) = next_flow_state(
             Some(FrontScreen::CharSelect),
             None,
@@ -5609,7 +5708,7 @@ pub(crate) mod front_flow_tests {
             (Some(FrontScreen::WorldSelect), false, false)
         );
         // Delete -> mode 5 clears the 888 state (`UICharacterListItem.cs:
-        // 242-254`, `Main.cs:51066-51069`'s else branch).
+        // 243-255`, `Main.cs:50766-50785`).
         let (front, backup, page) = next_flow_state(
             Some(FrontScreen::CharSelect),
             None,
@@ -5644,7 +5743,8 @@ pub(crate) mod front_flow_tests {
             (front.is_some(), backup.is_some(), page.is_some()),
             (false, false, false)
         );
-        // World Delete -> mode 9 (`UIWorldListItem.cs:346-358`).
+        // World Delete -> mode 9 (`UIWorldListItem.cs:347-359`,
+        // `Main.cs:51039-51056`).
         let (front, backup, page) = next_flow_state(
             Some(FrontScreen::WorldSelect),
             None,
@@ -5721,8 +5821,8 @@ pub(crate) mod front_flow_tests {
 
     /// W4-g22 DOC-SWEEP wiring witness — a category click on the live
     /// creator plays ONE Menu_Tick (`Click_CharInfo`'s 12,
-    /// `UICharacterCreation.cs:1270`) and the category lands; a dead click
-    /// on the panel plays nothing.
+    /// `UICharacterCreation.cs:1295-1301` at `:1297`) and the category lands;
+    /// a dead click on the panel plays nothing.
     #[test]
     fn doc_sweep_a_category_click_plays_one_tick() {
         let mut app = flow_app(
@@ -5750,9 +5850,10 @@ pub(crate) mod front_flow_tests {
     }
 
     /// W4-g22 DOC-SWEEP wiring witness — the naming plate plays ONE
-    /// Menu_Open (`Click_Naming`'s 10, `:1661`) and opens the keyboard;
-    /// Back on a clean draft plays ONE Menu_Close (`GoBack`'s 11, `:1212`)
-    /// and returns to the char select — no second cue from the hop.
+    /// Menu_Open (`Click_Naming`'s 10, `UICharacterCreation.cs:1681-1687` at
+    /// `:1683`) and opens the keyboard; Back on a clean draft plays ONE
+    /// Menu_Close (`GoBack`'s 11, `:1237-1249` at `:1239`) and returns to the
+    /// char select — no second cue from the hop.
     #[test]
     fn doc_sweep_naming_and_back_play_their_own_cues_once() {
         let mut app = flow_app(
@@ -5779,9 +5880,10 @@ pub(crate) mod front_flow_tests {
     }
 
     /// W4-g22 DOC-SWEEP wiring witness — a difficulty row plays ONE
-    /// Menu_Tick (`UIDifficultyButton.LeftMouseDown`, `:84`) and the pick
-    /// lands; the randomize-player button plays ONE Menu_Tick
-    /// (`Click_RandomizePlayer`, `:1547`).
+    /// Menu_Tick (`UIDifficultyButton.LeftMouseDown`, `UIDifficultyButton.cs:
+    /// 82-87` at `:85`) and the pick lands; the randomize-player button plays
+    /// ONE Menu_Tick (`Click_RandomizePlayer`, `UICharacterCreation.cs:1567-1569`
+    /// at `:1569`).
     #[test]
     fn doc_sweep_difficulty_and_randomize_play_the_tick_counts() {
         let mut app = flow_app(
@@ -5792,7 +5894,8 @@ pub(crate) mod front_flow_tests {
         app.pointer.tick(300.0);
         let (sw, sh) = app.screen_size();
         let l = ui::char_creation::layout(Vec2::new(sw, sh), 0.0);
-        // The Expert row (display index 2 -> id 1).
+        // The Mediumcore row (display index 2 -> id 1, `UICharacterCreation.cs:
+        // 899`; `DIFFICULTY_IDS = [3, 0, 1, 2]`).
         app.mouse_pos = centre(l.difficulty_buttons[2]);
         let before = app.audio.played_count();
         front_press(&mut app);
@@ -5807,9 +5910,10 @@ pub(crate) mod front_flow_tests {
         app.mouse_pos = centre(l.template_buttons[2]);
         let before = app.audio.played_count();
         front_press(&mut app);
-        // `Click_RandomizePlayer` plays :1547, then the
-        // `Click_CharClothStyle` tail :1288, then the one voice preview
-        // (:1654-1655).
+        // `Click_RandomizePlayer` plays `:1569`, then the
+        // `Click_CharClothStyle` tail `:1315`, then the one voice preview
+        // (`UpdateSelectedGender` -> `PlayVoicePreview`, `:1332-1336`,
+        // `:1539-1549`).
         assert_eq!(app.audio.played_count(), before + 3, "two 12s + voice");
     }
 
@@ -5827,15 +5931,11 @@ pub(crate) mod front_flow_tests {
         );
         let (sw, sh) = app.screen_size();
         let l = ui::char_creation::layout(Vec2::new(sw, sh), 0.0);
-        // The loop's cursor-moved path (`app/loop.rs`'s Bug-17 block).
+        // The loop's cursor-moved path (`app/loop.rs`'s Bug-17 block):
+        // drive the production `App::front_hover_tick` latch (gate included).
         let hover = |app: &mut App| {
             let hit = app.front_hit();
-            if hit != app.front_hover_hit {
-                if hit.is_some() {
-                    app.audio.play_menu("Menu_Tick");
-                }
-                app.front_hover_hit = hit;
-            }
+            app.front_hover_tick(hit);
         };
         app.mouse_pos = centre(l.categories[2]);
         let before = app.audio.played_count();
@@ -5858,8 +5958,9 @@ pub(crate) mod front_flow_tests {
     /// W4-g22 DOC-SWEEP wiring witness — a size row on the live world
     /// creator plays ONE Menu_Tick (the GroupOptionButton 12) and the pick
     /// lands; the seed plate plays ONE Menu_Open (`OpenSeedInputMenu`'s 10,
-    /// `:704`) and opens the keyboard; Back plays ONE Menu_Close (the hop's
-    /// 11, `GoBack` `:672`) — never doubled.
+    /// `UIWorldCreation.cs:706-712` at `:708`) and opens the keyboard; Back
+    /// plays ONE Menu_Close (the hop's 11, `GoBack` `:674-678` at `:676`) —
+    /// never doubled.
     #[test]
     fn doc_sweep_world_creator_rows_and_plates_play_once() {
         let mut app = flow_app(
@@ -5893,7 +5994,7 @@ pub(crate) mod front_flow_tests {
     }
 
     /// W4-g22 DOC-SWEEP witness — the seed submit's special-seed cue
-    /// (`UIWorldCreation.cs:834`'s 24): a seed text resolving a generation
+    /// (`UIWorldCreation.cs:838`'s 24): a seed text resolving a generation
     /// option plays Chat ON TOP of the submit's 10; a plain text plays
     /// only the submit's 10.
     #[test]
@@ -5928,9 +6029,9 @@ pub(crate) mod front_flow_tests {
     }
 
     /// W4-g22 DOC-SWEEP wiring witness — the on-screen keyboard keys play
-    /// ONE Menu_Tick each (`UIVirtualKeyboard.cs:252`/`:286`/`:525`/
-    /// `:499`/`:394`): a letter key, the shift toggle and backspace; the
-    /// dead space outside the layer stays silent.
+    /// ONE Menu_Tick each (`UIVirtualKeyboard.cs:251-252`/`594-602` TypeText,
+    /// shift `:278-282`, backspace `:419-425`): a letter key, the shift
+    /// toggle and backspace; the dead space outside the layer stays silent.
     #[test]
     fn doc_sweep_keyboard_keys_tick_once() {
         let mut app = flow_app(
@@ -5944,31 +6045,42 @@ pub(crate) mod front_flow_tests {
         let cl = ui::char_creation::layout(screen, 0.0);
         app.mouse_pos = centre(cl.info_name);
         front_press(&mut app);
-        // The grid layer (`TR_VK_GRID=1`'s shape). It is a debug-only layer:
-        // its keys carry no pointer element id (the hover census answers only
-        // Submit/Cancel), so drive the click table directly — the faithful
-        // `front_press` never synthesises a `Click` without a hit id.
+        // The grid layer (the port's `ShowGamepadHints` = `TR_VK_GRID=1`):
+        // every key carries a pointer hit id (`ui::keyboard::hit_element`),
+        // so the production `front_press` path drives the clicks (c1255).
         app.vk_grid = true;
         let l = ui::keyboard::layout(screen, true, ui::keyboard::Context::Text);
-        // A letter key (0, 0).
+        // `Click_Naming`'s `SetState` runs `ResetState` (`UserInterface.cs:299`),
+        // arming the 200 ms click lockout (`:178`), so the key press inside
+        // that window is swallowed (c1253/c1254).
         app.mouse_pos = centre(ui::keyboard::key_rect(l.grid_origin, 0, 0, 1));
         let before = app.audio.played_count();
-        app.handle_front_click();
+        front_press(&mut app);
+        assert_eq!(
+            app.audio.played_count(),
+            before,
+            "the 200 ms lockout swallows the key"
+        );
+        // Past the lockout the keys click through the pointer path.
+        app.pointer.tick(300.0);
+        // A letter key (0, 0).
+        let before = app.audio.played_count();
+        front_press(&mut app);
         assert_eq!(app.audio.played_count(), before + 1, "one 12 on the key");
         // The shift toggle.
         app.mouse_pos = centre(ui::keyboard::key_rect(l.grid_origin, 0, 4, 1));
         let before = app.audio.played_count();
-        app.handle_front_click();
+        front_press(&mut app);
         assert_eq!(app.audio.played_count(), before + 1, "one 12 on shift");
         // Backspace.
         app.mouse_pos = centre(ui::keyboard::key_rect(l.grid_origin, 8, 4, 2));
         let before = app.audio.played_count();
-        app.handle_front_click();
+        front_press(&mut app);
         assert_eq!(app.audio.played_count(), before + 1, "one 12 on backspace");
         // Outside the layer: silent.
         app.mouse_pos = Vec2::new(10.0, 10.0);
         let before = app.audio.played_count();
-        app.handle_front_click();
+        front_press(&mut app);
         assert_eq!(app.audio.played_count(), before);
     }
 
@@ -6011,12 +6123,7 @@ pub(crate) mod front_flow_tests {
         let hit = app.front_hit();
         assert_eq!(hit, Some(ui::select_hit::card_part(0, ui::select_hit::PART_BODY)));
         let before = app.audio.played_count();
-        if hit != app.front_hover_hit {
-            if hit.is_some_and(|h| app.front_hit_sounds(h)) {
-                app.audio.play_menu("Menu_Tick");
-            }
-            app.front_hover_hit = hit;
-        }
+        app.front_hover_tick(hit);
         assert_eq!(app.audio.played_count(), before, "the body enter is silent");
     }
 
@@ -6040,8 +6147,8 @@ pub(crate) mod front_flow_tests {
             next_flow_state(Some(info), None, None, FlowClick::PackInfoBack);
         assert_eq!(front, Some(parent), "the exact parent returns");
         assert!(backup.is_none() && page.is_none());
-        // A missing back target closes the 888 side (the C# `_resourceMenu`
-        // is never null in practice — the ctor always parks one).
+        // A missing back target is the C# `SetState(null)` (`:172`): the 888
+        // state deactivates and `menuMode` stays 888 (no page).
         let orphan = FrontScreen::ResourcePackInfo(Box::new(
             ui::resource_pack_info::PackInfoState::default(),
         ));
@@ -6052,7 +6159,7 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn pack_selection_back_returns_to_the_parked_target_or_menu() {
-        // `HandleBackButtonUsage` (`UIResourcePackSelectionMenu.cs:476-488`):
+        // `HandleBackButtonUsage` (`UIResourcePackSelectionMenu.cs:480-492`):
         // a null `_uiStateToGoBackTo` runs `menuMode = 0`; a parked target
         // (the hub) returns verbatim.
         let null_back = FrontScreen::ResourcePackSelection(Box::new(
@@ -6086,15 +6193,16 @@ pub(crate) mod front_flow_tests {
             next_flow_state(Some(parked), None, None, FlowClick::WorkshopListBack);
         assert_eq!(front, Some(FrontScreen::CharSelect));
         assert!(backup.is_none() && page.is_none());
-        // A null target (synthetic — every live opener is the hub) closes
-        // the 888 side like the pack-selection Back.
+        // A null target (synthetic — every live opener is the hub) is the
+        // C# `SetState(null)` (`UIWorkshopSelectResourcePackToPublish.cs:112`):
+        // the 888 state deactivates and `menuMode` stays 888 (no
+        // `menuMode = 0` fallback on these screens).
         let orphan = FrontScreen::WorkshopPublishPacks(Box::new(
             ui::workshop_publish::PublishPacksState::default(),
         ));
-        let (front, _, page) =
+        let (front, backup, page) =
             next_flow_state(Some(orphan), None, None, FlowClick::WorkshopListBack);
-        assert!(front.is_none());
-        assert_eq!(page, Some(P::Main));
+        assert!(front.is_none() && backup.is_none() && page.is_none());
         // Row 3's twin (`UIWorkshopSelectWorldToPublish.cs:106-110`) rides
         // the same FlowClick and the same parked-target slot.
         let mut worlds = ui::workshop_publish::PublishWorldsState::default();
@@ -6249,7 +6357,7 @@ pub(crate) mod front_flow_tests {
         assert_eq!(state.scroll, 42.0, "the ViewPosition survives the return");
     }
 
-    /// K9-5: `GoLogsClick` (`UIWorkshopHub.cs:295-300`) hides the issue
+    /// K9-5: `GoLogsClick` (`UIWorkshopHub.cs:300-305`) hides the issue
     /// indicator and opens `UIReportsPage` with the hub parked as Back.
     #[test]
     fn the_hub_logs_button_opens_the_reports_page() {
@@ -6273,7 +6381,7 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn pack_info_opens_over_the_parked_selection_screen() {
-        // `Click_Info` (`UIResourcePackSelectionMenu.cs:263-270`): the info
+        // `Click_Info` (`UIResourcePackSelectionMenu.cs:266-273`): the info
         // screen opens with the named pack and the live selection screen
         // parked as its back target; `PackInfoBack` restores it verbatim
         // (the unapplied edits survive — no OnActivate re-list).
@@ -6372,7 +6480,10 @@ pub(crate) mod front_flow_tests {
     #[test]
     fn bug17_a_front_click_plays_the_activation_cue() {
         // Bug 17: the front-end clicks play the menu open (10) — the vanilla
-        // `UICharacterListItem.cs:198` / `UIWorldListItem.cs:365` cues.
+        // `UICharacterListItem.PlayGame` (`UICharacterListItem.cs:257-263`) ->
+        // `Main.SelectPlayer` (`Main.cs:68049-68099`, 10 at `:68060`/`:68066`/
+        // `:68097`) and `UIWorldListItem.PlayGame` (`UIWorldListItem.cs:361-366`,
+        // 10 at `:366`) cues.
         let players = vec![entry("Alpha", true), entry("Beta", true)];
         let mut app = flow_app(Some(FrontScreen::CharSelect), players, Vec::new());
         // The 200 ms entry lockout from `enter_front` must be gone first.
@@ -6383,7 +6494,8 @@ pub(crate) mod front_flow_tests {
         let c0 = ui::char_select::card_layout(l.list, 0);
         let before = app.audio.played_count();
         // The double-click on the card body runs the play flow
-        // (`UICharacterListItem.cs:198`'s `PlaySound(10)`).
+        // (`Main.SelectPlayer`'s `PlaySound(10)`, `Main.cs:68060`/`:68066`/
+        // `:68097`).
         app.mouse_pos = Vec2::new(c0.card[0] + c0.card[2] * 0.5, c0.card[1] + c0.card[3] * 0.5);
         app.pointer_event = Some(ui::pointer::PointerEvent::DoubleClick);
         app.handle_front_click();
@@ -6410,7 +6522,7 @@ pub(crate) mod front_flow_tests {
         app.mouse_pos = Vec2::new(back[0] + back[2] * 0.5, back[1] + back[3] * 0.5);
         let before = app.audio.played_count();
         // The production hover edge (`App::front_hover_tick`,
-        // loop.rs:2532-2539): the enter ticks once through the
+        // loop.rs): the enter ticks once through the
         // `front_hit_sounds` gate — calling the real latch, not inlining it.
         let hit = app.front_hit();
         assert!(hit.is_some(), "the pointer is over an element");
@@ -6429,7 +6541,7 @@ pub(crate) mod front_flow_tests {
     #[test]
     fn front_and_menu_are_never_both_some() {
         // Review Focus 1: every row of the flow table keeps the single-mode
-        // invariant `Main.menuMode` carries (`Main.cs:51059-51069` — 888
+        // invariant `Main.menuMode` carries (`Main.cs:52438-52448` — 888
         // draws `MenuUI`, every other mode has `SetState(null)`). The matrix
         // covers every live `FrontScreen` variant — the keyboard session was
         // the Task 6 gap, the creation screen joins with Task 7.
@@ -7184,8 +7296,18 @@ pub(crate) mod front_flow_tests {
             bg_instant: 0,
             black_fade_in: 0,
             render_now: false,
-            bg_alpha_front: [0.0; 16],
-            bg_alpha_far: [0.0; 16],
+            // `Main.bgAlphaFrontLayer[0]`/`bgAlphaFarBackLayer[0]` = 1f
+            // (`Main.cs:6891-6892`), the same boot state as `App::new`.
+            bg_alpha_front: {
+                let mut a = [0.0; 16];
+                a[0] = 1.0;
+                a
+            },
+            bg_alpha_far: {
+                let mut a = [0.0; 16];
+                a[0] = 1.0;
+                a
+            },
             forest_hills: [[7, 8]; 4],
             forest_bg_anim: Default::default(),
             bg_flash: Default::default(),
@@ -7203,7 +7325,7 @@ pub(crate) mod front_flow_tests {
             npc_chat_last_hovered: -1,
             sign_cancel_cache: String::new(),
             sign_text_blinker: crate::ui::chest::TextBlinker::default(),
-            sign_hover: -1, // `Main.cs:67189`
+            sign_hover: -1, // `Main.cs:2231`
             sign_bubble: false,
             sign_x: 0,
             sign_y: 0,
@@ -7222,7 +7344,7 @@ pub(crate) mod front_flow_tests {
             reforge_slot: crate::item::EMPTY_SLOT,
             reforge_cooldown: 0,
             mouse_reforge: false,
-            reforge_scale: 0.8, // `Main.cs:67157`
+            reforge_scale: 0.8, // `Main.cs:2129`
             // W4-f37 — the hair window's boot state (the App::new twin).
             hair_window: false,
             old_hair_style: 0,
@@ -7257,9 +7379,9 @@ pub(crate) mod front_flow_tests {
             inventory: std::array::from_fn(|_| EMPTY_SLOT),
             equip: inv::EquipSlots::empty(),
             equip_page: 0,
-            // `Main.EquipPageSelected` (`Main.cs:42846-42858`) — the page the
-            // player picked with the tabs, which `resolve_equip_page()` feeds
-            // back into `equip_page` every frame.
+            // `Main.EquipPageSelected` (`Main.cs:832`, set at `:43984`/`:43988`) —
+            // the page the player picked with the tabs, which
+            // `resolve_equip_page()` feeds back into `equip_page` every frame.
             equip_page_selected: 0,
             dye_swap_counter: 0,
             equip_share_flags: 0,
@@ -7270,7 +7392,12 @@ pub(crate) mod front_flow_tests {
             selection: crate::hotbar::SelectionState::new(),
             block_mouse: false,
             pending_mass_wire_ops: Vec::new(),
-            hotbar_scales: [0.75; HOTBAR],
+            // `Main.hotbarScale` (`Main.cs:1782`): slot 0 = 1.0, the rest 0.75.
+            hotbar_scales: {
+                let mut s = [0.75; HOTBAR];
+                s[0] = 1.0;
+                s
+            },
             inventory_open: false,
             crafting_open: false,
             world_chests: Vec::new(),
@@ -7368,8 +7495,8 @@ pub(crate) mod front_flow_tests {
             minimap_hover: None,
             minimap_button_flag: None,
             map_style: 1,
-            // `Main.teamCooldown` starts clear
-            // (`Main.cs:66781` sets only `teamCooldownLen`).
+            // `Main.teamCooldown` starts clear (0); `teamCooldownLen = 300`
+            // (`Main.cs:1048-1050`).
             team_cooldown: 0,
             pvp_icons_forced: false,
             audio: audio::Audio::new(None),
@@ -7423,13 +7550,14 @@ pub(crate) mod front_flow_tests {
             wires_radial: ui::wires_ui::WiresRadial::default(),
             cursor: ui::cursor::CursorState::default(),
             // S1-W4-g81 residuals — the held-tool cursor-icon latch +
-            // the 10-frame cache (`Main.cs:2411-2415`), both start off.
+            // the 10-frame cache (`Main.cs:2597-2601`, `ItemIconCacheUpdate`
+            // `:47754-47758`), both start off.
             item_icon_cache_pos: Vec2::ZERO,
             item_icon_cache_kind: 0,
             item_icon_cache_time: 0,
             cursor_item_icon_enabled: false,
             // W4-g86 research/244 phase 1 — the four cursorItemIcon fields
-            // (`Player.cs:1852-1858`, the C# defaults 0/""/0/false).
+            // (`Player.cs:1834-1842`, the C# defaults 0/""/0/false).
             cursor_item_icon_id: 0,
             cursor_item_icon_text: String::new(),
             cursor_item_icon_push: 0,
@@ -7527,20 +7655,21 @@ pub(crate) mod front_flow_tests {
             debug_cache: DebugCache::default(),
             light_mode: LightMode::Color,
             legacy_light: None,
-            mouse_text_color: 225,
+            // `public static byte mouseTextColor;` (`Main.cs:1784`) defaults to 0.
+            mouse_text_color: 0,
             mouse_text_color_dir: 1,
             eclipse_light: 0.0,
             mushroom_light_influence: 0.0,
-            // `Main.invAlpha = 1f; Main.invDir = 1f` (`Main.cs:66846-66847`).
+            // `Main.invAlpha = 1f; Main.invDir = 1f` (`Main.cs:1386-1388`).
             inv_pulse: crate::ui::inv_pulse::InvPulse::default(),
             hide_ui: false,
             release_ui: false,
             release_map_style: false,
             demon_torch: 1.0,
             demon_torch_dir: 1.0,
-            master_color: 1.0, // `Main.cs:66833-66834`
+            master_color: 1.0, // `Main.cs:1334-1336`
             master_color_dir: 1,
-            // `Main.cs:66831-66832`: martianLight 1, dir 1.
+            // `Main.cs:1330-1332`: martianLight 1, dir 1.
             martian_light: 1.0,
             martian_light_dir: 1.0,
             disco: [255, 0, 0],
@@ -7579,6 +7708,8 @@ pub(crate) mod front_flow_tests {
             world_tick_step: FixedStepper::new(1.0 / 60.0, 8),
             time_step: FixedStepper::new(1.0 / 60.0, 8),
             world_phase_step: FixedStepper::new(1.0 / 60.0, 8),
+            // `Main.atmo` starts at its surface value (`App::new`), unlike the
+            // declaration default 0 (`Main.cs:2701`); recomputed per draw.
             atmo: 1.0,
             scene_metrics: tr_core::scene::SceneMetrics::new(),
             ambience,
@@ -7654,7 +7785,7 @@ pub(crate) mod front_flow_tests {
     #[test]
     fn back_click_lands_the_legacy_main_page_with_the_front_cleared() {
         // The Back row's `menuMode = 0` hop (`UICharacterSelect.cs:116-120`
-        // through the table) must clear the 888 side (`Main.cs:51066-51069`'s
+        // through the table) must clear the 888 side (`Main.cs:52445-52447`'s
         // else branch): the port used to leave `front` live, so the Main page
         // was invisible under the screen and the invariant broke.
         let mut app = flow_app(
@@ -8086,9 +8217,9 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn world_creation_seed_click_opens_the_seed_keyboard() {
-        // `OpenSeedInputMenu` (`UIWorldCreation.cs:697-708`): "UI.EnterSeed",
-        // `allowEmpty: true`, `int.MaxValue`; the seed plate routes here
-        // (the icon opens the Advanced tab since W4-d85).
+        // `OpenSeedInputMenu` (`UIWorldCreation.cs:706-712`, the keyboard at
+        // `:710`): "UI.EnterSeed", `allowEmpty: true`, `int.MaxValue`; the
+        // seed plate routes here (the icon opens the Advanced tab since W4-d85).
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         crate::lang::init(tr_core::localization::GameCulture::English);
         let mut app = world_creation_app();
@@ -8104,12 +8235,16 @@ pub(crate) mod front_flow_tests {
         assert_eq!(session.request.label, "Enter Seed (Leave Blank For Random)");
         assert_eq!(session.request.label, crate::lang::text("UI.EnterSeed"));
         assert!(session.request.allow_empty);
-        assert_eq!(session.request.max_length, usize::MAX);
+        assert_eq!(
+            session.request.max_length,
+            i32::MAX as usize,
+            "int.MaxValue (`UIWorldCreation.cs:710`)"
+        );
         assert_eq!(session.tail, KeyboardTail::WorldSeed);
         // The submit tail: the trimmed seed lands (`OnFinishedSettingSeed`,
         // `:817-819`), the creator returns. W4-g24 — the plain "51" carries
         // no micro seed, so no tracked MenuAccept lands (the classic-option
-        // 24 of `:834` is a UIWorldCreation site outside this wave).
+        // 24 of `:838` is a UIWorldCreation site outside this wave).
         app.keyboard_character('5');
         app.keyboard_character('1');
         app.keyboard_submit();
@@ -8128,7 +8263,7 @@ pub(crate) mod front_flow_tests {
         // `Terraria.Localization.Content.ru-RU.json` row (the `UI` section's
         // `"EnterSeed"`, no trailing colon — `{$LegacyMenu}` has the other one),
         // read by `Language.GetTextValue("UI.EnterSeed")`
-        // (`UIWorldCreation.cs:702-708`).
+        // (`UIWorldCreation.cs:706-712`).
         crate::lang::set_language(tr_core::localization::GameCulture::Russian);
         assert_eq!(
             ui::keyboard::enter_seed(),
@@ -8138,7 +8273,7 @@ pub(crate) mod front_flow_tests {
     }
 
     /// W4-g24 — `OnFinishedSettingSeed`'s secret-seed cue
-    /// (`UIWorldCreation.cs:820`/:841 → `WorldGen.SecretSeed.Enable`,
+    /// (`UIWorldCreation.cs:824`/`:845` → `WorldGen.SecretSeed.Enable`,
     /// `WorldGen.cs:537-540`): a seed text carrying a micro seed plays the
     /// tracked `MenuAccept` ONCE per submit (`TryApplyingCopiedSeed`'s loop
     /// flips `playSound` false after the first Enable,
@@ -8202,7 +8337,7 @@ pub(crate) mod front_flow_tests {
     }
 
     /// W4-g24 FINAL — `OnFinishedSettingSeed`'s classic-option arm
-    /// (`UIWorldCreation.cs:830-835`): a seed text naming a classic option
+    /// (`UIWorldCreation.cs:830-838`): a seed text naming a classic option
     /// ("for the worthy") takes the ELSE branch's `SelectOption` +
     /// `SoundEngine.PlaySound(24)` (`SoundID.Chat`, case 24 draw-free).
     /// The arm is exclusive with the micro-seed MenuAccept: a joined
@@ -8221,7 +8356,7 @@ pub(crate) mod front_flow_tests {
         );
         app.audio.insert_test_cue("menu_accept");
         let style = crate::audio::menu_accept_style();
-        // The classic-option text: one Chat play (:834), no MenuAccept.
+        // The classic-option text: one Chat play (:838), no MenuAccept.
         app.mouse_pos = seed_plate;
         app.handle_front_click();
         let before = app.audio.played_count();
@@ -8232,7 +8367,7 @@ pub(crate) mod front_flow_tests {
         assert_eq!(
             app.audio.played_count(),
             before + 2,
-            "the submit 10 + the classic-option 24 (:834)"
+            "the submit 10 + the classic-option 24 (:838)"
         );
         assert_eq!(
             app.audio.tracked_count_for(&style),
@@ -8304,13 +8439,13 @@ pub(crate) mod front_flow_tests {
         assert_eq!(
             app.audio.tracked_count_for(&style),
             1,
-            "the single micro seed's Enable plays MenuAccept (:841)"
+            "the single micro seed's Enable plays MenuAccept (:845)"
         );
     }
 
     #[test]
     fn world_creation_create_with_an_empty_name_opens_the_naming_keyboard() {
-        // `Click_NamingAndCreating` (`UIWorldCreation.cs:710-719`): the empty
+        // `Click_NamingAndCreating` (`UIWorldCreation.cs:714-722`): the empty
         // branch opens `Lang.menu[48]` with `allowEmpty: false`; the filled
         // branch's save is covered by the module-level temp-dir test (the
         // App click would write the real world directory).
@@ -8338,7 +8473,7 @@ pub(crate) mod front_flow_tests {
     // --- S1-E-17: the loading screen's flow hops ------------------------------
 
     /// `FinishCreatingWorld` → `WorldGen.CreateNewWorld`
-    /// (`UIWorldCreation.cs:977-1000`, `WorldGen.cs:6607-6625`): the filled
+    /// (`UIWorldCreation.cs:981-1005`, `WorldGen.cs:6553-6571`): the filled
     /// Create click starts the worker job and opens `UIWorldLoad` (not the
     /// world select — the round-1 stand-in reopened the select). The job's
     /// flags/evil mirror the draft's seed resolution.
@@ -8473,7 +8608,8 @@ pub(crate) mod front_flow_tests {
 
     /// The abort completion tail: a queued abort drains to `JobResult::Aborted`
     /// and the screen still hops to the world select (`worldGenCallback`'s
-    /// `menuMode = 6` runs on both arms, `WorldGen.cs:6599-6602`), with no
+    /// `menuMode = 6` runs on both arms, `WorldGen.cs:6537-6551`, the
+    /// `menuMode = 6` at `:6545-6548`), with no
     /// world saved.
     #[test]
     fn s1_e_17_the_abort_tail_reopens_the_world_select() {
@@ -8954,8 +9090,9 @@ pub(crate) mod front_flow_tests {
         let m = app.menu.as_ref().expect("mode 40 opens");
         assert_eq!(m.page, menu::Page::ConfirmDiscard);
         assert_eq!(m.confirm_name.as_deref(), Some("Zealot"));
-        // The No branch's restore is the flow table's (`:49460-49467`), and
-        // Yes drops the parked state for the char select (`:49454-49459`).
+        // The No branch's restore is the flow table's (`Main.cs:50826-50832`,
+        // the backup stays parked like C#), and Yes drops the parked state
+        // for the char select (`Main.cs:50820-50825`).
         let (front, backup, page) = next_flow_state(
             app.front.clone(),
             app.front_backup.clone(),
@@ -8963,7 +9100,12 @@ pub(crate) mod front_flow_tests {
             FlowClick::ConfirmNo,
         );
         assert_eq!(front, Some(FrontScreen::CharCreation(parked.clone())));
-        assert!(backup.is_none() && page.is_none());
+        assert_eq!(
+            backup,
+            Some(FrontScreen::CharCreation(parked.clone())),
+            "the parked backup stays set like C#"
+        );
+        assert!(page.is_none());
         let (front, backup, page) = next_flow_state(
             app.front.clone(),
             app.front_backup.clone(),
@@ -9044,13 +9186,13 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn k4_cloth_style_and_randomize_play_the_vanilla_tick_counts() {
-        // `Click_CharClothStyle` plays exactly one 12 (`:1288`); the port used
+        // `Click_CharClothStyle` plays exactly one 12 (`UICharacterCreation.cs:1315`); the port used
         // to play it twice (the `click_cue` plus a handler-side play).
         let mut app = creation_app(false);
         let (sw, sh) = app.screen_size();
         let l = ui::char_creation::layout(Vec2::new(sw, sh), 0.0);
         click_creation(&mut app, l.categories[1]); // Clothing
-        // Guard path (`:1279-1283`): a live armour set is cleared and the
+        // Guard path (`UICharacterCreation.cs:1306-1310`): a live armour set is cleared and the
         // style/gender do NOT change; the guard sits before `PlaySound(12)`,
         // so the `click_cue` play above is the one single tick.
         click_creation(&mut app, l.armor_buttons[1]); // Hallowed
@@ -9062,14 +9204,14 @@ pub(crate) mod front_flow_tests {
         };
         assert_eq!(state.male_armor, [0; 3], "the guard clears the preview set");
         assert_eq!(state.draft.skin_variant, 0, "the guard does not set style 9");
-        // Normal path: one style Menu_Tick (`:1288`) + the
-        // `UpdateSelectedGender` voice preview (`:1290`) — NOT an old second
+        // Normal path: one style Menu_Tick (`:1315`) + the
+        // `UpdateSelectedGender` voice preview (`:1332-1356`) — NOT an old second
         // tick.
         let before = app.audio.played_count();
         click_creation(&mut app, l.cloth_buttons[5]);
         assert_eq!(app.audio.played_count(), before + 2, "one style tick + voice");
-        // `Click_RandomizePlayer` plays `:1547`, the `Click_CharClothStyle`
-        // tail `:1288`, and requests the voice preview. The per-frame latch
+        // `Click_RandomizePlayer` plays `:1569`, the `Click_CharClothStyle`
+        // tail `:1315`, and requests the voice preview. The per-frame latch
         // is still set from the style click above (the port's draw pass clears
         // it), so the preview plays once per frame — here only the two ticks.
         let before = app.audio.played_count();
@@ -10360,6 +10502,7 @@ pub(crate) mod front_flow_tests {
             back_front: None,
             back_page: None,
             back_faded: false,
+            ever_attached: false,
         };
         let mut app = flow_app(Some(FrontScreen::Reports(Box::new(state))), vec![], vec![]);
         let (sw, sh) = app.screen_size();

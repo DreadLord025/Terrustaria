@@ -2727,18 +2727,18 @@ pub(crate) fn track_item(frame_x: i16) -> u16 {
 /// (`_trackType` 0) swaps its front/back frames when a back exists; a booster
 /// (`_trackType` 2) re-frames through `FrameTrack(pound, mute)`; a pressure
 /// track (1) is a no-op. `FrontTrack`/`BackTrack` are `frameX`/`frameY`
-/// (`Minecart.cs:1650-1668`).
-pub(crate) fn flip_switch_track(world: &mut World, i: i32, j: i32) {
+/// (`Minecart.cs:1650-1668`). Returns whether the C# then broadcasts
+/// `NetMessage.SendTileSquare(-1, i, j)` (`Minecart.cs:1328`/`:1333`).
+pub(crate) fn flip_switch_track(world: &mut World, i: i32, j: i32) -> bool {
     let Some(tile) = world.tile(i, j).copied() else {
-        return;
+        return false;
     };
     let front = i32::from(tile.frame_x);
     if front == -1 {
-        return;
+        return false;
     }
-    if front < 0 || front as usize >= TRACK_FRAMES.len() {
-        return;
-    }
+    // `_trackType[num]` is UNGUARDED in C# (`Minecart.cs:1321`): a front
+    // outside 0..35 throws `IndexOutOfRangeException`; the port panics.
     match TRACK_FRAMES[front as usize].track_type {
         0 => {
             let back = i32::from(tile.frame_y);
@@ -2747,12 +2747,16 @@ pub(crate) fn flip_switch_track(world: &mut World, i: i32, j: i32) {
                     t.frame_x = back as i16;
                     t.frame_y = front as i16;
                 }
+                true
+            } else {
+                false
             }
         }
         2 => {
             frame_track_pound(world, i, j);
+            true
         }
-        _ => {}
+        _ => false,
     }
 }
 /// `DelegateMethods.Minecart.SpawnFartCloud` (`DelegateMethods.cs:259-307`) —

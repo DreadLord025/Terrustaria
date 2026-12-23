@@ -1,12 +1,16 @@
 //! The cell-bucketed NPC spatial hash (S1-D-8b, research/39 "Phase A —
 //! read-only world + spatial hash"). Built over the read-only
 //! [`NpcSnapshot`] seam (`world_sim/npc_snapshot.rs`): each snapshot slot is
-//! bucketed by its centre into a fixed [`CELL_PX`] grid, and the radius
-//! scans of the saucer/scutlix/dutchman carrier family
-//! (`world_sim/npcs.rs`'s pre-pass — the `AI_075` type-390 link, the
-//! `AI_093` crew counts, the saucer mounts' core lookup) visit only the
-//! cells that can intersect the query disc instead of re-borrowing
-//! `npcs.iter()` for the whole pool.
+//! bucketed by its centre into a fixed [`CELL_PX`] grid so a radius query
+//! visits only the cells that can intersect the query disc instead of
+//! re-borrowing `npcs.iter()` for the whole pool.
+//!
+//! The saucer/scutlix/dutchman carrier family does NOT use this index for
+//! its links: the C# links each rider/crew member to the exact spawn-time
+//! slot (`ai[0]` / `localAI[0..3]`, NPC.cs:35887-35892, 35916-35950,
+//! 39293-39300) with no distance constant, and `world_sim/npcs.rs`'s
+//! carrier pre-pass resolves those links by the NPCs' stable uid. The hash
+//! stays as the generic cell index for genuinely radius-based queries.
 //!
 //! Behaviour is frozen: [`NpcSpatial::near`] yields the candidate slots in
 //! ASCENDING SLOT ORDER — the exact order the linear `npcs.iter()` scan
@@ -24,10 +28,11 @@ use std::collections::HashMap;
 use crate::npc::NpcKind;
 use crate::world_sim::npc_snapshot::{NpcSnapshot, NpcView};
 
-/// The bucket edge in pixels. The carrier family's `1600.0` reach is a
-/// port-side stand-in for the C# spawn-time slot links (`ai`/`localAI`;
-/// NPC.cs:35877, 35916-35950, 39282-39300), which carry no distance
-/// constant, so one cell covers a query's whole reach in each axis: a
+/// The bucket edge in pixels. The carrier family's links are the exact
+/// spawn-time slot links (`ai[0]` / `localAI[0..3]`, NPC.cs:35887-35892,
+/// 35916-35950, 39293-39300 — resolved by stable uid in the carrier
+/// pre-pass), NOT a radius query; the old 1600 px reach stand-in is gone.
+/// One cell covers a radius-1600 query's whole reach in each axis: a
 /// radius-1600 disc touches at most a 3×3 cell window. The constant is an
 /// index granularity ONLY — it never enters a predicate, so it cannot
 /// change behaviour.
