@@ -322,9 +322,13 @@ pub fn inferno_aura_scan_with_sink(
         // `if (RedHatSkeletronAdjustmentsEnabled()) num = Math.Max(1,
         // (int)((float)num * 0.7f));` — ahead of the `takenDamageMultiplier`
         // line (`:82227-82230`), so the 0.7 truncates before the multiplier.
+        let raw_amount = amount;
         if npcs[idx].red_hat_skeletron_adjustments_enabled() {
             amount = ((amount as f32 * 0.7f32) as i32).max(1);
         }
+        // `strike_pooled` applies the same red-hat + `taken_damage_multiplier`
+        // folds once (NPC.cs:82223-82232), so the strike takes the RAW amount
+        // (passing the pre-adjusted `amount` would double-apply the 0.7x).
         // `StrikeNPC_Inner`'s `takenDamageMultiplier` (`NPC.cs:82227-82230`)
         // scales `num` BEFORE the combat text, and `:82232` floors it at 1;
         // the strike pool applies the same factor to the life write, so the
@@ -377,7 +381,7 @@ pub fn inferno_aura_scan_with_sink(
         let landed = Npc::strike_projectile_with_hit_direction(
             npcs,
             idx,
-            amount,
+            raw_amount,
             0.0,
             false,
             Some(me),

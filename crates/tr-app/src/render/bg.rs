@@ -4453,9 +4453,10 @@ mod old_bg_tests {
             old_background_style_sheets(11, 0, 0, 0),
             [153, 147, 148, 149, 150, 125]
         );
+        // `Main.cs:55827`: `array3[4] = 157 + hellBackStyle` (so 2 -> 159).
         assert_eq!(
             old_background_style_sheets(11, 0, 1, 2),
-            [146, 154, 155, 156, 157, 127]
+            [146, 154, 155, 156, 159, 127]
         );
         assert_eq!(old_background_style_sheets(5, 0, 0, 1), [73, 74, 75, 76, 132, 126]);
     }

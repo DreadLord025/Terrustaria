@@ -11265,11 +11265,17 @@ mod tests {
                 "cue {cue} tracks the id-2 family"
             );
         }
-        // An unlanded id-42 trackable refuses draw-free (not a foreign family).
+        // AUDIT-4 c3941: case 42 (`LegacySoundPlayer.cs:1376-1381`) plays every
+        // `TrackableSounds[num]`, so the landed achievement row `(42, 0)` resolves
+        // through the widened trackable gate and stays draw-free (no gameplay
+        // pitch roll on the trackable path).
         let mut rng = UnifiedRandom::new(7);
         let peek = rng.peek();
-        assert_eq!(audio.play_proj_sound((42, 0), 0.0, 0.0, 0.0, 1.0, &mut rng), None);
-        assert_eq!(rng.peek(), peek);
+        assert_eq!(
+            audio.play_proj_sound((42, 0), 0.0, 0.0, 0.0, 1.0, &mut rng),
+            Some("achievement_complete")
+        );
+        assert_eq!(rng.peek(), peek, "the trackable draws no gameplay roll");
     }
 
     /// W4-d21 fold 2 — the digtoise joy cue (`SoundID.PalDigtoiseJoy`,

@@ -735,6 +735,7 @@ mod tests {
         // outside the 400x300 world.
         let mut n = fly(-40.0, -40.0);
         n.local_ai[1] = 0.0;
+        n.net_update = false; // Npc::new starts with net_update = true; observe only this step
         let mut env = Style114Env {
             world: &w,
             rng: &mut rng,
@@ -834,6 +835,7 @@ mod tests {
         let before = rng.peek();
         let mut n = fly(100.0, 100.0);
         n.local_ai[1] = 0.0;
+        n.net_update = false; // Npc::new starts with net_update = true; observe only this step
         n.ai[2] = f32::NAN;
         n.ai[3] = f32::NAN;
         let mut env = Style114Env {

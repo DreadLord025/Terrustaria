@@ -2850,10 +2850,14 @@ mod tests {
         // Wobble only (-0.023), no approach step (+0.05 would give +0.027).
         assert!((down.vx - (-0.023)).abs() < 1e-4, "approach skipped {}", down.vx);
         assert_eq!(down.local_ai[0], 1.0, "cleared ai[3] gets no +2");
-        // Negative ai[3] clears without netUpdate.
+        // Negative ai[3] clears without netUpdate. Pre-align target/oldTarget
+        // so `target_closest`'s target-change check (`NPC.cs:78732-78735`) does
+        // not flag netUpdate itself (the fresh NPC's sentinel 255 -> 0).
         let mut neg = Npc::new(NpcKind::Probe, 500.0, 500.0, 1, 0.0);
         neg.hp = neg.max_hp;
         neg.ai[3] = -1.0;
+        neg.target = 0;
+        neg.old_target = 0;
         neg.net_update = false;
         probe_step_with_env(&mut neg, &w, &players, &ProbeEnv::default());
         assert_eq!(neg.ai[3], 0.0);
@@ -2925,6 +2929,9 @@ mod tests {
         // `:90487` — a client (`Main.netMode == 1`) never draws or launches.
         let mut client_body = head(500.0, 500.0);
         client_body.kind = NpcKind::TheDestroyerBody;
+        // `SetDefaults` starts a fresh NPC at netUpdate = true (`:8570`); clear
+        // it so the assertion checks the client path leaves the flag untouched.
+        client_body.net_update = false;
         let before = rng.clone();
         assert!(probe_launch_on_hit(&mut client_body, &mut rng, true, 1).is_none());
         assert_eq!(rng, before, "the client leaves the stream untouched");

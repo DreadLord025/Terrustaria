@@ -502,13 +502,18 @@ mod tests {
         });
         assert!(!ret, "the zero-length walk aborts like the C# NaN cast");
         assert!(cells.is_empty(), "no tile (0,0) is plotted: {cells:?}");
-        // A non-zero line still walks its centre cell.
+        // A non-zero line still walks its centre cells: the perpendicular
+        // offset is (0, +10) so `min_off = (0, -1)`, `max_off = (0, 0)`; the
+        // inner `PlotLine(10, 9, 10, 10, jump: false)` swaps to the vertical
+        // major axis with a zero minor step (the accumulator never goes
+        // negative), so it plots only `(10, 9)`, and the outer walk's `(11, 10)`
+        // plots `(11, 9)` (`Utils.cs:2351-2485`).
         let mut hit = Vec::new();
         plot_tile_line((160.0, 160.0), (192.0, 160.0), 20.0, &mut |x, y| {
             hit.push((x, y));
             true
         });
-        assert!(hit.contains(&(10, 10)), "the centre cell of a real line plots: {hit:?}");
+        assert_eq!(hit, vec![(10, 9), (11, 9)], "the band cells of a real line plot");
     }
 
     /// The seed gates (`:72668-72676`): noLightning alone suppresses;

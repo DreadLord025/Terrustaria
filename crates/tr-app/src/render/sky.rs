@@ -5599,8 +5599,10 @@ mod j5_sky_fix_tests {
     /// c20545/c20546 — the hallow holy-tile pair's phase (`Main.cs:61121-61132`)
     /// computes `(double)screenPosition.X * 0.17` and `Math.IEEERemainder` in
     /// f64 with `num16 = (int)((double)(2100f * num12) * 1.05)` = 4851. At the
-    /// large world X 100002.9609375 the f32 form truncates to -22 while the
-    /// C# f64 form gives -21.
+    /// large world X 100002.9609375 both forms truncate to -21; at X 99976.46875
+    /// the f32 product rounds to 16996.0 and the remainder to a whole -2408
+    /// (phase -17) while the C# f64 form gives -2408.0003 (phase -16): the
+    /// pre-fix f32 phase drifts 1 px.
     #[test]
     fn hallow_phase_uses_double_ieee_remainder() {
         let num16 = 4851i32;
@@ -5609,9 +5611,14 @@ mod j5_sky_fix_tests {
             - ieee_remainder_f64(screen_left as f64 * 0.17, num16 as f64)
             - (num16 / 2) as f64) as i32 as f32;
         assert_eq!(phase, -21.0);
+        let drift_x = 99976.46875f32;
+        let c_sharp = (0.0
+            - ieee_remainder_f64(drift_x as f64 * 0.17, num16 as f64)
+            - (num16 / 2) as f64) as i32 as f32;
+        assert_eq!(c_sharp, -16.0);
         let old = (0.0
-            - crate::render::bg::ieee_remainder(screen_left * 0.17f32, num16 as f32)
+            - crate::render::bg::ieee_remainder(drift_x * 0.17f32, num16 as f32)
             - (num16 / 2) as f32) as i32 as f32;
-        assert_eq!(old, -22.0, "the pre-fix f32 phase drifts 1 px");
+        assert_eq!(old, -17.0, "the pre-fix f32 phase drifts 1 px");
     }
 }

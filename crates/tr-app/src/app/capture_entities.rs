@@ -911,8 +911,13 @@ mod tests {
         let tail = &ce[ce.find("pub(crate) fn draw_capture_entity_tail").unwrap()
             ..ce.find("fn render_screen_ranges").unwrap()];
         assert!(tail.contains("capture_npc_ctx("));
+        // c0287/c0288/c0289 replaced the old `None`/`0.0` pins (and their
+        // "No empress/party/glow context" comment) in the production arms;
+        // scan only the production half so the test's own literal string is
+        // not counted as an occurrence.
+        let prod = &ce[..ce.find("#[cfg(test)]").unwrap()];
         assert_eq!(
-            ce.matches("// No empress/party/glow context exists for the chunk render.").count(),
+            prod.matches("// No empress/party/glow context exists for the chunk render.").count(),
             0
         );
     }

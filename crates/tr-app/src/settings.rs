@@ -3150,8 +3150,9 @@ mod tests {
     }
 
     /// `SaveResourcePacks`/`LoadResourcePacks` (`Main.cs:6806-6821`): the
-    /// `"ResourcePacks"` array round-trips through `to_json` + the `load`
-    /// extraction step; the line parser alone cannot walk it (the field's doc).
+    /// `"ResourcePacks"` array round-trips through `to_json` + the whole-file
+    /// parse (`Preferences.Load` deserialises the document, so the array is
+    /// read like every other key).
     #[test]
     fn resource_packs_array_round_trips_through_the_whole_file_parse() {
         let mut s = Settings::default();
@@ -3165,8 +3166,8 @@ mod tests {
         let back = Settings::parse(&text);
         assert_eq!(
             back.resource_packs,
-            serde_json::Value::Array(vec![]),
-            "the line parser leaves the array alone"
+            s.resource_packs,
+            "parse deserialises the whole document like `Preferences.Load` (`IO/Preferences.cs:78-79`)"
         );
         // The `load` extraction step (`LoadResourcePacks`, `:6810`) through the
         // helper `load` itself calls, not a copy of its body.

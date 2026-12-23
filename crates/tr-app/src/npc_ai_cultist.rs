@@ -2510,7 +2510,11 @@ mod tests {
         assert_eq!(rng, m, "two NextRange draws per attempt, rejected ones included");
         assert_eq!((doom.x, doom.y), (want_x, want_y));
         assert!(attempts >= 6, "at least 2 nactive + 3 solid rejections");
-        assert_eq!(probe.nactive_calls.get(), 3, "2 rejecting + 1 clear query");
+        // The mirrored loop above calls `nactive` on every non-excluded
+        // attempt: 2 rejecting + the 3 solid-rejected + the accepted one.
+        // `SolidTiles` runs only after `nactive` returns false, so it sees
+        // the 3 rejecting + the accepted one.
+        assert_eq!(probe.nactive_calls.get(), 6, "2 nactive + 3 solid + 1 clear");
         assert_eq!(probe.solid_calls.get(), 4, "3 rejecting + 1 clear query");
         assert_eq!(out.deferred_state, None);
     }
@@ -2827,12 +2831,27 @@ mod tests {
         let mut mirror = UnifiedRandom::new(47);
         cultist_ai_step_with_extra(&mut s, &env, &mut [], &mut fx, &mut rng, extra);
         mirror_head_gate(&mut mirror);
-        let _ = mirror.next_range(62 - 20, 62 + 21);
-        let _ = mirror.next_range(1 - 20, 1 + 21);
+        // Exclusion hits (`:66176`) draw a fresh pair and never reach the
+        // probe, so replay the 7-tile player / 3-tile self boxes until the
+        // first non-excluded pair, then the accepted 523's Next(3).
+        let (px, py) = (tile_coord(1000.0), tile_coord(25.0));
+        let (bx, by) = (tile_coord(0.0), tile_coord(0.0));
+        let (want_x, want_y) = loop {
+            let n58 = mirror.next_range(px - 20, px + 21);
+            let n59 = mirror.next_range(py - 20, py + 21);
+            let in_player =
+                n59 >= py - 7 && n59 <= py + 7 && n58 >= px - 7 && n58 <= px + 7;
+            let in_self = n59 >= by - 3 && n59 <= by + 3 && n58 >= bx - 3 && n58 <= bx + 3;
+            if in_player || in_self {
+                continue;
+            }
+            break (n58 * 16 + 8, n59 * 16 + 8);
+        };
         let _ = mirror.next_max(3); // the accepted 523's NewNPC roll
-        assert_eq!(rng, mirror, "state 8: tile pair, then Next(3)");
+        assert_eq!(rng, mirror, "state 8: tile pair(s), then Next(3)");
         assert_eq!(fx.npc_spawns.len(), 1);
         assert_eq!(fx.npc_spawns[0].npc_type, 523);
+        assert_eq!((fx.npc_spawns[0].x, fx.npc_spawns[0].y), (want_x, want_y));
     }
 
     /// The scripted run is seed-sensitive: the same seed replays

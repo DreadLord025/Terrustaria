@@ -8289,10 +8289,11 @@ mod tests {
             assert!(active.iter().all(|d| d.dust_type == 13 && d.alpha == 0), "kind {kind}");
             assert_ne!(rng, before, "kind {kind} draws on the stream");
         }
-        // 1084 with ai[0] = 66 (the rainbow torch): 40 dust-66, all noGravity
-        // + the pinned disco colour.
+        // 1084 with ai[0] = 14 (the rainbow torch style, TorchID.Dust[14] = 66;
+        // ai[0] is the TorchID style index from Player.cs:40626, not a dust id):
+        // 40 dust-66, all noGravity + the pinned disco colour.
         let mut s = snap(1084);
-        s.ai0 = 66.0;
+        s.ai0 = 14.0;
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(7);
         let before = rng.clone();

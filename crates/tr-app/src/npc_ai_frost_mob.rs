@@ -1915,6 +1915,11 @@ mod tests {
         let mut p = wired_player(&w);
         let mut n = wired_npc(NpcKind::Nutcracker, 60.0, 90.0);
         n.hp = 990; // 990 <= 1800 * 0.55 = 990 → the gate fires
+        // Mid-fight fixture: the previous tick's movement step latched
+        // oldPosition = position (`NPC.cs:93888` / `:91735`), so the
+        // stuck read `position.X == oldPosition.X` (`:57803`) is live.
+        n.old_x = n.x;
+        n.old_y = n.y;
         n.ai = [7.0, 7.0, 7.0, 7.0];
         n.just_hit = true;
         n.rotation = 1.25;

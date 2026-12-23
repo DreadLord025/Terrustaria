@@ -719,6 +719,9 @@ mod tests {
         }
         assert_eq!(n.friendly_regen, 180, "30 × (1 + 5)");
         assert_eq!(n.hp, n.max_hp - 10, "180 is not > 180");
+        // `SetDefaults` latches `netUpdate = true` on a fresh NPC
+        // (`NPC.cs:8570`); clear it so the heal tick's own writes are seen.
+        n.net_update = false;
         check_life_regen(&mut n);
         assert_eq!(n.hp, n.max_hp - 9, "the 186th point heals");
         assert_eq!(n.friendly_regen, 0);
