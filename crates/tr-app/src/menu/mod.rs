@@ -3182,6 +3182,8 @@ mod tests {
 
     #[test]
     fn set_key_capture_fills_the_clicked_row() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
         // `Main.cs:51913-51916` opens the capture on the clicked row, the row
         // shows `_` (`:51871-51874`), and the first pressed key is stored
         // under its name and closes it (`:51917-51981` — `string.Concat(key)`,

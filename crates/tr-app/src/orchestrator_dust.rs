@@ -298,6 +298,53 @@ pub(crate) fn classy_cane(
     }
 }
 
+/// `ParticleOrchestrator.Spawn_Keybrand` (`ParticleOrchestrator.cs:3816-3883`)
+/// — the Keybrand hit burst (`NPC.KeyBrandStrike`, `NPC.cs:82159-82163`).
+/// The PrettySparkle / Fading particles are the documented renderer skip
+/// (research/15); the emission here is the RNG contract: 32 draws on the
+/// caller's stream in C# statement order — 3 sparkle iterations
+/// (`NextFloatDirection`, `NextVector2Circular(4,4)` ×2, colour `NextFloat`),
+/// 3 fading iterations (same), then one iteration (colour `NextFloat`,
+/// `NextVector2Circular(4,4)`, `NextVector2Square(0.7, 1.3)`). No dust.
+pub(crate) fn keybrand(s: &OrchestraSettings, rng: &mut UnifiedRandom) {
+    let two_pi = std::f32::consts::PI * 2.0;
+    let vector = Vec2::splat(0.7); // `:3820`
+    let mut num = rng.next_float() * two_pi; // `:3818`
+    let mut num2 = 3.0f32; // `:3819`
+    // `:3821-3835` — the PrettySparkle ring (num3 = 0, 1/3, 2/3).
+    let mut num3 = 0.0f32;
+    while num3 < 1.0 {
+        let num4 = two_pi * num3 + num + rng.next_float_direction() * 0.1; // `:3823`
+        let vector2 = 1.5 * vector; // `:3824`
+        let num5 = 60.0f32; // `:3825`
+        let vector3 = next_vector2_circular(rng, 4.0, 4.0) * vector; // `:3826`
+        let _tint = rng.next_float(); // `:3830` Color.Lerp(Gold, OrangeRed, NextFloat())
+        let _ = (s.position, num4, vector2, num5, vector3);
+        num3 += 1.0 / num2;
+    }
+    num += 1.0 / num2 / 2.0 * two_pi; // `:3836`
+    num = rng.next_float() * two_pi; // `:3837`
+    // `:3838-3859` — the Fading ring (num6 = 0, 1/3, 2/3).
+    let mut num6 = 0.0f32;
+    while num6 < 1.0 {
+        let num7 = two_pi * num6 + num + rng.next_float_direction() * 0.1; // `:3840`
+        let vector4 = vector; // `:3841`
+        let num8 = 30.0f32; // `:3842`
+        let color = rng.next_float(); // `:3843` Color.Lerp(Gold, OrangeRed, NextFloat())
+        let vector5 = next_vector2_circular(rng, 4.0, 4.0) * vector; // `:3846`
+        let _ = (s.position, num7, vector4, num8, color, vector5);
+        num6 += 1.0 / num2;
+    }
+    num2 = 1.0f32; // `:3860`
+    num = rng.next_float() * two_pi; // `:3861`
+    // `:3862-3882` — one Fading iteration (num9 = 0).
+    let num10 = two_pi * 0.0 + num; // `:3864`
+    let color_tint = rng.next_float(); // `:3866` Color.Lerp(CornflowerBlue, White, NextFloat())
+    let vector6 = next_vector2_circular(rng, 4.0, 4.0) * vector; // `:3868`
+    let vector7 = next_vector2_square(rng, 0.7, 1.3); // `:3869`
+    let _ = (s.position, num10, color_tint, vector6, vector7);
+}
+
 /// Sites 2997/3000/3058/3061 — `Spawn_TrueExcalibur` (`:2955-3067`),
 /// ported WHOLE. `num2 = π/4` (`:2958`); the first two sparkle loops
 /// (2 + 2 iterations) are RNG-free, but the SECOND loop's dust pair is
@@ -773,6 +820,7 @@ pub(crate) fn next_vector2_from_rectangle(
 /// — the enum's byte values, in declaration order. Only the kinds this lane
 /// owns emitters for are named; the dispatch below routes them.
 pub(crate) mod orchestra_kind {
+    pub const KEYBRAND: u8 = 0;
     pub const FLAME_WADERS: u8 = 1;
     pub const WOF_GOAT_MOUNT_FLAMES: u8 = 3;
     pub const RAINBOW_ROD_HIT: u8 = 5;
@@ -790,6 +838,11 @@ pub(crate) mod orchestra_kind {
     pub const CLASSY_CANE: u8 = 55;
     pub const FORMAT_C: u8 = 72;
     pub const RED_LIGHTNING_SMALL: u8 = 77;
+    /// The three sound-only hit orchestras (`ParticleOrchestrator.cs:2860-
+    /// 2868`, `:2914-2917`) — played by the call sites via `audio.play_at`.
+    pub const SLAP_HAND: u8 = 20;
+    pub const FLY_MEAL: u8 = 21;
+    pub const WAFFLE_IRON: u8 = 30;
 }
 
 /// `ParticleOrchestrator.Spawn_ShimmerBlock` (`ParticleOrchestrator.cs:2358-2377`)
@@ -855,6 +908,7 @@ pub(crate) fn spawn_orchestra(
 ) {
     use orchestra_kind::*;
     match kind {
+        KEYBRAND => keybrand(s, rng),
         FLAME_WADERS => flame_waders(s, rng, dust, ctx, world),
         WOF_GOAT_MOUNT_FLAMES => wof_goat_mount_flames(s, rng, dust, ctx, world),
         RAINBOW_ROD_HIT => rainbow_rod_hit(s, rng, dust, ctx, world),

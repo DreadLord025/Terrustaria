@@ -1104,15 +1104,22 @@ pub(crate) fn meets_environment(recipe: &Recipe, adj: &Adjacent, zones: &Zones) 
 /// folds the `TileCountsAs` chains into `stations`; each listed station is
 /// checked in order, the same walk `meets_environment` gates on.
 ///
-/// c0586: test-only until the UI consumer lands. The C# caller is
-/// `NewCraftingUI.HandleCraftSlot` (`NewCraftingUI.cs:528-531`) ->
-/// `GetReasonForRecipeNotAvailable` (`:534-543`) ->
-/// `_missingRequirementsTooltipText` -> `AddTooltipLines` (`:545-553`); the
-/// port's tooltip seam (`ui/tooltip.rs:305/349/757-758`) carries
-/// `crafting_missing_reason: Option<String>` initialised `None` with no
-/// producer yet (cross-file: `app/clicks.rs` / `ui/tooltip.rs`).
-#[cfg(test)]
-pub(crate) fn missing_environment(
+/// The live crafting-environment inputs of `NewCraftingUI.
+/// GetReasonForRecipeNotAvailable` (`NewCraftingUI.cs:534-543` →
+/// `Recipe.PlayerMeetsEnvironmentConditions(Main.LocalPlayer, _missingObjects)`):
+/// the adjacent stations/liquids, the zones, the gates and the world evil
+/// (`WorldGen.crimson`). Built beside the available list
+/// (`App::craft_raw_and_owned`, `app/frame/draw.rs`) so the crafting panel's
+/// hovered-unavailable-recipe tooltip row evaluates the same environment the
+/// available-recipe filter used.
+pub(crate) struct CraftEnv {
+    pub(crate) adj: Adjacent,
+    pub(crate) zones: Zones,
+    pub(crate) gates: Gates,
+    pub(crate) crimson: bool,
+}
+
+/// `Recipe.PlayerMeetsEnvironmentConditions`' missing-object LIST form
     recipe: &Recipe,
     adj: &Adjacent,
     zones: &Zones,
@@ -1152,10 +1159,8 @@ pub(crate) fn missing_environment(
 /// `NewCraftingUI.GetReasonForRecipeNotAvailable` (`NewCraftingUI.cs:530-539`):
 /// the environment list joined with ", " behind `Lang.inter[22]`
 /// ("Required objects:"), else `GameUI.NotEnoughMaterials`.
-///
-/// c0586: test-only (see `missing_environment`) until the unavailable-recipe
-/// hover seam fills `crafting_missing_reason` (`ui/tooltip.rs:305`).
-#[cfg(test)]
+/// Called from the `ui/mod.rs` crafting hover pass (`HandleCraftSlot`
+/// `NewCraftingUI.cs:528-531` → `_missingRequirementsTooltipText`).
 pub(crate) fn reason_not_available(
     recipe: &Recipe,
     adj: &Adjacent,
@@ -1179,11 +1184,10 @@ pub(crate) fn reason_not_available(
 /// `_recipeListLookup`), so the seam takes the reason precomputed by the
 /// caller and appends it after the shop lines (`Main.cs:20363-20366`).
 /// `hover_is_air` covers the `!hoverItem.IsAir` half of the `:543` gate.
-/// c0586: the production caller (`ui/tooltip.rs:757-758`) still reads
-/// `ctx.crafting_missing_reason`, which nothing fills (`:349` initialises
-/// `None`) - the hovered-unavailable-recipe producer (`HandleCraftSlot`
-/// `:528-531`) is unported, so the row is dead in play until that cross-file
-/// wiring lands.
+/// `ui/mod.rs`'s crafting hover pass fills `ctx.crafting_missing_reason`
+/// from `reason_not_available` when the hovered UNAVAILABLE grid cell
+/// (context 41) or detail craft slot (context 42) runs `HandleCraftSlot`
+/// (`NewCraftingUI.cs:528-531`), as `ui/mod.rs` does.
 pub(crate) fn add_crafting_tooltip_lines(
     reason: Option<&str>,
     hover_is_air: bool,

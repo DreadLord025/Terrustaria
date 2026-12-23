@@ -476,33 +476,35 @@ fn starter_kit(
     let mut misc = [(0i32, 0u8, 0i32, 0u8); 5];
     let mut buffs: Vec<(i32, i32)> = Vec::new();
     if difficulty == 3 {
-        // `:1738-1739`: the Creative Wings in the first accessory slot, and
+        // `:1760-1761`: the Creative Wings in the first accessory slot, and
         // its `Prefix(-1)` natural roll.
         armor[3] = (4978, crate::prefix::roll_prefix(4978, -1, rng) as u8, false);
-        // `:1740-1744`: the wolf-pet name easter egg — the wolf mount item.
+        // `:1762-1766`: the wolf-pet name easter egg — the wolf mount item.
         let lower = name.to_lowercase();
         if lower == "wolf pet" || lower == "wolfpet" {
             misc[3] = (5130, 0, 0, 0);
         }
-        // `:1745`: the 1-hour Creative buff (216, 3600).
+        // `:1767`: the 1-hour Creative buff (216, 3600).
         buffs.push((216, 3600));
     }
     (inventory, armor, misc, buffs)
 }
 
-/// `PlayerFileData.CreateAndSave` (`PlayerFileData.cs:50-63`) — the finished
+/// `PlayerFileData.CreateAndSave` (`PlayerFileData.cs:50-60`) — the finished
 /// draft saves under `Main.PlayerPath` via `Main.GetPlayerPathFromName`
-/// (`Main.cs:4820`), which suffixes a taken name (`Zealot2.plr`, `Zealot3.plr`,
-/// …) instead of overwriting the earlier character. Returns the resolved path
-/// — the port's `PlayerFileData.Path` — so the session can re-save into the
-/// same file. The session inventory stays as the port runs it; the file
-/// records the vanilla fresh defaults.
+/// (`Main.cs:5080-5105`), which suffixes a taken name (`Zealot2.plr`, `Zealot3.plr`,
+/// …) instead of overwriting the earlier character. `Ok` carries the resolved
+/// path — the port's `PlayerFileData.Path` — so the session can re-save into
+/// the same file; `Err` is `Player.SavePlayer`'s write failure, which the
+/// caller surfaces instead of entering the select with an unsaved draft. The
+/// session inventory stays as the port runs it; the file records the vanilla
+/// fresh defaults.
 fn save_created_character(
     draft: &ui::char_creation::NewPlayerDraft,
     favorites: u64,
     rng: &mut impl crate::prefix::PrefixRandom,
-) -> Option<std::path::PathBuf> {
-    // `SetupPlayerStatsAndInventoryBasedOnDifficulty` (`:1713-1762`): the
+) -> Result<std::path::PathBuf, String> {
+    // `SetupPlayerStatsAndInventoryBasedOnDifficulty` (`:1734-1784`): the
     // starter kit is difficulty-dependent (Journey vs the copper trio). The
     // file is the character's inventory source (`Player.LoadPlayer` reads all
     // 58 slots, `:55340-55362`), so a created character spawns in the world
@@ -513,16 +515,16 @@ fn save_created_character(
         difficulty: draft.difficulty,
         skin_variant: draft.skin_variant as u8,
         hair: draft.hair,
-        life: 100,     // `Player.cs:1924`
-        life_max: 100, // `:1924`
+        life: 100,     // `Player.cs:1912`
+        life_max: 100, // `:1908`
         // `statMana` has no ctor initialiser (`Player.cs:1914` -> 0); only the
         // Journey branch writes 20 (`UICharacterCreation.cs:1743`), while the
         // Classic/Expert/Master branch leaves it 0 (`:1769-1777`).
         mana: if draft.difficulty == 3 { 20 } else { 0 },
         mana_max: 20, // `Player.cs:56802`
-        ate_artisan_bread: false, // the ctor default (`Player.cs:56077`)
+        ate_artisan_bread: false, // the ctor default (`Player.cs:56804`)
         // The five shimmer unlocks — fresh-character false (W4-g90 lane 7,
-        // ctor `:56078-56083`).
+        // ctor `:56805-56810`).
         used_aegis_crystal: false,
         used_arcane_crystal: false,
         used_galaxy_pearl: false,
@@ -537,10 +539,10 @@ fn save_created_character(
         shoe_color: rgb(draft.shoe_color),
         inventory,
         // `Player.armor[3]` (the first accessory) carries the Journey wings;
-        // `Player.miscEquips[3]` the wolf-pet mount (`:1738-1744`).
+        // `Player.miscEquips[3]` the wolf-pet mount (`:1760-1766`).
         armor,
         misc,
-        // `Player.AddBuff(216, 3600)` (`:1745`) — the Journey Creative buff.
+        // `Player.AddBuff(216, 3600)` (`:1767`) — the Journey Creative buff.
         buffs,
         // `Item.favorited`'s bitfield (`Player.cs:54820-54824`). A created
         // character passes 0 here (the bare `new Player()` has no item
@@ -578,17 +580,11 @@ fn save_created_character(
         ..Default::default()
     };
     match tr_core::save::default_player_path(&draft.name) {
-        Some(path) => {
-            if let Err(e) = crate::player_file::write_player_file(&path, &file) {
-                log::warn!("character save failed: {e}");
-                return None;
-            }
-            Some(path)
-        }
-        None => {
-            log::warn!("no players dir; '{}' not saved", draft.name);
-            None
-        }
+        Some(path) => match crate::player_file::write_player_file(&path, &file) {
+            Ok(()) => Ok(path),
+            Err(e) => Err(format!("{e}")),
+        },
+        None => Err(format!("no players dir; '{}' not saved", draft.name)),
     }
 }
 
@@ -602,11 +598,11 @@ mod tests {
     use super::*;
     use crate::app::flow::front_flow_tests::flow_app;
 
-    /// W4-g24 — `worldGenCallback`'s HEAD (`WorldGen.cs:6593`): the
+    /// W4-g24 — `worldGenCallback`'s HEAD (`WorldGen.cs:6539`): the
     /// generation-start `PlaySound(10)` plays when the job starts (before
     /// `GenerateWorld` runs on the worker); the failure arm (no worlds dir)
     /// plays nothing. Case 10 draws NOTHING — the 2D menu play rides no
-    /// RNG stream. The completion tail (`:6603`) is `update_world_load`'s
+    /// RNG stream. The completion tail (`:6549`) is `update_world_load`'s
     /// (already landed, S1-E-17).
     #[test]
     fn w4_g24_the_generation_start_plays_the_menu_open() {
@@ -621,7 +617,7 @@ mod tests {
             assert_eq!(
                 app.audio.played_count(),
                 before + 1,
-                "the generation-start cue (:6593)"
+                "the generation-start cue (:6539)"
             );
             // Tear the job down through the abort so no world file lands.
             app.world_gen_job.as_ref().unwrap().queue_abort();
@@ -641,10 +637,10 @@ mod tests {
     }
 
     /// a4 L6-3 — `SetupPlayerStatsAndInventoryBasedOnDifficulty`
-    /// (`UICharacterCreation.cs:1713-1762`): a Journey card (`difficulty == 3`)
+    /// (`UICharacterCreation.cs:1734-1784`): a Journey card (`difficulty == 3`)
     /// gets the iron kit + Baby Bird Staff + 100 torches/rope + mirror +
     /// grappling hook + Creative Wings + the 1-hour Creative buff; every other
-    /// difficulty keeps the classic copper trio (`:1747-1754`).
+    /// difficulty keeps the classic copper trio (`:1771-1776`).
     #[test]
     fn l6_3_the_journey_difficulty_gets_the_journey_starter_kit() {
         let dir = crate::test_world_helpers::test_scratch("l6-3-journey-kit");
@@ -666,16 +662,16 @@ mod tests {
             assert_eq!(
                 ids,
                 vec![6, 1, 10, 7, 4281, 8, 965, 50, 84],
-                "the Journey kit (`UICharacterCreation.cs:1722-1737`)"
+                "the Journey kit (`UICharacterCreation.cs:1744-1759`)"
             );
-            assert_eq!(file.inventory[5].1, 100, "torches ×100 (`:1733`)");
-            assert_eq!(file.inventory[6].1, 100, "rope ×100 (`:1735`)");
-            assert_eq!(file.armor[3].0, 4978, "Creative Wings (`:1738`)");
-            assert_eq!(file.buffs, vec![(216, 3600)], "the Creative buff (`:1745`)");
+            assert_eq!(file.inventory[5].1, 100, "torches ×100 (`:1754-1755`)");
+            assert_eq!(file.inventory[6].1, 100, "rope ×100 (`:1756-1757`)");
+            assert_eq!(file.armor[3].0, 4978, "Creative Wings (`:1760`)");
+            assert_eq!(file.buffs, vec![(216, 3600)], "the Creative buff (`:1767`)");
             assert_eq!(
                 (file.life, file.life_max, file.mana, file.mana_max),
                 (100, 100, 20, 20),
-                "the Journey stat pool (`:1720-1721`)"
+                "the Journey stat pool (`:1742-1743`)"
             );
             // The classic difficulty keeps the copper trio, no extras.
             let classic = ui::char_creation::NewPlayerDraft {
@@ -689,7 +685,7 @@ mod tests {
             assert_eq!(
                 file.inventory.iter().take(3).map(|s| s.0).collect::<Vec<_>>(),
                 vec![3507, 3509, 3506],
-                "the copper trio (`:1749-1754`)"
+                "the copper trio (`:1771-1776`)"
             );
             for slot in file.inventory.iter().skip(3) {
                 assert_eq!(slot.0, 0, "no extra items for a classic character");
@@ -706,7 +702,7 @@ mod tests {
     }
 
     /// The duplicate-name walk reaches the creation path
-    /// (`Main.GetPlayerPathFromName`, `Main.cs:4835-4843`): a second character
+    /// (`Main.GetPlayerPathFromName`, `Main.cs:5095-5103`): a second character
     /// with the same name writes `Zealot2.plr` (and the third `Zealot3.plr`)
     /// instead of overwriting the first file.
     #[test]

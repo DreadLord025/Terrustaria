@@ -1907,26 +1907,21 @@ impl App {
                     // (the rand/essScale head `:1206-1293` feeds from the fixed
                     // step instead, `item_lights.rs`), so the placement relative
                     // to the sim leaves the stream untouched.
-                    // `Lighting.AddLight` drops every source while
-                    // `Main.gamePaused` (`Lighting.cs:163`); sample the flag once
-                    // for the whole entity-light feed below.
-                    self.entity_lights.set_paused(self.game_paused);
+                    // `Lighting.AddLight`'s `!Main.gamePaused` gate
+                    // (`Lighting.cs:163`), the `Main.GameUpdateCount` freshness
+                    // stamp and `CaptureManager.Instance.IsCapturing`
+                    // (`LightingEngine.cs:51-57`, `:211-238`); sample all three
+                    // once for the whole entity-light feed below.
+                    self.entity_lights.set_frame(
+                        self.game_paused,
+                        self.game_update_count,
+                        self.capture.is_capturing(),
+                    );
                     for drop in items.iter() {
-                        // `WorldItem.UpdateShimmer`'s shimmered glow
-                        // (`WorldItem.cs:482`, W4-g20) — RNG-free *here*: the
-                        // `Next(30)` dust branch `:459-481` rides the fixed step
-                        // as `item_dust::shimmered_sparkle`
-                        // (`world_sim/items.rs:931-939`), fed ahead of the
-                        // visual-effects light like the C#'s `:403` before
-                        // `:436` call order.
-                        if let Some((x, y, rgb)) = crate::entity_lights::shimmer_light(
-                            drop.shimmered,
-                            drop.shimmer_time,
-                            drop.pos,
-                            crate::item::SIZE,
-                        ) {
-                            self.entity_lights.add(x, y, rgb);
-                        }
+                        // `WorldItem.UpdateShimmer`'s shimmered glow is fed from
+                        // the fixed step (`world_sim/items.rs`), where the C#
+                        // adds it (`WorldItem.cs:491`) with the pre-ramp
+                        // `shimmerTime` and pre-move `Center`.
                         let Some(def) = crate::registry::get(drop.kind) else {
                             continue;
                         };
@@ -2135,17 +2130,20 @@ impl App {
                             self.entity_lights.add(x, y, [0.8, 0.75, 0.55]);
                         }
                     }
-                    // `Player.UpdateBuffs`' Shine arm (`Player.cs:9993-9996`,
+                    // `Player.UpdateBuffs`' Shine arm (`Player.cs:10068-10071`,
                     // S1-E-7 wave A): the 0.8/0.95/1.0 light at the player's
                     // center tile while buff 11 is held. No RNG — the feed
-                    // leaves the streams untouched. This stays the LIVE
-                    // Shine feed: `player_lights.rs` below deliberately
-                    // skips buff 11 so the family never double-feeds it.
+                    // leaves the streams untouched. The source is captured in
+                    // the fixed `Player::update` right after
+                    // `update_buffs_tick` (before `remove_expired_buffs`, at the
+                    // pre-movement centre), so the 1 → 0 expiry tick still
+                    // emits; `player_lights.rs` below deliberately skips buff
+                    // 11 so the family never double-feeds it.
                     // (Feed order follows `Main.Update`'s family order:
                     // Players, NPCs, Projectiles, Items, Dust —
                     // `Main.cs:17754-17783`.)
                     if let Some(p) = player.as_ref() {
-                        if let Some((x, y, rgb)) = crate::entity_lights::shine_light(p) {
+                        if let Some((x, y, rgb)) = p.shine_light {
                             self.entity_lights.add(x, y, rgb);
                         }
                     }
@@ -2233,26 +2231,18 @@ impl App {
                         // liquid form, `WorldGen.cs`'s anim convention).
                         self.time_for_visuals as f32,
                     );
-                    // `Projectile.ProjLight` (S1-E-5, `Projectile.cs:
-                    // 16153-16661`): `Update` calls it once per movement
-                    // sub-step (`:17031`), after `HandleMovement` and the
-                    // active re-check (`:17027-17030`) — the port collects
-                    // the same sources here after the step, in
-                    // `Main.projectile` slot order, reading each slot's
-                    // current `light` amount (the aiStyle-24 arm rewrites
-                    // its shard's per tick, `:25953`). No ported arm draws
-                    // `Main.rand` (the rand-bearing 867/1000 arms have no
-                    // rows, `proj_lights.rs`), so the placement relative to
-                    // the sim leaves the stream untouched.
-                    let good_world = world
-                        .seeds
-                        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+                    // c1574 — `Projectile.ProjLight` (`Projectile.cs:16153-
+                    // 16661`) is NOT fed here any more: the C# calls it once per
+                    // movement sub-step inside `Update`'s `while (numUpdates >=
+                    // 0)` loop (`:17041`, after `HandleMovement` and the
+                    // `if (!active) return;` at `:17037-17040`), so a
+                    // sub-stepped projectile lights every intermediate box.
+                    // `projectile.rs::update_dust` captures the chain per
+                    // sub-step through `proj_lights::proj_light` into the pool's
+                    // `pending_proj_lights`, which the world-sim pass drains into
+                    // the same `EntityLights` pair. This loop keeps only the
+                    // AI-side lights that sit outside `ProjLight`.
                     for p in projectiles.slots().iter().filter(|p| p.active) {
-                        if let Some((x, y, rgb)) = crate::proj_lights::proj_light(
-                            p.kind, p.light, p.pos, p.w, p.h, good_world, &params,
-                        ) {
-                            self.entity_lights.add(x, y, rgb);
-                        }
                         // W4-g5 — the 1092 book's per-tick `Lighting.AddLight
                         // (base.Center, 0.3f, 0.25f, 0.1f)` (`Projectile.cs:
                         // 25394`): a constant AI-head light, NOT the
@@ -2268,7 +2258,7 @@ impl App {
                         // `AddLight(Center, 0.4, 0.2, 0.9)` — the Vector2
                         // overload tiles by `(int)(v / 16f)`
                         // (`Lighting.cs:140-143`). The lens row's `light` is
-                        // 0, so the ProjLight chain above contributes
+                        // 0, so the ProjLight chain contributes
                         // nothing; this is the AI-side source, collected
                         // here like the tile lens's (one frame late, the
                         // EntityLights convention). The dust half stays
@@ -2387,10 +2377,16 @@ impl App {
                             .micro_seeds
                             .contains(tr_core::seeds::MicroSeedFlags::NO_LIGHTNING);
                         let cultist_npc = if p.kind == 490 && p.ai[1] >= 0.0 {
-                            let idx = p.ai[1] as usize;
-                            Some(npcs.get(idx).map_or((false, 0), |n| {
-                                (n.hp > 0, n.kind.cs_id())
-                            }))
+                            // c1576 — `ai[1]` carries the host NPC's stable
+                            // `uid` (`npc.rs`: `ai1: self.uid as f32`), not a
+                            // `npcs` Vec index, and the C# compares the vanilla
+                            // type (`439 | 454 | 521`, `Projectile.cs:32895`),
+                            // which is `net_id()` (`cs_id` maps AncientCultist
+                            // to 112). Same predicate as `projectile_ai_style89`.
+                            Some(npcs.iter().find(|n| n.uid as f32 == p.ai[1]).map_or(
+                                (false, 0),
+                                |n| (n.hp > 0, n.kind.net_id() as u16),
+                            ))
                         } else {
                             None
                         };
@@ -3629,6 +3625,14 @@ impl App {
                     // front screens skip both, so tick the orb clock here.
                     if is_front {
                         crate::render::tiles::advance_sun_circle(&mut scratch.sun_circle);
+                    }
+                    // `Main.DoDraw` ticks `magmaBGFrameCounter` once per
+                    // rendered frame (`Main.cs:63923-63931`). The fused path
+                    // ticks here; the layer path ticks in
+                    // `layer_targets::render_layer_targets` (once per frame,
+                    // not per Background re-render).
+                    if !layer_targets_on {
+                        crate::render::bg::tick_magma_bg_frame();
                     }
                     draw_sky(
                         renderer,
@@ -8000,24 +8004,29 @@ impl App {
                                         p.height,
                                     )
                                 });
-                                // `Main.cs:55782-55913`: the hovered map
+                                // `Main.cs:57332-57442`: the hovered map
                                 // cell's name (chests/dressers/legend) is
                                 // the hover text's base; the icon layers'
-                                // `ref text` writes (`:55922-55923`) win.
+                                // `ref text` writes (`:57452-57453`) win.
+                                // c1766: `Main.mouseX/Y` are ints (truncated
+                                // by `SetZoom_UI`/`PlayerInput`; the fullscreen
+                                // branch never rescales them), so the hover
+                                // tests read the int-truncated `ui_mouse`
+                                // (fullscreen `ui_scale` is 1.0).
                                 let tile_hover = crate::map::fullscreen_hover_name(
                                     world,
                                     map,
                                     &self.world_chests,
-                                    self.mouse_pos,
+                                    ui_mouse,
                                     screen,
                                 );
-                                // `Main.cs:55915-55921`: `num77` — the
+                                // `Main.cs:57445-57451`: `num77` — the
                                 // `(scale*0.25*2+1)/3` formula is dead code
-                                // (the `:55920-55921` unconditional writes
+                                // (the `:57450-57451` unconditional writes
                                 // overwrite it); the head scale is
                                 // `Main.UIScale`.
                                 let num77 = settings.applied_ui_scale(screen.x, screen.y);
-                                // `Main.cs:55922-55923`: the revenge markers
+                                // `Main.cs:57452-57453`: the revenge markers
                                 // + the misc icons, BEFORE the NPC heads.
                                 // The fullscreen pair is `Vector2.Zero` /
                                 // `(num - 10*scale, num2 - 10*scale)` — the
@@ -8031,7 +8040,7 @@ impl App {
                                     None,
                                     map.scale,
                                     num77,
-                                    self.mouse_pos,
+                                    ui_mouse,
                                 );
                                 let golf_ball = self.golf_state.last_hit_golf_ball().and_then(|stored| {
                                     let live = projectiles.slots().get(stored.who_am_i).map(|q| {
@@ -8056,7 +8065,7 @@ impl App {
                                     &crate::map_player_icons::MiscIconInputs {
                                         player: player.as_ref(),
                                         golf_ball,
-                                        mouse: self.mouse_pos,
+                                        mouse: ui_mouse,
                                     },
                                     [0.0, 0.0],
                                     map_offset,
@@ -8064,10 +8073,13 @@ impl App {
                                     map.scale,
                                     num77,
                                 );
-                                // `Main.cs:55926`: `DrawNPCMapIcons` — the
+                                // `Main.cs:57456`: `DrawNPCMapIcons` — the
                                 // boss/town head pass, AFTER the revenge/
                                 // misc icons and BEFORE the player heads;
                                 // its hover text overrides the tile hover.
+                                // c1766: the town/boss hover compares the
+                                // int `Main.mouseX/Y` (`:57793`/`:57833`),
+                                // never rescaled in the fullscreen branch.
                                 let head_hover = crate::map_npc_icons::draw_npc_map_icons_fullscreen(
                                     renderer,
                                     lookups,
@@ -8080,14 +8092,16 @@ impl App {
                                         map_scale: map.scale,
                                         head_scale: num77,
                                         alpha: 1.0,
-                                        mouse: self.mouse_pos,
+                                        mouse: ui_mouse,
                                         global_time: anim_time % 3600.0,
                                     },
                                 );
-                                // `Main.cs:55931-55976`: the 255-player head
-                                // loop — the local head plus the remote
-                                // peers, each with the name hover; then the
-                                // death markers (`:55977-55983`).
+                                // `Main.cs:57461-57507`: the 255-player head
+                                // loop — the local head at its slot plus the
+                                // remote peers, drawn in ASCENDING player-slot
+                                // order (higher slots paint over lower ones and
+                                // the LAST hovered slot's name wins), then the
+                                // death markers (`:57508-57514`).
                                 let net_mode = match self.net {
                                     crate::app::NetRole::Host(_) => 2,
                                     crate::app::NetRole::Client(_) => 1,
@@ -8097,32 +8111,56 @@ impl App {
                                 let local_hostile = player.as_ref().is_some_and(|p| p.hostile);
                                 let fs_origin = map::map_origin(map.pos, map.scale, screen);
                                 let mut pin_hover: Option<String> = None;
-                                if let Some(p) = player.as_ref() {
-                                    if !p.dead {
-                                        let (cx, cy) = p.center();
-                                        // `Main.cs:55938`: `position.Y + gfxOffY + height/2`.
-                                        let center_px = [cx, cy + p.gfx_off_y];
-                                        let icon_pos = map::head_icon_pos(
-                                            center_px, map.pos, map.scale, screen,
-                                        );
-                                        let border = crate::map_player_icons::player_head_borders_color(
-                                            p.dead, p.team, p.hostile, true, local_team, net_mode,
-                                        );
-                                        draw_player_map_icon(
-                                            // Fullscreen `b = 255` (`Main.cs:55291`).
-                                            renderer, player_assets, p, icon_pos, num77, border, 1.0,
-                                        );
-                                        // `:55945-55959`: the local head's
-                                        // hover writes the name too (the
-                                        // wormhole branch is MP-only and
-                                        // unported — HasUnityPotion).
-                                        let hr = crate::map_player_icons::head_hover_rect(icon_pos, num77);
-                                        if crate::map_player_icons::hover_inclusive(hr, self.mouse_pos) {
-                                            pin_hover = Some(self.player_name.clone());
-                                        }
+                                // c1767-c1769: C# walks `k = 0..254` in slot
+                                // order; the HashMap iteration order was
+                                // randomized. Merge the local slot (`local_id`)
+                                // with the peer slots and sort ascending (the
+                                // same slot list the death-marker loop below
+                                // uses, c1771/c1772).
+                                let fs_pin_local_slot = self.local_id;
+                                let mut fs_head_slots: Vec<(u32, bool)> =
+                                    Vec::with_capacity(remote_players.len() + 1);
+                                if player.is_some() {
+                                    fs_head_slots.push((fs_pin_local_slot, true));
+                                }
+                                for &id in remote_players.keys() {
+                                    if id != fs_pin_local_slot || player.is_none() {
+                                        fs_head_slots.push((id, false));
                                     }
                                 }
-                                for rp in remote_players.values() {
+                                fs_head_slots.sort_unstable_by_key(|&(slot, _)| slot);
+                                for (slot, is_local) in fs_head_slots {
+                                    if is_local {
+                                        if let Some(p) = player.as_ref() {
+                                            if !p.dead {
+                                                let (cx, cy) = p.center();
+                                                // `Main.cs:57467-57468`: `position.Y + gfxOffY + height/2`.
+                                                let center_px = [cx, cy + p.gfx_off_y];
+                                                let icon_pos = map::head_icon_pos(
+                                                    center_px, map.pos, map.scale, screen,
+                                                );
+                                                let border = crate::map_player_icons::player_head_borders_color(
+                                                    p.dead, p.team, p.hostile, true, local_team, net_mode,
+                                                );
+                                                draw_player_map_icon(
+                                                    // Fullscreen `b = 255` (`Main.cs:55291`).
+                                                    renderer, player_assets, p, icon_pos, num77, border, 1.0,
+                                                );
+                                                // `:57486-57491`: the local head's
+                                                // hover writes the name too (the
+                                                // wormhole branch is MP-only and
+                                                // unported — HasUnityPotion).
+                                                let hr = crate::map_player_icons::head_hover_rect(icon_pos, num77);
+                                                if crate::map_player_icons::hover_inclusive(hr, ui_mouse) {
+                                                    pin_hover = Some(self.player_name.clone());
+                                                }
+                                            }
+                                        }
+                                        continue;
+                                    }
+                                    let Some(rp) = remote_players.get(&slot) else {
+                                        continue;
+                                    };
                                     // `Main.cs:57461-57485`: the fullscreen
                                     // loop's `CanBeSeen`, `!dead` and peer
                                     // border inputs (`c0144`).
@@ -8146,7 +8184,7 @@ impl App {
                                     );
                                     draw_player_map_icon(renderer, player_assets, &pp, pin, num77, border, 1.0);
                                     let hr = crate::map_player_icons::head_hover_rect(pin, num77);
-                                    if crate::map_player_icons::hover_inclusive(hr, self.mouse_pos) {
+                                    if crate::map_player_icons::hover_inclusive(hr, ui_mouse) {
                                         pin_hover = Some(rp.name.clone());
                                     }
                                 }
@@ -8214,7 +8252,7 @@ impl App {
                                         [10.0 * map.scale, 10.0 * map.scale],
                                     );
                                     if crate::map_player_icons::draw_death_marker(
-                                        renderer, lookups, dp, num77, 1.0, self.mouse_pos,
+                                        renderer, lookups, dp, num77, 1.0, ui_mouse,
                                         // `DrawPlayerDeathMarker` (`:56455-56462`):
                                         // NO -4 shift (W4-f29 F5).
                                         false,
@@ -8239,7 +8277,7 @@ impl App {
                                             renderer,
                                             lookups,
                                             self.revenge_markers[i].coins_value,
-                                            self.mouse_pos,
+                                            ui_mouse,
                                             num77,
                                             num77.max(1e-6),
                                         );
@@ -8265,7 +8303,7 @@ impl App {
                                             near_pylon,
                                             map: Some(map),
                                             team_based_spawns,
-                                            mouse: self.mouse_pos,
+                                            mouse: ui_mouse,
                                             map_fullscreen: true,
                                             pylon_tile: map.pylon_tile,
                                             screen,
@@ -8970,7 +9008,7 @@ impl App {
     /// (`NewCraftingUI.cs:610`, `:622`, `:904`), not the filter-narrowed
     /// grid. Extracted from the draw region (W4-f23 closeout item 2) so the
     /// rebuild reads the same inputs from either C# draw site — the modern
-    /// grid (`:585`) and the classic pip-list arm (`Main.cs:41712`).
+    /// grid (`:585`) and the classic pip-list arm (`Main.cs:42806`).
     pub(super) fn craft_raw_list(&self) -> Vec<usize> {
         self.craft_raw_and_owned().0
     }
@@ -9194,8 +9232,8 @@ fn pet_light_casts(
     out
 }
 
-/// `Main.DoUpdate_AnimateTileGlows`' martianLight half (`Main.cs:18251-
-/// 18261`) rides the shared [`bounce_oscillator`] with `step = 0.015` at the
+/// `Main.DoUpdate_AnimateTileGlows`' martianLight half (`Main.cs:18531-
+/// 18541`) rides the shared [`bounce_oscillator`] with `step = 0.015` at the
 /// draw site (`draw.rs`, the `GLOBAL_ANIM_STEP` tick; a13-draw-08-2 deleted
 /// the test-only copy so the witnesses exercise production).
 #[cfg(test)]
@@ -9205,7 +9243,7 @@ mod w4_g12_martian_light_tests {
     // test-only `tick_martian_light` shadow copy.
     use super::bounce_oscillator;
 
-    /// The bounce starts at (1, +1) (`Main.cs:66831-66832`): the first
+    /// The bounce starts at (1, +1) (`Main.cs:1330-1332`): the first
     /// tick overshoots to 1.015, clamps back to 1 and flips the dir —
     /// the same first-tick shape as the demon torch.
     #[test]
@@ -9229,7 +9267,7 @@ mod w4_g12_martian_light_tests {
         assert!((l - 0.015).abs() < 1e-6);
     }
 
-    /// The glow byte the value feeds (`TileDrawing.cs:498`):
+    /// The glow byte the value feeds (`TileDrawing.cs:503-504`):
     /// `b = (byte)(100 + 150 * martianLight)` truncates — 1 → 250,
     /// 0 → 100, 0.5 → 175. The full bounce spans [100, 250], never 0:
     /// the old constant-0 feed pinned the glow at 100 forever.
@@ -9286,8 +9324,8 @@ mod s1_p_i53_tests {
     use crate::app::flow::front_flow_tests::flow_app;
 
     /// S1-P-i53 — the buff cancel gate is `Main.mouseRight &&
-    /// Main.mouseRightRelease` (`Main.cs:43333`) with the end-of-draw latch
-    /// (`:62458-62465`): it fires on the PRESS frame after a released
+    /// Main.mouseRightRelease` (`Main.cs:44478`) with the end-of-draw latch
+    /// (`:64169-64176`): it fires on the PRESS frame after a released
     /// frame, never on held frames, and never on the release frame (the
     /// bare-edge port fired one frame late).
     #[test]
@@ -9343,7 +9381,7 @@ mod w4_f23_closeout_craft_list_tests {
     use crate::craft;
 
     /// W4-f23 closeout item 2 — the classic pip-list arm's
-    /// `Recipe.UpdateRecipeList` (`Main.cs:41712`) runs while the inventory
+    /// `Recipe.UpdateRecipeList` (`Main.cs:42806`) runs while the inventory
     /// is open and the modern grid is NOT visible. The port collapses both
     /// C# draw sites onto the one grid, so `craft_raw_list` (the extracted
     /// rebuild) must answer the SAME raw availableRecipe list whether the
@@ -9357,7 +9395,7 @@ mod w4_f23_closeout_craft_list_tests {
         app.inventory[0] = crate::item::ItemSlot { kind: 9, name: "Wood", count: 30, prefix: 0 };
         app.inventory[1] = crate::item::ItemSlot { kind: 23, name: "Gel", count: 30, prefix: 0 };
         app.inventory_open = true;
-        // The panel CLOSED (the classic pip-list arm's gate, `:41710`'s
+        // The panel CLOSED (the classic pip-list arm's gate, `:42804`'s
         // `else if (!NewCraftingUI.Visible ...)`): the rebuild still runs.
         app.crafting_open = false;
         let closed = app.craft_raw_list();
@@ -9375,7 +9413,7 @@ mod w4_f23_closeout_craft_list_tests {
     /// The refocus tail (`Recipe.cs:232-233`, `:257`) follows the recipe
     /// across the rebuild even while the panel is closed: after the
     /// ingredients drain, the focused recipe leaves the list and the focus
-    /// pins to the last row — the `:41712` arm keeps `Main.focusRecipe`
+    /// pins to the last row — the `:42806` arm keeps `Main.focusRecipe`
     /// live, not frozen at the last open frame.
     #[test]
     fn the_focus_follows_the_recipe_across_a_closed_panel_rebuild() {
@@ -9414,7 +9452,7 @@ mod w4_g75_final_sweep_tests {
     /// the disco fall (tile 160 -> type 2) reads the shared statics
     /// (`StylizeColor` case 2, `WaterfallManager.cs:1010-1012`;
     /// `AddLight` case 2, `:1084`), and the cycle is
-    /// `Main.DoUpdate_AnimateDiscoRGB` (`Main.cs:19591-19648`), stepped
+    /// `Main.DoUpdate_AnimateDiscoRGB` (`Main.cs:19871-19928`), stepped
     /// by `advance_disco` - the manager has no cycle of its own. Without
     /// this feed the fall tinted from a stale private copy.
     #[test]
@@ -9440,11 +9478,11 @@ mod w4_g75_final_sweep_tests {
 mod w4_e7_global_flicker_tests {
     use super::bounce_oscillator;
 
-    /// W4-e7 lane 23 — the masterColor pulse (`Main.cs:18225-18235`): +0.05
+    /// W4-e7 lane 23 — the masterColor pulse (`Main.cs:18505-18515`): +0.05
     /// per frame from the 1f init, flipping at the rails. WRITTEN NOT RUN.
     #[test]
     fn w4_e7_master_color_bounces_at_the_rails() {
-        // Init 1f / dir 1 (Main.cs:66833-66834): the first step clamps to 1
+        // Init 1f / dir 1 (Main.cs:1334-1336): the first step clamps to 1
         // and flips dir to -1.
         let (v, d) = bounce_oscillator(1.0, 1.0, 0.05);
         assert_eq!((v, d), (1.0, -1.0), "the top rail flips");
@@ -9455,7 +9493,7 @@ mod w4_e7_global_flicker_tests {
         let (v, d) = bounce_oscillator(0.02, -1.0, 0.05);
         assert_eq!((v, d), (0.0, 1.0), "the bottom rail flips");
     }
-    /// The martianLight pulse (`Main.cs:18251-18261`): +0.015 per frame.
+    /// The martianLight pulse (`Main.cs:18531-18541`): +0.015 per frame.
     #[test]
     fn w4_e7_martian_light_bounces_at_the_rails() {
         let (v, d) = bounce_oscillator(1.0, 1.0, 0.015);

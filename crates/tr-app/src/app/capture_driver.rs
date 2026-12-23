@@ -439,6 +439,10 @@ impl App {
             self.finish_capture_out_of_memory();
             return;
         }
+        // `Main.DoDraw` ticks `magmaBGFrameCounter` once per rendered frame
+        // (`Main.cs:63923-63931`); the capture tick stands in for the capture
+        // frame (its chunk chunk pass only re-renders the background target).
+        crate::render::bg::tick_magma_bg_frame();
         // The capture's orb-family `Main.rand` stream + the `NewDust` cull
         // inputs are read from `&self` BEFORE the disjoint field borrows
         // below (the C# DrawCapture reads the live statics; the port's draws
@@ -517,6 +521,9 @@ impl App {
             temporary_animations: &self.temporary_animations,
             player_assets: &self.player_assets,
             npc_assets: &self.npc_assets,
+            // `Main.SceneMetrics.PerspectivePlayer` (`Main.LocalPlayer`): the
+            // live player's tile-visual flags (`TileDrawing.cs:475`).
+            perspective_player: self.player.as_ref(),
             // W4-g68: the leaf spawns land in the live gore pool, exactly
             // like the fused frame path.
             gore: &mut self.gore,
@@ -548,6 +555,8 @@ impl App {
             flash_power,
             background_enabled: self.settings.background,
             shimmer_alpha: self.scene_state.shimmer_alpha,
+            // The live `SceneState` (the tile pass's `DrawBlack` shimmer skip).
+            scene_state: &self.scene_state,
             critter_cage: &mut self.critter_cage,
             chests: &self.world_chests,
             cage_anim: &mut self.cages,

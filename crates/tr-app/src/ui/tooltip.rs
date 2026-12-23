@@ -337,6 +337,12 @@ pub struct TooltipContext<'a> {
     /// after `GetLinesInfo` on EVERY hover, the shop grid's context-15
     /// stamp (`buy = true`) included. `None` = no shop, no row.
     pub shop_lines: Option<crate::shop::ShopLineContext>,
+    /// `Item._nameOverride` (`Item.cs:331,42066-42073`): the crafting
+    /// material hover's `SetRecipeMaterialDisplayName` group text
+    /// (`CraftingUI.cs:430-444` → `Recipe.ProcessGroupsForText`). When `Some`
+    /// the tooltip's name row prints it INSTEAD of the prefixed item name
+    /// (the stack suffix still follows `Item.GetHoverName`).
+    pub name_override: Option<&'a str>,
     /// `Item.BestiaryNotes` — the bestiary hover line's condition cache
     /// (`UIBestiaryInfoItemLine.SetBestiaryNotesOnItemCache:137-156` writes
     /// it onto the line's display item; `Main.cs:21334-21342` prints it).
@@ -367,6 +373,7 @@ impl Default for TooltipContext<'_> {
             difficulty: 0,
             research: None,
             shop_lines: None,
+            name_override: None,
             bestiary_notes: None,
         }
     }
@@ -486,8 +493,21 @@ pub fn item_tooltip_rows(
     // `Main.cs:21031-21032` — `int stack = ItemSlot.EstimateDisplayStack(item);
     // toolTipLine[0] = Item.GetHoverName(item, stack);` (not the raw stack).
     let display_stack = estimate_display_stack(ctx.stack, d.max_stack, &ctx);
+    // `Item.GetHoverName(item, stack)` (`Item.cs:432-440`): `AffixName()` is
+    // the name override when `Item.SetNameOverride` stamped one
+    // (`CraftingUI.SetRecipeMaterialDisplayName`, `CraftingUI.cs:435-443`).
+    let name_row = match ctx.name_override {
+        None => hover_name(kind, ctx.prefix, display_stack),
+        Some(over) => {
+            if display_stack > 1 {
+                format!("{over} ({display_stack})")
+            } else {
+                over.to_string()
+            }
+        }
+    };
     let mut lines: Vec<(String, [f32; 4])> = vec![(
-        hover_name(kind, ctx.prefix, display_stack),
+        name_row,
         tooltip_lines2::tooltip_name_color(rare, d.expert, ctx.diff, &ctx.world),
     )];
     // `:20636-20663` — the favourite / loadout-share head (the e16 arm,

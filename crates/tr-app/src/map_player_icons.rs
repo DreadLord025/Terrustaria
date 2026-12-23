@@ -2,26 +2,26 @@
 //! the `Main.DrawMap` passes the icon layers (`map_layers.rs`) and the NPC
 //! heads (`map_npc_icons.rs`) sit between:
 //!
-//! - `Main.DrawPlayerMapIcon_CanBeSeen` (`Main.cs:56076-56097`) + the
-//!   255-player head loops (fullscreen `:55931-55976`, minimap
-//!   `:55712-55766`) — the local head rides
+//! - `Main.DrawPlayerMapIcon_CanBeSeen` (`Main.cs:57608-57629`) + the
+//!   255-player head loops (fullscreen `:57461-57507`, minimap
+//!   `:57232-57288`) — the local head rides
 //!   `render/entities.rs::draw_player_map_icon`; the remote peers draw the
 //!   same composite through their `PlayerNet` snapshots (the
 //!   `render/tiles.rs:1218` convention).
-//! - `Main.DrawPlayerDeathMarker` (`Main.cs:56446-56464`) + the
-//!   `showLastDeath` loops (`:55977-55983`, `:55742-55765`) — the
+//! - `Main.DrawPlayerDeathMarker` (`Main.cs:58041-58060`) + the
+//!   `showLastDeath` loops (`:57508-57514`, `:57263-57287`) — the
 //!   `MapDeath` cross and the `Game.PlayerDeathTime` hover.
-//! - `Main.DrawMiscMapIcons` (`Main.cs:56466-56539`): the Potion-of-Return
+//! - `Main.DrawMiscMapIcons` (`Main.cs:58062-58144`): the Potion-of-Return
 //!   home/exit portals (`Extra_175`/`Extra_173`) and the last-hit golf
 //!   ball (`Extra_176` + the ball's own projectile frame).
 //! - `CoinLossRevengeSystem.RevengeMarker.DrawMapIcon`
-//!   (`CoinLossRevengeSystem.cs:252-266`) + `DrawMapIcons` (`:482-496`) —
+//!   (`CoinLossRevengeSystem.cs:265-290`) + `DrawMapIcons` (`:506-520`) —
 //!   the coin-tier marker over the cached carrier's despawn spot.
 //!
 //! W4-e17 draw-side lane. The `MapOverlayDrawContext` transform
 //! (`(position - mapPosition) * mapScale + mapOffset`) is shared with
 //! `map_layers.rs`; the misc passes truncate the transformed position via
-//! `Utils.Floor` (`Main.cs:56480`/`:56501`/`:56522`) and clip through
+//! `Utils.Floor` (`Main.cs:58079`/`:58103`/`:58127`) and clip through
 //! `Rectangle.Contains(point)` — the half-open `[x, x+w)` integer test.
 
 use glam::Vec2;
@@ -32,7 +32,7 @@ use crate::net::PlayerNet;
 use crate::player::Player;
 use crate::revenge::RevengeMarker;
 
-/// `Main.teamColor` (`Main.cs:6657-6662`): the six team border colours.
+/// `Main.teamColor` (`Main.cs:6942-6947`): the six team border colours.
 pub(crate) const TEAM_COLORS: [[f32; 4]; 6] = [
     [1.0, 1.0, 1.0, 1.0],
     [218.0 / 255.0, 59.0 / 255.0, 59.0 / 255.0, 1.0],
@@ -55,11 +55,11 @@ pub(crate) fn player_head_borders_color(
     local_team: i32,
     net_mode: i32,
 ) -> [f32; 4] {
-    // `:56612-56615`: ghost/dead → Transparent (the port has no ghosts).
+    // `:58217-58220`: ghost/dead → Transparent (the port has no ghosts).
     if dead {
         return [0.0; 4];
     }
-    // `:56616-56619`: singleplayer → teamColor[0] (White).
+    // `:58221-58224`: singleplayer → teamColor[0] (White).
     if net_mode == 0 {
         return TEAM_COLORS[0];
     }
@@ -67,7 +67,7 @@ pub(crate) fn player_head_borders_color(
     if is_local {
         return TEAM_COLORS[t];
     }
-    // `:56624-56627`: a hostile peer outside the local team → Transparent.
+    // `:58229-58232`: a hostile peer outside the local team → Transparent.
     if hostile && (team != local_team || team == 0) {
         return [0.0; 4];
     }
@@ -96,7 +96,7 @@ pub(crate) fn player_map_icon_can_be_seen(
     team == local_team && team != 0
 }
 
-/// The fullscreen head-loop position (`Main.cs:55937-55944`): the C#
+/// The fullscreen head-loop position (`Main.cs:57467-57475`): the C#
 /// left-to-right order over `num`/`num2` (the map origin), `num12/13 = 0`.
 /// `center_px` is `position + (width/2, gfxOffY + height/2)`.
 pub(crate) fn fullscreen_pin_pos(center_px: [f32; 2], origin: [f32; 2], scale: f32) -> [f32; 2] {
@@ -106,8 +106,8 @@ pub(crate) fn fullscreen_pin_pos(center_px: [f32; 2], origin: [f32; 2], scale: f
     [x, y]
 }
 
-/// The fullscreen head hover rect (`Main.cs:57476-57479`; the earlier
-/// `:55945-55948` block): the 28×28 box at `(pos + (4, 2)) - 14 * headScale`.
+/// The fullscreen head hover rect (`Main.cs:57476-57479`): the 28×28 box
+/// at `(pos + (4, 2)) - 14 * headScale`.
 ///
 /// The minimap remote-peer caller (`app/frame/draw.rs`) passes the RAW
 /// `pin`/`num46` and compares the raw-truncated mouse
@@ -122,8 +122,9 @@ pub(crate) fn head_hover_rect(pos: [f32; 2], head_scale: f32) -> [f32; 4] {
     ]
 }
 
-/// The inclusive hover test the head/death loops use (`Main.cs:55955`,
-/// `:56459-56462`): `mouse >= min && mouse <= max` on the float rect.
+/// The inclusive hover test the head/death loops use (`Main.cs:57257`,
+/// `:57283`, `:57486`, `:58055-58059`): `mouse >= min && mouse <= max` on
+/// the float rect.
 pub(crate) fn hover_inclusive(rect: [f32; 4], mouse: Vec2) -> bool {
     mouse.x >= rect[0]
         && mouse.x <= rect[0] + rect[2]
@@ -133,28 +134,28 @@ pub(crate) fn hover_inclusive(rect: [f32; 4], mouse: Vec2) -> bool {
 
 /// `Rectangle.Contains(Point)` (XNA): the half-open integer test —
 /// `(int)point` inside `[x, x+w) × [y, y+h)`. The misc/revenge passes clip
-/// and hover through it (`Main.cs:56481`/`:56486`,
-/// `CoinLossRevengeSystem.cs:257`/`:265`).
+/// and hover through it (`Main.cs:58080`/`:58085`,
+/// `CoinLossRevengeSystem.cs:270`/`:289`).
 pub(crate) fn rect_contains_point(rect: [f32; 4], p: [f32; 2]) -> bool {
     let (x, y) = (p[0] as i32, p[1] as i32);
     let (rx, ry) = (rect[0] as i32, rect[1] as i32);
     x >= rx && x < rx + rect[2] as i32 && y >= ry && y < ry + rect[3] as i32
 }
 
-/// `Utils.Floor(Vector2)` (`Utils.cs:1702-1707`): `vec.X = (int)vec.X` —
+/// `Utils.Floor(Vector2)` (`Utils.cs:1782-1787`): `vec.X = (int)vec.X` —
 /// TRUNCATION toward zero, NOT `Math.Floor`; the two differ only for
 /// negative coordinates. The misc portal/golf positions ride it
-/// (`Main.cs:56480`/`:56501`/`:56522`). W4-f29 fix F3 (research/140 §3).
+/// (`Main.cs:58079`/`:58103`/`:58127`). W4-f29 fix F3 (research/140 §3).
 pub(crate) fn utils_floor(v: [f32; 2]) -> [f32; 2] {
     [v[0] as i32 as f32, v[1] as i32 as f32]
 }
 
-/// `Utils.CenteredRectangle` (`Utils.cs:947-950`): the `(int)` truncations
+/// `Utils.CenteredRectangle` (`Utils.cs:961-964`): the `(int)` truncations
 /// on the corner AND the size.
 pub(crate) fn centered_rect(center: [f32; 2], size: [f32; 2]) -> [f32; 4] {
     [
         // `(int)(center - size/2)` — truncate toward zero, not round
-        // (`Utils.cs:949`).
+        // (`Utils.cs:963`).
         (center[0] - size[0] / 2.0) as i32 as f32,
         (center[1] - size[1] / 2.0) as i32 as f32,
         size[0] as i32 as f32,
@@ -184,7 +185,7 @@ pub(crate) fn minimap_pin_pos(
     [x, y]
 }
 
-/// The minimap head gate (`Main.cs:55726`): strictly inside the panel
+/// The minimap head gate (`Main.cs:57247`): strictly inside the panel
 /// inset `(6, 6)`..`(width-16, height-14)`. The C# compares both sides in
 /// the pre-`MapScale` transform space; `panel` is the already-scaled 240 px
 /// minimap rect, so `Main.MapScale == panel width / 240` and the raw insets
@@ -197,7 +198,7 @@ pub(crate) fn minimap_head_gate(pos: [f32; 2], panel: [f32; 4]) -> bool {
         && pos[1] < panel[1] + panel[3] - 14.0 * s
 }
 
-/// The minimap death gate (`Main.cs:55752`): the `(8, 8)`..`(w-18, h-16)`
+/// The minimap death gate (`Main.cs:57274`): the `(8, 8)`..`(w-18, h-16)`
 /// inset — different from the head gate's, scaled by `Main.MapScale` like it.
 pub(crate) fn minimap_death_gate(pos: [f32; 2], panel: [f32; 4]) -> bool {
     let s = panel[2] / 240.0;
@@ -230,14 +231,14 @@ pub(crate) fn death_marker_pos(
     [x, y]
 }
 
-/// `Main.DrawPlayerDeathMarker`'s draw (`Main.cs:56454`): the whole
+/// `Main.DrawPlayerDeathMarker`'s draw (`Main.cs:58050`): the whole
 /// `MapDeath` sheet centred on `pos` at `head_scale`, `White * alpha`.
 /// Returns the hover answer — the 28×28 box at `(4, 2) - 14*headScale`
-/// (`:56455-56462`, NO further shift). The minimap's INLINE copy
-/// (`:55755-55758`) additionally subtracts 4 on both axes (net `(0, -2)`);
+/// (`:58051-58059`, NO further shift). The minimap's INLINE copy
+/// (`:57277-57280`) additionally subtracts 4 on both axes (net `(0, -2)`);
 /// `minimap` selects that arm. W4-f29 fix F5 (research/140 §3): the
 /// fullscreen box must NOT ride the minimap's −4/−4.
-/// Returns the hover answer (`:56455-56463` — the 28×28 box shifted
+/// Returns the hover answer (`:58051-58059` — the 28×28 box shifted
 /// `(4, 2) - 14*headScale`, then `-4` on both axes: net `(0, -2)`).
 pub(crate) fn draw_death_marker(
     r: &mut SpriteRenderer,
@@ -261,20 +262,20 @@ pub(crate) fn draw_death_marker(
         uv,
         [1.0, 1.0, 1.0, alpha],
     );
-    // `:56455-56456`: num3 = num + 4 - 14*s, num4 = num2 + 2 - 14*s. The
+    // `:58051-58052`: num3 = num + 4 - 14*s, num4 = num2 + 2 - 14*s. The
     // `num3 -= 4; num4 -= 4` pair exists ONLY in the minimap inline copy
-    // (`:55757-55758`) — the fullscreen fn has no such lines (W4-f29 F5).
+    // (`:57279-57280`) — the fullscreen fn has no such lines (W4-f29 F5).
     hover_inclusive(death_hover_rect(pos, head_scale, minimap), mouse)
 }
 
 /// The death-marker hover box: fullscreen `pos + (4, 2) - 14*s`
 /// (`Main.cs:58051-58054`), minimap the same minus 4 on both axes
 /// (`:57277-57280`); the overlay's inline copy passes `minimap = true` too
-/// (`:57193-57204`, identity transform). W4-f29 fix F5.
+/// (`:57193-57207`, identity transform). W4-f29 fix F5.
 ///
-/// The minimap caller (`app/frame/draw.rs`) passes the RAW `pos`/`num46`
-/// and compares the raw-truncated mouse (`Main.cs:57277-57282` /
-/// `:57028-57029`, c1705/c1706); the overlay/fullscreen callers pass the
+/// The minimap callers (`app/frame/draw.rs`) pass the RAW `pos`/`num46`
+/// and compare the raw-truncated mouse (`Main.cs:57277-57283` /
+/// `:57028-57029`, c1705/c1706); the fullscreen caller passes the
 /// transformed coordinates and the logical mouse, which are exact.
 pub(crate) fn death_hover_rect(pos: [f32; 2], head_scale: f32, minimap: bool) -> [f32; 4] {
     let shift = if minimap { 4.0 } else { 0.0 };
@@ -286,7 +287,7 @@ pub(crate) fn death_hover_rect(pos: [f32; 2], head_scale: f32, minimap: bool) ->
     ]
 }
 
-/// `Game.PlayerDeathTime` ("{0} died {1} ago", `Main.cs:55986`): the
+/// `Game.PlayerDeathTime` ("{0} died {1} ago", `Main.cs:57297`): the
 /// non-abbreviated `Lang.LocalizedDuration(DateTime.Now - lastDeathTime,
 /// abbreviated: false, showAllAvailableUnits: false)`.
 pub(crate) fn death_hover_text(name: &str, last_death: std::time::SystemTime) -> String {

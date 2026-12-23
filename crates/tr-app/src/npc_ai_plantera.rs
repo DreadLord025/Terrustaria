@@ -39,9 +39,11 @@
 //!   `:32195-32199`); the volley the 17 px aim and 2/6 windows
 //!   (`:32203-32222`); the tentacle batch +6 (`:32264-32267`); contact and
 //!   projectile damage ride `GetAttackDamage_ScaledByDifficulty` /
-//!   `_ForProjectiles`. The expert per-hook 264 batches (`:32272-32285`) and
-//!   the expert respawn roll (`:32287-32301`) need the live NPC pool —
-//!   documented seam (audit c11164).
+//!   `_ForProjectiles`; the tentacle batch +6 (`:32264-32267`); the expert
+//!   per-hook 264 batches (`:32272-32285`, `ai[3] = hook slot + 1`, the
+//!   port's stable uid + 1) and the expert respawn roll (`:32287-32301`)
+//!   read the pool-derived `plantera_hook_ids` / `plantera_neutral_tentacles`
+//!   pre-stamped at Plantera's slot turn; contact and
 //! - the gore trio 378/379/380 (`:32303-32309`) draws `Next(width)` /
 //!   `Next(height)` per gore plus the NewGore velocity kicks (`Gore.cs:1401-1402`;
 //!   the E1-E3 `npc_hit_effect_e::fungi_spore_birth_gores` body, wired).
@@ -433,6 +435,39 @@ pub fn step(
     // `fungi_spore_birth_gores` reads `(x0, y0)` — the phase-2 gate is the
     // exact `life <= lifeMax / 2` negation of the branch below and
     // `localAI[2]` is not read between here and the old site.
+    // `:32258-32302` — the phase-2 tentacle block at its C# position
+    // (inside `AI()`, BEFORE the gore trio `:32303-32309` and the
+    // integration). `Main.netMode != 1` gates the whole block. The
+    // one-shot batch is 8 tentacles (+6 getGoodWorld); in expert mode
+    // each active aiStyle-52 hook gets `num810/2 - 1` linked tentacles
+    // with `ai[3] = hook slot + 1` (the port's stable uid + 1, read from
+    // the slot-turn `plantera_hook_ids`); afterwards each expert phase-2
+    // tick draws `Next(60)` and, on 0, `Next((num816 + 1) * 10) <= 1`
+    // over the live neutral tentacle count.
+    if npc.hp <= npc.max_hp / 2 && net_mode != 1 {
+        if npc.local_ai[0] == 1.0 {
+            npc.local_ai[0] = 2.0;
+            let mut count = 8u8;
+            if get_good {
+                count += 6;
+            }
+            npc.wants_plantera_tentacles = count;
+            if expert {
+                let per_hook = (count / 2 - 1) as usize;
+                let hooks = npc.plantera_hook_ids.clone();
+                for id in hooks {
+                    for _ in 0..per_hook {
+                        npc.wants_plantera_linked_tentacles.push(id);
+                    }
+                }
+            }
+        } else if expert && rng.next_max(60) == 0 {
+            let neutral = npc.plantera_neutral_tentacles as i32;
+            if neutral < 8 && rng.next_max((neutral + 1) * 10) <= 1 {
+                npc.wants_plantera_tentacles += 1;
+            }
+        }
+    }
     if npc.hp <= npc.max_hp / 2 && npc.local_ai[2] == 0.0 {
         crate::npc_hit_effect_e::fungi_spore_birth_gores(npc, gore, rng, world);
         npc.local_ai[2] = 1.0;
@@ -548,20 +583,8 @@ pub fn step(
     npc.defense_override = Some(defense);
     npc.damage_override = Some(damage);
 
-    // `:32260-32271` — the one-shot tentacle batch: 8, +6 in getGoodWorld.
-    // The expert per-hook extra batches (`:32272-32285`, `ai[3] =
-    // hook slot + 1`) and the expert respawn roll (`:32287-32301`) need
-    // the live NPC pool (`&[Npc]`), which `step` does not receive —
-    // documented seam (tracked by audit c11164). `Main.netMode != 1`
-    // (`:32258`) gates the whole block.
-    if npc.local_ai[0] == 1.0 && net_mode != 1 {
-        npc.local_ai[0] = 2.0;
-        let mut count = 8u8;
-        if get_good {
-            count += 6;
-        }
-        npc.wants_plantera_tentacles = count;
-    }
+    // `:32260-32301` — the tentacle batch / expert per-hook batch / expert
+    // respawn roll ran above, at their C# position before the gore trio.
 
     // `:32303-32309` — the gore trio 378/379/380 is spawned at the top of
     // the step (pre-integration `(x0, y0)`, c1069); this phase-2 site keeps
@@ -1126,5 +1149,69 @@ mod tests {
         assert!(p2.wants_plantera_spore.is_none());
         assert_eq!(p2.defense_override, Some(10));
         assert_eq!(p2.damage_override, Some(70));
+    }
+
+    /// Audit 4 c25847 — `NPC.cs:32272-32301`: the expert per-hook batch
+    /// spawns `num810/2 - 1` linked tentacles per active hook (each with
+    /// `ai[3] = hook uid + 1` in the port) and the per-tick expert roll
+    /// draws `Next(60)` then `Next((num816 + 1) * 10) <= 1` over the live
+    /// neutral tentacle count.
+    #[test]
+    fn c25847_plantera_expert_hook_batch_and_respawn_roll() {
+        let mut w = world();
+        w.game_mode = 1; // Expert (`npc_expert_mode`)
+        let player = jungle_player(&w);
+        // One-shot batch: 8 neutral + 3 linked per hook (`8/2 - 1`).
+        let mut pl = Npc::new(NpcKind::Plantera, 100.0 * 16.0, 150.0 * 16.0, 1, 0.0);
+        pl.local_ai[0] = 1.0;
+        pl.local_ai[2] = 1.0;
+        pl.hp = pl.max_hp / 2;
+        pl.plantera_hook_ids = vec![11.0, 22.0];
+        let mut rng = UnifiedRandom::new(0);
+        let center = pl.center();
+        step(&mut pl, &w, &player, &mut rng, center, &mut GorePool::new(), 0);
+        assert_eq!(pl.wants_plantera_tentacles, 8);
+        assert_eq!(
+            pl.wants_plantera_linked_tentacles,
+            vec![11.0, 11.0, 11.0, 22.0, 22.0, 22.0],
+            "num810/2 - 1 linked tentacles per hook, ai[3] = hook uid + 1"
+        );
+        // FTW + expert: num810 = 14 -> 6 per hook.
+        let mut wf = world();
+        wf.game_mode = 1;
+        wf.seeds.insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        let mut plf = Npc::new(NpcKind::Plantera, 100.0 * 16.0, 150.0 * 16.0, 1, 0.0);
+        plf.local_ai[0] = 1.0;
+        plf.local_ai[2] = 1.0;
+        plf.hp = plf.max_hp / 2;
+        plf.plantera_hook_ids = vec![7.0];
+        let mut rngf = UnifiedRandom::new(0);
+        let centerf = plf.center();
+        step(&mut plf, &wf, &player, &mut rngf, centerf, &mut GorePool::new(), 0);
+        assert_eq!(plf.wants_plantera_tentacles, 14);
+        assert_eq!(plf.wants_plantera_linked_tentacles, vec![7.0; 6]);
+        // Per-tick expert roll after the batch (localAI[0] == 2).
+        let mut spawned = false;
+        let mut gated = false;
+        for seed in 0..200 {
+            let mut p = Npc::new(NpcKind::Plantera, 100.0 * 16.0, 150.0 * 16.0, 1, 0.0);
+            p.local_ai[0] = 2.0;
+            p.local_ai[2] = 1.0;
+            p.hp = p.max_hp / 2;
+            p.plantera_neutral_tentacles = 3;
+            let mut r = UnifiedRandom::new(seed);
+            let mut twin = UnifiedRandom::new(seed);
+            let roll = twin.next_max(60) == 0;
+            let expect = roll && twin.next_max((3 + 1) * 10) <= 1;
+            let c = p.center();
+            step(&mut p, &w, &player, &mut r, c, &mut GorePool::new(), 0);
+            assert_eq!(p.wants_plantera_tentacles, u8::from(expect));
+            if expect {
+                spawned = true;
+            } else if roll {
+                gated = true;
+            }
+        }
+        assert!(spawned && gated, "saw both the Next(60) hit and the second-gate miss");
     }
 }

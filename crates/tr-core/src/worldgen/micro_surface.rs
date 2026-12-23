@@ -75,16 +75,13 @@ pub(crate) fn run(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
         // `FinalizeSecretSeeds` (`WorldGen.cs:594-601`): `if (!noSurface)
         // DoSurfaceIsMushrooms(); DoSurfaceIsMushrooms();` — only the FIRST
         // call sits behind the `noSurface` gate; the second ALWAYS runs, on
-        // the SAME continuing genRand stream (W4-g42 G6). When noSurface is
-        // on, the second call takes `DoSurfaceIsMushrooms`'s noSurface arm
-        // (`WorldGen.cs:2088-2113`: whole-map scan, no draws, early return;
-        // c30827) — the first call is skipped, so that arm is dispatched here.
-        if micro.contains(MicroSeedFlags::NO_SURFACE) {
-            surface_is_mushrooms_no_surface(world, rng);
-        } else {
-            surface_is_mushrooms(world, rng);
+        // the SAME continuing genRand stream (W4-g42 G6) and takes
+        // `DoSurfaceIsMushrooms`'s noSurface arm (`WorldGen.cs:2088-2113`;
+        // c30827) when that flag is on.
+        if !micro.contains(MicroSeedFlags::NO_SURFACE) {
             surface_is_mushrooms(world, rng);
         }
+        surface_is_mushrooms(world, rng);
     }
     if micro.contains(MicroSeedFlags::WORLD_IS_FROZEN) {
         world_is_frozen(world, rng, micro, active);
@@ -184,31 +181,6 @@ pub(crate) fn find_lowest_cloud(world: &World, no_surface: bool) -> i32 {
         i += 1;
     }
     lowest
-}
-
-/// `DoSurfaceIsMushrooms`'s `noSurface` arm (`WorldGen.cs:2088-2113`): the
-/// whole-map scan — active 60 → `Convert(i, j, 3, 0)` (the size-0 mushroom
-/// cell), walls 64/204/205/206/207 → 80, active 70 and wall 80 →
-/// `Convert(i, j, 0, 0)` (the size-0 cleanse cell) — then `return`. The C#
-/// draws no `genRand` here (the band's `Next(3)` never runs; c30827).
-fn surface_is_mushrooms_no_surface(world: &mut World, rng: &mut super::Rng) {
-    for i in 0..world.width {
-        for j in 0..world.height {
-            let kind = kind_at(world, i, j);
-            let wall = wall_at(world, i, j);
-            if active_at(world, i, j) && kind == 60 {
-                spread::convert_sized_mushroom_rng(world, i, j, 0, Some(&mut rng.0));
-            } else if matches!(wall, 64 | 204 | 205 | 206 | 207) {
-                if let Some(t) = world.tile_mut(i, j) {
-                    t.wall = 80;
-                }
-            } else if active_at(world, i, j) && kind == 70 {
-                spread::convert_cleanse_cell(world, i, j, &mut rng.0, true, true);
-            } else if wall == 80 {
-                spread::convert_cleanse_cell(world, i, j, &mut rng.0, true, true);
-            }
-        }
-    }
 }
 
 // --- arms ------------------------------------------------------------------

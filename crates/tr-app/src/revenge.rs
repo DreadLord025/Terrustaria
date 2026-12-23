@@ -52,8 +52,10 @@ pub(crate) struct RevengeMarker {
     pub hp_percent: f32,
     /// `_baseValue` — the NPC's own loot value (`npc.value`).
     pub base_value: f32,
-    /// `_coinsValue` — the picked-up coins (`npc.extraValue`).
-    pub coins_value: u64,
+    /// `_coinsValue` — the picked-up coins (`npc.extraValue`), a raw signed
+    /// `int` (`CoinLossRevengeSystem.cs:46`; the 126 wire value is stored
+    /// without a clamp, `:343`).
+    pub coins_value: i32,
     /// `_expirationTime` — the absolute tick the marker expires at.
     pub expiration_tick: u64,
     /// `_uniqueID`.
@@ -90,14 +92,14 @@ impl RevengeMarker {
 }
 
 /// `_expirationCompCopper/Silver/Gold/Plat` (`:20-26`): 1c / 1s / 1g / 1p.
-const COMP_COPPER: u64 = 1;
-const COMP_SILVER: u64 = 100;
-const COMP_GOLD: u64 = 10_000;
-const COMP_PLAT: u64 = 1_000_000;
+const COMP_COPPER: i64 = 1;
+const COMP_SILVER: i64 = 100;
+const COMP_GOLD: i64 = 10_000;
+const COMP_PLAT: i64 = 1_000_000;
 
 /// `Utils.GetLerpValue(from, to, v)` (`Utils.cs:315,342`): the unclamped
 /// `(v - from) / (to - from)` — C#'s `clamped` parameter defaults to `false`.
-fn get_lerp_value(from: u64, to: u64, v: u64) -> f32 {
+fn get_lerp_value(from: i64, to: i64, v: i64) -> f32 {
     if to <= from {
         return 1.0;
     }
@@ -110,25 +112,21 @@ fn get_lerp_value(from: u64, to: u64, v: u64) -> f32 {
 /// — 30-60 min at 1g, extrapolating unclamped past 1.0 up to just under 1p
 /// (~51.6 h). The last bracket's lerp bounds read the silver/gold comps in
 /// this decompile (the noted artifact — ported verbatim).
-pub(crate) fn expiration_addon(coin_value: u64) -> u64 {
-    // `(int)` casts in the C# truncate toward zero; signed accumulation
-    // keeps the sub-copper (coin_value == 0) case exact.
-    let extra: i64 = if coin_value < COMP_SILVER {
-        (3600.0
-            * get_lerp_value(COMP_COPPER, COMP_SILVER, coin_value))
-            as i64
-    } else if coin_value < COMP_GOLD {
-        (36000.0f32
-            + 72000.0 * get_lerp_value(COMP_SILVER, COMP_GOLD, coin_value))
-            as i64
-    } else if coin_value >= COMP_PLAT {
+pub(crate) fn expiration_addon(coin_value: i32) -> u64 {
+    // `CalculateExpirationTime` (`CoinLossRevengeSystem.cs:161-178`) takes the
+    // raw signed `int coinValue`; signed maths keeps negative wire values
+    // faithful (the C# `(int)` casts truncate toward zero).
+    let v = i64::from(coin_value);
+    let extra: i64 = if v < COMP_SILVER {
+        (3600.0 * get_lerp_value(COMP_COPPER, COMP_SILVER, v)) as i64
+    } else if v < COMP_GOLD {
+        (36000.0f32 + 72000.0 * get_lerp_value(COMP_SILVER, COMP_GOLD, v)) as i64
+    } else if v >= COMP_PLAT {
         432_000
     } else {
         // The artifact bracket: the lerp bounds read the silver/gold comps
         // and `GetLerpValue` is unclamped (`:174`), so >=1-gold extrapolates.
-        (108000.0f32
-            + 108000.0 * get_lerp_value(COMP_SILVER, COMP_GOLD, coin_value))
-            as i64
+        (108000.0f32 + 108000.0 * get_lerp_value(COMP_SILVER, COMP_GOLD, v)) as i64
     };
     (extra + 18_000).max(0) as u64
 }

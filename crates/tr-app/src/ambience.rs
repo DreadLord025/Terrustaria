@@ -2595,7 +2595,7 @@ mod tests {
 
     #[test]
     fn pegasus_multiplies_by_bg_alpha_six() {
-        // `:323-326`: `base.GetColor * bgAlphaFrontLayer[6]`.
+        // `:332-335`: `base.GetColor * bgAlphaFrontLayer[6]`.
         let mut bg = [0.0f32; 16];
         bg[6] = 0.25;
         let world = test_world();
@@ -2613,7 +2613,7 @@ mod tests {
 
     #[test]
     fn vulture_takes_the_max_of_its_layer_set() {
-        // `:371-375`: `max(bg[2], max(bg[5], bg[14], bg[13]))`.
+        // `:381-386`: `max(bg[2], max(bg[5], bg[14], bg[13]))`.
         let mut bg = [0.0f32; 16];
         bg[2] = 0.1;
         bg[14] = 0.9;
@@ -2627,7 +2627,7 @@ mod tests {
 
     #[test]
     fn hellbat_vanishes_with_backgrounds_off_and_grays_with_depth() {
-        // `:848-895`: `Lerp(White, Gray, Depth/15) * ... * BackgroundsOff`.
+        // `:869-916`: `Lerp(White, Gray, Depth/15) * ... * BackgroundsOff`.
         let world = test_world();
         let c = ctx(&world, true, HELL_Y);
         let bg = [0.0f32; 16];
@@ -2660,7 +2660,7 @@ mod tests {
 
     #[test]
     fn gastropod_lerps_toward_the_glow_colour_without_the_bg_alpha() {
-        // `:639-642`: `Lerp(bg, (102, 0, 63), 0.75) * opacity`.
+        // `:656-659`: `Lerp(bg, (102, 0, 63), 0.75) * opacity`.
         let world = test_world();
         let c = ctx(&world, false, SURFACE_Y);
         let bg = [0.0f32; 16];
@@ -2682,8 +2682,8 @@ mod tests {
 
     #[test]
     fn seagull_bats_crimera_eos_colour_multipliers() {
-        // `:539-542` seagulls [4]; `:962-965` bats max(3,0,10,11,12);
-        // `:1171-1174` crimera [8]; `:1195-1198` EOS [1].
+        // `:554-557` seagulls [4]; `:985-988` bats max(3,0,10,11,12);
+        // `:1196-1199` crimera [8]; `:1220-1223` EOS [1].
         let world = test_world();
         let c = ctx(&world, true, SURFACE_Y);
         let mut bg = [0.0f32; 16];
@@ -2718,7 +2718,7 @@ mod tests {
 
     #[test]
     fn atmo_scales_the_drawn_colour() {
-        // `CommonDraw` (`:63`): `GetColor(...) * Main.atmo` — the shared draw
+        // `CommonDraw` (`:64`): `GetColor(...) * Main.atmo` — the shared draw
         // applies the atmosphere density on top of every kind's colour.
         let world = test_world();
         let c = ctx(&world, true, SURFACE_Y);
@@ -2773,7 +2773,7 @@ mod tests {
     /// (an ambience schedule plus a `/roll` issued mid-session on the SAME
     /// bare-`Main.rand` stand-in) replay identically, and the chat command's
     /// draws shift the following ambience schedule exactly as the C#'s bare
-    /// `Main.rand` interleave would (`Main.cs:17214-17216` runs outside every
+    /// `Main.rand` interleave would (`Main.cs:17489-17492` runs outside every
     /// swap, shared with the chat path).
     #[test]
     fn test_dw_5_3_same_seed_sessions_reproduce_the_shared_global_stream() {

@@ -4060,6 +4060,12 @@ pub struct Player {
     /// `UpdateLifeRegen` after `DelBuff` deletes the slot, so `holding()`
     /// keeps answering true for them until the next `ResetEffects` clear.
     held_before_purge: Vec<i32>,
+    /// `Player.UpdateBuffs`' Shine arm (`Player.cs:10068-10071`): the
+    /// 0.8/0.95/1.0 source at the pre-movement centre, sampled in the fixed
+    /// tick right after `update_buffs_tick` and BEFORE `remove_expired_buffs`
+    /// (`:25791-25797`), so the 1 → 0 expiry tick still emits. Cleared by
+    /// `ResetEffects` each tick; the frame light feed replays this snapshot.
+    pub(crate) shine_light: Option<(i32, i32, [f32; 3])>,
     /// c13307 — the buff that `DelBuff` shifted into the Wet (103) slot on the
     /// lava-deletion tick (`Player.cs:11819-11820` `DelBuff(j); continue;`
     /// without rescan, the next `j++` skips the compacted entry now at `j`).
@@ -5942,45 +5948,45 @@ impl Player {
     }
 
     /// `UICharacterCreation.SetupPlayerStatsAndInventoryBasedOnDifficulty`
-    /// (`UICharacterCreation.cs:1713-1762`): the fresh starting inventory is
+    /// (`UICharacterCreation.cs:1734-1784`): the fresh starting inventory is
     /// difficulty-aware — a Journey character (`difficulty == 3`) gets the
-    /// iron kit in slots 0..8 (`:1722-1737`: Iron Shortsword/Pickaxe/Axe/
+    /// iron kit in slots 0..8 (`:1744-1759`: Iron Shortsword/Pickaxe/Axe/
     /// Hammer, Baby Bird Staff, 100 torches, 100 rope, Magic Mirror, Grappling
     /// Hook), every other difficulty gets EXACTLY the copper trio — Copper
     /// Shortsword (3507), Copper Pickaxe (3509), Copper Axe (3506) — with no
     /// blocks, torches, shurikens or hammer (the port's old seed invented
     /// those; BUG-8). This is the same table the created `.plr` uses (a4
     /// review P2 #3 shared source). The collector's-edition row
-    /// (`:1756-1759`, item 603) needs `Main.runningCollectorsEdition`, which
+    /// (`:1778-1781`, item 603) needs `Main.runningCollectorsEdition`, which
     /// this port does not model and the retail build leaves off.
     ///
     /// Each prefixable starter slot then takes the C# `Prefix(-1)` natural
-    /// roll in slot order (`:1723-1731` Journey / `:1750-1754` classic); the
+    /// roll in slot order (`:1745-1753` Journey / `:1771-1776` classic); the
     /// torch/rope rows carry no roll, and the Creative Wings armor roll
-    /// (`:1739`) belongs to the session caller.
+    /// (`:1760-1761`) belongs to the session caller.
     pub fn starter_inventory(
         difficulty: u8,
         rng: &mut impl crate::prefix::PrefixRandom,
     ) -> [ItemSlot; INV] {
         let mut inv = [crate::item::EMPTY_SLOT; INV];
-        // `:1722-1737` (Journey) / `:1749-1754` (classic), in slot order.
+        // `:1744-1759` (Journey) / `:1771-1776` (classic), in slot order.
         let kit: &[(usize, u16, u32)] = if difficulty == 3 {
             &[
-                (0, 6, 1),     // IronShortsword (`:1722-1723`)
-                (1, 1, 1),     // IronPickaxe (`:1724-1725`)
-                (2, 10, 1),    // IronAxe (`:1726-1727`)
-                (3, 7, 1),     // IronHammer (`:1728-1729`)
-                (4, 4281, 1),  // BabyBirdStaff (`:1730-1731`)
-                (5, 8, 100),   // Torch ×100 (`:1732-1733`)
-                (6, 965, 100), // Rope ×100 (`:1734-1735`)
-                (7, 50, 1),    // MagicMirror (`:1736`)
-                (8, 84, 1),    // GrapplingHook (`:1737`)
+                (0, 6, 1),     // IronShortsword (`:1744-1745`)
+                (1, 1, 1),     // IronPickaxe (`:1746-1747`)
+                (2, 10, 1),    // IronAxe (`:1748-1749`)
+                (3, 7, 1),     // IronHammer (`:1750-1751`)
+                (4, 4281, 1),  // BabyBirdStaff (`:1752-1753`)
+                (5, 8, 100),   // Torch ×100 (`:1754-1755`)
+                (6, 965, 100), // Rope ×100 (`:1756-1757`)
+                (7, 50, 1),    // MagicMirror (`:1758`)
+                (8, 84, 1),    // GrapplingHook (`:1759`)
             ]
         } else {
             &[
-                (0, 3507, 1), // CopperShortsword (`:1749`)
-                (1, 3509, 1), // CopperPickaxe (`:1751`)
-                (2, 3506, 1), // CopperAxe (`:1753`)
+                (0, 3507, 1), // CopperShortsword (`:1771`)
+                (1, 3509, 1), // CopperPickaxe (`:1773`)
+                (2, 3506, 1), // CopperAxe (`:1775`)
             ]
         };
         for &(slot, kind, stack) in kit {
@@ -5991,11 +5997,11 @@ impl Player {
                 prefix: 0,
             };
         }
-        // `UICharacterCreation.cs:1723-1731` (Journey, five rolls on slots
-        // 0..4) / `:1750-1754` (classic, three rolls on slots 0..2): the
+        // `UICharacterCreation.cs:1745-1753` (Journey, five rolls on slots
+        // 0..4) / `:1771-1776` (classic, three rolls on slots 0..2): the
         // `Prefix(-1)` natural roll per prefixable starter slot, in slot
-        // order. The torch/rope rows (`:1732-1735`) and the mirror/hook rows
-        // (`:1736-1737`) take none; the Creative Wings armor roll (`:1739`)
+        // order. The torch/rope rows (`:1754-1757`) and the mirror/hook rows
+        // (`:1758-1759`) take none; the Creative Wings armor roll (`:1760-1761`)
         // is the session caller's.
         let prefix_slots: &[usize] = if difficulty == 3 {
             &[0, 1, 2, 3, 4]
@@ -6022,48 +6028,118 @@ impl Player {
         inv
     }
 
+    /// `Player.Spawn_SetPositionAtTeamSpawn` (`Player.cs:38345-38363`) over
+    /// `world` + `team`: the `teamBasedSpawnsSeed` gate, the team's
+    /// `extra_spawn_points` anchor (`ExtraSpawnPointManager.cs:18-38`; team 0
+    /// is valid), `Spawn_GetPositionAtSpawn` (`:38071-38152`),
+    /// `Spawn_SetPosition` (`:38339-38343`) and the moved-and-invalid
+    /// force-clear cell. `None` when the gate or the anchor refuses (the C#
+    /// leaves the position untouched then). c12990 — the team rides the
+    /// `.plr`, so `App::new` re-runs this after `hydrate_from_file`
+    /// ([`Player::apply_team_spawn_position`]).
+    fn spawn_position_at_team(
+        world: &World,
+        team: i32,
+        width: f32,
+        height: f32,
+    ) -> Option<(f32, f32, Option<(i32, i32)>)> {
+        if !world
+            .micro_seeds
+            .contains(tr_core::seeds::MicroSeedFlags::TEAM_BASED_SPAWNS)
+        {
+            return None;
+        }
+        if team < 0 || team as usize >= world.extra_spawn_points.len() {
+            return None;
+        }
+        let (tx, ty) = world.extra_spawn_points[team as usize];
+        let (floor_x, floor_y, moved) =
+            crate::recall_teleport::spawn_get_position_at_spawn(world, tx as i32, ty as i32);
+        let (px, py) = crate::recall_teleport::spawn_set_position(floor_x, floor_y, width, height);
+        let clear = (moved && !spawn_is_area_valid_spawn(world, floor_x, floor_y))
+            .then_some((floor_x, floor_y));
+        Some((px, py, clear))
+    }
+
+    /// The hydrated-character half of `Player.Spawn`'s
+    /// `teamBasedSpawnsSeed` arm (`Player.cs:37975-37977`, c12990): a valid
+    /// bed still wins; otherwise the team anchor (team from the `.plr`)
+    /// picks the position. A missing anchor leaves the position untouched.
+    pub(crate) fn apply_team_spawn_position(&mut self, world: &World) {
+        if matches!(
+            world.bed_spawn,
+            Some((bx, by)) if crate::world_sim::editing::bed_spawn_valid(world, bx, by).is_ok()
+        ) {
+            return;
+        }
+        if let Some((px, py, clear)) =
+            Self::spawn_position_at_team(world, self.team, self.width, self.height)
+        {
+            self.x = px;
+            self.y = py;
+            self.prev_x = px;
+            self.prev_y = py;
+            if let Some(cell) = clear {
+                self.pending_force_clear = Some(cell);
+            }
+        }
+    }
+
     pub fn spawn(world: &World) -> Self {
-        // `Player.Spawn` (`Player.cs:37882-38020`) — `FindSpawn` (`:55315-55333`)
+        // `Player.Spawn` (`Player.cs:37882-38058`) — `FindSpawn` (`:55315-55333`)
         // + `CheckSpawn` (`:55256`): the bed spawn — the port's
         // `World::bed_spawn` — overrides the world spawn when it validates
         // through the same `CheckSpawn` the revive path runs
-        // (`:37918-37923`). The load-time fallback is silent (the failure
-        // chat needs the monitor, which the join path has not built yet);
-        // the revive prints like the C#.
+        // (`:37918-37923`), else the `teamBasedSpawnsSeed` arm (`:37975-37977`)
+        // picks the team anchor, else the world spawn. Both the load-time
+        // bed fallback and the revive print the C# failure chat: `App::new`
+        // re-validates with `check_bed_spawn` once its monitor exists (c12991).
         let mut pending_force_clear: Option<(i32, i32)> = None;
         let (sx, sy) = match world.bed_spawn {
             Some((bx, by)) if crate::world_sim::editing::bed_spawn_valid(world, bx, by).is_ok() => {
                 // `Spawn_SetPosition` (`Player.cs:38339-38343`): the feet at
-                // the spawn cell's top (`SpawnX >= 0` arm `:37971-37974`).
+                // the spawn cell's top (`SpawnX >= 0` arm `:37969-37973`).
                 (
                     bx as f32 * TILE_PX + 8.0 - WIDTH * 0.5,
                     by as f32 * TILE_PX - HEIGHT,
                 )
             }
             _ => {
-                // `Spawn_SetPositionAtWorldSpawn` (`Player.cs:38154-38164`):
-                // `Spawn_GetPositionAtWorldSpawn` (`:38066-38069` ->
-                // `Spawn_GetPositionAtSpawn` `:38071-38152`) finds the floor
-                // (search + descent), `Spawn_SetPosition` (`:38339-38343`)
-                // places the player, and when the pick moved (`flag`) while
-                // the area is still invalid `Spawn_ForceClearArea`
-                // (`:38266-38287`) runs. The force-clear needs `&mut World`,
-                // so it queues on `pending_force_clear` (the same-tick drain
-                // convention, `world_sim/player.rs`).
-                let (floor_x, floor_y, moved) = crate::recall_teleport::spawn_get_position_at_spawn(
-                    world,
-                    world.spawn_x,
-                    world.spawn_y,
-                );
-                if moved && !spawn_is_area_valid_spawn(world, floor_x, floor_y) {
-                    pending_force_clear = Some((floor_x, floor_y));
+                // `:37975-37977`: the team arm for the fresh player (team 0;
+                // a hydrated team re-picks in `apply_team_spawn_position`).
+                if let Some((px, py, clear)) =
+                    Self::spawn_position_at_team(world, 0, WIDTH, HEIGHT)
+                {
+                    if let Some(cell) = clear {
+                        pending_force_clear = Some(cell);
+                    }
+                    (px, py)
+                } else {
+                    // `Spawn_SetPositionAtWorldSpawn` (`Player.cs:38154-38164`):
+                    // `Spawn_GetPositionAtWorldSpawn` (`:38066-38069` ->
+                    // `Spawn_GetPositionAtSpawn` `:38071-38152`) finds the floor
+                    // (search + descent), `Spawn_SetPosition` (`:38339-38343`)
+                    // places the player, and when the pick moved (`flag`) while
+                    // the area is still invalid `Spawn_ForceClearArea`
+                    // (`:38266-38287`) runs. The force-clear needs `&mut World`,
+                    // so it queues on `pending_force_clear` (the same-tick drain
+                    // convention, `world_sim/player.rs`).
+                    let (floor_x, floor_y, moved) =
+                        crate::recall_teleport::spawn_get_position_at_spawn(
+                            world,
+                            world.spawn_x,
+                            world.spawn_y,
+                        );
+                    if moved && !spawn_is_area_valid_spawn(world, floor_x, floor_y) {
+                        pending_force_clear = Some((floor_x, floor_y));
+                    }
+                    (
+                        floor_x as f32 * TILE_PX + 8.0 - WIDTH * 0.5,
+                        // `Spawn_SetPosition` (`:38341-38342`): the feet sit at
+                        // the floor row's top, so the `- height` subtract applies.
+                        floor_y as f32 * TILE_PX - HEIGHT,
+                    )
                 }
-                (
-                    floor_x as f32 * TILE_PX + 8.0 - WIDTH * 0.5,
-                    // `Spawn_SetPosition` (`:38341-38342`): the feet sit at
-                    // the floor row's top, so the `- height` subtract applies.
-                    floor_y as f32 * TILE_PX - HEIGHT,
-                )
             }
         };
         Self {
@@ -6691,6 +6767,7 @@ impl Player {
             pending_splash_sound: None,
             wet_count: 0,
             held_before_purge: Vec::new(),
+            shine_light: None,
             wet_del_skipped: None,
             pending_drown_sound: false,
             pending_mana_full: false,
@@ -8608,6 +8685,7 @@ impl Player {
         self.teleport_core_inline_done = None;
         self.wet_slime = 0;
         self.held_before_purge.clear();
+        self.shine_light = None;
         self.wet_del_skipped = None;
         self.pending_hurt_dust = None;
         self.pending_football = None;
@@ -11475,24 +11553,6 @@ impl Player {
         )
     }
 
-    /// `Player.tileRangeX` (`Player.cs:2480`, `DefaultTileRangeX = 5` at
-    /// `:2476`) after `Player.ResetEffects`' journey block
-    /// (`:18916-18928`): the base 5, or `5 * 2 + 8 = 18` while the
-    /// `FarPlacementRangePower` is enabled. The C# gates the doubling on
-    /// `Main.IsJourneyMode` (`Main.cs:2833`, `game_mode == 3`); the port
-    /// stamps `far_placement_range` already gated in `world_sim/player.rs`, so
-    /// the flag is the effective post-`ResetEffects` value.
-    ///
-    /// S1-P-i43: the per-tick static writes AFTER the journey block ride in
-    /// too — `UpdateEquips`' `equippedAnyTileRangeAcc` +3/+2
-    /// (`Player.cs:13126-13130`, set by the Extendo Grip 2215 `:15368-15371`,
-    /// the Architect's Gizmo Pack 3061 `:15380-15386` and the Ancient
-    /// Manipulator-family 5126 `:15387-15395`) and `ApplyEquipFunctional`'s
-    /// held Toolbox 1923 +1/+1 (`:15054-15058`; the grant reads the EQUIPPED
-    /// accessory slot, not the held item). The chest range close reads
-    /// this through `craft::tile_reach`'s `TileReachLimit = 20` clamp
-    /// (`TileReachCheckSettings.cs:28-51`), the same seam the crafting scan
-    /// uses (`craft.rs:547-578`).
     /// `PlayerEyeHelper.BlinkBecausePlayerGotHurt`
     /// (`GameContent/PlayerEyeHelper.cs:145-148`): `SwitchToState(
     /// JustTookDamage, resetStateTimerEvenIfAlreadyInState: true)`.
@@ -11612,6 +11672,24 @@ impl Player {
         (3..10).any(|i| self.is_item_slot_unlocked_and_usable(i) && self.equipped[i] == 1923)
     }
 
+    /// `Player.tileRangeX` (`Player.cs:2480`, `DefaultTileRangeX = 5` at
+    /// `:2476`) after `Player.ResetEffects`' journey block
+    /// (`:18916-18928`): the base 5, or `5 * 2 + 8 = 18` while the
+    /// `FarPlacementRangePower` is enabled. The C# gates the doubling on
+    /// `Main.IsJourneyMode` (`Main.cs:2833`, `game_mode == 3`); the port
+    /// stamps `far_placement_range` already gated in `world_sim/player.rs`, so
+    /// the flag is the effective post-`ResetEffects` value.
+    ///
+    /// S1-P-i43: the per-tick static writes AFTER the journey block ride in
+    /// too — `UpdateEquips`' `equippedAnyTileRangeAcc` +3/+2
+    /// (`Player.cs:13126-13130`, set by the Extendo Grip 2215 `:15368-15371`,
+    /// the Architect's Gizmo Pack 3061 `:15380-15386` and the Ancient
+    /// Manipulator-family 5126 `:15387-15395`) and `ApplyEquipFunctional`'s
+    /// held Toolbox 1923 +1/+1 (`:15054-15058`; the grant reads the EQUIPPED
+    /// accessory slot, not the held item). The chest range close reads
+    /// this through `craft::tile_reach`'s `TileReachLimit = 20` clamp
+    /// (`TileReachCheckSettings.cs:28-51`), the same seam the crafting scan
+    /// uses (`craft.rs:547-578`).
     pub fn tile_range_x(&self) -> f32 {
         let base = if self.far_placement_range { 18.0 } else { 5.0 };
         // `Player.cs:13126-13130` — the Extendo Grip (2215) / Architect's
@@ -15962,6 +16040,7 @@ impl Player {
         // `holding()` true through the expiry tick's `UpdateLifeRegen` is
         // cleared here too (the buff scan + purge below re-arm it).
         self.held_before_purge.clear();
+        self.shine_light = None;
         self.wet_del_skipped = None;
         // W4-f50 deviation 4 — `ResetEffects`' `boneArmor = false` /
         // `frostArmor = false` (`Player.cs:18451`/`:18453`): the
@@ -16342,6 +16421,12 @@ impl Player {
         // so the `< 0` arm gates still skip stale zero-timer slots while the
         // 1 -> 0 expiry tick runs its arm.
         self.buffs.update_buffs_tick();
+        // `Player.cs:10068-10071` — the Shine (buff 11) `Lighting.AddLight` arm
+        // runs inside `UpdateBuffs`, AFTER the `:9948` decrement (so the 1 → 0
+        // expiry tick still reaches it) and BEFORE the `:25791-25797` purge and
+        // the movement half. Sample it here (the pre-movement centre) into the
+        // snapshot the frame light feed replays (c5453/c5454).
+        self.shine_light = crate::entity_lights::shine_light(self);
         // C# `:9956-9959`: the mount arm (`buffTime = 10`) sits INSIDE the
         // post-decrement loop — pin after the tick (a slot decremented 1 -> 0
         // still pins; a stale pre-zeroed slot is -1 and is skipped).

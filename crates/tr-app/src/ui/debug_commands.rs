@@ -341,10 +341,10 @@ pub enum Click {
     /// index into [`COMMANDS`].
     Row(usize),
     /// The attached `UIScrollbar`'s press (`UIScrollbar.LeftMouseDown`,
-    /// `UIScrollbar.cs:127-143`) — carries the resulting view position: the
-    /// track arm jumps; the handle arm keeps the current view (the drag
-    /// latch itself is the W4-e23 remainder).
-    Scrollbar(f32),
+    /// `UIScrollbar.cs:127-143`) — carries the resulting view position and the
+    /// drag latch: the track arm jumps (`drag: None`); the handle arm keeps
+    /// the current view and latches `mouse.y - handle.Y` (`drag: Some`).
+    Scrollbar { pos: f32, drag: Option<f32> },
     None,
 }
 
@@ -383,15 +383,15 @@ pub fn click_at(screen: Vec2, mouse: Vec2, scroll: f32, rows: &[usize]) -> Click
         let bar = scrollbar_rect(&panel);
         let handle = panel::scrollbar_handle_at(bar, list[3], content, scroll);
         if in_rect(mouse, handle) {
-            return Click::Scrollbar(scroll);
+            return Click::Scrollbar {
+                pos: scroll,
+                drag: Some(mouse.y - handle[1]),
+            };
         }
-        return Click::Scrollbar(panel::scrollbar_jump_value(
-            bar,
-            list[3],
-            content,
-            handle[3],
-            mouse.y,
-        ));
+        return Click::Scrollbar {
+            pos: panel::scrollbar_jump_value(bar, list[3], content, handle[3], mouse.y),
+            drag: None,
+        };
     }
     if in_rect(mouse, list) {
         let idx = ((mouse.y - list[1] + scroll) / ROW_PITCH) as usize;

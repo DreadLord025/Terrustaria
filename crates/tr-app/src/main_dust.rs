@@ -2832,13 +2832,31 @@ pub(crate) struct PlayerTeleportReq {
 /// the style-4 `portalPhysicsFlag` write (`:37826`) rides
 /// `Player::teleport_move_core` (`gravity = 0f` has no port field).
 pub(crate) fn player_teleport(app: &mut App, req: PlayerTeleportReq) {
-    let Some(p) = app.player.as_ref() else {
-        return;
-    };
-    let (w, h) = (p.width as i32, p.height as i32);
-    let old_rect = EffectRect { x: req.old_x as i32, y: req.old_y as i32, width: w, height: h };
-    // `:37444` — the Entry effect BEFORE the position write; style 10's
-    // `otherPosition` is newPos on this leg (gap 2).
+    player_teleport_with(app, req, false);
+}
+
+/// The RNG-free tail of the `Player.Teleport` replay for a caller that already
+/// ran the RNG-consuming effects at the queue point inside the player tick
+/// (`player_teleport_effects`): Entry -> style-8 cues -> Exit are skipped,
+/// the pressure plates / move replay / camera transition / grants stay.
+pub(crate) fn player_teleport_after_inline_effects(app: &mut App, req: PlayerTeleportReq) {
+    player_teleport_with(app, req, true);
+}
+
+/// The RNG-consuming half of the `Player.Teleport` replay: the Entry effect
+/// (`Player.cs:37791`/`:37444`), the style-8 double Item6 cue
+/// (`:37450-37453`) and the Exit effect (`:37836`/`:37489`), in C# order and
+/// on the caller's pass stream. Runs at the tick's queue point (before
+/// `ItemCheck` / `PlayerFrame` draws on `UpdatePlayers`) — the caller needs
+/// the player's `(width, height)` because `app.player` is checked out of the
+/// tick closure during the player step.
+pub(crate) fn player_teleport_effects(
+    app: &mut App,
+    req: &PlayerTeleportReq,
+    width: i32,
+    height: i32,
+) {
+    let old_rect = EffectRect { x: req.old_x as i32, y: req.old_y as i32, width, height };
     teleport_effect(
         app,
         old_rect,
@@ -2848,6 +2866,43 @@ pub(crate) fn player_teleport(app: &mut App, req: PlayerTeleportReq) {
         Vec2::new(req.new_x, req.new_y),
         req.key,
     );
+    if req.style == 8 {
+        let rng = app.rngs.stream(req.key);
+        app.audio.play_npc_item_cue(6, req.old_x, req.old_y, rng);
+        let rng = app.rngs.stream(req.key);
+        app.audio.play_npc_item_cue(6, req.new_x, req.new_y, rng);
+    }
+    let new_rect = EffectRect { x: req.new_x as i32, y: req.new_y as i32, width, height };
+    teleport_effect(
+        app,
+        new_rect,
+        req.style,
+        req.extra_info,
+        req.mult,
+        Vec2::new(req.old_x, req.old_y),
+        req.key,
+    );
+}
+
+fn player_teleport_with(app: &mut App, req: PlayerTeleportReq, effects_done: bool) {
+    let Some(p) = app.player.as_ref() else {
+        return;
+    };
+    let (w, h) = (p.width as i32, p.height as i32);
+    let old_rect = EffectRect { x: req.old_x as i32, y: req.old_y as i32, width: w, height: h };
+    // `:37444` — the Entry effect BEFORE the position write; style 10's
+    // `otherPosition` is newPos on this leg (gap 2).
+    if !effects_done {
+        teleport_effect(
+            app,
+            old_rect,
+            req.style,
+            req.extra_info2,
+            req.mult,
+            Vec2::new(req.new_x, req.new_y),
+            req.key,
+        );
+    }
     // `:37792` — `PressurePlateHelper.UpdatePlayerPosition(this)` at the OLD
     // box, BEFORE the position write. `last` is `PlayerLastPosition`: the
     // port's `prev_x/prev_y`. The inline path (`teleport_style_with_extra`)
@@ -2884,7 +2939,7 @@ pub(crate) fn player_teleport(app: &mut App, req: PlayerTeleportReq) {
     }
     // `:37450-37453` — the style-8 double cue: Item6 at the OLD position
     // then at newPos, two case-2 pitch draws on the pass stream (gap 5).
-    if req.style == 8 {
+    if req.style == 8 && !effects_done {
         let rng = app.rngs.stream(req.key);
         app.audio.play_npc_item_cue(6, req.old_x, req.old_y, rng);
         let rng = app.rngs.stream(req.key);
@@ -2974,15 +3029,17 @@ pub(crate) fn player_teleport(app: &mut App, req: PlayerTeleportReq) {
     let new_rect = EffectRect { x: req.new_x as i32, y: req.new_y as i32, width: w, height: h };
     // `:37489` — the Exit effect AFTER the move; style 10's
     // `otherPosition` is the OLD position on this leg (gap 2).
-    teleport_effect(
-        app,
-        new_rect,
-        req.style,
-        req.extra_info,
-        req.mult,
-        Vec2::new(req.old_x, req.old_y),
-        req.key,
-    );
+    if !effects_done {
+        teleport_effect(
+            app,
+            new_rect,
+            req.style,
+            req.extra_info,
+            req.mult,
+            Vec2::new(req.old_x, req.old_y),
+            req.key,
+        );
+    }
     // `:37490-37491` — the grants (the single C#-position write, gap 6).
     if let Some(p) = app.player.as_mut() {
         p.teleport_time = 1.0;

@@ -25,67 +25,41 @@
 //! consumed at its exact C# position; the `Dust.NewDust` INTERNAL draws stay
 //! the dust task's documented skip, S1-E-1). Per tick, in C# order:
 //!
-//! 1. The teleport-arrival bursts (`:20863-20922` + `:20932-20991`): types
-//!    29/45 pass `Next(1, 3)` as the scale ARGUMENT 50× per burst — the draw
+//! 1. The teleport-arrival bursts (`:20933-21000` departure + `:21010-21077`
+//!    arrival, W4-d52 wiring both through the live `DustPool`): types 29/45
+//!    pass `Next(1, 3)` as the scale ARGUMENT 50× per burst — the draw
 //!    happens even when `NewDust` culls — two bursts = exactly 100 draws on
 //!    the arrival tick; every other ported type's bursts draw 0.
-//! 2. The teleport search (`:18952-18953`): 2 draws per attempt (X then Y),
+//! 2. The teleport search (`:19000-19001`): 2 draws per attempt (X then Y),
 //!    ≤100 attempts; the >2000-px Manhattan bail draws NOTHING. The radius
-//!    is the C# DEFAULT 20 for EVERY type (`:18937`/`:21097` — `num88` is
+//!    is the C# DEFAULT 20 for EVERY type (`:18985`/`:21183` — `num91` is
 //!    only the post-teleport windup, the W4-d128 L1 fix). The 693's book
-//!    search (`:19009-19085`, W4-g5) runs FIRST: one `Next(2)` direction
+//!    search (`:19057-19133`, W4-g5) runs FIRST: one `Next(2)` direction
 //!    seed + ≤100 X-then-Y pairs (`Next(target ± 30)`), the >125-tile
 //!    Euclidean bail draws NOTHING.
-//! 3. The Djinn volley search (`:21137-21160`): on the `% 30 == 0 &&
-//!    / 30 < 5` windup ticks (ai[1] = 120/90/60/30/0 AFTER the decrement),
-//!    2 draws per iteration (X then Y), ≤50 iterations, early-exit on the
-//!    first accepted tile; the >2000-px length gate draws NOTHING.
-//! 4. The shoot ticks (W4-g5): the 172's shadow beam (`:21264-21274`) draws
+//! 3. The Djinn volley search (`:21223-21246`, W4-f42's shared
+//!    `npc_ai_caster::djinn_curse_search`): on the `% 30 == 0 && / 30 < 5`
+//!    windup ticks (ai[1] = 120/90/60/30/0 AFTER the decrement), 2 draws per
+//!    iteration (X then Y), ≤50 iterations, early-exit on the first accepted
+//!    tile; the >2000-px length gate draws NOTHING.
+//! 4. The shoot ticks (W4-g5): the 172's shadow beam (`:21351-21365`) draws
 //!    two `Next(-10, 11)` aim jitters (X then Y); the 693's book shot
-//!    (`:21248-21263`) draws `Next(bookCount)` on a found book OR two
+//!    (`:21335-21349`) draws `Next(bookCount)` on a found book OR two
 //!    `NextFloat` (the NextVector2Circular angle + radius) on the fallback.
-//! 5. The ambient tail gates (`:21279-21374`): 29/45 `Next(5)` every tick,
-//!    32 `Next(3)` every tick, the else group (24) `Next(6)` every tick,
-//!    533 draws NOTHING (light only), the 693 draws NOTHING (the ai[0]-
-//!    scaled light, `:21301-21308`), the 172 draws `Next(255)` per alpha-
-//!    dust iteration (1, or 2 at alpha 255, `:21310-21325`).
+//! 5. The ambient tail gates (`:21371-21470`, W4-d52): 29/45 `Next(5)` every
+//!    tick, 32 `Next(3)` every tick, the else group (24) `Next(6)` every
+//!    tick, the 281-286 arms `Next(2)` every tick (`:21424`/`:21433`/
+//!    `:21444`), 533 draws NOTHING (light only), the 693 draws NOTHING (the
+//!    ai[0]-scaled light, `:21393-21400`), the 172 draws `Next(255)` per
+//!    alpha-dust iteration (1, or 2 at alpha 255, `:21402-21420`).
 //!
-//! The d38 kinds' own draws (281-286's `Next(2)` gates `:21331`/`:21340`/
-//! `:21350`) stay the d38 branch's claim. This is the deliberate ONE-TIME
-//! stream shift the W4-d128 plan mandates — the golden outputs re-bless at
-//! the verification gate (ANALYSIS "The caster aiStyle-8 draw-parity
-//! (W4-g5)").
-//! RNG order is by construction: every `Main.rand` draw this machine makes is
-//! the teleport search's `Next(targetTileX - range, targetTileX + range + 1)`
-//! then `Next(targetTileY - range, ...)` pair per attempt (`NPC.cs:18952-18953`,
-//! cited inline below), plus — W4-f42 — the Djinn's curse volley search
-//! (`:21140-21141`, the shared `npc_ai_caster::djinn_curse_search`, X then Y
-//! per attempt). The per-type dust arms (`:21282`, `:21292`, `:21319`,
-//! `:21331`, `:21340`, `:21350`, `:21366`), the teleport bursts' `Next(1, 3)`
-//! scales (`:20867`/`:20936`) and the Rune Wizard's aim jitter
-//! (`:21268-21269`) all draw `Main.rand` too and are skipped wholesale — the
-//! dust system (S1-E-2/S1-E-3) and the unported kinds own them; the skip
-//! keeps the surviving stream's order exact.
-//! cited inline below). W4-d52 wires the PORTED kinds' dust arms through the
-//! live `DustPool` on the caller's stream: the teleport bursts' `Next(1, 3)`
-//! scales (`:20867`/`:20936`) + the 50-dust loops, and the ambient tail gates
-//! (`:21282` 29/45, `:21292` 32, `:21366` the else group). The unported kinds'
-//! arms (172 `:21319`, 693/281-286 `:20882-20902`/`:21331-21355`) stay cited
-//! skips — they land with their kinds. The Djinn's curse volley
-//! (`:21140-21141`) and the Rune Wizard's aim jitter (`:21268-21269`) remain
-//! the unported arms' draws.
-//! cited inline below). W4-d52 wires the PORTED kinds' dust arms through the
-//! live `DustPool` on the caller's stream: the teleport bursts' `Next(1, 3)`
-//! scales (`:20867`/`:20936`) + the 50-dust loops, and the ambient tail gates
-//! (`:21282` 29/45, `:21292` 32, `:21366` the else group). W4-f42 wires the
-//! Djinn's curse volley search (`:21140-21141`, the shared
-//! `npc_ai_caster::djinn_curse_search`, X then Y per attempt). The unported
-//! kinds' arms (172 `:21319`, 693/281-286 `:20882-20902`/`:21331-21355`) stay
-//! cited skips — they land with their kinds. The Rune Wizard's aim jitter
-//! (`:21268-21269`) remains the unported arm's draw.
+//! Every ported kind's arm is wired (the dust arms own their draws). This is
+//! the deliberate ONE-TIME stream shift the W4-d128 plan mandates — the
+//! golden outputs re-bless at the verification gate (ANALYSIS "The caster
+//! aiStyle-8 draw-parity (W4-g5)").
 
 use crate::npc::{Npc, NpcKind};
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{session_candidate_for, target_closest};
 use crate::player::Player;
 use tr_core::UnifiedRandom;
 use tr_core::World;
@@ -599,24 +573,12 @@ pub fn ai_style_8_step(
         npc.local_ai[3] = 1.0;
         flag4 = true;
     }
-    // `:20829` — `TargetClosest()` (the default `faceTarget: true`). The
-    // stock candidate mirrors the zombie wiring (`npc.rs::update_zombie`):
-    // aggro/npcTypeNoAggro/tankPet have no port fields yet; the ticker is
-    // not plumbed (0 — the stamp's only reader is the unported fade).
-    let cand = TargetCandidate {
-        active: true,
-        dead: player.dead,
-        ghost: false,
-        x: player.x,
-        y: player.y,
-        // `player.Hitbox` (`NPC.cs:18987`): the live `width`/`height`.
-        width: player.width as i32,
-        height: player.height as i32,
-        aggro: 0,
-        item_animation: player.frame_inputs.swing_anim as i32,
-        npc_type_no_aggro: false,
-        tank_pet: None,
-    };
+    // `:20899` — `TargetClosest()` (the default `faceTarget: true`): the
+    // shared session candidate carries the live `aggro` (`:78641`),
+    // `npcTypeNoAggro[type]` (`:78642`) and `itemAnimation > 0` (`:78703`);
+    // the ticker is not plumbed (0 — the stamp's only reader is the
+    // unported fade).
+    let cand = session_candidate_for(player, npc.kind);
     target_closest(npc, world, &[cand], true, 8, 0);
     // `:20831-20835` — the stand decay with the ±0.1 snap.
     npc.vx *= 0.93;

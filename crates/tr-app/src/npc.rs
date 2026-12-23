@@ -4191,10 +4191,14 @@ pub struct Npc {
     /// `NPCLoot`'s `GetWereThereAnyInteractions` gate reads it
     /// (`NPC.cs:78840`, `AnyInteractions` `:78722-78742`). The port fills it
     /// from `StrikeNPC`'s `owner` (`NPC.cs:81266-81273`).
-    /// ponytail: `interactedWithPlayerLocally` (`NPC.cs:6089`) is skipped — its
-    /// only reader is `AnyBossHindersRespawnTime` (`Player.cs:39100`), which
-    /// the port has not ported yet; add it with that gate.
     pub player_interaction: [bool; 256],
+    /// `NPC.interactedWithPlayerLocally` (`NPC.cs:6103`): the local-only
+    /// interaction flag `LocalPlayerInteraction` ->
+    /// `ApplyInteraction_Inner(localOnly: true)` sets (`NPC.cs:80901-80909`,
+    /// `:81009-81018`). `Player.AnyBossHindersRespawnTime`
+    /// (`Player.cs:39481`) ORs it with the 4000 px distance test, so a boss
+    /// the local player hit hinders the respawn at any distance.
+    pub interacted_with_player_locally: bool,
     /// `NPC.SpawnedFromStatue` (`NPC.cs:6061`): set by the wire-triggered
     /// statue spawns; gates the loot (`NPCLoot`'s StatueSpawnedDropRarity
     /// check, `NPC.cs:78849`).
@@ -4768,10 +4772,25 @@ pub struct Npc {
     /// request into live PlanterasHook / PlanterasTentacle / Spore NPCs,
     /// `world_sim/npcs.rs`; S1-D-3-plantera, ANALYSIS "The Plantera machine").
     pub wants_plantera_hooks: u8,
-    /// Plantera's phase-2 tentacle batch (`NPC.cs:31983-31994` — the
-    /// one-shot 8 `NewNPC(..., 264)` calls; getGood +6 and the expert
-    /// per-hook extras are constants-off).
+    /// Plantera's phase-2 tentacle batch (`NPC.cs:32260-32271` — the
+    /// one-shot 8 `NewNPC(..., 264)` calls; getGood +6). The expert
+    /// per-hook extras and the per-tick expert respawn roll ride
+    /// [`Self::wants_plantera_linked_tentacles`] and `+= 1` here.
     pub wants_plantera_tentacles: u8,
+    /// Plantera's expert per-hook tentacle batch (`NPC.cs:32272-32285`):
+    /// one entry per tentacle to spawn, carrying the hook's stable
+    /// `uid + 1` (the port's stand-in for the C# `ai[3] = hook slot + 1`,
+    /// `:32281`). Drained into `PlanterasTentacle` spawns with `ai[3]`
+    /// set; empty in Classic.
+    pub wants_plantera_linked_tentacles: Vec<f32>,
+    /// The active aiStyle-52 hooks' stable `uid + 1`, pre-stamped at
+    /// Plantera's own slot turn (`NPC.cs:32274-32284` scans the live
+    /// `Main.npc` inside `AI()`): the expert batch's `ai[3]` payloads.
+    pub plantera_hook_ids: Vec<f32>,
+    /// The live neutral tentacle count (`active && type == 264 &&
+    /// ai[3] == 0`, `NPC.cs:32289-32296`), pre-stamped at Plantera's
+    /// slot turn for the expert respawn roll (`:32297`).
+    pub plantera_neutral_tentacles: u8,
     /// Plantera's spore launch (`NPC.cs:32054-32073` — the 350-tick
     /// cadence's `NewNPC(..., 265)` with the jittered 8-px velocity).
     pub wants_plantera_spore: Option<(f32, f32)>,
@@ -4935,13 +4954,19 @@ pub struct Npc {
     pub carrier_y: f32,
     /// The aiStyle-75 drakomire rider's parent-row mirror (`NPC.cs:71088-71110`
     /// case 416): `frame.Y = Main.npc[(int)ai[0]].frame.Y / rowH * num` while
-    /// the linked slot is an active 415 SolarDrakomire. The sim's carrier-link
-    /// pre-pass writes `Some(parent.frame)` when that gate holds and `None`
-    /// otherwise; the rider's `FindFrame` copies the row and leaves `frame`
-    /// untouched on `None` (the C# `if (active && type == 415)` guard).
-    /// Cross-file: the `world_sim/npcs.rs::carrier_link_pre_pass` write is
-    /// still owed.
+    /// the linked slot is an active 415 SolarDrakomire. The sim's slot tail
+    /// re-syncs `Some(parent.frame)` from the live pool right before the
+    /// rider's `FindFrame` (and `None` when the host slot is absent/not a
+    /// living 415); the carrier-link pre-pass also seeds it. The rider's
+    /// `FindFrame` copies the row and leaves `frame` untouched on `None`
+    /// (the C# `if (active && type == 415)` guard).
     pub carrier_frame: Option<u32>,
+    /// A queued NPC-anchored `EmoteBubble.NewBubble(emote, new
+    /// WorldUIAnchor(this), time)` side effect — `(emote, lifeTime)` — set by
+    /// a `FindFrame` arm that the C# calls it from (the DD2 Kobold Walkers'
+    /// lit-state bubble 3/60, `NPC.cs:68383`). The sim drains it into
+    /// `App::emotes` right after the slot's frame tail.
+    pub wants_emote: Option<(i32, i32)>,
     /// `NPC.whoAmI` (`NPC.cs:6145`) — the NPC's stable slot id. The C#'s
     /// boss-part links (`ai[3]`, `localAI[0..2]`) point at these ids; the
     /// port's `App::npcs` compacts every frame, so the ids — not the Vec
@@ -7612,6 +7637,7 @@ impl Npc {
             last_hit_dir: 0,
             immune: [0; 256],
             player_interaction: [false; 256],
+            interacted_with_player_locally: false,
             spawned_from_statue: false,
             buffs: NpcBuffs::for_kind(kind),
             frame: 0,
@@ -7830,6 +7856,9 @@ impl Npc {
             wants_sound: Vec::new(),
             wants_plantera_hooks: 0,
             wants_plantera_tentacles: 0,
+            wants_plantera_linked_tentacles: Vec::new(),
+            plantera_hook_ids: Vec::new(),
+            plantera_neutral_tentacles: 0,
             wants_plantera_spore: None,
             plantera_hook_anchor: None,
             doom_anchor: None,
@@ -7858,6 +7887,7 @@ impl Npc {
             carrier_x: -1.0,
             carrier_y: -1.0,
             carrier_frame: None,
+            wants_emote: None,
             uid: 0,
             gen_rand: None,
             carrier_uid: 0,
@@ -13949,6 +13979,10 @@ impl Npc {
             if (owner as usize) < 255 {
                 self.last_interaction = owner as i32;
             }
+            // `LocalPlayerInteraction` -> `ApplyInteraction_Inner(localOnly:
+            // true)` (`NPC.cs:81009-81018`): the local hit also latches the
+            // local-interaction flag `AnyBossHindersRespawnTime` reads.
+            self.interacted_with_player_locally = true;
         }
         // `NPC.StrikeNPC_Inner` (`NPC.cs:82223-82232`): the Red Hat
         // Skeletron 0.7x adjustment runs BEFORE the `takenDamageMultiplier > 1`
@@ -14322,11 +14356,13 @@ impl Npc {
     }
 
     /// `NPC.ApplyInteraction` (`NPC.cs:80920-81005`) + `ApplyInteraction_Inner`
-    /// (`NPC.cs:81007-81040`; the local-only `interactedWithPlayerLocally`
-    /// flag has no port field, `player.rs` deferral): the interaction fans
+    /// (`NPC.cs:81007-81040`): the interaction fans
     /// out to every active sibling of the struck type's boss family, the
     /// `ai`-linked part (Moon Lord `ai[3]` -> core 398, saucer `ai[0]` -> 395,
-    /// Dutchman `ai[0]` -> 491), then to the struck NPC/carrier itself.
+    /// Dutchman `ai[0]` -> 491), then to the struck NPC/carrier itself. The
+    /// port's strike callers are the local session player, so the same pass
+    /// also latches the local-only `interactedWithPlayerLocally` flag
+    /// (`LocalPlayerInteraction`, `NPC.cs:80901-80909`/`:81009-81018`).
     /// `owner == 255` is `StrikeNPCNoInteraction` (`NPC.cs:82167-82170`):
     /// C# never runs either interaction method for it.
     pub fn apply_interaction(npcs: &mut [Npc], idx: usize, owner: u8) {
@@ -14391,6 +14427,10 @@ impl Npc {
             if (owner as usize) < 255 {
                 npcs[target].last_interaction = owner as i32;
             }
+            // `ApplyInteraction_Inner(localOnly: true)` (`NPC.cs:81009-81018`):
+            // `LocalPlayerInteraction` sets the flag on the carrier (or the
+            // NPC itself) for every sibling in the fan-out.
+            npcs[target].interacted_with_player_locally = true;
         }
     }
 
@@ -27771,9 +27811,10 @@ impl Npc {
         // `EncourageDespawn(10)` in the discouraged arm above
         // (`NPC.cs:57377-57380`). ANALYSIS's "the vanilla burn" label was a
         // misread; the `burn` field is now unused by this machine.
-        if self.y > world.height as f32 * TILE_PX + 200.0 {
-            self.hp = 0;
-        }
+        // No per-fighter out-of-world kill: C# `AI_003_Fighters` has no
+        // below-world `hp = 0` tail; the normal despawn/timeLeft path owns
+        // it (the only C# bottom guard, `NPC.cs:36890-36911`, is another
+        // aiStyle and clamps + deactivates, not kills).
     }
 
     // W4-c3 merge (329 s4): d34's update_cursed_skull wrapper removed -
@@ -27814,163 +27855,6 @@ impl Npc {
             self.frame_counter = 0.0;
             self.frame = 6;
         }
-    }
-
-    /// W4-d34 — the BlueJellyfish (63) through the faithful aiStyle-18
-    /// machine (`NPC.AI`'s `if (this.aiStyle == 18)` block,
-    /// `NPC.cs:24153-24406`): the wet drift (the slope flips, the collide
-    /// bounces, the chase's 0.98 damp + the 7-px lunge when the velocity
-    /// stalls inside ±0.2, the idle 0.02 X drift / ±0.01 Y bob with the
-    /// liquid-line probe) and the dry fall (the 0.2 gravity / 10 cap).
-    /// The expert shock arm (`:24164-24203`, `Main.expertMode`) is
-    /// single-difficulty-off (the port is classic — the `ai[1]` shock latch
-    /// never arms, so `flag26` stays false and the `dontTakeDamage` reset
-    /// (`:24162`) runs every tick); the per-tick `Lighting.AddLight`
-    /// (`:24209-24220`) is the documented draw-side skip (the entity-lights
-    /// feed lands with its wave). RNG: the arm draws NOTHING.
-    fn update_jellyfish(&mut self, world: &World, player: &Player) {
-        let (w, h) = self.size();
-        self.stamp_wet(world, w, h);
-        let cand = crate::npc_target::session_candidate(player);
-        let players = [cand];
-        // `:24155-24163` — flag26: the expert shock latch never arms in
-        // classic, so the else-branch's `dontTakeDamage = false` stands.
-        self.dont_take_damage = false;
-        // `:24221-24224` — `if (base.direction == 0) this.TargetClosest();`.
-        if self.facing == 0 {
-            crate::npc_target::target_closest(self, world, &players, true, 18, 0);
-        }
-        if self.wet {
-            // `:24231-24258` — the slope flips at the feet (the integer
-            // divisions of the truncated pixel coordinates).
-            let num264 = (self.x + w * 0.5) as i32 / 16;
-            let num265 = (self.y + h) as i32 / 16;
-            let foot = world
-                .tile(num264, num265)
-                .filter(|t| matches!(t.slope(), 1 | 2))
-                .or_else(|| {
-                    world
-                        .tile(num264, num265 + 1)
-                        .filter(|t| matches!(t.slope(), 1 | 2))
-                });
-            if let Some(t) = foot {
-                if matches!(t.slope(), 2 | 4) {
-                    self.facing = -1;
-                    self.vx = self.vx.abs() * -1.0;
-                } else {
-                    self.facing = 1;
-                    self.vx = self.vx.abs();
-                }
-            }
-            // `:24259-24278` — the collide bounces.
-            if self.collide_x {
-                self.vx *= -1.0;
-                self.facing *= -1;
-            }
-            if self.collide_y {
-                if self.vy > 0.0 {
-                    self.vy = self.vy.abs() * -1.0;
-                    self.direction_y = -1;
-                    self.ai[0] = -1.0;
-                } else if self.vy < 0.0 {
-                    self.vy = self.vy.abs();
-                    self.direction_y = 1;
-                    self.ai[0] = 1.0;
-                }
-            }
-            // `:24279-24287` — flag27: the player-wet + alive + CanHit gate
-            // (the `!friendly` fold — the jellyfish is hostile).
-            let mut flag27 = false;
-            crate::npc_target::target_closest(self, world, &players, false, 18, 0);
-            if player.wet
-                && !player.dead
-                && crate::projectile::can_hit(
-                    world, self.x, self.y, w, h, player.x, player.y,
-                    crate::player::WIDTH, crate::player::HEIGHT,
-                )
-            {
-                flag27 = true;
-            }
-            if flag27 {
-                // `:24288-24330` — the chase.
-                self.local_ai[2] = 1.0;
-                self.rotation = self.vy.atan2(self.vx) + 1.57;
-                self.vx *= 0.98;
-                self.vy *= 0.98;
-                // `:24293` — num266 = 0.2 (the type-63/64 row; the 103/221/242
-                // overrides are unported kinds).
-                let num266 = 0.2;
-                if self.vx > -num266 && self.vx < num266 && self.vy > -num266 && self.vy < num266 {
-                    crate::npc_target::target_closest(self, world, &players, true, 18, 0);
-                    // `:24316-24328` — the 7-px lunge at the player's centre.
-                    let num267 = 7.0;
-                    let cx = self.x + w * 0.5;
-                    let cy = self.y + h * 0.5;
-                    let mut dx = player.x + crate::player::WIDTH * 0.5 - cx;
-                    let mut dy = player.y + crate::player::HEIGHT * 0.5 - cy;
-                    let num270 = num267 / (dx * dx + dy * dy).sqrt();
-                    dx *= num270;
-                    dy *= num270;
-                    self.vx = dx;
-                    self.vy = dy;
-                }
-                self.integrate_flyer_collision(world);
-                return;
-            }
-            // `:24332-24387` — the idle drift.
-            self.local_ai[2] = 0.0;
-            self.vx += self.facing as f32 * 0.02;
-            self.rotation = self.vx * 0.4;
-            if self.vx < -1.0 || self.vx > 1.0 {
-                self.vx *= 0.95;
-            }
-            if self.ai[0] == -1.0 {
-                self.vy -= 0.01;
-                if self.vy < -1.0 {
-                    self.ai[0] = 1.0;
-                }
-            } else {
-                self.vy += 0.01;
-                if self.vy > 1.0 {
-                    self.ai[0] = -1.0;
-                }
-            }
-            // `:24355-24383` — the liquid-line probe: water above + a solid
-            // tile 1-2 below flips the bob up; no water above pins it down.
-            let num271 = (self.x + w * 0.5) as i32 / 16;
-            let num272 = (self.y + h * 0.5) as i32 / 16;
-            let liquid_above = world
-                .tile(num271, num272 - 1)
-                .is_some_and(|t| t.liquid > 128);
-            if liquid_above {
-                if world.tile(num271, num272 + 1).is_some_and(|t| t.active())
-                    || world.tile(num271, num272 + 2).is_some_and(|t| t.active())
-                {
-                    self.ai[0] = -1.0;
-                }
-            } else {
-                self.ai[0] = 1.0;
-            }
-            if self.vy > 1.2 || self.vy < -1.2 {
-                self.vy *= 0.99;
-            }
-            self.integrate_flyer_collision(world);
-            return;
-        }
-        // `:24390-24404` — the dry fall.
-        self.rotation += self.vx * 0.1;
-        if self.vy == 0.0 {
-            self.vx *= 0.98;
-            if self.vx > -0.01 && self.vx < 0.01 {
-                self.vx = 0.0;
-            }
-        }
-        self.vy += 0.2;
-        if self.vy > 10.0 {
-            self.vy = 10.0;
-        }
-        self.ai[0] = 1.0;
-        self.integrate_flyer_collision(world);
     }
 
     /// `AI()`'s aiStyle-4 block — the Eye of Cthulhu's phase machine
@@ -46294,9 +46178,10 @@ mod tests {
 
     #[test]
     fn the_king_slime_releases_its_minion_batch() {
-        // `AI_015_KingSlime` (`NPC.cs:43881-43907`): a 5 %-of-max-hp drop
-        // spawns `Next(1, 4)` Blue Slimes, each from five draws (position
-        // x/y, velocity x/y, `ai[0] = -1000*Next(3)`); `ai[1] = -1`.
+        // `AI_015_KingSlime` (`NPC.cs:43887-43907`): a 5 %-of-max-hp drop
+        // spawns `Next(1, 4)` Blue Slimes, each from x, y, [expert
+        // `Next(4)` -> 535 Spiked Slime], [`NewNPC`'s FTW `Next(3)`],
+        // velocity x/y, `ai[0] = -1000*Next(3)`; `ai[1] = -1`.
         let w = ground();
         let mut player = Player::spawn(&w);
         player.x = 40.0 * TILE_PX;
@@ -46325,20 +46210,33 @@ mod tests {
         let kh = king.size().1 as i32;
         let want_count = witness.next_range(1, 4) as u32;
         assert_eq!(count, want_count, "the batch count draw");
-        for &(x, y, vx, vy, ai0) in &king.wants_minion_spawns {
+        let expert = npc_expert_mode(&w);
+        let ftw = w
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        for &(kind, x, y, vx, vy, ai0) in &king.wants_minion_spawns {
             let dx = witness.next_max(kw - 32);
             let dy = witness.next_max(kh - 32);
             let wx = (king.x + dx as f32) as i32 as f32;
             let wy = (king.y + dy as f32) as i32 as f32;
+            let wkind = if expert && witness.next_max(4) == 0 {
+                NpcKind::SlimeSpiked
+            } else {
+                NpcKind::Slime
+            };
+            if ftw {
+                let _ = witness.next_max(3);
+            }
             let wvx = witness.next_range(-15, 16) as f32 * 0.1;
             let wvy = witness.next_range(-30, 1) as f32 * 0.1;
             let wai0 = -1000.0 * witness.next_max(3) as f32;
             assert_eq!((x, y), (wx, wy), "the body-anchored spawn point");
+            assert_eq!(kind, wkind, "the expert kind roll (`:43893`)");
             assert_eq!(vx, wvx, "velocity x draw");
             assert_eq!(vy, wvy, "velocity y draw");
             assert_eq!(ai0, wai0, "ai[0] = -1000*Next(3)");
         }
-        assert_eq!(rng, witness, "exactly one count + five draws per minion");
+        assert_eq!(rng, witness, "exactly the C# per-minion draws");
     }
 
     #[test]

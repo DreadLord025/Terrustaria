@@ -2481,6 +2481,13 @@ impl SceneState {
     /// (`NPC.cs:41364`) call it through the sim's request drain.
     pub fn add_explosion(&mut self, spot: [f32; 2], rand: &mut crate::UnifiedRandom) {
         let frame_speed = rand.next_range(2, 4);
+        self.add_explosion_with_speed(spot, frame_speed);
+    }
+
+    /// Audit 4 c25906 — `AddExplosion`'s entry with the frame-speed draw
+    /// already consumed inline at the C# position (`NPC.cs:41831`, ahead of
+    /// the inner dust loop): the crash drama queues `(x, y, frame_speed)`.
+    pub fn add_explosion_with_speed(&mut self, spot: [f32; 2], frame_speed: i32) {
         self.moonlord_explosions.push(MoonlordExplosion {
             position: spot,
             frame_counter: 0,
@@ -2841,6 +2848,19 @@ impl FilterId {
     }
 }
 
+/// `OverlayMode` (`Graphics/Effects/OverlayMode.cs`): the `SimpleOverlay`
+/// state machine `OverlayManager` drives for the `Overlays.Scene` twins
+/// (`OverlayManager.cs:24-88`, `SimpleOverlay.cs:48-57`). Unused (`Inactive`)
+/// by `Filters.Scene` slots, whose `active` flag models `Filter.Active`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+enum OverlayMode {
+    #[default]
+    Inactive,
+    FadeIn,
+    Active,
+    FadeOut,
+}
+
 /// One `GameEffect`'s live state (`Graphics/Effects/GameEffect.cs`: the
 /// `Opacity` field; `Filter.cs:8`: the `Active` flag).
 #[derive(Clone, Copy, Debug)]
@@ -2850,6 +2870,9 @@ pub struct FilterSlot {
     /// `Filter.IsHidden` (`Filter.cs:12`): `HeatDistortion` sets it while its
     /// intensity is 0 (`SceneState.cs:161`); a hidden filter is not visible.
     hidden: bool,
+    /// `Overlay.Mode` (`Overlay.cs:8`): only meaningful for the
+    /// `Overlays.Scene` twins (`FilterId::is_overlay`).
+    mode: OverlayMode,
 }
 
 impl Default for FilterSlot {
@@ -2858,6 +2881,7 @@ impl Default for FilterSlot {
             active: false,
             opacity: 0.0,
             hidden: false,
+            mode: OverlayMode::Inactive,
         }
     }
 }
@@ -2893,8 +2917,36 @@ impl FilterBoard {
     /// instead of fading.
     pub fn manage(&mut self, id: FilterId, in_zone: bool, skip_transitions: bool) {
         let slot = &mut self.slots[id.index()];
+        if id.is_overlay() {
+            // `SceneState.cs:390-400`: the `Overlays.Scene` branch compares
+            // `inZone` with `Mode != OverlayMode.Inactive`, so an overlay
+            // still fading out is treated as active and a returning `inZone`
+            // does NOT call `Activate`. `OverlayManager.Update`
+            // (`OverlayManager.cs:74-82`) finishes the FadeOut to Opacity 0 /
+            // Mode = Inactive; only a later frame's `Activate`
+            // (`:36-39`, `SimpleOverlay.cs:48-52`) resets Opacity to 0 and
+            // starts FadeIn.
+            let in_list = slot.mode != OverlayMode::Inactive;
+            if in_zone != in_list {
+                if in_zone {
+                    if slot.mode == OverlayMode::Inactive {
+                        slot.opacity = 0.0;
+                    }
+                    slot.mode = OverlayMode::FadeIn;
+                } else {
+                    slot.mode = OverlayMode::FadeOut;
+                }
+            }
+            // The `alwaysInstant || skipTransitions` tail (`:401-411`) snaps
+            // the overlay's Opacity without touching its Mode.
+            if skip_transitions {
+                slot.opacity = if in_zone { 1.0 } else { 0.0 };
+            }
+            slot.active = slot.mode != OverlayMode::Inactive;
+            return;
+        }
         if in_zone != slot.active {
-            if in_zone && !id.is_overlay() {
+            if in_zone {
                 // `FilterManager.OnActivate` (`FilterManager.cs:44-81`):
                 // a filter still in the list is removed (preserving its
                 // opacity, `:46-57`) and its new opacity is only zeroed on

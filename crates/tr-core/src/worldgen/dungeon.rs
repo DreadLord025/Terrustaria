@@ -3341,6 +3341,12 @@ pub fn generate_dungeon_with_data_variables(
         no_surface,
     );
     let mut current = (gen_x as f64, gen_y as f64);
+    // `genVars.generatingDungeonPositionX/Y`: the int pair the C# writes in
+    // `LegacyEntranceDungeonHall.cs:367-368` (the walked end, truncated), read
+    // by the `:450` row test, the `:455-461` injection and the `:474` entrance.
+    // Separate from `currentPos` (`current`), which the precalc wrapper keeps
+    // as the fractional Lerp target (`DungeonCrawler.cs:573`).
+    let mut gen_pos = (gen_x, gen_y);
     // `LegacyEntranceDungeonHall.cs:146` — every entrance-hall step unions its
     // shell rect into the shared `data.dungeonBounds` (see B12).
     let mut entrance_bounds: Option<(i32, i32, i32, i32)> = None;
@@ -3373,12 +3379,13 @@ pub fn generate_dungeon_with_data_variables(
         // next Lerp (`DungeonCrawler.cs:573`).
         if room_delay == 0
             && r.next(5) == 0
-            && ((current.1 as i32) as f64) > world.world_surface + 100.0
+            && (gen_pos.1 as f64) > world.world_surface + 100.0
         {
             room_delay = 10;
+            let mut inject_pos = (gen_pos.0 as f64, gen_pos.1 as f64);
             inject_entrance_hall_and_room(
                 world,
-                &mut current,
+                &mut inject_pos,
                 brick,
                 cracked,
                 wall,
@@ -3388,7 +3395,7 @@ pub fn generate_dungeon_with_data_variables(
                 &mut halls,
             );
         }
-        let (end, surface) = if entrance_pos.is_some() {
+        let (end, walked, surface) = if entrance_pos.is_some() {
             // `:465-468` — `MakeDungeon_GenerateNextEntranceHall_Precalculated`.
             walk_entrance_hall(
                 world,
@@ -3410,7 +3417,7 @@ pub fn generate_dungeon_with_data_variables(
             // the `:537` seed draw, then the un-precalculated hall.
             let seed = r.next_i32();
             let mut hr = HallSeed::from_i32(seed);
-            legacy_entrance_hall(
+            let (e, s) = legacy_entrance_hall(
                 world,
                 current,
                 gen_x,
@@ -3428,12 +3435,16 @@ pub fn generate_dungeon_with_data_variables(
                 &mut entrance_bounds,
                 &mut hr,
                 r,
-            )
+            );
+            // The legacy arm's `(int)val` end (`:367-368`) is both the
+            // `generatingDungeonPosition` pair and the stored position.
+            (e, (e.0 as i32, e.1 as i32), s)
         };
-        // The legacy arm already returns its `(int)val` end
-        // (`LegacyEntranceDungeonHall.cs:367-368`); the precalculated arm keeps
-        // the wrapper's f64 `currentPos = val` (`DungeonCrawler.cs:573`).
+        // The precalc arm keeps the wrapper's f64 `currentPos = val`
+        // (`DungeonCrawler.cs:573`) for the next Lerp while `gen_pos` carries
+        // the walked `(int)val` (`LegacyEntranceDungeonHall.cs:367-368`).
         current = end;
+        gen_pos = walked;
         if surface {
             created_on_surface = true;
         }
@@ -3472,8 +3483,8 @@ pub fn generate_dungeon_with_data_variables(
     let entrance = if entrance_type == DungeonEntranceType::Legacy {
         let res = legacy_entrance(
             world,
-            current.0 as i32,
-            current.1 as i32,
+            gen_pos.0,
+            gen_pos.1,
             setup.entrance_strength_x as f64,
             setup.entrance_strength_y as f64,
             setup.entrance_strength_x2 as f64,
@@ -3501,7 +3512,7 @@ pub fn generate_dungeon_with_data_variables(
         // `TowerDungeonEntrance.cs:492`) with `num7 = j - 30` (`:84`/`:83`) and
         // `j` the `:474` generating position — only that `Main.dungeonY` row is
         // carried here.
-        dungeon_y = current.1 as i32 - 30;
+        dungeon_y = gen_pos.1 - 30;
         // The Dome/Tower entrances are precalculated; their `GenerateEntrance`
         // bodies are still unported, so the fixed carve stays as the stand-in
         // (drawn AFTER the hall walk so it overwrites the path).
@@ -3971,6 +3982,7 @@ pub fn generate_dungeon_with_data_variables(
 #[allow(clippy::too_many_arguments)]
 fn inject_entrance_hall_and_room(
     world: &mut World,
+    ctx: &DungeonPlaceCtx,
     current: &mut (f64, f64),
     brick: u16,
     cracked: u16,
@@ -3988,6 +4000,7 @@ fn inject_entrance_hall_and_room(
     let mut hr = HallSeed::from_i32(seed);
     let (hall, end) = generate_hall(
         world,
+        ctx,
         current.0 as i32,
         current.1 as i32,
         brick,
@@ -4005,6 +4018,7 @@ fn inject_entrance_hall_and_room(
     let mut rr = HallSeed::from_i32(seed);
     let room = generate_room(
         world,
+        ctx,
         current.0 as i32,
         current.1 as i32,
         ROOM_STRENGTH_SCALAR,
@@ -4124,9 +4138,12 @@ fn fill_brick(
 /// `CrackedBrickChance = 0` (no dual-dungeon world). The shared
 /// `dungeonBounds` tracker IS carried: every step unions its shell rect into
 /// `bounds` (`:146`); the every-10-step `dungeonPlatformData` shelf records
-/// (`:232-233`/`:319-335`) are appended to `platforms`.
+/// (`:232-233`/`:319-335`) are appended to `platforms`. Returns the walked
+/// end `((int)val.X, (int)val.Y)` (`LegacyEntranceDungeonHall.cs:367-368`).
+#[allow(clippy::too_many_arguments)]
 fn generate_entrance_hall(
     world: &mut World,
+    ctx: &DungeonPlaceCtx,
     from: (f64, f64),
     to: (f64, f64),
     steps: i32,
@@ -4137,7 +4154,7 @@ fn generate_entrance_hall(
     bounds: &mut Option<(i32, i32, i32, i32)>,
     platforms: &mut Vec<DungeonPlatformRecord>,
     r: &mut HallSeed,
-) {
+) -> (i32, i32) {
     // `LegacyEntranceDungeonHall.cs:33`/`:38`: the per-hall `UnifiedRandom`
     // ALWAYS draws `Next(5, 9)` (the strength) and `Next(10, 30)` (the steps)
     // before the `calculated` override at `:89-96`. The override only replaces
@@ -4193,7 +4210,7 @@ fn generate_entrance_hall(
         // (slope/half-brick/paint and wall), which the inner wall rect refills.
         for k in bx0..bx1 {
             for l in by0..by1 {
-                let can_place = hall_can_place_tile(world, k, l, brick, cracked);
+                let can_place = hall_can_place_tile(ctx, world, k, l, brick, cracked);
                 // `ChangeTileType(resetTile: true)` -> `ClearEverything()`
                 // zeroes `bTileHeader` (wall colour) too (`Tile.cs:110-121`);
                 // the port's wall paint lives in `World.extras`, so clear it
@@ -4282,6 +4299,10 @@ fn generate_entrance_hall(
         px += dx;
         py += dy;
     }
+    // `LegacyEntranceDungeonHall.cs:367-368` — `generatingDungeonPositionX =
+    // (int)val.X; generatingDungeonPositionY = (int)val.Y;`: the walked end
+    // (one step past the last carved cell, like C#'s `val += val2`), truncated.
+    (px as i32, py as i32)
 }
 
 /// `DungeonCrawler.cs:423-434` — the initial `createdDungeonEntranceOnSurface`:
@@ -4309,9 +4330,14 @@ fn entrance_starts_on_surface(
 /// (`:556`, `:573`), and the walk ends (`createdDungeonEntranceOnSurface`)
 /// when the budget runs out. The precalculated path skips the C#'s
 /// surface-detection arm (the `!UsePrecalculatedEntrance` guard, :164-176).
-/// Returns whether the entrance reached the surface.
+/// Returns `(lerp_end, walked_end, surface)`: the wrapper's f64
+/// `currentPos = val` (`:573`) for the next segment's Lerp, the walked
+/// `((int)val.X, (int)val.Y)` that `LegacyEntranceDungeonHall.cs:367-368`
+/// writes to `generatingDungeonPositionX/Y`, and whether the entrance reached
+/// the surface.
 fn walk_entrance_hall(
     world: &mut World,
+    ctx: &DungeonPlaceCtx,
     current: (f64, f64),
     entrance: (f64, f64),
     dist: f64,
@@ -4324,7 +4350,7 @@ fn walk_entrance_hall(
     bounds: &mut Option<(i32, i32, i32, i32)>,
     platforms: &mut Vec<DungeonPlatformRecord>,
     gen_rand: &mut HallSeed,
-) -> ((f64, f64), bool) {
+) -> ((f64, f64), (i32, i32), bool) {
     let mut num = gen_rand.range(10, 30) as i32;
     if num as f64 > dist - (*amount_passed) as f64 {
         num = ((dist as i32) - *amount_passed).max(1);
@@ -4334,16 +4360,22 @@ fn walk_entrance_hall(
         current.0 + (entrance.0 - current.0) * t,
         current.1 + (entrance.1 - current.1) * t,
     );
-    // `DungeonCrawler.cs:520-553` + `LegacyEntranceDungeonHall.cs:104-106`:
-    // the wrapper's clamped budget IS the `OverrideSteps` the hall walks —
-    // NOT the straight-line length. On a zero-length segment the hall still
-    // takes `num` clamped (>= 1) steps along the `SafeNormalize(UnitX)`
-    // fallback direction (`:92`), so the degenerate entrance still carves.
-    let steps = num;
+    // `LegacyEntranceDungeonHall.cs:211-221` — `CalculateHall` always stores
+    // `OverrideStartPosition = currentPos` and `OverrideEndPosition = val`
+    // (`LegacyDungeonHall.cs:45-46`), so the `:211` block runs after the
+    // `OverrideSteps` assignment (`:202-205`) and overwrites the step count:
+    // `steps = (int)Math.Ceiling(v.Length() / val3.Length())` with
+    // `val3 = v.SafeNormalize(UnitX)` of length 1 (0 for a zero-length
+    // segment, where `while (num4 > 0)` never runs and nothing is carved).
+    // The wrapper's clamped `num` only drives `amountPassed -= num` (`:572`).
+    let vx = end.0 - current.0;
+    let vy = end.1 - current.1;
+    let len = (vx * vx + vy * vy).sqrt();
+    let steps = if len > 0.0 { len.ceil() as i32 } else { 0 };
     // `:532` — the segment's fresh hall seed.
     let seed = gen_rand.next_i32();
     let mut hall = HallSeed::from_i32(seed);
-    generate_entrance_hall(
+    let hall_end = generate_entrance_hall(
         world,
         current,
         end,
@@ -4358,7 +4390,7 @@ fn walk_entrance_hall(
     );
     *amount_passed -= num;
     let surface = *amount_passed <= 0;
-    (end, surface)
+    (end, hall_end, surface)
 }
 
 /// `DungeonCrawler.MakeDungeon_GenerateNextEntranceHall_Legacy`
@@ -4379,6 +4411,7 @@ fn walk_entrance_hall(
 #[allow(clippy::too_many_arguments)]
 fn legacy_entrance_hall(
     world: &mut World,
+    ctx: &DungeonPlaceCtx,
     from: (f64, f64),
     gen_top_x: i32,
     strength_x: i32,
@@ -4495,7 +4528,7 @@ fn legacy_entrance_hall(
         // `:265-288` — the brick shell (half-open loops, the paint-0 wipe).
         for k in x_lo..x_hi {
             for l in y_lo..y_hi {
-                let can_place = hall_can_place_tile(world, k, l, brick, cracked);
+                let can_place = hall_can_place_tile(ctx, world, k, l, brick, cracked);
                 // `ChangeTileType(resetTile: true)` -> `ClearEverything()`
                 // zeroes `bTileHeader` (wall colour) too (`Tile.cs:110-121`);
                 // the port's wall paint lives in `World.extras`, so clear it

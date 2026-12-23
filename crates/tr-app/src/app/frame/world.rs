@@ -1,6 +1,6 @@
 //! The in-world branch of the frame orchestrator — `DoUpdateInWorld`'s
 //! port (S1-B-8 phase 2): one fn per world phase, in the C#'s order
-//! (`Main.cs:17745-17822`), plus the draw-half pre-snapshot spine. The
+//! (`Main.cs:18024-18102`), plus the draw-half pre-snapshot spine. The
 //! `phase("…")` trace calls stay at their exact sites so the S1-B-1 and
 //! S1-B-3 gate pins keep detecting a reordering.
 
@@ -217,7 +217,7 @@ impl App {
     // Hotbar (`Main.cs:47393-47406`), so both freeze the scales. Shared with
     // the focus-paused draw half (`frame.rs`, c1418).
     self.hotbar_scale_lerp();
-    // S1-B-3 — the in-game pause gate (`Main.cs:17194-17201`):
+    // S1-B-3 — the in-game pause gate (`Main.cs:17469-17476`):
     // `if (CanPauseGame()) { DoUpdate_WhilePaused(); gamePaused = true;
     // return; } gamePaused = false;`. The click cluster above it is the
     // pre-gate interface pass (DW-1.3: the UI stays live while paused).
@@ -351,7 +351,7 @@ impl App {
             .unwrap_or(&self.npc_chat_text)
     }
 
-    /// S1-B-3 — the in-game pause gate (`Main.cs:17194-17201`). Yields the
+    /// S1-B-3 — the in-game pause gate (`Main.cs:17469-17476`). Yields the
     /// frame's `game_paused`.
     fn in_world_pause_gates(&mut self) -> bool {
         // `Main.reforgeCooldown--` (`Main.cs:17396-17399`) and
@@ -369,7 +369,7 @@ impl App {
         paused
     }
 
-    /// `DoUpdateInWorld`'s gate (`Main.cs:17278`,
+    /// `DoUpdateInWorld`'s gate (`Main.cs:17553`,
     /// `ShouldUpdateEntities() && WorldUpdateStepper.ShouldUpdateWorld()`).
     fn in_world_step_gate(&mut self, paused: bool) -> bool {
         let step_allowed = !paused
@@ -380,7 +380,7 @@ impl App {
         step_allowed
     }
 
-    /// The step body's head (`Main.cs:17747`/`:17753` + the crafting
+    /// The step body's head (`Main.cs:18026-18033` + the crafting
     /// filter's `RecipeFilterHack` gate).
     fn world_step_head(&mut self) {
     self.game_update_count = self.game_update_count.wrapping_add(1);
@@ -395,9 +395,9 @@ impl App {
         .creative_powers
         .game_mode_difficulty_override(self.active_player_difficulty() == 3);
     // `WorldUpdateStepper.DrawnThisUpdate = false` at the step
-    // head (`Main.cs:17747`, right after `_gameUpdateCount++`).
+    // head (`Main.cs:18027`, right after `_gameUpdateCount++` at `:18026`).
     self.stepper.drawn_this_update = false;
-    // `Main.tileSolid[379] = false` (`Main.cs:17753`): the bubble
+    // `Main.tileSolid[379] = false` (`Main.cs:18033`): the bubble
     // is not solid for the entity half of the tick — the liquid
     // pass re-arms it (`Liquid.cs:451`, S1-L-14).
     self.liquids.clear_bubble_for_entities();
@@ -431,8 +431,14 @@ impl App {
     // `mouseInterface` stand-in is [`App::over_ui_hud_slot`] (shared with
     // `do_update_while_paused`, `Main.cs:17643`).
     let over_ui_slot = self.over_ui_hud_slot();
+    // The raw press edge without the `mouseInterface` stand-in: the Wire
+    // Kite aiStyle-125 and golf-helper right-click kill gates test
+    // `Main.mouseRight && Main.mouseRightRelease` with no UI term
+    // (`Projectile.cs:36304`/`:53411`); `drop_right_edge` keeps the
+    // `!over_ui_slot` filter for `dropItemCheck` (`Player.cs:5147`).
+    self.raw_right_press = self.place_down && !self.place_prev_down;
     self.drop_right_edge =
-        self.place_down && !self.place_prev_down && !over_ui_slot;
+        self.raw_right_press && !over_ui_slot;
     self.update_player(dt);
     // F-01: `Player.ItemCheck` (`Player.cs:28285`) is the TAIL of
     // `Player.Update` — i.e. `UpdateWorld_Players` (`Main.cs:17840`), the
@@ -1130,7 +1136,7 @@ impl App {
     }
 
     /// `Main.UpdateWindyDayState` (`Main.cs:12990-13027`): the sticky
-    /// windy-day/storm flags, the pre-gate cluster (`:17182`).
+    /// windy-day/storm flags, the pre-gate cluster (`Main.cs:17460`).
     fn windy_day_phase(&mut self) {
     self.phase("windy_day");
     self.wind.update_windy_day_state(
@@ -1835,14 +1841,14 @@ impl App {
                     crate::world_sim::scene_scan::update_scene(self, dt, screen);
     }
 
-    /// `Main.chatMonitor.Update()` (`Main.cs:17282`): the chat containers'
+    /// `Main.chatMonitor.Update()` (`Main.cs:17557`): the chat containers'
     /// `_timeLeft` decay — one tick per game update, **outside** the
-    /// `DoUpdateInWorld` gate (`:17278` wraps only the world body), so it
+    /// `DoUpdateInWorld` gate (`:17553` wraps only the world body), so it
     /// runs on stepper-blocked frames too. The `CanPauseGame` early return
-    /// (`:17194-17199`) sits before it, so the in-game pause freezes the
+    /// (`:17469-17475`) sits before it, so the in-game pause freezes the
     /// timers — the `!paused` arm. The front-end/focus returns
-    /// (`:17166-17175`, `:17127-17138`) skip the whole branch already.
-    /// The INPUT half (`DoUpdate_HandleChat`, `:17159`) is a separate call
+    /// (`:17441-17447`, `:17402-17413`) skip the whole branch already.
+    /// The INPUT half (`DoUpdate_HandleChat`, `Main.cs:17434`) is a separate call
     /// at the top of [`Self::update_world_frame`], before the pause gates.
     fn chat_phase(&mut self) {
     self.phase("chat");
@@ -1880,8 +1886,8 @@ impl App {
     /// orchestrator the S1-B-1 order pin walks. Every gate arm is the
     /// branch's own, unchanged.
     pub(super) fn update_world_frame(&mut self, dt: f32, screen: Vec2) {
-        // `DoUpdate_HandleChat` (`Main.cs:17159`) runs before the
-        // `CanPauseGame` return (`:17194-17199`): the scroll poll and the
+        // `DoUpdate_HandleChat` (`Main.cs:17434`) runs before the
+        // `CanPauseGame` return (`:17469-17475`): the scroll poll and the
         // Backspace repeat machine keep ticking under an auto-pause (F8).
         // The chat blinker rides the draw (`DrawPlayerChat`, `Main.cs:
         // 42017-42031`), not this update. The container decay stays in
@@ -1943,7 +1949,7 @@ impl App {
         {
             self.block_interaction_with_projectiles -= 1;
         }
-        // `Main.CanPauseGame` (`Main.cs:17194`): the pause gate AFTER the
+        // `Main.CanPauseGame` (`Main.cs:17469`): the pause gate AFTER the
         // sky/windy pre-gate cluster, exactly as the C#.
         let paused = self.in_world_pause_gates();
         let step_allowed = self.in_world_step_gate(paused);
@@ -2036,6 +2042,11 @@ impl App {
         if !paused {
             self.chat_phase();
         }
+        // c0111: `ConsumeAllMainThreadActions` (`Main.cs:17063-17065`) runs
+        // after `DoUpdate`: the ambience spawns the scheduler queued
+        // (`NetAmbienceModule.QueueMainThreadAction`) construct here from the
+        // post-step player/wind/time state.
+        self.ambience_spawn_drain();
         // B2/F4 + c1472: `Main.mapTime--` (`Main.cs:63522-63529`),
         // `MapUpdateQueue.Update()` (`:63566`) and the map export live in
         // `DoDraw`, so they are not part of this update body — `frame()` calls
@@ -2054,7 +2065,7 @@ impl App {
     /// are state-disjoint from them, so the consolidation is a no-op (the
     /// screenshot pairs prove it).
     pub(super) fn draw_half_pre_snapshots(&mut self, _dt: f32) {
-    // `WorldUpdateStepper.DrawnThisUpdate = true` (`Main.cs:62478`) sits at
+    // `WorldUpdateStepper.DrawnThisUpdate = true` (`Main.cs:64189`) sits at
     // the END of `DoDraw`, AFTER the draw passes — not at the draw-half head.
     // The W4-g13 dust emitters read `FocusHelper.Allow*` (= `!DrawnThisUpdate`)
     // DURING the draw, so the mark must stay clear until the passes finish;
@@ -2330,27 +2341,38 @@ mod fix_f207_tests {
     /// c0166 — `Main.cs:17489`: `if ((dedServ || (netMode != 1 && !gameMenu &&
     /// !gamePaused)) && AmbienceServer != null) AmbienceServer.Update();` —
     /// the server-side scheduler is skipped on a client (`netMode == 1`).
-    /// c1863 — `SkyManager.update` (`Main.cs:17414`) has no netMode gate, so
-    /// the entity walk (`ambience.update_entities`) is the client's branch.
-    /// Source pin: `if is_client { ambience.update_entities(..) } else {
-    /// ambience.update(..) }` inside `ambience_phase`; the slime sky below it
-    /// stays outside the arm.
+    /// c0104/c1863 — `SkyManager.update` (`Main.cs:17414`) has no netMode gate
+    /// and runs BEFORE `UpdateWindyDayState` (`Main.cs:17460`), so the entity
+    /// walk (`amb.update_entities`) lives in the pre-gate `event_skies_phase`
+    /// slot ahead of `windy_day_phase`; the scheduler
+    /// (`ambience.update_scheduler_phase`) stays in `ambience_phase` behind
+    /// `!is_client`.
     #[test]
     fn fix_f207_ambience_server_update_skips_clients() {
         let src = include_str!("world.rs");
+        let skies_needle = ["pub(super) fn event_skies_phase", "(&mut self, dt: f32)"].concat();
         let phase_needle = ["fn ambience_phase", "(&mut self, dt: f32)"].concat();
-        let gate_needle = ["if is_client", " {"].concat();
-        let entities_needle = ["ambience.update_entities", "(dt, &ctx);"].concat();
-        let update_needle = ["ambience.update", "(dt, &ctx, ambience_rng);"].concat();
+        let windy_needle = ["fn windy_day_phase", "(&mut self)"].concat();
+        let gate_needle = ["if !is_client", " {"].concat();
+        let entities_needle = ["amb.update_entities", "(dt, &ctx);"].concat();
+        let update_needle = ["ambience.update_scheduler_phase", "(dt, &ctx, ambience_rng);"].concat();
+        let skies = src.find(skies_needle.as_str()).expect("event_skies_phase");
         let phase = src.find(phase_needle.as_str()).expect("ambience_phase");
-        let gate = src.find(gate_needle.as_str()).expect("client branch");
+        let windy = src.find(windy_needle.as_str()).expect("windy_day_phase");
+        let gate = src.find(gate_needle.as_str()).expect("scheduler branch");
         let entities = src
             .find(entities_needle.as_str())
-            .expect("ambience.update_entities call");
-        let update = src.find(update_needle.as_str()).expect("ambience.update call");
+            .expect("amb.update_entities call");
+        let update = src
+            .find(update_needle.as_str())
+            .expect("ambience.update_scheduler_phase call");
         assert!(
-            phase < gate && gate < entities && entities < update,
-            "`Main.cs:17489`: only AmbienceServer.Update (ambience.update) is gated on !is_client(); the `:17414` entity walk ticks on clients too"
+            skies < entities && entities < windy,
+            "c0104: the entity walk (`SkyManager.Update`, `Main.cs:17414`) is pre-gate in event_skies_phase, BEFORE windy_day_phase (`Main.cs:17460`)"
+        );
+        assert!(
+            phase < gate && gate < update,
+            "`Main.cs:17489`: only AmbienceServer.Update (ambience.update_scheduler_phase) is gated on !is_client(); the `:17414` entity walk ticks on clients too"
         );
     }
 

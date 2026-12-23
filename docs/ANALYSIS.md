@@ -5449,8 +5449,12 @@ HSL colour-slider block live in `ui/sliders.rs`. Deviations and behaviour notes:
   `Main.DrawSmartCursor` (`Main.cs:46609`) вЂ” the 16x16 outline around
   `Main.SmartCursorX/Y` plus the directional arrows (`:46650-46656`) вЂ” are not
   ported, so no consumer is honest until that task lands.
-* **The menuMode 888 destinations stay hints**: the 1127 "Keybindings" row shows
-  the not-ported notice because `ManageControlsMenu` is a `UIState` screen, out
+* **The menuMode 888 destination stays a hint (KNOWN GAP, AUDIT 4 c6617-c6620)**:
+  the 1127 "Keybindings" row (`Lang.menu[222]`, `Main.cs:52031-52037`) shows the
+  not-ported notice instead of playing 10 and opening the menuMode 888
+  `ManageControlsMenu` UIState (`UIManageControls` is ported in
+  `ui/manage_controls.rs` but only mounted by the in-game options window; the
+  main-menu mount is unwired). It is out
   of P5 scope (spec В§9.1) вЂ” the 27/272727 lists below cover the raw bind data.
 * **The Video page carries a port-only "Zoom: вЂ¦%" row** the original does not
   have (menuMode 1111 is Resolution, Parallax, Frame Skip, Lighting, Quality,

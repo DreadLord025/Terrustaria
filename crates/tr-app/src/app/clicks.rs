@@ -2637,16 +2637,6 @@ impl App {
         })
     }
 
-    /// `ItemSlot.Handle` (context 0) subset: left click takes, places or swaps a whole
-    /// stack, right click takes half or places one; on the closed hotbar a left click
-    /// selects the slot like the original.
-    /// `NewCraftingUI`'s recipe clicks: a click on an available recipe cell
-    /// crafts it — `try_craft` consumes the ingredients (the inventory, then
-    /// the in-range chests) and the result goes to the inventory via
-    /// `slot_for_pickup` (a full inventory drops on the ground in the
-    /// original; the drop bridge is not wired yet, so a full inventory stacks
-    /// only what fits — see docs/ANALYSIS.md). Consumes the press only when a
-    /// recipe was crafted.
     /// `NewCraftingUI.OnActivate` (`:907-915`) / `OnDeactivate` (`:917-924`)
     /// reset payload, run on the SAME frame as the visibility change
     /// (`Open`/`Close` → `_ui.SetState` runs the state callbacks
@@ -2682,6 +2672,16 @@ impl App {
         }
     }
 
+    /// `ItemSlot.Handle` (context 0) subset: left click takes, places or swaps a whole
+    /// stack, right click takes half or places one; on the closed hotbar a left click
+    /// selects the slot like the original.
+    /// `NewCraftingUI`'s recipe clicks: a click on an available recipe cell
+    /// crafts it — `try_craft` consumes the ingredients (the inventory, then
+    /// the in-range chests) and the result goes to the inventory via
+    /// `slot_for_pickup` (a full inventory drops on the ground in the
+    /// original; the drop bridge is not wired yet, so a full inventory stacks
+    /// only what fits — see docs/ANALYSIS.md). Consumes the press only when a
+    /// recipe was crafted.
     pub(crate) fn handle_crafting_clicks(&mut self) -> bool {
         // `NewCraftingUI.Update` (`NewCraftingUI.cs:655-665`): a station /
         // water-source filter closes the panel the frame its tile leaves the
@@ -2757,6 +2757,12 @@ impl App {
             self.active_player_difficulty(),
             self.talk_npc.is_some(),
         );
+        // `PlayerInput.IgnoreMouseInterface` (`PlayerInput.cs:406-421`): the
+        // toggles' hover flags (`CraftingUI.cs:274`, `:339`) and the open
+        // panel's UIState events (`UserInterface.cs:200-221`: `flag = false`,
+        // `uIElement = null`, `mouseLeft & flag = false`) are all off while
+        // the local player is using/reusing an item.
+        let ignore_mouse_interface = self.ignore_mouse_interface();
         // `Main.DoStatefulTickSound(ref Main.GridToggleMouseOverCrafting, flag)`
         // (`CraftingUI.cs:333`) — the grid toggle's own enter cue. The C# runs it
         // in BOTH states: `NewCraftingUI.DrawChildren` while the panel is open
@@ -2764,7 +2770,13 @@ impl App {
         // so the latch follows the correct centre (K2-8 review).
         if self.inventory_open
             && (panel_visible || closed_toggles)
-            && ui::crafting::grid_toggle_tick_cue(screen, self.hud_pointer(), shift, panel_visible)
+            && ui::crafting::grid_toggle_tick_cue(
+                screen,
+                self.hud_pointer(),
+                shift,
+                panel_visible,
+                ignore_mouse_interface,
+            )
         {
             self.audio.play_menu("Menu_Tick");
         }
@@ -2772,7 +2784,7 @@ impl App {
             // The filtered-layout search-button hover latch resets with the
             // panel's `reset_hover_latches` (`OnActivate`).
             CRAFT_SEARCH_BUTTON_HOVER.with(|c| c.set(false));
-            if !closed_toggles {
+            if !closed_toggles || ignore_mouse_interface {
                 return false;
             }
             // `Main.DrawInventory`'s closed-state pips toggle (`Main.cs:42819-42821`):
@@ -4296,10 +4308,9 @@ impl App {
                 self.close_debug_commands();
             }
             ui::debug_commands::Click::Search => {
-                // `OpenVirtualKeyboardWhenNeeded` (`UIWrappedSearchBar.cs:
-                // 171-182`): `UI.PlayerNameSlot` label, the live contents,
-                // `allowEmpty: true`, the `UISearchBar` 50 cap (`:63`).
-                self.audio.play_menu("Menu_Tick");
+                // `Click_SearchArea` -> `ToggleTakingText` (`UISearchBar.cs:
+                // 169-188`) plays no sound; sound 12 is the magnifier's hover
+                // edge only (`UIImageButton.MouseOver`, `UIImageButton.cs:58-62`).
                 self.open_keyboard_with_tail(
                     ui::keyboard::Request {
                         label: crate::lang::text("UI.PlayerNameSlot"),
@@ -4431,7 +4442,8 @@ impl App {
                 self.close_debug_loadouts();
             }
             ui::debug_loadouts::Click::Search => {
-                self.audio.play_menu("Menu_Tick");
+                // `Click_SearchArea` -> `ToggleTakingText` plays no click
+                // sound (the magnifier's 12 is hover-only).
                 self.open_keyboard_with_tail(
                     ui::keyboard::Request {
                         label: crate::lang::text("UI.PlayerNameSlot"),
@@ -4493,7 +4505,7 @@ impl App {
         let my_player = self.local_id as u8;
         let is_client = self.is_client();
         let cursor_world = self.camera;
-        crate::loadout::apply(
+        let plays_cue = crate::loadout::apply(
             loadout,
             &mut player,
             &mut self.inventory,
@@ -4508,6 +4520,10 @@ impl App {
             self.rngs.stream(crate::app::RngKey::UpdatePlayers),
         );
         self.player = Some(player);
+        if plays_cue {
+            // `Player.cs:490`: `SoundEngine.PlaySound(12)` on the selection change.
+            self.audio.play_menu("Menu_Tick");
+        }
     }
 
     /// `searchbar_OnSearchContentsChanged` (`UIDebugLoadoutsList.cs:88-105`):
@@ -4679,14 +4695,20 @@ impl App {
             "saveloadout" => {
                 let arg = chat_command_arguments(rest);
                 if arg.is_empty() {
-                    return false; // `:851-854` `message.Arguments.Length < 1`
+                    // `:851-854` returns false; `DebugCommandProcessor.cs:103-107`
+                    // then replies the attribute HelpText (`:848`) and consumes
+                    // the line (`return true` at `:121`).
+                    self.chat
+                        .new_text("Usage: /saveloadout (name)", crate::chat::COLOR_COMMAND);
+                    return true;
                 }
                 let loadout = prepare_loadout(self);
-                if let Some(dir) = crate::loadout::loadouts_dir() {
-                    let _ = write_loadout_file(&dir, arg, &loadout);
+                let saved = crate::loadout::loadouts_dir()
+                    .is_some_and(|dir| write_loadout_file(&dir, arg, &loadout).is_ok());
+                if saved {
+                    self.chat
+                        .new_text(format!("Loadout saved! {arg}"), crate::chat::COLOR_COMMAND);
                 }
-                self.chat
-                    .new_text(format!("Loadout saved! {arg}"), crate::chat::COLOR_COMMAND);
                 true
             }
             // `HideWater` (`ToolkitDebugCommands.cs:627-633`): flips
@@ -4703,7 +4725,23 @@ impl App {
                 self.chat.new_text(reply, crate::chat::COLOR_COMMAND);
                 true
             }
-            _ => false,
+            _ => {
+                // `DebugCommandProcessor.cs:85-121`: every registered
+                // `ToolkitDebugCommands` name is consumed (`return true`), and
+                // a handler's `false` makes the processor reply the attribute
+                // HelpText (`:103-107`). Unported commands must not leak into
+                // `chat.send_with` (Say).
+                if let Some(cmd) = ui::debug_commands::COMMANDS
+                    .iter()
+                    .find(|c| c.name == name.as_str())
+                {
+                    if !cmd.help_text.is_empty() {
+                        self.chat.new_text(cmd.help_text, crate::chat::COLOR_COMMAND);
+                    }
+                    return true;
+                }
+                false
+            }
         }
     }
 
@@ -10363,21 +10401,21 @@ mod tests {
         // `:1538-1543`: the dye rows take anything (action 2).
         assert_eq!(pick_item_movement_action(12, &plain, 0, &air, None, false), 2);
         assert_eq!(pick_item_movement_action(33, &plain, 0, &air, None, false), 2);
-        // `:1539-1544`: display-doll armour, strictly `> 0`.
+        // `:1517-1522`: display-doll armour, strictly `> 0`.
         assert_eq!(pick_item_movement_action(23, &head, 0, &air, None, false), 1);
         assert_eq!(pick_item_movement_action(23, &body, 0, &air, None, false), -1);
         assert_eq!(pick_item_movement_action(23, &acc, 0, &air, None, false), -1);
-        // `:1551-1559`: display-doll accessory.
+        // `:1529-1537`: display-doll accessory.
         assert_eq!(pick_item_movement_action(24, &acc, 0, &air, None, false), 1);
         assert_eq!(pick_item_movement_action(24, &head, 0, &air, None, false), -1);
-        // `:1545-1550`: the hat rack takes a head item.
+        // `:1523-1528`: the hat rack takes a head item.
         assert_eq!(pick_item_movement_action(26, &head, 0, &air, None, false), 1);
         assert_eq!(pick_item_movement_action(26, &body, 0, &air, None, false), -1);
-        // `:1622-1627`: the creative arm (air over a filled slot, action 5).
+        // `:1600-1605`: the creative arm (air over a filled slot, action 5).
         assert_eq!(pick_item_movement_action(29, &air, 0, &plain, None, false), 5);
         assert_eq!(pick_item_movement_action(29, &air, 0, &air, None, false), -1);
         assert_eq!(pick_item_movement_action(29, &plain, 0, &mat, None, false), -1);
-        // `:1566-1579`: the shop sell (3) / buy (4) ladder.
+        // `:1544-1557`: the shop sell (3) / buy (4) ladder.
         assert_eq!(pick_item_movement_action(15, &air, 0, &plain, None, false), 3);
         assert_eq!(pick_item_movement_action(15, &plain, 0, &air, None, false), 4);
         assert_eq!(pick_item_movement_action(15, &plain, 0, &mat, None, false), -1);
@@ -13878,8 +13916,8 @@ mod tests {
     }
 
     /// `ItemSlot.Handle` over `Main.DrawInventory`'s armour column
-    /// (`Main.cs:41288`) -> `PickItemMovementAction` action 1 (`:1530-1538`)
-    /// -> the `:1060-1084` place-one arm.
+    /// (`Main.cs:42543`) -> `PickItemMovementAction` action 1 (`:1508-1516`)
+    /// -> the `:1032-1056` place-one arm.
     #[test]
     fn s1_h_5_left_click_equips_into_the_armour_column() {
         let mut app = inv_app();
@@ -13891,7 +13929,7 @@ mod tests {
         assert_eq!(app.mouse_item.count, 0, "the cursor drained");
     }
 
-    /// Action 2 (`:1560-1565` + `:1121-1218`): the dye column takes a dye and
+    /// Action 2 (`:1538-1543` + `:1093-1190`): the dye column takes a dye and
     /// refuses everything else.
     #[test]
     fn s1_h_5_the_dye_column_takes_dye_only() {
@@ -14502,12 +14540,10 @@ mod s1_h_7_tests {
         app.mine_down = true;
         app.ui_left_press = true;
         assert!(app.handle_crafting_clicks());
-        let torches = app
-            .inventory
-            .iter()
-            .find(|s| s.kind == 8)
-            .expect("the focused click crafted");
-        assert_eq!(torches.count, 3, "one craft = three torches");
+        // `Main.CraftItem_GrantItem` (`Main.cs:43740-43761`): the result rides
+        // the cursor (`Main.mouseItem`), not the inventory grid.
+        assert_eq!(app.mouse_item.kind, 8, "the focused click crafted");
+        assert_eq!(app.mouse_item.count, 3, "one craft = three torches");
     }
 
     /// Task 10 — the crafting search is live: the magnifier/box toggles
@@ -14618,9 +14654,9 @@ mod s1_h_7_tests {
         app.ui_left_press = true;
         app.mine_down = true;
         assert!(app.handle_crafting_clicks(), "the craft slot click is consumed");
-        assert!(
-            app.inventory.iter().any(|s| s.kind == 8),
-            "the craft slot crafted the selected torch"
+        assert_eq!(
+            app.mouse_item.kind, 8,
+            "the craft slot crafted the selected torch onto the cursor"
         );
         ui::crafting::clear_search();
         ui::crafting::set_search_focused(false);
@@ -14712,12 +14748,8 @@ mod s1_h_7_tests {
         app.ui_left_press = true;
         app.mine_down = true;
         app.handle_crafting_clicks();
-        let torches = app
-            .inventory
-            .iter()
-            .find(|s| s.kind == 8)
-            .expect("the x10 craft");
-        assert_eq!(torches.count, 30, "the shift x10 = 10 crafts of 3");
+        assert_eq!(app.mouse_item.kind, 8, "the x10 craft rides the cursor");
+        assert_eq!(app.mouse_item.count, 30, "the shift x10 = 10 crafts of 3");
     }
 
     #[test]
@@ -14747,12 +14779,8 @@ mod s1_h_7_tests {
         app.ui_left_press = true;
         app.mine_down = true;
         app.handle_crafting_clicks();
-        let torches = app
-            .inventory
-            .iter()
-            .find(|s| s.kind == 8)
-            .expect("the partial craft");
-        assert_eq!(torches.count, 9, "only 3 wood -> 3 crafts of 3");
+        assert_eq!(app.mouse_item.kind, 8, "the partial craft rides the cursor");
+        assert_eq!(app.mouse_item.count, 9, "only 3 wood -> 3 crafts of 3");
     }
 
     /// W4-f23 doc-sweep: the RIGHT button crafts exactly like the left —
@@ -14798,12 +14826,8 @@ mod s1_h_7_tests {
         app.place_down = true;
         app.ui_right_press = true;
         assert!(app.handle_crafting_clicks());
-        let torches = app
-            .inventory
-            .iter()
-            .find(|s| s.kind == 8)
-            .expect("the right click crafted");
-        assert_eq!(torches.count, 3, "one craft = three torches, not the max");
+        assert_eq!(app.mouse_item.kind, 8, "the right click crafted");
+        assert_eq!(app.mouse_item.count, 3, "one craft = three torches, not the max");
     }
 
     /// W4-f23 doc-sweep: the HELD right button keeps the held-repeat alive
@@ -14845,8 +14869,15 @@ mod s1_h_7_tests {
         app.handle_crafting_clicks();
         assert!(app.prevent_craft_click, "an off-grid release keeps the lock");
         assert_eq!(app.current_recipe_being_crafted, 5);
-        // Both up over a recipe cell: the reset arm fires.
+        // Both up over an UNFOCUSED recipe cell: `HandleCraftSlot`'s select arm
+        // (`NewCraftingUI.cs:507-522`) never calls `HoverOverCraftingItemButton`,
+        // so the locks survive (c0574).
         app.mouse_pos = torch_mouse(&app);
+        app.handle_crafting_clicks();
+        assert!(app.prevent_craft_click, "an unfocused cell never resets the lock");
+        assert_eq!(app.current_recipe_being_crafted, 5);
+        // Both up over the FOCUSED available cell: the reset arm fires.
+        app.selected_recipe = Some(0);
         app.handle_crafting_clicks();
         assert!(!app.prevent_craft_click);
         assert_eq!(app.current_recipe_being_crafted, -1);
@@ -15153,14 +15184,13 @@ mod s1_h_7_tests {
         app.mine_down = true;
         app.ui_left_press = true;
         app.handle_crafting_clicks();
-        let pick = app
-            .inventory
-            .iter()
-            .find(|s| s.kind == 1)
-            .expect("the crafted pickaxe");
         assert_ne!(expected, 0, "the pinned roll is a prefix");
         assert_eq!(
-            pick.prefix, expected,
+            app.mouse_item.kind, 1,
+            "the crafted pickaxe rides the cursor"
+        );
+        assert_eq!(
+            app.mouse_item.prefix, expected,
             "the crafted item keeps the rolled prefix"
         );
     }
@@ -15309,10 +15339,7 @@ mod s1_h_7_tests {
         let before = app.audio.played_count();
         assert!(app.handle_crafting_clicks());
         assert_eq!(app.audio.played_count(), before + 1, "one Grab, not two");
-        assert!(
-            app.inventory.iter().any(|s| s.kind == 8),
-            "the torch crafted"
-        );
+        assert_eq!(app.mouse_item.kind, 8, "the torch crafted onto the cursor");
     }
 
     /// K2-13: `NewCraftingUI.OnActivate` (`:901-909`) clears the search bar and

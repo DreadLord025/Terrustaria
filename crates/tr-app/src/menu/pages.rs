@@ -695,7 +695,7 @@ impl Menu {
     // and emit display actions the App forwards to the in-game page's helpers,
     // so both screens drive one implementation.
     fn resolution_items(&self) -> Vec<Item> {
-        vec![
+        let mut rows = vec![
             // Row 0 (`Main.cs:51547-51563`): `Lang.menu[73] + ": " +
             // PendingResolutionWidth + "x" + PendingResolutionHeight`; the
             // click cycles the display modes (`Main.SetResolution` via the
@@ -710,16 +710,22 @@ impl Menu {
                 Act::Out(Action::CycleResolution),
             )
             .scaled(0.85),
-            // Row 1 (`Main.cs:51565-51573`): `Lang.menu[245]` while
-            // `PendingBorderlessState`, else `[246]`; the click toggles it
-            // and plays 12 (`:51570`). `IsBorderlessDisplayAvailable` is
-            // `Platform.IsWindows` (`:53707-53715`); the port's presentation
-            // targets Windows, so the row stays (the plan's documented note).
-            Item::new(
-                crate::lang::menu(if self.display.borderless { 245 } else { 246 }),
-                Act::Out(Action::ToggleBorderless),
-            )
-            .scaled(0.85),
+        ];
+        // Row 1 (`Main.cs:51565-51573`): `Lang.menu[245]` while
+        // `PendingBorderlessState`, else `[246]`; the click toggles it
+        // and plays 12 (`:51570`). C# emits the row only while
+        // `IsBorderlessDisplayAvailable()` holds (`Platform.IsWindows`,
+        // `:53707-53715`), advancing `num32` so the later rows shift too.
+        if crate::ui::ingame_options::borderless_available() {
+            rows.push(
+                Item::new(
+                    crate::lang::menu(if self.display.borderless { 245 } else { 246 }),
+                    Act::Out(Action::ToggleBorderless),
+                )
+                .scaled(0.85),
+            );
+        }
+        rows.push(
             // Row 2 (`Main.cs:51575-51580`): `Lang.menu[49]` while
             // fullscreen, else `[50]`; the click calls `ToggleFullScreen` ->
             // `SetDisplayMode`, which has NO `PlaySound`.
@@ -728,6 +734,8 @@ impl Menu {
                 Act::Out(Action::ToggleFullscreen),
             )
             .scaled(0.85),
+        );
+        rows.push(
             // Row 3 (`Main.cs:51581-51596`): `array4 = 100`, label
             // `Lang.menu[134]` "Apply"; applies the pending mode
             // (`Main.SetResolution` with `PendingBorderlessState`,
@@ -735,11 +743,14 @@ impl Menu {
             Item::new(crate::lang::menu(134), Act::Out(Action::ApplyDisplay))
                 .scaled(0.85)
                 .at(100.0),
+        );
+        rows.push(
             // Row 4 (`Main.cs:51598-51608`): `array4 = 100`; Back resets
             // the pending state to the live window and opens 1111 (`:51606`),
             // playing 11 (`:51607`).
             Item::new(crate::lang::menu(5), Act::Nav(Page::Video)).scaled(0.85).at(100.0),
-        ]
+        );
+        rows
     }
 
     // `menuMode == 2008` (`Main.cs:51466-51537`): `num2 = 210`, `num4 = 28`,

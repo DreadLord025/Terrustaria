@@ -183,7 +183,7 @@ pub fn tree_grow_fx(
     }
 }
 
-/// `WorldGen.TreeGrowFX_AshShake` (`WorldGen.cs:29639-29672`): the ash
+/// `WorldGen.TreeGrowFX_AshShake` (`WorldGen.cs:29941-29974`): the ash
 /// tree's dust shake + the `!hitTree` leaf gore (site 5). The dust
 /// draws ride [`DustPool`] on the caller's stream; the post-spawn
 /// writes land on the returned slot, the sentinel included.
@@ -199,17 +199,17 @@ pub fn tree_grow_fx_ash_shake(
     rng: &mut UnifiedRandom,
     world: &World,
 ) {
-    // `:29641`.
+    // `:29943`.
     let vector = Vec2::new(x as f32, y as f32) * 16.0 + Vec2::new(8.0, 8.0);
     let mut num = 0;
     while num > -height {
-        // `:29644-29651` — the upper-half type-31 shake. The C# `-height / 2`
+        // `:29944-29953` — the upper-half type-31 shake. The C# `-height / 2`
         // is int division (truncation toward zero); `&&` short-circuits the
         // Next(3) draw when the row gate fails.
         if num >= -height / 2 && rng.next_max(3) != 0 {
             let num2 = if hit_tree { 10 } else { 5 };
             for _ in 0..num2 {
-                // `:29649` — the position offset is an ARGUMENT draw (2),
+                // `:29951` — the position offset is an ARGUMENT draw (2),
                 // then the NewDustDirect internals (type 31: no tweak, 6).
                 let pos = vector
                     + Vec2::new(-16.0, (num * 16) as f32)
@@ -218,19 +218,19 @@ pub fn tree_grow_fx_ash_shake(
                     rng, dust_ctx, world, pos, 4, 4, 31, 0.0, -3.0, 100,
                     Color::default(), 1.0,
                 );
-                // `:29649` tail — the velocity overwrite (2 draws).
+                // `:29951` tail — the velocity overwrite (2 draws).
                 dust.slot_mut(idx).velocity =
                     next_vector2_circular(rng, 2.0, 2.0) + Vec2::new(0.0, -0.6);
             }
         }
-        // `:29652-29666` — the lower-70% type-6 shake. The row gate is
+        // `:29954-29968` — the lower-70% type-6 shake. The row gate is
         // FLOAT arithmetic (`(float)num >= (float)(-height) * 0.7f`).
         if num as f32 >= (-height) as f32 * 0.7 && rng.next_max(3) != 0 {
             let num3 = if hit_tree { 16 } else { 10 };
             for _ in 0..num3 {
-                // `:29657` — position offset (2), the scale argument
+                // `:29959` — position offset (2), the scale argument
                 // `1 + 0.7 * NextFloat` (1), then the internals (type 6
-                // hits the :214 tweak: 6 + 1).
+                // hits the :221-226 tweak: 6 + 1).
                 let pos = vector
                     + Vec2::new(-16.0, (num * 16) as f32)
                     + random_vector2(rng, -30.0, 30.0);
@@ -239,7 +239,7 @@ pub fn tree_grow_fx_ash_shake(
                     rng, dust_ctx, world, pos, 4, 4, 6, 0.0, -4.0, 0,
                     Color::default(), scale,
                 );
-                // `:29658-29664` — the velocity overwrite (2), the
+                // `:29960-29966` — the velocity overwrite (2), the
                 // Next(2) gate (1), the gravDir-less Y lift.
                 let d = dust.slot_mut(idx);
                 d.velocity = next_vector2_circular(rng, 2.0, 2.0) + Vec2::new(0.0, -0.6);
@@ -250,7 +250,7 @@ pub fn tree_grow_fx_ash_shake(
                 d.velocity += Vec2::new(0.0, if hit_tree { -1.0 } else { -2.0 });
             }
         }
-        // `:29667-29670` — the leaf gore (site 5), grown trees only.
+        // `:29969-29972` — the leaf gore (site 5), grown trees only.
         if !hit_tree {
             let pos = vector
                 + Vec2::new(-16.0, (num * 16 - 40) as f32)
@@ -263,11 +263,11 @@ pub fn tree_grow_fx_ash_shake(
     }
 }
 
-/// `WorldGen.Check3x3` `case 231` (`WorldGen.cs:53230-53257`): the
+/// `WorldGen.Check3x3` `case 231` (`WorldGen.cs:53770-53798`): the
 /// larva's three body gores (sites 6-8) + the nearest-player probe.
 /// `players` is the roster snapshot `(active, dead, x, y)` per slot
-/// (the `Main.player[0..255]` scan, `:53241-53252`); the return is the
-/// `NPC.SpawnOnPlayer(plr, 222)` claim (`:53253-53256`) — `Some(plr)` when
+/// (the `Main.player[0..255]` scan, `:53781-53792`); the return is the
+/// `NPC.SpawnOnPlayer(plr, 222)` claim (`:53793-53796`) — `Some(plr)` when
 /// the nearest live player is within 4800 Manhattan px and the game is not
 /// in the menu, with the C# fallback: a roster with no live player leaves
 /// `num14 = -1` (still `< 4800`) and `plr = 0`, so slot 0 is claimed. The
@@ -281,13 +281,13 @@ pub fn larva_gores(
     players: &[(bool, bool, f32, f32)],
     game_menu: bool,
 ) -> Option<usize> {
-    // `:53232-53236` — the three gores, NO arm-level draws.
+    // `:53772-53776` — the three gores, NO arm-level draws.
     let num10 = ((i + 1) * 16 + 8) as f32;
     let num11 = (j * 16) as f32;
     gore.new_gore(rng, world, Vec2::new(num10, num11), Vec2::ZERO, 300, 1.0);
     gore.new_gore(rng, world, Vec2::new(num10, num11 + 8.0), Vec2::ZERO, 301, 1.0);
     gore.new_gore(rng, world, Vec2::new(num10, num11 + 16.0), Vec2::ZERO, 302, 1.0);
-    // `:53237-53252` — the nearest live player (Manhattan distance).
+    // `:53777-53792` — the nearest live player (Manhattan distance).
     let num12 = (i * 16) as f32;
     let num13 = (j * 16) as f32;
     let mut num14 = -1.0f32;
@@ -303,10 +303,10 @@ pub fn larva_gores(
             }
         }
     }
-    // `:53253-53256` — the gate is `num14 < 4800f && !Main.gameMenu` only.
+    // `:53793-53796` — the gate is `num14 < 4800f && !Main.gameMenu` only.
     // With no live player `num14` stays its initial `-1f`, which still passes
     // the `< 4800f` test, and `plr` stays its initial `0`: vanilla spawns the
-    // Queen Bee on slot 0 anyway (`WorldGen.cs:53239-53255`).
+    // Queen Bee on slot 0 anyway (`WorldGen.cs:53779-53796`).
     if num14 < 4800.0 && !game_menu {
         Some(plr)
     } else {
@@ -333,7 +333,7 @@ mod tests {
         }
     }
 
-    /// `WorldGen.cs:29617-29636` — a height-3 tree spawns 3×3 trunk
+    /// `WorldGen.cs:29919-29939` — a height-3 tree spawns 3×3 trunk
     /// gores + 20 leaf gores; the stream mirrors 5 draws per trunk
     /// gore and 7 per leaf gore, in the cited order.
     #[test]
@@ -375,7 +375,7 @@ mod tests {
         assert!(gore.slots()[..29].iter().all(|g| g.gore_type == 12));
     }
 
-    /// `WorldGen.cs:29627-29633` — the axe-hit tree drops only 5 leaf
+    /// `WorldGen.cs:29926-29935` — the axe-hit tree drops only 5 leaf
     /// gores on the top row (9 trunk + 5 = 14).
     #[test]
     fn w4_g17_the_hit_tree_leaf_burst_is_five() {
@@ -388,7 +388,7 @@ mod tests {
         assert_eq!(active, 14);
     }
 
-    /// `WorldGen.cs:29608-29616` — a painted trunk cell stamps the
+    /// `WorldGen.cs:29910-29918` — a painted trunk cell stamps the
     /// paint column onto every gore's frame.
     #[test]
     fn w4_g17_the_trunk_paint_stamps_the_gore_frame_column() {
@@ -404,7 +404,7 @@ mod tests {
         assert!(gore.slots()[..4].iter().all(|g| g.frame.current_column == 7));
     }
 
-    /// `WorldGen.cs:29603-29607` — treeGore 1278 delegates to the ash
+    /// `WorldGen.cs:29905-29909` — treeGore 1278 delegates to the ash
     /// shake: no trunk gores, the per-row !hitTree gore types 61-63.
     #[test]
     fn w4_g17_the_ash_tree_delegates_to_the_shake() {
@@ -423,7 +423,7 @@ mod tests {
         assert!(gores.iter().all(|g| g.gore_type != 1278));
     }
 
-    /// `WorldGen.cs:29644-29670` — the ash shake's per-row draw order:
+    /// `WorldGen.cs:29944-29972` — the ash shake's per-row draw order:
     /// the Next(3) gates, the argument RandomVector2 draws BEFORE the
     /// dust internals, the type-6 tweak's extra Next(-10,6), the
     /// Next(2) gate, then the gore's position/type/kicks.
@@ -446,7 +446,7 @@ mod tests {
         }
     }
 
-    /// `WorldGen.cs:53232-53236` — the larva gores: types 300/301/302
+    /// `WorldGen.cs:53772-53776` — the larva gores: types 300/301/302
     /// at ((i+1)*16+8, j*16 + 0/8/16), kicks only (2 draws each).
     #[test]
     fn w4_g17_the_larva_spawns_the_three_body_gores() {
@@ -454,7 +454,7 @@ mod tests {
         let mut gore = GorePool::new();
         let mut rng = UnifiedRandom::new(5);
         let out = larva_gores(20, 30, &mut gore, &mut rng, &w, &[], false);
-        // `WorldGen.cs:53239-53253`: no live player leaves `num14 = -1f`,
+        // `WorldGen.cs:53779-53793`: no live player leaves `num14 = -1f`,
         // which still passes `num14 < 4800f`, and `plr` keeps its initial 0 —
         // vanilla claims slot 0 anyway.
         assert_eq!(out, Some(0), "no live player → num14 = -1 and plr = 0");
@@ -471,7 +471,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "kicks only");
     }
 
-    /// `WorldGen.cs:53241-53256` — the nearest LIVE player wins; dead
+    /// `WorldGen.cs:53781-53796` — the nearest LIVE player wins; dead
     /// and inactive slots are skipped; ≥4800 px or the menu refuses.
     #[test]
     fn w4_g17_the_larva_probes_the_nearest_live_player() {

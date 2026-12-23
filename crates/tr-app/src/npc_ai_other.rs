@@ -1,8 +1,8 @@
 //! I1-2 — the `NPC.UpdateNPC` post-AI block that the port never had:
 //!
-//! * `GetHurtByOtherNPCs` / `BeHurtByOtherNPC` (`NPC.cs:92416-92478`) —
+//! * `GetHurtByOtherNPCs` / `BeHurtByOtherNPC` (`NPC.cs:93695-93760`) —
 //!   hostile NPCs damage each other, including the Dryad's ward reflect
-//!   (`:92465-92472`) and the bee retaliation (`:92473-92477`).
+//!   (`:93744-93751`) and the bee retaliation (`:93752-93759`).
 //! * `CheckLifeRegen` (`NPC.cs:93762-93788`) — friendly/town NPCs slowly
 //!   heal (1 point per 180 accumulated, +10 with the Dryad's ward, +5
 //!   for the Guide 22, +9 for the 209).
@@ -16,9 +16,9 @@
 //! (`:91716-91728`). a04-s033-8: the port runs the block at each NPC's own
 //! slot turn from the fixed-step slot loop
 //! ([`hostile_regen_drown_slot`], `world_sim/npcs.rs`), so the block's
-//! `UpdateNPCs` draws land before the next slot's `AI()`. Residual: the
-//! port's slot tail runs after the item's `UpdateCollision`, the C# block
-//! before it (same slot, one position delta).
+//! `UpdateNPCs` draws land before the next slot's `AI()`. The slot call
+//! sits after the gravity step and BEFORE `UpdateCollision`
+//! (`NPC.cs:91704-91715`, `:91716-91728`, `:91729-91732`), matching C#.
 
 use glam::Vec2;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
@@ -26,13 +26,13 @@ use tr_core::{UnifiedRandom, World};
 
 use crate::npc::{Npc, NpcKind};
 
-/// `NPCID.Sets.CritterThatCanTurnOnPlayers` (`NPCID.cs:10436`).
+/// `NPCID.Sets.CritterThatCanTurnOnPlayers` (`NPCID.cs:4781`).
 fn critter_can_turn_on_players(cs: i32) -> bool {
     matches!(cs, 645 | 639 | 644 | 642 | 643 | 641 | 640 | 299 | 539 | 538)
 }
 
 /// `NPCID.Sets.TakesDamageFromHostilesWithoutBeingFriendly`
-/// (`NPCID.cs:10437`).
+/// (`NPCID.cs:4783`).
 fn takes_damage_from_hostiles(cs: i32) -> bool {
     matches!(
         cs,
@@ -134,14 +134,14 @@ fn takes_damage_from_hostiles(cs: i32) -> bool {
     )
 }
 
-/// `NPCID.Sets.HurtingBees` (`NPCID.cs:10439`). `pub(crate)` so the sim can
+/// `NPCID.Sets.HurtingBees` (`NPCID.cs:4787`). `pub(crate)` so the sim can
 /// take the tick-start `npcsFoundForCheckActive[210]/[211]` snapshot
 /// (`NPC.cs:7255-7273`, a04-s033-8).
 pub(crate) fn hurting_bees(cs: i32) -> bool {
     cs == 210 || cs == 211
 }
 
-/// `NPCID.Sets.CanBeHurtByBees` (`NPCID.cs:10440`): the set is
+/// `NPCID.Sets.CanBeHurtByBees` (`NPCID.cs:4789`): the set is
 /// `CreateBoolSet(true, 210, 211, 222)` — true everywhere EXCEPT the bees
 /// and the 222.
 fn can_be_hurt_by_bees(cs: i32) -> bool {
@@ -149,10 +149,10 @@ fn can_be_hurt_by_bees(cs: i32) -> bool {
 }
 
 fn skeleton(cs: i32) -> bool {
-    // `NPCID.Sets.Skeletons` (`NPCID.cs:10478`) verbatim:
+    // `NPCID.Sets.Skeletons` (`NPCID.cs:4865`) verbatim:
     // 77, 449-452, 481, 201-203, 21, 324, 110, 323, 293, 291, 322, 292,
     // 197, 167, 44, 635. (The 453 Skeleton Merchant exemption at
-    // `NPC.cs:92440` reads this set.)
+    // `NPC.cs:93719` reads this set.)
     matches!(
         cs,
         77 | 449
@@ -178,10 +178,10 @@ fn skeleton(cs: i32) -> bool {
     )
 }
 
-/// `NPC.townNPC` (`NPC.cs:90479`) — [`NpcKind::is_town_npc_flag`], the port's
+/// `NPC.townNPC` (`NPC.cs:6551`) — [`NpcKind::is_town_npc_flag`], the port's
 /// `is_town_npc_like` minus the Skeleton Merchant 453, whose
-/// `isLikeATownNPC` row (`NPC.cs:6860`) does NOT set `townNPC`
-/// (`:14399-14412`). Only 453 can drown wrongly.
+/// `isLikeATownNPC` row (`NPC.cs:6887`) does NOT set `townNPC`
+/// (`:14439-14453`). Only 453 can drown wrongly.
 fn is_town_npc_flag(kind: NpcKind) -> bool {
     kind.is_town_npc_flag()
 }
@@ -237,28 +237,35 @@ pub(crate) fn melee_rect(
     } else if cs == 400 {
         return None;
     } else if cs == 460 {
-        let (cx, _) = npc.center();
-        let mut r = (cx, npc.y + h - 20.0, 30.0, 14.0);
+        let cx = npc.center().0 as i32 as f32;
+        let mut r = (cx, npc.y as i32 as f32 + h - 20.0, 30.0, 14.0);
         if npc.facing < 0 {
             r.0 -= r.2;
         }
-        // `:94996` — the full hitbox stays the fallback when the victim
+        // `:96611` — the full hitbox stays the fallback when the victim
         // does not touch the strip.
         if intersects(victim_hitbox, r) {
             rect = r;
             damage_multiplier *= 1.35;
         }
     } else if cs == 417 && npc.ai[0] == 6.0 && npc.ai[3] > 0.0 && npc.ai[3] < 4.0 {
+        // `Utils.CenteredRectangle(nPC.Center, new Vector2(100f))` (`:96619`,
+        // `Utils.cs:961-964`): the `(int)` wraps the whole `Center - 50`.
         let (cx, cy) = npc.center();
-        let r = (cx - 50.0, cy - 50.0, 100.0, 100.0);
+        let r = (
+            (cx - 50.0) as i32 as f32,
+            (cy - 50.0) as i32 as f32,
+            100.0,
+            100.0,
+        );
         if intersects(victim_hitbox, r) {
             rect = r;
             damage_multiplier *= 1.35;
         }
     } else if cs == 466 {
-        // `:95011-95025` — the 30x8 body strip, 32 px above the bottom.
-        let (cx, _) = npc.center();
-        let mut r = (cx, npc.y + h - 32.0, 30.0, 8.0);
+        // `:96626-96640` — the 30x8 body strip, 32 px above the bottom.
+        let cx = npc.center().0 as i32 as f32;
+        let mut r = (cx, npc.y as i32 as f32 + h - 32.0, 30.0, 8.0);
         if npc.facing < 0 {
             r.0 -= r.2;
         }
@@ -267,7 +274,7 @@ pub(crate) fn melee_rect(
             damage_multiplier *= 1.75;
         }
     } else if cs == 576 || cs == 577 {
-        // `:95026-95078` — the OOA flyers' per-frame body rect.
+        // `:96641-96694` — the OOA flyers' per-frame body rect.
         let (cx, cy) = npc.center();
         let (mut rw, mut rh, mut off_x, mut off_y) = (30.0f32, 8.0f32, 0.0f32, 0.0f32);
         let flag = match npc.frame as i32 {
@@ -304,8 +311,8 @@ pub(crate) fn melee_rect(
         };
         if flag {
             let mut r = (
-                cx - off_x * npc.facing as f32,
-                cy - rh + off_y,
+                cx as i32 as f32 - off_x * npc.facing as f32,
+                cy as i32 as f32 - rh + off_y,
                 rw,
                 rh,
             );
@@ -321,9 +328,9 @@ pub(crate) fn melee_rect(
         && npc.ai[0] > 0.0
         && npc.ai[0] < 24.0
     {
-        // `:95080-95094` — the OOA goblins' 34x14 body strip.
-        let (cx, _) = npc.center();
-        let mut r = (cx, npc.y + h - 20.0, 34.0, 14.0);
+        // `:96695-96709` — the OOA goblins' 34x14 body strip.
+        let cx = npc.center().0 as i32 as f32;
+        let mut r = (cx, npc.y as i32 as f32 + h - 20.0, 34.0, 14.0);
         if npc.facing < 0 {
             r.0 -= r.2;
         }
@@ -341,7 +348,12 @@ pub(crate) fn melee_rect(
             let (cx, cy) = npc.center();
             // `num5 = -42`, `num6 = 80`: X = Center.X + 42*direction
             // (minus the 64 width facing left), Y = Center.Y - 100.
-            let mut r = (cx + 42.0 * npc.facing as f32, cy - 100.0, 64.0, 180.0);
+            let mut r = (
+                cx as i32 as f32 + 42.0 * npc.facing as f32,
+                cy as i32 as f32 - 100.0,
+                64.0,
+                180.0,
+            );
             if npc.facing < 0 {
                 r.0 -= r.2;
             }
@@ -719,7 +731,7 @@ mod tests {
         crate::npc::permissive_dust_ctx(w)
     }
 
-    /// The Dryad's ward (`:92485-92488`) adds 10: 11 per tick.
+    /// The Dryad's ward (`:93767-93770`) adds 10: 11 per tick.
     #[test]
     fn i1_2_check_life_regen_dryad_ward_adds_ten() {
         let mut n = npc(NpcKind::Zombie);
@@ -779,9 +791,9 @@ mod tests {
         assert_eq!(npcs[0].breath_counter, 0);
     }
 
-    /// `NPC.GetHurtByOtherNPCs`/`BeHurtByOtherNPC` (`NPC.cs:92416-92478`):
+    /// `NPC.GetHurtByOtherNPCs`/`BeHurtByOtherNPC` (`NPC.cs:93695-93760`):
     /// an adjacent hostile hits the friendly victim (the `friendly` gate
-    /// at `:90477`), arms `immune[255] = 30`, and the next tick is gated.
+    /// at `:93715`), arms `immune[255] = 30`, and the next tick is gated.
     #[test]
     fn i1_2_hostile_npc_hurts_a_friendly_victim_once() {
         let w = World::new("t".into(), 200, 120);
@@ -807,7 +819,7 @@ mod tests {
 
     /// The bee lane (`NPC.cs:91725-91728`): with a live bee, a non-bee
     /// victim is stung and the bee takes the victim's contact damage back
-    /// (`:92473-92477`).
+    /// (`:93752-93759`).
     #[test]
     fn i1_2_bees_sting_and_take_retaliation() {
         let w = World::new("t".into(), 200, 120);

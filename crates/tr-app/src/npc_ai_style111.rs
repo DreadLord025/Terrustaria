@@ -472,7 +472,7 @@ pub fn style111_step(npc: &mut Npc, npc_type: i32, env: &mut Style111Env<'_>) ->
     let target = target_center(npc, env); // GetTargetData().Center
     let mut materialize = false; // flag3
     if npc_type == 578 {
-        // `:66211-66223` — the 578 tuning.
+        // `:67068-67083` — the 578 tuning.
         speed = 4.0;
         blend_far = 20.0;
         blend_near = 20.0;
@@ -486,7 +486,7 @@ pub fn style111_step(npc: &mut Npc, npc_type: i32, env: &mut Style111Env<'_>) ->
         charge_ticks = 5;
         rest_ticks = 30;
         muzzle += Vec2::new(-npc.sprite_dir as f32 * 20.0, 10.0);
-        // `:66224-66256` — the two dust gates under the netOffset shift.
+        // `:67084-67117` — the two dust gates under the netOffset shift.
         npc.x += npc.net_offset.x;
         npc.y += npc.net_offset.y;
         if env.rng.next_max(15) == 0 {
@@ -564,7 +564,7 @@ pub fn style111_step(npc: &mut Npc, npc_type: i32, env: &mut Style111Env<'_>) ->
         npc.y -= npc.net_offset.y;
     }
     if materialize {
-        // `:66260-66267` — the alpha latch + the tracked cue.
+        // `:67118-67127` — the alpha latch + the tracked cue.
         if npc.local_ai[1] == 0.0 {
             npc.alpha = 255;
         }
@@ -575,7 +575,7 @@ pub fn style111_step(npc: &mut Npc, npc_type: i32, env: &mut Style111Env<'_>) ->
                 npc.y + h / 2.0,
             ));
         }
-        // `:66268-66294` — the 60-tick ramp + the dust iterations.
+        // `:67128-67156` — the 60-tick ramp + the dust iterations.
         if npc.local_ai[1] < 60.0 {
             npc.local_ai[1] += 1.0;
             npc.alpha = npc.alpha.saturating_sub(5);
@@ -612,7 +612,7 @@ pub fn style111_step(npc: &mut Npc, npc_type: i32, env: &mut Style111Env<'_>) ->
         }
     }
     if separation {
-        // `:66298-66319` — the same-type Manhattan push.
+        // `:67157-67181` — the same-type Manhattan push.
         for n in env.neighbors {
             if !n.is_self
                 && n.active
@@ -632,7 +632,7 @@ pub fn style111_step(npc: &mut Npc, npc_type: i32, env: &mut Style111Env<'_>) ->
             }
         }
     }
-    // `:66321-66326` — the tilt, the facing, the aim, the sight.
+    // `:67182-67187` — the tilt, the facing, the aim, the sight.
     npc.rotation = npc.vx.abs() * npc.facing as f32 * 0.1;
     npc.sprite_dir = npc.facing;
     let aim_raw = target - muzzle; // vector4
@@ -648,28 +648,28 @@ pub fn style111_step(npc: &mut Npc, npc_type: i32, env: &mut Style111Env<'_>) ->
         1.0,
         1.0,
     ); // flag4
-       // `:66327-66330` — the rest count-up.
+       // `:67188-67191` — the rest count-up.
     if npc.local_ai[0] < 0.0 {
         npc.local_ai[0] += 1.0;
     }
     if !flag {
-        // `:66331-66335` — DEAD: flag is never cleared (module docs).
+        // `:67192-67196` — DEAD: flag is never cleared (module docs).
         let v = Vec2::new(npc.vx, npc.vy);
         let blended = (v * (blend_far - 1.0) + aim) / blend_far;
         npc.vx = blended.x;
         npc.vy = blended.y;
         // EncourageDespawn(10) — the despawn seam, unreachable.
     } else if distance(muzzle, target) > approach_range || !sighted {
-        // `:66336-66339` — the far approach blend.
+        // `:67197-67200` — the far approach blend.
         let v = Vec2::new(npc.vx, npc.vy);
         let blended = (v * (blend_near - 1.0) + aim) / blend_near;
         npc.vx = blended.x;
         npc.vy = blended.y;
     } else if aim_raw.y < hover_band {
-        // `:66340-66343` — the hover lift.
+        // `:67201-67204` — the hover lift.
         npc.vy -= 0.03;
     } else if npc.local_ai[0] >= 0.0 {
-        // `:66344-66362` — the charge.
+        // `:67205-67224` — the charge.
         npc.vx *= hover_damp;
         npc.vy *= hover_damp;
         let len = ((npc.vx * npc.vx + npc.vy * npc.vy) as f64).sqrt() as f32;
@@ -699,9 +699,9 @@ pub fn style111_step(npc: &mut Npc, npc_type: i32, env: &mut Style111Env<'_>) ->
         }
     }
     if !flag {
-        return out; // `:66364-66367` — dead, verbatim.
+        return out; // `:67225-67228` — dead, verbatim.
     }
-    // `:66368-66392` — the lift tail.
+    // `:67229-67253` — the lift tail.
     let mut lift = target.y < npc.y + h / 2.0; // flag5
     if !lift {
         let px = (npc.x + w / 2.0) as i32 >> 4;

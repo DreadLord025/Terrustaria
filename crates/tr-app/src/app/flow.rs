@@ -7223,6 +7223,7 @@ pub(crate) mod front_flow_tests {
             counts_as_host: false,
             destroyer_hb: std::cell::Cell::new(Vec2::ZERO),
             capture_scaled_buffer: None,
+            capture_family: None,
             // The `Main.cs:2383-2387` load reset (strength 0, x/y -1).
             ambient_waterfall: (0.0, -1.0, -1.0),
             ambient_lavafall: (0.0, -1.0, -1.0),
@@ -7522,8 +7523,7 @@ pub(crate) mod front_flow_tests {
             anim_clock_anchor: None,
             mouse_item: EMPTY_SLOT,
             delay_use_item: false,
-            quick_mana_prev: false,
-            quick_buff_prev: false,
+            quick_mana_prev: true,
             mouse_npc_index: -1,
             mouse_npc_type: -1,
             ui_left_press: false,
@@ -7533,6 +7533,7 @@ pub(crate) mod front_flow_tests {
             ui_right_release: false,
             control_throw: false,
             drop_right_edge: false,
+            raw_right_press: false,
             no_throw: 0,
             block_interaction_with_projectiles: 3,
             last_mouse_interface: false,
@@ -7639,8 +7640,8 @@ pub(crate) mod front_flow_tests {
             physical_keys: HashSet::new(),
             keybinds: crate::input_map::default_binds(),
             map_binds: crate::input_map::default_map_binds(),
-            mount_prev: false,
-            quick_heal_prev: false,
+            mount_prev: true,
+            quick_heal_prev: true,
             // S1-B-3 (the `App::new` comment carries the citations): an
             // unpaused, focused boot with the counter at the C# reset value.
             game_paused: false,
@@ -8807,9 +8808,20 @@ pub(crate) mod front_flow_tests {
         app.anim_time = 0.0;
         app.mouse_pos = Vec2::new(400.0, 300.0);
         let (sw, sh) = app.screen_size();
-        // The path point at t=0: centre + (cos0*30, sin0*15 + 20).
-        let target = ui::world_load::squiggle_point(0.0, [sw, sh]);
-        assert_eq!(target, [sw / 2.0 + 30.0, sh / 2.0 + 20.0]);
+        // The link point at t=0 from the C# formula (`UIWorldLoad.cs:122-127`:
+        // `(cos(2πt)·30, sin(4πt)·15) + (0, 20)` on the screen centre), written
+        // out by hand so a wrong frequency or amplitude cannot pass — the old
+        // check compared `squiggle_point` against itself (c1319).
+        let target = [sw / 2.0 + 30.0, sh / 2.0 + 20.0];
+        assert_eq!(ui::world_load::squiggle_point(0.0, [sw, sh]), target);
+        // t=0.125: cos(π/4)·30 = 21.2132…, sin(π/2)·15 + 20 = 35.
+        let p = ui::world_load::squiggle_point(0.125, [sw, sh]);
+        assert!((p[0] - (sw / 2.0 + 21.213_203)).abs() < 1e-3, "t=0.125 x: {p:?}");
+        assert!((p[1] - (sh / 2.0 + 35.0)).abs() < 1e-3, "t=0.125 y: {p:?}");
+        // t=0.5: cos(π)·30 = -30, sin(2π)·15 + 20 = 20.
+        let p = ui::world_load::squiggle_point(0.5, [sw, sh]);
+        assert!((p[0] - (sw / 2.0 - 30.0)).abs() < 1e-3, "t=0.5 x: {p:?}");
+        assert!((p[1] - (sh / 2.0 + 20.0)).abs() < 1e-3, "t=0.5 y: {p:?}");
         // Arrow keys and the default `W/S/A/D` rows are the movement keys;
         // an unrelated key is not (`KeyConfiguration.cs:41-44`).
         assert!(world_load_movement_key(&app, KeyCode::ArrowUp));
@@ -8834,7 +8846,9 @@ pub(crate) mod front_flow_tests {
         let Some(FrontScreen::WorldLoad(state)) = app.front.as_ref() else {
             panic!("the loading screen is live");
         };
-        let first = ui::world_load::chase_cursor([400.0, 300.0], target);
+        // 0.3 lerp from the mouse seed [400, 300] to [670, 380]:
+        // (481.0, 324.0), truncated by the `(int)` store (`PlayerInput.cs:915-916`).
+        let first = [481.0, 324.0];
         assert_eq!(state.cursor, first);
         world_load_tick_cursor(&mut app);
         let Some(FrontScreen::WorldLoad(state)) = app.front.as_ref() else {
@@ -8842,24 +8856,23 @@ pub(crate) mod front_flow_tests {
         };
         assert_eq!(
             state.cursor,
-            ui::world_load::chase_cursor(first, target),
+            [537.0, 340.0],
             "frame 2 chased without a new key event"
         );
         assert_ne!(state.cursor, first);
         // The link point keeps moving with GlobalTimeWrappedHourly, so the
-        // next frame chases the new point, not the stale one.
+        // next frame chases the new point ([610, 380] at t=0.5), not the
+        // stale one: 537 + (610-537)*0.3 = 558.9 and 340 + (380-340)*0.3 =
+        // 352, truncated by the `(int)` store.
         app.anim_time = 0.5;
-        let next_target = ui::world_load::squiggle_point(0.5, [sw, sh]);
         world_load_tick_cursor(&mut app);
         let Some(FrontScreen::WorldLoad(state)) = app.front.as_ref() else {
             panic!("the loading screen is live");
         };
         assert_eq!(
             state.cursor,
-            ui::world_load::chase_cursor(
-                ui::world_load::chase_cursor(first, target),
-                next_target
-            )
+            [558.0, 352.0],
+            "frame 3 chases the moved link point"
         );
     }
 
@@ -9035,12 +9048,12 @@ pub(crate) mod front_flow_tests {
         assert_eq!(session.request.label, ui::keyboard::enter_character_name());
         assert!(
             session.state.text.is_empty(),
-            "the fresh name is empty (`Player.cs:826`)"
+            "the fresh name is empty (`Player.cs:812`)"
         );
         assert_eq!(
             session.state.key_state,
             ui::keyboard::KeyState::Shift,
-            "the empty text seeds Shift (`UIVirtualKeyboard.cs:430-433`)"
+            "the empty text seeds Shift (`UIVirtualKeyboard.cs:458-461`)"
         );
         assert_eq!(session.back, Some(FrontScreen::CharSelect));
     }
@@ -9369,7 +9382,7 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn create_with_an_empty_name_opens_the_naming_keyboard() {
-        // `Click_NamingAndCreating`'s empty branch (`:1668-1677`): the
+        // `Click_NamingAndCreating`'s empty branch (`:1689-1703`): the
         // keyboard opens WITHOUT `allowEmpty` (the ctor default `false`), and
         // the submit tail finishes the creation (`OnFinishedNamingAnd-
         // Creating`, `:1696-1702`). The tail writes a real `.plr`
@@ -9407,7 +9420,7 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn create_with_a_name_writes_a_real_players_entry() {
-        // BUG-06: `FinishCreatingCharacter` (`:1704-1711`) runs
+        // BUG-06: `FinishCreatingCharacter` (`:1725-1732`) runs
         // `PlayerFileData.CreateAndSave` (`PlayerFileData.cs:50-63`), then
         // `Main.LoadPlayers` re-lists ONLY `*.plr` files (`Main.cs:4001-4032`).
         // The old ghost session entry masked a failed/absent write; the list is
@@ -9683,11 +9696,12 @@ pub(crate) mod front_flow_tests {
         // stream. The replay mirrors the roll THEN the tail (the sound's
         // case-2 pitch roll / the top-tier particle draws).
         let mut app = reforge_app();
-        // The pristine baselines come from the fixture's OWN registry: every
-        // `SwapRandom` key is seeded `_sessionRngSeed ^ key.GetHashCode()`
-        // (`Main.cs:3424`), not with the world seed — a `new(0)` stream is not
+        // The pristine baselines come from the fixture's OWN registry: in C#
+        // every `SwapRandom` key is seeded `_sessionRngSeed ^ key.GetHashCode()`
+        // (`Main.cs:3424`); the port seeds them from the world seed (recorded
+        // deviation a13-rng-01-1, `app/rng.rs`), so a `new(0)` stream is not
         // the untouched state. The bare-`Main.rand` reforge stand-in is the
-        // registry's `global` (the port's world-seeded deviation, `app/rng.rs`).
+        // registry's `global`.
         let mut expect = app.rngs.global().clone();
         let npcs_before = app.rngs.stream(crate::app::RngKey::UpdateNpcs).clone();
         let spawn_before = app.rngs.stream(crate::app::RngKey::SpawnNpc).clone();

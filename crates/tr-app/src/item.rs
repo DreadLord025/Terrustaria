@@ -1124,21 +1124,21 @@ pub(crate) const ITEM_GRAB_SPEED_MAX: f32 = 4.0;
 /// tile-break drops spawn `ReserveForLocalPlayer`, which in netMode 0 sets
 /// NO delay (`WorldItem.cs:295-305`).
 pub(crate) const DEFAULT_GRAB_DELAY: i32 = 100;
-/// `Player.PickupItem`'s heart family (`Player.cs:35059`): the Heart 58, the
+/// `Player.PickupItem`'s heart family (`Player.cs:35392`): the Heart 58, the
 /// Candy Apple 1734 (Halloween) and the Candy Cane 1867 (Christmas) — the
-/// `Item.NewItem` seasonal remap's products (`Item.cs:49668-49714`).
+/// `Item.NewItem` seasonal remap's products (`Item.cs:41860-41906`).
 pub const HEART_KINDS: [u16; 3] = [58, 1734, 1867];
-/// `Player.PickupItem`'s star family (`Player.cs:35065`): the Mana Star 184,
+/// `Player.PickupItem`'s star family (`Player.cs:35398`): the Mana Star 184,
 /// the Soul Cake 1735 and the Sugar Plum 1868.
 pub const STAR_KINDS: [u16; 3] = [184, 1735, 1868];
-/// `ItemID.Sets.IsAPickup`'s heart/star subset (`ItemID.cs:493` — the full
+/// `ItemID.Sets.IsAPickup`'s heart/star subset (`ID/ItemID.cs:252` — the full
 /// set also holds the nebula trio 3453-3455 and the Mana Cloak star 4143,
 /// whose consume arms landed with W4-f49 lane 12 / W4-d79): `Player.ItemSpace`
 /// returns `CanTakeItem: true` unconditionally for them
-/// (`Player.cs:39155-39158`) — an inventory-full player still grabs them,
+/// (`Player.cs:39544-39547`) — an inventory-full player still grabs them,
 /// and a FULL-life/full-mana player consumes them too (the heal/restore
 /// caps; only the star's PULL is gated at full mana,
-/// `Player.cs:34947` — the 4143 is NOT in that gate's flag2 list).
+/// `Player.cs:35274-35280` — the 4143 is NOT in that gate's flag2 list).
 #[allow(dead_code)] // the skip-gate caller landed out with W4-f49 lane 12
 pub fn is_heart_or_star(kind: u16) -> bool {
     HEART_KINDS.contains(&kind) || STAR_KINDS.contains(&kind)
@@ -1224,7 +1224,7 @@ pub(crate) fn do_coins_fav(
 }
 
 /// The carry slots in C# `Player.inventory` index order — grid 0..50, coin
-/// rows 50..54, ammo rows 54..58 (the port's split storage; `Player.cs:1576`'s
+/// rows 50..54, ammo rows 54..58 (the port's split storage; `Player.cs:1560`'s
 /// single 59-slot array, the trash 58 excluded). [`do_coins`] walks this
 /// view; the ammo tail is optional (the bank transfers hold no ammo rows —
 /// `DoCoins`' merge scan never reads past 54 anyway).
@@ -1242,10 +1242,10 @@ pub(crate) fn carry_slots_mut<'a>(
 
 // S1-P-i50 retry note: the former `do_coins_sweep` (a post-fill conversion
 // sweep) is REMOVED — its "conversions commute with the fills" claim was
-// false. `Player.DoCoins` runs IMMEDIATELY per fill (`Player.cs:39503`/
-// `:39519`/`:39569`): a conversion can merge-and-air a coin row that the
-// later empty pass (`:39387-39394`, descending) then refills, so a deferred
-// sweep changes slot placement. Every fill site now calls [`do_coins`] on
+// false. `Player.DoCoins` runs IMMEDIATELY per fill (`Player.cs:39893`/
+// `:39909`/`:39959`): a conversion can merge-and-air a coin row that the
+// later empty pass (`:39774-39783`, descending) then refills, so a deferred
+// sweep changes slot placement. Every fill site now calls [`do_coins_fav`] on
 // the slot it just filled, over the [`carry_slots_mut`] view.
 
 /// `WorldItem.UpdateItem`'s air constants (`WorldItem.cs:363-364`):
@@ -1295,13 +1295,13 @@ pub fn item_no_gravity(kind: u16) -> bool {
 }
 
 /// The accessory flags `GetItemGrabRange`/`GrabItems` read
-/// (`Player.cs:35133-35151`/`:34943-34963`). The Gold Ring's `gold_ring`
+/// (`Player.cs:35470-35498`/`:35270-35303`). The Gold Ring's `gold_ring`
 /// flag is live (S1-P-i50); the Mana Magnet family landed in S1-P-i52
 /// (`player.rs` 2219/2220/2221/4000); the Treasure Magnet 5010 / Hand Of
 /// Creation 5126 grants landed in W4-g15 lane 5 (`player.rs`
 /// `treasure_magnet`); the Heartreach buff 105 arms `life_magnet`
 /// (`player.rs:6518`).
-/// (`Player.cs:35133-35151`/`:34943-34963`). ALL grants are live: the
+/// (`Player.cs:35470-35498`/`:35270-35303`). ALL grants are live: the
 /// `manaMagnet` family (2219/2220/2221/4000, S1-P-i52) + the Heartreach
 /// buff-105 `lifeMagnet` arm (i52) + the Treasure Magnet 5010 / Hand Of
 /// Creation 5126 (W4-f49) + the Gold Ring (S1-P-i50); the `world_sim/
@@ -1314,14 +1314,14 @@ pub(crate) struct GrabFlags {
     pub life_magnet: bool,
     pub treasure_magnet: bool,
     /// `difficulty == 3 && FarPlacementRangePower.IsEnabledForPlayer`
-    /// (`Player.cs:35161-35164`) — the port's Journey power flag.
+    /// (`Player.cs:35498-35501`) — the port's Journey power flag.
     pub journey_far_range: bool,
 }
 
-/// `Player.GetItemGrabRange(Item)` (`Player.cs:35130-35166`): the base 42
+/// `Player.GetItemGrabRange(Item)` (`Player.cs:35467-35503`): the base 42
 /// plus the per-accessory/per-kind margins. The 4143 mana-restore pickup
-/// gets the mana margin unconditionally (`:35141-35144`); the void lens
-/// 3822 +50 (`:35153-35156`); the nebula pickups +100 (`:35157-35160`).
+/// gets the mana margin unconditionally (`:35478-35481`); the void lens
+/// 3822 +50 (`:35490-35493`); the nebula pickups +100 (`:35494-35497`).
 pub(crate) fn get_item_grab_range(kind: u16, flags: GrabFlags) -> i32 {
     let mut num = DEFAULT_ITEM_GRAB_RANGE;
     if flags.gold_ring && registry::is_coin(kind) {
@@ -1353,7 +1353,7 @@ pub(crate) fn get_item_grab_range(kind: u16, flags: GrabFlags) -> i32 {
 
 /// `Rectangle.Intersects` (XNA): strict edge overlap on both axes — the
 /// touching edges do NOT intersect. The C# casts the float positions to
-/// int first (`Player.cs:34926`'s `(int)base.position.X`).
+/// int first (`Player.cs:35258`'s `(int)base.position.X`).
 pub(crate) fn rects_intersect(
     ax: f32,
     ay: f32,
@@ -1369,7 +1369,7 @@ pub(crate) fn rects_intersect(
     bx < ax + aw && ax < bx + bw && by < ay + ah && ay < by + bh
 }
 
-/// `GrabItems`' expanded grab rectangle (`Player.cs:34926`):
+/// `GrabItems`' expanded grab rectangle (`Player.cs:35258`):
 /// `new Rectangle((int)position.X - itemGrabRange, (int)position.Y -
 /// itemGrabRange, width + itemGrabRange * 2, height + itemGrabRange * 2)`
 /// against the drop's 16x16 hitbox. The C# truncates `position` to int
@@ -1396,12 +1396,12 @@ pub(crate) fn grab_rect_intersects(
     )
 }
 
-/// `Player.PullItem_Common` (`Player.cs:34983-35029`): the axis-wise
+/// `Player.PullItem_Common` (`Player.cs:35315-35361`): the axis-wise
 /// acceleration toward the player — `±itemGrabSpeed` per tick while under
 /// the `±itemGrabSpeedMax + playerVx` cap (X only; the Y cap carries no
-/// player term, `:35009`/`:35020`), plus the extra `itemGrabSpeed *
+/// player term, `:35341`/`:35352`), plus the extra `itemGrabSpeed *
 /// xPullSpeed` brake while the velocity still points AWAY from the player.
-/// `xPullSpeed` is 0.75 for the common arm (`:34971`).
+/// `xPullSpeed` is 0.75 for the common arm (`:35303`).
 pub(crate) fn pull_item_common(
     drop_center: Vec2,
     vel: &mut Vec2,

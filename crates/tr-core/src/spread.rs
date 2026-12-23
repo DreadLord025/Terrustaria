@@ -1559,12 +1559,12 @@ pub fn convert_hallow_cell_halves_rng(
 // the type-7/5 dirt/sand arms inside the cell (their only ported consumers).
 
 /// `WorldGen.Convert(i, j, conversionType, size)` for the spray types 5/6/7
-/// (`WorldGen.cs:55067-55083` walk): the square walk with the Manhattan
+/// (`WorldGen.cs:55621-55637` walk): the square walk with the Manhattan
 /// `< 6` gate, each cell through [`convert_spray_cell`].
 ///
 /// This entry point has no caller stream: the tree cross-kill falls back to
 /// the `world.seed` stand-in. Pass the caller's `WorldGen.genRand` stream
-/// through [`convert_sized_spray_rng`] for the C# draw accounting (`:56317`).
+/// through [`convert_sized_spray_rng`] for the C# draw accounting (`:56871`).
 pub fn convert_sized_spray(world: &mut World, i: i32, j: i32, conversion_type: u8, size: i32) {
     convert_sized_spray_rng(world, i, j, conversion_type, size, None);
 }
@@ -1805,8 +1805,8 @@ pub fn convert_sized_chlorophyte(
     }
 }
 
-/// `Convert`'s type-8/9/10 cell arms (`WorldGen.cs:55665-55670` /
-/// `:55671-55720` / `:55721-55763`): tiles-only (no wall half in any of the
+/// `Convert`'s type-8/9/10 cell arms (`WorldGen.cs:56219-56224` /
+/// `:56225-56274` / `:56275-56317`): tiles-only (no wall half in any of the
 /// three), no torch arm.
 /// - 8: the mud 59 / jungle grass 60 → the chlorophyte 211.
 /// - 9: the FULL grass set (2/23/109/199/477/492/661/662) → 60, dirt 0 → 59,
@@ -1814,7 +1814,7 @@ pub fn convert_sized_chlorophyte(
 ///   six thorn/evil kinds (24/32/201/205/352/636) die.
 /// - 10: the same WITHOUT the pure-grass/dirt rows (only the four infection
 ///   grasses 23/199/661/662 → 60) — the ChlorophyteDefense remix conversion.
-/// `Convert_ActuallyConvertTile` (`:56312-56327`) writes only when the cell
+/// `Convert_ActuallyConvertTile` (`:56866-56881`) writes only when the cell
 /// differs; the re-frame is the `reframe_tiles_area` / `reframe_walls_area`
 /// split (a03-P5-2).
 pub fn convert_chlorophyte_cell(world: &mut World, x: i32, y: i32, conversion_type: u8) {
@@ -1823,7 +1823,7 @@ pub fn convert_chlorophyte_cell(world: &mut World, x: i32, y: i32, conversion_ty
 }
 
 /// The stream-threaded form of `convert_chlorophyte_cell`: the tree
-/// cross-kill / frame rolls ride the caller's `genRand` (`:56317`).
+/// cross-kill / frame rolls ride the caller's `genRand` (`:56871`).
 fn convert_chlorophyte_cell_rng(
     world: &mut World,
     x: i32,
@@ -1848,11 +1848,11 @@ fn convert_chlorophyte_cell_rng(
         return;
     };
     let (kind, wall, active) = (t.kind, t.wall, t.active());
-    // `:55094-55097` — the empty cell converts nothing.
+    // `:55648-55651` — the empty cell converts nothing.
     if !active && wall == 0 {
         return;
     }
-    // Type 8 (`:55665-55670`): `tiles && (type == 59 || type == 60)`.
+    // Type 8 (`:56219-56224`): `tiles && (type == 59 || type == 60)`.
     if conversion_type == 8 {
         if matches!(kind, 59 | 60) && active && kind != 211 {
             try_kill_invalid_tree_above(world, x, y, 211, rng);
@@ -1863,14 +1863,13 @@ fn convert_chlorophyte_cell_rng(
         }
         return;
     }
-    // Types 9/10 (`:55676-55719` / `:55726-55762`): the switch on type.
+    // Types 9/10 (`:56225-56274` / `:56275-56317`): the switch on type.
     let new_kind: Option<u16> = match kind {
-        // The type-9-only pure rows (`:55678-55690`): the plain/golf/hallow
+        // The type-9-only pure rows (`:56232-56243`): the plain/golf/hallow
         // grasses and the dirt.
         2 | 109 | 477 | 492 if conversion_type == 9 => Some(60),
         0 if conversion_type == 9 => Some(59),
-        // The shared infection-grass row (`:55679`/`:55684-55685` vs
-        // `:55728-55731`).
+        // The shared infection-grass row (`:56232-56240` vs `:56282-56286`).
         23 | 199 | 661 | 662 => Some(60),
         25 | 203 => Some(1),
         112 | 234 => Some(53),
@@ -1896,8 +1895,8 @@ fn convert_chlorophyte_cell_rng(
 // ---------------------------------------------------------------------------
 // `WorldGen.Convert` — the dungeon-biome cells (W4-f25 closeout, conversion
 // types 15/16/18/19: glowing-mushroom / desert / pure / jungle). The C#
-// switch arms (`:56008-56040` / `:56041-56086` / `:56124-56189` /
-// `:56190-56231`) exist but have ZERO call sites in the whole decompilation
+// switch arms (`:56562-56594` / `:56595-56640` / `:56678-56743` /
+// `:56744-56785`) exist but have ZERO call sites in the whole decompilation
 // (the biome-dungeon rooms use `DungeonUtils.ChangeTileType` directly,
 // `BiomeDungeonRoom.cs:232/:236/:248/:252/:266/:270/:282/:286` — c32's lane
 // owns those room bodies; the Convert-family cells land here). UNWIRED: no
@@ -1905,7 +1904,7 @@ fn convert_chlorophyte_cell_rng(
 // helpers ride the 15/18/19 exposure arms and the 16 hardening floor.
 
 /// `WorldGen.Convert(i, j, conversionType, size)` for the dungeon-biome
-/// types 15/16/18/19 (`WorldGen.cs:55067-55083` walk): the square walk with
+/// types 15/16/18/19 (`WorldGen.cs:55621-55637` walk): the square walk with
 /// the Manhattan `< 6` gate, each cell through [`convert_biome_cell`].
 /// The streamless entry seeds a per-walk stand-in; callers holding the
 /// phase's `genRand` stream use [`convert_sized_biome_rng`] (a03-P6-2).

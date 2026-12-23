@@ -274,7 +274,7 @@ pub(crate) fn reach_check(
         p.funkytown_achievement_check_cooldown = 100;
         return out;
     }
-    // `:16734-16751`: the centre tile's wall — 86 (hive) fires event 12,
+    // `:16836-16852`: the centre tile's wall — 86 (hive) fires event 12,
     // 62 (spider) event 13.
     let (cx, cy) = p.center();
     let (tx, ty) = ((cx as i32) >> 4, (cy as i32) >> 4);
@@ -288,16 +288,16 @@ pub(crate) fn reach_check(
             _ => {}
         }
     }
-    // `:16752-16755`: the cooldown tick.
+    // `:16854-16857`: the cooldown tick.
     if p.funkytown_achievement_check_cooldown > 0 {
         p.funkytown_achievement_check_cooldown -= 1;
     }
-    // `:16756-16759`: `Main.specialSeedWorld` (`Main.cs:2650-2660`) — any of
+    // `:16858-16861`: `Main.specialSeedWorld` (`Main.cs:2849-2859`) — any of
     // the nine secret-seed bits.
     if world.seeds.bits() != 0 {
         out.push(("PLAY_ON_A_SPECIAL_SEED", "Do"));
     }
-    // `:16760-16771`: the underworld / surface-glowshroom / graveyard ladder
+    // `:16862-16873`: the underworld / surface-glowshroom / graveyard ladder
     // (the `else if` chain — one arm per tick). `Main.UnderworldLayer` is the
     // port's `height - 200` convention (`worldgen/biomes.rs:468`).
     let y_tiles = p.y / 16.0;
@@ -408,7 +408,32 @@ mod tests {
         assert!(!done(&app, "DYE_HARD"), "the misc dyes are empty");
     }
 
-    /// W4-c36 — `UpdateBiomes`' reach tail (`Player.cs:16732-16776`): the
+    /// `Player.IsItemSlotUnlockedAndUsable` (`Player.cs:12673-12679`):
+    /// dye slots 9/19 unlock in Master mode (`Main.masterMode`), so DYE_HARD
+    /// needs dye[9] there (an empty dye[9] blocks it).
+    #[test]
+    fn dye_hard_in_master_mode_requires_the_tenth_dye_slot() {
+        let mut app = app_with_player();
+        {
+            let p = app.player.as_mut().unwrap();
+            p.extra_accessory = true;
+            p.buffs.expert_mode = true;
+            p.buffs.master_mode = true;
+        }
+        for i in 0..9 {
+            app.equip.dye[i] = slot(1120);
+        }
+        for i in 0..5 {
+            app.equip.misc_dyes[i] = slot(1120);
+        }
+        handle_on_equip(&mut app, slot(1120), 12);
+        assert!(!done(&app, "DYE_HARD"), "slot 9 is unlocked in Master mode");
+        app.equip.dye[9] = slot(1120);
+        handle_on_equip(&mut app, slot(1120), 12);
+        assert!(done(&app, "DYE_HARD"));
+    }
+
+    /// W4-c36 — `UpdateBiomes`' reach tail (`Player.cs:16792-16878`): the
     /// wall/zone/depth ladder, the special-seed read and the death cooldown.
     #[test]
     fn the_reach_check_fires_the_wall_zone_and_depth_rows() {
@@ -460,12 +485,22 @@ mod tests {
         assert!(rows.contains(&("PLAY_ON_A_SPECIAL_SEED", "Do")));
     }
 
-    /// W4-c36 — `BordersMovement`'s reads (`Player.cs:24099`/`:24125`): the
-    /// top border fires INTO_ORBIT, the bottom band ROCK_BOTTOM.
+    /// W4-c36 — `BordersMovement`'s reads (`Player.cs:24275`/`:24301`): the
+    /// top border fires INTO_ORBIT, the bottom band ROCK_BOTTOM, dead or not.
     #[test]
     fn the_border_reads_fire_the_orbit_and_rock_bottom_rows() {
         let world = tr_core::World::new("t".into(), 200, 800);
         let mut p = Player::spawn(&world);
+        p.y = 100.0;
+        let rows = reach_check(&mut p, &world, false);
+        assert!(rows.contains(&("INTO_ORBIT", "Reach")));
+        p.y = 800.0 * 16.0 - 640.0 - 118.0 - p.height + 1.0;
+        let rows = reach_check(&mut p, &world, false);
+        assert!(rows.contains(&("ROCK_BOTTOM", "Reach")));
+        // `BordersMovement` runs independently of the `!dead` UpdateBiomes
+        // gate (`Player.cs:24275`/`:24301`), so a dead player at a border
+        // still fires the rows.
+        p.dead = true;
         p.y = 100.0;
         let rows = reach_check(&mut p, &world, false);
         assert!(rows.contains(&("INTO_ORBIT", "Reach")));
@@ -589,15 +624,28 @@ mod tests {
         push_housed(&mut edge, &roster, 2);
         push_housed(&mut edge, &slimes, 40);
         edge.npcs[0].home = None;
+        edge.npcs[0].homeless = true;
         check_real_estate_and_town_slimes(&mut edge);
         assert!(!done(&edge, "REAL_ESTATE_AGENT"));
         // A dead NPC does not count either (`Main.npc[i].active`).
         edge.npcs[0].home = Some((2, 6));
+        edge.npcs[0].homeless = false;
         edge.npcs[0].hp = 0;
         check_real_estate_and_town_slimes(&mut edge);
         assert!(!done(&edge, "REAL_ESTATE_AGENT"));
         // The slimes still count while the roster is one NPC short.
         assert!(done(&edge, "ALL_TOWN_SLIMES"));
+        // `NPC.cs:8554` defaults `homeless = false` on `SetDefaults`, so a
+        // freshly spawned town slime with no home tile yet (`home == None`)
+        // still counts (NewNPC 670/681 call the check immediately).
+        let mut fresh = app_with_player();
+        push_housed(&mut fresh, &slimes[..7], 40);
+        let mut born = crate::npc::Npc::new(NpcKind::TownSlimeRainbow, 32.0, 100.0, 1, 0.0);
+        born.hp = born.max_hp;
+        assert!(born.home.is_none() && !born.homeless);
+        fresh.npcs.push(born);
+        check_real_estate_and_town_slimes(&mut fresh);
+        assert!(done(&fresh, "ALL_TOWN_SLIMES"));
     }
 
     /// `:148-195` — the enter-world sweep completes the stat/equip rows off

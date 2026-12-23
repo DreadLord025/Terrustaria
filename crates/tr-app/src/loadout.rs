@@ -441,7 +441,7 @@ pub fn apply(
     is_client: bool,
     cursor_world: glam::Vec2,
     rng: &mut tr_core::UnifiedRandom,
-) {
+) -> bool {
     // `:90-94`: the clock writes only off-client.
     if !is_client {
         world.day_time = loadout.day_time;
@@ -506,6 +506,7 @@ pub fn apply(
             }
         }
     }
+    plays_cue
 }
 
 #[allow(clippy::too_many_arguments)]

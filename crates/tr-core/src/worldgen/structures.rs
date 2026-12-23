@@ -705,17 +705,13 @@ fn altar_needs_reroll(
         || (dual && in_any_inner_potential_dungeon_bounds(world, x, y, 0))
 }
 
-/// The port's single-dungeon `DungeonBounds` hitbox — the
-/// `settle_liquids::potential_dungeon_bounds` copy (0.1 middle / 0.05 edge
-/// widths, the surface+10 / underworld−10 rows, the dungeon side fixed
-/// Right, the `DungeonBounds.cs:53-98` `10..max−10` clamp and the
-/// `CalculateHitbox` degenerate bump). Returns the half-open
-/// `(left, top, right, bottom)`.
-///
-/// `buffer` is `CreatePotentialDungeonBounds`'s `innerBuffer`
-/// (`DungeonUtils.cs:2113-2133`: `SetBounds(num2 + innerBuffer, num4 +
-/// innerBuffer, num3 - innerBuffer, num5 - innerBuffer)` — 0 for the outer
-/// bounds, 10 for the inner bounds).
+/// `DungeonUtils.CreatePotentialDungeonBounds` (`DungeonUtils.cs:2113-2133`)
+/// rect for one dungeon side, as the half-open `(left, top, right, bottom)`.
+/// `buffer` is the `innerBuffer` (0 for the outer bounds, 10 for the inner);
+/// `left_dungeon` picks the Left or Right band, and the top band switches to
+/// `worldSurfaceHigh` when the entrance is underground (`drunkWorld` or
+/// `noSurface`, `SpecialSeedFeatures.cs:65-75`). The clamp/hitbox bump lives
+/// in `DungeonBounds` (`DungeonBounds.cs:53-98/:310-322`).
 fn potential_dungeon_bounds_with_buffer(
     world: &World,
     buffer: i32,
@@ -742,32 +738,56 @@ fn potential_dungeon_bounds_with_buffer(
     (b.left(), b.top(), b.right(), b.bottom())
 }
 
+#[cfg(test)]
 fn potential_dungeon_bounds(world: &World) -> (i32, i32, i32, i32) {
     potential_dungeon_bounds_with_buffer(world, 0, world.dungeon_x <= world.width / 2)
 }
 
 /// The `inner` potential bounds (`CreatePotentialDungeonBounds`'s default
 /// `innerBuffer = 10`, `DungeonUtils.cs:2113/2131-2132`).
+#[cfg(test)]
 fn potential_dungeon_bounds_inner(world: &World) -> (i32, i32, i32, i32) {
-    potential_dungeon_bounds_with_buffer(world, 10)
+    potential_dungeon_bounds_with_buffer(world, 10, world.dungeon_x <= world.width / 2)
 }
 
 /// `DungeonUtils.InAnyPotentialDungeonBounds(x, y, fluff)`
-/// (`DungeonUtils.cs`): the point against every potential-bounds rect
-/// inflated by `fluff`. The port has one dungeon (M5-BIOME), so this is the
-/// single `potential_dungeon_bounds` rect plus the XNA half-open test.
+/// (`DungeonUtils.cs:2135-2154`): the point against every dungeon's outer
+/// potential-bounds rect inflated by `fluff`.
 fn in_any_potential_dungeon_bounds(world: &World, x: i32, y: i32, fluff: i32) -> bool {
-    let (left, top, right, bottom) = potential_dungeon_bounds(world);
-    x >= left - fluff && x < right + fluff && y >= top - fluff && y < bottom + fluff
+    in_any_potential_dungeon_bounds_for(world, x, y, fluff, false)
 }
 
 /// `DungeonUtils.InAnyPotentialDungeonBounds(x, y, fluff, inner: true)`
-/// (`DungeonUtils.cs:2141-2154`) — the point against the inner potential
-/// bounds (the outer rect shrunk by `innerBuffer` 10,
+/// (`DungeonUtils.cs:2141-2154`) — the point against every dungeon's inner
+/// potential bounds (the outer rect shrunk by `innerBuffer` 10,
 /// `DungeonUtils.cs:2131-2132`), inflated by `fluff`.
 fn in_any_inner_potential_dungeon_bounds(world: &World, x: i32, y: i32, fluff: i32) -> bool {
-    let (left, top, right, bottom) = potential_dungeon_bounds_inner(world);
-    x >= left - fluff && x < right + fluff && y >= top - fluff && y < bottom + fluff
+    in_any_potential_dungeon_bounds_for(world, x, y, fluff, true)
+}
+
+/// Shared body of `InAnyPotentialDungeonBounds` (`DungeonUtils.cs:2141-2154`):
+/// C# loops over every `GenVars.dungeonGenVars` entry — both Left and Right on
+/// dualDungeons (`WorldGen.cs:11483-11486`), the world's own dungeon side
+/// otherwise (`dungeon_x <= width / 2`), testing each rect's outer or inner
+/// hitbox inflated by `fluff` (`contains_with_fluff`).
+fn in_any_potential_dungeon_bounds_for(
+    world: &World,
+    x: i32,
+    y: i32,
+    fluff: i32,
+    inner: bool,
+) -> bool {
+    let dual = world.micro_seeds.contains(MicroSeedFlags::DUAL_DUNGEONS);
+    let side = world.dungeon_x <= world.width / 2;
+    let sides: &[bool] = if dual { &[true, false] } else { &[side] };
+    sides.iter().any(|&left_dungeon| {
+        let (l, t, r, b) = potential_dungeon_bounds_with_buffer(
+            world,
+            if inner { 10 } else { 0 },
+            left_dungeon,
+        );
+        x >= l - fluff && x < r + fluff && y >= t - fluff && y < b + fluff
+    })
 }
 
 /// `Pyramids` (`GenPassNameID.Pyramids`, `WorldGen.cs:15437-15546`): the

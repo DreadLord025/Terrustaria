@@ -5661,7 +5661,7 @@ fn step_moss(
 
 /// `Guide` (`WorldGen.cs:19847-20059`, `GenPassNameID.SpawnStarterNPCs`) —
 /// the gen-time starter town NPCs. The pass reads `Main.spawnTileX/Y`, the
-/// Spawn Point pass's product (`:19460-19588`); the port's Spawn Point is
+/// Spawn Point pass's product (`:19622-19750`); the port's Spawn Point is
 /// the world tail's formula, so the adapter publishes it here at pass time
 /// (the C# computes it BEFORE Guide too — more faithful than reading the
 /// tail's late value). Classic worlds use the height-map anchor; remix
@@ -5675,7 +5675,7 @@ fn step_guide(
     _pass_config: &ConfigSection,
 ) {
     // The vanilla pass reads `Main.spawnTileX/Y`; the `spawn point` step
-    // (`:19460-19588`) runs just before this one and its result rides
+    // (`:19622-19750`) runs just before this one and its result rides
     // `world.spawn_x/spawn_y`. Reading the compact map formula here instead
     // would desync the Guide's home from the actual spawn.
     let (spawn_x, spawn_y) = (world.spawn_x, world.spawn_y);
@@ -5688,9 +5688,9 @@ fn step_guide(
     );
 }
 
-/// `Sunflowers` (`WorldGen.cs:19898-19939`, `GenPassNameID.SunflowersPart2`)
+/// `Sunflowers` (`WorldGen.cs:20060-20125`, `GenPassNameID.SunflowersPart2`)
 /// — the `maxTilesX * 0.002` band attempts over the grass tops. The
-/// `Skyblock.denySomeGeneration` gate (`:19900`) rides the adapter; the
+/// `Skyblock.denySomeGeneration` gate (`:20062`) rides the adapter; the
 /// band rolls and the `PlaceSunflower` style draws ride
 /// `pass_rng()`.
 fn step_sunflowers(
@@ -5708,9 +5708,9 @@ fn step_sunflowers(
     surface::pass_sunflowers(world, world_surface, &mut streams.pass_rng());
 }
 
-/// `Herbs` (`WorldGen.cs:19964-19980`, `GenPassNameID.AlchemyHerbs`) — the
+/// `Herbs` (`WorldGen.cs:20126-20142`, `GenPassNameID.AlchemyHerbs`) — the
 /// `maxTilesX * 1.7` `PlantAlch` attempts (remix ×5). The
-/// `Skyblock.denyAllGeneration` gate (`:19966`) rides the adapter; the
+/// `Skyblock.denyAllGeneration` gate (`:20128`) rides the adapter; the
 /// column/depth/density draws ride `pass_rng()`.
 fn step_herbs(
     world: &mut World,
@@ -5737,10 +5737,10 @@ fn step_herbs(
     );
 }
 
-/// `Dye Plants` (`WorldGen.cs:19981-19994`, `GenPassNameID.DyePlants`) —
+/// `Dye Plants` (`WorldGen.cs:20143-20156`, `GenPassNameID.DyePlants`) –
 /// the per-column `plantDye` attempts + `MatureTheHerbPlants` +
 /// `GrowGlowTulips` + `PlaceChilletEggs`. The
-/// `Skyblock.denyAllGeneration` gate (`:19983`) rides the adapter; every
+/// `Skyblock.denyAllGeneration` gate (`:20145`) rides the adapter; every
 /// draw rides `pass_rng()`.
 fn step_dye_plants(
     world: &mut World,
@@ -5767,9 +5767,9 @@ fn step_dye_plants(
     );
 }
 
-/// `Flowers` (`WorldGen.cs:20447-20598`, `GenPassNameID.Flowers`) — the
+/// `Flowers` (`WorldGen.cs:20609-20760`, `GenPassNameID.Flowers`) — the
 /// `maxTilesX * 0.004` patch attempts (remix ×6). The
-/// `Skyblock.denySomeGeneration` gate (`:20449`) rides the adapter; the
+/// `Skyblock.denySomeGeneration` gate (`:20611`) rides the adapter; the
 /// patch rolls + the `PlaceTile(3)` style draws ride
 /// `pass_rng()`. The log-anchor override reads/writes the
 /// `GenVars.logX/logY` seam (the fallen-log pass's product).
@@ -5801,10 +5801,10 @@ fn step_flowers(
     gv.log_anchor = if log.0 >= 0 { Some(log) } else { None };
 }
 
-/// `Mushrooms` (`WorldGen.cs:20599-20696`, `GenPassNameID.Mushrooms`) —
+/// `Mushrooms` (`WorldGen.cs:20761-20858`, `GenPassNameID.Mushrooms`) —
 /// the `maxTilesX * 0.002` patch attempts (remix ×9) turning the grass
 /// tufts / sunflowers into mushrooms. The `Skyblock.denySomeGeneration`
-/// gate (`:20601`) rides the adapter; the patch rolls ride
+/// gate (`:20763`) rides the adapter; the patch rolls ride
 /// `pass_rng()`.
 fn step_mushrooms(
     world: &mut World,
@@ -5831,10 +5831,10 @@ fn step_mushrooms(
     );
 }
 
-/// `Random Gems` (`WorldGen.cs:20729-20768`,
+/// `Random Gems` (`WorldGen.cs:20891-20931`,
 /// `GenPassNameID.ExposedGemsUnderground`) — the single-gem scatter + the
 /// marble/granite gem patches. The `Skyblock.denyAllGeneration` gate
-/// (`:20731`) rides the adapter; the scatter/patch rolls + the gem frame_y
+/// (`:20893`) rides the adapter; the scatter/patch rolls + the gem frame_y
 /// draws ride `pass_rng()`.
 fn step_random_gems(
     world: &mut World,
@@ -5859,7 +5859,7 @@ fn step_random_gems(
     );
 }
 
-/// `Moss Grass` (`WorldGen.cs:20769-20812`, `GenPassNameID.LongMoss`) —
+/// `Moss Grass` (`WorldGen.cs:20932-21034`, `GenPassNameID.LongMoss`) —
 /// the full-world sweep growing the long moss (184) on the free neighbours
 /// of every moss tile. The `Skyblock.denySomeGeneration` gate (`:20771`)
 /// rides the adapter; the `PlaceTile`-184 frame variants ride
@@ -6131,14 +6131,20 @@ fn step_cave_houses(
 
 
 /// `WorldGen.SolidTile(x, y)` inside `DoExtraLiquidAddBubbleBlocks`
-/// (`WorldGen.cs:70872-70893`): the boot solid table already carries 225 and
-/// 379 solid, so no pass window is needed.
+/// (`WorldGen.cs:70872-70893`): reads `Main.tileSolid` live, so the Hive 225
+/// and RollingCactus 484 slots ride `World::tile_solid_225`/`tile_solid_484`
+/// (the 379 bubble is solid in the static table).
 fn extra_liquid_solid_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
     };
+    let solid = match t.kind {
+        225 => world.tile_solid_225,
+        484 => world.tile_solid_484,
+        _ => td::TILE_SOLID.has(t.kind),
+    };
     t.active()
-        && td::TILE_SOLID.has(t.kind)
+        && solid
         && !td::TILE_SOLID_TOP.has(t.kind)
         && !t.half_brick()
         && t.slope() == 0
@@ -6228,8 +6234,11 @@ fn do_extra_liquid_add_bubble_blocks(
     }
     let remix = opts.flags.contains(SF::REMIX);
     let (width, height) = (world.width, world.height);
-    // `:1647-1649`: `Main.tileSolid[225] = true` around `QuickWater(-2)` (the
-    // port's boot table already carries 225 solid — a no-op save/restore).
+    // `:1647-1649`: save `Main.tileSolid[225]`, force it true around the
+    // `QuickWater(-2)` calls (`World::tile_solid_225`, the live slot the remix
+    // Spreading Grass arm clears); restored at `:1691`.
+    let hive_was_solid = world.tile_solid_225;
+    world.tile_solid_225 = true;
     extra_liquid_quick_water(world, gv, rng, remix);
     if remix {
         // `:1650-1690`: clear the central liquid box, settle, and repeat while
@@ -6269,6 +6278,8 @@ fn do_extra_liquid_add_bubble_blocks(
             }
         }
     }
+    // `:1691`: `Main.tileSolid[225] = flag`.
+    world.tile_solid_225 = hive_was_solid;
     let num7 = width * 20;
     let num8 = 10;
     let num9 = 30;
@@ -10381,6 +10392,10 @@ pub(crate) fn run(
     // `Main.windSpeedTarget` (WorldGen.cs:7721-7726, module in (0, 0.35));
     // a fresh world must start from that roll, not `Wind::new`'s ±0.8 draw.
     world.wind_speed_target = gv.wind_speed_target;
+    // `WorldGen.Reset` (`WorldGen.cs:11511`): `Main.tileSolid[659] = false`
+    // for the whole pass loop; `RestoreTemporaryStateChanges`
+    // (`:11119`/`:22709-22715`) restores it after `GenerateWorld`.
+    world.tile_solid_659 = false;
     if let Some(h) = streams.progress.as_mut() {
         h.begin_generation(total_weight(opts));
     }
@@ -10393,6 +10408,7 @@ pub(crate) fn run(
             .as_ref()
             .is_some_and(|h| h.should_abort())
         {
+            world.tile_solid_659 = true; // `RestoreTemporaryStateChanges` (`:11119`)
             return GenOutcome::Aborted;
         }
         apply_step(step, world, &mut gv, streams, opts, noise, config);
@@ -10405,11 +10421,13 @@ pub(crate) fn run(
         .as_ref()
         .is_some_and(|h| h.should_abort())
     {
+        world.tile_solid_659 = true; // `RestoreTemporaryStateChanges` (`:11119`)
         return GenOutcome::Aborted;
     }
     // `Main.ActiveWorldFileData.WorldId` (`WorldGen.cs:11364`): publish the
     // Reset draw after the pass loop so no pass sees a non-zero id mid-run.
     world.world_id = gv.world_id;
+    world.tile_solid_659 = true; // `RestoreTemporaryStateChanges` (`:11119`)
     GenOutcome::Completed
 }
 
@@ -10497,6 +10515,9 @@ impl GenerationRunner {
         world.num_clouds = gv.num_clouds;
         // a20-s35-2: the same Reset arm's `windSpeedCurrent`/`windSpeedTarget`.
         world.wind_speed_target = gv.wind_speed_target;
+        // `WorldGen.Reset` (`WorldGen.cs:11511`): `Main.tileSolid[659] = false`
+        // for the whole pass loop; restored on completion/abort.
+        world.tile_solid_659 = false;
         GenerationRunner {
             world,
             gv,
@@ -10550,6 +10571,7 @@ impl GenerationRunner {
             .as_ref()
             .is_some_and(|h| h.should_abort())
         {
+            self.world.tile_solid_659 = true; // `RestoreTemporaryStateChanges`
             self.finished = Some(GenStep::Aborted);
             return GenStep::Aborted;
         }
@@ -10586,6 +10608,7 @@ impl GenerationRunner {
                 .as_ref()
                 .is_some_and(|h| h.should_abort())
             {
+                self.world.tile_solid_659 = true; // `RestoreTemporaryStateChanges`
                 self.finished = Some(GenStep::Aborted);
                 return GenStep::Aborted;
             }
@@ -10596,6 +10619,7 @@ impl GenerationRunner {
             self.world.scan_skyblock_low_tiles();
             // `Main.ActiveWorldFileData.WorldId` (`WorldGen.cs:11364`).
             self.world.world_id = self.gv.world_id;
+            self.world.tile_solid_659 = true; // `RestoreTemporaryStateChanges`
             self.finished = Some(GenStep::Completed);
             return GenStep::Completed;
         }
@@ -10619,6 +10643,7 @@ impl GenerationRunner {
                 .as_ref()
                 .is_some_and(|h| h.should_abort())
             {
+                self.world.tile_solid_659 = true; // `RestoreTemporaryStateChanges`
                 self.finished = Some(GenStep::Aborted);
                 return GenStep::Aborted;
             }
@@ -10627,6 +10652,7 @@ impl GenerationRunner {
             self.world.scan_skyblock_low_tiles();
             // `Main.ActiveWorldFileData.WorldId` (`WorldGen.cs:11364`).
             self.world.world_id = self.gv.world_id;
+            self.world.tile_solid_659 = true; // `RestoreTemporaryStateChanges`
             self.finished = Some(GenStep::Completed);
             return GenStep::Completed;
         }
@@ -11117,7 +11143,7 @@ mod tests {
     }
 
     /// W4-d101 pass 9: the `marble` + `granite` rows sit adjacent in the
-    /// vanilla order (Marble `WorldGen.cs:12757` тЖТ Granite `:12839`),
+    /// vanilla order (Marble `WorldGen.cs:12811` → Granite `:12895`),
     /// after the cave carve (the M5-BIOME-2 CanPlace-gate move stands).
     /// The split is RNG-neutral: same call order, same per-pass streams.
     #[test]
@@ -11125,10 +11151,13 @@ mod tests {
         let names = executed_pass_names();
         let pos = |n: &str| names.iter().position(|s| *s == n).unwrap();
         assert_eq!(pos("granite"), pos("marble") + 1);
-        // audit 4 c31182/c31183: the Marble/Granite pair sits after the whole
-        // cave family and the ice/grass/jungle block, directly before
-        // Floating Islands (AddPasses `:12811` → `:12895` → `:12987`).
-        assert_eq!(pos("marble"), pos("mud caves to grass") + 1);
+        // audit 4 c31182/c31183 + c31375: Full Desert (`:12543`) and Mushroom
+        // Patches (`:12592`) sit after Mud Caves To Grass (`:12510`), and the
+        // Marble/Granite pair follows directly before Floating Islands
+        // (AddPasses `:12811` → `:12895` → `:12987`).
+        assert_eq!(pos("full desert"), pos("mud caves to grass") + 1);
+        assert_eq!(names[pos("full desert") + 1], "mushroom patches");
+        assert_eq!(pos("marble"), pos("mushroom patches") + 1);
         assert_eq!(names[pos("granite") + 1], "floating islands");
         let chain: Vec<&str> = VANILLA_CHAIN
             .iter()
@@ -11149,11 +11178,11 @@ mod tests {
 
     /// DW-3.3: the two M5-BIOME phase-3 steps sit in their vanilla
     /// positions тАФ `mud caves to grass` immediately after `jungle`
-    /// (vanilla `:12466` тЖТ `:12468`) and `dirt to mud` between
+    /// (vanilla `:12508` тЖТ `:12510`) and `dirt to mud` between
     /// `dirt-in-stone blobs` and `silt` (the vanilla DirtToMud <
     /// Shinies and DirtToMud < Underworld relative pairs, research ┬з5.3).
     /// M5-SEED-1 inserts the Constant's `wavy caves` between them (the
-    /// vanilla Wavy Caves slot, `:12271`), so the dirt-to-mud adjacency is
+    /// vanilla Wavy Caves slot, `:12312`), so the dirt-to-mud adjacency is
     /// +2 now тАФ the relative pairs themselves still hold.
     #[test]
     fn test_DW_3_3_new_steps_sit_in_their_vanilla_positions() {
@@ -11161,17 +11190,18 @@ mod tests {
         let pos = |n: &str| names.iter().position(|s| *s == n).unwrap();
         assert_eq!(pos("mud caves to grass"), pos("jungle") + 1);
         // + surface caves (WORLDGEN-CAVES, the vanilla SurfaceCaves slot
-        // `WorldGen.cs:12162`) + wavy caves (M5-SEED-1) + the pipeline-1563
+        // `WorldGen.cs:12202`) + wavy caves (M5-SEED-1) + the pipeline-1563
         // `micro grass`/`jungle`/`mud caves to grass` block after Generate
-        // Ice Biome + marble + granite (audit 4 c31182/c31183, their AddPasses
-        // slots before Floating Islands) + floating islands (a19-155, its
-        // AddPasses slot before Dirt To Mud).
-        assert_eq!(pos("dirt to mud"), pos("dirt-in-stone blobs") + 14);
+        // Ice Biome + full desert + mushroom patches (audit 4 c31375, their
+        // AddPasses slots) + marble + granite (audit 4 c31182/c31183, their
+        // AddPasses slots before Floating Islands) + floating islands (a19-155,
+        // its AddPasses slot before Dirt To Mud).
+        assert_eq!(pos("dirt to mud"), pos("dirt-in-stone blobs") + 16);
         assert!(pos("granite") < pos("floating islands"));
         assert!(pos("floating islands") < pos("dirt to mud"));
         assert_eq!(names[pos("dirt to mud") + 1], "silt");
         // A6-8: the vanilla block is Silt → Shinies → Webs → Underworld
-        // (`WorldGen.cs:13203` → `:13244` → `:13607` → `:13645`).
+        // (`WorldGen.cs:13203` → `:13244` → `:13670` → `:13708`).
         assert_eq!(names[pos("silt") + 1], "ores and gems");
         assert_eq!(names[pos("ores and gems") + 1], "webs");
         assert_eq!(names[pos("webs") + 1], "ash blobs");

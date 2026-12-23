@@ -75,10 +75,10 @@
 //! The death-burst dust/gore BODIES and their draws are SKIPPED with
 //! their layers (the ai001_a/b/c dust-skip convention — the pool has no
 //! dust/gore draw layer): the 283's three 10-dust-171 loops
-//! (`:75913-75939`), the 284 confetti's 10 dust + 5 gore
-//! (`:75977-75998`, purely visual — no state, no spawn, no damage), the
-//! 286's 7 dust-31 + 6 dust-6 + 1 gore (`:76003-76018`) and the common
-//! bullet arm's `HitTiles` + Item10 (`:76035-76039`). The 286 burst's
+//! (`:77530-77560`), the 284 confetti's 10 dust + 5 gore
+//! (`:77598-77623`, purely visual — no state, no spawn, no damage), the
+//! 286's 7 dust-31 + 6 dust-6 + 1 gore (`:77628-77646`) and the common
+//! bullet arm's `HitTiles` + Item10 (`:77662-77666`). The 286 burst's
 //! DAMAGE half draws only the per-NPC `DamageVar` the pool's boxed walk
 //! already spends. This is the ai001 convention (NOT the
 //! projectile_ai_misc draw-census convention, which keeps explicit
@@ -92,18 +92,18 @@
 //!   skipped with the pool's death-hook sound convention
 //!   (`moonlord_arrow_kill`); the 36 bounce's `SoundID.Item10` rides
 //!   `wants_sound` (the legacy-Item facade carries it).
-//! - `Projectile.appliesImmunityTimeOnSingleHits` (the 286's `:3754`)
+//! - `Projectile.appliesImmunityTimeOnSingleHits` (the 286's `:3788`)
 //!   has no `ProjData` field: the pool's idStatic application gate reads
 //!   a kind check (`max_penetrate != 1 || kind == EXPLODING_BULLET`) in
 //!   both `damage_pve` and `damage_pve_boxed` — the Lead row note.
-//! - The 283's `localAI[1] = -1f` write (`:75942`) has NO reader in the
-//!   C# (the `== -1f` readers are aiStyle-10's `:12456` and other kinds'
+//! - The 283's `localAI[1] = -1f` write (`:77563`) has NO reader in the
+//!   C# (the `== -1f` reader is aiStyle-10's `:12402` and other kinds'
 //!   arms) — a verbatim dead write, ported for its shape.
-//! - The 285 PvP Confused arm (`StatusPlayer` `:12288-12298`) — the port
+//! - The 285 PvP Confused arm (`StatusPlayer` `:12064-12074`) — the port
 //!   has no projectile-PVP layer (single-player); recorded, not ported.
 //! - The 207's `Collision.CanHit` is the port's [`can_hit`] walk (the
 //!   blaze acquisition precedent, ai001_c); the 285 re-target uses the
-//!   shared [`find_target_with_line_of_sight`] (`:45627-45660`) with the
+//!   shared [`find_target_with_line_of_sight`] (`:46443-46476`) with the
 //!   slot's local-immunity row.
 //! - The movement probe kills without the C#'s final `position +=
 //!   velocity` step on the blocked tick (the port-wide `ai_style1_flight`
@@ -138,18 +138,18 @@ pub(crate) fn covers(kind: u16) -> bool {
 
 /// `AI_001`'s special-bullet body for one slot, in the C#'s own block
 /// order. `npcs` is the pool's NPC slice (the 207 homing scan
-/// `:57787-57828` and the 285 bounce re-target `:18583-18590`);
+/// `:57787-57828` and the 285 bounce re-target `:18600-18607`);
 /// `local_immunity` is the slot's 256-entry local-NPC cooldown row (the
-/// re-target's `localNPCImmunity[i] != 0` exclusion, `:45645-45648`).
+/// re-target's `localNPCImmunity[i] != 0` exclusion, `:46461-46464`).
 /// Every early `Kill(); return` is the port's death convention
 /// (`active = false`, `time_left = 0`) plus the `kill_time_left` capture
-/// (`Kill()`'s `num`, `:70649`) the pool's death hooks read.
+/// (`Kill()`'s `num`, `:71798`) the pool's death hooks read.
 pub(crate) fn step(
     p: &mut Projectile,
     world: &World,
     npcs: &[Npc],
     local_immunity: &[i32],
-    // W4-d1 SEAL — the 981's `Next(6)` drip gate (`:56746`) is an EXPLICIT
+    // W4-d1 SEAL — the 981's `Next(6)` drip gate (`:57709`) is an EXPLICIT
     // call-site draw: it STAYS on the pass's `UpdateProjectiles` stream
     // (the W4-d1 falling/powder convention — the module's other kinds keep
     // their zero-draw census, the parameter is unread for them).
@@ -171,7 +171,7 @@ pub(crate) fn step(
         max_dust_to_draw: 6000,
     };
     // The caller's stream is threaded through: the 981's `Next(6)` drip
-    // (`:56746`) is an explicit call-site draw on the pass stream, so the
+    // (`:57709`) is an explicit call-site draw on the pass stream, so the
     // scratch entry must not shadow it with a private stream.
     step_dust(p, world, npcs, local_immunity, rng, &mut dust, &ctx);
 }
@@ -190,7 +190,7 @@ pub(crate) fn step_dust(
     dust_ctx: &tr_core::particles::SpawnCtx,
 ) {
     // ---- 1. The hook group above the counter ------------------------------
-    // `:55660-55671` — the 242 HighVelocity fade (the 302/438/462/592
+    // `:56609-56620` — the 242 HighVelocity fade (the 302/438/462/592
     // siblings are other modules' kinds): `num109 = (float)Math.Sqrt(
     // vx*vx + vy*vy)` (a DOUBLE sqrt cast back to float), `alpha -=
     // (byte)((double)num109 * 0.9)` while positive, clamp 0. The C# byte
@@ -235,10 +235,10 @@ pub(crate) fn step_dust(
         }
     }
 
-    // ---- 2. The flight counter (`:55945-56041`) ---------------------------
-    // The `flag3 = false` list carries 36 (`:55952`), 89 (`:55958`), 104
-    // (`:55961`), 242 (`:55969`), 279 (`:55975`), 283-287
-    // (`:55976-55980`) and the 981 (`:56030`, W4-d1 SEAL) — they rest.
+    // ---- 2. The flight counter (`:56908-57004`) ---------------------------
+    // The `flag3 = false` list carries 36 (`:56915`), 89 (`:56921`), 104
+    // (`:56924`), 242 (`:56932`), 279 (`:56938`), 283-287
+    // (`:56939-56943`) and the 981 (`:56993`, W4-d1 SEAL) — they rest.
     // 207 is NOT on the list: it counts like an arrow (its homing block
     // consumes the gravity chain, so the generic `ai[0] >= 15f` arm never
     // fires for it either).
@@ -247,9 +247,9 @@ pub(crate) fn step_dust(
     }
 
     // ---- 3. The hook group below the counter ------------------------------
-    // W4-d1 SEAL — `:56746-56752`: the 981 SilverBullet drip. The gate
+    // W4-d1 SEAL — `:57709-57715`: the 981 SilverBullet drip. The gate
     // `type == 981 && Main.rand.Next(6) == 0` sits in the fade chain
-    // BETWEEN the 265/355 arms (`:56728`) and the 357 trail (`:56753`) —
+    // BETWEEN the 265/355 arms (`:57673`, `:57691`) and the 357 trail (`:57716`) —
     // the e3 `ai001_silver_bullet_drip_981` emitter's STAGED slot. The
     // dust-279 body (noLightEmittance + noGravity ×0.2) SKIPS with the
     // dust layer; the `Next(6)` draw STAYS (one per sub-step, on the pass
@@ -267,11 +267,11 @@ pub(crate) fn step_dust(
     }
 
     // ---- 4. The rotation tail + clamp -------------------------------------
-    // `:57748-57751` — the default tail: `rotation = Atan2(vy, vx) +
+    // `:58713-58716` — the default tail: `rotation = Atan2(vy, vx) +
     // 1.57f` (the literal 1.57, the C# spells the constant). No kind here
     // has a per-type rotation arm.
     p.rot = p.vel.y.atan2(p.vel.x) + 1.57;
-    // `:57753-57768` — `flag8` true (only 577 opts out), `flag4` false
+    // `:58718-58734` — `flag8` true (only 577 opts out), `flag4` false
     // (1006-only): just the +16 bound (slice A/C's exact-tail convention).
     if p.vel.y > 16.0 {
         p.vel.y = 16.0;
@@ -285,7 +285,7 @@ pub(crate) fn step_dust(
 /// NPC target point is `position + (width / 2, height / 2)` with the C#'s
 /// INT division (an odd hitbox truncates: a 21-px-tall green slime gives
 /// +10, not +10.5). The shared [`npc_center`] is the float
-/// `Entity.Center` half and stays on the 285 re-target (`:18588`).
+/// `Entity.Center` half and stays on the 285 re-target (`:18605`).
 fn npc_center_int(n: &Npc) -> Vec2 {
     let (w, h) = n.size();
     Vec2::new(

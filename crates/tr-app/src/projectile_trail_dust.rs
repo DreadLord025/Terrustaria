@@ -72,11 +72,10 @@ pub(crate) fn next_vector2_circular(rng: &mut dyn DropRng, hw: f32, hh: f32) -> 
     unit * Vec2::new(hw, hh) * rng.next_float()
 }
 
-/// `Utils.NextVector2Square` (`Utils.cs:1251-1254`):
+/// `Utils.NextVector2Square` (`Utils.cs:1278-1281`):
 /// `((max-min)*NextDouble()+min, (max-min)*NextDouble()+min)` — TWO
 /// `NextDouble` draws (X then Y). The 229 Chlorophyte Orb's dust point
 /// consumes it (batch 6).
-#[allow(dead_code)]
 pub(crate) fn next_vector2_square(rng: &mut dyn DropRng, min: f32, max: f32) -> Vec2 {
     let span = max - min;
     Vec2::new(
@@ -98,7 +97,7 @@ pub(crate) struct TrailSlot {
     pub alpha: i32,
     pub direction: i32,
     /// `base.oldVelocity` — the sub-step start velocity the aiStyle-27
-    /// trident trail reads (`Projectile.cs:26451` passim). ZERO for the
+    /// trident trail reads (`Projectile.cs:26738` passim). ZERO for the
     /// arms that don't read it.
     pub old_vel: Vec2,
 }
@@ -122,11 +121,11 @@ impl TrailSlot {
 }
 
 // ---------------------------------------------------------------------------
-// aiStyle 2 — the thrown family (`Projectile.cs:23205-23689`).
+// aiStyle 2 — the thrown family (`Projectile.cs:23361-23884`).
 // ---------------------------------------------------------------------------
 
-/// Site 23687 — the Poisoned Knife's 1-in-20 drip (`Projectile.cs:
-/// 23685-23688`), AFTER the fall clamp: `Next(20) == 0` gates one
+/// Site 23878 — the Poisoned Knife's 1-in-20 drip (`Projectile.cs:
+/// 23876-23879`), AFTER the fall clamp: `Next(20) == 0` gates one
 /// `NewDust(position, w, h, 40, vx*0.1, vy*0.1, 0, default, 0.75)`.
 /// The gate draw runs EVERY tick (the C# `&&` left operand); the dust
 /// body rolls only on the taken branch. Re-arms the i4b-8 skip.
@@ -138,11 +137,11 @@ pub(crate) fn poisoned_knife_drip(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    // `:23685` — the gate, always drawn.
+    // `:23876` — the gate, always drawn.
     if rng.next_range(0, 20) != 0 {
         return;
     }
-    // `:23687` — no post-spawn writes.
+    // `:23878` — no post-spawn writes.
     dust.new_dust(
         &mut DustDraw(rng),
         ctx,
@@ -164,8 +163,8 @@ pub(crate) fn poisoned_knife_drip(
 // lived here was dead (zero callers) and has been removed. The 281 twin
 // ([`bunny_burst`]) stays because `projectile_ai_style49.rs` wires it.
 
-/// Sites 23386/23392/23396 — the Dutchman shell 240's `ai[0] == 3f`
-/// burst (`Projectile.cs:23379-23408`): 7× dust 31, 3× the dust-6 pair,
+/// Sites 23562/23570/23576 — the Dutchman shell 240's `ai[0] == 3f`
+/// burst (`Projectile.cs:23542-23595`): 7× dust 31, 3× the dust-6 pair,
 /// the gore `Next(61,64)` argument (scale 1.25 — the 162/281's is 1.5).
 #[allow(dead_code)]
 pub(crate) fn dutchman_shell_burst(
@@ -175,7 +174,7 @@ pub(crate) fn dutchman_shell_burst(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    // `:23384-23389` — the 7 smoke puffs.
+    // `:23560-23567` — the 7 smoke puffs.
     for _ in 0..7 {
         let idx = dust.new_dust(
             &mut DustDraw(rng), ctx, world, p.pos, p.w as i32, p.h as i32,
@@ -185,7 +184,7 @@ pub(crate) fn dutchman_shell_burst(
         d.velocity *= 0.5;
         d.velocity += p.vel * 0.1;
     }
-    // `:23390-23399` — the 3 ember pairs.
+    // `:23568-23581` — the 3 ember pairs.
     for _ in 0..3 {
         let idx = dust.new_dust(
             &mut DustDraw(rng), ctx, world, p.pos, p.w as i32, p.h as i32,
@@ -203,12 +202,12 @@ pub(crate) fn dutchman_shell_burst(
         d.velocity *= 2.0;
         d.velocity += p.vel * 0.3;
     }
-    // `:23402` — the gore argument draw (scale 1.25, `:23404`).
+    // `:23584` — the gore argument draw (scale 1.25, `:23587`).
     let _ = rng.next_range(61, 64);
 }
 
-/// Site 23618 — the 306 Terra Blade beam's four-point trail
-/// (`Projectile.cs:23610-23624`): while `alpha <= 200`, four dust 184
+/// Site 23808 — the 306 Terra Blade beam's four-point trail
+/// (`Projectile.cs:23800-23815`): while `alpha <= 200`, four dust 184
 /// at `Center - velocity/4 * i`, velocity zeroed, scale pinned 0.7.
 /// NO gate draws — the loop is unconditional inside the alpha gate.
 #[allow(dead_code)]
@@ -220,11 +219,11 @@ pub(crate) fn terra_beam_trail(
     world: &World,
 ) {
     if p.alpha > 200 {
-        return; // `:23612`
+        return; // `:23802`
     }
     let center = p.center();
     for i in 0..4 {
-        // `:23616-23617` — the trail offsets (f32 × int-as-f32).
+        // `:23806-23807` — the trail offsets (f32 × int-as-f32).
         let ox = p.vel.x / 4.0 * i as f32;
         let oy = p.vel.y / 4.0 * i as f32;
         let idx = dust.new_dust(
@@ -232,26 +231,24 @@ pub(crate) fn terra_beam_trail(
             184, 0.0, 0.0, 0, Color::default(), 1.0,
         );
         let d = dust.slot_mut(idx);
-        d.position.x = center.x - ox; // `:23619`
-        d.position.y = center.y - oy; // `:23620`
-        d.velocity *= 0.0; // `:23621`
-        d.scale = 0.7; // `:23622`
+        d.position.x = center.x - ox; // `:23809`
+        d.position.y = center.y - oy; // `:23810`
+        d.velocity *= 0.0; // `:23812`
+        d.scale = 0.7; // `:23813`
     }
 }
 
 // ---------------------------------------------------------------------------
-// aiStyle 4 — the Vilethorn/Nettle family (`Projectile.cs:23694-23829`).
+// aiStyle 4 — the Vilethorn/Nettle family (`Projectile.cs:23885-24019`).
 // ---------------------------------------------------------------------------
 
-/// Sites 23790/23808/23810 — the fade-cross burst (`Projectile.cs:
-/// 23784-23812`): the tick whose alpha crosses 170 (`alpha < 170 &&
+/// Sites 23978/23998/24000 — the fade-cross burst (`Projectile.cs:
+/// 23972-24002`): the tick whose alpha crosses 170 (`alpha < 170 &&
 /// alpha + 5 >= 170` — the PRE-increment read) spawns the per-family
 /// burst: the 150-152 Nettle pair 8× dust 7 (noGravity, ×0.5 velocity),
-/// the default 3× dust 18 + 1× dust 14. The 493/494 variant (`:23795-
-/// 23803`, kinds > 400) is W4-g64's. `fade` is the tick's alpha step
-/// (3 for the Nettle pair, 5 for the Vilethorn — the C# gate reads the
-/// literal 5, so only the +5 families ever cross; kept as the parameter
-/// to mirror the read).
+/// the default 3× dust 18 + 1× dust 14. The 493/494 variant (`:23984-
+/// 23993`, kinds > 400) is W4-g64's. The gate reads the C# literal +5
+/// (the Nettle pair's +3 step still reaches the window at alpha 165..169).
 #[allow(dead_code)]
 pub(crate) fn thorn_fade_burst(
     p: &TrailSlot,
@@ -261,7 +258,7 @@ pub(crate) fn thorn_fade_burst(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    // `:23784` — the crossing gate on the PRE-increment alpha. The C#
+    // `:23972` — the crossing gate on the PRE-increment alpha. The C#
     // literal is `+ 5`; the Nettle pair's +3 step can never satisfy it
     // (165..169 + 5 >= 170 needs alpha >= 165, but alpha < 170 and the
     // +3 ladder lands 168 → 171 skipping the window's lower edge only
@@ -271,18 +268,18 @@ pub(crate) fn thorn_fade_burst(
         return;
     }
     if nettle {
-        // `:23786-23794` — the 150-152 arm: 8× dust 7.
+        // `:23974-23983` — the 150-152 arm: 8× dust 7.
         for _ in 0..8 {
             let idx = dust.new_dust(
                 &mut DustDraw(rng), ctx, world, p.pos, p.w as i32, p.h as i32,
                 7, p.vel.x * 0.025, p.vel.y * 0.025, 200, Color::default(), 1.3,
             );
             let d = dust.slot_mut(idx);
-            d.no_gravity = true; // `:23791`
-            d.velocity *= 0.5; // `:23792`
+            d.no_gravity = true; // `:23979`
+            d.velocity *= 0.5; // `:23981`
         }
     } else {
-        // `:23804-23811` — the default: 3× dust 18 + 1× dust 14.
+        // `:23994-24001` — the default: 3× dust 18 + 1× dust 14.
         for _ in 0..3 {
             dust.new_dust(
                 &mut DustDraw(rng), ctx, world, p.pos, p.w as i32, p.h as i32,
@@ -297,11 +294,11 @@ pub(crate) fn thorn_fade_burst(
 }
 
 // ---------------------------------------------------------------------------
-// aiStyle 5 — the falling stars (`Projectile.cs:23830-24099`).
+// aiStyle 5 — the falling stars (`Projectile.cs:24020-24440`).
 // ---------------------------------------------------------------------------
 
-/// Site 24041 — the Starfury 9's 1-in-4 spark (`Projectile.cs:
-/// 24039-24049`): `NewDustDirect(position, w, h, 86, 0, 0, 127)`, then
+/// Site 24234 — the Starfury 9's 1-in-4 spark (`Projectile.cs:
+/// 24232-24245`): `NewDustDirect(position, w, h, 86, 0, 0, 127)`, then
 /// velocity ×0.7, noGravity, velocity += v×0.3, and the `Next(2) == 0`
 /// position pull-back `-= v*4`. The gate draw runs every tick; the
 /// pull-back roll only on a landed spawn (the C# writes through the
@@ -314,12 +311,12 @@ pub(crate) fn starfury_spark(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    // `:24039` — the gate, always drawn.
+    // `:24232` — the gate, always drawn.
     if rng.next_range(0, 4) != 0 {
         return;
     }
-    // `:24041` — NewDustDirect: a NewDust whose NaN velocity is zeroed
-    // (`Dust.cs:65-73`). The velocity here is the pool's own jitter + 0
+    // `:24234` — NewDustDirect: a NewDust whose NaN velocity is zeroed
+    // (`Dust.cs:66-74`). The velocity here is the pool's own jitter + 0
     // (never NaN), so the fix folds away — the spawn is the plain
     // NewDust on the same stream (the `new_dust_direct` body, cited).
     let idx = dust.new_dust(
@@ -327,24 +324,25 @@ pub(crate) fn starfury_spark(
         86, 0.0, 0.0, 127, Color::default(), 1.0,
     );
     let d = dust.slot_mut(idx);
-    d.velocity *= 0.7; // `:24042`
-    d.no_gravity = true; // `:24043`
-    d.velocity += p.vel * 0.3; // `:24044`
-    // `:24045-24048` — the conditional pull-back.
+    d.velocity *= 0.7; // `:24236`
+    d.no_gravity = true; // `:24237`
+    d.velocity += p.vel * 0.3; // `:24239`
+    // `:24240-24243` — the conditional pull-back.
     if rng.next_range(0, 2) == 0 {
         d.position -= p.vel * 4.0;
     }
 }
 
-/// Site 24054 — the `ai[1] == 1 || type == 92` arm's 1-in-10 sparkle
-/// (`Projectile.cs:24051-24061`): light 0.9 (the machine keeps the
+/// Site 24250 — the `ai[1] == 1 || type == 92` arm's 1-in-10 sparkle
+/// (`Projectile.cs:24247-24258`): light 0.9 (the machine keeps the
 /// write), `Next(10) == 0` → dust 58 at v×0.5, alpha 150, scale 1.2.
 /// The following `Next(20) == 0` gore gate and its `Next(16,18)` type
 /// argument belong to the gore lane ([`crate::projectile_gore_a::
 /// ai_style2_gore`]); the caller runs it immediately after this dust
 /// half, so the gate is drawn exactly once per tick. The 955 Star
-/// Cannon star shares the arm when bounced (`ai[1] == 1`) — kind > 400,
-/// W4-g64's gate.
+/// Cannon star has its OWN arm (`type == 12 || type == 955`,
+/// `Projectile.cs:24162-24179`) caught BEFORE this branch, with
+/// different dust logic — kind > 400, W4-g64's gate.
 pub(crate) fn falling_star_sparkle(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -352,7 +350,7 @@ pub(crate) fn falling_star_sparkle(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    // `:24054` — the dust gate, always drawn.
+    // `:24250` — the dust gate, always drawn.
     if rng.next_range(0, 10) == 0 {
         dust.new_dust(
             &mut DustDraw(rng), ctx, world, p.pos, p.w as i32, p.h as i32,
@@ -362,7 +360,7 @@ pub(crate) fn falling_star_sparkle(
 }
 
 // ---------------------------------------------------------------------------
-// aiStyle 8 — the bouncing casters (`Projectile.cs:24233-24365`).
+// aiStyle 8 — the bouncing casters (`Projectile.cs:24441-24588`).
 // ---------------------------------------------------------------------------
 
 // PP3: the Water Bolt 27's lava-bounce burst/trail (`water_bolt_bounce`,
@@ -372,9 +370,9 @@ pub(crate) fn falling_star_sparkle(
 // the duplicates that lived here were dead (zero callers) and have been
 // removed. The C# order is unchanged in the canonical lane.
 
-/// Sites 24318/24328 — the Ball of Frost 253's 2× dust 135
-/// (`Projectile.cs:24314-24323`) and the default arm's 2× dust 6
-/// (`:24324-24337`, the 15/258 kinds ≤ 400; the 258's getGoodWorld
+/// Sites 24536/24546 — the Ball of Frost 253's 2× dust 135
+/// (`Projectile.cs:24532-24541`) and the default arm's 2× dust 6
+/// (`:24542-24555`, the 15/258 kinds ≤ 400; the 258's getGoodWorld
 /// noLight write folds false — the classic port, `Main.cs:66841`).
 /// Both: speeds v×0.2, alpha 100, scale 2, noGravity, velocity ×0.3
 /// per axis. `frost` picks the 135 arm.

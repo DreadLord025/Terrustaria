@@ -566,11 +566,12 @@ impl std::fmt::Display for PlayerFileError {
 /// only; any trailing PKCS7 padding stays in the output and is simply never
 /// read (`Deserialize` stops at the logical field end).
 ///
-/// This is the raw block primitive. A real on-disk load must NOT feed it a
-/// non-block-aligned ciphertext: the .NET `CryptoStream` throws on the final
-/// partial block (`Player.cs:55797-55801`), while this helper would silently
-/// drop the remainder (D3-9). The disk readers use
-/// [`decrypt_player_ciphertext`], which rejects the ragged tail.
+/// This is the raw block primitive. The .NET `CryptoStream` decrypts whole
+/// blocks on demand and only throws when a read actually reaches the final
+/// partial block (`Player.cs:55797-55802`); a ragged trailing tail left past
+/// the parsed fields is therefore never touched and the C# load succeeds, so
+/// the port decrypts the complete blocks and drops the trailing partial one
+/// (c13884). [`decrypt_player_ciphertext`] is the disk-reader entry point.
 pub fn cbc_decrypt(data: &[u8]) -> Vec<u8> {
     let cipher = Aes128::new((&ENCRYPTION_KEY).into());
     let mut out = vec![0u8; data.len() - data.len() % 16];
@@ -587,15 +588,13 @@ pub fn cbc_decrypt(data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The read-side disk decrypt with the `CryptoStream` length rule
-/// (`Player.cs:55797-55802`): a `.NET` decryptor refuses a final partial
-/// block, so a ragged ciphertext is a failed load (D3-9) — never a successful
-/// parse of a silently truncated prefix. `Ok` output still carries the PKCS7
-/// padding, exactly like [`cbc_decrypt`].
+/// The read-side disk decrypt (`Player.cs:55797-55802`): whole blocks only,
+/// the trailing partial block (if any) is dropped. That matches the C#
+/// `CryptoStream` (`PaddingMode.None`): it decrypts lazily and only throws if
+/// `Deserialize` actually reads into the partial final block, where the port
+/// then fails with `Truncated` because the bytes are absent (c13884). Output
+/// still carries the PKCS7 padding, exactly like [`cbc_decrypt`].
 fn decrypt_player_ciphertext(raw: &[u8]) -> Result<Vec<u8>, PlayerFileError> {
-    if raw.len() % 16 != 0 {
-        return Err(PlayerFileError::Truncated("ciphertext"));
-    }
     Ok(cbc_decrypt(raw))
 }
 
@@ -689,8 +688,8 @@ pub fn read_player_name(path: &Path) -> Option<String> {
 /// [`read_player_file`] (no `.bak` restore тАФ that wrapper owns it).
 fn read_player_file_at(path: &Path) -> Result<PlayerFile, PlayerFileError> {
     let raw = std::fs::read(path)?;
-    // D3-9: `CryptoStream` rejects a non-block-aligned ciphertext; a silent
-    // whole-block truncation could otherwise parse a prefix and re-save it.
+    // c13884: the partial final block is dropped like C#'s lazy CryptoStream;
+    // bytes the walk actually needs past it still fail as Truncated.
     let plain = decrypt_player_ciphertext(&raw)?;
     let mut file = read_player_bytes(&plain)?;
     // `LoadPlayer:55820-55823`: a zero lastTimePlayerWasSaved falls back to
@@ -1197,8 +1196,13 @@ fn read_player_fields(
     is_favorite: bool,
     depth: u8,
 ) -> Result<PlayerFile, PlayerFileError> {
-    // `Player.LoadPlayer` (`Player.cs:55812`): `if (num > 329) { ... LaterVersion ... }`.
+    // `Player.LoadPlayer` (`Player.cs:55812-55818`): for a version > 329 the
+    // C# sets `LaterVersion` and then reads the name INSIDE the try
+    // (`:55815`); an unreadable/EOF name throws -> catch -> `UnknownError`, so
+    // `GetFileData` promotes `<path>.bak` (`:56600-56602`). Only a readable
+    // name yields `LaterVersion` (c13885).
     if version > RELEASE {
+        r.cs_string_lossy().ok_or(PlayerFileError::Truncated("name"))?;
         return Err(PlayerFileError::LaterVersion(version));
     }
     // The per-player tail the walk captures as it goes тАФ created up-front so
@@ -3379,7 +3383,7 @@ pub fn kill_player_files(path: &Path) {
 /// renamed either.
 pub fn rename_player_file(path: &Path, new_name: &str) -> Result<(), PlayerFileError> {
     let raw = std::fs::read(path)?;
-    // D3-9: a ragged ciphertext is a failed load, not a prefix parse.
+    // c13884: the partial final block is dropped like C#'s lazy CryptoStream.
     let plain = decrypt_player_ciphertext(&raw)?;
     // The load gate: a file the listing would skip cannot be renamed either.
     // It yields the Player the C# then re-serialises (the read walk already
@@ -5968,12 +5972,14 @@ mod tests {
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
-    /// D3-9 - a ciphertext whose length is not a multiple of the 16-byte AES
-    /// block must be a failed load (the C# `CryptoStream` throws on the final
-    /// partial block), not a silent whole-block truncation that can parse and
-    /// then re-save a damaged prefix (`Player.cs:55797-55801`).
+    /// c13884 - the C# `CryptoStream` (`PaddingMode.None`,
+    /// `Player.cs:55797-55802`) decrypts lazily block-by-block: a ragged
+    /// trailing partial block past the fields `Deserialize` consumes is never
+    /// read, so the load succeeds; only a read that reaches the partial block
+    /// fails. The port drops the partial block and fails only when the walk
+    /// needs the missing bytes.
     #[test]
-    fn d3_9_a_ragged_ciphertext_is_rejected() {
+    fn d3_9_a_ragged_ciphertext_tail_matches_the_lazy_cryptostream() {
         let dir = crate::test_world_helpers::test_scratch("plr-ragged");
         let path = dir.join("Ragged.plr");
         let whole = write_player_bytes(&sample());
@@ -5981,18 +5987,17 @@ mod tests {
         let mut bytes = whole.clone();
         bytes.extend_from_slice(&[0xAA, 0xBB, 0xCC, 0xDD, 0xEE]);
         std::fs::write(&path, &bytes).unwrap();
-        let err = match read_player_file_at(&path) {
-            Ok(_) => panic!("the ragged tail must fail the load"),
-            Err(e) => e,
-        };
+        let file = read_player_file_at(&path).expect("a ragged tail past the body loads");
+        assert_eq!(file.name, sample().name);
+        // A ragged cut INSIDE the body loses the partial block, so the walk
+        // hits the missing bytes and fails (C# throws on that read).
+        let mut mid = whole[..whole.len() - 32].to_vec();
+        mid.extend_from_slice(&[0xAA, 0xBB, 0xCC]);
+        std::fs::write(&path, &mid).unwrap();
         assert!(
-            matches!(err, PlayerFileError::Truncated("ciphertext")),
-            "the ragged ciphertext is a Truncated load, got {err:?}"
+            read_player_file_at(&path).is_err(),
+            "a ragged cut inside the body fails"
         );
-        // The aligned prefix alone still decrypts and parses; the D3-9 gate is
-        // what keeps that prefix from silently becoming the character.
-        let prefix = read_player_bytes(&cbc_decrypt(&whole)).expect("the aligned prefix parses");
-        assert_eq!(prefix.name, sample().name);
         crate::test_world_helpers::remove_scratch(&dir);
     }
 

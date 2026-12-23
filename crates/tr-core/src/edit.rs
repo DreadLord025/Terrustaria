@@ -14,7 +14,7 @@ pub use place::{
     place_item_tile_kills_with_rng, place_item_tile_kills_with_rng_players,
     place_item_tile_kills_with_rng_players_full, place_item_tile_with_rng, place_object,
     place_object_with_landed, place_object_with_landed_rng, place_tile, place_tile_forced,
-    place_torch,
+    place_tile_with_entities, place_torch,
 };
 mod wall;
 // S1-P-i33 — the wall-edit table (drop conversions, the FULL Main.wallHouse,

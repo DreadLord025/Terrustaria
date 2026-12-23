@@ -1,7 +1,7 @@
 //! `Terraria.PopupText` (`PopupText.cs:10-998`) — the floating item-name
 //! popups. Ported: the reforge reveal (W4-g57): the two contexts
 //! `ItemReforge` / `ItemReforge_Best` that `Main.ReforgeItemInReforgeSlot`
-//! spawns (`Main.cs:41906`); plus (c1486) the item-pickup contexts
+//! spawns (`Main.cs:43004`); plus (c1486) the item-pickup contexts
 //! `RegularItemPickup` / `ItemPickupToVoidContainer` through
 //! [`spawn_item_pickup`] — the full `NewText` (`PopupText.cs:194-393`) with
 //! the stack-merge loop, the coin text (`ValueToName`, `:543-649`) and

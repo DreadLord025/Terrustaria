@@ -128,7 +128,7 @@ pub const OPTION_TABLE: &[SeedOptionDecl] = &[
     // `WorldSeedOption_NotTheBees.cs:11-12`
     SeedOptionDecl {
         id: SeedOptionId::NotTheBees,
-        server_name: "notthebees",
+        server_name: Some("notthebees"),
         names: &["notthebees"],
         values: &[],
     },
@@ -136,56 +136,56 @@ pub const OPTION_TABLE: &[SeedOptionDecl] = &[
     // (the world-creation screen strips the leading zero, `int.Parse`).
     SeedOptionDecl {
         id: SeedOptionId::Drunk,
-        server_name: "drunk",
+        server_name: Some("drunk"),
         names: &[],
         values: &[5162020],
     },
     // `WorldSeedOption_Anniversary.cs:11-12`
     SeedOptionDecl {
         id: SeedOptionId::Anniversary,
-        server_name: "celebration",
+        server_name: Some("celebration"),
         names: &["celebrationmk10"],
         values: &[5162021, 5162011],
     },
     // `WorldSeedOption_DontStarve.cs:11-12`
     SeedOptionDecl {
         id: SeedOptionId::DontStarve,
-        server_name: "theconstant",
+        server_name: Some("theconstant"),
         names: &["constant", "theconstant", "eye4aneye", "eyeforaneye"],
         values: &[],
     },
     // `WorldSeedOption_ForTheWorthy.cs:11-12`
     SeedOptionDecl {
         id: SeedOptionId::ForTheWorthy,
-        server_name: "fortheworthy",
+        server_name: Some("fortheworthy"),
         names: &["fortheworthy"],
         values: &[],
     },
     // `WorldSeedOption_NoTraps.cs:11-12`
     SeedOptionDecl {
         id: SeedOptionId::NoTraps,
-        server_name: "notraps",
+        server_name: Some("notraps"),
         names: &["notraps"],
         values: &[],
     },
     // `WorldSeedOption_Remix.cs:11-12`
     SeedOptionDecl {
         id: SeedOptionId::Remix,
-        server_name: "remix",
+        server_name: Some("remix"),
         names: &["dontdigup"],
         values: &[],
     },
     // `WorldSeedOption_Everything.cs:44-45`
     SeedOptionDecl {
         id: SeedOptionId::Everything,
-        server_name: "zenith",
+        server_name: Some("zenith"),
         names: &["getfixedboi"],
         values: &[],
     },
     // `WorldSeedOption_Skyblock.cs:11-12`
     SeedOptionDecl {
         id: SeedOptionId::Skyblock,
-        server_name: "skyblock",
+        server_name: Some("skyblock"),
         names: &["skyblock"],
         values: &[],
     },

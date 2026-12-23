@@ -3495,12 +3495,12 @@ impl Audio {
             // façade, the GetRandomPitch NextFloat rides the audio stream).
             7 => "NPC_Killed_7",
             // AUDIT-19 `a19-xref-legacy-npc-1` — the 1055 Ghoulder's
-            // `PlaySound(SoundID.NPCDeath6, x, y)` (`Projectile.cs:74869`
+            // `PlaySound(SoundID.NPCDeath6, x, y)` (`Projectile.cs:76399`
             // per the drain's `-6` named-route sentinel) is a
             // `LegacySoundStyle` call, so it binds this style overload and
             // consumes ONE GetRandomPitch NextFloat before case 4's pitch
-            // draw. The `(4, 6)` INT sites (`NPC.cs:41838`/`:42338`/
-            // `:42611`) keep `play_npc_death_int`.
+            // draw. The `(4, 6)` INT sites (`NPC.cs:42305`/`:42811`/
+            // `:42918`/`:43088`) keep `play_npc_death_int`.
             6 => "NPC_Killed_6",
             3 => "NPC_Killed_3",
             13 => "NPC_Killed_13",
@@ -3514,9 +3514,9 @@ impl Audio {
             61 => "NPC_Killed_61",
             // W4-f2 closeout (e9b tail union, research/94 §10) — the
             // balloon pops' `this.DeathSound` = `NPCDeath63`
-            // (`SetDefaults` 686/594, `NPC.cs:17636`/`:16716`; the
-            // ClumsySlimeBalloon `:43726` + the WindyBalloon
-            // `:47951`/`:48062` sites, the style façade).
+            // (`SetDefaults` 686/594, `NPC.cs:17677`/`:16756`; the
+            // ClumsySlimeBalloon `:44220` + the WindyBalloon
+            // `:48531`/`:48642` sites, the style façade).
             63 => "NPC_Killed_63",
             _ => return None,
         };
@@ -3529,16 +3529,16 @@ impl Audio {
     /// S1-E-21g — the int-overload peer of [`Audio::play_npc_death_sound`]
     /// (`SoundEngine.cs:102-108` — NO `GetRandomPitch` NextFloat). The
     /// wave-G call sites: the tower dissolve's `PlaySound(4, Center, 22)`
-    /// (`NPC.cs:39059`) and the Moon parts' laser wind-up
-    /// `PlaySound(4, pos, 6)` (`NPC.cs:41838`/`:42338`/`:42611`).
+    /// (`NPC.cs:39484`) and the Moon parts' laser wind-up
+    /// `PlaySound(4, pos, 6)` (`NPC.cs:42305`/`:42811`/`:42918`/`:43088`).
     /// S1-E-21h d77 adds style 19 — the Sharknado bolt's `Kill()` cry
-    /// (`Projectile.cs:73763`), drained on the `UpdateProjectiles` stream —
+    /// (`Projectile.cs:75188`), drained on the `UpdateProjectiles` stream —
     /// and style 7, the Stardust Jellyfish's `Kill()` cry (`:73887`, the
     /// re-probe wave: the row lives on d11, the cue's position is the
     /// derived centre − 40 post-recentre read).
-    /// `PlaySound(4, pos, 6)` (`NPC.cs:41838`/`:42338`/`:42611`). W4-c13
+    /// `PlaySound(4, pos, 6)` (`NPC.cs:42305`/`:42811`/`:42918`/`:43088`). W4-c13
     /// adds style 3 — the Detonating Bubble's EVERY-strike `HitEffect`
-    /// cue (`NPC.cs:84231`, the 371 arm plays live or dead, ahead of the
+    /// cue (`NPC.cs:85342`, the 371 arm plays live or dead, ahead of the
     /// strike's own NPCHit3).
     pub fn play_npc_death_int(
         &mut self,

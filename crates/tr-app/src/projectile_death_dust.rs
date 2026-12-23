@@ -773,19 +773,19 @@ fn death_bursts(
         55 | 719 => plain_burst(s, dust, rng, ctx, world, 5, 18, 0.0, 0.0, 0, Color::default(), 1.5, None, true),
         // `:76293-76303` — the 158: 10 dust-9, noGravity + velocity -= vel×0.5.
         158 => velocity_sub_burst(s, dust, rng, ctx, world, 10, 9, 0.5),
-        // `:74780-74789` — the 159: 10 dust-11, noGravity + velocity -= vel×0.5.
+        // `:76304-76314` — the 159: 10 dust-11, noGravity + velocity -= vel×0.5.
         159 => velocity_sub_burst(s, dust, rng, ctx, world, 10, 11, 0.5),
-        // `:74790-74799` — the 160: 10 dust-19, noGravity + velocity -= vel×0.5.
+        // `:76315-76325` — the 160: 10 dust-19, noGravity + velocity -= vel×0.5.
         160 => velocity_sub_burst(s, dust, rng, ctx, world, 10, 19, 0.5),
-        // `:74800-74809` — the 161: 10 dust-11, noGravity + velocity -= vel×0.5.
+        // `:76326-76336` — the 161: 10 dust-11, noGravity + velocity -= vel×0.5.
         161 => velocity_sub_burst(s, dust, rng, ctx, world, 10, 11, 0.5),
-        // `:74752-74759` — the 1124: 5 dust-26 (no post write, no draw).
+        // `:76274-76281` — the 1124: 5 dust-26 (no post write, no draw).
         1124 => plain_burst(s, dust, rng, ctx, world, 5, 26, 0.0, 0.0, 0, Color::default(), 1.0, None, false),
-        // `:75592-75599` — the 2/82: 10 dust-6 alpha 100 (no post write).
+        // `:77179-77186` — the 2/82: 10 dust-6 alpha 100 (no post write).
         2 | 82 => plain_burst(s, dust, rng, ctx, world, 10, 6, 0.0, 0.0, 100, Color::default(), 1.0, None, false),
-        // `:75570-75577` — the 51/267: 5 dust-0 scale 0.7 (no post write).
+        // `:77157-77164` — the 51/267: 5 dust-0 scale 0.7 (no post write).
         51 | 267 => plain_burst(s, dust, rng, ctx, world, 5, 0, 0.0, 0.0, 0, Color::default(), 0.7, None, false),
-        // `:75644-75653` — the 3/48/54/599/909: 10 dust-1, speed = vel×0.1,
+        // `:77235-77242` — the 3/48/54/599/909: 10 dust-1, speed = vel×0.1,
         // scale 0.75 (no post write).
         3 | 48 | 54 | 599 | 909 => plain_burst(s, dust, rng, ctx, world, 10, 1, s.vel.x * 0.1, s.vel.y * 0.1, 0, Color::default(), 0.75, None, false),
         // `:77243-77250` — the 330: 10 dust-0, speed = vel×0.4, scale 0.75.
@@ -1133,7 +1133,7 @@ fn death_bursts(
         // `:74918-74932` — the 462: the 435 shape, dust-229, position −= One×4
         // before the Lerp.
         462 => center_lerp_burst(s, dust, rng, ctx, world, 5, 10, 229, 0.5, 1.6, true),
-        // `:73479-73491` — the 732: Next(5,10) dust-226 at Center, vel×1.6 + Y−−
+        // `:74879-74892` — the 732: Next(5,10) dust-226 at Center, vel×1.6 + Y−−
         // then vel = vel×0.5 + baseVel×(i/count)×0.7, position Lerp→Center 0.5,
         // noGravity.
         732 => {

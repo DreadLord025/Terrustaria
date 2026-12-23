@@ -319,8 +319,9 @@ pub(super) fn clear_everything(world: &mut World, x: i32, y: i32) {
 
 /// `Actions.SetTile` (`Actions.cs:203-236`, `setSelfFrames: false`): the
 /// `Clear(~(TileDataType.Wiring | TileDataType.Actuator))` mask
-/// (`Tile.cs:744-790`) clears tile/wall/liquid/slope/paint + the wall frame,
-/// wiring/actuator/inActive survive; then kind set + active. The wall does
+/// (`Tile.cs:744-790`) clears tile/wall/liquid/slope/paint + the wall frame and
+/// never runs the Actuator arm (that arm would clear actuator + inActive), so
+/// wiring, actuator and inActive survive; then kind set + active. The wall does
 /// NOT survive (unlike `Tile.ResetToType`).
 fn set_tile_action(t: &mut Tile, kind: u16) {
     let keep = t.flags & (crate::tile::FLAG_ACTUATOR | crate::tile::FLAG_INACTIVE);
@@ -337,7 +338,8 @@ fn set_tile_action(t: &mut Tile, kind: u16) {
 /// `Actions.SetTile` with the `World`-side paint/coating clear: the mask's
 /// `TilePaint` + `WallPaint` arms (`Tile.cs:759-766`) wipe both the tile's
 /// `meta` paint (done by [`set_tile_action`]) and the `extras` wall paint/Echo
-/// coatings. Wiring + actuator/inActive survive, so `World::wires` is kept.
+/// coatings. Wiring + actuator/inActive survive (the Clear mask excludes both
+/// Wiring and Actuator, so the Actuator arm never runs), so `World::wires` is kept.
 fn set_tile_action_at(world: &mut World, x: i32, y: i32, kind: u16) {
     {
         let Some(t) = world.tile_mut(x, y) else {
@@ -351,17 +353,19 @@ fn set_tile_action_at(world: &mut World, x: i32, y: i32, kind: u16) {
 /// `Actions.PlaceWall` (`Actions.cs:524-549`): the wall write plus
 /// `WorldGen.SquareWallFrame(x, y)` and the four-neighbour calls
 /// (`:539-546`; default `neighbors = true`). Each `SquareWallFrame`
-/// (`WorldGen.cs:80198-80209`) is a 3×3 `reframe_walls_area` with a centre
-/// reset roll, so the call order matters for the framing stream.
-fn place_wall_action(world: &mut World, x: i32, y: i32, wall: u16) {
+/// (`WorldGen.cs:81707-81717`) is a 3×3 `reframe_walls_area` with a centre
+/// reset roll drawn from the pass `genRand` stream (`WorldGen.genRand` is
+/// `Main.rand` inside a worldgen pass), so the call order matters for the
+/// framing stream.
+fn place_wall_action(world: &mut World, rng: &mut Rng, x: i32, y: i32, wall: u16) {
     if let Some(t) = world.tile_mut(x, y) {
         t.wall = wall;
     }
-    crate::framing::reframe_walls_area(world, x, y, 1, true);
-    crate::framing::reframe_walls_area(world, x + 1, y, 1, true);
-    crate::framing::reframe_walls_area(world, x - 1, y, 1, true);
-    crate::framing::reframe_walls_area(world, x, y - 1, 1, true);
-    crate::framing::reframe_walls_area(world, x, y + 1, 1, true);
+    crate::framing::reframe_walls_area_with_rng(world, x, y, 1, true, &mut rng.0);
+    crate::framing::reframe_walls_area_with_rng(world, x + 1, y, 1, true, &mut rng.0);
+    crate::framing::reframe_walls_area_with_rng(world, x - 1, y, 1, true, &mut rng.0);
+    crate::framing::reframe_walls_area_with_rng(world, x, y - 1, 1, true, &mut rng.0);
+    crate::framing::reframe_walls_area_with_rng(world, x, y + 1, 1, true, &mut rng.0);
 }
 
 /// `Modifiers.Expand(1)` (`Modifiers.cs:50-61`): the 3×3 box around the cell,
@@ -376,28 +380,28 @@ fn expand1(world: &mut World, x: i32, y: i32, mut f: impl FnMut(&mut World, i32,
 
 /// The anthill/larva shaft ring — `Circle(2,3) + IsSolid + SetTile(397) +
 /// PlaceWall(187)` (`AnthillEntrance.cs:28`, `LarvaHoleEntrance.cs:28`).
-fn shaft_ring(world: &mut World, cx: i32, cy: i32) {
+fn shaft_ring(world: &mut World, rng: &mut Rng, cx: i32, cy: i32) {
     circle(world, (cx, cy), 2, 3, |world, x, y| {
         if is_solid(world, x, y) {
             set_tile_action_at(world, x, y, TILE_HARDENED_SAND);
-            place_wall_action(world, x, y, WALL_SANDSTONE);
+            place_wall_action(world, rng, x, y, WALL_SANDSTONE);
         }
     });
 }
 
 /// The 1×1 shaft-clear chain's tail — `IsSolid + Clear + PlaceWall(187)`
 /// (`AnthillEntrance.cs:27`, the Blotches-less variant).
-fn clear_solid_wall(world: &mut World, x: i32, y: i32) {
+fn clear_solid_wall(world: &mut World, rng: &mut Rng, x: i32, y: i32) {
     if is_solid(world, x, y) {
         clear_everything(world, x, y);
-        place_wall_action(world, x, y, WALL_SANDSTONE);
+        place_wall_action(world, rng, x, y, WALL_SANDSTONE);
     }
 }
 
 // --- AnthillEntrance ----------------------------------------------------------
 
-/// `AnthillEntrance.Place` (`AnthillEntrance.cs:9-19`): 2-4 holes over the
-/// desert band, each a `PlaceAt` shaft.
+/// `AnthillEntrance.Place` (`AnthillEntrance.cs:9-19`): 2-3 holes (`Next(2, 4)`,
+/// upper bound exclusive) over the desert band, each a `PlaceAt` shaft.
 fn anthill_place(world: &mut World, desc: &DesertGeom, rng: &mut Rng) {
     let num = rng.range(2, 4);
     for i in 0..num {
@@ -445,21 +449,21 @@ fn anthill_place_at(
         // IsSolid+Clear+PlaceWall variant, below it the Blotches variant
         // (`:26-27`).
         if i < position.1 {
-            clear_solid_wall(world, num, i);
+            clear_solid_wall(world, rng, num, i);
         } else {
             let (cx, cy) = (num, i);
-            blotched_gen_shared(world, rng, cx, cy, 2, &mut |world, x, y| {
-                clear_solid_wall(world, x, y);
+            blotched_gen_shared(world, rng, cx, cy, 2, &mut |world, rng, x, y| {
+                clear_solid_wall(world, rng, x, y);
             });
         }
         // `:35`: the Circle(2,3) ring every row.
-        shaft_ring(world, num, i);
+        shaft_ring(world, rng, num, i);
         if i % 3 == 0 && i >= position.1 {
             num += rng.range(-1, 2);
             // `:39`: the blotched rect again at the drifted column.
             let (cx, cy) = (num, i);
-            blotched_gen_shared(world, rng, cx, cy, 2, &mut |world, x, y| {
-                clear_solid_wall(world, x, y);
+            blotched_gen_shared(world, rng, cx, cy, 2, &mut |world, rng, x, y| {
+                clear_solid_wall(world, rng, x, y);
             });
             if i >= position.1 + 5 {
                 // `:42`: pair2 — Circle(hr,3) + SkipWalls(187) + SetTile(53).
@@ -473,11 +477,11 @@ fn anthill_place_at(
                 // `:43`: pair3 — Circle(hr-2,3) + PlaceWall(187).
                 let (cx, cy) = (num, i);
                 circle(world, (cx, cy), hole_radius - 2, 3, |world, x, y| {
-                    place_wall_action(world, x, y, WALL_SANDSTONE);
+                    place_wall_action(world, rng, x, y, WALL_SANDSTONE);
                 });
             }
             // `:45`: the ring again at the drifted column.
-            shaft_ring(world, num, i);
+            shaft_ring(world, rng, num, i);
         }
         i += 1;
     }
@@ -491,7 +495,7 @@ fn anthill_place_at(
     circle(world, top_origin, hole_radius / 2, hole_radius / 3, |world, x, y| {
         clear_tile_keep(world, x, y);
         expand1(world, x, y, |world, ex, ey| {
-            place_wall_action(world, ex, ey, 0);
+            place_wall_action(world, rng, ex, ey, 0);
         });
     });
     // `:49`: ModShapes.All(data) + Smooth() — every recorded tail cell,

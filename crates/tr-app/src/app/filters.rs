@@ -1104,13 +1104,45 @@ impl FilterDriver {
             .collect();
         self.moon_lord_row_params = [None; 2];
         self.moon_lord = None;
+        let mut moon_lord_row_strength: [Option<f32>; 2] = [None; 2];
         for i in moon_lord_rows {
             if self.moon_lord_rows[i].opacity > 0.0 {
                 let (params, strength) = self.moon_lord_row_params_at(i, metrics, inputs);
-                self.latest_filter_strength = strength;
+                moon_lord_row_strength[i] = Some(strength);
                 self.moon_lord_row_params[i] = Some(params);
                 self.moon_lord = Some(params);
             }
+        }
+        // `MoonLordScreenShaderData.Apply` (`MoonLordScreenShaderData.cs:81-96`)
+        // publishes `LatestFilterStrength` once per visible filter and
+        // `FilterManager.EndCapture` (`FilterManager.cs:157-195`) applies them in
+        // `_activeFilters` order, so the last visible `MoonLordScreenShaderData`
+        // node in `active_order` wins — the `MoonLordShake` entry counts at its
+        // real list position (not unconditionally before the `FilterMoonLord`
+        // rows, and the rows do not always overwrite the shake).
+        let mut latest_strength: Option<f32> = None;
+        for &entry in &self.active_order {
+            match entry {
+                ActiveEntry::Filter(FilterId::MoonLordShake) => {
+                    if self.board.is_visible(FilterId::MoonLordShake) {
+                        let (_, strength) = tr_core::scene::moon_lord_shader_apply(
+                            false,
+                            metrics.center,
+                            inputs.moon_lord_npcs,
+                        );
+                        latest_strength = Some(strength);
+                    }
+                }
+                ActiveEntry::MoonLordRow(i) => {
+                    if let Some(strength) = moon_lord_row_strength[i] {
+                        latest_strength = Some(strength);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(strength) = latest_strength {
+            self.latest_filter_strength = strength;
         }
         // The `Overlays.Scene` storm twins keep their own slot: the background
         // side fades in as the foreground `UseOpacity` drains behind a backwall
@@ -1165,13 +1197,15 @@ impl FilterDriver {
         // `uTime = GlobalTimeWrappedHourly` (`:146`).
         params.time = inputs.global_time;
         // `uScreenResolution = UnscaledScreenSize` (`ScreenShaderData.cs:96`):
-        // `screen / RenderZoom`, where `RenderZoom = ForcedMinimumZoom *
-        // Clamp(GameZoomTarget, 1, 2)` (`Main.cs:61998-61999`). `inputs.zoom`
-        // is already the clamped GameZoomTarget; the port was missing the
-        // big-window `ForcedMinimumZoom` factor (J6-7), which stretched every
-        // image-space pass on viewports above 1920×1200.
-        let render_zoom =
+        // `screen / RenderZoom`, where `RenderZoom = ZoomMatrix.M11` is
+        // `Utils.Round(_zoom / (1f / 128f)) * (1f / 128f)` (`SpriteViewMatrix.cs:149-154`,
+        // banker's rounding) over `ForcedMinimumZoom * Clamp(GameZoomTarget, 1, 2)`
+        // (`Main.cs:63704`). `inputs.zoom` is the clamped GameZoomTarget; snap the
+        // product to 1/128 exactly like `app::frame::snapped_render_zoom` (same as
+        // the draw path) instead of dividing by the raw zoom.
+        let raw_zoom =
             super::App::forced_minimum_zoom((inputs.screen[0], inputs.screen[1])) * inputs.zoom;
+        let render_zoom = (raw_zoom / (1.0 / 128.0)).round_ties_even() * (1.0 / 128.0);
         params.screen_resolution = [
             inputs.screen[0] / render_zoom,
             inputs.screen[1] / render_zoom,

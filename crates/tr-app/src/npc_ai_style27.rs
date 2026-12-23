@@ -235,12 +235,12 @@ pub struct Style27Context<'a> {
     pub spawns: &'a mut Vec<Style27Spawn>,
 }
 
-/// `NPC.AI()`'s aiStyle-27 arm (`NPC.cs:25635-26052`), one tick.
+/// `NPC.AI()`'s aiStyle-27 arm (`NPC.cs:25805-26227`), one tick.
 pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
     let (w, h) = npc.size();
     let wi = w as i32;
     let hi = h as i32;
-    // `:25637-25640` — the world-edge kill. NOTE: no return — the C#
+    // `:25807-25810` — the world-edge kill. NOTE: no return — the C#
     // deactivates and keeps running the tick.
     if npc.x < 160.0 || npc.x > ((world.width - 10) * 16) as f32 {
         // `this.active = false` with `life` intact — NOT a death. The port's
@@ -248,9 +248,10 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
         // cull, no loot/gore), so the death sweep never runs.
         npc.encourage_despawn(0);
     }
-    // `:25641` — NetUpdateLowPriority (the net-spam flag stand-in).
-    npc.net_update = true;
-    // `:25642-25647` — the first-tick band reset.
+    // `:25811` — NetUpdateLowPriority (`NPC.cs:91817-91820`): arms only
+    // the `netUpdatePendingFullSpamCooldown` latch, not `netUpdate`.
+    npc.net_update_low = true;
+    // `:25812-25817` — the first-tick band reset.
     if npc.local_ai[0] == 0.0 {
         npc.local_ai[0] = 1.0;
         *ctx.wof_draw_bottom = -1;
@@ -603,7 +604,7 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
         }
         // `:26171-26172` — the cadence gate draw (every expert tick).
         if ctx.rng.next_max((num365 as f64 * 0.7) as i32) == 0 {
-            // `:26001-26010` — collect up to 10 live Hungry ai[0]s in
+            // `:26174-26183` — collect up to 10 live Hungry ai[0]s in
             // slot order (the caller pre-collects; the C# caps at 10).
             let mut array = [0.0f32; 10];
             let mut num366 = 0usize;
@@ -614,11 +615,11 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
                 }
             }
             let max_value = 1 + num366 as i32 * 2;
-            // `:26012` — the second draw, only under the < 10 gate.
+            // `:26185` — the second draw, only under the < 10 gate.
             if num366 < 10 && ctx.rng.next_max(max_value) <= 1 {
                 let mut num368 = -1i32;
                 for _ in 0..1000 {
-                    // `:26017-26032` — the free-slot pick loop.
+                    // `:26188-26206` — the free-slot pick loop.
                     let num370 = ctx.rng.next_max(10);
                     let num371 = num370 as f32 * 0.1 - 0.05;
                     let mut flag41 = true;
@@ -634,7 +635,7 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
                     }
                 }
                 if num368 >= 0 {
-                    // `:26036` — the respawn at (position.X, num355).
+                    // `:26209` — the respawn at (position.X, num355).
                     ctx.spawns.push(Style27Spawn {
                         npc_type: 115,
                         x: npc.x as i32,
@@ -647,11 +648,11 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
             }
         }
     }
-    // `:26041-26051` — the ONE-TIME init: two mirror eyes + 11 Hungries.
+    // `:26214-26226` — the ONE-TIME init: two mirror eyes + 11 Hungries.
     if ctx.not_client && npc.local_ai[0] == 1.0 {
         npc.local_ai[0] = 2.0;
         let center_y = npc.y + h * 0.5;
-        // `:26044` — the top eye, ai0 = 1.
+        // `:26218` — the top eye, ai0 = 1.
         ctx.spawns.push(Style27Spawn {
             npc_type: 114,
             x: npc.x as i32,
@@ -660,7 +661,7 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
             ai0: 1.0,
             vx: None,
         });
-        // `:26045` — the bottom eye, ai0 = -1.
+        // `:26220` — the bottom eye, ai0 = -1.
         ctx.spawns.push(Style27Spawn {
             npc_type: 114,
             x: npc.x as i32,
@@ -669,7 +670,7 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
             ai0: -1.0,
             vx: None,
         });
-        // `:26046-26050` — the 11 Hungries at the bottom-half row.
+        // `:26221-26225` — the 11 Hungries at the bottom-half row.
         let num374 = (center_y + *ctx.wof_draw_bottom as f32) / 2.0;
         for num375 in 0..11 {
             ctx.spawns.push(Style27Spawn {
@@ -749,7 +750,7 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
         && !t.inactive()
 }
 
-/// `Main.tile[x, y].liquid > 0` (`:25746`/`:25801`).
+/// `Main.tile[x, y].liquid > 0` (`:25916`/`:25971`).
 fn liquid_at(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| t.liquid > 0)
 }
@@ -760,7 +761,7 @@ fn in_world_fluff(world: &World, x: i32, y: i32, fluff: i32) -> bool {
     x >= fluff && x < world.width - fluff && y >= fluff && y < world.height - fluff
 }
 
-/// The 1-px-per-tick band ease (`:25758-25777`/`:25813-25832`), shared
+/// The 1-px-per-tick band ease (`:25927-25947`/`:25982-26002`), shared
 /// by the top and bottom statics.
 fn ease_band(band: &mut i32, target: i32) {
     if *band == -1 {
@@ -855,7 +856,7 @@ mod tests {
     }
 
     /// The init fires ONCE: tick 1 emits 2 eyes + 11 Hungries in C#
-    /// order, tick 2 emits nothing (`localAI[0]` 1 → 2, `:26041-26043`).
+    /// order, tick 2 emits nothing (`localAI[0]` 1 → 2, `:26214-26216`).
     /// The live sim re-spawns every tick — the catastrophic defect.
     #[test]
     fn the_init_spawns_fire_once_in_csharp_order() {
@@ -894,9 +895,9 @@ mod tests {
         assert!(h.spawns.is_empty(), "the init must not re-fire");
     }
 
-    /// The first tick resets both band statics to −1 (`:25645-25646`)
-    /// then the ease snaps them to the scan targets (`:25758`/`:25813`)
-    /// and the clamps hold (`:25833-25834`).
+    /// The first tick resets both band statics to −1 (`:25815-25816`)
+    /// then the ease snaps them to the scan targets (`:25928-25931`/`:25983-25986`)
+    /// and the clamps hold (`:26003-26004`).
     #[test]
     fn the_first_tick_resets_and_snaps_the_band() {
         let w = underworld();
@@ -965,7 +966,7 @@ mod tests {
         assert_eq!(h.top, 3280, "the 160-px rule pushes top below the clamp floor");
     }
 
-    /// The Y pin uses INT halves (`:25843`): an odd band sum truncates
+    /// The Y pin uses INT halves (`:26013`): an odd band sum truncates
     /// (a float port would pin 0.5 px lower).
     #[test]
     fn the_y_pin_divides_ints() {
@@ -1018,7 +1019,7 @@ mod tests {
         }
     }
 
-    /// The expert ladder (`:25871-25894`): at full hp the expert scale
+    /// The expert ladder (`:26041-26065`): at full hp the expert scale
     /// alone gives 1.5*1.35+0.35 = 2.375; below 2.5% hp all five
     /// bonuses fire on top of the classic rows.
     #[test]
@@ -1071,7 +1072,7 @@ mod tests {
         assert!((n2.vx - want).abs() < 1e-4);
     }
 
-    /// The tongue cycle (`:25680-25715`): ai[1] crosses 2700 → ai[2]=1,
+    /// The tongue cycle (`:25850-25885`): ai[1] crosses 2700 → ai[2]=1,
     /// then every 61 ticks a leech request with Start=1 and vx=dir*8;
     /// the spawn payload uses the PRE-pin y and INTEGER half-extents.
     #[test]
@@ -1084,7 +1085,7 @@ mod tests {
         n.vx = 1.0;
         let mut h = Harness::new(1);
         // ai[1] 2701 > 2700 → ai[2] = 1, and the SAME tick's spawn
-        // block (`:25697` follows `:25691`) fires: ai[1] 2701 > 60 →
+        // block (`:25867` follows `:25861-25864`) fires: ai[1] 2701 > 60 →
         // ai[2] = 2, ai[1] = 0, one leech request.
         h.step(&mut n, &w, &players);
         assert_eq!(n.ai[2], 2.0);
@@ -1106,7 +1107,7 @@ mod tests {
     }
 
     /// The leech gate: CountNPCS(117) >= 10 suppresses the spawn but
-    /// the phase machine still advances (`:25710`).
+    /// the phase machine still advances (`:25880`).
     #[test]
     fn the_leech_count_gate_suppresses_only_the_spawn() {
         let w = underworld();
@@ -1138,7 +1139,7 @@ mod tests {
         assert_eq!(n.ai[2], 2.0);
     }
 
-    /// The edge kill (`:25637-25640`) deactivates WITHOUT returning —
+    /// The edge kill (`:25807-25810`) deactivates WITHOUT returning —
     /// the tick continues (the init still fires on the corpse tick).
     #[test]
     fn the_edge_kill_does_not_return() {
@@ -1147,16 +1148,16 @@ mod tests {
         let players = [cand(1200.0, 220.0 * 16.0)];
         let mut h = Harness::new(1);
         h.step(&mut n, &w, &players);
-        // `:25639` is `this.active = false` — NOT a death: `life` stays
+        // `:25809` is `this.active = false` — NOT a death: `life` stays
         // 8000. The port models the deactivation as `despawn_timer = 0`
         // (the no-loot/no-gore cull), so assert that request instead.
-        assert_eq!(n.hp, 8000, "active=false leaves life intact (:25639)");
+        assert_eq!(n.hp, 8000, "active=false leaves life intact (:25809)");
         assert_eq!(n.despawn_timer, 0, "the deactivation request");
         assert_eq!(n.local_ai[0], 2.0, "the tick ran past the kill");
         assert_eq!(h.spawns.len(), 13);
     }
 
-    /// The abandonment (`:25937-25955`): a dead target ramps
+    /// The abandonment (`:26109-26127`): a dead target ramps
     /// localAI[1] by 1/180 per tick, kills at >= 1 and RETURNS; a
     /// living target recovers by 1/30 clamped to [0, 1].
     #[test]

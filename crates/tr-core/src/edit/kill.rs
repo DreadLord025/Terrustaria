@@ -2124,6 +2124,7 @@ pub(crate) fn tile_frame_at_gen(
         &|_, _| false,
         reset_frame,
         true,
+        None,
     );
 }
 

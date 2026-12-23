@@ -595,6 +595,27 @@ impl EmoteSystem {
         self.on_bubble_change(id);
     }
 
+    /// `EmoteBubble.NewBubble(emoticon, new WorldUIAnchor(npc), time)` for an
+    /// NPC-anchored bubble (`SerializeNetAnchor` kind 0 = NPC, index =
+    /// `whoAmI`) with an explicit lifetime (e.g. the DD2 Kobold Walker's
+    /// `NewBubble(3, new WorldUIAnchor(this), 60)`, `NPC.cs:68383`).
+    pub fn new_bubble_npc(&mut self, emote: i32, anchor_index: u32, life_time: i32) {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.bubbles.push(EmoteBubble {
+            id,
+            emote,
+            anchored_to_player: false,
+            anchor_kind: 0,
+            anchor_index,
+            life_time,
+            life_time_start: life_time,
+            frame: 0,
+            frame_counter: 0,
+        });
+        self.on_bubble_change(id);
+    }
+
     /// `EmoteBubble.OnBubbleChange` (`:262-276`): every OTHER bubble on the
     /// same anchor entity pops out — the C# assigns `lifeTime = 6`
     /// unconditionally (`:273`), even for a bubble already inside its

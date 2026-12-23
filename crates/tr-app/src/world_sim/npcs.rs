@@ -5295,10 +5295,16 @@ pub(crate) fn update_plantera_minions(app: &mut App) {
             }
             NpcKind::PlanterasTentacle => {
                 // The anchor slot (`:32541-32545`): the boss, or the
-                // expert hook link `ai[3]-1` (the classic batch never
-                // writes ai[3], so the boss always anchors today).
+                // expert hook link `ai[3] - 1` (the classic batch never
+                // writes ai[3], so the boss always anchors today). The
+                // linked batch writes the hook's stable uid + 1 (the
+                // C# `hook slot + 1`, `:32281`); a gone hook is the C#
+                // inactive slot -> out-of-range -> inactive view.
                 let anchor_slot = if npcs[i].ai[3] > 0.0 {
-                    (npcs[i].ai[3] as usize).saturating_sub(1)
+                    let id = npcs[i].ai[3] as u32;
+                    npcs.iter()
+                        .position(|m| m.uid != 0 && m.uid + 1 == id)
+                        .unwrap_or(usize::MAX)
                 } else {
                     plant_boss.max(0) as usize
                 };
@@ -13372,6 +13378,30 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                 let anchor =
                                     crate::npc_ai_plantera_anchor::hook_centroid(&*npcs, type_of);
                                 npcs[i].plantera_hook_anchor = anchor;
+                                // `NPC.cs:32272-32285`/`:32287-32301` — the
+                                // live aiStyle-52 hook list (stable uid + 1,
+                                // the port's stand-in for `hook slot + 1`)
+                                // and the live neutral tentacle count
+                                // (`active && type == 264 && ai[3] == 0`),
+                                // read inside the boss's own AI tick.
+                                let hook_ids: Vec<f32> = npcs
+                                    .iter()
+                                    .filter(|n| {
+                                        n.hp > 0 && n.kind.ai_style() == 52 && n.uid != 0
+                                    })
+                                    .map(|n| (n.uid + 1) as f32)
+                                    .collect();
+                                let neutral = npcs
+                                    .iter()
+                                    .filter(|n| {
+                                        n.hp > 0
+                                            && n.kind == NpcKind::PlanterasTentacle
+                                            && n.ai[3] == 0.0
+                                    })
+                                    .count()
+                                    .min(255) as u8;
+                                npcs[i].plantera_hook_ids = hook_ids;
+                                npcs[i].plantera_neutral_tentacles = neutral;
                             }
                             // a04-s054-3 — the fairy's same-style separation
                             // reads `Main.npc[k].position` LIVE inside its own
@@ -15188,9 +15218,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     npc_ai_style: n.kind.ai_style() as i32,
                     hp_percent,
                     base_value: n.value(),
-                    coins_value: n.extra_value as u64,
+                    coins_value: n.extra_value,
                     expiration_tick: revenge_tick
-                        + crate::revenge::expiration_addon(n.extra_value as u64),
+                        + crate::revenge::expiration_addon(n.extra_value),
                     unique_id: 0, // assigned from `app.revenge_next_id` below
                     force_expire: false,
                     spawned_from_statue: n.spawned_from_statue,
@@ -15756,7 +15786,8 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 .as_ref()
                 .is_some_and(|p| !p.dead && p.doll_flags().1);
             if kill_clothier {
-                spawn_skeletron(app);
+                let on_who = app.local_id as u8;
+                spawn_skeletron(app, on_who, false);
             }
         }
         // W4-e26 — `NPC.checkDead`'s ladybug kill arm (`NPC.cs:78056-
@@ -18663,7 +18694,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             let (dx, dy) = (player.x, player.y);
             let boss_near = player.boss_hinders(&app.npcs);
             // W4-c46 — `GetRespawnTime`'s boss arm gates on `Main.netMode !=
-            // 0 && !pvp` (`Player.cs:39064-39067`): single-player deaths get
+            // 0 && !pvp` (`Player.cs:39445-39448`): single-player deaths get
             // the plain 600 base (the expert ×1.5 still applies); the boss
             // hindrance only lengthens the timer in multiplayer. The port's
             // netMode is `NetRole::Off` ⇔ 0.
@@ -18686,17 +18717,13 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             // (`Player.cs:39453-39456`) does not depend on the per-player
             // `buffs.expert_mode` mirror (a projection the NPC pass stamps,
             // absent on a tick with no live NPCs).
-            // W4-f30 — `KillMe`'s teammate-gravestone arm (`Player.cs:38834-
-            // 38837`): a gravestone projectile's killing blow fires 36. The
-            // C# gates on `whoAmI != Main.myPlayer && team == LocalPlayer.team`
-            // (a TEAMMATE's death, credited to the local player); the port is
-            // single-player, so the local gravestone self-kill stands in (the
-            // documented MP deviation — the `OnKillNPC` town-kill arm above
-            // is the primary 36 site). The killing-blow source was latched by
-            // `hurt_inner`; consume it here.
-            let grave_self_kill = player
-                .death_source_projectile
-                .is_some_and(|k| k == 43 || (201..=205).contains(&k) || (527..=531).contains(&k));
+            // `KillMe`'s teammate-gravestone arm (`Player.cs:39213-39216`):
+            // `if (whoAmI != Main.myPlayer && team == Main.LocalPlayer.team
+            // && IsAGravestone[damageSource.SourceProjectileType.Value])`
+            // fires 36 — a TEAMMATE's death, credited to the local player.
+            // A local player's own death has `whoAmI == Main.myPlayer`, so
+            // C# NEVER fires 36 here; the old local self-kill arm is removed
+            // and the latched killing-blow source is simply consumed.
             player.death_source_projectile = None;
             drop(player);
             // `GetRespawnTime`'s `Main.expertMode` (`Player.cs:39453`).
@@ -18716,9 +18743,8 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 false,
             );
             crate::chat::broadcast_death(&mut app.chat, &death_text);
-            if grave_self_kill {
-                let _ = app.notify_progression_net(36);
-            }
+            // `Player.cs:39213` — the local death (`whoAmI == Main.myPlayer`)
+            // never notifies progression 36.
             // `GetRespawnTime`'s FTW x2 (`Player.cs:39457-39472`): a
             // boss-hindered respawn doubles on a For-the-Worthy world in
             // multiplayer (`netMode != 0`) when another active player is
@@ -18742,7 +18768,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // `Main.cs:18039-18042`; `RevengeManager.CheckRespawns` runs inside it,
     // `NPC.cs:81151`). The dust tier keys on the marker's `_coinsValue`
     // (`nPC.extraValue` was assigned before the call, `:202`/`:211`).
-    fn revenge_respawn_money_ping(app: &mut App, pos: Vec2, extra_value: u64) {
+    fn revenge_respawn_money_ping(app: &mut App, pos: Vec2, extra_value: i32) {
         let dust_type = if extra_value >= 1_000_000 {
             247
         } else if extra_value >= 10_000 {
@@ -18834,13 +18860,40 @@ fn check_respawns(app: &mut App) {
                 kept.push(m);
                 continue;
             }
-            // `:172-210` `SpawnEnemy`.
-            let (cw, ch) = m.kind.size();
+            // `:172-210` `SpawnEnemy`. Its `NPC.NewNPC` (`NPC.cs:81731-81741`)
+            // first draws the For-the-Worthy `Next(3)` on the `SpawnNPC`
+            // stream (CheckRespawns runs under that swap, `Main.cs:18167`
+            // / `NPC.cs:81151`) and, on a non-zero roll, rewrites Type 46
+            // -> 614 and 62 -> 66 (`ExplosiveBunny` / `VoodooDemon`).
+            let mut kind = m.kind;
+            if app
+                .world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+                && app.rngs.stream(RngKey::SpawnNpc).next_max(3) != 0
+            {
+                kind = match kind {
+                    NpcKind::Bunny => NpcKind::ExplosiveBunny,
+                    NpcKind::Demon => NpcKind::VoodooDemon,
+                    _ => kind,
+                };
+            }
+            // `GetAvailableNPCSlot` (`NPC.cs:81776-81807`) returns -1 ->
+            // `NewNPC` returns `Main.maxNPCs` (200, `:81773`) when the
+            // roster is full; `SpawnEnemy`'s `num < Main.maxNPCs` gate
+            // (`:207`) then skips `moneyPing` and no real enemy is placed,
+            // while CheckRespawns still drops the marker (`:472`). The
+            // port's roster is compact, so the slot is `len < 200` counting
+            // the carriers already queued in this pass.
+            if app.npcs.len() + carriers.len() >= 200 {
+                continue;
+            }
+            let (cw, ch) = kind.size();
             let mut carrier = Npc::new(
-                m.kind,
+                kind,
                 m.location.x - cw * 0.5,
                 m.location.y - ch * 0.5,
-                1,
+                0,
                 0.0,
             );
             // `:187-193`: `NPC.NewNPC(..., _npcNetID)` with the negative slime
@@ -18857,7 +18910,7 @@ fn check_respawns(app: &mut App) {
             }
             // `:188` `nPC.timeLeft += 3600` on top of `NewNPC`'s 937.
             carrier.despawn_timer = Npc::NEW_NPC_TIME_LEFT + 3600;
-            carrier.extra_value = m.coins_value as i32;
+            carrier.extra_value = m.coins_value;
             carrier.value_override = Some(m.base_value);
             carrier.spawned_from_statue = m.spawned_from_statue;
             // `:181-187` — `SpecialSpawningRules == 0` writes the
@@ -18868,10 +18921,13 @@ fn check_respawns(app: &mut App) {
             {
                 carrier.ai[0] = (carrier.x / TILE_PX) as i32 as f32;
                 carrier.ai[1] = (carrier.y / TILE_PX) as i32 as f32;
+                // `CoinLossRevengeSystem.cs:199`: `nPC.netUpdate = true;`.
+                carrier.net_update = true;
             }
+            // `:205-206`: `nPC.life = (int)((float)nPC.lifeMax * num2)` —
+            // `num2 = Math.Max(0.5f, _npcHPPercent)`, no floor.
             carrier.hp =
                 (carrier.max_hp as f32 * m.hp_percent.max(0.5)) as i32;
-            carrier.hp = carrier.hp.max(1);
             // `RevengeMarker.SpawnEnemy` (`CoinLossRevengeSystem.cs:207-212`):
             // in single-player (`Main.netMode == 0`) the fresh carrier pings
             // its coins at the marker location (`moneyPing`, `NPC.cs:91316`).
@@ -19553,55 +19609,6 @@ fn spawn_ftw_dark_casters(app: &mut App, npc: &Npc) {
                 break;
             }
         }
-    }
-}
-
-/// `NPC.SpawnSkeletron` (`NPC.cs:81398-81449`): with no live type 35 and a
-/// live Old Man (37, `ai[3] = 1` set) or Clothier (54) anchor, spawns the
-/// Skeletron head (35) at the anchor's centre (`NewNPC`'s `Bottom = (X, Y)`),
-/// stamps `netUpdate`, and broadcasts `Announcement.HasAwoken`.
-fn spawn_skeletron(app: &mut App) {
-    let mut any_head = false;
-    let mut anchor: Option<(f32, f32, f32, f32)> = None;
-    for n in app.npcs.iter_mut() {
-        if n.hp <= 0 {
-            continue;
-        }
-        if n.kind == NpcKind::SkeletronHead {
-            any_head = true;
-        } else if n.kind == NpcKind::OldMan {
-            n.ai[3] = 1.0;
-            let (w, h) = n.size();
-            anchor = Some((n.x, n.y, w, h));
-        } else if n.kind == NpcKind::Clothier {
-            let (w, h) = n.size();
-            anchor = Some((n.x, n.y, w, h));
-        }
-    }
-    if any_head {
-        return;
-    }
-    let Some((ax, ay, aw, ah)) = anchor else {
-        return;
-    };
-    let bx = ax as i32 + aw as i32 / 2;
-    let by = ay as i32 + ah as i32 / 2;
-    let (hw, hh) = NpcKind::SkeletronHead.size();
-    let mut head = Npc::new(
-        NpcKind::SkeletronHead,
-        bx as f32 - hw * 0.5,
-        by as f32 - hh,
-        0,
-        0.0,
-    );
-    head.hp = head.max_hp;
-    head.net_update = true;
-    head.stamp_new_npc_window();
-    app.npcs.push(head);
-    // `NewNPC`'s getGoodWorld variant draw (`NPC.cs:81731-81741`).
-    ftw_new_npc_draws(app, 1);
-    if let Some((text, color)) = crate::spawner::boss_awoken_text(35) {
-        crate::chat::broadcast_death_text(&mut app.chat, &text, color);
     }
 }
 

@@ -56,7 +56,7 @@ use crate::app::flow::{FrontScreen, KeyboardSession, KeyboardTail, tr_ui_preset}
 use crate::assets;
 use crate::audio;
 use crate::banners;
-use crate::biome::{advance_bg_alphas, advance_bg_style_with_instant};
+use crate::biome::{advance_bg_alphas, advance_bg_style_with_instant_menu};
 use crate::chat;
 use crate::craft;
 use crate::emotes;
@@ -361,7 +361,8 @@ pub(crate) struct App {
     /// The Goblin Army spawn cadence (the 2-second invasion pass).
     pub(crate) invasion_spawn_timer: f32,
     /// The open shop — the NPC's Vec index (`Main.npcShop`; the stock and
-    /// the mood captured at the open).
+    /// the mood captured at the open), re-resolved by `remap_npc_latches`
+    /// after the Vec compacts.
     pub(crate) shop_npc: Option<usize>,
     /// The stock captured at the open (`Chest.item[]`) — the rows carry
     /// their per-row price fields (`Item.shopCustomPrice`/`buyOnce`/
@@ -1196,6 +1197,12 @@ pub(crate) struct App {
     /// pre-pass snapshot instead (the C# evaluates the gate inside
     /// `Player.Update`, before the item-check pass).
     pub(crate) drop_right_edge: bool,
+    /// The raw right-button press edge captured BEFORE the player pass
+    /// without the `!mouseInterface` (`over_ui_hud_slot`) filter: the Wire
+    /// Kite aiStyle-125 and golf-helper right-click kill gates read
+    /// `Main.mouseRight && Main.mouseRightRelease` with no UI term
+    /// (`Projectile.cs:36304`/`:53411`).
+    pub(crate) raw_right_press: bool,
     /// `Player.noThrow` (`Player.cs:1456`): the NPC-hover throw lockout
     /// (`Main.cs:43030`/`:43067` arm it to 4; the port arms 2 from the void
     /// lens / tile-hover sites (`void_lens.rs`, `world_sim/editing.rs`,
@@ -1548,14 +1555,18 @@ pub(crate) struct App {
     /// `Player.cs:25064-25075`: fire `QuickMount()` while the latch stands,
     /// clear it on the held tick, re-arm it on the release tick). The C#
     /// latch defaults false (not ready); this Rust field is its inverse (the
-    /// key's last-tick state, false = ready, read as `key && !mount_prev` in
-    /// `world_sim/player.rs:1127`). An `App` field rather than a `static` so
-    /// two headless apps in one test process cannot share it.
+    /// key's last-tick state, true = not ready, read as `key && !mount_prev`
+    /// in `world_sim/player.rs`). `App::new` and `app/flow.rs` seed it TRUE
+    /// (not ready), so a key already held on the first tick does not fire
+    /// until an unheld tick has armed it, like a fresh C# `Player`. An `App`
+    /// field rather than a `static` so two headless apps in one test process
+    /// cannot share it.
     pub(crate) mount_prev: bool,
     /// `Player.releaseQuickHeal` (`Player.cs:1754`): the quick-heal press
     /// edge (`:25000-25011`), the per-player twin of `mount_prev` (same
-    /// inverted latch: C# defaults false = not ready; Rust false = ready,
-    /// read as `key && !quick_heal_prev` in `world_sim/player.rs:1098`).
+    /// inverted latch: C# defaults false = not ready; Rust true = not ready,
+    /// seeded true in `App::new`/`app/flow.rs`, read as `key && !quick_heal_prev`
+    /// in `world_sim/player.rs`).
     pub(crate) quick_heal_prev: bool,
     /// `Main.gamePaused` (`Main.cs:645`): the world-sim freeze written by the
     /// two pause sources — the focus arm (`Main.cs:17138`) and the in-game
@@ -3600,7 +3611,7 @@ impl App {
         world_sim::growth::update_growth(self, dt);
     }
 
-    /// `Main.GetPreferredBGStyleForPlayer` (`Main.cs:64211-64256`): the surface
+    /// `Main.GetPreferredBGStyleForPlayer` (`Main.cs:65940-66018`): the surface
     /// background style wanted by the biome around the scene centre.
     ///
     /// Both former deviations are closed on the merged state: the forest
@@ -3629,7 +3640,7 @@ impl App {
         } else if m.enough_tiles_for_glowing_mushroom() {
             9
         } else if m.zone_desert {
-            // `Main.cs:64225` — the branch order lives in `biome.rs` so the
+            // `Main.cs:65967-65981` — the branch order lives in `biome.rs` so the
             // witness can drive it without an App.
             crate::biome::desert_preferred_style(
                 m.zone_corrupt,
@@ -3654,7 +3665,7 @@ impl App {
         } else if m.zone_snow {
             7
         } else {
-            // `Main.cs:64249-64253`: the screen-centre column picks the
+            // `Main.cs:66002-66016`: the screen-centre column picks the
             // forest set — `num2 = (screenPosition.X + screenWidth / 2) / 16`.
             // The port's `camera` is the view centre, so `camera.x / 16` is
             // that column (`screenPosition.X + screenWidth / 2 == camera.x`).
@@ -3674,7 +3685,7 @@ impl App {
         }
     }
 
-    /// `Main.waterStyle = Main.CalculateWaterStyle()` (`Main.cs:57475`): the
+    /// `Main.waterStyle = Main.CalculateWaterStyle()` (`Main.cs:59084`): the
     /// live water sheet the draw/rain/splash consumers read. Built from the
     /// scene scan (`SceneMetrics`), the live `Main.bgStyle` and the world's
     /// blood-moon/day flags — the faithful inputs, not a camera tile probe.
@@ -3694,7 +3705,7 @@ impl App {
     /// transition takes 20 frames once the delay elapses.
     pub(crate) fn update_bg_visibility(&mut self) {
         let mut preferred = self.preferred_bg_style();
-        // `Main.cs:63988-63999` — the `bgDelay` prelude runs EVERY draw,
+        // `Main.cs:65713-65726` — the `bgDelay` prelude runs EVERY draw,
         // including the instant-transition frames: `if (bgDelay < 0)
         // bgDelay++ else if (preferred != bgStyle) HandleBackgroundTransition
         // else if (bgDelay > 0) bgDelay--`.
@@ -3704,37 +3715,32 @@ impl App {
         // (`App::bg_instant` ≈ `Main.instantBGTransitionCounter`) and the four
         // `treeBG` slots (`World::forest_bg_styles`; `WorldGen.cs:8044-8062`
         // maps 0→treeBG1, 10→BG2, 11→BG3, 12→BG4). The C# gate is
-        // `!gameMenu & IsForest(bgStyle) & IsForest(preferred)`, so while the
+        // `!gameMenu & IsForest(bgStyle) & IsForest(preferred)`; while the
         // in-game menu / front end is up (`App` maps `Main.gameMenu` to
-        // `menu.is_some() || front.is_some()`, see `spawn_ctx`) the arm is
-        // inert: the counter is passed as a scratch local and never written
-        // back.
+        // `menu.is_some() || front.is_some()`, see `spawn_ctx`) that arm is
+        // skipped through the `game_menu` parameter and the delay path runs.
         let menu_open = self.menu.is_some() || self.front.is_some();
         let forest_bgs = self.world.forest_bg_styles.map(i32::from);
-        let mut instant = self.bg_instant;
-        let mut scratch = 0;
-        advance_bg_style_with_instant(
-            &mut self.bg_style,
-            &mut self.bg_delay,
-            preferred,
-            if menu_open { &mut scratch } else { &mut instant },
-            forest_bgs,
-        );
-        if !menu_open {
-            self.bg_instant = instant;
-        }
-        // `Main.cs:63642-63646`: `if (gameMenu || netMode == 2) bgDelay = 1000;`
-        // (F568 c3144 — the menu/server pin of the background delay).
+        // `Main.cs:63642-63644`: `if (gameMenu || netMode == 2) bgDelay = 1000;`
+        // runs in DoDraw BEFORE DrawBG (F568 c3144 — the menu/server pin of
+        // the background delay), so the prelude below sees the pinned delay.
         if menu_open || matches!(self.net, crate::app::NetRole::Host(_)) {
             self.bg_delay = 1000;
         }
+        advance_bg_style_with_instant_menu(
+            &mut self.bg_style,
+            &mut self.bg_delay,
+            preferred,
+            &mut self.bg_instant,
+            forest_bgs,
+            menu_open,
+        );
         // `Main.cs:65727-65762` — the `gameMenu` background override:
         // `backgroundLayerTransitionSpeed = 0.02f`; `!dayTime` forces style 1
         // (night), else not-the-bees (non-remix) style 3, else 0; the drunk
         // family then overrides the drawn style (shimmer-ocean 6, vampire 8,
         // not-the-bees 3, plain drunk 9). `preferredBGStyleForPlayer = bgStyle`
-        // is only consumed by the instant arm below, which stays gated off in
-        // the menu.
+        // is consumed by the unconditional instant arm below.
         if menu_open {
             use tr_core::seeds::{MicroSeedFlags, SeedFlags};
             let seeds = self.world.seeds;
@@ -3764,17 +3770,20 @@ impl App {
                 };
             }
         }
-        let speed = if menu_open {
+        let mut speed = if menu_open {
             0.02 // `Main.backgroundLayerTransitionSpeed` (`:65729`)
-        } else if self.bg_instant > 0 {
-            // `Main.cs:64039-64044`: `instantBGTransitionCounter > 0` →
-            // decrement, adopt the loaded biome immediately, speed 1.
-            self.bg_instant -= 1;
-            self.bg_style = preferred;
-            1.0
         } else {
             0.05 // `Main.backgroundLayerTransitionSpeed` (`:65714`)
         };
+        // `Main.cs:65763-65768`: `if (instantBGTransitionCounter > 0) {
+        // instantBGTransitionCounter--; bgStyle = preferredBGStyleForPlayer;
+        // backgroundLayerTransitionSpeed = 1f; }` — unconditional, runs after
+        // (and overrides) the `gameMenu` block.
+        if self.bg_instant > 0 {
+            self.bg_instant -= 1;
+            self.bg_style = preferred;
+            speed = 1.0;
+        }
         advance_bg_alphas(
             &mut self.bg_alpha_front,
             &mut self.bg_alpha_far,
@@ -7610,6 +7619,7 @@ impl App {
             target_compositor: None,
             capture_frame_buffer: None,
             capture_scaled_buffer: None,
+            capture_family: None,
             // `Main.cs:958`: `renderCount = 99` — no layer group until the
             // lighting phase cycle publishes one.
             layer_render_count: 99,
@@ -8181,8 +8191,9 @@ impl App {
                 .and_then(|f| f.temp_slots[0])
                 .map_or(EMPTY_SLOT, |(k, c, p)| plr_inventory_slot(k, c, p)),
             delay_use_item: false,
-            quick_mana_prev: false,
-            quick_buff_prev: false,
+            // `releaseQuickMana`/`releaseQuickHeal` start false (not ready,
+            // `Player.cs:1752-1754`): the inverted prev-key state seeds true.
+            quick_mana_prev: true,
             mouse_npc_index: -1,
             mouse_npc_type: -1,
             ui_left_press: false,
@@ -8192,6 +8203,7 @@ impl App {
             ui_right_release: false,
             control_throw: false,
             drop_right_edge: false,
+            raw_right_press: false,
             no_throw: 0,
             cursor_item_icon_id: 0,
             block_interaction_with_projectiles: 3,
@@ -8306,8 +8318,10 @@ impl App {
             physical_keys: HashSet::new(),
             keybinds: crate::input_map::default_binds(),
             map_binds: crate::input_map::default_map_binds(),
-            mount_prev: false,
-            quick_heal_prev: false,
+            // `Player.releaseMount`/`releaseQuickHeal` start false (not ready,
+            // `Player.cs:1752-1762`): the inverted prev-key state seeds true.
+            mount_prev: true,
+            quick_heal_prev: true,
             // `Main.gamePaused` starts false and `ResetGameCounter` pins
             // `GameUpdateCount` at 65536 (`Main.cs:6725-6728`, the `OnWorldLoad`
             // hook at `:6890`) — both ride this constructor, so a `swap_world`

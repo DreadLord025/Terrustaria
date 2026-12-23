@@ -61,19 +61,19 @@ use tr_core::world::World;
 /// water chests' item; the unused slot keeps the vanilla name.
 const UNDERWATER_ITEM: u16 = 939;
 
-/// `WorldGen.AddBuriedChest`'s `flag3` arm's main table (`:36043`): the
+/// `WorldGen.AddBuriedChest`'s `flag3` arm's main table (`:36459`): the
 /// underground-desert family's slot 0 — the AncientChisel 4056 / SandBoots
 /// 4055 / MysticCoilSnake 4262 / MagicConch 4263 shallow row and the
 /// ThunderSpear 4061 / ThunderStaff 4062 / CatBast 4276 deep row, the split
-/// by `flag20`'s desert-hive depth test (`:36041`).
+/// by `flag20`'s desert-hive depth test (`:36457`).
 const DESERT_CHEST_SHALLOW: [u16; 4] = [4056, 4055, 4262, 4263];
 const DESERT_CHEST_DEEP: [u16; 3] = [4061, 4062, 4276];
 /// The `flag3` arm's depth test's divisor — `(High*3 + Low*4) / 7`
-/// (`WorldGen.cs:36041`); the reset pair's `Low = 0` reduces it to
+/// (`WorldGen.cs:36457`); the reset pair's `Low = 0` reduces it to
 /// `High*3/7`.
 const DESERT_DEPTH_DIVISOR: i32 = 7;
 
-/// `Pyramid`'s own chest (`WorldGen.cs:27853-27873`): the double-roll
+/// `Pyramid`'s own chest (`WorldGen.cs:28131-28151`): the double-roll
 /// `Next(3)` with the 0 → `Next(3)` re-roll, so the Pharaoh'sMask 848 only
 /// on two zeros (1/9) and the SandstorminaBottle 857 / FlyingCarpet 934
 /// otherwise (`Main.tenthAnniversaryWorld`'s `0 → 1` rides M5-SEED-1).
@@ -81,22 +81,22 @@ const PYRAMID_CHEST: [u16; 3] = [848, 857, 934];
 /// The Pharaoh'sRobe 866 — the surface arm's `switch (num10)` `case 848`
 /// companion (`WorldGen.cs:36650-36655`), written into slot 1 right after
 /// the mask's slot 0 (`Main.tenthAnniversaryWorld & flag11` repeats the
-/// pair at `:36683-36687`, a seed-flavour lane out of scope).
+/// pair at `:36683-36687`, pushed as an extra row in `stock_chest`).
 const PHARAOHS_ROBE: u16 = 866;
 
-/// `flag2`'s main table (`:36075`): the ice family's seven items.
+/// `flag2`'s main table (`:36491`): the ice family's seven items.
 const ICE_CHEST: [u16; 7] = [670, 724, 950, 1319, 987, 1579, 6153];
 /// The remix variant of the SnowballCannon pick (1319 → the IceBow 725,
 /// `:36492-36495`) — the two ids the Remix ice arm swaps.
 const ICE_CHEST_REMIX: u16 = 1319;
 const ICE_CHEST_REMIX_ITEM: u16 = 725;
-/// The ice row's 1/20 Extractinator 997 override (`:36080-36083`).
+/// The ice row's 1/20 Extractinator 997 override (`:36496-36499`).
 const ICE_EXTRACTINATOR_ODDS: u64 = 20;
 const EXTRACTINATOR: u16 = 997;
 
-/// `flag8`'s main: `GenVars.hellChestItem[GenVars.hellChest]` (`:36118`) —
+/// `flag8`'s main: `GenVars.hellChestItem[GenVars.hellChest]` (`:36534`) —
 /// the five hell-chest items shuffled once per world at `WorldGen.Reset`
-/// (`:11246-11258`, the remix row swaps the FlowerofFire 112 for the
+/// (`:11246-11285`, the remix row swaps the FlowerofFire 112 for the
 /// UnholyTrident 683).
 const HELL_CHEST: [u16; 5] = [274, 220, 112, 218, 3019];
 const HELL_CHEST_REMIX: [u16; 5] = [274, 220, 683, 218, 3019];
@@ -107,7 +107,7 @@ const HELL_CHEST_REMIX: [u16; 5] = [274, 220, 683, 218, 3019];
 /// `> 3 → Next(4)` re-roll on the fifth and later house.
 const SKY_ISLAND_CHEST: [u16; 4] = [159, 65, 158, 2219];
 
-/// The `GenVars` bar item tables (`WorldGen.Reset` `:11270-11273`): the
+/// The `GenVars` bar item tables (`WorldGen.Reset` `:11297-11308`): the
 /// classic copper/iron/silver/gold bar ids; the alternate-tier helpers
 /// below swap in 703/704/705/706 on the rolled alternate ores.
 const BAR_COPPER: u16 = 20;
@@ -160,7 +160,7 @@ fn ranged(rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand, min: u64, 
 /// the `ChestSiteEvent`.
 use tr_core::worldgen::chest_stock::Band;
 
-/// `WorldGen.GetDungeonLootAndChestStyle` (:35800-35848): the 8-row dungeon
+/// `WorldGen.GetDungeonLootAndChestStyle` (:36216-36264): the 8-row dungeon
 /// cycle + the hell override. The counter wrap and the advance are
 /// vanilla-exact (`dungeonLootStyle >= 8 → 0` before the switch; the
 /// `DungeonUtils.cs:368` advance after a successful place).
@@ -212,10 +212,10 @@ impl DungeonCycle {
 /// alias keeps the stocking arms' spelling.
 use tr_core::worldgen::chest_stock::ChestCtx as Context;
 
-/// The `flag3` arm's `flag20` depth test (`:36041`):
+/// The `flag3` arm's `flag20` depth test (`:36457`):
 /// `num7 > (GenVars.desertHiveHigh*3 + GenVars.desertHiveLow*4) / 7`. The
 /// bounds are the hive's Reset `(maxTilesY, 0)` pair narrowed by
-/// `UpdateDesertHiveBounds` (`:10991-10997`) and published on the world by
+/// `UpdateDesertHiveBounds` (`:11015-11024`) and published on the world by
 /// the desert pass (B7/F4); only with no hive do they collapse to the old
 /// `maxTilesY*3/7`.
 fn deep_desert_chest_bounds(high: i32, low: i32, y: i32) -> bool {
@@ -261,8 +261,8 @@ fn apply_get_good_override(
     }
 }
 
-/// The `flag3` arm's main pick (`:36043`): `Utils.SelectRandom` over the
-/// shallow four, or the deep three when `flag20` holds (`:36041`), then the
+/// The `flag3` arm's main pick (`:36459`): `Utils.SelectRandom` over the
+/// shallow four, or the deep three when `flag20` holds (`:36457`), then the
 /// getGoodWorld override (`:36460-36463`).
 fn desert_chest_main(
     rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand,
@@ -279,9 +279,9 @@ fn desert_chest_main(
     apply_get_good_override(rng, item, get_good, anniversary)
 }
 
-/// `flag2`'s main pick (`:36064-36099`): the seven-item table, the remix
+/// `flag2`'s main pick (`:36480-36504`): the seven-item table, the remix
 /// `1319 → 725` swap (`:36492-36495`), then the 1/20 Extractinator override
-/// (`:36080-36083`), then the getGoodWorld override (`:36500-36503`), in
+/// (`:36496-36499`), then the getGoodWorld override (`:36500-36503`), in
 /// the C# order.
 fn ice_chest_main(
     rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand,
@@ -319,8 +319,8 @@ fn flag9(ctx: &Context, chest_kind: u16, chest_style: i32) -> bool {
         || locked_biome_chest(chest_kind, chest_style)
 }
 
-/// The living-tree family's three flag6 rows (`:36245-36266` surface,
-/// `:36532-36554` mid, inside the `num10 > 0` block): the 1/3 5629, the
+/// The living-tree family's three flag6 rows (`:36661-36682` surface,
+/// `:36948-36970` mid, inside the `num10 > 0` block): the 1/3 5629, the
 /// 1/6 4429/4427 pair (ONE `Next(6)`, then `Next(2)`), and the 2/3 5528.
 fn draw_living_tree_extras(
     rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand,
@@ -329,7 +329,7 @@ fn draw_living_tree_extras(
     if next(rng, 3) == 0 {
         out.push(Row::plain(5629));
     }
-    // `:36249-36262`: ONE `Next(6)`, then `Next(2)` → 4429/4427.
+    // `:36665-36678`/`:36952-36965`: ONE `Next(6)`, then `Next(2)` → 4429/4427.
     if next(rng, 6) == 0 {
         out.push(Row::plain(if next(rng, 2) == 0 { 4429 } else { 4427 }));
     }
@@ -347,7 +347,7 @@ fn roll_prefix_on(rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand, ro
     row.prefix = prefix::roll_prefix(row.kind, -1, rng);
 }
 
-/// The surface band's weapon row (`:36727-36739`): the `Next(11)` weapon
+/// The surface band's weapon row (`:36689-36755`): the `Next(11)` weapon
 /// pick — 280 Spear/281 Blowgun/284 Flintlock/285 Musket/953 Pistol/946
 /// WoodenShortsword/3068/3069 (517 when Remix)/3084/4341/6165 — each
 /// with the natural prefix.
@@ -370,11 +370,11 @@ fn surface_weapon(rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand, re
     row
 }
 
-/// The mid band's weapon row (the `Next(6)` pick `:36580-36606`: the
+/// The mid band's weapon row (the `Next(6)` pick `:36996-37022`: the
 /// Shadow/Suspecting/Sergeant/Mr/General/Legend — 49/50/53/54/5011/975)
-/// and the deepest band's (the `Next(4)` pick `:37193-37213`: 49/50/53/54).
+/// and the deepest band's (the `Next(4)` pick `:37609-37630`: 49/50/53/54).
 /// The pick is drawn here; the deep band's ladder draws its own `Next(7)`
-/// FIRST (`:36881`) and routes case 0-5 through [`deep_weapon_pick`].
+/// FIRST (`:37297`) and routes case 0-5 through [`deep_weapon_pick`].
 fn deep_weapon(rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand, deepest: bool) -> Row {
     let pick = if deepest {
         next(rng, 4)
@@ -384,7 +384,7 @@ fn deep_weapon(rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand, deepe
     deep_weapon_pick(rng, pick)
 }
 
-/// The weapon row for an ALREADY-DRAWN pick (`:36904-36933`): the item
+/// The weapon row for an ALREADY-DRAWN pick (`:37320-37349`): the item
 /// plus its ONE natural prefix (W4-c33 census: the old deep ladder rolled
 /// the prefix twice — once inside the pick helper, once at the call site).
 fn deep_weapon_pick(rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand, pick: u64) -> Row {
@@ -400,9 +400,9 @@ fn deep_weapon_pick(rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand, 
     row
 }
 
-/// `WorldGen.IsLockedDungeonBiomeChest` (`:35850-35869`): the locked
+/// `WorldGen.IsLockedDungeonBiomeChest` (`:36266-36285`): the locked
 /// biome-chest styles — kind 21 styles 23-27, kind 467 style 13. `flag10`
-/// (`:36167-36171`) skips the flag9 dungeon-extra ladder on them.
+/// (`:36583-36587`) skips the flag9 dungeon-extra ladder on them.
 fn locked_biome_chest(chest_kind: u16, chest_style: i32) -> bool {
     match chest_kind {
         21 => (23..=27).contains(&chest_style),
@@ -411,8 +411,8 @@ fn locked_biome_chest(chest_kind: u16, chest_style: i32) -> bool {
     }
 }
 
-/// The `num10 == 0` band arm rows (the C# band dispatch `:36222`/`:36503`/
-/// `:36803`/`:37162`): the weapon/consumable/gem rows. The main write and the
+/// The `num10 == 0` band arm rows (the C# band dispatch `:36638`/`:36919`/
+/// `:37219`/`:37578`): the weapon/consumable/gem rows. The main write and the
 /// `num10 > 0` extras sit in `stock_chest` (they repeat with the
 /// `while (itemIndex == 0)` retry, `:36636-37967`); the kind-21/467 tails
 /// and the voice row follow in [`stock_band_tails`]/[`draw_voice_row`]. The
@@ -425,10 +425,10 @@ fn stock_band_rows(
     ctx: &Context,
     chest_style: i32,
     chest_kind: u16,
-    // `flag12` (`WorldGen.cs:36176-36178`): `kind == 21 && (num9 == 13 ||
+    // `flag12` (`WorldGen.cs:36592-36594`): `kind == 21 && (num9 == 13 ||
     // num10 ∈ {159, 65, 158, 2219})` — the skyware family is STYLE/MAIN
     // based, not a wall probe. The flag is set BEFORE the remix retype
-    // (`:36179-36194`: the plain-remix sky chest becomes crimson-43 wood
+    // (`:36595-36611`: the plain-remix sky chest becomes crimson-43 wood
     // or corrupt-3 mahogany 467) and survives it, so the 467 tail block
     // reads the same true flag (the main disjunct carries no kind gate —
     // the sky mains survive the retype). W4-c33d chest-gen-final: the old
@@ -1921,6 +1921,7 @@ fn stock_chest_at(
         ore_tiers: w.ore_tiers,
         get_good: stock.get_good,
         anniversary: stock.anniversary,
+        rainbow: false,
         not_the_bees: false,
         dual_dungeons: false,
     };
@@ -2218,6 +2219,7 @@ mod tests {
             ore_tiers: w.ore_tiers,
             get_good: stock.get_good,
             anniversary: stock.anniversary,
+            rainbow: false,
             not_the_bees: false,
             dual_dungeons: false,
         };
@@ -4309,6 +4311,7 @@ mod tests {
             ore_tiers: w.ore_tiers,
             get_good: false,
             anniversary: false,
+            rainbow: false,
             not_the_bees: false,
             dual_dungeons: false,
         };
@@ -4902,6 +4905,7 @@ mod tests {
             ore_tiers: w.ore_tiers,
             get_good: false,
             anniversary: false,
+            rainbow: false,
             not_the_bees: false,
             dual_dungeons: false,
         };

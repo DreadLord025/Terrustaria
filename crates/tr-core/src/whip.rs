@@ -686,8 +686,7 @@ pub struct ProcChainNpc {
 /// `WhipTagEffect_SwordWhip.MegaSlash` (`WhipTagEffect_SwordWhip.cs:18-27`):
 /// one `Main.rand.NextVector2FromRectangle(npcHit.Hitbox)` (2 `NextFloat`)
 /// for the `TrueExcalibur` particle, then `AddedFlatDamage += 30`. The
-/// particle spawn is the visual skip; the returned point is the would-be
-/// `PositionInWorld`.
+/// caller queues the particle at the returned `PositionInWorld`.
 pub fn sword_whip_mega_slash(
     rng: &mut dyn DropRng,
     npc_hit: &ProcHitNpc,
@@ -710,9 +709,9 @@ pub fn sword_whip_mega_slash(
 /// (the particle position) — 2 + 2 `NextFloat` — and requests
 /// `owner.TryHittingNPC(nPC, 20, 0f, null, 5478, 0, 0)` through `on_bolt`
 /// (args: target, `vector`, `vector2`, damage, the shared rng — `TryHittingNPC`
-/// takes the same `Main.rand` stream). The `NPCHit34` sound
-/// (`:51`) and the particles are the audio/visual skip; the flat
-/// `50 + 50 * num` add closes the arm.
+/// takes the same `Main.rand` stream). The `NPCHit34` sound (`:51`) and the
+/// per-bolt `BlueLightningSmallLong` particle are requested by the caller; the
+/// flat `50 + 50 * num` add closes the arm.
 pub fn electric_eel_lightning_blast(
     rng: &mut dyn DropRng,
     npc_hit: &ProcHitNpc,
@@ -741,12 +740,29 @@ pub fn electric_eel_lightning_blast(
     changes.added_flat_damage += PROC_EEL_FLAT + num * PROC_EEL_FLAT;
 }
 
+/// The proc hit's audio/visual intent, returned by the production dispatch
+/// (`tag_effects::TagEffectStack::modify_hit`) so the caller requests the C#
+/// particle/sound without re-drawing any RNG:
+/// `WhipTagEffect_SwordWhip.MegaSlash`'s `TrueExcalibur` particle at its
+/// `PositionInWorld` (`WhipTagEffect_SwordWhip.cs:21-25`), and
+/// `WhipTagEffect_ElectricEel.CreateLightningBlast`'s unconditional
+/// `SoundEngine.PlaySound(SoundID.NPCHit34, npcHit.Center)`
+/// (`WhipTagEffect_ElectricEel.cs:51`; the per-bolt `BlueLightningSmallLong`
+/// particles ride `on_bolt`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ProcHitIntent {
+    None,
+    SwordSlash(Vec2),
+    EelBlast,
+}
+
 /// `WhipTagEffect_*.ModifyProcHit` (`GameContent/Items/`) — the proc hit's pure arms:
 /// the Firecracker's ×2.75 multiplier (and the no-RNG/no-chain fallback). The
 /// production dispatch in `tag_effects::modify_hit` routes the SwordWhip through
 /// [`sword_whip_mega_slash`] and the ElectricEel through [`electric_eel_lightning_blast`]
-/// (the C#-faithful RNG + NPC chain cores); this flat helper stays for the remaining
-/// classes' proc bodies (they only spawn projectiles or particles).
+/// (the C#-faithful RNG + NPC chain cores) and returns the [`ProcHitIntent`]; this
+/// flat helper stays for the remaining classes' proc bodies (they only spawn
+/// projectiles or particles).
 pub fn modify_proc_hit(e: &TagEffect, changes: &mut TagDamageChanges, nearby_count: i32) {
     match e.class {
         TagEffectClass::SwordWhip => changes.added_flat_damage += PROC_SWORDWHIP_FLAT,
@@ -793,7 +809,7 @@ mod tests {
         FastRandom::new(42)
     }
 
-    /// `DefaultToWhip()`'s projectile slice (`Projectile.cs:10704-10718`): 18×18,
+    /// `DefaultToWhip()`'s projectile slice (`Projectile.cs:10760-10774`): 18×18,
     /// aiStyle 165, penetrate −1, no tile collide, `extraUpdates` 1 (2 for 847/849),
     /// `usesLocalNPCImmunity`, `localNPCHitCooldown = -1`.
     fn whip_max_updates(kind: u16) -> f32 {
@@ -813,7 +829,7 @@ mod tests {
         assert!(!is_whip(0));
     }
 
-    /// W4-d80 — `Utils.Distance(Rectangle, Vector2)` (`Utils.cs:1507-1542`):
+    /// W4-d80 — `Utils.Distance(Rectangle, Vector2)` (`Utils.cs:1548-1583`):
     /// 0 inside, the axis gap in the X/Y bands, the corner distance outside.
     #[test]
     fn w4_d80_the_rect_distance_matches_utils() {
@@ -862,7 +878,7 @@ mod tests {
         assert_eq!(s(1035).range_multiplier, 2.2);
         assert_eq!(s(915).segments, 40);
         assert_eq!(s(915).range_multiplier, 2.2);
-        // `timeToFlyOut = itemAnimationMax * MaxUpdates` (`:48339`).
+        // `timeToFlyOut = itemAnimationMax * MaxUpdates` (`Projectile.cs:49204`).
         assert_eq!(s(841).time_fly_out, 60.0);
         assert_eq!(s(847).time_fly_out, 90.0);
         assert_eq!(s(849).time_fly_out, 90.0);
@@ -870,25 +886,33 @@ mod tests {
 
     #[test]
     fn the_time_fly_out_overrides_match() {
-        // `isAPreviewDisplayDoll` → 60 (`:48340-48343`).
+        // `timeToFlyOut = itemAnimationMax * MaxUpdates` (`Projectile.cs:49204`):
+        // 45 * 2 = 90 (distinct from the 30 * MaxUpdates override below, so each
+        // branch's value is discriminated).
         assert_eq!(
-            get_whip_settings(841, 30.0, 2.0, 0.0, true).time_fly_out,
+            get_whip_settings(841, 45.0, 2.0, 0.0, false).time_fly_out,
+            90.0
+        );
+        // `isAPreviewDisplayDoll` → 60 (`Projectile.cs:49205-49207`).
+        assert_eq!(
+            get_whip_settings(841, 45.0, 2.0, 0.0, true).time_fly_out,
             60.0
         );
-        // `ai[2] >= 1000` → `ai[2] - 1000` (`:48344-48347`).
+        // `ai[2] >= 1000` → `ai[2] - 1000` (`Projectile.cs:49209-49211`).
         assert_eq!(
-            get_whip_settings(841, 30.0, 2.0, 1035.0, false).time_fly_out,
+            get_whip_settings(841, 45.0, 2.0, 1035.0, false).time_fly_out,
             35.0
         );
-        // `case 1035` with `ai[2] >= 10` → `30 * MaxUpdates` (`:48410-48417`).
+        // `case 1035` with `ai[2] >= 10` → `30 * MaxUpdates` (`Projectile.cs:49278-49281`):
+        // the override gives 30 * 2 = 60, not the 45 * 2 = 90 baseline.
         assert_eq!(
-            get_whip_settings(1035, 30.0, 2.0, 11.0, false).time_fly_out,
+            get_whip_settings(1035, 45.0, 2.0, 11.0, false).time_fly_out,
             60.0
         );
-        // Below 10 the override does not fire.
+        // Below 10 the override does not fire: the 45 * 2 = 90 baseline stands.
         assert_eq!(
-            get_whip_settings(1035, 30.0, 2.0, 9.0, false).time_fly_out,
-            60.0
+            get_whip_settings(1035, 45.0, 2.0, 9.0, false).time_fly_out,
+            90.0
         );
     }
 
@@ -917,7 +941,7 @@ mod tests {
         // so the extension is inside its envelope.
         let pts = fill_whip_control_points(&curve_inputs(841, 30.0, 0), &settings);
         assert_eq!(pts.len(), settings.segments + 1);
-        // The first point is the arm position (`:48311`).
+        // The first point is the arm position (`Projectile.cs:49171`).
         assert_eq!(pts[0], Vec2::new(100.0, 100.0));
         // Mid-extension: progress 0.5 → num5 = 0.75 (< 1, no retract) →
         // reach = 4 · (30·2·0.5·1) · 0.75 · 0.75 / 20 = 1.35 px per segment step.
@@ -1017,7 +1041,7 @@ mod tests {
 
     #[test]
     fn the_collision_spiral_winds_against_the_sprite_facing() {
-        // `:48292`: `num4` carries `(float)(-proj.spriteDirection)`. The sign
+        // `Projectile.cs:49147`: `num4` carries `(float)(-proj.spriteDirection)`. The sign
         // is invisible while `num13 == 0` (ai1 = 0, the render curve), but the
         // collision path forces `num13 = 1` (`getActualCollisionPoints`), so
         // the spiral winds the OTHER way from the sprite facing. Pin the
@@ -1052,7 +1076,7 @@ mod tests {
 
     #[test]
     fn the_range_multiplier_stretches_the_collision_sweep() {
-        // `FillWhipControlPoints` `:48301`: `num7` scales by
+        // `FillWhipControlPoints` `Projectile.cs:49161`: `num7` scales by
         // `owner.whipRangeMultiplier`, so the reach (and the collision sweep)
         // stretches with it. A mid-swing BlandWhip collision curve at the
         // 1f default misses an NPC box at (50, 40, 6×6); at 2f (the Tiki /
@@ -1194,7 +1218,7 @@ mod tests {
 
     #[test]
     fn the_tag_crit_roll_is_next_100_not_next_1_101() {
-        // `WhipTagEffect.cs:69`: `Main.rand.Next(100) < CritChance` — the roll
+        // `WhipTagEffect.cs:66`: `Main.rand.Next(100) < CritChance` — the roll
         // is 0..99, so a 10% tag crits on 0..9 (roll 9 crits, roll 10 does
         // not). The old `next_range(1, 101)` shifted the window to 1..10,
         // making roll 10 crit and roll 0 impossible — an off-by-one.

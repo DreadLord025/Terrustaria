@@ -304,6 +304,7 @@ fn bar_value(left: f32, mouse_x: f32) -> f32 {
 /// `l = t * (1 - floor) + floor` (`Main.cs:51232`). Returns the four
 /// `Slider_Highlight` flags.
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)] // pure state half kept for the tests; `draw_color_sliders` inlines the per-row order
 pub(crate) fn color_sliders_update(
     screen_w: f32,
     top: f32,

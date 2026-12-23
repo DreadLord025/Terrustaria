@@ -2928,6 +2928,35 @@ pub fn reframe_walls_area(world: &mut World, cx: i32, cy: i32, radius: i32, rese
     )
 }
 
+/// [`reframe_walls_area`] drawing the centre reset roll from the caller's
+/// `genRand` stream (the worldgen pass `Rng.0`) instead of `world.frame_rng`:
+/// `Actions.PlaceWall`'s `WorldGen.SquareWallFrame` and the pit's per-cell
+/// `SquareWallFrame(x, j-1)/(x, j)` run inside a worldgen pass, where C#
+/// `WorldGen.genRand` is `Main.rand` (the pass stream, `GenBase.cs:9`).
+pub fn reframe_walls_area_with_rng(
+    world: &mut World,
+    cx: i32,
+    cy: i32,
+    radius: i32,
+    reset: bool,
+    rng: &mut crate::unified_random::UnifiedRandom,
+) -> Vec<crate::torch::TorchKill> {
+    let r = radius.max(1);
+    reframe_area_inner_rng(
+        world,
+        cx - r,
+        cy - r,
+        cx + r,
+        cy + r,
+        Some((cx, cy)),
+        reset,
+        false,
+        true,
+        false,
+        Some(rng),
+    )
+}
+
 /// Re-frames an inclusive rectangle after a bulk edit (`DesertBiome.CleanupArea`,
 /// `DesertBiome.cs:55-70`): the C# loops `[left-20, right+20) × [top-20,
 /// bottom+20)` calling `WorldGen.SquareWallFrame(i, j)` +
@@ -2966,6 +2995,32 @@ pub fn reframe_rect_cross(
     x1: i32,
     y1: i32,
 ) -> Vec<crate::torch::TorchKill> {
+    reframe_rect_cross_rng(world, x0, y0, x1, y1, None)
+}
+
+/// [`reframe_rect_cross`] drawing every reset roll from the caller's `genRand`
+/// stream (the Full Desert pass `Rng.0`) instead of `world.frame_rng`: the C#
+/// `CleanupArea` runs inside the pass, where `WorldGen.genRand` is the pass
+/// stream (`Main.rand`).
+pub fn reframe_rect_cross_with_rng(
+    world: &mut World,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    rng: &mut crate::unified_random::UnifiedRandom,
+) -> Vec<crate::torch::TorchKill> {
+    reframe_rect_cross_rng(world, x0, y0, x1, y1, Some(rng))
+}
+
+fn reframe_rect_cross_rng(
+    world: &mut World,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    mut pass_rng: Option<&mut crate::unified_random::UnifiedRandom>,
+) -> Vec<crate::torch::TorchKill> {
     let mut torch_kills = Vec::new();
     for x in x0..=x1 {
         for y in y0..=y1 {
@@ -2976,7 +3031,7 @@ pub fn reframe_rect_cross(
             // `:66` — `WorldGen.SquareWallFrame(i, j)` (`WorldGen.cs:81707-81717`):
             // the centre cell resets its wall variant and the eight ring cells
             // re-frame from their stored variants.
-            reframe_area_inner(
+            reframe_area_inner_rng(
                 world,
                 x - 1,
                 y - 1,
@@ -2987,10 +3042,11 @@ pub fn reframe_rect_cross(
                 false,
                 true,
                 false,
+                pass_rng.as_deref_mut(),
             );
             // `:67` — `WorldUtils.TileFrame(i, j, frameNeighbors: true)`.
             for (cx, cy) in [(x, y), (x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
-                torch_kills.extend(reframe_area_inner(
+                torch_kills.extend(reframe_area_inner_rng(
                     world,
                     cx,
                     cy,
@@ -3001,6 +3057,7 @@ pub fn reframe_rect_cross(
                     true,
                     false,
                     false,
+                    pass_rng.as_deref_mut(),
                 ));
             }
         }
@@ -3123,6 +3180,39 @@ fn reframe_area_inner(
     with_walls: bool,
     reset_every_cell: bool,
 ) -> Vec<crate::torch::TorchKill> {
+    reframe_area_inner_rng(
+        world,
+        x0,
+        y0,
+        x1,
+        y1,
+        centre,
+        reset,
+        with_tiles,
+        with_walls,
+        reset_every_cell,
+        None,
+    )
+}
+
+/// The body of [`reframe_area_inner`] with an explicit `genRand` stream:
+/// `pass_rng = Some` draws every reset roll from the worldgen pass stream
+/// (`Main.rand`, what C# `WorldGen.genRand` is inside a pass — `GenBase.cs:9`),
+/// `None` keeps the runtime `world.frame_rng` stand-in.
+#[allow(clippy::too_many_arguments)]
+fn reframe_area_inner_rng(
+    world: &mut World,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    centre: Option<(i32, i32)>,
+    reset: bool,
+    with_tiles: bool,
+    with_walls: bool,
+    reset_every_cell: bool,
+    mut pass_rng: Option<&mut crate::unified_random::UnifiedRandom>,
+) -> Vec<crate::torch::TorchKill> {
     let important = world.frame_important.clone();
     let show_invisible = show_invisible_blocks_and_walls();
     let mut walls = Vec::new();
@@ -3166,7 +3256,10 @@ fn reframe_area_inner(
                     // generic-frames a frame-important tile and clobbers its
                     // stored frames (the 549 re-roll, the 138 boulder frames).
                     let variant = if is_centre && reset {
-                        let rolled = world.frame_rng.next_range(0, 3) as usize;
+                        let rolled = match pass_rng.as_mut() {
+                            Some(r) => r.next_range(0, 3) as usize,
+                            None => world.frame_rng.next_range(0, 3) as usize,
+                        };
                         world.set_frame_number(idx, rolled as u8);
                         rolled
                     } else {
@@ -3214,7 +3307,10 @@ fn reframe_area_inner(
                 if has_wall {
                     let wall = world.tiles[idx].wall;
                     let variant = if is_centre && reset {
-                        wall_reset_variant(&mut world.frame_rng, wall)
+                        match pass_rng.as_mut() {
+                            Some(r) => wall_reset_variant(&mut **r, wall),
+                            None => wall_reset_variant(&mut world.frame_rng, wall),
+                        }
                     } else {
                         world.wall_frame_number(idx) as usize
                     };

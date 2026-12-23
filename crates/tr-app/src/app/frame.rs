@@ -1831,6 +1831,23 @@ mod tests {
         out
     }
 
+    /// The source of the `fn` whose declaration starts at `at` in `src`,
+    /// bounded at the method's closing `    }` line instead of a fixed byte
+    /// offset or EOF (c1476/c1477): a multibyte character at the cut cannot
+    /// panic, and the scan cannot match a later function or a comment outside
+    /// the body.
+    fn method_src<'a>(src: &'a str, at: usize) -> &'a str {
+        let rest = &src[at..];
+        let mut off = 0usize;
+        for line in rest.split_inclusive('\n') {
+            if off > 0 && line.trim_end() == "    }" {
+                return &rest[..off + line.len()];
+            }
+            off += line.len();
+        }
+        rest
+    }
+
     #[test]
     fn the_draw_passes_run_in_the_csharp_order() {
         let tiles = include_str!("../render/tiles.rs");
@@ -1926,14 +1943,24 @@ mod tests {
         app.capture.capture(settings).unwrap();
         assert!(app.capture.is_capturing());
         let frozen_time = app.world.time;
+        app.stack_split = 5;
         for _ in 0..3 {
             app.frame();
             assert!(app.capture.is_capturing(), "the 9-chunk capture must still be active");
         }
         assert_eq!(app.world.time, frozen_time, "the world clock must not age while capturing");
-        assert!(
-            phase_trace::take().is_empty(),
-            "no world phase may run while capturing (DoUpdate returns early)"
+        // c1472: `Main.DoDraw` is a separate override from `Update`, so it
+        // still runs while capturing — its map block (`Main.cs:63522-63529`,
+        // `:63566`) emits `map` once per drawn frame; every Update phase is
+        // frozen behind the capture gate (`Main.cs:17161-17165`).
+        assert_eq!(
+            phase_trace::take(),
+            ["map", "map", "map"],
+            "no update phase runs while capturing; only the DoDraw map block does"
+        );
+        assert_eq!(
+            app.stack_split, 0,
+            "DoDraw's stack-split decay runs while capturing (Main.cs:64177-64188)"
         );
     }
 
@@ -1992,20 +2019,26 @@ mod tests {
                 "event_skies",
                 "waterfalls",
                 "animate_tiles",
+                // c1472: the DoDraw map block (`Main.cs:63522-63529`, `:63566`)
+                // runs on a front-end frame too (it sits above the `gameMenu`
+                // return at `:63822-63835`).
+                "map",
                 "animate_backgrounds",
                 "gfx_quality",
                 "reforge_cooldown",
                 "event_skies",
                 "waterfalls",
                 "animate_tiles",
+                "map",
                 "animate_backgrounds",
                 "gfx_quality",
                 "reforge_cooldown",
                 "event_skies",
                 "waterfalls",
                 "animate_tiles",
+                "map",
             ],
-            "the world branch did not run on the front end, only the pre-menu work"
+            "the world branch did not run on the front end, only the pre-menu work + DoDraw map"
         );
     }
 
@@ -2103,7 +2136,7 @@ mod tests {
                 "animate_item_icons",
                 "windy_day",
                 // Gate-4 D1 / B2-F4: the map half lives in `Main.DoDraw`
-                // (`Main.cs:63852-63868`), which keeps running
+                // (`Main.cs:63522-63529`, `:63566`), which keeps running
                 // under an auto-pause (and a focus pause only returns from
                 // `Update`, `Main.cs:17402-17413`), so `map` is the one
                 // post-gate phase a paused frame still emits.
@@ -2144,7 +2177,7 @@ mod tests {
                 "animate_item_icons",
                 "windy_day",
                 // Gate-4 D1 / B2-F4: the map half lives in `Main.DoDraw`
-                // (`Main.cs:63852-63868`), which keeps running
+                // (`Main.cs:63522-63529`, `:63566`), which keeps running
                 // under an auto-pause (and a focus pause only returns from
                 // `Update`, `Main.cs:17402-17413`), so `map` is the one
                 // post-gate phase a paused frame still emits.
@@ -2244,7 +2277,7 @@ mod tests {
                 "animate_item_icons",
                 "windy_day",
                 // Gate-4 D1 / B2-F4: the map half lives in `Main.DoDraw`
-                // (`Main.cs:63852-63868`), which keeps running
+                // (`Main.cs:63522-63529`, `:63566`), which keeps running
                 // under an auto-pause (and a focus pause only returns from
                 // `Update`, `Main.cs:17402-17413`), so `map` is the one
                 // post-gate phase a paused frame still emits.
@@ -2300,7 +2333,7 @@ mod tests {
     }
 
     /// DW-1.3 — the click cluster (the pre-gate interface pass,
-    /// `Main.cs:17179`'s `DoUpdate_HandleInput` neighbour) runs on paused
+    /// `Main.cs:17433`'s `DoUpdate_HandleInput` neighbour) runs on paused
     /// frames: the stack-split decay (`Main.cs:64177-64188`) advances with
     /// the gate holding. The hotbar scale update belongs to
     /// `GUIHotbarDrawInner`, behind the Ingame Options layer, whose
@@ -2390,6 +2423,9 @@ mod tests {
         let time0 = app.world.time;
         let count0 = app.game_update_count;
         app.reforge_cooldown = 5;
+        app.stack_split = 5;
+        app.mine_down = false;
+        app.place_down = false;
         app.frame();
         assert!(
             app.game_paused,
@@ -2400,11 +2436,18 @@ mod tests {
         // budgets (`:17329-17388`) and `reforgeCooldown--` (`:17396-17399`)
         // ABOVE the focus return (`:17402-17413`), so a focus-paused frame
         // keeps them alive (the temporary-animation `Animation.UpdateAll` at
-        // `:17328` has no live port twin); every other world phase is skipped.
+        // `:17328` has no live port twin); every Update-side world phase is
+        // skipped. c1472: `DoDraw` still runs (the focus arm only returns from
+        // `Update`), so its map block (`Main.cs:63522-63529`, `:63566`) emits
+        // `map` on the same frame.
         assert_eq!(
             phase_trace::take(),
-            ["animate_backgrounds", "gfx_quality", "reforge_cooldown"],
-            "a focus-paused frame runs the pre-return work above the focus gate"
+            ["animate_backgrounds", "gfx_quality", "reforge_cooldown", "map"],
+            "a focus-paused frame runs the pre-return work + the DoDraw map block"
+        );
+        assert_eq!(
+            app.stack_split, 0,
+            "DoDraw's stack-split decay runs under a focus pause (Main.cs:64177-64188)"
         );
         assert_eq!(app.gfx_quality.render_phases, 4, "gfx budgets applied (quality 1.0)");
         assert_eq!(app.gfx_quality.gore_time, 600, "Gore.goreTime (Main.cs:17350)");
@@ -2451,8 +2494,8 @@ mod tests {
         );
         assert_eq!(
             phase_trace::take(),
-            ["animate_backgrounds", "gfx_quality", "reforge_cooldown"],
-            "a front frame runs the pre-return work (Main.cs:17327-17399), never the world branch"
+            ["animate_backgrounds", "gfx_quality", "reforge_cooldown", "map"],
+            "a front frame runs the pre-return work (Main.cs:17327-17399) + the DoDraw map block, never the world branch"
         );
     }
 
@@ -2515,10 +2558,11 @@ mod tests {
         assert_eq!(ev.lantern_nights_on_cooldown, 5, "the cooldown rides");
         // The source-order pin (c2281): `swap_world` has no dead clear/reset
         // on the old `App` — the fresh `App::new` starts cleared and restores
-        // the loaded temps, and the shared tail carries no clear.
+        // the loaded temps, and the shared tail carries no clear. Each scan is
+        // bounded to its own method body (c1476/c1477).
         let src = include_str!("mod.rs");
         let swap_at = src.find("fn swap_world(").expect("swap_world");
-        let swap_body = &src[swap_at..];
+        let swap_body = method_src(src, swap_at);
         let rebuild_at = swap_body.find("*self = App::new(").expect("the rebuild");
         assert!(
             !swap_body[..rebuild_at].contains("world_clear(")
@@ -2526,7 +2570,11 @@ mod tests {
             "no dead clear/reset on the old App ahead of the fresh rebuild"
         );
         let enter_at = src.find("fn enter_loaded_world(").expect("the tail");
-        let enter_body = &src[enter_at..enter_at + 2600];
+        let enter_body = method_src(src, enter_at);
+        assert!(
+            enter_body.len() > 2600 && enter_body.contains("apply_session_appearance"),
+            "the enter_loaded_world body is scanned whole, not a 2600-byte prefix"
+        );
         assert!(
             !enter_body.contains("world_clear("),
             "the post-restore tail must not clear the quad"
@@ -2574,7 +2622,7 @@ mod tests {
         // state-4 `WorldGen.clearWorld` precedes the section apply).
         let src = include_str!("netglue.rs");
         let at = src.find("fn client_install_world(").expect("the install");
-        let body = &src[at..];
+        let body = method_src(src, at);
         let clear_at = body.find("world_clear(").expect("the install clear");
         let sky_at = body.find("lantern_sky.reset()").expect("the sky reset");
         let install_at = body.find("self.world = world;").expect("the install");
@@ -2582,6 +2630,10 @@ mod tests {
         assert!(clear_at < install_at, "clear before the tile install");
         assert!(sky_at < install_at, "the sky reset rides the same site");
         assert!(install_at < tail_at, "the tail runs after the install");
+        assert!(
+            body.trim_end().ends_with("true\n    }") || body.contains("log::info!("),
+            "the scan stays inside client_install_world's body"
+        );
     }
 
     /// The Phase-2 stepper tests' fixture: the in-world app with a slime on a
@@ -3759,6 +3811,72 @@ mod tests {
         assert!(
             app.ingame_options.button_scale > crate::ui::ingame_options::BUTTON_SCALE_MIN,
             "the scale steps up while the options window is open"
+        );
+    }
+
+    /// c1379 — `DrawInterface` aborts at layer 10 while
+    /// `CaptureManager.Instance.Active` (`Main.cs:47418-47427`), so the later
+    /// layers (26 `InReforgeMenu` clear, 27 `DrawInventory` reforge head,
+    /// 29 SettingsButton, 38 MouseCarriedObject) never run.
+    #[test]
+    fn c1379_capture_interface_aborts_the_draw_side_layers() {
+        let mut app = in_world_app();
+        app.inventory_open = false;
+        app.in_reforge_menu = true;
+        app.capture.interface.active = true;
+        app.frame_draw_side_state();
+        assert!(
+            app.in_reforge_menu,
+            "layer-10 abort: layer 26 must not clear InReforgeMenu"
+        );
+        app.capture.interface.active = false;
+        app.frame_draw_side_state();
+        assert!(
+            !app.in_reforge_menu,
+            "layer 26 clears InReforgeMenu once the capture interface is closed"
+        );
+    }
+
+    /// c1380/c1381 — layer 11 (`IngameOptions`, `Main.cs:47393-47406`) returns
+    /// false while the options window is open, so layers 26/27/38 (and 29's own
+    /// later pass) never run; `IngameOptions.Draw`'s tail calls the Settings
+    /// button itself (`IngameOptions.cs:1458`). Layer 26 also precedes layer 27
+    /// (`Main.cs:45998-46006`), so the reforge head never steps with the
+    /// inventory closed (`Main.cs:46869-46877`).
+    #[test]
+    fn c1380_options_window_aborts_the_later_draw_side_layers() {
+        let mut app = in_world_app();
+        app.inventory_open = false;
+        app.ingame_options.open = true;
+        app.in_reforge_menu = true;
+        app.equip_page = 2;
+        app.frame_draw_side_state();
+        assert!(
+            app.in_reforge_menu,
+            "layer-11 abort: layer 26 must not clear InReforgeMenu under the options window"
+        );
+        assert_eq!(
+            app.equip_page, 2,
+            "layer-11 abort: layer 27's closed arm must not zero EquipPage"
+        );
+        app.ingame_options.open = false;
+        app.frame_draw_side_state();
+        assert!(!app.in_reforge_menu, "layer 26 clears once the options close");
+        assert_eq!(app.equip_page, 0, "layer 27's closed arm zeroes EquipPage");
+
+        // c1381 — the layer-26 clear runs before the layer-27 reforge head, so
+        // the head never touches the scale/cooldown step with the inventory
+        // closed (the old order ran `update_reforge_menu` first, zeroing
+        // `reforgeCooldown`).
+        let mut app = in_world_app();
+        app.inventory_open = false;
+        app.in_reforge_menu = true;
+        app.reforge_cooldown = 7;
+        app.frame_draw_side_state();
+        assert!(!app.in_reforge_menu, "layer 26 cleared the reforge menu");
+        assert_eq!(
+            app.reforge_cooldown, 7,
+            "the closed inventory never reaches the layer-27 reforge head"
         );
     }
 

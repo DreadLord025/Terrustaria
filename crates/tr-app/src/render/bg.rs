@@ -931,14 +931,17 @@ fn magma_cell_skipped(
         || (!wall_light && cave_parallax == 0.0)
 }
 
-/// `Main.magmaBGFrameCounter` (`Main.cs:63923-63931`): the C# `DoDraw` bumps
-/// this static once per RENDERED frame (not once per 60 Hz tick), flips
-/// `magmaBGFrame` every 8 draws and wraps it at 3. The port keeps the same
-/// module-static seat: `draw_background` is the single `DrawBackground` entry
-/// of a frame on every render path (`render/sky.rs`, `app/layer_targets.rs`,
-/// `app/capture_render.rs`), so it ticks the counter once per call, including
-/// the shimmer/backgrounds-off early returns — exactly like `DoDraw`.
+/// `Main.magmaBGFrameCounter` (`Main.cs:63923-63931`) / `Main.magmaBGFrame`:
+/// the C# `DoDraw` bumps this static once per RENDERED frame (not once per
+/// 60 Hz tick), independent of how often `RenderBackground` re-renders its
+/// target, flips `magmaBGFrame` every 8 draws and wraps it at 3. The tick is
+/// [`tick_magma_bg_frame`], called once per frame at the DoDraw-equivalent
+/// seam of every render path (`app/frame/draw.rs`, `app/layer_targets.rs`,
+/// `app/capture_driver.rs`); `draw_background` only reads the latched frame.
 static MAGMA_BG_FRAME_COUNTER: AtomicU32 = AtomicU32::new(0);
+
+/// The frame [`tick_magma_bg_frame`] latched for the current draw.
+static MAGMA_BG_FRAME_NOW: AtomicU32 = AtomicU32::new(0);
 
 /// `Main.magmaBGFrame` for `draws` = the number of PRIOR draws (0-based draw
 /// index): `DoDraw` draws the background FIRST, then bumps the counter:
@@ -951,10 +954,17 @@ fn magma_bg_frame(draws: u32) -> usize {
 }
 
 /// One `DoDraw` tick of [`MAGMA_BG_FRAME_COUNTER`] (see [`magma_bg_frame`]):
-/// returns the frame for THIS draw from the pre-increment count — the C# bump
-/// happens AFTER `DrawBackground` (`Main.cs:63914`, `:63923-63931`).
-fn next_magma_bg_frame() -> usize {
-    magma_bg_frame(MAGMA_BG_FRAME_COUNTER.fetch_add(1, Ordering::Relaxed))
+/// latches the frame for THIS draw from the pre-increment count — the C#
+/// bump happens AFTER `DrawBackground` (`Main.cs:63914`, `:63923-63931`).
+/// Called ONCE per rendered frame, never from `draw_background` itself.
+pub(crate) fn tick_magma_bg_frame() {
+    let frame = magma_bg_frame(MAGMA_BG_FRAME_COUNTER.fetch_add(1, Ordering::Relaxed));
+    MAGMA_BG_FRAME_NOW.store(frame as u32, Ordering::Relaxed);
+}
+
+/// The frame latched for the current draw by [`tick_magma_bg_frame`].
+fn current_magma_bg_frame() -> usize {
+    MAGMA_BG_FRAME_NOW.load(Ordering::Relaxed) as usize
 }
 
 /// `Main.gfxQuality` (`Main.cs:1036`, default `1f`): the live adaptive-quality
@@ -1054,10 +1064,11 @@ pub(crate) fn draw_background(
     // `background_brightness` ramp blends toward 1.0 (a17-bg-02-1/-08-1).
     global_brightness: f32,
 ) {
-    // `Main.DoDraw` ticks `magmaBGFrameCounter` once per rendered frame before
-    // any background gate (`Main.cs:63923-63931`), so the tick precedes the
-    // shimmer/enabled early returns below.
-    let frame = next_magma_bg_frame();
+    // The frame's magma index was latched by the DoDraw-equivalent tick
+    // (`Main.cs:63923-63931`, [`tick_magma_bg_frame`]); the pass only reads
+    // it, so a layer callback that re-renders every 4th frame does not slow
+    // the magma animation.
+    let frame = current_magma_bg_frame();
     // `Main.cs:52800-52805`: full shimmer skips the pass and zeroes the fade.
     if shimmer_alpha == 1.0 {
         ug_back.transition = 0.0;

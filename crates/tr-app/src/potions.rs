@@ -17,9 +17,10 @@
 //! (`quick_buff_pick_best_food_item`), the slot-order buff ladder, the
 //! `ShouldUseItem`/`ShouldBotherUsingThisBuff` exclusions + the
 //! `TryStartUse` gate (`quick_buff_should_use_item`), the buff-27 fairy trio
-//! roll and the last-used `UseSound` play (`quick_buff`). The B-key press
-//! latch is the `world_sim/player.rs` seam (`quick_buff_prev`, the
-//! `quick_mana_prev` precedent; `TriggersSet.cs:801-804`).
+//! roll and the last-used `UseSound` play (`quick_buff`). The B-key is a
+//! LEVEL trigger, not an edge (`TriggersSet.cs:801-804`: QuickBuff runs every
+//! held tick; `world_sim/player.rs` calls `potions::quick_buff` while the
+//! key is held).
 //!
 //! Coordination: `QuickHeal`'s H-key EDGE + the hotbar chooser also land on
 //! the i54 branch (`hotbar.rs` + `world_sim/player.rs`); this module is the
@@ -1294,8 +1295,8 @@ pub(crate) fn spawn_heal_text_with(app: &mut App, amount: i32, rng: &mut tr_core
 // void-bag scan and the last-used `UseSound` play (:5839-5842). Phase 2
 // fills `ShouldUseItem` (:5863-5901): the ShouldBotherUsingThisBuff
 // exclusions (:5961-6002), the TryStartUse gate (:5870), the pet/603
-// refusals and the buff-27 fairy trio roll; the B-key press latch rides
-// `world_sim/player.rs` (`quick_buff_prev`).
+// refusals and the buff-27 fairy trio roll; the B-key is a level trigger
+// (`world_sim/player.rs` calls `quick_buff` while the key is held).
 
 /// `Player.QuickBuff_FindFoodPriority` (`Player.cs:5950-5959`): the three
 /// Well Fed tiers rank 1/2/3 (the [`crate::buffs::is_well_fed`] set),

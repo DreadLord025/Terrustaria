@@ -469,6 +469,11 @@ pub struct World {
     /// value and the runtime predicate ORs it (D5-8).
     pub downed_mech_boss_any: bool,
     pub downed_plant_boss: bool,
+    /// `Main.ServerSideCharacter` (`MessageBuffer.cs:567`): the `7 WorldInfo`
+    /// bit 6. Runtime-only, not saved. The port does not run SSC servers (the
+    /// local-character save block / `MarkAsServerSide` is out of scope), but
+    /// the wire flag lands here instead of being dropped silently.
+    pub server_side_character: bool,
     /// The Goblin Army invasion (`Main.invasionType = 1`).
     pub invasion_goblins: bool,
     /// The remaining invasion enemies (`Main.invasionSize`).
@@ -1357,6 +1362,7 @@ impl World {
             downed_mech_boss2: false,
             downed_mech_boss_any: false,
             downed_plant_boss: false,
+            server_side_character: false,
             invasion_goblins: false,
             invasion_size: 0,
 

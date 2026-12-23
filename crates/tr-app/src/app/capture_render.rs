@@ -1435,11 +1435,9 @@ fn render_capture_layer(
             let (x0, y0, x1, y1) = capture_view_rect(cw.world, tile_cam, tile_screen);
             let mut stats = TileDrawStats::default();
             // `Main.ShouldShowInvisibleBlocksAndWalls` (`Main.cs:58023-58030`):
-            // `params.draw_invisible_walls` is the live frame's combined sight
-            // flag (`frame/draw.rs:1609` = env pin || should_show), and the
-            // `TR_SHOW_INVISIBLE` pin stays an OR so a headless capture (no
-            // parked light params yet) still honours it.
-            let show_invisible = cw.params.draw_invisible_walls || crate::env::show_invisible();
+            // the live predicate (env pin || echo monolith || perspective
+            // player's `CanSeeInvisibleBlocks`), shared with the tile pass.
+            let show_invisible = capture_show_invisible(cw);
             crate::render::tiles::draw_wall_layer(
                 renderer, cw.world, cw.lookups, cw.atlas, cw.light,
                 cw.style, cw.anim_time, x0, y0, x1, y1,
@@ -1555,6 +1553,19 @@ fn render_capture_layer(
     renderer.set_screen_override(None);
 }
 
+/// `Main.ShouldShowInvisibleBlocksAndWalls` read live (`Main.cs:58023-58030`,
+/// `draw.rs:1663-1669`): the `TR_SHOW_INVISIBLE` pin OR the live echo
+/// monolith / perspective player's `CanSeeInvisibleBlocks`. `DrawCapture`
+/// never resets it, so the tile, wall and background passes share it.
+fn capture_show_invisible(cw: &CaptureWorld<'_>) -> bool {
+    crate::env::show_invisible()
+        || tr_core::scene::should_show_invisible_blocks_and_walls(
+            cw.metrics.echo_monolith,
+            cw.perspective_player
+                .is_some_and(|p| p.can_see_invisible_blocks),
+        )
+}
+
 /// One `DrawTiles(solidLayer, intoRenderTargets: false)` capture pass — the
 /// chunk camera, the biome's liquid alpha. The entity args stay empty: the
 /// `captureEntities` arms draw through [`crate::app::capture_entities`] at
@@ -1584,6 +1595,9 @@ fn draw_capture_tiles(
     let mut cap_ess_dir = 0;
     // `Main.cs:58567` — `int waterStyleOverride = (bloodMoon ? 9 : biome.WaterStyle);`
     let water_style_override = Some(if cw.world.blood_moon { 9 } else { ws });
+    // `_shouldShowInvisibleBlocks = Main.ShouldShowInvisibleBlocksAndWalls()`
+    // (`TileDrawing.cs:384`): tiles and walls read one live predicate.
+    let show_invisible_blocks = capture_show_invisible(cw);
     draw_tiles(
         renderer,
         cw.world,
@@ -1625,14 +1639,14 @@ fn draw_capture_tiles(
         cw.gore,
         cw.main_rand,
         cw.emit_effects,
-        // `FocusHelper.AllowMiscDustEffects` (`FocusHelper.cs:39`): the
-        // capture path runs no fixed-step, so its frame is never a
-        // `DrawnThisUpdate` frame (a18-mb1-1).
+        // `FocusHelper.AllowMiscDustEffects` (`FocusHelper.cs:39`) =
+        // `!WorldUpdateStepper.DrawnThisUpdate`; the driver feeds the live
+        // stepper flag (true during capture, so this is false).
         cw.allow_misc_dust,
         cw.vine_wind_counter,
         cw.wiring,
         cw.party_is_up,
-        false,
+        show_invisible_blocks,
         cw.rain_cloud_alpha,
         cw.tile_anim,
         cw.critter_cage,
@@ -1647,13 +1661,20 @@ fn draw_capture_tiles(
         cw.orb_ctx,
         cw.game_paused,
         cw.latest_filter_strength,
-        // `draw_3204`: the capture path runs split filters only and draws the
-        // drama at its own `capture_entities` seam (`Main.cs:56944-56945`).
-        None,
+        // `draw_3204`: the capture path runs split filters only (`Solid` /
+        // `NonSolid` / `Wall` / `ScreenExtras`, never `All` /
+        // `ScreenBehindNonSolid`), so the MoonLord drama seam stays off and is
+        // drawn at its own `capture_entities` seam (`Main.cs:56944-56945`).
+        // The live `SceneState` still feeds the `DrawBlack` skip
+        // (`Main.shimmerAlpha == 1f`, `Main.cs:59569`) and the shimmer light.
+        Some(cw.scene_state),
         water_style_override,
         Some(cw.lava_opacity),
         0,
         cw.temporary_animations,
+        // `_perspectivePlayer` (`TileDrawing.cs:475`): live tile flags only;
+        // the entity `player` arg above stays `None`.
+        cw.perspective_player,
     )
 }
 

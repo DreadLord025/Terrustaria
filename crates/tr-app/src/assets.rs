@@ -311,7 +311,7 @@ pub fn load_world_sheets(
             // them once, in the static half: `Atlas::build_ref` keeps the
             // first occurrence per name, so the world copies were decoded and
             // then dropped.
-            !STATIC_SHEET_NAMES.contains(&format!("Background_{id}").as_str())
+            !static_bg_sheet_ids().contains(&id)
         })
         .map(|&id| {
             (
@@ -328,7 +328,8 @@ pub fn load_world_sheets(
     }
 
     // J5-13: the hell parallax stack's five sheets for this world's rolled
-    // `setBG(9)` style (`WorldGen.cs:7609-7635`). They live under
+    // `setBG(9)` style (`WorldGen.cs:7557-7583`, `setBG` at `:7163`). They live
+    // under
     // `Images/Backgrounds/Underworld <id>`; the style maps to the five ids.
     // The sheets are large (style 1's pair is 2048-wide) but the multi-page
     // atlas packs them; `make_sky_assets` resolves the same five names.
@@ -352,7 +353,7 @@ pub fn load_world_sheets(
     }
 
     // J5-3/J5-4: the horizon / fog sheets `NextHorizonRenderer.LoadTextures`
-    // (`:55-68`) and the fog tile (`Main.cs:61282-61298`) read. They ride the WORLD
+    // (`NextHorizonRenderer.cs:37-64`) and the fog tile (`Main.cs:61282-61298`) read. They ride the WORLD
     // half (not `STATIC_SHEET_NAMES`) so the 8192-px bg budget guard's
     // `bg ++ static ++ font` trial baseline is unchanged.
     const HORIZON_SHEET_NAMES: &[&str] = &[
@@ -397,34 +398,26 @@ pub fn load_world_sheets(
     Ok(images)
 }
 
+/// The numeric ids of the `Background_<id>` rows in [`STATIC_SHEET_NAMES`],
+/// parsed once so the world-sheet filter tests membership without allocating a
+/// `String` per id or linearly scanning the whole static list.
+fn static_bg_sheet_ids() -> &'static BTreeSet<i32> {
+    static IDS: OnceLock<BTreeSet<i32>> = OnceLock::new();
+    IDS.get_or_init(|| {
+        STATIC_SHEET_NAMES
+            .iter()
+            .filter_map(|name| name.strip_prefix("Background_")?.parse().ok())
+            .collect()
+    })
+}
+
 /// The sorted, deduped `Background_<id>` sheet ids the world's own surface
 /// styles ask for (`load_world_sheets`'s bg half). The eight biome variants +
 /// the desert variant rows + the snow mountains + the ocean id; `-1` layers
 /// (the C# never draws them) are dropped. Extracted so the atlas budget guard
 /// ([`fit_bg_styles_to_atlas`]) can recompute the set after a style revert.
 pub(crate) fn world_bg_sheet_ids(world: &World) -> Vec<i32> {
-    let desert = world.desert_bg_set();
-    let mut ids: Vec<i32> = [
-        world.corrupt_bg(),
-        world.jungle_bg(),
-        world.snow_bg(),
-        world.hallow_bg(),
-        world.crimson_bg(),
-        desert[0],
-        desert[1],
-        desert[2],
-        desert[3],
-        world.mushroom_bg(),
-    ]
-    .into_iter()
-    .flatten()
-    .chain(world.snow_mountains())
-    .chain([world.ocean_bg()])
-    .filter(|&id| id >= 0)
-    .collect();
-    ids.sort_unstable();
-    ids.dedup();
-    ids
+    BgStyleBytes::from_world(world).sheet_ids()
 }
 
 /// The per-biome underground `Background_<id>` pages the 22-case style table
@@ -488,16 +481,22 @@ impl BgStyleBytes {
     fn sheet_ids(&self) -> Vec<i32> {
         let desert = tr_core::world::desert_bg_set(self.desert as i32);
         let mut ids: Vec<i32> = [
-            tr_core::world::surface_bg_texture_ids(1, self.corrupt as i32).unwrap(),
-            tr_core::world::surface_bg_texture_ids(2, self.jungle as i32).unwrap(),
-            tr_core::world::surface_bg_texture_ids(3, self.snow as i32).unwrap(),
-            tr_core::world::surface_bg_texture_ids(4, self.hallow as i32).unwrap(),
-            tr_core::world::surface_bg_texture_ids(5, self.crimson as i32).unwrap(),
+            tr_core::world::surface_bg_texture_ids(1, self.corrupt as i32)
+                .unwrap_or([-1; 3]),
+            tr_core::world::surface_bg_texture_ids(2, self.jungle as i32)
+                .unwrap_or([-1; 3]),
+            tr_core::world::surface_bg_texture_ids(3, self.snow as i32)
+                .unwrap_or([-1; 3]),
+            tr_core::world::surface_bg_texture_ids(4, self.hallow as i32)
+                .unwrap_or([-1; 3]),
+            tr_core::world::surface_bg_texture_ids(5, self.crimson as i32)
+                .unwrap_or([-1; 3]),
             desert[0],
             desert[1],
             desert[2],
             desert[3],
-            tr_core::world::surface_bg_texture_ids(8, self.mushroom as i32).unwrap(),
+            tr_core::world::surface_bg_texture_ids(8, self.mushroom as i32)
+                .unwrap_or([-1; 3]),
         ]
         .into_iter()
         .flatten()
@@ -701,7 +700,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // sheet ends with, `Background_6` the magma transition band
         // (`_drawBackground_backTexture[2]/[3]/[4]`); `125+hellBackStyle` is the
         // animated magma field (three 96 px frames) and `185+hellBackStyle` the hell
-        // floor row (`Main.cs:54000-54008`). `Black_Tile` fills the underworld box.
+        // floor row (`Main.cs:55458-55470`). `Black_Tile` fills the underworld box.
         "Background_3",
         "Background_4",
         "Background_6",
@@ -733,13 +732,13 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Background_26",
         "Background_27",
         // `Main.cloudBG = new int[2] { 112, 113 }` (`Main.cs:634`): the two
-        // storm cloud banks (`Main.cs:59376-59444`) - not the desert dunes.
+        // storm cloud banks (`Main.cs:61045-61113`) - not the desert dunes.
         "Background_112",
         "Background_113",
         // J5-5/6: the world-independent far-mountain rows `DrawSurfaceBG`
-        // asks for — the hallow "holy tiles" pair (`Main.cs:59487-59492`) and
-        // the corruption/crimson/hallow-3 Step1/2 rows (`Main.cs:59852,
-        // 59858, 59876, 59908, 59914, 59931, 59937`). Requested by
+        // asks for — the hallow "holy tiles" pair (`Main.cs:61156-61162`) and
+        // the corruption/crimson/hallow-3 Step1/2 rows (`Main.cs:61531,
+        // 61537, 61555, 61587, 61593, 61610, 61616`). Requested by
         // `render/sky.rs:954-963`; before J5-5/6 these ids were never packed
         // and every optional handle stayed `None`.
         "Background_18",
@@ -750,9 +749,9 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Background_246",
         "Background_247",
         "Sun",
-        // `DrawSunAndMoon`'s event suns (`Main.cs:62930-62937`): Sun3 the
+        // `DrawSunAndMoon`'s event suns (`Main.cs:64645-64654`): Sun3 the
         // eclipse sun, Sun2 the Sunglasses head (head == 12) sun; Extra_280
-        // the sunglasses overlay (`:62950`). W4-g70 lane 8.
+        // the sunglasses overlay (`:64665`). W4-g70 lane 8.
         "Sun2",
         "Sun3",
         "Extra_280",
@@ -763,13 +762,14 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // (`:4280-4287`) and draw at the tile pass tail (`:741`).
         "SunOrb",
         "Extra_202",
-        // The event moons (`Main.cs:62964-62975`): the drunk seed's Smiley,
+        // The event moons (`Main.cs:64681-64689`): the drunk seed's Smiley,
         // the Pumpkin Moon and the Frost Moon sheets (50x400 phase rows like
         // Moon_0..8; Smiley is one frame).
         "Moon_Smiley",
         "Moon_Pumpkin",
         "Moon_Snow",
-        // `NextHorizonRenderer.DrawSun`'s flare sheets (`:176-180`,
+        // `NextHorizonRenderer.DrawSun`'s flare sheets
+        // (`NextHorizonRenderer.cs:179-183`,
         // `Images/Misc/Sunflare/flare1/flare2`).
         "Misc/Sunflare/flare1",
         "Misc/Sunflare/flare2",
@@ -1060,11 +1060,11 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Extra_98",
         "FlameRing",
         // W4-d13: the 650 Suspicious Looking Tentacle's spelunker-pointer
-        // sprite (`TextureAssets.Extra[66]`, `Main.cs:34025`) — the draw
-        // arm behind the pet's generic sprite (`:34026`).
+        // sprite (`TextureAssets.Extra[66]`, `Main.cs:34878`) — the draw
+        // arm behind the pet's generic sprite (`:34879`).
         "Extra_66",
-        // W4-d16 — the kite tail sheets (`Main.DrawKite`, `Main.cs:37137`/
-        // `:37164-37329`): the stock `Extra[103]` plus the per-kind arms
+        // W4-d16 — the kite tail sheets (`Main.DrawKite`, `Main.cs:38135`/
+        // `:38138-38313`): the stock `Extra[103]` plus the per-kind arms
         // (104 wyvern, 132/133/135-140/144-148).
         "Extra_103",
         "Extra_104",
@@ -1082,16 +1082,16 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Extra_147",
         "Extra_148",
         // S1-G-1 wave D: the pylon crystal (`TextureAssets.Extra[181]`,
-        // `TileDrawing.cs:8656`), the master-trophy relic (`Extra[198]`,
-        // `:8612`) and the void lens's selection mask (`Extra[93]`,
+        // `TileDrawing.cs:8842`), the master-trophy relic (`Extra[198]`,
+        // `:8796`) and the void lens's selection mask (`Extra[93]`,
         // `VoidLensHelper.cs:101`). The lens sprite itself is
         // `Projectile_734`, packed by `load_static_sheets`' projectile loop.
         "Extra_181",
         "Extra_198",
         "Extra_93",
         // W4-g84 follow-up: the MultiTileVines pass — the 660 shimmerfly jar's
-        // `Extra[260]` white + HSL glow pair (`TileDrawing.cs:9507/:9515`) and
-        // the 592 suspended brazier's `GlowMask[294]` (`:9437`).
+        // `Extra[260]` white + HSL glow pair (`TileDrawing.cs:9706/:9714`) and
+        // the 592 suspended brazier's `GlowMask[294]` (`:9636`).
         "Extra_260",
         // W4-f50 deviation 3: `TextureAssets.Beetle` = `Images/BeetleOrb`
         // (`AssetInitializer.cs:883`), the Beetle orb's 3-frame wing sheet
@@ -1100,7 +1100,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // W4-c39: the lantern-night sky (`LanternSky.cs:79`,
         // `TextureAssets.Extra[134]`) and the birthday-party balloons
         // (`PartySky.cs:88`, `Extra[69..71]`) + the town-NPC party hats
-        // (`Main.DrawNPCExtras`, `Main.cs:26922`, `Extra[72]`).
+        // (`Main.DrawNPCExtras`, `Main.cs:27609`, `Extra[72]`).
         "Extra_134",
         "Extra_69",
         "Extra_70",
@@ -1111,7 +1111,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // `Images/Shroom_Tops`, the 3-frame 62x42 strip
         // `TileDrawing.cs:994-1006` draws over a type-72 trunk top).
         "Shroom_Tops",
-        // W4-g12 doc-sweep: the coin spin strips (`TextureAssets.Coin[0..4]`,
+        // W4-g12 doc-sweep: the coin spin strips (`TextureAssets.Coin[0..3]`,
         // `AssetInitializer.cs:674` — `Images/Coin_<i>`, 1x8 frames,
         // `CoinSlot.DrawItemCoin` `CoinSlot.cs:254-258`).
         "Coin_0",
@@ -1785,11 +1785,11 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "UI/Cursor_0",
         "UI/Cursor_1",
         // `TextureAssets.Cursors[2]` — the chat-share grab cursor
-        // (`ItemSlot.cs:611-614` sets `cursorOverride = 2` while
+        // (`UI/ItemSlot.cs:583-586` sets `cursorOverride = 2` while
         // `Main.drawingPlayerChat` and `canShareAt[context]`; drawn by the
-        // `case 2` arm of `Main.cs:45285-45309`).
+        // `case 2` arm of `Main.cs:46435-46476`, `:46453`).
         "UI/Cursor_2",
-        // The cursor-override sheets (`Main.cs:45285-45309`): 3 favourite,
+        // The cursor-override sheets (`Main.cs:46435-46476`): 3 favourite,
         // 6 trash, 7 unequip/backpack, 8 from-chest, 9 to-chest, 10 sell
         // (`ItemSlot.cs:213-218`'s AlternateClickAction ids). W4-e19.
         "UI/Cursor_3",
@@ -1808,8 +1808,8 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Extra_175",
         "Extra_176",
         // `TextureAssets.Cursors[11]` — the thick-cursor border ring
-        // (`Main.DrawThickCursor`, `Main.cs:48087,48129`;
-        // `AssetInitializer.cs:803-806`).
+        // (`Main.DrawThickCursor`, `Main.cs:49402-49473`, `num = 11` at
+        // `:49425-49426`; `AssetInitializer.cs:803-806`).
         "UI/Cursor_11",
         // `TextureAssets.Cursors[12]` — the smart-cursor thick border ring
         // (`num = 11 + smart.ToInt()`, `Main.cs:49425-49426`).
@@ -1819,7 +1819,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "UI/Cursor_13",
         // `TextureAssets.Cursors[15]` - the gamepad link-point cursor the
         // world-load screen chases along the lemniscate (`UIWorldLoad.cs:122-127`,
-        // drawn `Main.cs:48039-48041`).
+        // drawn `Main.cs:49378-49379`, `:49463-49465`).
         "UI/Cursor_15",
         // `TextureAssets.Cursors[17]` — the gamepad smart-select pointer
         // (`Main.cs:49364-49366`).
@@ -2108,10 +2108,12 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // 928x248; `Main.cs:55434-55485`).
         "Map",
         // The biome backdrops behind the fullscreen map: `TextureAssets.MapBGs[i]
-        // = "Images/MapBG" + (i + 1)` (`AssetInitializer.cs:646-649`). Only the
-        // indices `map_bg_index` can select are listed; the unreachable `false`
-        // guards (dungeon, glowshroom, corrupt/crimson/hallow/jungle, bloodMoon,
-        // graveyard) can never pick theirs.
+        // = "Images/MapBG" + (i + 1)` (`AssetInitializer.cs:646-649`). The
+        // indices `map_bg_index` (`map.rs:506-609`) can select are all listed
+        // here (dungeon 4, glowshroom 19/20, the evil/hallow surface +
+        // underground + ice + desert rows, jungle 8/12, snow 3/11, beach 10,
+        // desert 9/14, blood moon 25, graveyard 26); the bestiary-only rows
+        // follow below.
         "MapBG1",  // 0  surface default (forest)
         "MapBG2",  // 1  underground forest
         "MapBG3",  // 2  deepest layer
@@ -2128,9 +2130,10 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "MapBG32", // 31 rock layer
         "MapBG33", // 32 space
         // W4-e23 remainder: the bestiary portrait backdrops — the
-        // `CommonTags.SpawnConditions` `backgroundImagePath` rows the map's
-        // `map_bg_index` never selects (`BestiaryDatabaseNPCsPopulator.cs`
-        // :32-246, drawn by `UIBestiaryNPCEntryPortrait.cs:30-41`).
+        // `CommonTags.SpawnConditions` `backgroundImagePath` rows
+        // (`BestiaryDatabaseNPCsPopulator.cs:32-246`, drawn by
+        // `UIBestiaryNPCEntryPortrait.cs:30-41`); several of these are also
+        // reachable from `map_bg_index` (`map.rs:506-609`).
         "MapBG5",  // dungeon
         "MapBG6",  // corruption
         "MapBG7",  // crimson

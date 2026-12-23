@@ -8648,7 +8648,7 @@ impl App {
                     } else {
                         m.kind.ai_style() as i32
                     },
-                    coins_value: m.coins_value as i32,
+                    coins_value: m.coins_value,
                     base_value: m.base_value,
                     spawned_from_statue: m.spawned_from_statue,
                 }),
@@ -11547,6 +11547,15 @@ impl App {
                 entry.vy = 0.0;
                 entry.off_x = 0.0;
                 entry.off_y = 0.0;
+                // `Player.Spawn`'s `!flag` tail (`Player.cs:38001-38021`):
+                // a live spawn arms 180 (`ReviveFromDeath` = 0) or 60
+                // (`SpawningIntoWorld`/`RecallFromItem`/`TeamSwap`); a kept
+                // dead latch instead keeps the 255 death fade (`:38031-38034`).
+                if !entry.dead {
+                    entry.immune_time = if s.spawn_context == 0 { 180 } else { 60 };
+                } else {
+                    entry.immune_alpha = 255;
+                }
                 entry.talk_npc = None; // `:37648` тАФ `SetTalkNPC(-1)`
             }
             // `case 35` on a client тАФ a peer's heal text
@@ -11625,7 +11634,10 @@ impl App {
             // for it).
             S2c::RevengeMarker(m) => {
                 if let Some(kind) = crate::npc::kind_from_wire_id(m.npc_net_id as i16) {
-                    let coins = m.coins_value.max(0) as u64;
+                    // `CoinLossRevengeSystem.cs:343-346`: the raw signed
+                    // `coinValue` feeds `_coinsValue` and
+                    // `CalculateExpirationTime` without a clamp.
+                    let coins = m.coins_value;
                     self.revenge_markers.push(crate::revenge::RevengeMarker {
                         location: Vec2::new(m.x, m.y),
                         kind,
@@ -11731,8 +11743,10 @@ impl App {
                 crate::combat_text::spawn_amount(
                     &mut self.combat_texts,
                     crate::combat_text::Rect {
-                        x: nx,
-                        y: ny,
+                        // `NPC.cs:93141`: `new Rectangle((int)position.X,
+                        // (int)position.Y, width, height)` truncates.
+                        x: (nx as i32) as f32,
+                        y: (ny as i32) as f32,
                         width: nw,
                         height: nh,
                     },
@@ -11906,22 +11920,28 @@ impl App {
                 }
                 self.net_npcs_dirty = true;
             }
-            // `case 134`'s client half (`MessageBuffer.cs:4180-4188`): the
-            // eight fields land on `Main.player[num104]` then
-            // `RecalculateLuck`. The local player's live `luck_state` takes
-            // the apply + recalc; a peer's factors are stored on the snapshot
-            // (stored-not-simulated, the host convention).
+            // `case 134`'s client half (`MessageBuffer.cs:4270-4294`): the
+            // eight fields land on `Main.player[num134]` then the
+            // UNCONDITIONAL `RecalculateLuck` (`:4294`), peers included. The
+            // local player's live `luck_state` takes the apply + recalc; a
+            // peer's derived luck is stored on the snapshot beside its raw
+            // factors, mirroring the host C2s arm (`:3273-3278`).
             S2c::UpdatePlayerLuckFactors(l) => {
                 if l.player_id as u32 == self.local_id {
                     if let Some(p) = self.player.as_mut() {
                         apply_luck_factors(&mut p.luck_state, &l);
-                        p.luck_state.recalculate_luck(); // `:4188`
+                        p.luck_state.recalculate_luck(); // `:4294`
                     }
                 } else {
-                    self.remote_players
+                    let mut ls = crate::luck::LuckState::default();
+                    apply_luck_factors(&mut ls, &l);
+                    ls.recalculate_luck(); // `:4294`
+                    let entry = self
+                        .remote_players
                         .entry(l.player_id as u32)
-                        .or_default()
-                        .luck = Some(l);
+                        .or_default();
+                    entry.luck = Some(l);
+                    entry.derived_luck = ls.luck;
                 }
             }
             // `case 129` (`MessageBuffer.cs:4075-4085`): the client's team
@@ -12183,6 +12203,8 @@ impl App {
         world.downed_skeletron = f[0].get(3);
         world.hard_mode = f[0].get(4);
         world.downed_clown = f[0].get(5);
+        // `MessageBuffer.cs:567`: `Main.ServerSideCharacter = bitsByte7[6]`.
+        world.server_side_character = f[0].get(6);
         world.downed_plant_boss = f[0].get(7);
         world.downed_mech_boss1 = f[1].get(0);
         world.downed_mech_boss2 = f[1].get(1);
@@ -13115,12 +13137,12 @@ impl App {
         );
     }
 
-    /// `Player.Teleport` (`Player.cs:37414-37496`) for the `65` reader: the
+    /// `Player.Teleport` (`Player.cs:37761-37843`) for the `65` reader: the
     /// host's local player (slot 0) rides `teleport_style`, a peer's record
     /// takes the move with the Entry/Exit `TeleportEffect` pair
-    /// (`:37444`/`:37489`) and the netOffset zeroed (`:37447`). The camera /
-    /// map halves are render seams (out); the peer has no `teleportTime` /
-    /// `teleportStyle` field on `PlayerNet` (the visual grant is local-only).
+    /// (`:37791`/`:37836`) and the netOffset zeroed (`:37794`). The camera /
+    /// map halves are render seams (out); the peer's `teleportTime` /
+    /// `teleportStyle` ride `PlayerNet`'s lazy decay (`teleport_time_at`).
     fn apply_player_teleport(&mut self, slot: u32, x: f32, y: f32, style: u8, extra_info: i32) {
         if slot == self.local_id {
             if let Some(p) = self.player.as_mut() {
@@ -13129,6 +13151,7 @@ impl App {
                 p.teleport_style_with_extra(x, y, style as i32, extra_info);
             }
         } else {
+            let now_tick = self.game_update_count;
             let old = self.remote_players.get(&slot).map(|p| {
                 let entry_extra = if style == 4 {
                     p.last_portal_color_index as i32
@@ -13137,17 +13160,21 @@ impl App {
                 } else {
                     0
                 };
-                (p.x, p.y, entry_extra)
+                (p.x, p.y, entry_extra, p.teleport_time_at(now_tick))
             });
-            let Some((old_x, old_y, entry_extra)) = old else {
+            let Some((old_x, old_y, entry_extra, old_tt)) = old else {
                 return;
             };
             let (w, h) = (player::WIDTH as i32, player::HEIGHT as i32);
             let style_i = style as i32;
-            // `Player.cs:37797` — `Clamp(1 - teleportTime*0.99, 0.01, 1)`;
-            // the peer's `teleportTime` is not simulated, so the default 1f.
-            let mult = 1.0;
-            crate::main_dust::teleport_effect(
+            // `Player.cs:37789`: `float num = MathHelper.Clamp(1f -
+            // teleportTime * 0.99f, 0.01f, 1f)` — Entry and Exit share the
+            // multiplier from the peer's PRIOR `teleportTime` (decayed by
+            // `UpdateTeleportVisuals`, applied lazily by `teleport_time_at`).
+            let mult = (1.0 - old_tt * 0.99).clamp(0.01, 1.0);
+            // The network handlers run outside every `SwapRandom`, so the
+            // `Main.TeleportEffect` draws ride the bare `Main.rand` stream.
+            teleport_effect_global(
                 self,
                 crate::main_dust::EffectRect {
                     x: old_x as i32,
@@ -13159,7 +13186,6 @@ impl App {
                 entry_extra,
                 mult,
                 Vec2::new(x, y),
-                crate::app::RngKey::UpdatePlayers,
             );
             let exit_extra = if style == 4 {
                 extra_info
@@ -13169,14 +13195,19 @@ impl App {
             if let Some(p) = self.remote_players.get_mut(&slot) {
                 p.x = x;
                 p.y = y;
-                p.off_x = 0.0; // `Player.netOffset = Vector2.Zero` (`:37447`)
+                p.off_x = 0.0; // `Player.netOffset = Vector2.Zero` (`:37794`)
                 p.off_y = 0.0;
                 if style == 4 {
-                    // `Player.cs:37877-37879` — the portal-colour hand-off.
+                    // `Player.cs:37824-37825` — the portal-colour hand-off.
                     p.last_portal_color_index = extra_info as i16;
                 }
+                // `Player.cs:37837-37838`: `teleportTime = 1f;
+                // teleportStyle = Style` at the Teleport tail, AFTER both effects.
+                p.teleport_time = 1.0;
+                p.teleport_style_id = style_i;
+                p.teleport_tick = now_tick;
             }
-            crate::main_dust::teleport_effect(
+            teleport_effect_global(
                 self,
                 crate::main_dust::EffectRect {
                     x: x as i32,
@@ -13188,7 +13219,6 @@ impl App {
                 exit_extra,
                 mult,
                 Vec2::new(old_x, old_y),
-                crate::app::RngKey::UpdatePlayers,
             );
         }
     }
@@ -13230,7 +13260,10 @@ impl App {
         f[1].set(1, w.downed_mech_boss2);
         f[1].set(2, w.downed_mech_boss3);
         f[1].set(3, w.downed_mech_boss_any());
-        f[1].set(4, self.rain.cloud_bg() >= 1.0);
+        // `Main.cloudBGActive >= 1f` (`NetMessage.cs:301`) — the port's home is
+        // `cloud_field.cloud_bg_active` (the reader lands the bit there, above),
+        // NOT `rain.cloud_bg()` (that is `Main.cloudBGAlpha`, the 0..1 ramp).
+        f[1].set(4, self.cloud_field.cloud_bg_active >= 1.0);
         // `WorldGen.crimson` (`NetMessage.cs:300`).
         f[1].set(5, w.crimson);
         f[1].set(6, w.pumpkin_moon);

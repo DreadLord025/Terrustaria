@@ -711,19 +711,19 @@ pub(crate) fn eel_whip_dot(
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PendingDamage {
     /// Stable handle identity (`_currentStrikePendingDamage` is the object
-    /// reference in C#, `NPC.cs:90683-90684`; a `Vec` index would shift on
-    /// `RemoveAt(0)` at `:90711`).
+    /// reference in C#, `NPC.cs:91934-91940` / `:82204`; a `Vec` index would
+    /// shift on `RemoveAt(0)` at `:91967`).
     pub id: u64,
-    /// `index` — the host's NPC slot (`(short)struck.whoAmI`, `:90680`).
+    /// `index` — the host's NPC slot (`(short)struck.whoAmI`, `:91936`).
     pub index: i16,
-    /// `generation` — the slot's spawn generation (`:90681`).
+    /// `generation` — the slot's spawn generation (`:91937`).
     pub generation: u8,
     /// `damage` — the accumulated predicted damage (`AddStrikeDamage`,
-    /// `:90687-90693`).
+    /// `:91943-91949`).
     pub damage: i32,
     /// `phaseChange` — a phase transition fired during the strike
-    /// (`SetStrikePhaseChange`, `:90695-90701`); the `23` reader then keeps
-    /// the LOCAL ai instead of the wire's (`MessageBuffer.cs:1669-1676`).
+    /// (`SetStrikePhaseChange`, `:91951-91957`); the `23` reader then keeps
+    /// the LOCAL life/ai instead of the wire's (`MessageBuffer.cs:1720-1728`).
     pub phase_change: bool,
 }
 
@@ -734,8 +734,8 @@ impl PendingDamage {
     }
 }
 
-/// `NPC.PushPendingDamage` (`NPC.cs:90672-90685`): append a fresh entry for
-/// the struck slot (the `realLife` redirect `:90674-90677` is the caller's —
+/// `NPC.PushPendingDamage` (`NPC.cs:91928-91941`): append a fresh entry for
+/// the struck slot (the `realLife` redirect `:91930-91933` is the caller's —
 /// the port resolves the carrier before pushing). Returns the new entry's
 /// stable id (the `_currentStrikePendingDamage` handle).
 pub(crate) fn push_pending_damage(
@@ -755,7 +755,7 @@ pub(crate) fn push_pending_damage(
     id
 }
 
-/// `NPC.AddStrikeDamage` (`NPC.cs:90687-90693`): the landed damage folds
+/// `NPC.AddStrikeDamage` (`NPC.cs:91943-91949`): the landed damage folds
 /// into the CURRENT strike's entry when it matches the target (the client
 /// gate `netMode == 1` is the caller's). `current` is the stable id the
 /// matching [`push_pending_damage`] returned, not a queue index.
@@ -769,28 +769,52 @@ pub(crate) fn add_strike_damage(
     if let Some(id) = current {
         if let Some(p) = queue.iter_mut().find(|p| p.id == id) {
             if p.matches(slot, generation) {
-                p.damage += damage; // `:90691`
+                p.damage += damage; // `:91947`
             }
         }
     }
 }
 
-/// `NPC.AckDamage` (`NPC.cs:90703-90713`): the `162` reader pops the OLDEST
+/// `NPC.SetStrikePhaseChange` (`NPC.cs:91951-91957`): a phase transition fired
+/// during the current predicted strike (`PrepareForDeathAnimation`,
+/// `:78988-78994`) marks the CURRENT entry's `phase_change` when it matches
+/// the target; the `23` reader then keeps the local life/ai
+/// (`MessageBuffer.cs:1720-1728`). The client gate `netMode == 1` is the
+/// caller's, like [`add_strike_damage`]; `current` is the stable id
+/// [`push_pending_damage`] returned (C#'s `_currentStrikePendingDamage`).
+#[allow(dead_code)] // ponytail: caller wiring (client-strike plumbing) lands separately; drop once called.
+pub(crate) fn set_strike_phase_change(
+    queue: &mut [PendingDamage],
+    current: Option<u64>,
+    slot: i16,
+    generation: u8,
+) {
+    if let Some(id) = current {
+        if let Some(p) = queue.iter_mut().find(|p| p.id == id) {
+            if p.matches(slot, generation) {
+                p.phase_change = true; // `:91955`
+            }
+        }
+    }
+}
+
+/// `NPC.AckDamage` (`NPC.cs:91959-91969`; the `162` reader is
+/// `MessageBuffer.cs:1894-1899`): pops the OLDEST
 /// entry (FIFO — the host acks in strike order). An empty queue is the C#'s
-/// `Invariant.Assert(false)` (`:90707`); the port logs and no-ops (a stray
+/// `Invariant.Assert(false)` (`:91963`); the port logs and no-ops (a stray
 /// ack must not panic the client).
 pub(crate) fn ack_damage(queue: &mut Vec<PendingDamage>) {
     if queue.is_empty() {
-        log::debug!("NPCDamageAck with no pending damage?"); // `:90707`
+        log::debug!("NPCDamageAck with no pending damage?"); // `:91963`
         return;
     }
-    queue.remove(0); // `:90711`
+    queue.remove(0); // `:91967`
 }
 
-/// `NPC.GetPendingDamage` (`NPC.cs:90715-90727`): the summed predicted
+/// `NPC.GetPendingDamage` (`NPC.cs:91971-91983`): the summed predicted
 /// damage + the OR of the phase flags over every entry matching the slot.
 /// The `23` reader subtracts the damage from the wire life and skips the ai
-/// copy on a phase change (`MessageBuffer.cs:1668-1676`).
+/// copy on a phase change (`MessageBuffer.cs:1720-1728`).
 pub(crate) fn get_pending_damage(
     queue: &[PendingDamage],
     slot: i16,

@@ -523,28 +523,49 @@ mod d33_tests {
 
     /// `:48168-48198` — the re-roll: Next(60,181), Next(5); the
     /// walk→fly flip draws TWO angle picks (the first overwritten,
-    /// both consumed).
+    /// both consumed); the fly→walk flip draws only the tail pick.
     #[test]
     fn w4_d33_s115_the_reroll_double_pick() {
         let w = air();
         let players = [cand(200.0, 100.0)]; // within 700 — no direction draws
-        let mut rng = UnifiedRandom::new(115);
-        let mut oracle = UnifiedRandom::new(115);
+        // A seed whose Next(5) == 0 so the toggle actually fires.
+        let mut seed = 0;
+        loop {
+            let mut probe = UnifiedRandom::new(seed);
+            let _ = probe.next_range(60, 181);
+            if probe.next_max(5) == 0 {
+                break;
+            }
+            seed += 1;
+        }
+        let mut rng = UnifiedRandom::new(seed);
+        let mut oracle = rng.clone();
         let mut n = bug(100.0, 100.0);
         n.local_ai[0] = 1.0; // -- → 0 → the re-roll
         n.ai[2] = 1.0; // walk → the flip arm
         ai_115_step(&mut n, &w, &players, 0.0, 7, 0, &mut rng);
         oracle.next_range(60, 181);
         let flip = oracle.next_max(5);
-        if flip == 0 {
-            oracle.next_float(); // the walk→fly pick (overwritten)
-        }
+        assert_eq!(flip, 0, "the seed fires the toggle");
+        oracle.next_float(); // the walk→fly pick (overwritten)
         oracle.next_float(); // the unconditional pick
-        assert_eq!(rng.peek(), oracle.peek(), "the double-pick order");
-        if flip == 0 {
-            assert_eq!(n.ai[2], 0.0, "the flip landed");
-        }
+        assert_eq!(rng, oracle, "the double-pick order");
+        assert_eq!(n.ai[2], 0.0, "the flip landed");
         assert!(n.net_update);
+        // Fly→walk arm (`:48173-48178`): Next(5) == 0 flips to walk and
+        // draws only the unconditional tail pick.
+        let mut rng2 = UnifiedRandom::new(seed);
+        let mut oracle2 = rng2.clone();
+        let mut n2 = bug(100.0, 100.0);
+        n2.local_ai[0] = 1.0;
+        n2.ai[2] = 0.0;
+        ai_115_step(&mut n2, &w, &players, 0.0, 7, 0, &mut rng2);
+        oracle2.next_range(60, 181);
+        assert_eq!(oracle2.next_max(5), 0, "the seed fires the toggle");
+        oracle2.next_float(); // the unconditional tail pick only
+        assert_eq!(rng2, oracle2, "the single tail pick");
+        assert_eq!(n2.ai[2], 1.0, "the fly→walk flip landed");
+        assert!(n2.net_update);
     }
 
     /// `:48201-48205` - the fly Lerp: the angle vector + wind*0.8 at
@@ -649,23 +670,55 @@ mod d33_tests {
         assert_eq!(ladybug_find_frame(10, 7.0, 1.0, 0.0), (0, 0.0));
     }
 
-    /// The stream parity: 60 ticks match a cloned twin bit-for-bit.
+    /// `NPC.cs:48163-48198` — a scripted multi-tick witness: every tick
+    /// forces `local_ai[0]` to expire and mirrors the C# rearm draws on a
+    /// cloned `UnifiedRandom` (timer, toggle, the conditional toggle roll,
+    /// the tail roll), asserting the stream, mode and angle per tick.
     #[test]
-    fn w4_d33_s115_the_run_is_twin_stable() {
+    fn w4_e26_s115_the_rearm_sequence_mirrors_csharp_draws() {
         let w = air();
         let players = [cand(300.0, 300.0)];
-        let mut a = bug(280.0, 280.0);
-        a.ai[1] = 0.0;
-        a.local_ai[0] = 1.0;
-        let mut b = a.clone();
-        let mut rng_a = UnifiedRandom::new(604);
-        let mut rng_b = UnifiedRandom::new(604);
-        for tick in 0..60 {
-            ai_115_step(&mut a, &w, &players, 0.3, 7, 0, &mut rng_a);
-            ai_115_step(&mut b, &w, &players, 0.3, 7, 0, &mut rng_b);
-            assert_eq!(rng_a.peek(), rng_b.peek(), "stream @{tick}");
-            assert_eq!(a.vx.to_bits(), b.vx.to_bits(), "vx @{tick}");
-            assert_eq!(a.ai[0].to_bits(), b.ai[0].to_bits(), "angle @{tick}");
+        let mut n = bug(280.0, 280.0);
+        let mut rng = UnifiedRandom::new(604);
+        let mut mirror = rng.clone();
+        let (px, py) = candidate_center(&players[0]);
+        let (cx, cy) = n.center();
+        let far = vector_distance(cx, cy, px, py) > 700.0;
+        for tick in 0..40 {
+            n.local_ai[0] = 1.0; // force the rearm this tick
+            let timer = mirror.next_range(60, 181) as f32;
+            let toggle = mirror.next_max(5);
+            let mode = n.ai[2];
+            let next_mode = if toggle == 0 {
+                if mode == 0.0 {
+                    1.0
+                } else if mode == 1.0 {
+                    mirror.next_float(); // the overwritten walk→fly pick
+                    0.0
+                } else {
+                    mode
+                }
+            } else {
+                mode
+            };
+            let tail = if far {
+                let _ = mirror.next_float(); // the overwritten roll
+                angle_to(cx, cy, px, py) + mirror.next_float_direction() * 0.3
+            } else {
+                mirror.next_float() * std::f32::consts::TAU
+            };
+            let prev_vy = n.vy;
+            ai_115_step(&mut n, &w, &players, 0.3, 7, 0, &mut rng);
+            assert_eq!(n.local_ai[0], timer, "timer @{tick}");
+            assert_eq!(n.ai[2], next_mode, "mode @{tick}");
+            assert_eq!(rng, mirror, "stream @{tick}");
+            let want = if next_mode == 0.0 {
+                let vy = lerp(prev_vy, to_rotation_vector2(tail).1, 0.0125);
+                if vy < 0.0 { -tail } else { tail }
+            } else {
+                tail
+            };
+            assert_eq!(n.ai[0], want, "angle @{tick}");
         }
     }
 }
@@ -773,6 +826,36 @@ mod tests {
         assert_eq!(n.ai[0], -1.0, ":48215");
         let blended = lerp(2.0, (1.0f32 as f64).sin() as f32, 0.0125);
         assert_eq!(n.vy, blended * 0.9, ":48218 — one damp");
+    }
+
+    /// `NPC.cs:48211-48221` — the falling scan runs the flip + ×0.9 damp
+    /// on EVERY blocking row: two blockers flip twice (ai[0] restored,
+    /// vy ×0.81); a liquid-only row blocks too.
+    #[test]
+    fn w4_e26_s115_the_falling_scan_applies_per_blocking_row() {
+        let mut w = air();
+        let players = [cand(2000.0, 1500.0)];
+        solid(&mut w, 100, 102);
+        solid(&mut w, 100, 103);
+        let mut n = bug(1595.0, 1595.0);
+        n.ai[0] = 1.0;
+        n.vy = 2.0;
+        let mut rng = UnifiedRandom::new(7);
+        ai_115_step(&mut n, &w, &players, 0.0, 0, 0, &mut rng);
+        assert_eq!(n.ai[0], 1.0, "two flips restore the angle");
+        let blended = lerp(2.0, (1.0f32 as f64).sin() as f32, 0.0125);
+        assert!((n.vy - blended * 0.81).abs() < 1e-6, "two damps: {}", n.vy);
+        // A liquid-only row blocks exactly like a solid row.
+        let mut w2 = air();
+        let i = w2.index(100, 102);
+        w2.tiles[i].liquid = 255;
+        let mut n2 = bug(1595.0, 1595.0);
+        n2.ai[0] = 1.0;
+        n2.vy = 2.0;
+        let mut rng2 = UnifiedRandom::new(7);
+        ai_115_step(&mut n2, &w2, &players, 0.0, 0, 0, &mut rng2);
+        assert_eq!(n2.ai[0], -1.0, "the liquid row flips");
+        assert_eq!(n2.vy, blended * 0.9, "one damp");
     }
 
     /// `NPC.cs:48223-48244` — the rising up-scan: 30 clear rows → ONE
@@ -932,6 +1015,97 @@ mod tests {
         let want = if angle.sin() < 0.0 { -angle } else { angle };
         assert_eq!(n.ai[0], want, ":48192 + the :48223-48244 no-ceiling flip");
         assert_eq!(rng, mirror, "Next(60,181) + Next(5) + NextFloat");
+    }
+
+    /// `NPC.cs:48191-48197` — the >700 px rearm redirect: the tail roll
+    /// draws NextFloat() and then NextFloatDirection(), and ai[0] becomes
+    /// AngleTo(player) + dir*0.3 (then the flight flip applies).
+    #[test]
+    fn w4_e26_s115_the_far_target_rearm_draws_direction() {
+        let w = air();
+        let players = [cand(2600.0, 1600.0)]; // centre (2610,1621): > 700 px
+        let mut n = bug(1600.0, 1600.0);
+        n.local_ai[0] = 1.0; // expires this tick
+        // A seed whose Next(5) != 0 keeps the toggle out of the way.
+        let mut seed = 0;
+        loop {
+            let mut probe = UnifiedRandom::new(seed);
+            let _ = probe.next_range(60, 181);
+            if probe.next_max(5) != 0 {
+                break;
+            }
+            seed += 1;
+        }
+        let mut rng = UnifiedRandom::new(seed);
+        let mut mirror = rng.clone();
+        let timer = mirror.next_range(60, 181) as f32;
+        assert_ne!(mirror.next_max(5), 0, "the seed keeps the toggle off");
+        let _discarded = mirror.next_float(); // the roll the redirect overwrites
+        let (cx, cy) = n.center();
+        let (px, py) = candidate_center(&players[0]);
+        assert!(vector_distance(cx, cy, px, py) > 700.0, "far target");
+        let want = angle_to(cx, cy, px, py) + mirror.next_float_direction() * 0.3;
+        ai_115_step(&mut n, &w, &players, 0.0, 0, 0, &mut rng);
+        assert_eq!(n.local_ai[0], timer, ":48170");
+        assert_eq!(n.ai[2], 0.0, "still flying");
+        let vy = lerp(0.0, to_rotation_vector2(want).1, 0.0125);
+        let want_final = if vy < 0.0 { -want } else { want };
+        assert_eq!(n.ai[0], want_final, ":48195 + the :48223-48244 flip");
+        assert_eq!(
+            rng, mirror,
+            "Next(60,181) + Next(5) + NextFloat + NextFloatDirection"
+        );
+    }
+
+    /// `NPC.cs:48261-48269` — the >700 px perch water-launch redirect:
+    /// NextFloat() then NextFloatDirection(); ai[0] = AngleTo + dir*0.3.
+    #[test]
+    fn w4_e26_s115_the_far_target_water_launch_draws_direction() {
+        let mut w = air();
+        let players = [cand(2600.0, 1600.0)]; // > 700 px away
+        let i = w.index(101, 102);
+        w.tiles[i].liquid = 255;
+        let mut n = bug(1595.0, 1595.0);
+        n.ai[2] = 1.0;
+        n.facing = 1;
+        n.vy = 1.0;
+        let mut rng = UnifiedRandom::new(7);
+        let mut mirror = rng.clone();
+        let _discarded = mirror.next_float(); // the roll the redirect overwrites
+        let (cx, cy) = n.center();
+        let (px, py) = candidate_center(&players[0]);
+        assert!(vector_distance(cx, cy, px, py) > 700.0, "far target");
+        let want = angle_to(cx, cy, px, py) + mirror.next_float_direction() * 0.3;
+        ai_115_step(&mut n, &w, &players, 0.0, 0, 0, &mut rng);
+        assert_eq!(n.vy, -1.0, ":48263");
+        assert_eq!(n.ai[2], 0.0, ":48264");
+        assert_eq!(n.ai[0], want, ":48268");
+        assert!(n.net_update, ":48270");
+        assert_eq!(rng, mirror, "NextFloat + NextFloatDirection");
+        assert_eq!(n.facing, 1, ":48271 return — no direction tail");
+    }
+
+    /// `NPC.cs:48213`/`:48231` read `Main.tileSolid` at runtime, where the
+    /// Piles pass has restored 192 (`WorldGen.cs:19609`) — living-tree
+    /// leaves are solid, so an active 192 tile blocks the scan.
+    #[test]
+    fn w4_e26_s115_tile_192_is_solid_at_runtime() {
+        assert!(tile_solid_runtime(192), "192 is solid at runtime");
+        assert!(tile_solid_runtime(0), "tile 0 (dirt) is solid");
+        assert!(!tile_solid_runtime(3), "tile 3 (plants) is not solid");
+        let mut w = air();
+        let players = [cand(2000.0, 1500.0)];
+        let i = w.index(100, 102);
+        w.tiles[i] = Tile { kind: 192, ..Default::default() };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        let mut n = bug(1595.0, 1595.0);
+        n.ai[0] = 1.0;
+        n.vy = 2.0;
+        let mut rng = UnifiedRandom::new(7);
+        ai_115_step(&mut n, &w, &players, 0.0, 0, 0, &mut rng);
+        assert_eq!(n.ai[0], -1.0, "the 192 leaf tile blocks the fall scan");
+        let blended = lerp(2.0, (1.0f32 as f64).sin() as f32, 0.0125);
+        assert_eq!(n.vy, blended * 0.9, "one damp on the 192 row");
     }
 
     /// `NPC.cs:48292` — the direction tail: vx > 0 → 1, else -1 (the

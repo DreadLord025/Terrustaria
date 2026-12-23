@@ -218,11 +218,11 @@ fn is_dungeon_wall(wall: u16) -> bool {
 
 /// `DoActuallyNoTraps` (`WorldGen.cs:2636-2700`).
 fn actually_no_traps(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFlags, count: u32) {
-    // W4-g83 contract §2: the spike kills' framing dispatch threads the
-    // worldgen genRand stand-in (`UnifiedRandom(worldSeed)`, the
-    // `temple.rs::pass_temple_part2` note); the pass's xorshift stream stays
-    // untouched (the world-hash contract).
-    let mut gen_rng = crate::UnifiedRandom::new(world.seed as i32);
+    // The pass stream (`rng`, the C# per-pass `Main.rand`) is the single
+    // `genRand` stream: C# `DoActuallyNoTraps` draws `Next(1, 10)` and every
+    // `KillTile`/`PlaceTile` framing draw from the same `genRand`
+    // (`WorldGen.cs:2670`, `:2688-2689`), so the kills advance `rng` in
+    // source order.
     let border = 20;
     if count < 4 {
         // `Variations.actuallyNoTrapsForRealIMeanIt` (`:269-279`): every
@@ -230,7 +230,7 @@ fn actually_no_traps(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFl
         for x in 0..world.width {
             for y in 0..world.height {
                 if matches!(kind_at(world, x, y), 48 | 232) {
-                    kill_tile(world, x, y, true, &mut gen_rng);
+                    kill_tile(world, x, y, true, &mut rng.0);
                 }
             }
         }
@@ -268,11 +268,41 @@ fn actually_no_traps(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFl
                         continue;
                     }
                     let spikes = if wall_at(world, m, n) == 87 { 232u16 } else { 48 };
-                    kill_tile(world, m, n, true, &mut gen_rng);
+                    kill_tile(world, m, n, true, &mut rng.0);
+                    // `:2689` `PlaceTile(m, n, spikes, mute: true, forced:
+                    // true)`: `PlaceTile`'s head Clear(Tile | TilePaint |
+                    // Slope) on the now-inactive cell (`:60070-60073`), the
+                    // default arm write (`:60832-60833`) and the active tail
+                    // `SquareTileFrame(m, n)` (`:60852-60858`).
+                    if !active_at(world, m, n) {
+                        if let Some(t) = world.tile_mut(m, n) {
+                            t.kind = 0;
+                            t.frame_x = 0;
+                            t.frame_y = 0;
+                            t.flags &= !(crate::tile::FLAG_FULLBRIGHT
+                                | crate::tile::FLAG_HALF_BRICK);
+                            t.set_slope(0);
+                        }
+                        world.set_invisible_block(m, n, false);
+                    } else if crate::tiledata::SET_RESETS_HALF_BRICK_PLACEMENT_ATTEMPT
+                        .has(spikes)
+                        && !world
+                            .frame_important
+                            .get(kind_at(world, m, n) as usize)
+                            .copied()
+                            .unwrap_or(false)
+                    {
+                        if let Some(t) = world.tile_mut(m, n) {
+                            t.flags &= !crate::tile::FLAG_HALF_BRICK;
+                            t.frame_x = 0;
+                            t.frame_y = 0;
+                        }
+                    }
                     if let Some(t) = world.tile_mut(m, n) {
                         t.kind = spikes;
                         t.flags |= crate::tile::FLAG_ACTIVE;
                     }
+                    crate::edit::square_tile_frame_gen(world, m, n, &mut rng.0);
                     if micro.contains(MicroSeedFlags::COAT_EVERYTHING_ECHO) {
                         world.set_invisible_block(m, n, true);
                     }

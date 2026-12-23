@@ -5413,6 +5413,31 @@ fn blotched_gen(
     scale: i32,
     apply: &mut impl FnMut(&mut World, i32, i32),
 ) {
+    blotched_gen_with_rng(
+        world,
+        rng,
+        cx,
+        cy,
+        scale,
+        &mut |world: &mut World, _rng: &mut super::Rng, x: i32, y: i32| {
+            apply(world, x, y);
+        },
+    );
+}
+
+/// [`blotched_gen`] with the pass stream threaded into the chain closure: the
+/// C# Blotches draws its spread box, then runs the rest of the chain per cell
+/// on the SAME `GenBase._random` (`Modifiers.cs:131-151`), so a `PlaceWall`
+/// action inside the chain (`SquareWallFrame` reset roll, `Framing.cs:389-395`)
+/// interleaves with the next cell's Blotches draws.
+fn blotched_gen_with_rng(
+    world: &mut World,
+    rng: &mut super::Rng,
+    cx: i32,
+    cy: i32,
+    scale: i32,
+    apply: &mut impl FnMut(&mut World, &mut super::Rng, i32, i32),
+) {
     let _ = rng.next_f64();
     let (x0, x1, y0, y1) = if rng.next_f64() < 0.3 {
         (
@@ -5426,7 +5451,7 @@ fn blotched_gen(
     };
     for x in x0..=x1 {
         for y in y0..=y1 {
-            apply(world, x, y);
+            apply(world, rng, x, y);
         }
     }
 }
@@ -5435,16 +5460,17 @@ fn blotched_gen(
 /// residual): the desert entrances' five Blotches sites
 /// (`AnthillEntrance.cs:26`, `LarvaHoleEntrance.cs:27`,
 /// `ChambersEntrance.cs:29,44,49`) draw on the same chain semantics —
-/// a thin `pub(crate)` wrapper over [`blotched_gen`], no behaviour change.
+/// a thin `pub(crate)` wrapper over [`blotched_gen_with_rng`], so the chain
+/// closure gets the pass stream for `PlaceWall`'s framing reset rolls.
 pub(crate) fn blotched_gen_shared(
     world: &mut World,
     rng: &mut super::Rng,
     cx: i32,
     cy: i32,
     scale: i32,
-    apply: &mut impl FnMut(&mut World, i32, i32),
+    apply: &mut impl FnMut(&mut World, &mut super::Rng, i32, i32),
 ) {
-    blotched_gen(world, rng, cx, cy, scale, apply);
+    blotched_gen_with_rng(world, rng, cx, cy, scale, apply);
 }
 
 /// `Modifiers.OnlyTiles` (`Modifiers.cs:233-257`): the cell must be

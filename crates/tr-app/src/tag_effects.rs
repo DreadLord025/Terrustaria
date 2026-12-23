@@ -400,12 +400,12 @@ impl TagEffectStack {
         hit: &tr_core::whip::ProcHitNpc,
         chain: &[tr_core::whip::ProcChainNpc],
         on_bolt: &mut dyn FnMut(&tr_core::whip::ProcChainNpc, glam::Vec2, glam::Vec2, i32, &mut dyn DropRng),
-    ) {
+    ) -> tr_core::whip::ProcHitIntent {
         let Some(i) = self.index_of(tag_type) else {
-            return;
+            return tr_core::whip::ProcHitIntent::None;
         };
         let Some(state) = self.states[i].as_ref() else {
-            return;
+            return tr_core::whip::ProcHitIntent::None;
         };
         let tagged = npc_index < NPC_INDEX_MAX && state.time_left[npc_index] > 0;
         let proc_armed = npc_index < NPC_INDEX_MAX && state.proc_left[npc_index] > 0;
@@ -413,9 +413,11 @@ impl TagEffectStack {
             tr_core::whip::modify_tagged_hit(state.effect, changes, rng);
         }
         if tagged && proc_armed {
-            match state.effect.class {
+            return match state.effect.class {
                 tr_core::whip::TagEffectClass::SwordWhip => {
-                    tr_core::whip::sword_whip_mega_slash(rng, hit, changes);
+                    tr_core::whip::ProcHitIntent::SwordSlash(tr_core::whip::sword_whip_mega_slash(
+                        rng, hit, changes,
+                    ))
                 }
                 tr_core::whip::TagEffectClass::ElectricEel => {
                     tr_core::whip::electric_eel_lightning_blast(
@@ -425,10 +427,15 @@ impl TagEffectStack {
                         |npc, v, v2, dmg, r| on_bolt(npc, v, v2, dmg, &mut *r),
                         changes,
                     );
+                    tr_core::whip::ProcHitIntent::EelBlast
                 }
-                _ => tr_core::whip::modify_proc_hit(state.effect, changes, 0),
-            }
+                _ => {
+                    tr_core::whip::modify_proc_hit(state.effect, changes, 0);
+                    tr_core::whip::ProcHitIntent::None
+                }
+            };
         }
+        tr_core::whip::ProcHitIntent::None
     }
 
     /// `TagEffectStack.OnHit` (`:115-121` → `TagEffectState.cs:109-119`):

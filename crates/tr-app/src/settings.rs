@@ -619,8 +619,9 @@ impl Default for Settings {
             use_screen_shake: true,               // Main.cs:66575
             flashy_effects_world: true,           // Main.cs:66576
             reversed_armor_bonuses: false,        // Main.cs:273
-            disable_left_shift_trash: true,       // ItemSlot.cs:36
-            quick_trash: false,                   // ItemSlot.cs:37
+            disable_left_shift_trash: true,       // ItemSlot.cs:28
+            quick_trash: false,                   // ItemSlot.cs:30
+            favorite_key: "LeftAlt".into(),       // Main.cs:2189,2245
             resource_sets: "Default".to_string(), // the deviation recorded for Task 7
             portrait_preference: 0,               // Main.cs:2331 (Detailed)
             boss_bar_text: true,                  // BigProgressBarSystem.cs:259
@@ -1498,6 +1499,14 @@ impl Settings {
                         me.quick_trash = pref_bool(value, me.quick_trash)
                     }
                 }
+                // `configuration.Get("KeyFavoriteModifier", ref cFavoriteKey)`
+                // (`Main.cs:4616`): the raw string is kept verbatim (saved back
+                // by `Put` at `:4382`); `Enum.TryParse<Keys>` (`:4617-4619`)
+                // only updates `FavoriteKey` on success, so an unknown name
+                // falls back to the `Keys.LeftAlt` seed at the use sites.
+                "KeyFavoriteModifier" => {
+                    me.favorite_key = json_bare_string(value);
+                }
                 // `PlayerResourceSetsManager.Configuration_OnSave` writes
                 // `"PlayerResourcesSet"` (`PlayerResourceSetsManager.cs:37`);
                 // `Configuration_OnLoad` defaults the missing key to `"New"`
@@ -1652,7 +1661,7 @@ impl Settings {
     /// the stored value.
     pub fn to_json(&self) -> String {
         format!(
-            "{{\n  \"ResetDefaultUIScale\": false,\n  \"AutoSave\": {},\n  \"AutoPause\": {},\n  \"WorldRollbacksToKeep\": {},\n  \"TeamNameplateDistance\": {},\n  \"Language\": \"{}\",\n  \
+            "{{\n  \"ResetDefaultUIScale\": false,\n  \"AutoSave\": {},\n  \"AutoPause\": {},\n  \"WorldRollbacksToKeep\": {},\n  \"TeamNameplateDistance\": {},\n  \"Language\": \"{}\",\n  \"KeyFavoriteModifier\": \"{}\",\n  \
              \"Fullscreen\": {},\n  \"WindowMaximized\": {},\n  \
              \"WindowBorderless\": {},\n  \"ControllerGlyphs\": {},\n  \"DisplayWidth\": {},\n  \"DisplayHeight\": {},\n  \
              \"MapEnabled\": {},\n  \
@@ -1691,6 +1700,7 @@ impl Settings {
             self.world_rollbacks_to_keep,
             self.team_nameplate_distance,
             json_escape(&self.language),
+            json_escape(&self.favorite_key),
             self.fullscreen,
             self.window_maximized,
             self.window_borderless,

@@ -780,8 +780,10 @@ pub fn list_players(
 /// }
 /// ```
 ///
-/// Deliberate deviations (documented; the port has no recycle bin and no
-/// cloud arm — erases delete outright): besides the vanilla set below,
+/// The recycle bin is the Windows shell's (`SHFileOperationW` with
+/// `FOF_ALLOWUNDO`); other targets and a refused shell call fall back to a
+/// plain delete. Deliberate deviations (the port has no cloud arm): besides
+/// the vanilla set below,
 /// `erase_world` also removes `<path>.trplayer`, `<path>.map` and its own
 /// `<path>.trfav` favourite stand-in. Vanilla leaves both `.trplayer` and
 /// `.map` alone (c2579):
@@ -1922,10 +1924,10 @@ mod tests {
 
     /// `Main.EraseWorld` (`Main.cs:5056-5078`, 1.4.6.2) recycles only the
     /// world file, `.bak` and `.bak2..9`; it never touches `<path>.trplayer`
-    /// or `<path>.map`. Port deviation witness (c2579): the port deletes
-    /// outright and also drops its own `.trplayer` live-session sidecar, the
-    /// orphan shared `.map` and the per-file `.trfav` star stand-in — all
-    /// deliberate deviations documented on [`erase_world`].
+    /// or `<path>.map`. Port deviation witness (c2579): besides the recycled
+    /// vanilla set the port also drops its own `.trplayer` live-session
+    /// sidecar, the orphan shared `.map` and the per-file `.trfav` star
+    /// stand-in — all deliberate deviations documented on [`erase_world`].
     #[test]
     fn erase_world_removes_the_world_and_its_sidecars() {
         let dir = temp_dir("tr-savelist-erase");

@@ -1,6 +1,6 @@
 //! Offscreen scene target + fullscreen filter pass — the post-process infrastructure
 //! for screen filters (M1.4-BG-18 phase 2). Vanilla drives `Filters.Scene["…"]` from
-//! `SceneState.ApplyVisuals` (`SceneState.cs:64-140`): named passes of one
+//! `SceneState.ApplyVisuals` (`SceneState.cs:68-140`, called from `Update` at `:63`): named passes of one
 //! `ScreenShader.fx` effect, parameterised per `ScreenShaderData`.
 //!
 //! Plan-contract mapping (plan §Phase 2 "Produces" — equivalent structure, allowed
@@ -232,7 +232,7 @@ pub struct FilterImages<'a> {
     /// three; every M1 filter uses only the first).
     pub noise: Option<&'a wgpu::Texture>,
     /// The water coverage mask (`WaterShaderData.Apply` binds
-    /// `Main.waterTarget` as image 2, `WaterShaderData.cs:371`): R8, screen-
+    /// `Main.waterTarget` as image 2, `WaterShaderData.cs:372`): R8, screen-
     /// sized, view-aligned. `None` binds a 1x1 zero texture (no water).
     pub water_mask: Option<&'a wgpu::Texture>,
 }
@@ -244,13 +244,19 @@ pub struct FilterPass {
     pub pass: PassId,
 }
 
-/// Longest chain the vanilla `FilterManager` runs in one `EndCapture`: the
-/// `_filterLimit` preference defaults to 16 (`FilterManager.cs:15`) and the
-/// loop (`FilterManager.cs:157-180`) applies only the last `_filterLimit`
-/// visible filters — the `num > _activeFilterCount - _filterLimit &&
-/// value2.IsVisible()` gate at `FilterManager.cs:164` — not every visible
-/// filter. Each slot owns a uniform buffer because a single submit sees only
-/// the last `write_buffer` per buffer.
+/// Longest chain the vanilla `FilterManager` runs in one `EndCapture` at the
+/// default `_filterLimit`: the loop (`FilterManager.cs:157-180`) increments
+/// `num` for every filter with `Priority >= _priorityThreshold`, visible or
+/// not, and applies only those past the `num > _activeFilterCount -
+/// _filterLimit` gate (`FilterManager.cs:164`) — and then only when
+/// `value2.IsVisible()` (the inner apply gate), so hidden filters still
+/// consume one of the last `_filterLimit` slots. `_filterLimit` is the
+/// `FilterLimit` user preference (`FilterManager.cs:15` default 16, `:31`/`:37`
+/// `Preferences.Get("FilterLimit", 16)`); the port does not read the
+/// preferences file, so it fixes the limit at the vanilla default 16 (a
+/// deliberate deviation: a changed `FilterLimit` is not honoured). Each slot
+/// owns a uniform buffer because a single submit sees only the last
+/// `write_buffer` per buffer.
 pub const MAX_CHAIN: usize = 16;
 
 /// True when the offscreen target must be (re)created: no target yet, or the
@@ -553,10 +559,10 @@ impl PostPipeline {
 
     /// [`PostPipeline::resize`] on a bare device (headless tests).
     pub fn resize_on(&mut self, device: &wgpu::Device, width: u32, height: u32) {
-        if !target_needs_recreate(self.target_size, (width, height)) {
+        let size = (width.max(1), height.max(1));
+        if !target_needs_recreate(self.target_size, size) {
             return;
         }
-        let size = (width.max(1), height.max(1));
         let tex = offscreen_target_on(device, self.format, size.0, size.1, "post-scene");
         let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
         self.target = Some(tex);
@@ -653,18 +659,26 @@ impl PostPipeline {
         passes: &[FilterPass],
         images: FilterImages<'_>,
     ) {
-        assert!(
-            !passes.is_empty(),
-            "post chain length {} outside 1..={MAX_CHAIN}",
-            passes.len()
-        );
+        // C# `FilterManager.EndCapture` with no applied filter (`filter == null`,
+        // `FilterManager.cs:196-199`) draws the scene untinted (`Color.White`) —
+        // no panic. An empty chain is the identity: run the NEUTRAL passthrough
+        // (white sky tint, `FilterManager.cs:198`).
+        let empty = [FilterPass {
+            params: FilterParams::NEUTRAL,
+            pass: PassId::PASSTHROUGH,
+        }];
+        let passes = if passes.is_empty() {
+            &empty[..]
+        } else {
+            passes
+        };
         // Vanilla caps the chain at the `_filterLimit` preference
         // (`FilterManager.cs:15`), so a longer chain is a driver bug. Render it
         // anyway (the ping-pong pair supports any length) instead of dropping
         // the frame; the debug build still flags the bug.
         debug_assert!(
             passes.len() <= MAX_CHAIN,
-            "post chain length {} outside 1..={MAX_CHAIN}",
+            "post chain length {} exceeds {MAX_CHAIN}",
             passes.len()
         );
         // Each pass owns a uniform buffer (a single submit sees only the last
@@ -1294,13 +1308,15 @@ mod tests {
         );
     }
 
-    /// Chains beyond [`MAX_CHAIN`] and empty chains are programmer errors.
+    /// C# `FilterManager.EndCapture` with zero visible filters draws the scene
+    /// untinted (`filter == null`, `Color.White`, `FilterManager.cs:196-199`):
+    /// an empty chain is the identity, not a programmer error.
     #[test]
-    #[should_panic(expected = "post chain length")]
-    fn test_empty_chain_is_rejected() {
+    fn test_empty_chain_is_identity_passthrough() {
         let Some(mut fx) = fixture() else {
-            panic!("post chain length (no adapter: satisfy the expectation)");
+            return;
         };
-        fx.run(&[], None);
+        let out = fx.run(&[], None);
+        assert_eq!(out, fx.scene_bytes, "empty chain == unfiltered scene");
     }
 }

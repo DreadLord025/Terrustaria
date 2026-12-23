@@ -425,7 +425,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         .filter(|d| *d != Vec2::ZERO);
     // `AI_015_Flails`'s `Main.player[owner]` reads (`Projectile.cs:43726-
     // 44169`): the same aim/channel/death snapshot plus the chain anchor
-    // (`MountedCenter`, `:3335`), the kill-gate reads (`CCed`), the throw
+    // (`MountedCenter`, `:3335`), the kill-gate reads (`dead`/`noItems`/`CCed`), the throw
     // add and the state-3 stand-still read (`player.velocity`), the hold
     // orbit's `player.direction`, the meleeSpeed scaling and the local
     // owner gate on the family's spawns.
@@ -761,12 +761,12 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // `place_down && !place_prev_down`): under the consumer's
     // `mouse_right && mouse_right_release` gate that is the C#
     // `Main.mouseRight && Main.mouseRightRelease` value for the tick
-    // (`Projectile.cs:36304`). The slot-hover term the snapshot carries
-    // (`!over_ui_slot`, the dropItemCheck stand-in) is the one residual
-    // deviation — C# has no `mouseInterface` term on this gate.
+    // (`Projectile.cs:36304`). The RAW press edge (no `!over_ui_slot`,
+    // the dropItemCheck stand-in) matches the C# gate, which has no
+    // `mouseInterface` term.
     app.projectiles.set_wire_kite_inputs(Some(crate::projectile_ai_wire_kite::WireKiteInputs {
         mouse_right: app.place_down,
-        mouse_right_release: app.drop_right_edge,
+        mouse_right_release: app.raw_right_press,
         // `:36320`/`:36325-36328` - `Center = Main.screenPosition +
         // (Main.mouseX, Main.mouseY)` is the RAW world point, not the
         // normalized direction the whip/flail arms take (`a07-kite-01-1`).
@@ -854,7 +854,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             // compared the button against ITSELF and could never fire —
             // feed the players-phase press edge instead (the Wire Kite
             // fix above, `App::drop_right_edge`).
-            mouse_right_release: app.drop_right_edge,
+            mouse_right_release: app.raw_right_press,
             player: crate::projectile_ai_golf::GolfClubPlayer {
                 // `player.active` is the slot-in-use flag, NOT liveness —
                 // a dead player's helper keeps charging (the C# kill gate
@@ -1062,9 +1062,12 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                         y,
                     ));
                 }
-            } else if !p.active && p.generation == e.generation {
-                // The corpse was not overwritten this step: the Kill-tail
-                // cues apply (an out-of-world deactivate never ran Kill).
+            } else if !p.active || p.generation != e.generation {
+                // The corpse died this step (stayed inactive, or its slot was
+                // respawned by a same-step spawn — the Kill-tail cues are
+                // inline in C# `Kill()` and survive slot reuse,
+                // `Projectile.cs:72865-72872`). An out-of-world deactivate
+                // never ran Kill.
                 if !e.in_world {
                     continue;
                 }
@@ -1151,12 +1154,22 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // collection order (the AI-time ensure/follow cues precede the
     // same-step Kill-tail stops).
     for (slot, generation, cue, x, y) in tracked_cues.drain(..) {
-        if app
+        // The one-shot Kill-tail cues play inline in C# `Kill()` and are not
+        // cancelled by a later slot reuse; only the slot-local handle cues
+        // (`BombFuseEnsure`/`BombFuseStop`/`EngineLoopStop`/follows) read or
+        // write the live occupant's `localAI`, so they stay generation-gated.
+        let gen_ok = app
             .projectiles
             .slots()
             .get(slot)
-            .is_some_and(|p| p.generation == generation)
-        {
+            .is_some_and(|p| p.generation == generation);
+        let one_shot = matches!(
+            cue,
+            ProjTrackedCue::KillOneShot(_)
+                | ProjTrackedCue::OneShot(_)
+                | ProjTrackedCue::GlobalOneShot(_)
+        );
+        if gen_ok || one_shot {
             apply_proj_tracked_cue(&mut app.audio, app.projectiles.slots_mut(), slot, cue, x, y);
         }
     }

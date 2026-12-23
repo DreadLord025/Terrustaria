@@ -4309,16 +4309,17 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // burst, the PlayerFrame extras after it. The `FailedDismount`
             // half (`Player.cs:6043`, `DoFailedDismountDust`) drains at the
             // QuickMount slot above (c26673).
-            // W4-g11 - the `Player.Teleport` effect pair (`Player.cs:37791`/
-            // `:37836`): the movement core queued it (the no-space teleport
-            // above, the Shellphone fallback). The replay needs `&mut App`
-            // (the pool + the player), which this closure's `p` borrow cannot
-            // hand out — it rides the post-step drain beside `force_clear`
-            // (the same-tick deferral is observation-identical: nothing probes
-            // the dust between the move and the drain). The stream is the
-            // `UpdatePlayers` swap (`Main.cs:18034`).
+            // W4-g11 / c26689-c26690 — the `Player.Teleport` effect pair
+            // (`Player.cs:37791`/`:37836`): the movement core queued it (the
+            // no-space teleport above, the Shellphone fallback). The
+            // RNG-consuming Entry -> style-8 cue -> Exit effects run HERE at
+            // the queue point (before the ItemCheck / PlayerFrame draws on the
+            // `UpdatePlayers` stream); `teleport_effect` needs only the
+            // disjoint `App` fields, not `app.player` (checked out for the
+            // tick). The RNG-free tail (pressure plates, move replay, camera
+            // transition, grants) rides the post-step drain.
             if let Some((ox, oy, nx, ny, style, e2, ei, mult)) = p.take_teleport_effect() {
-                teleport_effect_req = Some(crate::main_dust::PlayerTeleportReq {
+                let req = crate::main_dust::PlayerTeleportReq {
                     old_x: ox,
                     old_y: oy,
                     new_x: nx,
@@ -4328,7 +4329,14 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     extra_info: ei,
                     mult,
                     key: crate::app::RngKey::UpdatePlayers,
-                });
+                };
+                crate::main_dust::player_teleport_effects(
+                    app,
+                    &req,
+                    p.width as i32,
+                    p.height as i32,
+                );
+                teleport_effect_req = Some(req);
             }
             // `Main.UpdateWorld_Players`' tail (`Main.cs:18149-18154`): the
             // journey godmode player's three pools are refilled to their
@@ -4673,7 +4681,9 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
     // post-step; nothing probes the spawn area between the teleport and
     // the clear).
     if let Some(req) = teleport_effect_req {
-        crate::main_dust::player_teleport(app, req);
+        // The Entry/style-8/Exit effects already ran inline at the queue point
+        // (c26689/c26690); only the RNG-free tail drains here.
+        crate::main_dust::player_teleport_after_inline_effects(app, req);
     }
     // W4-g89e — `Player.cs:25876-25879` (the `i == Main.myPlayer` block of
     // UpdateEquips): BOTH combat books used fires progression event 40

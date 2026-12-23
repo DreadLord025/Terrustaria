@@ -1,6 +1,6 @@
 //! The Pumpkin Moon boss AI machines (S1-F-13b2 slice B) — `NPC.AI`'s
-//! aiStyle-57 block (`NPC.cs:32761-33043`, the Mourning Wood / Everscream
-//! floater) and aiStyle-58 block (`NPC.cs:33044-33197`, the Pumpking).
+//! aiStyle-57 block (`NPC.cs:33053-33361`, the Mourning Wood / Everscream
+//! floater) and aiStyle-58 block (`NPC.cs:33362-33520`, the Pumpking).
 //!
 //! The kinds landed with S1-F-13b on documented stand-in routings (the
 //! hover family); this module ports the Mourning Wood (325) and Pumpking
@@ -23,10 +23,10 @@
 //! lerp with its 6/8/10/12 distance bands.
 //!
 //! Documented deviations (ANALYSIS, S1-F-13b2 slice B):
-//! * the `Lighting.AddLight` lines (`:32781`/`:32785`/`:33059`) are
+//! * the `Lighting.AddLight` lines (`:33073`/`:33077`/`:33377`) are
 //!   skipped — the same call as the Retinazer's faithful port
 //!   (`npc_ai_style30.rs`'s dust notes): no light layer on these machines
-//!   yet. The type-344 dust arm (`:32821-32825`) belongs to the Everscream
+//!   yet. The type-344 dust arm (`:33113-33118`) belongs to the Everscream
 //!   (`npc_ai_frost_boss_b.rs`, S1-F-13c); neither machine in this module
 //!   draws `Main.rand` outside the omitted arms, so the stream is exact;
 //! * the type-344 (Everscream) branches of the same aiStyle-57 block are
@@ -34,42 +34,31 @@
 //!   (`everscream_ai` / `frost_boss_b_step`, S1-F-13c); only the type-325
 //!   arms run in this module;
 //! * the Pumpking's two `PumpkingBlade` (328, aiStyle 59) spawns
-//!   (`:33093-33103`) ride the W4-c6 style-59 wiring: the init arm raises
+//!   (`:33415-33425`) ride the W4-c6 style-59 wiring: the init arm raises
 //!   `wants_blade_pair` and the sim's drain spawns the pair (the
 //!   `wants_force_bubble` shape). The `NPC.NewNPC` calls draw no
 //!   `Main.rand` outside the `getGoodWorld` variant roll
-//!   (`NPC.cs:80752`), which the port's spawn plumbing does not model
+//!   (`NPC.cs:81731`), which the port's spawn plumbing does not model
 //!   (`variants.rs`), so the stream stays exact.
 
 use crate::npc::Npc;
 use crate::player::Player;
 use tr_core::{UnifiedRandom, World};
 
-/// `NPC.TargetClosest` (`NPC.cs:77652-77781`) through the shared selection
-/// (`npc_target.rs`, S1-D-3p) — one session player, the zombie wiring's
-/// candidate shape (`npc.rs`'s `update_zombie`).
+/// `NPC.TargetClosest` (`NPC.cs:78605-78619`) through the shared selection
+/// (`npc_target.rs`, S1-D-3p) — one session player, the live player fields
+/// via `session_candidate_for` (width/height, aggro, swing_active,
+/// `npcTypeNoAggro`, as in `npc_ai_desert.rs` / `npc_ai_poltergeist.rs`).
 fn target_closest(npc: &mut Npc, world: &World, player: &Player, ai_style: i32) {
-    let cand = crate::npc_target::TargetCandidate {
-        active: true,
-        dead: player.dead,
-        ghost: false,
-        x: player.x,
-        y: player.y,
-        width: crate::player::WIDTH as i32,
-        height: crate::player::HEIGHT as i32,
-        aggro: 0,
-        item_animation: player.frame_inputs.swing_anim as i32,
-        npc_type_no_aggro: false,
-        tank_pet: None,
-    };
+    let cand = crate::npc_target::session_candidate_for(player, npc.kind);
     crate::npc_target::target_closest(npc, world, &[cand], true, ai_style, 0);
 }
 
-/// `WorldGen.SolidTile(i, j)` (`WorldGen.cs:70111-70133`): the full solid
+/// `WorldGen.SolidTile(i, j)` (`WorldGen.cs:70872-70893`): the full solid
 /// block — active, solid, not top-only, no half-brick, no slope, not
-/// framed off. The C#'s null guard (`:70115-70118`) reads a null slot as
+/// framed off. The C#'s null guard (`:70876-70879`) reads a null slot as
 /// solid, but the port's worlds fill every in-bounds slot (the vanilla
-/// array does too); an OUT-OF-BOUNDS read throws into the catch (`:70128`)
+/// array does too); an OUT-OF-BOUNDS read throws into the catch (`:70889`)
 /// → false, exactly like `grapple.rs::solid_tile`.
 fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| {
@@ -83,13 +72,13 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// `NPC.AI`'s aiStyle-57 block, the type-325 (Mourning Wood) arms
-/// (`NPC.cs:32761-33043`). The floater: the hp-band horizontal speed, the
+/// (`NPC.cs:33053-33361`). The floater: the hp-band horizontal speed, the
 /// five-state attack cycle (idle → stomp/Greek-fire spin → beam/barrage),
 /// the horizontal damp/approach and the vertical hover over the 80×20
 /// solid probe. Ends with the `noTileCollide` integration
-/// (`NPC.cs:90495-90498`).
+/// (`NPC.cs:91733-91742`).
 pub fn mourning_wood_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut UnifiedRandom) {
-    // `:32763-32765` — `num836 = 2f`, the gravity/tile flags off (the
+    // `:33055-33057` — `num891 = 2f`, the gravity/tile flags off (the
     // port's integration below is the raw one).
     let mut num836 = 2.0f32;
     // `:32766-32769` — retarget only at night.
